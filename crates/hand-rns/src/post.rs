@@ -12,6 +12,10 @@
 //! [`Held::parse`] reads the answer. Then [`fetch`] those not seen before, as many as
 //! there is room for, read them with [`parcels`] and [`open`], and tell the node with the next
 //! [`fetch`] which can be deleted. It keeps messages until then, so nothing is lost if the link breaks.
+//!
+//! Anybody can leave parcels for us, and this module stores none. So set a limit to
+//! what is kept; when it is reached, leave the rest at the node, which has limits of its own.
+//! Have the node delete a parcel that is too large, or that does not open, or it will be offered every time.
 
 use crate::crypto::{sha256, token_len};
 use crate::identity::{Identity, Public, Ratchet};
@@ -207,8 +211,10 @@ impl<'a> Held<'a> {
         parcels(data).map(Self)
     }
 
+    /// As the node says, but not more than there can be.
     pub fn len(&self) -> usize {
-        self.0.left as usize
+        // Each id takes 34 bytes with its length.
+        (self.0.left as usize).min(self.0.r.0.len() / 34)
     }
 
     pub fn is_empty(&self) -> bool {

@@ -44,6 +44,9 @@ impl Default for Least {
     }
 }
 
+/// Room for one mark in this many is for packets to everybody, which anybody can make up.
+const SHARED: usize = 4;
+
 /// What a packet meant for the application.
 #[derive(Debug)]
 pub enum Event<'a> {
@@ -63,13 +66,26 @@ pub enum Event<'a> {
     /// A confirmation: compare with the kept [`Receipt`]s.
     Proof(Packet<'a>),
     /// Somebody opens a link to us. It is ready after [`link::Event::Opened`].
+    /// The number may be that of a link that was idle and gave way: whatever
+    /// belonged to the old one, such as a resource, has ended.
     Asked { link: usize },
     /// Something on a link. Confirm data and channel packets with [`Link::prove`].
     Link { link: usize, event: link::Event<'a>, packet: Packet<'a> },
 }
 
-/// `PATHS` known destinations of 168 bytes, `LINKS` links of about 690,
+/// `PATHS` known destinations of 168 bytes, `LINKS` links of about 700,
 /// `DESTS` own destinations of 32, and the marks of the last `SEEN` packets, 8 bytes each.
+///
+/// Strangers can fill all but the third. Who gives way then:
+///
+/// - Paths: see [`PathTable`].
+/// - Links: a stranger's new one takes the place of the stranger's that has been idle
+///   longest, if that is at least [`link::IDLE`]; otherwise it is refused. A link of our own
+///   takes that place at once. Links of our own and those marked [`Link::keep`] never give way. Silent
+///   ones end after 16 minutes at most, half-open ones after 65 s.
+/// - Marks: the oldest. A stranger who sends that many proper packets can make an old
+///   one count again, so an application must not mind a repeated packet. LXMF
+///   messages have an id for this.
 pub struct Node<const PATHS: usize, const LINKS: usize, const DESTS: usize, const SEEN: usize> {
     identity: Identity,
     /// Newest first. Empty unless ratchets are announced. Others may use one for 30
@@ -80,7 +96,8 @@ pub struct Node<const PATHS: usize, const LINKS: usize, const DESTS: usize, cons
     links: [Option<Link>; LINKS],
     locals: [Option<Local>; DESTS],
     seen: [u64; SEEN],
-    seen_next: usize,
+    /// Next place for packets to everybody, and for all others.
+    seen_next: [usize; 2],
     requests: Address,
     /// For each interface.
     pub least: [Least; INTERFACES],
@@ -95,7 +112,7 @@ impl<const PATHS: usize, const LINKS: usize, const DESTS: usize, const SEEN: usi
             links: [const { None }; LINKS],
             locals: [None; DESTS],
             seen: [0; SEEN],
-            seen_next: 0,
+            seen_next: [0; 2],
             requests: request_address(),
             least: [Least::default(); INTERFACES],
         }
@@ -125,17 +142,26 @@ impl<const PATHS: usize, const LINKS: usize, const DESTS: usize, const SEEN: usi
         self.links.get_mut(i)?.as_mut()
     }
 
+    fn was_seen(&self, hash: &[u8; 32]) -> bool {
+        self.seen.contains(&mark(hash))
+    }
+
+    fn see(&mut self, hash: &[u8; 32], shared: bool) {
+        let (some, most) = self.seen.split_at_mut(SEEN / SHARED);
+        let (places, next) = if shared { (some, &mut self.seen_next[0]) } else { (most, &mut self.seen_next[1]) };
+        if let Some(s) = places.get_mut(*next) {
+            *s = mark(hash);
+            *next = (*next + 1) % places.len();
+        }
+    }
+
     /// Whether this packet is new. Remembers it.
-    fn first_time(&mut self, hash: &[u8; 32]) -> bool {
-        let mark = u64::from_le_bytes(core::array::from_fn(|i| hash[i]));
-        if self.seen.contains(&mark) {
-            return false;
+    fn first_time(&mut self, hash: &[u8; 32], shared: bool) -> bool {
+        let new = !self.was_seen(hash);
+        if new {
+            self.see(hash, shared);
         }
-        if let Some(s) = self.seen.get_mut(self.seen_next) {
-            *s = mark;
-            self.seen_next = (self.seen_next + 1) % SEEN;
-        }
-        true
+        new
     }
 
     /// Encrypts one packet to a known destination.
@@ -149,20 +175,23 @@ impl<const PATHS: usize, const LINKS: usize, const DESTS: usize, const SEEN: usi
     }
 
     /// Opens a link to a known destination. Returns its number and the request to send.
+    /// If all places are taken, the stranger's link that has been idle longest gives way:
+    /// what belonged to that number has ended then. [`Error::Full`] if there is none.
     pub fn open_link(&mut self, to: &Address, keys: LinkKeys, now: u64) -> Result<(usize, PacketBuf), Error> {
         let path = self.paths.get(to).ok_or(Error::Unexpected)?;
         let (link, packet) = Link::ask(path, keys, now)?;
-        Ok((self.keep(link)?, packet))
-    }
-
-    fn free(&self) -> Option<usize> {
-        self.links.iter().position(|l| l.as_ref().is_none_or(|l| l.state() == link::State::Closed))
-    }
-
-    fn keep(&mut self, link: Link) -> Result<usize, Error> {
-        let i = self.free().ok_or(Error::Full)?;
+        let i = self.room(None).ok_or(Error::Full)?;
         self.links[i] = Some(link);
-        Ok(i)
+        Ok((i, packet))
+    }
+
+    /// A place for a new link: a free one, else that of the stranger's link not used
+    /// for longest. For another stranger only if that is long enough by the time `asked`.
+    fn room(&self, asked: Option<u64>) -> Option<usize> {
+        let free = self.links.iter().position(|l| l.as_ref().is_none_or(|l| l.state() == link::State::Closed));
+        let strangers = self.links.iter().enumerate().filter_map(|(i, l)| Some((l.as_ref()?.gives_way()?, i)));
+        let idle = |used: u64| asked.is_none_or(|now| now.saturating_sub(used) >= link::IDLE);
+        free.or_else(|| strangers.min().filter(|(used, _)| idle(*used)).map(|(_, i)| i))
     }
 
     /// Takes in one packet. Returns what it means and, for the protocol's own
@@ -209,34 +238,37 @@ impl<const PATHS: usize, const LINKS: usize, const DESTS: usize, const SEEN: usi
                 let r = PathRequest::parse(&p, least.path_request)?;
                 let wanted = self.locals.iter().position(|l| l.is_some_and(|l| l.address == r.wanted));
                 match wanted {
-                    Some(i) if self.first_time(&r.mark()) => Ok((Event::Wanted(i), None)),
+                    Some(i) if self.first_time(&r.mark(), false) => Ok((Event::Wanted(i), None)),
                     _ => Ok((Event::Nothing, None)),
                 }
             }
             // Neither kind is carried on by transport nodes.
             (Kind::Data, To::Group | To::Plain) if h.hops == 0 => {
-                Ok((if self.first_time(&p.hash()) { Event::Shared(p) } else { Event::Nothing }, None))
+                Ok((if self.first_time(&p.hash(), true) { Event::Shared(p) } else { Event::Nothing }, None))
             }
             (Kind::Data, To::Single) => {
                 let Some(destination) = destination else { return Ok((Event::Nothing, None)) };
                 let hash = p.hash();
-                if !self.first_time(&hash) {
+                if self.was_seen(&hash) {
                     return Ok((Event::Nothing, None));
                 }
                 let data = self.identity.open(self.ratchets.iter().flatten(), p.data, out)?;
+                // Only now: garbage must not push out the marks of real packets.
+                self.see(&hash, false);
                 Ok((Event::Data { destination, data, hash }, None))
             }
             (Kind::LinkRequest, To::Single) => {
                 let least = destination.and_then(|i| self.locals[i]?.links);
                 let Some(least) = least else { return Ok((Event::Nothing, None)) };
                 // Before the costly part, so that a full table costs little.
-                self.free().ok_or(Error::Full)?;
+                let place = self.room(Some(now)).ok_or(Error::Full)?;
                 let id = link::link_id(&p)?;
                 if self.links.iter().flatten().any(|l| l.id() == id) {
                     return Ok((Event::Nothing, None));
                 }
                 let (link, proof) = Link::answer(&p, &self.identity, least, interface, now, rng)?;
-                Ok((Event::Asked { link: self.keep(link)? }, Some(proof)))
+                self.links[place] = Some(link);
+                Ok((Event::Asked { link: place }, Some(proof)))
             }
             _ => Ok((Event::Nothing, None)),
         }
@@ -276,4 +308,8 @@ impl<const PATHS: usize, const LINKS: usize, const DESTS: usize, const SEEN: usi
         }
         None
     }
+}
+
+fn mark(hash: &[u8; 32]) -> u64 {
+    u64::from_le_bytes(core::array::from_fn(|i| hash[i]))
 }

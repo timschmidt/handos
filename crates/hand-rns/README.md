@@ -34,14 +34,36 @@ Off unless you use it: a `Node` never forwards, a `Relay` beside it does. Packet
 
 | | Announces | Links | Waiting packets | RAM |
 |---|---|---|---|---|
-| `Handheld` | 12 | 16 | 12 | 16.6 kB |
-| `Station` | 192 | 128 | 64 | 165 kB |
+| `Handheld` | 12 | 16 | 12 | 16.8 kB |
+| `Station` | 192 | 128 | 64 | 167 kB |
 
-Announces, links and ways back for confirmations are bounded by these numbers; paths are in the node, 168 bytes each.
+Paths are in the node, 168 bytes each.
+
+## What strangers can fill
+
+Every table has a limit, its entries an age, and a rule who gives way. `tests/limits.rs` tries each.
+
+| | Limit | Age | Who gives way when it is full |
+|---|---|---|---|
+| Links of a `Node` | `LINKS` | silent: 16 minutes at most, whatever round trip the other side claims; half open: 65 s | A stranger's link gives way after 5 minutes with nothing but signs of life, to one of our own at once. Our own and those marked `keep` never do. |
+| Paths | `PATHS` | a week | the oldest beyond a week, then the oldest of the interface with the most; never those marked `keep` |
+| Marks of seen packets | `SEEN` | none | the oldest; packets to everybody have a quarter of the places to themselves |
+| Early channel messages | `RX` | that of the link | the new one, which the sender repeats |
+| Incoming resource | the caller's buffer, `P` parts | 8 requests without progress in a row; in all 8 and one for every 4 parts | the new one |
+| Outgoing resource | the caller's buffer | 8 packets for each part and map | nobody |
+| Relay: announces | `KEPT` | an hour to be repeated, 20 s for an answer | the interface with the most: first what has been sent, then what would go last |
+| Relay: links | `LINKS` | silent: 16 minutes; not opened: 95 s | the one idle longest, after 5 minutes |
+| Relay: ways back | `BACK` | 2 minutes | the oldest of the interface with the most |
+| Relay: searches | 8 | 30 s | the same |
+| Relay: queue | `QUEUE` | 20 s | see above |
+
+Left to the caller, since the crate does not store them: messages collected from a propagation node, resources in many segments, and when to give up offering a resource. The comments in `post.rs` and `resource.rs` say what to look after.
+
+What this does not stop: a stranger who keeps *using* all places, with a stamp for each link and a word every 5 minutes. Other strangers are then refused, but our own links still find room.
 
 ## Size
 
-Tables, measured on a PC (the ESP32-S3, with shorter pointers, needs no more): a known destination 168 bytes, a link 688, a `Node<64, 4, 4, 64>` 14.8 kB. A `Channel<4, 4>` takes 4.0 kB, an incoming resource 5 bytes per part and its buffer, a stream decoder 0.5 kB. Unpacking bzip2 needs 4 bytes for each byte of data, and about 3.5 kB of stack. The search for link keys needs about 10 kB of stack.
+Tables, measured on a PC (the ESP32-S3, with shorter pointers, needs no more): a known destination 168 bytes, a link 696, a `Node<64, 4, 4, 64>` 14.8 kB. A `Channel<4, 4>` takes 4.0 kB, an incoming resource 5 bytes per part and its buffer, a stream decoder 0.5 kB. Unpacking bzip2 needs 4 bytes for each byte of data, and about 3.5 kB of stack. The search for link keys needs about 10 kB of stack.
 
 Code for the ESP32-S3 at `opt-level = "s"`: 171 kB for an end device with everything in use, 3 kB more for propagation nodes, 10 kB more for the relay, and 39 kB more with the feature `fast` (on by default), which makes signing and key generation quicker.
 

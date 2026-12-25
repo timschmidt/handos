@@ -64,7 +64,13 @@ pub struct Outgoing<'b> {
     part: usize,
     /// Where the search for the next wanted part starts.
     next: usize,
+    /// Packets that may still be sent for it.
+    left: usize,
 }
+
+/// Every part is sent at most this often on average: enough for a bad line, but
+/// a receiver that never has enough does not get all our airtime.
+const OFTEN: usize = 8;
 
 fn part_hash(part: &[u8], random: &[u8; 4]) -> PartHash {
     short(&sha256(&[part, random]))
@@ -96,7 +102,10 @@ impl<'b> Outgoing<'b> {
         let size = parts.iter().map(|p| p.len()).sum::<usize>();
         let size = u32::try_from(size).map_err(|_| Error::Full)?;
         let segment = Segment { number: 1, count: 1, whole: hash };
-        Ok(Self { body: &buf[..len], size, purpose, segment, random, hash, proof, part: link.part_size(), next: 0 })
+        let (body, part) = (&buf[..len], link.part_size());
+        // One more for the map, which goes along with the parts.
+        let left = OFTEN * (len.div_ceil(part) + len.div_ceil(part).div_ceil(MAP_BLOCK) + 1);
+        Ok(Self { body, size, purpose, segment, random, hash, proof, part, next: 0, left })
     }
 
     /// Makes it one segment of data of `total` bytes. All but the first need the
@@ -132,7 +141,8 @@ impl<'b> Outgoing<'b> {
         (map, n)
     }
 
-    /// Tells the other side about it. Repeat after a while if nothing comes back.
+    /// Tells the other side about it. Repeat after a while if nothing comes back, but
+    /// not for ever: give up after some tries, as with [`Self::ask_proof`].
     pub fn offer(&self, link: &Link, rng: &mut impl Random) -> Result<PacketBuf, Error> {
         let (kind, id) = match &self.purpose {
             Purpose::Data => (0, None),
@@ -175,17 +185,20 @@ impl<'b> Outgoing<'b> {
         Ok(Wanted { parts, last })
     }
 
-    /// The next packet for a request, or none when all are sent.
+    /// The next packet for a request, or none when all are sent. [`Error::NoAnswer`]
+    /// if the receiver has asked for much more than there is: then cancel.
     pub fn answer(&mut self, link: &Link, w: &mut Wanted, rng: &mut impl Random) -> Result<Option<PacketBuf>, Error> {
         while let Some((want, rest)) = w.parts.split_first_chunk::<4>() {
             w.parts = rest;
             if let Some(i) = self.find(want) {
+                self.left = self.left.checked_sub(1).ok_or(Error::NoAnswer)?;
                 self.next = i + 1;
                 let part = self.part(i).unwrap_or(&[]);
                 return link.plain(Kind::Data, context::RESOURCE_PART, &[part]).map(Some);
             }
         }
         let Some(last) = w.last.take() else { return Ok(None) };
+        self.left = self.left.checked_sub(1).ok_or(Error::NoAnswer)?;
         let block = self.find(&last).ok_or(Error::Malformed)? / MAP_BLOCK + 1;
         let (map, n) = self.map(block);
         let mut head = [0; 8];
@@ -316,6 +329,12 @@ const TRIES: u8 = 8;
 
 /// A resource on its way in, of at most `P` parts of 464 bytes. Takes 5 bytes
 /// for each part besides the caller's buffer.
+///
+/// Anybody with a link can offer one, and so occupy the buffer. [`Self::request`] ends
+/// it after 8 requests in a row without any progress, or after one for every four parts, and
+/// 8, in all. What is offered meanwhile has to wait or be refused: who comes later does not
+/// push out who is there. Of a resource in many [`Segment`]s only the caller knows how much has come: refuse
+/// it if there is no room for the [`Offer::size`] of the whole, and stop when more than that arrives.
 pub struct Incoming<'b, const P: usize> {
     buf: &'b mut [u8],
     size: u32,
@@ -336,6 +355,8 @@ pub struct Incoming<'b, const P: usize> {
     part: usize,
     window: u8,
     tries: u8,
+    /// Requests without progress that may still be made in all.
+    patience: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -376,6 +397,7 @@ impl<'b, const P: usize> Incoming<'b, P> {
             part,
             window: WINDOW.0,
             tries: 0,
+            patience: usize::from(TRIES) + parts / 4,
         };
         s.add_map(0, offer.map)?;
         Ok(s)
@@ -411,6 +433,7 @@ impl<'b, const P: usize> Incoming<'b, P> {
         }
         self.tries += 1;
         if self.tries > 1 {
+            self.patience = self.patience.checked_sub(1).ok_or(Error::NoAnswer)?;
             self.window = (self.window / 2).max(1);
         }
         let mut want = [0; 4 * WINDOW.1 as usize];

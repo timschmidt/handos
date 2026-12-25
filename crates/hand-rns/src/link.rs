@@ -22,7 +22,17 @@ const KEEP_ALIVE_MAX: u64 = 360_000;
 /// side's words. More than anybody sends before the echo comes.
 const OWN: usize = 24;
 /// Time to open a link, for each hop.
-pub(crate) const OPEN_PER_HOP: u64 = 6_000;
+const OPEN_PER_HOP: u64 = 6_000;
+/// Longest round trip we believe in. The other side tells it, or the number of hops,
+/// and with that how long a silent link keeps its place. LoRa at its slowest (SF12,
+/// 125 kHz, 4/8) needs 13.1 s of airtime for the question and the answer over one hop, so
+/// this is enough for four such hops. Signs of life are as rare as they get from 1.8 s on.
+pub const ROUND_TRIP_MAX: u32 = 60_000;
+/// Silence after which any link is dead, however slow: 16 minutes.
+pub(crate) const SILENCE_MAX: u64 = silence(KEEP_ALIVE_MAX, ROUND_TRIP_MAX);
+/// A link may give way to a new one after this time without anything but signs of
+/// life. Twelve parts of a resource, asked for at once, take 3.6 minutes on the slowest LoRa.
+pub const IDLE: u64 = 300_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -93,10 +103,24 @@ pub struct Link {
     since: u64,
     last_in: u64,
     last_out: u64,
+    /// When something other than a sign of life came last.
+    used: u64,
+    /// Never gives way to a new link: set it for a contact, once it is identified.
+    /// Links that we opened never do.
+    pub keep: bool,
     /// The last resource received, by hash and proof.
     received: Option<[u8; 64]>,
     /// Marks of the packets sent last, and how many there were.
     own: Cell<([u32; OWN], usize)>,
+}
+
+const fn silence(interval: u64, rtt: u32) -> u64 {
+    2 * interval + 4 * rtt as u64 + 5_000
+}
+
+/// How long opening a link over this many hops may take.
+pub(crate) fn opening(hops: u8) -> u64 {
+    (OPEN_PER_HOP * u64::from(hops.max(1))).min(ROUND_TRIP_MAX.into()) + 5_000
 }
 
 impl Drop for Link {
@@ -149,6 +173,8 @@ impl Link {
             since: now,
             last_in: now,
             last_out: now,
+            used: now,
+            keep: false,
             received: None,
             own: Cell::new(([0; OWN], 0)),
         };
@@ -200,6 +226,8 @@ impl Link {
             since: now,
             last_in: now,
             last_out: now,
+            used: now,
+            keep: false,
             received: None,
             own: Cell::new(([0; OWN], 0)),
         };
@@ -342,6 +370,11 @@ impl Link {
         packet
     }
 
+    /// When it was used last, if it may give way to a new link.
+    pub(crate) fn gives_way(&self) -> Option<u64> {
+        (!self.asked && !self.keep).then_some(self.used)
+    }
+
     /// The caller tells when it sent something, so that a busy link needs no signs of life.
     pub fn sent(&mut self, now: u64) {
         self.last_out = now;
@@ -350,6 +383,14 @@ impl Link {
     /// Takes in a packet addressed to this link. `out` holds the decrypted
     /// content and needs [`MTU`] bytes.
     pub fn receive<'a>(&mut self, p: &Packet<'a>, now: u64, out: &'a mut [u8]) -> Result<Event<'a>, Error> {
+        let event = self.take(p, now, out)?;
+        if !(matches!(event, Event::Nothing | Event::Alive)) {
+            self.used = now;
+        }
+        Ok(event)
+    }
+
+    fn take<'a>(&mut self, p: &Packet<'a>, now: u64, out: &'a mut [u8]) -> Result<Event<'a>, Error> {
         let h = &p.header;
         if h.to != To::Link || h.address != self.id || self.state == State::Closed {
             return Err(Error::Unexpected);
@@ -398,12 +439,12 @@ impl Link {
         match h.context {
             context::ROUND_TRIP if !self.asked => {
                 let seconds = Reader(data).next()?.number().ok_or(Error::Malformed)?;
-                // Theirs or ours, whichever is longer. The cast saturates; NaN gives 0.
-                let ours = now.saturating_sub(self.since).min(u32::MAX.into()) as u32;
+                // Theirs or ours, whichever is longer, within reason. The cast saturates; NaN gives 0.
+                let ours = now.saturating_sub(self.since).min(ROUND_TRIP_MAX.into()) as u32;
                 if self.state == State::Open {
                     return Ok(Event::Nothing);
                 }
-                self.rtt = ours.max((seconds * 1000.0) as u32);
+                self.rtt = ours.max((seconds * 1000.0) as u32).min(ROUND_TRIP_MAX);
                 self.state = State::Open;
                 Ok(Event::Opened)
             }
@@ -435,7 +476,7 @@ impl Link {
         self.secret = None;
         self.mtu = mtu;
         self.hops = p.header.hops.saturating_add(1);
-        self.rtt = now.saturating_sub(self.since).clamp(1, u32::MAX.into()) as u32;
+        self.rtt = now.saturating_sub(self.since).clamp(1, ROUND_TRIP_MAX.into()) as u32;
         self.state = State::Open;
         Ok(())
     }
@@ -451,8 +492,8 @@ impl Link {
         let interval = self.keep_alive_interval();
         let limit = match self.state {
             State::Closed => return Due::Nothing,
-            State::Asking | State::Answered => OPEN_PER_HOP * u64::from(self.hops.max(1)) + 5_000,
-            State::Open => 2 * interval + 4 * u64::from(self.rtt) + 5_000,
+            State::Asking | State::Answered => opening(self.hops),
+            State::Open => silence(interval, self.rtt),
         };
         if quiet >= limit {
             self.state = State::Closed;

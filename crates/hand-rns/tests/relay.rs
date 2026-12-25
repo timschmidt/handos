@@ -693,7 +693,7 @@ fn refused_links() {
     assert_eq!(link.receive(&back.packet(), 5, &mut out), Ok(link::Event::Opened));
     assert_eq!((r.links(), link.state()), (1, LinkState::Open));
 
-    // The table has room for one. It is not given up while in use, but after silence.
+    // The table has room for one. It is not given up while in use, but after five idle minutes.
     let mut ask = |r: &mut Relay<2, 1, 4, 4, 16>, dice: &mut Dice, now: u64| {
         loop {
             let q = link::Link::ask(&path, LinkKeys::from_bytes(dice.bytes(), dice.bytes()), 0).unwrap().1;
@@ -705,8 +705,8 @@ fn refused_links() {
             }
         }
     };
-    assert_eq!(ask(&mut r, &mut dice, 700_000), Err(Error::Full));
-    assert_eq!(ask(&mut r, &mut dice, 800_000), Ok(()));
+    assert_eq!(ask(&mut r, &mut dice, 299_000), Err(Error::Full));
+    assert_eq!(ask(&mut r, &mut dice, 301_000), Ok(()));
 }
 
 /// Damaged and random packets must not bring a relay down.
@@ -751,7 +751,7 @@ fn damage() {
 fn sizes() {
     let (small, large) = (size_of::<Handheld>(), size_of::<Station>());
     println!("handheld {small}, station {large}");
-    assert!(small <= 17_000 && large <= 165_000);
+    assert!(small <= 17_000 && large <= 168_000);
     let none = size_of::<Relay<0, 0, 0, 0, 0>>();
     let each = [
         size_of::<Relay<1, 0, 0, 0, 0>>(),
@@ -759,5 +759,5 @@ fn sizes() {
         size_of::<Relay<0, 0, 1, 0, 0>>(),
         size_of::<Relay<0, 0, 0, 1, 0>>(),
     ];
-    assert_eq!(each.map(|s| s - none), [544, 64, 40, 520]);
+    assert_eq!(each.map(|s| s - none), [552, 72, 40, 520]);
 }

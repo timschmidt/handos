@@ -86,8 +86,12 @@ impl Path {
     }
 }
 
+/// A path not renewed for this long is taken for gone: a week, in ms.
+pub const OLD: u64 = 7 * 24 * 3_600_000;
+
 /// The `N` destinations heard most recently, and those marked to keep. When it is
-/// full, interfaces with few destinations keep theirs longer.
+/// full, paths older than [`OLD`] go first. Then the interface with the most of them loses its
+/// oldest, so interfaces with few destinations keep theirs longer.
 pub struct PathTable<const N: usize> {
     paths: [Option<Path>; N],
 }
@@ -165,9 +169,11 @@ impl<const N: usize> PathTable<N> {
         // goes. So a large network on Wi-Fi does not push out the few neighbours on the radio.
         let on = |interface: u8| self.iter().filter(|p| p.interface == interface).count();
         let slots = self.paths.iter().enumerate();
-        let slot = slots
-            .filter(|(_, p)| p.is_none_or(|p| !p.keep))
-            .min_by_key(|(_, p)| p.map_or((false, Reverse(0), 0), |p| (true, Reverse(on(p.interface)), p.heard)));
+        let slot = slots.filter(|(_, p)| p.is_none_or(|p| !p.keep)).min_by_key(|(_, p)| match p {
+            None => (0, Reverse(0), 0),
+            Some(p) if now.saturating_sub(p.heard) >= OLD => (1, Reverse(0), p.heard),
+            Some(p) => (2, Reverse(on(p.interface)), p.heard),
+        });
         match slot.map(|(i, _)| i) {
             Some(i) => {
                 self.paths[i] = Some(new);
