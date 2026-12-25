@@ -240,6 +240,9 @@ pub struct Event<'a> {
     pub free: bool,
     pub rule: Option<Rule>,
     pub except: Exceptions<'a>,
+    /// Further days, besides those of the rule or the start. The time is the
+    /// same as at the start; `changed` means nothing here.
+    pub extra: Exceptions<'a>,
     /// This is the changed occurrence of that day of another event.
     pub origin: Option<Origin>,
     pub alarms: Alarms,
@@ -255,6 +258,16 @@ pub struct Origin {
     pub day: i32,
 }
 
+/// In the first byte of an event's time: `extra` is not empty, even if it
+/// lies beyond the part of a long record at hand.
+const HAS_EXTRA: u8 = 1 << 4;
+
+/// Whether an event has extra days, from the start of its contents.
+pub(crate) fn has_extra(content: &[u8]) -> bool {
+    let first = fields(content).ok().and_then(|mut i| i.field());
+    matches!(first, Some((1, [form, ..])) if form & HAS_EXTRA != 0)
+}
+
 impl Default for Event<'_> {
     fn default() -> Self {
         Event {
@@ -268,6 +281,7 @@ impl Default for Event<'_> {
             free: false,
             rule: None,
             except: Exceptions::default(),
+            extra: Exceptions::default(),
             origin: None,
             alarms: Alarms::default(),
             uid: "",
@@ -288,7 +302,8 @@ impl<'a> Event<'a> {
                 Zone::Named(_) => 2,
                 Zone::Rule(_) => 3,
             };
-            o.byte(form | u8::from(self.all_day) << 2 | u8::from(self.free) << 3)?;
+            let extra = u8::from(!self.extra.is_empty()) * HAS_EXTRA;
+            o.byte(form | u8::from(self.all_day) << 2 | u8::from(self.free) << 3 | extra)?;
             if !self.all_day {
                 put_zone(o, &self.zone)?;
             }
@@ -316,6 +331,7 @@ impl<'a> Event<'a> {
         o.field(TEXTS, self.place.as_bytes())?;
         o.field(6, self.except.0)?;
         o.field(7, self.other_rule.as_bytes())?;
+        o.field(8, self.extra.0)?;
         o.field(NOTES, self.notes.as_bytes())?;
         Ok(o.finish())
     }
@@ -345,6 +361,7 @@ impl<'a> Event<'a> {
                 5 => e.uid = text(b),
                 6 => e.except = Exceptions(b),
                 7 => e.other_rule = text(b),
+                8 => e.extra = Exceptions(b),
                 TITLES => e.title = text(b),
                 TEXTS => e.place = text(b),
                 NOTES => e.notes = text(b),
@@ -381,19 +398,33 @@ impl<'a> Event<'a> {
         (start, start + i64::from(self.length))
     }
 
+    pub fn repeats(&self) -> bool {
+        self.rule.is_some() || !self.extra.is_empty()
+    }
+
     /// The days on which the event happens, without its exceptions.
     pub fn days(&self, from: i32, until: i32, here: &ZoneRule) -> impl Iterator<Item = i32> + use<'a> {
         let (start, except) = (self.start, self.except);
+        let mut extra = self.extra.iter().map(|e| e.day).filter(move |d| (from..=until).contains(d)).peekable();
         let mut days = self.rule.map(|r| r.days(start, self.zone.rule(here)));
         if let Some(d) = &mut days {
             d.seek(from);
         }
         let mut single = days.is_none().then_some(start.day);
-        core::iter::from_fn(move || match &mut days {
+        let mut main = core::iter::from_fn(move || match &mut days {
             Some(d) => d.next_until(until),
             None => single.take().filter(|d| *d <= until),
         })
-        .filter(move |d| *d >= from && !except.contains(*d))
+        .filter(move |d| *d >= from)
+        .peekable();
+        // Both are in order; a day in both counts once.
+        core::iter::from_fn(move || {
+            let day = main.peek().into_iter().chain(extra.peek()).min().copied()?;
+            main.next_if_eq(&day);
+            while extra.next_if_eq(&day).is_some() {}
+            Some(day)
+        })
+        .filter(move |d| !except.contains(*d))
     }
 }
 
@@ -404,6 +435,7 @@ pub enum ReachKind {
     Email,
     /// The address of a mesh node.
     Mesh,
+    /// See [`Address`] for its value.
     Address,
     Web,
     Other,
@@ -442,6 +474,59 @@ impl Reach<'_> {
         o.bytes(head.finish())?;
         o.bytes(&[self.kind as u8, self.label as u8])?;
         o.bytes(self.value.as_bytes())
+    }
+}
+
+/// A postal address, the value of a [`ReachKind::Address`]. Stored as its
+/// parts with [`Address::SEPARATOR`] between them, the street first, so that
+/// an address typed as plain text is one that has only a street.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Address<'a> {
+    pub street: &'a str,
+    pub city: &'a str,
+    pub region: &'a str,
+    pub code: &'a str,
+    pub country: &'a str,
+    pub post_box: &'a str,
+    pub extra: &'a str,
+}
+
+impl<'a> Address<'a> {
+    pub const SEPARATOR: char = '\u{1f}';
+
+    pub fn parse(value: &'a str) -> Self {
+        let mut p = value.splitn(7, Self::SEPARATOR);
+        let mut next = || p.next().unwrap_or("");
+        Address {
+            street: next(),
+            city: next(),
+            region: next(),
+            code: next(),
+            country: next(),
+            post_box: next(),
+            extra: next(),
+        }
+    }
+
+    /// The form [`Address::parse`] reads.
+    pub fn write(&self, out: &mut impl core::fmt::Write) -> core::fmt::Result {
+        let parts = [self.street, self.city, self.region, self.code, self.country, self.post_box, self.extra];
+        let used = parts.iter().rposition(|p| !p.is_empty()).map_or(0, |i| i + 1);
+        for (i, p) in parts[..used].iter().enumerate() {
+            if i > 0 {
+                out.write_char(Self::SEPARATOR)?;
+            }
+            out.write_str(p)?;
+        }
+        Ok(())
+    }
+
+    /// The parts that are there, in the order they are shown in: a line each.
+    pub fn lines(&self) -> impl Iterator<Item = &'a str> + use<'a> {
+        [self.post_box, self.extra, self.street, self.city, self.region, self.code, self.country]
+            .into_iter()
+            .flat_map(str::lines)
+            .filter(|l| !l.is_empty())
     }
 }
 
@@ -502,6 +587,9 @@ pub struct Contact<'a> {
     pub family: &'a str,
     pub company: &'a str,
     pub nick: &'a str,
+    /// Before the name, like "Dr.", and behind it, like "Jr.".
+    pub prefix: &'a str,
+    pub suffix: &'a str,
     pub job: &'a str,
     pub reach: Reaches<'a>,
     pub birthday: Option<Birthday>,
@@ -517,6 +605,8 @@ impl Default for Contact<'_> {
             family: "",
             company: "",
             nick: "",
+            prefix: "",
+            suffix: "",
             job: "",
             reach: Reaches::List(&[]),
             birthday: None,
@@ -541,6 +631,8 @@ impl<'a> Contact<'a> {
             o.field(*tag, name.as_bytes())?;
         }
         o.field(3, self.uid.as_bytes())?;
+        o.field(TITLES + 4, self.prefix.as_bytes())?;
+        o.field(TITLES + 5, self.suffix.as_bytes())?;
         if let Some(b) = self.birthday {
             o.small(2, |o| {
                 o.bytes(&[b.month, b.day])?;
@@ -575,6 +667,8 @@ impl<'a> Contact<'a> {
                 0x41 => c.given = text(b),
                 0x42 => c.company = text(b),
                 0x43 => c.nick = text(b),
+                0x44 => c.prefix = text(b),
+                0x45 => c.suffix = text(b),
                 0x81 => c.job = text(b),
                 NOTES => c.notes = text(b),
                 _ => {}
@@ -728,6 +822,7 @@ mod tests {
             free: true,
             rule: Rule::parse("FREQ=MONTHLY;BYDAY=-1FR;COUNT=9"),
             except,
+            extra: Exceptions::default(),
             origin: Some(Origin { event: 0x0100_0007, day: 20_800 }),
             alarms,
             uid: "x@y",
@@ -757,6 +852,8 @@ mod tests {
             family: "Devi",
             company: "Lindqvist Instruments",
             nick: "P",
+            prefix: "",
+            suffix: "",
             job: "Engineer",
             reach: Reaches::List(&list),
             birthday: Some(Birthday { year: 0, month: 3, day: 3 }),
@@ -786,6 +883,21 @@ mod tests {
         let n = Note { text: "# Hut rules\nBoots off", uid: "u3" };
         check(n.encode(&mut b).unwrap());
         assert_eq!(n.title(), "Hut rules");
+        // Lines 7 and 8: extra days, and the parts of names and addresses.
+        let mut lines = stored.lines().skip(6);
+        let mut check = |b: &[u8]| assert_eq!(hex(b), lines.next().unwrap_or(""));
+        let mut y = [0; 8];
+        let extra = Exceptions::from_days(&[Exception { day: 20_850, changed: false }], &mut y).0;
+        let more = Event { extra, ..e };
+        check(more.encode(&mut b).unwrap());
+        let mut address = String::new();
+        let a = Address { street: "1 Hill Road", code: "AB1 2CD", ..Address::default() };
+        a.write(&mut address).unwrap();
+        let list = [Reach { kind: ReachKind::Address, label: Label::Home, value: &address }];
+        let titled = Contact { prefix: "Dr.", suffix: "Jr.", reach: Reaches::List(&list), ..Contact::default() };
+        check(titled.encode(&mut b).unwrap());
+        assert_eq!(Event::decode(&old(6)), Ok(more));
+        assert_eq!(Contact::decode(&old(7)), Ok(titled));
 
         // And reading them gives the same again.
         let bytes: Vec<Vec<u8>> = stored
@@ -814,7 +926,10 @@ mod tests {
         let mut ex = [0; 8];
         let except = Exceptions::default().with(Exception { day: 20_839, changed: true }, &mut ex).unwrap();
         let mut b = [0; 256];
-        let good = event(except).encode(&mut b).unwrap().to_vec();
+        let mut more = [0; 32];
+        let extra = [20_812, 20_815, 21_000].map(|day| Exception { day, changed: false });
+        let extra = Exceptions::from_days(&extra, &mut more).0;
+        let good = Event { extra, ..event(except) }.encode(&mut b).unwrap().to_vec();
         for _ in 0..100_000 {
             let mut b = good.clone();
             for _ in 0..=x.below(3) {

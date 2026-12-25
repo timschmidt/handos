@@ -24,7 +24,7 @@ for l in open(f"{dir}/out.txt"):
     uid, length, times, title, notes = l.rstrip("\n").split("\t")
     want[uid] = (int(length), [int(t) for t in times.split(",") if t], ast.literal_eval(title), ast.literal_eval(notes))
 
-n = 0
+n = extra = 0
 for e in icalendar.Calendar.from_ical(text).walk("VEVENT"):
     length, times, title, notes = want.pop(str(e["UID"]))
     assert str(e.get("SUMMARY", "")) == title, (title, e.get("SUMMARY"))
@@ -44,14 +44,19 @@ for e in icalendar.Calendar.from_ical(text).walk("VEVENT"):
         assert zone or not name, name
         start = start.replace(tzinfo=zone)
     # dateutil's own zones end in 2037; the ones read from the file do not.
-    if "RRULE" in e:
+    if "RRULE" in e or "RDATE" in e:
         s = rrule.rruleset()
-        s.rrule(rrule.rrulestr(e["RRULE"].to_ical().decode(), dtstart=start))
-        ex = e.get("EXDATE", [])
-        for x in ex if isinstance(ex, list) else [ex]:
-            v = x.to_ical().decode()
-            t = datetime.strptime(v.rstrip("Z"), "%Y%m%d" if day else "%Y%m%dT%H%M%S")
-            s.exdate(t.replace(tzinfo=start.tzinfo))
+        if "RRULE" in e:
+            s.rrule(rrule.rrulestr(e["RRULE"].to_ical().decode(), dtstart=start))
+        else:
+            s.rdate(start)
+        for name, add in ("EXDATE", s.exdate), ("RDATE", s.rdate):
+            ex = e.get(name, [])
+            for x in ex if isinstance(ex, list) else [ex]:
+                v = x.to_ical().decode()
+                t = datetime.strptime(v.rstrip("Z"), "%Y%m%d" if day else "%Y%m%dT%H%M%S")
+                add(t.replace(tzinfo=start.tzinfo))
+                extra += name == "RDATE"
         got = list(islice(s, 12))
     else:
         got = [start]
@@ -62,14 +67,17 @@ for e in icalendar.Calendar.from_ical(text).walk("VEVENT"):
     assert got == times, (str(e["UID"]), raw, e.get("RRULE"), got, times)
     n += 1
 assert not want
-print(n, "events agree with icalendar and dateutil")
+assert extra
+print(n, "events,", extra, "extra days among them, agree with icalendar and dateutil")
 
 for v in "34":
     rows = [[ast.literal_eval(f) for f in l.rstrip("\n").split("\t")] for l in open(f"{dir}/out{v}.txt")]
     cards = list(vobject.readComponents(open(f"{dir}/out{v}.vcf", newline="").read()))
     assert len(cards) == len(rows)
-    for c, (family, given, notes) in zip(cards, rows):
-        assert (c.n.value.family, c.n.value.given) == (family, given), (c.n.value, family, given)
+    for c, (family, given, notes, prefix, suffix, *address) in zip(cards, rows):
+        n, a = c.n.value, c.adr.value
+        assert (n.family, n.given, n.prefix, n.suffix) == (family, given, prefix, suffix), (n, family, given)
+        assert [a.street, a.city, a.region, a.code, a.country, a.box, a.extended] == address, (a, address)
         assert (c.note.value if hasattr(c, "note") else "") == notes
         assert c.tel.value == "+49 30 1234" and c.version.value == v + ".0"
         if v == "3":

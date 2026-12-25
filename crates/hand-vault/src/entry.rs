@@ -239,7 +239,7 @@ impl<'b> Entry<'b> {
     pub fn from_otp(buf: &'b mut [u8], text: &str) -> Result<Self, Error> {
         let mut e = Entry::new(buf, &Head::new(Kind::CODE, "", ""))?;
         let done = e.add_otp(text, true);
-        scrub::<DEEPER>();
+        scrub::<SHALLOW>();
         done?;
         Ok(e)
     }
@@ -248,7 +248,7 @@ impl<'b> Entry<'b> {
     /// account in it are left out.
     pub fn push_otp(&mut self, text: &str) -> Result<(), Error> {
         let done = self.add_otp(text, false);
-        scrub::<DEEPER>();
+        scrub::<SHALLOW>();
         done
     }
 
@@ -283,7 +283,7 @@ impl<'b> Entry<'b> {
     /// period, or the counter it was made from.
     pub fn code(&self, unix_time: u64) -> Option<(hand_otp::Code, hand_otp::Kind)> {
         let code = self.make_code(unix_time);
-        scrub::<DEEPER>();
+        scrub::<SHALLOW>();
         code
     }
 
@@ -399,8 +399,6 @@ impl<'b> Entry<'b> {
 }
 
 const SEALED_HEAD: usize = HEAD + OVERHEAD;
-/// Depth: 4 KB.
-const DEEPER: usize = 512;
 const CONTEXT_HEAD: &[u8] = b"entry head";
 const CONTEXT_BODY: &[u8] = b"entry body";
 

@@ -304,6 +304,12 @@ impl<'a> Texts<'a> {
     pub fn left(self) -> &'a mut [u8] {
         self.rest
     }
+
+    /// The same in two parts.
+    pub fn halves(self) -> (&'a mut [u8], &'a mut [u8]) {
+        let n = self.rest.len() / 2;
+        self.rest.split_at_mut(n)
+    }
 }
 
 pub(crate) struct Writer<'a> {

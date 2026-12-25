@@ -4,7 +4,7 @@
 //! from ([`Origin`]); that event lists the day as an exception.
 
 use crate::record::{Event, Exception, Exceptions, Kind, Origin};
-use crate::store::{Class, Env, Error, MAX_CONTENT, Store};
+use crate::store::{Class, Env, Error, MAX_CONTENT, MOST_AT_ONCE, Store};
 use embedded_storage_async::nor_flash::NorFlash;
 
 /// Work space for these changes, meant for PSRAM.
@@ -52,7 +52,8 @@ pub async fn change_occurrence<F: NorFlash>(
     }
     let mut event = Event::decode(content)?;
     let single = Event { rule: None, other_rule: "", origin: Some(Origin { event: id, day }), ..*changed };
-    let single = Event { except: Default::default(), uid: event.uid, ..single };
+    let none = Exceptions::default();
+    let single = Event { except: none, extra: none, uid: event.uid, ..single };
     event.except = event.except.with(Exception { day, changed: true }, &mut scratch.days)?;
     let class = Class { kind: Kind::EVENT, category: meta.category, private: meta.private };
     let (new, old) = (single.encode(&mut scratch.other)?, event.encode(&mut scratch.write)?);
@@ -61,6 +62,11 @@ pub async fn change_occurrence<F: NorFlash>(
 
 /// Delete an event the way its owner means it: a changed occurrence is gone
 /// for good, and a repeating event takes its changed occurrences along.
+///
+/// After a power cut a repeating event is there with all its changed
+/// occurrences or not at all (with more than [`MOST_AT_ONCE`] of them, some
+/// may be gone already). A changed occurrence may still be there; deleting it
+/// again finishes the work.
 pub async fn delete_event<F: NorFlash>(
     store: &mut Store<'_, F>,
     id: u32,
@@ -77,24 +83,28 @@ pub async fn delete_event<F: NorFlash>(
             Err(e) => return Err(e),
         }
     }
-    if has_changed {
-        let mut seq = 0;
-        while let Some((sector, s)) = store.next_sector(seq).await? {
-            let mut offset = 0;
-            let found = core::iter::from_fn(|| {
-                let (slot, content) = store.next_record(sector, &mut offset)?;
-                let of = Event::decode(content).ok().filter(|_| slot.kind() == Kind::EVENT).and_then(|e| e.origin);
-                Some((slot.id, of.is_some_and(|o| o.event == id)))
-            })
-            .find(|f| f.1);
-            match found {
-                // The same sector again: there may be more.
-                Some((id, _)) => store.delete(id, env).await?,
-                None => seq = s,
+    let mut ids = [0; MOST_AT_ONCE];
+    let mut n = 0;
+    let mut seq = 0;
+    while let Some((sector, s)) = if has_changed { store.next_sector(seq).await? } else { None } {
+        seq = s;
+        let mut offset = 0;
+        while let Some((slot, content)) = store.next_record(sector, &mut offset) {
+            let one = slot.kind() == Kind::EVENT
+                && Event::decode(content).is_ok_and(|e| e.origin.is_some_and(|o| o.event == id));
+            if one && n < ids.len() - 1 {
+                ids[n] = slot.id;
+                n += 1;
+            } else if one {
+                // Very many: these first, then look again from the start.
+                store.delete_all(&ids[..n], env).await?;
+                (n, seq) = (0, 0);
+                break;
             }
         }
     }
-    store.delete(id, env).await
+    ids[n] = id;
+    store.delete_all(&ids[..=n], env).await
 }
 
 /// `event` with the changed occurrences of `old` added to its exceptions:

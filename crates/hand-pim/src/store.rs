@@ -23,12 +23,13 @@
 //! Futures must run to their end. Dropping one keeps flash consistent, but
 //! the edit may come back at the next start.
 
-use crate::index::{ALARM, At, DELETED, Index, MARK, MULTI, PRIVATE, Slot, UNKNOWN};
-use crate::record::{Contact, Event, Kind, MAX_ALARMS, Malformed, NAME_TAGS, Note, Task, fields};
+use crate::index::{ALARM, At, Crowded, DELETED, Index, MARK, MULTI, PRIVATE, Phones, Slot, UNKNOWN};
+use crate::phone::Digits;
+use crate::record::{Contact, Event, Kind, Malformed, NAME_TAGS, Note, ReachKind, Task, fields, has_extra};
 use crate::rule::{End, Freq, Rule};
 use crate::seal::{KEY, NONCE, OVERHEAD, Sealer};
 use crate::text::fold_into;
-use crate::time::MIN_DAY;
+use crate::time::{MAX_DAY, MIN_DAY};
 use crate::wire::{NoSpace, text};
 use crate::zone::ZoneRule;
 use core::ops::Range;
@@ -69,8 +70,9 @@ pub const FIRST_ID: u32 = 1 << 24;
 pub enum Error {
     /// The flash driver reports an error, or what was written does not read back.
     Flash(NorFlashErrorKind),
-    /// No space left for this record. Deleting still works.
-    Full,
+    /// No space left for this record: so much is missing, and nothing has
+    /// been written. Deleting still works. See [`Store::fits`] to ask before.
+    Full(Room),
     /// Longer than [`MAX_CONTENT`], or than the buffer given.
     TooLong,
     NotFound,
@@ -102,6 +104,66 @@ impl From<NoSpace> for Error {
 fn flash_error(e: impl NorFlashError) -> Error {
     Error::Flash(e.kind())
 }
+
+/// Space in a store: what is left, what records take, or what is missing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Room {
+    /// Bytes of flash.
+    pub bytes: u32,
+    /// Places in the index: one a record, and one for each 750 bytes of a long one.
+    pub records: u32,
+    /// Bytes for the names of contacts in memory.
+    pub names: u32,
+}
+
+impl Room {
+    /// What a new record takes. An edit needs less.
+    pub fn of(class: Class, content: &[u8]) -> Room {
+        let extra = if class.private { OVERHEAD } else { 0 };
+        let mut name = [0; crate::index::MAX_NAME];
+        let names = if class.kind == Kind::CONTACT { contact_entry(content, false, &mut name).2 } else { 0 };
+        name.zeroize();
+        let (parts, bytes) = if content.len() <= BODY {
+            (0, aligned(FRAME_HEAD + extra + content.len()))
+        } else {
+            let rest = content.len() - INLINE;
+            let parts = pieces(rest);
+            let part = |i| aligned(FRAME_HEAD + extra + share(&(0..rest), parts, i).len());
+            (parts, aligned(FRAME_HEAD + 1 + 2 * parts + extra + INLINE) + (0..parts).map(part).sum::<usize>())
+        };
+        Room { bytes: bytes as u32, records: 1 + parts as u32, names: names as u32 }
+    }
+
+    /// Both together.
+    pub fn and(self, other: Room) -> Room {
+        Room {
+            bytes: self.bytes.saturating_add(other.bytes),
+            records: self.records.saturating_add(other.records),
+            names: self.names.saturating_add(other.names),
+        }
+    }
+
+    /// What is missing if `self` is needed and `left` is there.
+    fn beyond(self, left: Room) -> Result<(), Error> {
+        let missing = Room {
+            bytes: self.bytes.saturating_sub(left.bytes),
+            records: self.records.saturating_sub(left.records),
+            names: self.names.saturating_sub(left.names),
+        };
+        if missing == Room::default() { Ok(()) } else { Err(Error::Full(missing)) }
+    }
+}
+
+/// How many parts a text is cut into.
+fn pieces(n: usize) -> usize {
+    if n <= BODY { n.min(1) } else { n.div_ceil(PART) }
+}
+
+/// See [`Store::delete_all`].
+pub const MOST_AT_ONCE: usize = (BODY - 1) / 4;
+
+/// Places in the index kept for the store's own records.
+const OWN_SLOTS: usize = 3;
 
 /// What the store needs from outside when it writes.
 pub trait Env {
@@ -156,8 +218,9 @@ pub struct Memory<'m> {
 }
 
 /// [`Memory`] in one piece. `SLOTS`: records, deletion marks and parts of
-/// long records. `BUCKETS`: a power of two above `SLOTS`, better 1.5 times.
-/// `SECTORS`: partition size / 4096. `NAMES`: about 30 bytes a contact.
+/// long records. `BUCKETS`: more than `SLOTS`, better a third more: a search
+/// looks at 8 places at worst on average then, at 4 with half more.
+/// `SECTORS`: partition size / 4096. `NAMES`: about 32 bytes a contact.
 pub struct Arena<const SLOTS: usize, const BUCKETS: usize, const SECTORS: usize, const NAMES: usize> {
     slots: [Slot; SLOTS],
     buckets: [u16; BUCKETS],
@@ -190,7 +253,8 @@ pub struct Report {
     pub damaged_sectors: u32,
     /// Parts of long records that are missing.
     pub lost_parts: u32,
-    /// A change of two records that was cut half way has been taken back.
+    /// A change of two records that was cut half way has been taken back, or
+    /// a deletion of several has been finished.
     pub undone: bool,
 }
 
@@ -391,22 +455,34 @@ fn bound(id: u32, part: u16, kind: u8, table: &[u8], out: &mut [u8; 8 + 1 + 2 * 
 }
 
 /// For lists and searches, by kind:
-/// - event: first and last minute since 1970 it can touch
-/// - contact: place of its name, first four letters for sorting
-/// - task: due day counted from 1600, priority (1 to 4)
+/// - event: first and last day since 1970 on which it can happen
+/// - contact: place of its name and phone numbers
+/// - task: due day and priority
 /// - note: time of the last change
 ///
 /// A deletion mark has its change counter.
 #[derive(Clone, Copy)]
-struct Keys {
-    k0: u32,
-    k1: u32,
+struct Key {
+    key: u32,
     flags: u8,
 }
 
-/// Minutes since 1970, within what a `u32` holds.
-pub(crate) fn minute(t: i64) -> u32 {
-    (t.div_euclid(60)).clamp(0, i64::from(UNKNOWN - 2)) as u32
+/// Two moments as days since 1970, in one number. What lies outside of 1970
+/// to 2149 counts as the nearest day within.
+pub(crate) fn days_key(from: i64, to: i64) -> u32 {
+    let day = |t: i64| t.div_euclid(crate::time::DAY).clamp(0, 0xfffe) as u32;
+    day(from) << 16 | day(to)
+}
+
+pub(crate) fn span_of(key: u32) -> (u32, u32) {
+    (key >> 16, key & 0xffff)
+}
+
+/// Sorts by due day, then by priority; no day comes last.
+pub(crate) fn due_key(due: Option<i32>, priority: u8) -> u32 {
+    const { assert!((MAX_DAY - MIN_DAY) < 0x3f_ffff) };
+    let day = due.map_or(0x3f_ffff, |d| (d.clamp(MIN_DAY, MAX_DAY) - MIN_DAY) as u32);
+    day << 3 | u32::from(if priority == 0 { 4 } else { priority & 7 })
 }
 
 /// An upper bound for the last day of a rule, if one is easy to give.
@@ -429,21 +505,39 @@ fn last_day(rule: &Rule, start: i32) -> Option<i32> {
     }
 }
 
-fn event_keys(e: &Event) -> Keys {
+fn event_key(e: &Event, content: &[u8], long: bool) -> Key {
     let (start, end) = e.span(e.start.day, &ZoneRule::UTC);
-    let mut keys = Keys { k0: minute(start), k1: minute(end + 59), flags: 0 };
+    let end_of = |day: i32| (i64::from(day) + 2) * crate::time::DAY + i64::from(e.length);
+    let more = has_extra(content);
+    let mut last = Some(end);
     if let Some(r) = &e.rule {
-        keys.flags |= MARK;
-        keys.k1 = match last_day(r, e.start.day) {
-            Some(d) => minute((i64::from(d) + 2) * crate::time::DAY + i64::from(e.length)),
-            None => UNKNOWN - 1,
-        };
+        last = last_day(r, e.start.day).map(end_of);
     }
+    let mut first = start;
+    if more {
+        // Of a long record the days may lie beyond the part at hand.
+        let days = || e.extra.iter().map(|d| d.day);
+        first = if long { i64::MIN } else { days().min().map_or(start, |d| start.min(end_of(d - 4))) };
+        last = last.filter(|_| !long).map(|l| days().max().map_or(l, |d| l.max(end_of(d))));
+    }
+    let mut flags = if e.rule.is_some() || more { MARK } else { 0 };
     if !e.alarms.as_slice().is_empty() {
-        keys.flags |= ALARM;
+        flags |= ALARM;
     }
-    const { assert!(MAX_ALARMS > 0) };
-    keys
+    Key { key: days_key(first, last.unwrap_or(i64::MAX)), flags }
+}
+
+/// The names of a contact, folded and in the order lists are sorted by, and
+/// its phone numbers; also the room the two take in memory.
+fn contact_entry(content: &[u8], long: bool, name: &mut [u8; crate::index::MAX_NAME]) -> (usize, Phones, usize) {
+    let mut phones = Phones::default();
+    if let Ok(c) = Contact::decode(content) {
+        c.reach.iter().filter(|r| r.kind == ReachKind::Phone).for_each(|r| phones.add(&Digits::new(r.value)));
+    }
+    // Some may lie beyond the first part.
+    phones.more |= long;
+    let n = contact_name(content, name);
+    (n, phones, Index::entry_len(&name[..n], &phones))
 }
 
 fn contact_name(content: &[u8], out: &mut [u8; crate::index::MAX_NAME]) -> usize {
@@ -559,7 +653,11 @@ impl<'m, F: NorFlash> Store<'m, F> {
         s.read_heads(&mut report).await?;
         s.read_parts(&mut report).await?;
         s.live = s.sectors.iter().map(|s| usize::from(s.live)).sum();
-        report.undone = s.finish_intent().await?;
+        report.undone = match s.finish_intent().await {
+            // Better an edit half done than a store that does not open.
+            Err(Error::Full(_)) => false,
+            r => r?,
+        };
         s.purging = s.saved.purge > 0;
         Ok((s, report))
     }
@@ -631,10 +729,10 @@ impl<'m, F: NorFlash> Store<'m, F> {
                 let at = At::new(i, f.offset, f.len);
                 let mut slot = slot_of(&f, at);
                 if !slot.is(PRIVATE) {
-                    set_keys(&mut self.index, &mut slot, content, f.modified).map_err(|_| Error::Memory)?;
+                    set_key(&mut self.index, &mut slot, content, f.modified).map_err(|_| Error::Memory)?;
                 } else if slot.kind() == Kind::NOTE && !slot.is(DELETED) {
                     // No secret, and the list of notes is sorted by it.
-                    slot.k0 = f.modified;
+                    slot.key = f.modified;
                 }
                 let old = self.index.insert(slot).map_err(|_| Error::Memory)?;
                 self.sectors[i].live += at.len() as u16;
@@ -654,7 +752,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
             let Some(slot) = self.index.get(i).copied().filter(|s| s.is(MULTI)) else { continue };
             let table = self.load(&slot, false).await?.table;
             for name in names_in(&self.work.sector[table]) {
-                self.index.insert(Slot { id: slot.id, part: name, ..Slot::EMPTY }).map_err(|_| Error::Memory)?;
+                self.index.insert(Slot::of_part(slot.id, name, At::NONE)).map_err(|_| Error::Memory)?;
             }
         }
         let mut seq = 0;
@@ -674,14 +772,15 @@ impl<'m, F: NorFlash> Store<'m, F> {
                 }
             }
         }
-        report.lost_parts = self.index.slots().iter().filter(|s| s.at == At::NONE).count() as u32;
+        report.lost_parts = self.index.slots().iter().filter(|s| { s.at } == At::NONE).count() as u32;
         Ok(())
     }
 
     /// Note that a slot's frame is now at `at`.
     fn place(&mut self, slot: usize, at: At) {
         let Some(s) = self.index.get_mut(slot) else { return };
-        let old = core::mem::replace(&mut s.at, at);
+        let old = s.at;
+        s.at = at;
         self.count(at, old);
     }
 
@@ -700,7 +799,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
 
     /// Read one frame into the work buffer and check it; `open` also unseals it.
     async fn load(&mut self, slot: &Slot, open: bool) -> Result<Loaded, Error> {
-        if slot.at == At::NONE {
+        if { slot.at } == At::NONE {
             return Err(Error::Damaged);
         }
         let (sector, offset, len) = (slot.at.sector(), slot.at.offset(), slot.at.len());
@@ -710,7 +809,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
         for _ in 0..2 {
             let to = self.work.sector.get_mut(offset..offset + len).ok_or(Error::Damaged)?;
             self.flash.read((sector * SECTOR + offset) as u32, to).await.map_err(flash_error)?;
-            frame = Frame::at(&self.work.sector, offset, seq).filter(|f| f.id == slot.id && f.part() == slot.part);
+            frame = Frame::at(&self.work.sector, offset, seq).filter(|f| f.id == slot.id && f.part() == slot.part());
             if frame.is_some() {
                 break;
             }
@@ -808,7 +907,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
     pub async fn add(&mut self, class: Class, content: &[u8], env: &mut impl Env) -> Result<u32, Error> {
         let id = self.next_id;
         if (id + 1) >> 24 != id >> 24 {
-            return Err(Error::Full);
+            return Err(Error::Full(Room { records: 1, ..Room::default() }));
         }
         self.write(id, class, false, content, env.now(), env).await?;
         Ok(id)
@@ -848,7 +947,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
         if let Some(s) = self.index.get_mut(i) {
             s.category = category;
             if s.kind() == Kind::NOTE {
-                s.k0 = now;
+                s.key = now;
             }
         }
         self.epoch = self.epoch.wrapping_add(1);
@@ -911,15 +1010,24 @@ impl<'m, F: NorFlash> Store<'m, F> {
         let gone = |n: &&u16| !plan.names[..plan.count].contains(n);
         let parts = old_parts.iter().filter(gone).filter_map(|n| self.index.get(self.index.find(id, *n)?));
         let freed = old.map_or(0, |o| o.at.len()) + parts.map(|s| s.at.len()).sum::<usize>();
-        let too_much = !deleted && self.live + need > self.limit() + freed;
-        if too_much || self.index.room() < plan.new.len() + usize::from(old.is_none()) {
-            return Err(Error::Full);
+        // The store's own records are few and small, and keep others whole.
+        let own = class.kind == Kind::SYSTEM && id > u32::from(u8::MAX) && id < FIRST_ID;
+        let records = (plan.new.len() + usize::from(old.is_none())) as u32;
+        let needed = Room { bytes: if deleted || own { 0 } else { need as u32 }, records, names: 0 };
+        let left = Room {
+            bytes: (self.limit() + freed).saturating_sub(self.live) as u32,
+            records: self.index.room().saturating_sub(if own { 0 } else { OWN_SLOTS }) as u32,
+            names: 0,
+        };
+        needed.beyond(left)?;
+        if class.kind == Kind::CONTACT && !deleted {
+            let mut name = [0; crate::index::MAX_NAME];
+            let entry = contact_entry(inline, long, &mut name).2;
+            name.zeroize();
+            let full = |c: Crowded| Error::Full(Room { names: c.0 as u32, ..Room::default() });
+            self.index.names_room(entry).map_err(full)?;
         }
-        let mut name = [0; crate::index::MAX_NAME];
-        let name_len = if class.kind == Kind::CONTACT { contact_name(inline, &mut name) } else { 0 };
-        self.index.names_room(name_len).map_err(|_| Error::Full)?;
-        name.zeroize();
-        self.make_room(need, if deleted { 1 } else { RESERVE }).await?;
+        self.make_room(need, if deleted || own { 1 } else { RESERVE }).await?;
 
         let mut nonce = [0; NONCE];
         if sealed {
@@ -955,7 +1063,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
         // It counts from here on.
         let f = Frame { offset: 0, len, tag, category: class.category, id, change, modified: now };
         let mut slot = slot_of(&f, at);
-        set_keys(&mut self.index, &mut slot, inline, now).map_err(|_| Error::Memory)?;
+        set_key(&mut self.index, &mut slot, inline, now).map_err(|_| Error::Memory)?;
         let old = self.index.insert(slot).map_err(|_| Error::Memory)?;
         self.count(at, old.map_or(At::NONE, |o| o.at));
         for n in old_parts.iter().filter(|n| !plan.names[..plan.count].contains(n)) {
@@ -965,7 +1073,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
         }
         for (i, at) in places[..plan.new.len()].iter().enumerate() {
             let part = plan.names[plan.new.start + i];
-            let old = self.index.insert(Slot { id, part, at: *at, ..Slot::EMPTY }).map_err(|_| Error::Memory)?;
+            let old = self.index.insert(Slot::of_part(id, part, *at)).map_err(|_| Error::Memory)?;
             self.count(*at, old.map_or(At::NONE, |o| o.at));
         }
         if id >> 24 == self.next_id >> 24 {
@@ -1010,7 +1118,6 @@ impl<'m, F: NorFlash> Store<'m, F> {
                 j += 1;
             }
         }
-        let pieces = |n: usize| if n <= BODY { n.min(1) } else { n.div_ceil(PART) };
         if i + pieces(to - from) + old.len() - j > MAX_PARTS {
             (i, j, from, to) = (0, old.len(), 0, rest.len());
         }
@@ -1116,7 +1223,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
         for _ in 0..3 {
             let free = self.sectors.iter().enumerate().filter(|(_, s)| s.state != State::Log);
             let next = free.min_by_key(|(_, s)| (s.state == State::Dirty, s.erases)).map(|(i, _)| i);
-            let i = next.ok_or(Error::Full)?;
+            let i = next.ok_or(Error::Full(Room { bytes: SECTOR as u32, ..Room::default() }))?;
             // An erase that was cut can leave the header of a free sector with
             // old bytes behind it, so its state alone is not to be trusted.
             if self.sectors[i].state == State::Dirty || !self.is_blank(i).await? {
@@ -1191,7 +1298,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
             }
             // Beyond this the space that is left is too scattered to be worth it.
             if steps >= 24 * (sectors + 1) || !self.collect(false).await? {
-                return Err(Error::Full);
+                return Err(Error::Full(Room { bytes: bytes as u32, ..Room::default() }));
             }
             steps += 1;
         }
@@ -1218,7 +1325,11 @@ impl<'m, F: NorFlash> Store<'m, F> {
         self.turn = self.turn.wrapping_add(1);
         let oldest = oldest || (self.turn.is_multiple_of(4) && self.stale());
         let Some(v) = self.victim(oldest) else { return Ok(false) };
-        if self.free == 0 || (!oldest && usize::from(self.sectors[v].live) + 40 > USABLE) {
+        let live = usize::from(self.sectors[v].live);
+        // After bad writes there may be no free sector left, but often there
+        // is room in the open one.
+        let fits = self.free > 0 || live <= self.open.map_or(0, |(_, o)| SECTOR - o);
+        if !fits || (!oldest && live + 40 > USABLE) {
             return Ok(false);
         }
         self.collected += 1;
@@ -1251,8 +1362,8 @@ impl<'m, F: NorFlash> Store<'m, F> {
         while let Some(f) = Frame::next(&self.work.sector, &mut offset, seq, &mut bad) {
             let at = At::new(v, f.offset, f.len);
             let Some(i) = self.index.find(f.id, f.part()) else { continue };
-            let Some(slot) = self.index.get(i).copied().filter(|s| s.at == at) else { continue };
-            if may_purge && slot.is(DELETED) && slot.k0 <= self.saved.purge && !self.earlier(&f, seq) {
+            let Some(slot) = self.index.get(i).copied().filter(|s| { s.at } == at) else { continue };
+            if may_purge && slot.is(DELETED) && slot.key <= self.saved.purge && !self.earlier(&f, seq) {
                 // The counters must not fall back when their last holder goes.
                 self.save_state().await?;
                 self.index.remove(f.id, 0);
@@ -1280,13 +1391,13 @@ impl<'m, F: NorFlash> Store<'m, F> {
     fn drop_unreadable(&mut self, v: usize) {
         let mut i = 0;
         while let Some(s) = self.index.get(i).copied() {
-            if s.at == At::NONE || s.at.sector() != v {
+            if { s.at } == At::NONE || s.at.sector() != v {
                 i += 1;
                 continue;
             }
             self.lost += 1;
             self.epoch = self.epoch.wrapping_add(1);
-            if s.part == 0 {
+            if !s.is_part() {
                 // The last slot moves here and is looked at next.
                 self.index.remove(s.id, 0);
                 self.count(At::NONE, s.at);
@@ -1307,9 +1418,10 @@ impl<'m, F: NorFlash> Store<'m, F> {
             return Ok(true);
         }
         if self.purging && self.free > RESERVE {
-            let due = |s: &Slot| s.part == 0 && s.is(DELETED) && s.k0 <= self.saved.purge;
-            self.purging = self.index.slots().iter().any(due) && self.collect(true).await?;
-            if self.purging {
+            let due = |s: &Slot| s.is(DELETED) && s.key <= self.saved.purge;
+            self.purging = self.index.slots().iter().any(due);
+            // Marks in the open sector have to wait until it is full.
+            if self.purging && self.collect(true).await? {
                 return Ok(true);
             }
         }
@@ -1371,7 +1483,10 @@ impl<'m, F: NorFlash> Store<'m, F> {
         env: &mut impl Env,
     ) -> Result<u32, Error> {
         let slot = self.slot(other)?;
-        let before = self.meta(other).await?.change;
+        let (before, there) = self.taken(&slot).await?;
+        let class_other = Class { kind: slot.kind(), category: slot.category, private: slot.is(PRIVATE) };
+        let needed = Room::of(class, content).and(Room::of(class_other, other_content));
+        needed.beyond(self.room().and(there))?;
         let id = self.next_id;
         // Written first: if this is still there at the next start, and the
         // other record has not changed, the new one is taken back.
@@ -1381,7 +1496,6 @@ impl<'m, F: NorFlash> Store<'m, F> {
         }
         let system = Class::new(Kind::SYSTEM);
         self.write(INTENT_ID, system, false, &intent, 0, env).await?;
-        let class_other = Class { kind: slot.kind(), category: slot.category, private: slot.is(PRIVATE) };
         let mut done = self.add(class, content, env).await;
         if done.is_ok()
             && let Err(e) = self.put(other, class_other, other_content, env).await
@@ -1393,12 +1507,74 @@ impl<'m, F: NorFlash> Store<'m, F> {
         done
     }
 
+    /// The change counter of a record, and the room it takes.
+    async fn taken(&mut self, slot: &Slot) -> Result<(u32, Room), Error> {
+        let l = self.load(slot, false).await?;
+        let (names, count) = self.names(&l);
+        let parts = names[..count].iter().filter_map(|n| self.index.get(self.index.find(slot.id, *n)?));
+        let bytes = slot.at.len() + parts.map(|s| s.at.len()).sum::<usize>();
+        Ok((l.frame.change, Room { bytes: bytes as u32, records: 1 + count as u32, names: 0 }))
+    }
+
+    /// Delete several records: all of them or none. More than [`MOST_AT_ONCE`]
+    /// go in several such steps, in the order given. Ids that are not there
+    /// are passed over.
+    pub async fn delete_all(&mut self, ids: &[u32], env: &mut impl Env) -> Result<(), Error> {
+        let system = Class::new(Kind::SYSTEM);
+        for ids in ids.chunks(MOST_AT_ONCE) {
+            let mut list = [0; BODY];
+            for (to, id) in list[1..].as_chunks_mut::<4>().0.iter_mut().zip(ids) {
+                *to = id.to_le_bytes();
+            }
+            // Written first: what is on it is deleted at the next start, if
+            // this does not get so far.
+            if ids.len() > 1 {
+                let all = (ids.len() + 1) * aligned(FRAME_HEAD) + aligned(FRAME_HEAD + 1 + 4 * ids.len());
+                self.make_room(all, 1).await?;
+                self.write(INTENT_ID, system, false, &list[..1 + 4 * ids.len()], 0, env).await?;
+            }
+            for id in ids {
+                match self.delete(*id, env).await {
+                    Ok(()) | Err(Error::NotFound) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            if ids.len() > 1 {
+                self.write(INTENT_ID, system, true, &[], 0, env).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The end of [`Store::delete_all`] after a restart.
+    async fn finish_deleting(&mut self, list: &[u8], intent: u32) -> Result<bool, Error> {
+        for id in list.get(1..).unwrap_or(&[]).as_chunks::<4>().0 {
+            let id = u32::from_le_bytes(*id);
+            if self.slot(id).is_err() {
+                continue;
+            }
+            match self.meta(id).await {
+                // Written after the list, so it was not meant.
+                Ok(m) if m.change > intent => {}
+                Err(e @ Error::Flash(_)) => return Err(e),
+                _ => self.delete(id, &mut NoEnv).await?,
+            }
+        }
+        self.write(INTENT_ID, Class::new(Kind::SYSTEM), true, &[], 0, &mut NoEnv).await?;
+        Ok(true)
+    }
+
     async fn finish_intent(&mut self) -> Result<bool, Error> {
-        let mut b = [0; 12];
+        let mut b = [0; BODY];
         let (id, at) = match self.read(INTENT_ID, &mut b).await {
             Ok((m, content)) if content.len() == 12 => (u32_at(content, 0), m.change),
+            // A list of ids is never 12 bytes long.
+            Ok((m, content)) => {
+                let (n, change) = (content.len(), m.change);
+                return self.finish_deleting(&b[..n], change).await;
+            }
             Err(e @ Error::Flash(_)) => return Err(e),
-            _ => return Ok(false),
+            Err(_) => return Ok(false),
         };
         let mut change = [None; 2];
         for (c, id) in change.iter_mut().zip([id, u32_at(&b, 4)]) {
@@ -1437,7 +1613,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
                 l => l?,
             };
             let content = &self.work.sector[l.body];
-            set_keys(&mut self.index, &mut slot, content, l.frame.modified).map_err(|_| Error::Memory)?;
+            set_key(&mut self.index, &mut slot, content, l.frame.modified).map_err(|_| Error::Memory)?;
             if let Some(s) = self.index.get_mut(i) {
                 *s = slot;
             }
@@ -1459,8 +1635,8 @@ impl<'m, F: NorFlash> Store<'m, F> {
         }
     }
 
-    /// Forget the key and everything read with it. Alarms of private events
-    /// are not found while locked: ask for the next ones before.
+    /// Forget the key and everything read with it. No private alarm rings
+    /// after this; to keep the next ones, use [`crate::query::KeptAlarms::lock`].
     pub fn lock(&mut self) {
         self.key = None;
         self.index.forget_private();
@@ -1497,8 +1673,25 @@ impl<'m, F: NorFlash> Store<'m, F> {
     /// order holds only while nothing is changed.
     pub fn nth(&self, n: usize) -> Option<Listed> {
         let s = self.index.get(n)?;
-        let own = s.part == 0 && (s.id >= FIRST_ID || (1..256).contains(&s.id));
+        let own = !s.is_part() && (s.id >= FIRST_ID || (1..256).contains(&{ s.id }));
         Some(Listed { id: s.id, kind: s.kind(), deleted: s.is(DELETED), private: s.is(PRIVATE), record: own })
+    }
+
+    /// The room that is left. Show the owner how full the store is long
+    /// before this is nothing.
+    pub fn room(&self) -> Room {
+        Room {
+            bytes: self.limit().saturating_sub(self.live) as u32,
+            records: self.index.room().saturating_sub(OWN_SLOTS) as u32,
+            names: self.index.names_left() as u32,
+        }
+    }
+
+    /// Whether so much more fits; if not, the error says how much is missing.
+    /// Ask this before work of many steps, like an import: add up
+    /// [`Room::of`] for all of it.
+    pub fn fits(&self, needed: Room) -> Result<(), Error> {
+        needed.beyond(self.room())
     }
 
     /// How many records of a kind there are.
@@ -1519,6 +1712,11 @@ impl<'m, F: NorFlash> Store<'m, F> {
     #[cfg(test)]
     pub(crate) fn flash(&self) -> &F {
         &self.flash
+    }
+
+    #[cfg(test)]
+    pub(crate) fn flash_mut(&mut self) -> &mut F {
+        &mut self.flash
     }
 
     pub fn usage(&self) -> Usage {
@@ -1556,7 +1754,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
             let f = Frame::next(&self.work.sector, offset, seq, &mut false)?;
             let at = At::new(i, f.offset, f.len);
             let Some(slot) = self.index.head(f.id).copied() else { continue };
-            if !f.is_head() || slot.at != at || !slot.alive() || (slot.is(PRIVATE) && self.key.is_none()) {
+            if !f.is_head() || { slot.at } != at || !slot.alive() || (slot.is(PRIVATE) && self.key.is_none()) {
                 continue;
             }
             let table = f.table(&self.work.sector);
@@ -1624,8 +1822,9 @@ fn share(all: &Range<usize>, n: usize, i: usize) -> Range<usize> {
 
 fn slot_of(f: &Frame, at: At) -> Slot {
     let kind = f.tag & (7 | PRIVATE | DELETED | MULTI);
-    let k0 = if kind & DELETED != 0 { f.change } else { UNKNOWN };
-    Slot { id: f.id, at, part: 0, kind, category: f.category, k0, k1: UNKNOWN }
+    let deleted = kind & DELETED != 0;
+    let kind = if deleted { kind & !MULTI } else { kind };
+    Slot { id: f.id, at, key: if deleted { f.change } else { UNKNOWN }, kind, category: f.category }
 }
 
 fn meta_of(f: &Frame) -> Meta {
@@ -1641,31 +1840,30 @@ fn meta_of(f: &Frame) -> Meta {
 }
 
 /// Fill in what lists and searches need. `content` may be the first part of a long record.
-fn set_keys(ix: &mut Index, slot: &mut Slot, content: &[u8], modified: u32) -> Result<(), crate::index::Crowded> {
-    if slot.is(DELETED) {
+fn set_key(ix: &mut Index, slot: &mut Slot, content: &[u8], modified: u32) -> Result<(), Crowded> {
+    if !slot.alive() {
         return Ok(());
     }
-    let unknown = Keys { k0: UNKNOWN, k1: UNKNOWN, flags: 0 };
-    let keys = match slot.kind() {
-        Kind::EVENT => Event::decode(content).map_or(unknown, |e| event_keys(&e)),
+    let long = slot.is(MULTI);
+    let unknown = Key { key: UNKNOWN, flags: 0 };
+    let key = match slot.kind() {
+        Kind::EVENT => Event::decode(content).map_or(unknown, |e| event_key(&e, content, long)),
         Kind::CONTACT => {
             let mut name = [0; crate::index::MAX_NAME];
-            let n = contact_name(content, &mut name);
-            let first = [0, 1, 2, 3].map(|i| if i < n { name[i] } else { 0 });
-            let k0 = if n == 0 { UNKNOWN } else { ix.add_name(slot.id, &name[..n])? };
+            let (n, phones, _) = contact_entry(content, long, &mut name);
+            let key = ix.add_name(slot.id, &name[..n], &phones)?;
             name.zeroize();
             let star = Contact::decode(content).is_ok_and(|c| c.star);
-            Keys { k0, k1: u32::from_be_bytes(first), flags: if star { MARK } else { 0 } }
+            Key { key, flags: if star { MARK } else { 0 } }
         }
-        Kind::TASK => Task::decode(content).map_or(unknown, |t| Keys {
-            k0: t.due.map_or(UNKNOWN - 1, |d| (d - MIN_DAY) as u32),
-            k1: if t.priority == 0 { 4 } else { u32::from(t.priority) },
+        Kind::TASK => Task::decode(content).map_or(unknown, |t| Key {
+            key: due_key(t.due, t.priority),
             flags: if t.done.is_some() { MARK } else { 0 } | if t.remind.is_some() { ALARM } else { 0 },
         }),
-        Kind::NOTE => Note::decode(content).map_or(unknown, |_| Keys { k0: modified, ..unknown }),
+        Kind::NOTE => Note::decode(content).map_or(unknown, |_| Key { key: modified, ..unknown }),
         _ => unknown,
     };
-    (slot.k0, slot.k1) = (keys.k0, keys.k1);
-    slot.kind |= keys.flags;
+    slot.key = key.key;
+    slot.kind |= key.flags;
     Ok(())
 }

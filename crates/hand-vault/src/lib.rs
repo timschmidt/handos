@@ -12,6 +12,8 @@
 #![forbid(unsafe_code)]
 
 pub mod csv;
+#[cfg(all(test, target_os = "linux"))]
+mod depth_tests;
 pub mod entry;
 pub mod export;
 pub mod generate;

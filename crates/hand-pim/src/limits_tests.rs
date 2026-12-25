@@ -86,12 +86,12 @@ fn here() -> ZoneRule {
 }
 
 /// An arena too large for the stack of a test.
-struct Room(Vec<crate::index::Slot>, Vec<u16>, Vec<Sector>, Vec<u8>, Box<Work>);
+struct Ram(Vec<crate::index::Slot>, Vec<u16>, Vec<Sector>, Vec<u8>, Box<Work>);
 
-impl Room {
+impl Ram {
     fn new(slots: usize, buckets: usize, sectors: usize, names: usize) -> Self {
         let slots = vec![crate::index::Slot::EMPTY; slots];
-        Room(slots, vec![0; buckets], vec![Sector::NEW; sectors], vec![0; names], Box::new(Work::NEW))
+        Ram(slots, vec![0; buckets], vec![Sector::NEW; sectors], vec![0; names], Box::new(Work::NEW))
     }
 
     fn memory(&mut self) -> Memory<'_> {
@@ -119,84 +119,64 @@ fn cost(s: &mut S, before: &mut (u64, u64, u64)) -> (u64, u64, u64) {
     d
 }
 
-/// All three numbers of the plan at once, which takes a larger partition.
+/// The planned numbers in the partition of 5 MB, and notes until it is full.
 #[test]
-fn the_planned_numbers() {
-    let mut arena = Room::new(60_000, 65_536, 3584, 400_000);
-    let mut env = TestEnv::new();
-    let mut x = Random(41);
-    let mut b = vec![0; MAX_CONTENT];
-    let mut s = run(Store::mount(formatted(3584), arena.memory(), 1)).unwrap().0;
-    let mut sizes = [0; 3];
-    for i in 0..20_000 {
-        let c = event(&mut x, i, &mut b);
-        sizes[0] += c.len();
-        run(s.add(Class::new(Kind::EVENT), c, &mut env)).unwrap();
-        if i % 2 == 0 {
-            let c = contact(&mut x, i, &mut b);
-            sizes[1] += c.len();
-            run(s.add(Class::new(Kind::CONTACT), c, &mut env)).unwrap();
-        }
-        if i % 4 == 0 {
-            // One in fifty is as long as can be, the others up to 2 KB.
-            let n = if i % 200 == 0 { 32 * 1024 - 20 } else { 100 + x.below(1900) };
-            let text = words(&mut x, n);
-            sizes[2] += text.len();
-            let c = Note { text: &text, uid: "" }.encode(&mut b).unwrap();
-            run(s.add(Class::new(Kind::NOTE), c, &mut env)).unwrap();
-        }
-    }
-    let u = s.usage();
-    println!("events {} contacts {} notes {} bytes on average", sizes[0] / 20_000, sizes[1] / 10_000, sizes[2] / 5000);
-    println!("{u:?}");
-    let f = s.flash().clone();
-    let before = (f.reads, f.read_bytes);
-    let (s, r) = run(Store::mount(f, arena.memory(), 1)).unwrap();
-    assert_eq!(r, Report::default());
-    let f = s.flash();
-    println!("start: {} reads, {} KB", f.reads - before.0, (f.read_bytes - before.1) / 1024);
-    for (k, n) in [(Kind::EVENT, 20_000), (Kind::CONTACT, 10_000), (Kind::NOTE, 5000)] {
-        assert_eq!(s.count_of(k), n);
-    }
+fn five_megabytes() {
+    const SECTORS: usize = 1280;
+    let mut arena = Ram::new(36_000, 48_000, SECTORS, 330_000);
     println!("memory {} KB", arena.kilobytes());
-}
-
-/// The numbers proposed for the partition of 3 MB.
-#[test]
-fn three_megabytes() {
-    let mut arena = Room::new(24_000, 32_768, 768, 160_000);
     let mut env = TestEnv::new();
     let mut x = Random(42);
     let mut b = vec![0; MAX_CONTENT];
-    let mut s = run(Store::mount(formatted(768), arena.memory(), 1)).unwrap().0;
-    let mut ids = Vec::new();
-    for i in 0..10_000 {
-        let c = event(&mut x, i, &mut b);
-        ids.push(run(s.add(Class::new(Kind::EVENT), c, &mut env)).unwrap());
+    let mut s = run(Store::mount(formatted(SECTORS), arena.memory(), 1)).unwrap().0;
+    let (mut ids, mut needed) = (Vec::new(), Room::default());
+    for i in 0..20_000 {
+        let mut add = |kind, c: &[u8]| {
+            needed = needed.and(Room::of(Class::new(kind), c));
+            run(s.add(Class::new(kind), c, &mut env)).unwrap()
+        };
+        ids.push(add(Kind::EVENT, event(&mut x, i, &mut b)));
         if i % 2 == 0 {
-            let c = contact(&mut x, i, &mut b);
-            run(s.add(Class::new(Kind::CONTACT), c, &mut env)).unwrap();
+            add(Kind::CONTACT, contact(&mut x, i, &mut b));
         }
-        if i % 10 == 0 {
-            let (title, text) = (words(&mut x, 30), words(&mut x, 700));
+        if i % 20 == 0 {
+            let title = words(&mut x, 30);
             let t = Task { title: &title, due: Some(20_000 + i as i32 % 500), ..Task::default() };
-            run(s.add(Class::new(Kind::TASK), t.encode(&mut b).unwrap(), &mut env)).unwrap();
-            let c = Note { text: &text, uid: "" }.encode(&mut b).unwrap();
-            run(s.add(Class::new(Kind::NOTE), c, &mut env)).unwrap();
+            add(Kind::TASK, t.encode(&mut b).unwrap());
         }
     }
-    let u = s.usage();
-    println!("proposed: {u:?}");
-    // One more note of the longest kind still fits.
-    let long = words(&mut x, 32 * 1024 - 20);
-    let c = Note { text: &long, uid: "" }.encode(&mut b).unwrap();
-    run(s.add(Class::new(Kind::NOTE), c, &mut env)).unwrap();
+    println!("without notes: {needed:?}, left {:?}", s.room());
+    // One note in fifty is as long as can be, the others up to 2 KB.
+    let (mut notes, mut bytes) = (0, 0);
+    let missing = loop {
+        let n = if notes % 50 == 0 { 32 * 1024 - 20 } else { 100 + x.below(1900) };
+        let text = words(&mut x, n);
+        let c = Note { text: &text, uid: "" }.encode(&mut b).unwrap();
+        let class = Class::new(Kind::NOTE);
+        let before = (s.room(), s.change(), s.flash().steps);
+        match run(s.add(class, c, &mut env)) {
+            Ok(_) => (notes, bytes) = (notes + 1, bytes + text.len()),
+            Err(Error::Full(missing)) => {
+                // Known before, and nothing has been written.
+                assert_eq!(s.fits(Room::of(class, c)), Err(Error::Full(missing)));
+                assert_eq!((s.room(), s.change(), s.flash().steps), before);
+                break missing;
+            }
+            Err(e) => panic!("{e:?}"),
+        }
+    };
+    println!("{notes} notes, {} KB of text; the next needs {missing:?} more", bytes / 1024);
+    assert!(bytes > 1200 * 1024);
+    println!("{:?}, left {:?}", s.usage(), s.room());
     let f = s.flash().clone();
     let before = (f.reads, f.read_bytes);
     let (mut s, r) = run(Store::mount(f, arena.memory(), 1)).unwrap();
     assert_eq!(r, Report::default());
     let f = s.flash();
     println!("start: {} reads, {} KB", f.reads - before.0, (f.read_bytes - before.1) / 1024);
+    for (kind, n) in [(Kind::EVENT, 20_000), (Kind::CONTACT, 10_000), (Kind::TASK, 1000), (Kind::NOTE, notes)] {
+        assert_eq!(s.count_of(kind), n);
+    }
 
     // The screens.
     let mut c = (0, 0, 0);
@@ -254,7 +234,7 @@ fn three_megabytes() {
                 run(s.put(id, Class::new(Kind::EVENT), event(&mut x, i, &mut b), &mut env))
             } else {
                 let e = Event { title: "x", notes: &text, ..Event::default() };
-                run(s.put(ids[i % 100], Class::new(Kind::EVENT), e.encode(&mut b).unwrap(), &mut env))
+                run(s.put(ids[i % 20], Class::new(Kind::EVENT), e.encode(&mut b).unwrap(), &mut env))
             };
             result.unwrap();
             let d = cost(&mut s, &mut c);
@@ -265,25 +245,5 @@ fn three_megabytes() {
         assert!(worst.1 <= 3, "a pause too long");
     }
     let u = s.usage();
-    println!("{u:?}, memory {} KB", arena.kilobytes());
-}
-
-/// Room for one kind alone.
-#[test]
-fn one_kind_alone() {
-    let mut arena = Room::new(48_000, 65_536, 768, 800_000);
-    for kind in [Kind::EVENT, Kind::CONTACT] {
-        let (mut env, mut x, mut b) = (TestEnv::new(), Random(43), vec![0; 2000]);
-        let mut s = run(Store::mount(formatted(768), arena.memory(), 1)).unwrap().0;
-        let mut n = 0;
-        loop {
-            let c = if kind == Kind::EVENT { event(&mut x, n, &mut b) } else { contact(&mut x, n, &mut b) };
-            match run(s.add(Class::new(kind), c, &mut env)) {
-                Ok(_) => n += 1,
-                Err(e) => break assert_eq!(e, Error::Full),
-            }
-        }
-        println!("{kind:?}: {n} fit alone, {:?}", s.usage());
-        assert!(n > 10_000);
-    }
+    println!("{u:?}");
 }

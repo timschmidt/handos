@@ -4,6 +4,8 @@
 //! is worked out only after it was taken, so the search does not find itself.
 //! This shows what a PC can show. On the device registers, the cache in front
 //! of PSRAM and other stacks differ, so a dump there is still to be made.
+//! It only finds copies that this build happens to leave; how deep the stack
+//! must be wiped is measured in `src/depth_tests.rs`.
 #![cfg(target_os = "linux")]
 
 use hand_vault::entry::{Entry, Field, Head, HeadBuffer, Kind, List, Role, Row, open_head};
@@ -162,6 +164,8 @@ const TITLE: &str = "Kryptonite deposit";
 const NOTE: &str = "beneath the third flagstone";
 const OTP: &str = "otpauth://totp/a?secret=ONSWG4TFOQQHG2DBOJSWIIDGN5ZCA5DFON2A";
 const FILE_CODE: &[u8] = b"marzipan-lighthouse-ferret";
+/// For the file that stays open while the memory is searched; not looked for.
+const FILE_CODE_2: &[u8] = b"harbour-tulip-mandolin";
 
 /// Runs `f` with its stack far below the caller's, where a dump that is taken
 /// afterwards does not write over what it left.
@@ -171,6 +175,43 @@ fn deep<T>(f: impl FnOnce() -> T) -> T {
     std::hint::black_box(&gap);
     f()
 }
+
+/// Moves the stack of `f` by a little, so that copies fall on other places.
+#[inline(never)]
+fn moved<const N: usize>(f: &mut dyn FnMut()) {
+    let gap = [0u8; N];
+    std::hint::black_box(&gap);
+    f();
+    std::hint::black_box(&gap);
+}
+
+type Moved = fn(&mut dyn FnMut());
+
+/// Stack positions, each with the length of the note in the entry. The lengths
+/// lie around the block sizes of the ciphers, 64 bytes and 256.
+const LAYOUTS: [(Moved, usize); 10] = [
+    (moved::<0>, 0),
+    (moved::<16>, 9),
+    (moved::<32>, 31),
+    (moved::<48>, 40),
+    (moved::<64>, 63),
+    (moved::<336>, 64),
+    (moved::<1008>, 200),
+    (moved::<2064>, 256),
+    (moved::<4128>, 1000),
+    (moved::<9072>, 3500),
+];
+
+/// [`NOTE`] again and again. In the program itself, so never in a dump.
+static LONG_NOTE: [u8; 3500] = {
+    let mut b = [0; 3500];
+    let mut i = 0;
+    while i < b.len() {
+        b[i] = NOTE.as_bytes()[i % NOTE.len()];
+        i += 1;
+    }
+    b
+};
 
 #[test]
 fn nothing_left_after_lock() {
@@ -214,7 +255,7 @@ fn nothing_left_after_lock() {
     dumps.push(("a recovery code", dump("a recovery code")));
     let recovery_at = random.given.iter().rposition(|g| g.len() == 16).unwrap();
 
-    let (mut buf, mut out, mut work) = (vec![0; 2000], vec![0; MAX_PIECE], vec![0; MAX_PIECE]);
+    let (mut buf, mut out, mut work) = (vec![0; MAX_PIECE], vec![0; MAX_PIECE], vec![0; MAX_PIECE]);
     let sealed = deep(|| {
         let mut e = Entry::new(&mut buf, &Head::new(Kind::LOGIN, TITLE, "")).unwrap();
         e.push(&Field::new(Role::PASSWORD, PASSWORD)).unwrap();
@@ -260,6 +301,58 @@ fn nothing_left_after_lock() {
         (password, kept(passphrase(6, '-', &mut b, &mut random).unwrap()))
     });
     dumps.push(("new passwords", dump("new passwords")));
+
+    // The same in other places on the stack and with other lengths, locked
+    // after each step: then copies of the keys count as well.
+    let mut locked_dumps = vec![];
+    let (mut buf_2, mut sealed_2, mut piece) = (vec![0; MAX_PIECE], vec![], vec![]);
+    let mut export = Export::new(cost, &mut random).unwrap();
+    export.derive(FILE_CODE_2, &mut memory).unwrap();
+    let mut import = Import::new(export.header()).unwrap();
+    import.derive(FILE_CODE_2, &mut memory).unwrap();
+    for (moved, size) in LAYOUTS {
+        for step in ["making", "exporting", "importing", "looking"] {
+            moved(&mut || {
+                deep(|| {
+                    let mut a = run(lock.begin(0)).unwrap();
+                    a.derive(CODE, b"", &mut memory).unwrap();
+                    run(lock.unlock(&mut a, 0, &mut keys)).unwrap();
+                    match step {
+                        "making" => {
+                            let mut e = Entry::new(&mut buf, &Head::new(Kind::LOGIN, TITLE, "")).unwrap();
+                            e.push(&Field::new(Role::PASSWORD, PASSWORD)).unwrap();
+                            let note = std::str::from_utf8(&LONG_NOTE[..size]).unwrap();
+                            e.push(&Field::new(Role::NOTES, note)).unwrap();
+                            e.push_otp(OTP).unwrap();
+                            sealed_2 = e.seal(&keys, &mut out, &mut random).unwrap().to_vec();
+                        }
+                        "exporting" => {
+                            let e = Entry::open(&keys, &sealed_2, &mut buf_2).unwrap();
+                            piece = export.entry(&e, &mut out, &mut random).unwrap().to_vec();
+                        }
+                        "importing" => {
+                            let p = import.piece(*piece.first_chunk().unwrap()).unwrap();
+                            work[..p.size()].copy_from_slice(&piece[4..]);
+                            assert!(import.open(p, &mut work).unwrap().is_some());
+                        }
+                        _ => {
+                            let mut head = HeadBuffer::new();
+                            assert_eq!(open_head(&keys, &sealed_2, &mut head).unwrap().title, TITLE);
+                            assert!(Entry::open(&keys, &sealed_2, &mut buf_2).unwrap().code(1).is_some());
+                        }
+                    }
+                    assert!(keys.tick(60_000, 60_000));
+                });
+            });
+            locked_dumps.push((step, size, dump(&format!("{step} {size}"))));
+        }
+    }
+    drop((export, import));
+    deep(|| {
+        let mut a = run(lock.begin(0)).unwrap();
+        a.derive(CODE, b"", &mut memory).unwrap();
+        run(lock.unlock(&mut a, 0, &mut keys)).unwrap();
+    });
 
     let open = Entry::open(&keys, &sealed, &mut buf).unwrap();
     std::hint::black_box(&open);
@@ -323,6 +416,9 @@ fn nothing_left_after_lock() {
     let left: Vec<_> = dumps.iter().map(|(step, d)| (*step, find(d, &all))).collect();
     let keys_only = names(&[&keys_of_owner, &running]);
     let wanted: Vec<_> = dumps.iter().map(|(step, _)| (*step, keys_only.clone())).collect();
+    assert_eq!(left, wanted);
+    let left: Vec<_> = locked_dumps.iter().map(|(step, size, d)| (*step, *size, find(d, &all))).collect();
+    let wanted: Vec<_> = locked_dumps.iter().map(|(step, size, _)| (*step, *size, names(&[&running]))).collect();
     assert_eq!(left, wanted);
     let everything = names(&[&keys_of_owner, &contents, &running]);
     assert_eq!(find(&while_open, &all), everything, "the search sees what is there");

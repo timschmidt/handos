@@ -90,6 +90,7 @@ fn random_event<'a>(x: &mut Random, s: &'a [String; 4], days: &'a mut [u8]) -> E
         .step_by(50)
         .map(|l| l.split(' ').nth(2).unwrap())
         .collect();
+    let (days, more) = days.split_at_mut(32);
     let mut e = Event { title: &s[0], place: &s[1], notes: &s[2], uid: &s[3], ..Event::default() };
     e.start = Local::new(day(2026, 1, 1) + x.below(700) as i32, x.below(24) as u8, x.below(60) as u8);
     e.all_day = x.below(4) == 0;
@@ -135,6 +136,12 @@ fn random_event<'a>(x: &mut Random, s: &'a [String; 4], days: &'a mut [u8]) -> E
         1 => e.other_rule = "FREQ=HOURLY;INTERVAL=5",
         _ => {}
     }
+    if x.below(4) == 0 {
+        let day = |x: &mut Random| Exception { day: e.start.day + x.below(400) as i32, changed: false };
+        let mut d: Vec<Exception> = (0..1 + x.below(5)).map(|_| day(x)).collect();
+        d.sort();
+        e.extra = Exceptions::from_days(&d, more).0;
+    }
     e
 }
 
@@ -146,7 +153,7 @@ fn events_out_and_in() {
     let mut stored = Vec::new();
     for i in 0..1200 {
         let s = [nasty(&mut x, 9), nasty(&mut x, 5), nasty(&mut x, 60), format!("u{i}")];
-        let mut days = [0; 64];
+        let mut days = [0; 96];
         let e = random_event(&mut x, &s, &mut days);
         let category = nasty(&mut x, 3);
         w.event(&mut file, &meta(i, i % 5 == 0), &e, &category, None).unwrap();
@@ -159,6 +166,7 @@ fn events_out_and_in() {
         let (want, category, private) = &stored[n];
         assert_eq!(r.event, Event::decode(want).unwrap(), "{n}");
         assert_eq!((r.category, r.private, r.cancelled, r.replaces), (category.as_str(), *private, false, None));
+        assert_eq!(r.modified, Some(1_798_000_000));
         n += 1;
     });
     assert_eq!((n, p.skipped), (1200, 0));
@@ -259,13 +267,35 @@ fn tasks_out_and_in() {
     };
     let mut r = ics::Reader::new(&mut a, &mut b, here());
     feed!(r, cal.as_bytes(), x, |i| if let Item::Task(t) = i {
+        assert_eq!(t.modified, Some(1_798_000_000));
         same(t.task, t.category, t.private)
     });
     assert_eq!(r.problems, Problems::default());
     let mut r = csv::Reader::new(&mut a, &mut b);
-    feed!(r, table.as_bytes(), x, |t: ics::ReadTask| same(t.task, t.category, t.private));
+    feed!(r, table.as_bytes(), x, |t: ics::ReadTask| {
+        assert_eq!(t.modified, Some(1_798_000_000));
+        same(t.task, t.category, t.private)
+    });
     assert_eq!(r.problems, Problems::default());
     assert_eq!(n, 2000);
+}
+
+/// Extra days in all the forms of RFC 5545, 3.8.5.2.
+#[test]
+fn extra_days() {
+    let file = "BEGIN:VEVENT\nUID:a\nDTSTART;TZID=Europe/Berlin:20261201T090000\n\
+        RDATE;TZID=Europe/Berlin:20261203T090000,20261209T090000\nRDATE:20270701T070000Z\n\
+        RDATE;TZID=Europe/Berlin;VALUE=PERIOD:20261205T090000/20261205T100000,20261206T090000/PT5H\nEND:VEVENT\n\
+        BEGIN:VEVENT\nUID:b\nDTSTART;VALUE=DATE:20261201\nRDATE;VALUE=DATE:20261224\nEXDATE;VALUE=DATE:20261201\n\
+        END:VEVENT\nBEGIN:VEVENT\nUID:c\nDTSTART:20261201T090000Z\nRDATE:20261202T150000Z\nEND:VEVENT\n";
+    let mut got = Vec::new();
+    let p = events(file.as_bytes(), &mut Random(5), |r| {
+        let days = r.event.days(day(2026, 1, 1), day(2028, 1, 1), &here());
+        got.push(days.map(|d| d - day(2026, 12, 1)).collect::<Vec<_>>());
+    });
+    assert_eq!(got, [vec![0, 2, 4, 5, 8, 212], vec![23], vec![0]]);
+    // A day with a time of its own cannot be kept, and that is said.
+    assert_eq!(p, Problems { skipped: 0, changed: 1 });
 }
 
 #[test]
@@ -296,7 +326,7 @@ fn contacts_out_and_in() {
         let mut file = String::new();
         let mut stored = Vec::new();
         for i in 0..800u32 {
-            let s: Vec<String> = (0..9).map(|n| nasty(&mut x, if n == 8 { 60 } else { 6 })).collect();
+            let mut s: Vec<String> = (0..11).map(|n| nasty(&mut x, if n == 8 { 60 } else { 6 })).collect();
             let kinds = [
                 ReachKind::Phone,
                 ReachKind::Email,
@@ -306,16 +336,30 @@ fn contacts_out_and_in() {
                 ReachKind::Other,
             ];
             let labels = [Label::None, Label::Mobile, Label::Home, Label::Work, Label::Main, Label::Fax, Label::Pager];
+            let picked = [kinds[x.below(6)], kinds[x.below(6)], ReachKind::Address];
+            for (kind, value) in picked.iter().zip(&mut s[5..8]) {
+                let p: Vec<String> = (0..7).map(|_| nasty(&mut x, 3)).collect();
+                if *kind == ReachKind::Address {
+                    let [street, city, region, code, country, post_box, extra] = [0, 1, 2, 3, 4, 5, 6].map(|i| &*p[i]);
+                    let a = Address { street, city, region, code, country, post_box, extra };
+                    value.clear();
+                    a.write(value).unwrap();
+                    assert_eq!(Address::parse(value), a);
+                }
+            }
             let list: Vec<Reach> = s[5..8]
                 .iter()
-                .filter(|v| !v.is_empty())
-                .map(|value| Reach { kind: kinds[x.below(6)], label: labels[x.below(7)], value })
+                .zip(picked)
+                .filter(|(v, _)| !v.is_empty())
+                .map(|(value, kind)| Reach { kind, label: labels[x.below(7)], value })
                 .collect();
             let c = Contact {
                 family: &s[0],
                 given: &s[1],
                 company: &s[2],
                 nick: &s[3],
+                prefix: &s[9],
+                suffix: &s[10],
                 job: &s[4],
                 notes: &s[8],
                 reach: Reaches::List(&list),
@@ -341,6 +385,7 @@ fn contacts_out_and_in() {
             let (want, category, private) = &stored[n];
             assert_eq!(c.contact, Contact::decode(want).unwrap(), "{n}");
             assert_eq!((c.category, c.private), (category.as_str(), *private));
+            assert_eq!(c.modified, Some(1_798_000_000));
             n += 1;
         });
         assert_eq!((n, r.problems), (stored.len(), Problems::default()));
@@ -353,8 +398,18 @@ fn contacts_of_other_programs() {
     let mut r = vcard::Reader::new(&mut a, &mut b);
     feed!(r, include_bytes!("../tests/data/other.vcf"), Random(4), |c: vcard::ReadContact| {
         let p = c.contact;
-        let reach: Vec<_> =
-            p.reach.iter().map(|r| format!("{:?} {:?} {}", r.kind, r.label, r.value.replace('\n', "/"))).collect();
+        let value = |r: &Reach| match r.kind {
+            ReachKind::Address => Address::parse(r.value).lines().collect::<Vec<_>>().join("/"),
+            _ => r.value.to_string(),
+        };
+        let reach: Vec<_> = p.reach.iter().map(|r| format!("{:?} {:?} {}", r.kind, r.label, value(&r))).collect();
+        assert_eq!(p.prefix, if p.given == "Priya" { "Dr." } else { "" });
+        if p.given == "Priya" {
+            let a = p.reach.iter().find(|r| r.kind == ReachKind::Address).unwrap();
+            let (street, city, code) = ("1 Hill Road", "Ferrow", "AB1 2CD");
+            let want = Address { street, city, code, country: "United Kingdom", ..Address::default() };
+            assert_eq!(Address::parse(a.value), want);
+        }
         got.push(format!(
             "{}|{}|{}|{}|{:?}|{}|{}",
             p.family,
@@ -368,14 +423,18 @@ fn contacts_of_other_programs() {
     });
     let want: Vec<&str> = include_str!("../tests/data/other-vcf.txt").lines().collect();
     assert_eq!(got, want);
-    assert_eq!(r.problems, Problems { skipped: 1, changed: 1 });
+    assert_eq!(r.problems, Problems { skipped: 1, changed: 0 });
 }
 
 fn read_notes(file: &[u8], limit: usize, x: &mut Random) -> Vec<(String, String, bool, String)> {
     let mut b = vec![0; 2 * limit];
     let mut v = Vec::new();
     let mut r = notes::Reader::new(&mut b, limit);
-    feed!(r, file, x, |n: notes::ReadNote| v.push((n.text.into(), n.category.into(), n.private, n.uid.into())));
+    feed!(r, file, x, |n: notes::ReadNote| {
+        // The date comes with the name, and only then.
+        assert_eq!(n.modified, (!n.uid.is_empty()).then_some(1_798_000_000));
+        v.push((n.text.into(), n.category.into(), n.private, n.uid.into()))
+    });
     v
 }
 
@@ -459,7 +518,7 @@ fn export_for_interop() {
     let mut w = IcsWriter::begin(&mut file, here()).unwrap();
     for i in 0..600 {
         let s = [format!("t{}", nasty(&mut x, 9)), nasty(&mut x, 5), nasty(&mut x, 60), format!("u{i}")];
-        let mut days = [0; 64];
+        let mut days = [0; 96];
         let e = Event { other_rule: "", ..random_event(&mut x, &s, &mut days) };
         w.event(&mut file, &meta(i, false), &e, "", None).unwrap();
         let first = e.days(e.start.day, day(2045, 1, 1), &here()).take(12);
@@ -474,16 +533,29 @@ fn export_for_interop() {
         let (mut file, mut want) = (String::new(), String::new());
         for i in 0..300 {
             let s = [format!("f{}", nasty(&mut x, 5)), nasty(&mut x, 5), nasty(&mut x, 30)];
-            let list = [Reach { kind: ReachKind::Phone, label: Label::Work, value: "+49 30 1234" }];
+            let more: Vec<String> = (0..9).map(|_| nasty(&mut x, 4)).collect();
+            let more = more.into_iter().enumerate().map(|(i, s)| if i == 2 { format!("s{s}") } else { s });
+            let more: Vec<String> = more.collect();
+            let [street, city, region, code, country, post_box, extra] = [2, 3, 4, 5, 6, 7, 8].map(|i| &*more[i]);
+            let a = Address { street, city, region, code, country, post_box, extra };
+            let mut address = String::new();
+            a.write(&mut address).unwrap();
+            let list = [
+                Reach { kind: ReachKind::Phone, label: Label::Work, value: "+49 30 1234" },
+                Reach { kind: ReachKind::Address, label: Label::Home, value: &address },
+            ];
             let c = Contact {
                 family: &s[0],
                 given: &s[1],
                 notes: &s[2],
+                prefix: &more[0],
+                suffix: &more[1],
                 reach: Reaches::List(&list),
                 ..Contact::default()
             };
             vcard::write(&mut file, version, &meta(i, false), &c, "").unwrap();
-            want += &format!("{:?}\t{:?}\t{:?}\n", s[0], s[1], s[2]);
+            let row: Vec<String> = s.iter().chain(&more).map(|f| format!("{f:?}")).collect();
+            want += &format!("{}\n", row.join("\t"));
         }
         std::fs::write(format!("{dir}/out{name}.vcf"), file).unwrap();
         std::fs::write(format!("{dir}/out{name}.txt"), want).unwrap();

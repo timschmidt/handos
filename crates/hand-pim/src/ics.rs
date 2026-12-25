@@ -33,6 +33,8 @@ pub struct ReadEvent<'a> {
     pub cancelled: bool,
     /// This entry stands for one occurrence of the event with the same UID.
     pub replaces: Option<Replaces>,
+    /// When it was last changed, in seconds since 1970, if the file says.
+    pub modified: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +60,8 @@ pub struct ReadTask<'a> {
     pub task: Task<'a>,
     pub category: &'a str,
     pub private: bool,
+    /// When it was last changed, in seconds since 1970, if the file says.
+    pub modified: Option<u32>,
 }
 
 /// Call [`Reader::push`] with the file's bytes and [`Reader::item`] after
@@ -187,10 +191,8 @@ fn read_event<'a>(text: &str, texts: &'a mut [u8], zones: &Zones, changed: &mut 
     e.start = start.local();
     e.all_day = start.secs == ALL_DAY;
     e.zone = start.zone;
-    let mut r = ReadEvent { event: e, category: "", private: false, cancelled: false, replaces: None };
+    let mut r = ReadEvent { event: e, category: "", private: false, cancelled: false, replaces: None, modified: None };
     let mut length = None;
-    let mut days = [Exception { day: 0, changed: false }; MAX_EXCEPTIONS];
-    let mut count = 0;
     let mut inner = 0;
     for l in lines(text) {
         inner += nesting(&l);
@@ -230,24 +232,9 @@ fn read_event<'a>(text: &str, texts: &'a mut [u8], zones: &Zones, changed: &mut 
                 e.other_rule = texts.plain(l.value);
                 *changed = true;
             }
-        } else if l.is("RDATE") {
-            *changed = true;
-        } else if l.is("EXDATE") {
-            for v in l.value.split(',') {
-                let Some(w) = zones.when(&l, v, changed) else { continue };
-                // The day as the event's own zone has it.
-                let day = match w.secs {
-                    Some(_) if !e.all_day && w.zone != e.zone => e.zone.rule(here).to_local(w.utc(here)).day,
-                    _ => w.day,
-                };
-                match days.get_mut(count) {
-                    Some(d) => {
-                        d.day = day;
-                        count += 1;
-                    }
-                    None => *changed = true,
-                }
-            }
+        } else if l.is("LAST-MODIFIED") {
+            // DTSTAMP is no help: some programs put the time of the export there.
+            r.modified = utc_stamp(l.value.trim());
         } else if l.is("RECURRENCE-ID") {
             r.replaces =
                 zones.when(&l, l.value, changed).map(|w| Replaces { day: w.day, moment: w.secs.map(|_| w.utc(here)) });
@@ -264,12 +251,56 @@ fn read_event<'a>(text: &str, texts: &'a mut [u8], zones: &Zones, changed: &mut 
         *changed |= !e.alarms.as_slice().contains(&minutes) && !e.alarms.add(minutes);
     }
     *changed |= texts.cut;
-    days[..count].sort_unstable();
-    let (except, fits) = Exceptions::from_days(&days[..count], texts.left());
-    *changed |= !fits;
-    e.except = except;
+    let (left, right) = texts.halves();
+    e.except = read_days("EXDATE", text, &e, zones, left, changed);
+    e.extra = read_days("RDATE", text, &e, zones, right, changed);
     r.event = e;
     Some(r)
+}
+
+/// The days that all lines of one name list, as the event's own zone has them.
+fn read_days<'a>(
+    name: &str,
+    text: &str,
+    e: &Event,
+    zones: &Zones,
+    buf: &'a mut [u8],
+    changed: &mut bool,
+) -> Exceptions<'a> {
+    let here = &zones.here;
+    let mut days = [Exception { day: 0, changed: false }; MAX_EXCEPTIONS];
+    let mut count = 0;
+    let mut inner = 0;
+    for l in lines(text) {
+        inner += nesting(&l);
+        if inner > 0 || !l.is(name) {
+            continue;
+        }
+        for v in l.value.split(',') {
+            // A period is a start and an end or a length.
+            let Some(w) = zones.when(&l, v.split('/').next().unwrap_or(v), changed) else { continue };
+            let at = match w.secs {
+                Some(_) if !e.all_day && w.zone != e.zone => e.zone.rule(here).to_local(w.utc(here)),
+                _ => w.local(),
+            };
+            // An extra day is kept without a time of its own.
+            if name == "RDATE" && w.secs.is_some() && at.secs != e.start.secs {
+                *changed = true;
+                continue;
+            }
+            match days.get_mut(count) {
+                Some(d) => {
+                    d.day = at.day;
+                    count += 1;
+                }
+                None => *changed = true,
+            }
+        }
+    }
+    days[..count].sort_unstable();
+    let (list, fits) = Exceptions::from_days(&days[..count], buf);
+    *changed |= !fits;
+    list
 }
 
 /// UNTIL without a zone counts on the event's own clock. [`Rule`] keeps only
@@ -307,7 +338,7 @@ fn triggers(text: &str) -> impl Iterator<Item = (Trigger, bool)> {
 fn read_task<'a>(text: &str, texts: &'a mut [u8], zones: &Zones, changed: &mut bool) -> Option<ReadTask<'a>> {
     let mut texts = Texts::new(texts);
     let mut t = Task::default();
-    let mut r = ReadTask { task: t, category: "", private: false };
+    let mut r = ReadTask::default();
     let (mut due, mut start) = (None, None);
     let (mut done, mut stamp) = (false, None);
     let mut inner = 0;
@@ -327,6 +358,8 @@ fn read_task<'a>(text: &str, texts: &'a mut [u8], zones: &Zones, changed: &mut b
             r.category = texts.plain(crate::lines::parts(l.value, ',').next().unwrap_or("").trim());
         } else if l.is("CLASS") {
             r.private = !value.eq_ignore_ascii_case("PUBLIC");
+        } else if l.is("LAST-MODIFIED") {
+            r.modified = utc_stamp(value);
         } else if l.is("PRIORITY") {
             t.priority = match value.parse::<u8>().unwrap_or(0) {
                 0 => 0,
@@ -505,6 +538,9 @@ impl IcsWriter {
         }
         for e in event.except.iter().filter(|e| !e.changed) {
             f.line(format_args!("EXDATE{}", At(event, e.day, event.start.secs)))?;
+        }
+        for e in event.extra.iter() {
+            f.line(format_args!("RDATE{}", At(event, e.day, event.start.secs)))?;
         }
         f.text("SUMMARY", event.title)?;
         f.text("LOCATION", event.place)?;

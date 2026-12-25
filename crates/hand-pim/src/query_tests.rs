@@ -1,6 +1,7 @@
 //! Queries against the slow way: read everything, decide one by one.
 
 use crate::calendar::{Scratch, change_occurrence, remove_occurrence};
+use crate::phone::Digits;
 use crate::query::*;
 use crate::record::*;
 use crate::rule::Rule;
@@ -47,6 +48,7 @@ fn random_event<'a>(x: &mut Random, notes: &'a str, days: &'a mut [u8]) -> Event
         "FREQ=WEEKLY;COUNT=5;BYDAY=TU,TH",
         "FREQ=MONTHLY;BYMONTHDAY=31;COUNT=4",
     ];
+    let (days, more) = days.split_at_mut(64);
     let mut e = Event { title: "Meeting", notes, ..Event::default() };
     e.start = Local::new(day(2026, 1, 1) + x.below(700) as i32, x.below(24) as u8, x.below(4) as u8 * 15);
     e.all_day = x.below(5) == 0;
@@ -77,6 +79,14 @@ fn random_event<'a>(x: &mut Random, notes: &'a str, days: &'a mut [u8]) -> Event
             days[..n].copy_from_slice(&b[..n]);
             e.except = exceptions_from(&days[..n]);
         }
+    }
+    if x.below(8) == 0 {
+        // Few, or so many that they lie beyond the first part of the record.
+        let n = if x.below(3) == 0 { 300 } else { 1 + x.below(4) };
+        let mut list: Vec<i32> = (0..n).map(|_| e.start.day - 20 + x.below(500) as i32).collect();
+        list.sort();
+        let list: Vec<_> = list.iter().map(|d| Exception { day: *d, changed: false }).collect();
+        e.extra = Exceptions::from_days(&list, more).0;
     }
     for _ in 0..x.below(3) {
         e.alarms.add([0, 5, 15, 60, 1440, 10_080, -30][x.below(7)]);
@@ -116,7 +126,7 @@ fn agenda_and_alarms() {
     let mut b = vec![0; MAX_CONTENT];
     let long = "Bring the long rope. ".repeat(100);
     for i in 0..1500 {
-        let mut days = [0; 64];
+        let mut days = [0; 700];
         let e = random_event(&mut x, if i % 20 == 0 { &long } else { "" }, &mut days);
         let c = e.encode(&mut b).unwrap().to_vec();
         let class = Class { private: i % 7 == 0, ..Class::new(Kind::EVENT) };
@@ -130,7 +140,7 @@ fn agenda_and_alarms() {
         let e = Event::decode(c).unwrap();
         for d in e.days(day(2025, 12, 1), day(2028, 3, 1), &here) {
             let (start, end) = e.span(d, &here);
-            every.push(Occurrence { start, end, timed: !e.all_day, id: *id, day: d, repeats: e.rule.is_some() });
+            every.push(Occurrence { start, end, timed: !e.all_day, id: *id, day: d, repeats: e.repeats() });
             rings.extend(e.alarms.as_slice().iter().map(|m| Alarm {
                 at: start - i64::from(*m) * 60,
                 start,
@@ -440,4 +450,143 @@ fn find_everything() {
     for (id, (title, text)) in &texts {
         assert_eq!(seen.contains(id), Query::new("ridge").matches(&format!("{title} {text}")));
     }
+}
+
+/// Digits in the many ways people write them.
+fn written(x: &mut Random) -> String {
+    let country = ["49", "33"][x.below(2)];
+    // Few areas and close numbers, so that ends agree by chance.
+    let rest = &format!("17{}{:07}", x.below(3), x.below(2000) * 7);
+    let (a, b) = rest.split_at(3);
+    match x.below(6) {
+        0 => format!("+{country} {a} {b}"),
+        1 => format!("0{a}/{b}"),
+        2 => format!("00{country}{rest}"),
+        3 => format!("+{country} (0){a}-{b}"),
+        4 => format!("(0{a}) {}-{}", &b[..3], &b[3..]),
+        _ => rest.to_string(),
+    }
+}
+
+#[test]
+fn who_is_calling() {
+    let (mut a, mut env, mut x) = (arena(), TestEnv::new(), Random(14));
+    let mut s = store(&mut a);
+    let mut b = vec![0; MAX_CONTENT];
+    let mut people: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    let mut private = BTreeSet::new();
+    let long = "Knows the way. ".repeat(100);
+    for i in 0..2000 {
+        let n = if i % 100 == 0 { 12 } else { x.below(4) };
+        let numbers: Vec<String> = (0..n).map(|_| written(&mut x)).collect();
+        let list: Vec<Reach> = numbers
+            .iter()
+            .map(|value| Reach { kind: ReachKind::Phone, label: Label::None, value })
+            .chain([Reach { kind: ReachKind::Email, label: Label::None, value: "0170 0000007" }])
+            .collect();
+        let notes = if i % 50 == 0 { &long } else { "" };
+        let c = Contact { family: "Costa", notes, reach: Reaches::List(&list), ..Contact::default() };
+        let class = Class { private: i % 9 == 0, ..Class::new(Kind::CONTACT) };
+        let id = run(s.add(class, c.encode(&mut b).unwrap(), &mut env)).unwrap();
+        people.insert(id, numbers);
+        if class.private {
+            private.insert(id);
+        }
+    }
+    let mut ask = |s: &mut S, number: &str| {
+        let mut q = WhoIs::new(number);
+        let mut reads = s.flash().reads;
+        while run(q.step(s, &mut b)).unwrap() != Step::Done {}
+        reads = s.flash().reads - reads;
+        (q.found(), reads)
+    };
+    let slow = |number: &str, hidden: &BTreeSet<u32>| {
+        let d = Digits::new(number);
+        let best = |v: &Vec<String>| v.iter().filter_map(|n| Digits::new(n).compare(&d)).max();
+        let all = people.iter().filter(|p| !hidden.contains(p.0)).filter_map(|(id, v)| Some((best(v)?, *id)));
+        all.max_by_key(|(m, id)| (*m, std::cmp::Reverse(*id)))
+    };
+    let (mut found, mut most) = (0, 0);
+    let numbers: Vec<String> = (0..1500).map(|_| written(&mut x)).collect();
+    for n in &numbers {
+        let (got, reads) = ask(&mut s, n);
+        assert_eq!(got, slow(n, &BTreeSet::new()), "{n}");
+        found += u32::from(got.is_some());
+        most = most.max(reads);
+    }
+    println!("{found} of 1500 found, at most {most} reads");
+    assert!(found > 500 && found < 1500);
+    assert_eq!(ask(&mut s, "INFO").0, None);
+    // Locked, nothing says that a number is known.
+    s.lock();
+    assert!(numbers.iter().all(|n| ask(&mut s, n).0 == slow(n, &private)));
+}
+
+#[test]
+fn private_alarms_while_locked() {
+    let (mut a, mut env, mut x) = (arena(), TestEnv::new(), Random(15));
+    let mut b = vec![0; MAX_CONTENT];
+    let here = here();
+    for few in [true, false] {
+        let mut s = store(&mut a);
+        for i in 0..if few { 60 } else { 400 } {
+            let mut days = [0; 700];
+            let e = random_event(&mut x, "secret", &mut days);
+            let class = Class { private: i % 2 == 0, ..Class::new(Kind::EVENT) };
+            run(s.add(class, e.encode(&mut b).unwrap(), &mut env)).unwrap();
+        }
+        let t = Task { title: "secret", remind: Some(Local::new(day(2026, 7, 9), 9, 0)), ..Task::default() };
+        let class = Class { private: true, ..Class::new(Kind::TASK) };
+        let task = run(s.add(class, t.encode(&mut b).unwrap(), &mut env)).unwrap();
+        for now in (0..40).map(|_| here.to_utc(Local::new(day(2026, 7, 1) + x.below(8) as i32, 8, 0))) {
+            let mut q = Ringing::new(now, now + KEPT_DAYS * DAY, here);
+            let mut want: Vec<_> = all(|| run(q.step(&mut s, &mut b)).unwrap())
+                .iter()
+                .filter(|a| run(s.meta(a.id)).unwrap().private)
+                .map(|a| (a.at, a.id))
+                .collect();
+            want.sort();
+            let (mut kept, r) = run(KeptAlarms::lock(&mut s, now, here, &mut b));
+            assert!(r.is_ok() && s.is_locked() && b.iter().all(|b| *b == 0));
+            let got: Vec<_> = kept.after(&s, now).map(|a| (a.at, a.id)).collect();
+            assert_eq!(got.len(), want.len().min(KEPT));
+            // Nothing is missing up to the moment that is named.
+            assert!(got.iter().eq(want.iter().take(got.len()).filter(|a| got.contains(a))) || !few);
+            let sure = |v: &[(i64, u32)]| v.iter().filter(|a| a.0 <= kept.until()).copied().collect::<Vec<_>>();
+            assert_eq!(sure(&got), sure(&want));
+            assert_eq!(kept.until() == now + KEPT_DAYS * DAY, want.len() <= KEPT);
+            assert_eq!(want.len() > KEPT, !few);
+            if few {
+                assert!(got.iter().any(|a| a.1 == task));
+            }
+            run(s.unlock(&KEY, &mut env)).unwrap();
+            kept.forget();
+            assert_eq!(kept.after(&s, 0).count(), 0);
+        }
+        // A record deleted while locked does not ring.
+        let now = here.to_utc(Local::new(day(2026, 7, 8), 8, 0));
+        let (kept, _) = run(KeptAlarms::lock(&mut s, now, here, &mut b));
+        let id = kept.after(&s, now).next().unwrap().id;
+        run(s.delete(id, &mut env)).unwrap();
+        assert!(kept.after(&s, now).all(|a| a.id != id));
+        // Locked from the start: no alarm is known, and it says so.
+        let (kept, r) = run(KeptAlarms::lock(&mut s, now, here, &mut b));
+        assert!(r.is_ok() && kept.until() == now && kept.after(&s, 0).count() == 0);
+    }
+}
+
+/// A flash error does not keep the store open.
+#[test]
+fn locks_in_any_case() {
+    let (mut a, mut env) = (arena(), TestEnv::new());
+    let mut s = store(&mut a);
+    let mut b = vec![0; MAX_CONTENT];
+    let mut e = Event { start: Local::new(20_000, 9, 0), ..Event::default() };
+    e.alarms.add(5);
+    let class = Class { private: true, ..Class::new(Kind::EVENT) };
+    run(s.add(class, e.encode(&mut b).unwrap(), &mut env)).unwrap();
+    s.flash_mut().off = true;
+    let now = 19_999 * DAY;
+    let (kept, r) = run(KeptAlarms::lock(&mut s, now, here(), &mut b));
+    assert!(matches!(r, Err(Error::Flash(_))) && s.is_locked() && kept.until() == now);
 }

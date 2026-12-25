@@ -6,13 +6,18 @@
 //!
 //! * [`store`]: records by id in an append-only log. A power cut loses at most
 //!   the edit in progress. Private records need [`store::Store::unlock`] first.
+//!   What does not fit is refused before anything is written, with the missing
+//!   amount; [`store::Store::room`] says how full it is.
 //! * [`record`]: what an event, contact, task or note is, and how it is stored.
 //!   [`rule`], [`zone`] and [`time`] do the calendar arithmetic.
 //! * [`query`]: what the screens show. Everything there works in small steps
-//!   and says `Stale` if the data changed under it.
+//!   and says `Stale` if the data changed under it. [`query::KeptAlarms`] lets
+//!   private alarms ring while locked: their times stay in memory, nothing else.
+//!   [`query::WhoIs`] finds a contact by its number, compared as in [`phone`].
 //! * [`calendar`]: change or delete one occurrence, delete a series.
 //! * [`ics`], [`vcard`], [`csv`], [`notes`]: files, read and written as streams.
-//!   [`import`] brings what they read into the store without doubles.
+//!   [`import`] brings what they read into the store without doubles
+//!   and without undoing newer edits.
 //! * [`sync`]: compare two sides, plan, and apply step by step.
 //!
 //! The futures must run to their end: one that is dropped half way leaves the
@@ -27,6 +32,7 @@ pub mod import;
 pub mod index;
 mod lines;
 pub mod notes;
+pub mod phone;
 pub mod query;
 pub mod record;
 pub mod rule;

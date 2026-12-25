@@ -11,10 +11,10 @@ use crate::store::Meta;
 use crate::time::{Date, Local, Stamp, parse_stamp};
 use core::fmt::{self, Write};
 
-const HEAD: &str = "title,done,priority,due,remind,repeat,category,private,notes,uid\r\n";
+const HEAD: &str = "title,done,priority,due,remind,repeat,category,private,notes,uid,modified\r\n";
 
 /// Names of columns, each with those other programs use.
-const COLUMNS: [&[&str]; 10] = [
+const COLUMNS: [&[&str]; 11] = [
     &["title", "summary", "task", "name", "subject", "content", "todo"],
     &["done", "completed", "complete", "status", "finished"],
     &["priority", "importance"],
@@ -25,6 +25,7 @@ const COLUMNS: [&[&str]; 10] = [
     &["private"],
     &["notes", "note", "description", "details"],
     &["uid", "id"],
+    &["modified", "last modified", "updated"],
 ];
 const MAX_COLUMNS: usize = 32;
 const NONE: u8 = 0xff;
@@ -226,8 +227,12 @@ fn read<'a>(
                 t.notes = v;
                 true
             }
-            _ => {
+            9 => {
                 t.uid = v;
+                true
+            }
+            _ => {
+                r.modified = utc_stamp(v);
                 true
             }
         };
@@ -292,7 +297,7 @@ pub fn write<W: Write>(out: &mut W, meta: &Meta, t: &Task, category: &str) -> fm
     quote(out, category)?;
     write!(out, ",{},", if meta.private { "yes" } else { "" })?;
     quote(out, t.notes)?;
-    write!(out, ",\"{}\"\r\n", Uid(t.uid, meta.id))
+    write!(out, ",\"{}\",{}\r\n", Uid(t.uid, meta.id), UtcStamp(meta.modified.into()))
 }
 
 fn quote<W: Write>(out: &mut W, s: &str) -> fmt::Result {

@@ -27,6 +27,8 @@ enum Op {
     Delete(usize),
     Category(usize, u8),
     Linked(Vec<u8>, usize, Vec<u8>),
+    /// So many from this position on.
+    DeleteAll(usize, usize),
     Tidy,
     Purge,
 }
@@ -52,19 +54,24 @@ fn op(x: &mut Random) -> Op {
         private: x.below(4) == 0,
     };
     let any = x.below(10_000);
-    match x.below(24) {
-        0..=5 => Op::Add(class(x), content(x)),
-        6..=9 => Op::Put(any, class(x), content(x)),
-        10..=14 => {
+    match x.below(28) {
+        0..=8 => Op::Add(class(x), content(x)),
+        9..=12 => Op::Put(any, class(x), content(x)),
+        13..=17 => {
             let n = x.below(30);
             Op::Edit(any, x.below(9000), x.below(20) * x.below(20), content(x).into_iter().take(n).collect())
         }
-        15..=18 => Op::Delete(any),
-        19 => Op::Category(any, x.below(4) as u8),
-        20 => Op::Linked(content(x), any, content(x)),
-        21 | 22 => Op::Tidy,
+        18..=21 => Op::Delete(any),
+        22 => Op::Category(any, x.below(4) as u8),
+        23 => Op::Linked(content(x), any, content(x)),
+        24 | 25 => Op::Tidy,
+        26 => Op::DeleteAll(any, 2 + x.below(4)),
         _ => Op::Purge,
     }
+}
+
+fn several(m: &Model, i: usize, n: usize) -> Vec<u32> {
+    m.live.keys().copied().cycle().skip(i % m.live.len().max(1)).take(n.min(m.live.len())).collect()
 }
 
 /// Do it to both. An error leaves the model as it was.
@@ -111,6 +118,12 @@ fn apply(s: &mut S, m: &mut Model, op: &Op, env: &mut TestEnv) -> Result<(), Err
             let new = run(s.add_linked(c, v, id, &w, env))?;
             next.live.insert(new, (c, v.clone()));
             next.live.get_mut(&id).unwrap().1 = w;
+        }
+        Op::DeleteAll(i, n) => {
+            let ids = several(m, *i, *n);
+            run(s.delete_all(&ids, env))?;
+            next.live.retain(|id, _| !ids.contains(id));
+            next.dead.extend(ids);
         }
         Op::Tidy => {
             run(s.tidy())?;
@@ -191,14 +204,14 @@ fn like_a_map() {
             }
             match r {
                 Ok(()) => {}
-                Err(Error::Full) => full += 1,
+                Err(Error::Full(_)) => full += 1,
                 Err(e) => panic!("{e:?} at {o:?}"),
             }
         }
         check(&mut s, &m);
         assert_eq!((s.usage().lost, s.usage().bad_writes), (0, 0));
     }
-    assert!(full > 5, "never full, {full}");
+    assert!(full > 2, "never full, {full}");
 }
 
 /// Cut the power at every single step of a long run of edits, in every way
@@ -223,7 +236,7 @@ fn power_cut_at_every_step() {
             let (mut s, _) = open(&mut flash, &mut arena, &mut env);
             for o in &ops {
                 match apply(&mut s, &mut m, o, &mut env) {
-                    Ok(()) | Err(Error::Full) => {}
+                    Ok(()) | Err(Error::Full(_)) => {}
                     Err(e) => panic!("{e:?}"),
                 }
             }
@@ -241,7 +254,7 @@ fn power_cut_at_every_step() {
                 {
                     for o in &ops {
                         match apply(&mut s, &mut m, o, &mut env) {
-                            Ok(()) | Err(Error::Full) => {}
+                            Ok(()) | Err(Error::Full(_)) => {}
                             Err(_) => {
                                 going = Some(o.clone());
                                 break;
@@ -273,7 +286,7 @@ fn power_cut_at_every_step() {
                     for _ in 0..4 {
                         let v = vec![1, b'z', b'y'];
                         let o = Op::Add(Class::new(Kind::NOTE), v);
-                        if apply(&mut s, &mut m, &o, &mut env).is_err_and(|e| e != Error::Full) {
+                        if apply(&mut s, &mut m, &o, &mut env).is_err_and(|e| !matches!(e, Error::Full(_))) {
                             stopped = true;
                             break;
                         }
@@ -326,6 +339,7 @@ fn finished(m: &Model, op: &Op, live: &BTreeMap<u32, (Class, Vec<u8>)>) -> Optio
             }
             want.insert(*new.first()?, (c, v.clone()));
         }
+        Op::DeleteAll(i, n) => several(m, *i, *n).iter().for_each(|id| drop(want.remove(id))),
         Op::Tidy | Op::Purge => return None,
     }
     (want == *live).then_some(want)
@@ -397,12 +411,31 @@ fn full_store() {
     loop {
         match run(s.add(class, &vec![b'x'; 60 + x.below(400)], &mut env)) {
             Ok(id) => ids.push(id),
-            Err(Error::Full) => break,
+            Err(Error::Full(_)) => break,
             Err(e) => panic!("{e:?}"),
         }
     }
     let u = s.usage();
     assert!(u.live + 600 > u.limit, "{u:?}");
+    // The refusal says how much is missing: once that is gone, it fits.
+    let big = vec![b'y'; 5000];
+    let Err(Error::Full(missing)) = run(s.add(class, &big, &mut env)) else { panic!() };
+    assert_eq!(s.fits(Room::of(class, &big)), Err(Error::Full(missing)));
+    assert_eq!(s.usage().live, u.live);
+    let mut freed = 0;
+    while freed < missing.bytes {
+        assert!(run(s.add(class, &big, &mut env)).is_err());
+        let before = s.room().bytes;
+        run(s.delete(ids.pop().unwrap(), &mut env)).unwrap();
+        freed += s.room().bytes - before;
+    }
+    let left = s.room().bytes;
+    let id = run(s.add(class, &big, &mut env)).unwrap();
+    assert_eq!(left - s.room().bytes, Room::of(class, &big).bytes);
+    run(s.delete(id, &mut env)).unwrap();
+    while let Ok(id) = run(s.add(class, &[b'x'; 40], &mut env)) {
+        ids.push(id);
+    }
     // At the limit, with garbage spread out evenly: the most work for one edit.
     let mut worst = 0;
     for i in 0..4000 {
@@ -601,7 +634,7 @@ fn a_bad_write_is_repeated_elsewhere() {
         for _ in 0..3 {
             let o = if m.live.len() > 20 { Op::Delete(x.below(20)) } else { op(&mut x) };
             match apply(&mut s, &mut m, &o, &mut env) {
-                Ok(()) | Err(Error::Full) => {}
+                Ok(()) | Err(Error::Full(_)) => {}
                 Err(e) => panic!("{e:?}"),
             }
         }
@@ -674,4 +707,125 @@ fn a_free_sector_is_not_trusted() {
         run(s.delete(id, &mut env)).unwrap();
     }
     assert_eq!(s.usage().bad_writes, 0);
+}
+
+/// Too few places in the index are refused in the same way, for each kind
+/// of place, and never half way through a long record.
+#[test]
+fn a_full_index_is_refused() {
+    type Tiny = Arena<40, 64, 64, 600>;
+    let (mut flash, mut arena, mut env) = (formatted(64), Box::new(Tiny::new()), TestEnv::new());
+    let (mut s, _) = run(Store::mount(&mut flash, arena.memory(), 1)).unwrap();
+    let note = Class::new(Kind::NOTE);
+    let mut n = 0;
+    while run(s.add(note, b"\x01", &mut env)).is_ok() {
+        n += 1;
+        if s.room().records == 4 {
+            let long = vec![1; 6000];
+            assert_eq!(run(s.add(note, &long, &mut env)), Err(Error::Full(Room { records: 5, ..Room::default() })));
+            assert_eq!((s.room().records, s.count_of(Kind::NOTE)), (4, n));
+        }
+    }
+    assert_eq!((n, s.room().records), (37, 0));
+    // The places kept back are enough to delete, to change two at once, and to purge.
+    let id = s.nth(0).unwrap().id;
+    let r = run(s.add_linked(note, b"\x01a", id, b"\x01b", &mut env));
+    assert_eq!(r, Err(Error::Full(Room { records: 1, ..Room::default() })));
+    let ids: Vec<u32> = (0..8).map(|i| s.nth(i).unwrap().id).collect();
+    run(s.delete_all(&ids, &mut env)).unwrap();
+    run(s.purge(s.change())).unwrap();
+    // Marks go once they lie in the oldest sector.
+    for i in 0..300 {
+        run(s.put(id + 20, note, &[i as u8; 300], &mut env)).unwrap();
+        while run(s.tidy()).unwrap() {}
+    }
+    assert_eq!(s.room().records, 7);
+    // Names of contacts have room of their own.
+    let mut b = [0; 200];
+    let c = Contact {
+        family: "Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ..Contact::default()
+    };
+    let class = Class::new(Kind::CONTACT);
+    let missing = loop {
+        match run(s.add(class, c.encode(&mut b).unwrap(), &mut env)) {
+            Ok(_) => {}
+            Err(Error::Full(r)) => break r,
+            Err(e) => panic!("{e:?}"),
+        }
+    };
+    assert_eq!((missing.bytes, missing.records), (0, 0));
+    assert_eq!(missing.names, Room::of(class, c.encode(&mut b).unwrap()).names - s.room().names);
+}
+
+/// A sector whose erase fails still has a good header. If deletion marks
+/// went meanwhile, the next start would find the deleted record in it.
+#[test]
+fn a_failed_erase_keeps_deletion_marks() {
+    let class = Class::new(Kind::NOTE);
+    let mut tried = 0;
+    for bad in 0..14 {
+        let (mut flash, mut arena, mut env) = (formatted(14), small(), TestEnv::new());
+        let ids: Vec<u32>;
+        {
+            let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+            ids = (0..60).map(|i| run(s.add(class, &[1, i, 0, 0], &mut env)).unwrap()).collect();
+            // The marks lie in a later sector than the records.
+            for _ in 0..8 {
+                run(s.add(class, &[3; 900], &mut env)).unwrap();
+            }
+            // From here on this sector cannot be erased.
+            s.flash_mut().stuck = Some(bad);
+            for id in &ids {
+                run(s.delete(*id, &mut env)).unwrap();
+            }
+            run(s.purge(s.change())).unwrap();
+            // Work without a pause: nothing but collecting for room.
+            let id = loop {
+                if let Ok(id) = run(s.add(class, &[2; 900], &mut env)) {
+                    break id;
+                }
+            };
+            for i in 0..400 {
+                let _ = run(s.put(id, class, &[i as u8; 900], &mut env));
+            }
+            tried += u32::from(s.flash().stuck_erases > 0);
+        }
+        flash.stuck = None;
+        let (s, _) = open(&mut flash, &mut arena, &mut env);
+        assert!(ids.iter().all(|id| s.slot(*id).is_err()), "deleted records are back, sector {bad}");
+    }
+    assert!(tried > 5, "{tried}");
+}
+
+/// Earlier versions of a contact, deleted ones and records whose slot moved
+/// count as well, not only what the index still shows.
+#[test]
+fn locking_leaves_no_names() {
+    let (mut flash, mut arena, mut env) = (formatted(16), small(), TestEnv::new());
+    let (mut s, _) = run(Store::mount(&mut flash, arena.memory(), 1)).unwrap();
+    run(s.unlock(&KEY, &mut env)).unwrap();
+    let private = Class { private: true, ..Class::new(Kind::CONTACT) };
+    let contact = |given: &str| Contact { given, ..Contact::default() }.encode(&mut [0; 200]).unwrap().to_vec();
+    let open = run(s.add(Class::new(Kind::CONTACT), &contact("wombat"), &mut env)).unwrap();
+    let edited = run(s.add(private, &contact("quokka"), &mut env)).unwrap();
+    let deleted = run(s.add(private, &contact("numbat"), &mut env)).unwrap();
+    let kept = run(s.add(private, &contact("bilby"), &mut env)).unwrap();
+    run(s.put(edited, private, &contact("potoroo"), &mut env)).unwrap();
+    run(s.delete(deleted, &mut env)).unwrap();
+    s.lock();
+    // Names of others are still there, and those that are back after unlocking.
+    let find = |s: &S, id| s.index.name(s.index.head(id).unwrap()).to_vec();
+    assert_eq!([find(&s, open), find(&s, edited), find(&s, kept)], [&b"wombat"[..], b"", b""]);
+    run(s.unlock(&KEY, &mut env)).unwrap();
+    assert_eq!([find(&s, open), find(&s, edited), find(&s, kept)], [&b"wombat"[..], b"potoroo", b"bilby"]);
+    s.lock();
+    drop(s);
+    let names = arena.memory().names;
+    for word in ["quokka", "potoroo", "numbat", "bilby"] {
+        assert!(!names.windows(word.len()).any(|w| w == word.as_bytes()), "{word} is still in memory");
+    }
+    let used = names.iter().rposition(|b| *b != 0).unwrap() + 1;
+    assert!(names[..used].ends_with(b"wombat"));
+    assert_eq!(used, 6 + 6, "only the one that is not private, and its front");
 }

@@ -62,6 +62,9 @@ pub struct Flash {
     pub writes: u64,
     /// The n-th page write from now goes wrong without an error.
     pub bad_write: Option<u32>,
+    /// Erasing this sector gives an error and does nothing.
+    pub stuck: Option<usize>,
+    pub stuck_erases: u32,
     /// Bytes were changed behind the store's back.
     pub damaged: bool,
     pub random: Random,
@@ -80,6 +83,8 @@ impl Flash {
             read_bytes: 0,
             writes: 0,
             bad_write: None,
+            stuck: None,
+            stuck_erases: 0,
             damaged: false,
             random: Random(99),
         }
@@ -135,6 +140,10 @@ impl NorFlash for Flash {
     async fn erase(&mut self, from: u32, to: u32) -> Result<(), NorFlashErrorKind> {
         assert!(from.is_multiple_of(4096) && to.is_multiple_of(4096));
         for s in from as usize / 4096..to as usize / 4096 {
+            if self.stuck == Some(s) {
+                self.stuck_erases += 1;
+                return Err(NorFlashErrorKind::Other);
+            }
             let cut = self.step()?;
             let at = s * 4096;
             let n = match cut {

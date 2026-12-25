@@ -1,8 +1,10 @@
 //! vCard 3.0 (RFC 2426) and 4.0 (RFC 6350): contacts, in and out. The reader
 //! also takes the 2.1 that older phones write.
 
-use crate::lines::{Collector, Folder, Line, Problems, Texts, Uid, UtcStamp, Writer, lines, parts, quoted_printable};
-use crate::record::{Birthday, Contact, Label, Reach, ReachKind, Reaches};
+use crate::lines::{
+    Collector, Folder, Line, Problems, Texts, Uid, UtcStamp, Writer, lines, parts, quoted_printable, utc_stamp,
+};
+use crate::record::{Address, Birthday, Contact, Label, Reach, ReachKind, Reaches};
 use crate::store::Meta;
 use crate::time::{Date, parse_stamp};
 use crate::wire::Out;
@@ -13,6 +15,8 @@ pub struct ReadContact<'a> {
     pub contact: Contact<'a>,
     pub category: &'a str,
     pub private: bool,
+    /// When it was last changed, in seconds since 1970, if the file says.
+    pub modified: Option<u32>,
 }
 
 /// Used like [`crate::ics::Reader`].
@@ -60,13 +64,13 @@ fn preferred(l: &Line) -> bool {
 fn read<'a>(text: &str, texts: &'a mut [u8], changed: &mut bool) -> Option<ReadContact<'a>> {
     let mut texts = Texts::new(texts);
     let mut c = Contact::default();
-    let mut r = ReadContact { contact: c, category: "", private: false };
+    let mut r = ReadContact { contact: c, category: "", private: false, modified: None };
     let mut full = "";
     for l in lines(text) {
         if l.is("N") {
             let mut p = parts(l.value, ';');
             let mut next = || p.next().unwrap_or("").trim();
-            let (family, given, more) = (next(), next(), next());
+            let (family, given, more, prefix, suffix) = (next(), next(), next(), next(), next());
             c.family = texts.make(|w| put(&l, family, w));
             c.given = texts.make(|w| {
                 put(&l, given, w);
@@ -75,8 +79,8 @@ fn read<'a>(text: &str, texts: &'a mut [u8], changed: &mut bool) -> Option<ReadC
                 }
                 put(&l, more, w);
             });
-            // "Dr." and "Jr." have no place here.
-            *changed |= p.any(|p| !p.trim().is_empty());
+            c.prefix = texts.make(|w| put(&l, prefix, w));
+            c.suffix = texts.make(|w| put(&l, suffix, w));
         } else if l.is("FN") {
             full = texts.make(|w| put(&l, l.value.trim(), w));
         } else if l.is("ORG") {
@@ -105,6 +109,8 @@ fn read<'a>(text: &str, texts: &'a mut [u8], changed: &mut bool) -> Option<ReadC
             r.private |= l.value.trim() == "1";
         } else if l.is("X-HANDOS-STAR") {
             c.star = l.value.trim() == "1";
+        } else if l.is("REV") {
+            r.modified = utc_stamp(l.value.trim());
         } else if l.is("BDAY") {
             c.birthday = birthday(&l);
             *changed |= c.birthday.is_none();
@@ -154,11 +160,16 @@ fn put_reach(l: &Line, o: &mut Out) -> bool {
     let mut t = Texts::new(&mut b);
     let value = t.make(|w| match kind {
         Address => {
-            for p in parts(l.value, ';').map(str::trim).filter(|p| !p.is_empty()) {
-                if !w.is_empty() {
-                    w.char('\n');
+            // Box, extra, street, city, region, code, country; see `record::Address`.
+            let mut gaps = 0;
+            for i in [2, 3, 4, 5, 6, 0, 1] {
+                let p = parts(l.value, ';').nth(i).unwrap_or("").trim();
+                if !p.is_empty() {
+                    (0..gaps).for_each(|_| w.char(crate::record::Address::SEPARATOR));
+                    gaps = 0;
+                    put(l, p, w);
                 }
-                put(l, p, w);
+                gaps += 1;
             }
         }
         // 4.0 may write numbers as addresses.
@@ -203,8 +214,16 @@ pub fn write<W: Write>(out: &mut W, version: Version, meta: &Meta, c: &Contact, 
     // FN must not be empty.
     let or = [c.company, c.nick].into_iter().chain(c.reach.iter().map(|r| r.value)).find(|s| !s.is_empty());
     let fallback = if c.given.is_empty() && c.family.is_empty() { or.unwrap_or("?") } else { "" };
-    f.line(format_args!("FN:{}{space}{}{}", Escaped(c.given), Escaped(c.family), Escaped(fallback)))?;
-    f.line(format_args!("N:{};{};;;", Escaped(c.family), Escaped(c.given)))?;
+    let (before, after) = (if c.prefix.is_empty() { "" } else { " " }, if c.suffix.is_empty() { "" } else { " " });
+    f.line(format_args!(
+        "FN:{}{before}{}{space}{}{}{after}{}",
+        Escaped(c.prefix),
+        Escaped(c.given),
+        Escaped(c.family),
+        Escaped(fallback),
+        Escaped(c.suffix)
+    ))?;
+    f.line(format_args!("N:{};{};;{};{}", Escaped(c.family), Escaped(c.given), Escaped(c.prefix), Escaped(c.suffix)))?;
     f.text("NICKNAME", c.nick)?;
     f.text("ORG", c.company)?;
     f.text("TITLE", c.job)?;
@@ -231,8 +250,12 @@ pub fn write<W: Write>(out: &mut W, version: Version, meta: &Meta, c: &Contact, 
             ReachKind::Phone if v4 => f.line(format_args!("TEL;VALUE=text{kind}:{value}"))?,
             ReachKind::Phone => f.line(format_args!("TEL{kind}:{value}"))?,
             ReachKind::Email => f.line(format_args!("EMAIL{kind}:{value}"))?,
-            // All of it as the street: the parts are not known apart.
-            ReachKind::Address => f.line(format_args!("ADR{kind}:;;{value};;;;"))?,
+            ReachKind::Address => {
+                let a = Address::parse(r.value);
+                let [post_box, extra, street] = [a.post_box, a.extra, a.street].map(Escaped);
+                let [city, region, code, country] = [a.city, a.region, a.code, a.country].map(Escaped);
+                f.line(format_args!("ADR{kind}:{post_box};{extra};{street};{city};{region};{code};{country}"))?
+            }
             ReachKind::Web => f.line(format_args!("URL{kind}:{value}"))?,
             ReachKind::Mesh => f.line(format_args!("X-HANDOS-MESH{kind}:{value}"))?,
             ReachKind::Other => f.line(format_args!("IMPP{kind}:{value}"))?,

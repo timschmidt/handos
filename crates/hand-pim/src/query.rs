@@ -4,13 +4,15 @@
 //! go on in between.
 
 use crate::index::{ALARM, DELETED, MARK, MULTI, PRIVATE, Slot, UNKNOWN};
-use crate::record::{Event, Kind, MAX_LEAD, Task};
-use crate::store::{BODY, Error, Store, minute};
+use crate::phone::{Digits, Match};
+use crate::record::{Contact, Event, Kind, MAX_LEAD, ReachKind, Task, has_extra};
+use crate::store::{BODY, Error, Store, days_key, due_key, span_of};
 use crate::text::{Query, Scan};
 use crate::time::{DAY, Local, MAX_DAY, MIN_DAY};
 use crate::zone::ZoneRule;
 use core::cmp::{Ordering, Reverse};
 use embedded_storage_async::nor_flash::NorFlash;
+use zeroize::Zeroize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step<T> {
@@ -24,9 +26,9 @@ pub enum Step<T> {
 
 /// Records looked at in memory in one step.
 const STRIDE: usize = 2048;
-/// Clocks differ from UTC by less than this many minutes. The index does not
+/// Clocks differ from UTC by less than this many seconds. The index does not
 /// know the owner's zone, so searches by time are this much too generous.
-const SLACK: u32 = 15 * 60;
+const SLACK: i64 = 15 * 3600;
 
 /// One happening of an event.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -76,13 +78,11 @@ impl Agenda {
         if *self.epoch.get_or_insert(store.epoch()) != store.epoch() {
             return Ok(Step::Stale);
         }
-        let (first, last) = (minute(self.from).saturating_sub(SLACK), minute(self.to).saturating_add(SLACK));
+        let (first, last) = span_of(days_key(self.from.saturating_sub(SLACK), self.to.saturating_add(SLACK)));
         let wanted = |s: &Slot| {
             s.alive()
                 && s.kind() == Kind::EVENT
-                && s.k0 != UNKNOWN
-                && s.k0 <= last
-                && s.k1 >= first
+                && touches(s, first, last)
                 && self.category.is_none_or(|c| c == s.category)
         };
         let (id, day) = match self.current.take() {
@@ -99,21 +99,20 @@ impl Agenda {
         for day in e.days(first, last, &self.here) {
             let (start, end) = e.span(day, &self.here);
             if start < self.to && (end > self.from || (start == end && start == self.from)) {
-                if e.rule.is_some() {
+                if e.repeats() {
                     self.current = Some((id, day + 1));
                 }
-                return Ok(Step::Item(Occurrence {
-                    start,
-                    end,
-                    timed: !e.all_day,
-                    id,
-                    day,
-                    repeats: e.rule.is_some(),
-                }));
+                return Ok(Step::Item(Occurrence { start, end, timed: !e.all_day, id, day, repeats: e.repeats() }));
             }
         }
         Ok(Step::More)
     }
+}
+
+/// Whether an event may happen between two days, as the index counts them.
+fn touches(s: &Slot, first: u32, last: u32) -> bool {
+    let (from, to) = span_of(s.key);
+    s.key != UNKNOWN && from <= last && to >= first
 }
 
 /// The next slot that `wanted` accepts; `Err(true)` at the end, `Err(false)` for a pause.
@@ -141,7 +140,7 @@ async fn event<'b, F: NorFlash>(
     let part: &mut [u8; BODY] = buf.first_chunk_mut().ok_or(Error::TooLong)?;
     let n = match store.peek(id, part).await {
         // Of a long repeating event the exceptions may be further back.
-        Ok((_, c, whole)) if whole || Event::decode(c).is_ok_and(|e| e.rule.is_none()) => c.len(),
+        Ok((_, c, whole)) if whole || Event::decode(c).is_ok_and(|e| e.rule.is_none() && !has_extra(c)) => c.len(),
         Ok(_) => match store.read(id, buf).await {
             Ok((_, c)) => c.len(),
             Err(e @ (Error::Flash(_) | Error::TooLong)) => return Err(e),
@@ -216,12 +215,13 @@ pub struct Ringing {
     at: usize,
     /// Record, day and number of the alarm to go on with.
     current: Option<(u32, i32, usize)>,
+    private_only: bool,
     epoch: Option<u32>,
 }
 
 impl Ringing {
     pub fn new(after: i64, until: i64, here: ZoneRule) -> Self {
-        Ringing { after, until, here, at: 0, current: None, epoch: None }
+        Ringing { after, until, here, at: 0, current: None, private_only: false, epoch: None }
     }
 
     /// `buf` must be [`crate::store::MAX_CONTENT`] long.
@@ -229,12 +229,12 @@ impl Ringing {
         if *self.epoch.get_or_insert(store.epoch()) != store.epoch() {
             return Ok(Step::Stale);
         }
-        let lead = MAX_LEAD.unsigned_abs() + SLACK;
-        let (first, last) = (minute(self.after).saturating_sub(lead), minute(self.until).saturating_add(lead));
+        let lead = i64::from(MAX_LEAD) * 60 + SLACK;
+        let (first, last) = span_of(days_key(self.after.saturating_sub(lead), self.until.saturating_add(lead)));
         let wanted = |s: &Slot| {
             let task = s.kind() == Kind::TASK && !s.is(MARK);
-            let event = s.kind() == Kind::EVENT && s.k0 <= last && s.k1 >= first;
-            s.alive() && s.is(ALARM) && (task || event)
+            let event = s.kind() == Kind::EVENT && touches(s, first, last);
+            s.alive() && s.is(ALARM) && (task || event) && (s.is(PRIVATE) || !self.private_only)
         };
         let (id, day, number, kind) = match self.current.take() {
             Some((id, day, n)) => (id, day, n, Kind::EVENT),
@@ -277,6 +277,180 @@ impl Ringing {
     }
 }
 
+/// How far ahead private alarms are kept while the store is locked.
+pub const KEPT_DAYS: i64 = 30;
+/// How many of them.
+pub const KEPT: usize = 64;
+
+/// Private alarms that ring while the store is locked.
+///
+/// What stays in memory is the record's number and the time, for the next
+/// [`KEPT`] alarms within [`KEPT_DAYS`] days. (The index always knows number,
+/// kind, category and place in flash of private records, but nothing said in them.)
+/// Someone who reads the memory of a locked device learns when its owner
+/// has private appointments, but not what they are.
+///
+/// Past that, and after a restart, no private alarm rings until the store is
+/// unlocked: [`KeptAlarms::until`] says when that begins, so that the device
+/// can ask for it in time.
+///
+/// The times are fixed when locking. If the device moves to another time zone
+/// while locked, alarms of events without a zone of their own are off by the
+/// difference until it is unlocked.
+#[derive(Clone, Debug)]
+pub struct KeptAlarms {
+    /// Seconds since 1970, and the record.
+    list: [(u32, u32); KEPT],
+    len: usize,
+    until: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeptAlarm {
+    pub at: i64,
+    pub id: u32,
+}
+
+impl Default for KeptAlarms {
+    fn default() -> Self {
+        KeptAlarms::NONE
+    }
+}
+
+impl KeptAlarms {
+    pub const NONE: KeptAlarms = KeptAlarms { list: [(0, 0); KEPT], len: 0, until: i64::MIN };
+
+    /// Lock the store, keeping the private alarms after `now`. It is locked
+    /// afterwards even if this fails; the alarms are then not complete.
+    /// Reads the private events that have alarms, one after the other. Where
+    /// that takes too long, as in an emergency, there is [`Store::lock`].
+    ///
+    /// `buf` must be [`crate::store::MAX_CONTENT`] long. Its contents are wiped.
+    pub async fn lock<F: NorFlash>(
+        store: &mut Store<'_, F>,
+        now: i64,
+        here: ZoneRule,
+        buf: &mut [u8],
+    ) -> (Self, Result<(), Error>) {
+        let mut kept = KeptAlarms { until: now.saturating_add(KEPT_DAYS * DAY), ..KeptAlarms::NONE };
+        let mut result = Ok(());
+        if !store.is_locked() {
+            result = kept.gather(store, now, here, buf).await;
+        } else {
+            kept.until = now;
+        }
+        if result.is_err() {
+            kept.until = now;
+        }
+        store.lock();
+        buf.zeroize();
+        (kept, result)
+    }
+
+    async fn gather<F: NorFlash>(
+        &mut self,
+        store: &mut Store<'_, F>,
+        now: i64,
+        here: ZoneRule,
+        buf: &mut [u8],
+    ) -> Result<(), Error> {
+        let mut ringing = Ringing { private_only: true, ..Ringing::new(now, self.until, here) };
+        let mut sorted = Sorted::new(&mut self.list);
+        loop {
+            match ringing.step(store, buf).await? {
+                Step::Item(a) => {
+                    let Ok(at) = u32::try_from(a.at) else { continue };
+                    sorted.push((at, a.id));
+                    if let (true, Some(last)) = (sorted.cut, sorted.as_slice().last()) {
+                        // What comes later than all that are kept is of no
+                        // use. At that very moment some may be missing.
+                        self.until = i64::from(last.0) - 1;
+                        ringing.until = i64::from(last.0);
+                    }
+                }
+                Step::More => {}
+                // Nothing else can run in between.
+                Step::Done | Step::Stale => break,
+            }
+        }
+        self.len = sorted.as_slice().len();
+        Ok(())
+    }
+
+    /// The alarms after one moment, in order. `store` is asked whether the
+    /// record is still there: it can be deleted while locked.
+    pub fn after<F: NorFlash>(&self, store: &Store<'_, F>, moment: i64) -> impl Iterator<Item = KeptAlarm> {
+        let list = self.list[..self.len].iter().map(|a| KeptAlarm { at: i64::from(a.0), id: a.1 });
+        list.filter(move |a| a.at > moment && store.slot(a.id).is_ok())
+    }
+
+    /// Up to this moment no private alarm is missing.
+    pub fn until(&self) -> i64 {
+        self.until
+    }
+
+    /// Call this after unlocking: [`Ringing`] finds everything again.
+    pub fn forget(&mut self) {
+        self.list.zeroize();
+        *self = KeptAlarms::NONE;
+    }
+}
+
+/// Finds the contact with a phone number, for calls and text messages.
+///
+/// Contacts are told apart in memory by hashes of their numbers; only those
+/// that may match are read. The best match wins; see [`Match`].
+#[derive(Clone, Debug)]
+pub struct WhoIs {
+    number: Digits,
+    at: usize,
+    best: Option<(Match, u32)>,
+    epoch: Option<u32>,
+}
+
+impl WhoIs {
+    pub fn new(number: &str) -> Self {
+        WhoIs { number: Digits::new(number), at: 0, best: None, epoch: None }
+    }
+
+    /// `More`, or `Done` with the answer in [`WhoIs::found`]. `buf` must be
+    /// [`crate::store::MAX_CONTENT`] long.
+    pub async fn step<F: NorFlash>(&mut self, store: &mut Store<'_, F>, buf: &mut [u8]) -> Result<Step<()>, Error> {
+        if *self.epoch.get_or_insert(store.epoch()) != store.epoch() {
+            return Ok(Step::Stale);
+        }
+        if self.number.is_empty() {
+            return Ok(Step::Done);
+        }
+        let hash = self.number.hash();
+        let index = &store.index;
+        let slot = match next_slot(store, &mut self.at, |s| {
+            s.alive() && s.kind() == Kind::CONTACT && index.has_phone(s, hash)
+        }) {
+            Ok(s) => s,
+            Err(done) => return Ok(if done { Step::Done } else { Step::More }),
+        };
+        let content = match store.read(slot.id, buf).await {
+            Ok((_, c)) => c,
+            Err(e @ (Error::Flash(_) | Error::TooLong)) => return Err(e),
+            Err(_) => return Ok(Step::More),
+        };
+        let Ok(contact) = Contact::decode(content) else { return Ok(Step::More) };
+        let numbers = contact.reach.iter().filter(|r| r.kind == ReachKind::Phone).map(|r| Digits::new(r.value));
+        let found = numbers.filter_map(|n| n.compare(&self.number)).max().map(|m| (m, slot.id));
+        // The first of equal ones, whatever the order in memory.
+        let better = |f: &(Match, u32)| self.best.is_none_or(|b| f.0 > b.0 || (f.0 == b.0 && f.1 < b.1));
+        if let Some(f) = found.filter(better) {
+            self.best = Some(f);
+        }
+        Ok(Step::More)
+    }
+
+    pub fn found(&self) -> Option<(Match, u32)> {
+        self.best
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
     /// Contacts by family name, then given name; those without a name last.
@@ -308,8 +482,8 @@ impl Filter {
         s.alive()
             && s.kind() == self.kind
             && self.category.is_none_or(|c| c == s.category)
-            && self.marked.is_none_or(|m| m == s.is(MARK) && !(s.is(PRIVATE) && s.k1 == UNKNOWN))
-            && self.due_by.is_none_or(|d| s.k0 <= (d.clamp(MIN_DAY, MAX_DAY) - MIN_DAY) as u32)
+            && self.marked.is_none_or(|m| m == s.is(MARK) && !(s.is(PRIVATE) && s.key == UNKNOWN))
+            && self.due_by.is_none_or(|d| s.key <= due_key(Some(d.clamp(MIN_DAY, MAX_DAY)), 7))
     }
 }
 
@@ -427,14 +601,16 @@ fn compare<F: NorFlash>(store: &Store<'_, F>, order: Order, a: u32, b: u32) -> O
         return Ordering::Equal;
     };
     let by = match order {
-        Order::Name => (a.k0 == UNKNOWN, a.k1)
-            .cmp(&(b.k0 == UNKNOWN, b.k1))
-            .then_with(|| store.index.name(a).cmp(store.index.name(b))),
-        Order::Due => (a.is(MARK), a.k0, a.k1).cmp(&(b.is(MARK), b.k0, b.k1)),
-        Order::Priority => (a.is(MARK), a.k1, a.k0).cmp(&(b.is(MARK), b.k1, b.k0)),
-        Order::Newest => Reverse(a.k0).cmp(&Reverse(b.k0)),
+        Order::Name => {
+            let (a, b) = (store.index.name(a), store.index.name(b));
+            a.is_empty().cmp(&b.is_empty()).then_with(|| a.cmp(b))
+        }
+        Order::Due => (a.is(MARK), a.key).cmp(&(b.is(MARK), b.key)),
+        // The priority is in the lowest bits; see `due_key`.
+        Order::Priority => (a.is(MARK), a.key & 7, a.key).cmp(&(b.is(MARK), b.key & 7, b.key)),
+        Order::Newest => Reverse(a.key).cmp(&Reverse(b.key)),
     };
-    by.then(a.id.cmp(&b.id))
+    by.then({ a.id }.cmp(&{ b.id }))
 }
 
 /// Restore the heap below `root`: no item comes before its children.

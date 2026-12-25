@@ -3,7 +3,7 @@
 //! lines, as other note programs do. A header with anything else in it is
 //! part of the note and stays there.
 
-use crate::lines::repair;
+use crate::lines::{UtcStamp, repair, utc_stamp};
 use crate::store::Meta;
 use core::fmt::{self, Write};
 
@@ -13,6 +13,8 @@ pub struct ReadNote<'a> {
     pub category: &'a str,
     pub private: bool,
     pub uid: &'a str,
+    /// When it was last changed, in seconds since 1970, if the file says.
+    pub modified: Option<u32>,
 }
 
 /// Collects a file; one longer than a note can be becomes several.
@@ -112,6 +114,8 @@ fn head(text: &str) -> Option<ReadNote<'_>> {
             "category" => n.category = value,
             "private" => n.private = value == "true",
             "uid" => n.uid = value,
+            // Written in another way, it is another program's header.
+            "modified" => n.modified = Some(utc_stamp(value)?),
             _ => return None,
         }
         rest = after;
@@ -130,7 +134,8 @@ pub fn write<W: Write>(out: &mut W, meta: &Meta, text: &str, category: &str, uid
             writeln!(out, "private: true")?;
         }
         if !uid.is_empty() {
-            writeln!(out, "uid: {uid}")?;
+            // Only of use to know the note again.
+            writeln!(out, "uid: {uid}\nmodified: {}", UtcStamp(meta.modified.into()))?;
         }
         out.write_str("---\n")?;
     }

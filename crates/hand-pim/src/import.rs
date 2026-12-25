@@ -1,14 +1,23 @@
-//! From the readers into the store: what is there already is brought up to
-//! date instead of being added again, and changed occurrences find their
-//! repeating event.
+//! From the readers into the store.
+//!
+//! What is there already is not added again, changed occurrences find their
+//! repeating event, and what was changed here after the file was written
+//! stays. For that, a record from a file keeps the date of its last change
+//! that the file gives.
+//!
+//! An import can be long. To refuse one that does not fit before anything is
+//! written, read the file twice: first into an [`Estimate`], then ask
+//! [`Importer::fits`], then import.
 
-use crate::calendar::{Scratch, change_occurrence, keep_changed, remove_occurrence};
+use crate::calendar::{Scratch, change_occurrence, delete_event, keep_changed, remove_occurrence};
 use crate::ics::{ReadEvent, ReadTask, Replaces};
 use crate::notes::ReadNote;
-use crate::record::{Event, Exception, Kind, Note, Origin, uid_of};
-use crate::store::{BODY, Class, Env, Error, FIRST_ID, Store};
+use crate::record::{Contact, Event, Exception, Kind, Note, Origin, Task, uid_of};
+use crate::store::{BODY, Class, Env, Error, FIRST_ID, Meta, Room, Store};
 use crate::vcard::ReadContact;
+use crate::wire::{NoSpace, Out};
 use crate::zone::ZoneRule;
+use core::fmt::Write;
 use embedded_storage_async::nor_flash::NorFlash;
 
 /// Place for one name of another program: its hash and our id.
@@ -22,6 +31,11 @@ fn hash(kind: Kind, uid: &[u8], day: Option<i32>) -> u32 {
     let day = day.map_or([0xff; 4], i32::to_le_bytes);
     let all = [kind.0].into_iter().chain(uid.iter().copied()).chain(day);
     all.fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
+}
+
+/// A changed occurrence is known by its series and day.
+fn origin_hash(o: Origin) -> u32 {
+    hash(Kind::EVENT, &o.event.to_le_bytes(), Some(o.day))
 }
 
 impl Names<'_> {
@@ -43,30 +57,121 @@ impl Names<'_> {
     }
 }
 
+/// What to do when a record here and in the file differ, and no dates say
+/// which is the newer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Doubt {
+    #[default]
+    KeepBoth,
+    KeepOurs,
+    TakeTheirs,
+    /// Do nothing and return [`Outcome::Ask`]. Set another answer and give
+    /// the same item again.
+    Ask,
+}
+
+/// What became of an item, with the id of the record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Added(u32),
+    Updated(u32),
+    /// It was here already, just the same.
+    Same(u32),
+    /// The record here was changed later than the one in the file, and stays.
+    Kept(u32),
+    /// See [`Doubt::Ask`].
+    Ask(u32),
+    /// Cancelled events, and texts longer than a record can be.
+    Skipped,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
     pub added: u32,
     pub updated: u32,
-    /// Cancelled events, and texts longer than a record can be.
+    pub same: u32,
+    pub kept: u32,
     pub skipped: u32,
+    /// Changed occurrences that came before their repeating event and stand
+    /// alone. If there are any, import the file a second time.
+    pub early: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Choice {
+    Take,
+    Keep,
+    Both,
+    Ask,
 }
 
 pub struct Importer<'b> {
     names: Names<'b>,
     here: ZoneRule,
+    pub doubt: Doubt,
     pub counts: Counts,
 }
 
+/// Gives records the date from the file, but never one in the future: later
+/// edits here would then seem older than the file.
+struct Dated<'e, E>(&'e mut E, Option<u32>);
+
+impl<E: Env> Env for Dated<'_, E> {
+    fn now(&mut self) -> u32 {
+        let now = self.0.now();
+        self.1.filter(|t| *t != 0 && (*t < now || now == 0)).unwrap_or(now)
+    }
+
+    fn random(&mut self, out: &mut [u8]) {
+        self.0.random(out);
+    }
+}
+
+/// Whether two contents say the same, apart from the names other programs
+/// use. Changed occurrences are records of their own and do not count.
+fn same(kind: Kind, a: &[u8], b: &[u8]) -> bool {
+    match kind {
+        Kind::EVENT => Event::decode(a).ok().zip(Event::decode(b).ok()).is_some_and(|(a, b)| {
+            let gone = |e: Exception| !e.changed;
+            let days = a.except.iter().filter(|e| gone(*e)).eq(b.except.iter().filter(|e| gone(*e)));
+            let plain = |e| Event { except: Default::default(), uid: "", origin: None, ..e };
+            days && plain(a) == plain(b)
+        }),
+        Kind::CONTACT => {
+            let all = Contact::decode(a).ok().zip(Contact::decode(b).ok());
+            all.is_some_and(|(a, b)| Contact { uid: "", ..a } == Contact { uid: "", ..b })
+        }
+        Kind::TASK => {
+            let all = Task::decode(a).ok().zip(Task::decode(b).ok());
+            all.is_some_and(|(a, b)| Task { uid: "", ..a } == Task { uid: "", ..b })
+        }
+        _ => Note::decode(a).ok().zip(Note::decode(b).ok()).is_some_and(|(a, b)| a.text == b.text),
+    }
+}
+
+fn class_of(m: &Meta) -> Class {
+    Class { kind: m.kind, category: m.category, private: m.private }
+}
+
+/// An item to be stored.
+struct Incoming<'u> {
+    class: Class,
+    /// Its name in the file.
+    uid: &'u str,
+    modified: Option<u32>,
+}
+
 impl<'b> Importer<'b> {
-    /// Reads the whole store once. Private records can be
-    /// found and added only while the store is unlocked.
+    /// Reads the whole store once. Private records can be found and added
+    /// only while the store is unlocked.
     ///
-    /// `table` needs a place for each record with
-    /// a foreign name, before and after the import, and better a third more.
+    /// `table` needs a place for each record with a foreign name, before and
+    /// after the import, and better a third more.
     pub async fn new<F: NorFlash>(
         store: &mut Store<'_, F>,
         table: &'b mut [Known],
         here: ZoneRule,
+        doubt: Doubt,
     ) -> Result<Self, Error> {
         table.fill((0, 0));
         let mut names = Names(table);
@@ -76,38 +181,88 @@ impl<'b> Importer<'b> {
             let mut offset = 0;
             while let Some((slot, content)) = store.next_record(sector, &mut offset) {
                 let kind = slot.kind();
-                let Some(uid) = uid_of(kind, content).filter(|_| slot.id >= FIRST_ID) else { continue };
-                let day = (kind == Kind::EVENT).then(|| Event::decode(content).ok()?.origin.map(|o| o.day)).flatten();
-                names.add(hash(kind, uid, day), slot.id)?;
+                let origin = Event::decode(content).ok().filter(|_| kind == Kind::EVENT).and_then(|e| e.origin);
+                let hash = match (origin, uid_of(kind, content)) {
+                    _ if slot.id < FIRST_ID => continue,
+                    (Some(o), _) => origin_hash(o),
+                    (None, Some(uid)) => hash(kind, uid, None),
+                    (None, None) => continue,
+                };
+                names.add(hash, slot.id)?;
             }
         }
-        Ok(Importer { names, here, counts: Counts::default() })
+        Ok(Importer { names, here, doubt, counts: Counts::default() })
     }
 
-    /// The record with this name; `day` for a changed occurrence.
+    /// Whether everything in the estimate has room, in the store and in the
+    /// table. Items that are here already are counted as well, so near the
+    /// limit this may refuse what would just fit.
+    pub fn fits<F: NorFlash>(&self, store: &Store<'_, F>, estimate: &Estimate) -> Result<(), Error> {
+        store.fits(estimate.needed)?;
+        let free = self.names.0.iter().filter(|k| k.1 == 0).count();
+        if free < estimate.items as usize { Err(Error::Memory) } else { Ok(()) }
+    }
+
+    fn done(&mut self, o: Outcome) -> Outcome {
+        let c = &mut self.counts;
+        match o {
+            Outcome::Added(_) => c.added += 1,
+            Outcome::Updated(_) => c.updated += 1,
+            Outcome::Same(_) => c.same += 1,
+            Outcome::Kept(_) => c.kept += 1,
+            Outcome::Skipped => c.skipped += 1,
+            Outcome::Ask(_) => {}
+        }
+        o
+    }
+
+    fn choose(&self, ours: &Meta, theirs: Option<u32>) -> Choice {
+        match theirs.filter(|t| *t != 0 && ours.modified != 0 && *t != ours.modified) {
+            Some(t) if t > ours.modified => Choice::Take,
+            Some(_) => Choice::Keep,
+            None => match self.doubt {
+                Doubt::KeepBoth => Choice::Both,
+                Doubt::KeepOurs => Choice::Keep,
+                Doubt::TakeTheirs => Choice::Take,
+                Doubt::Ask => Choice::Ask,
+            },
+        }
+    }
+
+    /// One of ours that comes back.
+    fn own<F: NorFlash>(&self, store: &Store<'_, F>, kind: Kind, uid: &str) -> Option<u32> {
+        let id = u32::from_str_radix(uid.strip_suffix("@handos")?, 16).ok()?;
+        (id >= FIRST_ID && store.slot(id).is_ok_and(|s| s.kind() == kind)).then_some(id)
+    }
+
+    /// The n-th record with this name.
     async fn find<F: NorFlash>(
         &self,
         store: &mut Store<'_, F>,
         kind: Kind,
         uid: &str,
-        day: Option<i32>,
+        n: usize,
     ) -> Result<Option<u32>, Error> {
         if uid.is_empty() {
             return Ok(None);
         }
-        // One of ours that comes back.
-        let own = uid.strip_suffix("@handos").and_then(|h| u32::from_str_radix(h, 16).ok()).filter(|_| day.is_none());
-        if let Some(id) = own.filter(|id| *id >= FIRST_ID)
-            && store.slot(id).is_ok_and(|s| s.kind() == kind)
-        {
-            return Ok(Some(id));
-        }
-        let hash = hash(kind, uid.as_bytes(), day);
+        let own = self.own(store, kind, uid);
+        let mut left = match own {
+            Some(id) if n == 0 => return Ok(Some(id)),
+            Some(_) => n - 1,
+            None => n,
+        };
+        let hash = hash(kind, uid.as_bytes(), None);
         let mut b = [0; BODY];
-        for n in 0.. {
-            let Some(id) = self.names.nth(hash, n) else { break };
+        for i in 0.. {
+            let Some(id) = self.names.nth(hash, i) else { break };
             match store.peek(id, &mut b).await {
-                Ok((m, c, _)) if m.kind == kind && uid_of(kind, c) == Some(uid.as_bytes()) => return Ok(Some(id)),
+                Ok((m, c, _)) if m.kind == kind && uid_of(kind, c) == Some(uid.as_bytes()) => {
+                    if left == 0 {
+                        return Ok(Some(id));
+                    }
+                    left -= 1;
+                }
                 Err(e @ Error::Flash(_)) => return Err(e),
                 _ => {}
             }
@@ -115,26 +270,47 @@ impl<'b> Importer<'b> {
         Ok(None)
     }
 
-    async fn store<F: NorFlash>(
+    /// Store an item, unless what is here is the same or newer. `encode`
+    /// writes its contents with the name it is given.
+    async fn settle<F: NorFlash>(
         &mut self,
         store: &mut Store<'_, F>,
-        found: Option<u32>,
-        class: Class,
-        uid: &str,
-        content: &[u8],
+        item: Incoming<'_>,
+        read: &mut [u8],
+        write: &mut [u8],
         env: &mut impl Env,
-    ) -> Result<u32, Error> {
-        if let Some(id) = found {
-            store.put(id, class, content, env).await?;
-            self.counts.updated += 1;
-            return Ok(id);
+        encode: impl Fn(&str, &mut [u8]) -> Result<usize, NoSpace>,
+    ) -> Result<Outcome, Error> {
+        let Incoming { class, uid, modified } = item;
+        let Ok(len) = encode(uid, write) else { return Ok(self.done(Outcome::Skipped)) };
+        let mut first = None;
+        for n in 0.. {
+            let Some(id) = self.find(store, class.kind, uid, n).await? else { break };
+            let (m, content) = store.read(id, read).await?;
+            if class_of(&m) == class && same(class.kind, content, &write[..len]) {
+                return Ok(self.done(Outcome::Same(id)));
+            }
+            first = first.or(Some(m));
         }
-        let id = store.add(class, content, env).await?;
-        self.counts.added += 1;
-        if !uid.is_empty() {
-            self.names.add(hash(class.kind, uid.as_bytes(), None), id)?;
-        }
-        Ok(id)
+        let env = &mut Dated(env, modified);
+        let outcome = match first.map(|m| (m.id, self.choose(&m, modified))) {
+            Some((id, Choice::Ask)) => Outcome::Ask(id),
+            Some((id, Choice::Keep)) => Outcome::Kept(id),
+            Some((id, Choice::Take)) => {
+                let own = self.own(store, class.kind, uid) == Some(id);
+                let len = encode(if own { "" } else { uid }, write)?;
+                store.put(id, class, &write[..len], env).await?;
+                Outcome::Updated(id)
+            }
+            None | Some((_, Choice::Both)) => {
+                let id = store.add(class, &write[..len], env).await?;
+                if !uid.is_empty() {
+                    self.names.add(hash(class.kind, uid.as_bytes(), None), id)?;
+                }
+                Outcome::Added(id)
+            }
+        };
+        Ok(self.done(outcome))
     }
 
     /// `category` is the number for the item's category name; see
@@ -146,65 +322,117 @@ impl<'b> Importer<'b> {
         category: u8,
         scratch: &mut Scratch,
         env: &mut impl Env,
-    ) -> Result<(), Error> {
-        let e = &item.event;
+    ) -> Result<Outcome, Error> {
+        let series = self.find(store, Kind::EVENT, item.event.uid, 0).await?;
         let class = Class { kind: Kind::EVENT, category, private: item.private };
-        let found = self.find(store, Kind::EVENT, e.uid, None).await?;
-        if let (Some(r), Some(series)) = (item.replaces, found) {
-            return self.occurrence(store, item, series, r, scratch, env).await;
+        let mut name = [0; 200];
+        let mut uid = item.event.uid;
+        if let Some(r) = item.replaces {
+            // Until its series is here, it stands alone under a name of its own.
+            let mut o = Out::new(&mut name);
+            let fits = !uid.is_empty() && write!(o, "{uid}#{}", r.day).is_ok();
+            let len = if fits { o.len() } else { 0 };
+            uid = crate::wire::text(&name[..len]);
+            if let Some(id) = series {
+                let outcome = self.occurrence(store, item, id, r, class, scratch, env).await?;
+                if let Some(alone) = self.find(store, Kind::EVENT, uid, 0).await? {
+                    store.delete(alone, env).await?;
+                }
+                return Ok(self.done(outcome));
+            }
+            self.counts.early += u32::from(!item.cancelled);
         }
         if item.cancelled {
-            self.counts.skipped += 1;
-            return Ok(());
+            return Ok(self.done(Outcome::Skipped));
         }
-        let content = match found {
+        let Scratch { read, write, days, .. } = scratch;
+        // Changed occurrences are records of their own and stay.
+        let event = match series.filter(|_| item.replaces.is_none()) {
             Some(id) => {
-                let (_, old) = store.read(id, &mut scratch.read).await?;
-                let old = Event::decode(old).map(|e| e.except).unwrap_or_default();
-                keep_changed(e, old, &mut scratch.days)?.encode(&mut scratch.write)
+                let (_, old) = store.read(id, read).await?;
+                keep_changed(&item.event, Event::decode(old).map(|e| e.except).unwrap_or_default(), days)?
             }
-            None => e.encode(&mut scratch.write),
+            None => item.event,
         };
-        let Ok(content) = content else {
-            self.counts.skipped += 1;
-            return Ok(());
-        };
-        self.store(store, found, class, e.uid, content, env).await.map(drop)
+        let item = Incoming { class, uid, modified: item.modified };
+        self.settle(store, item, read, write, env, |uid, b| Event { uid, ..event }.encode(b).map(<[u8]>::len)).await
     }
 
+    #[allow(clippy::too_many_arguments, reason = "one caller, all of it needed")]
     async fn occurrence<F: NorFlash>(
         &mut self,
         store: &mut Store<'_, F>,
         item: &ReadEvent<'_>,
         series: u32,
         replaces: Replaces,
+        class: Class,
         scratch: &mut Scratch,
         env: &mut impl Env,
-    ) -> Result<(), Error> {
-        let (_, content) = store.read(series, &mut scratch.read).await?;
+    ) -> Result<Outcome, Error> {
+        let (series_meta, content) = store.read(series, &mut scratch.read).await?;
         let event = Event::decode(content)?;
         let day = replaces.day_of(&event, &self.here);
-        let listed = event.except.iter().any(|x| x == Exception { day, changed: true });
-        let uid = item.event.uid;
-        let known = self.find(store, Kind::EVENT, uid, Some(day)).await?;
-        if item.cancelled {
-            if let Some(id) = known {
-                store.delete(id, env).await?;
+        let listed = event.except.iter().find(|x| x.day == day);
+        let origin = Origin { event: series, day };
+        // It takes privacy and category from its series, unless changed here.
+        let class = Class { category: series_meta.category, private: series_meta.private, ..class };
+        let e = Event { origin: Some(origin), rule: None, other_rule: "", uid: "", ..item.event };
+        let e = Event { except: Default::default(), extra: Default::default(), ..e };
+        let Ok(len) = e.encode(&mut scratch.write).map(<[u8]>::len) else { return Ok(Outcome::Skipped) };
+        let mut first = None;
+        for n in 0.. {
+            let Some(id) = self.names.nth(origin_hash(origin), n) else { break };
+            let (m, content) = match store.read(id, &mut scratch.read).await {
+                Ok(r) => r,
+                Err(e @ Error::Flash(_)) => return Err(e),
+                Err(_) => continue,
+            };
+            if m.kind != Kind::EVENT || Event::decode(content).ok().and_then(|e| e.origin) != Some(origin) {
+                continue;
             }
-            self.counts.updated += 1;
-            return remove_occurrence(store, series, day, scratch, env).await;
+            if !item.cancelled && same(Kind::EVENT, content, &scratch.write[..len]) {
+                return Ok(Outcome::Same(id));
+            }
+            first = first.or(Some(m));
         }
-        if let Some(id) = known.filter(|_| listed) {
-            let m = store.meta(id).await?;
-            let e = Event { origin: Some(Origin { event: series, day }), rule: None, other_rule: "", ..item.event };
-            let class = Class { kind: Kind::EVENT, category: m.category, private: m.private };
-            store.put(id, class, e.encode(&mut scratch.write)?, env).await?;
-            self.counts.updated += 1;
-            return Ok(());
+        let env = &mut Dated(env, item.modified);
+        match first.map(|m| (m, self.choose(&m, item.modified))) {
+            Some((m, Choice::Ask)) => Ok(Outcome::Ask(m.id)),
+            Some((m, Choice::Keep)) => Ok(Outcome::Kept(m.id)),
+            // There is nothing in a cancellation that could be kept as well.
+            Some((m, Choice::Both)) if item.cancelled => Ok(Outcome::Kept(m.id)),
+            Some((m, Choice::Take)) if item.cancelled => {
+                delete_event(store, m.id, scratch, env).await?;
+                Ok(Outcome::Updated(m.id))
+            }
+            Some((m, Choice::Take)) => {
+                store.put(m.id, class_of(&m), &scratch.write[..len], env).await?;
+                Ok(Outcome::Updated(m.id))
+            }
+            Some((_, Choice::Both)) => {
+                let id = store.add(class, &scratch.write[..len], env).await?;
+                self.names.add(origin_hash(origin), id)?;
+                Ok(Outcome::Added(id))
+            }
+            None if item.cancelled => {
+                if listed.is_some_and(|x| !x.changed) {
+                    return Ok(Outcome::Same(series));
+                }
+                remove_occurrence(store, series, day, scratch, env).await?;
+                Ok(Outcome::Updated(series))
+            }
+            // Deleted here after the file was written.
+            None if listed == Some(Exception { day, changed: false })
+                && self.choose(&series_meta, item.modified) == Choice::Keep =>
+            {
+                Ok(Outcome::Kept(series))
+            }
+            None => {
+                let id = change_occurrence(store, series, day, &item.event, scratch, env).await?;
+                self.names.add(origin_hash(origin), id)?;
+                Ok(Outcome::Added(id))
+            }
         }
-        let id = change_occurrence(store, series, day, &item.event, scratch, env).await?;
-        self.counts.added += 1;
-        self.names.add(hash(Kind::EVENT, uid.as_bytes(), Some(day)), id)
     }
 
     pub async fn contact<F: NorFlash>(
@@ -214,11 +442,12 @@ impl<'b> Importer<'b> {
         category: u8,
         scratch: &mut Scratch,
         env: &mut impl Env,
-    ) -> Result<(), Error> {
+    ) -> Result<Outcome, Error> {
+        let c = item.contact;
         let class = Class { kind: Kind::CONTACT, category, private: item.private };
-        let uid = item.contact.uid;
-        let content = item.contact.encode(&mut scratch.write).ok();
-        self.simple(store, class, uid, content, env).await
+        let item = Incoming { class, uid: c.uid, modified: item.modified };
+        let Scratch { read, write, .. } = scratch;
+        self.settle(store, item, read, write, env, |uid, b| Contact { uid, ..c }.encode(b).map(<[u8]>::len)).await
     }
 
     pub async fn task<F: NorFlash>(
@@ -228,10 +457,12 @@ impl<'b> Importer<'b> {
         category: u8,
         scratch: &mut Scratch,
         env: &mut impl Env,
-    ) -> Result<(), Error> {
+    ) -> Result<Outcome, Error> {
+        let t = item.task;
         let class = Class { kind: Kind::TASK, category, private: item.private };
-        let content = item.task.encode(&mut scratch.write).ok();
-        self.simple(store, class, item.task.uid, content, env).await
+        let item = Incoming { class, uid: t.uid, modified: item.modified };
+        let Scratch { read, write, .. } = scratch;
+        self.settle(store, item, read, write, env, |uid, b| Task { uid, ..t }.encode(b).map(<[u8]>::len)).await
     }
 
     pub async fn note<F: NorFlash>(
@@ -241,26 +472,59 @@ impl<'b> Importer<'b> {
         category: u8,
         scratch: &mut Scratch,
         env: &mut impl Env,
-    ) -> Result<(), Error> {
+    ) -> Result<Outcome, Error> {
+        let text = item.text;
         let class = Class { kind: Kind::NOTE, category, private: item.private };
-        let content = Note { text: item.text, uid: item.uid }.encode(&mut scratch.write).ok();
-        self.simple(store, class, item.uid, content, env).await
+        let item = Incoming { class, uid: item.uid, modified: item.modified };
+        let Scratch { read, write, .. } = scratch;
+        self.settle(store, item, read, write, env, |uid, b| Note { text, uid }.encode(b).map(<[u8]>::len)).await
+    }
+}
+
+/// Adds up what an import will take, from the same items.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Estimate {
+    pub needed: Room,
+    pub items: u32,
+    /// Category names met so far, as a filter of hashes.
+    categories: [u64; 4],
+}
+
+impl Estimate {
+    fn add(&mut self, class: Class, category: &str, content: Result<&[u8], NoSpace>) {
+        let Ok(content) = content else { return };
+        self.needed = self.needed.and(Room::of(class, content));
+        self.items = self.items.saturating_add(1);
+        let h = hash(Kind::SYSTEM, category.trim().as_bytes(), None);
+        let (word, bit) = ((h >> 6 & 3) as usize, 1 << (h & 63));
+        if !category.trim().is_empty() && self.categories[word] & bit == 0 {
+            self.categories[word] |= bit;
+            self.needed = self.needed.and(Room::of(Class::new(Kind::SYSTEM), category.as_bytes()));
+        }
     }
 
-    async fn simple<F: NorFlash>(
-        &mut self,
-        store: &mut Store<'_, F>,
-        class: Class,
-        uid: &str,
-        content: Option<&[u8]>,
-        env: &mut impl Env,
-    ) -> Result<(), Error> {
-        let Some(content) = content else {
-            self.counts.skipped += 1;
-            return Ok(());
-        };
-        let found = self.find(store, class.kind, uid, None).await?;
-        self.store(store, found, class, uid, content, env).await.map(drop)
+    pub fn event(&mut self, item: &ReadEvent, scratch: &mut Scratch) {
+        let class = Class { private: item.private, ..Class::new(Kind::EVENT) };
+        self.add(class, item.category, item.event.encode(&mut scratch.write));
+        if item.replaces.is_some() {
+            // The series gets longer by an exception.
+            self.needed.bytes = self.needed.bytes.saturating_add(8);
+        }
+    }
+
+    pub fn contact(&mut self, item: &ReadContact, scratch: &mut Scratch) {
+        let class = Class { private: item.private, ..Class::new(Kind::CONTACT) };
+        self.add(class, item.category, item.contact.encode(&mut scratch.write));
+    }
+
+    pub fn task(&mut self, item: &ReadTask, scratch: &mut Scratch) {
+        let class = Class { private: item.private, ..Class::new(Kind::TASK) };
+        self.add(class, item.category, item.task.encode(&mut scratch.write));
+    }
+
+    pub fn note(&mut self, item: &ReadNote, scratch: &mut Scratch) {
+        let class = Class { private: item.private, ..Class::new(Kind::NOTE) };
+        self.add(class, item.category, Note { text: item.text, uid: item.uid }.encode(&mut scratch.write));
     }
 }
 

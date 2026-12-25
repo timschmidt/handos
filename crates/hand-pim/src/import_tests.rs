@@ -1,6 +1,8 @@
-//! Files into the store, again and again, without doubles.
+//! Files into the store, again and again, without doubles or lost edits,
+//! and with the power cut at every step.
 
 use crate::calendar::*;
+use crate::csv;
 use crate::ics::{IcsWriter, Item, Reader};
 use crate::import::*;
 use crate::record::*;
@@ -9,26 +11,30 @@ use crate::store::*;
 use crate::testing::*;
 use crate::time::{Date, Local};
 use crate::zone::{Zone, ZoneRule};
+use std::collections::BTreeMap;
 
-type S<'m> = Store<'m, Flash>;
+type S<'m, 'f> = Store<'m, &'f mut Flash>;
 
 fn here() -> ZoneRule {
     Zone::by_name("Europe/Berlin").unwrap().rule(&ZoneRule::UTC)
 }
 
-fn store(arena: &mut Small) -> S<'_> {
-    let mut f = Flash::new(64);
-    run(S::format(&mut f, &mut Box::new(Work::NEW))).unwrap();
-    let mut s = run(Store::mount(f, arena.memory(), 1)).unwrap().0;
-    // The file has private events; without the key the import would stop there.
-    run(s.unlock(&[5; 32], &mut TestEnv::new())).unwrap();
-    s
+fn formatted(sectors: usize) -> Flash {
+    let mut f = Flash::new(sectors);
+    run(Store::<&mut Flash>::format(&mut &mut f, &mut Box::new(Work::NEW))).unwrap();
+    f
 }
 
-fn read(s: &mut S, file: &str) -> Counts {
-    let (mut a, mut b, mut table) = (vec![0; 9000], vec![0; 9000], vec![(0, 0); 500]);
-    let (mut scratch, mut env) = (Box::new(Scratch::NEW), TestEnv::new());
-    let mut to = run(Importer::new(s, &mut table, here())).unwrap();
+fn open<'m, 'f>(flash: &'f mut Flash, arena: &'m mut Small) -> Result<S<'m, 'f>, Error> {
+    let mut s = run(Store::mount(flash, arena.memory(), 1))?.0;
+    // The file has private events; without the key the import would stop there.
+    run(s.unlock(&[5; 32], &mut TestEnv::new()))?;
+    Ok(s)
+}
+
+/// Give `f` each item of a calendar.
+fn items(file: &str, mut f: impl FnMut(Item) -> Result<(), Error>) -> Result<(), Error> {
+    let (mut a, mut b) = (vec![0; 9000], vec![0; 9000]);
     let mut r = Reader::new(&mut a, &mut b, here());
     let mut rest = file.as_bytes();
     loop {
@@ -38,27 +44,41 @@ fn read(s: &mut S, file: &str) -> Counts {
             r.end();
         }
         while let Some(i) = r.item() {
-            match i {
-                Item::Event(e) => {
-                    let c = run(category_for(s, e.category, &mut env)).unwrap();
-                    run(to.event(s, &e, c, &mut scratch, &mut env)).unwrap()
-                }
-                Item::Task(t) => run(to.task(s, &t, 0, &mut scratch, &mut env)).unwrap(),
-            }
+            f(i)?;
         }
         if rest.is_empty() {
-            return to.counts;
+            return Ok(());
         }
     }
 }
 
-fn titles(s: &mut S) -> Vec<(u32, String, Option<Origin>)> {
+fn import(s: &mut S, file: &str, doubt: Doubt, now: u32) -> Result<(Counts, Vec<Outcome>), Error> {
+    let mut table = vec![(0, 0); 500];
+    let (mut scratch, mut env) = (Box::new(Scratch::NEW), TestEnv::new());
+    env.0 = now;
+    let mut to = run(Importer::new(s, &mut table, here(), doubt))?;
+    let mut outcomes = Vec::new();
+    items(file, |i| {
+        outcomes.push(match i {
+            Item::Event(e) => {
+                let c = run(category_for(s, e.category, &mut env))?;
+                run(to.event(s, &e, c, &mut scratch, &mut env))?
+            }
+            Item::Task(t) => run(to.task(s, &t, 0, &mut scratch, &mut env))?,
+        });
+        Ok(())
+    })?;
+    Ok((to.counts, outcomes))
+}
+
+fn read(s: &mut S, file: &str) -> Counts {
+    import(s, file, Doubt::default(), 1_798_000_000).unwrap().0
+}
+
+fn events(s: &mut S) -> Vec<(u32, String, Option<Origin>)> {
     let mut b = vec![0; MAX_CONTENT];
-    let ids: Vec<u32> = (0..)
-        .map_while(|i| s.nth(i))
-        .filter(|e| e.record && !e.deleted && e.kind == Kind::EVENT)
-        .map(|e| e.id)
-        .collect();
+    let listed = (0..).map_while(|i| s.nth(i)).filter(|e| e.record && !e.deleted && e.kind == Kind::EVENT);
+    let ids: Vec<u32> = listed.map(|e| e.id).collect();
     let mut v = Vec::new();
     for id in ids {
         let e = Event::decode(run(s.read(id, &mut b)).unwrap().1).unwrap();
@@ -68,67 +88,370 @@ fn titles(s: &mut S) -> Vec<(u32, String, Option<Origin>)> {
     v
 }
 
+fn except(s: &mut S, id: u32) -> Vec<Exception> {
+    let mut b = vec![0; MAX_CONTENT];
+    Event::decode(run(s.read(id, &mut b)).unwrap().1).unwrap().except.iter().collect()
+}
+
 const MOVED: &str = "BEGIN:VEVENT\nUID:abc123@google.com\nSUMMARY:Moved again\nDTSTART:20261218T160000Z\n\
     RECURRENCE-ID;TZID=America/New_York:20261217T093000\nEND:VEVENT\n";
+const NONE: Counts = Counts { added: 0, updated: 0, same: 0, kept: 0, skipped: 0, early: 0 };
 
 #[test]
 fn twice_is_once() {
-    let (mut arena, mut env, mut scratch) = (small(), TestEnv::new(), Box::new(Scratch::NEW));
-    let mut s = store(&mut arena);
+    let (mut flash, mut arena, mut env, mut scratch) = (formatted(64), small(), TestEnv::new(), Box::new(Scratch::NEW));
+    let mut s = open(&mut flash, &mut arena).unwrap();
     let file = include_str!("../tests/data/other.ics");
-    assert_eq!(read(&mut s, file), Counts { added: 5, updated: 0, skipped: 1 });
-    let first = titles(&mut s);
+    assert_eq!(read(&mut s, file), Counts { added: 5, skipped: 1, ..NONE });
+    let first = events(&mut s);
     // The one without a name of its own cannot be known again.
-    assert_eq!(read(&mut s, file), Counts { added: 1, updated: 4, skipped: 1 });
-    assert_eq!(titles(&mut s)[..5], first);
+    assert_eq!(read(&mut s, file), Counts { added: 1, same: 4, skipped: 1, ..NONE });
+    assert_eq!(events(&mut s)[..5], first);
     let series = first.iter().find(|e| e.1 == "Stand-up call").unwrap().0;
     let moved = first.iter().find(|e| e.1.contains("(moved)")).unwrap();
     let day = Date::new(2026, 12, 17).unwrap().number();
     assert_eq!(moved.2, Some(Origin { event: series, day }));
-    assert_eq!(read(&mut s, MOVED), Counts { added: 0, updated: 1, skipped: 0 });
-    assert_eq!(titles(&mut s).iter().find(|e| e.0 == moved.0).unwrap().1, "Moved again");
+    // The file has no dates, so the caller says what to do.
+    let go = |s: &mut S, file: &str, doubt| import(s, file, doubt, 1_798_000_100).unwrap();
+    assert_eq!(go(&mut s, MOVED, Doubt::Ask), (NONE, vec![Outcome::Ask(moved.0)]));
+    assert_eq!(go(&mut s, MOVED, Doubt::KeepOurs).0, Counts { kept: 1, ..NONE });
+    assert_eq!(events(&mut s)[..5], first);
+    assert_eq!(go(&mut s, MOVED, Doubt::TakeTheirs), (Counts { updated: 1, ..NONE }, vec![Outcome::Updated(moved.0)]));
+    assert_eq!(events(&mut s).iter().find(|e| e.0 == moved.0).unwrap().1, "Moved again");
     // Only the series, without its exceptions: the changed occurrence stays.
     let series_only = "BEGIN:VEVENT\nUID:abc123@google.com\nSUMMARY:Stand-up\nDTSTART:20261207T143000Z\n\
         RRULE:FREQ=WEEKLY\nEND:VEVENT\n";
-    assert_eq!(read(&mut s, series_only).updated, 1);
-    let mut b = [0; 2000];
-    let except = |s: &mut S, b: &mut [u8]| -> Vec<Exception> {
-        Event::decode(run(s.read(series, b)).unwrap().1).unwrap().except.iter().collect()
-    };
-    assert_eq!(except(&mut s, &mut b), [Exception { day, changed: true }]);
+    assert_eq!(go(&mut s, series_only, Doubt::TakeTheirs).0.updated, 1);
+    assert_eq!(except(&mut s, series), [Exception { day, changed: true }]);
     // Called off: the event goes and the day stays empty.
-    read(&mut s, &MOVED.replace("SUMMARY:", "STATUS:CANCELLED\nSUMMARY:"));
-    assert!(titles(&mut s).iter().all(|e| e.0 != moved.0));
-    assert_eq!(except(&mut s, &mut b), [Exception { day, changed: false }]);
+    let off = MOVED.replace("SUMMARY:", "STATUS:CANCELLED\nSUMMARY:");
+    assert_eq!(go(&mut s, &off, Doubt::KeepBoth).0, Counts { kept: 1, ..NONE });
+    go(&mut s, &off, Doubt::TakeTheirs);
+    assert!(events(&mut s).iter().all(|e| e.0 != moved.0));
+    assert_eq!(except(&mut s, series), [Exception { day, changed: false }]);
+    assert_eq!(go(&mut s, &off, Doubt::TakeTheirs).0, Counts { same: 1, ..NONE });
     // Deleting a changed occurrence here does the same.
     let one = Event { title: "x", start: Local::new(day + 8, 9, 0), ..Event::default() };
     let id = run(change_occurrence(&mut s, series, day + 7, &one, &mut scratch, &mut env)).unwrap();
     run(delete_event(&mut s, id, &mut scratch, &mut env)).unwrap();
-    assert_eq!(except(&mut s, &mut b).len(), 2);
-    assert!(except(&mut s, &mut b).iter().all(|e| !e.changed));
-    // The whole series takes its changed occurrences along.
-    for i in 2..5 {
+    assert_eq!(except(&mut s, series).len(), 2);
+    assert!(except(&mut s, series).iter().all(|e| !e.changed));
+    // The whole series takes its changed occurrences along, however many.
+    for i in 2..260 {
         run(change_occurrence(&mut s, series, day + 7 * i, &one, &mut scratch, &mut env)).unwrap();
     }
-    let n = titles(&mut s).len();
+    let n = events(&mut s).len();
     run(delete_event(&mut s, series, &mut scratch, &mut env)).unwrap();
-    assert_eq!(titles(&mut s).len(), n - 4);
+    assert_eq!(events(&mut s).len(), n - 259);
     let mut b = [0; BODY];
     assert_eq!(run(s.category_name(1, &mut b)).unwrap(), "Birthdays");
 }
 
+fn dated(title: &str, modified: &str) -> String {
+    format!("BEGIN:VEVENT\nUID:d\nSUMMARY:{title}\nDTSTART:20261207T143000Z\nLAST-MODIFIED:{modified}\nEND:VEVENT\n")
+}
+
+/// The later change wins, whichever side made it.
+#[test]
+fn dates_decide() {
+    let (mut flash, mut arena, mut env) = (formatted(64), small(), TestEnv::new());
+    let mut s = open(&mut flash, &mut arena).unwrap();
+    let at = |t: &str| crate::lines::utc_stamp(t).unwrap();
+    let go = |s: &mut S, title: &str, modified: &str, now: &str| {
+        import(s, &dated(title, modified), Doubt::Ask, at(now)).unwrap().1[0]
+    };
+    let Outcome::Added(id) = go(&mut s, "a", "20261201T090000Z", "20261201T120000Z") else { panic!() };
+    // The file's own date is kept, not that of the import.
+    assert_eq!(run(s.meta(id)).unwrap().modified, at("20261201T090000Z"));
+    assert_eq!(go(&mut s, "a", "20261201T090000Z", "20261201T130000Z"), Outcome::Same(id));
+    // Changed there before the first import, but exported only later.
+    assert_eq!(go(&mut s, "b", "20261201T100000Z", "20261202T120000Z"), Outcome::Updated(id));
+    // Changed here on the 3rd.
+    let edit = |s: &mut S, env: &mut TestEnv, title: &str, when: &str| {
+        env.0 = at(when);
+        let mut b = [0; 200];
+        let e = Event { title, start: Local::new(20_794, 14, 30), zone: Zone::Utc, uid: "d", ..Event::default() };
+        run(s.put(id, Class::new(Kind::EVENT), e.encode(&mut b).unwrap(), env)).unwrap();
+    };
+    edit(&mut s, &mut env, "mine", "20261203T080000Z");
+    assert_eq!(go(&mut s, "c", "20261202T090000Z", "20261204T120000Z"), Outcome::Kept(id));
+    assert_eq!(events(&mut s)[0].1, "mine");
+    assert_eq!(go(&mut s, "c", "20261203T090000Z", "20261204T120000Z"), Outcome::Updated(id));
+    // A clock that runs ahead over there must not shield the record from now on.
+    assert_eq!(go(&mut s, "future", "20300101T000000Z", "20261205T120000Z"), Outcome::Updated(id));
+    edit(&mut s, &mut env, "mine again", "20261206T080000Z");
+    assert_eq!(go(&mut s, "d", "20261206T070000Z", "20261207T120000Z"), Outcome::Kept(id));
+    // Without a date nobody knows. Both are kept, but only once.
+    let undated = dated("e", "").replace("LAST-MODIFIED:\n", "");
+    let both = |s: &mut S| import(s, &undated, Doubt::KeepBoth, at("20261208T120000Z")).unwrap().1[0];
+    assert!(matches!(both(&mut s), Outcome::Added(_)));
+    assert!(matches!(both(&mut s), Outcome::Same(_)));
+    assert_eq!(events(&mut s).iter().map(|e| &*e.1).collect::<Vec<_>>(), ["mine again", "e"]);
+    // An occurrence deleted here stays deleted.
+    let series = "BEGIN:VEVENT\nUID:s\nSUMMARY:s\nDTSTART:20261207T143000Z\nRRULE:FREQ=DAILY\n\
+        LAST-MODIFIED:20261201T090000Z\nEND:VEVENT\n";
+    let one = "BEGIN:VEVENT\nUID:s\nSUMMARY:one\nDTSTART:20261209T160000Z\nRECURRENCE-ID:20261209T143000Z\n\
+        LAST-MODIFIED:20261201T100000Z\nEND:VEVENT\n";
+    let now = at("20261208T120000Z");
+    let Outcome::Added(id) = import(&mut s, series, Doubt::Ask, now).unwrap().1[0] else { panic!() };
+    env.0 = now;
+    run(remove_occurrence(&mut s, id, 20_796, &mut Box::new(Scratch::NEW), &mut env)).unwrap();
+    assert_eq!(import(&mut s, one, Doubt::Ask, now).unwrap().1, [Outcome::Kept(id)]);
+}
+
 #[test]
 fn ours_comes_back() {
-    let (mut arena, mut env) = (small(), TestEnv::new());
-    let mut s = store(&mut arena);
+    let (mut flash, mut arena, mut env) = (formatted(64), small(), TestEnv::new());
+    let mut s = open(&mut flash, &mut arena).unwrap();
     let rule = Rule::parse("FREQ=DAILY;COUNT=3");
     let e = Event { title: "Mine", start: Local::new(20_000, 9, 0), rule, ..Event::default() };
     let mut b = [0; 500];
     let id = run(s.add(Class::new(Kind::EVENT), e.encode(&mut b).unwrap(), &mut env)).unwrap();
-    let mut file = String::new();
-    let mut w = IcsWriter::begin(&mut file, here()).unwrap();
-    w.event(&mut file, &run(s.meta(id)).unwrap(), &e, "", None).unwrap();
-    w.end(&mut file).unwrap();
-    assert_eq!(read(&mut s, &file.replace("Mine", "Edited")), Counts { added: 0, updated: 1, skipped: 0 });
-    assert_eq!(titles(&mut s), [(id, "Edited".to_string(), None)]);
+    let one = Event { title: "One", start: Local::new(20_001, 12, 0), ..Event::default() };
+    let single = run(change_occurrence(&mut s, id, 20_001, &one, &mut Box::new(Scratch::NEW), &mut env)).unwrap();
+    let export = |s: &mut S| {
+        let mut file = String::new();
+        let mut w = IcsWriter::begin(&mut file, here()).unwrap();
+        let (mut b, mut c) = ([0; 500], [0; 500]);
+        let (m, content) = run(s.read(id, &mut b)).unwrap();
+        let e = Event::decode(content).unwrap();
+        w.event(&mut file, &m, &e, "", None).unwrap();
+        let (m, content) = run(s.read(single, &mut c)).unwrap();
+        w.event(&mut file, &m, &Event::decode(content).unwrap(), "", Some((&e, id))).unwrap();
+        w.end(&mut file).unwrap();
+        file
+    };
+    let file = export(&mut s);
+    assert_eq!(read(&mut s, &file), Counts { same: 2, ..NONE });
+    let newer = file.replace("Mine", "Edited").replace("LAST-MODIFIED:2026", "LAST-MODIFIED:2027");
+    assert_eq!(import(&mut s, &newer, Doubt::Ask, 1_900_000_000).unwrap().0, Counts { updated: 1, same: 1, ..NONE });
+    let all = events(&mut s);
+    assert_eq!((all[0].0, &*all[0].1, all[1].0, all.len()), (id, "Edited", single, 2));
+    // Still ours: no foreign name has been stored.
+    assert_eq!(Event::decode(run(s.read(id, &mut b)).unwrap().1).unwrap().uid, "");
+    // In doubt about our own record the copy is known again too.
+    let other = file.replace("Mine", "Other").replace("LAST-MODIFIED", "X-NOTHING");
+    assert_eq!(read(&mut s, &other).added, 1);
+    assert_eq!(read(&mut s, &other).added, 0);
+}
+
+/// Some files give a changed occurrence before its series.
+#[test]
+fn occurrence_before_its_series() {
+    let (mut flash, mut arena) = (formatted(64), small());
+    let mut s = open(&mut flash, &mut arena).unwrap();
+    let series = "BEGIN:VEVENT\nUID:abc123@google.com\nSUMMARY:All\nDTSTART:20261207T143000Z\n\
+        RRULE:FREQ=DAILY\nEND:VEVENT\n";
+    let file = format!("{MOVED}{series}");
+    assert_eq!(read(&mut s, &file), Counts { added: 2, early: 1, ..NONE });
+    assert_eq!(read(&mut s, &file), Counts { added: 1, same: 1, ..NONE });
+    let all = events(&mut s);
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert_eq!(all.iter().find(|e| e.2.is_some()).unwrap().1, "Moved again");
+    assert_eq!(read(&mut s, &file), Counts { same: 2, ..NONE });
+}
+
+#[test]
+fn refused_before_the_first_record() {
+    let (mut flash, mut arena, mut env) = (formatted(12), small(), TestEnv::new());
+    let mut s = open(&mut flash, &mut arena).unwrap();
+    let mut table = String::from("title,category,notes,uid\n");
+    for i in 0..150 {
+        table += &format!("Task {i},c{},{},u{i}\n", i % 7, "x".repeat(100));
+    }
+    let mut scratch = Box::new(Scratch::NEW);
+    let mut names = vec![(0, 0); 300];
+    let each = |f: &mut dyn FnMut(&crate::ics::ReadTask)| {
+        let (mut a, mut b) = ([0; 500], [0; 500]);
+        let mut r = csv::Reader::new(&mut a, &mut b);
+        let mut rest = table.as_bytes();
+        while !rest.is_empty() {
+            let n = r.push(rest);
+            rest = &rest[n..];
+            if let Some(t) = r.item() {
+                f(&t);
+            }
+        }
+    };
+    let mut estimate = Estimate::default();
+    each(&mut |t| estimate.task(t, &mut scratch));
+    assert_eq!((estimate.items, estimate.needed.records), (150, 157));
+    let mut to = run(Importer::new(&mut s, &mut names, here(), Doubt::Ask)).unwrap();
+    assert_eq!(to.fits(&s, &estimate), Ok(()));
+    let before = s.room();
+    each(&mut |t| {
+        let c = run(category_for(&mut s, t.category, &mut env)).unwrap();
+        run(to.task(&mut s, t, c, &mut scratch, &mut env)).unwrap();
+    });
+    // The estimate is right to the byte.
+    let after = s.room();
+    assert_eq!(before.bytes - after.bytes, estimate.needed.bytes);
+    assert_eq!(before.records - after.records, estimate.needed.records);
+    // Again under other names it does not fit, and the answer says by how much.
+    let Err(Error::Full(missing)) = to.fits(&s, &estimate) else { panic!() };
+    assert_eq!(missing.bytes, estimate.needed.bytes - after.bytes);
+    let mut small = [(0, 0); 10];
+    assert_eq!(run(Importer::new(&mut s, &mut small, here(), Doubt::Ask)).err(), Some(Error::Memory));
+}
+
+type Shape = BTreeMap<(String, Option<i32>), (Vec<Exception>, String)>;
+
+/// What the calendar shows, without ids.
+fn shape(s: &mut S) -> Shape {
+    let mut b = vec![0; MAX_CONTENT];
+    let mut v = BTreeMap::new();
+    for (id, title, origin) in events(s) {
+        if let Some(o) = origin {
+            // A changed occurrence always belongs to a series that knows of it.
+            let there = except(s, o.event).contains(&Exception { day: o.day, changed: true });
+            assert!(there, "{title} is not known to its series");
+        }
+        let (m, c) = run(s.read(id, &mut b)).unwrap();
+        let e = Event::decode(c).unwrap();
+        let rest = format!("{:?}", (m.category, m.private, e.start, e.rule, e.notes, e.uid));
+        let one = v.insert((title, origin.map(|o| o.day)), (e.except.iter().collect(), rest));
+        assert!(one.is_none(), "a double");
+    }
+    v
+}
+
+/// Do something with the power cut at each step in turn; `check` gets the
+/// store after the restart.
+fn cut_everywhere(before: &Flash, act: impl Fn(&mut S) -> Result<(), Error>, mut check: impl FnMut(&mut S)) -> u32 {
+    let mut arena = small();
+    let mut whole = before.clone();
+    act(&mut open(&mut whole, &mut arena).unwrap()).unwrap();
+    let mut cuts = 0;
+    for step in before.steps + 1..=whole.steps {
+        for tear in TEARS {
+            let mut f = before.clone();
+            f.cut = Some((step, tear));
+            if let Ok(mut s) = open(&mut f, &mut arena) {
+                assert!(act(&mut s).is_err());
+            }
+            f.power_on();
+            check(&mut open(&mut f, &mut arena).unwrap());
+            cuts += 1;
+        }
+    }
+    cuts
+}
+
+/// Cut anywhere, a second import of the same file ends like one without a cut.
+#[test]
+fn power_cut_during_import() {
+    let mut arena = small();
+    // The entry without a name of its own would come twice.
+    let file = include_str!("../tests/data/other.ics").replace("SUMMARY:Every hour", "UID:hours\r\nSUMMARY:Every hour");
+    let newer = file
+        .replace("SUMMARY:Stand-up call\r", "SUMMARY:Renamed\r")
+        .replace("SUMMARY:Stand-up call (moved)", "SUMMARY:Stand-up call (moved)\r\nSTATUS:CANCELLED");
+    let go = |s: &mut S, file: &str| import(s, file, Doubt::TakeTheirs, 1_798_000_000).map(drop);
+    let (mut cuts, mut collected) = (0, 0);
+    for start in 0..12 {
+        // Few sectors, filled with other records, so that collecting is part of it.
+        let mut empty = formatted(12);
+        {
+            let (mut s, mut env) = (open(&mut empty, &mut arena).unwrap(), TestEnv::new());
+            let class = Class::new(Kind::NOTE);
+            let ids: Vec<u32> = (0..85).map(|_| run(s.add(class, &[1; 300], &mut env)).unwrap()).collect();
+            for i in 0..200 + start {
+                run(s.put(ids[i % 85], class, &[i as u8; 300], &mut env)).unwrap();
+            }
+        }
+        let mut first = empty.clone();
+        {
+            let mut s = open(&mut first, &mut arena).unwrap();
+            go(&mut s, &file).unwrap();
+            collected += s.usage().collected;
+        }
+        let want = shape(&mut open(&mut first, &mut arena).unwrap());
+        assert_eq!(want.len(), 5);
+        cuts += cut_everywhere(
+            &empty,
+            |s| go(s, &file),
+            |s| {
+                shape(s);
+                go(s, &file).unwrap();
+                assert_eq!(shape(s), want);
+            },
+        );
+        // The same for an import that changes what is there.
+        let mut second = first.clone();
+        go(&mut open(&mut second, &mut arena).unwrap(), &newer).unwrap();
+        let want = shape(&mut open(&mut second, &mut arena).unwrap());
+        assert_eq!(want.len(), 4);
+        cuts += cut_everywhere(
+            &first,
+            |s| go(s, &newer),
+            |s| {
+                go(s, &newer).unwrap();
+                assert_eq!(shape(s), want);
+            },
+        );
+    }
+    println!("{cuts} cuts, {collected} sectors collected");
+    assert!(cuts > 1000 && collected > 3, "{cuts} {collected}");
+}
+
+/// A series goes with all its changed occurrences or not at all.
+#[test]
+fn power_cut_during_delete_event() {
+    let mut arena = small();
+    for private in [false, true] {
+        let mut flash = formatted(12);
+        let mut ids = Vec::new();
+        {
+            let (mut s, mut env, mut scratch) =
+                (open(&mut flash, &mut arena).unwrap(), TestEnv::new(), Box::new(Scratch::NEW));
+            let mut b = [0; 500];
+            let rule = Rule::parse("FREQ=DAILY");
+            let e = Event { title: "All", start: Local::new(20_000, 9, 0), rule, ..Event::default() };
+            let class = Class { private, ..Class::new(Kind::EVENT) };
+            let content = e.encode(&mut b).unwrap().to_vec();
+            ids.push(run(s.add(class, &content, &mut env)).unwrap());
+            for i in 1..12 {
+                let title = format!("{i} {}", "x".repeat(50 * i as usize));
+                let one = Event { title: &title, start: Local::new(20_000 + i, 12, 0), ..Event::default() };
+                ids.push(run(change_occurrence(&mut s, ids[0], 20_000 + i, &one, &mut scratch, &mut env)).unwrap());
+            }
+            // Another series that must stay.
+            run(s.add(class, &content, &mut env)).unwrap();
+        }
+        let delete = |s: &mut S, id| run(delete_event(s, id, &mut Box::new(Scratch::NEW), &mut TestEnv::new()));
+        let mut seen = [0; 2];
+        let cuts = cut_everywhere(
+            &flash,
+            |s| delete(s, ids[0]),
+            |s| {
+                let n = events(s).len();
+                assert!(n == 13 || n == 1, "{n} events left");
+                seen[usize::from(n == 1)] += 1;
+                if n == 13 {
+                    delete(s, ids[0]).unwrap();
+                }
+                assert_eq!(events(s).len(), 1);
+                // The list of what to delete is done with: later edits are safe.
+                run(s.add(Class::new(Kind::NOTE), b"\x01", &mut TestEnv::new())).unwrap();
+            },
+        );
+        println!("{cuts} cuts, {seen:?} before and after");
+        assert!(seen[0] > 0 && seen[1] > 20);
+        // One occurrence: there or gone, and deleting it again always ends well.
+        let cuts = cut_everywhere(
+            &flash,
+            |s| delete(s, ids[3]),
+            |s| {
+                let there = s.slot(ids[3]).is_ok();
+                let known = except(s, ids[0]).contains(&Exception { day: 20_003, changed: true });
+                assert!(there || !known);
+                if there {
+                    delete(s, ids[3]).unwrap();
+                }
+                assert!(except(s, ids[0]).contains(&Exception { day: 20_003, changed: false }));
+                assert_eq!(events(s).len(), 12);
+            },
+        );
+        assert!(cuts > 10);
+    }
 }
