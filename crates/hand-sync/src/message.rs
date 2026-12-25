@@ -1,0 +1,323 @@
+//! What the two sides say to each other once the session is encrypted.
+//!
+//! The computer asks, the device answers in the same order. The computer may
+//! send several `Put` before it reads the answers, so that a long sync does
+//! not wait once for each record.
+
+use crate::{Name, Reason};
+use hand_pim::record::{Kind, get_rule, put_rule};
+use hand_pim::store::{Class, Room};
+use hand_pim::wire::{In, NoSpace, Out};
+use hand_pim::zone::ZoneRule;
+
+pub const COMPUTER: usize = 16;
+/// Kinds of records in lists and counts: names of categories, events,
+/// contacts, tasks, notes.
+pub const KINDS: usize = 5;
+
+/// What the computer has come for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Want {
+    /// To become a partner; only right after the exchange with the code.
+    Pair = 1,
+    Sync = 2,
+    /// To put a backup back.
+    Restore = 3,
+    /// To be forgotten.
+    Unpair = 4,
+}
+
+/// How many records of one kind a sync is about to change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Count {
+    /// New or changed on the device.
+    pub put: u32,
+    /// Deleted on the device; events, contacts, tasks and notes go to its trash.
+    pub delete: u32,
+    /// New, changed or deleted on the computer.
+    pub get: u32,
+}
+
+/// What the owner has to agree to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub kinds: [Count; KINDS],
+    /// Most room that is needed at once on the way.
+    pub room: Room,
+}
+
+/// A record on its way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Record<'a> {
+    pub id: u32,
+    /// From the device: its change counter. From the computer: the counter
+    /// of the version that this one replaces, 0 for none.
+    pub change: u32,
+    pub modified: u32,
+    pub class: Class,
+    pub content: &'a [u8],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Request<'a> {
+    Start {
+        want: Want,
+        computer: [u8; COMPUTER],
+        replica: u8,
+        name: Name,
+    },
+    List,
+    Get(Ids<'a>),
+    Propose(Changes),
+    Put(Record<'a>),
+    /// Ids and counters. The first goes to the trash, the others along with it.
+    Delete(Ids<'a>),
+    /// Everything up to this counter of the device is on the computer.
+    Finish {
+        seen: u32,
+    },
+}
+
+/// The device's data that a computer needs to know from the start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Started {
+    /// The owner lets private records go.
+    pub private: bool,
+    /// The number in front of the ids of records made on this computer.
+    pub replica: u8,
+    /// The owner's time zone.
+    pub zone: ZoneRule,
+}
+
+/// One line of the device's list, without contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub id: u32,
+    pub change: u32,
+    pub kind: Kind,
+    /// Also if it is in the trash.
+    pub deleted: bool,
+    pub digest: u64,
+}
+
+pub(crate) const ENTRY: usize = 17;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reply<'a> {
+    Started(Started),
+    Entries(&'a [u8]),
+    /// The end of the list.
+    Listed {
+        left_out: bool,
+        change: u32,
+    },
+    Record(Record<'a>),
+    /// Asked for, but not there, or not to be shown.
+    Gone(u32),
+    /// The kinds that the owner agrees to, as bits.
+    Agreed(u8),
+    /// So much is missing.
+    Full(Room),
+    /// The record's new counter; 0 if nothing was done, because the record
+    /// is not the one it was.
+    Stored {
+        id: u32,
+        change: u32,
+    },
+    /// The same for each that was to be deleted.
+    Deleted(Ids<'a>),
+    /// Records that have left the trash for good, to make room.
+    Finished {
+        dropped: u32,
+    },
+    End(Reason),
+}
+
+/// Pairs of an id and a counter, eight bytes each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Ids<'a>(pub &'a [u8]);
+
+impl Ids<'_> {
+    pub fn iter(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.0.as_chunks::<8>().0.iter().map(|b| {
+            let (id, change) = b.split_at(4);
+            let n = |b: &[u8]| b.try_into().map_or(0, u32::from_le_bytes);
+            (n(id), n(change))
+        })
+    }
+}
+
+fn number(i: &mut In) -> Option<u32> {
+    i.bytes(4)?.try_into().ok().map(u32::from_le_bytes)
+}
+
+fn put_record(o: &mut Out, r: &Record) -> Result<(), NoSpace> {
+    for n in [r.id, r.change, r.modified] {
+        o.bytes(&n.to_le_bytes())?;
+    }
+    o.bytes(&[r.class.kind.0, r.class.category, r.class.private.into()])?;
+    o.bytes(r.content)
+}
+
+fn get_record<'a>(i: &mut In<'a>) -> Option<Record<'a>> {
+    let [id, change, modified] = [number(i)?, number(i)?, number(i)?];
+    let class = Class { kind: Kind(i.byte()?), category: i.byte()?, private: i.byte()? != 0 };
+    (class.kind.0 < 8).then_some(Record { id, change, modified, class, content: core::mem::take(&mut i.0) })
+}
+
+fn put_room(o: &mut Out, r: &Room) -> Result<(), NoSpace> {
+    [r.bytes, r.records, r.names].into_iter().try_for_each(|n| o.uint(n))
+}
+
+fn get_room(i: &mut In) -> Option<Room> {
+    Some(Room { bytes: i.uint()?, records: i.uint()?, names: i.uint()? })
+}
+
+impl<'a> Request<'a> {
+    /// Returns the length.
+    pub fn write(&self, to: &mut [u8]) -> Result<usize, NoSpace> {
+        let mut o = Out::new(to);
+        match self {
+            Request::Start { want, computer, replica, name } => {
+                o.bytes(&[1, *want as u8, *replica])?;
+                o.bytes(computer)?;
+                o.bytes(name.as_str().as_bytes())?;
+            }
+            Request::List => o.byte(2)?,
+            Request::Get(ids) => {
+                o.byte(3)?;
+                o.bytes(ids.0)?;
+            }
+            Request::Propose(c) => {
+                o.byte(4)?;
+                for k in &c.kinds {
+                    [k.put, k.delete, k.get].into_iter().try_for_each(|n| o.uint(n))?;
+                }
+                put_room(&mut o, &c.room)?;
+            }
+            Request::Put(r) => {
+                o.byte(5)?;
+                put_record(&mut o, r)?;
+            }
+            Request::Delete(ids) => {
+                o.byte(6)?;
+                o.bytes(ids.0)?;
+            }
+            Request::Finish { seen } => {
+                o.byte(7)?;
+                o.bytes(&seen.to_le_bytes())?;
+            }
+        }
+        Ok(o.len())
+    }
+
+    pub fn read(text: &'a [u8]) -> Option<Self> {
+        let mut i = In(text);
+        Some(match i.byte()? {
+            1 => {
+                let want = i.byte()?;
+                let want = [Want::Pair, Want::Sync, Want::Restore, Want::Unpair].into_iter().find(|w| *w as u8 == want);
+                let replica = i.byte()?;
+                let computer = i.bytes(COMPUTER)?.try_into().ok()?;
+                Request::Start { want: want?, computer, replica, name: Name::new(hand_pim::wire::text(i.0)) }
+            }
+            2 => Request::List,
+            3 => Request::Get(Ids(i.0)),
+            4 => {
+                let mut c = Changes::default();
+                for k in &mut c.kinds {
+                    *k = Count { put: i.uint()?, delete: i.uint()?, get: i.uint()? };
+                }
+                c.room = get_room(&mut i)?;
+                Request::Propose(c)
+            }
+            5 => Request::Put(get_record(&mut i)?),
+            6 => Request::Delete(Ids(i.0)),
+            7 => Request::Finish { seen: number(&mut i)? },
+            _ => return None,
+        })
+    }
+}
+
+impl<'a> Reply<'a> {
+    pub fn write(&self, to: &mut [u8]) -> Result<usize, NoSpace> {
+        let mut o = Out::new(to);
+        match self {
+            Reply::Started(s) => {
+                o.bytes(&[1, s.private.into(), s.replica])?;
+                put_rule(&mut o, &s.zone)?;
+            }
+            Reply::Entries(e) => {
+                o.byte(2)?;
+                o.bytes(e)?;
+            }
+            Reply::Listed { left_out, change } => {
+                o.bytes(&[3, (*left_out).into()])?;
+                o.bytes(&change.to_le_bytes())?;
+            }
+            Reply::Record(r) => {
+                o.byte(4)?;
+                put_record(&mut o, r)?;
+            }
+            Reply::Gone(id) => {
+                o.byte(5)?;
+                o.bytes(&id.to_le_bytes())?;
+            }
+            Reply::Agreed(kinds) => o.bytes(&[6, *kinds])?,
+            Reply::Full(room) => {
+                o.byte(7)?;
+                put_room(&mut o, room)?;
+            }
+            Reply::Stored { id, change } => {
+                o.byte(8)?;
+                o.bytes(&id.to_le_bytes())?;
+                o.bytes(&change.to_le_bytes())?;
+            }
+            Reply::Deleted(ids) => {
+                o.byte(9)?;
+                o.bytes(ids.0)?;
+            }
+            Reply::Finished { dropped } => {
+                o.byte(10)?;
+                o.uint(*dropped)?;
+            }
+            Reply::End(why) => o.bytes(&[11, *why as u8])?,
+        }
+        Ok(o.len())
+    }
+
+    pub fn read(text: &'a [u8]) -> Option<Self> {
+        let mut i = In(text);
+        Some(match i.byte()? {
+            1 => Reply::Started(Started { private: i.byte()? != 0, replica: i.byte()?, zone: get_rule(&mut i)? }),
+            2 => Reply::Entries(i.0),
+            3 => Reply::Listed { left_out: i.byte()? != 0, change: number(&mut i)? },
+            4 => Reply::Record(get_record(&mut i)?),
+            5 => Reply::Gone(number(&mut i)?),
+            6 => Reply::Agreed(i.byte()?),
+            7 => Reply::Full(get_room(&mut i)?),
+            8 => Reply::Stored { id: number(&mut i)?, change: number(&mut i)? },
+            9 => Reply::Deleted(Ids(i.0)),
+            10 => Reply::Finished { dropped: i.uint()? },
+            11 => Reply::End(Reason::of(i.byte()?)),
+            _ => return None,
+        })
+    }
+}
+
+impl Entry {
+    pub(crate) fn write(&self, o: &mut Out) -> Result<(), NoSpace> {
+        o.bytes(&self.id.to_le_bytes())?;
+        o.bytes(&self.change.to_le_bytes())?;
+        o.byte(self.kind.0 | u8::from(self.deleted) << 7)?;
+        o.bytes(&self.digest.to_le_bytes())
+    }
+
+    pub(crate) fn read(b: &[u8; ENTRY]) -> Option<Self> {
+        let mut i = In(b);
+        let (id, change, kind) = (number(&mut i)?, number(&mut i)?, i.byte()?);
+        let digest = i.bytes(8)?.try_into().map(u64::from_le_bytes).ok()?;
+        Some(Entry { id, change, kind: Kind(kind & 0x7f), deleted: kind & 0x80 != 0, digest })
+    }
+}

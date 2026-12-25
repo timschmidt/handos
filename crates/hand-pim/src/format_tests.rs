@@ -466,6 +466,10 @@ fn notes_out_and_in() {
     let other = "\u{feff}---\r\ntags: [a]\r\n---\r\n# Title\r\n";
     assert_eq!(read_notes(other.as_bytes(), 500, &mut x)[0].0, "---\ntags: [a]\n---\n# Title\n");
     assert_eq!(read_notes(b"caf\xe9\n", 500, &mut x)[0].0, "café\n");
+    // Latin-1 gets longer, but no note gets longer than the limit.
+    let parts = read_notes(&b"\xe9t\xe9\n".repeat(300), 100, &mut x);
+    assert!(parts.iter().all(|p| p.0.len() <= 100));
+    assert_eq!(parts.iter().map(|p| &*p.0).collect::<String>(), "été\n".repeat(300));
     let long = "Zeile für Zeile\n".repeat(200);
     let parts = read_notes(long.as_bytes(), 1000, &mut x);
     assert!(parts.len() == 4 && parts.iter().map(|p| p.0.as_str()).collect::<String>() == long, "{}", parts.len());

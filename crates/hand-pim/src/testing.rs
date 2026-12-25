@@ -72,6 +72,8 @@ pub struct Flash {
     pub reads: u64,
     pub read_bytes: u64,
     pub writes: u64,
+    /// Roughly how long the chip was busy with writing, in microseconds.
+    pub busy: u64,
     /// The n-th page write from now goes wrong without an error.
     pub bad_write: Option<u32>,
     /// It also gives an error.
@@ -98,6 +100,7 @@ impl Flash {
             reads: 0,
             read_bytes: 0,
             writes: 0,
+            busy: 0,
             bad_write: None,
             bad_is_error: false,
             stuck: None,
@@ -218,6 +221,7 @@ impl NorFlash for Flash {
             let mut cut = self.step()?;
             let mut fine = cut.is_none();
             self.writes += 1;
+            self.busy += 155 + 3 * page.len() as u64;
             if let Some(n) = self.bad_write {
                 self.bad_write = n.checked_sub(1);
                 if n == 0 {

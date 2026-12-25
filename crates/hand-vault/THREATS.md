@@ -109,3 +109,5 @@ An app that the owner wrote on the device needs none of this.
 - **What sealed data shows:** how many entries there are, when they changed, which are SSH keys, their sizes in steps of 64 bytes, and whether the lock takes a PIN or a passphrase.
 - **The building blocks** are the RustCrypto crates. `chacha20poly1305` has had a published security audit. The documentation of `argon2`, `blake2`, `sha2`, `hmac` and `hkdf` names none; they are widely used and are checked here against published vectors.
 - **Random numbers** must come from the hardware generator while its entropy source runs; [`Random`] can refuse. New keys are refused if it repeats itself or gives one value only.
+
+**An old copy put back.** Whoever can write the flash and has an earlier copy can put an old version of a sealed record back, unnoticed. A removed sync computer or an old password can come back this way. Only a counter outside the flash could tell, and the device has none.

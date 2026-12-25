@@ -97,6 +97,7 @@ fn edit(f: &mut Files, x: &mut Random, n: &mut u32, latest: &mut BTreeMap<u32, O
     };
     let old = f.alive().remove(&id).map(|v| v.1);
     let before = f.change;
+    let class = if id < FIRST_ID { Class::new(Kind::SYSTEM) } else { class };
     f.set(id, v.clone().map(|v| (class, v)));
     // The same contents again are no edit.
     if f.change != before {
@@ -251,7 +252,11 @@ fn store_and_files() {
                     run(store.restore(ids[0], &mut env)).unwrap();
                     run(store.delete(ids[1], &mut env)).unwrap();
                 }
-                (1, false) => run(store.put(ids[x.below(ids.len())], class, text.as_bytes(), &mut env)).unwrap(),
+                (1, false) => {
+                    let id = ids[x.below(ids.len())];
+                    let class = if id < FIRST_ID { Class::new(Kind::SYSTEM) } else { class };
+                    run(store.put(id, class, text.as_bytes(), &mut env)).unwrap();
+                }
                 _ => run(store.add(class, text.as_bytes(), &mut env)).map(drop).unwrap(),
             }
         }
@@ -280,6 +285,7 @@ fn store_and_files() {
 }
 
 /// What the other side has deleted can be brought back, and is sent again.
+/// What belongs to the vault takes no part.
 #[test]
 fn deleted_there_is_in_the_trash_here() {
     let (mut arena, mut env, mut buf) = (small(), TestEnv::new(), vec![0; MAX_CONTENT]);
@@ -302,11 +308,12 @@ fn deleted_there_is_in_the_trash_here() {
         }
         steps
     };
-    assert_eq!(sync(&mut store, &mut files, &mut env), 3);
-    for id in [id, password, 1] {
+    assert_eq!(sync(&mut store, &mut files, &mut env), 2);
+    for id in [id, 1] {
         files.set(id, None);
     }
-    assert_eq!((sync(&mut store, &mut files, &mut env), sync(&mut store, &mut files, &mut env)), (3, 0));
+    assert_eq!((sync(&mut store, &mut files, &mut env), sync(&mut store, &mut files, &mut env)), (2, 0));
+    assert!(run(store.read(password, &mut [0; 20])).is_ok());
     assert_eq!((store.trash_size().records, store.trashed(id).is_ok()), (1, true));
     run(store.restore(id, &mut env)).unwrap();
     assert_eq!(sync(&mut store, &mut files, &mut env), 1);

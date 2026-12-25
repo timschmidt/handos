@@ -1,0 +1,83 @@
+//! Why something was not done, in words for the owner.
+
+use hand_sync::{Error, Reason};
+use std::path::Path;
+use std::{fmt, io};
+
+#[derive(Debug)]
+pub enum Trouble {
+    Device(Error),
+    /// A file, and what is wrong with it.
+    File(String, String),
+    /// So many of so many would be deleted.
+    TooMany {
+        deleted: usize,
+        of: usize,
+        on_device: bool,
+    },
+    /// A file is gone that had entries.
+    Missing(String),
+    Other(String),
+}
+
+impl Trouble {
+    pub fn file(path: &Path, e: &io::Error) -> Self {
+        Trouble::File(path.display().to_string(), e.to_string())
+    }
+}
+
+impl From<Error> for Trouble {
+    fn from(e: Error) -> Self {
+        Trouble::Device(e)
+    }
+}
+
+impl std::error::Error for Trouble {}
+
+impl fmt::Display for Trouble {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Trouble::Device(Error::Full(room)) => {
+                write!(
+                    f,
+                    "The device has not enough room; {} KB are missing. Nothing was changed.",
+                    room.bytes / 1024 + 1
+                )
+            }
+            Trouble::Device(e) => f.write_str(match e {
+                Error::Cut => "The connection was lost. Nothing is lost by that; run handsync again.",
+                Error::Late => "The device does not answer.",
+                Error::Ended(Reason::Locked) => "The device is locked. Unlock it and run handsync again.",
+                Error::Ended(Reason::Unknown) => "The device does not know this computer. Pair them again.",
+                Error::Ended(Reason::NotPairing) => {
+                    "The device shows no code, or there were too many tries. Open Settings, Computers, Pair there."
+                }
+                Error::Ended(Reason::WrongCode) => "Wrong code. The device shows a new one now.",
+                Error::Ended(Reason::Refused) => "Refused on the device. Nothing was changed.",
+                Error::Ended(Reason::Busy) => "The device is busy. Try again in a moment.",
+                Error::Ended(Reason::TooMany) => "The device has four computers already. Remove one there first.",
+                Error::Ended(Reason::Version) => "The device speaks another version. Update it, or handsync.",
+                Error::Ended(Reason::Store) => "The device reports an error of its memory.",
+                Error::Ended(Reason::NotAllowed) => "The device refused a change that was not agreed to.",
+                Error::Ended(Reason::Full) => "The device is full. What was not sent is still here.",
+                Error::Ended(Reason::Other) => "The device has ended it for an unknown reason.",
+                Error::Broken | Error::Full(_) => "What the device sent makes no sense. Is it the right one?",
+            }),
+            Trouble::File(file, what) => write!(f, "{file}: {what}"),
+            Trouble::TooMany { deleted, of, on_device } => {
+                let place = if *on_device { "on the device" } else { "in the folder" };
+                write!(
+                    f,
+                    "{deleted} of {of} entries would be deleted {place}. If that is right, run again with --delete. \
+                     Nothing was changed."
+                )
+            }
+            Trouble::Missing(file) => write!(
+                f,
+                "{file} is gone, and it had entries. Put it back, or run again with --delete to delete them on the \
+                 device. Nothing was changed."
+            ),
+            Trouble::Other(what) => f.write_str(what),
+        }
+    }
+}

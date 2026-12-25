@@ -1316,6 +1316,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-sync"
+version = "0.1.0"
+dependencies = [
+ "chacha20poly1305",
+ "curve25519-dalek",
+ "embassy-futures",
+ "embedded-io-async",
+ "embedded-storage-async",
+ "hand-pim",
+ "hkdf",
+ "hmac",
+ "sha2",
+ "snow",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
 name = "hand-system"
 version = "0.1.0"
 dependencies = [
@@ -1417,6 +1435,23 @@ dependencies = [
  "hand-testkit",
  "hkdf",
  "hmac",
+ "sha2",
+ "zeroize",
+]
+
+[[package]]
+name = "handsync"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "embedded-io-async",
+ "embedded-storage-async",
+ "getrandom 0.4.4",
+ "hand-pim",
+ "hand-sync",
+ "hand-testkit",
+ "lexopt",
+ "serial2",
  "sha2",
  "zeroize",
 ]
@@ -1553,6 +1588,12 @@ name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
+name = "lexopt"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "803ec87c9cfb29b9d2633f20cba1f488db3fd53f2158b1024cbefb47ba05d413"
 
 [[package]]
 name = "libc"
@@ -2413,6 +2454,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "serial2"
+version = "0.2.41"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "900b0c1a23bdcf0d1e202621b1306c6e1dffa723b372b161376ffaeeb49d2db5"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "sha1"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2513,6 +2565,20 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "snow"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9cdc2f454d9ede9afabf52b058a4b871c856df58efb1ffa8ea1e67e32c40c42f"
+dependencies = [
+ "chacha20poly1305",
+ "curve25519-dalek",
+ "getrandom 0.4.4",
+ "rustc_version",
+ "sha2",
+ "subtle",
 ]
 
 [[package]]

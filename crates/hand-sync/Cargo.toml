@@ -1,0 +1,28 @@
+[package]
+name = "hand-sync"
+description = "HandOS sync with a computer: pairing by code, encrypted sessions, the device's and the computer's side of the protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hand-pim = { path = "../hand-pim" }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["zeroize"] }
+curve25519-dalek = { version = "5.1", default-features = false, features = ["zeroize"] }
+embassy-futures = "0.1.2"
+embedded-io-async = "0.7"
+embedded-storage-async = "0.4.1"
+hkdf = { version = "0.13", default-features = false }
+hmac = { version = "0.13", default-features = false, features = ["zeroize"] }
+sha2 = { version = "0.11", default-features = false, features = ["zeroize"] }
+x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize"] }
+zeroize = { version = "1.8", default-features = false }
+
+[dev-dependencies]
+# Another implementation of Noise, to check ours against.
+snow = { version = "0.10.3", default-features = false, features = ["use-chacha20poly1305", "use-curve25519", "use-sha2", "use-getrandom"] }

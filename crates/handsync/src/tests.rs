@@ -1,0 +1,1258 @@
+//! The whole sync with a real store on the other side.
+
+use crate::backup;
+use crate::convert::title;
+use crate::disk;
+use crate::flash::{Random, TEARS, TestEnv};
+use crate::plan::What;
+use crate::port::Port;
+use crate::state::{Backup, State};
+use crate::sync::{Options, Place, Report, sync};
+use crate::testing::*;
+use crate::trouble::Trouble;
+use hand_pim::calendar::{Scratch as Room, change_occurrence};
+use hand_pim::record::*;
+use hand_pim::rule::Rule;
+use hand_pim::store::{Arena, Class, MAX_CONTENT};
+use hand_pim::time::Local;
+use hand_pim::zone::Zone;
+use hand_sync::{Client, Done, Error, Key, Memory, Name, New, pair, serve};
+use hand_testkit::Scratch;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+const NOW: u64 = 1_798_100_000;
+
+fn me() -> New {
+    New { computer: [5; 16], name: Name::new("desk"), replica: 0 }
+}
+
+fn place(dir: &Path) -> Place {
+    let p = Place { folder: dir.join("folder"), state: dir.join("state") };
+    disk::make_dir(&p.folder).unwrap();
+    disk::make_dir(&p.state).unwrap();
+    p
+}
+
+fn paired(d: &mut Device, x: &mut Random) -> Key {
+    let code = d.show_code();
+    let cable = Cable::new(1 << 16);
+    let (us, them) = cable.ends();
+    let (mut a, mut b) = (Box::new(Memory::NEW), Box::new(Memory::NEW));
+    let (r, _) = both(&cable, pair(us, &code, &me(), &bytes(x), &mut a), serve(them, d, &mut b));
+    d.pairing = None;
+    r.unwrap_or_else(|e| panic!("{e:?}")).key
+}
+
+type Ends = (Result<Report, Trouble>, Result<Done, Error>);
+
+fn over(cable: &Cable, d: &mut Device, key: &Key, p: &Place, options: Options, seed: u64) -> Ends {
+    let (us, them) = cable.ends();
+    let mut x = Random(seed);
+    let ours = async {
+        let mut m = Box::new(Memory::NEW);
+        let (c, started) = Client::open(us, key, &me(), false, &bytes(&mut x), &mut m).await?;
+        sync(c, started, p, options, NOW + seed).await
+    };
+    both(cable, ours, serve(them, d, &mut Box::new(Memory::NEW)))
+}
+
+fn go(d: &mut Device, key: &Key, p: &Place) -> Report {
+    let (r, done) = over(&Cable::new(1 << 16), d, key, p, Options::default(), 1);
+    done.unwrap();
+    r.unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Nothing is left to do, on either side.
+#[track_caller]
+fn quiet(d: &mut Device, key: &Key, p: &Place) {
+    let (files, steps) = (tree(&p.folder), d.store.flash().steps);
+    let state = State::load(&p.state_file()).unwrap();
+    let r = go(d, key, p);
+    assert!(r.lines.iter().all(|l| matches!(l.what, What::Held(_))), "{:?}", r.lines);
+    assert_eq!((tree(&p.folder), r.backup), (files, None));
+    assert_eq!(State::load(&p.state_file()).unwrap().records, state.records);
+    assert!(d.store.flash().steps < steps + 8, "only the partner's record is written");
+}
+
+fn tree(dir: &Path) -> BTreeMap<String, String> {
+    let mut all = BTreeMap::new();
+    let mut dirs = vec![dir.to_owned()];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let path = e.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if !path.ends_with(".handsync.tmp") {
+                let name = path.strip_prefix(dir).unwrap().to_str().unwrap().to_owned();
+                all.insert(name, String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned());
+            }
+        }
+    }
+    all
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    if to.exists() {
+        std::fs::remove_dir_all(to).unwrap();
+    }
+    std::fs::create_dir_all(to).unwrap();
+    for (name, _) in tree(from) {
+        std::fs::create_dir_all(to.join(&name).parent().unwrap()).unwrap();
+        std::fs::copy(from.join(&name), to.join(&name)).unwrap();
+    }
+}
+
+/// Everything on the device that a sync knows of, without counters.
+fn records(d: &mut Device) -> BTreeMap<u32, (Class, Vec<u8>)> {
+    let ids: Vec<u32> = (0..).map_while(|i| d.store.nth(i)).filter(|e| e.record && !e.deleted).map(|e| e.id).collect();
+    let mut buf = vec![0; MAX_CONTENT];
+    let mut all = BTreeMap::new();
+    for id in ids {
+        let (m, c) = run(d.store.read(id, &mut buf)).unwrap();
+        if hand_pim::sync::travels(id, m.kind) {
+            all.insert(id, (Class { kind: m.kind, category: m.category, private: m.private }, c.to_vec()));
+        }
+    }
+    all
+}
+
+/// The titles on the device, each as often as it is there.
+fn titles(d: &mut Device) -> Vec<String> {
+    let all = records(d).into_values().filter(|(c, _)| c.kind != Kind::SYSTEM);
+    let mut t: Vec<String> = all.map(|(c, content)| title(c.kind, &content)).collect();
+    t.sort();
+    t
+}
+
+fn encoded(f: impl FnOnce(&mut [u8]) -> usize) -> Vec<u8> {
+    let mut b = vec![0; MAX_CONTENT];
+    let n = f(&mut b);
+    b.truncate(n);
+    b
+}
+
+fn note(text: &str) -> Vec<u8> {
+    encoded(|b| Note { text, uid: "" }.encode(b).unwrap().len())
+}
+
+fn event(title: &str, day: i32, rule: Option<&str>) -> Vec<u8> {
+    let rule = rule.map(|r| Rule::parse(r).unwrap());
+    let start = Local::new(day, 9, 30);
+    encoded(|b| Event { title, start, length: 3600, rule, ..Event::default() }.encode(b).unwrap().len())
+}
+
+fn contact(family: &str) -> Vec<u8> {
+    encoded(|b| Contact { family, given: "Ada", ..Contact::default() }.encode(b).unwrap().len())
+}
+
+fn task(title: &str) -> Vec<u8> {
+    let remind = Some(Local::new(20_820, 8, 0));
+    encoded(|b| Task { title, remind, due: Some(20_820), ..Task::default() }.encode(b).unwrap().len())
+}
+
+fn add(d: &mut Device, kind: Kind, category: u8, content: &[u8]) -> u32 {
+    run(d.store.add(Class { category, ..Class::new(kind) }, content, &mut d.env)).unwrap()
+}
+
+fn put(d: &mut Device, id: u32, content: &[u8]) {
+    let m = run(d.store.meta(id)).unwrap();
+    let class = Class { kind: m.kind, category: m.category, private: m.private };
+    run(d.store.put(id, class, content, &mut d.env)).unwrap();
+}
+
+/// Replace text in a file of the folder, where it must be.
+#[track_caller]
+fn alter(p: &Place, file: &str, from: &str, to: &str) {
+    let path = p.folder.join(file);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains(from), "{from} not in {text}");
+    std::fs::write(path, text.replacen(from, to, 1)).unwrap();
+}
+
+fn file(p: &Place, name: &str) -> String {
+    std::fs::read_to_string(p.folder.join(name)).unwrap_or_default()
+}
+
+const DAILY: &str = "FREQ=DAILY;COUNT=10";
+
+struct Bench<'m> {
+    d: Device<'m>,
+    key: Key,
+    p: Place,
+}
+
+/// A device with one of everything, and a folder with things of its own.
+fn bench<'m>(arena: &'m mut Small, dir: &Path) -> (Bench<'m>, BTreeMap<&'static str, u32>) {
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    run(d.store.set_category_name(1, "Work", &mut d.env)).unwrap();
+    let mut ids = BTreeMap::new();
+    ids.insert("series", add(&mut d, Kind::EVENT, 1, &event("Standup", 20_815, Some(DAILY))));
+    let one = Event { title: "Standup late", start: Local::new(20_817, 11, 0), length: 1800, ..Event::default() };
+    let mut room = Box::new(Room::NEW);
+    let late = run(change_occurrence(&mut d.store, ids["series"], 20_817, &one, &mut room, &mut d.env)).unwrap();
+    ids.insert("late", late);
+    ids.insert("dentist", add(&mut d, Kind::EVENT, 0, &event("Dentist", 20_816, None)));
+    ids.insert("lunch", add(&mut d, Kind::EVENT, 0, &event("Lunch", 20_818, None)));
+    ids.insert("ada", add(&mut d, Kind::CONTACT, 1, &contact("Lovelace")));
+    ids.insert("bob", add(&mut d, Kind::CONTACT, 0, &contact("Bobson")));
+    ids.insert("milk", add(&mut d, Kind::TASK, 0, &task("Buy milk")));
+    ids.insert("rent", add(&mut d, Kind::TASK, 1, &task("Pay rent")));
+    ids.insert("plan", add(&mut d, Kind::NOTE, 1, &note("Plan\nfirst\n")));
+    ids.insert("list", add(&mut d, Kind::NOTE, 0, &note("List\none\n")));
+    let key = paired(&mut d, &mut Random(3));
+    let p = place(dir);
+    std::fs::write(
+        p.folder.join("Calendar.ics"),
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:Mine\r\nBEGIN:VEVENT\r\nUID:abc@elsewhere\r\n\
+         DTSTART:20261230T100000Z\r\nSUMMARY:Opera\r\nX-SEAT:14b\r\nCATEGORIES:Fun\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\n\
+         DTSTART;VALUE=DATE:20270101\r\nSUMMARY:New year\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+    )
+    .unwrap();
+    std::fs::create_dir(p.folder.join("Notes")).unwrap();
+    std::fs::write(p.folder.join("Notes/recipe.md"), "Soup\nwater\n").unwrap();
+    std::fs::write(
+        p.folder.join("Contacts.vcf"),
+        "BEGIN:VCARD\nVERSION:3.0\nN:Hopper;Grace;;;\nFN:Grace Hopper\nPHOTO:abc\nEND:VCARD\n",
+    )
+    .unwrap();
+    (Bench { d, key, p }, ids)
+}
+
+/// Changes on both sides, of all sorts.
+fn edits(b: &mut Bench, ids: &BTreeMap<&str, u32>) {
+    let Bench { d, p, .. } = b;
+    // One side only.
+    put(d, ids["dentist"], &event("Dentist moved", 20_819, None));
+    alter(p, "Calendar.ics", "SUMMARY:Lunch", "SUMMARY:Long lunch");
+    alter(p, "Contacts.vcf", "N:Bobson", "N:Bobsen");
+    // Both.
+    put(d, ids["milk"], &task("Buy oat milk"));
+    alter(p, "Tasks.ics", "SUMMARY:Buy milk", "SUMMARY:Buy two milk");
+    put(d, ids["plan"], &note("Plan\nsecond\n"));
+    std::fs::write(p.folder.join("Notes/Plan.md"), "Plan\nthird\n").unwrap();
+    // Deleted here, there, and one that was changed on the other side.
+    run(d.store.trash(ids["list"], &[], &mut d.env)).unwrap();
+    std::fs::remove_file(p.folder.join("Notes/recipe.md")).unwrap();
+    run(d.store.trash(ids["rent"], &[], &mut d.env)).unwrap();
+    alter(p, "Tasks.ics", "SUMMARY:Pay rent", "SUMMARY:Pay rent now");
+    // The series: another title there, another day changed here.
+    let one = Event { title: "Standup early", start: Local::new(20_819, 8, 0), length: 1800, ..Event::default() };
+    let mut room = Box::new(Room::NEW);
+    run(change_occurrence(&mut d.store, ids["series"], 20_819, &one, &mut room, &mut d.env)).unwrap();
+    alter(p, "Calendar.ics", "SUMMARY:Standup\r\n", "SUMMARY:Morning\r\n");
+    // New ones.
+    add(d, Kind::NOTE, 0, &note("Plan\nanother of that name\n"));
+    alter(p, "Tasks.ics", "END:VCALENDAR", "BEGIN:VTODO\r\nSUMMARY:Without a name\r\nEND:VTODO\r\nEND:VCALENDAR");
+}
+
+#[test]
+fn all_sorts_of_changes() {
+    let (mut arena, dir) = (small(), Scratch::new("sorts"));
+    let (mut b, ids) = bench(&mut arena, &dir);
+    let r = go(&mut b.d, &b.key, &b.p);
+    assert_eq!((r.again, r.left_out, r.lines.len()), (false, false, 14), "{:#?}", r.lines);
+    quiet(&mut b.d, &b.key, &b.p);
+    let cal = file(&b.p, "Calendar.ics");
+    // What was there stays, line by line; the entry without a name got one.
+    assert!(cal.contains("X-WR-CALNAME:Mine\r\n") && cal.contains("UID:abc@elsewhere\r\nDTSTART:20261230T100000Z"));
+    assert!(cal.contains("X-SEAT:14b") && cal.matches("BEGIN:VEVENT").count() == 6 && cal.matches("UID:").count() == 6);
+    assert!(file(&b.p, "Contacts.vcf").contains("PHOTO:abc"));
+    assert_eq!(file(&b.p, "Notes/Plan.md"), "---\ncategory: Work\n---\nPlan\nfirst\n");
+    let mut buf = [0; hand_pim::store::BODY];
+    // `Fun` was not known on the device.
+    assert_eq!(run(b.d.store.category_name_of(Kind::EVENT, 2, &mut buf)).unwrap(), "Fun");
+    assert_eq!(titles(&mut b.d).len(), 13 + 1);
+
+    edits(&mut b, &ids);
+    let r = go(&mut b.d, &b.key, &b.p);
+    let what = |w| r.lines.iter().filter(|l| l.what == w).map(|l| &l.title[..]).collect::<Vec<_>>();
+    assert_eq!(what(What::Both), ["Buy two milk", "Plan"]);
+    assert_eq!(what(What::Back), ["Pay rent now"]);
+    assert_eq!(what(What::Merged), ["Standup (2026-12-28)"]);
+    assert_eq!(what(What::DeletedThere), ["Soup"]);
+    assert_eq!(what(What::DeletedHere), ["List"]);
+    assert_eq!(what(What::NewThere), ["Without a name"]);
+    assert_eq!(what(What::NewHere).len(), 2, "{:?}", what(What::NewHere));
+    assert_eq!(what(What::ChangedThere).len(), 2);
+    assert_eq!(what(What::ChangedHere), ["Dentist moved (2027-01-01)"]);
+    quiet(&mut b.d, &b.key, &b.p);
+    check_edited(&mut b, &ids);
+    // Backups: before the first and before the second.
+    assert_eq!(backup::list(&b.p).unwrap().len(), 2);
+}
+
+/// After [`edits`] and a sync, cut or not.
+fn check_edited(b: &mut Bench, ids: &BTreeMap<&str, u32>) {
+    let t = titles(&mut b.d);
+    let want = [
+        "Ada Bobsen",
+        "Ada Lovelace",
+        "Buy oat milk",
+        "Buy two milk",
+        "Dentist moved (2027-01-01)",
+        "Grace Hopper",
+        "Long lunch (2026-12-31)",
+        "Morning (2026-12-28)",
+        "New year (2027-01-01)",
+        "Opera (2026-12-30)",
+        "Pay rent now",
+        "Plan",
+        "Plan",
+        "Plan",
+        "Standup early (2027-01-01)",
+        "Standup late (2026-12-30)",
+        "Without a name",
+    ];
+    assert_eq!(t, want);
+    let all = records(&mut b.d);
+    let series = Event::decode(&all[&ids["series"]].1).unwrap();
+    assert_eq!(series.except.iter().map(|e| (e.day, e.changed)).collect::<Vec<_>>(), [(20_817, true), (20_819, true)]);
+    let notes: BTreeSet<&str> =
+        all.values().filter(|r| r.0.kind == Kind::NOTE).map(|r| Note::decode(&r.1).unwrap().text).collect();
+    assert_eq!(notes, ["Plan\nsecond\n", "Plan\nthird\n", "Plan\nanother of that name\n"].into());
+    let files = tree(&b.p.folder);
+    let texts: BTreeSet<&str> = files
+        .iter()
+        .filter(|f| f.0.ends_with(".md"))
+        .map(|f| f.1.strip_prefix("---\ncategory: Work\n---\n").unwrap_or(f.1))
+        .collect();
+    assert_eq!(texts, notes);
+    let count = |f: &str, what: &str| files[f].matches(what).count();
+    assert_eq!((count("Calendar.ics", "BEGIN:VEVENT"), count("Calendar.ics", "RECURRENCE-ID")), (7, 2));
+    assert_eq!((count("Tasks.ics", "BEGIN:VTODO"), count("Contacts.vcf", "BEGIN:VCARD")), (4, 3));
+}
+
+/// Cut the cable at every frame, the device's power at every step of its
+/// flash, and the computer's at every step of its disk. The next sync goes on
+/// from there, and the end is the same as without the cut.
+#[test]
+fn cut_anywhere() {
+    let (mut arena, dir) = (small(), Scratch::new("cut"));
+    let before = Scratch::new("cut-before");
+    let (flash, env, key, ids) = {
+        let (mut b, ids) = bench(&mut arena, &before);
+        go(&mut b.d, &b.key, &b.p);
+        edits(&mut b, &ids);
+        (b.d.store.flash().clone(), b.d.env.clone(), b.key.clone(), ids)
+    };
+    enum Cut {
+        Cable(u32, Last),
+        Flash(u64, crate::flash::Tear),
+        Disk(u32),
+    }
+    let mut cuts = Vec::new();
+    let mut n = [0; 3];
+    let attempt = |cut: Option<&Cut>, n: &mut [u64; 3]| -> bool {
+        copy_tree(&before, &dir);
+        let mut arena = small();
+        let mut cable = Cable::new(1 << 16);
+        let mut flash = flash.clone();
+        let first = flash.steps;
+        let mut d = Device::start(flash.clone(), arena.memory(), env.clone());
+        match cut {
+            Some(Cut::Cable(at, last)) => cable = cable.cut_at(*at, *last),
+            Some(Cut::Flash(at, tear)) => {
+                flash.cut = Some((first + at, *tear));
+                drop(d);
+                arena = small();
+                let (store, _) = run(hand_pim::store::Store::mount(flash, arena.memory(), 1)).unwrap();
+                d = Device { store, ..Device::start(formatted(8), Box::leak(small()).memory(), env.clone()) };
+                run(d.store.unlock(&RECORDS_KEY, &mut d.env)).unwrap();
+            }
+            Some(Cut::Disk(at)) => disk::cut::after(Some(*at)),
+            None => disk::cut::after(Some(u32::MAX)),
+        }
+        let p = place(&dir);
+        let (r, _) = over(&cable, &mut d, &key, &p, Options::default(), 1);
+        let whole = r.is_ok();
+        if cut.is_none() {
+            *n = [cable.frames().into(), d.store.flash().steps - first, disk::cut::used().into()];
+        }
+        disk::cut::after(None);
+        let (flash, env) = (d.store.flash().clone(), d.env.clone());
+        let mut arena = small();
+        let mut b = Bench { d: Device::start(flash, arena.memory(), env), key: key.clone(), p };
+        let r = go(&mut b.d, &b.key, &b.p);
+        assert!(!r.again);
+        quiet(&mut b.d, &b.key, &b.p);
+        check_edited(&mut b, &ids);
+        whole
+    };
+    assert!(attempt(None, &mut n));
+    let [frames, steps, writes] = n;
+    assert!(frames > 30 && steps > 15 && writes > 50, "{n:?}");
+    for f in 1..=frames as u32 {
+        cuts.extend([Last::Lost, Last::Half, Last::Arrives].map(|l| Cut::Cable(f, l)));
+    }
+    for s in 1..=steps {
+        cuts.extend(TEARS.map(|t| Cut::Flash(s, t)));
+    }
+    cuts.extend((0..writes as u32).map(Cut::Disk));
+    let broken = cuts.iter().filter(|c| !attempt(Some(c), &mut n)).count();
+    // Only the very end may go wrong without being noticed.
+    assert!(broken + 30 > cuts.len(), "{broken} of {}", cuts.len());
+}
+
+/// Titles are words like `t17`, each used once, so that it is always clear
+/// what has become of what. Nothing else in a file looks like that.
+struct Game<'m> {
+    b: Bench<'m>,
+    x: Random,
+    last: u32,
+    /// What each sync did, for when a test fails.
+    log: Vec<String>,
+}
+
+const CATEGORIES: [&str; 3] = ["", "Work", "Home"];
+const FILES: [&str; 3] = ["Calendar.ics", "Contacts.vcf", "Tasks.ics"];
+
+/// Kind, title, category.
+type Thing = (u8, String, String);
+
+/// One edit: what was there, and what is there now.
+#[derive(Clone, Debug)]
+struct Edit(Option<Thing>, Option<Thing>);
+
+fn word(text: &str) -> Option<&str> {
+    let bytes = text.as_bytes();
+    let digit = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_digit);
+    let start = (0..bytes.len())
+        .find(|i| bytes[*i] == b't' && digit(i + 1) && (*i == 0 || !bytes[i - 1].is_ascii_alphanumeric()))?;
+    let len = (start + 1..).take_while(|i| digit(*i)).count();
+    Some(&text[start..=start + len])
+}
+
+/// The entries of the folder, read line by line without any of the code that
+/// is tested: file, text, what it is.
+fn entries(p: &Place) -> Vec<(String, String, Thing)> {
+    let mut all = Vec::new();
+    for (file, text) in tree(&p.folder) {
+        let category = |key: &str, t: &str| {
+            t.lines().find_map(|l| l.strip_prefix(key)).map(|c| c.trim().to_owned()).unwrap_or_default()
+        };
+        if file.ends_with(".md") {
+            let of = category("category:", &text);
+            let title = word(&text).unwrap().to_owned();
+            all.push((file, text, (Kind::NOTE.0, title, of)));
+            continue;
+        }
+        let mut rest = &text[..];
+        while let Some(at) = ["BEGIN:VEVENT", "BEGIN:VCARD", "BEGIN:VTODO"].iter().filter_map(|b| rest.find(b)).min() {
+            let end =
+                at + ["END:VEVENT", "END:VCARD", "END:VTODO"].iter().filter_map(|b| rest[at..].find(b)).min().unwrap();
+            let end = end + rest[end..].find('\n').unwrap() + 1;
+            let t = &rest[at..end];
+            let kind = 1 + ["VEVENT", "VCARD", "VTODO"].iter().position(|k| t[6..].starts_with(k)).unwrap() as u8;
+            all.push((file.clone(), t.to_owned(), (kind, word(t).unwrap().to_owned(), category("CATEGORIES:", t))));
+            rest = &rest[end..];
+        }
+    }
+    all
+}
+
+fn content(kind: Kind, title: &str) -> Vec<u8> {
+    match kind {
+        Kind::EVENT => event(title, 20_820, None),
+        Kind::CONTACT => contact(title),
+        Kind::TASK => task(title),
+        _ => note(&format!("{title}\nand more")),
+    }
+}
+
+/// The same with another title.
+fn retitled(kind: Kind, old: &[u8], from: &str, to: &str) -> Vec<u8> {
+    encoded(|b| {
+        match kind {
+            Kind::EVENT => Event { title: to, ..Event::decode(old).unwrap() }.encode(b),
+            Kind::CONTACT => Contact { family: to, ..Contact::decode(old).unwrap() }.encode(b),
+            Kind::TASK => Task { title: to, ..Task::decode(old).unwrap() }.encode(b),
+            _ => Note { text: &Note::decode(old).unwrap().text.replace(from, to), uid: "" }.encode(b),
+        }
+        .unwrap()
+        .len()
+    })
+}
+
+impl Game<'_> {
+    fn new_word(&mut self) -> String {
+        self.last += 1;
+        format!("t{}", self.last)
+    }
+
+    fn on_device(&mut self) -> Vec<(u32, Thing)> {
+        let all = records(&mut self.b.d);
+        let of = |(id, (c, content)): (u32, (Class, Vec<u8>))| {
+            let t = word(&title(c.kind, &content))?.to_owned();
+            Some((id, (c.kind.0, t, CATEGORIES[usize::from(c.category)].to_owned())))
+        };
+        all.into_iter().filter_map(of).collect()
+    }
+
+    /// `same` is a new title that the other side uses too.
+    fn edit_device(&mut self, only: Option<(&Thing, &str)>) -> Option<Edit> {
+        let all = self.on_device();
+        let fresh = self.new_word();
+        let d = &mut self.b.d;
+        let mut pick = match only {
+            Some((t, _)) => all.iter().find(|a| a.1 == *t)?.clone(),
+            None if all.is_empty() => (0, (0, String::new(), String::new())),
+            None => all[self.x.below(all.len())].clone(),
+        };
+        let what = if only.is_some() { 0 } else { self.x.below(6) };
+        if pick.0 == 0 || what >= 4 {
+            let (kind, c) = (Kind(1 + self.x.below(4) as u8), self.x.below(3) as u8);
+            add(d, kind, c, &content(kind, &fresh));
+            return Some(Edit(None, Some((kind.0, fresh, CATEGORIES[usize::from(c)].into()))));
+        }
+        let (id, old) = (pick.0, pick.1.clone());
+        match what {
+            0 | 1 => {
+                pick.1.1 = only.map_or(fresh, |o| o.1.to_owned());
+                let mut buf = vec![0; MAX_CONTENT];
+                let was = run(d.store.read(id, &mut buf)).unwrap().1.to_vec();
+                put(d, id, &retitled(Kind(old.0), &was, &old.1, &pick.1.1));
+            }
+            2 => {
+                let c = self.x.below(3);
+                pick.1.2 = CATEGORIES[c].into();
+                run(d.store.set_category(id, c as u8, &mut d.env)).unwrap();
+            }
+            _ => {
+                if self.x.below(2) == 0 {
+                    run(d.store.trash(id, &[], &mut d.env)).unwrap();
+                } else {
+                    run(d.store.delete(id, &mut d.env)).unwrap();
+                }
+                return Some(Edit(Some(old), None));
+            }
+        }
+        Some(Edit(Some(old), Some(pick.1)))
+    }
+
+    fn edit_folder(&mut self, only: Option<(&Thing, &str)>) -> Option<Edit> {
+        let all = entries(&self.b.p);
+        let fresh = self.new_word();
+        let root = self.b.p.folder.clone();
+        let what = if only.is_some() { 0 } else { self.x.below(6) };
+        if all.is_empty() || what >= 4 {
+            let (kind, c) = (1 + self.x.below(4), CATEGORIES[self.x.below(3)]);
+            let thing = (kind as u8, fresh.clone(), c.to_owned());
+            if kind == 4 {
+                let head = if c.is_empty() { String::new() } else { format!("---\ncategory: {c}\n---\n") };
+                std::fs::create_dir_all(root.join("Notes/sub")).unwrap();
+                std::fs::write(root.join(format!("Notes/sub/{fresh}.md")), format!("{head}{fresh}\nnew")).unwrap();
+                return Some(Edit(None, Some(thing)));
+            }
+            let named = if self.x.below(2) == 0 { String::new() } else { format!("UID:x{}@elsewhere\n", self.last) };
+            let lines = [
+                format!("BEGIN:VEVENT\n{named}DTSTART:20270105T100000\nSUMMARY:{fresh}\nCATEGORIES:{c}\nEND:VEVENT\n"),
+                format!(
+                    "BEGIN:VCARD\nVERSION:3.0\n{named}N:{fresh};Ada;;;\nFN:Ada {fresh}\nCATEGORIES:{c}\nEND:VCARD\n"
+                ),
+                format!("BEGIN:VTODO\n{named}SUMMARY:{fresh}\nCATEGORIES:{c}\nEND:VTODO\n"),
+            ];
+            let entry = lines[kind - 1].replace("CATEGORIES:\n", "");
+            let path = root.join(FILES[kind - 1]);
+            let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+            if text.is_empty() && kind != 2 {
+                text = "BEGIN:VCALENDAR\nVERSION:2.0\nEND:VCALENDAR\n".into();
+            }
+            let at = text.rfind("END:VCALENDAR").unwrap_or(text.len());
+            text.insert_str(at, &entry);
+            std::fs::write(path, text).unwrap();
+            return Some(Edit(None, Some(thing)));
+        }
+        let (file, text, old) = match only {
+            Some((t, _)) => all.iter().find(|a| a.2 == *t)?,
+            None => &all[self.x.below(all.len())],
+        };
+        let (path, mut now) = (root.join(file), old.clone());
+        let mut new = text.clone();
+        match what {
+            0 | 1 => {
+                now.1 = only.map_or(fresh, |o| o.1.to_owned());
+                // Not in the name of the entry, which is no word of ours.
+                new = new.replace(&old.1, &now.1);
+            }
+            2 => {
+                now.2 = CATEGORIES[self.x.below(3)].into();
+                let key = if old.0 == 4 { "category: " } else { "CATEGORIES:" };
+                // The last line of a note stays without an end if it had none.
+                new = new.split_inclusive('\n').filter(|l| !l.starts_with(key)).collect();
+                if old.0 == 4 {
+                    let body = new.strip_prefix("---\n---\n").unwrap_or(&new).to_owned();
+                    new = if now.2.is_empty() { body } else { format!("---\n{key}{}\n---\n{body}", now.2) };
+                } else if !now.2.is_empty() {
+                    let end = new.rfind("END:").unwrap();
+                    new.insert_str(end, &format!("{key}{}\n", now.2));
+                }
+            }
+            _ => new.clear(),
+        }
+        if old.0 != 4 {
+            let whole = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, whole.replacen(text, &new, 1)).unwrap();
+        } else if new.is_empty() {
+            std::fs::remove_file(&path).unwrap();
+        } else {
+            std::fs::write(&path, &new).unwrap();
+            if new == *text && self.x.below(3) == 0 {
+                std::fs::rename(&path, path.with_file_name(format!("moved{}.md", self.last))).unwrap();
+            }
+        }
+        Some(Edit(Some(old.clone()), (!new.is_empty()).then_some(now)))
+    }
+
+    /// Edits on both sides, some of them the same.
+    fn edits(&mut self) -> [Vec<Edit>; 2] {
+        let mut all = [Vec::new(), Vec::new()];
+        for _ in 0..self.x.below(9) {
+            all[0].extend(self.edit_device(None));
+        }
+        for _ in 0..self.x.below(9) {
+            all[1].extend(self.edit_folder(None));
+        }
+        let there = self.on_device();
+        if !there.is_empty() && self.x.below(3) > 0 {
+            let t = there[self.x.below(there.len())].1.clone();
+            // The same new title on both sides, or two.
+            let new = self.new_word();
+            let other = if self.x.below(2) == 0 { new.clone() } else { self.new_word() };
+            if entries(&self.b.p).iter().any(|e| e.2 == t) {
+                all[0].extend(self.edit_device(Some((&t, &new))));
+                all[1].extend(self.edit_folder(Some((&t, &other))));
+            }
+        }
+        all
+    }
+
+    /// A sync that breaks off somewhere, or perhaps not.
+    fn cut(&mut self) {
+        let mut cable = Cable::new(1 << 16);
+        let last = [Last::Lost, Last::Half, Last::Arrives][self.x.below(3)];
+        if self.x.below(2) == 0 {
+            cable = cable.cut_at(1 + self.x.below(60) as u32, last);
+        } else {
+            disk::cut::after(Some(self.x.below(120) as u32));
+        }
+        let options = Options { delete: true, dry: false };
+        let r = over(&cable, &mut self.b.d, &self.b.key, &self.b.p, options, self.x.next() >> 40).0;
+        disk::cut::after(None);
+        self.note(r.map(|r| r.lines).map_err(|e| e.to_string()));
+    }
+
+    fn whole(&mut self) -> Report {
+        let options = Options { delete: true, dry: false };
+        let (r, done) = over(&Cable::new(1 << 16), &mut self.b.d, &self.b.key, &self.b.p, options, 5);
+        done.unwrap();
+        let r = r.unwrap_or_else(|e| panic!("{e}"));
+        self.note(Ok(r.lines.clone()));
+        r
+    }
+
+    fn note(&mut self, r: Result<Vec<crate::plan::Line>, String>) {
+        let r = r.map(|l| l.iter().map(|l| format!("{:?} {}", l.what, l.title)).collect::<Vec<_>>());
+        let state = State::load(&self.b.p.state_file()).unwrap();
+        let known = state.records.iter().map(|(id, b)| {
+            let next = b.next.iter().map(|n| match n {
+                crate::state::Next::Up(v) => format!("up {}", v.rec.title()),
+                crate::state::Next::Down(v) => format!("down {}", v.rec.title()),
+            });
+            let base = b.base.as_ref().map(|v| v.rec.title());
+            format!("{id:x} {:?} {base:?} {} {}", b.key, b.agreed, next.collect::<Vec<_>>().join(", "))
+        });
+        self.log.push(format!("{r:?}\n    {}", known.collect::<Vec<_>>().join("\n    ")));
+    }
+
+    /// The last syncs, and the folder.
+    fn story(&self) -> String {
+        let last = &self.log[self.log.len().saturating_sub(5)..];
+        let folder: Vec<String> = entries(&self.b.p).into_iter().map(|e| format!("{} {:?}", e.0, e.2)).collect();
+        format!("{}\nfolder: {folder:#?}", last.join("\n"))
+    }
+
+    fn both_sides(&mut self) -> [Vec<Thing>; 2] {
+        let mut sides = [
+            self.on_device().into_iter().map(|t| t.1).collect::<Vec<_>>(),
+            entries(&self.b.p).into_iter().map(|t| t.2).collect(),
+        ];
+        sides.iter_mut().for_each(|s| s.sort());
+        sides
+    }
+}
+
+fn game<'m>(arena: &'m mut Small, dir: &Path, seed: u64) -> Game<'m> {
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    for (i, name) in CATEGORIES.iter().enumerate().skip(1) {
+        run(d.store.set_category_name(i as u8, name, &mut d.env)).unwrap();
+    }
+    let key = paired(&mut d, &mut Random(3));
+    Game { b: Bench { d, key, p: place(dir) }, x: Random(seed), last: 0, log: Vec::new() }
+}
+
+/// What one entry should become, by the rules as a person would say them.
+fn expected(old: &Thing, d: Option<&Thing>, f: Option<&Thing>) -> Vec<Thing> {
+    let both = |a: &Thing, b: &Thing| vec![a.clone(), b.clone()];
+    match (d, f) {
+        (None, None) => vec![],
+        (Some(one), None) | (None, Some(one)) => {
+            if one == old {
+                vec![]
+            } else {
+                vec![one.clone()]
+            }
+        }
+        (Some(d), Some(f)) => {
+            let title_twice = d.1 != old.1 && f.1 != old.1 && d.1 != f.1;
+            let category_twice = d.2 != old.2 && f.2 != old.2 && d.2 != f.2;
+            if title_twice || category_twice {
+                return both(d, f);
+            }
+            let title = if d.1 != old.1 { &d.1 } else { &f.1 };
+            let category = if d.2 != old.2 { &d.2 } else { &f.2 };
+            vec![(old.0, title.clone(), category.clone())]
+        }
+    }
+}
+
+/// Random changes on both sides, with and without cuts, against those rules.
+#[test]
+fn like_the_rules() {
+    let mut conflicts = 0;
+    for seed in 1..=4 {
+        let (mut arena, dir) = (small(), Scratch::new("rules"));
+        let mut g = game(&mut arena, &dir, seed * 77);
+        let mut old: Vec<Thing> = Vec::new();
+        for round in 0..60 {
+            let edits = g.edits();
+            // Each entry as it was, and what each side has made of it.
+            let mut now: Vec<(Option<Thing>, [Option<Thing>; 2])> =
+                old.iter().map(|t| (Some(t.clone()), [Some(t.clone()), Some(t.clone())])).collect();
+            for (side, Edit(from, to)) in edits.iter().enumerate().flat_map(|(s, e)| e.iter().map(move |e| (s, e))) {
+                match from {
+                    None => {
+                        let mut new = [None, None];
+                        new[side] = to.clone();
+                        now.push((None, new));
+                    }
+                    Some(from) => {
+                        now.iter_mut().find(|n| n.1[side].as_ref() == Some(from)).unwrap().1[side] = to.clone()
+                    }
+                }
+            }
+            let mut want: Vec<Thing> = Vec::new();
+            for (old, [d, f]) in &now {
+                match old {
+                    Some(old) => want.extend(expected(old, d.as_ref(), f.as_ref())),
+                    None => want.extend(d.iter().chain(f).cloned()),
+                }
+            }
+            want.sort();
+            for _ in 0..g.x.below(4) {
+                g.cut();
+            }
+            let r = g.whole();
+            conflicts += r.lines.iter().filter(|l| l.what == What::Both).count();
+            assert!(!r.again);
+            let [d, f] = g.both_sides();
+            assert_eq!(d, want, "device, {seed} {round} {edits:?} {}", g.story());
+            assert_eq!(f, want, "folder, {seed} {round} {edits:?} {}", g.story());
+            if round % 10 == 0 {
+                quiet(&mut g.b.d, &g.b.key, &g.b.p);
+            }
+            old = want;
+        }
+    }
+    assert!(conflicts > 20, "{conflicts}");
+}
+
+/// Both sides go on being changed between syncs that break off: every last
+/// version is still there at the end, and none twice.
+#[test]
+fn nothing_is_lost_between_cuts() {
+    for seed in 1..=6 {
+        let (mut arena, dir) = (small(), Scratch::new("lost"));
+        let mut g = game(&mut arena, &dir, seed * 1001);
+        for round in 0..40 {
+            let mut must = BTreeSet::new();
+            for _ in 0..1 + g.x.below(4) {
+                for Edit(from, to) in g.edits().into_iter().flatten() {
+                    let retitled = from.as_ref().map(|t| &t.1) != to.as_ref().map(|t| &t.1);
+                    if retitled {
+                        from.map(|t| must.remove(&t.1));
+                        must.extend(to.map(|t| t.1));
+                    }
+                }
+                g.cut();
+            }
+            g.whole();
+            let [d, f] = g.both_sides();
+            assert_eq!(d, f, "{seed} {round}");
+            let titles: BTreeSet<String> = d.iter().map(|t| t.1.clone()).collect();
+            // One title in two categories can be a conflict.
+            assert_eq!(d.iter().collect::<BTreeSet<_>>().len(), d.len(), "twice: {seed} {round} {d:?} {}", g.story());
+            assert!(must.is_subset(&titles), "{seed} {round} {:?} {}", must.difference(&titles), g.story());
+        }
+    }
+}
+
+#[test]
+fn a_dry_run_changes_nothing_and_a_refusal_neither() {
+    let (mut arena, dir) = (small(), Scratch::new("dry"));
+    let (mut b, _) = bench(&mut arena, &dir);
+    let before = (tree(&dir), records(&mut b.d));
+    let dry = Options { dry: true, delete: false };
+    let (r, done) = over(&Cable::new(1 << 16), &mut b.d, &b.key, &b.p, dry, 1);
+    assert_eq!((r.unwrap().lines.len(), done), (14, Ok(Done::Looked)));
+    assert_eq!((tree(&dir), records(&mut b.d)), before);
+    assert!(b.d.shown.is_empty());
+    b.d.kinds = 0;
+    let (r, _) = over(&Cable::new(1 << 16), &mut b.d, &b.key, &b.p, Options::default(), 1);
+    assert!(matches!(r, Err(Trouble::Device(Error::Ended(hand_sync::Reason::Refused)))));
+    assert_eq!((tree(&b.p.folder), records(&mut b.d)), (tree(&b.p.folder), before.1));
+    // Only contacts.
+    b.d.kinds = 1 << Kind::CONTACT.0;
+    let r = go(&mut b.d, &b.key, &b.p);
+    assert_eq!(r.refused, [Kind::EVENT, Kind::TASK, Kind::NOTE]);
+    assert_eq!(file(&b.p, "Contacts.vcf").matches("BEGIN:VCARD").count(), 3);
+    assert!(!b.p.folder.join("Tasks.ics").exists() && titles(&mut b.d).len() == 11);
+    b.d.kinds = 0xff;
+    go(&mut b.d, &b.key, &b.p);
+    quiet(&mut b.d, &b.key, &b.p);
+    assert_eq!(titles(&mut b.d).len(), 14);
+}
+
+/// What the owner keeps back this time is neither deleted here nor sent
+/// again, and its changes wait.
+#[test]
+fn private_entries_come_and_go() {
+    let (mut arena, dir) = (small(), Scratch::new("private"));
+    let (mut b, ids) = bench(&mut arena, &dir);
+    let class = Class { private: true, ..Class::new(Kind::NOTE) };
+    let id = run(b.d.store.add(class, &note("Secret\nplan"), &mut b.d.env)).unwrap();
+    // A changed day of a repeating event that is not to be seen.
+    let hidden = Event { title: "Hidden", start: Local::new(20_819, 8, 0), length: 60, ..Event::default() };
+    let mut room = Box::new(Room::NEW);
+    let one = run(change_occurrence(&mut b.d.store, ids["series"], 20_819, &hidden, &mut room, &mut b.d.env)).unwrap();
+    let content = records(&mut b.d)[&one].1.clone();
+    run(b.d.store.put(one, Class { private: true, ..Class::new(Kind::EVENT) }, &content, &mut b.d.env)).unwrap();
+
+    b.d.consent = hand_sync::Consent::WithoutPrivate;
+    let r = go(&mut b.d, &b.key, &b.p);
+    assert!(r.left_out);
+    let all = tree(&dir).into_values().collect::<String>();
+    assert!(!all.contains("Secret") && !all.contains("Hidden"));
+    // The day it was moved from does not show the old event.
+    assert_eq!(file(&b.p, "Calendar.ics").matches("EXDATE").count(), 1);
+    alter(&b.p, "Calendar.ics", "SUMMARY:Standup\r\n", "SUMMARY:Morning\r\n");
+    go(&mut b.d, &b.key, &b.p);
+    let series = records(&mut b.d)[&ids["series"]].1.clone();
+    let days: Vec<_> = Event::decode(&series).unwrap().except.iter().map(|e| (e.day, e.changed)).collect();
+    assert_eq!(days, [(20_817, true), (20_819, true)]);
+
+    b.d.consent = hand_sync::Consent::WithPrivate;
+    go(&mut b.d, &b.key, &b.p);
+    quiet(&mut b.d, &b.key, &b.p);
+    assert_eq!(file(&b.p, "Notes/Secret.md"), "---\nprivate: true\n---\nSecret\nplan");
+    assert_eq!(file(&b.p, "Calendar.ics").matches("RECURRENCE-ID").count(), 2);
+
+    b.d.consent = hand_sync::Consent::WithoutPrivate;
+    std::fs::remove_file(b.p.folder.join("Notes/Secret.md")).unwrap();
+    let r = go(&mut b.d, &b.key, &b.p);
+    assert!(r.lines.iter().all(|l| matches!(l.what, What::Held(_))) && !r.lines.is_empty(), "{:?}", r.lines);
+    assert!(records(&mut b.d).contains_key(&id));
+    b.d.consent = hand_sync::Consent::WithPrivate;
+    go(&mut b.d, &b.key, &b.p);
+    assert!(!records(&mut b.d).contains_key(&id));
+}
+
+/// A file cut off, a file gone, a folder emptied, a device wiped.
+#[test]
+fn accidents_are_not_wishes() {
+    let (mut arena, dir) = (small(), Scratch::new("accident"));
+    let (mut b, _) = bench(&mut arena, &dir);
+    for i in 0..20 {
+        add(&mut b.d, Kind::NOTE, 0, &note(&format!("Note {i}")));
+    }
+    go(&mut b.d, &b.key, &b.p);
+    let (all, safe) = (records(&mut b.d), Scratch::new("safe"));
+    copy_tree(&b.p.folder, &safe);
+    let fails = |b: &mut Bench| {
+        let r = over(&Cable::new(1 << 16), &mut b.d, &b.key, &b.p, Options::default(), 1).0.unwrap_err();
+        assert_eq!(records(&mut b.d), all);
+        copy_tree(&safe, &b.p.folder);
+        r
+    };
+    let cal = file(&b.p, "Calendar.ics");
+    std::fs::write(b.p.folder.join("Calendar.ics"), &cal[..cal.len() / 2]).unwrap();
+    assert!(matches!(fails(&mut b), Trouble::File(..)));
+    std::fs::remove_file(b.p.folder.join("Contacts.vcf")).unwrap();
+    assert!(matches!(fails(&mut b), Trouble::Missing(f) if f == "Contacts.vcf"));
+    std::fs::remove_dir_all(b.p.folder.join("Notes")).unwrap();
+    assert!(matches!(fails(&mut b), Trouble::TooMany { deleted: 23, of: 23, on_device: true }));
+    // Another program is writing just then: nothing of it is overwritten.
+    quiet(&mut b.d, &b.key, &b.p);
+
+    // The device was erased and paired anew: everything goes back to it.
+    let mut arena = small();
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    add(&mut d, Kind::NOTE, 0, &note("New on it"));
+    b.key = paired(&mut d, &mut Random(8));
+    let mut b = Bench { d, key: b.key.clone(), p: b.p.clone() };
+    let r = over(&Cable::new(1 << 16), &mut b.d, &b.key, &b.p, Options::default(), 1).0.unwrap_err();
+    assert!(matches!(r, Trouble::TooMany { on_device: false, .. }), "{r}");
+    let mut state = State::load(&b.p.state_file()).unwrap();
+    state.paired_anew();
+    state.save(&b.p.state_file()).unwrap();
+    go(&mut b.d, &b.key, &b.p);
+    quiet(&mut b.d, &b.key, &b.p);
+    assert_eq!(titles(&mut b.d).len(), 35);
+}
+
+/// The owner travels: the same entries, and nobody changed any of them.
+#[test]
+fn another_time_zone_is_no_change() {
+    let (mut arena, dir) = (small(), Scratch::new("zone"));
+    let (mut b, _) = bench(&mut arena, &dir);
+    let ny = Zone::by_name("America/New_York").unwrap();
+    let call = Event { title: "Call", start: Local::new(20_830, 9, 0), length: 600, zone: ny, ..Event::default() };
+    add(&mut b.d, Kind::EVENT, 0, &encoded(|x| call.encode(x).unwrap().len()));
+    go(&mut b.d, &b.key, &b.p);
+    quiet(&mut b.d, &b.key, &b.p);
+    for zone in ["America/New_York", "Asia/Tokyo", "Europe/Berlin"] {
+        let (before, files) = (records(&mut b.d), tree(&b.p.folder));
+        b.d.zone = zone;
+        let r = go(&mut b.d, &b.key, &b.p);
+        assert!(r.lines.is_empty(), "{zone}: {:?}", r.lines);
+        assert_eq!(records(&mut b.d), before);
+        for (name, text) in tree(&b.p.folder) {
+            // A reminder is a moment in the file, and the owner's time on the device.
+            assert!(name == "Tasks.ics" || files[&name] == text, "{name}");
+        }
+        quiet(&mut b.d, &b.key, &b.p);
+    }
+    // A change made on the way is one, and no more than that.
+    b.d.zone = "Asia/Tokyo";
+    alter(&b.p, "Calendar.ics", "SUMMARY:Lunch", "SUMMARY:Sushi");
+    let r = go(&mut b.d, &b.key, &b.p);
+    assert_eq!(r.lines.len(), 1, "{:?}", r.lines);
+    quiet(&mut b.d, &b.key, &b.p);
+}
+
+/// Text with everything that means something in one of the formats, from one
+/// device through the folder to another.
+#[test]
+fn odd_texts_go_through_the_folder() {
+    const BITS: [&str; 24] = [
+        ",",
+        ";",
+        ":",
+        "\\",
+        "\\n",
+        "\n",
+        "\"",
+        "=",
+        "# ",
+        "---\n",
+        "END:VEVENT\n",
+        "BEGIN:VCARD",
+        "é",
+        "日本",
+        "😀",
+        " ",
+        "  ",
+        "\t",
+        "%",
+        "^n",
+        "[x]",
+        "a long word",
+        "\u{200b}",
+        "category: x\n",
+    ];
+    let mut x = Random(77);
+    let mut odd = |lines: bool, n: usize| {
+        let t: String = (0..1 + x.below(n)).map(|_| BITS[x.below(BITS.len())]).collect();
+        format!("t{}", if lines { t } else { t.replace(['\n', '\t'], " ") }).trim_end().to_owned()
+    };
+    let (mut arena, dir) = (small(), Scratch::new("odd"));
+    let mut d = Device::start(formatted(60), arena.memory(), TestEnv::new());
+    for i in 0..40 {
+        let (title, place, notes) = (odd(false, 9), odd(false, 9), odd(true, 40));
+        let e = Event {
+            title: &title,
+            place: &place,
+            notes: &notes,
+            start: Local::new(20_800 + i, 7, 5),
+            length: 60 * i as u32,
+            ..Event::default()
+        };
+        add(&mut d, Kind::EVENT, 0, &encoded(|b| e.encode(b).unwrap().len()));
+        let c = Contact { family: &title, given: &place, notes: &notes, ..Contact::default() };
+        add(&mut d, Kind::CONTACT, 0, &encoded(|b| c.encode(b).unwrap().len()));
+        let t = Task { title: &title, notes: &notes, due: Some(20_800 + i), ..Task::default() };
+        add(&mut d, Kind::TASK, 0, &encoded(|b| t.encode(b).unwrap().len()));
+        add(&mut d, Kind::NOTE, 0, &note(&notes));
+    }
+    let key = paired(&mut d, &mut Random(4));
+    let p = place(&dir);
+    go(&mut d, &key, &p);
+    quiet(&mut d, &key, &p);
+
+    let (mut arena, other) = (small(), Scratch::new("odd-to"));
+    let mut e = Device::start(formatted(60), arena.memory(), TestEnv::new());
+    let key = paired(&mut e, &mut Random(5));
+    let q = place(&other);
+    copy_tree(&p.folder, &q.folder);
+    go(&mut e, &key, &q);
+    quiet(&mut e, &key, &q);
+    // The names of the entries are new to the second one.
+    let plain = |d: &mut Device| {
+        let all = records(d).into_values().filter(|(c, _)| c.kind != Kind::SYSTEM);
+        let mut all: Vec<(u8, Vec<u8>)> = all
+            .map(|(c, t)| {
+                let t = encoded(|b| {
+                    match c.kind {
+                        Kind::EVENT => Event { uid: "", ..Event::decode(&t).unwrap() }.encode(b),
+                        Kind::CONTACT => Contact { uid: "", ..Contact::decode(&t).unwrap() }.encode(b),
+                        Kind::TASK => Task { uid: "", ..Task::decode(&t).unwrap() }.encode(b),
+                        _ => Note { uid: "", ..Note::decode(&t).unwrap() }.encode(b),
+                    }
+                    .unwrap()
+                    .len()
+                });
+                (c.kind.0, t)
+            })
+            .collect();
+        all.sort();
+        all
+    };
+    let (from, to) = (plain(&mut d), plain(&mut e));
+    assert_eq!(from.len(), to.len());
+    for (a, b) in from.iter().zip(&to) {
+        assert_eq!(a, b, "{} / {}", String::from_utf8_lossy(&a.1), String::from_utf8_lossy(&b.1));
+    }
+}
+
+#[test]
+fn a_backup_goes_onto_an_empty_device() {
+    let (mut arena, dir) = (small(), Scratch::new("backup"));
+    let (mut b, ids) = bench(&mut arena, &dir);
+    go(&mut b.d, &b.key, &b.p);
+    edits(&mut b, &ids);
+    let all = records(&mut b.d);
+    go(&mut b.d, &b.key, &b.p);
+    let name = backup::list(&b.p).unwrap().pop().unwrap();
+    let file = b.p.backups().join(&name).join(backup::DEVICE);
+    let kept = Backup::load(&file).unwrap().unwrap();
+    assert_eq!(kept.records.len(), all.len());
+
+    let restore = |d: &mut Device, key: &Key, p: &Place, dry| {
+        let cable = Cable::new(1 << 16);
+        let (us, them) = cable.ends();
+        let ours = async {
+            let mut m = Box::new(Memory::NEW);
+            let (c, started) = Client::open(us, key, &me(), true, &[7; 32], &mut m).await?;
+            backup::restore(c, started, p, &kept, dry, NOW).await
+        };
+        both(&cable, ours, serve(them, d, &mut Box::new(Memory::NEW))).0.unwrap_or_else(|e| panic!("{e}"))
+    };
+    // Onto an empty one.
+    let (mut arena, empty) = (small(), Scratch::new("empty"));
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    let key = paired(&mut d, &mut Random(8));
+    let p = place(&empty);
+    assert_eq!(restore(&mut d, &key, &p, true).lines.len(), 14);
+    assert!(records(&mut d).is_empty());
+    let r = restore(&mut d, &key, &p, false);
+    assert_eq!((r.lines.len(), r.lines.iter().all(|l| l.what == What::NewThere)), (14, true));
+    assert_eq!(records(&mut d), all);
+    assert!(restore(&mut d, &key, &p, false).lines.is_empty());
+
+    // Onto the one it is from: what is deleted or changed comes back, what is
+    // new stays.
+    let now = titles(&mut b.d).len();
+    let r = restore(&mut b.d, &b.key, &b.p, false);
+    let count = |w| r.lines.iter().filter(|l| l.what == w).count();
+    assert!(count(What::NewThere) == 1 && count(What::ChangedThere) > 1, "{:?}", r.lines);
+    assert_eq!(titles(&mut b.d).len(), now + 1);
+    let there = records(&mut b.d);
+    assert!(all.iter().all(|(id, r)| there[id] == *r));
+    go(&mut b.d, &b.key, &b.p);
+    quiet(&mut b.d, &b.key, &b.p);
+
+    // As ordinary files.
+    let out = Scratch::new("export");
+    assert_eq!(backup::export(&kept, &out.join("x")).unwrap(), 14);
+    assert_eq!(tree(&out.join("x"))["Calendar.ics"].matches("BEGIN:VEVENT").count(), 7);
+    assert!(backup::export(&kept, &out.join("x")).is_err(), "not into a folder with files");
+    // Damaged anywhere, it is refused.
+    let whole = std::fs::read(&file).unwrap();
+    for i in (0..whole.len()).step_by(7) {
+        let mut bad = whole.clone();
+        bad[i] ^= 1;
+        std::fs::write(&file, &bad).unwrap();
+        assert!(Backup::load(&file).is_err());
+        std::fs::write(&file, &whole[..i]).unwrap();
+        assert!(Backup::load(&file).is_err());
+    }
+}
+
+/// Names and texts that try to be something else.
+#[test]
+fn hostile_contents() {
+    let (mut arena, dir) = (small(), Scratch::new("hostile"));
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    let nasty = [
+        "../../../evil",
+        "..",
+        ".hidden",
+        "/etc/passwd",
+        "a/b\\c",
+        "CON",
+        "\u{202e}gpj.exe",
+        "x\u{0}y",
+        "-rf",
+        "x\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:evil",
+        "---\nprivate: true\ncategory: Work\n---\ninner",
+        "\u{1b}[2J",
+        "\\n;,:\"",
+        "",
+        " ",
+        "\u{feff}bom",
+        "END:VCALENDAR",
+        "BEGIN:VCARD\nEND:VCARD",
+        "=0D=0A",
+        "\u{85}\u{2028}line",
+    ];
+    run(d.store.set_category_name(1, "W\r\nprivate: true\nEND:VEVENT", &mut d.env)).unwrap();
+    for (i, t) in nasty.iter().enumerate() {
+        let c = (i % 2) as u8;
+        add(&mut d, Kind::EVENT, c, &event(t, 20_820, None));
+        add(&mut d, Kind::TASK, c, &task(t));
+        add(&mut d, Kind::CONTACT, c, &contact(t));
+        add(&mut d, Kind::NOTE, c, &note(t));
+        add(&mut d, Kind::NOTE, c, &note(&t.repeat(40)));
+    }
+    let key = paired(&mut d, &mut Random(3));
+    let p = place(&dir);
+    let r = go(&mut d, &key, &p);
+    assert!(r.lines.iter().all(|l| !l.title.chars().any(char::is_control)));
+    let names: Vec<String> = tree(&dir).into_keys().collect();
+    let good = |n: &String| {
+        let at_place =
+            ["folder/Calendar.ics", "folder/Tasks.ics", "folder/Contacts.vcf", "state/state"].contains(&&n[..]);
+        at_place || n.starts_with("folder/Notes/") && n.matches('/').count() == 2 || n.starts_with("state/backups/")
+    };
+    assert!(names.iter().all(good), "{names:?}");
+    let count = |f: &str, w: &str| file(&p, f).lines().filter(|l| *l == w).count();
+    assert_eq!(
+        (count("Calendar.ics", "BEGIN:VEVENT"), count("Contacts.vcf", "BEGIN:VCARD")),
+        (nasty.len(), nasty.len())
+    );
+    let before = records(&mut d);
+    let r = go(&mut d, &key, &p);
+    assert!(r.lines.iter().all(|l| matches!(l.what, What::Held(_))), "{:#?}", r.lines);
+    assert_eq!(records(&mut d), before);
+}
+
+/// Over a real serial line, with a console that chats in between.
+#[test]
+fn over_a_serial_port() {
+    let (ours, theirs) = serial2::SerialPort::pair().unwrap();
+    let (tell, told) = std::sync::mpsc::channel();
+    let dir = Scratch::new("serial");
+    let device = std::thread::spawn(move || {
+        let mut arena = small();
+        let (mut b, _) = bench(&mut arena, &dir);
+        tell.send((b.key.clone(), b.p.clone())).unwrap();
+        let mut line = [0; 6];
+        theirs.read_exact(&mut line).unwrap();
+        assert_eq!(&line, b"\nsync\n");
+        theirs.write_all("sync\r\nlog: \u{1f4c5}\r\n".as_bytes()).unwrap();
+        let port = Port::quiet(theirs).unwrap();
+        let done = embassy_futures::block_on(serve(port, &mut b.d, &mut Box::new(Memory::NEW)));
+        // The folder is deleted when the other side is done with it.
+        (done, titles(&mut b.d).len(), dir)
+    });
+    let (key, p) = told.recv().unwrap();
+    let port = Port::of(ours).unwrap();
+    let r = embassy_futures::block_on(async {
+        let mut m = Box::new(Memory::NEW);
+        let (c, started) = Client::open(port, &key, &me(), false, &[9; 32], &mut m).await?;
+        sync(c, started, &p, Options::default(), NOW).await
+    });
+    let (done, titles, _dir) = device.join().unwrap();
+    assert!(matches!(done, Ok(Done::Synced { .. })), "{done:?}");
+    assert_eq!((r.unwrap_or_else(|e| panic!("{e}")).lines.len(), titles), (14, 14));
+}
+
+fn peak() -> u64 {
+    let s = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let line = s.lines().find_map(|l| l.strip_prefix("VmHWM:")).unwrap_or("0");
+    line.trim().split(' ').next().and_then(|n| n.parse().ok()).unwrap_or(0)
+}
+
+/// 10,000 contacts and 20,000 events. Prints times: `--ignored --nocapture`.
+#[test]
+#[ignore = "takes long without --release"]
+fn a_large_store() {
+    type Large = Arena<40_000, 60_000, 2048, 700_000>;
+    let new = || -> Box<Large> {
+        std::thread::Builder::new().stack_size(64 << 20).spawn(|| Box::new(Arena::new())).unwrap().join().unwrap()
+    };
+    let mut arena = new();
+    let mut d = Device::start(formatted(2048), arena.memory(), TestEnv::new());
+    for i in 0..10_000 {
+        let (family, phone) = (format!("Family{i:05}"), format!("+1 555 {i:07}"));
+        let reach = [Reach { kind: ReachKind::Phone, label: Label::Home, value: &phone }];
+        let c = Contact { family: &family, given: "Given", reach: Reaches::List(&reach), ..Contact::default() };
+        add(&mut d, Kind::CONTACT, 0, &encoded(|b| c.encode(b).unwrap().len()));
+    }
+    for i in 0..20_000 {
+        let title = format!("Event {i}");
+        let start = Local::new(15_000 + i / 3, (i % 24) as u8, 15);
+        let zone = if i % 2 == 0 { Zone::by_name("Europe/Berlin").unwrap() } else { Zone::Floating };
+        let notes = "Some words about it, as there often are.";
+        let e = Event { title: &title, notes, start, zone, length: 1800, ..Event::default() };
+        add(&mut d, Kind::EVENT, 0, &encoded(|b| e.encode(b).unwrap().len()));
+    }
+    let key = paired(&mut d, &mut Random(3));
+    let dir = Scratch::new("large");
+    let p = place(&dir);
+    let base = peak();
+    let timed = |what: &str, d: &mut Device, key: &Key, p: &Place| {
+        let (begun, cable) = (std::time::Instant::now(), Cable::new(1 << 16));
+        let (r, _) = over(&cable, d, key, p, Options::default(), 1);
+        println!("{what}: {:?}, {} frames, peak {} MB", begun.elapsed(), cable.frames(), (peak() - base) / 1024);
+        r.unwrap_or_else(|e| panic!("{e}")).lines.len()
+    };
+    assert_eq!(timed("all to the folder", &mut d, &key, &p), 30_000);
+    assert_eq!(timed("nothing", &mut d, &key, &p), 0);
+    alter(&p, "Calendar.ics", "SUMMARY:Event 777\r\n", "SUMMARY:Lunch\r\n");
+    assert_eq!(timed("one event", &mut d, &key, &p), 1);
+    let all = records(&mut d);
+
+    let mut arena = new();
+    let mut d = Device::start(formatted(2048), arena.memory(), TestEnv::new());
+    let key = paired(&mut d, &mut Random(4));
+    std::fs::remove_file(p.state_file()).unwrap();
+    assert_eq!(timed("all to an empty device", &mut d, &key, &p), 30_000);
+    assert_eq!(timed("nothing", &mut d, &key, &p), 0);
+    let class = |r: &BTreeMap<u32, (Class, Vec<u8>)>| r.keys().copied().collect::<Vec<_>>();
+    assert_eq!(class(&records(&mut d)), class(&all));
+}
+
+/// For a check with other people's libraries: `tools/check.py`.
+#[test]
+#[ignore = "writes files for tools/check.py"]
+fn export_for_check() {
+    let Some(out) = std::env::var_os("HANDSYNC_OUT") else { return };
+    let (mut arena, dir) = (small(), Scratch::new("out"));
+    let (mut b, ids) = bench(&mut arena, &dir);
+    go(&mut b.d, &b.key, &b.p);
+    edits(&mut b, &ids);
+    go(&mut b.d, &b.key, &b.p);
+    check_edited(&mut b, &ids);
+    copy_tree(&b.p.folder, Path::new(&out));
+}

@@ -90,6 +90,9 @@ const STATE_ID: u32 = 0;
 const INTENT_ID: u32 = 257;
 const KEY_CHECK_ID: u32 = 258;
 const EMPTY_ID: u32 = 259;
+/// Kept here for `hand-sync`: the computers that may sync, always private.
+/// Neither lists nor sync show it.
+pub const PARTNERS_ID: u32 = 260;
 const KEY_CHECK: &[u8] = b"HandOS private records";
 /// Ids below this are not the owner's records.
 pub const FIRST_ID: u32 = 1 << 24;
@@ -221,8 +224,29 @@ pub struct Trash {
 /// none. Reading them takes less time than one erase.
 const LOOKS: usize = 8;
 
+/// So long one step may take to overwrite old copies, in microseconds. A
+/// sector takes up to about 14 ms, and somebody may be typing.
+const PIECE: usize = 2_500;
+
+/// About how long the chip takes to write so many bytes within one page. One
+/// word was measured as 166 us, a whole page is reckoned.
+const fn write_time(len: usize) -> usize {
+    155 + 3 * len
+}
+
+/// How far [`Store::wipe`] has got with one sector.
+enum Wiped {
+    Done,
+    /// There is more to overwrite in it.
+    Partly,
+    /// Nothing could be done for lack of room.
+    NoRoom,
+}
+
+const _: () = assert!(write_time(256) <= PIECE);
+
 /// Places in the index kept for the store's own records.
-const OWN_SLOTS: usize = 4;
+const OWN_SLOTS: usize = 5;
 
 /// What the store needs from outside when it writes.
 pub trait Env {
@@ -1077,7 +1101,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
         self.delete_one(id, env).await
     }
 
-    async fn delete_one(&mut self, id: u32, env: &mut impl Env) -> Result<(), Error> {
+    async fn delete_one(&mut self, id: u32, env: &mut dyn Env) -> Result<(), Error> {
         let slot = self.index.head(id).filter(|s| s.alive() || s.in_trash()).ok_or(Error::NotFound)?;
         let class = Class { kind: slot.kind(), category: 0, private: slot.is(PRIVATE) };
         self.write(id, class, true, &[], env.now(), env).await
@@ -1347,6 +1371,8 @@ impl<'m, F: NorFlash> Store<'m, F> {
         Ok(())
     }
 
+    /// `dyn`, so that every kind of `Env` does not get a copy of its own: this
+    /// is the store's largest function.
     async fn write(
         &mut self,
         id: u32,
@@ -1354,7 +1380,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
         deleted: bool,
         content: &[u8],
         now: u32,
-        env: &mut impl Env,
+        env: &mut dyn Env,
     ) -> Result<(), Error> {
         if content.len() > MAX_CONTENT {
             return Err(Error::TooLong);
@@ -1877,8 +1903,9 @@ impl<'m, F: NorFlash> Store<'m, F> {
     }
 
     /// Look at one more sector for old copies of what is private or deleted,
-    /// and overwrite them. Call it until it returns `false`; 5 MB take 1,280
-    /// calls with one read of 4 KB each. It is the first thing that
+    /// and overwrite them, at most for 2.5 ms: a sector with many of them
+    /// takes several calls. Call it until it returns `false`; 5 MB take 1,280
+    /// calls with one read of 4 KB each if there is nothing to overwrite. It is the first thing that
     /// [`Store::tidy`] does, but after "make private" it should not wait for
     /// the device to be idle. If [`Store::remains`] does not say `Gone`
     /// afterwards, there was no free sector to work with: try again later.
@@ -1887,8 +1914,12 @@ impl<'m, F: NorFlash> Store<'m, F> {
         if left == 0 {
             return Ok(false);
         }
-        if !self.wipe_sector(i).await? {
-            return Ok(false);
+        match self.wipe_sector(i).await? {
+            Wiped::Done => {}
+            // What is zero already is passed over next time. After a power
+            // cut, the look at everything that follows a start finds the rest.
+            Wiped::Partly => return Ok(true),
+            Wiped::NoRoom => return Ok(false),
         }
         self.wiping.0 = if i + 1 < self.sectors.len() { i + 1 } else { 0 };
         // Another round may have been ordered meanwhile.
@@ -1917,19 +1948,22 @@ impl<'m, F: NorFlash> Store<'m, F> {
         (self.wiping.1, self.remains) = (self.sectors.len(), true);
     }
 
-    /// `false` if nothing could be done for lack of room.
-    async fn wipe_sector(&mut self, i: usize) -> Result<bool, Error> {
+    async fn wipe_sector(&mut self, i: usize) -> Result<Wiped, Error> {
         self.read_whole(i).await?;
         if self.sectors[i].state != State::Log {
             // An erase that was cut can leave whole frames behind.
             let from = if self.sectors[i].state == State::Free { 12 } else { 0 };
             let filled = |v: u8| self.work.sector[from..].iter().all(|b| *b == v);
             if filled(0xff) || filled(0) {
-                return Ok(true);
+                return Ok(Wiped::Done);
             }
             let erased = self.erase(i).await;
             // A sector that cannot be erased may still take zeros.
-            return if erased.is_err() && self.zero(i, 0..SECTOR).await { Ok(true) } else { erased.map(|()| true) };
+            return if erased.is_err() && self.zero(i, 0..SECTOR).await {
+                Ok(Wiped::Done)
+            } else {
+                erased.map(|()| Wiped::Done)
+            };
         }
         let mut good = self.live_in(i) == usize::from(self.sectors[i].live);
         if !good {
@@ -1945,9 +1979,9 @@ impl<'m, F: NorFlash> Store<'m, F> {
             dirty = self.is_dirty(i, gap);
         }
         if good && !dirty {
-            return Ok(true);
+            return Ok(Wiped::Done);
         }
-        let (mut offset, mut end) = (SECTOR_HEAD, SECTOR_HEAD);
+        let (mut offset, mut end, mut left) = (SECTOR_HEAD, SECTOR_HEAD, PIECE);
         while good && end < SECTOR {
             let next = self.next_live(i, &mut offset);
             let mut gap = end..next.as_ref().map_or(SECTOR, |f| f.start);
@@ -1958,21 +1992,34 @@ impl<'m, F: NorFlash> Store<'m, F> {
                 let open = self.open.filter(|(o, _)| *o == i).map(|(_, offset)| offset);
                 gap.end = open.unwrap_or(gap.end - blank / 4 * 4).max(gap.start);
             }
-            good = self.zero(i, gap).await;
+            while good && !gap.is_empty() {
+                // The chip writes one page at a time.
+                let page = gap.start..(gap.start / 256 * 256 + 256).min(gap.end);
+                gap.start = page.end;
+                if self.work.sector[page.clone()].iter().all(|b| *b == 0) {
+                    continue;
+                }
+                let time = write_time(page.len());
+                if time > left {
+                    return Ok(Wiped::Partly);
+                }
+                left -= time;
+                good = self.zero(i, page).await;
+            }
         }
         if good {
-            return Ok(true);
+            return Ok(Wiped::Done);
         }
         // Something that counts cannot be read, or this flash does not take
         // zeros: the hard way.
         if self.free == 0 && !(self.collect(false).await? && self.free > 0) {
-            return Ok(false);
+            return Ok(Wiped::NoRoom);
         }
         if self.sectors[i].state == State::Log {
             self.open = self.open.filter(|(o, _)| *o != i);
             self.clear(i, false).await?;
         }
-        Ok(true)
+        Ok(Wiped::Done)
     }
 
     /// The place of the next frame that counts in the sector in the work buffer.
@@ -1996,13 +2043,18 @@ impl<'m, F: NorFlash> Store<'m, F> {
     /// should not be there, or anything that is no frame.
     fn is_dirty(&self, sector: usize, gap: Range<usize>) -> bool {
         let seq = self.sectors[sector].seq;
-        let (part, mut offset, mut bad) = (&self.work.sector[..gap.end], gap.start, false);
+        let open = self.open.filter(|(o, at)| *o == sector && gap.contains(at)).map(|(_, at)| at);
+        let part = &self.work.sector[..open.unwrap_or(gap.end)];
+        let (mut offset, mut bad) = (gap.start, false);
         while let Some(f) = Frame::next(part, &mut offset, seq, &mut bad) {
             if secret(self.index.head(f.id)) {
                 return true;
             }
         }
-        bad || part[offset..].iter().any(|b| *b != 0) && part[offset..].iter().any(|b| *b != 0xff)
+        let rest = &part[offset.min(part.len())..];
+        // Before the end of the log nothing may look as if it was never
+        // written: the end of a text that has only been wiped in part.
+        bad || rest.iter().any(|b| *b != 0) && (open.is_some() || rest.iter().any(|b| *b != 0xff))
     }
 
     /// Overwrite part of a sector with zeros. `false` if that did not work.
@@ -2144,7 +2196,8 @@ impl<'m, F: NorFlash> Store<'m, F> {
         Ok(())
     }
 
-    pub(crate) fn purged(&self) -> u32 {
+    /// What [`Store::purge`] was last given.
+    pub fn purged(&self) -> u32 {
         self.saved.purge
     }
 
@@ -2228,7 +2281,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
     }
 
     /// Do the same to at most [`MOST_AT_ONCE`] records.
-    pub(crate) async fn all_at_once(&mut self, what: Batch, ids: &[u32], env: &mut impl Env) -> Result<(), Error> {
+    pub(crate) async fn all_at_once(&mut self, what: Batch, ids: &[u32], env: &mut dyn Env) -> Result<(), Error> {
         let system = Class::new(Kind::SYSTEM);
         if ids.len() > 1 {
             // Written first: what is on the list is done at the next start,
@@ -2255,7 +2308,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
         Ok(())
     }
 
-    async fn one_of(&mut self, what: Batch, id: u32, env: &mut impl Env) -> Result<(), Error> {
+    async fn one_of(&mut self, what: Batch, id: u32, env: &mut dyn Env) -> Result<(), Error> {
         let slot = self.index.head(id).copied().ok_or(Error::NotFound)?;
         match what {
             Batch::Delete => self.delete_one(id, env).await,
@@ -2478,9 +2531,13 @@ impl<'m, F: NorFlash> Store<'m, F> {
         self.epochs[8]
     }
 
-    #[cfg(test)]
-    pub(crate) fn flash(&self) -> &F {
+    /// The partition below, for tests of what is in it.
+    pub fn flash(&self) -> &F {
         &self.flash
+    }
+
+    pub fn into_flash(self) -> F {
+        self.flash
     }
 
     #[cfg(test)]
@@ -2594,13 +2651,20 @@ impl Batch {
 }
 
 /// Whether old copies of a record must not stay: it is private, deleted or
-/// never came to be, or not ours to judge. The store's own hold only numbers.
+/// never came to be, or not ours to judge. The store's own hold only numbers,
+/// except for the keys of the partners.
 fn secret(head: Option<&Slot>) -> bool {
-    let own = |s: &Slot| (256..CATEGORIES).contains(&{ s.id });
+    let own = |s: &Slot| (256..CATEGORIES).contains(&{ s.id }) && s.id != PARTNERS_ID;
     head.is_none_or(|s| (s.is(PRIVATE) || s.is_mark() || s.kind().0 >= GUARDED) && !own(s))
 }
 
-fn category_id(kind: Kind, category: u8) -> u32 {
+/// Whether this is the name of a category.
+pub fn is_category(id: u32) -> bool {
+    (1..256).contains(&id) || (CATEGORIES..CATEGORIES + (8 << 8)).contains(&id)
+}
+
+/// The record that holds the name of a category of one kind.
+pub fn category_id(kind: Kind, category: u8) -> u32 {
     CATEGORIES | u32::from(kind.0 & 7) << 8 | u32::from(category.max(1))
 }
 

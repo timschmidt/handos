@@ -1032,7 +1032,7 @@ fn a_full_index_is_refused() {
             assert_eq!((s.room().records, s.count_of(Kind::NOTE)), (4, n));
         }
     }
-    assert_eq!((n, s.room().records), (36, 0));
+    assert_eq!((n, s.room().records), (35, 0));
     // The places kept back are enough to delete, to change two at once, and to purge.
     let id = s.nth(0).unwrap().id;
     let r = run(s.add_linked(note, b"\x01a", id, b"\x01b", &mut env));
@@ -1170,12 +1170,10 @@ fn made_private_or_deleted_leaves_nothing() {
     run(s.delete(a, &mut env)).unwrap();
     assert!(seen(s.flash(), "WOMBAT") > 0, "the test shows nothing");
     let before = erases(&s);
-    let mut steps = 0;
     while run(s.wipe()).unwrap() {
-        steps += 1;
         assert_eq!(s.remains(), Remains::Left);
     }
-    assert_eq!((s.remains(), seen(s.flash(), "WOMBAT"), steps), (Remains::Gone, 0, 39));
+    assert_eq!((s.remains(), seen(s.flash(), "WOMBAT")), (Remains::Gone, 0));
     // Without one erase, and no harm to what is open.
     assert_eq!((erases(&s), s.usage().lost), (before, 0));
     assert!(seen(s.flash(), "quokka") == 1 && run(s.meta(other)).is_ok());
@@ -1190,6 +1188,80 @@ fn made_private_or_deleted_leaves_nothing() {
     let writes = s.flash().writes;
     while run(s.wipe()).unwrap() {}
     assert_eq!((s.remains(), s.flash().writes), (Remains::Gone, writes));
+}
+
+/// A sector full of old copies is overwritten in pieces: no step keeps the
+/// device busy for long, and whatever piece the power is cut at, the rest is
+/// overwritten after the next start.
+#[test]
+fn old_copies_go_piece_by_piece() {
+    let (mut before, mut arena, mut env) = (formatted(16), small(), TestEnv::new());
+    let class = |private| Class { private, ..Class::new(Kind::NOTE) };
+    let text = |i: usize| format!("\x01{}", "WOMBAT ".repeat(1 + i * 37 % 120));
+    let (ids, kept) = {
+        let (mut s, _) = open(&mut before, &mut arena, &mut env);
+        while run(s.wipe()).unwrap() {}
+        let ids = [0, 1].map(|_| run(s.add(class(false), b"\x01", &mut env)).unwrap());
+        let mut kept = Vec::new();
+        for i in 0..60 {
+            run(s.put(ids[i % 2], class(false), text(i).as_bytes(), &mut env)).unwrap();
+            // Something that counts in between.
+            if i % 7 == 0 {
+                kept.push(run(s.add(class(false), format!("\x01quokka {i}").as_bytes(), &mut env)).unwrap());
+            }
+        }
+        for id in ids {
+            run(s.put(id, class(true), b"\x01now private", &mut env)).unwrap();
+        }
+        assert_eq!(s.remains(), Remains::Left);
+        (ids, kept)
+    };
+    assert!(seen(&before, "WOMBAT") > 1000);
+    let first = before.steps;
+    let finish = |s: &mut S| {
+        let (mut steps, mut total) = (0, 0);
+        let mut more = true;
+        while more {
+            let busy = s.flash().busy;
+            more = run(s.tidy()).unwrap_or(false);
+            let time = s.flash().busy - busy;
+            // Moving records to clean up is another matter.
+            if s.remains() != Remains::Gone {
+                assert!(time <= 2_500, "{time}");
+                steps += u32::from(time > 0);
+                total += time;
+            }
+        }
+        (steps, total)
+    };
+    let whole = {
+        let mut flash = before.clone();
+        let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+        while run(s.wipe()).unwrap() {}
+        s.flash().steps - first
+    };
+    let mut flash = before.clone();
+    let (steps, total) = finish(&mut open(&mut flash, &mut arena, &mut env).0);
+    assert!(whole > 40 && steps > 12 && total > 30_000, "{whole} {steps} {total}");
+    for at in 1..=whole {
+        for tear in TEARS {
+            let mut flash = before.clone();
+            {
+                let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+                s.flash_mut().cut = Some((first + at, tear));
+                while let Ok(true) = run(s.wipe()) {}
+            }
+            flash.power_on();
+            let (mut s, report) = open(&mut flash, &mut arena, &mut env);
+            assert_ne!(s.remains(), Remains::Gone);
+            finish(&mut s);
+            assert_eq!((s.remains(), seen(s.flash(), "WOMBAT")), (Remains::Gone, 0), "{at} {tear:?}");
+            assert_eq!((report.lost_parts, s.usage().lost), (0, 0));
+            for id in ids.iter().chain(&kept) {
+                assert!(run(s.read(*id, &mut vec![0; MAX_CONTENT])).is_ok());
+            }
+        }
+    }
 }
 
 /// A sector that cannot be erased any more must not end in a false promise.

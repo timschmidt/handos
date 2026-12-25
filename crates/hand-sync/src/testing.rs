@@ -1,0 +1,278 @@
+//! A cable that can be cut, and a device around a store. `handsync` uses this
+//! file for its tests too.
+
+use crate::flash::{Flash, Random, TestEnv};
+use crate::{Changes, Consent, Host, Job, Pairing, Partner};
+use core::future::{Future, poll_fn};
+use core::pin::pin;
+use core::task::{Context, Poll, Waker};
+use embedded_io_async::{ErrorKind, ErrorType, Read, Write};
+use hand_pim::store::{Arena, Env, Memory, Store, Work};
+use hand_pim::zone::ZoneRule;
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+/// What becomes of the frame that is just being sent when the cable is cut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Last {
+    Lost,
+    Half,
+    Arrives,
+}
+
+#[derive(Default)]
+struct Wire {
+    /// To the device, to the computer.
+    ways: [VecDeque<u8>; 2],
+    room: usize,
+    /// Frames sent so far, both ways together.
+    frames: u32,
+    cut: Option<(u32, Last)>,
+    off: bool,
+    /// All that went over it.
+    seen: Option<Vec<u8>>,
+    steps: u64,
+}
+
+/// One end.
+#[derive(Clone)]
+pub struct End(Rc<RefCell<Wire>>, usize);
+
+pub struct Cable(Rc<RefCell<Wire>>);
+
+impl Cable {
+    /// `room` is how many bytes may be on their way in each direction.
+    pub fn new(room: usize) -> Self {
+        Cable(Rc::new(RefCell::new(Wire { room, ..Wire::default() })))
+    }
+
+    /// Needs so much room that a frame is written in one piece.
+    pub fn cut_at(self, frame: u32, last: Last) -> Self {
+        self.0.borrow_mut().cut = Some((frame, last));
+        self
+    }
+
+    pub fn listen(self) -> Self {
+        self.0.borrow_mut().seen = Some(Vec::new());
+        self
+    }
+
+    pub fn heard(&self) -> Vec<u8> {
+        self.0.borrow().seen.clone().unwrap()
+    }
+
+    pub fn frames(&self) -> u32 {
+        self.0.borrow().frames
+    }
+
+    /// The computer's end and the device's.
+    pub fn ends(&self) -> (End, End) {
+        (End(self.0.clone(), 0), End(self.0.clone(), 1))
+    }
+}
+
+impl Drop for End {
+    /// As if this side had closed it.
+    fn drop(&mut self) {
+        if Rc::strong_count(&self.0) <= 3 {
+            self.0.borrow_mut().off = true;
+        }
+    }
+}
+
+impl ErrorType for End {
+    type Error = ErrorKind;
+}
+
+impl Read for End {
+    async fn read(&mut self, to: &mut [u8]) -> Result<usize, ErrorKind> {
+        poll_fn(|_| {
+            let w = &mut *self.0.borrow_mut();
+            let way = &mut w.ways[1 - self.1];
+            let n = way.len().min(to.len());
+            to.iter_mut().zip(way.drain(..n)).for_each(|(t, b)| *t = b);
+            w.steps += n as u64;
+            if n > 0 || w.off { Poll::Ready(Ok(n)) } else { Poll::Pending }
+        })
+        .await
+    }
+}
+
+impl Write for End {
+    async fn write(&mut self, bytes: &[u8]) -> Result<usize, ErrorKind> {
+        poll_fn(|_| {
+            let w = &mut *self.0.borrow_mut();
+            if w.off {
+                return Poll::Ready(Err(ErrorKind::ConnectionReset));
+            }
+            let mut n = bytes.len().min(w.room - w.ways[self.1].len());
+            if n == 0 {
+                return Poll::Pending;
+            }
+            w.steps += 1;
+            w.frames += 1;
+            if let Some((at, last)) = w.cut
+                && at == w.frames
+            {
+                w.off = true;
+                n = match last {
+                    Last::Lost => 0,
+                    Last::Half => n / 2,
+                    Last::Arrives => n,
+                };
+            }
+            w.ways[self.1].extend(&bytes[..n]);
+            if let Some(s) = &mut w.seen {
+                s.extend(&bytes[..n]);
+            }
+            Poll::Ready(Ok(bytes.len().min(n.max(1))))
+        })
+        .await
+    }
+
+    async fn flush(&mut self) -> Result<(), ErrorKind> {
+        Ok(())
+    }
+}
+
+/// Runs both sides until both are done. Panics if they wait for each other.
+pub fn both<A, B>(cable: &Cable, a: impl Future<Output = A>, b: impl Future<Output = B>) -> (A, B) {
+    let (mut a, mut b) = (pin!(a), pin!(b));
+    let (mut left, mut right) = (None, None);
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut idle = 0;
+    loop {
+        let before = cable.0.borrow().steps;
+        if left.is_none()
+            && let Poll::Ready(r) = a.as_mut().poll(&mut cx)
+        {
+            left = Some(r);
+            cable.0.borrow_mut().off = true;
+        }
+        if right.is_none()
+            && let Poll::Ready(r) = b.as_mut().poll(&mut cx)
+        {
+            right = Some(r);
+            cable.0.borrow_mut().off = true;
+        }
+        (left, right) = match (left, right) {
+            (Some(a), Some(b)) => return (a, b),
+            other => other,
+        };
+        idle = if cable.0.borrow().steps == before { idle + 1 } else { 0 };
+        assert!(idle < 100, "both wait");
+    }
+}
+
+/// Randomness for the computer's side.
+pub fn bytes<const N: usize>(x: &mut Random) -> [u8; N] {
+    core::array::from_fn(|_| x.next() as u8)
+}
+
+type Act<'m> = fn(&mut Store<'m, Flash>, &mut TestEnv);
+
+/// A device: its flash, and what is only in memory.
+pub struct Device<'m> {
+    pub store: Store<'m, Flash>,
+    pub env: TestEnv,
+    pub pairing: Option<Pairing>,
+    pub consent: Consent,
+    /// The kinds that the owner agrees to.
+    pub kinds: u8,
+    /// What the owner was shown.
+    pub shown: Vec<Changes>,
+    /// Does something to the store after so many jobs, as an owner might.
+    pub meanwhile: Option<(u32, Act<'m>)>,
+    /// So long may the other side keep it waiting.
+    pub patience: u32,
+    pub zone: &'static str,
+}
+
+pub const RECORDS_KEY: [u8; 32] = [9; 32];
+
+pub fn formatted(sectors: usize) -> Flash {
+    let mut flash = Flash::new(sectors);
+    run(Store::<Flash>::format(&mut flash, &mut Box::new(Work::NEW))).unwrap();
+    flash
+}
+
+pub use crate::flash::run;
+
+impl<'m> Device<'m> {
+    /// Switch it on and unlock it.
+    pub fn start(mut flash: Flash, memory: Memory<'m>, env: TestEnv) -> Self {
+        flash.power_on();
+        let (store, _) = run(Store::mount(flash, memory, 1)).unwrap();
+        let mut d = Device {
+            store,
+            env,
+            pairing: None,
+            consent: Consent::WithPrivate,
+            kinds: 0xff,
+            shown: Vec::new(),
+            meanwhile: None,
+            patience: u32::MAX,
+            zone: "Europe/Berlin",
+        };
+        run(d.store.unlock(&RECORDS_KEY, &mut d.env)).unwrap();
+        d
+    }
+
+    /// Open the page with the code.
+    pub fn show_code(&mut self) -> String {
+        let p = Pairing::new(|b| self.env.random(b));
+        let code = p.code().unwrap().to_owned();
+        self.pairing = Some(p);
+        code
+    }
+}
+
+impl Host for Device<'_> {
+    async fn run(&mut self, job: &mut Job<'_>) {
+        job.run(&mut self.store, &mut self.env).await;
+        if let Some((left, act)) = self.meanwhile.take() {
+            if left > 0 {
+                self.meanwhile = Some((left - 1, act));
+            } else {
+                act(&mut self.store, &mut self.env);
+            }
+        }
+    }
+
+    fn random(&mut self, out: &mut [u8]) {
+        self.env.random(out);
+    }
+
+    fn zone(&mut self) -> ZoneRule {
+        hand_pim::zone::Zone::by_name(self.zone).unwrap().rule(&ZoneRule::UTC)
+    }
+
+    fn pairing(&mut self) -> Option<&mut Pairing> {
+        self.pairing.as_mut()
+    }
+
+    async fn connect(&mut self, _: &Partner, _: bool) -> Consent {
+        self.consent
+    }
+
+    async fn agree(&mut self, _: &Partner, changes: &Changes, _: bool) -> u8 {
+        self.shown.push(*changes);
+        self.kinds
+    }
+
+    async fn patience(&mut self) {
+        let mut left = self.patience;
+        poll_fn(|_| {
+            left = left.saturating_sub(1);
+            if left == 0 { Poll::Ready(()) } else { Poll::Pending }
+        })
+        .await;
+    }
+}
+
+pub type Small = Arena<1200, 2048, 64, 20_000>;
+
+pub fn small() -> Box<Small> {
+    Box::new(Arena::new())
+}

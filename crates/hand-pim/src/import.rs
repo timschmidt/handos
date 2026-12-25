@@ -23,6 +23,12 @@ use embedded_storage_async::nor_flash::NorFlash;
 /// Place for one name of another program: its hash and our id.
 pub type Known = (u32, u32);
 
+/// So many records with one name are looked at. No sound file has more, and
+/// a file made to be slow must not become so. Records beyond that are found by
+/// their name and title together; if there are as many of those too, further
+/// ones are left out.
+const SAME_NAME: usize = 8;
+
 /// Finds records by the names other programs gave them. Rarely two names
 /// share a hash, so a match is checked against the record itself.
 struct Names<'b>(&'b mut [Known]);
@@ -31,6 +37,19 @@ fn hash(kind: Kind, uid: &[u8], day: Option<i32>) -> u32 {
     let day = day.map_or([0xff; 4], i32::to_le_bytes);
     let all = [kind.0].into_iter().chain(uid.iter().copied()).chain(day);
     all.fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
+}
+
+/// A second hash for records whose name is crowded: also with the title, and
+/// the day of an event. The start of a long record is enough for it.
+fn hash_more(kind: Kind, hash: u32, content: &[u8]) -> u32 {
+    let (title, day) = match kind {
+        Kind::EVENT => Event::decode(content).map_or(("", 0), |e| (e.title, e.start.day)),
+        Kind::CONTACT => Contact::decode(content).map_or(("", 0), |c| (c.family, c.given.len() as i32)),
+        Kind::TASK => Task::decode(content).map_or(("", 0), |t| (t.title, t.due.unwrap_or(0))),
+        _ => Note::decode(content).map_or(("", 0), |n| (n.title(), 0)),
+    };
+    let all = title.bytes().take(60).chain(day.to_le_bytes());
+    all.fold(hash ^ 0x5bd1_e995, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
 }
 
 /// A changed occurrence is known by its series and day.
@@ -54,6 +73,20 @@ impl Names<'_> {
     fn nth(&self, hash: u32, n: usize) -> Option<u32> {
         let used = self.places(hash).map(|p| self.0[p]).take_while(|k| k.1 != 0);
         used.filter(|k| k.0 == hash).nth(n).map(|k| k.1)
+    }
+
+    fn is_crowded(&self, hash: u32) -> bool {
+        self.nth(hash, SAME_NAME - 1).is_some()
+    }
+
+    /// Add a record under its name, or if that is crowded, under name and
+    /// title. `false` if that is crowded too.
+    fn add_named(&mut self, kind: Kind, hash: u32, content: &[u8], id: u32) -> Result<bool, Error> {
+        let more = if self.is_crowded(hash) { hash_more(kind, hash, content) } else { hash };
+        if self.is_crowded(more) {
+            return Ok(false);
+        }
+        self.add(more, id).map(|()| true)
     }
 }
 
@@ -81,7 +114,8 @@ pub enum Outcome {
     Kept(u32),
     /// See [`Doubt::Ask`].
     Ask(u32),
-    /// Cancelled events, and texts longer than a record can be.
+    /// Cancelled events, texts longer than a record can be, and the ninth
+    /// entry with the same name and title.
     Skipped,
 }
 
@@ -188,7 +222,7 @@ impl<'b> Importer<'b> {
                     (None, Some(uid)) => hash(kind, uid, None),
                     (None, None) => continue,
                 };
-                names.add(hash, slot.id)?;
+                names.add_named(kind, hash, content, slot.id)?;
             }
         }
         Ok(Importer { names, here, doubt, counts: Counts::default() })
@@ -235,39 +269,49 @@ impl<'b> Importer<'b> {
         (id >= FIRST_ID && store.slot(id).is_ok_and(|s| s.kind() == kind)).then_some(id)
     }
 
-    /// The n-th record with this name.
-    async fn find<F: NorFlash>(
+    /// The records with this name, a few at most: the first ones, and if there
+    /// are more, those with the same title as `content`.
+    async fn find_all<F: NorFlash>(
         &self,
         store: &mut Store<'_, F>,
         kind: Kind,
         uid: &str,
-        n: usize,
-    ) -> Result<Option<u32>, Error> {
+        content: &[u8],
+    ) -> Result<([u32; 2 * SAME_NAME + 1], usize), Error> {
+        let (mut ids, mut n) = ([0; 2 * SAME_NAME + 1], 0);
         if uid.is_empty() {
-            return Ok(None);
+            return Ok((ids, 0));
         }
         let own = self.own(store, kind, uid);
-        let mut left = match own {
-            Some(id) if n == 0 => return Ok(Some(id)),
-            Some(_) => n - 1,
-            None => n,
-        };
+        if let Some(id) = own {
+            (ids[0], n) = (id, 1);
+        }
         let hash = hash(kind, uid.as_bytes(), None);
+        let more = self.is_crowded(hash).then(|| hash_more(kind, hash, content));
         let mut b = [0; BODY];
-        for i in 0.. {
-            let Some(id) = self.names.nth(hash, i) else { break };
-            match store.peek(id, &mut b).await {
-                Ok((m, c, _)) if m.kind == kind && uid_of(kind, c) == Some(uid.as_bytes()) => {
-                    if left == 0 {
-                        return Ok(Some(id));
+        for hash in [Some(hash), more].into_iter().flatten() {
+            for id in (0..SAME_NAME).map_while(|i| self.names.nth(hash, i)) {
+                match store.peek(id, &mut b).await {
+                    Ok((m, c, _)) if m.kind == kind && uid_of(kind, c) == Some(uid.as_bytes()) => {
+                        ids[n] = id;
+                        n += 1;
                     }
-                    left -= 1;
+                    Err(e @ Error::Flash(_)) => return Err(e),
+                    _ => {}
                 }
-                Err(e @ Error::Flash(_)) => return Err(e),
-                _ => {}
             }
         }
-        Ok(None)
+        Ok((ids, n))
+    }
+
+    fn is_crowded(&self, hash: u32) -> bool {
+        self.names.is_crowded(hash)
+    }
+
+    /// The first record with this name.
+    async fn find<F: NorFlash>(&self, store: &mut Store<'_, F>, kind: Kind, uid: &str) -> Result<Option<u32>, Error> {
+        let (ids, n) = self.find_all(store, kind, uid, &[]).await?;
+        Ok(ids[..n].first().copied())
     }
 
     /// Store an item, unless what is here is the same or newer. `encode`
@@ -284,8 +328,9 @@ impl<'b> Importer<'b> {
         let Incoming { class, uid, modified } = item;
         let Ok(len) = encode(uid, write) else { return Ok(self.done(Outcome::Skipped)) };
         let mut first = None;
-        for n in 0.. {
-            let Some(id) = self.find(store, class.kind, uid, n).await? else { break };
+        let (ids, n) = self.find_all(store, class.kind, uid, &write[..len]).await?;
+        for id in &ids[..n] {
+            let id = *id;
             let (m, content) = store.read(id, read).await?;
             if class_of(&m) == class && same(class.kind, content, &write[..len]) {
                 return Ok(self.done(Outcome::Same(id)));
@@ -303,9 +348,14 @@ impl<'b> Importer<'b> {
                 Outcome::Updated(id)
             }
             None | Some((_, Choice::Both)) => {
+                let hash = hash(class.kind, uid.as_bytes(), None);
+                // It could not be found again, and would be added each time.
+                if self.is_crowded(hash) && self.is_crowded(hash_more(class.kind, hash, &write[..len])) {
+                    return Ok(self.done(Outcome::Skipped));
+                }
                 let id = store.add(class, &write[..len], env).await?;
                 if !uid.is_empty() {
-                    self.names.add(hash(class.kind, uid.as_bytes(), None), id)?;
+                    self.names.add_named(class.kind, hash, &write[..len], id)?;
                 }
                 Outcome::Added(id)
             }
@@ -323,7 +373,7 @@ impl<'b> Importer<'b> {
         scratch: &mut Scratch,
         env: &mut impl Env,
     ) -> Result<Outcome, Error> {
-        let series = self.find(store, Kind::EVENT, item.event.uid, 0).await?;
+        let series = self.find(store, Kind::EVENT, item.event.uid).await?;
         let class = Class { kind: Kind::EVENT, category, private: item.private };
         let mut name = [0; 200];
         let mut uid = item.event.uid;
@@ -335,7 +385,7 @@ impl<'b> Importer<'b> {
             uid = crate::wire::text(&name[..len]);
             if let Some(id) = series {
                 let outcome = self.occurrence(store, item, id, r, class, scratch, env).await?;
-                if let Some(alone) = self.find(store, Kind::EVENT, uid, 0).await? {
+                if let Some(alone) = self.find(store, Kind::EVENT, uid).await? {
                     store.delete(alone, env).await?;
                 }
                 return Ok(self.done(outcome));
@@ -380,8 +430,7 @@ impl<'b> Importer<'b> {
         let e = Event { except: Default::default(), extra: Default::default(), ..e };
         let Ok(len) = e.encode(&mut scratch.write).map(<[u8]>::len) else { return Ok(Outcome::Skipped) };
         let mut first = None;
-        for n in 0.. {
-            let Some(id) = self.names.nth(origin_hash(origin), n) else { break };
+        for id in (0..SAME_NAME).map_while(|n| self.names.nth(origin_hash(origin), n)) {
             let (m, content) = match store.read(id, &mut scratch.read).await {
                 Ok(r) => r,
                 Err(e @ Error::Flash(_)) => return Err(e),
@@ -409,6 +458,8 @@ impl<'b> Importer<'b> {
                 store.put(m.id, class_of(&m), &scratch.write[..len], env).await?;
                 Ok(Outcome::Updated(m.id))
             }
+            // More versions of one day than anybody has.
+            Some((_, Choice::Both)) if self.is_crowded(origin_hash(origin)) => Ok(Outcome::Skipped),
             Some((_, Choice::Both)) => {
                 let id = store.add(class, &scratch.write[..len], env).await?;
                 self.names.add(origin_hash(origin), id)?;

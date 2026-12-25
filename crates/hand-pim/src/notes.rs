@@ -76,9 +76,19 @@ impl<'b> Reader<'b> {
         }
         // Whether the whole file is Latin-1 shows line by line at best; here
         // piece by piece. The text can only get longer into the free half.
-        let rest = self.len - cut;
         let bad = core::str::from_utf8(&self.buf[..cut]).is_err();
         if bad {
+            // Longer than the limit it must not get: then the rest is for the next note.
+            let mut room = self.limit;
+            let mut fits = |b: &u8| {
+                let need = 1 + usize::from(*b >= 0x80);
+                room.checked_sub(need).inspect(|r| room = *r).is_some()
+            };
+            let fit = self.buf[..cut].iter().take_while(|b| fits(b)).count();
+            if fit < cut {
+                cut = (1..=fit).rev().take(4).find(|i| self.buf[*i] & 0xc0 != 0x80).unwrap_or(fit).max(1);
+            }
+            let rest = self.len - cut;
             let extra = self.buf[..cut].iter().filter(|b| **b >= 0x80).count();
             self.buf.copy_within(cut..cut + rest, cut + extra);
             cut = repair(&mut self.buf[..cut + extra], 0, cut);

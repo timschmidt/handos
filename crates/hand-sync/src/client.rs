@@ -1,0 +1,270 @@
+//! The computer's side of a session. One method for each thing to ask; the
+//! order is `list`, `get`, `propose`, `put` and `delete`, `finish`. Leaving
+//! out the last ones changes nothing on the device.
+
+use crate::cpace::{POINT, RUN};
+use crate::device::{ASKED, DELETED};
+use crate::link::{Kind as Frame, Link, Memory};
+use crate::message::{COMPUTER, Changes, ENTRY, Entry, Ids, Record, Reply, Request, Started, Want};
+use crate::noise::{self, HELLO, Key};
+use crate::partners::{agree, half};
+use crate::{Error, Name, Reason, VERSION, VERSION_NAME};
+use embedded_io_async::{Read, Write};
+
+/// Random bytes that a session needs, from the system's generator.
+pub const RANDOM: usize = 32;
+
+/// Who the computer is. It chooses `computer` once, at random, and keeps it.
+#[derive(Clone, Copy, Debug)]
+pub struct New {
+    pub computer: [u8; COMPUTER],
+    pub name: Name,
+    /// The number it had with this device before, or 0.
+    pub replica: u8,
+}
+
+/// What pairing gives. Keep the key secret.
+pub struct Paired {
+    pub key: Key,
+    pub replica: u8,
+}
+
+/// The end of the device's list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Listed {
+    /// Private records that the owner keeps back, or damaged ones: what is
+    /// not on the list may still exist.
+    pub left_out: bool,
+    /// To be given to [`Client::finish`].
+    pub change: u32,
+}
+
+pub struct Client<'m, S> {
+    link: Link<S>,
+    memory: &'m mut Memory,
+}
+
+/// Become a partner with the code that the device shows.
+pub async fn pair<S: Read + Write>(
+    stream: S,
+    code: &str,
+    me: &New,
+    random: &[u8; RUN + 64 + RANDOM],
+    memory: &mut Memory,
+) -> Result<Paired, Error> {
+    let mut link = Link::new(stream);
+    let (run, rest) = random.split_first_chunk::<RUN>().ok_or(Error::Broken)?;
+    let (secret, rest) = rest.split_first_chunk::<64>().ok_or(Error::Broken)?;
+    let ours = half(code.as_bytes().get(..code.len().min(64)).unwrap_or(&[]), run, secret);
+    let mut body = [VERSION; 1 + RUN + POINT];
+    body[1..1 + RUN].copy_from_slice(run);
+    body[1 + RUN..].copy_from_slice(&ours.public);
+    link.plain(Frame::Pair, &body).await?;
+    let (kind, theirs) = link.receive_plain(memory).await?;
+    let theirs: [u8; POINT] = theirs.try_into().map_err(|_| Error::Broken)?;
+    if kind != Frame::Half {
+        return Err(Error::Broken);
+    }
+    let key = agree(&ours, run, &theirs, true).ok_or(Error::Broken)?;
+    let random = rest.try_into().map_err(|_| Error::Broken)?;
+    // With another code the device cannot read this, and says so.
+    let (_, started) = Client::start(link, &key, me, Want::Pair, random, memory).await?;
+    Ok(Paired { key, replica: started.replica })
+}
+
+impl<'m, S: Read + Write> Client<'m, S> {
+    /// Begin a session. Returns when the owner has agreed on the device,
+    /// which may take a while. `random` must be new each time.
+    pub async fn open(
+        stream: S,
+        key: &Key,
+        me: &New,
+        restore: bool,
+        random: &[u8; RANDOM],
+        memory: &'m mut Memory,
+    ) -> Result<(Self, Started), Error> {
+        let want = if restore { Want::Restore } else { Want::Sync };
+        Self::start(Link::new(stream), key, me, want, random, memory).await
+    }
+
+    /// Tell the device to forget this computer.
+    pub async fn unpair(
+        stream: S,
+        key: &Key,
+        me: &New,
+        random: &[u8; RANDOM],
+        memory: &'m mut Memory,
+    ) -> Result<(), Error> {
+        let mut c = Self::handshake(Link::new(stream), key, random, memory).await?;
+        c.ask(&start(me, Want::Unpair)).await?;
+        match c.reply().await? {
+            Reply::Finished { .. } => Ok(()),
+            _ => Err(Error::Broken),
+        }
+    }
+
+    async fn handshake(
+        mut link: Link<S>,
+        key: &Key,
+        random: &[u8; RANDOM],
+        memory: &'m mut Memory,
+    ) -> Result<Self, Error> {
+        let (begun, first) = noise::begin(key, VERSION_NAME, random).ok_or(Error::Broken)?;
+        let mut body = [VERSION; 1 + HELLO];
+        body[1..].copy_from_slice(&first);
+        link.plain(Frame::Hello, &body).await?;
+        let (kind, answer) = link.receive_plain(memory).await?;
+        let answer: [u8; HELLO] = answer.try_into().map_err(|_| Error::Broken)?;
+        // Without our key the device could not answer.
+        let (send, receive) = begun.finish(&answer).filter(|_| kind == Frame::Answer).ok_or(Error::Broken)?;
+        link.encrypt(send, receive);
+        Ok(Client { link, memory })
+    }
+
+    async fn start(
+        link: Link<S>,
+        key: &Key,
+        me: &New,
+        want: Want,
+        random: &[u8; RANDOM],
+        memory: &'m mut Memory,
+    ) -> Result<(Self, Started), Error> {
+        let mut c = Self::handshake(link, key, random, memory).await?;
+        c.ask(&start(me, want)).await?;
+        match c.reply().await? {
+            Reply::Started(s) => Ok((c, s)),
+            _ => Err(Error::Broken),
+        }
+    }
+
+    async fn ask(&mut self, r: &Request<'_>) -> Result<(), Error> {
+        let len = r.write(self.memory.text()).map_err(|_| Error::Broken)?;
+        self.link.send(self.memory, len).await
+    }
+
+    async fn reply(&mut self) -> Result<Reply<'_>, Error> {
+        let len = self.link.receive(self.memory).await?;
+        match Reply::read(&self.memory.text()[..len]) {
+            Some(Reply::End(why)) => Err(Error::Ended(why)),
+            Some(Reply::Full(room)) => Err(Error::Full(room)),
+            r => r.ok_or(Error::Broken),
+        }
+    }
+
+    /// All records that the device shows, in no order. An id may come twice
+    /// if the owner is working on it; the later one counts.
+    pub async fn list(&mut self, mut each: impl FnMut(Entry)) -> Result<Listed, Error> {
+        self.ask(&Request::List).await?;
+        loop {
+            match self.reply().await? {
+                Reply::Entries(e) => e.as_chunks::<ENTRY>().0.iter().filter_map(Entry::read).for_each(&mut each),
+                Reply::Listed { left_out, change } => return Ok(Listed { left_out, change }),
+                _ => return Err(Error::Broken),
+            }
+        }
+    }
+
+    /// Fetch records. `each` gets the id, and the record if there is one
+    /// that may be shown.
+    pub async fn get(&mut self, ids: &[u32], mut each: impl FnMut(u32, Option<Record<'_>>)) -> Result<(), Error> {
+        for ids in ids.chunks(ASKED) {
+            let mut b = [0; 8 * ASKED];
+            let n = pairs(&mut b, ids.iter().map(|id| (*id, 0)));
+            self.ask(&Request::Get(Ids(&b[..n]))).await?;
+            for id in ids {
+                match self.reply().await? {
+                    Reply::Record(r) if r.id == *id => each(*id, Some(r)),
+                    Reply::Gone(gone) if gone == *id => each(*id, None),
+                    _ => return Err(Error::Broken),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Show the owner what is about to change. Returns the kinds agreed to,
+    /// as bits. If there is no room for all of it, nothing has happened.
+    pub async fn propose(&mut self, changes: &Changes) -> Result<u8, Error> {
+        self.ask(&Request::Propose(*changes)).await?;
+        match self.reply().await? {
+            Reply::Agreed(kinds) => Ok(kinds),
+            _ => Err(Error::Broken),
+        }
+    }
+
+    /// Send a record; `change` in it is the counter of the version that it
+    /// replaces. [`Client::stored`] must follow once for each, but up to
+    /// [`Client::AHEAD`] may be sent before it.
+    pub async fn put(&mut self, r: &Record<'_>) -> Result<(), Error> {
+        self.ask(&Request::Put(*r)).await
+    }
+
+    /// So few that their answers fit into any buffer on the way: otherwise
+    /// both sides could wait for each other.
+    pub const AHEAD: usize = 16;
+
+    /// The new counter of the next record sent, or `None` if it was not
+    /// stored because the device has another version by now.
+    pub async fn stored(&mut self, id: u32) -> Result<Option<u32>, Error> {
+        match self.reply().await? {
+            Reply::Stored { id: got, change } if got == id => Ok((change != 0).then_some(change)),
+            _ => Err(Error::Broken),
+        }
+    }
+
+    /// Move records to the device's trash, the others along with the first:
+    /// all of them or none. At most [`Client::TOGETHER`]. `each` gets the id
+    /// and the new counter, or `None` as for [`Client::stored`].
+    pub async fn delete(&mut self, ids: &[(u32, u32)], mut each: impl FnMut(u32, Option<u32>)) -> Result<(), Error> {
+        if ids.len() > DELETED {
+            return Err(Error::Broken);
+        }
+        let mut b = [0; 8 * DELETED];
+        let n = pairs(&mut b, ids.iter().copied());
+        self.ask(&Request::Delete(Ids(&b[..n]))).await?;
+        match self.reply().await? {
+            Reply::Deleted(done) if done.iter().map(|d| d.0).eq(ids.iter().map(|d| d.0)) => {
+                done.iter().for_each(|(id, change)| each(id, (change != 0).then_some(change)));
+                Ok(())
+            }
+            _ => Err(Error::Broken),
+        }
+    }
+
+    pub const TOGETHER: usize = DELETED;
+
+    /// The end. With the counter from [`Listed`], the device takes everything
+    /// up to it as safe here, and may drop its marks of deleted records; with
+    /// 0 nothing is noted. Returns how many records had to leave the trash
+    /// for good to make room.
+    pub async fn finish(mut self, seen: u32) -> Result<u32, Error> {
+        self.ask(&Request::Finish { seen }).await?;
+        match self.reply().await? {
+            Reply::Finished { dropped } => Ok(dropped),
+            _ => Err(Error::Broken),
+        }
+    }
+}
+
+impl<S> Drop for Client<'_, S> {
+    fn drop(&mut self) {
+        self.memory.wipe();
+    }
+}
+
+fn start(me: &New, want: Want) -> Request<'static> {
+    Request::Start { want, computer: me.computer, replica: me.replica, name: me.name }
+}
+
+fn pairs(to: &mut [u8], ids: impl Iterator<Item = (u32, u32)>) -> usize {
+    let mut n = 0;
+    for ((id, change), to) in ids.zip(to.as_chunks_mut::<8>().0) {
+        let (a, b) = to.split_at_mut(4);
+        a.copy_from_slice(&id.to_le_bytes());
+        b.copy_from_slice(&change.to_le_bytes());
+        n += 8;
+    }
+    n
+}
+
+const _: () = assert!(Reason::Other as u8 == 255);

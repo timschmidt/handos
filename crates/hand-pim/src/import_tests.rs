@@ -523,3 +523,36 @@ fn power_cut_with_the_trash() {
     restore(&mut s, ids[3]).unwrap();
     assert_eq!(events(&mut s).len(), 1);
 }
+
+/// A file in which every entry has the same name took a time that grew with
+/// the third power of its length. All that differ come in, once.
+#[test]
+fn one_name_for_everything() {
+    let entry = |i: usize, title: &str| {
+        format!(
+            "BEGIN:VEVENT\r\nUID:same\r\nDTSTART:20261224T{:02}{:02}00Z\r\nSUMMARY:{title}\r\nEND:VEVENT\r\n",
+            i / 60,
+            i % 60
+        )
+    };
+    let file = |f: &dyn Fn(usize) -> String| {
+        format!("BEGIN:VCALENDAR\r\n{}END:VCALENDAR\r\n", (0..400).map(f).collect::<String>())
+    };
+    let (mut flash, mut arena) = (formatted(64), small());
+    let mut s = open(&mut flash, &mut arena).unwrap();
+    let titles = file(&|i| entry(i, &format!("Event {i}")));
+    assert_eq!(read(&mut s, &titles).added, 400);
+    let before = s.flash().reads;
+    assert_eq!(read(&mut s, &titles).same, 400);
+    let reads = s.flash().reads - before;
+    assert!(reads < 400 * 40, "{reads} reads");
+
+    // With one title too, nobody can tell them apart: a few, and it says so.
+    let (mut flash, mut arena) = (formatted(64), small());
+    let mut s = open(&mut flash, &mut arena).unwrap();
+    let alike = file(&|i| entry(i, "Event"));
+    let c = read(&mut s, &alike);
+    assert_eq!((c.added + c.skipped, c.added >= 8 && c.added < 30), (400, true), "{c:?}");
+    let again = read(&mut s, &alike);
+    assert_eq!((again.added, again.same), (0, c.added));
+}

@@ -209,7 +209,18 @@ impl Rule {
                 *n = Nth::default();
             }
         }
-        Days { rule, zone, start, period: 0, first: 0, set: [0; 6], loaded: false, given: 0 }
+        Days {
+            rule,
+            zone,
+            start,
+            period: 0,
+            first: 0,
+            set: [0; 6],
+            loaded: false,
+            given: 0,
+            #[cfg(test)]
+            looks: 0,
+        }
     }
 
     /// The first day a repeating task falls due after `after`, for a task that was due on `due`.
@@ -350,13 +361,16 @@ pub struct Days {
     set: [u64; 6],
     loaded: bool,
     given: u32,
+    /// Days or months looked at, for the tests.
+    #[cfg(test)]
+    looks: u64,
 }
 
 impl Days {
-    /// Skip periods that end before `day`. With COUNT nothing is skipped,
-    /// because every occurrence has to be counted.
+    /// Skip periods that end before `day`. With COUNT the occurrences in them
+    /// are counted, month by month at worst.
     pub fn seek(&mut self, day: i32) {
-        if matches!(self.rule.end, End::Count(_)) || day <= self.start.day || self.loaded {
+        if day <= self.start.day || self.loaded {
             return;
         }
         let (a, b) = (Date::from_number(self.start.day), Date::from_number(day.min(MAX_DAY)));
@@ -366,7 +380,91 @@ impl Days {
             Freq::Monthly => (b.year - a.year) * 12 + i32::from(b.month) - i32::from(a.month),
             Freq::Yearly => b.year - a.year,
         };
-        self.period = periods / self.rule.step();
+        let period = periods / self.rule.step();
+        if let End::Count(n) = self.rule.end
+            // More than there are days: it never ends, so nothing to count.
+            && i64::from(n) <= i64::from(MAX_DAY) - i64::from(self.start.day)
+        {
+            self.given = self.count(period, n);
+            if self.given >= n {
+                self.period = i32::MAX;
+                return;
+            }
+        }
+        self.period = period;
+    }
+
+    /// How many occurrences the first periods have, or some number from
+    /// `enough` on.
+    fn count(&mut self, periods: i32, enough: u32) -> u32 {
+        let (r, start) = (self.rule, self.start.day);
+        let on_dates = r.months != 0 || (r.month_days | r.month_days_back) != 0;
+        let positions = r.positions != [0; MAX_POS];
+        let mut count = 0;
+        match r.freq {
+            // As many in each period.
+            Freq::Daily if !on_dates && r.weekdays == 0 && !positions => count = periods as u32,
+            Freq::Daily | Freq::Weekly if positions && (on_dates || r.freq == Freq::Daily) => {
+                for p in 0..periods {
+                    self.period = p;
+                    count += self.size();
+                    if count >= enough {
+                        break;
+                    }
+                }
+            }
+            Freq::Weekly if !on_dates && periods > 0 => {
+                self.period = 0;
+                count = self.size();
+                if periods > 1 {
+                    self.period = 1;
+                    count = count.saturating_add((periods as u32 - 1).saturating_mul(self.size()));
+                }
+            }
+            Freq::Daily | Freq::Weekly => {
+                self.period = periods;
+                let end = self.first_day().unwrap_or(MAX_DAY + 1);
+                self.period = 0;
+                let first = self.first_day().unwrap_or(start);
+                let length = if r.freq == Freq::Daily { 1 } else { 7 };
+                let mut day = start;
+                while day < end && count < enough {
+                    let date = Date::from_number(day);
+                    let month = day - i32::from(date.day) + 1;
+                    let mut days = self.month(date.year, date.month, None);
+                    while days != 0 {
+                        let d = month + days.trailing_zeros() as i32 - 1;
+                        days &= days - 1;
+                        let on = r.step() == 1 || ((d - first) / length) % r.step() == 0;
+                        count += u32::from((day..end).contains(&d) && on);
+                    }
+                    day = month + i32::from(month_len(date.year, date.month));
+                }
+            }
+            Freq::Monthly | Freq::Yearly => {
+                for p in 0..periods {
+                    self.period = p;
+                    count += self.size();
+                    if count >= enough {
+                        break;
+                    }
+                }
+            }
+        }
+        count
+    }
+
+    /// Occurrences in the present period, not before the start.
+    fn size(&mut self) -> u32 {
+        let Some(first) = self.first_day() else { return 0 };
+        self.first = first;
+        self.fill();
+        let before = usize::try_from(self.start.day - first).unwrap_or(0);
+        let sizes = self.set.iter().enumerate().map(|(i, w)| match before.saturating_sub(i * 64) {
+            n @ 0..64 => (w >> n).count_ones(),
+            _ => 0,
+        });
+        sizes.sum()
     }
 
     /// The next day not after `last`, or `None`. A rule that never matches
@@ -475,42 +573,79 @@ impl Days {
     fn fill_days(&mut self, n: i32) {
         for day in self.first..self.first + n {
             let d = Date::from_number(day);
-            if d.year <= MAX_YEAR && self.matches(d, day, (0, 0)) {
+            if d.year <= MAX_YEAR && self.matches(d, day) {
                 self.mark(day);
             }
         }
     }
 
     fn fill_month(&mut self, year: i32, month: u8, within: Option<(i32, i32)>) {
-        if self.rule.months != 0 && self.rule.months & 1 << month == 0 {
-            return;
-        }
         let first = Date { year, month, day: 1 }.number();
-        let len = month_len(year, month);
-        let span = within.unwrap_or((first, i32::from(len)));
-        for day in 1..=len {
-            let n = first + i32::from(day) - 1;
-            if self.matches(Date { year, month, day }, n, span) {
-                self.mark(n);
-            }
+        let mut days = self.month(year, month, within);
+        while days != 0 {
+            self.mark(first + days.trailing_zeros() as i32 - 1);
+            days &= days - 1;
         }
     }
 
-    /// `span` is the first day and length of what "nth weekday" counts in.
-    fn matches(&self, d: Date, day: i32, span: (i32, i32)) -> bool {
+    /// The days of a month that match, as bits 1 to 31. `within` is the first
+    /// day and length of the year if "nth weekday" counts in that.
+    fn month(&mut self, year: i32, month: u8, within: Option<(i32, i32)>) -> u32 {
+        #[cfg(test)]
+        {
+            self.looks += 1;
+        }
         let r = &self.rule;
-        let wd = weekday(day);
-        let month_ok = r.months == 0 || r.months & 1 << d.month != 0;
-        let back = month_len(d.year, d.month) + 1 - d.day;
-        let day_ok = (r.month_days | r.month_days_back) == 0
-            || r.month_days & 1 << d.day != 0
-            || r.month_days_back & 1 << back != 0;
-        let (from_start, from_end) = ((day - span.0) / 7 + 1, (span.0 + span.1 - 1 - day) / 7 + 1);
+        if r.months != 0 && r.months & 1 << month == 0 {
+            return 0;
+        }
+        let first = Date { year, month, day: 1 }.number();
+        let len = i32::from(month_len(year, month));
+        let all = ((1u64 << (len + 1)) - 2) as u32;
+        let mut days = all;
+        if r.month_days | r.month_days_back != 0 {
+            // Counted from the end, bit 1 is the last day.
+            let back = (u64::from(r.month_days_back.reverse_bits()) << (len + 1) >> 31) as u32;
+            days = all & (r.month_days | back);
+        }
         let mut nth = r.nth.iter().filter(|n| n.nth != 0).peekable();
-        let week_ok = (r.weekdays == 0 && nth.peek().is_none())
-            || r.weekdays & 1 << wd != 0
-            || nth.any(|n| n.weekday == wd && (i32::from(n.nth) == from_start || -i32::from(n.nth) == from_end));
-        month_ok && day_ok && week_ok
+        if r.weekdays == 0 && nth.peek().is_none() {
+            return days;
+        }
+        const WEEKS: u64 = 1 | 1 << 7 | 1 << 14 | 1 << 21 | 1 << 28;
+        // The first day from `day` on that is this weekday.
+        let next = |day: i32, wd: u8| i32::from((wd + 7 - weekday(day)) % 7) + day;
+        let mut week = 0;
+        for wd in (0..7).filter(|wd| r.weekdays & 1 << wd != 0) {
+            week |= WEEKS << (next(first, wd) - first + 1);
+        }
+        let (from, length) = within.unwrap_or((first, len));
+        for n in nth {
+            let day = if n.nth > 0 {
+                next(from, n.weekday) + 7 * (i32::from(n.nth) - 1)
+            } else {
+                next(from + length - 7, n.weekday) + 7 * (i32::from(n.nth) + 1)
+            };
+            if (from..from + length).contains(&day) && (first..first + len).contains(&day) {
+                week |= 1 << (day - first + 1);
+            }
+        }
+        days & week as u32
+    }
+
+    /// For days and weeks, where there is no "nth weekday".
+    fn matches(&mut self, d: Date, day: i32) -> bool {
+        #[cfg(test)]
+        {
+            self.looks += 1;
+        }
+        let r = &self.rule;
+        let back = month_len(d.year, d.month) + 1 - d.day;
+        (r.months == 0 || r.months & 1 << d.month != 0)
+            && ((r.month_days | r.month_days_back) == 0
+                || r.month_days & 1 << d.day != 0
+                || r.month_days_back & 1 << back != 0)
+            && (r.weekdays == 0 || r.weekdays & 1 << weekday(day) != 0)
     }
 
     fn pick_positions(&mut self) {
@@ -534,6 +669,7 @@ impl Days {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::time::MIN_DAY;
     use crate::zone::Zone;
 
     fn vectors() -> impl Iterator<Item = (&'static str, ZoneRule, Local, Rule, usize, u64)> {
@@ -587,6 +723,53 @@ mod tests {
             let slow: Vec<i32> = rule.days(start, zone).until(last).filter(|d| *d >= from).collect();
             assert_eq!(quick, slow, "{line}");
         }
+    }
+
+    /// The same with a number of occurrences, small, about as many as there
+    /// are, and huge; from a start long ago too.
+    #[test]
+    fn seeking_with_a_count() {
+        for (i, (line, zone, start, rule, ..)) in vectors().enumerate() {
+            let back = [0, 1000, 40_000][i % 3];
+            let start = Local { day: start.day - back, ..start };
+            let from = start.day + back + (i as i32 * 37) % 4000;
+            let last = from + 200;
+            let plain = Rule { end: End::Never, ..rule };
+            let all: Vec<i32> = plain.days(start, zone).until(last).collect();
+            let before = all.iter().filter(|d| **d < from).count() as u32;
+            for n in [1, before.max(1), before + 1, before + 3, all.len() as u32 + 1, 3_000_000, u32::MAX] {
+                let mut days = Rule { end: End::Count(n), ..rule }.days(start, zone);
+                days.seek(from);
+                let quick: Vec<i32> = days.until(last).filter(|d| *d >= from).collect();
+                let slow: Vec<i32> = all.iter().take(n as usize).copied().filter(|d| *d >= from).collect();
+                assert_eq!(quick, slow, "{line} {n}");
+            }
+        }
+    }
+
+    /// Each look at one month began to count in the year 1600.
+    #[test]
+    fn a_huge_count_is_quick() {
+        let start = Local { day: MIN_DAY, secs: 0 };
+        let mut looks = 0;
+        for rule in [
+            "DAILY",
+            "DAILY;BYMONTH=1,3,5,7,8,10,12",
+            "DAILY;INTERVAL=3;BYDAY=MO,WE,FR",
+            "WEEKLY;BYDAY=MO,TU",
+            "MONTHLY;BYDAY=2TU,-1FR",
+            "YEARLY;BYDAY=20MO",
+            "WEEKLY;BYDAY=MO,TU,WE;BYSETPOS=2",
+        ] {
+            for count in [150_000, 1_000_000, u32::MAX] {
+                let r = Rule::parse(&format!("FREQ={rule};COUNT={count}")).unwrap();
+                let mut days = r.days(start, ZoneRule::UTC);
+                days.seek(20_800);
+                while days.next_until(20_864).is_some_and(|d| d < 20_800) {}
+                looks += days.looks;
+            }
+        }
+        assert!(looks < 21 * 25_000, "{looks}");
     }
 
     #[test]

@@ -95,6 +95,18 @@ fn put_zone(o: &mut Out, zone: &Zone) -> Result<(), NoSpace> {
     }
 }
 
+/// A zone's rule on its own, for whoever has to pass it on.
+pub fn put_rule(o: &mut Out, rule: &ZoneRule) -> Result<(), NoSpace> {
+    put_zone(o, &Zone::Rule(*rule))
+}
+
+pub fn get_rule(i: &mut In) -> Option<ZoneRule> {
+    match get_zone(i, 3)? {
+        Zone::Rule(r) => Some(r),
+        _ => None,
+    }
+}
+
 fn get_zone(i: &mut In, form: u8) -> Option<Zone> {
     fn minutes(i: &mut In) -> Option<i16> {
         i.int()?.try_into().ok()

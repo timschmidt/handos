@@ -6,6 +6,15 @@
 //!
 //! What stays readable without the key: that a record exists, its id, kind,
 //! category, size, change counter and time of the last change.
+//!
+//! **Not noticed: an old version put back.** Text cannot be changed or moved to
+//! another record, but whoever can write the flash and has an earlier copy of
+//! it can put that back, whole or for one record. Sealing the change counter
+//! too would not help: the old frame has its own right counter, and the newer
+//! one only has to go. (It would also need the key for moving a record to the
+//! trash or to another category, which works while locked.) Only a counter
+//! outside of this flash could tell, and the device has none. So a removed
+//! partner of `hand-sync` or an old password can come back this way.
 
 use chacha20poly1305::aead::{AeadInOut, KeyInit};
 use chacha20poly1305::{Tag, XChaCha20Poly1305, XNonce};

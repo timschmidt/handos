@@ -7,19 +7,22 @@
 //! may break off anywhere: planned anew, it goes on where it stopped.
 //!
 //! If a record has changed on both sides, ours stays under its id and theirs
-//! becomes a new record on both sides. An edit wins over a deletion.
+//! becomes a new record on both sides. An edit wins over a deletion. Of two
+//! names for one category, ours stays.
 //!
 //! What is in the trash counts as deleted. What the other side has deleted
 //! goes to the trash here, so that it can be brought back; it is then sent
 //! again. When it leaves the trash for good, there is nothing left to do.
 //!
-//! [`Kind::PROGRAM`] stays out of it, in both directions. Such a record says
-//! whose a program is and what it may do, which only the owner decides, on
-//! the device; and one program is several records, of which a sync that broke
-//! off would leave half. Programs travel as packages.
+//! Only what [`travels`] takes part: events, contacts, tasks, notes and the
+//! names of their categories. The entries of the vault never leave the device,
+//! not even sealed. A [`Kind::PROGRAM`] says whose a program is and what it may
+//! do, which only the owner decides, on the device; and one program is several
+//! records, of which a sync that broke off would leave half. Programs travel
+//! as packages.
 
 use crate::record::Kind;
-use crate::store::{Class, Env, Error, FIRST_ID, Store};
+use crate::store::{Class, Env, Error, FIRST_ID, Store, is_category};
 use core::cmp::Ordering;
 use core::fmt;
 use embedded_storage_async::nor_flash::NorFlash;
@@ -167,6 +170,7 @@ impl<'a> Plan<'a> {
                 (true, true) if o.digest == t.digest => note(ours, theirs),
                 (true, false) => Some(Action::Send(id)),
                 (false, true) => Some(Action::Get(id)),
+                (true, true) if id < FIRST_ID => Some(Action::Send(id)),
                 (true, true) => Some(Action::KeepBoth { id, copy: self.copy_id(&t) }),
             },
         }
@@ -310,6 +314,15 @@ pub async fn apply<O: Side, T: Side>(
     Ok(())
 }
 
+/// Whether sync may see and change a record at all.
+pub fn travels(id: u32, kind: Kind) -> bool {
+    match kind {
+        Kind::EVENT | Kind::CONTACT | Kind::TASK | Kind::NOTE => id >= FIRST_ID,
+        Kind::SYSTEM => is_category(id),
+        _ => false,
+    }
+}
+
 /// The store as a side.
 pub struct StoreSide<'s, 'm, F, E> {
     pub store: &'s mut Store<'m, F>,
@@ -317,8 +330,8 @@ pub struct StoreSide<'s, 'm, F, E> {
 }
 
 impl<F: NorFlash, E> StoreSide<'_, '_, F, E> {
-    fn is_program(&self, id: u32) -> bool {
-        self.store.index.head(id).is_some_and(|s| s.kind() == Kind::PROGRAM)
+    fn stays(&self, id: u32) -> bool {
+        self.store.index.head(id).is_some_and(|s| !travels(id, s.kind()))
     }
 
     async fn change(&mut self, id: u32) -> Result<u32, Error> {
@@ -334,7 +347,7 @@ impl<F: NorFlash, E: Env> Side for StoreSide<'_, '_, F, E> {
     type Error = Error;
 
     async fn get<'b>(&mut self, id: u32, buf: &'b mut [u8]) -> Result<Option<Version<'b>>, Error> {
-        if self.is_program(id) {
+        if self.stays(id) {
             return Ok(None);
         }
         match self.store.read(id, buf).await {
@@ -345,7 +358,7 @@ impl<F: NorFlash, E: Env> Side for StoreSide<'_, '_, F, E> {
     }
 
     async fn put(&mut self, id: u32, over: Option<u32>, class: Class, content: &[u8]) -> Result<Option<u32>, Error> {
-        if class.kind == Kind::PROGRAM || self.is_program(id) {
+        if !travels(id, class.kind) || self.stays(id) {
             return Err(Error::Malformed);
         }
         if let Some(over) = over
@@ -358,11 +371,11 @@ impl<F: NorFlash, E: Env> Side for StoreSide<'_, '_, F, E> {
     }
 
     async fn delete(&mut self, id: u32, over: u32) -> Result<Option<u32>, Error> {
-        if self.is_program(id) || self.change(id).await? != over {
+        if self.stays(id) || self.change(id).await? != over {
             return Ok(None);
         }
-        // Names of categories, and what has its own rules, do not go there.
-        if self.store.index.head(id).is_some_and(|s| id < FIRST_ID || s.kind().0 > Kind::NOTE.0) {
+        // The trash shows no names of categories.
+        if id < FIRST_ID {
             self.store.delete(id, self.env).await?;
         } else {
             self.store.trash(id, &[], self.env).await?;
@@ -383,7 +396,7 @@ pub async fn entries<'b, F: NorFlash>(
     let (mut n, mut skipped) = (0, 0);
     for i in 0.. {
         let Some(e) = store.nth(i) else { break };
-        if !e.record || (e.id >= FIRST_ID && e.kind == Kind::SYSTEM) || e.kind == Kind::PROGRAM {
+        if !e.record || !travels(e.id, e.kind) {
             continue;
         }
         if e.private && !e.deleted && store.is_locked() {

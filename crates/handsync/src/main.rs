@@ -1,0 +1,268 @@
+use embassy_futures::block_on;
+use hand_sync::{Client, Memory, Name, New, RANDOM, Reason, pair};
+use handsync::backup;
+use handsync::plan::{Line, What};
+use handsync::port::Port;
+use handsync::state::{Backup, Pairing};
+use handsync::sync::{Options, Place, Report, sync};
+use handsync::trouble::Trouble;
+use lexopt::prelude::*;
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const HELP: &str = "\
+Keeps the calendar, contacts, tasks and notes of a HandOS device in step with a
+folder of ordinary files: Calendar.ics, Tasks.ics, Contacts.vcf, Notes/*.md.
+
+  handsync pair PORT FOLDER     Pair with the device; it shows a code
+  handsync [sync]               Sync; both sides may have changed
+      --dry-run                 Only show what would be done
+      --delete                  Go on even if much would be deleted
+  handsync backups              List the backups; each sync makes one first
+  handsync restore BACKUP       Put back what the device lacks or has changed
+      --dry-run                 Only show what would be put back
+  handsync export BACKUP FOLDER Write a backup as ordinary files
+  handsync unpair               The device forgets this computer
+
+Everywhere:
+  --port PORT    /dev/tty... or HOST:PORT, if it is another one today
+  --state DIR    Where the key, notes and backups are; one for each device.
+                 Usually ~/.local/share/handsync
+
+Nothing is sent before you agree on the device. Private entries come along only
+if you allow it there; they are then readable in the folder and in the backups.
+If an entry was changed on both sides, both versions are kept.
+";
+
+#[derive(Default)]
+struct Args {
+    words: Vec<String>,
+    port: Option<String>,
+    state: Option<PathBuf>,
+    dry: bool,
+    delete: bool,
+}
+
+fn args() -> Result<Args, lexopt::Error> {
+    let mut a = Args::default();
+    let mut p = lexopt::Parser::from_env();
+    while let Some(arg) = p.next()? {
+        match arg {
+            Short('h') | Long("help") => {
+                print!("{HELP}");
+                std::process::exit(0);
+            }
+            Long("port") => a.port = Some(p.value()?.string()?),
+            Long("state") => a.state = Some(p.value()?.into()),
+            Long("dry-run") => a.dry = true,
+            Long("delete") => a.delete = true,
+            Value(v) => a.words.push(v.string()?),
+            _ => return Err(arg.unexpected()),
+        }
+    }
+    Ok(a)
+}
+
+fn other(what: impl Into<String>) -> Trouble {
+    Trouble::Other(what.into())
+}
+
+fn random<const N: usize>() -> Result<[u8; N], Trouble> {
+    let mut b = [0; N];
+    getrandom::fill(&mut b).map_err(|e| other(format!("No random numbers from the system: {e}")))?;
+    Ok(b)
+}
+
+fn main() {
+    let args = args().unwrap_or_else(|e| {
+        eprintln!("{e}. See handsync --help.");
+        std::process::exit(2);
+    });
+    match run(&args) {
+        Ok(true) => {}
+        Ok(false) => std::process::exit(3),
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn state_dir(args: &Args) -> Result<PathBuf, Trouble> {
+    if let Some(s) = &args.state {
+        return Ok(s.clone());
+    }
+    let dir = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
+    let data = dir("XDG_DATA_HOME").or_else(|| Some(dir("HOME")?.join(".local/share")));
+    data.map(|d| d.join("handsync")).ok_or_else(|| other("Say with --state where to keep things."))
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn connect(name: &str) -> Result<Port, Trouble> {
+    let waiting = || eprintln!("Look at the device: it may be asking you something.");
+    Port::open(name, waiting).map_err(|e| Trouble::File(name.into(), e.to_string()))
+}
+
+/// Returns whether all is done.
+fn run(args: &Args) -> Result<bool, Trouble> {
+    let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
+    let state = state_dir(args)?;
+    let mut place = Place { folder: PathBuf::new(), state };
+    handsync::disk::make_dir(&place.state).map_err(|e| Trouble::file(&place.state, &e))?;
+    // Two at a time would undo each other's notes.
+    let lock = place.state.join("lock");
+    let lock = std::fs::File::create(&lock).map_err(|e| Trouble::file(&lock, &e))?;
+    lock.try_lock().map_err(|_| other("Another handsync is running."))?;
+
+    if let ["pair", port, folder] = words[..] {
+        return pair_with(&place, port, Path::new(folder)).map(|()| true);
+    }
+    if let ["backups"] = words[..] {
+        for b in backup::list(&place).map_err(|e| Trouble::file(&place.backups(), &e))? {
+            println!("{}", place.backups().join(b).display());
+        }
+        return Ok(true);
+    }
+    if let ["export", from, to] = words[..] {
+        let n = backup::export(&open_backup(&place, from)?, Path::new(to))?;
+        println!("{n} entries written.");
+        return Ok(true);
+    }
+    let backup = match words[..] {
+        [] | ["sync"] | ["unpair"] => None,
+        ["restore", from] => Some(open_backup(&place, from)?),
+        _ => return Err(other("That is no command. See handsync --help.")),
+    };
+    let none = || other("No device yet. Open Settings, Computers, Pair on it, and run: handsync pair PORT FOLDER");
+    let paired = Pairing::load(&place.pairing_file())?.ok_or_else(none)?;
+    place.folder = paired.folder.clone().into();
+    let port = connect(args.port.as_ref().unwrap_or(&paired.port))?;
+    let me = New { computer: paired.computer, name: Name::new(&paired.name), replica: paired.replica };
+    let mut memory = Box::new(Memory::NEW);
+    let secret = random::<RANDOM>()?;
+    if words == ["unpair"] {
+        match block_on(Client::unpair(port, &paired.key, &me, &secret, &mut memory)) {
+            // It has forgotten us already.
+            Ok(()) | Err(hand_sync::Error::Ended(Reason::Unknown)) => {}
+            Err(e) => return Err(e.into()),
+        }
+        let file = place.pairing_file();
+        handsync::disk::remove(&file).map_err(|e| Trouble::file(&file, &e))?;
+        println!("The device has forgotten this computer. The folder and the backups stay.");
+        return Ok(true);
+    }
+    let report = block_on(async {
+        let (device, started) = Client::open(port, &paired.key, &me, backup.is_some(), &secret, &mut memory).await?;
+        match &backup {
+            Some(b) => backup::restore(device, started, &place, b, args.dry, now()).await,
+            None => sync(device, started, &place, Options { dry: args.dry, delete: args.delete }, now()).await,
+        }
+    })?;
+    show(&report, args.dry);
+    Ok(!report.again)
+}
+
+fn open_backup(place: &Place, name: &str) -> Result<Backup, Trouble> {
+    let mut path = PathBuf::from(name);
+    if !path.exists() {
+        path = place.backups().join(name);
+    }
+    if path.is_dir() {
+        path = path.join(backup::DEVICE);
+    }
+    let none = || Trouble::File(path.display().to_string(), "no such backup".into());
+    Backup::load(&path)?.ok_or_else(none)
+}
+
+fn pair_with(place: &Place, port: &str, folder: &Path) -> Result<(), Trouble> {
+    let made = handsync::disk::make_dir(folder).and_then(|()| std::fs::canonicalize(folder));
+    let folder = made.map_err(|e| Trouble::file(folder, &e))?;
+    let path = folder.to_str().ok_or_else(|| other("The folder's name is no text."))?;
+    let old = Pairing::load(&place.pairing_file())?;
+    if let Some(old) = &old
+        && old.folder != path
+    {
+        let what = "This computer syncs with another folder already. Unpair first, or use another --state.";
+        return Err(other(what));
+    }
+    print!("Code on the device (Settings, Computers, Pair): ");
+    std::io::stdout().flush().map_err(|e| other(e.to_string()))?;
+    let mut code = String::new();
+    std::io::stdin().lock().read_line(&mut code).map_err(|e| other(e.to_string()))?;
+    code.retain(|c| c.is_ascii_digit());
+    let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    let computer = old.as_ref().map_or_else(random, |o| Ok(o.computer))?;
+    let replica = old.as_ref().map_or(0, |o| o.replica);
+    let me = New { computer, name: Name::new(&name), replica };
+    let mut memory = Box::new(Memory::NEW);
+    let paired = block_on(pair(connect(port)?, &code, &me, &random()?, &mut memory))?;
+    let mut state = handsync::state::State::load(&place.state_file())?;
+    state.paired_anew();
+    state.save(&place.state_file())?;
+    let new = Pairing {
+        computer,
+        key: paired.key,
+        replica: paired.replica,
+        name: me.name.as_str().into(),
+        port: port.into(),
+        folder: path.into(),
+    };
+    new.save(&place.pairing_file())?;
+    println!("Paired. Now run: handsync --dry-run, and then: handsync");
+    Ok(())
+}
+
+fn kind(k: hand_pim::record::Kind) -> &'static str {
+    ["category", "event", "contact", "task", "note"].get(usize::from(k.0)).unwrap_or(&"entry")
+}
+
+fn show(r: &Report, dry: bool) {
+    const MOST: usize = 20;
+    let sorts = |l: &Line| match l.what {
+        What::NewThere => "New on the device",
+        What::ChangedThere => "Changed on the device",
+        What::DeletedThere => "Deleted on the device (in its trash)",
+        What::NewHere => "New in the folder",
+        What::ChangedHere => "Changed in the folder",
+        What::DeletedHere => "Deleted in the folder",
+        What::Merged => "Changed on both sides, put together",
+        What::Both => "Changed on both sides: BOTH VERSIONS KEPT, please look",
+        What::Back => "Deleted on one side but changed on the other: kept",
+        What::Held(why) => why,
+    };
+    if dry {
+        println!("Nothing was changed. This would happen:");
+    }
+    for same in r.lines.chunk_by(|a, b| sorts(a) == sorts(b)) {
+        let held = if matches!(same[0].what, What::Held(_)) { "Left alone: " } else { "" };
+        println!("{held}{} ({}):", sorts(&same[0]), same.len());
+        for l in same.iter().take(MOST) {
+            println!("  {} {}", kind(l.kind), l.title);
+        }
+        if same.len() > MOST {
+            println!("  and {} more", same.len() - MOST);
+        }
+    }
+    if r.lines.is_empty() {
+        println!("No changes.");
+    }
+    if r.left_out {
+        println!("The device has kept something back: private or damaged entries.");
+    }
+    for k in &r.refused {
+        println!("Not agreed to on the device: {}s.", kind(*k));
+    }
+    if r.dropped > 0 {
+        println!("The device was full; {} entries left its trash for good.", r.dropped);
+    }
+    if let Some(b) = &r.backup {
+        println!("Backup from before: {}", b.display());
+    }
+    if r.again {
+        println!("Something changed meanwhile and was left alone. Run handsync again.");
+    }
+}

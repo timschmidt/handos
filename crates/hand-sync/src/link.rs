@@ -1,0 +1,172 @@
+//! Frames on a byte stream.
+//!
+//! A frame starts with a byte that no text in UTF-8 contains, so that what a
+//! console prints between frames is passed over. Everything after the
+//! handshake is encrypted; the head of the frame is part of what is checked.
+
+use crate::noise::{Cipher, TAG};
+use crate::{Error, Reason};
+use embedded_io_async::{Read, Write};
+use hand_pim::store::MAX_CONTENT;
+use zeroize::Zeroize;
+
+const MARK: u8 = 0xf5;
+pub(crate) const HEAD: usize = 5;
+/// The longest message: a record with what belongs to it.
+pub(crate) const MESSAGE: usize = MAX_CONTENT + 32;
+pub(crate) const FRAME: usize = HEAD + MESSAGE + TAG;
+/// So much that is no frame may come before one.
+const NOISE: usize = 64 * 1024;
+/// Longest message before the handshake is over.
+const PLAIN: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum Kind {
+    /// Version, first message of the handshake.
+    Hello = 1,
+    /// Its answer.
+    Answer = 2,
+    /// Version, name of the run, the computer's half of the pairing.
+    Pair = 3,
+    /// The device's half.
+    Half = 4,
+    /// No, and why. Not encrypted, so it proves nothing.
+    No = 5,
+    /// Anything after that.
+    Data = 6,
+}
+
+impl Kind {
+    fn of(b: u8) -> Option<Self> {
+        [Kind::Hello, Kind::Answer, Kind::Pair, Kind::Half, Kind::No, Kind::Data].into_iter().find(|k| *k as u8 == b)
+    }
+}
+
+/// Room for one frame, 34.9 KB. Meant for PSRAM.
+pub struct Memory(pub(crate) [u8; FRAME]);
+
+impl Memory {
+    pub const NEW: Memory = Memory([0; FRAME]);
+
+    /// Where a message is written before it is sent.
+    pub(crate) fn text(&mut self) -> &mut [u8] {
+        &mut self.0[HEAD..HEAD + MESSAGE]
+    }
+
+    pub(crate) fn wipe(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+fn head(kind: Kind, len: usize) -> [u8; HEAD] {
+    let [lo, hi] = (len as u16).to_le_bytes();
+    [MARK, kind as u8, lo, hi, !(kind as u8 ^ lo ^ hi)]
+}
+
+pub(crate) struct Link<S> {
+    stream: S,
+    /// What is sent, and what is received.
+    ciphers: Option<(Cipher, Cipher)>,
+}
+
+impl<S: Read + Write> Link<S> {
+    pub fn new(stream: S) -> Self {
+        Link { stream, ciphers: None }
+    }
+
+    pub fn encrypt(&mut self, send: Cipher, receive: Cipher) {
+        self.ciphers = Some((send, receive));
+    }
+
+    pub fn is_encrypted(&self) -> bool {
+        self.ciphers.is_some()
+    }
+
+    async fn write(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.stream.write_all(bytes).await.map_err(|_| Error::Cut)?;
+        self.stream.flush().await.map_err(|_| Error::Cut)
+    }
+
+    /// A short message of the handshake.
+    pub async fn plain(&mut self, kind: Kind, body: &[u8]) -> Result<(), Error> {
+        let mut b = [0; HEAD + PLAIN];
+        let to = b.get_mut(HEAD..HEAD + body.len()).ok_or(Error::Broken)?;
+        to.copy_from_slice(body);
+        b[..HEAD].copy_from_slice(&head(kind, body.len()));
+        self.write(&b[..HEAD + body.len()]).await
+    }
+
+    /// Encrypt and send the message of `len` bytes that lies in [`Memory::text`].
+    pub async fn send(&mut self, memory: &mut Memory, len: usize) -> Result<(), Error> {
+        let (cipher, _) = self.ciphers.as_mut().ok_or(Error::Broken)?;
+        if len > MESSAGE {
+            return Err(Error::Broken);
+        }
+        let head = head(Kind::Data, len + TAG);
+        let (start, rest) = memory.0.split_at_mut(HEAD);
+        start.copy_from_slice(&head);
+        let tag = cipher.seal(&head, &mut rest[..len]).ok_or(Error::Broken)?;
+        rest[len..len + TAG].copy_from_slice(&tag);
+        self.write(&memory.0[..HEAD + len + TAG]).await
+    }
+
+    async fn bytes(&mut self, to: &mut [u8]) -> Result<(), Error> {
+        self.stream.read_exact(to).await.map_err(|_| Error::Cut)
+    }
+
+    /// One byte that nobody asked for, or the end of the stream: ends the
+    /// waiting for the owner.
+    pub async fn interrupted(&mut self) -> Error {
+        match self.bytes(&mut [0]).await {
+            Ok(()) => Error::Broken,
+            Err(e) => e,
+        }
+    }
+
+    async fn frame(&mut self, memory: &mut Memory, limit: usize) -> Result<(Kind, usize), Error> {
+        let mut h = [0; HEAD];
+        self.bytes(&mut h).await?;
+        for _ in 0..NOISE {
+            let [mark, kind, lo, hi, check] = h;
+            if mark == MARK
+                && check == !(kind ^ lo ^ hi)
+                && let Some(kind) = Kind::of(kind)
+            {
+                let len = usize::from(u16::from_le_bytes([lo, hi]));
+                if len > limit {
+                    return Err(Error::Broken);
+                }
+                memory.0[..HEAD].copy_from_slice(&h);
+                self.bytes(&mut memory.0[HEAD..HEAD + len]).await?;
+                return Ok((kind, len));
+            }
+            h.copy_within(1.., 0);
+            self.bytes(&mut h[HEAD - 1..]).await?;
+        }
+        Err(Error::Broken)
+    }
+
+    /// A message of the handshake: what kind, and its text.
+    pub async fn receive_plain<'m>(&mut self, memory: &'m mut Memory) -> Result<(Kind, &'m [u8]), Error> {
+        let (kind, len) = self.frame(memory, PLAIN).await?;
+        let body = &memory.0[HEAD..HEAD + len];
+        match (kind, body) {
+            (Kind::No, [why, ..]) => Err(Error::Ended(Reason::of(*why))),
+            _ => Ok((kind, body)),
+        }
+    }
+
+    /// The next message, decrypted; its length in [`Memory::text`].
+    pub async fn receive(&mut self, memory: &mut Memory) -> Result<usize, Error> {
+        let (kind, len) = self.frame(memory, MESSAGE + TAG).await?;
+        let (_, cipher) = self.ciphers.as_mut().ok_or(Error::Broken)?;
+        let (head, rest) = memory.0.split_at_mut(HEAD);
+        let (text, tag) = rest[..len].split_last_chunk_mut::<TAG>().ok_or(Error::Broken)?;
+        if kind != Kind::Data {
+            return Err(Error::Broken);
+        }
+        cipher.open(head, text, tag).ok_or(Error::Broken)?;
+        Ok(text.len())
+    }
+}
