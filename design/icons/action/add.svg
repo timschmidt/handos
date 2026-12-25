@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="add" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<title>add</title>
+<polyline points="8,3 8,13" stroke="currentColor" stroke-width="2"/>
+<polyline points="3,8 13,8" stroke="currentColor" stroke-width="2"/>
+</svg>

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="sync" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<title>sync</title>
+<path d="M5.66 12.24A11 11 0 0 1 26.34 12.24" stroke="currentColor" stroke-width="2"/>
+<path d="M26.34 19.76A11 11 0 0 1 5.66 19.76" stroke="currentColor" stroke-width="2"/>
+<polygon points="28,6 28,13 21,13" fill="currentColor" stroke="currentColor" stroke-width="1"/>
+<polygon points="4,26 4,19 11,19" fill="currentColor" stroke="currentColor" stroke-width="1"/>
+</svg>

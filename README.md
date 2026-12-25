@@ -1,0 +1,34 @@
+# HandOS
+
+A pocket organiser for the LilyGO T-Deck Pro (ESP32-S3, e-paper, keyboard, LoRa, GPS), in the spirit of Palm OS: instant, legible, days of battery. Planned: calendar, contacts, tasks and notes, offline OpenStreetMap maps, an SSH terminal, and mesh messaging.
+
+**There is no firmware yet.** This repository holds the plan, the complete design, the display driver and the map tool.
+
+![HandOS screens drawn on the device](design/sheets/device.png)
+
+*Drawings from the design packet, not photographs.*
+
+- [Development plan](docs/PLAN.md) and [status](docs/STATUS.md)
+- [Design packet](design/README.md): 52 screens and the rules behind them
+- `crates/uc8253`: display driver, 30 frames a second on the T-Deck Pro's panel
+- `crates/hand-map`: map format, one-bit drawing and name search, without allocation
+
+## Maps
+
+Make a map file from any OpenStreetMap extract, for example from [Geofabrik](https://download.geofabrik.de):
+
+```sh
+cargo xtask maps build district-of-columbia-latest.osm.pbf dc.hmap
+cargo xtask maps find dc.hmap "lincoln m"
+cargo xtask maps draw dc.hmap map.png --at 38.889,-77.040 --zoom 15
+```
+
+Map data is © OpenStreetMap contributors, under the [Open Database Licence](https://www.openstreetmap.org/copyright). The files the tool makes fall under it too.
+
+## Developing
+
+`cargo xtask gate` runs every check a change must pass.
+
+## Licence
+
+MIT or Apache-2.0, at your choice. `crates/uc8253` is MIT only. The Spleen fonts in `design/fonts` are BSD-2-Clause.

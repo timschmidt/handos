@@ -1,0 +1,797 @@
+"""App screens. All names, numbers, places and messages are invented."""
+import math
+import random
+
+import icons as I
+import ui
+from px import B, BOT, Canvas, F, H, ROW, ROWC, TITLE, TOP, W, Wh
+from screens_system import screen
+from ui import act
+
+PIM, COM, NAV, TOOL, MED = "Organiser", "Communication", "Maps", "Tools", "Media"
+
+
+# -- Organiser -----------------------------------------------------------------
+@screen("20-calendar-day", "Day view. Hours scroll by whole rows. Free hours collapse when a day would not fit.", PIM)
+def calendar_day(c):
+    ui.title(c, "Thu 24 Dec")
+    days = "M T W T F S S".split()
+    for i, d in enumerate(days):
+        x = 8 + i * 32
+        on = i == 3
+        if on:
+            c.rrect(x, TOP + 4, 32, 26, 4)
+        c.text(x + 16, TOP + 7, d, "small", Wh if on else B, "c")
+        c.text(x + 16, TOP + 18, str(21 + i), "smallb", Wh if on else B, "c")
+        if i in (1, 5):
+            c.rect(x + 14, TOP + 30, 4, 2)
+    y0 = TOP + 36
+    c.rect(0, y0 - 1, W, 1)
+    for i in range(8):
+        y = y0 + i * 28
+        c.text(6, y + 4, f"{9 + i:02d}:00", "small")
+        c.dots(40, y, 196)
+
+    def ev(h0, h1, a, b=None, busy=False):
+        y = y0 + round((h0 - 9) * 28)
+        h = round((h1 - h0) * 28)
+        c.rect(40, y, 196, h, Wh)
+        c.frame(40, y + 1, 196, h - 1, 1, r=3)
+        c.pat(41, y + 2, 5, h - 3, "p50" if not busy else "hatch")
+        c.rect(46, y + 1, 1, h - 1)
+        c.text(52, y + 6, a, "uib", w=178)
+        if b:
+            c.text(52, y + 20, b, "small", w=178)
+    ev(9.5, 10.5, "Stand-up call", None)
+    ev(11.5, 13, "Lunch with Priya", "Café Lindqvist · 2 km")
+    ev(14, 15.5, "Fix the gate antenna", "Bring the 868 MHz whip")
+    y = y0 + round((10.68 - 9) * 28)
+    c.rect(36, y, 204, 2)
+    c.d.ellipse((32, y - 3, 39, y + 4), fill=B)
+    ui.bar(c, "New", "Today", right=("pop:Day",))
+
+
+@screen("21-calendar-month", "Month. Bars under a date show morning, midday and evening; the picked day is listed below.", PIM)
+def calendar_month(c):
+    ui.title(c, "December 2026")
+    for i, d in enumerate(("M", "T", "W", "T", "F", "S", "S")):
+        c.text(9 + i * 32 + 15, TOP + 5, d, "smallb", align="c")
+    y0, ch = TOP + 16, 31
+    ev = {2: 1, 4: 2, 7: 5, 9: 1, 10: 3, 14: 4, 16: 2, 17: 7, 21: 1, 22: 3, 24: 7, 26: 1, 29: 2}
+    for n in range(35):
+        d = n  # 1 December 2026 is a Tuesday
+        x, y = 8 + (n % 7) * 32, y0 + (n // 7) * ch
+        if n % 7 > 4:
+            c.pat(x, y, 32, ch, "p12")
+        c.frame(x, y, 33, ch + 1)
+        if 1 <= d <= 31:
+            on = d == 24
+            c.rect(x + 2, y + 2, 17, 12, B if on else Wh)
+            c.text(x + 4, y + 4, str(d), "smallb" if on else "small", Wh if on else B)
+            for b in range(3):
+                if ev.get(d, 0) >> b & 1:
+                    c.rect(x + 4 + b * 9, y + 20, 7, 6)
+    y = y0 + 5 * ch + 6
+    for i, (t, s) in enumerate((("09:30", "Stand-up call"), ("11:30", "Lunch with Priya"), ("14:00", "Fix the gate antenna"))):
+        c.text(8, y + 5 + i * 24, t, "smallb")
+        c.text(48, y + 4 + i * 24, s)
+        c.dots(8, y + 22 + i * 24, 224)
+    ui.bar(c, "New", "Today", right=("pop:Month",))
+
+
+@screen("22-event-edit", "Editing an event. No Save button: closing keeps it, Undo is in the menu.", PIM)
+def event_edit(c):
+    ui.title(c, "Event", back=True)
+    ui.field(c, 8, TOP + 8, 224, "Lunch with Priya", True, 28)
+    y = TOP + 42
+    for a, v in (("When", "Thu 24 Dec"), ("Time", "11:30 – 13:00"), ("Repeat", "Never"), ("Alarm", "15 min before"), ("Place", "Café Lindqvist")):
+        c.text(8, y + 8, a, "smallb")
+        ui.popup(c, 70, y + 8, v)
+        c.dots(8, y + 26, 224)
+        y += 28
+    c.text(8, y + 8, "Notes", "smallb")
+    c.para(70, y + 8, "She has the spare battery. Ask about the hut key.", 162, lead=15)
+    ui.bar(c, "Done", "icon:trash", right=("icon:share|Send",))
+
+
+@screen("23-contacts", "Contacts. Typing filters at once: the look-up line is always ready. Right column: how to reach them.", PIM)
+def contacts(c):
+    ui.title(c, "Contacts")
+    rows = [("Amsel, Jonas", "+49 555 0142", None), ("Bright, Sam", "mesh", "mesh"), ("Café Lindqvist", "+46 555 0118", None),
+            ("Costa, Marina", "marina@example.org", None), ("Devi, Priya", "mesh", "mesh"), ("Hut warden", "+47 555 0177", None),
+            ("Okafor, Chidi", "+44 555 0190", None), ("Ridge Repeater", "4.2 km", "mesh"), ("Tanaka, Yui", "yui@example.net", None)]
+    for i, (a, v, s) in enumerate(rows):
+        y = TOP + i * ROWC
+        sel = i == 4
+        if sel:
+            c.rect(0, y, W, ROWC)
+        ink = Wh if sel else B
+        c.text(8, y + 8, a, "uib" if sel else "ui", ink, w=130)
+        c.text(222, y + 8, v, "small", ink, "r")
+        if s and v == "mesh":
+            c.icon(I.status("mesh"), 180, y + 6, ink)
+        if not sel:
+            c.dots(8, y + ROWC - 1, 220)
+    ui.scrollbar(c, 0, .4, h=9 * ROWC)
+    c.rect(0, TOP + 9 * ROWC, W, 1)
+    c.text(8, TOP + 9 * ROWC + 21, "Look up", "smallb")
+    ui.field(c, 62, TOP + 9 * ROWC + 12, 170, "", True)
+    ui.bar(c, "New", right=("pop:All",))
+
+
+@screen("24-contact", "One person, every way to reach them. Only the ways this device can use now are offered as buttons.", PIM)
+def contact(c):
+    ui.title(c, "Contact", back=True)
+    c.frame(8, 32, 52, 52, 2, r=6)
+    c.text(34, 48, "PD", "head", align="c")
+    c.text(70, 36, "Priya Devi", "head")
+    c.text(70, 58, "Lindqvist Instruments", "small")
+    c.text(70, 73, "Mesh: heard 6 min ago, 2 hops", "small")
+    for i, (ic, lab) in enumerate((("send", "Message"), ("locate", "Find"), ("share", "Share"))):
+        ui.button(c, 8 + i * 76, 94, 72, lab, None, h=28, default=i == 0)
+    y = 130
+    for a, v in (("Mobile", "+44 555 0163"), ("Email", "priya@example.org"), ("Mesh", "a41f 09c2 77be"), ("Birthday", "3 March"), ("Note", "Has the spare 18650s.")):
+        c.dots(8, y, 224)
+        c.text(8, y + 10, a, "smallb")
+        c.text(70, y + 10, v)
+        y += 28
+    ui.bar(c, "Edit", right=("icon:star", "pop:Friends"))
+
+
+@screen("25-tasks", "Tasks. Space ticks the focused one. A dot marks what is late.", PIM)
+def tasks(c):
+    ui.title(c, "Tasks")
+    rows = [(0, "Charge the head torch", "Today", 1), (0, "Reply to Marina", "Today", 2), (1, "Order SMA adapters", "Done", 2), (0, "Renew library card", "Late, 21 Dec", 1),
+            (0, "Update repeater firmware", "28 Dec", 2), (0, "Map: download the ridge", "28 Dec", 3), (0, "Clean the bike chain", None, 3), (1, "Back up the card", "Done", 3)]
+    for i, (d, s, due, pr) in enumerate(rows):
+        y = TOP + i * ROW
+        sel = i == 1
+        if sel:
+            c.rect(0, y, W, ROW)
+        ink = Wh if sel else B
+        ui.checkbox(c, 9, y + 10, d, ink)
+        c.text(32, y + 12, str(pr), "smallb", ink)
+        e = c.text(46, y + (6 if due else 12), s, "ui", ink, w=184)
+        if d:
+            c.rect(46, y + 11, e - 46, 1, ink)
+        if due:
+            c.text(46, y + 20, due, "smallb" if "Late" in due else "small", ink)
+            if "Late" in due:
+                c.d.ellipse((224, y + 13, 230, y + 19), fill=ink)
+        if not sel:
+            c.dots(8, y + ROW - 1, 224)
+    ui.bar(c, "New", "Show…", right=("pop:All",))
+
+
+@screen("26-notes", "Notes. First line is the title. A lock marks private notes: listed as “Private” until unlocked.", PIM)
+def notes(c):
+    ui.title(c, "Notes")
+    rows = [("Antenna lengths", "Quarter wave at 868: 86 mm", "10:12", None), ("Shopping", "Rice, limes, AA cells, solder", "Wed", None), ("Private", "Unlock to read", "Tue", "lock"),
+            ("Hut rules", "Boots off, last out closes gas", "Mon", None), ("Ideas", "Weather log over mesh?", "19 Dec", None), ("Bike sizes", "Tyre 40-622, chain 11 sp", "12 Dec", None), ("Reading list", "The map that came to life", "4 Dec", None)]
+    for i, (a, b, t, s) in enumerate(rows):
+        ui.row(c, TOP + i * ROW, a, b, sel=i == 0, bold=True)
+        if s:
+            c.icon(I.status(s), 220, TOP + i * ROW + 17)
+        c.text(232, TOP + i * ROW + 6, t, "small", Wh if i == 0 else B, "r")
+    ui.bar(c, "New", right=("pop:All",))
+
+
+@screen("27-note-edit", "A note. Plain text on ruled lines, saved as it is typed. The caret stops blinking after 5 s so the panel can rest.", PIM)
+def note_edit(c):
+    ui.title(c, "Antenna lengths", (), back=True)
+    lines = ["Antenna lengths", "", "Quarter wave, in air:", "  433 MHz   173 mm", "  868 MHz    86 mm", "  915 MHz    82 mm", "", "Cut 3 % short, then trim.", "The case detunes it: measure", "with the lid on.", "", "Ask Sam for the analyser"]
+    for i in range(12):
+        y = TOP + 22 + i * 21
+        if y < BOT:
+            c.dots(8, y, 224)
+        if i < len(lines):
+            e = c.text(8, y - 12, lines[i], "uib" if i == 0 else "ui")
+    c.rect(e + 1, TOP + 22 + 11 * 21 - 15, 2, 15)
+    ui.bar(c, "Done", "icon:find", right=("pop:Workshop",))
+
+
+# -- Communication -------------------------------------------------------------
+@screen("30-messages", "Messages. One inbox for mesh and SMS; the icon says how each one travels.", COM)
+def messages(c):
+    ui.title(c, "Messages", ("message", "mesh", "wifi"))
+    rows = [("Ridge group", "Sam: at the hut, 2 °C and clear", "10:39", "mesh", 2), ("Sam Bright", "Bring the long rope if you can", "10:02", "mesh", 1),
+            ("Priya Devi", "You: see you at half past", "09:51", "mesh", 0), ("Public", "Fox: anyone hear me from the pier?", "08:20", "mesh", 0),
+            ("+44 555 0190", "Your parcel arrives today", "Wed", "message", 0), ("Marina Costa", "Photos are on the card", "Tue", "message", 0), ("Weather bot", "Wind 6 m/s NW, dry until 18:00", "Tue", "mesh", 0)]
+    for i, (a, b, t, ic, n) in enumerate(rows):
+        y = TOP + i * 37
+        sel = i == 0
+        if sel:
+            c.rect(0, y, W, 37)
+        ink = Wh if sel else B
+        c.icon(I.status(ic), 8, y + 7, ink)
+        c.text(26, y + 8, a, "uib" if n else "ui", ink, w=150)
+        c.text(232, y + 9, t, "small", ink, "r")
+        c.text(26, y + 23, b, "small", ink, w=184)
+        if n:
+            c.rrect(216, y + 21, 16, 13, 6, ink)
+            c.text(224, y + 24, str(n), "smallb", B if sel else Wh, "c")
+        if not sel:
+            c.dots(8, y + 36, 224)
+    ui.bar(c, "New", "Nodes", right=("pop:All",))
+
+
+@screen("31-conversation", "A conversation. Delivery is stated in words: sent, heard by a repeater, or delivered.", COM)
+def conversation(c):
+    ui.title(c, "Sam Bright", back=True)
+
+    def bub(y, s, mine, note):
+        from px import wrap
+        ls = wrap(s, "ui", 160)
+        w = max(F["ui"].width(q) for q in ls) + 16
+        h = 15 * len(ls) + 9
+        x = W - 8 - w if mine else 8
+        c.frame(x, y, w, h, 1, r=6, fill=B if mine else Wh)
+        for i, q in enumerate(ls):
+            c.text(x + 8, y + 8 + i * 15, q, "ui", Wh if mine else B)
+        c.text(W - 8 if mine else 8, y + h + 4, note, "small", align="r" if mine else "l")
+        return y + h + 19
+    y = bub(TOP + 8, "Are you still coming up today?", False, "09:58 · 2 hops · −97 dBm")
+    y = bub(y, "Yes, leaving after lunch. Snow on the path?", True, "10:00 · Delivered")
+    y = bub(y, "A little, above the trees", False, "10:02 · 2 hops")
+    y = bub(y, "Good, bringing the rope", True, "10:41 · Heard by Ridge Repeater")
+    c.rect(0, 248, W, 1)
+    ui.field(c, 6, 255, 192, "Back before dark?", True, 26)
+    ui.button(c, 203, 255, 31, None, "send", on=True)
+    ui.bar(c, "icon:locate|Position", "Quick…", right=(("116", {"w": 40}),))
+    c.rect(188, BOT + 2, 50, 30, Wh)
+    c.text(232, BOT + 13, "116 left", "small", align="r")
+
+
+@screen("32-nodes", "Who is out there. Sorted by when they were last heard; bars show the signal of the last packet.", COM)
+def nodes(c):
+    ui.title(c, "Mesh nodes", back=True)
+    ui.tabs(c, TOP, ("Heard", "Map", "Channels"), 0)
+    rows = [("Ridge Repeater", "Repeater · 4.2 km NE", "1 min", 4), ("Sam Bright", "Companion · 5.0 km", "2 min", 3), ("Priya Devi", "Companion · 1.9 km", "6 min", 3),
+            ("Pier Room", "Room server · 7.7 km", "14 min", 2), ("Fox", "Companion · no position", "2 h", 1), ("Weather bot", "Sensor · 4.2 km", "3 h", 3), ("Harbour 2", "Repeater · 9.1 km", "5 h", 1)]
+    for i, (a, b, t, s) in enumerate(rows):
+        y = TOP + 26 + i * 34
+        sel = i == 1
+        if sel:
+            c.rect(0, y, W, 34)
+        ink = Wh if sel else B
+        c.icon(I.cells(s), 9, y + 11, ink)
+        c.text(28, y + 6, a, "ui", ink)
+        c.text(28, y + 20, b, "small", ink)
+        c.text(232, y + 7, t, "small", ink, "r")
+        if not sel:
+            c.dots(8, y + 33, 224)
+    ui.bar(c, "Message", "Trace", right=("pop:MeshCore",))
+
+
+@screen("33-phone", "Phone (4G model). Digits come from the number keys without alt; tapping works too.", COM)
+def phone(c):
+    ui.title(c, "Phone", ("cell",))
+    ui.tabs(c, TOP, ("Keypad", "Recent", "Contacts"), 0)
+    c.text(120, 62, "+44 555 0163", "num24", align="c")
+    c.text(120, 92, "Priya Devi", "uib", align="c")
+    for i, k in enumerate("123456789*0#"):
+        x, y = 12 + (i % 3) * 74, 108 + (i // 3) * 43
+        c.frame(x, y, 68, 39, 1, r=5)
+        c.text(x + 34, y + 11, k, "num24", align="c")
+    ui.bar(c, ("icon:call|Call", {"on": True, "w": 90}), "SMS", right=("icon:erase",))
+
+
+@screen("34-call", "In a call. The largest target ends it. The rest of the system stays usable; the title bar then shows the call.", COM)
+def call(c):
+    ui.title(c, "Call", ("cell",))
+    c.frame(84, 40, 72, 72, 2, r=8)
+    c.text(120, 62, "PD", "num24", align="c")
+    c.text(120, 126, "Priya Devi", "head", align="c")
+    c.text(120, 148, "+44 555 0163", "ui", align="c")
+    c.text(120, 172, "02:14", "num24", align="c")
+    for i, (a, on) in enumerate((("Mute", 0), ("Speaker", 1), ("Keypad", 0))):
+        ui.button(c, 8 + i * 76, 206, 72, a, on=bool(on), h=34)
+    ui.button(c, 8, 248, 224, "End call", "close", on=True, h=34)
+    ui.bar(c, "Note", "Home")
+
+
+# -- Maps ----------------------------------------------------------------------
+def town(c, y0=TOP, y1=BOT, ox=0, oy=0, labels=True, z=1.0):
+    """An invented place, in the 1-bit map style."""
+    rnd = random.Random(7)
+    clip = Canvas()
+
+    def P(pts):
+        return [(round((x - 120) * z + 120 + ox), round((y - 150) * z + 150 + oy)) for x, y in pts]
+
+    def poly_mask(pts):
+        from PIL import Image, ImageDraw
+        m = Image.new("1", (W, H), 0)
+        ImageDraw.Draw(m).polygon(P(pts), fill=1)
+        return m
+
+    def area(pts, pat, edge=True):
+        m = poly_mask(pts)
+        px = m.load()
+        clip.pat(0, 0, W, H, pat, lambda i, j: px[i, j])
+        if edge:
+            clip.line(P(pts) + [P(pts)[0]], 1)
+    lake = [(-90, 330), (-60, 210), (-10, 188), (30, 200), (52, 232), (40, 262), (70, 300), (60, 360), (-60, 400)]
+    area(lake, "p25")
+    area([(150, 30), (232, 18), (330, 40), (330, 118), (214, 112), (168, 92)], "p12", False)
+    for bx, by in [(70, 60), (92, 58), (60, 92), (86, 96), (112, 88), (70, 128), (98, 132), (150, 132), (176, 142), (204, 136), (146, 170), (178, 176), (210, 170), (112, 186), (150, 212), (184, 214), (96, 226), (120, 250), (160, 252), (200, 250)]:
+        w, h = rnd.randint(9, 17), rnd.randint(8, 14)
+        (a, b), (d, e) = P([(bx, by), (bx + w, by + h)])
+        clip.rect(a, b, d - a, e - b, Wh)
+        clip.pat(a, b, d - a, e - b, "hatch")
+        clip.frame(a, b, d - a, e - b)
+
+    def road(pts, k):
+        q = P(pts)
+        w = {0: 1, 1: 3, 2: 5, 3: 7}[k]
+        roads.append((q, w, k))
+    roads = []
+    road([(-60, 170), (30, 176), (130, 160), (240, 154), (330, 160)], 3)
+    road([(132, -40), (134, 60), (130, 160), (140, 240), (128, 380)], 2)
+    road([(50, 40), (54, 110), (44, 176)], 1)
+    road([(54, 110), (134, 116), (240, 122)], 1)
+    road([(134, 60), (50, 46), (-40, 60)], 1)
+    road([(138, 204), (240, 200), (320, 214)], 1)
+    road([(140, 240), (226, 236), (320, 260)], 1)
+    road([(88, 170), (92, 210), (138, 232)], 1)
+    road([(192, 156), (194, 236)], 1)
+    road([(134, 60), (200, 74), (262, 52), (330, 70)], 0)
+    road([(200, 74), (214, 112), (210, 156)], 0)
+    for q, w, k in roads:
+        if k:
+            clip.line(q, w + 2, B)
+    for q, w, k in roads:
+        if k:
+            clip.line(q, w, Wh)
+        else:
+            for a in range(0, 1):
+                n = 0
+                for (xa, ya), (xb, yb) in zip(q, q[1:]):
+                    L = max(abs(xb - xa), abs(yb - ya))
+                    for s in range(L):
+                        if (n // 3) % 2 == 0:
+                            clip.rect(xa + (xb - xa) * s // L, ya + (yb - ya) * s // L, 2, 2)
+                        n += 1
+    q = [r for r in roads if r[2] == 3][0][0]
+    clip.line(q, 1, B)
+    if labels:
+        def lab(x, y, s, f="small"):
+            (x, y), = P([(x, y)])
+            w = F[f].width(s)
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    clip.text(x - w // 2 + dx, y + dy, s, f, Wh)
+            clip.text(x - w // 2, y, s, f)
+        lab(24, 222, "Lake")
+        lab(22, 235, "Orrin")
+        lab(178, 40, "Hallow Wood", "smallb")
+        lab(82, 74, "Ferrow", "uib")
+        lab(196, 162, "Station Road")
+        lab(190, 226, "Mill Lane")
+    c.im.paste(clip.im.crop((0, y0, W, y1)), (0, y0))
+
+
+def me(c, x, y, heading=None):
+    if heading is not None:
+        a = math.radians(heading)
+        for k, col in ((24, Wh), (21, B)):
+            g = k * .52
+            q = [(x + k * math.sin(a), y - k * math.cos(a)), (x + g * math.sin(a + 1), y - g * math.cos(a + 1)), (x + g * math.sin(a - 1), y - g * math.cos(a - 1))]
+            c.d.polygon(q, fill=col)
+    c.d.ellipse((x - 9, y - 9, x + 9, y + 9), fill=Wh, outline=B)
+    c.d.ellipse((x - 6, y - 6, x + 6, y + 6), fill=B)
+
+
+def attribution(c):
+    s = "© OpenStreetMap contributors"
+    w = F["small"].width(s) + 8
+    c.rect(W - w, BOT - 13, w, 13, Wh)
+    c.text(W - 4, BOT - 10, s, "small", align="r")
+
+
+def scale(c, x=8, y=BOT - 24, s="200 m", w=52):
+    c.rect(x - 3, y - 12, w + 8, 17, Wh)
+    c.text(x, y - 9, s, "small")
+    c.rect(x, y + 2, w, 2)
+    c.rect(x, y - 1, 1, 4)
+    c.rect(x + w - 1, y - 1, 1, 4)
+
+
+@screen("40-map", "Map. Drag pans at 30 fps from ready-made 1-bit tiles; plus and minus on the O and I keys zoom. Attribution is always visible.", NAV)
+def map_(c):
+    town(c)
+    ui.title(c, "Maps", ("gps", "mesh"))
+    me(c, 128, 168, 40)
+    for x, y, n in ((186, 104, "Sam"), (60, 142, "Priya")):
+        c.icon(act("pin"), x - 8, y - 16)
+        w = F["smallb"].width(n) + 6
+        c.frame(x - w // 2, y + 1, w, 13, 1, r=3, fill=Wh)
+        c.text(x, y + 4, n, "smallb", align="c")
+    for i, s in enumerate(("add", "remove")):
+        ui.button(c, 206, TOP + 8 + i * 32, 28, None, s, h=28)
+    scale(c)
+    attribution(c)
+    ui.bar(c, "icon:locate", "icon:find", "icon:layers", right=("icon:record|Track",))
+
+
+@screen("41-map-download", "Save an area. The size, and the source's own permission for offline use, are stated before anything is fetched.", NAV)
+def map_dl(c):
+    town(c, z=.7)
+    ui.title(c, "Save area", (), back=True)
+    x, y, w, h = 34, 42, 172, 104
+    for (a, b, d, e) in ((0, TOP, W, y - TOP), (0, y + h, W, 40), (0, y, x, h), (x + w, y, W - x - w, h)):
+        for j in range(b, b + e):
+            for i in range(a, a + d):
+                if (i + j) % 2:
+                    c.im.putpixel((i, j), Wh)
+    c.frame(x, y, w, h, 2)
+    for i, j in ((x, y), (x + w, y), (x, y + h), (x + w, y + h)):
+        c.rect(i - 4, j - 4, 9, 9)
+        c.rect(i - 2, j - 2, 5, 5, Wh)
+    c.rect(0, 162, W, BOT - 162, Wh)
+    c.rect(0, 162, W, 2)
+    c.text(8, 172, "Ferrow and the lake", "uib")
+    c.text(8, 189, "12 × 7 km, with paths", "small")
+    c.text(232, 172, "8.4 MB", "uib", align="r")
+    c.text(232, 189, "card: 21 GB free", "small", align="r")
+    c.dots(8, 204, 224)
+    c.text(8, 213, "Detail", "ui")
+    ui.slider(c, 70, 210, 162, .75)
+    c.dots(8, 232, 224)
+    c.text(8, 241, "From", "ui")
+    ui.popup(c, 70, 241, "Home map server")
+    c.text(81, 257, "Offline copies allowed", "small")
+    c.dots(8, 270, 224)
+    c.text(8, 274, "Data © OpenStreetMap contributors, ODbL", "small")
+    ui.bar(c, ("icon:download|Save", {"default": True, "w": 78}), "Cancel", right=("Areas",))
+
+
+@screen("42-gps", "Satellites. For when a fix is slow: shows what is heard, so “go outside” is a fact and not a guess.", NAV)
+def gps(c):
+    ui.title(c, "GPS", ("gps",), back=True)
+    cx, cy, r = 74, 104, 62
+    for k in (62, 41, 20):
+        c.d.ellipse((cx - k, cy - k, cx + k, cy + k), outline=B)
+    c.dots(cx - r, cy, 2 * r)
+    c.dots_v(cx, cy - r, 2 * r)
+    for a, s in ((0, "N"), (90, "E"), (180, "S"), (270, "W")):
+        x, y = cx + (r) * math.sin(math.radians(a)), cy - (r) * math.cos(math.radians(a))
+        c.rect(round(x) - 5, round(y) - 5, 11, 11, Wh)
+        c.text(round(x) + 1, round(y) - 3, s, "smallb", align="c")
+    for a, e, u in ((20, 40, 1), (75, 20, 1), (130, 52, 1), (200, 30, 1), (250, 57, 0), (290, 38, 1), (330, 56, 0), (160, 58, 0), (45, 55, 1)):
+        x, y = cx + e * math.sin(math.radians(a)), cy - e * math.cos(math.radians(a))
+        c.d.ellipse((x - 5, y - 5, x + 5, y + 5), fill=B if u else Wh, outline=B)
+    for i, (a, b) in enumerate((("Fix", "3D, 6 used"), ("Accuracy", "4 m"), ("Height", "212 m"), ("Speed", "4.1 km/h"), ("Course", "38° NE"))):
+        c.text(150, 34 + i * 28, a, "smallb")
+        c.text(150, 46 + i * 28, b)
+    c.rect(0, 178, W, 1)
+    sats = [(5, 42), (12, 38), (15, 31), (18, 35), (24, 40), (29, 28), (68, 22), (71, 18), (75, 12)]
+    for i, (n, s) in enumerate(sats):
+        x = 14 + i * 24
+        h = s
+        (c.rect if s >= 25 else lambda *q: c.pat(*q, "p50"))(x, 240 - h, 14, h)
+        c.text(x + 7, 244, str(n), "small", align="c")
+    c.text(8, 184, "Signal, dB-Hz", "smallb")
+    c.rect(8, 240, 224, 1)
+    c.text(8, 264, "51.00412, -0.99127", "term")
+    c.text(232, 266, "from sky, 38 s", "small", align="r")
+    ui.bar(c, "Copy", "Send", right=("Restart",))
+
+
+@screen("43-track", "Recording a track. Large numbers for walking pace; the track is written to the card every ten seconds.", NAV)
+def track(c):
+    town(c, y1=170, oy=-46)
+    ui.title(c, "Track", ("track", "gps"), back=True)
+    c.line([(36, 160), (52, 132), (88, 124), (124, 114), (130, 96), (131, 78)], 5, Wh)
+    c.line([(36, 160), (52, 132), (88, 124), (124, 114), (130, 96), (131, 78)], 3)
+    me(c, 131, 76, 5)
+    c.rect(0, 168, W, BOT - 168, Wh)
+    c.rect(0, 168, W, 2)
+    c.rect(120, 170, 1, 116)
+    c.rect(0, 228, W, 1)
+    for i, (a, b, u) in enumerate((("Distance", "3.42", "km"), ("Time", "0:52", "h"), ("Speed", "4.1", "km/h"), ("Climb", "148", "m"))):
+        x, y = (i % 2) * 121 + 10, 176 + (i // 2) * 58
+        c.text(x, y, a, "smallb")
+        e = c.text(x, y + 18, b, "num24")
+        c.text(e + 4, y + 29, u, "small")
+    ui.bar(c, ("icon:pause|Pause", {}), "icon:pin|Mark", right=("Finish",))
+
+
+# -- Terminal ------------------------------------------------------------------
+@screen("50-terminal", "Terminal. 40 columns by 21 rows at 6 x 12; the strip holds the keys a shell needs and the keyboard lacks.", TOOL)
+def terminal(c):
+    ui.title(c, "pi@attic", ("wifi",))
+    t = ["pi@attic:~$ uptime", " 10:41:07 up 12 days, 3:18, 1 user,", "  load average: 0.08, 0.05, 0.01", "pi@attic:~$ ls -l logs", "total 48",
+         "-rw-r--r-- 1 pi pi 18231 Dec 24 mesh.lo", "g", "-rw-r--r-- 1 pi pi  9042 Dec 23 wx.csv", "pi@attic:~$ tail -4 logs/wx.csv", "10:10,1.8,71,1013.2", "10:20,1.9,70,1013.2",
+         "10:30,2.0,70,1013.1", "10:40,2.0,69,1013.1", "pi@attic:~$ git -C site status -sb", "## main...origin/main", " M map/style.toml", "?? notes/ridge.md", "pi@attic:~$ "]
+    y = TOP + 3
+    for i, s in enumerate(t):
+        c.text(0, y + i * 12, s[:40], "term")
+    x = len(t[-1]) * 6
+    c.rect(x, y + 17 * 12, 6, 12)
+    keys(c)
+
+
+def keys(c, on=None):
+    c.rect(0, BOT, W, 34, Wh)
+    c.rect(0, BOT, W, 1)
+    x = 3
+    for k in ("Esc", "Tab", "Ctrl", "←", "↓", "↑", "→"):
+        w = 40 if len(k) > 1 else 27
+        ui.button(c, x, BOT + 5, w, k, on=k == on)
+        x += w + 1
+
+
+@screen("51-terminal-wide", "Terminal on its side: 80 columns by 24 rows in a 4 x 8 face, for what will not wrap. Drawn here with 5 x 8 at 64 columns until that face exists.", TOOL)
+def terminal_wide(c):
+    d = Canvas(H, W)
+    d.rect(0, 0, H, 14)
+    d.text(4, 3, "pi@attic: htop", "smallb", Wh)
+    d.text(H - 4, 3, "64 x 27   10:41", "small", Wh, "r")
+    rows = ["  CPU[||||||||                 21.4%]  Tasks: 48, 91 thr; 1 run", "  Mem[|||||||||||||||     312M/924M]  Load average: 0.08 0.05", "  Swp[|                    2M/100M]  Uptime: 12 days, 03:18:44", "",
+            "  PID USER   PRI  NI  VIRT   RES S CPU% MEM%   TIME+  Command", " 1893 pi      20   0 41200 18024 S  6.0  1.9  1:04.12 meshlog", "  612 root    20   0 14220  6100 S  2.0  0.6  9:41.80 wpa_suppl",
+            " 2207 pi      20   0  8120  3204 R  1.3  0.3  0:00.41 htop", "  701 root    20   0 28110  9020 S  0.7  1.0  4:12.03 python3 w", "  398 root    20   0 18330  7224 S  0.0  0.8  0:21.55 systemd-j", "  645 avahi   20   0  6110  2901 S  0.0  0.3  0:58.17 avahi-dae",
+            "  731 root    20   0 12004  5510 S  0.0  0.6  0:01.92 sshd", " 2188 pi      20   0 12330  4412 S  0.0  0.5  0:00.08 sshd: pi@", "    1 root    20   0 33020  8100 S  0.0  0.9  0:14.36 init"]
+    for i, s in enumerate(rows):
+        yy = 18 + i * 10
+        if i == 4:
+            d.rect(0, yy - 1, H, 10)
+        d.text(0, yy, s[:64], "term5", Wh if i == 4 else B)
+        if i == 5:
+            d.invert(0, yy - 1, H, 10)
+    x = 0
+    for n, s in zip("1 2 3 4 5 6 7 8 9".split(), "Help Setup Search Filter Tree Sort Nice- Nice+ Kill".split()):
+        x = d.text(x, 228, "F" + n, "term5")
+        ww = len(s) * 5
+        d.rect(x, 226, ww, 12)
+        x = d.text(x, 228, s, "term5", Wh)
+    c.im = d.im.rotate(90, expand=True)
+
+
+@screen("52-ssh-hosts", "Saved hosts. A tick means the host key is known; keys live in the vault and never leave it.", TOOL)
+def hosts(c):
+    ui.title(c, "Hosts", ("wifi",), back=True)
+    rows = [("attic", "pi@192.168.4.10 · key “handos”", "check"), ("build", "me@build.example.org:2222", "check"), ("nas", "admin@192.168.4.2 · password", "check"),
+            ("ridge-gw", "root@10.8.0.5 · via attic", "alert"), ("USB serial", "115200 8N1", None), ("This device", "HandOS shell", None)]
+    for i, (a, b, ic) in enumerate(rows):
+        y = TOP + i * ROW
+        ui.row(c, y, a, b, sel=i == 0, bold=True)
+        if ic:
+            c.icon(act(ic), 214, y + 8, Wh if i == 0 else B)
+    ui.bar(c, "Connect", "New", right=("Keys",))
+
+
+@screen("53-host-key", "First contact with a host. The key is shown in full; a changed key gets a stronger warning and no default button.", TOOL)
+def hostkey(c):
+    hosts(c)
+    x, y, w = ui.dialog(c, "New host", "First time connecting to ridge-gw. Compare its key:", [("Cancel", {"default": True}), ("Trust", {})], extra=62)
+    for i, s in enumerate(("ED25519 SHA256:", "q7Yw2mXc0PZ5tB9dLkVh", "R1sGf8uNa3JeTi6WoQx4", "EbK")):
+        c.text(x + 14, y + 6 + i * 13, s, "term")
+
+
+# -- Tools ---------------------------------------------------------------------
+@screen("60-calculator", "Calculator. The physical keys do the typing, so the screen keeps the tape and the functions.", TOOL)
+def calc(c):
+    ui.title(c, "Calculator")
+    for i, (a, b) in enumerate((("299792458 / 868E6", "345.38"), ("ANS / 4", "86.35"), ("ANS × 0.97", "83.76"))):
+        c.text(8, TOP + 9 + i * 18, a, "small")
+        c.text(232, TOP + 8 + i * 18, b, "ui", align="r")
+    c.dots(8, 88, 224)
+    c.text(232, 98, "83.76", "num48", align="r")
+    c.rect(0, 146, W, 2)
+    k = ["sin", "cos", "tan", "x²", "√", "ln", "log", "eˣ", "1/x", "π", "(", ")", "AC", "÷", "×", "7", "8", "9", "−", "M+", "4", "5", "6", "+", "MR", "1", "2", "3", "=", "0"]
+    for i, s in enumerate(k):
+        x, y = 4 + (i % 5) * 47, 151 + (i // 5) * 22 + (0 if i < 10 else 1)
+        c.frame(x, y, 44, 20, 1, r=3, fill=B if s == "=" else Wh)
+        c.text(x + 22, y + 6, s, "uib" if s.isdigit() else "ui", Wh if s == "=" else B, "c")
+    ui.bar(c, "Copy", "Tape", right=("pop:Scientific",))
+
+
+@screen("61-clock", "Clock. Alarms, timer, stopwatch and world time behind four tabs.", TOOL)
+def clock(c):
+    ui.title(c, "Clock", ("alarm", "wifi"))
+    ui.tabs(c, TOP, ("World", "Alarm", "Timer", "Watch"), 0)
+    c.text(120, 62, "10:41", "num72", align="c")
+    c.text(120, 134, "Thursday 24 December · from GPS", "small", align="c")
+    for i, (a, b, t) in enumerate((("Oslo", "+1 h", "11:41"), ("New York", "−5 h", "05:41"), ("Tokyo", "+9 h", "19:41"), ("Auckland", "+13 h", "23:41"))):
+        y = 152 + i * ROW
+        c.dots(8, y, 224)
+        c.text(8, y + 13, a)
+        c.text(110, y + 14, b, "small", align="c")
+        c.text(232, y + 8, t, "num24", align="r")
+    ui.bar(c, "Add", right=("pop:24 h",))
+
+
+@screen("62-files", "Files. Card and internal store side by side; opening a file picks the right app.", TOOL)
+def files(c):
+    ui.title(c, "Files", ("sd", "wifi"))
+    c.text(8, TOP + 8, "Card / Maps", "smallb")
+    c.text(232, TOP + 8, "7 items", "small", align="r")
+    c.rect(0, TOP + 23, W, 1)
+    rows = [("areas", "folder", ""), ("tracks", "folder", ""), ("ferrow.hmap", "file", "8.4 MB"), ("north-coast.hmap", "file", "61 MB"), ("ridge walk.gpx", "file", "212 kB"), ("places.csv", "file", "4 kB"), ("style.toml", "file", "2 kB")]
+    for i, (a, ic, s) in enumerate(rows):
+        ui.row(c, TOP + 24 + i * 30, a, icon=ic, value=s or None, chev=ic == "folder", h=30, sel=i == 2)
+    ui.bar(c, "Open", "icon:menu", right=("pop:Card",))
+
+
+@screen("63-vault", "Vault. Passwords, SSH keys and one-time codes behind the PIN. The bar runs down with the code.", TOOL)
+def vault(c):
+    ui.title(c, "Vault", ("lock",))
+    ui.tabs(c, TOP, ("Codes", "Logins", "Keys"), 0)
+    for i, (a, b, k, f) in enumerate((("Forge", "me@example.org", "408 278", .7), ("Mail", "me@example.org", "775 825", .7), ("Bank", "Card reader", "228 460", .7), ("Attic", "root", "330 510", .7))):
+        y = TOP + 32 + i * 58
+        c.text(8, y + 6, a, "uib")
+        c.text(8, y + 24, b, "small")
+        c.text(232, y + 7, k, "num24", align="r")
+        ui.progress(c, 140, y + 36, 92, f, 6)
+        c.dots(8, y + 52, 224)
+    ui.bar(c, "Copy", "New", right=("icon:lock|Lock",))
+
+
+# -- Media ---------------------------------------------------------------------
+@screen("70-music", "Now playing (audio model). The progress line moves once a second: enough to see, cheap to draw.", MED)
+def music(c):
+    ui.title(c, "Music", ("wifi",))
+    c.frame(60, 34, 120, 120, 2)
+    for r in range(56, 0, -7):
+        c.d.ellipse((120 - r, 94 - r, 120 + r, 94 + r), fill=B if (r // 7) % 2 == 0 else Wh)
+    c.text(120, 166, "Slow Weather", "head", align="c", w=None)
+    c.text(120, 188, "The Paper Lanterns", "ui", align="c")
+    c.text(120, 205, "Lowlands · 3 of 11 · FLAC", "small", align="c")
+    ui.progress(c, 8, 224, 224, .37)
+    c.text(8, 237, "1:34", "small")
+    c.text(232, 237, "−2:41", "small", align="r")
+    for i, s in enumerate(("prev", "pause", "next")):
+        ui.button(c, 38 + i * 56, 250, 52, None, s, on=s == "pause", h=30)
+    ui.bar(c, "Library", "Queue", right=("icon:repeat",))
+
+
+@screen("71-recorder", "Recorder. A steady level meter, elapsed time and what is left on the card.", MED)
+def recorder(c):
+    ui.title(c, "Recorder", ("record",))
+    c.text(120, 44, "04:18", "num72", align="c")
+    c.text(120, 116, "Hut meeting 24 Dec · Opus 24 kbit/s", "small", align="c")
+    r = random.Random(3)
+    for i in range(56):
+        h = round(6 + 44 * abs(math.sin(i / 5)) * r.random() + 4 * r.random())
+        c.rect(8 + i * 4, 166 - h // 2, 2, h)
+    c.dots(8, 166, 224)
+    c.text(8, 200, "Left on card: 41 days", "small")
+    for i, (t, s) in enumerate((("02:10", "Gas bottle is new"), ("03:44", "Key is with the warden"))):
+        c.dots(8, 214 + i * 24, 224)
+        c.icon(act("star"), 8, 218 + i * 24)
+        c.text(30, 222 + i * 24, t, "smallb")
+        c.text(72, 222 + i * 24, s)
+    ui.bar(c, ("icon:stop|Stop", {"on": True}), "icon:pause", right=("icon:star|Mark",))
+
+
+@screen("72-reader", "Reader. A page is a page: no scrolling. Space turns it; the panel then settles to full black.", MED)
+def reader(c):
+    ui.title(c, "The Glass Ferry", ())
+    c.text(120, TOP + 14, "4", "readb", align="c")
+    c.text(120, TOP + 36, "The Tide Table", "readb", align="c")
+    c.para(12, TOP + 64, "    Nobody in Orrin owned a clock that agreed with another, so the town kept time by the ferry. When its bell came over the water the bakers opened and the school shut, and if there was fog, the day simply waited. Ida had the only tide table. She had ruled it herself, in pencil, on the back of a chart of some other sea.", 218, "read", 19, maxl=11)
+    c.rect(0, BOT, W, 1)
+    ui.progress(c, 8, BOT + 9, 224, .31, 6)
+    c.text(8, BOT + 21, "Page 62 of 201", "small")
+    c.text(232, BOT + 21, "12 min left in chapter", "small", align="r")
+
+
+@screen("73-pictures", "Pictures, the only place that uses the panel's four grey levels. Shown with the driver's exact mode after the page has settled.", MED)
+def pictures(c):
+    from PIL import Image
+    w, h = W, 236
+    im = Image.new("L", (w, h))
+    p = im.load()
+    r = random.Random(5)
+    ridge = [118 + 26 * math.sin(x / 31) + 12 * math.sin(x / 11 + 1) for x in range(w)]
+    ridge2 = [160 + 16 * math.sin(x / 40 + 2) + 6 * math.sin(x / 9) for x in range(w)]
+    for y in range(h):
+        for x in range(w):
+            v = 250 - 60 * (1 - y / 130) if y < 130 else 220
+            if (x - 178) ** 2 + (y - 48) ** 2 < 18 ** 2:
+                v = 255
+            if y > ridge[x]:
+                v = 150 - (y - ridge[x]) * .5 + 18 * math.sin((x + y) / 7)
+            if y > ridge2[x]:
+                v = 70 - (y - ridge2[x]) * .4 + 12 * math.sin(x / 5)
+            p[x, y] = max(0, min(255, int(v)))
+    pal = [0, 85, 170, 255]
+    e = [[float(p[x, y]) for x in range(w)] for y in range(h)]
+    for y in range(h):
+        for x in range(w):
+            o = e[y][x]
+            n = min(pal, key=lambda q: abs(q - o))
+            p[x, y] = n
+            d = (o - n) * .85
+            for dx, dy, k in ((1, 0, 7), (-1, 1, 3), (0, 1, 5), (1, 1, 1)):
+                if 0 <= x + dx < w and y + dy < h:
+                    e[y + dy][x + dx] += d * k / 16
+    c.gray_image(im, 0, TOP)
+    ui.title(c, "ridge.jpg", (), back=True)
+    c.rect(0, TOP + h, W, BOT - TOP - h, Wh)
+    c.text(8, TOP + h + 10, "2 of 14 · 22 Dec 2026, 15:06", "small")
+    ui.bar(c, "icon:back", "icon:forward", right=("icon:share|Send",))
+
+
+@screen("35-channel", "A channel. Shows what protects it in plain words, and who can read it.", COM)
+def channel(c):
+    ui.title(c, "Ridge group", ("mesh",), back=True)
+    c.icon(ui.app_icon("mesh"), 8, 30)
+    c.text(50, 33, "Ridge group", "head")
+    c.text(50, 53, "MeshCore · private channel", "small")
+    c.rect(0, 72, W, 1)
+    c.text(8, 80, "Who can read this", "smallb")
+    c.para(8, 95, "Anyone who has the channel key: 4 people you added. Repeaters pass it on but cannot read it.", 224, lead=15)
+    y = 146
+    for a, v in (("Key", "128-bit, made here"), ("Heard", "Today, 10:39"), ("Notify", "Vibrate"), ("Position", "Not shared")):
+        c.dots(8, y, 224)
+        c.text(8, y + 11, a, "smallb")
+        ui.popup(c, 74, y + 11, v) if a in ("Notify", "Position") else c.text(74, y + 11, v)
+        y += 28
+    c.dots(8, y, 224)
+    ui.bar(c, "Invite", "New key…", right=("Leave",))
+
+
+@screen("44-map-areas", "Saved areas. Size, age and source of each; Update fetches only what changed.", NAV)
+def areas(c):
+    ui.title(c, "Saved areas", ("sd", "wifi"), back=True)
+    rows = [("Ferrow and the lake", "8.4 MB · 12 Dec 2026", "check"), ("North coast", "61 MB · 3 Nov 2026", "check"), ("Ridge walk", "Downloading, 62 %", None), ("World overview", "Built in · zoom 0 to 5", "lock")]
+    for i, (a, b, ic) in enumerate(rows):
+        y = TOP + i * 40
+        ui.row(c, y, a, b, h=40, sel=i == 0, bold=True)
+        if ic:
+            c.icon(act(ic), 216, y + 11, Wh if i == 0 else B)
+        if i == 2:
+            ui.progress(c, 142, y + 20, 88, .62)
+    y = TOP + 172
+    c.text(8, y, "Card", "smallb")
+    ui.progress(c, 44, y, 188, .32, 9)
+    c.text(8, y + 18, "Maps 69 MB · other 9.8 GB · free 21 GB", "small")
+    c.text(8, y + 44, "Map data © OpenStreetMap contributors,", "small")
+    c.text(8, y + 57, "available under the Open Database Licence", "small")
+    ui.bar(c, "Update", "icon:trash", right=("New area",))
+
+
+@screen("64-sync", "Sync with a computer. Both sides list what will change before anything does; a full backup is made first.", TOOL)
+def sync(c):
+    ui.title(c, "Sync", ("usb",))
+    c.icon(ui.app_icon("sync"), 8, 32)
+    c.text(50, 35, "With “workbench”", "uib")
+    c.text(50, 52, "USB · last Wed 21:14", "small")
+    c.rect(0, 72, W, 1)
+    for i, (a, u, d, on) in enumerate((("Calendar", "3", "1", 1), ("Contacts", "0", "2", 1), ("Tasks", "4", "0", 1), ("Notes", "1", "1", 1), ("Tracks", "1", "0", 1), ("Vault", "", "", 0))):
+        y = 90 + i * 27
+        ui.checkbox(c, 8, y + 6, on)
+        c.text(30, y + 8, a)
+        if on:
+            c.text(150, y + 8, u, "ui", align="r")
+            c.text(210, y + 8, d, "ui", align="r")
+        else:
+            c.text(210, y + 9, "Never leaves", "small", align="r")
+        c.dots(8, y + 26, 224)
+    c.text(150, 79, "Send", "smallb", align="r")
+    c.text(210, 79, "Get", "smallb", align="r")
+    c.text(8, 262, "Backup kept: 7 days, 4 weeks", "small")
+    ui.bar(c, ("Sync now", {"default": True, "w": 84}), right=("Restore…",))
+
+
+@screen("74-game", "Games carry over from Orpheus: 4096, Solitaire, Blocks, Bricks and Salvo, re-laid for this screen.", MED)
+def game(c):
+    ui.title(c, "4096", ())
+    c.text(8, 32, "Score", "smallb")
+    c.text(8, 45, "3,268", "num24")
+    c.text(232, 32, "Best", "smallb", align="r")
+    c.text(232, 45, "12,804", "num24", align="r")
+    g = [[2, 4, 0, 2], [16, 8, 4, 0], [64, 32, 8, 2], [256, 128, 32, 4]]
+    for j, r in enumerate(g):
+        for i, v in enumerate(r):
+            x, y = 14 + i * 54, 72 + j * 53
+            if not v:
+                c.pat(x, y, 50, 49, "p12")
+                continue
+            dark = v >= 128
+            c.frame(x, y, 50, 49, 2 if v >= 16 else 1, r=5, fill=B if dark else Wh)
+            f = "num24" if v < 1000 else "head"
+            c.text(x + 25, y + 16, str(v), f, Wh if dark else B, "c")
+    ui.bar(c, "New", "Undo", right=("Scores",))

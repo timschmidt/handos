@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="recorder" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<title>recorder</title>
+<rect x="12" y="3" width="8" height="15" rx="4" fill="none" stroke="currentColor" stroke-width="2"/>
+<path d="M25.0 15.0A9 9 0 0 1 7.0 15.0" stroke="currentColor" stroke-width="2"/>
+<polyline points="16,24 16,28" stroke="currentColor" stroke-width="2"/>
+<polyline points="11,28 21,28" stroke="currentColor" stroke-width="2"/>
+</svg>

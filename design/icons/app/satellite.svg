@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="satellite" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<title>satellite</title>
+<circle cx="16" cy="16" r="3" fill="currentColor" stroke="currentColor" stroke-width="2"/>
+<circle cx="16" cy="16" r="9" fill="none" stroke="currentColor" stroke-width="2"/>
+<polyline points="16,2 16,7" stroke="currentColor" stroke-width="2"/>
+<polyline points="16,25 16,30" stroke="currentColor" stroke-width="2"/>
+<polyline points="2,16 7,16" stroke="currentColor" stroke-width="2"/>
+<polyline points="25,16 30,16" stroke="currentColor" stroke-width="2"/>
+</svg>

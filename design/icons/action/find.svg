@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="find" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<title>find</title>
+<circle cx="7" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="2"/>
+<polyline points="10,10 14,14" stroke="currentColor" stroke-width="2"/>
+</svg>

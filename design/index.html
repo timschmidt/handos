@@ -1,0 +1,77 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HandOS design packet</title><link rel="icon" href="logo/handos-mark-small.svg"><style>:root{color-scheme:light}*{box-sizing:border-box}body{margin:0;background:#f3f2ee;color:#151515;font:16px/1.5 "DejaVu Sans",Verdana,sans-serif}
+main{max-width:1320px;margin:0 auto;padding:32px 20px 80px}header{display:flex;gap:20px;align-items:center}header img{width:72px}h1{margin:0;font-size:32px}h2{margin:56px 0 4px;padding-top:12px;border-top:3px solid #151515;font-size:22px}
+p{max-width:70ch}nav{display:flex;flex-wrap:wrap;gap:6px 18px;margin:20px 0}a{color:inherit}.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:28px 24px;margin-top:20px}
+figure{margin:0}figure img{display:block;width:240px;height:320px;image-rendering:pixelated;background:#fff;outline:1px solid #bbb}figcaption{font-size:13px;margin-top:8px;max-width:250px}figcaption b{display:block;font-size:14px}
+.w{display:block;width:100%;height:auto;margin-top:16px;background:#fff}.s{overflow-x:auto}.s img{max-width:none;image-rendering:pixelated}</style></head><body><main>
+<header><img src="logo/handos-mark.svg" alt=""><div><h1>HandOS design packet</h1>240 × 320, one bit. The rules are in <a href="README.md">README.md</a>.</div></header><nav>
+<a href="#system">System</a><a href="#organiser">Organiser</a><a href="#communication">Communication</a><a href="#maps">Maps</a><a href="#tools">Tools</a><a href="#media">Media</a><a href="#navigation">Navigation</a><a href="#keys">Keys</a><a href="#components">Components</a><a href="#type">Type</a><a href="#icons">Icons</a></nav>
+<img class="w" src="sheets/device.png" alt="Four HandOS screens drawn on the T-Deck Pro">
+<h2 id="system">System</h2><div class="g">
+<figure><img src="screens/01-boot.png" alt="boot" loading="lazy"><figcaption><b>01-boot</b>Start-up. Shown while the panel does its one factory refresh, so it is also the reference image for that refresh.</figcaption></figure>
+<figure><img src="screens/02-launcher.png" alt="launcher" loading="lazy"><figcaption><b>02-launcher</b>Home on the audio model. Four by four, one page per category. Type a letter to jump; the badge counts unread messages. Apps whose hardware is not fitted are absent, so the 4G model shows Phone and not Music.</figcaption></figure>
+<figure><img src="screens/03-lock.png" alt="lock" loading="lazy"><figcaption><b>03-lock</b>Standby. The panel keeps this image with no power, so it shows what is worth a glance. Private items are never drawn here.</figcaption></figure>
+<figure><img src="screens/04-quick-panel.png" alt="quick panel" loading="lazy"><figcaption><b>04-quick-panel</b>Quick panel. Swipe down from the title bar or hold sym. Radios are switched here, never buried.</figcaption></figure>
+<figure><img src="screens/05-menu.png" alt="menu" loading="lazy"><figcaption><b>05-menu</b>Menu. Tap the title tab or press sym. Every item has a letter: sym then the letter does it without opening the menu.</figcaption></figure>
+<figure><img src="screens/06-dialog.png" alt="dialog" loading="lazy"><figcaption><b>06-dialog</b>A question. The safe answer has the focus; Enter takes it, Back is the same as Cancel.</figcaption></figure>
+<figure><img src="screens/07-find.png" alt="find" loading="lazy"><figcaption><b>07-find</b>Find. Searches every app&#x27;s records and the map index as you type; results are grouped by app.</figcaption></figure>
+<figure><img src="screens/08-symbols.png" alt="symbols" loading="lazy"><figcaption><b>08-symbols</b>Symbol sheet. Tap sym twice in any text field. It holds what the keycaps lack; the shown letter types the symbol.</figcaption></figure>
+<figure><img src="screens/09-settings.png" alt="settings" loading="lazy"><figcaption><b>09-settings</b>Settings. One flat list, eight rows a page; each row shows its present value.</figcaption></figure>
+<figure><img src="screens/10-radios.png" alt="radios" loading="lazy"><figcaption><b>10-radios</b>Radios. Every transmitter in one place, with what it is doing and what it costs.</figcaption></figure>
+<figure><img src="screens/11-setup.png" alt="setup" loading="lazy"><figcaption><b>11-setup</b>First start. Five steps, all skippable except the radio region, without which LoRa stays off.</figcaption></figure>
+<figure><img src="screens/12-battery.png" alt="battery" loading="lazy"><figcaption><b>12-battery</b>Power. Real numbers from the fuel gauge; the estimate names the load it assumes.</figcaption></figure>
+<figure><img src="screens/13-usb.png" alt="usb" loading="lazy"><figcaption><b>13-usb</b>USB connected. Charging is the default; the card is only handed to the computer on request.</figcaption></figure>
+<figure><img src="screens/14-crash.png" alt="crash" loading="lazy"><figcaption><b>14-crash</b>Something failed. One app stops, the system does not. Plain words first, details for the bug report below.</figcaption></figure>
+<figure><img src="screens/15-night.png" alt="night" loading="lazy"><figcaption><b>15-night</b>Night. The same screens inverted, chosen by hand or by the light sensor. Costs more panel wear, so it is not the default.</figcaption></figure>
+<figure><img src="screens/16-notification.png" alt="notification" loading="lazy"><figcaption><b>16-notification</b>A message arrives. The banner covers the title bar and one line below it for 5 s. It never moves the content and never takes the focus.</figcaption></figure>
+<figure><img src="screens/17-wifi.png" alt="wifi" loading="lazy"><figcaption><b>17-wifi</b>Joining a network. The password is visible as typed: the keyboard is small and the screen is private.</figcaption></figure>
+<figure><img src="screens/18-alarm.png" alt="alarm" loading="lazy"><figcaption><b>18-alarm</b>An alarm. It wakes the device from standby, vibrates and, on the audio model, sounds. Any key snoozes; Stop needs a tap or S.</figcaption></figure>
+<figure><img src="screens/19-no-card.png" alt="no card" loading="lazy"><figcaption><b>19-no-card</b>Empty and missing states. One picture, one sentence of cause, one action. Everything that works without the card keeps working.</figcaption></figure>
+</div>
+<h2 id="organiser">Organiser</h2><div class="g">
+<figure><img src="screens/20-calendar-day.png" alt="calendar day" loading="lazy"><figcaption><b>20-calendar-day</b>Day view. Hours scroll by whole rows. Free hours collapse when a day would not fit.</figcaption></figure>
+<figure><img src="screens/21-calendar-month.png" alt="calendar month" loading="lazy"><figcaption><b>21-calendar-month</b>Month. Bars under a date show morning, midday and evening; the picked day is listed below.</figcaption></figure>
+<figure><img src="screens/22-event-edit.png" alt="event edit" loading="lazy"><figcaption><b>22-event-edit</b>Editing an event. No Save button: closing keeps it, Undo is in the menu.</figcaption></figure>
+<figure><img src="screens/23-contacts.png" alt="contacts" loading="lazy"><figcaption><b>23-contacts</b>Contacts. Typing filters at once: the look-up line is always ready. Right column: how to reach them.</figcaption></figure>
+<figure><img src="screens/24-contact.png" alt="contact" loading="lazy"><figcaption><b>24-contact</b>One person, every way to reach them. Only the ways this device can use now are offered as buttons.</figcaption></figure>
+<figure><img src="screens/25-tasks.png" alt="tasks" loading="lazy"><figcaption><b>25-tasks</b>Tasks. Space ticks the focused one. A dot marks what is late.</figcaption></figure>
+<figure><img src="screens/26-notes.png" alt="notes" loading="lazy"><figcaption><b>26-notes</b>Notes. First line is the title. A lock marks private notes: listed as “Private” until unlocked.</figcaption></figure>
+<figure><img src="screens/27-note-edit.png" alt="note edit" loading="lazy"><figcaption><b>27-note-edit</b>A note. Plain text on ruled lines, saved as it is typed. The caret stops blinking after 5 s so the panel can rest.</figcaption></figure>
+</div>
+<h2 id="communication">Communication</h2><div class="g">
+<figure><img src="screens/30-messages.png" alt="messages" loading="lazy"><figcaption><b>30-messages</b>Messages. One inbox for mesh and SMS; the icon says how each one travels.</figcaption></figure>
+<figure><img src="screens/31-conversation.png" alt="conversation" loading="lazy"><figcaption><b>31-conversation</b>A conversation. Delivery is stated in words: sent, heard by a repeater, or delivered.</figcaption></figure>
+<figure><img src="screens/32-nodes.png" alt="nodes" loading="lazy"><figcaption><b>32-nodes</b>Who is out there. Sorted by when they were last heard; bars show the signal of the last packet.</figcaption></figure>
+<figure><img src="screens/33-phone.png" alt="phone" loading="lazy"><figcaption><b>33-phone</b>Phone (4G model). Digits come from the number keys without alt; tapping works too.</figcaption></figure>
+<figure><img src="screens/34-call.png" alt="call" loading="lazy"><figcaption><b>34-call</b>In a call. The largest target ends it. The rest of the system stays usable; the title bar then shows the call.</figcaption></figure>
+<figure><img src="screens/35-channel.png" alt="channel" loading="lazy"><figcaption><b>35-channel</b>A channel. Shows what protects it in plain words, and who can read it.</figcaption></figure>
+</div>
+<h2 id="maps">Maps</h2><div class="g">
+<figure><img src="screens/40-map.png" alt="map" loading="lazy"><figcaption><b>40-map</b>Map. Drag pans at 30 fps from ready-made 1-bit tiles; plus and minus on the O and I keys zoom. Attribution is always visible.</figcaption></figure>
+<figure><img src="screens/41-map-download.png" alt="map download" loading="lazy"><figcaption><b>41-map-download</b>Save an area. The size, and the source&#x27;s own permission for offline use, are stated before anything is fetched.</figcaption></figure>
+<figure><img src="screens/42-gps.png" alt="gps" loading="lazy"><figcaption><b>42-gps</b>Satellites. For when a fix is slow: shows what is heard, so “go outside” is a fact and not a guess.</figcaption></figure>
+<figure><img src="screens/43-track.png" alt="track" loading="lazy"><figcaption><b>43-track</b>Recording a track. Large numbers for walking pace; the track is written to the card every ten seconds.</figcaption></figure>
+<figure><img src="screens/44-map-areas.png" alt="map areas" loading="lazy"><figcaption><b>44-map-areas</b>Saved areas. Size, age and source of each; Update fetches only what changed.</figcaption></figure>
+</div>
+<h2 id="tools">Tools</h2><div class="g">
+<figure><img src="screens/50-terminal.png" alt="terminal" loading="lazy"><figcaption><b>50-terminal</b>Terminal. 40 columns by 21 rows at 6 x 12; the strip holds the keys a shell needs and the keyboard lacks.</figcaption></figure>
+<figure><img src="screens/51-terminal-wide.png" alt="terminal wide" loading="lazy"><figcaption><b>51-terminal-wide</b>Terminal on its side: 80 columns by 24 rows in a 4 x 8 face, for what will not wrap. Drawn here with 5 x 8 at 64 columns until that face exists.</figcaption></figure>
+<figure><img src="screens/52-ssh-hosts.png" alt="ssh hosts" loading="lazy"><figcaption><b>52-ssh-hosts</b>Saved hosts. A tick means the host key is known; keys live in the vault and never leave it.</figcaption></figure>
+<figure><img src="screens/53-host-key.png" alt="host key" loading="lazy"><figcaption><b>53-host-key</b>First contact with a host. The key is shown in full; a changed key gets a stronger warning and no default button.</figcaption></figure>
+<figure><img src="screens/60-calculator.png" alt="calculator" loading="lazy"><figcaption><b>60-calculator</b>Calculator. The physical keys do the typing, so the screen keeps the tape and the functions.</figcaption></figure>
+<figure><img src="screens/61-clock.png" alt="clock" loading="lazy"><figcaption><b>61-clock</b>Clock. Alarms, timer, stopwatch and world time behind four tabs.</figcaption></figure>
+<figure><img src="screens/62-files.png" alt="files" loading="lazy"><figcaption><b>62-files</b>Files. Card and internal store side by side; opening a file picks the right app.</figcaption></figure>
+<figure><img src="screens/63-vault.png" alt="vault" loading="lazy"><figcaption><b>63-vault</b>Vault. Passwords, SSH keys and one-time codes behind the PIN. The bar runs down with the code.</figcaption></figure>
+<figure><img src="screens/64-sync.png" alt="sync" loading="lazy"><figcaption><b>64-sync</b>Sync with a computer. Both sides list what will change before anything does; a full backup is made first.</figcaption></figure>
+</div>
+<h2 id="media">Media</h2><div class="g">
+<figure><img src="screens/70-music.png" alt="music" loading="lazy"><figcaption><b>70-music</b>Now playing (audio model). The progress line moves once a second: enough to see, cheap to draw.</figcaption></figure>
+<figure><img src="screens/71-recorder.png" alt="recorder" loading="lazy"><figcaption><b>71-recorder</b>Recorder. A steady level meter, elapsed time and what is left on the card.</figcaption></figure>
+<figure><img src="screens/72-reader.png" alt="reader" loading="lazy"><figcaption><b>72-reader</b>Reader. A page is a page: no scrolling. Space turns it; the panel then settles to full black.</figcaption></figure>
+<figure><img src="screens/73-pictures.png" alt="pictures" loading="lazy"><figcaption><b>73-pictures</b>Pictures, the only place that uses the panel&#x27;s four grey levels. Shown with the driver&#x27;s exact mode after the page has settled.</figcaption></figure>
+<figure><img src="screens/74-game.png" alt="game" loading="lazy"><figcaption><b>74-game</b>Games carry over from Orpheus: 4096, Solitaire, Blocks, Bricks and Salvo, re-laid for this screen.</figcaption></figure>
+</div>
+<h2 id="navigation">Navigation</h2><img class="w" src="sheets/navigation.svg" alt="Navigation">
+<h2 id="keys">Keys</h2><img class="w" src="sheets/keyboard.svg" alt="Keys">
+<h2 id="components">Components</h2><div class="s"><img src="sheets/components.png" alt="Components"></div>
+<h2 id="type">Type and fills</h2><div class="s"><img src="sheets/type-and-fills.png" alt="Type and fills"></div>
+<h2 id="icons">Icons</h2><div class="s"><img src="sheets/icons.png" alt="Icons"></div></main></body></html>

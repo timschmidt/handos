@@ -1,0 +1,316 @@
+"""System screens. All names, numbers and messages are invented."""
+import icons as I
+import ui
+from px import B, BOT, Canvas, F, H, ROW, ROWC, TITLE, TOP, W, Wh
+
+SCREENS = {}
+
+
+def screen(name, note, group="System"):
+    def deco(fn):
+        SCREENS[name] = (fn, note, group)
+        return fn
+    return deco
+
+
+LAUNCH = [("calendar", "Calendar"), ("contacts", "Contacts"), ("tasks", "Tasks"), ("notes", "Notes"),
+          ("messages", "Messages"), ("pictures", "Pictures"), ("maps", "Maps"), ("terminal", "Terminal"),
+          ("files", "Files"), ("music", "Music"), ("recorder", "Recorder"), ("reader", "Reader"),
+          ("calculator", "Calculator"), ("clock", "Clock"), ("vault", "Vault"), ("settings", "Settings")]
+
+
+@screen("01-boot", "Start-up. Shown while the panel does its one factory refresh, so it is also the reference image for that refresh.")
+def boot(c):
+    c.icon(I.png(I.HAND, 32, 4), 52, 66)
+    c.text(120, 214, "HandOS", "num24", align="c")
+    c.text(120, 246, "0.1.0", "small", align="c")
+    ui.progress(c, 60, 282, 120, .4)
+
+
+@screen("02-launcher", "Home on the audio model. Four by four, one page per category. Type a letter to jump; the badge counts unread messages. Apps whose hardware is not fitted are absent, so the 4G model shows Phone and not Music.")
+def launcher(c, sel=7):
+    ui.title(c, "HandOS", ("message", "mesh", "wifi"))
+    for i, (ic, lab) in enumerate(LAUNCH):
+        x, y = (i % 4) * 60, TOP + (i // 4) * 66
+        if i == sel:
+            c.rrect(x + 2, y + 2, 56, 62, 5)
+        ink = Wh if i == sel else B
+        c.icon(ui.app_icon(ic), x + 14, y + 8, ink)
+        c.text(x + 30, y + 48, lab, "small", ink, "c")
+        if ic == "messages":
+            c.d.ellipse((x + 37, y + 3, x + 53, y + 19), fill=B, outline=Wh, width=2)
+            c.text(x + 45, y + 7, "3", "smallb", Wh, "c")
+    ui.bar(c, "icon:find|Find", right=("pop:All",))
+
+
+@screen("03-lock", "Standby. The panel keeps this image with no power, so it shows what is worth a glance. Private items are never drawn here.")
+def lock(c):
+    c.text(120, 34, "10:41", "num72", align="c")
+    c.text(120, 112, "Thursday 24 December", "uib", align="c")
+    c.rect(16, 138, 208, 2)
+    c.icon(ui.app_icon("calendar"), 16, 152)
+    c.text(58, 154, "11:30  Lunch with Priya", "uib")
+    c.text(58, 172, "Café Lindqvist · in 49 min", "small")
+    c.icon(ui.app_icon("messages"), 16, 196)
+    c.text(58, 198, "3 new messages", "uib")
+    c.text(58, 216, "Ridge group, Sam", "small")
+    c.dots(16, 244, 208)
+    c.icon(I.status("alarm"), 16, 254)
+    c.text(34, 256, "Fri 07:00", "small")
+    ui.status_row(c, 224, 255, ("mesh",), clock="72 %")
+    c.icon(ui.act("lock"), 112, 276)
+    c.text(120, 300, "Press space to unlock", "small", align="c")
+
+
+@screen("04-quick-panel", "Quick panel. Swipe down from the title bar or hold sym. Radios are switched here, never buried.")
+def quick(c):
+    launcher(c, None)
+    ui.scrim(c, TITLE)
+    ui.title(c, "HandOS", ("message", "mesh", "wifi"))
+    c.rect(0, TOP, W, 216, Wh)
+    tiles = [("wifi", "Wi-Fi", "Attic", 1), ("bluetooth", "Bluetooth", "Off", 0), ("mesh", "Mesh", "14 near", 1),
+             ("gps", "GPS", "Off", 0), ("night", "Night", "Off", 0), ("mute", "Silent", "Off", 0)]
+    for i, (ic, a, b, on) in enumerate(tiles):
+        x, y = 6 + (i % 3) * 77, TOP + 8 + (i // 3) * 58
+        c.frame(x, y, 74, 52, 1, r=5, fill=B if on else Wh)
+        ink = Wh if on else B
+        c.icon(I.cells(0) if ic == "cell" else I.status(ic), x + 8, y + 7, ink)
+        c.text(x + 8, y + 24, a, "ui", ink, w=64)
+        c.text(x + 8, y + 38, b, "small", ink)
+    y = TOP + 130
+    c.text(8, y, "Screen light", "ui")
+    ui.slider(c, 100, y - 3, 130, .35)
+    y += 26
+    c.text(8, y, "Volume", "ui")
+    ui.slider(c, 100, y - 3, 130, .6)
+    y += 20
+    c.rect(0, y, W, 1)
+    ui.button(c, 6, y + 7, 72, "Lock", "lock")
+    ui.button(c, 83, y + 7, 74, "Clean")
+    ui.button(c, 162, y + 7, 72, "Sleep")
+    c.rect(0, TOP + 215, W, 2)
+
+
+@screen("05-menu", "Menu. Tap the title tab or press sym. Every item has a letter: sym then the letter does it without opening the menu.")
+def menu(c):
+    import screens_apps as A
+    A.note_edit(c)
+    ui.menu(c, [[("New note", "N"), ("Duplicate", "D"), ("Delete note…", "X")],
+                [("Find in note", "F"), ("Send by mesh…", "S"), ("Copy all", "C")],
+                [("Category…", "K"), ("Private", "P")]], sel=4, w=164)
+
+
+@screen("06-dialog", "A question. The safe answer has the focus; Enter takes it, Back is the same as Cancel.")
+def dialog(c):
+    import screens_apps as A
+    A.notes(c)
+    ui.dialog(c, "Delete note", "Delete “Antenna lengths”? It stays in Trash for 30 days.",
+              [("Cancel", {"default": True}), ("Delete", {})], "alert")
+
+
+@screen("07-find", "Find. Searches every app's records and the map index as you type; results are grouped by app.")
+def find(c):
+    ui.title(c, "Find")
+    ui.field(c, 8, TOP + 7, 224, "ridge", True, 26)
+    y = TOP + 40
+    for head, rows in (("Contacts", [("Ridge Repeater", "Mesh node · 4.2 km", "person")]),
+                       ("Messages", [("Ridge group", "Sam: on the ridge by noon", "send")]),
+                       ("Calendar", [("Ridge walk", "Sat 26 Dec, 09:00", "file")]),
+                       ("Maps", [("Ridge Road", "1.1 km north-east", "pin")])):
+        y = ui.section(c, y, head)
+        for i, (a, b, ic) in enumerate(rows):
+            ui.row(c, y - 1, a, b, icon=ic, sel=head == "Contacts", rule=False)
+            y += 36
+    ui.bar(c, "Open", right=("pop:All apps",))
+
+
+@screen("08-symbols", "Symbol sheet. Tap sym twice in any text field. It holds what the keycaps lack; the shown letter types the symbol.")
+def symbols(c):
+    import screens_apps as A
+    A.terminal(c)
+    y0 = 160
+    c.rect(0, y0, W, H - y0, Wh)
+    c.rect(0, y0, W, 2)
+    grid = ["= % & < > [ ] { } |".split(), "~ ` \\ ^ € £ ° § • ©".split(), "→ ← ↑ ↓ … – « » ¿ ¡".split()]
+    keys = ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"]
+    for r, line in enumerate(grid):
+        for i, s in enumerate(line):
+            x, y = i * 24, y0 + 6 + r * 38
+            sel = r == 0 and i == 9
+            c.frame(x + 1, y, 22, 35, 1, r=3, fill=B if sel else Wh)
+            ink = Wh if sel else B
+            F["head"].draw(c.d, x + 12 - F["head"].width(s) // 2, y + 6, s, ink)
+            if i < len(keys[r]):
+                c.text(x + 12, y + 25, keys[r][i], "small", ink, "c")
+    y = y0 + 122
+    c.rect(0, y, W, 1)
+    x = 5
+    for k in ("Esc", "Tab", "Ctrl", "←", "↓", "↑", "→"):
+        w = 40 if len(k) > 1 else 26
+        ui.button(c, x, y + 6, w, k)
+        x += w + 1 if len(k) == 1 else w + 2
+
+
+@screen("09-settings", "Settings. One flat list, eight rows a page; each row shows its present value.")
+def settings(c):
+    ui.title(c, "Settings")
+    rows = [("Radios", "Wi-Fi, mesh on", "satellite"), ("Display", "30 fps, normal", None), ("Sound & haptics", "Volume 60 %", None),
+            ("Keys & touch", "English", None), ("Power", "72 %, 5 days left", None), ("Security", "PIN, 5 min", None),
+            ("Storage", "SD 21 GB free", None), ("Date & time", "From GPS", None)]
+    ic = ["layers", "edit", "play", "keyboard", "alert", "lock", "folder", "repeat"]
+    for i, (a, b, _) in enumerate(rows):
+        ui.row(c, TOP + i * ROW, a, b, icon=ic[i], sel=i == 0, chev=True)
+    ui.scrollbar(c, 0, .66)
+    ui.bar(c, "icon:find|Find", right=("pop:Device",))
+
+
+@screen("10-radios", "Radios. Every transmitter in one place, with what it is doing and what it costs.")
+def radios(c):
+    ui.title(c, "Radios", back=True)
+    rows = [("Wi-Fi", "Attic · 192.168.4.23", 1), ("Bluetooth", "Off", 0), ("LoRa mesh", "MeshCore · 869.6 MHz · 14 nodes", 1),
+            ("Cellular", "Not fitted (audio model)", None), ("GPS", "Off · last fix 09:12", 0)]
+    for i, (a, b, on) in enumerate(rows):
+        ui.row(c, TOP + 35 + i * ROW, a, b, toggle=on, sel=False)
+    ui.row(c, TOP, "Aeroplane mode", toggle=False, bold=True)
+    c.rect(0, TOP + 33, W, 2)
+    y = TOP + 35 + 5 * ROW + 8
+    c.text(8, y, "Power used by radios today", "smallb")
+    for i, (n, v) in enumerate((("LoRa", .52), ("Wi-Fi", .31), ("GPS", .12))):
+        c.text(8, y + 15 + i * 13, n, "small")
+        ui.progress(c, 60, y + 15 + i * 13, 140, v)
+        c.text(232, y + 15 + i * 13, f"{round(v * 100)}%", "small", align="r")
+    ui.bar(c, "Region…", "Details")
+
+
+@screen("11-setup", "First start. Five steps, all skippable except the radio region, without which LoRa stays off.")
+def setup(c):
+    c.icon(I.png(I.HAND, 32), 8, 10)
+    c.text(48, 14, "Radio region", "head")
+    c.text(48, 34, "Step 3 of 5", "small")
+    c.rect(0, 50, W, 2)
+    c.para(8, 62, "LoRa rules differ by country. HandOS will not transmit until you choose.", 224)
+    for i, (a, b) in enumerate((("Europe 868", "869.4–869.65 MHz, 10 % duty"), ("North America 915", "902–928 MHz"),
+                                ("Australia, NZ 915", "915–928 MHz"), ("Receive only", "Never transmits"))):
+        y = 116 + i * 38
+        if i == 0:
+            c.frame(6, y - 2, 228, 36, 2, r=5)
+        ui.radio(c, 14, y + 9, i == 0)
+        c.text(36, y + 5, a, "uib")
+        c.text(36, y + 20, b, "small")
+    ui.bar(c, "Back", right=(("Next", {"default": True, "w": 64}),))
+
+
+@screen("12-battery", "Power. Real numbers from the fuel gauge; the estimate names the load it assumes.")
+def battery(c):
+    ui.title(c, "Power", back=True)
+    c.text(10, 36, "72%", "num48")
+    c.text(134, 40, "5 days 4 h", "uib")
+    c.text(134, 56, "at today's use", "small")
+    c.text(134, 72, "3.91 V   −8 mA", "small")
+    c.rect(0, 92, W, 1)
+    c.text(8, 100, "Last 48 hours", "smallb")
+    x0, y0, w, h = 30, 116, 200, 76
+    c.frame(x0, y0, w, h)
+    for i, s in enumerate(("100", "50", "0")):
+        c.text(26, y0 + i * (h - 8) // 2, s, "small", align="r")
+    c.dots(x0, y0 + h // 2, w)
+    v = [38, 34, 30, 28, 27, 26, 24, 22, 40, 62, 84, 98, 97, 95, 94, 93, 90, 88, 86, 85, 84, 82, 78, 74, 72]
+    p = [(x0 + 1 + round(i * (w - 3) / (len(v) - 1)), y0 + h - 2 - round((h - 4) * q / 100)) for i, q in enumerate(v)]
+    for (xa, ya), (xb, yb) in zip(p, p[1:]):
+        for x in range(xa, xb):
+            yy = ya + (yb - ya) * (x - xa) // max(1, xb - xa)
+            c.pat(x, yy, 1, y0 + h - 1 - yy, "p25")
+    c.line(p, 2)
+    c.text(30, 196, "Tue", "small")
+    c.text(130, 196, "Wed", "small", align="c")
+    c.text(230, 196, "Now", "small", align="r")
+    ui.row(c, 211, "Battery saver", "At 15 %: radios off, 15 fps", toggle=True)
+    ui.row(c, 244, "Storage mode…", "Cuts the battery; USB wakes it", chev=True, rule=False)
+    ui.bar(c, "Use by app")
+
+
+@screen("13-usb", "USB connected. Charging is the default; the card is only handed to the computer on request.")
+def usb(c):
+    launcher(c, None)
+    x, y, w = ui.dialog(c, "USB connected", "", [("Cancel", {}), ("Use", {"default": True})], extra=112)
+    for i, (a, b) in enumerate((("Charge only", "Computer sees nothing"), ("Sync and developer", "Backup, install, console"),
+                                ("Card reader", "The computer owns the SD card"))):
+        yy = y - 8 + i * 38
+        ui.radio(c, x + 14, yy + 10, i == 1)
+        c.text(x + 36, yy + 6, a, "uib")
+        c.text(x + 36, yy + 21, b, "small")
+
+
+@screen("14-crash", "Something failed. One app stops, the system does not. Plain words first, details for the bug report below.")
+def crash(c):
+    ui.title(c, "Maps stopped")
+    c.icon(ui.app_icon("maps"), 10, 34)
+    c.para(52, 36, "Maps hit an error and was closed. Your track was saved up to 10:40.", 180)
+    c.rect(0, 96, W, 1)
+    c.text(8, 104, "For a bug report", "smallb")
+    for i, s in enumerate(("map/tile.rs:214", "arena full: 1,572,864 B", "tile 14/8514/5504", "build 0.1.0+3f2a91c",
+                           "task maps  core 1", "saved as crash-0007")):
+        c.text(8, 122 + i * 14, s, "term")
+    c.para(8, 218, "The report holds no messages, contacts or positions.", 224, "small", 13)
+    ui.bar(c, ("Reopen", {"default": True}), "Home", right=("Save to card",))
+
+
+@screen("15-night", "Night. The same screens inverted, chosen by hand or by the light sensor. Costs more panel wear, so it is not the default.")
+def night(c):
+    settings(c)
+    c.invert(0, 0, W, H)
+
+
+@screen("16-notification", "A message arrives. The banner covers the title bar and one line below it for 5 s. It never moves the content and never takes the focus.")
+def notif(c):
+    import screens_apps as A
+    A.calendar_day(c)
+    c.rect(0, 0, W, 44)
+    c.icon(I.status("message"), 8, 9, Wh)
+    c.text(28, 8, "Ridge group", "uib", Wh)
+    c.text(232, 9, "now", "small", Wh, "r")
+    c.text(28, 26, "Sam: at the hut, 2 °C and clear", "ui", Wh, w=204)
+    c.rect(0, 44, W, 2, Wh)
+
+
+@screen("17-wifi", "Joining a network. The password is visible as typed: the keyboard is small and the screen is private.")
+def wifi(c):
+    ui.title(c, "Wi-Fi", back=True)
+    ui.row(c, TOP, "Wi-Fi", toggle=True, bold=True)
+    c.rect(0, TOP + 32, W, 2)
+    for i, (a, b, n, lk) in enumerate((("Attic", "Connected", 4, 1), ("Harbour Guest", "Open", 3, 0), ("lindqvist-5", "Saved", 2, 1), ("Printer 4F", "WPA2", 2, 1), ("ridge-hut", "WPA3", 1, 1))):
+        y = TOP + 34 + i * ROW
+        ui.row(c, y, a, b, bold=i == 0)
+        c.icon(I.cells(n), 220, y + 10)
+        if lk:
+            c.icon(I.status("lock"), 203, y + 10)
+    x, y, w = ui.dialog(c, "Join ridge-hut", "Password", [("Cancel", {}), ("Join", {"default": True})], extra=30, y=150)
+    ui.field(c, x + 12, y - 2, w - 24, "cold-boots-7", True, 26)
+
+
+@screen("18-alarm", "An alarm. It wakes the device from standby, vibrates and, on the audio model, sounds. Any key snoozes; Stop needs a tap or S.")
+def alarm(c):
+    c.rect(0, 0, W, H)
+    c.icon(I.png(I.STATUS_BELL, 32, 2), 88, 26, Wh)
+    c.text(120, 104, "07:00", "num72", Wh, "c")
+    c.text(120, 180, "Ridge walk", "head", Wh, "c")
+    c.text(120, 204, "Sat 26 Dec · Meet at the pier", "ui", Wh, "c")
+    c.frame(8, 236, 108, 44, 2, Wh, 6)
+    c.text(62, 254, "Snooze 9 min", "uib", Wh, "c")
+    c.rrect(124, 236, 108, 44, 6, Wh)
+    c.text(178, 254, "Stop", "uib", B, "c")
+    c.text(120, 298, "72 %  ·  2 °C at the hut, 06:40", "small", Wh, "c")
+
+
+@screen("19-no-card", "Empty and missing states. One picture, one sentence of cause, one action. Everything that works without the card keeps working.")
+def nocard(c):
+    ui.title(c, "Maps", ("gps", "mesh"))
+    im = I.png(I.CARD, 32, 2)
+    c.icon(im, 88, 62)
+    c.text(120, 142, "No card", "head", align="c")
+    y = 168
+    for ln in ("Saved areas live on the microSD card.", "The world overview still works."):
+        c.text(120, y, ln, "ui", align="c")
+        y += 18
+    ui.button(c, 58, 218, 124, "Show overview", default=True, h=30)
+    ui.bar(c, "icon:locate", "icon:find", right=("Storage…",))

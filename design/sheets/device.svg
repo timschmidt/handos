@@ -1,0 +1,393 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1810 740" font-family="DejaVu Sans, Verdana, sans-serif"><rect width="1810" height="740" fill="#f3f2ee"/><rect x="20" y="20" width="420" height="700" rx="40" fill="#c9ccc9"/><rect x="26" y="26" width="408" height="484" rx="34" fill="#dfe1de"/><rect x="63" y="50" width="334" height="444" fill="#eceae3"/><image x="65" y="52" width="330" height="440" href="data:image/png;base64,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" style="image-rendering:pixelated"/><rect x="46.0" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="61.8" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">Q</text>
+<text x="61.8" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">#</text>
+<rect x="83.4" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="99.1" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">W</text>
+<text x="99.1" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">1</text>
+<rect x="120.8" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="136.5" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">E</text>
+<text x="136.5" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">2</text>
+<rect x="158.2" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="173.9" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">R</text>
+<text x="173.9" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">3</text>
+<rect x="195.6" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="211.3" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">T</text>
+<text x="211.3" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">(</text>
+<rect x="232.9" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="248.7" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">Y</text>
+<text x="248.7" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">)</text>
+<rect x="270.3" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="286.1" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">U</text>
+<text x="286.1" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">_</text>
+<rect x="307.7" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="323.5" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">I</text>
+<text x="323.5" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">-</text>
+<rect x="345.1" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="360.9" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">O</text>
+<text x="360.9" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">+</text>
+<rect x="382.5" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="398.2" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">P</text>
+<text x="398.2" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">@</text>
+<rect x="46.0" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="61.8" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">A</text>
+<text x="61.8" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">*</text>
+<rect x="83.4" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="99.1" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">S</text>
+<text x="99.1" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">4</text>
+<rect x="120.8" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="136.5" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">D</text>
+<text x="136.5" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">5</text>
+<rect x="158.2" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="173.9" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">F</text>
+<text x="173.9" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">6</text>
+<rect x="195.6" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="211.3" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">G</text>
+<text x="211.3" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">/</text>
+<rect x="232.9" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="248.7" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">H</text>
+<text x="248.7" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">:</text>
+<rect x="270.3" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="286.1" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">J</text>
+<text x="286.1" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">;</text>
+<rect x="307.7" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="323.5" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">K</text>
+<text x="323.5" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">&#x27;</text>
+<rect x="345.1" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="360.9" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">L</text>
+<text x="360.9" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">&quot;</text>
+<rect x="382.5" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="398.2" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">⌫</text>
+<rect x="46.0" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="61.8" y="622.9" font-size="13" font-weight="600" fill="#fff" text-anchor="middle">alt</text>
+<rect x="83.4" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="99.1" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">Z</text>
+<text x="99.1" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">7</text>
+<rect x="120.8" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="136.5" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">X</text>
+<text x="136.5" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">8</text>
+<rect x="158.2" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="173.9" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">C</text>
+<text x="173.9" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">9</text>
+<rect x="195.6" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="211.3" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">V</text>
+<text x="211.3" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">?</text>
+<rect x="232.9" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="248.7" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">B</text>
+<text x="248.7" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">!</text>
+<rect x="270.3" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="286.1" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">N</text>
+<text x="286.1" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">,</text>
+<rect x="307.7" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="323.5" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">M</text>
+<text x="323.5" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">.</text>
+<rect x="345.1" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="360.9" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">$</text>
+<text x="360.9" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">vol</text>
+<rect x="382.5" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="398.2" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">⏎</text>
+<rect x="102.1" y="640" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="117.8" y="662.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">⇧</text>
+<rect x="139.5" y="640" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="155.2" y="662.9" font-size="13" font-weight="600" fill="#fff" text-anchor="middle">mic</text>
+<text x="155.2" y="650.2" font-size="11" fill="#cfcfcf" text-anchor="middle">0</text>
+<rect x="176.9" y="640" width="106.3" height="31" rx="9" fill="#1b1b1b"/>
+<text x="230.0" y="662.9" font-size="13" font-weight="600" fill="#fff" text-anchor="middle"></text>
+<path d="M210.9 653.95v8h38.3v-8" stroke="#fff" stroke-width="2" fill="none"/>
+<rect x="289.0" y="640" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="304.8" y="662.9" font-size="13" font-weight="600" fill="#fff" text-anchor="middle">sym</text>
+<rect x="326.4" y="640" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="342.2" y="662.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">⇧</text><rect x="470" y="20" width="420" height="700" rx="40" fill="#c9ccc9"/><rect x="476" y="26" width="408" height="484" rx="34" fill="#dfe1de"/><rect x="513" y="50" width="334" height="444" fill="#eceae3"/><image x="515" y="52" width="330" height="440" href="data:image/png;base64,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" style="image-rendering:pixelated"/><rect x="496.0" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="511.8" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">Q</text>
+<text x="511.8" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">#</text>
+<rect x="533.4" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="549.1" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">W</text>
+<text x="549.1" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">1</text>
+<rect x="570.8" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="586.5" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">E</text>
+<text x="586.5" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">2</text>
+<rect x="608.2" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="623.9" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">R</text>
+<text x="623.9" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">3</text>
+<rect x="645.6" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="661.3" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">T</text>
+<text x="661.3" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">(</text>
+<rect x="682.9" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="698.7" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">Y</text>
+<text x="698.7" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">)</text>
+<rect x="720.3" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="736.1" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">U</text>
+<text x="736.1" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">_</text>
+<rect x="757.7" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="773.5" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">I</text>
+<text x="773.5" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">-</text>
+<rect x="795.1" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="810.9" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">O</text>
+<text x="810.9" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">+</text>
+<rect x="832.5" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="848.3" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">P</text>
+<text x="848.3" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">@</text>
+<rect x="496.0" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="511.8" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">A</text>
+<text x="511.8" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">*</text>
+<rect x="533.4" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="549.1" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">S</text>
+<text x="549.1" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">4</text>
+<rect x="570.8" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="586.5" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">D</text>
+<text x="586.5" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">5</text>
+<rect x="608.2" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="623.9" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">F</text>
+<text x="623.9" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">6</text>
+<rect x="645.6" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="661.3" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">G</text>
+<text x="661.3" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">/</text>
+<rect x="682.9" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="698.7" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">H</text>
+<text x="698.7" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">:</text>
+<rect x="720.3" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="736.1" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">J</text>
+<text x="736.1" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">;</text>
+<rect x="757.7" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="773.5" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">K</text>
+<text x="773.5" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">&#x27;</text>
+<rect x="795.1" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="810.9" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">L</text>
+<text x="810.9" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">&quot;</text>
+<rect x="832.5" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="848.3" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">⌫</text>
+<rect x="496.0" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="511.8" y="622.9" font-size="13" font-weight="600" fill="#fff" text-anchor="middle">alt</text>
+<rect x="533.4" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="549.1" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">Z</text>
+<text x="549.1" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">7</text>
+<rect x="570.8" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="586.5" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">X</text>
+<text x="586.5" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">8</text>
+<rect x="608.2" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="623.9" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">C</text>
+<text x="623.9" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">9</text>
+<rect x="645.6" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="661.3" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">V</text>
+<text x="661.3" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">?</text>
+<rect x="682.9" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="698.7" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">B</text>
+<text x="698.7" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">!</text>
+<rect x="720.3" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="736.1" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">N</text>
+<text x="736.1" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">,</text>
+<rect x="757.7" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="773.5" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">M</text>
+<text x="773.5" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">.</text>
+<rect x="795.1" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="810.9" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">$</text>
+<text x="810.9" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">vol</text>
+<rect x="832.5" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="848.3" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">⏎</text>
+<rect x="552.1" y="640" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="567.8" y="662.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">⇧</text>
+<rect x="589.5" y="640" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="605.2" y="662.9" font-size="13" font-weight="600" fill="#fff" text-anchor="middle">mic</text>
+<text x="605.2" y="650.2" font-size="11" fill="#cfcfcf" text-anchor="middle">0</text>
+<rect x="626.9" y="640" width="106.3" height="31" rx="9" fill="#1b1b1b"/>
+<text x="680.0" y="662.9" font-size="13" font-weight="600" fill="#fff" text-anchor="middle"></text>
+<path d="M660.9 653.95v8h38.3v-8" stroke="#fff" stroke-width="2" fill="none"/>
+<rect x="739.0" y="640" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="754.8" y="662.9" font-size="13" font-weight="600" fill="#fff" text-anchor="middle">sym</text>
+<rect x="776.4" y="640" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="792.2" y="662.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">⇧</text><rect x="920" y="20" width="420" height="700" rx="40" fill="#c9ccc9"/><rect x="926" y="26" width="408" height="484" rx="34" fill="#dfe1de"/><rect x="963" y="50" width="334" height="444" fill="#eceae3"/><image x="965" y="52" width="330" height="440" href="data:image/png;base64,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" style="image-rendering:pixelated"/><rect x="946.0" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="961.8" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">Q</text>
+<text x="961.8" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">#</text>
+<rect x="983.4" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="999.1" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">W</text>
+<text x="999.1" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">1</text>
+<rect x="1020.8" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1036.5" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">E</text>
+<text x="1036.5" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">2</text>
+<rect x="1058.2" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1073.9" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">R</text>
+<text x="1073.9" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">3</text>
+<rect x="1095.6" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1111.3" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">T</text>
+<text x="1111.3" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">(</text>
+<rect x="1132.9" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1148.7" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">Y</text>
+<text x="1148.7" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">)</text>
+<rect x="1170.3" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1186.1" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">U</text>
+<text x="1186.1" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">_</text>
+<rect x="1207.7" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1223.5" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">I</text>
+<text x="1223.5" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">-</text>
+<rect x="1245.1" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1260.9" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">O</text>
+<text x="1260.9" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">+</text>
+<rect x="1282.5" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1298.3" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">P</text>
+<text x="1298.3" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">@</text>
+<rect x="946.0" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="961.8" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">A</text>
+<text x="961.8" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">*</text>
+<rect x="983.4" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="999.1" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">S</text>
+<text x="999.1" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">4</text>
+<rect x="1020.8" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1036.5" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">D</text>
+<text x="1036.5" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">5</text>
+<rect x="1058.2" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1073.9" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">F</text>
+<text x="1073.9" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">6</text>
+<rect x="1095.6" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1111.3" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">G</text>
+<text x="1111.3" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">/</text>
+<rect x="1132.9" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1148.7" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">H</text>
+<text x="1148.7" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">:</text>
+<rect x="1170.3" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1186.1" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">J</text>
+<text x="1186.1" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">;</text>
+<rect x="1207.7" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1223.5" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">K</text>
+<text x="1223.5" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">&#x27;</text>
+<rect x="1245.1" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1260.9" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">L</text>
+<text x="1260.9" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">&quot;</text>
+<rect x="1282.5" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1298.3" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">⌫</text>
+<rect x="946.0" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="961.8" y="622.9" font-size="13" font-weight="600" fill="#fff" text-anchor="middle">alt</text>
+<rect x="983.4" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="999.1" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">Z</text>
+<text x="999.1" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">7</text>
+<rect x="1020.8" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1036.5" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">X</text>
+<text x="1036.5" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">8</text>
+<rect x="1058.2" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1073.9" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">C</text>
+<text x="1073.9" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">9</text>
+<rect x="1095.6" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1111.3" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">V</text>
+<text x="1111.3" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">?</text>
+<rect x="1132.9" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1148.7" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">B</text>
+<text x="1148.7" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">!</text>
+<rect x="1170.3" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1186.1" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">N</text>
+<text x="1186.1" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">,</text>
+<rect x="1207.7" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1223.5" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">M</text>
+<text x="1223.5" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">.</text>
+<rect x="1245.1" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1260.9" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">$</text>
+<text x="1260.9" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">vol</text>
+<rect x="1282.5" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1298.3" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">⏎</text>
+<rect x="1002.1" y="640" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1017.8" y="662.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">⇧</text>
+<rect x="1039.5" y="640" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1055.2" y="662.9" font-size="13" font-weight="600" fill="#fff" text-anchor="middle">mic</text>
+<text x="1055.2" y="650.2" font-size="11" fill="#cfcfcf" text-anchor="middle">0</text>
+<rect x="1076.9" y="640" width="106.3" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1130.0" y="662.9" font-size="13" font-weight="600" fill="#fff" text-anchor="middle"></text>
+<path d="M1110.9 653.95v8h38.3v-8" stroke="#fff" stroke-width="2" fill="none"/>
+<rect x="1189.0" y="640" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1204.8" y="662.9" font-size="13" font-weight="600" fill="#fff" text-anchor="middle">sym</text>
+<rect x="1226.4" y="640" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1242.2" y="662.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">⇧</text><rect x="1370" y="20" width="420" height="700" rx="40" fill="#c9ccc9"/><rect x="1376" y="26" width="408" height="484" rx="34" fill="#dfe1de"/><rect x="1413" y="50" width="334" height="444" fill="#eceae3"/><image x="1415" y="52" width="330" height="440" href="data:image/png;base64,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" style="image-rendering:pixelated"/><rect x="1396.0" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1411.8" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">Q</text>
+<text x="1411.8" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">#</text>
+<rect x="1433.4" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1449.1" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">W</text>
+<text x="1449.1" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">1</text>
+<rect x="1470.8" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1486.5" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">E</text>
+<text x="1486.5" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">2</text>
+<rect x="1508.2" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1523.9" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">R</text>
+<text x="1523.9" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">3</text>
+<rect x="1545.6" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1561.3" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">T</text>
+<text x="1561.3" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">(</text>
+<rect x="1582.9" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1598.7" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">Y</text>
+<text x="1598.7" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">)</text>
+<rect x="1620.3" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1636.1" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">U</text>
+<text x="1636.1" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">_</text>
+<rect x="1657.7" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1673.5" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">I</text>
+<text x="1673.5" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">-</text>
+<rect x="1695.1" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1710.9" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">O</text>
+<text x="1710.9" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">+</text>
+<rect x="1732.5" y="520" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1748.3" y="542.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">P</text>
+<text x="1748.3" y="530.2" font-size="11" fill="#cfcfcf" text-anchor="middle">@</text>
+<rect x="1396.0" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1411.8" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">A</text>
+<text x="1411.8" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">*</text>
+<rect x="1433.4" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1449.1" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">S</text>
+<text x="1449.1" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">4</text>
+<rect x="1470.8" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1486.5" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">D</text>
+<text x="1486.5" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">5</text>
+<rect x="1508.2" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1523.9" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">F</text>
+<text x="1523.9" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">6</text>
+<rect x="1545.6" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1561.3" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">G</text>
+<text x="1561.3" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">/</text>
+<rect x="1582.9" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1598.7" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">H</text>
+<text x="1598.7" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">:</text>
+<rect x="1620.3" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1636.1" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">J</text>
+<text x="1636.1" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">;</text>
+<rect x="1657.7" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1673.5" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">K</text>
+<text x="1673.5" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">&#x27;</text>
+<rect x="1695.1" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1710.9" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">L</text>
+<text x="1710.9" y="570.2" font-size="11" fill="#cfcfcf" text-anchor="middle">&quot;</text>
+<rect x="1732.5" y="560" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1748.3" y="582.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">⌫</text>
+<rect x="1396.0" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1411.8" y="622.9" font-size="13" font-weight="600" fill="#fff" text-anchor="middle">alt</text>
+<rect x="1433.4" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1449.1" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">Z</text>
+<text x="1449.1" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">7</text>
+<rect x="1470.8" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1486.5" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">X</text>
+<text x="1486.5" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">8</text>
+<rect x="1508.2" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1523.9" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">C</text>
+<text x="1523.9" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">9</text>
+<rect x="1545.6" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1561.3" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">V</text>
+<text x="1561.3" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">?</text>
+<rect x="1582.9" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1598.7" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">B</text>
+<text x="1598.7" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">!</text>
+<rect x="1620.3" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1636.1" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">N</text>
+<text x="1636.1" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">,</text>
+<rect x="1657.7" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1673.5" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">M</text>
+<text x="1673.5" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">.</text>
+<rect x="1695.1" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1710.9" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">$</text>
+<text x="1710.9" y="610.2" font-size="11" fill="#cfcfcf" text-anchor="middle">vol</text>
+<rect x="1732.5" y="600" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1748.3" y="622.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">⏎</text>
+<rect x="1452.1" y="640" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1467.8" y="662.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">⇧</text>
+<rect x="1489.5" y="640" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1505.2" y="662.9" font-size="13" font-weight="600" fill="#fff" text-anchor="middle">mic</text>
+<text x="1505.2" y="650.2" font-size="11" fill="#cfcfcf" text-anchor="middle">0</text>
+<rect x="1526.9" y="640" width="106.3" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1580.0" y="662.9" font-size="13" font-weight="600" fill="#fff" text-anchor="middle"></text>
+<path d="M1560.9 653.95v8h38.3v-8" stroke="#fff" stroke-width="2" fill="none"/>
+<rect x="1639.0" y="640" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1654.8" y="662.9" font-size="13" font-weight="600" fill="#fff" text-anchor="middle">sym</text>
+<rect x="1676.4" y="640" width="31.5" height="31" rx="9" fill="#1b1b1b"/>
+<text x="1692.2" y="662.9" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">⇧</text></svg>

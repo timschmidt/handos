@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="clock" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<title>clock</title>
+<circle cx="16" cy="16" r="12" fill="none" stroke="currentColor" stroke-width="2"/>
+<polyline points="16,8 16,16 22,19" stroke="currentColor" stroke-width="2"/>
+</svg>

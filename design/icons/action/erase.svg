@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="erase" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<title>erase</title>
+<polygon points="1,8 5,3 15,3 15,13 5,13" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<polyline points="7.5,6 11.5,10" stroke="currentColor" stroke-width="1.5"/>
+<polyline points="11.5,6 7.5,10" stroke="currentColor" stroke-width="1.5"/>
+</svg>

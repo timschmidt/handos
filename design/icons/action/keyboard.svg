@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="keyboard" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<title>keyboard</title>
+<rect x="1" y="4" width="14" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<polyline points="4,7 5,7" stroke="currentColor" stroke-width="1.5"/>
+<polyline points="8,7 8.5,7" stroke="currentColor" stroke-width="1.5"/>
+<polyline points="11,7 12,7" stroke="currentColor" stroke-width="1.5"/>
+<polyline points="5,10 11,10" stroke="currentColor" stroke-width="1.5"/>
+</svg>

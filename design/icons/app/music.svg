@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="music" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<title>music</title>
+<polyline points="12,24 12,6 26,4 26,22" stroke="currentColor" stroke-width="2"/>
+<polyline points="12,11 26,9" stroke="currentColor" stroke-width="2"/>
+<circle cx="9" cy="24" r="3" fill="currentColor" stroke="currentColor" stroke-width="2"/>
+<circle cx="23" cy="22" r="3" fill="currentColor" stroke="currentColor" stroke-width="2"/>
+</svg>

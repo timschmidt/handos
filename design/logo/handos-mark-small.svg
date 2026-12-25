@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="HandOS" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<title>HandOS</title>
+<rect x="4" y="5" width="2" height="7" rx="0.5" fill="currentColor"/>
+<rect x="7" y="2" width="2" height="10" rx="0.5" fill="currentColor"/>
+<rect x="10" y="1" width="2" height="11" rx="0.5" fill="currentColor"/>
+<rect x="13" y="4" width="2" height="8" rx="0.5" fill="currentColor"/>
+<rect x="4" y="8" width="11" height="7" rx="2" fill="currentColor"/>
+<polyline points="5,12 2,9" stroke="currentColor" stroke-width="2"/>
+<rect x="8" y="10" width="3" height="3" rx="0" fill="#fff"/>
+</svg>

@@ -1,0 +1,5 @@
+/target
+/captures
+*.osm.pbf
+*.hmap
+__pycache__/

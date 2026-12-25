@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="menu" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<title>menu</title>
+<polyline points="3,4 13,4" stroke="currentColor" stroke-width="2"/>
+<polyline points="3,8 13,8" stroke="currentColor" stroke-width="2"/>
+<polyline points="3,12 13,12" stroke="currentColor" stroke-width="2"/>
+</svg>

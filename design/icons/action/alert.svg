@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="alert" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<title>alert</title>
+<polygon points="8,1.5 15,14 1,14" fill="none" stroke="currentColor" stroke-width="2"/>
+<polyline points="8,6 8,9" stroke="currentColor" stroke-width="2"/>
+<polyline points="8,11.5 8,11.8" stroke="currentColor" stroke-width="2"/>
+</svg>

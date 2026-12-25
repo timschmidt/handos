@@ -1,0 +1,61 @@
+# HandOS design tokens. The one source for sizes, fills and timings: the
+# mock-up generator reads this file, and the firmware's `hand-ui` build script
+# is to read the same file, so the two cannot drift apart.
+
+[screen]
+width = 240
+height = 320
+dpi = 129            # 3.1" diagonal; 5.1 px per mm
+
+[layout]             # px
+title_bar = 22
+command_bar = 34
+content = 264        # = 8 rows = 11 compact rows = 4 launcher rows
+row = 33             # touch and keys
+row_compact = 24     # keys first; Settings > Display > Density
+launcher_cell_w = 60
+launcher_cell_h = 66
+margin = 8
+gap = 4
+radius = 4           # buttons, dialogs
+radius_tab = 5       # the title tab
+hairline = 1
+rule = 2             # title rule, focus ring, dialog frame
+
+[touch]              # px
+target_min = 34      # 6.7 mm, both ways
+slop = 6             # hit area grows by this around small controls
+drag_start = 8       # movement that turns a tap into a drag
+
+[icons]              # px, square
+app = 32
+action = 16
+status = 12
+
+[fills]              # black share; never used behind text
+p50 = "scrim, disabled"
+p25 = "water, selected range"
+p12 = "parks, weekend columns"
+hatch = "buildings, busy time"
+lines = "area being fetched"
+
+[levels]             # panel grey levels, pictures only
+black = 0
+dark = 1
+light = 2
+white = 3
+
+[motion]             # ms unless stated
+frame = 33           # one display slot at the 30 FPS preset
+response_max = 50    # key or touch to first changed pixel
+slide = 132          # 4 frames: menu, sheet
+press = 66           # 2 frames: a button stays inverted at least this long
+toast = 2500
+hold = 500           # long press
+caret_blink = 500
+caret_blink_for = 5000   # then the caret stays solid, so the panel can sleep
+settle = 1500        # static black reaches its full depth (measured)
+
+[contrast]
+text_min_stroke = 1  # px, at 12 px and larger
+motion_text_min = 12 # px; smaller text is hidden while content is dragged

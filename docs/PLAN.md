@@ -1,0 +1,363 @@
+# HandOS development plan
+
+HandOS turns the LilyGO T-Deck Pro into a pocket organiser in the spirit of Palm OS: instant, legible, keyboard and touch, days of battery. It adds what the hardware allows today: offline maps, an SSH terminal and mesh messaging. It takes its working method and most of its hardware-independent code from Orpheus, and its display from the `uc8253` driver.
+
+The design packet is part of this plan: [`design/`](../design/) (open `index.html`; rules in `README.md`).
+
+## Read these first
+
+- **OpenStreetMap's own tile servers forbid offline downloads.** Their policy says "Offline use is not permitted" for `tile.openstreetmap.org`, and also forbids bulk download from their vector server. Offline maps are still fully possible with OpenStreetMap *data* from another host. The plan does that (see Maps).
+- **The display driver uses too much internal memory for this product.** Its fast kernels take 214 KB of instruction RAM and its engine 49 KB, about half of the chip's 512 KB. Wi-Fi and Bluetooth will not fit beside that. Shrinking the kernels is the first engineering task, before any app.
+- **One radio, one mesh at a time.** The SX1262 listens to one modulation at once, so MeshCore, Reticulum and Meshtastic cannot be heard together. The owner picks the active network. Reticulum can also run over Wi-Fi at the same time as another network uses LoRa.
+- **The two T-Deck Pro models differ.** The 4G modem and the audio DAC share the same pins, so a device has cellular or sound output, never both. HandOS detects which.
+- **Nothing here has been run on the device yet.** Hardware facts come from the vendor's V1.0 schematic and source code; display figures come from the driver project's measurements.
+
+## Decisions (settled 2026-12-24)
+
+- **D-1 Map source.** Build the tool that makes map files from an OpenStreetMap extract. Hosting is decided later; until then the device takes files from the card or from an address its owner sets.
+- **D-2 Meshtastic.** MeshCore from its MIT sources. Meshtastic later, clean-room from public documentation, off by default at build time.
+- **D-3 Reticulum.** High priority: our own implementation of the protocol, written from scratch. The author states that the protocol is public domain and may be implemented independently under any licence. Only his source code and manual are licensed. Rules that follow are under Mesh.
+- **D-4 Licence.** MIT OR Apache-2.0.
+- **D-5 LoRa region.** Off until chosen in setup. The bench is in the US: 902-928 MHz. Before the first transmission I check that the radio module is the high-band version and ask you to confirm the antenna.
+- **D-6 Orpheus.** A starting point only. HandOS is a separate project and vendors, changes or merges Orpheus code as it needs. A crate that needs little or no change may stay a dependency.
+- **D-7 Hardware scope.** The bench unit only, for now. Other revisions and models are recorded but not built or tested.
+- **D-8 Repository.** Public, `github.com/timschmidt/handos`.
+- **D-9 Bench and display driver.** Both belong to this project now. No lock with another project is needed; a lock file still stops two of our own tools from colliding.
+- **D-10 SIM and paid services.** Tested with a SIM you supply; no calls or messages without your number and permission.
+
+## What 1.0 contains
+
+- **System:** launcher, menus, quick panel, global Find, notifications, lock, night mode, settings, first-start setup, signed updates, crash reports, backup.
+- **Organiser:** Calendar, Contacts, Tasks, Notes, with categories, private records, alarms and desktop sync.
+- **Communication:** Messages (Reticulum, MeshCore and SMS in one inbox), Phone on the 4G model.
+- **Maps:** offline vector maps, online browsing, search, position, tracks, waypoints, mesh contacts.
+- **Terminal:** SSH, USB serial and a local shell.
+- **Tools and media:** Files, Vault (passwords, keys, one-time codes), Clock, Calculator, Reader, Pictures, Recorder, Games, Sensors; Music on the audio model.
+- **All fitted hardware in use,** with a hardware test page that proves it.
+
+After 1.0: Mail, CalDAV and CardDAV, Meshtastic, installable apps (WebAssembly), USB HID and MIDI from Orpheus, route planning.
+
+Not planned: running Palm OS programs, a web browser, camera, Bluetooth audio (the chip has only Bluetooth Low Energy), a magnetic compass (no magnetometer; heading comes from GPS movement).
+
+Order of importance when goals conflict: never lose the owner's data; never transmit unlawfully; respond at once; last for days; then features.
+
+## Hardware
+
+### Main facts
+
+- ESP32-S3, two cores, 512 KB SRAM, 16 MB flash, 8 MB PSRAM on a *quad* SPI bus (slower than octal; the octal pins carry the shared SPI bus).
+- E-paper 240 × 320, UC8253, about 129 dpi. The driver sustains 30 frames a second with new content visible after 25.7 ms.
+- Display, SD card and LoRa share one SPI bus: SCK 36, MOSI 33, MISO 47; selects 34, 48 and 3. Display DC 35, busy 37.
+- All sensors share one I2C bus: SDA 13, SCL 14.
+- No real-time clock chip and no 32 kHz crystal, so the clock drifts in sleep and is lost without battery.
+- No power button. BOOT is a usable side key; RST is a hard reset.
+- USB flashing/console and USB device modes share one port: while the device acts as a card reader, the debug link is gone.
+
+### Parts and what uses them
+
+- **Touch** CST328 or CST3530 (0x1A, interrupt 12): all of the UI; identified at start-up.
+- **Keyboard** TCA8418 (0x34, interrupt 15), backlight 42: typing, wake from sleep.
+- **LoRa** SX1262 (enable 46, reset 4, interrupt 5, busy 6): mesh, spectrum view, PC radio-modem mode.
+- **GPS** u-blox MIA-M10Q (enable 39, RX 44, TX 43, pulse 1) with its own backup cell: maps, tracks, time.
+- **Wi-Fi and Bluetooth LE** (in the chip): network, sync, phone companion, BLE keyboards.
+- **Cellular** A7682E, 4G model (enable 41, power key 40, UART 10/11, ring 7, reset 9, DTR 8): data by PPP, SMS, voice.
+- **Audio** PCM5102A, audio model (I2S 7/8/9): Music, alarms, screen reader.
+- **Microphone** PDM (17/18): Recorder and voice notes on both models.
+- **Motion** BHI260AP (0x28, interrupt 21): steps, raise to wake, orientation. Needs a vendor firmware blob; its licence must allow shipping.
+- **Haptics**: motor on GPIO 2 (V1.0) or DRV2605 (0x5A, V1.1).
+- **Light** LTR-553 (0x23): V1.0 only; night mode and keyboard light.
+- **Screen light** PWM 45: V1.1 only.
+- **Power** BQ25896 charger (0x6B) and BQ27220 gauge (0x55): battery page, charge limits, storage mode.
+- **SD card**: maps, media, backups. **USB**: sync, serial, card reader.
+
+### Differences between boards
+
+- V1.0 has no reset line to the panel: a stuck panel needs its power removed for about 10 s. V1.1 resets it on GPIO 16.
+- Touch reset is GPIO 45 on V1.0 and 38 on V1.1. GPIO 45 is the screen light on V1.1 and 38 is a sensor supply on V1.0. **So the revision must be known before either pin is driven.**
+- Detection: probe 0x5A first (present means V1.1), then 0x23 (present means V1.0). If neither answers, leave both pins alone and ask the owner in setup.
+- Model detection (4G or audio): enable modem power and look for an answer on its UART, before driving the audio pins. Store the result.
+
+### To verify on the bench, in this order
+
+1. Which revision and model the bench unit is. I believe V1.0, unconfirmed.
+2. V1.1 schematic, read in full.
+3. Whether the SX1262 module is the low- or high-band version, and what the antenna fits.
+4. Whether battery temperature is really unmeasured, as the schematic suggests. If so, HandOS caps the charge current.
+5. Whether storage mode (battery disconnected in the charger) can be left without USB.
+6. Sleep current of the bare board. A vendor photo shows 0.34 mA.
+7. Licence and size of the BHI260AP firmware.
+8. Sleep-clock drift over 12 hours, warm and cold.
+
+## Architecture
+
+### Toolchain
+
+- Rust, `no_std`, Embassy, as Orpheus and the display driver. The installed Xtensa compiler is 1.90; current `esp-hal` 1.3 needs 1.100, so updating is the first step.
+- Target set: `esp-hal` 1.3, `esp-rtos` 0.5 (sleep support), `esp-radio` (0.18 stable, or 1.0 when released), `embassy-net` 0.9, `trouble-host` for BLE, `sunset` 0.6 for SSH.
+- The display driver is pinned to `esp-hal` 1.1.2 and must be moved up. Fallback: stay on 1.1.2 with `esp-radio` 0.18.
+- All versions are locked. Upgrades are their own work packages, checked on the device.
+
+### Crates
+
+- `hand-ui`: drawing, text, widgets, layout. Forked from `orpheus-ui`, which is fixed to a 128 × 128 colour screen. Reads `design/tokens.toml`.
+- `hand-apps`: every screen, behind service traits, no hardware access. Same `Screen`, `Nav` and resume-record pattern as Orpheus.
+- `hand-pim`: records, store, search, recurrence, import and export.
+- `hand-map`: tile format, projection, drawing, name index. Shared by device and PC tool.
+- `hand-term`: terminal state and shell. `hand-mesh`: common message model plus MeshCore. `hand-rns`: our Reticulum implementation, usable on its own.
+- `hand-vault`: key derivation and encrypted records.
+- `hand-board`: pins, revision detection, drivers, bus arbiters.
+- `fw`: the firmware: tasks and wiring only. `sim`: desktop and browser simulator. `xtask`: every developer command. `handsync`: PC sync tool.
+- **Taken from Orpheus, vendored and changed where useful:** file system (FAT and exFAT), settings, books, images, one-time codes, codecs, DSP, player, library index, metadata, recorder, speech, update, USB, games (Bricks and Salvo need a new layout).
+- **Left behind:** chip support, demand pager, Bluetooth module, FM radio, tape.
+- The existing `t-deck-async-drivers-rs` is a reference for sensor, GPS and keyboard drivers; each is reviewed before reuse.
+
+### Tasks and cores
+
+- **Core 0:** Wi-Fi, BLE, network, mesh, modem, storage, audio, PIM store.
+- **Core 1:** input, UI and display, so that no radio can delay a frame.
+- Tasks talk through fixed-size channels. The UI never waits on storage or network: it shows cached data and is told when more arrives.
+- Each app runs as a state machine inside the UI task; long work runs in services that outlive the screen.
+
+### Shared buses
+
+- SPI has one owner task with three priorities: display uploads, LoRa interrupts, SD transfers. SD work is cut into chunks of at most 2 ms. A display upload takes about 4 ms of each 33 ms, so the bus is mostly free.
+- I2C has one owner at 400 kHz; touch and keyboard go first. Chips that stop answering are reset and reported, never waited for.
+
+### Memory
+
+Budgets, checked by the build and measured on the device:
+
+- Display: at most 64 KB instruction RAM and 49 KB data.
+- Radios: at most 150 KB internal, with Wi-Fi and BLE both on. If that fails, only one of them runs at a time.
+- UI, services and stacks: at most 130 KB internal. The rest is reserve, at least 40 KB.
+- PSRAM: maps 2.5 MB, terminals 0.5 MB, app work area 1.5 MB, audio and codecs 0.5 MB, index caches 1 MB, rest free.
+- System code allocates nothing at run time. Radio, TLS, maps and codecs get their own fixed arenas; a full arena stops one app, not the system.
+
+### Flash (16 MB)
+
+- Two firmware slots of 4 MB, so an update can fall back.
+- About 2 MB fonts, strings and icons; about 1.5 MB world overview map; about 3 MB record store; settings, crash log, reserve.
+- The organiser works completely without an SD card.
+
+### Data
+
+- Records live in an append-only log in internal flash with checksums and wear levelling. A power cut loses at most the edit of the last second.
+- Every record has an id, category, private flag, change counter and deleted marker; that is enough for two-way sync.
+- Nightly backup to SD when present: 7 daily and 4 weekly.
+- Open formats out: iCalendar, vCard, Markdown, CSV, GPX.
+- Limits for 1.0: 10,000 contacts, 20,000 events, 5,000 notes of up to 32 KB, checked by tests with full stores.
+
+### Power
+
+- **Active:** screen and touch live. **Doze:** after 3 s idle, image stays, chip in light sleep, any key or touch wakes it.
+- **Standby:** lock screen drawn, panel unpowered, LoRa may listen, alarms armed.
+- **Off:** deep sleep, side key wakes. **Storage:** battery disconnected.
+- Every radio and sensor has a lease: the last user to let go switches it off. The radios page shows who holds what.
+- Battery saver at 15 %: Wi-Fi, BLE, GPS off, 15 fps, mesh receive in windows. At 3 %: save and switch off.
+- Development builds stay awake while USB is attached, because light sleep drops the debug link.
+
+### Time
+
+- Source order: GPS, network time, cellular, mesh (marked approximate), by hand.
+- In sleep the chip's own oscillator counts, corrected by the measured drift. Alarms wake early and re-check.
+- After an empty battery the device says that the time is unknown instead of showing a wrong one. The GPS backup cell may still supply it.
+
+### Security
+
+- PIN or passphrase; keys derived with Argon2id in PSRAM; growing delays after wrong tries.
+- Vault, private records, SSH keys, mesh keys and Wi-Fi passwords are encrypted at rest. Other records are not by default, and setup says so.
+- Honest limit: without the chip's secure boot, someone with the device in hand can replace the firmware. Burning those fuses is irreversible, so HandOS documents it and never does it.
+- Updates are signed; the device refuses unsigned images from the network. USB flashing always works for the owner.
+- Random numbers come from the hardware generator only while its entropy source is on; key creation enforces that.
+- TLS must verify certificates. A spike picks the library; an app that cannot verify does not connect.
+
+## User interface
+
+The design packet is the specification: 52 screens, tokens, icons, key map, movement rules. Implementation rules:
+
+- `hand-ui` draws into the driver's 1-bit frame and hands over whole frames; the driver finds the changes.
+- Key or touch to first changed pixel: at most 50 ms. App open: at most 150 ms, or at most 300 ms from SD.
+- Dragging runs at 30 fps. After it stops, the driver's own clean-up removes ghosts.
+- The four grey levels are used in Pictures only. The driver's newest commit reports that its grey test now passes under night light; its documents still list it as failing, so re-check before use.
+- Fonts are rasterised on the PC from the same sources as the packet: Latin, Greek and Cyrillic in 1.0.
+- Text input: sticky modifiers, symbol sheet, key repeat, selection, clipboard, undo, optional word completion.
+- Each packet screen becomes a golden image. A changed image needs a reviewed update of the packet.
+- The 4 × 8 terminal face for 80 columns is still to be drawn, and the screens described but not drawn are made with their app.
+
+## Apps
+
+"Done" always also means: golden images, keyboard-only and touch-only use, empty and error states, stays inside its budgets, and one photographed run on the device.
+
+- **Launcher, Find, quick panel, Settings.** Categories, type to jump, badges, app switcher. *Done when* any app opens in at most two actions and Find shows first results within 200 ms on full stores.
+- **Calendar.** Day, week, month, agenda; repeats with exceptions; time zones; alarms with snooze. *Done when* recurrence matches a reference library over generated rules and an alarm fires within 2 s from standby.
+- **Contacts.** Look-up as you type, categories, favourites, mesh identity, share by mesh, QR code or file. *Done when* 10,000 records filter within 100 ms per letter.
+- **Tasks.** Priority, due date, category, repeats, notes. *Done when* ticking works from the list with one key and Undo restores it.
+- **Notes.** Plain text, headings and lists in Markdown, find, voice notes, private. *Done when* pulling power while typing loses at most one second.
+- **Messages.** One inbox for mesh and SMS, delivery in words, quick replies, position sharing by explicit choice. *Done when* 5,000 messages scroll without delay and unsent ones survive a restart.
+- **Phone** (4G). Dial, answer, recent calls, in-call keypad. *Done when* an incoming call wakes the device and can be answered in 2 s. Emergency calling is not promised, and the app says so.
+- **Files.** Card and internal store, copy, move, rename, delete to Trash, open with, send. *Done when* pulling the card at any moment damages no other file.
+- **Vault.** Logins, notes, SSH keys, one-time codes, password generator, encrypted export. *Done when* codes match the published test vectors and a memory dump after lock holds no secret.
+- **Clock.** World, alarms, timer, stopwatch. *Done when* a timer survives sleep and restart.
+- **Calculator.** Scientific, tape, units, hex and binary. *Done when* it matches a high-precision reference over generated input.
+- **Reader.** EPUB, text, Markdown; bookmarks; remembers place. *Done when* a page turns within 100 ms and a 10 MB book opens within 2 s.
+- **Pictures.** JPEG, PNG, BMP; zoom, pan; set as lock image.
+- **Recorder.** Opus or WAV, markers, attach to a note. *Done when* one hour records without a gap while the screen is used.
+- **Music** (audio model). Orpheus player, library and codecs. *Done when* FLAC plays without gaps during map dragging and Wi-Fi traffic. If quad PSRAM is too slow, codec state moves to internal memory.
+- **Games.** 4096, Solitaire, Blocks, Bricks, Salvo, re-laid for this screen.
+- **Sensors and hardware test.** Motion, steps, light, radio levels, GPS detail, battery; a guided test of every part with a saved result.
+
+## Maps
+
+- **Data.** OpenStreetMap vector data. Source files are PMTiles, a single-file format read by HTTP range requests, for example cut from the Protomaps planet build with its `pmtiles extract` tool.
+- **Host.** Protomaps discourages direct use of its download server, so files are copied to your own host or card.
+- **On the device.** Select an area, choose detail, see the size, save. The device fetches only the needed tiles, converts them to a compact form and writes a `.hmap` file. Downloads resume after a break.
+- **On the PC.** `cargo xtask maps` builds the same `.hmap` from an extract for large regions, or serves an extract on the local network.
+- **Raster sources.** Any XYZ tile address can be added for viewing. Saving offline stays disabled until you confirm that the provider allows it. `tile.openstreetmap.org` is viewing only: normal cache, identifying user agent, no bulk fetch, and this rule is fixed in code.
+- **Attribution.** "© OpenStreetMap contributors" is always on the map, and in every exported picture.
+- **Drawing.** Vector tiles are drawn once to 1-bit pictures of 8 KB each and kept in PSRAM. Dragging only copies ready pictures. Styles: street, trail, night, large labels.
+- **Functions.** Position and accuracy, follow, heading from movement, distance, scale, search by name and category, coordinates (degrees, UTM, MGRS), waypoints, GPX in and out, track recording with statistics, mesh contacts that share a position.
+- **GPS.** Hot start through the backup cell; assistance data from the network when available; power-save modes for tracking; satellite page.
+- **Done when:** a 30 km area downloads, survives a break in Wi-Fi and works in aeroplane mode; dragging holds 30 fps over loaded tiles; missing tiles draw in at most 150 ms each; an 8 h track records on one charge; search over a country file answers within 1 s.
+
+## Terminal and SSH
+
+- **Emulation.** `xterm`-compatible subset with a published terminfo entry; UTF-8; alternate screen; scroll regions; colours mapped to bold, inverse and underline. Text sizes for 30, 40, 48 and, sideways, 80 columns.
+- **Input.** Strip with Esc, Tab, Ctrl and arrows; `mic` key as Ctrl; symbol sheet for `| ~ \ [ ] { } < >`; snippets.
+- **SSH.** `sunset`: Ed25519 keys and passwords, host keys remembered, strong warning on change, keep-alive, three sessions, up to 5,000 lines of scrollback.
+- **Jump hosts** ("via attic" in the packet) need port forwarding, which `sunset` lacks today. That is an upstream contribution; without it the option is removed.
+- **Sleep.** Light sleep would drop connections. A session holds a Wi-Fi lease with modem sleep; the battery page shows its cost. Mosh is considered after 1.0.
+- **Also:** USB serial, Telnet for local equipment, SFTP get and put, and a local shell for files, network, radio and logs.
+- **Done when:** `vim`, `htop`, `tmux` and `less` work against current OpenSSH; the `vttest` parts we claim pass; a key press echoes on the panel within 100 ms plus network time; the parser survives fuzzing.
+
+## Mesh
+
+- **Common layer.** Contacts, channels, messages, delivery state, positions and signal are the same for every network, so Messages and Maps do not know which one is active.
+- **Reticulum** (`hand-rns`), written from scratch, `no_std`, with its own tests:
+  - Packets, destinations, announces, path finding, links, resources and channels; then LXMF messages, which Messages shows like any other.
+  - Interfaces: LoRa with RNode-compatible framing, TCP and UDP over Wi-Fi, serial over USB. LoRa and Wi-Fi can be bridged when the owner turns on transport.
+  - Cryptography from reviewed crates: X25519, Ed25519, AES-256, SHA-256, HMAC, HKDF. Nothing home-made.
+  - One package writes down the protocol facts in our own words, each with its source and a packet capture that shows it. The code is written from those notes, never translated from the reference source. The author's README objects to machine-made copies of his source and documentation, so this record matters.
+  - Tested against the reference program as a black box on the PC: announces, links, transfers and LXMF both ways.
+  - The author reserves the name for implementations that fully interoperate. We say "Reticulum-compatible" only once those tests pass.
+- **MeshCore.** Companion role: adverts, direct and channel messages, room servers, path discovery, acknowledgements, trace. It does not repeat for others by default, as the protocol intends for this role.
+- **Phone companion** over BLE follows after the core works.
+- **Radio driver.** Written against the SX1262 data sheet with `lora-phy` as reference, since that crate is old. Listen before talk, duty-cycle accounting per region, power limit per region, all below the protocol code so no app can bypass them.
+- **Interoperation tests.** Captured packets as test vectors, two simulated nodes on the PC, then a second real MeshCore node.
+- **Meshtastic, if D-2 allows.** Written only from public documentation, with a written record of sources. Attribution text, no use of the name in branding.
+- **Done when:** LXMF messages pass both ways with a stock Reticulum client over Wi-Fi and over LoRa through an RNode; messages pass both ways with a stock MeshCore device, directly and through a repeater; transmit time never exceeds the regional limit in a 24 h simulation; the device receives in standby.
+
+## Connectivity and sync
+
+- **Wi-Fi:** WPA2 and WPA3, saved networks, hotspot sign-in page shown as an address to open elsewhere, own access point for setup and file transfer.
+- **BLE:** phone companion, sync, keyboards. **Cellular:** data on request with a monthly counter, SMS. Automatic choice prefers USB, then Wi-Fi, then cellular.
+- **`handsync`** on the PC over USB or Wi-Fi: shows changes on both sides, backs up, then syncs. It writes ordinary iCalendar, vCard and Markdown files, so any desktop tool can use them. Pairing by a code shown on the device.
+- *Done when* a random mix of edits on both sides, with breaks at any point, ends with equal stores and nothing lost; real conflicts keep both versions.
+
+## How it is tested
+
+- **Simulator first.** The same apps run on the PC and in a browser, with keyboard, touch, and scripted GPS, mesh and network.
+- **Host tests:** unit, property and golden-image tests; fuzzing of every parser that reads outside data (map, mesh, SSH, EPUB, vCard, images, NMEA/UBX, AT replies).
+- **Bench.** `cargo xtask dev` flashes, reads logs, injects keys and touches, takes webcam pictures. It builds on the display project's `board.py`, `capture.py` and `measure.py`.
+- **The webcam** finds the panel's corners, straightens the picture and compares it with the expected screen. It checks that the right screen is shown, contrast, ghosts and reaction time to its own frame limit. Finer timing comes from the driver's timestamps.
+- **What the bench cannot do:** press real keys, move the device, open the sky, or measure current. Those become a short list of checks for you, kept in `docs/USER-CHECKS.md`. A USB power meter or current probe would remove the largest gap.
+- **One gate,** `cargo xtask gate`: format, lints, tests, golden images, budgets, licences, firmware build for both cores. Nothing merges without it.
+- **Every fixed bug gets a regression test.** Full coverage and long fuzzing runs come at the end, as in Orpheus.
+
+## Milestones
+
+Sizes are relative (S, M, L). Each package ends with a passing gate and a line in `docs/STATUS.md`.
+
+### M0 Foundations
+- **0.1 (S)** Repository, workspace, licences, gate, status, decision and unknowns files, worker rules.
+- **0.2 (M)** Update the toolchain; build an empty firmware with radio, network and SSH crates to prove they link together.
+- **0.3 (S)** Orpheus port: vendor the chosen crates, build and test each for the new target.
+- **0.6 (M)** Map tool: OpenStreetMap extract to map file, with a PC viewer that draws it as the device will.
+- **0.4 (S)** Bench tool; identify the board; answer the verification list where the bench can.
+- **0.5 (S)** Show all 52 packet screens on the panel and photograph them. Correct the packet where paper disagrees with the drawing.
+- *Exit:* photographs reviewed, versions fixed, board known.
+
+### M1 Display and memory proof (go or no-go)
+- **1.1 (L)** Shrink the display kernels: one 30 fps set, rare paths in flash. Target 64 KB. The driver now lives in this repository; its history stays in the old one.
+- **1.2 (M)** SPI owner task: display at 30 fps while reading SD and serving LoRa interrupts.
+- **1.3 (M)** Wi-Fi, BLE and SSH connected while scrolling at 30 fps; record memory and missed frames.
+- *Exit:* one hour of that load with no missed frame and 40 KB free.
+- *If it fails:* accept 20 fps while Wi-Fi is on, then Wi-Fi or BLE but not both, then slower drawing from flash. In that order.
+
+### M2 Interface and simulator (after 0.3)
+- **2.1 (L)** `hand-ui`: drawing, fonts, tokens, widgets, golden images. **2.2 (M)** Text input and fields. **2.3 (M)** Touch: tap, hold, drag, swipe, pinch. **2.4 (M)** Screen stack, menus, dialogs, banners. **2.5 (M)** Desktop and browser simulator.
+- *Exit:* the 16 basic system screens match the packet, in the simulator and on the panel.
+
+### M3 System services (after M1)
+- **3.1 (M)** Board layer for the bench unit, with revision detection. **3.2 (M)** Keyboard, touch, haptics, lights. **3.3 (L)** Power states, leases, battery, charging. **3.4 (M)** SD and internal files. **3.5 (M)** Settings and record store with power-cut tests. **3.6 (S)** Time and alarms. **3.7 (M)** Crash log, recovery, two-slot signed update.
+- *Exit:* 500 random resets lose no confirmed record; standby current measured.
+
+### M4 Organiser, release 0.1 (after M2, M3)
+- **4.1 (M)** Launcher, Find, quick panel, Settings, setup, lock. **4.2 (L)** Calendar. **4.3 (M)** Contacts. **4.4 (S)** Tasks. **4.5 (M)** Notes. **4.6 (S)** Clock and Calculator. **4.7 (M)** Files and backup.
+- *Exit:* you use it as your organiser for a week and list what annoys you.
+
+### M5 Network, terminal, vault, release 0.2
+- **5.1 (M)** Wi-Fi and network time. **5.2 (M)** TLS with verification. **5.3 (M)** Vault. **5.4 (L)** Terminal. **5.5 (L)** SSH and SFTP. **5.6 (S)** USB serial and local shell. **5.7 (S)** Network updates.
+- *Exit:* the Terminal acceptance list.
+
+### M6 GPS and maps, release 0.3
+- **6.1 (M)** GPS driver, assistance, power modes. **6.2 (M)** Map format and PC tool. **6.3 (L)** Drawing and dragging. **6.4 (M)** Area download and source rules. **6.5 (M)** Search. **6.6 (M)** Tracks, waypoints, GPX.
+- *Exit:* the Maps acceptance list, including a walk with the device.
+
+### M7 Mesh, release 0.4 (Reticulum core after M0, radio after M1)
+- **7.1 (M)** SX1262 driver, regions, duty cycle. **7.2 (L)** Reticulum core; needs only a PC, so it starts right after M0. **7.3 (M)** Reticulum interfaces. **7.4 (M)** LXMF. **7.5 (L)** MeshCore. **7.6 (M)** Messages, nodes, channels. **7.7 (S)** Positions on the map. **7.8 (M)** Receive in standby. **7.9 (S)** Phone companion.
+- *Exit:* the Mesh acceptance list.
+
+### M8 Sync, media, phone, release 0.5
+- **8.1 (L)** `handsync`. **8.2 (M)** Reader and Pictures. **8.3 (M)** Recorder and voice notes. **8.4 (M)** Music, on an audio unit. **8.5 (L)** Modem: data, SMS, calls, on a 4G unit. **8.6 (S)** Card reader. **8.7 (M)** Motion, sensors, hardware test. **8.8 (S)** Games.
+- *Exit:* each app's own acceptance. One bench unit cannot cover both 8.4 and 8.5; the other needs a second device or stays marked untested.
+
+### M9 Refinement
+- **9.1 (M)** Power tuning against measurements. **9.2 (M)** Speed tuning. **9.3 (M)** Large text, screen reader, reduced motion. **9.4 (S)** German and French as a test of translation. **9.5 (M)** A second week of daily use, then fixes.
+
+### M10 Release 1.0
+- **10.1 (L)** Coverage, long fuzzing, 72 h soak. **10.2 (M)** Security review by someone who did not write the code. **10.3 (M)** User guide, site with the simulator, browser installer. **10.4 (S)** Licence and attribution check. **10.5 (S)** Signed release after your approval.
+
+### After 1.0
+- Meshtastic (D-2), Mail, CalDAV and CardDAV, WebAssembly apps with declared permissions, USB HID and MIDI, route planning.
+
+M2 and M3 can run side by side, as can M5, M6 and M7 once M4's basics stand.
+
+## Targets for 1.0
+
+These are goals to measure, not results:
+
+- First pixel within 50 ms of a key; wake to usable within 200 ms; cold start within 4 s.
+- Standby with mesh listening: at least 5 days. On 1400 mAh that allows 11 mA on average; the radio alone needs roughly 5 mA by its data sheet.
+- Standby without mesh: at least 30 days, which allows 1.9 mA.
+- Active reading 25 h; SSH over Wi-Fi 8 h; GPS track 10 h.
+- No lost record in 10,000 simulated power cuts; no crash in a 72 h soak.
+
+## Main risks
+
+- **Display code does not shrink enough.** Tested first (M1), with three fallbacks. The driver has slack: an older, slower planning path still fitted inside the refresh time.
+- **Quad PSRAM is slow** when radios, maps and audio compete. Measured in M1; hot data stays internal.
+- **Young crates** (`esp-radio`, `sunset`, BLE host). Versions locked, thin wrappers, fixes sent upstream.
+- **Panel wear.** Weeks of 30 fps use are untested. A wear counter is logged, animation is rare, and the bench runs an endurance test only with your approval, because it may mark the panel.
+- **A stuck panel on V1.0** needs power removed. HandOS can cut only some supplies itself; the recovery path is tested early.
+- **Reticulum has no separate specification.** Its author defines it by the reference program alone, so behaviour has to be observed, and it may change. Captures and black-box tests guard against that.
+- **Map hosting costs or terms change.** Sources are configurable and the PC tool needs no server.
+- **Radio law.** Region required, limits below the protocol code, receive-only choice.
+
+## Working rules
+
+- Take one package, write its acceptance first, finish it, log it. Update the plan when a fact changes.
+- Mark every hardware claim as measured, documented or assumed.
+- The bench unit may be flashed, reset and measured freely. Still ask before: the first LoRa or cellular transmission, eFuse writes, higher charge limits, runs that may mark the panel, and tagged releases.
+- Stop only processes this project started.
+- Do not copy GPL or Reticulum reference code, or read it while writing the matching module.
+- Webcam pictures stay local and are cropped to the device before they enter the repository.
+
+## Finished means
+
+All 1.0 apps pass their acceptance on the bench unit, all targets are measured and stated as they are, hardware no unit could test is listed as untested, the packet matches the shipped screens, and you have used it for a week without wanting your phone's calendar back.
+
+## Sources
+
+- OSM policies: operations.osmfoundation.org/policies/tiles and /policies/vector. Protomaps: docs.protomaps.com/basemaps/downloads and /pmtiles/cli. Reticulum protocol status: github.com/markqvist/Reticulum/discussions/1062 and its README.
+- Hardware: LilyGO T-Deck Pro repository (V1.0 schematic, both firmware branches). Display: the driver project's own measurements.
+- Mesh: MeshCore, Meshtastic and Reticulum public documentation and licences. Not yet checked: terms of commercial tile providers, MeshCore's current radio presets.

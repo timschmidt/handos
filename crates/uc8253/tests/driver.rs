@@ -1,0 +1,291 @@
+//! Command-sequence tests with a mock bus that simulates BUSY_N.
+
+use core::cell::RefCell;
+use core::convert::Infallible;
+use std::rc::Rc;
+
+use embassy_futures::block_on;
+use embedded_hal::digital::{ErrorType as PinErrorType, InputPin, OutputPin};
+use embedded_hal_async::{
+    delay::DelayNs,
+    digital::Wait,
+    spi::{ErrorType, Operation, SpiDevice},
+};
+use uc8253::{Engine, FastDisplay, FastWaveform, Frame, GrayFrame, Kind, Preset, Rows, Uc8253};
+
+#[derive(Default)]
+struct Bus {
+    dc_high: bool,
+    /// (command, data bytes)
+    log: Vec<(u8, Vec<u8>)>,
+    busy: bool,
+    /// The controller hangs: BUSY never rises, delays do complete.
+    stuck: bool,
+}
+
+#[derive(Clone, Default)]
+struct Shared(Rc<RefCell<Bus>>);
+
+impl ErrorType for Shared {
+    type Error = Infallible;
+}
+impl SpiDevice for Shared {
+    async fn transaction(&mut self, ops: &mut [Operation<'_, u8>]) -> Result<(), Infallible> {
+        let mut b = self.0.borrow_mut();
+        for op in ops {
+            if let Operation::Write(w) = op {
+                if b.dc_high {
+                    b.log.last_mut().unwrap().1.extend_from_slice(w);
+                } else {
+                    assert_eq!(w.len(), 1);
+                    let cmd = w[0];
+                    b.log.push((cmd, Vec::new()));
+                    // Commands that start internal operations assert BUSY.
+                    if matches!(cmd, 0x02 | 0x04 | 0x12) {
+                        b.busy = true;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+struct Dc(Shared);
+impl PinErrorType for Dc {
+    type Error = Infallible;
+}
+impl OutputPin for Dc {
+    fn set_low(&mut self) -> Result<(), Infallible> {
+        self.0.0.borrow_mut().dc_high = false;
+        Ok(())
+    }
+    fn set_high(&mut self) -> Result<(), Infallible> {
+        self.0.0.borrow_mut().dc_high = true;
+        Ok(())
+    }
+}
+
+/// BUSY_N: low while busy; waiting for high completes the operation.
+struct Busy(Shared);
+impl PinErrorType for Busy {
+    type Error = Infallible;
+}
+impl InputPin for Busy {
+    fn is_high(&mut self) -> Result<bool, Infallible> {
+        Ok(!self.0.0.borrow().busy)
+    }
+    fn is_low(&mut self) -> Result<bool, Infallible> {
+        Ok(self.0.0.borrow().busy)
+    }
+}
+impl Wait for Busy {
+    async fn wait_for_high(&mut self) -> Result<(), Infallible> {
+        if self.0.0.borrow().stuck {
+            core::future::pending::<()>().await
+        }
+        self.0.0.borrow_mut().busy = false;
+        Ok(())
+    }
+    async fn wait_for_low(&mut self) -> Result<(), Infallible> {
+        Ok(())
+    }
+    async fn wait_for_rising_edge(&mut self) -> Result<(), Infallible> {
+        self.wait_for_high().await
+    }
+    async fn wait_for_falling_edge(&mut self) -> Result<(), Infallible> {
+        Ok(())
+    }
+    async fn wait_for_any_edge(&mut self) -> Result<(), Infallible> {
+        Ok(())
+    }
+}
+
+/// Delays never complete before BUSY in this mock (select picks the pin),
+/// unless the controller is stuck.
+struct NoDelay(Shared);
+impl DelayNs for NoDelay {
+    async fn delay_ns(&mut self, _ns: u32) {
+        core::future::pending::<()>().await
+    }
+    async fn delay_us(&mut self, us: u32) {
+        // Short fixed delays (after reset/power commands) must finish.
+        if us <= 1_000 || self.0.0.borrow().stuck {
+            return;
+        }
+        core::future::pending::<()>().await
+    }
+}
+
+fn setup() -> (Shared, Uc8253<Shared, Dc, Busy, NoDelay>) {
+    let bus = Shared::default();
+    let d = Uc8253::new(bus.clone(), Dc(bus.clone()), Busy(bus.clone()), NoDelay(bus.clone()));
+    (bus, d)
+}
+
+fn commands(bus: &Shared) -> Vec<u8> {
+    bus.0.borrow().log.iter().map(|(c, _)| *c).collect()
+}
+
+#[test]
+fn full_refresh_sequence() {
+    let (bus, mut d) = setup();
+    block_on(d.full_refresh(&Frame::white())).unwrap();
+    assert_eq!(commands(&bus), [0x00, 0x00, 0x10, 0x13, 0x50, 0x04, 0x12, 0x02]);
+    let log = &bus.0.borrow().log;
+    assert_eq!(log[0].1, [0x1e, 0x0d]);
+    assert_eq!(log[1].1, [0x1f, 0x0d]);
+    assert_eq!(log[2].1.len(), 9600);
+    assert_eq!(log[4].1, [0x97]);
+}
+
+#[test]
+fn fast_mode_programs_registers_and_luts() {
+    let (bus, mut d) = setup();
+    block_on(d.enter_fast(&FastWaveform::default())).unwrap();
+    let log = &bus.0.borrow().log;
+    let cmds: Vec<u8> = log.iter().map(|(c, _)| *c).collect();
+    assert_eq!(cmds, [0x00, 0x00, 0x61, 0x30, 0x60, 0x82, 0x50, 0x20, 0x21, 0x22, 0x23, 0x24, 0x04]);
+    assert_eq!(log[1].1, [0x37, 0x0d]);
+    assert_eq!(log[2].1, [240, 0x01, 0xe0]); // 320 rows + 160 guard lines
+    assert_eq!(log[3].1, [31]);
+    assert_eq!(log[4].1, [0x00]);
+    assert_eq!(log[5].1, [0x00]); // VCOM_DC code 0 (-0.1 V) written explicitly
+    assert_eq!(log[6].1, [0x57]);
+    assert_eq!(log[7].1.len(), 56);
+    assert_eq!(log[8].1.len(), 42);
+}
+
+#[test]
+fn windowed_upload_sends_only_window_rows() {
+    let (bus, mut d) = setup();
+    block_on(d.enter_fast(&FastWaveform::default())).unwrap();
+    bus.0.borrow_mut().log.clear();
+    let a = [0u8; 9600];
+    let b = [0xffu8; 9600];
+    block_on(d.upload(&a, &b, Some(Rows { first: 10, last: 10 }))).unwrap();
+    block_on(d.start_refresh()).unwrap();
+    block_on(d.finish_refresh()).unwrap();
+    let log = &bus.0.borrow().log;
+    let cmds: Vec<u8> = log.iter().map(|(c, _)| *c).collect();
+    assert_eq!(cmds, [0x91, 0x90, 0x10, 0x13, 0x90, 0x12]);
+    // Single row widened to two; RAM rows are upside down: 479 - y
+    // (468..=469 = 0x1d4..=0x1d5).
+    assert_eq!(log[1].1, [0x00, 0xef, 0x01, 212, 0x01, 213, 0x00]);
+    assert_eq!(log[2].1.len(), 60);
+    assert_eq!(log[3].1.len(), 60);
+    assert_eq!(log[4].1, log[1].1);
+}
+
+fn count(bus: &Shared, cmd: u8) -> usize {
+    commands(bus).iter().filter(|&&c| c == cmd).count()
+}
+
+#[test]
+fn fast_display_drives_deepens_flushes_and_sleeps() {
+    let (bus, d) = setup();
+    let mut engine = Box::new(Engine::new(Preset::FPS30.ladder));
+    let mut disp = FastDisplay::new(d, &mut engine, Preset::FPS30);
+    block_on(disp.full_refresh(&mut Frame::white())).unwrap();
+    bus.0.borrow_mut().log.clear();
+    let mut f = Box::new(Frame::white());
+    f.fill_rect(16, 100, 40, 10, true);
+    let u = block_on(disp.show(&mut *f)).unwrap().unwrap();
+    assert_eq!(u.kind, Kind::Drive);
+    assert_eq!((u.rows, u.cols, u.pairs), ((100, 109), (0, 29), 5));
+    // First refresh after a factory refresh rewrites every pair.
+    assert_eq!(u.rewritten, 160);
+    // Mid-climb refreshes send nothing but the (now narrowed) window.
+    bus.0.borrow_mut().log.clear();
+    let u = block_on(disp.show(&mut *f)).unwrap().unwrap();
+    assert_eq!(u.rewritten, 0);
+    assert_eq!(commands(&bus), [0x90, 0x12]);
+    assert_eq!(bus.0.borrow().log[0].1, [0, (9 << 3) | 7, 0x01, 114, 0x01, 123, 0]);
+    block_on(disp.settle(&mut *f)).unwrap();
+    // 21 rungs, then 10 boosted refreshes with the boost LUTs.
+    bus.0.borrow_mut().log.clear();
+    let mut deepen = 0;
+    while let Some(u) = block_on(disp.show(&mut *f)).unwrap() {
+        assert_eq!(u.kind, Kind::Deepen);
+        assert_eq!((u.rows, u.cols), ((0, 319), (0, 29)));
+        deepen += 1;
+    }
+    assert_eq!(deepen, 10);
+    assert_eq!(count(&bus, 0x20), 1); // boost LUT loaded once
+    assert_eq!(disp.engine().boosts_of(16, 100), 10);
+    // The first idle call cleaned the boost codes; later ones do nothing
+    // until the idle power-off.
+    bus.0.borrow_mut().log.clear();
+    for _ in 0..28 {
+        assert!(block_on(disp.show(&mut *f)).unwrap().is_none());
+    }
+    assert!(commands(&bus).is_empty());
+    block_on(disp.show(&mut *f)).unwrap();
+    assert_eq!(commands(&bus), [0x02]);
+    // Redrawing identical content does not wake the panel.
+    f.fill_rect(16, 100, 40, 10, true);
+    assert!(block_on(disp.show(&mut *f)).unwrap().is_none());
+    assert_eq!(commands(&bus), [0x02]);
+    // A change wakes it with PON alone (registers, LUTs and RAM were kept),
+    // rewriting only the changed pairs; the deep pixels first give their
+    // 10 boosts back.
+    bus.0.borrow_mut().log.clear();
+    f.fill_rect(16, 100, 40, 10, false);
+    let u = block_on(disp.show(&mut *f)).unwrap().unwrap();
+    assert_eq!(u.rewritten, 5);
+    assert_eq!(commands(&bus)[0], 0x04);
+    assert_eq!(count(&bus, 0x00), 0);
+    let mut n = 1;
+    while block_on(disp.show(&mut *f)).unwrap().is_some() {
+        n += 1;
+    }
+    assert_eq!(n, 10 + 21);
+}
+
+#[test]
+fn gray_frame_and_presets() {
+    let (_bus, d) = setup();
+    let mut engine = Box::new(Engine::new(Preset::FPS30.ladder));
+    let mut disp = FastDisplay::new(d, &mut engine, Preset::FPS30);
+    let mut g = Box::new(GrayFrame::white());
+    g.fill_rect(0, 0, 240, 20, 1);
+    block_on(disp.cleanup(&mut *g)).unwrap();
+    assert_eq!(disp.engine().charge(5, 5), Preset::FPS30.ladder.dark);
+    block_on(disp.set_preset(Preset::FPS15, &mut *g)).unwrap();
+    assert_eq!(disp.pulse(), 9);
+    block_on(disp.settle(&mut *g)).unwrap();
+    assert_eq!(disp.engine().charge(5, 5), Preset::FPS15.ladder.dark);
+}
+
+#[test]
+fn busy_timeout_recovers() {
+    let (bus, d) = setup();
+    let mut engine = Box::new(Engine::new(Preset::FPS30.ladder));
+    let mut disp = FastDisplay::new(d, &mut engine, Preset::FPS30);
+    block_on(disp.full_refresh(&mut Frame::white())).unwrap();
+    let mut f = Box::new(Frame::white());
+    f.fill_rect(0, 0, 8, 2, true);
+    block_on(disp.show(&mut *f)).unwrap();
+    bus.0.borrow_mut().stuck = true;
+    // The in-flight refresh never ends: the next show resets the controller.
+    let r = block_on(disp.show(&mut *f));
+    assert!(r.is_err(), "reset waits on a stuck controller too");
+    bus.0.borrow_mut().stuck = false;
+    bus.0.borrow_mut().busy = false;
+    bus.0.borrow_mut().log.clear();
+    block_on(disp.recover()).unwrap();
+    let u = block_on(disp.show(&mut *f)).unwrap().unwrap();
+    assert_eq!(u.rewritten, 160);
+    assert!(disp.recoveries >= 1);
+}
+
+/// The driver's own RAM (engine plus display state, excluding the
+/// application's image) stays within 48 KiB, measured on the 64-bit host
+/// where pointers and the mock peripherals are larger than on the ESP32-S3.
+#[test]
+fn driver_ram_within_48k() {
+    let engine = core::mem::size_of::<Engine>();
+    let display = core::mem::size_of::<FastDisplay<'static, Shared, Dc, Busy, NoDelay>>();
+    println!("engine {engine} B, display {display} B, total {} B", engine + display);
+    assert!(engine + display <= 48 * 1024, "{} B", engine + display);
+}

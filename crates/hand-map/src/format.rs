@@ -1,0 +1,452 @@
+//! The `.hmap` file: little-endian, fixed header, sections by offset.
+
+/// Tile coordinates run over `0..EXTENT` inside a tile, y down.
+pub const EXTENT: i32 = 4096;
+/// Features are cut this far outside the tile, so that wide roads and their
+/// casings meet at the edges.
+pub const BUFFER: i32 = 96;
+pub const HEADER_LEN: usize = 128;
+pub const MAGIC: [u8; 4] = *b"HMAP";
+pub const VERSION: u16 = 1;
+/// Most zoom levels one file can store.
+pub const MAX_LEVELS: usize = 4;
+/// Bytes of one name-table entry: see [`crate::names`].
+pub const NAME_ENTRY_LEN: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// Not an `.hmap` file.
+    Magic,
+    /// Made by a newer tool.
+    Version(u16),
+    /// Checksum or a field outside its range.
+    Corrupt,
+}
+
+/// The tiles stored at one zoom: the rectangle `x0..x0 + w`, `y0..y0 + h`.
+///
+/// `directory` is the file offset of `w * h + 1` little-endian `u32`s, row by
+/// row. Entry `n` and the one after it bound tile `n` in the tile section, so
+/// one 8-byte read finds a tile and its length.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Level {
+    pub zoom: u8,
+    pub x0: u32,
+    pub y0: u32,
+    pub w: u16,
+    pub h: u16,
+    pub directory: u32,
+}
+
+impl Level {
+    pub fn tiles(&self) -> u32 {
+        u32::from(self.w) * u32::from(self.h)
+    }
+
+    /// File offset of the 8 bytes that bound tile `(x, y)`.
+    pub fn entry(&self, x: u32, y: u32) -> Option<u32> {
+        let (dx, dy) = (x.checked_sub(self.x0)?, y.checked_sub(self.y0)?);
+        (dx < u32::from(self.w) && dy < u32::from(self.h)).then(|| self.directory + 4 * (dy * u32::from(self.w) + dx))
+    }
+}
+
+/// Position in units of 1e-7 degree.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LatLon {
+    pub lat: i32,
+    pub lon: i32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Header {
+    /// South-west and north-east corner.
+    pub min: LatLon,
+    pub max: LatLon,
+    /// Age of the map data, seconds since 1970; 0 if the source did not say.
+    pub data_time: u32,
+    /// Stored zooms, ascending; unused ones are `None`.
+    pub levels: [Option<Level>; MAX_LEVELS],
+    /// Tile section; directory entries count from here.
+    pub tiles: u32,
+    /// Name table offset and entry count.
+    pub names: u32,
+    pub name_count: u32,
+    /// UTF-8 text: title, then attribution, separated by a newline.
+    pub text: u32,
+    pub text_len: u16,
+}
+
+fn put32(b: &mut [u8], at: usize, v: u32) {
+    b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+}
+fn put16(b: &mut [u8], at: usize, v: u16) {
+    b[at..at + 2].copy_from_slice(&v.to_le_bytes());
+}
+fn get32(b: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+}
+fn get16(b: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes([b[at], b[at + 1]])
+}
+
+/// CRC-32 (IEEE), bit by bit: it only ever covers the header.
+fn crc32(data: &[u8]) -> u32 {
+    !data.iter().fold(!0u32, |c, &b| {
+        (0..8).fold(c ^ u32::from(b), |c, _| if c & 1 != 0 { c >> 1 ^ 0xedb8_8320 } else { c >> 1 })
+    })
+}
+
+const ZOOMS_AT: usize = 45;
+const LEVELS_AT: usize = 52;
+const LEVEL_LEN: usize = 16;
+const CRC_AT: usize = HEADER_LEN - 4;
+
+impl Header {
+    // 0 magic, 4 version, 6 text_len, 8 min, 16 max, 24 data_time, 28 tiles,
+    // 32 names, 36 name_count, 40 text, 44 level count, 45 zooms (4 x 1),
+    // 52 levels (4 x 16: directory, x0, y0, w, h), 124 crc.
+    pub fn encode(&self) -> Result<[u8; HEADER_LEN], Error> {
+        let mut b = [0; HEADER_LEN];
+        b[..4].copy_from_slice(&MAGIC);
+        put16(&mut b, 4, VERSION);
+        put16(&mut b, 6, self.text_len);
+        for (at, v) in [(8, self.min.lat), (12, self.min.lon), (16, self.max.lat), (20, self.max.lon)] {
+            put32(&mut b, at, v as u32);
+        }
+        for (at, v) in
+            [(24, self.data_time), (28, self.tiles), (32, self.names), (36, self.name_count), (40, self.text)]
+        {
+            put32(&mut b, at, v);
+        }
+        let mut n = 0;
+        for l in self.levels.iter().flatten() {
+            if l.zoom > 24 || l.w == 0 || l.h == 0 {
+                return Err(Error::Corrupt);
+            }
+            b[ZOOMS_AT + n] = l.zoom;
+            let at = LEVELS_AT + n * LEVEL_LEN;
+            for (i, v) in [l.directory, l.x0, l.y0].into_iter().enumerate() {
+                put32(&mut b, at + 4 * i, v);
+            }
+            put16(&mut b, at + 12, l.w);
+            put16(&mut b, at + 14, l.h);
+            n += 1;
+        }
+        b[44] = n as u8;
+        let crc = crc32(&b[..CRC_AT]);
+        put32(&mut b, CRC_AT, crc);
+        Ok(b)
+    }
+
+    pub fn decode(b: &[u8; HEADER_LEN]) -> Result<Self, Error> {
+        if b[..4] != MAGIC {
+            return Err(Error::Magic);
+        }
+        if get16(b, 4) != VERSION {
+            return Err(Error::Version(get16(b, 4)));
+        }
+        let n = usize::from(b[44]);
+        if get32(b, CRC_AT) != crc32(&b[..CRC_AT]) || n > MAX_LEVELS {
+            return Err(Error::Corrupt);
+        }
+        let mut levels = [None; MAX_LEVELS];
+        for (i, l) in levels.iter_mut().take(n).enumerate() {
+            let at = LEVELS_AT + i * LEVEL_LEN;
+            *l = Some(Level {
+                zoom: b[ZOOMS_AT + i],
+                directory: get32(b, at),
+                x0: get32(b, at + 4),
+                y0: get32(b, at + 8),
+                w: get16(b, at + 12),
+                h: get16(b, at + 14),
+            });
+        }
+        let at = |i| LatLon { lat: get32(b, i) as i32, lon: get32(b, i + 4) as i32 };
+        Ok(Self {
+            min: at(8),
+            max: at(16),
+            data_time: get32(b, 24),
+            levels,
+            tiles: get32(b, 28),
+            names: get32(b, 32),
+            name_count: get32(b, 36),
+            text: get32(b, 40),
+            text_len: get16(b, 6),
+        })
+    }
+
+    /// The stored level to draw `zoom` from: the deepest one not above it.
+    pub fn level_for(&self, zoom: u8) -> Option<&Level> {
+        self.levels.iter().flatten().rfind(|l| l.zoom <= zoom)
+    }
+}
+
+/// What a feature is. The order is the drawing order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum Kind {
+    Wood = 0,
+    Park = 1,
+    Water = 2,
+    Building = 3,
+    Stream = 4,
+    Coast = 5,
+    Border = 6,
+    Rail = 7,
+    Path = 8,
+    Track = 9,
+    Service = 10,
+    Street = 11,
+    Secondary = 12,
+    Primary = 13,
+    Motorway = 14,
+    City = 15,
+    Town = 16,
+    Village = 17,
+    Suburb = 18,
+    Peak = 19,
+    Station = 20,
+    Food = 21,
+    Shop = 22,
+    Lodging = 23,
+    Health = 24,
+    Fountain = 25,
+    Toilet = 26,
+    Place = 27,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Area,
+    Line,
+    Point,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 28] = {
+        use Kind::*;
+        [
+            Wood, Park, Water, Building, Stream, Coast, Border, Rail, Path, Track, Service, Street, Secondary, Primary,
+            Motorway, City, Town, Village, Suburb, Peak, Station, Food, Shop, Lodging, Health, Fountain, Toilet, Place,
+        ]
+    };
+
+    pub fn from_u8(v: u8) -> Option<Kind> {
+        Self::ALL.get(usize::from(v)).copied()
+    }
+
+    pub fn shape(self) -> Shape {
+        match self as u8 {
+            0..=3 => Shape::Area,
+            4..=14 => Shape::Line,
+            _ => Shape::Point,
+        }
+    }
+}
+
+/// Append `v` as a base-128 varint; returns the bytes used.
+pub fn write_varint(mut v: u32, out: &mut [u8; 5]) -> usize {
+    let mut n = 0;
+    loop {
+        out[n] = v as u8 & 0x7f;
+        v >>= 7;
+        n += 1;
+        if v == 0 {
+            return n;
+        }
+        out[n - 1] |= 0x80;
+    }
+}
+
+pub fn zigzag(v: i32) -> u32 {
+    (v << 1 ^ v >> 31) as u32
+}
+
+pub fn unzigzag(v: u32) -> i32 {
+    (v >> 1) as i32 ^ -((v & 1) as i32)
+}
+
+/// Reads forward through a tile; every read is bounds-checked, so a damaged
+/// tile ends early and never panics.
+#[derive(Clone, Copy)]
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn byte(&mut self) -> Option<u8> {
+        let (&b, rest) = self.0.split_first()?;
+        self.0 = rest;
+        Some(b)
+    }
+
+    fn varint(&mut self) -> Option<u32> {
+        let mut v = 0;
+        for shift in (0..35).step_by(7) {
+            let b = self.byte()?;
+            v |= u32::from(b & 0x7f).checked_shl(shift)?;
+            if b & 0x80 == 0 {
+                return Some(v);
+            }
+        }
+        None
+    }
+
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let (a, rest) = self.0.split_at_checked(n)?;
+        self.0 = rest;
+        Some(a)
+    }
+}
+
+/// One feature of a tile.
+///
+/// Encoding: kind (1 byte); name length (1 byte) and name; body length
+/// (varint) and body. The body is a list of parts, each a point count
+/// (varint) and that many zigzag varint pairs, relative to the point before
+/// (the first one of the feature to the tile's corner). Area parts are closed
+/// rings without a repeated last point, filled even-odd, so holes need no mark.
+#[derive(Clone, Copy)]
+pub struct Feature<'a> {
+    pub kind: Kind,
+    pub name: &'a str,
+    body: Reader<'a>,
+}
+
+impl<'a> Feature<'a> {
+    /// Call `f(part, x, y)` for every point.
+    pub fn points(&self, mut f: impl FnMut(usize, i32, i32)) {
+        let mut r = self.body;
+        let (mut x, mut y, mut part) = (0i32, 0i32, 0);
+        while let Some(n) = r.varint() {
+            for _ in 0..n {
+                let (Some(dx), Some(dy)) = (r.varint(), r.varint()) else { return };
+                x = x.wrapping_add(unzigzag(dx));
+                y = y.wrapping_add(unzigzag(dy));
+                f(part, x, y);
+            }
+            part += 1;
+        }
+    }
+
+    /// Call `f(x0, y0, x1, y1)` for every segment; rings are closed.
+    pub fn segments(&self, mut f: impl FnMut(i32, i32, i32, i32)) {
+        let closed = self.kind.shape() == Shape::Area;
+        type P = (i32, i32);
+        // The part, its first point and the point before.
+        let mut state: Option<(usize, P, P)> = None;
+        self.points(|part, x, y| {
+            state = Some(match state {
+                Some((p, first, last)) if p == part => {
+                    f(last.0, last.1, x, y);
+                    (p, first, (x, y))
+                }
+                other => {
+                    if let (true, Some((_, first, last))) = (closed, other) {
+                        f(last.0, last.1, first.0, first.1);
+                    }
+                    (part, (x, y), (x, y))
+                }
+            });
+        });
+        if let (true, Some((_, first, last))) = (closed, state) {
+            f(last.0, last.1, first.0, first.1);
+        }
+    }
+}
+
+/// The features of a tile, in drawing order. Stops at the first damage.
+#[derive(Clone, Copy)]
+pub struct Features<'a>(Reader<'a>);
+
+pub fn features(tile: &[u8]) -> Features<'_> {
+    Features(Reader(tile))
+}
+
+impl<'a> Iterator for Features<'a> {
+    type Item = Feature<'a>;
+
+    fn next(&mut self) -> Option<Feature<'a>> {
+        let r = &mut self.0;
+        let kind = Kind::from_u8(r.byte()?)?;
+        let n = usize::from(r.byte()?);
+        let name = core::str::from_utf8(r.take(n)?).ok()?;
+        let len = r.varint()? as usize;
+        Some(Feature { kind, name, body: Reader(r.take(len)?) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_round_trip_and_damage() {
+        let mut h = Header {
+            min: LatLon { lat: -389_000_000, lon: -1_770_000_000 },
+            max: LatLon { lat: 5, lon: 9 },
+            data_time: 7,
+            tiles: 128,
+            names: 900,
+            name_count: 3,
+            text: 1000,
+            text_len: 40,
+            ..Default::default()
+        };
+        h.levels[0] = Some(Level { zoom: 8, x0: 1, y0: 2, w: 1, h: 1, directory: 77 });
+        h.levels[1] =
+            Some(Level { zoom: 19, x0: (1 << 19) - 1, y0: (1 << 19) - 1, w: u16::MAX, h: 1, directory: u32::MAX });
+        let b = h.encode().unwrap();
+        assert_eq!(Header::decode(&b), Ok(h));
+        assert_eq!(h.level_for(7), None);
+        assert_eq!(h.level_for(18).unwrap().zoom, 8);
+        for i in 0..HEADER_LEN {
+            let mut c = b;
+            c[i] ^= 1;
+            assert!(Header::decode(&c).is_err(), "byte {i}");
+        }
+    }
+
+    #[test]
+    fn level_addressing() {
+        let l = Level { zoom: 14, x0: 10, y0: 20, w: 3, h: 2, directory: 1000 };
+        assert_eq!(l.entry(10, 20), Some(1000));
+        assert_eq!(l.entry(12, 21), Some(1020));
+        for (x, y) in [(9, 20), (13, 20), (10, 19), (10, 22)] {
+            assert_eq!(l.entry(x, y), None);
+        }
+    }
+
+    #[test]
+    fn varints() {
+        for v in [0, 1, 127, 128, 300, 1 << 21, u32::MAX] {
+            let mut b = [0; 5];
+            let n = write_varint(v, &mut b);
+            let mut r = Reader(&b[..n]);
+            assert_eq!((r.varint(), r.0.len()), (Some(v), 0));
+        }
+        for v in [0, 1, -1, 4000, -4000, i32::MAX, i32::MIN] {
+            assert_eq!(unzigzag(zigzag(v)), v);
+        }
+    }
+
+    #[test]
+    fn kinds_match_their_numbers() {
+        for (i, k) in Kind::ALL.iter().enumerate() {
+            assert_eq!(*k as usize, i);
+        }
+    }
+
+    #[test]
+    fn damaged_tiles_never_panic() {
+        let mut seed = 1u32;
+        for _ in 0..20_000 {
+            let mut b = [0u8; 40];
+            for v in &mut b {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                *v = (seed >> 24) as u8 & if seed & 0x300 == 0 { 0xff } else { 0x1f };
+            }
+            for f in features(&b) {
+                f.segments(|_, _, _, _| {});
+            }
+        }
+    }
+}
