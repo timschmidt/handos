@@ -35,7 +35,7 @@ use hand_apps::bench::{self, Bench, Start};
 use hand_apps::services::*;
 use hand_apps::workshop::title_in;
 use hand_rune_abi::calls::Permissions;
-use hand_rune_abi::host::Origin;
+use hand_rune_abi::host::{Origin, Phase};
 use hand_rune_abi::msg::{SOURCE_MAX, STATE_MAX, Trouble};
 use hand_ui::tools::TEXT_ROOM;
 use hand_ui::{Str, text};
@@ -477,6 +477,20 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
         });
         desk.news = true;
         self.pump();
+    }
+
+    /// There is no Rune that could run what waits to be started, for this
+    /// reason, which the owner sees. The session is dead then, until
+    /// [`Joined::bury_rune`]. Does nothing if no program waits or runs.
+    pub fn refuse_rune(&mut self, why: &str) {
+        let mut done = false;
+        self.stage(&mut |session, _, services, _| {
+            if !matches!(session.phase(), Phase::Idle | Phase::Ended | Phase::Failed | Phase::Dead) {
+                session.give_up(services, why);
+                done = true;
+            }
+        });
+        self.rune.news |= done;
     }
 
     /// Whether a code that was typed waits to be compared, and may be: use

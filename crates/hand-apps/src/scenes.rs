@@ -25,7 +25,7 @@ const LUNCH: u32 = 9;
 type Scene = fn(&mut Stage);
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 108] = [
+pub static SCENES: [(&str, Scene); 109] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -310,6 +310,7 @@ pub static SCENES: [(&str, Scene); 108] = [
     ("86-keys", |s| s.settings(3)),
     ("87-security", |s| s.settings(5)),
     ("88-storage", |s| s.settings(6)),
+    ("88b-trash", |s| s.open(Id::Trash, 0)),
     ("89-time", |s| s.settings(7)),
     ("90-language", |s| s.settings(8)),
     ("91-access", |s| s.settings(9)),

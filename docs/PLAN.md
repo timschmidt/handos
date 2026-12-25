@@ -189,7 +189,7 @@ Budgets, checked by the build and measured on the device:
 
 ## User interface
 
-The design packet is the specification: 110 screens, 24 of them for Rune, with tokens, icons, key map, movement rules. Implementation rules:
+The design packet is the specification: 111 screens, 24 of them for Rune, with tokens, icons, key map, movement rules. Implementation rules:
 
 - `hand-ui` draws into the driver's 1-bit frame and hands over whole frames; the driver finds the changes.
 - Key or touch to first changed pixel: at most 50 ms. App open: at most 150 ms, or at most 300 ms from SD.

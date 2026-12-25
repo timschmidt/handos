@@ -16,6 +16,7 @@
 //! ```
 
 use crate::screen::{Cx, Entry, Message, Nav, Notice, Question, Recent, Resume, Stack, Wishes};
+use crate::screens::pin::what;
 use crate::screens::{AppScreen, Id, launcher};
 use crate::services::{Flag, Lock, LockStyle, Part, Pref, Radio, System};
 use crate::strings::{EN, Strings, figures};
@@ -145,6 +146,9 @@ pub struct Shell {
     calm: bool,
     /// The question about USB waits until nothing lies over the screen.
     ask_usb: bool,
+    /// So does the page about a crash until the device is unlocked: its Home
+    /// must not lead past the lock.
+    ask_crash: bool,
     dirty: bool,
 }
 
@@ -181,6 +185,7 @@ impl Shell {
             strings: &EN,
             wake: None,
             ask_usb: false,
+            ask_crash: false,
             used: now,
             lock_ms: None,
             vault_ms: None,
@@ -212,6 +217,9 @@ impl Shell {
     #[must_use]
     pub fn due(&self) -> Option<u64> {
         if (self.ask_usb || self.held_banner.is_some()) && self.is_clear() {
+            return Some(0);
+        }
+        if self.ask_crash && !self.top.screen.get().is_alone() {
             return Some(0);
         }
         let timers = min(
@@ -327,6 +335,9 @@ impl Shell {
         if let Some(g) = self.touch.poll(now) {
             self.gesture(sys, g, now);
         }
+        if self.ask_crash && !self.top.screen.get().is_alone() {
+            self.show_crash(sys, now);
+        }
         if self.ask_usb && self.is_clear() {
             self.go(sys, Id::Usb, 0, now);
         }
@@ -355,6 +366,12 @@ impl Shell {
         }
     }
 
+    fn show_crash(&mut self, sys: &mut dyn System, now: u64) {
+        self.ask_crash = false;
+        self.close_all();
+        self.go(sys, Id::Crash, 0, now);
+    }
+
     /// Something happened outside.
     pub fn notify(&mut self, sys: &mut dyn System, n: Notice, now: u64) {
         self.dirty = true;
@@ -365,10 +382,8 @@ impl Shell {
                 self.close_all();
                 self.go(sys, Id::Alarm, 0, now);
             }
-            Notice::Crashed => {
-                self.close_all();
-                self.go(sys, Id::Crash, 0, now);
-            }
+            Notice::Crashed if alone => self.ask_crash = true,
+            Notice::Crashed => self.show_crash(sys, now),
             // Never in place of a sheet with something typed into it.
             Notice::UsbConnected if !alone && !self.is_clear() => self.ask_usb = true,
             Notice::UsbConnected if !alone => self.go(sys, Id::Usb, 0, now),
@@ -757,6 +772,11 @@ impl Shell {
         // Opening what is open already only starts it anew.
         if id != was || arg != self.top.arg {
             self.stack.push(Entry { id: was, arg: self.top.arg, resume: self.top.screen.get().save() });
+        }
+        if id == Id::Lock {
+            // It guards all that lies below: the page for the PIN there would
+            // only ask a second time.
+            self.stack.retain(|e| e.id != Id::Lock && (e.id, e.arg) != (Id::Pin, what::DEVICE));
         }
         self.enter(sys, id, arg, None, now);
     }

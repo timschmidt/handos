@@ -18,7 +18,7 @@ use core::cell::RefCell;
 use embedded_storage_async::nor_flash::NorFlash;
 use hand_apps::services::{
     Agenda, Alarm, Contact, ContactRow, Contacts, DateTime, Day, Event, Field, Finder, Hit, Kind as HitKind, Moment,
-    NoteHead, Notes, Record, Records, Repeat, Task, Tasks, Times,
+    NoteHead, Notes, Record, Records, Repeat, Task, Tasks, Thrown, Times, Trash,
 };
 use hand_apps::strings::{Strings, clock};
 use hand_pim::calendar::{Scratch, change_occurrence, remove_occurrence, restore_event, trash_event};
@@ -65,6 +65,7 @@ struct Desk {
     contacts: [u32; 10_000],
     tasks: [u32; 2_000],
     notes: [u32; 5_000],
+    trash: [u32; 4_000],
     /// Places in the list of contacts: those of the category shown, and of
     /// these the ones that fit what is typed.
     people: [u16; 10_000],
@@ -98,6 +99,7 @@ impl<const S: usize, const B: usize, const T: usize, const N: usize> Memories<S,
             contacts: [0; 10_000],
             tasks: [0; 2_000],
             notes: [0; 5_000],
+            trash: [0; 4_000],
             people: [0; 10_000],
             found: [0; 10_000],
             spans: [[Entry::NONE; ENTRIES]; 2],
@@ -238,6 +240,11 @@ struct Inner<'m, F> {
     people: View<'m>,
     tasks: Rows<'m>,
     notes: Rows<'m>,
+    /// What the owner threw away. Programs are in the trash too, but come
+    /// back in another way, and are not in here.
+    trash: Rows<'m>,
+    /// So many of `trash`, from the end, are still to be deleted for good.
+    emptying: usize,
     found: &'m mut [u16],
     found_len: usize,
     /// What `found` is for: the state of the contacts, the category and the
@@ -509,6 +516,8 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
             people: View::new(&mut desk.people, Filter::all(Kind::CONTACT)),
             tasks: Rows::new(&mut desk.tasks),
             notes: Rows::new(&mut desk.notes),
+            trash: Rows::new(&mut desk.trash),
+            emptying: 0,
             found: &mut desk.found,
             found_len: 0,
             looked: None,
@@ -569,6 +578,9 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
             s.save();
             return Work::More;
         }
+        if s.emptying > 0 {
+            return if s.empty_on() { Work::More } else { Work::Changed };
+        }
         if s.search.find.is_some() {
             return if s.search_on(1) { Work::Changed } else { Work::More };
         }
@@ -602,7 +614,7 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         self.0.borrow().store.remains() == Remains::Left
     }
 
-    /// Stores what is typed. Call it before the device sleeps or switches off.
+    /// Stores what is typed, and finishes emptying the trash. Call it before the device sleeps or switches off.
     ///
     /// # Errors
     /// The text stays in memory, and the next call tries again.
@@ -611,6 +623,7 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         s.notice_edits();
         s.problem = None;
         s.save();
+        while s.emptying > 0 && s.empty_on() {}
         s.problem.take().map_or(Ok(()), Err)
     }
 
@@ -970,6 +983,79 @@ impl<F: NorFlash> Inner<'_, F> {
             })
         };
         self.note(done);
+    }
+
+    /// The list of the trash. While that is being emptied it stays as it was,
+    /// so that nothing goes that was thrown away later.
+    fn list_trash(&mut self) {
+        if self.emptying > 0 {
+            return;
+        }
+        let epoch = self.store.epoch_of_trash();
+        if self.trash.made.is_some_and(|m| m.0 == epoch) {
+            return;
+        }
+        let mut list = List::new(self.trash.ids, Filter::trash(), Order::Trashed);
+        while !matches!(list.step(&self.store), Step::Done) {}
+        self.trash.len = list.ids().len();
+        self.trash.made = Some((epoch, Filter::trash()));
+        for i in 0.. {
+            let Some(l) = self.store.nth(i) else { break };
+            if !l.trashed || KINDS.iter().any(|k| kind_of(*k) == l.kind) {
+                continue;
+            }
+            if let Some(at) = self.trash.all().iter().position(|id| *id == l.id) {
+                self.trash.ids.copy_within(at + 1..self.trash.len, at);
+                self.trash.len -= 1;
+            }
+        }
+    }
+
+    fn thrown_at(&mut self, i: usize) -> Option<Thrown> {
+        let id = *self.trash.all().get(i)?;
+        let meta = finish(self.store.meta(id)).ok()?;
+        let what = KINDS.into_iter().find(|k| kind_of(*k) == meta.kind)?;
+        let at = meta.trashed?;
+        // Days of the calendar, as an owner counts them; `sweep` waits at least
+        // as long.
+        let since = (at != 0).then(|| {
+            let day = |t: i64| self.here.to_local(t).day;
+            let days = day(self.now).saturating_sub(day(at.into()));
+            (moment(self.here.to_local(at.into())), (TRASH_DAYS as i32 - days).clamp(0, 30) as u8)
+        });
+        // A private one cannot be read while those are locked.
+        let title = finish(self.store.peek_trash(id, &mut self.page)).ok().and_then(|(_, content, _)| {
+            Some(match what {
+                Record::Event => record::Event::decode(content).ok()?.title.into(),
+                Record::Contact => {
+                    record::Contact::decode(content).ok().map(|c| sort_name(c.given, c.family, c.company))?
+                }
+                Record::Task => record::Task::decode(content).ok()?.title.into(),
+                Record::Note => record::Note::decode(content).ok()?.title().into(),
+            })
+        });
+        Some(Thrown { what, id, title: title.unwrap_or_default(), private: meta.private, since })
+    }
+
+    /// For good, unless it was brought back in the meantime.
+    fn drop_thrown(&mut self, id: u32) -> bool {
+        let done = match finish(self.store.meta(id)) {
+            Ok(m) if m.trashed.is_some() => finish(self.store.delete(id, &mut self.writer)),
+            Ok(_) | Err(Error::NotFound) => Ok(()),
+            Err(e) => Err(e),
+        };
+        self.note(done).is_some()
+    }
+
+    /// The next one. True if there are more.
+    fn empty_on(&mut self) -> bool {
+        self.emptying -= 1;
+        let id = self.trash.all().get(self.emptying).copied();
+        // What cannot be deleted shows up again.
+        if !id.is_some_and(|id| self.drop_thrown(id)) {
+            self.emptying = 0;
+        }
+        self.emptying > 0
     }
 
     /// Deletes for good what has been in the trash for too long. True if
@@ -1668,6 +1754,27 @@ impl<F: NorFlash> Notes for Organiser<'_, F> {
     }
     fn restore_note(&mut self, id: u32) {
         self.0.get_mut().restore(id);
+    }
+}
+
+impl<F: NorFlash> Trash for Organiser<'_, F> {
+    fn thrown(&self) -> usize {
+        let s = &mut *self.0.borrow_mut();
+        s.list_trash();
+        if s.emptying > 0 { 0 } else { s.trash.len }
+    }
+    fn thrown_at(&self, i: usize) -> Option<Thrown> {
+        let s = &mut *self.0.borrow_mut();
+        s.list_trash();
+        if s.emptying > 0 { None } else { s.thrown_at(i) }
+    }
+    fn drop_thrown(&mut self, id: u32) {
+        self.0.get_mut().drop_thrown(id);
+    }
+    fn empty_trash(&mut self) {
+        let s = self.0.get_mut();
+        s.list_trash();
+        s.emptying = s.trash.len;
     }
 }
 

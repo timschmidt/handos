@@ -268,7 +268,7 @@ impl SettingsPage {
         Nav::Stay
     }
 
-    fn storage(ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
+    fn storage(ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         let mut y = CONTENT.y + 8;
         for (name, space) in [(s.card, cx.sys.card_space()), (s.inside, Some(cx.sys.inner_space()))] {
@@ -300,6 +300,7 @@ impl SettingsPage {
             let (head, body, yes) = (s.format_head, s.format_ask.into(), s.format_yes);
             cx.ask(Question { id: FORMAT, head, body, icon: Some(&icons::ALERT), yes });
         }
+        if bar.right(s.trash) { Nav::Go(Id::Trash, 0) } else { Nav::Stay }
     }
 
     fn updates(ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
@@ -373,7 +374,7 @@ impl Screen for SettingsPage {
             i => s.pages.get(i as usize).copied().unwrap_or(""),
         });
         match self.page {
-            STORAGE => Self::storage(ui, cx),
+            STORAGE => return Self::storage(ui, cx),
             UPDATES => Self::updates(ui, cx),
             i if i > UPDATES => Self::about(ui, cx),
             _ => return self.table(ui, cx),

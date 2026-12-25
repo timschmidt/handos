@@ -8,7 +8,7 @@ use hand_apps::services::{Programs, RunState, Standing};
 use hand_apps::{Id, Notice};
 use hand_rune_abi::bytes::Writer;
 use hand_rune_abi::link::Link;
-use hand_rune_abi::msg::{Problem, Run, Trouble, from_rune, to_rune};
+use hand_rune_abi::msg::{Compiled, Problem, Run, Trouble, from_rune, to_rune};
 use hand_ui::Key;
 use std::sync::atomic::AtomicU32;
 
@@ -325,4 +325,38 @@ fn a_defect_of_rune_does_not_block_the_next_start() {
     s.sys.poll_rune(300);
     assert!(s.sys.rune_is_dead() && s.sys.run_program(1, true));
     assert_eq!(s.sys.progress(), (1, RunState::Starting));
+}
+
+/// Without Rune the page must not say that the app brought it down.
+#[test]
+fn no_rune_is_not_the_fault_of_the_app() {
+    let mut s = Stage::new();
+    let (desk, ring) = Desk::for_rune(Box::leak(Box::new(Memory::new()))).unwrap();
+    s.sys.rune.desk = Some(Box::leak(Box::new(desk)));
+    let stopped = |s: &mut Stage, compiled: bool| {
+        assert!(s.sys.run_program(1, true));
+        if compiled {
+            let link = Link::join(ring).unwrap();
+            let mut inbox = vec![0; 200_000];
+            let run = loop {
+                let (kind, len) = link.receive(&mut inbox).unwrap().unwrap();
+                if kind == to_rune::RUN {
+                    break Run::read(&inbox[..len]).unwrap().run;
+                }
+            };
+            let mut buf = [0; 64];
+            let mut w = Writer::new(&mut buf);
+            let c = Compiled { run, uses: 0, script: false, wakes: false, took: 1, peak: 1, kept: 1 };
+            c.write(&mut w);
+            link.send(from_rune::COMPILED, &[w.done().unwrap()]).unwrap();
+            s.sys.poll_rune(50);
+        }
+        s.sys.stage(&mut |session, _, services, _| session.give_up(services, "Rune is not installed"));
+        s.open(Id::Stopped, 1);
+        let picture = *s.frame();
+        s.sys.bury_rune();
+        picture
+    };
+    let (absent, fell) = (stopped(&mut s, false), stopped(&mut s, true));
+    assert!(absent != fell);
 }

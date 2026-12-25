@@ -13,7 +13,7 @@ use crate::reader::Reader;
 use crate::remote::Remote;
 use crate::rune::Desk;
 use crate::ssh;
-use crate::talk::{Talk, parse_key};
+use crate::talk::{Mail, Talk, parse_key};
 use core::fmt::{self, Write as _};
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use embedded_storage_async::nor_flash::NorFlash;
@@ -32,6 +32,8 @@ pub struct Joined<'m, F: NorFlash, R> {
     pub map: Map<'m>,
     pub console: Remote<'m>,
     pub talk: Talk<'m>,
+    /// What keeps the messages of `talk`.
+    pub mail: Mail<'m, F>,
     pub keeper: Keeper<'m, F>,
     pub kept: Kept<F>,
     pub folder: Folder<'m>,
@@ -46,6 +48,7 @@ pub struct Joined<'m, F: NorFlash, R> {
     /// Of the present minute.
     second: u8,
     card_failed: Option<bool>,
+    mail_problem: Option<hand_pim::store::Error>,
 }
 
 /// The settings and hosts in flash, and what is still to be written.
@@ -81,6 +84,7 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
         map: Map<'m>,
         console: Remote<'m>,
         talk: Talk<'m>,
+        mail: Mail<'m, F>,
         keeper: Keeper<'m, F>,
         kept: Kept<F>,
         folder: Folder<'m>,
@@ -96,6 +100,7 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
             map,
             console,
             talk,
+            mail,
             keeper,
             kept,
             folder,
@@ -108,6 +113,7 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
             ms: 0,
             second: 0,
             card_failed: None,
+            mail_problem: None,
         }
     }
 
@@ -122,10 +128,13 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
             self.keep_settings();
             return Work::More;
         }
-        if self.rune.work(&mut self.organiser) {
+        if self.rune.work(&mut self.organiser) || self.mail.work(&mut self.talk) {
             return Work::More;
         }
-        self.organiser.work()
+        match self.organiser.work() {
+            Work::Idle if self.mail.tidy(&self.talk) => Work::More,
+            done => done,
+        }
     }
 
     /// There is a card in the slot now, perhaps another one; or there is none.
@@ -186,13 +195,27 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
         self.console.hosts = self.kept.hosts.load();
         self.reader.set_whole_card(self.rest.pref(Pref::BooksAnywhere) != 0);
         self.rune.load(&mut self.organiser);
+        self.open_mail();
     }
 
-    /// Writes down settings, hosts and programs now. Call it, and
+    /// The messages can be read from the first unlocking on.
+    fn open_mail(&mut self) {
+        if self.mail.is_open() {
+            return;
+        }
+        if let Some(key) = self.keeper.messages_key()
+            && let Err(e) = self.mail.open(key, &mut self.talk)
+        {
+            self.mail_problem = Some(e);
+        }
+    }
+
+    /// Writes down settings, hosts, programs and messages now. Call it, and
     /// [`Organiser::save`](crate::organiser::Organiser::save), before the
     /// device sleeps or switches off.
     pub fn keep(&mut self) {
         self.rune.keep(&mut self.organiser);
+        self.mail.save(&mut self.talk);
         self.keep_settings();
     }
 
@@ -204,9 +227,17 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
         k.failed |= failed;
     }
 
-    /// True once if settings or hosts could not be written down.
+    /// True once if settings, hosts or messages could not be written down.
     pub fn not_kept(&mut self) -> bool {
-        core::mem::take(&mut self.kept.failed)
+        let mail = self.mail.not_kept();
+        core::mem::take(&mut self.kept.failed) || mail
+    }
+
+    /// Why the messages cannot be read, though the device was unlocked. The
+    /// mesh stays closed then. The flash is not touched.
+    #[must_use]
+    pub fn mail_problem(&self) -> Option<hand_pim::store::Error> {
+        self.mail_problem
     }
 
     /// The time in seconds since 1970, the owner's zone, and milliseconds
@@ -229,6 +260,7 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
         }
         let erase = self.rest.pref(Pref::EraseVault) != 0;
         self.keeper.work(&mut self.organiser, erase, memory);
+        self.open_mail();
     }
 
     /// Carries the terminal over SSH; see
@@ -281,6 +313,12 @@ forward!(organiser: Records {
     &category(what: Record, i: usize) -> Option<Str<24>>;
     show_category(what: Record, i: Option<u8>);
     &shown_category(what: Record) -> Option<u8>;
+});
+forward!(organiser: Trash {
+    &thrown() -> usize;
+    &thrown_at(i: usize) -> Option<Thrown>;
+    drop_thrown(id: u32);
+    empty_trash();
 });
 forward!(organiser: Agenda {
     &event(day: Day, i: usize) -> Option<Event>;
@@ -379,12 +417,17 @@ forward!(talk: Messages {
     &chats() -> usize;
     &chat_row(i: usize) -> Option<Chat>;
     &chat(id: u32) -> Option<Chat>;
-    &message(chat: u32, back: usize) -> Option<Line>;
     draft(chat: u32) -> Option<&mut dyn TextBuf>;
     &limit(chat: u32) -> usize;
     send(chat: u32);
     send_position(chat: u32);
     mark_read(chat: u32);
+    = fn message(&self, chat: u32, back: usize) -> Option<Line> {
+        self.talk.message(chat, back).or_else(|| {
+            let (stored, back) = self.talk.in_store(chat, back)?;
+            self.mail.older(stored, back).map(|k| self.talk.line(&k))
+        })
+    }
 });
 forward!(talk: MeshNet {
     &nodes() -> usize;
@@ -489,12 +532,9 @@ forward!(keeper: Vault {
     &check() -> Check;
     end_check();
     &tries() -> Tries;
-    set_code(old: &str, style: LockStyle, new: &str, recovery: bool);
     &has_recovery() -> bool;
-    make_recovery(code: &str);
     &recovery() -> Str<34>;
     forget_recovery();
-    recover(written: &str, style: LockStyle, new: &str);
     &secrets(tab: usize) -> usize;
     secret_draft(what: Piece) -> Option<&mut dyn TextBuf>;
     drop_draft();
@@ -503,6 +543,21 @@ forward!(keeper: Vault {
         // The screens do not ask then; this is for the one that forgets it.
         if !self.stranger_runs() {
             self.keeper.try_code(l, code);
+        }
+    }
+    fn set_code(&mut self, old: &str, style: LockStyle, new: &str, recovery: bool) {
+        if !self.stranger_runs() {
+            self.keeper.set_code(old, style, new, recovery);
+        }
+    }
+    fn make_recovery(&mut self, code: &str) {
+        if !self.stranger_runs() {
+            self.keeper.make_recovery(code);
+        }
+    }
+    fn recover(&mut self, written: &str, style: LockStyle, new: &str) {
+        if !self.stranger_runs() {
+            self.keeper.recover(written, style, new);
         }
     }
     fn is_open(&self, l: Lock) -> bool {

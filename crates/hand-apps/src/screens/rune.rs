@@ -105,6 +105,11 @@ impl Screen for Projects {
             let Some(p) = cx.sys.program(i) else { return };
             let lines = s.count(p.lines as usize, s.lines);
             let sub: Str<48> = match p.standing {
+                // First of all whose it is.
+                Standing::New if p.foreign => text!("{} · {}", s.made_elsewhere, s.theirs[0]),
+                Standing::Changed if p.foreign => text!("{} · {}", s.made_elsewhere, s.theirs[1]),
+                Standing::Wrong(line) if p.foreign => text!("{} · {} {line}", s.made_elsewhere, s.theirs[2]),
+                Standing::Runs if p.foreign => text!("{} · {lines}", s.made_elsewhere),
                 Standing::Wrong(line) => text!("{} {line}", s.error_in_line),
                 Standing::Changed => s.changed_since.into(),
                 Standing::New => s.not_run_yet.into(),

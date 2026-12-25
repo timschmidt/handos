@@ -14,10 +14,8 @@ use hand_rune_abi::host::{Kind as Sort, Pick, Record as Entry, Sentence};
 use hand_ui::Str;
 use zeroize::Zeroize;
 
-/// The programs and all that belongs to them. In the store of messages the
-/// same number means something else; this one has no messages. The store
-/// overwrites old copies of this kind at once.
-const RUNE: Kind = Kind(6);
+/// The programs and all that belongs to them.
+const RUNE: Kind = Kind::PROGRAM;
 /// Happenings of one day that an app gets.
 const HAPPENINGS: usize = 64;
 /// The longest that an event from an app may take: 30 days, in minutes.

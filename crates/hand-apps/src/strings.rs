@@ -279,6 +279,9 @@ strings! {
     // Crash
     stopped: &'static str = "stopped",
     crashed: [&'static str; 2] = ["", " hit an error and was closed."],
+    restarted: [&'static str; 2] = ["", " hit an error, and HandOS started again. What was saved is still there."],
+    no_store: &'static str = "Store error",
+    no_store_why: &'static str = "HandOS cannot read its store. What you enter now is lost when it restarts.",
     for_report: &'static str = "For a bug report",
     report_note: &'static str = "The report holds no messages, contacts or positions.",
     reopen: &'static str = "Reopen",
@@ -330,6 +333,24 @@ strings! {
     inside: &'static str = "Inside",
     free_of: [&'static str; 2] = ["free of", "No card"],
     stores: [&'static str; 5] = ["Music", "Pictures", "Recordings", "Maps", "Everything else"],
+    trash: &'static str = "Trash",
+    trash_kinds: [&'static str; 4] = ["Event", "Contact", "Task", "Note"],
+    thrown_on: &'static str = "deleted",
+    trash_empty: &'static str = "Nothing here",
+    trash_empty_why: &'static str = "What you delete from the calendar, contacts, tasks and notes stays here for 30 days.",
+    trash_note: &'static str = "After 30 days each goes for good.",
+    // The last day in the trash.
+    goes_today: &'static str = "today",
+    trash_restore: &'static str = "Restore",
+    trash_restore_ask: [&'static str; 2] = ["Bring “", "” back to where it was?"],
+    brought_back: [&'static str; 4] = ["Event restored", "Contact restored", "Task restored", "Note restored"],
+    for_good: &'static str = "Delete for good",
+    for_good_ask: [&'static str; 2] = ["“", "” cannot be brought back after this."],
+    empty_trash: &'static str = "Empty trash",
+    empty_it: &'static str = "Empty",
+    empty_dots: &'static str = "Empty…",
+    // The number stands before the second form.
+    empty_ask: [&'static str; 2] = ["1 thing cannot be brought back after this.", "things cannot be brought back after this."],
     storage_page_note: &'static str = "The clock, organiser and vault live inside. They work without the card.",
     eject: &'static str = "Eject",
     format: &'static str = "Format…",
@@ -769,6 +790,8 @@ strings! {
     error_in_line: &'static str = "Error in line",
     changed_since: &'static str = "Changed since its last run",
     not_run_yet: &'static str = "From a template, not run yet",
+    // Of a program from someone else, behind `made_elsewhere`.
+    theirs: [&'static str; 3] = ["not run yet", "changed", "error in line"],
     script_prints: &'static str = "Script · prints only",
     in_the_launcher: &'static str = "In the launcher",
     runs: &'static str = "Runs",
@@ -859,6 +882,7 @@ strings! {
     start_from: &'static str = "Start from…",
     made_here: &'static str = "Made here",
     made_elsewhere: &'static str = "From someone else",
+    is_elsewhere: &'static str = "from someone else",
     it_may: &'static str = "It may",
     it_uses: &'static str = "It uses",
     permissions: &'static str = "Permissions",
@@ -915,11 +939,15 @@ strings! {
     seconds: &'static str = "seconds.",
     saved_is_kept: &'static str = "What it had saved is kept.",
     wait: &'static str = "Wait",
-    // Errors, memory, instructions, depth, stopped, and a mistake of Rune's.
-    why_stopped: [&'static str; 6] = [
+    // Errors, memory, instructions, depth, stopped, a mistake of Rune's, and
+    // no Rune at all.
+    why_stopped: [&'static str; 7] = [
         "asked for something that is not there.", "filled the memory that an app may use.",
         "went on for too long.", "called functions too deeply.", "was stopped.", "brought Rune down.",
+        "could not be started.",
     ],
+    // Above what HandOS says, where Rune cannot say anything.
+    the_reason: &'static str = "The reason",
     rune_says: &'static str = "Rune says",
 }
 
@@ -1023,7 +1051,9 @@ impl Strings {
         if n == 1 { forms[0].into() } else { hand_ui::text!("{n} {}", forms[1]) }
     }
 
-    fn days(&self, n: u32) -> Str<16> {
+    /// "1 day", "12 days"
+    #[must_use]
+    pub fn days(&self, n: u32) -> Str<16> {
         hand_ui::text!("{n} {}", if n == 1 { self.day_word } else { self.days_word })
     }
 

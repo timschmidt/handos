@@ -268,6 +268,12 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
         self.job.is_some()
     }
 
+    /// The key of the messages: there from the first unlocking on, also while
+    /// the device is locked.
+    pub(crate) fn messages_key(&self) -> Option<&[u8; 32]> {
+        self.keys.messages().ok()
+    }
+
     /// Blocks of memory, a kilobyte each, that it needs.
     #[must_use]
     pub fn blocks(&self) -> usize {

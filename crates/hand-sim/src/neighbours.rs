@@ -3,6 +3,7 @@
 //! reach. No radio is involved: packets go from one to the other in memory.
 
 use hand_apps::Notice;
+use hand_apps::services::MeshNet as _;
 use hand_meshcore::model::{Kind, Position, Signal};
 use hand_meshcore::{Channel, Config, Contact, Event, Identity, MAX_PACKET, Node, Now, Reach, Timing};
 use hand_system::talk::Talk;
@@ -54,16 +55,41 @@ pub struct Neighbours {
     /// What the repeater has passed on, and what it will.
     seen: HashSet<Vec<u8>>,
     queue: Vec<(u64, Vec<u8>)>,
+    /// We know of them.
+    met: bool,
+}
+
+impl Default for Neighbours {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Neighbours {
-    /// Everybody, and what we know of them at the start.
     #[must_use]
-    pub fn new(me: &mut Talk<'_>, unix: u32) -> Self {
+    pub fn new() -> Self {
         let config = Config { silent: false, ..Config::new("Sam Bright", TIMING) };
         let mut sam: Box<Sam> = Box::new(Node::new(identity(2), config, dice));
         sam.add_channel(Channel::new("Ridge group", &GROUP));
-        me.add_channel(Channel::new("Public", &Channel::PUBLIC_KEY));
+        Self {
+            ms: 0,
+            air: Vec::new(),
+            sam,
+            answers: Vec::new(),
+            count: 0,
+            seen: HashSet::new(),
+            queue: Vec::new(),
+            met: false,
+        }
+    }
+
+    /// What we know of the others from the start, unless it is stored
+    /// already.
+    fn meet(&mut self, me: &mut Talk<'_>, unix: u32) {
+        self.met = true;
+        if (0..).map_while(|i| me.channel(i)).any(|c| c.name == "Ridge group") {
+            return;
+        }
         me.add_channel(Channel::new("Ridge group", &GROUP));
         for (seed, name, kind, heard) in
             [(RIDGE, "Ridge Repeater", Kind::Repeater, 60), (4, "Kestrel", Kind::Person, 25_200)]
@@ -72,8 +98,6 @@ impl Neighbours {
             c.heard = unix.saturating_sub(heard);
             me.add_peer(c);
         }
-        me.set_time(unix.into(), hand_pim::zone::Zone::Floating, 0);
-        Self { ms: 0, air: Vec::new(), sam, answers: Vec::new(), count: 0, seen: HashSet::new(), queue: Vec::new() }
     }
 
     /// Lets time pass up to `ms`. Returns what the shell should hear.
@@ -83,6 +107,9 @@ impl Neighbours {
             self.ms += STEP;
             let now = Now { ms: self.ms, unix: unix as u32 };
             me.set_time(unix, zone, self.ms);
+            if !self.met && me.key().is_some() {
+                self.meet(me, now.unix);
+            }
             for i in (0..self.air.len()).rev() {
                 if self.air[i].end <= self.ms {
                     let p = self.air.swap_remove(i);

@@ -21,7 +21,7 @@ struct Note {
     changed: Moment,
     category: Str<24>,
     private: bool,
-    trashed: bool,
+    trashed: Option<Moment>,
 }
 
 const NOTES: usize = 12;
@@ -178,6 +178,7 @@ impl Fake {
     /// The map stops working, for [`Notice::Crashed`](crate::Notice::Crashed).
     pub fn fail(&mut self) {
         self.tools.crash = Some(Crash {
+            damage: Damage::Closed,
             app: 7,
             saved: "Your track was saved up to 10:40.".into(),
             lines: [
@@ -198,7 +199,15 @@ impl Fake {
         for (slot, (text, changed, category, private)) in notes.iter_mut().zip(TEXTS) {
             let changed = Moment { day: 20_811 - 24 + changed.0, minute: changed.1 };
             let category = category.into();
-            *slot = Some(Note { text: text.into(), changed, category, private, trashed: false });
+            *slot = Some(Note { text: text.into(), changed, category, private, trashed: None });
+        }
+        // At the end, as in the lists of `pim`.
+        for (slot, (text, day, private)) in
+            notes.iter_mut().rev().zip([("Old shopping list\nTape, eggs", 23, false), ("Draft of the letter", 9, true)])
+        {
+            let changed = Moment { day: 20_811 - 24 + day, minute: 1100 };
+            let (text, category, trashed) = (text.into(), Str::new(), Some(changed));
+            *slot = Some(Note { text, changed, category, private, trashed });
         }
         Self {
             now: DateTime { year: 2026, month: 12, day: 24, weekday: 3, hour: 10, minute: 41 },
@@ -248,7 +257,7 @@ impl Fake {
     fn shown(&self) -> impl Iterator<Item = (usize, &Note)> {
         let shown = self.shown_category(Record::Note).and_then(|i| self.category(Record::Note, i.into()));
         let all = self.notes.iter().enumerate().filter_map(|(i, n)| Some((i, n.as_ref()?)));
-        all.filter(move |(_, n)| !n.trashed && shown.is_none_or(|c| c == n.category))
+        all.filter(move |(_, n)| n.trashed.is_none() && shown.is_none_or(|c| c == n.category))
     }
 
     fn note_mut(&mut self, id: u32) -> Option<&mut Note> {
@@ -424,20 +433,21 @@ impl Notes for Fake {
     }
     fn add_note(&mut self) -> u32 {
         let (text, category) = (Str::new(), Str::new());
-        self.put(Note { text, changed: self.now.moment(), category, private: false, trashed: false })
+        self.put(Note { text, changed: self.now.moment(), category, private: false, trashed: None })
     }
     fn copy_note(&mut self, id: u32) -> Option<u32> {
         let n = *self.note_mut(id)?;
         Some(self.put(n))
     }
     fn trash_note(&mut self, id: u32) {
+        let now = self.now.moment();
         if let Some(n) = self.note_mut(id) {
-            n.trashed = true;
+            n.trashed = Some(now);
         }
     }
     fn restore_note(&mut self, id: u32) {
         if let Some(n) = self.note_mut(id) {
-            n.trashed = false;
+            n.trashed = None;
         }
     }
 }

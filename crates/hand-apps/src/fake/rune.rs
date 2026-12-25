@@ -451,7 +451,9 @@ impl Programs for Fake {
         let id = self.rune.add(p)?;
         let i = self.rune.place(id)?;
         if let Some(d) = self.rune.desk.as_deref_mut() {
-            d.texts[i] = source.into();
+            // Not by way of the stack: the interface has 36 KB of it.
+            d.texts[i].clear();
+            d.texts[i].push_str(source);
         }
         Some(id)
     }
@@ -654,6 +656,17 @@ fn on_day(day: Day, e: &Event) -> Entry<'_> {
 }
 
 impl Services for Hand<'_> {
+    fn can(&self, call: Call) -> bool {
+        use Call::*;
+        // The invented records answer, and the position; not the parts of a
+        // device.
+        match call {
+            ClockAlarm | ClockCancel | ClockWake | MapShow | MotionNow | MotionSteps | BuzzPlay | SoundBeep
+            | SoundPlay | ClipGet | ClipSet | UiBanner | UiBadge | NavApp => false,
+            GpsHere | UiAsk | UiInput | Permit => true,
+            c => !c.waits(),
+        }
+    }
     fn begins(&mut self, origin: Origin) {
         if origin == Origin::Foreign {
             for l in [Lock::Vault, Lock::Notes] {
@@ -867,8 +880,13 @@ const HABIT_ROWS: [(&str, i32, bool); 4] =
 /// The other end of the link: a Rune that is only invented, for whoever has
 /// no real one.
 pub struct Far {
-    ring: &'static [AtomicU32],
     inbox: [u8; SOURCE_MAX + 4096],
+    /// Apart from the inbox, so that a message is read where it lies.
+    mind: Mind,
+}
+
+struct Mind {
+    ring: &'static [AtomicU32],
     app: App,
     /// It asks for a habit that is not there.
     slip: Option<u32>,
@@ -881,9 +899,29 @@ impl Far {
     #[must_use]
     pub fn new(ring: &'static [AtomicU32]) -> Self {
         let habits = [0, 1, 2, 3, 4, 5].map(|i| HABIT_ROWS.get(i).map(|h| (h.0.into(), h.1, h.2)));
-        Self { ring, inbox: [0; SOURCE_MAX + 4096], app: App::Other, slip: None, run: 0, seen: 0, habits }
+        let mind = Mind { ring, app: App::Other, slip: None, run: 0, seen: 0, habits };
+        Self { inbox: [0; SOURCE_MAX + 4096], mind }
     }
 
+    /// Reads what HandOS sent, and answers.
+    ///
+    /// Only where there is no Rune, so never on the device, whose interface has
+    /// a stack of 36 KB. This once took all of that with a copy of the inbox,
+    /// and inlined into its caller it did so there although nobody called it.
+    #[inline(never)]
+    pub fn step(&mut self) {
+        let Self { inbox, mind } = self;
+        let Ok(link) = Link::join(mind.ring) else { return };
+        while let Ok(Some((kind, len))) = link.receive(inbox) {
+            mind.take(kind, inbox.get(..len).unwrap_or(&[]));
+        }
+        if mind.run != 0 && link.stopped() == mind.run {
+            mind.end(true);
+        }
+    }
+}
+
+impl Mind {
     fn send(&self, kind: u16, f: impl FnOnce(&mut Writer<'_>)) {
         let mut buf = [0; 1536];
         let mut w = Writer::new(&mut buf);
@@ -908,35 +946,21 @@ impl Far {
         self.run = 0;
     }
 
-    /// Reads what HandOS sent, and answers.
-    ///
-    /// Only where there is no Rune, so never on the device, whose interface has
-    /// a stack of 36 KB: as much as this takes. Inlined into its caller it was
-    /// too much there although nobody called it.
-    #[inline(never)]
-    pub fn step(&mut self) {
-        let Ok(link) = Link::join(self.ring) else { return };
-        while let Ok(Some((kind, len))) = link.receive(&mut self.inbox) {
-            let inbox = self.inbox;
-            let b = inbox.get(..len).unwrap_or(&[]);
-            match kind {
-                to_rune::RUN => {
-                    if let Some(run) = Run::read(b) {
-                        self.begin(&run);
-                    }
+    fn take(&mut self, kind: u16, b: &[u8]) {
+        match kind {
+            to_rune::RUN => {
+                if let Some(run) = Run::read(b) {
+                    self.begin(&run);
                 }
-                to_rune::CLOSE if self.run != 0 => self.end(true),
-                to_rune::EVENT if self.run != 0 => {
-                    if let Some(e) = Did::read(b) {
-                        self.seen = e.number;
-                        self.event(e.act);
-                    }
-                }
-                _ => {}
             }
-        }
-        if self.run != 0 && link.stopped() == self.run {
-            self.end(true);
+            to_rune::CLOSE if self.run != 0 => self.end(true),
+            to_rune::EVENT if self.run != 0 => {
+                if let Some(e) = Did::read(b) {
+                    self.seen = e.number;
+                    self.event(e.act);
+                }
+            }
+            _ => {}
         }
     }
 

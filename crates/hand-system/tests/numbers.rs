@@ -15,7 +15,7 @@ use hand_system::organiser::Full;
 use hand_system::reader::{Desk, Reader};
 use hand_system::remote::{Paper, Remote};
 use hand_system::ssh::{Buffers, Line};
-use hand_system::talk::{Letters, Talk};
+use hand_system::talk::{Bag, Letters, Mail, Talk};
 
 #[test]
 fn recordings_take_as_much_as_is_said() {
@@ -46,7 +46,8 @@ fn memory_is_as_stated() {
         ("map pictures and track", size_of::<Shelf>(), 236),
         ("map painter", size_of::<Painter>(), 68),
         ("terminal", size_of::<Paper>(), 150),
-        ("messages", size_of::<Letters>(), 200),
+        ("messages", size_of::<Letters>(), 226),
+        ("their store", size_of::<Bag>(), 146),
         ("vault", size_of::<Safe>(), 185),
         ("SSH", size_of::<Buffers>(), 30),
         ("Line", size_of::<Line<NoopRawMutex>>(), 14),
@@ -64,6 +65,7 @@ fn memory_is_as_stated() {
         ("Map", size_of::<Map<'_>>(), 20),
         ("Remote", size_of::<Remote<'_>>(), 12),
         ("Talk", size_of::<Talk<'_>>(), 40),
+        ("Mail", size_of::<Mail<'_, Flash>>(), 3),
     ];
     for (name, bytes, kb) in all {
         println!("{name}: {bytes}");
@@ -104,7 +106,8 @@ fn noise_does_no_harm() {
     let mut letters = Box::new(Letters::new());
     let timing = hand_meshcore::Timing { empty_us: 60_000, full_us: 1_000_000 };
     let me = Identity::from_seed(&[1; 32]).unwrap();
-    let mut t = Talk::new(&mut letters, me, "Heron", timing, 7, |out| out.fill(7));
+    let mut t = Talk::new(&mut letters, "Heron", timing, 7, |out| out.fill(7));
+    t.begin(me);
     t.set_silent(false);
     for i in 0..3000 {
         t.set_time(1_800_000_000 + i, hand_pim::zone::Zone::Floating, i as u64 * 1000);

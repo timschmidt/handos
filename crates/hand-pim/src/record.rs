@@ -33,6 +33,10 @@ impl Kind {
     /// Of the store in [`crate::messages`]. (5 is `hand-vault`'s.)
     pub const MESSAGE: Kind = Kind(6);
     pub const CHAT: Kind = Kind(7);
+    /// In the store of records, where there are no messages: the programs in
+    /// Rune and all that belongs to them. The store does not look into them,
+    /// overwrites old copies at once, and [`crate::sync`] leaves them out.
+    pub const PROGRAM: Kind = Kind(6);
 }
 
 /// The name by which other programs know a record, from its contents or the

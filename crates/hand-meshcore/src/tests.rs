@@ -1,5 +1,6 @@
 //! Comparison with `tests/vectors.txt`, which the original code printed (`tests/original`, `original vectors`).
 
+use std::boxed::Box;
 use std::format;
 use std::string::String;
 use std::vec::Vec;
@@ -192,5 +193,53 @@ fn links() {
                 }
             }
         }
+    }
+}
+
+/// Nothing of the old identity, its friends and its messages lies in the memory after a restart, not even where a
+/// contact or a packet had been removed before.
+#[test]
+fn a_restart_leaves_nothing_behind() {
+    use crate::node::{Channel, Config, Contact, Node, Now, Timing};
+    type Mine = Node<fn(&mut [u8]), 4, 2, 4, 2>;
+    let timing = Timing { empty_us: 50_000, full_us: 700_000 };
+    let config = Config { silent: false, ..Config::new("Ann", timing) };
+    let person = |seed: u8| Identity::from_seed(&[seed; 32]).unwrap();
+    let (old, friend, gone) = (person(2), person(3), person(4));
+    let mut node: Box<Mine> = Box::new(Node::new(old.clone(), config, |b| b.fill(9)));
+    let now = Now { ms: 1000, unix: 1_800_000_000 };
+    let to = node.add_contact(Contact::new(friend.public(), "A friend of old", Kind::Person)).unwrap();
+    let left = node.add_contact(Contact::new(gone.public(), "Left long ago!!", Kind::Person)).unwrap();
+    node.add_channel(Channel::new("Ridge", &[0x5a; 16])).unwrap();
+    for text in ["The gate code is 2491", "Under the third stone"] {
+        node.send_text(now, to, text).unwrap();
+    }
+    node.request(now, to, crate::Request::Status).unwrap();
+    node.remove_contact(left);
+
+    let secret = old.to_bytes();
+    let shared = old.shared(&friend.public()).unwrap();
+    let marks: [&[u8]; 8] = [
+        &secret[..16],
+        &secret[32..48],
+        &old.public().0[..16],
+        &friend.public().0[..16],
+        &gone.public().0[..16],
+        &shared[..16],
+        &[0x5a; 16],
+        b"The gate code is",
+    ];
+    let holds = |node: &Mine, what: &[u8]| {
+        let at = core::ptr::from_ref(node).cast::<u8>();
+        // Byte by byte and volatile, since some of these belong to no field.
+        let all: Vec<u8> = (0..size_of::<Mine>()).map(|i| unsafe { at.add(i).read_volatile() }).collect();
+        all.windows(what.len()).any(|w| w == what)
+    };
+    for (i, m) in marks.iter().enumerate() {
+        assert!(holds(&node, m), "mark {i} should be there before");
+    }
+    node.restart(person(5));
+    for (i, m) in marks.iter().enumerate() {
+        assert!(!holds(&node, m), "mark {i} is still there");
     }
 }

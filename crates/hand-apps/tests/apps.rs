@@ -256,6 +256,58 @@ fn a_failed_app_can_be_opened_again() {
 }
 
 #[test]
+fn the_side_key_on_the_pin_page_does_not_ask_twice() {
+    let mut s = Stage::new();
+    s.open(Id::Notes, 0);
+    for _ in 0..3 {
+        s.keys(&[Key::Lock]);
+        assert_eq!(s.shell.screen(), Id::Lock);
+        s.keys(&[Key::Char(' ')]);
+        assert_eq!(s.shell.screen(), Id::Pin);
+    }
+    s.type_text("270924");
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::Notes);
+}
+
+/// Rune takes the whole device along: after the start there is the lock, and
+/// the page about it must not lead past that.
+#[test]
+fn a_crash_waits_for_the_lock() {
+    let mut s = Stage::new();
+    s.home();
+    s.keys(&[Key::Lock]);
+    s.sys.fail();
+    s.shell.notify(&mut s.sys, Notice::Crashed, s.now);
+    s.settle();
+    assert_eq!(s.shell.screen(), Id::Lock);
+    s.keys(&[Key::Char(' ')]);
+    s.settle();
+    assert_eq!(s.shell.screen(), Id::Pin);
+    s.type_text("270924");
+    s.keys(&[Key::Enter]);
+    s.settle();
+    assert_eq!(s.shell.screen(), Id::Crash);
+}
+
+#[test]
+fn a_store_that_cannot_be_read_is_told() {
+    let mut s = Stage::new();
+    s.home();
+    s.sys.fail();
+    let app = {
+        s.open(Id::Crash, 0);
+        *s.frame()
+    };
+    s.sys.tools.crash.as_mut().unwrap().damage = Damage::NoStore;
+    s.open(Id::Crash, 0);
+    assert!(*s.frame() != app);
+    // There is nothing to open again.
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::Launcher);
+}
+
+#[test]
 fn an_event_is_made_moved_deleted_and_restored() {
     let mut s = Stage::new();
     s.open(Id::Calendar, 0);
@@ -925,4 +977,42 @@ fn chapters_and_bookmarks_lead_back_to_the_page() {
     s.keys(&[Key::Command('B')]);
     s.tap(90, 303);
     assert_eq!(s.sys.bookmark(0), None);
+}
+
+#[test]
+fn the_trash_gives_back_and_forgets_only_when_told() {
+    let mut s = Stage::new();
+    // Settings, storage: the button at the right.
+    s.open(Id::SettingsPage, 6);
+    s.tap(205, 303);
+    s.settle();
+    assert_eq!((s.shell.screen(), s.sys.thrown()), (Id::Trash, 5));
+    let first = |s: &Stage| s.sys.thrown_at(0).unwrap();
+    // The button acts at once, and the note is where it was.
+    let (note, notes) = (first(&s).id, s.sys.notes());
+    s.tap(30, 303);
+    assert_eq!((s.sys.thrown(), s.sys.notes()), (4, notes + 1));
+    assert_eq!(s.sys.note_head(note).unwrap().title, "Old shopping list");
+    // A row asks; backspace says no.
+    let people = s.sys.contacts();
+    s.keys(&[Key::Enter, Key::Backspace]);
+    assert_eq!((s.sys.thrown(), s.shell.screen()), (4, Id::Trash));
+    s.keys(&[Key::Enter, Key::Right, Key::Enter]);
+    assert_eq!((s.sys.thrown(), s.sys.contacts()), (3, people + 1));
+    // For good is asked every time.
+    s.tap(92, 303);
+    assert_eq!(s.sys.thrown(), 3);
+    s.keys(&[Key::Right, Key::Enter]);
+    assert_eq!((s.sys.thrown(), &*first(&s).title), (2, ""));
+    s.tap(205, 303);
+    assert_eq!(s.sys.thrown(), 2);
+    s.keys(&[Key::Right, Key::Enter]);
+    assert_eq!(s.sys.thrown(), 0);
+    s.settle();
+    // The buttons are gone with the last row.
+    s.tap(30, 303);
+    s.tap(205, 303);
+    assert_eq!((s.shell.screen(), s.sys.notes(), s.sys.contacts()), (Id::Trash, notes + 1, people + 1));
+    s.keys(&[Key::Backspace]);
+    assert_eq!(s.shell.screen(), Id::SettingsPage);
 }

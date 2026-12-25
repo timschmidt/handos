@@ -327,3 +327,74 @@ fn random_damage() {
     }
     assert_eq!(names(&bob), before);
 }
+
+/// What Ann is told and sends in a short exchange with Bob: everything that a fresh node does.
+fn exchange(mut ann: Mine) -> (Vec<String>, Vec<(usize, Vec<u8>)>) {
+    ann.log.clear();
+    let mut air = Air::new(2, &[(0, 1)]);
+    let mut bob = Mine::new("Bob", 12);
+    for n in [&mut ann.node, &mut bob.node] {
+        n.add_channel(Channel::new("Public", &Channel::PUBLIC_KEY)).unwrap();
+    }
+    ann.node.advertise(now(air.ms), Reach::Everyone, None).unwrap();
+    run!(air, 5000, ann, bob);
+    bob.node.advertise(now(air.ms), Reach::Everyone, None).unwrap();
+    run!(air, 5000, ann, bob);
+    let (to_bob, to_ann) = (ann.id("Bob"), bob.id("Ann"));
+    ann.node.send_text(now(air.ms), to_bob, "Hello Bob").unwrap();
+    bob.node.send_text(now(air.ms), to_ann, "Hello Ann").unwrap();
+    run!(air, 30_000, ann, bob);
+    ann.node.send_to_channel(now(air.ms), ChannelId(0), "Anybody there?").unwrap();
+    run!(air, 40_000, ann, bob);
+    assert!(ann.has("text 0") && ann.has("delivered") && bob.has("text 0") && bob.has("channel 0"), "{:?}", ann.log);
+    let contact = ann.node.contact(to_bob).unwrap();
+    ann.log.push(format!("{:?} {contact:?}", ann.node.config()));
+    (ann.log.clone(), air.record)
+}
+
+#[test]
+fn a_restarted_node_is_a_fresh_one() {
+    // It has been somebody else, with friends, a channel of its own and things that still wait.
+    let mut air = Air::new(3, &[(0, 1), (0, 2)]);
+    let (mut ann, mut cleo, mut dan) = (Mine::new("Ann", 15), Mine::new("Cleo", 16), Mine::new("Dan", 17));
+    cleo.node.advertise(now(air.ms), Reach::Everyone, None).unwrap();
+    run!(air, 5000, ann, cleo, dan);
+    dan.node.advertise(now(air.ms), Reach::Everyone, None).unwrap();
+    ann.node.add_channel(Channel::new("Ridge", &[7; 16])).unwrap();
+    run!(air, 5000, ann, cleo, dan);
+    ann.node.send_text(now(air.ms), ann.id("Cleo"), "On my way").unwrap();
+    run!(air, 20_000, ann, cleo, dan);
+    ann.node.send_text(now(air.ms), ann.id("Dan"), "Never sent").unwrap();
+    ann.node.request(now(air.ms), ann.id("Cleo"), Request::Status).unwrap();
+
+    ann.node.restart(identity(11));
+    assert_eq!((ann.node.contacts().count(), ann.node.channels().count()), (0, 0));
+    assert_eq!((ann.node.wake_at(), ann.node.take_changed()), (None, None));
+    assert_eq!(ann.node.identity().public(), identity(11).public());
+    // The generator stays, and has been used: a fresh node gets it as it is now.
+    let fresh = Mine::with("Ann", 11, ann.random.0.get());
+    assert_eq!(exchange(ann), exchange(fresh));
+}
+
+#[test]
+fn nobody_reads_for_the_old_identity() {
+    // Once as it is, to see that the message would arrive.
+    for restarts in [false, true] {
+        let mut air = Air::new(2, &[(0, 1)]);
+        let (mut ann, mut bob) = (Mine::new("Ann", 11), Mine::new("Bob", 12));
+        ann.node.advertise(now(air.ms), Reach::Everyone, None).unwrap();
+        run!(air, 5000, ann, bob);
+        bob.node.advertise(now(air.ms), Reach::Everyone, None).unwrap();
+        run!(air, 5000, ann, bob);
+        let known = ann.node.contact(ann.id("Bob")).unwrap().clone();
+        if restarts {
+            ann.node.restart(identity(15));
+            // Even if Bob is known again.
+            ann.node.add_contact(known).unwrap();
+        }
+        bob.node.send_text(now(air.ms), bob.id("Ann"), "For the old one").unwrap();
+        run!(air, 120_000, ann, bob);
+        assert_eq!((ann.has("text"), bob.has("delivered")), (!restarts, !restarts), "{:?}", ann.log);
+        assert_eq!(bob.has("failed"), restarts);
+    }
+}

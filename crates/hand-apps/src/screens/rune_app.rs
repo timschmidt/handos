@@ -787,8 +787,13 @@ impl Screen for Stopped {
         let p = cx.sys.program_by(self.id).unwrap_or_default();
         ui.title(&text!("{} {}", p.name, s.stopped) as &Str<48>);
         launcher::draw_tile(&mut ui.c, 10, 34, p.icon.as_ref(), Ink::Black);
-        let f = cx.sys.report().and_then(|r| r.failure).unwrap_or_default();
+        let report = cx.sys.report();
+        let f = report.and_then(|r| r.failure).unwrap_or_default();
+        // Before anything was compiled it cannot be the program's doing: there
+        // is no Rune, or not the right one.
+        let absent = f.trouble == Trouble::Defect && report.is_some_and(|r| r.compiled.is_none());
         let why = match f.trouble {
+            _ if absent => s.why_stopped[6],
             Trouble::Memory => s.why_stopped[1],
             Trouble::Endless => s.why_stopped[2],
             Trouble::Deep => s.why_stopped[3],
@@ -815,7 +820,7 @@ impl Screen for Stopped {
             ui.c.dots_down(27, 118, 48, Ink::Black);
             y = 178;
         }
-        ui.c.text(8, y, s.rune_says, &SMALL_BOLD, Ink::Black);
+        ui.c.text(8, y, if absent { s.the_reason } else { s.rune_says }, &SMALL_BOLD, Ink::Black);
         let y = ui.c.paragraph(8, y + 16, 224, 14, &f.text, &TERM6, Ink::Black);
         if !f.trace.is_empty() && y + 20 < BAR_TOP {
             ui.c.text_fit(8, y + 8, 224, f.trace.lines().next().unwrap_or(""), &SMALL, Ink::Black);

@@ -7,6 +7,7 @@ use ed25519_dalek::hazmat::{ExpandedSecretKey, raw_sign};
 use ed25519_dalek::{Signature, VerifyingKey};
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256, Sha512};
+use zeroize::Zeroize;
 
 pub(crate) const BLOCK: usize = 16;
 pub(crate) const MAC: usize = 2;
@@ -67,6 +68,12 @@ impl Identity {
         let expanded = ExpandedSecretKey::from_bytes(&self.private);
         let public = VerifyingKey::from(&expanded);
         raw_sign::<Sha512>(&expanded, message, &public).to_bytes()
+    }
+
+    /// Overwrites the private key where it lies. What is left is no identity: put another in its place.
+    pub(crate) fn wipe(&mut self) {
+        self.private.zeroize();
+        self.public.0.zeroize();
     }
 
     /// The secret shared with another node, or `None` if its key is not a usable one.

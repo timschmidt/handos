@@ -319,3 +319,32 @@ fn deleted_there_is_in_the_trash_here() {
     sync(&mut store, &mut files, &mut env);
     assert!(files.alive().is_empty() && sync(&mut store, &mut files, &mut env) == 0);
 }
+
+/// Whose a program is and what it may do does not come from outside, and a
+/// sync neither shows nor deletes one.
+#[test]
+fn programs_stay_out_of_it() {
+    let (mut arena, mut env, mut buf) = (small(), TestEnv::new(), vec![0; MAX_CONTENT]);
+    let mut flash = Flash::new(16);
+    run(Store::<Flash>::format(&mut flash, &mut Box::new(Work::NEW))).unwrap();
+    let (mut store, _) = run(Store::mount(flash, arena.memory(), 1)).unwrap();
+    let program = Class::new(Kind::PROGRAM);
+    let id = run(store.add(program, b"mine", &mut env)).unwrap();
+    let gone = run(store.add(program, b"old", &mut env)).unwrap();
+    run(store.delete(gone, &mut env)).unwrap();
+    let mut list = [Entry { id: 0, change: 0, deleted: false, digest: 0 }; 4];
+    assert!(run(entries(&mut store, &[], &mut list)).unwrap().0.is_empty());
+
+    let change = run(store.meta(id)).unwrap().change;
+    let mut side = StoreSide { store: &mut store, env: &mut env };
+    assert_eq!(run(side.get(id, &mut buf)), Ok(None));
+    assert_eq!(run(side.delete(id, change)), Ok(None));
+    // Over this one, as another kind, or as a new one.
+    for (id, class) in [(id, program), (id, Class::new(Kind::NOTE)), (2 << 24, program)] {
+        for over in [None, Some(change), Some(0)] {
+            assert_eq!(run(side.put(id, over, class, b"theirs")), Err(Error::Malformed));
+        }
+    }
+    assert_eq!(run(store.read(id, &mut buf)).unwrap().1, b"mine");
+    assert_eq!((0..).map_while(|i| store.nth(i)).filter(|e| !e.deleted).count(), 1);
+}

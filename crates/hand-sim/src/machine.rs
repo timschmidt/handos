@@ -21,7 +21,6 @@ use hand_apps::services::{
 use hand_apps::{Id, Notice};
 use hand_fs::Volume;
 use hand_fs::host::{HostError, block_on};
-use hand_meshcore::Identity;
 use hand_pim::store::{Error, Work as StoreWork};
 use hand_pim::zone::{Zone, ZoneRule};
 use hand_recorder::fake::{FakeAdc, Signal};
@@ -36,7 +35,7 @@ use hand_system::organiser::{Full, Organiser};
 use hand_system::reader::{Desk, Reader};
 use hand_system::remote::{Paper, Remote, Wish};
 use hand_system::rune::Arrival;
-use hand_system::talk::{Letters, Talk};
+use hand_system::talk::{self, Bag, Letters, Mail, Talk};
 use hand_system::{Joined, Work, finish};
 use hand_ui::Str;
 use hand_vault::Block;
@@ -57,6 +56,7 @@ pub const STORE: usize = 5 << 20;
 #[derive(Clone)]
 pub struct Disk {
     pub store: Flash,
+    pub messages: Flash,
     pub lock: Flash,
     pub settings: Flash,
     pub hosts: Flash,
@@ -73,11 +73,17 @@ impl Disk {
     #[must_use]
     pub fn new() -> Self {
         let small = || Flash::new(kept::SIZE);
-        Self { store: Flash::new(STORE), lock: Flash::new(keeper::LOCK), settings: small(), hosts: small() }
+        Self {
+            store: Flash::new(STORE),
+            messages: Flash::new(talk::SIZE),
+            lock: Flash::new(keeper::LOCK),
+            settings: small(),
+            hosts: small(),
+        }
     }
 
     /// The store in this file, and the others in files beside it, with
-    /// `-lock`, `-settings` and `-hosts` behind its name.
+    /// `-messages`, `-lock`, `-settings` and `-hosts` behind its name.
     ///
     /// # Errors
     /// Those of the files.
@@ -89,6 +95,7 @@ impl Disk {
         };
         Ok(Self {
             store: beside("", STORE)?,
+            messages: beside("-messages", talk::SIZE)?,
             lock: beside("-lock", keeper::LOCK)?,
             settings: beside("-settings", kept::SIZE)?,
             hosts: beside("-hosts", kept::SIZE)?,
@@ -514,8 +521,9 @@ pub(crate) fn keep<T: Send + 'static>(make: impl FnOnce() -> T + Send + 'static)
 }
 
 /// What the store inside holds.
-const INSIDE: [(&str, u64); 4] = [
+const INSIDE: [(&str, u64); 5] = [
     ("Organiser", STORE as u64),
+    ("Messages", talk::SIZE as u64),
     ("Lock and vault", keeper::LOCK as u64),
     ("Settings", kept::SIZE as u64),
     ("SSH hosts", kept::SIZE as u64),
@@ -548,17 +556,9 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
     let keeper = keeper.map_err(|e| format!("the lock cannot be used: {e:?}"))?;
     let kept = Kept::mount(disk.settings, disk.hosts).map_err(|e| format!("the settings cannot be used: {e:?}"))?;
     let mut map = Map::new(keep(Shelf::new)?);
-    // A few seeds are no good.
-    let mut seed = [0; 32];
-    let me = std::iter::repeat_with(|| {
-        random(&mut seed);
-        Identity::from_seed(&seed)
-    });
-    let me = me.take(100).flatten().next().ok_or("no key for the mesh")?;
-    let mut talk = Talk::new(keep(Letters::new)?, me, &rest.mesh_name(), TIMING, 7, random);
-    // The packet's day, which is the simulator's as well.
-    let m = rest.now.moment();
-    let air = Neighbours::new(&mut talk, (i64::from(m.day) * 86_400 + i64::from(m.minute) * 60) as u32);
+    let talk = Talk::new(keep(Letters::new)?, &rest.mesh_name(), TIMING, 7, random);
+    let mail = Mail::mount(disk.messages, keep(Bag::new)?, random);
+    let mail = mail.map_err(|e| format!("the messages cannot be used: {e:?}"))?;
     let ring = rune.ring();
     let invented = keep(|| Far::new(ring))?;
     let mut helpers = Helpers {
@@ -571,7 +571,7 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
         heard: 0,
         gpx: String::new(),
         second: 0,
-        air,
+        air: Neighbours::new(),
         introduced: None,
         program: None,
         shell: None,
@@ -586,7 +586,7 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
     let gallery = Gallery::new(keep(Roll::new)?);
     let dictaphone = Dictaphone::new(keep(Takes::new)?, words.recording);
     let mut all = Joined::new(
-        organiser, map, console, talk, keeper, kept, folder, reader, gallery, dictaphone, rune, rest, words,
+        organiser, map, console, talk, mail, keeper, kept, folder, reader, gallery, dictaphone, rune, rest, words,
     );
     all.load();
     helpers.insert(&mut all, Some(Card::sample())).map_err(|e| format!("no card: {e:?}"))?;
@@ -735,6 +735,13 @@ impl<S: Machine> Sim<S> {
     /// A sentence about what could not be stored.
     pub fn switch_off(&mut self) -> Result<(), String> {
         self.stage.sys.switch_off(&mut self.helpers)
+    }
+
+    /// Another time at the start, in seconds since 1970: 0 is a device whose
+    /// clock was never set.
+    pub fn set_clock(&mut self, unix: i64) {
+        self.start = unix;
+        self.beat();
     }
 
     /// The end of start-up.

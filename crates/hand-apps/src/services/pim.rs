@@ -48,6 +48,31 @@ pub trait Records {
     fn shown_category(&self, what: Record) -> Option<u8>;
 }
 
+/// Something in the trash.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Thrown {
+    pub what: Record,
+    pub id: u32,
+    /// Empty for a private record while those are locked.
+    pub title: Str<48>,
+    pub private: bool,
+    /// Since when, and the days until it goes for good (0: today); not known
+    /// if the clock was not set.
+    pub since: Option<(Moment, u8)>,
+}
+
+/// Events, contacts, tasks and notes that were deleted, for thirty days.
+/// [`Records::restore`] brings one back.
+pub trait Trash {
+    fn thrown(&self) -> usize;
+    /// The last one thrown away first.
+    fn thrown_at(&self, i: usize) -> Option<Thrown>;
+    /// Deletes one for good, if it is still in the trash.
+    fn drop_thrown(&mut self, id: u32);
+    /// Deletes for good all that [`Trash::thrown`] counts.
+    fn empty_trash(&mut self);
+}
+
 /// How often something comes back.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Repeat {

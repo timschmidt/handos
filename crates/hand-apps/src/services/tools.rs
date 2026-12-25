@@ -118,9 +118,23 @@ pub enum Request {
     SaveCrash,
 }
 
+/// What a [`Crash`] has done.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Damage {
+    /// The app was closed, and nothing else.
+    #[default]
+    Closed,
+    /// HandOS had to start again with it.
+    Restarted,
+    /// No app: HandOS cannot read its store, leaves it as it is, and works
+    /// with an empty one in memory. `app` and `saved` are not shown.
+    NoStore,
+}
+
 /// Why an app stopped.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Crash {
+    pub damage: Damage,
     /// An index into `Strings::apps`.
     pub app: usize,
     /// What was saved until when; empty if nothing was at risk.

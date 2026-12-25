@@ -3,6 +3,8 @@
 
 use hand_meshcore::model::Signal;
 use hand_meshcore::*;
+use std::cell::Cell;
+use std::rc::Rc;
 
 pub struct Dice(pub u64);
 impl Dice {
@@ -19,6 +21,22 @@ impl Dice {
 impl Random for Dice {
     fn fill(&mut self, bytes: &mut [u8]) {
         bytes.fill_with(|| (self.next() >> 40) as u8);
+    }
+}
+
+/// A generator that can be looked at while a node has it.
+#[derive(Clone)]
+pub struct Shared(pub Rc<Cell<u64>>);
+impl Shared {
+    pub fn new(state: u64) -> Self {
+        Self(Rc::new(Cell::new(state)))
+    }
+}
+impl Random for Shared {
+    fn fill(&mut self, bytes: &mut [u8]) {
+        let mut dice = Dice(self.0.get());
+        dice.fill(bytes);
+        self.0.set(dice.0);
     }
 }
 
@@ -51,11 +69,12 @@ pub trait Station {
     fn sent(&mut self, ms: u64, airtime_us: u32);
 }
 
-pub type Ours = Node<Dice, 16, 4, 8, 4>;
+pub type Ours = Node<Shared, 16, 4, 8, 4>;
 
 /// Our node, with what happened to it written down.
 pub struct Mine {
     pub node: Ours,
+    pub random: Shared,
     pub log: Vec<String>,
 }
 
@@ -72,7 +91,12 @@ pub fn identity(seed: u8) -> Identity {
 
 impl Mine {
     pub fn new(name: &str, seed: u8) -> Self {
-        Self { node: Node::new(identity(seed), config(name), Dice(seed as u64 + 77)), log: vec![] }
+        Self::with(name, seed, seed as u64 + 77)
+    }
+
+    pub fn with(name: &str, seed: u8, random: u64) -> Self {
+        let random = Shared::new(random);
+        Self { node: Node::new(identity(seed), config(name), random.clone()), random, log: vec![] }
     }
 
     pub fn note(log: &mut Vec<String>, event: Event) {

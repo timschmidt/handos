@@ -282,7 +282,7 @@ impl Code {
             ui.request(hand_ui::Request::Menu);
         }
         self.key(ui, cx);
-        let (s, name) = (cx.s, self.name);
+        let (s, name, foreign) = (cx.s, self.name, self.foreign);
         let time = cx.figures(u16::try_from(cx.sys.now().minutes()).unwrap_or(0));
         with(cx, |w| {
             w.resize(WIDE_SIZE.0, WIDE_SIZE.1);
@@ -290,9 +290,13 @@ impl Code {
             if ui.drawing() {
                 w.draw(&mut ui.c, WIDE_AT, WIDE);
                 ui.c.fill(Rect::new(0, 0, 320, 14), Ink::Black);
-                ui.c.text(4, 3, &name, &SMALL_BOLD, Ink::White);
+                let end = ui.c.text(4, 3, &name, &SMALL_BOLD, Ink::White);
                 let (line, col) = w.place();
-                let right: Str<64> = text!("{line}:{col}   {}   {time}", s.turns_back);
+                let mut right: Str<64> = text!("{line}:{col}   {}   {time}", s.turns_back);
+                if foreign {
+                    ui.c.text(end, 3, &text!(" · {}", s.is_elsewhere) as &Str<40>, &SMALL, Ink::White);
+                    right = text!("{line}:{col}   {time}");
+                }
                 ui.c.text_right(316, 3, &right, &SMALL, Ink::White);
                 for row in 0..WIDE_SIZE.1 {
                     // The number stands beside the first row of its line.
@@ -413,7 +417,7 @@ impl Screen for Code {
             }
             self.key(ui, cx);
         }
-        let finding = self.finder.is_some();
+        let (finding, foreign) = (self.finder.is_some(), self.foreign);
         let covered = self.signs.is_some();
         with(cx, |w| {
             if let Some(c) = typed {
@@ -441,7 +445,11 @@ impl Screen for Code {
                     ui.c.fill(Rect::new(0, bottom, CONTENT.w, 20), Ink::White);
                     ui.c.hline(0, bottom, CONTENT.w);
                     let (line, col) = w.place();
-                    let left = ui.c.text(4, bottom + 7, &text!("{line}:{col}") as &Str<16>, &SMALL, Ink::Black);
+                    let mut left = ui.c.text(4, bottom + 7, &text!("{line}:{col}") as &Str<16>, &SMALL, Ink::Black);
+                    if foreign {
+                        let whose: Str<40> = text!(" · {}", s.is_elsewhere);
+                        left = ui.c.text(left, bottom + 7, &whose, &SMALL, Ink::Black);
+                    }
                     if !w.offers() {
                         w.draw_call(&mut ui.c, 235, bottom + 4, 235 - left - 8, &TERM6);
                     }
@@ -667,6 +675,24 @@ impl Output {
         }
         self.list = ListState::default();
         Nav::Stay
+    }
+
+    /// A script has no page on which its toasts would show. They come here,
+    /// and stay with the output: one of them may say why it went no further.
+    fn hear(&self, cx: &mut Cx<'_>) {
+        if cx.sys.progress().0 != self.id {
+            return;
+        }
+        let mut toast = None;
+        cx.sys.stage(&mut |session, _, services, _| {
+            toast = session.take_toast();
+            if let Some(t) = &toast {
+                services.printed(0, t);
+            }
+        });
+        if let Some(t) = toast {
+            cx.toast(&t);
+        }
     }
 
     fn count(cx: &Cx<'_>, id: u32) -> usize {
@@ -913,6 +939,7 @@ impl Screen for Output {
         self.name = cx.sys.program_by(id).unwrap_or_default().name;
         cx.sys.edit_program(id);
         self.tab = if Self::count(cx, id) > 0 { ERRORS } else { OUTPUT };
+        self.hear(cx);
     }
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
@@ -947,6 +974,9 @@ impl Screen for Output {
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        if matches!(m, Message::Notice(Notice::Changed)) {
+            self.hear(cx);
+        }
         match m {
             Message::Command(0) => return self.start(cx),
             Message::Command(1) => (self.tab, self.list) = (CONSOLE, ListState::default()),

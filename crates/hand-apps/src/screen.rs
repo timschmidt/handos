@@ -327,6 +327,17 @@ impl Stack {
         self.entries[self.len].take()
     }
 
+    /// Forgets all entries but these.
+    pub fn retain(&mut self, keep: impl Fn(&Entry) -> bool) {
+        let all = core::mem::take(&mut self.len);
+        for i in 0..all {
+            if let Some(e) = self.entries[i].take().filter(&keep) {
+                self.entries[self.len] = Some(e);
+                self.len += 1;
+            }
+        }
+    }
+
     pub fn clear(&mut self) {
         *self = Self::default();
     }

@@ -388,3 +388,34 @@ fn a_group_hears_and_the_mesh_stays_silent_when_off() {
     s.stage.sys.send(group.chat);
     assert_eq!(s.stage.sys.message(group.chat, 0).unwrap().delivery, Some(Delivery::Failed));
 }
+
+/// Deleted by hand, brought back days and a restart later; and programs,
+/// which have their own way back, are not touched by emptying.
+#[test]
+fn a_note_comes_back_from_the_trash() {
+    let disk = Disk::new();
+    let mut s = boot(&disk);
+    play(&mut s, "open notes; tap 30 303; type Hut rules");
+    s.wait(1500);
+    let id = s.stage.sys.note(0).unwrap().id;
+    let program = s.stage.sys.create_program("Tea", "pub fn view(s) {}\n").unwrap();
+    s.stage.sys.trash_program(program);
+    s.stage.sys.trash_note(id);
+    drop(s);
+
+    let mut s = boot(&disk);
+    s.forward(3 * 1440);
+    play(&mut s, "open trash");
+    let t = s.stage.sys.thrown_at(0).unwrap();
+    assert_eq!((s.stage.sys.thrown(), t.what, &*t.title, t.since.unwrap().1), (1, Record::Note, "Hut rules", 27));
+    play(&mut s, "tap 30 303");
+    assert_eq!((s.stage.sys.thrown(), &*s.stage.sys.note(0).unwrap().title), (0, "Hut rules"));
+
+    s.stage.sys.trash_note(id);
+    play(&mut s, "open trash; tap 205 303; key right; key enter; wait 100");
+    assert_eq!(s.stage.shell.screen(), Id::Trash);
+    s.stage.sys.restore_note(id);
+    assert_eq!((s.stage.sys.thrown(), s.stage.sys.notes()), (0, 0));
+    s.stage.sys.restore_program();
+    assert_eq!(s.stage.sys.programs(), 0, "after a restart there is nothing to undo");
+}

@@ -563,7 +563,14 @@
   "id": "88-storage",
   "group": "Settings pages",
   "note": "Storage. What takes the room, on the card and inside.",
-  "black": 0.106,
+  "black": 0.109,
+  "grey": false
+ },
+ {
+  "id": "88b-trash",
+  "group": "Settings pages",
+  "note": "Trash. Deleted notes, events, contacts and tasks stay for 30 days. A locked private note does not say what it is.",
+  "black": 0.174,
   "grey": false
  },
  {
@@ -632,7 +639,7 @@
  {
   "id": "r05-editor-wide",
   "group": "Rune",
-  "note": "On its side, for reading and for long lines: 60 columns by 21 rows in 5 x 8, with line numbers. The 4 x 8 face, still to be drawn, gives 75 with them and 80 without. Keys work as before; W turns it back.",
+  "note": "On its side, for reading and for long lines: 60 columns by 21 rows in 5 x 8, with line numbers. The 4 x 8 face, still to be drawn, gives 75 with them and 80 without. Keys work as before; W turns it back, which the bar says in programs of your own. This one is from someone else.",
   "black": 0.12,
   "grey": false
  },

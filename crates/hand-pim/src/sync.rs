@@ -12,6 +12,11 @@
 //! What is in the trash counts as deleted. What the other side has deleted
 //! goes to the trash here, so that it can be brought back; it is then sent
 //! again. When it leaves the trash for good, there is nothing left to do.
+//!
+//! [`Kind::PROGRAM`] stays out of it, in both directions. Such a record says
+//! whose a program is and what it may do, which only the owner decides, on
+//! the device; and one program is several records, of which a sync that broke
+//! off would leave half. Programs travel as packages.
 
 use crate::record::Kind;
 use crate::store::{Class, Env, Error, FIRST_ID, Store};
@@ -312,6 +317,10 @@ pub struct StoreSide<'s, 'm, F, E> {
 }
 
 impl<F: NorFlash, E> StoreSide<'_, '_, F, E> {
+    fn is_program(&self, id: u32) -> bool {
+        self.store.index.head(id).is_some_and(|s| s.kind() == Kind::PROGRAM)
+    }
+
     async fn change(&mut self, id: u32) -> Result<u32, Error> {
         match self.store.meta(id).await {
             Ok(m) => Ok(m.change),
@@ -325,6 +334,9 @@ impl<F: NorFlash, E: Env> Side for StoreSide<'_, '_, F, E> {
     type Error = Error;
 
     async fn get<'b>(&mut self, id: u32, buf: &'b mut [u8]) -> Result<Option<Version<'b>>, Error> {
+        if self.is_program(id) {
+            return Ok(None);
+        }
         match self.store.read(id, buf).await {
             Ok((m, c)) => Ok(Some((Class { kind: m.kind, category: m.category, private: m.private }, m.change, c))),
             Err(Error::NotFound) => Ok(None),
@@ -333,6 +345,9 @@ impl<F: NorFlash, E: Env> Side for StoreSide<'_, '_, F, E> {
     }
 
     async fn put(&mut self, id: u32, over: Option<u32>, class: Class, content: &[u8]) -> Result<Option<u32>, Error> {
+        if class.kind == Kind::PROGRAM || self.is_program(id) {
+            return Err(Error::Malformed);
+        }
         if let Some(over) = over
             && self.change(id).await? != over
         {
@@ -343,7 +358,7 @@ impl<F: NorFlash, E: Env> Side for StoreSide<'_, '_, F, E> {
     }
 
     async fn delete(&mut self, id: u32, over: u32) -> Result<Option<u32>, Error> {
-        if self.change(id).await? != over {
+        if self.is_program(id) || self.change(id).await? != over {
             return Ok(None);
         }
         // Names of categories, and what has its own rules, do not go there.
@@ -368,7 +383,7 @@ pub async fn entries<'b, F: NorFlash>(
     let (mut n, mut skipped) = (0, 0);
     for i in 0.. {
         let Some(e) = store.nth(i) else { break };
-        if !e.record || (e.id >= FIRST_ID && e.kind == Kind::SYSTEM) {
+        if !e.record || (e.id >= FIRST_ID && e.kind == Kind::SYSTEM) || e.kind == Kind::PROGRAM {
             continue;
         }
         if e.private && !e.deleted && store.is_locked() {

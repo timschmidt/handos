@@ -6,7 +6,7 @@
 //!
 //! | Part | Large, for PSRAM | Small |
 //! |---|---|---|
-//! | [`organiser`] | `Full` 1280 KB | |
+//! | [`organiser`] | `Full` 1316 KB | |
 //! | [`map`] | `Shelf` 232 KB, `Painter` 67 KB | `Map` 13 KB |
 //! | [`remote`] | `Paper` 147 KB | `Remote` 11 KB |
 //! | [`ssh`] | `Buffers` 29 KB | `Line` 13 KB |
@@ -16,7 +16,7 @@
 //! | [`gallery`] | `Roll` 152 KB, `Darkroom` 395 KB | `Gallery` 1 KB |
 //! | [`reader`] | `Desk` 56 KB | `Reader` 1 KB |
 //! | [`rune`] | `Memory` 494 KB, `Desk` 161 KB | |
-//! | [`talk`] | `Letters` 194 KB | `Talk` 19 KB |
+//! | [`talk`] | `Letters` 226 KB, `Bag` 144 KB | `Talk` 19 KB |
 //!
 //! Fill the large ones where they stay, as with `StaticCell::init_with`: an
 //! optimised build then needs no stack for it. As the first value of a
@@ -49,6 +49,7 @@ use core::future::Future;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use embedded_storage_async::nor_flash::ReadNorFlash;
+use hand_pim::store::{SECTOR, USABLE};
 
 /// What a piece of waiting work has led to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -62,23 +63,34 @@ pub enum Work {
     Changed,
 }
 
-/// Whether a partition looks erased, as on a new device: only then may it be
-/// formatted without asking. `buf` is scratch of any length.
+/// Whether a partition of a record store holds nothing, as on a new device:
+/// only then may it be formatted without asking. `buf` is scratch of any
+/// length.
+///
+/// One empty sector says little: in a store that is in use the first one can
+/// be erased when the power goes. So this looks at all of them; a store in use
+/// is known from the first one that holds something. The heads of the sectors
+/// do not count: after a power cut while formatting, one is all there is.
 ///
 /// # Errors
 /// Those of the flash.
 pub fn blank<F: ReadNorFlash>(flash: &mut F, buf: &mut [u8]) -> Result<bool, F::Error> {
-    // The first sector: a store begins there.
-    let end = flash.capacity().min(4096);
-    let mut at = 0;
-    while at < end && !buf.is_empty() {
-        let len = (end - at).min(buf.len());
-        let part = &mut buf[..len];
-        finish(flash.read(at as u32, part))?;
-        if part.iter().any(|b| *b != 0xff) {
-            return Ok(false);
+    // `USABLE` bytes behind the head of each sector are for records.
+    const HEAD: usize = SECTOR - USABLE;
+    // Whole words, as the chip reads them.
+    let words = buf.len() / 4 * 4;
+    let Some(buf) = buf.get_mut(..words).filter(|b| !b.is_empty()) else { return Ok(false) };
+    for sector in (0..flash.capacity()).step_by(SECTOR) {
+        let mut at = sector + HEAD;
+        while at < sector + SECTOR {
+            let len = (sector + SECTOR - at).min(buf.len());
+            let part = &mut buf[..len];
+            finish(flash.read(at as u32, part))?;
+            if part.iter().any(|b| *b != 0xff) {
+                return Ok(false);
+            }
+            at += len;
         }
-        at += part.len();
     }
     Ok(true)
 }
@@ -95,5 +107,80 @@ pub fn finish<T>(f: impl Future<Output = T>) -> T {
             return t;
         }
         core::hint::spin_loop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use embedded_storage_async::nor_flash::{ErrorType, NorFlash};
+    use hand_pim::record::Kind;
+    use hand_pim::store::{Arena, Class, Env, Store, Work};
+    use std::cell::RefCell;
+
+    /// As the chip's: it clears bits, and erases 4 KB.
+    #[derive(Clone)]
+    struct Chip(std::rc::Rc<RefCell<Vec<u8>>>);
+
+    impl ErrorType for Chip {
+        type Error = core::convert::Infallible;
+    }
+    impl ReadNorFlash for Chip {
+        const READ_SIZE: usize = 4;
+        async fn read(&mut self, at: u32, out: &mut [u8]) -> Result<(), Self::Error> {
+            out.copy_from_slice(&self.0.borrow()[at as usize..][..out.len()]);
+            Ok(())
+        }
+        fn capacity(&self) -> usize {
+            self.0.borrow().len()
+        }
+    }
+    impl NorFlash for Chip {
+        const WRITE_SIZE: usize = 4;
+        const ERASE_SIZE: usize = 4096;
+        async fn erase(&mut self, from: u32, to: u32) -> Result<(), Self::Error> {
+            self.0.borrow_mut()[from as usize..to as usize].fill(0xff);
+            Ok(())
+        }
+        async fn write(&mut self, at: u32, b: &[u8]) -> Result<(), Self::Error> {
+            self.0.borrow_mut()[at as usize..].iter_mut().zip(b).for_each(|(to, b)| *to &= b);
+            Ok(())
+        }
+    }
+    impl embedded_storage_async::nor_flash::MultiwriteNorFlash for Chip {}
+
+    struct Now;
+    impl Env for Now {
+        fn now(&mut self) -> u32 {
+            1
+        }
+        fn random(&mut self, out: &mut [u8]) {
+            out.fill(1);
+        }
+    }
+
+    #[test]
+    fn only_a_new_partition_is_blank() {
+        let mut chip = Chip(std::rc::Rc::new(RefCell::new(vec![0xff; 16 * 4096])));
+        let is_blank = |chip: &mut Chip| blank(chip, &mut [0; 64]).unwrap();
+        assert!(is_blank(&mut chip) && !blank(&mut chip, &mut []).unwrap());
+        finish(Store::format(&mut chip, &mut Box::new(Work::NEW))).unwrap();
+        let mut arena = Box::new(Arena::<200, 300, 16, 0>::new());
+        let (mut store, _) = finish(Store::mount(chip.clone(), arena.memory(), 1)).unwrap();
+        for _ in 0..20 {
+            finish(store.add(Class::new(Kind::NOTE), &[7; 900], &mut Now)).unwrap();
+        }
+        assert!(!is_blank(&mut chip));
+        // The first sector was collected, and the power went after its erase,
+        // or after its head was written.
+        for head in [0xff, 0x55] {
+            chip.0.borrow_mut()[..4096].fill(0xff);
+            chip.0.borrow_mut()[..20].fill(head);
+            assert!(!is_blank(&mut chip));
+        }
+        // The power went while a new one was being formatted.
+        chip.0.borrow_mut().fill(0xff);
+        chip.0.borrow_mut()[..12].fill(0x55);
+        assert!(is_blank(&mut chip));
     }
 }

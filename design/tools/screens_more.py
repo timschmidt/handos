@@ -146,7 +146,17 @@ def set_storage(c):
     for i, (a, v) in enumerate((("Music", "7.1 GB"), ("Pictures", "2.4 GB"), ("Recordings", "310 MB"), ("Maps", "69 MB"), ("Everything else", "820 MB"))):
         ui.row(c, 101 + i * ROWC, a, value=v, h=ROWC)
     c.para(8, 230, "The clock, organiser and vault live inside. They work without the card.", 224, "small", 13)
-    ui.bar(c, "Eject", "Format…")
+    ui.bar(c, "Eject", "Format…", right=("Trash",))
+
+
+@screen("88b-trash", "Trash. Deleted notes, events, contacts and tasks stay for 30 days. A locked private note does not say what it is.", SET)
+def set_trash(c):
+    ui.title(c, "Trash", back=True)
+    for i, (a, b, left) in enumerate((("Old shopping list", "Note · deleted Wed", "29 days"), ("Van rental", "Contact · deleted Mon", "27 days"), ("Team photo", "Event · deleted 14 Dec", "20 days"),
+                                      ("Private", "Note · deleted 9 Dec", "15 days"), ("Return the drill", "Task · deleted 1 Dec", "7 days"))):
+        ui.row(c, TOP + i * ROW, a, b, corner=left, sel=i == 0, bold=True)
+    c.text(8, BOT - 16, "After 30 days each goes for good.", "small")
+    ui.bar(c, "Restore", "icon:trash", right=("Empty…",))
 
 
 @screen("89-time", "Date and time. The device asks GPS first, then the network; by hand works too.", SET)

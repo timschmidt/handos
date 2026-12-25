@@ -298,6 +298,21 @@ fn what_is_from_somebody_else_stays_marked() {
 }
 
 #[test]
+fn the_list_says_whose_a_program_is() {
+    let mut s = boot(&Disk::new());
+    let id = s.stage.sys.receive_program(&TIDES).unwrap();
+    s.stage.sys.keep_parcel(true);
+    let look = |s: &mut Sim<Real>, id, arg| {
+        s.stage.open(id, arg);
+        *s.stage.frame()
+    };
+    let (list, editor) = (look(&mut s, Id::Projects, 0), look(&mut s, Id::Code, id));
+    s.stage.sys.adopt_program(id);
+    assert_ne!(look(&mut s, Id::Projects, 0), list);
+    assert_ne!(look(&mut s, Id::Code, id), editor);
+}
+
+#[test]
 fn an_app_reads_and_changes_the_organiser() {
     let mut s = boot(&Disk::new());
     let id = s.stage.sys.create_program("App", "").unwrap();
@@ -513,6 +528,13 @@ fn everything_is_shut_while_a_stranger_runs() {
     s.stage.sys.try_code(Lock::Vault, "2468");
     s.wait(300);
     assert!(!s.stage.sys.is_open(Lock::Vault));
+    // Nor is another one set.
+    s.stage.sys.set_code("2468", LockStyle::Pin, "1111", true);
+    assert!(!s.stage.sys.code_waits());
+    s.stage.sys.make_recovery("2468");
+    assert!(!s.stage.sys.code_waits());
+    s.stage.sys.recover("ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ23", LockStyle::Pin, "1111");
+    assert!(!s.stage.sys.code_waits());
     asks(&mut s, |v| v.set_clip("left behind"));
 
     // The PIN is asked for once the program is gone, not before.
@@ -561,4 +583,23 @@ fn one_s_own_app_and_the_screens_share_the_clipboard() {
     s.stage.open(Id::NoteEdit, e);
     s.stage.keys(&[Key::Command('V')]);
     assert_eq!(s.stage.sys.note_text(e).unwrap().text(), "from the app");
+}
+
+/// Without an image an app ends at once, with the reason, and the next start
+/// after the burial is a new try.
+#[test]
+fn an_app_without_rune_ends_with_the_reason() {
+    let mut s = boot(&Disk::new());
+    let id = s.stage.sys.create_program("Tea", "pub fn view(s) {}\n").unwrap();
+    s.stage.sys.refuse_rune("Rune is not installed");
+    assert!(!s.stage.sys.rune_is_dead(), "nothing waits to be started");
+    for _ in 0..2 {
+        assert!(s.stage.sys.run_program(id, true));
+        s.stage.sys.refuse_rune("Rune is not installed");
+        assert_eq!(s.stage.sys.progress(), (id, RunState::Failed));
+        assert!(s.stage.sys.rune_is_dead());
+        assert_eq!(&*s.stage.sys.report().unwrap().failure.unwrap().text, "Rune is not installed");
+        s.stage.sys.bury_rune();
+        assert!(!s.stage.sys.rune_is_dead());
+    }
 }

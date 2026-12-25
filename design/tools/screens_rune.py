@@ -223,14 +223,16 @@ async fn fetch(s) {
 }""".split("\n")
 
 
-@screen("r05-editor-wide", "On its side, for reading and for long lines: 60 columns by 21 rows in 5 x 8, with line numbers. The 4 x 8 face, still to be drawn, gives 75 with them and 80 without. Keys work as before; W turns it back.", RUNE)
+@screen("r05-editor-wide", "On its side, for reading and for long lines: 60 columns by 21 rows in 5 x 8, with line numbers. The 4 x 8 face, still to be drawn, gives 75 with them and 80 without. Keys work as before; W turns it back, which the bar says in programs of your own. This one is from someone else.", RUNE)
 def edit_wide(c):
     d = Canvas(H, W)
     d.rect(0, 0, H, 14)
     d.text(4, 3, "Tide clock", "smallb", Wh)
+    # An app from someone else says so wherever its code is read.
+    d.text(4 + F["smallb"].width("Tide clock"), 3, " · from someone else", "small", Wh)
     s = TIDE
     i = next(k for k, x in enumerate(s) if "gps::here" in x)
-    d.text(H - 4, 3, f"{i + 1}:{len(s[i]) + 1}   sym W turns it back   10:41", "small", Wh, "r")
+    d.text(H - 4, 3, f"{i + 1}:{len(s[i]) + 1}   10:41", "small", Wh, "r")
     for k in range(min(21, len(s))):
         yy = 18 + k * 10
         d.text(15, yy, str(k + 1), "term5", align="r")

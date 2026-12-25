@@ -96,7 +96,8 @@ impl<'m> Reader<'m> {
 
     /// There is a card now, perhaps another one; or there is none.
     pub fn set_card(&mut self, there: bool) {
-        self.desk.shelf = Shelf::new();
+        renew_shelf(&mut self.desk.shelf);
+        renew_desk(&mut self.desk.shelf);
         self.desk.shelf.request(Req::Params(PAGE));
         (self.has_card, self.open, self.shown, self.len) = (there, None, None, 0);
     }
@@ -168,6 +169,18 @@ impl<'m> Reader<'m> {
 }
 
 /// What a screen shows of the model, to tell whether it has changed.
+// Apart, because each builds its half on the stack: together they took 15 of
+// the 36 KB that the interface has.
+#[inline(never)]
+fn renew_shelf(s: &mut Shelf) {
+    s.shelf = hand_books::shelf::Shelf::new();
+}
+
+#[inline(never)]
+fn renew_desk(s: &mut Shelf) {
+    s.desk = hand_books::shelf::Desk::new();
+}
+
 fn look(s: &Shelf) -> impl PartialEq + use<> {
     let (l, b) = (&s.lib, &s.book);
     let chapter = (0..b.toc_count.min(256)).find(|i| b.toc_row(*i).is_some());

@@ -14,6 +14,7 @@ curve25519-dalek = { version = "5", default-features = false }
 ed25519-dalek = { version = "3", default-features = false, features = ["hazmat"] }
 hmac = { version = "0.13", default-features = false }
 sha2 = { version = "0.11", default-features = false }
+zeroize = { version = "1.8", default-features = false }
 
 [dev-dependencies]
 hand-radio = { path = "../hand-radio" }

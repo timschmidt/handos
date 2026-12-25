@@ -490,6 +490,95 @@ fn the_trash_keeps_for_thirty_days_and_not_longer() {
     assert_eq!(o.problem(), None);
 }
 
+/// What the trash lists, each with the days it has left.
+fn thrown(o: &Org) -> Vec<(Record, String, Option<u8>)> {
+    let all = (0..o.thrown()).map(|i| o.thrown_at(i).unwrap());
+    all.map(|t| (t.what, t.title.as_str().into(), t.since.map(|s| s.1))).collect()
+}
+
+#[test]
+fn the_trash_lists_all_kinds_and_gives_them_back() {
+    let (flash, mut o) = new();
+    o.unlock(&KEY).unwrap();
+    let weekly = Times { day: TODAY, from: 600, to: 660, repeat: Repeat::Weekly, ..Times::default() };
+    let series = event(&mut o, "Choir", weekly);
+    // It goes along with its series, and is no row of its own.
+    o.take_out(series, TODAY + 7).unwrap();
+    let person = o.add(Record::Contact, Moment::default());
+    write(&mut o, Field::Family, person, "Okafor");
+    let task = o.add(Record::Task, Moment::default());
+    write(&mut o, Field::TaskTitle, task, "Oil the hinge");
+    let secret = o.add_note();
+    write_note(&mut o, secret, "The gate code is 2491");
+    assert!(o.set_private(secret, true));
+    let all = [(Record::Event, series), (Record::Contact, person), (Record::Task, task), (Record::Note, secret)];
+    for (i, (what, id)) in all.into_iter().enumerate() {
+        o.set_time(at(TODAY + i as Day, 700), Zone::Floating, 0);
+        o.trash(what, id);
+    }
+    let row = |what, title: &str, left| (what, title.to_string(), Some(left));
+    let rest =
+        [row(Record::Task, "Oil the hinge", 29), row(Record::Contact, "Okafor", 28), row(Record::Event, "Choir", 27)];
+    assert_eq!(thrown(&o)[0], row(Record::Note, "The gate code is 2491", 30));
+    assert_eq!(thrown(&o)[1..], rest);
+    drop(o);
+
+    // Without the key a private one keeps its title to itself.
+    let mut o = mount(&flash);
+    o.set_time(at(TODAY + 3, 700), Zone::Floating, 0);
+    assert_eq!(thrown(&o)[0], row(Record::Note, "", 30));
+    assert!(o.thrown_at(0).unwrap().private);
+    assert_eq!(thrown(&o)[1..], rest);
+    for (what, id) in all {
+        o.restore(what, id);
+    }
+    assert_eq!((o.thrown(), o.notes(), o.tasks(), o.contacts()), (0, 1, 1, 1));
+    assert_eq!((day(&o, TODAY).len(), day(&o, TODAY + 7).len()), (1, 1));
+    o.unlock(&KEY).unwrap();
+    assert_eq!(o.note_text(secret).unwrap().text(), "The gate code is 2491");
+    assert_eq!(o.problem(), None);
+}
+
+#[test]
+fn what_leaves_the_trash_by_hand_is_gone() {
+    let (flash, mut o) = new();
+    let ids: Vec<u32> = (0..100)
+        .map(|i| {
+            let id = o.add_note();
+            write_note(&mut o, id, &format!("Note {i}"));
+            id
+        })
+        .collect();
+    ids[1..].iter().for_each(|id| o.trash_note(*id));
+    let one = o.thrown_at(5).unwrap();
+    o.drop_thrown(one.id);
+    // One that is not in the trash is none of its business.
+    o.drop_thrown(ids[0]);
+    assert_eq!((o.thrown(), o.notes()), (98, 1));
+    assert!(thrown(&o).iter().all(|t| t.1 != *one.title));
+
+    // What is thrown away or brought back while it is being emptied stays.
+    let back = o.thrown_at(0).unwrap().id;
+    o.empty_trash();
+    assert_eq!(o.thrown(), 0);
+    o.restore_note(back);
+    o.trash_note(ids[0]);
+    rest(&mut o, TODAY, 100);
+    assert_eq!(thrown(&o), [(Record::Note, "Note 0".into(), Some(30))]);
+    assert_eq!((o.notes(), o.note(0).unwrap().id, o.problem()), (1, back, None));
+    drop(o);
+    let mut o = mount(&flash);
+    assert_eq!((o.thrown(), o.notes()), (1, 1));
+    o.restore_note(ids[50]);
+    assert_eq!(o.notes(), 1);
+    // Switched off at once, it is empty all the same.
+    let _ = o.problem();
+    o.empty_trash();
+    o.save().unwrap();
+    drop(o);
+    assert_eq!(mount(&flash).thrown(), 0);
+}
+
 #[test]
 fn nothing_is_too_old_without_a_clock() {
     let (flash, mut o) = new();
@@ -500,6 +589,8 @@ fn nothing_is_too_old_without_a_clock() {
     let mut o = Organiser::mount(flash.clone(), memory(), random, &EN).unwrap().0;
     o.set_time(0, Zone::Floating, 10_000);
     while o.work() != Work::Idle {}
+    // It counts from the first moment that is known.
+    assert_eq!(thrown(&o), [(Record::Note, "Seeds".into(), Some(30))]);
     o.restore_note(note);
     assert_eq!(o.notes(), 1);
 }

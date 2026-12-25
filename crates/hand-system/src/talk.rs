@@ -5,7 +5,13 @@
 //! [`Talk::wake_at`] or after something was typed, and reports what became of
 //! each packet. Nothing is sent before [`Talk::set_silent`] allows it.
 //!
-//! The history is in memory only: a store on the card is still to come.
+//! Everything is in memory here. [`Mail`] writes it down and brings it back,
+//! with the identity: until [`Talk::begin`] gets one, nothing is received or
+//! sent.
+
+mod mail;
+
+pub use mail::{Bag, Mail, SIZE};
 
 use hand_apps::Notice;
 use hand_apps::services::*;
@@ -30,7 +36,7 @@ pub type Dice = fn(&mut [u8]);
 
 /// A message as it is kept.
 #[derive(Clone, Copy)]
-struct Kept {
+pub(crate) struct Kept {
     /// The place in the table of chats.
     chat: u8,
     author: Str<32>,
@@ -42,22 +48,75 @@ struct Kept {
     delivery: Option<Delivery>,
     /// Which one of ours it is, while something may still happen to it.
     id: Option<MessageId>,
+    /// The store's number, 0 if it has none.
+    stored: u32,
+    /// It is not in the store as it is here.
+    unsaved: bool,
 }
+
+impl Kept {
+    const NEW: Self = Self {
+        chat: 0,
+        author: Str::new(),
+        text: Str::new(),
+        at: 0,
+        hops: None,
+        dbm: None,
+        delivery: None,
+        id: None,
+        stored: 0,
+        unsaved: true,
+    };
+}
+
+/// Never, in milliseconds.
+const NONE: u64 = u64::MAX;
+/// What was typed or chosen is stored so much later, and what the network says
+/// of itself.
+const SOON_MS: u64 = 1_000;
+const LATER_MS: u64 = 60_000;
+/// Messages that still wait after a restart are sent if they are not older
+/// than this, in seconds.
+const TOO_OLD: u32 = 86_400;
 
 #[derive(Clone, Copy)]
 struct Room {
     unread: u32,
     draft: Str<240>,
+    /// The last message, and when it came compared with others: the inbox
+    /// must not lose a person because a channel is busy.
+    last: Option<Kept>,
+    turn: u32,
+    /// The store's number, 0 if it has none, and what is there: up to where
+    /// it is read, the last message, and a hash of all.
+    stored: u32,
+    read: u32,
+    last_stored: u32,
+    print: u32,
+    /// When to store it, ms.
+    due: u64,
     /// An index into `Strings::notify`.
     notify: u8,
     share_position: bool,
 }
 
 impl Room {
-    const NEW: Self = Self { unread: 0, draft: Str::new(), notify: 0, share_position: false };
+    const NEW: Self = Self {
+        unread: 0,
+        draft: Str::new(),
+        last: None,
+        turn: 0,
+        stored: 0,
+        read: 0,
+        last_stored: 0,
+        print: 0,
+        due: NONE,
+        notify: 0,
+        share_position: false,
+    };
 }
 
-/// The history and the drafts, 194 KB. For PSRAM.
+/// The history and the drafts, 226 KB. For PSRAM.
 pub struct Letters {
     lines: [Option<Kept>; LINES],
     rooms: [Room; CHATS],
@@ -76,18 +135,35 @@ impl Letters {
     }
 }
 
-/// See the [module's](self) description. 20 KB, most of it the node.
+/// See the [module's](self) description. 19 KB, most of it the node.
 pub struct Talk<'m> {
     node: Mc<Dice, PEERS, CHANNELS, 8, 8>,
     kept: &'m mut Letters,
     /// Where the next message goes.
     next: usize,
+    /// Counts messages, for [`Room::turn`].
+    turn: u32,
+    /// Conversations that the store is still to delete.
+    gone: [u32; 16],
+    /// There is an identity.
+    open: bool,
     now: Now,
     zone: Zone,
     /// Where we are, if known.
     here: Option<LatLon>,
     spreading: u8,
     random: Dice,
+}
+
+/// From these random bytes, or the next that will do: one key in 128 is not
+/// allowed.
+fn identity(mut seed: [u8; 32]) -> Identity {
+    loop {
+        if let Some(me) = Identity::from_seed(&seed) {
+            return me;
+        }
+        seed[0] = seed[0].wrapping_add(1);
+    }
 }
 
 fn kind(k: model::Kind) -> NodeKind {
@@ -107,16 +183,37 @@ fn lat_lon(p: Position) -> LatLon {
 
 impl<'m> Talk<'m> {
     /// `spreading` is the radio's spreading factor, to judge signals by.
-    pub fn new(kept: &'m mut Letters, me: Identity, name: &str, timing: Timing, spreading: u8, random: Dice) -> Self {
-        let node = Mc::new(me, Config::new(name, timing), random);
+    pub fn new(kept: &'m mut Letters, name: &str, timing: Timing, spreading: u8, random: Dice) -> Self {
+        // Nobody ever sees this one.
+        let nobody = identity([1; 32]);
+        let node = Mc::new(nobody, Config::new(name, timing), random);
         let now = Now { ms: 0, unix: 0 };
-        Self { node, kept, next: 0, now, zone: Zone::Floating, here: None, spreading, random }
+        let zone = Zone::Floating;
+        Self { node, kept, next: 0, turn: 0, gone: [0; 16], open: false, now, zone, here: None, spreading, random }
+    }
+
+    /// This is who we are. Contacts, channels and messages come after it.
+    #[inline(never)]
+    pub fn begin(&mut self, me: Identity) {
+        self.node.restart(me);
+        // Nothing of somebody else's stays readable in the memory either.
+        for l in self.kept.lines.iter_mut().flatten().chain(self.kept.rooms.iter_mut().filter_map(|r| r.last.as_mut()))
+        {
+            l.author.wipe();
+            l.text.wipe();
+        }
+        self.kept.lines.fill(None);
+        for r in &mut self.kept.rooms {
+            r.draft.wipe();
+            *r = Room::NEW;
+        }
+        (self.next, self.turn, self.gone, self.open) = (0, 0, [0; 16], true);
     }
 
     /// Who we are, for others to add.
     #[must_use]
-    pub fn key(&self) -> PublicKey {
-        self.node.identity().public()
+    pub fn key(&self) -> Option<PublicKey> {
+        self.open.then(|| self.node.identity().public())
     }
 
     /// Before everything else, and before each call below.
@@ -145,7 +242,7 @@ impl<'m> Talk<'m> {
     /// `where_too`.
     pub fn introduce(&mut self, where_too: bool) -> bool {
         let at = self.here.filter(|_| where_too).and_then(|p| Position::new(p.lat / 10, p.lon / 10));
-        self.node.advertise(self.now, Reach::Everyone, at).is_ok()
+        self.open && self.node.advertise(self.now, Reach::Everyone, at).is_ok()
     }
 
     /// Adds somebody whose key came another way, or who was stored.
@@ -153,6 +250,7 @@ impl<'m> Talk<'m> {
         let id = self.node.add_contact(p);
         if let Some(id) = id {
             self.forget(id.0.into());
+            self.touch(id.0.into(), SOON_MS);
         }
         id.is_some()
     }
@@ -161,6 +259,7 @@ impl<'m> Talk<'m> {
         let id = self.node.add_channel(c);
         if let Some(id) = id {
             self.forget(PEERS + usize::from(id.0));
+            self.touch(PEERS + usize::from(id.0), SOON_MS);
         }
         id.is_some()
     }
@@ -185,6 +284,9 @@ impl<'m> Talk<'m> {
 
     /// A packet has come. The screens should hear of the notice.
     pub fn receive(&mut self, raw: &[u8], signal: Signal) -> Option<Notice> {
+        if !self.open {
+            return None;
+        }
         let news = self.node.receive(self.now, raw, signal)?;
         let seen = Seen::of(news)?;
         Some(self.note(seen))
@@ -192,6 +294,9 @@ impl<'m> Talk<'m> {
 
     /// What has waited long enough. Call it until it returns nothing.
     pub fn tick(&mut self) -> Option<Notice> {
+        if self.open && self.now.unix != 0 && !self.node.config().silent {
+            self.go_on();
+        }
         while let Some(news) = self.node.tick(self.now) {
             if let Some(seen) = Seen::of(news) {
                 return Some(self.note(seen));
@@ -203,7 +308,26 @@ impl<'m> Talk<'m> {
     /// The next packet to send, if one is due. Report what became of it
     /// before asking again.
     pub fn outgoing(&mut self, out: &mut [u8; MAX_PACKET]) -> Option<usize> {
-        self.node.outgoing(self.now, out)
+        if self.open { self.node.outgoing(self.now, out) } else { None }
+    }
+
+    /// Sends what still waited when the device was switched off.
+    fn go_on(&mut self) {
+        let waits = |k: &Kept| k.delivery == Some(Delivery::Waiting) && k.id.is_none();
+        while let Some(i) = self.oldest(waits) {
+            let Some(k) = self.kept.lines[i] else { return };
+            let sent = if self.now.unix.saturating_sub(k.at) > TOO_OLD {
+                None
+            } else {
+                self.hand_over(k.chat.into(), &k.text)
+            };
+            self.change(i, |k| {
+                k.id = sent;
+                if sent.is_none() {
+                    k.delivery = Some(Delivery::Failed);
+                }
+            });
+        }
     }
 
     /// The packet `raw` is out. True if a message shows it.
@@ -217,11 +341,10 @@ impl<'m> Talk<'m> {
             Some(5) => true,
             _ => return false,
         };
-        let next = self.next;
         let waits = |k: &Kept| k.delivery == Some(Delivery::Waiting) && (usize::from(k.chat) >= PEERS) == channel;
-        let at = (0..LINES).map(|i| (next + i) % LINES).find(|i| self.kept.lines[*i].as_ref().is_some_and(waits));
-        if let Some(k) = at.and_then(|i| self.kept.lines[i].as_mut()) {
-            k.delivery = Some(Delivery::Sent);
+        let at = self.oldest(waits);
+        if let Some(i) = at {
+            self.change(i, |k| k.delivery = Some(Delivery::Sent));
         }
         at.is_some()
     }
@@ -240,7 +363,7 @@ impl<'m> Talk<'m> {
     /// next, in the milliseconds of [`set_time`](Self::set_time).
     #[must_use]
     pub fn wake_at(&self) -> Option<u64> {
-        self.node.wake_at()
+        self.node.wake_at().filter(|_| self.open)
     }
 
     // ---- What is kept ----
@@ -249,13 +372,64 @@ impl<'m> Talk<'m> {
     fn forget(&mut self, chat: usize) {
         self.kept.lines.iter_mut().filter(|l| l.is_some_and(|l| usize::from(l.chat) == chat)).for_each(|l| *l = None);
         if let Some(r) = self.kept.rooms.get_mut(chat) {
-            *r = Room::NEW;
+            let stored = core::mem::replace(r, Room::NEW).stored;
+            if stored != 0
+                && let Some(free) = self.gone.iter_mut().find(|g| **g == 0)
+            {
+                *free = stored;
+            }
+        }
+    }
+
+    /// The conversation is to be stored in so many milliseconds.
+    fn touch(&mut self, chat: usize, delay: u64) {
+        let due = self.now.ms.saturating_add(delay);
+        if let Some(r) = self.kept.rooms.get_mut(chat) {
+            r.due = r.due.min(due);
         }
     }
 
     fn keep(&mut self, k: Kept) {
+        self.turn += 1;
+        let chat = usize::from(k.chat);
+        if let Some(r) = self.kept.rooms.get_mut(chat) {
+            // From now on another contact does not get this one's place.
+            if r.last.is_none() && chat < PEERS {
+                self.node.set_favourite(ContactId(chat as u16), true);
+            }
+            (r.last, r.turn) = (Some(k), self.turn);
+        }
         self.kept.lines[self.next] = Some(k);
         self.next = (self.next + 1) % LINES;
+    }
+
+    /// The place of the oldest message with something.
+    fn oldest(&self, with: impl Fn(&Kept) -> bool) -> Option<usize> {
+        let all = (0..LINES).map(|i| (self.next + i) % LINES);
+        all.into_iter().find(|i| self.kept.lines[*i].as_ref().is_some_and(&with))
+    }
+
+    /// Changes the message at a place.
+    fn change(&mut self, i: usize, f: impl FnOnce(&mut Kept)) {
+        let Some(k) = self.kept.lines.get_mut(i).and_then(Option::as_mut) else { return };
+        f(k);
+        k.unsaved = true;
+    }
+
+    /// The store's number for a conversation, and how many of its messages
+    /// are here and not there; for message `back`, unless that is here.
+    pub(crate) fn in_store(&self, chat: u32, back: usize) -> Option<(u32, usize)> {
+        let (mut here, mut new) = (0, 0);
+        for k in self.lines(chat as usize) {
+            (here, new) = (here + 1, new + usize::from(k.stored == 0));
+        }
+        let stored = self.kept.rooms.get(chat as usize)?.stored;
+        (stored != 0 && back >= here).then(|| (stored, back - new))
+    }
+
+    pub(crate) fn line(&self, k: &Kept) -> Line {
+        let (author, text, at) = (k.author, k.text, self.local(k.at));
+        Line { author, text, at, hops: k.hops, dbm: k.dbm, delivery: k.delivery }
     }
 
     /// The messages of a conversation, the last one first.
@@ -295,19 +469,29 @@ impl<'m> Talk<'m> {
 
     fn note(&mut self, seen: Seen) -> Notice {
         match seen {
-            Seen::Advert { new: Some(id) } => self.forget(id.0.into()),
+            Seen::Advert { new: Some(id) } => {
+                self.forget(id.0.into());
+                self.touch(id.0.into(), SOON_MS);
+            }
             Seen::Advert { new: None } => {}
             Seen::Text { chat, author, text, hops, dbm } => {
                 let chat = if chat & 0x100 != 0 { PEERS + usize::from(chat & 0xff) } else { usize::from(chat) };
                 let Some(r) = self.kept.rooms.get_mut(chat) else { return Notice::Changed };
                 r.unread += 1;
+                if r.unread == 1 {
+                    // Everything before it has been read, which may not be
+                    // written down yet.
+                    r.read = r.read.max(r.last_stored);
+                }
                 // The way there is as good as the way back.
                 let way = || Some(self.node.contact(ContactId(chat as u16))?.path?.repeaters().count() as u8);
                 let hops = hops.or_else(|| way().filter(|_| chat < PEERS));
                 // "Show only" and "Nothing" leave it to the inbox.
                 let quiet = r.notify >= 2;
                 let at = self.now.unix;
-                self.keep(Kept { chat: chat as u8, author, text, at, hops, dbm: Some(dbm), delivery: None, id: None });
+                let k = Kept { chat: chat as u8, author, text, at, hops, dbm: Some(dbm), ..Kept::NEW };
+                self.keep(k);
+                self.touch(chat, SOON_MS);
                 if !quiet {
                     let from = self.name(chat);
                     let text: Str<64> =
@@ -324,20 +508,22 @@ impl<'m> Talk<'m> {
                     Move::Delivered => Delivery::Delivered,
                     Move::Failed => Delivery::Failed,
                 };
-                let mine = self.kept.lines.iter_mut().flatten().find(|k| k.id == Some(id));
-                if let Some(k) = mine {
-                    k.delivery = Some(by);
-                    if !matches!(by, Delivery::Relayed(_)) {
-                        // The number is used again some day.
-                        k.id = None;
-                    }
+                if let Some(i) = self.oldest(|k| k.id == Some(id)) {
+                    self.change(i, |k| {
+                        k.delivery = Some(by);
+                        if !matches!(by, Delivery::Relayed(_)) {
+                            // The number is used again some day.
+                            k.id = None;
+                        }
+                    });
                 }
             }
         }
         Notice::Changed
     }
 
-    fn say(&mut self, chat: usize, text: &str) {
+    /// Gives a text to the network.
+    fn hand_over(&mut self, chat: usize, text: &str) -> Option<MessageId> {
         let sent = match chat.checked_sub(PEERS) {
             None => self.node.send_text(self.now, ContactId(chat as u16), text),
             Some(i) => self.node.send_to_channel(self.now, ChannelId(i as u8), text),
@@ -346,31 +532,29 @@ impl<'m> Talk<'m> {
             // Whatever had this number before is long over.
             self.kept.lines.iter_mut().flatten().filter(|k| k.id == Some(id)).for_each(|k| k.id = None);
         }
-        let delivery = Some(if sent.is_ok() { Delivery::Waiting } else { Delivery::Failed });
-        let (at, author) = (self.now.unix, Str::new());
-        let text = text.into();
-        self.keep(Kept { chat: chat as u8, author, text, at, hops: None, dbm: None, delivery, id: sent.ok() });
+        sent.ok()
+    }
+
+    fn say(&mut self, chat: usize, text: &str) {
+        let id = self.hand_over(chat, text);
+        let delivery = Some(if id.is_some() { Delivery::Waiting } else { Delivery::Failed });
+        self.keep(Kept { chat: chat as u8, text: text.into(), at: self.now.unix, delivery, id, ..Kept::NEW });
+        self.touch(chat, SOON_MS);
     }
 
     /// Conversations with something in them, the latest first: their places
     /// in the table, and how many there are.
     fn inbox(&self) -> ([u8; CHATS], usize) {
-        let (mut order, mut n, mut seen) = ([0; CHATS], 0, [false; CHATS]);
-        for i in 1..=LINES {
-            let Some(k) = &self.kept.lines[(self.next + LINES - i) % LINES] else { continue };
-            let c = usize::from(k.chat);
-            if !core::mem::replace(&mut seen[c], true) {
-                (order[n], n) = (k.chat, n + 1);
-            }
-        }
-        // What was begun must be found again.
+        let (mut order, mut n) = ([0; CHATS], 0);
         for (c, r) in self.kept.rooms.iter().enumerate() {
-            // Channels are places to go even while nobody speaks.
-            let channel = c >= PEERS && self.place(c).is_some();
-            if !seen[c] && (!r.draft.is_empty() || channel) {
+            // What was begun must be found again, and channels are places to
+            // go even while nobody speaks.
+            if r.last.is_some() || !r.draft.is_empty() || c >= PEERS && self.place(c).is_some() {
                 (order[n], n) = (c as u8, n + 1);
             }
         }
+        let turn = |c: &u8| (core::cmp::Reverse(self.kept.rooms[usize::from(*c)].turn), *c);
+        order[..n].sort_unstable_by_key(turn);
         (order, n)
     }
 
@@ -492,7 +676,8 @@ impl Messages for Talk<'_> {
     fn chat(&self, id: u32) -> Option<Chat> {
         let c = usize::try_from(id).ok()?;
         self.place(c)?;
-        let last = self.lines(c).next();
+        // What became of a message of ours is known only there.
+        let last = self.lines(c).next().or(self.kept.rooms[c].last.as_ref());
         Some(Chat {
             id,
             net: Net::MeshCore,
@@ -507,11 +692,12 @@ impl Messages for Talk<'_> {
     }
     fn message(&self, chat: u32, back: usize) -> Option<Line> {
         let k = self.lines(chat as usize).nth(back)?;
-        let (author, text, at) = (k.author, k.text, self.local(k.at));
-        Some(Line { author, text, at, hops: k.hops, dbm: k.dbm, delivery: k.delivery })
+        Some(self.line(k))
     }
     fn draft(&mut self, chat: u32) -> Option<&mut dyn TextBuf> {
         self.place(chat as usize)?;
+        // It may be changed now.
+        self.touch(chat as usize, SOON_MS);
         self.kept.rooms.get_mut(chat as usize).map(|r| &mut r.draft as &mut dyn TextBuf)
     }
     fn limit(&self, chat: u32) -> usize {
@@ -537,8 +723,10 @@ impl Messages for Talk<'_> {
         }
     }
     fn mark_read(&mut self, chat: u32) {
-        if let Some(r) = self.kept.rooms.get_mut(chat as usize) {
-            r.unread = 0;
+        if let Some(r) = self.kept.rooms.get_mut(chat as usize)
+            && core::mem::take(&mut r.unread) > 0
+        {
+            self.touch(chat as usize, SOON_MS);
         }
     }
 }
@@ -580,6 +768,7 @@ impl MeshNet for Talk<'_> {
     fn set_channel(&mut self, id: u32, notify: u8, share_position: bool) {
         if let Some(r) = self.kept.rooms.get_mut(PEERS + id as usize) {
             (r.notify, r.share_position) = (notify, share_position);
+            self.touch(PEERS + id as usize, 0);
         }
     }
     fn new_key(&mut self, id: u32) {
@@ -600,6 +789,9 @@ impl MeshNet for Talk<'_> {
                 .filter(|k| usize::from(k.chat) == from)
                 .for_each(|k| k.chat = to as u8);
             self.kept.rooms[to] = core::mem::replace(&mut self.kept.rooms[from], Room::NEW);
+        }
+        if let Some(new) = new {
+            self.touch(PEERS + usize::from(new.0), 0);
         }
     }
     fn leave(&mut self, id: u32) {

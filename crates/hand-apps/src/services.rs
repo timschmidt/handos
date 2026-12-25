@@ -418,6 +418,7 @@ pub trait System:
     + Finder
     + Console
     + Records
+    + Trash
     + Agenda
     + Contacts
     + Tasks
@@ -446,6 +447,7 @@ impl<
         + Finder
         + Console
         + Records
+        + Trash
         + Agenda
         + Contacts
         + Tasks

@@ -16,7 +16,7 @@ struct EventRecord {
     place: Str<48>,
     notes: Str<256>,
     times: Times,
-    trashed: bool,
+    trashed: Option<Moment>,
     /// Days without it, and how many.
     except: [Day; 4],
     left_out: usize,
@@ -55,7 +55,7 @@ struct ContactRecord {
     mesh: Str<32>,
     notes: Str<128>,
     more: Contact,
-    trashed: bool,
+    trashed: Option<Moment>,
 }
 
 impl ContactRecord {
@@ -74,7 +74,7 @@ struct TaskRecord {
     title: Str<64>,
     notes: Str<256>,
     task: Task,
-    trashed: bool,
+    trashed: Option<Moment>,
 }
 
 pub struct Pim {
@@ -191,7 +191,7 @@ impl Pim {
                     category: friend.then_some(0),
                     ..Contact::default()
                 },
-                trashed: false,
+                trashed: None,
             });
         }
         for (slot, (title, day, priority, done)) in p.tasks.iter_mut().zip(TO_DO) {
@@ -200,8 +200,20 @@ impl Pim {
             let notes = if reply { "Say yes to the photos, and ask for the big ones." } else { "" };
             let category = reply.then_some(0);
             let task = Task { due, priority, done, category, ..Task::default() };
-            *slot = Some(TaskRecord { title: title.into(), notes: notes.into(), task, trashed: false });
+            *slot = Some(TaskRecord { title: title.into(), notes: notes.into(), task, trashed: None });
         }
+        // At the end, so that what is new gets the numbers it always had.
+        let thrown = |day, minute| Some(Moment { day: TODAY - 24 + day, minute });
+        p.events[EVENTS - 1] = Some(EventRecord {
+            title: "Team photo".into(),
+            times: Times { day: TODAY - 9, from: 600, to: 660, ..Times::default() },
+            trashed: thrown(14, 545),
+            ..EventRecord::default()
+        });
+        p.contacts[CONTACTS - 1] =
+            Some(ContactRecord { given: "Van rental".into(), trashed: thrown(21, 1010), ..ContactRecord::default() });
+        p.tasks[TASKS - 1] =
+            Some(TaskRecord { title: "Return the drill".into(), trashed: thrown(1, 1190), ..TaskRecord::default() });
         p
     }
 
@@ -217,14 +229,16 @@ impl Pim {
 
     fn on(&self, day: Day) -> impl Iterator<Item = (usize, &EventRecord)> {
         let all = self.events.iter().enumerate().filter_map(|(i, e)| Some((i, e.as_ref()?)));
-        all.filter(move |(_, e)| !e.trashed && e.is_on(day))
+        all.filter(move |(_, e)| e.trashed.is_none() && e.is_on(day))
     }
 
     /// The `i`th by name of those that fit the look-up.
     fn nth_contact(&self, i: usize) -> Option<(usize, &ContactRecord)> {
         let fits = |c: &&ContactRecord| {
             let shown = self.shown[Record::Contact as usize];
-            !c.trashed && shown.is_none_or(|k| c.more.category == Some(k)) && starts(&c.sort_name(), &self.look_up)
+            c.trashed.is_none()
+                && shown.is_none_or(|k| c.more.category == Some(k))
+                && starts(&c.sort_name(), &self.look_up)
         };
         let all = || self.contacts.iter().enumerate().filter_map(|(i, c)| Some((i, c.as_ref().filter(fits)?)));
         let rank = |(k, c): (usize, &ContactRecord)| {
@@ -237,7 +251,7 @@ impl Pim {
         let shown = self.shown[Record::Task as usize];
         let all = self.tasks.iter().enumerate().filter_map(|(i, t)| Some((i, t.as_ref()?)));
         all.filter(move |(_, t)| {
-            !t.trashed && (self.show_done || !t.task.done) && shown.is_none_or(|k| t.task.category == Some(k))
+            t.trashed.is_none() && (self.show_done || !t.task.done) && shown.is_none_or(|k| t.task.category == Some(k))
         })
     }
 }
@@ -273,13 +287,13 @@ impl Records for Fake {
     fn trash(&mut self, what: Record, id: u32) {
         match what {
             Record::Note => self.trash_note(id),
-            _ => self.pim.set_trashed(what, id, true),
+            _ => self.pim.set_trashed(what, id, Some(self.now.moment())),
         }
     }
     fn restore(&mut self, what: Record, id: u32) {
         match what {
             Record::Note => self.restore_note(id),
-            _ => self.pim.set_trashed(what, id, false),
+            _ => self.pim.set_trashed(what, id, None),
         }
     }
     fn text(&mut self, f: Field, id: u32) -> Option<&mut dyn TextBuf> {
@@ -310,12 +324,61 @@ impl Records for Fake {
     }
 }
 
+impl Fake {
+    fn all_thrown(&self) -> impl Iterator<Item = (Moment, Thrown)> {
+        let p = &self.pim;
+        fn ids<T>(all: &[Option<T>]) -> impl Iterator<Item = (u32, &T)> {
+            all.iter().enumerate().filter_map(|(i, r)| Some((i as u32, r.as_ref()?)))
+        }
+        let events = ids(&p.events).map(|(id, e)| (Record::Event, id, e.title.as_str().into(), false, e.trashed));
+        let contacts = ids(&p.contacts).map(|(id, c)| (Record::Contact, id, c.sort_name(), false, c.trashed));
+        let tasks = ids(&p.tasks).map(|(id, t)| (Record::Task, id, t.title.as_str().into(), false, t.trashed));
+        let notes = ids(&self.notes).map(|(id, n)| {
+            let title = self.note_head(id).map(|h| h.title).unwrap_or_default();
+            (Record::Note, id, title, n.private, n.trashed)
+        });
+        let today = self.now.moment().day;
+        events.chain(contacts).chain(tasks).chain(notes).filter_map(move |(what, id, title, private, since)| {
+            let since = since?;
+            let left = u8::try_from(30 - (today - since.day)).ok()?;
+            Some((since, Thrown { what, id, title, private, since: Some((since, left)) }))
+        })
+    }
+}
+
+impl Trash for Fake {
+    fn thrown(&self) -> usize {
+        self.all_thrown().count()
+    }
+    fn thrown_at(&self, i: usize) -> Option<Thrown> {
+        let key = |(at, t): &(Moment, Thrown)| (at.day, at.minute, t.what as u8, t.id);
+        let later = |k| self.all_thrown().filter(|t| key(t) > k).count();
+        self.all_thrown().find(|t| later(key(t)) == i).map(|t| t.1)
+    }
+    // An id alone does not say of which kind here; the real store's do.
+    fn drop_thrown(&mut self, id: u32) {
+        let found = self.all_thrown().find(|t| t.1.id == id).map(|t| t.1.what);
+        match found {
+            Some(Record::Event) => self.pim.events[id as usize] = None,
+            Some(Record::Contact) => self.pim.contacts[id as usize] = None,
+            Some(Record::Task) => self.pim.tasks[id as usize] = None,
+            Some(Record::Note) => self.notes[id as usize] = None,
+            None => {}
+        }
+    }
+    fn empty_trash(&mut self) {
+        while let Some(t) = self.thrown_at(0) {
+            self.drop_thrown(t.id);
+        }
+    }
+}
+
 impl Pim {
-    fn set_trashed(&mut self, what: Record, id: u32, yes: bool) {
+    fn set_trashed(&mut self, what: Record, id: u32, since: Option<Moment>) {
         let place = match what {
             Record::Event => self.event_mut(id).map(|e| {
                 // Undo after leaving a day out.
-                if !yes && !e.trashed {
+                if since.is_none() && e.trashed.is_none() {
                     e.left_out = e.left_out.saturating_sub(1);
                 }
                 &mut e.trashed
@@ -325,7 +388,7 @@ impl Pim {
             Record::Note => None,
         };
         if let Some(t) = place {
-            *t = yes;
+            *t = since;
         }
     }
 }

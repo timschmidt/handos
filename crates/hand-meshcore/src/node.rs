@@ -1,4 +1,5 @@
 use core::ops::Range;
+use zeroize::Zeroize;
 
 use crate::advert::{About, MAX_DATA};
 use crate::crypto::{Identity, PublicKey, hash, open, region_code, sealed_len};
@@ -455,6 +456,39 @@ struct Question {
     deadline: Option<u64>,
 }
 
+/// For [`Node::restart`]. `Option<T>` overwrites all bytes of its place itself, whatever `T` does; these take care of
+/// what matters most a second time.
+impl Zeroize for Contact {
+    fn zeroize(&mut self) {
+        self.key.0.zeroize();
+        self.secret.zeroize();
+    }
+}
+
+impl Zeroize for Channel {
+    fn zeroize(&mut self) {
+        self.secret.zeroize();
+    }
+}
+
+impl Zeroize for Pending {
+    fn zeroize(&mut self) {
+        self.plain.zeroize();
+    }
+}
+
+impl Zeroize for Question {
+    fn zeroize(&mut self) {
+        self.tag.zeroize();
+    }
+}
+
+impl Zeroize for Queued {
+    fn zeroize(&mut self) {
+        self.due.zeroize();
+    }
+}
+
 struct Queued {
     packet: Packet,
     /// Lower goes first.
@@ -516,6 +550,46 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
             quiet_until: 0,
             scratch: [0; MAX_PAYLOAD],
         }
+    }
+
+    /// Become somebody else, like a node made with [`new`](Self::new) but in place: a whole node is too much for the
+    /// stack of a small thread. Settings and random generator stay. All else is overwritten, also where something was
+    /// removed earlier: the old private key, contacts, channels, and whatever was waiting.
+    pub fn restart(&mut self, me: Identity) {
+        // Named one by one, so that a new field cannot be forgotten.
+        let Self {
+            me: old,
+            config: _,
+            random: _,
+            contacts,
+            channels,
+            queue,
+            pending,
+            question,
+            seen,
+            next_seen,
+            texts,
+            next_text,
+            trace,
+            discovery,
+            next_id,
+            last_time,
+            quiet_until,
+            scratch,
+        } = self;
+        old.wipe();
+        *old = me;
+        // One slot at a time, and all its bytes: writing `None` alone would leave the rest readable.
+        contacts.iter_mut().for_each(Zeroize::zeroize);
+        channels.iter_mut().for_each(Zeroize::zeroize);
+        queue.iter_mut().for_each(Zeroize::zeroize);
+        pending.iter_mut().for_each(Zeroize::zeroize);
+        question.zeroize();
+        seen.as_flattened_mut().zeroize();
+        texts.as_flattened_mut().zeroize();
+        scratch.zeroize();
+        (*next_seen, *next_text, *next_id, *last_time, *quiet_until) = (0, 0, 0, 0, 0);
+        (*trace, *discovery) = (None, None);
     }
 
     pub fn identity(&self) -> &Identity {

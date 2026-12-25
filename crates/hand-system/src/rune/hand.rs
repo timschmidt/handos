@@ -11,6 +11,7 @@ use hand_apps::services::{
 };
 use hand_apps::strings::Strings;
 use hand_rune_abi::bytes::Text;
+use hand_rune_abi::calls::Call;
 use hand_rune_abi::host::{Answer, Kind, Later, Origin, Pick, Record, Sentence};
 use hand_rune_abi::msg::{Compiled, Problem};
 use hand_rune_abi::page::Place;
@@ -86,6 +87,19 @@ impl<F: NorFlash, R> Hand<'_, '_, F, R> {
     }
 }
 
+/// What is not built yet answers with an error, so that an app does not wait
+/// for something that never comes.
+fn can(call: Call) -> bool {
+    use Call::*;
+    let asks_owner = matches!(call, UiAsk | UiInput | Permit);
+    match call {
+        ClockAlarm | ClockCancel | ClockWake | MapShow | BuzzPlay | SoundBeep | SoundPlay | UiBanner | UiBadge
+        | NavApp => false,
+        // Of all that takes long, only the position is there.
+        c => c == GpsHere || asks_owner || !c.waits(),
+    }
+}
+
 /// Closes what the PIN guards, as the lock does, and wipes the clipboard.
 fn shut<F: NorFlash>(keeper: &mut Keeper<'_, F>, organiser: &mut Organiser<'_, F>, side: &mut Side) {
     for l in [Lock::Vault, Lock::Notes] {
@@ -108,6 +122,10 @@ impl<F: NorFlash, R: System> Services for Hand<'_, '_, F, R> {
         if origin == Origin::Foreign {
             self.side.empty_clip();
         }
+    }
+
+    fn can(&self, call: Call) -> bool {
+        can(call)
     }
 
     fn allowed(&self, p: Permission, what: &str) -> Option<bool> {

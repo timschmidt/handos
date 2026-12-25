@@ -22,7 +22,7 @@ mod parts;
 mod phone;
 mod pick;
 mod pictures;
-mod pin;
+pub(crate) mod pin;
 mod power;
 mod quick;
 mod radios;
@@ -35,6 +35,7 @@ mod settings;
 mod system;
 mod tasks;
 mod terminal;
+mod trash;
 mod usb;
 mod vault;
 
@@ -143,6 +144,7 @@ screens! {
     Music: music::Music,
     Library: music::Library,
     Queue: music::Queue,
+    Trash: trash::Trash,
     Recorder: recorder::Recorder,
     Books: books::Books,
     /// The reader. Argument: the book's place in the list.

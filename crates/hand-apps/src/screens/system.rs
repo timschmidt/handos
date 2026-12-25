@@ -3,7 +3,7 @@
 use super::Id;
 use super::launcher;
 use crate::screen::{Cx, Nav, Screen};
-use crate::services::{Action, LockStyle, Pref, Request};
+use crate::services::{Action, Damage, LockStyle, Pref, Request};
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
 use hand_ui::tokens::layout::TITLE_BAR;
 use hand_ui::{Button, Dialog, Edit, Ink, Key, Rect, SCREEN, Str, Ui, draw_option, icons, text};
@@ -234,11 +234,18 @@ impl Screen for Crash {
         let s = cx.s;
         let info = cx.sys.crash().unwrap_or_default();
         let app = launcher::name(cx, info.app);
-        ui.title(&text!("{app} {}", s.stopped) as &Str<48>);
-        launcher::draw_icon(&mut ui.c, cx, info.app, 10, 34, Ink::Black);
-        let [before, after] = s.crashed;
-        let sep = if info.saved.is_empty() { "" } else { " " };
-        let body: Str<160> = text!("{before}{app}{after}{sep}{}", info.saved);
+        let of_app = info.damage != Damage::NoStore;
+        let mut body: Str<160> = s.no_store_why.into();
+        if of_app {
+            ui.title(&text!("{app} {}", s.stopped) as &Str<48>);
+            launcher::draw_icon(&mut ui.c, cx, info.app, 10, 34, Ink::Black);
+            let [before, after] = if info.damage == Damage::Restarted { s.restarted } else { s.crashed };
+            let sep = if info.saved.is_empty() { "" } else { " " };
+            body = text!("{before}{app}{after}{sep}{}", info.saved);
+        } else {
+            ui.title(s.no_store);
+            ui.c.image(10, 34, &icons::APP_FILES, Ink::Black);
+        }
         ui.c.paragraph(52, 36, 180, 16, &body, &UI, Ink::Black);
         ui.c.hline(0, 96, SCREEN.w);
         ui.c.text(8, 104, s.for_report, &SMALL_BOLD, Ink::Black);
@@ -247,10 +254,11 @@ impl Screen for Crash {
         }
         ui.c.paragraph(8, 218, 224, 13, s.report_note, &SMALL, Ink::Black);
         let mut bar = ui.bar();
-        if bar.left(Button::new(s.reopen).enter()) {
+        if of_app && bar.left(Button::new(s.reopen).enter()) {
             return launcher::screen(info.app).map_or(Nav::Home, |(id, arg)| Nav::Replace(id, arg));
         }
-        if bar.left(s.home_word) {
+        let home = Button::new(s.home_word);
+        if bar.left(if of_app { home } else { home.enter() }) {
             return Nav::Home;
         }
         if bar.right(s.save_to_card) {
