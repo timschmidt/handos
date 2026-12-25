@@ -1048,6 +1048,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-edit"
+version = "0.1.0"
+dependencies = [
+ "hand-term",
+ "unicode-ident",
+]
+
+[[package]]
 name = "hand-fs"
 version = "0.1.0"
 dependencies = [

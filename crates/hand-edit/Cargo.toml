@@ -1,0 +1,15 @@
+[package]
+name = "hand-edit"
+description = "Editor core for Rune on a small one-bit panel: text, undo, highlighting, assistance, view, projects. No allocation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+unicode-ident = "1.0.12"
+hand-term = { path = "../hand-term" }
+
+[lints]
+workspace = true

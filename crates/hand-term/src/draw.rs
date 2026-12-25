@@ -2,7 +2,7 @@
 
 use crate::cell::{Cell, Row, Style};
 use crate::font::{Face, Glyph, MAX_HEIGHT};
-use crate::term::{CursorShape, Rows, Terminal};
+use crate::term::{Cursor, CursorShape, Rows, Terminal};
 
 /// Where the pixels go. The only thing this crate needs from a display.
 pub trait Surface {
@@ -45,38 +45,87 @@ impl Look {
     }
 }
 
+/// Rows of cells that can be drawn: a terminal, or another text in columns
+/// such as the code editor.
+pub trait Grid {
+    /// Columns and rows.
+    fn size(&self) -> (usize, usize);
+
+    /// Fill in a row. Positions right of its cells are blank.
+    fn row(&self, y: usize, out: &mut Row);
+
+    fn cursor(&self) -> Option<Cursor>;
+
+    /// Columns of a row that are shown the other way round, end not included.
+    fn selected_cols(&self, _y: usize) -> Option<(usize, usize)> {
+        None
+    }
+
+    /// The whole picture is shown the other way round.
+    fn reversed(&self) -> bool {
+        false
+    }
+}
+
+impl Grid for Terminal<'_> {
+    fn size(&self) -> (usize, usize) {
+        self.size()
+    }
+
+    fn row(&self, y: usize, out: &mut Row) {
+        self.row(y, out);
+    }
+
+    fn cursor(&self) -> Option<Cursor> {
+        self.cursor()
+    }
+
+    fn selected_cols(&self, y: usize) -> Option<(usize, usize)> {
+        self.selected_cols(y)
+    }
+
+    fn reversed(&self) -> bool {
+        self.reversed()
+    }
+}
+
 impl Terminal<'_> {
     /// Draw rows of the view, normally those of
     /// [`take_damage`](Terminal::take_damage).
     pub fn draw(&self, rows: Rows, look: &Look, out: &mut impl Surface) {
-        let (cols, height) = self.size();
-        let face = look.face;
-        let cursor = self.cursor().filter(|_| look.cursor != CursorLook::Off);
-        let mut row = Row::new();
-        for y in rows.iter().take_while(|&y| y < height) {
-            self.row(y, &mut row);
-            let selected = self.selected_cols(y).unwrap_or((0, 0));
-            let cell = |x: usize| row.cells().get(x).copied().unwrap_or(Cell::BLANK);
-            let inverse = |x: usize| {
-                let selected = (selected.0..selected.1).contains(&x);
-                cell(x).style().has(Style::INVERSE) ^ self.reversed() ^ selected
-            };
-            let top = look.y + (y * face.height) as i32;
-            for x in 0..cols {
-                let left = look.x + (x * face.width) as i32;
-                let mut bits = pixels(face, &row, x, cell(x), (left & 1 != 0, top & 1 != 0));
-                if inverse(x) {
-                    invert(&mut bits, 0..face.height);
-                } else if x + 1 < cols && inverse(x + 1) {
-                    // Letters start at the edge of their cell: without this, the
-                    // first stroke on a bar would run into the paper.
-                    bits[..face.height].iter_mut().for_each(|b| *b |= 1 << (8 - face.width));
-                }
-                if let Some(c) = cursor.filter(|c| c.row == y && c.col == x) {
-                    draw_cursor(face, &mut bits, if look.cursor == CursorLook::Away { None } else { Some(c.shape) });
-                }
-                out.cell(left, top, face.width, &bits[..face.height]);
+        draw(self, rows, look, out);
+    }
+}
+
+/// Draw rows of a [`Grid`].
+pub fn draw(grid: &impl Grid, rows: Rows, look: &Look, out: &mut impl Surface) {
+    let (cols, height) = grid.size();
+    let face = look.face;
+    let cursor = grid.cursor().filter(|_| look.cursor != CursorLook::Off);
+    let mut row = Row::new();
+    for y in rows.iter().take_while(|&y| y < height) {
+        grid.row(y, &mut row);
+        let selected = grid.selected_cols(y).unwrap_or((0, 0));
+        let cell = |x: usize| row.cells().get(x).copied().unwrap_or(Cell::BLANK);
+        let inverse = |x: usize| {
+            let selected = (selected.0..selected.1).contains(&x);
+            cell(x).style().has(Style::INVERSE) ^ grid.reversed() ^ selected
+        };
+        let top = look.y + (y * face.height) as i32;
+        for x in 0..cols {
+            let left = look.x + (x * face.width) as i32;
+            let mut bits = pixels(face, &row, x, cell(x), (left & 1 != 0, top & 1 != 0));
+            if inverse(x) {
+                invert(&mut bits, 0..face.height);
+            } else if x + 1 < cols && inverse(x + 1) {
+                // Letters start at the edge of their cell: without this, the
+                // first stroke on a bar would run into the paper.
+                bits[..face.height].iter_mut().for_each(|b| *b |= 1 << (8 - face.width));
             }
+            if let Some(c) = cursor.filter(|c| c.row == y && c.col == x) {
+                draw_cursor(face, &mut bits, if look.cursor == CursorLook::Away { None } else { Some(c.shape) });
+            }
+            out.cell(left, top, face.width, &bits[..face.height]);
         }
     }
 }

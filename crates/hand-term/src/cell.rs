@@ -2,6 +2,8 @@
 
 use core::ops::{BitOr, BitOrAssign};
 
+use crate::width::width;
+
 /// Most columns a terminal can have.
 pub const MAX_COLS: usize = 132;
 /// Most rows a terminal can have.
@@ -189,11 +191,33 @@ impl Row {
         self.marks[..self.marks_len].iter().filter(move |m| m.0 as usize == col).map(|m| m.1)
     }
 
-    pub(crate) fn has_marks(&self) -> bool {
+    /// Append a character of any width in a style, for a
+    /// [`Grid`](crate::Grid) of one's own. Combining marks go to the
+    /// character before. False if the row has no space left for it.
+    pub fn add(&mut self, ch: char, style: Style) -> bool {
+        match width(ch) {
+            Some(0) => match self.len.checked_sub(1) {
+                Some(last) => {
+                    let col = if self.cells[last].is_spacer() { last - 1 } else { last };
+                    self.push_mark(col, ch);
+                }
+                None => return self.add(' ', style) && self.add(ch, style),
+            },
+            Some(2) if self.len + 2 <= MAX_COLS => {
+                self.push(Cell::new(ch, style).wide());
+                self.push(Cell::spacer(style));
+            }
+            Some(1) if self.len < MAX_COLS => self.push(Cell::new(ch, style)),
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn has_marks(&self) -> bool {
         self.marks_len > 0
     }
 
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.len = 0;
         self.marks_len = 0;
         self.wrapped = false;

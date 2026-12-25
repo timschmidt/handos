@@ -51,7 +51,7 @@ mod term;
 mod width;
 
 pub use cell::{Cell, MAX_COLS, MAX_ROWS, Marked, ROW_MARKS, Row, Style};
-pub use draw::{Bitmap, CursorLook, Look, Surface};
+pub use draw::{Bitmap, CursorLook, Grid, Look, Surface, draw};
 pub use font::{F4X8, F5X8, F6X12, F8X16, FACES, Face, Glyph, MAX_HEIGHT};
 pub use history::RECORD_MAX;
 pub use keys::{Bytes, Key, Mods, encode};
