@@ -245,6 +245,10 @@ impl Source<'_> {
         if span.len == 0 {
             return Ok(Unpacked { len: 0, cut: false });
         }
+        // The file says how long it is, and it may lie.
+        if span.len >> LEN_BITS != 0 {
+            return Err(Error::Unusable);
+        }
         let mut reply =
             client.get(&Get::new(self.url, Keep).range(span.at, Some(span.len)).tag(self.tag.as_str())).await?;
         let mut scratch = Scratch::new(scratch).ok_or(Error::Damaged)?;
@@ -285,6 +289,10 @@ impl Source<'_> {
         scratch: &mut [u8],
         out: &mut [u8],
     ) -> Result<usize, Error> {
+        // Packed it is hardly longer than unpacked, where it has to fit.
+        if span.len > out.len() as u64 + 1024 {
+            return Err(Error::Unusable);
+        }
         let got = self.load(client, span, packing, scratch, out).await?;
         if got.cut || entries(&out[..got.len]).next().is_none() { Err(Error::Unusable) } else { Ok(got.len) }
     }

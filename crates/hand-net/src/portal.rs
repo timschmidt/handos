@@ -68,7 +68,7 @@ pub async fn check<'a, T: TcpConnect + 'a, D: Dns>(
     let limit = client.limits.answer;
     let mut page = [0; MAX_PAGE + 1];
     let mut n = 0;
-    let mut reply = client.reply(answer, body);
+    let mut reply = client.reply(answer, body, &get);
     let read = async {
         while let Some(free) = page.get_mut(n..).filter(|f| !f.is_empty()) {
             match reply.read(free).await {

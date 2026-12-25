@@ -149,7 +149,7 @@ Budgets, checked by the build and measured on the device:
 ### Flash (16 MB)
 
 - Two firmware slots of 4 MB, so an update can fall back.
-- One Rune image of 3 MB: compiler, bindings and reference. It exists once. If its update breaks, HandOS runs on and only Rune apps wait until it is written again. Signed like the firmware, and refused if its interface version does not match.
+- One Rune image of up to 3 MB less 8 KB, which hold its signature: compiler, bindings and reference. It exists once. If its update breaks, HandOS runs on and only Rune apps wait until it is written again. An update writes it only after the new firmware has passed its trial, so that a firmware that fails comes back to its own Rune image. Firmware and Rune come in one signed file; a release starts only a signed Rune image, and one whose interface version matches.
 - Record store 3.75 MB, messages 1 MB, settings and crash log 0.19 MB, boot data 0.06 MB. The world overview map moves to the card.
 - Fonts and icons are part of the firmware: measured, they need about 0.1 MB, not the 2 MB first planned.
 - The organiser works completely without an SD card.

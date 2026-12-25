@@ -6,7 +6,7 @@ use ed25519_dalek::{Signer, SigningKey};
 use embassy_futures::block_on;
 use embedded_storage_async::nor_flash::{ErrorType, NorFlash, NorFlashError, NorFlashErrorKind, ReadNorFlash};
 use hand_update::boot::{BOOT_DATA_LEN, BootData, RECORD_LEN, Start, State, Write};
-use hand_update::{Error, HEADER_LEN, Header, Installer, SECTOR, Slot, Verified};
+use hand_update::{Ask, Device, Error, Header, Layout, SECTOR, Slot, Stamp, Verified};
 use sha2::{Digest, Sha256};
 
 const S: usize = SECTOR;
@@ -172,16 +172,24 @@ impl Bootloader {
 
 // -- the firmware -------------------------------------------------------------
 
+/// Proof that the slot holds a good image, from another flash: the boot data
+/// here do not look into the slots.
 fn image(slot: usize) -> Verified {
     let key = SigningKey::from_bytes(&[42; 32]);
     let data = [7u8; 100];
-    let signed = Header::new(7, 1, "1.0", 100, Sha256::digest(data).into()).unwrap().to_signed_bytes();
-    let mut file = [0; HEADER_LEN];
-    file[..192].copy_from_slice(&signed);
-    file[192..].copy_from_slice(&key.sign(&signed).to_bytes());
-    let h = Header::open(&file, &[key.verifying_key().to_bytes()], 7).unwrap();
-    let (mut f, mut buf) = (Flash::new(), [0; S]);
-    let mut i = Installer::new(&f, h, SLOTS[slot], &mut buf).unwrap();
+    let h = Header::new(7, 1, "1.0", 100, Sha256::digest(data).into()).unwrap();
+    let h = h.signed(key.sign(&h.to_signed_bytes()).to_bytes());
+    let mut f = Flash { data: vec![0xFF; 10 * S], left: usize::MAX };
+    let mut buf = [0; S];
+    let device = Device {
+        board: 7,
+        keys: &[key.verifying_key().to_bytes()],
+        stamp: Stamp { build: 0, interface: 0 },
+        running: 1 - slot as u32,
+        layout: Layout { otadata: OTADATA, slots: SLOTS, rune: Slot { start: 6 * S as u32, len: 3 * S as u32 } },
+    };
+    let plan = block_on(device.plan(&mut f, &h.to_bytes(), None, Ask::Newer)).unwrap();
+    let mut i = block_on(device.installer(&mut f, &plan, &mut buf)).unwrap();
     block_on(i.write(&mut f, 0, &data)).unwrap();
     block_on(i.verify(&mut f)).unwrap().unwrap()
 }

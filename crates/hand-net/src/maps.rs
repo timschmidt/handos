@@ -86,6 +86,7 @@ pub async fn list<'a, T: TcpConnect + 'a, D: Dns>(
     url: &str,
     mut each: impl FnMut(Region) -> bool,
 ) -> Result<(), Error> {
+    // A list has some hundred lines. The client's own limit is enough.
     let mut reply = client.get(&Get::new(url, Keep)).await?;
     let (mut buf, mut n) = ([0; 512], 0);
     // The rest of a line that is too long.
@@ -249,7 +250,7 @@ pub async fn download<'a, T: TcpConnect + 'a, D: Dns>(
     }
     progress(have);
     while have < region.bytes {
-        let get = Get::new(url.as_str(), Keep).tag(note.tag.as_str());
+        let get = Get::new(url.as_str(), Keep).tag(note.tag.as_str()).up_to(region.bytes - have);
         let get = if have > 0 { get.range(have, None) } else { get };
         let mut reply = match client.get(&get).await {
             Err(e @ (Error::NoRanges | Error::Changed)) => {

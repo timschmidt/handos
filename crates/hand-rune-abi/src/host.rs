@@ -762,8 +762,10 @@ impl<'b> Session<'b> {
             return Some(Done::Unseen);
         }
         if let Some(p) = call.asks() {
-            let what = if p == Permission::Http { host_of(r.clone().string()?).unwrap_or("") } else { "" };
-            if !self.uses.has(p) || s.allowed(p, what) != Some(true) {
+            let what = if p == Permission::Http { asked_host(r.clone().string()?) } else { Some("") };
+            // An address without a clear host was never allowed. It must not
+            // be looked up under another name, not even an empty one.
+            if !self.uses.has(p) || !what.is_some_and(|w| s.allowed(p, w) == Some(true)) {
                 self.reply(number, |w| _ = w.refusal(REFUSED));
                 return Some(Done::Unseen);
             }
@@ -1008,7 +1010,7 @@ impl<'b> Session<'b> {
         let p = Permission::from_number(r.int()?.try_into().ok()?)?;
         let mut what = "";
         if p == Permission::Http {
-            let Some(host) = host_of(r.string()?).filter(|h| h.len() <= 64) else {
+            let Some(host) = asked_host(r.string()?) else {
                 self.reply(number, |w| _ = w.refusal("The address has to begin with https://"));
                 return Some(Done::Unseen);
             };
@@ -1124,6 +1126,12 @@ pub fn host_of(url: &str) -> Option<&str> {
     (clean && !name.is_empty() && !name.starts_with('.') && name.bytes().all(good)).then_some(name)
 }
 
+/// The same, if it fits into the question for the owner, who has to see all of
+/// it. For asking and for looking up alike.
+fn asked_host(url: &str) -> Option<&str> {
+    host_of(url).filter(|h| h.len() <= 64)
+}
+
 /// The size of the buffers of a [`Session`].
 pub const BUFFER: usize = MESSAGE_MAX;
 
@@ -1138,5 +1146,144 @@ pub fn usual(purpose: Purpose) -> Run<'static> {
         stop_after: 40_000,
         file: crate::package::FILES[2],
         ..Run::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use core::sync::atomic::AtomicU32;
+    use std::string::{String, ToString};
+    use std::vec::Vec;
+
+    use super::*;
+
+    /// Says yes to everything it is asked for, and notes it.
+    #[derive(Default)]
+    struct Yes {
+        looked_up: core::cell::RefCell<Vec<(Permission, String)>>,
+        begun: Vec<String>,
+    }
+
+    impl Services for Yes {
+        fn begins(&mut self, _: Origin) {}
+        fn ended(&mut self, _: Origin) {}
+        fn allowed(&self, p: Permission, what: &str) -> Option<bool> {
+            self.looked_up.borrow_mut().push((p, what.to_string()));
+            Some(true)
+        }
+        fn allow(&mut self, _: Permission, _: &str, _: bool) {}
+        fn records(&self, _: Kind, _: Pick<'_>, _: bool, _: usize, _: &mut dyn FnMut(&Record<'_>) -> bool) {}
+        fn add(&mut self, _: &Record<'_>) -> Result<i64, Sentence> {
+            Ok(1)
+        }
+        fn change(&mut self, _: &Record<'_>) -> Result<(), Sentence> {
+            Ok(())
+        }
+        fn remove(&mut self, _: Kind, _: i64) -> Result<(), Sentence> {
+            Ok(())
+        }
+        fn load(&self, _: &str, _: &mut dyn FnMut(&[u8])) {}
+        fn store(&mut self, _: &str, _: &[u8]) -> Result<(), Sentence> {
+            Ok(())
+        }
+        fn forget(&mut self, _: &str) {}
+        fn names(&self, _: &mut dyn FnMut(&str)) {}
+        fn date(&self, _: i64) -> Text<32> {
+            "".into()
+        }
+        fn alarm(&mut self, _: i64, _: &str) -> Result<(), Sentence> {
+            Ok(())
+        }
+        fn cancel_alarms(&mut self) {}
+        fn wake(&mut self, _: i64) -> Result<(), Sentence> {
+            Ok(())
+        }
+        fn last_place(&self) -> Option<Place> {
+            None
+        }
+        fn show_place(&mut self, _: Place, _: &str) {}
+        fn motion(&self) -> Option<[i32; 3]> {
+            None
+        }
+        fn steps(&self) -> i64 {
+            0
+        }
+        fn battery(&self) -> i64 {
+            0
+        }
+        fn has(&self, _: &str) -> Option<bool> {
+            None
+        }
+        fn buzz(&mut self, _: &[u16]) {}
+        fn beep(&mut self, _: u16, _: u16) {}
+        fn play(&mut self, _: &str) -> Result<(), Sentence> {
+            Ok(())
+        }
+        fn clip(&self, _: &mut dyn FnMut(&str)) {}
+        fn set_clip(&mut self, _: &str) {}
+        fn banner(&mut self, _: &str) {}
+        fn badge(&mut self, _: u16) {}
+        fn open_app(&mut self, _: &str) -> bool {
+            false
+        }
+        fn begin(&mut self, _: u32, what: Later<'_>) {
+            let Later::Fetch { url, .. } = what else { panic!("{what:?}") };
+            self.begun.push(url.to_string());
+        }
+    }
+
+    /// An address without a clear host is refused, whatever the table of
+    /// permissions would say to an empty name.
+    #[test]
+    fn a_refused_address_is_not_asked_about() {
+        let words: Vec<AtomicU32> = (0..crate::link::words(4096)).map(|_| AtomicU32::new(0)).collect();
+        let mut b = [std::vec![0; BUFFER], std::vec![0; BUFFER], std::vec![0; BUFFER], std::vec![0; BUFFER]];
+        let [inbox, outbox, page, rune_buf] = &mut b;
+        let mut s = Session::new(Link::create(&words).unwrap(), inbox, outbox, page);
+        let rune = Link::join(&words).unwrap();
+        let mut yes = Yes::default();
+        let uses = Permissions::default().with(Permission::Http);
+        s.start(&usual(Purpose::Open), uses, Origin::Foreign, &mut yes).unwrap();
+        assert_eq!(rune.receive(rune_buf).unwrap().unwrap().0, to_rune::RUN);
+
+        let long = std::format!("https://{}.example.org/", "a".repeat(64));
+        let bad = [
+            "",
+            "http://example.org/",
+            "https://",
+            "https://me@example.org/",
+            "https://EXAMPLE.org/",
+            "https://example.org\\@evil.example/",
+            "https://[::1]/",
+            &long,
+        ];
+        let good = "https://example.org/a";
+        for (i, url) in bad.into_iter().chain([good]).enumerate() {
+            for (call, args) in [(Call::HttpGet, 1), (Call::HttpPost, 2), (Call::Permit, 2)] {
+                let mut out = [0; 400];
+                let mut w = Writer::new(&mut out);
+                CallHead { run: 1, number: 7, function: call as u16, args }.write(&mut w);
+                if call == Call::Permit {
+                    w.item(Item::Int(Permission::Http as i64));
+                }
+                w.item(Item::Text(url));
+                if call == Call::HttpPost {
+                    w.item(Item::Text("body"));
+                }
+                rune.send(from_rune::CALL, &[w.done().unwrap()]).unwrap();
+                s.poll(&mut yes, 0);
+                let reply = rune.receive(rune_buf).unwrap();
+                if i < bad.len() {
+                    let r = &mut Reader::new(&rune_buf[..reply.unwrap().1]);
+                    assert_eq!((r.u32(), r.u32(), r.item()), (Some(1), Some(7), Some(Item::Err)), "{call:?} {url}");
+                    assert!(yes.looked_up.borrow().is_empty() && yes.begun.is_empty(), "{call:?} {url}");
+                }
+            }
+        }
+        // The good one is asked about by its name, three times.
+        let asked = yes.looked_up.borrow();
+        assert!(asked.len() == 3 && asked.iter().all(|a| *a == (Permission::Http, "example.org".into())), "{asked:?}");
+        assert_eq!(yes.begun, [good, good]);
     }
 }

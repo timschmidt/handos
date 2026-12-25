@@ -4,15 +4,18 @@
   rune_image.py OBJCOPY handos-rune OUT.bin
 
 It fills in the length at byte 20 and puts the SHA-256 behind the end, as
-fw/src/rune.rs expects them. Write it with
-  espflash write-bin 0x810000 OUT.bin
+fw/src/rune.rs expects them. tools/install.py --rune writes the file over USB,
+unsigned: only a firmware in development starts it. `cargo xtask sign update
+--rune` puts it into a signed update.
 """
 import hashlib
 import struct
 import subprocess
 import sys
 
-PARTITION = 3 << 20
+# The partition's last two sectors are not for the image: crates/hand-update,
+# src/device.rs, keeps there which image it is.
+ROOM = (3 << 20) - 2 * 4096
 
 
 def main(objcopy, elf, out):
@@ -25,11 +28,11 @@ def main(objcopy, elf, out):
         sys.exit("this is no Rune image")
     struct.pack_into("<I", image, 20, len(image))
     image += hashlib.sha256(image).digest()
-    if len(image) > PARTITION:
-        sys.exit(f"{len(image)} bytes do not fit into {PARTITION}")
+    if len(image) > ROOM:
+        sys.exit(f"{len(image)} bytes do not fit into {ROOM}")
     with open(out, "wb") as f:
         f.write(image)
-    part = len(image) * 100 // PARTITION
+    part = len(image) * 100 // ROOM
     print(f"version {version >> 16}.{version & 0xFFFF}, {len(image)} bytes, {part} % of its place")
     print(f"its own variables {ram} bytes, stack {stack}, heap at least {heap}, starts at {entry:#x}")
 

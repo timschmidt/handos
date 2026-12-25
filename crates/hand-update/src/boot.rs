@@ -39,7 +39,7 @@
 
 use embedded_storage_async::nor_flash::{NorFlash, ReadNorFlash};
 
-use crate::{Error, SECTOR, Slot, Verified};
+use crate::{Error, Kind, SECTOR, Slot, Verified};
 
 /// Bytes of a record.
 pub const RECORD_LEN: usize = 32;
@@ -251,10 +251,11 @@ impl BootData {
     /// The writes that make the verified image start next, to be stored in this
     /// order. `slots` are `ota_0` and `ota_1` of the partition table, `running`
     /// is the index of the one in use. [`Error::State`] if that firmware is not
-    /// confirmed itself.
+    /// confirmed itself. On the device [`Device::finish`](crate::Device::finish)
+    /// calls this; an image that no [`Plan`](crate::Plan) allowed is refused.
     pub fn select(&self, image: &Verified, slots: &[Slot; 2], running: u32) -> Result<[Option<Write>; 2], Error> {
         let at = slots.iter().position(|s| *s == image.slot()).ok_or(Error::Setup)? as u32;
-        if at == running || running >= SLOTS {
+        if at == running || running >= SLOTS || image.kind() != Kind::Firmware || !image.is_planned() {
             return Err(Error::Setup);
         }
         // Something must be there to go back to: the running firmware.

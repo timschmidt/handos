@@ -53,3 +53,19 @@ A root that Mozilla has dropped stops the second command until it is taken out o
 | Code with maps and picking | 652 KB at `"s"`, 985 KB at 3; 810 KB at 3 with rustls, rustls-webpki and hand-net at `"s"` |
 
 `tests/all/memory.rs` prints the heap and stack of the PC and fails if the heap grows. How long a handshake computes on the device has not been measured.
+
+## Limits
+
+Nobody who uses this crate has to think of them; `http::Limits` has the values, and `tests/all/hostile.rs` tries them against servers that never stop.
+
+| what a server sends | ends after |
+|---|---|
+| name, connection, handshake, head of the answer | 20 s each, 60 s together with all redirects (5 at most) |
+| head | 8 KB, 128 lines, 8 answers of the kind "go on" |
+| contents | the range or `Get::up_to`, otherwise 256 KB |
+| time for the contents | 30 s, and 1 s more for every 2 KB that came; 20 s without a byte |
+| line between pieces | 256 bytes; 32 more headers at the end |
+| a part of a file that comes in pieces | exactly the length that its head says |
+| a directory of a PMTiles file | the room there is for it |
+
+An answer that breaks a limit is `Error::Answer`, or `Error::Timeout` for time, and its connection is not used again. `Error::Timeout` passes, so a download can go on where it was.

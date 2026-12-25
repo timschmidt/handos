@@ -4,14 +4,28 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use ed25519_dalek::{Signer, SigningKey};
 use hand_net::Error;
 use hand_net::http::{Buffers, Client};
-use hand_net::update::{load, look};
-use hand_update::{BOARD_T_DECK_PRO, HEADER_LEN, Header, Installer, SECTOR, Slot};
+use hand_net::update::{Offer, load, look};
+use hand_update::{
+    Ask, BOARD_T_DECK_PRO, Device, Error as E, HEADER_LEN, Header, Installer, Kind, Layout, Part, SECTOR, Slot, Stamp,
+};
 use sha2::{Digest, Sha256};
 
 use crate::flash::Flash;
 use crate::net::{Net, Server, header, run, send_file};
 
-const SLOT: Slot = Slot { start: 8192, len: 65_536 };
+const S: u32 = SECTOR as u32;
+const SLOT: Slot = Slot { start: 32 * S, len: 16 * S };
+const LAYOUT: Layout =
+    Layout { otadata: S, slots: [Slot { start: 8 * S, len: 16 * S }, SLOT], rune: Slot { start: 56 * S, len: 16 * S } };
+
+/// The device, which runs build 12 from the first slot.
+fn device(keys: &[[u8; 32]]) -> Device<'_> {
+    Device { board: BOARD_T_DECK_PRO, keys, stamp: Stamp { build: 12, interface: 0 }, running: 0, layout: LAYOUT }
+}
+
+fn flash() -> Flash {
+    Flash::new(80 * SECTOR)
+}
 
 fn key() -> SigningKey {
     SigningKey::from_bytes(&[7; 32])
@@ -21,13 +35,17 @@ fn image() -> Vec<u8> {
     (0..50_001u32).map(|i| ((i * i) >> 7) as u8).collect()
 }
 
-fn signed(board: u32, build: u32, image: &[u8]) -> Vec<u8> {
-    let h = Header::new(board, build, "1.2", image.len() as u32, Sha256::digest(image).into()).unwrap();
+fn seal(h: Header, parts: &[&[u8]]) -> Vec<u8> {
     let mut file = h.to_signed_bytes().to_vec();
     file.extend(key().sign(&file).to_bytes());
     assert_eq!(file.len(), HEADER_LEN);
-    file.extend_from_slice(image);
+    parts.iter().for_each(|p| file.extend_from_slice(p));
     file
+}
+
+fn signed(board: u32, build: u32, image: &[u8]) -> Vec<u8> {
+    let h = Header::new(board, build, "1.2", image.len() as u32, Sha256::digest(image).into()).unwrap();
+    seal(h, &[image])
 }
 
 fn with<R>(f: impl AsyncFnOnce(&mut Client<'_, Net, Net>) -> R) -> R {
@@ -38,34 +56,35 @@ fn with<R>(f: impl AsyncFnOnce(&mut Client<'_, Net, Net>) -> R) -> R {
 
 #[test]
 fn in_one_go_and_with_breaks() {
-    let file = signed(BOARD_T_DECK_PRO, 12, &image());
+    let file = signed(BOARD_T_DECK_PRO, 13, &image());
     let count = Arc::new(AtomicUsize::new(0));
     let n = count.clone();
     let server = Server::http(move |r, out| {
         // Every second download breaks after a while.
         if header(r, "Range").as_deref() != Some("bytes=0-255") && n.fetch_add(1, Relaxed).is_multiple_of(2) {
             let mut all = Vec::new();
-            send_file(r, &mut all, &file, "\"v12\"")?;
+            send_file(r, &mut all, &file, "\"v13\"")?;
             all.truncate(9_000);
             out.write_all(&all)?;
             return Ok(false);
         }
-        send_file(r, out, &file, "\"v12\"")
+        send_file(r, out, &file, "\"v13\"")
     });
     with(async |c| {
         let url = server.url("/handos.hup");
-        let offer = look(c, &url, &[[1; 32], key().verifying_key().to_bytes()]).await.unwrap();
-        assert!(offer.is_newer(11) && !offer.is_newer(12) && offer.header.version() == "1.2");
-        let mut flash = Flash::new(128 * 1024);
-        let mut buf = [0; SECTOR];
-        let mut installer = Installer::new(&flash, offer.header, SLOT, &mut buf).unwrap();
+        let keys = [[1; 32], key().verifying_key().to_bytes()];
+        let (device, mut flash, mut buf) = (device(&keys), flash(), [0; SECTOR]);
+        let offer = look(c, &url, &device).await.unwrap();
+        assert_eq!((offer.header().build, offer.header().version()), (13, "1.2"));
+        let plan = offer.plan(&device, &mut flash, Ask::Newer).await.unwrap();
+        let mut installer = device.installer(&mut flash, &plan, &mut buf).await.unwrap();
         let (mut last, mut breaks) = (0, 0);
         let mut progress = |p| {
             assert!(p >= last);
             last = p;
         };
         let done = loop {
-            match load(c, &url, &offer, &mut installer, &mut flash, &mut progress).await {
+            match load(c, &url, &offer, &plan, &mut installer, &mut flash, &mut progress).await {
                 Ok(done) => break done,
                 Err(e) => {
                     assert!(e.passes(), "{e:?}");
@@ -74,14 +93,83 @@ fn in_one_go_and_with_breaks() {
             }
         };
         assert_eq!((done.slot(), breaks, last), (SLOT, 1, 1000));
-        assert!(flash.0[8192..][..50_001] == image());
+        assert!(flash.0[SLOT.start as usize..][..50_001] == image());
     });
+}
+
+/// A server, or whoever sits in the way, offers an old file with a good
+/// signature. Only what the owner agreed to brings it onto the device.
+#[test]
+fn never_back_without_the_owner() {
+    let (old, same) = (signed(BOARD_T_DECK_PRO, 11, &image()), signed(BOARD_T_DECK_PRO, 12, &image()));
+    let server = Server::http(move |r, out| {
+        send_file(r, out, if crate::net::path(r) == "/old" { &old } else { &same }, "\"1\"")
+    });
+    let keys = [key().verifying_key().to_bytes()];
+    with(async |c| {
+        let (device, mut flash) = (device(&keys), flash());
+        let clean = flash.0.clone();
+        let old = look(c, &server.url("/old"), &device).await.unwrap();
+        let same = look(c, &server.url("/same"), &device).await.unwrap();
+        let mut plan = async |o: &Offer, ask| o.plan(&device, &mut flash, ask).await;
+        assert_eq!(plan(&old, Ask::Newer).await, Err(Error::Update(E::Older)));
+        assert_eq!(plan(&same, Ask::Newer).await, Err(Error::Update(E::Nothing)));
+        // The owner said yes to another one.
+        assert_eq!(plan(&old, Ask::OwnerAgreed(10)).await, Err(Error::Update(E::Older)));
+        let agreed = plan(&old, Ask::OwnerAgreed(11)).await.unwrap();
+
+        // A yes to the one does not bring the other, also not with an
+        // installer that was made past all rules.
+        let mut buf = [0; SECTOR];
+        let mut installer = Installer::new(&flash, *same.header(), SLOT, &mut buf).unwrap();
+        let got = load(c, &server.url("/same"), &same, &agreed, &mut installer, &mut flash, |_| {}).await;
+        assert_eq!(got.unwrap_err(), Error::Changed);
+        let got = load(c, &server.url("/old"), &old, &agreed, &mut installer, &mut flash, |_| {}).await;
+        assert_eq!(got.unwrap_err(), Error::Changed);
+        assert!(flash.0 == clean, "nothing was written");
+
+        let mut installer = device.installer(&mut flash, &agreed, &mut buf).await.unwrap();
+        load(c, &server.url("/old"), &old, &agreed, &mut installer, &mut flash, |_| {}).await.unwrap();
+    });
+}
+
+/// Of a file with two parts each is asked for alone.
+#[test]
+fn one_part_at_a_time() {
+    const V: u32 = 3 << 16;
+    let (image, rune) = (image(), b"HRim-and-more-of-it.".repeat(400));
+    let part = |b: &[u8]| Some(Part { len: b.len() as u32, interface: V, sha256: Sha256::digest(b).into() });
+    let h = Header::of(BOARD_T_DECK_PRO, 13, "1.3", part(&image), part(&rune)).unwrap();
+    let file = seal(h, &[&image, &rune]);
+    let (end, all) = (HEADER_LEN + image.len(), file.len());
+    let server = Server::http(move |r, out| send_file(r, out, &file, "\"1\""));
+    let keys = [key().verifying_key().to_bytes()];
+    with(async |c| {
+        let (url, mut flash, mut buf) = (server.url("/"), flash(), [0; SECTOR]);
+        let old = device(&keys);
+        let offer = look(c, &url, &old).await.unwrap();
+        let plan = offer.plan(&old, &mut flash, Ask::Newer).await.unwrap();
+        assert!(plan.next() == Kind::Firmware && plan.rune_follows());
+        let mut installer = old.installer(&mut flash, &plan, &mut buf).await.unwrap();
+        load(c, &url, &offer, &plan, &mut installer, &mut flash, |_| {}).await.unwrap();
+
+        // The new firmware runs. For it this is the build it has, and the
+        // plan says what is still missing.
+        let new = Device { stamp: Stamp { build: 13, interface: V }, ..old };
+        let plan = offer.plan(&new, &mut flash, Ask::Newer).await.unwrap();
+        assert_eq!(plan.next(), Kind::Rune);
+        let mut installer = new.installer(&mut flash, &plan, &mut buf).await.unwrap();
+        load(c, &url, &offer, &plan, &mut installer, &mut flash, |_| {}).await.unwrap();
+        assert!(flash.0[LAYOUT.rune.start as usize..].starts_with(&rune));
+    });
+    let ranges: Vec<_> = server.requests().iter().map(|r| header(r, "Range").unwrap()).collect();
+    assert_eq!(ranges, ["bytes=0-255".into(), format!("bytes=256-{}", end - 1), format!("bytes={end}-{}", all - 1)]);
 }
 
 #[test]
 fn nothing_but_a_good_file() {
     let image = image();
-    let good = signed(BOARD_T_DECK_PRO, 12, &image);
+    let good = signed(BOARD_T_DECK_PRO, 13, &image);
     let mut damaged = good.clone();
     damaged[30_000] ^= 1;
     let mut forged = good.clone();
@@ -90,12 +178,12 @@ fn nothing_but_a_good_file() {
         ("/good", good.clone()),
         ("/damaged", damaged),
         ("/forged", forged),
-        ("/other", signed(77, 12, &image)),
+        ("/other", signed(77, 13, &image)),
         ("/short", good[..40_000].to_vec()),
         ("/tiny", good[..100].to_vec()),
         ("/page", b"<html>".repeat(100)),
     ];
-    let new = signed(BOARD_T_DECK_PRO, 13, &image);
+    let new = signed(BOARD_T_DECK_PRO, 14, &image);
     let server = Server::http(move |r, out| {
         let path = crate::net::path(r);
         if path == "/new" {
@@ -108,7 +196,7 @@ fn nothing_but_a_good_file() {
     });
     let keys = [key().verifying_key().to_bytes()];
     with(async |c| {
-        use hand_update::Error as E;
+        let device = device(&keys);
         for (path, e) in [
             ("/forged", Error::Update(E::Signature)),
             ("/other", Error::Update(E::Board)),
@@ -116,15 +204,16 @@ fn nothing_but_a_good_file() {
             ("/page", Error::Update(E::Format)),
             ("/short", Error::Damaged),
         ] {
-            assert_eq!(look(c, &server.url(path), &keys).await.unwrap_err(), e, "{path}");
+            assert_eq!(look(c, &server.url(path), &device).await.unwrap_err(), e, "{path}");
         }
-        assert_eq!(look(c, &server.url("/good"), &[[9; 32]]).await.unwrap_err(), Error::Update(E::Signature));
+        let other = Device { keys: &[[9; 32]], ..device };
+        assert_eq!(look(c, &server.url("/good"), &other).await.unwrap_err(), Error::Update(E::Signature));
         for (path, e) in [("/damaged", Error::Update(E::Hash)), ("/new", Error::Changed)] {
-            let offer = look(c, &server.url(path), &keys).await.unwrap();
-            let mut flash = Flash::new(128 * 1024);
-            let mut buf = [0; SECTOR];
-            let mut installer = Installer::new(&flash, offer.header, SLOT, &mut buf).unwrap();
-            let got = load(c, &server.url(path), &offer, &mut installer, &mut flash, |_| {}).await;
+            let offer = look(c, &server.url(path), &device).await.unwrap();
+            let (mut flash, mut buf) = (flash(), [0; SECTOR]);
+            let plan = offer.plan(&device, &mut flash, Ask::Newer).await.unwrap();
+            let mut installer = device.installer(&mut flash, &plan, &mut buf).await.unwrap();
+            let got = load(c, &server.url(path), &offer, &plan, &mut installer, &mut flash, |_| {}).await;
             assert_eq!(got.unwrap_err(), e, "{path}");
         }
     });

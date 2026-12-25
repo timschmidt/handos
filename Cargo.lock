@@ -1396,7 +1396,9 @@ dependencies = [
  "ed25519-dalek",
  "embassy-futures",
  "embedded-storage-async",
+ "hand-rune-abi",
  "hand-testkit",
+ "hand-trial",
  "proptest",
  "sha2",
 ]
@@ -3117,6 +3119,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hand-map",
  "hand-reference",
+ "hand-rune-abi",
  "hand-ui",
  "hand-update",
  "osmpbf",

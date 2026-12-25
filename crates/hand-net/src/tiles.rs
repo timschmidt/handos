@@ -46,7 +46,10 @@ pub fn check(url: &Url<'_>, purpose: Purpose) -> Result<(), Error> {
 /// `allowed` is what the owner says about the provider's terms; for
 /// OpenStreetMap's own server it does not count.
 pub fn may_keep(template: &str, allowed: bool) -> bool {
-    let host = template.split_once("://").map_or("", |(_, r)| r.split(['/', ':', '?']).next().unwrap_or(""));
+    // What is not understood is not allowed: the name could be hidden in it.
+    let Some((_, rest)) = template.split_once("://") else { return false };
+    let place = rest.split(['/', '?', '#']).next().filter(|p| !p.contains(['@', '\\']));
+    let Some(host) = place.and_then(|p| p.split(':').next()).filter(|h| !h.is_empty()) else { return false };
     // A place holder in the host, as in `{s}.tile.…`, is the end of a name.
     allowed && !is_volunteers(host)
 }
@@ -130,6 +133,13 @@ mod tests {
         assert!(!may_keep(OSM, true) && !may_keep("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", true));
         assert!(may_keep("https://maps.example.org/{z}/{x}/{y}.png", true));
         assert!(!may_keep("https://maps.example.org/{z}/{x}/{y}.png", false));
+        // Not understood is not allowed.
+        for hidden in ["tile.openstreetmap.org/{z}/{x}/{y}.png", "https:///{z}/{x}/{y}.png", ""] {
+            assert!(!may_keep(hidden, true), "{hidden}");
+        }
+        for hidden in ["https://me@tile.openstreetmap.org/{z}", "https://tile.openstreetmap.org\\@x.org/{z}"] {
+            assert!(!may_keep(hidden, true), "{hidden}");
+        }
     }
 
     #[test]

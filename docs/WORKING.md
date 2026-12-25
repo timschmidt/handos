@@ -14,6 +14,7 @@ Rules for everyone who changes this repository, people and agents alike. The pla
 - **Never reset USB** on the PC: no device reset, no unbinding, no switching of ports, not even for the bench unit alone. One such reset stopped the whole USB controller, and a disk on it went offline while it was being written. If the unit does not answer over USB, stop and ask the owner to unplug it. If a disk hangs on the same USB controller, connect a flasher only while nothing is written to it: `tools/install.py` sees to that.
 - **Privacy:** no names, addresses, serial numbers, home paths or desk photographs in the repository or in requests to outside services.
 - **Disk:** use the shared `target` folders. Only a second copy of the source, such as a worktree, needs a target folder of its own: cargo gives both the same file names and would mix old code into everybody's builds. Delete that folder afterwards. Scratch files go into a subfolder of your own, and you delete them by name, not by pattern. Delete downloads, captures and scratch files when done. Never delete what you did not make.
+- **Processor:** others work on this PC too. Start builds and long tests with `nice -n 15` and `-j 4`, one at a time per worker, and no build while the load (`uptime`) is above the number of cores.
 - **Git:** only the coordinator commits and pushes.
 - **Report** what was done, how it was checked, and what is not known or not finished.
 

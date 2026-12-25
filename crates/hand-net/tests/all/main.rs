@@ -3,6 +3,7 @@
 
 mod card;
 mod flash;
+mod hostile;
 mod http;
 mod maps;
 #[cfg(feature = "tls")]

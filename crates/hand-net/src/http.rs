@@ -6,11 +6,15 @@
 //! `cargo xtask maps serve`. A server that leads from https to http is not
 //! followed.
 //!
+//! A server may be broken or hostile. So whatever it sends has an end: every
+//! step, every answer and every line in it has [`Limits`] in bytes and time,
+//! and the caller has to do nothing for that.
+//!
 //! A [`Client`] needs one [`Buffers`], 28 KB, which may lie in PSRAM.
 
 use core::net::{IpAddr, SocketAddr};
 
-use embassy_time::{Duration, with_timeout};
+use embassy_time::{Duration, Instant, with_timeout};
 use embedded_io_async::{Read, Write};
 use embedded_nal_async::{AddrType, Dns, TcpConnect};
 
@@ -26,6 +30,12 @@ pub const USER_AGENT: &str = concat!("HandOS/", env!("CARGO_PKG_VERSION"));
 /// Longest head of an answer. Large sites send up to 6 KB of rules for
 /// browsers with every page.
 const HEAD: usize = 8 * 1024;
+/// Most headers in an answer. Large sites send about 40.
+const MAX_HEADERS: usize = 128;
+/// Most answers of the kind "go on" before the real one.
+const MAX_INTERIM: usize = 8;
+/// Longest line between the pieces of an answer. It holds a number.
+const LINE: usize = 256;
 /// Longest mark by which a file is known again.
 pub const MAX_TAG: usize = 128;
 
@@ -61,15 +71,34 @@ pub struct Limits {
     pub connect: Duration,
     /// From the request to the end of the answer's head.
     pub answer: Duration,
+    /// From the call to the contents, over all of the above and all redirects.
+    pub start: Duration,
     /// Without a single byte of the contents.
     pub silence: Duration,
+    /// For all contents of an answer: this time, and a second more for every
+    /// `slowest` bytes that came. Without it one byte now and then would keep
+    /// the connection for ever.
+    pub whole: Duration,
+    pub slowest: u32,
+    /// Longest contents, unless the request says something else: see
+    /// [`Get::up_to`].
+    pub bytes: u64,
     pub redirects: u8,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         let s = Duration::from_secs;
-        Self { connect: s(20), answer: s(20), silence: s(20), redirects: 5 }
+        Self {
+            connect: s(20),
+            answer: s(20),
+            start: s(60),
+            silence: s(20),
+            whole: s(30),
+            slowest: 2048,
+            bytes: 256 * 1024,
+            redirects: 5,
+        }
     }
 }
 
@@ -81,6 +110,8 @@ pub struct Get<'r> {
     range: Option<(u64, Option<u64>)>,
     /// The range is only wanted from the file with this [`Answer::tag`].
     tag: Option<&'r str>,
+    /// Longest contents.
+    most: Option<u64>,
     /// This text is sent, with POST.
     body: Option<&'r str>,
     /// Redirects are only followed on the same server.
@@ -92,7 +123,7 @@ pub struct Get<'r> {
 
 impl<'r> Get<'r> {
     pub fn new(url: &'r str, purpose: Purpose) -> Self {
-        Self { url, range: None, tag: None, body: None, stay: false, purpose, open: false }
+        Self { url, range: None, tag: None, most: None, body: None, stay: false, purpose, open: false }
     }
 
     /// Sends a text with POST instead of asking for one.
@@ -108,6 +139,16 @@ impl<'r> Get<'r> {
 
     pub fn range(self, first: u64, len: Option<u64>) -> Self {
         Self { range: Some((first, len)), ..self }
+    }
+
+    /// Contents of more bytes are an error. Without this the limit is the
+    /// length of the range, or else [`Limits::bytes`].
+    pub fn up_to(self, most: u64) -> Self {
+        Self { most: Some(most), ..self }
+    }
+
+    fn most(&self, limits: &Limits) -> u64 {
+        self.most.or(self.range.and_then(|r| r.1)).unwrap_or(limits.bytes)
     }
 
     /// Only from the file with this [`Answer::tag`]; an empty one says nothing.
@@ -238,22 +279,34 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
         {
             return Err(Error::Answer);
         }
-        Ok(self.reply(answer, body))
+        Ok(self.reply(answer, body, get))
     }
 
     /// Send the request and follow redirects. Gives every answer, whatever its
     /// status says.
     pub async fn send(&mut self, get: &Get<'_>) -> Result<Reply<'_, 'a, T, D>, Error> {
         let (answer, body) = self.follow(get).await?;
-        Ok(self.reply(answer, body))
+        Ok(self.reply(answer, body, get))
     }
 
     /// The contents after [`ask`](Self::ask), whose answer was looked at.
-    pub(crate) fn reply(&mut self, answer: Answer, body: Body) -> Reply<'_, 'a, T, D> {
-        Reply { client: self, answer, body }
+    pub(crate) fn reply(&mut self, answer: Answer, body: Body, get: &Get<'_>) -> Reply<'_, 'a, T, D> {
+        let most = get.most(&self.limits);
+        // A part of a file can come in pieces, which must add up to it.
+        let exact = answer.len.filter(|_| matches!(body, Body::NextPiece { .. }));
+        Reply { client: self, answer, body, begin: Instant::now(), got: 0, most, exact }
     }
 
     async fn follow(&mut self, get: &Get<'_>) -> Result<(Answer, Body), Error> {
+        let limit = self.limits.start;
+        let done = with_timeout(limit, self.follow_on(get)).await;
+        done.unwrap_or_else(|_| {
+            self.conn = None;
+            Err(Error::Timeout)
+        })
+    }
+
+    async fn follow_on(&mut self, get: &Get<'_>) -> Result<(Answer, Body), Error> {
         let mut at = Text::<MAX>::of(get.url).ok_or(Error::Address)?;
         let mut left = self.limits.redirects;
         let mut get = *get;
@@ -407,7 +460,7 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
         if let Some(b) = get.body.filter(|b| !b.is_empty()) {
             write_all(c, self.buffers, b.as_bytes()).await?;
         }
-        loop {
+        for _ in 0..=MAX_INTERIM {
             let end = loop {
                 if let Some(end) = head_end(&self.buffers.head[c.from..c.to]) {
                     break c.from + end;
@@ -431,6 +484,7 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
                 return Ok((head.answer, head.body));
             }
         }
+        Err(Error::Answer)
     }
 }
 
@@ -511,7 +565,10 @@ fn parse(head: &[u8]) -> Option<Head> {
     }
     let mut a = Answer { status, len: None, total: None, first: None, tag: Text::new(), max_age: None, location: None };
     let (mut close, mut pieces, mut tag, mut date) = (*version == b'0', false, "", "");
-    for line in lines.take_while(|l| !l.is_empty()) {
+    for (i, line) in lines.take_while(|l| !l.is_empty()).enumerate() {
+        if i == MAX_HEADERS {
+            return None;
+        }
         // What is not text is in a header that does not matter here.
         let Ok(line) = core::str::from_utf8(line) else { continue };
         // A space in front continues the line before, long out of use.
@@ -589,13 +646,23 @@ pub struct Reply<'c, 'a, T: TcpConnect + 'a, D: Dns> {
     client: &'c mut Client<'a, T, D>,
     pub answer: Answer,
     body: Body,
+    begin: Instant,
+    /// Bytes handed over, how many there may be, and how many there must be.
+    got: u64,
+    most: u64,
+    exact: Option<u64>,
 }
 
 impl<'a, T: TcpConnect + 'a, D: Dns> Reply<'_, 'a, T, D> {
-    /// The next bytes; 0 at the end. An early end is [`Error::Cut`].
+    /// The next bytes; 0 at the end. An early end is [`Error::Cut`], too much
+    /// is [`Error::Answer`], and after either nothing more comes.
     pub async fn read(&mut self, out: &mut [u8]) -> Result<usize, Error> {
-        let limit = self.client.limits.silence;
+        if out.is_empty() || self.body == Body::Done {
+            return Ok(0);
+        }
+        let limit = self.client.limits.silence.min(self.time_left());
         let done = with_timeout(limit, self.read_on(out)).await.unwrap_or(Err(Error::Timeout));
+        let done = done.and_then(|n| self.count(n));
         if done.is_err() {
             self.client.conn = None;
             self.body = Body::Done;
@@ -603,10 +670,26 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Reply<'_, 'a, T, D> {
         done
     }
 
-    async fn read_on(&mut self, out: &mut [u8]) -> Result<usize, Error> {
-        if out.is_empty() {
-            return Ok(0);
+    fn time_left(&self) -> Duration {
+        let l = &self.client.limits;
+        let earned = Duration::from_millis(self.got.saturating_mul(1000) / u64::from(l.slowest.max(1)));
+        let all = l.whole.checked_add(earned).unwrap_or(Duration::MAX);
+        all.checked_sub(self.begin.elapsed()).unwrap_or(Duration::MIN)
+    }
+
+    /// Whether these bytes, or this end, may come now.
+    fn count(&mut self, n: usize) -> Result<usize, Error> {
+        self.got = self.got.saturating_add(n as u64);
+        if self.got > self.most.min(self.exact.unwrap_or(u64::MAX)) {
+            return Err(Error::Answer);
         }
+        if n == 0 && self.exact.is_some_and(|all| self.got < all) {
+            return Err(Error::Cut);
+        }
+        Ok(n)
+    }
+
+    async fn read_on(&mut self, out: &mut [u8]) -> Result<usize, Error> {
         loop {
             match self.body {
                 Body::Done => return Ok(0),
@@ -680,9 +763,9 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Reply<'_, 'a, T, D> {
     }
 
     /// A line between the pieces.
-    async fn line(&mut self) -> Result<Text<256>, Error> {
-        let mut line = Text::<256>::new();
-        loop {
+    async fn line(&mut self) -> Result<Text<LINE>, Error> {
+        let mut line = Text::<LINE>::new();
+        for _ in 0..LINE {
             let mut b = [0];
             self.next(&mut b, 1).await.and_then(some)?;
             match b[0] {
@@ -694,6 +777,7 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Reply<'_, 'a, T, D> {
                 _ => return Err(Error::Answer),
             }
         }
+        Err(Error::Answer)
     }
 
     /// Everything at once, if it fits.

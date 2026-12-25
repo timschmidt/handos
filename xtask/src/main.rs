@@ -32,8 +32,14 @@ cargo xtask reference rune            take the documentation of the standard fun
 cargo xtask sign new-key FILE         make the private key that signs updates, outside
                                       every git repository, and show the public one
 cargo xtask sign public-key FILE      show the public key again
-cargo xtask sign image IN.bin OUT.hup --key FILE --build N --version TEXT
-                                      make an update file from a firmware image
+cargo xtask sign update OUT.hup [--firmware FW.bin] [--rune RUNE.bin]
+                        --key FILE --build N --version TEXT
+                                      make an update file from a firmware image, the file
+                                      of tools/rune_image.py, or both
+cargo xtask sign show FILE.hup KEY    check an update file with a public key
+cargo xtask sign rune-place FILE.hup KEY OUT.bin
+                                      its Rune image with the record of its signature, for
+                                      tools/install.py --rune: a release starts no other
 ";
 
 fn main() -> anyhow::Result<()> {

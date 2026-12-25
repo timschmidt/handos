@@ -1,12 +1,15 @@
-//! `cargo xtask sign`: the key that signs firmware updates, and the update
-//! files themselves.
+//! `cargo xtask sign`: the key that signs updates, and the update files
+//! themselves, which hold a firmware, a Rune image or both.
+//!
+//! What the header says about a part is read from the part, never typed in: the
+//! device decides by it what fits together.
 //!
 //! The private key belongs to the owner alone. It never enters the repository:
 //! this command makes and reads it only outside every git work tree. It is not
 //! printed, also not in an error message.
 use anyhow::{Context, bail, ensure};
 use ed25519_dalek::{Signer, SigningKey};
-use hand_update::{BOARD_T_DECK_PRO, HEADER_LEN, Header};
+use hand_update::{BOARD_T_DECK_PRO, Check, HEADER_LEN, Header, Kind, Part, RUNE_KEPT, Stamp, alike, placed};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -16,6 +19,12 @@ use std::path::{Path, PathBuf};
 const KEY_HEAD: &str = "HandOS private signing key, Ed25519. Keep it secret and make a copy.\n";
 /// A firmware slot of the partition table.
 const SLOT: usize = 4 << 20;
+/// What the partition `rune` has for the image.
+const RUNE: usize = (3 << 20) - RUNE_KEPT as usize;
+const USAGE: &str = "cargo xtask sign new-key FILE | public-key FILE | \
+    update OUT.hup [--firmware FW.bin] [--rune RUNE.bin] --key FILE --build N --version TEXT | \
+    show FILE.hup PUBLIC-KEY | \
+    rune-place FILE.hup PUBLIC-KEY OUT.bin";
 
 pub fn run(args: &[&str]) -> anyhow::Result<()> {
     match args {
@@ -24,25 +33,35 @@ pub fn run(args: &[&str]) -> anyhow::Result<()> {
             print_public(&read_key(Path::new(file))?);
             Ok(())
         }
-        ["image", image, out, rest @ ..] => {
-            let (mut key, mut build, mut version) = (None, None, None);
+        ["update", out, rest @ ..] => {
+            let (mut firmware, mut rune, mut key, mut build, mut version) = (None, None, None, None, None);
             let mut rest = rest.iter();
             while let Some(name) = rest.next() {
                 let value = *rest.next().with_context(|| format!("{name} needs a value"))?;
-                match *name {
-                    "--key" => key = Some(value),
-                    "--build" => build = Some(value.parse().context("--build: a whole number")?),
-                    "--version" => version = Some(value),
-                    _ => bail!("unknown option {name}"),
-                }
+                let given = match *name {
+                    "--firmware" => firmware.replace(value),
+                    "--rune" => rune.replace(value),
+                    "--key" => key.replace(value),
+                    "--build" => build.replace(value),
+                    "--version" => version.replace(value),
+                    _ => bail!("unknown option {name}\n{USAGE}"),
+                };
+                ensure!(given.is_none(), "{name} is there twice");
             }
             let key = read_key(Path::new(key.context("--key FILE is missing")?))?;
-            let build = build.context("--build N is missing")?;
-            sign(Path::new(image), Path::new(out), &key, build, version.context("--version TEXT is missing")?)
+            let build = build.context("--build N is missing")?.parse().context("--build: a whole number")?;
+            let version = version.context("--version TEXT is missing")?;
+            let firmware = firmware.map(|f| read_firmware(Path::new(f), build)).transpose()?;
+            let rune = rune.map(|f| read_rune(Path::new(f))).transpose()?;
+            sign(Path::new(out), &key, build, version, firmware, rune)
         }
-        _ => bail!(
-            "cargo xtask sign new-key FILE | public-key FILE | image IN.bin OUT.hup --key FILE --build N --version TEXT"
-        ),
+        ["show", file, public] => {
+            describe(Path::new(file), &open_file(Path::new(file), public)?.0);
+            println!("whole, and signed with that key");
+            Ok(())
+        }
+        ["rune-place", file, public, out] => rune_place(Path::new(file), public, Path::new(out)),
+        _ => bail!("{USAGE}"),
     }
 }
 
@@ -107,14 +126,16 @@ fn read_key(file: &Path) -> anyhow::Result<SigningKey> {
     // Limited, in case it is another file; the contents never go into a message.
     f.take(1024).read_to_string(&mut text).ok().context("not a HandOS key file")?;
     let digits = text.strip_prefix(KEY_HEAD).context("not a HandOS key file")?.trim_end().as_bytes();
+    Ok(SigningKey::from_bytes(&unhex(digits).context("the key file is damaged")?))
+}
+
+fn unhex(digits: &[u8]) -> Option<[u8; 32]> {
     let digit = |c: u8| char::from(c).to_digit(16).map(|d| d as u8);
-    let mut seed = [0; 32];
-    ensure!(digits.len() == 64, "the key file is damaged");
-    for (b, d) in seed.iter_mut().zip(digits.chunks(2)) {
-        let (high, low) = digit(d[0]).zip(digit(d[1])).context("the key file is damaged")?;
-        *b = high << 4 | low;
+    let mut out = [0; 32];
+    for (b, d) in out.iter_mut().zip(digits.chunks(2)) {
+        *b = digit(d[0])? << 4 | digit(*d.get(1)?)?;
     }
-    Ok(SigningKey::from_bytes(&seed))
+    (digits.len() == 64).then_some(out)
 }
 
 fn hex(b: &[u8]) -> String {
@@ -127,40 +148,158 @@ fn print_public(key: &SigningKey) {
     println!("{}", hex(&public));
 }
 
-fn sign(image: &Path, out: &Path, key: &SigningKey, build: u32, version: &str) -> anyhow::Result<()> {
-    let data = fs::read(image).with_context(|| format!("cannot read {}", image.display()))?;
+/// The bytes of a part, and the interface version that it speaks.
+type Content = (Vec<u8>, u32);
+
+fn word(b: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
+}
+
+/// Whether this is one whole application image for the ESP32-S3: its header, its
+/// segments, a checksum at the end of a block of 16, and a SHA-256. (ESP-IDF
+/// Programming Guide, "App Image Format".)
+fn is_whole_image(data: &[u8]) -> bool {
+    // Magic; at 12 the chip's number; at 23 whether there is a hash.
+    if data.len() < 24 || data[0] != 0xE9 || data[12..14] != [9, 0] || data[23] != 1 {
+        return false;
+    }
+    let (mut at, mut sum) = (24usize, 0xEF);
+    for _ in 0..data[1] {
+        let Some(segment) = word(data, at + 4).and_then(|len| data.get(at + 8..)?.get(..len as usize)) else {
+            return false;
+        };
+        sum = segment.iter().fold(sum, |s, b| s ^ b);
+        at += 8 + segment.len();
+    }
+    let end = (at + 1).next_multiple_of(16);
+    data.len() == end + 32 && data[end - 1] == sum && Sha256::digest(&data[..end])[..] == data[end..]
+}
+
+fn read_firmware(file: &Path, build: u32) -> anyhow::Result<Content> {
+    let name = file.display();
+    let data = fs::read(file).with_context(|| format!("cannot read {name}"))?;
     ensure!(
         !data.starts_with(b"\x7fELF"),
-        "{} is an ELF file; make the image for the slot with `espflash save-image` first",
-        image.display()
+        "{name} is an ELF file; make the image for the slot with `espflash save-image` first"
     );
-    // The header of an application image: magic, and the chip's number at 12.
-    ensure!(
-        data.len() > 24 && data[0] == 0xE9 && data[12..14] == [9, 0],
-        "{} is not a firmware image for the ESP32-S3",
-        image.display()
-    );
+    ensure!(is_whole_image(&data), "{name} is not a whole firmware image for the ESP32-S3");
     ensure!(data.len() <= SLOT, "{} bytes do not fit a firmware slot of {SLOT}", data.len());
-    let header = Header::new(BOARD_T_DECK_PRO, build, version, data.len() as u32, Sha256::digest(&data).into())
-        .context("--version: at most 48 bytes")?;
-    let signed = header.to_signed_bytes();
-    let mut file = signed.to_vec();
-    file.extend(key.sign(&signed).to_bytes());
-    file.extend(&data);
-    // As the device will read it.
-    let back = Header::open(&file[..HEADER_LEN], &[key.verifying_key().to_bytes()], BOARD_T_DECK_PRO);
-    ensure!(back == Ok(header), "the signature does not verify");
+    // Without it the device could not refuse an older firmware.
+    let stamp = Stamp::find(&data)
+        .with_context(|| format!("{name} does not hold the number of its build (hand_update::Stamp), or two"))?;
+    ensure!(stamp.build != 0, "{name} was not built as a release: its build number is 0");
+    ensure!(stamp.build == build, "{name} says that it is build {}, not {build}", stamp.build);
+    Ok((data, stamp.interface))
+}
 
-    let mut name = out.file_name().context("no name for the update file")?.to_os_string();
+fn read_rune(file: &Path) -> anyhow::Result<Content> {
+    let name = file.display();
+    let data = fs::read(file).with_context(|| format!("cannot read {name}"))?;
+    // As tools/rune_image.py makes it: at 4 the version, at 20 the length of
+    // everything but the hash at the end.
+    let version = data.starts_with(&hand_rune_abi::image::MAGIC.to_le_bytes()).then(|| word(&data, 4)).flatten();
+    let version = version.with_context(|| format!("{name} is not a Rune image of tools/rune_image.py"))?;
+    let whole = data.len().checked_sub(32).filter(|&len| len >= 28 && word(&data, 20) == Some(len as u32));
+    ensure!(
+        whole.is_some_and(|len| Sha256::digest(&data[..len])[..] == data[len..]),
+        "{name} is damaged, or not made by tools/rune_image.py"
+    );
+    ensure!(data.len() <= RUNE, "{} bytes do not fit the {RUNE} for the Rune image", data.len());
+    Ok((data, version))
+}
+
+fn sign(
+    out: &Path,
+    key: &SigningKey,
+    build: u32,
+    version: &str,
+    firmware: Option<Content>,
+    rune: Option<Content>,
+) -> anyhow::Result<()> {
+    ensure!(firmware.is_some() || rune.is_some(), "--firmware FILE or --rune FILE is missing");
+    ensure!(build != 0, "--build: 0 stands for a firmware that is no release");
+    if let (Some((_, f)), Some((_, r))) = (&firmware, &rune) {
+        ensure!(
+            alike(*f, *r),
+            "the firmware speaks version {} of the interface, the Rune image {}: build them together",
+            interface(*f),
+            interface(*r)
+        );
+    }
+    let part = |c: &Option<Content>| {
+        let (data, interface) = c.as_ref()?;
+        Some(Part { len: data.len() as u32, interface: *interface, sha256: Sha256::digest(data).into() })
+    };
+    let header = Header::of(BOARD_T_DECK_PRO, build, version, part(&firmware), part(&rune))
+        .context("--version: at most 48 bytes")?;
+    let header = header.signed(key.sign(&header.to_signed_bytes()).to_bytes());
+    let mut file = header.to_bytes().to_vec();
+    for (data, _) in [firmware, rune].into_iter().flatten() {
+        file.extend(data);
+    }
+    // As the device will read it.
+    let public = key.verifying_key().to_bytes();
+    ensure!(open(&file, &public)? == header, "the signature does not verify");
+
+    write_whole(out, &file)?;
+    describe(out, &header);
+    println!("signed by {}", hex(&public));
+    Ok(())
+}
+
+/// Never leaves half a file under this name.
+fn write_whole(out: &Path, data: &[u8]) -> anyhow::Result<()> {
+    let mut name = out.file_name().context("no name for the file")?.to_os_string();
     name.push(".part");
     let part = out.with_file_name(name);
-    let written = fs::write(&part, &file).and_then(|()| fs::rename(&part, out));
+    let written = fs::write(&part, data).and_then(|()| fs::rename(&part, out));
     if written.is_err() {
         let _ = fs::remove_file(&part);
     }
-    written.with_context(|| format!("cannot write {}", out.display()))?;
-    println!("{}: version {version}, build {build}, {} bytes, signed by", out.display(), data.len());
-    println!("{}", hex(&key.verifying_key().to_bytes()));
+    written.with_context(|| format!("cannot write {}", out.display()))
+}
+
+/// A version of the interface for people.
+fn interface(v: u32) -> String {
+    format!("{}.{}", v >> 16, v & 0xFFFF)
+}
+
+fn describe(file: &Path, h: &Header) {
+    println!("{}: version {}, build {}, {} bytes", file.display(), h.version(), h.build, h.file_len());
+    for (kind, name) in [(Kind::Firmware, "firmware"), (Kind::Rune, "Rune image")] {
+        if let Some(p) = h.part(kind) {
+            println!("  {name}: {} bytes, interface {}, SHA-256 {}", p.len, interface(p.interface), hex(&p.sha256));
+        }
+    }
+}
+
+/// The checks of the device on a whole file.
+fn open(file: &[u8], public: &[u8; 32]) -> anyhow::Result<Header> {
+    let failed = |e| anyhow::anyhow!("the device would refuse this file: {e:?}");
+    let header = Header::open(file, &[*public], BOARD_T_DECK_PRO).map_err(failed)?;
+    let mut check = Check::new(header);
+    check.add(&file[HEADER_LEN..]).and_then(|()| check.end()).map_err(failed)?;
+    Ok(header)
+}
+
+fn open_file(file: &Path, public: &str) -> anyhow::Result<(Header, Vec<u8>)> {
+    let public = unhex(public.as_bytes()).context("the public key: 64 hexadecimal digits")?;
+    let data = fs::read(file).with_context(|| format!("cannot read {}", file.display()))?;
+    Ok((open(&data, &public)?, data))
+}
+
+/// The whole partition `rune` from an update file, to be written over USB. A
+/// release does not start a Rune image without the record of its signature.
+fn rune_place(file: &Path, public: &str, out: &Path) -> anyhow::Result<()> {
+    let (header, data) = open_file(file, public)?;
+    let image = &data[HEADER_LEN + header.start(Kind::Rune) as usize..];
+    let record = placed(&header, image).context("there is no Rune image in this file")?;
+    let mut place = image.to_vec();
+    place.resize(RUNE, 0xFF);
+    place.extend(record);
+    place.resize(RUNE + RUNE_KEPT as usize, 0xFF);
+    write_whole(out, &place)?;
+    println!("{}: {} bytes for the partition rune", out.display(), place.len());
     Ok(())
 }
 
@@ -192,36 +331,96 @@ mod tests {
         run(args).map_err(|e| format!("{e:#}"))
     }
 
-    fn image() -> Vec<u8> {
-        let mut v = vec![0xE9, 5, 2, 0x3F];
+    const BUILT: Stamp = Stamp { build: 12, interface: 3 << 16 | 1 };
+
+    /// An application image with two segments and this stamp.
+    fn image(stamp: Stamp) -> Vec<u8> {
+        image_with(&stamp.to_bytes())
+    }
+
+    fn image_with(stamp: &[u8]) -> Vec<u8> {
+        let mut v = vec![0xE9, 2, 2, 0x4F];
         v.resize(12, 0);
         v.extend([9, 0]);
-        v.extend((0..9000u32).map(|i| (i * 7) as u8));
+        v.resize(23, 0);
+        v.push(1);
+        let mut sum = 0xEF;
+        for len in [6000u32, 3004] {
+            v.extend([0x3C00_0020, len].iter().flat_map(|w: &u32| w.to_le_bytes()));
+            let mut data: Vec<u8> = (0..len).map(|i| (i * 7) as u8).collect();
+            if len == 6000 {
+                data[300..332].copy_from_slice(stamp);
+            }
+            sum = data.iter().fold(sum, |s, b| s ^ b);
+            v.extend(data);
+        }
+        v.resize((v.len() + 1).next_multiple_of(16) - 1, 0);
+        v.push(sum);
+        sealed(v)
+    }
+
+    fn sealed(mut v: Vec<u8>) -> Vec<u8> {
+        let hash = Sha256::digest(&v);
+        v.extend(hash);
         v
+    }
+
+    fn rune(interface: u32, len: usize) -> Vec<u8> {
+        let mut v = b"HRim".to_vec();
+        v.extend([interface, 4096, 4096, 0x4381_0100, len as u32, 64].iter().flat_map(|w: &u32| w.to_le_bytes()));
+        v.resize(len, 0x5A);
+        sealed(v)
     }
 
     #[test]
     fn a_key_signs_what_the_device_accepts() {
         let d = Folder::new("whole");
-        let (key, bin, hup) = (d.at("key"), d.at("fw.bin"), d.at("fw.hup"));
-        let (key, bin, hup) = (key.to_str().unwrap(), bin.to_str().unwrap(), hup.to_str().unwrap());
-        call(&["new-key", key]).unwrap();
-        call(&["public-key", key]).unwrap();
-        fs::write(bin, image()).unwrap();
-        call(&["image", bin, hup, "--key", key, "--build", "12", "--version", "0.3 test"]).unwrap();
-        let file = fs::read(hup).unwrap();
-        let public = read_key(Path::new(key)).unwrap().verifying_key().to_bytes();
-        let h = Header::open(&file, &[public], BOARD_T_DECK_PRO).unwrap();
-        assert_eq!((h.build, h.version(), h.image_len as usize), (12, "0.3 test", image().len()));
-        assert_eq!(file[HEADER_LEN..], image());
-        assert_eq!(h.sha256, <[u8; 32]>::from(Sha256::digest(image())));
-        // Only the three files: nothing half written is left.
-        assert_eq!(fs::read_dir(&d.0).unwrap().count(), 3);
+        let path = |name| d.at(name).to_str().unwrap().to_owned();
+        let (key, bin, rim, hup) = (path("key"), path("fw.bin"), path("rune.bin"), path("fw.hup"));
+        call(&["new-key", &key]).unwrap();
+        call(&["public-key", &key]).unwrap();
+        let (f, r) = (image(BUILT), rune(3 << 16, 5000));
+        fs::write(&bin, &f).unwrap();
+        fs::write(&rim, &r).unwrap();
+        let public = read_key(Path::new(&key)).unwrap().verifying_key().to_bytes();
+        let part = |data: &[u8], interface| {
+            Some(Part { len: data.len() as u32, interface, sha256: Sha256::digest(data).into() })
+        };
+        let common = ["--key", &key, "--build", "12", "--version", "0.3 test"];
+        for (with_f, with_r) in [(true, true), (true, false), (false, true)] {
+            let mut args = vec!["update", &hup];
+            args.extend(common);
+            args.extend(["--firmware", &bin].into_iter().filter(|_| with_f));
+            args.extend(["--rune", &rim].into_iter().filter(|_| with_r));
+            call(&args).unwrap();
+            let file = fs::read(&hup).unwrap();
+            let h = Header::open(&file, &[public], BOARD_T_DECK_PRO).unwrap();
+            assert_eq!((h.build, h.version(), h.file_len()), (12, "0.3 test", file.len() as u64));
+            assert_eq!(h.part(Kind::Firmware), part(&f, BUILT.interface).filter(|_| with_f));
+            assert_eq!(h.part(Kind::Rune), part(&r, 3 << 16).filter(|_| with_r));
+            let parts = [if with_f { &f[..] } else { &[] }, if with_r { &r[..] } else { &[] }].concat();
+            assert_eq!(file[HEADER_LEN..], parts);
+            call(&["show", &hup, &hex(&public)]).unwrap();
+            assert!(call(&["show", &hup, &hex(&[3; 32])]).unwrap_err().contains("Signature"));
+            let place = path("place.bin");
+            let made = call(&["rune-place", &hup, &hex(&public), &place]);
+            assert_eq!(made.is_ok(), with_r, "{made:?}");
+            if with_r {
+                let p = fs::read(&place).unwrap();
+                assert_eq!((p.len(), &p[..r.len()]), (3 << 20, &r[..]));
+                assert_eq!(p[RUNE..][..HEADER_LEN], file[..HEADER_LEN]);
+                fs::remove_file(&place).unwrap();
+            }
+            fs::write(&hup, &file[..file.len() - 1]).unwrap();
+            assert!(call(&["show", &hup, &hex(&public)]).unwrap_err().contains("Short"));
+        }
+        // Only the four files: nothing half written is left.
+        assert_eq!(fs::read_dir(&d.0).unwrap().count(), 4);
 
         // The key is never replaced.
-        let before = fs::read(key).unwrap();
-        assert!(call(&["new-key", key]).unwrap_err().contains("cannot create"));
-        assert_eq!(fs::read(key).unwrap(), before);
+        let before = fs::read(&key).unwrap();
+        assert!(call(&["new-key", &key]).unwrap_err().contains("cannot create"));
+        assert_eq!(fs::read(&key).unwrap(), before);
     }
 
     /// A work tree, a linked one, a bare repository, a folder deep inside, and
@@ -286,28 +485,57 @@ mod tests {
         }
         fs::write(&key, &good).unwrap();
 
-        let (bin, out) = (d.at("fw.bin"), d.at("fw.hup"));
-        let mut other_chip = image();
-        other_chip[12] = 5;
-        let mut large = image();
+        let (bin, rim, out) = (d.at("fw.bin"), d.at("rune.bin"), d.at("fw.hup"));
+        let (b, r, o) = (bin.to_str().unwrap(), rim.to_str().unwrap(), out.to_str().unwrap());
+        let signed = |parts: &[&str], build: &str| {
+            let args = [&["update", o][..], parts, &["--key", k, "--build", build, "--version", "1"]].concat();
+            call(&args).unwrap_err()
+        };
+        let good = image(BUILT);
+        let changed = |at: usize| {
+            let mut v = good.clone();
+            v[at] ^= 5;
+            v
+        };
+        let mut large = good.clone();
         large.resize(SLOT + 1, 0);
         for (data, why) in [
             (b"\x7fELF and more, for a while longer".to_vec(), "ELF"),
-            (vec![], "not a firmware image"),
-            (other_chip, "not a firmware image"),
-            (large, "do not fit"),
+            (vec![], "not a whole firmware image"),
+            (changed(12), "not a whole firmware image"),
+            (changed(5000), "not a whole firmware image"),
+            (good[..good.len() - 1].to_vec(), "not a whole firmware image"),
+            (large, "not a whole firmware image"),
+            (image_with(&[0; 32]), "does not hold the number"),
+            (image(Stamp { build: 13, ..BUILT }), "build 13, not 12"),
+            (image(Stamp { build: 0, ..BUILT }), "not built as a release"),
         ] {
             fs::write(&bin, data).unwrap();
-            let (b, o) = (bin.to_str().unwrap(), out.to_str().unwrap());
-            let e = call(&["image", b, o, "--key", k, "--build", "1", "--version", "1"]).unwrap_err();
+            let e = signed(&["--firmware", b], "12");
             assert!(e.contains(why), "{e}");
         }
-        fs::write(&bin, image()).unwrap();
-        let (b, o) = (bin.to_str().unwrap(), out.to_str().unwrap());
-        assert!(call(&["image", b, o, "--key", k, "--build", "1"]).unwrap_err().contains("--version"));
-        assert!(call(&["image", b, o, "--build", "x"]).is_err());
+        fs::write(&bin, &good).unwrap();
+        let mut damaged = rune(3 << 16, 5000);
+        damaged[4000] ^= 1;
+        for (data, why) in [
+            (good.clone(), "not a Rune image"),
+            (b"HRim".to_vec(), "not a Rune image"),
+            (damaged, "damaged"),
+            (rune(3 << 16, 5000)[..5000].to_vec(), "damaged"),
+            (rune(3 << 16, RUNE - 28), "do not fit"),
+            (rune(4 << 16, 5000), "build them together"),
+        ] {
+            fs::write(&rim, data).unwrap();
+            let e = signed(&["--firmware", b, "--rune", r], "12");
+            assert!(e.contains(why), "{e}");
+        }
+        assert!(signed(&[], "12").contains("--firmware FILE or --rune FILE"));
+        assert!(signed(&["--firmware", b, "--firmware", b], "12").contains("twice"));
+        assert!(signed(&["--firmware", b], "x").contains("whole number"));
+        assert!(call(&["update", o, "--firmware", b, "--key", k, "--build", "12"]).unwrap_err().contains("--version"));
         let long = "v".repeat(49);
-        assert!(call(&["image", b, o, "--key", k, "--build", "1", "--version", &long]).is_err());
+        let args = ["update", o, "--firmware", b, "--key", k, "--build", "12", "--version", &long];
+        assert!(call(&args).unwrap_err().contains("48 bytes"));
         assert!(!out.exists());
     }
 }

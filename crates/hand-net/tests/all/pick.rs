@@ -333,6 +333,35 @@ fn damage_and_other_files() {
     });
 }
 
+/// The file says itself how long its directory is. A lie must not cost the
+/// whole day.
+#[test]
+fn a_directory_without_an_end() {
+    let mut file = world(None);
+    // PMTiles 3: the root's length is in the bytes from 16 on.
+    file[16..24].copy_from_slice(&(1u64 << 40).to_le_bytes());
+    let total = file.len() as u64 + (1 << 41);
+    let server = Server::http(move |r, out| {
+        let range = crate::net::header(r, "Range").unwrap();
+        let (a, b) = range["bytes=".len()..].split_once('-').unwrap();
+        let (a, b): (u64, u64) = (a.parse().unwrap(), b.parse().unwrap());
+        let head = format!("HTTP/1.1 206 P\r\nContent-Range: bytes {a}-{b}/{total}\r\nContent-Length: {}", b - a + 1);
+        write!(out, "{head}\r\n\r\n")?;
+        if a == 0 {
+            return out.write_all(&file[..=b as usize]).map(|()| true);
+        }
+        loop {
+            out.write_all(&[7; 4096])?;
+        }
+    });
+    with(async |c| {
+        let url = server.url("/");
+        let limit = std::time::Duration::from_secs(10);
+        let got = tokio::time::timeout(limit, fetch(c, &wish(&url), &mut Sd::new())).await;
+        assert_eq!(got.expect("it must end by itself").err(), Some(Error::Unusable));
+    });
+}
+
 #[test]
 fn random_damage() {
     let good = Arc::new(world(None));

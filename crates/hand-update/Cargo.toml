@@ -1,6 +1,6 @@
 [package]
 name = "hand-update"
-description = "Signed firmware updates: the file's header, and an installer that writes and verifies the unused slot"
+description = "Signed updates of firmware and Rune image: the file's header, what may be installed and in which order, and an installer that writes and verifies"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,7 +14,9 @@ sha2 = { version = "0.11", default-features = false }
 
 [dev-dependencies]
 embassy-futures = "0.1"
+hand-rune-abi = { path = "../hand-rune-abi" }
 hand-testkit = { path = "../hand-testkit" }
+hand-trial = { path = "../hand-trial" }
 proptest = { version = "1.11", default-features = false, features = ["std"] }
 
 [lints]

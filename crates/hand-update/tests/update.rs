@@ -5,7 +5,7 @@ use ed25519_dalek::{Signer, SigningKey};
 use embassy_futures::block_on;
 use embedded_storage_async::nor_flash::{ErrorType, NorFlash, NorFlashError, NorFlashErrorKind, ReadNorFlash};
 use hand_testkit::adversarial::{config, damaged, prefixes};
-use hand_update::{Error, HEADER_LEN, Header, Installer, SECTOR, SIGNED_LEN, Slot, Verified};
+use hand_update::{Error, HEADER_LEN, Header, Installer, Kind, Part, SECTOR, SIGNED_LEN, Slot, Verified};
 use proptest::prelude::*;
 use sha2::{Digest, Sha256};
 
@@ -144,7 +144,7 @@ fn outside_untouched(flash: &Sim) {
 
 #[test]
 fn installs_in_pieces_of_any_size() {
-    for len in [1, 100, SECTOR - 1, SECTOR, SECTOR + 1, SLOT_LEN as usize] {
+    for len in [64, 100, SECTOR - 1, SECTOR, SECTOR + 1, SLOT_LEN as usize] {
         let img = image(len);
         for piece in [33, 1000, SECTOR, 3 * SECTOR + 5] {
             let mut flash = Sim::new();
@@ -161,7 +161,8 @@ fn a_power_cut_at_every_change_leaves_the_running_firmware() {
     let img = image(3 * SECTOR + 77);
     let mut whole = Sim::new();
     run(&mut whole, header(&img), &img, 500).unwrap();
-    assert_eq!(whole.changes, 8);
+    // Four sectors, and the first bytes last.
+    assert_eq!(whole.changes, 9);
     for cut in 1..=whole.changes {
         let mut flash = Sim::new();
         flash.left = Some(cut);
@@ -224,6 +225,7 @@ fn order_repeats_and_misuse() {
 fn only_signed_headers_for_this_board_open() {
     let h = header(&image(5000));
     let good = seal(h.to_signed_bytes(), &key());
+    let h = h.signed(good[SIGNED_LEN..].try_into().unwrap());
     assert_eq!(good.len(), HEADER_LEN);
     assert_eq!(Header::open(&good, &trusted(), BOARD), Ok(h));
     assert_eq!(Header::open(&good, &trusted()[..1], BOARD), Err(Error::Signature));
@@ -245,10 +247,85 @@ fn only_signed_headers_for_this_board_open() {
     };
     assert_eq!(change(16, 0xFF), Err(Error::Format), "version is not text");
     assert_eq!(change(40, b'x'), Err(Error::Format), "text behind the end");
-    assert_eq!(change(100, 1), Err(Error::Format), "reserved bytes");
+    assert_eq!(change(170, 1), Err(Error::Format), "reserved bytes");
+    assert_eq!(change(76, 1), Err(Error::Format), "reserved bytes of a part");
+    assert_eq!(change(64, 3), Err(Error::Format), "a part of an unknown kind");
+    assert_eq!(change(8, 1), Err(Error::Format), "a length that is not the sum");
     let empty = Header::new(BOARD, 1, "", 0, [0; 32]).unwrap();
     assert_eq!(Header::open(&seal(empty.to_signed_bytes(), &key()), &trusted(), BOARD), Err(Error::Size));
     assert!(Header::new(BOARD, 1, &"v".repeat(49), 1, [0; 32]).is_none());
+}
+
+/// Two parts: only in one order, and each kind once.
+#[test]
+fn signed_headers_with_parts_in_disorder() {
+    let part = |interface| Some(Part { len: 100, interface, sha256: [9; 32] });
+    let h = Header::of(BOARD, 1, "", part(3 << 16), part(3 << 16 | 5)).unwrap();
+    let good = h.to_signed_bytes();
+    let open = |b: [u8; SIGNED_LEN]| Header::open(&seal(b, &key()), &trusted(), BOARD);
+    let opened = open(good).unwrap();
+    assert_eq!((opened.start(Kind::Firmware), opened.start(Kind::Rune), opened.image_len), (0, 100, 200));
+    assert_eq!(opened.to_bytes()[..], seal(good, &key())[..]);
+    let entries = |a: &[u8], b: &[u8]| {
+        let mut all = good;
+        all[64..112].copy_from_slice(a);
+        all[112..160].copy_from_slice(b);
+        open(all)
+    };
+    let (f, r) = (&good[64..112], &good[112..160]);
+    assert_eq!(entries(f, r), Ok(opened));
+    for (a, b) in [(r, f), (f, f), (r, r), (&[0; 48], r), (&[0; 48], &[0; 48])] {
+        assert_eq!(entries(a, b), Err(Error::Format));
+    }
+    assert_eq!(Header::of(BOARD, 1, "", None, None), None);
+    let huge = Some(Part { len: u32::MAX - 50, interface: 0, sha256: [0; 32] });
+    assert_eq!(Header::of(BOARD, 1, "", huge, part(0)), None);
+    let apart = Header::of(BOARD, 1, "", part(3 << 16), part(4 << 16)).unwrap();
+    assert_eq!(open(apart.to_signed_bytes()), Err(Error::Interface));
+}
+
+/// A header laid out by a Python script with `struct` and signed by OpenSSL
+/// 3.5, with the key of test 1 in RFC 8032, 7.1.
+#[test]
+fn openssl_signs_the_same() {
+    const SEED: &str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+    const PUBLIC: &str = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+    const FILE: &str = "\
+        4855503254445031401f000029000000302e342e3120c3a90000000000000000000000000000000000000000000000000000\
+        000000000000000000000000000001000000881300000100030000000000b0abe1fc3221488396cb845b73dad2a083892383\
+        7dfd67247b06e596fff3f2c302000000b80b00000000030000000000bdeffa6f143e78454ac8606903c4a51fc5af144de4a0\
+        ed1348710b9818132bb10000000000000000000000000000000000000000000000000000000000000000d8c8519882941f8e\
+        95a7224feab627b0ec315fad54deb15a23ba5e4d68494793fc1c937be14a8bb913b302ea6c7803d8007f8be9e45cde9ad6a6\
+        3980da046d0c";
+    let bytes = |s: &str| -> Vec<u8> {
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    };
+    let key32 = |s| <[u8; 32]>::try_from(bytes(s)).unwrap();
+    let key = SigningKey::from_bytes(&key32(SEED));
+    assert_eq!(key.verifying_key().to_bytes(), key32(PUBLIC));
+
+    let part = |step: usize, len: usize, interface| {
+        let data: Vec<u8> = (0..len).map(|i| (i * step) as u8).collect();
+        Some(Part { len: len as u32, interface, sha256: Sha256::digest(data).into() })
+    };
+    let firmware = part(7, 5000, 0x3_0001);
+    let h = Header::of(hand_update::BOARD_T_DECK_PRO, 41, "0.4.1 é", firmware, part(13, 3000, 0x3_0000)).unwrap();
+    let h = h.signed(key.sign(&h.to_signed_bytes()).to_bytes());
+    assert_eq!(h.to_bytes()[..], bytes(FILE)[..]);
+    assert_eq!(Header::open(&bytes(FILE), &[key32(PUBLIC)], hand_update::BOARD_T_DECK_PRO), Ok(h));
+}
+
+/// With a key of small order, one signature would fit every message.
+#[test]
+fn a_worthless_key_opens_nothing() {
+    let mut identity = [0; 32];
+    identity[0] = 1;
+    let h = header(&image(500));
+    // R is the neutral element and S is zero: S·B = R + k·A holds for any k.
+    let mut signature = [0; 64];
+    signature[0] = 1;
+    let file = h.signed(signature).to_bytes();
+    assert_eq!(Header::open(&file, &[identity], BOARD), Err(Error::Signature));
 }
 
 proptest! {
