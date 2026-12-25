@@ -13,10 +13,6 @@ use common::*;
 use hand_image::{Decoder, Error, Options, SliceSource, Step};
 use proptest::prelude::*;
 
-fn small_cases() -> Vec<Case> {
-    cases().into_iter().filter(|c| c.data.len() < 300_000).collect()
-}
-
 /// The verdicts a damaged or cut picture may get.
 fn acceptable(r: &Result<(), Error>) -> bool {
     matches!(

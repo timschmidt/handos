@@ -15,7 +15,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 hand-player = { path = ".." }
-orpheus-fs = { path = "../../orpheus-fs" }
+hand-fs = { path = "../../hand-fs" }
 
 # Its own workspace: not part of the host workspace (nightly only).
 [workspace]

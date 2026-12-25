@@ -1,7 +1,7 @@
 //! Salvo: a turn-based artillery duel for 2–4 tanks.
 //!
-//! **World.** A height map of up to [`MAX_W`] columns (128–384 px; the
-//! screen shows 128), one `u8` per column: the ground is solid below
+//! **World.** A height map of up to [`MAX_W`] columns (240–720 px; the
+//! screen shows 240), one `u8` per column: the ground is solid below
 //! `heights[x]` pixels from the bottom of a [`WORLD_H`]-pixel world. It is
 //! made per round from the seed in one of five styles (rolling hills,
 //! mountains, a canyon, islands over water, plateaus) with roughness and
@@ -24,9 +24,8 @@
 //! the wind acts through the drag, as it does. Only `+ − × ÷` and a square
 //! root by Newton's method ([`sqrt`]) are used, never a fused
 //! multiply-add, so the same game runs bit for bit the same on the host,
-//! in the browser and on the player's FPU. A shell moves less than a pixel
-//! per step (the probe splits longer steps), so it never passes through
-//! the ground or a tank.
+//! in the browser and on the device's FPU. A step is looked at every half
+//! pixel, so a shell never passes through the ground or a tank.
 //!
 //! **Weapons** (own set, [`Weapon`]): shell, heavy shell, cluster (splits
 //! into three bomblets at the top of its flight), roller (rolls downhill
@@ -50,6 +49,10 @@
 //! search runs one simulated shot per logic step, so the UI never waits
 //! for more than one flight's simulation.
 //!
+//! **Touch.** The barrel points at the finger, and the shot is the stronger
+//! the further away the finger is ([`Salvo::point`]); two fingers move the view
+//! ([`Salvo::look_by`]). Keys then change the aim by single degrees.
+//!
 //! Invariants ([`Salvo::check`], `tests/salvo.rs`, the `salvo_keys` fuzz
 //! target): no NaN or infinity anywhere; no flying shell below the ground;
 //! heights within `0..=TOP` and zero beyond the world; tanks inside the
@@ -58,21 +61,21 @@
 use crate::save::{Reader, Writer};
 use crate::{Button, Input, Rng};
 
-/// Save format version.
-pub const VERSION: u8 = 1;
+/// Save format version. 1 was the world with 4 m to a pixel.
+pub const VERSION: u8 = 2;
 /// Columns of the widest world.
-pub const MAX_W: usize = 384;
+pub const MAX_W: usize = 720;
 /// World widths (px) of the width setting.
-pub const WIDTHS: [u16; 4] = [128, 192, 256, 384];
+pub const WIDTHS: [u16; 4] = [240, 360, 480, 720];
 /// The screen's width (px): the view.
-pub const VIEW_W: i16 = 128;
+pub const VIEW_W: i16 = 240;
 /// World height (px); y grows upwards from the bottom.
-pub const WORLD_H: i16 = 128;
-/// Highest ground (px): room above it for the info line.
-pub const TOP: u8 = 104;
+pub const WORLD_H: i16 = 240;
+/// Highest ground (px): some sky stays above it.
+pub const TOP: u8 = 200;
 pub const MAX_PLAYERS: usize = 4;
 /// Metres per pixel.
-pub const M_PER_PX: f32 = 4.0;
+pub const M_PER_PX: f32 = 2.0;
 /// Physics steps per second of game time and the step (s).
 pub const PHYS_HZ: u32 = 200;
 pub const DT: f32 = 1.0 / 200.0;
@@ -91,18 +94,20 @@ pub const AIR: [f32; 3] = [0.0, 1.225, 3.675];
 /// Drag coefficient of every shell.
 pub const CD: f32 = 0.4;
 /// Tank half width (px) and body height (px).
-pub const TANK_HALF: i16 = 3;
-pub const TANK_H: i16 = 4;
+pub const TANK_HALF: i16 = 6;
+pub const TANK_H: i16 = 8;
 /// Barrel length (px) from the turret's pivot.
-pub const BARREL: f32 = 5.0;
+pub const BARREL: f32 = 11.0;
 /// Free fall without damage (px); each pixel more costs [`FALL_HURT`].
-pub const FALL_FREE: i16 = 4;
-pub const FALL_HURT: i16 = 2;
-/// Logic steps a blast is shown.
-pub const BLAST_STEPS: u8 = 18;
+pub const FALL_FREE: i16 = 8;
+pub const FALL_HURT: i16 = 1;
+/// Logic steps a blast and then its crater are shown before the next turn.
+pub const BLAST_STEPS: u8 = 40;
 /// Smoke puffs at most, and their life (logic steps).
 pub const PUFFS: usize = 3;
 pub const PUFF_LIFE: u16 = 720;
+/// A finger this far from the barrel's pivot (px) means full power.
+pub const POINT_REACH: u32 = 120;
 /// Shells in the air at most (a cluster's three bomblets).
 pub const SHELLS: usize = 3;
 /// Power is per mille of the round's top speed.
@@ -318,21 +323,21 @@ const fn spec(mass: f32, diam: f32, radius: u8, damage: u8, price: u16, start: u
 /// Shell, heavy shell, cluster, roller, digger, dirt bomb, smoke; then the
 /// cluster's bomblet ([`BOMBLET`]).
 pub const SPECS: [Spec; WEAPONS + 1] = [
-    spec(10.0, 0.114, 10, 40, 0, 0),
-    spec(30.0, 0.155, 15, 65, 40, 3),
-    spec(12.0, 0.14, 7, 24, 60, 2),
-    spec(10.0, 0.12, 11, 45, 30, 2),
-    spec(12.0, 0.10, 6, 22, 25, 2),
-    spec(10.0, 0.13, 14, 0, 20, 2),
+    spec(10.0, 0.114, 20, 40, 0, 0),
+    spec(30.0, 0.155, 30, 65, 40, 3),
+    spec(12.0, 0.14, 14, 24, 60, 2),
+    spec(10.0, 0.12, 22, 45, 30, 2),
+    spec(12.0, 0.10, 12, 22, 25, 2),
+    spec(10.0, 0.13, 28, 0, 20, 2),
     spec(3.0, 0.10, 0, 0, 10, 3),
-    spec(1.5, 0.06, 7, 24, 0, 0),
+    spec(1.5, 0.06, 14, 24, 0, 0),
 ];
 
 /// A cluster's bomblets fly apart at these horizontal speeds (m/s).
 const SPLIT_DV: [f32; SHELLS] = [-18.0, 0.0, 18.0];
 /// A digger's trench: length and half width (px).
-const DIG_LEN: i32 = 24;
-const DIG_R: i32 = 2;
+const DIG_LEN: i32 = 48;
+const DIG_R: i32 = 4;
 
 /// Top speed (m/s) of a shot at full power per gravity × drag setting:
 /// a 45° shell from flat ground in still air goes at least 1.25 times the
@@ -433,7 +438,7 @@ pub struct Config {
 
 impl Config {
     /// What suits a first game: you against an easy computer, three
-    /// rounds of rolling hills 256 px wide on Earth, light wind, the full
+    /// rounds of rolling hills 480 px wide on Earth, light wind, the full
     /// set with the shop.
     pub const DEFAULT: Config = Config {
         players: 2,
@@ -581,7 +586,7 @@ pub struct Tank {
     /// Bottom, 1/16 px.
     pub y: i16,
     /// Falling speed, 1/16 px per logic step.
-    pub vy: i8,
+    pub vy: i16,
     /// Logic steps until it may slide another pixel.
     pub slide: u8,
     /// Barrel angle, degrees anticlockwise from the right (0 ..= 180).
@@ -692,7 +697,7 @@ pub enum Mode {
     Roll,
 }
 
-/// A smoke puff: position (1/64 px across, 1/16 px up) and age.
+/// A smoke puff: position (1/32 px across, 1/16 px up) and age.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Puff {
     pub x: i16,
@@ -704,7 +709,7 @@ pub struct Puff {
 impl Puff {
     #[must_use]
     pub fn px(&self) -> (i16, i16) {
-        (self.x >> 6, self.y >> 4)
+        (self.x >> 5, self.y >> 4)
     }
 }
 
@@ -1311,7 +1316,7 @@ impl Salvo {
             sum += Salvo::value(seed, o, x, p) * amp / 1000;
             total += amp;
             amp = amp * pers / 1000;
-            p = (p / 2).max(4);
+            p = (p / 2).max(8);
         }
         if total == 0 { 500 } else { sum * 1000 / total }
     }
@@ -1330,7 +1335,7 @@ impl Salvo {
             Style::Mixed => Style::from_u8(trng.below(5) as u8).unwrap_or_default(),
             s => s,
         };
-        let (lo, hi) = [(16i32, 48i32), (12, 72), (8, 96)][usize::from(self.cfg.relief.min(2))];
+        let (lo, hi) = [(32i32, 92i32), (24, 136), (16, 184)][usize::from(self.cfg.relief.min(2))];
         let (oct, pers) = [(2u32, 300i32), (4, 480), (5, 640)][usize::from(self.cfg.rough.min(2))];
         // Tank slots, players in a random order.
         let mut order = [0u8, 1, 2, 3];
@@ -1342,7 +1347,7 @@ impl Salvo {
             let span = w / (3 * n);
             let jitter = trng.below(span + 1) as i32 - (span / 2) as i32;
             *s = ((2 * i as u32 + 1) * w / (2 * n)) as i32 + jitter;
-            *s = (*s).clamp(6, w as i32 - 7);
+            *s = (*s).clamp(12, w as i32 - 13);
         }
         self.water = 0;
         let span = hi - lo;
@@ -1351,14 +1356,14 @@ impl Salvo {
         let water = lo + span / 4;
         for x in 0..w {
             let h = match style {
-                Style::Hills | Style::Mixed => lo + span * Salvo::fbm(seed, x, (w / 2).max(64), oct, pers) / 1000,
+                Style::Hills | Style::Mixed => lo + span * Salvo::fbm(seed, x, (w / 2).max(120), oct, pers) / 1000,
                 Style::Mountains => {
-                    let v = Salvo::fbm(seed, x, (w / 3).max(48), oct + 1, pers + 120);
+                    let v = Salvo::fbm(seed, x, (w / 3).max(90), oct + 1, pers + 120);
                     let r = 1000 - (2 * v - 1000).abs();
                     lo + span * (r * r / 1000) / 1000
                 }
                 Style::Canyon => {
-                    let top = hi - span / 6 + (Salvo::fbm(seed, x, 48, oct, pers) - 500) * span / 6000;
+                    let top = hi - span / 6 + (Salvo::fbm(seed, x, 96, oct, pers) - 500) * span / 6000;
                     let d = (x as i32 - canyon_c).abs();
                     if d < canyon_hw {
                         let q = i64::from(d * 1000 / canyon_hw);
@@ -1369,32 +1374,32 @@ impl Salvo {
                     }
                 }
                 Style::Islands => {
-                    let half = (w / (2 * n) * 3 / 4).max(10) as i32;
+                    let half = (w / (2 * n) * 3 / 4).max(20) as i32;
                     let d = slots[..n as usize].iter().map(|&c| (x as i32 - c).abs()).min().unwrap_or(half);
-                    let bed = lo / 2 + (Salvo::fbm(seed, x, 32, 2, 400) - 500) * 6 / 1000;
+                    let bed = lo / 2 + (Salvo::fbm(seed, x, 64, 2, 400) - 500) * 12 / 1000;
                     if d < half {
                         let q = d * 1000 / half;
                         let p = 1000 - q * q / 1000;
-                        let peak = water + (hi - water) * (400 + Salvo::fbm(seed, x, 64, oct, pers) * 6 / 10) / 1000;
+                        let peak = water + (hi - water) * (400 + Salvo::fbm(seed, x, 128, oct, pers) * 6 / 10) / 1000;
                         bed + (peak - bed) * p / 1000
                     } else {
                         bed
                     }
                 }
                 Style::Plateaus => {
-                    let v = Salvo::fbm(seed, x, (w / 3).max(48), 2, 400);
+                    let v = Salvo::fbm(seed, x, (w / 3).max(90), 2, 400);
                     let level = (v * 4 / 1000).clamp(0, 3);
-                    let bump = (Salvo::fbm(seed ^ 1, x, 16, 2, 500) - 500) * (i32::from(self.cfg.rough) + 1) / 250;
+                    let bump = (Salvo::fbm(seed ^ 1, x, 32, 2, 500) - 500) * (i32::from(self.cfg.rough) + 1) / 125;
                     lo + level * span / 3 + bump
                 }
             };
-            self.heights[x as usize] = u8::try_from(h.clamp(2, i32::from(TOP))).unwrap_or(TOP);
+            self.heights[x as usize] = u8::try_from(h.clamp(4, i32::from(TOP))).unwrap_or(TOP);
         }
         for x in w as usize..MAX_W {
             self.heights[x] = 0;
         }
         if style == Style::Islands {
-            self.water = u8::try_from(water.clamp(2, i32::from(TOP) - 8)).unwrap_or(0);
+            self.water = u8::try_from(water.clamp(4, i32::from(TOP) - 16)).unwrap_or(0);
         }
         // Pads under the tanks: flat, above the water.
         for i in 0..n as usize {
@@ -1402,10 +1407,10 @@ impl Salvo {
             let x = slots[i];
             let mut h = i32::from(self.heights[x as usize]);
             if self.water > 0 {
-                h = h.max(i32::from(self.water) + 3);
+                h = h.max(i32::from(self.water) + 6);
             }
-            let h = u8::try_from(h.clamp(2, i32::from(TOP))).unwrap_or(TOP);
-            for c in x - 4..=x + 4 {
+            let h = u8::try_from(h.clamp(4, i32::from(TOP))).unwrap_or(TOP);
+            for c in x - 8..=x + 8 {
                 if let Some(v) = usize::try_from(c).ok().and_then(|c| self.heights.get_mut(c)).filter(|_| c < w as i32)
                 {
                     *v = h;
@@ -1504,6 +1509,9 @@ impl Salvo {
         self.impact_x = i16::MIN;
         self.menu = None;
         self.held = None;
+        // Whoever looked around while aiming sees where the shell goes.
+        self.follow = true;
+        self.blast = Blast::NONE;
         let mut out = SalvoOut { fired: true, ..SalvoOut::default() };
         // A barrel in the ground (a tank in a pit): it goes off there.
         if let Some(h) = self.muzzle(i, &self.shells[0]) {
@@ -1578,7 +1586,7 @@ impl Salvo {
     fn puff(&mut self, (px, py): (f32, f32)) {
         let slot = (0..PUFFS).max_by_key(|&i| if self.puffs[i].age == 0 { u16::MAX } else { self.puffs[i].age });
         if let Some(i) = slot {
-            self.puffs[i] = Puff { x: (px * 64.0) as i16, y: (py * 16.0) as i16, age: 1 };
+            self.puffs[i] = Puff { x: (px * 32.0) as i16, y: (py * 16.0) as i16, age: 1 };
         }
     }
 
@@ -1596,13 +1604,13 @@ impl Salvo {
         let (cx, cy) = (px as i32, py as i32);
         match Weapon::from_u8(s.kind) {
             Some(Weapon::Smoke) => {
-                for d in [-3.0, 0.0, 3.0] {
-                    self.puff((px + d, py + 2.0));
+                for d in [-6.0, 0.0, 6.0] {
+                    self.puff((px + d, py + 4.0));
                 }
             }
             Some(Weapon::Dirt) => {
-                self.add_dirt(cx, cy, 14);
-                self.blast = Blast { x: cx as i16, y: cy as i16, r: 3, age: 0 };
+                self.add_dirt(cx, cy, i32::from(SPECS[Weapon::Dirt as usize].radius));
+                self.blast = Blast { x: cx as i16, y: cy as i16, r: 6, age: 0 };
             }
             Some(Weapon::Roller) if matches!(h, Hit::Ground(..)) && py >= f32::from(self.water) => {
                 let col = px as i32;
@@ -1639,7 +1647,7 @@ impl Salvo {
         let mut s = self.shells[k];
         let g = self.g();
         let col = (s.x / M_PER_PX) as i32;
-        let slope = (f32::from(self.height(col + 1)) - f32::from(self.height(col - 1))) / 2.0;
+        let slope = (f32::from(self.height(col + 2)) - f32::from(self.height(col - 2))) / 4.0;
         let a = -g * slope / (1.0 + slope * slope);
         let friction = 0.08 * g;
         s.vx += a * DT;
@@ -1649,13 +1657,13 @@ impl Salvo {
         let w = i32::from(self.width());
         s.t = s.t.saturating_add(1);
         let here = i32::from(self.height(col));
-        let wall = ncol != col && i32::from(self.height(ncol)) > here + 3;
+        let wall = ncol != col && i32::from(self.height(ncol)) > here + 4;
         let stopped = fabs(s.vx) < 0.3 && fabs(slope) < 0.6 && s.t > 20;
         let under = i32::from(self.water) > here;
         let tank = self.tanks().iter().any(|t| {
             t.alive()
-                && (i32::from(t.x) - ncol).abs() <= i32::from(TANK_HALF) + 1
-                && (i32::from(t.y_px()) - here).abs() <= 6
+                && (i32::from(t.x) - ncol).abs() <= i32::from(TANK_HALF) + 2
+                && (i32::from(t.y_px()) - here).abs() <= 12
         });
         if nx < 0.0 || ncol >= w {
             self.shells[k].mode = Mode::Off;
@@ -1663,7 +1671,7 @@ impl Salvo {
         }
         if wall || stopped || under || tank || s.t > 4 * PHYS_HZ as u16 {
             self.shells[k] = s;
-            let y = f32::from(self.height(col).max(self.water)) + 1.0;
+            let y = f32::from(self.height(col).max(self.water)) + 2.0;
             self.land_roller(k, s.x / M_PER_PX, y, out);
             return;
         }
@@ -1774,13 +1782,13 @@ impl Salvo {
             }
             let ground = i16::from(self.height(i32::from(t.x))) * 16;
             if t.y > ground {
-                t.vy = t.vy.saturating_add(3).min(96);
-                t.y = (t.y - i16::from(t.vy)).max(ground);
+                t.vy = t.vy.saturating_add(6).min(180);
+                t.y = (t.y - t.vy).max(ground);
                 moved = true;
                 if t.y == ground {
-                    // From rest at 3/16 px per step²: v² = 2·a·h.
+                    // From rest at 6/16 px per step²: v² = 2·a·h.
                     let v = i32::from(t.vy);
-                    let fell = (v * v / 6 / 16) as i16;
+                    let fell = (v * v / 12 / 16) as i16;
                     t.vy = 0;
                     self.tanks[i] = t;
                     if self.cfg.fall_damage && fell > FALL_FREE {
@@ -1793,12 +1801,12 @@ impl Salvo {
                 t.vy = 0;
                 // Slide down a steep slope, a pixel every few steps.
                 let x = i32::from(t.x);
-                let l = i32::from(self.height(x - 2));
-                let r = i32::from(self.height(x + 2));
+                let l = i32::from(self.height(x - 4));
+                let r = i32::from(self.height(x + 4));
                 let me = i32::from(self.height(x));
-                let dir = if r < me - 3 && r <= l && x + 2 < w - 1 {
+                let dir = if r < me - 6 && r <= l && x + 4 < w - 1 {
                     1
-                } else if l < me - 3 && l < r && x - 2 > 0 {
+                } else if l < me - 6 && l < r && x - 4 > 0 {
                     -1
                 } else {
                     0
@@ -1808,7 +1816,7 @@ impl Salvo {
                     if t.slide == 0 {
                         t.x += dir as i16;
                         t.y = t.y.max(i16::from(self.height(i32::from(t.x))) * 16);
-                        t.slide = 3;
+                        t.slide = 1;
                     } else {
                         t.slide -= 1;
                     }
@@ -1836,7 +1844,7 @@ impl Salvo {
             let t = &mut self.tanks[shooter];
             if t.ai_target == self.search.target {
                 let off = i32::from(t.ai_off) - miss * dir * AI_GAIN[k] / 10;
-                t.ai_off = i8::try_from(off.clamp(-60, 60)).unwrap_or(0);
+                t.ai_off = i8::try_from(off.clamp(-120, 120)).unwrap_or(0);
             }
         }
         let alive = self.tanks().iter().filter(|t| t.alive()).count();
@@ -1987,7 +1995,7 @@ impl Salvo {
         // A shot that would hurt itself is never the best.
         let near_self = match hit {
             Hit::Ground(x, y) | Hit::Tank(_, x, y) => {
-                let r = f32::from(SPECS[usize::from(kind)].radius) + 6.0;
+                let r = f32::from(SPECS[usize::from(kind)].radius) + 12.0;
                 let (sx, sy) = self.pivot(me);
                 fabs(x - sx) < r && fabs(y - sy) < r
             }
@@ -2006,7 +2014,7 @@ impl Salvo {
         }
         s.iter += 1;
         s.sims = s.sims.saturating_add(1);
-        if s.best_err <= 4 {
+        if s.best_err <= 8 {
             s.done = true;
         } else if s.iter >= AI_ITERS[lv] || s.hi - s.lo <= 1 {
             s.cand += 1;
@@ -2151,6 +2159,74 @@ impl Salvo {
         out
     }
 
+    /// A finger at (`x`, `y`) px of the world while a human aims: the barrel
+    /// turns to it, and the power is its distance, full at [`POINT_REACH`].
+    pub fn point(&mut self, x: i32, y: i32) {
+        if self.phase != Phase::Aim || self.menu.is_some() {
+            return;
+        }
+        let me = usize::from(self.turn);
+        let (px, py) = self.pivot(me);
+        let limit = i32::from(i16::MAX) / 2;
+        let dx = x.clamp(-limit, limit) - px as i32;
+        // Below the pivot is as good as level with it.
+        let dy = (y.clamp(-limit, limit) - py as i32).max(0);
+        let far = isqrt((dx * dx + dy * dy).unsigned_abs());
+        // Too close to tell a direction: a tap on the tank changes nothing.
+        if far < TANK_HALF as u32 {
+            return;
+        }
+        // The direction that points most the same way; no arc tangent needed.
+        let along = |deg: u8| dx as f32 * cos_deg(deg) + dy as f32 * sin_deg(deg);
+        let angle = (1..=180u8).fold(0, |best, deg| if along(deg) > along(best) { deg } else { best });
+        let t = &mut self.tanks[me];
+        t.angle = angle;
+        t.power = u16::try_from(far * u32::from(POWER_MAX) / POINT_REACH).unwrap_or(POWER_MAX).min(POWER_MAX);
+    }
+
+    /// Fire as aimed (a button on the screen).
+    pub fn shoot(&mut self) -> SalvoOut {
+        if self.phase == Phase::Aim { self.fire() } else { SalvoOut::default() }
+    }
+
+    /// The view moved by `dx` px to the right; it stays there until the shot.
+    pub fn look_by(&mut self, dx: i32) {
+        let max = i32::from(self.width()) - i32::from(VIEW_W);
+        self.follow = false;
+        self.cam = i16::try_from((i32::from(self.cam) + dx.clamp(-max, max)).clamp(0, max)).unwrap_or(0);
+    }
+
+    /// Show the whole world, or a part of it again.
+    pub fn set_overview(&mut self, on: bool) {
+        self.overview = on;
+    }
+
+    /// Open the weapon list, while a human aims.
+    pub fn open_menu(&mut self) {
+        if self.phase == Phase::Aim {
+            self.menu = Some(self.tanks[usize::from(self.turn)].weapon);
+        }
+    }
+
+    /// Take weapon `w` from the open list; false if there is none left.
+    pub fn choose(&mut self, w: u8) -> bool {
+        let me = usize::from(self.turn);
+        let ok = self.menu.is_some() && self.available(me, w);
+        if ok {
+            self.tanks[me].weapon = w;
+            self.menu = None;
+        }
+        ok
+    }
+
+    /// In the shop: row `row` (1 ..= 7) pressed.
+    pub fn press_row(&mut self, row: u8) {
+        if self.phase == Phase::Shop && (1..=7).contains(&row) {
+            self.shop_row = row;
+            self.shop_input(Input::Press(Button::Ok));
+        }
+    }
+
     /// The weapon list's cursor moved by one, over weapons in stock.
     fn menu_move(&self, cur: u8, d: i8) -> u8 {
         let me = usize::from(self.turn);
@@ -2269,16 +2345,16 @@ impl Salvo {
 
     fn drift_puffs(&mut self) {
         let (w, g) = self.wind();
-        // Air movement in a logic step (0.1 s of game time), 1/64 px.
-        let dx = ((w + g) * (SUB as f32 * DT) / M_PER_PX * 64.0) as i32;
-        let wpx = i32::from(self.width()) * 64;
+        // Air movement in a logic step (0.1 s of game time), 1/32 px.
+        let dx = ((w + g) * (SUB as f32 * DT) / M_PER_PX * 32.0) as i32;
+        let wpx = i32::from(self.width()) * 32;
         for p in &mut self.puffs {
             if p.age == 0 {
                 continue;
             }
             p.age += 1;
             p.x = p.x.saturating_add(i16::try_from(dx).unwrap_or(0));
-            p.y = p.y.saturating_add(1).min(WORLD_H * 16);
+            p.y = p.y.saturating_add(2).min(WORLD_H * 16);
             if p.age > PUFF_LIFE || p.x < 0 || i32::from(p.x) >= wpx {
                 *p = Puff::default();
             }
@@ -2291,7 +2367,7 @@ impl Salvo {
         if let Some(b @ (Button::Left | Button::Right)) = self.held
             && self.phase != Phase::Aim
         {
-            self.cam = (self.cam + if b == Button::Right { 3 } else { -3 }).clamp(0, max);
+            self.cam = (self.cam + if b == Button::Right { 6 } else { -6 }).clamp(0, max);
             return;
         }
         if !self.follow {
@@ -2299,11 +2375,13 @@ impl Salvo {
         }
         let target = match self.shells.iter().find(|s| s.active()) {
             Some(s) => s.px().0 as i16,
+            // Stay where it went off until that has been seen.
+            None if self.phase == Phase::Settle && self.blast.r > 0 => self.blast.x,
             None => self.tanks[usize::from(self.turn)].x,
         };
         let want = (target - VIEW_W / 2).clamp(0, max);
         let d = want - self.cam;
-        self.cam += if d.abs() <= 4 { d } else { d.signum() * (d.abs() / 4).max(4) };
+        self.cam += if d.abs() <= 8 { d } else { d.signum() * (d.abs() / 4).max(8) };
         self.cam = self.cam.clamp(0, max);
     }
 
@@ -2441,21 +2519,7 @@ impl Salvo {
         }
         w.u16(self.wind as u16);
         w.u16(self.timer);
-        // Heights, seven bits each (TOP < 128).
-        let n = usize::from(self.width());
-        let (mut acc, mut bits) = (0u32, 0u32);
-        for &h in &self.heights[..n] {
-            acc |= u32::from(h & 0x7F) << bits;
-            bits += 7;
-            while bits >= 8 {
-                w.u8(acc as u8);
-                acc >>= 8;
-                bits -= 8;
-            }
-        }
-        if bits > 0 {
-            w.u8(acc as u8);
-        }
+        w.bytes(self.heights());
         for t in self.tanks() {
             w.u16(t.x as u16);
             w.u16(t.y as u16);
@@ -2500,16 +2564,8 @@ impl Salvo {
         s.shop_row = shop_row;
         s.wind = r.u16()? as i16;
         s.timer = r.u16()?;
-        let n = usize::from(s.width());
-        let (mut acc, mut bits) = (0u32, 0u32);
-        for i in 0..n {
-            while bits < 7 {
-                acc |= u32::from(r.u8()?) << bits;
-                bits += 8;
-            }
-            s.heights[i] = (acc & 0x7F) as u8;
-            acc >>= 7;
-            bits -= 7;
+        for i in 0..usize::from(s.width()) {
+            s.heights[i] = r.u8()?;
         }
         for i in 0..usize::from(cfg.players) {
             let t = &mut s.tanks[i];

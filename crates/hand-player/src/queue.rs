@@ -4,7 +4,7 @@
 //! `/.handos/queue.bin`, a window of it in RAM) and resolves an item index
 //! when the player asks to open it.
 
-use orpheus_fs::{BlockDevice, DirEntry, Volume};
+use hand_fs::{BlockDevice, DirEntry, Volume};
 
 use crate::shuffle::Shuffle;
 use crate::store::TrackRef;
@@ -28,7 +28,7 @@ pub async fn queue_dir<D: BlockDevice>(
     vol: &mut Volume<'_, D>,
     path: &str,
     mut sink: impl FnMut(TrackRef),
-) -> Result<u32, orpheus_fs::Error<D::Error>> {
+) -> Result<u32, hand_fs::Error<D::Error>> {
     let serial = vol.serial();
     let mut cur = vol.open_dir(path).await?;
     let mut e = DirEntry::new();

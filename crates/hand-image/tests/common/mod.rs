@@ -2,10 +2,10 @@
 //! modes and image comparison.
 #![allow(dead_code)]
 
-use std::path::PathBuf;
-use std::process::Command;
+use std::sync::OnceLock;
 
 use hand_image::{ByteSource, Decoder, Error, Flow, Frame, Options, Orient, Rgb, RowSink, SliceSource, Step};
+use hand_testkit::{Scratch, tool};
 
 /// Background used for alpha blending in all tests.
 pub const BG: Rgb = [0x20, 0x40, 0x60];
@@ -13,46 +13,10 @@ pub const BG: Rgb = [0x20, 0x40, 0x60];
 /// The decoder arena of the Pictures mode.
 pub const ARENA: usize = 104 * 1024;
 
-const GEN: &str = include_str!("../gen.py");
+/// Make pictures with the programs of the PC (feature `tools`).
+pub const TOOLS: bool = cfg!(feature = "tools");
 
-fn fnv(s: &str) -> u32 {
-    s.bytes().fold(0x811C_9DC5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
-}
-
-/// Directory holding the generated pictures (generated on first use; the
-/// name carries a hash of `gen.py`, so editing it regenerates).
-pub fn data_dir() -> PathBuf {
-    // Once per process: the tests of one binary run on several threads,
-    // and they would otherwise generate into the same `gen-<pid>` folder
-    // and delete each other's files.
-    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    DIR.get_or_init(generate).clone()
-}
-
-fn generate() -> PathBuf {
-    if let Ok(d) = std::env::var("HANDOS_IMG_DATA") {
-        return PathBuf::from(d);
-    }
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/hand-image");
-    let dir = root.join(format!("data-{:08x}", fnv(GEN)));
-    if dir.join("manifest.txt").exists() {
-        return dir;
-    }
-    std::fs::create_dir_all(&root).unwrap();
-    let tmp = root.join(format!("gen-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/gen.py");
-    let st = Command::new("python3").arg(&script).arg(&tmp).status().expect(
-        "python3 with numpy and Pillow, ImageMagick, cjpeg and ffmpeg are needed to generate the test pictures",
-    );
-    assert!(st.success(), "tests/gen.py failed");
-    // Another test binary may have finished first; either copy is fine.
-    if std::fs::rename(&tmp, &dir).is_err() {
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
-    dir
-}
-
+#[derive(Clone)]
 pub struct Case {
     pub name: String,
     pub data: Vec<u8>,
@@ -76,8 +40,23 @@ impl Case {
     }
 }
 
+/// The pictures that `gen.py` makes, with what other programs decode from them. Made once per test program, in a
+/// folder that is gone before the first test looks at them.
 pub fn cases() -> Vec<Case> {
-    let dir = data_dir();
+    static CASES: OnceLock<Vec<Case>> = OnceLock::new();
+    CASES.get_or_init(generate).clone()
+}
+
+fn generate() -> Vec<Case> {
+    for program in ["magick", "cjpeg", "ffmpeg"] {
+        let _ = tool(program);
+    }
+    let modules = tool("python3").args(["-c", "import numpy, PIL"]).status().unwrap();
+    assert!(modules.success(), "this test needs the Python modules numpy and Pillow");
+    let dir = Scratch::new("pictures");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/gen.py");
+    let st = tool("python3").arg(script).arg(&*dir).status().unwrap();
+    assert!(st.success(), "tests/gen.py failed");
     let m = std::fs::read_to_string(dir.join("manifest.txt")).unwrap();
     let mut v = Vec::new();
     for line in m.lines().filter(|l| !l.is_empty()) {
@@ -90,6 +69,29 @@ pub fn cases() -> Vec<Case> {
         let (exact, tol) = (k != "lossy", u8::from(k == "near"));
         v.push(Case { name: f.to_string(), data, w, h, rgba: rf[8..].to_vec(), exact, tol });
     }
+    v
+}
+
+/// Pictures to damage: the made ones, or without the programs those stored for the fuzz target (which carry a
+/// selector byte in front). Not for comparing: the stored ones have no reference.
+pub fn small_cases() -> Vec<Case> {
+    if TOOLS {
+        return cases().into_iter().filter(|c| c.data.len() < 300_000).collect();
+    }
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/corpus/decode");
+    let mut v = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap() {
+        let path = e.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if let Some(name) = name.strip_prefix("seed-") {
+            let data = std::fs::read(&path).unwrap()[1..].to_vec();
+            let info = decode(&data, ARENA, &mut Capture::default(), Feed::All).info.unwrap();
+            let (w, h) = (info.width, info.height);
+            v.push(Case { name: name.into(), data, w, h, rgba: Vec::new(), exact: false, tol: 0 });
+        }
+    }
+    v.sort_by(|a, b| a.name.cmp(&b.name));
+    assert!(v.len() >= 10);
     v
 }
 
@@ -281,23 +283,9 @@ pub fn grey(v: u8) -> Rgb {
     [v; 3]
 }
 
-/// Write an RGB picture as PNG (through ImageMagick) for looking at.
-pub fn save_png(path: &std::path::Path, w: u32, h: u32, px: &[Rgb]) {
-    let ppm = path.with_extension("ppm");
+/// Write an RGB picture as PNM, for looking at.
+pub fn save_ppm(path: &std::path::Path, w: u32, h: u32, px: &[Rgb]) {
     let mut d = format!("P6\n{w} {h}\n255\n").into_bytes();
-    for p in px {
-        d.extend_from_slice(p);
-    }
-    std::fs::write(&ppm, d).unwrap();
-    let ok = Command::new("magick").arg(&ppm).arg(path).status().is_ok_and(|s| s.success());
-    if ok {
-        let _ = std::fs::remove_file(&ppm);
-    }
-}
-
-/// The output directory for pictures the tests produce.
-pub fn out_dir() -> PathBuf {
-    let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/hand-image/out");
-    std::fs::create_dir_all(&d).unwrap();
-    d
+    d.extend_from_slice(px.as_flattened());
+    std::fs::write(path, d).unwrap();
 }

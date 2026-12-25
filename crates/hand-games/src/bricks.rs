@@ -1,10 +1,16 @@
 //! Bricks: a paddle, a ball and a wall of bricks.
 //!
 //! An original game in the brick-breaking genre: own levels, power-ups,
-//! rules and look. The field is 128 × 116 px; bricks of 10 × 5 px stand in
-//! up to ten rows of twelve from y = 12; the paddle runs along y = 106;
-//! the ball is a 3 × 3 square. Walls on the left, the right and the top;
-//! a ball that falls past the bottom is lost.
+//! rules and look. The field is 240 × 244 px: the screen between the title
+//! bar and the command bar, less a line for the score. Bricks of 18 × 10 px
+//! stand in up to ten rows of twelve from y = 20; the paddle runs along
+//! y = 230; the ball is 8 px across and hits like a square. Walls on the
+//! left, the right and the top; a ball that falls past the bottom is lost.
+//!
+//! **Made for e-paper.** A pixel needs two or three refreshes to turn black.
+//! At 30 fps the ball moves 3 to 8 px between two pictures, never more than its
+//! own size, so its path has no gaps and most of it is darkened twice. A
+//! smaller or faster ball would be a row of grey dots.
 //!
 //! **Physics.** Integers only (positions and speeds in 1/256 px, a sine
 //! table in 1/4096): the same game on every target, no floating point and
@@ -22,7 +28,7 @@
 //! nearly straight up, the ends at 60° to the side it came from. The
 //! paddle stops where it would push into a ball beside it. The ball
 //! speeds up by 1/24 of the base speed every four seconds of play, up to
-//! 1.5 × the level's speed; each level starts 1/40 faster than the last
+//! 1.5 × the level's speed or [`MAX_SPEED`]; each level starts 1/40 faster than the last
 //! (ten levels at most). A ball that bounces only between walls and
 //! unbreakable bricks for 15 s is nudged to the next angle.
 //!
@@ -39,55 +45,58 @@
 //!
 //! **Power-ups** (setting): one breakable brick in seven carries a capsule
 //! that falls when it breaks (three at most at a time); the paddle
-//! catches it: wider (+8 px, up to 40, until a life is lost or the level
+//! catches it: wider (+16 px, up to 80, until a life is lost or the level
 //! ends), slower (the speed × ¾), split (up to three balls), catch (for
 //! 20 s the paddle holds a ball it meets; OK or 2.5 s lets it go, aimed by
 //! where it sits), and an extra life (nine at most).
 //!
-//! **Keys**: Prev/Next (or Down/Up) move the paddle, faster while held
+//! **Keys**: Left/Right (or Down/Up) move the paddle, faster while held
 //! (paddle speed: the setting); OK (or Menu) launches the ball.
+//! **Touch**: the paddle's middle follows the finger, wherever on the field it
+//! is, so that the hand need not cover the ball ([`Bricks::finger`]).
 
 use crate::rng::Rng;
 use crate::save::{Reader, Writer};
 use crate::{Button, Input};
 
-pub const VERSION: u8 = 1;
+/// 1 was the field of 128 × 116 px.
+pub const VERSION: u8 = 2;
 
 /// Fixed point: 1/256 px.
 pub const ONE: i32 = 256;
 /// The field, px.
-pub const FIELD_W: i32 = 128;
-pub const FIELD_H: i32 = 116;
+pub const FIELD_W: i32 = 240;
+pub const FIELD_H: i32 = 244;
 /// Brick grid.
 pub const COLS: usize = 12;
 pub const ROWS: usize = 10;
 pub const CELLS: usize = COLS * ROWS;
-pub const BRICK_W: i32 = 10;
-pub const BRICK_H: i32 = 5;
+pub const BRICK_W: i32 = 18;
+pub const BRICK_H: i32 = 10;
 /// The grid's top-left corner in the field, px.
-pub const BRICKS_X: i32 = 4;
-pub const BRICKS_Y: i32 = 12;
+pub const BRICKS_X: i32 = 12;
+pub const BRICKS_Y: i32 = 20;
 /// The ball's side, px.
-pub const BALL: i32 = 3;
+pub const BALL: i32 = 8;
 /// The paddle's top and height, px.
-pub const PADDLE_Y: i32 = 106;
-pub const PADDLE_H: i32 = 3;
+pub const PADDLE_Y: i32 = 230;
+pub const PADDLE_H: i32 = 6;
 /// Paddle widths of the setting (small, medium, large), px.
-pub const PADDLE_WIDTHS: [u8; 3] = [16, 22, 28];
+pub const PADDLE_WIDTHS: [u8; 3] = [32, 44, 56];
 /// The wider power-up adds this much, up to [`PADDLE_MAX`].
-pub const WIDE_STEP: u8 = 8;
-pub const PADDLE_MAX: u8 = 40;
+pub const WIDE_STEP: u8 = 16;
+pub const PADDLE_MAX: u8 = 80;
 pub const MAX_BALLS: usize = 3;
 pub const MAX_CAPS: usize = 3;
-/// A capsule, px; it falls 0.75 px a step.
-pub const CAP_W: i32 = 8;
-pub const CAP_H: i32 = 5;
-pub const CAP_FALL: i32 = 192;
+/// A capsule, px; it falls 1.25 px a step.
+pub const CAP_W: i32 = 16;
+pub const CAP_H: i32 = 10;
+pub const CAP_FALL: i32 = 320;
 /// Ball speeds of the setting (slow, normal, fast), 1/256 px a step:
-/// 75, 98 and 120 px/s.
-pub const BASE_SPEEDS: [i32; 3] = [320, 416, 512];
-/// No ball is ever faster (5 px a step, 300 px/s) or slower.
-pub const MAX_SPEED: i32 = 5 * ONE;
+/// 100, 140 and 190 px/s.
+pub const BASE_SPEEDS: [i32; 3] = [427, 597, 811];
+/// No ball is ever faster (4 px a step, 240 px/s) or slower.
+pub const MAX_SPEED: i32 = 4 * ONE;
 pub const MIN_SPEED: i32 = ONE;
 /// Play steps between speed-ups.
 pub const SPEEDUP_STEPS: u16 = 240;
@@ -116,9 +125,14 @@ const SERVE_ANGLE: u8 = 3;
 
 /// Paddle speed of the setting (low, medium, high): at the press and
 /// after [`PADDLE_RAMP`] steps held, 1/256 px a step.
-pub const PADDLE_START: [i32; 3] = [192, 288, 384];
-pub const PADDLE_TOP: [i32; 3] = [512, 768, 1152];
+pub const PADDLE_START: [i32; 3] = [384, 576, 768];
+pub const PADDLE_TOP: [i32; 3] = [1024, 1536, 2304];
 pub const PADDLE_RAMP: i32 = 15;
+/// The paddle follows a finger this fast at most, 1/256 px a step: across the
+/// field in a quarter of a second.
+pub const FINGER_STEP: i32 = 14 * ONE;
+/// [`Bricks`]' `finger` when nobody touches the field.
+const NO_FINGER: i16 = -1;
 
 /// A brick cell: 0 empty; bits 0–2 the hits left (1–3) or [`SOLID`];
 /// bits 4–5 the hits it took when new; bit 7 it carries a capsule.
@@ -367,6 +381,8 @@ pub struct Bricks {
     held: u8,
     dir: i8,
     run: u16,
+    /// Where a finger is, px, or [`NO_FINGER`].
+    finger: i16,
     phase: Phase,
     level: u16,
     lives: u8,
@@ -600,6 +616,7 @@ impl Bricks {
             held: 0,
             dir: 0,
             run: 0,
+            finger: NO_FINGER,
             phase: Phase::Serve,
             level: u16::from(cfg.start_level),
             lives: cfg.lives,
@@ -803,7 +820,7 @@ impl Bricks {
     const LEFT_KEYS: u8 = Button::Left.bit() | Button::Down.bit();
     const RIGHT_KEYS: u8 = Button::Right.bit() | Button::Up.bit();
 
-    /// A key edge: Prev/Down move left, Next/Up right (the last pressed
+    /// A key edge: Left/Down move left, Right/Up right (the last pressed
     /// wins while both are held), OK or Menu launches.
     pub fn input(&mut self, i: Input) -> StepOut {
         match i {
@@ -839,8 +856,15 @@ impl Bricks {
         StepOut::default()
     }
 
-    /// Forget held keys (a pause).
+    /// A finger is at column `x` of the field (px), or left it. The paddle
+    /// follows it, before any key.
+    pub fn finger(&mut self, x: Option<i32>) {
+        self.finger = x.map_or(NO_FINGER, |x| i16::try_from(x.clamp(0, FIELD_W)).unwrap_or(NO_FINGER));
+    }
+
+    /// Forget held keys and the finger (a pause).
     pub fn release_all(&mut self) {
+        self.finger = NO_FINGER;
         self.held = 0;
         self.dir = 0;
         self.run = 0;
@@ -957,16 +981,21 @@ impl Bricks {
     }
 
     fn move_paddle(&mut self) {
-        if self.dir == 0 {
+        let w = i32::from(self.paddle_w) * ONE;
+        let way = if self.finger != NO_FINGER {
+            self.run = 0;
+            (i32::from(self.finger) * ONE - w / 2 - self.paddle_x).clamp(-FINGER_STEP, FINGER_STEP)
+        } else if self.dir != 0 {
+            let s = usize::from(self.cfg.sens.min(2));
+            let (a, top) = (PADDLE_START[s], PADDLE_TOP[s]);
+            let v = (a + (top - a) * i32::from(self.run) / PADDLE_RAMP).min(top);
+            self.run = self.run.saturating_add(1);
+            i32::from(self.dir) * v
+        } else {
             self.run = 0;
             return;
-        }
-        let s = usize::from(self.cfg.sens.min(2));
-        let (a, top) = (PADDLE_START[s], PADDLE_TOP[s]);
-        let v = (a + (top - a) * i32::from(self.run) / PADDLE_RAMP).min(top);
-        self.run = self.run.saturating_add(1);
-        let w = i32::from(self.paddle_w) * ONE;
-        let mut d = (i32::from(self.dir) * v).min(FIELD_W * ONE - w - self.paddle_x).max(-self.paddle_x);
+        };
+        let mut d = way.min(FIELD_W * ONE - w - self.paddle_x).max(-self.paddle_x);
         for b in &self.balls {
             if !Self::in_band(b) {
                 continue;
@@ -1147,7 +1176,7 @@ impl Bricks {
         {
             let (r, c) = ((cell / COLS) as i32, (cell % COLS) as i32);
             *slot = Capsule {
-                x: u8::try_from(BRICKS_X + c * BRICK_W + 1).unwrap_or(0),
+                x: u8::try_from(BRICKS_X + c * BRICK_W + (BRICK_W - CAP_W) / 2).unwrap_or(0),
                 y: (BRICKS_Y + r * BRICK_H) * ONE,
                 kind: u8::try_from(self.rng.below(Power::ALL.len() as u32)).unwrap_or(0) + 1,
             };
@@ -1410,6 +1439,7 @@ impl Bricks {
         w.u8(self.held);
         w.i8(self.dir);
         w.u16(self.run);
+        w.u16(self.finger as u16);
         w.u8(self.phase as u8);
         w.u16(self.level);
         w.u8(self.lives);
@@ -1468,6 +1498,7 @@ impl Bricks {
             held: r.u8()?,
             dir: r.i8()?,
             run: r.u16()?,
+            finger: r.u16()? as i16,
             phase: match r.u8()? {
                 0 => Phase::Serve,
                 1 => Phase::Play,
@@ -1491,6 +1522,7 @@ impl Bricks {
         let mut g = g;
         g.left = g.count_left();
         let valid = (-1..=1).contains(&g.dir)
+            && (i32::from(NO_FINGER)..=FIELD_W).contains(&i32::from(g.finger))
             && g.held >> Button::ALL.len() == 0
             && g.level >= 1
             && g.timer <= CLEAR_STEPS

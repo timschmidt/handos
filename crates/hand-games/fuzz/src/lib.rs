@@ -13,7 +13,7 @@
 //! seed, then inputs and steps as for Blocks. `bricks_keys`: three
 //! configuration bytes ([`bricks_config`]; bit 7 of the third turns on the
 //! autopilot, which moves the paddle under the ball before every step), a
-//! 64-bit seed, then inputs and steps as for Blocks.
+//! 64-bit seed, then inputs, a finger and steps ([`bricks_run`]).
 
 #![allow(clippy::missing_panics_doc)]
 
@@ -566,7 +566,7 @@ pub fn salvo_config(d: &[u8]) -> salvo::Config {
 }
 
 /// Run a Salvo input: ten config bytes, a 64-bit seed, then per byte
-/// either an input (bit 7 clear: [`Input::from_byte`]) or `(b & 0x7F) + 1`
+/// either an input ([`Input::from_byte`]), a touch (from 0x40) or `(b & 0x7F) + 1`
 /// logic steps (bit 7 set). After every input and step: the invariants
 /// (`Salvo::check`: nothing non-finite, no shell in the ground, terrain
 /// within the world, tanks in it), the phase consistent with the shells,
@@ -586,6 +586,20 @@ pub fn salvo_run(data: &[u8]) -> salvo::Salvo {
                 g.step();
                 g.check().unwrap_or_else(|e| panic!("byte {k}: {e:?}"));
             }
+        } else if b & 0x40 != 0 {
+            // A touch: aiming at 32 places around the view, or one of the
+            // buttons on the screen.
+            let v = b & 0x1F;
+            match (b & 0x20 != 0, v) {
+                (false, _) => g.point(i32::from(g.camera()) + i32::from(v & 7) * 34, i32::from(v >> 3) * 60),
+                (true, 0..=7) => _ = g.choose(v),
+                (true, 8..=15) => g.press_row(v & 7),
+                (true, 16..=23) => g.look_by((i32::from(v) - 20) * 40),
+                (true, 24..=26) => g.open_menu(),
+                (true, 27..=28) => g.set_overview(v == 27),
+                _ => _ = g.shoot(),
+            }
+            g.check().unwrap_or_else(|e| panic!("byte {k}: {e:?}"));
         } else if let Some(i) = Input::from_byte(b) {
             g.input(i);
             g.check().unwrap_or_else(|e| panic!("byte {k}: {e:?}"));
@@ -730,8 +744,8 @@ impl BricksRef {
 }
 
 /// Run a Bricks input: three config bytes, a 64-bit seed, then per byte
-/// an input (bit 7 clear: [`Input::from_byte`]) or `(b & 0x7F) + 1` logic
-/// steps (bit 7 set), with the autopilot's keys before each step when it
+/// an input ([`Input::from_byte`]), a finger's place (from 0x40; 0x7F: it
+/// leaves) or `(b & 0x7F) + 1` logic steps (bit 7 set), with the autopilot's keys before each step when it
 /// is on. After every input and step the reference follows
 /// ([`BricksRef::follow`]); every 50 bytes a save reads back as the same
 /// game. Returns the final game.
@@ -759,6 +773,9 @@ pub fn bricks_run(data: &[u8]) -> bricks::Bricks {
                 g.step();
                 r.follow(&g, k);
             }
+        } else if b & 0x40 != 0 {
+            g.finger((b != 0x7F).then_some(i32::from(b & 0x3F) * 4));
+            r.follow(&g, k);
         } else if let Some(i) = Input::from_byte(b) {
             g.input(i);
             r.follow(&g, k);

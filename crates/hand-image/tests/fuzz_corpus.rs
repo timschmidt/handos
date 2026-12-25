@@ -70,6 +70,10 @@ fn thumb_seeds() -> Vec<(String, Vec<u8>)> {
 }
 
 #[test]
+#[cfg_attr(
+    not(feature = "tools"),
+    ignore = "needs python3 with numpy and Pillow, ImageMagick, cjpeg and ffmpeg; add --features tools"
+)]
 fn seeds() {
     let d = decode_seeds();
     assert!(d.len() >= 10, "pictures for the decode seeds: {}", d.len());

@@ -3,7 +3,7 @@
 //! saves and a pinned replay.
 
 use hand_games::bricks::{
-    self, ANGLES, BALL, BASE_SPEEDS, BRICK_H, BRICKS_X, BRICKS_Y, Bricks, CATCH_STEPS, CELLS, CLEAR_POINTS,
+    self, ANGLES, BALL, BASE_SPEEDS, BRICK_H, BRICK_W, BRICKS_X, BRICKS_Y, Bricks, CATCH_STEPS, CELLS, CLEAR_POINTS,
     CLEAR_STEPS, COLS, COS, Config, EMPTY, FIELD_H, FIELD_W, HOLD_STEPS, LevelSet, MAX_LIVES, MAX_SPEED, ONE, PADDLE_H,
     PADDLE_WIDTHS, PADDLE_Y, Phase, Power, ROWS, SIN, SOLID, SPEEDUP_STEPS, WIDE_STEP, brick,
 };
@@ -81,11 +81,11 @@ fn no_tunnelling_through_bricks_at_max_speed() {
     let mut tries = 0;
     for ang in 0..7u8 {
         for left in [false, true] {
-            for x in 36..=89 {
+            for x in 92..=140 {
                 for sub in [0, 37, 128, 255] {
                     let mut g = Bricks::with_cells(Config::DEFAULT, 1, &cells);
                     g.set_paddle(0);
-                    assert!(g.place_ball(0, x * ONE + sub, 80 * ONE + sub, ang, left, true));
+                    assert!(g.place_ball(0, x * ONE + sub, 150 * ONE + sub, ang, left, true));
                     g.set_speed(MAX_SPEED);
                     let mut broke = false;
                     for _ in 0..20 {
@@ -105,7 +105,7 @@ fn no_tunnelling_through_bricks_at_max_speed() {
             }
         }
     }
-    assert_eq!(tries, 7 * 2 * 54 * 4);
+    assert_eq!(tries, 7 * 2 * 49 * 4);
 }
 
 /// Random balls at the highest speed in a dense field: a step that turned
@@ -120,7 +120,7 @@ fn swept_path_never_crosses_a_brick() {
         let mut g = Bricks::new(Config { set: LevelSet::Generated, start_level: 10, ..Config::DEFAULT }, game);
         g.set_paddle(r.below(100) as i32 * ONE);
         let x = r.below(((FIELD_W - BALL) * ONE) as u32) as i32;
-        let y = r.below((100 * ONE) as u32) as i32;
+        let y = r.below((210 * ONE) as u32) as i32;
         if !g.place_ball(0, x, y, r.below(7) as u8, r.below(2) == 0, r.below(2) == 0) {
             continue;
         }
@@ -147,12 +147,12 @@ fn swept_path_never_crosses_a_brick() {
                         continue;
                     }
                     let (row, col) = ((i / COLS) as i32, (i % COLS) as i32);
-                    let (bx, by) = ((BRICKS_X + col * 10) * ONE, (BRICKS_Y + row * BRICK_H) * ONE);
+                    let (bx, by) = ((BRICKS_X + col * BRICK_W) * ONE, (BRICKS_Y + row * BRICK_H) * ONE);
                     // The ball moves x then y in sub-steps of at most a
                     // pixel, so its real path is a staircase within a pixel
                     // of the line: the brick is shrunk by that much (a ball
-                    // through it would still cross its 3 × 8 px core).
-                    let overlap = x < bx + 9 * ONE
+                    // through it would still cross its core).
+                    let overlap = x < bx + (BRICK_W - 1) * ONE
                         && x + BALL * ONE > bx + ONE
                         && y < by + (BRICK_H - 1) * ONE
                         && y + BALL * ONE > by + ONE;
@@ -175,12 +175,12 @@ fn swept_path_never_crosses_a_brick() {
 fn no_tunnelling_through_the_paddle_at_max_speed() {
     for ang in 0..3u8 {
         for left in [false, true] {
-            for off in 6..=13 {
+            for off in 14..=22 {
                 for sub in [0, 100, 255] {
                     let mut g = Bricks::new(Config::DEFAULT, 3);
                     let (px, w) = g.paddle();
-                    assert_eq!(w, 22);
-                    assert!(g.place_ball(0, px + off * ONE + sub, 95 * ONE + sub, ang, left, false));
+                    assert_eq!(w, 44);
+                    assert!(g.place_ball(0, px + off * ONE + sub, 210 * ONE + sub, ang, left, false));
                     g.set_speed(MAX_SPEED);
                     let mut up = false;
                     for _ in 0..30 {
@@ -215,7 +215,7 @@ fn walls_and_solid_bricks_at_max_speed() {
     for _ in 0..400 {
         let mut g = Bricks::with_cells(Config::DEFAULT, 2, &cells);
         let x = r.below(((FIELD_W - BALL) * ONE) as u32) as i32;
-        let y = r.below((90 * ONE) as u32) as i32;
+        let y = r.below((200 * ONE) as u32) as i32;
         if !g.place_ball(0, x, y, r.below(7) as u8, r.below(2) == 0, r.below(2) == 0) {
             continue;
         }
@@ -245,11 +245,11 @@ fn paddle_angle_by_contact() {
         (b.ang, b.left())
     };
     assert_eq!(land(0).0, 0);
-    let (a, l) = land(-12);
+    let (a, l) = land(-24);
     assert_eq!((a, l), (6, true), "the left end");
-    let (a, l) = land(12);
+    let (a, l) = land(24);
     assert_eq!((a, l), (6, false), "the right end");
-    let (a, _) = land(5);
+    let (a, _) = land(12);
     assert!((2..=4).contains(&a), "half way: {a}");
 }
 
@@ -308,13 +308,50 @@ fn serve_and_paddle_keys() {
     assert!(run(0) > run(1) && run(1) > run(2));
 }
 
+/// The paddle's middle goes where the finger is, wherever on the field that is;
+/// it stops at the walls and beside a ball, and stays when the finger leaves.
+#[test]
+fn paddle_follows_a_finger() {
+    let mut g = Bricks::new(Config::DEFAULT, 1);
+    let middle = |g: &Bricks| g.paddle().0 + i32::from(g.paddle().1) * ONE / 2;
+    g.finger(Some(60));
+    for _ in 0..15 {
+        g.step();
+    }
+    assert_eq!(middle(&g), 60 * ONE);
+    assert_eq!(g.balls()[0].x + BALL * ONE / 2, 60 * ONE, "the served ball rides along");
+    // A key does not fight the finger.
+    g.input(Input::Press(Button::Right));
+    g.step();
+    assert_eq!(middle(&g), 60 * ONE);
+    g.input(Input::Release(Button::Right));
+    g.finger(Some(10_000));
+    for _ in 0..30 {
+        g.step();
+        g.check().unwrap();
+    }
+    assert_eq!(g.paddle().0 + i32::from(g.paddle().1) * ONE, FIELD_W * ONE, "at the wall");
+    // A ball falling past the paddle's left end holds it.
+    let (px, _) = g.paddle();
+    assert!(g.place_ball(0, px - (BALL + 1) * ONE, PADDLE_Y * ONE, 0, true, false));
+    g.set_speed(ONE);
+    g.finger(Some(-5));
+    g.step();
+    g.check().unwrap();
+    assert!(g.paddle().0 >= g.balls()[0].x + BALL * ONE);
+    g.finger(None);
+    let still = g.paddle().0;
+    g.step();
+    assert_eq!(g.paddle().0, still);
+}
+
 /// Losing every ball costs a life and serves again; the last one ends
 /// the game.
 #[test]
 fn lives_and_game_over() {
     let mut g = Bricks::new(Config { lives: 3, ..Config::DEFAULT }, 1);
     for life in (0..3).rev() {
-        assert!(g.place_ball(0, 2 * ONE, 100 * ONE, 0, false, false));
+        assert!(g.place_ball(0, 2 * ONE, 210 * ONE, 0, false, false));
         let mut out = Default::default();
         for _ in 0..40 {
             out = g.step();
@@ -372,9 +409,9 @@ fn brick_hits_and_points() {
     cells[COLS] = brick(1);
     let mut g = Bricks::with_cells(Config { powerups: false, ..Config::DEFAULT }, 1, &cells);
     // Straight up under the three-hit brick, three times.
-    let x = (BRICKS_X + 5 * 10 + 3) * ONE;
+    let x = (BRICKS_X + 5 * BRICK_W + 5) * ONE;
     for hits in [2, 1, 0] {
-        assert!(g.place_ball(0, x, 80 * ONE, 0, false, true));
+        assert!(g.place_ball(0, x, 150 * ONE, 0, false, true));
         for _ in 0..40 {
             if g.step().hits + g.step().broke > 0 {
                 break;
@@ -397,8 +434,8 @@ fn speed_up_and_slow() {
     let mut seen = vec![g.speed()];
     for _ in 0..(u32::from(SPEEDUP_STEPS) * 20) {
         // Keep a ball in play high up.
-        if g.phase() != Phase::Play || g.balls()[0].y > 90 * ONE {
-            let _ = g.place_ball(0, 60 * ONE, 70 * ONE, 3, false, true);
+        if g.phase() != Phase::Play || g.balls()[0].y > 180 * ONE {
+            let _ = g.place_ball(0, 110 * ONE, 140 * ONE, 3, false, true);
         }
         g.step();
         if *seen.last().unwrap() != g.speed() {
@@ -411,7 +448,7 @@ fn speed_up_and_slow() {
     let ups: Vec<i32> = seen.windows(2).map(|w| w[1] - w[0]).collect();
     assert!(ups[..ups.len() - 1].iter().all(|&u| u == base / 24), "{seen:?}");
     assert_eq!(*seen.last().unwrap(), base * 3 / 2, "capped at 1.5×: {seen:?}");
-    g.drop_capsule(Power::Slow, (g.paddle().0 / ONE + 4) as u8, PADDLE_Y - 6);
+    g.drop_capsule(Power::Slow, (g.paddle().0 / ONE + 4) as u8, PADDLE_Y - 12);
     let before = g.speed();
     for _ in 0..20 {
         g.step();
@@ -425,9 +462,9 @@ fn power_ups() {
     let catch = |p: Power| {
         let mut g = Bricks::new(Config::DEFAULT, 1);
         g.input(Input::Press(Button::Ok));
-        assert!(g.place_ball(0, 60 * ONE, 60 * ONE, 3, false, true));
+        assert!(g.place_ball(0, 110 * ONE, 130 * ONE, 3, false, true));
         let x = (g.paddle().0 / ONE + 4) as u8;
-        g.drop_capsule(p, x, PADDLE_Y - 8);
+        g.drop_capsule(p, x, PADDLE_Y - 12);
         let mut got = None;
         for _ in 0..20 {
             let out = g.step();
@@ -447,7 +484,7 @@ fn power_ups() {
     assert!(g.catching() > CATCH_STEPS - 30);
     // The next ball the paddle meets stays on it until OK or the wait.
     let (px, w) = g.paddle();
-    assert!(g.place_ball(0, px + i32::from(w) / 2 * ONE, 95 * ONE, 0, false, false));
+    assert!(g.place_ball(0, px + i32::from(w) / 2 * ONE, 210 * ONE, 0, false, false));
     let mut held = false;
     for _ in 0..30 {
         g.step();
@@ -461,7 +498,7 @@ fn power_ups() {
     // Lives stop at nine.
     let mut g = Bricks::new(Config { lives: MAX_LIVES, ..Config::DEFAULT }, 1);
     g.input(Input::Press(Button::Ok));
-    g.drop_capsule(Power::Life, (g.paddle().0 / ONE + 4) as u8, PADDLE_Y - 8);
+    g.drop_capsule(Power::Life, (g.paddle().0 / ONE + 4) as u8, PADDLE_Y - 12);
     for _ in 0..20 {
         g.step();
     }
@@ -502,7 +539,7 @@ fn save_round_trip() {
 /// CRC is the same constant (0x2144df1c) for every file.
 #[test]
 fn deterministic_and_pinned() {
-    const PINNED: u32 = 0x8a1f_d172;
+    const PINNED: u32 = 0xf82a_6ef6;
     let cfg = Config { speed: 2, ..Config::DEFAULT };
     let run = || {
         let mut g = Bricks::new(cfg, 0x000B_21C6);

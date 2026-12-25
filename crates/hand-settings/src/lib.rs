@@ -3,22 +3,35 @@
 //! A log of records over `N` NOR sectors (4 KiB each, erased = `0xFF`,
 //! programming only clears bits). One sector is *active*; records are
 //! appended to it. When it is full the live records are copied into the
-//! next erased sector, which becomes active, and the old one is erased.
+//! next sector, which becomes active; the old one keeps its contents until
+//! its turn comes to be erased.
 //!
 //! Layout (all little-endian, 4-byte aligned):
 //!
 //! ```text
-//! sector: [ magic "YSET" | sequence u32 | state u32 | reserved u32 ] records…
-//!   state: 0xFFFF_FFFF erased-but-claimed, 0x0000_FFFF active, 0 retired
+//! sector: [ sequence, three times, each with another mask | ready u32 ] records…
+//!   ready: 0xFFFF_FFFF until all live records are copied, then 0
 //! record: [ key u16 | len u16 | crc32 u32 | commit u32 ] data (padded to 4)
-//!   commit: 0xFFFF_FFFF = not committed (ignored), 0 = valid
+//!   crc32: over key, len and data
+//!   commit: 0xFFFF_FFFF = not complete (ignored), 0 = complete
 //!   len 0xFFFF = deletion marker (no data)
 //! ```
 //!
 //! A record counts only once its commit word was programmed, which is the
 //! last write; a power cut at any step leaves either the old or the new
 //! value of that key and never disturbs others. The newest valid record
-//! for a key (highest sector sequence, then highest offset) wins.
+//! for a key wins; the active sector is the ready one with the highest
+//! sequence.
+//!
+//! # Damage
+//!
+//! Every value is checked when it is read, not only when mounting. If the
+//! newest record of a key is damaged, the key has the value before it: from
+//! the active sector or, with at least three sectors, from the one that was
+//! active before. The records around the damage are found again, and the
+//! next write moves everything that is good to a fresh sector. No single
+//! damaged byte, in a record or in a sector's header, takes away more than
+//! the last change of one key.
 //!
 //! Only the active sector holds live records, so a store holds at most
 //! what one sector does: 4,080 bytes of records. A two-byte setting is a
@@ -45,19 +58,17 @@ extern crate std;
 
 /// Erase unit of the NOR region, bytes.
 pub const SECTOR: u32 = 4096;
-/// Sector header magic, `"YSET"`.
-pub const MAGIC: u32 = 0x5445_5359;
+/// The masks of the three copies of a sector's sequence number; two that agree also show that the sector is ours.
+const MASKS: [u32; 3] = [0x5445_5348, 0x9E37_79B9, 0x3C6E_F372];
 const HDR: u32 = 16;
 const REC_HDR: u32 = 12;
-const STATE_ACTIVE: u32 = 0x0000_FFFF;
-const STATE_RETIRED: u32 = 0;
 const DELETED: u16 = 0xFFFF;
 /// Largest value.
 pub const MAX_VALUE: usize = 1024;
 /// Keys tracked in the RAM index (the default of [`Store`]'s `K`).
 pub const MAX_KEYS: usize = 192;
-// An index slot keeps a record offset in 15 bits.
-const _: () = assert!(SECTOR <= 0x8000);
+// An index slot keeps a record offset in 14 bits.
+const _: () = assert!(SECTOR <= 0x4000);
 
 /// The NOR region the store lives in. Addresses are offsets from its
 /// start; `erase` takes a sector-aligned offset.
@@ -100,17 +111,22 @@ impl<E> From<E> for Error<E> {
 struct Slot {
     key: u16,
     /// Offset of the newest record's header inside the active sector, with
-    /// [`Slot::DELETED`] set for a deletion marker.
+    /// [`Slot::DELETED`] set for a deletion marker and [`Slot::BEFORE`] for
+    /// a record in the sector that was active before.
     at: u16,
 }
 
 impl Slot {
     const DELETED: u16 = 0x8000;
+    const BEFORE: u16 = 0x4000;
     fn new(key: u16, off: u32, deleted: bool) -> Self {
         Slot { key, at: off as u16 | if deleted { Self::DELETED } else { 0 } }
     }
     fn off(self) -> u32 {
-        u32::from(self.at & !Self::DELETED)
+        u32::from(self.at & !(Self::DELETED | Self::BEFORE))
+    }
+    fn before(self) -> bool {
+        self.at & Self::BEFORE != 0
     }
     fn deleted(self) -> bool {
         self.at & Self::DELETED != 0
@@ -122,6 +138,8 @@ impl Slot {
 pub struct Store<F: Nor, const N: usize, const K: usize = MAX_KEYS> {
     nor: F,
     active: usize,
+    /// The sector that was active before, if it is still whole.
+    before: Option<usize>,
     seq: u32,
     /// Next free offset inside the active sector.
     head: u32,
@@ -133,7 +151,7 @@ pub struct Store<F: Nor, const N: usize, const K: usize = MAX_KEYS> {
     pub erases: u32,
 }
 
-/// CRC-32 (IEEE) register update: [`crc32`] is `!crc32_update(!0, data)`.
+/// CRC-32 (IEEE) register update; it starts as all ones and is inverted at the end.
 fn crc32_update(mut c: u32, data: &[u8]) -> u32 {
     for &b in data {
         c ^= u32::from(b);
@@ -144,8 +162,40 @@ fn crc32_update(mut c: u32, data: &[u8]) -> u32 {
     c
 }
 
-fn crc32(data: &[u8]) -> u32 {
-    !crc32_update(0xFFFF_FFFF, data)
+/// The checksum of a record, over its key, length and data, before the data.
+fn crc_start(key: u16, len: u16) -> u32 {
+    let ([a, b], [c, d]) = (key.to_le_bytes(), len.to_le_bytes());
+    crc32_update(0xFFFF_FFFF, &[a, b, c, d])
+}
+
+/// Whether a word that goes from all ones to zero in one write has done so. One damaged byte does not change the
+/// answer, and a write cut short in its first half reads as not done.
+fn done(b: &[u8]) -> bool {
+    b.iter().filter(|&&b| b == 0).count() >= 3
+}
+
+/// The header of a record.
+#[derive(Clone, Copy)]
+struct Head {
+    key: u16,
+    len: u16,
+    crc: u32,
+    committed: bool,
+}
+
+impl Head {
+    fn parse(b: &[u8; REC_HDR as usize]) -> Head {
+        let len = u16::from_le_bytes([b[2], b[3]]);
+        Head { key: u16::from_le_bytes([b[0], b[1]]), len, crc: word(b, 4), committed: done(&b[8..]) }
+    }
+    /// Bytes of data; `None` if no record can be that long.
+    fn data(self) -> Option<u32> {
+        match self.len {
+            DELETED => Some(0),
+            n if usize::from(n) <= MAX_VALUE => Some(u32::from(n)),
+            _ => None,
+        }
+    }
 }
 
 /// NOR is read and copied in pieces of this size, which keeps value-sized
@@ -166,30 +216,39 @@ impl<F: Nor, const N: usize, const K: usize> Store<F, N, K> {
     pub async fn mount(mut nor: F) -> Result<Self, Error<F::Error>> {
         const { assert!(N >= 2) };
         let mut best: Option<(usize, u32)> = None;
+        let mut second: Option<(usize, u32)> = None;
         for s in 0..N {
             let mut h = [0u8; HDR as usize];
             nor.read(s as u32 * SECTOR, &mut h).await?;
-            if word(&h, 0) == MAGIC && word(&h, 8) == STATE_ACTIVE {
-                let seq = word(&h, 4);
+            let [a, b, c] = [0, 1, 2].map(|k| word(&h, 4 * k) ^ MASKS[k]);
+            let seq = if a == b || a == c { a } else { b };
+            if (a == b || a == c || b == c) && done(&h[12..]) {
                 if best.is_none_or(|(_, b)| seq > b) {
+                    second = best;
                     best = Some((s, seq));
+                } else if second.is_none_or(|(_, b)| seq > b) {
+                    second = Some((s, seq));
                 }
             }
         }
-        let mut st =
-            Self { nor, active: 0, seq: 0, head: HDR, index: [Slot::default(); K], n_keys: 0, stale: false, erases: 0 };
-        match best {
-            Some((s, seq)) => {
-                st.active = s;
-                st.seq = seq;
-                st.scan().await?;
-            }
-            None => {
-                st.format_sector(0, 1).await?;
-                st.active = 0;
-                st.seq = 1;
-                st.head = HDR;
-            }
+        let (active, seq) = best.unwrap_or((0, 1));
+        let before = second.filter(|&(_, s)| s.checked_add(1) == Some(seq)).map(|(s, _)| s);
+        let mut st = Self {
+            nor,
+            active,
+            before,
+            seq,
+            head: HDR,
+            index: [Slot::default(); K],
+            n_keys: 0,
+            stale: false,
+            erases: 0,
+        };
+        if best.is_some() {
+            st.scan().await?;
+        } else {
+            st.start_sector(0, 1).await?;
+            st.nor.program(HDR - 4, &[0; 4]).await?;
         }
         Ok(st)
     }
@@ -218,54 +277,80 @@ impl<F: Nor, const N: usize, const K: usize> Store<F, N, K> {
         }
     }
 
-    async fn format_sector(&mut self, s: usize, seq: u32) -> Result<(), Error<F::Error>> {
+    /// Erase a sector and write its header, but for the word that makes it count.
+    async fn start_sector(&mut self, s: usize, seq: u32) -> Result<(), Error<F::Error>> {
         let base = s as u32 * SECTOR;
         self.nor.erase(base).await?;
         self.erases += 1;
-        let mut h = [0xFFu8; HDR as usize];
-        h[0..4].copy_from_slice(&MAGIC.to_le_bytes());
-        h[4..8].copy_from_slice(&seq.to_le_bytes());
-        self.nor.program(base, &h[..8]).await?;
-        self.nor.program(base + 8, &STATE_ACTIVE.to_le_bytes()).await?;
+        let mut h = [0u8; HDR as usize - 4];
+        for (d, m) in h.as_chunks_mut::<4>().0.iter_mut().zip(MASKS) {
+            *d = (seq ^ m).to_le_bytes();
+        }
+        self.nor.program(base, &h).await?;
         Ok(())
     }
 
-    /// Walk the active sector's records and index the committed ones.
+    /// Index the valid records.
     async fn scan(&mut self) -> Result<(), Error<F::Error>> {
         self.stale = true;
         self.n_keys = 0;
-        let base = self.active as u32 * SECTOR;
-        let mut off = HDR;
-        while off + REC_HDR <= SECTOR {
-            let mut rh = [0u8; REC_HDR as usize];
-            self.nor.read(base + off, &mut rh).await?;
-            let key = u16::from_le_bytes([rh[0], rh[1]]);
-            let len = u16::from_le_bytes([rh[2], rh[3]]);
-            if key == 0xFFFF && len == 0xFFFF && word(&rh, 4) == 0xFFFF_FFFF {
-                // Erased: end of log. If anything was programmed after it
-                // (foreign data, bit rot), appending here would program
-                // over it and corrupt the new record: the next append
-                // compacts into a freshly erased sector instead.
-                if !self.erased_from(base + off, base + SECTOR).await? {
-                    off = SECTOR;
-                }
-                break;
-            }
-            let dlen = if len == DELETED { 0 } else { u32::from(len) };
-            let total = REC_HDR + pad4(dlen);
-            if dlen as usize > MAX_VALUE || off + total > SECTOR {
-                // Torn header: nothing valid can follow.
-                off = SECTOR;
-                break;
-            }
-            if word(&rh, 8) == 0 && self.check(base + off, len, word(&rh, 4)).await? {
-                self.put_index(key, off, len == DELETED);
-            }
-            off += total;
+        let (head, damaged) = self.scan_sector(self.active, 0).await?;
+        self.head = head;
+        // The sector before holds what this one started with, and is erased by the next compaction if there are
+        // only two.
+        if damaged
+            && N > 2
+            && let Some(s) = self.before
+        {
+            self.scan_sector(s, Slot::BEFORE).await?;
         }
-        self.head = off;
         self.stale = false;
         Ok(())
+    }
+
+    /// Walk a sector's records and index the valid ones, with `flag`. Returns where the next one can go, and
+    /// whether a complete record is damaged.
+    async fn scan_sector(&mut self, sector: usize, flag: u16) -> Result<(u32, bool), Error<F::Error>> {
+        let base = sector as u32 * SECTOR;
+        let mut off = HDR;
+        let (mut damaged, mut dirty) = (false, false);
+        // Looking for the next record after one whose length cannot be trusted.
+        let mut lost = false;
+        while off + REC_HDR <= SECTOR {
+            let mut b = [0u8; REC_HDR as usize];
+            self.nor.read(base + off, &mut b).await?;
+            if b[..8] == [0xFF; 8] {
+                let end = self.erased_to(base + off, base + SECTOR).await? - base;
+                if end == SECTOR {
+                    break;
+                }
+                // Something is programmed after the end of the log. Appending here could program over it.
+                (dirty, lost, off) = (true, true, end);
+                continue;
+            }
+            let h = Head::parse(&b);
+            let total = h.data().map(|n| REC_HDR + pad4(n)).filter(|t| off + t <= SECTOR);
+            if let Some(total) = total
+                && h.committed
+                && self.crc_at(base + off, h).await? == h.crc
+            {
+                self.put_index(h.key, Slot::new(h.key, off, h.len == DELETED).at | flag);
+                lost = false;
+                off += total;
+                continue;
+            }
+            dirty = true;
+            if !lost && h.committed {
+                damaged = true;
+            }
+            // A record that was never completed has a good length.
+            match total {
+                Some(total) if !lost && !h.committed => off += total,
+                _ => (lost, off) = (true, off + 4),
+            }
+        }
+        // A sector that is not clean gets no more records: the next one goes to a fresh sector.
+        Ok((if dirty { SECTOR } else { off }, damaged))
     }
 
     /// Finish a scan that a read error or a dropped future cut short.
@@ -275,82 +360,95 @@ impl<F: Nor, const N: usize, const K: usize> Store<F, N, K> {
         if self.stale { self.scan().await } else { Ok(()) }
     }
 
-    /// Whether `[from, to)` reads as erased.
-    async fn erased_from(&mut self, mut from: u32, to: u32) -> Result<bool, Error<F::Error>> {
-        let mut buf = [0u8; 64];
+    /// The first word in `[from, to)` that is not erased, or `to`.
+    async fn erased_to(&mut self, mut from: u32, to: u32) -> Result<u32, Error<F::Error>> {
+        let mut buf = [0u8; PIECE];
         while from < to {
-            let n = (to - from).min(buf.len() as u32);
+            let n = (to - from).min(PIECE as u32);
             let b = &mut buf[..n as usize];
             self.nor.read(from, b).await?;
-            if b.iter().any(|&x| x != 0xFF) {
-                return Ok(false);
+            if let Some(k) = b.iter().position(|&x| x != 0xFF) {
+                return Ok(from + k as u32 / 4 * 4);
             }
             from += n;
         }
-        Ok(true)
+        Ok(to)
     }
 
-    async fn check(&mut self, at: u32, len: u16, crc: u32) -> Result<bool, Error<F::Error>> {
-        if len == DELETED {
-            return Ok(crc == 0);
-        }
-        Ok(self.crc_at(at + REC_HDR, len).await? == crc)
-    }
-
-    /// CRC-32 of the `len` bytes at absolute `at`, read piece by piece.
-    async fn crc_at(&mut self, at: u32, len: u16) -> Result<u32, Error<F::Error>> {
-        let mut c = 0xFFFF_FFFF;
+    /// The checksum of the record `h` at absolute `at`, read piece by piece.
+    async fn crc_at(&mut self, at: u32, h: Head) -> Result<u32, Error<F::Error>> {
+        let mut c = crc_start(h.key, h.len);
         let mut b = [0u8; PIECE];
         let mut done = 0;
-        while done < u32::from(len) {
-            let n = (u32::from(len) - done).min(PIECE as u32) as usize;
-            self.nor.read(at + done, &mut b[..n]).await?;
+        let len = h.data().unwrap_or(0);
+        while done < len {
+            let n = (len - done).min(PIECE as u32) as usize;
+            self.nor.read(at + REC_HDR + done, &mut b[..n]).await?;
             c = crc32_update(c, &b[..n]);
             done += n as u32;
         }
         Ok(!c)
     }
 
-    /// Index the record at `off` of the active sector as `key`'s newest.
-    /// A key beyond the index's `K` is not seen (only a store written with
-    /// a bigger index has one: module documentation).
-    fn put_index(&mut self, key: u16, off: u32, deleted: bool) {
-        let slot = Slot::new(key, off, deleted);
+    /// Index a record as `key`'s newest; one of the sector before only if
+    /// the active one has none. A key beyond the index's `K` is not seen
+    /// (only a store written with a bigger index has one: module
+    /// documentation).
+    fn put_index(&mut self, key: u16, at: u16) {
+        let slot = Slot { key, at };
         if let Some(s) = self.index[..self.n_keys].iter_mut().find(|s| s.key == key) {
-            *s = slot;
+            if s.before() || !slot.before() {
+                *s = slot;
+            }
         } else if self.n_keys < K {
             self.index[self.n_keys] = slot;
             self.n_keys += 1;
         }
     }
 
-    /// The data length of the record whose header is at absolute `at`
-    /// (read back from NOR: the index keeps no lengths). `None` if the
-    /// header no longer reads as a value the store wrote.
-    async fn len_at(&mut self, at: u32) -> Result<Option<u16>, Error<F::Error>> {
-        let mut b = [0u8; 4];
-        self.nor.read(at, &mut b).await?;
-        let len = u16::from_le_bytes([b[2], b[3]]);
-        Ok((usize::from(len) <= MAX_VALUE).then_some(len))
+    /// Absolute address of a slot's record.
+    fn at(&self, s: Slot) -> u32 {
+        let sector = if s.before() { self.before.unwrap_or(self.active) } else { self.active };
+        sector as u32 * SECTOR + s.off()
     }
 
-    /// Read a value; returns its length, or `None` if absent.
+    /// The header of a slot's record, if it still is what was indexed.
+    async fn head_of(&mut self, s: Slot) -> Result<Option<Head>, Error<F::Error>> {
+        let mut b = [0u8; REC_HDR as usize];
+        let at = self.at(s);
+        self.nor.read(at, &mut b).await?;
+        let h = Head::parse(&b);
+        let fits = h.data().is_some_and(|n| s.off() + REC_HDR + pad4(n) <= SECTOR);
+        Ok((h.key == s.key && h.len != DELETED && fits).then_some(h))
+    }
+
+    /// Read a value; returns its length, or `None` if absent. A value that
+    /// no longer has its checksum is not returned, but the one before it.
     pub async fn get(&mut self, key: u16, buf: &mut [u8]) -> Result<Option<usize>, Error<F::Error>> {
         self.refresh().await?;
-        let Some(s) = self.index[..self.n_keys].iter().find(|s| s.key == key).copied() else {
-            return Ok(None);
-        };
-        if s.deleted() {
-            return Ok(None);
+        for _ in 0..2 {
+            let Some(s) = self.index[..self.n_keys].iter().find(|s| s.key == key).copied() else {
+                return Ok(None);
+            };
+            if s.deleted() {
+                return Ok(None);
+            }
+            if let Some(h) = self.head_of(s).await? {
+                let at = self.at(s);
+                let n = usize::from(h.len);
+                if let Some(buf) = buf.get_mut(..n) {
+                    self.nor.read(at + REC_HDR, buf).await?;
+                    if !crc32_update(crc_start(h.key, h.len), buf) == h.crc {
+                        return Ok(Some(n));
+                    }
+                } else if self.crc_at(at, h).await? == h.crc {
+                    return Err(Error::BufferTooSmall);
+                }
+            }
+            // Damaged since the last scan: only what is still valid stays in the index.
+            self.scan().await?;
         }
-        let at = self.active as u32 * SECTOR + s.off();
-        let Some(len) = self.len_at(at).await? else { return Ok(None) };
-        let n = usize::from(len);
-        if buf.len() < n {
-            return Err(Error::BufferTooSmall);
-        }
-        self.nor.read(at + REC_HDR, &mut buf[..n]).await?;
-        Ok(Some(n))
+        Ok(None)
     }
 
     /// The keys that hold a value.
@@ -388,7 +486,9 @@ impl<F: Nor, const N: usize, const K: usize> Store<F, N, K> {
 
     async fn append(&mut self, key: u16, len: u16, value: &[u8]) -> Result<(), Error<F::Error>> {
         let need = REC_HDR + pad4(value.len() as u32);
-        if self.head + need > SECTOR {
+        let from = self.active as u32 * SECTOR + self.head;
+        // The room must still be empty: a bit that has flipped there would spoil the record.
+        if self.head + need > SECTOR || self.erased_to(from, from + need).await? != from + need {
             self.compact(need).await?;
         }
         let base = self.active as u32 * SECTOR;
@@ -399,12 +499,12 @@ impl<F: Nor, const N: usize, const K: usize> Store<F, N, K> {
         self.head = SECTOR;
         self.write_record(base + off, key, len, value).await?;
         self.head = off + need;
-        self.put_index(key, off, len == DELETED);
+        self.put_index(key, Slot::new(key, off, len == DELETED).at);
         Ok(())
     }
 
     async fn write_record(&mut self, at: u32, key: u16, len: u16, value: &[u8]) -> Result<(), Error<F::Error>> {
-        let crc = if len == DELETED { 0 } else { crc32(value) };
+        let crc = !crc32_update(crc_start(key, len), value);
         self.write_header(at, key, len, crc).await?;
         let mut chunk = [0xFFu8; PIECE];
         for (i, part) in value.chunks(PIECE).enumerate() {
@@ -447,71 +547,68 @@ impl<F: Nor, const N: usize, const K: usize> Store<F, N, K> {
         Ok(())
     }
 
-    /// Move live records into the next sector and retire the old one.
+    /// Move live records into the next sector.
     ///
     /// The index is not touched until the new sector is active; it is then
     /// rebuilt by scanning that sector (which drops the deletion markers).
     /// A NOR error part-way leaves the index on the old sector, which is
     /// also the active one in NOR.
     async fn compact(&mut self, need: u32) -> Result<(), Error<F::Error>> {
-        let old = self.active;
-        let obase = old as u32 * SECTOR;
-        let mut live = 0u32;
+        // Values damaged since the last scan give way to the ones before them.
+        self.scan().await?;
+        let (mut live, mut saved) = (0u32, 0u32);
         for i in 0..self.n_keys {
             let s = self.index[i];
-            if s.deleted() {
-                continue;
-            }
-            if let Some(len) = self.len_at(obase + s.off()).await? {
-                live += REC_HDR + pad4(u32::from(len));
+            if !s.deleted()
+                && let Some(n) = self.head_of(s).await?.and_then(Head::data)
+            {
+                *(if s.before() { &mut saved } else { &mut live }) += REC_HDR + pad4(n);
             }
         }
         if HDR + live + need > SECTOR {
             return Err(Error::Full);
         }
+        // Old values that stand in for damaged ones may not fit with everything else.
+        let all = HDR + live + saved + need <= SECTOR;
+        // From here on nothing more goes to the old sector: if the last write below fails, the new one may count
+        // all the same after a restart.
+        self.head = SECTOR;
+        let old = self.active;
         let next = (old + 1) % N;
         let seq = self.seq.wrapping_add(1);
-        // New sector: erase and write its header but keep it inactive
-        // (state erased) until all records are copied.
+        self.start_sector(next, seq).await?;
         let nbase = next as u32 * SECTOR;
-        self.nor.erase(nbase).await?;
-        self.erases += 1;
-        let mut h = [0xFFu8; 8];
-        h[0..4].copy_from_slice(&MAGIC.to_le_bytes());
-        h[4..8].copy_from_slice(&seq.to_le_bytes());
-        self.nor.program(nbase, &h).await?;
         let mut off = HDR;
         for i in 0..self.n_keys {
             let s = self.index[i];
-            if s.deleted() {
+            if s.deleted() || (s.before() && !all) {
                 continue;
             }
-            let at = obase + s.off();
-            let mut rh = [0u8; REC_HDR as usize];
-            self.nor.read(at, &mut rh).await?;
-            let len = u16::from_le_bytes([rh[2], rh[3]]);
-            let crc = word(&rh, 4);
-            // A value that no longer reads as it did at mount (bit rot) is
-            // not carried over: the next mount would refuse it as well.
-            if usize::from(len) > MAX_VALUE || self.crc_at(at + REC_HDR, len).await? != crc {
+            let Some(h) = self.head_of(s).await? else { continue };
+            let at = self.at(s);
+            if self.crc_at(at, h).await? != h.crc {
                 continue;
             }
-            let total = REC_HDR + pad4(u32::from(len));
+            let total = REC_HDR + pad4(u32::from(h.len));
             if off + total > SECTOR {
                 // The old sector read differently from the first pass:
                 // stay on it.
                 return Err(Error::Full);
             }
-            self.copy_record(at, nbase + off, s.key, len, crc).await?;
+            self.copy_record(at, nbase + off, h.key, h.len, h.crc).await?;
             off += total;
         }
-        // Activate the new sector, then retire the old one.
-        self.nor.program(nbase + 8, &STATE_ACTIVE.to_le_bytes()).await?;
+        self.nor.program(nbase + HDR - 4, &[0; 4]).await?;
         self.active = next;
+        self.before = Some(old);
         self.seq = seq;
-        self.scan().await?;
-        self.nor.program(obase + 8, &STATE_RETIRED.to_le_bytes()).await?;
-        Ok(())
+        self.scan().await
+    }
+
+    /// The driver, for what else the caller does with the same chip. Changing the store's own sectors is found out by
+    /// the checksums, but is not a good idea.
+    pub fn nor_mut(&mut self) -> &mut F {
+        &mut self.nor
     }
 
     /// Give the storage back (tests).

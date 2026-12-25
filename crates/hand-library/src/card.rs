@@ -1,4 +1,4 @@
-//! The library on a `orpheus-fs` volume: [`TagSource`] over one
+//! The library on a `hand-fs` volume: [`TagSource`] over one
 //! [`CardIo`] session (`hand_index::card`, whose [`CardIo::new_in`] with
 //! [`crate::LIBRARY_DIR`] is the library's [`crate::Storage`]).
 //!
@@ -9,9 +9,9 @@
 //! `open_dir(.., after)`, so a fresh `TagState` is always correct; keeping
 //! it only saves the re-open between steps.
 
+use hand_fs::{BlockDevice, DirCursor, DirEntry, File, Locator};
 use hand_index::card::{CardIo, FsError, is_dot, spin, src_entry};
 use hand_index::{DirSource, MAX_NAME, SrcEntry};
-use orpheus_fs::{BlockDevice, DirCursor, DirEntry, File, Locator};
 
 use crate::TagSource;
 
@@ -93,7 +93,7 @@ impl<D: BlockDevice> TagSource for CardTags<'_, '_, '_, '_, D> {
                 Some(l) => {
                     match spin(cx, vol.open_locator(l, e)) {
                         Ok(()) => {}
-                        Err(orpheus_fs::Error::NotFound) => return Ok(None),
+                        Err(hand_fs::Error::NotFound) => return Ok(None),
                         Err(x) => return Err(x),
                     }
                     match vol.dir_cursor(e) {
@@ -132,7 +132,7 @@ impl<D: BlockDevice> TagSource for CardTags<'_, '_, '_, '_, D> {
             self.st.last = None;
             self.io.with_vol(|vol, cx| match spin(cx, vol.open_locator(loc, e)) {
                 Ok(()) if !e.is_dir() => vol.open_entry(e).map(Some),
-                Ok(()) | Err(orpheus_fs::Error::NotFound) => Ok(None),
+                Ok(()) | Err(hand_fs::Error::NotFound) => Ok(None),
                 Err(x) => Err(x),
             })?
         };

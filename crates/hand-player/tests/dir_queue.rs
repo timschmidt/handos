@@ -1,14 +1,11 @@
-//! A queue built from a directory of a real FAT image (mkfs.fat), its
+//! A queue built from a directory of a FAT volume, its
 //! locators re-opened without a path walk, and a resume record that names
 //! the track.
 
-use std::path::PathBuf;
-use std::process::Command;
-
+use hand_fs::host::{blank, block_on};
+use hand_fs::{CacheSlot, DirEntry, FsKind, MountOptions, OpenMode, Volume};
 use hand_player::queue::queue_dir;
 use hand_player::{Actions, Command as Cmd, Config, Event, Key, Player, PlayerStore, TrackRef};
-use orpheus_fs::host::{FileDisk, block_on};
-use orpheus_fs::{CacheSlot, DirEntry, MountOptions, OpenMode, Volume};
 
 #[derive(Default)]
 struct Mem(std::collections::BTreeMap<u8, Vec<u8>>);
@@ -30,21 +27,9 @@ impl PlayerStore for Mem {
 
 #[test]
 fn directory_queue_and_locators() {
-    let have = Command::new("sh").args(["-c", "command -v mkfs.fat"]).output().is_ok_and(|o| o.status.success());
-    if !have {
-        panic!("this test needs mkfs.fat");
-    }
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hand-player");
-    let _ = std::fs::create_dir_all(&dir);
-    let img = dir.join("queue.img");
-    let f = std::fs::File::create(&img).unwrap();
-    f.set_len(16 << 20).unwrap();
-    drop(f);
-    assert!(Command::new("mkfs.fat").args(["-F", "16", "-i", "1234ABCD"]).arg(&img).output().unwrap().status.success());
-
     let names = ["01 Пролог.flac", "02 Song.MP3", "cover.jpg", "03 Long name for a wave file.wav", "notes.txt"];
     let mut cache = vec![CacheSlot::EMPTY; 8];
-    let dev = FileDisk::open(&img).unwrap();
+    let dev = blank(FsKind::Fat16, 4, 16 << 11);
     let mut vol = block_on(Volume::mount(dev, &mut cache, MountOptions::default())).unwrap();
     block_on(async {
         vol.create_dir("/music").await.unwrap();

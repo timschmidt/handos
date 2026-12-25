@@ -6,9 +6,10 @@
 //! pure state machine that the app drives with [`Input`]s (key edges from
 //! the key mapper, already turned into game buttons) and, for real-time
 //! games, fixed logic steps at [`STEP_HZ`] counted by a [`StepClock`] from
-//! the UI's ticks. Drawing is the app's; nothing here
-//! knows the screen, but Salvo's and Bricks' worlds still have the size of a
-//! 128 × 128 display.
+//! the UI's ticks. The rules know no screen, but Salvo's and Bricks' worlds
+//! are as large as the 240 × 264 px between the title bar and the command bar.
+//! [`view`] draws these two and takes touches; the other games are drawn by
+//! the app.
 //!
 //! * [`rng`]: the seedable generator every game draws from; a game started
 //!   with the same seed and fed the same inputs at the same steps is the
@@ -23,6 +24,7 @@
 //! * [`salvo`]: Salvo, the artillery duel.
 //! * [`bricks`]: Bricks, paddle, ball and bricks
 //!   (integer physics).
+//! * [`view`]: Bricks and Salvo on the screen, with `hand-ui`.
 //! * [`Session`] and [`Hub`]: the one game in RAM, the scores, and which
 //!   games have a save file; what the app's `GamesService` keeps.
 //!
@@ -40,6 +42,7 @@ pub mod save;
 pub mod scores;
 pub mod solitaire;
 pub mod tiles;
+pub mod view;
 
 pub use rng::Rng;
 pub use scores::{Outcome, Record, Scores};
@@ -200,7 +203,9 @@ pub enum Session {
 }
 
 /// Largest encoded save file ([`Session::encode`]).
-pub const SAVE_MAX: usize = 512;
+///
+/// The largest is Salvo's: a byte for each of 720 columns.
+pub const SAVE_MAX: usize = 1024;
 
 impl Session {
     /// The game's id, if any.
@@ -250,7 +255,7 @@ impl Session {
         s.decode_into(data, expect).then_some(s)
     }
 
-    /// [`Session::decode`] into this session, in place: Salvo's 680 bytes
+    /// [`Session::decode`] into this session, in place: Salvo's 1,024 bytes
     /// are never copied through the stack. False, and no game, if damaged.
     pub fn decode_into(&mut self, data: &[u8], expect: Option<u8>) -> bool {
         let ok = self.decode_inner(data, expect).is_some();
@@ -278,7 +283,7 @@ impl Session {
     }
 
     /// The other games, into this session (unchanged if damaged): a
-    /// returned `Session` would be a 680-byte temporary.
+    /// returned `Session` would be a 1,024-byte temporary.
     #[inline(never)]
     fn decode_small(&mut self, kind: u8, version: u8, r: &mut save::Reader<'_>) -> Option<()> {
         match (kind, version) {
@@ -400,7 +405,7 @@ mod tests {
         assert_eq!(steps_to_ms(1), 17);
     }
 
-    /// The app keeps one `Hub`: raise these only with a reason. Salvo is the largest: 384 columns of terrain,
+    /// The app keeps one `Hub`: raise these only with a reason. Salvo is the largest: 720 columns of terrain,
     /// four tanks, three shells.
     #[test]
     fn sizes() {
@@ -411,9 +416,9 @@ mod tests {
         assert!(size_of::<Scores>() <= 488, "Scores {}", size_of::<Scores>());
         assert!(size_of::<Bricks>() <= 344, "Bricks {}", size_of::<Bricks>());
         {
-            assert!(size_of::<Salvo>() <= 680, "Salvo {}", size_of::<Salvo>());
-            assert!(size_of::<Session>() <= 680, "Session {}", size_of::<Session>());
-            assert!(size_of::<Hub>() <= 1176, "Hub {}", size_of::<Hub>());
+            assert!(size_of::<Salvo>() <= 1024, "Salvo {}", size_of::<Salvo>());
+            assert!(size_of::<Session>() <= 1024, "Session {}", size_of::<Session>());
+            assert!(size_of::<Hub>() <= 1520, "Hub {}", size_of::<Hub>());
         }
     }
 

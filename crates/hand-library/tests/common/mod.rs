@@ -8,9 +8,9 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
+use hand_fs::Locator;
 use hand_index::{DirSource, FileName, SrcEntry, Storage};
 use hand_library::{Builder, Config, Error, Item, Library, List, Progress, Suspended, TagSource, TrackRef, sort_name};
-use orpheus_fs::Locator;
 
 // ------------------------------------------------------------- storage
 

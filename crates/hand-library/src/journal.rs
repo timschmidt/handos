@@ -31,10 +31,10 @@
 //! tests through [`append`]); a row cut by a power loss (its length
 //! running past the file's end) ends the journal there.
 
+use hand_fs::Locator;
 use hand_index::{Error, FileName, Storage};
 /// The name hash of a row (the file name's; as `TrackRef`s carry it).
 pub use hand_player::name_hash;
-use orpheus_fs::Locator;
 
 use crate::format::{rd16, rd32, rd64, wr16, wr32};
 

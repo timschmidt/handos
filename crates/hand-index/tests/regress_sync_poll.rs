@@ -12,14 +12,14 @@ struct SeesSync;
 impl Future for SeesSync {
     type Output = bool;
     fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<bool> {
-        Poll::Ready(orpheus_fs::SyncPoll::active())
+        Poll::Ready(hand_fs::SyncPoll::active())
     }
 }
 
 #[test]
 fn regress_spin_marks_a_synchronous_poller() {
     let mut cx = Context::from_waker(Waker::noop());
-    assert!(!orpheus_fs::SyncPoll::active());
+    assert!(!hand_fs::SyncPoll::active());
     assert!(hand_index::card::spin(&mut cx, SeesSync));
-    assert!(!orpheus_fs::SyncPoll::active(), "the mark ends with the poller");
+    assert!(!hand_fs::SyncPoll::active(), "the mark ends with the poller");
 }

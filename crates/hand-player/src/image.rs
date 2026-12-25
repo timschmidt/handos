@@ -36,8 +36,8 @@
 
 use core::ops::Range;
 
+use hand_fs::Locator;
 use hand_index::crc32_update;
-use orpheus_fs::Locator;
 
 use crate::store::{AUTO_MARKS_LEN, AutoMarks, BOOKMARKS_LEN, Bookmark, Bookmarks, Key, PlayerStore, RECORD_LEN};
 

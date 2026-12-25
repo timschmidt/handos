@@ -34,13 +34,13 @@
 
 use core::cmp::Ordering;
 
+use hand_fs::Locator;
 use hand_index::names::{EntryKind, is_hidden_name, kind_of};
 use hand_index::{Error, ExtSort, FileName, Signature, SrcEntry, Storage};
 use hand_player::name_hash;
 use hand_tags::text::CodePage;
 use hand_tags::window::{Budget, ReadAt, read_budgeted};
 use hand_tags::{Opts, Tags};
-use orpheus_fs::Locator;
 
 use crate::collate;
 use crate::format::{

@@ -36,9 +36,7 @@ impl CacheFile for Mem {
 ///
 /// The first byte picks the feeding (whole buffer, or a simulated ring
 /// refilled in steps), the arena size and the placement; the rest is the
-/// picture. Seeds: the pictures from `cargo test -p hand-image` in
-/// `target/tmp/hand-image/data-*/` (prefix each with one byte, or not: any
-/// byte is a valid selector).
+/// picture. Seeds: `tests/fuzz_corpus.rs`.
 pub fn decode(data: &[u8]) {
     let Some((&sel, pic)) = data.split_first() else { return };
     let arena_size = [104 * 1024, 40 * 1024, 12 * 1024, 3 * 1024][usize::from(sel & 3)];

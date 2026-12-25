@@ -11,11 +11,6 @@ fn lcg(seed: &mut u64) -> u64 {
     *seed >> 33
 }
 
-/// Pictures small enough to mutate many times.
-fn small_cases() -> Vec<Case> {
-    cases().into_iter().filter(|c| c.data.len() < 300_000).collect()
-}
-
 #[test]
 fn truncated_everywhere() {
     for c in small_cases() {

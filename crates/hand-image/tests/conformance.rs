@@ -49,6 +49,10 @@ fn check(c: &Case, cap: &Capture) -> f64 {
 }
 
 #[test]
+#[cfg_attr(
+    not(feature = "tools"),
+    ignore = "needs python3 with numpy and Pillow, ImageMagick, cjpeg and ffmpeg; add --features tools"
+)]
 fn full_size_matches_reference() {
     let mut report = String::from("\nfile                       size        delivered   arena B   PSNR dB\n");
     for c in cases() {
@@ -78,6 +82,10 @@ fn full_size_matches_reference() {
 }
 
 #[test]
+#[cfg_attr(
+    not(feature = "tools"),
+    ignore = "needs python3 with numpy and Pillow, ImageMagick, cjpeg and ffmpeg; add --features tools"
+)]
 fn jpeg_every_scale() {
     let mut report =
         String::from("\nfile                        1/1    1/2    1/4    1/8  (PSNR dB vs box-filtered reference)\n");
@@ -105,6 +113,10 @@ fn jpeg_every_scale() {
 }
 
 #[test]
+#[cfg_attr(
+    not(feature = "tools"),
+    ignore = "needs python3 with numpy and Pillow, ImageMagick, cjpeg and ffmpeg; add --features tools"
+)]
 fn adam7_levels() {
     for c in cases().iter().filter(|c| c.name.starts_with("p_i_")) {
         for l in [1u32, 2, 4, 8] {
@@ -121,6 +133,10 @@ fn adam7_levels() {
 }
 
 #[test]
+#[cfg_attr(
+    not(feature = "tools"),
+    ignore = "needs python3 with numpy and Pillow, ImageMagick, cjpeg and ffmpeg; add --features tools"
+)]
 fn ring_and_trickle_give_the_same_rows() {
     for c in cases() {
         if c.data.len() > 3_000_000 {
@@ -142,6 +158,10 @@ fn ring_and_trickle_give_the_same_rows() {
 }
 
 #[test]
+#[cfg_attr(
+    not(feature = "tools"),
+    ignore = "needs python3 with numpy and Pillow, ImageMagick, cjpeg and ffmpeg; add --features tools"
+)]
 fn sink_stop_ends_decoding() {
     for c in cases() {
         let mut cap = Capture { stop_after: Some(3), ..Default::default() };
@@ -152,6 +172,10 @@ fn sink_stop_ends_decoding() {
 }
 
 #[test]
+#[cfg_attr(
+    not(feature = "tools"),
+    ignore = "needs python3 with numpy and Pillow, ImageMagick, cjpeg and ffmpeg; add --features tools"
+)]
 fn small_arena_reports_its_need() {
     for c in cases() {
         let mut cap = Capture::default();

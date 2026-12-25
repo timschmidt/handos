@@ -201,7 +201,7 @@ fn cfg() -> Config {
     Config { kinds: [Kind::Human, Kind::Human, Kind::Easy, Kind::Easy], ..Config::DEFAULT }
 }
 
-/// Every style, width, roughness and relief: heights within 2 ..= TOP,
+/// Every style, width, roughness and relief: heights within 4 ..= TOP,
 /// nothing beyond the world, tanks on flat pads above any water, apart.
 #[test]
 fn terrain_within_the_world() {
@@ -215,16 +215,16 @@ fn terrain_within_the_world() {
                         g.check().unwrap();
                         let w = usize::from(WIDTHS[usize::from(width)]);
                         assert_eq!(g.heights().len(), w);
-                        assert!(g.heights().iter().all(|&h| (2..=TOP).contains(&h)), "{style:?}");
+                        assert!(g.heights().iter().all(|&h| (4..=TOP).contains(&h)), "{style:?}");
                         let mut xs: Vec<i16> = g.tanks().iter().map(|t| t.x).collect();
                         xs.sort_unstable();
                         for p in xs.windows(2) {
-                            assert!(p[1] - p[0] >= 8, "{style:?} {w}: tanks too close {xs:?}");
+                            assert!(p[1] - p[0] >= 16, "{style:?} {w}: tanks too close {xs:?}");
                         }
                         for t in g.tanks() {
                             let x = i32::from(t.x);
                             let h = g.height(x);
-                            assert!((x - 3..=x + 3).all(|c| g.height(c) == h), "flat pad");
+                            assert!((x - 6..=x + 6).all(|c| g.height(c) == h), "flat pad");
                             assert_eq!(t.y_px(), i16::from(h));
                             assert!(g.water() == 0 || h > g.water(), "above the water");
                         }
@@ -311,9 +311,9 @@ fn flat(c: Config, h: u8) -> Salvo {
 #[test]
 fn craters_only_lower_the_ground() {
     let c = Config { wind: 0, width: 2, ..cfg() };
-    let mut g = flat(c, 40);
-    g.place(0, 30);
-    g.place(1, 200);
+    let mut g = flat(c, 80);
+    g.place(0, 60);
+    g.place(1, 400);
     // Straight up: it comes down near the shooter, a crater, damage to it.
     let before: Vec<u8> = g.heights().to_vec();
     g.force_turn(0);
@@ -324,18 +324,18 @@ fn craters_only_lower_the_ground() {
     assert!(g.tanks()[0].health < 100, "its own shell hurts");
     // A blast below the surface: each column loses exactly the cut, the
     // dirt above it falls in.
-    let mut g = flat(c, 40);
-    g.place(0, 20);
-    g.place(1, 230);
-    g.explode_at(100, 30, Weapon::Heavy as u8);
+    let mut g = flat(c, 80);
+    g.place(0, 40);
+    g.place(1, 430);
+    g.explode_at(200, 60, Weapon::Heavy as u8);
     let r = i32::from(SPECS[1].radius);
-    for x in 80..120 {
-        let dx: i32 = x - 100;
+    for x in 160..240 {
+        let dx: i32 = x - 200;
         let want = if dx.abs() > r {
-            40
+            80
         } else {
             let dy = salvo::isqrt((r * r - dx * dx) as u32) as i32;
-            40 - (40.min(30 + dy) - (30 - dy).max(0))
+            80 - (80.min(60 + dy) - (60 - dy).max(0))
         };
         assert_eq!(i32::from(g.height(x)), want, "column {x}");
     }
@@ -345,19 +345,19 @@ fn craters_only_lower_the_ground() {
 fn fall_damage_past_the_free_drop() {
     for fall in [true, false] {
         let c = Config { wind: 0, fall_damage: fall, health: 100, ..cfg() };
-        let mut g = flat(c, 60);
-        g.place(0, 20);
-        g.place(1, 200);
-        // The ground under tank 1 gone 20 px down; it falls when the next
+        let mut g = flat(c, 120);
+        g.place(0, 40);
+        g.place(1, 400);
+        // The ground under tank 1 gone 40 px down; it falls when the next
         // shot settles.
         let mut h = g.heights().to_vec();
-        h[190..=210].fill(40);
+        h[380..=420].fill(80);
         g.set_heights(&h);
-        assert_eq!(g.tanks()[1].y_px(), 60, "floating until the turn settles");
+        assert_eq!(g.tanks()[1].y_px(), 120, "floating until the turn settles");
         g.force_turn(0);
         shoot(&mut g, 135, 300, 0);
         let t = g.tanks()[1];
-        assert_eq!(t.y_px(), 40);
+        assert_eq!(t.y_px(), 80);
         if fall {
             assert!((60..=72).contains(&t.health), "fall damage {}", 100 - t.health);
             assert!(g.tanks()[0].score == 0, "a fall scores for nobody");
@@ -371,9 +371,9 @@ fn fall_damage_past_the_free_drop() {
 fn weapons_do_what_they_say() {
     let c = Config { wind: 0, width: 2, health: 200, ..cfg() };
     let base = {
-        let mut g = flat(c, 30);
-        g.place(0, 20);
-        g.place(1, 240);
+        let mut g = flat(c, 60);
+        g.place(0, 40);
+        g.place(1, 460);
         g
     };
     // Each weapon fired at 45° with the same power.
@@ -385,17 +385,17 @@ fn weapons_do_what_they_say() {
     };
     let shell = land(Weapon::Shell);
     let heavy = land(Weapon::Heavy);
-    let removed = |g: &Salvo| g.heights().iter().map(|&h| u32::from(30 - h.min(30))).sum::<u32>();
-    let added = |g: &Salvo| g.heights().iter().map(|&h| u32::from(h.saturating_sub(30))).sum::<u32>();
-    assert!(removed(&shell) > 50, "a crater");
+    let removed = |g: &Salvo| g.heights().iter().map(|&h| u32::from(60 - h.min(60))).sum::<u32>();
+    let added = |g: &Salvo| g.heights().iter().map(|&h| u32::from(h.saturating_sub(60))).sum::<u32>();
+    assert!(removed(&shell) > 200, "a crater");
     assert!(removed(&heavy) > removed(&shell) * 3 / 2, "a bigger crater");
     let dirt = land(Weapon::Dirt);
-    assert!(added(&dirt) > 100 && removed(&dirt) == 0, "a mound");
+    assert!(added(&dirt) > 400 && removed(&dirt) == 0, "a mound");
     let digger = land(Weapon::Digger);
     let deepest = |g: &Salvo| g.heights().iter().copied().min().unwrap_or(0);
     assert!(deepest(&digger) < deepest(&shell), "a trench deeper than a crater");
     let cluster = land(Weapon::Cluster);
-    let holes = cluster.heights().windows(2).filter(|w| w[0] == 30 && w[1] < 30).count();
+    let holes = cluster.heights().windows(2).filter(|w| w[0] == 60 && w[1] < 60).count();
     assert!(holes >= 2, "bomblets: several craters, {holes}");
     let smoke = land(Weapon::Smoke);
     assert_eq!(removed(&smoke), 0);
@@ -404,7 +404,7 @@ fn weapons_do_what_they_say() {
     // lands.
     let mut g = base.clone();
     let w = usize::from(g.width());
-    let slope: Vec<u8> = (0..w).map(|x| (90 - (x * 60 / w)) as u8).collect();
+    let slope: Vec<u8> = (0..w).map(|x| (180 - (x * 120 / w)) as u8).collect();
     g.set_heights(&slope);
     g.force_turn(0);
     let mut rolled = false;
@@ -439,7 +439,7 @@ fn tanks_sink_in_water() {
     assert!(g.water() > 0);
     let x = g.tanks()[1].x;
     let mut h = g.heights().to_vec();
-    for c in (x - 6)..=(x + 6) {
+    for c in (x - 12)..=(x + 12) {
         h[c as usize] = 1;
     }
     g.set_heights(&h);
@@ -561,9 +561,9 @@ fn expert_sees_gusts_others_do_not() {
 fn simulate_matches_the_flight() {
     // The search's simulation and the real flight are the same physics.
     let c = Config { wind: 12, gusts: false, ..cfg() };
-    let mut g = flat(c, 30);
-    g.place(0, 20);
-    g.place(1, 240);
+    let mut g = flat(c, 60);
+    g.place(0, 40);
+    g.place(1, 460);
     g.force_turn(0);
     let w = g.wind().0;
     let s = g.launch(0, 50, 400, 0);
@@ -580,7 +580,7 @@ fn simulate_matches_the_flight() {
     }
     let (Hit::Ground(x, _) | Hit::Tank(_, x, _)) = hit else { panic!("{hit:?}") };
     let (lx, _) = last.unwrap();
-    assert!((lx - x).abs() < 1.5, "simulated {x}, flew to {lx}");
+    assert!((lx - x).abs() < 3.0, "simulated {x}, flew to {lx}");
 }
 
 #[test]
@@ -640,6 +640,62 @@ fn keys_aim_and_menu() {
     g.input(Input::Release(Button::Ok));
     assert!(g.overview());
     assert_eq!(g.phase(), Phase::Aim, "a long OK does not fire");
+}
+
+/// The barrel points at the finger and the distance is the power; the screen
+/// buttons do what the keys do.
+#[test]
+fn aim_and_choose_by_touch() {
+    let mut g = Salvo::new(Config { kinds: [Kind::Human, Kind::Easy, Kind::Easy, Kind::Easy], ..Config::DEFAULT }, 4);
+    g.force_turn(0);
+    g.set_wind(0);
+    let (px, py) = (g.pivot(0).0 as i32, g.pivot(0).1 as i32);
+    let reach = f64::from(salvo::POINT_REACH);
+    for deg in (0..=180).step_by(5) {
+        for part in [0.5, 0.9, 1.5] {
+            let (s, c) = f64::from(deg).to_radians().sin_cos();
+            let (dx, dy) = ((c * part * reach).round() as i32, (s * part * reach).round() as i32);
+            g.point(px + dx, py + dy);
+            g.check().unwrap();
+            let t = g.tanks()[0];
+            assert!((i32::from(t.angle) - deg).abs() <= 1, "{deg}: {}", t.angle);
+            let want = (part * 1000.0).min(1000.0);
+            assert!((f64::from(t.power) - want).abs() <= 20.0, "{part}: {}", t.power);
+        }
+    }
+    // Below the tank it aims level, on its side; on the tank it changes nothing.
+    g.point(px - 60, py - 100);
+    assert_eq!(g.tanks()[0].angle, 180);
+    let before = g.tanks()[0];
+    g.point(px + 2, py + 1);
+    g.point(px, py);
+    assert_eq!(g.tanks()[0], before);
+    g.point(i32::MIN, i32::MAX);
+    g.check().unwrap();
+
+    // Weapons: only from the open list, only what is in stock.
+    assert!(!g.choose(1));
+    g.open_menu();
+    assert!(!g.choose(200) && g.menu().is_some());
+    assert!(g.choose(Weapon::Heavy as u8) && g.menu().is_none());
+    assert_eq!(g.tanks()[0].weapon, Weapon::Heavy as u8);
+
+    // Looking around, then the shot brings the view back.
+    g.look_by(i32::MIN);
+    assert_eq!(g.camera(), 0);
+    g.look_by(i32::MAX);
+    assert_eq!(i32::from(g.camera()) + 240, i32::from(g.width()));
+    g.step();
+    assert_eq!(i32::from(g.camera()) + 240, i32::from(g.width()), "the view stays");
+    g.set_aim(0, 90, 300);
+    assert!(g.shoot().fired);
+    assert!(!g.shoot().fired, "one shot a turn");
+    for _ in 0..60 {
+        g.step();
+    }
+    let x = i32::from(g.tanks()[0].x);
+    let cam = i32::from(g.camera());
+    assert!((cam..cam + 240).contains(&x), "the view follows the shell again");
 }
 
 #[test]
@@ -752,7 +808,7 @@ fn deterministic_and_pinned() {
     assert_eq!(ca, PINNED, "the game changed: if on purpose, pin {ca:#010x}");
 }
 
-const PINNED: u32 = 0xce76_c783;
+const PINNED: u32 = 0x9352_90ec;
 
 /// A scripted game's checksum: the save files every 500 steps, each
 /// without its trailing CRC (a CRC-32 over data followed by its own CRC is
@@ -787,7 +843,7 @@ fn widths_and_view() {
         let g = Salvo::new(c, 1);
         assert_eq!(g.width(), w);
         assert!(usize::from(w) <= MAX_W);
-        assert!(g.camera() >= 0 && i32::from(g.camera()) + 128 <= i32::from(w));
+        assert!(g.camera() >= 0 && i32::from(g.camera()) + 240 <= i32::from(w));
     }
     const { assert!(POWER_MAX == 1000 && BLAST_STEPS > 0) };
 }

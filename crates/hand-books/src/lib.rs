@@ -13,7 +13,7 @@
 //!   the reader's font metrics; [`files`]: the page index, contents,
 //!   position and bookmark, and library files under `/.handos/`.
 //! * [`shelf`]: the Books app's model and its card work in bounded steps
-//!   over `orpheus-fs` (scan, convert, lay out, read windows), for the
+//!   over `hand-fs` (scan, convert, lay out, read windows), for the
 //!   firmware's card task and the simulator alike.
 
 #![no_std]

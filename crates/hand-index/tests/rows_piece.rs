@@ -10,16 +10,14 @@
 //!
 //! `measure_rows_piece` prints the table (`--ignored --nocapture`).
 
-use std::path::PathBuf;
-use std::process::Command;
 use std::task::Poll;
 
+use hand_fs::host::{SparseDisk, blank, block_on};
+use hand_fs::{CacheSlot, DirCursor, DirEntry, FsKind, MountOptions, OpenMode, Volume, WalkCache};
 use hand_index::card::{CardIo, Handles, Mode, Place};
 use hand_index::{Builder, FileName, Index, Locator, Progress, Row, SortBy, Spec};
-use orpheus_fs::host::{RamDisk, block_on};
-use orpheus_fs::{CacheSlot, DirCursor, DirEntry, MountOptions, OpenMode, Volume, WalkCache};
 
-type Vol<'c> = Volume<'c, RamDisk>;
+type Vol<'c> = Volume<'c, SparseDisk>;
 
 const SPEC: Spec = Spec { sort: SortBy::Name, show_hidden: false, audio_only: false, images_only: false };
 const ROW0: Row = Row {
@@ -31,34 +29,13 @@ const ROW0: Row = Row {
     hidden: false,
 };
 
-fn have(tool: &str) -> bool {
-    Command::new("sh").arg("-c").arg(format!("command -v {tool}")).output().is_ok_and(|o| o.status.success())
+/// An empty card in memory: exFAT, or FAT32 with clusters of one sector.
+fn image(exfat: bool) -> SparseDisk {
+    let (kind, cluster) = if exfat { (FsKind::ExFat, 64) } else { (FsKind::Fat32, 1) };
+    blank(kind, cluster, 40 << 11)
 }
 
-fn image(exfat: bool) -> Option<RamDisk> {
-    let tool = if exfat { "mkfs.exfat" } else { "mkfs.fat" };
-    if !have(tool) {
-        panic!("this test needs {tool}");
-    }
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hand-index-rows-piece");
-    std::fs::create_dir_all(&dir).unwrap();
-    let p = dir.join(format!("{}-{:?}.img", if exfat { "exfat" } else { "fat32" }, std::thread::current().id()));
-    let f = std::fs::File::create(&p).unwrap();
-    f.set_len(64 << 20).unwrap();
-    drop(f);
-    let mut c = Command::new(tool);
-    if exfat {
-        c.args(["-q", "-c", "32768"]);
-    } else {
-        c.args(["-F", "32", "-s", "1"]);
-    }
-    assert!(c.arg(&p).output().unwrap().status.success());
-    let d = RamDisk::from_bytes(std::fs::read(&p).unwrap());
-    let _ = std::fs::remove_file(&p);
-    Some(d)
-}
-
-fn mount<'c>(disk: RamDisk, cache: &'c mut [CacheSlot], walks: &'c mut WalkCache) -> Vol<'c> {
+fn mount<'c>(disk: SparseDisk, cache: &'c mut [CacheSlot], walks: &'c mut WalkCache) -> Vol<'c> {
     let opts = MountOptions { read_only: false, write_prefix: None, partition: None };
     let mut v = block_on(Volume::mount(disk, cache, opts)).expect("mount");
     v.set_walk_cache(walks);
@@ -74,8 +51,8 @@ fn track(i: usize) -> String {
 /// `per_shard` other index files in each of the 16 shards, and an art and
 /// a library file (other users of the walk cache). Returns the disk and
 /// the album's index.
-fn card(exfat: bool, roots: usize, tracks: usize, per_shard: usize) -> Option<(RamDisk, Index)> {
-    let disk = image(exfat)?;
+fn card(exfat: bool, roots: usize, tracks: usize, per_shard: usize) -> (SparseDisk, Index) {
+    let disk = image(exfat);
     let mut cache = vec![CacheSlot::EMPTY; 8];
     let mut walks = WalkCache::EMPTY;
     let mut vol = mount(disk, &mut cache, &mut walks);
@@ -111,7 +88,7 @@ fn card(exfat: bool, roots: usize, tracks: usize, per_shard: usize) -> Option<(R
     assert_eq!(ix.count() as usize, tracks);
     let (d, r) = block_on(vol.unmount());
     r.unwrap();
-    Some((d, ix))
+    (d, ix)
 }
 
 fn album(vol: &mut Vol<'_>) -> DirCursor {
@@ -171,7 +148,7 @@ fn session<R>(
     vol: &mut Vol<'_>,
     f: FileName,
     at: &mut Option<Place>,
-    g: impl FnOnce(&CardIo<'_, '_, '_, RamDisk>) -> R,
+    g: impl FnOnce(&CardIo<'_, '_, '_, SparseDisk>) -> R,
 ) -> R {
     let mut h = Handles::new();
     let mut g = Some(g);
@@ -255,7 +232,7 @@ fn measure_rows_piece() {
     println!("first operation of a piece (index file opened + 4 rows read) / one row (its entry by locator)");
     for exfat in [false, true] {
         for (roots, per_shard) in [(50, 4), (400, 4), (400, 60), (1000, 60)] {
-            let Some((disk, ix)) = card(exfat, roots, 300, per_shard) else { continue };
+            let (disk, ix) = card(exfat, roots, 300, per_shard);
             let mut cache = vec![CacheSlot::EMPTY; 8];
             let mut walks = WalkCache::EMPTY;
             let mut vol = mount(disk, &mut cache, &mut walks);
@@ -295,7 +272,7 @@ fn measure_rows_piece() {
 #[test]
 fn regress_later_rows_pieces_do_no_path_lookup() {
     for exfat in [false, true] {
-        let Some((disk, ix)) = card(exfat, 400, 300, 60) else { continue };
+        let (disk, ix) = card(exfat, 400, 300, 60);
         let mut cache = vec![CacheSlot::EMPTY; 8];
         let mut walks = WalkCache::EMPTY;
         let mut vol = mount(disk, &mut cache, &mut walks);
@@ -329,22 +306,26 @@ fn regress_later_rows_pieces_do_no_path_lookup() {
 
 /// Patch the volume serial in the boot sector (another card with the same
 /// files).
-fn other_serial(mut d: RamDisk, exfat: bool) -> RamDisk {
+fn other_serial(mut d: SparseDisk, exfat: bool) -> SparseDisk {
     let at = if exfat { 100 } else { 67 };
-    for b in &mut d.data[at..at + 4] {
+    let mut boot = d.sector(0);
+    for b in &mut boot[at..at + 4] {
         *b ^= 0x5A;
     }
+    d.set_sector(0, &boot);
     if exfat {
         // The boot checksum (sectors 0..=10) fills sector 11.
         let mut sum: u32 = 0;
-        for (j, &b) in d.data[..11 * 512].iter().enumerate() {
+        for (j, b) in (0..11).flat_map(|i| d.sector(i)).enumerate() {
             if !matches!(j, 106 | 107 | 112) {
                 sum = sum.rotate_right(1).wrapping_add(u32::from(b));
             }
         }
-        for w in d.data[11 * 512..12 * 512].as_chunks_mut::<4>().0 {
+        let mut last = [0; 512];
+        for w in last.as_chunks_mut::<4>().0 {
             w.copy_from_slice(&sum.to_le_bytes());
         }
+        d.set_sector(11, &last);
     }
     d
 }
@@ -356,7 +337,7 @@ fn other_serial(mut d: RamDisk, exfat: bool) -> RamDisk {
 #[test]
 fn a_kept_place_is_revalidated() {
     for exfat in [false, true] {
-        let Some((disk, ix)) = card(exfat, 60, 40, 8) else { continue };
+        let (disk, ix) = card(exfat, 60, 40, 8);
         let mut cache = vec![CacheSlot::EMPTY; 8];
         let mut walks = WalkCache::EMPTY;
         let mut vol = mount(disk, &mut cache, &mut walks);

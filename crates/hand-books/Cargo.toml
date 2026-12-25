@@ -8,11 +8,15 @@ repository.workspace = true
 rust-version.workspace = true
 publish = false
 
+[features]
+# Tests that need fsck; see hand-testkit.
+tools = []
+
 [dependencies]
-orpheus-fs = { path = "../orpheus-fs" }
+hand-fs = { path = "../hand-fs" }
 
 [dev-dependencies]
-orpheus-fs = { path = "../orpheus-fs", features = ["std"] }
+hand-fs = { path = "../hand-fs", features = ["std"] }
 # Reference compressor for the inflate and EPUB tests (host only).
 flate2 = "1"
 hand-testkit = { path = "../hand-testkit" }

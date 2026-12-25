@@ -4,54 +4,28 @@
 //! resume in the middle, query, rebuild after a change, and leave a clean
 //! file system; the volume is mounted with the player's `/.handos` write prefix.
 
-use std::path::PathBuf;
-use std::process::Command;
 use std::task::Poll;
 
+use hand_fs::host::{SparseDisk, blank, block_on};
+use hand_fs::{CacheSlot, DirCursor, DirEntry, FsKind, MountOptions, OpenMode, Volume};
 use hand_index::card::{CardIo, Handles, Mode, is_dot, src_entry};
 use hand_index::{
     Builder, FileName, Index, Locator, Progress, Signature, SortBy, Spec, Suspended, letter_of, natural_cmp,
 };
-use orpheus_fs::host::{RamDisk, block_on};
-use orpheus_fs::{CacheSlot, DirCursor, DirEntry, MountOptions, OpenMode, Volume};
 
-type Vol<'c> = Volume<'c, RamDisk>;
+type Vol<'c> = Volume<'c, SparseDisk>;
 
-fn have(tool: &str) -> bool {
-    Command::new("sh").arg("-c").arg(format!("command -v {tool}")).output().is_ok_and(|o| o.status.success())
+/// An empty card in memory: exFAT, or FAT32 with clusters of one sector.
+fn image(exfat: bool) -> SparseDisk {
+    let (kind, cluster) = if exfat { (FsKind::ExFat, 8) } else { (FsKind::Fat32, 1) };
+    blank(kind, cluster, 40 << 11)
 }
 
-fn image(exfat: bool) -> Option<RamDisk> {
-    let tool = if exfat { "mkfs.exfat" } else { "mkfs.fat" };
-    if !have(tool) {
-        panic!("this test needs {tool}");
+/// With the feature `tools` a program that shares no code with ours looks for faults.
+fn fsck(disk: &SparseDisk, exfat: bool) {
+    if cfg!(feature = "tools") {
+        hand_testkit::tools::fsck(exfat, |path| disk.save(path).unwrap());
     }
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hand-index-card");
-    std::fs::create_dir_all(&dir).unwrap();
-    let p = dir.join(if exfat { "exfat.img" } else { "fat32.img" });
-    let f = std::fs::File::create(&p).unwrap();
-    f.set_len(64 << 20).unwrap();
-    drop(f);
-    let mut c = Command::new(tool);
-    if exfat {
-        c.args(["-q", "-c", "4096"]);
-    } else {
-        c.args(["-F", "32", "-s", "1"]);
-    }
-    assert!(c.arg(&p).output().unwrap().status.success());
-    Some(RamDisk::from_bytes(std::fs::read(&p).unwrap()))
-}
-
-fn fsck(disk: &RamDisk, exfat: bool) {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hand-index-card");
-    let p = dir.join(if exfat { "check-exfat.img" } else { "check-fat32.img" });
-    std::fs::write(&p, &disk.data).unwrap();
-    let tool = if exfat { "fsck.exfat" } else { "fsck.fat" };
-    if !have(tool) {
-        return;
-    }
-    let o = Command::new(tool).arg("-n").arg(&p).output().unwrap();
-    assert!(o.status.success(), "{tool}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
 }
 
 fn names() -> Vec<(String, bool)> {
@@ -68,13 +42,13 @@ fn names() -> Vec<(String, bool)> {
     v
 }
 
-fn mount(disk: RamDisk, cache: &mut [CacheSlot], prefix: bool) -> Vol<'_> {
+fn mount(disk: SparseDisk, cache: &mut [CacheSlot], prefix: bool) -> Vol<'_> {
     let opts = MountOptions { read_only: false, write_prefix: prefix.then_some("/.handos"), partition: None };
     block_on(Volume::mount(disk, cache, opts)).expect("mount")
 }
 
 /// Create `/music` with the test names (without the write prefix).
-fn populate(disk: RamDisk, list: &[(String, bool)]) -> RamDisk {
+fn populate(disk: SparseDisk, list: &[(String, bool)]) -> SparseDisk {
     let mut cache = vec![CacheSlot::EMPTY; 8];
     let mut vol = mount(disk, &mut cache, false);
     block_on(async {
@@ -135,7 +109,7 @@ fn slot(
     r
 }
 
-fn query<R>(vol: &mut Vol<'_>, f: impl FnOnce(&CardIo<'_, '_, '_, RamDisk>) -> R) -> R {
+fn query<R>(vol: &mut Vol<'_>, f: impl FnOnce(&CardIo<'_, '_, '_, SparseDisk>) -> R) -> R {
     let mut h = Handles::new();
     let mut f = Some(f);
     block_on(std::future::poll_fn(|cx| {
@@ -197,7 +171,7 @@ fn expected(list: &[(String, bool)]) -> Vec<String> {
 }
 
 fn scenario(exfat: bool) {
-    let Some(disk) = image(exfat) else { return };
+    let disk = image(exfat);
     let mut list = names();
     let disk = populate(disk, &list);
     let mut cache = vec![CacheSlot::EMPTY; 8];

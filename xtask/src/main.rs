@@ -1,6 +1,8 @@
 //! `cargo xtask <command>`: everything a developer runs.
 mod gate;
+mod licences;
 mod maps;
+mod sign;
 
 const HELP: &str = "\
 cargo xtask gate                      every check a change must pass
@@ -19,6 +21,13 @@ cargo xtask maps time FILE.hmap [--tiles N]
 cargo xtask maps serve FOLDER [--port N]
                                       offer its .hmap and .pmtiles files to devices on
                                       the local network
+cargo xtask licences [--check]        list the firmware's parts and their licences for the
+                                      About screen (needs the device's compiler)
+cargo xtask sign new-key FILE         make the private key that signs updates, outside
+                                      every git repository, and show the public one
+cargo xtask sign public-key FILE      show the public key again
+cargo xtask sign image IN.bin OUT.hup --key FILE --build N --version TEXT
+                                      make an update file from a firmware image
 ";
 
 fn main() -> anyhow::Result<()> {
@@ -27,6 +36,8 @@ fn main() -> anyhow::Result<()> {
     match args.split_first() {
         Some((&"gate", [])) => gate::run(),
         Some((&"maps", rest)) => maps::run(rest),
+        Some((&"licences", rest)) => licences::run(rest),
+        Some((&"sign", rest)) => sign::run(rest),
         None | Some((&"help", _)) => {
             print!("{HELP}");
             Ok(())

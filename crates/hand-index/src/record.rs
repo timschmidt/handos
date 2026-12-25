@@ -4,7 +4,7 @@ use core::cmp::Ordering;
 
 use crate::SortBy;
 use crate::names::{EntryKind, natural_cmp};
-use orpheus_fs::Locator;
+use hand_fs::Locator;
 
 use crate::Spec;
 use crate::key::{KeyPrefix, PREFIX, prefix_cmp};

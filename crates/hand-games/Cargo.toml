@@ -7,6 +7,9 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[dependencies]
+hand-ui = { path = "../hand-ui" }
+
 [dev-dependencies]
 hand-testkit = { path = "../hand-testkit" }
 proptest = { version = "1.11", default-features = false, features = ["std"] }

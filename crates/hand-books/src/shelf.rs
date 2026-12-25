@@ -21,7 +21,7 @@
 //! the open book's files, a 1 KiB I/O buffer and a directory entry, which
 //! keep the step's future small).
 
-use orpheus_fs::{BlockDevice, DirCursor, DirEntry, File, OpenMode, Volume};
+use hand_fs::{BlockDevice, DirCursor, DirEntry, File, OpenMode, Volume};
 
 use crate::convert::{Converter, Format, MetaReader};
 use crate::epub::{Epub, Step, Store, Table};

@@ -12,12 +12,12 @@
 //! * nothing outside the target slot is ever erased or written, so the
 //!   running firmware stays whole;
 //! * the caller gets a [`Verified`] only after the whole image was read back
-//!   from flash and matched the signed hash. Selecting the slot for the next
-//!   start (the bootloader's own data, which the board code writes) must ask
-//!   for one.
+//!   from flash and matched the signed hash. [`boot`] asks for one before it
+//!   selects the slot for the next start.
 //!
 //! Until that selection the old firmware starts; an update that was cut off
-//! begins again from the start.
+//! begins again from the start. After it the new firmware has one start to
+//! prove itself; [`boot`] tells how.
 //!
 //! Header, little-endian:
 //!
@@ -38,11 +38,15 @@
 #[cfg(test)]
 extern crate std;
 
+pub mod boot;
 mod header;
 mod install;
 
 pub use header::{HEADER_LEN, Header, SIGNED_LEN};
 pub use install::{Installer, SECTOR, Slot, Verified};
+
+/// The board number of the LilyGO T-Deck Pro in update files.
+pub const BOARD_T_DECK_PRO: u32 = u32::from_le_bytes(*b"TDP1");
 
 /// Why an update was refused or stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

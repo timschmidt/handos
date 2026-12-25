@@ -7,9 +7,6 @@
 //! file system after. the same for EPUB books, with the scratch
 //! lent or not.
 
-use std::path::PathBuf;
-use std::process::Command;
-
 #[path = "common/epubkit.rs"]
 mod kit;
 
@@ -17,18 +14,18 @@ use hand_books::files::{self, CACHE_DIR, LibRecord, NORM_HEADER, PROGRESS_NEW};
 use hand_books::layout::{self, Line, Mark, Metrics, Params, Skip};
 use hand_books::norm::{BOLD, Item, item_at};
 use hand_books::shelf::{Books, LibPhase, Phase, Req, Scope, Shelf};
-use orpheus_fs::host::{RamDisk, block_on};
-use orpheus_fs::{BlockDevice, CacheSlot, MountOptions, OpenMode, Sector, Volume};
+use hand_fs::host::{SparseDisk, blank, block_on};
+use hand_fs::{BlockDevice, CacheSlot, FsKind, MountOptions, OpenMode, Sector, Volume};
 
 /// A RAM disk that counts the sectors read and written.
 struct Counting {
-    disk: RamDisk,
+    disk: SparseDisk,
     reads: u64,
     writes: u64,
 }
 
 impl BlockDevice for Counting {
-    type Error = <RamDisk as BlockDevice>::Error;
+    type Error = <SparseDisk as BlockDevice>::Error;
     async fn read(&mut self, lba: u32, buf: &mut [Sector]) -> Result<(), Self::Error> {
         self.reads += buf.len() as u64;
         self.disk.read(lba, buf).await
@@ -44,51 +41,17 @@ impl BlockDevice for Counting {
 
 type Vol<'c> = Volume<'c, Counting>;
 
-fn have(tool: &str) -> bool {
-    Command::new("sh").arg("-c").arg(format!("command -v {tool}")).output().is_ok_and(|o| o.status.success())
+/// An empty card in memory: exFAT, or FAT32 with clusters of one sector.
+fn image(exfat: bool) -> SparseDisk {
+    let (kind, cluster) = if exfat { (FsKind::ExFat, 8) } else { (FsKind::Fat32, 1) };
+    blank(kind, cluster, 40 << 11)
 }
 
-/// The running test's name (its image files are its own: the tests run
-/// in parallel).
-fn test_name() -> String {
-    std::thread::current().name().unwrap_or("test").replace("::", "-")
-}
-
-fn dir() -> PathBuf {
-    let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hand-books-shelf");
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
-
-fn image(exfat: bool) -> Option<RamDisk> {
-    let tool = if exfat { "mkfs.exfat" } else { "mkfs.fat" };
-    if !have(tool) {
-        eprintln!("{tool} missing: skipped");
-        return None;
+/// With the feature `tools` a program that shares no code with ours looks for faults.
+fn fsck(disk: &SparseDisk, exfat: bool) {
+    if cfg!(feature = "tools") {
+        hand_testkit::tools::fsck(exfat, |path| disk.save(path).unwrap());
     }
-    let p = dir().join(format!("{}-{}", test_name(), if exfat { "exfat.img" } else { "fat32.img" }));
-    let f = std::fs::File::create(&p).unwrap();
-    f.set_len(64 << 20).unwrap();
-    drop(f);
-    let mut c = Command::new(tool);
-    if exfat {
-        c.args(["-q", "-c", "4096"]);
-    } else {
-        c.args(["-F", "32", "-s", "1"]);
-    }
-    assert!(c.arg(&p).output().unwrap().status.success());
-    Some(RamDisk::from_bytes(std::fs::read(&p).unwrap()))
-}
-
-fn fsck(disk: &RamDisk, exfat: bool) {
-    let tool = if exfat { "fsck.exfat" } else { "fsck.fat" };
-    if !have(tool) {
-        return;
-    }
-    let p = dir().join(format!("{}-{}", test_name(), if exfat { "check-exfat.img" } else { "check-fat32.img" }));
-    std::fs::write(&p, &disk.data).unwrap();
-    let o = Command::new(tool).arg("-n").arg(&p).output().unwrap();
-    assert!(o.status.success(), "{tool}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
 }
 
 /// Every character 6 px (bold 7), CJK 12, space 4: the reader's fonts
@@ -280,7 +243,7 @@ fn words(text: &[u8]) -> String {
 }
 
 fn book(exfat: bool) {
-    let Some(disk) = image(exfat) else { return };
+    let disk = image(exfat);
     let mut cache = vec![CacheSlot::EMPTY; 8];
     let dev = Counting { disk, reads: 0, writes: 0 };
     let mut vol: Vol<'_> = block_on(Volume::mount(dev, &mut cache, MountOptions::default())).unwrap();
@@ -480,7 +443,7 @@ fn books_on_exfat() {
 /// (the cache keeps the size and time it was made from).
 #[test]
 fn changed_book_is_converted_again() {
-    let Some(disk) = image(false) else { return };
+    let disk = image(false);
     let mut cache = vec![CacheSlot::EMPTY; 8];
     let dev = Counting { disk, reads: 0, writes: 0 };
     let mut vol: Vol<'_> = block_on(Volume::mount(dev, &mut cache, MountOptions::default())).unwrap();
@@ -538,7 +501,7 @@ fn idle_lent(shelf: &mut Books, vol: &mut Vol<'_>, mut scratch: Option<&mut [u8]
 }
 
 fn epub_books(exfat: bool) {
-    let Some(disk) = image(exfat) else { return };
+    let disk = image(exfat);
     let mut cache = vec![CacheSlot::EMPTY; 8];
     let dev = Counting { disk, reads: 0, writes: 0 };
     let mut vol: Vol<'_> = block_on(Volume::mount(dev, &mut cache, MountOptions::default())).unwrap();
@@ -709,7 +672,7 @@ fn epub_on_exfat() {
 /// all.
 #[test]
 fn regress_abandoned_job_loses_no_clusters() {
-    let Some(disk) = image(false) else { return };
+    let disk = image(false);
     let mut cache = vec![CacheSlot::EMPTY; 8];
     let dev = Counting { disk, reads: 0, writes: 0 };
     let mut vol: Vol<'_> = block_on(Volume::mount(dev, &mut cache, MountOptions::default())).unwrap();
@@ -773,7 +736,7 @@ fn split_step(sh: &mut Shelf, desk: &mut hand_books::shelf::Desk, vol: &mut Vol<
 /// position, leaves the volume clean and reopens the book there.
 fn split(exfat: bool) {
     use hand_books::shelf::Desk;
-    let Some(disk) = image(exfat) else { return };
+    let disk = image(exfat);
     let mut cache = vec![CacheSlot::EMPTY; 8];
     let dev = Counting { disk, reads: 0, writes: 0 };
     let mut vol: Vol<'_> = block_on(Volume::mount(dev, &mut cache, MountOptions::default())).unwrap();
@@ -875,11 +838,11 @@ fn split_on_exfat() {
 #[test]
 fn regress_book_open_was_one_long_step() {
     use hand_books::shelf::Desk;
-    let Some(disk) = image(false) else { return };
+    let disk = image(false);
     let mut cache = vec![CacheSlot::EMPTY; 8];
     let dev = Counting { disk, reads: 0, writes: 0 };
     let mut vol: Vol<'_> = block_on(Volume::mount(dev, &mut cache, MountOptions::default())).unwrap();
-    let mut walks = orpheus_fs::WalkCache::EMPTY;
+    let mut walks = hand_fs::WalkCache::EMPTY;
     vol.set_walk_cache(&mut walks);
     for d in ["/Music", "/Books", "/Books/one", "/Books/one/two", "/Books/one/two/three"] {
         block_on(vol.create_dir(d)).unwrap();
@@ -956,7 +919,7 @@ fn regress_book_open_was_one_long_step() {
 #[test]
 fn regress_open_after_loaded_rows_never_ran() {
     use hand_books::shelf::Desk;
-    let Some(disk) = image(false) else { return };
+    let disk = image(false);
     let mut cache = vec![CacheSlot::EMPTY; 8];
     let dev = Counting { disk, reads: 0, writes: 0 };
     let mut vol: Vol<'_> = block_on(Volume::mount(dev, &mut cache, MountOptions::default())).unwrap();

@@ -9,57 +9,31 @@
 
 mod common;
 
-use std::path::PathBuf;
-use std::process::Command;
 use std::task::Poll;
 
 use common::*;
+use hand_fs::host::{SparseDisk, blank, block_on};
+use hand_fs::{CacheSlot, DirEntry, FsKind, MountOptions, OpenMode, Volume};
 use hand_index::card::{CardIo, Handles, Mode};
 use hand_library::card::{CardTags, TagState};
 use hand_library::{Builder, Config, LIBRARY_DIR, Library, List, Progress, ScanStats, Suspended};
-use orpheus_fs::host::{RamDisk, block_on};
-use orpheus_fs::{CacheSlot, DirEntry, MountOptions, OpenMode, Volume};
 
-type Vol<'c> = Volume<'c, RamDisk>;
+type Vol<'c> = Volume<'c, SparseDisk>;
 
-fn have(tool: &str) -> bool {
-    Command::new("sh").arg("-c").arg(format!("command -v {tool}")).output().is_ok_and(|o| o.status.success())
+/// An empty card in memory: exFAT, or FAT32 with clusters of one sector.
+fn image(exfat: bool) -> SparseDisk {
+    let (kind, cluster) = if exfat { (FsKind::ExFat, 8) } else { (FsKind::Fat32, 1) };
+    blank(kind, cluster, 40 << 11)
 }
 
-fn image(exfat: bool) -> Option<RamDisk> {
-    let tool = if exfat { "mkfs.exfat" } else { "mkfs.fat" };
-    if !have(tool) {
-        panic!("this test needs {tool}");
+/// With the feature `tools` a program that shares no code with ours looks for faults.
+fn fsck(disk: &SparseDisk, exfat: bool) {
+    if cfg!(feature = "tools") {
+        hand_testkit::tools::fsck(exfat, |path| disk.save(path).unwrap());
     }
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hand-library-card");
-    std::fs::create_dir_all(&dir).unwrap();
-    let p = dir.join(if exfat { "exfat.img" } else { "fat32.img" });
-    let f = std::fs::File::create(&p).unwrap();
-    f.set_len(64 << 20).unwrap();
-    drop(f);
-    let mut c = Command::new(tool);
-    if exfat {
-        c.args(["-q", "-c", "4096"]);
-    } else {
-        c.args(["-F", "32", "-s", "1"]);
-    }
-    assert!(c.arg(&p).output().unwrap().status.success());
-    Some(RamDisk::from_bytes(std::fs::read(&p).unwrap()))
 }
 
-fn fsck(disk: &RamDisk, exfat: bool) {
-    let tool = if exfat { "fsck.exfat" } else { "fsck.fat" };
-    if !have(tool) {
-        return;
-    }
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hand-library-card");
-    let p = dir.join(if exfat { "check-exfat.img" } else { "check-fat32.img" });
-    std::fs::write(&p, &disk.data).unwrap();
-    let o = Command::new(tool).arg("-n").arg(&p).output().unwrap();
-    assert!(o.status.success(), "{tool}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-}
-
-fn mount(disk: RamDisk, cache: &mut [CacheSlot], prefix: bool) -> Vol<'_> {
+fn mount(disk: SparseDisk, cache: &mut [CacheSlot], prefix: bool) -> Vol<'_> {
     let opts = MountOptions { read_only: false, write_prefix: prefix.then_some("/.handos"), partition: None };
     block_on(Volume::mount(disk, cache, opts)).expect("mount")
 }
@@ -97,7 +71,7 @@ fn small_card(tracks: usize) -> Card {
 }
 
 /// Write the mock card's folders and files to the image.
-fn populate(disk: RamDisk, card: &Card) -> RamDisk {
+fn populate(disk: SparseDisk, card: &Card) -> SparseDisk {
     let mut cache = vec![CacheSlot::EMPTY; 8];
     let mut vol = mount(disk, &mut cache, false);
     let mut q = vec![(0usize, String::new())];
@@ -212,7 +186,7 @@ fn build(vol: &mut Vol<'_>, cfg: Config) -> (Library, ScanStats, usize) {
 }
 
 /// Queries in one read-only session.
-fn query<R>(vol: &mut Vol<'_>, f: impl FnOnce(&CardIo<'_, '_, '_, RamDisk>) -> R) -> R {
+fn query<R>(vol: &mut Vol<'_>, f: impl FnOnce(&CardIo<'_, '_, '_, SparseDisk>) -> R) -> R {
     let mut h = Handles::new();
     let mut f = Some(f);
     block_on(std::future::poll_fn(|cx| {
@@ -248,7 +222,7 @@ where
 }
 
 fn scenario(exfat: bool) {
-    let Some(disk) = image(exfat) else { return };
+    let disk = image(exfat);
     let card = small_card(90);
     let disk = populate(disk, &card);
     let mut cache = vec![CacheSlot::EMPTY; 8];

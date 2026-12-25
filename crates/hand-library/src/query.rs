@@ -2,9 +2,9 @@
 //! positions, play queues and samples. Nothing here holds more than a
 //! 512-byte stack buffer and the caller's window.
 
+use hand_fs::Locator;
 use hand_index::{Error, FileName, Storage};
 use hand_player::TrackRef;
-use orpheus_fs::Locator;
 
 use crate::build::SLOTS;
 use crate::format::{

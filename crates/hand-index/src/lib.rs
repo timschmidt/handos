@@ -11,10 +11,10 @@
 //!
 //! `no_std`, no allocator, no `unsafe`, no hardware: the card is reached
 //! through two small synchronous traits the firmware implements over
-//! `orpheus-fs` — [`Storage`] (files inside `/.handos/index/` only) and
+//! `hand-fs` — [`Storage`] (files inside `/.handos/index/` only) and
 //! [`DirSource`] (the directory being indexed); [`NameSource`] reads one
 //! entry's name by locator for [`Index::find`]. The [`card`] module is that
-//! adapter for any `orpheus-fs` volume (index files sharded under
+//! adapter for any `hand-fs` volume (index files sharded under
 //! `/.handos/index/X/`; the async file system is driven to completion with
 //! the caller's task context), host-tested over FAT32 and exFAT images.
 //! [`LetterTable`] copies a listing's letter runs into RAM so a UI can
@@ -60,9 +60,9 @@ pub mod record;
 
 pub use build::{Builder, MAX_K, MIN_SCRATCH, Progress, Suspended, Verifier};
 pub use extsort::{ExtSort, MAX_SORT_ITEM, MIN_SORT_SCRATCH};
+pub use hand_fs::{Locator, MAX_NAME_UTF8};
 pub use letters::LetterTable;
 pub use names::{AUDIO_EXTS, EntryKind, fold, is_audio_name, is_hidden_name, kind_of, letter_of, natural_cmp};
-pub use orpheus_fs::{Locator, MAX_NAME_UTF8};
 pub use query::{Index, Probe};
 pub use record::crc32_update;
 pub use record::{HEADER, LETTER_RUN, RECORD, Row, Signature, VERSION};
@@ -198,7 +198,7 @@ impl FileName {
     }
 }
 
-/// Files under `/.handos/index/` (the firmware adapts `orpheus-fs`; the host
+/// Files under `/.handos/index/` (the firmware adapts `hand-fs`; the host
 /// tests use memory). Synchronous: the firmware calls the builder from its
 /// own task between audio refills.
 pub trait Storage {
@@ -225,11 +225,11 @@ pub trait Storage {
     }
 }
 
-/// [`SrcEntry::mtime`] from a `orpheus-fs` timestamp: year, month, day,
+/// [`SrcEntry::mtime`] from a `hand-fs` timestamp: year, month, day,
 /// hour and minute packed in that order of significance (seconds dropped,
 /// as the simulator's date order compares to the minute).
 #[must_use]
-pub fn mtime_of(t: &orpheus_fs::DateTime) -> u32 {
+pub fn mtime_of(t: &hand_fs::DateTime) -> u32 {
     (u32::from(t.year.saturating_sub(1980)) << 20)
         | (u32::from(t.month & 0xF) << 16)
         | (u32::from(t.day & 0x1F) << 11)

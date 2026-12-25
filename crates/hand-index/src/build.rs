@@ -21,7 +21,7 @@
 //! Scratch layout: `[0, 512)` output buffer, `[512, 576)` letter-run
 //! buffer, `[576, len)` the run being collected (scan) or the `k` input
 //! buffers (merge). Output is written in whole, aligned sectors and input
-//! refills end on sector boundaries, so `orpheus-fs` moves them without
+//! refills end on sector boundaries, so `hand-fs` moves them without
 //! read-modify-write. Nothing in the scratch is needed between steps
 //! except the run being collected and the buffered input/output, and
 //! [`Builder::suspend`] writes or rewinds those, so the scratch can be

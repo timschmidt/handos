@@ -1,8 +1,8 @@
-//! The index on a `orpheus-fs` volume: [`Storage`], [`DirSource`] and
+//! The index on a `hand-fs` volume: [`Storage`], [`DirSource`] and
 //! [`NameSource`] over one [`Volume`], for the firmware's card task (and the
 //! host tests, over a RAM disk).
 //!
-//! `orpheus-fs` is async and the index traits are synchronous. [`CardIo`]
+//! `hand-fs` is async and the index traits are synchronous. [`CardIo`]
 //! runs every file-system call to completion with [`spin`]: it polls the
 //! call's future in a loop with the caller's task [`Context`]. The firmware
 //! calls the builder from inside a `poll_fn` of the task that owns the
@@ -17,7 +17,7 @@
 //! folders); the merge scratch files to `/.handos/index/sort-a.tmp` and
 //! `sort-b.tmp`, or `sort-c.tmp`/`sort-d.tmp` with [`Mode::Write`]`{ alt:
 //! true }` (a second build can run while the first one is suspended). The
-//! directories are created on first use; `orpheus-fs` refuses writes outside
+//! directories are created on first use; `hand-fs` refuses writes outside
 //! `/.handos/` anyway. Open files are kept in a [`Handles`] table that the
 //! caller owns, so they survive between calls; [`CardIo::close_all`] writes
 //! their directory entries back. [`CardIo::new_in`] puts the [`Storage`]
@@ -29,12 +29,12 @@ use core::future::Future;
 use core::pin::pin;
 use core::task::{Context, Poll};
 
-use orpheus_fs::{BlockDevice, DirCursor, DirEntry, File, Locator, OpenMode, PathWalk, Volume};
+use hand_fs::{BlockDevice, DirCursor, DirEntry, File, Locator, OpenMode, PathWalk, Volume};
 
 use crate::{DirSource, FileName, MAX_NAME, NameSource, SrcEntry, Storage, mtime_of};
 
 /// The file-system error of a volume on `D`.
-pub type FsError<D> = orpheus_fs::Error<<D as BlockDevice>::Error>;
+pub type FsError<D> = hand_fs::Error<<D as BlockDevice>::Error>;
 
 /// The directory under which every index file lives.
 pub const INDEX_DIR: &str = "/.handos/index";
@@ -57,7 +57,7 @@ pub fn spin<F: Future>(cx: &mut Context<'_>, f: F) -> F::Output {
 /// being inlined into [`spin_in`], the file-open future sat in both frames,
 /// +1.5 KB on the RT task's deepest chain).
 pub fn spin_pinned<F: Future>(cx: &mut Context<'_>, mut f: core::pin::Pin<&mut F>) -> F::Output {
-    let _sync = orpheus_fs::SyncPoll::enter();
+    let _sync = hand_fs::SyncPoll::enter();
     loop {
         if let Poll::Ready(v) = f.as_mut().poll(cx) {
             return v;
@@ -142,7 +142,7 @@ pub enum Mode {
     Write { alt: bool },
 }
 
-/// [`DirSource::next_entry`]'s view of a `orpheus-fs` entry (also for
+/// [`DirSource::next_entry`]'s view of a `hand-fs` entry (also for
 /// [`crate::Signature::add`] in a pass the caller makes itself). Hidden:
 /// the FAT hidden or system attribute.
 #[must_use]
@@ -226,7 +226,7 @@ impl<'v, 'c, D: BlockDevice> Inner<'_, 'v, 'c, D> {
         };
         let file = match file {
             Ok(file) => file,
-            Err(orpheus_fs::Error::NotFound) if create && write => {
+            Err(hand_fs::Error::NotFound) if create && write => {
                 // Parents one by one (`/.handos`, `/.handos/index`, the shard;
                 // or the base directory's).
                 for (i, _) in p.match_indices('/').skip(1) {
@@ -234,7 +234,7 @@ impl<'v, 'c, D: BlockDevice> Inner<'_, 'v, 'c, D> {
                 }
                 spin_in(self.cx, || self.vol.open(p, OpenMode::Create))?
             }
-            Err(orpheus_fs::Error::NotFound) => return Ok(None),
+            Err(hand_fs::Error::NotFound) => return Ok(None),
             Err(e) => return Err(e),
         };
         let i = match self.h.open.iter().position(Option::is_none) {
@@ -270,7 +270,7 @@ impl<'v, 'c, D: BlockDevice> Inner<'_, 'v, 'c, D> {
             match spin_in(self.cx, || self.vol.open_at(at.loc, name)) {
                 Ok(file) => return Some(Ok(file)),
                 // Gone, or another file there: by path.
-                Err(orpheus_fs::Error::NotFound | orpheus_fs::Error::IsADirectory) => self.kept = None,
+                Err(hand_fs::Error::NotFound | hand_fs::Error::IsADirectory) => self.kept = None,
                 Err(e) => return Some(Err(e)),
             }
         }
@@ -289,7 +289,7 @@ impl<'v, 'c, D: BlockDevice> Inner<'_, 'v, 'c, D> {
         op: impl FnOnce(&mut Volume<'v, D>, &mut Context<'c>, &mut File) -> Result<R, FsError<D>>,
     ) -> Result<Option<R>, FsError<D>> {
         let Some(i) = self.slot(f, create)? else { return Ok(None) };
-        let Some(Some((_, file))) = self.h.open.get_mut(i) else { return Err(orpheus_fs::Error::Corrupt) };
+        let Some(Some((_, file))) = self.h.open.get_mut(i) else { return Err(hand_fs::Error::Corrupt) };
         op(self.vol, self.cx, file).map(Some)
     }
 }
@@ -384,7 +384,7 @@ impl<'a, 'v, 'c, D: BlockDevice> CardIo<'a, 'v, 'c, D> {
             match self.find_step(&f, w, sets) {
                 Ok(true) => break,
                 Ok(false) => {}
-                Err(orpheus_fs::Error::NotFound) => return Ok(Lookup::Missing),
+                Err(hand_fs::Error::NotFound) => return Ok(Lookup::Missing),
                 Err(e) => return Err(crate::Error::Io(e)),
             }
         }
@@ -468,7 +468,7 @@ impl<D: BlockDevice> Storage for CardStore<'_, '_, '_, '_, D> {
             f.set_position(u64::from(offset));
             spin_in(cx, || vol.write(f, data))
         })?;
-        r.map(|_| ()).ok_or(orpheus_fs::Error::NotFound)
+        r.map(|_| ()).ok_or(hand_fs::Error::NotFound)
     }
 
     fn truncate(&mut self, file: FileName, len: u32) -> Result<(), Self::Error> {
@@ -499,7 +499,7 @@ impl<D: BlockDevice> Storage for CardStore<'_, '_, '_, '_, D> {
         let mut pb = [0u8; PATH];
         let p = path(file, alt, io.base, &mut pb);
         match spin_in(io.cx, || io.vol.remove(p)) {
-            Ok(()) | Err(orpheus_fs::Error::NotFound) => Ok(()),
+            Ok(()) | Err(hand_fs::Error::NotFound) => Ok(()),
             Err(e) => Err(e),
         }
     }
@@ -519,7 +519,7 @@ impl<D: BlockDevice> NameSource for CardNames<'_, '_, '_, '_, D> {
         let io = &mut *io;
         match spin_in(io.cx, || io.vol.open_locator(loc, self.e)) {
             Ok(()) => {}
-            Err(orpheus_fs::Error::NotFound) => return Ok(None),
+            Err(hand_fs::Error::NotFound) => return Ok(None),
             Err(e) => return Err(e),
         }
         let n = self.e.name().as_bytes();

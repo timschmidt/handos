@@ -18,12 +18,12 @@
 
 #![forbid(unsafe_code)]
 
+use hand_fs::Locator;
 use hand_player::image::{IMAGE_LEN, StoreImage, decode_queue, encode_queue, queue_file_len, queue_id};
 use hand_player::store::{AUTO_MARKS_LEN, BOOKMARKS_LEN, RECORD_LEN};
 use hand_player::{
     Action, Actions, AutoMarks, Bookmarks, Command, Config, Event, Player, Repeat, ResumeRecord, TrackRef, load_resume,
 };
-use orpheus_fs::Locator;
 
 /// The firmware's queue capacity and other sizes the decoder is given.
 const CAPS: [usize; 4] = [256, 0, 1, 4096];

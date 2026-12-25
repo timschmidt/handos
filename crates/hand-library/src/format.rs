@@ -53,7 +53,7 @@
 //!   by key ([`crate::song::key`] of the normalised artist and title), for
 //!   [`crate::Library::find_song`].
 
-use orpheus_fs::Locator;
+use hand_fs::Locator;
 
 pub(crate) const HEADER: usize = 512;
 pub(crate) const MAGIC: [u8; 4] = *b"YLIB";

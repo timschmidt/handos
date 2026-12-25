@@ -8,8 +8,8 @@
 //! a file under `/.handos/`; the calls are synchronous (the firmware may
 //! queue the write and perform it later).
 
+use hand_fs::Locator;
 use hand_index::crc32_update;
-use orpheus_fs::Locator;
 
 /// A file reference that opens without a path walk: volume
 /// serial, parent directory first cluster, entry index, name hash. 16 bytes.

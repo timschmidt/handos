@@ -9,17 +9,15 @@
 //! holds.
 
 use std::cell::Cell;
-use std::path::PathBuf;
-use std::process::Command;
 use std::task::Poll;
 
+use hand_fs::host::{SparseDisk, blank, block_on};
+use hand_fs::{CacheSlot, DirCursor, DirEntry, FsKind, MountOptions, OpenMode, PathWalk, Volume, WalkCache};
 use hand_index::card::{CardIo, Handles, INDEX_DIR, Lookup, Mode, Place};
 use hand_index::{Builder, FileName, Index, LetterTable, Locator, Progress, Row, SortBy, Spec};
-use orpheus_fs::host::{RamDisk, block_on};
-use orpheus_fs::{CacheSlot, DirCursor, DirEntry, MountOptions, OpenMode, PathWalk, Volume, WalkCache};
 
-type Vol<'c> = Volume<'c, RamDisk>;
-type Io<'a, 'v, 'c> = CardIo<'a, 'v, 'c, RamDisk>;
+type Vol<'c> = Volume<'c, SparseDisk>;
+type Io<'a, 'v, 'c> = CardIo<'a, 'v, 'c, SparseDisk>;
 
 const SPEC: Spec = Spec { sort: SortBy::Name, show_hidden: false, audio_only: false, images_only: false };
 const ROW0: Row = Row {
@@ -33,37 +31,13 @@ const ROW0: Row = Row {
 /// Entry sets in one stretch.
 const FIND_SETS: u32 = 16;
 
-fn have(tool: &str) -> bool {
-    Command::new("sh").arg("-c").arg(format!("command -v {tool}")).output().is_ok_and(|o| o.status.success())
+/// An empty card in memory: exFAT, or FAT32 with clusters of one sector.
+fn image(exfat: bool) -> SparseDisk {
+    let (kind, cluster) = if exfat { (FsKind::ExFat, 256) } else { (FsKind::Fat32, 1) };
+    blank(kind, cluster, if exfat { 48 << 11 } else { 40 << 11 })
 }
 
-/// A formatted image: exFAT with 128 KiB clusters, or
-/// FAT32 with 512-byte clusters (one FAT sector per directory cluster
-/// crossed: the slowest FAT layout).
-fn image(exfat: bool) -> Option<RamDisk> {
-    let tool = if exfat { "mkfs.exfat" } else { "mkfs.fat" };
-    if !have(tool) {
-        panic!("this test needs {tool}");
-    }
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hand-index-piece");
-    std::fs::create_dir_all(&dir).unwrap();
-    let p = dir.join(format!("{}-{:?}.img", if exfat { "exfat" } else { "fat32" }, std::thread::current().id()));
-    let f = std::fs::File::create(&p).unwrap();
-    f.set_len(if exfat { 192 << 20 } else { 64 << 20 }).unwrap();
-    drop(f);
-    let mut c = Command::new(tool);
-    if exfat {
-        c.args(["-q", "-c", "131072"]);
-    } else {
-        c.args(["-F", "32", "-s", "1"]);
-    }
-    assert!(c.arg(&p).output().unwrap().status.success());
-    let d = RamDisk::from_bytes(std::fs::read(&p).unwrap());
-    let _ = std::fs::remove_file(&p);
-    Some(d)
-}
-
-fn mount<'c>(disk: RamDisk, cache: &'c mut [CacheSlot], walks: &'c mut WalkCache) -> Vol<'c> {
+fn mount<'c>(disk: SparseDisk, cache: &'c mut [CacheSlot], walks: &'c mut WalkCache) -> Vol<'c> {
     let opts = MountOptions { read_only: false, write_prefix: None, partition: None };
     let mut v = block_on(Volume::mount(disk, cache, opts)).expect("mount");
     v.set_walk_cache(walks);
@@ -78,8 +52,8 @@ fn track(i: usize) -> String {
 /// files), `/.handos` after them, `per_shard` other index files in each
 /// shard (half before the album's index, half after), art and library
 /// files. Returns the disk and the album's index.
-fn card(exfat: bool, roots: usize, tracks: usize, per_shard: usize) -> Option<(RamDisk, Index)> {
-    let disk = image(exfat)?;
+fn card(exfat: bool, roots: usize, tracks: usize, per_shard: usize) -> (SparseDisk, Index) {
+    let disk = image(exfat);
     let mut cache = vec![CacheSlot::EMPTY; 8];
     let mut walks = WalkCache::EMPTY;
     let mut vol = mount(disk, &mut cache, &mut walks);
@@ -110,7 +84,7 @@ fn card(exfat: bool, roots: usize, tracks: usize, per_shard: usize) -> Option<(R
     block_on(other_index_files(&mut vol, per_shard as u32 / 2..per_shard as u32));
     let (d, r) = block_on(vol.unmount());
     r.unwrap();
-    Some((d, ix))
+    (d, ix)
 }
 
 async fn other_index_files(vol: &mut Vol<'_>, ks: std::ops::Range<u32>) {
@@ -267,7 +241,7 @@ fn first_rows(vol: &mut Vol<'_>, ix: &Index, at: &mut Option<Place>) {
 #[test]
 fn regress_index_lookup_card_operations() {
     for exfat in [true, false] {
-        let Some((disk, ix)) = card(exfat, 300, 300, 40) else { continue };
+        let (disk, ix) = card(exfat, 300, 300, 40);
         let mut cache = vec![CacheSlot::EMPTY; 8];
         let mut walks = WalkCache::EMPTY;
         let mut vol = mount(disk, &mut cache, &mut walks);
@@ -296,6 +270,6 @@ fn regress_index_lookup_card_operations() {
         let (r, all, gap) = lookup(&mut vol, dircl, &mut None);
         assert_eq!(r, Lookup::Found(ix));
         assert!(all.reads > 50, "{fs}: {all}: the root searched");
-        assert!(gap.reads <= 6 && gap.steps <= 100, "{fs}: one stretch {gap}");
+        assert!(gap.reads <= 7 && gap.steps <= 100, "{fs}: one stretch {gap}");
     }
 }

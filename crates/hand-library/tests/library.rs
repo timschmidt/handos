@@ -261,7 +261,7 @@ fn check_against_model(l: &Library, s: &mut MemStore, card: &Card, articles: boo
         .iter()
         .flat_map(|d| {
             d.entries.iter().map(move |e| {
-                (tk(&TrackRef::new(SERIAL, orpheus_fs::Locator { dir: d.id, index: e.index }, &e.name)), e.mtime)
+                (tk(&TrackRef::new(SERIAL, hand_fs::Locator { dir: d.id, index: e.index }, &e.name)), e.mtime)
             })
         })
         .collect();
@@ -787,7 +787,7 @@ fn find_song_by_normalised_names_and_the_journal() {
         let shout = format!("{}!", t.title.to_uppercase());
         let found = find_song(Some(&l), &mut s, &artist.to_lowercase(), &shout).unwrap();
         let f = found.unwrap_or_else(|| {
-            let id = l.find(&mut s, orpheus_fs::Locator { dir: t.r.dir, index: t.r.index }).unwrap();
+            let id = l.find(&mut s, hand_fs::Locator { dir: t.r.dir, index: t.r.index }).unwrap();
             let tr = id.map(|id| l.track(&mut s, id).unwrap());
             let names = tr
                 .map(|tr| (text(&l, &mut s, tr.artist), text(&l, &mut s, tr.title), text(&l, &mut s, tr.album_artist)));
@@ -806,7 +806,7 @@ fn find_song_by_normalised_names_and_the_journal() {
     }
     assert!(checked > 200, "{checked}");
     // Taped since the scan: in the journal only.
-    let loc = orpheus_fs::Locator { dir: 0x7777, index: 5 };
+    let loc = hand_fs::Locator { dir: 0x7777, index: 5 };
     assert_eq!(find_song(Some(&l), &mut s, "Radio Artist", "New Song").unwrap(), None);
     let row = Row { flags: flags::PARTIAL, track: 3, ..Row::add(loc, 42, "Radio Artist", "New Song", "Tape") };
     journal::append(&mut s, &row).unwrap();
@@ -818,7 +818,7 @@ fn find_song_by_normalised_names_and_the_journal() {
     journal::append(&mut s, &Row::remove(loc, 42)).unwrap();
     assert_eq!(find_song(Some(&l), &mut s, "Radio Artist", "New Song").unwrap(), None);
     let t = model.iter().find(|t| !song::is_empty(&t.title) && !t.artist.is_empty()).unwrap();
-    let lib_loc = orpheus_fs::Locator { dir: t.r.dir, index: t.r.index };
+    let lib_loc = hand_fs::Locator { dir: t.r.dir, index: t.r.index };
     let dupes = model.iter().filter(|m| song::same(&m.artist, &m.title, &t.artist, &t.title)).count();
     journal::append(&mut s, &Row::remove(lib_loc, t.r.name_hash)).unwrap();
     let after = find_song(Some(&l), &mut s, &t.artist, &t.title).unwrap();

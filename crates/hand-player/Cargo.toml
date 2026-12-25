@@ -8,13 +8,13 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-orpheus-fs = { path = "../orpheus-fs" }
+hand-fs = { path = "../hand-fs" }
 hand-index = { path = "../hand-index" }
 
 [dev-dependencies]
 hand-testkit = { path = "../hand-testkit" }
 proptest = { version = "1.11", default-features = false, features = ["std"] }
-orpheus-fs = { path = "../orpheus-fs", features = ["std"] }
+hand-fs = { path = "../hand-fs", features = ["std"] }
 
 [lints]
 workspace = true

@@ -4,8 +4,15 @@
 //!   and a `proptest` configuration that gives the same run every time.
 //! * [`replay`]: runs the stored fuzz inputs of the crate under test: `tests/corpus/<target>/` and
 //!   `tests/regress/<target>/`.
+//! * [`scratch`]: a folder for test files that is gone when the test ends.
+//! * [`tools`]: programs of the PC to compare with, and what happens when they are missing.
 pub mod adversarial;
 pub mod replay;
+pub mod scratch;
+pub mod tools;
+
+pub use scratch::Scratch;
+pub use tools::tool;
 
 /// The folder of the crate whose tests are running; Cargo sets the variable for every test.
 fn crate_dir() -> std::path::PathBuf {

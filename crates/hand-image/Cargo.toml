@@ -7,6 +7,10 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+# Tests that make pictures with other programs; see hand-testkit.
+tools = []
+
 [dependencies]
 hand-stream = { path = "../hand-stream" }
 # Plain-old-data tables placed in the caller's arena (the crate the arena uses).

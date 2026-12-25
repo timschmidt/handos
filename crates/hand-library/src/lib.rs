@@ -88,7 +88,7 @@ pub use hand_player::TrackRef;
 pub use hand_tags::window::Budget;
 pub use query::{FindStep, Item, ItemKind, Library, List, SampleStep, Song, Track, find_song};
 
-use orpheus_fs::Locator;
+use hand_fs::Locator;
 
 /// The folder under which the library's files live (the firmware's
 /// [`Storage`] adapter joins [`FileName`]s to it).
@@ -96,7 +96,7 @@ pub const LIBRARY_DIR: &str = "/.handos/library";
 
 /// The card's music side: folders listed front to back ([`DirSource`]),
 /// opened by their entry's locator, and files read at any offset. The
-/// firmware implements it over `orpheus-fs`; the calls are synchronous (the
+/// firmware implements it over `hand-fs`; the calls are synchronous (the
 /// builder runs between audio refills).
 pub trait TagSource: DirSource {
     /// List folder `dir` (`None`: the root; else the folder whose entry

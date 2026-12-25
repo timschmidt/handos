@@ -348,7 +348,7 @@ fn long_and_bad_names() {
 #[test]
 fn mtime_packing_orders_like_the_simulator() {
     use hand_index::mtime_of;
-    let t = |year, month, day, hour, minute, second| orpheus_fs::DateTime {
+    let t = |year, month, day, hour, minute, second| hand_fs::DateTime {
         year,
         month,
         day,

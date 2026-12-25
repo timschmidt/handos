@@ -1,7 +1,7 @@
 //! Pictures through the scaler into a grey box of the panel's width, compared
 //! with a reference downscale (PSNR at least 30 dB); the album-art path from a
-//! tag to the thumbnail cache; a contact sheet to look at in
-//! `target/tmp/hand-image/out/`.
+//! tag to the thumbnail cache; a contact sheet to look at if
+//! `HANDOS_SHEET` names a file (`.ppm`) for it.
 
 #![allow(clippy::drop_non_drop)] // ends the scaler's borrow of the buffer before reading it
 
@@ -101,6 +101,10 @@ fn reference(c: &Case, p: &Placement, orient: Orient) -> Vec<[f64; 3]> {
 }
 
 #[test]
+#[cfg_attr(
+    not(feature = "tools"),
+    ignore = "needs python3 with numpy and Pillow, ImageMagick, cjpeg and ffmpeg; add --features tools"
+)]
 fn screen_golden_psnr() {
     let mut sheet: Vec<(String, Vec<Rgb>)> = Vec::new();
     let mut report = String::from("\nfile                       mode      PSNR dB\n");
@@ -143,12 +147,16 @@ fn screen_golden_psnr() {
             }
         }
     }
-    let names: Vec<&str> = sheet.iter().map(|(n, _)| n.as_str()).collect();
-    std::fs::write(out_dir().join("sheet.txt"), names.join("\n")).unwrap();
-    save_png(&out_dir().join("sheet.png"), w, h, &px);
+    if let Some(path) = std::env::var_os("HANDOS_SHEET") {
+        save_ppm(path.as_ref(), w, h, &px);
+    }
 }
 
 #[test]
+#[cfg_attr(
+    not(feature = "tools"),
+    ignore = "needs python3 with numpy and Pillow, ImageMagick, cjpeg and ffmpeg; add --features tools"
+)]
 fn exif_and_user_rotation() {
     let cs = cases();
     let c = cs.iter().find(|c| c.name == "j_exif6.jpg").unwrap();
@@ -176,6 +184,10 @@ fn exif_and_user_rotation() {
 /// Dithered pictures seen from afar: averages over 8 × 8 pixels stay near the
 /// reference, with two levels and with four.
 #[test]
+#[cfg_attr(
+    not(feature = "tools"),
+    ignore = "needs python3 with numpy and Pillow, ImageMagick, cjpeg and ffmpeg; add --features tools"
+)]
 fn dithered_close_to_reference() {
     for c in cases().iter().filter(|c| c.name == "j_420_q85.jpg" || c.name == "p_rgb8.png") {
         let p = Placement::fit(SIDE, SIDE);
@@ -264,6 +276,10 @@ fn mp3_with_art(pic: &[u8], unsync: bool) -> Vec<u8> {
 }
 
 #[test]
+#[cfg_attr(
+    not(feature = "tools"),
+    ignore = "needs python3 with numpy and Pillow, ImageMagick, cjpeg and ffmpeg; add --features tools"
+)]
 fn album_art_from_tag_to_cache() {
     let cs = cases();
     let c = cs.iter().find(|c| c.name == "j_odd_420.jpg").unwrap();

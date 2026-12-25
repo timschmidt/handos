@@ -8,9 +8,9 @@
 mod bodies;
 use hand_testkit::replay;
 
+use hand_fs::Locator;
 use hand_player::image::{IMAGE_LEN, StoreImage, encode_queue, queue_file_len, queue_id};
 use hand_player::{Actions, Command, Config, Event, Player, Repeat, TrackRef};
-use orpheus_fs::Locator;
 
 #[test]
 fn player_queue_corpus() {

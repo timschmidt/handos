@@ -567,7 +567,7 @@ impl LibRecord {
 
 /// A packed modification time (FAT date and time) to compare files.
 #[must_use]
-pub fn stamp(t: orpheus_fs::DateTime) -> u32 {
+pub fn stamp(t: hand_fs::DateTime) -> u32 {
     let (d, tm) = t.to_fat();
     (u32::from(d) << 16) | u32::from(tm)
 }

@@ -13,8 +13,13 @@ workspace = true
 
 [dependencies]
 anyhow = "1"
+ed25519-dalek = "3"
 flate2 = "1"
+getrandom = "0.4"
 hand-map = { path = "../crates/hand-map" }
+hand-update = { path = "../crates/hand-update" }
 osmpbf = "0.3.8"
 rayon = "1.10"
 png = "0.18"
+serde_json = "1"
+sha2 = "0.11"

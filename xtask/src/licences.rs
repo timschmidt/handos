@@ -1,0 +1,313 @@
+//! `cargo xtask licences`: the parts of the firmware and their licence texts,
+//! as the crate `hand-about` shows them.
+//!
+//! The packages come from `cargo tree` for the device, so only what is compiled
+//! into the firmware counts: no build scripts, macros or test tools. Their
+//! licence files are read where cargo keeps the sources.
+use anyhow::{Context, bail, ensure};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const TARGET: &str = "xtensa-esp32s3-none-elf";
+const OUT: &str = "crates/hand-about";
+const APACHE: &str = "Apache-2.0";
+
+/// What is inside a package but not by its authors, or not under its licence.
+/// (Package that contains it, name, licence, text.)
+const INSIDE: &[(&str, &str, &str, &str)] = &[
+    ("hand-audio", "Opus decoder (libopus)", "BSD-3-Clause", "crates/hand-audio/licenses/opus-BSD-3-Clause.txt"),
+    ("hand-audio", "MP3 decoder (mbop3)", APACHE, "crates/hand-audio/licenses/mp3-mbop3-APACHE.txt"),
+    ("hand-audio", "Vorbis table (lewton)", APACHE, "LICENSE-APACHE"),
+    ("hand-meshcore", "MeshCore", "MIT", "crates/hand-meshcore/LICENSE-MeshCore"),
+    ("hand-speech", "CMU Pronouncing Dictionary", "BSD-2-Clause", "crates/hand-speech/data/LICENSE-CMUDICT"),
+    ("hand-ui", "DejaVu fonts", "Bitstream-Vera", "crates/hand-ui/assets/LICENSE-DejaVu.txt"),
+    ("hand-ui", "Fira Sans", "OFL-1.1", "crates/hand-ui/assets/LICENSE-Fira.txt"),
+    ("hand-ui", "Spleen", "BSD-2-Clause", "crates/hand-ui/assets/LICENSE-Spleen.txt"),
+];
+
+struct Part {
+    name: String,
+    version: String,
+    licence: String,
+    text: String,
+}
+
+pub fn run(args: &[&str]) -> anyhow::Result<()> {
+    let check = match args {
+        [] => false,
+        ["--check"] => true,
+        _ => bail!("cargo xtask licences [--check]"),
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().context("no workspace")?;
+    let parts = collect(root)?;
+    let files = files(&parts);
+    let out = root.join(OUT);
+    let old: BTreeSet<PathBuf> =
+        fs::read_dir(out.join("texts")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    let new: BTreeSet<PathBuf> = files.keys().map(|f| out.join(f)).collect();
+    let stale: Vec<_> = old.difference(&new).collect();
+    let changed: Vec<_> =
+        files.iter().filter(|(f, text)| fs::read_to_string(out.join(f)).ok().as_ref() != Some(text)).collect();
+    if check {
+        ensure!(stale.is_empty() && changed.is_empty(), "the licence list is out of date: run `cargo xtask licences`");
+    } else {
+        fs::create_dir_all(out.join("texts"))?;
+        for (f, text) in &changed {
+            fs::write(out.join(f), text).with_context(|| (*f).clone())?;
+        }
+        for f in stale {
+            fs::remove_file(f)?;
+        }
+    }
+    let bytes: usize = files.iter().filter(|(f, _)| f.starts_with("texts")).map(|(_, t)| t.len()).sum();
+    println!("{} parts, {} texts, {bytes} bytes", parts.len(), files.len() - 1);
+    Ok(())
+}
+
+/// The files of `hand-about`: each text once, and the list.
+fn files(parts: &[Part]) -> BTreeMap<String, String> {
+    let mut names: HashMap<&str, String> = HashMap::new();
+    let mut files = BTreeMap::new();
+    let mut list = String::from(
+        "// Made by `cargo xtask licences`. Do not edit.\nuse crate::Part;\n\n\
+         #[rustfmt::skip]\npub(crate) static PARTS: &[Part] = &[\n",
+    );
+    for p in parts {
+        let file = names.entry(&p.text).or_insert_with(|| {
+            let base = if p.licence == APACHE && !p.text.contains("\n\nNotice\n") { APACHE } else { &p.name };
+            let base: String = base
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || c == '.' { c.to_ascii_lowercase() } else { '-' })
+                .collect();
+            let mut file = format!("texts/{base}.txt");
+            let mut n = 2;
+            while files.contains_key(&file) {
+                file = format!("texts/{base}-{n}.txt");
+                n += 1;
+            }
+            files.insert(file.clone(), p.text.clone());
+            file
+        });
+        list += &format!(
+            "    Part {{ name: {:?}, version: {:?}, licence: {:?}, text: include_str!(\"../{file}\") }},\n",
+            p.name, p.version, p.licence
+        );
+    }
+    list += "];\n";
+    files.insert("src/list.rs".into(), list);
+    files
+}
+
+/// Runs a program in `fw`, which has its own compiler: this command's own must
+/// not be inherited.
+fn output(root: &Path, program: &str, args: &[&str]) -> anyhow::Result<String> {
+    let out = Command::new(program)
+        .args(args)
+        .current_dir(root.join("fw"))
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .env_remove("CARGO")
+        .output()
+        .with_context(|| format!("cannot run {program}"))?;
+    ensure!(out.status.success(), "{program} {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr));
+    Ok(String::from_utf8(out.stdout)?)
+}
+
+fn collect(root: &Path) -> anyhow::Result<Vec<Part>> {
+    let tree = output(
+        root,
+        "cargo",
+        &["tree", "--locked", "-e", "normal,no-proc-macro", "--target", TARGET, "--prefix", "none", "-f", "{p}"],
+    )?;
+    let used: BTreeSet<(&str, &str)> = tree
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            Some((w.next()?, w.next()?.strip_prefix('v')?))
+        })
+        .collect();
+    let meta: Value =
+        serde_json::from_str(&output(root, "cargo", &["metadata", "--locked", "--format-version", "1"])?)?;
+    let packages = meta["packages"].as_array().context("cargo metadata: no packages")?;
+    let apache = tidy(&fs::read_to_string(root.join("LICENSE-APACHE"))?);
+    let mit = fs::read_to_string(root.join("LICENSE-MIT"))?;
+
+    let mut parts = Vec::new();
+    for (name, version) in &used {
+        let p = packages.iter().find(|p| p["name"] == *name && p["version"] == *version);
+        let p = p.with_context(|| format!("{name} {version} is not in cargo's metadata"))?;
+        let folder = Path::new(p["manifest_path"].as_str().context("no path")?).parent().context("no folder")?;
+        let licence = p["license"].as_str().unwrap_or("");
+        for (_, what, licence, text) in INSIDE.iter().filter(|i| i.0 == *name) {
+            let text = tidy(&fs::read_to_string(root.join(text)).with_context(|| (*text).to_owned())?);
+            parts.push(Part { name: (*what).into(), version: String::new(), licence: (*licence).into(), text });
+        }
+        if folder.starts_with(root.join("fw")) || folder.starts_with(root.join("crates")) {
+            // A licence file in our own package stands for somebody's work.
+            let known = |f: &Path| INSIDE.iter().any(|i| root.join(i.3) == f);
+            let own = licence_files(folder)?;
+            if licence.contains("MIT OR Apache-2.0") {
+                if let Some(f) = own.iter().find(|f| !known(f)) {
+                    bail!("{} is not in the list INSIDE of xtask/src/licences.rs", f.display());
+                }
+                continue;
+            }
+        }
+        let (licence, text) =
+            text_of(p, folder, licence, &apache, &mit).with_context(|| format!("{name} {version}"))?;
+        parts.push(Part { name: (*name).into(), version: (*version).into(), licence, text });
+    }
+
+    // Not packages of the lock file, but part of every image.
+    let sysroot = output(root, "rustc", &["--print", "sysroot"])?;
+    let library = Path::new(sysroot.trim()).join("lib/rustlib/src/rust/library");
+    let libm = library.join("compiler-builtins/libm/LICENSE.txt");
+    let libm = fs::read_to_string(&libm)
+        .with_context(|| format!("{}: the compiler's component rust-src is missing", libm.display()))?;
+    parts.push(Part {
+        name: "Rust core library".into(),
+        version: String::new(),
+        licence: APACHE.into(),
+        text: apache.clone(),
+    });
+    parts.push(Part { name: "Rust libm".into(), version: String::new(), licence: "MIT".into(), text: tidy(&libm) });
+    parts.push(Part {
+        name: "ESP-IDF boot loader".into(),
+        version: String::new(),
+        licence: APACHE.into(),
+        text: apache.clone(),
+    });
+    parts.sort_by_key(|p| (p.name.to_lowercase(), p.version.clone()));
+    parts.insert(
+        0,
+        Part {
+            name: "HandOS".into(),
+            version: String::new(),
+            licence: "MIT OR Apache-2.0".into(),
+            text: format!("{}\n\n{apache}", tidy(&mit)),
+        },
+    );
+    Ok(parts)
+}
+
+fn licence_files(folder: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let mut v = Vec::new();
+    for e in fs::read_dir(folder)? {
+        let path = e?.path();
+        let name = path.file_name().unwrap_or_default().to_string_lossy().to_uppercase();
+        if path.is_file() && ["LICENSE", "LICENCE", "COPYING"].iter().any(|n| name.starts_with(n)) {
+            v.push(path);
+        }
+    }
+    v.sort();
+    Ok(v)
+}
+
+/// The licence that a package is used under, and its text.
+fn text_of(p: &Value, folder: &Path, spdx: &str, apache: &str, mit: &str) -> anyhow::Result<(String, String)> {
+    // `A/B` is the old way to write `A OR B`.
+    let choice: Vec<&str> = spdx.split(" OR ").flat_map(|s| s.split('/')).map(str::trim).collect();
+    ensure!(!spdx.contains(['(', ')']) && !spdx.contains(" AND "), "decide by hand about the licence {spdx:?}");
+    if choice.contains(&APACHE) {
+        // Section 4(d): a NOTICE file goes with it.
+        let mut text = apache.to_owned();
+        for name in ["NOTICE", "NOTICE.txt", "NOTICE.md"] {
+            if let Ok(n) = fs::read_to_string(folder.join(name)) {
+                text += &format!("\n\nNotice\n\n{}", tidy(&n));
+            }
+        }
+        return Ok((APACHE.into(), text));
+    }
+    let files = licence_files(folder)?;
+    let licence = *choice
+        .iter()
+        .find(|c| ["MIT", "BSD-3-Clause", "BSD-2-Clause", "ISC", "Zlib", "0BSD", "Unicode-3.0"].contains(c))
+        .with_context(|| format!("no accepted licence in {spdx:?}"))?;
+    // `LICENSE-MIT` before `LICENSE`, and never the text of another choice.
+    let named = |f: &&PathBuf| f.to_string_lossy().to_uppercase().ends_with(&format!("-{}", licence.to_uppercase()));
+    let plain = |f: &&PathBuf| f.file_stem().is_some_and(|s| ["LICENSE", "LICENCE", "COPYING"].iter().any(|n| s == *n));
+    if let Some(f) = files.iter().find(named).or_else(|| files.iter().find(plain)) {
+        return Ok((licence.into(), tidy(&fs::read_to_string(f)?)));
+    }
+    ensure!(licence == "MIT", "it has no licence file");
+    // Some packages name the licence and forget the text. The authors stand in
+    // for the copyright line, without their addresses.
+    let authors: Vec<&str> =
+        p["authors"].as_array().into_iter().flatten().filter_map(Value::as_str).map(without_address).collect();
+    ensure!(!authors.is_empty(), "it has neither a licence file nor authors");
+    let terms = mit.find("Permission is hereby granted").context("LICENSE-MIT has another form")?;
+    Ok((licence.into(), tidy(&format!("MIT License\n\nCopyright (c) {}\n\n{}", authors.join(", "), &mit[terms..]))))
+}
+
+fn without_address(author: &str) -> &str {
+    author.split('<').next().unwrap_or("").trim()
+}
+
+/// A text without line breaks inside a paragraph, for a narrow column, and
+/// without lines that only decorate.
+fn tidy(text: &str) -> String {
+    let mut out = String::new();
+    let mut before: Option<&str> = None;
+    for line in text.lines().map(str::trim) {
+        let line = line.trim_start_matches('\u{feff}');
+        if !line.is_empty() && line.chars().all(|c| "=-*_#/".contains(c)) {
+            before = None;
+            continue;
+        }
+        if line.is_empty() {
+            before = None;
+            continue;
+        }
+        // A short line ended on purpose, and an item starts its own.
+        let item = line.starts_with(['-', '*', '('])
+            || line
+                .split_once(['.', ')'])
+                .is_some_and(|(n, _)| n.len() <= 2 && n.chars().all(|c| c.is_ascii_alphanumeric()));
+        match before {
+            None if out.is_empty() => {}
+            None => out.push_str("\n\n"),
+            Some(b) if b.len() < 50 || item || line.starts_with("Copyright") => out.push('\n'),
+            Some(_) => out.push(' '),
+        }
+        // Several spaces are for a fixed-width page.
+        for (i, word) in line.split_whitespace().enumerate() {
+            if i > 0 {
+                out.push(' ');
+            }
+            out.push_str(word);
+        }
+        before = Some(line);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paragraphs_become_one_line() {
+        let long = "A line that goes on for long enough to be a full one of its paragraph";
+        let text = format!("  Title\n  =====\n\n{long}\nand  ends.\n\n\n(a) {long}\n(b) more\nCopyright 1\n----\n");
+        assert_eq!(tidy(&text), format!("Title\n\n{long} and ends.\n\n(a) {long}\n(b) more\nCopyright 1"));
+    }
+
+    #[test]
+    fn a_missing_text_is_written_without_addresses() {
+        let p = serde_json::json!({ "authors": ["A Person <a@example.org>", "B"] });
+        let empty = std::env::temp_dir().join(format!("handos-licences-{}", std::process::id()));
+        fs::create_dir_all(&empty).unwrap();
+        let mit = include_str!("../../LICENSE-MIT");
+        let got = text_of(&p, &empty, "MIT", "", mit);
+        let none = text_of(&serde_json::json!({}), &empty, "MIT", "", mit);
+        let gpl = text_of(&p, &empty, "GPL-3.0-only", "", mit);
+        let both = text_of(&p, &empty, "MIT AND GPL-2.0", "", mit);
+        fs::remove_dir_all(&empty).unwrap();
+        let (licence, text) = got.unwrap();
+        assert_eq!(licence, "MIT");
+        assert!(text.contains("Copyright (c) A Person, B\n\nPermission is") && !text.contains('@'), "{text}");
+        assert!(none.is_err() && gpl.is_err() && both.is_err());
+    }
+}
