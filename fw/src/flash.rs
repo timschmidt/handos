@@ -2,8 +2,8 @@
 //!
 //! The second half of the chip, from the partition `rune` to the end, is
 //! mapped for as long as the device runs, at [`WINDOW`] plus its offset, and
-//! the first page just below the PSRAM. So reading is copying from memory and stops nobody. Writing and erasing stop
-//! both cores until the chip is done, in small steps, and only on a stack in
+//! the first page just below the PSRAM. So reading is copying from memory and
+//! stops nobody. Writing and erasing stop both cores until the chip is done, in small steps, and only on a stack in
 //! internal memory: PSRAM cannot be reached meanwhile. A thread with another
 //! stack asks [`help`] to do it.
 use core::{
@@ -24,7 +24,6 @@ use esp_hal::{
     peripherals::{CPU_CTRL, FLASH, MMU_TABLE},
     time::Duration,
 };
-use esp_println::println;
 use esp_rtos::CurrentThreadHandle;
 
 pub const SECTOR: u32 = 4096;
@@ -33,12 +32,22 @@ const PAGE: u32 = 64 * 1024;
 const WINDOW: u32 = 0x3d00_0000;
 /// What is mapped: `rune` and everything behind it in partitions.csv.
 const MAPPED: core::ops::Range<u32> = 0x81_0000..0x100_0000;
+/// The last page of it, and of the whole address space: see [`show`].
+const LAST: u32 = MAPPED.end - PAGE;
 /// And the first page, for the partitions `otadata` and `lock`. Its place also
 /// makes esp-hal show the PSRAM where we want it: see [`crate::memory::start`].
 const FIRST: core::ops::Range<u32> = 0..PAGE;
 const FIRST_AT: u32 = crate::memory::START as u32 - PAGE;
 /// A page of the chip, which it writes in one go.
 const PIECE: usize = 256;
+
+/// Sectors erased and bytes written since the start.
+static CHANGED: Mutex<Cs, Cell<(u32, u32)>> = Mutex::new(Cell::new((0, 0)));
+
+/// How often the flash was changed so far, to tell what somebody's work was.
+pub fn changed() -> (u32, u32) {
+    CHANGED.lock(Cell::get)
+}
 
 struct Chip {
     flash: Flash<'static, Blocking>,
@@ -117,29 +126,49 @@ pub fn start(flash: FLASH<'static>, _alone: &CPU_CTRL<'static>) {
 /// Maps the second half of the chip. After [`crate::memory::start`], which
 /// needs the end of the address space empty, and before core 1 runs.
 pub fn show(_alone: &CPU_CTRL<'static>) {
+    // The boot loader leaves the first page of our own data in the last entry
+    // of the table, on purpose, for apps that want to know their slot. The
+    // address of this entry is also its window for reading the flash, so the
+    // cache may still hold lines of the partition table or of `otadata`.
+    let last = MMU_TABLE::regs().entry(entry_of(WINDOW + LAST));
+    let old = last.read();
+    println!("hand_flash last page showed {:#x} free={}", u32::from(old.paddr().bits()) * PAGE, old.invalid().bit());
+    last.write(|w| w.invalid().set_bit());
     for page in MAPPED.step_by(PAGE as usize) {
         map(WINDOW + page, page / PAGE);
     }
 }
 
-/// Shows one page of 64 KB at an address of the data bus that nobody has used
-/// since the reset: then the cache knows nothing of it. The page appears on
-/// the code bus too, 0x600_0000 higher.
+/// The entry of the table that says what this address shows.
+fn entry_of(at: u32) -> usize {
+    (at - 0x3c00_0000) as usize / PAGE as usize
+}
+
+/// Shows one page of 64 KB at an address of the data bus that is free. The
+/// page appears on the code bus too, 0x600_0000 higher.
 ///
-/// Only at the start. To change a page that was used, the cache would have to
-/// be written back and stopped, and core 1 with it; without that both cores
+/// Only at the start. To change a page that was written, the cache would have
+/// to be written back and stopped, and core 1 with it; without that both cores
 /// can stand still for ever.
 fn map(at: u32, page: u32) {
-    let entry = MMU_TABLE::regs().entry((at - 0x3c00_0000) as usize / PAGE as usize);
+    unsafe extern "C" {
+        /// In the chip's ROM. Forgets what the data cache has of these bytes.
+        fn Cache_Invalidate_Addr(addr: u32, size: u32);
+    }
+    let entry = MMU_TABLE::regs().entry(entry_of(at));
     if entry.read().invalid().bit_is_clear() {
         return println!("hand_error {at:#x} is in use");
     }
-    // SAFETY: a number.
-    entry.write(|w| unsafe {
-        w.paddr().bits(page as u16);
-        w.access_spiram().clear_bit();
-        w.invalid().clear_bit()
-    });
+    // SAFETY: a number. The cache holds nothing of this page that would have
+    // to be written: it was free, or showed the flash.
+    unsafe {
+        entry.write(|w| {
+            w.paddr().bits(page as u16);
+            w.access_spiram().clear_bit();
+            w.invalid().clear_bit()
+        });
+        Cache_Invalidate_Addr(at, PAGE);
+    }
 }
 
 /// Where the byte at this offset of the chip can be read.
@@ -164,6 +193,10 @@ impl Chip {
         let done = unsafe {
             if words == 0 { self.flash.erase(at, at + SECTOR) } else { self.flash.write(at, &self.piece[..words]) }
         };
+        CHANGED.lock(|c| {
+            let (erased, written) = c.get();
+            c.set((erased + u32::from(words == 0), written + 4 * words as u32));
+        });
         done.map_err(|_| Error::Chip)
     }
 }
@@ -292,6 +325,7 @@ impl NorFlash for Area {
             // Inside a partition of ours, which nothing borrows: `read` copies,
             // and rune.rs ends the image before.
             on_internal_stack(chip, sector, 0)?;
+            crate::dog::interface_goes_on();
             yield_now().await;
         }
         Ok(())

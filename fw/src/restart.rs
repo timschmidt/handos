@@ -24,20 +24,30 @@ pub async fn go(how: How) -> &'static str {
         trial::pardon().await;
         now();
     }
-    // Only read: nothing here ever writes a fuse.
-    if [DIS_FORCE_DOWNLOAD, DIS_DOWNLOAD_MODE, DIS_USB_SERIAL_JTAG_DOWNLOAD_MODE].into_iter().any(read_bit) {
-        return "A fuse forbids installing";
-    }
-    // Nobody watches the charger meanwhile, so it must have been left safe.
-    if let Err(why) = charge::state() {
+    if let Err(why) = can(how) {
         return why;
     }
     critical_section::with(|_| {
         // It would go on counting there, and restart in the middle of it.
         dog::let_go(true);
+        #[cfg(feature = "release")]
+        crate::cable::open();
         force_download(true);
         now()
     })
+}
+
+/// Whether [`go`] would do it now, or why not.
+pub fn can(how: How) -> Result<(), &'static str> {
+    if how == How::Again {
+        return Ok(());
+    }
+    // Only read: nothing here ever writes a fuse.
+    if [DIS_FORCE_DOWNLOAD, DIS_DOWNLOAD_MODE, DIS_USB_SERIAL_JTAG_DOWNLOAD_MODE].into_iter().any(read_bit) {
+        return Err("A fuse forbids installing");
+    }
+    // Nobody watches the charger meanwhile, so it must have been left safe.
+    charge::state()
 }
 
 /// The next software reset leads into the loader, and so does each one after

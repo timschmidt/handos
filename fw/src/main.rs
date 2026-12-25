@@ -5,10 +5,21 @@
 //! [`hardware`] has a thread of its own above the interface.
 #![no_std]
 #![no_main]
+// Some things are there for the console alone.
+#![cfg_attr(feature = "release", allow(dead_code, unused_imports, unused_variables))]
+
+#[cfg(all(feature = "release", any(feature = "lab", feature = "steps")))]
+compile_error!("a release has nothing of the bench");
+
+#[macro_use]
+mod say;
 
 mod apps;
+#[cfg(feature = "release")]
+mod cable;
 mod card;
 mod charge;
+#[cfg(not(feature = "release"))]
 mod console;
 mod dice;
 mod dog;
@@ -48,14 +59,17 @@ use esp_hal::{
     system::{Cpu, Stack},
     timer::timg::TimerGroup,
     uart::{Config as UartConfig, Uart},
-    usb::usb_serial_jtag::UsbSerialJtag,
 };
-use esp_println::println;
 use esp_rtos::{CurrentThreadHandle, embassy::Executor, thread};
+use hand_update::Stamp;
 use last::Step;
 use static_cell::{ConstStaticCell, StaticCell};
 
 esp_bootloader_esp_idf::esp_app_desc!();
+
+/// `cargo xtask sign` looks for it in the image. A build of 0 is no release.
+#[used]
+static STAMP: [u8; Stamp::LEN] = Stamp { build: 0, interface: hand_rune_abi::VERSION }.to_bytes();
 
 // Without fw/vendor/argon2 unlocking would crash: see there.
 const _: () = assert!(align_of::<argon2::Block>() <= 16);
@@ -96,8 +110,10 @@ async fn main(spawner: Spawner) {
     esp_alloc::heap_allocator!(size: RADIO_HEAP);
     memory::paint_main();
     let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
+    #[cfg(feature = "release")]
+    cable::close();
     esp_rtos::start(TimerGroup::new(p.TIMG0).timer0);
-    println!("hand_boot version={}", env!("CARGO_PKG_VERSION"));
+    println!("hand_boot version={} stamp={:?}", env!("CARGO_PKG_VERSION"), Stamp::find(core::hint::black_box(&STAMP)));
     dog::start();
     restart::forget_download();
     rune::learn_fall();
@@ -140,7 +156,7 @@ async fn main(spawner: Spawner) {
         motor: hardware::low(p.GPIO2.into()),
     };
     let stack = CORE_1.take();
-    memory::paint("interface", stack);
+    memory::paint(ui::STACK, stack);
     let hardware_stack = HARDWARE.take();
     memory::paint("hardware", hardware_stack);
     esp_rtos::start_second_core(p.CPU_CTRL, stack, move || {
@@ -157,8 +173,12 @@ async fn main(spawner: Spawner) {
     let guarded = hardware::READY.wait().await;
     last::reached(Step::Guarded);
     panel::start();
-    let (rx, _tx) = UsbSerialJtag::new(p.USB_DEVICE, p.GPIO20, p.GPIO19, Default::default()).unwrap().split();
-    spawner.spawn(console::run(rx).unwrap());
+    #[cfg(not(feature = "release"))]
+    {
+        use esp_hal::usb::usb_serial_jtag::UsbSerialJtag;
+        let (rx, _tx) = UsbSerialJtag::new(p.USB_DEVICE, p.GPIO20, p.GPIO19, Default::default()).unwrap().split();
+        spawner.spawn(console::run(rx).unwrap());
+    }
     spawner.spawn(dog::beat().unwrap());
     if parts::has(parts::SERVICES) {
         // Everything else on this thread waits meanwhile, also the console.
@@ -178,7 +198,12 @@ async fn main(spawner: Spawner) {
             .with_name("network")
             .with_priority(1)
             .with_pinned_to(Cpu::ProCpu)
-            .spawn(move || NET_TASKS.init(Executor::new()).run(|s| s.spawn(net::run(s, wifi, bt).unwrap())))
+            .spawn(move || {
+                NET_TASKS.init(Executor::new()).run(|s| {
+                    s.spawn(memory::far(memory::far_away(net::run(s, wifi, bt))).unwrap());
+                    s.spawn(memory::wiper("network", &memory::LOCKED[0]).unwrap());
+                })
+            })
             .detach();
     }
     let uart = Uart::new(p.UART1, UartConfig::default().with_baudrate(hand_board::gps::BAUD))

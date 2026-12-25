@@ -8,16 +8,21 @@ use crate::{charge::Guarded, flash, rune};
 use core::{
     cell::Cell,
     mem::{MaybeUninit, size_of, size_of_val},
+    pin::Pin,
     sync::atomic::AtomicU8,
 };
-use embassy_sync::blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs};
+use embassy_sync::{
+    blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
+    signal::Signal,
+};
 use esp_hal::{
     peripherals::{CPU_CTRL, PSRAM},
     psram::{FlashFreq, Psram, PsramConfig, PsramMode, SpiRamFreq},
     system::Cpu,
 };
-use esp_println::println;
 use esp_rtos::thread;
+use hand_net::pick;
+use hand_vault::{Block, kdf::Cost, secret};
 
 /// What this board has.
 const SIZE: usize = 8 * 1024 * 1024;
@@ -117,6 +122,18 @@ pub fn place<T>(make: impl FnOnce() -> T) -> &'static mut T {
     psram().write(make())
 }
 
+/// What a task keeps between two steps, in PSRAM. For slow tasks: a task's own
+/// place is in internal memory, which is short.
+pub fn far_away(work: impl Future<Output = ()> + 'static) -> Pin<&'static mut dyn Future<Output = ()>> {
+    Pin::static_mut(place(|| work))
+}
+
+/// The task for one of those. Three: network, card and fetching.
+#[embassy_executor::task(pool_size = 3)]
+pub async fn far(work: Pin<&'static mut dyn Future<Output = ()>>) {
+    work.await;
+}
+
 /// How much was given out, for [`back_to`].
 pub fn mark() -> usize {
     FREE.lock(|f| f.get().0)
@@ -128,6 +145,77 @@ pub fn mark() -> usize {
 /// Nobody uses any of it any more, and nobody else has asked meanwhile.
 pub unsafe fn back_to(mark: usize) {
     FREE.lock(|f| f.set((mark, f.get().1)));
+}
+
+/// What comparing a code needs, and more than cutting out a map needs.
+const LARGE_ROOM: usize = Cost::UNLOCK.kib as usize * 1024;
+const _: () = assert!(size_of::<pick::Memory>() <= LARGE_ROOM);
+/// Where that is, once somebody has wanted it, and whether it is lent.
+static ROOM: Mutex<Cs, Cell<(usize, bool)>> = Mutex::new(Cell::new((0, false)));
+
+/// Two megabytes for one user at a time: PSRAM has no room for two of them.
+/// Given back when it is dropped.
+pub struct Lent {
+    at: usize,
+}
+
+/// `None` while somebody else has it.
+pub fn lend() -> Option<Lent> {
+    let (at, lent) = ROOM.lock(|r| r.replace((r.get().0, true)));
+    if lent {
+        return None;
+    }
+    let at = if at == 0 { take(LARGE_ROOM, 16).unwrap_or(0) } else { at };
+    ROOM.lock(|r| r.set((at, true)));
+    if at == 0 {
+        println!("hand_error no large room");
+    }
+    Some(Lent { at })
+}
+
+impl Lent {
+    /// For comparing a code. Empty if there never was room.
+    pub fn blocks(&mut self) -> &mut [Block] {
+        if self.at == 0 {
+            return &mut [];
+        }
+        // SAFETY: this is the only `Lent`, and a block is made of numbers.
+        unsafe { core::slice::from_raw_parts_mut(self.at as *mut Block, LARGE_ROOM / size_of::<Block>()) }
+    }
+
+    /// For cutting out a map.
+    pub fn maps(self) -> Option<LentToMaps> {
+        if self.at == 0 {
+            return None;
+        }
+        // SAFETY: large enough and aligned, see above. `pick::Memory::new`
+        // makes nothing but zeros, on a stack that would have to be as large.
+        unsafe { core::ptr::write_bytes(self.at as *mut u8, 0, size_of::<pick::Memory>()) };
+        Some(LentToMaps(self))
+    }
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        ROOM.lock(|r| r.set((self.at, false)));
+    }
+}
+
+pub struct LentToMaps(Lent);
+
+impl core::ops::Deref for LentToMaps {
+    type Target = pick::Memory;
+    fn deref(&self) -> &pick::Memory {
+        // SAFETY: made in `Lent::maps`, and nobody else has it.
+        unsafe { &*(self.0.at as *const pick::Memory) }
+    }
+}
+
+impl core::ops::DerefMut for LentToMaps {
+    fn deref_mut(&mut self) -> &mut pick::Memory {
+        // SAFETY: as above.
+        unsafe { &mut *(self.0.at as *mut pick::Memory) }
+    }
 }
 
 /// The same place for every call: only for one user at a time, and only until
@@ -183,6 +271,25 @@ struct Painted {
     name: &'static str,
     start: usize,
     size: usize,
+    /// How much was used before it was painted anew.
+    before: usize,
+}
+
+impl Painted {
+    /// Where the stack may still be used: the first bytes hold a guard word.
+    fn bottom(&self) -> usize {
+        self.start + 128
+    }
+
+    /// The most that was ever used since the start.
+    fn used(&self) -> usize {
+        let words = (self.bottom()..self.start + self.size).step_by(4).map(|a| {
+            // SAFETY: inside the stack; it may change while we look.
+            unsafe { (a as *const u32).read_volatile() }
+        });
+        let unused = 128 + 4 * words.take_while(|w| *w == u32::from_ne_bytes([PAINT; 4])).count();
+        (self.size - unused).max(self.before)
+    }
 }
 static STACKS: Mutex<Cs, Cell<[Option<Painted>; 7]>> = Mutex::new(Cell::new([None; 7]));
 
@@ -201,7 +308,7 @@ fn note(p: Painted) {
 pub fn paint<T>(name: &'static str, stack: &mut T) {
     // SAFETY: a stack's bytes have no meaning before it is used.
     unsafe { core::ptr::write_bytes(core::ptr::from_mut(stack).cast::<u8>(), PAINT, size_of_val(stack)) };
-    note(Painted { name, start: core::ptr::from_mut(stack) as usize, size: size_of::<T>() });
+    note(Painted { name, start: core::ptr::from_mut(stack) as usize, size: size_of::<T>(), before: 0 });
 }
 
 /// Paints the rest of the stack that we are on, which is the main stack of
@@ -223,19 +330,56 @@ pub fn paint_main() {
         let start = (&raw mut _stack_end_cpu0) as usize + 256;
         let free = (&raw const here) as usize - 512 - start;
         core::ptr::write_bytes(start as *mut u8, PAINT, free);
-        note(Painted { name: "main", start, size: (&raw const _stack_start_cpu0) as usize - start });
+        note(Painted { name: "main", start, size: (&raw const _stack_start_cpu0) as usize - start, before: 0 });
     }
+}
+
+/// The interface has closed all secrets: the threads that saw some of them
+/// wipe their stacks too. Network and hardware.
+pub static LOCKED: [Signal<Cs, ()>; 2] = [Signal::new(), Signal::new()];
+
+/// A task of its own on such a thread: between two steps of an executor
+/// nothing but the executor itself is on the stack.
+#[embassy_executor::task(pool_size = 2)]
+pub async fn wiper(name: &'static str, locked: &'static Signal<Cs, ()>) {
+    loop {
+        locked.wait().await;
+        wipe(name, |bottom| {
+            secret::wipe_stack(bottom);
+            true
+        });
+    }
+}
+
+/// For the thread with this stack, from as far up in it as possible: `f` may
+/// overwrite what lies below us, down to the address that it gets, and says
+/// whether it has. Then the rest is painted anew, so that [`report`] can go on
+/// measuring; what was used before is not forgotten.
+///
+/// `f` goes down in steps, and an interrupt uses the stack below it. So it has
+/// to stop a kilobyte earlier than it could; painting does not go down, and
+/// covers that part too.
+#[inline(never)]
+pub fn wipe(name: &str, f: impl FnOnce(usize) -> bool) -> bool {
+    let Some(mut p) = STACKS.lock(|s| s.get().into_iter().flatten().find(|s| s.name == name)) else { return false };
+    // Some 30 us.
+    p.before = p.used();
+    if !f(p.bottom() + 1024) {
+        return false;
+    }
+    let here = 0u32;
+    // SAFETY: as in `paint_main`; this is the stack that we are on.
+    unsafe {
+        let free = ((&raw const here) as usize).saturating_sub(512 + p.bottom());
+        core::ptr::write_bytes(p.bottom() as *mut u8, PAINT, free.min(p.size));
+    }
+    note(p);
+    true
 }
 
 pub fn report() {
     for p in STACKS.lock(Cell::get).iter().flatten() {
-        // The first bytes hold the guard word.
-        let bytes = (p.start + 128..p.start + p.size).map(|a| {
-            // SAFETY: inside the stack; it may change while we look.
-            unsafe { (a as *const u8).read_volatile() }
-        });
-        let unused = 128 + bytes.take_while(|b| *b == PAINT).count();
-        println!("hand_stack {} size={} used={} free={unused}", p.name, p.size, p.size - unused);
+        println!("hand_stack {} size={} used={} free={}", p.name, p.size, p.used(), p.size - p.used());
     }
     let (free, end) = FREE.lock(Cell::get);
     let heap = esp_alloc::HEAP.stats();

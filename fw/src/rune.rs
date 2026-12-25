@@ -70,6 +70,8 @@ struct File {
     ram: u32,
 }
 const HASH: usize = 32;
+/// The end of the partition says which image it is, for `hand-update`.
+const NOTES: usize = hand_update::RUNE_KEPT as usize;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum State {
@@ -129,7 +131,10 @@ fn file() -> Option<(flash::Area, &'static File)> {
 async fn check() -> Result<&'static File, State> {
     let (area, file) = file().ok_or(State::Missing)?;
     let len = file.len as usize;
-    if file.head.magic != hand_rune_abi::image::MAGIC || len < size_of::<File>() || len > area.len() as usize - HASH {
+    if file.head.magic != hand_rune_abi::image::MAGIC
+        || len < size_of::<File>()
+        || len > area.len() as usize - NOTES - HASH
+    {
         return Err(State::Missing);
     }
     if !file.head.fits() {

@@ -6,16 +6,15 @@ use crate::{
 };
 use embassy_time::{Instant, Timer};
 use esp_hal::{Blocking, usb::usb_serial_jtag::UsbSerialJtagRx};
-use esp_println::println;
 use uc8253::Frame;
 
 pub struct Line {
-    bytes: [u8; 64],
+    bytes: [u8; 128],
     len: usize,
 }
 
 impl Line {
-    const EMPTY: Self = Self { bytes: [0; 64], len: 0 };
+    const EMPTY: Self = Self { bytes: [0; 128], len: 0 };
 
     pub fn text(&self) -> &str {
         core::str::from_utf8(&self.bytes[..self.len]).unwrap_or("")
@@ -59,10 +58,12 @@ async fn again(how: How) {
 /// `key NAME...`, `down NAME`, `up NAME`, `tap X Y [MS]`, `drag X Y X Y [MS]`
 /// do what a person would; `state` names the open screen, `shot` prints its
 /// pixels, `stats` tells what was measured since the last `stats`, `memory`
-/// how full it is, `buzz` tries the motor once, `probe` lists the chips.
+/// how full it is, `motion N` sets how the panel takes boosted black back while
+/// something moves (8 at the start, 0: in long refreshes, as it was), `buzz` tries the motor once, `probe` lists the chips.
 /// `card [SECTORS]` looks at the card and reads so much; `scan [N]` looks for
 /// networks, `bluetooth` starts its controller, `ssh A.B.C.D` tries a host,
-/// `radio off` ends all that.
+/// `join NAME|PASSWORD` joins one, `leave` leaves and forgets it, `radio off`
+/// ends all that.
 ///
 /// `boot` tells how this start came about and how far the last one came.
 /// `start [PART...]` restarts with those parts only, see [`crate::parts`];
@@ -82,6 +83,8 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Blocking>) {
             "stats" => {
                 let ui = ui::take_stats();
                 let rate = ui.rate();
+                // Sum and maximum of each part, in microseconds.
+                println!("hand_parts rounds={}{:?}", ui.rounds, ui.spent);
                 println!("hand_stats pictures_per_s={}.{} {:?} {ui:?}", rate / 10, rate % 10, panel::take_stats());
             }
             "memory" => memory::report(),
@@ -93,6 +96,10 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Blocking>) {
             "start" if parts::ask(&mut words) => again(How::Again).await,
             "start" => println!("hand_error no such part"),
             "install" => again(How::Install).await,
+            "motion" => {
+                panel::ORDERS.send(panel::Order::Motion(number(words.next()).min(255) as u8)).await;
+                println!("hand_ok");
+            }
             "clean" => panel::ORDERS.send(panel::Order::Clean).await,
             "shot" => {
                 panel::copy(shot);
@@ -115,6 +122,18 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Blocking>) {
                 Some(host) => net::ASK.send(net::Ask::Ssh(host)).await,
                 None => println!("hand_error no address"),
             },
+            "join" => {
+                let all = line.text().split_once(' ').map_or("", |l| l.1.trim_start());
+                let (name, password) = all.split_once('|').unwrap_or((all, ""));
+                match (heapless::String::try_from(name), password.try_into()) {
+                    (Ok(name), Ok(password)) if !name.is_empty() => {
+                        println!("hand_ok");
+                        net::ASK.send(net::Ask::Join(net::Network { name, password })).await;
+                    }
+                    _ => println!("hand_error no name, or too long"),
+                }
+            }
+            "leave" => net::ASK.send(net::Ask::Leave).await,
             "radio" => net::ASK.send(net::Ask::Off).await,
             "probe" => hardware::ASK.send(hardware::Ask::Probe).await,
             #[cfg(feature = "lab")]

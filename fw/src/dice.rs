@@ -23,17 +23,20 @@ static STATE: Mutex<Cs, Cell<Option<[u8; 32]>>> = Mutex::new(Cell::new(None));
 /// the other core in the same moment would be lost.
 pub fn start(rng: RNG<'static>, adc: ADC1<'static>, _: Guarded) {
     let noise = TrngSource::new(rng, adc);
+    let Ok(dice) = Trng::try_new() else {
+        // No seed at all: whoever wants numbers stops the device. The charger
+        // has its guard already, and keeps it after each start.
+        return println!("hand_error the chip gives no random numbers");
+    };
     let mut hash = Sha256::new();
-    if let Ok(dice) = Trng::try_new() {
-        // Far more than the 32 bytes that are wanted, and slowly.
-        for _ in 0..32 {
-            let mut b = [0; 32];
-            Delay::new().delay_micros(100);
-            dice.read(&mut b);
-            hash.update(b);
-        }
+    // Far more than the 32 bytes that are wanted, and slowly.
+    for _ in 0..32 {
+        let mut b = [0; 32];
+        Delay::new().delay_micros(100);
+        dice.read(&mut b);
+        hash.update(b);
     }
-    drop(noise);
+    drop((dice, noise));
     STATE.lock(|s| s.set(Some(hash.finalize().into())));
 }
 
@@ -45,7 +48,7 @@ pub fn poor() {
     STATE.lock(|s| s.set(Some(seed)));
 }
 
-/// Fills `out`. The services call this for keys and nonces.
+/// Fills `out`, or stops the device if there never was a seed. The services call this for keys and nonces.
 pub fn fill(out: &mut [u8]) {
     for part in out.chunks_mut(32) {
         let mut fresh = [0; 32];

@@ -1,0 +1,482 @@
+// Track: how far, how long and how
+// fast.
+//
+// It measures a walk itself while it is
+// open, and it can read GPX files, the
+// form in which Maps and most others
+// save tracks.
+
+// An app can keep 32 files, and each
+// track has one for its line.
+const MOST = 30;
+
+pub fn start() {
+    #{
+        tab: 0,
+        part: 0,
+        // One object for each track,
+        // the newest first.
+        tracks: [],
+        // The walk that is being
+        // measured.
+        on: false,
+        now: (),
+        points: [],
+        trouble: "",
+        // Every track gets a number of
+        // its own, for the file with
+        // its line.
+        next: 1,
+    }
+}
+
+pub fn view(s) {
+    if s.on {
+        return measuring(s);
+    }
+    let part = if s.tab == 0 {
+        all_tracks(s)
+    } else {
+        totals(s)
+    };
+    ui::page("Track", [part])
+        .tabs("tab", [
+            "Tracks", "Totals",
+        ])
+        .button("Start", begin)
+        .button("Open file", open_file)
+}
+
+fn all_tracks(s) {
+    let rows = [];
+    for t in s.tracks {
+        let time = clock::length(t.time);
+        rows.push(
+            ui::row(t.name)
+                .sub(`${t.date}, ${time}`)
+                .value(km(t.far)),
+        );
+    }
+    ui::list(rows)
+        .open(show)
+        .menu("Rename", rename)
+        .menu("Delete", delete)
+        .empty(
+            "No tracks yet. Press Start.",
+        )
+}
+
+fn totals(s) {
+    let far = 0.0;
+    let time = 0;
+    let week = 0.0;
+    let longest = 0.0;
+    let fastest = 0.0;
+    for t in s.tracks {
+        far += t.far;
+        time += t.time;
+        if t.day > clock::today() - 7 {
+            week += t.far;
+        }
+        longest = longest.max(t.far);
+        fastest = fastest.max(speed(t));
+    }
+    ui::list([
+        line("Tracks", s.tracks.len()),
+        line("Length of all", km(far)),
+        line("Time of all", length(time)),
+        line("Last 7 days", km(week)),
+        line("Longest", km(longest)),
+        line("Fastest", kmh(fastest)),
+    ])
+}
+
+// A row of the statistics.
+fn line(name, value) {
+    ui::row(name).value(value)
+}
+
+fn length(seconds) {
+    clock::length(seconds)
+}
+
+// ---- One track ----
+
+fn show(s, i) {
+    s.part = 0;
+    nav::open_with(track, i);
+}
+
+fn track(s, i) {
+    let t = s.tracks[i];
+    let part = if s.part == 0 {
+        numbers(t)
+    } else {
+        route(t)
+    };
+    ui::page(t.name, [part])
+        .tabs("part", [
+            "Numbers", "Map",
+        ])
+}
+
+fn numbers(t) {
+    let rows = [
+        line("Length", km(t.far)),
+        line("Time", length(t.time)),
+        line("Moving", length(t.moving)),
+        line("Speed", kmh(speed(t))),
+    ];
+    // Only files know the height.
+    if t.high > t.low {
+        rows.extend([
+            line("Up", meters(t.up)),
+            line("Down", meters(t.down)),
+            line("Lowest", meters(t.low)),
+            line("Highest", meters(t.high)),
+        ]);
+    }
+    ui::list(rows)
+}
+
+fn route(t) {
+    let places = store::get(file(t))
+        .unwrap_or([]);
+    if places.is_empty() {
+        return ui::text(
+            "The line of this track is gone.",
+        );
+    }
+    // From edge to edge, in degrees.
+    let north = places[0].lat;
+    let south = north;
+    let east = places[0].lon;
+    let west = east;
+    for p in places {
+        north = north.max(p.lat);
+        south = south.min(p.lat);
+        east = east.max(p.lon);
+        west = west.min(p.lon);
+    }
+    let middle = #{
+        lat: (north + south) / 2.0,
+        lon: (east + west) / 2.0,
+    };
+    // So many degrees fit at zoom 17.
+    // One step less shows twice as
+    // much. North and south need more
+    // room, because maps stretch them.
+    let zoom = 17;
+    let fits = 0.002;
+    let wide = (east - west)
+        .max((north - south) * 1.5);
+    while wide > fits && zoom > 4 {
+        zoom -= 1;
+        fits *= 2.0;
+    }
+    ui::map(middle)
+        .track(places)
+        .pin(places[0], "Start")
+        .zoom(zoom)
+}
+
+async fn rename(s, i) {
+    let t = s.tracks[i];
+    let name = ui::input("Name", t.name)
+        .await?
+        .trim();
+    if !name.is_empty() {
+        t.name = name;
+    }
+}
+
+async fn delete(s, i) {
+    let t = s.tracks[i];
+    let yes = ui::ask(
+        `Delete "${t.name}"?`, "Delete",
+    ).await;
+    if yes {
+        store::remove(file(t));
+        s.tracks.remove(i);
+    }
+}
+
+fn file(t) {
+    `line-${t.id}`
+}
+
+// ---- Measuring ----
+
+async fn begin(s) {
+    if s.tracks.len() >= MOST {
+        ui::toast("Delete a track first");
+        return;
+    }
+    s.on = true;
+    s.now = empty();
+    s.points = [];
+    s.trouble = "";
+    look(s).await;
+}
+
+fn measuring(s) {
+    let t = s.now;
+    let parts = [
+        ui::text(km(t.far)).big(),
+        ui::text(length(t.time)),
+        ui::text(kmh(speed(t))),
+        ui::line(),
+        ui::text(
+            "Leave this page open: it only measures while you see it.",
+        ).small(),
+    ];
+    if s.trouble != "" {
+        let text = ui::text(s.trouble);
+        parts.push(text.bold());
+    }
+    ui::page("On the way", parts)
+        .button("Stop", stop)
+        .every(5000, look)
+}
+
+// Notes where we are.
+async fn look(s) {
+    let found = gps::here().await;
+    // Stop may have been pressed
+    // meanwhile.
+    if !s.on {
+        return;
+    }
+    match found {
+        Ok(p) => {
+            s.trouble = "";
+            p.time = clock::now();
+            go_on(s, p);
+        }
+        Err(why) => s.trouble = why,
+    }
+}
+
+// GPS jumps by some metres even when
+// nobody moves. So only steps of 10 m
+// count.
+fn go_on(s, p) {
+    let n = s.points.len();
+    if n > 0 {
+        let last = s.points[n - 1];
+        if map::far(last, p) < 10.0 {
+            return;
+        }
+    }
+    add(s.now, p);
+    s.points.push(p);
+    // Room for the line of a long way.
+    if n >= 300 {
+        s.points = few(s.points, 2);
+    }
+}
+
+fn stop(s) {
+    s.on = false;
+    let points = s.points;
+    s.points = [];
+    if points.len() < 2 {
+        ui::toast("Too short to keep");
+        return;
+    }
+    let time = clock::hm(s.now.start);
+    let name = `Walk at ${time}`;
+    keep(s, name, s.now, points);
+}
+
+// Puts a track in front of the others.
+fn keep(s, name, t, points) {
+    // Asked for once and kept: a long
+    // list is quicker without a
+    // question to HandOS in each row.
+    t.day = clock::day(t.start);
+    t.date = clock::date(t.day);
+    t.name = name;
+    t.id = s.next;
+    s.next += 1;
+    // First the numbers: should there be
+    // no room for the line, only the map
+    // is missing.
+    s.tracks.insert(0, t);
+    let step = points.len() / 80 + 1;
+    store::set(file(t), few(points, step));
+}
+
+// Keeps one of so many points, and
+// always the last one. A map needs no
+// times, so they are left out: all
+// files of an app share 128 KB.
+fn few(points, step) {
+    let few = [];
+    let last = points.len() - 1;
+    for i in 0..=last {
+        if i % step == 0 || i == last {
+            let p = points[i];
+            few.push(#{
+                lat: p.lat,
+                lon: p.lon,
+            });
+        }
+    }
+    few
+}
+
+// ---- The statistics ----
+
+fn empty() {
+    #{
+        start: 0, time: 0, moving: 0,
+        far: 0.0, up: 0.0, down: 0.0,
+        low: 0.0, high: 0.0,
+        // The point before, and the
+        // last height that counted.
+        last: [], level: 0.0,
+    }
+}
+
+// Adds the way to the next point.
+fn add(t, p) {
+    let h = height(p, t.level);
+    if t.last.is_empty() {
+        t.start = p.time;
+        t.low = h;
+        t.high = h;
+        t.level = h;
+        t.last = [p];
+        return;
+    }
+    let before = t.last[0];
+    let way = map::far(before, p);
+    let time = p.time - before.time;
+    t.far += way;
+    t.time += time;
+    // Slower than 1 km/h is a rest.
+    if way > 0.3 * time as f64 {
+        t.moving += time;
+    }
+    // Heights jump too: 5 m count.
+    if h > t.level + 5.0 {
+        t.up += h - t.level;
+        t.level = h;
+    }
+    if h < t.level - 5.0 {
+        t.down += t.level - h;
+        t.level = h;
+    }
+    t.low = t.low.min(h);
+    t.high = t.high.max(h);
+    t.last = [p];
+}
+
+// The height, or "other" without one.
+fn height(point, other) {
+    point.get("height")
+        .unwrap_or(other)
+}
+
+fn speed(t) {
+    if t.moving == 0 {
+        return 0.0;
+    }
+    t.far / t.moving as f64
+}
+
+fn km(meters) {
+    format!("{:.2} km", meters / 1000.0)
+}
+
+fn meters(x) {
+    format!("{:.0} m", x)
+}
+
+// Metres a second times 3.6.
+fn kmh(speed) {
+    format!("{:.1} km/h", speed * 3.6)
+}
+
+// ---- GPX files ----
+
+async fn open_file(s) {
+    if s.tracks.len() >= MOST {
+        ui::toast("Delete a track first");
+        return;
+    }
+    let f = files::open().await?;
+    let points = read_gpx(f.text);
+    if points.len() < 2 {
+        ui::toast(
+            "There is no track in it",
+        );
+        return;
+    }
+    let name = f.name.replace(".gpx", "");
+    let t = empty();
+    for p in points {
+        add(t, p);
+    }
+    keep(s, name, t, points);
+}
+
+// A point in GPX, a kind of XML:
+// <trkpt lat="38.9" lon="-77.0">
+//   <ele>12.5</ele>
+//   <time>2026-12-24T10:41:00Z</time>
+// </trkpt>
+fn read_gpx(text) {
+    let points = [];
+    for piece in text.split("<trkpt") {
+        match read_point(piece) {
+            Some(p) => points.push(p),
+            None => {}
+        }
+    }
+    points
+}
+
+fn read_point(text) {
+    let q = "\"";
+    let lat = between(text, "lat=\"", q)?;
+    let lon = between(text, "lon=\"", q)?;
+    let p = #{
+        lat: decimal(lat)?,
+        lon: decimal(lon)?,
+        time: 0,
+    };
+    let h = between(text, "<ele>", "<");
+    if let Some(h) = h {
+        p.height = decimal(h)?;
+    }
+    let t = between(text, "<time>", "<");
+    if let Some(t) = t {
+        p.time = seconds(t)?;
+    }
+    Some(p)
+}
+
+fn decimal(text) {
+    text.trim().parse::<f64>().ok()
+}
+
+// What stands between two texts.
+fn between(text, before, after) {
+    let rest = text.split_once(before)?.1;
+    Some(rest.split_once(after)?.0)
+}
+
+// "2026-12-24T10:41:00Z" in seconds.
+fn seconds(t) {
+    let n = |a, b| {
+        t.get(a..b)?
+            .parse::<i64>().ok()
+    };
+    let minute = clock::time(
+        n(0, 4)?, n(5, 7)?, n(8, 10)?,
+        n(11, 13)?, n(14, 16)?,
+    );
+    Some(minute + n(17, 19)?)
+}

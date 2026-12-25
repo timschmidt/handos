@@ -1,7 +1,6 @@
 //! Finding out what this unit is, without driving any pin whose meaning
 //! depends on the answer.
 use embedded_hal::i2c::I2c;
-use esp_println::println;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Revision {

@@ -19,7 +19,6 @@ use embassy_sync::{
     signal::Signal,
 };
 use embassy_time::{Duration, Instant, Timer};
-use esp_println::println;
 use hand_rns::stamp::{Job, Work};
 use hand_rune_abi::{
     bytes::Writer,
@@ -29,11 +28,11 @@ use hand_rune_abi::{
 };
 
 const PROGRAMS: [(&str, &str); 10] = [
-    ("tip", include_str!("../../crates/hand-rune/apps/tip/main.rn")),
-    ("habits", include_str!("../../crates/hand-rune/apps/habits/main.rn")),
-    ("track", include_str!("../../crates/hand-rune/apps/track/main.rn")),
-    ("snake", include_str!("../../crates/hand-rune/apps/snake/main.rn")),
-    ("weather", include_str!("../../crates/hand-rune/apps/weather/main.rn")),
+    ("tip", include_str!("../../apps/tip/main.rn")),
+    ("habits", include_str!("../../apps/habits/main.rn")),
+    ("track", include_str!("../../apps/track/main.rn")),
+    ("mines", include_str!("../../apps/mines/main.rn")),
+    ("weather", include_str!("../../apps/weather/main.rn")),
     ("sum", "pub fn main() { let n = 0; for i in 0..100000 { n += i; } println!(\"{n}\"); }"),
     ("endless", "pub fn main() { loop { } }"),
     ("deep", "fn f(n) { 1 + f(n + 1) } pub fn main() { println!(\"{}\", f(0)); }"),

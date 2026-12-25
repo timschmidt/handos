@@ -15,6 +15,13 @@ test = false
 bench = false
 
 [features]
+default = ["tls"]
+# https for downloads and apps. Without it only servers in the owner's own
+# network can be asked: for trying the device, 0.8 MB smaller.
+tls = ["hand-net/tls", "hand-system/tls"]
+# For the owner of a device, not for the bench: no console, nothing printed, and
+# the USB port is closed but for installing.
+release = []
 # For the bench: on trial it starts with the least, and the port adds the rest.
 steps = []
 # Panel experiments, the design packet's screens as pictures, and one-shot
@@ -28,6 +35,7 @@ hand-board = { path = "../crates/hand-board" }
 hand-fs = { path = "../crates/hand-fs" }
 argon2 = { version = "0.6", default-features = false }
 hand-map = { path = "../crates/hand-map", optional = true }
+hand-net = { path = "../crates/hand-net", default-features = false }
 hand-meshcore = { path = "../crates/hand-meshcore" }
 hand-pim = { path = "../crates/hand-pim" }
 hand-rns = { path = "../crates/hand-rns" }
@@ -37,6 +45,7 @@ hand-system = { path = "../crates/hand-system" }
 hand-term = { path = "../crates/hand-term", optional = true }
 hand-trial = { path = "../crates/hand-trial" }
 hand-ui = { path = "../crates/hand-ui" }
+hand-update = { path = "../crates/hand-update" }
 esp-hal = { version = "=1.3.0", features = ["esp32s3", "unstable"] }
 esp-rtos = { version = "=0.5.0", features = ["esp32s3", "embassy", "esp-radio", "esp-alloc"] }
 embassy-futures = "0.1.2"
@@ -56,6 +65,7 @@ embassy-executor = "0.10"
 embassy-time = "0.5"
 embassy-sync = "0.8"
 embedded-hal = "1"
+embedded-nal-async = "0.9"
 embedded-hal-async = "1"
 embedded-storage-async = "0.4.1"
 critical-section = "1"
@@ -71,8 +81,71 @@ codegen-units = 1
 debug = 2
 overflow-checks = true
 
-# The screens: called once per picture, so size counts, not speed.
+# The screens: called once per picture, so size counts, not speed. So it does
+# for what waits for the network, the card or the owner. All of HandOS must fit
+# into a slot of 4 MB.
 [profile.release.package.hand-apps]
+opt-level = "s"
+
+[profile.release.package.hand-books]
+opt-level = "s"
+
+[profile.release.package.hand-edit]
+opt-level = "s"
+
+[profile.release.package.hand-fs]
+opt-level = "s"
+
+[profile.release.package.hand-net]
+opt-level = "s"
+
+[profile.release.package.hand-pim]
+opt-level = "s"
+
+[profile.release.package.hand-rune-abi]
+opt-level = "s"
+
+[profile.release.package.hand-ssh]
+opt-level = "s"
+
+[profile.release.package.hand-system]
+opt-level = "s"
+
+[profile.release.package.hand-term]
+opt-level = "s"
+
+[profile.release.package.rustls]
+opt-level = "s"
+overflow-checks = false
+
+[profile.release.package.rustls-webpki]
+opt-level = "s"
+overflow-checks = false
+
+[profile.release.package.rsa]
+opt-level = "s"
+overflow-checks = false
+
+[profile.release.package.p256]
+opt-level = "s"
+overflow-checks = false
+
+[profile.release.package.p384]
+opt-level = "s"
+overflow-checks = false
+
+[profile.release.package.primeorder]
+opt-level = "s"
+overflow-checks = false
+
+[profile.release.package.crypto-bigint]
+opt-level = "s"
+overflow-checks = false
+
+[profile.release.package.sunset]
+opt-level = "s"
+
+[profile.release.package.smoltcp]
 opt-level = "s"
 
 [profile.release.package.uc8253]

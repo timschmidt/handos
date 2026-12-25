@@ -4,7 +4,6 @@ use crate::memory;
 use core::hint::black_box;
 use embassy_time::Instant;
 use esp_hal::rng::Rng;
-use esp_println::println;
 use hand_map::{draw, format};
 use hand_rns::stamp::{LinkKeys, LinkSearch, Search, Sha256, Software, Work};
 use hand_term::{Cell, F4X8, F6X12, Look, Marked, Memory, Terminal, cells_for};

@@ -6,7 +6,6 @@
 //! for that one start. Whatever stops the device then, the next start is a
 //! small one again, and `boot` tells how far the last one came.
 use core::sync::atomic::{AtomicU32, Ordering};
-use esp_println::println;
 
 /// Random numbers from the ADC's noise.
 pub const DICE: u32 = 1;
@@ -16,7 +15,8 @@ pub const SERVICES: u32 = 2;
 pub const STORES: u32 = 4;
 /// Rune in its window.
 pub const RUNE: u32 = 8;
-/// The thread of the network. It does nothing before somebody asks.
+/// The thread of the network, which also keeps the card's file system. The
+/// radio does nothing before somebody asks.
 pub const NET: u32 = 16;
 pub const ALL: u32 = 31;
 
@@ -55,7 +55,7 @@ pub fn choose(on_trial: bool) {
     // SAFETY: there is only this thread yet.
     let [mark, asked] = unsafe { (&raw mut NEXT).replace([0; 2]) };
     let on = match mark {
-        ASKED => asked & ALL,
+        ASKED if cfg!(not(feature = "release")) => asked & ALL,
         _ if cfg!(feature = "steps") && on_trial => 0,
         _ => ALL,
     };

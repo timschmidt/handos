@@ -1,0 +1,260 @@
+// Mines: open every field without a
+// mine. A number tells how many mines
+// lie around.
+//
+// Fingers: tap a field to choose it,
+// tap it again to dig. Keys: the arrows
+// or E S D F choose, Enter digs, space
+// sets a flag.
+
+const SIDE = 7;
+const MINES = 8;
+// Points on the screen: 7 x 34 is 238.
+const SIZE = 34;
+const TOP = 26;
+
+pub fn start() {
+    let s = #{ won: 0, played: 0 };
+    fresh(s);
+    s
+}
+
+// A new game. The mines are laid at the
+// first dig, so that there is none near
+// it.
+fn fresh(s) {
+    s.fields = [];
+    for i in 0..SIDE * SIDE {
+        s.fields.push(#{
+            mine: false,
+            open: false,
+            flag: false,
+        });
+    }
+    // The chosen field.
+    s.at = SIDE * SIDE / 2;
+    // "new", "on", "won" or "lost"
+    s.game = "new";
+}
+
+pub fn view(s) {
+    let page = ui::page("Mines", [
+        ui::canvas(draw).tap(touch),
+    ])
+        .key(key);
+    if is_over(s) {
+        page.button("New game", fresh)
+    } else {
+        page.button("Dig", dig)
+            .button("Flag", flag)
+            .menu("New game", fresh)
+    }
+}
+
+fn is_over(s) {
+    s.game == "won" || s.game == "lost"
+}
+
+fn key(s, k) {
+    match k {
+        "up" | "e" => go(s, 0, -1),
+        "left" | "s" => go(s, -1, 0),
+        "right" | "d" => go(s, 1, 0),
+        "down" | "f" => go(s, 0, 1),
+        "space" => flag(s),
+        _ => {}
+    }
+}
+
+// Chooses the next field, but not over
+// the edge.
+fn go(s, dx, dy) {
+    let x = s.at % SIDE + dx;
+    let y = s.at / SIDE + dy;
+    if is_inside(x, y) {
+        s.at = y * SIDE + x;
+    }
+}
+
+fn is_inside(x, y) {
+    x >= 0 && x < SIDE
+        && y >= 0 && y < SIDE
+}
+
+fn touch(s, px, py) {
+    // Above the fields, and right of
+    // them.
+    if py < TOP || is_over(s) {
+        return;
+    }
+    let x = px / SIZE;
+    let y = (py - TOP) / SIZE;
+    if !is_inside(x, y) {
+        return;
+    }
+    let at = y * SIDE + x;
+    if at == s.at {
+        dig(s);
+    }
+    s.at = at;
+}
+
+fn flag(s) {
+    let f = s.fields[s.at];
+    if !f.open && !is_over(s) {
+        f.flag = !f.flag;
+    }
+}
+
+fn dig(s) {
+    let f = s.fields[s.at];
+    if f.open || f.flag || is_over(s) {
+        return;
+    }
+    if s.game == "new" {
+        lay_mines(s);
+        s.game = "on";
+    }
+    if f.mine {
+        end(s, "lost");
+        buzz::play([80, 60, 80]);
+        return;
+    }
+    open(s, s.at);
+    let left = s.fields.iter()
+        .filter(|f| !f.open && !f.mine)
+        .count();
+    if left == 0 {
+        end(s, "won");
+        s.won += 1;
+        buzz::tick();
+    }
+}
+
+fn end(s, how) {
+    s.game = how;
+    s.played += 1;
+}
+
+fn lay_mines(s) {
+    let safe = around(s.at);
+    safe.push(s.at);
+    let left = MINES;
+    while left > 0 {
+        let i = device::random(
+            0, SIDE * SIDE - 1,
+        );
+        let f = s.fields[i];
+        if !has(safe, i) && !f.mine {
+            f.mine = true;
+            left -= 1;
+        }
+    }
+}
+
+// Whether a list holds a value.
+fn has(list, value) {
+    list.iter().any(|x| x == value)
+}
+
+// The numbers of the fields around one.
+fn around(at) {
+    let all = [];
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let x = at % SIDE + dx;
+            let y = at / SIDE + dy;
+            let i = y * SIDE + x;
+            if i != at && is_inside(x, y) {
+                all.push(i);
+            }
+        }
+    }
+    all
+}
+
+fn mines_near(s, at) {
+    around(at).iter()
+        .filter(|i| s.fields[i].mine)
+        .count()
+}
+
+// Opens a field, and all around it if
+// there is no mine near. "todo" holds
+// what is still to be opened.
+fn open(s, at) {
+    let todo = [at];
+    while let Some(i) = todo.pop() {
+        let f = s.fields[i];
+        if f.open || f.flag {
+            continue;
+        }
+        f.open = true;
+        if mines_near(s, i) == 0 {
+            todo.extend(around(i));
+        }
+    }
+}
+
+fn draw(s, c) {
+    c.text(8, 7, status(s));
+    for i in 0..SIDE * SIDE {
+        let (x, y) = corner(i);
+        draw_field(s, c, i, x, y);
+    }
+    if s.game != "won" {
+        // The chosen field: a thick
+        // frame.
+        let (x, y) = corner(s.at);
+        for i in 0..3 {
+            let size = SIZE - 2 * i;
+            c.frame(
+                x + i, y + i, size, size,
+            );
+        }
+    }
+}
+
+// The left top corner of a field.
+fn corner(i) {
+    (
+        1 + i % SIDE * SIZE,
+        TOP + i / SIDE * SIZE,
+    )
+}
+
+fn status(s) {
+    let won = `${s.won} of ${s.played}`;
+    match s.game {
+        "won" => `Won: ${won} games`,
+        "lost" =>
+            `A mine. Won: ${won} games`,
+        _ => {
+            let flags = s.fields.iter()
+                .filter(|f| f.flag)
+                .count();
+            `Mines ${MINES}, flags ${flags}`
+        }
+    }
+}
+
+fn draw_field(s, c, i, x, y) {
+    let f = s.fields[i];
+    c.frame(x, y, SIZE, SIZE);
+    if f.mine && s.game == "lost" {
+        c.disc(x + 17, y + 17, 7);
+        return;
+    }
+    if f.open {
+        let n = mines_near(s, i);
+        if n > 0 {
+            c.text(x + 13, y + 11, n);
+        }
+        return;
+    }
+    c.fill(x + 2, y + 2, 30, 30, 2);
+    if f.flag {
+        c.fill(x + 7, y + 7, 20, 20, 0);
+        c.icon(x + 9, y + 9, "alert");
+    }
+}

@@ -36,7 +36,14 @@
 //! `k` boosts, up to [`MAX_CHARGE`]. A deep pixel that must leave black first
 //! gives its boosts back one by one, each with a single long white pulse of
 //! exactly the boost's drive ([`Kind::Undo`]), so the balance stays exact per
-//! pixel and black pixels that stay black keep their depth. (The mirror image
+//! pixel and black pixels that stay black keep their depth.
+//!
+//! An Undo refresh takes longer than a frame slot. While the image keeps
+//! changing, deep pixels therefore give a boost back within
+//! [`Engine::boost_units`] normal refreshes, one white pulse in each
+//! ([`Engine::undo_in_motion`]). The pixels are chosen before the first of
+//! them and get all of them, whatever their target becomes meanwhile, so a
+//! boost is always given back whole. (The mirror image
 //! of a boost is not available: this controller's high VCOM rail is well
 //! above VSH, so no source level holds a pixel at 0 V there.)
 
@@ -227,6 +234,20 @@ pub struct Engine {
     /// Pairs whose gray target holds gray levels (as of the last change
     /// scan). The other pairs run through the 1-bit kernels.
     gray: PairSet,
+    /// Pixels that are giving a boost back in normal refreshes; only valid
+    /// in the pairs `giving`. See [`undo_in_motion`](Self::undo_in_motion).
+    givers: Option<&'static mut [u32; WORDS]>,
+    giving: PairSet,
+    /// Per pair: white pulses its givers have had, and the words with them.
+    given: [u8; PAIRS],
+    giver_words: [u16; PAIRS],
+    /// With [`undo_in_motion`](Self::undo_in_motion): the image counts as
+    /// moving until it has not changed for this many calls of
+    /// [`begin`](Self::begin). 0: always at rest, so only Undo refreshes
+    /// take boosts back; 255: always moving, so none does.
+    pub motion_slots: u8,
+    /// Calls of `begin` since the last change.
+    still: u8,
 }
 
 #[inline(always)]
@@ -462,6 +483,104 @@ impl Engine {
             clean_left: 0,
             unverified: PairSet::EMPTY,
             gray: PairSet::EMPTY,
+            givers: None,
+            giving: PairSet::EMPTY,
+            given: [0; PAIRS],
+            giver_words: [0; PAIRS],
+            motion_slots: 8,
+            still: u8::MAX,
+        }
+    }
+
+    /// Let deep pixels give their boosts back in normal refreshes while the
+    /// image moves, so that no picture waits for a long Undo refresh. Needs
+    /// one more bit per pixel, which may lie in slow memory: it is read and
+    /// written once in [`boost_units`](Self::boost_units) refreshes.
+    pub fn undo_in_motion(&mut self, room: &'static mut [u32; WORDS]) {
+        if self.giving.is_empty() {
+            self.givers = Some(room);
+        }
+    }
+
+    /// The image has changed a moment ago, and boosts can be given back in
+    /// normal refreshes.
+    fn gives_in_motion(&self) -> bool {
+        self.givers.is_some() && (self.still < self.motion_slots || self.motion_slots == u8::MAX)
+    }
+
+    /// Choose the pixels that give a boost back in the next `boost_units`
+    /// normal refreshes, in every pair that has some and is not at it yet.
+    fn start_giving(&mut self, image: &impl Image) {
+        let mut set = self.undoing;
+        set.subtract(&self.giving);
+        let Some(givers) = &mut self.givers else { return };
+        for p in set.iter() {
+            let w0 = p * PAIR_WORDS;
+            let mut words = 0;
+            for w in w0..w0 + PAIR_WORDS {
+                let (hi, lo) = image.levels(w);
+                let deep = if hi | lo == 0 { 0 } else { (hi | lo) & cmp(&self.c[w], &self.kmask).1 };
+                givers[w] = deep;
+                words |= (any_bit(deep) as u16) << (w - w0);
+            }
+            if words == 0 {
+                self.undoing.remove(p);
+                continue;
+            }
+            self.giving.insert(p);
+            self.given[p] = 0;
+            self.giver_words[p] = words;
+            self.active.insert(p);
+            self.moving[p] |= words;
+            self.rewrite.insert(p);
+        }
+    }
+
+    /// Add the white pulses of the givers to OLD codes as
+    /// [`encode`](Self::encode) has written them.
+    fn encode_givers<const REV: bool>(&self, first: usize, out: &mut [u32]) {
+        let Some(givers) = &self.givers else { return };
+        let (pairs, _) = out.as_chunks_mut::<PAIR_WORDS>();
+        let n = pairs.len();
+        for (k, dst) in pairs.iter_mut().enumerate() {
+            let p = first + if REV { n - 1 - k } else { k };
+            if !self.giving.contains(p) {
+                continue;
+            }
+            let mut codes = [0; PAIR_WORDS];
+            for (i, g) in givers[p * PAIR_WORDS..(p + 1) * PAIR_WORDS].iter().enumerate() {
+                put::<REV>(&mut codes, i, *g);
+            }
+            for (d, c) in dst.iter_mut().zip(codes) {
+                *d |= c;
+            }
+        }
+    }
+
+    /// Account one normal refresh for the givers. After the last one they
+    /// have given a whole boost back.
+    fn step_givers(&mut self, image: &impl Image) {
+        let set = self.giving;
+        for p in set.iter() {
+            self.given[p] += 1;
+            if self.given[p] < self.boost_units {
+                // The kernels know only the other pixels.
+                self.active.insert(p);
+                self.moving[p] |= self.giver_words[p];
+                continue;
+            }
+            self.giving.remove(p);
+            let w0 = p * PAIR_WORDS;
+            if let Some(givers) = &self.givers {
+                for (c, g) in self.c[w0..w0 + PAIR_WORDS].iter_mut().zip(&givers[w0..w0 + PAIR_WORDS]) {
+                    step_down(c, *g);
+                }
+            }
+            self.rewrite.insert(p);
+            self.refresh_pair_state(image, p);
+            if !self.undoing.contains(p) {
+                self.motion = self.motion.saturating_add(UNDO_MOTION);
+            }
         }
     }
 
@@ -522,6 +641,8 @@ impl Engine {
         self.boosting = PairSet::EMPTY;
         self.ram_special = PairSet::EMPTY;
         self.unverified = PairSet::EMPTY;
+        self.giving = PairSet::EMPTY;
+        self.still = u8::MAX;
         self.rewrite = PairSet::ALL;
         // Black and white pixels are settled; only gray ones may move.
         self.gray = PairSet::EMPTY;
@@ -573,7 +694,14 @@ impl Engine {
     pub fn net_drive(&self, x: usize, y: usize) -> u32 {
         let c = u32::from(self.charge(x, y));
         let black = u32::from(self.ladder.black);
-        if c <= black { c } else { black + u32::from(self.boost_units) * (c - black) }
+        if c <= black {
+            return c;
+        }
+        // Pulses of a boost that is being given back.
+        let (w, m) = crate::frame::bit(x, y);
+        let p = w / PAIR_WORDS;
+        let gives = self.giving.contains(p) && self.givers.as_ref().is_some_and(|g| g[w] & m != 0);
+        black + u32::from(self.boost_units) * (c - black) - if gives { u32::from(self.given[p]) } else { 0 }
     }
 
     /// True if the next [`begin`](Self::begin) may plan a refresh: drive,
@@ -749,13 +877,16 @@ impl Engine {
     /// and nothing pending this costs a few word compares.
     ///
     /// While deep pixels give boosts back, undo refreshes alternate with
-    /// normal drive, starting with drive.
+    /// normal drive, starting with drive; or there are none, see
+    /// [`undo_in_motion`](Self::undo_in_motion).
     #[cfg_attr(feature = "iram", unsafe(link_section = ".rwtext"))]
     pub fn begin(&mut self, image: &mut impl Image) -> Option<Refresh> {
         let bank = u32::from(self.deepen_refill) * u32::from(self.boosts);
         self.credit = self.credit.saturating_add(1).min(bank);
         let dirty = image.changes();
+        self.still = self.still.saturating_add(1);
         if !dirty.is_empty() {
+            self.still = 0;
             image.clear_changes();
             // Pairs to re-send: changed pairs active before or after.
             let mut resend = self.active;
@@ -783,11 +914,18 @@ impl Engine {
             resend.union(&moving);
             self.rewrite.union(&resend);
         }
+        let moves = self.gives_in_motion();
+        if moves && !self.undoing.is_empty() {
+            self.start_giving(&*image);
+        }
         // Undo and Drive alternate. After a change, Drive goes first if
         // pairs without deep pixels need it, so new content cuts in at once.
         let mut known = self.active;
         known.subtract(&self.unverified);
-        let undo_turn = !self.undoing.is_empty() && (known.is_empty() || self.kind == Kind::Drive);
+        let undo_turn = !self.undoing.is_empty()
+            && !moves
+            && self.giving.is_empty()
+            && (known.is_empty() || self.kind == Kind::Drive);
         if undo_turn {
             self.clean_left = 0;
             self.kind = Kind::Undo;
@@ -937,6 +1075,9 @@ impl Engine {
         } else {
             self.encode_g::<false, false>(&Mono(image.planes().0), plane, first, out)
         }
+        if plane == Plane::Old && self.kind == Kind::Drive && !self.giving.is_empty() {
+            self.encode_givers::<false>(first, out);
+        }
     }
 
     /// [`encode`](Self::encode) with the rows of `out` in reverse order
@@ -948,6 +1089,9 @@ impl Engine {
             self.encode_g::<true, true>(image, plane, first, out)
         } else {
             self.encode_g::<false, true>(&Mono(image.planes().0), plane, first, out)
+        }
+        if plane == Plane::Old && self.kind == Kind::Drive && !self.giving.is_empty() {
+            self.encode_givers::<true>(first, out);
         }
     }
 
@@ -1398,7 +1542,7 @@ impl Engine {
         self.unverified = PairSet::EMPTY;
         self.rewrite = self.stepped_rewrite;
         self.stepped_rewrite = PairSet::EMPTY;
-        match (self.kind, image.has_gray()) {
+        let n = match (self.kind, image.has_gray()) {
             (Kind::Drive, true) => {
                 let n = self.commit_drive::<true>(image);
                 self.motion = self.motion.saturating_add(n);
@@ -1415,9 +1559,13 @@ impl Engine {
             (Kind::Undo, false) => self.commit_boost::<false, true>(&Mono(image.planes().0)),
             (Kind::Clean, _) => {
                 self.kind = Kind::Drive;
-                0
+                return 0;
             }
+        };
+        if self.kind == Kind::Drive && !self.giving.is_empty() {
+            self.step_givers(image);
         }
+        n
     }
 
     /// Deepen (`UNDO = false`): one boost for the boostable pixels. Undo:

@@ -1,25 +1,22 @@
 //! The services behind the screens: those of `hand-system` on the partitions
-//! of the flash, and invented ones for what they do not cover yet.
+//! of the flash. What they do not cover is missing, and the screens say so.
 //!
-//! No card, map or position reaches them so far, and the mesh stays silent.
-use crate::{apps, dice, flash, memory, parts, rune};
-use core::{
-    cell::Cell,
-    sync::atomic::{AtomicBool, AtomicU8, Ordering},
-};
+//! No position reaches them so far, and the mesh stays silent. The card's
+//! part is in [`crate::card`], the network's in [`crate::net`].
+use crate::{apps, dice, flash, memory, net, parts, rune};
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use embassy_futures::block_on;
-use embassy_sync::blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs};
 use embedded_storage_async::nor_flash::{ErrorType, MultiwriteNorFlash, NorFlash, ReadNorFlash};
-use esp_println::println;
 use hand_apps::{
-    fake::Fake,
-    services::{Crash, Damage, Settings as _},
+    services::{Crash, Damage, Radio, Settings as _},
     strings::EN,
 };
 use hand_meshcore::Timing;
 use hand_pim::store::Work;
 use hand_system::{
-    Joined, dictaphone, folder, gallery,
+    Joined,
+    bare::Bare,
+    dictaphone, folder, gallery,
     joined::Kept,
     keeper::{self, Keeper},
     kept, map,
@@ -29,9 +26,9 @@ use hand_system::{
     talk,
 };
 use hand_ui::Str;
-use hand_vault::{Block, kdf::Cost};
+use hand_vault::kdf::Cost;
 
-pub type System = Joined<'static, Place, Fake>;
+pub type System = Joined<'static, Place, Bare>;
 
 /// Where a store lies.
 #[derive(Clone)]
@@ -154,10 +151,13 @@ fn stores([mut records, lock, messages]: [Place; 3]) -> Option<Stores> {
 /// over the stack: 3 MB, see [`memory::with_huge_stack`].
 pub fn start() -> System {
     let words = &EN;
-    let mut rest = Fake::new();
+    let mut rest = Bare::new(words, env!("CARGO_PKG_VERSION"));
     rest.started = 40;
-    // Invented radios would be the worst invention.
-    (rest.wifi, rest.mesh) = (false, false);
+    // On every other board this firmware stops before there is a picture.
+    rest.model = "T-Deck Pro V1.1";
+    // Wi-Fi works only from the console so far, and nothing else at all. No
+    // sound comes out yet, and nobody has looked for a light.
+    rest.radios[Radio::Gps as usize] = Some(false);
 
     // Two small stores in one partition. Nothing in there is worth a page: it
     // is all to be chosen again.
@@ -200,7 +200,7 @@ pub fn start() -> System {
         lines[0] = concat!("HandOS ", env!("CARGO_PKG_VERSION")).into();
         lines[1] = if damaged { "A store is damaged" } else { "Rune took the processor down" }.into();
         HAS_NEWS.store(true, Ordering::Relaxed);
-        rest.tools.crash = Some(Crash { damage, app: RUNE_APP, lines, ..Crash::default() });
+        rest.crash = Some(Crash { damage, app: RUNE_APP, lines, ..Crash::default() });
     }
     let mut talk = talk::Talk::new(memory::place(talk::Letters::new), &rest.mesh_name(), TIMING, 7, dice::fill);
     talk.set_silent(true);
@@ -211,6 +211,10 @@ pub fn start() -> System {
     };
     let desk = desk.as_mut().unwrap_or_else(|| panic!("no desk for Rune"));
     apps::RING.init(desk.ring()).unwrap_or_else(|_| panic!("a second system"));
+
+    if parts::has(parts::NET) {
+        _ = net::LINE.init(memory::place(net::Line::new));
+    }
 
     let mut all = Joined::new(
         organiser,
@@ -243,23 +247,3 @@ const RUNE_APP: usize = 19;
 
 /// What the memory inside holds, for Files.
 const INSIDE: [(&str, u64); 3] = [("Organiser", 0x3c_0000), ("Messages", 0x10_0000), ("Settings", 0x2_0000)];
-
-/// What comparing a code needs, 2 MB, or nothing if there is no room: then
-/// the owner reads that it failed. For the interface alone.
-pub fn blocks() -> &'static mut [Block] {
-    static TAKEN: Mutex<Cs, Cell<usize>> = Mutex::new(Cell::new(0));
-    const N: usize = Cost::UNLOCK.kib as usize;
-    let at = TAKEN.lock(|t| {
-        if t.get() == 0 {
-            t.set(memory::try_psram::<[Block; N]>().map_or(0, |b| b.as_mut_ptr() as usize));
-        }
-        t.get()
-    });
-    if at == 0 {
-        println!("hand_error no room to compare a code");
-        return &mut [];
-    }
-    // SAFETY: only the one task of the interface asks, and has given the last
-    // one back when it asks again. A block is made of numbers.
-    unsafe { core::slice::from_raw_parts_mut(at as *mut Block, N) }
-}

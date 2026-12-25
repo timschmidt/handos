@@ -4,7 +4,6 @@
 use crate::{rune, system::System};
 use core::sync::atomic::{AtomicU32, Ordering};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex as Cs, once_lock::OnceLock, signal::Signal};
-use esp_println::println;
 use hand_apps::services::{Programs as _, RunState};
 
 /// The words of the link, which lie in the desk's memory.
@@ -97,10 +96,11 @@ impl Apps {
         let run = sys.progress().1;
         if sys.rune_is_dead() {
             self.ask(Want::End);
-        } else if run == RunState::Starting && rune::state() != rune::State::On {
+        } else if (run == RunState::Starting || sys.is_waking()) && rune::state() != rune::State::On {
             self.ask(Want::Start);
         }
-        let active = matches!(run, RunState::Starting | RunState::Open);
+        // Also one that works without a screen, because its time has come.
+        let active = matches!(run, RunState::Starting | RunState::Open) || sys.is_waking();
         if core::mem::replace(&mut self.active, active) || active {
             rune::COMPILING.store(run == RunState::Starting, Ordering::Relaxed);
         }

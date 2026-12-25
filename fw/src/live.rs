@@ -17,16 +17,13 @@ use esp_hal::{
     gpio::{Input, Output},
     uart::Uart,
 };
-use esp_println::println;
-use hand_apps::{
-    fake::Fake,
-    services::{Battery, DateTime, Moment},
-};
+use hand_apps::services::{Battery, DateTime, Moment};
 use hand_board::{
     charger::Phase,
     gauge::{DEADBAND_MA, Gauge},
     gps::{Clock, ClockSample, Gps, Message, Utc, config},
 };
+use hand_system::bare::Bare;
 
 #[derive(Clone, Copy, Default)]
 struct Live {
@@ -34,11 +31,10 @@ struct Live {
     charging: bool,
     usb: bool,
     clock: Option<ClockSample>,
-    card: bool,
 }
 
 static LIVE: Mutex<Cs, Cell<Live>> =
-    Mutex::new(Cell::new(Live { battery: None, charging: false, usb: false, clock: None, card: false }));
+    Mutex::new(Cell::new(Live { battery: None, charging: false, usb: false, clock: None }));
 
 fn change(f: impl FnOnce(&mut Live)) {
     LIVE.lock(|l| {
@@ -58,15 +54,22 @@ pub fn set_charger(phase: Phase, usb: bool) {
     _ = EVENTS.try_send(Event { at: Instant::now(), what: What::Live });
 }
 
-pub fn set_card(present: bool) {
-    change(|l| l.card = present);
-}
-
 /// Seconds since 1970, UTC. `None` until a source has told.
 pub fn unix() -> Option<i64> {
     let c = LIVE.lock(Cell::get).clock?;
     let us = c.utc.unix_ns / 1000 + Instant::now().as_micros() as i64 - c.at_us as i64;
     Some(us.div_euclid(1_000_000))
+}
+
+/// The moment of a time in seconds since 1970. Without a clock those count
+/// from now. One that is over comes in a second: whoever still waits for it
+/// asks again then.
+pub fn until(at: i64) -> Instant {
+    let now = Instant::now();
+    let here = |c: ClockSample| c.utc.unix_ns / 1000 + now.as_micros() as i64 - c.at_us as i64;
+    let us = at.saturating_mul(1_000_000) - LIVE.lock(Cell::get).clock.map_or(0, here);
+    // A day is far enough: the interface asks again long before.
+    now + Duration::from_micros(if us > 0 { us.min(86_400_000_000) as u64 } else { 1_000_000 })
 }
 
 /// What the owner has set by hand, UTC. The receiver knows better.
@@ -80,12 +83,11 @@ pub fn set_clock(t: DateTime) {
 
 /// Copies what is known into the interface's services. True if the minute
 /// has changed.
-pub fn apply(sys: &mut Fake) -> bool {
+pub fn apply(sys: &mut Bare) -> bool {
     let live = LIVE.lock(Cell::get);
     // Nothing invented: without a reading the battery is empty, not 72 %.
     sys.battery = Battery { charging: live.charging, ..live.battery.unwrap_or_default() };
     sys.plugged = live.usb;
-    sys.card = live.card;
     sys.knows_time = live.clock.is_some();
     // There is no time zone yet: UTC.
     let minutes = unix().unwrap_or(0).div_euclid(60);

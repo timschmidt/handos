@@ -144,6 +144,12 @@ fn engine() -> Box<Engine> {
     e
 }
 
+/// Boosts are given back in normal refreshes while the image moves.
+fn in_motion(e: &mut Engine, slots: u8) {
+    e.undo_in_motion(Box::leak(Box::new([0x5555_5555; WORDS])));
+    e.motion_slots = slots;
+}
+
 /// Run refreshes until the engine is idle; returns the number of refreshes.
 fn settle(e: &mut Engine, panel: &mut Panel, img: &mut impl Image) -> u32 {
     let mut n = 0;
@@ -354,9 +360,23 @@ fn undo_to_gray_and_back_to_black_mid_undo() {
 
 #[test]
 fn random_content_stays_dc_balanced() {
+    random_content(None);
+}
+
+#[test]
+fn random_content_stays_dc_balanced_in_motion() {
+    for slots in [0, 1, 4, 255] {
+        random_content(Some(slots));
+    }
+}
+
+fn random_content(motion: Option<u8>) {
     let mut rng = Rng(0x9e3779b97f4a7c15);
     let mut e = engine();
     e.boosts = 5;
+    if let Some(slots) = motion {
+        in_motion(&mut e, slots);
+    }
     let mut p = Panel::new();
     let mut g = GrayFrame::white();
     for step in 0..400 {
@@ -754,11 +774,26 @@ fn automatic_clean_after_motion() {
 /// always matches the engine, and white ends at zero.
 #[test]
 fn random_mono_content_every_black_rung() {
+    random_mono(None);
+}
+
+#[test]
+fn random_mono_content_every_black_rung_in_motion() {
+    for slots in [1, 4, 255] {
+        random_mono(Some(slots));
+    }
+}
+
+fn random_mono(motion: Option<u8>) {
     for black in [21, 12, 8, 24, 17] {
         let ladder = Ladder { light: 2, dark: 5, black, light_tilt: 0, dark_tilt: 0 };
         let mut e = Box::new(Engine::new(ladder));
         e.sync(&mut Frame::white());
         e.boosts = 10.min(31 - black);
+        if let Some(slots) = motion {
+            in_motion(&mut e, slots);
+            e.boost_units = 1 + black % 5;
+        }
         let mut rng = Rng(0x2545f4914f6cdd1d ^ u64::from(black));
         let mut p = Panel::new();
         let mut f = Box::new(Frame::white());
@@ -1185,17 +1220,28 @@ fn random_gray_content_settles_balanced_reversed() {
 /// tilted ladder: every band settles on its own rungs.
 #[test]
 fn random_gray_content_settles_on_tilted_rungs() {
-    random_gray_with(crate::Preset::FPS30.ladder, true);
+    random_gray_with(crate::Preset::FPS30.ladder, true, None);
+}
+
+#[test]
+fn random_gray_content_settles_balanced_in_motion() {
+    for slots in [1, 4, 255] {
+        random_gray_with(LADDER, false, Some(slots));
+        random_gray_with(crate::Preset::FPS30.ladder, true, Some(slots));
+    }
 }
 
 fn random_gray(reversed: bool) {
-    random_gray_with(LADDER, reversed);
+    random_gray_with(LADDER, reversed, None);
 }
 
-fn random_gray_with(ladder: Ladder, reversed: bool) {
+fn random_gray_with(ladder: Ladder, reversed: bool, motion: Option<u8>) {
     let mut e = Box::new(Engine::new(ladder));
     e.sync(&mut Frame::white());
     e.boosts = 10;
+    if let Some(slots) = motion {
+        in_motion(&mut e, slots);
+    }
     let mut rng = Rng(0xbb67ae8584caa73b);
     let mut p = Panel::new();
     p.reversed = reversed;
@@ -1297,4 +1343,89 @@ fn selftest_ignores_the_frame_it_is_given() {
     let sums = run(Box::default());
     assert!(sums.len() > 100);
     assert_eq!(sums, run(used));
+}
+
+/// What the panel saw of a picture that starts to scroll after a rest: a
+/// refresh for every picture, none of them long, and at the end no drive
+/// left. Black that stays black is not touched.
+#[test]
+fn scrolling_after_a_rest_needs_no_long_refresh() {
+    for motion in [false, true] {
+        let mut e = Box::new(Engine::new(crate::Preset::FPS30.ladder));
+        e.sync(&mut Frame::white());
+        (e.boosts, e.boost_units) = (8, 4);
+        if motion {
+            in_motion(&mut e, 4);
+        }
+        let mut p = Panel::new();
+        p.reversed = true;
+        let mut f = Box::new(Frame::white());
+        let draw = |f: &mut Frame, at: i32| {
+            f.clear(false);
+            // A bar that stays, and lines that move.
+            f.fill_rect(0, 0, 240, 20, true);
+            for i in 0..8 {
+                f.fill_rect(10, 30 + i * 30 + at, 200, 9, true);
+            }
+        };
+        draw(&mut f, 0);
+        settle(&mut e, &mut p, &mut *f);
+        assert_eq!((e.boosts_of(5, 5), e.boosts_of(20, 35)), (8, 8));
+        let mut long = 0;
+        for at in 2..=41 {
+            draw(&mut f, at / 2 * 3);
+            let r = e.begin(&mut *f).unwrap();
+            long += u32::from(r.kind != Kind::Drive);
+            p.run(&mut e, &*f, &r);
+            assert_eq!(e.boosts_of(5, 5), 8);
+            p.check(&e);
+        }
+        assert_eq!(long > 0, !motion, "{long}");
+        settle(&mut e, &mut p, &mut *f);
+        assert_eq!((e.boosts_of(5, 5), e.boosts_of(20, 95)), (8, 8));
+        f.clear(false);
+        settle(&mut e, &mut p, &mut *f);
+        assert!(p.net.iter().all(|&n| n == 0));
+    }
+}
+
+/// A pixel changes its mind at every point of the four refreshes in which it
+/// gives a boost back, to black, to grey and back again: its drive is
+/// accounted after every refresh, a boost is always given back whole, and
+/// neighbours that stay black never move.
+#[test]
+fn a_giver_may_change_its_mind() {
+    for back in 1..=12 {
+        for level in [0, 1, 2] {
+            for again in 1..=6 {
+                let mut e = Box::new(Engine::new(crate::Preset::FPS30.ladder));
+                e.sync(&mut Frame::white());
+                (e.boosts, e.boost_units) = (8, 4);
+                in_motion(&mut e, 8);
+                let mut p = Panel::new();
+                p.reversed = true;
+                let mut g = Box::new(GrayFrame::white());
+                g.fill_rect(0, 0, 64, 4, 0);
+                settle(&mut e, &mut p, &mut *g);
+                let mut go = |g: &mut GrayFrame, n: i32| {
+                    for _ in 0..n {
+                        if let Some(r) = e.begin(g) {
+                            p.run(&mut e, &*g, &r);
+                        }
+                        for (x, y) in (0..256).map(|i| (i % 64, i / 64)) {
+                            assert_eq!(p.net[y * WIDTH + x], e.net_drive(x, y) as i32, "({x},{y})");
+                        }
+                        assert_eq!(e.boosts_of(40, 0), 8);
+                    }
+                };
+                g.fill_rect(0, 0, 32, 4, 3);
+                go(&mut g, back);
+                g.fill_rect(0, 0, 32, 4, level);
+                go(&mut g, again);
+                g.fill_rect(0, 0, 32, 4, 3);
+                go(&mut g, 100);
+                assert!(p.net[..32].iter().all(|n| *n == 0));
+            }
+        }
+    }
 }

@@ -10,9 +10,8 @@ use embassy_sync::{
 };
 use embassy_time::{Delay, Duration, Instant, Timer};
 use esp_hal::gpio::{Input, Output};
-use esp_println::println;
 use static_cell::ConstStaticCell;
-use uc8253::{Engine, FastDisplay, Frame, Preset, Uc8253, driver::Mode, engine::Kind};
+use uc8253::{Engine, FastDisplay, Frame, Preset, Uc8253, driver::Mode, engine::Kind, frame::WORDS};
 
 #[cfg(feature = "lab")]
 pub type Display = FastDisplay<'static, EpdSpi, Output<'static>, Input<'static>, Delay>;
@@ -50,6 +49,9 @@ pub static STARTED: Signal<Cs, ()> = Signal::new();
 pub enum Order {
     /// The factory waveform, which flashes.
     Clean,
+    /// [`Engine::motion_slots`]: 0 takes boosted black back as before, in long
+    /// refreshes of its own, also while something moves.
+    Motion(u8),
     /// Experiments and measurements of the panel alone.
     #[cfg(feature = "lab")]
     Lab(crate::console::Line),
@@ -67,6 +69,9 @@ pub struct Stats {
     pub cpu_sum_us: u32,
     /// Refreshes with boosted black, which take longer than a slot.
     pub long: u32,
+    /// Those of them that take boosted black back, because something moves
+    /// there now. They come between the others until all of it is gone.
+    pub undone: u32,
     pub answers: Answers,
 }
 
@@ -80,6 +85,7 @@ static STATS: Mutex<Cs, RefCell<Stats>> = Mutex::new(RefCell::new(Stats {
     cpu_max_us: 0,
     cpu_sum_us: 0,
     long: 0,
+    undone: 0,
     answers: [(0, 0); 8],
 }));
 
@@ -120,7 +126,10 @@ pub fn copy(out: &mut Frame) {
 
 #[embassy_executor::task]
 pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
-    let mut display = FastDisplay::new(Uc8253::new(spi, dc, busy, Delay), ENGINE.take(), Preset::FPS30);
+    let engine = ENGINE.take();
+    // Read and written once in four refreshes, so it can lie in slow memory.
+    engine.undo_in_motion(memory::psram().write([0; WORDS]));
+    let mut display = FastDisplay::new(Uc8253::new(spi, dc, busy, Delay), engine, Preset::FPS30);
     display.temperature_compensation = true;
     display.clock = Some(|| Instant::now().as_micros());
     display.idle_power_off = POWER_SLOTS;
@@ -163,6 +172,7 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
                     s.refreshes += 1;
                     if u.kind != Kind::Drive {
                         s.long += 1;
+                        s.undone += u32::from(u.kind == Kind::Undo);
                     } else if let Some(last) = last {
                         // A refresh may start a little late, but not half a slot.
                         // After four empty slots it is another movement.
@@ -207,6 +217,7 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
                 let done = display.cleanup(frame).await;
                 println!("hand_clean ok={}", done.is_ok());
             }
+            Either4::Second(Order::Motion(slots)) => display.engine_mut().motion_slots = slots,
             #[cfg(feature = "lab")]
             Either4::Second(Order::Lab(line)) => lab.run(&mut display, frame, line.text()).await,
             Either4::Fourth(()) if off => match display.driver().resume().await {

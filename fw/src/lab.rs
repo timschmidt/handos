@@ -3,7 +3,6 @@
 //! packet's screens as pictures. Only in builds with the feature `lab`.
 use crate::panel::Display;
 use embassy_time::{Duration, Instant, Ticker};
-use esp_println::println;
 use uc8253::{
     Frame, HEIGHT, WIDTH,
     engine::words_as_bytes,
@@ -91,6 +90,10 @@ impl Lab {
                 Ok(crate::panel::Order::Lab(line)) => line,
                 Ok(crate::panel::Order::Clean) => {
                     println!("hand_clean ok={}", display.cleanup(frame).await.is_ok());
+                    continue;
+                }
+                Ok(crate::panel::Order::Motion(slots)) => {
+                    display.engine_mut().motion_slots = slots;
                     continue;
                 }
                 Err(_) => continue,

@@ -1,0 +1,302 @@
+// Weather: now and the next days.
+//
+// The numbers come from a server that
+// you choose; the app brings none. It
+// has to answer like the free program
+// Open-Meteo: see the file README.md
+// next to this one.
+
+pub fn start() {
+    #{
+        // What you set.
+        server: "",
+        lat: 0.0,
+        lon: 0.0,
+        // What the server said last,
+        // and when.
+        now: "",
+        words: "",
+        days: [],
+        at: 0,
+        // What went wrong at the last
+        // try.
+        trouble: "",
+    }
+}
+
+pub fn view(s) {
+    if s.server.trim().is_empty() {
+        return ui::page("Weather", [
+            ui::text("No server yet")
+                .bold(),
+            ui::text(
+                "The weather comes from a server that you choose. Without one, this app asks nobody.",
+            ),
+        ])
+            .button("Set up", set_up);
+    }
+    let parts = [];
+    if s.trouble != "" {
+        let text = ui::text(s.trouble);
+        parts.push(text.bold());
+    }
+    if s.at == 0 {
+        parts.push(ui::text(
+            "Press Update to ask the server.",
+        ));
+    } else {
+        let from = `From ${moment(s.at)}`;
+        parts.extend([
+            ui::text(s.now).big(),
+            ui::text(s.words),
+            ui::text(from).small(),
+            ui::list(rows(s)).empty(
+                "These days are over.",
+            ),
+        ]);
+    }
+    ui::page("Weather", parts)
+        .button("Update", update)
+        .button("Set up", set_up)
+        // Made anew each minute: at
+        // midnight a day is over.
+        .every(60000, again)
+}
+
+fn again(s) {}
+
+// Old weather is better than none, but
+// it has to say how old it is.
+fn moment(time) {
+    let day = clock::day(time);
+    if day == clock::today() {
+        clock::hm(time)
+    } else {
+        let date = clock::date(day);
+        `${date}, ${clock::hm(time)}`
+    }
+}
+
+// A row for each day that is not over.
+fn rows(s) {
+    let today = clock::today();
+    let rows = [];
+    for d in s.days {
+        if d.day < today {
+            continue;
+        }
+        let name = if d.day == today {
+            "Today"
+        } else {
+            d.date
+        };
+        rows.push(
+            ui::row(name)
+                .sub(d.words)
+                .value(
+                    `${d.low} to ${d.high} °C`,
+                ),
+        );
+    }
+    rows
+}
+
+fn set_up(s) {
+    s.trouble = "";
+    nav::open(settings);
+}
+
+fn settings(s) {
+    ui::page("Set up", [
+        ui::field("Server", "server"),
+        ui::text(
+            "An address like weather.example.org, of a server that answers like Open-Meteo.",
+        ).small(),
+        ui::number("North", "lat"),
+        ui::number("East", "lon"),
+        ui::text(
+            "In degrees. South and west are less than 0.",
+        ).small(),
+        ui::text(s.trouble).bold(),
+    ])
+        .button("Done", done)
+        .button("I am here", here)
+}
+
+fn done(s) {
+    s.trouble = "";
+    nav::back();
+}
+
+async fn here(s) {
+    s.trouble =
+        "Looking for the position. This can take two minutes.";
+    let found = gps::here().await;
+    s.trouble = "";
+    match found {
+        Ok(p) => {
+            // About ten kilometres: a
+            // server need not know it
+            // better.
+            s.lat = tenth(p.lat);
+            s.lon = tenth(p.lon);
+        }
+        Err(why) => s.trouble = why,
+    }
+}
+
+fn tenth(x) {
+    (x * 10.0).round() / 10.0
+}
+
+async fn update(s) {
+    s.trouble = "";
+    if s.lat == 0.0 && s.lon == 0.0 {
+        s.trouble =
+            "Which place? Type it in Set up.";
+        return;
+    }
+    if s.lat.abs() > 90.0
+        || s.lon.abs() > 180.0 {
+        s.trouble =
+            "There is no such place. Look in Set up.";
+        return;
+    }
+    let answer = http::json(address(s));
+    match answer.await {
+        Ok(answer) => {
+            if take(s, answer).is_none() {
+                s.trouble =
+                    "This server does not answer like Open-Meteo.";
+            }
+        }
+        Err(why) => {
+            s.trouble =
+                `No new weather. ${why}.`;
+        }
+    }
+}
+
+// "weather.example.org" is enough; all
+// else can be typed too, also a key:
+// "?key=1".
+fn address(s) {
+    let a = s.server.trim();
+    if !a.contains("://") {
+        a = `https://${a}`;
+    }
+    let (path, key) = a.split_once("?")
+        .unwrap_or((a, ""));
+    if !path.contains("/v1/") {
+        path = `${path}/v1/forecast`;
+    }
+    let place = format!(
+        "latitude={:.1}&longitude={:.1}",
+        s.lat, s.lon,
+    );
+    let a = `${path}?${place}`;
+    a += "&current=temperature_2m,";
+    a += "weather_code,wind_speed_10m";
+    a += "&daily=weather_code,";
+    a += "temperature_2m_max,";
+    a += "temperature_2m_min";
+    a += "&timezone=auto";
+    if key != "" {
+        a += `&${key}`;
+    }
+    a
+}
+
+// Takes what the page needs out of the
+// answer. A "?" leaves with None if a
+// part is missing, and the old weather
+// stays.
+fn take(s, answer) {
+    let c = part(answer, "current")?;
+    let heat = part(c, "temperature_2m");
+    let wind = part(c, "wind_speed_10m");
+    let code = part(c, "weather_code");
+    let heat = whole(heat?)?;
+    let wind = whole(wind?)?;
+    let sky = words(whole(code?)?);
+    let d = part(answer, "daily")?;
+    let times = part(d, "time")?;
+    let low = part(d, "temperature_2m_min");
+    let high = part(d, "temperature_2m_max");
+    let codes = part(d, "weather_code")?;
+    let days = [];
+    for i in 0..times.len() {
+        let code = whole(codes.get(i)?)?;
+        let day = day_of(times[i])?;
+        days.push(#{
+            day,
+            date: clock::date(day),
+            low: whole(low?.get(i)?)?,
+            high: whole(high?.get(i)?)?,
+            words: words(code),
+        });
+    }
+    s.now = `${heat} °C`;
+    s.words = `${sky}, wind ${wind} km/h`;
+    s.days = days;
+    s.at = clock::now();
+    Some(true)
+}
+
+// What an object holds under a name.
+// None if it is no object, or holds no
+// such name.
+fn part(o, name) {
+    if o is Object {
+        o.get(name)
+    } else {
+        None
+    }
+}
+
+// Servers send 5, 5.2, or nothing at
+// all.
+fn whole(x) {
+    if x is f64 {
+        Some(x.round() as i64)
+    } else if x is i64 {
+        Some(x)
+    } else {
+        None
+    }
+}
+
+// "2026-12-24" as the number of the
+// day.
+fn day_of(text) {
+    let n = [];
+    for part in text.split("-") {
+        n.push(part.parse::<i64>().ok()?);
+    }
+    if let [year, month, day] = n {
+        let noon = clock::time(
+            year, month, day, 12, 0,
+        );
+        return Some(clock::day(noon));
+    }
+    None
+}
+
+// The codes of the World Meteorological
+// Organization, in words.
+fn words(code) {
+    match code {
+        0 => "Clear",
+        1 | 2 => "Some clouds",
+        3 => "Cloudy",
+        45 | 48 => "Fog",
+        n if n < 51 => "Unknown weather",
+        n if n < 60 => "Drizzle",
+        n if n < 70 => "Rain",
+        n if n < 80 => "Snow",
+        n if n < 85 => "Showers",
+        n if n < 87 => "Snow showers",
+        n if n < 95 => "Unknown weather",
+        _ => "Thunderstorm",
+    }
+}

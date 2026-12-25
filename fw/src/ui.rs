@@ -4,9 +4,12 @@
 //! too, a short piece at a time, while nobody moves anything.
 use crate::{
     apps::Apps,
+    card,
     charge::Guarded,
+    dog, flash,
+    hardware::{MOTOR, Motor},
     input::{EVENTS, Event, What},
-    live, memory, panel,
+    live, memory, net, panel,
     restart::{self, How},
     rune,
     system::{self, System},
@@ -15,16 +18,18 @@ use core::{
     cell::Cell,
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
-use embassy_futures::select::{Either3, select3};
+use embassy_futures::select::{Either4, select4};
 use embassy_sync::{
     blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
     signal::Signal,
 };
 use embassy_time::{Duration, Instant, Timer};
-use esp_println::println;
-use hand_apps::{Notice, Shell, services::Action};
+use hand_apps::{
+    Id, Notice, Shell,
+    services::{Action, Radio},
+};
 use hand_pim::{store::Error, zone::Zone};
-use hand_system::Work;
+use hand_system::{Work, rune::Order};
 use hand_ui::{Panel, Point};
 use static_cell::ConstStaticCell;
 use uc8253::Frame;
@@ -42,18 +47,97 @@ pub struct Stats {
     /// Handling an event, without drawing.
     pub event_max_us: u32,
     /// The longest piece of the services' own work.
-    pub work_max_us: u32,
+    pub work: Piece,
     /// Pictures that followed the one before within [`MOVING`], how long
     /// that took together, and the longest time between two.
     pub moving: u32,
     pub moving_ms: u32,
     pub gap_max_ms: u32,
+    /// Rounds of [`run`] while something moves, and what they consist of.
+    pub rounds: u32,
+    pub spent: Spent,
+}
+
+/// One piece of the services' own work.
+#[derive(Clone, Copy, Debug, Default)]
+#[expect(dead_code, reason = "printed")]
+pub struct Piece {
+    pub max_us: u32,
+    /// It was for the card or the network, and not for the stores.
+    pub card: bool,
+    /// Of the flash. An erased sector takes 46 ms, a written one some 14.
+    pub sectors_erased: u32,
+    pub bytes_written: u32,
+    pub done: Option<Work>,
+}
+
+/// What a round of [`run`] consists of, in this order.
+#[derive(Clone, Copy)]
+enum Part {
+    Draw,
+    /// Waiting for the panel to take the picture.
+    Panel,
+    /// Waiting for a finger, a key or the time.
+    Wait,
+    Clock,
+    Input,
+    Tick,
+    Rune,
+    News,
+    Stores,
+    Serve,
+}
+const PARTS_OF_ROUND: usize = Part::Serve as usize + 1;
+
+/// All rounds together and the longest, in microseconds, by [`Part`].
+#[derive(Clone, Copy, Default)]
+pub struct Spent([(u32, u32); PARTS_OF_ROUND]);
+
+impl core::fmt::Debug for Spent {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        const NAMES: [&str; PARTS_OF_ROUND] =
+            ["draw", "panel", "wait", "clock", "input", "tick", "rune", "news", "stores", "serve"];
+        for (name, (sum, max)) in NAMES.iter().zip(self.0) {
+            write!(f, " {name}={sum}/{max}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Measures the parts of one round.
+struct Laps {
+    last: Instant,
+    us: [u32; PARTS_OF_ROUND],
+}
+
+impl Laps {
+    fn new() -> Self {
+        Self { last: Instant::now(), us: [0; PARTS_OF_ROUND] }
+    }
+
+    /// This part of the round is over.
+    fn end(&mut self, p: Part) {
+        let now = Instant::now();
+        self.us[p as usize] = (now - self.last).as_micros() as u32;
+        self.last = now;
+    }
 }
 
 /// The services want time so often after something happened, and for so long:
 /// what was typed is stored a second later, an app's state after ten.
 const BEAT: Duration = Duration::from_millis(250);
 const BEATS: Duration = Duration::from_secs(15);
+
+/// How often to ask whether what waits for its time can go on.
+const SLOWLY: Duration = Duration::from_secs(1);
+/// When somebody else has what the services need, for some hundredths of a
+/// second.
+const SOON: Duration = Duration::from_millis(10);
+/// A restart waits for that, but not for ever: the next start goes on.
+const ERASING: Duration = Duration::from_secs(2);
+
+/// The name of our own stack.
+pub const STACK: &str = "interface";
 
 /// Two pictures closer together than this belong to one movement.
 const MOVING: Duration = Duration::from_millis(250);
@@ -70,18 +154,19 @@ static STATS: Mutex<Cs, Cell<Stats>> = Mutex::new(Cell::new(Stats {
     draw_sum_us: 0,
     draw_max_us: 0,
     event_max_us: 0,
-    work_max_us: 0,
+    work: Piece { max_us: 0, card: false, sectors_erased: 0, bytes_written: 0, done: None },
     moving: 0,
     moving_ms: 0,
     gap_max_ms: 0,
+    rounds: 0,
+    spent: Spent([(0, 0); PARTS_OF_ROUND]),
 }));
 static DRAWING: AtomicBool = AtomicBool::new(false);
 static DRAWN: AtomicBool = AtomicBool::new(false);
 /// When the last finger or key came, in milliseconds since the start.
 static INPUT: AtomicU32 = AtomicU32::new(0);
 /// The screen that is open, for the bench.
-static OPEN: Mutex<Cs, Cell<(hand_apps::Id, Option<hand_apps::Id>)>> =
-    Mutex::new(Cell::new((hand_apps::Id::Boot, None)));
+static OPEN: Mutex<Cs, Cell<(Id, Option<Id>)>> = Mutex::new(Cell::new((Id::Boot, None)));
 
 /// A picture is being drawn: whoever can wait on core 0 leaves the caches and
 /// the PSRAM alone.
@@ -104,7 +189,7 @@ pub fn take_stats() -> Stats {
     STATS.lock(Cell::take)
 }
 
-pub fn open() -> (hand_apps::Id, Option<hand_apps::Id>) {
+pub fn open() -> (Id, Option<Id>) {
     OPEN.lock(Cell::get)
 }
 
@@ -140,11 +225,20 @@ pub async fn run() {
     // When the services want to go on, and when something last happened.
     let mut work = Instant::now();
     let mut touched = Instant::now();
+    // When the services were last asked for news, and when something rings.
+    let mut asked = Instant::MIN;
+    let mut alarm = Instant::MAX;
+    let mut rings = false;
+    let mut desk = card::Desk::default();
+    // The line to the network, if there is one.
+    let line = net::LINE.try_get().copied();
     loop {
+        dog::interface(true);
+        let mut laps = Laps::new();
         if shell.take_dirty() {
             let start = Instant::now();
             DRAWING.store(true, Ordering::Relaxed);
-            shell.draw(sys, &mut Panel(canvas.words_mut()), start.as_millis());
+            apart(|| shell.draw(sys, &mut Panel(canvas.words_mut()), start.as_millis()));
             DRAWING.store(false, Ordering::Relaxed);
             apps.tell();
             let us = start.elapsed().as_micros() as u32;
@@ -163,32 +257,57 @@ pub async fn run() {
             });
             let now = (shell.screen(), shell.sheet());
             OPEN.lock(|o| o.set(now));
+            laps.end(Part::Draw);
             // One picture ahead of the panel is enough.
+            // Experiments keep the panel for longer than the dog would wait.
+            dog::interface(cfg!(not(feature = "lab")));
             panel::TAKEN.wait().await;
             DRAWN.store(true, Ordering::Relaxed);
         }
-        if sys.code_waits() {
+        // Somebody else may use the memory for it: a download, which leaves
+        // when it hears below that there is no network.
+        let code_waits = sys.code_waits();
+        if code_waits && let Some(mut room) = memory::lend() {
             // The picture that says "One moment" is on its way.
             let start = Instant::now();
-            sys.check_code(system::blocks());
+            apart(|| sys.check_code(room.blocks()));
             println!("hand_code ms={}", start.elapsed().as_millis());
             shell.notify(sys, Notice::Changed, ms());
             continue;
         }
-        let mut due = shell.due().map_or(Instant::MAX, Instant::from_millis).min(work);
+        let mut due = shell.due().map_or(Instant::MAX, Instant::from_millis).min(work).min(alarm);
         if apps.is_active() {
             // Somebody has to notice when it does not answer.
             due = due.min(Instant::now() + Duration::from_millis(500));
         }
-        let event = match select3(EVENTS.receive(), Timer::at(due), rune::FROM_RUNE.wait()).await {
-            Either3::First(e) => Some(e),
-            _ => None,
+        if code_waits {
+            due = due.min(Instant::now() + SOON);
+        }
+        laps.end(Part::Panel);
+        let news_of_net = async {
+            match line {
+                Some(l) => l.news().await,
+                None => core::future::pending().await,
+            }
         };
+        dog::interface(false);
+        let (event, called) = match select4(EVENTS.receive(), Timer::at(due), rune::FROM_RUNE.wait(), news_of_net).await
+        {
+            Either4::First(e) => (Some(e), false),
+            Either4::Second(()) | Either4::Fourth(()) => (None, false),
+            Either4::Third(()) => (None, true),
+        };
+        dog::interface(true);
+        laps.end(Part::Wait);
         let start = Instant::now();
         sys.set_time(live::unix().unwrap_or(0), Zone::Floating, start.as_millis());
         if event.is_some() {
             touched = start;
         }
+        // A finger on its way changes nothing that the services would have to
+        // tell at once.
+        let mut glides = event.is_some_and(|e| moves(e.what)) && is_moving();
+        laps.end(Part::Clock);
         let mut waiting = event;
         while let Some(e) = waiting {
             // What came while we were drawing belongs into the same picture.
@@ -199,28 +318,74 @@ pub async fn run() {
                 since.get_or_insert(e.at);
                 continue;
             }
+            glides &= moves(e.what);
             if let What::Restart(how) = e.what {
                 restart(shell, sys, how, ms()).await;
                 continue;
             }
             handle(shell, sys, e, &mut since);
         }
+        laps.end(Part::Input);
         if shell.due().is_some_and(|d| d <= ms()) {
-            shell.tick(sys, ms());
+            apart(|| shell.tick(sys, ms()));
         }
-        if apps.step(sys) {
+        laps.end(Part::Tick);
+        let ask = !glides || asked.elapsed() >= BEAT;
+        if (ask || called || apps.is_active()) && apart(|| apps.step(sys)) {
             shell.notify(sys, Notice::Changed, ms());
         }
-        if let Some(n) = news(sys) {
-            shell.notify(sys, n, ms());
+        laps.end(Part::Rune);
+        if ask {
+            asked = start;
+            if let Some(n) = news(sys) {
+                // The motor begins anew, also if the last alarm's page is open.
+                rings &= !matches!(n, Notice::Alarm);
+                shell.notify(sys, n, ms());
+            }
+            alarm = sys.next_alarm().map_or(Instant::MAX, live::until);
+            if let Some(l) = line
+                && apart(|| sys.exchange_net(l, net::is_online() && !sys.code_waits()))
+            {
+                shell.notify(sys, Notice::Changed, ms());
+            }
         }
-        work = serve_stores(shell, sys, touched);
-        serve(shell, sys).await;
-        change(|s| s.event_max_us = s.event_max_us.max(start.elapsed().as_micros() as u32));
+        // A map that is being moved wants its next piece soon.
+        if (ask || shell.screen() == Id::Maps) && apart(|| desk.trade(sys)) {
+            shell.notify(sys, Notice::Changed, ms());
+        }
+        laps.end(Part::News);
+        work = serve_stores(shell, sys, &mut desk, touched);
+        laps.end(Part::Stores);
+        serve(shell, sys, &mut rings).await;
+        // Up here nothing of the screens is on the stack any more. A finger on
+        // its way locks nothing.
+        if ask && memory::wipe(STACK, |bottom| sys.wipe_secrets(bottom, false)) {
+            memory::LOCKED.iter().for_each(|l| l.signal(()));
+        }
+        laps.end(Part::Serve);
+        let moving = is_moving();
+        change(|s| {
+            s.event_max_us = s.event_max_us.max(start.elapsed().as_micros() as u32);
+            if moving {
+                s.rounds += 1;
+                for ((sum, max), us) in s.spent.0.iter_mut().zip(laps.us) {
+                    *sum += us;
+                    *max = us.max(*max);
+                }
+            }
+        });
     }
 }
 
+/// Keeps what `f` needs on the stack out of the frame of whoever calls it.
+/// That of [`run`] lies below everything the interface ever does.
+#[inline(never)]
+fn apart<T>(f: impl FnOnce() -> T) -> T {
+    f()
+}
+
 /// What the services have to say.
+#[inline(never)]
 fn news(sys: &mut System) -> Option<Notice> {
     if let Some(e) = sys.organiser.problem() {
         println!("hand_error records {e:?}");
@@ -229,21 +394,41 @@ fn news(sys: &mut System) -> Option<Notice> {
     if sys.not_kept() {
         return Some(Notice::NotSaved { full: false });
     }
-    sys.organiser.rings().then_some(Notice::Alarm)
+    sys.rings().then_some(Notice::Alarm)
 }
 
 /// One piece of the services' own work, unless somebody moves something:
 /// erasing a sector stops everything for 46 ms. Returns when to come again.
-fn serve_stores(shell: &mut Shell, sys: &mut System, touched: Instant) -> Instant {
+#[inline(never)]
+fn serve_stores(shell: &mut Shell, sys: &mut System, desk: &mut card::Desk, touched: Instant) -> Instant {
     let now = Instant::now();
     if is_moving() {
         return now + BEAT;
     }
-    let done = sys.work();
-    let us = now.elapsed().as_micros() as u32;
-    change(|s| s.work_max_us = s.work_max_us.max(us));
+    let before = flash::changed();
+    let mut done = sys.work();
+    let card = done == Work::Idle;
+    if card {
+        // The owner's own words come first, then the card.
+        match desk.work(sys) {
+            Some(w) => done = w,
+            None => return now + SOON,
+        }
+    }
+    let max_us = now.elapsed().as_micros() as u32;
+    let after = flash::changed();
+    change(|s| {
+        if max_us > s.work.max_us {
+            let (sectors_erased, bytes_written) = (after.0 - before.0, after.1 - before.1);
+            s.work = Piece { max_us, card, sectors_erased, bytes_written, done: Some(done) };
+        }
+    });
     match done {
         Work::Idle if touched.elapsed() < BEATS => now + BEAT,
+        // Deleted things are not all erased yet, perhaps since before the
+        // last start. It goes on when it may.
+        // And a download that failed is tried again.
+        Work::Idle if sys.organiser.has_remains() || net::is_online() => now + SLOWLY,
         Work::Idle => Instant::MAX,
         Work::More => now,
         Work::Changed => {
@@ -258,6 +443,7 @@ fn moves(what: What) -> bool {
     matches!(what, What::Touch([Some(_), None]))
 }
 
+#[inline(never)]
 fn handle(shell: &mut Shell, sys: &mut System, e: Event, since: &mut Option<Instant>) {
     let now = e.at.as_millis();
     if matches!(e.what, What::Key(..) | What::Touch(_)) {
@@ -281,7 +467,7 @@ fn handle(shell: &mut Shell, sys: &mut System, e: Event, since: &mut Option<Inst
             shell.notify(sys, if minute { Notice::Minute } else { Notice::Changed }, now);
             return;
         }
-        What::Restart(_) => return,
+        What::Services | What::Restart(_) => return,
     }
     if sys.rest.now != time {
         live::set_clock(sys.rest.now);
@@ -290,8 +476,22 @@ fn handle(shell: &mut Shell, sys: &mut System, e: Event, since: &mut Option<Inst
 
 /// Does what the screens have asked the system for, as far as this firmware
 /// can.
-async fn serve(shell: &mut Shell, sys: &mut System) {
-    live::wish_gps(sys.rest.gps);
+async fn serve(shell: &mut Shell, sys: &mut System, rings: &mut bool) {
+    live::wish_gps(sys.rest.is_on(Radio::Gps));
+    // The page of the alarm is open until somebody answers.
+    let rings_now = shell.screen() == Id::Alarm || shell.sheet() == Some(Id::Alarm);
+    if core::mem::replace(rings, rings_now) != rings_now {
+        MOTOR.signal(if rings_now { Motor::Alarm } else { Motor::Off });
+    }
+    while let Some(order) = sys.take_order() {
+        match order {
+            // The alarm is more important.
+            Order::Buzz(_) if rings_now => {}
+            Order::Buzz(times) => MOTOR.signal(Motor::Program(times)),
+            // The converter for sound is not in use yet.
+            Order::Beep { .. } | Order::Play { .. } => println!("hand_todo sound"),
+        }
+    }
     match sys.rest.action.take() {
         Some(Action::Clean) => panel::ORDERS.send(panel::Order::Clean).await,
         Some(Action::Restart) => restart(shell, sys, How::Again, Instant::now().as_millis()).await,
@@ -299,15 +499,40 @@ async fn serve(shell: &mut Shell, sys: &mut System) {
         Some(other) => println!("hand_todo {other:?}"),
         None => {}
     }
+    if let Some(r) = sys.rest.request.take() {
+        println!("hand_todo {r:?}");
+    }
 }
 
 /// Stores what is open and restarts, or tells the owner why not.
 async fn restart(shell: &mut Shell, sys: &mut System, how: How, now: u64) {
-    sys.keep();
-    if let Err(e) = sys.organiser.save() {
-        println!("hand_error records {e:?}");
+    if let Err(why) = restart::can(how) {
+        return refuse(shell, sys, why, now);
     }
-    let why = restart::go(how).await;
+    apart(|| {
+        sys.keep();
+        if let Err(e) = sys.organiser.save() {
+            println!("hand_error records {e:?}");
+        }
+    });
+    // Memory outlives a restart, so the keys must not. If the charger is
+    // found unsafe a moment from now, the device stays on, and locked.
+    memory::wipe(STACK, |bottom| sys.wipe_secrets(bottom, true));
+    memory::LOCKED.iter().for_each(|l| l.signal(()));
+    // Erasing needs no keys.
+    let start = Instant::now();
+    while sys.organiser.has_remains() && start.elapsed() < ERASING {
+        sys.set_time(live::unix().unwrap_or(0), Zone::Floating, Instant::now().as_millis());
+        if apart(|| sys.work()) == Work::Idle {
+            break;
+        }
+    }
+    // For the other threads to wipe their stacks.
+    Timer::after_millis(20).await;
+    refuse(shell, sys, restart::go(how).await, now);
+}
+
+fn refuse(shell: &mut Shell, sys: &mut System, why: &'static str, now: u64) {
     println!("hand_error {why}");
     shell.notify(sys, Notice::Refused(why), now);
 }

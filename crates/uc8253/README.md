@@ -29,9 +29,13 @@ esp-rtos.
 * Frame-rate presets for 15, 20 and 30 FPS, and rotation.
 * Idle power-off with automatic wake-up, recovery from BUSY timeouts, and
   optional temperature compensation.
-* **No heap.** The driver needs 47.9 KiB (49,100 bytes) in total: 48,660
-  bytes for the scheduler, which should go in a `static`, plus 440 bytes in
-  the display struct. Planning any 1-bit refresh takes at most 1.41 ms on
+* **No wait after a rest.** Boosted black that must leave takes its boosts back
+  in long refreshes, two pictures in 0.1 s. With `Engine::undo_in_motion` and
+  one more bit per pixel, which may lie in slow memory, it does so within the
+  normal refreshes while something moves. Then the old picture fades more
+  slowly, by about 0.1 s in a simulation.
+* **No heap.** The driver needs 48.5 KiB in total: the scheduler, which
+  should go in a `static`, and 440 bytes in the display struct. Planning any 1-bit refresh takes at most 1.41 ms on
   the ESP32-S3 (a full-screen inversion 1.08 ms) and a small change under
   0.1 ms, overlapped with the refresh in flight. Gray images run their
   black-and-white row pairs through the same 1-bit kernels. An unchanged

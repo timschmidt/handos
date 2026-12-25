@@ -7,12 +7,14 @@
 use crate::{
     card,
     charge::{self, Guarded},
-    dice, input, live, panel, parts, probe, spi,
+    dice, input, live, memory, panel, parts, probe, spi,
 };
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
 use embassy_executor::Spawner;
+use embassy_futures::select::{Either, select};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel, signal::Signal};
-use embassy_time::{Delay, Timer};
+use embassy_time::{Delay, Duration, Instant, Timer};
+use embedded_hal::digital::OutputPin;
 use esp_hal::{
     dma_rx_buffer, dma_tx_buffer,
     gpio::{AnyPin, Input, InputConfig, Level, Output, OutputConfig, Pull},
@@ -21,7 +23,6 @@ use esp_hal::{
     spi::master::Spi,
     time::Rate,
 };
-use esp_println::println;
 use esp_rtos::embassy::Executor;
 use hand_board::{
     haptics::{Effect, Haptics},
@@ -73,6 +74,65 @@ pub enum Ask {
 }
 pub static ASK: Channel<CriticalSectionRawMutex, Ask, 2> = Channel::new();
 
+/// What the motor does until it is told something else.
+#[derive(Clone, Copy)]
+pub enum Motor {
+    Off,
+    Alarm,
+    /// Milliseconds on, off, on and so on, up to the first two zeros.
+    Program([u16; 16]),
+}
+pub static MOTOR: Signal<CriticalSectionRawMutex, Motor> = Signal::new();
+
+/// An alarm that nobody answers stops shaking the table after this. Its page
+/// stays open.
+const ALARM_SECS: u64 = 5 * 60;
+/// Between two rounds of an alarm.
+const PAUSE_MS: u32 = 1000;
+/// The longest effect shakes without a break for so long.
+const STEADY_MS: u16 = 700;
+
+/// Shakes until it is over or something else is asked for.
+async fn shake<I: embedded_hal_async::i2c::I2c, E: OutputPin>(motor: &mut Haptics<I, Delay, E>, what: Motor) {
+    let wait = |ms: u32| select(MOTOR.wait(), Timer::after_millis(ms.into()));
+    let mut next = Some(what);
+    while let Some(what) = next.take() {
+        match what {
+            Motor::Off => {}
+            Motor::Alarm => {
+                let end = Instant::now() + Duration::from_secs(ALARM_SECS);
+                while next.is_none() && Instant::now() < end {
+                    if let Err(e) = motor.play(Effect::Alarm).await {
+                        println!("hand_error motor {e:?}");
+                    }
+                    if let Either::First(m) = wait(Effect::Alarm.longest_ms() + PAUSE_MS).await {
+                        next = Some(m);
+                    }
+                }
+            }
+            Motor::Program(times) => {
+                let used = times.iter().rposition(|t| *t != 0).map_or(0, |i| i + 1);
+                'all: for (i, t) in times[..used].iter().enumerate() {
+                    let mut left = *t;
+                    while left > 0 {
+                        let part = left.min(STEADY_MS);
+                        if i % 2 == 0 && motor.play(Effect::Alarm).await.is_err() {
+                            break 'all;
+                        }
+                        if let Either::First(m) = wait(part.into()).await {
+                            next = Some(m);
+                            break 'all;
+                        }
+                        left -= part;
+                    }
+                    motor.sleep();
+                }
+            }
+        }
+        motor.sleep();
+    }
+}
+
 /// The battery is guarded and the dice are ready. Core 0 waits for this
 /// before it goes on.
 pub static READY: Signal<CriticalSectionRawMutex, Guarded> = Signal::new();
@@ -108,6 +168,8 @@ async fn start(spawner: Spawner, p: Parts) {
     }
     println!("hand_boot dice");
     READY.signal(guarded);
+    // The code to unlock comes in here, key by key.
+    spawner.spawn(memory::wiper("hardware", &memory::LOCKED[1]).unwrap());
 
     let revision = probe::revision(&mut *i2c.lock().await);
     println!("hand_revision {revision:?}");
@@ -138,7 +200,14 @@ async fn start(spawner: Spawner, p: Parts) {
     // The loader of the touch chip may answer at the motor's address.
     Timer::after_secs(1).await;
     loop {
-        match ASK.receive().await {
+        let ask = match select(ASK.receive(), MOTOR.wait()).await {
+            Either::First(ask) => ask,
+            Either::Second(what) => {
+                shake(&mut motor, what).await;
+                continue;
+            }
+        };
+        match ask {
             Ask::Buzz => {
                 println!("hand_buzz {:?}", motor.play(Effect::Key).await);
                 Timer::after_millis(Effect::Key.longest_ms().into()).await;

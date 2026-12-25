@@ -1,0 +1,134 @@
+// Tip: what each one pays.
+//
+// Money is counted in cents here,
+// because decimals are not exact: 0.1 +
+// 0.2 is not quite 0.3.
+
+// What the pop-up at the bottom offers.
+const ROUND = [
+    "To the cent",
+    "Up to 0.50",
+    "Up to 1.00",
+];
+
+// The state: what the app remembers.
+// HandOS calls start() only the first
+// time, and saves the state by itself.
+pub fn start() {
+    #{
+        bill: 0.0,
+        tip: 10,
+        people: 2,
+        round: ROUND[0],
+    }
+}
+
+// The page. It is made anew after each
+// change, so there is nothing to
+// refresh.
+pub fn view(s) {
+    let parts = [
+        ui::number("Bill", "bill"),
+        ui::slider(
+            "Tip, %", "tip", 0, 30,
+        ),
+        ui::number("People", "people"),
+        ui::line(),
+    ];
+    // Always the same number of parts.
+    // If a part comes or goes while you
+    // type fast, the field loses
+    // letters.
+    let lines = match problem(s) {
+        Some(why) => [
+            ui::text(why),
+            ui::text(""),
+            ui::text(""),
+        ],
+        None => answer(s),
+    };
+    parts.extend(lines);
+    ui::page("Tip", parts)
+        .button("New bill", clear)
+        .choice("round", ROUND)
+}
+
+// What is wrong with the numbers, if
+// something is.
+fn problem(s) {
+    if s.bill < 0.0 {
+        return Some(
+            "A bill cannot be under 0.",
+        );
+    }
+    if s.bill > 1000000.0 {
+        return Some(
+            "This bill is too large.",
+        );
+    }
+    if s.people < 1 {
+        return Some(
+            "Somebody has to pay: type 1 or more people.",
+        );
+    }
+    if s.people > 1000 {
+        return Some(
+            "These are too many people.",
+        );
+    }
+    if s.bill == 0.0 {
+        return Some(
+            "Type the amount of the bill.",
+        );
+    }
+    None
+}
+
+// The parts of the page with the
+// result.
+fn answer(s) {
+    let bill = s.bill * 100.0;
+    let bill = bill.round() as i64;
+    let all = bill + bill * s.tip / 100;
+    // Rounded up: together they never
+    // pay too little.
+    let step = match s.round {
+        "Up to 0.50" => 50,
+        "Up to 1.00" => 100,
+        _ => 1,
+    };
+    let steps = up(all, s.people * step);
+    let each = steps * step;
+    let paid = each * s.people;
+    let tip = paid - bill;
+    [
+        ui::text(money(each)).big(),
+        ui::text(match s.people {
+            1 => "for one",
+            n => `for each of ${n}`,
+        }),
+        ui::text(
+            `${money(paid)} in all, with ${money(tip)} tip`,
+        ),
+    ]
+}
+
+// Divides and rounds up.
+fn up(a, b) {
+    (a + b - 1) / b
+}
+
+// 1234 cents are "12.34".
+fn money(cents) {
+    format!(
+        "{}.{:02}",
+        cents / 100,
+        cents % 100,
+    )
+}
+
+// The next bill has the same tip,
+// mostly.
+fn clear(s) {
+    s.bill = 0.0;
+}

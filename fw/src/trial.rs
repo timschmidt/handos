@@ -2,7 +2,6 @@
 use crate::{charge, flash, input, last, parts, restart, ui};
 use core::sync::atomic::{AtomicBool, Ordering};
 use embassy_time::{Instant, Timer};
-use esp_println::println;
 use hand_trial::Begin;
 
 /// As long as this everything has to go well.

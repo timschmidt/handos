@@ -1,0 +1,262 @@
+// Habits: tick what you did today, and
+// see how long you have kept it up.
+
+// So many habits, and so many days of
+// each, fit into the state of an app.
+const MOST = 30;
+const WEEKS = 8;
+
+// Each habit is an object: its name,
+// how often a week it is meant to be
+// done, and the days on which it was. A
+// day is a number, one more each day.
+pub fn start() {
+    #{ habits: [], day: "Today" }
+}
+
+pub fn view(s) {
+    let day = chosen(s);
+    let rows = [];
+    let done = 0;
+    for h in s.habits {
+        let yes = has(h.days, day);
+        if yes {
+            done += 1;
+        }
+        rows.push(
+            ui::row(h.name)
+                .sub(summary(h))
+                .ticked(yes),
+        );
+    }
+    let list = ui::list(rows)
+        .tick(flip)
+        .open(show)
+        .menu("Rename", rename)
+        .menu("How often", often)
+        .menu("Move up", raise)
+        .menu("Delete", delete)
+        .empty(
+            "No habits yet. Press Add.",
+        );
+    let title = "Habits";
+    if !rows.is_empty() {
+        let all = rows.len();
+        title = `Habits ${done}/${all}`;
+    }
+    ui::page(title, [list])
+        .button("Add", add)
+        // For keys: Enter opens a row,
+        // if one is chosen, and does
+        // not press Add.
+        .menu("Add", add)
+        .choice("day", [
+            "Today", "Yesterday",
+        ])
+        // The page is made anew each
+        // minute, because at midnight a
+        // day is over.
+        .every(60000, again)
+}
+
+fn again(s) {}
+
+// The day that the ticks are for.
+fn chosen(s) {
+    if s.day == "Yesterday" {
+        clock::today() - 1
+    } else {
+        clock::today()
+    }
+}
+
+// Whether a list holds a value.
+fn has(list, value) {
+    list.iter().any(|x| x == value)
+}
+
+// The small line under a name.
+fn summary(h) {
+    let n = this_week(h);
+    let text = `${n} of ${h.goal} this week`;
+    let row = in_a_row(h);
+    if row > 1 {
+        text += `, ${row} days in a row`;
+    }
+    text
+}
+
+// The Monday of the week with this day.
+fn monday(day) {
+    // A day begins at this second.
+    let time = day * 86400;
+    day + 1 - clock::parts(time).weekday
+}
+
+// The first day that is kept and shown.
+fn first_day() {
+    let first = monday(clock::today());
+    first - 7 * (WEEKS - 1)
+}
+
+fn this_week(h) {
+    let first = monday(clock::today());
+    h.days.iter()
+        .filter(|d| d >= first)
+        .count()
+}
+
+// Counts back from today, or from
+// yesterday while today is still open.
+fn in_a_row(h) {
+    let day = clock::today();
+    if !has(h.days, day) {
+        day -= 1;
+    }
+    let n = 0;
+    while has(h.days, day) {
+        n += 1;
+        day -= 1;
+    }
+    n
+}
+
+// Asks for a name until there is a good
+// one, and says what was wrong with the
+// last one. Cancel ends the function at
+// the "?".
+async fn ask_name(s, old) {
+    let ask = "Name of the habit";
+    let name = old;
+    loop {
+        name = ui::input(ask, name)
+            .await?
+            .trim();
+        let count = name.chars().count();
+        let taken = s.habits.iter()
+            .any(|h| h.name == name);
+        if name.is_empty() {
+            ask = "It needs a name";
+        } else if count > 30 {
+            ask = "At most 30 letters";
+        } else if taken && name != old {
+            ask = "You have this one";
+        } else {
+            return Some(name);
+        }
+    }
+}
+
+async fn add(s) {
+    if s.habits.len() >= MOST {
+        ui::toast(
+            `${MOST} habits are the most`,
+        );
+        return;
+    }
+    let name = ask_name(s, "").await?;
+    s.habits.push(#{
+        name, goal: 7, days: [],
+    });
+}
+
+async fn rename(s, i) {
+    let h = s.habits[i];
+    h.name = ask_name(s, h.name).await?;
+}
+
+async fn often(s, i) {
+    let ask = "Days a week, 1 to 7";
+    loop {
+        let text = ui::input(ask, "")
+            .await?;
+        let n = text.trim()
+            .parse::<i64>()
+            .unwrap_or(0);
+        if n >= 1 && n <= 7 {
+            s.habits[i].goal = n;
+            return;
+        }
+        ask = "A number from 1 to 7";
+    }
+}
+
+fn raise(s, i) {
+    if i > 0 {
+        let h = s.habits.remove(i);
+        s.habits.insert(i - 1, h);
+    }
+}
+
+async fn delete(s, i) {
+    let h = s.habits[i];
+    let yes = ui::ask(
+        `Delete "${h.name}" and all its days?`,
+        "Delete",
+    ).await;
+    if yes {
+        s.habits.remove(i);
+    }
+}
+
+fn flip(s, i) {
+    let day = chosen(s);
+    let old = s.habits[i].days;
+    // Keep the others, but not for
+    // ever.
+    let first = first_day();
+    let days = old.iter()
+        .filter(|d| d != day && d >= first)
+        .collect::<Vec>();
+    if !has(old, day) {
+        days.push(day);
+    }
+    s.habits[i].days = days;
+}
+
+fn show(s, i) {
+    nav::open_with(habit, i);
+}
+
+// The page of one habit, with its
+// weeks.
+fn habit(s, i) {
+    let h = s.habits[i];
+    ui::page(h.name, [
+        ui::canvas(|s, c| weeks(c, h)),
+    ])
+}
+
+fn ago(weeks) {
+    match weeks {
+        0 => "This week",
+        1 => "Last week",
+        n => `${n} weeks ago`,
+    }
+}
+
+// A line for each week, the newest
+// below. A black square is a day that
+// was ticked.
+fn weeks(c, h) {
+    let today = clock::today();
+    c.text(8, 10, summary(h));
+    for (i, d) in "MTWTFSS".chars().enumerate() {
+        c.text(95 + 20 * i, 40, d);
+    }
+    let day = first_day();
+    for week in 0..WEEKS {
+        let y = 58 + 24 * week;
+        let name = ago(WEEKS - 1 - week);
+        c.text(8, y + 3, name);
+        for i in 0..7 {
+            let x = 91 + 20 * i;
+            if has(h.days, day) {
+                c.rect(x, y, 17, 17);
+            } else if day <= today {
+                c.frame(x, y, 17, 17);
+            }
+            day += 1;
+        }
+    }
+}

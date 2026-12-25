@@ -4,7 +4,6 @@
 use crate::flash::{self, Area, SECTOR};
 use embassy_time::Instant;
 use embedded_storage_async::nor_flash::{NorFlash, ReadNorFlash};
-use esp_println::println;
 
 async fn holds(area: &mut Area, at: u32, expected: impl Fn(u32) -> u8) -> bool {
     let mut b = [0; 64];

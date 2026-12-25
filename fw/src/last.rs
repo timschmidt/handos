@@ -1,14 +1,16 @@
-//! What is kept over a restart: how far the last start came, and the last
-//! words of a crash. All but a loss of power leaves this memory alone. A crash
-//! that also takes the USB line down would leave no trace otherwise.
+//! What is kept over a restart: how far the last start came, and where it
+//! ended if that was a crash. All but a loss of power leaves this memory
+//! alone. A crash that also takes the USB line down would leave no trace
+//! otherwise.
+//!
+//! Only the place, never the message: it can quote what the owner has written.
 use crate::parts;
 use core::{cell::Cell, fmt::Write};
 use embassy_sync::blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs};
-use esp_println::println;
 use hand_ui::Str;
 
 const FULL: u32 = 0x6c61_7374;
-const WORDS: usize = 40;
+const WORDS: usize = 16;
 
 /// A mark, the length and the text.
 #[esp_hal::ram(unstable(rtc_fast, persistent))]
@@ -93,11 +95,26 @@ impl Write for Cut {
 /// For the panic handler, before anything that can fail.
 pub fn keep(info: &core::panic::PanicInfo) {
     let mut text = Cut(Str::new());
-    // The place first: the message can be longer than the room.
     if let Some(l) = info.location() {
-        let _ = write!(text, "{}:{} ", l.file().rsplit('/').next().unwrap_or(""), l.line());
+        let _ = write!(text, "{}:{}", l.file().rsplit('/').next().unwrap_or(""), l.line());
     }
-    let _ = write!(text, "{}", info.message());
+    keep_words(text);
+}
+
+/// Before the watchdog ends it all.
+pub fn keep_reason(why: &'static str) {
+    let mut text = Cut(Str::new());
+    let _ = text.write_str(why);
+    keep_words(text);
+}
+
+/// It went on after all.
+pub fn forget_reason() {
+    // SAFETY: as in `keep_words`.
+    unsafe { (&raw mut LAST).write([0; WORDS + 2]) };
+}
+
+fn keep_words(text: Cut) {
     let mut all = [0; WORDS + 2];
     all[0] = FULL;
     all[1] = text.0.len() as u32;
@@ -106,7 +123,7 @@ pub fn keep(info: &core::panic::PanicInfo) {
         w[..b.len()].copy_from_slice(b);
         *to = u32::from_le_bytes(w);
     }
-    // SAFETY: only a panic and the start use it, and the start is over.
+    // SAFETY: only the end of a start and the next one use it.
     unsafe { (&raw mut LAST).write(all) };
 }
 

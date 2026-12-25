@@ -6,7 +6,6 @@ use embassy_futures::select::select;
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::{Delay, Instant, Timer};
 use esp_hal::gpio::{Input, Output};
-use esp_println::println;
 use hand_apps::Notice;
 use hand_board::{
     keyboard::{Keyboard, SIDE_KEY_REST_MS, SideKey},
@@ -24,6 +23,8 @@ pub enum What {
     Notice(Notice),
     /// Values of [`crate::live`] have changed.
     Live,
+    /// The network or the card has something for the services.
+    Services,
     /// Store everything, then restart.
     Restart(How),
 }

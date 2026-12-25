@@ -1,0 +1,4 @@
+id: mines
+name: Mines
+category: Media
+version: 1

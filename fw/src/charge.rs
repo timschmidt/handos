@@ -13,7 +13,6 @@ use embassy_sync::{
 };
 use embassy_time::{Delay, Duration, Instant, Timer, with_timeout};
 use esp_hal::{Async, i2c::master::I2c};
-use esp_println::println;
 use hand_board::charger::{CHECK_MS, Charger, Current, Input, Phase, Settings, Voltage};
 
 /// The I2C bus. All its users run in the thread of [`crate::hardware`].
