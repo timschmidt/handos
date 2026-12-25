@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[dev-dependencies]
+hand-audio = { path = "../hand-audio" }
+
 [lints]
 workspace = true
 
@@ -23,7 +26,14 @@ hand-term = { path = "../hand-term" }
 pty-process = "0.5.4"
 hand-map = { path = "../hand-map" }
 hand-pim = { path = "../hand-pim" }
-hand-system = { path = "../hand-system" }
+hand-system = { path = "../hand-system", features = ["pq"] }
+hand-fs = { path = "../hand-fs", features = ["std"] }
+hand-recorder = { path = "../hand-recorder" }
+hand-ssh = { path = "../hand-ssh" }
+hand-vault = { path = "../hand-vault" }
 embedded-storage-async = "0.4.1"
+embassy-sync = "0.8"
+embedded-io-adapters = { version = "0.7", features = ["tokio-1"] }
+tokio = { version = "1", features = ["net", "rt", "time"] }
 png = "0.18"
 minifb = { version = "0.29", default-features = false, features = ["x11"], optional = true }

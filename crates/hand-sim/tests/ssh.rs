@@ -1,0 +1,248 @@
+//! The terminal's screens against real SSH servers, which the tests start
+//! themselves on 127.0.0.1: OpenSSH's `sshd` as the current user, and
+//! `server.py`. They run if `HAND_SSH_TEST_DIR` names a folder for keys:
+//!
+//! ```text
+//! HAND_SSH_TEST_DIR=/tmp/ssh cargo test -p hand-sim --test ssh
+//! ```
+
+use hand_apps::Id;
+use hand_apps::services::*;
+use hand_sim::machine::{Disk, Real, Sim, start};
+use hand_sim::script;
+use hand_ui::{Key, Str};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+/// A folder of its own for each test, deleted at its end.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Option<Self> {
+        let Some(dir) = std::env::var_os("HAND_SSH_TEST_DIR") else {
+            eprintln!("HAND_SSH_TEST_DIR is not set: skipped");
+            return None;
+        };
+        let dir = Path::new(&dir).join(format!("{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Some(Self(dir))
+    }
+
+    /// Makes a host key; returns its fingerprint, as OpenSSH shows it.
+    fn host_key(&self, name: &str) -> String {
+        let file = self.0.join(name);
+        output("ssh-keygen", &["-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", file.to_str().unwrap()]);
+        let line = output("ssh-keygen", &["-lf", file.to_str().unwrap()]);
+        line.split(' ').nth(1).unwrap().trim_start_matches("SHA256:").to_string()
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn output(program: &str, args: &[&str]) -> String {
+    let out = Command::new(program).args(args).stdin(Stdio::null()).output().unwrap();
+    assert!(out.status.success(), "{program}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap()
+}
+
+struct Server(Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        _ = self.0.kill();
+        _ = self.0.wait();
+    }
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+fn serve(mut c: Command, port: u16) -> Server {
+    let s = Server(c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    for _ in 0..100 {
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            return s;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("the server did not start");
+}
+
+fn openssh(dir: &Path, port: u16, host_key: &str, user: &str) -> Server {
+    let d = dir.display();
+    let config = format!(
+        "ListenAddress 127.0.0.1\nPort {port}\nHostKey {d}/{host_key}\nAuthorizedKeysFile {d}/authorized\n\
+         PidFile none\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n\
+         AllowUsers {user}@127.0.0.1\nSetEnv ENV=/dev/null\n"
+    );
+    std::fs::write(dir.join("config"), config).unwrap();
+    let mut c = Command::new("/usr/sbin/sshd");
+    c.arg("-D").arg("-f").arg(dir.join("config")).arg("-E").arg(dir.join("log"));
+    serve(c, port)
+}
+
+fn python(dir: &Path, port: u16, mode: &str) -> Server {
+    let mut c = Command::new("python3");
+    c.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.py"))
+        .arg(port.to_string())
+        .arg(dir.join("host"))
+        .arg(mode);
+    serve(c, port)
+}
+
+fn boot(disk: &Disk) -> Sim<Real> {
+    let mut all = start(disk.clone(), Vec::new()).unwrap();
+    all.1.allow_ssh().unwrap();
+    let mut s = Sim::new(all);
+    s.started();
+    s
+}
+
+fn play(s: &mut Sim<Real>, script: &str) {
+    script::run(s, script, 1).unwrap();
+}
+
+fn rows(s: &Sim<Real>) -> Vec<String> {
+    (0..21).map(|y| s.stage.sys.console.row_text(y).trim_end().to_string()).collect()
+}
+
+/// Real time passes for the server, so this waits for it.
+#[track_caller]
+fn until(s: &mut Sim<Real>, what: &str, f: impl Fn(&Sim<Real>) -> bool) {
+    for _ in 0..1000 {
+        s.wait(50);
+        if f(s) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("no {what}: {:?} {:?} {:#?}", s.stage.shell.sheet(), s.stage.sys.link(), rows(s));
+}
+
+fn add(s: &mut Sim<Real>, name: &str, port: u16, user: &str, key: Option<u32>, command: &str) {
+    let h = HostForm {
+        name: name.into(),
+        address: "127.0.0.1".into(),
+        port,
+        user: user.into(),
+        key,
+        command: command.into(),
+    };
+    let i = s.stage.sys.console.hosts.len();
+    assert!(s.stage.sys.set_host(i, &h));
+}
+
+#[test]
+fn log_in_with_a_key_lose_the_line_and_find_it_changed() {
+    let Some(dir) = Folder::new("key") else { return };
+    let (port, user) = (free_port(), output("id", &["-un"]).trim().to_string());
+    let (first, second) = (dir.host_key("host"), dir.host_key("other"));
+    let disk = Disk::new();
+    let mut s = boot(&disk);
+    let id = s.stage.sys.make_key("handos").unwrap();
+    let mut line: Str<256> = Str::new();
+    s.stage.sys.reveal(id, Piece::PublicKey, &mut line);
+    std::fs::write(dir.0.join("authorized"), format!("{line}\n")).unwrap();
+    // OpenSSH reads the line, and calls the key what it is.
+    assert!(output("ssh-keygen", &["-lf", dir.0.join("authorized").to_str().unwrap()]).contains("handos (ED25519)"));
+    let server = openssh(&dir.0, port, "host", &user);
+    add(&mut s, "here", port, &user, Some(id), "exec /bin/sh");
+    assert!(s.stage.sys.host(0).unwrap().detail.ends_with("key “handos”"));
+    assert!(s.stage.sys.secret(2, 0).unwrap().sub.ends_with("used by here"));
+
+    play(&mut s, "open hosts; key enter");
+    until(&mut s, "question about the host key", |s| s.stage.shell.sheet() == Some(Id::HostAsks));
+    assert!(matches!(s.stage.sys.link(), Link::NewKey { print, .. } if print == first.as_str()));
+    play(&mut s, "key right; key enter");
+    until(&mut s, "shell", |s| s.stage.sys.link() == Link::Open);
+    assert_eq!(s.stage.shell.screen(), Id::Terminal);
+    play(&mut s, "type echo $((6*7)) $(stty size); key enter");
+    until(&mut s, "answer", |s| rows(s).iter().any(|r| r == "42 21 40"));
+    s.stage.keys(&[Key::Command('W')]);
+    s.wait(300);
+    play(&mut s, "type stty size; key enter");
+    until(&mut s, "new size", |s| rows(s).iter().any(|r| r == "28 80"));
+    s.stage.keys(&[Key::Command('W')]);
+
+    // The line breaks; one key brings it back, without another question.
+    play(&mut s, "type kill -9 $PPID; key enter");
+    until(&mut s, "end", |s| matches!(s.stage.sys.link(), Link::Closed(_)));
+    play(&mut s, "wait 100; key enter");
+    until(&mut s, "second shell", |s| s.stage.sys.link() == Link::Open);
+    assert!(rows(&s).iter().any(|r| r == "28 80"), "what was there stays: {:#?}", rows(&s));
+    play(&mut s, "type exit; key enter");
+    until(&mut s, "end", |s| matches!(s.stage.sys.link(), Link::Closed(w) if w.is_empty()));
+    s.wait(3000);
+    drop((s, server));
+
+    // After a restart the host is still there, and known. It shows another
+    // key now.
+    let _server = openssh(&dir.0, port, "other", &user);
+    let mut s = boot(&disk);
+    assert_eq!(s.stage.sys.host(0).unwrap().state, HostState::Known);
+    play(&mut s, "open hosts; key enter");
+    until(&mut s, "warning", |s| matches!(s.stage.sys.link(), Link::ChangedKey { .. }));
+    // Neither Enter nor the wrong letters go on.
+    play(&mut s, "key enter; wait 300; type abcdef; key enter; wait 300");
+    assert!(matches!(s.stage.sys.link(), Link::ChangedKey { .. }));
+    s.stage.keys(&[Key::Backspace; 6]);
+    s.stage.type_text(&second[37..]);
+    s.stage.keys(&[Key::Down, Key::Right, Key::Enter]);
+    until(&mut s, "shell", |s| s.stage.sys.link() == Link::Open);
+}
+
+#[test]
+fn a_wrong_password_is_asked_for_again() {
+    let Some(dir) = Folder::new("password") else { return };
+    dir.host_key("host");
+    let port = free_port();
+    let _server = python(&dir.0, port, "password");
+    let mut s = boot(&Disk::new());
+    add(&mut s, "", port, "sam", None, "");
+    play(&mut s, "open hosts; key enter");
+    until(&mut s, "question about the host key", |s| s.stage.shell.sheet() == Some(Id::HostAsks));
+    play(&mut s, "key right; key enter");
+    until(&mut s, "question", |s| s.stage.sys.link() == Link::Password { again: false });
+    play(&mut s, "wait 200; type wrong; key enter");
+    until(&mut s, "second question", |s| s.stage.sys.link() == Link::Password { again: true });
+    play(&mut s, "wait 200; type correct horse; key enter");
+    until(&mut s, "shell", |s| s.stage.sys.link() == Link::Open && rows(s)[0] == "ready");
+    play(&mut s, "type quiet; key enter");
+    until(&mut s, "answer", |s| rows(s)[1] == "QUIET");
+}
+
+#[test]
+fn questions_come_one_after_the_other() {
+    let Some(dir) = Folder::new("code") else { return };
+    dir.host_key("host");
+    let port = free_port();
+    let _server = python(&dir.0, port, "code");
+    let mut s = boot(&Disk::new());
+    add(&mut s, "", port, "sam", None, "");
+    play(&mut s, "open hosts; key enter");
+    until(&mut s, "question about the host key", |s| s.stage.shell.sheet() == Some(Id::HostAsks));
+    play(&mut s, "key right; key enter");
+    let asked = |text: &'static str, shown| {
+        move |s: &Sim<Real>| s.stage.sys.link() == Link::Question { text: text.into(), shown }
+    };
+    until(&mut s, "first question", asked("Two steps Password:", false));
+    play(&mut s, "wait 200; type correct horse; key enter");
+    until(&mut s, "second question", asked("Two steps Code:", true));
+    play(&mut s, "wait 200; type 123456; key enter");
+    until(&mut s, "shell", |s| s.stage.sys.link() == Link::Open);
+}
+
+#[test]
+fn nobody_there_is_told_in_words() {
+    let mut s = boot(&Disk::new());
+    add(&mut s, "", free_port(), "sam", None, "");
+    play(&mut s, "open hosts; key enter");
+    until(&mut s, "end", |s| s.stage.sys.link() == Link::Closed("No way to this address".into()));
+    assert_eq!(s.stage.shell.screen(), Id::Hosts);
+}

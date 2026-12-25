@@ -66,34 +66,119 @@ impl Surface for Panel<'_> {
     }
 }
 
+/// Rows that [`Sideways`] turns at once.
+const BAND: usize = 32;
+/// Words in one of its rows.
+const ACROSS: usize = (HEIGHT / 32) as usize;
+
 /// The same surface held sideways, 320 wide, as in `51-terminal-wide`: the
-/// device is turned a quarter to the right. Slower, as every pixel moves
-/// alone.
-pub struct Sideways<'a>(pub &'a mut dyn Surface);
+/// device is turned a quarter to the right.
+///
+/// A row here is a column there, so moving each pixel alone would be slow.
+/// This collects what is drawn in a band of 32 rows, 2.6 KB, and turns it in
+/// blocks of 32 by 32 when the drawing goes on in another band, and at the
+/// end, when it is dropped.
+pub struct Sideways<'a> {
+    under: &'a mut dyn Surface,
+    /// The number of the band.
+    band: i32,
+    /// A bit for each column of words with something in it.
+    used: u32,
+    mask: [[u32; ACROSS]; BAND],
+    black: [[u32; ACROSS]; BAND],
+}
+
+/// Row `i`, bit `j` changes places with row `j`, bit `i`, counted from the
+/// top bit.
+fn turn(b: &mut [u32; 32]) {
+    let (mut half, mut m) = (16, 0x0000_ffff);
+    while half != 0 {
+        for pair in b.chunks_exact_mut(2 * half) {
+            let (above, below) = pair.split_at_mut(half);
+            for (a, b) in above.iter_mut().zip(below) {
+                let t = (*a ^ *b >> half) & m;
+                *a ^= t;
+                *b ^= t << half;
+            }
+        }
+        half /= 2;
+        m ^= m << half;
+    }
+}
+
+impl<'a> Sideways<'a> {
+    #[must_use]
+    pub fn new(under: &'a mut dyn Surface) -> Self {
+        Self { under, band: 0, used: 0, mask: [[0; ACROSS]; BAND], black: [[0; ACROSS]; BAND] }
+    }
+
+    fn flush(&mut self) {
+        let h = self.under.size().1;
+        for i in 0..ACROSS {
+            if self.used >> i & 1 == 0 {
+                continue;
+            }
+            let mut mask = self.mask.each_mut().map(|row| core::mem::take(&mut row[i]));
+            let mut black = self.black.each_ref().map(|row| row[i]);
+            turn(&mut mask);
+            turn(&mut black);
+            for (y, (mask, black)) in (0..).zip(mask.iter().zip(&black)) {
+                if *mask != 0 {
+                    self.under.write(self.band * 32, h - 1 - 32 * i as i32 - y, *mask, *black);
+                }
+            }
+        }
+        self.used = 0;
+    }
+
+    fn merge(&mut self, i: usize, y: usize, mask: u32, black: u32) {
+        if mask != 0
+            && let (Some(m), Some(b)) = (self.mask[y].get_mut(i), self.black[y].get_mut(i))
+        {
+            *m |= mask;
+            *b = *b & !mask | black & mask;
+            self.used |= 1 << i;
+        }
+    }
+}
+
+impl Drop for Sideways<'_> {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
 
 impl Surface for Sideways<'_> {
     fn size(&self) -> (i32, i32) {
-        let (w, h) = self.0.size();
+        let (w, h) = self.under.size();
         (h, w)
     }
 
-    fn write(&mut self, x: i32, y: i32, mut mask: u32, black: u32) {
-        let h = self.0.size().1;
-        while mask != 0 {
-            let i = mask.leading_zeros();
-            mask &= !(1 << (31 - i));
-            self.0.write(y, h - 1 - x - i as i32, 1 << 31, black << i);
+    fn write(&mut self, x: i32, y: i32, mask: u32, black: u32) {
+        let Ok(at) = usize::try_from(x) else { return };
+        if y >> 5 != self.band {
+            self.flush();
+            self.band = y >> 5;
+        }
+        let (i, s, y) = (at / 32, at % 32, (y & 31) as usize);
+        self.merge(i, y, mask >> s, black >> s);
+        if s != 0 {
+            self.merge(i + 1, y, mask << (32 - s), black << (32 - s));
         }
     }
 
     fn read(&self, x: i32, y: i32) -> u32 {
-        let (w, h) = self.0.size();
+        let (w, h) = self.under.size();
         if y < 0 || y >= w {
             return 0;
         }
-        (0..32)
-            .filter(|i| (0..h).contains(&(x + i)))
-            .fold(0, |v, i| v | (self.0.read(y, h - 1 - x - i) >> 31) << (31 - i))
+        let row = (y & 31) as usize;
+        let pixel = |x: i32| {
+            let (i, bit) = ((x / 32) as usize, x % 32);
+            let waits = y >> 5 == self.band && self.mask[row].get(i).is_some_and(|m| m << bit >> 31 != 0);
+            if waits { self.black[row][i] << bit >> 31 } else { self.under.read(y, h - 1 - x) >> 31 }
+        };
+        (0..32).filter(|i| (0..h).contains(&(x + i))).fold(0, |v, i| v | pixel(x + i) << (31 - i))
     }
 }
 
@@ -133,19 +218,39 @@ mod tests {
         }
     }
 
+    /// The slow way: each pixel through the driver's own rotation.
     #[test]
     fn sideways_matches_the_drivers_rotation() {
         let mut f = Frame::white();
         let mut want = Frame::white();
         want.set_rotation(uc8253::Rotation::Deg270);
         let mut p = Panel(f.words_mut());
-        let mut s = Sideways(&mut p);
+        let mut s = Sideways::new(&mut p);
         assert_eq!(s.size(), (320, 240));
-        s.write(300, 10, 0xffff_f000, 0xf0f0_f0f0);
-        assert_eq!(s.read(300, 10), 0xf0f0_f000);
-        for i in 0..20 {
-            want.set(300 + i, 10, 0xf0f0_f0f0u32 << i >> 31 != 0);
+        let mut seed = 11u32;
+        let mut rnd = |n: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) % n
+        };
+        for k in 0..20_000 {
+            // Often near the last place, as text is drawn, or far away.
+            let (x, y) = (rnd(320) as i32, if k % 5 == 0 { rnd(240) } else { rnd(20) + k / 200 } as i32);
+            let black = rnd(1 << 16) * 65_537;
+            let mask = (rnd(1 << 16) * 40_503) & if x > 288 { u32::MAX << (x - 288) } else { u32::MAX };
+            s.write(x, y, mask, black);
+            for i in 0..32 {
+                if mask << i >> 31 != 0 {
+                    want.set(x + i, y, black << i >> 31 != 0);
+                }
+            }
+            let (x, y) = (rnd(330) as i32 - 5, if k % 2 == 0 { y } else { rnd(250) as i32 - 5 });
+            let v = s.read(x, y);
+            for i in 0..32 {
+                let there = (0..320).contains(&(x + i)) && (0..240).contains(&y);
+                assert_eq!(v << i >> 31 != 0, there && want.get(x + i, y), "{x} {y} {i}");
+            }
         }
+        drop(s);
         assert!(f.words() == want.words());
     }
 }

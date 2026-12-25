@@ -2,7 +2,7 @@
 
 use super::Id;
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
-use crate::services::Part;
+use crate::services::{Link, Part};
 use core::ops::Deref;
 use hand_ui::font::{SMALL, SMALL_BOLD};
 use hand_ui::tokens::layout::{LAUNCHER_CELL_H as CELL_H, LAUNCHER_CELL_W as CELL_W};
@@ -58,9 +58,10 @@ pub fn app_of(id: Id) -> Option<usize> {
         InCall => Phone,
         Picture => Pictures,
         Library | Queue => Music,
-        Page => Books,
-        Terminal => Hosts,
-        SettingsPage | Radios | Wifi | Power => Settings,
+        Page | Contents => Books,
+        Terminal | HostEdit => Hosts,
+        Secret | SecretEdit => Vault,
+        SettingsPage | Radios | Wifi | Power | LockSetup | Recovery => Settings,
         id => id,
     };
     APPS.iter().position(|a| a.screen == Some(first))
@@ -210,6 +211,8 @@ impl Screen for Launcher {
             if hit.clicked {
                 self.last = *i;
                 match app.screen {
+                    // An open shell is what one wants to go back to.
+                    Some(Id::Hosts) if cx.sys.link() == Link::Open => nav = Nav::Go(Id::Terminal, 0),
                     Some(id) => nav = Nav::Go(id, 0),
                     None => cx.toast(cx.s.not_yet),
                 }

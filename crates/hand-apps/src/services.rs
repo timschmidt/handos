@@ -10,13 +10,16 @@ mod media;
 mod nav;
 mod pim;
 mod tools;
+mod vault;
 
 pub use comms::*;
 pub use media::*;
 pub use nav::*;
 pub use pim::*;
 pub use tools::*;
+pub use vault::*;
 
+use core::fmt;
 use hand_ui::{Canvas, Key, Str, TextBuf};
 
 /// Days since 1 January 1970, a Thursday.
@@ -303,6 +306,21 @@ pub enum HostState {
     Connected,
 }
 
+/// How to reach a host by SSH.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HostForm {
+    pub name: Str<24>,
+    /// A name or a number.
+    pub address: Str<64>,
+    pub port: u16,
+    pub user: Str<32>,
+    /// An SSH key in the vault, by its id. The password is asked for if there
+    /// is none, or if the host does not take it.
+    pub key: Option<u32>,
+    /// What to start there instead of the shell, such as `tmux new -A`.
+    pub command: Str<64>,
+}
+
 /// What the terminal's connection is doing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Link {
@@ -323,8 +341,11 @@ pub enum Link {
         kind: Str<16>,
         print: Str<44>,
     },
-    /// [`Console::answer_host`] with the password.
-    Password,
+    /// [`Console::answer_host`] with the password. `again`: the last one was
+    /// wrong.
+    Password {
+        again: bool,
+    },
     /// The host asks something in its own words, which nobody has checked.
     Question {
         text: Str<96>,
@@ -337,9 +358,21 @@ pub enum Link {
 /// Hosts, and a terminal on one of them.
 pub trait Console {
     fn host(&self, i: usize) -> Option<Host>;
+    /// For editing; none for a host that is not reached by SSH.
+    fn host_form(&self, i: usize) -> Option<HostForm>;
+    /// Changes host `i`, or adds one behind the last. False if there is no
+    /// room for another.
+    fn set_host(&mut self, i: usize, h: &HostForm) -> bool;
+    fn trash_host(&mut self, i: usize);
+    fn restore_host(&mut self);
     /// Leaves the present host. What follows is in [`Console::link`].
     fn connect(&mut self, i: usize);
+    /// The same host again after the connection ended. What is on the screen
+    /// stays.
+    fn reconnect(&mut self);
     fn link(&self) -> Link;
+    /// The one that the link is or was with.
+    fn host_in_use(&self) -> Option<usize>;
     fn trust_key(&mut self);
     /// The last six characters of the new key, typed by a person. False, and
     /// nothing is done, if they are others.
@@ -359,6 +392,12 @@ pub trait Console {
     fn paste_console(&mut self, text: &str) -> bool;
     /// Rows back into what has gone by, or forward if negative.
     fn scroll_console(&mut self, rows: i32);
+    /// Marks the word at a pixel of the picture, or all from the mark that
+    /// began there to this one.
+    fn mark_console(&mut self, x: i32, y: i32, begin: bool);
+    fn unmark_console(&mut self);
+    /// The marked text; without a mark, all that is to be seen.
+    fn copy_console(&self, out: &mut dyn fmt::Write);
 }
 
 /// All services together.

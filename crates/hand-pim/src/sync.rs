@@ -8,6 +8,10 @@
 //!
 //! If a record has changed on both sides, ours stays under its id and theirs
 //! becomes a new record on both sides. An edit wins over a deletion.
+//!
+//! What is in the trash counts as deleted. What the other side has deleted
+//! goes to the trash here, so that it can be brought back; it is then sent
+//! again. When it leaves the trash for good, there is nothing left to do.
 
 use crate::record::Kind;
 use crate::store::{Class, Env, Error, FIRST_ID, Store};
@@ -342,7 +346,12 @@ impl<F: NorFlash, E: Env> Side for StoreSide<'_, '_, F, E> {
         if self.change(id).await? != over {
             return Ok(None);
         }
-        self.store.delete(id, self.env).await?;
+        // Names of categories, and what has its own rules, do not go there.
+        if self.store.index.head(id).is_some_and(|s| id < FIRST_ID || s.kind().0 > Kind::NOTE.0) {
+            self.store.delete(id, self.env).await?;
+        } else {
+            self.store.trash(id, &[], self.env).await?;
+        }
         self.change(id).await.map(Some)
     }
 }

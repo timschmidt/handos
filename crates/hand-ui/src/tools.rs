@@ -169,7 +169,8 @@ impl TextTools {
         if text.len() > TEXT_ROOM {
             return Err(Refused::TooLong);
         }
-        self.clip.clear();
+        // Something shorter must not leave the end of a password behind it.
+        self.clip.wipe();
         self.clip.push_str(text);
         self.copies = self.copies.wrapping_add(1);
         Ok(())
@@ -184,6 +185,12 @@ impl TextTools {
     /// Overwrites the clipboard: it may have held a password.
     pub fn forget_clip(&mut self) {
         self.clip.wipe();
+    }
+
+    /// Overwrites what could have been undone, when the device locks.
+    pub fn forget_steps(&mut self) {
+        self.gone.wipe();
+        (self.count, self.owner) = (0, 0);
     }
 }
 

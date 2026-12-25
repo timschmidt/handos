@@ -16,6 +16,13 @@ pub fn sha256(parts: &[&[u8]]) -> [u8; 32] {
     h.finalize().into()
 }
 
+/// Hash of the parts and one more.
+pub(crate) fn sha256_then(parts: &[&[u8]], last: &[u8]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    parts.iter().for_each(|p| h.update(p));
+    h.chain_update(last).finalize().into()
+}
+
 /// The first `N` bytes of a hash.
 pub fn short<const N: usize>(hash: &[u8; 32]) -> [u8; N] {
     core::array::from_fn(|i| hash[i])

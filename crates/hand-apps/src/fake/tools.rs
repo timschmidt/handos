@@ -1,8 +1,8 @@
-//! Settings, PIN, vault, clock, files, sensors.
+//! Settings, clock, files, sensors.
 
 use super::Fake;
 use crate::services::*;
-use hand_ui::{Str, text};
+use hand_ui::Str;
 
 const TODAY: Day = 20_811;
 
@@ -12,11 +12,6 @@ pub struct Tools {
     pub crash: Option<Crash>,
     /// The last request of a settings page.
     pub request: Option<Request>,
-    pub pin: Str<8>,
-    pub open: [bool; 3],
-    pub tries: Tries,
-    /// Too many wrong tries have erased the vault.
-    pub erased: bool,
     pub beat: u32,
     wakes: [Option<Wake>; 8],
     pub timer: Timer,
@@ -56,21 +51,6 @@ const FOLDERS: [Folder; 5] = [
 /// The store inside.
 const INNER: [(&str, u64); 3] = [("organiser.db", 1_400_000), ("vault.db", 64_000), ("notes.db", 210_000)];
 
-const CODES: [(&str, &str, &str); 4] = [
-    ("Forge", "me@example.org", "408 278"),
-    ("Mail", "me@example.org", "775 825"),
-    ("Bank", "Card reader", "228 460"),
-    ("Attic", "root", "330 510"),
-];
-const LOGINS: [(&str, &str); 6] = [
-    ("Attic", "root"),
-    ("Bank", "7741 0098"),
-    ("Forge", "me@example.org"),
-    ("Hut booking", "heron"),
-    ("Mail", "me@example.org"),
-    ("Wi-Fi at the café", "Harbour Guest"),
-];
-const KEYS: [(&str, &str); 2] = [("handos", "ED25519 · used by attic, build"), ("old laptop", "RSA 3072 · not used")];
 const CITIES: [(&str, i16); 4] = [("Oslo", 60), ("New York", -300), ("Tokyo", 540), ("Auckland", 780)];
 const CHIPS: [&str; 7] =
     ["UC8253, 240 × 320", "TCA8418, CST328", "SX1262", "MIA-M10Q", "PCM5102A", "BHI260AP", "A7682E"];
@@ -105,10 +85,6 @@ impl Tools {
             mesh_name: "Heron".into(),
             crash: None,
             request: None,
-            pin: "270924".into(),
-            open: [true, false, false],
-            tries: Tries::default(),
-            erased: false,
             beat: 0,
             wakes,
             timer: Timer { all: 300, left: 252, running: true },
@@ -137,6 +113,8 @@ impl Settings for Fake {
             Info::UpdateState => "Up to date · asked Wed 21:14",
             Info::OldVersion => "0.0.9",
             Info::Model if self.modem => "T-Deck Pro 1.1, 4G model",
+            Info::Lock if self.vault.pin.len() == 6 => "Six digits",
+            Info::Lock => "",
             Info::Model => "T-Deck Pro 1.1, audio model",
         }
         .into()
@@ -156,8 +134,8 @@ impl Settings for Fake {
     fn inner_space(&self) -> Space {
         Space { free: 3_400, all: 5_000 }
     }
-    fn used(&self, what: usize) -> u32 {
-        [7_100_000, 2_400_000, 310_000, 69_000, 820_000].get(what).copied().unwrap_or(0)
+    fn used(&self, what: usize) -> Option<u32> {
+        [7_100_000, 2_400_000, 310_000, 69_000, 820_000].get(what).copied().filter(|_| self.card)
     }
     fn part(&self, i: usize) -> Option<PartRow> {
         let found = match i {
@@ -172,62 +150,6 @@ impl Settings for Fake {
     }
     fn crash(&self) -> Option<Crash> {
         self.tools.crash
-    }
-}
-
-impl Vault for Fake {
-    fn is_open(&self, l: Lock) -> bool {
-        self.tools.open[l as usize] || !self.has_pin()
-    }
-    fn close(&mut self, l: Lock) {
-        self.tools.open[l as usize] = false;
-    }
-    fn has_pin(&self) -> bool {
-        !self.tools.pin.is_empty()
-    }
-    fn set_pin(&mut self, pin: &str) {
-        self.tools.pin = pin.into();
-    }
-    fn try_pin(&mut self, l: Lock, pin: &str) -> bool {
-        let erase = self.pref(Pref::EraseVault) != 0;
-        let t = &mut self.tools;
-        if t.tries.wait > 0 {
-            return false;
-        }
-        if t.pin == pin {
-            (t.tries, t.open[l as usize]) = (Tries::default(), true);
-            return true;
-        }
-        t.tries.wrong += 1;
-        // As in hand-vault: the first three are free.
-        t.tries.wait = match t.tries.wrong {
-            0..=3 => 0,
-            4 => 30,
-            5 => 60,
-            6 => 5 * 60,
-            7 => 15 * 60,
-            _ => 60 * 60,
-        };
-        t.erased |= erase && t.tries.wrong >= ERASE_AFTER;
-        false
-    }
-    fn tries(&self) -> Tries {
-        self.tools.tries
-    }
-    fn code(&self, i: usize) -> Option<Code> {
-        let (title, sub, digits) = *CODES.get(i).filter(|_| self.is_open(Lock::Vault) && !self.tools.erased)?;
-        Some(Code { title: title.into(), sub: sub.into(), digits: digits.into(), left: 21, period: 30 })
-    }
-    fn login(&self, i: usize) -> Option<Secret> {
-        let (title, sub) = *LOGINS.get(i).filter(|_| self.is_open(Lock::Vault) && !self.tools.erased)?;
-        Some(Secret { title: title.into(), sub: sub.into() })
-    }
-    fn key(&self, i: usize) -> Option<Secret> {
-        let (title, sub) = *KEYS.get(i).filter(|_| self.is_open(Lock::Vault) && !self.tools.erased)?;
-        Some(Secret { title: title.into(), sub: sub.into() })
-    }
-    fn reveal(&mut self, key: bool, i: usize) -> Str<256> {
-        if key { text!("ssh-ed25519 AAAAexample{i}") } else { text!("not-a-real-password-{i}") }
     }
 }
 
@@ -291,6 +213,16 @@ impl Fake {
 }
 
 impl Files for Fake {
+    fn look_in_folder(&mut self) {}
+    fn folder_state(&self) -> FolderState {
+        FolderState::Ready
+    }
+    fn folder_opened(&self) -> (u32, usize) {
+        (1 + 2 * self.tools.folder as u32 + u32::from(self.tools.on_card), 0)
+    }
+    fn more_files(&self) -> bool {
+        false
+    }
     fn folder(&self) -> Str<96> {
         if self.tools.on_card { FOLDERS[self.tools.folder].0.into() } else { Str::new() }
     }

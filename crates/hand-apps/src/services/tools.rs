@@ -36,10 +36,47 @@ pub enum Pref {
     SpeechRate,
     LookForUpdates,
     EarlyVersions,
+    /// Books are looked for on the whole card, not only in its folder.
+    BooksAnywhere,
 }
 
 impl Pref {
-    pub const COUNT: usize = Self::EarlyVersions as usize + 1;
+    pub const COUNT: usize = Self::ALL.len();
+    /// In their order. A new one goes to the end: the numbers are kept in
+    /// flash.
+    pub const ALL: [Self; 28] = {
+        use Pref::*;
+        [
+            LightTime,
+            Movement,
+            RowSize,
+            Vibrate,
+            MessageSound,
+            AlarmSound,
+            Recordings,
+            HoldTime,
+            RepeatTime,
+            EnterSends,
+            KeyLight,
+            LockAfter,
+            LockNews,
+            EraseVault,
+            LockVault,
+            TimeFrom,
+            Zone,
+            Hours24,
+            WeekStart,
+            Units,
+            DecimalSign,
+            Region,
+            LessMovement,
+            Speech,
+            SpeechRate,
+            LookForUpdates,
+            EarlyVersions,
+            BooksAnywhere,
+        ]
+    };
 }
 
 /// A line of text that only the system knows.
@@ -52,6 +89,8 @@ pub enum Info {
     /// The version that can be gone back to; empty if there is none.
     OldVersion,
     Model,
+    /// How the device is locked, in a word or two.
+    Lock,
 }
 
 /// Room on a store, in kilobytes.
@@ -100,67 +139,13 @@ pub trait Settings {
     fn set_mesh_name(&mut self, name: &str);
     fn card_space(&self) -> Option<Space>;
     fn inner_space(&self) -> Space;
-    /// Kilobytes that music, pictures, recordings, maps and the rest take.
-    fn used(&self, what: usize) -> u32;
+    /// Kilobytes that music, pictures, recordings, maps and the rest take, if
+    /// that is known.
+    fn used(&self, what: usize) -> Option<u32>;
     /// In the order of `Strings::parts`.
     fn part(&self, i: usize) -> Option<PartRow>;
     fn request(&mut self, r: Request);
     fn crash(&self) -> Option<Crash>;
-}
-
-/// What the PIN opens.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Lock {
-    Device,
-    Vault,
-    Notes,
-}
-
-/// What wrong PINs have led to.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Tries {
-    /// Wrong tries since the last right one.
-    pub wrong: u32,
-    /// Seconds until the next one is taken; it grows with each.
-    pub wait: u32,
-}
-
-/// With [`Pref::EraseVault`], so many wrong tries erase what is locked.
-pub const ERASE_AFTER: u32 = 10;
-
-/// A one-time code.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Code {
-    pub title: Str<32>,
-    pub sub: Str<32>,
-    pub digits: Str<12>,
-    /// Seconds that it stays valid, and that it is valid in all.
-    pub left: u8,
-    pub period: u8,
-}
-
-/// A login or a key. The secret itself is only copied, never listed.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Secret {
-    pub title: Str<32>,
-    pub sub: Str<48>,
-}
-
-pub trait Vault {
-    fn is_open(&self, l: Lock) -> bool;
-    fn close(&mut self, l: Lock);
-    fn has_pin(&self) -> bool;
-    fn set_pin(&mut self, pin: &str);
-    /// True if the PIN is right. While there is a wait, no try is taken.
-    fn try_pin(&mut self, l: Lock, pin: &str) -> bool;
-    fn tries(&self) -> Tries;
-    /// These are empty while the vault is closed.
-    fn code(&self, i: usize) -> Option<Code>;
-    fn login(&self, i: usize) -> Option<Secret>;
-    fn key(&self, i: usize) -> Option<Secret>;
-    /// The password of login `i`, or the public half of key `i`. Whoever
-    /// keeps the clipboard forgets it after a minute.
-    fn reveal(&mut self, key: bool, i: usize) -> Str<256>;
 }
 
 /// A place in the world clock.
@@ -222,8 +207,27 @@ pub struct FileRow {
     pub bytes: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FolderState {
+    #[default]
+    Ready,
+    /// Another folder is on its way; the rows are still those of the last.
+    Reading,
+    NoCard,
+    /// The card did not answer, or is damaged.
+    Failed,
+}
+
 /// One folder at a time is open.
 pub trait Files {
+    /// Somebody looks at it: it may have changed.
+    fn look_in_folder(&mut self);
+    fn folder_state(&self) -> FolderState;
+    /// Another number for each folder that was opened, and the row to begin
+    /// at: the folder that one comes from, or the top.
+    fn folder_opened(&self) -> (u32, usize);
+    /// There are more files in it than [`Files::files`] has room for.
+    fn more_files(&self) -> bool;
     /// Below the store's root; empty for the root itself.
     fn folder(&self) -> Str<96>;
     /// The card, or the store inside.

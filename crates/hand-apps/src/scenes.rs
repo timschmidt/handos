@@ -292,7 +292,7 @@ pub static SCENES: [(&str, Scene); 84] = [
         for _ in 0..6 {
             s.type_text("1111");
             s.keys(&[Key::Enter]);
-            let wait = s.sys.tools.tries.wait;
+            let wait = s.sys.vault.tries.wait;
             s.sys.pass(if wait == 300 { 480 } else { wait * 10 });
         }
     }),
@@ -341,7 +341,7 @@ impl Stage {
     }
 
     fn vault(&mut self, tab: u32) {
-        self.sys.tools.open = [true; 3];
+        self.sys.vault.open = [true; 3];
         if tab == 0 {
             self.touch_mode();
         }
@@ -349,7 +349,7 @@ impl Stage {
     }
 
     fn settings(&mut self, page: u32) {
-        self.sys.tools.open = [true; 3];
+        self.sys.vault.open = [true; 3];
         self.touch_mode();
         self.open(Id::SettingsPage, page);
     }

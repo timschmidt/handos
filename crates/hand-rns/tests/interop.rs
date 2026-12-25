@@ -1,32 +1,35 @@
-//! Against the reference program, on localhost. Needs a Python with the
-//! packages `rns` and `lxmf`:
+//! Against the reference program, on localhost.
+//!
+//! Ignored by default because it needs a Python with the packages `rns` and `lxmf`:
 //!
 //! ```sh
-//! HAND_RNS_PYTHON=/path/to/venv/bin/python cargo test --release -p hand-rns --test interop
+//! HAND_RNS_PYTHON=/path/to/venv/bin/python cargo test --release -p hand-rns --test interop -- --ignored
 //! ```
 //!
-//! Without that variable the tests pass without doing anything. With
-//! `HAND_RNS_COSTS=default` they use the full default proof of work.
+//! With `HAND_RNS_COSTS=default` they use the full default proof of work.
+//! `HAND_RNS_MINUTES` sets the length of the long run, 10 if not given.
 
 use hand_rns::announce::{Contents, Stamp, stamp_search};
 use hand_rns::channel::{Channel, MAX_MESSAGE, Piece, STREAM};
 use hand_rns::frame::{Decoder, Framing};
-use hand_rns::identity::{Identity, Ratchet, Receipt, prove};
+use hand_rns::identity::{Group, Identity, Public, Ratchet, Receipt, prove};
 use hand_rns::link;
 use hand_rns::msgpack::{Reader, Writer};
-use hand_rns::node::{Event, Node};
+use hand_rns::node::{Event, INTERFACES, Least, Node};
 use hand_rns::packet::{NameHash, PacketBuf, context, name_hash};
 use hand_rns::path::{Learned, PathRequest};
+use hand_rns::relay::{Port, Rank, Relay, Share};
 use hand_rns::request::{Request, Response, path_hash};
 use hand_rns::resource::{Incoming, Offer, Outgoing, Progress, Purpose, Space, buffer_len};
-use hand_rns::stamp::{LinkSearch, Work};
-use hand_rns::{Address, MTU, Random, lxmf};
+use hand_rns::stamp::{LinkSearch, Search, Work};
+use hand_rns::{Address, Error, MTU, Random, lxmf, post};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::os::unix::process::CommandExt;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 struct System(std::fs::File);
@@ -59,6 +62,10 @@ fn work(low: u8, default: Work) -> Work {
     if low_costs() { Work::whole(low) } else { default }
 }
 
+fn least() -> Least {
+    Least { announce: work(8, Work::ANNOUNCE_LEAST), path_request: work(6, Work::PATH_REQUEST) }
+}
+
 /// The reference program in its own process.
 struct Peer {
     folder: std::path::PathBuf,
@@ -69,11 +76,15 @@ struct Peer {
 }
 
 impl Peer {
-    fn start(transport: bool, interfaces: &[String]) -> Option<Self> {
-        let Some(python) = std::env::var_os("HAND_RNS_PYTHON") else {
-            eprintln!("SKIPPED: HAND_RNS_PYTHON is not set");
-            return None;
-        };
+    fn start(transport: bool, interfaces: &[String]) -> Self {
+        Self::start_as(if transport { "Yes" } else { "No" }, interfaces)
+    }
+
+    /// "Post" is a propagation node, which takes no commands.
+    fn start_as(role: &str, interfaces: &[String]) -> Self {
+        let python = std::env::var_os("HAND_RNS_PYTHON").expect(
+            "HAND_RNS_PYTHON is not set. This test needs the path of a Python that has the packages rns and lxmf",
+        );
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let name = format!("hand-rns-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
         let folder = std::env::temp_dir().join(name);
@@ -81,17 +92,18 @@ impl Peer {
         let mut child = Command::new(python)
             .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/peer.py"))
             .arg(&folder)
-            .arg(if transport { "Yes" } else { "No" })
+            .arg(role)
             .arg(if low_costs() { "low" } else { "default" })
             .args(interfaces)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
+            .process_group(0)
             .spawn()
-            .unwrap();
+            .unwrap_or_else(|e| panic!("HAND_RNS_PYTHON does not name a program that starts: {e}"));
         let (tx, output) = channel();
         let out = BufReader::new(child.stdout.take().unwrap());
         std::thread::spawn(move || out.lines().map_while(Result::ok).try_for_each(|l| tx.send(l)));
-        Some(Self { folder, input: child.stdin.take().unwrap(), child, output, seen: VecDeque::new() })
+        Self { folder, input: child.stdin.take().unwrap(), child, output, seen: VecDeque::new() }
     }
 
     fn tell(&mut self, line: &str) {
@@ -100,9 +112,18 @@ impl Peer {
 
     /// The words after `word`, if such a line has come.
     fn take(&mut self, word: &str) -> Option<Vec<String>> {
-        while let Ok(l) = self.output.try_recv() {
-            assert!(!l.starts_with("error") && !l.starts_with("unknown"), "{l}");
-            self.seen.push_back(l);
+        loop {
+            match self.output.try_recv() {
+                Ok(l) => {
+                    assert!(!l.starts_with("error") && !l.starts_with("unknown"), "{l}");
+                    self.seen.push_back(l);
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) if self.seen.is_empty() => {
+                    panic!("the reference program ended. Does HAND_RNS_PYTHON have the packages rns and lxmf?")
+                }
+                Err(_) => break,
+            }
         }
         let i = self.seen.iter().position(|l| l.split(' ').next() == Some(word))?;
         Some(self.seen.remove(i)?.split(' ').skip(1).map(String::from).collect())
@@ -111,6 +132,9 @@ impl Peer {
 
 impl Drop for Peer {
     fn drop(&mut self) {
+        // With the helpers it started to search for a stamp: they would go on without it.
+        let group = format!("-{}", self.child.id());
+        let _ = Command::new("kill").args(["-KILL", "--", &group]).status();
         let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = std::fs::remove_dir_all(&self.folder);
@@ -175,6 +199,8 @@ enum Got {
     ResourceSent,
     /// They gave up sending us a resource.
     Cancelled,
+    /// They do not want ours.
+    Refused,
     Message(u16, Vec<u8>),
 }
 
@@ -193,21 +219,28 @@ struct Mine {
     outgoing: Option<Outgoing<'static>>,
     /// Whether the receiver has asked for parts, and when that was.
     asked_for: (bool, Instant),
-    incoming: Option<Incoming<'static, 200>>,
+    incoming: Option<Box<Incoming<'static, 2_400>>>,
+    /// Segments of a long resource so far.
+    segments: Vec<u8>,
     last_ask: Instant,
     got: VecDeque<Got>,
     /// Loses one packet in this many, both ways, on links only.
     loss: Option<u8>,
     /// Kinds of context received, to show which paths were taken.
     contexts: Vec<u8>,
+    /// Turns down whatever is offered.
+    refuse: bool,
+    group: Option<Group>,
+    /// Every packet is this long under way, each way.
+    delay: Duration,
+    under_way: VecDeque<(Instant, bool, Vec<u8>)>,
 }
 
 impl Mine {
     fn new(wire: Wire, name: &str) -> Self {
         let mut rng = system();
         let mut node = Node::new(Identity::generate(&mut rng));
-        node.least_announce = work(8, Work::ANNOUNCE_LEAST);
-        node.least_path_request = work(6, Work::PATH_REQUEST);
+        node.least = [least(); INTERFACES];
         let name = name_hash(name);
         let cost = work(5, Work::LINK);
         node.serve(name, Some(cost)).unwrap();
@@ -227,10 +260,15 @@ impl Mine {
             outgoing: None,
             asked_for: (false, Instant::now()),
             incoming: None,
+            segments: vec![],
             last_ask: Instant::now(),
             got: VecDeque::new(),
             loss: None,
             contexts: vec![],
+            refuse: false,
+            group: None,
+            delay: Duration::ZERO,
+            under_way: VecDeque::new(),
         }
     }
 
@@ -255,9 +293,13 @@ impl Mine {
 
     fn send(&mut self, p: &PacketBuf) {
         let link = p.packet().header.to == hand_rns::packet::To::Link;
-        if !(link && self.lost()) {
-            self.wire.send(p.as_bytes());
+        if link && self.lost() {
+            return;
         }
+        if self.delay.is_zero() {
+            return self.wire.send(p.as_bytes());
+        }
+        self.under_way.push_back((Instant::now() + self.delay, true, p.as_bytes().to_vec()));
     }
 
     fn announce(&mut self, response: bool) {
@@ -333,7 +375,14 @@ impl Mine {
             if raw[0] & 0x0c == 0x0c && self.lost() {
                 continue;
             }
-            self.take(&raw);
+            if self.delay.is_zero() {
+                self.take(&raw);
+            } else {
+                self.under_way.push_back((Instant::now() + self.delay, false, raw));
+            }
+        }
+        while let Some((_, out, raw)) = self.under_way.pop_front_if(|w| w.0 <= Instant::now()) {
+            if out { self.wire.send(&raw) } else { self.take(&raw) }
         }
         let now = self.now();
         while let Some((i, due, p)) = self.node.due(now) {
@@ -380,6 +429,12 @@ impl Mine {
         };
         match event {
             Event::Nothing => {}
+            Event::Shared(p) => {
+                let mut out = [0; MTU];
+                if let Some(d) = self.group.as_ref().and_then(|g| g.open(&p, &mut out).ok()) {
+                    self.got.push_back(Got::Data(d.to_vec()));
+                }
+            }
             Event::Heard(a, l) => self.got.push_back(Got::Heard(a.address, a.app_data.to_vec(), l, a.hops)),
             Event::Wanted(_) => self.announce(true),
             Event::Data { data, hash, .. } => {
@@ -471,7 +526,11 @@ impl Mine {
                 }
                 let buf = vec![0; o.transfer as usize].leak();
                 let l = self.node.link(self.link).unwrap();
-                self.incoming = Some(Incoming::accept(&o, l, buf).unwrap());
+                if self.refuse {
+                    let p = o.refuse(l, &mut self.rng).unwrap();
+                    return self.send(&p);
+                }
+                self.incoming = Some(Box::new(Incoming::accept(&o, l, buf).unwrap()));
                 self.ask_parts();
             }
             context::RESOURCE_MAP => {
@@ -481,8 +540,12 @@ impl Mine {
             context::RESOURCE_REQUEST => {
                 let Some(o) = &mut self.outgoing else { return };
                 let l = self.node.link(self.link).unwrap();
+                let mut wanted = match o.wanted(data) {
+                    // Asked again for the segment before, whose parts had arrived meanwhile.
+                    Err(Error::Unexpected) => return,
+                    w => w.unwrap(),
+                };
                 self.asked_for = (true, Instant::now());
-                let mut wanted = o.wanted(data).unwrap();
                 let mut packets = vec![];
                 while let Some(p) = o.answer(l, &mut wanted, &mut self.rng).unwrap() {
                     packets.push(p);
@@ -493,6 +556,12 @@ impl Mine {
                 self.incoming = None;
                 self.got.push_back(Got::Cancelled);
             }
+            context::RESOURCE_REFUSE => {
+                // Also comes as the answer when we cancel.
+                if self.outgoing.take_if(|o| o.hash() == data).is_some() {
+                    self.got.push_back(Got::Refused);
+                }
+            }
             _ => panic!("context {context:02x}"),
         }
     }
@@ -502,10 +571,15 @@ impl Mine {
             Some(Progress::Ask) => self.ask_parts(),
             Some(Progress::Complete) => {
                 let i = self.incoming.take().unwrap();
-                let purpose = i.purpose;
-                let (mut work, mut out) = (vec![0; 200_000], vec![0; 200_000]);
+                let (purpose, segment) = (i.purpose, i.segment);
+                let (mut work, mut out) = (vec![0; 1_100_000], vec![0; 1_100_000]);
                 let l = self.node.link(self.link).unwrap();
                 let (data, proof) = i.finish(l, Space { work: &mut work, out: &mut out }).unwrap();
+                self.segments.extend_from_slice(data);
+                if segment.number < segment.count {
+                    return self.send(&proof);
+                }
+                let data = &std::mem::take(&mut self.segments)[..];
                 self.got.push_back(match purpose {
                     Purpose::Data => Got::Resource(data.to_vec()),
                     Purpose::Request(id) => {
@@ -528,7 +602,7 @@ impl Mine {
 
 /// The default work can take the reference minutes.
 fn patience() -> Duration {
-    Duration::from_secs(if low_costs() { 50 } else { 300 })
+    Duration::from_secs(if low_costs() { 50 } else { 900 })
 }
 
 /// Runs until the reference has said `word`.
@@ -577,9 +651,9 @@ macro_rules! wait {
 }
 
 /// One of ours and the reference over UDP, which know of each other.
-fn pair(options: &str) -> Option<(Peer, Mine, Address)> {
+fn pair(options: &str) -> (Peer, Mine, Address) {
     let (wire, argument) = Wire::udp();
-    let mut p = Peer::start(false, &[argument])?;
+    let mut p = Peer::start(false, &[argument]);
     let mut m = Mine::new(wire, "handtest.mine");
     hear(&mut p, &mut [&mut m], "ready");
     p.tell(&format!("dest handtest.reference {options}"));
@@ -591,7 +665,7 @@ fn pair(options: &str) -> Option<(Peer, Mine, Address)> {
     assert_eq!((&data[..], hops), (&b"app data"[..], 1));
     let ours = hex(&m.address());
     known(&mut p, &mut m, &ours);
-    Some((p, m, theirs))
+    (p, m, theirs)
 }
 
 /// What the reference knows about a destination, once it has looked at the announce.
@@ -622,8 +696,9 @@ fn bin(data: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+#[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON"]
 fn announces_and_paths() {
-    let Some((mut p, mut m, theirs)) = pair("-") else { return };
+    let (mut p, mut m, theirs) = pair("-");
     let ours = hex(&m.address());
     let known = known(&mut p, &mut m, &ours);
     assert_eq!(known[..2], ["1".to_string(), hex(b"mine")]);
@@ -631,8 +706,7 @@ fn announces_and_paths() {
 
     // The reference asks for a path to a destination it has not heard of.
     m.node = Node::new(Identity::generate(&mut m.rng));
-    m.node.least_path_request = work(6, Work::PATH_REQUEST);
-    m.node.least_announce = work(8, Work::ANNOUNCE_LEAST);
+    m.node.least = [least(); INTERFACES];
     m.node.serve(m.name, None).unwrap();
     let bytes = stamp_search(m.node.identity(), &m.name, work(9, Work::ANNOUNCE), &mut m.rng).run();
     m.stamp = Some(Stamp { bytes, link_cost: Work::NONE });
@@ -645,9 +719,10 @@ fn announces_and_paths() {
 }
 
 #[test]
+#[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON"]
 fn single_packets() {
     for options in ["-", "r"] {
-        let Some((mut p, mut m, theirs)) = pair(options) else { return };
+        let (mut p, mut m, theirs) = pair(options);
         assert_eq!(m.node.paths.get(&theirs).unwrap().ratchet.is_some(), options == "r");
         for n in [0, 1, 15, 16, 383] {
             let data = noise(n);
@@ -727,8 +802,9 @@ fn use_link(p: &mut Peer, m: &mut Mine) {
 }
 
 #[test]
+#[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON"]
 fn link_we_open() {
-    let Some((mut p, mut m, theirs)) = pair("-") else { return };
+    let (mut p, mut m, theirs) = pair("-");
     m.open(&theirs);
     wait!(m, Got::Opened);
     hear(&mut p, &mut [&mut m], "up");
@@ -770,8 +846,9 @@ fn link_we_open() {
 }
 
 #[test]
+#[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON"]
 fn link_they_open() {
-    let Some((mut p, mut m, _)) = pair("-") else { return };
+    let (mut p, mut m, _) = pair("-");
     p.tell(&format!("link {} handtest.mine", hex(&m.address())));
     wait!(m, Got::Opened);
     hear(&mut p, &mut [&mut m], "up");
@@ -810,8 +887,9 @@ fn link_they_open() {
 
 /// Every tenth packet is lost, in both directions.
 #[test]
+#[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON"]
 fn losses() {
-    let Some((mut p, mut m, theirs)) = pair("-") else { return };
+    let (mut p, mut m, theirs) = pair("-");
     m.open(&theirs);
     wait!(m, Got::Opened);
     hear(&mut p, &mut [&mut m], "up");
@@ -876,10 +954,11 @@ fn deliver(m: &mut Mine, draft: &lxmf::Draft, cost: Work, opportunistic: bool) -
 }
 
 #[test]
+#[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON"]
 fn messages() {
     for cost in [0, 7] {
         let (wire, argument) = Wire::udp();
-        let Some(mut p) = Peer::start(false, &[argument]) else { return };
+        let mut p = Peer::start(false, &[argument]);
         let mut m = Mine::new(wire, "lxmf.delivery");
         let ours = m.address();
         assert_eq!(ours, lxmf::delivery_address(m.node.identity().public()));
@@ -936,12 +1015,13 @@ fn messages() {
 
 /// Two of ours on different interfaces of the reference, which carries traffic between them.
 #[test]
+#[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON"]
 fn through_a_transport_node() {
     for kiss in [false, true] {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let (udp, argument) = Wire::udp();
         let tcp = format!("tcp:{}:{}", l.local_addr().unwrap().port(), if kiss { "Yes" } else { "No" });
-        let Some(mut p) = Peer::start(true, &[argument, tcp]) else { return };
+        let mut p = Peer::start(true, &[argument, tcp]);
         let mut b = Mine::new(Wire::tcp(&l, if kiss { Framing::Kiss } else { Framing::Hdlc }), "handtest.b");
         let mut a = Mine::new(udp, "handtest.a");
         hear(&mut p, &mut [&mut a, &mut b], "ready");
@@ -978,8 +1058,9 @@ fn through_a_transport_node() {
 
 /// MessagePack from the reference's library, as far as the messages above do not cover it.
 #[test]
+#[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON"]
 fn values() {
-    let Some((mut p, mut m, theirs)) = pair("-") else { return };
+    let (mut p, mut m, theirs) = pair("-");
     m.open(&theirs);
     wait!(m, Got::Opened);
     let mut b = [0; 200];
@@ -991,4 +1072,628 @@ fn values() {
     assert_eq!(back, &b[..n]);
     assert_eq!(Reader(&back).skip().unwrap(), &b[..n]);
     drop(p.take("up"));
+}
+
+/// Our relay with its interfaces, each no faster than given in bits per second.
+struct Middle {
+    node: Node<16, 1, 1, 32>,
+    relay: Relay<8, 4, 16, 16, 64>,
+    rng: System,
+    wires: Vec<(Wire, u64, Instant, Share)>,
+    start: Instant,
+    /// Packets sent, by interface.
+    sent: Vec<u32>,
+    /// Loses one packet in this many.
+    loss: Option<u8>,
+}
+
+impl Middle {
+    fn new(wires: Vec<(Wire, u64)>) -> Self {
+        let mut rng = system();
+        let mut node = Node::new(Identity::generate(&mut rng));
+        node.least = [least(); INTERFACES];
+        let mut relay = Relay::new(Identity::generate(&mut rng).hash());
+        relay.ports[..wires.len()].fill(Some(Port { search: true, ..Port::default() }));
+        let sent = vec![0; wires.len()];
+        let wires = wires.into_iter().map(|(w, bps)| (w, bps, Instant::now(), Share::new(2))).collect();
+        Self { node, relay, rng, wires, start: Instant::now(), sent, loss: None }
+    }
+
+    fn turn(&mut self) {
+        let now = self.start.elapsed().as_millis() as u64;
+        for i in 0..self.wires.len() {
+            while let Some(raw) = self.wires[i].0.receive() {
+                let mut out = [0; MTU];
+                if let Err(e) = self.relay.receive(&mut self.node, &raw, i as u8, now, &mut self.rng, &mut out) {
+                    eprintln!("relay: {e:?} {}", hex(&raw[..raw.len().min(20)]));
+                }
+            }
+            let (wire, bps, free, share) = &mut self.wires[i];
+            while *free <= Instant::now() {
+                let least = if share.open(now) { Rank::Announce } else { Rank::Path };
+                let Some((p, rank)) = self.relay.next(i as u8, least, now) else { break };
+                let time = p.as_bytes().len() as u64 * 8_000 / *bps;
+                *free = Instant::now() + Duration::from_millis(time);
+                self.sent[i] += 1;
+                if rank == Rank::Announce {
+                    share.used(time, now);
+                }
+                if self.loss.is_none_or(|n| self.rng.bytes::<1>()[0] % n != 0) {
+                    wire.send(p.as_bytes());
+                }
+            }
+        }
+    }
+}
+
+/// Runs the relay until a peer has said `word`.
+#[track_caller]
+fn relayed(m: &mut Middle, p: &mut Peer, word: &str) -> Vec<String> {
+    let t = Instant::now();
+    loop {
+        if let Some(w) = p.take(word) {
+            return w;
+        }
+        m.turn();
+        std::thread::sleep(Duration::from_millis(1));
+        assert!(t.elapsed() < patience() * 3, "no {word}; heard {:?}, {:?}", p.seen, m.relay.counts());
+    }
+}
+
+/// Two reference programs that reach each other only through our relay:
+/// one on a slow line, one on a fast one that offers packets larger than ours.
+#[test]
+#[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON"]
+fn as_transport_node() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (udp, argument) = Wire::udp();
+    let mut a = Peer::start(false, std::slice::from_ref(&argument));
+    let mut b = Peer::start(false, &[format!("tcp:{}:No", l.local_addr().unwrap().port())]);
+    let mut m = Middle::new(vec![(udp, 20_000), (Wire::tcp(&l, Framing::Hdlc), 10_000_000)]);
+    relayed(&mut m, &mut a, "ready");
+    relayed(&mut m, &mut b, "ready");
+    b.tell("dest handtest.b -");
+    let to_b = relayed(&mut m, &mut b, "dest")[0].clone();
+
+    // Nobody has announced anything: a asks, we pass the question on, b answers.
+    find_path(&mut m, &mut a, &to_b);
+    a.tell(&format!("known {to_b}"));
+    assert_eq!(relayed(&mut m, &mut a, "known")[0], "2");
+    // Somebody new asks. Now we know the answer, and b hears nothing of it.
+    drop(a);
+    let mut a = Peer::start(false, &[argument]);
+    relayed(&mut m, &mut a, "ready");
+    let before = m.sent[1];
+    find_path(&mut m, &mut a, &to_b);
+    assert_eq!(m.sent[1], before);
+    a.tell("dest handtest.a -");
+    let to_a = relayed(&mut m, &mut a, "dest")[0].clone();
+
+    // An announce, repeated by us.
+    a.tell(&format!("announce {to_a} {}", hex(b"from a")));
+    let t = Instant::now();
+    loop {
+        b.tell(&format!("known {to_a}"));
+        if relayed(&mut m, &mut b, "known")[..2] == ["2".to_string(), hex(b"from a")] {
+            break;
+        }
+        assert!(t.elapsed() < patience(), "the announce did not get through");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // Packets and their confirmations, both ways.
+    for i in 0..5 {
+        let data = hex(&noise(1 + 90 * i));
+        a.tell(&format!("send {to_b} handtest.b {data}"));
+        assert_eq!(relayed(&mut m, &mut b, "data"), std::slice::from_ref(&data));
+        assert_eq!(relayed(&mut m, &mut a, "proof"), ["True"]);
+        b.tell(&format!("send {to_a} handtest.a {data}"));
+        assert_eq!(relayed(&mut m, &mut a, "data"), [data]);
+        assert_eq!(relayed(&mut m, &mut b, "proof"), ["True"]);
+    }
+
+    // Links from either side, with everything that runs over them.
+    for from_a in [true, false] {
+        let (x, y) = if from_a { (&mut a, &mut b) } else { (&mut b, &mut a) };
+        x.tell(&if from_a { format!("link {to_b} handtest.b") } else { format!("link {to_a} handtest.a") });
+        relayed(&mut m, x, "up");
+        relayed(&mut m, y, "up");
+        assert_eq!(m.relay.links(), 1);
+        for (from, to) in [(true, 9_000), (false, 9_000)] {
+            let (x, y) = if from { (&mut *x, &mut *y) } else { (&mut *y, &mut *x) };
+            let data = hex(&noise(to));
+            x.tell(&format!("resource {data}"));
+            assert!(relayed(&mut m, y, "resource") == [data]);
+            assert_eq!(relayed(&mut m, x, "sent"), ["True"]);
+            let words: Vec<_> = (0..8).map(|_| hex(&noise(60))).collect();
+            x.tell(&format!("chan {}", words.join(" ")));
+            for w in &words {
+                assert_eq!(relayed(&mut m, y, "chan"), std::slice::from_ref(w));
+            }
+        }
+        x.tell("identify");
+        relayed(&mut m, y, "identified");
+        x.tell(&format!("request /echo {}", hex(&[5; 700])));
+        assert_eq!(relayed(&mut m, x, "response"), [hex(&[5; 700])]);
+        x.tell("close");
+        relayed(&mut m, y, "closed");
+        relayed(&mut m, x, "closed");
+        assert_eq!(m.relay.links(), 0);
+    }
+    let c = m.relay.counts();
+    assert_eq!((c.dropped, c.late, c.refused), (0, 0, 0));
+}
+
+/// Lets a peer ask for a path until it has one. At full cost the answer needs
+/// a stamp first, which may take longer than one question waits.
+#[track_caller]
+fn find_path(m: &mut Middle, p: &mut Peer, to: &str) {
+    for _ in 0..if low_costs() { 1 } else { 100 } {
+        p.tell(&format!("path {to}"));
+        if relayed(m, p, "path") == ["True"] {
+            return;
+        }
+    }
+    panic!("no path");
+}
+
+/// Our relay and one of the reference in a row, with losses on ours.
+#[test]
+#[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON"]
+fn as_one_transport_node_of_two() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let free = || UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let (x, y) = (free(), free());
+    let (udp, argument) = Wire::udp();
+    let mut a = Peer::start(false, &[argument]);
+    let tcp = format!("tcp:{}:No", l.local_addr().unwrap().port());
+    let mut t = Peer::start(true, &[tcp, format!("udp:{x}:{y}:mode=gateway")]);
+    let mut b = Peer::start(false, &[format!("udp:{y}:{x}")]);
+    let mut m = Middle::new(vec![(udp, 50_000), (Wire::tcp(&l, Framing::Hdlc), 10_000_000)]);
+    for p in [&mut a, &mut t, &mut b] {
+        relayed(&mut m, p, "ready");
+    }
+    a.tell("dest handtest.a -");
+    let to_a = relayed(&mut m, &mut a, "dest")[0].clone();
+    // b asks its transport node, that asks us, we ask a.
+    find_path(&mut m, &mut b, &to_a);
+    b.tell(&format!("known {to_a}"));
+    assert_eq!(relayed(&mut m, &mut b, "known")[0], "3");
+    b.tell(&format!("send {to_a} handtest.a 1234"));
+    assert_eq!(relayed(&mut m, &mut a, "data"), ["1234"]);
+    assert_eq!(relayed(&mut m, &mut b, "proof"), ["True"]);
+    b.tell(&format!("link {to_a} handtest.a"));
+    relayed(&mut m, &mut b, "up");
+    relayed(&mut m, &mut a, "up");
+    m.loss = Some(20);
+    for from_a in [true, false, true, false] {
+        let (from, to) = if from_a { (&mut a, &mut b) } else { (&mut b, &mut a) };
+        let data = hex(&noise(20_000));
+        // The reference may give up after several losses in a row.
+        let sent = (0..4).any(|_| {
+            from.tell(&format!("resource {data}"));
+            relayed(&mut m, from, "sent") == ["True"]
+        });
+        assert!(sent && relayed(&mut m, to, "resource") == [data]);
+        to.seen.retain(|l| !l.starts_with("resource"));
+    }
+}
+
+/// Leaves a message for an identity with the node on the open link.
+fn leave(m: &mut Mine, to: &Public, draft: &lxmf::Draft, cost: Work) {
+    let mut b = vec![0; draft.content.len() + 400];
+    let (n, _) = draft.write(&m.node.identity().clone(), &mut b).unwrap();
+    let mut buf = vec![0; post::parcel_len(n)];
+    let parcel = post::Parcel::pack(&b[..n], to, None, 1.8e9, &mut buf, &mut m.rng).unwrap();
+    let stamp = Search::from(parcel.job(cost, &mut m.rng)).run();
+    let sent = parcel.stamp(&stamp);
+    if sent.len() <= link::MAX_DATA {
+        let p = m.on_link(context::NONE, sent);
+        m.link_receipt = Some(p.hash());
+    } else {
+        m.offer(sent, Purpose::Data);
+    }
+}
+
+/// Which messages wait for us.
+fn waiting(m: &mut Mine) -> Result<Vec<post::Id>, post::Refusal> {
+    let mut b = [0; link::MAX_DATA];
+    let n = post::list(1.0, &mut b).unwrap();
+    m.on_link(context::REQUEST, &b[..n]);
+    let answer = wait!(*m, Got::Response(d) => d.clone());
+    post::Held::parse(&answer).map(|h| h.ids().collect())
+}
+
+fn collect(m: &mut Mine, want: &[post::Id], have: &[post::Id], limit: u32) -> Vec<Vec<u8>> {
+    let mut b = [0; link::MAX_DATA];
+    let n = post::fetch(1.0, want, have, limit, &mut b).unwrap();
+    m.on_link(context::REQUEST, &b[..n]);
+    let answer = wait!(*m, Got::Response(d) => d.clone());
+    post::parcels(&answer).unwrap().map(<[u8]>::to_vec).collect()
+}
+
+/// Messages for people who are not there: ours for the reference's client, and its for us.
+#[test]
+#[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON"]
+fn propagation() {
+    let (wire, argument) = Wire::udp();
+    let free = || UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let (x, y) = (free(), free());
+    let mut client = Peer::start(false, &[format!("udp:{y}:{x}")]);
+    let mut m = Mine::new(wire, "lxmf.delivery");
+    let ours = m.address();
+    let mut b = [0; 64];
+    let n = lxmf::Profile { name: b"Hand", cost: Work::NONE }.write(&mut b).unwrap();
+    m.app_data = b[..n].to_vec();
+    // We announce a ratchet, so the client may use it.
+    m.node.ratchets[0] = Some(Ratchet::generate(&mut m.rng));
+    hear(&mut client, &mut [&mut m], "ready");
+    client.tell("lxmf 0");
+    let theirs: Address = unhex(&hear(&mut client, &mut [&mut m], "dest")[0]).try_into().unwrap();
+    // It announces itself once everybody is listening.
+    let mut office = Peer::start_as("Post", &[argument, format!("udp:{x}:{y}")]);
+    hear(&mut office, &mut [&mut m], "ready");
+    let node = loop {
+        let (a, data) = wait!(m, Got::Heard(a, d, ..) => (*a, d.clone()));
+        if m.node.paths.get(&a).unwrap().name == post::name() {
+            break (a, data);
+        }
+    };
+    let about = post::Office::parse(&node.1).unwrap();
+    let cost = work(13, Work(22 * 256 + 128));
+    assert_eq!(about, post::Office { open: true, limit: 256, cost, name: b"Post office" });
+    m.announce(false);
+    known(&mut client, &mut m, &hex(&ours));
+    known(&mut client, &mut m, &hex(&node.0));
+    client.tell("lxannounce");
+    wait!(m, Got::Heard(a, ..) if *a == theirs);
+    std::thread::sleep(Duration::from_millis(500));
+
+    // Ours, a short and a long one. The client fetches them later.
+    let to = m.node.paths.get(&theirs).unwrap().public;
+    m.open(&node.0);
+    wait!(m, Got::Opened);
+    let long = noise(3_000);
+    let draft = |content| lxmf::Draft { to: theirs, time: 1.8e9, title: b"For later", content, fields: &[] };
+    leave(&mut m, &to, &draft(b"short"), cost);
+    wait!(m, Got::Proved);
+    leave(&mut m, &to, &draft(&long), cost);
+    wait!(m, Got::ResourceSent);
+    client.tell(&format!("lxnode {}", hex(&node.0)));
+    client.tell("lxsync");
+    let mut heard: Vec<_> = (0..2).map(|_| hear(&mut client, &mut [&mut m], "message")).collect();
+    heard.sort_by_key(|h| h[2].len());
+    for (h, content) in heard.iter().zip([&b"short"[..], &long]) {
+        assert_eq!(h[..4], [hex(&ours), hex(b"For later"), hex(content), "True".into()]);
+    }
+
+    // The client's for us.
+    let texts = [b"while you were away ".repeat(3), b"and more ".repeat(300)];
+    for t in &texts {
+        client.tell(&format!("lxsend {} PROPAGATED {} {}", hex(&ours), hex(b"T"), hex(t)));
+        hear(&mut client, &mut [&mut m], "delivered");
+    }
+    m.open(&node.0);
+    wait!(m, Got::Opened);
+    assert_eq!(waiting(&mut m), Err(post::Refusal::WhoAreYou));
+    let identity = m.node.identity().clone();
+    let id = m.node.link(m.link).unwrap().identify(&identity, &mut m.rng).unwrap();
+    m.send(&id);
+    let ids = waiting(&mut m).unwrap();
+    assert_eq!(ids.len(), 2);
+    // The long one does not fit into one unit and stays for now.
+    let mut found = collect(&mut m, &ids, &[], 1);
+    assert_eq!(found.len(), 1);
+    let first = post::id(&found[0]);
+    assert!(ids.contains(&first));
+    let rest: Vec<_> = ids.iter().copied().filter(|i| *i != first).collect();
+    found.extend(collect(&mut m, &rest, &[first], 10));
+    assert_eq!(waiting(&mut m).unwrap(), rest);
+    let public = m.node.paths.get(&theirs).unwrap().public;
+    for (parcel, text) in found.iter().zip(&texts) {
+        let mut out = vec![0; parcel.len()];
+        let without = post::open(parcel, &identity, [], &mut out).is_ok();
+        println!("opens without the ratchet: {without}");
+        let raw = post::open(parcel, &identity, m.node.ratchets.iter().flatten(), &mut out).unwrap();
+        let message = lxmf::Message::parse_opportunistic(ours, raw).unwrap();
+        message.check(&public, &mut vec![0; parcel.len() + 100]).unwrap();
+        assert_eq!((message.content, message.from), (&text[..], theirs));
+    }
+    assert!(collect(&mut m, &[], &rest, 0).is_empty());
+    assert!(waiting(&mut m).unwrap().is_empty());
+
+    // Too little work.
+    leave(&mut m, &to, &draft(b"cheap"), Work::whole(1));
+    let answer = wait!(m, Got::LinkData(d) => d.clone());
+    assert_eq!(post::Refusal::parse(&answer), Ok(post::Refusal::Stamp));
+    wait!(m, Got::Closed);
+}
+
+/// Saying no to a resource, and stopping one half way, from both sides.
+#[test]
+#[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON"]
+fn unwanted_resources() {
+    let (mut p, mut m, theirs) = pair("-");
+    m.open(&theirs);
+    wait!(m, Got::Opened);
+    hear(&mut p, &mut [&mut m], "up");
+    let data = noise(100_000);
+
+    m.refuse = true;
+    p.tell(&format!("offer {}", hex(&data)));
+    assert_eq!(hear(&mut p, &mut [&mut m], "sent"), ["False"]);
+    m.refuse = false;
+
+    for how in ["APP", "NONE"] {
+        p.tell(&format!("strategy {how}"));
+        std::thread::sleep(Duration::from_millis(300));
+        m.contexts.clear();
+        let t = Instant::now();
+        m.offer(&data, Purpose::Data);
+        while t.elapsed() < Duration::from_secs(4) {
+            m.turn();
+        }
+        // Told no by the application, or not even listened to.
+        assert_eq!(m.got.contains(&Got::Refused), how == "APP");
+        m.outgoing = None;
+        m.got.clear();
+    }
+    p.tell("strategy ALL");
+    std::thread::sleep(Duration::from_millis(300));
+
+    // We stop.
+    m.offer(&data, Purpose::Data);
+    while !m.asked_for.0 {
+        m.turn();
+    }
+    let l = m.node.link(m.link).unwrap();
+    let stop = m.outgoing.take().unwrap().cancel(l, &mut m.rng).unwrap();
+    m.send(&stop);
+    assert_eq!(hear(&mut p, &mut [&mut m], "resource"), ["failed"]);
+
+    // They stop.
+    p.tell(&format!("offer {}", hex(&data)));
+    while m.incoming.as_ref().is_none_or(|i| i.progress().0 == 0) {
+        m.turn();
+    }
+    p.tell("cancel");
+    wait!(m, Got::Cancelled);
+
+    // The link is none the worse for it.
+    m.offer(&data, Purpose::Data);
+    assert!(hear(&mut p, &mut [&mut m], "resource") == [hex(&data)]);
+    wait!(m, Got::ResourceSent);
+}
+
+/// Byte streams to their end, with pieces the reference has compressed.
+#[test]
+#[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON"]
+fn streams() {
+    let (mut p, mut m, theirs) = pair("-");
+    m.open(&theirs);
+    wait!(m, Got::Opened);
+    hear(&mut p, &mut [&mut m], "up");
+    let text = b"the same words over and over ".repeat(100);
+    p.tell(&format!("writer 7 {}", hex(&text)));
+    let (mut all, mut packed) = (vec![], 0);
+    loop {
+        let raw = wait!(m, Got::Message(STREAM, d) => d.clone());
+        let piece = Piece::parse(&raw).unwrap();
+        assert_eq!(piece.stream, 7);
+        if piece.compressed {
+            packed += 1;
+            let (mut work, mut out) = (vec![0; 70_000], vec![0; 70_000]);
+            let n = hand_rns::bunzip::unpack(piece.data, &mut work, &mut out).unwrap();
+            all.extend_from_slice(&out[..n]);
+        } else {
+            all.extend_from_slice(piece.data);
+        }
+        if piece.end {
+            break;
+        }
+    }
+    assert_eq!(all, text);
+    assert!(packed > 0);
+
+    p.tell("reader 9");
+    std::thread::sleep(Duration::from_millis(300));
+    for (data, end) in [(&b"first, "[..], false), (b"second", false), (b"", true)] {
+        let head = Piece { stream: 9, end, compressed: false, data }.head();
+        while !m.channel.ready() {
+            m.turn();
+        }
+        m.say(&[&head[..], data].concat(), STREAM);
+    }
+    assert_eq!(hear(&mut p, &mut [&mut m], "all"), [hex(b"first, second")]);
+}
+
+/// More than fits into one resource of the reference.
+#[test]
+#[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON"]
+fn segments() {
+    let (mut p, mut m, theirs) = pair("-");
+    m.open(&theirs);
+    wait!(m, Got::Opened);
+    hear(&mut p, &mut [&mut m], "up");
+    p.tell("big 2500000");
+    let data = wait!(m, Got::Resource(d) => d.clone());
+    assert!(data == (0..2_500_000u64).map(|i| ((i * i) >> 7) as u8).collect::<Vec<_>>());
+    assert_eq!(hear(&mut p, &mut [&mut m], "sent"), ["3"]);
+
+    // Ours can be much smaller, so that a small device can send a long file.
+    let data = noise(70_000);
+    let (mut first, count) = (None, data.len().div_ceil(20_000) as u32);
+    for (i, d) in data.chunks(20_000).enumerate() {
+        let buf = vec![0; buffer_len(d.len())].leak();
+        let l = m.node.link(m.link).unwrap();
+        let o = Outgoing::new(l, &[d], Purpose::Data, buf, &mut m.rng).unwrap();
+        let o = o.segment(1 + i as u32, count, first.as_ref(), data.len() as u32);
+        first = first.or(Some(*o.hash()));
+        let p = o.offer(l, &mut m.rng).unwrap();
+        m.outgoing = Some(o);
+        m.asked_for = (false, Instant::now());
+        m.send(&p);
+        wait!(m, Got::ResourceSent);
+    }
+    assert!(hear(&mut p, &mut [&mut m], "resource") == [hex(&data)]);
+}
+
+#[test]
+#[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON"]
+fn groups() {
+    let (mut p, mut m, _) = pair("-");
+    p.tell("group handtest.group");
+    let words = hear(&mut p, &mut [&mut m], "group");
+    let address = unhex(&words[0]).try_into().unwrap();
+    m.group = Some(Group::new(address, unhex(&words[1]).try_into().unwrap()));
+    for n in [0, 1, 300] {
+        let data = noise(n);
+        p.tell(&format!("gsend {} {}", words[0], hex(&data)));
+        wait!(m, Got::Data(d) if *d == data);
+        let packet = m.group.as_ref().unwrap().seal(&[&data], &mut m.rng).unwrap();
+        m.send(&packet);
+        assert_eq!(hear(&mut p, &mut [&mut m], "gdata"), [hex(&data)]);
+    }
+}
+
+/// The reference's serial interface on a pseudo terminal, whose other end comes to us as it is.
+#[test]
+#[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON"]
+fn serial_line() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut p = Peer::start(false, &[format!("serial:{}:115200", l.local_addr().unwrap().port())]);
+    let mut m = Mine::new(Wire::tcp(&l, Framing::Hdlc), "handtest.mine");
+    hear(&mut p, &mut [&mut m], "ready");
+    p.tell("dest handtest.reference -");
+    let theirs: Address = unhex(&hear(&mut p, &mut [&mut m], "dest")[0]).try_into().unwrap();
+    m.announce(false);
+    // Full of bytes that have to be escaped.
+    let awkward = [0x7e, 0x7d, 0x5e, 0x5d].repeat(20);
+    p.tell(&format!("announce {} {}", hex(&theirs), hex(&awkward)));
+    wait!(m, Got::Heard(a, d, ..) if *a == theirs && *d == awkward);
+    let ours = hex(&m.address());
+    known(&mut p, &mut m, &ours);
+    m.open(&theirs);
+    wait!(m, Got::Opened);
+    hear(&mut p, &mut [&mut m], "up");
+    use_link(&mut p, &mut m);
+}
+
+/// The sides measure the round trip at different moments. The reference answers a sign of life only
+/// when its own interval is over, so ours, sent after a shorter one, may stay without an answer.
+#[test]
+#[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON"]
+fn unequal_signs_of_life() {
+    let (mut p, mut m, theirs) = pair("-");
+    m.delay = Duration::from_millis(20);
+    m.open(&theirs);
+    // The answer is on its way to us: what we send from now on takes longer.
+    while m.under_way.iter().all(|w| w.1) {
+        m.turn();
+    }
+    m.delay = Duration::from_millis(60);
+    wait!(m, Got::Opened);
+    hear(&mut p, &mut [&mut m], "up");
+    m.delay = Duration::from_millis(20);
+    let ours = m.node.link(m.link).unwrap().keep_alive_interval();
+    let (t, mut times) = (Instant::now(), vec![0]);
+    while t.elapsed() < Duration::from_secs(75) {
+        m.contexts.clear();
+        m.turn();
+        if m.contexts.contains(&context::KEEP_ALIVE) {
+            times.push(t.elapsed().as_millis() as u64);
+        }
+    }
+    let longest = times.windows(2).map(|w| w[1] - w[0]).max().unwrap();
+    println!("our interval {ours}, heard at {times:?}, longest silence {longest}");
+    // The case is there at all, and there is time for a loss before the link counts as dead.
+    assert!(longest > ours * 5 / 4 && longest < ours * 9 / 4);
+}
+
+/// On slow links signs of life come less often. Both sides have to agree on how often.
+#[test]
+#[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON"]
+fn signs_of_life() {
+    for (delay, we_open) in [(20, true), (20, false), (50, true), (50, false)] {
+        let (mut p, mut m, theirs) = pair("-");
+        m.delay = Duration::from_millis(delay);
+        if we_open {
+            m.open(&theirs);
+        } else {
+            p.tell(&format!("link {} handtest.mine", hex(&m.address())));
+        }
+        wait!(m, Got::Opened);
+        hear(&mut p, &mut [&mut m], "up");
+        let l = m.node.link(m.link).unwrap();
+        let (interval, rtt) = (l.keep_alive_interval(), l.round_trip());
+        // As sent by whoever opened the link, seen by the packets that arrive here.
+        let mut times = vec![];
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_millis(interval * 3 + 3_000) {
+            m.contexts.clear();
+            m.turn();
+            if m.contexts.contains(&context::KEEP_ALIVE) {
+                times.push(t.elapsed().as_millis() as u64);
+            }
+        }
+        println!("delay {delay}, we open {we_open}: rtt {rtt}, interval {interval}, heard at {times:?}");
+        assert!(times.len() >= 2);
+        // The link still works, on both sides.
+        let data = noise(20);
+        m.on_link(context::NONE, &data);
+        assert_eq!(hear(&mut p, &mut [&mut m], "ldata"), [hex(&data)]);
+        assert_eq!(m.node.link(m.link).unwrap().state(), link::State::Open);
+        if !we_open {
+            let gap = (times[times.len() - 1] - times[0]) / (times.len() as u64 - 1);
+            assert!(gap.abs_diff(interval) * 5 < interval, "they send every {gap} ms, we expect {interval}");
+        }
+    }
+}
+
+/// Hours of quiet cannot be had in a moment, but many of the short intervals of
+/// a fast link can: with 10 minutes there are 120 signs of life and a few hundred
+/// transfers, on a link that must not break once.
+#[test]
+#[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON; takes 10 minutes"]
+fn long_run() {
+    let minutes = std::env::var("HAND_RNS_MINUTES").map_or(10, |m| m.parse().expect("a number of minutes"));
+    let (mut p, mut m, theirs) = pair("r");
+    m.open(&theirs);
+    wait!(m, Got::Opened);
+    hear(&mut p, &mut [&mut m], "up");
+    let (t, mut rounds, mut announces) = (Instant::now(), 0u32, 0u32);
+    while t.elapsed() < Duration::from_secs(60 * minutes) {
+        rounds += 1;
+        let data = noise(1 + rounds as usize * 37 % 3_000);
+        m.offer(&data, Purpose::Data);
+        assert!(hear(&mut p, &mut [&mut m], "resource") == [hex(&data)]);
+        wait!(m, Got::ResourceSent);
+        p.tell(&format!("resource {}", hex(&data)));
+        wait!(m, Got::Resource(d) if *d == data);
+        assert_eq!(hear(&mut p, &mut [&mut m], "sent"), ["True"]);
+        for _ in 0..200 {
+            let data = noise(30);
+            while !m.channel.ready() {
+                m.turn();
+            }
+            m.say(&data, 0x0101);
+            assert_eq!(hear(&mut p, &mut [&mut m], "chan"), [hex(&data)]);
+            p.tell(&format!("chan {}", hex(&data)));
+            wait!(m, Got::Message(_, d) if *d == data);
+        }
+        p.tell(&format!("announce {} {}", hex(&theirs), hex(&rounds.to_be_bytes())));
+        m.announce(false);
+        let data = noise(100);
+        m.send_to(&theirs, &data);
+        assert_eq!(hear(&mut p, &mut [&mut m], "data"), [hex(&data)]);
+        // Quiet for a while, a different one each time.
+        let pause = Instant::now();
+        while pause.elapsed() < Duration::from_millis(u64::from(rounds) * 1_700 % 12_000) {
+            m.turn();
+        }
+        announces += m.got.iter().filter(|g| matches!(g, Got::Heard(..))).count() as u32;
+        m.got.clear();
+        m.contexts.clear();
+    }
+    println!("{rounds} rounds, {} channel messages each way, {announces} announces", rounds * 200);
 }

@@ -1,22 +1,27 @@
 //! Numbers that a screen shows and another crate defines, and the memory that
 //! the services take.
 
+use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use hand_apps::fake::Fake;
-use hand_apps::services::{Lock, Vault};
+use hand_apps::services::{Check, Lock, Vault};
 use hand_apps::strings::EN;
-use hand_recorder::{Format, Params};
+use hand_sim::flash::Flash;
+use hand_system::dictaphone::{Dictaphone, Takes, Tape, params};
+use hand_system::folder::{Folder, Rows};
+use hand_system::gallery::{Darkroom, Gallery, Roll};
+use hand_system::keeper::{Keeper, Safe};
 use hand_system::map::{Map, Painter, Shelf};
 use hand_system::organiser::Full;
+use hand_system::reader::{Desk, Reader};
 use hand_system::remote::{Paper, Remote};
+use hand_system::ssh::{Buffers, Line};
 use hand_system::talk::{Letters, Talk};
 
 #[test]
 fn recordings_take_as_much_as_is_said() {
-    let all = [(Format::Adpcm, 16_000), (Format::Flac, 16_000), (Format::Flac, 48_000), (Format::Wav, 48_000)];
-    for ((format, rate), text) in all.into_iter().zip(EN.record_sizes) {
+    for (choice, text) in (0..).zip(EN.record_sizes) {
         let said: f64 = text.split(' ').rev().nth(3).unwrap().parse().unwrap();
-        let p = Params { rate, channels: 1, format, level: 0 };
-        let real = f64::from(p.bytes_per_second()) * 3600. / 1e6;
+        let real = f64::from(params(choice).bytes_per_second()) * 3600. / 1e6;
         assert!((said / real - 1.).abs() < 0.03, "{text}: {real}");
     }
 }
@@ -25,7 +30,8 @@ fn recordings_take_as_much_as_is_said() {
 fn the_invented_pin_waits_like_the_real_one() {
     let mut s = Fake::new();
     for wrong in 1..=9 {
-        assert!(!s.try_pin(Lock::Vault, "0000"));
+        s.try_code(Lock::Vault, "0000");
+        assert_eq!(s.check(), Check::Wrong);
         let t = s.tries();
         assert_eq!((t.wrong, u64::from(t.wait) * 1000), (wrong, hand_vault::lock::delay(wrong)));
         s.pass(t.wait * 10);
@@ -41,6 +47,20 @@ fn memory_is_as_stated() {
         ("map painter", size_of::<Painter>(), 68),
         ("terminal", size_of::<Paper>(), 150),
         ("messages", size_of::<Letters>(), 200),
+        ("vault", size_of::<Safe>(), 185),
+        ("SSH", size_of::<Buffers>(), 30),
+        ("Line", size_of::<Line<NoopRawMutex>>(), 14),
+        ("Keeper", size_of::<Keeper<'_, Flash>>(), 3),
+        ("files", size_of::<Rows>(), 154),
+        ("books", size_of::<Desk>(), 56),
+        ("pictures", size_of::<Roll>(), 150),
+        ("Darkroom", size_of::<Darkroom>(), 390),
+        ("recordings", size_of::<Takes>(), 76),
+        ("Tape", size_of::<Tape>(), 76),
+        ("Gallery", size_of::<Gallery<'_>>(), 2),
+        ("Dictaphone", size_of::<Dictaphone<'_>>(), 2),
+        ("Folder", size_of::<Folder<'_>>(), 5),
+        ("Reader", size_of::<Reader<'_>>(), 1),
         ("Map", size_of::<Map<'_>>(), 20),
         ("Remote", size_of::<Remote<'_>>(), 12),
         ("Talk", size_of::<Talk<'_>>(), 40),
@@ -65,7 +85,7 @@ fn noise_does_no_harm() {
     };
     let mut paper = Box::new(Paper::new());
     let mut r = Remote::new(&mut paper);
-    r.set_hosts([Host::default()]);
+    r.set_plain([Host::default()]);
     r.connect(0);
     r.set_link(Link::Open);
     for i in 0..400 {
@@ -102,7 +122,7 @@ fn a_changed_key_is_replaced_by_its_own_letters_only() {
     use hand_system::remote::Wish;
     let mut paper = Box::new(Paper::new());
     let mut r = Remote::new(&mut paper);
-    r.set_hosts([Host::default()]);
+    r.set_plain([Host::default()]);
     r.connect(0);
     assert_eq!(r.take_wish(), Some(Wish::Open(0)));
     let link = Link::ChangedKey { kind: "ED25519".into(), print: "q7Yw2mXc0PZ5tB9dLkVhR1sGf8uNa3JeTi6WoQx4EbK".into() };

@@ -4,28 +4,42 @@
 //! memory, and [`Real`], the services of `hand-system` over a file that
 //! behaves like the device's flash.
 
+use crate::card::Card;
 use crate::flash::Flash;
 use crate::neighbours::{Neighbours, TIMING};
 use crate::pty::Shell;
+use crate::ssh::Carrier;
 use crate::village::HERE;
 use hand_apps::fake::Fake;
 use hand_apps::scenes::Stage;
 use hand_apps::services::{
-    Console as _, DateTime, Fix, Host, HostState, LatLon, Link, Maps as _, Moment, Settings as _, System,
+    Books, Console as _, DateTime, Fix, Host, HostState, LatLon, Link, Maps as _, Moment, Settings as _, System,
 };
 use hand_apps::{Id, Notice};
+use hand_fs::Volume;
+use hand_fs::host::{HostError, block_on};
 use hand_meshcore::Identity;
 use hand_pim::store::{Error, Work as StoreWork};
 use hand_pim::zone::{Zone, ZoneRule};
-use hand_system::joined::NotesKey;
+use hand_recorder::fake::{FakeAdc, Signal};
+use hand_system::dictaphone::{Dictaphone, Ended, Order, Takes, Tape};
+use hand_system::folder::{Folder, Rows};
+use hand_system::gallery::{Darkroom, Gallery, Roll};
+use hand_system::joined::Kept;
+use hand_system::keeper::{self, Keeper, Safe};
+use hand_system::kept;
 use hand_system::map::{Map, Painter, ReadFailed, Shelf, Source};
 use hand_system::organiser::{Full, Organiser};
+use hand_system::reader::{Desk, Reader};
 use hand_system::remote::{Paper, Remote, Wish};
 use hand_system::talk::{Letters, Talk};
 use hand_system::{Joined, Work, finish};
 use hand_ui::Str;
+use hand_vault::Block;
+use hand_vault::kdf::Cost;
 use std::ffi::OsString;
-use std::io::Read;
+use std::io::{self, Read};
+use std::path::Path;
 
 /// The services of `hand-system`, and invented data for what they do not
 /// cover yet.
@@ -33,6 +47,49 @@ pub type Real = Joined<'static, Flash, Fake>;
 
 /// The size of the organiser's partition on the device.
 pub const STORE: usize = 5 << 20;
+
+/// The partitions of the device.
+#[derive(Clone)]
+pub struct Disk {
+    pub store: Flash,
+    pub lock: Flash,
+    pub settings: Flash,
+    pub hosts: Flash,
+}
+
+impl Default for Disk {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Disk {
+    /// Erased flash in memory.
+    #[must_use]
+    pub fn new() -> Self {
+        let small = || Flash::new(kept::SIZE);
+        Self { store: Flash::new(STORE), lock: Flash::new(keeper::LOCK), settings: small(), hosts: small() }
+    }
+
+    /// The store in this file, and the others in files beside it, with
+    /// `-lock`, `-settings` and `-hosts` behind its name.
+    ///
+    /// # Errors
+    /// Those of the files.
+    pub fn open(path: &Path) -> io::Result<Self> {
+        let beside = |end: &str, size| {
+            let mut name = path.as_os_str().to_owned();
+            name.push(end);
+            Flash::open(Path::new(&name), size)
+        };
+        Ok(Self {
+            store: beside("", STORE)?,
+            lock: beside("-lock", keeper::LOCK)?,
+            settings: beside("-settings", kept::SIZE)?,
+            hosts: beside("-hosts", kept::SIZE)?,
+        })
+    }
+}
 
 /// Where the simulated satellites see us at a time, going north-east along
 /// Station Road and back at 4.1 km/h.
@@ -48,6 +105,11 @@ pub fn walk(utc: i64) -> Fix {
     let height = Some(212 + (at / 20.) as i32);
     Fix { at: LatLon { lat, lon }, accuracy: 4, height, speed: 41, course, satellites: 6, took: 38 }
 }
+
+const TALK: Signal = Signal::Bursts { hz: 180, amp: 9000, on_ms: 1300, off_ms: 700 };
+
+/// Pieces of card work in one go.
+const CARD_STEPS: usize = 20;
 
 /// Map files for the painter.
 pub struct Maps(Vec<Vec<u8>>);
@@ -69,6 +131,13 @@ impl Source for Maps {
 pub struct Helpers {
     painter: Box<Painter>,
     maps: Maps,
+    card: Option<Volume<'static, Card>>,
+    darkroom: &'static mut Darkroom,
+    tape: &'static mut Tape,
+    /// Somebody who talks with pauses.
+    microphone: FakeAdc,
+    /// Until when it was heard, in milliseconds.
+    heard: u64,
     /// The track as it goes to the card.
     pub gpx: String,
     second: i64,
@@ -78,50 +147,154 @@ pub struct Helpers {
     /// The program for the host "This PC", if that is wanted.
     program: Option<OsString>,
     shell: Option<Shell>,
+    /// SSH, if that is wanted.
+    ssh: Option<Carrier>,
+    /// The picture that says "One moment…" was drawn.
+    moment: bool,
 }
 
 impl Helpers {
+    /// Puts another card into the slot, or takes it out.
+    ///
+    /// # Errors
+    /// If there is no file system on it that the device knows. The slot is
+    /// empty then.
+    pub fn insert(&mut self, sys: &mut Real, card: Option<Card>) -> Result<(), hand_fs::Error<HostError>> {
+        self.card = None;
+        sys.set_card(false);
+        if let Some(c) = card {
+            self.card = Some(c.mount()?);
+            sys.set_card(true);
+        }
+        Ok(())
+    }
+
+    /// Takes the card out, after what is still to be written.
+    pub fn eject(&mut self, sys: &mut Real) -> Option<Card> {
+        let mut v = self.card.take()?;
+        // The place in an open book is written down.
+        sys.reader.close_book();
+        while block_on(sys.card_step(&mut v)) != Work::Idle {}
+        if self.tape.progress().is_some() {
+            let ms = self.heard;
+            _ = block_on(self.tape.order(&mut v, Order::Stop, None, ms));
+            while matches!(block_on(self.tape.step(&mut v, None, ms)), Ok(Work::More)) {}
+            sys.set_recording(None, None);
+        }
+        sys.set_card(false);
+        Some(block_on(v.unmount()).0)
+    }
+
+    /// Lets the recorder hear and write. True if there is something new.
+    fn record(&mut self, sys: &mut Real, ms: u64) -> bool {
+        let since = ms - self.heard.min(ms);
+        self.heard = ms;
+        let Some(card) = &mut self.card else {
+            // The card is gone, and with it the recording.
+            let gone = self.tape.progress().is_some();
+            if gone {
+                *self.tape = Tape::new();
+                sys.set_recording(None, Some(Ended::CardFailed));
+            }
+            return gone;
+        };
+        let stamp = Some(sys.stamp());
+        let (before, mut ended) = (self.tape.progress(), None);
+        while let Some(o) = sys.dictaphone.take_order() {
+            ended = block_on(self.tape.order(card, o, stamp, ms)).err().or(ended);
+        }
+        if let Some(rate) = self.tape.rate() {
+            self.microphone.rate = rate;
+            let mut sound = vec![0; (u64::from(rate) * since / 1000) as usize];
+            self.microphone.fill(&mut sound);
+            for part in sound.chunks_mut(rate as usize / 50) {
+                self.tape.feed(part, ms);
+            }
+        }
+        loop {
+            match block_on(self.tape.step(card, stamp, ms)) {
+                Ok(Work::Idle) => break,
+                Ok(_) => {}
+                Err(why) => ended = Some(why),
+            }
+        }
+        let now = self.tape.progress();
+        let news = now != before || ended.is_some();
+        if news {
+            sys.set_recording(now, ended);
+        }
+        news
+    }
+
     /// Lets the terminal use `program`, with all that it may do on this PC.
     pub fn allow_shell(&mut self, sys: &mut Real, program: OsString) {
         let detail = program.to_string_lossy().as_ref().into();
-        sys.console.set_hosts([Host { name: "This PC".into(), detail, state: HostState::Plain }]);
+        sys.console.set_plain([Host { name: "This PC".into(), detail, state: HostState::Plain }]);
         self.program = Some(program);
     }
 
-    /// Brings bytes both ways between the terminal and the shell. True if
-    /// there is something new to see.
-    fn carry(&mut self, to: &mut Remote<'static>) -> bool {
-        let mut news = false;
-        match to.take_wish() {
-            Some(Wish::Open(_)) => {
+    /// Lets the terminal connect to real hosts.
+    ///
+    /// # Errors
+    /// If the PC gives no network to this program.
+    pub fn allow_ssh(&mut self) -> io::Result<()> {
+        self.ssh = Some(Carrier::new()?);
+        Ok(())
+    }
+
+    /// Brings bytes both ways between the terminal and what it is connected
+    /// to. True if there is something new to see.
+    fn carry(&mut self, sys: &mut Real) -> bool {
+        let to = &mut sys.console;
+        if let Some(Wish::Open(i)) = to.wish() {
+            self.shell = None;
+            if i >= to.hosts.len() {
+                // A program of the PC, and no SSH.
+                _ = to.take_wish();
+                if let Some(s) = &self.ssh {
+                    s.line.wish(Wish::Close);
+                }
                 let size = to.console_size();
                 self.shell = self.program.as_ref().and_then(|p| Shell::start(p, size).ok());
                 let failed = || Link::Closed("It does not start".into());
                 to.set_link(self.shell.as_ref().map_or_else(failed, |_| Link::Open));
-                news = true;
+                return true;
             }
-            Some(Wish::Resize(columns, rows)) => {
-                if let Some(s) = &self.shell {
-                    s.resize((columns, rows));
-                }
+            if self.ssh.is_none() {
+                _ = to.take_wish();
+                to.set_link(Link::Closed("The simulator was started without --ssh".into()));
+                return true;
             }
-            Some(Wish::Close) => self.shell = None,
+        }
+        if self.shell.is_some() { self.carry_shell(&mut sys.console) } else { self.carry_ssh(sys) }
+    }
+
+    fn carry_ssh(&mut self, sys: &mut Real) -> bool {
+        self.ssh.as_mut().is_some_and(|s| s.carry(sys))
+    }
+
+    fn carry_shell(&mut self, to: &mut Remote<'static>) -> bool {
+        let Some(s) = &mut self.shell else { return false };
+        match to.take_wish() {
+            Some(Wish::Resize(columns, rows)) => s.resize((columns, rows)),
+            Some(Wish::Close) => {
+                self.shell = None;
+                return true;
+            }
             _ => {}
         }
-        let Some(s) = &mut self.shell else { return news };
         if !to.outgoing().is_empty() {
             s.write(to.outgoing());
             to.sent(usize::MAX);
         }
         match s.read() {
-            Some(b) => news |= to.feed(&b),
+            Some(b) => to.feed(&b),
             None => {
                 self.shell = None;
                 to.set_link(Link::Closed(Str::new()));
-                news = true;
+                true
             }
         }
-        news
     }
 }
 
@@ -138,6 +311,13 @@ pub trait Machine: System + Sized {
     }
     fn work(&mut self, _: &mut Self::Helpers) -> Work {
         Work::Idle
+    }
+    /// The device is switched off, in good order.
+    ///
+    /// # Errors
+    /// A sentence about what could not be stored.
+    fn switch_off(&mut self, _: &mut Self::Helpers) -> Result<(), String> {
+        Ok(())
     }
     /// A scene of the design packet.
     fn scene(_name: &str) -> Option<Stage<Self>> {
@@ -162,8 +342,8 @@ impl Machine for Real {
         &mut self.rest
     }
     fn set_time(&mut self, h: &mut Helpers, utc: i64, zone: Zone, ms: u64) -> Option<Notice> {
-        self.organiser.set_time(utc, zone, ms);
-        let mut news = None;
+        Joined::set_time(self, utc, zone, ms);
+        let mut news = h.record(self, ms).then_some(Notice::Changed);
         // The receiver tells once a second.
         if utc != h.second {
             h.second = utc;
@@ -193,7 +373,18 @@ impl Machine for Real {
         if let Some(e) = self.organiser.problem() {
             return Some(Notice::NotSaved { full: matches!(e, Error::Full(_)) });
         }
+        if let Some(full) = self.card_failed() {
+            return Some(Notice::CardNotWritten { full });
+        }
+        if self.not_kept() {
+            return Some(Notice::NotSaved { full: false });
+        }
         self.organiser.rings().then_some(Notice::Alarm).or(news)
+    }
+    fn switch_off(&mut self, h: &mut Helpers) -> Result<(), String> {
+        h.eject(self);
+        self.keep();
+        self.organiser.save().map_err(|e| format!("not stored: {e:?}"))
     }
     fn work(&mut self, h: &mut Helpers) -> Work {
         if let Some(i) = self.map.take_wishes().delete {
@@ -202,12 +393,37 @@ impl Machine for Real {
             self.map.set_catalog(finish(h.painter.open(&mut h.maps)));
             return Work::Changed;
         }
-        if h.carry(&mut self.console) {
+        if self.keeper.waits() {
+            // On the device this waits for the panel.
+            if !core::mem::replace(&mut h.moment, true) {
+                return Work::Idle;
+            }
+            h.moment = false;
+            self.check_code(&mut vec![Block::new(); self.keeper.blocks()]);
+            return Work::Changed;
+        }
+        if h.carry(self) {
             return Work::Changed;
         }
         if let Some(job) = self.map.next_job() {
             let done = finish(h.painter.run(&mut h.maps, job));
             return if self.map.deliver(&done) { Work::Changed } else { Work::More };
+        }
+        if let Some(c) = &mut h.card {
+            // As many as a real card may do in the time of a few frames.
+            for i in 0..CARD_STEPS {
+                match block_on(self.card_step(c)) {
+                    Work::More => {}
+                    Work::Changed => return Work::Changed,
+                    Work::Idle if i == 0 => break,
+                    Work::Idle => return Work::More,
+                }
+            }
+            if let Some(job) = self.gallery.want() {
+                let ok = block_on(h.darkroom.develop(c, &job, || false));
+                self.gallery.done(&job, ok, h.darkroom);
+                return Work::Changed;
+            }
         }
         Joined::work(self)
     }
@@ -227,27 +443,38 @@ fn keep<T: Send + 'static>(make: fn() -> T) -> Result<&'static mut T, String> {
     make.map_err(|e| e.to_string())?.join().map(Box::leak).map_err(|_| "no memory".to_string())
 }
 
-/// Starts the services on `flash`, which gets an empty store if it is erased.
-/// `maps` are the contents of map files.
+/// What the store inside holds.
+const INSIDE: [(&str, u64); 4] = [
+    ("Organiser", STORE as u64),
+    ("Lock and vault", keeper::LOCK as u64),
+    ("Settings", kept::SIZE as u64),
+    ("SSH hosts", kept::SIZE as u64),
+];
+
+/// Starts the services on `disk`, which gets empty stores where it is erased.
+/// `maps` are the contents of map files. There is a card with samples in the
+/// slot.
 ///
 /// # Errors
-/// A sentence about what is wrong with the store.
-pub fn start(flash: Flash, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> {
+/// A sentence about what is wrong with one of the stores.
+pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> {
     let bad = |e: Error| format!("the store cannot be used: {e:?}");
     let memory = keep(Full::new)?;
     let words = &hand_apps::strings::EN;
     let mut work = StoreWork::NEW;
-    let mut first = flash.clone();
+    let mut first = disk.store.clone();
     let mut empty = [0; 64];
     let blank = hand_system::blank(&mut first, &mut empty).map_err(|e| format!("the store cannot be read: {e:?}"))?;
     if blank {
         Organiser::format(&mut first, &mut work).map_err(bad)?;
     }
-    let (organiser, _) = Organiser::mount(flash, memory, random, words).map_err(bad)?;
+    let (mut organiser, _) = Organiser::mount(disk.store, memory, random, words).map_err(bad)?;
     let mut rest = Fake::new();
     rest.started = 100;
-    // The vault gives this key once the PIN was right.
-    let notes_key: NotesKey<Fake> = |_| Some([0x5a; 32]);
+    let safe = keep(Safe::new)?;
+    let keeper = Keeper::mount(disk.lock, safe, random, Cost::UNLOCK, &mut organiser);
+    let keeper = keeper.map_err(|e| format!("the lock cannot be used: {e:?}"))?;
+    let kept = Kept::mount(disk.settings, disk.hosts).map_err(|e| format!("the settings cannot be used: {e:?}"))?;
     let mut map = Map::new(keep(Shelf::new)?);
     // A few seeds are no good.
     let mut seed = [0; 32];
@@ -263,16 +490,31 @@ pub fn start(flash: Flash, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String
     let mut helpers = Helpers {
         painter: Box::default(),
         maps: Maps(maps),
+        card: None,
+        darkroom: keep(Darkroom::new)?,
+        tape: keep(Tape::new)?,
+        microphone: FakeAdc::new(16_000, 1, TALK, 1),
+        heard: 0,
         gpx: String::new(),
         second: 0,
         air,
         introduced: None,
         program: None,
         shell: None,
+        ssh: None,
+        moment: false,
     };
     map.set_catalog(finish(helpers.painter.open(&mut helpers.maps)));
     let console = Remote::new(keep(Paper::new)?);
-    Ok((Joined { organiser, map, console, talk, rest, notes_key }, helpers))
+    let folder = Folder::new(keep(Rows::new)?, &INSIDE);
+    let reader = Reader::new(keep(Desk::new)?);
+    let gallery = Gallery::new(keep(Roll::new)?);
+    let dictaphone = Dictaphone::new(keep(Takes::new)?, words.recording);
+    let mut all =
+        Joined::new(organiser, map, console, talk, keeper, kept, folder, reader, gallery, dictaphone, rest, words);
+    all.load();
+    helpers.insert(&mut all, Some(Card::sample())).map_err(|e| format!("no card: {e:?}"))?;
+    Ok((all, helpers))
 }
 
 /// A stage and the time on it.
@@ -359,6 +601,15 @@ impl<S: Machine> Sim<S> {
             s.frame();
             self.beat();
         }
+    }
+
+    /// Switches the device off, in good order. Without this it is as if the
+    /// battery was taken out.
+    ///
+    /// # Errors
+    /// A sentence about what could not be stored.
+    pub fn switch_off(&mut self) -> Result<(), String> {
+        self.stage.sys.switch_off(&mut self.helpers)
     }
 
     /// The end of start-up.

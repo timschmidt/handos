@@ -314,7 +314,7 @@ impl<'b> Importer<'b> {
     }
 
     /// `category` is the number for the item's category name; see
-    /// [`category_for`]. The same goes for the functions below.
+    /// [`category_for_kind`]. The same goes for the functions below.
     pub async fn event<F: NorFlash>(
         &mut self,
         store: &mut Store<'_, F>,
@@ -528,8 +528,9 @@ impl Estimate {
     }
 }
 
-/// The number of a category by its name, made if there is none. 0, no
-/// category, for an empty name or when all numbers are taken.
+/// The number of a category by its name among the names that all kinds share,
+/// made if there is none. 0, no category, for an empty name or when all
+/// numbers are taken.
 pub async fn category_for<F: NorFlash>(store: &mut Store<'_, F>, name: &str, env: &mut impl Env) -> Result<u8, Error> {
     let name = name.trim();
     if name.is_empty() {
@@ -547,6 +548,33 @@ pub async fn category_for<F: NorFlash>(store: &mut Store<'_, F>, name: &str, env
     }
     match free {
         Some(i) => store.set_category_name(i, name, env).await.map(|()| i),
+        None => Ok(0),
+    }
+}
+
+/// The same for one kind of records.
+pub async fn category_for_kind<F: NorFlash>(
+    store: &mut Store<'_, F>,
+    kind: Kind,
+    name: &str,
+    env: &mut impl Env,
+) -> Result<u8, Error> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Ok(0);
+    }
+    let mut free = None;
+    let mut b = [0; BODY];
+    for i in 1..=u8::MAX {
+        match store.category_name_of(kind, i, &mut b).await {
+            Ok(n) if n.eq_ignore_ascii_case(name) => return Ok(i),
+            Ok(_) => {}
+            Err(Error::NotFound) => free = free.or(Some(i)),
+            Err(e) => return Err(e),
+        }
+    }
+    match free {
+        Some(i) => store.set_category_name_of(kind, i, name, env).await.map(|()| i),
         None => Ok(0),
     }
 }

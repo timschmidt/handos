@@ -362,7 +362,8 @@ mod tests {
             &[&[(4100, 9)]],
             &[("kind", "locality"), ("kind_detail", "town"), ("name", "Next")],
         );
-        let tile = gzip(&tile);
+        let source = tile;
+        let tile = gzip(&source);
         let id = tile_id(z, x, y);
         let leaf = gzip(&directory(&[[id - 9, 1, 3, 1], [id, 1, tile.len() as u64, 4]]));
         let root = gzip(&directory(&[[5, 0, leaf.len() as u64, 1]]));
@@ -403,5 +404,25 @@ mod tests {
         assert_eq!(kinds(1, 1), [Kind::Town]);
         let town = features(m.tile(15, 2 * x + 1, 2 * y + 1)).next().unwrap();
         assert_eq!(town.at(), Some((6000 - 4096, 6000 - 4096)));
+
+        // What the device makes of the same source, with less memory.
+        use hand_map::make;
+        let (mut list, mut points) = (vec![0; 1000], vec![make::Point::default(); 100]);
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let mut out = vec![0; hand_map::format::MAX_TILE];
+            let work = &mut make::Work { list: &mut list, points: &mut points };
+            let part = make::Part { deeper: 1, x: dx, y: dy };
+            let n = make::tile(&source, 15, part, work, &mut out).len;
+            let read = |t: &[u8]| -> Vec<_> {
+                let all = features(t).map(|f| {
+                    let mut p = Vec::new();
+                    f.points(|n, x, y| p.push((n, x, y)));
+                    p.sort_unstable();
+                    (f.kind, f.name.to_owned(), p)
+                });
+                all.collect()
+            };
+            assert_eq!(read(&out[..n]), read(m.tile(15, 2 * x + dx, 2 * y + dy)), "{dx} {dy}");
+        }
     }
 }

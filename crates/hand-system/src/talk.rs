@@ -551,10 +551,13 @@ impl MeshNet for Talk<'_> {
         let (order, n) = self.nearest_in_time();
         let id = *order[..n].get(i)?;
         let c = self.node.contact(ContactId(id.into()))?;
-        let away = c.position.zip(self.here).map(|(p, me)| {
-            let to = lat_lon(p);
-            ((distance_mm(me, to) / 1000) as u32, (u32::from(bearing(me, to)) + 50) as u16 / 100)
-        });
+        let away = match (c.position.map(lat_lon), self.here) {
+            (None, _) => Away::Untold,
+            (_, None) => Away::Somewhere,
+            (Some(to), Some(me)) => {
+                Away::At((distance_mm(me, to) / 1000) as u32, (u32::from(bearing(me, to)) + 50) as u16 / 100)
+            }
+        };
         Some(Node {
             name: c.name.as_str().into(),
             kind: kind(c.kind),

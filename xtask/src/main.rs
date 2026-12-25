@@ -21,6 +21,7 @@ cargo xtask maps time FILE.hmap [--tiles N]
 cargo xtask maps serve FOLDER [--port N]
                                       offer its .hmap and .pmtiles files to devices on
                                       the local network
+cargo xtask maps list FOLDER          print the list of its files, for any other web server
 cargo xtask licences [--check]        list the firmware's parts and their licences for the
                                       About screen (needs the device's compiler)
 cargo xtask sign new-key FILE         make the private key that signs updates, outside

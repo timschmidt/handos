@@ -11,6 +11,7 @@ use esp_hal::{Async, i2c::master::I2c};
 use esp_println::println;
 use hand_board::charger::{CHECK_MS, Charger, Current, Input, Settings, Voltage};
 
+/// The I2C bus. All its users run in the thread of [`crate::hardware`].
 pub type Bus = Mutex<NoopRawMutex, I2c<'static, Async>>;
 
 const SETTINGS: Settings =
@@ -30,6 +31,9 @@ pub async fn keep(bus: &'static Bus) {
         let status = charger.check().await;
         if last != Some(status) {
             println!("hand_charge {status:?}");
+            if let Ok(s) = status {
+                crate::live::set_phase(s.phase);
+            }
             last = Some(status);
         }
         Timer::after_millis(CHECK_MS.into()).await;

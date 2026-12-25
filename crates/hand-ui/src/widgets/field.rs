@@ -4,7 +4,7 @@ use crate::edit::{self, Edit, Move, column};
 use crate::font::{Font, UI};
 use crate::geom::{Point, Rect};
 use crate::keys::{Key, Mode, Press};
-use crate::string::TextBuf;
+use crate::string::{Str, TextBuf};
 use crate::tools::{Refused, TextTools};
 use crate::touch::Gesture;
 use crate::ui::{TextNews, Ui};
@@ -104,8 +104,24 @@ fn draw_marks(c: &mut Canvas<'_>, line: &str, start: usize, st: &Edit, font: &Fo
 impl Ui<'_> {
     /// Handles the keys that every text shares. False if the key is not one.
     fn edit_key(&mut self, st: &mut Edit, buf: &mut dyn TextBuf, p: Press, mode: Mode) -> bool {
-        let tools = self.tools.as_deref_mut();
+        let mut tools = self.tools.as_deref_mut();
         let mut news = None;
+        if st.secret {
+            // Only pasting: a copy or an undo step would outlive the field.
+            match p.key {
+                Key::Command('V' | 'v') => {
+                    let mut clip = tools.map_or(Str::new(), |t| t.clip);
+                    if let Some(n) = replace(None, st, buf, &clip) {
+                        self.text_news(n);
+                    }
+                    clip.wipe();
+                    return true;
+                }
+                Key::Command(c) if !"Aa".contains(c) => return "CcXxZz".contains(c),
+                Key::Command(_) => {}
+                _ => tools = None,
+            }
+        }
         let used = match p.key {
             Key::Char(c) if mode != Mode::Number || c.is_ascii_digit() || "+-.,:#*".contains(c) => {
                 news = replace(tools, st, buf, c.encode_utf8(&mut [0; 4]));
@@ -172,6 +188,14 @@ impl Ui<'_> {
     /// Enter, Up and Down are left for others: the default button, the list
     /// of results.
     pub fn field(&mut self, r: Rect, st: &mut Edit, buf: &mut dyn TextBuf, hint: &str) -> bool {
+        self.field_for(Mode::Text, r, st, buf, hint)
+    }
+
+    /// A field for a password. It is seen while it is typed: the keyboard is
+    /// small. But it can be pasted only, not copied, cut or undone. Whoever
+    /// owns `buf` wipes it.
+    pub fn secret_field(&mut self, r: Rect, st: &mut Edit, buf: &mut dyn TextBuf, hint: &str) -> bool {
+        st.secret = true;
         self.field_for(Mode::Text, r, st, buf, hint)
     }
 

@@ -191,7 +191,10 @@ fn agenda_and_alarms() {
     assert!(!got.is_empty() && got.iter().all(|o| !run(s.meta(o.id)).unwrap().private));
     let mut q = Agenda::days(day(2026, 3, 1), 31, here, None);
     let _ = run(q.step(&mut s, &mut b)).unwrap();
+    // A task does not matter to it.
     run(s.delete(id, &mut env)).unwrap();
+    assert_ne!(run(q.step(&mut s, &mut b)).unwrap(), Step::Stale);
+    run(s.delete(*contents.keys().next().unwrap(), &mut env)).unwrap();
     assert_eq!(run(q.step(&mut s, &mut b)).unwrap(), Step::Stale);
 }
 
@@ -589,4 +592,106 @@ fn locks_in_any_case() {
     let now = 19_999 * DAY;
     let (kept, r) = run(KeptAlarms::lock(&mut s, now, here(), &mut b));
     assert!(matches!(r, Err(Error::Flash(_))) && s.is_locked() && kept.until() == now);
+}
+
+/// Another filter without sorting, against the slow way.
+#[test]
+fn views_of_a_list() {
+    let (mut a, mut env, mut x) = (arena(), TestEnv::new(), Random(77));
+    let mut s = store(&mut a);
+    let mut b = [0; 200];
+    let mut ids = Vec::new();
+    for i in 0..1200 {
+        let title = format!("Task {i}");
+        let due = (x.below(3) > 0).then(|| 20_000 + x.below(60) as i32);
+        let t = Task { title: &title, due, done: (x.below(3) == 0).then_some(5), ..Task::default() };
+        let class = Class { category: x.below(4) as u8, private: false, kind: Kind::TASK };
+        ids.push(run(s.add(class, t.encode(&mut b).unwrap(), &mut env)).unwrap());
+    }
+    let (mut all_ids, mut rows, mut few) = (vec![0; 1500], vec![0; 1500], vec![0; 1500]);
+    let mut l = List::new(&mut all_ids, Filter::all(Kind::TASK), Order::Due);
+    let mut v = View::new(&mut rows, Filter::all(Kind::TASK));
+    assert_eq!(v.step(&s, &l), Step::Stale);
+    for round in 0..60 {
+        while l.step(&s) != Step::Done {}
+        let filter = Filter {
+            category: (x.below(3) > 0).then(|| x.below(4) as u8),
+            marked: [None, Some(true), Some(false)][x.below(3)],
+            due_by: (x.below(4) == 0).then(|| 20_000 + x.below(60) as i32),
+            ..Filter::all(Kind::TASK)
+        };
+        v.set_filter(filter);
+        while v.step(&s, &l) == Step::More {
+            assert!(v.rows().is_empty());
+        }
+        let got: Vec<u32> = v.rows().iter().map(|r| l.ids()[usize::from(*r)]).collect();
+        assert_eq!(got, list(&s, &mut few, filter, Order::Due).ids(), "{filter:?}");
+        // A note does not matter, a task does.
+        run(s.add(Class::new(Kind::NOTE), b"\x01", &mut env)).unwrap();
+        assert!(l.is_current(&s) && v.step(&s, &l) == Step::Done);
+        if round % 3 == 0 {
+            run(s.set_category(ids[x.below(1200)], 5, &mut env)).unwrap();
+            assert_eq!(v.step(&s, &l), Step::Stale);
+        }
+    }
+}
+
+#[test]
+fn list_of_the_trash() {
+    let (mut a, mut env, mut x) = (arena(), TestEnv::new(), Random(78));
+    let mut s = store(&mut a);
+    let kinds = [Kind::EVENT, Kind::CONTACT, Kind::TASK, Kind::NOTE];
+    let ids: Vec<u32> = (0..200)
+        .map(|i| {
+            let class = Class { private: i % 5 == 0, ..Class::new(kinds[i % 4]) };
+            run(s.add(class, b"\x01", &mut env)).unwrap()
+        })
+        .collect();
+    let (mut rows, mut want) = (vec![0; 300], Vec::new());
+    for _ in 0..40 {
+        let i = x.below(198);
+        if s.slot(ids[i]).is_ok() && s.slot(ids[i + 1]).is_ok() {
+            // The second one goes along and has no row of its own.
+            run(s.trash(ids[i], &[ids[i + 1]], &mut env)).unwrap();
+            want.insert(0, ids[i]);
+        }
+    }
+    s.lock();
+    assert_eq!(list(&s, &mut rows, Filter::trash(), Order::Trashed).ids(), want);
+    let notes = Filter { kind: Kind::NOTE, ..Filter::trash() };
+    let some: Vec<u32> = want.iter().copied().filter(|id| run(s.meta(*id)).unwrap().kind == Kind::NOTE).collect();
+    assert_eq!(list(&s, &mut rows, notes, Order::Trashed).ids(), some);
+    // The other lists do not show it.
+    let there = list(&s, &mut rows, Filter::all(Kind::NOTE), Order::Newest).ids().to_vec();
+    assert!(there.iter().all(|id| s.slot(*id).is_ok()) && there.len() == s.count_of(Kind::NOTE));
+    let mut l = list(&s, &mut rows, Filter::trash(), Order::Trashed);
+    run(s.set_category(there[0], 3, &mut env)).unwrap();
+    assert!(l.is_current(&s));
+    run(s.restore(want[0], &mut env)).unwrap();
+    assert!(!l.is_current(&s));
+    while l.step(&s) != Step::Done {}
+    assert_eq!(l.ids(), &want[1..]);
+}
+
+/// Removing a record of whatever kind moves another one into its place,
+/// where a walk that has passed it would miss it.
+#[test]
+fn a_walk_misses_nothing() {
+    let (mut a, mut env, mut b) = (arena(), TestEnv::new(), vec![0; MAX_CONTENT]);
+    let mut s = store(&mut a);
+    while run(s.wipe()).unwrap() {}
+    let other = run(s.add(Class::new(Kind(6)), b"\x01", &mut env)).unwrap();
+    let e = Event { title: "x", start: Local::new(day(2026, 3, 1), 9, 0), ..Event::default() };
+    let content = e.encode(&mut b).unwrap().to_vec();
+    for _ in 0..800 {
+        run(s.add(Class::new(Kind::EVENT), &content, &mut env)).unwrap();
+    }
+    let mut q = Agenda::days(day(2026, 3, 1), 1, here(), None);
+    let mut l = [0; 900];
+    let mut l = List::new(&mut l, Filter::all(Kind::EVENT), Order::Made);
+    let _ = (run(q.step(&mut s, &mut b)).unwrap(), l.step(&s));
+    run(s.forget(other, &mut env)).unwrap();
+    assert_eq!(run(q.step(&mut s, &mut b)).unwrap(), Step::Stale);
+    while l.step(&s) != Step::Done {}
+    assert_eq!(l.ids().len(), 800);
 }

@@ -2,7 +2,9 @@
 
 use super::Id;
 use super::parts::{choose, restore_list, save_list};
+use super::pictures::ASKED;
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
+use crate::services::FolderState;
 use crate::strings::size;
 use hand_ui::font::{SMALL, SMALL_BOLD};
 use hand_ui::{Button, CONTENT, Ink, Key, ListEvent, ListState, Rect, Row, Str, Ui, draw_row, icons, text};
@@ -10,6 +12,8 @@ use hand_ui::{Button, CONTENT, Ink, Key, ListEvent, ListState, Rect, Row, Str, U
 #[derive(Default)]
 pub struct Files {
     list: ListState,
+    /// The folder that the list belongs to.
+    seen: u32,
 }
 
 impl Files {
@@ -28,7 +32,6 @@ impl Files {
         let Some(f) = cx.sys.file(i) else { return Nav::Stay };
         if f.folder {
             cx.sys.enter_folder(i);
-            self.list = ListState::new();
             return Nav::Stay;
         }
         let kind = f.name.rsplit_once('.').map_or("", |n| n.1);
@@ -36,7 +39,10 @@ impl Files {
         match () {
             () if is(&["hmap", "gpx"]) => Nav::Go(Id::Maps, 0),
             () if is(&["epub", "fb2", "txt", "md"]) => Nav::Go(Id::Books, 0),
-            () if is(&["jpg", "jpeg", "png", "bmp", "gif", "qoi"]) => Nav::Go(Id::Pictures, 0),
+            () if is(&["jpg", "jpeg", "png", "bmp", "gif", "qoi"]) => {
+                cx.sys.picture_of_file(i);
+                Nav::Go(Id::Picture, ASKED)
+            }
             () if is(&["mp3", "flac", "wav", "opus", "ogg", "m4a"]) => Nav::Go(Id::Music, 0),
             () => {
                 cx.toast(cx.s.no_app_for_it);
@@ -44,29 +50,33 @@ impl Files {
             }
         }
     }
-
-    fn up(&mut self, cx: &mut Cx<'_>) -> bool {
-        let below = cx.sys.leave_folder();
-        if below {
-            self.list = ListState::new();
-        }
-        below
-    }
 }
 
 impl Screen for Files {
+    fn open(&mut self, cx: &mut Cx<'_>, _: u32) {
+        cx.sys.look_in_folder();
+    }
+
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         ui.title(s.files);
+        let (folder, row) = cx.sys.folder_opened();
+        if folder != self.seen {
+            (self.seen, self.list) = (folder, ListState::at(row));
+        }
         let count = cx.sys.files();
         let head = Rect::new(0, CONTENT.y, CONTENT.w, 23);
-        ui.c.text_fit(8, CONTENT.y + 8, 170, &Self::path(cx), &SMALL_BOLD, Ink::Black);
-        ui.c.text_right(232, CONTENT.y + 8, &s.count(count, s.items), &SMALL, Ink::Black);
+        let mut items: Str<40> = s.count(count, s.items).as_str().into();
+        if cx.sys.more_files() {
+            items = text!("{} {items}", s.more_items);
+        }
+        let left = ui.c.text_right(232, CONTENT.y + 8, &items, &SMALL, Ink::Black);
+        ui.c.text_fit(8, CONTENT.y + 8, left - 16, &Self::path(cx), &SMALL_BOLD, Ink::Black);
         ui.c.hline(0, CONTENT.y + 23, CONTENT.w);
         // Back leads to the folder above first.
         let at_root = cx.sys.folder().is_empty();
         if ui.touched(head).clicked || (!at_root && ui.key(Key::Backspace)) {
-            self.up(cx);
+            cx.sys.leave_folder();
         }
         let area = Rect::new(0, CONTENT.y + 24, CONTENT.w, CONTENT.h - 24);
         let event = ui.autofocus().list(area, 30, count, &mut self.list, |c, r, i, on| {
@@ -76,7 +86,13 @@ impl Screen for Files {
             draw_row(c, r, &if f.folder { row.chevron() } else { row.value(&bytes) }, on);
         });
         if count == 0 {
-            ui.empty(&icons::APP_FILES, s.empty_folder, "", None);
+            let (icon, head, lines) = match cx.sys.folder_state() {
+                FolderState::Ready => (&icons::APP_FILES, s.empty_folder, ""),
+                FolderState::Reading => (&icons::APP_FILES, s.reading_folder, ""),
+                FolderState::NoCard => (&icons::CARD_64, s.no_card, s.card_missing),
+                FolderState::Failed => (&icons::CARD_64, s.card_bad, s.card_bad_why),
+            };
+            ui.empty(icon, head, lines, None);
         }
         let mut open = match event {
             Some(ListEvent::Open(i)) => Some(i),
@@ -122,7 +138,6 @@ impl Screen for Files {
             Message::Undo(_) => cx.sys.restore_file(),
             Message::Chosen(i) => {
                 cx.sys.use_card(i == 0);
-                self.list = ListState::new();
             }
             _ => {}
         }
@@ -130,11 +145,11 @@ impl Screen for Files {
     }
 
     fn save(&self) -> Resume {
-        save_list(&self.list, 0, 0)
+        save_list(&self.list, self.seen, 0)
     }
 
     fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
-        self.list = restore_list(r);
+        (self.list, self.seen) = (restore_list(r), r.0[2]);
     }
 
     fn place(&self, cx: &mut Cx<'_>) -> Str<32> {

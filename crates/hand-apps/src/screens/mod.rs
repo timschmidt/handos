@@ -69,9 +69,15 @@ screens! {
     /// Home.
     Launcher: launcher::Launcher,
     Lock: lock::Lock,
-    /// Argument: 0 opens the device, 1 the vault, 2 private notes; 3 sets a
-    /// new PIN.
+    /// Argument: 0 opens the device, 1 the vault, 2 private notes, 4 the
+    /// security page.
     Pin: pin::Pin,
+    /// A new PIN or passphrase, or none.
+    LockSetup: pin::LockSetup,
+    /// Shows a new recovery code. Argument: 1 makes one first.
+    Recovery: pin::Recovery,
+    /// The PIN is forgotten. Argument: as for the PIN.
+    Recover: pin::Recover,
     /// The first start. Argument: the step, from 0.
     Setup: system::Setup,
     Crash: system::Crash,
@@ -122,6 +128,11 @@ screens! {
     /// Argument: the tab, as for the two below.
     Clock: clock::Clock,
     Vault: vault::Vault,
+    /// Argument: the entry's id.
+    Secret: vault::Secret,
+    SecretEdit: vault::SecretEdit,
+    /// Sheet: makes a password.
+    Generate: vault::Generate,
     Sensors: sensors::Sensors,
     Music: music::Music,
     Library: music::Library,
@@ -130,6 +141,8 @@ screens! {
     Books: books::Books,
     /// The reader. Argument: the book's place in the list.
     Page: books::Page,
+    /// Its chapters, or with argument 1 its bookmarks.
+    Contents: books::Contents,
     Pictures: pictures::Pictures,
     /// Argument: its place in the list.
     Picture: pictures::Picture,
@@ -141,6 +154,8 @@ screens! {
     Gps: maps::Gps,
     Terminal: terminal::Terminal,
     Hosts: terminal::Hosts,
+    /// Argument: 0 for a new host, else one more than its place.
+    HostEdit: terminal::HostEdit,
     /// Sheet: what the host asks before it lets one in.
     HostAsks: terminal::HostAsks,
 }

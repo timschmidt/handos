@@ -18,6 +18,8 @@ const SALT: usize = 4;
 
 const ENCRYPTED: u8 = 1;
 const COMPRESSED: u8 = 2;
+/// One of several segments.
+const SEGMENT: u8 = 4;
 const REQUEST: u8 = 8;
 const RESPONSE: u8 = 16;
 
@@ -39,11 +41,23 @@ pub const fn buffer_len(n: usize) -> usize {
     token_len(n + SALT)
 }
 
+/// Data too long for one resource goes as several, one after the other over the
+/// same link. Each is complete in itself; the receiver joins them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Segment {
+    /// From 1 to `count`.
+    pub number: u32,
+    pub count: u32,
+    /// The same for all segments that belong together: hash of the first.
+    pub whole: [u8; 32],
+}
+
 /// A resource on its way out. Borrows its buffer until it is done.
 pub struct Outgoing<'b> {
     body: &'b [u8],
     size: u32,
     purpose: Purpose,
+    segment: Segment,
     random: [u8; 4],
     hash: [u8; 32],
     proof: [u8; 32],
@@ -81,7 +95,17 @@ impl<'b> Outgoing<'b> {
         let len = seal(link.key(), rng, &list, buf)?;
         let size = parts.iter().map(|p| p.len()).sum::<usize>();
         let size = u32::try_from(size).map_err(|_| Error::Full)?;
-        Ok(Self { body: &buf[..len], size, purpose, random, hash, proof, part: link.part_size(), next: 0 })
+        let segment = Segment { number: 1, count: 1, whole: hash };
+        Ok(Self { body: &buf[..len], size, purpose, segment, random, hash, proof, part: link.part_size(), next: 0 })
+    }
+
+    /// Makes it one segment of data of `total` bytes. All but the first need the
+    /// [`Self::hash`] of the first. Offer the next one when this one is proven.
+    /// Segments may be short, so a long file needs little memory.
+    pub fn segment(mut self, number: u32, count: u32, first: Option<&[u8; 32]>, total: u32) -> Self {
+        self.segment = Segment { number, count, whole: first.copied().unwrap_or(self.hash) };
+        self.size = total;
+        self
     }
 
     pub fn hash(&self) -> &[u8; 32] {
@@ -120,19 +144,22 @@ impl<'b> Outgoing<'b> {
         let mut w = Writer::new(&mut b);
         w.map(11).str("t").uint(self.body.len() as u32).str("d").uint(self.size);
         w.str("n").uint(self.parts() as u32).str("h").bin(&self.hash).str("r").bin(&self.random);
-        w.str("o").bin(&self.hash).str("i").uint(1).str("l").uint(1).str("q");
+        let Segment { number, count, whole } = &self.segment;
+        w.str("o").bin(whole).str("i").uint(*number).str("l").uint(*count).str("q");
         match id {
             Some(id) => w.bin(id),
             None => w.nil(),
         };
-        w.str("f").uint((ENCRYPTED | kind).into()).str("m").bin(&map[..n]);
+        let segment = if *count > 1 { SEGMENT } else { 0 };
+        w.str("f").uint((ENCRYPTED | segment | kind).into()).str("m").bin(&map[..n]);
         let len = w.finish()?;
         link.seal(context::RESOURCE_OFFER, &[&b[..len]], rng)
     }
 
     /// The receiver's request for parts, as content of context
     /// [`context::RESOURCE_REQUEST`]. Send every packet of the returned [`Wanted`].
-    /// Requests for another resource give [`Error::Unexpected`].
+    /// Requests for another resource give [`Error::Unexpected`]: ignore them, a late one
+    /// for the resource or segment before is normal.
     pub fn wanted<'r>(&mut self, request: &'r [u8]) -> Result<Wanted<'r>, Error> {
         let (&more, rest) = request.split_first().ok_or(Error::Malformed)?;
         let (last, rest) = if more == 0xff {
@@ -182,7 +209,7 @@ impl<'b> Outgoing<'b> {
 
     /// Asks for the proof once more, when all parts are sent and it does not come.
     pub fn ask_proof(&self, link: &Link) -> Result<PacketBuf, Error> {
-        let proof = link.plain(Kind::Proof, context::RESOURCE_PROOF, &[&self.hash, &self.proof])?;
+        let proof = link.theirs(Kind::Proof, context::RESOURCE_PROOF, &[&self.hash, &self.proof])?;
         link.plain(Kind::Data, context::REPEAT, &[&proof.hash()])
     }
 
@@ -209,11 +236,12 @@ pub struct Wanted<'r> {
 pub struct Offer<'a> {
     pub hash: [u8; 32],
     pub purpose: Purpose,
-    /// Bytes of data, after decompression.
+    /// Bytes of data, after decompression. If there are several segments: of all of them.
     pub size: u32,
     /// Bytes to transfer: the size of the buffer for [`Incoming::accept`].
     pub transfer: u32,
     pub compressed: bool,
+    pub segment: Segment,
     parts: u32,
     random: [u8; 4],
     map: &'a [u8],
@@ -223,7 +251,8 @@ impl<'a> Offer<'a> {
     /// Reads content of context [`context::RESOURCE_OFFER`].
     pub fn parse(plain: &'a [u8]) -> Result<Self, Error> {
         let mut r = Reader(plain);
-        let (mut transfer, mut size, mut parts, mut segments, mut flags) = (None, None, None, Some(1), None);
+        let (mut transfer, mut size, mut parts, mut flags) = (None, None, None, None);
+        let (mut number, mut count, mut whole) = (Some(1), Some(1), None);
         let (mut hash, mut random, mut id, mut map) = (None, None, None, None);
         for _ in 0..r.map()? {
             let key = r.bytes()?;
@@ -234,7 +263,9 @@ impl<'a> Offer<'a> {
                 b"t" => transfer = int(),
                 b"d" => size = int(),
                 b"n" => parts = int(),
-                b"l" => segments = int(),
+                b"i" => number = int(),
+                b"l" => count = int(),
+                b"o" => whole = v.bytes().and_then(|b| b.try_into().ok()),
                 b"f" => flags = int(),
                 b"h" => hash = v.bytes().and_then(|b| b.try_into().ok()),
                 b"r" => random = v.bytes().and_then(|b| b.try_into().ok()),
@@ -244,8 +275,11 @@ impl<'a> Offer<'a> {
             }
         }
         let flags = flags.and_then(|f| u8::try_from(f).ok()).ok_or(Error::Malformed)?;
-        if segments != Some(1) || flags & !(ENCRYPTED | COMPRESSED | REQUEST | RESPONSE) != 0 || flags & 1 == 0 {
+        if flags & !(ENCRYPTED | COMPRESSED | SEGMENT | REQUEST | RESPONSE) != 0 || flags & 1 == 0 {
             return Err(Error::Unsupported);
+        }
+        if !(1..=count.unwrap_or(0)).contains(&number.unwrap_or(0)) || (flags & SEGMENT != 0) != (count > Some(1)) {
+            return Err(Error::Malformed);
         }
         let purpose = match (flags & REQUEST != 0, flags & RESPONSE != 0, id) {
             (false, false, _) => Purpose::Data,
@@ -260,6 +294,7 @@ impl<'a> Offer<'a> {
                 size: size?,
                 transfer: transfer?,
                 compressed: flags & COMPRESSED != 0,
+                segment: Segment { number: number?, count: count?, whole: whole.or(hash)? },
                 parts: parts?,
                 random: random?,
                 map: map?,
@@ -285,6 +320,7 @@ pub struct Incoming<'b, const P: usize> {
     buf: &'b mut [u8],
     size: u32,
     pub purpose: Purpose,
+    pub segment: Segment,
     compressed: bool,
     hash: [u8; 32],
     random: [u8; 4],
@@ -327,6 +363,7 @@ impl<'b, const P: usize> Incoming<'b, P> {
             buf,
             size: offer.size,
             purpose: offer.purpose,
+            segment: offer.segment,
             compressed: offer.compressed,
             hash: offer.hash,
             random: offer.random,
@@ -458,14 +495,17 @@ impl<'b, const P: usize> Incoming<'b, P> {
         }
         let plain = open_in_place(link.key(), self.buf)?;
         let packed = &*plain.get_mut(SALT..).ok_or(Error::Malformed)?;
+        let single = self.segment.count == 1;
         let data = if self.compressed {
-            let out = space.out.get_mut(..self.size as usize).ok_or(Error::Full)?;
+            // The size of a segment is not told, only that of the whole.
+            let size = if single { self.size as usize } else { space.out.len().min(self.size as usize) };
+            let out = space.out.get_mut(..size).ok_or(Error::Full)?;
             let n = bunzip::unpack(packed, space.work, out)?;
             &out[..n]
         } else {
             packed
         };
-        if data.len() != self.size as usize || sha256(&[data, &self.random]) != self.hash {
+        if (single && data.len() != self.size as usize) || sha256(&[data, &self.random]) != self.hash {
             return Err(Error::Forged);
         }
         let proof = sha256(&[data, &self.hash]);

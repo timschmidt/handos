@@ -17,13 +17,13 @@
 
 use crate::screen::{Cx, Entry, Message, Nav, Notice, Question, Recent, Resume, Stack, Wishes};
 use crate::screens::{AppScreen, Id, launcher};
-use crate::services::{Flag, Lock, Part, Pref, Radio, System};
+use crate::services::{Flag, Lock, LockStyle, Part, Pref, Radio, System};
 use crate::strings::{EN, Strings, figures};
 use hand_ui::tokens::{motion, screen};
 use hand_ui::{
     BANNER_H, Banner, Button, Canvas, Dialog, Done, Gesture, Input, Key, Keyboard, Menu, MenuEvent, Point, Press,
-    Refused, Request, SCREEN, Status, Str, Surface, Switch, Symbol, Symbols, TextNews, TextTools, Touch, Ui, UiState,
-    icons, text,
+    Refused, Request, SCREEN, Sideways, Status, Str, Surface, Switch, Symbol, Symbols, TextNews, TextTools, Touch, Ui,
+    UiState, icons, text,
 };
 
 /// The commands of a text, in the order of `Strings::text_menu`. They work
@@ -234,7 +234,7 @@ impl Shell {
         const TIMES: [u64; 3] = [MINUTE, 5 * MINUTE, 15 * MINUTE];
         let alone = self.top.screen.get().is_alone();
         self.lock_ms = TIMES.get(at(Pref::LockAfter)).copied().filter(|_| !alone && sys.call().is_none());
-        let open = sys.has_pin() && (sys.is_open(Lock::Vault) || sys.is_open(Lock::Notes));
+        let open = sys.lock_style() != LockStyle::Off && (sys.is_open(Lock::Vault) || sys.is_open(Lock::Notes));
         self.vault_ms = TIMES.get(at(Pref::LockVault)).copied().filter(|_| open);
     }
 
@@ -243,13 +243,32 @@ impl Shell {
         let over = |ms: Option<u64>| ms.is_some_and(|ms| now >= self.used + ms);
         let (lock, vault) = (over(self.lock_ms), over(self.vault_ms));
         if vault {
-            sys.close(Lock::Vault);
-            sys.close(Lock::Notes);
-            self.dirty = true;
+            self.lock_vault(sys, now);
         }
         if lock {
             self.go(sys, Id::Lock, 0, now);
         }
+    }
+
+    /// Closes what the PIN guards, and forgets what came out of it.
+    fn lock_vault(&mut self, sys: &mut dyn System, now: u64) {
+        // While what was typed can still be sealed.
+        self.leave(sys, now);
+        sys.close(Lock::Vault);
+        sys.close(Lock::Notes);
+        self.forget_secrets();
+        self.dirty = true;
+    }
+
+    /// No password stays on the clipboard, and no text that Undo would bring
+    /// back.
+    fn forget_secrets(&mut self) {
+        if let Some((_, copies)) = self.forget_clip.take()
+            && copies == self.tools.copies()
+        {
+            self.tools.forget_clip();
+        }
+        self.tools.forget_steps();
     }
 
     // -- events ---------------------------------------------------------------
@@ -339,6 +358,10 @@ impl Shell {
             Notice::NotSaved { full } => {
                 let s = self.strings;
                 self.show_toast(if full { s.store_full } else { s.store_bad }, None, now);
+            }
+            Notice::CardNotWritten { full } => {
+                let s = self.strings;
+                self.show_toast(if full { s.card_full } else { s.card_unwritten }, None, now);
             }
             Notice::Message { from, text, chat } if !alone && !sys.flag(Flag::Silent) => {
                 let b = Banner { icon: &icons::STATUS_MESSAGE, head: from, when: self.strings.now.into(), text };
@@ -431,9 +454,13 @@ impl Shell {
         }
         if let (Gesture::Tap(p), Some(t)) = (g, &self.toast)
             && t.undo.is_some()
-            && (hand_ui::BAR_TOP - 38..hand_ui::BAR_TOP - 4).contains(&p.y)
         {
-            return self.undo(sys, now);
+            // The toast lies just above the command bar, whichever way up.
+            let (y, height) = if self.is_turned() { (p.x, SCREEN.w) } else { (p.y, SCREEN.h) };
+            let bar = height - (SCREEN.h - hand_ui::BAR_TOP);
+            if (bar - 38..bar - 4).contains(&y) {
+                return self.undo(sys, now);
+            }
         }
         self.input(sys, Input::Touch(g), now);
     }
@@ -451,9 +478,10 @@ impl Shell {
         }
         let status = self.status(sys);
         let ctrl = self.keyboard.ctrl() != hand_ui::keys::Sticky::Off;
+        let turned = self.is_turned();
         let layer = self.sheet.as_mut().unwrap_or(&mut self.top);
         let mut cx = cx!(self, sys, now, layer.opened, ctrl, None);
-        let mut ui = Ui::event(&mut layer.ui, &status, input, now).with_tools(&mut self.tools);
+        let mut ui = event(&mut layer.ui, &status, input, now, turned).with_tools(&mut self.tools);
         let nav = layer.screen.get_mut().view(&mut ui, &mut cx);
         let done = ui.finish();
         self.follow(sys, nav, now);
@@ -510,7 +538,7 @@ impl Shell {
 
     /// Fulfils what a screen asked for through its [`Cx`].
     fn grant(&mut self, sys: &mut dyn System, now: u64) {
-        let w = core::mem::take(&mut self.wishes);
+        let mut w = core::mem::take(&mut self.wishes);
         if let Some((text, undo)) = w.toast {
             self.show_toast(&text, undo, now);
         }
@@ -523,11 +551,20 @@ impl Shell {
         if w.ctrl {
             self.keyboard.tap_ctrl(now);
         }
-        if let Some(s) = w.secret
+        if let Some(s) = &mut w.secret {
+            if self.tools.copy(s).is_ok() {
+                self.forget_clip = Some((now + SECRET_MS, self.tools.copies()));
+                self.show_toast(self.strings.copied_minute, None, now);
+            }
+            s.wipe();
+        }
+        if let Some(s) = w.copy
             && self.tools.copy(&s).is_ok()
         {
-            self.forget_clip = Some((now + SECRET_MS, self.tools.copies()));
-            self.show_toast(self.strings.copied_minute, None, now);
+            self.show_toast(self.strings.copied, None, now);
+        }
+        if w.lock_vault {
+            self.lock_vault(sys, now);
         }
         if w.lock {
             self.close_all();
@@ -539,6 +576,17 @@ impl Shell {
 
     fn active(&self) -> &Layer {
         self.sheet.as_ref().unwrap_or(&self.top)
+    }
+
+    /// The active layer is drawn for a device that lies on its side.
+    fn is_turned(&self) -> bool {
+        self.top.screen.get().is_sideways() && self.sheet.as_ref().is_none_or(|s| s.screen.get().turns())
+    }
+
+    /// Tells the screen that it goes. It may hear that twice.
+    fn leave(&mut self, sys: &mut dyn System, now: u64) {
+        let mut cx = cx!(self, sys, now, self.top.opened, false);
+        self.top.screen.get_mut().leave(&mut cx);
     }
 
     /// Nothing lies over the screen, and it is one that may be covered.
@@ -605,9 +653,9 @@ impl Shell {
     }
 
     fn over_input(&mut self, sys: &mut dyn System, input: Input, now: u64) -> Option<Input> {
-        let status = self.status(sys);
+        let (status, turned) = (self.status(sys), self.is_turned());
         let over = self.over.as_mut()?;
-        let mut ui = Ui::event(&mut over.ui, &status, input, now);
+        let mut ui = event(&mut over.ui, &status, input, now, turned);
         let answer = Self::over_view(&mut ui, &mut over.modal, over.opened, self.strings);
         let done = ui.finish();
         self.serve(sys, &done, now);
@@ -681,6 +729,7 @@ impl Shell {
             return;
         }
         self.sheet = None;
+        self.leave(sys, now);
         // Opening what is open already only starts it anew.
         if id != was || arg != self.top.arg {
             self.stack.push(Entry { id: was, arg: self.top.arg, resume: self.top.screen.get().save() });
@@ -729,7 +778,11 @@ impl Shell {
 
     fn enter(&mut self, sys: &mut dyn System, id: Id, arg: u32, from: Option<Resume>, now: u64) {
         let by_touch = self.top.ui.by_touch();
+        self.leave(sys, now);
         self.remember(sys, now);
+        if id == Id::Lock {
+            self.forget_secrets();
+        }
         self.shown = id;
         self.top = Layer { screen: AppScreen::create(id), ui: UiState::new(by_touch), id, arg, opened: now };
         let mut cx = cx!(self, sys, now, now, false);
@@ -789,23 +842,36 @@ impl Shell {
         self.wake = None;
         Canvas::new(surface).fill(SCREEN, hand_ui::Ink::White);
         let (sheet, over) = (self.sheet.is_some(), self.over.is_some());
-        for (layer, covered) in [(Some(&mut self.top), sheet || over), (self.sheet.as_mut(), over)] {
+        let (wide, turned) = (self.top.screen.get().is_sideways(), self.is_turned());
+        for (layer, covered, turned) in
+            [(Some(&mut self.top), sheet || over, wide), (self.sheet.as_mut(), over, turned)]
+        {
             let Some(layer) = layer else { continue };
             layer.ui.covered = covered;
             let mut cx = cx!(self, sys, now, layer.opened, ctrl, None);
-            let mut ui = Ui::draw(&mut layer.ui, &status, surface, now);
-            layer.screen.get_mut().view(&mut ui, &mut cx);
-            self.wake = min(self.wake, ui.finish().wake);
+            let mut wake = None;
+            on_side(surface, turned, |s| {
+                let ui = Ui::draw(&mut layer.ui, &status, s, now);
+                let mut ui = if turned { ui.sideways() } else { ui };
+                layer.screen.get_mut().view(&mut ui, &mut cx);
+                wake = ui.finish().wake;
+            });
+            self.wake = min(self.wake, wake);
         }
         // Drawing must not have consequences.
         self.wishes = Wishes::default();
         if let Some(o) = &mut self.over {
-            let mut ui = Ui::draw(&mut o.ui, &status, surface, now);
-            Self::over_view(&mut ui, &mut o.modal, o.opened, self.strings);
-            self.wake = min(self.wake, ui.finish().wake);
+            let mut wake = None;
+            on_side(surface, turned, |s| {
+                let ui = Ui::draw(&mut o.ui, &status, s, now);
+                let mut ui = if turned { ui.sideways() } else { ui };
+                Self::over_view(&mut ui, &mut o.modal, o.opened, self.strings);
+                wake = ui.finish().wake;
+            });
+            self.wake = min(self.wake, wake);
         }
         if let Some(t) = &self.toast {
-            hand_ui::draw_toast(&mut Canvas::new(surface), &t.text);
+            on_side(surface, turned, |s| hand_ui::draw_toast(&mut Canvas::new(s), &t.text));
         }
         if let Some((b, since, _)) = &self.banner {
             let lag = lag(now, *since, BANNER_H);
@@ -818,6 +884,20 @@ impl Shell {
             Canvas::new(surface).invert(hand_ui::Rect::new(0, 0, screen::WIDTH, screen::HEIGHT));
         }
     }
+}
+
+/// An event pass, for a layer that may lie on its side.
+fn event<'a>(st: &'a mut UiState, status: &'a Status, input: Input, now: u64, turned: bool) -> Ui<'a> {
+    match input {
+        Input::Touch(g) if turned => Ui::event(st, status, Input::Touch(g.turned(SCREEN.h)), now).sideways(),
+        input if turned => Ui::event(st, status, input, now).sideways(),
+        input => Ui::event(st, status, input, now),
+    }
+}
+
+/// Draws on the surface as it is, or turned.
+fn on_side(surface: &mut dyn Surface, turned: bool, draw: impl FnOnce(&mut dyn Surface)) {
+    if turned { draw(&mut Sideways::new(surface)) } else { draw(surface) }
 }
 
 enum Answer {

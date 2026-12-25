@@ -183,7 +183,7 @@ impl MeshNet for Fake {
     }
     fn node(&self, i: usize) -> Option<Node> {
         let (name, kind, metres, bearing, heard, bars, chat) = *NODES.get(i)?;
-        let away = (metres > 0).then_some((metres, bearing));
+        let away = if metres > 0 { Away::At(metres, bearing) } else { Away::Untold };
         Some(Node { name: name.into(), kind, away, heard, bars, chat })
     }
     fn channels(&self) -> usize {

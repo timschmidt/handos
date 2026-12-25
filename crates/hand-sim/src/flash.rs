@@ -78,6 +78,12 @@ impl Flash {
         self.0.steps.get()
     }
 
+    /// All that is in it now.
+    #[must_use]
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes.borrow().clone()
+    }
+
     /// Refuses what the chip's driver refuses.
     fn check(&self, from: usize, to: usize, unit: usize) -> Result<(), Failed> {
         if from > to || to > self.0.bytes.borrow().len() {

@@ -1,16 +1,19 @@
 //! A small web server for map files, for devices on the same network.
 //!
-//! `GET /` lists the files, one line of `bytes name` each; `GET /name` sends
-//! one, whole or a range of it. Only `.hmap` and `.pmtiles` files that lie in
+//! `GET /` lists the files, one line of `bytes sha256 name` each, with `-` for
+//! the checksum of a `.pmtiles` file, which is never loaded as a whole;
+//! `GET /name` sends one, whole or a range of it. Only `.hmap` and `.pmtiles` files that lie in
 //! the folder itself are offered, and only to local addresses.
 use anyhow::{Context, ensure};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{IpAddr, Ipv6Addr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Connections at the same time.
 const MAX_CLIENTS: usize = 32;
@@ -40,6 +43,59 @@ fn list(folder: &Path) -> std::io::Result<Vec<(String, u64, PathBuf)>> {
     }
     out.sort();
     Ok(out)
+}
+
+/// A folder, and the checksums of its files as long as they do not change.
+struct Folder {
+    path: PathBuf,
+    sums: Mutex<HashMap<PathBuf, (u64, SystemTime, String)>>,
+}
+
+impl Folder {
+    fn new(path: &Path) -> Self {
+        Self { path: path.to_owned(), sums: Mutex::default() }
+    }
+
+    /// `None` if the file has gone or changes right now.
+    fn sum(&self, path: &Path) -> Option<String> {
+        let state = || path.metadata().and_then(|m| Ok((m.len(), m.modified()?))).ok();
+        let (len, time) = state()?;
+        let sums = || self.sums.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((l, t, sum)) = sums().get(path)
+            && (*l, *t) == (len, time)
+        {
+            return Some(sum.clone());
+        }
+        let (mut file, mut hash, mut buf) = (File::open(path).ok()?, Sha256::new(), vec![0; 1 << 20]);
+        loop {
+            match file.read(&mut buf).ok()? {
+                0 => break,
+                n => hash.update(&buf[..n]),
+            }
+        }
+        let sum: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        (state()? == (len, time)).then(|| sums().insert(path.to_owned(), (len, time, sum.clone())));
+        Some(sum)
+    }
+
+    /// The list as the device reads it: see `hand_net::maps`.
+    fn text(&self) -> std::io::Result<String> {
+        let mut out = String::new();
+        for (name, len, path) in list(&self.path)? {
+            let whole = path.extension().is_some_and(|x| x == "hmap");
+            if let Some(sum) = if whole { self.sum(&path) } else { Some("-".to_owned()) } {
+                out += &format!("{len} {sum} {name}\n");
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Print the list, for a folder that another web server offers. The device
+/// asks for the files beside it.
+pub fn print_list(folder: &Path) -> anyhow::Result<()> {
+    print!("{}", Folder::new(folder).text().with_context(|| folder.display().to_string())?);
+    Ok(())
 }
 
 fn percent_decode(s: &str) -> Option<String> {
@@ -135,7 +191,7 @@ fn request(from: &mut impl BufRead) -> std::io::Result<Option<Request>> {
     }
 }
 
-fn answer(folder: &Path, r: &Request, out: &mut impl Write) -> std::io::Result<()> {
+fn answer(folder: &Folder, r: &Request, out: &mut impl Write) -> std::io::Result<()> {
     let body = r.method != "HEAD";
     let text = |out: &mut dyn Write, status: &str, more: &str, text: &str| {
         let kind = "text/plain; charset=utf-8";
@@ -145,15 +201,14 @@ fn answer(folder: &Path, r: &Request, out: &mut impl Write) -> std::io::Result<(
     if r.method != "GET" && r.method != "HEAD" {
         return text(out, "405 Method Not Allowed", "Allow: GET, HEAD\r\n", "only GET and HEAD\n");
     }
-    let files = list(folder)?;
     let path = r.path.split('?').next().unwrap_or_default();
     if path == "/" {
-        let all: String = files.iter().map(|(name, len, _)| format!("{len} {name}\n")).collect();
-        return text(out, "200 OK", "", &all);
+        return text(out, "200 OK", "", &folder.text()?);
     }
     // The name is only compared with the list, so no path leads elsewhere.
     let name = path.strip_prefix('/').and_then(percent_decode);
-    let found = files.into_iter().find(|f| Some(&f.0) == name.as_ref()).and_then(|f| File::open(f.2).ok());
+    let found =
+        list(&folder.path)?.into_iter().find(|f| Some(&f.0) == name.as_ref()).and_then(|f| File::open(f.2).ok());
     let Some(mut file) = found else { return text(out, "404 Not Found", "", "no such map\n") };
     let meta = file.metadata()?;
     let len = meta.len();
@@ -183,7 +238,7 @@ fn answer(folder: &Path, r: &Request, out: &mut impl Write) -> std::io::Result<(
     Ok(())
 }
 
-fn client(folder: &Path, stream: TcpStream) -> std::io::Result<()> {
+fn client(folder: &Folder, stream: TcpStream) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(30)))?;
     stream.set_write_timeout(Some(Duration::from_secs(30)))?;
     stream.set_nodelay(true)?;
@@ -198,7 +253,7 @@ fn client(folder: &Path, stream: TcpStream) -> std::io::Result<()> {
     Ok(())
 }
 
-fn accept(folder: Arc<PathBuf>, listener: &TcpListener) {
+fn accept(folder: Arc<Folder>, listener: &TcpListener) {
     let clients = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         let Ok(stream) = stream else {
@@ -233,7 +288,10 @@ pub fn serve(folder: &Path, port: u16) -> anyhow::Result<()> {
     let own = UdpSocket::bind("0.0.0.0:0").and_then(|s| s.connect("192.0.2.1:9").and_then(|()| s.local_addr()));
     let own = own.map_or("localhost".to_owned(), |a| a.ip().to_string());
     println!("{} files at http://{own}:{}/ for this network; Ctrl-C ends", files.len(), listener.local_addr()?.port());
-    accept(Arc::new(folder.to_owned()), &listener);
+    let folder = Folder::new(folder);
+    // Once now, so that the first device need not wait.
+    folder.text()?;
+    accept(Arc::new(folder), &listener);
     Ok(())
 }
 
@@ -279,7 +337,7 @@ mod tests {
         std::fs::write(folder.join("secret.txt"), "no").unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        let shared = Arc::new(folder.clone());
+        let shared = Arc::new(Folder::new(&folder));
         std::thread::spawn(move || accept(shared, &listener));
 
         let ask = |text: &str| {
@@ -291,7 +349,16 @@ mod tests {
             (String::from_utf8(out[..at].to_vec()).unwrap(), out[at + 4..].to_vec())
         };
         let get = |path: &str, more: &str| ask(&format!("GET {path} HTTP/1.1\r\nConnection: close\r\n{more}\r\n"));
-        assert_eq!(get("/", "").1, b"256 a map.hmap\n");
+        std::fs::write(folder.join("all.pmtiles"), "12345").unwrap();
+        // The sum of the bytes 0 to 255, from `sha256sum`.
+        let sum = "40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880";
+        let list = |sum| format!("256 {sum} a map.hmap\n5 - all.pmtiles\n");
+        assert_eq!(String::from_utf8(get("/", "").1).unwrap(), list(sum));
+        // Another content of the same length.
+        std::fs::write(folder.join("a map.hmap"), [0; 256]).unwrap();
+        let sum = "5341e6b2646979a70e57653007a1f310169421ec9bdd9f1a5648f75ade005af1";
+        assert_eq!(String::from_utf8(get("/", "").1).unwrap(), list(sum));
+        std::fs::write(folder.join("a map.hmap"), &content).unwrap();
         let (head, body) = get("/a%20map.hmap", "");
         assert!(head.starts_with("HTTP/1.1 200") && body == content);
         let (head, body) = get("/a%20map.hmap", "Range: bytes=16-31\r\n");

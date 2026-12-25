@@ -4,7 +4,7 @@
 //! from ([`Origin`]); that event lists the day as an exception.
 
 use crate::record::{Event, Exception, Exceptions, Kind, Origin};
-use crate::store::{Class, Env, Error, MAX_CONTENT, MOST_AT_ONCE, Store};
+use crate::store::{Batch, Class, Env, Error, MAX_CONTENT, MOST_AT_ONCE, Store};
 use embedded_storage_async::nor_flash::NorFlash;
 
 /// Work space for these changes, meant for PSRAM.
@@ -29,9 +29,19 @@ pub async fn remove_occurrence<F: NorFlash>(
     scratch: &mut Scratch,
     env: &mut impl Env,
 ) -> Result<(), Error> {
+    set_exception(store, id, Exception { day, changed: false }, scratch, env).await
+}
+
+async fn set_exception<F: NorFlash>(
+    store: &mut Store<'_, F>,
+    id: u32,
+    exception: Exception,
+    scratch: &mut Scratch,
+    env: &mut impl Env,
+) -> Result<(), Error> {
     let (meta, content) = store.read(id, &mut scratch.read).await?;
     let mut event = Event::decode(content)?;
-    event.except = event.except.with(Exception { day, changed: false }, &mut scratch.days)?;
+    event.except = event.except.with(exception, &mut scratch.days)?;
     let class = Class { kind: meta.kind, category: meta.category, private: meta.private };
     store.put(id, class, event.encode(&mut scratch.write)?, env).await
 }
@@ -60,8 +70,9 @@ pub async fn change_occurrence<F: NorFlash>(
     store.add_linked(class, new, id, old, env).await
 }
 
-/// Delete an event the way its owner means it: a changed occurrence is gone
-/// for good, and a repeating event takes its changed occurrences along.
+/// Delete an event for good, the way its owner means it: a changed occurrence
+/// does not come back as the old one, and a repeating event takes its changed
+/// occurrences along.
 ///
 /// After a power cut a repeating event is there with all its changed
 /// occurrences or not at all (with more than [`MOST_AT_ONCE`] of them, some
@@ -70,6 +81,47 @@ pub async fn change_occurrence<F: NorFlash>(
 pub async fn delete_event<F: NorFlash>(
     store: &mut Store<'_, F>,
     id: u32,
+    scratch: &mut Scratch,
+    env: &mut impl Env,
+) -> Result<(), Error> {
+    remove(store, id, false, scratch, env).await
+}
+
+/// The same, but into the trash.
+pub async fn trash_event<F: NorFlash>(
+    store: &mut Store<'_, F>,
+    id: u32,
+    scratch: &mut Scratch,
+    env: &mut impl Env,
+) -> Result<(), Error> {
+    remove(store, id, true, scratch, env).await
+}
+
+/// Bring an event back from the trash: a repeating one with the changed
+/// occurrences that went along, a changed occurrence into its place, if its
+/// repeating event is still there. A private event needs the key.
+pub async fn restore_event<F: NorFlash>(
+    store: &mut Store<'_, F>,
+    id: u32,
+    scratch: &mut Scratch,
+    env: &mut impl Env,
+) -> Result<(), Error> {
+    let (_, content) = store.read_trash(id, &mut scratch.read).await?;
+    if let Some(o) = Event::decode(content)?.origin {
+        // First the day in the repeating event: if the power is cut in
+        // between, doing it again ends well.
+        match set_exception(store, o.event, Exception { day: o.day, changed: true }, scratch, env).await {
+            Ok(()) | Err(Error::NotFound | Error::Malformed) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    store.restore(id, env).await
+}
+
+async fn remove<F: NorFlash>(
+    store: &mut Store<'_, F>,
+    id: u32,
+    trash: bool,
     scratch: &mut Scratch,
     env: &mut impl Env,
 ) -> Result<(), Error> {
@@ -83,6 +135,7 @@ pub async fn delete_event<F: NorFlash>(
             Err(e) => return Err(e),
         }
     }
+    let what = if trash { Batch::Trash(env.now(), id) } else { Batch::Delete };
     let mut ids = [0; MOST_AT_ONCE];
     let mut n = 0;
     let mut seq = 0;
@@ -97,14 +150,14 @@ pub async fn delete_event<F: NorFlash>(
                 n += 1;
             } else if one {
                 // Very many: these first, then look again from the start.
-                store.delete_all(&ids[..n], env).await?;
+                store.all_at_once(what, &ids[..n], env).await?;
                 (n, seq) = (0, 0);
                 break;
             }
         }
     }
     ids[n] = id;
-    store.delete_all(&ids[..=n], env).await
+    store.all_at_once(what, &ids[..=n], env).await
 }
 
 /// `event` with the changed occurrences of `old` added to its exceptions:

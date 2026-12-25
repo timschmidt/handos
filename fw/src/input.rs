@@ -1,0 +1,194 @@
+//! Keys and fingers, from the hardware or from the bench, as one stream of
+//! events for the interface.
+use crate::{charge::Bus, panel};
+use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
+use embassy_futures::select::select;
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
+use embassy_time::{Delay, Instant, Timer};
+use esp_hal::gpio::{Input, Output};
+use esp_println::println;
+use hand_apps::Notice;
+use hand_board::{
+    keyboard::{Keyboard, SIDE_KEY_REST_MS, SideKey},
+    touch::{CHECK_WITH_FINGER_MS, Touch},
+};
+use hand_ui::{Point, Switch};
+
+/// The interface knows gestures with two fingers at most.
+pub type Fingers = [Option<Point>; 2];
+
+#[derive(Clone, Copy)]
+pub enum What {
+    Key(Switch, bool),
+    Touch(Fingers),
+    Notice(Notice),
+    /// Values of [`crate::live`] have changed.
+    Live,
+}
+
+#[derive(Clone, Copy)]
+pub struct Event {
+    pub at: Instant,
+    pub what: What,
+}
+
+pub static EVENTS: Channel<CriticalSectionRawMutex, Event, 32> = Channel::new();
+
+pub async fn send(what: What) {
+    put(Instant::now(), what).await;
+}
+
+async fn put(at: Instant, what: What) {
+    if matches!(what, What::Key(_, true) | What::Touch([Some(_), _])) {
+        panel::WAKE.signal(());
+    }
+    EVENTS.send(Event { at, what }).await;
+}
+
+#[embassy_executor::task]
+pub async fn keyboard(bus: &'static Bus, mut interrupt: Input<'static>) {
+    let mut keyboard = Keyboard::new(I2cDevice::new(bus), Delay);
+    let mut health = keyboard.health();
+    loop {
+        // The interrupt is the moment of the key; reading it takes a while.
+        let at = Instant::now();
+        let mut keys = heapless::Vec::<_, 64>::new();
+        let done = keyboard.service(|s, down| _ = keys.push((s, down))).await;
+        for (s, down) in keys {
+            put(at, What::Key(s, down)).await;
+        }
+        if keyboard.health() != health {
+            health = keyboard.health();
+            println!("hand_keyboard {health:?}");
+        }
+        if let Err(e) = done {
+            println!("hand_keyboard {e:?}");
+            Timer::after_millis(500).await;
+        }
+        keyboard.wait(&mut interrupt).await;
+    }
+}
+
+/// The key marked BOOT.
+#[embassy_executor::task]
+pub async fn side_key(mut pin: Input<'static>) {
+    let mut key = SideKey::default();
+    loop {
+        let now = Instant::now();
+        if let Some(down) = key.sample(pin.is_low(), now.as_millis()) {
+            put(now, What::Key(Switch::Side, down)).await;
+        }
+        if key.unsettled() {
+            Timer::after_millis(SIDE_KEY_REST_MS).await;
+        } else if pin.is_low() {
+            // Level, not edge: a bounce between two looks must not be lost.
+            select(pin.wait_for_high(), Timer::after_millis(SIDE_KEY_REST_MS)).await;
+        } else {
+            pin.wait_for_low().await;
+        }
+    }
+}
+
+#[embassy_executor::task]
+pub async fn touch(bus: &'static Bus, reset: Output<'static>, mut interrupt: Input<'static>) {
+    let mut touch = Touch::new(I2cDevice::new(bus), Delay, reset);
+    let mut failures = 0;
+    loop {
+        match touch.start().await {
+            // Not the size and type only: which family it is was unknown.
+            Ok(info) => println!("hand_touch {info:?}"),
+            Err(e) => {
+                println!("hand_touch start failed {e:?}");
+                Timer::after_secs(5).await;
+                continue;
+            }
+        }
+        let mut last: Fingers = [None; 2];
+        while failures < 5 {
+            if last[0].is_some() {
+                select(interrupt.wait_for_falling_edge(), Timer::after_millis(CHECK_WITH_FINGER_MS.into())).await;
+            } else {
+                interrupt.wait_for_falling_edge().await;
+            }
+            let at = Instant::now();
+            let now = match touch.read().await {
+                Ok(Some(report)) => {
+                    failures = 0;
+                    let mut f = report.fingers().iter().map(|f| Point { x: f.x.into(), y: f.y.into() });
+                    [f.next(), f.next()]
+                }
+                Ok(None) => continue,
+                Err(e) => {
+                    failures += 1;
+                    println!("hand_touch {e:?}");
+                    [None; 2]
+                }
+            };
+            if now != last {
+                last = now;
+                put(at, What::Touch(now)).await;
+            }
+        }
+        failures = 0;
+    }
+}
+
+/// A key by the name that the bench uses: a letter or a word.
+pub fn switch(name: &str) -> Option<Switch> {
+    Some(match name {
+        "space" => Switch::Space,
+        "enter" => Switch::Enter,
+        "back" => Switch::Backspace,
+        "dollar" => Switch::Dollar,
+        "shift" => Switch::Shift,
+        "alt" => Switch::Alt,
+        "sym" => Switch::Sym,
+        "mic" => Switch::Mic,
+        "side" => Switch::Side,
+        _ => match name.as_bytes() {
+            [c @ b'a'..=b'z'] => Switch::Letter(*c),
+            _ => return None,
+        },
+    })
+}
+
+/// Presses keys and moves a finger as a person would. False if the command
+/// is not one of these.
+pub async fn act(command: &str, mut words: core::str::SplitWhitespace<'_>) -> bool {
+    match command {
+        "key" => {
+            for s in words.filter_map(switch) {
+                send(What::Key(s, true)).await;
+                Timer::after_millis(40).await;
+                send(What::Key(s, false)).await;
+                Timer::after_millis(40).await;
+            }
+        }
+        "down" | "up" => {
+            for s in words.filter_map(switch) {
+                send(What::Key(s, command == "down")).await;
+            }
+        }
+        // `tap X Y [MS]`, `drag X Y X Y [MS]`
+        "tap" | "drag" => {
+            let mut n = || words.next().and_then(|w| w.parse::<i32>().ok());
+            let (Some(x), Some(y)) = (n(), n()) else { return false };
+            let to = if command == "drag" { n().zip(n()).unwrap_or((x, y)) } else { (x, y) };
+            let ms = n().unwrap_or(60).clamp(20, 5000);
+            // About as often as the glass reports.
+            let steps = ms / 12;
+            send(What::Touch([Some(Point { x, y }), None])).await;
+            for i in 1..=steps {
+                Timer::after_millis(12).await;
+                if to != (x, y) {
+                    let at = Point { x: x + (to.0 - x) * i / steps, y: y + (to.1 - y) * i / steps };
+                    send(What::Touch([Some(at), None])).await;
+                }
+            }
+            send(What::Touch([None; 2])).await;
+        }
+        _ => return false,
+    }
+    println!("hand_ok");
+    true
+}

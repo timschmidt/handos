@@ -1,4 +1,5 @@
-"""Measuring the panel with the bench webcam: library for experiments.
+"""Measuring the panel with the bench webcam: library for experiments. It needs
+firmware built with the feature `lab`.
 
 A `Bench` holds the serial port and the camera. `calibrate` photographs a
 factory-white and a fully deepened black panel; `measure` then returns each
@@ -58,6 +59,10 @@ class Bench:
         return self
 
     def __exit__(self, *_):
+        try:
+            self.cmd("end", 3)  # back to the interface
+        except TimeoutError:
+            pass
         controls(AUTOMATIC)
         os.close(self.fd)
         self.dir.cleanup()

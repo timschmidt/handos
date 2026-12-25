@@ -174,6 +174,28 @@ impl<'a> Layer<'a> {
         })
     }
 
+    /// Where each feature is, for [`Layer::feature_at`].
+    pub fn places(&self) -> impl Iterator<Item = u32> + use<'a> {
+        let body = self.body;
+        let mut f = Fields(body);
+        core::iter::from_fn(move || {
+            loop {
+                let at = body.len() - f.0.len();
+                if f.next()?.0 == 2 {
+                    return Some(at as u32);
+                }
+            }
+        })
+    }
+
+    /// One feature, if a map shows it.
+    pub fn feature_at(&self, place: u32, index: &[u32]) -> Option<Feature<'a>> {
+        match Fields(self.body.get(place as usize..)?).next()? {
+            (2, Field::Bytes(b)) => self.feature(b, index),
+            _ => None,
+        }
+    }
+
     fn feature(&self, b: &'a [u8], index: &[u32]) -> Option<Feature<'a>> {
         let (mut tags, mut shape, mut geometry) = (&[][..], 0, &[][..]);
         for f in Fields(b) {

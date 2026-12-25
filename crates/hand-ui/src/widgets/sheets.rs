@@ -11,15 +11,10 @@ use crate::keys::{Key, Mode, Press};
 use crate::string::Str;
 use crate::tokens::{layout, screen};
 use crate::touch::{Dir, Gesture};
-use crate::ui::{BAR_TOP, SCREEN, Ui};
+use crate::ui::Ui;
 use crate::{Canvas, Ink};
 
 const TITLE: i32 = layout::TITLE_BAR;
-
-/// Dims everything below the title bar.
-fn scrim(c: &mut Canvas<'_>) {
-    c.fade(Rect::new(0, TITLE, screen::WIDTH, screen::HEIGHT - TITLE));
-}
 
 /// A question or a small form.
 #[derive(Clone, Copy, Debug, Default)]
@@ -34,6 +29,12 @@ pub struct Dialog<'d> {
 }
 
 impl Ui<'_> {
+    /// Dims everything below the title bar.
+    fn scrim(&mut self) {
+        let s = self.screen();
+        self.c.fade(Rect::new(0, TITLE, s.w, s.h - TITLE));
+    }
+
     /// A dialog with at most three buttons, the last one at the right. Mark
     /// the safe one with [`Button::enter`]. `content` draws into the area
     /// that [`Dialog::room`] reserved. Returns the button used.
@@ -46,19 +47,23 @@ impl Ui<'_> {
         buttons: &[Button<'_>],
         content: impl FnOnce(&mut Self, Rect),
     ) -> Option<usize> {
-        const W: i32 = 216;
+        let screen = self.screen();
+        // Lines are longer sideways, where there is less height.
+        let wide = if screen.w > screen.h { 288 } else { 216 };
         let indent = if d.icon.is_some() { 24 } else { 0 };
-        let body = || UI.lines(d.body, W - 24 - indent).filter(|_| !d.body.is_empty());
+        let body = || UI.lines(d.body, wide - 24 - indent).filter(|_| !d.body.is_empty());
         let text_h = 16 * body().count() as i32;
         let h = TITLE + 10 + text_h + d.room + 42;
-        let r = Rect::new((screen::WIDTH - W) / 2, d.y.unwrap_or((screen::HEIGHT - h) / 2), W, h);
+        // Never lower than the screen has room for.
+        let y = d.y.unwrap_or((screen.h - h) / 2).min(screen.h - h - 2).max(0);
+        let r = Rect::new((screen.w - wide) / 2, y, wide, h);
 
-        scrim(&mut self.c);
+        self.scrim();
         self.c.round(r.inset(-2), 6, Ink::White);
         self.c.card(r, 5, layout::RULE, Ink::Black, Ink::White);
-        self.c.round(Rect::new(r.x, r.y, W, TITLE), 5, Ink::Black);
-        self.c.fill(Rect::new(r.x, r.y + 12, W, 10), Ink::Black);
-        self.c.text_centre(r.x + W / 2, r.y + 6, d.head, &UI_BOLD, Ink::White);
+        self.c.round(Rect::new(r.x, r.y, wide, TITLE), 5, Ink::Black);
+        self.c.fill(Rect::new(r.x, r.y + 12, wide, 10), Ink::Black);
+        self.c.text_centre(r.x + wide / 2, r.y + 6, d.head, &UI_BOLD, Ink::White);
         if let Some(im) = d.icon {
             self.c.image(r.x + 12, r.y + 32, im, Ink::Black);
         }
@@ -67,7 +72,7 @@ impl Ui<'_> {
             self.c.text(r.x + 12 + indent, y, line, &UI, Ink::Black);
             y += 16;
         }
-        content(self, Rect::new(r.x, y, W, d.room));
+        content(self, Rect::new(r.x, y, wide, d.room));
 
         let (mut x, mut used) = (r.right() - 12, None);
         for (i, b) in buttons.iter().enumerate().rev() {
@@ -191,16 +196,17 @@ impl Menu {
 impl Ui<'_> {
     /// An open menu, `lag` pixels before its final place.
     pub fn menu(&mut self, m: &Menu, lag: i32) -> Option<MenuEvent> {
+        let (screen, bar) = (self.screen(), self.bar_top());
         let widest = m.items().iter().map(|i| UI.width(&i.label)).max().unwrap_or(0);
-        let (w, h) = ((widest + 44).clamp(164, screen::WIDTH - 12), m.height());
+        let (w, h) = ((widest + 44).clamp(164, screen.w - 12), m.height());
         let r = match m.place {
             Place::Title => Rect::new(6, TITLE - 2, w, h),
-            Place::Corner => Rect::new(screen::WIDTH - 6 - w, BAR_TOP - h - 2, w, h),
+            Place::Corner => Rect::new(screen.w - 6 - w, bar - h - 2, w, h),
         };
-        scrim(&mut self.c);
+        self.scrim();
         let visible = match m.place {
-            Place::Title => Rect::new(0, TITLE - 2, screen::WIDTH, screen::HEIGHT),
-            Place::Corner => Rect::new(0, 0, screen::WIDTH, BAR_TOP),
+            Place::Title => Rect::new(0, TITLE - 2, screen.w, screen.h),
+            Place::Corner => Rect::new(0, 0, screen.w, bar),
         };
         let lag = if m.place == Place::Title { -lag } else { lag };
         let mut out = self.clipped(visible, |ui| ui.slid(lag, |ui| ui.menu_items(m, r)));
@@ -212,7 +218,7 @@ impl Ui<'_> {
                     Some(Err(why)) => self.say(why),
                     None => {}
                 }
-            } else if self.key(Key::Backspace) || self.key(Key::Menu) || self.touched(SCREEN).clicked {
+            } else if self.key(Key::Backspace) || self.key(Key::Menu) || self.touched(screen).clicked {
                 out = Some(MenuEvent::Close);
             }
         }
@@ -262,14 +268,15 @@ impl Ui<'_> {
     }
 }
 
-/// One line above the command bar.
+/// One line above the command bar, or where that would be.
 pub fn draw_toast(c: &mut Canvas<'_>, s: &str) {
-    let w = (UI_BOLD.width(s) + 24).min(screen::WIDTH - 8);
-    let r = Rect::new((screen::WIDTH - w) / 2, BAR_TOP - 32, w, 24);
+    let (width, height) = c.size();
+    let w = (UI_BOLD.width(s) + 24).min(width - 8);
+    let r = Rect::new((width - w) / 2, height - layout::COMMAND_BAR - 32, w, 24);
     c.round(r.inset(-2), 8, Ink::White);
     c.round(r, 6, Ink::Black);
     let (head, dots) = UI_BOLD.fit(s, w - 16);
-    let x = screen::WIDTH / 2 - (UI_BOLD.width(head) + if dots { UI_BOLD.advance('…') } else { 0 }) / 2;
+    let x = width / 2 - (UI_BOLD.width(head) + if dots { UI_BOLD.advance('…') } else { 0 }) / 2;
     c.text_fit(x, r.y + 8, w - 16, s, &UI_BOLD, Ink::White);
 }
 
@@ -328,9 +335,11 @@ impl Ui<'_> {
     /// The symbol sheet over the lower half: what the key caps lack. The
     /// letter shown below a symbol types it.
     pub fn symbols(&mut self, st: &mut Symbols) -> Option<Symbol> {
-        const Y: i32 = 160;
-        let sheet = Rect::new(0, Y, screen::WIDTH, screen::HEIGHT - Y);
-        let cell = |r: usize, i: usize| Rect::new(24 * i as i32 + 1, Y + 6 + 38 * r as i32, 22, 35);
+        let screen = self.screen();
+        // The keys stay together in the middle.
+        let (left, top) = ((screen.w - 240) / 2, screen.h - 160);
+        let sheet = Rect::new(0, top, screen.w, screen.h - top);
+        let cell = |r: usize, i: usize| Rect::new(left + 24 * i as i32 + 1, top + 6 + 38 * r as i32, 22, 35);
         self.set_mode(Mode::Text);
         let mut out = None;
         if let Some(p) = self.press() {
@@ -351,7 +360,7 @@ impl Ui<'_> {
             }
         }
         self.c.fill(sheet, Ink::White);
-        self.c.fill(Rect::new(0, Y, screen::WIDTH, 2), Ink::Black);
+        self.c.fill(Rect::new(0, top, screen.w, 2), Ink::Black);
         for (r, line) in SIGNS.iter().enumerate() {
             for (i, sign) in line.chars().enumerate() {
                 let b = cell(r, i);
@@ -375,7 +384,7 @@ impl Ui<'_> {
             None => {}
         }
         // A tap or a quick movement above the sheet puts it away.
-        let away = Rect::new(0, 0, screen::WIDTH, Y);
+        let away = Rect::new(0, 0, screen.w, top);
         let down = matches!(self.gesture(sheet), Some(Gesture::Drop { swipe: Some(Dir::Down), .. }));
         if out.is_none() && (down || self.touched(away).clicked) {
             self.take();

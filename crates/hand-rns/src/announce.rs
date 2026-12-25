@@ -44,7 +44,8 @@ fn stamped<'a>(address: &'a Address, public: &'a Public, name: &'a NameHash) -> 
 }
 
 /// Work to be done once for a destination. On average 2^25 hashes for
-/// [`Work::ANNOUNCE`]: seconds on a PC, minutes on the device.
+/// [`Work::ANNOUNCE`]: seconds on a PC, a quarter of an hour or more on the device. Hand
+/// out the [`stamp::Job`] and keep the result: it stays valid.
 pub fn stamp_search(identity: &Identity, name: &NameHash, work: Work, rng: &mut impl Random) -> stamp::Search {
     let address = address(name, &identity.hash());
     stamp::Search::new(&stamped(&address, identity.public(), name), work, rng)

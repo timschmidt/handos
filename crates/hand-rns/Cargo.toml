@@ -16,7 +16,8 @@ fast = ["curve25519-dalek/precomputed-tables"]
 aes = { version = "0.9.4", default-features = false, features = ["zeroize"] }
 cbc = { version = "0.2.1", default-features = false }
 curve25519-dalek = { version = "5.1", default-features = false, features = ["zeroize"] }
-ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
+# hazmat: signing with a key that was found by counting, see `Signing`.
+ed25519-dalek = { version = "3", default-features = false, features = ["hazmat", "zeroize"] }
 hkdf = { version = "0.13", default-features = false }
 hmac = { version = "0.13", default-features = false }
 sha2 = { version = "0.11", default-features = false }

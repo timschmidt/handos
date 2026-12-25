@@ -11,16 +11,36 @@ publish = false
 [dependencies]
 hand-ui = { path = "../hand-ui" }
 hand-apps = { path = "../hand-apps" }
+hand-fs = { path = "../hand-fs" }
+hand-books = { path = "../hand-books" }
+hand-image = { path = "../hand-image" }
+hand-stream = { path = "../hand-stream" }
+hand-audio = { path = "../hand-audio", default-features = false }
+hand-recorder = { path = "../hand-recorder" }
+hand-tags = { path = "../hand-tags" }
 hand-pim = { path = "../hand-pim" }
 hand-map = { path = "../hand-map" }
 hand-term = { path = "../hand-term" }
 hand-meshcore = { path = "../hand-meshcore" }
+hand-otp = { path = "../hand-otp" }
+hand-settings = { path = "../hand-settings" }
+hand-ssh = { path = "../hand-ssh", default-features = false }
+hand-vault = { path = "../hand-vault" }
+embassy-futures = "0.1.2"
+embassy-sync = "0.8"
+embedded-io-async = "0.7"
 embedded-storage-async = "0.4.1"
+# Only to cut off the level `trace`, at which `sunset` would write out what
+# is typed and shown.
+log = { version = "0.4", features = ["max_level_debug", "release_max_level_debug"] }
 zeroize = { version = "1.8", default-features = false }
 
+[features]
+# Post-quantum key exchange for SSH; it needs a stack of 55 KB.
+pq = ["hand-ssh/pq"]
+
 [dev-dependencies]
-hand-recorder = { path = "../hand-recorder" }
-hand-vault = { path = "../hand-vault" }
+hand-fs = { path = "../hand-fs", features = ["std"] }
 hand-sim = { path = "../hand-sim", default-features = false }
 
 [lints]

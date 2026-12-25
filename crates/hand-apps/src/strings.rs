@@ -72,6 +72,7 @@ strings! {
     within: &'static str = "in",
     minutes: &'static str = "min",
     hours: &'static str = "h",
+    day_word: &'static str = "day",
     days_word: &'static str = "days",
 
     // Quick panel
@@ -171,6 +172,53 @@ strings! {
     delete_note_head: &'static str = "Delete note",
     delete_note_ask: [&'static str; 2] = ["Delete “", "”? It stays in Trash for 30 days."],
     note_deleted: &'static str = "Note deleted",
+
+    // PIN and passphrase
+    one_moment: &'static str = "One moment…",
+    enter_phrase: &'static str = "Enter passphrase",
+    wrong_phrase: &'static str = "Wrong passphrase",
+    or_recovery: &'static str = "use recovery code",
+    lock_off: &'static str = "Not locked",
+    used_by: &'static str = " · used by ",
+    recovery_word: &'static str = "Recovery code",
+    present_pin: &'static str = "Present PIN",
+    present_phrase: &'static str = "Present passphrase",
+    new_phrase: &'static str = "New passphrase",
+    phrase_too_short: &'static str = "At least 10 characters",
+    wrong_old: &'static str = "That is not the present one",
+    lock_stored: &'static str = "Stored",
+    lock_title: &'static str = "Lock",
+    // The numbers are those of hand-vault's THREATS.md.
+    lock_kinds: [(&'static str, &'static str); 3] = [
+        ("PIN", "Stops whoever finds the device: 24 tries a day. Does not stop whoever copies its memory with a cable: \
+                 6 digits last an hour there, 8 digits days."),
+        ("Passphrase", "Six words, made here. They also withstand whoever has a copy. More to type each time."),
+        ("Nothing", "The vault, private notes and keys lie open."),
+    ],
+    never_sealed: &'static str = "Never sealed, whatever you choose: calendar, contacts, tasks, other notes, settings, \
+                                  maps, and all files on the card.",
+    pin_worth: [&'static str; 5] = [
+        "digits: a copy opens in 40 seconds",
+        "digits: a copy opens in 7 minutes",
+        "digits: a copy opens in an hour",
+        "digits: a copy opens in 11 hours",
+        "digits: a copy opens in days",
+    ],
+    phrase_made: &'static str = "Write these words on paper, then type them.",
+    phrase_own: &'static str = "One of your own is worth far less than its length suggests.",
+    other_words: &'static str = "Others",
+    my_own: &'static str = "My own",
+    words_made_here: &'static str = "Made here",
+    recovery_why: &'static str = "If you forget it, everything that is locked is lost for good. A recovery code on \
+                                  paper opens it then, at once. It does the same for whoever finds the paper and the device.",
+    make_one: &'static str = "Make one",
+    without_it: &'static str = "Without",
+    recovery_write: &'static str = "Write this on paper and keep it away from the device. It is not shown again.",
+    recovery_proof: &'static str = "Then type its last four letters",
+    no_recovery: &'static str = "No new code was made",
+    recovery_type: &'static str = "Type the 28 letters from the paper.",
+    recovery_long: &'static str = "It has 28 letters",
+    wrong_recovery: &'static str = "That is not the recovery code",
 
     // App switcher, PIN, power menu
     enter_pin: &'static str = "Enter PIN",
@@ -333,6 +381,14 @@ strings! {
         (10080, "1 week before"),
     ],
     starts_at: &'static str = "Starts at",
+    // What to open of an event that repeats. A day follows, but for the first.
+    series: &'static str = "Open all of them",
+    only_this: &'static str = "Only",
+    leave_out: &'static str = "Leave out",
+    left_out: &'static str = "Left out",
+    alarms_word: &'static str = "alarms",
+    at_start: &'static str = "start",
+    many_alarms: &'static str = "Four alarms are the most",
     no_alarm: &'static str = "None",
     before: &'static str = "before",
     all_day: &'static str = "All day",
@@ -389,6 +445,7 @@ strings! {
     mesh_nodes: &'static str = "Mesh nodes",
     node_tabs: [&'static str; 3] = ["Heard", "Map", "Channels"],
     node_kinds: [&'static str; 5] = ["Companion", "Repeater", "Room server", "Sensor", "Unknown"],
+    unknown_distance: &'static str = "distance not known",
     no_position: &'static str = "no position",
     compass: [&'static str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"],
     nets: [&'static str; 3] = ["MeshCore", "Reticulum", "SMS"],
@@ -441,7 +498,7 @@ strings! {
     end_call: &'static str = "End call",
     note_word: &'static str = "Note",
 
-    no_position_yet: &'static str = "No position yet",
+    no_position_yet: &'static str = "No position from GPS yet",
 
     // Maps
     no_maps: &'static str = "No maps",
@@ -495,6 +552,35 @@ strings! {
     no_hosts: &'static str = "No hosts",
     no_hosts_why: &'static str = "Computers that you reach\nby SSH are listed here.",
     connecting: &'static str = "Connecting",
+    ssh_no_way: &'static str = "No way to this address",
+    ssh_bad_host: &'static str = "The address or user is not usable",
+    ssh_says: &'static str = "Host:",
+    // In the order of `hand_system::ssh::why`.
+    ssh_errors: [&'static str; 9] = [
+        "The connection broke",
+        "The host does not answer",
+        "The connection is dead",
+        "The host refused the login",
+        "The host key is wrong",
+        "The host speaks another SSH",
+        "The host refuses a shell",
+        "No random numbers",
+        "Damaged data",
+    ],
+    connect_again: &'static str = "Connect again",
+    enter_again: &'static str = "Closed · Enter connects again",
+    new_host_word: &'static str = "New host",
+    edit_host: &'static str = "Edit host",
+    delete_host: &'static str = "Delete host",
+    host_deleted: &'static str = "Host deleted",
+    too_many_hosts: &'static str = "No room for more hosts",
+    host_fields: [&'static str; 6] = ["Name", "Address", "Port", "User", "Log in by", "Command"],
+    address_hint: &'static str = "Name or number",
+    command_hint: &'static str = "The usual shell",
+    by_key: &'static str = " · key",
+    by_password: &'static str = " · password",
+    key_word: &'static str = "Key",
+    login_note: &'static str = "The password is asked for each time. It is also asked for if the host does not take the key.",
     link_closed: &'static str = "Connection closed",
     disconnect: &'static str = "Disconnect",
     on_its_side: &'static str = "On its side",
@@ -508,6 +594,7 @@ strings! {
     type_key_end: &'static str = "To accept it, type its last 6 characters",
     other_key: &'static str = "These are others",
     replace: &'static str = "Replace",
+    password_wrong: &'static str = "The host did not take it. ",
     password_for: &'static str = "Password for",
     host_asks: &'static str = "asks",
     host_words: &'static str = "The host’s own words:",
@@ -521,6 +608,11 @@ strings! {
     empty_folder: &'static str = "Empty folder",
     system_file: &'static str = "HandOS needs this file",
     file_deleted: &'static str = "File deleted",
+    reading_folder: &'static str = "Reading…",
+    card_missing: &'static str = "Files on a card show up here\nonce there is one.",
+    card_bad: &'static str = "The card cannot be read",
+    card_bad_why: &'static str = "Take it out and put it in again.\nIf that does not help, copy its\nfiles with a computer.",
+    more_items: &'static str = "The first",
     no_app_for_it: &'static str = "No app opens this file",
     copy: &'static str = "Copy",
     tape: &'static str = "Clear tape",
@@ -553,6 +645,34 @@ strings! {
     vault_closed: &'static str = "The vault is locked",
     vault_closed_why: &'static str = "The PIN opens it.",
     unlock_word: &'static str = "Unlock",
+    no_secrets: [&'static str; 3] = ["No codes", "No logins", "No keys"],
+    no_secrets_why: &'static str = "“New” adds the first one.",
+    new_secrets: [&'static str; 5] = ["New code", "New login", "New key", "New note", "New card"],
+    new_secret_note: &'static str = "New secret note",
+    // In the order of `Piece`.
+    secret_fields: [&'static str; 7] = ["Title", "User", "Password", "Address", "Code", "Notes", "Key"],
+    otp_hint: &'static str = "Its secret, or otpauth:…",
+    bad_otp: &'static str = "That is not the secret of a code",
+    needs_title: &'static str = "It needs a title",
+    no_title: &'static str = "Without a title",
+    for_server: &'static str = "Goes into ~/.ssh/authorized_keys",
+    key_made_here: &'static str = "The key is made in the device and stays in the vault. Only its public half goes to a server.",
+    show_word: &'static str = "Show",
+    hide_word: &'static str = "Hide",
+    delete_secret: &'static str = "Delete entry",
+    delete_secret_ask: [&'static str; 2] = ["Delete “", "”? Undo is possible for a moment only."],
+    secret_deleted: &'static str = "Entry deleted",
+    new_password: &'static str = "New password",
+    words_word: &'static str = "Words",
+    length_word: &'static str = "Length",
+    classes: [&'static str; 3] = ["A–Z", "0–9", "!#%"],
+    bits_word: &'static str = "bits",
+    strengths: [&'static str; 4] = [
+        "For things that do not matter",
+        "Enough where tries are slow",
+        "Good for a login",
+        "Beyond anybody’s reach",
+    ],
     sensors: &'static str = "Sensors",
     sensor_tabs: [&'static str; 4] = ["Motion", "Steps", "Light", "Radio"],
     sensor_lines: [[&'static str; 3]; 4] =
@@ -576,6 +696,11 @@ strings! {
     recorder: &'static str = "Recorder",
     left_on_card: &'static str = "Left on card:",
     record: &'static str = "Record",
+    recording: &'static str = "Recording",
+    no_takes: &'static str = "No recordings",
+    take_deleted: &'static str = "Recording deleted",
+    card_full: &'static str = "The card is full",
+    card_unwritten: &'static str = "The card cannot be written",
     mark: &'static str = "Mark",
     marks: [&'static str; 2] = ["1 mark", "marks"],
     in_note: &'static str = "in the note",
@@ -583,13 +708,39 @@ strings! {
     read: &'static str = "Read",
     new_book: &'static str = "New",
     last_read: &'static str = "Last read",
+    by_title: &'static str = "By title",
+    no_books: &'static str = "No books",
+    no_books_why: &'static str = "Put them into the folder Books\nof the card: EPUB, FB2, text\nand Markdown.",
+    no_books_card: &'static str = "The books are on the card.",
+    looking_for_books: &'static str = "Looking for books",
+    books_found: [&'static str; 2] = ["1 book found", "books found"],
+    books_again: &'static str = "Look for books again",
+    books_whole_card: &'static str = "Look on the whole card",
+    opening_book: &'static str = "Getting the book ready",
+    opening_book_why: &'static str = "This happens once.",
+    bad_book: &'static str = "This book cannot be read",
+    bad_book_why: &'static str = "It may be damaged or protected.",
+    contents: &'static str = "Contents",
+    bookmarks: &'static str = "Bookmarks",
+    add_bookmark: &'static str = "Bookmark this page",
+    bookmarked: &'static str = "Bookmark set",
+    many_bookmarks: &'static str = "Twelve bookmarks are the most",
+    bookmark_gone: &'static str = "Bookmark deleted",
+    no_contents: &'static str = "No chapters",
+    no_bookmarks: &'static str = "No bookmarks",
+    no_bookmarks_why: &'static str = "The menu of the page sets one.",
     page: &'static str = "Page",
     left_in_chapter: &'static str = "min left in chapter",
     first_page: &'static str = "This is the first page",
     last_page: &'static str = "This is the last page",
     pictures: &'static str = "Pictures",
     no_pictures: &'static str = "No pictures",
-    no_pictures_why: &'static str = "Pictures on the card show up here.",
+    no_pictures_why: &'static str = "Those in the folders Pictures and\nDCIM on the card show up here.",
+    no_pictures_card: &'static str = "The pictures are on the card.",
+    looking_for_pictures: &'static str = "Looking for pictures",
+    pictures_found: [&'static str; 2] = ["1 picture found", "pictures found"],
+    opening_picture: &'static str = "Opening the picture",
+    bad_picture: &'static str = "This picture cannot be shown",
     picture_deleted: &'static str = "Picture deleted",
 
     weekdays: [&'static str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
@@ -664,7 +815,7 @@ impl Strings {
         match minutes {
             0..60 => hand_ui::text!("{minutes} {}", self.minutes),
             60..1440 => hand_ui::text!("{} {}", minutes / 60, self.hours),
-            _ => hand_ui::text!("{} {}", minutes / 1440, self.days_word),
+            d => self.days(d / 1440).as_str().into(),
         }
     }
 
@@ -674,20 +825,37 @@ impl Strings {
         self.repeats.get(r as usize).copied().unwrap_or("")
     }
 
-    /// "15 min before"
+    /// "15 min before", "15 min, 1 day before"
     #[must_use]
-    pub fn alarm_text(&self, a: Option<u16>) -> Str<24> {
-        let Some(m) = a else { return self.no_alarm.into() };
-        match self.alarms.iter().find(|x| x.0 == m) {
-            Some((_, s)) => (*s).into(),
-            None => hand_ui::text!("{} {}", self.duration(m.into()), self.before),
+    pub fn alarm_text(&self, all: &[u16]) -> Str<64> {
+        if all.is_empty() {
+            return self.no_alarm.into();
         }
+        if let [m] = all
+            && let Some((_, s)) = self.alarms.iter().find(|x| x.0 == *m)
+        {
+            return (*s).into();
+        }
+        let mut s = Str::new();
+        for (i, m) in all.iter().enumerate() {
+            let sep = if i > 0 { ", " } else { "" };
+            _ = match m {
+                0 => write!(s, "{sep}{}", self.at_start),
+                m => write!(s, "{sep}{}", self.duration(u32::from(*m))),
+            };
+        }
+        _ = write!(s, " {}", self.before);
+        s
     }
 
     /// "1 try left", "5 people": the first form for one, else with a number.
     #[must_use]
     pub fn count(&self, n: usize, forms: [&'static str; 2]) -> Str<24> {
         if n == 1 { forms[0].into() } else { hand_ui::text!("{n} {}", forms[1]) }
+    }
+
+    fn days(&self, n: u32) -> Str<16> {
+        hand_ui::text!("{n} {}", if n == 1 { self.day_word } else { self.days_word })
     }
 
     /// "49 min", "5 h", "5 days 4 h"
@@ -699,7 +867,8 @@ impl Strings {
             (0, 0) => write!(s, "{m} {}", self.minutes),
             (0, _) if m == 0 => write!(s, "{h} {}", self.hours),
             (0, _) => write!(s, "{h} {} {m} {}", self.hours, self.minutes),
-            _ => write!(s, "{d} {} {h} {}", self.days_word, self.hours),
+            _ if h == 0 => write!(s, "{}", self.days(d)),
+            _ => write!(s, "{} {h} {}", self.days(d), self.hours),
         };
         s
     }

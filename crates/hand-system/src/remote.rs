@@ -4,19 +4,25 @@
 //! the bytes, SSH or a cable, takes a [`Wish`] from [`Remote::take_wish`] and
 //! tells with [`Remote::set_link`] how it goes. While the link is open it
 //! passes what arrives to [`Remote::feed`] and sends what is in
-//! [`Remote::outgoing`].
+//! [`Remote::outgoing`]. For SSH, [`Remote::exchange`] does all that.
 
-use hand_apps::services::{Console, Host, HostState, Link};
+use crate::hosts::{Hosts, Saved};
+use crate::ssh::{Answer, Line, Target};
+use core::fmt;
+use embassy_sync::blocking_mutex::raw::RawMutex;
+use hand_apps::services::{Console, Host, HostForm, HostState, Link};
 use hand_term::{
-    Cell, CursorLook, F4X8, F6X12, Key as TermKey, Look, Marked, Memory, Mods, Rows, Surface, Terminal, cells_for,
+    Cell, CursorLook, F4X8, F6X12, Key as TermKey, Look, Marked, Memory, Mods, Rows, Surface, Terminal, Unit, cells_for,
 };
-use hand_ui::{Canvas, Key, Str};
+use hand_ui::{Canvas, Key, Str, text};
+use zeroize::{Zeroize, Zeroizing};
 
 /// Upright, 6 by 12 pixels each.
 pub const UPRIGHT: (usize, usize) = (40, 21);
 /// On its side, 4 by 8 pixels each.
 pub const WIDE: (usize, usize) = (80, 28);
-pub const HOSTS: usize = 16;
+/// What is no SSH host: a cable, a program.
+const PLAIN: usize = 2;
 /// Characters of a changed key that must be typed.
 const PROOF: usize = 6;
 /// Bytes that wait to be sent; the largest paste.
@@ -48,14 +54,16 @@ impl Paper {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Wish {
     /// Leave whatever there is and go to this host. The size is in
-    /// [`Console::console_size`].
+    /// [`Console::console_size`]. Those behind the last SSH host are the
+    /// ones of [`Remote::set_plain`].
     Open(usize),
     /// [`Link::NewKey`] was compared and is right.
     Trust,
     /// The key of [`Link::ChangedKey`] was typed off the screen.
     Replace,
-    /// The answer to [`Link::Password`] or [`Link::Question`].
-    Answer(Str<64>),
+    /// [`Remote::answer`] has the answer to [`Link::Password`] or
+    /// [`Link::Question`].
+    Answer,
     /// Columns and rows are others now.
     Resize(usize, usize),
     Close,
@@ -75,7 +83,8 @@ impl Surface for Ink<'_, '_> {
 /// See the [module's](self) description.
 pub struct Remote<'m> {
     term: Terminal<'m>,
-    hosts: [Option<Host>; HOSTS],
+    pub hosts: Hosts,
+    plain: [Option<Host>; PLAIN],
     /// The one that the link is or was with.
     host: usize,
     link: Link,
@@ -83,6 +92,8 @@ pub struct Remote<'m> {
     out: [u8; OUT],
     waiting: usize,
     wish: Option<Wish>,
+    /// Wiped as soon as it was read.
+    answer: Answer,
     /// The size to tell after the present wish.
     resized: bool,
 }
@@ -94,26 +105,81 @@ impl<'m> Remote<'m> {
         let Ok(term) = Terminal::new(memory, UPRIGHT.0, UPRIGHT.1) else { unreachable!("the cells are for more") };
         Self {
             term,
-            hosts: [None; HOSTS],
+            hosts: Hosts::default(),
+            plain: [None; PLAIN],
             host: 0,
             link: Link::Closed(Str::new()),
             wide: false,
             out: [0; OUT],
             waiting: 0,
             wish: None,
+            answer: Str::new(),
             resized: false,
         }
     }
 
-    /// The hosts in the order of the list; those after [`HOSTS`] are left out.
-    pub fn set_hosts(&mut self, all: impl IntoIterator<Item = Host>) {
-        self.hosts = [None; HOSTS];
-        self.hosts.iter_mut().zip(all).for_each(|(to, h)| *to = Some(h));
+    /// Two at most that need no SSH. They stand behind the others.
+    pub fn set_plain(&mut self, all: impl IntoIterator<Item = Host>) {
+        self.plain = [None; PLAIN];
+        self.plain.iter_mut().zip(all).for_each(|(to, h)| *to = Some(h));
+    }
+
+    /// Hands over the answer of [`Wish::Answer`], once.
+    pub fn answer(&mut self, f: impl FnOnce(&str)) {
+        f(&self.answer);
+        self.answer.wipe();
+    }
+
+    /// Brings everything both ways between the screens and an SSH connection.
+    /// `seed` finds the SSH key with a number of the vault. True if there is
+    /// something else to see.
+    pub fn exchange<M: RawMutex>(
+        &mut self,
+        line: &Line<M>,
+        seed: impl FnOnce(u32) -> Option<Zeroizing<[u8; 32]>>,
+    ) -> bool {
+        match self.take_wish() {
+            Some(Wish::Open(i)) => {
+                let Some(h) = self.hosts.get(i) else {
+                    // No SSH: whoever carries that must have taken the wish.
+                    self.set_link(Link::Closed(Str::new()));
+                    return true;
+                };
+                let HostForm { address, port, user, key, command, .. } = h.form;
+                let known = self.hosts.known(&address, port);
+                let seed = key.and_then(seed);
+                line.open(Target { address, port, user, command, known, seed, size: self.console_size() });
+            }
+            Some(Wish::Answer) => self.answer(|a| line.answer(a)),
+            Some(w) => line.wish(w),
+            None => {}
+        }
+        if self.waiting > 0 {
+            let n = line.typed(self.outgoing());
+            self.sent(n);
+        }
+        let mut news = false;
+        line.shown(|b| news |= self.feed(b));
+        if let (Some(key), Some(h)) = (line.learned(), self.hosts.get(self.host)) {
+            let (address, port) = (h.form.address, h.form.port);
+            self.hosts.learn(&address, port, key);
+        }
+        if let Some(l) = line.link() {
+            self.set_link(l);
+            news = true;
+        }
+        news
     }
 
     pub fn take_wish(&mut self) -> Option<Wish> {
         let (columns, rows) = self.console_size();
         self.wish.take().or_else(|| core::mem::take(&mut self.resized).then_some(Wish::Resize(columns, rows)))
+    }
+
+    /// What [`Remote::take_wish`] would give.
+    #[must_use]
+    pub fn wish(&self) -> Option<Wish> {
+        self.wish
     }
 
     /// How the connection goes. The screens should hear of it.
@@ -150,7 +216,16 @@ impl<'m> Remote<'m> {
     pub fn sent(&mut self, n: usize) {
         let n = n.min(self.waiting);
         self.out.copy_within(n..self.waiting, 0);
+        // It may have been a password.
+        self.out[self.waiting - n..self.waiting].zeroize();
         self.waiting -= n;
+    }
+
+    /// The column and row at a pixel of the picture.
+    fn cell_at(&self, x: i32, y: i32) -> (usize, usize) {
+        let ((w, h), (columns, rows)) = (if self.wide { (4, 8) } else { (6, 12) }, self.console_size());
+        let at = |v: i32, size, end: usize| usize::try_from(v / size).unwrap_or(0).min(end - 1);
+        (at(x, w, columns), at(y, h, rows))
     }
 
     /// Row `y` of the view as text.
@@ -161,6 +236,13 @@ impl<'m> Remote<'m> {
         let mut s = Str::new();
         row.cells().iter().filter(|c| !c.is_spacer()).for_each(|c| s.push(c.ch()));
         s
+    }
+
+    /// Goes to `self.host`.
+    fn start(&mut self) {
+        self.sent(usize::MAX);
+        self.link = Link::Connecting;
+        (self.wish, self.resized) = (Some(Wish::Open(self.host)), false);
     }
 
     fn press(&mut self, key: TermKey, mods: Mods) {
@@ -176,20 +258,107 @@ impl<'m> Remote<'m> {
 
 impl Console for Remote<'_> {
     fn host(&self, i: usize) -> Option<Host> {
-        let mut h = (*self.hosts.get(i)?)?;
+        let mut h = match self.hosts.get(i) {
+            Some(Saved { form: f, .. }) => {
+                let port: Str<8> = if f.port == 22 { Str::new() } else { text!(":{}", f.port) };
+                let known = self.hosts.known(&f.address, f.port).is_some();
+                let name = if f.name.is_empty() { f.address.as_str().into() } else { f.name };
+                let state = if known { HostState::Known } else { HostState::New };
+                Host { name, detail: text!("{}@{}{port}", f.user, f.address), state }
+            }
+            None => (*self.plain.get(i.checked_sub(self.hosts.len())?)?)?,
+        };
         if i == self.host && self.link == Link::Open {
             h.state = HostState::Connected;
         }
         Some(h)
     }
+    fn host_form(&self, i: usize) -> Option<HostForm> {
+        self.hosts.get(i).map(|h| h.form)
+    }
+    fn set_host(&mut self, i: usize, h: &HostForm) -> bool {
+        // A plain host moves on by one when another comes before it.
+        let new = i >= self.hosts.len();
+        let done = self.hosts.set(i, h);
+        if done && new && self.host + 1 >= self.hosts.len() {
+            self.host += 1;
+        }
+        done
+    }
+    fn trash_host(&mut self, i: usize) {
+        if self.hosts.get(i).is_none() {
+            return;
+        }
+        if i == self.host && !matches!(self.link, Link::Closed(_)) {
+            self.disconnect();
+        }
+        self.hosts.trash(i);
+        self.host -= usize::from(i < self.host);
+    }
+    fn restore_host(&mut self) {
+        let at = self.host;
+        let before = self.hosts.get(at).map(|h| h.form);
+        self.hosts.restore();
+        // It may have come in before the one in use.
+        self.host += usize::from(self.hosts.get(at).map(|h| h.form) != before);
+    }
+    fn host_in_use(&self) -> Option<usize> {
+        self.host(self.host).map(|_| self.host)
+    }
+    fn reconnect(&mut self) {
+        if self.host(self.host).is_some() {
+            // Out of an editor that is gone, and to a line of its own; what
+            // was read before stays.
+            self.term.feed(b"\x1b[?1049l\x1b[!p\r\n");
+            self.term.clear_replies();
+            self.term.view_end();
+            self.start();
+        }
+    }
+    fn mark_console(&mut self, x: i32, y: i32, begin: bool) {
+        let (column, row) = self.cell_at(x, y);
+        if begin {
+            self.term.select(row, column, Unit::Word);
+        } else {
+            self.term.select_to(row, column);
+        }
+    }
+    fn unmark_console(&mut self) {
+        self.term.clear_selection();
+    }
+    fn copy_console(&self, out: &mut dyn fmt::Write) {
+        // Its method wants to know the size of what it writes to.
+        struct Out<'a>(&'a mut dyn fmt::Write);
+        impl fmt::Write for Out<'_> {
+            fn write_str(&mut self, s: &str) -> fmt::Result {
+                self.0.write_str(s)
+            }
+        }
+        if self.term.has_selection() {
+            _ = self.term.copy_selection(&mut Out(out));
+            return;
+        }
+        // Empty rows at the end are no text.
+        let mut empty = 0;
+        for y in 0..self.console_size().1 {
+            let row = self.row_text(y);
+            let row = row.trim_end();
+            empty += usize::from(row.is_empty());
+            if !row.is_empty() {
+                (0..empty).for_each(|_| _ = out.write_char('\n'));
+                _ = write!(out, "{row}");
+                empty = 1;
+            }
+        }
+    }
     fn connect(&mut self, i: usize) {
-        if self.hosts.get(i).is_some_and(Option::is_some) {
+        if self.host(i).is_some() {
             // Nothing of the last host stays, not even what was typed there.
             self.term.feed(b"\x1bc");
             self.term.clear_history();
             self.term.clear_replies();
-            (self.host, self.waiting, self.link) = (i, 0, Link::Connecting);
-            (self.wish, self.resized) = (Some(Wish::Open(i)), false);
+            self.host = i;
+            self.start();
         }
     }
     fn link(&self) -> Link {
@@ -210,8 +379,10 @@ impl Console for Remote<'_> {
         same
     }
     fn answer_host(&mut self, answer: &str) {
-        if matches!(self.link, Link::Password | Link::Question { .. }) {
-            (self.wish, self.link) = (Some(Wish::Answer(answer.into())), Link::Connecting);
+        if matches!(self.link, Link::Password { .. } | Link::Question { .. }) {
+            self.answer.wipe();
+            self.answer.push_str(answer);
+            (self.wish, self.link) = (Some(Wish::Answer), Link::Connecting);
         }
     }
     fn disconnect(&mut self) {
@@ -221,7 +392,7 @@ impl Console for Remote<'_> {
         let title = self.term.title();
         // Before the shell is open, a title could only be a trick.
         if title.is_empty() || self.link != Link::Open {
-            return self.hosts[self.host].map_or(Str::new(), |h| h.name.as_str().into());
+            return self.host(self.host).map_or(Str::new(), |h| h.name.as_str().into());
         }
         title.into()
     }

@@ -7,7 +7,9 @@
 //! - [`identity`]: keys, signatures, encryption to a destination. [`stamp`]: proof of work.
 //! - [`announce`], [`path`]: finding others and being found.
 //! - [`link`], [`request`], [`resource`], [`channel`]: everything over a link.
-//! - [`lxmf`]: messages. [`node`]: the parts put together for an end device.
+//! - [`lxmf`]: messages. [`post`]: leaving them with a node that keeps them, and collecting ours.
+//! - [`node`]: the parts put together for an end device.
+//! - [`relay`]: carrying traffic for others. Optional, and off unless you use it.
 //!
 //! The crate allocates nothing and does no I/O. Time in milliseconds, unix
 //! time, random bytes and received packets come from the caller; packets to
@@ -27,6 +29,8 @@ pub mod msgpack;
 pub mod node;
 pub mod packet;
 pub mod path;
+pub mod post;
+pub mod relay;
 pub mod request;
 pub mod resource;
 pub mod stamp;

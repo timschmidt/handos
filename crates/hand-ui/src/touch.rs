@@ -52,6 +52,33 @@ pub enum Gesture {
     PinchEnd,
 }
 
+impl Gesture {
+    /// The same as somebody sees it who holds the screen, `height` pixels
+    /// high, like [`Sideways`](crate::Sideways).
+    #[must_use]
+    pub fn turned(self, height: i32) -> Self {
+        let point = |p: Point| Point { x: height - 1 - p.y, y: p.x };
+        let dir = |d| match d {
+            Dir::Up => Dir::Right,
+            Dir::Right => Dir::Down,
+            Dir::Down => Dir::Left,
+            Dir::Left => Dir::Up,
+        };
+        match self {
+            Self::Down(p) => Self::Down(point(p)),
+            Self::Tap(p) => Self::Tap(point(p)),
+            Self::Hold(p) => Self::Hold(point(p)),
+            Self::Lift(p) => Self::Lift(point(p)),
+            Self::Drag { from, at, dx, dy, held } => {
+                Self::Drag { from: point(from), at: point(at), dx: -dy, dy: dx, held }
+            }
+            Self::Drop { from, at, swipe } => Self::Drop { from: point(from), at: point(at), swipe: swipe.map(dir) },
+            Self::Pinch { at, dx, dy, scale } => Self::Pinch { at: point(at), dx: -dy, dy: dx, scale },
+            Self::Cancel | Self::PinchEnd => self,
+        }
+    }
+}
+
 /// Up to two gestures that came out of one report.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Gestures([Option<Gesture>; 2]);
@@ -264,6 +291,24 @@ mod tests {
     fn tap_with_a_trembling_finger() {
         let a = p(50, 60);
         assert_eq!(play(&[(0, &[a]), (20, &[p(54, 57)]), (90, &[])]), [Gesture::Down(a), Gesture::Tap(a)]);
+    }
+
+    /// A finger that follows what is drawn sideways stays on it.
+    #[test]
+    fn turned_gestures_follow_the_turned_picture() {
+        let mut words = [u32::MAX; crate::WORDS];
+        let mut panel = crate::Panel(&mut words);
+        crate::Canvas::new(&mut crate::Sideways::new(&mut panel))
+            .fill(crate::Rect::new(300, 7, 1, 1), crate::Ink::Black);
+        let black = |x, y| crate::Surface::read(&panel, x, y) >> 31 != 0;
+        let at = (0..320).flat_map(|y| (0..240).map(move |x| Point { x, y })).find(|p| black(p.x, p.y)).unwrap();
+        assert_eq!(Gesture::Tap(at).turned(320), Gesture::Tap(Point { x: 300, y: 7 }));
+        let next = Point { x: at.x + 2, y: at.y - 5 };
+        let drag = Gesture::Drag { from: at, at: next, dx: 2, dy: -5, held: false }.turned(320);
+        let to = Point { x: 305, y: 9 };
+        assert_eq!(drag, Gesture::Drag { from: Point { x: 300, y: 7 }, at: to, dx: 5, dy: 2, held: false });
+        let drop = Gesture::Drop { from: at, at: next, swipe: Some(Dir::Up) }.turned(320);
+        assert_eq!(drop, Gesture::Drop { from: Point { x: 300, y: 7 }, at: to, swipe: Some(Dir::Right) });
     }
 
     #[test]

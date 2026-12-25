@@ -1,0 +1,188 @@
+//! The lock of the device, and what lies in the vault behind it.
+
+use core::fmt;
+use hand_ui::{Str, TextBuf};
+
+/// What the PIN opens.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Lock {
+    Device,
+    Vault,
+    Notes,
+}
+
+/// What wrong PINs have led to.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Tries {
+    /// Wrong tries since the last right one.
+    pub wrong: u32,
+    /// Seconds until the next one is taken; it grows with each.
+    pub wait: u32,
+}
+
+/// With [`Pref::EraseVault`](super::Pref::EraseVault), so many wrong tries
+/// erase what is locked.
+pub const ERASE_AFTER: u32 = 10;
+
+/// What opens the device.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum LockStyle {
+    /// Nothing is needed, and nothing is safe.
+    #[default]
+    Off,
+    Pin,
+    Phrase,
+}
+
+/// What became of the last code: a PIN, a passphrase or a recovery code.
+/// Comparing one takes about a second, on purpose.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Check {
+    #[default]
+    None,
+    /// The screens hear of the end by
+    /// [`Notice::Changed`](crate::Notice::Changed).
+    Busy,
+    Right,
+    /// Also while there is a wait, when no try is taken.
+    Wrong,
+    /// Not compared, for example because the flash fails.
+    Failed,
+}
+
+/// Room for a passphrase.
+pub const LONGEST_CODE: usize = 128;
+
+/// The kinds of things in the vault. The first three are its tabs.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SecretKind {
+    /// One-time codes.
+    Code,
+    #[default]
+    Login,
+    /// SSH keys.
+    Key,
+    /// These two are listed with the logins.
+    Note,
+    Card,
+}
+
+impl SecretKind {
+    /// Where it is listed.
+    #[must_use]
+    pub fn tab(self) -> usize {
+        match self {
+            Self::Code => 0,
+            Self::Key => 2,
+            _ => 1,
+        }
+    }
+}
+
+/// What a list shows of an entry. The secret itself is never listed.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Secret {
+    pub id: u32,
+    pub kind: SecretKind,
+    pub title: Str<48>,
+    pub sub: Str<48>,
+}
+
+/// A part of an entry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Piece {
+    Title,
+    User,
+    Password,
+    Address,
+    /// For a one-time code: the address in the QR code, or the secret alone.
+    /// It can be written, not read.
+    Otp,
+    Notes,
+    /// The line for a server's `authorized_keys`.
+    PublicKey,
+}
+
+/// A one-time code.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Code {
+    pub digits: Str<12>,
+    /// Seconds that it stays valid, and that it is valid in all.
+    pub left: u8,
+    pub period: u8,
+}
+
+/// Why an entry was not stored.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NotKept {
+    NoTitle,
+    /// The secret of a one-time code is not one.
+    BadOtp,
+    /// The store is full or fails, or the vault has been locked meanwhile.
+    Failed,
+}
+
+/// What a new password is made of.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Recipe {
+    /// Words, or characters.
+    pub words: bool,
+    pub length: u8,
+    /// Besides small letters.
+    pub capitals: bool,
+    pub digits: bool,
+    pub signs: bool,
+}
+
+pub trait Vault {
+    fn is_open(&self, l: Lock) -> bool;
+    fn close(&mut self, l: Lock);
+    fn lock_style(&self) -> LockStyle;
+    /// Compares a code; [`Vault::check`] says how it went. If it is right,
+    /// `l` is open.
+    fn try_code(&mut self, l: Lock, code: &str);
+    fn check(&self) -> Check;
+    /// The answer was seen.
+    fn end_check(&mut self);
+    fn tries(&self) -> Tries;
+    /// Sets another code if `old` is the present one. With `recovery` there
+    /// is then a new [`Vault::recovery`] code too.
+    fn set_code(&mut self, old: &str, style: LockStyle, new: &str, recovery: bool);
+    fn has_recovery(&self) -> bool;
+    /// A new recovery code; the one before stops working.
+    fn make_recovery(&mut self, code: &str);
+    /// The new recovery code, until [`Vault::forget_recovery`]: "ABCD-…",
+    /// seven groups.
+    fn recovery(&self) -> Str<34>;
+    fn forget_recovery(&mut self);
+    /// Opens with the recovery code and sets another code. Works at once,
+    /// however many wrong tries there were.
+    fn recover(&mut self, written: &str, style: LockStyle, new: &str);
+
+    /// How many entries a tab of the vault has; none while it is closed.
+    fn secrets(&self, tab: usize) -> usize;
+    fn secret(&self, tab: usize, i: usize) -> Option<Secret>;
+    fn secret_by_id(&self, id: u32) -> Option<Secret>;
+    /// The code of an entry that has one, now.
+    fn code(&self, id: u32) -> Option<Code>;
+    /// Writes a part of an entry. Not wiped by itself: see
+    /// [`Cx::copy_secret`](crate::Cx::copy_secret) and [`Str::wipe`].
+    fn reveal(&self, id: u32, what: Piece, out: &mut dyn fmt::Write);
+    /// Takes the texts of an entry, or of a new one for 0, for editing.
+    fn edit_secret(&mut self, id: u32, kind: SecretKind);
+    fn secret_draft(&mut self, what: Piece) -> Option<&mut dyn TextBuf>;
+    /// Stores what is being edited and returns its id.
+    ///
+    /// # Errors
+    /// Nothing is lost: the texts stay for another try.
+    fn keep_draft(&mut self) -> Result<u32, NotKept>;
+    fn drop_draft(&mut self);
+    fn trash_secret(&mut self, id: u32);
+    fn restore_secret(&mut self, id: u32);
+    /// A new password; empty if there are no random numbers.
+    fn make_password(&mut self, r: &Recipe) -> Str<108>;
+    /// How hard it is to guess, in bits.
+    fn strength(&self, r: &Recipe) -> u32;
+    /// A new SSH key of that name, stored. Its id.
+    fn make_key(&mut self, name: &str) -> Option<u32>;
+}

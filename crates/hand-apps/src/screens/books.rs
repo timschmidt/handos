@@ -1,11 +1,13 @@
-//! `72b-books` and `72-reader`.
+//! `72b-books`, `72-reader`, and the contents of a book.
 
 use super::Id;
-use super::parts::{restore_list, save_list};
-use crate::screen::{Cx, Nav, Resume, Screen};
-use hand_ui::font::{READ, READ_BOLD, SMALL, UI_BOLD};
+use super::parts::{choose, restore_list, save_list};
+use crate::screen::{Cx, Message, Nav, Resume, Screen};
+use crate::services::{BookState, Listing};
+use hand_ui::font::{READ, READ_BOLD, SMALL, UI, UI_BOLD};
 use hand_ui::{
-    BAR_TOP, Button, CONTENT, Dir, Gesture, Ink, Key, ListEvent, ListState, Rect, Str, Ui, draw_progress, icons, text,
+    BAR_TOP, Button, CONTENT, Dir, Gesture, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_progress,
+    draw_row, icons, text,
 };
 
 #[derive(Default)]
@@ -13,7 +15,14 @@ pub struct Books {
     list: ListState,
 }
 
+const AGAIN: u16 = 0;
+const WHOLE_CARD: u16 = 1;
+
 impl Screen for Books {
+    fn open(&mut self, cx: &mut Cx<'_>, _: u32) {
+        cx.sys.find_books(None);
+    }
+
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         ui.title(s.reader);
@@ -34,13 +43,34 @@ impl Screen for Books {
                 c.dots(8, r.bottom() - 1, 224, Ink::Black);
             }
         });
+        if let Listing::Looking(n) = cx.sys.book_list() {
+            ui.empty(&icons::APP_READER, s.looking_for_books, &s.count(n.into(), s.books_found), None);
+        } else if count == 0 {
+            let card = cx.sys.book_list() != Listing::NoCard;
+            let (head, lines) = if card { (s.no_books, s.no_books_why) } else { (s.no_card, s.no_books_card) };
+            ui.empty(if card { &icons::APP_READER } else { &icons::CARD_64 }, head, lines, None);
+        }
         let mut bar = ui.bar();
         let read = bar.left(s.read) || matches!(event, Some(ListEvent::Open(_)));
-        if bar.left(Button::only(&icons::FIND)) | bar.pop(s.last_read) {
+        if bar.left(Button::only(&icons::FIND))
+            | bar.pop(if cx.sys.books_by_title() { s.by_title } else { s.last_read })
+        {
             cx.toast(s.not_yet);
         }
         if read && count > 0 {
             return Nav::Go(Id::Page, self.list.sel() as u32);
+        }
+        Nav::Stay
+    }
+
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        m.item(cx.s.books_again, 'R', AGAIN).item(cx.s.books_whole_card, 'W', WHOLE_CARD);
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        if let Message::Command(c) = m {
+            cx.sys.find_books(Some(c == WHOLE_CARD));
+            self.list = ListState::new();
         }
         Nav::Stay
     }
@@ -69,6 +99,18 @@ impl Screen for Page {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         ui.title(&self.title);
+        match cx.sys.book_state() {
+            BookState::Ready => {}
+            BookState::Opening(percent) => {
+                ui.empty(&icons::APP_READER, s.opening_book, s.opening_book_why, None);
+                draw_progress(&mut ui.c, Rect::new(40, 200, 160, 9), percent.into(), 100);
+                return Nav::Stay;
+            }
+            BookState::Failed => {
+                ui.empty(&icons::ALERT, s.bad_book, s.bad_book_why, None);
+                return Nav::Stay;
+            }
+        }
         let mut by = match ui.press().map(|p| p.key) {
             Some(Key::Char(' ') | Key::Right | Key::Down | Key::PageDown | Key::Enter) => 1,
             Some(Key::Left | Key::Up | Key::PageUp) => -1,
@@ -108,7 +150,107 @@ impl Screen for Page {
         Nav::Stay
     }
 
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        if cx.sys.book_state() != BookState::Ready {
+            return;
+        }
+        let s = cx.s;
+        m.item(s.contents, 'C', 0).item(s.bookmarks, 'B', 1).item(s.add_bookmark, 'M', 2);
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        match m {
+            Message::Command(2) => {
+                let done = cx.sys.add_bookmark();
+                cx.toast(if done { cx.s.bookmarked } else { cx.s.many_bookmarks });
+            }
+            Message::Command(tab) => return Nav::Go(Id::Contents, tab.into()),
+            _ => {}
+        }
+        Nav::Stay
+    }
+
+    fn leave(&mut self, cx: &mut Cx<'_>) {
+        cx.sys.close_book();
+    }
+
     fn place(&self, _: &mut Cx<'_>) -> Str<32> {
         self.title.as_str().into()
+    }
+}
+
+/// Where one can go in the open book. Argument: 0 for its chapters, 1 for the
+/// bookmarks.
+#[derive(Default)]
+pub struct Contents {
+    marks: bool,
+    list: ListState,
+}
+
+impl Screen for Contents {
+    fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
+        self.marks = arg != 0;
+        cx.sys.stay_in_book();
+    }
+
+    fn leave(&mut self, cx: &mut Cx<'_>) {
+        cx.sys.close_book();
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let (s, marks) = (cx.s, self.marks);
+        ui.title_back(if marks { s.bookmarks } else { s.contents });
+        let count = if marks { (0..).take_while(|i| cx.sys.bookmark(*i).is_some()).count() } else { cx.sys.chapters() };
+        let event = ui.autofocus().list(CONTENT, 33, count, &mut self.list, |c, r, i, on| {
+            if marks {
+                let Some((words, percent)) = cx.sys.bookmark(i) else { return };
+                draw_row(c, r, &Row::new(&words).value(&text!("{percent} %") as &Str<8>), on);
+            } else {
+                let Some((name, deep)) = cx.sys.chapter(i) else { return };
+                draw_row(c, r, &Row::new(""), on);
+                let x = 8 + 12 * i32::from(deep.min(4));
+                let (font, ink) = (if deep == 0 { &UI_BOLD } else { &UI }, if on { Ink::White } else { Ink::Black });
+                c.text_fit(x, r.y + 11, 232 - x, &name, font, ink);
+            }
+        });
+        if count == 0 {
+            let (head, why) = if marks { (s.no_bookmarks, s.no_bookmarks_why) } else { (s.no_contents, "") };
+            ui.empty(&icons::APP_READER, head, why, None);
+        }
+        let mut bar = ui.bar();
+        let go = bar.left(s.open) || matches!(event, Some(ListEvent::Open(_)));
+        if marks && bar.left(Button::only(&icons::TRASH)) && count > 0 {
+            cx.sys.drop_bookmark(self.list.sel());
+            cx.toast(s.bookmark_gone);
+        }
+        let tabs = [s.contents, s.bookmarks];
+        if bar.pop(tabs[usize::from(marks)]) {
+            choose(cx, 0, tabs, Some(marks.into()));
+        }
+        if !go || count == 0 {
+            return Nav::Stay;
+        }
+        let to = self.list.sel();
+        if marks {
+            cx.sys.go_to_bookmark(to)
+        } else {
+            cx.sys.go_to_chapter(to)
+        }
+        Nav::Back
+    }
+
+    fn message(&mut self, _: &mut Cx<'_>, m: Message) -> Nav {
+        if let Message::Chosen(tab) = m {
+            (self.marks, self.list) = (tab != 0, ListState::new());
+        }
+        Nav::Stay
+    }
+
+    fn save(&self) -> Resume {
+        save_list(&self.list, self.marks.into(), 0)
+    }
+
+    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+        (self.list, self.marks) = (restore_list(r), r.0[2] != 0);
     }
 }

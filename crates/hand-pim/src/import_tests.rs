@@ -327,7 +327,8 @@ fn cut_everywhere(before: &Flash, act: impl Fn(&mut S) -> Result<(), Error>, mut
             let mut f = before.clone();
             f.cut = Some((step, tear));
             if let Ok(mut s) = open(&mut f, &mut arena) {
-                assert!(act(&mut s).is_err());
+                // Done, but for the wiping of old copies: that is known.
+                assert!(act(&mut s).is_err() || s.remains() == Remains::Left);
             }
             f.power_on();
             check(&mut open(&mut f, &mut arena).unwrap());
@@ -454,4 +455,71 @@ fn power_cut_during_delete_event() {
         );
         assert!(cuts > 10);
     }
+}
+
+/// Into the trash and back, cut anywhere: a repeating event goes and comes
+/// with all its changed occurrences or not at all.
+#[test]
+fn power_cut_with_the_trash() {
+    let mut arena = small();
+    let mut flash = formatted(12);
+    let mut ids = Vec::new();
+    {
+        let (mut s, mut env, mut scratch) =
+            (open(&mut flash, &mut arena).unwrap(), TestEnv::new(), Box::new(Scratch::NEW));
+        let mut b = [0; 500];
+        let rule = Rule::parse("FREQ=DAILY");
+        let e = Event { title: "All", start: Local::new(20_000, 9, 0), rule, ..Event::default() };
+        ids.push(run(s.add(Class::new(Kind::EVENT), e.encode(&mut b).unwrap(), &mut env)).unwrap());
+        for i in 1..8 {
+            let title = format!("{i}");
+            let one = Event { title: &title, start: Local::new(20_000 + i, 12, 0), ..Event::default() };
+            ids.push(run(change_occurrence(&mut s, ids[0], 20_000 + i, &one, &mut scratch, &mut env)).unwrap());
+        }
+    }
+    let env = TestEnv::new;
+    let trash = |s: &mut S, id| run(trash_event(s, id, &mut Box::new(Scratch::NEW), &mut env()));
+    let restore = |s: &mut S, id| run(restore_event(s, id, &mut Box::new(Scratch::NEW), &mut env()));
+    let whole = shape(&mut open(&mut flash, &mut arena).unwrap());
+    assert_eq!(whole.len(), 8);
+    let mut seen = [0; 2];
+    let mut either = |s: &mut S, id| {
+        let n = events(s).len();
+        assert!((n, s.trash_size().records) == (8, 0) || (n, s.trash_size().records) == (0, 8), "{n} events");
+        seen[usize::from(n == 0)] += 1;
+        if n == 8 {
+            trash(s, id).unwrap();
+        }
+        restore(s, id).unwrap();
+        assert!(shape(s) == whole && s.trash_size().records == 0);
+    };
+    let mut cuts = cut_everywhere(&flash, |s| trash(s, ids[0]), |s| either(s, ids[0]));
+    let mut gone = flash.clone();
+    trash(&mut open(&mut gone, &mut arena).unwrap(), ids[0]).unwrap();
+    cuts += cut_everywhere(&gone, |s| restore(s, ids[0]), |s| either(s, ids[0]));
+    assert!(seen[0] > 20 && seen[1] > 20, "{seen:?}");
+    // One changed occurrence: out of its series, and back into it.
+    let one = |s: &mut S| {
+        let there = s.slot(ids[3]).is_ok();
+        let known = except(s, ids[0]).contains(&Exception { day: 20_003, changed: true });
+        if there {
+            trash(s, ids[3]).unwrap();
+        } else {
+            assert!(!known || s.trashed(ids[3]).is_ok());
+        }
+        assert!(except(s, ids[0]).contains(&Exception { day: 20_003, changed: false }) || known);
+        assert_eq!(events(s).len(), 7);
+        restore(s, ids[3]).unwrap();
+        assert!(shape(s) == whole);
+    };
+    cuts += cut_everywhere(&flash, |s| trash(s, ids[3]), one);
+    let mut gone = flash.clone();
+    trash(&mut open(&mut gone, &mut arena).unwrap(), ids[3]).unwrap();
+    cuts += cut_everywhere(&gone, |s| restore(s, ids[3]), one);
+    println!("{cuts} cuts, {seen:?} before and after");
+    // Its series is gone for good: it comes back alone.
+    let mut s = open(&mut gone, &mut arena).unwrap();
+    run(delete_event(&mut s, ids[0], &mut Box::new(Scratch::NEW), &mut env())).unwrap();
+    restore(&mut s, ids[3]).unwrap();
+    assert_eq!(events(&mut s).len(), 1);
 }

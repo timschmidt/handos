@@ -1,8 +1,10 @@
 //! Keys: signing, and encryption of single packets to a destination.
 
-use crate::crypto::{derive, hash16, open, seal, short};
+use crate::crypto::{TokenKey, derive, hash16, open, seal, short};
 use crate::packet::{Header, Kind, Packet, PacketBuf, To};
 use crate::{Address, Error, Random};
+use curve25519_dalek::Scalar;
+use ed25519_dalek::hazmat::{ExpandedSecretKey, raw_sign};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use x25519_dalek::{PublicKey, StaticSecret};
 
@@ -52,6 +54,37 @@ pub(crate) fn verify(key: &[u8; 32], message: &[u8], signature: &[u8]) -> Result
     let key = VerifyingKey::from_bytes(key).map_err(|_| Error::Forged)?;
     let sig = Signature::from_slice(signature).map_err(|_| Error::Malformed)?;
     key.verify_strict(message, &sig).map_err(|_| Error::Forged)
+}
+
+/// A signing key as the number itself, not the seed it usually comes from:
+/// keys that carry work are found by counting that number up.
+pub(crate) struct Signing {
+    key: ExpandedSecretKey,
+    public: VerifyingKey,
+}
+
+impl Signing {
+    /// None if the public key is not the one of this number.
+    pub(crate) fn from_parts(scalar: Scalar, prefix: [u8; 32], public: &[u8; 32]) -> Option<Self> {
+        Some(Self::new(ExpandedSecretKey { scalar, hash_prefix: prefix })).filter(|s| s.public.as_bytes() == public)
+    }
+
+    /// Signing with a public key of another number would reveal the secret one, so it is always made here.
+    fn new(key: ExpandedSecretKey) -> Self {
+        Self { public: VerifyingKey::from(&key), key }
+    }
+
+    pub(crate) fn from_seed(seed: &[u8; 32]) -> Self {
+        Self::new(ExpandedSecretKey::from(seed))
+    }
+
+    pub(crate) fn public(&self) -> [u8; 32] {
+        self.public.to_bytes()
+    }
+
+    pub(crate) fn sign(&self, message: &[u8]) -> [u8; 64] {
+        raw_sign::<sha2::Sha512>(&self.key, message, &self.public).to_bytes()
+    }
 }
 
 /// A shared secret, unless the other key is one that makes it predictable.
@@ -105,6 +138,10 @@ impl Identity {
         self.signing.sign(message).to_bytes()
     }
 
+    pub(crate) fn signing(&self) -> Signing {
+        Signing::from_seed(self.signing.as_bytes())
+    }
+
     /// Decrypts a packet sent to one of our destinations. The packet does not say
     /// which key it used, so the ratchets are tried first, newest first.
     pub fn open<'a, 'r>(
@@ -129,8 +166,9 @@ impl Identity {
 }
 
 /// A short-lived key announced in place of the identity's own, so that a later
-/// loss of the identity does not reveal old messages. Changed by the caller
-/// every half hour or so; old ones are kept as long as messages may be under way.
+/// loss of the identity does not reveal old messages. Changed by the caller now
+/// and then; old ones are kept as long as messages may be under way, up to 30 days:
+/// see [`crate::node::Node::ratchets`].
 #[derive(Clone)]
 pub struct Ratchet(pub(crate) StaticSecret);
 
@@ -149,6 +187,42 @@ impl Ratchet {
 
     pub fn public(&self) -> [u8; 32] {
         PublicKey::from(&self.0).to_bytes()
+    }
+}
+
+/// A destination shared by everybody who has its key. Reaches direct neighbours
+/// only, as transport nodes do not carry its packets, and nobody confirms them.
+#[derive(Clone)]
+pub struct Group {
+    pub address: Address,
+    key: TokenKey,
+}
+
+impl Group {
+    /// The key is passed on by other means, with the address: that of the reference
+    /// program holds an identity made at random, so it does not follow from the name.
+    pub fn new(address: Address, key: TokenKey) -> Self {
+        Self { address, key }
+    }
+
+    pub fn seal(&self, parts: &[&[u8]], rng: &mut impl Random) -> Result<PacketBuf, Error> {
+        let mut p = PacketBuf::new(&Header::new(Kind::Data, To::Group, self.address, 0));
+        p.append(|room| seal(&self.key, rng, parts, room))?;
+        Ok(p)
+    }
+
+    /// Reads a packet from [`crate::node::Event::Shared`].
+    pub fn open<'a>(&self, p: &Packet, out: &'a mut [u8]) -> Result<&'a [u8], Error> {
+        if p.header.to != To::Group || p.header.address != self.address {
+            return Err(Error::Unexpected);
+        }
+        open(&self.key, p.data, out).map(|b| &*b)
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.key);
     }
 }
 

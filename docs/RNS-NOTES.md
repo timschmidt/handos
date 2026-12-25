@@ -143,7 +143,7 @@ Signalling: top 3 bits mode (1 = AES-256-CBC; 0 = AES-128, refused), lower 21 bi
 
 **Data**: token, context `00`. Encrypted without an ephemeral key: `iv | ciphertext | hmac`. [C]
 
-**Keep-alive**: context `fa`, one plain byte: `ff` from the initiator, `fe` as answer. [C] Interval = round-trip time × 360/1.75, at least 5 s and at most 360 s. [C: 5, 8.7, 10.4, 20.7 and 22 s at round trips of 0, 43, 50, 100 and 107 ms; M-api for 360; the factor is a fit, G] Silence for two intervals and a short grace: closed. [M-api, C] Any packet on the link counts as a sign of life, also unencrypted ones; a destination busy with a transfer may leave keep-alives unanswered. [C]
+**Keep-alive**: context `fa`, one plain byte: `ff` from the initiator, `fe` as answer. [C] Interval = round-trip time × 360/1.75, at least 5 s and at most 360 s. [C: 5, 8.7, 10.4, 20.7 and 22 s at round trips of 0, 43, 50, 100 and 107 ms; M-api for 360; the factor is a fit, G] The answer comes only if the answering side's own interval has passed since its last answer. The two sides measure the round trip at different moments: with 43 ms on our side and about 80 ms on the other, only every second `ff`, sent every 8.6 s, was answered, each 17.3 s. So a side that asks should repeat an unanswered question well before the next interval. Silence for two intervals and a short grace: closed. [M-api, C] Any packet on the link counts as a sign of life, also unencrypted ones; a destination busy with a transfer may leave keep-alives unanswered. [C]
 
 **Close**: context `fc`, the link id encrypted. [C]
 

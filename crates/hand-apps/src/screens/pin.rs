@@ -1,41 +1,138 @@
-//! `81-pin`: opens the device, the vault and private notes, and sets a new
-//! PIN.
+//! `81-pin`: opens the device, the vault and private notes; and the pages
+//! on which the lock is set up, with its recovery code.
 
 use super::Id;
 use super::parts::{Face, pad_key, pad_place};
-use crate::screen::{Cx, Nav, Screen};
-use crate::services::{ERASE_AFTER, Lock, Pref, Tries};
-use hand_ui::font::{HEAD, SMALL};
-use hand_ui::{Button, Ink, Key, Mode, Rect, Str, TextBuf, Ui, icons, text};
+use crate::screen::{Cx, Message, Nav, Notice, Screen};
+use crate::services::{Check, ERASE_AFTER, LONGEST_CODE, Lock, LockStyle, Pref, Tries};
+use hand_ui::font::{HEAD, SMALL, TERM6, UI, UI_BOLD};
+use hand_ui::{Button, CONTENT, Edit, Ink, Key, Mode, Rect, Str, TextBuf, Ui, icons, text};
 
-/// Arguments of [`Id::Pin`].
+/// Arguments of [`Id::Pin`] and [`Id::Recover`].
 pub mod what {
     pub const DEVICE: u32 = 0;
     pub const VAULT: u32 = 1;
     pub const NOTES: u32 = 2;
-    /// Choose a new one.
-    pub const NEW: u32 = 3;
     /// Ask before the security page opens.
     pub const SECURITY: u32 = 4;
 }
 
-const LONGEST: usize = 8;
+const LONGEST: usize = 10;
 const SHORTEST: usize = 4;
 
+/// A code that is being typed. Wiped when it goes.
+#[derive(Default)]
+struct Typed {
+    text: Str<LONGEST_CODE>,
+    edit: Edit,
+}
+
+impl Typed {
+    fn clear(&mut self) {
+        self.text.wipe();
+        self.edit = Edit::default();
+    }
+}
+
+impl Drop for Typed {
+    fn drop(&mut self) {
+        self.text.wipe();
+    }
+}
+
+#[derive(Eq, PartialEq)]
+enum Act {
+    None,
+    Accept,
+    Leave,
+}
+
+/// What stands around the place where a code is typed.
+struct Around<'a> {
+    head: &'a str,
+    line: &'a str,
+    /// The word on the button.
+    word: &'a str,
+    /// Why it cannot be used now.
+    off: Option<&'a str>,
+}
+
+/// A page that asks for a code: the pad for a PIN, a field for a passphrase.
+fn ask(ui: &mut Ui<'_>, cx: &Cx<'_>, style: LockStyle, t: &mut Typed, a: &Around<'_>) -> Act {
+    ui.c.image(112, 16, &icons::LOCK, Ink::Black);
+    ui.c.text_centre(120, 42, a.head, &HEAD, Ink::Black);
+    let mut enter = Button::new(a.word).enter();
+    if let Some(why) = a.off {
+        enter = enter.disabled(why);
+    }
+    if style == LockStyle::Phrase {
+        ui.autofocus().secret_field(Rect::new(8, 70, 224, 26), &mut t.edit, &mut t.text, "");
+        ui.c.paragraph(8, 108, 224, 13, a.line, &SMALL, Ink::Black);
+        let leave = ui.button(Rect::new(8, 150, 106, 26), cx.s.cancel);
+        if ui.button(Rect::new(126, 150, 106, 26), enter) {
+            return Act::Accept;
+        }
+        return if leave || ui.key(Key::Backspace) { Act::Leave } else { Act::None };
+    }
+    ui.set_mode(Mode::Number);
+    let count = t.text.len().clamp(6, LONGEST) as i32;
+    let x = 120 - (count * 20 - 6) / 2;
+    for i in 0..count {
+        let r = Rect::new(x + i * 20, 70, 14, 14);
+        if i < t.text.len() as i32 {
+            ui.c.disc(r, Ink::Black);
+        } else {
+            ui.c.ring(r, 1, Ink::Black);
+        }
+    }
+    ui.c.text_centre(120, 96, a.line, &SMALL, Ink::Black);
+    let mut key = match ui.press().map(|p| p.key) {
+        Some(Key::Char(c)) if c.is_ascii_digit() => Some(c),
+        Some(Key::Backspace) => Some('<'),
+        _ => None,
+    };
+    if key.is_some() {
+        ui.take();
+    }
+    for (i, c) in "123456789x0<".chars().enumerate() {
+        let face = match c {
+            'x' => Face::Word(cx.s.cancel),
+            '<' => Face::Icon(&icons::ERASE),
+            _ => Face::Digit("1234567890".get(if c == '0' { 9..10 } else { i..i + 1 }).unwrap_or("")),
+        };
+        if pad_key(ui, pad_place(i, 114), &face) {
+            key = Some(c);
+        }
+    }
+    let accept = ui.autofocus().button(Rect::new(12, 290, 216, 24), enter);
+    match key {
+        Some('x') => return Act::Leave,
+        Some('<') if t.text.is_empty() => return Act::Leave,
+        Some('<') => _ = t.text.splice(t.text.len() - 1..t.text.len(), ""),
+        Some(c) if t.text.len() < LONGEST => t.text.push(c),
+        Some(_) => {}
+        None if accept => return Act::Accept,
+        None => {}
+    }
+    Act::None
+}
+
+/// Whether a new code is long enough; says so if not.
+fn long_enough(cx: &mut Cx<'_>, style: LockStyle, code: &str) -> bool {
+    let short = code.len() < if style == LockStyle::Phrase { 10 } else { SHORTEST };
+    if short {
+        cx.toast(if style == LockStyle::Phrase { cx.s.phrase_too_short } else { cx.s.pin_too_short });
+    }
+    !short
+}
+
+/// See [`what`] for the argument.
 #[derive(Default)]
 pub struct Pin {
     what: u32,
-    typed: Str<LONGEST>,
-    /// A new PIN is typed twice: nobody sees it, and a slip would lock its
-    /// owner out.
-    first: Str<LONGEST>,
-}
-
-impl Drop for Pin {
-    fn drop(&mut self) {
-        self.typed.wipe();
-        self.first.wipe();
-    }
+    typed: Typed,
+    /// An answer is still to come.
+    asked: bool,
 }
 
 impl Pin {
@@ -45,118 +142,548 @@ impl Pin {
             what::NOTES => Lock::Notes,
             _ => Lock::Device,
         };
-        if self.typed.len() < SHORTEST {
+        if self.typed.text.len() < SHORTEST {
             cx.toast(cx.s.pin_too_short);
             return Nav::Stay;
         }
-        if self.what == what::NEW {
-            if self.first.is_empty() {
-                self.first = self.typed;
-                self.typed.wipe();
-                return Nav::Stay;
-            }
-            if self.first == self.typed {
-                cx.sys.set_pin(&self.typed);
-                cx.toast(cx.s.pin_stored);
-                return Nav::Back;
-            }
-            cx.toast(cx.s.pin_differs);
-            self.first.wipe();
-            self.typed.wipe();
-            return Nav::Stay;
-        }
-        let right = cx.sys.try_pin(lock, &self.typed);
-        self.typed.wipe();
-        match right {
-            true if self.what == what::SECURITY => Nav::Replace(Id::SettingsPage, super::settings::SECURITY),
-            true => Nav::Back,
-            false => Nav::Stay,
-        }
+        cx.sys.try_code(lock, &self.typed.text);
+        self.typed.clear();
+        self.asked = true;
+        self.answer(cx)
     }
 
-    fn leave(&self) -> Nav {
-        // Behind the PIN of the device lies the lock screen, not the app.
-        if self.what == what::DEVICE { Nav::Replace(Id::Lock, 0) } else { Nav::Back }
+    fn answer(&mut self, cx: &mut Cx<'_>) -> Nav {
+        let check = cx.sys.check();
+        if !self.asked || check == Check::Busy {
+            return Nav::Stay;
+        }
+        cx.sys.end_check();
+        self.asked = false;
+        match check {
+            Check::Right if self.what == what::SECURITY => Nav::Replace(Id::SettingsPage, super::settings::SECURITY),
+            Check::Right => Nav::Back,
+            Check::Failed => {
+                cx.toast(cx.s.store_bad);
+                Nav::Stay
+            }
+            _ => Nav::Stay,
+        }
     }
 }
 
 impl Screen for Pin {
-    fn open(&mut self, _: &mut Cx<'_>, arg: u32) {
+    fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
         self.what = arg;
+        // Nobody waits for an older answer any more.
+        cx.sys.end_check();
     }
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
-        let new = self.what == what::NEW;
-        ui.set_mode(Mode::Number);
-        ui.c.image(112, 16, &icons::LOCK, Ink::Black);
-        ui.c.text_centre(120, 42, if new { s.new_pin } else { s.enter_pin }, &HEAD, Ink::Black);
-        let count = self.typed.len().max(6) as i32;
-        let x = 120 - (count * 20 - 6) / 2;
-        for i in 0..count {
-            let r = Rect::new(x + i * 20, 70, 14, 14);
-            if i < self.typed.len() as i32 {
-                ui.c.disc(r, Ink::Black);
-            } else {
-                ui.c.ring(r, 1, Ink::Black);
-            }
-        }
-        let Tries { wrong, wait } = if new { Tries::default() } else { cx.sys.tries() };
+        let style = cx.sys.lock_style();
+        let Tries { wrong, wait } = cx.sys.tries();
         let mut line: Str<64> = Str::new();
-        if !self.first.is_empty() {
-            line.push_str(s.pin_again);
+        if self.asked {
+            line.push_str(s.one_moment);
         } else if wait > 0 {
             line = text!("{} {}", s.try_again_in, crate::strings::span(wait));
             ui.wake_at(ui.now + 1000);
         } else if wrong > 0 {
-            line.push_str(s.wrong_pin);
+            line.push_str(if style == LockStyle::Phrase { s.wrong_phrase } else { s.wrong_pin });
         }
         // A number of tries counts down only where something happens at zero.
-        if wrong > 0 && wrong < ERASE_AFTER && cx.sys.pref(Pref::EraseVault) != 0 {
+        if !self.asked && wrong > 0 && wrong < ERASE_AFTER && cx.sys.pref(Pref::EraseVault) != 0 {
             line.push_str(" · ");
             line.push_str(&s.count((ERASE_AFTER - wrong) as usize, s.tries_left));
         }
-        ui.c.text_centre(120, 96, &line, &SMALL, Ink::Black);
-
-        let mut key = match ui.press().map(|p| p.key) {
-            Some(Key::Char(c)) if c.is_ascii_digit() => Some(c),
-            Some(Key::Backspace) => Some('<'),
-            _ => None,
-        };
-        if key.is_some() {
-            ui.take();
+        // Whoever has forgotten it finds the way out here, and nobody else
+        // is bothered with it.
+        let recover = wrong > 0 && !self.asked && cx.sys.has_recovery();
+        if recover && line.len() + s.or_recovery.len() + 3 < 44 {
+            line.push_str(" · ");
+            line.push_str(s.or_recovery);
         }
-        for (i, c) in "123456789x0<".chars().enumerate() {
-            let face = match c {
-                'x' => Face::Word(s.cancel),
-                '<' => Face::Icon(&icons::ERASE),
-                _ => Face::Digit("1234567890".get(if c == '0' { 9..10 } else { i..i + 1 }).unwrap_or("")),
-            };
-            if pad_key(ui, pad_place(i, 114), &face) {
-                key = Some(c);
+        let head = if style == LockStyle::Phrase { s.enter_phrase } else { s.enter_pin };
+        let off = (self.asked || wait > 0).then_some(line.as_str());
+        let around = Around { head, line: &line, word: s.unlock_word, off };
+        let act = ask(ui, cx, style, &mut self.typed, &around);
+        if recover {
+            let touched = style != LockStyle::Phrase && ui.touched(Rect::new(0, 88, 240, 24)).clicked;
+            let button = style == LockStyle::Phrase && ui.button(Rect::new(8, 186, 224, 26), s.recovery_word);
+            if touched || button || ui.key(Key::Command('R')) {
+                return Nav::Go(Id::Recover, self.what);
             }
         }
-        let word = if new && self.first.is_empty() {
-            s.next
-        } else if new {
-            s.done
-        } else {
-            s.unlock_word
-        };
-        let mut unlock = Button::new(word).enter();
-        if wait > 0 {
-            unlock = unlock.disabled(&line);
+        match act {
+            Act::None => Nav::Stay,
+            Act::Accept => self.accept(cx),
+            // Behind the PIN of the device lies the lock screen, not the app.
+            Act::Leave if self.what == what::DEVICE => Nav::Replace(Id::Lock, 0),
+            Act::Leave => Nav::Back,
         }
-        let enter = ui.autofocus().button(Rect::new(12, 290, 216, 24), unlock);
-        match key {
-            Some('x') => return self.leave(),
-            Some('<') if self.typed.is_empty() => return self.leave(),
-            Some('<') => _ = self.typed.splice(self.typed.len() - 1..self.typed.len(), ""),
-            Some(c) => self.typed.push(c),
-            None if enter => return self.accept(cx),
-            None => {}
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        if m != Message::Notice(Notice::Changed) {
+            return Nav::Stay;
+        }
+        // Back from the recovery code, which has opened everything.
+        let lock = match self.what {
+            what::VAULT => Lock::Vault,
+            what::NOTES => Lock::Notes,
+            _ => return self.answer(cx),
+        };
+        if cx.sys.is_open(lock) && !self.asked { Nav::Back } else { self.answer(cx) }
+    }
+
+    fn is_alone(&self) -> bool {
+        self.what == what::DEVICE
+    }
+}
+
+/// How long one core of an ordinary PC needs for all PINs of 4 to 8 digits
+/// once it has a copy of the flash, from `hand-vault`'s THREATS.md.
+fn worth(cx: &Cx<'_>, digits: usize) -> Str<64> {
+    let s = cx.s;
+    match digits.checked_sub(SHORTEST) {
+        None => Str::new(),
+        Some(i) => text!("{digits} {}", s.pin_worth.get(i).copied().unwrap_or(s.pin_worth[4])),
+    }
+}
+
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+enum Step {
+    #[default]
+    Choose,
+    /// The present code.
+    Old,
+    New,
+    /// A new code is typed twice: nobody sees it, and a slip would lock its
+    /// owner out.
+    Again,
+    /// The device works on it.
+    Work,
+    /// It is done; offer a recovery code.
+    Offer,
+}
+
+/// Which lock the device has: what each kind is worth, then the code.
+#[derive(Default)]
+pub struct LockSetup {
+    step: Step,
+    /// The step that has the focus.
+    drawn: Step,
+    style: LockStyle,
+    /// The passphrase that was made here, to be typed off the screen.
+    made: Typed,
+    old: Typed,
+    new: Typed,
+    again: Typed,
+}
+
+/// Words of a passphrase that withstands whoever has a copy of the flash.
+const WORDS: u8 = 6;
+
+impl LockSetup {
+    fn make(&mut self, cx: &mut Cx<'_>) {
+        let words =
+            crate::services::Recipe { words: true, length: WORDS, capitals: false, digits: false, signs: false };
+        let mut phrase = cx.sys.make_password(&words);
+        self.made.text = phrase.as_str().into();
+        phrase.wipe();
+    }
+
+    fn picked(&mut self, cx: &mut Cx<'_>, style: LockStyle) -> Nav {
+        self.style = style;
+        if cx.sys.lock_style() == LockStyle::Off {
+            return if style == LockStyle::Off { Nav::Back } else { self.ask_new(cx) };
+        }
+        self.step = Step::Old;
+        Nav::Stay
+    }
+
+    fn ask_new(&mut self, cx: &mut Cx<'_>) -> Nav {
+        if self.style == LockStyle::Off {
+            return self.set(cx);
+        }
+        self.step = Step::New;
+        if self.style == LockStyle::Phrase {
+            self.make(cx);
         }
         Nav::Stay
+    }
+
+    fn set(&mut self, cx: &mut Cx<'_>) -> Nav {
+        self.step = Step::Work;
+        cx.sys.set_code(&self.old.text, self.style, &self.new.text, false);
+        self.answer(cx)
+    }
+
+    fn answer(&mut self, cx: &mut Cx<'_>) -> Nav {
+        let check = cx.sys.check();
+        if self.step != Step::Work || check == Check::Busy {
+            return Nav::Stay;
+        }
+        cx.sys.end_check();
+        match check {
+            Check::Right => {
+                cx.toast(cx.s.lock_stored);
+                if self.style == LockStyle::Off || cx.sys.has_recovery() {
+                    return Nav::Back;
+                }
+                self.step = Step::Offer;
+            }
+            Check::Failed => {
+                cx.toast(cx.s.store_bad);
+                self.step = Step::Choose;
+            }
+            _ => {
+                // Before anything new was thought of, had it been compared
+                // then; but each try costs a second and counts.
+                self.old.clear();
+                self.step = Step::Old;
+                cx.toast(cx.s.wrong_old);
+            }
+        }
+        Nav::Stay
+    }
+
+    fn choose(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        ui.title_back(s.lock_title);
+        let now = cx.sys.lock_style();
+        let mut y = CONTENT.y + 5;
+        for (style, (name, why)) in [LockStyle::Pin, LockStyle::Phrase, LockStyle::Off].into_iter().zip(&s.lock_kinds) {
+            let lines = SMALL.lines(why, 208).count() as i32;
+            let r = Rect::new(6, y, 228, 26 + 13 * lines);
+            if style == now {
+                ui.autofocus();
+            }
+            let hit = ui.target_in(r, r);
+            let (ink, paper) = if hit.lit { (Ink::White, Ink::Black) } else { (Ink::Black, Ink::White) };
+            ui.c.card(r, 4, 1, Ink::Black, paper);
+            ui.c.text(r.x + 9, y + 7, name, &UI_BOLD, ink);
+            if style == now {
+                ui.c.image(r.right() - 22, y + 6, &icons::TICK, ink);
+            }
+            ui.c.paragraph(r.x + 9, y + 22, 208, 13, why, &SMALL, ink);
+            y += r.h + 5;
+            if hit.clicked {
+                return self.picked(cx, style);
+            }
+        }
+        ui.c.paragraph(8, y + 3, 224, 13, s.never_sealed, &SMALL, Ink::Black);
+        let mut bar = ui.bar();
+        if now != LockStyle::Off && bar.right(s.recovery_word) {
+            return Nav::Go(Id::Recovery, 1);
+        }
+        Nav::Stay
+    }
+
+    /// The passphrase that was made is on the screen until it was typed
+    /// once.
+    fn phrase(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        ui.title_back(s.lock_kinds[1].0);
+        let own = self.made.text.is_empty();
+        let y =
+            ui.c.paragraph(8, CONTENT.y + 10, 224, 16, if own { s.phrase_own } else { s.phrase_made }, &UI, Ink::Black);
+        let mut top = y + 6;
+        if !own {
+            let r = Rect::new(8, top, 224, 58);
+            ui.c.frame(r, 1, Ink::Black);
+            for (i, word) in self.made.text.split(' ').enumerate() {
+                let (x, y) = (r.x + 12 + i as i32 % 3 * 70, r.y + 14 + i as i32 / 3 * 22);
+                ui.c.text(x, y, word, &UI_BOLD, Ink::Black);
+            }
+            top += 68;
+        }
+        ui.autofocus().secret_field(Rect::new(8, top, 224, 26), &mut self.new.edit, &mut self.new.text, "");
+        let mut bar = ui.bar();
+        let next = bar.left(Button::new(s.next).enter());
+        if !own && bar.left(s.other_words) {
+            self.make(cx);
+            self.new.clear();
+        }
+        if bar.right(if own { s.words_made_here } else { s.my_own }) {
+            self.new.clear();
+            if own { self.make(cx) } else { self.made.clear() }
+        }
+        if next && !own && self.new.text != self.made.text {
+            cx.toast(s.pin_differs);
+        } else if next && long_enough(cx, self.style, &self.new.text) {
+            if !own {
+                return self.set(cx);
+            }
+            self.step = Step::Again;
+        }
+        Nav::Stay
+    }
+
+    fn again(&mut self, cx: &mut Cx<'_>) -> Nav {
+        if self.new.text == self.again.text {
+            return self.set(cx);
+        }
+        cx.toast(cx.s.pin_differs);
+        self.new.clear();
+        self.again.clear();
+        self.step = Step::New;
+        Nav::Stay
+    }
+}
+
+impl Screen for LockSetup {
+    fn open(&mut self, cx: &mut Cx<'_>, _: u32) {
+        cx.sys.end_check();
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        if core::mem::replace(&mut self.drawn, self.step) != self.step {
+            ui.refocus();
+        }
+        let phrase = self.style == LockStyle::Phrase;
+        let around = |head, line, word| Around { head, line, word, off: None };
+        let act = match self.step {
+            Step::Choose => return self.choose(ui, cx),
+            Step::New if phrase => return self.phrase(ui, cx),
+            Step::Old => {
+                let now = cx.sys.lock_style();
+                let head = if now == LockStyle::Phrase { s.present_phrase } else { s.present_pin };
+                ask(ui, cx, now, &mut self.old, &around(head, "", s.next))
+            }
+            Step::New => {
+                let line = worth(cx, self.new.text.len());
+                ask(ui, cx, self.style, &mut self.new, &around(s.new_pin, &line, s.next))
+            }
+            Step::Again => {
+                let head = if phrase { s.new_phrase } else { s.new_pin };
+                ask(ui, cx, self.style, &mut self.again, &around(head, s.pin_again, s.done))
+            }
+            Step::Work => {
+                ui.title_back(s.lock_title);
+                ui.c.text_centre(120, 140, s.one_moment, &UI, Ink::Black);
+                return Nav::Stay;
+            }
+            Step::Offer => {
+                ui.title_back(s.recovery_word);
+                ui.c.paragraph(8, CONTENT.y + 12, 224, 16, s.recovery_why, &UI, Ink::Black);
+                let mut bar = ui.bar();
+                if bar.left(Button::new(s.make_one).enter()) {
+                    cx.sys.make_recovery(&self.new.text);
+                    return Nav::Replace(Id::Recovery, 0);
+                }
+                return if bar.right(s.without_it) { Nav::Back } else { Nav::Stay };
+            }
+        };
+        match (act, self.step) {
+            (Act::None, _) => Nav::Stay,
+            (Act::Leave, _) => {
+                *self = Self { drawn: self.drawn, ..Self::default() };
+                Nav::Stay
+            }
+            (_, Step::Old) => self.ask_new(cx),
+            (_, Step::New) => {
+                if long_enough(cx, self.style, &self.new.text) {
+                    self.step = Step::Again;
+                }
+                Nav::Stay
+            }
+            _ => self.again(cx),
+        }
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        if m == Message::Notice(Notice::Changed) { self.answer(cx) } else { Nav::Stay }
+    }
+}
+
+/// Shows the new recovery code once. Argument: 1 asks for the present code
+/// and makes one first; 0 if it is on its way.
+#[derive(Default)]
+pub struct Recovery {
+    ask: bool,
+    typed: Typed,
+    proof: Str<8>,
+    edit: Edit,
+}
+
+impl Screen for Recovery {
+    fn open(&mut self, _: &mut Cx<'_>, arg: u32) {
+        self.ask = arg == 1;
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        let mut code = cx.sys.recovery();
+        let check = cx.sys.check();
+        if self.ask {
+            let style = cx.sys.lock_style();
+            let head = if style == LockStyle::Phrase { s.present_phrase } else { s.present_pin };
+            let line = if check == Check::Wrong { s.wrong_old } else { "" };
+            match ask(ui, cx, style, &mut self.typed, &Around { head, line, word: s.next, off: None }) {
+                Act::None => return Nav::Stay,
+                Act::Leave => return Nav::Back,
+                Act::Accept => {}
+            }
+            cx.sys.make_recovery(&self.typed.text);
+            self.typed.clear();
+            self.ask = cx.sys.check() == Check::Wrong;
+            ui.refocus();
+            return Nav::Stay;
+        }
+        ui.title_back(s.recovery_word);
+        if code.is_empty() {
+            let word = if check == Check::Busy { s.one_moment } else { s.no_recovery };
+            ui.c.text_centre(120, 140, word, &UI, Ink::Black);
+            return Nav::Stay;
+        }
+        let y = ui.c.paragraph(8, CONTENT.y + 10, 224, 16, s.recovery_write, &UI, Ink::Black);
+        let r = Rect::new(8, y + 6, 224, 76);
+        ui.c.frame(r, 1, Ink::Black);
+        for (i, group) in code.split('-').enumerate() {
+            let (x, y) = (r.x + 16 + i as i32 % 3 * 68, r.y + 12 + i as i32 / 3 * 22);
+            ui.c.text(x, y, group, &HEAD, Ink::Black);
+        }
+        ui.c.text(8, r.bottom() + 14, s.recovery_proof, &SMALL, Ink::Black);
+        ui.autofocus().field(Rect::new(8, r.bottom() + 28, 80, 26), &mut self.edit, &mut self.proof, "");
+        let end = code.len().checked_sub(4).and_then(|n| code.get(n..)).unwrap_or("");
+        let right = end.eq_ignore_ascii_case(self.proof.trim());
+        code.wipe();
+        let mut bar = ui.bar();
+        let done = bar.right(Button::new(s.done).enter());
+        if done && !right {
+            cx.toast(s.other_key);
+        }
+        if done && right { Nav::Back } else { Nav::Stay }
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        if m == Message::Notice(Notice::Changed) && cx.sys.check() == Check::Wrong {
+            self.ask = true;
+        }
+        Nav::Stay
+    }
+
+    fn leave(&mut self, cx: &mut Cx<'_>) {
+        cx.sys.end_check();
+        cx.sys.forget_recovery();
+    }
+}
+
+/// The PIN is forgotten: the recovery code opens, and a new PIN is set.
+/// Argument: see [`what`].
+#[derive(Default)]
+pub struct Recover {
+    what: u32,
+    step: Step,
+    drawn: Step,
+    written: Typed,
+    new: Typed,
+    again: Typed,
+}
+
+impl Recover {
+    fn answer(&mut self, cx: &mut Cx<'_>) -> Nav {
+        let check = cx.sys.check();
+        if self.step != Step::Work || check == Check::Busy {
+            return Nav::Stay;
+        }
+        cx.sys.end_check();
+        if check == Check::Right {
+            cx.toast(cx.s.lock_stored);
+            // The page that asked for the PIN is not needed any more.
+            return if self.what == what::DEVICE { Nav::Home } else { Nav::Back };
+        }
+        cx.toast(if check == Check::Failed { cx.s.store_bad } else { cx.s.wrong_recovery });
+        self.step = Step::Choose;
+        Nav::Stay
+    }
+}
+
+impl Screen for Recover {
+    fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
+        self.what = arg;
+        cx.sys.end_check();
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        let style = cx.sys.lock_style();
+        let phrase = style == LockStyle::Phrase;
+        if core::mem::replace(&mut self.drawn, self.step) != self.step {
+            ui.refocus();
+        }
+        let head = if phrase { s.new_phrase } else { s.new_pin };
+        match self.step {
+            Step::New => {
+                let line = if phrase { s.phrase_own.into() } else { worth(cx, self.new.text.len()) };
+                let around = Around { head, line: &line, word: s.next, off: None };
+                match ask(ui, cx, style, &mut self.new, &around) {
+                    Act::Accept if long_enough(cx, style, &self.new.text) => self.step = Step::Again,
+                    Act::Leave => self.step = Step::Choose,
+                    _ => {}
+                }
+            }
+            Step::Again => {
+                match ask(ui, cx, style, &mut self.again, &Around { head, line: s.pin_again, word: s.done, off: None })
+                {
+                    Act::Accept if self.again.text == self.new.text => {
+                        self.step = Step::Work;
+                        cx.sys.recover(&self.written.text, style, &self.new.text);
+                        self.new.clear();
+                        self.again.clear();
+                        return self.answer(cx);
+                    }
+                    Act::None => {}
+                    act => {
+                        if act == Act::Accept {
+                            cx.toast(s.pin_differs);
+                        }
+                        self.new.clear();
+                        self.again.clear();
+                        self.step = Step::New;
+                    }
+                }
+            }
+            Step::Work => ui.c.text_centre(120, 140, s.one_moment, &UI, Ink::Black),
+            _ => {
+                ui.c.image(112, 16, &icons::LOCK, Ink::Black);
+                ui.c.text_centre(120, 42, s.recovery_word, &HEAD, Ink::Black);
+                let y = ui.c.paragraph(8, 66, 224, 16, s.recovery_type, &UI, Ink::Black);
+                ui.autofocus().secret_field(
+                    Rect::new(8, y + 6, 224, 26),
+                    &mut self.written.edit,
+                    &mut self.written.text,
+                    "",
+                );
+                // The letters that count, in the groups of the paper.
+                let mut shown: Str<40> = Str::new();
+                let letters = self.written.text.chars().filter(char::is_ascii_alphanumeric);
+                for (i, c) in letters.take(28).enumerate() {
+                    shown.push_str(if i > 0 && i % 4 == 0 { " " } else { "" });
+                    shown.push(c.to_ascii_uppercase());
+                }
+                let full = shown.len() == 34;
+                ui.c.text(8, y + 44, &shown, &TERM6, Ink::Black);
+                shown.wipe();
+                let leave = ui.button(Rect::new(8, 170, 106, 26), s.cancel);
+                let mut next = Button::new(s.next).enter();
+                if !full {
+                    next = next.disabled(s.recovery_long);
+                }
+                if ui.button(Rect::new(126, 170, 106, 26), next) {
+                    self.step = Step::New;
+                } else if leave || ui.key(Key::Backspace) {
+                    return Nav::Back;
+                }
+            }
+        }
+        Nav::Stay
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        if m == Message::Notice(Notice::Changed) { self.answer(cx) } else { Nav::Stay }
     }
 
     fn is_alone(&self) -> bool {

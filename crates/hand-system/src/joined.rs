@@ -2,34 +2,239 @@
 //! system that has the rest.
 
 use crate::Work;
+use crate::dictaphone::{Dictaphone, Ended, Progress, params};
+use crate::folder::Folder;
+use crate::gallery::Gallery;
+use crate::keeper::{Keeper, strength};
+use crate::kept::{self, HostStore};
 use crate::map::Map;
 use crate::organiser::Organiser;
+use crate::reader::Reader;
 use crate::remote::Remote;
+use crate::ssh;
 use crate::talk::{Talk, parse_key};
+use core::fmt::{self, Write as _};
+use embassy_sync::blocking_mutex::raw::RawMutex;
 use embedded_storage_async::nor_flash::NorFlash;
 use hand_apps::services::*;
+use hand_apps::strings::Strings;
+use hand_fs::{BlockDevice, Volume};
+use hand_pim::zone::Zone;
+use hand_recorder::name::Stamp;
 use hand_ui::{Canvas, Key, Str, TextBuf};
-
-/// Where the key for private notes comes from once the PIN was right: the
-/// vault, in the end.
-pub type NotesKey<R> = fn(&mut R) -> Option<[u8; 32]>;
+use hand_vault::Block;
 
 /// See the [module's](self) description. `rest` answers whatever no other
 /// part does.
-pub struct Joined<'m, F, R> {
+pub struct Joined<'m, F: NorFlash, R> {
     pub organiser: Organiser<'m, F>,
     pub map: Map<'m>,
     pub console: Remote<'m>,
     pub talk: Talk<'m>,
+    pub keeper: Keeper<'m, F>,
+    pub kept: Kept<F>,
+    pub folder: Folder<'m>,
+    pub reader: Reader<'m>,
+    pub gallery: Gallery<'m>,
+    pub dictaphone: Dictaphone<'m>,
     pub rest: R,
-    pub notes_key: NotesKey<R>,
+    pub words: &'static Strings,
+    /// Milliseconds since the start.
+    ms: u64,
+    /// Of the present minute.
+    second: u8,
+    card_failed: Option<bool>,
 }
 
-impl<F: NorFlash, R: System> Joined<'_, F, R> {
+/// The settings and hosts in flash, and what is still to be written.
+pub struct Kept<F: NorFlash> {
+    settings: kept::Settings<F>,
+    hosts: HostStore<F>,
+    /// The settings may be others than in flash, since then (ms).
+    settings_since: Option<u64>,
+    hosts_since: Option<u64>,
+    /// The last writing failed.
+    failed: bool,
+}
+
+impl<F: NorFlash> Kept<F> {
+    /// Opens both stores. An erased partition becomes an empty one.
+    ///
+    /// # Errors
+    /// Those of the flash.
+    pub fn mount(settings: F, hosts: F) -> Result<Self, kept::Error<F>> {
+        let (settings, hosts) = (kept::Settings::mount(settings)?, HostStore::mount(hosts)?);
+        Ok(Self { settings, hosts, settings_since: None, hosts_since: None, failed: false })
+    }
+}
+
+/// A slider or a name being typed is written once, when it rests.
+const REST_MS: u64 = 1500;
+
+impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
+    /// Puts the parts together. [`Joined::load`] comes next.
+    #[allow(clippy::too_many_arguments, reason = "each is a part of its own")]
+    pub fn new(
+        organiser: Organiser<'m, F>,
+        map: Map<'m>,
+        console: Remote<'m>,
+        talk: Talk<'m>,
+        keeper: Keeper<'m, F>,
+        kept: Kept<F>,
+        folder: Folder<'m>,
+        reader: Reader<'m>,
+        gallery: Gallery<'m>,
+        dictaphone: Dictaphone<'m>,
+        rest: R,
+        words: &'static Strings,
+    ) -> Self {
+        Self {
+            organiser,
+            map,
+            console,
+            talk,
+            keeper,
+            kept,
+            folder,
+            reader,
+            gallery,
+            dictaphone,
+            rest,
+            words,
+            ms: 0,
+            second: 0,
+            card_failed: None,
+        }
+    }
+
     /// One short piece of waiting work. Call it while nothing else happens,
     /// and again at once unless it is [`Work::Idle`].
     pub fn work(&mut self) -> Work {
+        if self.console.hosts.is_changed() {
+            self.kept.hosts_since.get_or_insert(self.ms);
+        }
+        let rested = |since: Option<u64>| since.is_some_and(|t| self.ms.saturating_sub(t) >= REST_MS);
+        if rested(self.kept.hosts_since) || rested(self.kept.settings_since) {
+            self.keep();
+            return Work::More;
+        }
         self.organiser.work()
+    }
+
+    /// There is a card in the slot now, perhaps another one; or there is none.
+    pub fn set_card(&mut self, there: bool) {
+        self.folder.set_card(there);
+        self.reader.set_card(there);
+        self.gallery.set_card(there);
+        self.dictaphone.set_card(there);
+    }
+
+    /// One short piece of work on the card. Call it as [`Joined::work`], with
+    /// the file system that [`Joined::set_card`] is about.
+    pub async fn card_step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Work {
+        let DateTime { year, month, day, hour, minute, .. } = self.rest.now();
+        card.set_time(hand_fs::DateTime { year, month, day, hour, minute, second: 0, centis: 0 });
+        let mut done = self.folder.step(card).await;
+        if self.folder.take_changed() {
+            self.reader.look_again();
+            self.gallery.look_again();
+            self.dictaphone.look_again();
+        }
+        self.card_failed = self.folder.take_failed().or(self.card_failed);
+        if done == Work::Idle {
+            done = self.reader.step(card).await;
+        }
+        if done == Work::Idle {
+            done = self.gallery.step(card).await;
+        }
+        if done == Work::Idle { self.dictaphone.step(card).await } else { done }
+    }
+
+    /// Once after something could not be written to the card: true if it is
+    /// full.
+    pub fn card_failed(&mut self) -> Option<bool> {
+        self.card_failed.take()
+    }
+
+    /// Carries news between the recorder's screens and its
+    /// [`Tape`](crate::dictaphone::Tape), which had these.
+    pub fn set_recording(&mut self, now: Option<Progress>, ended: Option<Ended>) {
+        if let Some(why) = ended {
+            self.card_failed = Some(why == Ended::CardFull);
+        }
+        self.dictaphone.set_progress(now);
+    }
+
+    /// The time for the name of a recording.
+    #[must_use]
+    pub fn stamp(&self) -> Stamp {
+        let DateTime { year, month, day, hour, minute, .. } = self.rest.now();
+        Stamp { year, month, day, hour, minute, second: self.second }
+    }
+
+    /// Gives the system what was kept. Once, at the start.
+    pub fn load(&mut self) {
+        self.kept.settings.load(&mut self.rest);
+        self.talk.set_name(&self.rest.mesh_name());
+        self.console.hosts = self.kept.hosts.load();
+        self.reader.set_whole_card(self.rest.pref(Pref::BooksAnywhere) != 0);
+    }
+
+    /// Writes down settings and hosts now. Call it, and
+    /// [`Organiser::save`](crate::organiser::Organiser::save), before the
+    /// device sleeps or switches off.
+    pub fn keep(&mut self) {
+        let k = &mut self.kept;
+        let mut failed = k.settings_since.take().is_some() && k.settings.save(&self.rest).is_err();
+        k.hosts_since = None;
+        failed |= self.console.hosts.is_changed() && k.hosts.save(&mut self.console.hosts).is_err();
+        k.failed |= failed;
+    }
+
+    /// True once if settings or hosts could not be written down.
+    pub fn not_kept(&mut self) -> bool {
+        core::mem::take(&mut self.kept.failed)
+    }
+
+    /// The time in seconds since 1970, the owner's zone, and milliseconds
+    /// since the start. Call it before each event.
+    pub fn set_time(&mut self, utc: i64, zone: Zone, ms: u64) {
+        self.ms = ms;
+        self.second = utc.rem_euclid(60) as u8;
+        self.organiser.set_time(utc, zone, ms);
+        self.keeper.set_time(utc, ms);
+    }
+
+    /// Compares the code that was typed, if [`Keeper::waits`]. This takes a
+    /// second or two and [`Keeper::blocks`] of memory, which are wiped. The
+    /// screens must hear [`Notice::Changed`](hand_apps::Notice::Changed)
+    /// afterwards.
+    pub fn check_code(&mut self, memory: &mut [Block]) {
+        let erase = self.rest.pref(Pref::EraseVault) != 0;
+        self.keeper.work(&mut self.organiser, erase, memory);
+    }
+
+    /// Carries the terminal over SSH; see
+    /// [`Remote::exchange`](crate::remote::Remote::exchange).
+    pub fn exchange<M: RawMutex>(&mut self, line: &ssh::Line<M>) -> bool {
+        let Self { console, keeper, organiser, .. } = self;
+        console.exchange(line, |key| keeper.key_seed(organiser, key))
+    }
+
+    /// An SSH key says which hosts it opens.
+    fn with_use(&self, mut s: Secret) -> Secret {
+        if s.kind == SecretKind::Key {
+            let mut sep = self.words.used_by;
+            for f in (0..).map_while(|i| self.console.hosts.get(i)).map(|h| h.form).filter(|f| f.key == Some(s.id)) {
+                _ = write!(s.sub, "{sep}{}", if f.name.is_empty() { f.address.as_str() } else { &f.name });
+                sep = ", ";
+            }
+        }
+        s
+    }
+
+    fn setting_changed(&mut self) {
+        self.kept.settings_since = Some(self.ms);
     }
 }
 
@@ -67,6 +272,8 @@ forward!(organiser: Agenda {
     &last_busy(day: Day) -> Option<Day>;
     &times(id: u32) -> Option<Times>;
     set_times(id: u32, t: Times);
+    take_out(id: u32, day: Day) -> Option<u32>;
+    leave_out(id: u32, day: Day);
     &alarm() -> Option<Alarm>;
     snooze(minutes: u16);
     stop_alarm();
@@ -113,7 +320,15 @@ forward!(organiser: Finder {
 });
 
 forward!(console: Console {
-    &host(i: usize) -> Option<Host>;
+    &host_form(i: usize) -> Option<HostForm>;
+    set_host(i: usize, h: &HostForm) -> bool;
+    trash_host(i: usize);
+    restore_host();
+    &host_in_use() -> Option<usize>;
+    reconnect();
+    mark_console(x: i32, y: i32, begin: bool);
+    unmark_console();
+    &copy_console(out: &mut dyn fmt::Write);
     connect(i: usize);
     &link() -> Link;
     trust_key();
@@ -127,6 +342,19 @@ forward!(console: Console {
     type_key(k: Key);
     paste_console(text: &str) -> bool;
     scroll_console(rows: i32);
+    = fn host(&self, i: usize) -> Option<Host> {
+        let mut h = self.console.host(i)?;
+        // How one gets in; a key by its name only while the vault is open.
+        match self.console.host_form(i).map(|f| f.key) {
+            Some(Some(key)) => match self.secret_by_id(key) {
+                Some(k) => _ = write!(h.detail, "{} “{}”", self.words.by_key, k.title),
+                None => _ = write!(h.detail, "{}", self.words.by_key),
+            },
+            Some(None) => _ = write!(h.detail, "{}", self.words.by_password),
+            None => {}
+        }
+        Some(h)
+    }
 });
 forward!(talk: Messages {
     &unread() -> u32;
@@ -157,15 +385,23 @@ forward!(rest: Device {
     &now() -> DateTime;
     &version() -> &str;
     &started() -> u8;
-    &has(p: Part) -> bool;
     &flag(f: Flag) -> bool;
-    set_flag(f: Flag, on: bool);
     &level(l: Level) -> i32;
-    set_level(l: Level, v: i32);
     &setting(page: usize) -> Str<32>;
     act(a: Action);
     set_usb(u: UsbUse);
     &on_usb() -> bool;
+    = fn has(&self, p: Part) -> bool {
+        if p == Part::Card { self.folder.has_card() } else { self.rest.has(p) }
+    }
+    fn set_flag(&mut self, f: Flag, on: bool) {
+        self.rest.set_flag(f, on);
+        self.setting_changed();
+    }
+    fn set_level(&mut self, l: Level, v: i32) {
+        self.rest.set_level(l, v);
+        self.setting_changed();
+    }
 });
 forward!(rest: Power {
     &battery() -> Battery;
@@ -173,10 +409,13 @@ forward!(rest: Power {
 });
 forward!(rest: Radios {
     &radio(r: Radio) -> RadioState;
-    set_radio(r: Radio, on: bool);
     &networks() -> usize;
     &network(i: usize) -> Option<Network>;
     join(i: usize, password: &str);
+    = fn set_radio(&mut self, r: Radio, on: bool) {
+        self.rest.set_radio(r, on);
+        self.setting_changed();
+    }
 });
 forward!(rest: Phone {
     &call() -> Option<Call>;
@@ -192,52 +431,100 @@ forward!(rest: Phone {
 });
 forward!(rest: Settings {
     &pref(p: Pref) -> i32;
-    set_pref(p: Pref, v: i32);
-    &info(i: Info) -> Str<48>;
     set_clock(t: DateTime);
     &mesh_name() -> Str<32>;
-    &card_space() -> Option<Space>;
-    &used(what: usize) -> u32;
     &part(i: usize) -> Option<PartRow>;
     request(r: Request);
     &crash() -> Option<Crash>;
-    = fn set_mesh_name(&mut self, name: &str) {
+    = fn card_space(&self) -> Option<Space> {
+        self.folder.space()
+    }
+    fn used(&self, _: usize) -> Option<u32> {
+        None
+    }
+    fn set_mesh_name(&mut self, name: &str) {
         self.rest.set_mesh_name(name);
         self.talk.set_name(name);
+        self.setting_changed();
+    }
+    fn set_pref(&mut self, p: Pref, v: i32) {
+        self.rest.set_pref(p, v);
+        self.setting_changed();
+    }
+    fn info(&self, i: Info) -> Str<48> {
+        match i {
+            Info::Lock => match self.keeper.lock_style() {
+                LockStyle::Pin => self.words.lock_kinds[0].0.into(),
+                LockStyle::Phrase => self.words.lock_kinds[1].0.into(),
+                LockStyle::Off => self.words.lock_off.into(),
+            },
+            i => self.rest.info(i),
+        }
     }
     fn inner_space(&self) -> Space {
         let (free, all) = self.organiser.space();
         Space { free, all }
     }
 });
-forward!(rest: Vault {
-    &has_pin() -> bool;
-    set_pin(pin: &str);
+forward!(keeper: Vault {
+    &lock_style() -> LockStyle;
+    try_code(l: Lock, code: &str);
+    &check() -> Check;
+    end_check();
     &tries() -> Tries;
-    &code(i: usize) -> Option<Code>;
-    &login(i: usize) -> Option<Secret>;
-    &key(i: usize) -> Option<Secret>;
-    reveal(key: bool, i: usize) -> Str<256>;
+    set_code(old: &str, style: LockStyle, new: &str, recovery: bool);
+    &has_recovery() -> bool;
+    make_recovery(code: &str);
+    &recovery() -> Str<34>;
+    forget_recovery();
+    recover(written: &str, style: LockStyle, new: &str);
+    &secrets(tab: usize) -> usize;
+    secret_draft(what: Piece) -> Option<&mut dyn TextBuf>;
+    drop_draft();
+    make_password(r: &Recipe) -> Str<108>;
     = fn is_open(&self, l: Lock) -> bool {
-        self.rest.is_open(l) && (l != Lock::Notes || !self.organiser.is_locked())
+        self.keeper.is_open(l) && (l != Lock::Notes || !self.organiser.is_locked())
     }
     fn close(&mut self, l: Lock) {
-        if l == Lock::Notes {
+        self.keeper.close(l);
+        if l != Lock::Device && !self.keeper.is_open(l) {
             self.organiser.lock();
         }
-        self.rest.close(l);
     }
-    fn try_pin(&mut self, l: Lock, pin: &str) -> bool {
-        // Private notes open with a key, so that the PIN alone is not enough.
-        self.rest.try_pin(l, pin)
-            && (l != Lock::Notes
-                || (self.notes_key)(&mut self.rest).is_some_and(|k| self.organiser.unlock(&k).is_ok()))
+    fn secret(&self, tab: usize, i: usize) -> Option<Secret> {
+        self.keeper.secret(tab, i).map(|s| self.with_use(s))
+    }
+    fn secret_by_id(&self, id: u32) -> Option<Secret> {
+        self.keeper.secret_by_id(id).map(|s| self.with_use(s))
+    }
+    fn code(&self, id: u32) -> Option<Code> {
+        self.keeper.code(&self.organiser, id)
+    }
+    fn reveal(&self, id: u32, what: Piece, out: &mut dyn fmt::Write) {
+        self.keeper.reveal(&self.organiser, id, what, out);
+    }
+    fn edit_secret(&mut self, id: u32, kind: SecretKind) {
+        self.keeper.edit_secret(&self.organiser, id, kind);
+    }
+    fn keep_draft(&mut self) -> Result<u32, NotKept> {
+        self.keeper.keep_draft(&mut self.organiser)
+    }
+    fn trash_secret(&mut self, id: u32) {
+        self.keeper.trash_secret(&mut self.organiser, id);
+    }
+    fn restore_secret(&mut self, id: u32) {
+        self.keeper.restore_secret(&mut self.organiser, id);
+    }
+    fn strength(&self, r: &Recipe) -> u32 {
+        strength(r)
+    }
+    fn make_key(&mut self, name: &str) -> Option<u32> {
+        self.keeper.make_key(&mut self.organiser, name)
     }
 });
 forward!(rest: Clocks {
     &city(i: usize) -> Option<City>;
     &wake(i: usize) -> Option<Wake>;
-    set_wake(i: usize, w: &Wake);
     &timer() -> Timer;
     start_timer(seconds: u32);
     pause_timer(pause: bool);
@@ -246,8 +533,16 @@ forward!(rest: Clocks {
     run_stopwatch(run: bool);
     add_lap();
     reset_stopwatch();
+    = fn set_wake(&mut self, i: usize, w: &Wake) {
+        self.rest.set_wake(i, w);
+        self.setting_changed();
+    }
 });
-forward!(rest: Files {
+forward!(folder: Files {
+    look_in_folder();
+    &folder_state() -> FolderState;
+    &folder_opened() -> (u32, usize);
+    &more_files() -> bool;
     &folder() -> Str<96>;
     &on_card() -> bool;
     use_card(card: bool);
@@ -280,33 +575,82 @@ forward!(rest: Player {
     &album(i: usize) -> Option<Album>;
     play_album(i: usize, shuffle: bool);
 });
-forward!(rest: Recorder {
+forward!(dictaphone: Recorder {
+    look_for_takes();
     &recording() -> Option<Recording>;
     &mark(i: usize) -> Option<(u32, Str<48>)>;
-    record();
     stop_recording();
     pause_recording(pause: bool);
     add_mark();
-    &hours_left() -> u32;
     &takes() -> usize;
     &take(i: usize) -> Option<Take>;
-    play_take(i: usize);
+    play_take(i: usize) -> bool;
+    = fn record(&mut self) {
+        self.dictaphone.set_choice(self.rest.pref(Pref::Recordings));
+        self.dictaphone.record();
+    }
+    fn hours_left(&self) -> Option<u32> {
+        let rate = params(self.rest.pref(Pref::Recordings)).bytes_per_second();
+        self.folder.space().map(|s| (u64::from(s.free) * 1000 / u64::from(rate) / 3600) as u32)
+    }
+    fn trash_take(&mut self, i: usize) {
+        if let Some((folder, index, name)) = self.dictaphone.take_out(i) {
+            self.folder.trash_in(folder, index, &name);
+        }
+    }
+    fn restore_take(&mut self) {
+        self.folder.restore();
+    }
 });
-forward!(rest: Books {
+forward!(reader: Books {
+    &book_list() -> Listing;
+    &books_by_title() -> bool;
     &books() -> usize;
     &book(i: usize) -> Option<Book>;
     open_book(i: usize);
+    close_book();
+    stay_in_book();
+    &book_state() -> BookState;
+    &chapters() -> usize;
+    &chapter(i: usize) -> Option<(Str<48>, u8)>;
+    go_to_chapter(i: usize);
+    &bookmark(i: usize) -> Option<(Str<32>, u8)>;
+    add_bookmark() -> bool;
+    drop_bookmark(i: usize);
+    go_to_bookmark(i: usize);
     &book_place() -> BookPlace;
     &book_line(i: usize) -> Option<BookLine>;
     turn(by: i32) -> bool;
+    = fn find_books(&mut self, whole_card: Option<bool>) {
+        if let Some(w) = whole_card {
+            self.rest.set_pref(Pref::BooksAnywhere, w.into());
+            self.setting_changed();
+        }
+        self.reader.find_books(whole_card);
+    }
 });
-forward!(rest: Pictures {
+forward!(gallery: Pictures {
+    look_for_pictures();
+    &picture_list() -> Listing;
+    &asked_picture() -> Option<usize>;
     &pictures() -> usize;
     &picture(i: usize) -> Option<Picture>;
     &thumb_row(i: usize, y: i32) -> [u32; 3];
+    &picture_shown(i: usize) -> Option<bool>;
     &picture_row(i: usize, y: i32) -> [u32; 8];
-    trash_picture(i: usize);
-    restore_picture();
+    = fn picture_of_file(&mut self, i: usize) {
+        if let Some((folder, index)) = self.folder.place(i) {
+            self.gallery.show_folder(folder, index);
+        }
+    }
+    fn trash_picture(&mut self, i: usize) {
+        if let Some((folder, index, name)) = self.gallery.take_out(i) {
+            self.folder.trash_in(folder, index, name);
+        }
+    }
+    fn restore_picture(&mut self) {
+        self.folder.restore();
+    }
 });
 forward!(map: Maps {
     &draw_map(v: &MapView, put: &mut dyn FnMut(i32, i32, &[u32; MAP_WORDS]));

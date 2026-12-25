@@ -1,12 +1,14 @@
 //! `71-recorder` while it records, `71b-recordings` otherwise.
 
 use super::parts::{restore_list, save_list};
-use crate::screen::{Cx, Nav, Resume, Screen};
-use crate::services::Recording;
+use crate::screen::{Cx, Message, Nav, Resume, Screen};
+use crate::services::{Part, Recording};
 use crate::strings::span;
 use hand_ui::font::{NUM84, SMALL, SMALL_BOLD, UI};
 use hand_ui::tokens::layout::ROW;
-use hand_ui::{BAR_TOP, Button, CONTENT, Ink, Key, ListEvent, ListState, Rect, Row, Str, Ui, draw_row, icons, text};
+use hand_ui::{
+    BAR_TOP, Button, CONTENT, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_row, icons, text,
+};
 
 #[derive(Default)]
 pub struct Recorder {
@@ -14,7 +16,10 @@ pub struct Recorder {
 }
 
 fn left(cx: &Cx<'_>) -> Str<48> {
-    let (s, h) = (cx.s, cx.sys.hours_left());
+    let s = cx.s;
+    let Some(h) = cx.sys.hours_left() else {
+        return if cx.sys.has(Part::Card) { Str::new() } else { s.no_card.into() };
+    };
     if h < 48 {
         text!("{} {h} {}", s.left_on_card, s.hours)
     } else {
@@ -63,6 +68,10 @@ fn running(ui: &mut Ui<'_>, cx: &mut Cx<'_>, r: &Recording) {
 }
 
 impl Screen for Recorder {
+    fn open(&mut self, cx: &mut Cx<'_>, _: u32) {
+        cx.sys.look_for_takes();
+    }
+
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let (s, today) = (cx.s, cx.sys.now().moment().day);
         ui.title(s.recorder);
@@ -71,7 +80,11 @@ impl Screen for Recorder {
             return Nav::Stay;
         }
         let area = Rect::new(0, CONTENT.y, CONTENT.w, 7 * ROW);
-        let event = ui.autofocus().list(area, ROW, cx.sys.takes(), &mut self.list, |c, r, i, on| {
+        let count = cx.sys.takes();
+        if count == 0 {
+            ui.empty(&icons::APP_RECORDER, s.no_takes, "", None);
+        }
+        let event = ui.autofocus().list(area, ROW, count, &mut self.list, |c, r, i, on| {
             let Some(t) = cx.sys.take(i) else { return };
             let long = span(t.seconds);
             let sub: Str<80> = match (t.note.is_empty(), t.marks) {
@@ -84,14 +97,38 @@ impl Screen for Recorder {
         ui.c.text(8, BAR_TOP - 16, &left(cx), &SMALL, Ink::Black);
         let mut bar = ui.bar();
         if bar.left(Button::new(s.record).icon(&icons::RECORD)) {
-            cx.sys.record();
+            if cx.sys.has(Part::Card) {
+                cx.sys.record();
+            } else {
+                cx.toast(s.no_card);
+            }
         }
-        let play = bar.left(Button::only(&icons::PLAY)) || matches!(event, Some(ListEvent::Open(_)));
+        let play = (bar.left(Button::only(&icons::PLAY)) && count > 0) || matches!(event, Some(ListEvent::Open(_)));
         if bar.right(Button::new(s.send).icon(&icons::SHARE)) {
             cx.toast(s.not_yet);
         }
-        if play {
-            cx.sys.play_take(self.list.sel());
+        if play && !cx.sys.play_take(self.list.sel()) {
+            cx.toast(s.not_yet);
+        }
+        Nav::Stay
+    }
+
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        if cx.sys.recording().is_none() && cx.sys.takes() > 0 {
+            m.item(cx.s.play, 'P', 0).item(cx.s.delete, 'T', 1);
+        }
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        let i = self.list.sel();
+        match m {
+            Message::Command(0) if !cx.sys.play_take(i) => cx.toast(cx.s.not_yet),
+            Message::Command(1) if cx.sys.take(i).is_some() => {
+                cx.sys.trash_take(i);
+                cx.toast_undo(cx.s.take_deleted, 0);
+            }
+            Message::Undo(_) => cx.sys.restore_take(),
+            _ => {}
         }
         Nav::Stay
     }

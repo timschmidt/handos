@@ -23,6 +23,8 @@ pub struct Edit {
     pub(crate) owner: u32,
     /// A finger rests on the text; its menu opens when it leaves.
     pub(crate) held: bool,
+    /// A password: nothing of it goes to the clipboard or the undo steps.
+    pub(crate) secret: bool,
 }
 
 /// One move of the caret.

@@ -5,6 +5,13 @@ use std::{env, fs, path::Path};
 
 fn main() {
     println!("cargo:rustc-link-arg=-Tlinkall.x");
+    if env::var_os("CARGO_FEATURE_LAB").is_none() {
+        return;
+    }
+    // A file from `cargo xtask maps build`, to time its drawing.
+    println!("cargo:rerun-if-env-changed=HANDOS_MAP");
+    let map = env::var_os("HANDOS_MAP").map_or(Vec::new(), |f| fs::read(f).unwrap());
+    fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("test.hmap"), map).unwrap();
     // Panel measurements set HAND_SCREENS to a folder of pages that stay put.
     println!("cargo:rerun-if-env-changed=HAND_SCREENS");
     let packet = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("../design/screens");

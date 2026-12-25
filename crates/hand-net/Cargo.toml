@@ -1,0 +1,66 @@
+[package]
+name = "hand-net"
+description = "What HandOS does on the network: HTTP with verified TLS, network time, map downloads, updates, saved Wi-Fi networks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["tls"]
+# https. This is the only part that needs `alloc`: see the crate's first comment.
+tls = [
+    "dep:aes-gcm",
+    "dep:chacha20poly1305",
+    "dep:ed25519-dalek",
+    "dep:hmac",
+    "dep:p256",
+    "dep:p384",
+    "dep:rsa",
+    "dep:rustls",
+    "dep:x25519-dalek",
+]
+# Tests that need the `openssl` program; see hand-testkit.
+tools = []
+
+[dependencies]
+hand-books = { path = "../hand-books" }
+hand-map = { path = "../hand-map" }
+hand-update = { path = "../hand-update" }
+hand-vault = { path = "../hand-vault" }
+embassy-time = "0.5"
+embedded-io-async = "0.7"
+embedded-nal-async = "0.9"
+embedded-storage-async = "0.4.1"
+sha2 = { version = "0.11", default-features = false, features = ["oid"] }
+zeroize = { version = "1.8", default-features = false }
+
+rustls = { version = "0.23.49", default-features = false, features = ["tls12"], optional = true }
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "zeroize"], optional = true }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["zeroize"], optional = true }
+ed25519-dalek = { version = "3", default-features = false, optional = true }
+hmac = { version = "0.13", default-features = false, features = ["zeroize"], optional = true }
+p256 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa"], optional = true }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa"], optional = true }
+rsa = { version = "0.10", default-features = false, features = ["encoding", "pkcs1v15"], optional = true }
+x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize"], optional = true }
+
+[dev-dependencies]
+hand-testkit = { path = "../hand-testkit" }
+embassy-time = { version = "0.5", features = ["generic-queue-64", "std"] }
+embedded-io-adapters = { version = "0.7", features = ["tokio-1"] }
+# Signs the updates of the tests.
+ed25519-dalek = { version = "3", default-features = false }
+# The other side of the tests speaks through other cryptography than the crate.
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "time"] }
+# Mozilla's list, from which `examples/roots.rs` takes ours.
+webpki-root-certs = "1.0.12"
+flate2 = "1"
+ring = { version = "0.17", default-features = false }
+rsa = { version = "0.10", default-features = false, features = ["encoding"] }
+
+[lints]
+workspace = true

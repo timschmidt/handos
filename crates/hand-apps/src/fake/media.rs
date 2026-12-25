@@ -13,7 +13,9 @@ pub struct Media {
     marks: [(u32, &'static str); 2],
     pub book: usize,
     pub page: i32,
+    bookmarks: [Option<i32>; 4],
     trashed: Option<usize>,
+    take_gone: Option<usize>,
 }
 
 const ALBUMS: [(&str, &str, u16); 5] = [
@@ -85,8 +87,10 @@ impl Media {
             recording: None,
             marks: [(130, "Gas bottle is new"), (224, "Key is with the warden")],
             book: 0,
+            bookmarks: [None; 4],
             page: 62,
             trashed: None,
+            take_gone: None,
         }
     }
 
@@ -158,6 +162,7 @@ impl Player for Fake {
 }
 
 impl Recorder for Fake {
+    fn look_for_takes(&mut self) {}
     fn recording(&self) -> Option<Recording> {
         self.media.recording
     }
@@ -181,21 +186,70 @@ impl Recorder for Fake {
             r.marks += 1;
         }
     }
-    fn hours_left(&self) -> u32 {
-        303
+    fn hours_left(&self) -> Option<u32> {
+        Some(303)
     }
     fn takes(&self) -> usize {
-        TAKES.len()
+        TAKES.len() - usize::from(self.media.take_gone.is_some())
     }
     fn take(&self, i: usize) -> Option<Take> {
-        let (name, seconds, marks, note, day) = *TAKES.get(i)?;
+        let (name, seconds, marks, note, day) =
+            *TAKES.get(i + usize::from(self.media.take_gone.is_some_and(|g| i >= g)))?;
         let at = Moment { day: TODAY - 24 + day, minute: 900 };
         Some(Take { name: name.into(), seconds, marks, note: note.into(), at })
     }
-    fn play_take(&mut self, _: usize) {}
+    fn play_take(&mut self, _: usize) -> bool {
+        false
+    }
+    fn trash_take(&mut self, i: usize) {
+        self.media.take_gone = Some(i);
+    }
+    fn restore_take(&mut self) {
+        self.media.take_gone = None;
+    }
 }
 
+const CHAPTERS: [&str; 5] = ["The Ferry", "Fog", "Two Clocks", "The Tide Table", "Low Water"];
+
 impl Books for Fake {
+    fn find_books(&mut self, _: Option<bool>) {}
+    fn book_list(&self) -> Listing {
+        Listing::Ready
+    }
+    fn books_by_title(&self) -> bool {
+        false
+    }
+    fn close_book(&mut self) {}
+    fn stay_in_book(&mut self) {}
+    fn book_state(&self) -> BookState {
+        BookState::Ready
+    }
+    fn chapters(&self) -> usize {
+        CHAPTERS.len()
+    }
+    fn chapter(&self, i: usize) -> Option<(Str<48>, u8)> {
+        CHAPTERS.get(i).map(|c| ((*c).into(), 0))
+    }
+    fn go_to_chapter(&mut self, i: usize) {
+        self.media.page = 1 + 18 * i as i32;
+    }
+    fn bookmark(&self, i: usize) -> Option<(Str<32>, u8)> {
+        self.media.bookmarks.iter().flatten().nth(i).map(|p| (PAGE[0].into(), (p * 100 / 201) as u8))
+    }
+    fn add_bookmark(&mut self) -> bool {
+        let page = self.media.page;
+        let free = self.media.bookmarks.iter_mut().find(|b| b.is_none());
+        free.map(|b| *b = Some(page)).is_some()
+    }
+    fn drop_bookmark(&mut self, i: usize) {
+        let mut all = self.media.bookmarks.iter_mut().filter(|b| b.is_some());
+        if let Some(b) = all.nth(i) {
+            *b = None;
+        }
+    }
+    fn go_to_bookmark(&mut self, i: usize) {
+        self.media.page = self.media.bookmarks.iter().flatten().nth(i).copied().unwrap_or(1);
+    }
     fn books(&self) -> usize {
         BOOKS.len()
     }
@@ -238,6 +292,17 @@ impl Fake {
 }
 
 impl Pictures for Fake {
+    fn look_for_pictures(&mut self) {}
+    fn picture_list(&self) -> Listing {
+        Listing::Ready
+    }
+    fn picture_of_file(&mut self, _: usize) {}
+    fn asked_picture(&self) -> Option<usize> {
+        Some(0)
+    }
+    fn picture_shown(&self, _: usize) -> Option<bool> {
+        Some(true)
+    }
     fn pictures(&self) -> usize {
         PICTURES.len() - usize::from(self.media.trashed.is_some())
     }

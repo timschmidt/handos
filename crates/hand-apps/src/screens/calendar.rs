@@ -4,7 +4,8 @@ use super::Id;
 use super::parts::{choose, pop_row};
 use super::pick::{lead, month_away, month_start, time_range, walk, week_letters};
 use crate::screen::{Cx, Message, Nav, Question, Reply, Resume, Screen};
-use crate::services::{DateTime, Day, Event, Field, Moment, Record, Repeat, Times, weekday};
+use crate::services::{DateTime, Day, Event, Field, Leads, Moment, Record, Repeat, Times, weekday};
+use crate::strings::Strings;
 use hand_ui::font::{SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::tokens::layout::ROW_COMPACT;
 use hand_ui::{BAR_TOP, Button, CONTENT, Dir, Edit, Fill, Gesture, Ink, Key, Menu, Page, Rect, Str, Ui, icons, text};
@@ -22,6 +23,10 @@ mod command {
     pub const TODAY: u16 = 1;
     /// The three views follow.
     pub const VIEW: u16 = 10;
+    /// What to do with an event that repeats.
+    pub const SERIES: u16 = 20;
+    pub const ONE: u16 = 21;
+    pub const LEAVE_OUT: u16 = 22;
 }
 
 /// Argument: a day, or 0 for today.
@@ -33,6 +38,8 @@ pub struct Calendar {
     hour: Option<i32>,
     /// The chosen line of the agenda.
     line: usize,
+    /// The repeating event that is asked about, and its day.
+    asked: (u32, Day),
 }
 
 impl Calendar {
@@ -45,6 +52,19 @@ impl Calendar {
         let now = cx.sys.now();
         let hour = if self.day == now.moment().day { (u16::from(now.hour) + 1).min(23) } else { 9 };
         Nav::Go(Id::EventEdit, cx.sys.add(Record::Event, Moment { day: self.day, minute: 60 * hour }))
+    }
+
+    /// Of one that repeats, asks which to open.
+    fn open_event(&mut self, cx: &mut Cx<'_>, e: Option<(Event, Day)>) -> Nav {
+        let Some((e, day)) = e else { return Nav::Stay };
+        if !e.repeats {
+            return Nav::Go(Id::EventEdit, e.id);
+        }
+        self.asked = (e.id, day);
+        let s = cx.s;
+        let on = |word| -> Str<48> { text!("{word} {}", s.day(day)) };
+        choose(cx, command::SERIES, [s.series.into(), on(s.only_this), on(s.leave_out)], None);
+        Nav::Stay
     }
 
     fn day_view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
@@ -69,14 +89,14 @@ impl Calendar {
             }
         }
         let mut y0 = CONTENT.y + 36;
-        let mut nav = Nav::Stay;
+        let mut open = None;
         // What lasts all day stands above the hours, two at most.
         for e in (0..).map_while(|i| cx.sys.event(day, i)).filter(|e| e.all_day).take(2) {
             let hit = ui.target(Rect::new(40, y0 - 1, 196, 17));
             ui.c.text_right(36, y0 + 4, cx.s.all_day_short, &SMALL, Ink::Black);
             draw_strip(ui, y0, &e, hit.focused && ui.focus_shown());
             if hit.clicked {
-                nav = Nav::Go(Id::EventEdit, e.id);
+                open = Some(e);
             }
             y0 += 18;
         }
@@ -99,7 +119,7 @@ impl Calendar {
                 let hit = ui.target_in(r, r.intersect(&hours));
                 draw_event(ui, r, &e, hit.focused && ui.focus_shown());
                 if hit.clicked {
-                    nav = Nav::Go(Id::EventEdit, e.id);
+                    open = Some(e);
                 }
                 if hit.focused && !hours.contains(r.centre()) {
                     to = Some((i32::from(e.from) / 60).clamp(0, 24 - HOURS));
@@ -126,12 +146,12 @@ impl Calendar {
         } else if ui.key(Key::Left) {
             self.go_to(day - 1);
         }
-        nav
+        self.open_event(cx, open.map(|e| (e, day)))
     }
 
     fn month_view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let wide = cx.wide();
-        let mut nav = Nav::Stay;
+        let mut open = None;
         if ui.key(Key::Enter) {
             self.view = DAY;
         }
@@ -186,14 +206,14 @@ impl Calendar {
                 break;
             }
             if ui.touched(Rect::new(0, y - 2, CONTENT.w, ROW_COMPACT)).clicked {
-                nav = Nav::Go(Id::EventEdit, e.id);
+                open = Some((e, self.day));
             }
             ui.c.text(8, y + 5, &start(cx, &e), &SMALL_BOLD, Ink::Black);
             ui.c.text_fit(48 + wide, y + 4, 184 - wide, &e.title, &UI, Ink::Black);
             ui.c.dots(8, y + 22, 224, Ink::Black);
             y += ROW_COMPACT;
         }
-        nav
+        self.open_event(cx, open)
     }
 
     /// Days with something in them, from `self.day` on.
@@ -214,7 +234,7 @@ impl Calendar {
             _ => {}
         }
         let mut open = ui.key(Key::Enter);
-        let (mut y, mut line, mut day, mut nav) = (CONTENT.y, 0, self.day, Nav::Stay);
+        let (mut y, mut line, mut day, mut opened) = (CONTENT.y, 0, self.day, None);
         while let Some(d) = cx.sys.next_busy(day) {
             if y + 20 + ROW_COMPACT > CONTENT.bottom() {
                 break;
@@ -235,7 +255,7 @@ impl Calendar {
                 if on {
                     ui.c.fill(r, Ink::Black);
                     if open {
-                        nav = Nav::Go(Id::EventEdit, e.id);
+                        opened = Some((e, d));
                     }
                 }
                 ui.c.text(8, y + 8, &start(cx, &e), &SMALL_BOLD, ink);
@@ -254,7 +274,7 @@ impl Calendar {
             }
             self.line = line.saturating_sub(gone);
         }
-        nav
+        self.open_event(cx, opened)
     }
 
     fn earlier(&mut self, cx: &Cx<'_>) {
@@ -335,6 +355,16 @@ impl Screen for Calendar {
             Message::Command(command::NEW) => return self.new_event(cx),
             Message::Command(command::TODAY) => self.go_to(cx.sys.now().moment().day),
             Message::Command(v) => self.view = u32::from(v - command::VIEW),
+            Message::Chosen(command::SERIES) => return Nav::Go(Id::EventEdit, self.asked.0),
+            Message::Chosen(command::ONE) => {
+                if let Some(id) = cx.sys.take_out(self.asked.0, self.asked.1) {
+                    return Nav::Go(Id::EventEdit, id);
+                }
+            }
+            Message::Chosen(command::LEAVE_OUT) => {
+                cx.sys.leave_out(self.asked.0, self.asked.1);
+                cx.toast_undo(cx.s.left_out, self.asked.0);
+            }
             Message::Chosen(v) => self.view = v.into(),
             Message::Undo(id) => cx.sys.restore(Record::Event, id),
             _ => {}
@@ -365,6 +395,21 @@ pub(super) fn notes_area(y: i32) -> Rect {
 /// Bases of the lists of choices.
 const REPEAT: u16 = 0;
 const ALARM: u16 = 16;
+
+/// The alarms to choose from: those of the event, and as many of the usual
+/// ones as a list has room for.
+fn leads(s: &Strings, t: &Times) -> [u16; 7] {
+    let mut all = s.alarms.map(|a| a.0);
+    for m in t.alarms.as_slice() {
+        if !all.contains(m)
+            && let Some(i) = all.iter().rposition(|a| !t.alarms.as_slice().contains(a))
+        {
+            all[i] = *m;
+        }
+    }
+    all.sort_unstable();
+    all
+}
 
 /// Argument: the event's id. Everything is stored at once.
 #[derive(Default)]
@@ -431,9 +476,17 @@ impl Screen for EventEdit {
         if pop_row(ui, 120, s.event_rows[2], s.repeat(t.repeat)) {
             choose(cx, REPEAT, &s.repeats[..Repeat::ALL.len()], Some(t.repeat as usize));
         }
-        if pop_row(ui, 148, s.event_rows[3], &s.alarm_text(t.alarm)) {
-            let on = t.alarm.map_or(Some(0), |a| Some(s.alarms.iter().position(|x| x.0 == a)? + 1));
-            choose(cx, ALARM, core::iter::once(s.no_alarm).chain(s.alarms.iter().map(|a| a.1)), on);
+        let mut alarms = s.alarm_text(t.alarms.as_slice());
+        if UI.width(&alarms) > 150 {
+            alarms = text!("{} {}", t.alarms.as_slice().len(), s.alarms_word);
+        }
+        if pop_row(ui, 148, s.event_rows[3], &alarms) {
+            let mut m = Menu::new();
+            m.choice(s.no_alarm, ALARM, t.alarms.as_slice().is_empty());
+            for (minutes, i) in leads(s, &t).into_iter().zip(ALARM + 1..) {
+                m.choice(&s.alarm_text(&[minutes]), i, t.alarms.as_slice().contains(&minutes));
+            }
+            cx.choose(m);
         }
         ui.c.text(8, 184, s.event_rows[4], &SMALL_BOLD, Ink::Black);
         if let Some(buf) = cx.sys.text(Field::EventPlace, self.id) {
@@ -480,8 +533,15 @@ impl Screen for EventEdit {
                 self.change(cx, |t| (t.from, t.to, t.all_day) = (from, to, all_day));
             }
             Message::Chosen(c) if c >= ALARM => {
-                let alarm = usize::from(c - ALARM).checked_sub(1).and_then(|i| s.alarms.get(i));
-                self.change(cx, |t| t.alarm = alarm.map(|a| a.0));
+                // One more, or one less.
+                let mut room = true;
+                self.change(cx, |t| match (c - ALARM).checked_sub(1) {
+                    Some(i) => room = leads(s, t).get(usize::from(i)).is_none_or(|m| t.alarms.toggle(*m)),
+                    None => t.alarms = Leads::default(),
+                });
+                if !room {
+                    cx.toast(s.many_alarms);
+                }
             }
             Message::Chosen(c) => {
                 if let Some(r) = Repeat::ALL.get(usize::from(c - REPEAT)) {

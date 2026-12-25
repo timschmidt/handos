@@ -3,7 +3,7 @@
 
 use hand_apps::fake::Fake;
 use hand_apps::scenes::Stage;
-use hand_apps::services::{Action, Link, Notes, Radio, Radios, UsbUse};
+use hand_apps::services::{Action, Link, LockStyle, Notes, Radio, Radios, UsbUse};
 use hand_apps::{Id, Notice, Shell};
 use hand_ui::{Key, Panel, Point, Str, Switch, WORDS};
 
@@ -407,7 +407,7 @@ fn random_input_does_no_harm() {
         }
     }
     // Out of a ringing alarm, the PIN, any sheet, and the lock screen.
-    sys.tools.pin.clear();
+    sys.vault.style = LockStyle::Off;
     for _ in 0..3 {
         shell.press(&mut sys, Key::Char('s').into(), now);
         for _ in 0..30 {

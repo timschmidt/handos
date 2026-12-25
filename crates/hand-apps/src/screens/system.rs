@@ -3,7 +3,7 @@
 use super::Id;
 use super::launcher;
 use crate::screen::{Cx, Nav, Screen};
-use crate::services::{Action, Pref, Request};
+use crate::services::{Action, LockStyle, Pref, Request};
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
 use hand_ui::tokens::layout::TITLE_BAR;
 use hand_ui::{Button, Dialog, Edit, Ink, Key, Rect, SCREEN, Str, Ui, draw_option, icons, text};
@@ -123,6 +123,12 @@ pub struct Setup {
     edit: Edit,
 }
 
+impl Drop for Setup {
+    fn drop(&mut self) {
+        self.pin.wipe();
+    }
+}
+
 impl Setup {
     fn store(&mut self, cx: &mut Cx<'_>) {
         let picked = self.picked.get(self.step).copied().flatten().unwrap_or(0) as i32;
@@ -135,7 +141,7 @@ impl Setup {
             1 => cx.sys.set_pref(Pref::Zone, picked),
             REGION => cx.sys.set_pref(Pref::Region, picked),
             NAME => cx.sys.set_mesh_name(&self.name),
-            _ if self.pin.len() >= 4 => cx.sys.set_pin(&self.pin),
+            _ if self.pin.len() >= 4 => cx.sys.set_code("", LockStyle::Pin, &self.pin, true),
             _ => {}
         }
     }
@@ -199,6 +205,9 @@ impl Screen for Setup {
             self.step -= 1;
         } else if next || skip {
             if self.step == PIN {
+                if next && self.pin.len() >= 4 {
+                    return Nav::Replace(Id::Recovery, 0);
+                }
                 return Nav::Replace(Id::Launcher, 0);
             }
             self.step += 1;

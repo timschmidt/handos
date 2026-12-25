@@ -53,6 +53,7 @@ pub fn run(args: &[&str]) -> anyhow::Result<()> {
         ["serve", folder, rest @ ..] => {
             serve::serve(folder.as_ref(), option(rest, "--port")?.map_or(Ok(8042), str::parse).context("--port")?)
         }
+        ["list", folder] => serve::print_list(folder.as_ref()),
         ["info", file] => view::info(file.as_ref(), false),
         ["info", file, "--detail"] => view::info(file.as_ref(), true),
         ["time", file, rest @ ..] => {

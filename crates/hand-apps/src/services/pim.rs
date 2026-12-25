@@ -81,6 +81,53 @@ pub struct Event {
     pub from: u16,
     pub to: u16,
     pub all_day: bool,
+    /// There are more of it on other days.
+    pub repeats: bool,
+}
+
+/// Alarms, in minutes before the start, the nearest first.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Leads {
+    list: [u16; Self::MOST],
+    len: u8,
+}
+
+impl Leads {
+    pub const MOST: usize = 4;
+
+    #[must_use]
+    pub fn as_slice(&self) -> &[u16] {
+        &self.list[..usize::from(self.len)]
+    }
+
+    /// Puts one in, or takes it out if it is there. False if there is no
+    /// room.
+    pub fn toggle(&mut self, minutes: u16) -> bool {
+        let n = usize::from(self.len);
+        if let Some(i) = self.as_slice().iter().position(|m| *m == minutes) {
+            self.list[i..n].rotate_left(1);
+            self.len -= 1;
+        } else if n < Self::MOST {
+            self.list[n] = minutes;
+            self.len += 1;
+            self.list[..=n].sort_unstable();
+        } else {
+            return false;
+        }
+        true
+    }
+}
+
+impl FromIterator<u16> for Leads {
+    fn from_iter<I: IntoIterator<Item = u16>>(all: I) -> Self {
+        let mut l = Self::default();
+        for m in all {
+            if !l.as_slice().contains(&m) {
+                l.toggle(m);
+            }
+        }
+        l
+    }
 }
 
 /// When an event is, for editing.
@@ -92,8 +139,7 @@ pub struct Times {
     pub to: u16,
     pub all_day: bool,
     pub repeat: Repeat,
-    /// Minutes before it starts.
-    pub alarm: Option<u16>,
+    pub alarms: Leads,
 }
 
 /// The next alarm, or the one that rings.
@@ -117,6 +163,11 @@ pub trait Agenda {
     fn last_busy(&self, day: Day) -> Option<Day>;
     fn times(&self, id: u32) -> Option<Times>;
     fn set_times(&mut self, id: u32, t: Times);
+    /// Makes what a repeating event is on `day` an event of its own.
+    fn take_out(&mut self, id: u32, day: Day) -> Option<u32>;
+    /// A repeating event does not happen on `day`. [`Records::restore`] with
+    /// its id takes this back.
+    fn leave_out(&mut self, id: u32, day: Day);
     fn alarm(&self) -> Option<Alarm>;
     fn snooze(&mut self, minutes: u16);
     fn stop_alarm(&mut self);

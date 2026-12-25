@@ -1,13 +1,63 @@
-//! `63-vault`: one-time codes, logins and keys behind the PIN.
+//! `63-vault`: one-time codes, logins and keys behind the PIN; one entry,
+//! its editor, and the sheet that makes passwords.
 
 use super::Id;
+use super::parts::{restore_list, save_list};
 use super::pin::what;
-use crate::screen::{Cx, Nav, Screen};
-use crate::services::Lock;
-use hand_ui::font::{NUM26, SMALL, UI_BOLD};
+use crate::screen::{Cx, Message, Nav, Question, Reply, Resume, Screen};
+use crate::services::{Lock, NotKept, Piece, Recipe, SecretKind};
+use hand_ui::font::{NUM26, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
 use hand_ui::{
-    BAR_TOP, Button, CONTENT, Ink, ListEvent, ListState, Rect, Row, Str, Ui, draw_progress, draw_row, icons,
+    BAR_TOP, Button, CONTENT, Dialog, Edit, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_progress,
+    draw_row, icons, text,
 };
+
+/// Longest part that is shown or copied.
+type Long = Str<512>;
+
+fn part(cx: &Cx<'_>, id: u32, what: Piece) -> Long {
+    let mut s = Long::new();
+    cx.sys.reveal(id, what, &mut s);
+    s
+}
+
+/// The locked vault. True if it is to be opened.
+fn closed(ui: &mut Ui<'_>, cx: &Cx<'_>) -> bool {
+    let s = cx.s;
+    ui.empty(&icons::APP_VAULT, s.vault_closed, s.vault_closed_why, Some(s.unlock_word))
+}
+
+fn copy_part(cx: &mut Cx<'_>, id: u32, what: Piece) {
+    let mut s = part(cx, id, what);
+    if matches!(what, Piece::Password | Piece::Notes) {
+        cx.copy_secret(&s);
+    } else {
+        cx.copy(&s);
+    }
+    s.wipe();
+}
+
+fn copy_code(cx: &mut Cx<'_>, id: u32) {
+    // The space is for the eye only.
+    let mut digits: Str<12> = Str::new();
+    cx.sys.code(id).unwrap_or_default().digits.chars().filter(char::is_ascii_digit).for_each(|c| digits.push(c));
+    cx.copy_secret(&digits);
+}
+
+fn ask_delete(cx: &mut Cx<'_>, id: u32) {
+    let title = cx.sys.secret_by_id(id).unwrap_or_default().title;
+    let [before, after] = cx.s.delete_secret_ask;
+    let body = text!("{before}{title}{after}");
+    cx.ask(Question { id, head: cx.s.delete_secret, body, icon: None, yes: cx.s.delete });
+}
+
+/// Argument of [`Id::SecretEdit`] for a new entry; for others it is the id.
+fn new_of(kind: SecretKind) -> u32 {
+    NEW | kind as u32
+}
+const NEW: u32 = 1 << 31;
+
+const KINDS: [SecretKind; 3] = [SecretKind::Code, SecretKind::Login, SecretKind::Key];
 
 #[derive(Default)]
 pub struct Vault {
@@ -16,27 +66,8 @@ pub struct Vault {
 }
 
 impl Vault {
-    fn copy(&self, cx: &mut Cx<'_>) {
-        let i = self.lists.get(self.tab).map_or(0, ListState::sel);
-        match self.tab {
-            0 => {
-                // The space is for the eye only.
-                let mut digits: Str<256> = Str::new();
-                let code = cx.sys.code(i).unwrap_or_default();
-                code.digits.chars().filter(char::is_ascii_digit).for_each(|c| digits.push(c));
-                cx.copy_secret(&digits);
-            }
-            1 if cx.sys.login(i).is_some() => {
-                let s = cx.sys.reveal(false, i);
-                cx.copy_secret(&s);
-            }
-            // The public half is no secret.
-            2 if cx.sys.key(i).is_some() => {
-                let s = cx.sys.reveal(true, i);
-                cx.copy_secret(&s);
-            }
-            _ => {}
-        }
+    fn id(&self, cx: &Cx<'_>) -> Option<u32> {
+        cx.sys.secret(self.tab, self.lists.get(self.tab)?.sel()).map(|s| s.id)
     }
 }
 
@@ -46,60 +77,443 @@ impl Screen for Vault {
         self.tab = (arg as usize).min(2);
     }
 
+    fn save(&self) -> Resume {
+        save_list(&self.lists[self.tab.min(2)], self.tab as u32, 0)
+    }
+
+    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+        self.tab = (r.0[2] as usize).min(2);
+        self.lists[self.tab] = restore_list(r);
+    }
+
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         ui.title(s.vault);
         if !cx.sys.is_open(Lock::Vault) {
-            let open = ui.empty(&icons::APP_VAULT, s.vault_closed, s.vault_closed_why, Some(s.unlock_word));
-            return if open { Nav::Go(Id::Pin, what::VAULT) } else { Nav::Stay };
+            return if closed(ui, cx) { Nav::Go(Id::Pin, what::VAULT) } else { Nav::Stay };
         }
         let area = Rect::new(0, CONTENT.y + 26, CONTENT.w, CONTENT.h - 26);
         ui.tabs(CONTENT.y, &s.vault_tabs, &mut self.tab, area);
         self.tab = self.tab.min(2);
-        let list = &mut self.lists[self.tab];
-        let mut open = None;
-        if self.tab == 0 {
+        let tab = self.tab;
+        let count = cx.sys.secrets(tab);
+        let list = &mut self.lists[tab];
+        if count == 0 {
+            ui.empty(&icons::APP_VAULT, s.no_secrets[tab], s.no_secrets_why, None);
+        }
+        let event = if tab == 0 {
             // They run down while one looks at them.
             ui.wake_at(ui.now + 1000);
-            let count = (0..).take_while(|i| cx.sys.code(*i).is_some()).count();
             let area = Rect::new(0, CONTENT.y + 30, CONTENT.w, BAR_TOP - CONTENT.y - 30);
-            open = ui.autofocus().list(area, 58, count, list, |c, r, i, on| {
-                let Some(code) = cx.sys.code(i) else { return };
+            ui.autofocus().list(area, 58, count, list, |c, r, i, on| {
+                let Some(e) = cx.sys.secret(0, i) else { return };
+                let code = cx.sys.code(e.id).unwrap_or_default();
                 let y = r.y + 2;
                 c.fill(r, Ink::White);
-                c.text_fit(8, y + 6, 120, &code.title, &UI_BOLD, Ink::Black);
-                c.text_fit(8, y + 24, 126, &code.sub, &SMALL, Ink::Black);
+                c.text_fit(8, y + 6, 120, &e.title, &UI_BOLD, Ink::Black);
+                c.text_fit(8, y + 24, 126, &e.sub, &SMALL, Ink::Black);
                 c.text_right(232, y + 7, &code.digits, &NUM26, Ink::Black);
                 draw_progress(c, Rect::new(140, y + 36, 92, 6), code.left.into(), code.period.into());
                 c.dots(8, y + 52, 224, Ink::Black);
                 if on {
                     c.invert(Rect::new(0, r.y - 1, r.w, 55));
                 }
-            });
+            })
         } else {
-            let get = |i| if self.tab == 1 { cx.sys.login(i) } else { cx.sys.key(i) };
-            let count = (0..).take_while(|i| get(*i).is_some()).count();
-            let event = ui.autofocus().list(area, 34, count, list, |c, r, i, on| {
-                if let Some(e) = get(i) {
+            ui.autofocus().list(area, 34, count, list, |c, r, i, on| {
+                if let Some(e) = cx.sys.secret(tab, i) {
                     draw_row(c, r, &Row::new(&e.title).second(&e.sub).bold().chevron(), on);
                 }
-            });
-            if matches!(event, Some(ListEvent::Open(_))) {
-                cx.toast(s.not_yet);
-            }
+            })
+        };
+        if matches!(event, Some(ListEvent::Hold(_))) {
+            ui.request(hand_ui::Request::Menu);
         }
+        let open = matches!(event, Some(ListEvent::Open(_)));
+        let id = self.id(cx);
+        let mut nav = Nav::Stay;
         let mut bar = ui.bar();
-        // A code is there to be copied.
-        let copy = bar.left(s.copy) || matches!(open, Some(ListEvent::Open(_)));
+        let copy = bar.left(s.copy);
         if bar.left(s.new) {
-            cx.toast(s.not_yet);
+            nav = Nav::Go(Id::SecretEdit, new_of(KINDS[tab]));
         }
         if bar.right(Button::new(s.lock).icon(&icons::LOCK)) {
-            cx.sys.close(Lock::Vault);
+            cx.lock_vault();
         }
-        if copy {
-            self.copy(cx);
+        match (id, tab) {
+            // A code is there to be copied.
+            (Some(id), 0) if copy || open => copy_code(cx, id),
+            (Some(id), _) if open => nav = Nav::Go(Id::Secret, id),
+            (Some(id), 1) if copy => copy_part(cx, id, Piece::Password),
+            // The public half is no secret.
+            (Some(id), _) if copy => copy_part(cx, id, Piece::PublicKey),
+            _ => {}
+        }
+        nav
+    }
+
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        let s = cx.s;
+        if !cx.sys.is_open(Lock::Vault) {
+            return;
+        }
+        m.item(s.new, 'N', 0).item(s.new_secret_note, 'O', 3);
+        if self.id(cx).is_some() {
+            m.group().item(s.edit, 'E', 1).item(s.delete_secret, 'T', 2);
+        }
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        let id = self.id(cx);
+        match (m, id) {
+            (Message::Command(0), _) => return Nav::Go(Id::SecretEdit, new_of(KINDS[self.tab.min(2)])),
+            (Message::Command(3), _) => return Nav::Go(Id::SecretEdit, new_of(SecretKind::Note)),
+            (Message::Command(1), Some(id)) => return Nav::Go(Id::SecretEdit, id),
+            (Message::Command(2), Some(id)) => ask_delete(cx, id),
+            (Message::Confirmed(id), _) => {
+                cx.sys.trash_secret(id);
+                cx.toast_undo(cx.s.secret_deleted, id);
+            }
+            (Message::Undo(id), _) => cx.sys.restore_secret(id),
+            _ => {}
         }
         Nav::Stay
+    }
+}
+
+/// One entry. Argument: its id.
+#[derive(Default)]
+pub struct Secret {
+    id: u32,
+    /// The password is to be seen.
+    shown: bool,
+}
+
+impl Screen for Secret {
+    fn open(&mut self, _: &mut Cx<'_>, arg: u32) {
+        self.id = arg;
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        let Some(e) = cx.sys.secret_by_id(self.id) else {
+            ui.title_back(s.vault);
+            let open = !cx.sys.is_open(Lock::Vault) && closed(ui, cx);
+            return if open { Nav::Go(Id::Pin, what::VAULT) } else { Nav::Stay };
+        };
+        ui.title_back(&e.title);
+        let mut y = CONTENT.y + 6;
+        let row = |ui: &mut Ui<'_>, y: &mut i32, label: &str, value: &str| {
+            if value.is_empty() {
+                return false;
+            }
+            ui.c.text(8, *y + 9, label, &SMALL_BOLD, Ink::Black);
+            ui.c.text_fit(74, *y + 9, 158, value, &UI, Ink::Black);
+            ui.c.dots(8, *y + 27, 224, Ink::Black);
+            *y += 28;
+            // A tap copies it: the shortest way into another app.
+            ui.touched(Rect::new(0, *y - 28, 240, 28)).clicked
+        };
+        let labels = &s.secret_fields;
+        if e.kind != SecretKind::Key && row(ui, &mut y, labels[Piece::User as usize], &e.sub) {
+            copy_part(cx, self.id, Piece::User);
+        }
+        let mut password = part(cx, self.id, Piece::Password);
+        let secret = !password.is_empty();
+        if secret {
+            let dots = if self.shown { password.as_str() } else { "••••••••" };
+            if row(ui, &mut y, labels[Piece::Password as usize], dots) {
+                copy_part(cx, self.id, Piece::Password);
+            }
+        }
+        password.wipe();
+        if let Some(code) = cx.sys.code(self.id) {
+            ui.wake_at(ui.now + 1000);
+            if row(ui, &mut y, labels[Piece::Otp as usize], &code.digits) {
+                copy_code(cx, self.id);
+            }
+            draw_progress(&mut ui.c, Rect::new(150, y - 20, 82, 6), code.left.into(), code.period.into());
+        }
+        let address = part(cx, self.id, Piece::Address);
+        if row(ui, &mut y, labels[Piece::Address as usize], &address) {
+            cx.copy(&address);
+        }
+        let key = part(cx, self.id, Piece::PublicKey);
+        if !key.is_empty() {
+            ui.c.text(8, y + 9, s.for_server, &SMALL_BOLD, Ink::Black);
+            for (i, line) in TERM6.lines(&key, 224).take(6).enumerate() {
+                ui.c.text(8, y + 26 + 13 * i as i32, line, &TERM6, Ink::Black);
+            }
+            y += 110;
+        }
+        let mut notes = part(cx, self.id, Piece::Notes);
+        if !notes.is_empty() {
+            let area = Rect::new(8, y + 9, 224, BAR_TOP - y - 12);
+            ui.clipped(area, |ui| ui.c.paragraph(8, y + 9, 224, 16, &notes, &UI, Ink::Black));
+        }
+        notes.wipe();
+
+        let mut nav = Nav::Stay;
+        let mut bar = ui.bar();
+        if (secret || !key.is_empty()) && bar.left(Button::new(s.copy).enter()) {
+            copy_part(cx, self.id, if secret { Piece::Password } else { Piece::PublicKey });
+        }
+        if secret && bar.left(if self.shown { s.hide_word } else { s.show_word }) {
+            self.shown = !self.shown;
+        }
+        if bar.right(s.edit) {
+            nav = Nav::Go(Id::SecretEdit, self.id);
+        }
+        nav
+    }
+
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        if cx.sys.is_open(Lock::Vault) {
+            m.item(cx.s.edit, 'E', 0).item(cx.s.delete_secret, 'T', 1);
+        }
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        match m {
+            Message::Command(0) => return Nav::Go(Id::SecretEdit, self.id),
+            Message::Command(_) => ask_delete(cx, self.id),
+            Message::Confirmed(id) => {
+                cx.sys.trash_secret(id);
+                cx.toast_undo(cx.s.secret_deleted, id);
+                return Nav::Back;
+            }
+            Message::Undo(id) => cx.sys.restore_secret(id),
+            _ => {}
+        }
+        Nav::Stay
+    }
+}
+
+/// The texts that each kind has, in order.
+fn pieces(kind: SecretKind, new: bool) -> &'static [Piece] {
+    match kind {
+        SecretKind::Code => &[Piece::Title, Piece::User, Piece::Otp],
+        // The rest of a key is made, not typed.
+        SecretKind::Key => &[Piece::Title],
+        SecretKind::Note => &[Piece::Title, Piece::Notes],
+        _ if new => &[Piece::Title, Piece::User, Piece::Password, Piece::Address, Piece::Notes],
+        _ => &[Piece::Title, Piece::User, Piece::Password, Piece::Address, Piece::Otp, Piece::Notes],
+    }
+}
+
+/// Argument: an entry's id, or a kind for a new one.
+#[derive(Default)]
+pub struct SecretEdit {
+    id: u32,
+    kind: SecretKind,
+    edits: [Edit; 6],
+    /// What is typed was stored, or thrown away.
+    settled: bool,
+}
+
+impl SecretEdit {
+    /// Stores what is typed. False if something is still wrong with it.
+    fn keep(&mut self, cx: &mut Cx<'_>) -> bool {
+        match cx.sys.keep_draft() {
+            Ok(id) => (self.id, self.settled) = (id, true),
+            Err(e) => {
+                cx.toast(match e {
+                    NotKept::NoTitle => cx.s.needs_title,
+                    NotKept::BadOtp => cx.s.bad_otp,
+                    NotKept::Failed => cx.s.store_bad,
+                });
+                return false;
+            }
+        }
+        true
+    }
+
+    fn is_empty(&self, cx: &mut Cx<'_>) -> bool {
+        pieces(self.kind, true).iter().all(|p| cx.sys.secret_draft(*p).is_none_or(|t| t.text().is_empty()))
+    }
+}
+
+impl Screen for SecretEdit {
+    fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
+        let new = arg & NEW != 0;
+        self.id = if new { 0 } else { arg };
+        self.kind = match (new, arg & 7) {
+            (true, 0) => SecretKind::Code,
+            (true, 2) => SecretKind::Key,
+            (true, 3) => SecretKind::Note,
+            (true, _) => SecretKind::Login,
+            _ => cx.sys.secret_by_id(arg).unwrap_or_default().kind,
+        };
+        cx.sys.edit_secret(self.id, self.kind);
+        for (e, p) in self.edits.iter_mut().zip(pieces(self.kind, new)) {
+            *e = cx.sys.secret_draft(*p).map_or(Edit::default(), |t| Edit::at_end(t.text()));
+        }
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        let new = self.id == 0;
+        ui.title_back(if new { s.new_secrets[self.kind as usize] } else { s.edit });
+        if !cx.sys.is_open(Lock::Vault) || self.settled {
+            return if closed(ui, cx) { Nav::Go(Id::Pin, what::VAULT) } else { Nav::Stay };
+        }
+        let mut nav = Nav::Stay;
+        for (i, (p, e)) in pieces(self.kind, new).iter().zip(&mut self.edits).enumerate() {
+            let y = CONTENT.y + 6 + i as i32 * 32;
+            ui.c.text(8, y + 9, s.secret_fields[*p as usize], &SMALL_BOLD, Ink::Black);
+            if i == 0 {
+                ui.autofocus();
+            }
+            let Some(buf) = cx.sys.secret_draft(*p) else { continue };
+            match p {
+                Piece::Password => {
+                    ui.secret_field(Rect::new(74, y, 126, 26), e, buf, "");
+                    if ui.button(Rect::new(206, y, 26, 26), Button::only(&icons::REPEAT)) {
+                        nav = Nav::Go(Id::Generate, 0);
+                    }
+                }
+                Piece::Otp => _ = ui.secret_field(Rect::new(74, y, 158, 26), e, buf, s.otp_hint),
+                Piece::Notes => {
+                    let look = hand_ui::Page { font: &UI, title: &UI, lead: 15, ruled: true };
+                    ui.page(Rect::new(66, y, 174, BAR_TOP - y - 4), e, buf, &look);
+                }
+                _ => _ = ui.field(Rect::new(74, y, 158, 26), e, buf, ""),
+            }
+        }
+        if self.kind == SecretKind::Key && new {
+            ui.c.paragraph(8, CONTENT.y + 46, 224, 16, s.key_made_here, &UI, Ink::Black);
+        }
+        let mut bar = ui.bar();
+        if bar.left(Button::new(s.done).enter()) {
+            if self.keep(cx) {
+                return if new && self.kind == SecretKind::Key { Nav::Replace(Id::Secret, self.id) } else { Nav::Back };
+            }
+            return Nav::Stay;
+        }
+        if bar.right(s.cancel) {
+            self.settled = true;
+            cx.sys.drop_draft();
+            return Nav::Back;
+        }
+        nav
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        if m == Message::Reply(Reply::Done) {
+            let at = pieces(self.kind, self.id == 0).iter().position(|p| *p == Piece::Password);
+            if let (Some(e), Some(t)) = (at.and_then(|i| self.edits.get_mut(i)), cx.sys.secret_draft(Piece::Password)) {
+                *e = Edit::at_end(t.text());
+            }
+        }
+        Nav::Stay
+    }
+
+    /// Going back or home, or a lock, must not lose what was typed.
+    fn leave(&mut self, cx: &mut Cx<'_>) {
+        if self.settled || (self.id == 0 && (self.kind == SecretKind::Key || self.is_empty(cx))) {
+            return cx.sys.drop_draft();
+        }
+        let title = cx.s.no_title;
+        if let Some(t) = cx.sys.secret_draft(Piece::Title).filter(|t| t.text().is_empty()) {
+            t.splice(0..0, title);
+        }
+        if !self.keep(cx) {
+            // The rest is worth more than a code that is none.
+            if let Some(t) = cx.sys.secret_draft(Piece::Otp) {
+                t.splice(0..t.text().len(), "");
+            }
+            _ = cx.sys.keep_draft();
+        }
+        cx.sys.drop_draft();
+    }
+}
+
+/// Sheet: makes a password for the entry that is being edited.
+#[derive(Default)]
+pub struct Generate {
+    recipe: Option<Recipe>,
+    made: Str<108>,
+}
+
+impl Drop for Generate {
+    fn drop(&mut self) {
+        self.made.wipe();
+    }
+}
+
+/// 20 letters and digits are taken nearly everywhere.
+const USUAL: Recipe = Recipe { words: false, length: 20, capitals: true, digits: true, signs: false };
+
+impl Generate {
+    fn make(&mut self, cx: &mut Cx<'_>, r: Recipe) {
+        self.recipe = Some(r);
+        self.made.wipe();
+        self.made = cx.sys.make_password(&r);
+    }
+}
+
+impl Screen for Generate {
+    fn open(&mut self, cx: &mut Cx<'_>, _: u32) {
+        self.make(cx, USUAL);
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        let mut r = self.recipe.unwrap_or(USUAL);
+        let bits = cx.sys.strength(&r);
+        let d = Dialog { head: s.new_password, room: 186, ..Dialog::default() };
+        let buttons = [Button::new(s.cancel), Button::only(&icons::REPEAT), Button::new(s.use_it).enter()];
+        let made = self.made;
+        let used = ui.dialog(&d, &buttons, |ui, at| {
+            let (x, w) = (at.x + 12, at.w - 24);
+            ui.c.frame(Rect::new(x, at.y, w, 46), 1, Ink::Black);
+            for (i, line) in TERM6.lines(&made, w - 12).take(3).enumerate() {
+                ui.c.text(x + 6, at.y + 5 + 13 * i as i32, line, &TERM6, Ink::Black);
+            }
+            let row = |i: i32| Rect::new(at.x + 3, at.y + 52 + 26 * i, at.w - 6, 26);
+            if ui.row(row(0), &Row::new(s.words_word).toggle(r.words)).clicked {
+                r.words = !r.words;
+                r.length = if r.words { 5 } else { USUAL.length };
+            }
+            let (least, most) = if r.words { (3, 12) } else { (8, 64) };
+            let mut length = i32::from(r.length) - least;
+            ui.c.text(x, at.y + 86, &text!("{} {}", s.length_word, r.length) as &Str<24>, &UI, Ink::Black);
+            if ui.slider(x + 80, at.y + 81, w - 80, &mut length, most - least) {
+                r.length = (length + least) as u8;
+            }
+            if !r.words {
+                for (i, on) in [&mut r.capitals, &mut r.digits, &mut r.signs].into_iter().enumerate() {
+                    let place = Rect::new(x + i as i32 * 64, at.y + 110, 60, 24);
+                    if ui.button(place, Button::new(s.classes[i]).on(*on)) {
+                        *on = !*on;
+                    }
+                }
+            }
+            ui.c.text(x, at.y + 146, &text!("{bits} {}", s.bits_word) as &Str<24>, &SMALL_BOLD, Ink::Black);
+            let worth = s.strengths[usize::from(bits >= 50) + usize::from(bits >= 66) + usize::from(bits >= 90)];
+            ui.c.text_fit(x, at.y + 162, w, worth, &SMALL, Ink::Black);
+        });
+        if self.recipe != Some(r) {
+            self.make(cx, r);
+        }
+        match used {
+            Some(0) => Nav::Back,
+            Some(1) => {
+                self.make(cx, r);
+                Nav::Stay
+            }
+            Some(_) => {
+                if let Some(t) = cx.sys.secret_draft(Piece::Password) {
+                    t.splice(0..t.text().len(), &self.made);
+                }
+                Nav::Reply(Reply::Done)
+            }
+            None if ui.key(Key::Backspace) => Nav::Back,
+            None => Nav::Stay,
+        }
+    }
+
+    fn is_sheet(&self) -> bool {
+        true
     }
 }

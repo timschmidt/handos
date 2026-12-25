@@ -1,10 +1,12 @@
 //! Known destinations and the way to them, and the packets that ask for a way.
 
 use crate::announce::Announce;
+use crate::crypto::sha256;
 use crate::identity::Public;
 use crate::packet::{Header, Kind, NameHash, Packet, PacketBuf, To, name_hash, plain_address};
 use crate::stamp::{self, MARK, STAMP, Work};
 use crate::{Address, Error, Random};
+use core::cmp::Reverse;
 
 /// Everybody listens to this plain destination: the name `rnstransport.path.request`.
 pub fn request_address() -> Address {
@@ -33,8 +35,17 @@ impl PathRequest {
         PacketBuf::with(&h, &[&self.wanted, &self.from, &self.tag, &MARK, &self.stamp])
     }
 
+    /// The same for every copy of one question, whoever passes it on.
+    pub fn mark(&self) -> [u8; 32] {
+        sha256(&[&self.wanted, &self.tag])
+    }
+
     /// The caller has checked that the packet is for [`request_address`].
+    /// Questions are not carried on as they are; one that says so is refused.
     pub fn parse(p: &Packet, least: Work) -> Result<Self, Error> {
+        if p.header.hops != 0 {
+            return Err(Error::Unexpected);
+        }
         let d: &[u8; 64] = p.data.try_into().map_err(|_| Error::Malformed)?;
         if d[48] != MARK[0] {
             return Err(Error::Malformed);
@@ -75,7 +86,8 @@ impl Path {
     }
 }
 
-/// The `N` destinations heard most recently, and those marked to keep.
+/// The `N` destinations heard most recently, and those marked to keep. When it is
+/// full, interfaces with few destinations keep theirs longer.
 pub struct PathTable<const N: usize> {
     paths: [Option<Path>; N],
 }
@@ -149,14 +161,16 @@ impl<const N: usize> PathTable<N> {
             *old = new;
             return Learned::Updated;
         }
-        let slot = self
-            .paths
-            .iter_mut()
-            .filter(|p| p.is_none_or(|p| !p.keep))
-            .min_by_key(|p| p.map_or((false, 0), |p| (true, p.heard)));
-        match slot {
-            Some(s) => {
-                *s = Some(new);
+        // When the table is full, the oldest path of the interface with the most of them
+        // goes. So a large network on Wi-Fi does not push out the few neighbours on the radio.
+        let on = |interface: u8| self.iter().filter(|p| p.interface == interface).count();
+        let slots = self.paths.iter().enumerate();
+        let slot = slots
+            .filter(|(_, p)| p.is_none_or(|p| !p.keep))
+            .min_by_key(|(_, p)| p.map_or((false, Reverse(0), 0), |p| (true, Reverse(on(p.interface)), p.heard)));
+        match slot.map(|(i, _)| i) {
+            Some(i) => {
+                self.paths[i] = Some(new);
                 Learned::New
             }
             None => Learned::NoRoom,

@@ -5,7 +5,7 @@ use super::contacts::{category_name, choose_category};
 use super::launcher::LookUp;
 use super::pin::what;
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
-use crate::services::{Lock, Record};
+use crate::services::{Lock, LockStyle, Record};
 use hand_ui::font::{UI, UI_BOLD};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
@@ -92,7 +92,8 @@ fn act(cx: &mut Cx<'_>, id: Option<u32>, title: &str, m: Message) -> Nav {
                 cx.toast(if on { s.now_private } else { s.no_longer_private });
             } else {
                 // Without a PIN nothing can be kept secret.
-                return Nav::Go(Id::Pin, if cx.sys.has_pin() { what::NOTES } else { what::NEW });
+                let locked = cx.sys.lock_style() != LockStyle::Off;
+                return if locked { Nav::Go(Id::Pin, what::NOTES) } else { Nav::Go(Id::LockSetup, 0) };
             }
         }
         (Message::Command(_), _) => cx.toast(s.not_yet),

@@ -22,6 +22,12 @@ const INSIDE: &[(&str, &str, &str, &str)] = &[
     ("hand-audio", "MP3 decoder (mbop3)", APACHE, "crates/hand-audio/licenses/mp3-mbop3-APACHE.txt"),
     ("hand-audio", "Vorbis table (lewton)", APACHE, "LICENSE-APACHE"),
     ("hand-meshcore", "MeshCore", "MIT", "crates/hand-meshcore/LICENSE-MeshCore"),
+    (
+        "hand-net",
+        "Root certificates (Mozilla, webpki-roots)",
+        "CDLA-Permissive-2.0",
+        "crates/hand-net/licenses/roots-CDLA-Permissive-2.0.txt",
+    ),
     ("hand-speech", "CMU Pronouncing Dictionary", "BSD-2-Clause", "crates/hand-speech/data/LICENSE-CMUDICT"),
     ("hand-ui", "DejaVu fonts", "Bitstream-Vera", "crates/hand-ui/assets/LICENSE-DejaVu.txt"),
     ("hand-ui", "Fira Sans", "OFL-1.1", "crates/hand-ui/assets/LICENSE-Fira.txt"),

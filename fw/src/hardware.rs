@@ -1,0 +1,134 @@
+//! The thread that owns the shared buses and serves what hangs on them:
+//! charger, display, keys, touch, motor and card.
+//!
+//! It has the highest priority on core 1. A thread rather than an interrupt
+//! executor, because an interrupt handler runs on the stack of whatever it
+//! interrupts, and the radio's threads have small ones.
+use crate::{card, charge, input, live, panel, probe, spi};
+use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
+use embassy_executor::Spawner;
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
+use embassy_time::{Delay, Timer};
+use esp_hal::{
+    dma_rx_buffer, dma_tx_buffer,
+    gpio::{AnyPin, Input, InputConfig, Level, Output, OutputConfig, Pull},
+    i2c::master::{Config, I2c},
+    peripherals::{DMA_CH0, GPIO13, GPIO14, GPIO33, GPIO36, GPIO47, I2C0, SPI2},
+    spi::master::Spi,
+    time::Rate,
+};
+use esp_println::println;
+use esp_rtos::embassy::Executor;
+use hand_board::{
+    haptics::{Effect, Haptics},
+    pins,
+};
+use static_cell::StaticCell;
+
+pub fn high(pin: AnyPin<'static>) -> Output<'static> {
+    Output::new(pin, Level::High, OutputConfig::default())
+}
+pub fn low(pin: AnyPin<'static>) -> Output<'static> {
+    Output::new(pin, Level::Low, OutputConfig::default())
+}
+pub fn input(pin: AnyPin<'static>, pull: Pull) -> Input<'static> {
+    Input::new(pin, InputConfig::default().with_pull(pull))
+}
+
+pub struct Parts {
+    pub i2c: I2C0<'static>,
+    pub sda: GPIO13<'static>,
+    pub scl: GPIO14<'static>,
+    pub spi: SPI2<'static>,
+    pub dma: DMA_CH0<'static>,
+    pub sck: GPIO36<'static>,
+    pub mosi: GPIO33<'static>,
+    pub miso: GPIO47<'static>,
+    pub epd_cs: Output<'static>,
+    pub card_cs: Output<'static>,
+    pub _lora_cs: Output<'static>,
+    pub _lora_supply: Output<'static>,
+    pub epd_dc: Output<'static>,
+    pub epd_busy: Input<'static>,
+    pub keys: Input<'static>,
+    pub side_key: Input<'static>,
+    pub touch: Input<'static>,
+    /// Not an output before the board's revision is known.
+    pub touch_reset: AnyPin<'static>,
+    pub motor: Output<'static>,
+}
+
+/// Small things that other tasks want done here.
+pub enum Ask {
+    /// One short tick of the motor.
+    Buzz,
+    /// List the chips on the bus.
+    Probe,
+}
+pub static ASK: Channel<CriticalSectionRawMutex, Ask, 2> = Channel::new();
+
+static TASKS: StaticCell<Executor> = StaticCell::new();
+static I2C: StaticCell<charge::Bus> = StaticCell::new();
+static SPI: StaticCell<spi::Bus> = StaticCell::new();
+
+/// The thread. The buses are set up here, because their interrupts belong to
+/// the core that does it.
+pub fn run(parts: Parts) -> ! {
+    TASKS.init(Executor::new()).run(|s| s.spawn(start(s, parts).unwrap()))
+}
+
+#[embassy_executor::task]
+async fn start(spawner: Spawner, p: Parts) {
+    let i2c = I2c::new(p.i2c, Config::default().with_frequency(Rate::from_hz(pins::I2C_HZ)))
+        .unwrap()
+        .with_sda(p.sda)
+        .with_scl(p.scl)
+        .into_async();
+    let i2c: &'static charge::Bus = I2C.init(charge::Bus::new(i2c));
+    // First of all: the charger's own limits are too high for this battery.
+    spawner.spawn(charge::keep(i2c).unwrap());
+    Timer::after_millis(50).await;
+
+    let revision = probe::revision(&mut *i2c.lock().await);
+    println!("hand_revision {revision:?}");
+    if revision != probe::Revision::V1_1 {
+        // Pins 38 and 45 mean something else on the other board.
+        println!("hand_error this firmware is for V1.1 only");
+        return;
+    }
+    let bus = Spi::new(p.spi, spi::config(spi::FAST_KHZ))
+        .unwrap()
+        .with_sck(p.sck)
+        .with_sio0(p.mosi)
+        .with_miso(p.miso)
+        .with_dma(p.dma)
+        .with_buffers(dma_rx_buffer!(512).unwrap(), dma_tx_buffer!(1024).unwrap())
+        .into_async();
+    let bus: &'static spi::Bus = SPI.init(spi::Bus::new(bus));
+    let reader = card::Reader::new(bus, p.card_cs).await;
+    spawner.spawn(panel::run(spi::EpdSpi { bus, cs: p.epd_cs }, p.epd_dc, p.epd_busy).unwrap());
+
+    spawner.spawn(input::keyboard(i2c, p.keys).unwrap());
+    spawner.spawn(input::side_key(p.side_key).unwrap());
+    spawner.spawn(input::touch(i2c, high(p.touch_reset), p.touch).unwrap());
+    spawner.spawn(live::battery(i2c).unwrap());
+    spawner.spawn(card::run(reader).unwrap());
+
+    let mut motor = Haptics::new(I2cDevice::new(i2c), Delay, p.motor);
+    // The loader of the touch chip may answer at the motor's address.
+    Timer::after_secs(1).await;
+    loop {
+        match ASK.receive().await {
+            Ask::Buzz => {
+                println!("hand_buzz {:?}", motor.play(Effect::Key).await);
+                Timer::after_millis(Effect::Key.longest_ms().into()).await;
+                motor.sleep();
+            }
+            Ask::Probe => {
+                let mut bus = i2c.lock().await;
+                probe::scan(&mut *bus);
+                probe::chips(&mut *bus);
+            }
+        }
+    }
+}

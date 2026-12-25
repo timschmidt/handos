@@ -12,6 +12,7 @@
 //! | [`haptics`] | DRV2605 | I2C 0x5A |
 //! | [`motion`] | BHI260AP | I2C 0x28 |
 //! | [`gps`] | MIA-M10Q | UART, 38,400 baud |
+//! | [`card`] | an SD card, read only | SPI |
 //! | [`audio`] | PCM5102A | I2S only: rules, no driver |
 //! | [`power`] | which part is on when | none: logic only |
 //!
@@ -35,6 +36,7 @@
 
 pub mod audio;
 pub mod bus;
+pub mod card;
 pub mod charger;
 pub mod gauge;
 pub mod gps;

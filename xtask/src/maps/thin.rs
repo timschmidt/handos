@@ -7,53 +7,13 @@
 use super::cut::simplify_units;
 use super::raster::{Mask, Pt, area2};
 use hand_map::format::{BUFFER, EXTENT, Kind, MAX_TILE, Shape, features, write_varint, zigzag};
-use hand_map::names::MAX_NAME;
+pub use hand_map::make::{ZOOMS, cut_name, from_zoom, name_at, shown};
 use std::collections::HashMap;
-
-/// Zooms stored. Those between are drawn from the one below, enlarged.
-pub const ZOOMS: [u8; 5] = [6, 9, 11, 13, 15];
-
-/// The deepest zoom drawn from the tiles of a stored one.
-pub fn shown(zoom: u8) -> u8 {
-    ZOOMS.iter().find(|&&z| z > zoom).map_or(19, |z| z - 1)
-}
-
-/// The first stored zoom that holds a kind.
-pub fn from_zoom(kind: Kind) -> u8 {
-    use Kind::*;
-    match kind {
-        Motorway | Coast | Sea | Water | Border | City | Lake => 6,
-        Primary | Wood | Park | Green | Town | River => 9,
-        Secondary | Rail | Village | Peak => 11,
-        Street | Track | Path | Stream | Suburb | Station => 13,
-        _ => 15,
-    }
-}
-
-/// The name that a feature needs at a stored zoom; what no label shows only
-/// keeps lines apart that could be one.
-pub fn name_at<'a>(kind: Kind, zoom: u8, name: &'a str, number: &'a str) -> &'a str {
-    use Kind::*;
-    let either = |a: &'a str, b: &'a str| if a.is_empty() { b } else { a };
-    match kind {
-        Border | Coast | Wood | Park | Water | Sea | Building => "",
-        Motorway => either(number, name),
-        Primary if zoom < 13 => number,
-        Primary => either(name, number),
-        Secondary if zoom < 13 => "",
-        Street | Track | Path | Stream | Service | Rail if zoom < 15 => "",
-        _ => name,
-    }
-}
 
 fn varint(out: &mut Vec<u8>, v: u32) {
     let mut b = [0; 5];
     let n = write_varint(v, &mut b);
     out.extend(&b[..n]);
-}
-
-pub fn cut_name(name: &str) -> &str {
-    &name[..name.floor_char_boundary(MAX_NAME)]
 }
 
 /// Append a feature; false if nothing is left of it after rounding.

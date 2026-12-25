@@ -30,6 +30,9 @@ impl Kind {
     pub const CONTACT: Kind = Kind(2);
     pub const TASK: Kind = Kind(3);
     pub const NOTE: Kind = Kind(4);
+    /// Of the store in [`crate::messages`]. (5 is `hand-vault`'s.)
+    pub const MESSAGE: Kind = Kind(6);
+    pub const CHAT: Kind = Kind(7);
 }
 
 /// The name by which other programs know a record, from its contents or the

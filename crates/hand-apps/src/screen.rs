@@ -71,6 +71,11 @@ pub enum Notice {
         /// For want of room.
         full: bool,
     },
+    /// Something was not written to the card.
+    CardNotWritten {
+        /// For want of room.
+        full: bool,
+    },
     /// A message arrived.
     Message {
         from: Str<32>,
@@ -115,7 +120,9 @@ pub(crate) struct Wishes {
     pub choice: Option<Menu>,
     pub ctrl: bool,
     pub lock: bool,
-    pub secret: Option<Str<256>>,
+    pub secret: Option<Str<512>>,
+    pub copy: Option<Str<512>>,
+    pub lock_vault: bool,
 }
 
 /// A screen's view of the world.
@@ -160,9 +167,14 @@ impl Cx<'_> {
         self.wishes.choice = Some(m);
     }
 
-    /// Puts a text on the clipboard, for a command from the menu.
+    /// Puts a text on the clipboard. During a [`Screen::view`], long ones
+    /// need [`Ui::copy`].
     pub fn copy(&mut self, text: &str) {
-        let done = self.tools.as_deref_mut().is_some_and(|t| t.copy(text).is_ok());
+        let Some(t) = self.tools.as_deref_mut() else {
+            self.wishes.copy = Some(text.into());
+            return;
+        };
+        let done = t.copy(text).is_ok();
         self.toast(if done { self.s.copied } else { self.s.too_long });
     }
 
@@ -212,6 +224,11 @@ impl Cx<'_> {
         self.wishes.secret = Some(text.into());
     }
 
+    /// Locks the vault and private notes, and forgets a copied password.
+    pub fn lock_vault(&mut self) {
+        self.wishes.lock_vault = true;
+    }
+
     /// Turns Ctrl on for the next key.
     pub fn tap_ctrl(&mut self) {
         self.wishes.ctrl = true;
@@ -255,6 +272,16 @@ pub trait Screen {
     }
     /// Called after [`Screen::open`] when coming back.
     fn restore(&mut self, _cx: &mut Cx<'_>, _r: &Resume) {}
+    /// Called before another screen takes its place, or the vault closes.
+    fn leave(&mut self, _cx: &mut Cx<'_>) {}
+    /// It is drawn for a device that lies on its side, 320 by 240.
+    fn is_sideways(&self) -> bool {
+        false
+    }
+    /// A sheet that looks right over such a screen as well.
+    fn turns(&self) -> bool {
+        false
+    }
     /// Lies over the screen before, which stays visible.
     fn is_sheet(&self) -> bool {
         false

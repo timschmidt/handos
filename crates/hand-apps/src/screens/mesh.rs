@@ -3,7 +3,7 @@
 use super::Id;
 use super::parts::{choose, restore_list, save_list};
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
-use crate::services::{NodeKind, Pref};
+use crate::services::{Away, NodeKind, Pref};
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, UI};
 use hand_ui::{Button, CONTENT, Ink, ListEvent, ListState, Rect, Row, Str, Ui, draw_row, icons, signal_bars, text};
 
@@ -43,8 +43,9 @@ impl Nodes {
             c.text_fit(28, r.y + 6, end - 36, &n.name, &UI, ink);
             let kind = s.node_kinds.get(n.kind as usize).copied().unwrap_or("");
             let line: Str<64> = match n.away {
-                Some((m, deg)) => text!("{kind} · {} {}", distance(cx, m), s.compass[compass(deg)]),
-                None => text!("{kind} · {}", s.no_position),
+                Away::At(m, deg) => text!("{kind} · {} {}", distance(cx, m), s.compass[compass(deg)]),
+                Away::Somewhere => text!("{kind} · {}", s.unknown_distance),
+                Away::Untold => text!("{kind} · {}", s.no_position),
             };
             c.text_fit(28, r.y + 20, 204, &line, &SMALL, ink);
             if !on {

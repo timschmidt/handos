@@ -19,7 +19,16 @@ fn day(y: i32, m: u8, d: u8) -> i32 {
 }
 
 fn meta(id: u32, private: bool) -> Meta {
-    Meta { id, kind: Kind::EVENT, category: 0, private, deleted: false, change: 1, modified: 1_798_000_000 }
+    Meta {
+        id,
+        kind: Kind::EVENT,
+        category: 0,
+        private,
+        deleted: false,
+        trashed: None,
+        change: 1,
+        modified: 1_798_000_000,
+    }
 }
 
 /// Text with everything that needs care, without spaces at its ends.

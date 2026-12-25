@@ -16,8 +16,9 @@ pub const HEAD: usize = 96;
 pub const SPARE: usize = 32;
 /// Longest message, as written by [`Draft::write`], that can be sent opportunistically.
 pub const MAX_OPPORTUNISTIC: usize = MAX_SEALED + 16;
-/// Stamps are sent with this length; other lengths are accepted.
-pub const STAMP: usize = 32;
+/// Stamps are sent with this length; other lengths are accepted. The reference
+/// program sends 32 bytes, but with these a try takes one block of SHA-256 and not two.
+pub const STAMP: usize = 16;
 
 pub fn name() -> NameHash {
     name_hash("lxmf.delivery")

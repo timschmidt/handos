@@ -33,6 +33,9 @@ pub(crate) const MARK: u8 = 1 << 6;
 pub(crate) const ALARM: u8 = 1 << 7;
 /// A deletion mark never has parts, so this says that the slot is one.
 const PART: u8 = DELETED | MULTI;
+/// Not a deletion mark but in the trash. `key` is then the time it went there,
+/// and `ALARM` says that it went along with another record.
+const TRASHED: u8 = DELETED | MARK;
 /// No key: a private record while locked, or one that could not be read.
 pub(crate) const UNKNOWN: u32 = u32::MAX;
 
@@ -74,7 +77,7 @@ impl Slot {
     }
 
     pub(crate) fn is_part(&self) -> bool {
-        self.kind & PART == PART
+        self.kind & (PART | MARK) == PART
     }
 
     /// The name of a part, 0 for the record itself.
@@ -86,9 +89,23 @@ impl Slot {
         Kind(self.kind & 7)
     }
 
-    /// A record that is there and not a part or a deletion mark.
+    /// A record that is there: no part, no deletion mark, not in the trash.
     pub(crate) fn alive(&self) -> bool {
         self.kind & DELETED == 0
+    }
+
+    pub(crate) fn in_trash(&self) -> bool {
+        self.kind & TRASHED == TRASHED
+    }
+
+    /// Only a mark that the record is deleted.
+    pub(crate) fn is_mark(&self) -> bool {
+        self.kind & (TRASHED | MULTI) == DELETED
+    }
+
+    /// In the trash since `time`, `along` with another record.
+    pub(crate) fn trashed(kind: u8, time: u32, along: bool) -> (u8, u32) {
+        (kind | TRASHED | if along { ALARM } else { 0 }, time)
     }
 }
 
@@ -136,6 +153,9 @@ pub(crate) struct Index<'m> {
     buckets: &'m mut [u16],
     names: &'m mut [u8],
     names_len: usize,
+    /// Goes up when a slot takes the place of another: whoever walks through
+    /// the slots with pauses may then miss one.
+    pub moves: u32,
 }
 
 impl<'m> Index<'m> {
@@ -144,7 +164,7 @@ impl<'m> Index<'m> {
             return None;
         }
         buckets.fill(FREE);
-        Some(Index { slots, len: 0, buckets, names, names_len: 0 })
+        Some(Index { slots, len: 0, buckets, names, names_len: 0, moves: 0 })
     }
 
     pub fn slots(&self) -> &[Slot] {
@@ -228,6 +248,7 @@ impl<'m> Index<'m> {
         self.buckets[hole] = FREE;
         let last = self.len - 1;
         if n != last {
+            self.moves = self.moves.wrapping_add(1);
             let s = self.slots[last];
             let b = self.bucket(s.id, s.part());
             self.buckets[b] = n as u16;

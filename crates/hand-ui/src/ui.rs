@@ -178,6 +178,8 @@ pub struct Ui<'a> {
     mode: Mode,
     enter: bool,
     drawing: bool,
+    /// Width and height that sheets and menus are laid out for.
+    size: (i32, i32),
 }
 
 impl<'a> Ui<'a> {
@@ -198,6 +200,7 @@ impl<'a> Ui<'a> {
             mode: Mode::Keys,
             enter: false,
             drawing,
+            size: (screen::WIDTH, screen::HEIGHT),
         }
     }
 
@@ -221,6 +224,26 @@ impl<'a> Ui<'a> {
     pub fn with_tools(mut self, tools: &'a mut TextTools) -> Self {
         self.tools = Some(tools);
         self
+    }
+
+    /// For a screen held sideways: what lies over it is laid out 320 wide and
+    /// 240 high. The caller turns the surface with
+    /// [`Sideways`](crate::Sideways), and gestures with [`Gesture::turned`].
+    #[must_use]
+    pub fn sideways(mut self) -> Self {
+        self.size = (screen::HEIGHT, screen::WIDTH);
+        self
+    }
+
+    /// The whole screen as this pass sees it.
+    #[must_use]
+    pub fn screen(&self) -> Rect {
+        Rect::new(0, 0, self.size.0, self.size.1)
+    }
+
+    /// First row of the command bar.
+    pub(crate) fn bar_top(&self) -> i32 {
+        self.size.1 - layout::COMMAND_BAR
     }
 
     /// Ends the pass.

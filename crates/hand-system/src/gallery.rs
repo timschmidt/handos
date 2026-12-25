@@ -1,0 +1,618 @@
+//! Pictures on the card.
+//!
+//! Two halves. [`Gallery`] is what the screens see: the list, the small
+//! pictures and the large one. It says what it lacks ([`Gallery::want`]).
+//! [`Darkroom`] makes that from the file, which takes from a tenth of a second
+//! to several seconds, so on the device it belongs into a task of its own.
+//! Small pictures are kept on the card.
+
+use crate::Work;
+use core::cell::Cell;
+use embassy_futures::yield_now;
+use hand_apps::services::{DateTime, Listing, PICTURE, Picture, Pictures, THUMB};
+use hand_fs::{BlockDevice, DirCursor, DirEntry, Error, File, Locator, OpenMode, Volume};
+use hand_image::dither::{self, diffuse};
+use hand_image::thumb::{CacheFile, CacheKind, ThumbKey, ThumbMeta, crc32};
+use hand_image::{ByteSource, Decoder, Fit, Options, Placement, Scaler, Step, Target};
+use hand_stream::StreamRing;
+use hand_ui::Str;
+
+/// Pictures that the list has room for: the newest.
+pub const ROWS: usize = 600;
+/// Folders that they may be in.
+const FOLDERS: usize = 32;
+/// How deep below the card's root.
+const DEPTH: usize = 5;
+/// Where they are looked for.
+const ROOTS: [&str; 2] = ["/Pictures", "/DCIM"];
+/// Entries that one step reads.
+const AT_ONCE: usize = 24;
+/// Small pictures in memory: the page that is shown, and one more.
+const SMALL: usize = 18;
+const SIDE: usize = THUMB as usize;
+const W: usize = PICTURE.0 as usize;
+const H: usize = PICTURE.1 as usize;
+
+const KINDS: [&str; 6] = ["jpg", "jpeg", "png", "bmp", "gif", "qoi"];
+const HIDDEN: u8 = 0x02 | 0x04;
+const CACHE: CacheKind =
+    CacheKind { dir: "/.handos/cache/thumbs", prefix: b'Q', w: THUMB as u8, h: THUMB as u8, buckets: 64, slots: 64 };
+
+type Path = Str<192>;
+type SmallBits = [[u32; 3]; SIDE];
+type LargeBits = [[u32; W.div_ceil(32)]; H];
+
+/// A picture's file, as it was when the folder was read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Shot {
+    at: Locator,
+    bytes: u64,
+    changed: u32,
+}
+
+const NONE: Shot = Shot { at: Locator { dir: 0, index: u32::MAX }, bytes: 0, changed: 0 };
+
+#[derive(Clone, Copy)]
+struct Row {
+    shown: Picture,
+    shot: Shot,
+    folder: u8,
+}
+
+struct List {
+    rows: [Row; ROWS],
+    len: usize,
+    folders: [Path; FOLDERS],
+    folders_len: usize,
+}
+
+struct Small {
+    of: Shot,
+    bits: SmallBits,
+}
+
+/// The large part, for PSRAM: 152 KB.
+pub struct Roll {
+    lists: [List; 2],
+    small: [Small; SMALL],
+    large: LargeBits,
+}
+
+impl Roll {
+    #[must_use]
+    pub fn new() -> Self {
+        let list = || List {
+            rows: [Row { shown: Picture::default(), shot: NONE, folder: 0 }; ROWS],
+            len: 0,
+            folders: [Path::new(); FOLDERS],
+            folders_len: 0,
+        };
+        Self {
+            lists: [list(), list()],
+            small: [const { Small { of: NONE, bits: [[0; 3]; SIDE] } }; SMALL],
+            large: [[0; W.div_ceil(32)]; H],
+        }
+    }
+}
+
+impl Default for Roll {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Something to make in the [`Darkroom`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Job {
+    shot: Shot,
+    large: bool,
+}
+
+/// See the [module's](self) description.
+pub struct Gallery<'m> {
+    roll: &'m mut Roll,
+    side: usize,
+    has_card: bool,
+    listed: bool,
+    /// The folders shall be read, again or for the first time.
+    scan: bool,
+    /// Which folder is being read, and where in it.
+    walk: Option<(usize, Option<DirCursor>)>,
+    /// Only this folder, if one is given; and the file in it that somebody
+    /// asked for.
+    only: Option<Path>,
+    asked: Option<u32>,
+    entry: DirEntry,
+    /// What the large picture is of, and whether it could be read.
+    large: (Shot, bool),
+    want_small: Cell<Option<usize>>,
+    want_large: Cell<Option<usize>>,
+}
+
+impl<'m> Gallery<'m> {
+    #[must_use]
+    pub fn new(roll: &'m mut Roll) -> Self {
+        Self {
+            roll,
+            side: 0,
+            has_card: false,
+            listed: false,
+            scan: false,
+            walk: None,
+            only: None,
+            asked: None,
+            entry: DirEntry::new(),
+            large: (NONE, false),
+            want_small: Cell::new(None),
+            want_large: Cell::new(None),
+        }
+    }
+
+    /// There is a card now, perhaps another one; or there is none.
+    pub fn set_card(&mut self, there: bool) {
+        (self.has_card, self.listed, self.scan, self.walk) = (there, false, false, None);
+        (self.only, self.asked, self.large) = (None, None, (NONE, false));
+        self.roll.lists[self.side].len = 0;
+        for s in &mut self.roll.small {
+            s.of = NONE;
+        }
+    }
+
+    /// Files have changed. If pictures were listed before, they are looked
+    /// for again.
+    pub fn look_again(&mut self) {
+        if self.listed || self.walk.is_some() {
+            (self.scan, self.walk) = (true, None);
+        }
+    }
+
+    /// Lists only this folder, and finds the file with this index in it.
+    pub fn show_folder(&mut self, path: &str, index: u32) {
+        self.asked = Some(index);
+        let path: Path = path.into();
+        if self.only != Some(path) || !self.listed {
+            self.only = Some(path);
+            self.begin();
+        }
+    }
+
+    fn begin(&mut self) {
+        (self.listed, self.scan, self.walk) = (false, true, None);
+        self.roll.lists[self.side].len = 0;
+    }
+
+    fn row(&self, i: usize) -> Option<&Row> {
+        let l = &self.roll.lists[self.side];
+        l.rows[..l.len].get(i)
+    }
+
+    /// Takes a picture out of the list. Its folder, its index there and its
+    /// name, by which the file can be deleted.
+    pub fn take_out(&mut self, i: usize) -> Option<(&str, u32, &str)> {
+        let Row { shown, shot, folder } = *self.row(i)?;
+        let l = &mut self.roll.lists[self.side];
+        l.rows.copy_within(i + 1..l.len, i);
+        l.len -= 1;
+        // The place is free now, and outside of what is shown.
+        let kept = &mut l.rows[l.len];
+        kept.shown = shown;
+        Some((&l.folders[usize::from(folder)], shot.at.index & !(1 << 31), &kept.shown.name))
+    }
+
+    /// One short piece of reading folders.
+    pub async fn step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Work {
+        if !self.has_card {
+            return Work::Idle;
+        }
+        let list = &mut self.roll.lists[1 - self.side];
+        if core::mem::take(&mut self.scan) {
+            list.len = 0;
+            let roots = self.only.as_ref().map_or(&ROOTS[..], |_| &[]);
+            for (to, r) in list.folders.iter_mut().zip(roots) {
+                *to = (*r).into();
+            }
+            list.folders_len = roots.len();
+            if let Some(p) = self.only {
+                (list.folders[0], list.folders_len) = (p, 1);
+            }
+            self.walk = Some((0, None));
+        }
+        let Some((i, at)) = &mut self.walk else { return Work::Idle };
+        if *i < list.folders_len {
+            let path = list.folders[*i];
+            let path = if path.is_empty() { "/" } else { path.as_str() };
+            // A folder that is not there or cannot be read has no pictures.
+            let more = match at {
+                None => {
+                    *at = card.open_dir(path).await.ok();
+                    at.is_some()
+                }
+                Some(at) => {
+                    let deep = self.only.is_none().then_some(*i);
+                    read_some(card, at, list, *i, deep, &mut self.entry).await.unwrap_or(false)
+                }
+            };
+            if !more {
+                (*i, *at) = (*i + 1, None);
+            }
+            return Work::More;
+        }
+        let rows = &mut list.rows[..list.len];
+        rows.sort_unstable_by(|a, b| {
+            b.shot.changed.cmp(&a.shot.changed).then_with(|| b.shown.name.as_str().cmp(&a.shown.name))
+        });
+        self.walk = None;
+        self.side = 1 - self.side;
+        self.listed = true;
+        Work::Changed
+    }
+
+    /// What the screens lack most. It stays the same until it is
+    /// [done](Gallery::done) or somebody looks at something else.
+    #[must_use]
+    pub fn want(&self) -> Option<Job> {
+        let job = |i: &Cell<Option<usize>>, large| Some(Job { shot: self.row(i.get()?)?.shot, large });
+        job(&self.want_large, true).or_else(|| job(&self.want_small, false))
+    }
+
+    /// Takes over what the darkroom made.
+    pub fn done(&mut self, job: &Job, ok: bool, from: &Darkroom) {
+        if job.large {
+            self.large = (job.shot, ok);
+            self.want_large.set(None);
+            pack(&from.work[..W * H], W, &mut self.roll.large);
+            return;
+        }
+        let i = self.want_small.take().unwrap_or(0);
+        let l = &self.roll.lists[self.side];
+        // In place of the one that is farthest from here.
+        let far = |s: &Small| match l.rows[..l.len].iter().position(|r| r.shot == s.of) {
+            Some(j) if s.of != job.shot => j.abs_diff(i),
+            _ => usize::MAX,
+        };
+        let Some(to) = self.roll.small.iter_mut().max_by_key(|s| far(s)) else { return };
+        to.of = job.shot;
+        pack(&from.work[..SIDE * SIDE], SIDE, &mut to.bits);
+        for (y, row) in to.bits.iter_mut().enumerate() {
+            for x in 0..SIDE {
+                let cross = !ok && (x == y || x + y == SIDE - 1);
+                if cross || edge(x, y) {
+                    row[x / 32] |= 1 << (31 - x % 32);
+                }
+            }
+        }
+    }
+}
+
+fn edge(x: usize, y: usize) -> bool {
+    x == 0 || y == 0 || x == SIDE - 1 || y == SIDE - 1
+}
+
+/// Greys of 0 and 255 to bits, black as ones from the left.
+fn pack<const N: usize>(grey: &[u8], width: usize, out: &mut [[u32; N]]) {
+    for (row, bits) in grey.chunks(width).zip(out) {
+        *bits = [0; N];
+        for (x, g) in row.iter().enumerate() {
+            bits[x / 32] |= u32::from(*g < 128) << (31 - x % 32);
+        }
+    }
+}
+
+/// Reads the next entries of folder `i`. False at its end. `deep`: folders in
+/// it are read as well.
+async fn read_some<D: BlockDevice>(
+    card: &mut Volume<'_, D>,
+    at: &mut DirCursor,
+    list: &mut List,
+    i: usize,
+    deep: Option<usize>,
+    e: &mut DirEntry,
+) -> Result<bool, Error<D::Error>> {
+    for _ in 0..AT_ONCE {
+        if !card.read_dir(at, e).await? {
+            return Ok(false);
+        }
+        if e.name().starts_with('.') || e.attributes() & HIDDEN != 0 {
+            continue;
+        }
+        if e.is_dir() {
+            let mut path = list.folders[i];
+            let whole = path.len() + 1 + e.name().len();
+            path.push_str("/");
+            path.push_str(e.name());
+            let room = list.folders_len < FOLDERS && path.len() == whole;
+            if deep.is_some() && room && path.matches('/').count() <= DEPTH {
+                list.folders[list.folders_len] = path;
+                list.folders_len += 1;
+            }
+            continue;
+        }
+        let kind = e.name().rsplit_once('.').map_or("", |n| n.1);
+        if !KINDS.iter().any(|k| kind.eq_ignore_ascii_case(k)) {
+            continue;
+        }
+        let new = row_of(e, i as u8);
+        if let Some(to) = list.rows.get_mut(list.len) {
+            *to = new;
+            list.len += 1;
+        } else if let Some(oldest) = list.rows.iter_mut().min_by_key(|r| r.shot.changed)
+            && oldest.shot.changed < new.shot.changed
+        {
+            *oldest = new;
+        }
+    }
+    Ok(true)
+}
+
+fn row_of(e: &DirEntry, folder: u8) -> Row {
+    let t = e.modified();
+    let time = DateTime { year: t.year, month: t.month, day: t.day, hour: t.hour, minute: t.minute, weekday: 0 };
+    let shown = Picture { name: e.name().into(), at: time.moment() };
+    Row { shown, shot: shot_of(e), folder }
+}
+
+fn shot_of(e: &DirEntry) -> Shot {
+    let (date, time) = e.modified().to_fat();
+    Shot { at: e.locator(), bytes: e.size(), changed: u32::from(date) << 16 | u32::from(time) }
+}
+
+impl Pictures for Gallery<'_> {
+    fn look_for_pictures(&mut self) {
+        self.asked = None;
+        if self.has_card && (self.only.take().is_some() || (!self.listed && self.walk.is_none())) {
+            self.begin();
+        }
+    }
+    fn picture_list(&self) -> Listing {
+        match () {
+            () if !self.has_card => Listing::NoCard,
+            () if self.listed => Listing::Ready,
+            () => Listing::Looking(self.roll.lists[1 - self.side].len as u16),
+        }
+    }
+    /// The files are those of [`Folder`](crate::folder::Folder);
+    /// [`Joined`](crate::joined::Joined) asks it.
+    fn picture_of_file(&mut self, _: usize) {}
+    fn asked_picture(&self) -> Option<usize> {
+        let index = self.asked.filter(|_| self.listed)?;
+        let l = &self.roll.lists[self.side];
+        l.rows[..l.len].iter().position(|r| r.shot.at.index & !(1 << 31) == index)
+    }
+    fn pictures(&self) -> usize {
+        self.roll.lists[self.side].len
+    }
+    fn picture(&self, i: usize) -> Option<Picture> {
+        self.row(i).map(|r| r.shown)
+    }
+    fn thumb_row(&self, i: usize, y: i32) -> [u32; 3] {
+        let (Some(r), Ok(y @ 0..SIDE)) = (self.row(i), usize::try_from(y)) else { return [0; 3] };
+        if let Some(s) = self.roll.small.iter().find(|s| s.of == r.shot) {
+            return s.bits[y];
+        }
+        // The first one that is missing on the page that is shown now.
+        if self.want_small.get().is_none_or(|w| i < w || w + 9 <= i) {
+            self.want_small.set(Some(i));
+        }
+        let mut frame = [0; 3];
+        for x in (0..SIDE).filter(|x| edge(*x, y)) {
+            frame[x / 32] |= 1 << (31 - x % 32);
+        }
+        frame
+    }
+    fn picture_shown(&self, i: usize) -> Option<bool> {
+        let shot = self.row(i)?.shot;
+        if self.large.0 == shot {
+            return Some(self.large.1);
+        }
+        self.want_large.set(Some(i));
+        None
+    }
+    fn picture_row(&self, i: usize, y: i32) -> [u32; 8] {
+        let y = usize::try_from(y).unwrap_or(usize::MAX);
+        let row = self.roll.large.get(y).filter(|_| self.picture_shown(i) == Some(true));
+        row.copied().unwrap_or_default()
+    }
+    fn trash_picture(&mut self, i: usize) {
+        self.take_out(i);
+    }
+    /// The file's return is the folder's work; the list follows it.
+    fn restore_picture(&mut self) {}
+}
+
+/// Memory for the decoders: enough for photographs of 12 megapixels.
+const ARENA: usize = 256 * 1024;
+const RING: usize = 16 * 1024;
+
+/// What a picture is made in, for PSRAM: 395 KB.
+pub struct Darkroom {
+    arena: [u8; ARENA],
+    ring: [u8; RING],
+    /// The large picture in 256 greys.
+    grey: [u8; W * H],
+    /// The last picture in black and white.
+    work: [u8; W * H],
+    lines: [u32; Scaler::need_words(if W > H { W } else { H })],
+    errors: [i16; dither::need_words(W)],
+    entry: DirEntry,
+}
+
+impl Darkroom {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            arena: [0; ARENA],
+            ring: [0; RING],
+            grey: [255; W * H],
+            work: [255; W * H],
+            lines: [0; _],
+            errors: [0; _],
+            entry: DirEntry::new(),
+        }
+    }
+
+    /// The last large picture, 255 for white, in rows of [`PICTURE`]'s width:
+    /// for a panel that shows greys.
+    #[must_use]
+    pub fn grey(&self) -> &[u8] {
+        &self.grey
+    }
+
+    /// Makes what the [`Gallery`] wants. False if it cannot be shown, or if
+    /// `stop` said that nobody wants it any more. It gives way to other tasks
+    /// between pieces of work.
+    pub async fn develop<D: BlockDevice>(
+        &mut self,
+        card: &mut Volume<'_, D>,
+        job: &Job,
+        stop: impl Fn() -> bool,
+    ) -> bool {
+        let ok = self.try_develop(card, job, stop).await.unwrap_or(false);
+        let (width, from) = if job.large { (W, &self.grey[..]) } else { (SIDE, &self.arena[..SIDE * SIDE]) };
+        let work = &mut self.work[..from.len()];
+        if ok {
+            work.copy_from_slice(from);
+            diffuse(work, width, 2, &mut self.errors);
+        } else {
+            work.fill(255);
+        }
+        ok
+    }
+
+    async fn try_develop<D: BlockDevice>(
+        &mut self,
+        card: &mut Volume<'_, D>,
+        job: &Job,
+        stop: impl Fn() -> bool,
+    ) -> Result<bool, Error<D::Error>> {
+        card.open_locator(job.shot.at, &mut self.entry).await?;
+        if shot_of(&self.entry) != job.shot {
+            // Another file has this place now. A new list is on its way.
+            return Ok(false);
+        }
+        if job.large {
+            return Ok(self.decode(card, true, stop).await?.is_some());
+        }
+        let key = key(card.serial(), &self.entry);
+        let small = &mut self.arena[..SIDE * SIDE];
+        if let Ok(f) = open_bucket(card, &key, false).await
+            && let Ok(Some(m)) = CACHE.lookup(&mut Bucket(card, f), &key, small).await
+        {
+            return Ok(m.orig_w != 0);
+        }
+        let made = self.decode(card, false, stop).await?;
+        // A card that is full or write-protected keeps no small pictures.
+        if let Some(meta) = made
+            && let Ok(f) = open_bucket(card, &key, true).await
+        {
+            let mut b = Bucket(card, f);
+            _ = CACHE.store(&mut b, &key, &meta, &self.arena[..SIDE * SIDE]).await;
+            let Bucket(card, f) = b;
+            _ = card.close(f).await;
+        }
+        Ok(made.is_some())
+    }
+
+    /// Reads the picture of `entry` into `grey`, or a small one to the
+    /// beginning of `arena`.
+    async fn decode<D: BlockDevice>(
+        &mut self,
+        card: &mut Volume<'_, D>,
+        large: bool,
+        stop: impl Fn() -> bool,
+    ) -> Result<Option<ThumbMeta>, Error<D::Error>> {
+        let mut f = card.open_entry(&self.entry)?;
+        let (small, arena) = self.arena.split_at_mut(SIDE * SIDE);
+        let (buf, w, h, fit) =
+            if large { (&mut self.grey[..], W, H, Fit::Contain) } else { (small, SIDE, SIDE, Fit::Cover) };
+        let place = Placement { fit, upscale: !large, ..Placement::fit(w as u16, h as u16) };
+        let out = Target { buf, stride: w, x: 0, y: 0 };
+        let Ok(mut to) = Scaler::new(&mut self.lines, place, out) else { return Ok(None) };
+        to.clear();
+        let mut from = StreamRing::new(&mut self.ring);
+        from.reset(Some(f.size()));
+        let mut decoder = Decoder::new(arena, Options { background: [255; 3] });
+        let whole = loop {
+            match decoder.step(&mut from, &mut to) {
+                Ok(Step::Done) => break true,
+                Ok(Step::Progress) => {}
+                Ok(Step::NeedData(n)) => {
+                    while from.available() < n && !from.at_end() {
+                        let Some(s) = from.space(1, RING) else { return Ok(None) };
+                        let t = s.target;
+                        if let Some(p) = s.seek {
+                            f.set_position(p);
+                        }
+                        match card.read(&mut f, s.buf).await? {
+                            0 => from.end(t),
+                            n => from.wrote(t, n),
+                        }
+                    }
+                }
+                Err(_) => break false,
+            }
+            if stop() {
+                return Ok(None);
+            }
+            yield_now().await;
+        };
+        // Of a file that is cut off, the upper part is better than nothing.
+        if !whole && to.layout().ow == 0 {
+            return Ok(None);
+        }
+        let short = |v: u32| u16::try_from(v).unwrap_or(u16::MAX);
+        Ok(decoder.info().map(|i| ThumbMeta { orig_w: short(i.width), orig_h: short(i.height), approximate: !whole }))
+    }
+}
+
+impl Default for Darkroom {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn key(serial: u32, e: &DirEntry) -> ThumbKey {
+    let Shot { at, bytes, changed } = shot_of(e);
+    let mut locator = [0; 16];
+    let name = crc32(0, e.name().as_bytes());
+    for (to, v) in locator.as_chunks_mut::<4>().0.iter_mut().zip([serial, at.dir, at.index, name]) {
+        *to = v.to_le_bytes();
+    }
+    let (w, h) = (CACHE.w, CACHE.h);
+    ThumbKey { locator, file_size: bytes, mtime: changed, part: 0, w, h, rotation: 1, reserved: 0 }
+}
+
+async fn open_bucket<D: BlockDevice>(
+    card: &mut Volume<'_, D>,
+    key: &ThumbKey,
+    make: bool,
+) -> Result<File, Error<D::Error>> {
+    let name = CACHE.file_name(CACHE.bucket(key));
+    let mut path: Str<48> = CACHE.dir.into();
+    path.push_str("/");
+    path.push_str(core::str::from_utf8(&name).unwrap_or(""));
+    if !make {
+        return card.open(&path, OpenMode::Read).await;
+    }
+    for (i, _) in path.match_indices('/').skip(1) {
+        match card.create_dir(&path[..i]).await {
+            Ok(()) | Err(Error::AlreadyExists) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    card.open(&path, OpenMode::Create).await
+}
+
+/// A file of small pictures.
+struct Bucket<'v, 'c, D: BlockDevice>(&'v mut Volume<'c, D>, File);
+
+impl<D: BlockDevice> CacheFile for Bucket<'_, '_, D> {
+    type Error = Error<D::Error>;
+    async fn read_at(&mut self, off: u32, buf: &mut [u8]) -> Result<usize, Self::Error> {
+        self.1.set_position(off.into());
+        self.0.read_exact_or_eof(&mut self.1, buf).await
+    }
+    async fn write_at(&mut self, off: u32, data: &[u8]) -> Result<(), Self::Error> {
+        self.1.set_position(off.into());
+        self.0.write(&mut self.1, data).await.map(|_| ())
+    }
+}

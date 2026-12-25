@@ -217,9 +217,10 @@ fn times_come_back_as_they_were_set() {
     let start = Times { day: TODAY, from: 600, to: 660, ..Times::default() };
     assert_eq!(o.times(id), Some(start));
     for repeat in Repeat::ALL {
-        for alarm in [None, Some(0), Some(1440)] {
+        for alarms in [&[][..], &[0], &[15, 1440], &[0, 5, 60, 10_080]] {
+            let alarms = alarms.iter().copied().collect();
             for (from, to) in [(0, 1), (600, 660), (1380, 1500), (600, 600 + 3 * 1440)] {
-                let t = Times { day: TODAY + 3, from, to, all_day: false, repeat, alarm };
+                let t = Times { day: TODAY + 3, from, to, all_day: false, repeat, alarms };
                 o.set_times(id, t);
                 assert_eq!(o.times(id), Some(t));
             }
@@ -259,7 +260,7 @@ fn what_the_screens_cannot_say_is_kept() {
     };
     let id = put(&mut o, record::Kind::EVENT, |b| e.encode(b).unwrap().len());
     let t = o.times(id).unwrap();
-    assert_eq!((t.repeat, t.alarm), (Repeat::Other, Some(10)));
+    assert_eq!((t.repeat, t.alarms.as_slice()), (Repeat::Other, &[10, 60][..]));
     write(&mut o, Field::EventTitle, id, "Class, moved");
     o.set_times(id, Times { from: 660, to: 750, ..t });
     let mut buf = vec![0; MAX_CONTENT];
@@ -350,7 +351,7 @@ fn tasks_repeat_and_come_back() {
 #[test]
 fn alarms_ring_once_and_can_wait() {
     let (_, mut o) = new();
-    let t = Times { day: TODAY, from: 660, to: 720, alarm: Some(10), ..Times::default() };
+    let t = Times { day: TODAY, from: 660, to: 720, alarms: [10].into_iter().collect(), ..Times::default() };
     let id = event(&mut o, "Lunch", t);
     write(&mut o, Field::EventPlace, id, "Pier café");
     assert_eq!(o.next_alarm(), Some(at(TODAY, 650)));
@@ -469,4 +470,58 @@ fn a_full_store_says_so_and_loses_nothing() {
     o.save().unwrap();
     let whole = (0..o.notes()).filter(|i| o.note(*i).unwrap().title.starts_with("xx")).count();
     assert_eq!(whole, stored);
+}
+
+/// One of a series is changed and one left out; the rest stays as it was,
+/// also after a restart, and what was left out can come back.
+#[test]
+fn one_of_a_series_goes_its_own_way() {
+    let (flash, mut o) = new();
+    let t = Times { day: TODAY, from: 1380, to: 1500, repeat: Repeat::Daily, ..Times::default() };
+    let id = event(&mut o, "Night watch", t);
+    let one = o.take_out(id, TODAY + 3).unwrap();
+    assert_ne!(one, id);
+    let new = o.times(one).unwrap();
+    assert_eq!(new, Times { day: TODAY + 3, repeat: Repeat::Never, ..t });
+    o.set_times(one, Times { from: 600, to: 660, ..new });
+    write(&mut o, Field::EventTitle, one, "Day watch");
+    o.leave_out(id, TODAY + 5);
+    let check = |o: &Org, fifth: usize| {
+        let titles = |d| day(o, TODAY + d).into_iter().map(|e| (e.0, e.1)).collect::<Vec<_>>();
+        let watch = |from| ("Night watch".to_string(), from);
+        // The night before reaches into each day.
+        assert_eq!(titles(2), [watch(0), watch(1380)]);
+        assert_eq!(titles(3), [watch(0), ("Day watch".into(), 600)]);
+        assert_eq!(titles(4), [watch(1380)]);
+        assert_eq!(titles(5).len(), 1 + fifth);
+        assert_eq!(titles(7), [watch(0), watch(1380)]);
+    };
+    check(&o, 0);
+    o.save().unwrap();
+    check(&mount(&flash), 0);
+    o.restore(Record::Event, id);
+    check(&o, 1);
+    // A day on which it is not, and an event that does not repeat.
+    assert_eq!(o.take_out(id, TODAY - 9), None);
+    assert_eq!(o.take_out(one, TODAY + 3), None);
+    // With the series goes what came from it.
+    o.trash(Record::Event, id);
+    assert!((0..9).all(|d| day(&o, TODAY + d).is_empty()));
+}
+
+/// An alarm after the start, which the screens do not know, stays when
+/// another one is added.
+#[test]
+fn alarms_from_elsewhere_stay() {
+    let (_, mut o) = new();
+    let mut alarms = record::Alarms::default();
+    alarms.add(-20);
+    let e = record::Event { start: Local { day: TODAY, secs: 0 }, length: 60, alarms, ..record::Event::default() };
+    let id = put(&mut o, record::Kind::EVENT, |b| e.encode(b).unwrap().len());
+    let mut t = o.times(id).unwrap();
+    assert!(t.alarms.toggle(15));
+    o.set_times(id, t);
+    let mut buf = vec![0; MAX_CONTENT];
+    let content = wait(o.store().read(id, &mut buf)).unwrap().1;
+    assert_eq!(record::Event::decode(content).unwrap().alarms.as_slice(), [-20, 15]);
 }

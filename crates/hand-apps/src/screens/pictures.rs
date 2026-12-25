@@ -2,8 +2,8 @@
 
 use super::Id;
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
-use crate::services::{DateTime, THUMB};
-use hand_ui::font::SMALL;
+use crate::services::{DateTime, Listing, PICTURE, THUMB};
+use hand_ui::font::{SMALL, UI};
 use hand_ui::{Button, CONTENT, Dir, Gesture, Ink, Key, Rect, Str, Ui, draw_scrollbar, icons, text};
 
 const ACROSS: usize = 3;
@@ -28,6 +28,10 @@ impl Pictures {
 }
 
 impl Screen for Pictures {
+    fn open(&mut self, cx: &mut Cx<'_>, _: u32) {
+        cx.sys.look_for_pictures();
+    }
+
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         ui.title(s.pictures);
@@ -56,7 +60,13 @@ impl Screen for Pictures {
         }
         self.top = self.top.min(rows.saturating_sub(ROWS));
         if count == 0 {
-            ui.empty(&icons::APP_PICTURES, s.no_pictures, s.no_pictures_why, None);
+            match cx.sys.picture_list() {
+                Listing::Ready => ui.empty(&icons::APP_PICTURES, s.no_pictures, s.no_pictures_why, None),
+                Listing::Looking(n) => {
+                    ui.empty(&icons::APP_PICTURES, s.looking_for_pictures, &s.count(n.into(), s.pictures_found), None)
+                }
+                Listing::NoCard => ui.empty(&icons::CARD_64, s.no_card, s.no_pictures_card, None),
+            };
         }
         for i in (self.top * ACROSS..count).take(ACROSS * ROWS) {
             let k = (i - self.top * ACROSS) as i32;
@@ -107,9 +117,12 @@ impl Screen for Pictures {
     }
 }
 
-const AREA: Rect = Rect::new(0, CONTENT.y, CONTENT.w, 236);
+const AREA: Rect = Rect::new(0, CONTENT.y, PICTURE.0, PICTURE.1);
 
-/// One picture. Argument: its place in the list.
+/// Argument of [`Picture`]: the one that was chosen in Files.
+pub const ASKED: u32 = u32::MAX;
+
+/// One picture. Argument: its place in the list, or [`ASKED`].
 #[derive(Default)]
 pub struct Picture {
     i: usize,
@@ -122,10 +135,22 @@ impl Screen for Picture {
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
+        if self.i == ASKED as usize {
+            let Some(i) = cx.sys.asked_picture() else {
+                ui.title_back(s.pictures);
+                ui.empty(&icons::APP_PICTURES, s.opening_picture, "", None);
+                return Nav::Stay;
+            };
+            self.i = i;
+        }
         let count = cx.sys.pictures();
         let p = cx.sys.picture(self.i).unwrap_or_default();
         ui.title_back(&p.name);
-        if ui.drawing() {
+        let shown = cx.sys.picture_shown(self.i);
+        if shown != Some(true) {
+            let text = if shown.is_none() { s.opening_picture } else { s.bad_picture };
+            ui.c.text_centre(AREA.w / 2, AREA.y + AREA.h / 2 - 8, text, &UI, Ink::Black);
+        } else if ui.drawing() {
             for y in 0..AREA.h {
                 for (w, bits) in cx.sys.picture_row(self.i, y).into_iter().enumerate() {
                     ui.c.bits(w as i32 * 32, AREA.y + y, bits, u32::MAX);

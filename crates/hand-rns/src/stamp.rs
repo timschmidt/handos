@@ -1,10 +1,10 @@
 //! Proof of work. A stamp is a few bytes that give a hash with an unusually
 //! small value; finding them takes work, checking them one hash.
 
-use crate::crypto::sha256;
+use crate::crypto::{sha256, sha256_then};
+use crate::identity::Signing;
 use crate::{Address, Error, Random};
 use curve25519_dalek::{EdwardsPoint, Scalar, constants::ED25519_BASEPOINT_POINT};
-use sha2::{Digest, Sha256};
 use x25519_dalek::StaticSecret;
 
 /// A stamp in a packet.
@@ -53,30 +53,161 @@ impl Work {
     }
 }
 
-/// Looks for a stamp of `N` bytes in small portions, so that it can run beside other work.
-pub struct Search<const N: usize = STAMP> {
-    start: Sha256,
-    stamp: [u8; N],
+/// The core of SHA-256, so that a hash unit in hardware can take it over.
+/// Proof of work is nothing but this, many times.
+pub trait Sha256 {
+    /// Mixes one block into the state.
+    fn compress(&mut self, state: &mut [u32; 8], block: &[u8; 64]);
+}
+
+/// SHA-256 in software.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Software;
+
+impl Sha256 for Software {
+    fn compress(&mut self, state: &mut [u32; 8], block: &[u8; 64]) {
+        sha2::block_api::compress256(state, core::slice::from_ref(block));
+    }
+}
+
+const BLOCK: usize = 64;
+const START: [u32; 8] =
+    [0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a, 0x510e_527f, 0x9b05_688c, 0x1f83_d9ab, 0x5be0_cd19];
+/// Most bytes a stamp is tied to: the 90 of an announce.
+const MAX_ABOUT: usize = 96;
+/// Size of a [`Job`] in writing.
+pub const JOB: usize = 4 + MAX_ABOUT + 32;
+
+/// A search for a stamp of `N` bytes: what for, how hard, and how far it has
+/// come. Holds nothing secret, so any PC or phone can do the work. The result
+/// is checked with [`Job::accepts`], so the helper need not be trusted either.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Job<const N: usize = STAMP> {
+    about: [u8; MAX_ABOUT],
+    len: u8,
     least: Work,
+    next: [u8; N],
+}
+
+impl<const N: usize> Job<N> {
+    /// `about` is what the stamp is tied to, joined; at most 96 bytes. The search
+    /// begins at a random place, so several helpers can each get a job of their own.
+    pub fn new(about: &[&[u8]], least: Work, rng: &mut impl Random) -> Self {
+        const { assert!(N >= 8 && N <= 32, "the counter needs 8 bytes, the written job has room for 32") }
+        let (mut b, mut len) = ([0; MAX_ABOUT], 0);
+        for p in about {
+            // Everything stamped in this protocol fits.
+            let n = p.len().min(MAX_ABOUT - len);
+            b[len..len + n].copy_from_slice(&p[..n]);
+            len += n;
+        }
+        Self { about: b, len: len as u8, least, next: rng.bytes() }
+    }
+
+    pub fn least(&self) -> Work {
+        self.least
+    }
+
+    /// The same job from another random place: for a second helper, or a second processor core.
+    pub fn elsewhere(&self, rng: &mut impl Random) -> Self {
+        Self { next: rng.bytes(), ..*self }
+    }
+
+    /// Whether this stamp does it.
+    pub fn accepts(&self, stamp: &[u8; N]) -> bool {
+        check(&[&self.about[..self.len.into()]], stamp, self.least).is_ok()
+    }
+
+    /// For sending or storing: `N | length | work, 2 bytes | about, 96 | next try, 32`.
+    /// A format of this crate, not of Reticulum.
+    pub fn to_bytes(&self) -> [u8; JOB] {
+        let mut b = [0; JOB];
+        b[..2].copy_from_slice(&[N as u8, self.len]);
+        b[2..4].copy_from_slice(&self.least.0.to_be_bytes());
+        b[4..4 + MAX_ABOUT].copy_from_slice(&self.about);
+        b[4 + MAX_ABOUT..][..N].copy_from_slice(&self.next);
+        b
+    }
+
+    pub fn from_bytes(b: &[u8; JOB]) -> Result<Self, Error> {
+        if usize::from(b[0]) != N || usize::from(b[1]) > MAX_ABOUT {
+            return Err(Error::Malformed);
+        }
+        Ok(Self {
+            about: core::array::from_fn(|i| b[4 + i]),
+            len: b[1],
+            least: Work(u16::from_be_bytes([b[2], b[3]])),
+            next: core::array::from_fn(|i| b[4 + MAX_ABOUT + i]),
+        })
+    }
+
+    /// Blocks to hash for each try: one, or two if the stamp is long.
+    pub fn blocks(&self) -> usize {
+        (usize::from(self.len) % BLOCK + N + 9).div_ceil(BLOCK)
+    }
+}
+
+/// Works on a [`Job`] in small portions, so that it can run beside other work.
+/// To put it away, keep [`Search::job`]; [`Search::from`] goes on from there.
+pub struct Search<const N: usize = STAMP> {
+    job: Job<N>,
+    /// After the blocks that do not change.
+    state: [u32; 8],
+    /// The rest, padded as SHA-256 demands, with the stamp at `at`.
+    tail: [u8; 2 * BLOCK],
+    blocks: usize,
+    at: usize,
+    /// Leading zero bits that a good hash has at least. Settles nearly every try.
+    zeros: u32,
+}
+
+impl<const N: usize> From<Job<N>> for Search<N> {
+    fn from(job: Job<N>) -> Self {
+        let about = &job.about[..usize::from(job.len).min(MAX_ABOUT)];
+        let (whole, rest) = about.as_chunks::<BLOCK>();
+        let mut state = START;
+        whole.iter().for_each(|b| Software.compress(&mut state, b));
+        let (at, blocks) = (rest.len(), job.blocks());
+        let mut tail = [0; 2 * BLOCK];
+        tail[..at].copy_from_slice(rest);
+        tail[at + N] = 0x80;
+        let bits = 8 * (about.len() + N) as u64;
+        tail[blocks * BLOCK - 8..blocks * BLOCK].copy_from_slice(&bits.to_be_bytes());
+        // Work w needs a hash of at most 2^(256 - w).
+        let zeros = (u32::from(job.least.0).div_ceil(256)).saturating_sub(1).min(32);
+        Self { job, state, tail, blocks, at, zeros }
+    }
 }
 
 impl<const N: usize> Search<N> {
-    /// `about` is what the stamp is tied to, joined.
+    /// See [`Job::new`].
     pub fn new(about: &[&[u8]], least: Work, rng: &mut impl Random) -> Self {
-        const { assert!(N >= 8, "the counter needs 8 bytes") }
-        let mut start = Sha256::new();
-        about.iter().for_each(|p| start.update(p));
-        Self { start, stamp: rng.bytes(), least }
+        Job::new(about, least, rng).into()
+    }
+
+    /// The job with everything done so far taken off.
+    pub fn job(&self) -> Job<N> {
+        self.job
     }
 
     /// Tries `n` more.
     pub fn step(&mut self, n: u32) -> Option<[u8; N]> {
+        self.step_with(&mut Software, n)
+    }
+
+    /// Tries `n` more, hashing with `sha`.
+    pub fn step_with(&mut self, sha: &mut impl Sha256, n: u32) -> Option<[u8; N]> {
         for _ in 0..n {
-            let hash = self.start.clone().chain_update(self.stamp).finalize().into();
-            if Work::of(&hash) >= self.least {
-                return Some(self.stamp);
+            let stamp = self.job.next;
+            self.tail[self.at..self.at + N].copy_from_slice(&stamp);
+            let mut state = self.state;
+            for b in &self.tail.as_chunks::<BLOCK>().0[..self.blocks] {
+                sha.compress(&mut state, b);
             }
-            for b in self.stamp.iter_mut().rev().take(8) {
+            if state[0].leading_zeros() >= self.zeros && Work::of(&bytes(&state)) >= self.job.least {
+                return Some(stamp);
+            }
+            for b in self.job.next.iter_mut().rev().take(8) {
                 *b = b.wrapping_add(1);
                 if *b != 0 {
                     break;
@@ -96,11 +227,13 @@ impl<const N: usize> Search<N> {
     }
 }
 
+fn bytes(state: &[u32; 8]) -> [u8; 32] {
+    core::array::from_fn(|i| state[i / 4].to_be_bytes()[i % 4])
+}
+
 /// Checks a stamp.
 pub fn check(about: &[&[u8]], stamp: &[u8], least: Work) -> Result<(), Error> {
-    let mut h = Sha256::new();
-    about.iter().for_each(|p| h.update(p));
-    let work = Work::of(&h.chain_update(stamp).finalize().into());
+    let work = Work::of(&sha256_then(about, stamp));
     if work >= least { Ok(()) } else { Err(Error::Stamp) }
 }
 
@@ -108,63 +241,81 @@ pub fn check(about: &[&[u8]], stamp: &[u8], least: Work) -> Result<(), Error> {
 pub struct LinkKeys {
     pub(crate) exchange: StaticSecret,
     pub(crate) exchange_public: [u8; 32],
-    pub(crate) signing: ed25519_dalek::SigningKey,
+    pub(crate) signing: Signing,
 }
+
+impl LinkKeys {
+    /// Given keys, for a destination that asks for no work: X25519 and Ed25519, both private.
+    pub fn from_bytes(exchange: [u8; 32], signing: [u8; 32]) -> Self {
+        let exchange = StaticSecret::from(exchange);
+        let exchange_public = x25519_dalek::PublicKey::from(&exchange).to_bytes();
+        Self { exchange, exchange_public, signing: Signing::from_seed(&signing) }
+    }
+}
+
+/// Points made ready together. They share one division, the costliest step by far.
+const BATCH: usize = 16;
 
 /// Looks for link keys that carry enough work for a destination.
 ///
 /// The work lies in the public keys themselves. Making a new key pair for each
-/// try would cost a full multiplication, so the secret number goes up by 8 and
-/// the public point by eight base points: one addition a try. Steps of 8 keep
-/// the number in the form X25519 demands.
+/// try would cost a full multiplication, so the secret number of the signing
+/// key goes up by one and its public point by the base point: one addition a
+/// try. This search holds secret keys and must not be handed out. 2.8 kB.
 pub struct LinkSearch {
     about: Address,
     least: Work,
-    signing: ed25519_dalek::SigningKey,
-    signing_public: [u8; 32],
-    secret: [u8; 32],
+    exchange: StaticSecret,
+    exchange_public: [u8; 32],
+    secret: Scalar,
     point: EdwardsPoint,
-    step: EdwardsPoint,
+    /// Public keys ready to try, from `tried` on. The first belongs to `secret`.
+    ready: [[u8; 32]; BATCH],
+    tried: usize,
+    /// Random, as the rules for signatures want it.
+    prefix: [u8; 32],
 }
 
 impl LinkSearch {
     pub fn new(destination: &Address, least: Work, rng: &mut impl Random) -> Self {
-        let signing = ed25519_dalek::SigningKey::from_bytes(&rng.bytes());
-        let mut secret: [u8; 32] = rng.bytes();
-        secret[0] &= 0xf8;
-        secret[31] = secret[31] & 0x7f | 0x40;
-        // Leaves room to count up without touching the fixed top bits. One in 2^14 keys is changed.
-        if secret[31] == 0x7f && secret[30] == 0xff {
-            secret[30] = 0;
-        }
+        let exchange = StaticSecret::from(rng.bytes::<32>());
+        let secret = Scalar::from_bytes_mod_order_wide(&rng.bytes());
         Self {
             about: *destination,
             least,
-            signing_public: signing.verifying_key().to_bytes(),
-            signing,
-            point: EdwardsPoint::mul_base(&Scalar::from_bytes_mod_order(secret)),
-            step: ED25519_BASEPOINT_POINT.mul_by_cofactor(),
+            exchange_public: x25519_dalek::PublicKey::from(&exchange).to_bytes(),
+            exchange,
             secret,
+            point: EdwardsPoint::mul_base(&secret),
+            ready: [[0; 32]; BATCH],
+            tried: BATCH,
+            prefix: rng.bytes(),
         }
     }
 
+    /// Tries `n` more. Every 16th takes longer.
     pub fn step(&mut self, n: u32) -> Option<LinkKeys> {
         for _ in 0..n {
-            let public = self.point.to_montgomery().to_bytes();
-            if link_work(&self.about, &public, &self.signing_public) >= self.least {
-                let exchange = StaticSecret::from(self.secret);
-                return Some(LinkKeys { exchange, exchange_public: public, signing: self.signing.clone() });
+            if self.tried == BATCH {
+                let points: [EdwardsPoint; BATCH] = core::array::from_fn(|_| {
+                    let p = self.point;
+                    self.point += ED25519_BASEPOINT_POINT;
+                    p
+                });
+                self.ready = EdwardsPoint::compress_batch(&points).map(|p| p.to_bytes());
+                self.tried = 0;
             }
-            self.point += self.step;
-            let mut carry = 8u16;
-            for b in &mut self.secret {
-                carry += u16::from(*b);
-                *b = carry as u8;
-                carry >>= 8;
-                if carry == 0 {
-                    break;
-                }
+            let public = &self.ready[self.tried];
+            if link_work(&self.about, &self.exchange_public, public) >= self.least {
+                let signing = Signing::from_parts(self.secret, self.prefix, public)?;
+                return Some(LinkKeys {
+                    exchange: self.exchange.clone(),
+                    exchange_public: self.exchange_public,
+                    signing,
+                });
             }
+            self.tried += 1;
+            self.secret += Scalar::ONE;
         }
         None
     }
@@ -181,6 +332,7 @@ impl LinkSearch {
 impl Drop for LinkSearch {
     fn drop(&mut self) {
         zeroize::Zeroize::zeroize(&mut self.secret);
+        zeroize::Zeroize::zeroize(&mut self.prefix);
     }
 }
 

@@ -1,13 +1,13 @@
 //! An encrypted channel to one destination, over any number of hops.
 
 use crate::crypto::{TokenKey, derive, open, seal, short};
-use crate::identity::{Identity, Public, agree, verify};
+use crate::identity::{Identity, Public, Signing, agree, verify};
 use crate::msgpack::{Reader, Writer};
 use crate::packet::{HEADER, Header, Kind, Packet, PacketBuf, To, context};
 use crate::path::Path;
 use crate::stamp::{LinkKeys, Work, link_work};
 use crate::{Address, Error, MTU, Random};
-use ed25519_dalek::{Signer, SigningKey};
+use core::cell::Cell;
 use x25519_dalek::StaticSecret;
 
 /// Most bytes in one packet on a link with the usual [`MTU`].
@@ -17,8 +17,12 @@ const MODE: u8 = 0x20;
 
 const KEEP_ALIVE_MIN: u64 = 5_000;
 const KEEP_ALIVE_MAX: u64 = 360_000;
+/// Packets of ours to recognise when a transport node on the same radio channel
+/// repeats them. Both sides use the same key, so an echo looks like the other
+/// side's words. More than anybody sends before the echo comes.
+const OWN: usize = 24;
 /// Time to open a link, for each hop.
-const OPEN_PER_HOP: u64 = 6_000;
+pub(crate) const OPEN_PER_HOP: u64 = 6_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -76,7 +80,7 @@ pub struct Link {
     asked: bool,
     key: TokenKey,
     secret: Option<StaticSecret>,
-    signing: SigningKey,
+    signing: Signing,
     /// Checks the other side's proofs.
     their_signing: [u8; 32],
     /// The other side, once it has told.
@@ -91,6 +95,8 @@ pub struct Link {
     last_out: u64,
     /// The last resource received, by hash and proof.
     received: Option<[u8; 64]>,
+    /// Marks of the packets sent last, and how many there were.
+    own: Cell<([u32; OWN], usize)>,
 }
 
 impl Drop for Link {
@@ -99,7 +105,7 @@ impl Drop for Link {
     }
 }
 
-fn signalling(mtu: u16) -> [u8; 3] {
+pub(crate) fn signalling(mtu: u16) -> [u8; 3] {
     [MODE, (mtu >> 8) as u8, mtu as u8]
 }
 
@@ -123,7 +129,7 @@ impl Link {
     pub fn ask(path: &Path, keys: LinkKeys, now: u64) -> Result<(Self, PacketBuf), Error> {
         let mut header = Header::new(Kind::LinkRequest, To::Single, path.address, 0);
         header.via = path.next();
-        let signing_public = keys.signing.verifying_key().to_bytes();
+        let signing_public = keys.signing.public();
         let parts: [&[u8]; 3] = [&keys.exchange_public, &signing_public, &signalling(MTU as u16)];
         let packet = PacketBuf::with(&header, &parts)?;
         let link = Self {
@@ -144,6 +150,7 @@ impl Link {
             last_in: now,
             last_out: now,
             received: None,
+            own: Cell::new(([0; OWN], 0)),
         };
         Ok((link, packet))
     }
@@ -176,7 +183,6 @@ impl Link {
         let proof = identity.sign(&proof_text(&id, &public, &identity.public().signing_key(), &sig).0);
         let header = Header::new(Kind::Proof, To::Link, id, context::LINK_PROOF);
         let packet = PacketBuf::with(&header, &[&proof, &public, &sig])?;
-        let private = identity.to_bytes();
         let link = Self {
             id,
             destination: request.header.address,
@@ -184,7 +190,7 @@ impl Link {
             asked: false,
             key,
             secret: None,
-            signing: SigningKey::from_bytes(&core::array::from_fn(|i| private[32 + i])),
+            signing: identity.signing(),
             their_signing,
             peer: None,
             mtu,
@@ -195,6 +201,7 @@ impl Link {
             last_in: now,
             last_out: now,
             received: None,
+            own: Cell::new(([0; OWN], 0)),
         };
         Ok((link, packet))
     }
@@ -245,7 +252,28 @@ impl Link {
     }
 
     pub(crate) fn plain(&self, kind: Kind, context: u8, parts: &[&[u8]]) -> Result<PacketBuf, Error> {
+        let p = self.theirs(kind, context, parts)?;
+        // An echo of a resource part does no harm: whoever sends a resource does not wait for its parts.
+        if context != context::RESOURCE_PART {
+            self.remember(&p);
+        }
+        Ok(p)
+    }
+
+    /// A packet we expect from the other side. Not remembered as ours, or it would be taken for an echo.
+    pub(crate) fn theirs(&self, kind: Kind, context: u8, parts: &[&[u8]]) -> Result<PacketBuf, Error> {
         PacketBuf::with(&self.header(kind, context), parts)
+    }
+
+    fn remember(&self, p: &PacketBuf) {
+        let (mut marks, n) = self.own.get();
+        marks[n % OWN] = mark(&p.hash());
+        self.own.set((marks, n + 1));
+    }
+
+    fn is_own(&self, p: &Packet) -> bool {
+        let (marks, n) = self.own.get();
+        marks[..n.min(OWN)].contains(&mark(&p.hash()))
     }
 
     /// An encrypted packet for the other side.
@@ -259,6 +287,7 @@ impl Link {
     fn seal_any(&self, context: u8, parts: &[&[u8]], rng: &mut impl Random) -> Result<PacketBuf, Error> {
         let mut p = PacketBuf::new(&self.header(Kind::Data, context));
         p.append(|room| seal(&self.key, rng, parts, room))?;
+        self.remember(&p);
         Ok(p)
     }
 
@@ -285,7 +314,7 @@ impl Link {
     /// Confirms a packet of the other side.
     pub fn prove(&self, p: &Packet) -> Result<PacketBuf, Error> {
         let hash = p.hash();
-        self.plain(Kind::Proof, context::NONE, &[&hash, &self.signing.sign(&hash).to_bytes()])
+        self.plain(Kind::Proof, context::NONE, &[&hash, &self.signing.sign(&hash)])
     }
 
     pub(crate) fn completed(&mut self, hash: &[u8; 32], proof: &[u8; 32]) {
@@ -324,6 +353,9 @@ impl Link {
         let h = &p.header;
         if h.to != To::Link || h.address != self.id || self.state == State::Closed {
             return Err(Error::Unexpected);
+        }
+        if self.is_own(p) {
+            return Ok(Event::Nothing);
         }
         match (h.kind, h.context) {
             (Kind::Proof, context::LINK_PROOF) => {
@@ -396,12 +428,9 @@ impl Link {
 
     /// The destination's proof has come: check it and derive the key.
     fn finish(&mut self, p: &Packet, now: u64) -> Result<(), Error> {
-        let (signature, rest) = p.data.split_first_chunk::<64>().ok_or(Error::Malformed)?;
-        let (public, sig) = rest.split_first_chunk::<32>().ok_or(Error::Malformed)?;
-        let mtu = read_signalling(sig)?;
         let secret = self.secret.as_ref().ok_or(Error::Unexpected)?;
-        let (text, len) = proof_text(&self.id, public, &self.their_signing, sig);
-        verify(&self.their_signing, &text[..len], signature)?;
+        let (public, sig) = check_proof(&self.id, &self.their_signing, p.data)?;
+        let mtu = read_signalling(sig)?;
         self.key = derive(&agree(secret, public)?, &self.id);
         self.secret = None;
         self.mtu = mtu;
@@ -430,7 +459,9 @@ impl Link {
             return Due::Dead;
         }
         let alive = self.state == State::Open && self.asked;
-        if alive && quiet >= interval && now.saturating_sub(self.last_out) >= interval {
+        // The other side answers only when its own interval is over, which may be longer
+        // than ours. So ask again soon: this also leaves room for losses before the end.
+        if alive && quiet >= interval && now.saturating_sub(self.last_out) >= interval / 4 {
             self.last_out = now;
             return Due::KeepAlive;
         }
@@ -438,9 +469,29 @@ impl Link {
     }
 }
 
+fn mark(hash: &[u8; 32]) -> u32 {
+    u32::from_le_bytes([hash[0], hash[1], hash[2], hash[3]])
+}
+
 /// Id of the link a request asks for: the packet's hash without the signalling.
 pub fn link_id(request: &Packet) -> Result<Address, Error> {
     Ok(short(&request.hash_of(request.data.get(..64).ok_or(Error::Malformed)?)))
+}
+
+/// Checks that the destination itself agreed to a link. Returns its temporary key and the signalling.
+pub(crate) fn check_proof<'a>(
+    id: &Address,
+    signing: &[u8; 32],
+    data: &'a [u8],
+) -> Result<(&'a [u8; 32], &'a [u8]), Error> {
+    let (signature, rest) = data.split_first_chunk::<64>().ok_or(Error::Malformed)?;
+    let (public, sig) = rest.split_first_chunk::<32>().ok_or(Error::Malformed)?;
+    if sig.len() > 3 {
+        return Err(Error::Malformed);
+    }
+    let (text, len) = proof_text(id, public, signing, sig);
+    verify(signing, &text[..len], signature)?;
+    Ok((public, sig))
 }
 
 fn proof_text(id: &Address, exchange: &[u8; 32], signing: &[u8; 32], sig: &[u8]) -> ([u8; 83], usize) {

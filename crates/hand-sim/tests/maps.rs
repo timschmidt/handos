@@ -3,14 +3,13 @@
 use hand_apps::Id;
 use hand_apps::services::{Finder, Maps, Trip};
 use hand_map::gpx::{Event, Reader};
-use hand_sim::flash::Flash;
-use hand_sim::machine::{Real, STORE, Sim, start, walk};
+use hand_sim::machine::{Disk, Real, Sim, start, walk};
 use hand_sim::{pixels, save_png, script, village};
 use hand_ui::Point;
 use std::path::{Path, PathBuf};
 
 fn boot(maps: Vec<Vec<u8>>) -> Sim<Real> {
-    let mut s = Sim::new(start(Flash::new(STORE), maps).unwrap());
+    let mut s = Sim::new(start(Disk::new(), maps).unwrap());
     s.started();
     s
 }

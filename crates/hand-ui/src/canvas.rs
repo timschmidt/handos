@@ -413,11 +413,17 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Width and height of the surface; nothing without one.
+    #[must_use]
+    pub fn size(&self) -> (i32, i32) {
+        self.surface.as_ref().map_or((0, 0), |s| s.size())
+    }
+
     /// Draws on the whole surface as if it were held [`Sideways`], without
     /// this canvas's clip.
     pub fn sideways(&mut self, draw: impl FnOnce(&mut Canvas<'_>)) {
         if let Some(s) = self.surface.as_deref_mut() {
-            draw(&mut Canvas::new(&mut Sideways(s)));
+            draw(&mut Canvas::new(&mut Sideways::new(s)));
         }
     }
 

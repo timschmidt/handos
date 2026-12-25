@@ -1,0 +1,376 @@
+//! Books on the card, read with `hand-books`.
+//!
+//! The model and its card work are that crate's. This lays out the page that
+//! is shown, in the fonts of `hand-ui`, and says it in the screens' words.
+//! [`Reader::step`] does the card work, a short piece at a time.
+
+use crate::Work;
+use core::cell::Cell;
+use hand_apps::services::{Book, BookLine, BookPlace, BookState, Books, Listing};
+use hand_books::files::PROGRESS_NEW;
+use hand_books::inflate::SCRATCH;
+use hand_books::layout::{Align, Line, Mark, Metrics, PageInfo, Params, Skip, draw_style, page};
+use hand_books::norm::{BOLD, Item, Kind, item_at};
+use hand_books::shelf::{Books as Shelf, LibPhase, Phase, Req, Scope};
+use hand_fs::{BlockDevice, Volume};
+use hand_ui::Str;
+use hand_ui::font::{Font, READ, READ_BOLD};
+
+/// Pieces of lines that a page has room for.
+const PIECES: usize = 48;
+/// Left of the text, and above it.
+const LEFT: i16 = 12;
+const TOP: i16 = 9;
+
+/// The page of the screens.
+const PAGE: Params =
+    Params { width: 216, height: 252, line: 19, gap: 6, indent: 14, inset: 14, justify: false, font: 1 };
+
+struct Fonts;
+
+fn font(style: u8) -> &'static Font {
+    if style & BOLD != 0 { &READ_BOLD } else { &READ }
+}
+
+impl Metrics for Fonts {
+    fn advance(&self, c: char, style: u8) -> u16 {
+        u16::try_from(font(style).advance(c)).unwrap_or(0)
+    }
+}
+
+/// The large part, for PSRAM: 56 KB.
+pub struct Desk {
+    shelf: Shelf,
+    /// For unpacking EPUB.
+    scratch: [u8; SCRATCH],
+    pieces: [BookLine; PIECES],
+}
+
+impl Desk {
+    #[must_use]
+    pub fn new() -> Self {
+        Self { shelf: Shelf::new(), scratch: [0; SCRATCH], pieces: [BookLine::default(); PIECES] }
+    }
+}
+
+impl Default for Desk {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// See the [module's](self) description.
+pub struct Reader<'m> {
+    desk: &'m mut Desk,
+    len: usize,
+    /// What the pieces are of.
+    shown: Option<(u32, Mark, Skip)>,
+    page: PageInfo,
+    /// The row of the open book.
+    open: Option<usize>,
+    /// Nobody looks at it any more.
+    leaving: bool,
+    has_card: bool,
+    scope: Scope,
+    /// Rows of the lists that somebody asked for in vain.
+    want: Cell<Option<u16>>,
+    want_chapter: Cell<Option<u32>>,
+}
+
+impl<'m> Reader<'m> {
+    pub fn new(desk: &'m mut Desk) -> Self {
+        desk.shelf.request(Req::Params(PAGE));
+        Self {
+            desk,
+            len: 0,
+            shown: None,
+            page: PageInfo::default(),
+            open: None,
+            leaving: false,
+            has_card: false,
+            scope: Scope::BooksFolder,
+            want: Cell::new(None),
+            want_chapter: Cell::new(None),
+        }
+    }
+
+    /// There is a card now, perhaps another one; or there is none.
+    pub fn set_card(&mut self, there: bool) {
+        self.desk.shelf = Shelf::new();
+        self.desk.shelf.request(Req::Params(PAGE));
+        (self.has_card, self.open, self.shown, self.len) = (there, None, None, 0);
+    }
+
+    /// Whether books are looked for on the whole card from now on, or only in
+    /// its folder for books.
+    pub fn set_whole_card(&mut self, whole: bool) {
+        self.scope = if whole { Scope::WholeCard } else { Scope::BooksFolder };
+    }
+
+    /// Files have changed. If books were listed before, they are looked for
+    /// again when nobody reads.
+    pub fn look_again(&mut self) {
+        if self.desk.shelf.lib.phase != LibPhase::Unknown && self.open.is_none() {
+            self.desk.shelf.request(Req::Rescan(self.scope));
+        }
+    }
+
+    /// One short piece of card work: at most 16 sectors read or 12 written,
+    /// or one new folder.
+    pub async fn step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Work {
+        if !self.has_card {
+            return Work::Idle;
+        }
+        let Desk { shelf, scratch, .. } = &mut *self.desk;
+        if core::mem::take(&mut self.leaving) {
+            shelf.request(Req::Close);
+            (self.open, self.shown, self.len) = (None, None, 0);
+        }
+        if let Some(i) = self.want.take() {
+            shelf.request(Req::Rows(i));
+        }
+        if let Some(i) = self.want_chapter.take() {
+            shelf.request(Req::TocRows(i));
+        }
+        let before = look(shelf);
+        if !shelf.step_with(card, &Fonts, Some(scratch)).await {
+            return Work::Idle;
+        }
+        let news = before != look(shelf);
+        // Drawing only for what one can see.
+        if self.lay_out() || news { Work::Changed } else { Work::More }
+    }
+
+    /// Breaks the page into lines if it is another one. True if it was.
+    fn lay_out(&mut self) -> bool {
+        let Desk { shelf, pieces, .. } = &mut *self.desk;
+        let b = &shelf.shelf.book;
+        let now = Some((b.id, b.top, b.skip));
+        if b.phase != Phase::Ready || self.shown == now {
+            return false;
+        }
+        let Some((base, text, at_end)) = b.window() else { return false };
+        let mut len = 0;
+        let info = page(text, base, at_end, b.top, b.skip, PAGE, &Fonts, &mut |l: &Line, y| {
+            len += cut(l, text, base, y, pieces.get_mut(len..).unwrap_or(&mut []));
+        });
+        (self.len, self.page, self.shown) = (len, info, now);
+        if let Some(first) = info.first {
+            shelf.request(Req::Seen(first));
+        }
+        true
+    }
+
+    fn ask(&mut self, r: Req) {
+        self.desk.shelf.request(r);
+        self.lay_out();
+    }
+}
+
+/// What a screen shows of the model, to tell whether it has changed.
+fn look(s: &Shelf) -> impl PartialEq + use<> {
+    let (l, b) = (&s.lib, &s.book);
+    let chapter = (0..b.toc_count.min(256)).find(|i| b.toc_row(*i).is_some());
+    let row = (0..l.count).find(|i| l.row(*i).is_some());
+    let rows = row.map_or(0, |r| (r..l.count).take_while(|i| l.row(*i).is_some()).count());
+    // A number that counts up need not be shown at each step.
+    let pages = if b.complete { b.pages } else { b.pages / 50 };
+    ((l.phase, l.count, l.found, row, rows), (b.phase, b.permille / 50, b.toc_count, chapter), (b.page_no, pages))
+}
+
+/// Cuts a line where bold begins or ends. The number of pieces.
+fn cut(l: &Line, text: &[u8], base: u32, y: u16, out: &mut [BookLine]) -> usize {
+    let kind = l.mark.kind;
+    let left = PAGE.left(kind, l.mark.first);
+    let room = PAGE.width.saturating_sub(l.width);
+    let mut x = LEFT
+        + match PAGE.align(kind, l.last) {
+            Align::Center => room / 2,
+            Align::Right => room,
+            _ => left,
+        } as i16;
+    let y = TOP + y as i16;
+    if kind == Kind::Break {
+        // Three stars stand for a pause in the story.
+        if let Some(p) = out.first_mut() {
+            *p = BookLine { x, y: y - 5, text: "* * *".into(), bold: false, centred: true };
+        }
+        return 1;
+    }
+    let (mut n, mut style) = (0, l.mark.style);
+    let mut piece: Option<BookLine> = None;
+    let (mut i, end) = ((l.mark.offset - base) as usize, (l.end - base) as usize);
+    while i < end {
+        let Some((item, bytes)) = item_at(text, i) else { break };
+        i += bytes;
+        match item {
+            Item::Style(s) => style = s,
+            Item::Char(c) => {
+                let drawn = draw_style(kind, style);
+                let bold = drawn & BOLD != 0;
+                let mut utf8 = [0; 4];
+                let c8 = c.encode_utf8(&mut utf8);
+                let fits = |p: &BookLine| p.bold == bold && p.text.len() + c8.len() <= 96;
+                if let Some(p) = piece.take_if(|p| !fits(p))
+                    && let Some(slot) = out.get_mut(n)
+                {
+                    *slot = p;
+                    n += 1;
+                }
+                let p = piece.get_or_insert(BookLine { x, y, text: Str::new(), bold, centred: false });
+                p.text.push_str(c8);
+                x += font(drawn).advance(c) as i16;
+            }
+            Item::Para(_) => {}
+        }
+    }
+    if let (Some(p), Some(slot)) = (piece, out.get_mut(n)) {
+        *slot = p;
+        n += 1;
+    }
+    n
+}
+
+fn percent(permille: u16) -> u8 {
+    (permille.min(1000) / 10) as u8
+}
+
+impl Books for Reader<'_> {
+    fn find_books(&mut self, whole_card: Option<bool>) {
+        if let Some(whole) = whole_card {
+            self.set_whole_card(whole);
+            self.desk.shelf.request(Req::Rescan(self.scope));
+        } else {
+            self.desk.shelf.request(Req::Library(self.scope));
+        }
+    }
+    fn book_list(&self) -> Listing {
+        let l = &self.desk.shelf.lib;
+        match l.phase {
+            _ if !self.has_card => Listing::NoCard,
+            LibPhase::Ready => Listing::Ready,
+            _ => Listing::Looking(l.found),
+        }
+    }
+    fn books_by_title(&self) -> bool {
+        true
+    }
+    fn books(&self) -> usize {
+        let l = &self.desk.shelf.lib;
+        if self.has_card && l.phase == LibPhase::Ready { l.count.into() } else { 0 }
+    }
+    fn book(&self, i: usize) -> Option<Book> {
+        let i = u16::try_from(i).ok()?;
+        let l = &self.desk.shelf.lib;
+        let Some(r) = l.row(i) else {
+            if i < l.count {
+                // The first one that is missing, with those that follow.
+                self.want.set(Some(self.want.get().map_or(i, |w| w.min(i))));
+            }
+            return None;
+        };
+        let read = (r.progress != PROGRESS_NEW).then(|| percent(r.progress));
+        Some(Book { title: r.title.as_str().into(), author: r.author.as_str().into(), read })
+    }
+    fn open_book(&mut self, i: usize) {
+        self.leaving = false;
+        if self.open == Some(i) && self.desk.shelf.book.phase != Phase::Closed {
+            return;
+        }
+        if let Ok(row) = u16::try_from(i)
+            && i < self.books()
+        {
+            (self.open, self.shown, self.len) = (Some(i), None, 0);
+            self.desk.shelf.request(Req::Open(row));
+        }
+    }
+    fn close_book(&mut self) {
+        self.leaving = self.open.is_some();
+    }
+    fn stay_in_book(&mut self) {
+        self.leaving = false;
+    }
+    fn book_state(&self) -> BookState {
+        let b = &self.desk.shelf.book;
+        match b.phase {
+            Phase::Ready if self.shown.is_some() => BookState::Ready,
+            Phase::Converting => BookState::Opening(percent(b.permille)),
+            Phase::Opening | Phase::Ready => BookState::Opening(0),
+            Phase::Closed | Phase::Failed => BookState::Failed,
+        }
+    }
+    fn chapters(&self) -> usize {
+        self.desk.shelf.book.toc_count as usize
+    }
+    fn chapter(&self, i: usize) -> Option<(Str<48>, u8)> {
+        let i = u32::try_from(i).ok()?;
+        let b = &self.desk.shelf.book;
+        let Some(c) = b.toc_row(i) else {
+            if i < b.toc_count {
+                self.want_chapter.set(Some(self.want_chapter.get().map_or(i, |w| w.min(i))));
+            }
+            return None;
+        };
+        Some((c.title().into(), c.level.saturating_sub(1)))
+    }
+    fn go_to_chapter(&mut self, i: usize) {
+        self.ask(Req::Toc(u32::try_from(i).unwrap_or(u32::MAX)));
+    }
+    fn bookmark(&self, i: usize) -> Option<(Str<32>, u8)> {
+        let b = &self.desk.shelf.book;
+        let m = b.state.bookmarks().get(i)?;
+        let at = u64::from(m.mark.offset) * 100 / u64::from(b.text_len.max(1));
+        Some((m.snippet.as_str().into(), at.min(100) as u8))
+    }
+    fn add_bookmark(&mut self) -> bool {
+        let Some(first) = self.page.first else { return false };
+        let has = |s: &Self| s.desk.shelf.book.state.bookmarks().iter().any(|b| b.mark.offset == first.offset);
+        if !has(self) {
+            self.ask(Req::AddBookmark(first));
+        }
+        has(self)
+    }
+    fn drop_bookmark(&mut self, i: usize) {
+        if let Ok(i) = u8::try_from(i)
+            && usize::from(i) < self.desk.shelf.book.state.bookmarks().len()
+        {
+            self.ask(Req::DeleteBookmark(i));
+        }
+    }
+    fn go_to_bookmark(&mut self, i: usize) {
+        self.ask(Req::Bookmark(u8::try_from(i).unwrap_or(u8::MAX)));
+    }
+    fn book_place(&self) -> BookPlace {
+        let b = &self.desk.shelf.book;
+        // Until the last page is found, their number is a guess.
+        let all = if b.complete || b.laid == 0 {
+            b.pages
+        } else {
+            (u64::from(b.pages) * u64::from(b.text_len) / u64::from(b.laid)) as u32
+        };
+        let guess = (u64::from(all) * u64::from(b.top.offset) / u64::from(b.text_len.max(1))) as u32;
+        let page = b.page_no.unwrap_or(guess) + 1;
+        BookPlace { page, pages: all.max(page), minutes: None }
+    }
+    fn book_line(&self, i: usize) -> Option<BookLine> {
+        self.desk.pieces.get(..self.len)?.get(i).copied()
+    }
+    fn turn(&mut self, by: i32) -> bool {
+        let at_start = self.desk.shelf.book.top.offset == 0;
+        match (by.signum(), self.page.next) {
+            // The page that comes is still being read.
+            _ if self.desk.shelf.book.busy() => true,
+            (1, Some(next)) => {
+                self.ask(Req::Show(next));
+                true
+            }
+            (1, None) => self.page.short,
+            (-1, _) if at_start => false,
+            (-1, _) => {
+                self.ask(Req::PrevPage);
+                true
+            }
+            _ => true,
+        }
+    }
+}

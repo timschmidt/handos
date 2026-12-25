@@ -13,7 +13,7 @@
 //!   numbers of [`fixed`].
 //! - [`track`] and [`gpx`]: thinning a track, and GPX files as streams.
 //! - [`pmtiles`] and [`mvt`]: the other map source, PMTiles files with vector
-//!   tiles of the Protomaps basemap.
+//!   tiles of the Protomaps basemap. [`make`] turns them into tiles of our own.
 //!
 //! The crate allocates nothing and does no I/O. Callers read byte ranges and
 //! pass them in, so the same code runs on the device and on a PC.
@@ -26,6 +26,7 @@ pub mod format;
 pub mod geo;
 pub mod gpx;
 pub mod label;
+pub mod make;
 pub mod mvt;
 pub mod names;
 pub mod pmtiles;

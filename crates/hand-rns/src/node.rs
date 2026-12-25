@@ -1,5 +1,6 @@
 //! An end device: takes in packets from all interfaces, keeps paths and links,
-//! and tells the application what happened. It does not carry traffic for others.
+//! and tells the application what happened. It does not carry traffic for others;
+//! see [`crate::relay`] for that.
 
 use crate::announce::Announce;
 use crate::identity::{Identity, Ratchet, Receipt};
@@ -9,8 +10,11 @@ use crate::path::{Learned, Path, PathRequest, PathTable, request_address};
 use crate::stamp::{LinkKeys, Work};
 use crate::{Address, Error, MTU, Random};
 
-/// Ratchet keys to try on incoming packets. With a new one every half hour
-/// they reach back four hours; each wrong one costs a key agreement.
+/// Ratchet keys to try on incoming packets; each wrong one costs a key agreement.
+///
+/// Others may use a ratchet for 30 days after they heard it, also for messages
+/// that wait at a propagation node. A device that is often away should therefore
+/// make a new one only every four days, so that these reach back as far, or announce none.
 const RATCHETS: usize = 8;
 
 /// One of our own destinations.
@@ -20,6 +24,24 @@ pub struct Local {
     pub address: Address,
     /// Work a link to it must show, or `None` to take no links. Must match its announces.
     pub links: Option<Work>,
+}
+
+/// Interfaces are numbered from 0 to 7.
+pub const INTERFACES: usize = 8;
+
+/// Least work to accept on one interface. On a small network of one's own these
+/// can be far lower than the defaults, if all its members agree: the manual
+/// gives 11.2 and 5.0 as an example for a local radio.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Least {
+    pub announce: Work,
+    pub path_request: Work,
+}
+
+impl Default for Least {
+    fn default() -> Self {
+        Self { announce: Work::ANNOUNCE_LEAST, path_request: Work::PATH_REQUEST }
+    }
 }
 
 /// What a packet meant for the application.
@@ -35,6 +57,9 @@ pub enum Event<'a> {
     /// A packet to our destination with this number. Confirm it with
     /// [`crate::identity::prove`].
     Data { destination: usize, data: &'a [u8], hash: [u8; 32] },
+    /// A packet to a group, or to everybody in reach. The address says which: open a
+    /// group's with [`crate::identity::Group::open`], a plain one is readable as it is.
+    Shared(Packet<'a>),
     /// A confirmation: compare with the kept [`Receipt`]s.
     Proof(Packet<'a>),
     /// Somebody opens a link to us. It is ready after [`link::Event::Opened`].
@@ -43,11 +68,13 @@ pub enum Event<'a> {
     Link { link: usize, event: link::Event<'a>, packet: Packet<'a> },
 }
 
-/// `PATHS` known destinations of 168 bytes, `LINKS` links of about 550,
+/// `PATHS` known destinations of 168 bytes, `LINKS` links of about 690,
 /// `DESTS` own destinations of 32, and the marks of the last `SEEN` packets, 8 bytes each.
 pub struct Node<const PATHS: usize, const LINKS: usize, const DESTS: usize, const SEEN: usize> {
     identity: Identity,
-    /// Newest first. Empty unless ratchets are announced.
+    /// Newest first. Empty unless ratchets are announced. Others may use one for 30
+    /// days after they heard it, so change it only every four days, or messages
+    /// that waited at a propagation node cannot be read.
     pub ratchets: [Option<Ratchet>; RATCHETS],
     pub paths: PathTable<PATHS>,
     links: [Option<Link>; LINKS],
@@ -55,10 +82,8 @@ pub struct Node<const PATHS: usize, const LINKS: usize, const DESTS: usize, cons
     seen: [u64; SEEN],
     seen_next: usize,
     requests: Address,
-    /// Least work to accept in announces and path requests. On a small network
-    /// of one's own these can be lower than the defaults.
-    pub least_announce: Work,
-    pub least_path_request: Work,
+    /// For each interface.
+    pub least: [Least; INTERFACES],
 }
 
 impl<const PATHS: usize, const LINKS: usize, const DESTS: usize, const SEEN: usize> Node<PATHS, LINKS, DESTS, SEEN> {
@@ -72,8 +97,7 @@ impl<const PATHS: usize, const LINKS: usize, const DESTS: usize, const SEEN: usi
             seen: [0; SEEN],
             seen_next: 0,
             requests: request_address(),
-            least_announce: Work::ANNOUNCE_LEAST,
-            least_path_request: Work::PATH_REQUEST,
+            least: [Least::default(); INTERFACES],
         }
     }
 
@@ -86,6 +110,11 @@ impl<const PATHS: usize, const LINKS: usize, const DESTS: usize, const SEEN: usi
         let i = self.locals.iter().position(Option::is_none).ok_or(Error::Full)?;
         self.locals[i] = Some(Local { name, address: address(&name, &self.identity.hash()), links });
         Ok(i)
+    }
+
+    /// Whether an address is one of our destinations.
+    pub fn is_local(&self, address: &Address) -> bool {
+        self.locals.iter().flatten().any(|l| l.address == *address)
     }
 
     pub fn local(&self, i: usize) -> Option<&Local> {
@@ -151,6 +180,7 @@ impl<const PATHS: usize, const LINKS: usize, const DESTS: usize, const SEEN: usi
     ) -> Result<(Event<'a>, Option<PacketBuf>), Error> {
         let p = Packet::parse(raw)?;
         let h = &p.header;
+        let least = self.least.get(usize::from(interface)).ok_or(Error::Unexpected)?;
         if h.to == To::Link {
             return self.on_link(p, now, rng, out);
         }
@@ -167,7 +197,7 @@ impl<const PATHS: usize, const LINKS: usize, const DESTS: usize, const SEEN: usi
                 if !self.paths.is_news(&a.address, a.time) {
                     return Ok((Event::Nothing, None));
                 }
-                if a.work() < self.least_announce {
+                if a.work() < least.announce {
                     return Err(Error::Stamp);
                 }
                 a.check(&p)?;
@@ -176,12 +206,16 @@ impl<const PATHS: usize, const LINKS: usize, const DESTS: usize, const SEEN: usi
             }
             (Kind::Proof, _) => Ok((Event::Proof(p), None)),
             (Kind::Data, To::Plain) if h.address == self.requests => {
-                let r = PathRequest::parse(&p, self.least_path_request)?;
+                let r = PathRequest::parse(&p, least.path_request)?;
                 let wanted = self.locals.iter().position(|l| l.is_some_and(|l| l.address == r.wanted));
                 match wanted {
-                    Some(i) if self.first_time(&p.hash()) => Ok((Event::Wanted(i), None)),
+                    Some(i) if self.first_time(&r.mark()) => Ok((Event::Wanted(i), None)),
                     _ => Ok((Event::Nothing, None)),
                 }
+            }
+            // Neither kind is carried on by transport nodes.
+            (Kind::Data, To::Group | To::Plain) if h.hops == 0 => {
+                Ok((if self.first_time(&p.hash()) { Event::Shared(p) } else { Event::Nothing }, None))
             }
             (Kind::Data, To::Single) => {
                 let Some(destination) = destination else { return Ok((Event::Nothing, None)) };

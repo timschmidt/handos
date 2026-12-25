@@ -7,12 +7,13 @@ use hand_rns::channel::{Channel, Message};
 use hand_rns::crypto::sha256;
 use hand_rns::identity::{Identity, Public, Receipt, prove};
 use hand_rns::link::{Event, Link};
+use hand_rns::msgpack::Reader;
 use hand_rns::packet::{Packet, address, context, name_hash};
 use hand_rns::path::{Learned, PathRequest, PathTable, request_address};
 use hand_rns::request::{Request, path_hash};
 use hand_rns::resource::{Incoming, Offer, Progress, Purpose, Space};
-use hand_rns::stamp::{LinkSearch, Work, identity_work, link_work};
-use hand_rns::{Error, MTU, bunzip, lxmf};
+use hand_rns::stamp::{LinkKeys, LinkSearch, Work, identity_work, link_work};
+use hand_rns::{Error, MTU, bunzip, lxmf, post, stamp};
 
 /// The private keys on our side of the recording.
 fn ours() -> Identity {
@@ -154,15 +155,7 @@ fn link_opened_by_us() {
     let a = Announce::parse(&Packet::parse(&raw).unwrap()).unwrap();
     let mut table = PathTable::<1>::new();
     table.learn(&a, 0, 0);
-    // The recording used 55.. for signing and 66.. for the exchange, in the order they are drawn.
-    struct Keys(u8);
-    impl hand_rns::Random for Keys {
-        fn fill(&mut self, out: &mut [u8]) {
-            self.0 += 0x11;
-            out.fill(self.0);
-        }
-    }
-    let keys = LinkSearch::new(&a.address, Work::NONE, &mut Keys(0x44)).run();
+    let keys = LinkKeys::from_bytes([0x66; 32], [0x55; 32]);
     let (mut link, request) = Link::ask(table.get(&a.address).unwrap(), keys, 0).unwrap();
     assert_eq!(request.as_bytes(), vector("ask_request"));
     let mut out = [0; MTU];
@@ -178,7 +171,7 @@ fn link_opened_by_us() {
     assert_eq!(e, Ok(Event::Content { context: 0, data: b"answer on the link" }));
 }
 
-/// Counting up the secret must give the same keys as making them afresh.
+/// Counting up the secret number must keep it and the public key together.
 #[test]
 fn link_keys_with_work() {
     let mut dice = Dice(7);
@@ -202,6 +195,9 @@ fn link_keys_with_work() {
         let mut answered = answered;
         let hello = link.greeting(&mut dice).unwrap();
         assert_eq!(answered.receive(&hello.packet(), 2, &mut out), Ok(Event::Opened));
+        // And the same for the signing key.
+        let proof = link.prove(&hello.packet()).unwrap();
+        assert_eq!(answered.receive(&proof.packet(), 2, &mut out), Ok(Event::Proof(hello.hash())));
     }
 }
 
@@ -246,4 +242,62 @@ fn bzip2() {
             assert_eq!(bunzip::unpack(&packed, &mut work, &mut out[..len - 1]), Err(Error::Full));
         }
     }
+}
+
+/// The announce of a propagation node, and a message a client left with one for us.
+#[test]
+fn propagation_node() {
+    let raw = vector("post_announce");
+    let want = post::Office { open: true, limit: 256, cost: Work::whole(13), name: b"Post" };
+    assert_eq!(post::Office::parse(&raw), Ok(want));
+
+    let raw = vector("post_parcel");
+    // A list of the time and a list with one byte string.
+    let mut r = Reader(&raw);
+    assert_eq!(r.array(), Ok(2));
+    r.skip().unwrap();
+    let both = post::parcels(r.skip().unwrap()).unwrap().next().unwrap();
+    let (parcel, stamp) = both.split_last_chunk::<{ post::STAMP }>().unwrap();
+    assert_eq!(stamp::check(&[&post::id(parcel)], stamp, Work::whole(13)), Ok(()));
+    let mut out = vec![0; parcel.len()];
+    let to = lxmf::delivery_address(ours().public());
+    let text = post::open(parcel, &ours(), [], &mut out).unwrap();
+    let message = lxmf::Message::parse_opportunistic(to, text).unwrap();
+    assert_eq!((message.title, message.content), (&b"T"[..], &b"hello"[..]));
+    let sender = Public(vector("id_post_sender").try_into().unwrap());
+    assert_eq!(message.check(&sender, &mut [0; 400]), Ok(()));
+
+    // Written by us it has the same form.
+    let (mut b, mut buf) = ([0; 400], [0; 600]);
+    let draft = lxmf::Draft { to, time: 1.0, title: b"T", content: b"hello", fields: &[] };
+    let (n, _) = draft.write(&ours(), &mut b).unwrap();
+    let packed = post::Parcel::pack(&b[..n], ours().public(), None, 2.0, &mut buf, &mut Dice(1)).unwrap();
+    let id = *packed.id();
+    let sent = packed.stamp(&[7; post::STAMP]);
+    assert_eq!(sent.len(), raw.len());
+    assert!(sent.len() <= post::parcel_len(n));
+    assert_eq!((sent[0], sent[1], sent[10], sent[11]), (raw[0], raw[1], raw[10], raw[11]));
+    let both = post::parcels(&sent[10..]).unwrap().next().unwrap();
+    assert_eq!((post::id(&both[..both.len() - 32]), &both[both.len() - 32..]), (id, &[7; 32][..]));
+    // And a long one needs a longer length.
+    let long = [9; 5_000];
+    let mut buf = [0; 6_000];
+    let packed = post::Parcel::pack(&long, ours().public(), None, 2.0, &mut buf, &mut Dice(1)).unwrap();
+    let sent = packed.stamp(&[7; 32]);
+    assert_eq!(post::parcels(&sent[10..]).unwrap().next().unwrap().len(), sent.len() - 14);
+    assert!(sent.len() <= post::parcel_len(long.len()));
+}
+
+#[test]
+fn asking_a_propagation_node() {
+    let mut b = [0; 431];
+    let n = post::list(1.0, &mut b).unwrap();
+    assert_eq!(Request::parse(&b[..n]).unwrap().data, [0x92, 0xc0, 0xc0]);
+    let n = post::fetch(1.0, &[[1; 32]], &[], 5, &mut b).unwrap();
+    assert_eq!(Request::parse(&b[..n]).unwrap().data, [&[0x93, 0x91, 0xc4, 32][..], &[1; 32], &[0x90, 5]].concat());
+    let n = post::fetch(1.0, &[], &[[2; 32]], 5, &mut b).unwrap();
+    assert_eq!(Request::parse(&b[..n]).unwrap().data, [&[0x92, 0xc0, 0x91, 0xc4, 32][..], &[2; 32]].concat());
+    assert_eq!(post::Held::parse(&[0xcc, 0xf0]).err(), Some(post::Refusal::WhoAreYou));
+    assert_eq!(post::Refusal::parse(&[0x91, 0xcc, 0xf5]), Ok(post::Refusal::Stamp));
+    assert!(post::Held::parse(&[0x90]).unwrap().is_empty());
 }

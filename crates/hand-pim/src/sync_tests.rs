@@ -242,7 +242,15 @@ fn store_and_files() {
             let text = n.to_string().repeat(1 + x.below(400));
             let class = Class { private: x.below(3) == 0, ..Class::new(Kind::NOTE) };
             match (x.below(4), ids.is_empty()) {
+                (0, false) if x.below(2) == 0 => run(store.trash(ids[x.below(ids.len())], &[], &mut env)).unwrap(),
                 (0, false) => run(store.delete(ids[x.below(ids.len())], &mut env)).unwrap(),
+                (3, _) if store.trash_size().records > 3 => {
+                    // Back again, or gone for good.
+                    let list = (0..).map_while(|i| store.nth(i)).filter(|e| e.trashed).map(|e| e.id);
+                    let ids: Vec<u32> = list.collect();
+                    run(store.restore(ids[0], &mut env)).unwrap();
+                    run(store.delete(ids[1], &mut env)).unwrap();
+                }
                 (1, false) => run(store.put(ids[x.below(ids.len())], class, text.as_bytes(), &mut env)).unwrap(),
                 _ => run(store.add(class, text.as_bytes(), &mut env)).map(drop).unwrap(),
             }
@@ -269,4 +277,45 @@ fn store_and_files() {
             while run(store.tidy()).unwrap() {}
         }
     }
+}
+
+/// What the other side has deleted can be brought back, and is sent again.
+#[test]
+fn deleted_there_is_in_the_trash_here() {
+    let (mut arena, mut env, mut buf) = (small(), TestEnv::new(), vec![0; MAX_CONTENT]);
+    let mut flash = Flash::new(16);
+    run(Store::<Flash>::format(&mut flash, &mut Box::new(Work::NEW))).unwrap();
+    let (mut store, _) = run(Store::mount(flash, arena.memory(), 1)).unwrap();
+    let mut files = Files { next: 2 << 24, ..Files::default() };
+    let mut base = Vec::new();
+    let mut list = [Entry { id: 0, change: 0, deleted: false, digest: 0 }; 20];
+    let id = run(store.add(Class::new(Kind::NOTE), b"\x01wombat", &mut env)).unwrap();
+    let password = run(store.add(Class::new(Kind(5)), b"\x01sealed", &mut env)).unwrap();
+    run(store.set_category_name(1, "Work", &mut env)).unwrap();
+    let mut sync = |store: &mut Store<Flash>, files: &mut Files, env: &mut TestEnv| {
+        let (ours, _) = run(entries(store, &base, &mut list)).unwrap();
+        let (theirs, old, mut steps) = (files.entries(), base.clone(), 0);
+        for step in Plan::new(ours, &theirs, &old) {
+            let mut side = StoreSide { store: &mut *store, env: &mut *env };
+            run(apply(step, &mut side, files, &mut buf, |u| save(&mut base, u))).unwrap();
+            steps += 1;
+        }
+        steps
+    };
+    assert_eq!(sync(&mut store, &mut files, &mut env), 3);
+    for id in [id, password, 1] {
+        files.set(id, None);
+    }
+    assert_eq!((sync(&mut store, &mut files, &mut env), sync(&mut store, &mut files, &mut env)), (3, 0));
+    assert_eq!((store.trash_size().records, store.trashed(id).is_ok()), (1, true));
+    run(store.restore(id, &mut env)).unwrap();
+    assert_eq!(sync(&mut store, &mut files, &mut env), 1);
+    assert_eq!(files.alive()[&id].1, b"\x01wombat");
+    // Thrown away here is deleted there; leaving the trash changes nothing more.
+    run(store.trash(id, &[], &mut env)).unwrap();
+    sync(&mut store, &mut files, &mut env);
+    assert!(files.alive().is_empty());
+    run(store.empty_trash(u32::MAX, &mut env)).unwrap();
+    sync(&mut store, &mut files, &mut env);
+    assert!(files.alive().is_empty() && sync(&mut store, &mut files, &mut env) == 0);
 }

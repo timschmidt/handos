@@ -61,7 +61,7 @@ impl Screen for Settings {
             nav = match i as u32 {
                 RADIOS => Nav::Go(Id::Radios, 0),
                 POWER => Nav::Go(Id::Power, 0),
-                SECURITY if cx.sys.has_pin() => Nav::Go(Id::Pin, what::SECURITY),
+                SECURITY if cx.sys.lock_style() != crate::services::LockStyle::Off => Nav::Go(Id::Pin, what::SECURITY),
                 i => Nav::Go(Id::SettingsPage, i),
             };
         }
@@ -131,7 +131,7 @@ fn rows(s: &'static Strings, page: u32) -> (&'static [Item], &'static [What]) {
         SECURITY => (
             &s.security,
             &[
-                Open(Id::Pin, what::NEW),
+                Open(Id::LockSetup, 0),
                 Choice(Pref::LockAfter),
                 Switch(Pref::LockNews),
                 Switch(Pref::EraseVault),
@@ -247,6 +247,8 @@ impl SettingsPage {
                     _ = ui.row(r, &base.value(item.options.first().copied().unwrap_or("")));
                 }
                 What::Open(id, arg) => {
+                    let how = cx.sys.info(Info::Lock);
+                    let base = if how.is_empty() { base } else { base.second(&how) };
                     if ui.row(r, &base.chevron()).clicked {
                         return Nav::Go(id, arg);
                     }
@@ -270,6 +272,7 @@ impl SettingsPage {
             let Space { free, all } = space.unwrap_or_default();
             let line: Str<40> = match space {
                 Some(_) => text!("{} {} {}", kb(free), s.free_of[0], kb(all)),
+                None if cx.sys.has(crate::services::Part::Card) => "…".into(),
                 None => s.free_of[1].into(),
             };
             ui.c.text(8, y, name, &UI_BOLD, Ink::Black);
@@ -279,7 +282,7 @@ impl SettingsPage {
         }
         ui.c.hline(0, 100, SCREEN.w);
         for (i, name) in s.stores.iter().enumerate() {
-            let used = if cx.sys.card_space().is_some() { kb(cx.sys.used(i)) } else { "–".into() };
+            let used = cx.sys.used(i).map_or("–".into(), kb);
             let r = Rect::new(0, 101 + i as i32 * ROW_COMPACT, SCREEN.w, ROW_COMPACT);
             draw_row(&mut ui.c, r, &Row::new(name).value(&used), false);
         }

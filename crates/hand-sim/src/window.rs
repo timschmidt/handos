@@ -62,7 +62,7 @@ fn notice(k: Pc) -> Option<Notice> {
     })
 }
 
-pub fn run<S: Machine>(mut sim: Sim<S>, scale: u32) -> Result<(), String> {
+pub fn run<S: Machine>(sim: &mut Sim<S>, scale: u32) -> Result<(), String> {
     let scale = scale.clamp(1, 8) as usize;
     let (w, h) = (WIDTH as usize * scale, HEIGHT as usize * scale);
     let mut win = Window::new("HandOS", w, h, WindowOptions::default()).map_err(|e| e.to_string())?;

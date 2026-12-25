@@ -19,7 +19,7 @@ use hand_apps::services::{
     NoteHead, Notes, Record, Records, Repeat, Task, Tasks, Times,
 };
 use hand_apps::strings::{Strings, clock};
-use hand_pim::calendar::{Scratch, delete_event};
+use hand_pim::calendar::{Scratch, change_occurrence, delete_event, remove_occurrence};
 use hand_pim::query::{self, Filter, Find, KeptAlarms, List, Occurrence, Order, Ringing, Sorted, Step, WhoIs};
 use hand_pim::record::{self, Alarms, Birthday, Kind, Label, Reach, ReachKind, Reaches};
 use hand_pim::rule::{Freq, Rule};
@@ -119,6 +119,9 @@ impl Env for Writer {
         (self.random)(out);
     }
 }
+
+/// The vault's entries, which only `keeper` can read.
+const SEALED: Kind = Kind(hand_vault::entry::RECORD_KIND);
 
 /// An event on one day. The order of the fields is the order of a day.
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
@@ -609,6 +612,71 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         (s.search.find, s.search.len) = (None, 0);
     }
 
+    // -- the vault's records --------------------------------------------------
+
+    /// Each entry of the vault: its id and the start of the record, which is
+    /// all that a list needs.
+    pub(crate) fn each_sealed(&self, mut f: impl FnMut(u32, &[u8])) {
+        let s = &mut *self.0.borrow_mut();
+        let mut n = 0;
+        while let Some(l) = s.store.nth(n) {
+            n += 1;
+            if !l.record || l.deleted || l.kind != SEALED {
+                continue;
+            }
+            if let Ok((_, start, _)) = finish(s.store.peek(l.id, &mut s.page)) {
+                f(l.id, start);
+            }
+        }
+    }
+
+    /// A whole record of the vault.
+    pub(crate) fn sealed<T>(&self, id: u32, f: impl FnOnce(&[u8]) -> T) -> Option<T> {
+        let s = &mut *self.0.borrow_mut();
+        let (meta, content) = finish(s.store.read(id, s.read)).ok()?;
+        (meta.kind == SEALED).then(|| f(content))
+    }
+
+    /// Stores what `write` puts into its argument, as a new record for 0.
+    /// Returns the id.
+    pub(crate) fn put_sealed(&mut self, id: u32, write: impl FnOnce(&mut [u8]) -> Option<usize>) -> Option<u32> {
+        let s = self.0.get_mut();
+        let len = write(&mut s.write[..])?;
+        let (class, content) = (Class::new(SEALED), s.write.get(..len)?);
+        let done = match id {
+            0 => finish(s.store.add(class, content, &mut s.writer)),
+            id => finish(s.store.put(id, class, content, &mut s.writer)).map(|()| id),
+        };
+        s.note(done)
+    }
+
+    pub(crate) fn trash_sealed(&mut self, id: u32) {
+        self.0.get_mut().trash(id);
+    }
+
+    pub(crate) fn restore_sealed(&mut self, id: u32) {
+        self.0.get_mut().restore(id);
+    }
+
+    /// Deletes the vault and all private records. They need no key for that.
+    pub(crate) fn erase_locked(&mut self) {
+        let s = self.0.get_mut();
+        s.gone = None;
+        s.last.zeroize();
+        let mut n = 0;
+        while let Some(l) = s.store.nth(n) {
+            let what = l.record && !l.deleted && (l.kind == SEALED || l.private);
+            let done = what.then(|| finish(s.store.delete(l.id, &mut s.writer)));
+            // A deleted record may leave its place, or keep it as a mark.
+            if s.store.nth(n).is_some_and(|m| m.id == l.id) || done.is_none() {
+                n += 1;
+            }
+            if let Some(done) = done {
+                s.note(done);
+            }
+        }
+    }
+
     #[must_use]
     pub fn is_locked(&self) -> bool {
         self.0.borrow().store.is_locked()
@@ -894,6 +962,46 @@ impl<F: NorFlash> Inner<'_, F> {
         Some(times_of(&e, &self.here))
     }
 
+    /// The day that names what a repeating event is on `day`: the one on
+    /// which it starts, in its own zone. One that reaches in from the day
+    /// before counts only if there is no other.
+    fn happens(&mut self, id: u32, day: Day) -> Option<i32> {
+        self.settle();
+        let mut find = query::Agenda::days(day, 1, self.here, None);
+        let mut found = None;
+        loop {
+            match finish(find.step(&mut self.store, self.read)).ok()? {
+                Step::Item(o) if o.id == id && o.repeats => {
+                    if self.here.to_local(o.start).day == day {
+                        return Some(o.day);
+                    }
+                    found = Some(o.day);
+                }
+                Step::Done | Step::Stale => return found,
+                _ => {}
+            }
+        }
+    }
+
+    fn take_out(&mut self, id: u32, day: Day) -> Option<u32> {
+        let day = self.happens(id, day)?;
+        let done = finish(self.store.read(id, self.read)).and_then(|(_, content)| {
+            let mut e = record::Event::decode(content)?;
+            e.start.day = day;
+            finish(change_occurrence(&mut self.store, id, day, &e, self.scratch, &mut self.writer))
+        });
+        self.note(done)
+    }
+
+    fn leave_out(&mut self, id: u32, day: Day) {
+        let Some(day) = self.happens(id, day) else { return };
+        // To take it back, the whole series is put back.
+        let done = finish(self.store.read(id, self.last)).map(|(m, c)| (class_of(&m), c.len()));
+        self.gone = self.note(done).map(|(class, len)| (id, class, len));
+        let done = finish(remove_occurrence(&mut self.store, id, day, self.scratch, &mut self.writer));
+        self.note(done);
+    }
+
     // Alarms.
 
     fn coming(&mut self) -> Option<query::Alarm> {
@@ -1124,20 +1232,26 @@ fn entries(o: &Occurrence, first: Day, here: &ZoneRule, mut put: impl FnMut(Entr
     }
 }
 
+/// An alarm in minutes before the start. One after it rings at the start, as
+/// far as the screens know.
+fn lead(minutes: i32) -> u16 {
+    u16::try_from(minutes.max(0)).unwrap_or(u16::MAX)
+}
+
 /// When an event is, on the owner's clock.
 fn times_of(e: &record::Event<'_>, here: &ZoneRule) -> Times {
     let (start, end) = e.span(e.start.day, here);
     let at = moment(here.to_local(start));
     let odd = !e.other_rule.is_empty() || (e.rule.is_none() && e.repeats());
     let repeat = if odd { Repeat::Other } else { repeat_of(e.rule.as_ref(), e.start.day) };
-    let alarm = e.alarms.as_slice().first().map(|a| u16::try_from(*a).unwrap_or(0));
+    let alarms = e.alarms.as_slice().iter().map(|a| lead(*a)).collect();
     // An all-day event keeps no hours: these are for when it gets some.
     let (from, to) = if e.all_day {
         (540, 600)
     } else {
         (at.minute, at.minute.saturating_add(u16::try_from((end - start) / 60).unwrap_or(u16::MAX)))
     };
-    Times { day: at.day, from, to, all_day: e.all_day, repeat, alarm }
+    Times { day: at.day, from, to, all_day: e.all_day, repeat, alarms }
 }
 
 /// `e` at other times. What the choices cannot say stays as it is.
@@ -1164,10 +1278,12 @@ fn at_times<'a>(e: &record::Event<'a>, t: &Times, zone: Zone, here: &ZoneRule) -
         // The rule follows the start to another day of the week or month.
         new.rule = rule_for(t.repeat);
     }
-    if t.alarm != old.alarm {
+    if t.alarms != old.alarms {
         new.alarms = Alarms::default();
-        if let Some(a) = t.alarm {
-            new.alarms.add(a.into());
+        for m in t.alarms.as_slice() {
+            // Those that stay do so as they are.
+            let as_it_was = e.alarms.as_slice().iter().find(|a| lead(**a) == *m);
+            new.alarms.add(as_it_was.copied().unwrap_or(i32::from(*m)));
         }
     }
     new
@@ -1226,7 +1342,13 @@ impl<F: NorFlash> Agenda for Organiser<'_, F> {
         // `None` would mean the end of the day.
         let Some((_, len)) = s.peek(id, Kind::EVENT) else { return Some(shown) };
         let Ok(e) = record::Event::decode(s.page.get(..len)?) else { return Some(shown) };
-        Some(Event { title: e.title.into(), place: e.place.into(), note: e.notes.into(), ..shown })
+        Some(Event {
+            title: e.title.into(),
+            place: e.place.into(),
+            note: e.notes.into(),
+            repeats: e.repeats(),
+            ..shown
+        })
     }
     fn parts(&self, day: Day) -> u8 {
         let s = &mut *self.0.borrow_mut();
@@ -1248,6 +1370,12 @@ impl<F: NorFlash> Agenda for Organiser<'_, F> {
         let s = self.0.get_mut();
         let (zone, here) = (s.zone, s.here);
         s.change(id, |old, buf| Ok(at_times(&record::Event::decode(old)?, &t, zone, &here).encode(buf)?.len()));
+    }
+    fn take_out(&mut self, id: u32, day: Day) -> Option<u32> {
+        self.0.get_mut().take_out(id, day)
+    }
+    fn leave_out(&mut self, id: u32, day: Day) {
+        self.0.get_mut().leave_out(id, day);
     }
     fn alarm(&self) -> Option<Alarm> {
         self.0.borrow_mut().alarm()

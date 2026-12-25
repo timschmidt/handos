@@ -3,19 +3,29 @@
 use crate::record::{Contact, Kind, Note};
 use crate::store::*;
 use crate::testing::*;
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 type S<'m, 'f> = Store<'m, &'f mut Flash>;
 const KEY: [u8; 32] = [7; 32];
 
+type Records = BTreeMap<u32, (Class, Vec<u8>)>;
+
 /// What must be in the store.
 #[derive(Clone, Default, PartialEq, Debug)]
 struct Model {
-    live: BTreeMap<u32, (Class, Vec<u8>)>,
+    live: Records,
+    trash: Records,
+    /// Since when, and along with which.
+    since: BTreeMap<u32, (u32, u32)>,
     dead: BTreeSet<u32>,
     /// Highest id and change counter ever confirmed: neither may be given out again.
     top_id: u32,
     change: u32,
+    /// The records that a piece of text was ever to be written for, see
+    /// [`marks`]. One list for all copies of the model.
+    texts: Rc<RefCell<HashMap<u64, Vec<u32>>>>,
 }
 
 #[derive(Clone, Debug)]
@@ -24,15 +34,27 @@ enum Op {
     Put(usize, Class, Vec<u8>),
     /// Position, bytes taken out, bytes put in.
     Edit(usize, usize, usize, Vec<u8>),
+    /// Make private, or open.
+    Turn(usize),
     Delete(usize),
     Category(usize, u8),
     Linked(Vec<u8>, usize, Vec<u8>),
     /// So many from this position on.
     DeleteAll(usize, usize),
+    /// The first with the others.
+    Trash(usize, usize),
+    Restore(usize),
+    /// Write to one in the trash.
+    Revive(usize, Class, Vec<u8>),
+    DeleteTrashed(usize),
+    /// All, or older than the one at this position.
+    Empty(Option<usize>),
     Tidy,
+    Wipe,
     Purge,
 }
 
+/// Text in which any piece can be told from all others: `<abcdefg>`.
 fn content(x: &mut Random) -> Vec<u8> {
     let n = match x.below(12) {
         0 => 0,
@@ -40,11 +62,23 @@ fn content(x: &mut Random) -> Vec<u8> {
         8 | 9 => x.below(1300),
         _ => x.below(9000),
     };
-    let mut v: Vec<u8> = (0..n).map(|_| b"abcdefgh ijk\n"[x.below(13)]).collect();
-    if n > 0 {
-        v[0] = 1;
+    let mut v = vec![1];
+    while v.len() < n {
+        v.push(b'<');
+        v.extend((0..7).map(|_| b'a' + x.below(26) as u8));
+        v.push(b'>');
     }
+    v.truncate(n);
     v
+}
+
+/// The pieces of such text that are in there somewhere.
+fn marks(b: &[u8]) -> impl Iterator<Item = u64> {
+    let mark = |w: &[u8]| {
+        let m = u64::from_be_bytes([0, w[1], w[2], w[3], w[4], w[5], w[6], w[7]]);
+        (w[0] == b'<' && w[8] == b'>' && w[1..8].iter().all(u8::is_ascii_lowercase)).then_some(m)
+    };
+    b.windows(9).filter_map(mark)
 }
 
 fn op(x: &mut Random) -> Op {
@@ -54,114 +88,308 @@ fn op(x: &mut Random) -> Op {
         private: x.below(4) == 0,
     };
     let any = x.below(10_000);
-    match x.below(28) {
-        0..=8 => Op::Add(class(x), content(x)),
+    match x.below(48) {
+        0..=8 | 40.. => Op::Add(class(x), content(x)),
         9..=12 => Op::Put(any, class(x), content(x)),
         13..=17 => {
             let n = x.below(30);
             Op::Edit(any, x.below(9000), x.below(20) * x.below(20), content(x).into_iter().take(n).collect())
         }
-        18..=21 => Op::Delete(any),
-        22 => Op::Category(any, x.below(4) as u8),
-        23 => Op::Linked(content(x), any, content(x)),
-        24 | 25 => Op::Tidy,
-        26 => Op::DeleteAll(any, 2 + x.below(4)),
-        _ => Op::Purge,
+        18..=20 => Op::Delete(any),
+        21 => Op::Category(any, x.below(4) as u8),
+        22 => Op::Linked(content(x), any, content(x)),
+        23 | 24 => Op::Tidy,
+        25 => Op::DeleteAll(any, 2 + x.below(4)),
+        26 => Op::Purge,
+        27 | 28 => Op::Turn(any),
+        29..=31 => Op::Trash(any, 1),
+        32 => Op::Trash(any, 2 + x.below(4)),
+        33 | 34 => Op::Restore(any),
+        35 => Op::Revive(any, class(x), content(x)),
+        36 => Op::DeleteTrashed(any),
+        37 => Op::Empty(if x.below(4) == 0 { None } else { Some(any) }),
+        38 | 39 => Op::Wipe,
     }
+}
+
+fn pick(m: &Records, i: usize) -> Option<u32> {
+    m.keys().nth(i % m.len().max(1)).copied()
 }
 
 fn several(m: &Model, i: usize, n: usize) -> Vec<u32> {
     m.live.keys().copied().cycle().skip(i % m.live.len().max(1)).take(n.min(m.live.len())).collect()
 }
 
+impl Model {
+    fn edited(&self, i: usize, at: usize, out: usize, put: &[u8]) -> Option<(u32, Class, Vec<u8>)> {
+        let id = pick(&self.live, i)?;
+        let (c, mut v) = self.live[&id].clone();
+        let at = at.min(v.len());
+        v.splice(at..(at + out).min(v.len()), put.iter().copied());
+        Some((id, c, v))
+    }
+
+    fn turned(&self, i: usize) -> Option<(u32, Class, Vec<u8>)> {
+        let id = pick(&self.live, i)?;
+        let (c, v) = self.live[&id].clone();
+        Some((id, Class { private: !c.private, ..c }, v))
+    }
+
+    /// Those that a record in the trash takes along, and itself.
+    fn group(&self, id: u32) -> Vec<u32> {
+        self.since.iter().filter(|(i, s)| **i == id || s.1 == id).map(|(i, _)| *i).collect()
+    }
+
+    /// The state after an operation. `new` is the id of what is added, `now`
+    /// the time that things in the trash get.
+    fn after(&self, op: &Op, new: Option<u32>, now: u32) -> Model {
+        let mut m = self.clone();
+        match op {
+            Op::Add(c, v) => drop(m.live.insert(new.unwrap(), (*c, v.clone()))),
+            Op::Put(i, c, v) => {
+                if let Some(id) = pick(&self.live, *i) {
+                    m.live.insert(id, (*c, v.clone()));
+                }
+            }
+            Op::Edit(i, at, out, put) => {
+                if let Some((id, c, v)) = self.edited(*i, *at, *out, put) {
+                    m.live.insert(id, (c, v));
+                }
+            }
+            Op::Turn(i) => {
+                if let Some((id, c, v)) = self.turned(*i) {
+                    m.live.insert(id, (c, v));
+                }
+            }
+            Op::Delete(i) => {
+                if let Some(id) = pick(&self.live, *i) {
+                    m.live.remove(&id);
+                    m.dead.insert(id);
+                }
+            }
+            Op::Category(i, c) => {
+                if let Some(id) = pick(&self.live, *i) {
+                    m.live.get_mut(&id).unwrap().0.category = *c;
+                }
+            }
+            Op::Linked(v, i, w) => {
+                if let Some(id) = pick(&self.live, *i) {
+                    let e = m.live.get_mut(&id).unwrap();
+                    let mut w = w.clone();
+                    // Always a real change, as in the calendar.
+                    w.extend(self.change.to_le_bytes());
+                    e.1 = w;
+                    let c = Class { category: 0, ..e.0 };
+                    m.live.insert(new.unwrap(), (c, v.clone()));
+                }
+            }
+            Op::DeleteAll(i, n) => {
+                for id in several(self, *i, *n) {
+                    m.live.remove(&id);
+                    m.dead.insert(id);
+                }
+            }
+            Op::Trash(i, n) => {
+                let ids = several(self, *i, *n);
+                for id in &ids {
+                    m.trash.insert(*id, m.live.remove(id).unwrap());
+                    m.since.insert(*id, (now, if *id == ids[0] { 0 } else { ids[0] }));
+                }
+            }
+            Op::Restore(i) => {
+                for id in pick(&self.trash, *i).map(|id| self.group(id)).unwrap_or_default() {
+                    m.live.insert(id, m.trash.remove(&id).unwrap());
+                    m.since.remove(&id);
+                }
+            }
+            Op::Revive(i, c, v) => {
+                if let Some(id) = pick(&self.trash, *i) {
+                    m.trash.remove(&id);
+                    m.since.remove(&id);
+                    m.live.insert(id, (*c, v.clone()));
+                }
+            }
+            Op::DeleteTrashed(i) => {
+                for id in pick(&self.trash, *i).map(|id| self.group(id)).unwrap_or_default() {
+                    m.bury(id);
+                }
+            }
+            Op::Empty(i) => {
+                let before = self.before(*i);
+                for id in self.trash.keys().filter(|id| before == u32::MAX || self.since[id].0 < before) {
+                    m.bury(*id);
+                }
+            }
+            Op::Purge => m.dead.clear(),
+            Op::Tidy | Op::Wipe => {}
+        }
+        m
+    }
+
+    fn bury(&mut self, id: u32) {
+        self.trash.remove(&id);
+        self.since.remove(&id);
+        self.dead.insert(id);
+    }
+
+    /// Returns the operation with the position that its record has then.
+    fn drop_oldest(&mut self, gone: &[u32], op: &Op) -> Op {
+        let revived = if let Op::Revive(i, ..) = op { pick(&self.trash, *i) } else { None };
+        let latest = gone.iter().map(|id| self.since[id].0).max();
+        gone.iter().for_each(|id| self.bury(*id));
+        let mut others = self.since.iter().filter(|(id, _)| Some(**id) != revived);
+        assert!(others.all(|(_, t)| Some(t.0) >= latest), "a later one was dropped first");
+        match (op, revived) {
+            (Op::Revive(_, c, v), Some(id)) => {
+                Op::Revive(self.trash.keys().position(|k| *k == id).unwrap(), *c, v.clone())
+            }
+            _ => op.clone(),
+        }
+    }
+
+    fn before(&self, i: Option<usize>) -> u32 {
+        i.and_then(|i| pick(&self.trash, i)).map_or(u32::MAX, |id| self.since[&id].0)
+    }
+
+    /// Remember what is going to be written.
+    fn note(&self, id: Option<u32>, text: &[u8]) {
+        let mut texts = self.texts.borrow_mut();
+        for (id, m) in id.into_iter().flat_map(|id| marks(text).map(move |m| (id, m))) {
+            let ids = texts.entry(m).or_default();
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+
+    fn note_op(&self, op: &Op) {
+        match op {
+            Op::Put(i, _, v) => self.note(pick(&self.live, *i), v),
+            Op::Edit(i, at, out, put) => {
+                if let Some((id, _, v)) = self.edited(*i, *at, *out, put) {
+                    self.note(Some(id), &v);
+                }
+            }
+            Op::Linked(_, i, w) => self.note(pick(&self.live, *i), w),
+            Op::Revive(i, _, v) => self.note(pick(&self.trash, *i), v),
+            _ => {}
+        }
+    }
+
+    /// No text of what is private or gone is in flash, if the store says so.
+    fn check_image(&self, s: &S) {
+        if s.remains() != Remains::Gone {
+            return;
+        }
+        let texts = self.texts.borrow();
+        let open = |id: &u32| self.live.get(id).or(self.trash.get(id)).is_some_and(|r| !r.0.private);
+        for m in marks(&s.flash().data) {
+            let ids = texts.get(&m).map_or(&[][..], |v| v);
+            assert!(ids.iter().any(open), "{:?} of {ids:x?} is still in flash", m.to_be_bytes().map(char::from));
+        }
+    }
+}
+
 /// Do it to both. An error leaves the model as it was.
 fn apply(s: &mut S, m: &mut Model, op: &Op, env: &mut TestEnv) -> Result<(), Error> {
-    let pick = |m: &Model, i: usize| m.live.keys().nth(i % m.live.len().max(1)).copied();
-    let class = |m: &Model, id: u32| m.live[&id].0;
-    let mut next = m.clone();
+    m.note_op(op);
+    let done = act(s, m, op, env);
+    let mut op = op.clone();
+    if s.dropped_so_far() > 0 && !s.flash().off {
+        // The oldest had to go; what the model has of the others stays.
+        let gone: Vec<u32> =
+            m.trash.keys().copied().filter(|id| s.trashed(*id).is_err() && s.slot(*id).is_err()).collect();
+        // One that comes back may have been in the same group.
+        assert!((0..=1).contains(&(s.dropped() - gone.len() as u32)));
+        op = m.drop_oldest(&gone, &op);
+    }
+    let new = done?;
+    let now = env.0;
+    *m = m.after(&op, new, now);
+    if let Some(id) = new {
+        m.note(new, &m.live[&id].1);
+    }
+    m.top_id = m.live.keys().chain(&m.dead).copied().max().unwrap_or(0).max(m.top_id);
+    m.change = s.change();
+    Ok(())
+}
+
+/// Only to the store.
+fn act(s: &mut S, m: &Model, op: &Op, env: &mut TestEnv) -> Result<Option<u32>, Error> {
+    let live = |i: &usize| pick(&m.live, *i);
+    let trashed = |i: &usize| pick(&m.trash, *i);
     match op {
         Op::Add(c, v) => {
             let id = run(s.add(*c, v, env))?;
             assert!(id > m.top_id, "id given out twice");
-            next.live.insert(id, (*c, v.clone()));
+            return Ok(Some(id));
         }
-        Op::Put(i, c, v) => {
-            let Some(id) = pick(m, *i) else { return Ok(()) };
-            run(s.put(id, *c, v, env))?;
-            next.live.insert(id, (*c, v.clone()));
-        }
+        Op::Put(i, c, v) => live(i).map_or(Ok(()), |id| run(s.put(id, *c, v, env))),
         Op::Edit(i, at, out, put) => {
-            let Some(id) = pick(m, *i) else { return Ok(()) };
-            let (c, mut v) = m.live[&id].clone();
-            let at = (*at).min(v.len());
-            v.splice(at..(at + out).min(v.len()), put.iter().copied());
-            run(s.put(id, c, &v, env))?;
-            next.live.insert(id, (c, v));
+            m.edited(*i, *at, *out, put).map_or(Ok(()), |(id, c, v)| run(s.put(id, c, &v, env)))
         }
-        Op::Delete(i) => {
-            let Some(id) = pick(m, *i) else { return Ok(()) };
-            run(s.delete(id, env))?;
-            next.live.remove(&id);
-            next.dead.insert(id);
-        }
-        Op::Category(i, c) => {
-            let Some(id) = pick(m, *i) else { return Ok(()) };
-            run(s.set_category(id, *c, env))?;
-            next.live.get_mut(&id).unwrap().0.category = *c;
-        }
+        Op::Turn(i) => m.turned(*i).map_or(Ok(()), |(id, c, v)| run(s.put(id, c, &v, env))),
+        Op::Delete(i) => live(i).map_or(Ok(()), |id| run(s.delete(id, env))),
+        Op::Category(i, c) => live(i).map_or(Ok(()), |id| run(s.set_category(id, *c, env))),
         Op::Linked(v, i, w) => {
-            let Some(id) = pick(m, *i) else { return Ok(()) };
+            let Some(id) = live(i) else { return Ok(None) };
             let mut w = w.clone();
-            // Always a real change, as in the calendar.
-            w.extend(s.change().to_le_bytes());
-            let c = Class { category: 0, ..class(m, id) };
-            let new = run(s.add_linked(c, v, id, &w, env))?;
-            next.live.insert(new, (c, v.clone()));
-            next.live.get_mut(&id).unwrap().1 = w;
+            w.extend(m.change.to_le_bytes());
+            let c = Class { category: 0, ..m.live[&id].0 };
+            return run(s.add_linked(c, v, id, &w, env)).map(Some);
         }
-        Op::DeleteAll(i, n) => {
-            let ids = several(m, *i, *n);
-            run(s.delete_all(&ids, env))?;
-            next.live.retain(|id, _| !ids.contains(id));
-            next.dead.extend(ids);
-        }
-        Op::Tidy => {
-            run(s.tidy())?;
-        }
-        Op::Purge => {
-            run(s.purge(s.change()))?;
-            next.dead.clear();
-        }
+        Op::DeleteAll(i, n) => run(s.delete_all(&several(m, *i, *n), env)),
+        Op::Trash(i, n) => match several(m, *i, *n)[..] {
+            [first, ref others @ ..] => run(s.trash(first, others, env)),
+            [] => Ok(()),
+        },
+        Op::Restore(i) => trashed(i).map_or(Ok(()), |id| run(s.restore(id, env))),
+        Op::Revive(i, c, v) => trashed(i).map_or(Ok(()), |id| run(s.put(id, *c, v, env))),
+        Op::DeleteTrashed(i) => trashed(i).map_or(Ok(()), |id| run(s.delete(id, env))),
+        Op::Empty(i) => run(s.empty_trash(m.before(*i), env)).map(|more| assert!(!more)),
+        Op::Tidy => run(s.tidy()).map(drop),
+        Op::Wipe => run(s.wipe()).map(drop),
+        Op::Purge => run(s.purge(s.change())),
     }
-    next.top_id = next.live.keys().chain(&next.dead).copied().max().unwrap_or(0).max(m.top_id);
-    next.change = s.change();
-    *m = next;
-    Ok(())
+    .map(|()| None)
 }
 
-type Contents = (BTreeMap<u32, (Class, Vec<u8>)>, BTreeSet<u32>);
+type Contents = (Records, Records, BTreeSet<u32>);
 
+/// What is there, what is in the trash, what is a mark.
 fn contents(s: &mut S) -> Contents {
-    let (mut live, mut dead) = (BTreeMap::new(), BTreeSet::new());
+    let (mut live, mut trash, mut dead) = (BTreeMap::new(), BTreeMap::new(), BTreeSet::new());
     let mut b = vec![0; MAX_CONTENT];
     for e in (0..).map_while(|n| s.nth(n)).filter(|e| e.record).collect::<Vec<_>>() {
-        if e.deleted {
+        if e.deleted && !e.trashed {
             dead.insert(e.id);
-        } else {
-            let (m, v) = run(s.read(e.id, &mut b)).unwrap();
-            assert_eq!(m.id, e.id);
-            live.insert(e.id, (Class { kind: m.kind, category: m.category, private: m.private }, v.to_vec()));
+            continue;
         }
+        let (to, r) = match e.trashed {
+            true => (&mut trash, run(s.read_trash(e.id, &mut b))),
+            false => (&mut live, run(s.read(e.id, &mut b))),
+        };
+        let (m, v) = r.unwrap();
+        assert_eq!((m.id, m.trashed.is_some()), (e.id, e.trashed));
+        to.insert(e.id, (Class { kind: m.kind, category: m.category, private: m.private }, v.to_vec()));
     }
-    (live, dead)
+    (live, trash, dead)
 }
 
 fn check(s: &mut S, m: &Model) {
-    let (live, dead) = contents(s);
-    assert!(live == m.live, "{:?} instead of {:?}", live.keys(), m.live.keys());
+    let (live, trash, dead) = contents(s);
+    let differs = |id: &u32| live.get(id) != m.live.get(id);
+    let wrong: BTreeSet<&u32> = live.keys().chain(m.live.keys()).filter(|id| differs(id)).collect();
+    assert!(wrong.is_empty(), "wrong: {wrong:?}");
+    assert!(trash == m.trash, "trash: {:?} instead of {:?}", trash.keys(), m.trash.keys());
+    for (id, since) in &m.since {
+        assert_eq!(run(s.meta(*id)).unwrap().trashed, Some(since.0));
+    }
+    assert_eq!(s.trash_size().records as usize, trash.len());
     // Purged marks may linger, others must be there.
     assert!(m.dead.is_subset(&dead));
     assert!(s.change() >= m.change);
+    m.check_image(s);
 }
 
 fn open<'m, 'f>(flash: &'f mut Flash, arena: &'m mut Small, env: &mut TestEnv) -> (S<'m, 'f>, Report) {
@@ -180,10 +408,37 @@ fn formatted(sectors: usize) -> Flash {
 
 #[test]
 fn like_a_map() {
+    let used = against_model(Again::Works, 60);
+    println!("{used:?}");
+    assert!(used.full > 2 && used.gone > 1000, "{used:?}");
+}
+
+/// Flash that takes no second write, with an error or without: the sectors
+/// are erased instead.
+#[test]
+fn flash_that_takes_no_zeros() {
+    for again in [Again::Error, Again::Nothing] {
+        let used = against_model(again, 8);
+        println!("{used:?}");
+        assert!(used.gone > 50, "{used:?}");
+    }
+}
+
+#[derive(Debug, Default)]
+struct Used {
+    /// How often it did not fit, how often the trash made room.
+    full: u32,
+    dropped: usize,
+    /// How often the store said that no old text is left.
+    gone: u32,
+}
+
+fn against_model(again: Again, rounds: u32) -> Used {
     let (mut flash, mut arena, mut env) = (formatted(40), small(), TestEnv::new());
+    flash.again = again;
     let (mut x, mut m) = (Random(1), Model::default());
-    let mut full = 0;
-    for _ in 0..60 {
+    let mut used = Used::default();
+    for _ in 0..rounds {
         let (mut s, r) = open(&mut flash, &mut arena, &mut env);
         assert_eq!((r.lost_parts, r.damaged_sectors), (0, 0));
         check(&mut s, &m);
@@ -192,8 +447,18 @@ fn like_a_map() {
             if s.usage().live * 10 > s.usage().limit * 9 && x.below(3) > 0 {
                 o = Op::Delete(x.below(1000));
             }
+            let before = m.trash.len();
             let r = apply(&mut s, &mut m, &o, &mut env);
-            let (live, _) = contents(&mut s);
+            if matches!(o, Op::Add(..) | Op::Put(..) | Op::Edit(..)) {
+                used.dropped += before - m.trash.len();
+            }
+            if x.below(8) == 0 {
+                while run(s.wipe()).unwrap() {}
+            }
+            used.gone += u32::from(s.remains() == Remains::Gone);
+            let (live, trash, _) = contents(&mut s);
+            assert!(trash == m.trash, "trash after {o:?}");
+            m.check_image(&s);
             if live != m.live {
                 let ids: Vec<_> = live
                     .keys()
@@ -204,24 +469,23 @@ fn like_a_map() {
             }
             match r {
                 Ok(()) => {}
-                Err(Error::Full(_)) => full += 1,
+                Err(Error::Full(_)) => used.full += 1,
                 Err(e) => panic!("{e:?} at {o:?}"),
             }
         }
         check(&mut s, &m);
         assert_eq!((s.usage().lost, s.usage().bad_writes), (0, 0));
     }
-    assert!(full > 2, "never full, {full}");
+    used
 }
 
 /// Cut the power at every single step of a long run of edits, in every way
 /// the model knows, then again soon after the restart.
-#[test]
-fn power_cut_at_every_step() {
+fn power_cuts(seed: u64) {
     let (mut flash, mut arena, mut env) = (formatted(16), small(), TestEnv::new());
-    let (mut x, mut m) = (Random(2), Model::default());
+    let (mut x, mut m) = (Random(seed), Model::default());
     let (mut cuts, mut kinds) = (0, [0; 2]);
-    for round in 0..75 {
+    for round in 0..15 {
         // Small enough that collecting goes on all the time.
         let mut ops: Vec<Op> = (0..8)
             .map(|_| if m.live.len() > 25 && x.below(2) == 0 { Op::Delete(x.below(99)) } else { op(&mut x) })
@@ -265,25 +529,39 @@ fn power_cut_at_every_step() {
                 f.power_on();
                 let (mut s, r) = open(&mut f, &mut arena, &mut env);
                 assert_eq!(r.lost_parts, 0);
+                assert_ne!(s.remains(), Remains::Gone, "a promise without a look");
                 // The edit in progress happened as a whole or not at all.
-                let (live, _) = contents(&mut s);
-                if live != m.live {
+                let (live, trash, _) = contents(&mut s);
+                if live != m.live || trash != m.trash {
                     let o = going.unwrap_or_else(|| panic!("changed without an edit, step {step} {tear:?}"));
-                    m.live = finished(&m, &o, &live).unwrap_or_else(|| panic!("half of {o:?}, step {step} {tear:?}"));
-                    m.top_id = m.top_id.max(*m.live.keys().max().unwrap_or(&0));
-                    m.dead.clear();
+                    m = finished(&m, &o, &mut s).unwrap_or_else(|| panic!("half of {o:?}, step {step} {tear:?}"));
                     kinds[1] += 1;
                 } else {
                     kinds[0] += 1;
                 }
                 check(&mut s, &m);
+                if x.below(2) == 0 {
+                    while run(s.wipe()).unwrap() {}
+                    assert_eq!(s.remains(), Remains::Gone);
+                    check(&mut s, &m);
+                }
                 // Life goes on, with another cut.
                 f.cut = Some((f.steps + 1 + x.below(12) as u64, TEARS[x.below(4)]));
                 let mut stopped = false;
                 if let Ok((mut s, _)) = run(Store::mount(&mut f, arena.memory(), 1))
                     && run(s.unlock(&KEY, &mut env)).is_ok()
                 {
+                    let mut wiped = x.below(2) == 0;
+                    while wiped && !stopped {
+                        match run(s.wipe()) {
+                            Ok(more) => wiped = more,
+                            Err(_) => stopped = true,
+                        }
+                    }
                     for _ in 0..4 {
+                        if stopped {
+                            break;
+                        }
                         let v = vec![1, b'z', b'y'];
                         let o = Op::Add(Class::new(Kind::NOTE), v);
                         if apply(&mut s, &mut m, &o, &mut env).is_err_and(|e| !matches!(e, Error::Full(_))) {
@@ -294,55 +572,76 @@ fn power_cut_at_every_step() {
                 }
                 f.power_on();
                 let (mut s, _) = open(&mut f, &mut arena, &mut env);
-                let (mut live, _) = contents(&mut s);
+                while run(s.wipe()).unwrap() {}
+                let (mut live, trash, _) = contents(&mut s);
                 if stopped {
                     live.retain(|id, v| m.live.contains_key(id) || v.1 != [1, b'z', b'y']);
                 }
-                assert!(live == m.live);
+                assert!(live == m.live && trash == m.trash);
+                m.check_image(&s);
             }
         }
     }
     println!("{cuts} cuts, {kinds:?} without and with the edit in progress");
-    assert!(cuts > 10_000 && kinds[1] > 500, "{cuts} {kinds:?}");
+    assert!(cuts > 1500 && kinds[1] > 100, "{cuts} {kinds:?}");
 }
 
-/// The state after `op`, if that is what `live` is.
-fn finished(m: &Model, op: &Op, live: &BTreeMap<u32, (Class, Vec<u8>)>) -> Option<BTreeMap<u32, (Class, Vec<u8>)>> {
-    let pick = |i: usize| m.live.keys().nth(i % m.live.len().max(1)).copied();
-    let mut want = m.live.clone();
-    let new = live.keys().copied().filter(|k| !m.live.contains_key(k)).collect::<Vec<_>>();
+/// In five tests, so that they run side by side.
+#[test]
+fn power_cut_at_every_step_1() {
+    power_cuts(2);
+}
+
+#[test]
+fn power_cut_at_every_step_2() {
+    power_cuts(20);
+}
+
+#[test]
+fn power_cut_at_every_step_3() {
+    power_cuts(200);
+}
+
+#[test]
+fn power_cut_at_every_step_4() {
+    power_cuts(2000);
+}
+
+#[test]
+fn power_cut_at_every_step_5() {
+    power_cuts(20_000);
+}
+
+/// The state after `op`, if that is what the store has now.
+fn finished(m: &Model, op: &Op, s: &mut S) -> Option<Model> {
+    let (live, trash, _) = contents(s);
+    let new = live.keys().copied().filter(|k| !m.live.contains_key(k) && !m.trash.contains_key(k)).collect::<Vec<_>>();
     assert!(new.len() <= 1 && new.iter().all(|id| *id > m.top_id));
-    match op {
-        Op::Add(c, v) => {
-            want.insert(*new.first()?, (*c, v.clone()));
+    // The trash may have made room for it, before or without the rest.
+    let (mut m, mut op) = (m.clone(), op.clone());
+    if matches!(op, Op::Add(..) | Op::Put(..) | Op::Edit(..) | Op::Turn(..) | Op::Linked(..) | Op::Revive(..)) {
+        let revived = if let Op::Revive(i, ..) = op { pick(&m.trash, i) } else { None };
+        let gone: Vec<u32> =
+            m.trash.keys().copied().filter(|id| !trash.contains_key(id) && Some(*id) != revived).collect();
+        op = m.drop_oldest(&gone, &op);
+        if live == m.live && trash == m.trash {
+            return Some(m);
         }
-        Op::Put(i, c, v) => {
-            want.insert(pick(*i)?, (*c, v.clone()));
-        }
-        Op::Edit(i, at, out, put) => {
-            let v = &mut want.get_mut(&pick(*i)?)?.1;
-            let at = (*at).min(v.len());
-            v.splice(at..(at + out).min(v.len()), put.iter().copied());
-        }
-        Op::Delete(i) => {
-            want.remove(&pick(*i)?);
-        }
-        Op::Category(i, c) => want.get_mut(&pick(*i)?)?.0.category = *c,
-        Op::Linked(v, i, w) => {
-            let id = pick(*i)?;
-            let e = want.get_mut(&id)?;
-            let c = Class { category: 0, ..e.0 };
-            // The four bytes at the end are the change counter of the moment.
-            e.1 = live.get(&id)?.1.clone();
-            if !e.1.starts_with(w) || e.1.len() != w.len() + 4 {
-                return None;
-            }
-            want.insert(*new.first()?, (c, v.clone()));
-        }
-        Op::DeleteAll(i, n) => several(m, *i, *n).iter().for_each(|id| drop(want.remove(id))),
-        Op::Tidy | Op::Purge => return None,
     }
-    (want == *live).then_some(want)
+    if new.is_empty() && matches!(op, Op::Add(..) | Op::Linked(..)) {
+        return None;
+    }
+    let mut want = m.after(&op, new.first().copied(), 0);
+    if want.live != live || want.trash != trash {
+        return None;
+    }
+    for (id, since) in want.since.iter_mut().filter(|(_, s)| s.0 == 0) {
+        since.0 = run(s.meta(*id)).unwrap().trashed.unwrap();
+    }
+    want.top_id = m.top_id.max(*live.keys().max().unwrap_or(&0));
+    want.dead.clear();
+    new.iter().for_each(|id| want.note(Some(*id), &live[id].1));
+    Some(want)
 }
 
 /// Whatever happens to the bytes: no panic, no invented contents.
@@ -461,6 +760,10 @@ fn full_store() {
 }
 
 impl S<'_, '_> {
+    fn dropped_so_far(&self) -> u32 {
+        self.dropped
+    }
+
     async fn pieces_len(&mut self, id: u32) -> usize {
         let mut n = 0;
         self.pieces(id, |b| n += b.len()).await.unwrap();
@@ -511,7 +814,7 @@ fn a_cut_erase_revives_nothing() {
         ids
     };
     let mut cut_erases = 0;
-    for seed in 1..3000 {
+    for seed in 1..4000 {
         let mut f = flash.clone();
         f.random = Random(seed);
         f.cut = Some((f.steps + 20 + seed % 80, Tear::Scattered));
@@ -533,7 +836,7 @@ fn a_cut_erase_revives_nothing() {
         );
         assert_eq!(s.count_of(Kind::NOTE), 8);
     }
-    assert!(cut_erases > 1000);
+    assert!(cut_erases > 1000, "{cut_erases}");
 }
 
 /// A note may contain anything, also the image of a frame.
@@ -696,7 +999,10 @@ fn categories() {
 #[test]
 fn a_free_sector_is_not_trusted() {
     let (mut flash, mut arena, mut env) = (formatted(16), small(), TestEnv::new());
-    while run(open(&mut flash, &mut arena, &mut env).0.tidy()).unwrap() {}
+    {
+        let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+        while run(s.tidy()).unwrap() {}
+    }
     // The model stops the test if a bit would have to go from 0 to 1.
     for s in 2..16 {
         flash.data[s * SECTOR + 3000] = 0;
@@ -828,4 +1134,257 @@ fn locking_leaves_no_names() {
     let used = names.iter().rposition(|b| *b != 0).unwrap() + 1;
     assert!(names[..used].ends_with(b"wombat"));
     assert_eq!(used, 6 + 6, "only the one that is not private, and its front");
+}
+
+fn seen(f: &Flash, what: &str) -> usize {
+    f.data.windows(what.len()).filter(|w| *w == what.as_bytes()).count()
+}
+
+use self::open as start;
+
+/// The case that matters: written openly many times, then made private.
+#[test]
+fn made_private_or_deleted_leaves_nothing() {
+    let (mut flash, mut arena, mut env) = (formatted(40), small(), TestEnv::new());
+    let mut x = Random(9);
+    let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+    while run(s.wipe()).unwrap() {}
+    let open = Class::new(Kind::NOTE);
+    let private = Class { private: true, ..open };
+    let long = |n: usize| format!("\x01{}", "WOMBAT and other animals. ".repeat(n));
+    let a = run(s.add(open, long(1).as_bytes(), &mut env)).unwrap();
+    let b = run(s.add(open, long(200).as_bytes(), &mut env)).unwrap();
+    let other = run(s.add(open, b"\x01quokka", &mut env)).unwrap();
+    for i in 0..60 {
+        run(s.put(a, open, long(1 + i % 9).as_bytes(), &mut env)).unwrap();
+        let mut v = long(200).into_bytes();
+        v[x.below(4000) + 1] = b'#';
+        run(s.put(b, open, &v, &mut env)).unwrap();
+    }
+    assert!(seen(s.flash(), "WOMBAT") > 1000);
+    assert_eq!(s.remains(), Remains::Gone);
+    let erases = |s: &S| s.flash().erases.iter().sum::<u32>();
+    let (_, v) = run(s.read(b, &mut vec![0; MAX_CONTENT])).map(|(m, v)| (m, v.to_vec())).unwrap();
+    run(s.put(b, private, &v, &mut env)).unwrap();
+    assert_eq!(s.remains(), Remains::Left);
+    run(s.delete(a, &mut env)).unwrap();
+    assert!(seen(s.flash(), "WOMBAT") > 0, "the test shows nothing");
+    let before = erases(&s);
+    let mut steps = 0;
+    while run(s.wipe()).unwrap() {
+        steps += 1;
+        assert_eq!(s.remains(), Remains::Left);
+    }
+    assert_eq!((s.remains(), seen(s.flash(), "WOMBAT"), steps), (Remains::Gone, 0, 39));
+    // Without one erase, and no harm to what is open.
+    assert_eq!((erases(&s), s.usage().lost), (before, 0));
+    assert!(seen(s.flash(), "quokka") == 1 && run(s.meta(other)).is_ok());
+    // From here on nothing is left at any time.
+    run(s.put(b, private, &v[..3000], &mut env)).unwrap();
+    run(s.delete(b, &mut env)).unwrap();
+    assert_eq!(s.remains(), Remains::Gone);
+    // A start does not know yet; a look at everything finds nothing to do.
+    drop(s);
+    let (mut s, _) = start(&mut flash, &mut arena, &mut env);
+    assert_eq!(s.remains(), Remains::Unchecked);
+    let writes = s.flash().writes;
+    while run(s.wipe()).unwrap() {}
+    assert_eq!((s.remains(), s.flash().writes), (Remains::Gone, writes));
+}
+
+/// A sector that cannot be erased any more must not end in a false promise.
+#[test]
+fn a_sector_that_cannot_be_erased() {
+    for (again, end) in [(Again::Works, Remains::Gone), (Again::Error, Remains::Left), (Again::Nothing, Remains::Left)]
+    {
+        let (mut flash, mut arena, mut env) = (formatted(14), small(), TestEnv::new());
+        let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+        while run(s.wipe()).unwrap() {}
+        let ids: Vec<u32> =
+            (0..8).map(|_| run(s.add(Class::new(Kind::NOTE), b"\x01WOMBAT", &mut env)).unwrap()).collect();
+        let sector = s.slot(ids[0]).unwrap().at.sector();
+        (s.flash_mut().stuck, s.flash_mut().again) = (Some(sector), again);
+        for id in ids {
+            run(s.delete(id, &mut env)).unwrap();
+        }
+        for _ in 0..100 {
+            let _ = run(s.wipe());
+        }
+        assert_eq!((s.remains(), seen(s.flash(), "WOMBAT") == 0), (end, end == Remains::Gone));
+        s.flash_mut().stuck = None;
+        while run(s.wipe()).unwrap() {}
+        assert_eq!((s.remains(), seen(s.flash(), "WOMBAT")), (Remains::Gone, 0));
+    }
+}
+
+#[test]
+fn trash_by_hand() {
+    let (mut flash, mut arena, mut env) = (formatted(64), small(), TestEnv::new());
+    let mut b = [0; 200];
+    let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+    let class = Class { category: 2, private: true, kind: Kind::CONTACT };
+    let c = Contact { family: "Wombat", ..Contact::default() };
+    let id = run(s.add(class, c.encode(&mut b).unwrap(), &mut env)).unwrap();
+    let was = run(s.meta(id)).unwrap();
+    let room = s.room();
+    s.lock();
+    run(s.trash(id, &[], &mut env)).unwrap();
+    assert_eq!((s.count_of(Kind::CONTACT), run(s.meta(id)).unwrap().trashed), (0, Some(env.0)));
+    assert_eq!(run(s.trash(id, &[], &mut env)), Err(Error::NotFound));
+    assert_eq!((s.trash_size().records, s.room().bytes), (1, room.bytes - 8));
+    // Back without the key; the name comes with the key.
+    run(s.restore(id, &mut env)).unwrap();
+    let now = run(s.meta(id)).unwrap();
+    assert_eq!(Meta { change: was.change, ..now }, was);
+    assert!(now.change > was.change);
+    run(s.unlock(&KEY, &mut env)).unwrap();
+    let name = |s: &S| s.index.name(s.index.head(id).unwrap()).to_vec();
+    assert_eq!(name(&s), b"wombat");
+    run(s.trash(id, &[], &mut env)).unwrap();
+    assert_eq!(name(&s), b"");
+    run(s.restore(id, &mut env)).unwrap();
+    assert_eq!((name(&s), s.trash_size()), (b"wombat".to_vec(), Trash::default()));
+    // The change counters by kind.
+    let kinds = |s: &S| [Kind::EVENT, Kind::CONTACT, Kind::NOTE, Kind::SYSTEM].map(|k| s.epoch_of(k));
+    let before = (kinds(&s), s.epoch(), s.epoch_of_trash());
+    let note = run(s.add(Class::new(Kind::NOTE), b"\x01", &mut env)).unwrap();
+    let after = kinds(&s);
+    assert!(after[2] != before.0[2] && (after[0], after[1], after[3]) == (before.0[0], before.0[1], before.0[3]));
+    assert!(s.epoch() != before.1 && s.epoch_of_trash() == before.2);
+    run(s.trash(note, &[], &mut env)).unwrap();
+    assert!(kinds(&s)[2] != after[2] && s.epoch_of_trash() != before.2);
+    let before = kinds(&s);
+    s.lock();
+    assert!(kinds(&s).iter().zip(before).all(|(a, b)| *a != b));
+    // More at once than one list holds, thrown away without a clock.
+    let ids: Vec<u32> = (0..500).map(|_| run(s.add(Class::new(Kind::TASK), b"\x01", &mut env)).unwrap()).collect();
+    run(s.empty_trash(u32::MAX, &mut env)).unwrap();
+    run(s.trash(ids[7], &[&ids[..7], &ids[8..]].concat(), &mut NoClock)).unwrap();
+    assert_eq!((s.trash_size().records, s.count_of(Kind::TASK)), (500, 0));
+    run(s.restore(ids[7], &mut env)).unwrap();
+    assert_eq!((s.trash_size().records, s.count_of(Kind::TASK)), (0, 500));
+    run(s.trash(ids[7], &ids[8..12], &mut NoClock)).unwrap();
+    // Nothing is thirty days old yet, and without a clock nothing gets older.
+    assert_eq!(run(s.empty_trash(env.0 - 30 * 86_400, &mut NoClock)), Ok(false));
+    assert_eq!(run(s.meta(ids[9])).unwrap().trashed, Some(0));
+    while run(s.empty_trash(env.0 - 30 * 86_400, &mut env)).unwrap() {}
+    assert_eq!(s.trash_size().records, 5);
+    assert!(run(s.meta(ids[9])).unwrap().trashed.unwrap() > 1_798_000_000);
+    env.0 += 31 * 86_400;
+    while run(s.empty_trash(env.0 - 30 * 86_400, &mut env)).unwrap() {}
+    assert_eq!((s.trash_size(), s.count_of(Kind::TASK)), (Trash::default(), 495));
+    assert!(run(s.meta(ids[9])).unwrap().deleted);
+    // Deleting the first for good takes the others along.
+    run(s.trash(ids[0], &ids[20..24], &mut env)).unwrap();
+    run(s.delete(ids[0], &mut env)).unwrap();
+    assert_eq!((s.trash_size().records, s.count_of(Kind::TASK)), (0, 490));
+}
+
+struct NoClock;
+
+impl Env for NoClock {
+    fn now(&mut self) -> u32 {
+        0
+    }
+
+    fn random(&mut self, _: &mut [u8]) {}
+}
+
+/// What does not fit takes the place of the oldest in the trash, but nothing
+/// goes if that would not be enough.
+#[test]
+fn a_full_store_empties_the_trash() {
+    let (mut flash, mut arena, mut env) = (formatted(16), small(), TestEnv::new());
+    let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+    let class = Class::new(Kind::NOTE);
+    let mut ids = Vec::new();
+    while let Ok(id) = run(s.add(class, &[1; 900], &mut env)) {
+        ids.push(id);
+    }
+    for id in &ids[..5] {
+        run(s.trash(*id, &[], &mut env)).unwrap();
+    }
+    assert_eq!(s.dropped(), 0);
+    let Err(Error::Full(_)) = run(s.add(class, &[2; 6000], &mut env)) else { panic!() };
+    assert_eq!((s.trash_size().records, s.dropped()), (5, 0));
+    run(s.add(class, &[2; 1700], &mut env)).unwrap();
+    assert_eq!((s.trash_size().records, s.dropped(), s.dropped()), (3, 2, 0));
+    assert!(s.trashed(ids[1]).is_err() && s.trashed(ids[2]).is_ok());
+}
+
+#[test]
+fn categories_by_kind() {
+    let (mut flash, mut arena, mut env) = (formatted(16), small(), TestEnv::new());
+    let mut b = [0; BODY];
+    let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+    run(s.set_category_name(3, "Work", &mut env)).unwrap();
+    run(s.set_category_name_of(Kind::NOTE, 3, "Recipes", &mut env)).unwrap();
+    run(s.set_category_name_of(Kind::NOTE, 4, "Trips", &mut env)).unwrap();
+    let mut name = |s: &mut S, kind, n| run(s.category_name_of(kind, n, &mut b)).map(str::to_string);
+    let gone = Err(Error::NotFound);
+    assert_eq!(name(&mut s, Kind::NOTE, 3), Ok("Recipes".into()));
+    assert_eq!(name(&mut s, Kind::EVENT, 3), Ok("Work".into()));
+    assert_eq!((name(&mut s, Kind::NOTE, 4), name(&mut s, Kind::EVENT, 4)), (Ok("Trips".into()), gone.clone()));
+    // Removed for one kind only, and it does not fall back to the common one.
+    run(s.set_category_name_of(Kind::EVENT, 3, "", &mut env)).unwrap();
+    assert_eq!((name(&mut s, Kind::EVENT, 3), name(&mut s, Kind::TASK, 3)), (gone, Ok("Work".into())));
+    // Sync sees them; they are no records of the owner.
+    let ids: Vec<u32> = (0..).map_while(|n| s.nth(n)).filter(|e| e.record).map(|e| e.id).collect();
+    assert_eq!(ids.len(), 4);
+    assert_eq!(s.count_of(Kind::SYSTEM), 0);
+    use crate::import::category_for_kind;
+    assert_eq!(run(category_for_kind(&mut s, Kind::NOTE, " trips", &mut env)), Ok(4));
+    assert_eq!(run(category_for_kind(&mut s, Kind::EVENT, "Trips", &mut env)), Ok(1));
+    assert_eq!(run(category_for_kind(&mut s, Kind::TASK, "work", &mut env)), Ok(3));
+    // Many categories, and the numbers of one kind do not touch another.
+    for n in 1..=255 {
+        run(s.set_category_name_of(Kind(7), n, &format!("n{n}"), &mut env)).unwrap();
+    }
+    assert_eq!(run(category_for_kind(&mut s, Kind(7), "more", &mut env)), Ok(0));
+    assert_eq!(run(s.category_name_of(Kind::NOTE, 4, &mut [0; BODY])), Ok("Trips"));
+}
+
+/// The driver reports an error, and part of the text is there all the same.
+#[test]
+fn a_failed_write_leaves_nothing() {
+    let (mut flash, mut arena, mut env) = (formatted(16), small(), TestEnv::new());
+    let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+    while run(s.wipe()).unwrap() {}
+    let mut left = 0;
+    for n in 0..12 {
+        (s.flash_mut().bad_write, s.flash_mut().bad_is_error) = (Some(n), true);
+        let text = "WOMBAT and other animals. ".repeat(60);
+        assert!(run(s.add(Class::new(Kind::NOTE), text.as_bytes(), &mut env)).is_err() || n > 6);
+        s.flash_mut().bad_write = None;
+        if s.count_of(Kind::NOTE) == 0 {
+            assert_eq!(s.remains(), Remains::Left);
+            left += seen(s.flash(), "WOMBAT");
+            while run(s.wipe()).unwrap() {}
+            assert_eq!((s.remains(), seen(s.flash(), "WOMBAT")), (Remains::Gone, 0));
+        }
+    }
+    assert!(left > 100);
+}
+
+/// Text that ends like flash that was never written: wiping it must not
+/// leave a gap that later looks like damage.
+#[test]
+fn wiping_up_to_the_end_of_the_log() {
+    let class = Class::new(Kind::NOTE);
+    let mut text = vec![1; 1100];
+    text.extend([0xff; 64]);
+    let mut failed = 0;
+    for n in 0..10 {
+        let (mut flash, mut arena, mut env) = (formatted(16), small(), TestEnv::new());
+        {
+            let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+            (s.flash_mut().bad_write, s.flash_mut().bad_is_error) = (Some(n), true);
+            failed += u32::from(run(s.add(class, &text, &mut env)).is_err());
+            s.flash_mut().bad_write = None;
+            while run(s.wipe()).unwrap() {}
+            run(s.add(class, b"\x01", &mut env)).unwrap();
+        }
+        assert_eq!(open(&mut flash, &mut arena, &mut env).1.damaged_sectors, 0, "write {n}");
+    }
+    assert!(failed > 5);
 }

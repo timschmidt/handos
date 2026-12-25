@@ -76,6 +76,8 @@ pub struct Take {
 }
 
 pub trait Recorder {
+    /// Somebody looks at the list.
+    fn look_for_takes(&mut self);
     fn recording(&self) -> Option<Recording>;
     /// Mark `i` of the running recording: seconds and its words.
     fn mark(&self, i: usize) -> Option<(u32, Str<48>)>;
@@ -83,11 +85,15 @@ pub trait Recorder {
     fn stop_recording(&mut self);
     fn pause_recording(&mut self, pause: bool);
     fn add_mark(&mut self);
-    /// Hours that still fit on the card.
-    fn hours_left(&self) -> u32;
+    /// Hours that still fit on the card; `None` while nobody knows.
+    fn hours_left(&self) -> Option<u32>;
     fn takes(&self) -> usize;
     fn take(&self, i: usize) -> Option<Take>;
-    fn play_take(&mut self, i: usize);
+    /// False if it cannot be played.
+    fn play_take(&mut self, i: usize) -> bool;
+    fn trash_take(&mut self, i: usize);
+    /// Brings back the recording that was deleted last.
+    fn restore_take(&mut self);
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -98,10 +104,10 @@ pub struct Book {
     pub read: Option<u8>,
 }
 
-/// A line of a laid out page.
+/// A line of a laid out page, or a piece of one where bold begins or ends.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct BookLine {
-    /// From the top left of the page.
+    /// From the top left of the page. `x` means nothing if it is centred.
     pub x: i16,
     pub y: i16,
     pub text: Str<96>,
@@ -118,13 +124,60 @@ pub struct BookPlace {
     pub minutes: Option<u16>,
 }
 
+/// How far a list of books or pictures is.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Listing {
+    #[default]
+    Ready,
+    /// The card is looked through; so many were found by now.
+    Looking(u16),
+    NoCard,
+}
+
+/// The open book.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BookState {
+    #[default]
+    Ready,
+    /// It is made ready to read, which takes a while for the first time.
+    /// Percent.
+    Opening(u8),
+    /// It cannot be read.
+    Failed,
+}
+
 pub trait Books {
+    /// Somebody looks at the list. `Some`: looks for books again, on the
+    /// whole card or in its folder for books.
+    fn find_books(&mut self, whole_card: Option<bool>);
+    fn book_list(&self) -> Listing;
+    /// The list goes by title, not by when they were read.
+    fn books_by_title(&self) -> bool;
     fn books(&self) -> usize;
+    /// `None` also while a row of a long list is being read.
     fn book(&self, i: usize) -> Option<Book>;
     /// Opens it where it was left. The page size is the reader's own.
     fn open_book(&mut self, i: usize);
+    /// A screen of the open book goes. Unless another one of them follows at
+    /// once, nobody reads any more, and the place is written down.
+    fn close_book(&mut self);
+    /// Another screen of the open book comes.
+    fn stay_in_book(&mut self);
+    fn book_state(&self) -> BookState;
+    /// The open book's chapters.
+    fn chapters(&self) -> usize;
+    /// Its heading, and how deep it stands: 0 for the highest. `None` while
+    /// it is being read.
+    fn chapter(&self, i: usize) -> Option<(Str<48>, u8)>;
+    fn go_to_chapter(&mut self, i: usize);
+    /// The words at bookmark `i`, and percent of the book.
+    fn bookmark(&self, i: usize) -> Option<(Str<32>, u8)>;
+    /// Marks the present page. False if there is no more room.
+    fn add_bookmark(&mut self) -> bool;
+    fn drop_bookmark(&mut self, i: usize);
+    fn go_to_bookmark(&mut self, i: usize);
     fn book_place(&self) -> BookPlace;
-    /// Line `i` of the present page.
+    /// Piece `i` of the lines of the present page.
     fn book_line(&self, i: usize) -> Option<BookLine>;
     /// Turns this many pages; false at an end.
     fn turn(&mut self, by: i32) -> bool;
@@ -139,12 +192,25 @@ pub struct Picture {
     pub at: Moment,
 }
 
+/// Width and height of the large picture.
+pub const PICTURE: (i32, i32) = (240, 236);
+
 pub trait Pictures {
+    /// Somebody looks at the list.
+    fn look_for_pictures(&mut self);
+    fn picture_list(&self) -> Listing;
+    /// Lists the pictures of the folder that [`Files`](super::Files) shows,
+    /// to show its file `i`.
+    fn picture_of_file(&mut self, i: usize);
+    /// The place of that file, once the list is there.
+    fn asked_picture(&self) -> Option<usize>;
     fn pictures(&self) -> usize;
     fn picture(&self, i: usize) -> Option<Picture>;
-    /// Row `y` of a small picture, black pixels as ones from the left. All
-    /// zero until it is ready.
+    /// Row `y` of a small picture, black pixels as ones from the left. An
+    /// empty frame until it is ready.
     fn thumb_row(&self, i: usize, y: i32) -> [u32; 3];
+    /// Whether the picture can be shown at all; `None` until that is known.
+    fn picture_shown(&self, i: usize) -> Option<bool>;
     /// Row `y` of the picture in black and white, at the size of
     /// [`grey_area`](crate::Shell::grey_area). The firmware draws the greys
     /// over it when the screen has come to rest.

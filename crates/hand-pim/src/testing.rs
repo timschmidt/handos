@@ -47,11 +47,23 @@ pub enum Tear {
 
 pub const TEARS: [Tear; 4] = [Tear::None, Tear::Prefix, Tear::Scattered, Tear::Whole];
 
+/// What a second write to the same words does. Some flash cannot do it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Again {
+    Works,
+    Error,
+    Nothing,
+}
+
 #[derive(Clone)]
 pub struct Flash {
     pub data: Vec<u8>,
-    /// Words written since their last erase: a second write is a mistake.
+    /// Words written since their last erase: a second write is a mistake,
+    /// unless it writes zeros.
     written: Vec<bool>,
+    pub again: Again,
+    /// Page writes over words that were written before.
+    pub rewrites: u64,
     pub erases: Vec<u32>,
     /// Page writes and erases so far.
     pub steps: u64,
@@ -62,6 +74,8 @@ pub struct Flash {
     pub writes: u64,
     /// The n-th page write from now goes wrong without an error.
     pub bad_write: Option<u32>,
+    /// It also gives an error.
+    pub bad_is_error: bool,
     /// Erasing this sector gives an error and does nothing.
     pub stuck: Option<usize>,
     pub stuck_erases: u32,
@@ -75,6 +89,8 @@ impl Flash {
         Flash {
             data: vec![0xff; sectors * 4096],
             written: vec![false; sectors * 1024],
+            again: Again::Works,
+            rewrites: 0,
             erases: vec![0; sectors],
             steps: 0,
             cut: None,
@@ -83,6 +99,7 @@ impl Flash {
             read_bytes: 0,
             writes: 0,
             bad_write: None,
+            bad_is_error: false,
             stuck: None,
             stuck_erases: 0,
             damaged: false,
@@ -185,13 +202,27 @@ impl NorFlash for Flash {
             // The chip takes one page at a time.
             let (page, after) = rest.split_at(rest.len().min(256 - at % 256));
             rest = after;
+            let second = self.written[at / 4..(at + page.len()) / 4].contains(&true);
+            if second {
+                assert!(page.iter().all(|b| *b == 0), "word written twice at {at:x}");
+                self.rewrites += 1;
+                match self.again {
+                    Again::Works => {}
+                    Again::Error => return Err(NorFlashErrorKind::Other),
+                    Again::Nothing => {
+                        at += page.len();
+                        continue;
+                    }
+                }
+            }
             let mut cut = self.step()?;
-            let powered = cut.is_none();
+            let mut fine = cut.is_none();
             self.writes += 1;
             if let Some(n) = self.bad_write {
                 self.bad_write = n.checked_sub(1);
                 if n == 0 {
                     cut = Some(Tear::Scattered);
+                    fine &= !self.bad_is_error;
                 }
             }
             let done = match cut {
@@ -202,9 +233,7 @@ impl NorFlash for Flash {
             for (i, b) in page.iter().enumerate().take(done) {
                 let old = &mut self.data[at + i];
                 if i % 4 == 0 {
-                    let w = &mut self.written[(at + i) / 4];
-                    assert!(!*w, "word written twice at {:x}", at + i);
-                    *w = true;
+                    self.written[(at + i) / 4] = true;
                 }
                 let missing = if cut == Some(Tear::Scattered) && self.random.below(2) == 0 {
                     self.random.next() as u8
@@ -214,7 +243,7 @@ impl NorFlash for Flash {
                 assert!(self.damaged || *old & b == *b, "bits cannot go from 0 to 1");
                 *old &= b | missing;
             }
-            if !powered {
+            if !fine {
                 return Err(NorFlashErrorKind::Other);
             }
             at += page.len();

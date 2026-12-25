@@ -1,9 +1,9 @@
-//! Command lines from the USB serial port.
-use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
+//! Commands from the USB serial port, for the bench: see [`run`].
+use crate::{card, hardware, input, memory, net, panel, ui};
 use embassy_time::Timer;
 use esp_hal::{Blocking, usb::usb_serial_jtag::UsbSerialJtagRx};
-
-pub static LINES: Channel<CriticalSectionRawMutex, Line, 4> = Channel::new();
+use esp_println::println;
+use uc8253::Frame;
 
 pub struct Line {
     bytes: [u8; 64],
@@ -11,27 +11,95 @@ pub struct Line {
 }
 
 impl Line {
+    const EMPTY: Self = Self { bytes: [0; 64], len: 0 };
+
     pub fn text(&self) -> &str {
         core::str::from_utf8(&self.bytes[..self.len]).unwrap_or("")
     }
+
+    async fn read(rx: &mut UsbSerialJtagRx<'static, Blocking>) -> Self {
+        let mut line = Self::EMPTY;
+        loop {
+            let mut b = [0];
+            while rx.read_buffered(&mut b).is_ok_and(|n| n > 0) {
+                match b[0] {
+                    b'\n' | b'\r' if line.len > 0 => return line,
+                    b'\n' | b'\r' => {}
+                    b if line.len < line.bytes.len() => {
+                        line.bytes[line.len] = b;
+                        line.len += 1;
+                    }
+                    _ => {}
+                }
+            }
+            Timer::after_millis(5).await;
+        }
+    }
 }
 
+fn number(word: Option<&str>) -> u32 {
+    word.and_then(|w| w.parse().ok()).unwrap_or(0)
+}
+
+/// `key NAME...`, `down NAME`, `up NAME`, `tap X Y [MS]`, `drag X Y X Y [MS]`
+/// do what a person would; `state` names the open screen, `shot` prints its
+/// pixels, `stats` tells what was measured since the last `stats`, `memory`
+/// how full it is, `buzz` tries the motor once, `probe` lists the chips.
+/// `card [SECTORS]` looks at the card and reads so much; `scan [N]` looks for
+/// networks, `bluetooth` starts its controller, `ssh A.B.C.D` tries a host,
+/// `radio off` ends all that.
 #[embassy_executor::task]
-pub async fn read(mut rx: UsbSerialJtagRx<'static, Blocking>) {
-    let mut line = Line { bytes: [0; 64], len: 0 };
+pub async fn run(mut rx: UsbSerialJtagRx<'static, Blocking>) {
+    let shot = memory::psram().write(Frame::white());
     loop {
-        let mut b = [0];
-        while rx.read_buffered(&mut b).is_ok_and(|n| n > 0) {
-            let b = b[0];
-            if matches!(b, b'\n' | b'\r') {
-                if line.len > 0 {
-                    LINES.send(core::mem::replace(&mut line, Line { bytes: [0; 64], len: 0 })).await;
-                }
-            } else if line.len < line.bytes.len() {
-                line.bytes[line.len] = b;
-                line.len += 1;
-            }
+        let line = Line::read(&mut rx).await;
+        let mut words = line.text().split_whitespace();
+        let Some(command) = words.next() else { continue };
+        if input::act(command, words.clone()).await {
+            continue;
         }
-        Timer::after_millis(5).await;
+        match command {
+            "state" => println!("hand_state {:?}", ui::open()),
+            "stats" => println!("hand_stats {:?} {:?}", panel::take_stats(), ui::take_stats()),
+            "memory" => memory::report(),
+            "clean" => panel::ORDERS.send(panel::Order::Clean).await,
+            "shot" => {
+                panel::copy(shot);
+                // Short lines, so that a frame is never held up for long.
+                for row in shot.words().chunks(15) {
+                    let mut text = heapless::String::<128>::new();
+                    for w in row {
+                        use core::fmt::Write;
+                        _ = write!(text, "{:08x}", w.swap_bytes());
+                    }
+                    println!("hand_shot {text}");
+                }
+                println!("hand_shot_end");
+            }
+            "buzz" => hardware::ASK.send(hardware::Ask::Buzz).await,
+            "card" => card::LOOK.signal(number(words.next())),
+            "scan" => net::ASK.send(net::Ask::Scan(number(words.next()).max(1))).await,
+            "bluetooth" => net::ASK.send(net::Ask::Bluetooth).await,
+            "ssh" => match words.next().and_then(|a| a.parse().ok()) {
+                Some(host) => net::ASK.send(net::Ask::Ssh(host)).await,
+                None => println!("hand_error no address"),
+            },
+            "radio" => net::ASK.send(net::Ask::Off).await,
+            "probe" => hardware::ASK.send(hardware::Ask::Probe).await,
+            #[cfg(feature = "lab")]
+            "measure" => {
+                memory::repaint_large();
+                memory::with_large_stack(move || {
+                    crate::measure::run(line.text().split_ascii_whitespace().nth(1).unwrap_or(""))
+                });
+                println!("hand_done");
+            }
+            #[cfg(feature = "lab")]
+            "pages" => println!("hand_count {}", crate::lab::NAMES.len()),
+            #[cfg(feature = "lab")]
+            _ => panel::ORDERS.send(panel::Order::Lab(line)).await,
+            #[cfg(not(feature = "lab"))]
+            _ => println!("hand_error unknown command"),
+        }
     }
 }

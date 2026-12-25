@@ -107,12 +107,13 @@ fn private_notes_and_the_vault_ask_and_close_with_the_screen() {
 #[test]
 fn a_new_pin_is_typed_twice_and_wrong_ones_make_it_wait() {
     let mut s = Stage::new();
-    s.open(Id::Pin, 3);
-    for pin in ["1111", "1112", "2222", "2222"] {
+    s.open(Id::LockSetup, 0);
+    s.keys(&[Key::Enter]);
+    for pin in ["270924", "1111", "1112", "2222", "2222"] {
         s.type_text(pin);
         s.keys(&[Key::Enter]);
     }
-    assert_eq!(s.sys.tools.pin, "2222");
+    assert_eq!(s.sys.vault.pin, "2222");
     s.sys.close(Lock::Vault);
     s.open(Id::Pin, 1);
     for wrong in 1..=4 {
@@ -147,7 +148,7 @@ fn tries_run_out_only_with_the_setting() {
         s.type_text("270924");
         s.keys(&[Key::Enter]);
         assert!(s.sys.is_open(Lock::Vault));
-        assert_eq!(s.sys.code(0).is_none(), on != 0);
+        assert_eq!(s.sys.code(1).is_none(), on != 0);
     }
 }
 
@@ -155,7 +156,7 @@ fn tries_run_out_only_with_the_setting() {
 fn a_copied_password_is_forgotten_after_a_minute() {
     for other in [false, true] {
         let mut s = Stage::new();
-        s.sys.tools.open = [true; 3];
+        s.sys.vault.open = [true; 3];
         s.open(Id::Vault, 0);
         // A row's Enter copies its code.
         s.keys(&[Key::Enter]);
@@ -211,7 +212,7 @@ fn the_power_menu_restarts_and_a_slip_does_nothing() {
 #[test]
 fn setup_never_chooses_a_region_by_itself() {
     let mut s = Stage::new();
-    s.sys.tools.pin.clear();
+    s.sys.vault.style = LockStyle::Off;
     s.sys.set_pref(Pref::Region, -1);
     s.open(Id::Setup, 0);
     // Units, time zone, and then the region holds.
@@ -232,8 +233,15 @@ fn setup_never_chooses_a_region_by_itself() {
     assert_eq!(s.sys.mesh_name(), "Heron2");
     s.type_text("4711");
     s.keys(&[Key::Enter]);
+    assert_eq!(s.sys.vault.pin, "4711");
+    // Its recovery code must be on paper before it goes on.
+    assert_eq!(s.shell.screen(), Id::Recovery);
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::Recovery);
+    s.type_text("a5ge");
+    s.keys(&[Key::Enter]);
     assert_eq!(s.shell.screen(), Id::Launcher);
-    assert_eq!(s.sys.tools.pin, "4711");
+    assert!(s.sys.recovery().is_empty() && s.sys.has_recovery());
 }
 
 #[test]
@@ -564,7 +572,7 @@ fn settings_keep_what_is_chosen_and_security_asks() {
 #[test]
 fn what_nobody_uses_locks_itself() {
     let mut s = Stage::new();
-    s.sys.tools.open = [true; 3];
+    s.sys.vault.open = [true; 3];
     // The vault after one minute, the screen after five.
     s.open(Id::Clock, 0);
     for (wait, vault, screen) in [(59, true, Id::Clock), (2, false, Id::Clock), (240, false, Id::Lock)] {
@@ -632,4 +640,289 @@ fn a_growing_message_shows_its_first_line() {
     s.open(Id::Conversation, 1);
     assert_eq!(typed, first(&mut s));
     assert!(typed.iter().any(|r| *r != 0));
+}
+
+/// Whoever forgot the PIN gets back in from the locked device with the
+/// paper alone, at once, and without passing the launcher before.
+#[test]
+fn the_recovery_code_opens_the_locked_device() {
+    let mut s = Stage::new();
+    s.sys.make_recovery("270924");
+    s.sys.end_check();
+    s.sys.forget_recovery();
+    s.home();
+    s.switch(Switch::Side);
+    s.keys(&[Key::Char(' ')]);
+    assert_eq!(s.shell.screen(), Id::Pin);
+    s.keys(&[Key::Command('R')]);
+    assert_eq!(s.shell.screen(), Id::Pin, "it is offered after a wrong try only");
+    for _ in 0..4 {
+        s.type_text("0000");
+        s.keys(&[Key::Enter]);
+    }
+    s.keys(&[Key::Command('R')]);
+    assert_eq!(s.shell.screen(), Id::Recover);
+    s.keys(&[Key::Home]);
+    assert_eq!(s.shell.screen(), Id::Recover);
+    s.type_text("k7qm 2xrb v4tn h3wd 9pzc l6fj a5gf");
+    for right in [false, true] {
+        s.keys(&[Key::Enter]);
+        for _ in 0..2 {
+            s.type_text("8642");
+            s.keys(&[Key::Enter]);
+        }
+        assert_eq!(s.sys.is_open(Lock::Device), right);
+        s.keys(&[Key::Backspace]);
+        s.type_text("e");
+    }
+    assert_eq!(s.shell.screen(), Id::Launcher);
+    assert_eq!(s.sys.vault.pin, "8642");
+}
+
+/// The comparison takes a second on the device. Nothing may be answered
+/// before, and nothing twice.
+#[test]
+fn a_slow_answer_opens_later() {
+    let mut s = Stage::new();
+    s.open(Id::Vault, 0);
+    s.keys(&[Key::Enter]);
+    s.sys.vault.slow = true;
+    s.type_text("270924");
+    s.keys(&[Key::Enter]);
+    assert_eq!((s.shell.screen(), s.sys.check()), (Id::Pin, Check::Busy));
+    s.keys(&[Key::Enter]);
+    s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+    assert_eq!(s.shell.screen(), Id::Pin);
+    s.sys.vault.check = Check::Right;
+    s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+    assert_eq!((s.shell.screen(), s.sys.check()), (Id::Vault, Check::None));
+}
+
+/// The passphrase that the device made must be typed off the screen; one of
+/// one's own twice.
+#[test]
+fn a_passphrase_replaces_the_pin() {
+    let mut s = Stage::new();
+    s.open(Id::LockSetup, 0);
+    s.keys(&[Key::Down, Key::Enter]);
+    s.type_text("270924");
+    s.keys(&[Key::Enter]);
+    s.type_text("harbour lantern copper");
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.sys.lock_style(), LockStyle::Pin);
+    s.type_text(" meadow violin thunder");
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.sys.lock_style(), LockStyle::Phrase);
+    // Without a recovery code there is an offer of one.
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::Recovery);
+    // The field takes the phrase like the pad took the digits.
+    s.sys.close(Lock::Vault);
+    s.open(Id::Pin, 1);
+    s.type_text("harbour lantern copper meadow violin thunder");
+    s.keys(&[Key::Enter]);
+    assert!(s.sys.is_open(Lock::Vault));
+}
+
+/// A new login by keys alone, with a made password; the lock comes while a
+/// second one is being typed.
+#[test]
+fn a_login_is_kept_even_if_the_vault_locks() {
+    let mut s = Stage::new();
+    s.sys.vault.open = [true; 3];
+    s.open(Id::Vault, 1);
+    let before = s.sys.secrets(1);
+    s.keys(&[Key::Command('N')]);
+    s.type_text("Library");
+    s.keys(&[Key::Down]);
+    s.type_text("heron");
+    s.keys(&[Key::Down, Key::Right, Key::Enter]);
+    assert_eq!(s.shell.sheet(), Some(Id::Generate));
+    s.settle();
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.sheet(), None);
+    s.switch(Switch::Side);
+    assert!(!s.sys.is_open(Lock::Vault));
+    s.sys.vault.open = [true; 3];
+    assert_eq!(s.sys.secrets(1), before + 1);
+    let new = (0..).map_while(|i| s.sys.secret(1, i)).find(|e| e.title == "Library").unwrap();
+    let mut password: hand_ui::Str<64> = hand_ui::Str::new();
+    s.sys.reveal(new.id, Piece::Password, &mut password);
+    assert_eq!((new.sub.as_str(), password.len()), ("heron", 20));
+}
+
+/// An empty new entry leaves nothing behind, and a password that was copied
+/// or typed is gone with the lock.
+#[test]
+fn the_lock_forgets_what_was_copied() {
+    let mut s = Stage::new();
+    s.sys.vault.open = [true; 3];
+    s.open(Id::Vault, 1);
+    let before = s.sys.secrets(1);
+    s.keys(&[Key::Command('N'), Key::Home]);
+    assert_eq!(s.sys.secrets(1), before);
+    s.open(Id::Vault, 0);
+    s.keys(&[Key::Enter]);
+    s.switch(Switch::Side);
+    s.sys.vault.open = [true; 3];
+    s.keys(&[Key::Char(' ')]);
+    s.open(Id::NoteEdit, 0);
+    let text = s.sys.text_of(0).to_string();
+    s.keys(&[Key::Command('V')]);
+    assert_eq!(s.sys.text_of(0), text);
+}
+
+#[test]
+fn a_host_is_added_changed_and_deleted() {
+    let mut s = Stage::new();
+    s.sys.vault.open = [true; 3];
+    s.open(Id::Hosts, 0);
+    s.keys(&[Key::Command('N')]);
+    s.type_text("shed");
+    s.keys(&[Key::Down]);
+    s.type_text("shed.example.org");
+    s.keys(&[Key::Down, Key::Down]);
+    s.type_text("sam");
+    s.keys(&[Key::Home]);
+    let h = s.sys.host_form(4).unwrap();
+    assert_eq!((h.name.as_str(), h.address.as_str(), h.port, h.user.as_str()), ("shed", "shed.example.org", 22, "sam"));
+    s.open(Id::Hosts, 0);
+    s.keys(&[Key::Down; 4]);
+    s.keys(&[Key::Command('E'), Key::Command('T')]);
+    assert_eq!(s.shell.screen(), Id::Hosts);
+    assert!(s.sys.host_form(4).is_none());
+    s.keys(&[Key::Command('Z')]);
+    assert_eq!(s.sys.host_form(4), Some(h));
+}
+
+/// An open shell is one step from the launcher, and a lost one is one key
+/// from being open again.
+#[test]
+fn the_way_back_to_a_shell_is_short() {
+    let mut s = Stage::new();
+    s.sys.connect(1);
+    s.sys.link = Link::Open;
+    launch(&mut s, "te");
+    assert_eq!(s.shell.screen(), Id::Terminal);
+    s.sys.link = Link::Closed("The line broke".into());
+    s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+    s.type_text("x");
+    assert!(matches!(s.sys.link, Link::Closed(_)) && s.sys.typed.is_empty());
+    s.keys(&[Key::Enter]);
+    assert_eq!((s.shell.screen(), s.sys.link), (Id::Terminal, Link::Open));
+}
+
+/// Menus and questions stand upright for whoever holds the device sideways,
+/// and a finger finds them there.
+#[test]
+fn what_lies_over_the_sideways_terminal_is_sideways_too() {
+    let mut s = Stage::new();
+    s.sys.connect(1);
+    s.sys.link = Link::Open;
+    s.open(Id::Terminal, 0);
+    s.keys(&[Key::Command('W')]);
+    s.keys(&[Key::Menu]);
+    s.settle();
+    assert!(s.sys.console_size().0 > 50);
+    // It stands in the lower left corner, seen sideways; its first item turns
+    // the picture back.
+    s.tap(35, 290);
+    assert!(s.sys.console_size().0 < 50);
+}
+
+#[test]
+fn a_finger_marks_text_and_copies_it() {
+    let mut s = Stage::new();
+    s.sys.connect(1);
+    s.sys.link = Link::Open;
+    s.open(Id::Terminal, 0);
+    s.hold(60, 120);
+    assert!(s.sys.marked.is_some());
+    s.open(Id::NoteEdit, 0);
+    let text = s.sys.text_of(0).len();
+    s.keys(&[Key::Command('V')]);
+    assert_eq!(s.sys.text_of(0).len(), text + "marked".len());
+}
+
+/// Their places are what is kept in flash.
+#[test]
+fn settings_are_numbered_in_order() {
+    assert!(Pref::ALL.iter().enumerate().all(|(i, p)| *p as usize == i));
+}
+
+/// An event that repeats asks which one is meant, and leaves the others.
+#[test]
+fn one_of_a_series_is_changed_or_left_out() {
+    let mut s = Stage::new();
+    // "Stand-up call", each Thursday.
+    let day = TODAY + 7;
+    let names = |s: &Stage, d: i32| (0..).map_while(|i| s.sys.event(d, i)).map(|e| e.title).collect::<Vec<_>>();
+    assert_eq!(names(&s, day), ["Stand-up call"]);
+    s.open(Id::Calendar, day.cast_unsigned());
+    let open = |s: &mut Stage, choice: usize| {
+        s.tap(130, 90);
+        assert_eq!(s.shell.screen(), Id::Calendar);
+        s.keys(&[Key::Down; 3][..choice]);
+        s.keys(&[Key::Enter]);
+    };
+    open(&mut s, 1);
+    assert_eq!(s.shell.screen(), Id::EventEdit);
+    s.type_text(" by phone");
+    assert_eq!(names(&s, day), ["Stand-up call by phone"]);
+    assert_eq!(names(&s, day + 7), ["Stand-up call"]);
+    s.open(Id::Calendar, (day + 7).cast_unsigned());
+    open(&mut s, 2);
+    assert!(names(&s, day + 7).is_empty());
+    assert_eq!(names(&s, day + 14).len(), 1);
+    s.keys(&[Key::Command('Z')]);
+    assert_eq!(names(&s, day + 7).len(), 1);
+    open(&mut s, 0);
+    assert_eq!(s.shell.screen(), Id::EventEdit);
+    s.type_text("s");
+    assert_eq!(names(&s, day + 14), ["Stand-up calls"]);
+}
+
+#[test]
+fn an_event_has_up_to_four_alarms() {
+    let mut s = Stage::new();
+    let id = s.sys.add(Record::Event, Moment { day: TODAY, minute: 600 });
+    s.open(Id::EventEdit, id);
+    let choose = |s: &mut Stage, line: usize| {
+        s.tap(100, 160);
+        // From the top of the list, wherever the mark was.
+        s.keys(&[Key::Up; 9]);
+        s.keys(&[Key::Down; 9][..line]);
+        s.keys(&[Key::Enter]);
+        s.sys.times(id).unwrap().alarms
+    };
+    assert_eq!(choose(&mut s, 6).as_slice(), [1440]);
+    assert_eq!(choose(&mut s, 3).as_slice(), [15, 1440]);
+    assert_eq!(hand_apps::strings::EN.alarm_text(&[15, 1440]), "15 min, 1 day before");
+    choose(&mut s, 1);
+    choose(&mut s, 2);
+    assert_eq!(choose(&mut s, 4).as_slice(), [0, 5, 15, 1440]);
+    assert_eq!(choose(&mut s, 3).as_slice(), [0, 5, 1440]);
+    assert!(choose(&mut s, 0).as_slice().is_empty());
+    // One from elsewhere stands in the list too, in its place.
+    let mut t = s.sys.times(id).unwrap();
+    t.alarms.toggle(45);
+    s.sys.set_times(id, t);
+    assert_eq!(choose(&mut s, 5).as_slice(), []);
+}
+
+#[test]
+fn chapters_and_bookmarks_lead_back_to_the_page() {
+    let mut s = Stage::new();
+    s.open(Id::Books, 0);
+    s.keys(&[Key::Enter]);
+    let at = s.sys.book_place().page;
+    s.keys(&[Key::Command('M'), Key::Command('C')]);
+    assert_eq!(s.shell.screen(), Id::Contents);
+    s.keys(&[Key::Down, Key::Down, Key::Enter]);
+    assert_eq!((s.shell.screen(), s.sys.book_place().page), (Id::Page, 37));
+    s.keys(&[Key::Command('B'), Key::Enter]);
+    assert_eq!((s.shell.screen(), s.sys.book_place().page), (Id::Page, at));
+    s.keys(&[Key::Command('B')]);
+    s.tap(90, 303);
+    assert_eq!(s.sys.bookmark(0), None);
 }

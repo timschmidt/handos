@@ -6,8 +6,8 @@ mod window;
 
 use hand_apps::scenes::{SCENES, Stage};
 use hand_apps::services::Flag;
-use hand_sim::flash::Flash;
-use hand_sim::machine::{Machine, STORE, Sim, start};
+use hand_sim::card::{self, Card};
+use hand_sim::machine::{Disk, Machine, Sim, start};
 use hand_sim::{save_png, script, village};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -22,11 +22,19 @@ hand-sim --script 'tap 100 40; shot a.png'
                                       are listed in src/script.rs
 Options: --night, --scale N (window 2, pictures 1)
   --store FILE     the real organiser, on this file; it is made if it is not
-                   there. Without it, everything is invented and forgotten.
+                   there, and so are FILE-lock, FILE-settings and FILE-hosts.
+                   Without it, everything is invented and forgotten.
   --map FILE       with --store: this map instead of the made-up village; may
                    be given several times
+  --card FILE      with --store: the image of a card; a new one of 1 GB is made
+                   if it is not there. Without it, there is a card with a few
+                   samples, whose changes are forgotten.
+  --put FILE=PATH  with --store: first copies this file to the card, such as
+                   book.epub=/Books/book.epub; may be given several times
   --shell          with --store: the terminal has a host, This PC, with your
                    own shell. What is typed there, also by a script, happens.
+  --ssh            with --store: the terminal connects to the hosts in its list
+                   over the network of this PC
   --pc-clock       the PC's time instead of 24 December 2026, 10:41
 
 In the window the mouse is the finger; the right button adds a second one
@@ -48,7 +56,10 @@ struct Options {
     script: Option<String>,
     store: Option<PathBuf>,
     maps: Vec<PathBuf>,
+    card: Option<PathBuf>,
+    put: Vec<String>,
     shell: bool,
+    ssh: bool,
     pc_clock: bool,
     list: bool,
     help: bool,
@@ -64,7 +75,10 @@ fn parse() -> Result<Options, String> {
         script: None,
         store: None,
         maps: Vec::new(),
+        card: None,
+        put: Vec::new(),
         shell: false,
+        ssh: false,
         pc_clock: false,
         list: false,
         help: false,
@@ -81,7 +95,10 @@ fn parse() -> Result<Options, String> {
             "--script" => o.script = Some(value()?),
             "--store" => o.store = Some(value()?.into()),
             "--map" => o.maps.push(value()?.into()),
+            "--card" => o.card = Some(value()?.into()),
+            "--put" => o.put.push(value()?),
             "--shell" => o.shell = true,
+            "--ssh" => o.ssh = true,
             "--pc-clock" => o.pc_clock = true,
             "--list" => o.list = true,
             "--help" | "-h" => o.help = true,
@@ -112,16 +129,28 @@ fn run() -> Result<(), String> {
     } else if let Some(name) = &o.screen {
         picture(name, o.out.clone().unwrap_or_else(|| format!("{name}.png").into()))?;
     } else if let Some(path) = &o.store {
-        let flash = Flash::open(path, STORE).map_err(|e| format!("{}: {e}", path.display()))?;
+        let disk = Disk::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let read = |p: &PathBuf| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
         let mut maps = o.maps.iter().map(read).collect::<Result<Vec<_>, _>>()?;
         if maps.is_empty() {
             maps.push(village::build());
         }
-        let mut all = start(flash, maps)?;
+        let mut all = start(disk, maps)?;
+        if o.card.is_some() || !o.put.is_empty() {
+            let mut c = o.card.as_ref().map_or_else(|| Ok(Card::sample()), |p| Card::open(p))?;
+            for p in &o.put {
+                let (from, to) = p.split_once('=').ok_or("--put needs FILE=PATH")?;
+                let bytes = std::fs::read(from).map_err(|e| format!("{from}: {e}"))?;
+                card::put(&mut c, to, &bytes).map_err(|e| format!("{to}: {e:?}"))?;
+            }
+            all.1.insert(&mut all.0, Some(c)).map_err(|e| format!("the card cannot be used: {e:?}"))?;
+        }
         if o.shell {
             let program = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
             all.1.allow_shell(&mut all.0, program);
+        }
+        if o.ssh {
+            all.1.allow_ssh().map_err(|e| format!("no network: {e}"))?;
         }
         play(Sim::new(all), &o)?;
     } else {
@@ -137,10 +166,11 @@ fn play<S: Machine>(mut sim: Sim<S>, o: &Options) -> Result<(), String> {
         sim.use_pc_clock();
     }
     if let Some(text) = &o.script {
-        return script::run(&mut sim, text, o.scale.unwrap_or(1));
+        script::run(&mut sim, text, o.scale.unwrap_or(1))?;
+        return sim.switch_off();
     }
     #[cfg(feature = "window")]
-    return window::run(sim, o.scale.unwrap_or(2));
+    return window::run(&mut sim, o.scale.unwrap_or(2)).and_then(|()| sim.switch_off());
     #[cfg(not(feature = "window"))]
     Err("built without a window, see --help".into())
 }

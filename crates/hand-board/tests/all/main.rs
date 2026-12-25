@@ -1,4 +1,5 @@
 //! The drivers against simulated chips, and the parsers against damaged data.
+mod card;
 mod charger;
 mod gauge;
 mod gps;

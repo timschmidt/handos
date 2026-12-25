@@ -1,0 +1,64 @@
+//! The SPI bus that display, SD card and LoRa share. Whoever needs it locks it
+//! for one short piece of work; the display's pieces are 2 KB, or 0.5 ms. All
+//! users run in the thread of [`crate::hardware`].
+use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex};
+use embassy_time::Delay;
+use embedded_hal_async::spi::{ErrorType, Operation, SpiBus, SpiDevice};
+use esp_hal::{
+    Async,
+    gpio::Output,
+    spi::{
+        Mode,
+        master::{Address, Command, Config, DataMode, SpiDma},
+    },
+    time::Rate,
+};
+
+pub type Bus = Mutex<NoopRawMutex, SpiDma<'static, Async>>;
+
+/// The speed for the display, which everyone restores after use.
+pub const FAST_KHZ: u32 = 40_000;
+
+pub fn config(khz: u32) -> Config {
+    Config::default().with_frequency(Rate::from_khz(khz)).with_mode(Mode::_0)
+}
+
+/// The display's share. The panel answers on the data line it listens on, so
+/// reads are half duplex, and slower.
+pub struct EpdSpi {
+    pub bus: &'static Bus,
+    pub cs: Output<'static>,
+}
+
+impl ErrorType for EpdSpi {
+    type Error = esp_hal::spi::Error;
+}
+
+impl SpiDevice for EpdSpi {
+    async fn transaction(&mut self, operations: &mut [Operation<'_, u8>]) -> Result<(), Self::Error> {
+        let bus = &mut *self.bus.lock().await;
+        self.cs.set_low();
+        let mut result = Ok(());
+        for op in operations.iter_mut() {
+            result = match op {
+                Operation::Write(words) => SpiBus::write(bus, words).await,
+                Operation::Read(buf) => {
+                    let _ = bus.apply_config(&config(1000));
+                    let r = bus.half_duplex_read(DataMode::Single, Command::None, Address::None, 0, buf);
+                    let _ = bus.apply_config(&config(FAST_KHZ));
+                    r
+                }
+                Operation::Transfer(..) | Operation::TransferInPlace(_) => Ok(()),
+                Operation::DelayNs(ns) => {
+                    embedded_hal_async::delay::DelayNs::delay_ns(&mut Delay, *ns).await;
+                    Ok(())
+                }
+            };
+            if result.is_err() {
+                break;
+            }
+        }
+        self.cs.set_high();
+        result
+    }
+}

@@ -2,18 +2,25 @@
 //! 21 rows, or on its side; and the hosts to reach it on.
 
 use super::Id;
+use super::pin::what;
 use crate::screen::{Cx, Message, Nav, Notice, Reply, Resume, Screen};
-use crate::services::{HostState, Link};
+use crate::services::{HostForm, HostState, Link, Lock};
 use hand_ui::font::{SMALL, SMALL_BOLD, TERM6};
 use hand_ui::{
     Button, CONTENT, Dialog, Dir, Edit, Gesture, Ink, Input, Key, ListEvent, ListState, Menu, Mode, Rect, Row, SCREEN,
-    Str, StripKey, Ui, draw_row, icons, text,
+    Str, StripKey, TEXT_ROOM, Ui, draw_row, icons, text,
 };
 
 /// The title strip when the device lies on its side.
 const STRIP: i32 = 14;
 /// Pixels of a drag for each row of the scrollback.
 const DRAG: i32 = 12;
+
+/// Opens the vault first if the key of host `i` is in it. True if that is
+/// not needed.
+fn may_connect(cx: &Cx<'_>, i: usize) -> bool {
+    cx.sys.is_open(Lock::Vault) || cx.sys.host_form(i).is_none_or(|h| h.key.is_none())
+}
 
 #[derive(Default)]
 pub struct Terminal {
@@ -22,6 +29,10 @@ pub struct Terminal {
     rest: i32,
     /// The end of the connection was told.
     told: bool,
+    /// A finger is marking text.
+    marking: bool,
+    /// The vault is being opened for connecting again.
+    again: bool,
 }
 
 impl Terminal {
@@ -30,16 +41,21 @@ impl Terminal {
         cx.sys.set_wide(wide);
     }
 
-    fn draw_wide(ui: &mut Ui<'_>, cx: &Cx<'_>) {
+    /// Where the terminal's picture begins.
+    fn top(&self) -> i32 {
+        if self.wide { STRIP + 2 } else { CONTENT.y + 3 }
+    }
+
+    fn draw_strip(&self, ui: &mut Ui<'_>, cx: &Cx<'_>, state: Option<&str>) {
         let now = cx.clock(cx.sys.now().moment().minute);
-        ui.c.sideways(|c| {
-            c.fill(Rect::new(0, 0, SCREEN.h, STRIP), Ink::Black);
-            c.text_fit(4, 3, 220, &cx.sys.name(), &SMALL_BOLD, Ink::White);
-            let (columns, rows) = cx.sys.console_size();
-            let right: Str<32> = text!("{columns} x {rows}   {now}");
-            c.text_right(SCREEN.h - 4, 3, &right, &SMALL, Ink::White);
-            cx.sys.draw_console(c, STRIP + 2);
-        });
+        ui.c.fill(Rect::new(0, 0, SCREEN.h, STRIP), Ink::Black);
+        let (columns, rows) = cx.sys.console_size();
+        let right: Str<48> = match state {
+            Some(s) => s.into(),
+            None => text!("{columns} x {rows}   {now}"),
+        };
+        let end = ui.c.text_right(SCREEN.h - 4, 3, &right, &SMALL, Ink::White);
+        ui.c.text_fit(4, 3, end - 12, &cx.sys.name(), &SMALL_BOLD, Ink::White);
     }
 
     fn scroll(&mut self, cx: &mut Cx<'_>, pixels: i32) {
@@ -50,11 +66,73 @@ impl Terminal {
         }
     }
 
-    fn notice_end(&mut self, cx: &mut Cx<'_>) {
-        if matches!(cx.sys.link(), Link::Closed(_)) && !self.told {
-            self.told = true;
-            cx.toast(cx.s.link_closed);
+    fn connect_again(&mut self, cx: &mut Cx<'_>) -> Nav {
+        if !cx.sys.host_in_use().is_none_or(|i| may_connect(cx, i)) {
+            self.again = true;
+            return Nav::Go(Id::Pin, what::VAULT);
         }
+        self.told = false;
+        cx.sys.reconnect();
+        self.follow(cx)
+    }
+
+    /// What has become of the connection.
+    fn follow(&mut self, cx: &mut Cx<'_>) -> Nav {
+        match cx.sys.link() {
+            Link::Closed(why) if !self.told => {
+                self.told = true;
+                cx.toast(if why.is_empty() { cx.s.link_closed } else { &why });
+            }
+            l if asks(&l) => return Nav::Go(Id::HostAsks, 0),
+            _ => {}
+        }
+        Nav::Stay
+    }
+
+    /// Hands on what is marked, or all that is to be seen.
+    fn copy(cx: &mut Cx<'_>, to: impl FnOnce(&mut Cx<'_>, &str)) {
+        let mut text: Str<TEXT_ROOM> = Str::new();
+        cx.sys.copy_console(&mut text);
+        to(cx, &text);
+        text.wipe();
+    }
+
+    fn touch(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>, area: Rect) -> Nav {
+        let top = self.top();
+        match ui.gesture(area) {
+            // There is no arrow back in the title, so a movement to the
+            // right is.
+            Some(Gesture::Drop { swipe: Some(Dir::Right), .. }) if !self.marking => {
+                ui.take();
+                return Nav::Back;
+            }
+            // A hold marks a word, and moving on marks more.
+            Some(Gesture::Hold(p)) => {
+                ui.take();
+                self.marking = true;
+                cx.sys.mark_console(p.x, p.y - top, true);
+            }
+            Some(Gesture::Drag { at, held: true, .. }) if self.marking => {
+                ui.take();
+                cx.sys.mark_console(at.x, at.y - top, false);
+            }
+            Some(Gesture::Lift(_) | Gesture::Drop { .. }) if self.marking => {
+                ui.take();
+                self.marking = false;
+                Self::copy(cx, |_, s| ui.copy(s));
+            }
+            Some(Gesture::Tap(_)) => {
+                ui.take();
+                cx.sys.unmark_console();
+            }
+            Some(Gesture::Drag { dy, held: false, .. }) => {
+                ui.take();
+                self.scroll(cx, dy);
+            }
+            Some(Gesture::Drop { .. }) => self.rest = 0,
+            _ => {}
+        }
+        Nav::Stay
     }
 }
 
@@ -65,11 +143,15 @@ impl Screen for Terminal {
     }
 
     fn save(&self) -> Resume {
-        Resume([self.wide.into(), 0, 0, 0, 0, 0])
+        Resume([self.wide.into(), self.again.into(), 0, 0, 0, 0])
     }
 
     fn restore(&mut self, cx: &mut Cx<'_>, r: &Resume) {
         self.turn(cx, r.0[0] != 0);
+        if r.0[1] != 0 && cx.sys.is_open(Lock::Vault) {
+            self.told = false;
+            cx.sys.reconnect();
+        }
     }
 
     fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
@@ -77,7 +159,9 @@ impl Screen for Terminal {
     }
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
-        let closed = matches!(cx.sys.link(), Link::Closed(_));
+        let s = cx.s;
+        let link = cx.sys.link();
+        let closed = matches!(link, Link::Closed(_));
         if !self.wide {
             ui.title(&cx.sys.name());
         }
@@ -90,52 +174,59 @@ impl Screen for Terminal {
             )
         {
             ui.take();
-            // What is left can be read; then any key leaves.
-            if closed {
-                return Nav::Back;
+            // What is left can be read. Whoever goes on typing must not find
+            // that somewhere else.
+            match p.key {
+                Key::Enter if closed => return self.connect_again(cx),
+                Key::Backspace if closed => return Nav::Back,
+                _ if link != Link::Open => {}
+                k => {
+                    cx.sys.unmark_console();
+                    cx.sys.type_key(k);
+                }
             }
-            cx.sys.type_key(p.key);
         }
+        cx.sys.draw_console(&mut ui.c, self.top());
+        let state = match link {
+            Link::Open => None,
+            Link::Closed(_) => Some(s.enter_again),
+            _ => Some(s.connecting),
+        };
         if self.wide {
-            Self::draw_wide(ui, cx);
+            self.draw_strip(ui, cx, state);
+        } else if let Some(state) = state {
+            let mut bar = ui.bar();
+            if !closed {
+                _ = bar.left(Button::new(state).disabled(state));
+            } else if bar.left(s.connect_again) {
+                return self.connect_again(cx);
+            }
+            if bar.right(s.hosts) {
+                return Nav::Replace(Id::Hosts, 0);
+            }
         } else {
-            cx.sys.draw_console(&mut ui.c, CONTENT.y + 3);
             match ui.key_strip(cx.ctrl) {
                 Some(StripKey::Ctrl) => cx.tap_ctrl(),
                 Some(StripKey::Press(k)) => cx.sys.type_key(k),
                 None => {}
             }
         }
-        // On its side, the device's left edge is at the top.
-        let (area, right) =
-            if self.wide { (Rect::new(0, 0, SCREEN.w, SCREEN.h), Dir::Up) } else { (CONTENT, Dir::Right) };
-        match ui.gesture(area) {
-            // There is no arrow back in the title, so a movement to the
-            // right is.
-            Some(Gesture::Drop { swipe: Some(d), .. }) if d == right => {
-                ui.take();
-                return Nav::Back;
-            }
-            Some(Gesture::Drag { dx, dy, held: false, .. }) => {
-                ui.take();
-                self.scroll(cx, if self.wide { dx } else { dy });
-            }
-            Some(Gesture::Drop { .. }) => self.rest = 0,
-            _ => {}
-        }
-        Nav::Stay
+        let area = if self.wide { ui.screen() } else { CONTENT };
+        self.touch(ui, cx, area)
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
         let s = cx.s;
         let open = matches!(cx.sys.link(), Link::Open);
-        m.item(if self.wide { s.upright } else { s.on_its_side }, 'W', 0).item(s.paste, 'V', 1);
+        m.item(if self.wide { s.upright } else { s.on_its_side }, 'W', 0).item(s.copy, 'C', 3).item(s.paste, 'V', 1);
         if !open {
             m.off(s.link_closed);
         }
-        m.group().item(s.disconnect, 'D', 2);
-        if !open {
-            m.off(s.link_closed);
+        m.group().item(s.hosts, 'H', 4);
+        if open {
+            m.item(s.disconnect, 'D', 2);
+        } else {
+            m.item(s.connect_again, 'R', 5);
         }
     }
 
@@ -152,12 +243,19 @@ impl Screen for Terminal {
             Message::Command(2) => {
                 self.told = true;
                 cx.sys.disconnect();
-                return Nav::Back;
+                return Nav::Replace(Id::Hosts, 0);
             }
-            Message::Notice(Notice::Changed) => self.notice_end(cx),
+            Message::Command(3) => Self::copy(cx, |cx, s| cx.copy(s)),
+            Message::Command(4) => return Nav::Replace(Id::Hosts, 0),
+            Message::Command(5) => return self.connect_again(cx),
+            Message::Notice(Notice::Changed) | Message::Reply(Reply::Done) => return self.follow(cx),
             _ => {}
         }
         Nav::Stay
+    }
+
+    fn is_sideways(&self) -> bool {
+        self.wide
     }
 }
 
@@ -167,6 +265,8 @@ pub struct Hosts {
     list: ListState,
     /// The connection was asked for here, and goes on to the terminal.
     waiting: bool,
+    /// The vault is being opened for it.
+    pending: bool,
 }
 
 impl Hosts {
@@ -175,8 +275,12 @@ impl Hosts {
         match cx.sys.host(i) {
             None => return Nav::Stay,
             // One goes back to where one was.
-            Some(h) if h.state == HostState::Connected => return Nav::Go(Id::Terminal, 0),
+            Some(h) if h.state == HostState::Connected => return Nav::Replace(Id::Terminal, 0),
             Some(_) => {}
+        }
+        if !may_connect(cx, i) {
+            self.pending = true;
+            return Nav::Go(Id::Pin, what::VAULT);
         }
         cx.sys.connect(i);
         self.waiting = true;
@@ -189,9 +293,10 @@ impl Hosts {
             return Nav::Stay;
         }
         match cx.sys.link() {
+            // Back leads home from there: the open terminal is the app now.
             Link::Open => {
                 self.waiting = false;
-                return Nav::Go(Id::Terminal, 0);
+                return Nav::Replace(Id::Terminal, 0);
             }
             Link::Closed(why) => {
                 self.waiting = false;
@@ -200,6 +305,20 @@ impl Hosts {
             // The row says it.
             Link::Connecting => {}
             _ => return Nav::Go(Id::HostAsks, 0),
+        }
+        Nav::Stay
+    }
+
+    fn command(&self, cx: &mut Cx<'_>, id: u16) -> Nav {
+        let i = self.list.sel();
+        match id {
+            0 => return Nav::Go(Id::HostEdit, 0),
+            _ if cx.sys.host_form(i).is_none() => cx.toast(cx.s.not_yet),
+            1 => return Nav::Go(Id::HostEdit, i as u32 + 1),
+            _ => {
+                cx.sys.trash_host(i);
+                cx.toast_undo(cx.s.host_deleted, 0);
+            }
         }
         Nav::Stay
     }
@@ -227,11 +346,14 @@ impl Screen for Hosts {
                 draw_row(c, r, &Row::new(&h.name).second(detail).bold().mark(mark), on);
             });
             go = matches!(event, Some(ListEvent::Open(_)));
+            if matches!(event, Some(ListEvent::Hold(_))) {
+                ui.request(hand_ui::Request::Menu);
+            }
         }
         let mut bar = ui.bar();
         go |= bar.left(s.connect);
         if bar.left(s.new) {
-            cx.toast(s.not_yet);
+            return self.command(cx, 0);
         }
         if bar.right(s.host_keys) {
             // The third tab holds the keys to log in with.
@@ -240,19 +362,160 @@ impl Screen for Hosts {
         if go { self.connect(cx) } else { Nav::Stay }
     }
 
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        let s = cx.s;
+        m.item(s.new_host_word, 'N', 0);
+        if cx.sys.host_form(self.list.sel()).is_some() {
+            m.item(s.edit, 'E', 1).group().item(s.delete_host, 'T', 2);
+        }
+    }
+
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         match m {
             Message::Notice(Notice::Changed) | Message::Reply(Reply::Done) => self.follow(cx),
+            Message::Command(id) => self.command(cx, id),
+            Message::Undo(_) => {
+                cx.sys.restore_host();
+                Nav::Stay
+            }
             _ => Nav::Stay,
         }
     }
 
     fn save(&self) -> Resume {
-        super::parts::save_list(&self.list, 0, 0)
+        super::parts::save_list(&self.list, self.pending.into(), 0)
     }
 
-    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+    fn restore(&mut self, cx: &mut Cx<'_>, r: &Resume) {
         self.list = super::parts::restore_list(r);
+        // The vault was opened for this.
+        if r.0[2] != 0 && cx.sys.is_open(Lock::Vault) {
+            cx.sys.connect(self.list.sel());
+            self.waiting = true;
+        }
+    }
+}
+
+/// How to reach a host. Argument: 0 for a new one, else one more than its
+/// place in the list. Every change is stored as it is made.
+#[derive(Default)]
+pub struct HostEdit {
+    /// None until there is an address.
+    at: Option<usize>,
+    form: HostForm,
+    port: Str<5>,
+    edits: [Edit; 5],
+}
+
+impl HostEdit {
+    fn store(&mut self, cx: &mut Cx<'_>) {
+        // The usual one stands for whatever is no number of a port.
+        self.form.port = self.port.parse().ok().filter(|p| *p != 0).unwrap_or(22);
+        if self.at.is_none() && self.form.address.is_empty() {
+            return;
+        }
+        let new = || (0..).take_while(|i| cx.sys.host_form(*i).is_some()).count();
+        let at = self.at.unwrap_or_else(new);
+        if cx.sys.set_host(at, &self.form) {
+            self.at = Some(at);
+        } else {
+            cx.toast(cx.s.too_many_hosts);
+        }
+    }
+
+    /// The keys that the vault has, as far as a list of choices goes.
+    fn keys(cx: &Cx<'_>) -> impl Iterator<Item = crate::services::Secret> {
+        (0..7).map_while(|i| cx.sys.secret(2, i))
+    }
+}
+
+impl Screen for HostEdit {
+    fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
+        self.at = (arg as usize).checked_sub(1);
+        self.form = self.at.and_then(|i| cx.sys.host_form(i)).unwrap_or(HostForm { port: 22, ..HostForm::default() });
+        if self.form.port != 22 {
+            self.port = text!("{}", self.form.port);
+        }
+        let f = &self.form;
+        let texts: [&str; 5] = [&f.name, &f.address, &self.port, &f.user, &f.command];
+        self.edits = texts.map(Edit::at_end);
+    }
+
+    /// A new host has a place by now.
+    fn save(&self) -> Resume {
+        Resume([self.at.map_or(0, |i| i as u32 + 1), 0, 0, 0, 0, 0])
+    }
+
+    fn restore(&mut self, cx: &mut Cx<'_>, r: &Resume) {
+        self.open(cx, r.0[0]);
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        ui.title_back(if self.at.is_some() { s.edit_host } else { s.new_host_word });
+        let row = |i: i32| Rect::new(74, CONTENT.y + 6 + i * 32, 158, 26);
+        for (i, label) in s.host_fields.iter().enumerate() {
+            ui.c.text(8, row(i as i32).y + 9, label, &SMALL_BOLD, Ink::Black);
+        }
+        let ([name, address, port, user, command], f) = (&mut self.edits, &mut self.form);
+        let mut changed = ui.autofocus().field(row(0), name, &mut f.name, "");
+        changed |= ui.field(row(1), address, &mut f.address, s.address_hint);
+        changed |= ui.number_field(Rect { w: 60, ..row(2) }, port, &mut self.port, "22");
+        changed |= ui.field(row(3), user, &mut f.user, "");
+        let login: Str<48> = match f.key {
+            None => s.password.into(),
+            Some(id) => cx.sys.secret_by_id(id).map_or(s.key_word.into(), |k| k.title),
+        };
+        let choose = ui.popup(78, row(4).y + 9, &login);
+        changed |= ui.field(row(5), command, &mut f.command, s.command_hint);
+        let mut y = row(6).y + 4;
+        y = ui.c.paragraph(8, y, 224, 13, s.login_note, &SMALL, Ink::Black);
+        _ = y;
+        if changed {
+            self.store(cx);
+        }
+        if choose {
+            if !cx.sys.is_open(Lock::Vault) {
+                // The names of the keys are in there.
+                return Nav::Go(Id::Pin, what::VAULT);
+            }
+            let mut m = Menu::new();
+            m.choice(s.password, 0, self.form.key.is_none());
+            for (i, k) in Self::keys(cx).enumerate() {
+                m.choice(&k.title, i as u16 + 1, self.form.key == Some(k.id));
+            }
+            cx.choose(m);
+        }
+        let mut bar = ui.bar();
+        if bar.left(s.done) {
+            return Nav::Back;
+        }
+        if self.at.is_some() && bar.left(Button::only(&icons::TRASH)) {
+            return self.message(cx, Message::Command(0));
+        }
+        Nav::Stay
+    }
+
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        if self.at.is_some() {
+            m.item(cx.s.delete_host, 'T', 0);
+        }
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        match (m, self.at) {
+            (Message::Command(_), Some(i)) => {
+                cx.sys.trash_host(i);
+                cx.toast_undo(cx.s.host_deleted, 0);
+                return Nav::Back;
+            }
+            (Message::Chosen(i), _) => {
+                self.form.key = (i as usize).checked_sub(1).and_then(|i| Self::keys(cx).nth(i)).map(|k| k.id);
+                self.store(cx);
+            }
+            _ => {}
+        }
+        Nav::Stay
     }
 }
 
@@ -261,8 +524,14 @@ impl Screen for Hosts {
 pub struct HostAsks {
     /// The question that the answer is for.
     asked: Option<Link>,
-    answer: Str<64>,
+    answer: Str<128>,
     edit: Edit,
+}
+
+impl Drop for HostAsks {
+    fn drop(&mut self) {
+        self.answer.wipe();
+    }
 }
 
 impl HostAsks {
@@ -288,13 +557,18 @@ impl Screen for HostAsks {
         let link = cx.sys.link();
         if self.asked != Some(link) {
             // What was typed for one question must not answer the next.
-            *self = Self { asked: Some(link), ..Self::default() };
+            *self = Self::default();
+            self.asked = Some(link);
             ui.refocus();
         }
         let name = cx.sys.name();
-        let field = |ui: &mut Ui<'_>, me: &mut Self, r: Rect, y: i32| {
-            let field = Rect::new(r.x + 12, r.y + y, r.w - 24, 26);
-            ui.autofocus().field(field, &mut me.edit, &mut me.answer, "");
+        let field = |ui: &mut Ui<'_>, me: &mut Self, r: Rect, y: i32, secret: bool| {
+            let (field, ui) = (Rect::new(r.x + 12, r.y + y, r.w - 24, 26), ui.autofocus());
+            if secret {
+                ui.secret_field(field, &mut me.edit, &mut me.answer, "");
+            } else {
+                ui.field(field, &mut me.edit, &mut me.answer, "");
+            }
         };
         let cancel = Button::new(s.cancel);
         let used = match &link {
@@ -318,7 +592,7 @@ impl Screen for HostAsks {
                 let used = ui.dialog(&d, &[cancel, Button::new(s.replace)], |ui, r| {
                     Self::draw_key(ui, r, kind, print);
                     ui.c.text(r.x + 14, r.y + 66, s.type_key_end, &SMALL, Ink::Black);
-                    field(ui, self, r, 80);
+                    field(ui, self, r, 80, false);
                 });
                 if used == Some(1) && !cx.sys.replace_key(&self.answer) {
                     cx.toast(s.other_key);
@@ -326,10 +600,12 @@ impl Screen for HostAsks {
                 }
                 used
             }
-            Link::Password => {
-                let body: Str<64> = text!("{} {name}", s.password_for);
+            Link::Password { again } => {
+                let wrong = if *again { s.password_wrong } else { "" };
+                let body: Str<96> = text!("{wrong}{} {name}", s.password_for);
                 let d = Dialog { head: s.connect, body: &body, room: 30, y: Some(120), ..Dialog::default() };
-                let used = ui.dialog(&d, &[cancel, Button::new(s.connect).enter()], |ui, r| field(ui, self, r, -2));
+                let used =
+                    ui.dialog(&d, &[cancel, Button::new(s.connect).enter()], |ui, r| field(ui, self, r, -2, true));
                 if used == Some(1) {
                     cx.sys.answer_host(&self.answer);
                 }
@@ -347,7 +623,7 @@ impl Screen for HostAsks {
                     for (i, line) in TERM6.lines(text, frame.w - 12).take(3).enumerate() {
                         ui.c.text(frame.x + 6, frame.y + 6 + 13 * i as i32, line, &TERM6, Ink::Black);
                     }
-                    field(ui, self, r, 54);
+                    field(ui, self, r, 54, !*shown);
                     ui.c.text(r.x + 14, r.y + 86, note, &SMALL, Ink::Black);
                 });
                 if used == Some(1) {
@@ -368,6 +644,10 @@ impl Screen for HostAsks {
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         let gone = m == Message::Notice(Notice::Changed) && !asks(&cx.sys.link());
         if gone { Nav::Reply(Reply::Done) } else { Nav::Stay }
+    }
+
+    fn turns(&self) -> bool {
+        true
     }
 
     fn is_sheet(&self) -> bool {

@@ -6,7 +6,7 @@ use crate::image::{Image, icons};
 use crate::keys::Key;
 use crate::tokens::{layout, screen};
 use crate::touch::{Dir, Gesture};
-use crate::ui::{BAR_TOP, Response, Ui};
+use crate::ui::{Response, Ui};
 use crate::{Canvas, Ink};
 
 /// A key of [`Ui::key_strip`].
@@ -329,12 +329,13 @@ impl Ui<'_> {
             ("↑", Press(Key::Up)),
             ("→", Press(Key::Right)),
         ];
-        self.c.fill(Rect::new(0, BAR_TOP, screen::WIDTH, layout::COMMAND_BAR), Ink::White);
-        self.c.hline(0, BAR_TOP, screen::WIDTH);
-        let (mut x, mut used) = (3, None);
+        let (w, bar) = (self.screen().w, self.bar_top());
+        self.c.fill(Rect::new(0, bar, w, layout::COMMAND_BAR), Ink::White);
+        self.c.hline(0, bar, w);
+        let (mut x, mut used) = ((w - screen::WIDTH) / 2 + 3, None);
         for (word, key) in KEYS {
             let w = if word.is_ascii() { 40 } else { 27 };
-            let r = Rect::new(x, BAR_TOP + 5, w, 26);
+            let r = Rect::new(x, bar + 5, w, 26);
             // Not part of the focus: arrows belong to the terminal.
             let hit = self.touched(Ui::reach(r));
             Button::new(word).draw(&mut self.c, r, false, (ctrl && key == Ctrl) || hit.lit);

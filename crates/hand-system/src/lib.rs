@@ -8,21 +8,35 @@
 //! |---|---|---|
 //! | [`organiser`] | `Full` 1280 KB | |
 //! | [`map`] | `Shelf` 232 KB, `Painter` 67 KB | `Map` 13 KB |
-//! | [`remote`] | `Paper` 147 KB | `Remote` 8 KB |
+//! | [`remote`] | `Paper` 147 KB | `Remote` 11 KB |
+//! | [`ssh`] | `Buffers` 29 KB | `Line` 13 KB |
+//! | [`keeper`] | `Safe` 177 KB, and 2 MB while a code is checked | `Keeper` 2 KB |
+//! | [`dictaphone`] | `Takes` 77 KB, `Tape` 76 KB | `Dictaphone` 1 KB |
+//! | [`folder`] | `Rows` 154 KB | `Folder` 4 KB |
+//! | [`gallery`] | `Roll` 152 KB, `Darkroom` 395 KB | `Gallery` 1 KB |
+//! | [`reader`] | `Desk` 56 KB | `Reader` 1 KB |
 //! | [`talk`] | `Letters` 194 KB | `Talk` 19 KB |
 //!
 //! Fill the large ones where they stay, as with `StaticCell::init_with`: an
 //! optimised build then needs no stack for it. As the first value of a
 //! `static` they would all be part of the firmware's image, since an empty
 //! `Option` is not all zeros.
-#![no_std]
+#![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+pub mod dictaphone;
+pub mod folder;
+pub mod gallery;
+pub mod hosts;
 pub mod joined;
+pub mod keeper;
+pub mod kept;
 pub mod map;
 pub mod organiser;
+pub mod reader;
 pub mod remote;
 mod sheet;
+pub mod ssh;
 pub mod talk;
 mod trip;
 

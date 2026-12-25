@@ -3,7 +3,7 @@
 //! looks at a few thousand records in memory, so that drawing and keys can
 //! go on in between.
 
-use crate::index::{ALARM, DELETED, MARK, MULTI, PRIVATE, Slot, UNKNOWN};
+use crate::index::{ALARM, MARK, MULTI, PRIVATE, Slot, UNKNOWN};
 use crate::phone::{Digits, Match};
 use crate::record::{Contact, Event, Kind, MAX_LEAD, ReachKind, Task, has_extra};
 use crate::store::{BODY, Error, Store, days_key, due_key, span_of};
@@ -30,6 +30,14 @@ const STRIDE: usize = 2048;
 /// know the owner's zone, so searches by time are this much too generous.
 const SLACK: i64 = 15 * 3600;
 
+/// The state of what a walk through the index goes by. A record that was
+/// removed, of whatever kind, may have moved others past the walk.
+type Stamp = (u32, u32);
+
+fn stamp<F: NorFlash>(store: &Store<'_, F>, kinds: &[Kind]) -> Stamp {
+    (kinds.iter().fold(0, |n: u32, k| n.wrapping_add(store.epoch_of(*k))), store.index.moves)
+}
+
 /// One happening of an event.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Occurrence {
@@ -55,12 +63,12 @@ pub struct Agenda {
     at: usize,
     /// The repeating event being followed, and the day to go on with.
     current: Option<(u32, i32)>,
-    epoch: Option<u32>,
+    stamp: Option<Stamp>,
 }
 
 impl Agenda {
     pub fn new(from: i64, to: i64, here: ZoneRule, category: Option<u8>) -> Self {
-        Agenda { from, to, here, category, at: 0, current: None, epoch: None }
+        Agenda { from, to, here, category, at: 0, current: None, stamp: None }
     }
 
     /// Whole days on the owner's calendar: 1 for a day, 7 for a week.
@@ -75,7 +83,8 @@ impl Agenda {
         store: &mut Store<'_, F>,
         buf: &mut [u8],
     ) -> Result<Step<Occurrence>, Error> {
-        if *self.epoch.get_or_insert(store.epoch()) != store.epoch() {
+        let now = stamp(store, &[Kind::EVENT]);
+        if *self.stamp.get_or_insert(now) != now {
             return Ok(Step::Stale);
         }
         let (first, last) = span_of(days_key(self.from.saturating_sub(SLACK), self.to.saturating_add(SLACK)));
@@ -216,17 +225,18 @@ pub struct Ringing {
     /// Record, day and number of the alarm to go on with.
     current: Option<(u32, i32, usize)>,
     private_only: bool,
-    epoch: Option<u32>,
+    stamp: Option<Stamp>,
 }
 
 impl Ringing {
     pub fn new(after: i64, until: i64, here: ZoneRule) -> Self {
-        Ringing { after, until, here, at: 0, current: None, private_only: false, epoch: None }
+        Ringing { after, until, here, at: 0, current: None, private_only: false, stamp: None }
     }
 
     /// `buf` must be [`crate::store::MAX_CONTENT`] long.
     pub async fn step<F: NorFlash>(&mut self, store: &mut Store<'_, F>, buf: &mut [u8]) -> Result<Step<Alarm>, Error> {
-        if *self.epoch.get_or_insert(store.epoch()) != store.epoch() {
+        let now = stamp(store, &[Kind::EVENT, Kind::TASK]);
+        if *self.stamp.get_or_insert(now) != now {
             return Ok(Step::Stale);
         }
         let lead = i64::from(MAX_LEAD) * 60 + SLACK;
@@ -405,18 +415,19 @@ pub struct WhoIs {
     number: Digits,
     at: usize,
     best: Option<(Match, u32)>,
-    epoch: Option<u32>,
+    stamp: Option<Stamp>,
 }
 
 impl WhoIs {
     pub fn new(number: &str) -> Self {
-        WhoIs { number: Digits::new(number), at: 0, best: None, epoch: None }
+        WhoIs { number: Digits::new(number), at: 0, best: None, stamp: None }
     }
 
     /// `More`, or `Done` with the answer in [`WhoIs::found`]. `buf` must be
     /// [`crate::store::MAX_CONTENT`] long.
     pub async fn step<F: NorFlash>(&mut self, store: &mut Store<'_, F>, buf: &mut [u8]) -> Result<Step<()>, Error> {
-        if *self.epoch.get_or_insert(store.epoch()) != store.epoch() {
+        let now = stamp(store, &[Kind::CONTACT]);
+        if *self.stamp.get_or_insert(now) != now {
             return Ok(Step::Stale);
         }
         if self.number.is_empty() {
@@ -461,6 +472,10 @@ pub enum Order {
     Priority,
     /// Notes, the last changed first.
     Newest,
+    /// In the trash, the last thrown away first.
+    Trashed,
+    /// By number, which is the order in which they were made here.
+    Made,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -471,15 +486,32 @@ pub struct Filter {
     pub marked: Option<bool>,
     /// Tasks due on this day or before.
     pub due_by: Option<i32>,
+    /// Only what is in the trash, instead of only what is not. What went
+    /// there along with another record is left out: it comes back with it.
+    pub trash: bool,
+    /// Messages of one conversation, by the conversation's id.
+    pub chat: Option<u32>,
 }
 
 impl Filter {
     pub fn all(kind: Kind) -> Self {
-        Filter { kind, category: None, marked: None, due_by: None }
+        Filter { kind, category: None, marked: None, due_by: None, trash: false, chat: None }
+    }
+
+    /// Everything in the trash. With another `kind` only that.
+    pub fn trash() -> Self {
+        Filter { trash: true, ..Filter::all(Kind::SYSTEM) }
     }
 
     fn accepts(&self, s: &Slot) -> bool {
+        if self.trash {
+            return s.in_trash()
+                && s.kind & ALARM == 0
+                && (self.kind == Kind::SYSTEM || s.kind() == self.kind)
+                && self.category.is_none_or(|c| c == s.category);
+        }
         s.alive()
+            && self.chat.is_none_or(|c| c == s.key)
             && s.kind() == self.kind
             && self.category.is_none_or(|c| c == s.category)
             && self.marked.is_none_or(|m| m == s.is(MARK) && !(s.is(PRIVATE) && s.key == UNKNOWN))
@@ -490,13 +522,16 @@ impl Filter {
 /// The records of one kind in order, as ids in the caller's memory. Built in
 /// steps from the index alone, without reading flash. Locked private records
 /// are in it: their rows say "Private".
+///
+/// To switch quickly between categories or done and open, make the list with
+/// [`Filter::all`] and look at it through a [`View`]: that needs no sorting.
 pub struct List<'b> {
     ids: &'b mut [u32],
     len: usize,
     filter: Filter,
     order: Order,
     phase: Phase,
-    epoch: u32,
+    stamp: Stamp,
     /// More records match than there is room for.
     pub cut: bool,
 }
@@ -517,13 +552,21 @@ enum Phase {
 
 impl<'b> List<'b> {
     pub fn new(ids: &'b mut [u32], filter: Filter, order: Order) -> Self {
-        List { ids, len: 0, filter, order, phase: Phase::Start, epoch: 0, cut: false }
+        List { ids, len: 0, filter, order, phase: Phase::Start, stamp: (0, 0), cut: false }
     }
 
-    /// Do some of the work: `More` or `Done`. After a change of any record it starts over.
+    fn now<F: NorFlash>(&self, store: &Store<'_, F>) -> Stamp {
+        if self.filter.trash { (store.epoch_of_trash(), store.index.moves) } else { stamp(store, &[self.filter.kind]) }
+    }
+
+    /// Do some of the work: `More` or `Done`. After a change of a record of
+    /// this kind it starts over.
     pub fn step<F: NorFlash>(&mut self, store: &Store<'_, F>) -> Step<()> {
-        if self.epoch != store.epoch() || matches!(self.phase, Phase::Start) {
-            (self.epoch, self.phase, self.len, self.cut) = (store.epoch(), Phase::Gather(0), 0, false);
+        let now = self.now(store);
+        // The finished list has ids, which do not move.
+        let same = if matches!(self.phase, Phase::Done) { self.stamp.0 == now.0 } else { self.stamp == now };
+        if !same || matches!(self.phase, Phase::Start) {
+            (self.stamp, self.phase, self.len, self.cut) = (now, Phase::Gather(0), 0, false);
         }
         let before = |a: u32, b: u32| compare(store, self.order, a, b) == Ordering::Less;
         match self.phase {
@@ -575,13 +618,13 @@ impl<'b> List<'b> {
     }
 
     pub fn is_current<F: NorFlash>(&self, store: &Store<'_, F>) -> bool {
-        matches!(self.phase, Phase::Done) && self.epoch == store.epoch()
+        matches!(self.phase, Phase::Done) && self.stamp.0 == self.now(store).0
     }
 
     /// The next contact in the list whose names match what is typed, as a
     /// place in the list. `at` is where to look on; start with 0.
     pub fn look_up<F: NorFlash>(&self, store: &Store<'_, F>, query: &Query, at: &mut usize) -> Step<usize> {
-        if self.epoch != store.epoch() {
+        if !self.is_current(store) {
             return Step::Stale;
         }
         let ids = self.ids().get(*at..).unwrap_or(&[]);
@@ -593,6 +636,63 @@ impl<'b> List<'b> {
             }
         }
         if ids.len() > STRIDE { Step::More } else { Step::Done }
+    }
+}
+
+/// Those records of a finished [`List`] that a filter accepts, in the list's
+/// order, as places in it. Another filter costs one look at each record in
+/// memory, and no sorting.
+pub struct View<'b> {
+    rows: &'b mut [u16],
+    len: usize,
+    /// How far the list has been looked through; `None` when done.
+    at: Option<usize>,
+    filter: Filter,
+    /// The list's state that this is from.
+    made: Option<(Stamp, Filter, Order)>,
+}
+
+impl<'b> View<'b> {
+    /// `rows` needs a place for each record of the list.
+    pub fn new(rows: &'b mut [u16], filter: Filter) -> Self {
+        View { rows, len: 0, at: Some(0), filter, made: None }
+    }
+
+    pub fn set_filter(&mut self, filter: Filter) {
+        if self.filter != filter {
+            (self.filter, self.at, self.len) = (filter, Some(0), 0);
+        }
+    }
+
+    /// `More` or `Done`; `Stale` if the list is not finished or old. `filter`
+    /// can only take away from what the list was made with.
+    pub fn step<F: NorFlash>(&mut self, store: &Store<'_, F>, list: &List<'_>) -> Step<()> {
+        if !list.is_current(store) {
+            return Step::Stale;
+        }
+        let made = Some((list.stamp, list.filter, list.order));
+        if self.made != made {
+            (self.made, self.at, self.len) = (made, Some(0), 0);
+        }
+        let Some(at) = self.at else { return Step::Done };
+        let end = (at + STRIDE).min(list.ids().len());
+        for (i, id) in list.ids().iter().enumerate().take(end).skip(at) {
+            if let (true, Some(to), Ok(i)) = (
+                store.index.head(*id).is_some_and(|s| self.filter.accepts(s)),
+                self.rows.get_mut(self.len),
+                u16::try_from(i),
+            ) {
+                *to = i;
+                self.len += 1;
+            }
+        }
+        self.at = (end < list.ids().len()).then_some(end);
+        if self.at.is_some() { Step::More } else { Step::Done }
+    }
+
+    /// Places in the list; empty until `step` says `Done`.
+    pub fn rows(&self) -> &[u16] {
+        if self.at.is_none() { &self.rows[..self.len] } else { &[] }
     }
 }
 
@@ -608,7 +708,8 @@ fn compare<F: NorFlash>(store: &Store<'_, F>, order: Order, a: u32, b: u32) -> O
         Order::Due => (a.is(MARK), a.key).cmp(&(b.is(MARK), b.key)),
         // The priority is in the lowest bits; see `due_key`.
         Order::Priority => (a.is(MARK), a.key & 7, a.key).cmp(&(b.is(MARK), b.key & 7, b.key)),
-        Order::Newest => Reverse(a.key).cmp(&Reverse(b.key)),
+        Order::Newest | Order::Trashed => Reverse(a.key).cmp(&Reverse(b.key)),
+        Order::Made => Ordering::Equal,
     };
     by.then({ a.id }.cmp(&{ b.id }))
 }
@@ -662,7 +763,7 @@ impl Find {
         }
         if let Some(at) = &mut self.long {
             let locked = store.is_locked();
-            let wanted = |s: &Slot| s.is(MULTI) && !s.is(DELETED) && !(locked && s.is(PRIVATE));
+            let wanted = |s: &Slot| s.is(MULTI) && s.alive() && !(locked && s.is(PRIVATE));
             let slot = match next_slot(store, at, wanted) {
                 Ok(s) => s,
                 Err(done) => return Ok(if done { Step::Done } else { Step::More }),

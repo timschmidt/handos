@@ -1,7 +1,6 @@
 //! Finding out what this unit is, without driving any pin whose meaning
-//! depends on the answer, and without transmitting.
-use embedded_hal::{digital::InputPin, i2c::I2c, spi::SpiBus};
-use esp_hal::{delay::Delay, gpio::Output};
+//! depends on the answer.
+use embedded_hal::i2c::I2c;
 use esp_println::println;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,30 +68,5 @@ pub fn chips(i2c: &mut impl I2c) {
         gauge(0x10),
         gauge(0x12),
         gauge(0x3c)
-    );
-}
-
-/// Read the SX1262's version text. Only register reads: the radio stays in
-/// standby. The caller has switched its supply on.
-pub fn lora(spi: &mut impl SpiBus, cs: &mut Output, reset: &mut Output, busy: &mut impl InputPin) {
-    let delay = Delay::new();
-    reset.set_low();
-    delay.delay_millis(2);
-    reset.set_high();
-    let mut waited = 0;
-    while busy.is_high().unwrap_or(true) && waited < 200 {
-        delay.delay_millis(1);
-        waited += 1;
-    }
-    let mut b = [0u8; 20];
-    b[..3].copy_from_slice(&[0x1d, 0x03, 0x20]);
-    cs.set_low();
-    let ok = spi.transfer_in_place(&mut b).is_ok();
-    cs.set_high();
-    let text = b[4..].split(|&c| c == 0).next().unwrap_or(&[]);
-    println!(
-        "hand_lora spi_ok={ok} ready_after_ms={waited} status={:#04x} version={:?}",
-        b[3],
-        core::str::from_utf8(text).unwrap_or("not text")
     );
 }

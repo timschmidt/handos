@@ -2,6 +2,7 @@
 
 use super::Id;
 use super::mesh::compass;
+use super::mesh::distance;
 use super::parts::choose;
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
 use crate::services::{AreaWish, Fix, LatLon, MapArea, MapView, Part, Pin, Pref, Radio, Satellite, TripKey, World};
@@ -307,7 +308,12 @@ impl Screen for Maps {
         if bar.left(Button::only(&icons::LAYERS)) {
             nav = Nav::Go(Id::MapAreas, 0);
         }
-        if bar.right(Button::new(s.track).icon(&icons::RECORD)) {
+        // While one is recorded, the button says so and leads back to it.
+        let word: Str<16> = match cx.sys.trip() {
+            Some(t) => distance(cx, t.metres).as_str().into(),
+            None => s.track.into(),
+        };
+        if bar.right(Button::new(&word).icon(&icons::RECORD)) {
             nav = Self::track(cx);
         }
         if !ui.drawing() {

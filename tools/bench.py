@@ -4,8 +4,12 @@
   bench.py log SECONDS             print what the firmware says
   bench.py send COMMAND [SECONDS]  send one line, print the answer
   bench.py snap OUT.jpg            one still from the webcam
+  bench.py do 'CMD' 'CMD'...       send several, wait for each to be done;
+                                   `sleep S` waits here, `!CMD` waits for nothing
+  bench.py shot OUT.png            the pixels the firmware shows, by USB
   bench.py screens OUT.png N...    show screens, photograph them, tile the
-                                   straightened panel pictures (needs Pillow)
+                                   straightened panel pictures (needs Pillow
+                                   and firmware with the feature `lab`)
 
 Instances wait for each other (lock file). Pictures are written where you
 say and nowhere else.
@@ -39,15 +43,35 @@ def talk(command, seconds, until=None):
         termios.tcflush(fd, termios.TCIFLUSH)
         if command:
             os.write(fd, command.encode() + b"\n")
+        until = tuple(u.encode() for u in ([until] if isinstance(until, str) else until or []))
         heard, end = b"", time.monotonic() + seconds
         while (left := end - time.monotonic()) > 0:
             if select.select([fd], [], [], left)[0]:
                 heard += os.read(fd, 4096)
-                if until and any(l.startswith(until.encode()) for l in heard.split(b"\n")[:-1]):
+                if until and any(l.startswith(until) for l in heard.split(b"\n")[:-1]):
                     break
         return heard.decode(errors="replace").splitlines()
     finally:
         os.close(fd)
+
+
+def run(commands):
+    for c in commands:
+        if c.startswith("sleep "):
+            time.sleep(float(c[6:]))
+            continue
+        if c.startswith("!"):
+            talk(c[1:], 0.1)
+            continue
+        ends = "ok stat error clean buzz psram gauge done count shown moved"
+        lines = talk(c, 25, ["hand_" + w for w in ends.split()] + ["hand_card done"])
+        print("\n".join(x for x in lines if x.startswith("hand_")), flush=True)
+
+
+def shot(out):
+    from PIL import Image
+    rows = [x.split()[1] for x in talk("shot", 10, "hand_shot_end") if x.startswith("hand_shot ")]
+    Image.frombytes("1", (240, 320), bytes.fromhex("".join(rows))).save(out)
 
 
 def snap(path):
@@ -102,6 +126,7 @@ def screens(out, numbers):
             print("\n".join(talk(f"show {n}", 8, "hand_shown")))
             snap(shot)
             tiles.append(straighten(shot, c))
+        talk("end", 3, "hand_ok")
     cols = min(4, len(tiles))
     w, h = tiles[0].size
     sheet = Image.new("RGB", (cols * (w + 12), -(-len(tiles) // cols) * (h + 12)), "gray")
@@ -117,6 +142,10 @@ def main(a):
         print("\n".join(talk("", float(a[1]))))
     elif a[:1] == ["send"]:
         print("\n".join(talk(a[1], float(a[2]) if len(a) > 2 else 3)))
+    elif a[:1] == ["do"]:
+        run(a[1:])
+    elif a[:1] == ["shot"]:
+        shot(a[1])
     elif a[:1] == ["snap"]:
         snap(a[1])
     elif a[:1] == ["screens"] and len(a) > 2:

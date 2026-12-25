@@ -14,13 +14,34 @@ path = "src/main.rs"
 test = false
 bench = false
 
+[features]
+# Panel experiments, the design packet's screens as pictures, and one-shot
+# measurements.
+lab = ["uc8253/selftest", "dep:argon2", "dep:hand-map", "dep:hand-rns", "dep:hand-term", "dep:hand-vault", "dep:ml-kem", "dep:x25519-dalek"]
+
 [dependencies]
-uc8253 = { path = "../crates/uc8253", features = ["iram", "selftest"] }
+uc8253 = { path = "../crates/uc8253", features = ["iram"] }
+hand-apps = { path = "../crates/hand-apps" }
 hand-board = { path = "../crates/hand-board" }
+hand-fs = { path = "../crates/hand-fs" }
+argon2 = { version = "0.6", default-features = false, optional = true }
+hand-map = { path = "../crates/hand-map", optional = true }
+hand-rns = { path = "../crates/hand-rns", optional = true }
+hand-ssh = { path = "../crates/hand-ssh", default-features = false }
+hand-term = { path = "../crates/hand-term", optional = true }
+hand-ui = { path = "../crates/hand-ui" }
 esp-hal = { version = "=1.3.0", features = ["esp32s3", "unstable"] }
-esp-rtos = { version = "=0.5.0", features = ["esp32s3", "embassy"] }
+esp-rtos = { version = "=0.5.0", features = ["esp32s3", "embassy", "esp-radio", "esp-alloc"] }
+embassy-futures = "0.1.2"
+hand-vault = { path = "../crates/hand-vault", optional = true }
+heapless = "0.9"
+ml-kem = { version = "0.3.2", default-features = false, optional = true }
+x25519-dalek = { version = "3", default-features = false, features = ["static_secrets"], optional = true }
 esp-bootloader-esp-idf = { version = "=0.7.0", features = ["esp32s3"] }
 esp-println = { version = "=0.19.0", default-features = false, features = ["esp32s3", "jtag-serial", "critical-section"] }
+esp-alloc = { version = "=0.12.0", features = ["esp32s3", "internal-heap-stats"] }
+esp-radio = { version = "=1.0.0-rc.0", features = ["esp32s3", "wifi", "ble", "coex", "unstable"] }
+embassy-net = { version = "0.9", features = ["dhcpv4", "dns", "medium-ethernet", "proto-ipv4", "proto-ipv6", "tcp"] }
 embassy-embedded-hal = "0.6"
 embassy-executor = "0.10"
 embassy-time = "0.5"
@@ -39,5 +60,13 @@ codegen-units = 1
 debug = 2
 overflow-checks = true
 
+# The screens: called once per picture, so size counts, not speed.
+[profile.release.package.hand-apps]
+opt-level = "s"
+
 [profile.release.package.uc8253]
 overflow-checks = false
+
+# The original of 0.6.0 with one line changed: see vendor/argon2/src/block.rs.
+[patch.crates-io]
+argon2 = { path = "vendor/argon2" }

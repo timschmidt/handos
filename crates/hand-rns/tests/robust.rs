@@ -10,13 +10,13 @@ use hand_rns::frame::{Decoder, Framing};
 use hand_rns::identity::{Identity, Public};
 use hand_rns::link::{Due, Event, Link, State};
 use hand_rns::msgpack::Reader;
-use hand_rns::node::Node;
+use hand_rns::node::{INTERFACES, Least, Node};
 use hand_rns::packet::{Header, Kind, Packet, PacketBuf, To, context, name_hash};
 use hand_rns::path::{Learned, PathRequest, PathTable};
 use hand_rns::request::{Request, Response};
 use hand_rns::resource::{Incoming, Offer, Outgoing, Progress, Purpose, Space, buffer_len};
-use hand_rns::stamp::{LinkSearch, Search, Work, check};
-use hand_rns::{Error, MTU, Random, bunzip, lxmf};
+use hand_rns::stamp::{Job, LinkSearch, Search, Sha256, Software, Work, check};
+use hand_rns::{Error, MTU, Random, bunzip, lxmf, post};
 
 #[test]
 fn work_is_a_logarithm() {
@@ -45,6 +45,59 @@ fn stamps() {
     let s = Search::<14>::new(&[b"about", b"this"], least, &mut dice).run();
     assert_eq!(check(&[b"aboutthis"], &s, least), Ok(()));
     assert_eq!(check(&[b"about"], &s, Work::whole(20)), Err(Error::Stamp));
+}
+
+/// The search builds its own blocks. It must find what trying one by one finds, wherever the stamp falls.
+#[test]
+fn searches_against_the_slow_way() {
+    fn compare<const N: usize>(dice: &mut Dice) {
+        for len in 0..=96 {
+            let about = dice.vec(len);
+            let least = Work(4 * 256 + dice.below(600) as u16);
+            let job = Job::<N>::new(&[&about[..len / 3], &about[len / 3..]], least, dice);
+            // Put away and brought back half way.
+            let mut search = Search::from(job);
+            let mut found = search.step(7);
+            if found.is_none() {
+                let written = search.job().to_bytes();
+                assert_eq!(Job::<N>::from_bytes(&written), Ok(search.job()));
+                found = Some(Search::from(Job::<N>::from_bytes(&written).unwrap()).run());
+            }
+            let found = found.unwrap();
+            assert!(job.accepts(&found));
+            let mut slow: [u8; N] = core::array::from_fn(|i| job.to_bytes()[100 + i]);
+            while check(&[&about], &slow, least).is_err() {
+                let next = u64::from_be_bytes(*slow.last_chunk().unwrap()).wrapping_add(1);
+                *slow.last_chunk_mut().unwrap() = next.to_be_bytes();
+            }
+            assert_eq!(found, slow, "{len} bytes and {N}");
+            assert_ne!(job.elsewhere(dice), job);
+        }
+    }
+    let mut dice = Dice(40);
+    compare::<8>(&mut dice);
+    compare::<14>(&mut dice);
+    compare::<16>(&mut dice);
+    compare::<32>(&mut dice);
+    let job = Job::<14>::new(&[&[0; 32]], Work::PATH_REQUEST, &mut dice);
+    assert_eq!(Job::<16>::from_bytes(&job.to_bytes()), Err(Error::Malformed));
+
+    /// Stands in for a hash unit.
+    struct Unit(u32);
+    impl Sha256 for Unit {
+        fn compress(&mut self, state: &mut [u32; 8], block: &[u8; 64]) {
+            self.0 += 1;
+            Software.compress(state, block);
+        }
+    }
+    // One block for announces, path requests and messages, two for what goes to a propagation node.
+    let mut unit = Unit(0);
+    for (about, blocks) in [(90, 1), (32, 1)] {
+        let mut s = Search::<14>::new(&[&vec![1; about]], Work::whole(60), &mut dice);
+        assert_eq!((s.job().blocks(), s.step_with(&mut unit, 100)), (blocks, None));
+    }
+    assert_eq!((Job::<{ lxmf::STAMP }>::new(&[&[0; 32]], Work::NONE, &mut dice).blocks(), unit.0), (1, 200));
+    assert_eq!(Job::<{ hand_rns::post::STAMP }>::new(&[&[0; 32]], Work::NONE, &mut dice).blocks(), 2);
 }
 
 #[test]
@@ -168,10 +221,12 @@ fn link_life() {
     assert_eq!(a.due(4_000), Due::Nothing);
     assert_eq!(a.due(5_010), Due::KeepAlive);
     assert_eq!(a.due(5_011), Due::Nothing);
+    // No answer yet: again after a quarter of the interval, as the other side may count slower.
+    assert_eq!((a.due(6_259), a.due(6_260)), (Due::Nothing, Due::KeepAlive));
     let p = a.keep_alive().unwrap();
-    assert_eq!(b.receive(&p.packet(), 5_020, &mut out), Ok(Event::Alive));
-    a.receive(&b.alive_answer().unwrap().packet(), 5_030, &mut out).unwrap();
-    assert_eq!(a.due(10_000), Due::Nothing);
+    assert_eq!(b.receive(&p.packet(), 6_270, &mut out), Ok(Event::Alive));
+    a.receive(&b.alive_answer().unwrap().packet(), 6_280, &mut out).unwrap();
+    assert_eq!((a.due(11_279), a.due(11_280)), (Due::Nothing, Due::KeepAlive));
     assert_eq!(b.due(16_000), Due::Nothing);
     // A link is alive while anything arrives, also resource parts and requests for a lost proof.
     let mut h = Header::new(Kind::Data, To::Link, a.id(), context::RESOURCE_PART);
@@ -284,6 +339,38 @@ fn resources_over_a_bad_line() {
     }
 }
 
+/// The proof got lost and is asked for: the second must count, and not be taken for an echo of ours.
+#[test]
+fn a_lost_proof_comes_again() {
+    let mut dice = Dice(12);
+    let (mut a, mut b) = open_pair(&mut dice);
+    let data = dice.vec(300);
+    let (mut out, mut buf) = (vec![0; buffer_len(300)], vec![0; buffer_len(300)]);
+    let mut o = Outgoing::new(&a, &[&data], Purpose::Data, &mut out, &mut dice).unwrap();
+    let (mut x, mut y, mut z) = ([0; MTU], [0; MTU], [0; MTU]);
+
+    let p = o.offer(&a, &mut dice).unwrap();
+    let Event::Content { data: offer, .. } = b.receive(&p.packet(), 1, &mut x).unwrap() else { panic!() };
+    let mut i: Incoming<1> = Incoming::accept(&Offer::parse(offer).unwrap(), &b, &mut buf).unwrap();
+    let ask = i.request(&b, &mut dice).unwrap();
+    let Event::Content { data: wanted, .. } = a.receive(&ask.packet(), 2, &mut y).unwrap() else { panic!() };
+    let mut wanted = o.wanted(wanted).unwrap();
+    let part = o.answer(&a, &mut wanted, &mut dice).unwrap().unwrap();
+    let Event::Part(part) = b.receive(&part.packet(), 3, &mut x).unwrap() else { panic!() };
+    assert!(matches!(i.part(part), Progress::Complete));
+    let (mut work, mut whole) = (vec![0; 300], vec![0; 300]);
+    let (got, _lost) = i.finish(&mut b, Space { work: &mut work, out: &mut whole }).unwrap();
+    assert_eq!(got, data);
+
+    for now in 4..8 {
+        let ask = o.ask_proof(&a).unwrap();
+        assert_eq!(b.receive(&ask.packet(), now, &mut x), Ok(Event::ProofLost));
+        let proof = b.resource_proof().unwrap();
+        let Ok(Event::ResourceProof(p)) = a.receive(&proof.packet(), now, &mut z) else { panic!("not heard") };
+        assert!(o.proven(p));
+    }
+}
+
 #[test]
 fn channel_over_a_bad_line() {
     let mut dice = Dice(11);
@@ -334,7 +421,7 @@ fn damage() {
         .collect();
     let mut node = Node::<2, 1, 2, 4>::new(Identity::from_bytes(&core::array::from_fn(|i| 0x11 * (1 + i as u8 / 32))));
     node.serve(name_hash("handtest.peer"), Some(Work::NONE)).unwrap();
-    (node.least_announce, node.least_path_request) = (Work::NONE, Work::NONE);
+    node.least = [Least { announce: Work::NONE, path_request: Work::NONE }; INTERFACES];
     let (mut link, _) = open_pair(&mut dice);
     let mut out = [0; MTU];
     for _ in 0..30_000 {
@@ -363,6 +450,9 @@ fn damage() {
         .concat(),
         [&[1; 96][..], b"\x94\xcb\x41\xda\xcb\x73\xc5\xf9\x5b\x63\xc4\x01T\xc4\x02hi\x81\x01\xc4\x01x"].concat(),
         [&[0; 7][..], &[1; 60]].concat(),
+        // From a propagation node: its announce, and a list of two.
+        unhex(vectors("post_announce")[0][0]),
+        [&b"\x92\xc4\x20"[..], &[1; 32], b"\xc4\x20", &[2; 32]].concat(),
     ];
     for round in 0..200_000 {
         let mut b = plain[round % plain.len()].clone();
@@ -372,7 +462,8 @@ fn damage() {
         }
         b.truncate(1 + dice.below(2 * b.len()));
         let _ = (Request::parse(&b), Response::parse(&b), lxmf::Message::parse(&b), lxmf::Profile::parse(&b));
-        let _ = (Reader(&b).skip(), Piece::parse(&b));
+        let _ = (Reader(&b).skip(), Piece::parse(&b), post::Office::parse(&b), post::Refusal::parse(&b));
+        let _ = (post::Held::parse(&b).map(|h| h.ids().count()), post::parcels(&b).map(Iterator::count));
         let _ = Channel::<1, 1>::new().receive(&b);
         let mut buf = [0; 2_000];
         if let Ok(mut i) = Offer::parse(&b).and_then(|o| Incoming::<8>::accept(&o, &link, &mut buf)) {

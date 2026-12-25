@@ -17,6 +17,9 @@ struct EventRecord {
     notes: Str<256>,
     times: Times,
     trashed: bool,
+    /// Days without it, and how many.
+    except: [Day; 4],
+    left_out: usize,
 }
 
 impl EventRecord {
@@ -24,6 +27,9 @@ impl EventRecord {
         let first = self.times.day;
         let gone = day - first;
         if gone < 0 {
+            return false;
+        }
+        if self.except[..self.left_out].contains(&day) {
             return false;
         }
         let at = |d| DateTime::at(Moment { day: d, minute: 0 });
@@ -161,10 +167,10 @@ impl Pim {
             show_done: true,
         };
         for (slot, (day, from, to, title, place, notes, repeat)) in p.events.iter_mut().zip(STORY) {
-            let alarm = (title == "Lunch with Priya").then_some(15);
-            let times = Times { day: TODAY - 24 + day, from, to, all_day: false, repeat, alarm };
+            let alarms = (title == "Lunch with Priya").then_some(15).into_iter().collect();
+            let times = Times { day: TODAY - 24 + day, from, to, all_day: false, repeat, alarms };
             let (title, place, notes) = (title.into(), place.into(), notes.into());
-            *slot = Some(EventRecord { title, place, notes, times, trashed: false });
+            *slot = Some(EventRecord { title, place, notes, times, ..EventRecord::default() });
         }
         for (slot, (n, chat, heard)) in p.contacts.iter_mut().zip(PEOPLE) {
             let friend = n.1 == "Devi" || n.1 == "Bright";
@@ -307,7 +313,13 @@ impl Records for Fake {
 impl Pim {
     fn set_trashed(&mut self, what: Record, id: u32, yes: bool) {
         let place = match what {
-            Record::Event => self.event_mut(id).map(|e| &mut e.trashed),
+            Record::Event => self.event_mut(id).map(|e| {
+                // Undo after leaving a day out.
+                if !yes && !e.trashed {
+                    e.left_out = e.left_out.saturating_sub(1);
+                }
+                &mut e.trashed
+            }),
             Record::Contact => self.contact_mut(id).map(|c| &mut c.trashed),
             Record::Task => self.task_mut(id).map(|t| &mut t.trashed),
             Record::Note => None,
@@ -331,6 +343,7 @@ impl Agenda for Fake {
             from: if e.times.all_day { 0 } else { e.times.from },
             to: if e.times.all_day { 1440 } else { e.times.to },
             all_day: e.times.all_day,
+            repeats: e.times.repeat != Repeat::Never,
         })
     }
     fn parts(&self, day: Day) -> u8 {
@@ -349,6 +362,20 @@ impl Agenda for Fake {
     fn set_times(&mut self, id: u32, t: Times) {
         if let Some(e) = self.pim.event_mut(id) {
             e.times = t;
+        }
+    }
+    fn take_out(&mut self, id: u32, day: Day) -> Option<u32> {
+        let one = self.pim.event_mut(id).filter(|e| e.is_on(day))?;
+        let mut new = EventRecord { except: [0; 4], left_out: 0, ..*one };
+        (new.times.day, new.times.repeat) = (day, Repeat::Never);
+        self.leave_out(id, day);
+        Some(free(&mut self.pim.events, new))
+    }
+    fn leave_out(&mut self, id: u32, day: Day) {
+        if let Some(e) = self.pim.event_mut(id)
+            && let Some(slot) = e.except.get_mut(e.left_out)
+        {
+            (*slot, e.left_out) = (day, e.left_out + 1);
         }
     }
     fn alarm(&self) -> Option<Alarm> {

@@ -7,6 +7,7 @@ mod media;
 mod nav;
 mod pim;
 mod tools;
+mod vault;
 
 use crate::services::*;
 use hand_ui::font::{TERM5, TERM6};
@@ -54,11 +55,17 @@ pub struct Fake {
     wide: bool,
     /// Rows that the terminal was scrolled back.
     pub scrolled: i32,
+    /// Where the terminal's mark begins and ends.
+    pub marked: Option<((i32, i32), (i32, i32))>,
+    /// Hosts that were changed or added.
+    pub hosts: [Option<HostForm>; 8],
+    trashed_host: Option<usize>,
     notes: [Option<Note>; NOTES],
     pub pim: pim::Pim,
     pub comms: comms::Comms,
     pub tools: tools::Tools,
     pub media: media::Media,
+    pub vault: vault::Safe,
     pub nav: nav::Nav,
 }
 
@@ -147,7 +154,7 @@ impl Fake {
             t.timer.left = t.timer.left.saturating_sub(seconds);
             t.timer.running = t.timer.left > 0;
         }
-        t.tries.wait = t.tries.wait.saturating_sub(seconds);
+        self.vault.tries.wait = self.vault.tries.wait.saturating_sub(seconds);
         if let Some(t) = self.nav.trip.as_mut().filter(|t| !t.paused) {
             t.seconds += seconds;
         }
@@ -210,11 +217,15 @@ impl Fake {
             host: Str::new(),
             wide: false,
             scrolled: 0,
+            marked: None,
+            hosts: HOSTS.map(|h| h.map(form)),
+            trashed_host: None,
             notes,
             pim: pim::Pim::new(),
             comms: comms::Comms::new(),
             tools: tools::Tools::new(),
             media: media::Media::new(),
+            vault: vault::Safe::new(),
             nav: nav::Nav::new(),
         }
     }
@@ -383,7 +394,7 @@ impl Notes for Fake {
         })
     }
     fn set_private(&mut self, id: u32, on: bool) -> bool {
-        let may = self.has_pin() && self.is_open(Lock::Notes);
+        let may = self.vault.style != LockStyle::Off && self.is_open(Lock::Notes);
         if let Some(n) = self.note_mut(id).filter(|_| may) {
             n.private = on;
         }
@@ -472,19 +483,75 @@ fn draw_htop(c: &mut Canvas<'_>, y: i32) {
     }
 }
 
+/// The packet's hosts: name, user, address, port, and how one logs in.
+type Known = (&'static str, &'static str, &'static str, u16, &'static str);
+const HOSTS: [Option<Known>; 8] = [
+    Some(("attic", "pi", "192.168.4.10", 22, " · key “handos”")),
+    Some(("build", "me", "build.example.org", 2222, "")),
+    Some(("nas", "admin", "192.168.4.2", 22, " · password")),
+    Some(("ridge-gw", "root", "10.8.0.5", 22, " · via attic")),
+    None,
+    None,
+    None,
+    None,
+];
+
+fn form((name, user, address, port, _): Known) -> HostForm {
+    let key = (name == "attic").then_some(vault::FIRST_KEY);
+    let command = Str::new();
+    HostForm { name: name.into(), address: address.into(), port, user: user.into(), key, command }
+}
+
+impl Fake {
+    /// Where host `i` of the list lies in `hosts`; the deleted one is not
+    /// listed.
+    fn host_place(&self, i: usize) -> usize {
+        self.trashed_host.map_or(i, |t| i + usize::from(i >= t))
+    }
+}
+
 impl Console for Fake {
     fn host(&self, i: usize) -> Option<Host> {
-        use HostState::{Known, New, Plain};
-        const ALL: [(&str, &str, HostState); 6] = [
-            ("attic", "pi@192.168.4.10 · key “handos”", Known),
-            ("build", "me@build.example.org:2222", Known),
-            ("nas", "admin@192.168.4.2 · password", Known),
-            ("ridge-gw", "root@10.8.0.5 · via attic", New),
-            ("USB serial", "115200 8N1", Plain),
-            ("This device", "HandOS shell", Plain),
-        ];
-        let (name, detail, state) = *ALL.get(i)?;
-        Some(Host { name: name.into(), detail: detail.into(), state })
+        if let Some(h) = self.host_form(i) {
+            let at = self.host_place(i);
+            let port: Str<8> = if h.port == 22 { Str::new() } else { text!(":{}", h.port) };
+            let login = HOSTS.get(at).copied().flatten().map_or("", |h| h.4);
+            let state = if h.name == "ridge-gw" { HostState::New } else { HostState::Known };
+            return Some(Host { name: h.name, detail: text!("{}@{}{port}{login}", h.user, h.address), state });
+        }
+        let count = (0..).take_while(|i| self.host_form(*i).is_some()).count();
+        let (name, detail) =
+            *[("USB serial", "115200 8N1"), ("This device", "HandOS shell")].get(i.wrapping_sub(count))?;
+        Some(Host { name: name.into(), detail: detail.into(), state: HostState::Plain })
+    }
+    fn host_form(&self, i: usize) -> Option<HostForm> {
+        self.hosts.get(self.host_place(i)).copied().flatten()
+    }
+    fn set_host(&mut self, i: usize, h: &HostForm) -> bool {
+        let at = self.host_place(i);
+        self.hosts.get_mut(at).map(|to| *to = Some(*h)).is_some()
+    }
+    fn trash_host(&mut self, i: usize) {
+        self.trashed_host = Some(i);
+    }
+    fn restore_host(&mut self) {
+        self.trashed_host = None;
+    }
+    fn host_in_use(&self) -> Option<usize> {
+        (0..8).find(|i| self.host_form(*i).is_some_and(|h| h.name == self.host))
+    }
+    fn reconnect(&mut self) {
+        self.link = Link::Open;
+    }
+    fn mark_console(&mut self, x: i32, y: i32, begin: bool) {
+        let start = self.marked.filter(|_| !begin).map_or((x, y), |m| m.0);
+        self.marked = Some((start, (x, y)));
+    }
+    fn unmark_console(&mut self) {
+        self.marked = None;
+    }
+    fn copy_console(&self, out: &mut dyn core::fmt::Write) {
+        _ = out.write_str(if self.marked.is_some() { "marked" } else { "all" });
     }
     fn connect(&mut self, i: usize) {
         let Some(h) = self.host(i) else { return };
@@ -493,7 +560,7 @@ impl Console for Fake {
             HostState::New => {
                 Link::NewKey { kind: "ED25519".into(), print: "q7Yw2mXc0PZ5tB9dLkVhR1sGf8uNa3JeTi6WoQx4EbK".into() }
             }
-            _ if h.name == "nas" => Link::Password,
+            _ if h.name == "nas" => Link::Password { again: false },
             _ => Link::Open,
         };
     }

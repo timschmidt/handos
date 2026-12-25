@@ -36,7 +36,9 @@ Settlements, lakes, parks, stations, summits and places are points. The second p
 
 `cargo xtask maps build` also reads PMTiles version 3 with the vector tiles of the Protomaps basemap, from a file or an address with range requests (it runs `curl` for those). Their tiles have the same units, so no projection is needed; after that they go through the same thinning. If the file ends before zoom 15, its last zoom is enlarged. `hand_map::pmtiles` and `hand_map::mvt` are `no_std` and need no memory of their own, but directories and tiles are packed with gzip, which the caller must unpack.
 
-`cargo xtask maps serve FOLDER` offers `.hmap` and `.pmtiles` files to the local network. `GET /` lists them as lines of `bytes name`; `GET /name` supports ranges, and `If-Range` with the `ETag` for resuming a download. It has no encryption and no password, and answers only private addresses.
+`cargo xtask maps serve FOLDER` offers `.hmap` and `.pmtiles` files to the local network. `GET /` lists them as lines of `bytes sha256 name` (`-` instead of the checksum for `.pmtiles`); `GET /name` supports ranges, and `If-Range` with the `ETag` for resuming a download. It has no encryption and no password, and answers only private addresses. `cargo xtask maps list FOLDER` prints the same list, for a folder on any other web server.
+
+`hand_net::maps` downloads files of such a list; `hand_net::pick` makes a map of a small area from a PMTiles file on a server, with `hand_map::make` in place of the thinning above: shapes are cut and simplified, but not joined. In such a file the names come after the tiles.
 
 ## Known gaps
 

@@ -81,12 +81,23 @@ pub enum NodeKind {
     Unknown,
 }
 
+/// Where somebody is, seen from here.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Away {
+    /// They have not said it.
+    #[default]
+    Untold,
+    /// They have, but we do not know where we are.
+    Somewhere,
+    /// Metres, and degrees from north.
+    At(u32, u16),
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Node {
     pub name: Str<32>,
     pub kind: NodeKind,
-    /// Metres, and degrees from north.
-    pub away: Option<(u32, u16)>,
+    pub away: Away,
     /// Minutes since it was heard.
     pub heard: u32,
     /// 1 to 4.
