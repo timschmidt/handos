@@ -19,7 +19,7 @@ The design packet is part of this plan: [`design/`](../design/) (open `index.htm
 - **D-2 Meshtastic.** MeshCore from its MIT sources. Meshtastic later, clean-room from public documentation, off by default at build time.
 - **D-3 Reticulum.** High priority: our own implementation of the protocol, written from scratch. The author states that the protocol is public domain and may be implemented independently under any licence. Only his source code and manual are licensed. Rules that follow are under Mesh.
 - **D-4 Licence.** MIT OR Apache-2.0.
-- **D-5 LoRa region.** Off until chosen in setup. The bench is in the US: 902-928 MHz. Before the first transmission I check that the radio module is the high-band version and ask you to confirm the antenna.
+- **D-5 LoRa region.** Off until chosen in setup. The bench is in the US: 902-928 MHz. The bench unit has no external LoRa antenna, so its LoRa radio only receives. Before the first transmission I check that the radio module is the high-band version and ask you to confirm that a matching antenna is in place.
 - **D-6 Orpheus.** A starting point only. HandOS is a separate project and vendors, changes or merges Orpheus code as it needs. A crate that needs little or no change may stay a dependency.
 - **D-7 Hardware scope.** The bench unit only, for now. Other revisions and models are recorded but not built or tested.
 - **D-8 Repository.** Public, `github.com/timschmidt/handos`.
@@ -80,7 +80,7 @@ Order of importance when goals conflict: never lose the owner's data; never tran
 
 ### To verify on the bench, in this order
 
-1. The bench unit's revision is V1.1 (found by probing). Whether it is the 4G or the audio model is still open.
+1. Answered: the bench unit is a V1.1 board (found by probing) and the audio model (stated by the owner). It has no modem.
 2. V1.1 schematic, read in full.
 3. Whether the SX1262 module is the low- or high-band version, and what the antenna fits.
 4. Whether battery temperature is really unmeasured, as the schematic suggests. If so, HandOS caps the charge current.
@@ -311,7 +311,7 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 
 ### M8 Sync, media, phone, release 0.5
 - **8.1 (L)** `handsync`. **8.2 (M)** Reader and Pictures. **8.3 (M)** Recorder and voice notes. **8.4 (M)** Music, on an audio unit. **8.5 (L)** Modem: data, SMS, calls, on a 4G unit. **8.6 (S)** Card reader. **8.7 (M)** Motion, sensors, hardware test. **8.8 (S)** Games.
-- *Exit:* each app's own acceptance. One bench unit cannot cover both 8.4 and 8.5; the other needs a second device or stays marked untested.
+- *Exit:* each app's own acceptance. The bench unit is the audio model, so 8.4 is tested on it. 8.5 needs a 4G unit; until there is one, cellular stays marked untested.
 
 ### M9 Refinement
 - **9.1 (M)** Power tuning against measurements. **9.2 (M)** Speed tuning. **9.3 (M)** Large text, screen reader, reduced motion. **9.4 (S)** German and French as a test of translation. **9.5 (M)** A second week of daily use, then fixes.
