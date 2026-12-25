@@ -103,9 +103,8 @@ Order of importance when goals conflict: never lose the owner's data; never tran
 
 ### Toolchain
 
-- Rust, `no_std`, Embassy, as Orpheus and the display driver. The installed Xtensa compiler is 1.90; current `esp-hal` 1.3 needs 1.100, so updating is the first step.
-- Target set: `esp-hal` 1.3, `esp-rtos` 0.5 (sleep support), `esp-radio` (0.18 stable, or 1.0 when released), `embassy-net` 0.9, `trouble-host` for BLE, `sunset` 0.6 for SSH.
-- The display driver is pinned to `esp-hal` 1.1.2 and must be moved up. Fallback: stay on 1.1.2 with `esp-radio` 0.18.
+- Rust, `no_std`, Embassy, as Orpheus and the display driver. The Xtensa compiler is version 1.100. It has a fault: functions whose local variables need more than 16-byte alignment go wrong. `tools/check_stack.py` looks for them in every finished firmware.
+- Target set: `esp-hal` 1.3, `esp-rtos` 0.5 (sleep support), `esp-radio` 1.0 (release candidate), `embassy-net` 0.9, `trouble-host` for BLE, `sunset` 0.6 for SSH.
 - All versions are locked. Upgrades are their own work packages, checked on the device.
 
 ### Crates
@@ -114,8 +113,10 @@ Order of importance when goals conflict: never lose the owner's data; never tran
 - `hand-apps`: every screen, behind service traits, no hardware access. Same `Screen`, `Nav` and resume-record pattern as Orpheus.
 - `hand-pim`: records, store, search, recurrence, import and export.
 - `hand-map`: tile format, projection, drawing, name index. Shared by device and PC tool.
-- `hand-term`: terminal state and shell. `hand-mesh`: common message model plus MeshCore. `hand-rns`: our Reticulum implementation, usable on its own.
+- `hand-term`: terminal state and shell. `hand-ssh`: SSH and SFTP on a patched `sunset`. `hand-net`: TLS, web, map downloads, time, updates. `hand-meshcore`: MeshCore and the common message model. `hand-radio`: the SX1262 with the legal limits. `hand-rns`: our Reticulum implementation, usable on its own.
 - `hand-vault`: key derivation and encrypted records.
+- `hand-system`: puts the real services behind the screens' traits.
+- `hand-edit`: the editor core for code. `hand-reference`: reader and search of the Rune reference.
 - `hand-rune`: the Rune engine, its HandOS bindings and app packages; runs in the simulator too. Its editor screens are in `hand-apps`.
 - `hand-board`: pins, revision detection, drivers, bus arbiters.
 - `fw`: the firmware: tasks and wiring only. `sim`: desktop and browser simulator. `xtask`: every developer command. `handsync`: PC sync tool.
@@ -184,7 +185,7 @@ Budgets, checked by the build and measured on the device:
 - Honest limit: without the chip's secure boot, someone with the device in hand can replace the firmware. Burning those fuses is irreversible, so HandOS documents it and never does it.
 - Updates are signed; the device refuses unsigned images from the network. USB flashing always works for the owner.
 - Random numbers come from the hardware generator only while its entropy source is on; key creation enforces that.
-- TLS must verify certificates. A spike picks the library; an app that cannot verify does not connect.
+- TLS verifies certificates, by `rustls` with a small dated list of roots. Without a set clock nothing connects.
 
 ## User interface
 
