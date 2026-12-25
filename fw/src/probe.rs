@@ -57,7 +57,8 @@ pub fn chips(i2c: &mut impl I2c) {
     if let Some([v]) = read(i2c, 0x28, 0x1c) {
         println!("hand_motion product={v:#04x}");
     }
-    if let Some(r) = read::<21>(i2c, 0x6b, 0) {
+    // Not the fault register behind these: it must be read alone.
+    if let Some(r) = read::<12>(i2c, 0x6b, 0) {
         println!("hand_charger registers={r:02x?}");
     }
     let mut gauge = |command| read(i2c, 0x55, command).map(i16::from_le_bytes).unwrap_or(-1);

@@ -795,10 +795,10 @@ fn random_mono_content_every_black_rung() {
     }
 }
 
-/// A deepened full page turned white counts as enough motion for an
-/// automatic clean; a small deepened block does not.
+/// Full pages that come and go are followed by an automatic clean every few
+/// changes, not each time; a small deepened block is not.
 #[test]
-fn automatic_clean_after_deep_page_turns_white() {
+fn automatic_clean_after_several_deep_pages() {
     let mut e = engine();
     let mut p = Panel::new();
     let mut f = Box::new(Frame::white());
@@ -817,17 +817,24 @@ fn automatic_clean_after_deep_page_turns_white() {
     f.clear(false);
     let k = kinds(&mut e, &mut p, &mut f);
     assert!(k.contains(&Kind::Undo) && !k.contains(&Kind::Clean));
-    // Full page of stripes (every row pair holds black): deepened, then
-    // turned white: cleaned before going idle.
-    for y in (0..HEIGHT as i32).step_by(2) {
-        f.fill_rect(0, y, WIDTH as i32, 1, true);
-    }
-    assert!(kinds(&mut e, &mut p, &mut f).contains(&Kind::Deepen));
-    f.clear(false);
-    let k = kinds(&mut e, &mut p, &mut f);
-    let first = k.iter().position(|k| *k == Kind::Clean).expect("clean planned");
-    assert_eq!(k[first..].len(), 8);
-    assert!(k[first..].iter().all(|k| *k == Kind::Clean));
+    // Full pages of stripes (every row pair holds black), deepened, then
+    // turned white.
+    let mut quiet = 0;
+    let k = loop {
+        for y in (0..HEIGHT as i32).step_by(2) {
+            f.fill_rect(0, y, WIDTH as i32, 1, true);
+        }
+        let mut k = kinds(&mut e, &mut p, &mut f);
+        f.clear(false);
+        k.extend(kinds(&mut e, &mut p, &mut f));
+        if k.contains(&Kind::Clean) {
+            break k;
+        }
+        quiet += 1;
+        assert!(quiet < 10);
+    };
+    assert!((2..=5).contains(&quiet), "{quiet} pages without a clean");
+    assert_eq!(k.iter().filter(|k| **k == Kind::Clean).count(), 8);
     p.check(&e);
 }
 
@@ -1263,4 +1270,31 @@ fn automatic_clean_leaves_deep_black_alone() {
     img.fill_rect(100, 0, 20, 300, false);
     settle(&mut e, &mut panel, &mut img);
     panel.check(&e);
+}
+
+/// Only these rungs have kernels in instruction RAM: a 30 FPS preset that
+/// drifts away from them would fall back to the slow path in flash.
+#[test]
+fn compiled_rungs_are_the_30_fps_preset() {
+    let p = crate::Preset::FPS30;
+    assert_eq!(p.ladder.black, HOT_BLACK);
+    assert_eq!(p.ladder.black + p.boosts, HOT_LIMIT);
+}
+
+/// The self test must not depend on what the frame showed before, or its
+/// checksums cannot be compared between the PC and the device.
+#[cfg(feature = "selftest")]
+#[test]
+fn selftest_ignores_the_frame_it_is_given() {
+    let run = |mut f: Box<Frame>| {
+        let mut v = Vec::new();
+        crate::selftest::run(&mut engine(), &mut f, |n, r, k, a, b| v.push((n, r, k, a, b)));
+        v
+    };
+    let mut used = Box::new(Frame::white());
+    used.fill_rect(30, 40, 100, 90, true);
+    used.clear_changes();
+    let sums = run(Box::default());
+    assert!(sums.len() > 100);
+    assert_eq!(sums, run(used));
 }

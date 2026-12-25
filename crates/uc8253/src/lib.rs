@@ -5,7 +5,7 @@
 //!   `embedded-hal-async` SPI, GPIO and delay traits, so it runs on any
 //!   embassy HAL.
 //! * [`FastDisplay`] adds the drive scheduler in [`engine`]: every call to
-//!   [`FastDisplay::show`] issues one short refresh (three 200 Hz frames at
+//!   [`FastDisplay::show`] issues one short refresh (two 160 Hz frames at
 //!   30 FPS) that moves every changed pixel one step toward its target, so
 //!   animation runs at the full frame rate while pixels reach full contrast
 //!   over the following frames. Images are 1-bit [`Frame`]s or 4-level
@@ -13,7 +13,7 @@
 //! * Drive is exactly DC balanced for any content; once nothing changes,
 //!   black is deepened with boosted pulses, without flashing.
 //!
-//! See `README.md` for examples and `docs/` for the design and tuning guide.
+//! See `README.md` for examples.
 #![no_std]
 #![deny(missing_docs)]
 
@@ -42,10 +42,11 @@ use frame::PAIRS;
 
 /// Frame-rate preset: pulse length and ladder for one frame budget.
 ///
-/// A refresh takes `(pulse + 2)` frames of the 200 Hz controller clock plus
+/// A refresh takes `(pulse + 2)` frames of the 160 Hz controller clock plus
 /// the upload, so the pulse sets the highest sustainable frame rate. The
-/// ladders give every preset the same drive per level (black = 72 frames),
-/// measured on the T-Deck Pro at 20–30 °C.
+/// ladders and boosts were measured on the T-Deck Pro at 20–30 °C for 30 FPS;
+/// 20 and 15 FPS give about the same drive but were not measured since the
+/// change to 10 V rails, and neither were the gray levels.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Preset {
     /// Frames per pulse.
@@ -62,25 +63,25 @@ pub struct Preset {
 }
 
 impl Preset {
-    /// 30 FPS: 3-frame pulses (25 ms refresh).
+    /// 30 FPS: 2-frame pulses (25 ms refresh).
     pub const FPS30: Preset = Preset {
-        pulse: 3,
+        pulse: 2,
         ladder: Ladder { light: 5, dark: 9, black: 21, light_tilt: 60, dark_tilt: 110 },
-        boosts: 10,
-        boost_units: 3,
+        boosts: 8,
+        boost_units: 4,
         deepen_refill: 30,
     };
-    /// 20 FPS: 6-frame pulses (40 ms refresh).
+    /// 20 FPS: 5-frame pulses (44 ms refresh).
     pub const FPS20: Preset = Preset {
-        pulse: 6,
+        pulse: 5,
         ladder: Ladder { light: 2, dark: 5, black: 12, light_tilt: 60, dark_tilt: 110 },
         boosts: 5,
         boost_units: 2,
         deepen_refill: 20,
     };
-    /// 15 FPS: 9-frame pulses (55 ms refresh).
+    /// 15 FPS: 7-frame pulses (56 ms refresh).
     pub const FPS15: Preset = Preset {
-        pulse: 9,
+        pulse: 7,
         ladder: Ladder { light: 1, dark: 3, black: 8, light_tilt: 60, dark_tilt: 110 },
         boosts: 4,
         boost_units: 2,
@@ -89,13 +90,13 @@ impl Preset {
 
     /// Nominal refresh time in µs (without the upload).
     pub const fn refresh_us(&self) -> u32 {
-        (self.pulse as u32 + 2) * 5_000
+        (self.pulse as u32 + 2) * 1_000_000 / lut::pll_hz(lut::PLL)
     }
 
     /// Deepening waveform shape for a pulse of `pulse` frames: `(boost,
     /// close)` frames with `2 * boost + close == boost_units * pulse`, as
     /// many boosted frames as possible and at least one closing frame. For
-    /// 30 FPS (3-frame pulses, 3 units): 4 + 1 frames, a 35 ms refresh.
+    /// 30 FPS (2-frame pulses, 4 units): 3 + 2 frames, a 44 ms refresh.
     pub const fn deepen_frames(&self, pulse: u8) -> (u8, u8) {
         let dose = self.boost_units as u16 * pulse as u16;
         let boost = (dose - 1) / 2;
@@ -234,7 +235,7 @@ where
             recoveries: 0,
             deepen_waveform: None,
             drive_waveform: None,
-            clean_frames: 6,
+            clean_frames: 4,
             clean_waveform: None,
             clock: None,
         }
@@ -268,21 +269,21 @@ where
 
     /// Normal-drive waveform in use.
     pub fn waveform(&self) -> FastWaveform {
-        self.drive_waveform.unwrap_or(FastWaveform::dc(31, self.pulse))
+        self.drive_waveform.unwrap_or(FastWaveform::dc(lut::PLL, self.pulse))
     }
 
     fn boost_waveform(&self) -> FastWaveform {
         let (boost, close) = self.preset.deepen_frames(self.pulse);
-        self.deepen_waveform.unwrap_or(FastWaveform::deepen(31, boost, close))
+        self.deepen_waveform.unwrap_or(FastWaveform::deepen(lut::PLL, boost, close))
     }
 
     fn clean_wf(&self) -> FastWaveform {
-        self.clean_waveform.unwrap_or(FastWaveform::shake(31, self.clean_frames))
+        self.clean_waveform.unwrap_or(FastWaveform::shake(lut::PLL, self.clean_frames))
     }
 
     fn undo_waveform(&self) -> FastWaveform {
         let units = self.preset.boost_units.max(1);
-        FastWaveform::undo(31, self.pulse, (units - 1) * self.pulse)
+        FastWaveform::undo(lut::PLL, self.pulse, (units - 1) * self.pulse)
     }
 
     /// Show `image` with the factory (OTP) waveform: exact, ~3 s, flashes.
@@ -488,9 +489,10 @@ where
     /// `image`, then `shakes` full-panel refreshes in which every settled
     /// white pixel gets a balanced shake of twice
     /// [`clean_frames`](Self::clean_frames) frames ([`FastWaveform::shake`]:
-    /// +15 V, −15 V, +15 V; black and gray hold). White ends within a
-    /// camera code of a factory refresh. White briefly dims during each 70 ms refresh, a mild
-    /// flicker rather than the factory flash. Sustained partial motion (for
+    /// +10 V, −10 V, +10 V; black and gray hold). Eight
+    /// shakes of an already clean page leave white about 4 % of the
+    /// black-to-white span whiter. White briefly dims during each 63 ms
+    /// refresh, a mild flicker rather than the factory flash. Sustained partial motion (for
     /// example smooth scrolling) leaves pixels that last reversed from black
     /// visibly gray even though their drive is balanced; 4 to 8 shakes
     /// (0.3 to 0.6 s) make white uniform again. The engine does this by

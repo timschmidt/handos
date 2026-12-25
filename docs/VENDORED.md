@@ -1,21 +1,21 @@
 # Code taken from Orpheus
 
-Orpheus is the owner's firmware for a music player, licensed MIT OR Apache-2.0 like HandOS. The crates below started as copies of its revision `162afc97caacc6f339e40978b9510dd5c1aa691d` (2026-11-28). They are now part of HandOS and changed here freely; nothing is synchronised. A crate named `orpheus-…` is unchanged in behaviour; one named `hand-…` is not.
+Orpheus is the owner's firmware for a music player, licensed MIT OR Apache-2.0 like HandOS. The crates below started as copies of its revision `162afc97caacc6f339e40978b9510dd5c1aa691d` (2026-11-28). They are now part of HandOS and changed here freely; nothing is synchronised.
 
-What changed everywhere: files live under `/.handos` instead of `/.orpheus` (not in `orpheus-fs`, whose tests use the old path), references to Orpheus's plan are gone, tests use `hand-testkit`, and the fuzz inputs are a selection (a few dozen small files per target; Orpheus has the full set).
+What changed everywhere: files live under `/.handos` instead of `/.orpheus`, references to Orpheus's plan are gone, tests use `hand-testkit`, leave no files behind and do not pass when a tool or an input is missing, and the fuzz inputs are a selection (a few dozen small files per target; Orpheus has the full set).
 
 | Crate | From | Changes |
 |---|---|---|
-| `orpheus-fs` | `orpheus-fs` | None but comments and lint fixes. |
-| `hand-testkit` | shared test files in `tests/` | Made a crate: damaged inputs, and replay of fuzz inputs. Tests only. |
-| `hand-settings` | `orpheus-settings` | Reading of older stores removed. Two faults fixed: a failed write followed by another lost a value, and a read error during compaction lost keys. |
+| `hand-fs` | `orpheus-fs` | A power cut during `rename` no longer loses the file: the move is noted in `/.handos/rename.jnl` and finished at the next mount. New folder clusters are linked only when they are ready, and an exFAT entry never starts in the last slot of a sector, so that a cut cannot tear it. |
+| `hand-testkit` | shared test files in `tests/` | Made a crate: damaged inputs, replay of fuzz inputs, a scratch folder that goes when the test ends, and a clear failure when a tool is missing. Tests only. |
+| `hand-settings` | `orpheus-settings` | Another format on flash; a store of the old one is erased. The checksum covers key, length and value and is checked by every `get`, which falls back to the previous value. A failed write followed by another no longer loses a value, nor a read error during compaction a key. |
 | `hand-otp` | `orpheus-otp` | Only codes, `otpauth://` links, Base32 and key entry. The vault, its key derivation and the clock-drift search are out: secrets get a store of their own here. |
 | `hand-books` | `orpheus-books` | Larger page and read window. |
 | `hand-stream` | `orpheus-audio` | The part that pictures and sound share: byte sources, ring, arena, bit reader, checksums. |
 | `hand-audio` | `orpheus-audio`, `crates/codecs/*` | One crate, one feature per codec: WAV, MP3, FLAC, Ogg Vorbis, Ogg Opus. Without Speex, the scheduler and the memory ledger. New tests against `ffmpeg`'s output. |
 | `hand-image` | `orpheus-img` | Scales to 8-bit grey instead of RGB565; dithering for e-paper is new; thumbnail files are grey, read asynchronously, and in sizes for this screen. |
-| `hand-games` | `orpheus-games` | All five games always built in. Salvo and Bricks still have worlds made for 128×128. |
-| `hand-update` | `orpheus-update` | Rewritten: a signed header, a writer for the free slot, a check before the slot may be chosen. |
+| `hand-games` | `orpheus-games` | All five games always built in. Bricks and Salvo have new worlds for 240×320 and can be played by touch; `view` draws them and turns keys and touches into moves. Saved games of these two in the old format are refused. |
+| `hand-update` | `orpheus-update` | Rewritten: a signed header, a writer for the free slot, a check before the slot may be chosen, and the boot loader's record of which slot to start (`boot`). `cargo xtask sign` makes the files. |
 | `hand-recorder` | `orpheus-rec` | FM source and its level control removed. Writes WAV (PCM or ADPCM) and FLAC, as before. |
 | `hand-speech` | `orpheus-tts`, parts of `orpheus-synth` and `orpheus-dsp` | The dictionary is one piece instead of 16 KiB pages. The tool that builds it stays in Orpheus. |
 | `hand-dsp` | `orpheus-dsp`, `rate` from `orpheus-audio` | The cycle estimates for the old processor are gone. |
@@ -33,7 +33,42 @@ What changed everywhere: files live under `/.handos` instead of `/.orpheus` (not
 | `hand-audio`, `src/vorbis` | one table from lewton | MIT OR Apache-2.0 |
 | `hand-speech`, `src/lexicon.bin`, `data/eval.tsv` | made from the CMU Pronouncing Dictionary | BSD-2-Clause, `crates/hand-speech/data/LICENSE-CMUDICT` |
 
-The licence texts must also reach the user of a finished firmware (an "About" page or a file beside the image).
+The licence texts must also reach the user of a finished firmware. `cargo xtask licences` collects them into the crate `hand-about` for the About screen, from the packages that the firmware is really built from; work inside our own crates, as in the table above, is listed by hand in `xtask/src/licences.rs`. Run it when the firmware's dependencies change.
+
+## Defects to fix in Orpheus
+
+Found here and present in the copied revision. All are fixed in the HandOS crates, except where it says otherwise.
+
+**`orpheus-settings`**
+
+- After a failed write, the next one can lose its value although `set` returned `Ok`: the place is not checked to be still erased.
+- A read error while the index is rebuilt after compaction loses keys.
+- `get` does not check the record's checksum, so a damaged value is returned as good. The checksum also leaves out the key and the length.
+- One damaged state byte in the header of the active sector makes the next start format the whole store.
+
+**`orpheus-fs`**
+
+- `rename` removes the old name before it writes the new one. A power cut in between leaves the file under no name.
+- `grow_dir` can link a folder to a cluster that is not yet marked as used or not yet cleared. After a cut the folder shows old data or shares the cluster with a later file.
+- On exFAT, an entry whose first two slots lie in two sectors can be torn by a cut.
+
+**`orpheus-otp`**
+
+- The vault erases its only sector before it writes the new contents. A cut in between loses all secrets. (HandOS did not take the vault.)
+
+**`orpheus-games`**
+
+- Salvo's view leaves the blast at once, before it can be seen.
+
+**Tests**
+
+- Those of the codecs, tags, pictures and file system pass without a word when `ffmpeg`, `fsck` or an input file is missing.
+- Images of cards stay in `target/tmp` after each run, several GB in all; `RamDisk::save` writes the empty parts too.
+
+**Structure, not faults**
+
+- There are two implementations of inflate and several of CRC-32. (Here too, except that `hand-player` uses the one of `hand-index`.)
+- `orpheus-index` and `orpheus-library` depend on `orpheus-apps`, the wrong way round.
 
 ## Not taken
 

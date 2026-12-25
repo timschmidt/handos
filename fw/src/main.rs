@@ -4,7 +4,9 @@
 #![no_std]
 #![no_main]
 
+mod charge;
 mod console;
+mod lab;
 mod probe;
 
 use embassy_executor::Spawner;
@@ -26,7 +28,7 @@ use esp_hal::{
     usb::usb_serial_jtag::UsbSerialJtag,
 };
 use esp_println::println;
-use static_cell::ConstStaticCell;
+use static_cell::{ConstStaticCell, StaticCell};
 use uc8253::{Engine, FastDisplay, Frame, Preset, Uc8253};
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -41,6 +43,7 @@ const SPI_MHZ: u32 = 40;
 const SCREENS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/screens.bin"));
 const NAMES: &[&str] = &include!(concat!(env!("OUT_DIR"), "/names.rs"));
 
+static I2C: StaticCell<charge::Bus> = StaticCell::new();
 static ENGINE: ConstStaticCell<Engine> = ConstStaticCell::new(Engine::new(Preset::FPS30.ladder));
 static TEST_ENGINE: ConstStaticCell<Engine> = ConstStaticCell::new(Engine::new(Preset::FPS30.ladder));
 static FRAME: ConstStaticCell<Frame> = ConstStaticCell::new(Frame::white());
@@ -88,6 +91,36 @@ impl SpiDevice for EpdSpi {
     }
 }
 
+/// Refreshes and scheduler time per kind of refresh.
+#[derive(Default)]
+struct Stats {
+    shown: [u32; 4],
+    sum: [u32; 4],
+    worst: [u32; 4],
+}
+
+impl Stats {
+    fn add(&mut self, update: Option<uc8253::Update>) {
+        if let Some(u) = update {
+            let k = u.kind as usize;
+            self.shown[k] += 1;
+            self.sum[k] += u.cpu_us;
+            self.worst[k] = self.worst[k].max(u.cpu_us);
+        }
+    }
+
+    fn print(&self, frames: u32, start: Instant) {
+        let ms = start.elapsed().as_millis() as u32;
+        let mean = [0, 1, 2, 3].map(|k| self.sum[k] / self.shown[k].max(1));
+        println!(
+            "hand_moved fps_x100={} drive_deepen_undo_clean={:?} cpu_mean_us={mean:?} cpu_max_us={:?}",
+            (frames as u64 * 100_000 / u64::from(ms.max(1))) as u32,
+            self.shown,
+            self.worst
+        );
+    }
+}
+
 fn load(frame: &mut Frame, n: usize) {
     let bytes = SCREENS[n * 9600..].as_chunks::<4>().0;
     for (w, b) in frame.words_mut().iter_mut().zip(bytes) {
@@ -110,19 +143,24 @@ async fn main(spawner: Spawner) {
     let epd_cs = high(p.GPIO34.into());
 
     println!("hand_boot version={} screens={}", env!("CARGO_PKG_VERSION"), NAMES.len());
-    let mut i2c = I2c::new(p.I2C0, I2cConfig::default().with_frequency(Rate::from_khz(100)))
+    let i2c = I2c::new(p.I2C0, I2cConfig::default().with_frequency(Rate::from_khz(100)))
         .unwrap()
         .with_sda(p.GPIO13)
-        .with_scl(p.GPIO14);
-    let revision = probe::revision(&mut i2c);
+        .with_scl(p.GPIO14)
+        .into_async();
+    let i2c: &'static charge::Bus = I2C.init(charge::Bus::new(i2c));
+    // First of all: the charger's own limits are too high for this battery.
+    spawner.spawn(charge::keep(i2c).unwrap());
+    embassy_time::Timer::after_millis(50).await;
+    let revision = probe::revision(&mut *i2c.lock().await);
     println!("hand_revision {revision:?}");
     // On V1.0 this pin feeds the motion sensor; on V1.1 it resets the touch
     // controller. So only with a certain answer.
     let _imu_supply =
         (revision == probe::Revision::V1_0).then(|| Output::new(p.GPIO38, Level::High, OutputConfig::default()));
     embassy_time::Timer::after_millis(100).await;
-    probe::scan(&mut i2c);
-    probe::chips(&mut i2c);
+    probe::scan(&mut *i2c.lock().await);
+    probe::chips(&mut *i2c.lock().await);
 
     let mut lora_supply = Output::new(p.GPIO46, Level::High, OutputConfig::default());
     {
@@ -153,9 +191,7 @@ async fn main(spawner: Spawner) {
     );
     let mut display = FastDisplay::new(driver, ENGINE.take(), Preset::FPS30);
     display.temperature_compensation = true;
-    // The automatic clean bleaches black that was already deepened (photographed
-    // 2026-12-24, see docs/STATUS.md). `clean` erases ghosts instead.
-    display.engine_mut().clean_after = 0;
+    display.clock = Some(|| Instant::now().as_micros());
     let frame = FRAME.take();
     let start = Instant::now();
     match display.cleanup(frame).await {
@@ -167,26 +203,107 @@ async fn main(spawner: Spawner) {
     let mut gps = UartRx::new(p.UART1, UartConfig::default().with_baudrate(38_400)).unwrap().with_rx(p.GPIO44);
     let mut gps_supply = Output::new(p.GPIO39, Level::Low, OutputConfig::default());
 
+    let mut lab = lab::Lab::new();
     let mut tick = Ticker::every(Duration::from_hz(30));
     loop {
         tick.next().await;
-        if let Err(e) = display.show(frame).await {
+        if !lab.paused
+            && let Err(e) = display.show(frame).await
+        {
             println!("hand_display error {e:?}");
         }
         let Ok(line) = console::LINES.try_receive() else { continue };
         let mut words = line.text().split_whitespace();
-        match (words.next(), words.next().and_then(|n| n.parse().ok())) {
+        let (command, mut rest) = (words.next(), words.clone());
+        match (command, words.next().and_then(|n| n.parse().ok())) {
+            (Some(t @ ("f" | "w" | "k")), _) => {
+                lab.draw(frame, t, &mut rest);
+                println!("hand_ok");
+            }
+            (Some("pulse"), _) => lab.pulse(&mut display, &mut rest).await,
+            (Some("pause"), n) => {
+                lab.paused = n == Some(1);
+                println!("hand_ok");
+            }
+            // Slots of 1/30 s; `flip A B N SLOTS`: N times page A, then B.
+            (Some("flip"), Some(a)) => {
+                let v = |w: Option<&str>| w.and_then(|w| w.parse::<usize>().ok()).unwrap_or(0);
+                let (b, n, slots) = (v(words.next()), v(words.next()), v(words.next()));
+                tick.reset();
+                let (mut stats, start) = (Stats::default(), Instant::now());
+                for page in [a, b].iter().cycle().take(2 * n) {
+                    load(frame, page % NAMES.len());
+                    for _ in 0..slots {
+                        tick.next().await;
+                        stats.add(display.show(frame).await.ok().flatten());
+                    }
+                }
+                let _ = display.settle(frame).await;
+                stats.print((2 * n * slots) as u32, start);
+            }
+            (Some("move"), Some(scene)) => {
+                // `move SCENE FRAMES`: 0 scrolling stripes, 1 inverting page,
+                // 2 a new page every frame. Ends on the moving picture.
+                let n = words.next().and_then(|n| n.parse().ok()).unwrap_or(30).min(1800);
+                let mut stats = Stats::default();
+                // Ticks missed by the command before must not be caught up here.
+                tick.reset();
+                let start = Instant::now();
+                for t in 0..n {
+                    tick.next().await;
+                    match scene {
+                        2 => load(frame, t % NAMES.len()),
+                        _ => {
+                            for (w, v) in frame.words_mut().iter_mut().enumerate() {
+                                let y = w * 32 / uc8253::WIDTH;
+                                let black = if scene == 0 { (y + 4 * t) % 32 < 16 } else { t % 2 == 0 };
+                                *v = if black { 0 } else { u32::MAX };
+                            }
+                        }
+                    }
+                    stats.add(display.show(frame).await.ok().flatten());
+                }
+                stats.print(n as u32, start);
+            }
+            (Some("set"), _) => {
+                let key = rest.next().unwrap_or("");
+                let v: u32 = rest.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+                match key {
+                    "clean_after" => display.engine_mut().clean_after = v,
+                    "shakes" => display.engine_mut().clean_shakes = v as u8,
+                    "boosts" => display.engine_mut().boosts = v as u8,
+                    "refill" => display.engine_mut().deepen_refill = v as u16,
+                    "pll" => lab.pll = v as u8,
+                    "frames" => display.clean_frames = v as u8,
+                    "rail" => lab.rail = v as u8,
+                    "idle" => display.idle_power_off = v as u16,
+                    "warm" => lab.warm = v,
+                    "discharge" => lab.discharge = v as u8,
+                    "tcon" => lab.tcon = v as u8,
+                    _ => println!("hand_error unknown setting"),
+                }
+                println!("hand_ok");
+            }
+            (Some("reg"), _) => {
+                let mut b = [0; 8];
+                let n = rest.zip(&mut b).map(|(w, b)| *b = u8::from_str_radix(w, 16).unwrap_or(0)).count();
+                let _ = display.wait().await;
+                println!("hand_reg ok={}", display.driver().command(b[0], &b[1..n.max(1)]).await.is_ok());
+            }
             (Some("show"), Some(n)) if n < NAMES.len() => {
                 load(frame, n);
                 let _ = display.settle(frame).await;
                 println!("hand_shown {n} {}", NAMES[n]);
             }
             (Some("count"), _) => println!("hand_count {}", NAMES.len()),
+            (Some("shake"), Some(n)) => {
+                println!("hand_shaken ok={}", display.fast_clean(frame, n as u8).await.is_ok())
+            }
             (Some("clean"), _) => println!("hand_clean ok={}", display.cleanup(frame).await.is_ok()),
             (Some("probe"), _) => {
                 println!("hand_revision {revision:?}");
-                probe::scan(&mut i2c);
-                probe::chips(&mut i2c);
+                probe::scan(&mut *i2c.lock().await);
+                probe::chips(&mut *i2c.lock().await);
             }
             (Some("selftest"), _) => {
                 // Once per start: it needs a scheduler that has done nothing.

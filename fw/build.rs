@@ -5,7 +5,10 @@ use std::{env, fs, path::Path};
 
 fn main() {
     println!("cargo:rustc-link-arg=-Tlinkall.x");
-    let dir = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("../design/screens");
+    // Panel measurements set HAND_SCREENS to a folder of pages that stay put.
+    println!("cargo:rerun-if-env-changed=HAND_SCREENS");
+    let packet = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("../design/screens");
+    let dir = env::var_os("HAND_SCREENS").map_or(packet, Into::into);
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut files: Vec<_> = fs::read_dir(&dir)
         .unwrap()

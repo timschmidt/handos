@@ -2,8 +2,9 @@
 //! would send. The same sequence on the PC and on a target must give the same
 //! lines; a difference means that the target's compiler broke the kernels.
 
+use crate::Preset;
 use crate::engine::{Engine, Plane};
-use crate::frame::{Frame, PAIR_WORDS, PAIRS};
+use crate::frame::{Frame, Image, PAIR_WORDS, PAIRS};
 
 /// Refreshes simulated per scene: enough to drive, undo and deepen.
 const REFRESHES: u32 = 60;
@@ -33,6 +34,11 @@ fn scene(frame: &mut Frame, n: u32) {
 /// planes for every refresh.
 pub fn run(engine: &mut Engine, frame: &mut Frame, mut report: impl FnMut(u32, u32, u32, u32, u32)) {
     let mut out = [0u32; 4 * PAIR_WORDS];
+    // The numbers HandOS runs with, so the compiled-in kernels are tested.
+    (engine.boosts, engine.boost_units) = (Preset::FPS30.boosts, Preset::FPS30.boost_units);
+    // Whatever the frame held before must not matter.
+    frame.clear(false);
+    frame.mark_all_changed();
     for n in 0..6 {
         scene(frame, n);
         for refresh in 0..REFRESHES {

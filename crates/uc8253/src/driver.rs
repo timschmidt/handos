@@ -274,6 +274,9 @@ where
         // RES=00 (overridden by TRES), REG=1 (register LUT), KW mode,
         // UD=0 (bottom-up, guard lines last, see GUARD_ROWS), SHL, booster on.
         self.command(0x00, &[0x37, 0x0d]).await?;
+        let rail = waveform.rail;
+        self.command(0x01, &[0x03, 0x10, rail, rail, 0x0d]).await?;
+        self.command(0xe3, &[waveform.discharge]).await?;
         self.command(0x61, &[240, (SCAN_ROWS >> 8) as u8, SCAN_ROWS as u8]).await?;
         self.command(0x30, &[waveform.pll]).await?;
         self.command(0x60, &[waveform.tcon]).await?;
@@ -301,7 +304,7 @@ where
     }
 
     /// Replace the LUTs while staying in fast mode (for example to change
-    /// the pulse length). PLL, TCON and VCOM settings are not rewritten.
+    /// the pulse length). PLL, TCON, rail and VCOM settings are not rewritten.
     /// Must not be called while a refresh is running.
     pub async fn load_luts(&mut self, waveform: &FastWaveform) -> Result<(), Error<SPI::Error>> {
         if !matches!(self.mode, Mode::Fast(_)) {

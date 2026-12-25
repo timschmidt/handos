@@ -28,6 +28,27 @@ pub const VCOM_HIGH: u8 = 0b01;
 /// VCOM level: VSL + VCOM_DC.
 pub const VCOM_LOW: u8 = 0b10;
 
+/// PLL code of every fast waveform: 160 Hz. Each gate line then stays open
+/// 30 % longer than at 200 Hz (the non-overlap times are fixed), so pixels
+/// settle, and a drive refresh of 2 + 2 frames still takes 25 ms.
+pub const PLL: u8 = 27;
+
+/// Source rail code of every fast waveform: ±10 V.
+///
+/// At the controller's default ±15 V the gate supply (±20 V) collapses while
+/// a page changes. Gates then neither open nor close fully: black pixels
+/// that only hold leak toward the white level of their column and fade, and
+/// black drive gets weaker. ±10 V keeps the supply up, blackens as fast and
+/// leaves held pixels alone.
+pub const RAIL: u8 = 0x26;
+
+/// Source discharge time of every fast waveform: 4 × 650 ns (RE3h).
+///
+/// Between two gate lines each source line is first shorted to ground.
+/// Without it a held pixel keeps part of the level of the row scanned next
+/// to it, so black beside whitening rows fades.
+pub const DISCHARGE: u8 = 0x04;
+
 /// Error building a waveform.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LutError {
@@ -37,6 +58,8 @@ pub enum LutError {
     Pll,
     /// VCOM_DC code out of range (0..=0x64, −0.1 V..−10.1 V).
     Vcom,
+    /// Source rail code out of range (0..=0x3f, ±2.4 V..±15 V).
+    Rail,
 }
 
 /// One LUT phase.
@@ -57,17 +80,17 @@ pub struct Phase {
 impl Phase {
     const NONE: Phase = Phase { frames: 0, vcom: 0, black: 0, white: 0, hold: 0 };
 
-    /// VCOM at DC; black/white driven with ±15 V; held pixels grounded.
+    /// VCOM at DC; black/white driven to the rails; held pixels grounded.
     pub const fn dc(frames: u8) -> Self {
         Phase { frames, vcom: VCOM_DC, black: SRC_VSH, white: SRC_VSL, hold: SRC_GND }
     }
 
-    /// VCOM at VSL: black-driven pixels see about +30 V, everything else ~0 V.
+    /// VCOM at VSL: black-driven pixels see twice VSH, everything else ~0 V.
     pub const fn boost_black(frames: u8) -> Self {
         Phase { frames, vcom: VCOM_LOW, black: SRC_VSH, white: SRC_VSL, hold: SRC_VSL }
     }
 
-    /// VCOM at VSH: white-driven pixels see about −30 V, everything else ~0 V.
+    /// VCOM at VSH: white-driven pixels see twice VSL, everything else ~0 V.
     pub const fn boost_white(frames: u8) -> Self {
         Phase { frames, vcom: VCOM_HIGH, black: SRC_VSH, white: SRC_VSL, hold: SRC_VSH }
     }
@@ -76,11 +99,11 @@ impl Phase {
 /// Fast-mode waveform parameters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FastWaveform {
-    /// PLL frame-rate code (R30h); 31 = 200 Hz.
+    /// PLL frame-rate code (R30h), see [`pll_hz`] and [`PLL`].
     pub pll: u8,
     /// TCON (R60h) gate/source non-overlap. 0x00 is the shortest (2.6 µs
-    /// each), which leaves enough gate-on time per line at 200 Hz; the
-    /// default 0x22 does not.
+    /// each), which leaves the longest gate-on time per line; the default
+    /// 0x22 leaves almost none above 150 Hz.
     pub tcon: u8,
     /// Phases in execution order.
     pub phases: [Phase; 4],
@@ -89,11 +112,17 @@ pub struct FastWaveform {
     /// hold its documented 0 on this panel: held pixels then darken on every
     /// scan. Code 0 (−0.1 V) is the measured hold-neutral setting.
     pub vdcs: Option<u8>,
+    /// Source rails: VSH and VSL codes of R01h, ±(2.4 + 0.2 × code) V. Both
+    /// are the same, or equal pulses would not balance. See [`RAIL`].
+    pub rail: u8,
+    /// RE3h: source (low four bits) and VCOM (high) discharge width at a
+    /// level change. See [`DISCHARGE`].
+    pub discharge: u8,
 }
 
 impl Default for FastWaveform {
     fn default() -> Self {
-        Self::dc(31, 3)
+        Self::dc(PLL, 2)
     }
 }
 
@@ -119,15 +148,22 @@ pub struct LutSet {
 impl FastWaveform {
     /// Single DC phase of `frames` frames.
     pub const fn dc(pll: u8, frames: u8) -> Self {
-        Self { pll, tcon: 0x00, phases: [Phase::dc(frames), Phase::NONE, Phase::NONE, Phase::NONE], vdcs: Some(0) }
+        Self {
+            pll,
+            tcon: 0x00,
+            phases: [Phase::dc(frames), Phase::NONE, Phase::NONE, Phase::NONE],
+            vdcs: Some(0),
+            rail: RAIL,
+            discharge: DISCHARGE,
+        }
     }
 
     /// Deepening waveform: `boost` frames with VCOM at the low rail (black
-    /// pixels see ≈30 V, all others 0 V), then `close` frames with VCOM back
-    /// at VCOM_DC where black pixels get a normal +15 V pulse and all others
+    /// pixels see twice VSH, all others 0 V), then `close` frames with VCOM back
+    /// at VCOM_DC where black pixels get a normal VSH pulse and all others
     /// 0 V. The closing frames also bring VCOM back while the gates still
     /// scan, which keeps white undisturbed. Black receives `2 * boost +
-    /// close` frames of 15 V-equivalent drive. Use only with a full-panel
+    /// close` frames of normal drive. Use only with a full-panel
     /// scan window.
     pub const fn deepen(pll: u8, boost: u8, close: u8) -> Self {
         Self {
@@ -140,19 +176,20 @@ impl FastWaveform {
                 Phase::NONE,
             ],
             vdcs: Some(0),
+            rail: RAIL,
+            discharge: DISCHARGE,
         }
     }
 
     /// Clean ("shake") waveform at VCOM_DC: white-driven pixels get
-    /// `frames / 2` frames of +15 V, then twice as many of −15 V, then
-    /// `frames / 2` of +15 V again; black-driven pixels the mirror image;
+    /// `frames / 2` frames of VSH, then twice as many of VSL, then
+    /// `frames / 2` of VSH again; black-driven pixels the mirror image;
     /// held pixels nothing. Exactly DC balanced. Repeated, it erases the
     /// ghosts that sustained partial motion leaves on white (see
     /// [`FastDisplay::fast_clean`](crate::FastDisplay::fast_clean)).
     /// Whitening acts about three times faster than darkening, so a shake
-    /// that ends on its whitening half leaves white about 8 camera codes
-    /// whiter than a factory refresh; the closing darkening quarter ends it
-    /// within a code of it.
+    /// that ends on its whitening half leaves white clearly whiter than a
+    /// factory refresh; the closing darkening quarter reduces that.
     pub const fn shake(pll: u8, frames: u8) -> Self {
         let a = if frames < 2 { 1 } else { frames / 2 };
         let darken = Phase { frames: a, vcom: VCOM_DC, black: SRC_VSL, white: SRC_VSH, hold: SRC_GND };
@@ -166,11 +203,13 @@ impl FastWaveform {
                 Phase::NONE,
             ],
             vdcs: Some(0),
+            rail: RAIL,
+            discharge: DISCHARGE,
         }
     }
 
     /// Undo waveform at VCOM_DC: a normal pulse of `pulse` frames (black
-    /// +15 V, white −15 V), then `extra` more frames of −15 V for white only.
+    /// VSH, white VSL), then `extra` more frames of VSL for white only.
     /// With `pulse + extra` equal to a boost's drive in frames, white-driven
     /// pixels give exactly one boost back while black-driven pixels take one
     /// normal step.
@@ -185,17 +224,21 @@ impl FastWaveform {
                 Phase::NONE,
             ],
             vdcs: Some(0),
+            rail: RAIL,
+            discharge: DISCHARGE,
         }
     }
 
-    /// Boosted (VCOM swing) waveform: `black` frames of +30 V black drive,
-    /// then `white` frames of −30 V white drive.
+    /// Boosted (VCOM swing) waveform: `black` frames of 2 × VSH black drive,
+    /// then `white` frames of 2 × VSL white drive.
     pub const fn boost(pll: u8, black: u8, white: u8) -> Self {
         Self {
             pll,
             tcon: 0x00,
             phases: [Phase::boost_black(black), Phase::boost_white(white), Phase::NONE, Phase::NONE],
             vdcs: Some(0),
+            rail: RAIL,
+            discharge: DISCHARGE,
         }
     }
 
@@ -214,6 +257,9 @@ impl FastWaveform {
         }
         if self.vdcs.is_some_and(|v| v > 0x64) {
             return Err(LutError::Vcom);
+        }
+        if self.rail > 0x3f {
+            return Err(LutError::Rail);
         }
         Ok(())
     }
@@ -269,10 +315,10 @@ mod tests {
     fn encodes_single_phase_tables() {
         let w = FastWaveform::default();
         let l = w.luts().unwrap();
-        assert_eq!(&l.ww[..7], &[1, 0x83, 0, 0, 0, 1, 0]);
-        assert_eq!(&l.kk[..7], &[1, 0x43, 0, 0, 0, 1, 0]);
-        assert_eq!(&l.kw[..7], &[1, 0x03, 0, 0, 0, 1, 0]);
-        assert_eq!(&l.vcom[..7], &[1, 0x03, 0, 0, 0, 1, 0]);
+        assert_eq!(&l.ww[..7], &[1, 0x82, 0, 0, 0, 1, 0]);
+        assert_eq!(&l.kk[..7], &[1, 0x42, 0, 0, 0, 1, 0]);
+        assert_eq!(&l.kw[..7], &[1, 0x02, 0, 0, 0, 1, 0]);
+        assert_eq!(&l.vcom[..7], &[1, 0x02, 0, 0, 0, 1, 0]);
         assert!(l.ww[7..].iter().all(|&b| b == 0));
         assert_eq!(pll_hz(31), 200);
         assert_eq!(pll_hz(19), 100);
@@ -315,7 +361,7 @@ mod tests {
                 black += i32::from(p.frames) * volts(p.black);
             }
             assert_eq!((white, black), (0, 0), "frames {frames}");
-            // White-driven pixels close on a darkening (+15 V) quarter.
+            // White-driven pixels close on a darkening (VSH) quarter.
             assert_eq!(w.phases[2].white, SRC_VSH);
             assert!(w.luts().is_ok());
         }

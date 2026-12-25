@@ -7,7 +7,7 @@
   bench.py screens OUT.png N...    show screens, photograph them, tile the
                                    straightened panel pictures (needs Pillow)
 
-Only one instance runs at a time (lock file). Pictures are written where you
+Instances wait for each other (lock file). Pictures are written where you
 say and nowhere else.
 """
 import fcntl
@@ -18,14 +18,16 @@ import sys
 import termios
 import time
 import tty
+from pathlib import Path
 
 PORT = os.environ.get("HAND_PORT", "/dev/ttyACM0")
 CAMERA = os.environ.get("HAND_CAMERA", "/dev/video0")
+SCREENS = Path(__file__).resolve().parent.parent / "design/screens"
 
 
 def lock():
     f = open("/tmp/handos-bench.lock", "w")
-    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    fcntl.flock(f, fcntl.LOCK_EX)
     return f
 
 
@@ -90,8 +92,9 @@ def screens(out, numbers):
     from PIL import Image
     with tempfile.TemporaryDirectory() as d:
         shot = os.path.join(d, "shot.jpg")
-        # Screen 17 (18-alarm) is black to every edge.
-        talk("show 17", 8, "hand_shown")
+        # 18-alarm is black to every edge. Screens are numbered by file name.
+        names = sorted(p.stem for p in SCREENS.glob("*.png"))
+        talk(f"show {names.index('18-alarm')}", 8, "hand_shown")
         snap(shot)
         c = corners(shot)
         tiles = []

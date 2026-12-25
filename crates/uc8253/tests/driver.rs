@@ -145,15 +145,19 @@ fn fast_mode_programs_registers_and_luts() {
     block_on(d.enter_fast(&FastWaveform::default())).unwrap();
     let log = &bus.0.borrow().log;
     let cmds: Vec<u8> = log.iter().map(|(c, _)| *c).collect();
-    assert_eq!(cmds, [0x00, 0x00, 0x61, 0x30, 0x60, 0x82, 0x50, 0x20, 0x21, 0x22, 0x23, 0x24, 0x04]);
+    assert_eq!(cmds, [0x00, 0x00, 0x01, 0xe3, 0x61, 0x30, 0x60, 0x82, 0x50, 0x20, 0x21, 0x22, 0x23, 0x24, 0x04]);
     assert_eq!(log[1].1, [0x37, 0x0d]);
-    assert_eq!(log[2].1, [240, 0x01, 0xe0]); // 320 rows + 160 guard lines
-    assert_eq!(log[3].1, [31]);
-    assert_eq!(log[4].1, [0x00]);
-    assert_eq!(log[5].1, [0x00]); // VCOM_DC code 0 (-0.1 V) written explicitly
-    assert_eq!(log[6].1, [0x57]);
-    assert_eq!(log[7].1.len(), 56);
-    assert_eq!(log[8].1.len(), 42);
+    // Rails of +10 V and -10 V, and the source lines discharged between
+    // rows: with the controller's defaults, black that only holds fades.
+    assert_eq!(log[2].1, [0x03, 0x10, 0x26, 0x26, 0x0d]);
+    assert_eq!(log[3].1, [0x04]);
+    assert_eq!(log[4].1, [240, 0x01, 0xe0]); // 320 rows + 160 guard lines
+    assert_eq!(log[5].1, [27]); // 160 Hz
+    assert_eq!(log[6].1, [0x00]);
+    assert_eq!(log[7].1, [0x00]); // VCOM_DC code 0 (-0.1 V) written explicitly
+    assert_eq!(log[8].1, [0x57]);
+    assert_eq!(log[9].1.len(), 56);
+    assert_eq!(log[10].1.len(), 42);
 }
 
 #[test]
@@ -202,7 +206,7 @@ fn fast_display_drives_deepens_flushes_and_sleeps() {
     assert_eq!(commands(&bus), [0x90, 0x12]);
     assert_eq!(bus.0.borrow().log[0].1, [0, (9 << 3) | 7, 0x01, 114, 0x01, 123, 0]);
     block_on(disp.settle(&mut *f)).unwrap();
-    // 21 rungs, then 10 boosted refreshes with the boost LUTs.
+    // 21 rungs, then 8 boosted refreshes with the boost LUTs.
     bus.0.borrow_mut().log.clear();
     let mut deepen = 0;
     while let Some(u) = block_on(disp.show(&mut *f)).unwrap() {
@@ -210,9 +214,9 @@ fn fast_display_drives_deepens_flushes_and_sleeps() {
         assert_eq!((u.rows, u.cols), ((0, 319), (0, 29)));
         deepen += 1;
     }
-    assert_eq!(deepen, 10);
+    assert_eq!(deepen, 8);
     assert_eq!(count(&bus, 0x20), 1); // boost LUT loaded once
-    assert_eq!(disp.engine().boosts_of(16, 100), 10);
+    assert_eq!(disp.engine().boosts_of(16, 100), 8);
     // The first idle call cleaned the boost codes; later ones do nothing
     // until the idle power-off.
     bus.0.borrow_mut().log.clear();
@@ -228,7 +232,7 @@ fn fast_display_drives_deepens_flushes_and_sleeps() {
     assert_eq!(commands(&bus), [0x02]);
     // A change wakes it with PON alone (registers, LUTs and RAM were kept),
     // rewriting only the changed pairs; the deep pixels first give their
-    // 10 boosts back.
+    // 8 boosts back.
     bus.0.borrow_mut().log.clear();
     f.fill_rect(16, 100, 40, 10, false);
     let u = block_on(disp.show(&mut *f)).unwrap().unwrap();
@@ -239,7 +243,7 @@ fn fast_display_drives_deepens_flushes_and_sleeps() {
     while block_on(disp.show(&mut *f)).unwrap().is_some() {
         n += 1;
     }
-    assert_eq!(n, 10 + 21);
+    assert_eq!(n, 8 + 21);
 }
 
 #[test]
@@ -252,7 +256,7 @@ fn gray_frame_and_presets() {
     block_on(disp.cleanup(&mut *g)).unwrap();
     assert_eq!(disp.engine().charge(5, 5), Preset::FPS30.ladder.dark);
     block_on(disp.set_preset(Preset::FPS15, &mut *g)).unwrap();
-    assert_eq!(disp.pulse(), 9);
+    assert_eq!(disp.pulse(), 7);
     block_on(disp.settle(&mut *g)).unwrap();
     assert_eq!(disp.engine().charge(5, 5), Preset::FPS15.ladder.dark);
 }
@@ -288,4 +292,56 @@ fn driver_ram_within_48k() {
     let display = core::mem::size_of::<FastDisplay<'static, Shared, Dc, Busy, NoDelay>>();
     println!("engine {engine} B, display {display} B, total {} B", engine + display);
     assert!(engine + display <= 48 * 1024, "{} B", engine + display);
+}
+
+/// Net drive of one refresh in volt-frames, read from the bytes sent to the
+/// controller: the rails from R01h, the levels and frame counts from the LUTs.
+/// Order: white-driven, black-driven and held pixels.
+fn net_drive(log: &[(u8, Vec<u8>)]) -> [i32; 3] {
+    let last = |cmd: u8| &log.iter().rev().find(|(c, _)| *c == cmd).unwrap().1;
+    let (vsh, vsl) = (24 + 2 * i32::from(last(0x01)[2]), 24 + 2 * i32::from(last(0x01)[3]));
+    let level = |b: u8| [0, vsh, -vsl, i32::MAX][usize::from(b >> 6)];
+    let vcom = last(0x20);
+    [0x21, 0x24, 0x22].map(|cmd| {
+        let lut = last(cmd);
+        (1..5).map(|i| i32::from(lut[i] & 63) * (level(lut[i]) - level(vcom[i]))).sum()
+    })
+}
+
+/// Every pixel's charge must equal what the controller was told to give it:
+/// a boost and its undo cancel exactly, a clean gives nothing, held pixels
+/// get nothing, for every preset.
+#[test]
+fn every_refresh_kind_balances_in_volts() {
+    for preset in [Preset::FPS30, Preset::FPS20, Preset::FPS15] {
+        let (bus, d) = setup();
+        let mut engine = Box::new(Engine::new(preset.ladder));
+        let mut disp = FastDisplay::new(d, &mut engine, preset);
+        let mut f = Box::new(Frame::white());
+        block_on(disp.full_refresh(&mut *f)).unwrap();
+        disp.engine_mut().clean_after = 1;
+        let mut seen = [None; 4];
+        for black in [true, false] {
+            f.clear(black);
+            while let Some(u) = block_on(disp.show(&mut *f)).unwrap() {
+                let net = net_drive(&bus.0.borrow().log);
+                assert_eq!(*seen[u.kind as usize].get_or_insert(net), net);
+            }
+        }
+        let pulse = i32::from(preset.pulse) * 100;
+        let boost = i32::from(preset.boost_units) * pulse;
+        assert_eq!(seen[Kind::Drive as usize], Some([-pulse, pulse, 0]));
+        assert_eq!(seen[Kind::Deepen as usize], Some([0, boost, 0]));
+        assert_eq!(seen[Kind::Undo as usize], Some([-boost, pulse, 0]));
+        assert_eq!(seen[Kind::Clean as usize], Some([0, 0, 0]));
+    }
+}
+
+/// A frame slot holds the refresh and a full upload of both planes (4 ms at
+/// 40 MHz, 5 ms with encoding and commands).
+#[test]
+fn presets_fit_their_frame_slots() {
+    for (preset, slot_us) in [(Preset::FPS30, 33_333), (Preset::FPS20, 50_000), (Preset::FPS15, 66_666)] {
+        assert!(preset.refresh_us() + 5_000 <= slot_us, "{} us", preset.refresh_us());
+    }
 }

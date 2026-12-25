@@ -994,9 +994,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-board"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "embedded-hal 1.0.0",
+ "embedded-hal-async",
+ "embedded-io-async 0.7.0",
+ "hand-ui",
+]
+
+[[package]]
+name = "hand-ui"
+version = "0.1.0"
+
+[[package]]
 name = "handos-fw"
 version = "0.1.0"
 dependencies = [
+ "embassy-embedded-hal",
  "embassy-executor",
  "embassy-sync 0.8.0",
  "embassy-time",
@@ -1006,6 +1022,7 @@ dependencies = [
  "esp-hal",
  "esp-println",
  "esp-rtos",
+ "hand-board",
  "png",
  "static_cell",
  "uc8253",

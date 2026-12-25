@@ -11,7 +11,7 @@ The design packet is part of this plan: [`design/`](../design/) (open `index.htm
 - **One radio, one mesh at a time.** The SX1262 listens to one modulation at once, so MeshCore, Reticulum and Meshtastic cannot be heard together. The owner picks the active network. Reticulum can also run over Wi-Fi at the same time as another network uses LoRa.
 - **The two T-Deck Pro models differ.** The 4G modem and the audio DAC share the same pins, so a device has cellular or sound output, never both. HandOS detects which.
 - **The bench unit is a V1.1 board.** The first firmware runs on it and finds its chips. Most other hardware facts still come from the vendor's V1.0 schematic and source code; display figures come from the driver project's measurements.
-- **The display driver has a defect.** Black that stays black across a page change fades. The cause is narrowed down in `docs/STATUS.md`; package 1.4 fixes it before the interface is built on top.
+- **The display driver had a defect, now fixed.** Black that stayed black across a page change faded. `docs/STATUS.md` has the cause and the figures.
 
 ## Decisions (settled 2026-12-24)
 

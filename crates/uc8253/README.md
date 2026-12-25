@@ -3,8 +3,8 @@
 This is an async, `no_std`, allocation-free driver for the UC8253 controller and
 the GDEQ031T10 3.1" 240×320 panel. It is written against `embedded-hal` 1.0
 and `embedded-hal-async` (`SpiDevice`, `OutputPin`, `InputPin + Wait`,
-`DelayNs`), so it runs under embassy on any HAL. The demo firmware in
-[`firmware-fast/`](../../firmware-fast) uses esp-hal and esp-rtos.
+`DelayNs`), so it runs under embassy on any HAL. HandOS (`fw/`) uses it with esp-hal and
+esp-rtos.
 
 * **30 FPS sustained**, full screen, with no flashing. Each frame is one short
   refresh that moves every changed pixel one step toward its target.
@@ -17,8 +17,13 @@ and `embedded-hal-async` (`SpiDevice`, `OutputPin`, `InputPin + Wait`,
   can still end darker than levels reached from white (measured at night;
   see FAST_MODE.md, "Grayscale").
 * **DC balanced** for any content, by construction (host-tested).
-* **Automatic clean**: after sustained motion, or a deepened page turned
-  white, the engine shakes white pixels in balanced pulses once the image
+* **Black that stays, stays black.** Source rails of ±10 V instead of the
+  controller's ±15 V keep its gate supply from collapsing, and the source
+  lines are discharged between rows; otherwise black that only holds while
+  its neighbours change fades with every page (`lut::RAIL`,
+  `lut::DISCHARGE`).
+* **Automatic clean**: after sustained motion or several page changes the
+  engine shakes white pixels in balanced pulses once the image
   settles (0.6 s, no black flash), erasing the ghosts that fast updates
   leave. `fast_clean` does the same on demand.
 * Frame-rate presets for 15, 20 and 30 FPS, and rotation.
@@ -27,13 +32,13 @@ and `embedded-hal-async` (`SpiDevice`, `OutputPin`, `InputPin + Wait`,
 * **No heap.** The driver needs 47.9 KiB (49,100 bytes) in total: 48,660
   bytes for the scheduler, which should go in a `static`, plus 440 bytes in
   the display struct. Planning any 1-bit refresh takes at most 1.41 ms on
-  the ESP32-S3 (a full-screen inversion 1.03 ms) and a small change under
+  the ESP32-S3 (a full-screen inversion 1.08 ms) and a small change under
   0.1 ms, overlapped with the refresh in flight. Gray images run their
   black-and-white row pairs through the same 1-bit kernels. An unchanged
   image costs no CPU time.
 
-Measurements are in [docs/FAST_MODE.md](../../docs/FAST_MODE.md). Every
-parameter is explained in [docs/TUNING.md](../../docs/TUNING.md).
+Older measurements, taken at ±15 V, are in the driver's original repository
+(docs/FAST_MODE.md), and so is a guide to every parameter (docs/TUNING.md).
 
 ## Wiring (T-Deck Pro)
 
@@ -209,11 +214,10 @@ by one pulse until they next change.
 ## Ghosts after long animation
 
 Sustained partial motion, smooth scrolling above all, leaves pixels that
-last reversed from black slightly gray, and so does a deepened page turned
-white. The engine handles this by itself: once enough motion has
+last reversed from black slightly gray. The engine handles this by itself: once enough motion has
 accumulated (`Engine::clean_after`, by default about 10 s of full-screen
-motion or one deepened page turned white), the next settled image gets 8
-balanced +15 V / −15 V shakes of its white pixels (0.6 s, with a mild
+motion or six to eight page changes), the next settled image gets 8
+balanced +10 V / −10 V shakes of its white pixels (0.6 s, with a mild
 dimming of white) before deepening resumes. A new frame interrupts the
 clean. To clean at a moment of your choosing, for example on a page change,
 call `display.fast_clean(frame, 8).await?`. To disable the automatic clean,
@@ -248,6 +252,9 @@ and `commit` accounts for it.
   misses: in a microbenchmark, the first run of straight-line code from
   flash took 30–90 times longer than later runs. The steady-state cost is
   the same.
+  It takes 58 KiB: only 1-bit images at the 30 FPS preset's black rung and
+  boosts (21 and 8) have kernels there. Gray images and other presets run
+  the same code generically from flash.
 
 ## Tests
 

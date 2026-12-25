@@ -28,9 +28,9 @@
 //!
 //! # Deepening
 //!
-//! Short pulses leave black at about 77 % of the factory black. Once nothing
+//! Short pulses leave black at 60 to 70 % of the factory black. Once nothing
 //! needs drive, settled black pixels get *boosts*: full-panel refreshes with
-//! VCOM swung to the low rail ([`Kind::Deepen`]), which give them ≈30 V and
+//! VCOM swung to the low rail ([`Kind::Deepen`]), which give them ≈20 V and
 //! every other pixel 0 V. A boost is worth [`Engine::boost_units`] pulses and
 //! is recorded in the pixel's own charge: `c = black + k` means black plus
 //! `k` boosts, up to [`MAX_CHARGE`]. A deep pixel that must leave black first
@@ -212,12 +212,10 @@ pub struct Engine {
     /// [`clean_shakes`](Self::clean_shakes) [`Kind::Clean`] refreshes;
     /// 0 = never. Motion counts the row pairs of every Drive refresh, and
     /// [`UNDO_MOTION`] for each row pair that finishes giving boosts back
-    /// (Undo). Sustained
-    /// partial motion leaves pixels that last reversed from black visibly
-    /// gray although their drive balances, and so does a deepened page
-    /// turned white; the shakes make white uniform again. The default,
-    /// 48,000, is about 10 s of full-screen motion at 30 FPS, or one
-    /// deepened page spanning 100 row pairs turned white.
+    /// (Undo). Sustained motion leaves white slightly dark (11 % of the
+    /// black-to-white span after 30 s of scrolling) although its drive
+    /// balances; the shakes bring it back. The default, 48,000, is about
+    /// 10 s of full-screen motion at 30 FPS or six to eight page changes.
     pub clean_after: u32,
     /// Clean refreshes per automatic clean.
     pub clean_shakes: u8,
@@ -1747,16 +1745,19 @@ impl Consts {
 }
 
 /// Motion ([`Engine::clean_after`]) counted for each row pair whose deep
-/// pixels have given all their boosts back. A deepened page turned white
-/// leaves a retention ghost about as strong as 10 s of full-screen motion:
-/// a page spanning 100 of the 160 row pairs counts 100 × 480 = 48,000.
-pub const UNDO_MOTION: u32 = 480;
+/// pixels have given all their boosts back. With 10 V rails a black page
+/// turned white leaves a ghost of about 0.6 % of the black-to-white span,
+/// and 8 shakes overshoot it by 1 % the other way, so a page change counts
+/// little: about 8,000 with its drive, a clean every six to eight changes.
+pub const UNDO_MOTION: u32 = 48;
 
-/// Black rungs the 1-bit deep kernels are compiled for (the presets'); any
-/// other rung uses the generic instance (`K` = 0), which reads the planes
-/// from [`Consts`]. With the rung known at compile time, comparing a charge
-/// against black folds to a few instructions per bit-plane.
-const SPECIAL_BLACK: [u8; 3] = [21, 12, 8];
+/// Black rung the 1-bit kernels are compiled for: the 30 FPS preset's. Any
+/// other rung uses the generic instances (`K` = 0), which read the planes
+/// from memory and run from flash even with the `iram` feature: they are a
+/// few times slower, and slower frame rates have the time. With the rung
+/// known at compile time, comparing a charge against black folds to a few
+/// instructions per bit-plane.
+const HOT_BLACK: u8 = 21;
 
 /// Planes of black, black − 1 and black + 1 for instance `K`.
 #[inline(always)]
@@ -1769,20 +1770,11 @@ fn black_planes<const K: u8>(k: &Consts) -> ([u32; 5], [u32; 5], [u32; 5]) {
 }
 
 /// Evaluate `$e` with the const `$k` set to the black rung `$black` if it
-/// is one of [`SPECIAL_BLACK`] and the image is 1-bit, else to 0.
+/// is [`HOT_BLACK`] and the image is 1-bit, else to 0.
 macro_rules! by_black {
     ($gray:expr, $black:expr, $k:ident => $e:expr) => {
-        if $gray {
-            const $k: u8 = 0;
-            $e
-        } else if $black == SPECIAL_BLACK[0] {
-            const $k: u8 = SPECIAL_BLACK[0];
-            $e
-        } else if $black == SPECIAL_BLACK[1] {
-            const $k: u8 = SPECIAL_BLACK[1];
-            $e
-        } else if $black == SPECIAL_BLACK[2] {
-            const $k: u8 = SPECIAL_BLACK[2];
+        if !$gray && $black == HOT_BLACK {
+            const $k: u8 = HOT_BLACK;
             $e
         } else {
             const $k: u8 = 0;
@@ -1792,30 +1784,18 @@ macro_rules! by_black {
 }
 use by_black;
 
-/// Boost limits (charges) the 1-bit deepening kernels are compiled for: each
-/// preset's black rung plus the default 10 boosts.
-const SPECIAL_LIMIT: [u8; 3] = [31, 22, 18];
+/// Boost limit (charge) the 1-bit deepening kernels are compiled for: the
+/// 30 FPS preset's black rung plus its 8 boosts.
+const HOT_LIMIT: u8 = 29;
 
 /// Evaluate `$e` with the consts `$k` and `$l` set to the black rung and
-/// the boost limit if they are a preset's pair (see [`SPECIAL_LIMIT`]) and
+/// the boost limit if they are the 30 FPS preset's (see [`HOT_LIMIT`]) and
 /// the image is 1-bit, else both to 0 (generic).
 macro_rules! by_limit {
     ($gray:expr, $black:expr, $limit:expr, $k:ident, $l:ident => $e:expr) => {
-        if $gray {
-            const $k: u8 = 0;
-            const $l: u8 = 0;
-            $e
-        } else if ($black, $limit) == (SPECIAL_BLACK[0], SPECIAL_LIMIT[0]) {
-            const $k: u8 = SPECIAL_BLACK[0];
-            const $l: u8 = SPECIAL_LIMIT[0];
-            $e
-        } else if ($black, $limit) == (SPECIAL_BLACK[1], SPECIAL_LIMIT[1]) {
-            const $k: u8 = SPECIAL_BLACK[1];
-            const $l: u8 = SPECIAL_LIMIT[1];
-            $e
-        } else if ($black, $limit) == (SPECIAL_BLACK[2], SPECIAL_LIMIT[2]) {
-            const $k: u8 = SPECIAL_BLACK[2];
-            const $l: u8 = SPECIAL_LIMIT[2];
+        if !$gray && ($black, $limit) == (HOT_BLACK, HOT_LIMIT) {
+            const $k: u8 = HOT_BLACK;
+            const $l: u8 = HOT_LIMIT;
             $e
         } else {
             const $k: u8 = 0;
@@ -1859,7 +1839,6 @@ fn mode_codes<const GRAY: bool, const M: u8, const K: u8>(k: &Consts, c: &[u32; 
 /// Codes of one row pair under mode `M` (rows swapped with `REV`; gray
 /// images are always written unswapped).
 #[inline(never)]
-#[cfg_attr(feature = "iram", unsafe(link_section = ".rwtext"))]
 fn encode_mode<const GRAY: bool, const REV: bool, const M: u8, const K: u8>(
     k: &Consts,
     image: &impl Image,
@@ -1904,7 +1883,6 @@ fn encode_mode<const GRAY: bool, const REV: bool, const M: u8, const K: u8>(
 /// pair's state after the step (as [`Engine::scan_pair`] would find it).
 /// 1-bit images use [`step_mode`].
 #[inline(never)]
-#[cfg_attr(feature = "iram", unsafe(link_section = ".rwtext"))]
 fn commit_gray<const M: u8>(
     k: &Consts,
     image: &impl Image,
@@ -1957,7 +1935,6 @@ fn commit_gray<const M: u8>(
 /// writes the pair's NEW codes (taken before the step, rows unswapped) into
 /// `out`.
 #[inline(never)]
-#[cfg_attr(feature = "iram", unsafe(link_section = ".rwtext"))]
 fn boost_gray<const NEW: bool, const K: u8, const L: u8>(
     kmask: &[u32; 5],
     klimit: &[u32; 5],
@@ -2572,6 +2549,32 @@ fn flat_moving<const K: u8>(kmask: &[u32; 5], image: &impl Image, w0: usize, c: 
 #[inline(never)]
 #[cfg_attr(feature = "iram", unsafe(link_section = ".rwtext"))]
 fn boost_scan<const GRAY: bool, const K: u8, const L: u8>(
+    kmask: &[u32; 5],
+    klimit: &[u32; 5],
+    image: &impl Image,
+    w0: usize,
+    c: &[[u32; 5]; PAIR_WORDS],
+) -> bool {
+    if K == 0 {
+        return boost_scan_flash::<GRAY>(kmask, klimit, image, w0, c);
+    }
+    boost_scan_body::<GRAY, K, L>(kmask, klimit, image, w0, c)
+}
+
+/// [`boost_scan`] for the generic instance, kept out of IRAM.
+#[inline(never)]
+fn boost_scan_flash<const GRAY: bool>(
+    kmask: &[u32; 5],
+    klimit: &[u32; 5],
+    image: &impl Image,
+    w0: usize,
+    c: &[[u32; 5]; PAIR_WORDS],
+) -> bool {
+    boost_scan_body::<GRAY, 0, 0>(kmask, klimit, image, w0, c)
+}
+
+#[inline(always)]
+fn boost_scan_body<const GRAY: bool, const K: u8, const L: u8>(
     kmask: &[u32; 5],
     klimit: &[u32; 5],
     image: &impl Image,
