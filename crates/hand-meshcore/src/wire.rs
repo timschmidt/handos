@@ -4,7 +4,7 @@ use crate::crypto::{PublicKey, hash};
 
 pub const MAX_PACKET: usize = 255;
 pub(crate) const MAX_PAYLOAD: usize = 184;
-const MAX_PATH: usize = 64;
+pub(crate) const MAX_PATH: usize = 64;
 
 /// Payload types.
 pub(crate) mod kind {

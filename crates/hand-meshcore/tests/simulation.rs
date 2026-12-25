@@ -123,8 +123,8 @@ fn broken_path_is_replaced() {
     assert_eq!(way.repeaters().map(|h| h[0]).collect::<Vec<_>>(), [0xA1, 0xC3]);
 }
 
-/// With 15 % of all receptions lost besides the collisions, a text may fail, but what is shown is never doubled and never wrong, and "delivered"
-/// is always true.
+/// With 15 % of all receptions lost besides the collisions, a text may fail, but what is shown is never doubled and
+/// never wrong, and "delivered" is always true.
 ///
 /// What can be expected: over three hops there and three back, one try gets through with 0.85^6 = 38 %, and one of four
 /// tries with 85 %, before collisions.
@@ -262,7 +262,7 @@ fn full_tables_keep_what_matters() {
     for i in 0..40u8 {
         let mut contact = Contact::new(PublicKey([i + 1; 32]), "old", Kind::Repeater);
         contact.heard = i as u32;
-        contact.favourite = i % 4 == 0;
+        (contact.favourite, contact.lasting) = (i % 4 == 0, false);
         assert!(ann.node.add_contact(contact).is_some());
     }
     let kept: Vec<_> = ann.node.contacts().map(|(_, c)| c.heard).collect();

@@ -3,10 +3,10 @@ use zeroize::Zeroize;
 
 use crate::advert::{About, MAX_DATA};
 use crate::crypto::{Identity, PublicKey, hash, open, region_code, sealed_len};
-use crate::model::{self, Address, Kind, Name, Network, Position, Signal};
+use crate::model::{self, Address, Freshness, Kind, Name, Network, Position, Signal};
 use crate::request::Request;
 use crate::text::{MAX_TEXT, padded};
-use crate::wire::{MAX_PACKET, MAX_PAYLOAD, Packet, Path, Route, kind};
+use crate::wire::{MAX_PACKET, MAX_PATH, MAX_PAYLOAD, Packet, Path, Route, kind};
 
 /// Kinds of text, in the upper bits of the byte after the time.
 mod text_kind {
@@ -30,6 +30,21 @@ const RELAY_WAIT: u64 = 30_000;
 
 const SEEN: usize = 160;
 const RECENT_TEXTS: usize = 32;
+
+/// Each step of a trace adds one byte to the path of its packet, and the path's length has six bits.
+const MAX_STEPS: usize = 63;
+/// Traces know no hashes of three bytes, so ours have at most two for each step.
+const MAX_WAY: usize = 2 * MAX_STEPS;
+/// The longest answers: a decrypted payload, or the path of a trace followed by its hashes.
+const SCRATCH: usize = {
+    let trace = MAX_PATH + MAX_WAY;
+    if trace > MAX_PAYLOAD { trace } else { MAX_PAYLOAD }
+};
+
+/// A clock that shows less than this, the first day of 2026, has not been set.
+const CLOCK_SET: u32 = 1_767_225_600;
+/// Clocks may differ by this much, in seconds, for example because of a wrong time zone.
+const TOLERANCE: u32 = 86_400;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Now {
@@ -79,7 +94,9 @@ pub struct Config {
     pub region: Option<[u8; 16]>,
     /// Remember everyone whose advert is heard.
     pub add_contacts: bool,
-    /// When there is no room for a new contact, forget the one not heard for longest that is not a favourite.
+    /// When there is no room for a new contact, forget the one not heard for longest that is neither
+    /// [`lasting`](Contact::lasting) nor a favourite. The new one then has its place, and comes as
+    /// [`Event::Advert`] with `new` set.
     pub replace_contacts: bool,
 }
 
@@ -112,6 +129,9 @@ pub struct Contact {
     pub name: Name,
     pub kind: Kind,
     pub favourite: bool,
+    /// The owner has answered or added them. Never forgotten to make room, like a favourite; everybody else is a
+    /// stranger who gives way.
+    pub lasting: bool,
     /// The way there, once known. Without one, packets go to everybody.
     pub path: Option<Path>,
     pub position: Option<Position>,
@@ -119,26 +139,30 @@ pub struct Contact {
     pub advert_time: u32,
     /// Last sign of life, by our clock.
     pub heard: u32,
-    /// Rooms: posts up to this time, by the room's clock, have arrived.
+    /// Time of the newest message or post that has arrived, by the contact's clock. Tells old ones that come again,
+    /// see [`Freshness`], and rooms where to go on.
     pub synced: u32,
     pub signal: Option<Signal>,
     pub hops: Option<u8>,
     /// Computed when first needed, because it takes the processor some milliseconds.
     secret: Option<[u8; 32]>,
     changed: bool,
+    /// Counts signs of life of all contacts, 0 for none since the start. Unlike `heard`, it is right without a clock.
+    turn: u32,
 }
 
 /// Length of [`Contact::to_bytes`].
 pub const CONTACT_RECORD: usize = 152;
 
 impl Contact {
-    /// From an address passed on in another way, such as a scanned code.
+    /// From an address passed on in another way, such as a scanned code. The owner wants this one, so it is lasting.
     pub fn new(key: PublicKey, name: &str, kind: Kind) -> Self {
         Self {
             key,
             name: Name::new(name),
             kind,
             favourite: false,
+            lasting: true,
             path: None,
             position: None,
             advert_time: 0,
@@ -148,6 +172,7 @@ impl Contact {
             hops: None,
             secret: None,
             changed: true,
+            turn: 0,
         }
     }
 
@@ -168,7 +193,15 @@ impl Contact {
         let (latitude, longitude) = self.position.map_or((0, 0), |p| (p.latitude(), p.longitude()));
         put(&self.key.0, 32);
         put(self.name.as_str().as_bytes(), 32);
-        put(&[kind, self.favourite as u8, self.path.is_some() as u8, self.path.map_or(0, |p| p.code())], 4);
+        put(
+            &[
+                kind,
+                self.favourite as u8 | (self.lasting as u8) << 1,
+                self.path.is_some() as u8,
+                self.path.map_or(0, |p| p.code()),
+            ],
+            4,
+        );
         put(self.path.as_ref().map_or(&[], |p| p.bytes()), 64);
         for number in [self.advert_time, self.heard, self.synced, latitude as u32, longitude as u32] {
             put(&number.to_le_bytes(), 4);
@@ -180,7 +213,7 @@ impl Contact {
     pub fn from_bytes(record: &[u8; CONTACT_RECORD]) -> Option<Self> {
         let (key, rest) = record.split_first_chunk::<32>()?;
         let (name, rest) = rest.split_first_chunk::<32>()?;
-        let ([kind, favourite, has_path, code], rest) = rest.split_first_chunk::<4>()?;
+        let ([kind, stays, has_path, code], rest) = rest.split_first_chunk::<4>()?;
         let (path, numbers) = rest.split_first_chunk::<64>()?;
         let number = |i: usize| numbers.as_chunks::<4>().0.get(i).map_or(0, |b| u32::from_le_bytes(*b));
         let kind = match kind {
@@ -192,7 +225,9 @@ impl Contact {
         };
         let path = if *has_path == 1 { Some(Path::split(*code, path)?.0) } else { None };
         Some(Self {
-            favourite: *favourite == 1,
+            favourite: stays & 1 != 0,
+            // Never set in records from before there was this bit.
+            lasting: stays & 2 != 0,
             path,
             position: Position::new(number(3) as i32, number(4) as i32),
             advert_time: number(0),
@@ -215,6 +250,7 @@ impl Contact {
             signal: self.signal,
             hops: self.hops,
             favourite: self.favourite,
+            lasting: self.lasting,
         }
     }
 
@@ -224,6 +260,37 @@ impl Contact {
         self.position = about.position.or(self.position);
         self.advert_time = time;
         self.changed = true;
+    }
+
+    fn alive(&mut self, now: Now, turn: &mut u32) {
+        *turn = turn.saturating_add(1);
+        (self.heard, self.turn) = (now.unix, *turn);
+    }
+
+    /// Compare the time of a message with the newest one so far, and remember it.
+    fn judge(&mut self, now: Now, sent_at: u32) -> Freshness {
+        let clock = now.unix >= CLOCK_SET;
+        let ahead = |time: u32| clock && time > now.unix.saturating_add(TOLERANCE);
+        if sent_at <= self.synced {
+            if ahead(self.synced) && !ahead(sent_at) {
+                // The clock there was far ahead and seems right again. Without this, everything would be old for
+                // years. This one may be a copy from before; whatever is sent from now on is not.
+                self.synced = now.unix;
+                self.changed = true;
+            }
+            return Freshness::Old;
+        }
+        // Rooms pass on posts of any age, a person's message is on its way for some minutes at most.
+        let first = self.synced == 0 && self.kind != Kind::Room;
+        self.synced = sent_at;
+        self.changed = true;
+        if ahead(sent_at) {
+            Freshness::Ahead
+        } else if first && clock && sent_at < now.unix - TOLERANCE {
+            Freshness::Old
+        } else {
+            Freshness::New
+        }
     }
 
     fn secret(&mut self, me: &Identity) -> Option<[u8; 32]> {
@@ -320,6 +387,7 @@ pub enum Event<'a> {
         from: ContactId,
         text: &'a str,
         sent_at: u32,
+        freshness: Freshness,
         hops: u8,
         direct: bool,
         signal: Signal,
@@ -330,6 +398,7 @@ pub enum Event<'a> {
         author: [u8; 4],
         text: &'a str,
         sent_at: u32,
+        freshness: Freshness,
         signal: Signal,
     },
     /// Anyone in the channel can write under any name.
@@ -402,8 +471,8 @@ pub enum Event<'a> {
 /// An event while it is being found: texts are places in the scratch buffer.
 enum Note {
     Advert { contact: Option<ContactId>, key: PublicKey, name: Name, kind: Kind, new: bool, hops: u8 },
-    Text { from: ContactId, text: Range<usize>, sent_at: u32, hops: u8, direct: bool },
-    Post { room: ContactId, author: [u8; 4], text: Range<usize>, sent_at: u32 },
+    Text { from: ContactId, text: Range<usize>, sent_at: u32, freshness: Freshness, hops: u8, direct: bool },
+    Post { room: ContactId, author: [u8; 4], text: Range<usize>, sent_at: u32, freshness: Freshness },
     ChannelText { channel: ChannelId, text: Range<usize>, sent_at: u32, hops: u8 },
     ChannelData { channel: ChannelId, format: u16, data: Range<usize> },
     Relayed { message: MessageId, by: Range<usize> },
@@ -521,9 +590,11 @@ pub struct Node<R, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: us
     discovery: Option<u32>,
     next_id: u16,
     last_time: u32,
+    /// The last [`Contact::turn`].
+    turn: u32,
     /// After sending, stay quiet for as long as the sending took.
     quiet_until: u64,
-    scratch: [u8; MAX_PAYLOAD],
+    scratch: [u8; SCRATCH],
 }
 
 impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize, const MESSAGES: usize>
@@ -547,8 +618,9 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
             discovery: None,
             next_id: 0,
             last_time: 0,
+            turn: 0,
             quiet_until: 0,
-            scratch: [0; MAX_PAYLOAD],
+            scratch: [0; SCRATCH],
         }
     }
 
@@ -574,6 +646,7 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
             discovery,
             next_id,
             last_time,
+            turn,
             quiet_until,
             scratch,
         } = self;
@@ -588,7 +661,7 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
         seen.as_flattened_mut().zeroize();
         texts.as_flattened_mut().zeroize();
         scratch.zeroize();
-        (*next_seen, *next_text, *next_id, *last_time, *quiet_until) = (0, 0, 0, 0, 0);
+        (*next_seen, *next_text, *next_id, *last_time, *turn, *quiet_until) = (0, 0, 0, 0, 0, 0);
         (*trace, *discovery) = (None, None);
     }
 
@@ -634,12 +707,23 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
         self.contacts().find(|(_, c)| c.kind == Kind::Repeater && c.key.0.starts_with(hash)).map(|(id, _)| id)
     }
 
-    /// Add a contact or replace the one with the same key. `None` if there is no room.
-    pub fn add_contact(&mut self, contact: Contact) -> Option<ContactId> {
+    /// Add a contact or replace the one with the same key. `None` if there is no room. See
+    /// [`Config::replace_contacts`] for who may have to go.
+    pub fn add_contact(&mut self, mut contact: Contact) -> Option<ContactId> {
         if contact.key == self.me.public() {
             return None;
         }
-        let id = self.find(&contact.key).or_else(|| self.free_slot())?;
+        let id = match self.find(&contact.key) {
+            Some(id) => {
+                // Otherwise old packets would count as new again.
+                if let Some(old) = self.contact(id) {
+                    contact.advert_time = contact.advert_time.max(old.advert_time);
+                    contact.synced = contact.synced.max(old.synced);
+                }
+                id
+            }
+            None => self.free_slot()?,
+        };
         *self.contacts.get_mut(id.0 as usize)? = Some(contact);
         Some(id)
     }
@@ -650,8 +734,8 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
                 || self.question.as_ref().is_some_and(|q| q.contact == id)
         };
         let oldest = || {
-            let candidates = self.contacts().filter(|(id, c)| !c.favourite && !busy(*id));
-            candidates.min_by_key(|(_, c)| c.heard).map(|(id, _)| id)
+            let candidates = self.contacts().filter(|(id, c)| !c.favourite && !c.lasting && !busy(*id));
+            candidates.min_by_key(|(_, c)| (c.turn, c.heard)).map(|(id, _)| id)
         };
         match self.contacts.iter().position(Option::is_none) {
             Some(i) => Some(ContactId(i as u16)),
@@ -660,21 +744,43 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
         }
     }
 
+    /// Forget somebody, with all that still waits for them: their messages have no further events. The next advert
+    /// brings them back as a stranger, if [`Config::add_contacts`] is set.
     pub fn remove_contact(&mut self, id: ContactId) {
-        if let Some(slot) = self.contacts.get_mut(id.0 as usize) {
-            *slot = None;
-        }
-        for pending in self.pending.iter_mut().filter(|p| p.as_ref().is_some_and(|p| p.to == Target::Contact(id))) {
-            *pending = None;
+        let Some(slot @ Some(_)) = self.contacts.get_mut(id.0 as usize) else { return };
+        slot.zeroize();
+        while let Some(message) = self.pending.iter().flatten().find(|p| p.to == Target::Contact(id)).map(|p| p.id) {
+            self.finish(message);
         }
         if self.question.as_ref().is_some_and(|q| q.contact == id) {
-            self.question = None;
+            self.question.zeroize();
+            for queued in self.queue.iter_mut().filter(|q| q.as_ref().is_some_and(|q| q.question && !q.leaving)) {
+                queued.zeroize();
+            }
         }
+        // It may still hold their last text.
+        self.scratch.zeroize();
     }
 
     pub fn set_favourite(&mut self, id: ContactId, favourite: bool) {
         if let Some(Some(c)) = self.contacts.get_mut(id.0 as usize) {
             c.favourite = favourite;
+            c.changed = true;
+        }
+    }
+
+    /// The owner wants to have to do with this one.
+    fn befriend(&mut self, id: ContactId) {
+        if self.contact(id).is_some_and(|c| !c.lasting) {
+            self.set_lasting(id, true);
+        }
+    }
+
+    /// Whether a contact stays when room is needed. [`send_text`](Self::send_text) and [`log_in`](Self::log_in) set
+    /// it by themselves.
+    pub fn set_lasting(&mut self, id: ContactId, lasting: bool) {
+        if let Some(Some(c)) = self.contacts.get_mut(id.0 as usize) {
+            c.lasting = lasting;
             c.changed = true;
         }
     }
@@ -826,9 +932,11 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
 
     /// Write to a person, or post in a room after logging in. Up to [`MAX_TEXT`](crate::MAX_TEXT) bytes.
     ///
-    /// Tries again by itself. Ends with [`Event::Delivered`] or [`Event::Failed`].
+    /// Tries again by itself. Ends with [`Event::Delivered`] or [`Event::Failed`]. Whoever is written to is no
+    /// stranger any more, see [`Contact::lasting`], also if this fails.
     pub fn send_text(&mut self, now: Now, to: ContactId, text: &str) -> Result<MessageId, SendError> {
         self.contact(to).ok_or(SendError::Unknown)?;
+        self.befriend(to);
         let id = self.compose(now, Target::Contact(to), &[text])?;
         self.first_try(now, id, None)
     }
@@ -888,12 +996,12 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
     /// Forget a message that has reached its end.
     fn finish(&mut self, id: MessageId) {
         for pending in self.pending.iter_mut().filter(|p| p.as_ref().is_some_and(|p| p.id == id)) {
-            *pending = None;
+            pending.zeroize();
         }
         // A try that has not left yet is no longer needed.
         for queued in self.queue.iter_mut().filter(|q| q.as_ref().is_some_and(|q| q.message == Some(id) && !q.leaving))
         {
-            *queued = None;
+            queued.zeroize();
         }
     }
 
@@ -988,6 +1096,7 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
     pub fn log_in(&mut self, now: Now, to: ContactId, password: &str) -> Result<(), SendError> {
         let contact = self.contact(to).ok_or(SendError::Unknown)?;
         let (is_room, synced) = (contact.kind == Kind::Room, contact.synced);
+        self.befriend(to);
         let tag = self.unique_time(now);
         let mut plain = [0; 8 + 15];
         plain[..4].copy_from_slice(&tag.to_le_bytes());
@@ -1034,12 +1143,22 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
 
     /// Measure the reception at every step to a contact and back. Only repeaters take part, so for a person the last
     /// repeater before them is the turning point. Answered with [`Event::Trace`], or not at all.
+    ///
+    /// [`SendError::TooLong`] for a contact so far away that the packet could not come back: 32 repeaters before one
+    /// that is asked itself, 33 before a person.
     pub fn trace(&mut self, now: Now, to: ContactId) -> Result<(), SendError> {
         let contact = self.contact(to).ok_or(SendError::Unknown)?;
         let path = contact.path.ok_or(SendError::Unknown)?;
         // Traces only know sizes of 1, 2, 4 and 8 bytes. The first two bytes of a hash of three are a hash of two.
         let size = path.hash_size().min(2);
-        let mut way = [0; 128];
+        let hops = path.hops() as usize;
+        let steps = if contact.kind == Kind::Person { (2 * hops).saturating_sub(1) } else { 2 * hops + 1 };
+        match steps {
+            0 => return Err(SendError::Unknown),
+            1..=MAX_STEPS => {}
+            _ => return Err(SendError::TooLong),
+        }
+        let mut way = [0; MAX_WAY];
         let mut len = 0;
         let mut put = |hash: &[u8]| {
             way[len..len + size].copy_from_slice(&hash[..size]);
@@ -1051,9 +1170,6 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
         } else {
             put(&contact.key.0);
             path.repeaters().rev().for_each(&mut put);
-        }
-        if len == 0 {
-            return Err(SendError::Unknown);
         }
         let tag = u32::from_le_bytes(self.random());
         let packet = Packet::new(kind::TRACE, &[&tag.to_le_bytes(), &[0; 4], &[size as u8 - 1], &way[..len]]);
@@ -1208,13 +1324,16 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
     }
 
     /// Add somebody from an advert packet that came another way, such as [`share_advert`](Self::share_advert)'s, or was
-    /// received while [`Config::add_contacts`] was off.
+    /// received while [`Config::add_contacts`] was off. The contact is lasting, also if it was a stranger until now.
     pub fn import(&mut self, now: Now, raw: &[u8]) -> Option<ContactId> {
         let packet = Packet::parse(raw).filter(|p| p.kind == kind::ADVERT)?;
-        match self.on_advert(now, &packet, None, true)? {
-            Note::Advert { contact, .. } => contact,
-            _ => None,
-        }
+        let id = match self.on_advert(now, &packet, None, true) {
+            Some(Note::Advert { contact, .. }) => contact?,
+            // Perhaps not newer than what we know.
+            _ => self.find(&PublicKey(*packet.payload().first_chunk()?))?,
+        };
+        self.befriend(id);
+        Some(id)
     }
 
     fn event(&self, note: Note, signal: Signal) -> Event<'_> {
@@ -1224,11 +1343,11 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
             Note::Advert { contact, key, name, kind, new, hops } => {
                 Event::Advert { contact, key, name, kind, new, hops }
             }
-            Note::Text { from, text: range, sent_at, hops, direct } => {
-                Event::Text { from, text: text(range), sent_at, hops, direct, signal }
+            Note::Text { from, text: range, sent_at, freshness, hops, direct } => {
+                Event::Text { from, text: text(range), sent_at, freshness, hops, direct, signal }
             }
-            Note::Post { room, author, text: range, sent_at } => {
-                Event::Post { room, author, text: text(range), sent_at, signal }
+            Note::Post { room, author, text: range, sent_at, freshness } => {
+                Event::Post { room, author, text: text(range), sent_at, freshness, signal }
             }
             Note::ChannelText { channel, text: range, sent_at, hops } => {
                 let all = text(range);
@@ -1352,7 +1471,7 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
 
     fn touch(&mut self, now: Now, contact: ContactId) {
         if let Some(Some(c)) = self.contacts.get_mut(contact.0 as usize) {
-            c.heard = now.unix;
+            c.alive(now, &mut self.turn);
         }
     }
 
@@ -1369,7 +1488,7 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
         })?;
         let from = ContactId(at as u16);
         let contact = self.contacts[at].as_mut()?;
-        contact.heard = now.unix;
+        contact.alive(now, &mut self.turn);
         if packet.route.is_flood() {
             contact.hops = Some(packet.path.hops());
             if packet.path.hops() == 0 {
@@ -1407,7 +1526,17 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
                 let [r] = self.random();
                 self.acknowledge(now, packet, from, &[a, b, c, d, try_number, r]);
                 let direct = !packet.route.is_flood();
-                shown.then_some(Note::Text { from, text: range, sent_at, hops: packet.path.hops(), direct })
+                if !shown {
+                    return None;
+                }
+                let contact = self.contacts.get_mut(from.0 as usize)?.as_mut()?;
+                let synced = contact.synced;
+                let freshness = contact.judge(now, sent_at);
+                if contact.kind == Kind::Room {
+                    // Only posts count there, or the next login would skip some.
+                    contact.synced = synced;
+                }
+                Some(Note::Text { from, text: range, sent_at, freshness, hops: packet.path.hops(), direct })
             }
             text_kind::SIGNED => {
                 let author = *plain[5..].first_chunk()?;
@@ -1417,13 +1546,10 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
                     // Only a room may speak for others.
                     return None;
                 }
-                if sent_at > contact.synced {
-                    contact.synced = sent_at;
-                    contact.changed = true;
-                }
+                let freshness = contact.judge(now, sent_at);
                 let shown = self.is_new_text(&key, range.clone());
                 self.acknowledge(now, packet, from, &ack);
-                shown.then_some(Note::Post { room: from, author, text: range, sent_at })
+                shown.then_some(Note::Post { room: from, author, text: range, sent_at, freshness })
             }
             text_kind::REPLY => Some(Note::Reply { from, text: range }),
             // We take no commands.
@@ -1570,14 +1696,14 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
             return None;
         }
         let contact = match known {
-            None if add => self.add_contact(Contact::new(key, "", about.kind)),
+            None if add => self.add_contact(Contact { lasting: false, ..Contact::new(key, "", about.kind) }),
             known => known,
         };
         let hops = packet.path.hops();
         if let Some(c) = contact.and_then(|id| self.contacts.get_mut(id.0 as usize)?.as_mut()) {
             c.update(&about, time_number);
             if let Some(signal) = signal {
-                c.heard = now.unix;
+                c.alive(now, &mut self.turn);
                 // An advert to neighbours has no hops either, and both mean direct range.
                 c.hops = Some(hops);
                 c.signal = (hops == 0).then_some(signal);
@@ -1598,9 +1724,10 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
         self.trace = None;
         self.scratch[..snr.len()].copy_from_slice(snr);
         // Our own traces are never longer than this.
-        let hashes = &hashes[..hashes.len().min(MAX_PAYLOAD - 64)];
-        self.scratch[64..64 + hashes.len()].copy_from_slice(hashes);
-        Some(Note::Trace { snr: 0..snr.len(), hashes: 64..64 + hashes.len(), size })
+        let hashes = &hashes[..hashes.len().min(MAX_WAY)];
+        let end = MAX_PATH + hashes.len();
+        self.scratch[MAX_PATH..end].copy_from_slice(hashes);
+        Some(Note::Trace { snr: 0..snr.len(), hashes: MAX_PATH..end, size })
     }
 
     fn on_control(&mut self, payload: &[u8]) -> Option<Note> {
@@ -1613,5 +1740,6 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
     }
 }
 
-// The longest message must fit into a packet, encrypted.
+// The longest trace must fit into a packet, and the longest message, encrypted.
+const _: () = assert!(9 + MAX_WAY <= MAX_PAYLOAD);
 const _: () = assert!(2 + sealed_len(5 + MAX_TEXT) <= MAX_PAYLOAD && sealed_len(3 + 165) < MAX_PAYLOAD);

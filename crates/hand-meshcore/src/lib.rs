@@ -12,13 +12,16 @@
 //! 2. Call [`Node::tick`] until it returns nothing, then [`Node::outgoing`]. Send what it gives and report the result
 //!    with [`Node::sent`], [`Node::channel_busy`] or [`Node::refused`].
 //! 3. Do both again at [`Node::wake_at`], or when a packet comes.
-//! 4. Store contacts that [`Node::take_changed`] names.
+//! 4. Store contacts that [`Node::take_changed`] names. [`Event::Advert`] with `new` set means that the place of that
+//!    contact belonged to nobody or to a stranger, who is forgotten now.
 //!
 //! **What MeshCore protects, and what not.** Direct messages can be read by sender and receiver only. Channel messages
 //! can be read and forged by everyone with the channel's key, and the sender's name in them is only text. The check
 //! value of a packet has two bytes, so one forged packet in 65 536 is accepted as damaged text from a contact. There
 //! are no session keys: who gets hold of an identity can read earlier recordings. Everybody in range sees the first
-//! byte of sender and receiver, and a full public key with name in every advert.
+//! byte of sender and receiver, and a full public key with name in every advert. Everybody can record a packet and send
+//! it again: [`Freshness`](model::Freshness) tells which messages of persons and rooms may be such copies. In a channel
+//! nothing tells, but a copy has the same time, name and text as the message that came first.
 #![no_std]
 
 #[cfg(test)]

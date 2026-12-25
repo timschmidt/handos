@@ -383,6 +383,76 @@ fn repeater_services() {
     assert!(w.ann.has(&format!("path [[{ridge:02x}], [{l:02x}]] [[{l:02x}], [{ridge:02x}]]")), "{:?}", w.ann.log);
 }
 
+/// Repeaters that add more than one byte for themselves: messages, their acknowledgements and traces.
+#[test]
+#[ignore = "needs the original, see tests/original/build.sh"]
+fn longer_hashes() {
+    for size in [2, 3] {
+        let mut w = World::new();
+        for m in [&mut w.ann, &mut w.cleo] {
+            m.node.set_config(Config { path_hash_size: size, ..*m.node.config() });
+        }
+        w.hello();
+        let (bob, lake) = (w.ann.id("Bob"), w.ann.id("Lake"));
+        for text in ["To everybody", "Along the path"] {
+            let now = w.now();
+            let id = w.ann.node.send_text(now, bob, text).unwrap();
+            w.run(20_000);
+            assert!(w.ann.has(&format!("delivered {}", id.0)) && w.bob.has(text), "{size}: {:?}", w.ann.log);
+        }
+        let size = size as usize;
+        let (r, l) = (w.ridge.key.0, w.lake.key.0);
+        let path = w.ann.node.contact(bob).unwrap().path.unwrap();
+        assert_eq!(path.repeaters().collect::<Vec<_>>(), [&r[..size], &l[..size]]);
+        // The way to Lake becomes known with an answer to a login.
+        w.lake.tell("password secret");
+        let now = w.now();
+        w.ann.node.log_in(now, lake, "secret").unwrap();
+        w.run(20_000);
+        for (to, hashes) in [(bob, [r, l, r]), (lake, [r, l, r])] {
+            w.ann.log.clear();
+            let now = w.now();
+            w.ann.node.trace(now, to).unwrap();
+            w.run(20_000);
+            // Also with three bytes in the path a trace has two.
+            let hashes = hashes.iter().flat_map(|k| &k[..2]).collect::<Vec<_>>();
+            let end = format!("{hashes:02x?} 2");
+            assert!(w.ann.log.iter().any(|l| l.starts_with("trace") && l.ends_with(&end)), "{end}: {:?}", w.ann.log);
+        }
+    }
+}
+
+/// The original's times pass as new, and a text that comes again after our restart is acknowledged but marked.
+#[test]
+#[ignore = "needs the original, see tests/original/build.sh"]
+fn old_messages() {
+    let mut w = World::new();
+    w.hello();
+    let ann: String = w.ann.node.identity().public().0[..4].iter().map(|b| format!("{b:02x}")).collect();
+    for i in 0..3 {
+        w.bob.tell(&format!("text {ann} 0 0 Number {i}"));
+        w.run(20_000);
+    }
+    let time = w.now().unix;
+    w.bob.tell(&format!("text {ann} 0 {time} Once"));
+    w.run(20_000);
+    assert_eq!((w.ann.count("text"), w.ann.count("old")), (4, 0), "{:?}", w.ann.log);
+    let mut new = Mine::with("Ann", 11, 5);
+    while let Some(id) = w.ann.node.take_changed() {
+        let record = w.ann.node.contact(id).unwrap().to_bytes();
+        new.node.add_contact(Contact::from_bytes(&record).unwrap()).unwrap();
+    }
+    w.ann = new;
+    let before = w.bob.log().iter().filter(|l| l.starts_with("delivered")).count();
+    w.bob.tell(&format!("text {ann} 1 {time} Once"));
+    w.run(20_000);
+    w.bob.tell(&format!("text {ann} 0 0 Twice"));
+    w.run(20_000);
+    assert!(w.ann.log[0].starts_with("old Old text") && w.ann.log[0].ends_with("Once"), "{:?}", w.ann.log);
+    assert!(w.ann.log[1].starts_with("text") && w.ann.log[1].ends_with("Twice"), "{:?}", w.ann.log);
+    assert_eq!(w.bob.log().iter().filter(|l| l.starts_with("delivered")).count(), before + 2);
+}
+
 /// Many messages between ours and theirs, in the same places, with losses. Neither may do clearly worse.
 #[test]
 #[ignore = "needs the original, see tests/original/build.sh"]

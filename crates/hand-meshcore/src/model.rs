@@ -134,6 +134,20 @@ impl Signal {
     }
 }
 
+/// Whether a message can be one that was sent long ago. The network protects from forged messages, but not from
+/// somebody who records a real one and sends it again later. Show the message in any case: the sender's clock may
+/// simply be wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Freshness {
+    /// Sent after all others from there, by the sender's clock.
+    New,
+    /// Not sent after the last one from there, or a first one that is more than a day old. It is a copy, or it was
+    /// delayed, or the sender's clock was set back.
+    Old,
+    /// Sent more than a day in the future by our clock, so its time proves nothing.
+    Ahead,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Contact {
     pub address: Address,
@@ -147,6 +161,8 @@ pub struct Contact {
     /// Repeaters in between, if known.
     pub hops: Option<u8>,
     pub favourite: bool,
+    /// The owner has answered or added them. Others may be forgotten when room is needed.
+    pub lasting: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,6 +215,8 @@ pub struct Message<'a> {
     pub text: &'a str,
     /// By the sender's clock, which may be wrong. Sort by the time of arrival.
     pub sent_at: u32,
+    /// Of received ones, where the network can tell.
+    pub freshness: Option<Freshness>,
     pub signal: Option<Signal>,
     pub hops: Option<u8>,
     /// For messages of our own.

@@ -196,8 +196,8 @@ fn links() {
     }
 }
 
-/// Nothing of the old identity, its friends and its messages lies in the memory after a restart, not even where a
-/// contact or a packet had been removed before.
+/// Nothing of the old identity, its friends and its messages lies in the memory after a restart, and nothing of a
+/// contact after it was removed.
 #[test]
 fn a_restart_leaves_nothing_behind() {
     use crate::node::{Channel, Config, Contact, Node, Now, Timing};
@@ -215,7 +215,6 @@ fn a_restart_leaves_nothing_behind() {
         node.send_text(now, to, text).unwrap();
     }
     node.request(now, to, crate::Request::Status).unwrap();
-    node.remove_contact(left);
 
     let secret = old.to_bytes();
     let shared = old.shared(&friend.public()).unwrap();
@@ -238,8 +237,60 @@ fn a_restart_leaves_nothing_behind() {
     for (i, m) in marks.iter().enumerate() {
         assert!(holds(&node, m), "mark {i} should be there before");
     }
+    node.remove_contact(left);
+    for m in [&gone.public().0[..16], b"Left long ago!!"] {
+        assert!(!holds(&node, m), "something of a removed contact is still there");
+    }
     node.restart(person(5));
     for (i, m) in marks.iter().enumerate() {
         assert!(!holds(&node, m), "mark {i} is still there");
     }
+}
+
+/// Posts of a room that come again, and posts from before the first login, which are as old as they are.
+#[test]
+fn old_posts() {
+    use crate::Event;
+    use crate::model::{Freshness, Signal};
+    use crate::node::{Config, Contact, ContactId, Node, Now, Timing};
+    let person = |seed: u8| Identity::from_seed(&[seed; 32]).unwrap();
+    let (me, room) = (person(2), person(3));
+    let config = Config::new("Ann", Timing { empty_us: 50_000, full_us: 700_000 });
+    let fresh = || Node::<fn(&mut [u8]), 4, 2, 4, 2>::new(me.clone(), config, |b| b.fill(9));
+    let post = |time: u32, kind: u8, text: &str| {
+        let mut packet =
+            Packet::new(crate::wire::kind::TEXT, &[&[me.public().short(), room.public().short()]]).unwrap();
+        let author: &[u8] = if kind == 2 { &[1, 2, 3, 4] } else { &[] };
+        let plain = [&time.to_le_bytes(), &[kind << 2][..], author, text.as_bytes()].concat();
+        packet.seal(&room.shared(&me.public()).unwrap(), &plain).unwrap();
+        let mut raw = [0; MAX_PACKET];
+        let len = packet.write(&mut raw);
+        raw[..len].to_vec()
+    };
+    let unix = 1_800_000_000;
+    let now = Now { ms: 1000, unix };
+    let mut node = fresh();
+    let id = node.add_contact(Contact::new(room.public(), "Club", Kind::Room)).unwrap();
+    let hear = |node: &mut Node<_, 4, 2, 4, 2>, raw: &[u8]| {
+        let signal = Signal { rssi_dbm: -90, snr_quarter_db: 8 };
+        match node.receive(now, raw, signal) {
+            Some(Event::Post { freshness, .. } | Event::Text { freshness, .. }) => freshness,
+            other => panic!("{other:?}"),
+        }
+    };
+    let month = 30 * 86_400;
+    let posts = [post(unix - month, 2, "First"), post(unix - 60, 2, "Second")];
+    for raw in &posts {
+        assert_eq!(hear(&mut node, raw), Freshness::New);
+    }
+    // A text of the room itself must not hide posts from the next login.
+    assert_eq!(hear(&mut node, &post(unix, 0, "Closed today")), Freshness::New);
+    assert_eq!(node.contact(ContactId(id.0)).unwrap().synced, unix - 60);
+    let stored = node.contact(id).unwrap().to_bytes();
+    let mut node = fresh();
+    node.add_contact(Contact::from_bytes(&stored).unwrap()).unwrap();
+    for raw in &posts {
+        assert_eq!(hear(&mut node, raw), Freshness::Old);
+    }
+    assert_eq!(hear(&mut node, &post(unix - 30, 2, "Third")), Freshness::New);
 }

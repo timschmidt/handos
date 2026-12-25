@@ -1,7 +1,7 @@
 //! Several nodes that share a radio channel, with range, loss and collisions, on a clock that runs as fast as it can.
 #![allow(dead_code, reason = "each test file uses its own part")]
 
-use hand_meshcore::model::Signal;
+use hand_meshcore::model::{Freshness, Signal};
 use hand_meshcore::*;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -102,8 +102,10 @@ impl Mine {
     pub fn note(log: &mut Vec<String>, event: Event) {
         log.push(match event {
             Event::Advert { name, kind, hops, .. } => format!("advert {} {kind:?} {hops}", name.as_str()),
-            Event::Text { from, text, direct, .. } => {
-                format!("text {} {} {text}", from.0, if direct { "direct" } else { "flood" })
+            Event::Text { from, text, direct, freshness, .. } => {
+                // Marked, so that every test notices one that should be new.
+                let mark = if freshness == Freshness::New { String::new() } else { format!("old {freshness:?} ") };
+                format!("{mark}text {} {} {text}", from.0, if direct { "direct" } else { "flood" })
             }
             Event::Post { author, text, .. } => format!("post {:02x}{:02x} {text}", author[0], author[1]),
             Event::ChannelText { channel, sender, text, .. } => format!("channel {} {sender}: {text}", channel.0),
