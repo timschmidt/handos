@@ -1,5 +1,7 @@
 [workspace]
 members = ["crates/*", "xtask"]
+# Its own workspace: another compiler and target.
+exclude = ["fw"]
 resolver = "3"
 
 [workspace.package]
@@ -18,6 +20,8 @@ debug = "line-tables-only"
 # The map tool and the renderer tests are unusably slow without this.
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only"
+incremental = false
 
 [profile.release.package.uc8253]
 # Its hot loops are bounded by construction and tested with checks on.

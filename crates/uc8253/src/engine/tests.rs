@@ -107,6 +107,11 @@ impl Panel {
                     (false, false, Kind::Deepen) => *net += units,
                     (true, true, Kind::Undo) => *net -= units,
                     (false, false, Kind::Clean) => panic!("clean codes black at ({x},{y})"),
+                    (true, true, Kind::Clean) => {
+                        let (w, bit) = crate::frame::bit(x, y);
+                        let (hi, lo) = img.levels(w);
+                        assert!(hi & lo & bit != 0, "clean shakes the non-white pixel ({x},{y})");
+                    }
                     _ => {}
                 }
                 self.peak = self.peak.max(net.abs());
@@ -1243,4 +1248,19 @@ fn via_white_holds_gray_targets_at_white() {
     let mut out = Box::new(GrayFrame::white());
     e.via_white(&*g, &mut out);
     assert_eq!([out.get(0, 0), out.get(40, 0), out.get(70, 0), out.get(100, 0)], [1, 3, 3, 0]);
+}
+
+/// A page change: some deep black stays, some new black appears, and the
+/// automatic clean follows. Only white pixels may be shaken.
+#[test]
+fn automatic_clean_leaves_deep_black_alone() {
+    let (mut e, mut panel, mut img) = (engine(), Panel::new(), Frame::white());
+    e.sync(&mut img);
+    e.clean_after = 1;
+    img.fill_rect(0, 0, 200, 40, true);
+    settle(&mut e, &mut panel, &mut img);
+    img.fill_rect(20, 20, 200, 200, true);
+    img.fill_rect(100, 0, 20, 300, false);
+    settle(&mut e, &mut panel, &mut img);
+    panel.check(&e);
 }

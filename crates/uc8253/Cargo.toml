@@ -13,6 +13,8 @@ graphics = ["dep:embedded-graphics-core"]
 # Place the scheduler's hot loops in instruction RAM (section `.rwtext`, as
 # esp-hal's `#[ram]` does). Only for targets whose linker script has it.
 iram = []
+# Checksums of the scheduler's output, to compare a target with the host.
+selftest = []
 
 [dependencies]
 embedded-hal = "1.0.0"
@@ -24,3 +26,7 @@ embedded-graphics-core = { version = "0.4", optional = true }
 # README examples (compiled as doctests with --all-features).
 embedded-graphics = "0.8"
 static_cell = "2.1"
+
+[[example]]
+name = "selftest"
+required-features = ["selftest"]

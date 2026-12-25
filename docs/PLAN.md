@@ -10,7 +10,8 @@ The design packet is part of this plan: [`design/`](../design/) (open `index.htm
 - **The display driver uses too much internal memory for this product.** Its fast kernels take 214 KB of instruction RAM and its engine 49 KB, about half of the chip's 512 KB. Wi-Fi and Bluetooth will not fit beside that. Shrinking the kernels is the first engineering task, before any app.
 - **One radio, one mesh at a time.** The SX1262 listens to one modulation at once, so MeshCore, Reticulum and Meshtastic cannot be heard together. The owner picks the active network. Reticulum can also run over Wi-Fi at the same time as another network uses LoRa.
 - **The two T-Deck Pro models differ.** The 4G modem and the audio DAC share the same pins, so a device has cellular or sound output, never both. HandOS detects which.
-- **Nothing here has been run on the device yet.** Hardware facts come from the vendor's V1.0 schematic and source code; display figures come from the driver project's measurements.
+- **The bench unit is a V1.1 board.** The first firmware runs on it and finds its chips. Most other hardware facts still come from the vendor's V1.0 schematic and source code; display figures come from the driver project's measurements.
+- **The display driver has a defect.** Black that stays black across a page change fades. The cause is narrowed down in `docs/STATUS.md`; package 1.4 fixes it before the interface is built on top.
 
 ## Decisions (settled 2026-12-24)
 
@@ -79,7 +80,7 @@ Order of importance when goals conflict: never lose the owner's data; never tran
 
 ### To verify on the bench, in this order
 
-1. Which revision and model the bench unit is. I believe V1.0, unconfirmed.
+1. The bench unit's revision is V1.1 (found by probing). Whether it is the 4G or the audio model is still open.
 2. V1.1 schematic, read in full.
 3. Whether the SX1262 module is the low- or high-band version, and what the antenna fits.
 4. Whether battery temperature is really unmeasured, as the schematic suggests. If so, HandOS caps the charge current.
@@ -280,7 +281,8 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 - **1.1 (L)** Shrink the display kernels: one 30 fps set, rare paths in flash. Target 64 KB. The driver now lives in this repository; its history stays in the old one.
 - **1.2 (M)** SPI owner task: display at 30 fps while reading SD and serving LoRa interrupts.
 - **1.3 (M)** Wi-Fi, BLE and SSH connected while scrolling at 30 fps; record memory and missed frames.
-- *Exit:* one hour of that load with no missed frame and 40 KB free.
+- **1.4 (L)** Black that stays black keeps its depth across 100 page changes, within 5 % of a fresh page on the camera, and ghosts are still removed.
+- *Exit:* 1.4 passes, and one hour of the 1.3 load runs with no missed frame and 40 KB free.
 - *If it fails:* accept 20 fps while Wi-Fi is on, then Wi-Fi or BLE but not both, then slower drawing from flash. In that order.
 
 ### M2 Interface and simulator (after 0.3)
@@ -349,6 +351,7 @@ These are goals to measure, not results:
 - Mark every hardware claim as measured, documented or assumed.
 - The bench unit may be flashed, reset and measured freely. Still ask before: the first LoRa or cellular transmission, eFuse writes, higher charge limits, runs that may mark the panel, and tagged releases.
 - Stop only processes this project started.
+- Leave the drive as it was found: end each session by deleting build output, downloads, captures and logs that are no longer needed. The gate warns when build output passes 5 GB.
 - Do not copy GPL or Reticulum reference code, or read it while writing the matching module.
 - Webcam pictures stay local and are cropped to the device before they enter the repository.
 

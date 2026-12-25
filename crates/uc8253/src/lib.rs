@@ -26,6 +26,8 @@ pub mod driver;
 pub mod engine;
 pub mod frame;
 pub mod lut;
+#[cfg(feature = "selftest")]
+pub mod selftest;
 
 pub use driver::{Error, Mode, Rows, Uc8253};
 pub use engine::{Engine, Kind, Ladder};
