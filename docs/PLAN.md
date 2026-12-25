@@ -84,11 +84,11 @@ Order of importance when goals conflict: never lose the owner's data; never tran
 2. V1.1 schematic, read in full.
 3. Whether the SX1262 module ("HPB16B3" on the V1.1 schematic) is the low- or high-band version. An external antenna goes on the USB-C socket: the V1.1 schematic joins the LoRa antenna line to its SBU contacts, so it takes the only port, and cables that carry SBU touch the antenna line.
 4. How much power narrow LoRa channels may use in the US. As read by us, not by a lawyer: a fixed channel under 500 kHz falls under 47 CFR 15.249, about -1.25 dBm radiated, while 500 kHz falls under 15.247 with up to 1 W. The usual US MeshCore channel is 62.5 kHz wide. The driver keeps to this reading; the owner decides before the first transmission.
-4. Whether battery temperature is really unmeasured, as the schematic suggests. If so, HandOS caps the charge current.
-5. Whether storage mode (battery disconnected in the charger) can be left without USB.
-6. Sleep current of the bare board. A vendor photo shows 0.34 mA.
-7. Licence and size of the BHI260AP firmware.
-8. Sleep-clock drift over 12 hours, warm and cold.
+5. Whether battery temperature is really unmeasured, as the schematic suggests. If so, HandOS caps the charge current.
+6. Whether storage mode (battery disconnected in the charger) can be left without USB.
+7. Sleep current of the bare board. A vendor photo shows 0.34 mA.
+8. Licence and size of the BHI260AP firmware.
+9. Sleep-clock drift over 12 hours, warm and cold.
 
 ## Architecture
 
