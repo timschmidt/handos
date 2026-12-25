@@ -39,7 +39,7 @@ fn cost(c: char) -> usize {
     }
 }
 
-/// From design/tools/keycount.py, to compare with its 163.
+/// From design/tools/keycount.py, to compare with its 162.
 const TEN: &str = "pub fn view(s) {
     let rows = [];
     for h in s.habits {

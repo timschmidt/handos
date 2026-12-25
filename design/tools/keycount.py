@@ -56,7 +56,8 @@ def plain(text):
 
 
 def words(text):
-    return re.findall(r"[A-Za-z_]\w*", re.sub(r"//.*", "", text))
+    """The names in a text. One behind `::` is not offered alone: `row` of `ui::row` is no variable."""
+    return re.findall(r"(?<!::)\b[A-Za-z_]\w*", re.sub(r"//.*", "", text))
 
 
 def arguments(mod, name):
@@ -103,7 +104,24 @@ class Ed(tuple):
         # A complete word closes the list, so that Enter is a new line again.
         return part, None if not fits or any(f[0] == part for f in fits) else fits[0]
 
+    def settle(self):
+        """Below a statement of several lines: back to the indent of its first line."""
+        a, b = self
+        lines = a.split("\n")
+        i, deep = len(lines) - 2, 0
+        if i < 1 or lines[-1].strip() or lines[i].lstrip()[:1] != "." or not self.end("\n".join(lines[:-1]), True).endswith(";"):
+            return self
+        while i > 0:
+            deep += sum(c in ")]}" for c in lines[i]) - sum(c in "([{" for c in lines[i])
+            if deep <= 0 and lines[i].lstrip()[:1] not in tuple(".)]}"):
+                break
+            i -= 1
+        ind = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
+        return Ed("\n".join(lines[:-1] + [ind]), b) if len(ind) < len(lines[-1]) else self
+
     def key(self, k):
+        if k not in "\n\b.":
+            self = self.settle()
         a, b = self
         line = a.rpartition("\n")[2]
         ind = line[:len(line) - len(line.lstrip())]
@@ -149,7 +167,7 @@ class Ed(tuple):
                 a = a[:-1] if a.endswith(", ") and not here.strip() else a
                 line = a.rpartition("\n")[2]
                 whole = a.rpartition("\n")[2] + here
-                if line and line[-1] in "([{" and here[:1] == PAIRS[line[-1]]:
+                if line and line[-1] in "[{" and here[:1] == PAIRS[line[-1]]:  # behind `(` it goes past
                     return Ed(a + "\n" + ind + "    ", "\n" + ind + b)
                 a, b = a + here, b[len(here):]
                 if re.match(r"\s*(pub |async |fn |if |for |while |loop\b|else|match |\} else)", whole) and not whole.rstrip().endswith(("{", "}")):
@@ -280,7 +298,7 @@ def code(target, start=("", "")):
         have = fit(goal, e[0]) or fit(goal, e[0].rstrip(" ")) or 0
         rest = goal[have:].lstrip("\n")
         want = {"." if rest.startswith("::") else "", "\n", "\b", goal[have:have + 1], rest.lstrip()[:1], "$", " ", target[len(e[0]):len(e[0]) + 1]} - {""}
-        for ch in want:
+        for ch in sorted(want):  # sorted: the same presses every time
             f = e.key(ch)
             # An indented empty line may still be left again with Enter.
             if f == e or fit(goal, f[0]) is None and (ch not in "\n\b" or fit(goal, f[0].rstrip(" ")) is None):

@@ -1,5 +1,5 @@
 = ten-lines 162
-p~ fn view~l~ rows []~for h s.habits~l~ done h.last $$ clo~to~~r~.pu~ui.r~h.name).ticke~d~~~let list ui.lis~r~).ti~flip~ui.p~Habits~l~~.bu~Add~add
+p~ fn view~l~ rows []~fo~ h s.habits~l~ done h.last $$ clo~to~~r~.pu~ui.r~h.name).ticke~d~~~le~ list ui.lis~r~).ti~flip~ui.p~Habits~l~~.bu~Add~add
 |pub fn view(s) {
 |    let rows = [];
 |    for h in s.habits {
@@ -11,7 +11,7 @@ p~ fn view~l~ rows []~for h s.habits~l~ done h.last $$ clo~to~~r~.pu~ui.r~h.name
 |        .button("Add", add)
 |}
 = counter.rn 184
-// Counter: one number, two buttons.~p~ fn start~#n: 0~~p~ fn view~ui.p~Counter~~ui.t~s.n).b~~~~.bu~Count~count~.bu~Reset~reset~~fn c~~s.n +$ 1~~fn r~~s.n $ 0;
+// Counter: one number, two buttons.~p~ fn start~#n: 0~~p~ f~ view~ui.p~Counter~~ui.t~s.n).b~~~~.bu~Count~count~.bu~Reset~reset~~f~ c~~s.n +$ 1~~f~ r~~s.n $ 0;
 |// Counter: one number, two buttons.
 |pub fn start() {
 |    #{ n: 0 }
@@ -33,7 +33,7 @@ p~ fn view~l~ rows []~for h s.habits~l~ done h.last $$ clo~to~~r~.pu~ui.r~h.name
 |    s.n = 0;
 |}
 = dice.rn 487
-// Dice: tap it, or press space.~p~ fn start~#n: 5~~p~ fn view~l~ die ui.c~draw).tap(t~~ui.p~Dice~die~.bu~Throw~throw~~fn th~~s.n $ de~r~1~6~buz~t~;~~fn t~(s,x,y~th~(s);~~fn dr~(s,c)~c.fr~60~72~120~120~l~ n s.n~if n % 2 $$ 1~c.di~120~132~10~<< ~if n > 1~c.di~88~100~10~c.di~152~164~10~<< ~if n > 3~c.di~152~100~10~c.di~88~164~10~<< ~if n $$ 6~c.di~88~132~10~c.di~152~132~10);
+// Dice: tap it, or press space.~p~ fn start~#n: 5~~p~ f~ view~l~ die ui.c~draw).tap(t~~ui.p~Dice~di~~.bu~Throw~throw~~f~ th~~s.n $ de~r~1~6~buz~t~;~~f~ t~(s,x,y~th~(s);~~f~ dr~(s,c)~c.fr~60~72~120~120~l~ n s.n~i~ n % 2 $$ 1~c.di~120~132~10~<< ~i~ n > 1~c.di~88~100~10~c.di~152~164~10~<< ~i~ n > 3~c.di~152~100~10~c.di~88~164~10~<< ~i~ n $$ 6~c.di~88~132~10~c.di~152~132~10);
 |// Dice: tap it, or press space.
 |pub fn start() {
 |    #{ n: 5 }
@@ -74,7 +74,7 @@ p~ fn view~l~ rows []~for h s.habits~l~ done h.last $$ clo~to~~r~.pu~ui.r~h.name
 |    }
 |}
 = habits.rn 667
-// Habits: tick what you did today.~p~ fn start~#habits: []~~p~ fn view~l~ day clo~to~~l~ rows []~for h s.h~~l~ row ui.r~h.name~.su~`$streak(h)} days~.ticke~h.last $$ day~r~s.pus~row~~let list ui.lis~r~s~.ti~flip~.me~Delete~delete~.e~None yet. Press Add.~ui.p~Habits~l~~.bu~Add~add~~// Days in a row, up to today.~fn st~(h~if h.l~ \< clo~to~ - 1~re~ 0~~h.days~~asy~ fn a~~let name ui.i~Habit~~.await?~l~ h #n~,d~: 0,la~: 0};~s.ha~.pus~h);~~fn f~(s,i)~let h s.ha~[i~l~ day clo~to~~if h.la~ $$ d~~h.l~ $ d~ - 1~h.d~ -$ 1~~el~~h.d~ $ st~(h) + 1~h.l~ $ day~~~fn de~(s,i~s.ha~.rem~i);
+// Habits: tick what you did today.~p~ fn start~#habits: []~~p~ f~ view~l~ day clo~to~~l~ rows []~fo~ h s.h~~l~ row ui.r~h.name~.su~`$streak(h)} days~.ticke~h.last $$ day~r~s.pus~row~~le~ list ui.lis~r~s~.ti~flip~.me~Delete~delete~.e~None yet. Press Add.~ui.p~Habits~l~~.bu~Add~add~~// Days in a row, up to today.~fn st~(h~if h.l~ \< clo~to~ - 1~re~ 0~~h.days~~asy~ f~ a~~le~ name ui.i~Habit~~.await?~l~ h #n~,d~: 0,la~: 0};~s.ha~.pus~h);~~f~ f~(s,i)~le~ h s.ha~[i~l~ day clo~to~~if h.la~ $$ d~~h.l~ $ d~ - 1~h.d~ -$ 1~~el~~h.d~ $ st~(h) + 1~h.l~ $ day~~~fn de~(s,i~s.ha~.rem~i);
 |// Habits: tick what you did today.
 |pub fn start() {
 |    #{ habits: [] }
@@ -128,7 +128,7 @@ p~ fn view~l~ rows []~for h s.habits~l~ done h.last $$ clo~to~~r~.pu~ui.r~h.name
 |    s.habits.remove(i);
 |}
 = places.rn 245
-// Places: pins where you have been.~p~ fn start~#pins: []~~pub fn view~l~ m ui.m~g~l~~for p s.p~~m.pin(p,p.name~~ui.p~Places~m~.bu~Pin here~pin~~asy~ fn pin~l~ p g~h~.await?~p.n~ $ ui.i~Name~~.await?~s.pins.pus~p);
+// Places: pins where you have been.~p~ fn start~#pins: []~~pu~ f~ view~l~ m ui.m~g~l~~fo~ p s.p~~m.pin(p,p.name~~ui.p~Places~m~.bu~Pin here~pi~~~a~y~ fn pin~l~ p g~h~.await?~p.n~ $ ui.i~Name~~.await?~s.pins.pus~p);
 |// Places: pins where you have been.
 |pub fn start() {
 |    #{ pins: [] }
@@ -150,7 +150,7 @@ p~ fn view~l~ rows []~for h s.habits~l~ done h.last $$ clo~to~~r~.pu~ui.r~h.name
 |    s.pins.push(p);
 |}
 = tea.rn 420
-// Tea: four minutes, also in standby.~c~ LONG $ 240~~p~ fn start~#end: 0~~p~ fn view~l~ left s.e~ - clo~n~~if l~ \<$ 0~r~ ui.p~Tea~~ui.t~"Ready").b~~~~.bu~Start~go~~let time clo~l~left~ui.p~Tea~~ui.t~t~).b~~ui.pr~LONG - l~~LONG~~~.bu~Stop~stop~.ev~1000~tick~~fn go~s.e~ $ clo~n~ + LONG~clo~a~s.e~~Tea is ready");~~fn st~~s.e~ $ 0~clo~c~;~~fn tick(s) {
+// Tea: four minutes, also in standby.~c~ LONG $ 240~~p~ fn start~#end: 0~~p~ f~ view~l~ left s.e~ - clo~n~~i~ l~ \<$ 0~r~ ui.p~Tea~~ui.t~"Ready").b~~~~.bu~Start~go~~let time clo~l~lef~~ui.p~Tea~~ui.t~t~).b~~ui.pr~LONG - l~~LONG~~~.bu~Stop~stop~.ev~1000~tick~~f~ g~~s.e~ $ clo~n~ + LONG~clo~a~s.e~~Tea is ready");~~f~ st~~s.e~ $ 0~clo~c~;~~f~ tic~(s) {
 |// Tea: four minutes, also in standby.
 |const LONG = 240;
 |
@@ -186,8 +186,8 @@ p~ fn view~l~ rows []~for h s.habits~l~ done h.last $$ clo~to~~r~.pu~ui.r~h.name
 |}
 |
 |fn tick(s) {}
-= tip.rn 333
-// Tip: what each one pays.~p~ fn start~#bill: 48.0,tip: 10.0,n: 2.0~~p~ fn view~l~ tip s.b~ * s.t~ / 100.0~l~ each (s.b~ + t~) / s.n~l~ sum form~"{:.2}",e~~ui.p~Tip~~ui.n~Bill~bill~ui.s~Tip, %~"tip~0,30~ui.n~People~n~ui.l~~ui.t~su~).big()~ui.t~"for each").sm~~~
+= tip.rn 331
+// Tip: what each one pays.~p~ fn start~#bill: 48.0,tip: 10.0,n: 2.0~~p~ f~ view~l~ tip s.b~ * s.t~ / 100.0~l~ each (s.b~ + t~) / s.n~l~ sum fo~m~"{:.2}",e~~ui.p~Tip~~ui.n~Bill~bill~ui.s~Tip, %~"tip~0,30~ui.n~People~n~ui.l~~ui.t~su~).big(~ui.t~"for each").sm~~~
 |// Tip: what each one pays.
 |pub fn start() {
 |    #{ bill: 48.0, tip: 10.0, n: 2.0 }

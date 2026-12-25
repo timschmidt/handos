@@ -145,7 +145,7 @@ Screens `r01` to `r14`. The Rune app is a list of projects; a project is one fil
 
 **The reference** (`r12` to `r14`) has three parts: HandOS, the language, the standard functions. Search goes through all of them. `sym` L opens the page for the word at the caret, and back returns. Try makes a new project of the example.
 
-**Tidy** (`sym` T) sets indents and spaces and keeps the line breaks. Rune's own formatter cannot do this job alone: it has no setting for the width and joins short chains into lines of more than 80 characters.
+**Tidy** (`sym` T) sets the indents, takes blanks away at the ends of lines and leaves one of several empty lines. It keeps the line breaks and the spaces inside a line. Rune's own formatter cannot do this job alone: it has no setting for the width and joins short chains into lines of more than 80 characters.
 
 **Too long.** A file that cannot be compiled on the device can still be read and edited. The line above the strip then says "612 lines, more than can run", before Run is pressed. The limit is not measured yet.
 
@@ -165,30 +165,32 @@ In Projects a letter alone looks up a name, as in every list. Its menu has the f
 
 The keyboard has no `{ } [ ] | = < >`. In an ordinary text field each of them costs three presses (`sym`, `sym`, letter), and `( ) ; : " . ,` cost two. Ten common lines take 333 presses that way. So the editor writes what Rune's grammar leaves no choice about:
 
-1. **Enter finishes the smallest open thing.** While names are offered it takes the marked one. In a call whose function is known it goes to the next argument. Otherwise it goes past the closing signs and begins a new line.
-2. **A new line gets what the old one lacks:** `{ }` and indent after `fn`, `if`, `for`, `else` and the like; `;` after a statement; `,` inside open brackets. If the next line begins with a dot, the sign moves down with it. After `fn name` it also writes `(s)`, because every function of an app begins with the state; `start` and `main` get `()`.
+1. **Enter finishes the smallest open thing.** While names are offered it takes the marked one. In a call whose function is known it goes to the next argument. Otherwise it goes past the closing signs and begins a new line. Behind an open `(` it goes past as well; between `[ ]` and `{ }` it opens a line of its own.
+2. **A new line gets what the old one lacks:** `{ }` and indent after `fn`, `if`, `for`, `else` and the like; `;` after a statement; `,` inside open brackets. If the next line begins with a dot, the sign moves down with it. After a statement of several lines the next one stands below its first line again. After `fn name` it also writes `(s)`, because every function of an app begins with the state; `start` and `main` get `()`.
 3. **Enter on an empty line leaves the block,** as it leaves a list in a word processor. Behind a whole function it also leaves the empty line before the next one. `⌫` on an empty line goes back one step of indent.
 4. **Brackets and quotes come in pairs.** The closing one is typed over what is there. `⌫` between an empty pair removes both.
-5. **Names:** the list opens after a dot, after `::` and from the first letter of a name, and closes when the word is complete, so that Enter is a new line again. After `let` and `for` a new name begins and nothing is offered; after `fn` it offers what is called above and not written yet. A function brings its brackets. An argument that is always a text brings its quotes, one that is a list its `[ ]`.
+5. **Names:** the list opens after a dot, after `::` and from the first letter of a name, and closes when the word is complete, so that Enter is a new line again. It opens only while typing, never after the caret was moved or in the middle of a word, so Enter in old code only divides the line. After `let` and `for` a new name begins and nothing is offered; after `fn` it offers what is called above and not written yet. A function brings its brackets. An argument that is always a text brings its quotes, one that is a list its `[ ]`.
 6. **Space** after `let name` writes `=`, after `for name` it writes `in`. A dot after `ui`, `clock` and the other modules becomes `::`. A comma brings its space. `else` on the line below a `}` joins it. `#` becomes `#{ }`.
 7. **`$` writes `=`,** and twice `==`: in Rune `$` means something only in a template between backticks, and there it writes `${ }`. In a text in quotes it stays `$`.
 8. **`mic`, then a letter,** types any other sign with two presses (`r07-signs`). Single signs are where `08-symbols` has them; the other keys have signs of two characters, such as `=>`. `sym` twice opens the same sheet. `mic` M is an Enter without any help.
 
 `sym` Z takes back a key together with everything that the editor added to it. Each kind of help can be switched off.
 
+Rune has no raw strings and its block comments do not nest, so the editor has no help for either and marks the text as Rune reads it.
+
 The strip has pairs, because one touch is then enough: `{ }`, `( )`, `[ ]`, `| |`, `" "`, then `;`, `:` and Run. Holding a pair types only its closing sign.
 
 | Presses for | Lines | Ordinary field | Code editor |
 |---|---|---|---|
-| Ten lines, a typical `view` | 10 | 333 | 163 |
+| Ten lines, a typical `view` | 10 | 333 | 162 |
 | `rune/counter.rn` | 20 | 349 | 184 |
-| `rune/tip.rn` | 18 | 577 | 333 |
-| `rune/places.rn` | 20 | 467 | 247 |
-| `rune/tea.rn` | 35 | 810 | 421 |
+| `rune/tip.rn` | 18 | 577 | 331 |
+| `rune/places.rn` | 20 | 467 | 245 |
+| `rune/tea.rn` | 35 | 810 | 420 |
 | `rune/dice.rn` | 39 | 814 | 487 |
-| `rune/habits.rn` | 52 | 1265 | 670 |
+| `rune/habits.rn` | 52 | 1265 | 667 |
 
-Counted by `tools/keycount.py`, which searches for the shortest way and replays it, so that the rules are known to give exactly this text. It assumes someone who knows them and makes no mistakes: read it as a comparison, not a promise. A template saves more than all of this, because nobody starts from nothing.
+Counted by `tools/keycount.py`, which searches for the shortest way and replays it, so that the rules are known to give exactly this text. It assumes someone who knows them and makes no mistakes: read it as a comparison, not a promise. The tests of `hand-edit` replay the same presses in the real editor and get the same seven texts. A template saves more than all of this, because nobody starts from nothing.
 
 ## Rune apps in the system
 

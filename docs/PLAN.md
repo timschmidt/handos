@@ -280,7 +280,7 @@ The design packet is the specification: 110 screens, 24 of them for Rune, with t
 ### The IDE
 
 - **Projects:** list, new from a template (list, form, canvas, timer, map), copy, rename, history of saved versions.
-- **Editor:** 40 columns, or 80 sideways; bold for keywords and underline for errors, since there is no colour; automatic indent and brackets; undo; find and replace; go to function; format. A strip with `{ } ( ) [ ] | ; : "` because the keyboard has no braces; `$` types `=`, and `mic` with a letter types a sign. With automatic pairs a typical ten-line function takes 163 key presses instead of 333 (counted by a program, for someone who makes no mistakes).
+- **Editor:** 40 columns, or 80 sideways; bold for keywords and underline for errors, since there is no colour; automatic indent and brackets; undo; find and replace; go to function; format. A strip with `{ } ( ) [ ] | ; : "` because the keyboard has no braces; `$` types `=`, and `mic` with a letter types a sign. With automatic pairs a typical ten-line function takes 162 key presses instead of 333 (counted by a program, for someone who makes no mistakes).
 - **Help while typing:** completion of names and HandOS functions, with their arguments. Rune's own language server needs a full operating system, so this is ours.
 - **Run:** one key compiles and starts; the errors are a list, and Enter goes to the place. Output and printed values stay readable beside the code. A console tries single lines.
 - **Large text:** the editor holds files that are too large to compile and says so before Run.
