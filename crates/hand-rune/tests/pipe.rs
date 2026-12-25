@@ -164,6 +164,10 @@ fn a_new_rune() {
     s.start(&usual_run(), Hand::all(), Origin::Own, &mut hand).unwrap();
     rune.until(&mut s, &mut hand, |s| text(s).starts_with("Year 2027"));
     assert_eq!((hand.printed.as_str(), &hand.problems[..]), ("", &[][..]));
+    // HandOS has no Rune at all: it says so without waiting.
+    s.give_up(&mut hand, "Rune is not installed");
+    assert_eq!((s.phase(), s.origin(), hand.problems.len()), (Phase::Dead, None, 1));
+    assert_eq!(hand.problems[0].text, "Rune is not installed");
     rune.to = None;
     assert!(rune.child.wait().unwrap().success());
 }

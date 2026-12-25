@@ -213,7 +213,8 @@ pub(crate) fn condemn() {
 pub(crate) fn pardon() {
     with(|e| {
         e.condemned.set(false);
-        (e.ticks.set(1), e.step.set(1));
+        e.ticks.set(1);
+        e.step.set(1);
     });
 }
 

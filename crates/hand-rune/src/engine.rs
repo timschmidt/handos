@@ -464,11 +464,16 @@ impl Program {
     /// The place of an instruction, if it is in a text of the owner.
     /// `after`: the one before it, for a place to return to.
     fn spot(&self, unit: &Unit, ip: usize, after: bool) -> Option<Spot> {
-        let all = &unit.debug_info()?.instructions;
-        let at = if after || !all.contains_key(&ip) { ip.checked_sub(1)? } else { ip };
-        // What a macro makes can carry the place 0; its neighbours know more.
-        let mut near = all.range(..=at).rev().take(16).map(|(_, i)| i);
-        let inst = near.clone().find(|i| i.span.start.into_usize() > 0).or(near.next())?;
+        let info = unit.debug_info()?;
+        let at = if after { ip.checked_sub(1)? } else { ip };
+        // What a macro makes can carry the place 0, and the first instruction
+        // of a function has none; the neighbours in the same function know
+        // more.
+        let begin = info.functions_rev.range(..=at).next_back().map_or(0, |(ip, _)| *ip);
+        let end = info.functions_rev.range(at + 1..).next().map_or(usize::MAX, |(ip, _)| *ip);
+        let before = info.instructions.range(begin..=at).rev();
+        let near = before.chain(info.instructions.range(at + 1..end)).map(|(_, i)| i);
+        let inst = near.clone().take(16).find(|i| i.span.start.into_usize() > 0).or(near.clone().next())?;
         Spot::new([&self.texts[0], &self.texts[1]], inst.source_id, inst.span)
     }
 
@@ -900,6 +905,8 @@ fn missing_function(unit: &Unit, text: &str) -> Option<String> {
     let (hash, of) = text.strip_prefix("Missing instance function `0x")?.split_once("` for `")?;
     let hash = Hash::new(u64::from_str_radix(hash, 16).ok()?);
     let of = of.trim_end_matches('`').trim_start_matches("::");
+    // Without what it is made of, as in `Range<i64>`.
+    let of = of.split('<').next()?;
     let mut path = of.split("::");
     let item = rune::ItemBuf::with_crate_item(path.next()?, path).ok()?;
     let name = unit.debug_info()?.ident_for_hash(Hash::associated_function(Hash::type_hash(&item), hash))?;

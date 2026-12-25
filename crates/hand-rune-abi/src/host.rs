@@ -8,7 +8,9 @@
 use crate::bytes::{Reader, Text, Writer};
 use crate::calls::{Call, Permission, Permissions};
 use crate::link::{Link, LinkError};
-use crate::msg::{Act, CallHead, Compiled, Event, MESSAGE_MAX, Problem, Purpose, Run, STATE_MAX, from_rune, to_rune};
+use crate::msg::{
+    Act, CallHead, Compiled, Event, MESSAGE_MAX, Problem, Purpose, Run, STATE_MAX, Trouble, from_rune, to_rune,
+};
 use crate::page::{Page, Place};
 use crate::value::{Item, is_value};
 
@@ -581,6 +583,22 @@ impl<'b> Session<'b> {
             self.link.stop(self.run);
             (self.phase, self.ending) = (Phase::Closing, Some(now));
         }
+    }
+
+    /// Ends the run at once, and says why: for when there is no Rune at the
+    /// other end of the link, for instance because its image is missing. The
+    /// phase is [`Phase::Dead`] then: the next start needs
+    /// [`Session::buried`], with a new link.
+    pub fn give_up(&mut self, s: &mut dyn Services, why: &str) {
+        if matches!(self.phase, Phase::Idle | Phase::Ended | Phase::Failed) {
+            return;
+        }
+        self.link.stop(self.run);
+        s.problem(&Problem { run: self.run, trouble: Trouble::Defect, text: why, ..Problem::default() });
+        self.end(s);
+        (self.phase, self.ending) = (Phase::Dead, None);
+        self.waiting = 0;
+        self.questions = [None; QUESTIONS];
     }
 
     /// The owner chose Wait on [`Phase::Slow`].

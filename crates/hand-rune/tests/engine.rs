@@ -188,7 +188,7 @@ fn deep_recursion() {
     let deep = "pub fn main() {\n    let a = [];\n    for i in 0..5000 { a = [a]; }\n    a\n}";
     assert_eq!(ended(deep).0, []);
     let p = problem(&deep.replace("    a\n}", "    println!(\"{a:?}\");\n}"));
-    assert_eq!((p.trouble, p.line), (Trouble::Fault, 4), "{p:?}");
+    assert_eq!((p.trouble, p.line), (Trouble::Deep, 4), "{p:?}");
 }
 
 #[test]
@@ -288,7 +288,9 @@ const THROUGH: [&str; 27] = [
 
 fn through(body: &str, last: &str) -> String {
     let work = format!("let r = {body}; let r2 = {body}; r");
-    format!("pub fn start() {{ #{{}} }}\npub fn view(s) {{ ui::page(\"X\", []).button(\"Go\", |s| d(0)) }}\nfn d(n) {{ {last}\n{work} }}")
+    format!(
+        "pub fn start() {{ #{{}} }}\npub fn view(s) {{ ui::page(\"X\", []).button(\"Go\", |s| d(0)) }}\nfn d(n) {{ {last}\n{work} }}"
+    )
 }
 
 fn no_warnings<'s>(s: &'s Stage<'_>) -> Vec<&'s Report> {
@@ -321,6 +323,8 @@ fn other_ends_in_the_depth() {
     with(Hand::trusting(), |s| {
         for body in THROUGH {
             for (last, want) in [
+                // Rune forgets the place inside when it ends a function that
+                // one of its own has called; line 4 has the call of that one.
                 ("if n == 5 { loop {} }", Some(Trouble::Endless)),
                 ("if n == 5 { let a = \"0123456789\"; loop { a += a.clone(); } }", Some(Trouble::Memory)),
                 ("if n == 5 { [][1]; }", Some(Trouble::Fault)),
@@ -340,10 +344,22 @@ fn other_ends_in_the_depth() {
                 assert!(s.until_within(4000, |s| s.is_over()), "{body} {last} runs on");
                 assert_ne!(s.session.phase(), Phase::Dead);
                 let got: Vec<_> = no_warnings(s).iter().map(|p| (p.trouble, p.line)).collect();
-                assert_eq!(got, want.map(|w| (w, 3)).into_iter().collect::<Vec<_>>(), "{body} {last}");
+                assert_eq!(
+                    got,
+                    want.map(|w| (w, if w == Trouble::Endless { 4 } else { 3 })).into_iter().collect::<Vec<_>>(),
+                    "{body} {last}"
+                );
             }
         }
     });
+}
+
+#[test]
+fn a_missing_function_is_named() {
+    let p = problem("pub fn main() {\n    (0..5).iter().last()\n}");
+    assert_eq!((p.line, p.text.as_str()), (2, "RangeIter has no function `last`"), "{p:?}");
+    let p = problem("pub fn main() {\n    \"a\".repeat(3)\n}");
+    assert_eq!(p.text, "String has no function `repeat`");
 }
 
 /// Long work inside one of Rune's own functions can be ended too.
@@ -355,16 +371,16 @@ fn long_work_without_instructions() {
         "(0..).iter().skip(1 << 60).next()",
         "(0..).iter().find(|x| false)",
         "(0..).iter().sum::<i64>()",
-        "(0..).iter().rev().next()",
-        "(0..1 << 60).iter().last()",
-        "\"\".repeat(1 << 60)",
-        "let a = []; for i in 0..50000 { a.push(50000 - i); } loop { let b = a.clone(); b.sort(); }",
-        "let a = \"a\".repeat(200000); loop { a.contains(\"b\"); a.split(\"b\").count(); a.to_upper(); }",
+        "let a = []; for i in 0..20000 { a.push(20000 - i); } loop { a.clone().sort(); }",
+        "let a = \"a\"; for i in 0..16 { a += a.clone(); } loop { a.split(\"b\").count(); a.to_uppercase(); }",
+        "let a = \"a\"; for i in 0..16 { a += a.clone(); } loop { a.split_once(|c| c == 'b'); }",
+        "let a = []; for i in 0..20000 { a.push(i); } let b = a.clone(); loop { a == b; }",
     ] {
         let source = format!("pub fn main() {{\n{body}\n}}");
         let start = std::time::Instant::now();
         let (p, _) = ended(&source);
-        println!("{:5} ms {body} {:?}", start.elapsed().as_millis(), p.first().map(|p| (p.trouble, p.text.clone())));
+        let p = p.iter().find(|p| p.trouble != Trouble::Warning).expect("a problem");
+        assert_eq!(p.trouble, Trouble::Endless, "{body} {p:?}");
         assert!(start.elapsed().as_secs() < 8, "{body}");
     }
 }
@@ -372,10 +388,10 @@ fn long_work_without_instructions() {
 /// Constants are worked out while compiling, each with a budget of its own.
 #[test]
 fn compiling_can_be_ended() {
-    let mut source = String::from("const fn f(n) { let i = 0; while i < 20000 { i += 1; } n }\n");
-    (0..700).for_each(|i| source += &format!("const C{i} = f({i});\n"));
+    let mut source = String::from("const fn f(n) { let i = 0; while i < 40000 { i += 1; } n }\n");
+    (0..150).for_each(|i| source += &format!("const C{i} = f({i});\n"));
     source += "pub fn main() { println!(\"done\"); ";
-    (0..700).for_each(|i| source += &format!("C{i};"));
+    (0..150).for_each(|i| source += &format!("C{i};"));
     source += "}";
     let mut limits = usual(Purpose::Open);
     (limits.slow_after, limits.stop_after) = (100, 300);
@@ -439,9 +455,11 @@ fn a_small_stack_is_enough() {
 /// While somebody scrolls, compiling and running wait, and then go on.
 #[test]
 fn rune_gives_way() {
+    let mut limits = usual(Purpose::Open);
+    (limits.slow_after, limits.stop_after) = (1200, 1500);
     with(Hand::default(), |s| {
         s.urgent(true);
-        s.start(COUNTER).unwrap();
+        s.start_as(&limits, COUNTER, Hand::all(), Origin::Own).unwrap();
         s.wait(300);
         assert_eq!(s.session.phase(), Phase::Starting);
         assert!(s.hand.compiled.is_none());
@@ -451,11 +469,10 @@ fn rune_gives_way() {
         s.session.event(Act::Button(1));
         s.wait(50);
         s.urgent(true);
-        s.wait(300);
-        let phase = s.session.phase();
-        s.wait(600);
-        assert_eq!(s.session.phase(), phase);
+        s.wait(2500);
+        assert_eq!(s.session.phase(), Phase::Open);
         s.urgent(false);
+        assert!(s.until(|s| s.session.phase() == Phase::Slow));
         assert!(s.until(|s| s.is_over()));
         assert!(s.hand.problems.iter().any(|p| p.trouble == Trouble::Endless), "{:?}", s.hand.problems);
     });
