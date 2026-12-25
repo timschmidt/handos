@@ -59,6 +59,10 @@ const TABLE: &[Entry] = &[
     f("clock::now", "()", "i64"),
     f("clock::today", "()", "i64"),
     f("println!", "(format, ...)", ""),
+    // As it comes from the reference: Rune does not say what a macro takes.
+    f("format!", "()", ""),
+    f("assert_eq!", "()", ""),
+    f("line!", "()", ""),
     f("std::cmp::min", "(a, b)", ""),
     m("Row::bold", "()", "Row"),
     m("Page::button", "(label, fn)", "Page"),
@@ -162,6 +166,9 @@ fn a_choice_brings_its_brackets() {
         s
     };
     assert_eq!(accept("fn f() { pri‸ }"), "fn f() { println!(\"‸\") }");
+    assert_eq!(accept("fn f() { form‸ }"), "fn f() { format!(\"‸\") }");
+    assert_eq!(accept("fn f() { assert_‸ }"), "fn f() { assert_eq!(‸) }");
+    assert_eq!(accept("fn f() { lin‸ }"), "fn f() { line!()‸ }");
     assert_eq!(accept("fn f() { clock::n‸ }"), "fn f() { clock::now()‸ }");
     assert_eq!(accept("fn f() { clock::n‸(1) }"), "fn f() { clock::now‸(1) }");
     assert_eq!(accept("fn go(x) {}\nfn f() { g‸ }"), "fn go(x) {}\nfn f() { go(‸) }");

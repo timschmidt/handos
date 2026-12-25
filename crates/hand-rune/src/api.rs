@@ -314,7 +314,10 @@ fn add(m: &mut Module, d: Declared, what: Do) -> Result<(), ContextError> {
     let handler = move |memory: &mut dyn Memory, addr, n, out| {
         let mut args: Vec<Value> = memory.slice_at(addr, n)?.to_vec();
         let own = usize::from(method.is_some()).min(args.len());
-        d.check(&mut args[own..])?;
+        // As a handler, `button("Done", nav::back)`, it gets the state.
+        if d.path != "nav::back" {
+            d.check(&mut args[own..])?;
+        }
         let result = env::shared(|s| perform(s, &d, what, &args));
         let result = result.unwrap_or_else(|| Err(fail("This function needs a running app")))?;
         memory.store(out, result)?;

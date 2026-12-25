@@ -39,6 +39,21 @@ object
 something else
 ```
 
+## Compare different kinds
+Numbers, texts, objects and options are only compared with their own kind: `#{} == ()` stops the program, and so does `"a" == 1`. If it is not certain what a value is, ask first. For [options](option) use `is_none()`.
+
+```rune main
+let v = #{ name: "Ash" };
+if v is Object && v == #{} {
+    println!("empty");
+} else if v is Object {
+    println!("an object");
+}
+```
+```output
+an object
+```
+
 ## Change the type
 - `n as f64`, `x as i64`: between numbers, see [Numbers](numbers)
 - `"12".parse::<i64>()`, `"1.5".parse::<f64>()`: from a text, as a [Result](errors)

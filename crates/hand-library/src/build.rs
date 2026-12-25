@@ -4,7 +4,9 @@
 //! Stages ([`PLAN`]), each advanced by [`Builder::step`] with bounded work:
 //!
 //! 1. **Scan**: breadth-first walk with a queue file (`walk.tmp`: folder
-//!    locator, depth, name). A folder the previous library knows is first
+//!    locator, depth, name, and the folder that it is in). On a damaged
+//!    card a folder can lead back to one that it is in: such a way is not
+//!    taken, and [`Config::max_folders`] ends what is left. A folder the previous library knows is first
 //!    read once for its signature; unchanged, its catalogue bytes are
 //!    copied; changed, it is read again and every file whose stamps match
 //!    its old item keeps it. New folders are read once. Catalogue items go
@@ -96,7 +98,11 @@ const S_NAME: usize = 128;
 const S_ENTRY: usize = 768;
 const S_WIN: usize = S_OLD + 3 * BN + S_NAME + S_ENTRY;
 const MAX_WIN: usize = 16 * 1024;
-const WALK_ITEM: usize = 10;
+/// Locator, depth, length of the name; identity and queue item of the
+/// folder that it is in. The name follows.
+const WALK_ITEM: usize = 18;
+/// The queue item of the root, which has none.
+const NO_ITEM: u32 = u32::MAX;
 /// Units of work charged for one file whose tags are read.
 const FILE_COST: u32 = 8;
 const MASK31: u32 = 0x7FFF_FFFF;
@@ -122,6 +128,11 @@ pub struct Config {
     pub budget: Budget,
     /// Deepest folder level walked (the root is 0).
     pub max_depth: u8,
+    /// The walk ends after this many folders, or before the next folder
+    /// after this many entries, with what it has found until then. No card
+    /// in use has as many; a damaged one can have a folder in many places.
+    pub max_folders: u32,
+    pub max_entries: u32,
     pub code_page: CodePage,
 }
 
@@ -133,6 +144,8 @@ impl Default for Config {
             ignore_articles: false,
             budget: Budget::default(),
             max_depth: 16,
+            max_folders: 100_000,
+            max_entries: 2_000_000,
             code_page: CodePage::default(),
         }
     }
@@ -156,6 +169,8 @@ pub struct ScanStats {
     pub tag_bytes: u64,
     /// Tag reads the budget cut short.
     pub truncated: u32,
+    /// The walk ended at [`Config::max_folders`] or `max_entries`.
+    pub cut: bool,
 }
 
 /// How far a build is.
@@ -353,6 +368,8 @@ struct Cur {
     id: u32,
     depth: u8,
     item_off: u32,
+    /// Identity and queue item of the folder that it is in.
+    up: (u32, u32),
     name_len: u8,
     name_ok: bool,
     st: CurSt,
@@ -370,6 +387,9 @@ struct Scan {
     q_read: u32,
     root_done: bool,
     active: bool,
+    /// Folders begun, and entries seen in the first pass over each.
+    folders: u32,
+    entries: u32,
     walk: Out,
     dirs: Out,
     cat: Out,
@@ -547,7 +567,8 @@ impl Suspended {
             loc: None,
             id: 0,
             depth: 0,
-            item_off: u32::MAX,
+            item_off: NO_ITEM,
+            up: (0, NO_ITEM),
             name_len: 0,
             name_ok: false,
             st: CurSt::Open,
@@ -572,6 +593,8 @@ impl Suspended {
                 q_read: 0,
                 root_done: false,
                 active: false,
+                folders: 0,
+                entries: 0,
                 walk: empty_out(),
                 dirs: empty_out(),
                 cat: empty_out(),
@@ -792,7 +815,7 @@ impl Run<'_> {
         let Work::Scan(sc) = &mut st.w else { return Err(Error::Corrupt) };
         while left > 0 {
             if !sc.active {
-                if !next_dir(store, sc, s_walk, s_name)? {
+                if !next_dir(store, sc, &st.cfg, &mut st.stats, s_walk, s_name)? {
                     // The walk is complete.
                     sc.cat.flush(store, s_cat)?;
                     sc.dirs.flush(store, s_dirs)?;
@@ -817,6 +840,11 @@ impl Run<'_> {
                         sc.active = false;
                         continue;
                     };
+                    left = left.saturating_sub(cur.depth.into());
+                    if is_inside_itself(store, cur, id)? {
+                        sc.active = false;
+                        continue;
+                    }
                     cur.id = id;
                     cur.opened = true;
                     cur.last = None;
@@ -881,6 +909,7 @@ impl Run<'_> {
                     let visible = !e.hidden && !is_hidden_name(name);
                     if matches!(cur.st, CurSt::Single | CurSt::Sig) {
                         cur.sig.add(&e, name);
+                        sc.entries = sc.entries.saturating_add(1);
                         if e.is_dir && visible && cur.depth < st.cfg.max_depth {
                             let nm = trunc(name, 127);
                             let mut h = [0u8; WALK_ITEM];
@@ -888,6 +917,8 @@ impl Run<'_> {
                             wr32(&mut h, 4, e.loc.index);
                             h[8] = cur.depth + 1;
                             h[9] = nm.len() as u8;
+                            wr32(&mut h, 10, cur.id);
+                            wr32(&mut h, 14, cur.item_off);
                             sc.walk.put(store, s_walk, &h)?;
                             sc.walk.put(store, s_walk, nm.as_bytes())?;
                         }
@@ -1077,10 +1108,12 @@ fn unreachable_init<E>() -> Result<(), Error<E>> {
 // ---------------------------------------------------------------- scan
 
 /// Start the next folder: the root, then the walk queue. `false` when the
-/// queue is exhausted.
+/// queue is exhausted or a limit is reached.
 fn next_dir<S: Storage>(
     store: &mut S,
     sc: &mut Scan,
+    cfg: &Config,
+    stats: &mut ScanStats,
     s_walk: &mut [u8],
     s_name: &mut [u8],
 ) -> Result<bool, Error<S::Error>> {
@@ -1093,7 +1126,9 @@ fn next_dir<S: Storage>(
         sc.root_done = true;
         cur.loc = None;
         cur.depth = 0;
-        cur.item_off = u32::MAX;
+        cur.item_off = NO_ITEM;
+        cur.up = (0, NO_ITEM);
+        sc.folders = 1;
         cur.name_len = 0;
         cur.name_ok = true;
         sc.active = true;
@@ -1102,6 +1137,12 @@ fn next_dir<S: Storage>(
     if sc.q_read >= sc.walk.written() {
         return Ok(false);
     }
+    // Between two folders only, so that the same card always ends here.
+    if sc.folders >= cfg.max_folders || sc.entries >= cfg.max_entries {
+        stats.cut = true;
+        return Ok(false);
+    }
+    sc.folders += 1;
     if sc.q_read + (WALK_ITEM + 127) as u32 > sc.walk.pos {
         sc.walk.flush(store, s_walk)?;
     }
@@ -1112,9 +1153,31 @@ fn next_dir<S: Storage>(
     Ok(true)
 }
 
+/// The folder that was opened is one of those that it is in.
+fn is_inside_itself<S: Storage>(store: &mut S, cur: &Cur, id: u32) -> Result<bool, Error<S::Error>> {
+    if cur.item_off == NO_ITEM {
+        return Ok(false);
+    }
+    let (mut above, mut item) = cur.up;
+    for _ in 0..cur.depth {
+        if above == id {
+            return Ok(true);
+        }
+        if item == NO_ITEM {
+            break;
+        }
+        let mut b = [0u8; WALK_ITEM];
+        if store.read_at(T_WALK, item, &mut b)? != WALK_ITEM {
+            return Err(Error::Corrupt);
+        }
+        (above, item) = (rd32(&b, 10), rd32(&b, 14));
+    }
+    Ok(false)
+}
+
 /// Read the current folder's walk item (locator, depth, name).
 fn load_name<S: Storage>(store: &mut S, cur: &mut Cur, s_name: &mut [u8]) -> Result<(), Error<S::Error>> {
-    if cur.item_off == u32::MAX {
+    if cur.item_off == NO_ITEM {
         cur.name_len = 0;
         cur.name_ok = true;
         return Ok(());
@@ -1127,6 +1190,7 @@ fn load_name<S: Storage>(store: &mut S, cur: &mut Cur, s_name: &mut [u8]) -> Res
     cur.loc = Some(Locator { dir: rd32(&b, 0), index: rd32(&b, 4) });
     cur.depth = b[8];
     cur.name_len = b[9];
+    cur.up = (rd32(&b, 10), rd32(&b, 14));
     let n = usize::from(b[9]);
     s_name[..n].copy_from_slice(&b[WALK_ITEM..WALK_ITEM + n]);
     cur.name_ok = true;

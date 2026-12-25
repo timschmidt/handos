@@ -236,7 +236,7 @@ fn errors_say_where() {
     let p = problem("pub fn main() {\n    ui::page(\"A\")\n}");
     assert_eq!(p.text, "page(title, parts) was called with 1 arguments");
     let p = problem("pub fn main() {\n    ui::page(\"A\", [\"b\"])\n}");
-    assert_eq!(p.text, "ui::page: part 1 is a text, not a part of a page; try ui::text(…)");
+    assert_eq!(p.text, "ui::page: part 1 is a text, not a part of a page; try ui::text(...)");
     let p = problem("pub fn main() {\n    clock::hm(\"now\")\n}");
     assert_eq!((p.line, p.text.as_str()), (2, "clock::hm: `time` has to be a whole number, not a text"));
     let p = problem("pub fn main() {\n    ui::row(\"a\").icon(\"nose\")\n}");
@@ -1112,6 +1112,193 @@ fn damaged_states() {
             let now = s.now();
             s.session.close(now);
             assert!(s.until(|s| s.is_over()));
+        }
+    });
+}
+
+/// A page about today is not left standing.
+#[test]
+fn the_page_is_made_anew() {
+    let source = r#"
+pub fn start() { #{} }
+pub fn view(s) { ui::page("Now", [ui::text(clock::today()), ui::text(clock::hm(clock::now()))]) }
+"#;
+    with(Hand::default(), |s| {
+        s.start(source).unwrap();
+        assert!(s.until(|s| s.text().contains("20811\n10:41")), "{}", s.text());
+        // Ten seconds are no reason, and neither is a minute on its own.
+        s.wait(1500);
+        // It comes back to the front.
+        s.session.cover(true);
+        s.pass(60);
+        s.wait(1500);
+        assert!(s.text().contains("10:41"), "{}", s.text());
+        s.session.cover(false);
+        assert!(s.until_within(3000, |s| s.text().contains("10:42")), "{}", s.text());
+        // Another day.
+        s.pass(14 * 3600);
+        assert!(s.until_within(3000, |s| s.text().contains("20812\n00:42")), "{}", s.text());
+        // The clock is set, on the same day.
+        s.pass(3600);
+        assert!(s.until_within(3000, |s| s.text().contains("20812\n01:42")), "{}", s.text());
+        s.pass(-600);
+        assert!(s.until_within(3000, |s| s.text().contains("20812\n01:32")), "{}", s.text());
+        // Behind another screen it waits.
+        s.session.cover(true);
+        s.settle();
+        s.pass(86_400);
+        s.wait(1500);
+        assert!(s.text().contains("20812"), "{}", s.text());
+        s.session.cover(false);
+        assert!(s.until_within(3000, |s| s.text().contains("20813")), "{}", s.text());
+        assert_eq!(s.hand.problems, []);
+    });
+}
+
+const GROWS: &str = r#"
+pub fn start() { #{ n: 1, tracks: [], note: "short" } }
+pub fn view(s) { ui::page("Grows", [ui::text(s.n)]).button("Add", add).button("Jump", jump) }
+fn add(s) {
+    s.n += 1;
+    for i in 0..700 { s.tracks.push(i); }
+}
+fn jump(s) {
+    s.n = 100;
+    let far = "";
+    for i in 0..4000 { far += "0123456789"; }
+    s.note = far;
+}
+"#;
+
+#[test]
+fn a_state_that_grows_too_large() {
+    with(Hand::default(), |s| {
+        s.start(GROWS).unwrap();
+        assert!(s.until(|s| s.text().contains("\n1\n")));
+        // 700 numbers are 6.2 KB.
+        for n in 2..=6 {
+            s.toast = None;
+            s.session.event(Act::Button(0));
+            assert!(s.until(|s| s.text().contains(&format!("\n{n}\n")) || s.is_over()));
+            s.wait(1300);
+            if n < 5 {
+                assert_eq!((s.toast.as_deref(), s.is_over()), (None, false), "{n}");
+            }
+            if n == 5 {
+                let toast = s.toast.clone().unwrap_or_default();
+                assert_eq!(toast, "This app is nearly full: 24.6 of 28 KB are in use");
+                assert!(s.hand.printed.contains("Most of it is `tracks`, 24.6 KB"), "{}", s.hand.printed);
+                assert_eq!(s.hand.problems, []);
+            }
+        }
+        assert!(s.is_over());
+        let p = s.hand.problems.last().unwrap();
+        // The function that made it grow, and not the editor at 1:1.
+        assert_eq!((p.trouble, p.line), (Trouble::Fault, 5), "{p:?}");
+        assert_eq!(
+            p.text,
+            "The state has 30.8 KB, and 28 KB can be kept. Most of it is `tracks`, 30.8 KB. Keep what is large with store::set."
+        );
+        // What was saved before is still there.
+        s.hand.problems.clear();
+        s.start(GROWS).unwrap();
+        assert!(s.until(|s| s.text().contains("\n5\n")), "{}", s.text());
+        s.session.event(Act::Button(1));
+        assert!(s.until(|s| s.is_over()));
+        let p = s.hand.problems.last().unwrap();
+        assert_eq!((p.trouble, p.line), (Trouble::Fault, 9), "{p:?}");
+        assert!(p.text.contains("`note`, 39.1 KB"), "{p:?}");
+        // It fits what HandOS shows.
+        assert!(p.text.len() <= 200);
+    });
+}
+
+/// Where a page went wrong, not the first line of the file.
+#[test]
+fn what_is_wrong_with_a_page_has_a_place() {
+    for (body, text) in
+        [("5", "`view` has to give a page"), ("ui::page(\"A\", [ui::field(\"X\", \"x\")])", "The state has no `x`")]
+    {
+        let p = problem(&format!("pub fn start() {{ #{{}} }}\n\npub fn view(s) {{\n    {body}\n}}"));
+        assert!(p.text.contains(text), "{p:?}");
+        assert!((3..=4).contains(&p.line), "{p:?}");
+    }
+}
+
+#[test]
+fn nothing_is_not_shown() {
+    let page = |part: &str| {
+        problem(&format!(
+            "fn none() {{ 5; }}\npub fn view(s) {{\n    ui::page(\"A\", [\n        {part}\n    ])\n}}\nfn d(s, c) {{ c.text(0, 0, none()); }}"
+        ))
+    };
+    for part in [
+        "ui::text(none())",
+        "ui::list([ui::row(none())])",
+        "ui::list([ui::row(1).sub(none())])",
+        "ui::list([ui::row(1).value(none())])",
+        "ui::canvas(d)",
+    ] {
+        let p = page(part);
+        assert!(p.text.contains("got nothing to show") && p.text.contains("semicolon"), "{part} {p:?}");
+        assert!(p.line == 4 || p.line == 7, "{part} {p:?}");
+    }
+}
+
+#[test]
+fn back_is_a_handler_too() {
+    let source = r#"
+pub fn view(s) { ui::page("One", [ui::list([ui::row("a")]).open(open)]) }
+fn open(s, i) { nav::open(two); }
+fn two(s) { ui::page("Two", []).button("Done", nav::back).menu("Done", nav::back) }
+"#;
+    with(Hand::default(), |s| {
+        s.start(source).unwrap();
+        assert!(s.until(|s| s.text().contains("One")));
+        for act in [Act::Button(0), Act::Menu(0)] {
+            s.session.event(Act::Open(0, 0));
+            assert!(s.until(|s| s.text().contains("Two")));
+            s.session.event(act);
+            assert!(s.until(|s| s.text().contains("One") || s.is_over()));
+            assert_eq!(s.hand.problems, []);
+        }
+    });
+}
+
+#[test]
+fn messages_have_only_signs_that_the_editor_has() {
+    for source in [
+        "pub fn view(s) { ui::page(\"A\", [5]) }",
+        "pub fn view(s) { ui::page(\"A\", [ui::row(\"a\")]) }",
+        "pub fn view(s) { ui::page(\"A\", [ui::list([5])]) }",
+        "pub fn main() { panic!(\"a … b\") }",
+    ] {
+        let p = problem(source);
+        assert!(p.text.chars().all(|c| hand_ui::font::TERM6.has(c)), "{p:?}");
+        assert!(p.text.contains("..."), "{p:?}");
+    }
+}
+
+#[test]
+fn different_kinds_are_compared() {
+    let p = problem("pub fn main() {\n    let o = #{};\n    if o == () { println!(\"x\"); }\n}");
+    assert_eq!((p.trouble, p.line), (Trouble::Fault, 3), "{p:?}");
+    assert!(p.text.starts_with("Object and () cannot be compared") && p.text.contains("x is Object"), "{p:?}");
+}
+
+/// Making the language ready is not the work of the program: no limit of time
+/// ends it, which would look like a mistake in HandOS.
+#[test]
+fn a_short_time_is_no_defect() {
+    let mut limits = usual(Purpose::Open);
+    (limits.slow_after, limits.stop_after) = (1, 1);
+    with(Hand::trusting(), |s| {
+        for _ in 0..5 {
+            s.hand.problems.clear();
+            s.start_as(&limits, "pub fn main() { loop {} }", Hand::all(), Origin::Own).unwrap();
+            assert!(s.until(|s| s.is_over()));
+            let p = no_warnings(s);
+            assert!(matches!(p[..], [p] if p.trouble == Trouble::Endless), "{p:?}");
         }
     });
 }

@@ -3,8 +3,8 @@
 //! prefix).
 
 use crate::block::BlockDevice;
-use crate::dir::{DirCursor, DirEntry};
-use crate::volume::Volume;
+use crate::dir::{DirCursor, DirEntry, EntryInfo};
+use crate::volume::{FsKind, Volume, rd16};
 use crate::{Error, Result};
 
 /// What [`Volume::check`] found.
@@ -23,6 +23,9 @@ pub struct CheckReport {
     /// The check was stopped before its end (`stop` said so).
     pub stopped: bool,
 }
+
+/// Folders in each other that `remove_tree` looks through. In a card that is deeper it removes nothing.
+const DEEPEST: usize = 24;
 
 /// The first `n` bytes of `b` as a path.
 fn as_str<E>(b: &[u8], n: usize) -> Result<&str, E> {
@@ -114,16 +117,49 @@ impl<D: BlockDevice> Volume<'_, D> {
     /// every removal). `buf` holds the path being worked on (its length
     /// bounds the depth); `e` is the entry buffer. A missing `path` is
     /// nothing to do. Returns the files removed.
+    ///
+    /// On a damaged card a folder's entry can lead to another folder, and
+    /// the owner's files would be removed under a path that is not theirs.
+    /// So each folder on the way, and each below, must be the only one that
+    /// begins at its cluster, and on FAT its `..` must name the folder that
+    /// it is in. If that is not so, or cannot be told because a folder of
+    /// the card cannot be read, this is [`Error::Corrupt`] and nothing in
+    /// that folder is touched.
+    ///
+    /// This reads all folders of the card, once for `path` after mounting
+    /// (not at all if the folders in it were made since then), and once for
+    /// each folder below.
     pub async fn remove_tree(&mut self, path: &str, buf: &mut [u8], e: &mut DirEntry) -> Result<u32, D::Error> {
+        self.check_prefix(path)?;
         let top = path.trim_end_matches('/').len();
         let Some(b) = buf.get_mut(..top) else { return Err(Error::NameTooLong) };
         b.copy_from_slice(&path.as_bytes()[..top]);
+        let mut parent = self.root().dir_cluster();
+        for end in (1..=top).filter(|n| *n == top || path.as_bytes()[*n] == b'/') {
+            if matches!(path[..end].rsplit('/').next(), None | Some("" | ".")) {
+                continue;
+            }
+            match self.stat(&path[..end], e).await {
+                Ok(()) if e.is_dir() => {}
+                // The walk below says what this is.
+                Ok(()) | Err(Error::NotFound) => break,
+                Err(x) => return Err(x),
+            }
+            let info = e.info;
+            self.must_be_single(&info, parent, e).await?;
+            self.know_single(info.first_cluster);
+            parent = info.first_cluster;
+        }
         let mut len = top;
         let mut files = 0u32;
         loop {
             let here = as_str(buf, len)?;
+            let parent;
             let first = match self.open_dir(here).await {
-                Ok(mut cur) => self.read_dir(&mut cur, e).await?,
+                Ok(mut cur) => {
+                    parent = cur.dir_cluster();
+                    self.read_dir(&mut cur, e).await?
+                }
                 Err(Error::NotFound) if len == top => return Ok(files),
                 Err(Error::NotADirectory) => {
                     // A file (only `path` itself can be one here).
@@ -139,6 +175,8 @@ impl<D: BlockDevice> Volume<'_, D> {
                 slot[0] = b'/';
                 slot[1..].copy_from_slice(name);
                 if e.is_dir() {
+                    let info = e.info;
+                    self.must_be_single(&info, parent, e).await?;
                     len = end;
                 } else {
                     self.remove(as_str(buf, end)?).await?;
@@ -153,5 +191,64 @@ impl<D: BlockDevice> Volume<'_, D> {
             }
             len = buf[..len].iter().rposition(|&c| c == b'/').unwrap_or(0);
         }
+    }
+
+    /// Remember a folder that has one entry only.
+    pub(crate) fn know_single(&mut self, first: u32) {
+        if !self.single.contains(&first) {
+            self.single.rotate_right(1);
+            self.single[0] = first;
+        }
+    }
+
+    /// `Corrupt` unless the folder `info`, found in the one that begins at `parent`, is there and nowhere else.
+    async fn must_be_single(&mut self, info: &EntryInfo, parent: u32, e: &mut DirEntry) -> Result<(), D::Error> {
+        let first = info.first_cluster;
+        let root = self.root().dir_cluster();
+        if !self.g.valid_cluster(first) || first == root {
+            return Err(Error::Corrupt);
+        }
+        if self.single.contains(&first) {
+            return Ok(());
+        }
+        if self.kind() != FsKind::ExFat {
+            for (off, name, want) in [(0, b".          ", first), (32, b"..         ", parent)] {
+                let d = self.raw_at(first, off).await?;
+                let there = u32::from(rd16(&d, 20)) << 16 | u32::from(rd16(&d, 26));
+                // The root is 0 there, whatever its cluster is.
+                if d[..11] != name[..] || there != want && !(there == 0 && want == root) {
+                    return Err(Error::Corrupt);
+                }
+            }
+        }
+        self.look_for_others(first, e).await
+    }
+
+    /// `Corrupt` unless exactly one entry of the card begins at `first`.
+    async fn look_for_others(&mut self, first: u32, e: &mut DirEntry) -> Result<(), D::Error> {
+        let mut stack = [self.root(); DEEPEST];
+        let (mut depth, mut folders, mut found) = (1usize, 0, 0);
+        while let Some(at) = depth.checked_sub(1) {
+            if !self.read_dir(&mut stack[at], e).await? {
+                depth = at;
+                continue;
+            }
+            found += u32::from(e.info.first_cluster == first);
+            if found > 1 {
+                return Err(Error::Corrupt);
+            }
+            if e.is_dir() {
+                folders += 1;
+                let inside = self.dir_cursor(e)?;
+                let circle = stack[..depth].iter().any(|s| s.dir_cluster() == inside.dir_cluster());
+                // Each folder has a cluster of its own: with more than that, some are found again and again.
+                if circle || folders > self.cluster_count() {
+                    return Err(Error::Corrupt);
+                }
+                *stack.get_mut(depth).ok_or(Error::Corrupt)? = inside;
+                depth += 1;
+            }
+        }
+        if found == 1 { Ok(()) } else { Err(Error::Corrupt) }
     }
 }

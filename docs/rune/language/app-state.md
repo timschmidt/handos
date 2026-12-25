@@ -25,5 +25,5 @@ fn count(s) {
 }
 ```
 
-While you still try things out it is quicker to clear the app's data, so that `start()` runs again.
+While you still try things out it is quicker to make a duplicate (`sym` D in the list of projects) and delete the old one: a duplicate has no state yet, so `start()` runs again.
 See: app, objects

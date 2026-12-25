@@ -186,6 +186,9 @@ pub struct Volume<'c, D: BlockDevice> {
     pub(crate) upcase_len: u32,
     /// Directories resolved lately, when lent (`Volume::set_walk_cache`).
     pub(crate) walks: Option<&'c mut crate::dir::WalkCache>,
+    /// First clusters of folders that are known to have one entry only, 0 for none: `remove_tree` found that out, or
+    /// they were made since the volume was mounted.
+    pub(crate) single: [u32; 4],
     /// Host builds: directory slot steps taken so far ([`Volume::dir_steps`]).
     #[cfg(feature = "std")]
     pub(crate) steps: u32,
@@ -317,6 +320,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             upcase_cluster: 0,
             upcase_len: 0,
             walks: None,
+            single: [0; 4],
             #[cfg(feature = "std")]
             steps: 0,
         };

@@ -4,7 +4,7 @@
 //! WGS 84 ellipsoid where it matters.
 
 use crate::fixed::{ONE, PI, atan2, atanh, div, exp, mul, sin_cos, sinh_cosh, sqrt_wide, square_wide};
-use crate::format::LatLon;
+use crate::format::{LatLon, MAX_ZOOM};
 use core::fmt;
 
 /// A position in the Web Mercator square, from its north-west corner. The
@@ -53,14 +53,14 @@ impl World {
 
     /// Pixels from the north-west corner of the world, with 256-pixel tiles.
     pub fn pixel(self, zoom: u8) -> (i32, i32) {
-        let shift = DEEPEST - zoom.min(22);
+        let shift = DEEPEST - zoom.min(MAX_ZOOM);
         ((self.x >> shift) as i32, (self.y >> shift) as i32)
     }
 
     /// The middle of a pixel. Pixels beyond the edge wrap around in x and
     /// stop in y.
     pub fn from_pixel(x: i32, y: i32, zoom: u8) -> Self {
-        let shift = DEEPEST - zoom.min(22);
+        let shift = DEEPEST - zoom.min(MAX_ZOOM);
         let y = ((i64::from(y) << shift) + (1 << shift >> 1)).clamp(0, u32::MAX.into());
         Self { x: ((i64::from(x) << shift) + (1 << shift >> 1)) as u32, y: y as u32 }
     }
@@ -70,7 +70,7 @@ impl World {
 pub fn pixel_size(lat: i32, zoom: u8) -> u32 {
     let (_, c) = sin_cos(radians(lat.clamp(-MAX_LAT, MAX_LAT)));
     // The equator is 40 075 016 686 mm.
-    ((i128::from(c) * 40_075_016_686) >> (68 + u32::from(zoom.min(22)))) as u32
+    ((i128::from(c) * 40_075_016_686) >> (68 + u32::from(zoom.min(MAX_ZOOM)))) as u32
 }
 
 /// The longest round distance (1, 2 or 5 times a power of ten, in metres)

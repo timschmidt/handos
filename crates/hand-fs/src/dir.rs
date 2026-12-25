@@ -1889,6 +1889,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         // scratch files, and the next listing searched the card's root again.
         if info.is_dir() {
             self.forget_walks();
+            self.single.iter_mut().filter(|c| **c == info.first_cluster).for_each(|c| *c = 0);
         }
         let exfat = self.g.is_exfat();
         let mut l = info.start;
@@ -1966,7 +1967,10 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             modified: now,
         };
         match self.create_entry(&mut parent, name, ne).await {
-            Ok(_) => Ok(()),
+            Ok(_) => {
+                self.know_single(c);
+                Ok(())
+            }
             Err(e) => {
                 let _ = self.release_cluster(c).await;
                 Err(e)

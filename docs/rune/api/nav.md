@@ -59,7 +59,7 @@ fn tree(s, i) {
 ```
 
 ## nav::back()
-Goes one page back.
+Goes one page back. It can be given to a button as it is.
 
 ```rune
 pub fn start() {
@@ -77,11 +77,7 @@ fn next(s) {
 
 fn second(s) {
     ui::page("Second", [])
-        .button("Done", done)
-}
-
-fn done(s) {
-    nav::back();
+        .button("Done", nav::back)
 }
 ```
 

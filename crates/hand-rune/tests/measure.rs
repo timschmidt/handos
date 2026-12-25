@@ -28,17 +28,30 @@ fn memory_and_time() {
     println!("set  program  lines  ms  peak KB  kept KB");
     for (set, keep) in [(Set::Full, false), (Set::Hand, false), (Set::Hand, true)] {
         run(Setup { set, keep, ..Setup::default() }, Hand::trusting(), |s| {
-            let app = |n: &str| std::fs::read_to_string(dir.join(format!("apps/{n}/main.rn"))).unwrap();
+            let app = |n: &str| std::fs::read_to_string(dir.join(format!("../../apps/{n}/main.rn"))).unwrap();
             let mut all = vec![("nothing", "pub fn main() {}".to_owned())];
-            all.extend(["tip", "weather", "snake", "habits", "track"].map(|n| (n, app(n))));
+            all.extend(["tip", "weather", "mines", "habits", "track"].map(|n| (n, app(n))));
             // One large app, made of the helpers of another.
             let mut large = app("track");
-            let helpers = large[large.find("async fn open").unwrap()..].to_owned();
+            let helpers = large[large.find("// ---- The statistics").unwrap()..].to_owned();
             for i in 0..3 {
                 let mut h = helpers.clone();
-                for name in ["open", "point", "between", "seconds", "count", "profile"] {
+                for name in [
+                    "empty",
+                    "add",
+                    "height",
+                    "speed",
+                    "km",
+                    "meters",
+                    "kmh",
+                    "open_file",
+                    "read_gpx",
+                    "read_point",
+                    "decimal",
+                    "between",
+                    "seconds",
+                ] {
                     h = h.replace(&format!("{name}("), &format!("{name}{i}("));
-                    h = h.replace(&format!("files::{name}{i}("), &format!("files::{name}("));
                 }
                 large += &h;
             }

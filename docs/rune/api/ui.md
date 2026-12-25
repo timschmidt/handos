@@ -7,7 +7,7 @@ An app says what its page looks like, and HandOS draws it. `view(s)` gives a [pa
 Fields name their place in the state: `ui::number("Bill", "bill")` shows and changes `s.bill`. See [How an app works](app).
 
 ## ui::page(title: String, parts: Vec) -> Page
-A page: the title tab and a list of parts, from top to bottom. The page scrolls if the parts need more room.
+A page: the title tab and a list of parts, from top to bottom, 64 at most. The page scrolls if the parts need more room. Parts may come and go while the owner types: a field with the same `key` stays the same field.
 See: app, ui::Page::button
 
 ```rune
@@ -56,7 +56,7 @@ fn change(s) {
 ```
 
 ## ui::Page::menu(text: String, call: fn(s)) -> Page
-A line in the menu, for what is not needed all the time. HandOS chooses the letter for it.
+A line in the menu, for what is not needed all the time, six at most. HandOS chooses the letter for it.
 
 ```rune
 pub fn start() {
@@ -101,7 +101,7 @@ pub fn view(s) {
 ```
 
 ## ui::Page::tabs(key: String, texts: Vec) -> Page
-Tabs under the title. The number of the open one is kept in the state under `key`; the first is 0.
+Tabs under the title, five at most. The number of the open one is kept in the state under `key`; the first is 0.
 
 ```rune
 pub fn start() {
@@ -121,7 +121,10 @@ pub fn view(s) {
 ```
 
 ## ui::Page::key(call: fn(s, key)) -> Page
-Calls your function for keys that nothing else takes. The key comes as text: `"a"`, `"up"`, `"enter"`.
+Calls your function for keys that nothing else takes. The key comes as text: a letter or sign as it is, else `"space"`, `"enter"`, `"backspace"`, `"up"`, `"down"`, `"left"`, `"right"`, `"page-up"` or `"page-down"`.
+
+The device has no arrow keys. They come from E, S, D and F for up, left, down and right, but only while `alt` is locked by pressing it twice. In a game take the letters too: `"up" | "e" => up(s)`.
+Words: arrow, arrows, keyboard, game
 
 ```rune
 pub fn start() {
@@ -163,7 +166,7 @@ fn tick(s) {
 ```
 
 ## ui::list(rows: Vec) -> List
-A list of [rows](ui::row) with focus, scrolling, and look-up by typing the first letters.
+A list of [rows](ui::row) with focus, scrolling, and look-up by typing the first letters. It can have 1000 rows.
 Words: example
 See: ui::row, ui::List::open, vectors
 
@@ -334,7 +337,8 @@ let row = ui::row("Apples")
 ```
 
 ## ui::Row::icon(name: String) -> Row
-A small picture in front of the row, by its name in the HandOS set.
+A small picture in front of the row, by its name in the HandOS set. There are: `back`, `forward`, `up`, `down`, `menu`, `more`, `add`, `remove`, `close`, `check`, `find`, `send`, `trash`, `edit`, `share`, `locate`, `layers`, `download`, `play`, `pause`, `prev`, `next`, `record`, `stop`, `call`, `keyboard`, `lock`, `star`, `folder`, `file`, `person`, `place`, `alert`, `erase`, `repeat`.
+Words: icon, icons, picture, symbol, trash, star, folder
 
 ```rune
 let row = ui::row("Home")
@@ -450,7 +454,7 @@ pub fn view(s) {
 ```
 
 ## ui::text(what: any) -> Part
-Text, a number, or any other value.
+Text, a number, or any other value but `()`: write `""` for an empty line.
 
 ```rune
 pub fn start() {
@@ -727,7 +731,7 @@ c.text(20, 20, "Points: 12");
 ```
 
 ## ui::Ink::icon(x: i64, y: i64, name: String)
-An icon from the HandOS set.
+An icon from the HandOS set, 16 × 16 points. The names are at [Row::icon](ui::Row::icon).
 
 ```rune draw
 c.icon(20, 20, "place");

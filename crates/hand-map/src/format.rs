@@ -17,8 +17,9 @@ pub const MAX_LEVELS: usize = 6;
 pub const MAX_TILE: usize = 48 * 1024;
 /// Bytes of one name-table entry: see [`crate::names`].
 pub const NAME_ENTRY_LEN: usize = 4;
-/// No level is deeper: a tile is 2.4 m wide there.
-pub const MAX_ZOOM: u8 = 24;
+/// No map is stored or shown deeper: a tile is 10 m wide there, and pixels
+/// of the whole world still fit an `i32` with room for sums.
+pub const MAX_ZOOM: u8 = 22;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -604,9 +605,9 @@ mod tests {
     #[test]
     fn crafted_levels_are_refused() {
         assert!(crafted(9, [500, 511, 511], 1, 1).is_ok());
-        assert!(crafted(24, [500, (1 << 24) - 1, 0], 1, 1).is_ok());
+        assert!(crafted(22, [500, (1 << 22) - 1, 0], 1, 1).is_ok());
         for (zoom, at, w, h) in [
-            (25, [500, 0, 0], 1, 1),
+            (23, [500, 0, 0], 1, 1),
             (255, [500, 0, 0], 1, 1),
             // Nothing in it, or tiles beyond the edge of the world.
             (9, [500, 0, 0], 0, 1),

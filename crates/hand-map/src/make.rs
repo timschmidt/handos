@@ -7,7 +7,7 @@
 //! tile and simplified, and if the tile gets too long ([`MAX_TILE`]), it is
 //! made again more coarsely and without what matters least.
 
-use crate::format::{BUFFER, EXTENT, Kind, LatLon, MAX_TILE, Shape, features, write_varint, zigzag};
+use crate::format::{BUFFER, EXTENT, Kind, LatLon, MAX_TILE, MAX_ZOOM, Shape, features, write_varint, zigzag};
 use crate::geo::World;
 use crate::mvt::{Feature, Layer, layers};
 use crate::names::{MAX_NAME, Record, fold};
@@ -734,6 +734,6 @@ fn clean(name: &str) -> impl Iterator<Item = char> {
 /// last row. `min` is its south-west corner.
 pub fn tiles(zoom: u8, min: LatLon, max: LatLon) -> ((u32, u32), (u32, u32)) {
     let (a, b) = (World::new(min), World::new(max));
-    let t = |v: u32| v.checked_shr(32 - u32::from(zoom.min(24))).unwrap_or(0);
+    let t = |v: u32| v.checked_shr(32 - u32::from(zoom.min(MAX_ZOOM))).unwrap_or(0);
     ((t(a.x), t(b.x)), (t(b.y), t(a.y)))
 }

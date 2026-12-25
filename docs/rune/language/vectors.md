@@ -1,5 +1,5 @@
 # Lists
-Words: vec, vector, list, array, index, slice, sort, push
+Words: vec, vector, list, array, index, slice, sort, push, contains, has, includes, search
 
 A list, called `Vec`, holds values in order. The first one has the number 0.
 
@@ -35,6 +35,21 @@ println!(
 ```output
 Some("Ash") None
 none
+```
+
+## Is it in the list?
+`any` tells whether a value is there:
+
+```rune main
+let trees = ["Ash", "Birch"];
+let name = "Birch";
+if trees.iter()
+    .any(|t| t == name) {
+    println!("{name} is there");
+}
+```
+```output
+Birch is there
 ```
 
 ## Often used

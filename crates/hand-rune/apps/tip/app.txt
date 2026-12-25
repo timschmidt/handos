@@ -1,4 +1,0 @@
-id: tip
-name: Tip
-category: Tools
-version: 1

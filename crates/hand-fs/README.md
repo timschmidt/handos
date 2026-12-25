@@ -64,6 +64,7 @@ pub trait BlockDevice {                    // 512-byte sectors, absolute LBAs
 | `flush_file` / `close` | Writes the entry (size, first cluster, time, exFAT checksum), then `flush()` — fsync semantics |
 | `flush` | All dirty sectors, FSINFO, clears the volume dirty flag, `sync()` |
 | `create_dir`, `remove` (file or empty dir), `rename` (also moves; replaces an existing file) | |
+| `remove_tree(path, buf, &mut DirEntry)` | A folder with all that is in it. On a damaged card a folder's entry can lead to one of the owner's: `Corrupt`, and nothing in it is touched, unless each folder has one entry only and on FAT its `..` is right. Reads all folders of the card, once for a path after mounting and once for each folder below |
 | `open_dir`, `root`, `read_dir(&mut cursor, &mut DirEntry) -> bool`, `seek_dir(cursor, index)`, `dir_cursor(&entry)` | Iteration from disk, cursor is `Copy` and resumable |
 | `stat`, `exists`, `open_entry(&DirEntry)` (read-only) | |
 | `DirEntry::locator()` / `open_locator` | `(dir first cluster, entry index)`: opens a file again without a path walk |

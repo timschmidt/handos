@@ -494,10 +494,13 @@ pub fn pipe(setup: Setup, mut input: impl Read + Send + 'static, mut output: imp
             output.flush()?;
             wire.to_rune.ring();
         }
-        if reader.is_finished() {
+        // The reader says `over` before it ends, and Rune may end first: so
+        // look at Rune, and only then whether it was told to.
+        let dead = rune.is_finished();
+        if wire.over.load(Ordering::Relaxed) || reader.is_finished() {
             return reader.join().unwrap_or_else(|_| Err(io::Error::other("the reader has failed")));
         }
-        if rune.is_finished() {
+        if dead {
             return Err(io::Error::other("Rune's thread has died"));
         }
         wire.to_hand.wait(if next.is_some() { 5 } else { 200 });

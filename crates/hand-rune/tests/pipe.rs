@@ -172,6 +172,15 @@ fn a_new_rune() {
     assert!(rune.child.wait().unwrap().success());
 }
 
+/// The end of the input is no failure, whichever thread sees it first.
+#[test]
+fn the_end_is_quiet() {
+    use hand_rune::Setup;
+    for _ in 0..300 {
+        hand_rune::pc::pipe(Setup { keep: false, ..Setup::default() }, std::io::empty(), std::io::sink()).unwrap();
+    }
+}
+
 #[test]
 fn damaged_frames() {
     // Longer than any message, broken off, and a stop without a number.

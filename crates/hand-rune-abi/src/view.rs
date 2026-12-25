@@ -12,7 +12,7 @@ use crate::calls::{Permission, Permissions};
 use crate::host::{Asked, Origin, Phase, Services, Session};
 use crate::icons;
 use crate::msg::Act;
-use crate::page::{HAS_BACK, List, MENU_MAX, Map, Page, Part, Stroke, Strokes, Style, Texts, WANTS_KEYS};
+use crate::page::{HAS_BACK, List, MENU_MAX, Map, PARTS_MAX, Page, Part, Stroke, Strokes, Style, Texts, WANTS_KEYS};
 use hand_ui::font::{HEAD, NUM26, SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::tokens::layout::{MARGIN, ROW, ROW_COMPACT};
 use hand_ui::{
@@ -82,8 +82,8 @@ enum Over {
     #[default]
     None,
     Menu,
-    /// The menu of a held row.
-    Row(u16, u16),
+    /// The menu of a held row: the part, the row, and the mark of its text.
+    Row(u16, u16, u32),
     /// The values of a part, or of the pop-up in the bar.
     Values(Option<u16>, ListState),
 }
@@ -105,7 +105,58 @@ struct Memory {
     scroll: i32,
 }
 
-/// The view of the app in front. No allocation; about 3 KB.
+/// The parts of a page that can have the focus, in their order: the number of
+/// each, and its name, or 0.
+#[derive(Clone, Copy, Debug)]
+struct Targets {
+    all: [(u16, u32); PARTS_MAX],
+    count: usize,
+    /// How many come before them: the tabs count as one.
+    first: usize,
+}
+
+impl Default for Targets {
+    fn default() -> Self {
+        Self { all: [(0, 0); PARTS_MAX], count: 0, first: 0 }
+    }
+}
+
+impl Targets {
+    fn new(page: &Page<'_>) -> Self {
+        let mut t = Self { first: usize::from(!page.tabs.is_empty()), ..Self::default() };
+        for (i, _) in page.parts.enumerate().filter(|(_, p)| targets(p) > 0) {
+            if let Some(slot) = t.all.get_mut(t.count) {
+                *slot = (i as u16, page.name_of(i).unwrap_or(0));
+                t.count += 1;
+            }
+        }
+        t
+    }
+
+    fn list(&self) -> &[(u16, u32)] {
+        self.all.get(..self.count).unwrap_or(&[])
+    }
+
+    /// Where the target `t` of an older page is in this list.
+    fn find(&self, t: (u16, u32)) -> Option<usize> {
+        let of = |f: &dyn Fn(&(u16, u32)) -> bool| self.list().iter().position(|n| t.1 != 0 && f(n));
+        // Two fields may be for the same place in the state.
+        of(&|n| *n == t).or_else(|| of(&|n| n.1 == t.1))
+    }
+
+    /// The number that part `part` of an older page has now.
+    fn part(&self, old: &Self, part: u16) -> Option<u16> {
+        let t = old.list().iter().find(|t| t.0 == part)?;
+        Some(self.list().get(self.find(*t)?)?.0)
+    }
+}
+
+/// Tells rows apart (FNV-1a).
+fn mark(text: &str) -> u32 {
+    text.bytes().fold(0x811c_9dc5, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
+}
+
+/// The view of the app in front. No allocation; about 3.5 KB.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AppView {
     /// As in the launcher. Of an app from someone else the title always shows
@@ -116,6 +167,9 @@ pub struct AppView {
     /// The latest page is first.
     memory: [Memory; 8],
     shape: u32,
+    /// The number of the page for which the rest is.
+    number: u32,
+    targets: Targets,
     active: Option<Active>,
     /// A slider's part and value, and the event that told the program.
     slider: Option<(u16, i32, u32)>,
@@ -131,7 +185,7 @@ const WIDE: i32 = CONTENT.w - 2 * MARGIN;
 const LEAD: i32 = 16;
 
 fn is_figure(s: &str) -> bool {
-    s.is_ascii() && NUM26.width(s) <= WIDE
+    s.chars().all(|c| NUM26.has(c)) && NUM26.width(s) <= WIDE
 }
 
 /// The height of a part, or `None` if it takes what is left.
@@ -346,8 +400,9 @@ impl AppView {
         &mut self.memory[0]
     }
 
-    /// The program sent another page: what belongs to the old one goes.
-    fn follow(&mut self, page: &Page<'_>) {
+    /// The program sent another page: what belongs to the old one goes, and
+    /// what is still there, though perhaps in another place, is kept.
+    fn follow(&mut self, page: &Page<'_>, number: u32) {
         let h = &page.head;
         if self.memory[0].place != h.place {
             let i = self.memory.iter().position(|m| m.place == h.place).unwrap_or(self.memory.len() - 1);
@@ -357,10 +412,35 @@ impl AppView {
             }
             self.ui.unfocus();
             (self.active, self.slider, self.over) = (None, None, Over::None);
+            self.targets = Targets::new(page);
         } else if self.shape != h.shape {
-            (self.active, self.slider, self.over) = (None, None, Over::None);
+            let (old, new) = (self.targets, Targets::new(page));
+            let now = |part: u16| new.part(&old, part);
+            self.active = self.active.and_then(|a| Some(Active { part: now(a.part)?, ..a }));
+            self.slider = self.slider.and_then(|(part, v, told)| Some((now(part)?, v, told)));
+            self.over = match self.over {
+                Over::Values(Some(part), st) => now(part).map_or(Over::None, |p| Over::Values(Some(p), st)),
+                // Their lines are known by number only.
+                _ => Over::None,
+            };
         }
-        self.shape = h.shape;
+        // An empty list takes no focus, so it moves without another shape.
+        if self.shape != h.shape || self.number != number {
+            let new = Targets::new(page);
+            self.move_focus(&new);
+            self.targets = new;
+        }
+        (self.shape, self.number) = (h.shape, number);
+        // The row may be another one now.
+        if let Over::Row(part, row, was) = self.over {
+            let now = match page.parts.clone().nth(part.into()) {
+                Some(Part::List(mut l)) => l.rows.nth(row.into()).map(|r| mark(r.text)),
+                _ => None,
+            };
+            if now != Some(was) {
+                self.over = Over::None;
+            }
+        }
         // Counting goes round after four thousand million.
         let knows = |n: u32| h.seen.wrapping_sub(n) < u32::MAX / 2;
         if let Some(a) = &mut self.active
@@ -377,11 +457,39 @@ impl AppView {
         }
     }
 
+    /// Parts came or went before the one with the focus.
+    fn move_focus(&mut self, new: &Targets) {
+        let old = self.targets;
+        // Behind the parts come the buttons of the bar.
+        let (end, new_end) = (old.first + old.count, new.first + new.count);
+        let Some(was) = self.focus(end + crate::page::BUTTONS_MAX + 1) else { return };
+        let now = match was.checked_sub(old.first).and_then(|i| old.list().get(i)) {
+            // If it has gone, the next one has its number.
+            Some(t) => new.find(*t).map_or(was, |i| new.first + i),
+            None if was < old.first => was,
+            None => was - end + new_end,
+        };
+        if now != was {
+            // The kind of the last event has to stay the same.
+            let input = if self.ui.by_touch() { Input::Touch(Gesture::Cancel) } else { Input::Key(Key::Menu.into()) };
+            self.ui.unfocus();
+            let status = Status::default();
+            let mut ui = Ui::event(&mut self.ui, &status, input, 0);
+            (0..=now).for_each(|_| _ = ui.focusable(Rect::default()));
+            ui.focus_here();
+        }
+    }
+
     /// Sends what was typed and not told yet.
     fn tell(&mut self, s: &mut Session<'_>) {
-        if let Some(a) = &mut self.active
-            && a.told.is_none()
-        {
+        if self.active.is_none_or(|a| a.told.is_some()) {
+            return;
+        }
+        // It could not be sent before, and the page may be another one now.
+        if let Some((page, number)) = s.page() {
+            self.follow(&page, number);
+        }
+        if let Some(a) = &mut self.active {
             a.told = s.event(Act::Text(a.part, &a.text));
         }
     }
@@ -413,14 +521,17 @@ impl AppView {
 
     /// The focus on the page. If there is a new page, it begins anew.
     fn state_for(&mut self, s: &Session<'_>) -> UiState {
-        if let Some((page, _)) = s.page() {
-            self.follow(&page);
+        if let Some((page, number)) = s.page() {
+            self.follow(&page, number);
         }
         self.ui
     }
 
     /// The focus on what lies over it. A new question begins anew.
     fn state_over(&mut self, s: &Session<'_>) -> UiState {
+        if let Some((page, number)) = s.page() {
+            self.follow(&page, number);
+        }
         if let Some(q) = s.question()
             && self.question != q.number
         {
@@ -449,8 +560,8 @@ impl AppView {
         // With a question open, it waits for the owner.
         let working = s.is_working() && s.question().is_none();
         let foreign = s.origin() != Some(Origin::Own);
-        let Some((page, _)) = s.page() else { return false };
-        self.follow(&page);
+        let Some((page, number)) = s.page() else { return false };
+        self.follow(&page, number);
         // The name comes first in any case.
         let after = page.head.title.strip_prefix(&*self.name).filter(|_| !self.name.is_empty());
         let named = after.is_some_and(|r| !r.starts_with(char::is_alphabetic));
@@ -759,6 +870,10 @@ impl AppView {
                 state.select(n);
             }
         }
+        let menu = |n: usize| {
+            let text = list.rows.clone().nth(n).map_or("", |r| r.text);
+            Some(Did::Over(Over::Row(i, n as u16, mark(text))))
+        };
         // Rows are read one after the other, so remember where drawing is.
         let mut next = (0, list.rows);
         let event = ui.list(r, ROW, list.rows.len(), state, |c, r, n, on| {
@@ -781,12 +896,12 @@ impl AppView {
             draw_row(c, r, &out, on);
         });
         match event? {
-            ListEvent::Hold(n) if !list.menu.is_empty() => Some(Did::Over(Over::Row(i, n as u16))),
+            ListEvent::Hold(n) if !list.menu.is_empty() => menu(n),
             ListEvent::Open(n) | ListEvent::Hold(n) if list.opens => Some(Did::Act(Act::Open(i, n as u16))),
             // A list only for ticking: the whole row is the box.
             ListEvent::Open(n) if list.ticks => tick(i, n),
             // Without a finger there is no holding: Enter opens the menu.
-            ListEvent::Open(n) if !list.menu.is_empty() => Some(Did::Over(Over::Row(i, n as u16))),
+            ListEvent::Open(n) if !list.menu.is_empty() => menu(n),
             _ => None,
         }
     }
@@ -809,7 +924,12 @@ impl AppView {
         let mut closed = false;
         let mut act = None;
         match &mut self.over {
-            Over::None => {}
+            // It has just closed, because the page changed.
+            Over::None => {
+                if ui.input().is_some() {
+                    ui.take();
+                }
+            }
             Over::Menu => {
                 let mut m = Menu::new();
                 letters(page.menu, &mut m);
@@ -819,7 +939,7 @@ impl AppView {
                     None => {}
                 }
             }
-            Over::Row(part, row) => {
+            Over::Row(part, row, _) => {
                 let mut m = Menu::new();
                 if let Some(Part::List(l)) = page.parts.clone().nth((*part).into()) {
                     letters(l.menu, &mut m);
@@ -832,11 +952,11 @@ impl AppView {
                 }
             }
             Over::Values(part, st) => {
-                let values = match part.and_then(|p| page.parts.clone().nth(p.into())) {
-                    Some(Part::Pick { values, .. }) => values,
-                    _ => page.choice,
+                let (values, present) = match part.and_then(|p| page.parts.clone().nth(p.into())) {
+                    Some(Part::Pick { values, chosen, .. }) => (values, chosen.map(usize::from)),
+                    _ => (page.choice, page.choice.clone().position(|v| v == page.shown)),
                 };
-                match pick(ui, values, st) {
+                match pick(ui, values, present, st) {
                     Some(Some(n)) => act = Some(part.map_or(Act::Choice(n), |p| Act::Pick(p, n))),
                     Some(None) => closed = true,
                     None => {}
@@ -1033,17 +1153,19 @@ fn question_text(p: Permission, what: &str, uses: Permissions, foreign: bool) ->
     body
 }
 
-/// A list of values in the lower right corner. `Some(None)` closes it.
-fn pick(ui: &mut Ui<'_>, values: Texts<'_>, st: &mut ListState) -> Option<Option<u16>> {
+/// A list of values in the lower right corner; the present one is ticked, as in
+/// the menus of HandOS. `Some(None)` closes it.
+fn pick(ui: &mut Ui<'_>, values: Texts<'_>, present: Option<usize>, st: &mut ListState) -> Option<Option<u16>> {
     let rows = (values.len() as i32).clamp(1, 9);
     let widest = values.map(|v| UI.width(v)).max().unwrap_or(0);
-    let (w, h) = ((widest + 28).clamp(120, 220), rows * ROW_COMPACT);
+    let (w, h) = ((widest + 40).clamp(120, 220), rows * ROW_COMPACT);
     let r = Rect::new(CONTENT.right() - w - 8, hand_ui::BAR_TOP - h - 6, w, h);
     ui.c.fade(CONTENT);
     ui.c.round(r.inset(-4), 6, Ink::White);
     ui.c.card(r.inset(-2), 4, 2, Ink::Black, Ink::White);
     let event = ui.autofocus().list(r, ROW_COMPACT, values.len(), st, |c, r, i, on| {
-        draw_row(c, r, &Row::new(values.get(i).unwrap_or("")).last(), on);
+        let tick = (Some(i) == present).then_some(&pictures::TICK);
+        draw_row(c, r, &Row::new(values.get(i).unwrap_or("")).mark(tick).last(), on);
     });
     if let Some(ListEvent::Open(i) | ListEvent::Hold(i)) = event {
         return Some(Some(i as u16));
@@ -1061,6 +1183,17 @@ fn pick(ui: &mut Ui<'_>, values: Texts<'_>, st: &mut ListState) -> Option<Option
 mod tests {
     extern crate std;
     use super::*;
+
+    /// What people measure gets the large signs, if they have them and it fits.
+    #[test]
+    fn figures() {
+        for s in ["12", "-3.5", "12:45", "5 °C", "80 %", "1 000"] {
+            assert!(is_figure(s), "{s}");
+        }
+        for s in ["日", "12345678901234567890123456"] {
+            assert!(!is_figure(s), "{s}");
+        }
+    }
 
     /// Nothing of a question is cut off, in the text and on the screen.
     #[test]

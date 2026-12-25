@@ -2,7 +2,7 @@
 
 One file holds one area. `crates/hand-map/src/format.rs` is the definition; this page explains it. Everything is little-endian. This is version 2; readers refuse version 1.
 
-- **Header, 160 bytes:** `HMAP`, format version, bounding box in 1e-7 degrees, date of the data, up to six stored zooms, offsets of the sections, length of the largest tile, CRC-32. A checksum is no proof of good will: `Header::decode` also refuses zooms over 24 or out of order, empty rectangles and those that leave the world, and sections beyond 4 GB. Whoever opens a file also asks `Header::fits` whether every section lies in it.
+- **Header, 160 bytes:** `HMAP`, format version, bounding box in 1e-7 degrees, date of the data, up to six stored zooms, offsets of the sections, length of the largest tile, CRC-32. A checksum is no proof of good will: `Header::decode` also refuses zooms over 22 or out of order, empty rectangles and those that leave the world, and sections beyond 4 GB. Whoever opens a file also asks `Header::fits` whether every section lies in it.
 - **Text:** title and attribution. A viewer must show the attribution.
 - **Directories:** for each stored zoom, the tile rectangle row by row as `u32` offsets, with one more at the end. Two neighbouring values bound a tile, so finding one takes a single 8-byte read.
 - **Name table:** `u32` file offsets sorted by search key, then the records: key, newline, name, newline, and 9 bytes with position and kind. Keys are lower case without accents. A name is stored once, and has one table entry for each of its words, which points at that word inside the key. A binary search needs at most about 60 short reads in a state-sized file.

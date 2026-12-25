@@ -1,4 +1,0 @@
-id: snake
-name: Snake
-category: Games
-version: 1

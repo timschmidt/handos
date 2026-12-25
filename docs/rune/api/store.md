@@ -2,7 +2,7 @@
 What the app keeps besides its state, in a folder of its own.
 Words: save, file, keep, storage
 
-Small things belong into the state, which is saved by itself. Use `store` for what is large or seldom needed: a long list, a text, a record of last year. Names may have letters, digits, `-`, `_` and `.`.
+Small things belong into the state, which is saved by itself. Use `store` for what is large or seldom needed: a long list, a text, a record of last year. There is room for 32 files, together 128 KB. Names may have letters, digits, `-`, `_` and `.`.
 
 ## store::get(name: String) -> Option<any>
 Reads a value that [store::set](store::set) wrote. `None` if there is none.

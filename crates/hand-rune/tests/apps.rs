@@ -8,6 +8,7 @@ use hand_rune_abi::calls::{Permission, Permissions};
 use hand_rune_abi::host::{Asked, Origin, usual};
 use hand_rune_abi::msg::{Act, Purpose};
 use hand_rune_abi::package::{self, FILE_MAX};
+use hand_rune_abi::page::{Part, Stroke};
 use hand_ui::Key;
 use std::path::{Path, PathBuf};
 
@@ -30,9 +31,10 @@ fn close(s: &mut Stage<'_>) {
     assert_eq!(s.hand.problems, []);
 }
 
-/// Opens a sample app from its folder, and also as one file.
+/// Opens a sample app of the repository from its folder, and also as one file.
+/// `hand-sim` uses the same ones as an owner would, with everything around.
 fn app(id: &str, hand: Hand, f: impl FnOnce(&mut Stage<'_>)) {
-    let read = |n: &str| std::fs::read(here(&format!("apps/{id}/{n}"))).unwrap();
+    let read = |n: &str| std::fs::read(here(&format!("../../apps/{id}/{n}"))).unwrap();
     let (txt, icon, source) = (read("app.txt"), read("icon.bin"), read("main.rn"));
     let p = package::read_folder(&txt, Some(&icon), &source).unwrap();
     assert_eq!(p.manifest.id.as_str(), id);
@@ -134,20 +136,20 @@ fn map() {
 #[test]
 fn tip() {
     app("tip", Hand::default(), |s| {
-        assert!(s.text().contains("\n26.40\n"), "{}", s.text());
-        // By hand: the first field, then the slider.
-        s.key(Key::Down);
+        assert!(s.text().contains("Type the amount of the bill."), "{}", s.text());
         s.settle();
+        s.keys("61.5");
+        s.settle();
+        // 61.50 and 10 % are 67.65.
+        assert!(s.text().contains("\n33.83\nfor each of 2\n67.66 in all, with 6.16 tip"), "{}", s.text());
         picture(s, "tip");
-        s.session.event(Act::Text(0, "61.50"));
         s.session.event(Act::Slider(1, 15));
         s.session.event(Act::Text(2, "3"));
+        s.session.event(Act::Choice(2));
         // 61.50 * 1.15 / 3 = 23.575
-        assert!(s.until(|s| s.text().contains("\n23.5") && s.text().contains("70.7")), "{}", s.text());
-        s.session.event(Act::Switch(3, true));
-        assert!(s.until(|s| s.text().contains("\n24.00\n") && s.text().contains("72.00 in all")), "{}", s.text());
+        assert!(s.until(|s| s.text().contains("\n24.00\nfor each of 3\n72.00 in all")), "{}", s.text());
         s.session.event(Act::Text(2, "0"));
-        assert!(s.until(|s| s.text().contains("for each of 1")), "{}", s.text());
+        assert!(s.until(|s| s.text().contains("Somebody has to pay")), "{}", s.text());
         picture(s, "tip-round");
     });
 }
@@ -168,17 +170,21 @@ fn habits() {
             s.settle();
             if day < 3 {
                 s.pass(86_400);
+                // The page is about the new day at once.
+                assert!(s.until_within(3000, |s| s.text().contains("= Habits 0/3")), "{}", s.text());
             }
         }
-        let want = "= Habits 2/3\n[x] Walk / 4 days in a row\n[x] Read a page / 2 days in a row\n[ ] Stretch / Not yet\n[Add]\n";
+        // The first day was a Thursday.
+        let want = "= Habits 2/3\n[x] Walk / 4 of 7 this week, 4 days in a row\n\
+                    [x] Read a page / 3 of 7 this week, 2 days in a row\n[ ] Stretch / 0 of 7 this week\n[Add]\n";
         assert!(s.until(|s| s.text() == want), "{}", s.text());
         picture(s, "habits");
         s.session.event(Act::Open(0, 1));
-        assert!(s.until(|s| s.text().contains("= Read a page\n3 days\ncanvas")), "{}", s.text());
+        assert!(s.until(|s| s.text().contains("= Read a page\ncanvas")), "{}", s.text());
         picture(s, "habits-one");
         s.key(Key::Backspace);
         assert!(s.until(|s| s.text().contains("= Habits 2/3")));
-        s.session.event(Act::RowMenu(0, 2, 1));
+        s.session.event(Act::RowMenu(0, 2, 3));
         assert!(s.until(|s| s.session.question().is_some()));
         picture(s, "habits-delete");
         s.session.agree(&mut s.hand, true);
@@ -188,26 +194,35 @@ fn habits() {
 
 #[test]
 fn weather() {
-    let mut hand = Hand::default();
-    hand.decided.insert((hand_rune_abi::calls::Permission::Gps as u8, String::new()), true);
-    app("weather", hand, |s| {
-        s.key(Key::Enter);
+    app("weather", Hand::default(), |s| {
+        // It brings no server, and asks nobody without one.
+        assert!(s.text().contains("No server yet"), "{}", s.text());
+        s.session.event(Act::Button(0));
+        assert!(s.until(|s| s.text().contains("= Set up")));
+        s.session.event(Act::Text(0, "weather.example.org"));
+        // Not where exactly.
+        s.session.event(Act::Button(1));
         assert!(s.until(|s| matches!(s.session.question().map(|q| q.what), Some(Asked::Permit { .. }))));
         picture(s, "weather-asks");
+        s.session.agree(&mut s.hand, true);
+        assert!(s.until(|s| s.text().contains("North: 38.9\nEast: -77")), "{} {:?}", s.text(), s.toast);
+        s.session.event(Act::Button(0));
+        assert!(s.until(|s| s.text().contains("Press Update to ask the server.")), "{}", s.text());
+        s.session.event(Act::Button(0));
+        assert!(s.until(|s| s.session.question().is_some()));
         s.session.agree(&mut s.hand, true);
         assert!(s.until(|s| s.text().contains("Rain, wind 13 km/h")), "{} {:?}", s.text(), s.toast);
         let text = s.text();
         assert!(text.contains("\n5 °C\n") && text.contains("Fri 25 Dec / Cloudy = -1 to 4 °C"), "{text}");
-        // Not where exactly.
         assert!(s.hand.log.iter().any(|l| l.contains("latitude=38.9&longitude=-77.0&")), "{:?}", s.hand.log);
         picture(s, "weather");
         s.hand.web.clear();
         s.session.event(Act::Button(0));
-        assert!(s.until(|s| s.toast.as_deref() == Some("The server answered with 404")), "{:?}", s.toast);
+        assert!(s.until(|s| s.text().contains("No new weather. The server answered with 404.")), "{}", s.text());
     });
 }
 
-/// An invented walk: north for ten steps of about 111 m, up and down again.
+/// An invented walk: north for forty steps of about 111 m, up and down again.
 fn gpx() -> String {
     let mut s = String::from("<?xml version=\"1.0\"?><gpx><trk><trkseg>\n");
     for i in 0..=40 {
@@ -223,42 +238,69 @@ fn gpx() -> String {
 #[test]
 fn track() {
     app("track", Hand::default(), |s| {
-        s.key(Key::Enter);
-        s.settle();
+        s.session.event(Act::Button(1));
         // The invented picker gives a file without a track.
-        assert_eq!(s.toast.as_deref(), Some("There is no track in this file"));
+        assert!(s.until(|s| s.toast.as_deref() == Some("There is no track in it")), "{:?}", s.toast);
         s.hand.file = ("Ridge walk.gpx".into(), gpx());
-        s.key(Key::Enter);
-        assert!(s.until(|s| s.text().contains("= Ridge walk")), "{} {:?}", s.text(), s.toast);
-        let text = s.text();
+        s.session.event(Act::Button(1));
         // 0.04 degrees of latitude at 38.9 degrees north are 4440 m.
-        assert!(text.contains("Length = 4.44 km") && text.contains("Time = 53:20"), "{text}");
+        assert!(s.until(|s| s.text().contains("Ridge walk / Thu 24 Dec, 53:20 = 4.44 km")), "{}", s.text());
+        s.session.event(Act::Open(0, 0));
+        assert!(s.until(|s| s.text().contains("= Ridge walk\n")));
+        let text = s.text();
         assert!(text.contains("Speed = 5.0 km/h") && text.contains("Highest = 160 m"), "{text}");
         picture(s, "track");
         s.session.event(Act::Tab(1));
-        assert!(s.until(|s| s.text().contains("canvas")));
-        picture(s, "track-profile");
-        s.session.event(Act::Tab(2));
         assert!(s.until(|s| s.text().contains("map 1 pins 41 points")), "{}", s.text());
         picture(s, "track-map");
+        s.session.event(Act::Back);
+        assert!(s.until(|s| s.text().contains("= Track")));
+        // It measures by itself, as far as it is allowed to.
+        s.session.event(Act::Button(0));
+        assert!(s.until(|s| matches!(s.session.question().map(|q| q.what), Some(Asked::Permit { .. }))));
+        s.session.agree(&mut s.hand, true);
+        assert!(s.until(|s| s.text().contains("= On the way\n0.00 km")), "{}", s.text());
+        s.settle();
+        s.session.event(Act::Button(0));
+        assert!(s.until(|s| s.toast.as_deref() == Some("Too short to keep")), "{:?}", s.toast);
     });
 }
 
 #[test]
-fn snake() {
-    app("snake", Hand::default(), |s| {
-        picture(s, "snake-start");
+fn mines() {
+    let words = |s: &Stage<'_>| -> String {
+        let parts = s.session.page().map(|p| p.0.parts).unwrap_or_default();
+        let texts = parts.flat_map(|p| match p {
+            Part::Canvas { strokes, .. } => strokes.collect::<Vec<_>>(),
+            _ => Vec::new(),
+        });
+        texts.filter_map(|s| if let Stroke::Text(_, t) = s { Some(format!("{t} ")) } else { None }).collect()
+    };
+    app("mines", Hand::default(), |s| {
+        assert!(words(s).contains("Mines 8, flags 0"), "{}", words(s));
+        // Enter digs, and around the first field there is no mine.
         s.key(Key::Enter);
-        // Four steps to the right lies the first bite.
-        assert!(s.until(|s| s.text().contains("= Snake 1")), "{}", s.text());
-        s.key(Key::Char('s'));
-        s.wait(500);
-        picture(s, "snake");
-        assert!(s.until(|s| s.text().contains("[Again]")), "{}", s.text());
+        s.settle();
+        assert!(s.text().contains("[Dig] [Flag]"), "{}", s.text());
+        // E S D F choose, for a device without arrow keys.
+        s.keys("ess ");
+        s.settle();
+        picture(s, "mines");
+        // Every field in turn: a finger chooses, and then digs.
+        for i in 0..49 {
+            for _ in 0..2 {
+                s.session.event(Act::Tap(0, 17 + i % 7 * 34, 43 + i / 7 * 34));
+            }
+            s.settle();
+            if s.text().contains("[New game]") {
+                break;
+            }
+        }
+        assert!(words(s).contains("A mine. Won: 0 of 1 games"), "{}", words(s));
         assert!(s.hand.log.iter().any(|l| l == "buzz [80, 60, 80]"), "{:?}", s.hand.log);
-        picture(s, "snake-over");
+        picture(s, "mines-over");
         s.key(Key::Enter);
-        assert!(s.until(|s| s.text().contains("= Snake 0") && s.text().contains("[Pause]")));
+        assert!(s.until(|s| words(s).contains("Mines 8, flags 0") && s.text().contains("[Dig]")));
     });
 }
 

@@ -8,7 +8,7 @@
 use crate::env;
 use crate::modules::{self, Set};
 use crate::ui::{self, Bound, Sent, Typed, Unfit};
-use crate::value::{self, Kind, kind, name};
+use crate::value::{self, Kind, Text, kind, name};
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::string::{String, ToString};
@@ -88,6 +88,8 @@ const RESERVE: usize = 64 * 1024;
 const RUNNING_MAX: usize = 8;
 const EVENTS_MAX: usize = 64;
 const PAGES_MAX: usize = 16;
+/// So many pages back it is known what the owner saw.
+const FORMER_MAX: usize = 3;
 /// Calls of functions inside each other, from which on it is a mistake.
 const DEEP: usize = 2000;
 
@@ -111,6 +113,8 @@ pub(crate) struct Shared<'a> {
     /// Only functions that change nothing.
     only_reads: bool,
     covered: Cell<bool>,
+    /// It has just come back to the front.
+    returned: Cell<bool>,
     closing: Cell<bool>,
     /// What HandOS refused in a function that has no other way to say so.
     refusal: RefCell<Option<String>>,
@@ -127,6 +131,8 @@ pub(crate) struct Shared<'a> {
     looked: Cell<u64>,
     patience: Cell<u32>,
     slow: Cell<bool>,
+    /// HandOS makes the language ready. That is not the work of the program.
+    preparing: Cell<bool>,
     /// The first line of the function that the engine called.
     at_line: Cell<u32>,
     halted: Cell<Option<Trouble>>,
@@ -152,6 +158,7 @@ impl<'a> Shared<'a> {
             on_screen: Cell::new(0),
             only_reads: run.purpose == Purpose::Line,
             covered: Cell::new(false),
+            returned: Cell::new(false),
             closing: Cell::new(false),
             refusal: RefCell::default(),
             pages: RefCell::default(),
@@ -163,6 +170,7 @@ impl<'a> Shared<'a> {
             looked: Cell::new(port.now()),
             patience: Cell::new(port.link().patience()),
             slow: Cell::new(false),
+            preparing: Cell::new(false),
             at_line: Cell::new(0),
             halted: Cell::new(None),
             at_work: Cell::new(core::ptr::null()),
@@ -189,6 +197,9 @@ impl<'a> Shared<'a> {
         if link.patience() != self.patience.replace(link.patience()) {
             self.worked.set(0);
             self.slow.set(false);
+        }
+        if self.preparing.get() {
+            return Some(took);
         }
         let worked = self.worked.get();
         if worked >= self.stop_after.into() {
@@ -346,7 +357,12 @@ impl<'a> Shared<'a> {
                     }
                 }
                 to_rune::SHOWN => self.on_screen.set(self.sent_pages.get()),
-                to_rune::COVER => self.covered.set(r.bool().unwrap_or(false)),
+                to_rune::COVER => {
+                    let on = r.bool().unwrap_or(false);
+                    if self.covered.replace(on) && !on {
+                        self.returned.set(true);
+                    }
+                }
                 to_rune::CLOSE => self.closing.set(true),
                 _ => {}
             }
@@ -406,7 +422,9 @@ impl<'a> Shared<'a> {
     }
 
     fn problem(&self, p: &Problem<'_>) {
-        _ = self.message(from_rune::PROBLEM, |w| Problem { run: self.run, ..*p }.write(w));
+        // The font of the editor has no "…".
+        let text = p.text.replace('…', "...");
+        _ = self.message(from_rune::PROBLEM, |w| Problem { run: self.run, text: &text, ..*p }.write(w));
     }
 }
 
@@ -478,6 +496,15 @@ impl Program {
         let near = before.chain(info.instructions.range(at + 1..end)).map(|(_, i)| i);
         let inst = near.clone().take(16).find(|i| i.span.start.into_usize() > 0).or(near.clone().next())?;
         Spot::new([&self.texts[0], &self.texts[1]], inst.source_id, inst.span)
+    }
+
+    /// The text at a place, to the end of its first line.
+    fn code(&self, at: &Spot) -> &str {
+        let line = self.texts[usize::from(at.in_line)].lines().nth((at.line as usize).wrapping_sub(1)).unwrap_or("");
+        let mut starts = line.char_indices().map(|c| c.0).chain([line.len()]);
+        let from = starts.nth((at.column as usize).saturating_sub(1)).unwrap_or(line.len());
+        let to = starts.nth((at.length as usize).saturating_sub(1)).unwrap_or(line.len());
+        line.get(from..to).unwrap_or("")
     }
 
     /// The place of an error, and the lines that led to it.
@@ -641,17 +668,48 @@ struct Engine<'a> {
     tasks: Vec<Task>,
     page: Vec<u8>,
     sent: Sent,
-    /// The page before.
-    former: Option<Sent>,
+    /// The pages before, the latest first: what the owner did may be older.
+    former: VecDeque<Sent>,
+    /// What was typed last.
     typed: Option<Typed>,
+    /// Counts the functions that have run or gone on, but for `view`.
+    calls: u32,
     seen: u32,
     /// Something changed since the last page.
     stale: bool,
+    /// The day, and by how many seconds the clock is ahead of [`Port::now`].
+    today: (i64, i64),
     /// Since when, and last, something changed that is not saved.
     unsaved: Option<(u64, u64)>,
     saved: Vec<u8>,
     timer: Option<(u32, u64)>,
     waiting: u8,
+    /// Where the function begins that ran last since the state was kept, or 0.
+    worked_at: u32,
+    /// The owner knows that the state is nearly full.
+    warned: bool,
+}
+
+/// What the owner meant, see [`Engine::meant`].
+enum Meant {
+    Nothing,
+    Set(String, Value),
+    Typed(Typed, Value),
+    /// Without the state, which comes first.
+    Call(Value, Vec<Value>),
+    Back,
+}
+
+/// From here on the owner is warned that the state is nearly full.
+const STATE_FULL: usize = STATE_MAX / 8 * 7;
+
+fn kb(bytes: usize) -> String {
+    format!("{:.1}", bytes as f64 / 1024.0)
+}
+
+/// Which function in the program's text a value is.
+fn code(f: &Value) -> Option<Hash> {
+    Some(f.borrow_ref::<rune::runtime::Function>().ok()?.type_hash())
 }
 
 /// What compiling and running needs besides the program.
@@ -723,7 +781,9 @@ fn start(s: &Shared<'_>, setup: Setup, kept: &mut Option<Language>, run: &Run<'_
     };
     let before = env::memory().0;
     if kept.is_none() {
+        s.preparing.set(true);
         *kept = Some(Language::new(setup).map_err(|e| defect(&e))?);
+        s.preparing.set(false);
     }
     let Some(language) = kept.as_ref() else { return Err(Failed) };
     let runtime = language.runtime.clone();
@@ -754,14 +814,18 @@ fn start(s: &Shared<'_>, setup: Setup, kept: &mut Option<Language>, run: &Run<'_
         tasks: Vec::new(),
         page: vec![0; MESSAGE_MAX],
         sent: Sent::default(),
-        former: None,
+        former: VecDeque::new(),
         typed: None,
+        calls: 0,
         seen: 0,
         stale: true,
+        today: (0, 0),
         unsaved: None,
         saved: Vec::new(),
         timer: None,
         waiting: 0,
+        worked_at: 0,
+        warned: false,
     };
     let [view, main, wake] = ["view", "main", "wake"].map(|n| e.function(n));
     let (used, peak) = env::memory();
@@ -902,6 +966,21 @@ fn compile(s: &Shared<'_>, context: &rune::Context, uses: &mut Uses, run: &Run<'
     }
 }
 
+/// `==` stops the program for some values of different kinds, and Rune only
+/// says that it found another type. `code` is the comparison.
+fn cannot_compare(code: &str, text: &str) -> Option<String> {
+    if !code.contains("==") && !code.contains("!=") {
+        return None;
+    }
+    let (a, b) = text.strip_prefix("Expected type `")?.strip_suffix('`')?.split_once("` but found `")?;
+    let short = |path: &str| match path.rsplit("::").next().unwrap_or(path) {
+        "Tuple" => "()".to_string(),
+        s => s.to_string(),
+    };
+    let (a, b) = (short(a), short(b));
+    Some(format!("{a} and {b} cannot be compared. Ask first what it is, as in `x is {a} && x == y`"))
+}
+
 /// Rune knows a function of a value only by a number made of its type and its
 /// name.
 fn missing_function(unit: &Unit, text: &str) -> Option<String> {
@@ -951,6 +1030,12 @@ impl Engine<'_> {
         Failed
     }
 
+    /// The same, with the first line of the function that was called.
+    fn app_here(&self, text: &str) -> Failed {
+        let line = self.s.at_line.get();
+        self.tell(Trouble::App, text, Some((Spot { line, column: u32::from(line > 0), ..Spot::default() }, "".into())))
+    }
+
     /// Ends the app after an error in the program.
     fn fault(&self, e: &VmError) -> Failed {
         let (full, deep) = (env::was_refused(), env::was_deep());
@@ -981,6 +1066,7 @@ impl Engine<'_> {
         let program = self.s.program.borrow();
         let Some(p) = program.as_ref() else { return Failed };
         let (at, trace) = p.trace(places.into_iter());
+        let text = if trouble == Trouble::Fault { cannot_compare(p.code(&at), &text).unwrap_or(text) } else { text };
         let at = self.or_begin(at);
         self.s.problem(&Problem { trace: &trace, ..at.problem(trouble, &p.file, cut(&text, 500)) });
         Failed
@@ -1082,7 +1168,7 @@ impl Engine<'_> {
         let mut t = self.task(f, args, false).map_err(|e| self.fault(&e))?;
         match self.go(&mut t)? {
             Some(v) => Ok(v),
-            None => Err(self.app(&format!("{what} cannot wait with .await; do that in a handler"))),
+            None => Err(self.app_here(&format!("{what} cannot wait with .await; do that in a handler"))),
         }
     }
 
@@ -1133,9 +1219,59 @@ impl Engine<'_> {
         };
         if kind(&self.state) != Kind::Object {
             let what = name(&self.state);
-            return Err(self.app(&format!("`start` has to give an object, like #{{ n: 0 }}, not {what}")));
+            return Err(self.app_here(&format!("`start` has to give an object, like #{{ n: 0 }}, not {what}")));
         }
+        self.worked_at = self.s.at_line.get();
         self.save()
+    }
+
+    /// Ends the app because its state cannot be kept, with the function that
+    /// ran last. While the app is in use, the owner hears of it as of any other
+    /// error; before that, its author does.
+    fn not_kept(&self, text: &str) -> Failed {
+        let trouble = if self.sent.number > 0 { Trouble::Fault } else { Trouble::App };
+        let line = self.worked_at;
+        let program = self.s.program.borrow();
+        let file = program.as_ref().map_or("", |p| &p.file);
+        let at = Spot { line, column: u32::from(line > 0), ..Spot::default() };
+        self.s.problem(&at.problem(trouble, file, text));
+        Failed
+    }
+
+    /// The bytes of the state, if they can be counted, and what in it is the
+    /// largest, in words.
+    fn measure(&mut self) -> (Option<usize>, String) {
+        // Large enough, and not in use.
+        let mut w = Writer::new(&mut self.page);
+        let (mut all, mut most) = (Some(3), (0, String::new()));
+        if let Ok(o) = self.state.borrow_ref::<Object>() {
+            for (key, v) in o.iter() {
+                w.back_to(0);
+                let good = value::write(&mut w, v).is_ok() && !w.is_full();
+                let size = if good { w.at() } else { MESSAGE_MAX };
+                all = all.filter(|_| good).map(|n| n + 2 + key.len() + size);
+                if size > most.0 {
+                    most = (size, key.as_str().into());
+                }
+            }
+        }
+        let (size, key) = most;
+        let part = if size * 2 > all.unwrap_or(0) { "Most of it" } else { "The largest part" };
+        let more = if size == MESSAGE_MAX { "more than " } else { "" };
+        (all, format!("{part} is `{}`, {more}{} KB.", cut(&key, 24), kb(size)))
+    }
+
+    /// Before it is too late: once to the owner, and to the author in the
+    /// output.
+    fn warn(&mut self, size: usize) {
+        self.warned = true;
+        let (_, most) = self.measure();
+        let room = STATE_MAX / 1024;
+        let text = format!("The state has {} KB of {room} KB. {most} Keep what is large with store::set.", kb(size));
+        _ = self.s.message(from_rune::PRINT, |w| _ = w.u32(self.s.run).u32(self.worked_at).text(&text));
+        if self.view.is_some() {
+            self.toast(&format!("This app is nearly full: {} of {room} KB are in use", kb(size)));
+        }
     }
 
     /// Sends the state to be kept, if it is another one.
@@ -1147,16 +1283,25 @@ impl Engine<'_> {
         let mut buf = vec![0; STATE_MAX];
         let mut w = Writer::new(&mut buf);
         if let Err(why) = value::write(&mut w, &self.state) {
-            return Err(self.app(&format!("The state cannot be kept: {why}")));
+            return Err(self.not_kept(&format!("The state cannot be kept: {why}")));
         }
         let Some(state) = w.done() else {
-            let kb = STATE_MAX / 1024;
-            return Err(self.app(&format!("The state is larger than {kb} KB; use store::set for what is large")));
+            let (all, most) = self.measure();
+            let all = all.map_or(format!("more than {}", kb(MESSAGE_MAX)), kb);
+            let room = STATE_MAX / 1024;
+            return Err(self.not_kept(&format!(
+                "The state has {all} KB, and {room} KB can be kept. {most} Keep what is large with store::set."
+            )));
         };
         if *state != *self.saved {
             self.saved = state.into();
             _ = self.s.message(from_rune::STATE, |w| _ = w.u32(self.s.run).bytes(state));
         }
+        let size = state.len();
+        if size > STATE_FULL && !self.warned {
+            self.warn(size);
+        }
+        self.worked_at = 0;
         Ok(())
     }
 
@@ -1173,6 +1318,7 @@ impl Engine<'_> {
         let args = if with_state { vec![self.state.clone()] } else { Vec::new() };
         let Some(result) = self.finish(f, &args)? else { return Ok(()) };
         if with_state {
+            self.worked_at = self.line_of(f);
             self.save()?;
         }
         if let Ok(r) = result.borrow_ref::<Result<Value, Value>>()
@@ -1223,13 +1369,17 @@ impl Engine<'_> {
                 self.s.halted.set(Some(Trouble::Stopped));
                 return Err(Failed);
             }
+            self.look_at_clock();
             loop {
                 let next = self.s.events.borrow_mut().pop_front();
                 let Some((b, page)) = next else { break };
                 let Some(e) = Event::read(&b) else { continue };
                 // For a row, the page has to say what the state is now. The
-                // one before may have moved the rows.
-                if self.stale && matches!(e.act, Act::Open(..) | Act::Tick(..) | Act::RowMenu(..)) {
+                // act before may have moved the rows. The same for a button,
+                // if a function has run since the page was made.
+                let row = matches!(e.act, Act::Open(..) | Act::Tick(..) | Act::RowMenu(..));
+                let button = matches!(e.act, Act::Button(_) | Act::Menu(_)) && self.calls != self.sent.calls;
+                if self.stale && (row || button) {
                     if !self.s.shown() {
                         self.s.events.borrow_mut().push_front((b, page));
                         break;
@@ -1245,6 +1395,8 @@ impl Engine<'_> {
                 match self.go(&mut t)? {
                     Some(v) => {
                         self.finished(&v);
+                        self.worked_at = t.line;
+                        self.calls = self.calls.wrapping_add(1);
                         self.changed();
                     }
                     None => {
@@ -1292,6 +1444,22 @@ impl Engine<'_> {
         }
     }
 
+    /// A page may show the day, or what other apps have changed. So it is made
+    /// anew when the app comes back to the front, when a day begins, and when
+    /// the clock is set.
+    fn look_at_clock(&mut self) {
+        if self.s.covered.get() {
+            return;
+        }
+        let clock = self.s.port.clock();
+        let now = (clock.div_euclid(86_400), clock - (self.s.port.now() / 1000) as i64);
+        let was = core::mem::replace(&mut self.today, now);
+        // Both count whole seconds, not at the same moment.
+        if self.s.returned.take() || now.0 != was.0 || (now.1 - was.1).abs() > 2 {
+            self.stale = true;
+        }
+    }
+
     /// Calls a handler with the state and `args`.
     fn begin(&mut self, f: &Value, args: &[Value], timer: bool) -> Result<(), Failed> {
         if self.tasks.len() >= RUNNING_MAX {
@@ -1300,127 +1468,187 @@ impl Engine<'_> {
         }
         let args: Vec<Value> = core::iter::once(&self.state).chain(args).cloned().collect();
         let mut t = self.task(f, &args, timer).map_err(|e| self.fault(&e))?;
+        self.worked_at = t.line;
         match self.go(&mut t)? {
             Some(v) => self.finished(&v),
             None => self.tasks.push(t),
         }
+        self.calls = self.calls.wrapping_add(1);
         self.changed();
         Ok(())
     }
 
-    /// Does what the owner did. An event for another page is left out: it was
-    /// on its way when the page changed.
-    fn event(&mut self, e: &Event<'_>, page: u32) -> Result<(), Failed> {
-        self.seen = e.number;
-        if e.shape != self.sent.shape {
-            self.stale = true;
-            return Ok(());
+    /// The page on which something happened: `page` was on the screen then.
+    /// HandOS may have had the next one already, which the shape tells.
+    fn page_of(&self, shape: u32, page: u32) -> Option<&Sent> {
+        let all = || core::iter::once(&self.sent).chain(&self.former).filter(|s| s.shape == shape);
+        let number = |n: u32| all().find(|s| s.number == n);
+        number(page).or_else(|| number(page.wrapping_add(1))).or_else(|| all().next())
+    }
+
+    /// What an act means now: a value to set, or a function to call.
+    ///
+    /// The page may be another one than the owner saw. Then a part counts as
+    /// the same if it stands for the same place in the state, and a row if it
+    /// has the same text. A button must be on both pages, and nothing of the
+    /// program may have run in between: a second press of Delete was not meant
+    /// for what comes next. Everything else is left out.
+    fn meant(&self, e: &Event<'_>, page: u32) -> Result<Meant, VmError> {
+        let Some(was) = self.page_of(e.shape, page) else { return Ok(Meant::Nothing) };
+        let now = &self.sent;
+        if was.place != now.place {
+            return Ok(Meant::Nothing);
         }
+        let other = was.shape != now.shape;
+        let quiet = was.calls == self.calls;
         let n = |v: u16| Value::from(i64::from(v));
-        let bound = |i: u16| self.sent.parts.get(usize::from(i));
-        // The same row as on the page that the owner saw?
-        let same = |i: u16, row: u16| {
-            let mark = |s: &Sent| match s.parts.get(usize::from(i)) {
-                Some(Bound::List { rows, .. }) => rows.get(usize::from(row)).copied(),
-                _ => None,
-            };
-            let now = mark(&self.sent);
-            // Older ones are too long ago to know.
-            now.is_some()
-                && match self.s.sent_pages.get().wrapping_sub(page) {
-                    0 => true,
-                    1 => self.former.as_ref().is_some_and(|f| mark(f) == now),
-                    _ => false,
-                }
+        // The part on both pages, and its number now.
+        let both = |i: u16| {
+            let at = now.part_of(was, i.into())?;
+            Some((was.parts.get(usize::from(i))?, now.parts.get(at)?))
         };
-        let (mut call, mut args) = (None, Vec::new());
-        let mut set: Option<(String, Result<Value, rune::alloc::Error>)> = None;
+        // Its place is fixed, or nobody can have moved what lies there.
+        let steady = |key: &str| !other || quiet || !key.split('.').any(|k| k.parse::<usize>().is_ok());
+        // Longer ago nobody knows which row it was.
+        let known = was.number.wrapping_sub(page) <= 1;
+        let row = |i: u16, row: u16| match both(i).filter(|_| known)? {
+            (Bound::List { rows: old, menu: old_menu, .. }, Bound::List { open, tick, menu, rows }) => {
+                let mark = rows.get(usize::from(row))?;
+                (old.get(usize::from(row)) == Some(mark)).then_some((open, tick, menu, old_menu))
+            }
+            _ => None,
+        };
+        // A function of the same name in the text; it may hold other values.
+        let same = |old: &Option<Value>, new: &Option<Value>| {
+            new.clone().filter(|new| !other || old.as_ref().is_some_and(|old| code(old) == code(new)))
+        };
+        let button = |old: &[(Text, Value)], new: &[(Text, Value)], i: u8| {
+            let old = old.get(usize::from(i))?;
+            if !other {
+                return new.get(usize::from(i)).map(|b| b.1.clone());
+            }
+            let found = new.iter().find(|b| b.0 == old.0 && code(&b.1) == code(&old.1));
+            found.filter(|_| quiet).map(|b| b.1.clone())
+        };
+        let call = |f: Option<Value>, args: Vec<Value>| Ok(f.map_or(Meant::Nothing, |f| Meant::Call(f, args)));
+        let set = |key: &str, v: Value| Ok(Meant::Set(key.into(), v));
+        // What the owner saw at `at`, if it can still be chosen.
+        let choice = |key: &str, old: &[String], new: &[String], at: u16| match old.get(usize::from(at)) {
+            Some(v) if new.contains(v) => set(key, Value::try_from(v.as_str())?),
+            _ => Ok(Meant::Nothing),
+        };
         match e.act {
-            Act::Button(i) => call = self.sent.buttons.get(usize::from(i)).cloned(),
-            Act::Menu(i) => call = self.sent.menu.get(usize::from(i)).cloned(),
-            Act::Choice(i) => {
-                if let Some((key, values)) = &self.sent.choice
-                    && let Some(v) = values.get(usize::from(i))
-                {
-                    set = Some((key.clone(), Value::try_from(v.as_str())));
+            Act::Button(i) => call(button(&was.buttons, &now.buttons, i), Vec::new()),
+            Act::Menu(i) => call(button(&was.menu, &now.menu, i), Vec::new()),
+            Act::Choice(i) => match (&was.choice, &now.choice) {
+                (Some((old, seen)), Some((key, values))) if old == key => choice(key, seen, values, i),
+                _ => Ok(Meant::Nothing),
+            },
+            Act::Tab(i) => match (&was.tabs, &now.tabs) {
+                (Some((old, seen)), Some((key, texts))) if old == key => {
+                    let i = usize::from(i);
+                    let label = seen.get(i);
+                    let at = if texts.get(i) == label { Some(i) } else { texts.iter().position(|t| Some(t) == label) };
+                    at.filter(|_| label.is_some()).map_or(Ok(Meant::Nothing), |at| set(key, (at as i64).into()))
                 }
-            }
-            Act::Tab(i) => set = self.sent.tabs.clone().map(|key| (key, Ok(n(i.into())))),
-            Act::Key(k) => {
-                call = self.sent.key.clone();
-                args.push(Value::try_from(k).map_err(|e| self.fault(&e.into()))?);
-            }
-            Act::Back => _ = self.s.back(),
-            Act::Text(i, t) => match bound(i) {
-                Some(Bound::Field(key)) => set = Some((key.clone(), Value::try_from(t))),
-                Some(Bound::Number(key)) => {
-                    let whole = value::find(&self.state, key).is_some_and(|v| kind(&v) == Kind::Int);
+                _ => Ok(Meant::Nothing),
+            },
+            Act::Key(k) => call(same(&was.key, &now.key), vec![Value::try_from(k)?]),
+            Act::Back => Ok(Meant::Back),
+            Act::Text(i, t) => match both(i) {
+                Some((Bound::Field(_, seen), Bound::Field(key, _))) => {
+                    let text = value::find(&self.state, key).and_then(|v| value::text(&v));
+                    // It is typed into the text that the owner sees. If the
+                    // program has put another one there, that one stays.
+                    let typed = self.typed.as_ref().is_some_and(|t| t.key == *key && Some(&t.text) == text.as_ref());
+                    if typed || Some(seen) == text.as_ref() {
+                        return Ok(Meant::Typed(Typed { key: key.clone(), text: t.into(), value: 0.0 }, t.try_into()?));
+                    }
+                    Ok(Meant::Nothing)
+                }
+                Some((Bound::Number(_, seen), Bound::Number(key, _))) => {
+                    let state = value::find(&self.state, key);
+                    let whole = state.as_ref().is_some_and(|v| kind(v) == Kind::Int);
+                    let state = state.and_then(|v| value::number(&v));
+                    let typed = self.typed.as_ref().is_some_and(|t| t.key == *key && Some(t.value) == state);
+                    if !typed && Some(*seen) != state {
+                        return Ok(Meant::Nothing);
+                    }
                     let text = t.trim();
                     // Nothing yet, or only a sign: the number is 0 until then.
                     let blank = matches!(text, "" | "-" | "." | "-.");
                     let new = if whole { text.parse::<i64>().ok().map(|n| n as f64) } else { text.parse::<f64>().ok() };
                     let new = if blank { Some(0.0) } else { new.filter(|v| v.is_finite()) };
-                    if let Some(v) = new {
-                        let value: Value = if whole { text.parse::<i64>().unwrap_or(0).into() } else { v.into() };
-                        self.typed = Some(Typed { key: key.clone(), text: t.into(), value: v });
-                        set = Some((key.clone(), Ok(value)));
-                    }
+                    Ok(new.map_or(Meant::Nothing, |v| {
+                        let value = if whole { text.parse::<i64>().unwrap_or(0).into() } else { v.into() };
+                        Meant::Typed(Typed { key: key.clone(), text: t.into(), value: v }, value)
+                    }))
                 }
-                _ => {}
+                _ => Ok(Meant::Nothing),
             },
-            Act::Switch(i, on) => {
-                if let Some(Bound::Switch(key)) = bound(i) {
-                    set = Some((key.clone(), Ok(on.into())));
-                }
-            }
-            Act::Slider(i, v) => {
-                if let Some(Bound::Slider(key)) = bound(i) {
+            Act::Switch(i, on) => match both(i) {
+                Some((_, Bound::Switch(key))) if steady(key) => set(key, on.into()),
+                _ => Ok(Meant::Nothing),
+            },
+            Act::Slider(i, v) => match both(i) {
+                Some((_, Bound::Slider(key, from, to))) if steady(key) => {
+                    let v = v.clamp(*from, *to);
                     let decimal = value::find(&self.state, key).is_some_and(|v| kind(&v) == Kind::Float);
-                    let v: Value = if decimal { f64::from(v).into() } else { i64::from(v).into() };
-                    set = Some((key.clone(), Ok(v)));
+                    set(key, if decimal { f64::from(v).into() } else { i64::from(v).into() })
                 }
+                _ => Ok(Meant::Nothing),
+            },
+            Act::Pick(i, at) => match both(i) {
+                Some((Bound::Pick(_, seen), Bound::Pick(key, values))) if steady(key) => choice(key, seen, values, at),
+                _ => Ok(Meant::Nothing),
+            },
+            Act::Open(i, r) => call(row(i, r).and_then(|l| l.0.clone()), vec![n(r)]),
+            Act::Tick(i, r) => call(row(i, r).and_then(|l| l.1.clone()), vec![n(r)]),
+            Act::RowMenu(i, r, item) => {
+                let line = row(i, r).and_then(|(_, _, menu, old)| {
+                    let line = menu.get(usize::from(item))?;
+                    (old.get(usize::from(item))?.0 == line.0).then(|| line.1.clone())
+                });
+                call(line, vec![n(r)])
             }
-            Act::Pick(i, at) => {
-                if let Some(Bound::Pick(key, values)) = bound(i)
-                    && let Some(v) = values.get(usize::from(at))
-                {
-                    set = Some((key.clone(), Value::try_from(v.as_str())));
+            Act::Tap(i, x, y) | Act::Drag(i, x, y) => match both(i) {
+                Some((Bound::Canvas { tap: t, drag: d }, Bound::Canvas { tap, drag })) => {
+                    let f = if matches!(e.act, Act::Tap(..)) { same(t, tap) } else { same(d, drag) };
+                    call(f, vec![i64::from(x).into(), i64::from(y).into()])
                 }
-            }
-            Act::Open(i, row) if same(i, row) => {
-                if let Some(Bound::List { open, .. }) = bound(i) {
-                    (call, args) = (open.clone(), vec![n(row)]);
-                }
-            }
-            Act::Tick(i, row) if same(i, row) => {
-                if let Some(Bound::List { tick, .. }) = bound(i) {
-                    (call, args) = (tick.clone(), vec![n(row)]);
-                }
-            }
-            Act::RowMenu(i, row, item) if same(i, row) => {
-                if let Some(Bound::List { menu, .. }) = bound(i) {
-                    (call, args) = (menu.get(usize::from(item)).cloned(), vec![n(row)]);
-                }
-            }
-            Act::Open(..) | Act::Tick(..) | Act::RowMenu(..) => {}
-            Act::Tap(i, x, y) | Act::Drag(i, x, y) => {
-                if let Some(Bound::Canvas { tap, drag }) = bound(i) {
-                    call = if matches!(e.act, Act::Tap(..)) { tap.clone() } else { drag.clone() };
-                    args = vec![i64::from(x).into(), i64::from(y).into()];
-                }
-            }
+                _ => Ok(Meant::Nothing),
+            },
         }
-        if let Some((key, v)) = set {
-            let v = v.map_err(|e| self.fault(&e.into()))?;
-            if !value::put(&self.state, &key, v).map_err(|e| self.fault(&e))? {
-                return Err(self.app(&format!("The state has no place `{key}`")));
+    }
+
+    /// Does what the owner did, if it still means what the owner saw.
+    fn event(&mut self, e: &Event<'_>, page: u32) -> Result<(), Failed> {
+        self.seen = e.number;
+        let (key, v) = match self.meant(e, page).map_err(|e| self.fault(&e))? {
+            Meant::Nothing => {
+                // The next page shows how it is.
+                self.stale = true;
+                return Ok(());
             }
+            Meant::Call(f, args) => return self.begin(&f, &args, false),
+            Meant::Back => {
+                _ = self.s.back();
+                self.calls = self.calls.wrapping_add(1);
+                self.changed();
+                return Ok(());
+            }
+            Meant::Set(key, v) => (key, v),
+            Meant::Typed(typed, v) => {
+                let key = typed.key.clone();
+                self.typed = Some(typed);
+                (key, v)
+            }
+        };
+        if !value::put(&self.state, &key, v).map_err(|e| self.fault(&e))? {
+            return Err(self.app(&format!("The state has no place `{key}`")));
         }
         self.changed();
-        match call {
-            Some(f) => self.begin(&f, &args, false),
-            None => Ok(()),
-        }
+        Ok(())
     }
 
     /// Calls `view` and sends the page.
@@ -1454,21 +1682,24 @@ impl Engine<'_> {
             ui::write(&page, Head { flags: flags(keys), ..head }, &self.state, self.typed.as_ref(), &mut w, &mut draw);
         let sent = sent.map_err(|u| match u {
             Unfit::Vm(e) => self.fault(&e),
-            Unfit::App(text) => self.app(&text),
+            Unfit::App(text) => self.app_here(&text),
             Unfit::Reported => Failed,
         })?;
         let every = sent.every.as_ref().map(|e| e.0);
         // The same timer goes on; another one starts anew.
-        let same = every == self.timer.map(|t| t.0) && sent.shape == self.sent.shape;
+        let of = |s: &Sent| (s.place, s.every.as_ref().map(|e| (e.0, code(&e.1))));
+        let same = self.timer.is_some() && of(&sent) == of(&self.sent);
         if !same {
             self.timer = every.map(|ms| (ms, self.s.port.now() + u64::from(ms)));
         }
         self.s.sent_pages.set(self.s.sent_pages.get().wrapping_add(1));
         let posted = w.done().map(|b| self.s.post(from_rune::PAGE, &[b]));
         if !matches!(posted, Some(Ok(()))) && !self.s.is_over() {
-            return Err(self.app("This page is too large"));
+            return Err(self.app_here("This page is too large"));
         }
-        self.former = Some(core::mem::replace(&mut self.sent, sent));
+        let sent = Sent { number: self.s.sent_pages.get(), calls: self.calls, ..sent };
+        self.former.truncate(FORMER_MAX - 1);
+        self.former.push_front(core::mem::replace(&mut self.sent, sent));
         self.page = buf;
         Ok(())
     }

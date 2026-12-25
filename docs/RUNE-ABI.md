@@ -2,7 +2,7 @@
 
 Rune apps run in an image of their own, on a thread of their own. This file says what crosses the border, and what each side may rely on. The code is in `crates/hand-rune-abi`, which both sides use; where this file and the code differ, one of them has a defect.
 
-**Version 3.0.** (1.0 counted instructions in RUN instead of milliseconds. 2.0 did not answer functions such as *buzz*, for which Rune now waits, and its *permit* did not name the function.) One number, `VERSION`: the upper 16 bits change when an old partner would misunderstand something, the lower 16 bits when something is added. Each side checks the upper half of the other's.
+**Version 3.1.** (1.0 counted instructions in RUN instead of milliseconds. 2.0 did not answer functions such as *buzz*, for which Rune now waits, and its *permit* did not name the function. 3.1 adds the names of parts at the end of a page; 3.0 on either side works with it, but then a field loses letters when a part comes or goes.) One number, `VERSION`: the upper 16 bits change when an old partner would misunderstand something, the lower 16 bits when something is added. Each side checks the upper half of the other's.
 
 ## Rules
 
@@ -97,7 +97,7 @@ All begin with `u32` run, the number of this start. Messages of another run are 
 
 Acts: 0 button `u8`; 1 menu `u8`; 2 choice `u16`; 3 tab `u8`; 4 key text; 5 back; and with the `u16` number of the part first: 6 typed text; 7 switch `bool`; 8 slider `i32`; 9 pick `u16`; 10 open row `u16`; 11 tick row `u16`; 12 row menu, row `u16`, line `u8`; 13 tap `i16` x, y; 14 drag `i16` x, y.
 
-Source texts have 32 KB at most, saved states 28 KB.
+Source texts have 32 KB at most, saved states 28 KB. From 24.5 KB on the owner is told once in each run, and the output names the largest part. A state that is too large ends the run with a *fault* at the function that ran last.
 
 ## Messages from Rune
 
@@ -124,9 +124,10 @@ Function 120, *permit*, asks for a permission: its number, a text such as an add
 
 ## Pages
 
-`u32` run, shape, place, seen; `u8` flags (1: there is a page below, 2: wants keys); text title; `u8` tabs, and if any `u8` the open one and their texts; `u16` choices, and if any text shown and their texts; `u8` buttons (3 at most) and texts; `u8` menu (6 at most) and texts; `u16` parts (64 at most), each as `u16` length and content.
+`u32` run, shape, place, seen; `u8` flags (1: there is a page below, 2: wants keys); text title; `u8` tabs, and if any `u8` the open one and their texts; `u16` choices, and if any text shown and their texts; `u8` buttons (3 at most) and texts; `u8` menu (6 at most) and texts; `u16` parts (64 at most), each as `u16` length and content; then, since 3.1, a `u32` name for each part.
 
-- **shape** changes when buttons, fields or the order of parts change. An event with another shape is dropped: its numbers could mean something else.
+- **shape** changes when buttons, fields or the order of parts change. It tells Rune for which page an event is; see below.
+- **names:** two parts of two pages with the same name are the same part: for a field, switch, slider or pop-up the same key in the state, otherwise the first, second … of its kind. 0 for a part that does nothing. HandOS moves the caret, the focus, what is typed and an open choice with the part; without a name they are forgotten when the shape changes.
 - **place** stays the same for the same page function, so that the list keeps its position.
 - **seen** is the number of the last event that the page takes into account. What the owner typed since then stays on the screen.
 
@@ -136,13 +137,27 @@ A row: `u8` flags (0 no box, 1 empty, 2 ticked; 4 bold), `u8` icon + 1 or 0, tex
 
 Drawing steps, `i16` coordinates in a field of 240 × 264: 0 rectangle x y w h · 1 frame · 2 fill, and `u8` pattern 0 to 4 · 3 line x y x2 y2 · 4 disc x y r · 5 ring · 6 dot x y · 7 text x y, text · 8 icon x y, `u8` · 9 white · 10 black.
 
+**An event for an older page.** The owner acts on the page that is on the screen, and Rune may have sent the next one already. Rune knows the last four pages and which one was on the screen, and decides what the act means now:
+
+| Act | Is done if |
+|---|---|
+| typed text | the field is still there, and the state still has the text into which it was typed. If the program has changed that, its text stays |
+| switch, slider, value of a part | the part is still there. If its key has a number in it, such as `all.0.done`, also no function may have run since |
+| choice in the bar, tab | the same key still offers the same text, perhaps under another number |
+| button, line of the menu | the shape is the same. Otherwise only if it is still there and no function has run since: a second press of Delete is not for the next record |
+| row: open, tick, menu | the row at this place has the same text, and the line of the menu too |
+| key, tap, drag | the page still gives them to the same function |
+| all of them | it is still the same page function at the same depth |
+
+Everything else is dropped, and the next page shows how it is.
+
 **Pace.** Rune sends the next page only after SHOWN. So an app that moves runs at the speed of the display, and events do not pile up behind pages.
 
 ## The life of a run
 
 1. HandOS sends RUN. Rune compiles: PROBLEM for each error and warning, then COMPILED, or ENDED.
 2. `start()` or the saved state, then PAGE.
-3. EVENT, REPLY and timers call handlers; then a new PAGE. STATE follows a second after the last change, at the latest after ten.
+3. EVENT, REPLY and timers call handlers; then a new PAGE. There is also a new one after COVER with false, when a day begins, and when the clock is set. STATE follows a second after the last change, at the latest after ten.
 4. CLOSE: STATE, ENDED. Or word 8 of the link: ENDED, without saving. Rune looks at it as often as it calls `give_way`, also while compiling.
 5. An error in the program: PROBLEM, ENDED with false.
 

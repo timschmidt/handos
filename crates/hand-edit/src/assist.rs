@@ -63,6 +63,9 @@ pub fn symbol(key: char) -> Option<&'static str> {
     SIGNS.get((key as usize).checked_sub('a' as usize)?).copied()
 }
 
+/// Macros that stand for a value, unlike `println!`.
+const VALUE_MACROS: [&str; 4] = ["format", "stringify", "file", "line"];
+
 const CLOSERS: usize = 24;
 
 /// Places of what was put in for the user. They move with the text.
@@ -1014,7 +1017,10 @@ impl Editor<'_> {
     fn is_value(&self, line: usize) -> bool {
         let s = self.summary(line, self.text().end(line));
         let words = ["let", "return", "break", "continue", "use", "const"];
-        !s.assigns && !words.iter().any(|w| self.is(s.first, w)) && s.first.is_some_and(|t| t.class != Class::Macro)
+        // Of the macros only a few give something: `format!(…)` may be the
+        // last line of a function, `println!(…)` is not meant so.
+        let gives = |t: Token| t.class != Class::Macro || VALUE_MACROS.iter().any(|m| self.is(Some(t), m));
+        !s.assigns && !words.iter().any(|w| self.is(s.first, w)) && s.first.is_some_and(gives)
     }
 
     /// The line where the chain of `.name()` lines began. Not further than

@@ -421,6 +421,12 @@ impl Completer {
         };
         // Between two brackets; `None`: only the name.
         let args = match (c.from, entry) {
+            // The table does not say what a macro takes.
+            (From::Table(..), Some((_, true))) if name.ends_with('!') => Some(match name {
+                "format!" | "print!" | "println!" | "panic!" => "\"\"",
+                "file!" | "line!" => "",
+                _ => " ",
+            }),
             (_, Some((e, true))) if !e.args.is_empty() => Some(if e.has_args() { signs(e.arg(0)) } else { "" }),
             // A handler is given by its name.
             (From::Text(..), _) if wants_fn(ed, table) => None,

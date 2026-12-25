@@ -9,6 +9,7 @@ use std::path::Path;
 const CHAPTERS: &[&str] = &[
     "app",
     "app-state",
+    "limits",
     "permissions",
     "start",
     "variables",

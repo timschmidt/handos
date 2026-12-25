@@ -1,4 +1,0 @@
-id: track
-name: Track
-category: Maps
-version: 1

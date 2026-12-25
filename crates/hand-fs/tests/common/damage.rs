@@ -413,6 +413,27 @@ pub fn every_entry(bases: &[Base], first: u32, size: u64, tally: &mut Tally) {
     }
 }
 
+/// `image`, in which every entry that begins at cluster `from` begins at `to` instead.
+#[allow(dead_code)] // Only `not_ours.rs` needs it.
+pub fn redirect(image: &[u8], from: u32, to: u32) -> Vec<u8> {
+    let base = Base::new(image.to_vec());
+    let mut p = Patch { base: &base, bytes: HashMap::new() };
+    for s in &base.sets {
+        if base.exfat && get(&base.image, s[1] + 20, 4) == u64::from(from) {
+            p.put(s[1] + 20, 4, to.into());
+        } else if !base.exfat && get(&base.image, s[0] + 26, 2) | get(&base.image, s[0] + 20, 2) << 16 == from.into() {
+            p.put(s[0] + 26, 2, to.into());
+            p.put(s[0] + 20, 2, (to >> 16).into());
+        }
+    }
+    assert!(!p.bytes.is_empty(), "nothing begins at {from}");
+    repair(&mut p);
+    let bytes = p.bytes;
+    let mut out = image.to_vec();
+    bytes.into_iter().for_each(|(at, v)| out[at] = v);
+    out
+}
+
 /// Free clusters before and after `/README.TXT` is removed from the exFAT image, when it says that it has `size` bytes
 /// in one run from the first cluster of another file on.
 pub fn remove_with_size(bases: &[Base], size: u64) -> (u32, u32) {

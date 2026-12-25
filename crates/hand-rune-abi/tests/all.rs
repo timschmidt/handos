@@ -192,6 +192,23 @@ fn a_page() {
     );
 }
 
+/// The names of parts are at the end since 3.1. A page without them is from an
+/// older Rune, and one that breaks off in them has fewer.
+#[test]
+fn names_of_parts() {
+    let old = sample_page();
+    assert_eq!(Page::read(&old).unwrap().name_of(0), None);
+    let mut b = old.clone();
+    for n in [0u32, 7, 8, 0, 0, 9] {
+        b.extend(n.to_le_bytes());
+    }
+    let names = |b: &[u8]| (0..7).map(|i| Page::read(b).unwrap().name_of(i)).collect::<Vec<_>>();
+    assert_eq!(names(&b), [None, Some(7), Some(8), None, None, Some(9), None]);
+    b.truncate(old.len() + 10);
+    assert_eq!(names(&b), [None, Some(7), None, None, None, None, None]);
+    assert_eq!(walk(&b), walk(&old));
+}
+
 #[test]
 fn damaged_messages() {
     let mut c = Chance(0x5eed);

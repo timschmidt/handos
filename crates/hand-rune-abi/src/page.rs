@@ -11,6 +11,7 @@
 //! bar:    count u8, a text for each button
 //! menu:   count u8, a text for each line
 //! parts:  count u16, then each as its length u16, its kind u8, its fields
+//! names:  a u32 for each part; since 3.1
 //! ```
 
 use crate::bytes::{Reader, Writer};
@@ -494,9 +495,18 @@ pub struct Page<'a> {
     pub buttons: Texts<'a>,
     pub menu: Texts<'a>,
     pub parts: Parts<'a>,
+    names: &'a [u8],
 }
 
 impl<'a> Page<'a> {
+    /// The same for a part of two pages if it is the same part, whatever its
+    /// number is now: for the caret, the focus, and what is typed. `None` for
+    /// a part that does nothing, and from a Rune that does not say it.
+    #[must_use]
+    pub fn name_of(&self, part: usize) -> Option<u32> {
+        self.names.as_chunks().0.get(part).map(|b| u32::from_le_bytes(*b)).filter(|n| *n != 0)
+    }
+
     /// Reads and checks a page. Every part can be read afterwards.
     #[must_use]
     pub fn read(b: &'a [u8]) -> Option<Self> {
@@ -524,6 +534,10 @@ impl<'a> Page<'a> {
             && p.menu.len() <= MENU_MAX
             && usize::from(p.parts.left) <= PARTS_MAX
             && p.parts.count() == usize::from(p.parts.left);
+        for _ in 0..p.parts.left {
+            r.bytes()?;
+        }
+        p.names = r.rest();
         sound.then_some(p)
     }
 }

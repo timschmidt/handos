@@ -65,6 +65,9 @@ fn enter_twice_leaves_the_block() {
         "fn f\nlet y match x\n1 => 2\n\ny\n\n",
         "fn f(s) {\n    let y = match x {\n        1 => 2,\n    };\n    y\n}\n\n‸",
     );
+    // A macro may be the value, if it gives one.
+    types("fn f\nformat!(\"a\n\n", "fn f(s) {\n    format!(\"a\")\n}\n\n‸");
+    types("fn f\nprintln!(\"a\n\n", "fn f(s) {\n    println!(\"a\");\n}\n\n‸");
     // Whoever types the brace gets there as well.
     types("fn f\ng()\n}", "fn f(s) {\n    g()\n}‸");
 }

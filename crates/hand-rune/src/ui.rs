@@ -7,7 +7,7 @@
 use crate::api::{Do, fail};
 use crate::engine::Shared;
 use crate::value::{self, Kind, Text, kind, name, shown, text};
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::{format, vec::Vec};
 use hand_rune_abi::bytes::Writer;
 use hand_rune_abi::page::{self, Head, Stroke, Style};
@@ -182,6 +182,21 @@ fn copy(v: &Value) -> Result<Text, VmError> {
     Ok(Text::try_from(shown(v).as_str())?)
 }
 
+/// What a program wants to show. Nothing at all is hardly ever meant.
+fn seen(v: &Value, of: &str) -> Result<String, VmError> {
+    if kind(v) == Kind::Unit {
+        return Err(fail(format!(
+            "{of} got nothing to show, (). Does a function end with a semicolon, or is there an `if` without `else`? \
+             Write \"\" for an empty text"
+        )));
+    }
+    Ok(shown(v))
+}
+
+fn seen_text(v: &Value, of: &str) -> Result<Text, VmError> {
+    Ok(Text::try_from(seen(v, of)?.as_str())?)
+}
+
 fn int(v: &Value) -> i64 {
     v.as_signed().unwrap_or_default()
 }
@@ -197,7 +212,14 @@ fn part(p: What) -> Result2 {
 }
 
 fn row(what: &Value) -> Result<Row, VmError> {
-    Ok(Row { text: copy(what)?, sub: Text::new(), value: Text::new(), icon: 0, ticked: None, bold: false })
+    Ok(Row {
+        text: seen_text(what, "ui::row")?,
+        sub: Text::new(),
+        value: Text::new(),
+        icon: 0,
+        ticked: None,
+        bold: false,
+    })
 }
 
 fn is_part(v: &Value) -> bool {
@@ -226,7 +248,7 @@ fn new_page(_: &Shared<'_>, a: &[Value]) -> Result2 {
         return Err(fail(format!("ui::page: a page can have {} parts; use a list for more", page::PARTS_MAX)));
     }
     if let Some((i, v)) = parts.iter().enumerate().find(|(_, v)| !is_part(v)) {
-        let hint = if v.borrow_ref::<Row>().is_ok() { "rows belong in ui::list([…])" } else { "try ui::text(…)" };
+        let hint = if v.borrow_ref::<Row>().is_ok() { "rows belong in ui::list([...])" } else { "try ui::text(...)" };
         let n = i + 1;
         return Err(fail(format!("ui::page: part {n} is {}, not a part of a page; {hint}", name(v))));
     }
@@ -242,7 +264,7 @@ fn new_list(_: &Shared<'_>, a: &[Value]) -> Result2 {
         return Err(fail(format!("ui::list: a list can have {} rows", page::ROWS_MAX)));
     }
     if let Some((i, v)) = rows.iter().enumerate().find(|(_, v)| v.borrow_ref::<Row>().is_err()) {
-        return Err(fail(format!("ui::list: row {i} is {}; use ui::row(…)", name(v))));
+        return Err(fail(format!("ui::list: row {i} is {}; use ui::row(...)", name(v))));
     }
     drop(rows);
     let (rows, empty) = (a[0].clone(), Text::try_from("Nothing here.")?);
@@ -414,7 +436,7 @@ pub(crate) const API: &[(&str, Do)] = &[
         "ui::Row::sub(text: any) -> Row",
         Own(|_, a| {
             change(a, |r: &mut Row| {
-                r.sub = copy(&a[1])?;
+                r.sub = seen_text(&a[1], "Row::sub")?;
                 Ok(())
             })
         }),
@@ -423,7 +445,7 @@ pub(crate) const API: &[(&str, Do)] = &[
         "ui::Row::value(text: any) -> Row",
         Own(|_, a| {
             change(a, |r: &mut Row| {
-                r.value = copy(&a[1])?;
+                r.value = seen_text(&a[1], "Row::value")?;
                 Ok(())
             })
         }),
@@ -472,7 +494,7 @@ pub(crate) const API: &[(&str, Do)] = &[
         "ui::pick(label: String, key: String, values: Vec) -> Part",
         Own(|_, a| part(What::Pick(copy(&a[0])?, copy(&a[1])?, texts(&a[2], 100, "ui::pick")?))),
     ),
-    ("ui::text(what: any) -> Part", Own(|_, a| part(What::Text(Style::Plain, copy(&a[0])?)))),
+    ("ui::text(what: any) -> Part", Own(|_, a| part(What::Text(Style::Plain, seen_text(&a[0], "ui::text")?)))),
     ("ui::Part::big() -> Part", Own(|_, a| style(a, Style::Big))),
     ("ui::Part::bold() -> Part", Own(|_, a| style(a, Style::Bold))),
     ("ui::Part::small() -> Part", Own(|_, a| style(a, Style::Small))),
@@ -568,7 +590,7 @@ pub(crate) const API: &[(&str, Do)] = &[
         "ui::Ink::text(x: i64, y: i64, what: any)",
         Own(|_, a| {
             let [x, y] = [1, 2].map(|i| int(&a[i]).clamp(i16::MIN.into(), i16::MAX.into()) as i16);
-            let what = shown(&a[3]);
+            let what = seen(&a[3], "Ink::text")?;
             ink(a, |w| Stroke::Text([x, y], hand_rune_abi::bytes::cut(&what, 200)).write(w))
         }),
     ),
@@ -588,18 +610,21 @@ pub(crate) const API: &[(&str, Do)] = &[
 /// What belongs to a part that was sent.
 pub(crate) enum Bound {
     Nothing,
-    Field(String),
-    Number(String),
+    /// With the text that the owner saw.
+    Field(String, String),
+    Number(String, f64),
     Switch(String),
-    Slider(String),
+    /// The least and the greatest value.
+    Slider(String, i32, i32),
     Pick(String, Vec<String>),
     /// With a number for the content of each row.
     List {
         open: Option<Value>,
         tick: Option<Value>,
-        menu: Vec<Value>,
+        menu: Vec<(Text, Value)>,
         rows: Vec<u32>,
     },
+    Map,
     Canvas {
         tap: Option<Value>,
         drag: Option<Value>,
@@ -609,14 +634,34 @@ pub(crate) enum Bound {
 /// A page that was sent, from the program's side.
 #[derive(Default)]
 pub(crate) struct Sent {
+    /// Counts the pages of a run.
+    pub number: u32,
+    /// How many functions had run before it, see `Engine::calls`.
+    pub calls: u32,
     pub shape: u32,
-    pub tabs: Option<String>,
+    pub place: u32,
+    pub tabs: Option<(String, Vec<String>)>,
     pub choice: Option<(String, Vec<String>)>,
-    pub buttons: Vec<Value>,
-    pub menu: Vec<Value>,
+    pub buttons: Vec<(Text, Value)>,
+    pub menu: Vec<(Text, Value)>,
     pub key: Option<Value>,
     pub every: Option<(u32, Value)>,
     pub parts: Vec<Bound>,
+    /// The name of each part, or 0; see [`page::Page::name_of`].
+    pub names: Vec<u32>,
+}
+
+impl Sent {
+    /// The part `i` of an older page, on this one.
+    pub fn part_of(&self, old: &Sent, i: usize) -> Option<usize> {
+        if old.shape == self.shape {
+            return Some(i);
+        }
+        let name = *old.names.get(i).filter(|n| **n != 0)?;
+        let same = |n: &u32| *n == name;
+        // Two fields may be for the same place in the state.
+        if self.names.get(i).is_some_and(same) { Some(i) } else { self.names.iter().position(same) }
+    }
 }
 
 /// What was typed into a number field, and the number that it became, so that
@@ -695,13 +740,11 @@ pub(crate) fn write(
         Some((key, values)) => {
             let open = value::find(state, key).and_then(|v| v.as_signed().ok());
             let open = open.ok_or_else(|| missing(key, "a whole number"))?;
-            let values = items(values)?;
+            let values: Vec<String> = items(values)?.iter().filter_map(text).collect();
             w.u8(values.len() as u8).u8(open.clamp(0, values.len() as i64 - 1) as u8);
-            for v in values.iter() {
-                w.text(&text(v).unwrap_or_default());
-            }
+            values.iter().for_each(|v| _ = w.text(v));
             shape.add(key.as_bytes());
-            sent.tabs = Some(key.as_str().into());
+            sent.tabs = Some((key.as_str().into(), values));
         }
         None => _ = w.u8(0),
     }
@@ -722,7 +765,7 @@ pub(crate) fn write(
         for (text, call) in from {
             w.text(text);
             shape.add(text.as_bytes());
-            to.push(call.clone());
+            to.push((Text::try_from(text.as_str())?, call.clone()));
         }
     }
     (sent.key, sent.every) = (p.key.clone(), p.every.clone());
@@ -732,17 +775,42 @@ pub(crate) fn write(
     for v in parts.iter() {
         let mut result = Ok(Bound::Nothing);
         w.sized(|w| result = write_part(w, v, state, typed, &mut shape, &missing, draw));
-        sent.parts.push(result?);
+        let bound = result?;
+        sent.names.push(name_of(&bound, &sent.parts));
+        sent.parts.push(bound);
     }
+    sent.names.iter().for_each(|n| _ = w.u32(*n));
     if w.is_full() {
         return Err(Unfit::App(format!("This page is too large: more than {} KB", MESSAGE_MAX / 1024)));
     }
     let end = w.at();
     w.back_to(start);
-    (head.shape, sent.shape) = (shape.0, shape.0);
+    (head.shape, sent.shape, sent.place) = (shape.0, shape.0, head.place);
     head.write(w);
     w.forward_to(end);
     Ok(sent)
+}
+
+/// Says which part it is, so that it is found again when others come or go:
+/// by its place in the state, or as the first, second … list.
+fn name_of(b: &Bound, before: &[Bound]) -> u32 {
+    let kind = core::mem::discriminant(b);
+    let nth = before.iter().filter(|p| core::mem::discriminant(*p) == kind).count().to_string();
+    let (kind, of) = match b {
+        Bound::Nothing => return 0,
+        Bound::Field(key, _) => ("field", key),
+        Bound::Number(key, _) => ("number", key),
+        Bound::Switch(key) => ("switch", key),
+        Bound::Slider(key, ..) => ("slider", key),
+        Bound::Pick(key, _) => ("pick", key),
+        Bound::List { .. } => ("list", &nth),
+        Bound::Map => ("map", &nth),
+        Bound::Canvas { .. } => ("canvas", &nth),
+    };
+    let mut m = Mix(0x811c_9dc5);
+    m.add(kind.as_bytes());
+    m.add(of.as_bytes());
+    m.0.max(1)
 }
 
 fn write_part(
@@ -768,7 +836,10 @@ fn write_part(
             }
             marks.len() as u16
         });
-        let menu = l.menu.iter().map(|m| m.1.clone()).collect();
+        let mut menu = Vec::new();
+        for (text, call) in &l.menu {
+            menu.push((Text::try_from(text.as_str())?, call.clone()));
+        }
         return Ok(Bound::List { open: l.open.clone(), tick: l.tick.clone(), menu, rows: marks });
     }
     if let Ok(m) = v.borrow_ref::<Map>() {
@@ -785,7 +856,7 @@ fn write_part(
             }),
             (m.track.len() as u16, |w| m.track.iter().for_each(|p| p.write(w))),
         );
-        return Ok(Bound::Nothing);
+        return Ok(Bound::Map);
     }
     if let Ok(c) = v.borrow_ref::<Canvas>() {
         shape.add(b"canvas");
@@ -817,7 +888,7 @@ fn write_part(
             shape.add(key.as_bytes());
             let now = value::find(state, key).and_then(|v| text(&v)).ok_or_else(|| missing(key, "a text"))?;
             page::Part::Field { label, text: &now }.write(w);
-            Bound::Field(own(key))
+            Bound::Field(own(key), now)
         }
         What::Number(label, key) => {
             shape.add(key.as_bytes());
@@ -830,7 +901,7 @@ fn write_part(
                 None => now.as_signed().map_or_else(|_| figures(n), |n| format!("{n}")),
             };
             page::Part::Number { label, text: &shown, decimals: kind(&now) == Kind::Float }.write(w);
-            Bound::Number(own(key))
+            Bound::Number(own(key), n)
         }
         What::Switch(label, key) => {
             shape.add(key.as_bytes());
@@ -844,7 +915,7 @@ fn write_part(
             let now = now.ok_or_else(|| missing(key, "a number"))?;
             let value = now.clamp((*from).into(), (*to).into()) as i32;
             page::Part::Slider { label, from: *from, to: *to, value }.write(w);
-            Bound::Slider(own(key))
+            Bound::Slider(own(key), *from, *to)
         }
         What::Pick(label, key, values) => {
             shape.add(key.as_bytes());

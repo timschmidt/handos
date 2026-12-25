@@ -4,7 +4,7 @@ Words: start, view, state, handler, launcher, main, example
 An app is one file with up to three functions. HandOS calls them; the app itself never waits in a loop.
 
 - `start()` gives the *state*: an object with all that the app remembers. It is called once, when nothing is saved yet.
-- `view(s)` gets the state and gives the page to show. It is called at the start and after each handler.
+- `view(s)` gets the state and gives the page to show. It is called at the start, after each handler, when the owner comes back to the app, and when a new day begins.
 - `wake(s)` is called at a time set with [clock::wake](clock::wake), without a screen. Most apps do not need it.
 
 ```rune
@@ -28,7 +28,7 @@ fn count(s) {
 `count` is a *handler*: a function that a button, a list or a key calls. Give its name without brackets. The first argument is always the state, then comes what happened, for example the number of the row. Change the state in place; the page follows by itself.
 
 ## The state is saved
-HandOS saves the state after each handler, so there is no Save and nothing to load. It can hold numbers, text, true and false, lists and objects of these, but no functions. If you add a key to `start()` later, the old state does not have it: use [another version of the state](app-state), or clear the app's data.
+HandOS saves the state after each handler, so there is no Save and nothing to load. It can hold numbers, text, true and false, lists and objects of these, but no functions, 28 KB in all: see [How large an app can be](limits). If you add a key to `start()` later, the old state does not have it: use [another version of the state](app-state), or make a duplicate (`sym` D in the list of projects), which begins with `start()`.
 
 ## Fields
 `ui::number("Bill", "bill")` is a field that shows and changes `s.bill`. A form needs no handlers.
@@ -95,4 +95,4 @@ pub fn main() {
 ```output
 Hello
 ```
-See: start, ui, permissions, mistakes
+See: start, ui, permissions, limits, mistakes

@@ -177,7 +177,7 @@ impl Default for Hand {
             ("https://example.org/log", ""),
             ("https://example.org/list.json", r#"[1,2,3]"#),
             (
-                "https://api.open-meteo.com/v1/forecast",
+                "https://weather.example.org/v1/forecast",
                 r#"{"current":{"temperature_2m":4.6,"weather_code":61,"wind_speed_10m":13.0},"daily":{
                 "time":["2026-12-24","2026-12-25","2026-12-26","2026-12-27"],
                 "weather_code":[61,3,71,0],"temperature_2m_max":[6.1,4.0,0.4,2.2],

@@ -183,7 +183,10 @@ fn function(out: &mut String, page: &Page) -> anyhow::Result<()> {
 /// The whole program for an example, and the function to call.
 fn program(e: &Example, stand_ins: &str) -> anyhow::Result<(&'static str, String)> {
     let (before, after) = form::around(e.form).unwrap_or(("async fn part() {\n", "}\n"));
-    let mut code = format!("{before}{}\n{after}", e.code);
+    // In HandOS it ignores the state. A function written in Rune, like the one
+    // that stands in for it here, cannot.
+    let text = e.code.replace(", nav::back)", ", |s| nav::back())");
+    let mut code = format!("{before}{text}\n{after}");
     let is_app = code.contains("pub fn view(");
     code += stand_ins;
     if is_app {

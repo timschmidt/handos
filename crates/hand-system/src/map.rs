@@ -19,7 +19,7 @@ use hand_apps::services::*;
 use hand_apps::strings::EN;
 use hand_fs::{BlockDevice, DirEntry, File, Volume};
 use hand_map::draw::{Bitmap, Part, draw};
-use hand_map::format::{HEADER_LEN, Header, MAX_TILE};
+use hand_map::format::{HEADER_LEN, Header, MAX_TILE, MAX_ZOOM};
 use hand_map::geo::{bearing, distance_mm};
 use hand_map::label::{self, Face, labels};
 use hand_map::names::{MAX_RECORD, Record as Name, fold};
@@ -181,6 +181,9 @@ impl Catalog {
     /// The best map for a picture, the stored tile, and which part of it. A
     /// picture that lies on two maps gets one of them.
     fn tile(&self, p: Place) -> Option<(usize, u32, Part)> {
+        if p.zoom > MAX_ZOOM {
+            return None;
+        }
         let all = self.0.iter().enumerate().filter_map(|(i, m)| {
             let level = m.as_ref()?.header.level_for(p.zoom)?;
             let deeper = p.zoom - level.zoom;
@@ -412,6 +415,7 @@ struct Slot {
 /// The tiles of the last view.
 #[derive(Clone, Copy, Default)]
 struct Wanted {
+    /// At most [`MAX_ZOOM`].
     zoom: u8,
     x: (i32, i32),
     y: (i32, i32),
@@ -572,7 +576,7 @@ impl<'m> Map<'m> {
         }
         let c = self.cache.get_mut();
         let w = c.wanted?;
-        let n = 1i32 << w.zoom.min(24);
+        let n = 1i32 << w.zoom;
         // Twice the distance from the middle of the view; the ring around it
         // comes after all that can be seen.
         let far = |x: i32, y: i32| {
@@ -595,7 +599,7 @@ impl<'m> Map<'m> {
                 let i = c.find(*p).unwrap_or_else(|| c.oldest());
                 c.pictures[i] = picture.0;
                 c.slots[i] = Some(Slot { place: *p, used: c.now });
-                let n = 1i32 << p.zoom.min(24);
+                let n = 1i32 << p.zoom.min(MAX_ZOOM);
                 c.wanted.is_some_and(|w| {
                     w.zoom == p.zoom
                         && (w.y.0..=w.y.1).contains(&(p.y as i32))
@@ -697,12 +701,14 @@ impl Maps for Map<'_> {
     fn draw_map(&self, v: &MapView, put: &mut dyn FnMut(i32, i32, &[u32; MAP_WORDS])) {
         let c = &mut *self.cache.borrow_mut();
         let span = |at: i32, len: i32| (at.div_euclid(SIDE), (at + len - 1).div_euclid(SIDE));
-        let w = Wanted { zoom: v.zoom, x: span(v.x, v.w), y: span(v.y, v.h) };
+        // As `World::pixel`, which the view was made with.
+        let zoom = v.zoom.min(MAX_ZOOM);
+        let w = Wanted { zoom, x: span(v.x, v.w), y: span(v.y, v.h) };
         (c.wanted, c.now) = (Some(w), c.now.wrapping_add(1));
-        let n = 1i32 << v.zoom.min(22);
+        let n = 1i32 << zoom;
         for y in w.y.0.max(0)..=w.y.1.min(n - 1) {
             for x in w.x.0..=w.x.1 {
-                let p = Place { zoom: v.zoom, x: x.rem_euclid(n) as u32, y: y as u32 };
+                let p = Place { zoom, x: x.rem_euclid(n) as u32, y: y as u32 };
                 let (dx, dy) = (x * SIDE - v.x, y * SIDE - v.y);
                 if let Some(i) = c.find(p) {
                     if let Some(s) = &mut c.slots[i] {
@@ -721,7 +727,7 @@ impl Maps for Map<'_> {
         self.place.unwrap_or((World { x: 1 << 31, y: 1 << 31 }, 2))
     }
     fn set_map_place(&mut self, at: World, zoom: u8) {
-        self.place = Some((at, zoom));
+        self.place = Some((at, zoom.min(MAX_ZOOM)));
     }
     fn map_credit(&self) -> Str<64> {
         let here = self.map_place().0.lat_lon();
@@ -823,6 +829,34 @@ impl Maps for Map<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hand_map::format::Level;
+
+    /// Zooms come from the screens, from programs and from the other half; none may be too deep to compute with.
+    #[test]
+    fn a_zoom_from_outside_is_limited() {
+        let mut shelf = Box::<Shelf>::default();
+        let mut map = Map::new(&mut shelf);
+        let level = Level { zoom: 6, x0: 0, y0: 0, w: 64, h: 64, directory: 500 };
+        let header = Header { levels: [Some(level), None, None, None, None, None], ..Header::default() };
+        map.maps.0[0] = Some(Info { header, ..Info::default() });
+        let corner = World { x: u32::MAX, y: u32::MAX };
+        for zoom in [0, 6, 9, 21, 22, 23, 24, 31, 32, 38, 255] {
+            map.set_map_place(corner, zoom);
+            assert_eq!(map.map_place(), (corner, zoom.min(MAX_ZOOM)));
+            for at in [World::default(), corner] {
+                let (x, y) = at.pixel(zoom);
+                let v = MapView { zoom, x: x - 120, y: y - 125, w: 240, h: 250 };
+                let mut pieces = 0;
+                map.draw_map(&v, &mut |_, _, _| pieces += 1);
+                let job = map.next_job();
+                assert!(job.is_none_or(|j| matches!(j, Job::Picture(p) if p.zoom <= MAX_ZOOM)));
+                let place = Place { zoom, x: x as u32 >> 8, y: y as u32 >> 8 };
+                assert_eq!(map.maps.tile(place).is_some(), (6..=6 + Part::MAX_DEEPER).contains(&zoom), "{zoom}");
+                map.deliver(&Done::Picture(place, &Bitmap([!0; MAP_WORDS])));
+                map.draw_map(&v, &mut |_, _, _| pieces += 1);
+            }
+        }
+    }
 
     #[test]
     fn stand_ins_keep_every_line() {
