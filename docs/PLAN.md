@@ -19,7 +19,7 @@ The design packet is part of this plan: [`design/`](../design/) (open `index.htm
 - **D-2 Meshtastic.** MeshCore from its MIT sources. Meshtastic later, clean-room from public documentation, off by default at build time.
 - **D-3 Reticulum.** High priority: our own implementation of the protocol, written from scratch. The author states that the protocol is public domain and may be implemented independently under any licence. Only his source code and manual are licensed. Rules that follow are under Mesh.
 - **D-4 Licence.** MIT OR Apache-2.0.
-- **D-5 LoRa region.** Off until chosen in setup. The bench is in the US: 902-928 MHz. The bench unit has no external LoRa antenna, so its LoRa radio only receives. Before the first transmission I check that the radio module is the high-band version and ask you to confirm that a matching antenna is in place.
+- **D-5 LoRa region.** Off until chosen in setup. The bench is in the US: 902-928 MHz. The bench unit has no external LoRa antenna, only the built-in one that LilyGO says every unit has; its LoRa radio only receives for now. Before the first transmission I check that the radio module is the high-band version and ask you to confirm that a matching antenna is in place.
 - **D-6 Orpheus.** A starting point only. HandOS is a separate project and vendors, changes or merges Orpheus code as it needs. A crate that needs little or no change may stay a dependency.
 - **D-7 Hardware scope.** The bench unit only, for now. Other revisions and models are recorded but not built or tested.
 - **D-8 Repository.** Public, `github.com/timschmidt/handos`.
@@ -82,7 +82,8 @@ Order of importance when goals conflict: never lose the owner's data; never tran
 
 1. Answered: the bench unit is a V1.1 board (found by probing) and the audio model (stated by the owner). It has no modem.
 2. V1.1 schematic, read in full.
-3. Whether the SX1262 module is the low- or high-band version, and what the antenna fits.
+3. Whether the SX1262 module ("HPB16B3" on the V1.1 schematic) is the low- or high-band version. An external antenna goes on the USB-C socket: the V1.1 schematic joins the LoRa antenna line to its SBU contacts, so it takes the only port, and cables that carry SBU touch the antenna line.
+4. How much power narrow LoRa channels may use in the US. As read by us, not by a lawyer: a fixed channel under 500 kHz falls under 47 CFR 15.249, about -1.25 dBm radiated, while 500 kHz falls under 15.247 with up to 1 W. The usual US MeshCore channel is 62.5 kHz wide. The driver keeps to this reading; the owner decides before the first transmission.
 4. Whether battery temperature is really unmeasured, as the schematic suggests. If so, HandOS caps the charge current.
 5. Whether storage mode (battery disconnected in the charger) can be left without USB.
 6. Sleep current of the bare board. A vendor photo shows 0.34 mA.

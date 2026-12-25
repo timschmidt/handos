@@ -1,0 +1,196 @@
+//! Comparison with `tests/vectors.txt`, which the original code printed (`tests/original`, `original vectors`).
+
+use std::format;
+use std::string::String;
+use std::vec::Vec;
+
+use crate::advert::{About, MAX_DATA};
+use crate::crypto::{Identity, PublicKey, open, region_code, seal};
+use crate::model::{Kind, Name, Position};
+use crate::text::padded;
+use crate::uri::region_key;
+use crate::wire::{MAX_PACKET, Packet};
+
+fn bytes(hex: &str) -> Vec<u8> {
+    if hex == "-" {
+        return Vec::new();
+    }
+    hex.as_bytes().chunks(2).map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap()).collect()
+}
+
+fn array<const N: usize>(hex: &str) -> [u8; N] {
+    bytes(hex).try_into().unwrap()
+}
+
+/// All lines of one kind, split into fields.
+fn cases(kind: &str) -> Vec<Vec<&'static str>> {
+    let lines = include_str!("../tests/vectors.txt").lines().map(|l| l.split(' ').collect::<Vec<_>>());
+    let found: Vec<_> = lines.filter(|f| f[0] == kind).map(|f| f[1..].to_vec()).collect();
+    assert!(!found.is_empty());
+    found
+}
+
+fn identities() -> Vec<Identity> {
+    cases("key").iter().map(|c| Identity::from_seed(&array(c[0])).unwrap()).collect()
+}
+
+#[test]
+fn keys_and_shared_secrets() {
+    let ids = identities();
+    for (case, id) in cases("key").iter().zip(&ids) {
+        assert_eq!(id.to_bytes(), array::<64>(case[1]));
+        assert_eq!(id.public().0, array::<32>(case[2]));
+        assert_eq!(Identity::from_bytes(&id.to_bytes()).unwrap().public(), id.public());
+    }
+    for c in cases("shared") {
+        let (a, b) = (&ids[c[0].parse::<usize>().unwrap()], &ids[c[1].parse::<usize>().unwrap()]);
+        assert_eq!(a.shared(&b.public()), Some(array(c[2])));
+        assert_eq!(b.shared(&a.public()), Some(array(c[2])));
+    }
+    // Keys that would give everyone the same secret: the neutral point and one of order four.
+    let mut one = [0; 32];
+    one[0] = 1;
+    assert_eq!(ids[0].shared(&PublicKey(one)), None);
+    assert_eq!(ids[0].shared(&PublicKey([0; 32])), None);
+}
+
+#[test]
+fn signatures() {
+    let ids = identities();
+    for c in cases("sign") {
+        let id = &ids[c[0].parse::<usize>().unwrap()];
+        let (message, signature) = (bytes(c[1]), array::<64>(c[2]));
+        assert_eq!(id.sign(&message), signature);
+        assert!(id.public().verify(&message, &signature));
+        let mut bad = signature;
+        bad[5] ^= 1;
+        assert!(!id.public().verify(&message, &bad));
+    }
+}
+
+#[test]
+fn encryption() {
+    for c in cases("seal") {
+        let (secret, plain, sealed, padded) = (array(c[0]), bytes(c[1]), bytes(c[2]), bytes(c[3]));
+        let mut out = [0xAA; 200];
+        let len = seal(&secret, &plain, &mut out).unwrap();
+        assert_eq!(out[..len], sealed);
+        let mut back = [0; 200];
+        assert_eq!(open(&secret, &sealed, &mut back).unwrap(), padded);
+        for at in 0..sealed.len() {
+            let mut bad = sealed.clone();
+            bad[at] ^= 0x10;
+            assert!(open(&secret, &bad, &mut back).is_none() || at >= 2, "a changed check value never fits");
+        }
+        assert!(open(&secret, &sealed[..len - 1], &mut back).is_none());
+        assert!(open(&secret, &sealed[..2], &mut back).is_none());
+    }
+}
+
+#[test]
+fn adverts() {
+    for c in cases("advert") {
+        let position = Position::new(c[3].parse().unwrap(), c[4].parse().unwrap());
+        let data = bytes(c[5]);
+        let about = About::parse(&data).unwrap();
+        let kind = [Kind::Person, Kind::Repeater, Kind::Room, Kind::Sensor][c[0].parse::<usize>().unwrap() - 1];
+        assert_eq!((about.kind, about.position), (kind, position));
+        assert_eq!(about.name.as_str().as_bytes(), bytes(c[6]));
+        if kind == Kind::Person {
+            let mut out = [0; MAX_DATA];
+            let len = About::write(core::str::from_utf8(&bytes(c[1])).unwrap(), position, &mut out);
+            assert_eq!(out[..len], data);
+        }
+    }
+    for c in cases("parseadvert") {
+        let about = About::parse(&bytes(c[0]));
+        assert_eq!(about.is_some(), c[1] == "1", "{}", c[0]);
+        let Some(about) = about else { continue };
+        let number = match about.kind {
+            Kind::Person => 1,
+            Kind::Repeater => 2,
+            Kind::Room => 3,
+            Kind::Sensor => 4,
+            Kind::Unknown => c[2].parse().unwrap(),
+        };
+        assert_eq!(number, c[2].parse().unwrap());
+        // Same position, except that we drop those that are not on the globe.
+        let position = (c[3] == "1").then(|| Position::new(c[4].parse().unwrap(), c[5].parse().unwrap())).flatten();
+        assert_eq!(about.position, position);
+        // Same name, except that we stop at the first damage and replace control characters.
+        assert_eq!(about.name, Name::from_bytes(&bytes(c[6])));
+    }
+}
+
+#[test]
+fn packets() {
+    let mut accepted = 0;
+    for c in cases("packet") {
+        let raw = bytes(c[0]);
+        let packet = Packet::parse(&raw);
+        assert_eq!(packet.is_some(), c[1] == "1", "{}", c[0]);
+        let Some(packet) = packet else { continue };
+        accepted += 1;
+        assert_eq!(packet.kind, c[2].parse::<u8>().unwrap());
+        assert_eq!(packet.path.code(), c[3].parse::<u8>().unwrap());
+        assert_eq!(packet.payload(), bytes(c[4]));
+        assert_eq!(packet.hash(), array::<8>(c[5]), "{}", c[0]);
+        let mut out = [0; MAX_PACKET];
+        assert_eq!(packet.write(&mut out), raw.len());
+        assert_eq!(packet.raw_len(), raw.len());
+        assert_eq!(out[..raw.len()], raw);
+    }
+    assert!(accepted > 50);
+}
+
+#[test]
+fn region_codes() {
+    for c in cases("scope") {
+        let key = region_key(&String::from_utf8(bytes(c[0])).unwrap());
+        assert_eq!(key, array::<16>(c[1]));
+        assert_eq!(region_code(&key, 5, &bytes(c[2])), c[3].parse::<u16>().unwrap());
+    }
+}
+
+#[test]
+fn texts() {
+    for c in cases("text") {
+        let data = bytes(c[0]);
+        let ours = padded(&data).is_some();
+        // The original accepts two kinds of false UTF-8 that Rust's text type cannot hold: overlong forms and
+        // halves of surrogate pairs.
+        let false_utf8 = [&[0xED, 0xA0, 0x80][..], &[0xE0, 0x80, 0x80]].contains(&&data[..]);
+        assert_eq!(ours, c[1] == "1" && !false_utf8, "{}", c[0]);
+    }
+}
+
+#[test]
+fn links() {
+    use crate::{Channel, Contact};
+    let public =
+        Channel::from_uri("meshcore://channel/add?name=Public&secret=8b3387e9c5cdea6ac9e5edbaa115cd72").unwrap();
+    assert_eq!(public.key(), Channel::PUBLIC_KEY);
+    let names = ["Kaffee & Kuchen", "100 %", "Grüße 🏔", "a+b", "name=x&secret=y"];
+    for name in names {
+        for channel in [Channel::new(name, &[7; 16]), Channel::with_long_key(name, &[9; 32])] {
+            let mut uri = String::new();
+            channel.write_uri(&mut uri).unwrap();
+            let back = Channel::from_uri(&uri).unwrap();
+            assert_eq!((back.name, back.key()), (channel.name, channel.key()), "{uri}");
+        }
+        let contact = Contact::new(PublicKey([0x5A; 32]), name, Kind::Room);
+        let mut uri = String::new();
+        contact.write_uri(&mut uri).unwrap();
+        let back = Contact::from_uri(&uri).unwrap();
+        assert_eq!((back.name, back.key, back.kind), (contact.name, contact.key, contact.kind));
+        // Damage at every place: no panic, whatever comes out.
+        for at in 0..uri.len() {
+            for with in ["", "%", "&", "é"] {
+                if uri.is_char_boundary(at) && uri.is_char_boundary(at + 1) {
+                    let bad = format!("{}{with}{}", &uri[..at], &uri[at + 1..]);
+                    let _ = (Contact::from_uri(&bad), Channel::from_uri(&bad));
+                }
+            }
+        }
+    }
+}

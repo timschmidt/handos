@@ -1,0 +1,17 @@
+[package]
+name = "hand-radio"
+description = "SX1262 LoRa radio driver that is receive-only by default and keeps regional transmit limits"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+embassy-futures = "0.1.2"
+embedded-hal = "1.0.0"
+embedded-hal-async = "1.0.0"
+
+[lints]
+workspace = true
