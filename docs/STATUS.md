@@ -2,6 +2,12 @@
 
 Newest first. Each entry says what was done, how it was checked, and what is still open.
 
+## 2026-12-25
+
+- **Battery safety on the bench unit.** After every reset the charger allows itself 2048 mA, 1.5 times the battery's capacity per hour, and up to 3.25 A from USB. The first firmware left it so; the battery was full and nothing happened. The firmware now sets limits before anything else and checks them every five seconds: read back from the chip, 256 mA at most, 4.096 V, 500 mA from USB, and charging off. **Any other firmware that does not do this, including the display project's, charges this battery too fast.**
+- **The battery's temperature does seem to be measured.** The charger's sensor pin reads 559 of 1000, which is about 29 °C; the gauge's own chip says 29 °C at the same moment, and an open pin would read above 790. Still to see: that it follows gentle warming. Charging stays off until then.
+- **3.1 to 3.3 and GPS: drivers written, tested against simulated chips.** `hand-board` covers keyboard, touch, charger, gauge, haptics, motion sensor, GPS and the rules of the audio converter and of the power states. Only the charger has run on the device. Limits of the charger are fixed in one place that every write passes, and tests try all 65,536 cases. Facts to keep in mind: only USB ends storage mode (from the schematic); the gauge forgets its capacity when the battery is empty; the audio converter draws 0.5 mA even when unused.
+
 ## 2026-12-24
 
 - **0.2 and 0.4: first firmware runs on the bench unit.** `fw/` builds with Rust 1.100, `esp-hal` 1.3 and `esp-rtos` 0.5, shows the packet's screens and answers commands over USB (`tools/bench.py`). Radio, network and SSH crates are not linked yet, so 0.2 is not finished.

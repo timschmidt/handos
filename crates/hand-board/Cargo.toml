@@ -1,0 +1,24 @@
+[package]
+name = "hand-board"
+description = "Drivers and power rules for the parts on the board of the LilyGO T-Deck Pro V1.1"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+embassy-futures = "0.1.2"
+embedded-hal = "1.0.0"
+embedded-hal-async = "1.0.0"
+embedded-io-async = "0.7"
+# Only for the names of the keys. It has no dependencies itself.
+hand-ui = { path = "../hand-ui" }
+
+[dev-dependencies]
+hand-testkit = { path = "../hand-testkit" }
+proptest = { version = "1.11", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true
