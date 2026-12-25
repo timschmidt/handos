@@ -709,8 +709,8 @@ name = "hand-books"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "hand-fs",
  "hand-testkit",
- "orpheus-fs",
  "proptest",
 ]
 
@@ -719,6 +719,15 @@ name = "hand-dsp"
 version = "0.1.0"
 dependencies = [
  "hand-audio",
+]
+
+[[package]]
+name = "hand-fs"
+version = "0.1.0"
+dependencies = [
+ "hand-fs",
+ "hand-testkit",
+ "proptest",
 ]
 
 [[package]]
@@ -744,8 +753,8 @@ dependencies = [
 name = "hand-index"
 version = "0.1.0"
 dependencies = [
+ "hand-fs",
  "hand-testkit",
- "orpheus-fs",
  "proptest",
 ]
 
@@ -753,11 +762,11 @@ dependencies = [
 name = "hand-library"
 version = "0.1.0"
 dependencies = [
+ "hand-fs",
  "hand-index",
  "hand-player",
  "hand-tags",
  "hand-testkit",
- "orpheus-fs",
  "proptest",
 ]
 
@@ -802,9 +811,9 @@ dependencies = [
 name = "hand-player"
 version = "0.1.0"
 dependencies = [
+ "hand-fs",
  "hand-index",
  "hand-testkit",
- "orpheus-fs",
  "proptest",
 ]
 
@@ -1268,15 +1277,6 @@ dependencies = [
  "libc",
  "libredox",
  "sdl2",
-]
-
-[[package]]
-name = "orpheus-fs"
-version = "0.1.0"
-dependencies = [
- "hand-testkit",
- "orpheus-fs",
- "proptest",
 ]
 
 [[package]]

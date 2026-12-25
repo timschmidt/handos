@@ -1,0 +1,27 @@
+[package]
+name = "hand-rns"
+description = "Reticulum-compatible packets, links, resources and LXMF messages for small devices. No allocation, no I/O"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["fast"]
+# Tables for quicker signing and key making, about 30 kB of flash.
+fast = ["curve25519-dalek/precomputed-tables"]
+
+[dependencies]
+aes = { version = "0.9.4", default-features = false, features = ["zeroize"] }
+cbc = { version = "0.2.1", default-features = false }
+curve25519-dalek = { version = "5.1", default-features = false, features = ["zeroize"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
+hkdf = { version = "0.13", default-features = false }
+hmac = { version = "0.13", default-features = false }
+sha2 = { version = "0.11", default-features = false }
+x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize"] }
+zeroize = { version = "1.8", default-features = false }
+
+[lints]
+workspace = true
