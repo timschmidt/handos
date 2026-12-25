@@ -167,6 +167,7 @@ Budgets, checked by the build and measured on the device:
 ### Security
 
 - PIN or passphrase; keys derived with Argon2id in PSRAM; growing delays after wrong tries.
+- Defaults, open to the owner's change: setup offers PIN and generated passphrase side by side and says what each is worth; it offers a recovery code to write on paper; after a restart, sealed Wi-Fi and mesh keys wait for the first unlock; the longest wait is one hour; wrong tries never erase anything unless the owner switches that on; the lock is not tied to the one device.
 - Vault, private records, SSH keys, mesh keys and Wi-Fi passwords are encrypted at rest. Other records are not by default, and setup says so.
 - Honest limit: without the chip's secure boot, someone with the device in hand can replace the firmware. Burning those fuses is irreversible, so HandOS documents it and never does it.
 - Updates are signed; the device refuses unsigned images from the network. USB flashing always works for the owner.

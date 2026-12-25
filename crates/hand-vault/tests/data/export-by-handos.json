@@ -1,0 +1,16 @@
+[
+  {"kind": "login", "favourite": false, "title": "Forge", "subtitle": "me@example.org", "fields": [
+    {"role": "user", "label": "", "hidden": false, "value": "me@example.org"},
+    {"role": "password", "label": "", "hidden": true, "value": "päss\"wörd,🔑"},
+    {"role": "url", "label": "", "hidden": false, "value": "https://forge.example.org/login"},
+    {"role": "custom", "label": "Security question", "hidden": true, "value": "None of your business"}]},
+  {"kind": "note", "favourite": false, "title": "Alarm system", "subtitle": "", "fields": [
+    {"role": "notes", "label": "", "hidden": false, "value": "Line one\nLine two\n"}]},
+  {"kind": "ssh key", "favourite": false, "title": "Attic", "subtitle": "root", "fields": [
+    {"role": "ssh private", "label": "", "hidden": true, "value": {"base64": "/wABAgM="}},
+    {"role": "ssh public", "label": "", "hidden": false, "value": "ssh-ed25519 AAAA"}]},
+  {"kind": "card", "favourite": false, "title": "", "subtitle": "", "fields": []},
+  {"kind": "one-time code", "favourite": false, "title": "Mail", "subtitle": "me", "fields": [
+    {"role": "one-time code", "label": "", "hidden": true,
+     "value": {"algorithm": "SHA1", "digits": 6, "period": 30, "secret": "JBSWY3DPEHPK3PXP"}}]}
+]
