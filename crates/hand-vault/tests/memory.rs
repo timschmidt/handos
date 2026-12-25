@@ -404,7 +404,11 @@ fn nothing_left_after_lock() {
         ("generated password", password.iter().map(|b| !b).collect()),
         ("generated passphrase", phrase.iter().map(|b| !b).collect()),
     ];
-    let running = [("mesh key", expand(b"HandOS 1 mesh")), ("Wi-Fi key", expand(b"HandOS 1 Wi-Fi"))];
+    let running = [
+        ("mesh key", expand(b"HandOS 1 mesh")),
+        ("Wi-Fi key", expand(b"HandOS 1 Wi-Fi")),
+        ("messages key", expand(b"HandOS 1 messages")),
+    ];
     let all: Vec<_> = keys_of_owner.iter().chain(&contents).chain(&gone).chain(&running).cloned().collect();
     let names = |parts: &[&[(&'static str, Vec<u8>)]]| {
         let mut n: Vec<_> = parts.concat().iter().map(|s| s.0).collect();

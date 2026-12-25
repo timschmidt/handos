@@ -12,7 +12,7 @@ Numbers are little-endian. "Hash" is SHA-256. Nothing here is in use yet, so it 
 ## Keys
 
 - Master key: 32 random bytes.
-- A 64-byte key for each purpose: HKDF-SHA256 (only the expanding step) from the master key, with the texts `HandOS 1 private records`, `HandOS 1 vault`, `HandOS 1 SSH`, `HandOS 1 mesh`, `HandOS 1 Wi-Fi`. `hand-pim` gets the first 32 bytes of the first.
+- A 64-byte key for each purpose: HKDF-SHA256 (only the expanding step) from the master key, with the texts `HandOS 1 private records`, `HandOS 1 vault`, `HandOS 1 SSH`, `HandOS 1 mesh`, `HandOS 1 Wi-Fi`, `HandOS 1 messages`. `hand-pim` gets the first 32 bytes of the first for private records, and of the last for its message log.
 - From a PIN or passphrase: Argon2id 1.3, one lane, 16 bytes of salt, 64 bytes out, the device's secret (if any) as Argon2's secret input.
 - From a recovery code: HKDF-SHA256 with the salt `HandOS recovery 1` and the text `wrap`, 64 bytes.
 - Recovery code on paper: the 16 bytes and the first 12 bits of the hash of `HandOS recovery 1` and those bytes, as 28 letters of Base32.
@@ -62,11 +62,8 @@ Then one piece per entry: length of the sealed data (4), sealed data. The messag
 
 ## How long Argon2 takes on the device
 
-Not measured yet. The estimate for one block of 1 KiB in one pass:
+**Measured on a T-Deck Pro: `Cost::UNLOCK` (2 MiB in PSRAM, two passes) takes 1.02 s,** with wiping the memory (`vault` in `fw/src/measure.rs`, which also checks the example of RFC 9106). `Cost::EXPORT` has three times the passes and should take about 3 s; that is not measured.
 
-- **Computing:** counted in the machine code of the release build, about 19,000 instructions. At 1.2 to 1.5 cycles each and 240 MHz: 95 to 120 µs.
-- **PSRAM:** 3 KB moved. Quad PSRAM at 80 MHz gives at best 32 MB/s with 32-byte lines: 100 to 150 µs.
-
-Together 0.2 to 0.27 ms. `Cost::UNLOCK` (2 MiB, two passes: 4096 blocks) therefore takes 0.8 to 1.1 s and `Cost::EXPORT` (six passes) about 3 s, plus 0.1 s to wipe the memory.
+**The compiler for this chip has a fault that matters here.** It cannot align local variables to more than 16 bytes and then reads arguments from the wrong place. `argon2` aligns its `Block` to 64, and crashed. `fw/` therefore uses a copy of the crate with `align(16)` (`fw/vendor/argon2/src/block.rs`, `[patch.crates-io]` in `fw/Cargo.toml`). Every other program for the device that uses this crate needs the same patch. After any change of the crate, its version, the compiler or the cost, run the check on the device again: a wrong key would not be noticed until another program or version has to open the same lock.
 
 Why 2 MiB and two passes: about 2 MB of PSRAM are free in the plan, and memory hurts an attacker more than time does, so all of it is used; the passes fill the second that an owner can be asked to wait. Two are also better than one because known shortcuts save an attacker a factor of 2.1 with one pass and 1.33 with more (RFC 9106, section 7). All this is far below what is advised for servers (19 MiB, two passes). The device cannot do that in bearable time, which is one more reason for a passphrase.

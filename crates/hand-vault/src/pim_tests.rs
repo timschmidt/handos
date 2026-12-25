@@ -7,8 +7,9 @@ use crate::keys::Keys;
 use crate::lock::{Lock, NewCode, Style};
 use crate::testing::{Flash, Shared, TestRandom, run};
 use argon2::Block;
+use hand_pim::messages::{Author, Chat, Form, Keep, Message, Messages};
 use hand_pim::record::Kind as RecordKind;
-use hand_pim::store::{Arena, BODY, Class, Env, MAX_CONTENT, Store};
+use hand_pim::store::{Arena, BODY, Class, Env, MAX_CONTENT, Remains, Store};
 use hand_pim::text::Query;
 
 struct TestEnv(TestRandom);
@@ -90,4 +91,75 @@ fn in_the_store() {
             assert!(!data.windows(word.len()).any(|w| w == word.as_bytes()), "{word}");
         }
     }
+}
+
+/// What an entry was before a change, and what is deleted, is gone from the
+/// flash at once and not only when its sector is used again. Otherwise an old
+/// password would stay, and a copy of the flash shows it to whoever learns the PIN.
+#[test]
+fn old_entries_are_overwritten() {
+    let mut random = TestRandom::new();
+    let mut keys = Keys::new();
+    keys.fill(&crate::secret::Secret([7; 32]), 0).unwrap();
+    let mut arena = Box::new(Arena::<400, 512, 32, 400>::new());
+    let mut env = TestEnv(TestRandom::new());
+    let mut flash = Shared::new(Flash::new(32));
+    run(Store::format(&mut flash, arena.memory().work)).unwrap();
+    let (mut store, _) = run(Store::mount(flash.clone(), arena.memory(), 1)).unwrap();
+    while run(store.wipe()).unwrap() {}
+    let class = Class::new(RecordKind(RECORD_KIND));
+    let (mut buf, mut out) = (vec![0; MAX_CONTENT], vec![0; MAX_CONTENT]);
+    let mut seal = |password: &str, notes: usize| {
+        let mut e = Entry::new(&mut buf, &Head::new(Kind::LOGIN, "Bank", "")).unwrap();
+        e.push(&Field::new(Role::PASSWORD, password)).unwrap();
+        e.push(&Field::new(Role::NOTES, &"x".repeat(notes))).unwrap();
+        e.seal(&keys, &mut out, &mut random).unwrap().to_vec()
+    };
+    // Any sixteen bytes of it: it may lie in flash in several parts.
+    let seen = |sealed: &[u8]| {
+        let data = &flash.0.borrow().data;
+        let pieces: std::collections::HashSet<&[u8]> = sealed.windows(16).collect();
+        data.windows(16).any(|w| pieces.contains(w))
+    };
+    for notes in [0, 3000, 9000] {
+        let versions = [seal("first", notes), seal("second", notes), seal("third", notes)];
+        let id = run(store.add(class, &versions[0], &mut env)).unwrap();
+        assert!(seen(&versions[0]), "the search sees what is there");
+        run(store.put(id, class, &versions[1], &mut env)).unwrap();
+        assert_eq!((seen(&versions[0]), seen(&versions[1]), store.remains()), (false, true, Remains::Gone));
+        run(store.put(id, class, &versions[2], &mut env)).unwrap();
+        run(store.set_category(id, 3, &mut env)).unwrap();
+        assert!(!seen(&versions[1]) && seen(&versions[2]));
+        run(store.delete(id, &mut env)).unwrap();
+        assert_eq!((versions.each_ref().map(|v| seen(v)), store.remains()), ([false; 3], Remains::Gone));
+    }
+    assert!(flash.0.borrow().rewrites > 0, "done with zeros and not by erasing");
+}
+
+/// Messages come in while the device is locked, but not after a restart.
+#[test]
+fn messages_while_locked() {
+    let mut keys = Keys::new();
+    let mut env = TestEnv(TestRandom::new());
+    let mut arena = Box::new(Arena::<200, 256, 16, 0>::new());
+    let mut flash = Shared::new(Flash::new(16));
+    run(Store::format(&mut flash, arena.memory().work)).unwrap();
+    let (mut log, _) = run(Messages::mount(flash.clone(), arena.memory(), Keep::default())).unwrap();
+    assert_eq!(keys.messages().err(), Some(Error::Locked));
+
+    keys.fill(&crate::secret::Secret([7; 32]), 0).unwrap();
+    keys.lock();
+    assert!(keys.records().is_err());
+    run(log.open(keys.messages().unwrap(), &mut env)).unwrap();
+    let mut buf = vec![0; MAX_CONTENT];
+    let chat = Chat { form: Form::Person, address: b"quokka", name: "wombat", ..Chat::default() };
+    let chat = run(log.put_chat(None, &chat, &mut buf, &mut env)).unwrap();
+    let m = Message { chat, author: Author::Partner, text: "numbat", ..Message::default() };
+    let id = run(log.post(&m, &mut buf, &mut env)).unwrap();
+    assert_eq!(run(log.message(id, &mut buf)).unwrap().text, "numbat");
+    for word in ["quokka", "wombat", "numbat"] {
+        assert!(!flash.0.borrow().data.windows(word.len()).any(|w| w == word.as_bytes()), "{word}");
+    }
+    keys.forget();
+    assert_eq!(keys.messages().err(), Some(Error::Locked));
 }

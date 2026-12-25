@@ -32,7 +32,8 @@ pub(crate) const START: usize = 1 + NONCE;
 /// How much longer sealed data is.
 pub const OVERHEAD: usize = START + TAG;
 
-/// What a key is for. Private records have one too: [`Keys::records`].
+/// What a key is for. The stores of `hand-pim` have theirs too, and seal by
+/// themselves: [`Keys::records`] and [`Keys::messages`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Purpose {
@@ -45,17 +46,25 @@ pub enum Purpose {
 }
 
 const RECORDS: usize = 0;
-const COUNT: usize = 5;
+const MESSAGES: usize = 5;
+const COUNT: usize = 6;
 /// These are wiped by [`Keys::lock`], those behind them are not.
 const OWNER: usize = 3;
-const INFO: [&[u8]; COUNT] =
-    [b"HandOS 1 private records", b"HandOS 1 vault", b"HandOS 1 SSH", b"HandOS 1 mesh", b"HandOS 1 Wi-Fi"];
+const INFO: [&[u8]; COUNT] = [
+    b"HandOS 1 private records",
+    b"HandOS 1 vault",
+    b"HandOS 1 SSH",
+    b"HandOS 1 mesh",
+    b"HandOS 1 Wi-Fi",
+    b"HandOS 1 messages",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     /// Since the start nobody has unlocked: nothing is readable.
     Empty,
-    /// Locked. The keys for mesh and Wi-Fi are here, so that both go on working.
+    /// Locked. The keys for mesh, Wi-Fi and messages are here, so that messages
+    /// go on arriving.
     Locked,
     Open,
 }
@@ -95,6 +104,16 @@ impl Keys {
         match self.state {
             State::Open => self.pairs[RECORDS].0.first_chunk().ok_or(Error::Locked),
             _ => Err(Error::Locked),
+        }
+    }
+
+    /// The key for `hand-pim`'s message log. It is there while locked too, so
+    /// that messages can be stored, but not before the first unlocking.
+    /// Everything in that log is then readable to whoever reads this memory.
+    pub fn messages(&self) -> Result<&[u8; 32], Error> {
+        match self.state {
+            State::Empty => Err(Error::Locked),
+            State::Locked | State::Open => self.pairs[MESSAGES].0.first_chunk().ok_or(Error::Locked),
         }
     }
 
@@ -353,24 +372,25 @@ mod tests {
     fn what_stays_after_locking() {
         let mut k = Keys::new();
         let have = |k: &Keys| {
-            [Purpose::Vault, Purpose::Ssh, Purpose::Mesh, Purpose::Wifi].map(|p| k.sealer(p).is_ok()).to_vec()
+            let sealers = [Purpose::Vault, Purpose::Ssh, Purpose::Mesh, Purpose::Wifi].map(|p| k.sealer(p).is_ok());
+            [&sealers[..], &[k.messages().is_ok()]].concat()
         };
-        assert_eq!((k.state(), k.records(), have(&k)), (State::Empty, Err(Error::Locked), vec![false; 4]));
+        assert_eq!((k.state(), k.records(), have(&k)), (State::Empty, Err(Error::Locked), vec![false; 5]));
         k.lock();
         assert_eq!(k.state(), State::Empty);
         k.fill(&Secret([7; 32]), 0).unwrap();
-        assert!(k.records().is_ok() && have(&k) == [true; 4]);
+        assert!(k.records().is_ok() && have(&k) == [true; 5]);
         let all: std::collections::HashSet<Vec<u8>> =
             k.pairs.iter().flat_map(|p| p.0.chunks(32)).map(<[u8]>::to_vec).collect();
-        assert_eq!(all.len(), 10, "every key is different");
+        assert_eq!(all.len(), 12, "every key is different");
         k.lock();
         assert_eq!(
             (k.state(), k.records(), have(&k)),
-            (State::Locked, Err(Error::Locked), vec![false, false, true, true])
+            (State::Locked, Err(Error::Locked), vec![false, false, true, true, true])
         );
         assert!(k.pairs[..OWNER].iter().all(|p| p.0 == [0; 64]));
         k.forget();
-        assert_eq!((k.state(), have(&k)), (State::Empty, vec![false; 4]));
+        assert_eq!((k.state(), have(&k)), (State::Empty, vec![false; 5]));
         assert!(k.pairs.iter().all(|p| p.0 == [0; 64]));
     }
 

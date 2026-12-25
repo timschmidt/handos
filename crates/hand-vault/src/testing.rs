@@ -80,8 +80,11 @@ pub const TEARS: [Tear; 4] = [Tear::None, Tear::Prefix, Tear::Scattered, Tear::W
 #[derive(Clone)]
 pub struct Flash {
     pub data: Vec<u8>,
-    /// Words written since their last erase: a second write is a mistake.
+    /// Words written since their last erase: a second write is a mistake,
+    /// unless it writes zeros, as `hand-pim` does over old copies.
     written: Vec<bool>,
+    /// Page writes over words that were written before.
+    pub rewrites: u64,
     pub steps: u64,
     pub cut: Option<(u64, Tear)>,
     pub off: bool,
@@ -99,6 +102,7 @@ impl Flash {
         Flash {
             data: vec![0xff; sectors * 4096],
             written: vec![false; sectors * 1024],
+            rewrites: 0,
             steps: 0,
             cut: None,
             off: false,
@@ -193,6 +197,10 @@ impl NorFlash for Flash {
             // The chip takes one page at a time.
             let (page, after) = rest.split_at(rest.len().min(256 - at % 256));
             rest = after;
+            if self.written[at / 4..(at + page.len()) / 4].contains(&true) && !self.damaged {
+                assert!(page.iter().all(|b| *b == 0), "written twice at {at:x}");
+                self.rewrites += 1;
+            }
             let mut cut = self.step()?;
             let powered = cut.is_none();
             if let Some(n) = self.bad_write {
@@ -216,7 +224,6 @@ impl NorFlash for Flash {
                 *old &= b | missing;
                 if i % 4 == 3 {
                     let word = (at + i) / 4;
-                    assert!(self.damaged || !self.written[word], "word written twice at {:x}", at + i);
                     // A torn write that left nothing cannot be told from none.
                     self.written[word] = cut.is_none() || self.data[word * 4..word * 4 + 4] != [0xff; 4];
                 }

@@ -2,7 +2,7 @@ The lock and the vault of HandOS: `no_std`, no allocation, no hardware knowledge
 
 # What the lock protects against, and what not
 
-**Sealed** (encrypted, and changes are noticed): vault entries, private records, SSH keys, mesh keys, Wi-Fi passwords. **Not sealed:** all other records, settings, maps, files on the card. Setup must say so.
+**Sealed** (encrypted, and changes are noticed): vault entries, private records, SSH keys, messages and conversations, mesh keys, Wi-Fi passwords. **Not sealed:** all other records, settings, maps, files on the card. Setup must say so.
 
 | Who | What they get |
 |---|---|
@@ -11,7 +11,8 @@ The lock and the vault of HandOS: `no_std`, no allocation, no hardware knowledge
 | Copies the flash (minutes, with a USB cable) | Everything not sealed at once. What is sealed is as safe as the PIN or passphrase is long; see below. |
 | Has the device, returns it | May have replaced the firmware with one that notes the PIN. Nothing here can prevent or show that, because secure boot stays off. |
 | Has the device while it is unlocked | Everything. |
-| Has it locked but running, with a probe or a freezer | The mesh and Wi-Fi keys from memory; not the vault, private records or SSH keys. |
+| Has it locked but running, with a probe or a freezer | **All messages**, the identities on each network, and the mesh and Wi-Fi keys; not the vault, private records or SSH keys. |
+| Gets the owner to run their app | See "Apps from other people" below. In the worst case everything. |
 | Finds an export or a backup | What the passphrase of that file, or the recovery code, allows. |
 
 ## What a short PIN is worth against a copied flash
@@ -34,10 +35,11 @@ A passphrase that a person made up is worth far less than its length suggests. *
 
 - **Vault, private records, SSH keys:** their keys are wiped, and so are open entries and lists, if the caller drops them. The master key and the PIN are gone as soon as unlocking is over.
 - **Mesh and Wi-Fi keys stay,** or the device could not reconnect or receive messages in a pocket. Neither leads to any other key.
-- **After a restart nobody has typed the PIN yet, so nothing sealed works:** no known Wi-Fi network, no mesh, until the first unlocking. The alternative would be to store those keys in the open.
+- **The key for messages stays too** ([`keys::Keys::messages`]), so that they can be stored as they arrive. **The lock therefore does not protect messages against somebody who can read the memory of the running device:** all of them, old and new, with names, drafts and the secrets of the owner's identities, with which one can write in the owner's name. On the screen they are hidden, and in a copied flash they are sealed like everything else; that copy shows how many there are, how long each is and when it came.
+- **After a restart nobody has typed the PIN yet, so nothing sealed works:** no known Wi-Fi network, no mesh, and no message is received or stored until the first unlocking. What was sent meanwhile comes only if the sender or the network tries again. The alternative would be to store those keys in the open.
 - **Private records** (`hand-pim`): titles, names and hashes of phone numbers are wiped. Its index keeps, for each private record, its number, its kind, its category and its place in flash, for notes also the time of the last change. All of that is readable in a copied flash too.
 - **Private alarms** can go on ringing, without a title: number and time of up to 64 of them within the next 30 days stay in memory. Whoever reads the memory learns *when* the owner has private appointments, not which. After a restart they are silent until the first unlocking; the lock screen should say so. Alarms of ordinary events always ring.
-- [`keys::Keys::forget`] wipes everything, for switching off or on request.
+- [`keys::Keys::forget`] wipes everything, for switching off or on request. Together with closing the message log (`Messages::close`) this is the lock for a border or a theft, and it costs what a restart costs: no messages until the next unlocking.
 
 # How sure the wiping is
 
@@ -54,6 +56,48 @@ Rust and the libraries copy data as they like, also onto the stack, and nothing 
 - No memory dump of the device has been made.
 
 **After locking** the firmware should call [`secret::wipe_stack`] from its main loop, on every stack that handled secrets. That overwrites all of the unused stack, whatever depth the compiled code reached.
+
+# Old copies in flash
+
+Flash is not changed in place: a new version is written elsewhere, and the old one stays until its sector is erased. An old password would then still be there for whoever copies the flash and learns the PIN.
+
+- **Vault entries** (records of kind 5 in `hand-pim`) are therefore overwritten with zeros as soon as they are changed or deleted, just like private records and messages. After a power cut or a failed write the store looks for what is left; do not say "erased" before `Store::remains` says `Gone`. What is in the trash is still there, sealed, until the trash is emptied.
+- **The lock** has its own 16 KB, where the old wrapping of the master key goes by erasing the sector.
+- **Wi-Fi passwords** are sealed, but lie in the settings, which do not overwrite old versions. An old one can stay for some time.
+- **This holds only on flash like ours:** plain NOR flash, where a second write may turn more ones into zeros. It does not with the chip's flash encryption switched on, nor with flash that corrects errors; the store then notices that the zeros are missing and erases the sector instead. **It is tested only against a model on the PC, and not yet on the real chip.**
+- Copies of the flash that somebody made earlier are out of reach.
+
+# Apps from other people (Rune)
+
+Not built yet; this is for those who build it. A Rune app runs in the same memory as the system, and nothing in the hardware is set up to stop it. Only the language and our functions for it stand between. Its authors do not promise that this holds against hostile code, so HandOS must not call it safe.
+
+**Without any fault in the system,** a hostile app has what it was allowed. The dangerous part is the combination: reading contacts, notes, position or microphone *and* the network means they can leave the device. It can also draw a screen that looks like the lock and ask for the PIN, read what the owner has copied, and use up the battery.
+
+**With one fault in Rune or in our functions,** it reaches everything in memory and in flash:
+
+- while unlocked, all keys, so the whole vault, private records, SSH keys and messages;
+- while locked, messages, mesh and Wi-Fi; and it can wait for the next PIN, from which follows the rest;
+- the firmware itself. Without secure boot it can replace it, and then removing the app does not help.
+
+**What the owner should do** before running an app that somebody else wrote:
+
+1. Read its source; it is always there. If that is too much, run it only from people you would lend the unlocked device to.
+2. Refuse what it does not need, above all the network together with anything personal.
+3. Make a backup, and lock the device first.
+4. Never type the PIN while such an app is open.
+5. If it seems to have been hostile: write the firmware anew over USB, set up a new lock, and change the passwords and SSH keys themselves. A new PIN alone is not enough, because the master key stays the same.
+
+**Cheap protection, proposed,** in order of worth:
+
+1. **No owner's keys while a foreign app runs.** Before it starts: [`keys::Keys::lock`], `hand-pim`'s `lock`, drop open entries and lists, empty the clipboard, then [`secret::wipe_stack`]. A foreign app then gets no private records, and opening the vault ends it first. This costs one PIN afterwards and takes the vault out of reach of an app that is only curious or finds a fault that reads memory.
+2. **A PIN is only asked for when no foreign app is running.** Unlocking ends the app and wipes its memory. This does not help against one that has already changed the system; for that, the choice "restart after this app", since a restart removes whatever is only in memory.
+3. **A sign that an app cannot draw,** such as a line of the screen that belongs to the system, so that a false lock screen is noticed.
+4. **For apps that the owner does not trust at all:** also [`keys::Keys::forget`] and radios off. Then there is no key in memory, and nothing leaves the device while the app runs.
+5. **Later:** the chip has a permission controller that can refuse memory and peripherals to a part of the program. Espressif separates programs with it on the ESP32-C3. Whether that can work here, with Rust and with PSRAM, has not been looked into. It would be the only real wall.
+
+None of 1 to 4 stops an app that breaks out and changes the firmware. They limit what it finds before the owner types the PIN again.
+
+An app that the owner wrote on the device needs none of this.
 
 # Other things worth knowing
 

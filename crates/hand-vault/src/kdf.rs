@@ -1,8 +1,14 @@
 //! From a PIN or passphrase to a key: Argon2id, version 1.3 (RFC 9106), one lane.
 //!
-//! **Time on the device, estimated, not measured.** See `FORMAT.md` for how
-//! the estimate is made; [`Cost::UNLOCK`] should take about a second on an
-//! ESP32-S3 at 240 MHz with the memory in quad PSRAM.
+//! **Time on the device:** measured, 1.02 s for [`Cost::UNLOCK`], on an
+//! ESP32-S3 at 240 MHz with the memory in quad PSRAM. See `FORMAT.md`.
+//!
+//! **Before changing anything here: a fault of the Xtensa compiler.** Locals
+//! aligned to more than 16 bytes make it read arguments from the wrong place.
+//! `argon2` aligns [`Block`] to 64 and crashed on the device, so `fw/` patches
+//! it to 16 (`fw/vendor/argon2/src/block.rs`). A new version of the crate, or
+//! another program for the device, needs that patch again. Then run `vault` of
+//! `fw/src/measure.rs`, which checks the example of RFC 9106 on the chip.
 
 use crate::Error;
 use crate::secret::{DEEP, Secret, scrub};
@@ -21,7 +27,7 @@ impl Cost {
     /// For the lock: the memory that the plan leaves free, and as many passes
     /// as fit into a second.
     pub const UNLOCK: Cost = Cost { kib: 2048, passes: 2 };
-    /// For files that leave the device. Same memory, three times the time.
+    /// For files that leave the device. Same memory, three times the passes.
     pub const EXPORT: Cost = Cost { kib: 2048, passes: 6 };
 
     /// Bounds for what is read back: damage must not make the device hang.

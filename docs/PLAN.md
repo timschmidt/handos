@@ -32,7 +32,7 @@ The goal now includes a small IDE for Rune, bindings for the HandOS interface an
 - **D-10 SIM and paid services.** Tested with a SIM you supply; no calls or messages without your number and permission.
 - **D-11 App language.** Rune replaces the WebAssembly apps once planned for after 1.0. One way to write apps, not two.
 - **D-12 Flash space.** Rune gets 3 MB. The world overview map moves to the card, and the record store shrinks from 5 to 3.75 MB. By my estimate that means a limit of 10,000 events instead of 20,000 if notes are to keep about 1.3 MB.
-- **D-13 Apps from other people.** Allowed from a file, card or mesh, never started by themselves, always with the list of what they ask for. HandOS will not call this safe: the chip has no memory protection between apps, and Rune's own book says its limits are only "meant to move Rune toward running untrusted code".
+- **D-13 Apps from other people.** Allowed from a file, card or mesh, never started by themselves, always with the list of what they ask for. HandOS will not call this safe: Rune's own book says its limits are only "meant to move Rune toward running untrusted code", and nothing in the hardware stops a faulty app yet. Correction: an earlier version said the chip has no memory protection. It has a permission controller and a "world controller" that could fence off the Rune image; whether they work with Rust and PSRAM is looked into in R.3.
 
 ## What 1.0 contains
 
@@ -265,12 +265,13 @@ The design packet is the specification: 86 screens (52 at first) and about 14 mo
 ### Bindings
 
 - **Interface:** screens, lists, fields, buttons, menus, dialogs, banners, tabs, a canvas, keys, touch, timers, movement at up to 30 fps. The same widgets as the built-in apps, so a Rune app looks and behaves like them, with keyboard and touch.
-- **Organiser:** read and write events, contacts, tasks and notes. Private records only while unlocked, and only if allowed.
+- **Organiser:** read and write events, contacts, tasks and notes. Private records only while unlocked, only if allowed, and only for apps made on this device.
 - **Device:** position, motion, battery, clock and alarms, haptics, sound, microphone, clipboard.
 - **Maps and network:** show a place, draw markers and lines; web requests with checked certificates.
 - **Messages:** prepare one; the owner presses Send. No app sends by itself, and the radio's legal limits stay below everything.
 - **Storage:** its own folder and settings; other files through a picker.
 - **Never:** the Vault, keys, raw radio, charger, firmware.
+- **Apps from other people** run with the owner's keys wiped from memory: vault, private records and clipboard are closed first, and the PIN is asked for only after the app has ended. One line of the screen belongs to the system, so that an app cannot imitate the lock screen. Opening such an app's source and accepting it as your own lifts this. Details in `crates/hand-vault/THREATS.md`.
 - **Permissions** are named in the app, asked at first use and can be taken back in Settings.
 - Functions, their descriptions and the reference come from one source, so they cannot disagree. A test runs every example.
 
@@ -381,7 +382,7 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 ### MR Rune (after M4; its first package at once), release 0.6
 - **R.1 (M)** Proof on the device, go or no-go: Rune in PSRAM, atomics solved, time and memory to load, compile and run 50, 200 and 450 lines, with Wi-Fi on and 30 fps.
 - **R.2 (S)** Design packet: about 14 screens for projects, editor, completion, errors, output, console, reference, adding to the launcher, icon editor, permissions, stopped app.
-- **R.3 (L)** Rune as a second image: layout, loading, versions, signing, update.
+- **R.3 (L)** Rune as a second image: layout, loading, versions, signing, update; and a test whether the chip's permission controller can keep that image out of the system's memory.
 - **R.4 (L)** Bindings with permissions and limits. **R.5 (L)** Editor and Run. **R.6 (M)** Reference, made by `xtask`. **R.7 (M)** Launcher, Find, alarms, sharing, removal. **R.8 (S)** Five sample apps that are also the test: tip calculator, habit list, weather, track statistics, a small game.
 - *Exit:* the "done when" above, done by you by hand on the unit.
 - *If R.1 fails:* first a smaller set of standard modules, then a lower limit on lines. If neither is enough, I stop and ask you; I will not swap the language or compile on a PC instead.
