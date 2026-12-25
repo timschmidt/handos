@@ -1,0 +1,15 @@
+[package]
+name = "hand-stream"
+description = "What decoders of all kinds share: a byte source over a ring buffer, a fixed arena, a bit reader, checksums"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# Safe casts between the arena's bytes and typed buffers (`Pod` types only).
+bytemuck = { version = "1.25", default-features = false, features = ["derive", "min_const_generics"] }
+
+[lints]
+workspace = true

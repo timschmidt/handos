@@ -1,0 +1,14 @@
+[package]
+name = "hand-dsp"
+description = "Sound processing between decoder and DAC: ReplayGain, equaliser, crossfeed, balance, limiter, fades, rate and word length"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+hand-audio = { path = "../hand-audio", default-features = false }
+
+[lints]
+workspace = true

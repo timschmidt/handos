@@ -1,0 +1,23 @@
+[package]
+name = "orpheus-fs"
+description = "Allocation-free async FAT12/16/32 and exFAT file system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+# Host helpers: image-file, RAM and fault-injecting block devices, block_on.
+std = []
+
+[dependencies]
+
+[dev-dependencies]
+orpheus-fs = { path = ".", features = ["std"] }
+hand-testkit = { path = "../hand-testkit" }
+proptest = { version = "1.11", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

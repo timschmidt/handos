@@ -1,0 +1,15 @@
+[package]
+name = "hand-games"
+description = "Game logic: Blocks, 4096, Solitaire, Salvo, Bricks; fixed-step clock, seeded random numbers, saves, scores"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dev-dependencies]
+hand-testkit = { path = "../hand-testkit" }
+proptest = { version = "1.11", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

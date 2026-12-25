@@ -1,0 +1,167 @@
+//! What a file is, by its extension, and the one order of names: case
+//! ignored, digits compared as numbers. Every list of files and of music
+//! uses these, so all of them sort alike.
+
+use core::cmp::Ordering;
+
+/// What the browser shows and does for an entry.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EntryKind {
+    Dir,
+    Audio,
+    Playlist,
+    Image,
+    Text,
+    DiskImage,
+    Firmware,
+    OtpImport,
+    Other,
+}
+
+fn ext_is(name: &str, exts: &[&str]) -> bool {
+    let Some((_, ext)) = name.rsplit_once('.') else { return false };
+    exts.iter().any(|e| ext.eq_ignore_ascii_case(e))
+}
+
+/// Audio extensions the player opens.
+pub const AUDIO_EXTS: &[&str] = &[
+    "mp3", "mp2", "flac", "ogg", "oga", "opus", "spx", "wav", "aif", "aiff", "m4a", "mp4", "aac", "alac", "wv", "ape",
+    "wma", "au", "snd", "aifc",
+];
+
+/// Whether `name` is an audio file the player opens.
+#[must_use]
+pub fn is_audio_name(name: &str) -> bool {
+    ext_is(name, AUDIO_EXTS)
+}
+
+/// Classify an entry by its name.
+#[must_use]
+pub fn kind_of(name: &str, is_dir: bool) -> EntryKind {
+    if is_dir {
+        EntryKind::Dir
+    } else if name.eq_ignore_ascii_case("otpauth.txt") || name.eq_ignore_ascii_case("otp-import.txt") {
+        EntryKind::OtpImport
+    } else if is_audio_name(name) {
+        EntryKind::Audio
+    } else if ext_is(name, &["m3u", "m3u8", "pls"]) {
+        EntryKind::Playlist
+    } else if ext_is(name, &["jpg", "jpeg", "png", "bmp", "gif", "qoi"]) {
+        EntryKind::Image
+    } else if ext_is(name, &["txt", "lrc", "cue", "md", "log", "nfo"]) {
+        EntryKind::Text
+    } else if ext_is(name, &["iso", "img", "bin", "raw", "vhd"]) {
+        EntryKind::DiskImage
+    } else if ext_is(name, &["hup"]) {
+        EntryKind::Firmware
+    } else {
+        EntryKind::Other
+    }
+}
+
+/// Hidden in the browser unless "Show hidden" is on: dot-files, `/.handos`,
+/// `System Volume Information` (and entries with the FAT hidden or system
+/// attribute, which the service checks).
+#[must_use]
+pub fn is_hidden_name(name: &str) -> bool {
+    name.starts_with('.') || name.eq_ignore_ascii_case("System Volume Information")
+}
+
+/// Simple case folding for Latin, Greek and Cyrillic.
+#[must_use]
+pub fn fold(c: char) -> char {
+    let mut l = c.to_lowercase();
+    match (l.next(), l.next()) {
+        (Some(f), None) => match f {
+            'ё' => 'е',
+            'ς' => 'σ',
+            other => other,
+        },
+        _ => c,
+    }
+}
+
+/// The browser's sort order: case-insensitive, runs of digits compared as
+/// numbers ("Track 2" < "Track 10"), ties broken by the raw string.
+#[must_use]
+pub fn natural_cmp(a: &str, b: &str) -> Ordering {
+    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (x.peek().copied(), y.peek().copied()) {
+            (None, None) => return a.cmp(b),
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
+                let mut na = 0u64;
+                let mut la = 0;
+                while let Some(c) = x.peek().copied().filter(char::is_ascii_digit) {
+                    na = na.saturating_mul(10).saturating_add(u64::from(c.to_digit(10).unwrap_or(0)));
+                    la += 1;
+                    x.next();
+                }
+                let mut nb = 0u64;
+                let mut lb = 0;
+                while let Some(d) = y.peek().copied().filter(char::is_ascii_digit) {
+                    nb = nb.saturating_mul(10).saturating_add(u64::from(d.to_digit(10).unwrap_or(0)));
+                    lb += 1;
+                    y.next();
+                }
+                match na.cmp(&nb).then(la.cmp(&lb)) {
+                    Ordering::Equal => {}
+                    o => return o,
+                }
+            }
+            (Some(c), Some(d)) => {
+                match fold(c).cmp(&fold(d)) {
+                    Ordering::Equal => {}
+                    o => return o,
+                }
+                x.next();
+                y.next();
+            }
+        }
+    }
+}
+
+/// The letter a row is filed under for letter jump: the folded first
+/// alphanumeric character, upper-cased; digits are `#`.
+#[must_use]
+pub fn letter_of(name: &str) -> Option<char> {
+    let c = name.chars().find(|c| c.is_alphanumeric())?;
+    if c.is_ascii_digit() {
+        return Some('#');
+    }
+    let f = fold(c);
+    f.to_uppercase().next()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kinds() {
+        assert_eq!(kind_of("a.MP3", false), EntryKind::Audio);
+        assert_eq!(kind_of("Mix.m3u8", false), EntryKind::Playlist);
+        assert_eq!(kind_of("OTPAUTH.TXT", false), EntryKind::OtpImport);
+        assert_eq!(kind_of("notes.txt", false), EntryKind::Text);
+        assert_eq!(kind_of("x.iso", false), EntryKind::DiskImage);
+        assert_eq!(kind_of("handos-0.2.0.hup", false), EntryKind::Firmware);
+        assert_eq!(kind_of("noext", false), EntryKind::Other);
+        assert_eq!(kind_of("dir.mp3", true), EntryKind::Dir);
+    }
+
+    #[test]
+    fn natural_order() {
+        assert_eq!(natural_cmp("Track 2", "Track 10"), Ordering::Less);
+        assert_eq!(natural_cmp("track 2", "Track 2"), "track 2".cmp("Track 2"));
+        assert_eq!(natural_cmp("abc", "ABD"), Ordering::Less);
+        assert_eq!(natural_cmp("Ёлка", "елка"), "Ёлка".cmp("елка"));
+        assert_eq!(natural_cmp("Ёлка", "Ежи"), Ordering::Greater);
+        assert_eq!(natural_cmp("a", "a1"), Ordering::Less);
+        assert_eq!(natural_cmp("x02", "x2"), Ordering::Greater);
+        assert_eq!(letter_of("élan"), Some('É'));
+        assert_eq!(letter_of("01 Intro"), Some('#'));
+        assert_eq!(letter_of("ёж"), Some('Е'));
+    }
+}

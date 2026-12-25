@@ -1,0 +1,15 @@
+[package]
+name = "hand-testkit"
+description = "Test helpers for crates that read outside data: damaged inputs, stored fuzz inputs, reproducible property tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+proptest = { version = "1.11", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

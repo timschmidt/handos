@@ -1,0 +1,17 @@
+[package]
+name = "hand-tags"
+description = "Tags of sound files in bounded memory: ID3, APE, Vorbis comments, RIFF and AIFF; picture and lyrics locations; LRC and SYLT lyrics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+hand-audio = { path = "../hand-audio", default-features = false }
+
+[dev-dependencies]
+hand-testkit = { path = "../hand-testkit" }
+
+[lints]
+workspace = true

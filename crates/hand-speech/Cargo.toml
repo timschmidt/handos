@@ -1,0 +1,16 @@
+[package]
+name = "hand-speech"
+description = "English text to speech: normalisation, letter-to-sound rules, a word list, prosody and a formant synthesiser"
+version.workspace = true
+edition.workspace = true
+# The dictionary is made from CMUdict: see data/LICENSE-CMUDICT.
+license = "(MIT OR Apache-2.0) AND BSD-2-Clause"
+repository.workspace = true
+rust-version.workspace = true
+
+[dev-dependencies]
+hand-testkit = { path = "../hand-testkit" }
+proptest = { version = "1.11", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

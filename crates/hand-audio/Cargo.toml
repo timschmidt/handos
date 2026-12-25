@@ -1,0 +1,30 @@
+[package]
+name = "hand-audio"
+description = "Streaming decoders for WAV, MP3, FLAC, Ogg Vorbis and Ogg Opus, and format detection"
+version.workspace = true
+edition.workspace = true
+# The Opus decoder is a port of libopus, the MP3 one builds on mbop3: see licenses/.
+license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["wav", "mp3", "flac", "vorbis", "opus"]
+wav = []
+mp3 = []
+flac = []
+vorbis = []
+opus = []
+# Compute MP3 in exactly minimp3's order: the same bits as the C original, slower.
+exact = []
+
+[dependencies]
+bytemuck = { version = "1.25", default-features = false, features = ["derive", "min_const_generics"] }
+hand-stream = { path = "../hand-stream" }
+
+[dev-dependencies]
+hand-testkit = { path = "../hand-testkit" }
+md-5 = "0.11"
+
+[lints]
+workspace = true

@@ -1,0 +1,20 @@
+[package]
+name = "hand-otp"
+description = "One-time codes: HOTP and TOTP, base32, otpauth:// addresses"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sha1 = { version = "0.11", default-features = false }
+sha2 = { version = "0.11", default-features = false }
+zeroize = { version = "1.8", default-features = false }
+
+[dev-dependencies]
+hand-testkit = { path = "../hand-testkit" }
+hmac = "0.13"
+
+[lints]
+workspace = true

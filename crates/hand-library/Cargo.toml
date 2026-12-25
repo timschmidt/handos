@@ -1,0 +1,22 @@
+[package]
+name = "hand-library"
+description = "Music library index on the card: tag scan, sorted tables, bounded-RAM queries"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+orpheus-fs = { path = "../orpheus-fs" }
+hand-index = { path = "../hand-index" }
+hand-tags = { path = "../hand-tags" }
+hand-player = { path = "../hand-player" }
+
+[dev-dependencies]
+hand-testkit = { path = "../hand-testkit" }
+proptest = { version = "1.11", default-features = false, features = ["std"] }
+orpheus-fs = { path = "../orpheus-fs", features = ["std"] }
+
+[lints]
+workspace = true

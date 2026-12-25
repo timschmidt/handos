@@ -1,0 +1,21 @@
+[package]
+name = "hand-update"
+description = "Signed firmware updates: the file's header, and an installer that writes and verifies the unused slot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ed25519-dalek = { version = "3", default-features = false }
+embedded-storage-async = "0.4.1"
+sha2 = { version = "0.11", default-features = false }
+
+[dev-dependencies]
+embassy-futures = "0.1"
+hand-testkit = { path = "../hand-testkit" }
+proptest = { version = "1.11", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

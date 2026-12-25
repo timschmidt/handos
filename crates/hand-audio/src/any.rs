@@ -1,0 +1,133 @@
+//! Decoder selection: an enum over the codecs this build contains, chosen
+//! from the probed [`Format`], with one `match` per call.
+
+use crate::{
+    ByteSource, ContainerInfo, DecodeError, Decoder, Format, OpenError, Plan, SeekSource, SeekStep, Step, StreamInfo,
+    Unsupported,
+};
+
+#[cfg(feature = "flac")]
+use crate::flac::FlacDecoder;
+#[cfg(feature = "mp3")]
+use crate::mp3::Mp3Decoder;
+#[cfg(feature = "opus")]
+use crate::opus::OpusDecoder;
+#[cfg(feature = "vorbis")]
+use crate::vorbis::VorbisDecoder;
+#[cfg(feature = "wav")]
+use crate::wav::WavDecoder;
+
+/// One open decoder of any built codec.
+///
+/// The Ogg decoders carry their page reader (a lacing table, about 300
+/// bytes; Vorbis keeps two) in the value; the enum lives in the decode
+/// task's state and is not moved per frame, so the size difference between
+/// variants does not matter.
+#[allow(clippy::large_enum_variant)]
+pub enum AnyDecoder<'a> {
+    #[cfg(feature = "wav")]
+    /// WAV.
+    Wav(WavDecoder<'a>),
+    #[cfg(feature = "mp3")]
+    /// MP3.
+    Mp3(Mp3Decoder<'a>),
+    #[cfg(feature = "flac")]
+    /// FLAC.
+    Flac(FlacDecoder<'a>),
+    #[cfg(feature = "vorbis")]
+    /// Ogg Vorbis.
+    Vorbis(VorbisDecoder<'a>),
+    #[cfg(feature = "opus")]
+    /// Ogg Opus.
+    Opus(OpusDecoder<'a>),
+}
+
+macro_rules! each {
+    ($self:expr, $d:ident => $e:expr) => {
+        match $self {
+            #[cfg(feature = "wav")]
+            AnyDecoder::Wav($d) => $e,
+            #[cfg(feature = "mp3")]
+            AnyDecoder::Mp3($d) => $e,
+            #[cfg(feature = "flac")]
+            AnyDecoder::Flac($d) => $e,
+            #[cfg(feature = "vorbis")]
+            AnyDecoder::Vorbis($d) => $e,
+            #[cfg(feature = "opus")]
+            AnyDecoder::Opus($d) => $e,
+        }
+    };
+}
+
+fn unsupported() -> OpenError {
+    OpenError::Unsupported(Unsupported::NotThisFormat)
+}
+
+/// Inspect the stream with the decoder for `format`.
+pub fn inspect(format: Format, src: &dyn ByteSource, hint: &ContainerInfo) -> Result<Plan, OpenError> {
+    match format {
+        #[cfg(feature = "wav")]
+        Format::Wav | Format::Aiff | Format::Au => WavDecoder::inspect(src, hint),
+        #[cfg(feature = "mp3")]
+        Format::Mpeg => Mp3Decoder::inspect(src, hint),
+        #[cfg(feature = "flac")]
+        Format::Flac => FlacDecoder::inspect(src, hint),
+        #[cfg(feature = "vorbis")]
+        Format::Ogg(crate::OggCodec::Vorbis) => VorbisDecoder::inspect(src, hint),
+        #[cfg(feature = "opus")]
+        Format::Ogg(crate::OggCodec::Opus) => OpusDecoder::inspect(src, hint),
+        _ => {
+            let _ = (src, hint);
+            Err(unsupported())
+        }
+    }
+}
+
+/// Open the decoder for `format` in `arena`.
+pub fn open<'a>(
+    format: Format,
+    src: &mut dyn ByteSource,
+    arena: &'a mut [u8],
+    hint: &ContainerInfo,
+) -> Result<(AnyDecoder<'a>, StreamInfo), OpenError> {
+    match format {
+        #[cfg(feature = "wav")]
+        Format::Wav | Format::Aiff | Format::Au => {
+            WavDecoder::open(src, arena, hint).map(|(d, i)| (AnyDecoder::Wav(d), i))
+        }
+        #[cfg(feature = "mp3")]
+        Format::Mpeg => Mp3Decoder::open(src, arena, hint).map(|(d, i)| (AnyDecoder::Mp3(d), i)),
+        #[cfg(feature = "flac")]
+        Format::Flac => FlacDecoder::open(src, arena, hint).map(|(d, i)| (AnyDecoder::Flac(d), i)),
+        #[cfg(feature = "vorbis")]
+        Format::Ogg(crate::OggCodec::Vorbis) => {
+            VorbisDecoder::open(src, arena, hint).map(|(d, i)| (AnyDecoder::Vorbis(d), i))
+        }
+        #[cfg(feature = "opus")]
+        Format::Ogg(crate::OggCodec::Opus) => {
+            OpusDecoder::open(src, arena, hint).map(|(d, i)| (AnyDecoder::Opus(d), i))
+        }
+        _ => {
+            let _ = (src, arena, hint);
+            Err(unsupported())
+        }
+    }
+}
+
+impl AnyDecoder<'_> {
+    /// Decode the next frame ([`Decoder::decode`]).
+    pub fn decode(&mut self, src: &mut dyn ByteSource) -> Result<Step<'_>, DecodeError> {
+        each!(self, d => d.decode(src))
+    }
+
+    /// Reposition to sample frame `frame` ([`Decoder::seek`]).
+    pub fn seek(&mut self, src: &mut dyn SeekSource, frame: u64) -> Result<SeekStep, DecodeError> {
+        each!(self, d => d.seek(src, frame))
+    }
+
+    /// Arena bytes in use ([`Decoder::arena_used`]).
+    #[must_use]
+    pub fn arena_used(&self) -> usize {
+        each!(self, d => d.arena_used())
+    }
+}

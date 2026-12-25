@@ -1,0 +1,20 @@
+[package]
+name = "hand-player"
+description = "Playback service: queue, shuffle, repeat, gapless hand-over, resume points, bookmarks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+orpheus-fs = { path = "../orpheus-fs" }
+hand-index = { path = "../hand-index" }
+
+[dev-dependencies]
+hand-testkit = { path = "../hand-testkit" }
+proptest = { version = "1.11", default-features = false, features = ["std"] }
+orpheus-fs = { path = "../orpheus-fs", features = ["std"] }
+
+[lints]
+workspace = true
