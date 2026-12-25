@@ -6,9 +6,15 @@
 #![no_std]
 #![no_main]
 
+mod apps;
 mod card;
 mod charge;
 mod console;
+mod dog;
+#[cfg_attr(not(feature = "lab"), expect(dead_code, reason = "no screen uses all of it yet"))]
+mod flash;
+#[cfg(feature = "lab")]
+mod flash_lab;
 mod hardware;
 mod input;
 #[cfg(feature = "lab")]
@@ -20,9 +26,16 @@ mod memory;
 mod net;
 mod panel;
 mod probe;
+mod rune;
+#[cfg(feature = "lab")]
+mod rune_lab;
+mod sha;
 mod spi;
+#[cfg_attr(not(feature = "lab"), expect(dead_code, reason = "no screen uses all of it yet"))]
+mod stamp;
 mod ui;
 
+use core::sync::atomic::{AtomicBool, Ordering};
 use embassy_executor::Spawner;
 use esp_hal::{
     clock::CpuClock,
@@ -33,15 +46,31 @@ use esp_hal::{
     usb::usb_serial_jtag::UsbSerialJtag,
 };
 use esp_println::println;
-use esp_rtos::{embassy::Executor, thread};
-use hand_apps::fake::Fake;
+use esp_rtos::{CurrentThreadHandle, embassy::Executor, thread};
 use static_cell::{ConstStaticCell, StaticCell};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
+// Without fw/vendor/argon2 unlocking would crash: see there.
+const _: () = assert!(align_of::<argon2::Block>() <= 16);
+
+/// Survives a restart: whether Rune took the device down with it, which can
+/// only happen by a wild access or a full stack. See `rune`.
+#[esp_hal::ram(unstable(rtc_fast, persistent))]
+static mut LAST: u32 = 0;
+const RUNE_FELL: u32 = 0x5275_6e65;
+
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
+    static AGAIN: AtomicBool = AtomicBool::new(false);
+    // Printing can fail for the same reason, and then for ever.
+    if AGAIN.swap(true, Ordering::Relaxed) {
+        esp_hal::system::software_reset();
+    }
+    dog::hurry();
     println!("hand_panic {info}");
+    // SAFETY: nothing else runs any more that would use it.
+    unsafe { (&raw mut LAST).write(if rune::is_here() { RUNE_FELL } else { 0 }) };
     // Start again soon: nobody watches the charger until then.
     esp_hal::delay::Delay::new().delay_millis(500);
     esp_hal::system::software_reset()
@@ -68,10 +97,17 @@ async fn main(spawner: Spawner) {
     memory::paint_main();
     let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
     esp_rtos::start(TimerGroup::new(p.TIMG0).timer0);
-    println!("hand_boot version={}", env!("CARGO_PKG_VERSION"));
+    // SAFETY: core 1 does not run yet.
+    let fell = unsafe { (&raw mut LAST).replace(0) } == RUNE_FELL;
+    println!("hand_boot version={} rune_fell={fell}", env!("CARGO_PKG_VERSION"));
+    // Rune and the search for stamps lie below, at 0.
+    CurrentThreadHandle::get().set_priority(1);
 
     // Before core 1 runs: this takes the flash away for a moment.
     memory::start(p.PSRAM);
+    flash::start(p.FLASH);
+    rune::reserve();
+    sha::start(p.SHA);
     panel::start();
     let parts = hardware::Parts {
         i2c: p.I2C0,
@@ -110,13 +146,12 @@ async fn main(spawner: Spawner) {
         UI_TASKS.init(Executor::new()).run(|s| s.spawn(ui::run().unwrap()));
     });
 
-    // The packet's invented data: 61 KB that nobody needs quickly. Making it
-    // takes twice that on the stack, so it is done on one in PSRAM.
-    memory::with_large_stack(|| ui::SYSTEM.signal(memory::psram().write(Fake::new())));
+    rune::before_the_first(ui::build);
 
     let (rx, _tx) = UsbSerialJtag::new(p.USB_DEVICE, p.GPIO20, p.GPIO19, Default::default()).unwrap().split();
     spawner.spawn(console::run(rx).unwrap());
     spawner.spawn(live::minutes().unwrap());
+    spawner.spawn(dog::beat().unwrap());
     // SSH takes much stack and little time: it can have slow memory.
     // SAFETY: the bytes of a stack need not be initialised.
     let network = unsafe { memory::psram::<thread::Stack<{ 96 * 1024 }>>().assume_init_mut() };
@@ -124,6 +159,7 @@ async fn main(spawner: Spawner) {
     let (wifi, bt) = (p.WIFI, p.BT);
     thread::ThreadSpawner::from_static(network)
         .with_name("network")
+        .with_priority(1)
         .with_pinned_to(Cpu::ProCpu)
         .spawn(move || NET_TASKS.init(Executor::new()).run(|s| s.spawn(net::run(s, wifi, bt).unwrap())))
         .detach();
@@ -134,6 +170,11 @@ async fn main(spawner: Spawner) {
         .into_async();
     let (supply, pulse) = (hardware::low(p.GPIO39.into()), hardware::input(p.GPIO1.into(), Pull::None));
     spawner.spawn(live::gps(uart, supply, pulse).unwrap());
+
+    spawner.spawn(apps::care().unwrap());
+    stamp::start();
+    #[cfg(feature = "lab")]
+    spawner.spawn(rune_lab::task().unwrap());
 
     panel::STARTED.wait().await;
     input::send(input::What::Notice(hand_apps::Notice::Started)).await;

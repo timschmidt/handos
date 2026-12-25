@@ -383,9 +383,9 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 - *Exit:* each app's own acceptance. The bench unit is the audio model, so 8.4 is tested on it. 8.5 needs a 4G unit; until there is one, cellular stays marked untested.
 
 ### MR Rune (after M4; its first package at once), release 0.6
-- **R.1 (M)** Done, go: Rune runs in PSRAM; time and memory are above. 30 fps beside it is still open and moves to R.3.
+- **R.1 (M)** Done, go: Rune runs in PSRAM; time and memory are above. 30 fps beside it was solved in R.3.
 - **R.2 (S)** Done. Design packet: 24 screens for projects, editor, completion, errors, output, console, reference, adding to the launcher, icon editor, permissions, stopped app.
-- **R.3 (L)** Rune as a second image: layout, loading, versions, signing, update; and a test whether the chip's permission controller can keep that image out of the system's memory.
+- **R.3 (L)** Mostly done: Rune is a second image with its own place in flash, checked by hash and version at each start, and replaced when it hangs. Scrolling holds 29 pictures a second while Rune compiles. Tried and dropped: the chip's permission controller, as it would need our own exception handling throughout the system. So a crash inside Rune's own machine code can still restart the device. Open: a signature checked when the image is installed, and its update.
 - **R.4 (L)** Bindings with permissions and limits. **R.5 (L)** Editor and Run. **R.6 (M)** Reference, made by `xtask`. **R.7 (M)** Launcher, Find, alarms, sharing, removal. **R.8 (S)** Five sample apps that are also the test: tip calculator, habit list, weather, track statistics, a small game.
 - *Exit:* the "done when" above, done by you by hand on the unit.
 - R.4 to R.6 are built in the simulator first. R.3 must come before the first release, because the flash layout cannot change later without erasing the device.
@@ -414,7 +414,7 @@ These are goals to measure, not results:
 ## Main risks
 
 - **Display code does not shrink enough.** Tested first (M1), with three fallbacks. The driver has slack: an older, slower planning path still fitted inside the refresh time.
-- **Rune slows the screen.** It is fast enough by itself, but takes memory speed from the display's core. It has to give way to movement. The 0.15 version is not released yet, so we pin one commit and carry a small patch.
+- **Rune is not released yet in this version.** Version 0.15 is still in development, so we pin one commit. It gives way to the screen, which solved the slow scrolling. An app's error deep inside nested sorts can keep it busy until the 40 s limit.
 - **Quad PSRAM is slow** when radios, maps and audio compete. Measured in M1; hot data stays internal.
 - **Young crates** (`esp-radio`, `sunset`, BLE host). Versions locked, thin wrappers, fixes sent upstream.
 - **Panel wear.** Weeks of 30 fps use are untested. A wear counter is logged, animation is rare, and the bench runs an endurance test only with your approval, because it may mark the panel.

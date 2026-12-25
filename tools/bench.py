@@ -64,7 +64,7 @@ def run(commands):
             talk(c[1:], 0.1)
             continue
         ends = "ok stat error clean buzz psram gauge done count shown moved"
-        lines = talk(c, 25, ["hand_" + w for w in ends.split()] + ["hand_card done"])
+        lines = talk(c, 25, ["hand_" + w for w in ends.split()] + ["hand_card done", "hand_rune done"])
         print("\n".join(x for x in lines if x.startswith("hand_")), flush=True)
 
 

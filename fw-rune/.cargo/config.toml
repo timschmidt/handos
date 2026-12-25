@@ -1,0 +1,14 @@
+[build]
+target = "xtensa-esp32s3-none-elf"
+# Shared with the firmware; the different flags keep the two apart.
+target-dir = "../fw/target"
+
+[unstable]
+build-std = ["core", "alloc"]
+
+[target.xtensa-esp32s3-none-elf]
+# All memory of this image is PSRAM, where the chip's compare-and-swap is not
+# promised to work. Without the instruction every atomic operation, also in
+# core and alloc, becomes a call to src/atomic.rs. The compiler says that this
+# will not be allowed for ever; tools/check_atomics.py tells when it ends.
+rustflags = ["-C", "link-arg=-nostartfiles", "-C", "link-arg=-Tlink.x", "-C", "target-feature=-s32c1i"]

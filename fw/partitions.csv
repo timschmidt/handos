@@ -1,0 +1,15 @@
+# 16 MB. An app slot must begin at a multiple of 64 KB, and the first 64 KB
+# belong to the boot loader (0x0), this table (0x8000) and small things.
+# The boot loader knows types 0 and 1; type 0x40 is HandOS's own.
+# name,   type, subtype, offset,   size
+otadata,  data, ota,     0x9000,   0x2000
+lock,     0x40, 0x00,    0xb000,   0x4000
+ota_0,    app,  ota_0,   0x10000,  0x400000
+ota_1,    app,  ota_1,   0x410000, 0x400000
+# From here on everything is mapped at 0x3d000000 + offset, see src/flash.rs.
+# The Rune image is linked for its place: fw-rune/link.x.
+rune,     0x40, 0x01,    0x810000, 0x300000
+records,  0x40, 0x02,    0xb10000, 0x3c0000
+messages, 0x40, 0x03,    0xed0000, 0x100000
+settings, 0x40, 0x04,    0xfd0000, 0x20000
+log,      0x40, 0x05,    0xff0000, 0x10000

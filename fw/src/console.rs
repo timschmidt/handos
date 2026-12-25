@@ -60,7 +60,11 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Blocking>) {
         }
         match command {
             "state" => println!("hand_state {:?}", ui::open()),
-            "stats" => println!("hand_stats {:?} {:?}", panel::take_stats(), ui::take_stats()),
+            "stats" => {
+                let ui = ui::take_stats();
+                let rate = ui.rate();
+                println!("hand_stats pictures_per_s={}.{} {:?} {ui:?}", rate / 10, rate % 10, panel::take_stats());
+            }
             "memory" => memory::report(),
             "clean" => panel::ORDERS.send(panel::Order::Clean).await,
             "shot" => {
@@ -86,6 +90,21 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Blocking>) {
             },
             "radio" => net::ASK.send(net::Ask::Off).await,
             "probe" => hardware::ASK.send(hardware::Ask::Probe).await,
+            #[cfg(feature = "lab")]
+            "rune" | "work" => {
+                println!("hand_ok");
+                crate::rune_lab::ASK.send(line).await;
+            }
+            // Core 0 stands still: the watchdog has to notice.
+            #[cfg(feature = "lab")]
+            "hang" => {
+                println!("hand_ok");
+                loop {
+                    core::hint::spin_loop();
+                }
+            }
+            #[cfg(feature = "lab")]
+            "flash" => crate::flash_lab::run().await,
             #[cfg(feature = "lab")]
             "measure" => {
                 memory::repaint_large();

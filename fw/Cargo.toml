@@ -17,16 +17,17 @@ bench = false
 [features]
 # Panel experiments, the design packet's screens as pictures, and one-shot
 # measurements.
-lab = ["uc8253/selftest", "dep:argon2", "dep:hand-map", "dep:hand-rns", "dep:hand-term", "dep:hand-vault", "dep:ml-kem", "dep:x25519-dalek"]
+lab = ["uc8253/selftest", "dep:hand-map", "dep:hand-term", "dep:hand-vault", "dep:ml-kem", "dep:x25519-dalek"]
 
 [dependencies]
 uc8253 = { path = "../crates/uc8253", features = ["iram"] }
 hand-apps = { path = "../crates/hand-apps" }
 hand-board = { path = "../crates/hand-board" }
 hand-fs = { path = "../crates/hand-fs" }
-argon2 = { version = "0.6", default-features = false, optional = true }
+argon2 = { version = "0.6", default-features = false }
 hand-map = { path = "../crates/hand-map", optional = true }
-hand-rns = { path = "../crates/hand-rns", optional = true }
+hand-rns = { path = "../crates/hand-rns" }
+hand-rune-abi = { path = "../crates/hand-rune-abi" }
 hand-ssh = { path = "../crates/hand-ssh", default-features = false }
 hand-term = { path = "../crates/hand-term", optional = true }
 hand-ui = { path = "../crates/hand-ui" }
@@ -42,12 +43,15 @@ esp-println = { version = "=0.19.0", default-features = false, features = ["esp3
 esp-alloc = { version = "=0.12.0", features = ["esp32s3", "internal-heap-stats"] }
 esp-radio = { version = "=1.0.0-rc.0", features = ["esp32s3", "wifi", "ble", "coex", "unstable"] }
 embassy-net = { version = "0.9", features = ["dhcpv4", "dns", "medium-ethernet", "proto-ipv4", "proto-ipv6", "tcp"] }
+esp-radio-rtos-driver = "=0.5.0"
 embassy-embedded-hal = "0.6"
 embassy-executor = "0.10"
 embassy-time = "0.5"
 embassy-sync = "0.8"
 embedded-hal = "1"
 embedded-hal-async = "1"
+embedded-storage-async = "0.4.1"
+critical-section = "1"
 static_cell = "2.1"
 
 [build-dependencies]

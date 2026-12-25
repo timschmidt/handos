@@ -1,0 +1,295 @@
+//! The Rune image: a program of its own in the partition `rune`, which HandOS
+//! checks, shows to the processor, starts on a thread and ends again. What
+//! crosses the border is in docs/RUNE-ABI.md, and the image in fw-rune/.
+//!
+//! Rune's memory is a window of its own in PSRAM, at an address where it was
+//! linked to. Nothing of HandOS lies there. So when Rune hangs,
+//! its thread can be cut off anywhere and the window filled with zeros: no
+//! lock, no list and no buffer of HandOS can be left half changed.
+//!
+//! Without a sound image HandOS runs as before, and [`state`] says why.
+use crate::{
+    flash, live, memory,
+    sha::{self, Long},
+    ui,
+};
+use core::{
+    cell::Cell,
+    ptr::NonNull,
+    slice,
+    sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
+};
+use embassy_futures::yield_now;
+use embassy_sync::{
+    blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
+    once_lock::OnceLock,
+    signal::Signal,
+};
+use embassy_time::{Instant, Timer};
+use esp_hal::{system::Cpu, time::Duration};
+use esp_radio_rtos_driver::{
+    self as threads,
+    semaphore::{SemaphoreHandle, SemaphoreKind},
+};
+use esp_rtos::{CurrentThreadHandle, thread};
+use hand_rune_abi::{
+    image::{Header, Start},
+    link::Link,
+};
+
+/// The window. fw-rune/link.x has the same address.
+pub const RAM: usize = 0x3d40_0000;
+const RAM_PAGES: usize = 48;
+const RAM_BYTES: usize = RAM_PAGES * 64 * 1024;
+/// More than any header may ask for.
+const STACK: usize = 96 * 1024;
+/// The interface's desk has a ring of its own.
+#[cfg(feature = "lab")]
+pub const LINK_WORDS: usize = hand_rune_abi::link::words(hand_rune_abi::msg::RING_WORDS);
+
+/// At the end of the window, behind the image's own data and the heap.
+#[repr(C, align(64))]
+struct Top {
+    start: Start,
+    stack: thread::Stack<STACK>,
+}
+const TOP: usize = RAM + RAM_BYTES - size_of::<Top>();
+
+/// The first bytes of the partition. After the header that both sides know:
+/// the length of the file, without the hash behind it, and what its own
+/// variables take of the window.
+#[repr(C)]
+struct File {
+    head: Header,
+    len: u32,
+    ram: u32,
+}
+const HASH: usize = 32;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum State {
+    /// Nobody has asked for Rune yet, or it was ended.
+    #[default]
+    Off,
+    /// No image in the partition, or no such partition.
+    Missing,
+    /// Its hash is wrong.
+    Damaged,
+    /// Made for another HandOS.
+    Version,
+    /// It wants more memory than there is.
+    Size,
+    On,
+}
+
+static STATE: Mutex<Cs, Cell<State>> = Mutex::new(Cell::new(State::Off));
+/// The image was looked at since the start, and is good.
+static CHECKED: Mutex<Cs, Cell<bool>> = Mutex::new(Cell::new(false));
+/// Its thread, for the end.
+static THREAD: AtomicUsize = AtomicUsize::new(0);
+
+/// Signalled when Rune has written into the link.
+pub static FROM_RUNE: Signal<Cs, ()> = Signal::new();
+static TO_RUNE: OnceLock<SemaphoreHandle> = OnceLock::new();
+
+pub fn state() -> State {
+    STATE.lock(Cell::get)
+}
+
+/// HandOS's end of the link, while Rune is [`State::On`].
+pub fn link() -> Option<Link<'static>> {
+    CURRENT.lock(Cell::get)
+}
+static CURRENT: Mutex<Cs, Cell<Option<Link<'static>>>> = Mutex::new(Cell::new(None));
+
+/// There is something for Rune in the link.
+pub fn wake() {
+    if let Some(s) = TO_RUNE.try_get() {
+        s.give();
+    }
+}
+
+/// Before core 1 runs: takes the end of the PSRAM for the window.
+pub fn reserve() {
+    let Some((old, page)) = memory::take_end(RAM_BYTES) else { return };
+    for i in 0..RAM_PAGES {
+        // One address for one place, or the cache would keep it twice.
+        flash::unmap(old + (i << 16));
+        flash::map(RAM + (i << 16), (page + i) as u32, true);
+    }
+}
+
+/// Runs `f` on a very large stack, which is the window as long as Rune was
+/// never started, and waits for it.
+pub fn before_the_first(f: impl FnOnce() + Send + 'static) {
+    assert!(state() == State::Off);
+    // SAFETY: nobody else uses the window yet; a stack's bytes need no value.
+    let stack = unsafe { &mut *(RAM as *mut thread::Stack<{ RAM_BYTES - 64 * 1024 }>) };
+    thread::ThreadSpawner::from_static(stack).with_name("first").with_pinned_to(Cpu::ProCpu).spawn(f).join();
+}
+
+fn file() -> Option<(flash::Area, &'static File)> {
+    let area = flash::area(flash::RUNE)?;
+    // SAFETY: mapped, aligned, and plain numbers; it only changes while
+    // nobody runs it.
+    Some((area, unsafe { &*(area.address() as *const File) }))
+}
+
+/// Looks at the whole image, 2.5 MB: once after each start of the device,
+/// when Rune is wanted for the first time.
+async fn check() -> Result<&'static File, State> {
+    let (area, file) = file().ok_or(State::Missing)?;
+    let len = file.len as usize;
+    if file.head.magic != hand_rune_abi::image::MAGIC || len < size_of::<File>() || len > area.len() as usize - HASH {
+        return Err(State::Missing);
+    }
+    if !file.head.fits() {
+        return Err(State::Version);
+    }
+    if file.head.stack as usize > STACK || (file.ram as usize).saturating_add(file.head.heap as usize) > TOP - RAM - 64 {
+        return Err(State::Size);
+    }
+    if CHECKED.lock(Cell::get) {
+        return Ok(file);
+    }
+    // SAFETY: inside the mapped partition.
+    let bytes = unsafe { slice::from_raw_parts(area.address() as *const u8, len + HASH) };
+    let (image, expected) = bytes.split_at(len);
+    let mut hash = Long::new();
+    let (blocks, rest) = image.as_chunks::<64>();
+    for part in blocks.chunks(256) {
+        {
+            let mut unit = sha::UNIT.lock().await;
+            hash.add(unit.as_mut().ok_or(State::Damaged)?, part);
+        }
+        yield_now().await;
+    }
+    let mut unit = sha::UNIT.lock().await;
+    if hash.end(unit.as_mut().ok_or(State::Damaged)?, rest)[..] != *expected {
+        return Err(State::Damaged);
+    }
+    CHECKED.lock(|c| c.set(true));
+    Ok(file)
+}
+
+/// Starts Rune, or starts it again with all its memory as new. Only on core
+/// 0, where its thread is. `ring` has `words(RING_WORDS)` words. If it is not made
+/// `new`, it has to hold a link that no Rune has used, and what lies in there
+/// already reaches this one.
+pub async fn start(ring: &'static [AtomicU32], new: bool) -> State {
+    end().await;
+    let state = match check().await {
+        Ok(file) => {
+            let link = if new { Link::create(ring) } else { Link::join(ring).ok() };
+            CURRENT.lock(|c| c.set(link));
+            launch(file, ring);
+            State::On
+        }
+        Err(s) => s,
+    };
+    STATE.lock(|s| s.set(state));
+    state
+}
+
+fn launch(file: &'static File, ring: &'static [AtomicU32]) {
+    TO_RUNE.get_or_init(|| SemaphoreHandle::new(SemaphoreKind::Counting { max: 1, initial: 0 }));
+    let heap = (RAM + file.ram as usize).next_multiple_of(16);
+    // SAFETY: the window belongs to Rune, and `end` has made sure that no
+    // thread uses it. Both parts are written before they are used.
+    let top = unsafe { &mut *(TOP as *mut Top) };
+    memory::paint("rune", &mut top.stack);
+    top.start = Start {
+        version: hand_rune_abi::VERSION,
+        link_words: ring.len() as u32,
+        link: ring.as_ptr(),
+        heap: heap as *mut u8,
+        heap_bytes: (TOP - heap) as u32,
+        now,
+        clock,
+        wait,
+        wake: news,
+        give_way,
+    };
+    let entry = file.head.entry;
+    FROM_RUNE.reset();
+    thread::ThreadSpawner::from_static(&mut top.stack)
+        .with_name("rune")
+        // Below everything else of core 0.
+        .with_priority(0)
+        .with_pinned_to(Cpu::ProCpu)
+        .spawn(move || {
+            THREAD.store(threads::current_task().as_ptr() as usize, Ordering::Release);
+            // SAFETY: written above, at the beginning of `Top`, and left
+            // alone until this thread has ended.
+            entry(unsafe { &*(TOP as *const Start) })
+        })
+        .detach();
+}
+
+/// Ends Rune wherever it is, and leaves nothing of what it knew.
+pub async fn end() {
+    CURRENT.lock(|c| c.set(None));
+    if state() == State::On {
+        // It may not have run at all yet.
+        while THREAD.load(Ordering::Acquire) == 0 {
+            Timer::after_millis(1).await;
+        }
+        let thread = THREAD.swap(0, Ordering::AcqRel);
+        // SAFETY: a thread of this core that is not the one we are on. It
+        // holds nothing of HandOS: see above.
+        unsafe { threads::schedule_task_deletion(NonNull::new(thread as *mut ()).map(|p| p.cast())) };
+        STATE.lock(|s| s.set(State::Off));
+    }
+    // In parts: 3 MB would hold up core 0 for a tenth of a second.
+    for at in (RAM..RAM + RAM_BYTES).step_by(64 * 1024) {
+        // SAFETY: the window, which nobody uses now.
+        unsafe { core::ptr::write_bytes(at as *mut u8, 0, 64 * 1024) };
+        yield_now().await;
+    }
+}
+
+/// Whether this is Rune's thread, for the panic handler.
+pub fn is_here() -> bool {
+    let thread = THREAD.load(Ordering::Relaxed);
+    thread != 0 && threads::current_task().as_ptr() as usize == thread
+}
+
+// What the image may call. Nothing here keeps a lock that the end of the
+// thread could leave closed, except inside critical sections, which nobody
+// interrupts.
+
+extern "C" fn now() -> u64 {
+    Instant::now().as_millis()
+}
+
+extern "C" fn clock() -> i64 {
+    // There is no time zone yet: UTC. 0 while the time is unknown.
+    live::unix().unwrap_or(0)
+}
+
+extern "C" fn wait(ms: u32) {
+    if let Some(s) = TO_RUNE.try_get() {
+        s.take((ms != u32::MAX).then(|| ms.saturating_mul(1000)));
+    }
+}
+
+extern "C" fn news() {
+    FROM_RUNE.signal(());
+    #[cfg(feature = "lab")]
+    crate::rune_lab::NEWS.signal(());
+}
+
+/// Whoever sends RUN sets this, and takes it back at COMPILED or ENDED.
+pub static COMPILING: AtomicBool = AtomicBool::new(false);
+
+/// Rune asks this about once a millisecond. While core 1 draws, both would
+/// fight for the caches and the PSRAM, and the picture has to win. A compiler
+/// can also wait between two pictures of a movement; a running app cannot, as
+/// it may be what draws them.
+extern "C" fn give_way() {
+    #[cfg(feature = "lab")]
+    crate::rune_lab::maybe_crash();
+    while ui::wants_all() || (COMPILING.load(Ordering::Relaxed) && ui::is_moving()) {
+        CurrentThreadHandle::get().delay(Duration::from_millis(1));
+    }
+}

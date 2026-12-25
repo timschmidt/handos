@@ -1,6 +1,6 @@
 //! Takes finished pictures and brings them to the panel, 30 times a second
 //! while something changes. The interface draws into a buffer of its own.
-use crate::{memory, spi::EpdSpi};
+use crate::{memory, spi::EpdSpi, ui};
 use core::cell::RefCell;
 use embassy_futures::select::{Either4, select4};
 use embassy_sync::{
@@ -148,8 +148,13 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
         {
             println!("hand_display error {e:?}");
         }
-        let since = take(frame);
-        match display.show(frame).await {
+        let (news, since) = take(frame);
+        // Between two pictures of a movement the driver would think that this
+        // is a still one and deepen its black. That takes 44 ms, and the next
+        // picture would have to wait.
+        let rest = !news && ui::is_moving() && display.engine().settled();
+        let shown = if rest { Ok(None) } else { display.show(frame).await };
+        match shown {
             Ok(Some(u)) => {
                 woken = None;
                 let now = Instant::now();
@@ -178,6 +183,7 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
                 Timer::at(next).await;
                 continue;
             }
+            Ok(None) if rest => {}
             // Woken for nothing. The driver has forgotten to look after the
             // supply, because it had switched it off itself.
             Ok(None) => match &mut woken {
@@ -214,9 +220,9 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
     }
 }
 
-/// Takes the newest picture, if there is one. Returns when the event that it
-/// answers happened, and when it was finished.
-fn take(frame: &mut Frame) -> Option<(Instant, Instant)> {
+/// Takes the newest picture. Returns whether there is one, and when the event
+/// that it answers happened and when it was finished.
+fn take(frame: &mut Frame) -> (bool, Option<(Instant, Instant)>) {
     let (news, since) = NEXT.lock(|n| {
         let n = &mut *n.borrow_mut();
         if let (true, Some(f)) = (n.news, &n.frame) {
@@ -227,5 +233,5 @@ fn take(frame: &mut Frame) -> Option<(Instant, Instant)> {
     if news {
         TAKEN.signal(());
     }
-    since
+    (news, since)
 }

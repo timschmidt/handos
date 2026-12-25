@@ -3,16 +3,20 @@
 //! Its data are still the design packet's inventions, except where
 //! [`crate::live`] knows better.
 use crate::{
+    apps::{self, Apps},
     input::{EVENTS, Event, What},
-    live, memory, panel,
+    live, memory, panel, rune,
 };
-use core::cell::Cell;
-use embassy_futures::select::{Either, select};
+use core::{
+    cell::Cell,
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
+};
+use embassy_futures::select::{Either3, select3};
 use embassy_sync::{
     blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
     signal::Signal,
 };
-use embassy_time::{Instant, Timer};
+use embassy_time::{Duration, Instant, Timer};
 use esp_println::println;
 use hand_apps::{
     Notice, Shell,
@@ -23,8 +27,8 @@ use hand_ui::{Panel, Point};
 use static_cell::ConstStaticCell;
 use uc8253::Frame;
 
-/// The services, once there is a place for them.
-pub static SYSTEM: Signal<Cs, &'static mut Fake> = Signal::new();
+/// The services and the screens, once there is a place for them.
+static PARTS: Signal<Cs, (&'static mut Fake, &'static mut Shell)> = Signal::new();
 static CANVAS: ConstStaticCell<Frame> = ConstStaticCell::new(Frame::white());
 
 /// Counted since the last [`take_stats`].
@@ -35,12 +39,50 @@ pub struct Stats {
     pub draw_max_us: u32,
     /// Handling an event, without drawing.
     pub event_max_us: u32,
+    /// Pictures that followed the one before within [`MOVING`], how long
+    /// that took together, and the longest time between two.
+    pub moving: u32,
+    pub moving_ms: u32,
+    pub gap_max_ms: u32,
 }
-static STATS: Mutex<Cs, Cell<Stats>> =
-    Mutex::new(Cell::new(Stats { draws: 0, draw_sum_us: 0, draw_max_us: 0, event_max_us: 0 }));
+
+/// Two pictures closer together than this belong to one movement.
+const MOVING: Duration = Duration::from_millis(250);
+
+impl Stats {
+    /// New pictures a second while something moves, in tenths. Not the same
+    /// as the panel's missed slots: a late picture misses none.
+    pub fn rate(&self) -> u32 {
+        (self.moving * 10_000).checked_div(self.moving_ms).unwrap_or(0)
+    }
+}
+static STATS: Mutex<Cs, Cell<Stats>> = Mutex::new(Cell::new(Stats {
+    draws: 0,
+    draw_sum_us: 0,
+    draw_max_us: 0,
+    event_max_us: 0,
+    moving: 0,
+    moving_ms: 0,
+    gap_max_ms: 0,
+}));
+static DRAWING: AtomicBool = AtomicBool::new(false);
+/// When the last finger or key came, in milliseconds since the start.
+static INPUT: AtomicU32 = AtomicU32::new(0);
 /// The screen that is open, for the bench.
 static OPEN: Mutex<Cs, Cell<(hand_apps::Id, Option<hand_apps::Id>)>> =
     Mutex::new(Cell::new((hand_apps::Id::Boot, None)));
+
+/// A picture is being drawn: whoever can wait on core 0 leaves the caches and
+/// the PSRAM alone.
+pub fn wants_all() -> bool {
+    DRAWING.load(Ordering::Relaxed)
+}
+
+/// Somebody moves something, so the next picture is due soon.
+pub fn is_moving() -> bool {
+    let input = INPUT.load(Ordering::Relaxed);
+    input != 0 && (Instant::now().as_millis() as u32).wrapping_sub(input) < 100
+}
 
 pub fn take_stats() -> Stats {
     STATS.lock(Cell::take)
@@ -58,39 +100,64 @@ fn change(f: impl FnOnce(&mut Stats)) {
     });
 }
 
-#[embassy_executor::task]
-pub async fn run() {
-    let sys = SYSTEM.wait().await;
-    let canvas = CANVAS.take();
-    let ms = || Instant::now().as_millis();
+/// Makes the services and the screens. They are built on the stack and then
+/// moved to their places, so this needs one of some 1.5 MB.
+pub fn build() {
+    let sys = memory::psram().write(Fake::new());
+    sys.rune.desk = apps::desk();
     // Nobody can unlock what locked itself while the owner looks elsewhere.
     sys.set_pref(Pref::LockAfter, 3);
     // Invented radios would be the worst invention.
     (sys.wifi, sys.mesh) = (false, false);
     live::apply(sys);
     sys.started = 40;
-    let shell = memory::psram().write(Shell::new(sys, ms()));
+    let shell = memory::psram().write(Shell::new(sys, Instant::now().as_millis()));
+    PARTS.signal((sys, shell));
+}
+
+#[embassy_executor::task]
+pub async fn run() {
+    let (sys, shell) = PARTS.wait().await;
+    let canvas = CANVAS.take();
+    let ms = || Instant::now().as_millis();
+    let mut apps = Apps::default();
+    apps.prepare();
     let mut since = None;
+    let mut last = Instant::MIN;
     loop {
         if shell.take_dirty() {
             let start = Instant::now();
+            DRAWING.store(true, Ordering::Relaxed);
             shell.draw(sys, &mut Panel(canvas.words_mut()), start.as_millis());
+            DRAWING.store(false, Ordering::Relaxed);
+            apps.tell();
             let us = start.elapsed().as_micros() as u32;
             panel::publish(canvas, since.take());
+            let gap = start - last;
+            last = start;
             change(|s| {
                 s.draws += 1;
                 s.draw_sum_us += us;
                 s.draw_max_us = s.draw_max_us.max(us);
+                if gap < MOVING {
+                    s.moving += 1;
+                    s.moving_ms += gap.as_millis() as u32;
+                    s.gap_max_ms = s.gap_max_ms.max(gap.as_millis() as u32);
+                }
             });
             let now = (shell.screen(), shell.sheet());
             OPEN.lock(|o| o.set(now));
             // One picture ahead of the panel is enough.
             panel::TAKEN.wait().await;
         }
-        let due = shell.due().map_or(Instant::MAX, Instant::from_millis);
-        let event = match select(EVENTS.receive(), Timer::at(due)).await {
-            Either::First(e) => Some(e),
-            Either::Second(()) => None,
+        let mut due = shell.due().map_or(Instant::MAX, Instant::from_millis);
+        if apps.is_active() {
+            // Somebody has to notice when it does not answer.
+            due = due.min(Instant::now() + Duration::from_millis(500));
+        }
+        let event = match select3(EVENTS.receive(), Timer::at(due), rune::FROM_RUNE.wait()).await {
+            Either3::First(e) => Some(e),
+            _ => None,
         };
         let start = Instant::now();
         let mut waiting = event;
@@ -108,6 +175,9 @@ pub async fn run() {
         if shell.due().is_some_and(|d| d <= ms()) {
             shell.tick(sys, ms());
         }
+        if apps.step(sys, ms()) {
+            shell.notify(sys, Notice::Changed, ms());
+        }
         serve(sys).await;
         change(|s| s.event_max_us = s.event_max_us.max(start.elapsed().as_micros() as u32));
     }
@@ -120,6 +190,9 @@ fn moves(what: What) -> bool {
 
 fn handle(shell: &mut Shell, sys: &mut Fake, e: Event, since: &mut Option<Instant>) {
     let now = e.at.as_millis();
+    if matches!(e.what, What::Key(..) | What::Touch(_)) {
+        INPUT.store(Instant::now().as_millis() as u32, Ordering::Relaxed);
+    }
     match e.what {
         What::Key(s, down) => {
             since.get_or_insert(e.at);

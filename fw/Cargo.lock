@@ -1475,7 +1475,11 @@ dependencies = [
 name = "hand-apps"
 version = "0.1.0"
 dependencies = [
+ "hand-edit",
  "hand-map",
+ "hand-reference",
+ "hand-rune-abi",
+ "hand-term",
  "hand-ui",
  "libm",
 ]
@@ -1489,6 +1493,21 @@ dependencies = [
  "embedded-hal-async",
  "embedded-io-async 0.7.0",
  "hand-ui",
+]
+
+[[package]]
+name = "hand-books"
+version = "0.1.0"
+dependencies = [
+ "hand-fs",
+]
+
+[[package]]
+name = "hand-edit"
+version = "0.1.0"
+dependencies = [
+ "hand-term",
+ "unicode-ident",
 ]
 
 [[package]]
@@ -1519,6 +1538,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-reference"
+version = "0.1.0"
+dependencies = [
+ "hand-books",
+]
+
+[[package]]
 name = "hand-rns"
 version = "0.1.0"
 dependencies = [
@@ -1531,6 +1557,13 @@ dependencies = [
  "sha2",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "hand-rune-abi"
+version = "0.1.0"
+dependencies = [
+ "hand-ui",
 ]
 
 [[package]]
@@ -1588,6 +1621,7 @@ name = "handos-fw"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "critical-section",
  "embassy-embedded-hal",
  "embassy-executor",
  "embassy-futures",
@@ -1596,17 +1630,20 @@ dependencies = [
  "embassy-time",
  "embedded-hal 1.0.0",
  "embedded-hal-async",
+ "embedded-storage-async",
  "esp-alloc",
  "esp-bootloader-esp-idf",
  "esp-hal",
  "esp-println",
  "esp-radio",
+ "esp-radio-rtos-driver",
  "esp-rtos",
  "hand-apps",
  "hand-board",
  "hand-fs",
  "hand-map",
  "hand-rns",
+ "hand-rune-abi",
  "hand-ssh",
  "hand-term",
  "hand-ui",

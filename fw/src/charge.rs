@@ -36,6 +36,7 @@ pub async fn keep(bus: &'static Bus) {
             }
             last = Some(status);
         }
+        crate::dog::feed();
         Timer::after_millis(CHECK_MS.into()).await;
     }
 }

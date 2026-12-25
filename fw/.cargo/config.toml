@@ -6,7 +6,7 @@ build-std = ["core", "alloc"]
 
 [target.xtensa-esp32s3-none-elf]
 # Four data lines (qio) do not start on this board. Without -f the flash runs at half the speed.
-runner = "espflash flash --monitor --chip esp32s3 -s 16mb -m dio -f 80mhz"
+runner = "espflash flash --monitor --chip esp32s3 -s 16mb -m dio -f 80mhz --partition-table partitions.csv"
 rustflags = ["-C", "link-arg=-nostartfiles"]
 
 [env]

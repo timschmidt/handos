@@ -909,6 +909,11 @@ impl Far {
     }
 
     /// Reads what HandOS sent, and answers.
+    ///
+    /// Only where there is no Rune, so never on the device, whose interface has
+    /// a stack of 36 KB: as much as this takes. Inlined into its caller it was
+    /// too much there although nobody called it.
+    #[inline(never)]
     pub fn step(&mut self) {
         let Ok(link) = Link::join(self.ring) else { return };
         while let Ok(Some((kind, len))) = link.receive(&mut self.inbox) {

@@ -7,13 +7,13 @@ use embassy_sync::blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs};
 use esp_hal::{
     peripherals::PSRAM,
     psram::{FlashFreq, Psram, PsramConfig, PsramMode, SpiRamFreq},
-    system::Cpu,
 };
 use esp_println::println;
-use esp_rtos::thread;
 
 /// Next free byte and end of the PSRAM, which is given out once and for ever.
 static FREE: Mutex<Cs, Cell<(usize, usize)>> = Mutex::new(Cell::new((0, 0)));
+/// Where the PSRAM begins, which is also its first page of 64 KB.
+static FIRST: Mutex<Cs, Cell<usize>> = Mutex::new(Cell::new(0));
 
 pub fn start(psram: PSRAM<'static>) {
     // Four data lines at 80 MHz, the most this board's chip allows.
@@ -26,6 +26,22 @@ pub fn start(psram: PSRAM<'static>) {
     let psram = Psram::new(psram, config);
     let (start, size) = psram.raw_parts();
     FREE.lock(|f| f.set((start as usize, start as usize + size)));
+    FIRST.lock(|f| f.set(start as usize));
+}
+
+/// Cuts whole pages of 64 KB off the end, for somebody who shows them at
+/// another address: where they are now, and the number of the first page.
+pub fn take_end(size: usize) -> Option<(usize, usize)> {
+    const PAGE: usize = 64 * 1024;
+    FREE.lock(|f| {
+        let (free, end) = f.get();
+        let at = end.checked_sub(size)? / PAGE * PAGE;
+        if at < free {
+            return None;
+        }
+        f.set((free, at));
+        Some((at, (at - FIRST.lock(Cell::get)) / PAGE))
+    })
 }
 
 /// Room for a `T` until the next reset. PSRAM is slower than internal
@@ -59,7 +75,8 @@ pub fn scratch<T>() -> &'static mut MaybeUninit<T> {
 }
 
 /// The stack for [`with_large_stack`], when nobody uses it.
-static LARGE: Mutex<Cs, Cell<Option<thread::ThreadSpawner>>> = Mutex::new(Cell::new(None));
+#[cfg(feature = "lab")]
+static LARGE: Mutex<Cs, Cell<Option<esp_rtos::thread::ThreadSpawner>>> = Mutex::new(Cell::new(None));
 
 /// Forgets how much of the large stack was used before.
 #[cfg(feature = "lab")]
@@ -74,7 +91,10 @@ pub fn repaint_large() {
 
 /// Runs `f` on a stack of 192 KB in PSRAM and waits for it, with everything
 /// else on this executor. For things that are done once.
+#[cfg(feature = "lab")]
 pub fn with_large_stack(f: impl FnOnce() + Send + 'static) {
+    use esp_hal::system::Cpu;
+    use esp_rtos::thread;
     let spawner = LARGE.lock(Cell::take).unwrap_or_else(|| {
         // SAFETY: the stack consists of bytes that need not be initialised.
         let stack = unsafe { psram::<thread::Stack<{ 192 * 1024 }>>().assume_init_mut() };
@@ -94,12 +114,13 @@ struct Painted {
     start: usize,
     size: usize,
 }
-static STACKS: Mutex<Cs, Cell<[Option<Painted>; 5]>> = Mutex::new(Cell::new([None; 5]));
+static STACKS: Mutex<Cs, Cell<[Option<Painted>; 7]>> = Mutex::new(Cell::new([None; 7]));
 
 fn note(p: Painted) {
     STACKS.lock(|s| {
         let mut all = s.get();
-        if let Some(free) = all.iter_mut().find(|s| s.is_none()) {
+        // The same thread again, or a new one.
+        if let Some(free) = all.iter_mut().find(|s| s.is_none_or(|s| s.name == p.name)) {
             *free = Some(p);
         }
         s.set(all);
@@ -115,6 +136,11 @@ pub fn paint<T>(name: &'static str, stack: &mut T) {
 
 /// Paints the rest of the stack that we are on, which is the main stack of
 /// core 0: all internal memory that nothing else was given.
+///
+/// Must have a frame of its own. Inlined into `main`, whose frame is larger
+/// than 512 bytes, it painted over the variables of `main`, and whether the
+/// device started depended on where the compiler had put them.
+#[inline(never)]
 pub fn paint_main() {
     unsafe extern "C" {
         static mut _stack_end_cpu0: u8;

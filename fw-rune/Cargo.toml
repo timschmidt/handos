@@ -1,0 +1,29 @@
+# The second flash image: see src/main.rs.
+[workspace]
+
+[package]
+name = "handos-rune"
+description = "Rune for HandOS on the LilyGO T-Deck Pro, as an image of its own"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[[bin]]
+name = "handos-rune"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+hand-rune = { path = "../crates/hand-rune", default-features = false, features = ["fmt"] }
+hand-rune-abi = { path = "../crates/hand-rune-abi" }
+rlsf = { version = "0.2.3", default-features = false }
+
+[profile.release]
+# 3 MB is little for a compiler.
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+debug = "line-tables-only"
+panic = "abort"

@@ -15,3 +15,21 @@ Rules for everyone who changes this repository, people and agents alike. The pla
 - **Disk:** use the shared `target` folders, never a private one. Scratch files go into a subfolder of your own, and you delete them by name, not by pattern. Delete downloads, captures and scratch files when done. Never delete what you did not make.
 - **Git:** only the coordinator commits and pushes.
 - **Report** what was done, how it was checked, and what is not known or not finished.
+
+## Firmware
+
+It needs the Xtensa toolchain 1.100 (`espup`), with its `LIBCLANG_PATH` and `PATH` set as `espup` says, and `espflash`. HandOS and the Rune image are built and installed together; other versions refuse each other.
+
+```sh
+(cd fw && cargo build --release)
+(cd fw-rune && cargo build --release)          # lands in fw/target too
+B=fw/target/xtensa-esp32s3-none-elf/release
+python3 tools/check_stack.py xtensa-esp32s3-elf-objdump $B/handos
+python3 tools/check_atomics.py xtensa-esp32s3-elf-objdump $B/handos-rune none
+python3 tools/rune_image.py xtensa-esp32s3-elf-objcopy $B/handos-rune rune.bin
+espflash write-bin --chip esp32s3 0x810000 rune.bin
+espflash flash --chip esp32s3 -s 16mb -m dio -f 80mhz --partition-table fw/partitions.csv $B/handos
+```
+
+- Every firmware for this board must set the charger's limits first (`fw/src/charge.rs`): the charger's own are too high for the battery.
+- `python3 tools/bench.py do state probe` asks the device; `shot FILE` fetches its screen.

@@ -3,7 +3,7 @@
 use crate::memory;
 use core::hint::black_box;
 use embassy_time::Instant;
-use esp_hal::{peripherals::SHA, rng::Rng, sha::Sha};
+use esp_hal::rng::Rng;
 use esp_println::println;
 use hand_map::{draw, format};
 use hand_rns::stamp::{LinkKeys, LinkSearch, Search, Sha256, Software, Work};
@@ -13,7 +13,7 @@ use hand_vault::{Block, kdf::Cost, lock};
 /// What HANDOS_MAP named at build time, else nothing.
 const MAP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/test.hmap"));
 
-struct Dice;
+pub struct Dice;
 
 impl hand_rns::Random for Dice {
     fn fill(&mut self, out: &mut [u8]) {
@@ -26,31 +26,6 @@ impl hand_vault::Random for Dice {
         // Good enough for a stopwatch, not for a real code.
         Rng::new().read(out);
         Ok(())
-    }
-}
-
-/// The chip's own SHA-256.
-struct Unit;
-
-impl Sha256 for Unit {
-    #[inline(always)]
-    fn compress(&mut self, state: &mut [u32; 8], block: &[u8; 64]) {
-        let r = SHA::regs();
-        // SAFETY: plain numbers. The unit takes them in the byte order of
-        // the message, and so does it with the state.
-        unsafe {
-            for (h, s) in r.h_mem_iter().zip(state.iter()) {
-                h.write(|w| w.bits(s.swap_bytes()));
-            }
-            for (m, b) in r.m_mem_iter().zip(block.as_chunks::<4>().0) {
-                m.write(|w| w.bits(u32::from_le_bytes(*b)));
-            }
-            r.continue_().write(|w| w.bits(1));
-        }
-        while r.busy().read().bits() != 0 {}
-        for (s, h) in state.iter_mut().zip(r.h_mem_iter()) {
-            *s = h.read().bits().swap_bytes();
-        }
     }
 }
 
@@ -109,17 +84,15 @@ fn rate(name: &str, sha: &mut impl Sha256) {
 }
 
 fn sha() {
-    // SAFETY: nobody else uses the unit; this switches it on.
-    let _on = Sha::new(unsafe { SHA::steal() });
-    // SAFETY: as above. 2 is SHA-256.
-    SHA::regs().mode().write(|w| unsafe { w.bits(2) });
+    let Ok(mut unit) = crate::sha::UNIT.try_lock() else { return println!("hand_error the unit is in use") };
+    let Some(unit) = unit.as_mut() else { return };
     let (mut a, mut b) = ([0x0123_4567; 8], [0x0123_4567; 8]);
     let block = core::array::from_fn(|i| i as u8);
     Software.compress(&mut a, &block);
-    Unit.compress(&mut b, &block);
+    unit.compress(&mut b, &block);
     println!("hand_measure unit_agrees={}", a == b);
     rate("sha256_software", &mut Software);
-    rate("sha256_unit", &mut Unit);
+    rate("sha256_unit", unit);
 }
 
 fn curve() {
