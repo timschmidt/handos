@@ -146,7 +146,8 @@ async fn check() -> Result<&'static File, State> {
     if !file.head.fits() {
         return Err(State::Version);
     }
-    if file.head.stack as usize > STACK || (file.ram as usize).saturating_add(file.head.heap as usize) > TOP - RAM - 64 {
+    if file.head.stack as usize > STACK || (file.ram as usize).saturating_add(file.head.heap as usize) > TOP - RAM - 64
+    {
         return Err(State::Size);
     }
     if CHECKED.lock(Cell::get) {
