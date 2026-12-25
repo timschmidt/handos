@@ -96,6 +96,7 @@ strings! {
 
     // Find
     all_apps: &'static str = "All apps",
+    apps_word: &'static str = "Apps",
     find_hint: &'static str = "Name, word or place",
     nothing_found: &'static str = "Nothing found",
     contacts: &'static str = "Contacts",

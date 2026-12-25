@@ -58,7 +58,18 @@ struct Around<'a> {
 }
 
 /// A page that asks for a code: the pad for a PIN, a field for a passphrase.
+/// While a program from someone else is still ending, it takes none.
 fn ask(ui: &mut Ui<'_>, cx: &Cx<'_>, style: LockStyle, t: &mut Typed, a: &Around<'_>) -> Act {
+    let held = cx.sys.stranger_runs();
+    let wait = Around { line: cx.s.one_moment, off: Some(cx.s.one_moment), ..*a };
+    let act = ask_for(ui, cx, style, t, if held { &wait } else { a });
+    if held {
+        t.clear();
+    }
+    if held && act == Act::Accept { Act::None } else { act }
+}
+
+fn ask_for(ui: &mut Ui<'_>, cx: &Cx<'_>, style: LockStyle, t: &mut Typed, a: &Around<'_>) -> Act {
     ui.c.image(112, 16, &icons::LOCK, Ink::Black);
     ui.c.text_centre(120, 42, a.head, &HEAD, Ink::Black);
     let mut enter = Button::new(a.word).enter();

@@ -2,7 +2,7 @@
 
 Rune apps run in an image of their own, on a thread of their own. This file says what crosses the border, and what each side may rely on. The code is in `crates/hand-rune-abi`, which both sides use; where this file and the code differ, one of them has a defect.
 
-**Version 1.0.** One number, `VERSION`: the upper 16 bits change when an old partner would misunderstand something, the lower 16 bits when something is added. Each side checks the upper half of the other's.
+**Version 2.0.** (1.0 counted instructions in RUN instead of milliseconds.) One number, `VERSION`: the upper 16 bits change when an old partner would misunderstand something, the lower 16 bits when something is added. Each side checks the upper half of the other's.
 
 ## Rules
 
@@ -32,11 +32,13 @@ The Rune image begins with a `Header` (32-bit fields, little endian, in this ord
 | `clock() -> i64` | seconds since 1970 in the owner's time zone |
 | `wait(ms: u32)` | sleeps until there is news for Rune, at most `ms`; earlier news counts |
 | `wake()` | wakes the task that reads the link |
-| `give_way()` | called every millisecond or so while Rune compiles or a program runs; HandOS may hold it up there, for instance while somebody scrolls |
+| `give_way()` | called about every 1024 instructions and every 64 pieces of memory, sooner if these take long, while Rune compiles or a program runs; HandOS may hold it up there, for instance while somebody scrolls. That time does not count for the limits |
 
 HandOS prepares the link, then starts the thread. Rune sends READY.
 
-**Starting again.** When `Session` says `Dead`: end the thread, wipe the heap block (`Session::buried` afterwards), prepare a new link and session, start the thread. Nothing else in HandOS is affected.
+**Starting again.** When `Session` says `Dead`: end the thread, wipe its memory, prepare a new link, which may lie in the same words, and give it to `Session::buried`. The buffers of the session stay. The new thread may start before or after `buried`, but only after the new link is made. Both rings are empty then, so nothing of the old Rune is read. Nothing else in HandOS is affected.
+
+If there is no Rune at all, `Session::give_up` ends the run at once with a sentence of HandOS's.
 
 **A panic on the device** cannot be caught. The image's panic handler calls `hand_rune::last_words`, which sends PROBLEM with the place in the program and ENDED, and then waits for ever. HandOS starts the image again.
 
@@ -86,7 +88,7 @@ All begin with `u32` run, the number of this start. Messages of another run are 
 
 | Kind | Name | Content after the run |
 |---|---|---|
-| 1 | RUN | `u8` purpose (0 open, 1 wake, 2 only check, 3 line), `u32` bytes of memory, `u32` instructions until SLOW, `u32` until the end, `u64` seed, `bool` 24 hours, bytes state, text file name, text source, text line |
+| 1 | RUN | `u8` purpose (0 open, 1 wake, 2 only check, 3 line), `u32` bytes of memory, `u32` ms of work until SLOW, `u32` ms until the end, `u64` seed, `bool` 24 hours, bytes state, text file name, text source, text line |
 | 2 | EVENT | `u32` shape, `u32` number, `u8` act and its content |
 | 3 | REPLY | `u32` number of the call, a value: always `Ok` or `Err` with a sentence |
 | 4 | SHOWN | the last page is on the screen |
@@ -139,10 +141,12 @@ Drawing steps, `i16` coordinates in a field of 240 Ã— 264: 0 rectangle x y w h Â
 1. HandOS sends RUN. Rune compiles: PROBLEM for each error and warning, then COMPILED, or ENDED.
 2. `start()` or the saved state, then PAGE.
 3. EVENT, REPLY and timers call handlers; then a new PAGE. STATE follows a second after the last change, at the latest after ten.
-4. CLOSE: STATE, ENDED. Or word 8 of the link: ENDED, without saving. Rune looks at it every 1024 instructions.
+4. CLOSE: STATE, ENDED. Or word 8 of the link: ENDED, without saving. Rune looks at it as often as it calls `give_way`, also while compiling.
 5. An error in the program: PROBLEM, ENDED with false.
 
 If ENDED does not come within three seconds after CLOSE, `Session` stops the run; if that does not help within another three, Rune is dead.
+
+**Limits.** The time that one handler works is measured with `now`: 5 seconds until SLOW and 40 until the end, on every machine. Waiting for HandOS counts almost nothing, `give_way` nothing. Compiling has the same limits. When a limit is reached, for time, memory or depth, the program is condemned: Rune refuses every further instruction. Some of Rune's own functions go on after an error, such as `sort_by`; without that rule a program that nests them would hardly end.
 
 **The console** starts a run with purpose 3: the app's source and kept state, and an expression as line, where `s` is the state. The result comes as one PRINT, errors in the expression as PROBLEM with the file name `>`. Nothing is kept, and both sides refuse every function that changes or shows something.
 

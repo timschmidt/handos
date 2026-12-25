@@ -611,8 +611,8 @@
  {
   "id": "r02-new-project",
   "group": "Rune",
-  "note": "A new project. A name and a shape to start from; every template runs as it is. A name nobody typed is taken from the template.",
-  "black": 0.135,
+  "note": "A new project. A name and a shape to start from; every template runs as it is. A name nobody typed is taken from the template; it is marked, so the first letter replaces it.",
+  "black": 0.139,
   "grey": false
  },
  {

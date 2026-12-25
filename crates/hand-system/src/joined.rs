@@ -11,12 +11,12 @@ use crate::map::Map;
 use crate::organiser::Organiser;
 use crate::reader::Reader;
 use crate::remote::Remote;
+use crate::rune::Desk;
 use crate::ssh;
 use crate::talk::{Talk, parse_key};
 use core::fmt::{self, Write as _};
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use embedded_storage_async::nor_flash::NorFlash;
-use hand_apps::MapForRune;
 use hand_apps::services::*;
 use hand_apps::strings::Strings;
 use hand_fs::{BlockDevice, Volume};
@@ -38,6 +38,7 @@ pub struct Joined<'m, F: NorFlash, R> {
     pub reader: Reader<'m>,
     pub gallery: Gallery<'m>,
     pub dictaphone: Dictaphone<'m>,
+    pub rune: &'static mut Desk,
     pub rest: R,
     pub words: &'static Strings,
     /// Milliseconds since the start.
@@ -86,6 +87,7 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
         reader: Reader<'m>,
         gallery: Gallery<'m>,
         dictaphone: Dictaphone<'m>,
+        rune: &'static mut Desk,
         rest: R,
         words: &'static Strings,
     ) -> Self {
@@ -100,6 +102,7 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
             reader,
             gallery,
             dictaphone,
+            rune,
             rest,
             words,
             ms: 0,
@@ -116,7 +119,10 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
         }
         let rested = |since: Option<u64>| since.is_some_and(|t| self.ms.saturating_sub(t) >= REST_MS);
         if rested(self.kept.hosts_since) || rested(self.kept.settings_since) {
-            self.keep();
+            self.keep_settings();
+            return Work::More;
+        }
+        if self.rune.work(&mut self.organiser) {
             return Work::More;
         }
         self.organiser.work()
@@ -179,12 +185,18 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
         self.talk.set_name(&self.rest.mesh_name());
         self.console.hosts = self.kept.hosts.load();
         self.reader.set_whole_card(self.rest.pref(Pref::BooksAnywhere) != 0);
+        self.rune.load(&mut self.organiser);
     }
 
-    /// Writes down settings and hosts now. Call it, and
+    /// Writes down settings, hosts and programs now. Call it, and
     /// [`Organiser::save`](crate::organiser::Organiser::save), before the
     /// device sleeps or switches off.
     pub fn keep(&mut self) {
+        self.rune.keep(&mut self.organiser);
+        self.keep_settings();
+    }
+
+    fn keep_settings(&mut self) {
         let k = &mut self.kept;
         let mut failed = k.settings_since.take().is_some() && k.settings.save(&self.rest).is_err();
         k.hosts_since = None;
@@ -204,13 +216,17 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
         self.second = utc.rem_euclid(60) as u8;
         self.organiser.set_time(utc, zone, ms);
         self.keeper.set_time(utc, ms);
+        self.rune.set_time(ms);
     }
 
-    /// Compares the code that was typed, if [`Keeper::waits`]. This takes a
+    /// Compares the code that was typed, if [`Joined::code_waits`]. This takes a
     /// second or two and [`Keeper::blocks`] of memory, which are wiped. The
     /// screens must hear [`Notice::Changed`](hand_apps::Notice::Changed)
     /// afterwards.
     pub fn check_code(&mut self, memory: &mut [Block]) {
+        if self.stranger_runs() {
+            return;
+        }
         let erase = self.rest.pref(Pref::EraseVault) != 0;
         self.keeper.work(&mut self.organiser, erase, memory);
     }
@@ -382,38 +398,6 @@ forward!(talk: MeshNet {
     trace(i: usize);
 });
 
-forward!(rest: Programs {
-    &programs() -> usize;
-    &program(i: usize) -> Option<Program>;
-    &program_by(id: u32) -> Option<Program>;
-    create_program(name: &str, source: &str) -> Option<u32>;
-    duplicate_program(id: u32) -> Option<u32>;
-    trash_program(id: u32);
-    restore_program();
-    dress_program(id: u32, name: &str, icon: Option<Icon>, category: u8);
-    set_in_launcher(id: u32, on: bool);
-    adopt_program(id: u32);
-    &version_of(id: u32, i: usize) -> Option<(Moment, u32)>;
-    restore_version(id: u32, i: usize);
-    &access(id: u32, i: usize) -> Option<Access>;
-    set_access(id: u32, i: usize, on: bool);
-    &needs(id: u32) -> Takes;
-    &parcel() -> Option<Parcel>;
-    keep_parcel(keep: bool);
-    edit_program(id: u32) -> bool;
-    workshop(f: &mut dyn FnMut(&mut Workshop<'static>));
-    run_program(id: u32, edited: bool) -> bool;
-    close_program();
-    &progress() -> (u32, RunState);
-    &report() -> Option<&Report>;
-    clear_output();
-    work_out(id: u32, line: &str) -> bool;
-    = fn stage(&mut self, f: Play<'_>) {
-        // Whatever runs programs has no maps; they are here.
-        let map = &self.map;
-        self.rest.stage(&mut |session, view, services, _| f(session, view, services, &mut MapForRune(map)));
-    }
-});
 forward!(rest: Device {
     &now() -> DateTime;
     &knows_time() -> bool;
@@ -502,7 +486,6 @@ forward!(rest: Settings {
 });
 forward!(keeper: Vault {
     &lock_style() -> LockStyle;
-    try_code(l: Lock, code: &str);
     &check() -> Check;
     end_check();
     &tries() -> Tries;
@@ -516,7 +499,13 @@ forward!(keeper: Vault {
     secret_draft(what: Piece) -> Option<&mut dyn TextBuf>;
     drop_draft();
     make_password(r: &Recipe) -> Str<108>;
-    = fn is_open(&self, l: Lock) -> bool {
+    = fn try_code(&mut self, l: Lock, code: &str) {
+        // The screens do not ask then; this is for the one that forgets it.
+        if !self.stranger_runs() {
+            self.keeper.try_code(l, code);
+        }
+    }
+    fn is_open(&self, l: Lock) -> bool {
         self.keeper.is_open(l) && (l != Lock::Notes || !self.organiser.is_locked())
     }
     fn close(&mut self, l: Lock) {

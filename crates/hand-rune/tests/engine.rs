@@ -354,6 +354,31 @@ fn other_ends_in_the_depth() {
     });
 }
 
+/// An error of the program itself condemns nothing, and Rune's sort goes on
+/// after it: here for many minutes. It can be closed, and it ends by time.
+#[test]
+fn errors_that_multiply() {
+    let source = through(THROUGH[0], "if n == 14 { [][1]; }");
+    let mut limits = usual(Purpose::Open);
+    limits.slow_after = 300;
+    with(Hand::trusting(), |s| {
+        for (stop_after, want) in [(u32::MAX, Phase::Ended), (1000, Phase::Failed)] {
+            limits.stop_after = stop_after;
+            s.start_as(&limits, &source, Hand::all(), Origin::Own).unwrap();
+            assert!(s.until(|s| s.text().contains("Go")));
+            s.session.event(Act::Button(0));
+            assert!(s.until(|s| s.session.phase() == Phase::Slow));
+            if want == Phase::Ended {
+                let now = s.now();
+                s.session.close(now);
+            }
+            // Closing waits three seconds for the state.
+            assert!(s.until_within(4500, |s| s.is_over()));
+            assert_eq!(s.session.phase(), want, "{:?}", s.hand.problems);
+        }
+    });
+}
+
 #[test]
 fn a_missing_function_is_named() {
     let p = problem("pub fn main() {\n    (0..5).iter().last()\n}");

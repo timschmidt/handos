@@ -10,6 +10,8 @@
 //! or when [`Organiser::save`] is called. So a power cut loses the last
 //! second. Everything else is stored before the call returns.
 
+mod apps;
+
 use crate::sheet::{Sheet, TEXTS};
 use crate::{Work, finish};
 use core::cell::RefCell;
@@ -272,6 +274,7 @@ struct Inner<'m, F> {
     /// The trash and the day when it was last looked through for what is too
     /// old.
     swept: Option<(u32, u32)>,
+    walk: Option<apps::Walk>,
 }
 
 /// See the [module's](self) description.
@@ -349,9 +352,9 @@ fn texts_of(kind: Kind, content: &[u8]) -> Option<[&str; TEXTS]> {
     Some(t)
 }
 
-/// The record in `content` with the sheet's texts, in `buf`.
-fn with_texts<'b>(kind: Kind, content: &[u8], sheet: &Sheet<'_>, buf: &'b mut [u8]) -> Result<&'b [u8], Error> {
-    let t: [&str; TEXTS] = core::array::from_fn(|i| sheet.get(i));
+/// The record in `content` with other texts, ordered as in [`texts_of`], in
+/// `buf`.
+fn with_texts<'b>(kind: Kind, content: &[u8], t: [&str; TEXTS], buf: &'b mut [u8]) -> Result<&'b [u8], Error> {
     Ok(match kind {
         Kind::EVENT => {
             let e = record::Event::decode(content)?;
@@ -536,6 +539,7 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
             tidy: true,
             wipe_at: 0,
             swept: None,
+            walk: None,
         };
         inner.read_names();
         Ok((Self(RefCell::new(inner)), report))
@@ -660,16 +664,16 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         (s.search.find, s.search.len) = (None, 0);
     }
 
-    // -- the vault's records --------------------------------------------------
+    // -- records of other parts -------------------------------------------------
 
-    /// Each entry of the vault: its id and the start of the record, which is
-    /// all that a list needs.
-    pub(crate) fn each_sealed(&self, mut f: impl FnMut(u32, &[u8])) {
+    /// Each record of this kind that is not in the trash: its id and its
+    /// start, which is all that a list needs.
+    fn each(&self, kind: Kind, mut f: impl FnMut(u32, &[u8])) {
         let s = &mut *self.0.borrow_mut();
         let mut n = 0;
         while let Some(l) = s.store.nth(n) {
             n += 1;
-            if !l.record || l.deleted || l.kind != SEALED {
+            if !l.record || l.deleted || l.kind != kind {
                 continue;
             }
             if let Ok((_, start, _)) = finish(s.store.peek(l.id, &mut s.page)) {
@@ -678,24 +682,37 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         }
     }
 
-    /// A whole record of the vault.
-    pub(crate) fn sealed<T>(&self, id: u32, f: impl FnOnce(&[u8]) -> T) -> Option<T> {
+    /// A whole record of this kind.
+    fn whole<T>(&self, kind: Kind, id: u32, f: impl FnOnce(&[u8]) -> T) -> Option<T> {
         let s = &mut *self.0.borrow_mut();
         let (meta, content) = finish(s.store.read(id, s.read)).ok()?;
-        (meta.kind == SEALED).then(|| f(content))
+        (meta.kind == kind).then(|| f(content))
     }
 
     /// Stores what `write` puts into its argument, as a new record for 0.
     /// Returns the id.
-    pub(crate) fn put_sealed(&mut self, id: u32, write: impl FnOnce(&mut [u8]) -> Option<usize>) -> Option<u32> {
+    fn put(&mut self, kind: Kind, id: u32, write: impl FnOnce(&mut [u8]) -> Option<usize>) -> Option<u32> {
         let s = self.0.get_mut();
         let len = write(&mut s.write[..])?;
-        let (class, content) = (Class::new(SEALED), s.write.get(..len)?);
+        let (class, content) = (Class::new(kind), s.write.get(..len)?);
         let done = match id {
             0 => finish(s.store.add(class, content, &mut s.writer)),
             id => finish(s.store.put(id, class, content, &mut s.writer)).map(|()| id),
         };
         s.note(done)
+    }
+
+    /// Each entry of the vault.
+    pub(crate) fn each_sealed(&self, f: impl FnMut(u32, &[u8])) {
+        self.each(SEALED, f);
+    }
+
+    pub(crate) fn sealed<T>(&self, id: u32, f: impl FnOnce(&[u8]) -> T) -> Option<T> {
+        self.whole(SEALED, id, f)
+    }
+
+    pub(crate) fn put_sealed(&mut self, id: u32, write: impl FnOnce(&mut [u8]) -> Option<usize>) -> Option<u32> {
+        self.put(SEALED, id, write)
     }
 
     /// The trash is no place for secrets: this deletes for good, and only
@@ -826,7 +843,8 @@ impl<F: NorFlash> Inner<'_, F> {
         let Some(o) = self.open.filter(|o| o.stored != self.sheet.edits) else { return };
         let done = (|| {
             let (meta, content) = finish(self.store.read(o.id, self.read))?;
-            let new = with_texts(o.kind, content, &self.sheet, self.write)?;
+            let texts = core::array::from_fn(|i| self.sheet.get(i));
+            let new = with_texts(o.kind, content, texts, self.write)?;
             finish(self.store.put(o.id, class_of(&meta), new, &mut self.writer))
         })();
         self.open = Some(match done {

@@ -5,7 +5,7 @@ use super::Id;
 use super::launcher::LookUp;
 use super::rune::{follow, run};
 use crate::screen::{Cx, Message, Nav, Notice, Resume, Screen};
-use crate::services::RunState;
+use crate::services::{RunState, Standing};
 use crate::workshop::{Flaw, Keyed, Look, Workshop, draw_line, draw_zigzag};
 use hand_edit::{Find, symbol};
 use hand_ui::font::{SMALL, SMALL_BOLD, TERM5, TERM6, UI, UI_BOLD};
@@ -37,6 +37,7 @@ mod command {
     pub const SIDEWAYS: u16 = 7;
     /// Only for an app from someone else.
     pub const ADOPT: u16 = 8;
+    pub const ADD: u16 = 9;
 }
 
 /// Finding and replacing, above the command bar.
@@ -464,7 +465,13 @@ impl Screen for Code {
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
         let s = cx.s;
         m.item(s.run, 'R', command::RUN).item(s.output, 'O', command::OUTPUT);
-        m.item(s.next_error, 'E', command::NEXT_ERROR).group();
+        // It ran, so there is no next error; and it is worth keeping.
+        let p = cx.sys.program_by(self.id).unwrap_or_default();
+        if p.standing == Standing::Runs && !p.script && !p.in_launcher && !p.foreign {
+            m.item(s.add_to_launcher, 'P', command::ADD).group();
+        } else {
+            m.item(s.next_error, 'E', command::NEXT_ERROR).group();
+        }
         m.item(s.find_replace, 'F', command::FIND).item(s.go_to_function, 'G', command::GO_TO);
         m.item(s.look_up_word, 'L', command::LOOK_UP).group();
         // One's own programs need no such line, and eight are the most.
@@ -481,6 +488,7 @@ impl Screen for Code {
         match m {
             Message::Command(command::RUN) => return self.start(cx),
             Message::Command(command::OUTPUT) => return Nav::Go(Id::Output, self.id),
+            Message::Command(command::ADD) => return Nav::Go(Id::AddApp, self.id),
             Message::Command(command::NEXT_ERROR) => {
                 if with(cx, Workshop::next_flaw) == Some(false) {
                     cx.toast(s.no_errors);

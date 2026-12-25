@@ -99,6 +99,8 @@ pub trait Programs {
     fn programs(&self) -> usize;
     fn program(&self, i: usize) -> Option<Program>;
     fn program_by(&self, id: u32) -> Option<Program>;
+    /// What its first page is called in the source, if that is plain to see.
+    fn title_of(&mut self, id: u32) -> Option<Str<24>>;
     /// `None` when there is no room for another one.
     fn create_program(&mut self, name: &str, source: &str) -> Option<u32>;
     fn duplicate_program(&mut self, id: u32) -> Option<u32>;
@@ -145,4 +147,14 @@ pub trait Programs {
     /// Works out one line with the state of the program; line and answer go
     /// to the report. False if this cannot be done now.
     fn work_out(&mut self, id: u32, line: &str) -> bool;
+
+    /// A program from someone else runs, or still ends. Until then nobody may
+    /// be asked for the PIN: what is on the screen could be the program's.
+    fn stranger_runs(&self) -> bool;
+    /// What is on the clipboard now, for programs that may read it; `None`
+    /// for a password.
+    fn share_clip(&mut self, text: Option<&str>);
+    /// Calls `f` with what a program has copied, or with `None` if the
+    /// clipboard has to be wiped. Not at all if there is nothing new.
+    fn clip_news(&mut self, f: &mut dyn FnMut(Option<&str>));
 }

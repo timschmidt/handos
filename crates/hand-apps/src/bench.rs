@@ -24,6 +24,7 @@ const CHANGES: usize = 4 * 1024;
 const RING: usize = words(RING_WORDS);
 const PRINTED: usize = 128;
 const TALKS: usize = 6;
+const NO_RUNE: &str = "Rune itself does not answer any more";
 
 /// Some 480 KB.
 pub struct Memory {
@@ -253,6 +254,9 @@ pub struct Bench {
     pub session: Session<'static>,
     pub view: AppView,
     pub report: Report,
+    ring: &'static [AtomicU32],
+    /// Rune has reported a defect of its own, and nothing was started since.
+    broken: bool,
     ran: &'static mut [u8],
     ran_len: usize,
     /// The program that was started last.
@@ -268,7 +272,7 @@ impl Bench {
         let [inbox, outbox, page] = &mut m.buffers;
         let session = Session::new(Link::create(ring)?, inbox, outbox, page);
         let (view, report) = (AppView::default(), Report::default());
-        Some((Self { shop, session, view, report, ran: &mut m.ran, ran_len: 0, id: 0 }, ring))
+        Some((Self { shop, session, view, report, ring, broken: false, ran: &mut m.ran, ran_len: 0, id: 0 }, ring))
     }
 
     /// The text for the next start, in as many parts as it comes.
@@ -315,6 +319,7 @@ impl Bench {
         if !self.is_free() {
             return false;
         }
+        self.broken = false;
         self.report.asked = s.line.map(Into::into);
         if s.line.is_none() {
             self.report.begin();
@@ -337,12 +342,34 @@ impl Bench {
         if self.session.phase() != before && self.session.phase() == Phase::Failed {
             let source = self.ran.get(..self.ran_len).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("");
             self.report.quote(source);
+            self.broken |= self.report.failure.is_some_and(|f| f.trouble == Trouble::Defect);
         }
         if before != Phase::Dead && self.session.phase() == Phase::Dead {
-            let text = "Rune itself does not answer any more".into();
+            let text = NO_RUNE.into();
             self.report.failure = Some(Failure { trouble: Trouble::Defect, text, ..Failure::default() });
         }
         seen || self.session.phase() != before
+    }
+
+    /// Rune does not answer any more, or has reported a defect of its own:
+    /// it has to be replaced, with [`Bench::bury`] in between. After a defect
+    /// this may also wait for the next start.
+    #[must_use]
+    pub fn is_dead(&self) -> bool {
+        self.broken || self.session.phase() == Phase::Dead
+    }
+
+    /// The old Rune has ended and its memory is wiped. A new one may join the
+    /// same link after this. Right also when Rune has ended without a word:
+    /// a program that still ran has failed then.
+    pub fn bury(&mut self, services: Lend<'_>) {
+        if self.session.phase() != Phase::Dead {
+            services(&mut self.report, &mut |v| self.session.give_up(v, NO_RUNE));
+        }
+        self.broken = false;
+        // The session keeps nothing of the link but its place.
+        let Some(link) = Link::create(self.ring) else { return };
+        services(&mut self.report, &mut |v| self.session.buried(v, link));
     }
 
     /// The program that was started last, and what came of it.

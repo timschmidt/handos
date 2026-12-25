@@ -131,6 +131,8 @@ pub struct Shell {
     recents: usize,
     /// When a copied password is forgotten, unless something else was copied.
     forget_clip: Option<(u64, u32)>,
+    /// The copy that programs know of.
+    shared: u32,
     /// The screen on top, also while it is borrowed.
     app: Option<usize>,
     strings: &'static Strings,
@@ -174,6 +176,7 @@ impl Shell {
             recent: [Recent { app: 0, place: Str::new(), entry }; RECENT],
             recents: 0,
             forget_clip: None,
+            shared: 0,
             app: launcher::app_of(id, 0),
             strings: &EN,
             wake: None,
@@ -271,6 +274,22 @@ impl Shell {
         self.tools.forget_steps();
     }
 
+    /// The clipboard goes both ways between the screens and the programs in
+    /// Rune, but never a password.
+    fn trade(&mut self, sys: &mut dyn System) {
+        let tools = &mut self.tools;
+        // First what they left: it may be the order to wipe it.
+        sys.clip_news(&mut |text| match text {
+            Some(t) => _ = tools.copy(t),
+            None => tools.forget_clip(),
+        });
+        if self.shared != tools.copies() {
+            self.shared = tools.copies();
+            let secret = self.forget_clip.is_some_and(|f| f.1 == self.shared);
+            sys.share_clip((!secret).then_some(&*tools.clip));
+        }
+    }
+
     // -- events ---------------------------------------------------------------
 
     /// A key switch went down or up.
@@ -279,6 +298,7 @@ impl Shell {
         self.dirty = true;
         self.used = now;
         self.obey(sys);
+        self.trade(sys);
         for p in self.keyboard.switch(s, down, now, self.mode()) {
             self.press(sys, p, now);
         }
@@ -290,6 +310,7 @@ impl Shell {
             self.used = now;
         }
         self.obey(sys);
+        self.trade(sys);
         for g in self.touch.report(now, fingers) {
             self.gesture(sys, g, now);
         }
@@ -298,6 +319,7 @@ impl Shell {
     /// The time named by [`Shell::due`] has come.
     pub fn tick(&mut self, sys: &mut dyn System, now: u64) {
         self.obey(sys);
+        self.trade(sys);
         self.idle(sys, now);
         for p in self.keyboard.poll(now, self.mode()) {
             self.press(sys, p, now);
@@ -336,6 +358,7 @@ impl Shell {
     /// Something happened outside.
     pub fn notify(&mut self, sys: &mut dyn System, n: Notice, now: u64) {
         self.dirty = true;
+        self.trade(sys);
         let alone = self.top.screen.get().is_alone();
         match n {
             Notice::Alarm => {
@@ -388,6 +411,7 @@ impl Shell {
     /// A key press, after the [`Keyboard`].
     pub fn press(&mut self, sys: &mut dyn System, p: Press, now: u64) {
         self.dirty = true;
+        self.trade(sys);
         let alone = self.active().screen.get().is_alone();
         match p.key {
             Key::Lock if self.top.id != Id::Lock => {

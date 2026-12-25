@@ -1326,6 +1326,7 @@ dependencies = [
  "hand-otp",
  "hand-pim",
  "hand-recorder",
+ "hand-rune-abi",
  "hand-settings",
  "hand-sim",
  "hand-ssh",

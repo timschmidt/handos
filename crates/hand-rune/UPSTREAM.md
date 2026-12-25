@@ -1,0 +1,8 @@
+# For Rune's authors
+
+Found at commit 01004d6 of rune-rs/rune. Nothing of this has been sent to anyone. HandOS works around all of it, as said below.
+
+1. **`Vec::sort_by` and `Vec::sort` go on after an error** (`modules/vec.rs`). The comparison keeps the first error, answers `Equal`, and the sort compares the rest. If the closure sorts again, the work multiplies with each level: with three items and the limit of 32 nested executions, about 3^32 comparisons that all fail. `String::split_once` with a closure has the same pattern (`modules/string.rs`). *Proposal:* a sort whose comparison can fail and that stops at the first error, for instance `Vec::try_sort_by` in `runtime/vec.rs` with `FnMut(&Value, &Value) -> Result<Ordering, VmError>`. *HandOS:* after the first refusal for time, memory or depth, no instruction is allowed any more. An error of the program itself can still multiply, until the time is over; the owner can end it at any moment.
+2. **The place is lost when a nested execution runs out of its budget.** `VmOutcome::Limited` becomes a `VmError` without `VmError::with_vm`, so the locations begin with the caller. *Proposal:* push the locations of the inner machine before the conversion in `vm_execution.rs`. *HandOS* shows the line of the call.
+3. **`MAX_EXECUTION_DEPTH` and `MAX_VALUE_DEPTH` are constants** (32 and 64), measured for the stack of a PC. A device with 64 KB needs less. *Proposal:* options, or a hook that is asked. *HandOS* looks at the stack pointer at every permit.
+4. **The first instruction of a function has no debug information**, so an error there has no place. *HandOS* takes the next one of the same function.

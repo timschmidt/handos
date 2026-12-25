@@ -210,6 +210,8 @@ def field(c, x, y, w, text, focus=False, h=24, ph=None, sel=None):
     ty = y + (h - 9) // 2
     if text:
         ex = c.text(x + 7, ty, text, "ui", w=w - 14)
+        if sel:
+            c.invert(x + 7, ty - 3, ex - x - 7, 15)
     else:
         ex = x + 7
         if ph:
@@ -219,7 +221,7 @@ def field(c, x, y, w, text, focus=False, h=24, ph=None, sel=None):
                 for i in range(ex, x + w - 3):
                     if (i + j) % 2:
                         c.im.putpixel((i, j), Wh)
-    if focus:
+    if focus and not sel:
         c.rect(ex + 1, ty - 3, 2, 15)
 
 

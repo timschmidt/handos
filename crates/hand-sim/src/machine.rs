@@ -12,9 +12,11 @@ use crate::rune::Engine;
 use crate::ssh::Carrier;
 use crate::village::HERE;
 use hand_apps::fake::Fake;
+use hand_apps::fake::rune::Far;
 use hand_apps::scenes::Stage;
 use hand_apps::services::{
-    Books, Console as _, DateTime, Fix, Host, HostState, LatLon, Link, Maps as _, Moment, Settings as _, System,
+    Books, Console as _, DateTime, Fix, Host, HostState, LatLon, Link, Maps as _, Moment, Programs as _, Settings as _,
+    System,
 };
 use hand_apps::{Id, Notice};
 use hand_fs::Volume;
@@ -33,6 +35,7 @@ use hand_system::map::{Map, Painter, ReadFailed, Shelf, Source};
 use hand_system::organiser::{Full, Organiser};
 use hand_system::reader::{Desk, Reader};
 use hand_system::remote::{Paper, Remote, Wish};
+use hand_system::rune::Arrival;
 use hand_system::talk::{Letters, Talk};
 use hand_system::{Joined, Work, finish};
 use hand_ui::Str;
@@ -41,6 +44,7 @@ use hand_vault::kdf::Cost;
 use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::Path;
+use std::sync::atomic::AtomicU32;
 
 /// The services of `hand-system`, and invented data for what they do not
 /// cover yet.
@@ -152,6 +156,8 @@ pub struct Helpers {
     ssh: Option<Carrier>,
     /// The picture that says "One moment…" was drawn.
     moment: bool,
+    /// Plays the part of Rune while there is no real one.
+    invented: Option<&'static mut Far>,
 }
 
 impl Helpers {
@@ -324,6 +330,19 @@ pub trait Machine: System + Sized {
     fn scene(_name: &str) -> Option<Stage<Self>> {
         None
     }
+
+    /// Makes room for a real Rune in place of the invented one, and gives the
+    /// memory of its link.
+    ///
+    /// # Errors
+    /// Without memory.
+    fn join_rune(&mut self, _: &mut Self::Helpers) -> Result<&'static [AtomicU32], String>;
+    /// Handles what Rune sent. True if something changed.
+    fn poll_rune(&mut self, ms: u64) -> bool;
+    fn rune_is_dead(&self) -> bool;
+    fn bury_rune(&mut self);
+    /// Takes in an app and shows it in the launcher.
+    fn install(&mut self, app: &Arrival<'_>) -> Option<u32>;
 }
 
 impl Machine for Fake {
@@ -335,6 +354,27 @@ impl Machine for Fake {
         let mut s = Stage::new();
         s.sys.rune.desk = crate::rune::invented();
         s.play(name).then_some(s)
+    }
+    fn join_rune(&mut self, (): &mut ()) -> Result<&'static [AtomicU32], String> {
+        let memory = keep(hand_apps::bench::Memory::new)?;
+        let desk = keep(|| hand_apps::fake::rune::Desk::for_rune(memory))?;
+        let (desk, ring) = desk.as_mut().ok_or("no desk")?;
+        self.rune.desk = Some(desk);
+        Ok(*ring)
+    }
+    fn poll_rune(&mut self, ms: u64) -> bool {
+        Fake::poll_rune(self, ms)
+    }
+    fn rune_is_dead(&self) -> bool {
+        Fake::rune_is_dead(self)
+    }
+    fn bury_rune(&mut self) {
+        Fake::bury_rune(self);
+    }
+    fn install(&mut self, a: &Arrival<'_>) -> Option<u32> {
+        let id = Fake::install(self, a.name, a.source, a.icon, a.uses, a.from.is_some())?;
+        self.dress_program(id, a.name, a.icon, a.category);
+        Some(id)
     }
 }
 
@@ -388,14 +428,42 @@ impl Machine for Real {
         self.keep();
         self.organiser.save().map_err(|e| format!("not stored: {e:?}"))
     }
+    fn join_rune(&mut self, h: &mut Helpers) -> Result<&'static [AtomicU32], String> {
+        h.invented = None;
+        Ok(self.rune_ring())
+    }
+    fn poll_rune(&mut self, _: u64) -> bool {
+        Joined::poll_rune(self)
+    }
+    fn rune_is_dead(&self) -> bool {
+        Joined::rune_is_dead(self)
+    }
+    fn bury_rune(&mut self) {
+        Joined::bury_rune(self);
+    }
+    fn install(&mut self, a: &Arrival<'_>) -> Option<u32> {
+        let id = self.receive_program(a)?;
+        // Whoever starts the simulator has decided already.
+        if a.from.is_some() {
+            self.keep_parcel(true);
+        }
+        self.set_in_launcher(id, true);
+        Some(id)
+    }
     fn work(&mut self, h: &mut Helpers) -> Work {
+        if let Some(f) = &mut h.invented {
+            f.step();
+            if Joined::poll_rune(self) {
+                return Work::Changed;
+            }
+        }
         if let Some(i) = self.map.take_wishes().delete {
             // Out of the list only: the file may be somebody's own.
             h.maps.0.remove(i);
             self.map.set_catalog(finish(h.painter.open(&mut h.maps)));
             return Work::Changed;
         }
-        if self.keeper.waits() {
+        if self.code_waits() {
             // On the device this waits for the panel.
             if !core::mem::replace(&mut h.moment, true) {
                 return Work::Idle;
@@ -473,7 +541,8 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
     let (mut organiser, _) = Organiser::mount(disk.store, memory, random, words).map_err(bad)?;
     let mut rest = Fake::new();
     rest.started = 100;
-    rest.rune.desk = crate::rune::invented();
+    let memory = keep(hand_system::rune::Memory::new)?;
+    let rune = keep(|| hand_system::rune::Desk::new(memory))?.as_mut().ok_or("no desk for Rune")?;
     let safe = keep(Safe::new)?;
     let keeper = Keeper::mount(disk.lock, safe, random, Cost::UNLOCK, &mut organiser);
     let keeper = keeper.map_err(|e| format!("the lock cannot be used: {e:?}"))?;
@@ -490,6 +559,8 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
     // The packet's day, which is the simulator's as well.
     let m = rest.now.moment();
     let air = Neighbours::new(&mut talk, (i64::from(m.day) * 86_400 + i64::from(m.minute) * 60) as u32);
+    let ring = rune.ring();
+    let invented = keep(|| Far::new(ring))?;
     let mut helpers = Helpers {
         painter: Box::default(),
         maps: Maps(maps),
@@ -506,6 +577,7 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
         shell: None,
         ssh: None,
         moment: false,
+        invented: Some(invented),
     };
     map.set_catalog(finish(helpers.painter.open(&mut helpers.maps)));
     let console = Remote::new(keep(Paper::new)?);
@@ -513,8 +585,9 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
     let reader = Reader::new(keep(Desk::new)?);
     let gallery = Gallery::new(keep(Roll::new)?);
     let dictaphone = Dictaphone::new(keep(Takes::new)?, words.recording);
-    let mut all =
-        Joined::new(organiser, map, console, talk, keeper, kept, folder, reader, gallery, dictaphone, rest, words);
+    let mut all = Joined::new(
+        organiser, map, console, talk, keeper, kept, folder, reader, gallery, dictaphone, rune, rest, words,
+    );
     all.load();
     helpers.insert(&mut all, Some(Card::sample())).map_err(|e| format!("no card: {e:?}"))?;
     Ok((all, helpers))
@@ -560,6 +633,17 @@ impl<S: Machine> Sim<S> {
         }
     }
 
+    /// Programs run in the real Rune from here on: this engine.
+    ///
+    /// # Errors
+    /// Why it does not start.
+    pub fn use_rune(&mut self, program: &Path) -> Result<(), String> {
+        let ring = self.stage.sys.join_rune(&mut self.helpers)?;
+        let engine = Engine::start(program, ring).map_err(|e| format!("{}: {e}", program.display()))?;
+        self.engine = Some(engine);
+        Ok(())
+    }
+
     /// Takes the PC's clock and zone.
     pub fn use_pc_clock(&mut self) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
@@ -589,15 +673,25 @@ impl<S: Machine> Sim<S> {
         self.tenths = s.now / 100;
         let mut news = s.sys.set_time(&mut self.helpers, utc, self.zone, s.now);
         if let Some(e) = &mut self.engine {
-            let there = e.carry(local.day as i64 * 86_400 + i64::from(local.secs));
-            if s.sys.fake().poll_rune(s.now) {
+            let clock = i64::from(local.day) * 86_400 + i64::from(local.secs);
+            let there = e.carry(clock);
+            if s.sys.poll_rune(s.now) {
                 news = news.or(Some(Notice::Changed));
             }
-            e.carry(local.day as i64 * 86_400 + i64::from(local.secs));
-            if !there {
-                eprintln!("hand-sim: Rune has ended");
-                self.engine = None;
+            if !there || s.sys.rune_is_dead() {
+                // As the device does with Rune's thread: the old one ends,
+                // the link is made anew, and another one joins it.
+                eprintln!("hand-sim: Rune is started again");
+                let again = self.engine.take().map(|e| e.end());
+                s.sys.bury_rune();
+                news = news.or(Some(Notice::Changed));
+                self.engine = again.and_then(|(program, ring)| {
+                    Engine::start(&program, ring).inspect_err(|e| eprintln!("hand-sim: {e}")).ok()
+                });
             }
+        }
+        if let Some(e) = &mut self.engine {
+            e.carry(i64::from(local.day) * 86_400 + i64::from(local.secs));
         }
         if utc / 60 != self.minute {
             self.minute = utc / 60;

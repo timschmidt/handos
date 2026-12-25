@@ -22,6 +22,7 @@ hand-pim = { path = "../hand-pim" }
 hand-map = { path = "../hand-map" }
 hand-term = { path = "../hand-term" }
 hand-meshcore = { path = "../hand-meshcore" }
+hand-rune-abi = { path = "../hand-rune-abi" }
 hand-otp = { path = "../hand-otp" }
 hand-settings = { path = "../hand-settings" }
 hand-ssh = { path = "../hand-ssh", default-features = false }

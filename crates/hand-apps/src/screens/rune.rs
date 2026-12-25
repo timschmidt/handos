@@ -30,6 +30,11 @@ static TEMPLATES: [Template; 6] = [
     Template { text: include_str!("../../assets/rune/empty.rn"), name: "App" },
 ];
 
+/// Nobody typed this name: it came with a template.
+pub fn is_given(name: &str) -> bool {
+    TEMPLATES.iter().any(|t| t.name == name)
+}
+
 /// Starts a program and says where that leads.
 pub fn run(cx: &mut Cx<'_>, id: u32, edited: bool) -> Nav {
     if !cx.sys.run_program(id, edited) {
@@ -208,7 +213,8 @@ impl NewProject {
         self.on = i.min(TEMPLATES.len() - 1);
         if !self.named {
             self.name = TEMPLATES[self.on].name.into();
-            self.edit = Edit::at_end(&self.name);
+            // The first letter replaces it.
+            self.edit.select_all(&self.name);
         }
     }
 

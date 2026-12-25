@@ -1,12 +1,14 @@
-//! `07-find`: every app's records and the map, as you type.
+//! `07-find`: apps, every app's records and the map, as you type.
 
 use crate::screen::{Cx, Nav, Resume, Screen};
-use crate::screens::Id;
+use crate::screens::{Id, launcher};
 use crate::services::{Hit, Kind};
 use hand_ui::font::UI;
 use hand_ui::{CONTENT, Dir, Edit, Gesture, Ink, Key, Rect, Row, Str, Ui, draw_row, icons};
 
 const ROWS: usize = 6;
+/// The most apps, so that there is room for the rest.
+const APPS: usize = 2;
 
 #[derive(Default)]
 pub struct Find {
@@ -18,12 +20,17 @@ pub struct Find {
 impl Find {
     fn hits(&self, cx: &Cx<'_>) -> [Option<Hit>; ROWS] {
         let (mut out, mut n) = ([None; ROWS], 0);
-        cx.sys.find(self.text.trim(), &mut |h| {
+        let mut hit = |h| {
             if let Some(slot) = out.get_mut(n) {
                 *slot = Some(h);
                 n += 1;
             }
+        };
+        let what = self.text.trim();
+        launcher::find(cx, what, APPS, &mut |app, title, detail| {
+            hit(Hit { kind: Kind::App, id: app as u32, title: (&*title).into(), detail: detail.into() });
         });
+        cx.sys.find(what, &mut hit);
         out
     }
 }
@@ -48,6 +55,7 @@ impl Screen for Find {
         let (mut y, mut group) = (CONTENT.y + 40, None);
         for (i, h) in hits.iter().flatten().enumerate() {
             let (head, icon) = match h.kind {
+                Kind::App => (s.apps_word, &icons::PLAY),
                 Kind::Contact => (s.contacts, &icons::PERSON),
                 Kind::Message => (s.messages, &icons::SEND),
                 Kind::Event => (s.calendar, &icons::FILE),
@@ -86,6 +94,13 @@ impl Screen for Find {
         }
         match hits.get(self.sel) {
             Some(Some(h)) if open => match h.kind {
+                Kind::App => match launcher::screen(h.id as usize) {
+                    Some((id, arg)) => Nav::Go(id, arg),
+                    None => {
+                        cx.toast(cx.s.not_yet);
+                        Nav::Stay
+                    }
+                },
                 Kind::Event => Nav::Go(Id::EventEdit, h.id),
                 Kind::Task => Nav::Go(Id::TaskEdit, h.id),
                 // A private note does not show up while it is locked.

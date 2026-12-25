@@ -4,10 +4,11 @@
 
 use hand_apps::Id;
 use hand_apps::fake::Fake;
-use hand_apps::services::{Programs, RunState, Standing};
+use hand_apps::services::{Agenda, Permission, Programs, RunState, Standing, Tasks};
 use hand_rune_abi::msg::Trouble;
-use hand_sim::machine::Sim;
-use hand_sim::rune::{Engine, built, install};
+use hand_sim::machine::{Disk, Real, Sim, start};
+use hand_sim::rune::{built, install};
+use hand_system::rune::Arrival;
 use hand_ui::Key;
 use std::path::Path;
 
@@ -17,7 +18,7 @@ fn sim() -> Option<Sim<Fake>> {
         return None;
     };
     let mut s = Sim::fake();
-    s.engine = Some(Engine::start(&engine, &mut s.stage.sys).unwrap());
+    s.use_rune(&engine).unwrap();
     s.stage.home();
     Some(s)
 }
@@ -142,4 +143,126 @@ fn the_apps_of_the_repository_open() {
         // They are from someone else, and do not stay behind other screens.
         until(&mut s, name, state(RunState::Ended));
     }
+}
+
+/// The same with the services that keep everything.
+fn real(disk: &Disk) -> Option<Sim<Real>> {
+    let engine = built()?;
+    let mut s = Sim::new(start(disk.clone(), Vec::new()).unwrap());
+    s.use_rune(&engine).unwrap();
+    s.started();
+    Some(s)
+}
+
+fn real_until(s: &mut Sim<Real>, what: &str, done: impl Fn(&Sim<Real>) -> bool) {
+    for _ in 0..200 {
+        if done(s) {
+            return;
+        }
+        s.wait(100);
+    }
+    let r = s.stage.sys.report().unwrap();
+    panic!("{what}: {:?}, {:?}, {:?}", s.stage.sys.progress(), r.flaws(), r.failure);
+}
+
+fn printed(s: &Sim<Real>) -> Vec<String> {
+    let r = s.stage.sys.report().unwrap();
+    (0..r.lines()).map(|i| r.line(i).unwrap().text.to_string()).collect()
+}
+
+const DIARY: &str = r#"pub async fn main() {
+    if !ui::ask("Go on?", "Yes").await {
+        return Ok(());
+    }
+    let id = tasks::add(#{ title: "Buy milk", due: clock::today() })?;
+    let t = tasks::get(id)?.unwrap();
+    t.done = true;
+    tasks::change(t)?;
+    for t in tasks::all()? {
+        println!("{} {}", t.title, t.done);
+    }
+    let start = clock::now() + 3600;
+    calendar::add(#{ title: "Tea", start: start, end: start + 600 })?;
+    for e in calendar::day(clock::today())? {
+        println!("{}", e.title);
+    }
+    store::write("log.txt", "kept");
+    Ok(())
+}
+"#;
+
+#[test]
+fn a_real_program_works_on_the_real_organiser() {
+    let disk = Disk::new();
+    let Some(mut s) = real(&disk) else { return };
+    let id = s.stage.sys.create_program("Diary", DIARY).unwrap();
+    s.stage.open(Id::Code, id);
+    s.stage.keys(&[Key::Command('R')]);
+    // It asks, and the owner is asked for each permission.
+    for _ in 0..200 {
+        s.wait(100);
+        s.stage.sys.stage(&mut |session, _, services, _| {
+            if session.question().is_some() {
+                session.agree(services, true);
+            }
+        });
+        if s.stage.sys.progress().1 == RunState::Ended {
+            break;
+        }
+    }
+    let r = s.stage.sys.report().unwrap();
+    assert!(r.failure.is_none() && r.flaws().is_empty(), "{:?} {:?}", r.failure, r.flaws());
+    assert_eq!(printed(&s), ["Buy milk true", "Tea"]);
+    drop(s);
+
+    let Some(s) = real(&disk) else { return };
+    let sys = &s.stage.sys;
+    assert_eq!((&*sys.task_row(0).unwrap().title, sys.task_row(0).unwrap().done), ("Buy milk", true));
+    let e = sys.event(20_811, 0).unwrap();
+    assert_eq!((&*e.title, e.from, e.to), ("Tea", 701, 711));
+    let p = sys.program_by(id).unwrap();
+    assert!(p.script && p.standing == Standing::Runs && sys.version_of(id, 0).is_some());
+    let rows: Vec<_> = (0..).map_while(|i| sys.access(id, i)).map(|a| (a.what, a.allowed)).collect();
+    assert!(rows.contains(&(Permission::TasksChange, Some(true))), "{rows:?}");
+    assert!(rows.contains(&(Permission::Private, None)), "{rows:?}");
+    assert_eq!(sys.needs(id).saved, 4);
+}
+
+#[test]
+fn a_rune_that_is_gone_is_replaced() {
+    let disk = Disk::new();
+    let Some(mut s) = real(&disk) else { return };
+    let page = "pub fn start() { #{ n: 1 } }\npub fn view(s) { ui::page(\"P\", [ui::text(s.n)]) }\n";
+    let tea = Arrival { name: "Tea", source: page, from: Some(("Sam", "by mesh")), ..Arrival::default() };
+    let id = s.stage.sys.receive_program(&tea).unwrap();
+    s.stage.sys.keep_parcel(true);
+    s.stage.sys.run_program(id, false);
+    real_until(&mut s, "the page", |s| s.stage.sys.progress().1 == RunState::Open);
+    let old = s.engine.as_ref().unwrap().process();
+    // The process of this test's own engine.
+    assert!(std::process::Command::new("kill").args(["-9", &old.to_string()]).status().unwrap().success());
+    real_until(&mut s, "the end", |s| s.stage.sys.progress().1 == RunState::Failed);
+    assert_eq!(s.stage.sys.report().unwrap().failure.unwrap().trouble, Trouble::Defect);
+    assert!(!s.stage.sys.stranger_runs() && !s.stage.sys.rune_is_dead());
+    assert_ne!(s.engine.as_ref().unwrap().process(), old);
+    // And everything works again.
+    s.stage.sys.run_program(id, false);
+    real_until(&mut s, "the page again", |s| s.stage.sys.progress().1 == RunState::Open);
+}
+
+#[test]
+fn a_rune_that_hangs_is_replaced() {
+    let disk = Disk::new();
+    let Some(mut s) = real(&disk) else { return };
+    let id = s.stage.sys.create_program("Tea", "pub fn view(s) { ui::page(\"P\", []) }\n").unwrap();
+    s.stage.sys.run_program(id, false);
+    real_until(&mut s, "the page", |s| s.stage.sys.progress().1 == RunState::Open);
+    let old = s.engine.as_ref().unwrap().process();
+    assert!(std::process::Command::new("kill").args(["-STOP", &old.to_string()]).status().unwrap().success());
+    // Another start waits for the end of this one, which never comes.
+    assert!(s.stage.sys.run_program(id, false));
+    assert_eq!(s.stage.sys.progress(), (id, RunState::Starting));
+    real_until(&mut s, "the page of another Rune", |s| {
+        s.engine.as_ref().is_some_and(|e| e.process() != old) && s.stage.sys.progress().1 == RunState::Open
+    });
 }

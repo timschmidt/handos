@@ -2,16 +2,15 @@
 //! a process of its own, `hand-rune --serve`; this brings the messages of the
 //! link to it and back, as shared memory does on the device.
 
-use crate::machine::keep;
+use crate::machine::{Machine, keep};
 use hand_apps::bench::Memory;
-use hand_apps::fake::Fake;
 use hand_apps::fake::rune::Desk;
-use hand_apps::services::Icon;
 use hand_apps::strings::EN;
 use hand_rune_abi::calls::Permissions;
 use hand_rune_abi::link::{Link, LinkError};
 use hand_rune_abi::msg::MESSAGE_MAX;
 use hand_rune_abi::package::{self, Package};
+use hand_system::rune::Arrival;
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
@@ -35,6 +34,7 @@ pub fn invented() -> Option<&'static mut Desk> {
 
 /// The running engine and the lines to it. It ends with this value.
 pub struct Engine {
+    program: PathBuf,
     child: Child,
     to: Option<Sender<Frame>>,
     from: Receiver<Frame>,
@@ -74,19 +74,15 @@ fn read_all(from: ChildStdout, to: &Sender<Frame>) {
 }
 
 impl Engine {
-    /// Starts the engine and gives `sys` the desk that belongs to it.
+    /// Starts the engine at the link in `ring`.
     ///
     /// # Errors
     /// Why it did not start.
-    pub fn start(program: &Path, sys: &mut Fake) -> io::Result<Self> {
+    pub fn start(program: &Path, ring: &'static [AtomicU32]) -> io::Result<Self> {
         let mut child = Command::new(program).arg("--serve").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
         let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             return Err(io::Error::other("no pipes"));
         };
-        let memory = keep(Memory::new).map_err(io::Error::other)?;
-        let desk = keep(|| Desk::for_rune(memory)).map_err(io::Error::other)?;
-        let (desk, ring) = desk.as_mut().ok_or_else(|| io::Error::other("no desk"))?;
-        sys.rune.desk = Some(desk);
         let (back, from) = channel();
         std::thread::spawn(move || read_all(stdout, &back));
         let (to, out) = channel::<Frame>();
@@ -100,10 +96,11 @@ impl Engine {
             }
         });
         Ok(Self {
+            program: program.into(),
             child,
             to: Some(to),
             from,
-            ring: *ring,
+            ring,
             waiting: None,
             stopped: 0,
             patience: 0,
@@ -111,6 +108,18 @@ impl Engine {
             since: Instant::now(),
             buf: vec![0; MESSAGE_MAX],
         })
+    }
+
+    /// Ends it, and says how to start another one.
+    #[must_use]
+    pub fn end(self) -> (PathBuf, &'static [AtomicU32]) {
+        (self.program.clone(), self.ring)
+    }
+
+    /// Its process, for tests that let it die.
+    #[must_use]
+    pub fn process(&self) -> u32 {
+        self.child.id()
     }
 
     fn tell(&self, kind: u16, b: &[u8]) {
@@ -184,7 +193,7 @@ pub fn built() -> Option<PathBuf> {
 ///
 /// # Errors
 /// A sentence about what is wrong with it.
-pub fn install(sys: &mut Fake, path: &Path, foreign: bool) -> Result<u32, String> {
+pub fn install(sys: &mut impl Machine, path: &Path, foreign: bool) -> Result<u32, String> {
     let read = |p: &Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
     let (app, icon, file);
     let bad = |e| format!("{}: {e}", path.display());
@@ -206,10 +215,8 @@ pub fn install(sys: &mut Fake, path: &Path, foreign: bool) -> Result<u32, String
         }
     };
     let Package { manifest: m, icon, source } = p;
-    let icon: Option<Icon> = icon;
-    let id = sys.install(m.name.as_str(), source, icon, m.uses, foreign);
-    let id = id.ok_or_else(|| format!("{}: too long, or too many programs", path.display()))?;
-    let i = EN.categories.iter().position(|c| *c == m.category.as_str()).unwrap_or(3);
-    hand_apps::services::Programs::dress_program(sys, id, m.name.as_str(), icon, i as u8);
-    Ok(id)
+    let category = EN.categories.iter().position(|c| *c == m.category.as_str()).unwrap_or(3) as u8;
+    let from = foreign.then_some(("a file", "by hand-sim"));
+    let app = Arrival { name: m.name.as_str(), source, icon, category, uses: m.uses, from };
+    sys.install(&app).ok_or_else(|| format!("{}: too long, or too many programs", path.display()))
 }

@@ -904,12 +904,18 @@ fn compile(s: &Shared<'_>, context: &rune::Context, uses: &mut Uses, run: &Run<'
 fn missing_function(unit: &Unit, text: &str) -> Option<String> {
     let (hash, of) = text.strip_prefix("Missing instance function `0x")?.split_once("` for `")?;
     let hash = Hash::new(u64::from_str_radix(hash, 16).ok()?);
-    let of = of.trim_end_matches('`').trim_start_matches("::");
-    // Without what it is made of, as in `Range<i64>`.
-    let of = of.split('<').next()?;
-    let mut path = of.split("::");
-    let item = rune::ItemBuf::with_crate_item(path.next()?, path).ok()?;
-    let name = unit.debug_info()?.ident_for_hash(Hash::associated_function(Hash::type_hash(&item), hash))?;
+    let of = of.trim_end_matches('`');
+    let number = |path: &str| {
+        let mut path = path.trim_start_matches("::").split("::");
+        Some(Hash::type_hash(&rune::ItemBuf::with_crate_item(path.next()?, path).ok()?))
+    };
+    // Rune's ranges say what they are made of, as `Range<::std::i64>`.
+    let (of, made_of) = of.split_once('<').map_or((of, None), |(of, m)| (of, Some(m.trim_end_matches('>'))));
+    let mut own = number(of)?;
+    if let Some(m) = made_of {
+        own = own.with_type_parameters(Hash::parameters([number(m)?]));
+    }
+    let name = unit.debug_info()?.ident_for_hash(Hash::associated_function(own, hash))?;
     Some(format!("{} has no function `{name}`", of.rsplit("::").next()?))
 }
 

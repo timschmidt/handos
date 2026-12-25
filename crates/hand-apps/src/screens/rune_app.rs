@@ -8,7 +8,7 @@ use super::rune::run;
 use crate::screen::{Cx, Message, Nav, Screen};
 use crate::services::{Access, AppView, Icon, Permission, RunState};
 use crate::workshop::{draw_icon, draw_line, draw_zigzag};
-use hand_rune_abi::host::{Origin, Phase};
+use hand_rune_abi::host::Phase;
 use hand_rune_abi::msg::Trouble;
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, TERM6, UI};
 use hand_ui::tokens::code::NO_ANSWER;
@@ -49,8 +49,17 @@ impl AddApp {
 impl Screen for AddApp {
     fn open(&mut self, cx: &mut Cx<'_>, id: u32) {
         self.id = id;
-        self.name = cx.sys.program_by(id).unwrap_or_default().name;
+        let p = cx.sys.program_by(id).unwrap_or_default();
+        self.name = p.name;
         self.edit = Edit::at_end(&self.name);
+        // Nobody chose a name yet: the page has one.
+        if !p.in_launcher
+            && super::rune::is_given(&p.name)
+            && let Some(title) = cx.sys.title_of(id).filter(|t| *t != p.name)
+        {
+            self.name = title;
+            self.edit.select_all(&self.name);
+        }
     }
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
@@ -704,13 +713,11 @@ impl Screen for RuneApp {
     /// An app from someone else does not stay behind other screens: while it
     /// runs, the vault is closed.
     fn leave(&mut self, cx: &mut Cx<'_>) {
-        let mut foreign = false;
         self.covered = true;
-        self.stage(cx, &mut |session, _| {
-            session.cover(true);
-            foreign = session.origin() == Some(Origin::Foreign);
-        });
-        if foreign {
+        self.stage(cx, &mut |session, _| session.cover(true));
+        // Also one that waits for another to end, and would start behind the
+        // lock screen.
+        if cx.sys.stranger_runs() || cx.sys.program_by(self.id).is_some_and(|p| p.foreign) {
             cx.sys.close_program();
         }
     }

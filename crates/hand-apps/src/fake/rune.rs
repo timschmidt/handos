@@ -5,6 +5,7 @@
 use super::Fake;
 use crate::bench::{Bench, Memory, Start};
 use crate::services::*;
+use crate::workshop::title_in;
 use core::cell::RefCell;
 use core::sync::atomic::AtomicU32;
 use hand_rune_abi::bytes::Writer;
@@ -78,6 +79,8 @@ struct Pocket {
     /// The state of each program, by its place in the list.
     kept: [Kept; PROGRAMS],
     files: [File; FILES],
+    /// The shell has to wipe the clipboard.
+    wipe: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -113,9 +116,7 @@ impl Desk {
     /// A desk at which the invented Rune works.
     pub fn new(m: &'static mut Memory) -> Option<Self> {
         let (mut desk, ring) = Self::for_rune(m)?;
-        let habits = [0, 1, 2, 3, 4, 5].map(|i| HABIT_ROWS.get(i).map(|h| (h.0.into(), h.1, h.2)));
-        desk.far =
-            Some(Far { ring, inbox: [0; SOURCE_MAX + 4096], app: App::Other, slip: None, run: 0, seen: 0, habits });
+        desk.far = Some(Far::new(ring));
         Some(desk)
     }
 
@@ -135,6 +136,7 @@ impl Desk {
                 later: None,
                 kept: [nothing; PROGRAMS],
                 files: [File { id: 0, name: Str::new(), text: nothing }; FILES],
+                wipe: false,
             },
             ms: 0,
             news: false,
@@ -286,10 +288,30 @@ impl Fake {
         self.rune.desk.as_deref_mut().is_some_and(|d| core::mem::take(&mut d.news))
     }
 
+    /// The real Rune does not answer any more: end it, call
+    /// [`Fake::bury_rune`], and start another one.
+    #[must_use]
+    pub fn rune_is_dead(&self) -> bool {
+        self.rune.desk.as_ref().is_some_and(|d| d.bench.is_dead())
+    }
+
+    /// The old Rune is gone.
+    pub fn bury_rune(&mut self) {
+        let Some(d) = self.rune.desk.take() else { return };
+        let (id, pocket) = (d.bench.progress().0, &mut d.pocket);
+        d.bench.bury(&mut |report, go| go(&mut Hand::new(self, pocket, report, id)));
+        d.news = true;
+        self.rune.desk = Some(d);
+        self.pump();
+    }
+
     /// Lets both ends of the link work, and writes down how a start ended.
     fn pump(&mut self) {
         let Some(d) = self.rune.desk.take() else { return };
         let (was, mut seen) = (d.bench.progress(), false);
+        // What waits starts one round after the end of what ran: a Rune that
+        // is dead can be replaced in between.
+        let free = d.bench.is_free();
         for _ in 0..if d.far.is_some() { 4 } else { 1 } {
             if let Some(f) = &mut d.far {
                 f.step();
@@ -324,7 +346,7 @@ impl Fake {
             p.head.script = d.bench.report.compiled.is_some_and(|c| c.script);
         }
         d.news |= seen || was != (id, now);
-        let next = d.next.filter(|_| d.bench.is_free());
+        let next = d.next.filter(|_| free && d.bench.is_free());
         self.rune.desk = Some(d);
         if let Some(n) = next {
             self.begin(n);
@@ -375,7 +397,7 @@ impl Fake {
         let Some(d) = self.rune.desk.as_deref_mut() else { return false };
         if !d.bench.is_free() {
             d.next = Some(next);
-            return d.bench.progress().1 != RunState::Failed;
+            return true;
         }
         let started = self.begin(next);
         self.pump();
@@ -390,13 +412,22 @@ impl Programs for Fake {
     fn program(&self, i: usize) -> Option<Program> {
         // The place of one is the number of those that are newer.
         let newer = |p: &Project| {
-            let key = |q: &Project| (q.head.changed, core::cmp::Reverse(q.head.id));
+            let key = |q: &Project| (q.head.changed, q.head.id);
             self.rune.shown().filter(|q| key(q) > key(p)).count()
         };
         self.rune.shown().find(|p| newer(p) == i).map(|p| p.head)
     }
     fn program_by(&self, id: u32) -> Option<Program> {
         self.rune.get(id).map(|p| p.head)
+    }
+    fn title_of(&mut self, id: u32) -> Option<Str<24>> {
+        let i = self.rune.place(id)?;
+        let p = self.rune.list[i].as_ref()?;
+        let text = match self.rune.desk.as_deref() {
+            Some(d) if p.changed => &*d.texts[i],
+            _ => p.text,
+        };
+        title_in(text).map(Into::into)
     }
     fn create_program(&mut self, name: &str, source: &str) -> Option<u32> {
         if source.len() > TEXT {
@@ -573,6 +604,15 @@ impl Programs for Fake {
         d.bench.report.talk(line, answer.trim_start_matches('!'), wrong);
         true
     }
+    fn stranger_runs(&self) -> bool {
+        self.rune.desk.as_ref().is_some_and(|d| d.bench.session.origin() == Some(Origin::Foreign))
+    }
+    fn share_clip(&mut self, _: Option<&str>) {}
+    fn clip_news(&mut self, f: &mut dyn FnMut(Option<&str>)) {
+        if self.rune.desk.as_deref_mut().is_some_and(|d| core::mem::take(&mut d.pocket.wipe)) {
+            f(None);
+        }
+    }
 }
 
 /// The fake has no maps.
@@ -614,8 +654,17 @@ fn on_day(day: Day, e: &Event) -> Entry<'_> {
 }
 
 impl Services for Hand<'_> {
-    fn begins(&mut self, _: Origin) {}
-    fn ended(&mut self, _: Origin) {}
+    fn begins(&mut self, origin: Origin) {
+        if origin == Origin::Foreign {
+            for l in [Lock::Vault, Lock::Notes] {
+                self.sys.get_mut().close(l);
+            }
+            self.pocket.wipe = true;
+        }
+    }
+    fn ended(&mut self, origin: Origin) {
+        self.pocket.wipe |= origin == Origin::Foreign;
+    }
     fn allowed(&self, p: Permission, what: &str) -> Option<bool> {
         self.sys.borrow().rune.get(self.id)?.access.iter().flatten().find(|a| a.what == p && &*a.host == what)?.allowed
     }
@@ -815,8 +864,9 @@ enum App {
 const HABIT_ROWS: [(&str, i32, bool); 4] =
     [("Stretch", 12, true), ("Walk", 6, true), ("Read 20 pages", 3, false), ("No sugar", 0, false)];
 
-/// The other end of the link.
-struct Far {
+/// The other end of the link: a Rune that is only invented, for whoever has
+/// no real one.
+pub struct Far {
     ring: &'static [AtomicU32],
     inbox: [u8; SOURCE_MAX + 4096],
     app: App,
@@ -828,6 +878,12 @@ struct Far {
 }
 
 impl Far {
+    #[must_use]
+    pub fn new(ring: &'static [AtomicU32]) -> Self {
+        let habits = [0, 1, 2, 3, 4, 5].map(|i| HABIT_ROWS.get(i).map(|h| (h.0.into(), h.1, h.2)));
+        Self { ring, inbox: [0; SOURCE_MAX + 4096], app: App::Other, slip: None, run: 0, seen: 0, habits }
+    }
+
     fn send(&self, kind: u16, f: impl FnOnce(&mut Writer<'_>)) {
         let mut buf = [0; 1536];
         let mut w = Writer::new(&mut buf);
@@ -852,7 +908,8 @@ impl Far {
         self.run = 0;
     }
 
-    fn step(&mut self) {
+    /// Reads what HandOS sent, and answers.
+    pub fn step(&mut self) {
         let Ok(link) = Link::join(self.ring) else { return };
         while let Ok(Some((kind, len))) = link.receive(&mut self.inbox) {
             let inbox = self.inbox;

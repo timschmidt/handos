@@ -271,6 +271,8 @@ pub trait Notes {
 /// The app a search result belongs to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
+    /// The screen itself finds these, among those of the launcher.
+    App,
     Contact,
     Message,
     Event,

@@ -91,6 +91,15 @@ pub struct Workshop<'m> {
     help_for: Option<usize>,
 }
 
+/// The title in the first `ui::page("…")` of a program, if it is a plain text.
+#[must_use]
+pub fn title_in(source: &str) -> Option<&str> {
+    let code = source.lines().map(|l| l.split_once("//").map_or(l, |p| p.0));
+    let rest = code.filter_map(|l| l.split_once("ui::page(\"")).next()?.1;
+    let title = rest.split_once('"')?.0.trim();
+    (!title.is_empty() && !title.contains('\\')).then_some(title)
+}
+
 /// `(text: String, call: fn(s)) -> Page` as `(text, fn)`, at the end of
 /// `words`. What needs no change stays where it is.
 fn arguments<'m>(args: &'static str, words: &mut &'m mut [u8]) -> &'m str {

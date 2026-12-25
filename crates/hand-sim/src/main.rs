@@ -179,11 +179,10 @@ fn play<S: Machine>(mut sim: Sim<S>, o: &Options) -> Result<(), String> {
     sim.stage.sys.set_flag(Flag::Night, o.night);
     if o.rune {
         let engine = rune::built().ok_or("no engine: run cargo build --profile rune in crates/hand-rune")?;
-        let started = rune::Engine::start(&engine, sim.stage.sys.fake());
-        sim.engine = Some(started.map_err(|e| format!("{}: {e}", engine.display()))?);
+        sim.use_rune(&engine)?;
     }
     for (path, foreign) in &o.apps {
-        rune::install(sim.stage.sys.fake(), path, *foreign)?;
+        rune::install(&mut sim.stage.sys, path, *foreign)?;
     }
     if o.pc_clock {
         sim.use_pc_clock();

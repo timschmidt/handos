@@ -15,6 +15,7 @@
 //! | [`folder`] | `Rows` 154 KB | `Folder` 4 KB |
 //! | [`gallery`] | `Roll` 152 KB, `Darkroom` 395 KB | `Gallery` 1 KB |
 //! | [`reader`] | `Desk` 56 KB | `Reader` 1 KB |
+//! | [`rune`] | `Memory` 494 KB, `Desk` 161 KB | |
 //! | [`talk`] | `Letters` 194 KB | `Talk` 19 KB |
 //!
 //! Fill the large ones where they stay, as with `StaticCell::init_with`: an
@@ -35,6 +36,7 @@ pub mod map;
 pub mod organiser;
 pub mod reader;
 pub mod remote;
+pub mod rune;
 mod sheet;
 pub mod ssh;
 pub mod talk;

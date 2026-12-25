@@ -161,11 +161,11 @@ def tiny(c, x, y, k, ink):
         c.rect(x + 3, y + 7, 12, 1, ink)
 
 
-@screen("r02-new-project", "A new project. A name and a shape to start from; every template runs as it is. A name nobody typed is taken from the template.", RUNE)
+@screen("r02-new-project", "A new project. A name and a shape to start from; every template runs as it is. A name nobody typed is taken from the template; it is marked, so the first letter replaces it.", RUNE)
 def new_project(c):
     ui.title(c, "New project", back=True)
     c.text(8, TOP + 14, "Name", "smallb")
-    ui.field(c, 50, TOP + 6, 182, "Habits", True, 26)
+    ui.field(c, 50, TOP + 6, 182, "Habits", True, 26, sel=True)
     for i, (a, b, n) in enumerate(TEMPLATES):
         y = TOP + 38 + i * 37
         ui.radio(c, 8, y + 12, i == 0)

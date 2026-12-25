@@ -6,7 +6,11 @@ use hand_apps::fake::rune::Desk;
 use hand_apps::scenes::Stage;
 use hand_apps::services::{Programs, RunState, Standing};
 use hand_apps::{Id, Notice};
+use hand_rune_abi::bytes::Writer;
+use hand_rune_abi::link::Link;
+use hand_rune_abi::msg::{Problem, Run, Trouble, from_rune, to_rune};
 use hand_ui::Key;
+use std::sync::atomic::AtomicU32;
 
 fn stage() -> Stage {
     let mut s = Stage::new();
@@ -162,6 +166,57 @@ fn an_error_leads_to_its_line() {
 }
 
 #[test]
+fn a_name_nobody_typed_gives_way() {
+    let mut s = stage();
+    s.open(Id::NewProject, 0);
+    s.type_text("Water");
+    s.keys(&[Key::Enter]);
+    assert_eq!(&*s.sys.program(0).unwrap().name, "Water");
+    // The empty template is called App; its page has a better name.
+    s.open(Id::NewProject, 0);
+    s.keys(&[Key::Down; 5]);
+    s.keys(&[Key::Enter]);
+    let id = s.sys.program(0).unwrap().id;
+    assert_eq!(&*s.sys.program(0).unwrap().name, "App");
+    s.sys.workshop(&mut |w| {
+        w.ed.clear();
+        w.ed.load("// ui::page(\"No\")\npub fn view(s) {\n    ui::page(\"Glasses\", [])\n}\n").unwrap();
+    });
+    s.open(Id::AddApp, id);
+    s.keys(&[Key::Enter]);
+    let p = s.sys.program_by(id).unwrap();
+    assert_eq!((&*p.name, p.in_launcher), ("Glasses", true));
+    // Now it has a name, and Find knows it.
+    s.open(Id::Find, 0);
+    s.type_text("glas");
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::RuneApp);
+    // So it does the apps of HandOS.
+    s.open(Id::Find, 0);
+    s.type_text("calcu");
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::Calculator);
+}
+
+#[test]
+fn the_editor_offers_the_launcher_after_a_good_run() {
+    let mut s = stage();
+    s.open(Id::Code, 2);
+    // Changed since its last run: P does nothing yet.
+    s.keys(&[Key::Command('P')]);
+    assert_eq!(s.shell.screen(), Id::Code);
+    s.keys(&[Key::Command('R'), Key::Backspace]);
+    s.open(Id::Code, 2);
+    s.keys(&[Key::Command('P')]);
+    assert_eq!(s.shell.screen(), Id::AddApp);
+    s.keys(&[Key::Enter]);
+    assert!(s.sys.program_by(2).unwrap().in_launcher);
+    s.open(Id::Code, 2);
+    s.keys(&[Key::Command('P')]);
+    assert_eq!(s.shell.screen(), Id::Code);
+}
+
+#[test]
 fn adding_to_the_launcher_and_drawing_an_icon() {
     let mut s = stage();
     s.open(Id::AddApp, 2);
@@ -232,4 +287,42 @@ fn without_a_desk_nothing_breaks() {
         s.shell.notify(&mut s.sys, Notice::Changed, s.now);
         s.settle();
     }
+}
+
+/// Plays a Rune that panics on the run it was given.
+fn panics(ring: &'static [AtomicU32]) {
+    let link = Link::join(ring).unwrap();
+    let mut inbox = vec![0; 200_000];
+    while let Some((kind, len)) = link.receive(&mut inbox).unwrap() {
+        let Some(run) = (kind == to_rune::RUN).then(|| Run::read(&inbox[..len]).unwrap().run) else { continue };
+        let mut buf = [0; 200];
+        let mut w = Writer::new(&mut buf);
+        Problem { run, trouble: Trouble::Defect, text: "a panic", ..Problem::default() }.write(&mut w);
+        link.send(from_rune::PROBLEM, &[w.done().unwrap()]).unwrap();
+        link.send(from_rune::ENDED, &[&run.to_le_bytes(), &[0]]).unwrap();
+    }
+}
+
+#[test]
+fn a_defect_of_rune_does_not_block_the_next_start() {
+    let mut s = Stage::new();
+    let (desk, ring) = Desk::for_rune(Box::leak(Box::new(Memory::new()))).unwrap();
+    s.sys.rune.desk = Some(Box::leak(Box::new(desk)));
+    assert!(s.sys.run_program(1, true));
+    // The next one is asked for before the end of this one is known.
+    assert!(s.sys.run_program(3, true));
+    panics(ring);
+    s.sys.poll_rune(100);
+    // Time to put another Rune in the place of this one: what waits has not
+    // started yet, though the screen shows it already.
+    assert_eq!(s.sys.progress(), (3, RunState::Starting));
+    assert!(s.sys.rune_is_dead() && Link::join(ring).unwrap().receive(&mut [0; 9]).unwrap().is_none());
+    // The device does that only when something starts again.
+    s.sys.poll_rune(200);
+    assert_eq!(s.sys.progress(), (3, RunState::Starting));
+    assert!(!s.sys.rune_is_dead());
+    panics(ring);
+    s.sys.poll_rune(300);
+    assert!(s.sys.rune_is_dead() && s.sys.run_program(1, true));
+    assert_eq!(s.sys.progress(), (1, RunState::Starting));
 }

@@ -114,6 +114,28 @@ pub fn screen(app: usize) -> Option<(Id, u32)> {
     }
 }
 
+/// Calls `hit` with number, name and category of the first `most` apps that
+/// have a word which starts with `what`. Programs in Rune are apps like others.
+pub fn find(cx: &Cx<'_>, what: &str, most: usize, hit: &mut dyn FnMut(usize, Str<24>, &'static str)) {
+    if what.is_empty() {
+        return;
+    }
+    let mut left = most;
+    let shown = Launcher::default().shown(cx);
+    for app in shown.into_iter().flatten() {
+        let name = name(cx, app);
+        let mut words = name.char_indices().filter(|(i, _)| !name[..*i].ends_with(char::is_alphanumeric));
+        if left > 0 && words.any(|(i, _)| starts_with(&name[i..], what)) {
+            left -= 1;
+            let category = match program(app) {
+                Some(id) => cx.sys.program_by(id).map_or(0, |p| p.category.into()),
+                None => APPS.get(app).map_or(0, |a| a.category),
+            };
+            hit(app, name, cx.s.categories.get(category).copied().unwrap_or(""));
+        }
+    }
+}
+
 /// Rows that fit.
 const ROWS: usize = 4;
 
