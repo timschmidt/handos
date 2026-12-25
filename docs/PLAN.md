@@ -1,19 +1,24 @@
 # HandOS development plan
 
-HandOS turns the LilyGO T-Deck Pro into a pocket organiser in the spirit of Palm OS: instant, legible, keyboard and touch, days of battery. It adds what the hardware allows today: offline maps, an SSH terminal and mesh messaging. It takes its working method and most of its hardware-independent code from Orpheus, and its display from the `uc8253` driver.
+HandOS turns the LilyGO T-Deck Pro into a pocket organiser in the spirit of Palm OS: instant, legible, keyboard and touch, days of battery. It adds what the hardware allows today: offline maps, an SSH terminal, mesh messaging, and apps you write on the device itself in the Rune language. It takes its working method and most of its hardware-independent code from Orpheus, and its display from the `uc8253` driver.
 
 The design packet is part of this plan: [`design/`](../design/) (open `index.html`; rules in `README.md`).
 
+## New in this version (2026-12-25): Rune
+
+The goal now includes a small IDE for Rune, bindings for the HandOS interface and services, a language reference on the device, and Rune apps in the launcher. See "Rune apps and IDE", decisions D-11 to D-13, the changed flash layout, and milestone MR. Accepted by the owner on 2026-12-25; the work has begun with R.1, R.2 and the parts that need no device.
+
 ## Read these first
 
+- **Rune fits, but not inside the firmware.** Its compiler and runtime build for the ESP32-S3 without an operating system. They take 2.3 MB of flash, and the firmware already fills 2.1 MB of its 4 MB slot with TLS, Reticulum and media still to come. So Rune becomes a second image of its own, and the space comes from the world map and the record store (D-12).
 - **OpenStreetMap's own tile servers forbid offline downloads.** Their policy says "Offline use is not permitted" for `tile.openstreetmap.org`, and also forbids bulk download from their vector server. Offline maps are still fully possible with OpenStreetMap *data* from another host. The plan does that (see Maps).
-- **The display driver uses too much internal memory for this product.** Its fast kernels take 214 KB of instruction RAM and its engine 49 KB, about half of the chip's 512 KB. Wi-Fi and Bluetooth will not fit beside that. Shrinking the kernels is the first engineering task, before any app.
+- **Internal memory is the tightest resource.** The display code was cut from about 180 KB to 58 KB, and Wi-Fi, Bluetooth and the interface now run together at 30 fps. About 28 KB is left before any connection exists. Rune must therefore live entirely in PSRAM.
 - **One radio, one mesh at a time.** The SX1262 listens to one modulation at once, so MeshCore, Reticulum and Meshtastic cannot be heard together. The owner picks the active network. Reticulum can also run over Wi-Fi at the same time as another network uses LoRa.
 - **The two T-Deck Pro models differ.** The 4G modem and the audio DAC share the same pins, so a device has cellular or sound output, never both. HandOS detects which.
 - **The bench unit is a V1.1 board.** The first firmware runs on it and finds its chips. Most other hardware facts still come from the vendor's V1.0 schematic and source code; display figures come from the driver project's measurements.
 - **The display driver had a defect, now fixed.** Black that stayed black across a page change faded. `docs/STATUS.md` has the cause and the figures.
 
-## Decisions (settled 2026-12-24)
+## Decisions (settled 2026-12-24; D-11 to D-13 on 2026-12-25)
 
 - **D-1 Map source.** Build the tool that makes map files from an OpenStreetMap extract. Hosting is decided later; until then the device takes files from the card or from an address its owner sets.
 - **D-2 Meshtastic.** MeshCore from its MIT sources. Meshtastic later, clean-room from public documentation, off by default at build time.
@@ -25,6 +30,9 @@ The design packet is part of this plan: [`design/`](../design/) (open `index.htm
 - **D-8 Repository.** Public, `github.com/timschmidt/handos`.
 - **D-9 Bench and display driver.** Both belong to this project now. No lock with another project is needed; a lock file still stops two of our own tools from colliding.
 - **D-10 SIM and paid services.** Tested with a SIM you supply; no calls or messages without your number and permission.
+- **D-11 App language.** Rune replaces the WebAssembly apps once planned for after 1.0. One way to write apps, not two.
+- **D-12 Flash space.** Rune gets 3 MB. The world overview map moves to the card, and the record store shrinks from 5 to 3.75 MB. By my estimate that means a limit of 10,000 events instead of 20,000 if notes are to keep about 1.3 MB.
+- **D-13 Apps from other people.** Allowed from a file, card or mesh, never started by themselves, always with the list of what they ask for. HandOS will not call this safe: the chip has no memory protection between apps, and Rune's own book says its limits are only "meant to move Rune toward running untrusted code".
 
 ## What 1.0 contains
 
@@ -34,9 +42,10 @@ The design packet is part of this plan: [`design/`](../design/) (open `index.htm
 - **Maps:** offline vector maps, online browsing, search, position, tracks, waypoints, mesh contacts.
 - **Terminal:** SSH, USB serial and a local shell.
 - **Tools and media:** Files, Vault (passwords, keys, one-time codes), Clock, Calculator, Reader, Pictures, Recorder, Games, Sensors; Music on the audio model.
+- **Rune:** editor, language reference, and your own apps in the launcher, all made on the device.
 - **All fitted hardware in use,** with a hardware test page that proves it.
 
-After 1.0: Mail, CalDAV and CardDAV, Meshtastic, installable apps (WebAssembly), USB HID and MIDI from Orpheus, route planning.
+After 1.0: Mail, CalDAV and CardDAV, Meshtastic, USB HID and MIDI from Orpheus, route planning.
 
 Not planned: running Palm OS programs, a web browser, camera, Bluetooth audio (the chip has only Bluetooth Low Energy), a magnetic compass (no magnetometer; heading comes from GPS movement).
 
@@ -107,6 +116,7 @@ Order of importance when goals conflict: never lose the owner's data; never tran
 - `hand-map`: tile format, projection, drawing, name index. Shared by device and PC tool.
 - `hand-term`: terminal state and shell. `hand-mesh`: common message model plus MeshCore. `hand-rns`: our Reticulum implementation, usable on its own.
 - `hand-vault`: key derivation and encrypted records.
+- `hand-rune`: the Rune engine, its HandOS bindings and app packages; runs in the simulator too. Its editor screens are in `hand-apps`.
 - `hand-board`: pins, revision detection, drivers, bus arbiters.
 - `fw`: the firmware: tasks and wiring only. `sim`: desktop and browser simulator. `xtask`: every developer command. `handsync`: PC sync tool.
 - **Taken from Orpheus, vendored and changed where useful:** file system (FAT and exFAT), settings, books, images, one-time codes, codecs, DSP, player, library index, metadata, recorder, speech, update, USB, games (Bricks and Salvo need a new layout).
@@ -132,13 +142,15 @@ Budgets, checked by the build and measured on the device:
 - Display: at most 64 KB instruction RAM and 49 KB data.
 - Radios: at most 150 KB internal, with Wi-Fi and BLE both on. If that fails, only one of them runs at a time.
 - UI, services and stacks: at most 130 KB internal. The rest is reserve, at least 40 KB.
-- PSRAM: maps 2.5 MB, terminals 0.5 MB, app work area 1.5 MB, audio and codecs 0.5 MB, index caches 1 MB, rest free.
-- System code allocates nothing at run time. Radio, TLS, maps and codecs get their own fixed arenas; a full arena stops one app, not the system.
+- PSRAM: maps 2.5 MB, terminals 0.5 MB, app work area 1.5 MB, audio and codecs 0.5 MB, index caches 1 MB, rest free. Rune gets up to 4 MB while it is in use; map pictures and idle caches are given up for it and rebuilt afterwards.
+- System code allocates nothing at run time. Radio, TLS, maps and codecs get their own fixed arenas; a full arena stops one app, not the system. Rune allocates as it runs, but only from its own arena.
 
 ### Flash (16 MB)
 
 - Two firmware slots of 4 MB, so an update can fall back.
-- About 5 MB record store; about 1.5 MB world overview map; settings, crash log, reserve. Fonts and icons are part of the firmware: measured, they need about 0.1 MB, not the 2 MB first planned.
+- One Rune image of 3 MB: compiler, bindings and reference. It exists once. If its update breaks, HandOS runs on and only Rune apps wait until it is written again. Signed like the firmware, and refused if its interface version does not match.
+- Record store 3.75 MB, messages 1 MB, settings and crash log 0.25 MB. The world overview map moves to the card.
+- Fonts and icons are part of the firmware: measured, they need about 0.1 MB, not the 2 MB first planned.
 - The organiser works completely without an SD card.
 
 ### Data
@@ -147,7 +159,7 @@ Budgets, checked by the build and measured on the device:
 - Every record has an id, category, private flag, change counter and deleted marker; that is enough for two-way sync.
 - Nightly backup to SD when present: 7 daily and 4 weekly.
 - Open formats out: iCalendar, vCard, Markdown, CSV, GPX.
-- Limits for 1.0: 10,000 contacts, 20,000 events, 1,000 tasks, and notes of up to 32 KB each with about 1.4 MB for all of them together, checked by tests with full stores. (First planned were 5,000 notes; at full length those would need 160 MB.)
+- Limits for 1.0: 10,000 contacts, 20,000 events (10,000 with D-12), 1,000 tasks, and notes of up to 32 KB each with about 1.4 MB for all of them together, checked by tests with full stores. (First planned were 5,000 notes; at full length those would need 160 MB.)
 
 ### Power
 
@@ -176,7 +188,7 @@ Budgets, checked by the build and measured on the device:
 
 ## User interface
 
-The design packet is the specification: 86 screens (52 at first), tokens, icons, key map, movement rules. Implementation rules:
+The design packet is the specification: 86 screens (52 at first) and about 14 more for Rune, tokens, icons, key map, movement rules. Implementation rules:
 
 - `hand-ui` draws into the driver's 1-bit frame and hands over whole frames; the driver finds the changes.
 - Key or touch to first changed pixel: at most 50 ms. App open: at most 150 ms, or at most 300 ms from SD.
@@ -231,6 +243,57 @@ The design packet is the specification: 86 screens (52 at first), tokens, icons,
 - **Sleep.** Light sleep would drop connections. A session holds a Wi-Fi lease with modem sleep; the battery page shows its cost. Mosh is considered after 1.0.
 - **Also:** USB serial, Telnet for local equipment, SFTP get and put, and a local shell for files, network, radio and logs.
 - **Done when:** `vim`, `htop`, `tmux` and `less` work against current OpenSSH; the `vttest` parts we claim pass; a key press echoes on the panel within 100 ms plus network time; the parser survives fuzzing.
+
+## Rune apps and IDE
+
+### What was measured (2026-12-25, Rune's main branch at `01004d6`, on its way to 0.15)
+
+- **Code for the ESP32-S3:** 2.30 MB with compiler, runtime and standard modules, optimised for size; 0.08 MB more with the formatter.
+- **Memory, measured on the PC; pointers there are twice as wide, so the device should need less:** 2.1 MB for the language itself, kept while Rune is in use. Compiling adds 0.5 MB at its peak for 90 lines, 2.1 MB for 450 lines and 8.3 MB for 1,350 lines. The last does not fit the device.
+- **Stack:** 64 KB was enough to compile 450 lines, 32 KB was not. It can be in PSRAM.
+- **Not known yet:** any speed on the device. An empty loop turn makes one memory allocation, so Rune will be much slower here than on a PC.
+- **Known obstacle:** the chip's atomic instruction does not work in PSRAM, and Rune counts references with it. One file of Rune's allocator has to be changed for us; other uses must be found and checked.
+- **Licence:** MIT or Apache-2.0, like HandOS.
+
+### The engine
+
+- One Rune thread on core 0 with its stack and memory in PSRAM. The interface never waits for it: the app sends a description of its screen, and `hand-ui` draws it at full speed.
+- Every event has an instruction budget and every app a memory limit. An app that runs too long shows "not answering" with Wait and Stop. An error shows the line and leads to the editor.
+- One Rune app is in front at a time. Others keep their saved state, not their memory.
+- A saved compiled form needs Rune's standard-library build today. Until that is changed, an app is compiled when it is first opened and kept in PSRAM while there is room.
+
+### Bindings
+
+- **Interface:** screens, lists, fields, buttons, menus, dialogs, banners, tabs, a canvas, keys, touch, timers, movement at up to 30 fps. The same widgets as the built-in apps, so a Rune app looks and behaves like them, with keyboard and touch.
+- **Organiser:** read and write events, contacts, tasks and notes. Private records only while unlocked, and only if allowed.
+- **Device:** position, motion, battery, clock and alarms, haptics, sound, microphone, clipboard.
+- **Maps and network:** show a place, draw markers and lines; web requests with checked certificates.
+- **Messages:** prepare one; the owner presses Send. No app sends by itself, and the radio's legal limits stay below everything.
+- **Storage:** its own folder and settings; other files through a picker.
+- **Never:** the Vault, keys, raw radio, charger, firmware.
+- **Permissions** are named in the app, asked at first use and can be taken back in Settings.
+- Functions, their descriptions and the reference come from one source, so they cannot disagree. A test runs every example.
+
+### The IDE
+
+- **Projects:** list, new from a template (list, form, canvas, timer, map), copy, rename, history of saved versions.
+- **Editor:** 40 columns, or 80 sideways; bold for keywords and underline for errors, since there is no colour; automatic indent and brackets; undo; find and replace; go to function; format. A strip with `{ } ( ) [ ] | ; : "` because the keyboard has no braces.
+- **Help while typing:** completion of names and HandOS functions, with their arguments. Rune's own language server needs a full operating system, so this is ours.
+- **Run:** one key compiles and starts; the errors are a list, and Enter goes to the place. Output and printed values stay readable beside the code. A console tries single lines.
+- **Large text:** the editor holds files that are too large to compile and says so before Run.
+
+### The reference
+
+- On the device and usable offline: the language, its standard functions, and all HandOS functions, with search and an example each. "Try" copies an example into a new project.
+- The language part is adapted from Rune's own book (about 106 KB of text, same licence, named as the source); the function part is generated. All of it is compressed into the Rune image, which leaves about 0.6 MB for it and the bindings.
+- A key in the editor opens the page for the word under the cursor.
+
+### Rune apps as real apps
+
+- "Add to launcher" asks for name, icon and category. Icons come from the HandOS set or from a small 1-bit editor.
+- From then on the app is like any other: launcher, categories, Find, app switcher, badges, notifications, alarms that wake it, its page in Settings, backup, removal. The only visible difference is "Edit" in its menu.
+- An app is a folder with source, icon and permissions. It can be shared as one file by card, USB or mesh.
+- **Done when**, on the device and without a PC: a small list app is written from a template, run, corrected after an error, added to the launcher, found by Find, opened after a restart, and removed. An installed app of 200 lines opens within 1 s, or 150 ms when already compiled. An endless loop and a full memory stop only the app. The interface keeps 30 fps meanwhile.
 
 ## Mesh
 
@@ -315,6 +378,15 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 - **8.1 (L)** `handsync`. **8.2 (M)** Reader and Pictures. **8.3 (M)** Recorder and voice notes. **8.4 (M)** Music, on an audio unit. **8.5 (L)** Modem: data, SMS, calls, on a 4G unit. **8.6 (S)** Card reader. **8.7 (M)** Motion, sensors, hardware test. **8.8 (S)** Games.
 - *Exit:* each app's own acceptance. The bench unit is the audio model, so 8.4 is tested on it. 8.5 needs a 4G unit; until there is one, cellular stays marked untested.
 
+### MR Rune (after M4; its first package at once), release 0.6
+- **R.1 (M)** Proof on the device, go or no-go: Rune in PSRAM, atomics solved, time and memory to load, compile and run 50, 200 and 450 lines, with Wi-Fi on and 30 fps.
+- **R.2 (S)** Design packet: about 14 screens for projects, editor, completion, errors, output, console, reference, adding to the launcher, icon editor, permissions, stopped app.
+- **R.3 (L)** Rune as a second image: layout, loading, versions, signing, update.
+- **R.4 (L)** Bindings with permissions and limits. **R.5 (L)** Editor and Run. **R.6 (M)** Reference, made by `xtask`. **R.7 (M)** Launcher, Find, alarms, sharing, removal. **R.8 (S)** Five sample apps that are also the test: tip calculator, habit list, weather, track statistics, a small game.
+- *Exit:* the "done when" above, done by you by hand on the unit.
+- *If R.1 fails:* first a smaller set of standard modules, then a lower limit on lines. If neither is enough, I stop and ask you; I will not swap the language or compile on a PC instead.
+- R.4 to R.6 are built in the simulator first. R.3 must come before the first release, because the flash layout cannot change later without erasing the device.
+
 ### M9 Refinement
 - **9.1 (M)** Power tuning against measurements. **9.2 (M)** Speed tuning. **9.3 (M)** Large text, screen reader, reduced motion. **9.4 (S)** German and French as a test of translation. **9.5 (M)** A second week of daily use, then fixes.
 
@@ -322,7 +394,7 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 - **10.1 (L)** Coverage, long fuzzing, 72 h soak. **10.2 (M)** Security review by someone who did not write the code. **10.3 (M)** User guide, site with the simulator, browser installer. **10.4 (S)** Licence and attribution check. **10.5 (S)** Signed release after your approval.
 
 ### After 1.0
-- Meshtastic (D-2), Mail, CalDAV and CardDAV, WebAssembly apps with declared permissions, USB HID and MIDI, route planning.
+- Meshtastic (D-2), Mail, CalDAV and CardDAV, USB HID and MIDI, route planning.
 
 M2 and M3 can run side by side, as can M5, M6 and M7 once M4's basics stand.
 
@@ -339,6 +411,7 @@ These are goals to measure, not results:
 ## Main risks
 
 - **Display code does not shrink enough.** Tested first (M1), with three fallbacks. The driver has slack: an older, slower planning path still fitted inside the refresh time.
+- **Rune is too slow or too large.** Speed is unmeasured and the memory figures come from a PC. R.1 answers both before anything is built on it. The 0.15 version is not released yet, so we pin one commit and carry a small patch.
 - **Quad PSRAM is slow** when radios, maps and audio compete. Measured in M1; hot data stays internal.
 - **Young crates** (`esp-radio`, `sunset`, BLE host). Versions locked, thin wrappers, fixes sent upstream.
 - **Panel wear.** Weeks of 30 fps use are untested. A wear counter is logged, animation is rare, and the bench runs an endurance test only with your approval, because it may mark the panel.
@@ -365,4 +438,5 @@ All 1.0 apps pass their acceptance on the bench unit, all targets are measured a
 
 - OSM policies: operations.osmfoundation.org/policies/tiles and /policies/vector. Protomaps: docs.protomaps.com/basemaps/downloads and /pmtiles/cli. Reticulum protocol status: github.com/markqvist/Reticulum/discussions/1062 and its README.
 - Hardware: LilyGO T-Deck Pro repository (V1.0 schematic, both firmware branches). Display: the driver project's own measurements.
+- Rune: github.com/rune-rs/rune (source, book, `no-std` example); atomics in PSRAM: esp32.com/viewtopic.php?p=153097 (a forum answer, to be confirmed in R.1).
 - Mesh: MeshCore, Meshtastic and Reticulum public documentation and licences. Not yet checked: terms of commercial tile providers, MeshCore's current radio presets.
