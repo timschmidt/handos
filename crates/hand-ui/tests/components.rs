@@ -1,0 +1,169 @@
+//! The widgets, pixel for pixel, against the packet's component sheet
+//! `design/sheets/components.png` (drawn at twice the size).
+use hand_ui::*;
+use std::fs::File;
+
+/// A picture of any size, black where a bit is set.
+struct Sheet {
+    w: i32,
+    h: i32,
+    px: Vec<bool>,
+}
+
+impl Sheet {
+    fn load(name: &str) -> Self {
+        let path = format!("{}/../../design/{name}", env!("CARGO_MANIFEST_DIR"));
+        let mut d = png::Decoder::new(std::io::BufReader::new(File::open(path).unwrap()));
+        d.set_transformations(png::Transformations::normalize_to_color8());
+        let mut r = d.read_info().unwrap();
+        let mut buf = vec![0; r.output_buffer_size().unwrap()];
+        let i = r.next_frame(&mut buf).unwrap();
+        let (w, h, n) = (i.width as usize, i.height as usize, i.color_type.samples());
+        let px = (0..w * h / 4).map(|k| buf[(k / (w / 2) * 2 * w + k % (w / 2) * 2) * n] < 128).collect();
+        Self { w: w as i32 / 2, h: h as i32 / 2, px }
+    }
+
+    fn blank(w: i32, h: i32) -> Self {
+        Self { w, h, px: vec![false; (w * h) as usize] }
+    }
+
+    fn at(&self, x: i32, y: i32) -> bool {
+        self.px[(y * self.w + x) as usize]
+    }
+
+    /// The pixels of `r` that differ from `o`, for a readable failure.
+    fn diff(&self, o: &Sheet, r: Rect) -> Vec<(i32, i32)> {
+        let cells = (r.y..r.bottom()).flat_map(|y| (r.x..r.right()).map(move |x| (x, y)));
+        cells.filter(|&(x, y)| self.at(x, y) != o.at(x, y)).collect()
+    }
+}
+
+impl Surface for Sheet {
+    fn size(&self) -> (i32, i32) {
+        (self.w, self.h)
+    }
+    fn write(&mut self, x: i32, y: i32, mask: u32, black: u32) {
+        for i in (0..32).filter(|i| mask << i >> 31 != 0) {
+            self.px[(y * self.w + x + i) as usize] = black << i >> 31 != 0;
+        }
+    }
+    fn read(&self, x: i32, y: i32) -> u32 {
+        (0..32).filter(|i| (0..self.w).contains(&(x + i))).fold(0, |v, i| v | u32::from(self.at(x + i, y)) << (31 - i))
+    }
+}
+
+/// Draws one part of the sheet with `f` and compares the area `r`.
+fn check(name: &str, r: Rect, f: impl Fn(&mut Ui<'_>)) {
+    let want = Sheet::load("sheets/components.png");
+    let mut got = Sheet::blank(want.w, want.h);
+    let (mut st, status) = (UiState::default(), Status::default());
+    // The second pass knows who has the focus.
+    for _ in 0..2 {
+        let mut ui = Ui::draw(&mut st, &status, &mut got, 10_000);
+        f(&mut ui);
+        ui.finish();
+    }
+    let d = got.diff(&want, r);
+    assert!(d.is_empty(), "{name}: {} pixels differ, first {:?}", d.len(), &d[..d.len().min(12)]);
+}
+
+// Positions are those of `component_sheet` in design/tools/sheets.py.
+const Y: i32 = 86;
+
+#[test]
+fn buttons() {
+    check("plain", Rect::new(10, Y - 4, 80, 34), |ui| _ = ui.button(Rect::new(14, Y, 70, 26), "Button"));
+    check("default", Rect::new(94, Y - 4, 80, 34), |ui| {
+        ui.button(Rect::new(98, Y, 70, 26), Button::new("Default").enter());
+    });
+    check("pressed", Rect::new(178, Y - 4, 80, 34), |ui| {
+        ui.button(Rect::new(182, Y, 70, 26), Button::new("Pressed").on(true));
+    });
+    check("disabled", Rect::new(296, Y - 4, 80, 34), |ui| {
+        ui.button(Rect::new(300, Y, 70, 26), Button::new("Disabled").disabled("why"));
+    });
+    check("icon", Rect::new(380, Y - 4, 80, 34), |ui| {
+        ui.button(Rect::new(384, Y, 70, 26), Button::new("Icon").icon(&icons::ADD));
+    });
+    check("only an icon", Rect::new(464, Y - 4, 40, 34), |ui| {
+        ui.button(Rect::new(468, Y, 32, 26), Button::only(&icons::FIND));
+    });
+}
+
+#[test]
+fn fields() {
+    let y = Y + 60;
+    check("focus", Rect::new(12, y - 2, 160, 28), |ui| {
+        let mut s = Str::<32>::from("Field with focus");
+        ui.autofocus().field(Rect::new(14, y, 154, 24), &mut Edit::at_end(&s.clone()), &mut s, "");
+    });
+    check("no focus", Rect::new(180, y - 2, 110, 28), |ui| {
+        ui.field(Rect::new(182, y, 104, 24), &mut Edit::default(), &mut Str::<32>::from("Field"), "");
+    });
+    check("hint", Rect::new(298, y - 2, 110, 28), |ui| {
+        ui.field(Rect::new(300, y, 104, 24), &mut Edit::default(), &mut Str::<32>::new(), "Hint");
+    });
+    check("pop-up", Rect::new(412, y - 2, 140, 28), |ui| _ = ui.popup(420, y + 8, "Pop-up trigger"));
+}
+
+#[test]
+fn small_controls() {
+    let y = Y + 102;
+    check("row of controls", Rect::new(10, y - 4, 500, 24), |ui| {
+        let c = &mut ui.c;
+        draw_check(c, 14, y, false, Ink::Black);
+        draw_check(c, 34, y, true, Ink::Black);
+        draw_radio(c, 64, y, false, Ink::Black);
+        draw_radio(c, 84, y, true, Ink::Black);
+        draw_switch(c, 116, y, false, Ink::Black);
+        draw_switch(c, 152, y, true, Ink::Black);
+        ui.slider(200, y - 1, 120, &mut 40, 100);
+        draw_progress(&mut ui.c, Rect::new(340, y + 2, 120, 8), 6, 10);
+        draw_keycap(&mut ui.c, 480, y, "S", Ink::Black);
+    });
+}
+
+#[test]
+fn rows() {
+    let y = Y + 132;
+    let row = Row::new("Row, 33 px").second("Second line").icon(&icons::FILE).chevron();
+    let focus = Row::new("Row in focus").second("Second line").icon(&icons::FILE).chevron();
+    check("rows", Rect::new(12, y, 536, 66), |ui| {
+        draw_row(&mut ui.c, Rect::new(12, y, 250, 33), &row, false);
+        draw_row(&mut ui.c, Rect::new(12, y + 33, 250, 33), &focus, true);
+        draw_row(&mut ui.c, Rect::new(300, y, 248, 24), &Row::new("Compact row, 24 px").value("value"), false);
+        draw_row(&mut ui.c, Rect::new(300, y + 24, 248, 24), &Row::new("Compact with switch").toggle(true), false);
+    });
+}
+
+/// The sheet shows this title 300 pixels further right.
+#[test]
+fn title_with_everything_on() {
+    let want = Sheet::load("sheets/components.png");
+    let mut got = Sheet::blank(240, 24);
+    let status = Status {
+        clock: "10:41".into(),
+        percent: 72,
+        charging: true,
+        icons: [
+            Some(signal_bars(3)),
+            Some(&icons::STATUS_GPS),
+            Some(&icons::STATUS_WIFI),
+            None,
+            None,
+            None,
+            None,
+            None,
+        ],
+        sign: None,
+    };
+    let mut st = UiState::default();
+    let mut ui = Ui::draw(&mut st, &status, &mut got, 0);
+    ui.title_back("With back");
+    ui.finish();
+    for y in 0..22 {
+        for x in 0..240 {
+            assert_eq!(got.at(x, y), want.at(300 + x, 46 + y), "{x} {y}");
+        }
+    }
+}

@@ -1,0 +1,16 @@
+[package]
+name = "hand-ui"
+description = "One-bit interface toolkit for the 240 x 320 e-paper screen of the T-Deck Pro"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+png = "0.18"
+# Only to prove that `Panel` writes the driver's own pixel order.
+uc8253 = { path = "../uc8253" }

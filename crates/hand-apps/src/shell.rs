@@ -1,0 +1,639 @@
+//! The shell runs the screens: it sends events to the right layer, keeps the
+//! way back, shows menus, questions, toasts and banners, and draws it all.
+//!
+//! From top to bottom the layers are: banner, menu or question, sheet,
+//! screen. An event goes to the topmost layer only; the banner takes touches
+//! but no keys.
+//!
+//! The loop of the firmware and the simulator:
+//!
+//! ```text
+//! loop {
+//!     wait for a key, a touch, a notice, or the time shell.due()
+//!     shell.switch(..) / shell.touch(..) / shell.notify(..) / shell.tick(..)
+//!     if shell.take_dirty() { shell.draw(sys, &mut panel, now); show the panel }
+//! }
+//! ```
+
+use crate::screen::{Cx, Entry, Message, Nav, Notice, Question, Resume, Stack, Wishes};
+use crate::screens::{AppScreen, Id};
+use crate::services::{Flag, Part, Radio, System};
+use crate::strings::{EN, Strings, clock};
+use hand_ui::tokens::{motion, screen};
+use hand_ui::{
+    BANNER_H, Banner, Button, Canvas, Dialog, Done, Gesture, Input, Key, Keyboard, Menu, MenuEvent, Point, Press,
+    Request, SCREEN, Status, Str, Surface, Switch, Symbol, Symbols, Touch, Ui, UiState, icons, text,
+};
+
+/// How long a banner stays, ms.
+const BANNER_MS: u64 = 5000;
+
+/// Pixels that a sheet of height `h`, opened at `since`, still has to go.
+pub(crate) fn slide(ui: &mut Ui<'_>, since: u64, h: i32) -> i32 {
+    let lag = lag(ui.now, since, h);
+    if lag > 0 {
+        ui.wake_at(ui.now + motion::FRAME);
+    }
+    lag
+}
+
+/// The first frame shows the first step already: an answer must be seen at
+/// once.
+fn lag(now: u64, since: u64, h: i32) -> i32 {
+    let gone = (now.saturating_sub(since) + motion::FRAME).min(motion::SLIDE);
+    h * (motion::SLIDE - gone) as i32 / motion::SLIDE as i32
+}
+
+/// A screen's context. Not a method, because the layer that uses it is
+/// borrowed from `self` as well.
+macro_rules! cx {
+    ($shell:ident, $sys:expr, $now:expr, $opened:expr, $ctrl:expr) => {
+        Cx {
+            sys: &mut *$sys,
+            s: $shell.strings,
+            now: $now,
+            wishes: &mut $shell.wishes,
+            opened: $opened,
+            ctrl: $ctrl,
+            clip: &mut $shell.clip,
+        }
+    };
+}
+
+/// A living screen.
+struct Layer {
+    screen: AppScreen,
+    ui: UiState,
+    id: Id,
+    arg: u32,
+    opened: u64,
+}
+
+/// A small thing over everything but the banner.
+enum Modal {
+    /// The screen's own menu.
+    Menu(Menu),
+    /// The list of a pop-up trigger.
+    Choice(Menu),
+    Question(Question),
+    Symbols(Symbols),
+}
+
+struct Over {
+    modal: Modal,
+    ui: UiState,
+    opened: u64,
+}
+
+struct Toast {
+    text: Str<48>,
+    undo: Option<u32>,
+    until: u64,
+}
+
+/// See the [module's](self) description.
+pub struct Shell {
+    stack: Stack,
+    top: Layer,
+    sheet: Option<Layer>,
+    over: Option<Over>,
+    toast: Option<Toast>,
+    banner: Option<(Banner, u64, u32)>,
+    keyboard: Keyboard,
+    touch: Touch,
+    wishes: Wishes,
+    clip: Str<512>,
+    strings: &'static Strings,
+    wake: Option<u64>,
+    /// The question about USB waits until nothing lies over the screen.
+    ask_usb: bool,
+    dirty: bool,
+}
+
+fn min(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    a.into_iter().chain(b).min()
+}
+
+impl Shell {
+    /// Starts with the start-up screen.
+    pub fn new(sys: &mut dyn System, now: u64) -> Self {
+        Self::starting_at(sys, Id::Boot, 0, now)
+    }
+
+    /// Starts with any screen; Back leads nowhere from there.
+    pub fn starting_at(sys: &mut dyn System, id: Id, arg: u32, now: u64) -> Self {
+        let mut s = Self {
+            stack: Stack::default(),
+            top: Layer { screen: AppScreen::create(id), ui: UiState::default(), id, arg, opened: now },
+            sheet: None,
+            over: None,
+            toast: None,
+            banner: None,
+            keyboard: Keyboard::new(),
+            touch: Touch::new(),
+            wishes: Wishes::default(),
+            clip: Str::new(),
+            strings: &EN,
+            wake: None,
+            ask_usb: false,
+            dirty: true,
+        };
+        s.enter(sys, id, arg, None, now);
+        s
+    }
+
+    /// The screen that is shown, below any sheet.
+    #[must_use]
+    pub fn screen(&self) -> Id {
+        self.top.id
+    }
+
+    /// The sheet over it.
+    #[must_use]
+    pub fn sheet(&self) -> Option<Id> {
+        self.sheet.as_ref().map(|l| l.id)
+    }
+
+    /// True once after something changed: draw now.
+    pub fn take_dirty(&mut self) -> bool {
+        core::mem::take(&mut self.dirty)
+    }
+
+    /// When [`Shell::tick`] has to be called, if nothing happens before.
+    #[must_use]
+    pub fn due(&self) -> Option<u64> {
+        if self.ask_usb && self.is_clear() {
+            return Some(0);
+        }
+        let timers = min(self.toast.as_ref().map(|t| t.until), self.banner.as_ref().map(|b| b.1 + BANNER_MS));
+        min(min(self.wake, timers), min(self.keyboard.due(), self.touch.due()))
+    }
+
+    // -- events ---------------------------------------------------------------
+
+    /// A key switch went down or up.
+    pub fn switch(&mut self, sys: &mut dyn System, s: Switch, down: bool, now: u64) {
+        // A sticky modifier shows in the title bar.
+        self.dirty = true;
+        for p in self.keyboard.switch(s, down, now, self.mode()) {
+            self.press(sys, p, now);
+        }
+    }
+
+    /// The fingers on the screen now; none after the last one left.
+    pub fn touch(&mut self, sys: &mut dyn System, fingers: &[Point], now: u64) {
+        for g in self.touch.report(now, fingers) {
+            self.gesture(sys, g, now);
+        }
+    }
+
+    /// The time named by [`Shell::due`] has come.
+    pub fn tick(&mut self, sys: &mut dyn System, now: u64) {
+        for p in self.keyboard.poll(now, self.mode()) {
+            self.press(sys, p, now);
+        }
+        if let Some(g) = self.touch.poll(now) {
+            self.gesture(sys, g, now);
+        }
+        if self.ask_usb && self.is_clear() {
+            self.go(sys, Id::Usb, 0, now);
+        }
+        if self.toast.as_ref().is_some_and(|t| now >= t.until) {
+            self.toast = None;
+            self.dirty = true;
+        }
+        if self.banner.as_ref().is_some_and(|b| now >= b.1 + BANNER_MS) {
+            self.banner = None;
+            self.dirty = true;
+        }
+        if self.wake.is_some_and(|w| now >= w) {
+            self.wake = None;
+            self.dirty = true;
+        }
+    }
+
+    /// Something happened outside.
+    pub fn notify(&mut self, sys: &mut dyn System, n: Notice, now: u64) {
+        self.dirty = true;
+        let alone = self.top.screen.get().is_alone();
+        match n {
+            Notice::Alarm => {
+                self.close_all();
+                self.go(sys, Id::Alarm, 0, now);
+            }
+            // Never in place of a sheet with something typed into it.
+            Notice::UsbConnected if !alone && !self.is_clear() => self.ask_usb = true,
+            Notice::UsbConnected if !alone => self.go(sys, Id::Usb, 0, now),
+            Notice::UsbGone => {
+                self.ask_usb = false;
+                if self.sheet() == Some(Id::Usb) {
+                    self.sheet = None;
+                }
+            }
+            Notice::Message { from, text, chat } if !alone && !sys.flag(Flag::Silent) => {
+                let b = Banner { icon: &icons::STATUS_MESSAGE, head: from, when: self.strings.now.into(), text };
+                self.banner = Some((b, now, chat));
+            }
+            _ => {}
+        }
+        self.message(sys, Message::Notice(n), now);
+    }
+
+    /// What the keyboard should produce for whatever has the focus.
+    fn mode(&self) -> hand_ui::Mode {
+        match (&self.over, &self.sheet) {
+            (Some(o), _) => o.ui.mode(),
+            (_, Some(s)) => s.ui.mode(),
+            _ => self.top.ui.mode(),
+        }
+    }
+
+    /// A key press, after the [`Keyboard`].
+    pub fn press(&mut self, sys: &mut dyn System, p: Press, now: u64) {
+        self.dirty = true;
+        let alone = self.active().screen.get().is_alone();
+        match p.key {
+            Key::Lock if self.top.id != Id::Lock => {
+                self.close_all();
+                return self.go(sys, Id::Lock, 0, now);
+            }
+            Key::Silent => {
+                let on = !sys.flag(Flag::Silent);
+                sys.set_flag(Flag::Silent, on);
+                let word = if on { self.strings.silent_on } else { self.strings.silent_off };
+                return self.show_toast(word, None, now);
+            }
+            // Undo has a key too: Z, as on every other computer.
+            Key::Command('Z') if self.toast.as_ref().is_some_and(|t| t.undo.is_some()) => return self.undo(sys, now),
+            Key::Home if !alone => {
+                self.close_all();
+                return self.home(sys, now);
+            }
+            _ => {}
+        }
+        let Some(Input::Key(p)) = self.input(sys, Input::Key(p), now) else { return };
+        if alone || self.over.is_some() {
+            return;
+        }
+        match p.key {
+            Key::Backspace if !p.repeat => self.back(sys, now),
+            Key::Menu => self.open_menu(sys, now),
+            Key::Command(c) => {
+                let m = self.menu(sys, now);
+                match m.find(c) {
+                    Some(Ok(id)) => self.message(sys, Message::Command(id), now),
+                    Some(Err(why)) => self.show_toast(why, None, now),
+                    None => {}
+                }
+            }
+            Key::Symbols => self.open_over(Modal::Symbols(Symbols::default()), now),
+            Key::QuickPanel | Key::Volume => self.toggle_panel(sys, now),
+            _ => {}
+        }
+    }
+
+    /// A gesture, after [`Touch`].
+    pub fn gesture(&mut self, sys: &mut dyn System, g: Gesture, now: u64) {
+        self.dirty = true;
+        if let Some((_, _, chat)) = self.banner {
+            let status = Status::default();
+            let mut st = UiState::default();
+            let mut ui = Ui::event(&mut st, &status, Input::Touch(g), now);
+            match ui.banner_touched() {
+                Some(open) => {
+                    self.banner = None;
+                    if open {
+                        self.go(sys, Id::Messages, chat, now);
+                    }
+                    return;
+                }
+                None if ui.gesture(hand_ui::Rect::new(0, 0, SCREEN.w, BANNER_H)).is_some() => return,
+                None => {}
+            }
+        }
+        if let (Gesture::Tap(p), Some(t)) = (g, &self.toast)
+            && t.undo.is_some()
+            && (hand_ui::BAR_TOP - 38..hand_ui::BAR_TOP - 4).contains(&p.y)
+        {
+            return self.undo(sys, now);
+        }
+        self.input(sys, Input::Touch(g), now);
+    }
+
+    fn undo(&mut self, sys: &mut dyn System, now: u64) {
+        if let Some(id) = self.toast.take().and_then(|t| t.undo) {
+            self.message(sys, Message::Undo(id), now);
+        }
+    }
+
+    /// Sends an event to the topmost layer; returns it if nobody took it.
+    fn input(&mut self, sys: &mut dyn System, input: Input, now: u64) -> Option<Input> {
+        if self.over.is_some() {
+            return self.over_input(sys, input, now);
+        }
+        let status = self.status(sys);
+        let ctrl = self.keyboard.ctrl() != hand_ui::keys::Sticky::Off;
+        let layer = self.sheet.as_mut().unwrap_or(&mut self.top);
+        let mut cx = cx!(self, sys, now, layer.opened, ctrl);
+        let mut ui = Ui::event(&mut layer.ui, &status, input, now);
+        let nav = layer.screen.get_mut().view(&mut ui, &mut cx);
+        let done = ui.finish();
+        self.follow(sys, nav, now);
+        self.grant(sys, now);
+        self.serve(sys, &done, now);
+        done.unused
+    }
+
+    /// Acts on what a pass left behind.
+    fn serve(&mut self, sys: &mut dyn System, done: &Done, now: u64) {
+        if let Some(s) = &done.say {
+            self.show_toast(s, None, now);
+        }
+        match done.request {
+            Some(Request::Back) => self.back(sys, now),
+            Some(Request::Menu) => self.open_menu(sys, now),
+            Some(Request::QuickPanel) => self.toggle_panel(sys, now),
+            // The app switcher is described in the packet, not drawn yet.
+            Some(Request::Switcher) => self.show_toast(self.strings.not_yet, None, now),
+            None => {}
+        }
+    }
+
+    /// Sends a message to the active screen.
+    fn message(&mut self, sys: &mut dyn System, m: Message, now: u64) {
+        self.dirty = true;
+        let layer = self.sheet.as_mut().unwrap_or(&mut self.top);
+        let mut cx = cx!(self, sys, now, layer.opened, false);
+        let nav = layer.screen.get_mut().message(&mut cx, m);
+        self.follow(sys, nav, now);
+        self.grant(sys, now);
+    }
+
+    /// Fulfils what a screen asked for through its [`Cx`].
+    fn grant(&mut self, sys: &mut dyn System, now: u64) {
+        let w = core::mem::take(&mut self.wishes);
+        if let Some((text, undo)) = w.toast {
+            self.show_toast(&text, undo, now);
+        }
+        if let Some(q) = w.question {
+            self.open_over(Modal::Question(q), now);
+        }
+        if let Some(m) = w.choice {
+            self.open_over(Modal::Choice(m), now);
+        }
+        if w.ctrl {
+            self.keyboard.tap_ctrl(now);
+        }
+        if w.lock {
+            self.close_all();
+            self.go(sys, Id::Lock, 0, now);
+        }
+    }
+
+    // -- layers ---------------------------------------------------------------
+
+    fn active(&self) -> &Layer {
+        self.sheet.as_ref().unwrap_or(&self.top)
+    }
+
+    /// Nothing lies over the screen, and it is one that may be covered.
+    fn is_clear(&self) -> bool {
+        self.sheet.is_none() && self.over.is_none() && !self.top.screen.get().is_alone()
+    }
+
+    fn close_all(&mut self) {
+        (self.sheet, self.over, self.banner) = (None, None, None);
+    }
+
+    fn show_toast(&mut self, s: &str, undo: Option<u32>, now: u64) {
+        let text = if undo.is_some() { text!("{s} · {}", self.strings.undo) } else { s.into() };
+        self.toast = Some(Toast { text, undo, until: now + motion::TOAST });
+    }
+
+    fn open_over(&mut self, modal: Modal, now: u64) {
+        let by_touch = self.active().ui.by_touch();
+        self.over = Some(Over { modal, ui: UiState::new(by_touch), opened: now });
+    }
+
+    fn menu(&mut self, sys: &mut dyn System, now: u64) -> Menu {
+        let layer = self.sheet.as_ref().unwrap_or(&self.top);
+        let cx = cx!(self, sys, now, layer.opened, false);
+        let mut m = Menu::new();
+        layer.screen.get().menu(&cx, &mut m);
+        m
+    }
+
+    fn open_menu(&mut self, sys: &mut dyn System, now: u64) {
+        let m = self.menu(sys, now);
+        if !m.is_empty() {
+            self.open_over(Modal::Menu(m), now);
+        }
+    }
+
+    fn toggle_panel(&mut self, sys: &mut dyn System, now: u64) {
+        if self.sheet() == Some(Id::QuickPanel) {
+            self.sheet = None;
+        } else if !self.active().screen.get().is_alone() {
+            self.go(sys, Id::QuickPanel, 0, now);
+        }
+    }
+
+    /// Draws or handles the modal; returns what it answered.
+    fn over_view(ui: &mut Ui<'_>, over: &mut Modal, opened: u64, s: &Strings) -> Option<Answer> {
+        match over {
+            Modal::Menu(m) | Modal::Choice(m) => {
+                let lag = slide(ui, opened, m.height());
+                ui.menu(m, lag).map(Answer::Menu)
+            }
+            Modal::Question(q) => {
+                let d = Dialog { head: q.head, body: &q.body, icon: q.icon, ..Dialog::default() };
+                let used = ui.dialog(&d, &[Button::new(s.cancel).enter(), Button::new(q.yes)], |_, _| {});
+                match used {
+                    Some(1) => Some(Answer::Yes),
+                    Some(_) => Some(Answer::Close),
+                    None => ui.key(Key::Backspace).then_some(Answer::Close),
+                }
+            }
+            Modal::Symbols(st) => ui.symbols(st).map(Answer::Symbol),
+        }
+    }
+
+    fn over_input(&mut self, sys: &mut dyn System, input: Input, now: u64) -> Option<Input> {
+        let status = self.status(sys);
+        let over = self.over.as_mut()?;
+        let mut ui = Ui::event(&mut over.ui, &status, input, now);
+        let answer = Self::over_view(&mut ui, &mut over.modal, over.opened, self.strings);
+        let done = ui.finish();
+        self.serve(sys, &done, now);
+        match answer {
+            None => return done.unused,
+            // The strip's keys go to the screen while the sheet stays.
+            Some(Answer::Symbol(Symbol::Key(k))) => {
+                let over = self.over.take();
+                self.input(sys, k.into(), now);
+                self.over = over;
+            }
+            Some(a) => {
+                let over = self.over.take();
+                match (a, over.map(|o| o.modal)) {
+                    (Answer::Symbol(Symbol::Char(c)), _) => _ = self.input(sys, Key::Char(c).into(), now),
+                    (Answer::Symbol(Symbol::Ctrl), _) => self.keyboard.tap_ctrl(now),
+                    (Answer::Menu(MenuEvent::Pick(id)), Some(Modal::Menu(_))) => {
+                        self.message(sys, Message::Command(id), now);
+                    }
+                    (Answer::Menu(MenuEvent::Pick(id)), _) => self.message(sys, Message::Chosen(id), now),
+                    (Answer::Yes, Some(Modal::Question(q))) => self.message(sys, Message::Confirmed(q.id), now),
+                    _ => {}
+                }
+            }
+        }
+        None
+    }
+
+    // -- navigation -------------------------------------------------------------
+
+    fn follow(&mut self, sys: &mut dyn System, nav: Nav, now: u64) {
+        match nav {
+            Nav::Stay => {}
+            Nav::Go(id, arg) => self.go(sys, id, arg, now),
+            Nav::Replace(id, arg) if self.sheet.take().is_none() => self.enter(sys, id, arg, None, now),
+            // A sheet that leads on closes; what it covered is the way back.
+            Nav::Replace(id, arg) => self.go(sys, id, arg, now),
+            Nav::Back => self.back(sys, now),
+            Nav::Home => self.home(sys, now),
+        }
+    }
+
+    /// Opens a screen over the present one. Also for notifications.
+    pub fn go(&mut self, sys: &mut dyn System, id: Id, arg: u32, now: u64) {
+        let (by_touch, was) = (self.active().ui.by_touch(), self.top.id);
+        // A menu belongs to the screen that it was opened on.
+        self.over = None;
+        self.ask_usb &= id != Id::Usb;
+        let mut screen = AppScreen::create(id);
+        if screen.get_mut().is_sheet() {
+            let mut layer = Layer { screen, ui: UiState::new(by_touch), id, arg, opened: now };
+            let mut cx = cx!(self, sys, now, now, false);
+            layer.screen.get_mut().open(&mut cx, arg);
+            self.sheet = Some(layer);
+            self.dirty = true;
+            return;
+        }
+        self.sheet = None;
+        // Opening what is open already only starts it anew.
+        if id != was || arg != self.top.arg {
+            self.stack.push(Entry { id: was, arg: self.top.arg, resume: self.top.screen.get().save() });
+        }
+        self.enter(sys, id, arg, None, now);
+    }
+
+    fn back(&mut self, sys: &mut dyn System, now: u64) {
+        self.dirty = true;
+        if self.sheet.take().is_some() {
+            return;
+        }
+        if let Some(e) = self.stack.pop() {
+            self.enter(sys, e.id, e.arg, Some(e.resume), now);
+        } else if self.top.id != Id::Launcher {
+            self.enter(sys, Id::Launcher, 0, None, now);
+        }
+    }
+
+    fn home(&mut self, sys: &mut dyn System, now: u64) {
+        self.stack.clear();
+        self.sheet = None;
+        self.enter(sys, Id::Launcher, 0, None, now);
+    }
+
+    fn enter(&mut self, sys: &mut dyn System, id: Id, arg: u32, from: Option<Resume>, now: u64) {
+        let by_touch = self.top.ui.by_touch();
+        self.top = Layer { screen: AppScreen::create(id), ui: UiState::new(by_touch), id, arg, opened: now };
+        let mut cx = cx!(self, sys, now, now, false);
+        let s = self.top.screen.get_mut();
+        s.open(&mut cx, arg);
+        if let Some(r) = from {
+            s.restore(&mut cx, &r);
+        }
+        self.dirty = true;
+        self.grant(sys, now);
+    }
+
+    // -- drawing --------------------------------------------------------------
+
+    fn status(&self, sys: &dyn System) -> Status {
+        use hand_ui::keys::Sticky::{Locked, Off, Once};
+        let b = sys.battery();
+        let on = |r| sys.radio(r).on == Some(true);
+        let mut s = Status {
+            clock: clock(u16::try_from(sys.now().minutes()).unwrap_or(0)),
+            percent: b.percent,
+            charging: b.charging,
+            ..Status::default()
+        };
+        let all = [
+            (sys.unread() > 0, &icons::STATUS_MESSAGE),
+            (sys.has(Part::Modem) && on(Radio::Cellular), &icons::BARS_3),
+            (on(Radio::Gps), &icons::STATUS_GPS),
+            (on(Radio::Mesh), &icons::STATUS_MESH),
+            (on(Radio::Wifi), &icons::STATUS_WIFI),
+            (on(Radio::Bluetooth), &icons::STATUS_BLUETOOTH),
+            (sys.flag(Flag::Silent), &icons::STATUS_MUTE),
+        ];
+        for (slot, (_, im)) in s.icons.iter_mut().zip(all.iter().filter(|a| a.0)) {
+            *slot = Some(im);
+        }
+        s.sign = match (self.keyboard.alt(), self.keyboard.shift(), self.keyboard.ctrl()) {
+            (Locked, ..) => Some("←→"),
+            (Once, ..) => Some("alt"),
+            (_, Locked, _) => Some("⇧⇧"),
+            (_, Once, _) => Some("⇧"),
+            (_, _, Once | Locked) => Some("ctrl"),
+            (Off, Off, Off) => None,
+        };
+        s
+    }
+
+    /// Draws everything.
+    pub fn draw(&mut self, sys: &mut dyn System, surface: &mut dyn Surface, now: u64) {
+        let status = self.status(sys);
+        let ctrl = self.keyboard.ctrl() != hand_ui::keys::Sticky::Off;
+        self.wake = None;
+        Canvas::new(surface).fill(SCREEN, hand_ui::Ink::White);
+        let (sheet, over) = (self.sheet.is_some(), self.over.is_some());
+        for (layer, covered) in [(Some(&mut self.top), sheet || over), (self.sheet.as_mut(), over)] {
+            let Some(layer) = layer else { continue };
+            layer.ui.covered = covered;
+            let mut cx = cx!(self, sys, now, layer.opened, ctrl);
+            let mut ui = Ui::draw(&mut layer.ui, &status, surface, now);
+            layer.screen.get_mut().view(&mut ui, &mut cx);
+            self.wake = min(self.wake, ui.finish().wake);
+        }
+        // Drawing must not have consequences.
+        self.wishes = Wishes::default();
+        if let Some(o) = &mut self.over {
+            let mut ui = Ui::draw(&mut o.ui, &status, surface, now);
+            Self::over_view(&mut ui, &mut o.modal, o.opened, self.strings);
+            self.wake = min(self.wake, ui.finish().wake);
+        }
+        if let Some(t) = &self.toast {
+            hand_ui::draw_toast(&mut Canvas::new(surface), &t.text);
+        }
+        if let Some((b, since, _)) = &self.banner {
+            let lag = lag(now, *since, BANNER_H);
+            if lag > 0 {
+                self.wake = min(self.wake, Some(now + motion::FRAME));
+            }
+            b.draw(&mut Canvas::new(surface), lag);
+        }
+        if sys.flag(Flag::Night) {
+            Canvas::new(surface).invert(hand_ui::Rect::new(0, 0, screen::WIDTH, screen::HEIGHT));
+        }
+    }
+}
+
+enum Answer {
+    Menu(MenuEvent),
+    Yes,
+    Close,
+    Symbol(Symbol),
+}

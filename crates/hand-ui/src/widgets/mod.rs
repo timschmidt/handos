@@ -1,0 +1,17 @@
+//! The packet's components (`design/tools/ui.py` is the reference drawing).
+//!
+//! Widgets that react are methods of [`Ui`](crate::Ui); parts that only draw
+//! are functions on a [`Canvas`](crate::Canvas), for use inside list rows and
+//! an app's own controls.
+
+mod bars;
+mod controls;
+mod field;
+mod list;
+mod sheets;
+
+pub use bars::{Bar, Status, draw_battery, draw_status, signal_bars};
+pub use controls::{Button, draw_check, draw_keycap, draw_popup, draw_progress, draw_radio, draw_switch};
+pub use field::Page;
+pub use list::{ListEvent, ListState, Row, draw_row, draw_scrollbar};
+pub use sheets::{BANNER_H, Banner, Dialog, Menu, MenuEvent, Place, Symbol, Symbols, draw_toast};

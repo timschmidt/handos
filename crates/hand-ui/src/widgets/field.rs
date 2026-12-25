@@ -1,0 +1,271 @@
+//! Text that is being edited: one line, or a page.
+
+use crate::edit::{self, Edit, Move, column};
+use crate::font::{Font, UI};
+use crate::geom::{Point, Rect};
+use crate::keys::{Key, Mode, Press};
+use crate::string::TextBuf;
+use crate::touch::Gesture;
+use crate::ui::Ui;
+use crate::{Canvas, Ink};
+
+/// The looks of a text page.
+#[derive(Clone, Copy, Debug)]
+pub struct Page {
+    pub font: &'static Font,
+    /// The first paragraph is a title in this face.
+    pub title: &'static Font,
+    /// From one line to the next.
+    pub lead: i32,
+    /// Dotted lines to write on.
+    pub ruled: bool,
+}
+
+impl Page {
+    fn font(&self, text: &str, at: usize) -> &'static Font {
+        if text.get(..at).unwrap_or("").contains('\n') { self.font } else { self.title }
+    }
+
+    fn after(&self, text: &str, w: i32, start: usize) -> Option<usize> {
+        edit::line_after(text, self.font(text, start), w, start).map(|l| l.start)
+    }
+
+    fn before(&self, text: &str, w: i32, start: usize) -> Option<usize> {
+        edit::line_before(text, self.font(text, start.saturating_sub(1)), w, start).map(|l| l.start)
+    }
+}
+
+/// The caret's room above and below the capitals.
+const CARET_UP: i32 = 3;
+const CARET_H: i32 = 15;
+
+/// Handles the keys that every text shares. False if the key is not one.
+fn edit_key(st: &mut Edit, buf: &mut dyn TextBuf, p: Press, mode: Mode) -> bool {
+    let go = |st: &mut Edit, buf: &mut dyn TextBuf, m| {
+        let before = (st.caret(), st.selection());
+        st.go(buf.text(), m, p.shift);
+        // At the end of the text an arrow leads out of the field.
+        before != (st.caret(), st.selection())
+    };
+    match p.key {
+        Key::Char(c) if mode != Mode::Number || c.is_ascii_digit() || "+-.,:#*".contains(c) => {
+            st.insert(buf, c.encode_utf8(&mut [0; 4]));
+            true
+        }
+        // Letters that do not belong into a number are swallowed.
+        Key::Char(_) => true,
+        // On an empty field Backspace means back, unless it is still held
+        // down from deleting.
+        Key::Backspace => st.backspace(buf) || !buf.text().is_empty() || p.repeat,
+        Key::Left => go(st, buf, Move::Left),
+        Key::Right => go(st, buf, Move::Right),
+        _ => false,
+    }
+}
+
+/// Draws the part of `line` that is selected in reverse, and the caret.
+#[allow(clippy::too_many_arguments)]
+fn draw_marks(c: &mut Canvas<'_>, line: &str, start: usize, st: &Edit, font: &Font, x: i32, y: i32, caret: bool) {
+    let at = |byte: usize| x + font.width(line.get(..byte.saturating_sub(start).min(line.len())).unwrap_or(line));
+    let sel = st.selection();
+    let end = start + line.len();
+    if sel.start < sel.end && sel.start <= end && sel.end >= start {
+        let (l, r) = (at(sel.start), at(sel.end));
+        c.invert(Rect::new(l, y - CARET_UP, r - l, CARET_H));
+    } else if caret && (start..=end).contains(&st.caret()) {
+        // Behind the last letter there is a pixel to spare; between two
+        // letters the caret stands on the gap.
+        let x = at(st.caret()) + if st.caret() == end { 1 } else { -1 };
+        c.fill(Rect::new(x, y - CARET_UP, 2, CARET_H), Ink::Black);
+    }
+}
+
+impl Ui<'_> {
+    /// A field for one line of text. True when the text changed.
+    ///
+    /// Enter, Up and Down are left for others: the default button, the list
+    /// of results.
+    pub fn field(&mut self, r: Rect, st: &mut Edit, buf: &mut dyn TextBuf, hint: &str) -> bool {
+        self.field_for(Mode::Text, r, st, buf, hint)
+    }
+
+    /// A field for digits, whose keys need no `alt`.
+    pub fn number_field(&mut self, r: Rect, st: &mut Edit, buf: &mut dyn TextBuf, hint: &str) -> bool {
+        self.field_for(Mode::Number, r, st, buf, hint)
+    }
+
+    fn field_for(&mut self, mode: Mode, r: Rect, st: &mut Edit, buf: &mut dyn TextBuf, hint: &str) -> bool {
+        let mut focused = self.focusable(r);
+        let (x, y, w) = (r.x + 7, r.y + (r.h - 9) / 2, r.w - 14);
+        st.settle(buf.text());
+        let mut changed = false;
+        if focused {
+            self.set_mode(mode);
+            if let Some(p) = self.press() {
+                let len = buf.text().len();
+                if edit_key(st, buf, p, mode) {
+                    self.take();
+                    self.caret_moved();
+                    changed = matches!(p.key, Key::Char(_)) || buf.text().len() != len;
+                }
+            }
+        }
+        let under = |st: &Edit, p: Point| {
+            let shown = buf.text().get(st.top..).unwrap_or("");
+            st.top + column(shown, &UI, p.x - x)
+        };
+        match self.gesture(Ui::reach(r)) {
+            Some(Gesture::Tap(p)) => st.set(under(st, p), false),
+            Some(Gesture::Hold(p)) => st.select_word(buf.text(), under(st, p)),
+            Some(Gesture::Drag { at, held: true, .. }) => st.set(under(st, at), true),
+            _ => {}
+        }
+        if self.gesture(Ui::reach(r)).is_some() {
+            self.take();
+            self.focus_here();
+            self.caret_moved();
+            focused = true;
+        }
+
+        // Keep the caret in sight, showing as much before it as fits.
+        let text = buf.text();
+        if !focused {
+            st.top = 0;
+        } else if core::mem::take(&mut st.follow) {
+            st.top = st.top.min(st.caret());
+            while UI.width(text.get(st.top..st.caret()).unwrap_or("")) > w {
+                st.top += text.get(st.top..).and_then(|t| t.chars().next()).map_or(1, char::len_utf8);
+            }
+            if UI.width(text) <= w {
+                st.top = 0;
+            }
+        }
+
+        self.c.card(r, 3, if focused { 2 } else { 1 }, Ink::Black, Ink::White);
+        if text.is_empty() {
+            self.c.text_fit(x, y, w, hint, &UI, Ink::Black);
+            self.c.fade(Rect::new(x, y - 2, r.right() - 3 - x, 15));
+        } else if focused {
+            let shown = text.get(st.top..).unwrap_or("");
+            self.c.clipped(Rect::new(x - 1, r.y, w + 4, r.h), |c| c.text(x, y, shown, &UI, Ink::Black));
+        } else {
+            self.c.text_fit(x, y, w, text, &UI, Ink::Black);
+        }
+        if focused {
+            let caret = self.caret_shown();
+            let shown = text.get(st.top..).unwrap_or("");
+            let clip = Rect::new(x - 3, r.y, w + 6, r.h);
+            self.c.clipped(clip, |c| draw_marks(c, shown, st.top, st, &UI, x, y, caret));
+        }
+        changed
+    }
+
+    /// A page of text that is written on directly. True when the text
+    /// changed.
+    pub fn page(&mut self, area: Rect, st: &mut Edit, buf: &mut dyn TextBuf, look: &Page) -> bool {
+        const FIRST: i32 = 10; // from the top to the first capitals
+        const RULE: i32 = 12; // from the capitals to the line below
+        let mut focused = self.focusable(area);
+        let (x, w) = (area.x + 8, area.w - 16);
+        let lines = ((area.h - FIRST - RULE) / look.lead + 1).max(1);
+        st.settle(buf.text());
+        let mut changed = false;
+        if focused {
+            self.set_mode(Mode::Text);
+            self.claim_enter();
+            if let Some(p) = self.press() {
+                let len = buf.text().len();
+                let used = match p.key {
+                    Key::Enter => {
+                        st.insert(buf, "\n");
+                        true
+                    }
+                    Key::Up | Key::Down | Key::PageUp | Key::PageDown => {
+                        let n = match p.key {
+                            Key::Up => -1,
+                            Key::Down => 1,
+                            Key::PageUp => 1 - lines,
+                            _ => lines - 1,
+                        };
+                        let font = look.font(buf.text(), st.caret());
+                        st.go_lines(buf.text(), font, w, n, p.shift)
+                    }
+                    _ => edit_key(st, buf, p, Mode::Text),
+                };
+                if used {
+                    self.take();
+                    self.caret_moved();
+                    changed = matches!(p.key, Key::Char(_) | Key::Enter) || buf.text().len() != len;
+                }
+            }
+        }
+        let text = buf.text();
+        let under = |st: &Edit, p: Point| {
+            let mut start = st.top;
+            for _ in 0..(p.y - area.y - FIRST + look.lead / 2) / look.lead {
+                start = look.after(text, w, start).unwrap_or(start);
+            }
+            let font = look.font(text, start);
+            let line = text.get(edit::line_of(text, font, w, start)).unwrap_or("");
+            start + column(line, font, p.x - x)
+        };
+        match self.gesture(area) {
+            Some(Gesture::Tap(p)) => {
+                st.set(under(st, p), false);
+                self.focus_here();
+                focused = true;
+            }
+            Some(Gesture::Hold(p)) => st.select_word(text, under(st, p)),
+            Some(Gesture::Drag { at, held: true, .. }) => st.set(under(st, at), true),
+            // The page moves by lines: one for each line the finger passes.
+            Some(Gesture::Drag { from, at, dy, .. }) => {
+                let passed = |y: i32| (y - from.y).div_euclid(look.lead);
+                for _ in passed(at.y - dy)..passed(at.y) {
+                    st.top = look.before(text, w, st.top).unwrap_or(st.top);
+                }
+                for _ in passed(at.y)..passed(at.y - dy) {
+                    st.top = look.after(text, w, st.top).unwrap_or(st.top);
+                }
+            }
+            _ => {}
+        }
+        if self.gesture(area).is_some() {
+            self.take();
+            self.caret_moved();
+        }
+        if core::mem::take(&mut st.follow) {
+            // The caret's line comes into sight at the nearer edge.
+            let line = edit::line_of(text, look.font(text, st.caret()), w, st.caret()).start;
+            if line < st.top {
+                st.top = line;
+            } else {
+                let mut first = line;
+                for _ in 1..lines {
+                    first = look.before(text, w, first).unwrap_or(first);
+                }
+                st.top = st.top.max(first);
+            }
+        }
+        if !self.drawing() {
+            return changed;
+        }
+
+        let caret = focused && self.caret_shown();
+        let mut start = Some(st.top);
+        for i in 0..lines {
+            let y = area.y + FIRST + i * look.lead;
+            if look.ruled {
+                self.c.dots(x, y + RULE, w, Ink::Black);
+            }
+            let Some(s) = start else { continue };
+            let font = look.font(text, s);
+            let line = text.get(edit::line_of(text, font, w, s)).unwrap_or("");
+            self.c.text(x, y, line, font, Ink::Black);
+            if focused {
+                draw_marks(&mut self.c, line, s, st, font, x, y, caret);
+            }
+            start = look.after(text, w, s);
+        }
+        changed
+    }
+}

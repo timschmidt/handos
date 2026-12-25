@@ -1,0 +1,314 @@
+//! What the screens do, driven through the same entry points as on the
+//! device: key switches, finger positions, notices and time.
+
+use hand_apps::fake::Fake;
+use hand_apps::scenes::Stage;
+use hand_apps::services::{Action, Notes, Radio, Radios, UsbUse};
+use hand_apps::{Id, Notice, Shell};
+use hand_ui::{Key, Panel, Point, Switch, WORDS};
+
+fn letters(s: &mut Stage, text: &str) {
+    for b in text.bytes() {
+        s.switch(if b == b' ' { Switch::Space } else { Switch::Letter(b) });
+    }
+}
+
+#[test]
+fn an_app_opens_by_letters_and_back_returns_to_it() {
+    let mut s = Stage::new();
+    s.home();
+    letters(&mut s, "n");
+    s.switch(Switch::Enter);
+    assert_eq!(s.shell.screen(), Id::Notes);
+    s.keys(&[Key::Down, Key::Down, Key::Down, Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::NoteEdit);
+    s.switch(Switch::Enter);
+    letters(&mut s, "ok");
+    assert!(s.sys.text_of(3).ends_with("gas\nok"));
+    s.tap(12, 10);
+    assert_eq!(s.shell.screen(), Id::Notes);
+    let notes = *s.frame();
+    // The list is where it was: Enter opens the same note, with the caret
+    // where it was left.
+    s.keys(&[Key::Enter, Key::Backspace, Key::Backspace]);
+    assert!(s.sys.text_of(3).ends_with("gas\n"));
+    s.tap(12, 10);
+    assert!(*s.frame() == notes);
+    s.keys(&[Key::Backspace]);
+    assert_eq!(s.shell.screen(), Id::Launcher);
+    // Home is the end of the way.
+    s.keys(&[Key::Backspace]);
+    assert_eq!(s.shell.screen(), Id::Launcher);
+}
+
+#[test]
+fn a_deleted_note_comes_back_by_tap_and_by_key() {
+    for by_key in [false, true] {
+        let mut s = Stage::new();
+        s.open(Id::Notes, 0);
+        // Enter takes the safe answer.
+        s.keys(&[Key::Command('X'), Key::Enter]);
+        assert_eq!(s.sys.notes(), 7);
+        s.keys(&[Key::Menu, Key::Char('x'), Key::Right, Key::Enter]);
+        assert_eq!(s.sys.notes(), 6);
+        if by_key {
+            s.switch(Switch::Sym);
+            s.switch(Switch::Letter(b'z'));
+        } else {
+            s.tap(120, 266);
+        }
+        assert_eq!(s.sys.notes(), 7);
+        assert_eq!(s.shell.screen(), Id::Notes);
+    }
+}
+
+#[test]
+fn deleting_an_open_note_leaves_it() {
+    let mut s = Stage::new();
+    s.open(Id::Notes, 0);
+    s.keys(&[Key::Enter, Key::Command('X'), Key::Right, Key::Enter]);
+    assert_eq!((s.sys.notes(), s.shell.screen()), (6, Id::Notes));
+}
+
+#[test]
+fn quick_panel_switches_radios_and_closes() {
+    let mut s = Stage::new();
+    s.home();
+    s.swipe(Point::new(100, 10), Point::new(100, 150));
+    assert_eq!(s.shell.sheet(), Some(Id::QuickPanel));
+    s.tap(40, 50);
+    assert_eq!(s.sys.radio(Radio::Wifi).on, Some(false));
+    // The volume slider jumps to a tap and follows a drag.
+    s.tap(105, 184);
+    assert_eq!(s.sys.volume, 0);
+    s.swipe(Point::new(110, 184), Point::new(230, 184));
+    assert_eq!(s.sys.volume, 100);
+    assert_eq!(s.shell.sheet(), Some(Id::QuickPanel));
+    s.tap(120, 218);
+    assert_eq!((s.sys.action, s.shell.sheet()), (Some(Action::Clean), None));
+    // From the keyboard: hold sym, walk to Night, switch it on.
+    s.keys(&[Key::QuickPanel, Key::Down, Key::Down, Key::Enter, Key::QuickPanel]);
+    assert_eq!(s.shell.sheet(), None);
+    assert!(s.sys.flags.iter().filter(|f| **f).count() + usize::from(s.sys.gps) >= 2);
+}
+
+#[test]
+fn wifi_password_is_typed_in_a_sheet() {
+    let mut s = Stage::new();
+    s.open(Id::Wifi, 0);
+    s.tap(80, 205);
+    assert_eq!(s.shell.sheet(), Some(Id::WifiJoin));
+    letters(&mut s, "boots");
+    for k in [Switch::Alt, Switch::Letter(b'i'), Switch::Alt, Switch::Letter(b'z'), Switch::Enter] {
+        s.switch(k);
+    }
+    assert_eq!((s.sys.joined.0, s.sys.joined.1.as_str()), (4, "boots-7"));
+    assert_eq!((s.shell.sheet(), s.shell.screen()), (None, Id::Wifi));
+    // Backspace on the empty field cancels.
+    s.tap(80, 170);
+    assert_eq!(s.shell.sheet(), Some(Id::WifiJoin));
+    s.switch(Switch::Backspace);
+    assert_eq!(s.shell.sheet(), None);
+}
+
+#[test]
+fn symbols_type_into_the_field_below() {
+    let mut s = Stage::new();
+    s.open(Id::Terminal, 0);
+    letters(&mut s, "ls ");
+    s.switch(Switch::Sym);
+    s.switch(Switch::Sym);
+    letters(&mut s, "p");
+    letters(&mut s, " wc");
+    assert_eq!(s.sys.typed.as_str(), "ls | wc");
+    s.switch(Switch::Sym);
+    s.switch(Switch::Sym);
+    s.tap(12, 230);
+    assert_eq!(s.sys.typed.as_str(), "ls | wc~");
+}
+
+#[test]
+fn the_lock_screen_only_opens_with_space() {
+    let mut s = Stage::new();
+    s.open(Id::Settings, 0);
+    s.switch(Switch::Side);
+    for k in [Key::Home, Key::Menu, Key::QuickPanel, Key::Backspace, Key::Enter, Key::Command('S')] {
+        s.keys(&[k]);
+        assert_eq!((s.shell.screen(), s.shell.sheet()), (Id::Lock, None));
+    }
+    s.swipe(Point::new(100, 10), Point::new(100, 150));
+    assert_eq!((s.shell.screen(), s.shell.sheet()), (Id::Lock, None));
+    s.switch(Switch::Space);
+    assert_eq!(s.shell.screen(), Id::Settings);
+}
+
+#[test]
+fn alarm_snoozes_on_any_key_and_stops_on_s() {
+    for (key, want) in [(Switch::Space, 9), (Switch::Letter(b's'), 0)] {
+        let mut s = Stage::new();
+        s.open(Id::Notes, 0);
+        s.sys.snoozed = 1;
+        s.shell.notify(&mut s.sys, Notice::Alarm, s.now);
+        assert_eq!(s.shell.screen(), Id::Alarm);
+        s.switch(key);
+        assert_eq!((s.sys.snoozed, s.shell.screen()), (want, Id::Notes));
+    }
+}
+
+#[test]
+fn a_banner_leaves_keys_alone_and_goes_after_five_seconds() {
+    let mut s = Stage::new();
+    s.open(Id::NoteEdit, 1);
+    let plain = *s.frame();
+    let n = Notice::Message { from: "Sam".into(), text: "Hello".into(), chat: 1 };
+    s.shell.notify(&mut s.sys, n, s.now);
+    assert!(*s.frame() != plain);
+    letters(&mut s, "x");
+    assert!(s.sys.text_of(1).ends_with("solderx"));
+    s.switch(Switch::Backspace);
+    s.now += 5000;
+    s.shell.tick(&mut s.sys, s.now);
+    s.now += 5000;
+    assert!(*s.frame() == plain);
+    // The panel can sleep now: nothing asks for time.
+    assert_eq!(s.shell.due(), None);
+}
+
+#[test]
+fn usb_use_is_chosen_with_keys() {
+    let mut s = Stage::new();
+    s.home();
+    s.shell.notify(&mut s.sys, Notice::UsbConnected, s.now);
+    s.keys(&[Key::Down, Key::Enter]);
+    assert_eq!((s.sys.usb, s.shell.sheet()), (UsbUse::CardReader, None));
+}
+
+#[test]
+fn the_usb_question_waits_for_an_open_sheet() {
+    let mut s = Stage::new();
+    s.open(Id::Wifi, 0);
+    s.tap(80, 205);
+    letters(&mut s, "boots");
+    s.shell.notify(&mut s.sys, Notice::UsbConnected, s.now);
+    s.settle();
+    assert_eq!(s.shell.sheet(), Some(Id::WifiJoin));
+    s.switch(Switch::Enter);
+    assert_eq!(s.sys.joined.1.as_str(), "boots");
+    assert!(s.shell.due().is_some_and(|t| t <= s.now));
+    s.settle();
+    assert_eq!(s.shell.sheet(), Some(Id::Usb));
+    s.shell.notify(&mut s.sys, Notice::UsbGone, s.now);
+    assert_eq!(s.shell.sheet(), None);
+    // Unplugged in time: no question.
+    s.keys(&[Key::Menu]);
+    s.shell.notify(&mut s.sys, Notice::UsbConnected, s.now);
+    s.shell.notify(&mut s.sys, Notice::UsbGone, s.now);
+    s.keys(&[Key::Menu]);
+    s.settle();
+    assert_eq!(s.shell.sheet(), None);
+}
+
+#[test]
+fn an_alarm_and_a_jump_close_an_open_menu() {
+    let mut s = Stage::new();
+    s.open(Id::Notes, 0);
+    s.keys(&[Key::Menu]);
+    s.sys.snoozed = 1;
+    s.shell.notify(&mut s.sys, Notice::Alarm, s.now);
+    s.switch(Switch::Letter(b's'));
+    assert_eq!((s.sys.snoozed, s.shell.screen()), (0, Id::Notes));
+    let plain = *s.frame();
+    s.keys(&[Key::Menu]);
+    s.shell.go(&mut s.sys, Id::Settings, 0, s.now);
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::Radios, "Enter reaches the new screen, not the menu");
+    s.keys(&[Key::Backspace, Key::Backspace]);
+    assert!(*s.frame() == plain);
+}
+
+#[test]
+fn a_list_follows_the_finger_and_settles_on_a_row() {
+    let mut s = Stage::new();
+    s.open(Id::Settings, 0);
+    let mut y = 250;
+    while y > 200 {
+        s.now += 40;
+        s.shell.touch(&mut s.sys, &[Point::new(100, y)], s.now);
+        s.frame();
+        y -= 5;
+    }
+    let moving = *s.frame();
+    s.now += 400;
+    s.shell.touch(&mut s.sys, &[Point::new(100, y + 5)], s.now);
+    s.shell.touch(&mut s.sys, &[], s.now);
+    s.frame();
+    assert!(s.shell.due().is_some(), "it slides into place");
+    s.now += 400;
+    s.shell.tick(&mut s.sys, s.now);
+    let settled = *s.frame();
+    assert!(settled != moving);
+    // 45 px of movement are one row; the second page row is on top now.
+    s.tap(100, 40);
+    assert_eq!(s.shell.screen(), Id::Settings, "Display is not built");
+    s.keys(&[Key::Up, Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::Radios);
+}
+
+/// Random input of every kind must never panic, and Home must always work.
+#[test]
+fn random_input_does_no_harm() {
+    let mut sys = Fake::new();
+    let mut shell = Shell::new(&mut sys, 0);
+    let mut words = [0; WORDS];
+    let (mut seed, mut now) = (12345u32, 0u64);
+    let mut rnd = |n: u32| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 10) % n
+    };
+    let point = |a: u32, b: u32| Point::new(a as i32 - 10, b as i32 - 10);
+    let mut at = Point::new(0, 0);
+    let steps = if cfg!(debug_assertions) { 30_000 } else { 300_000 };
+    for i in 0..steps {
+        now += u64::from(rnd(120));
+        match rnd(12) {
+            0..=4 => {
+                let k = match rnd(34) {
+                    l @ 0..26 => Switch::Letter(b'a' + l as u8),
+                    26 => Switch::Space,
+                    27 => Switch::Enter,
+                    28 => Switch::Backspace,
+                    29 => Switch::Dollar,
+                    30 => Switch::Shift,
+                    31 => Switch::Alt,
+                    32 => Switch::Sym,
+                    _ => [Switch::Mic, Switch::Side][rnd(2) as usize],
+                };
+                shell.switch(&mut sys, k, rnd(2) == 0, now);
+            }
+            5 | 6 => {
+                at = point(rnd(260), rnd(340));
+                shell.touch(&mut sys, &[at], now);
+            }
+            7 => {
+                at = Point::new(at.x + rnd(41) as i32 - 20, at.y + rnd(41) as i32 - 20);
+                shell.touch(&mut sys, &[at], now);
+            }
+            8 => shell.touch(&mut sys, &[], now),
+            9 if rnd(4) == 0 => shell.touch(&mut sys, &[at, point(rnd(260), rnd(340))], now),
+            10 if rnd(30) == 0 => {
+                let message = Notice::Message { from: "A".into(), text: "b".into(), chat: 0 };
+                let all =
+                    [Notice::Minute, Notice::Started, Notice::UsbConnected, Notice::UsbGone, Notice::Alarm, message];
+                shell.notify(&mut sys, all[rnd(6) as usize], now);
+            }
+            _ => shell.tick(&mut sys, now),
+        }
+        if shell.take_dirty() && i % 3 == 0 {
+            shell.draw(&mut sys, &mut Panel(&mut words), now);
+        }
+    }
+    shell.press(&mut sys, Key::Char('s').into(), now);
+    shell.press(&mut sys, Key::Char(' ').into(), now);
+    shell.press(&mut sys, Key::Home.into(), now);
+    assert_eq!(shell.screen(), Id::Launcher);
+}
