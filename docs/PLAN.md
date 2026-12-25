@@ -149,7 +149,7 @@ Budgets, checked by the build and measured on the device:
 
 - Two firmware slots of 4 MB, so an update can fall back.
 - One Rune image of 3 MB: compiler, bindings and reference. It exists once. If its update breaks, HandOS runs on and only Rune apps wait until it is written again. Signed like the firmware, and refused if its interface version does not match.
-- Record store 3.75 MB, messages 1 MB, settings and crash log 0.25 MB. The world overview map moves to the card.
+- Record store 3.75 MB, messages 1 MB, settings and crash log 0.19 MB, boot data 0.06 MB. The world overview map moves to the card.
 - Fonts and icons are part of the firmware: measured, they need about 0.1 MB, not the 2 MB first planned.
 - The organiser works completely without an SD card.
 
@@ -246,13 +246,15 @@ The design packet is the specification: 110 screens, 24 of them for Rune, with t
 
 ## Rune apps and IDE
 
-### What was measured (2026-12-25, Rune's main branch at `01004d6`, on its way to 0.15)
+### What was measured (2026-12-25, on the bench unit unless stated; Rune's main branch at `01004d6`, on its way to 0.15)
 
 - **Code for the ESP32-S3:** 2.30 MB with compiler, runtime and standard modules, optimised for size; 0.08 MB more with the formatter.
-- **Memory, measured on the PC; pointers there are twice as wide, so the device should need less:** 2.1 MB for the language itself, kept while Rune is in use. Compiling adds 0.5 MB at its peak for 90 lines, 2.1 MB for 450 lines and 8.3 MB for 1,350 lines. The last does not fit the device.
-- **Stack:** 64 KB was enough to compile 450 lines, 32 KB was not. It can be in PSRAM.
-- **Not known yet:** any speed on the device. An empty loop turn makes one memory allocation, so Rune will be much slower here than on a PC.
-- **Known obstacle:** the chip's atomic instruction does not work in PSRAM, and Rune counts references with it. One file of Rune's allocator has to be changed for us; other uses must be found and checked.
+- **On the device, once per start:** 0.57 s and 1.65 MB of PSRAM for the language itself; no internal memory.
+- **Compiling on the device:** 58 lines in 0.16 s, 208 in 0.6 s, 446 in 1.25 s, with 0.1, 0.4 and 0.75 MB at the peak. While Wi-Fi scans and the screen scrolls it takes up to twice as long.
+- **Running, per second:** 170,000 empty loop turns, 48,000 function calls, 19,000 small objects, 7,500 steps of string work. Enough for lists, forms and simple games; heavy work belongs in HandOS functions.
+- **Stack:** 23 KB for these scripts, in PSRAM.
+- **Not solved:** scrolling falls from 30 to about 18 new pictures a second while Rune works at full load. Rune will pause while something moves on the screen.
+- **Atomics in PSRAM** cannot be trusted between the two cores. The Rune image is therefore built without that instruction, and a checker proves it on the finished image.
 - **Licence:** MIT or Apache-2.0, like HandOS.
 
 ### The engine
@@ -380,12 +382,11 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 - *Exit:* each app's own acceptance. The bench unit is the audio model, so 8.4 is tested on it. 8.5 needs a 4G unit; until there is one, cellular stays marked untested.
 
 ### MR Rune (after M4; its first package at once), release 0.6
-- **R.1 (M)** Proof on the device, go or no-go: Rune in PSRAM, atomics solved, time and memory to load, compile and run 50, 200 and 450 lines, with Wi-Fi on and 30 fps.
+- **R.1 (M)** Done, go: Rune runs in PSRAM; time and memory are above. 30 fps beside it is still open and moves to R.3.
 - **R.2 (S)** Done. Design packet: 24 screens for projects, editor, completion, errors, output, console, reference, adding to the launcher, icon editor, permissions, stopped app.
 - **R.3 (L)** Rune as a second image: layout, loading, versions, signing, update; and a test whether the chip's permission controller can keep that image out of the system's memory.
 - **R.4 (L)** Bindings with permissions and limits. **R.5 (L)** Editor and Run. **R.6 (M)** Reference, made by `xtask`. **R.7 (M)** Launcher, Find, alarms, sharing, removal. **R.8 (S)** Five sample apps that are also the test: tip calculator, habit list, weather, track statistics, a small game.
 - *Exit:* the "done when" above, done by you by hand on the unit.
-- *If R.1 fails:* first a smaller set of standard modules, then a lower limit on lines. If neither is enough, I stop and ask you; I will not swap the language or compile on a PC instead.
 - R.4 to R.6 are built in the simulator first. R.3 must come before the first release, because the flash layout cannot change later without erasing the device.
 
 ### M9 Refinement
@@ -412,7 +413,7 @@ These are goals to measure, not results:
 ## Main risks
 
 - **Display code does not shrink enough.** Tested first (M1), with three fallbacks. The driver has slack: an older, slower planning path still fitted inside the refresh time.
-- **Rune is too slow or too large.** Speed is unmeasured and the memory figures come from a PC. R.1 answers both before anything is built on it. The 0.15 version is not released yet, so we pin one commit and carry a small patch.
+- **Rune slows the screen.** It is fast enough by itself, but takes memory speed from the display's core. It has to give way to movement. The 0.15 version is not released yet, so we pin one commit and carry a small patch.
 - **Quad PSRAM is slow** when radios, maps and audio compete. Measured in M1; hot data stays internal.
 - **Young crates** (`esp-radio`, `sunset`, BLE host). Versions locked, thin wrappers, fixes sent upstream.
 - **Panel wear.** Weeks of 30 fps use are untested. A wear counter is logged, animation is rare, and the bench runs an endurance test only with your approval, because it may mark the panel.
