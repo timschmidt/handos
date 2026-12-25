@@ -161,7 +161,11 @@ impl<'m, F: NorFlash> Mail<'m, F> {
         if !self.is_open() || self.tidy.is_none_or(|t| talk.now.ms < t) {
             return false;
         }
-        let more = finish(self.inner.get_mut().all.tidy());
+        let s = self.inner.get_mut();
+        let more = match finish(s.all.delete_on(&mut s.writer)) {
+            Ok(false) => finish(s.all.tidy()),
+            more => more,
+        };
         if !matches!(more, Ok(true)) {
             self.tidy = None;
         }
@@ -344,7 +348,8 @@ impl<F: NorFlash> Inner<'_, F> {
         // In this order: whoever has a new place in the table is a new
         // conversation, and a message belongs to one that is stored.
         if let Some(g) = talk.gone.iter_mut().find(|g| **g != 0) {
-            unless_gone(finish(self.all.delete_chat(*g, &mut self.writer)))?;
+            // Its messages follow in `tidy`.
+            unless_gone(finish(self.all.start_delete(*g, &mut self.writer)))?;
             *g = 0;
             return Ok(true);
         }

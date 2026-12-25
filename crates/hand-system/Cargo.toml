@@ -27,8 +27,11 @@ hand-otp = { path = "../hand-otp" }
 hand-settings = { path = "../hand-settings" }
 hand-ssh = { path = "../hand-ssh", default-features = false }
 hand-vault = { path = "../hand-vault" }
+hand-net = { path = "../hand-net", default-features = false }
 embassy-futures = "0.1.2"
 embassy-sync = "0.8"
+embassy-time = "0.5"
+embedded-nal-async = "0.9"
 embedded-io-async = "0.7"
 embedded-storage-async = "0.4.1"
 # Only to cut off the level `trace`, at which `sunset` would write out what
@@ -37,6 +40,8 @@ log = { version = "0.4", features = ["max_level_debug", "release_max_level_debug
 zeroize = { version = "1.8", default-features = false }
 
 [features]
+# https for downloads and programs.
+tls = ["hand-net/tls"]
 # Post-quantum key exchange for SSH; it needs a stack of 55 KB.
 pq = ["hand-ssh/pq"]
 

@@ -150,6 +150,15 @@ fn access(what: Permission, host: &str, allowed: Option<bool>, used: Option<Day>
 }
 
 impl Rune {
+    /// The program in the trash; there is room for one.
+    pub fn thrown(&self) -> Option<Program> {
+        self.trashed.as_ref().map(|(_, p)| p.head)
+    }
+
+    pub fn forget_thrown(&mut self) {
+        self.trashed = None;
+    }
+
     pub(super) fn new() -> Self {
         let mut list = [None; PROGRAMS];
         let all = [
@@ -174,6 +183,7 @@ impl Rune {
                 category,
                 icon: (name == "Habits").then_some(*SPROUT),
                 foreign: name == "Tide clock",
+                badge: 0,
             };
             let allows = match name {
                 "Places" => [access(Permission::Gps, "", Some(true), Some(day)), None, None, None],
@@ -382,6 +392,7 @@ impl Fake {
                 hours24,
                 uses,
                 origin: if p.head.foreign { Origin::Foreign } else { Origin::Own },
+                wake: false,
                 line: if let Next::Line(_, l) = &next { Some(l) } else { None },
             };
             started = d.bench.set_source([text])
@@ -477,8 +488,11 @@ impl Programs for Fake {
         }
     }
     fn restore_program(&mut self) {
-        if let Some((i, p)) = self.rune.trashed.take() {
-            self.rune.list[i] = Some(p);
+        // Another may have taken its place.
+        let free = |list: &[Option<Project>], i: usize| list.get(i).is_some_and(Option::is_none);
+        let list = &mut self.rune.list;
+        if let Some((i, p)) = self.rune.trashed.take_if(|t| free(&list[..], t.0)) {
+            list[i] = Some(p);
         }
     }
     fn dress_program(&mut self, id: u32, name: &str, icon: Option<Icon>, category: u8) {
@@ -614,6 +628,13 @@ impl Programs for Fake {
         if self.rune.desk.as_deref_mut().is_some_and(|d| core::mem::take(&mut d.pocket.wipe)) {
             f(None);
         }
+    }
+    fn cover_program(&mut self, _: bool) {}
+    fn banner_news(&mut self) -> Option<(u32, Str<64>)> {
+        None
+    }
+    fn way_news(&mut self) -> Option<(crate::Id, u32)> {
+        None
     }
 }
 

@@ -440,3 +440,55 @@ fn deleted_messages_stay_away() {
     let mut m = open(&mut flash, &mut arena, Keep::default()).unwrap();
     assert!(run(m.post(&Message::default(), &mut b, &mut env)).unwrap() > id);
 }
+
+/// A conversation is gone with the first step, its messages follow one by
+/// one, wherever the power is cut, and no mark stays.
+#[test]
+fn deleting_a_conversation_goes_on_after_a_power_cut() {
+    let (mut b, mut env) = (vec![0; 2 * MAX_CONTENT], TestEnv::new());
+    let (mut before, mut arena) = (formatted(12), small());
+    let mut chats = [0; 2];
+    {
+        let mut m = open(&mut before, &mut arena, Keep::default()).unwrap();
+        for (i, chat) in chats.iter_mut().enumerate() {
+            *chat = run(m.put_chat(None, &Chat { address: &[i as u8], ..Chat::default() }, &mut b, &mut env)).unwrap();
+        }
+        for i in 0..40 {
+            run(m.post(&Message { chat: chats[i % 2], text: "wombat", ..Message::default() }, &mut b, &mut env))
+                .unwrap();
+        }
+        while run(m.tidy()).unwrap() {}
+    }
+    let first = before.steps;
+    for cut in 1.. {
+        let mut done = false;
+        for tear in TEARS {
+            let mut flash = before.clone();
+            flash.cut = Some((first + cut, tear));
+            if let Ok(mut m) = open(&mut flash, &mut arena, Keep::default()) {
+                done = run(m.delete_chat(chats[0], &mut env)).is_ok();
+            }
+            flash.power_on();
+            {
+                // Before the key is there nobody knows whose messages these are.
+                let mut m = run(Messages::mount(&mut flash, arena.memory(), Keep::default())).unwrap().0;
+                assert_eq!(run(m.delete_on(&mut env)), Ok(false));
+                while run(m.tidy()).unwrap() {}
+            }
+            let mut m = open(&mut flash, &mut arena, Keep::default()).unwrap();
+            let gone = m.overview(&mut [Line::default(); 4]).len() == 1;
+            assert!(gone || !done && m.store().count_of(Kind::MESSAGE) == 40, "cut {cut} {tear:?}");
+            while run(m.delete_on(&mut env)).unwrap() {}
+            while run(m.tidy()).unwrap() {}
+            if gone {
+                assert_eq!(m.store().count_of(Kind::MESSAGE), 20, "cut {cut} {tear:?}");
+                let ids = (0..).map_while(|n| m.store().nth(n)).filter(|l| l.record);
+                assert_eq!(ids.filter(|l| l.deleted).count(), 0, "cut {cut} {tear:?}: a mark stays");
+            }
+        }
+        if done {
+            assert!(cut > 20, "{cut}");
+            break;
+        }
+    }
+}

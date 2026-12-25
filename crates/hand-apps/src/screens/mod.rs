@@ -157,6 +157,7 @@ screens! {
     /// Argument: 0, or one more than the id of a place that was found.
     Maps: maps::Maps,
     MapSave: maps::MapSave,
+    MapServer: maps::MapServer,
     MapAreas: maps::MapAreas,
     Track: maps::Track,
     Gps: maps::Gps,

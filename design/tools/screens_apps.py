@@ -446,6 +446,17 @@ def map_dl(c):
     ui.bar(c, ("icon:download|Save", {"default": True, "w": 78}), "Cancel", right=("Areas",))
 
 
+@screen("41b-map-server", "The owner's own server for maps; none is built in. It is asked only after this, and the line below the field says how it answers.", NAV)
+def map_server(c):
+    ui.title(c, "Map server", back=True)
+    ui.field(c, 8, 34, 224, "http://192.168.1.20:8000/", focus=True, h=26)
+    c.text(8, 70, "1 map file", "smallb")
+    c.dots(8, 88, 224)
+    y = c.para(8, 98, "The address of a list of map files on a server of your own. On a computer in this network, “cargo xtask maps serve” offers a folder. HandOS has no server of its own.", 224, "small", 13)
+    c.para(8, y + 9, "tile.openstreetmap.org does not allow offline copies, so it cannot be used here.", 224, "small", 13)
+    ui.bar(c, ("Done", {"default": True}), "Cancel")
+
+
 @screen("42-gps", "Satellites. For when a fix is slow: shows what is heard, so “go outside” is a fact and not a guess.", NAV)
 def gps(c):
     ui.title(c, "GPS", ui.WITH_GPS, back=True)

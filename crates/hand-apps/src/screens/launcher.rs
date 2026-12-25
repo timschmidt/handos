@@ -4,6 +4,7 @@
 use super::Id;
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
 use crate::services::{Icon, Link, Part};
+use crate::strings::Strings;
 use core::ops::Deref;
 use hand_ui::font::{SMALL, SMALL_BOLD};
 use hand_ui::tokens::layout::{LAUNCHER_CELL_H as CELL_H, LAUNCHER_CELL_W as CELL_W};
@@ -104,6 +105,14 @@ pub fn name(cx: &Cx<'_>, app: usize) -> Str<24> {
         Some(id) => cx.sys.program_by(id).map_or(Str::new(), |p| p.name),
         None => cx.s.apps.get(app).copied().unwrap_or("").into(),
     }
+}
+
+/// The first screen of the app with this name in the launcher, in the language
+/// of `s`; programs in Rune are not among them.
+pub fn by_name(name: &str, s: &Strings, has: impl Fn(Part) -> bool) -> Option<(Id, u32)> {
+    let is = |n: &str| n.chars().flat_map(char::to_lowercase).eq(name.trim().chars().flat_map(char::to_lowercase));
+    let (app, _) = APPS.iter().zip(&s.apps).find(|a| is(a.1))?;
+    Some((app.screen.filter(|_| app.needs.is_none_or(has))?, 0))
 }
 
 /// The app's first screen.
@@ -277,8 +286,13 @@ impl Screen for Launcher {
                 ui.c.text_fit(x + 4, y + 48, CELL_W - 8, &label, &SMALL, ink);
             }
             let first = screen(*i);
-            if first == Some((Id::Messages, 0)) && cx.sys.unread() > 0 {
-                badge(ui, x, y, cx.sys.unread());
+            let news = match program(*i) {
+                Some(id) => cx.sys.program_by(id).map_or(0, |p| p.badge.into()),
+                None if first == Some((Id::Messages, 0)) => cx.sys.unread(),
+                None => 0,
+            };
+            if news > 0 {
+                badge(ui, x, y, news);
             }
             if hit.clicked {
                 self.last = *i;

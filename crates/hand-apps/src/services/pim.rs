@@ -48,10 +48,22 @@ pub trait Records {
     fn shown_category(&self, what: Record) -> Option<u8>;
 }
 
+/// What can lie in the trash. The numbers are those of `Strings::trash_kinds`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub enum Waste {
+    Event,
+    Contact,
+    Task,
+    Note,
+    /// One in Rune, with its versions, its state and its files.
+    Program,
+}
+
 /// Something in the trash.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Thrown {
-    pub what: Record,
+    pub what: Waste,
     pub id: u32,
     /// Empty for a private record while those are locked.
     pub title: Str<48>,
@@ -61,15 +73,19 @@ pub struct Thrown {
     pub since: Option<(Moment, u8)>,
 }
 
-/// Events, contacts, tasks and notes that were deleted, for thirty days.
-/// [`Records::restore`] brings one back.
+/// Events, contacts, tasks, notes and programs that were deleted, for thirty
+/// days.
 pub trait Trash {
     fn thrown(&self) -> usize;
     /// The last one thrown away first.
     fn thrown_at(&self, i: usize) -> Option<Thrown>;
+    /// Takes one out of the trash. False if it is still in there, as for a
+    /// program when there are too many already.
+    fn bring_back(&mut self, id: u32) -> bool;
     /// Deletes one for good, if it is still in the trash.
     fn drop_thrown(&mut self, id: u32);
-    /// Deletes for good all that [`Trash::thrown`] counts.
+    /// Deletes for good all that [`Trash::thrown`] counts. This goes on in
+    /// the background, also after a power cut.
     fn empty_trash(&mut self);
 }
 

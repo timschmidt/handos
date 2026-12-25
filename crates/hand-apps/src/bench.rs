@@ -243,6 +243,9 @@ pub struct Start<'a> {
     /// All that it may ask for.
     pub uses: Permissions,
     pub origin: Origin,
+    /// Only its `wake(s)`: there is no page, nothing of it goes to the report,
+    /// and [`Bench::progress`] speaks of no program.
+    pub wake: bool,
     /// Only works out this line, with the program's state as it is kept. The
     /// answer becomes a [`Talk`] of the report.
     pub line: Option<&'a str>,
@@ -257,6 +260,8 @@ pub struct Bench {
     ring: &'static [AtomicU32],
     /// Rune has reported a defect of its own, and nothing was started since.
     broken: bool,
+    /// The one that was started last does not write to the report.
+    quiet: bool,
     ran: &'static mut [u8],
     ran_len: usize,
     /// The program that was started last.
@@ -272,7 +277,10 @@ impl Bench {
         let [inbox, outbox, page] = &mut m.buffers;
         let session = Session::new(Link::create(ring)?, inbox, outbox, page);
         let (view, report) = (AppView::default(), Report::default());
-        Some((Self { shop, session, view, report, ring, broken: false, ran: &mut m.ran, ran_len: 0, id: 0 }, ring))
+        Some((
+            Self { shop, session, view, report, ring, broken: false, quiet: false, ran: &mut m.ran, ran_len: 0, id: 0 },
+            ring,
+        ))
     }
 
     /// The text for the next start, in as many parts as it comes.
@@ -321,14 +329,20 @@ impl Bench {
         }
         self.broken = false;
         self.report.asked = s.line.map(Into::into);
-        if s.line.is_none() {
+        let quiet = s.wake && s.line.is_none();
+        if s.line.is_none() && !quiet {
             self.report.begin();
         }
         let source = self.ran.get(..self.ran_len).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("");
-        let purpose = if s.line.is_some() { Purpose::Line } else { Purpose::Open };
+        let purpose = match s.line {
+            Some(_) => Purpose::Line,
+            None if quiet => Purpose::Wake,
+            None => Purpose::Open,
+        };
         let line = s.line.unwrap_or("");
         let run = Run { source, state: s.state, seed: s.seed, hours24: s.hours24, line, ..usual(purpose) };
-        (self.id, self.view) = (if s.line.is_some() { 0 } else { s.id }, AppView::new(s.name));
+        self.quiet = quiet;
+        (self.id, self.view) = (if s.line.is_some() || quiet { 0 } else { s.id }, AppView::new(s.name));
         let mut started = false;
         services(&mut self.report, &mut |v| started = self.session.start(&run, s.uses, s.origin, v).is_ok());
         started
@@ -339,12 +353,12 @@ impl Bench {
         let before = self.session.phase();
         let mut seen = false;
         services(&mut self.report, &mut |v| seen = self.session.poll(v, now));
-        if self.session.phase() != before && self.session.phase() == Phase::Failed {
+        if self.session.phase() != before && self.session.phase() == Phase::Failed && !self.quiet {
             let source = self.ran.get(..self.ran_len).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("");
             self.report.quote(source);
             self.broken |= self.report.failure.is_some_and(|f| f.trouble == Trouble::Defect);
         }
-        if before != Phase::Dead && self.session.phase() == Phase::Dead {
+        if before != Phase::Dead && self.session.phase() == Phase::Dead && !self.quiet {
             let text = NO_RUNE.into();
             self.report.failure = Some(Failure { trouble: Trouble::Defect, text, ..Failure::default() });
         }
@@ -357,6 +371,11 @@ impl Bench {
     #[must_use]
     pub fn is_dead(&self) -> bool {
         self.broken || self.session.phase() == Phase::Dead
+    }
+
+    /// A program without a report has met a defect of Rune's own.
+    pub fn is_broken(&mut self) {
+        self.broken = true;
     }
 
     /// The old Rune has ended and its memory is wiped. A new one may join the

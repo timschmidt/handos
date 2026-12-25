@@ -149,7 +149,7 @@ def set_storage(c):
     ui.bar(c, "Eject", "Format…", right=("Trash",))
 
 
-@screen("88b-trash", "Trash. Deleted notes, events, contacts and tasks stay for 30 days. A locked private note does not say what it is.", SET)
+@screen("88b-trash", "Trash. Deleted notes, events, contacts, tasks and programs stay for 30 days. A locked private note does not say what it is.", SET)
 def set_trash(c):
     ui.title(c, "Trash", back=True)
     for i, (a, b, left) in enumerate((("Old shopping list", "Note · deleted Wed", "29 days"), ("Van rental", "Contact · deleted Mon", "27 days"), ("Team photo", "Event · deleted 14 Dec", "20 days"),

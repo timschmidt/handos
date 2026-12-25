@@ -40,6 +40,8 @@ pub struct Program {
     pub icon: Option<Icon>,
     /// It came from someone else and was not accepted as one's own.
     pub foreign: bool,
+    /// The number on its icon in the launcher; 0 for none.
+    pub badge: u16,
 }
 
 /// Something that a program may ask for, and the owner's answer.
@@ -137,6 +139,9 @@ pub trait Programs {
     /// cannot be started now.
     fn run_program(&mut self, id: u32, edited: bool) -> bool;
     fn close_program(&mut self);
+    /// Another screen lies over the running program, or no longer. A covered
+    /// one may be closed for the `wake` of another; its state is kept.
+    fn cover_program(&mut self, covered: bool);
     /// The program that was started last, and what came of it.
     fn progress(&self) -> (u32, RunState);
     /// Lends the running program, with what answers it and what draws maps.
@@ -157,4 +162,9 @@ pub trait Programs {
     /// Calls `f` with what a program has copied, or with `None` if the
     /// clipboard has to be wiped. Not at all if there is nothing new.
     fn clip_news(&mut self, f: &mut dyn FnMut(Option<&str>));
+    /// The next message that a program has for the owner: the program and the
+    /// text. It is shown once nothing else lies over the screen.
+    fn banner_news(&mut self) -> Option<(u32, Str<64>)>;
+    /// The screen and its argument that the running program wants to open.
+    fn way_news(&mut self) -> Option<(crate::Id, u32)>;
 }

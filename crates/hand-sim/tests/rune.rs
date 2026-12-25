@@ -274,8 +274,7 @@ fn a_rune_that_hangs_is_replaced() {
 fn what_cannot_be_done_is_said() {
     let Some(mut s) = real(&Disk::new()) else { return };
     let source = r#"pub async fn main() {
-    println!("{}", http::get("https://example.org").await.is_err());
-    buzz::play([100]);
+    files::open().await;
     println!("not reached");
 }
 "#;
@@ -286,7 +285,7 @@ fn what_cannot_be_done_is_said() {
     real_until(&mut s, "the end", |s| s.stage.sys.progress().1 == RunState::Ended);
     s.wait(300);
     let r = s.stage.sys.report().unwrap();
-    assert_eq!(printed(&s), ["true", CANNOT], "{:?} {:?}", r.failure, r.flaws());
+    assert_eq!(printed(&s), [CANNOT], "{:?} {:?}", r.failure, r.flaws());
 }
 
 /// Day 0 is a day like any other: the first tick counts there too.

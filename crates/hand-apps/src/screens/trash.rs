@@ -2,7 +2,7 @@
 
 use super::parts::{restore_list, save_list};
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
-use crate::services::{Record, Thrown};
+use crate::services::{Thrown, Waste};
 use hand_ui::font::SMALL;
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{BAR_TOP, Button, CONTENT, Ink, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_row, icons, text};
@@ -12,7 +12,7 @@ use hand_ui::{BAR_TOP, Button, CONTENT, Ink, ListEvent, ListState, Menu, Rect, R
 enum Asked {
     #[default]
     Nothing,
-    Restore(Record, u32),
+    Restore(Waste, u32),
     Drop(u32),
     Empty,
 }
@@ -67,9 +67,12 @@ impl Trash {
         }
     }
 
-    fn bring_back(cx: &mut Cx<'_>, what: Record, id: u32) {
-        cx.sys.restore(what, id);
-        cx.toast(cx.s.brought_back[what as usize]);
+    fn bring_back(cx: &mut Cx<'_>, what: Waste, id: u32) {
+        if cx.sys.bring_back(id) {
+            cx.toast(cx.s.brought_back[what as usize]);
+        } else if what == Waste::Program {
+            cx.toast(cx.s.too_many_programs);
+        }
     }
 }
 

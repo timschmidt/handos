@@ -12,9 +12,12 @@
 //! While a picture is missing, one of the neighbouring zoom levels stands in
 //! for it, so that zooming answers at once.
 
+use crate::fetch::{Downloads, FOLDER, Name as FileName};
 use crate::trip::Recorder;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use hand_apps::services::*;
+use hand_apps::strings::EN;
+use hand_fs::{BlockDevice, DirEntry, File, Volume};
 use hand_map::draw::{Bitmap, Part, draw};
 use hand_map::format::{HEADER_LEN, Header, MAX_TILE};
 use hand_map::geo::{bearing, distance_mm};
@@ -33,6 +36,8 @@ pub const POINTS: usize = 4096;
 const SATELLITES: usize = 24;
 const PINS: usize = 32;
 const FOUND: usize = 8;
+/// [`Map::show`]'s number; none of a name found is like it.
+const SHOWN: u32 = u32::MAX - 1;
 /// Names with the right beginning that are looked at.
 const NAMES: u32 = 64;
 const SIDE: i32 = 256;
@@ -47,6 +52,75 @@ pub trait Source {
     /// # Errors
     /// When the card is gone or fails.
     async fn read(&mut self, map: usize, at: u32, buf: &mut [u8]) -> Result<usize, ReadFailed>;
+    /// Its name in the card's folder of maps, by which it can be fetched again.
+    /// Empty for one that lies elsewhere.
+    fn file(&self, map: usize) -> &str {
+        _ = map;
+        ""
+    }
+}
+
+/// The maps in the card's folder, open for reading.
+#[derive(Default)]
+pub struct Files {
+    all: [Option<(FileName, File)>; MAPS],
+}
+
+impl Files {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { all: [const { None }; MAPS] }
+    }
+
+    /// Looks for the maps, at the start and whenever [`Wishes::look`] says
+    /// so. A card without the folder has none.
+    pub async fn look<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, entry: &mut DirEntry) {
+        *self = Self::new();
+        let Ok(mut at) = card.open_dir(FOLDER).await else { return };
+        let mut n = 0;
+        while n < MAPS && card.read_dir(&mut at, entry).await.unwrap_or(false) {
+            let name = entry.name();
+            if entry.is_dir() || name.starts_with('.') || !name.ends_with(".hmap") || name.len() > 96 {
+                continue;
+            }
+            if let Ok(f) = card.open_entry(entry) {
+                self.all[n] = Some((name.into(), f));
+                n += 1;
+            }
+        }
+    }
+
+    /// Deletes a map. The next [`Files::look`] closes the gap.
+    pub async fn delete<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, map: usize) -> bool {
+        let Some((name, _)) = self.all.get_mut(map).and_then(Option::take) else { return false };
+        let path: Str<112> = text!("{FOLDER}/{name}");
+        card.remove(&path).await.is_ok() && card.flush().await.is_ok()
+    }
+
+    /// As the painter wants them.
+    pub fn on<'a, 'c, D: BlockDevice>(&'a mut self, card: &'a mut Volume<'c, D>) -> OnCard<'a, 'c, D> {
+        OnCard { files: self, card }
+    }
+}
+
+/// See [`Files::on`].
+pub struct OnCard<'a, 'c, D: BlockDevice> {
+    files: &'a mut Files,
+    card: &'a mut Volume<'c, D>,
+}
+
+impl<D: BlockDevice> Source for OnCard<'_, '_, D> {
+    fn size(&self, map: usize) -> Option<u64> {
+        self.files.all.get(map)?.as_ref().map(|f| f.1.size())
+    }
+    async fn read(&mut self, map: usize, at: u32, buf: &mut [u8]) -> Result<usize, ReadFailed> {
+        let (_, f) = self.files.all.get_mut(map).and_then(Option::as_mut).ok_or(ReadFailed)?;
+        f.set_position(at.into());
+        self.card.read_exact_or_eof(f, buf).await.map_err(|_| ReadFailed)
+    }
+    fn file(&self, map: usize) -> &str {
+        self.files.all.get(map).and_then(Option::as_ref).map_or("", |f| &f.0)
+    }
 }
 
 /// The map file could not be read.
@@ -93,6 +167,7 @@ impl label::Font for MapFont {
 #[derive(Clone, Copy, Debug, Default)]
 struct Info {
     header: Header,
+    file: FileName,
     name: Str<48>,
     credit: Str<64>,
     bytes: u64,
@@ -189,7 +264,8 @@ impl Painter {
             let got = files.read(i, header.text, &mut buf[..want]).await.unwrap_or(0);
             let words = buf[..got].utf8_chunks().next().map_or("", |c| c.valid());
             let (name, credit) = words.split_once('\n').unwrap_or((words, ""));
-            self.maps.0[i] = Some(Info { header, name: name.into(), credit: credit.into(), bytes });
+            self.maps.0[i] =
+                Some(Info { header, file: files.file(i).into(), name: name.into(), credit: credit.into(), bytes });
         }
         self.maps
     }
@@ -418,8 +494,11 @@ struct Search {
 /// Something outside the maps that the owner asked for.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Wishes {
-    /// Delete this file, then [`Painter::open`] again.
+    /// Delete this file, then do as with `look`.
     pub delete: Option<usize>,
+    /// The maps on the card are others: [`Files::look`], [`Painter::open`]
+    /// and [`Map::set_catalog`]. Before that nothing is drawn.
+    pub look: bool,
     pub restart_gps: bool,
 }
 
@@ -433,9 +512,12 @@ pub struct Map<'m> {
     fix: Option<Fix>,
     satellites: [Option<Satellite>; SATELLITES],
     pins: [Option<Pin>; PINS],
+    /// The place that a program in Rune has shown last.
+    shown: Cell<Option<Pin>>,
     /// The track that is recorded.
     pub recorder: Recorder<'m>,
     wishes: Wishes,
+    pub(crate) downloads: Downloads,
 }
 
 impl<'m> Map<'m> {
@@ -456,8 +538,10 @@ impl<'m> Map<'m> {
             fix: None,
             satellites: [None; SATELLITES],
             pins: [None; PINS],
+            shown: Cell::new(None),
             recorder: Recorder::new(&mut shelf.points),
             wishes: Wishes::default(),
+            downloads: Downloads::new(),
         }
     }
 
@@ -474,6 +558,10 @@ impl<'m> Map<'m> {
     /// The most urgent piece of work, if there is any. The same one comes
     /// again until it is delivered.
     pub fn next_job(&mut self) -> Option<Job> {
+        if self.wishes.look || self.wishes.delete.is_some() || self.downloads.is_finished() {
+            // The files that the painter has open may be gone.
+            return None;
+        }
         let s = self.search.get_mut();
         if !s.done {
             let near = self.fix.map(|f| World::new(f.at)).or(self.place.map(|p| p.0)).unwrap_or_default();
@@ -543,8 +631,33 @@ impl<'m> Map<'m> {
         self.pins.iter_mut().zip(all).for_each(|(to, p)| *to = Some(p));
     }
 
+    /// Keeps a place for the screen, and gives the number that
+    /// [`Maps::place`] knows it by.
+    pub(crate) fn show(&self, pin: Pin) -> u32 {
+        self.shown.set(Some(pin));
+        SHOWN
+    }
+
     pub fn take_wishes(&mut self) -> Wishes {
-        core::mem::take(&mut self.wishes)
+        let finished = self.downloads.take_finished();
+        let w = core::mem::take(&mut self.wishes);
+        Wishes { look: w.look || finished || w.delete.is_some(), ..w }
+    }
+
+    /// There is a card now, perhaps another one; or there is none.
+    pub(crate) fn set_card(&mut self, there: bool) {
+        self.downloads.set_card(there);
+        self.wishes.look = true;
+    }
+
+    /// Downloads that are not in the list as maps.
+    fn new_ones(&self) -> impl Iterator<Item = &crate::fetch::Job> {
+        self.downloads.jobs().filter(|j| !self.known().any(|k| k.1.file == j.file))
+    }
+
+    /// One in the list that is no map yet.
+    fn new_one(&self, i: usize) -> Option<&crate::fetch::Job> {
+        self.new_ones().nth(i.checked_sub(self.known().count())?)
     }
 
     fn known(&self) -> impl Iterator<Item = (usize, &Info)> {
@@ -630,14 +743,24 @@ impl Maps for Map<'_> {
         self.pins.get(i).copied().flatten()
     }
     fn place(&self, id: u32) -> Option<Pin> {
+        if id == SHOWN {
+            return self.shown.get();
+        }
         let s = self.search.borrow();
         let f = s.found.iter().flatten().find(|f| f.id == id)?;
         Some(Pin { at: World::new(f.at), name: f.name })
     }
     fn area(&self, i: usize) -> Option<MapArea> {
+        let d = &self.downloads;
+        if let Some(j) = self.new_one(i) {
+            let (loading, trouble) = (Some(j.percent), d.trouble(j, &EN));
+            return Some(MapArea { name: j.title, loading, trouble, ..MapArea::default() });
+        }
         let m = self.known().nth(i)?.1;
         let day = (m.header.data_time != 0).then_some((m.header.data_time / 86_400) as Day);
-        Some(MapArea { name: m.name, bytes: m.bytes, day, loading: None, built_in: None })
+        let job = d.job_of(&m.file).filter(|_| !m.file.is_empty());
+        let (loading, trouble) = (job.map(|j| j.percent), job.map_or("", |j| d.trouble(j, &EN)));
+        Some(MapArea { name: m.name, bytes: m.bytes, day, loading, trouble, built_in: None })
     }
     fn area_place(&self, i: usize) -> Option<(World, u8)> {
         let h = &self.known().nth(i)?.1.header;
@@ -648,19 +771,41 @@ impl Maps for Map<'_> {
         let least = h.levels.iter().flatten().next().map_or(2, |l| l.zoom);
         Some((middle, (2..=18).rev().find(fits).unwrap_or(2).max(least)))
     }
-    fn update_area(&mut self, _: usize) {}
+    fn update_area(&mut self, i: usize) -> bool {
+        if let Some(file) = self.new_one(i).map(|j| j.file) {
+            return self.downloads.retry(&file);
+        }
+        let Some(m) = self.known().nth(i).map(|m| *m.1).filter(|m| !m.file.is_empty()) else { return false };
+        let zooms = m.header.levels.iter().flatten().count() as u8;
+        self.downloads.update(&m.file, &m.name, m.header.min, m.header.max, zooms)
+    }
     fn delete_area(&mut self, i: usize) {
-        let file = self.known().nth(i).map(|m| m.0);
-        self.wishes.delete = file;
+        if let Some(file) = self.new_one(i).map(|j| j.file) {
+            self.downloads.drop_job(&file);
+            return;
+        }
+        let Some((file, name)) = self.known().nth(i).map(|m| (m.0, m.1.file)) else { return };
+        // While a newer one is on its way, only that one is given up.
+        if name.is_empty() || !self.downloads.drop_job(&name) {
+            self.wishes.delete = Some(file);
+        }
     }
-    fn map_source(&self, _: usize) -> Option<MapSource> {
-        // Maps come over USB until there is a server to fetch them from.
-        None
+    fn map_server(&self) -> MapServer {
+        self.downloads.server(&EN)
     }
-    fn plan_area(&self, _: &AreaWish) -> AreaPlan {
-        AreaPlan::default()
+    fn set_map_server(&mut self, address: &str) -> Result<(), &'static str> {
+        self.downloads.set_server(address, &EN)
     }
-    fn fetch_area(&mut self, _: &AreaWish) {}
+    fn map_source(&self, i: usize) -> Option<MapSource> {
+        self.downloads.source(i)
+    }
+    fn plan_area(&self, w: &AreaWish) -> AreaPlan {
+        self.downloads.plan(w)
+    }
+    fn fetch_area(&mut self, w: &AreaWish) {
+        let Self { downloads, maps, .. } = self;
+        downloads.fetch(w, |file| maps.0.iter().flatten().any(|m| m.file == file));
+    }
     fn trip(&self) -> Option<Trip> {
         self.recorder.trip()
     }

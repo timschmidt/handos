@@ -18,7 +18,7 @@ use core::cell::RefCell;
 use embedded_storage_async::nor_flash::NorFlash;
 use hand_apps::services::{
     Agenda, Alarm, Contact, ContactRow, Contacts, DateTime, Day, Event, Field, Finder, Hit, Kind as HitKind, Moment,
-    NoteHead, Notes, Record, Records, Repeat, Task, Tasks, Thrown, Times, Trash,
+    NoteHead, Notes, Record, Records, Repeat, Task, Tasks, Thrown, Times, Trash, Waste,
 };
 use hand_apps::strings::{Strings, clock};
 use hand_pim::calendar::{Scratch, change_occurrence, remove_occurrence, restore_event, trash_event};
@@ -243,8 +243,8 @@ struct Inner<'m, F> {
     /// What the owner threw away. Programs are in the trash too, but come
     /// back in another way, and are not in here.
     trash: Rows<'m>,
-    /// So many of `trash`, from the end, are still to be deleted for good.
-    emptying: usize,
+    /// Emptying it has failed, and is not tried again before this.
+    empty_at: u64,
     found: &'m mut [u16],
     found_len: usize,
     /// What `found` is for: the state of the contacts, the category and the
@@ -517,7 +517,7 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
             tasks: Rows::new(&mut desk.tasks),
             notes: Rows::new(&mut desk.notes),
             trash: Rows::new(&mut desk.trash),
-            emptying: 0,
+            empty_at: 0,
             found: &mut desk.found,
             found_len: 0,
             looked: None,
@@ -578,7 +578,7 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
             s.save();
             return Work::More;
         }
-        if s.emptying > 0 {
+        if s.store.is_emptying() && s.ms >= s.empty_at {
             return if s.empty_on() { Work::More } else { Work::Changed };
         }
         if s.search.find.is_some() {
@@ -587,7 +587,7 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         // What was made private or deleted should not lie about in the clear
         // until the device has nothing to do.
         if s.store.remains() == Remains::Left && s.ms >= s.wipe_at {
-            let more = finish(s.store.wipe()).unwrap_or(false);
+            let more = finish(s.store.wipe_some()).unwrap_or(false);
             if !more && s.store.remains() == Remains::Left {
                 (s.wipe_at, s.tidy) = (s.ms + WIPE_AGAIN_MS, true);
             }
@@ -614,7 +614,7 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         self.0.borrow().store.remains() == Remains::Left
     }
 
-    /// Stores what is typed, and finishes emptying the trash. Call it before the device sleeps or switches off.
+    /// Stores what is typed. Call it before the device sleeps or switches off.
     ///
     /// # Errors
     /// The text stays in memory, and the next call tries again.
@@ -623,7 +623,6 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         s.notice_edits();
         s.problem = None;
         s.save();
-        while s.emptying > 0 && s.empty_on() {}
         s.problem.take().map_or(Ok(()), Err)
     }
 
@@ -640,8 +639,14 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
     }
 
     /// The next moment at which something has to ring, for the wake-up timer.
-    pub fn next_alarm(&mut self) -> Option<i64> {
-        self.0.get_mut().coming().map(|a| a.at)
+    pub fn next_alarm(&self) -> Option<i64> {
+        self.0.borrow_mut().coming().map(|a| a.at)
+    }
+
+    /// Something rings, and nobody has answered yet.
+    #[must_use]
+    pub fn is_ringing(&self) -> bool {
+        self.0.borrow().ringing.is_some()
     }
 
     /// Opens private records with the key that the vault gives.
@@ -985,12 +990,8 @@ impl<F: NorFlash> Inner<'_, F> {
         self.note(done);
     }
 
-    /// The list of the trash. While that is being emptied it stays as it was,
-    /// so that nothing goes that was thrown away later.
+    /// The list of the trash.
     fn list_trash(&mut self) {
-        if self.emptying > 0 {
-            return;
-        }
         let epoch = self.store.epoch_of_trash();
         if self.trash.made.is_some_and(|m| m.0 == epoch) {
             return;
@@ -999,22 +1000,18 @@ impl<F: NorFlash> Inner<'_, F> {
         while !matches!(list.step(&self.store), Step::Done) {}
         self.trash.len = list.ids().len();
         self.trash.made = Some((epoch, Filter::trash()));
-        for i in 0.. {
-            let Some(l) = self.store.nth(i) else { break };
-            if !l.trashed || KINDS.iter().any(|k| kind_of(*k) == l.kind) {
-                continue;
-            }
-            if let Some(at) = self.trash.all().iter().position(|id| *id == l.id) {
-                self.trash.ids.copy_within(at + 1..self.trash.len, at);
-                self.trash.len -= 1;
-            }
-        }
     }
 
-    fn thrown_at(&mut self, i: usize) -> Option<Thrown> {
-        let id = *self.trash.all().get(i)?;
+    fn thrown(&mut self, id: u32) -> Option<Thrown> {
         let meta = finish(self.store.meta(id)).ok()?;
-        let what = KINDS.into_iter().find(|k| kind_of(*k) == meta.kind)?;
+        let what = match meta.kind {
+            Kind::EVENT => Waste::Event,
+            Kind::CONTACT => Waste::Contact,
+            Kind::TASK => Waste::Task,
+            Kind::NOTE => Waste::Note,
+            Kind::PROGRAM => Waste::Program,
+            _ => return None,
+        };
         let at = meta.trashed?;
         // Days of the calendar, as an owner counts them; `sweep` waits at least
         // as long.
@@ -1026,12 +1023,13 @@ impl<F: NorFlash> Inner<'_, F> {
         // A private one cannot be read while those are locked.
         let title = finish(self.store.peek_trash(id, &mut self.page)).ok().and_then(|(_, content, _)| {
             Some(match what {
-                Record::Event => record::Event::decode(content).ok()?.title.into(),
-                Record::Contact => {
+                Waste::Event => record::Event::decode(content).ok()?.title.into(),
+                Waste::Contact => {
                     record::Contact::decode(content).ok().map(|c| sort_name(c.given, c.family, c.company))?
                 }
-                Record::Task => record::Task::decode(content).ok()?.title.into(),
-                Record::Note => record::Note::decode(content).ok()?.title().into(),
+                Waste::Task => record::Task::decode(content).ok()?.title.into(),
+                Waste::Note => record::Note::decode(content).ok()?.title().into(),
+                Waste::Program => crate::rune::name_in(content)?.into(),
             })
         });
         Some(Thrown { what, id, title: title.unwrap_or_default(), private: meta.private, since })
@@ -1049,13 +1047,24 @@ impl<F: NorFlash> Inner<'_, F> {
 
     /// The next one. True if there are more.
     fn empty_on(&mut self) -> bool {
-        self.emptying -= 1;
-        let id = self.trash.all().get(self.emptying).copied();
-        // What cannot be deleted shows up again.
-        if !id.is_some_and(|id| self.drop_thrown(id)) {
-            self.emptying = 0;
+        let more = finish(self.store.empty_on(&mut self.writer));
+        let done = self.note(more);
+        if done.is_none() {
+            // What cannot be deleted shows up again. Without this it would be
+            // tried again and again, and nobody could see it.
+            self.empty_at = self.ms + RETRY_AFTER_MS;
+            let _ = finish(self.store.stop_emptying(&mut self.writer));
         }
-        self.emptying > 0
+        done == Some(true)
+    }
+
+    /// The trash, but not while it is being emptied: then it counts as empty.
+    fn seen_trash(&mut self) -> &[u32] {
+        if self.store.is_emptying() {
+            return &[];
+        }
+        self.list_trash();
+        self.trash.all()
     }
 
     /// Deletes for good what has been in the trash for too long. True if
@@ -1759,22 +1768,27 @@ impl<F: NorFlash> Notes for Organiser<'_, F> {
 
 impl<F: NorFlash> Trash for Organiser<'_, F> {
     fn thrown(&self) -> usize {
-        let s = &mut *self.0.borrow_mut();
-        s.list_trash();
-        if s.emptying > 0 { 0 } else { s.trash.len }
+        self.0.borrow_mut().seen_trash().len()
     }
     fn thrown_at(&self, i: usize) -> Option<Thrown> {
         let s = &mut *self.0.borrow_mut();
-        s.list_trash();
-        if s.emptying > 0 { None } else { s.thrown_at(i) }
+        let id = *s.seen_trash().get(i)?;
+        s.thrown(id)
+    }
+    /// A program needs [`crate::rune`] for that.
+    fn bring_back(&mut self, id: u32) -> bool {
+        let s = self.0.get_mut();
+        s.restore(id);
+        finish(s.store.meta(id)).is_ok_and(|m| m.trashed.is_none() && !m.deleted)
     }
     fn drop_thrown(&mut self, id: u32) {
         self.0.get_mut().drop_thrown(id);
     }
     fn empty_trash(&mut self) {
         let s = self.0.get_mut();
-        s.list_trash();
-        s.emptying = s.trash.len;
+        let done = finish(s.store.start_emptying(&mut s.writer));
+        s.empty_at = 0;
+        s.note(done);
     }
 }
 

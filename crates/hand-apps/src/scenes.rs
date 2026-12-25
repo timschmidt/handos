@@ -25,7 +25,7 @@ const LUNCH: u32 = 9;
 type Scene = fn(&mut Stage);
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 109] = [
+pub static SCENES: [(&str, Scene); 110] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -196,6 +196,7 @@ pub static SCENES: [(&str, Scene); 109] = [
         s.touch_mode();
         s.open(Id::MapSave, 0);
     }),
+    ("41b-map-server", |s| s.open(Id::MapServer, 0)),
     ("42-gps", |s| {
         s.sys.gps = true;
         s.open(Id::Gps, 0);

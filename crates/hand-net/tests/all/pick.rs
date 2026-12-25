@@ -10,7 +10,7 @@ use hand_map::names::Record;
 use hand_map::pmtiles::{self, tile_id};
 use hand_net::Error;
 use hand_net::http::{Buffers, Client};
-use hand_net::pick::{Memory, Picked, Wish, pick};
+use hand_net::pick::{Memory, Picked, Wish, estimate, pick};
 
 use crate::card::Sd;
 use crate::net::{Net, Server, path, run, send_file};
@@ -150,7 +150,7 @@ fn area(from: (u32, u32), to: (u32, u32)) -> (LatLon, LatLon) {
 
 fn wish<'a>(url: &'a str) -> Wish<'a> {
     let (min, max) = area((AT.0 - 1, AT.1), (AT.0 + 1, AT.1 + 1));
-    Wish { url, title: "Around the ridge\nand more", min, max }
+    Wish { url, title: "Around the ridge\nand more", min, max, zooms: 5 }
 }
 
 /// Too large for a thread's stack.
@@ -318,6 +318,16 @@ fn damage_and_other_files() {
         // Enough for the map, but not many times its size.
         let asked = (1 << 20) + missing as usize;
         assert!((undisturbed.len()..(4 << 20)).contains(&asked), "{asked}");
+        // Without the deepest zooms it is smaller, and the estimate knows.
+        let few = Wish { zooms: 3, ..w };
+        let picked = fetch(c, &few, &mut card).await.unwrap();
+        let all = estimate(w.min, w.max, 5).unwrap();
+        assert_eq!(estimate(w.min, w.max, 3).unwrap().0, picked.tiles);
+        assert!(all.0 > picked.tiles && all.1 > estimate(w.min, w.max, 3).unwrap().1);
+        let h = Header::decode(card.finished.take().unwrap().first_chunk().unwrap()).unwrap();
+        assert_eq!(h.levels.iter().flatten().map(|l| l.zoom).collect::<Vec<_>>(), [6, 9, 11]);
+        assert_eq!(estimate(w.max, w.min, 5), None);
+        assert_eq!(estimate(LatLon { lat: 0, lon: 0 }, LatLon { lat: 400_000_000, lon: 400_000_000 }, 5), None);
         let osm = wish("https://tile.openstreetmap.org/planet.pmtiles");
         assert_eq!(fetch(c, &osm, &mut card).await, Err(Error::Forbidden));
     });

@@ -490,6 +490,10 @@ impl<F: NorFlash> Organiser<'_, F> {
         s.note(done);
     }
 
+    pub(crate) fn is_program(&self, id: u32) -> bool {
+        finish(self.0.borrow_mut().store.meta(id)).is_ok_and(|m| m.kind == RUNE)
+    }
+
     /// Whether there is, or was, no record of this id that could come back.
     pub(crate) fn is_gone(&self, id: u32) -> bool {
         let s = &mut *self.0.borrow_mut();
@@ -502,6 +506,16 @@ impl<F: NorFlash> Organiser<'_, F> {
     /// Seconds since 1970, 0 if nobody knows.
     pub(crate) fn utc(&self) -> u32 {
         self.0.borrow_mut().writer.now()
+    }
+
+    /// The time that a program or the clock means, in seconds since 1970 by
+    /// the owner's clock.
+    ///
+    /// # Errors
+    /// It is not on the calendar.
+    pub(crate) fn utc_at(&self, local: i64) -> Result<i64, Sentence> {
+        let here = &self.0.borrow().here;
+        Ok(here.to_utc(local_at(local)?))
     }
 
     /// The owner's clock at a time.

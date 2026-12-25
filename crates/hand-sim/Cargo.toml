@@ -9,6 +9,10 @@ repository.workspace = true
 
 [dev-dependencies]
 hand-audio = { path = "../hand-audio" }
+sha2 = "0.11"
+# A server with its own certificates.
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 
 [lints]
 workspace = true
@@ -26,14 +30,18 @@ hand-meshcore = { path = "../hand-meshcore" }
 hand-term = { path = "../hand-term" }
 pty-process = "0.5.4"
 hand-map = { path = "../hand-map" }
+hand-net = { path = "../hand-net" }
 hand-pim = { path = "../hand-pim" }
-hand-system = { path = "../hand-system", features = ["pq"] }
+hand-system = { path = "../hand-system", features = ["pq", "tls"] }
 hand-fs = { path = "../hand-fs", features = ["std"] }
 hand-recorder = { path = "../hand-recorder" }
 hand-ssh = { path = "../hand-ssh" }
 hand-vault = { path = "../hand-vault" }
 embedded-storage-async = "0.4.1"
 embassy-sync = "0.8"
+# The PC's clock drives its time limits.
+embassy-time = { version = "0.5", features = ["generic-queue-64", "std"] }
+embedded-nal-async = "0.9"
 embedded-io-adapters = { version = "0.7", features = ["tokio-1"] }
 tokio = { version = "1", features = ["net", "rt", "time"] }
 png = "0.18"

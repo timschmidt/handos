@@ -6,6 +6,7 @@
 //! about the lock says so to the owner. Passwords are therefore not kept
 //! here, and of an SSH key only its number in the vault.
 
+use crate::fetch::Downloads;
 use crate::finish;
 use crate::hosts::{Hosts, Saved};
 use embedded_storage_async::nor_flash::NorFlash;
@@ -52,7 +53,7 @@ impl<F: NorFlash, const K: usize> Drawer<F, K> {
 
     /// Nothing is written if it is there already: flash wears out.
     fn put(&mut self, key: u16, value: &[u8]) -> Result<(), Error<F>> {
-        if self.get(key, &mut [0; 256]) == Some(value) {
+        if self.get(key, &mut [0; 512]) == Some(value) {
             return Ok(());
         }
         finish(self.0.set(key, value))
@@ -65,6 +66,10 @@ const FLAG: u16 = 0x300;
 const RADIO: u16 = 0x400;
 const MESH_NAME: u16 = 0x500;
 const WAKE: u16 = 0x600;
+/// The server for maps, and behind it the downloads.
+const MAPS: u16 = 0x700;
+
+const TIMER: u16 = 0x800;
 
 /// Those that make sense after a restart. Aeroplane mode does: nobody wants
 /// to transmit because the battery ran empty in the air.
@@ -118,6 +123,31 @@ impl<F: NorFlash> Settings<F> {
                 sys.set_wake(i, &w);
             }
         }
+    }
+
+    pub(crate) fn load_maps(&mut self, to: &mut Downloads) {
+        let mut buf = [0; 512];
+        for i in 0..=crate::fetch::JOBS {
+            if let Some(b) = self.drawer.get(MAPS + i as u16, &mut buf) {
+                to.load(i, b);
+            }
+        }
+    }
+
+    pub(crate) fn save_maps(&mut self, from: &mut Downloads) -> Result<(), Error<F>> {
+        from.store(|i, b| {
+            let key = MAPS + i as u16;
+            if b.is_empty() { finish(self.drawer.0.remove(key)) } else { self.drawer.put(key, b) }
+        })
+    }
+
+    /// See `clocks::Clocks::timer_bytes`.
+    pub(crate) fn timer(&mut self) -> Option<[u8; 16]> {
+        self.drawer.get(TIMER, &mut [0; 16])?.try_into().ok()
+    }
+
+    pub(crate) fn set_timer(&mut self, t: &[u8; 16]) -> Result<(), Error<F>> {
+        self.drawer.put(TIMER, t)
     }
 
     /// Stores what is different now. It reads some 50 small values.

@@ -89,6 +89,7 @@ const FORM: u8 = 0xc0;
 const STATE_ID: u32 = 0;
 const INTENT_ID: u32 = 257;
 const KEY_CHECK_ID: u32 = 258;
+const EMPTY_ID: u32 = 259;
 const KEY_CHECK: &[u8] = b"HandOS private records";
 /// Ids below this are not the owner's records.
 pub const FIRST_ID: u32 = 1 << 24;
@@ -216,8 +217,12 @@ pub struct Trash {
     pub room: Room,
 }
 
+/// Sectors that one step looks through for old copies, as long as there are
+/// none. Reading them takes less time than one erase.
+const LOOKS: usize = 8;
+
 /// Places in the index kept for the store's own records.
-const OWN_SLOTS: usize = 3;
+const OWN_SLOTS: usize = 4;
 
 /// What the store needs from outside when it writes.
 pub trait Env {
@@ -659,6 +664,10 @@ pub struct Store<'m, F> {
     wiping: (usize, usize),
     /// Something is known to be there.
     remains: bool,
+    /// Goes up with each erase, and whenever zeros are written over something.
+    cleared: u32,
+    /// What went to the trash up to this change is being deleted for good.
+    emptying: Option<u32>,
     /// Records taken out of the trash for good to make room.
     pub(crate) dropped: u32,
     turn: u32,
@@ -725,6 +734,8 @@ impl<'m, F: NorFlash> Store<'m, F> {
             epochs: [0; 9],
             wiping: (0, count),
             remains: false,
+            cleared: 0,
+            emptying: None,
             dropped: 0,
             turn: 0,
             collected: 0,
@@ -742,6 +753,12 @@ impl<'m, F: NorFlash> Store<'m, F> {
             r => r?,
         };
         s.purging = s.saved.purge > 0;
+        let mut b = [0; BODY];
+        s.emptying = match s.read(EMPTY_ID, &mut b).await {
+            Ok((_, content)) => content.first_chunk().map(|c| u32::from_le_bytes(*c)),
+            Err(e @ Error::Flash(_)) => return Err(e),
+            Err(_) => None,
+        };
         Ok((s, report))
     }
 
@@ -1213,6 +1230,10 @@ impl<'m, F: NorFlash> Store<'m, F> {
     /// What was thrown away while the clock was not known counts from the
     /// first call with a clock that is.
     pub async fn empty_trash(&mut self, before: u32, env: &mut impl Env) -> Result<bool, Error> {
+        if self.is_emptying() {
+            // Dating something anew would save it from that.
+            return self.empty_on(env).await.map(|_| true);
+        }
         let now = env.now();
         let mut ids = [0; MOST_AT_ONCE];
         let mut n = 0;
@@ -1234,6 +1255,53 @@ impl<'m, F: NorFlash> Store<'m, F> {
             Err(e) => return Err(e),
         }
         Ok(true)
+    }
+
+    /// Delete for good what is in the trash now. This only writes down that
+    /// it is to be done, so it is certain from here on, also after a power
+    /// cut; [`Store::empty_on`] does it. What goes to the trash later, or is
+    /// brought back before its turn, stays.
+    pub async fn start_emptying(&mut self, env: &mut impl Env) -> Result<(), Error> {
+        let until = self.change;
+        self.write(EMPTY_ID, Class::new(Kind::SYSTEM), false, &until.to_le_bytes(), 0, env).await?;
+        self.emptying = Some(until);
+        Ok(())
+    }
+
+    /// Whether [`Store::empty_on`] has something to do.
+    pub fn is_emptying(&self) -> bool {
+        self.emptying.is_some()
+    }
+
+    /// Delete the next record of those, with what went along with it, and say
+    /// whether there are more.
+    pub async fn empty_on(&mut self, env: &mut impl Env) -> Result<bool, Error> {
+        let Some(until) = self.emptying else { return Ok(false) };
+        // Those that went along with another go together with it. If one is
+        // left over, it has lost the other.
+        for along in [false, true] {
+            for i in 0..self.index.slots().len() {
+                let Some(s) = self.index.get(i).copied() else { break };
+                if !s.in_trash() || (s.kind & ALARM != 0) != along {
+                    continue;
+                }
+                match self.load(&s, false).await {
+                    Ok(l) if l.frame.change > until => {}
+                    Ok(_) | Err(Error::Damaged) => return self.delete(s.id, env).await.map(|()| true),
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        self.stop_emptying(env).await.map(|()| false)
+    }
+
+    /// Leave what is still in the trash there.
+    pub async fn stop_emptying(&mut self, env: &mut impl Env) -> Result<(), Error> {
+        if self.emptying.is_some() {
+            self.write(EMPTY_ID, Class::new(Kind::SYSTEM), true, &[], 0, env).await?;
+            self.emptying = None;
+        }
+        Ok(())
     }
 
     /// How much the trash holds. It counts as used space.
@@ -1638,6 +1706,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
     async fn erase(&mut self, i: usize) -> Result<(), Error> {
         let at = (i * SECTOR) as u32;
         let erases = self.sectors[i].erases.saturating_add(1);
+        self.cleared = self.cleared.wrapping_add(1);
         self.sectors[i] = Sector { erases, ..Sector::NEW };
         self.flash.erase(at, at + SECTOR as u32).await.map_err(flash_error)?;
         let mut head = [0; SECTOR_HEAD];
@@ -1828,6 +1897,21 @@ impl<'m, F: NorFlash> Store<'m, F> {
         Ok(self.wiping.1 > 0)
     }
 
+    /// The same for several sectors, up to the first with something to
+    /// overwrite.
+    pub async fn wipe_some(&mut self) -> Result<bool, Error> {
+        let before = self.cleared;
+        for _ in 1..LOOKS {
+            if !self.wipe().await? {
+                return Ok(false);
+            }
+            if self.cleared != before {
+                return Ok(true);
+            }
+        }
+        self.wipe().await
+    }
+
     /// Everything has to be looked through again.
     fn wipe_all(&mut self) {
         (self.wiping.1, self.remains) = (self.sectors.len(), true);
@@ -1925,6 +2009,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
     /// What the work buffer holds of the sector is still what is in flash.
     async fn zero(&mut self, sector: usize, range: Range<usize>) -> bool {
         self.work.frame.fill(0);
+        self.cleared = self.cleared.wrapping_add(1);
         let mut at = range.start;
         while at < range.end {
             // The chip writes one page at a time.
@@ -1991,11 +2076,35 @@ impl<'m, F: NorFlash> Store<'m, F> {
         Ok(())
     }
 
+    /// The same for the mark of a deletion. `false` if there may still be
+    /// older copies of the record: then the mark has to stay.
+    pub(crate) async fn forget_mark(&mut self, id: u32) -> Result<bool, Error> {
+        let mark = |s: &Self| s.index.head(id).filter(|s| s.is_mark()).copied().ok_or(Error::NotFound);
+        let slot = mark(self)?;
+        if self.wiping.1 > 0 || !secret(Some(&slot)) {
+            return Ok(false);
+        }
+        if id + 1 >= self.next_id || slot.key == self.change {
+            // The counters must not fall back.
+            self.make_room(FRAME_HEAD + 12, 1).await?;
+            self.save_state().await?;
+        }
+        let at = mark(self)?.at;
+        if self.wiping.1 > 0 || !self.zero(at.sector(), at.offset()..at.offset() + at.len()).await {
+            self.wipe_all();
+            return Ok(false);
+        }
+        self.index.remove(id, 0);
+        self.count(At::NONE, at);
+        self.epoch = self.epoch.wrapping_add(1);
+        Ok(true)
+    }
+
     /// Do one piece of housekeeping, or return `false` if there is none.
     /// Call it while the device is idle, again and again until it says so.
     /// Each piece includes at most one erase.
     pub async fn tidy(&mut self) -> Result<bool, Error> {
-        if self.wiping.1 > 0 && self.wipe().await? {
+        if self.wiping.1 > 0 && self.wipe_some().await? {
             return Ok(true);
         }
         if let Some(i) = self.sectors.iter().position(|s| s.state == State::Dirty) {

@@ -7,6 +7,7 @@
 use crate::card::Card;
 use crate::flash::Flash;
 use crate::neighbours::{Neighbours, TIMING};
+use crate::net::Fetcher;
 use crate::pty::Shell;
 use crate::rune::Engine;
 use crate::ssh::Carrier;
@@ -19,8 +20,8 @@ use hand_apps::services::{
     System,
 };
 use hand_apps::{Id, Notice};
-use hand_fs::Volume;
 use hand_fs::host::{HostError, block_on};
+use hand_fs::{DirEntry, Volume};
 use hand_pim::store::{Error, Work as StoreWork};
 use hand_pim::zone::{Zone, ZoneRule};
 use hand_recorder::fake::{FakeAdc, Signal};
@@ -30,13 +31,13 @@ use hand_system::gallery::{Darkroom, Gallery, Roll};
 use hand_system::joined::Kept;
 use hand_system::keeper::{self, Keeper, Safe};
 use hand_system::kept;
-use hand_system::map::{Map, Painter, ReadFailed, Shelf, Source};
+use hand_system::map::{Files, Map, OnCard, Painter, ReadFailed, Shelf, Source};
 use hand_system::organiser::{Full, Organiser};
 use hand_system::reader::{Desk, Reader};
 use hand_system::remote::{Paper, Remote, Wish};
-use hand_system::rune::Arrival;
+use hand_system::rune::{self, Arrival};
 use hand_system::talk::{self, Bag, Letters, Mail, Talk};
-use hand_system::{Joined, Work, finish};
+use hand_system::{Joined, Work};
 use hand_ui::Str;
 use hand_vault::Block;
 use hand_vault::kdf::Cost;
@@ -123,15 +124,39 @@ const TALK: Signal = Signal::Bursts { hz: 180, amp: 9000, on_ms: 1300, off_ms: 7
 /// Pieces of card work in one go.
 const CARD_STEPS: usize = 20;
 
-/// Map files for the painter.
-pub struct Maps(Vec<Vec<u8>>);
+/// Map files for the painter: some in memory, and behind them the card's.
+#[derive(Default)]
+struct Maps {
+    own: Vec<Vec<u8>>,
+    files: Files,
+}
 
-impl Source for Maps {
+struct Shown<'a> {
+    own: &'a [Vec<u8>],
+    card: Option<OnCard<'a, 'static, Card>>,
+}
+
+impl Maps {
+    fn with<'a>(&'a mut self, card: Option<&'a mut Volume<'static, Card>>) -> Shown<'a> {
+        Shown { own: &self.own, card: card.map(|c| self.files.on(c)) }
+    }
+}
+
+impl Source for Shown<'_> {
     fn size(&self, map: usize) -> Option<u64> {
-        self.0.get(map).map(|m| m.len() as u64)
+        match map.checked_sub(self.own.len()) {
+            None => Some(self.own[map].len() as u64),
+            Some(i) => self.card.as_ref()?.size(i),
+        }
+    }
+    fn file(&self, map: usize) -> &str {
+        map.checked_sub(self.own.len()).and_then(|i| Some(self.card.as_ref()?.file(i))).unwrap_or("")
     }
     async fn read(&mut self, map: usize, at: u32, buf: &mut [u8]) -> Result<usize, ReadFailed> {
-        let m = self.0.get(map).ok_or(ReadFailed)?;
+        if let Some(i) = map.checked_sub(self.own.len()) {
+            return self.card.as_mut().ok_or(ReadFailed)?.read(i, at, buf).await;
+        }
+        let m = &self.own[map];
         let rest = m.get(at as usize..).unwrap_or(&[]);
         let n = rest.len().min(buf.len());
         buf[..n].copy_from_slice(&rest[..n]);
@@ -161,6 +186,8 @@ pub struct Helpers {
     shell: Option<Shell>,
     /// SSH, if that is wanted.
     ssh: Option<Carrier>,
+    /// Downloads, if they are wanted.
+    net: Option<Fetcher>,
     /// The picture that says "One moment…" was drawn.
     moment: bool,
     /// Plays the part of Rune while there is no real one.
@@ -175,12 +202,24 @@ impl Helpers {
     /// empty then.
     pub fn insert(&mut self, sys: &mut Real, card: Option<Card>) -> Result<(), hand_fs::Error<HostError>> {
         self.card = None;
+        self.net.iter_mut().for_each(Fetcher::new_card);
         sys.set_card(false);
         if let Some(c) = card {
             self.card = Some(c.mount()?);
             sys.set_card(true);
         }
         Ok(())
+    }
+
+    /// The names in a folder of the card.
+    pub fn names(&mut self, folder: &str) -> Vec<String> {
+        let Some(c) = &mut self.card else { return Vec::new() };
+        let Ok(mut at) = block_on(c.open_dir(folder)) else { return Vec::new() };
+        let (mut all, mut e) = (Vec::new(), DirEntry::new());
+        while block_on(c.read_dir(&mut at, &mut e)).unwrap_or(false) {
+            all.push(e.name().to_owned());
+        }
+        all
     }
 
     /// Takes the card out, after what is still to be written.
@@ -196,6 +235,7 @@ impl Helpers {
             sys.set_recording(None, None);
         }
         sys.set_card(false);
+        self.net.iter_mut().for_each(Fetcher::new_card);
         Some(block_on(v.unmount()).0)
     }
 
@@ -254,6 +294,32 @@ impl Helpers {
     pub fn allow_ssh(&mut self) -> io::Result<()> {
         self.ssh = Some(Carrier::new()?);
         Ok(())
+    }
+
+    /// Lets maps be downloaded, and programs use `http`. `roots` are
+    /// certificates (DER) that count like the usual ones.
+    ///
+    /// # Errors
+    /// If the PC gives no network to this program.
+    pub fn allow_net(&mut self, roots: &[&[u8]]) -> Result<(), String> {
+        self.net = Some(Fetcher::new(roots)?);
+        Ok(())
+    }
+
+    /// The maps are others. `delete` is one that goes.
+    fn look_for_maps(&mut self, map: &mut Map<'static>, delete: Option<usize>) {
+        let (own, files) = (&mut self.maps.own, &mut self.maps.files);
+        match delete {
+            // Out of the list only: the file may be somebody's own.
+            Some(i) if i < own.len() => _ = own.remove(i),
+            Some(i) => _ = self.card.as_mut().map(|c| block_on(files.delete(c, i - own.len()))),
+            None => {}
+        }
+        match &mut self.card {
+            Some(c) => block_on(files.look(c, &mut DirEntry::new())),
+            None => *files = Files::new(),
+        }
+        map.set_catalog(block_on(self.painter.open(&mut self.maps.with(self.card.as_mut()))));
     }
 
     /// Brings bytes both ways between the terminal and what it is connected
@@ -332,6 +398,10 @@ pub trait Machine: System + Sized {
     /// A sentence about what could not be stored.
     fn switch_off(&mut self, _: &mut Self::Helpers) -> Result<(), String> {
         Ok(())
+    }
+    /// The next thing that a program wants of the board.
+    fn order(&mut self) -> Option<rune::Order> {
+        None
     }
     /// A scene of the design packet.
     fn scene(_name: &str) -> Option<Stage<Self>> {
@@ -428,12 +498,15 @@ impl Machine for Real {
         if self.not_kept() {
             return Some(Notice::NotSaved { full: false });
         }
-        self.organiser.rings().then_some(Notice::Alarm).or(news)
+        self.rings().then_some(Notice::Alarm).or(news)
     }
     fn switch_off(&mut self, h: &mut Helpers) -> Result<(), String> {
         h.eject(self);
         self.keep();
         self.organiser.save().map_err(|e| format!("not stored: {e:?}"))
+    }
+    fn order(&mut self) -> Option<rune::Order> {
+        self.take_order()
     }
     fn join_rune(&mut self, h: &mut Helpers) -> Result<&'static [AtomicU32], String> {
         h.invented = None;
@@ -464,10 +537,9 @@ impl Machine for Real {
                 return Work::Changed;
             }
         }
-        if let Some(i) = self.map.take_wishes().delete {
-            // Out of the list only: the file may be somebody's own.
-            h.maps.0.remove(i);
-            self.map.set_catalog(finish(h.painter.open(&mut h.maps)));
+        let w = self.map.take_wishes();
+        if w.look {
+            h.look_for_maps(&mut self.map, w.delete);
             return Work::Changed;
         }
         if self.code_waits() {
@@ -482,8 +554,11 @@ impl Machine for Real {
         if h.carry(self) {
             return Work::Changed;
         }
+        if h.net.as_mut().is_some_and(|n| n.carry(self, h.card.as_mut())) {
+            return Work::Changed;
+        }
         if let Some(job) = self.map.next_job() {
-            let done = finish(h.painter.run(&mut h.maps, job));
+            let done = block_on(h.painter.run(&mut h.maps.with(h.card.as_mut()), job));
             return if self.map.deliver(&done) { Work::Changed } else { Work::More };
         }
         if let Some(c) = &mut h.card {
@@ -563,7 +638,7 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
     let invented = keep(|| Far::new(ring))?;
     let mut helpers = Helpers {
         painter: Box::default(),
-        maps: Maps(maps),
+        maps: Maps { own: maps, files: Files::new() },
         card: None,
         darkroom: keep(Darkroom::new)?,
         tape: keep(Tape::new)?,
@@ -576,10 +651,11 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
         program: None,
         shell: None,
         ssh: None,
+        net: None,
         moment: false,
         invented: Some(invented),
     };
-    map.set_catalog(finish(helpers.painter.open(&mut helpers.maps)));
+    map.set_catalog(block_on(helpers.painter.open(&mut helpers.maps.with(None))));
     let console = Remote::new(keep(Paper::new)?);
     let folder = Folder::new(keep(Rows::new)?, &INSIDE);
     let reader = Reader::new(keep(Desk::new)?);

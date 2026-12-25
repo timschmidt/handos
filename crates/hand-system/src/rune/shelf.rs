@@ -37,6 +37,8 @@ const VERSIONS: usize = 8;
 /// owner's device.
 const FILES: usize = 32;
 const FILE_BYTES: u32 = 128 * 1024;
+/// Records that belong to one program: its text, its state, and the others.
+const MOST_PARTS: usize = 2 + VERSIONS + FILES;
 /// Room for the start of a record.
 const START: usize = 80;
 /// The longest file or text.
@@ -96,6 +98,26 @@ impl Part {
     }
 }
 
+/// The name of the program whose head this is.
+pub(crate) fn name_in(head: &[u8]) -> Option<&str> {
+    let r = &mut Reader::new(head);
+    Part::read(0, r).filter(|p| p.what == What::Head)?;
+    r.text()
+}
+
+/// Alarms and calls of `wake` that one program can have set.
+pub(super) const BELLS: usize = 8;
+
+/// A time at which a program wants to be heard.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Bell {
+    /// Seconds since 1970.
+    pub at: u32,
+    /// Call `wake(s)`; else ring with the text.
+    pub wake: bool,
+    pub text: Str<40>,
+}
+
 /// Whom an app is from, how it came, and when.
 pub(super) type Sender = (Str<32>, Str<16>, u32);
 
@@ -112,6 +134,7 @@ pub(super) struct Project {
     pub good: u32,
     /// It waits for the owner's decision.
     pub sender: Option<Sender>,
+    pub bells: [Option<Bell>; BELLS],
     /// It differs from what is in flash.
     pub dirty: bool,
 }
@@ -126,6 +149,7 @@ impl Project {
             memory: 0,
             good: 0,
             sender: None,
+            bells: [None; BELLS],
             dirty: false,
         }
     }
@@ -161,6 +185,22 @@ impl Project {
         self.rows[i] = Some(Access { what, host: host.into(), allowed: Some(yes), used });
     }
 
+    /// Notes one more time. False if there is no room.
+    pub fn set_bell(&mut self, b: Bell) -> bool {
+        let Some(free) = self.bells.iter_mut().find(|b| b.is_none()) else { return false };
+        (*free, self.dirty) = (Some(b), true);
+        true
+    }
+
+    /// Takes out all calls of `wake` that are due at `now`. True if there
+    /// was one.
+    pub fn take_wakes(&mut self, now: u32) -> bool {
+        let due = |b: &Bell| b.wake && b.at <= now;
+        let count = self.bells.iter_mut().filter_map(|b| b.take_if(|b| due(b))).count();
+        self.dirty |= count > 0;
+        count > 0
+    }
+
     fn write(&self, w: &mut Writer<'_>) {
         let p = &self.head;
         // What is unknown to a later reader has to be the careful choice, so
@@ -186,6 +226,10 @@ impl Project {
         w.bool(self.sender.is_some());
         if let Some((from, way, at)) = &self.sender {
             w.text(from).text(way).u32(*at);
+        }
+        w.u32(p.badge.into()).u8(self.bells.iter().flatten().count() as u8);
+        for b in self.bells.iter().flatten() {
+            w.u32(b.at).bool(b.wake).text(&b.text);
         }
     }
 
@@ -221,6 +265,14 @@ impl Project {
         }
         if r.bool()? {
             p.sender = Some((r.text()?.into(), r.text()?.into(), r.u32()?));
+        }
+        // Heads of the first versions end here.
+        p.head.badge = r.u32().unwrap_or(0) as u16;
+        for i in 0..r.u8().unwrap_or(0) {
+            let b = Bell { at: r.u32()?, wake: r.bool()?, text: r.text()?.into() };
+            if let Some(to) = p.bells.get_mut(usize::from(i)) {
+                *to = Some(b);
+            }
         }
         Some(p)
     }
@@ -260,6 +312,10 @@ impl Shelf {
 
     pub fn get_mut(&mut self, id: u32) -> Option<&mut Project> {
         self.list.iter_mut().flatten().find(|p| p.head.id == id)
+    }
+
+    pub fn all_mut(&mut self) -> impl Iterator<Item = &mut Project> {
+        self.list.iter_mut().flatten()
     }
 
     pub fn all(&self) -> impl Iterator<Item = &Project> {
@@ -539,9 +595,15 @@ impl Shelf {
         self.list.iter_mut().for_each(|p| _ = p.take_if(|p| p.head.id == id));
     }
 
+    /// Whether one that lies in the trash has a place here. How many records
+    /// it has nobody knows without reading them; one too many would be lost.
+    pub fn takes_back(&self) -> bool {
+        self.list.iter().any(Option::is_none) && self.count + MOST_PARTS <= PARTS
+    }
+
     /// Into the trash with all that belongs to it.
     pub fn trash<F: NorFlash>(&mut self, org: &mut Organiser<'_, F>, id: u32) -> bool {
-        let mut others = [0; 2 + VERSIONS + FILES];
+        let mut others = [0; MOST_PARTS];
         let mut n = 0;
         for p in self.parts().iter().filter(|p| p.owner == id) {
             if let Some(to) = others.get_mut(n) {

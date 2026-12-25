@@ -265,3 +265,47 @@ fn random_damage() {
         }
     });
 }
+
+#[test]
+fn a_text_is_sent_once_and_every_answer_told() {
+    use std::io::{Read, Write};
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let server = Server::raw(move |mut s| {
+        let (mut all, mut b) = (Vec::new(), [0; 100]);
+        while !all.ends_with(b"fin") {
+            match s.read(&mut b) {
+                Ok(n) if n > 0 => all.extend(&b[..n]),
+                _ => return,
+            }
+        }
+        let text = String::from_utf8(all).unwrap();
+        let answer: &[u8] = match text.split(' ').nth(1).unwrap() {
+            "/no" => b"HTTP/1.1 404 No\r\nContent-Length: 4\r\n\r\ngone",
+            "/away" => b"HTTP/1.1 307 There\r\nLocation: http://elsewhere.test/x\r\nContent-Length: 0\r\n\r\n",
+            "/on" => b"HTTP/1.1 308 There\r\nLocation: /no\r\nContent-Length: 0\r\n\r\n",
+            // Closed without a word: nobody knows whether it was taken.
+            _ => b"",
+        };
+        log.lock().unwrap().push(text);
+        _ = s.write_all(answer);
+    });
+    let net = Net::new();
+    with(&net, async |c| {
+        let mut buf = [0; 100];
+        for path in ["/no", "/on"] {
+            let url = server.url(path);
+            let mut r = c.send(&Get::post(&url, "{\"a\":1} fin", Keep).stay()).await.unwrap();
+            assert_eq!((r.answer.status, r.answer.leads_to()), (404, None));
+            assert_eq!(r.read_all(&mut buf).await.unwrap(), b"gone");
+        }
+        let r = c.send(&Get::post(&server.url("/away"), "fin", Keep).stay()).await.unwrap();
+        assert_eq!((r.answer.status, r.answer.leads_to()), (307, Some("http://elsewhere.test/x")));
+        assert_eq!(c.send(&Get::post(&server.url("/shut"), "fin", Keep)).await.err(), Some(Error::Cut));
+    });
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 5);
+    assert!(seen[0].starts_with("POST /no HTTP/1.1\r\n") && seen[0].contains("\r\nContent-Length: 11\r\n"));
+    assert!(seen[0].contains("\r\nContent-Type: application/json\r\n") && seen[0].ends_with("\r\n\r\n{\"a\":1} fin"));
+    assert!(net.asked.lock().unwrap().is_empty(), "the other server was not even looked up");
+}

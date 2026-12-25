@@ -491,7 +491,7 @@ fn the_trash_keeps_for_thirty_days_and_not_longer() {
 }
 
 /// What the trash lists, each with the days it has left.
-fn thrown(o: &Org) -> Vec<(Record, String, Option<u8>)> {
+fn thrown(o: &Org) -> Vec<(Waste, String, Option<u8>)> {
     let all = (0..o.thrown()).map(|i| o.thrown_at(i).unwrap());
     all.map(|t| (t.what, t.title.as_str().into(), t.since.map(|s| s.1))).collect()
 }
@@ -518,15 +518,15 @@ fn the_trash_lists_all_kinds_and_gives_them_back() {
     }
     let row = |what, title: &str, left| (what, title.to_string(), Some(left));
     let rest =
-        [row(Record::Task, "Oil the hinge", 29), row(Record::Contact, "Okafor", 28), row(Record::Event, "Choir", 27)];
-    assert_eq!(thrown(&o)[0], row(Record::Note, "The gate code is 2491", 30));
+        [row(Waste::Task, "Oil the hinge", 29), row(Waste::Contact, "Okafor", 28), row(Waste::Event, "Choir", 27)];
+    assert_eq!(thrown(&o)[0], row(Waste::Note, "The gate code is 2491", 30));
     assert_eq!(thrown(&o)[1..], rest);
     drop(o);
 
     // Without the key a private one keeps its title to itself.
     let mut o = mount(&flash);
     o.set_time(at(TODAY + 3, 700), Zone::Floating, 0);
-    assert_eq!(thrown(&o)[0], row(Record::Note, "", 30));
+    assert_eq!(thrown(&o)[0], row(Waste::Note, "", 30));
     assert!(o.thrown_at(0).unwrap().private);
     assert_eq!(thrown(&o)[1..], rest);
     for (what, id) in all {
@@ -564,19 +564,23 @@ fn what_leaves_the_trash_by_hand_is_gone() {
     o.restore_note(back);
     o.trash_note(ids[0]);
     rest(&mut o, TODAY, 100);
-    assert_eq!(thrown(&o), [(Record::Note, "Note 0".into(), Some(30))]);
+    assert_eq!(thrown(&o), [(Waste::Note, "Note 0".into(), Some(30))]);
     assert_eq!((o.notes(), o.note(0).unwrap().id, o.problem()), (1, back, None));
     drop(o);
     let mut o = mount(&flash);
     assert_eq!((o.thrown(), o.notes()), (1, 1));
     o.restore_note(ids[50]);
     assert_eq!(o.notes(), 1);
-    // Switched off at once, it is empty all the same.
+    // Switched off at once, it is empty all the same, and goes on.
     let _ = o.problem();
     o.empty_trash();
     o.save().unwrap();
     drop(o);
-    assert_eq!(mount(&flash).thrown(), 0);
+    let mut o = mount(&flash);
+    assert_eq!(o.thrown(), 0);
+    rest(&mut o, TODAY, 100);
+    o.restore_note(ids[0]);
+    assert_eq!((o.thrown(), o.notes()), (0, 1), "only those that were brought back");
 }
 
 #[test]
@@ -590,7 +594,7 @@ fn nothing_is_too_old_without_a_clock() {
     o.set_time(0, Zone::Floating, 10_000);
     while o.work() != Work::Idle {}
     // It counts from the first moment that is known.
-    assert_eq!(thrown(&o), [(Record::Note, "Seeds".into(), Some(30))]);
+    assert_eq!(thrown(&o), [(Waste::Note, "Seeds".into(), Some(30))]);
     o.restore_note(note);
     assert_eq!(o.notes(), 1);
 }

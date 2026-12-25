@@ -1032,7 +1032,7 @@ fn a_full_index_is_refused() {
             assert_eq!((s.room().records, s.count_of(Kind::NOTE)), (4, n));
         }
     }
-    assert_eq!((n, s.room().records), (37, 0));
+    assert_eq!((n, s.room().records), (36, 0));
     // The places kept back are enough to delete, to change two at once, and to purge.
     let id = s.nth(0).unwrap().id;
     let r = run(s.add_linked(note, b"\x01a", id, b"\x01b", &mut env));
@@ -1387,4 +1387,151 @@ fn wiping_up_to_the_end_of_the_log() {
         assert_eq!(open(&mut flash, &mut arena, &mut env).1.damaged_sectors, 0, "write {n}");
     }
     assert!(failed > 5);
+}
+
+/// Ways out of the trash for good.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Out {
+    Empty,
+    Delete,
+    /// After its days.
+    Old,
+    /// To make room for something else.
+    Room,
+}
+
+const WORDS: [&str; 4] = ["WOMBAT", "QUOKKA", "NUMBAT", "BILBY"];
+
+/// Take what is in the trash out of it, and overwrite it.
+fn clear_out(s: &mut S, out: Out, ids: &[u32; 4], env: &mut TestEnv) -> Result<(), Error> {
+    match out {
+        Out::Empty => {
+            if !s.is_emptying() && ids[..3].iter().any(|id| s.trashed(*id).is_ok()) {
+                run(s.start_emptying(env))?;
+            }
+            while run(s.empty_on(env))? {}
+        }
+        Out::Delete => {
+            for id in ids {
+                match run(s.delete(*id, env)) {
+                    Ok(()) | Err(Error::NotFound) => {}
+                    r => return r,
+                }
+            }
+        }
+        Out::Old => while run(s.empty_trash(env.0 - 10, env))? {},
+        Out::Room => {
+            // The last ones do not make room for much.
+            let mut len = 900;
+            while ids.iter().any(|id| s.trashed(*id).is_ok()) {
+                match run(s.add(Class::new(Kind::NOTE), &vec![1; len], env)) {
+                    Err(Error::Full(_)) if len > 1 => len /= 2,
+                    r => _ = r?,
+                }
+            }
+        }
+    }
+    while run(s.tidy())? {}
+    Ok(())
+}
+
+/// Whichever way something leaves the trash, and wherever the power is cut
+/// on the way: no version of its text stays in the flash.
+#[test]
+fn what_leaves_the_trash_is_overwritten() {
+    for out in [Out::Empty, Out::Delete, Out::Old, Out::Room] {
+        let (mut before, mut arena, mut env) = (formatted(16), small(), TestEnv::new());
+        let kinds = [Kind::NOTE, Kind::EVENT, Kind::PROGRAM, Kind::NOTE];
+        let mut ids = [0; 4];
+        {
+            let (mut s, _) = open(&mut before, &mut arena, &mut env);
+            // Several versions of each, the first in many parts; the last is private.
+            for version in 1..5 {
+                for (i, word) in WORDS.iter().enumerate() {
+                    let long = if i == 0 { 200 } else { 10 };
+                    let text = format!("\x01{version}{}", word.repeat(long + version));
+                    let class = Class { private: i == 3, ..Class::new(kinds[i]) };
+                    if version == 1 {
+                        ids[i] = run(s.add(class, text.as_bytes(), &mut env)).unwrap();
+                    } else {
+                        run(s.put(ids[i], class, text.as_bytes(), &mut env)).unwrap();
+                    }
+                }
+            }
+            // One goes along with another.
+            run(s.trash(ids[0], &[ids[3]], &mut env)).unwrap();
+            run(s.trash(ids[1], &[], &mut env)).unwrap();
+            run(s.trash(ids[2], &[], &mut env)).unwrap();
+            while run(s.tidy()).unwrap() {}
+        }
+        env.0 += 1000;
+        let there = WORDS.map(|w| seen(&before, w));
+        assert!(there[0] > 300 && there[1] > 40, "the test shows nothing: {there:?}");
+        let first = before.steps;
+        let mut cuts = 0;
+        for cut in 1.. {
+            let mut done = false;
+            for tear in TEARS {
+                let (mut flash, mut env) = (before.clone(), env.clone());
+                flash.cut = Some((first + cut, tear));
+                {
+                    let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+                    done = clear_out(&mut s, out, &ids, &mut env).is_ok();
+                }
+                flash.power_on();
+                {
+                    // Emptying goes on by itself, and nothing else has to be asked for again.
+                    let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+                    while run(s.empty_on(&mut env)).unwrap() {}
+                    while run(s.tidy()).unwrap() {}
+                    assert_eq!(s.remains(), Remains::Gone);
+                    for (id, word) in ids.iter().zip(WORDS) {
+                        let there = s.trashed(*id).is_ok();
+                        assert!(there || seen(s.flash(), word) == 0, "{out:?}, cut {cut} {tear:?}: {word}");
+                        assert!(!(there && done), "{out:?}, cut {cut} {tear:?}: {word} is still there");
+                    }
+                    clear_out(&mut s, out, &ids, &mut env).unwrap();
+                    assert_eq!(WORDS.map(|w| seen(s.flash(), w)), [0; 4], "{out:?}, cut {cut} {tear:?}");
+                    assert_eq!(s.trash_size().records, 0);
+                }
+            }
+            cuts += 1;
+            if done {
+                break;
+            }
+        }
+        assert!(cuts > 10, "{out:?}: {cuts}");
+    }
+}
+
+/// Once begun it goes on after a power cut, and takes neither what is thrown
+/// away later nor what is brought back.
+#[test]
+fn emptying_the_trash_goes_on_and_spares_what_comes_later() {
+    let (mut flash, mut arena, mut env) = (formatted(16), small(), TestEnv::new());
+    let class = Class::new(Kind::NOTE);
+    let ids: Vec<u32> = {
+        let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+        let ids: Vec<u32> = (0..12).map(|i| run(s.add(class, &[1, i], &mut env)).unwrap()).collect();
+        ids[..10].iter().for_each(|id| run(s.trash(*id, &[], &mut env)).unwrap());
+        run(s.start_emptying(&mut env)).unwrap();
+        assert!(run(s.empty_on(&mut env)).unwrap());
+        // One comes back, and is thrown away again; another too, and stays.
+        run(s.restore(ids[8], &mut env)).unwrap();
+        run(s.trash(ids[8], &[], &mut env)).unwrap();
+        run(s.restore(ids[9], &mut env)).unwrap();
+        run(s.trash(ids[11], &[], &mut env)).unwrap();
+        ids
+    };
+    let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+    assert!(s.is_emptying());
+    let mut steps = 1;
+    while run(s.empty_on(&mut env)).unwrap() {
+        steps += 1;
+    }
+    let left: Vec<u32> = ids.iter().copied().filter(|id| s.trashed(*id).is_ok()).collect();
+    assert_eq!((left, steps, s.is_emptying()), (vec![ids[8], ids[11]], 8, false));
+    assert!(s.slot(ids[9]).is_ok() && s.slot(ids[10]).is_ok());
+    drop(s);
+    assert!(!open(&mut flash, &mut arena, &mut env).0.is_emptying());
 }

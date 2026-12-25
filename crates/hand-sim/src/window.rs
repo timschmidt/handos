@@ -129,6 +129,9 @@ pub fn run<S: Machine>(sim: &mut Sim<S>, scale: u32) -> Result<(), String> {
             s.shell.tick(&mut s.sys, now);
         }
         sim.beat();
+        while let Some(o) = sim.stage.sys.order() {
+            println!("the board: {o:?}");
+        }
         if sim.stage.shell.take_dirty() {
             let frame = *sim.stage.frame();
             let white: Vec<bool> = pixels(&frame).collect();

@@ -65,6 +65,8 @@ pub struct MapArea {
     pub day: Option<Day>,
     /// Percent of a download.
     pub loading: Option<u8>,
+    /// Why the download waits or has ended; empty while it goes on.
+    pub trouble: &'static str,
     /// It cannot be deleted, and has these zoom levels.
     pub built_in: Option<(u8, u8)>,
 }
@@ -75,6 +77,17 @@ pub struct MapSource {
     pub name: Str<32>,
     /// Its owner allows copies on the device.
     pub offline: bool,
+    /// One finished map, and nothing to choose an area from.
+    pub whole: bool,
+}
+
+/// The server that the owner has for maps.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MapServer {
+    /// Of its list of files; empty if there is none.
+    pub address: Str<128>,
+    /// What stands in the way of its list; empty if it is there.
+    pub trouble: &'static str,
 }
 
 /// What fetching an area would mean.
@@ -82,6 +95,10 @@ pub struct MapSource {
 pub struct AreaPlan {
     pub name: Str<48>,
     pub bytes: u64,
+    /// The bytes are an estimate.
+    pub rough: bool,
+    /// More than one map can hold.
+    pub too_large: bool,
 }
 
 /// An area to fetch: its corners and how much of it, from 0 to 4.
@@ -135,8 +152,17 @@ pub trait Maps {
     fn area(&self, i: usize) -> Option<MapArea>;
     /// Its middle, and a zoom that shows it whole.
     fn area_place(&self, i: usize) -> Option<(World, u8)>;
-    fn update_area(&mut self, i: usize);
+    /// Fetches it again, or goes on with a download that has ended. False if
+    /// there is nowhere to fetch it from.
+    fn update_area(&mut self, i: usize) -> bool;
     fn delete_area(&mut self, i: usize);
+    fn map_server(&self) -> MapServer;
+    /// Uses this address from now on; an empty one for none. If it cannot be
+    /// used, says why, and nothing changes.
+    ///
+    /// # Errors
+    /// The reason, in a few words.
+    fn set_map_server(&mut self, address: &str) -> Result<(), &'static str>;
     fn map_source(&self, i: usize) -> Option<MapSource>;
     fn plan_area(&self, w: &AreaWish) -> AreaPlan;
     fn fetch_area(&mut self, w: &AreaWish);

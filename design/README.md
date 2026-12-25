@@ -94,7 +94,7 @@ An open hand whose fingers rise like signal bars, with one white pixel in the pa
 - **Dialog**: one question, at most three buttons, the safe one focused. A tap outside does nothing.
 - **Menu**: drops from the title tab, eight items at most in up to three groups, each with its letter. The list of a pop-up trigger is the same sheet above the command bar, with a tick at the present choice.
 - **Text menu**: a hold on a text selects the word; dragging on extends it. Lifting the finger offers Copy, Cut, Paste, Select all and Undo.
-- **Banner**: top 44 px, five seconds. A tap opens the item, a swipe up dismisses it. Never takes key presses. While a menu, a question or a sheet is open the banner waits. Alarms do not wait: they close whatever is open.
+- **Banner**: top 44 px, five seconds; one of a Rune app stays until somebody is there, and then five seconds. A tap opens the item, a swipe up dismisses it. Never takes key presses. While a menu, a question or a sheet is open the banner waits. Alarms do not wait: they close whatever is open.
 - **Toast**: one line above the command bar, 2.5 seconds, with Undo when there is something to undo.
 - **Empty, missing, failed**: one picture, one sentence of cause, one action (see `19-no-card`).
 - **Mark of an error in code**: a zigzag under the word, 3 px high. A shape, not a colour.

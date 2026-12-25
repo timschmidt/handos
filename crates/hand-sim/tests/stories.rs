@@ -407,9 +407,9 @@ fn a_note_comes_back_from_the_trash() {
     s.forward(3 * 1440);
     play(&mut s, "open trash");
     let t = s.stage.sys.thrown_at(0).unwrap();
-    assert_eq!((s.stage.sys.thrown(), t.what, &*t.title, t.since.unwrap().1), (1, Record::Note, "Hut rules", 27));
+    assert_eq!((s.stage.sys.thrown(), t.what, &*t.title, t.since.unwrap().1), (2, Waste::Note, "Hut rules", 27));
     play(&mut s, "tap 30 303");
-    assert_eq!((s.stage.sys.thrown(), &*s.stage.sys.note(0).unwrap().title), (0, "Hut rules"));
+    assert_eq!((s.stage.sys.thrown(), &*s.stage.sys.note(0).unwrap().title), (1, "Hut rules"));
 
     s.stage.sys.trash_note(id);
     play(&mut s, "open trash; tap 205 303; key right; key enter; wait 100");

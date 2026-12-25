@@ -1,8 +1,8 @@
-//! HTTP/1.1, only GET. One connection is kept open and used again for the
-//! next request to the same server.
+//! HTTP/1.1: GET, and POST with a short text. One connection is kept open and
+//! used again for the next request to the same server.
 //!
 //! Without encryption it talks only to devices nearby
-//! ([`is_nearby`](crate::url::is_nearby)), such as a PC with
+//! ([`is_nearby`]), such as a PC with
 //! `cargo xtask maps serve`. A server that leads from https to http is not
 //! followed.
 //!
@@ -81,6 +81,10 @@ pub struct Get<'r> {
     range: Option<(u64, Option<u64>)>,
     /// The range is only wanted from the file with this [`Answer::tag`].
     tag: Option<&'r str>,
+    /// This text is sent, with POST.
+    body: Option<&'r str>,
+    /// Redirects are only followed on the same server.
+    stay: bool,
     purpose: Purpose,
     /// Also unencrypted to anybody: only to find a sign-in page.
     pub(crate) open: bool,
@@ -88,7 +92,18 @@ pub struct Get<'r> {
 
 impl<'r> Get<'r> {
     pub fn new(url: &'r str, purpose: Purpose) -> Self {
-        Self { url, range: None, tag: None, purpose, open: false }
+        Self { url, range: None, tag: None, body: None, stay: false, purpose, open: false }
+    }
+
+    /// Sends a text with POST instead of asking for one.
+    pub fn post(url: &'r str, body: &'r str, purpose: Purpose) -> Self {
+        Self { body: Some(body), ..Self::new(url, purpose) }
+    }
+
+    /// Follows redirects only on the same server. The answer that leads
+    /// elsewhere is handed back; see [`Answer::leads_to`].
+    pub fn stay(self) -> Self {
+        Self { stay: true, ..self }
     }
 
     pub fn range(self, first: u64, len: Option<u64>) -> Self {
@@ -117,6 +132,13 @@ pub struct Answer {
     /// For how many seconds the server lets a copy be used.
     pub max_age: Option<u32>,
     pub(crate) location: Option<Text<MAX>>,
+}
+
+impl Answer {
+    /// Where a redirect that was not followed leads.
+    pub fn leads_to(&self) -> Option<&str> {
+        self.location.as_ref().map(Text::as_str)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -219,6 +241,13 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
         Ok(self.reply(answer, body))
     }
 
+    /// Send the request and follow redirects. Gives every answer, whatever its
+    /// status says.
+    pub async fn send(&mut self, get: &Get<'_>) -> Result<Reply<'_, 'a, T, D>, Error> {
+        let (answer, body) = self.follow(get).await?;
+        Ok(self.reply(answer, body))
+    }
+
     /// The contents after [`ask`](Self::ask), whose answer was looked at.
     pub(crate) fn reply(&mut self, answer: Answer, body: Body) -> Reply<'_, 'a, T, D> {
         Reply { client: self, answer, body }
@@ -227,12 +256,21 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
     async fn follow(&mut self, get: &Get<'_>) -> Result<(Answer, Body), Error> {
         let mut at = Text::<MAX>::of(get.url).ok_or(Error::Address)?;
         let mut left = self.limits.redirects;
+        let mut get = *get;
         loop {
             let url = Url::parse(at.as_str())?;
-            let (mut answer, body) = self.ask(&url, get).await?;
+            let (mut answer, body) = self.ask(&url, &get).await?;
             let Some(to) = answer.location.take() else { return Ok((answer, body)) };
             left = left.checked_sub(1).ok_or(Error::TooManyRedirects)?;
             let to = join(&url, to.as_str())?;
+            if get.stay && !Url::parse(to.as_str())?.same_server(&url) {
+                answer.location = Some(to);
+                return Ok((answer, body));
+            }
+            if !matches!(answer.status, 307 | 308) {
+                // The others ask for the page that tells what became of it.
+                get.body = None;
+            }
             if url.https && !Url::parse(to.as_str())?.https {
                 return Err(Error::NotEncrypted);
             }
@@ -261,7 +299,9 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
             let idle = !c.busy && !c.last && c.from == c.to;
             idle && url.same_server(&Url { https: c.https, host: c.host.as_str(), port: c.port, path: "" })
         };
-        if !self.conn.as_ref().is_some_and(same) {
+        // An old connection can break after the text has arrived, and it must
+        // not be sent twice.
+        if get.body.is_some() || !self.conn.as_ref().is_some_and(same) {
             self.connect(url, get.open).await?;
         }
         let limit = self.limits.answer;
@@ -336,7 +376,8 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
         let mut ask = Text::<{ MAX + 640 }>::new();
         let path = if url.path.is_empty() { "/" } else { url.path };
         let mut put = || {
-            write!(ask, "GET {path} HTTP/1.1\r\nHost: {}", url.host)?;
+            let verb = if get.body.is_some() { "POST" } else { "GET" };
+            write!(ask, "{verb} {path} HTTP/1.1\r\nHost: {}", url.host)?;
             if !url.usual_port() {
                 write!(ask, ":{}", url.port)?;
             }
@@ -351,6 +392,10 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
                     write!(ask, "If-Range: {tag}\r\n")?;
                 }
             }
+            if let Some(b) = get.body {
+                let kind = if b.starts_with(['{', '[']) { "application/json" } else { "text/plain; charset=utf-8" };
+                write!(ask, "Content-Type: {kind}\r\nContent-Length: {}\r\n", b.len())?;
+            }
             write!(ask, "\r\n")
         };
         put().map_err(|_| Error::Address)?;
@@ -359,6 +404,9 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
         c.busy = true;
         (c.from, c.to) = (0, 0);
         write_all(c, self.buffers, ask.as_str().as_bytes()).await?;
+        if let Some(b) = get.body.filter(|b| !b.is_empty()) {
+            write_all(c, self.buffers, b.as_bytes()).await?;
+        }
         loop {
             let end = loop {
                 if let Some(end) = head_end(&self.buffers.head[c.from..c.to]) {

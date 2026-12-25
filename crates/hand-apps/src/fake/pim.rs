@@ -330,19 +330,27 @@ impl Fake {
         fn ids<T>(all: &[Option<T>]) -> impl Iterator<Item = (u32, &T)> {
             all.iter().enumerate().filter_map(|(i, r)| Some((i as u32, r.as_ref()?)))
         }
-        let events = ids(&p.events).map(|(id, e)| (Record::Event, id, e.title.as_str().into(), false, e.trashed));
-        let contacts = ids(&p.contacts).map(|(id, c)| (Record::Contact, id, c.sort_name(), false, c.trashed));
-        let tasks = ids(&p.tasks).map(|(id, t)| (Record::Task, id, t.title.as_str().into(), false, t.trashed));
+        let events = ids(&p.events).map(|(id, e)| (Waste::Event, id, e.title.as_str().into(), false, e.trashed));
+        let contacts = ids(&p.contacts).map(|(id, c)| (Waste::Contact, id, c.sort_name(), false, c.trashed));
+        let tasks = ids(&p.tasks).map(|(id, t)| (Waste::Task, id, t.title.as_str().into(), false, t.trashed));
         let notes = ids(&self.notes).map(|(id, n)| {
             let title = self.note_head(id).map(|h| h.title).unwrap_or_default();
-            (Record::Note, id, title, n.private, n.trashed)
+            (Waste::Note, id, title, n.private, n.trashed)
         });
         let today = self.now.moment().day;
-        events.chain(contacts).chain(tasks).chain(notes).filter_map(move |(what, id, title, private, since)| {
-            let since = since?;
-            let left = u8::try_from(30 - (today - since.day)).ok()?;
-            Some((since, Thrown { what, id, title, private, since: Some((since, left)) }))
-        })
+        let now = self.now.moment();
+        let program = self
+            .rune
+            .thrown()
+            .into_iter()
+            .map(move |p| (Waste::Program, p.id, p.name.as_str().into(), false, Some(now)));
+        events.chain(program).chain(contacts).chain(tasks).chain(notes).filter_map(
+            move |(what, id, title, private, since)| {
+                let since = since?;
+                let left = u8::try_from(30 - (today - since.day)).ok()?;
+                Some((since, Thrown { what, id, title, private, since: Some((since, left)) }))
+            },
+        )
     }
 }
 
@@ -355,14 +363,31 @@ impl Trash for Fake {
         let later = |k| self.all_thrown().filter(|t| key(t) > k).count();
         self.all_thrown().find(|t| later(key(t)) == i).map(|t| t.1)
     }
+    fn bring_back(&mut self, id: u32) -> bool {
+        let found = self.all_thrown().find(|t| t.1.id == id).map(|t| t.1.what);
+        let what = match found {
+            Some(Waste::Event) => Record::Event,
+            Some(Waste::Contact) => Record::Contact,
+            Some(Waste::Task) => Record::Task,
+            Some(Waste::Note) => Record::Note,
+            Some(Waste::Program) => {
+                self.restore_program();
+                return self.rune.thrown().is_none();
+            }
+            None => return false,
+        };
+        self.restore(what, id);
+        true
+    }
     // An id alone does not say of which kind here; the real store's do.
     fn drop_thrown(&mut self, id: u32) {
         let found = self.all_thrown().find(|t| t.1.id == id).map(|t| t.1.what);
         match found {
-            Some(Record::Event) => self.pim.events[id as usize] = None,
-            Some(Record::Contact) => self.pim.contacts[id as usize] = None,
-            Some(Record::Task) => self.pim.tasks[id as usize] = None,
-            Some(Record::Note) => self.notes[id as usize] = None,
+            Some(Waste::Event) => self.pim.events[id as usize] = None,
+            Some(Waste::Contact) => self.pim.contacts[id as usize] = None,
+            Some(Waste::Task) => self.pim.tasks[id as usize] = None,
+            Some(Waste::Note) => self.notes[id as usize] = None,
+            Some(Waste::Program) => self.rune.forget_thrown(),
             None => {}
         }
     }

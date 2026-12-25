@@ -10,6 +10,7 @@ pub struct Nav {
     /// The last key of a track, and the area that was asked for.
     pub key: Option<TripKey>,
     pub wish: Option<AreaWish>,
+    pub server: hand_ui::Str<128>,
     place: (World, u8),
     areas: [Option<MapArea>; 4],
 }
@@ -36,6 +37,7 @@ impl Nav {
             trip: None,
             key: None,
             wish: None,
+            server: "http://192.168.1.20:8000/".into(),
             place: (World::new(at), 14),
             areas: [
                 Some(area("Ferrow and the lake", 8_400_000, Some(day_number(2026, 12, 12)))),
@@ -83,10 +85,12 @@ impl Maps for Fake {
     fn area_place(&self, _: usize) -> Option<(World, u8)> {
         Some((World::new(self.nav.fix.at), 12))
     }
-    fn update_area(&mut self, i: usize) {
+    fn update_area(&mut self, i: usize) -> bool {
         if let Some(a) = self.nav.areas.iter_mut().flatten().nth(i).filter(|a| a.built_in.is_none()) {
             a.loading = Some(0);
+            return true;
         }
+        false
     }
     fn delete_area(&mut self, i: usize) {
         let at = self.nav.areas.iter().enumerate().filter(|a| a.1.is_some()).nth(i).map(|a| a.0);
@@ -94,11 +98,19 @@ impl Maps for Fake {
             self.nav.areas[a] = None;
         }
     }
+    fn map_server(&self) -> MapServer {
+        MapServer { address: self.nav.server, trouble: "" }
+    }
+    fn set_map_server(&mut self, address: &str) -> Result<(), &'static str> {
+        self.nav.server = address.into();
+        Ok(())
+    }
     fn map_source(&self, i: usize) -> Option<MapSource> {
-        (i == 0).then(|| MapSource { name: "Home map server".into(), offline: true })
+        let here = i == 0 && !self.nav.server.is_empty();
+        here.then(|| MapSource { name: "Home map server".into(), offline: true, whole: false })
     }
     fn plan_area(&self, _: &AreaWish) -> AreaPlan {
-        AreaPlan { name: "Ferrow and the lake".into(), bytes: 8_400_000 }
+        AreaPlan { name: "Ferrow and the lake".into(), bytes: 8_400_000, ..AreaPlan::default() }
     }
     fn fetch_area(&mut self, w: &AreaWish) {
         self.nav.wish = Some(*w);

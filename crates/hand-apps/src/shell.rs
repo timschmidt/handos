@@ -106,6 +106,17 @@ struct Over {
     opened: u64,
 }
 
+/// News at the top, and the screen that a tap on it opens.
+struct News {
+    banner: Banner,
+    to: (Id, u32),
+    /// It slid in then.
+    opened: u64,
+    since: u64,
+    /// The five seconds begin when somebody is there: the next key or touch.
+    waits: bool,
+}
+
 struct Toast {
     text: Str<48>,
     undo: Option<u32>,
@@ -119,10 +130,10 @@ pub struct Shell {
     sheet: Option<Layer>,
     over: Option<Over>,
     toast: Option<Toast>,
-    banner: Option<(Banner, u64, u32)>,
+    banner: Option<News>,
     /// News that came while something was open; the last one is shown when
     /// it closes.
-    held_banner: Option<(Banner, u32)>,
+    held_banner: Option<News>,
     keyboard: Keyboard,
     touch: Touch,
     wishes: Wishes,
@@ -216,7 +227,7 @@ impl Shell {
     /// When [`Shell::tick`] has to be called, if nothing happens before.
     #[must_use]
     pub fn due(&self) -> Option<u64> {
-        if (self.ask_usb || self.held_banner.is_some()) && self.is_clear() {
+        if (self.ask_usb || self.held_banner.is_some() && self.banner.is_none()) && self.is_clear() {
             return Some(0);
         }
         if self.ask_crash && !self.top.screen.get().is_alone() {
@@ -224,7 +235,10 @@ impl Shell {
         }
         let timers = min(
             self.forget_clip.map(|f| f.0),
-            min(self.toast.as_ref().map(|t| t.until), self.banner.as_ref().map(|b| b.1 + BANNER_MS)),
+            min(
+                self.toast.as_ref().map(|t| t.until),
+                self.banner.as_ref().filter(|b| !b.waits).map(|b| b.since + BANNER_MS),
+            ),
         );
         let after = |ms: Option<u64>| ms.map(|ms| self.used + ms);
         let idle = min(after(self.lock_ms), after(self.vault_ms));
@@ -304,7 +318,7 @@ impl Shell {
     pub fn switch(&mut self, sys: &mut dyn System, s: Switch, down: bool, now: u64) {
         // A sticky modifier shows in the title bar.
         self.dirty = true;
-        self.used = now;
+        self.somebody(now);
         self.obey(sys);
         self.trade(sys);
         for p in self.keyboard.switch(s, down, now, self.mode()) {
@@ -315,7 +329,7 @@ impl Shell {
     /// The fingers on the screen now; none after the last one left.
     pub fn touch(&mut self, sys: &mut dyn System, fingers: &[Point], now: u64) {
         if !fingers.is_empty() {
-            self.used = now;
+            self.somebody(now);
         }
         self.obey(sys);
         self.trade(sys);
@@ -342,9 +356,10 @@ impl Shell {
             self.go(sys, Id::Usb, 0, now);
         }
         if self.is_clear()
-            && let Some((b, chat)) = self.held_banner.take()
+            && self.banner.is_none()
+            && let Some(b) = self.held_banner.take()
         {
-            self.banner = Some((b, now, chat));
+            self.banner = Some(News { opened: now, since: now, ..b });
             self.dirty = true;
         }
         if let Some((_, copies)) = self.forget_clip.take_if(|f| now >= f.0)
@@ -356,12 +371,46 @@ impl Shell {
             self.toast = None;
             self.dirty = true;
         }
-        if self.banner.as_ref().is_some_and(|b| now >= b.1 + BANNER_MS) {
+        if self.banner.as_ref().is_some_and(|b| !b.waits && now >= b.since + BANNER_MS) {
             self.banner = None;
             self.dirty = true;
         }
         if self.wake.is_some_and(|w| now >= w) {
             self.wake = None;
+            self.dirty = true;
+        }
+        self.hear_programs(sys, now);
+    }
+
+    /// Somebody presses or touches something.
+    fn somebody(&mut self, now: u64) {
+        self.used = now;
+        if let Some(b) = self.banner.as_mut().filter(|b| b.waits) {
+            (b.since, b.waits) = (now, false);
+        }
+    }
+
+    /// What programs in Rune have for the shell: another screen to open, and
+    /// messages, one after the other.
+    fn hear_programs(&mut self, sys: &mut dyn System, now: u64) {
+        if let Some((id, arg)) = sys.way_news()
+            // The owner may have left the program meanwhile.
+            && matches!(self.top.id, Id::RuneApp | Id::Output)
+            && self.sheet.is_none()
+            && (id, arg) != (self.top.id, self.top.arg)
+        {
+            self.go(sys, id, arg, now);
+        }
+        if self.banner.is_none()
+            && self.held_banner.is_none()
+            && self.is_clear()
+            && !sys.flag(Flag::Silent)
+            && let Some((id, text)) = sys.banner_news()
+        {
+            // Whatever the text says, HandOS says whose it is.
+            let head = sys.program_by(id).unwrap_or_default().name.as_str().into();
+            let banner = Banner { icon: &icons::STATUS_MESSAGE, head, when: self.strings.now.into(), text };
+            self.banner = Some(News { banner, to: (Id::RuneApp, id), opened: now, since: now, waits: true });
             self.dirty = true;
         }
     }
@@ -402,15 +451,20 @@ impl Shell {
                 self.show_toast(if full { s.card_full } else { s.card_unwritten }, None, now);
             }
             Notice::Message { from, text, chat } if !alone && !sys.flag(Flag::Silent) => {
-                let b = Banner { icon: &icons::STATUS_MESSAGE, head: from, when: self.strings.now.into(), text };
+                let banner = Banner { icon: &icons::STATUS_MESSAGE, head: from, when: self.strings.now.into(), text };
+                let b = News { banner, to: (Id::Messages, chat), opened: now, since: now, waits: false };
+                // One of a program that nobody has seen yet is not lost to it;
+                // a message waits in its conversation too.
                 if self.is_clear() {
-                    self.banner = Some((b, now, chat));
-                } else {
-                    self.held_banner = Some((b, chat));
+                    self.held_banner = self.banner.replace(b).filter(|b| b.waits).or(self.held_banner.take());
+                } else if self.held_banner.as_ref().is_none_or(|b| !b.waits) {
+                    self.held_banner = Some(b);
                 }
             }
             _ => {}
         }
+        // A program may have ended with this as its last word.
+        self.hear_programs(sys, now);
         self.message(sys, Message::Notice(n), now);
     }
 
@@ -426,6 +480,7 @@ impl Shell {
     /// A key press, after the [`Keyboard`].
     pub fn press(&mut self, sys: &mut dyn System, p: Press, now: u64) {
         self.dirty = true;
+        self.somebody(now);
         self.trade(sys);
         let alone = self.active().screen.get().is_alone();
         match p.key {
@@ -475,15 +530,16 @@ impl Shell {
     /// A gesture, after [`Touch`].
     pub fn gesture(&mut self, sys: &mut dyn System, g: Gesture, now: u64) {
         self.dirty = true;
-        if let Some((_, _, chat)) = self.banner {
+        if let Some(to) = self.banner.as_ref().map(|b| b.to) {
             let status = Status::default();
             let mut st = UiState::default();
             let mut ui = Ui::event(&mut st, &status, Input::Touch(g), now);
             match ui.banner_touched() {
                 Some(open) => {
                     self.banner = None;
-                    if open {
-                        self.go(sys, Id::Messages, chat, now);
+                    // What is open already would only start anew.
+                    if open && to != (self.top.id, self.top.arg) {
+                        self.go(sys, to.0, to.1, now);
                     }
                     return;
                 }
@@ -634,7 +690,9 @@ impl Shell {
     }
 
     fn close_all(&mut self) {
-        (self.sheet, self.over, self.banner, self.held_banner) = (None, None, None, None);
+        // One of a program that nobody has seen yet comes back later.
+        self.held_banner = self.banner.take().or(self.held_banner.take()).filter(|b| b.waits);
+        (self.sheet, self.over) = (None, None);
     }
 
     fn show_toast(&mut self, s: &str, undo: Option<u32>, now: u64) {
@@ -923,8 +981,8 @@ impl Shell {
         if let Some(t) = &self.toast {
             on_side(surface, turned, |s| hand_ui::draw_toast(&mut Canvas::new(s), &t.text));
         }
-        if let Some((b, since, _)) = &self.banner {
-            let lag = lag(now, *since, BANNER_H);
+        if let Some(News { banner: b, opened, .. }) = &self.banner {
+            let lag = lag(now, *opened, BANNER_H);
             if lag > 0 {
                 self.wake = min(self.wake, Some(now + motion::FRAME));
             }

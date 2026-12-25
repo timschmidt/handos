@@ -28,7 +28,7 @@ use crate::index::{ALARM, MARK, Slot, UNKNOWN};
 use crate::query::{Filter, List, Order};
 use crate::record::{Kind, Malformed, TEXTS, TITLES, VERSION, fields};
 use crate::seal::KEY;
-use crate::store::{Class, Env, Error, FIRST_ID, Memory, Report, Room, Store};
+use crate::store::{Class, Env, Error, FIRST_ID, Memory, Remains, Report, Room, Store};
 use crate::wire::{In, NoSpace, Out, text};
 use embedded_storage_async::nor_flash::NorFlash;
 
@@ -327,7 +327,11 @@ impl<'m, F: NorFlash> Messages<'m, F> {
         if self.store.tidy().await? {
             return Ok(true);
         }
-        // There are marks only if the flash made trouble. No partner needs them.
+        if !self.is_open() || self.leaving().is_some_and(|l| l.1.is_some()) {
+            // The mark of a conversation says that its messages have to go.
+            return Ok(false);
+        }
+        // Others are there only if the flash made trouble. No partner needs them.
         let purged = self.store.purged();
         if self.store.index.slots().iter().any(|s| s.is_mark() && s.id >= FIRST_ID && s.key > purged) {
             self.store.purge(self.store.change()).await?;
@@ -445,13 +449,59 @@ impl<'m, F: NorFlash> Messages<'m, F> {
         lines
     }
 
-    /// Delete a conversation and all its messages. After a power cut some
-    /// may be gone; doing it again ends well.
+    /// Delete a conversation and all its messages.
     pub async fn delete_chat(&mut self, id: u32, env: &mut impl Env) -> Result<(), Error> {
-        while let Some(m) = self.oldest(|s| s.key == id) {
-            self.store.forget(m, env).await?;
+        self.start_delete(id, env).await?;
+        while self.delete_on(env).await? {}
+        Ok(())
+    }
+
+    /// The first step of that: the conversation is gone, for good and also
+    /// after a power cut. [`Messages::delete_on`] deletes its messages.
+    pub async fn start_delete(&mut self, id: u32, env: &mut impl Env) -> Result<(), Error> {
+        self.chat_slot(id)?;
+        self.store.delete(id, env).await
+    }
+
+    /// Delete one more message of a conversation that is gone. Call it until
+    /// it returns `false`, also after each start. Does nothing while locked.
+    pub async fn delete_on(&mut self, env: &mut impl Env) -> Result<bool, Error> {
+        // Which conversation a message belongs to is sealed.
+        if !self.is_open() {
+            return Ok(false);
         }
-        self.store.forget(id, env).await
+        let Some((chat, message)) = self.leaving() else { return Ok(false) };
+        // Right after a start there may be old copies, and a message with one
+        // could not go without a mark.
+        if self.store.remains() != Remains::Gone && self.store.wipe_some().await? {
+            return Ok(true);
+        }
+        match message {
+            Some(m) => self.store.forget(m, env).await.map(|()| true),
+            // If the mark has to stay, `tidy` removes it later.
+            None => self.store.forget_mark(chat).await,
+        }
+    }
+
+    /// A conversation that is gone but has left its mark, and its next
+    /// message. One with messages comes first.
+    fn leaving(&self) -> Option<(u32, Option<u32>)> {
+        let slots = self.store.index.slots().iter();
+        let gone = slots.filter(|s| s.is_mark() && s.kind() == Kind::CHAT && s.id >= FIRST_ID);
+        let mut empty = None;
+        for g in gone {
+            let m = self.oldest(|s| s.key == g.id);
+            if m.is_some() {
+                return Some((g.id, m));
+            }
+            empty = Some((g.id, None));
+        }
+        empty
+    }
+
+    fn chat_slot(&self, id: u32) -> Result<(), Error> {
+        let slot = self.store.index.head(id).filter(|s| s.alive() && s.kind() == Kind::CHAT);
+        slot.map(|_| ()).ok_or(Error::NotFound)
     }
 
     // Messages.

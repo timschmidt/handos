@@ -7,6 +7,7 @@ pub mod card;
 pub mod flash;
 pub mod machine;
 pub mod neighbours;
+pub mod net;
 pub mod pty;
 pub mod rune;
 pub mod script;

@@ -253,6 +253,7 @@ impl NorFlash for Flash {
 }
 
 /// A clock that ticks at every look, and bad but repeatable randomness.
+#[derive(Clone)]
 pub struct TestEnv(pub u32, pub Random);
 
 impl TestEnv {

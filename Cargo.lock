@@ -1249,13 +1249,16 @@ name = "hand-sim"
 version = "0.1.0"
 dependencies = [
  "embassy-sync",
+ "embassy-time",
  "embedded-io-adapters",
+ "embedded-nal-async",
  "embedded-storage-async",
  "hand-apps",
  "hand-audio",
  "hand-fs",
  "hand-map",
  "hand-meshcore",
+ "hand-net",
  "hand-pim",
  "hand-recorder",
  "hand-rune-abi",
@@ -1267,6 +1270,9 @@ dependencies = [
  "minifb",
  "png",
  "pty-process",
+ "rcgen",
+ "rustls",
+ "sha2",
  "tokio",
 ]
 
@@ -1315,7 +1321,9 @@ version = "0.1.0"
 dependencies = [
  "embassy-futures",
  "embassy-sync",
+ "embassy-time",
  "embedded-io-async",
+ "embedded-nal-async",
  "embedded-storage-async",
  "hand-apps",
  "hand-audio",
@@ -1324,6 +1332,7 @@ dependencies = [
  "hand-image",
  "hand-map",
  "hand-meshcore",
+ "hand-net",
  "hand-otp",
  "hand-pim",
  "hand-recorder",

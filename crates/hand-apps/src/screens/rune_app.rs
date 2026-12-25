@@ -648,6 +648,9 @@ impl Screen for RuneApp {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let (mut toast, mut leave) = (None, false);
         let is_back = !ui.drawing() && core::mem::take(&mut self.covered);
+        if is_back {
+            cx.sys.cover_program(false);
+        }
         cx.sys.stage(&mut |session, view, services, map| {
             if is_back {
                 session.cover(false);
@@ -698,6 +701,9 @@ impl Screen for RuneApp {
             Message::Command(i) => self.stage(cx, &mut |session, view| view.command(session, i)),
             Message::Notice(_) => {
                 let is_back = core::mem::take(&mut self.covered);
+                if is_back {
+                    cx.sys.cover_program(false);
+                }
                 self.stage(cx, &mut |session, _| {
                     if is_back {
                         session.cover(false);
@@ -715,6 +721,7 @@ impl Screen for RuneApp {
     fn leave(&mut self, cx: &mut Cx<'_>) {
         self.covered = true;
         self.stage(cx, &mut |session, _| session.cover(true));
+        cx.sys.cover_program(true);
         // Also one that waits for another to end, and would start behind the
         // lock screen.
         if cx.sys.stranger_runs() || cx.sys.program_by(self.id).is_some_and(|p| p.foreign) {

@@ -35,6 +35,9 @@ Options: --night, --scale N (window 2, pictures 1)
                    own shell. What is typed there, also by a script, happens.
   --ssh            with --store: the terminal connects to the hosts in its list
                    over the network of this PC
+  --net            with --store: maps can be downloaded from the server that is
+                   set in Maps, and programs can use http, over the network of
+                   this PC. The downloads go to the card.
   --rune           programs run in the real Rune, target/rune/hand-rune, which
                    cargo build --profile rune in crates/hand-rune makes.
                    Without it, only the packet's own programs seem to run.
@@ -66,6 +69,7 @@ struct Options {
     put: Vec<String>,
     shell: bool,
     ssh: bool,
+    net: bool,
     rune: bool,
     /// With whether it is from someone else.
     apps: Vec<(PathBuf, bool)>,
@@ -88,6 +92,7 @@ fn parse() -> Result<Options, String> {
         put: Vec::new(),
         shell: false,
         ssh: false,
+        net: false,
         rune: false,
         apps: Vec::new(),
         pc_clock: false,
@@ -110,6 +115,7 @@ fn parse() -> Result<Options, String> {
             "--put" => o.put.push(value()?),
             "--shell" => o.shell = true,
             "--ssh" => o.ssh = true,
+            "--net" => o.net = true,
             "--rune" => o.rune = true,
             "--app" => o.apps.push((value()?.into(), false)),
             "--app-from" => o.apps.push((value()?.into(), true)),
@@ -166,6 +172,9 @@ fn run() -> Result<(), String> {
         }
         if o.ssh {
             all.1.allow_ssh().map_err(|e| format!("no network: {e}"))?;
+        }
+        if o.net {
+            all.1.allow_net(&[])?;
         }
         play(Sim::new(all), &o)?;
     } else {

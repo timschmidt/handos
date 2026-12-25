@@ -301,6 +301,13 @@
   "grey": false
  },
  {
+  "id": "41b-map-server",
+  "group": "Maps",
+  "note": "The owner's own server for maps; none is built in. It is asked only after this, and the line below the field says how it answers.",
+  "black": 0.1,
+  "grey": false
+ },
+ {
   "id": "42-gps",
   "group": "Maps",
   "note": "Satellites. For when a fix is slow: shows what is heard, so \u201cgo outside\u201d is a fact and not a guess.",
@@ -569,7 +576,7 @@
  {
   "id": "88b-trash",
   "group": "Settings pages",
-  "note": "Trash. Deleted notes, events, contacts and tasks stay for 30 days. A locked private note does not say what it is.",
+  "note": "Trash. Deleted notes, events, contacts, tasks and programs stay for 30 days. A locked private note does not say what it is.",
   "black": 0.174,
   "grey": false
  },

@@ -11,8 +11,8 @@ use crate::strings::size;
 use hand_map::geo::{distance_mm, scale_bar};
 use hand_ui::font::{NUM26, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
 use hand_ui::{
-    BAR_TOP, Button, CONTENT, Canvas, Gesture, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_progress,
-    draw_row, icons, text,
+    BAR_TOP, Button, CONTENT, Canvas, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui,
+    draw_progress, draw_row, icons, text,
 };
 
 /// Zoom levels that a map can be drawn at; stored tiles are enlarged beyond
@@ -507,6 +507,24 @@ impl MapSave {
 
 const MAP: Rect = Rect::new(0, CONTENT.y, 240, 140);
 
+/// The area that is chosen; what lies around it is grey.
+fn draw_frame(c: &mut Canvas<'_>) {
+    let (l, t, r, b) = (FRAME.x, FRAME.y, FRAME.right(), FRAME.bottom());
+    for around in [
+        Rect::new(0, MAP.y, 240, t - MAP.y),
+        Rect::new(0, b, 240, MAP.bottom() - b),
+        Rect::new(0, t, l, FRAME.h),
+        Rect::new(r, t, 240 - r, FRAME.h),
+    ] {
+        c.fade(around);
+    }
+    c.frame(FRAME, 2, Ink::Black);
+    for (x, y) in [(l, t), (r, t), (l, b), (r, b)] {
+        c.fill(Rect::new(x - 4, y - 4, 9, 9), Ink::Black);
+        c.fill(Rect::new(x - 2, y - 2, 5, 5), Ink::White);
+    }
+}
+
 impl Screen for MapSave {
     fn open(&mut self, cx: &mut Cx<'_>, _: u32) {
         self.w = Window::open(cx);
@@ -517,24 +535,15 @@ impl Screen for MapSave {
         ui.title_back(s.save_area);
         _ = self.w.input(ui, MAP);
         self.w.draw(ui, cx, MAP);
+        let source = cx.sys.map_source(self.source);
+        let whole = source.is_some_and(|m| m.whole);
         let c = &mut ui.c;
-        let (l, t, r, b) = (FRAME.x, FRAME.y, FRAME.right(), FRAME.bottom());
-        for around in [
-            Rect::new(0, MAP.y, 240, t - MAP.y),
-            Rect::new(0, b, 240, MAP.bottom() - b),
-            Rect::new(0, t, l, FRAME.h),
-            Rect::new(r, t, 240 - r, FRAME.h),
-        ] {
-            c.fade(around);
-        }
-        c.frame(FRAME, 2, Ink::Black);
-        for (x, y) in [(l, t), (r, t), (l, b), (r, b)] {
-            c.fill(Rect::new(x - 4, y - 4, 9, 9), Ink::Black);
-            c.fill(Rect::new(x - 2, y - 2, 5, 5), Ink::White);
+        // Of a map that is ready there is nothing to choose.
+        if !whole {
+            draw_frame(c);
         }
         c.fill(Rect::new(0, 162, 240, BAR_TOP - 162), Ink::White);
         c.fill(Rect::new(0, 162, 240, 2), Ink::Black);
-        let source = cx.sys.map_source(self.source);
         let wish = self.wish();
         let plan = cx.sys.plan_area(&wish);
         // Kilometres along the middle of the frame.
@@ -546,29 +555,41 @@ impl Screen for MapSave {
         };
         let (wide, high) = (km(mid, World { x: z.x, ..mid }), km(a, World { x: a.x, ..z }));
         let c = &mut ui.c;
-        c.text_fit(8, 172, 160, &plan.name, &UI_BOLD, Ink::Black);
         let detail = s.map_details[self.detail.clamp(0, 4) as usize];
-        c.text(8, 189, &text!("{wide} × {high} km, {detail}") as &Str<48>, &SMALL, Ink::Black);
-        if source.is_some() {
-            c.text_right(232, 172, &size(plan.bytes), &UI_BOLD, Ink::Black);
+        let sub: Str<48> = if whole { s.map_whole.into() } else { text!("{wide} × {high} km, {detail}") };
+        c.text(8, 189, &sub, &SMALL, Ink::Black);
+        let mut left = 232;
+        if source.is_some() && !plan.too_large {
+            let about = if plan.rough { s.map_about } else { "" };
+            let bytes: Str<24> = text!("{about} {}", size(plan.bytes));
+            left = c.text_right(232, 172, bytes.trim(), &UI_BOLD, Ink::Black);
         }
+        c.text_fit(8, 172, left - 16, &plan.name, &UI_BOLD, Ink::Black);
         if let Some(card) = cx.sys.card_space() {
             let free: Str<32> = text!("{} {} {}", s.card_free[0], size(u64::from(card.free) * 1000), s.card_free[1]);
             c.text_right(232, 189, &free, &SMALL, Ink::Black);
         }
         c.dots(8, 204, 224, Ink::Black);
         c.text(8, 213, s.detail, &UI, Ink::Black);
-        _ = ui.slider(70, 210, 162, &mut self.detail, 4);
+        if whole {
+            // Its maker has decided that.
+            c.text(70, 213, "–", &UI, Ink::Black);
+        } else {
+            _ = ui.slider(70, 210, 162, &mut self.detail, 4);
+        }
         ui.c.dots(8, 232, 224, Ink::Black);
         ui.c.text(8, 241, s.from, &UI, Ink::Black);
-        let name = source.map_or(s.no_source.into(), |m| m.name);
+        let server = cx.sys.map_server();
+        let why = if server.address.is_empty() { s.no_source } else { server.trouble };
+        let name = source.map_or(why.into(), |m| m.name);
         if ui.popup(70, 241, &name) {
-            let names = (0..).map_while(|i| cx.sys.map_source(i)).map(|m| m.name);
-            let mut all = [Str::<32>::new(); 6];
-            let n = all.iter_mut().zip(names).map(|(to, n)| *to = n).count();
-            if n > 0 {
-                choose(cx, 0, &all[..n], Some(self.source));
+            let mut m = Menu::new();
+            // The menu has room for so many and the server's own row.
+            for (i, source) in (0..7).map_while(|i| Some((i, cx.sys.map_source(i)?))) {
+                m.choice(&source.name, i as u16, i == self.source);
             }
+            m.group().choice(s.map_server_row, SERVER, false);
+            cx.choose(m);
         }
         let offline = source.is_some_and(|m| m.offline);
         if source.is_some() {
@@ -579,7 +600,9 @@ impl Screen for MapSave {
         let mut bar = ui.bar();
         let mut save = Button::new(s.save).icon(&icons::DOWNLOAD).enter().width(78);
         if !offline {
-            save = save.disabled(if source.is_some() { s.offline_no } else { s.no_source });
+            save = save.disabled(if source.is_some() { s.offline_no } else { why });
+        } else if plan.too_large {
+            save = save.disabled(s.map_too_large);
         }
         if bar.left(save) {
             cx.sys.fetch_area(&wish);
@@ -595,8 +618,67 @@ impl Screen for MapSave {
     }
 
     fn message(&mut self, _: &mut Cx<'_>, m: Message) -> Nav {
-        if let Message::Chosen(i) = m {
-            self.source = i.into();
+        match m {
+            Message::Chosen(SERVER) => return Nav::Go(Id::MapServer, 0),
+            Message::Chosen(i) => self.source = i.into(),
+            _ => {}
+        }
+        Nav::Stay
+    }
+}
+
+/// The last row of the menu with the sources.
+const SERVER: u16 = 100;
+
+/// `41b-map-server`.
+#[derive(Default)]
+pub struct MapServer {
+    address: Str<128>,
+    edit: Edit,
+    /// Why this address cannot be used.
+    wrong: &'static str,
+}
+
+impl MapServer {
+    fn set(&mut self, cx: &mut Cx<'_>) -> bool {
+        self.wrong = cx.sys.set_map_server(&self.address).err().unwrap_or("");
+        self.wrong.is_empty()
+    }
+}
+
+impl Screen for MapServer {
+    fn open(&mut self, cx: &mut Cx<'_>, _: u32) {
+        self.address = cx.sys.map_server().address;
+        self.edit = Edit::at_end(&self.address);
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        ui.title_back(s.map_server);
+        if ui.autofocus().field(Rect::new(8, 34, 224, 26), &mut self.edit, &mut self.address, s.map_server_hint) {
+            self.wrong = "";
+        }
+        let server = cx.sys.map_server();
+        let state: Str<48> = if !self.wrong.is_empty() {
+            self.wrong.into()
+        } else if server.address != self.address || server.address.is_empty() {
+            Str::new()
+        } else if !server.trouble.is_empty() {
+            server.trouble.into()
+        } else {
+            let n = (0..).map_while(|i| cx.sys.map_source(i)).count();
+            text!("{n} {}", s.map_server_files[usize::from(n != 1)])
+        };
+        ui.c.text(8, 70, &state, &SMALL_BOLD, Ink::Black);
+        ui.c.dots(8, 88, 224, Ink::Black);
+        let y = ui.c.paragraph(8, 98, 224, 13, s.map_server_note, &SMALL, Ink::Black);
+        ui.c.paragraph(8, y + 9, 224, 13, s.map_server_osm, &SMALL, Ink::Black);
+        let mut bar = ui.bar();
+        if bar.left(Button::new(s.done).enter()) && self.set(cx) {
+            return Nav::Back;
+        }
+        if bar.left(s.cancel) {
+            return Nav::Back;
         }
         Nav::Stay
     }
@@ -611,6 +693,7 @@ pub struct MapAreas {
 fn draw_area(c: &mut Canvas<'_>, r: Rect, cx: &Cx<'_>, a: &MapArea, on: bool) {
     let s = cx.s;
     let sub: Str<48> = match (a.loading, a.built_in) {
+        (Some(_), _) if !a.trouble.is_empty() => a.trouble.into(),
         (Some(p), _) => text!("{} {p} %", s.downloading),
         (_, Some((from, to))) => text!("{} {from} {} {to}", s.built_in, s.up_to),
         _ => match a.day {
@@ -624,7 +707,8 @@ fn draw_area(c: &mut Canvas<'_>, r: Rect, cx: &Cx<'_>, a: &MapArea, on: bool) {
     draw_row(c, r, &Row::new(&a.name).second(&sub).bold(), on);
     let ink = if on { Ink::White } else { Ink::Black };
     match a.loading {
-        Some(p) if !on => draw_progress(c, Rect::new(142, r.y + 20, 88, 8), p.into(), 100),
+        // A longer reason needs the room.
+        Some(p) if !on && a.trouble.is_empty() => draw_progress(c, Rect::new(142, r.y + 20, 88, 8), p.into(), 100),
         Some(_) => {}
         None => {
             let im = if a.built_in.is_some() { &icons::LOCK } else { &icons::CHECK };
@@ -661,10 +745,12 @@ impl Screen for MapAreas {
         let chosen = cx.sys.area(self.list.sel());
         let mut bar = ui.bar();
         if bar.left(s.update) && chosen.is_some() {
-            if cx.sys.map_source(0).is_some() {
-                cx.sys.update_area(self.list.sel());
-            } else {
-                cx.toast(s.no_source);
+            if cx.sys.map_server().address.is_empty() {
+                return Nav::Go(Id::MapServer, 0);
+            }
+            if !cx.sys.update_area(self.list.sel()) {
+                let why = cx.sys.map_server().trouble;
+                cx.toast(if why.is_empty() { s.map_not_there } else { why });
             }
         }
         if bar.left(Button::only(&icons::TRASH))

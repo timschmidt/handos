@@ -82,6 +82,30 @@ pub struct Wish<'a> {
     /// South-west and north-east corner.
     pub min: LatLon,
     pub max: LatLon,
+    /// How many of the zooms that a map can have, from the first; all of them
+    /// have paths and buildings.
+    pub zooms: u8,
+}
+
+/// Bytes of an ordinary tile at each of the zooms. They are a guess that comes
+/// to what `cargo xtask maps build` made of Massachusetts, 118 MB; the middle of
+/// a city has several times as much.
+const USUAL: [u64; ZOOMS.len()] = [40_000, 20_000, 12_000, 6_000, 3_000];
+
+/// What an area comes to, before anything is asked: its tiles, and roughly its
+/// bytes. `None` if it is too large for one map, or empty.
+pub fn estimate(min: LatLon, max: LatLon, zooms: u8) -> Option<(u32, u64)> {
+    if min.lat >= max.lat || min.lon >= max.lon {
+        return None;
+    }
+    let (mut count, mut bytes) = (0, 0);
+    for (&zoom, usual) in ZOOMS.iter().zip(USUAL).take(zooms.into()) {
+        let (x, y) = tiles(zoom, min, max);
+        let n = (u64::from(x.1 - x.0) + 1) * (u64::from(y.1 - y.0) + 1);
+        // Of the tiles at the edge only a part is wanted, but all is loaded.
+        (count, bytes) = (count + n, bytes + n * usual);
+    }
+    (1..=MAX_TILES as u64).contains(&count).then_some((count as u32, bytes))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -332,7 +356,7 @@ impl Layout {
         header.text_len = text.as_str().len() as u16;
         let mut at = HEADER_LEN as u32 + u32::from(header.text_len);
         let mut count = 0;
-        let stored = ZOOMS.iter().filter(|&&z| z.min(from.max_zoom) >= from.min_zoom);
+        let stored = ZOOMS.iter().take(wish.zooms.into()).filter(|&&z| z.min(from.max_zoom) >= from.min_zoom);
         for (level, &zoom) in header.levels.iter_mut().zip(stored) {
             let (x, y) = tiles(zoom, wish.min, wish.max);
             let (w, h) = (u64::from(x.1 - x.0) + 1, u64::from(y.1 - y.0) + 1);
@@ -489,6 +513,7 @@ pub async fn pick<'a, T: TcpConnect + 'a, D: Dns>(
     for v in [wish.min.lat, wish.min.lon, wish.max.lat, wish.max.lon] {
         about.update(v.to_le_bytes());
     }
+    about.update([wish.zooms]);
     let about = about.finalize().into();
     let start = u64::from(layout.header.tiles);
     let len = card.len().await?;

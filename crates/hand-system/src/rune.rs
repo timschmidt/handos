@@ -21,25 +21,38 @@
 //! on [`Joined::rune_ring`]. Until then no other program starts, and if a
 //! foreign one was running, no PIN is asked for.
 
+//!
+//! **Without a screen.** An alarm that a program has set rings by
+//! [`Joined::rings`]. Its `wake` runs when the time has come and no program
+//! is on the screen, for two minutes at the most, by the version that the
+//! launcher starts; one that is only covered is closed for it. [`Programs::progress`] does not speak of it, and neither does the
+//! report; an error becomes a banner. The `wake` of a foreign program waits
+//! until the vault and the private notes are closed, and while it runs no
+//! PIN is compared. Keep the device awake while [`Joined::is_waking`].
+
 mod hand;
 mod shelf;
 
+use crate::fetch;
 use crate::joined::Joined;
 use crate::organiser::Organiser;
 use core::cell::Cell;
 use core::sync::atomic::AtomicU32;
+use embassy_sync::blocking_mutex::raw::RawMutex;
 use embedded_storage_async::nor_flash::NorFlash;
-use hand::{Around, Hand, Wish};
-use hand_apps::MapForRune;
+use hand::{Around, Hand, Web, Wish};
 use hand_apps::bench::{self, Bench, Start};
 use hand_apps::services::*;
+use hand_apps::strings::Strings;
 use hand_apps::workshop::title_in;
+use hand_apps::{Id, MapForRune};
 use hand_rune_abi::calls::Permissions;
 use hand_rune_abi::host::{Origin, Phase};
 use hand_rune_abi::msg::{SOURCE_MAX, STATE_MAX, Trouble};
 use hand_ui::tools::TEXT_ROOM;
 use hand_ui::{Str, text};
-use shelf::{LONGEST, Part, Project, Shelf, What, hash};
+pub(crate) use shelf::name_in;
+use shelf::{Bell, LONGEST, Part, Project, Shelf, What, hash};
 
 /// Typed text goes to flash so long after the first change.
 const SAVE_AFTER_MS: u64 = 1000;
@@ -49,6 +62,10 @@ const RETRY_AFTER_MS: u64 = 10_000;
 /// second time at the latest: a game changes its own all the time.
 const STATE_RESTS_MS: u64 = 1500;
 const STATE_WAITS_MS: u64 = 10_000;
+/// A `wake` gives way to the owner after so long, and ends after the second
+/// time in any case.
+const WAKE_YIELDS_MS: u64 = 3000;
+const WAKE_ENDS_MS: u64 = 120_000;
 /// Answers that programs can wait for at once.
 const LATER: usize = 16;
 
@@ -77,6 +94,18 @@ impl Default for Memory {
 enum Next {
     Run(u32, bool),
     Line(u32, Str<96>),
+    Wake(u32),
+}
+
+/// What a program wants of the board. It is not asked for the result.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Order {
+    /// Milliseconds on, off, on and so on, up to the first two zeros.
+    Buzz([u16; 16]),
+    /// At the volume of [`Level::Volume`].
+    Beep { hertz: u16, ms: u16 },
+    /// A file of the program: see [`Joined::sound`].
+    Play { program: u32, name: Str<40> },
 }
 
 /// What a running program leaves with HandOS.
@@ -88,12 +117,41 @@ struct Side {
     /// The first and the last change that is not in flash.
     state_since: Option<(u64, u64)>,
     later: [Option<(u32, Wish)>; LATER],
+    web: Web,
     /// What programs may read. A copied password is never here.
     clip: Str<TEXT_ROOM>,
     /// The shell has to take over what a program copied, or to wipe its own.
     clip_news: Option<ClipNews>,
     /// Rows of the program's list that were used since the last look.
     used: Cell<u32>,
+    /// Messages for the owner, the oldest first, and of whom.
+    banners: [Option<(u32, Str<64>)>; BANNERS],
+    /// The screen that the running program wants to open.
+    way: Option<(Id, u32)>,
+    orders: [Option<Order>; BANNERS],
+    /// The first error of a `wake`, and its line.
+    fault: Option<(Trouble, u32)>,
+    /// The shell has something to fetch.
+    told: bool,
+}
+
+const BANNERS: usize = 4;
+
+/// Puts `new` behind the others; if there is no room, the first one goes.
+fn queue<T: Copy>(all: &mut [Option<T>; BANNERS], new: T) {
+    if all.iter().all(Option::is_some) {
+        all.rotate_left(1);
+        all[BANNERS - 1] = None;
+    }
+    if let Some(free) = all.iter_mut().find(|a| a.is_none()) {
+        *free = Some(new);
+    }
+}
+
+fn take_first<T: Copy>(all: &mut [Option<T>; BANNERS]) -> Option<T> {
+    let first = all[0].take();
+    all.rotate_left(1);
+    first
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -103,6 +161,21 @@ enum ClipNews {
 }
 
 impl Side {
+    /// The last message of a program takes the place of one that nobody has
+    /// seen yet.
+    fn add_banner(&mut self, id: u32, text: &str) {
+        self.told = true;
+        match self.banners.iter_mut().flatten().find(|b| b.0 == id) {
+            Some(b) => b.1 = text.into(),
+            None => queue(&mut self.banners, (id, text.into())),
+        }
+    }
+
+    fn order(&mut self, o: Order) {
+        queue(&mut self.orders, o);
+        self.told = true;
+    }
+
     fn set_state(&mut self, id: u32, state: &[u8], ms: u64) {
         let Some(to) = self.state.get_mut(..state.len()) else { return };
         to.copy_from_slice(state);
@@ -127,7 +200,7 @@ impl Side {
     }
 }
 
-/// See the [module's](self) description. Some 160 KB, for PSRAM as well.
+/// See the [module's](self) description. Some 210 KB, for PSRAM as well.
 pub struct Desk {
     bench: Bench,
     ring: &'static [AtomicU32],
@@ -147,6 +220,12 @@ pub struct Desk {
     opened: bool,
     /// The program that Undo brings back.
     trashed: u32,
+    /// The program whose `wake` runs, and since when.
+    waking: Option<(u32, u64)>,
+    /// The owner waits for something that it stands in the way of.
+    hurry: bool,
+    /// Another screen lies over what runs.
+    covered: bool,
     ms: u64,
     /// Something changed that no [`Joined::poll_rune`] has told yet: a
     /// drawing pass takes messages too.
@@ -167,9 +246,15 @@ impl Desk {
                 state_of: 0,
                 state_since: None,
                 later: [None; LATER],
+                web: Web::new(),
                 clip: Str::new(),
                 clip_news: None,
                 used: Cell::new(0),
+                banners: [None; BANNERS],
+                way: None,
+                orders: [None; BANNERS],
+                fault: None,
+                told: false,
             },
             open: 0,
             stored: 0,
@@ -179,6 +264,9 @@ impl Desk {
             ran: 0,
             opened: false,
             trashed: 0,
+            waking: None,
+            hurry: false,
+            covered: false,
             ms: 0,
             news: false,
         })
@@ -271,6 +359,11 @@ impl Desk {
         false
     }
 
+    /// See [`Joined::exchange_net`].
+    pub(crate) fn browse<M: RawMutex>(&mut self, line: &fetch::Line<M>, online: bool, words: &Strings) {
+        self.side.browse(line, online, &mut self.bench.session, words);
+    }
+
     /// Reads the projects. Once at the start.
     pub(crate) fn load<F: NorFlash>(&mut self, org: &mut Organiser<'_, F>) {
         self.shelf.load(org);
@@ -286,15 +379,15 @@ impl Desk {
         // What waits starts one round after the end of what ran: a Rune that
         // is dead can be replaced in between.
         let free = self.bench.is_free();
+        let (id, wakes) = self.running();
         let Self { bench, shelf, side, reads, ms, .. } = self;
         let mut seen = bench.poll(*ms, &mut |report, go| {
-            let id = was.0;
-            go(&mut Hand { around: a.lend(), shelf, side, report, id, reads: *reads, ms: *ms });
+            go(&mut Hand { around: a.lend(), shelf, side, report, id, reads: *reads, ms: *ms, wakes });
         });
         let gps = a.rest.radio(Radio::Gps).on == Some(true);
         for slot in &mut side.later {
             if let Some((number, wish)) = *slot
-                && let Some(answer) = wish.answer(a.map, gps, *ms)
+                && let Some(answer) = wish.answer(a.map, gps, side.web.online, *ms)
                 && bench.session.answer(number, answer)
             {
                 *slot = None;
@@ -314,10 +407,100 @@ impl Desk {
             self.judge(a.organiser, now);
             seen = true;
         }
-        self.news |= seen;
+        self.watch_wake(&mut a);
+        self.news |= seen | core::mem::take(&mut self.side.told);
+        self.wake_next(&a, free);
         if let Some(n) = self.next.filter(|_| free && self.bench.is_free()) {
             self.begin(a, n);
         }
+    }
+
+    /// The program that runs, and whether that is only its `wake`.
+    fn running(&self) -> (u32, bool) {
+        self.waking.map_or((self.bench.progress().0, false), |w| (w.0, true))
+    }
+
+    /// Answers for the owner while a `wake` runs, and looks to its end.
+    fn watch_wake<F: NorFlash, R: System>(&mut self, a: &mut Around<'_, '_, F, R>) {
+        let Some((id, since)) = self.waking else { return };
+        let Self { bench, shelf, side, reads, ms, .. } = self;
+        while bench.session.question().is_some() {
+            let report = &mut bench.report;
+            let mut hand = Hand { around: a.lend(), shelf, side, report, id, reads: *reads, ms: *ms, wakes: true };
+            bench.session.agree(&mut hand, false);
+            bench.session.enter(None);
+        }
+        _ = bench.session.take_toast();
+        let gone = self.ms.saturating_sub(since);
+        if self.bench.is_free() {
+            self.waking = None;
+            self.hurry = false;
+            if let Some((trouble, line)) = self.side.fault.take() {
+                if trouble == Trouble::Defect {
+                    self.bench.is_broken();
+                }
+                let w = a.words;
+                self.side.add_banner(id, &text!("{} · {} {line}", w.stopped, w.line_small) as &Str<64>);
+            }
+            self.keep(a.organiser);
+        } else if gone > WAKE_ENDS_MS || gone > WAKE_YIELDS_MS && (self.hurry || self.next.is_some()) {
+            self.bench.session.close(self.ms);
+        }
+    }
+
+    /// The first program whose `wake` is due and would not disturb the owner,
+    /// and whether it is still allowed: they may have changed their mind.
+    fn due_wake<F: NorFlash, R: System>(&self, a: &Around<'_, '_, F, R>) -> Option<(u32, bool)> {
+        let now = a.organiser.utc();
+        let open = a.keeper.waits() || a.keeper.is_open(Lock::Vault) || a.keeper.is_open(Lock::Notes);
+        let shut = !open || a.keeper.lock_style() == LockStyle::Off;
+        let p = self.shelf.all().find(|p| {
+            let due = p.bells.iter().flatten().any(|b| b.wake && b.at <= now);
+            due && p.sender.is_none() && (shut || !p.head.foreign)
+        })?;
+        let row = p.row(Permission::Wake, "").and_then(|i| p.rows.get(i)?.as_ref());
+        Some((p.head.id, row.is_some_and(|r| r.allowed == Some(true))))
+    }
+
+    /// Starts the next `wake`, or makes room for it.
+    fn wake_next<F: NorFlash, R: System>(&mut self, a: &Around<'_, '_, F, R>, free: bool) {
+        let Some((id, may)) = self.due_wake(a).filter(|_| self.next.is_none()) else { return };
+        let idle = self.covered && self.waking.is_none() && self.side.later.iter().all(Option::is_none);
+        if may && !self.bench.is_free() {
+            if idle && self.bench.session.phase() == Phase::Open {
+                self.bench.session.close(self.ms);
+            }
+            return;
+        }
+        if may && !free {
+            return;
+        }
+        if let Some(p) = self.shelf.get_mut(id) {
+            p.take_wakes(a.organiser.utc());
+        }
+        self.next = may.then_some(Next::Wake(id));
+    }
+
+    /// Takes out the alarm that [`Desk::next_bell`] speaks of.
+    pub(crate) fn drop_alarm(&mut self) {
+        let mut next: Option<&mut Option<Bell>> = None;
+        for p in self.shelf.all_mut().filter(|p| p.sender.is_none()) {
+            let first = p.bells.iter_mut().filter(|b| b.is_some_and(|b| !b.wake)).min_by_key(|b| b.map(|b| b.at));
+            let Some(b) = first else { continue };
+            if next.as_ref().is_none_or(|n| b.map(|b| b.at) < n.map(|n| n.at)) {
+                (next, p.dirty) = (Some(b), true);
+            }
+        }
+        if let Some(b) = next {
+            *b = None;
+        }
+    }
+
+    /// The next time at which a program rings (or `wake`s), and with what.
+    pub(crate) fn next_bell(&self, wake: bool) -> Option<(Str<24>, i64, Str<40>)> {
+        let all = self.shelf.all().filter(|p| p.sender.is_none());
+        let bells = all.flat_map(|p| p.bells.iter().flatten().map(move |b| (p, b))).filter(|b| b.1.wake == wake);
+        bells.min_by_key(|b| b.1.at).map(|(p, b)| (p.head.name, b.at.into(), b.text))
     }
 
     /// Writes down what a start has come to.
@@ -363,8 +546,10 @@ impl Desk {
     /// Starts what was asked for, once nothing else runs.
     fn begin<F: NorFlash, R: System>(&mut self, mut a: Around<'_, '_, F, R>, next: Next) -> bool {
         self.next = None;
-        let (Next::Run(id, _) | Next::Line(id, _)) = next;
-        let edited = !matches!(next, Next::Run(_, false));
+        let (Next::Run(id, _) | Next::Line(id, _) | Next::Wake(id)) = next;
+        let edited = !matches!(next, Next::Run(_, false) | Next::Wake(_));
+        let wakes = matches!(next, Next::Wake(_));
+        (self.side.way, self.covered) = (None, false);
         // What cannot be stored runs all the same.
         self.keep(a.organiser);
         let Some(p) = self.shelf.get(id).copied() else { return false };
@@ -409,14 +594,17 @@ impl Desk {
             hours24: a.rest.pref(Pref::Hours24) != 0,
             uses,
             origin: if p.head.foreign { Origin::Foreign } else { Origin::Own },
+            wake: wakes,
             line: if let Next::Line(_, l) = &next { Some(l) } else { None },
         };
         let id = if start.line.is_some() { 0 } else { id };
         let Self { bench, shelf, side, reads, ms, .. } = self;
         let started = bench.start(&start, &mut |report, go| {
-            go(&mut Hand { around: a.lend(), shelf, side, report, id, reads: *reads, ms: *ms });
+            go(&mut Hand { around: a.lend(), shelf, side, report, id, reads: *reads, ms: *ms, wakes });
         });
         self.side.state = state;
+        self.side.fault = None;
+        self.waking = (started && wakes).then_some((id, self.ms));
         started
     }
 }
@@ -470,10 +658,10 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
     /// [`Joined::rune_ring`] after this.
     pub fn bury_rune(&mut self) {
         let (desk, mut a) = self.desk();
-        let id = desk.bench.progress().0;
+        let (id, wakes) = desk.running();
         let Desk { bench, shelf, side, reads, ms, .. } = desk;
         bench.bury(&mut |report, go| {
-            go(&mut Hand { around: a.lend(), shelf, side, report, id, reads: *reads, ms: *ms });
+            go(&mut Hand { around: a.lend(), shelf, side, report, id, reads: *reads, ms: *ms, wakes });
         });
         desk.news = true;
         self.pump();
@@ -493,11 +681,52 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
         self.rune.news |= done;
     }
 
+    /// Out of the trash. False if there is no room for one more.
+    pub(crate) fn bring_back_program(&mut self, id: u32) -> bool {
+        let Self { rune, organiser, .. } = self;
+        if !rune.shelf.takes_back() {
+            return false;
+        }
+        rune.keep(organiser);
+        let done = organiser.restore_of_rune(id);
+        rune.shelf.load(organiser);
+        done
+    }
+
     /// Whether a code that was typed waits to be compared, and may be: use
     /// this and not the keeper's own.
     #[must_use]
     pub fn code_waits(&self) -> bool {
-        self.keeper.waits() && !self.stranger_runs()
+        self.keeper.waits() && !self.has_stranger()
+    }
+
+    /// Something of a foreign program runs, also without a screen: what
+    /// belongs to the owner alone stays closed.
+    pub(crate) fn has_stranger(&self) -> bool {
+        self.rune.bench.session.origin() == Some(Origin::Foreign)
+    }
+
+    /// A code was typed: the `wake` of a foreign program ends soon, and then
+    /// the code is compared.
+    pub(crate) fn hurry_wake(&mut self) {
+        self.rune.hurry = self.rune.waking.is_some() && self.has_stranger();
+    }
+
+    /// The `wake` of a program runs: do not sleep yet.
+    #[must_use]
+    pub fn is_waking(&self) -> bool {
+        self.rune.waking.is_some()
+    }
+
+    /// What a program wants of the board, the oldest first.
+    pub fn take_order(&mut self) -> Option<Order> {
+        take_first(&mut self.rune.side.orders)
+    }
+
+    /// The bytes of a file for [`Order::Play`], 33 KB at the most. `None` if
+    /// it is gone.
+    pub fn sound<T>(&self, program: u32, name: &str, f: impl FnOnce(&[u8]) -> T) -> Option<T> {
+        Shelf::read(&self.organiser, self.rune.shelf.file(program, name)?, f)
     }
 
     /// Takes an app in. `None` if there is no room for it.
@@ -525,8 +754,11 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
 
     /// Starts it now, or as soon as what runs has ended.
     fn start(&mut self, next: Next) -> bool {
-        self.close_program();
-        let (Next::Run(id, _) | Next::Line(id, _)) = next;
+        // A `wake` gets a moment to end by itself; it sets the next one.
+        if self.rune.waking.is_none() {
+            self.close_program();
+        }
+        let (Next::Run(id, _) | Next::Line(id, _) | Next::Wake(id)) = next;
         if self.rune.shelf.get(id).is_none() {
             return false;
         }
@@ -591,17 +823,17 @@ impl<F: NorFlash, R: System> Programs for Joined<'_, F, R> {
         if rune.side.state_of == id {
             rune.side.state_of = 0;
         }
+        if self.rune.running() == (id, true) {
+            self.rune.bench.session.close(self.rune.ms);
+        }
         if self.rune.bench.progress().0 == id || matches!(self.rune.next, Some(Next::Run(n, _)) if n == id) {
             self.close_program();
         }
     }
     fn restore_program(&mut self) {
-        let Self { rune, organiser, .. } = self;
-        let id = core::mem::take(&mut rune.trashed);
+        let id = core::mem::take(&mut self.rune.trashed);
         if id != 0 {
-            rune.keep(organiser);
-            organiser.restore_of_rune(id);
-            rune.shelf.load(organiser);
+            self.bring_back_program(id);
         }
     }
     fn dress_program(&mut self, id: u32, name: &str, icon: Option<Icon>, category: u8) {
@@ -694,7 +926,7 @@ impl<F: NorFlash, R: System> Programs for Joined<'_, F, R> {
     fn close_program(&mut self) {
         let d = &mut self.rune;
         d.next = None;
-        if !d.bench.is_free() {
+        if !d.bench.is_free() && d.waking.is_none() {
             d.bench.session.close(d.ms);
         }
         self.pump();
@@ -707,9 +939,9 @@ impl<F: NorFlash, R: System> Programs for Joined<'_, F, R> {
     }
     fn stage(&mut self, f: Play<'_>) {
         let (desk, around) = self.desk();
-        let (id, map) = (desk.bench.progress().0, around.map);
+        let ((id, wakes), map) = (desk.running(), around.map);
         let Desk { bench, shelf, side, reads, ms, .. } = desk;
-        let mut hand = Hand { around, shelf, side, report: &mut bench.report, id, reads: *reads, ms: *ms };
+        let mut hand = Hand { around, shelf, side, report: &mut bench.report, id, reads: *reads, ms: *ms, wakes };
         f(&mut bench.session, &mut bench.view, &mut hand, &mut MapForRune(map));
         self.pump();
     }
@@ -724,7 +956,8 @@ impl<F: NorFlash, R: System> Programs for Joined<'_, F, R> {
     }
 
     fn stranger_runs(&self) -> bool {
-        self.rune.bench.session.origin() == Some(Origin::Foreign)
+        // A `wake` has nothing on the screen that could look like ours.
+        self.rune.waking.is_none() && self.has_stranger()
     }
     fn share_clip(&mut self, text: Option<&str>) {
         let side = &mut self.rune.side;
@@ -739,6 +972,16 @@ impl<F: NorFlash, R: System> Programs for Joined<'_, F, R> {
             None => {}
         }
     }
+    fn cover_program(&mut self, covered: bool) {
+        self.rune.covered = covered;
+    }
+    fn banner_news(&mut self) -> Option<(u32, Str<64>)> {
+        let (id, text) = take_first(&mut self.rune.side.banners)?;
+        self.rune.shelf.get(id).map(|_| (id, text))
+    }
+    fn way_news(&mut self) -> Option<(Id, u32)> {
+        self.rune.side.way.take()
+    }
 }
 
 #[cfg(test)]
@@ -748,6 +991,7 @@ mod tests {
     #[test]
     fn the_sizes_in_the_table_are_right() {
         // The device's pointers are shorter.
-        assert!(size_of::<Memory>() <= 494 << 10 && size_of::<Desk>() <= 161 << 10);
+        let kb = [size_of::<Memory>(), size_of::<Desk>()].map(|b| b.div_ceil(1024));
+        assert!(kb[0] <= 494 && kb[1] <= 210, "{kb:?}");
     }
 }

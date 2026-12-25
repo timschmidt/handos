@@ -2,7 +2,9 @@
 //! system that has the rest.
 
 use crate::Work;
+use crate::clocks::Clocks as Bells;
 use crate::dictaphone::{Dictaphone, Ended, Progress, params};
+use crate::fetch;
 use crate::folder::Folder;
 use crate::gallery::Gallery;
 use crate::keeper::{Keeper, strength};
@@ -43,8 +45,9 @@ pub struct Joined<'m, F: NorFlash, R> {
     pub rune: &'static mut Desk,
     pub rest: R,
     pub words: &'static Strings,
+    pub(crate) clocks: Bells,
     /// Milliseconds since the start.
-    ms: u64,
+    pub(crate) ms: u64,
     /// Of the present minute.
     second: u8,
     card_failed: Option<bool>,
@@ -110,6 +113,7 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
             rune,
             rest,
             words,
+            clocks: Bells::default(),
             ms: 0,
             second: 0,
             card_failed: None,
@@ -122,6 +126,9 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
     pub fn work(&mut self) -> Work {
         if self.console.hosts.is_changed() {
             self.kept.hosts_since.get_or_insert(self.ms);
+        }
+        if self.map.downloads.is_changed() {
+            self.kept.settings_since.get_or_insert(self.ms);
         }
         let rested = |since: Option<u64>| since.is_some_and(|t| self.ms.saturating_sub(t) >= REST_MS);
         if rested(self.kept.hosts_since) || rested(self.kept.settings_since) {
@@ -143,6 +150,7 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
         self.reader.set_card(there);
         self.gallery.set_card(there);
         self.dictaphone.set_card(there);
+        self.map.set_card(there);
     }
 
     /// One short piece of work on the card. Call it as [`Joined::work`], with
@@ -191,6 +199,10 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
     /// Gives the system what was kept. Once, at the start.
     pub fn load(&mut self) {
         self.kept.settings.load(&mut self.rest);
+        self.kept.settings.load_maps(&mut self.map.downloads);
+        if let Some(t) = self.kept.settings.timer() {
+            self.clocks.load_timer(&t);
+        }
         self.talk.set_name(&self.rest.mesh_name());
         self.console.hosts = self.kept.hosts.load();
         self.reader.set_whole_card(self.rest.pref(Pref::BooksAnywhere) != 0);
@@ -221,7 +233,10 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
 
     fn keep_settings(&mut self) {
         let k = &mut self.kept;
-        let mut failed = k.settings_since.take().is_some() && k.settings.save(&self.rest).is_err();
+        let changed = k.settings_since.take().is_some();
+        let timer = self.clocks.timer_bytes(self.organiser.utc().into());
+        let mut failed = changed && (k.settings.save(&self.rest).is_err() | k.settings.set_timer(&timer).is_err());
+        failed |= self.map.downloads.is_changed() && k.settings.save_maps(&mut self.map.downloads).is_err();
         k.hosts_since = None;
         failed |= self.console.hosts.is_changed() && k.hosts.save(&mut self.console.hosts).is_err();
         k.failed |= failed;
@@ -248,6 +263,7 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
         self.organiser.set_time(utc, zone, ms);
         self.keeper.set_time(utc, ms);
         self.rune.set_time(ms);
+        self.clocks.set_time(utc, ms);
     }
 
     /// Compares the code that was typed, if [`Joined::code_waits`]. This takes a
@@ -255,7 +271,7 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
     /// screens must hear [`Notice::Changed`](hand_apps::Notice::Changed)
     /// afterwards.
     pub fn check_code(&mut self, memory: &mut [Block]) {
-        if self.stranger_runs() {
+        if self.has_stranger() {
             return;
         }
         let erase = self.rest.pref(Pref::EraseVault) != 0;
@@ -270,6 +286,29 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
         console.exchange(line, |key| keeper.key_seed(organiser, key))
     }
 
+    /// Carries downloads, and what programs fetch, to and from
+    /// [`fetch::run`]. `online`: there is a network that can be used. Call it
+    /// after each event and whenever [`fetch::Line::news`] says so. True if the
+    /// screen may show something else now.
+    pub fn exchange_net<M: RawMutex>(&mut self, line: &fetch::Line<M>, online: bool) -> bool {
+        self.rune.browse(line, online, self.words);
+        self.map.downloads.exchange(line, online, self.ms)
+    }
+
+    /// One short piece of the downloads' work on the card. Call it with
+    /// [`Joined::card_step`].
+    pub async fn serve_net<M: RawMutex, D: BlockDevice>(
+        &mut self,
+        line: &fetch::Line<M>,
+        desk: &mut fetch::Desk,
+        card: &mut Volume<'_, D>,
+    ) -> Work {
+        if line.is_free() && desk.tidy(card, &mut self.map.downloads).await == Work::Changed {
+            return Work::Changed;
+        }
+        line.serve(desk, card).await
+    }
+
     /// An SSH key says which hosts it opens.
     fn with_use(&self, mut s: Secret) -> Secret {
         if s.kind == SecretKind::Key {
@@ -282,7 +321,7 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
         s
     }
 
-    fn setting_changed(&mut self) {
+    pub(crate) fn setting_changed(&mut self) {
         self.kept.settings_since = Some(self.ms);
     }
 }
@@ -314,12 +353,25 @@ forward!(organiser: Records {
     show_category(what: Record, i: Option<u8>);
     &shown_category(what: Record) -> Option<u8>;
 });
-forward!(organiser: Trash {
-    &thrown() -> usize;
-    &thrown_at(i: usize) -> Option<Thrown>;
-    drop_thrown(id: u32);
-    empty_trash();
-});
+
+impl<F: NorFlash, R: System> Trash for Joined<'_, F, R> {
+    fn thrown(&self) -> usize {
+        self.organiser.thrown()
+    }
+    fn thrown_at(&self, i: usize) -> Option<Thrown> {
+        self.organiser.thrown_at(i)
+    }
+    fn bring_back(&mut self, id: u32) -> bool {
+        if self.organiser.is_program(id) { self.bring_back_program(id) } else { self.organiser.bring_back(id) }
+    }
+    fn drop_thrown(&mut self, id: u32) {
+        self.organiser.drop_thrown(id);
+    }
+    fn empty_trash(&mut self) {
+        self.organiser.empty_trash();
+    }
+}
+
 forward!(organiser: Agenda {
     &event(day: Day, i: usize) -> Option<Event>;
     &parts(day: Day) -> u8;
@@ -329,9 +381,15 @@ forward!(organiser: Agenda {
     set_times(id: u32, t: Times);
     take_out(id: u32, day: Day) -> Option<u32>;
     leave_out(id: u32, day: Day);
-    &alarm() -> Option<Alarm>;
-    snooze(minutes: u16);
-    stop_alarm();
+    = fn alarm(&self) -> Option<Alarm> {
+        self.alarm_shown()
+    }
+    fn snooze(&mut self, minutes: u16) {
+        self.snooze_shown(minutes);
+    }
+    fn stop_alarm(&mut self) {
+        self.stop_shown();
+    }
 });
 forward!(organiser: Contacts {
     look_up(what: &str);
@@ -543,21 +601,25 @@ forward!(keeper: Vault {
         // The screens do not ask then; this is for the one that forgets it.
         if !self.stranger_runs() {
             self.keeper.try_code(l, code);
+            self.hurry_wake();
         }
     }
     fn set_code(&mut self, old: &str, style: LockStyle, new: &str, recovery: bool) {
         if !self.stranger_runs() {
             self.keeper.set_code(old, style, new, recovery);
+            self.hurry_wake();
         }
     }
     fn make_recovery(&mut self, code: &str) {
         if !self.stranger_runs() {
             self.keeper.make_recovery(code);
+            self.hurry_wake();
         }
     }
     fn recover(&mut self, written: &str, style: LockStyle, new: &str) {
         if !self.stranger_runs() {
             self.keeper.recover(written, style, new);
+            self.hurry_wake();
         }
     }
     fn is_open(&self, l: Lock) -> bool {
@@ -603,17 +665,36 @@ forward!(keeper: Vault {
 forward!(rest: Clocks {
     &city(i: usize) -> Option<City>;
     &wake(i: usize) -> Option<Wake>;
-    &timer() -> Timer;
-    start_timer(seconds: u32);
-    pause_timer(pause: bool);
-    &stopwatch() -> Stopwatch;
-    &lap(i: usize) -> (u32, u32);
-    run_stopwatch(run: bool);
-    add_lap();
-    reset_stopwatch();
     = fn set_wake(&mut self, i: usize, w: &Wake) {
-        self.rest.set_wake(i, w);
+        let w = self.wake_of(w);
+        self.rest.set_wake(i, &w);
         self.setting_changed();
+    }
+    fn timer(&self) -> Timer {
+        self.clocks.timer()
+    }
+    fn start_timer(&mut self, seconds: u32) {
+        self.clocks.start_timer(seconds);
+        self.setting_changed();
+    }
+    fn pause_timer(&mut self, pause: bool) {
+        self.clocks.pause_timer(pause);
+        self.setting_changed();
+    }
+    fn stopwatch(&self) -> Stopwatch {
+        self.clocks.stopwatch()
+    }
+    fn lap(&self, i: usize) -> (u32, u32) {
+        self.clocks.lap(i)
+    }
+    fn run_stopwatch(&mut self, run: bool) {
+        self.clocks.run_stopwatch(run);
+    }
+    fn add_lap(&mut self) {
+        self.clocks.add_lap();
+    }
+    fn reset_stopwatch(&mut self) {
+        self.clocks.reset_stopwatch();
     }
 });
 forward!(folder: Files {
@@ -742,8 +823,10 @@ forward!(map: Maps {
     &place(id: u32) -> Option<Pin>;
     &area(i: usize) -> Option<MapArea>;
     &area_place(i: usize) -> Option<(World, u8)>;
-    update_area(i: usize);
+    update_area(i: usize) -> bool;
     delete_area(i: usize);
+    &map_server() -> MapServer;
+    set_map_server(address: &str) -> Result<(), &'static str>;
     &map_source(i: usize) -> Option<MapSource>;
     &plan_area(w: &AreaWish) -> AreaPlan;
     fetch_area(w: &AreaWish);

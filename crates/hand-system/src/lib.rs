@@ -9,13 +9,14 @@
 //! | [`organiser`] | `Full` 1316 KB | |
 //! | [`map`] | `Shelf` 232 KB, `Painter` 67 KB | `Map` 13 KB |
 //! | [`remote`] | `Paper` 147 KB | `Remote` 11 KB |
+//! | [`fetch`] | `Line` 73 KB, and 1.7 MB while an area is cut out | `Downloads` 7 KB |
 //! | [`ssh`] | `Buffers` 29 KB | `Line` 13 KB |
 //! | [`keeper`] | `Safe` 177 KB, and 2 MB while a code is checked | `Keeper` 2 KB |
 //! | [`dictaphone`] | `Takes` 77 KB, `Tape` 76 KB | `Dictaphone` 1 KB |
 //! | [`folder`] | `Rows` 154 KB | `Folder` 4 KB |
 //! | [`gallery`] | `Roll` 152 KB, `Darkroom` 395 KB | `Gallery` 1 KB |
 //! | [`reader`] | `Desk` 56 KB | `Reader` 1 KB |
-//! | [`rune`] | `Memory` 494 KB, `Desk` 161 KB | |
+//! | [`rune`] | `Memory` 494 KB, `Desk` 210 KB | |
 //! | [`talk`] | `Letters` 226 KB, `Bag` 144 KB | `Talk` 19 KB |
 //!
 //! Fill the large ones where they stay, as with `StaticCell::init_with`: an
@@ -25,7 +26,9 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+mod clocks;
 pub mod dictaphone;
+pub mod fetch;
 pub mod folder;
 pub mod gallery;
 pub mod hosts;
