@@ -22,6 +22,14 @@ radius_tab = 5       # the title tab
 hairline = 1
 rule = 2             # title rule, focus ring, dialog frame
 
+[code]               # px unless stated; the Rune editor
+columns = 40         # characters of 6 px; a longer line goes on below
+rows = 20
+line = 12
+strip_key = 28       # from one key of the strip to the next
+suggestion = 17      # a line in the list of names
+no_answer = 5        # s, until HandOS asks about an app
+
 [touch]              # px
 target_min = 34      # 6.7 mm, both ways
 slop = 6             # hit area grows by this around small controls

@@ -1,0 +1,18 @@
+// Tip: what each one pays.
+pub fn start() {
+    #{ bill: 48.0, tip: 10.0, n: 2.0 }
+}
+
+pub fn view(s) {
+    let tip = s.bill * s.tip / 100.0;
+    let each = (s.bill + tip) / s.n;
+    let sum = format!("{:.2}", each);
+    ui::page("Tip", [
+        ui::number("Bill", "bill"),
+        ui::slider("Tip, %", "tip", 0, 30),
+        ui::number("People", "n"),
+        ui::line(),
+        ui::text(sum).big(),
+        ui::text("for each").small(),
+    ])
+}

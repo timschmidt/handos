@@ -5,6 +5,7 @@ Writes logo/, icons/, screens/ and the sheets, and checks every screen:
 240 x 320, only allowed grey levels, black and white unless it is a picture."""
 import json
 import pathlib
+import re
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -15,9 +16,19 @@ import px  # noqa: E402
 import screens_system as SY  # noqa: E402
 import screens_apps  # noqa: E402,F401
 import screens_more  # noqa: E402,F401
+import screens_rune  # noqa: E402,F401
 import sheets  # noqa: E402
 
 R = px.ROOT
+
+
+def examples():
+    """rune-api.md quotes three files of rune/: keep them the same."""
+    p = R / "rune-api.md"
+    s = p.read_text()
+    new = re.sub(r"```rune\n// (\w+):.*?```", lambda m: "```rune\n" + (R / f"rune/{m[1].lower()}.rn").read_text() + "```", s, flags=re.S)
+    if new != s:
+        p.write_text(new)
 
 
 def main():
@@ -38,6 +49,7 @@ def main():
     I.png(I.HAND_SMALL, 16).convert("1").save(R / "logo/handos-16.png")
     for k in (1, 2, 4, 16):
         I.png(I.HAND, 32, k).convert("1").save(R / f"logo/handos-{32 * k}.png")
+    examples()
     meta, bad = [], []
     for n, (fn, note, group) in sorted(SY.SCREENS.items()):
         c = px.Canvas()

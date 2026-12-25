@@ -1,0 +1,35 @@
+// Tea: four minutes, also in standby.
+const LONG = 240;
+
+pub fn start() {
+    #{ end: 0 }
+}
+
+pub fn view(s) {
+    let left = s.end - clock::now();
+    if left <= 0 {
+        return ui::page("Tea", [
+            ui::text("Ready").big(),
+        ])
+        .button("Start", go);
+    }
+    let time = clock::length(left);
+    ui::page("Tea", [
+        ui::text(time).big(),
+        ui::progress(LONG - left, LONG),
+    ])
+    .button("Stop", stop)
+    .every(1000, tick)
+}
+
+fn go(s) {
+    s.end = clock::now() + LONG;
+    clock::alarm(s.end, "Tea is ready");
+}
+
+fn stop(s) {
+    s.end = 0;
+    clock::cancel();
+}
+
+fn tick(s) {}

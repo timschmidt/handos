@@ -1,0 +1,39 @@
+// Dice: tap it, or press space.
+pub fn start() {
+    #{ n: 5 }
+}
+
+pub fn view(s) {
+    let die = ui::canvas(draw).tap(tap);
+    ui::page("Dice", [die])
+        .button("Throw", throw)
+}
+
+fn throw(s) {
+    s.n = device::random(1, 6);
+    buzz::tick();
+}
+
+fn tap(s, x, y) {
+    throw(s);
+}
+
+fn draw(s, c) {
+    c.frame(60, 72, 120, 120);
+    let n = s.n;
+    if n % 2 == 1 {
+        c.disc(120, 132, 10);
+    }
+    if n > 1 {
+        c.disc(88, 100, 10);
+        c.disc(152, 164, 10);
+    }
+    if n > 3 {
+        c.disc(152, 100, 10);
+        c.disc(88, 164, 10);
+    }
+    if n == 6 {
+        c.disc(88, 132, 10);
+        c.disc(152, 132, 10);
+    }
+}

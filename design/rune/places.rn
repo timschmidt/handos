@@ -1,0 +1,20 @@
+// Places: pins where you have been.
+pub fn start() {
+    #{ pins: [] }
+}
+
+pub fn view(s) {
+    let m = ui::map(gps::last());
+    for p in s.pins {
+        m.pin(p, p.name);
+    }
+    ui::page("Places", [m])
+        .button("Pin here", pin)
+}
+
+async fn pin(s) {
+    let p = gps::here().await?;
+    p.name = ui::input("Name", "")
+        .await?;
+    s.pins.push(p);
+}

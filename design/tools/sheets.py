@@ -195,11 +195,12 @@ def keyboard():
     notes = [("alt", "Tap, then a key: the small printed character. Tap twice: stays on. Hold in lists: page keys."),
              ("sym", "Tap: menu. A letter within a quarter second: that command. Twice in text: symbols. Hold: quick panel."),
              ("⇧", "Tap: next letter capital. Tap twice: caps lock. Either side is the same key."),
-             ("mic", "Hold: record a voice note into the open note or event. In the terminal: Ctrl."),
+             ("mic", "Hold: record a voice note into the open note or event. In the terminal: Ctrl. In code: signs."),
              ("$ / vol", "alt then $: volume. Hold: silent."), ("⏎", "Open or accept. In text: new line; ⇧⏎ sends a message."),
              ("⌫", "Delete left, and again while held. In lists and on empty fields: back. Hold outside text: Home."), ("space", "Tick, play or pause, next page. On the lock screen: unlock."),
              ("E S D F", "After alt twice, unless a text has the focus: up, left, down, right (the 2 4 5 6 block)."),
-             ("sym C X V Z A", "In text: copy, cut, paste, undo, select all. Without a selection, copy takes everything."), ("BOOT", "Side key. Tap: lock and sleep, or wake. Hold 2 s: power menu. RST beside it is a hardware reset.")]
+             ("sym C X V Z A", "In text: copy, cut, paste, undo, select all. Without a selection, copy takes everything."), ("mic mic", "In text: E S D F move the caret, W and R go to the ends of the line, ⇧ first selects. Any other key ends it."),
+             ("In code", "mic, then a letter: { } [ ] | = < > and signs of two characters (r07-signs). $ alone writes =."), ("BOOT", "Side key. Tap: lock and sleep, or wake. Hold 2 s: power menu. RST beside it is a hardware reset.")]
     t = []
     y = 80 + kh + 46
     for k, s in notes:
@@ -223,9 +224,14 @@ def navigation():
          box(300, 30, 150, "Quick panel", "over anything"), box(560, 30, 150, "Menu", "over any app"), box(820, 30, 150, "Dialog", "one question"), box(560, 270, 150, "Find", "all apps"), box(300, 270, 150, "App switcher", "last six"),
          arr(190, 166, 296, 166, "space, PIN", 0, -7), arr(300, 184, 194, 184, "BOOT, time-out", 0, 17), arr(450, 166, 556, 166, "tap, ⏎, letter", 0, -7), arr(560, 184, 454, 184, "back, hold ⌫", 0, 17),
          arr(710, 166, 816, 166, "tap, ⏎", 0, -7), arr(820, 184, 714, 184, "back, ⌫", 0, 17), arr(375, 150, 375, 80, "hold sym", 32, 4, True), arr(635, 150, 635, 80, "sym", 20, 4, True), arr(710, 53, 816, 53, "“…” items", 0, -7),
-         arr(600, 196, 600, 266, "Find", -20, 4), arr(706, 280, 826, 200, "opens the record", 62, 12), arr(375, 196, 375, 266, "hold title tab", 44, 4, True), arr(450, 284, 556, 200, "", 0, 0)]
-    svg_png('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1010 350" ' + FONT + '><defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8z"/></marker>'
-            '<marker id="b" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M8 0L0 4L8 8z"/></marker></defs><rect width="1010" height="350" fill="#fff"/>' + "".join(b) + "</svg>\n", "navigation", 2020)
+         arr(600, 196, 600, 266, "Find", -20, 4), arr(706, 280, 826, 200, "opens the record", 62, 12), arr(375, 196, 375, 266, "hold title tab", 44, 4, True), arr(450, 284, 556, 200, "", 0, 0),
+         '<text x="40" y="392" font-size="16" font-weight="700">Rune: from an idea to an app in the launcher</text><line x1="40" y1="366" x2="970" y2="366" stroke="#111" stroke-width="2"/>',
+         box(40, 480, 150, "Projects", "the Rune app"), box(300, 480, 150, "Editor", "one project", True), box(560, 480, 150, "Your app", "as it will run"), box(820, 480, 150, "Home", "among the others"),
+         box(300, 600, 150, "Reference", "offline, with Try"), box(560, 600, 150, "Output", "errors, prints, console"), box(300, 410, 150, "New project", "name, template"),
+         arr(190, 496, 296, 496, "tap, ⏎", 0, -7), arr(300, 514, 194, 514, "back", 0, 17), arr(450, 496, 556, 496, "Run, sym R", 0, -7), arr(560, 514, 454, 514, "back, Edit", 0, 17),
+         arr(710, 503, 816, 503, "Add app", 0, -7), arr(130, 480, 296, 440, "New", -10, -8), arr(375, 456, 375, 476), arr(375, 526, 375, 596, "sym L", 24, 4, True), arr(450, 526, 556, 610, "sym O", -26, 14, True), arr(635, 526, 635, 596, "stopped, errors", 54, 4)]
+    svg_png('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1010 670" ' + FONT + '><defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8z"/></marker>'
+            '<marker id="b" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M8 0L0 4L8 8z"/></marker></defs><rect width="1010" height="670" fill="#fff"/>' + "".join(b) + "</svg>\n", "navigation", 2020)
 
 
 CSS = """:root{color-scheme:light}*{box-sizing:border-box}body{margin:0;background:#f3f2ee;color:#151515;font:16px/1.5 "DejaVu Sans",Verdana,sans-serif}

@@ -1,0 +1,52 @@
+// Habits: tick what you did today.
+pub fn start() {
+    #{ habits: [] }
+}
+
+pub fn view(s) {
+    let day = clock::today();
+    let rows = [];
+    for h in s.habits {
+        let row = ui::row(h.name)
+            .sub(`${streak(h)} days`)
+            .ticked(h.last == day);
+        rows.push(row);
+    }
+    let list = ui::list(rows)
+        .tick(flip)
+        .menu("Delete", delete)
+        .empty("None yet. Press Add.");
+    ui::page("Habits", [list])
+        .button("Add", add)
+}
+
+// Days in a row, up to today.
+fn streak(h) {
+    if h.last < clock::today() - 1 {
+        return 0;
+    }
+    h.days
+}
+
+async fn add(s) {
+    let name = ui::input("Habit", "")
+        .await?;
+    let h = #{ name, days: 0, last: 0 };
+    s.habits.push(h);
+}
+
+fn flip(s, i) {
+    let h = s.habits[i];
+    let day = clock::today();
+    if h.last == day {
+        h.last = day - 1;
+        h.days -= 1;
+    } else {
+        h.days = streak(h) + 1;
+        h.last = day;
+    }
+}
+
+fn delete(s, i) {
+    s.habits.remove(i);
+}

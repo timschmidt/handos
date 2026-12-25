@@ -188,7 +188,7 @@ Budgets, checked by the build and measured on the device:
 
 ## User interface
 
-The design packet is the specification: 86 screens (52 at first) and about 14 more for Rune, tokens, icons, key map, movement rules. Implementation rules:
+The design packet is the specification: 110 screens, 24 of them for Rune, with tokens, icons, key map, movement rules. Implementation rules:
 
 - `hand-ui` draws into the driver's 1-bit frame and hands over whole frames; the driver finds the changes.
 - Key or touch to first changed pixel: at most 50 ms. App open: at most 150 ms, or at most 300 ms from SD.
@@ -278,7 +278,7 @@ The design packet is the specification: 86 screens (52 at first) and about 14 mo
 ### The IDE
 
 - **Projects:** list, new from a template (list, form, canvas, timer, map), copy, rename, history of saved versions.
-- **Editor:** 40 columns, or 80 sideways; bold for keywords and underline for errors, since there is no colour; automatic indent and brackets; undo; find and replace; go to function; format. A strip with `{ } ( ) [ ] | ; : "` because the keyboard has no braces.
+- **Editor:** 40 columns, or 80 sideways; bold for keywords and underline for errors, since there is no colour; automatic indent and brackets; undo; find and replace; go to function; format. A strip with `{ } ( ) [ ] | ; : "` because the keyboard has no braces; `$` types `=`, and `mic` with a letter types a sign. With automatic pairs a typical ten-line function takes 163 key presses instead of 333 (counted by a program, for someone who makes no mistakes).
 - **Help while typing:** completion of names and HandOS functions, with their arguments. Rune's own language server needs a full operating system, so this is ours.
 - **Run:** one key compiles and starts; the errors are a list, and Enter goes to the place. Output and printed values stay readable beside the code. A console tries single lines.
 - **Large text:** the editor holds files that are too large to compile and says so before Run.
@@ -291,7 +291,7 @@ The design packet is the specification: 86 screens (52 at first) and about 14 mo
 
 ### Rune apps as real apps
 
-- "Add to launcher" asks for name, icon and category. Icons come from the HandOS set or from a small 1-bit editor.
+- "Add to launcher" asks for name, icon and category. The launcher keeps the last version that ran without an error, so a half-finished edit never breaks an app in use. Icons come from the HandOS set or from a small 1-bit editor.
 - From then on the app is like any other: launcher, categories, Find, app switcher, badges, notifications, alarms that wake it, its page in Settings, backup, removal. The only visible difference is "Edit" in its menu.
 - An app is a folder with source, icon and permissions. It can be shared as one file by card, USB or mesh.
 - **Done when**, on the device and without a PC: a small list app is written from a template, run, corrected after an error, added to the launcher, found by Find, opened after a restart, and removed. An installed app of 200 lines opens within 1 s, or 150 ms when already compiled. An endless loop and a full memory stop only the app. The interface keeps 30 fps meanwhile.
@@ -381,7 +381,7 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 
 ### MR Rune (after M4; its first package at once), release 0.6
 - **R.1 (M)** Proof on the device, go or no-go: Rune in PSRAM, atomics solved, time and memory to load, compile and run 50, 200 and 450 lines, with Wi-Fi on and 30 fps.
-- **R.2 (S)** Design packet: about 14 screens for projects, editor, completion, errors, output, console, reference, adding to the launcher, icon editor, permissions, stopped app.
+- **R.2 (S)** Done. Design packet: 24 screens for projects, editor, completion, errors, output, console, reference, adding to the launcher, icon editor, permissions, stopped app.
 - **R.3 (L)** Rune as a second image: layout, loading, versions, signing, update; and a test whether the chip's permission controller can keep that image out of the system's memory.
 - **R.4 (L)** Bindings with permissions and limits. **R.5 (L)** Editor and Run. **R.6 (M)** Reference, made by `xtask`. **R.7 (M)** Launcher, Find, alarms, sharing, removal. **R.8 (S)** Five sample apps that are also the test: tip calculator, habit list, weather, track statistics, a small game.
 - *Exit:* the "done when" above, done by you by hand on the unit.

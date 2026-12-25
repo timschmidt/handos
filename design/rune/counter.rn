@@ -1,0 +1,20 @@
+// Counter: one number, two buttons.
+pub fn start() {
+    #{ n: 0 }
+}
+
+pub fn view(s) {
+    ui::page("Counter", [
+        ui::text(s.n).big(),
+    ])
+    .button("Count", count)
+    .button("Reset", reset)
+}
+
+fn count(s) {
+    s.n += 1;
+}
+
+fn reset(s) {
+    s.n = 0;
+}

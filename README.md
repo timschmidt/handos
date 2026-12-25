@@ -1,15 +1,15 @@
 # HandOS
 
-A pocket organiser for the LilyGO T-Deck Pro (ESP32-S3, e-paper, keyboard, LoRa, GPS), in the spirit of Palm OS: instant, legible, days of battery. Planned: calendar, contacts, tasks and notes, offline OpenStreetMap maps, an SSH terminal, and mesh messaging.
+A pocket organiser for the LilyGO T-Deck Pro (ESP32-S3, e-paper, keyboard, LoRa, GPS), in the spirit of Palm OS: instant, legible, days of battery. Calendar, contacts, tasks and notes, offline OpenStreetMap maps, an SSH terminal, mesh messaging, and small apps written on the device itself in [Rune](https://rune-rs.github.io).
 
-**Early days.** This repository holds the plan, the complete design (86 screens), the display driver, the map tool, and a first firmware that only tests the board and shows the design's screens.
+**In development.** Most apps run in the simulator on a PC. The interface runs on the device, still with invented contents. There is no release yet, and the radio does not transmit.
 
 ![HandOS screens drawn on the device](design/sheets/device.png)
 
 *Drawings from the design packet, not photographs.*
 
 - [Development plan](docs/PLAN.md) and [status](docs/STATUS.md)
-- [Design packet](design/README.md): 86 screens and the rules behind them
+- [Design packet](design/README.md): 110 screens and the rules behind them
 - `crates/uc8253`: display driver, 30 frames a second on the T-Deck Pro's panel
 - `crates/hand-map`: map format, one-bit drawing and name search, without allocation
 

@@ -600,5 +600,173 @@
   "note": "About. The board and every part it found, so that a missing one is no riddle.",
   "black": 0.096,
   "grey": false
+ },
+ {
+  "id": "r01-projects",
+  "group": "Rune",
+  "note": "The Rune app: your projects. The second line says in words how each one stands. Enter opens the code, sym R runs it. Its menu also has Duplicate, Rename, Versions, Add to launcher, Console, Send and Delete.",
+  "black": 0.168,
+  "grey": false
+ },
+ {
+  "id": "r02-new-project",
+  "group": "Rune",
+  "note": "A new project. A name and a shape to start from; every template runs as it is. A name nobody typed is taken from the template.",
+  "black": 0.135,
+  "grey": false
+ },
+ {
+  "id": "r03-editor",
+  "group": "Rune",
+  "note": "The editor, 40 columns by 20 rows. Keywords are bold. Above the strip: line and column, and the call at the caret with its present argument. A strip key types the pair and leaves the caret inside; the last one runs.",
+  "black": 0.109,
+  "grey": false
+ },
+ {
+  "id": "r04-editor-menu",
+  "group": "Rune",
+  "note": "The editor's menu. Copy, cut, paste, undo and select all keep their letters, so none of these uses them.",
+  "black": 0.144,
+  "grey": false
+ },
+ {
+  "id": "r05-editor-wide",
+  "group": "Rune",
+  "note": "On its side, for reading and for long lines: 60 columns by 21 rows in 5 x 8, with line numbers. The 4 x 8 face, still to be drawn, gives 75 with them and 80 without. Keys work as before; W turns it back.",
+  "black": 0.12,
+  "grey": false
+ },
+ {
+  "id": "r06-complete",
+  "group": "Rune",
+  "note": "Help while typing. The list opens after a dot, after :: and from the first letter of a name. Enter takes the marked line and brings brackets and quotes; Enter again goes to the next argument. More letters narrow it, and it opens above the line when there is no room below.",
+  "black": 0.155,
+  "grey": false
+ },
+ {
+  "id": "r07-signs",
+  "group": "Rune",
+  "note": "Signs for code. Mic is the sign key here, as it is Ctrl in the terminal: mic, then a letter. After a quarter second this sheet shows them; sym twice opens it too. Single signs stand where the symbol sheet has them, the rest are pairs that code is full of. The last one is an Enter without help.",
+  "black": 0.111,
+  "grey": false
+ },
+ {
+  "id": "r08-error",
+  "group": "Rune",
+  "note": "After a Run that failed. The caret stands at the first error, a zigzag marks each one, and Rune's own words are below. E goes to the next. Typing takes the mark away; only the next Run knows better.",
+  "black": 0.112,
+  "grey": false
+ },
+ {
+  "id": "r09-errors",
+  "group": "Rune",
+  "note": "The list of errors, from Output after a Run. Enter goes to the place. The old version stays in the launcher until this one runs.",
+  "black": 0.227,
+  "grey": false
+ },
+ {
+  "id": "r10-output",
+  "group": "Rune",
+  "note": "Output beside the code. Each printed line carries the number of the line that printed it; the marked one is black above as well. Apps print here too, and it stays readable after they close. dbg! shows a value as Rune sees it.",
+  "black": 0.191,
+  "grey": false
+ },
+ {
+  "id": "r11-console",
+  "group": "Rune",
+  "note": "The console, for single lines. s is the state of the app as it last was. Each line stands alone and changes nothing that is saved. An arrow up at the empty line brings back earlier ones.",
+  "black": 0.116,
+  "grey": false
+ },
+ {
+  "id": "r12-reference",
+  "group": "Rune",
+  "note": "The reference works offline. Typing searches names and texts of all three parts at once; without a search it lists topics. Sym L in the editor opens the page of the word at the caret.",
+  "black": 0.141,
+  "grey": false
+ },
+ {
+  "id": "r13-reference-function",
+  "group": "Rune",
+  "note": "One HandOS function. The form, one sentence, the arguments, an example that runs. Try puts the example in a new project; the arrows go to the next page. Below the example: related pages.",
+  "black": 0.111,
+  "grey": false
+ },
+ {
+  "id": "r14-reference-language",
+  "group": "Rune",
+  "note": "A page on the language, adapted from Rune's own book, which its last page names. One sentence, one example, and beside the example what it prints.",
+  "black": 0.091,
+  "grey": false
+ },
+ {
+  "id": "r15-add",
+  "group": "Rune",
+  "note": "Adding an app to the launcher. The cell at the top is what it will look like. What the app may ask for is read from the program, so nobody writes it down and nobody can leave it out.",
+  "black": 0.123,
+  "grey": false
+ },
+ {
+  "id": "r16-icon-editor",
+  "group": "Rune",
+  "note": "The icon editor, 32 by 32 in black and white, at seven times its size. A finger draws; the first pixel decides between black and white. By key: E S D F move, space turns the pixel. Below, the icon as it will be, plain and in focus.",
+  "black": 0.227,
+  "grey": false
+ },
+ {
+  "id": "r17-permission",
+  "group": "Rune",
+  "note": "A question at the first use, in plain words: what the app will learn, and what it could do with it. \"Not now\" has the focus; the app then goes on without. The answer can be changed on the app's page.",
+  "black": 0.156,
+  "grey": false
+ },
+ {
+  "id": "r18-no-answer",
+  "group": "Rune",
+  "note": "An app that does not answer. HandOS itself is not held up: Home, alarms and messages go on. After five seconds it asks; an app that answers meanwhile takes the question away.",
+  "black": 0.152,
+  "grey": false
+ },
+ {
+  "id": "r19-stopped",
+  "group": "Rune",
+  "note": "An app stopped with an error. Like the page of a built-in app, but the cause is a line you can change: Edit opens it there. An app from someone else has Edit too.",
+  "black": 0.101,
+  "grey": false
+ },
+ {
+  "id": "r20-launcher",
+  "group": "Rune",
+  "note": "The launcher, one row further down. Rune and the Habits app stand among the others; nothing marks an app as home-made.",
+  "black": 0.15,
+  "grey": false
+ },
+ {
+  "id": "r21-habits",
+  "group": "Rune",
+  "note": "Habits, the app itself: 52 lines of Rune, drawn by the same parts as Tasks. Space or a tap on the box ticks a row; holding it offers Delete.",
+  "black": 0.143,
+  "grey": false
+ },
+ {
+  "id": "r22-habits-menu",
+  "group": "Rune",
+  "note": "Its menu. Every Rune app has the two lines below the dots; Edit is the only sign that it is one. The lines above are the app's own, for the row in focus or for the page.",
+  "black": 0.086,
+  "grey": false
+ },
+ {
+  "id": "r23-app-page",
+  "group": "Rune",
+  "note": "An app's page, from Settings or its menu. What it may do, each with its switch; what it uses; and the way out. Built-in apps have the same page without Edit and Remove.",
+  "black": 0.098,
+  "grey": false
+ },
+ {
+  "id": "r24-received",
+  "group": "Rune",
+  "note": "An app from someone else, by mesh, card or USB. It has not run and will not start by itself. HandOS says what it can ask for and what that adds up to, and that nobody has checked it. Read shows the code first.",
+  "black": 0.119,
+  "grey": false
  }
 ]

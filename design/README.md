@@ -11,12 +11,13 @@ All names, places, numbers, keys and codes in the screens are invented. `tools/s
 ## What is here
 
 - `tokens.toml`: sizes, fills and timings. The generator and the firmware's `hand-ui` crate both read it.
-- `screens/`: 86 screens at native size, plus `index.json` with their notes. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
+- `screens/`: 110 screens at native size, plus `index.json` with their notes. Those that begin with `r` belong to Rune: the IDE, its reference, and Rune apps in the system. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
 - `sheets/`: overview, components, type and fills, icons, keyboard, navigation, device view.
-- `icons/`: 25 app icons (32 px), 35 action icons (16 px), 15 status icons (12 px). App and action icons are SVG and 1-bit PNG.
+- `icons/`: 27 app icons (32 px), 35 action icons (16 px), 15 status icons (12 px). App and action icons are SVG and 1-bit PNG.
 - `logo/`: the mark as SVG, a simplified small mark, and PNGs from 16 to 512 px.
 - `fonts/`: Spleen (BSD-2-Clause) for the terminal.
-- `tools/`: the generator. `python3 tools/build.py` redraws everything and fails if a screen has the wrong size or a forbidden grey. It needs Python 3.11 or later, Pillow, the DejaVu and Fira Sans fonts, and Inkscape for three of the sheet PNGs.
+- `rune-api.md`: the HandOS functions for Rune apps, a proposal. `rune/`: six complete small apps; five are the templates of a new project.
+- `tools/`: the generator. `python3 tools/build.py` redraws everything and fails if a screen has the wrong size or a forbidden grey. It needs Python 3.11 or later, Pillow, the DejaVu and Fira Sans fonts, and Inkscape for three of the sheet PNGs. `tools/keycount.py` counts the key presses that a Rune file costs.
 
 ## Principles
 
@@ -45,6 +46,8 @@ Free-standing controls have touch targets of at least 34 px (6.7 mm) both ways. 
 - **The title bar**, 22 px and 6 px of slop below. Its targets are wide and end at the screen's edge.
 - **Compact rows**, 24 px, for lists that are used with keys first.
 - **Calculator keys**, 44 × 22 px: the physical keys do that work.
+- **The code strip and the list of names**, 27 × 26 and 190 × 17 px, for the same reason. A drag along the list marks a line, lifting takes it.
+- **The icon editor**, 7 px a cell. The arrows are exact where a finger is not.
 
 ## Type
 
@@ -54,7 +57,7 @@ Free-standing controls have touch targets of at least 34 px (6.7 mm) both ways. 
 - **DejaVu Sans Condensed Bold 17** for names and headings inside a page.
 - **Fira Sans Medium** at 26, 56 and 84 for figures: time, battery, calculator, codes.
 - **DejaVu Serif Condensed** for the reader only.
-- **Spleen** 5 × 8, 6 × 12 and 8 × 16 for the terminal, coordinates, keys and logs. A 4 × 8 face for 80 columns still has to be drawn.
+- **Spleen** 5 × 8, 6 × 12 and 8 × 16 for the terminal, coordinates, keys and logs. A 4 × 8 face for 80 columns still has to be drawn. Keywords in code are bold: the same glyph struck twice, one pixel apart.
 
 Fonts are rasterised once, on the PC, to 1 bit with whole-pixel widths. There is no antialiasing and no scaling on the device. Text is left-aligned; only figures and single labels inside a control are centred. Text that does not fit ends in "…".
 
@@ -94,6 +97,8 @@ An open hand whose fingers rise like signal bars, with one white pixel in the pa
 - **Banner**: top 44 px, five seconds. A tap opens the item, a swipe up dismisses it. Never takes key presses. While a menu, a question or a sheet is open the banner waits. Alarms do not wait: they close whatever is open.
 - **Toast**: one line above the command bar, 2.5 seconds, with Undo when there is something to undo.
 - **Empty, missing, failed**: one picture, one sentence of cause, one action (see `19-no-card`).
+- **Mark of an error in code**: a zigzag under the word, 3 px high. A shape, not a colour.
+- **List of names** while typing code: 17 px a line, below the caret or above it where there is no room.
 - **Waiting**: under 300 ms show nothing; up to 3 s show "Working…" in the title tab; longer needs a progress bar and Cancel. There are no spinners.
 
 ## Keys
@@ -105,9 +110,11 @@ What a key does depends on what has the focus:
 - **Text focused:** letters type. `sym` with C, X, V, Z or A copies, cuts, pastes, undoes and selects all; no app menu uses these letters for something else.
 - **List focused:** letters start a look-up (contacts, launcher, notes, files) and the first match takes the focus.
 - **Anything else:** letters are shortcuts, and the menu shows them.
+- **`mic` twice moves the caret in a text:** then E S D F are arrows, W and R go to the ends of the line, and `⇧` first selects. Any other key ends it and does its own work. The title bar shows the arrows meanwhile.
 - `alt` twice keeps it on. Where a text has the focus, every key then types its small sign, so E S D F type 2 4 5 6. Everywhere else E S D F are arrows. The title bar shows which.
 - A modifier shows its sign in the title bar at once: that is the answer within 50 ms. `sym` then waits 250 ms for a letter before the menu opens.
 - Holding `⌫` repeats while a text has the focus. Anywhere else it goes Home; the press itself goes back one step first.
+- In code, `mic` and a letter types a sign. See "Typing code".
 - In the terminal, `mic` is Ctrl, `alt` `mic` is Esc, `sym` still opens the menu, and the strip has Esc, Tab, Ctrl and arrows.
 - In number fields, the digit keys type digits without `alt`.
 - Enter in a conversation makes a new line and shift-Enter sends. A setting swaps them. The field grows upwards with the text, up to five lines.
@@ -123,6 +130,75 @@ Home, app, record: three levels, rarely four. Back always goes up one, and Home 
 The launcher shows four rows of four. Further apps follow on more rows: arrows walk there, a swipe up shows them. A swipe to the side changes the category.
 
 The app switcher (hold the title tab) lists the last six apps without the present one, so that Hold, Enter goes back and forth between two.
+
+## Rune: the IDE
+
+Screens `r01` to `r14`. The Rune app is a list of projects; a project is one file with a name, an icon and its saved versions.
+
+**The editor** (`r03`) shows 40 columns and 20 rows. A longer line goes on below with a small hook and two more columns of indent; nothing scrolls sideways. Above the strip stands the line and column, and at the right the call that the caret is in, with its present argument in bold. A message takes that place when there is an error. Everything is saved as it is typed.
+
+**Run** is `sym` R or the last key of the strip. It checks the whole file and starts the app. With errors nothing starts: the caret goes to the first one (`r08`), `sym` E goes to the next, and Output lists them all (`r09`). Back, or Edit in the app's menu, returns to the same caret.
+
+**Output** (`r10`) keeps what was printed after the app has closed, each line with the number of the code line that printed it. Errors, Output and Console are three tabs of one page. The console (`r11`) works out single lines; `s` is the state of the app as it last was, and nothing it does is saved.
+
+**Which version runs.** The launcher starts the last version that ran without an error. A half-finished change never breaks the app that is used every day. A good Run makes the new version the one that the launcher starts.
+
+**The reference** (`r12` to `r14`) has three parts: HandOS, the language, the standard functions. Search goes through all of them. `sym` L opens the page for the word at the caret, and back returns. Try makes a new project of the example.
+
+**Tidy** (`sym` T) sets indents and spaces and keeps the line breaks. Rune's own formatter cannot do this job alone: it has no setting for the width and joins short chains into lines of more than 80 characters.
+
+**Too long.** A file that cannot be compiled on the device can still be read and edited. The line above the strip then says "612 lines, more than can run", before Run is pressed. The limit is not measured yet.
+
+### Letters after `sym`
+
+| Where | Letters |
+|---|---|
+| Editor | R Run, O Output, E next error, F find and replace, G go to function, L look up the word, T tidy, W sideways |
+| Output, Console | R Run, K console, L clear |
+| Projects | R Run, D duplicate, E rename, H versions, P add to launcher, K console, S send, T delete; N new, L reference |
+| A Rune app | E edit this app, I its page. The app's own lines get the first letter of their name that is free |
+| In every text | C copy, X cut, V paste, Z undo, A select all. No menu uses these for something else |
+
+In Projects a letter alone looks up a name, as in every list. Its menu has the first eight of these, for the project in focus; New and Reference stand in the bar.
+
+## Typing code
+
+The keyboard has no `{ } [ ] | = < >`. In an ordinary text field each of them costs three presses (`sym`, `sym`, letter), and `( ) ; : " . ,` cost two. Ten common lines take 333 presses that way. So the editor writes what Rune's grammar leaves no choice about:
+
+1. **Enter finishes the smallest open thing.** While names are offered it takes the marked one. In a call whose function is known it goes to the next argument. Otherwise it goes past the closing signs and begins a new line.
+2. **A new line gets what the old one lacks:** `{ }` and indent after `fn`, `if`, `for`, `else` and the like; `;` after a statement; `,` inside open brackets. If the next line begins with a dot, the sign moves down with it. After `fn name` it also writes `(s)`, because every function of an app begins with the state; `start` and `main` get `()`.
+3. **Enter on an empty line leaves the block,** as it leaves a list in a word processor. Behind a whole function it also leaves the empty line before the next one. `⌫` on an empty line goes back one step of indent.
+4. **Brackets and quotes come in pairs.** The closing one is typed over what is there. `⌫` between an empty pair removes both.
+5. **Names:** the list opens after a dot, after `::` and from the first letter of a name, and closes when the word is complete, so that Enter is a new line again. After `let` and `for` a new name begins and nothing is offered; after `fn` it offers what is called above and not written yet. A function brings its brackets. An argument that is always a text brings its quotes, one that is a list its `[ ]`.
+6. **Space** after `let name` writes `=`, after `for name` it writes `in`. A dot after `ui`, `clock` and the other modules becomes `::`. A comma brings its space. `else` on the line below a `}` joins it. `#` becomes `#{ }`.
+7. **`$` writes `=`,** and twice `==`: in Rune `$` means something only in a template between backticks, and there it writes `${ }`. In a text in quotes it stays `$`.
+8. **`mic`, then a letter,** types any other sign with two presses (`r07-signs`). Single signs are where `08-symbols` has them; the other keys have signs of two characters, such as `=>`. `sym` twice opens the same sheet. `mic` M is an Enter without any help.
+
+`sym` Z takes back a key together with everything that the editor added to it. Each kind of help can be switched off.
+
+The strip has pairs, because one touch is then enough: `{ }`, `( )`, `[ ]`, `| |`, `" "`, then `;`, `:` and Run. Holding a pair types only its closing sign.
+
+| Presses for | Lines | Ordinary field | Code editor |
+|---|---|---|---|
+| Ten lines, a typical `view` | 10 | 333 | 163 |
+| `rune/counter.rn` | 20 | 349 | 184 |
+| `rune/tip.rn` | 18 | 577 | 333 |
+| `rune/places.rn` | 20 | 467 | 247 |
+| `rune/tea.rn` | 35 | 810 | 421 |
+| `rune/dice.rn` | 39 | 814 | 487 |
+| `rune/habits.rn` | 52 | 1265 | 670 |
+
+Counted by `tools/keycount.py`, which searches for the shortest way and replays it, so that the rules are known to give exactly this text. It assumes someone who knows them and makes no mistakes: read it as a comparison, not a promise. A template saves more than all of this, because nobody starts from nothing.
+
+## Rune apps in the system
+
+Screens `r15` to `r24`. In the launcher, Find, the app switcher and Settings a Rune app is like any other. Its menu ends with "Edit this app" and "About, access…".
+
+- **Adding** (`r15`) takes a name, an icon and a category. The icon comes from the HandOS set, from another app, or from the editor (`r16`). Without one it is the tile with the diamond, `runeapp`.
+- **What it may do** is read from the compiled program. It is asked at the first use (`r17`), named in plain words with what could follow from it, and "Not now" has the focus. The answer is a switch on the app's page (`r23`).
+- **It does not answer** (`r18`): after 5 seconds, with the line it is in. Wait has the focus. Home works at any time without the question.
+- **It stopped** (`r19`): the same page as for a built-in app, with the line in place of the bug report. First HandOS's sentence, then Rune's own words, since those can be looked up.
+- **From someone else** (`r24`): it is stored but has not run. The page lists what it can ask for and says what that adds up to, such as "it could tell tides.example.org where you are". HandOS never calls an app safe or checked. Read it has the focus. While such an app is open, the vault, private notes and clipboard are closed, and no PIN is asked for. The title bar belongs to the system in every app, so none can draw a false lock screen. Opening the source and choosing "Make it mine" in the editor's menu lifts this.
 
 ## Locks
 
@@ -175,3 +251,4 @@ They use the parts above and get drawn when their app is built.
 - **Sources of maps**: each source with address, licence line and whether it allows offline copies. The last is off until the owner turns it on.
 - **Licences** and **Hardware test**: opened from `93-about`.
 - **Level**: a bubble level, opened from `65-sensors`.
+- **Find and replace, Go to function, Versions, Choose an icon**: the Rune app's lists. The first is a field above the command bar with Next, Replace and All; the others are ordinary lists with look-up by letters.
