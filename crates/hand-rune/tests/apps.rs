@@ -4,6 +4,7 @@
 use hand_rune::Setup;
 use hand_rune::pc::{Stage, run};
 use hand_rune::sample::{Hand, NOW};
+use hand_rune_abi::calls::{Permission, Permissions};
 use hand_rune_abi::host::{Asked, Origin, usual};
 use hand_rune_abi::msg::{Act, Purpose};
 use hand_rune_abi::package::{self, FILE_MAX};
@@ -265,4 +266,34 @@ fn snake() {
 #[test]
 fn the_day() {
     assert_eq!(NOW / 86_400, 20_811);
+}
+
+/// What the owner is asked about an app from someone else.
+#[test]
+fn questions_of_foreign_apps() {
+    let long = format!("https://{}.example.org/", "tree-weather".repeat(4));
+    for (name, call) in [
+        ("foreign-gps", "gps::here().await".to_owned()),
+        ("foreign-notes", "notes::all()".to_owned()),
+        ("foreign-http", format!("http::get(\"{long}\").await")),
+    ] {
+        let source =
+            format!("pub fn view(s) {{ ui::page(\"Trees\", []).button(\"Go\", go) }}\nasync fn go(s) {{ {call}; }}");
+        for (origin, foreign) in [(Origin::Own, false), (Origin::Foreign, true)] {
+            run(Setup::default(), Hand::default(), |s| {
+                s.name = "Tree finder".into();
+                let uses = Permissions(0).with(Permission::Gps).with(Permission::NotesRead);
+                let uses = if name == "foreign-http" { uses.with(Permission::Http) } else { uses };
+                s.start_as(&usual(Purpose::Open), &source, uses, origin).unwrap();
+                assert!(s.until(|s| s.session.page().is_some()), "{:?}", s.hand.problems);
+                s.session.event(Act::Button(0));
+                assert!(s.until(|s| s.session.question().is_some()), "{name}");
+                picture(s, if foreign { name } else { "own" });
+                // The owner says no with the way back.
+                s.key(Key::Backspace);
+                assert!(s.until(|s| s.session.question().is_none()));
+                close(s);
+            });
+        }
+    }
 }

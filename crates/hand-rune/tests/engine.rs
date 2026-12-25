@@ -3,8 +3,8 @@
 use hand_rune::pc::{Stage, run, run_with_stack};
 use hand_rune::sample::{Hand, Report};
 use hand_rune::{Set, Setup};
-use hand_rune_abi::calls::{Permission, Permissions};
-use hand_rune_abi::host::{Asked, Origin, Phase, usual};
+use hand_rune_abi::calls::{Call, Permission, Permissions};
+use hand_rune_abi::host::{Asked, CANNOT, Origin, Phase, usual};
 use hand_rune_abi::msg::{Act, Purpose, Run, Trouble};
 use hand_rune_abi::view::NoMap;
 use hand_ui::{Input, Key, Menu, MenuEvent, Panel, Request, Status, TextTools, Ui, UiState, WORDS};
@@ -627,6 +627,118 @@ fn asked(s: &Stage<'_>) -> Option<(Permission, String)> {
         Asked::Permit { permission, what } => Some((*permission, what.as_str().into())),
         _ => None,
     }
+}
+
+/// Every function that HandOS performs. The first give a `Result`.
+const HOST: (&[&str], &[&str]) = (
+    &[
+        "tasks::all()",
+        "tasks::find(\"a\")",
+        "tasks::get(1)",
+        "tasks::add(#{ title: \"x\" })",
+        "tasks::change(#{ id: 1, title: \"x\" })",
+        "tasks::remove(1)",
+        "calendar::day(1)",
+        "clock::wake(0)",
+        "gps::here().await",
+        "http::get(\"https://example.org\").await",
+        "http::post(\"https://example.org\", \"\").await",
+        "http::json(\"https://example.org\").await",
+        "mic::record(1).await",
+    ],
+    &[
+        "buzz::tick()",
+        "buzz::play([1])",
+        "sound::beep(440, 10)",
+        "sound::play(\"a\")",
+        "ui::banner(\"x\")",
+        "ui::badge(3)",
+        "map::show(#{ lat: 1.0, lon: 2.0 }, \"x\")",
+        "clock::cancel()",
+        "clock::alarm(0, \"x\")",
+        "clock::date(1)",
+        "clip::set(\"x\")",
+        "clip::get()",
+        "gps::last()",
+        "motion::now()",
+        "motion::steps()",
+        "device::battery()",
+        "device::has(\"gps\")",
+        "nav::app(\"x\")",
+        "store::get(\"a\")",
+        "store::set(\"a\", 1)",
+        "store::remove(\"a\")",
+        "store::names()",
+        "store::read(\"a\")",
+        "store::write(\"a\", \"b\")",
+        "files::open().await",
+        "files::save(\"a\", \"b\").await",
+        "messages::write(\"a\", \"b\").await",
+        "ui::ask(\"a\", \"b\").await",
+        "ui::input(\"a\", \"b\").await",
+    ],
+);
+
+/// No function fails without a word, and nobody is asked for a permission that
+/// would be of no use.
+#[test]
+fn what_handos_cannot_do_is_told() {
+    let all: Vec<_> = HOST.0.iter().map(|c| (c, true)).chain(HOST.1.iter().map(|c| (c, false))).collect();
+    with(Hand::default(), |s| {
+        s.hand.cannot = Call::ALL.iter().copied().filter(|c| *c != Call::Permit).collect();
+        for (call, result) in all {
+            let source = format!(
+                "pub fn start() {{ #{{ t: \"-\" }} }}\npub fn view(s) {{ ui::page(\"P\", [ui::text(s.t)]).button(\"Go\", go) }}\n\
+                 async fn go(s) {{ s.t = \"began\"; let r = {call}; s.t = if r is Result {{ format!(\"{{:?}}\", r) }} else {{ \"went on\" }}; }}"
+            );
+            s.hand.state.clear();
+            s.hand.log.clear();
+            s.toast = None;
+            s.start(&source).unwrap();
+            assert!(s.until(|s| s.text().contains("Go")), "{call} {:?}", s.hand.problems);
+            for _ in 0..2 {
+                s.session.event(Act::Button(0));
+                if result {
+                    assert!(s.until(|s| s.text().contains(&format!("Err(\"{CANNOT}\")"))), "{call} {}", s.text());
+                } else {
+                    assert!(s.until(|s| s.toast.as_deref() == Some(CANNOT)), "{call} {}", s.text());
+                    s.settle();
+                    assert!(s.text().contains("began"), "{call} {}", s.text());
+                }
+                s.toast = None;
+            }
+            assert_eq!((s.session.phase(), asked(s)), (Phase::Open, None), "{call}");
+            assert_eq!(s.hand.log, ["begins Own"], "{call}");
+            assert!(no_warnings(s).is_empty(), "{call} {:?}", s.hand.problems);
+            let now = s.now();
+            s.session.close(now);
+            assert!(s.until(|s| s.is_over()));
+            // The console prints an `Err` as the value of the line; any other
+            // refusal is an error. What changes something is refused as that.
+            s.hand.printed.clear();
+            s.start_as(&Run { line: call, ..usual(Purpose::Line) }, &source, Hand::all(), Origin::Own).unwrap();
+            assert!(s.until(|s| s.is_over()));
+            let text = no_warnings(s).first().map(|p| p.text.clone());
+            let told = if result { s.hand.printed.strip_prefix("Err(").map(str::to_owned) } else { text };
+            let told = told.unwrap_or_default();
+            assert!(
+                told.contains(CANNOT) || told.contains("nothing can be changed"),
+                "{call} {told:?} {:?} {:?}",
+                s.hand.printed,
+                s.hand.problems
+            );
+            s.hand.problems.clear();
+        }
+        // One of two functions that need the same permission.
+        s.hand.cannot = vec![Call::HttpPost];
+        s.hand.printed.clear();
+        s.start("pub async fn main() { println!(\"{:?}\", http::post(\"https://example.org\", \"\").await); }")
+            .unwrap();
+        assert!(s.until(|s| s.is_over()));
+        assert_eq!(s.hand.printed, format!("Err(\"{CANNOT}\")\n"));
+        s.start("pub async fn main() { http::get(\"https://example.org\").await?; }").unwrap();
+        assert!(s.until(|s| asked(s).is_some()));
+    });
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 Rune apps run in an image of their own, on a thread of their own. This file says what crosses the border, and what each side may rely on. The code is in `crates/hand-rune-abi`, which both sides use; where this file and the code differ, one of them has a defect.
 
-**Version 2.0.** (1.0 counted instructions in RUN instead of milliseconds.) One number, `VERSION`: the upper 16 bits change when an old partner would misunderstand something, the lower 16 bits when something is added. Each side checks the upper half of the other's.
+**Version 3.0.** (1.0 counted instructions in RUN instead of milliseconds. 2.0 did not answer functions such as *buzz*, for which Rune now waits, and its *permit* did not name the function.) One number, `VERSION`: the upper 16 bits change when an old partner would misunderstand something, the lower 16 bits when something is added. Each side checks the upper half of the other's.
 
 ## Rules
 
@@ -118,7 +118,9 @@ Troubles: 0 compile error, 1 warning, 2 fault, 3 memory full, 4 endless, 5 too d
 
 **Calls.** The functions and their numbers are the table in `calls.rs`; what they mean is in `docs/rune/api`. A place is sent as two decimals. `all`, `find` and `day` of the records take one argument more, first: the number of the record to begin with, and answer `Ok((next, list))`, where `next` is -1 at the end.
 
-Function 120, *permit*, asks for a permission: its number, and a text such as an address. The answer is `Ok(bool)`. Rune sends it before a function that needs a permission, so that the question comes at the first use. **HandOS checks again at the call itself**, and does not trust that Rune asked.
+Function 120, *permit*, asks for a permission: its number, a text such as an address, and the number of the function that wants it. The answer is `Ok(bool)`. Rune sends it before a function that needs a permission, so that the question comes at the first use. **HandOS checks again at the call itself**, and does not trust that Rune asked.
+
+**What HandOS cannot do yet.** `Services::can` says so for each function. The app then gets the refusal "This HandOS cannot do this yet", and the owner is not asked for a permission. A function that gives a `Result` gives `Err` with it; any other ends the handler, and the sentence is shown; in the console it is an error. Functions that only tell something, such as *buzz*, wait for the answer the first time in each run, and after that use the number 0.
 
 ## Pages
 

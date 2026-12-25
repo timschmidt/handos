@@ -6,7 +6,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::{format, vec::Vec};
 use hand_rune_abi::bytes::Text;
-use hand_rune_abi::calls::{Permission, Permissions};
+use hand_rune_abi::calls::{Call, Permission, Permissions};
 use hand_rune_abi::host::{Answer, Kind, Later, Origin, Pick, Record, Sentence, Services};
 use hand_rune_abi::msg::{Compiled, Trouble};
 use hand_rune_abi::page::Place;
@@ -92,6 +92,8 @@ pub struct Hand {
     /// Decisions of the owner, by permission and host.
     pub decided: BTreeMap<(u8, String), bool>,
     replies: Vec<(u32, Reply)>,
+    /// What this HandOS does not have.
+    pub cannot: Vec<Call>,
     /// Answers wait until this is true.
     pub answers: bool,
     /// Everything that the app did to the outside, one line each.
@@ -187,6 +189,7 @@ impl Default for Hand {
             files: BTreeMap::new(),
             decided: BTreeMap::new(),
             replies: Vec::new(),
+            cannot: Vec::new(),
             answers: true,
             log: Vec::new(),
             printed: String::new(),
@@ -251,6 +254,10 @@ impl Hand {
 const FULL: usize = 256 * 1024;
 
 impl Services for Hand {
+    fn can(&self, call: Call) -> bool {
+        !self.cannot.contains(&call)
+    }
+
     fn begins(&mut self, origin: Origin) {
         self.log.push(format!("begins {origin:?}"));
         if origin == Origin::Foreign {

@@ -64,7 +64,7 @@ const RECORDS: &[Line] = records! {
 /// All others.
 const API: &[Line] = &[
     ("calendar::day(day: i64) -> Result<Vec>", Records(Call::CalendarDay)),
-    ("buzz::tick()", Own(|s, _| s.tell(Call::BuzzPlay, 1, |w| _ = w.item(Item::List(1)).item(Item::Int(12))))),
+    ("buzz::tick()", Own(|s, _| inform(s, Call::BuzzPlay, 1, |w| _ = w.item(Item::List(1)).item(Item::Int(12))))),
     ("buzz::play(times: Vec)", Host(Call::BuzzPlay)),
     ("clip::get() -> Option<String>", Host(Call::ClipGet)),
     ("clip::set(text: String)", Host(Call::ClipSet)),
@@ -332,21 +332,35 @@ fn perform(s: &Shared<'_>, d: &Declared, what: Do, args: &[Value]) -> Result<Val
     match what {
         Own(f) => f(s, args),
         Records(call) => records(s, d, call, args),
-        Host(call) if !replies(call) => s.tell(call, args.len(), |w| _ = write(w, args)),
+        Host(call) if !replies(call) => inform(s, call, args.len(), |w| _ = write(w, args)),
         Host(call) if d.waits => {
             let sent = arguments(d, args)?;
             later(call, d.gives, false, sent)
         }
         Do::Json => later(Call::HttpGet, d.gives, true, arguments(d, args)?),
         Host(call) => {
-            if !permitted(s, call, "")? {
-                return refused(s, d.gives, hand_rune_abi::host::REFUSED);
+            if let Some(why) = forbidden(s, call)? {
+                return refused(s, d.gives, &why);
             }
             let sent = arguments(d, args)?;
             let reply = s.ask(call, args.len(), |w| _ = w.raw(&sent))?;
             finish(s, d.gives, false, &reply)
         }
     }
+}
+
+/// A call that only tells something. The first of each kind waits for the
+/// answer, to learn whether this HandOS can do it; the others do not, so that a
+/// game that buzzes is not held up.
+fn inform(s: &Shared<'_>, call: Call, args: usize, f: impl FnOnce(&mut Writer<'_>)) -> Result<Value, VmError> {
+    let bit = 1u128.checked_shl(call as u32).unwrap_or(0);
+    if call == Call::UiToast || s.can.get() & bit != 0 {
+        return s.tell(call, args, f);
+    }
+    let reply = s.ask(call, args, f)?;
+    let v = finish(s, Gives::Plain, false, &reply)?;
+    s.can.set(s.can.get() | bit);
+    Ok(v)
 }
 
 /// Calls that only tell something.
@@ -379,19 +393,28 @@ fn arguments(d: &Declared, args: &[Value]) -> Result<Vec<u8>, VmError> {
     Ok(buf)
 }
 
-/// Whether the owner allows it; asks if they never said. This holds up the
+/// What *permit* is asked: the permission, for what, and for which function.
+fn ask_for(w: &mut Writer<'_>, p: Permission, what: &str, call: Call) {
+    w.item(Item::Int(p as i64)).item(Item::Text(what)).item(Item::Int(call as i64));
+}
+
+/// Why it is not allowed; asks the owner if they never said. This holds up the
 /// program, and nothing else.
-fn permitted(s: &Shared<'_>, call: Call, what: &str) -> Result<bool, VmError> {
-    let Some(p) = call.asks() else { return Ok(true) };
+fn forbidden(s: &Shared<'_>, call: Call) -> Result<Option<String>, VmError> {
+    let Some(p) = call.asks() else { return Ok(None) };
     if s.granted.get().has(p) {
-        return Ok(true);
+        return Ok(None);
     }
-    let reply = s.ask(Call::Permit, 2, |w| _ = w.item(Item::Int(p as i64)).item(Item::Text(what)))?;
-    let yes = Reader::new(reply.get(1..).unwrap_or(&[])).item() == Some(Item::Bool(true));
-    if yes {
-        s.granted.set(s.granted.get().with(p));
-    }
-    Ok(yes)
+    let reply = s.ask(Call::Permit, 3, |w| ask_for(w, p, "", call))?;
+    let r = &mut Reader::new(&reply);
+    Ok(match (r.item(), r.item()) {
+        (Some(Item::Ok), Some(Item::Bool(true))) => {
+            s.granted.set(s.granted.get().with(p));
+            None
+        }
+        (Some(Item::Err), Some(Item::Text(why))) => Some(why.into()),
+        _ => Some(hand_rune_abi::host::REFUSED.into()),
+    })
 }
 
 /// What a refusal becomes.
@@ -440,8 +463,8 @@ fn finish(s: &Shared<'_>, gives: Gives, json: bool, reply: &[u8]) -> Result<Valu
 
 /// A list of records comes in as many pieces as it needs.
 fn records(s: &Shared<'_>, d: &Declared, call: Call, args: &[Value]) -> Result<Value, VmError> {
-    if !permitted(s, call, "")? {
-        return refused(s, d.gives, hand_rune_abi::host::REFUSED);
+    if let Some(why) = forbidden(s, call)? {
+        return refused(s, d.gives, &why);
     }
     let sent = arguments(d, args)?;
     let mut all = rune::alloc::Vec::new();
@@ -490,10 +513,8 @@ async fn wait_for(call: Call, gives: Gives, json: bool, sent: Vec<u8>) -> Result
         let known = p != Permission::Http && env::shared(|s| s.granted.get().has(p)).unwrap_or(false);
         if !known {
             let what = if p == Permission::Http { Reader::new(&sent).string().unwrap_or("") } else { "" };
-            let number = env::shared(|s| {
-                s.send(Call::Permit, true, 2, |w| _ = w.item(Item::Int(p as i64)).item(Item::Text(what)))
-            })
-            .ok_or_else(none)??;
+            let number =
+                env::shared(|s| s.send(Call::Permit, true, 3, |w| ask_for(w, p, what, call))).ok_or_else(none)??;
             let reply = answer(number).await;
             let r = &mut Reader::new(&reply);
             match (r.item(), r.item()) {

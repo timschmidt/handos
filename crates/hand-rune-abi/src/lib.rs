@@ -31,7 +31,7 @@ pub mod view;
 
 /// The version of everything here: the upper half changes when an old partner
 /// would misunderstand, the lower half when something is added.
-pub const VERSION: u32 = 2 << 16;
+pub const VERSION: u32 = 3 << 16;
 
 /// Whether this code can work with a partner of that version. The other may
 /// know more functions than this one: unknown calls are refused one by one.

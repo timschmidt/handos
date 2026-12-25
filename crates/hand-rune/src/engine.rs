@@ -96,6 +96,8 @@ pub(crate) struct Shared<'a> {
     pub port: &'a dyn Port,
     pub hours24: bool,
     pub granted: Cell<Permissions>,
+    /// Functions without a result that HandOS has done, a bit for each number.
+    pub can: Cell<u128>,
     run: u32,
     out: RefCell<Vec<u8>>,
     inbox: RefCell<Vec<u8>>,
@@ -139,6 +141,7 @@ impl<'a> Shared<'a> {
             port,
             hours24: run.hours24,
             granted: Cell::default(),
+            can: Cell::new(0),
             run: run.run,
             out: RefCell::new(vec![0; MESSAGE_MAX]),
             inbox: RefCell::new(vec![0; MESSAGE_MAX]),
@@ -1017,8 +1020,11 @@ impl Engine<'_> {
             Poll::Ready(Ok(_)) => None,
             Poll::Ready(Err(e)) => Some(e),
         };
-        if let Some(why) = self.s.refusal.borrow_mut().take()
+        let refusal = self.s.refusal.borrow_mut().take();
+        // In the console it is an error like any other: nothing can be shown.
+        if let Some(why) = refusal
             && self.s.halted.get().is_none()
+            && !self.s.only_reads
         {
             self.toast(&why);
             return Ok(Some(value::unit()));

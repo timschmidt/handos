@@ -8,7 +8,7 @@
 //! test. Inside a screen of the shell, [`AppView::pass`] is one pass over the
 //! page and what lies on it.
 
-use crate::calls::Permission;
+use crate::calls::{Permission, Permissions};
 use crate::host::{Asked, Origin, Phase, Services, Session};
 use crate::icons;
 use crate::msg::Act;
@@ -862,10 +862,8 @@ impl AppView {
                 ui.dialog(&d, &[no.enter(), Button::new(verb)], |_, _| {})
             }
             Asked::Permit { permission, what } => {
-                let mut body: Str<160> = permission_text(*permission, what);
-                if *permission == Permission::Gps && !s.uses().has(Permission::Http) {
-                    body.push_str(" It does not ask for the network.");
-                }
+                let foreign = s.origin() != Some(Origin::Own);
+                let body = question_text(*permission, what, s.uses(), foreign);
                 let head: Str<32> = text!("{} asks", self.name);
                 let icon = if *permission == Permission::Gps { &pictures::LOCATE } else { &pictures::LOCK };
                 let d = Dialog { head: &head, body: &body, icon: Some(icon), ..Dialog::default() };
@@ -1015,6 +1013,26 @@ pub fn permission_text(p: Permission, what: &str) -> Str<160> {
     text!("May it {words}?")
 }
 
+/// The whole question, with what the owner should know for the answer.
+fn question_text(p: Permission, what: &str, uses: Permissions, foreign: bool) -> Str<240> {
+    use Permission::*;
+    let mut body: Str<240> = Str::from(&*permission_text(p, what));
+    if p == Gps && !uses.has(Http) {
+        body.push_str(" It does not ask for the network.");
+    }
+    if foreign {
+        body.push_str(" This app is from someone else.");
+        body.push_str(match p {
+            CalendarRead | CalendarChange => " Private events stay hidden.",
+            ContactsRead | ContactsChange => " Private contacts stay hidden.",
+            TasksRead | TasksChange => " Private tasks stay hidden.",
+            NotesRead | NotesChange => " Private notes stay hidden.",
+            _ => "",
+        });
+    }
+    body
+}
+
 /// A list of values in the lower right corner. `Some(None)` closes it.
 fn pick(ui: &mut Ui<'_>, values: Texts<'_>, st: &mut ListState) -> Option<Option<u16>> {
     let rows = (values.len() as i32).clamp(1, 9);
@@ -1037,4 +1055,28 @@ fn pick(ui: &mut Ui<'_>, values: Texts<'_>, st: &mut ListState) -> Option<Option
         return Some(None);
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use super::*;
+
+    /// Nothing of a question is cut off, in the text and on the screen.
+    #[test]
+    fn questions_fit() {
+        let host = "w".repeat(64);
+        for p in Permission::ALL {
+            let what = if p == Permission::Http { &host[..] } else { "" };
+            let own = question_text(p, what, Permissions::default(), false);
+            let foreign = question_text(p, what, Permissions::default(), true);
+            assert!(!own.contains("someone else"));
+            assert!(foreign.starts_with(&*own) && foreign.contains(" This app is from someone else."), "{foreign}");
+            assert!(foreign.ends_with('.') && foreign.contains(what), "{foreign}");
+            let record = p.name().ends_with("-read") || p.name().ends_with("-change");
+            assert_eq!(foreign.contains(" Private "), record, "{foreign}");
+            // 240 high at least, less the head and the buttons.
+            assert!(UI.lines(&foreign, 288 - 48).count() <= 10 && UI.lines(&foreign, 216 - 48).count() <= 10);
+        }
+    }
 }

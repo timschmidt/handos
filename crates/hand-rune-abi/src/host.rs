@@ -205,6 +205,14 @@ pub trait Services {
     /// again.
     fn ended(&mut self, origin: Origin);
 
+    /// Whether this HandOS can do that at all. If not, the app gets the
+    /// refusal [`CANNOT`], and the owner is not asked for a permission that
+    /// would be of no use. Every HandOS can do [`Call::UiToast`], which shows
+    /// such refusals. The answer stays the same while an app runs.
+    fn can(&self, _call: Call) -> bool {
+        true
+    }
+
     /// What the owner decided for this app before; `None` if never asked.
     /// `what` is the host for [`Permission::Http`], else empty.
     fn allowed(&self, p: Permission, what: &str) -> Option<bool>;
@@ -552,6 +560,10 @@ impl<'b> Session<'b> {
 
     /// Sends a reply. One that is too long becomes an error.
     fn reply(&mut self, number: u32, f: impl FnOnce(&mut Writer<'_>)) -> bool {
+        // Rune does not wait for one.
+        if number == 0 {
+            return true;
+        }
         let mut w = Writer::new(self.outbox);
         w.u32(self.run).u32(number);
         let start = w.at();
@@ -705,6 +717,17 @@ impl<'b> Session<'b> {
             self.reply(head.number, |w| _ = w.refusal("This HandOS does not have that function"));
             return Some(false);
         };
+        // In the console, what changes something is refused for that reason.
+        let asked = !matches!(call, Call::UiToast | Call::Permit) && (call.only_reads() || !self.only_reads);
+        if asked && !s.can(call) {
+            if head.number > 0 {
+                self.reply(head.number, |w| _ = w.refusal(CANNOT));
+                return Some(false);
+            }
+            // Rune does not wait for an answer, but somebody should know.
+            self.toast = Some(CANNOT.into());
+            return Some(true);
+        }
         match self.perform(call, head.number, r, s) {
             Some(Done::Seen) => return Some(true),
             Some(Done::Unseen) => {}
@@ -915,10 +938,12 @@ impl<'b> Session<'b> {
                     left -= i64::from(*t);
                 }
                 s.buzz(&times[..usize::from(n).min(times.len())]);
+                fine(self);
             }
             Call::SoundBeep => {
                 let hertz = r.int()?.clamp(20, 20_000) as u16;
                 s.beep(hertz, r.int()?.clamp(0, 5000) as u16);
+                fine(self);
             }
             Call::SoundPlay => {
                 let name = r.string()?;
@@ -947,8 +972,14 @@ impl<'b> Session<'b> {
                 self.toast = Some(r.string()?.into());
                 return Some(Done::Seen);
             }
-            Call::UiBanner => s.banner(r.string()?),
-            Call::UiBadge => s.badge(r.int()?.clamp(0, 999) as u16),
+            Call::UiBanner => {
+                s.banner(r.string()?);
+                fine(self);
+            }
+            Call::UiBadge => {
+                s.badge(r.int()?.clamp(0, 999) as u16);
+                fine(self);
+            }
             Call::NavApp => {
                 let done = if s.open_app(r.string()?) { Ok(()) } else { Err("There is no app of that name".into()) };
                 result(self, done);
@@ -982,6 +1013,15 @@ impl<'b> Session<'b> {
                 return Some(Done::Unseen);
             };
             what = host;
+        }
+        // Which function wants it; Rune says so since 3.0.
+        let can = match r.int().and_then(|n| Call::from_number(n.try_into().ok()?)) {
+            Some(call) if call.asks() == Some(p) => s.can(call),
+            _ => Call::ALL.iter().any(|c| c.asks() == Some(p) && s.can(*c)),
+        };
+        if !can {
+            self.reply(number, |w| _ = w.refusal(CANNOT));
+            return Some(Done::Unseen);
         }
         let known = if self.uses.has(p) { s.allowed(p, what) } else { Some(false) };
         match known {
@@ -1045,6 +1085,8 @@ enum Done {
 /// For [`Purpose::Line`].
 pub const ONLY_READS: &str = "Here, nothing can be changed or shown";
 
+/// The refusal of a function that this HandOS does not have yet.
+pub const CANNOT: &str = "This HandOS cannot do this yet";
 /// What an app is told when the owner refuses.
 pub const REFUSED: &str = "This is not allowed for the app; see its page in Settings";
 
