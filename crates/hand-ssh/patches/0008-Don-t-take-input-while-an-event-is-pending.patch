@@ -1,0 +1,66 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HandOS <handos@invalid>
+Date: Fri, 25 Dec 2026 00:13:26 -0500
+Subject: [PATCH 8/8] Don't take input while an event is pending
+
+Events that don't come from a packet, such as SessionOpened, left the
+runner ready for input. A packet given to it before the next progress()
+was then dropped with the event.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/runner.rs   |  6 ++++++
+ tests/client.rs | 26 ++++++++++++++++++++++++++
+ 2 files changed, 32 insertions(+)
+
+diff --git a/src/runner.rs b/src/runner.rs
+index 5ea2479..c4a0530 100644
+--- a/src/runner.rs
++++ b/src/runner.rs
+@@ -478,6 +478,12 @@ impl<'a, CS: CliServ> Runner<'a, CS> {
+             return true;
+         }
+ 
++        // Some events don't come from a packet. Completing the event would
++        // drop a packet that arrived since.
++        if self.resume_event.is_event() {
++            return false;
++        }
++
+         // During KEX, let the output queue drain before accepting packets,
+         // so we can be sure not to hit NoRoom.
+         // kexdhinit/kexdhreply packets can be large.
+diff --git a/tests/client.rs b/tests/client.rs
+index 9e2ce3f..9ba5630 100644
+--- a/tests/client.rs
++++ b/tests/client.rs
+@@ -283,3 +283,29 @@ fn application_random_can_fail() {
+     }
+     assert!(matches!(r, Err(sunset::Error::Custom { msg: "not today" })));
+ }
++
++/// Input may be given to a runner at any time, also between an event and the
++/// next `progress()`.
++#[test]
++fn input_right_after_an_event() {
++    let mut p = Pair::new();
++    assert!(p.run("CliEvent(Authenticated)"));
++    let ch = p.cli.open_client_session().unwrap();
++    // The confirmation stays at the server
++    while p.serv_chans.is_empty() {
++        p.cli_progress();
++        pump(&mut p.cli, &mut p.serv, &mut p.wires[0]);
++        p.serv_progress();
++    }
++    let c = &p.serv_chans[0];
++    assert_eq!(p.serv.write_channel(c, ChanData::Normal, b"early").unwrap(), 5);
++    let mut buf = [0; 10];
++    let mut got = 0;
++    for _ in 0..20 {
++        // Everything that is possible, after each single step
++        while pump(&mut p.serv, &mut p.cli, &mut p.wires[1]) {}
++        p.cli_progress();
++        got += p.cli.read_channel(&ch, ChanData::Normal, &mut buf).unwrap();
++    }
++    assert_eq!(&buf[..got], b"early");
++}

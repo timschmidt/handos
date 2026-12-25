@@ -1,0 +1,138 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HandOS <handos@invalid>
+Date: Fri, 25 Dec 2026 00:13:26 -0500
+Subject: [PATCH 5/8] Send pty modes
+
+Pty::modes was accepted but not sent. A client needs it to say what its
+backspace key sends, and that it is UTF-8.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ changelog.md     |  2 ++
+ src/channel.rs   | 44 ++++++++++++++++++++++++++++++++++++++++++--
+ src/lib.rs       |  2 +-
+ src/termmodes.rs |  2 ++
+ 4 files changed, 47 insertions(+), 3 deletions(-)
+
+diff --git a/changelog.md b/changelog.md
+index eaf8db0..ce6c0d3 100644
+--- a/changelog.md
++++ b/changelog.md
+@@ -26,6 +26,8 @@
+ - `Runner::open_direct_tcpip()` opens a TCP connection from the server,
+   as used for jump hosts.
+ 
++- `Pty::modes` are sent to the server. They were ignored.
++
+ - Client keyboard-interactive authentication, see
+   `Runner::enable_interactive()`.
+ 
+diff --git a/src/channel.rs b/src/channel.rs
+index 96a4579..421cfbd 100644
+--- a/src/channel.rs
++++ b/src/channel.rs
+@@ -696,6 +696,20 @@ pub struct Pty {
+     pub modes: Vec<ModePair, { termmodes::NUM_MODES }>,
+ }
+ 
++impl Pty {
++    /// RFC4254 section 8: an opcode and u32 for each mode, then TTY_OP_END.
++    fn encode_modes(&self) -> Vec<u8, { termmodes::NUM_MODES * 5 + 1 }> {
++        let mut v = Vec::new();
++        for m in &self.modes {
++            // OK unwraps, has capacity for the most modes
++            v.push(m.opcode).unwrap();
++            v.extend_from_slice(&m.arg.to_be_bytes()).unwrap();
++        }
++        v.push(termmodes::TTY_OP_END).unwrap();
++        v
++    }
++}
++
+ impl TryFrom<&packets::PtyReq<'_>> for Pty {
+     type Error = Error;
+     fn try_from(p: &packets::PtyReq) -> Result<Self, Self::Error> {
+@@ -713,6 +727,7 @@ impl TryFrom<&packets::PtyReq<'_>> for Pty {
+         })
+     }
+ }
++
+ /// Like a `packets::ChannelReqType` but with storage.
+ /// Lifetime-free variants have the packet part directly.
+ #[derive(Debug)]
+@@ -737,10 +752,11 @@ impl Req<'_> {
+         s: &mut TrafSend,
+     ) -> Result<()> {
+         let t;
++        let modes;
+         let req = match self {
+             Req::Shell => ChannelReqType::Shell,
+             Req::Pty(pty) => {
+-                debug!("TODO implement pty modes");
++                modes = pty.encode_modes();
+                 t = pty.term;
+                 ChannelReqType::Pty(packets::PtyReq {
+                     term: TextString(t.as_bytes()),
+@@ -748,7 +764,7 @@ impl Req<'_> {
+                     rows: pty.rows,
+                     width: pty.width,
+                     height: pty.height,
+-                    modes: BinString(&[]),
++                    modes: BinString(&modes),
+                 })
+             }
+             Req::Exec(cmd) => {
+@@ -1373,3 +1389,27 @@ impl<'g> CliSessionExit<'g> {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn pty_modes() {
++        let mut pty = Pty {
++            term: "xterm".try_into().unwrap(),
++            cols: 80,
++            rows: 24,
++            width: 0,
++            height: 0,
++            modes: Vec::new(),
++        };
++        assert_eq!(pty.encode_modes(), [0]);
++        // VERASE is ^H, IUTF8 on
++        pty.modes.push(ModePair { opcode: 3, arg: 8 }).unwrap();
++        pty.modes.push(ModePair { opcode: 42, arg: 1 }).unwrap();
++        assert_eq!(pty.encode_modes(), [3, 0, 0, 0, 8, 42, 0, 0, 0, 1, 0]);
++        while pty.modes.push(ModePair { opcode: 1, arg: 3 }).is_ok() {}
++        assert_eq!(pty.encode_modes().len(), termmodes::NUM_MODES * 5 + 1);
++    }
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index 17e5b1f..27694c7 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -58,7 +58,7 @@ pub use sshwire::TextString;
+ 
+ pub use auth::AuthSigMsg;
+ pub use channel::{ChanData, ChanNum, CliSessionExit, CliSessionOpener};
+-pub use channel::{ChanOpened, Pty, SessionCommand};
++pub use channel::{ChanOpened, ModePair, Pty, SessionCommand};
+ pub use error::{Error, Result};
+ pub use packets::{PubKey, Signature, WinChange};
+ pub use sign::{KeyType, OwnedSig, SignKey};
+diff --git a/src/termmodes.rs b/src/termmodes.rs
+index 1212ccf..a59997f 100644
+--- a/src/termmodes.rs
++++ b/src/termmodes.rs
+@@ -1,6 +1,8 @@
+ // TODO
+ pub const NUM_MODES: usize = 57;
+ 
++pub const TTY_OP_END: u8 = 0;
++
+ // Codes from rfc4254. IUTF8 from rfc8160
+ /*
+ 0     TTY_OP_END  Indicates end of options.

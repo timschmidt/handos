@@ -1,0 +1,10 @@
+# a comment
+
+plain.example,192.0.2.7 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGRi9dfvabY0Buyau+igM7JhyEPIlsZu0PKb0R9YY0Pr with a comment
+[port.example]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGRi9dfvabY0Buyau+igM7JhyEPIlsZu0PKb0R9YY0Pr
+*.wild.example,!not.wild.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGRi9dfvabY0Buyau+igM7JhyEPIlsZu0PKb0R9YY0Pr
+@revoked bad.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGRi9dfvabY0Buyau+igM7JhyEPIlsZu0PKb0R9YY0Pr
+@cert-authority *.ca.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGRi9dfvabY0Buyau+igM7JhyEPIlsZu0PKb0R9YY0Pr
+hashed.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGRi9dfvabY0Buyau+igM7JhyEPIlsZu0PKb0R9YY0Pr
+[hashed.example]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGRi9dfvabY0Buyau+igM7JhyEPIlsZu0PKb0R9YY0Pr
+ec.example ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBD4qNdPcVFXG7m45Jno/WzMOsQSRhq4F64Vebx02J6HL6s+Wv9TDIXgZNchXTCnVmE0NbOSp8yt63RI+RP0AQgA=

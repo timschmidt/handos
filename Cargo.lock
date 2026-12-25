@@ -689,6 +689,7 @@ dependencies = [
 name = "hand-apps"
 version = "0.1.0"
 dependencies = [
+ "hand-map",
  "hand-ui",
  "libm",
  "png",
@@ -702,6 +703,19 @@ dependencies = [
  "hand-stream",
  "hand-testkit",
  "md-5",
+]
+
+[[package]]
+name = "hand-board"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "embedded-hal",
+ "embedded-hal-async",
+ "embedded-io-async",
+ "hand-testkit",
+ "hand-ui",
+ "proptest",
 ]
 
 [[package]]
@@ -735,6 +749,7 @@ name = "hand-games"
 version = "0.1.0"
 dependencies = [
  "hand-testkit",
+ "hand-ui",
  "proptest",
 ]
 
@@ -861,7 +876,11 @@ dependencies = [
 name = "hand-sim"
 version = "0.1.0"
 dependencies = [
+ "embedded-storage-async",
  "hand-apps",
+ "hand-map",
+ "hand-pim",
+ "hand-system",
  "hand-ui",
  "minifb",
  "png",
@@ -904,6 +923,19 @@ name = "hand-stream"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "hand-system"
+version = "0.1.0"
+dependencies = [
+ "embedded-storage-async",
+ "hand-apps",
+ "hand-map",
+ "hand-pim",
+ "hand-sim",
+ "hand-ui",
+ "zeroize",
 ]
 
 [[package]]

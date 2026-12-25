@@ -1,0 +1,383 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HandOS <handos@invalid>
+Date: Fri, 25 Dec 2026 00:13:26 -0500
+Subject: [PATCH 6/8] Add larger windows, keepalive and pending_event()
+
+A window of 1000 bytes limits a transfer to 1000 bytes per round trip.
+Runner::set_channel_window() makes it configurable. An application may
+also give the window back itself, to keep received data in a buffer of its
+own so that a slow reader never blocks the connection.
+
+Runner::send_keepalive() asks for an answer to find dead connections.
+
+Runner::pending_event() returns an unanswered event again. An event
+borrows the Runner, so it couldn't be kept while asking a person.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ changelog.md    |  7 +++++
+ src/channel.rs  | 51 +++++++++++++++++++++++++++++--------
+ src/encrypt.rs  |  5 ++++
+ src/packets.rs  |  2 ++
+ src/runner.rs   | 68 +++++++++++++++++++++++++++++++++++++++++++++++++
+ src/sshnames.rs |  3 +++
+ src/traffic.rs  |  8 ++++++
+ tests/client.rs | 64 ++++++++++++++++++++++++++++++++++++++++++++++
+ 8 files changed, 197 insertions(+), 11 deletions(-)
+
+diff --git a/changelog.md b/changelog.md
+index ce6c0d3..b1b5298 100644
+--- a/changelog.md
++++ b/changelog.md
+@@ -26,6 +26,13 @@
+ - `Runner::open_direct_tcpip()` opens a TCP connection from the server,
+   as used for jump hosts.
+ 
++- `Runner::set_channel_window()` for windows larger than 1000 bytes, and
++  `Runner::channel_consumed()` to buffer received data elsewhere.
++
++- `Runner::send_keepalive()`
++
++- `Runner::pending_event()` returns an unanswered event again.
++
+ - `Pty::modes` are sent to the server. They were ignored.
+ 
+ - Client keyboard-interactive authentication, see
+diff --git a/src/channel.rs b/src/channel.rs
+index 421cfbd..c907ba8 100644
+--- a/src/channel.rs
++++ b/src/channel.rs
+@@ -27,11 +27,28 @@ use traffic::TrafSend;
+ pub(crate) struct Channels {
+     ch: [Option<Channel>; config::MAX_CHANNELS],
+     is_client: bool,
++    /// Receive window and largest packet for new channels
++    window: usize,
++    max_packet: usize,
++    /// The application gives back window with `consumed()`
++    manual_window: bool,
+ }
+ 
+ impl Channels {
+     pub fn new(is_client: bool) -> Self {
+-        Channels { ch: Default::default(), is_client }
++        Channels {
++            ch: Default::default(),
++            is_client,
++            window: config::DEFAULT_WINDOW,
++            max_packet: config::DEFAULT_MAX_PACKET,
++            manual_window: false,
++        }
++    }
++
++    pub fn set_window(&mut self, window: usize, max_packet: usize, manual: bool) {
++        self.window = window;
++        self.max_packet = max_packet;
++        self.manual_window = manual;
+     }
+ 
+     pub fn open<'b>(
+@@ -40,7 +57,7 @@ impl Channels {
+     ) -> Result<(ChanNum, Packet<'b>)> {
+         let num = self.unused_chan()?;
+ 
+-        let chan = Channel::new(num, (&ty).into());
++        let chan = self.new_chan(num, (&ty).into());
+         let p = packets::ChannelOpen {
+             sender_num: num.0,
+             initial_window: chan.recv.window as u32,
+@@ -161,10 +178,14 @@ impl Channels {
+             .ok_or(Error::NoChannels)
+     }
+ 
++    fn new_chan(&self, num: ChanNum, ty: ChanType) -> Channel {
++        Channel::new(num, ty, self.window, self.max_packet)
++    }
++
+     /// Creates a new channel in InOpen state.
+     fn reserve_chan(&mut self, co: &ChannelOpen) -> Result<&mut Channel> {
+         let num = self.unused_chan()?;
+-        let mut chan = Channel::new(num, (&co.ty).into());
++        let mut chan = self.new_chan(num, (&co.ty).into());
+         chan.send = Some(ChanDir {
+             num: co.sender_num,
+             max_packet: co.max_packet as usize,
+@@ -227,6 +248,19 @@ impl Channels {
+         num: ChanNum,
+         len: usize,
+         s: &mut TrafSend,
++    ) -> Result<()> {
++        if self.manual_window {
++            return Ok(());
++        }
++        self.consumed(num, len, s)
++    }
++
++    /// Let the peer send `len` more bytes.
++    pub(crate) fn consumed(
++        &mut self,
++        num: ChanNum,
++        len: usize,
++        s: &mut TrafSend,
+     ) -> Result<()> {
+         let ch = self.get_mut(num)?;
+         ch.finished_input(len);
+@@ -869,21 +903,16 @@ pub(crate) struct Channel {
+ }
+ 
+ impl Channel {
+-    fn new(num: ChanNum, ty: ChanType) -> Self {
++    fn new(num: ChanNum, ty: ChanType, window: usize, max_packet: usize) -> Self {
+         Channel {
+             ty,
+             state: ChanState::Opening,
+             sent_close: false,
+             sent_eof: false,
+-            recv: ChanDir {
+-                num: num.0,
+-                // TODO these should depend on SSH rx buffer size minus overhead
+-                max_packet: config::DEFAULT_MAX_PACKET,
+-                window: config::DEFAULT_WINDOW,
+-            },
++            recv: ChanDir { num: num.0, max_packet, window },
+             send: None,
+             pending_adjust: 0,
+-            full_window: config::DEFAULT_WINDOW,
++            full_window: window,
+             open_confirmed: false,
+             replies_due: 0,
+             app_done: false,
+diff --git a/src/encrypt.rs b/src/encrypt.rs
+index a9433b7..bb46bc7 100644
+--- a/src/encrypt.rs
++++ b/src/encrypt.rs
+@@ -33,6 +33,11 @@ const SSH_MIN_BLOCK: usize = 8;
+ pub const SSH_LENGTH_SIZE: usize = 4;
+ pub const SSH_PAYLOAD_START: usize = SSH_LENGTH_SIZE + 1;
+ 
++/// The most a packet can be larger than its payload, if the peer
++/// pads no more than necessary. Length, padding up to a 16 byte block,
++/// at least 4 bytes, and a 32 byte MAC.
++pub const MAX_OVERHEAD: usize = SSH_PAYLOAD_START + 16 + SSH_MIN_PADLEN + 32;
++
+ // TODO: should calculate/check these somehow
+ /// Largest is aes256ctr
+ const MAX_IV_LEN: usize = 32;
+diff --git a/src/packets.rs b/src/packets.rs
+index 00fc47d..bb0756b 100644
+--- a/src/packets.rs
++++ b/src/packets.rs
+@@ -926,6 +926,8 @@ pub enum GlobalRequestMethod<'a> {
+     // TcpipForward(TcipForward<'a>),
+     // #[sshwire(variant = "cancel-tcpip-forward")]
+     // CancelTcpipForward(CancelTcpipForward<'a>),
++    #[sshwire(variant = SSH_REQUEST_KEEPALIVE)]
++    Keepalive,
+     #[sshwire(unknown)]
+     Unknown(Unknown<'a>),
+ }
+diff --git a/src/runner.rs b/src/runner.rs
+index 925830d..cbbaff9 100644
+--- a/src/runner.rs
++++ b/src/runner.rs
+@@ -579,6 +579,74 @@ impl<'a, CS: CliServ> Runner<'a, CS> {
+         self.wake();
+     }
+ 
++    /// Set the receive window and packet size of channels opened from now on.
++    ///
++    /// `window` is how much a peer may send before the application has read
++    /// it. A larger one is needed for throughput on slow links, the
++    /// default is only [`config::DEFAULT_WINDOW`]. `max_packet` is the most in
++    /// one packet, and must fit in the input buffer.
++    ///
++    /// With `manual`, reading from a channel doesn't let the peer send
++    /// more. The application calls [`channel_consumed()`][Self::channel_consumed].
++    /// It can then move data to a buffer of its own that is as large as
++    /// `window`, so that other traffic never waits for a slow reader.
++    pub fn set_channel_window(
++        &mut self,
++        window: usize,
++        max_packet: usize,
++        manual: bool,
++    ) -> Result<()> {
++        if max_packet == 0
++            || max_packet > self.traf_in.max_channel_data()
++            || window < max_packet
++            || u32::try_from(window).is_err()
++        {
++            return error::BadUsage.fail();
++        }
++        self.conn.channels.set_window(window, max_packet, manual);
++        Ok(())
++    }
++
++    /// Let the peer send `len` more bytes to a channel.
++    ///
++    /// Only for use with a manual [`set_channel_window()`][Self::set_channel_window].
++    pub fn channel_consumed(&mut self, chan: &ChanHandle, len: usize) -> Result<()> {
++        let mut s = self.traf_out.sender(&mut self.keys);
++        self.conn.channels.consumed(chan.0, len, &mut s)?;
++        self.wake();
++        Ok(())
++    }
++
++    /// Ask the peer for a sign of life.
++    ///
++    /// Any implementation will answer, if only with a failure. The
++    /// answer isn't reported, the application can notice that there was input.
++    ///
++    /// May fail with `BusySend`, in which case there is other traffic waiting.
++    /// Only call after authentication.
++    pub fn send_keepalive(&mut self) -> Result<()> {
++        let mut s = self.traf_out.sender(&mut self.keys);
++        s.send(packets::GlobalRequest {
++            want_reply: true,
++            req: packets::GlobalRequestMethod::Keepalive,
++        })?;
++        self.wake();
++        Ok(())
++    }
++
++    /// Returns the latest event again, if it still needs a response.
++    ///
++    /// [`progress()`][Self::progress] fails while a response is outstanding.
++    /// This lets an application drop an event that it can't respond to straight
++    /// away, for example to ask a person, and then get it back.
++    pub fn pending_event(&mut self) -> Result<Event<'_, 'a>> {
++        if !self.resume_event.needs_resume() {
++            return Ok(Event::None);
++        }
++        let ev = self.resume_event.clone();
++        CS::dispatch_into_event(self, ev)
++    }
++
+     /// Send data from this application out the wire.
+     ///
+     /// Returns `Ok(len)` consumed, `Err(Error::ChannelEOF)` on EOF,
+diff --git a/src/sshnames.rs b/src/sshnames.rs
+index fb0bf4b..7d5dc44 100644
+--- a/src/sshnames.rs
++++ b/src/sshnames.rs
+@@ -73,6 +73,9 @@ pub const SSH_AUTHMETHOD_PUBLICKEY: &str = "publickey";
+ /// [RFC4256](https://tools.ietf.org/html/rfc4256)
+ pub const SSH_AUTHMETHOD_INTERACTIVE: &str = "keyboard-interactive";
+ 
++/// Sent by OpenSSH to find out whether the peer is still there. Any answer will do.
++pub const SSH_REQUEST_KEEPALIVE: &str = "keepalive@openssh.com";
++
+ /// [RFC4254](https://tools.ietf.org/html/rfc4254)
+ pub const SSH_EXTENDED_DATA_STDERR: u32 = 1;
+ 
+diff --git a/src/traffic.rs b/src/traffic.rs
+index 188a056..a19b26e 100644
+--- a/src/traffic.rs
++++ b/src/traffic.rs
+@@ -132,6 +132,14 @@ impl<'a> TrafIn<'a> {
+         }
+     }
+ 
++    /// The largest channel data that fits, with any cipher.
++    pub fn max_channel_data(&self) -> usize {
++        // Extended data has the larger header
++        self.buf
++            .len()
++            .saturating_sub(encrypt::MAX_OVERHEAD + ChanData::Stderr.packet_offset())
++    }
++
+     /// Returns the number of bytes consumed.
+     pub fn input(
+         &mut self,
+diff --git a/tests/client.rs b/tests/client.rs
+index c5cab5b..201d188 100644
+--- a/tests/client.rs
++++ b/tests/client.rs
+@@ -18,6 +18,8 @@ struct Pair {
+     events: Vec<String>,
+     replies: Vec<(ChanNum, bool)>,
+     refused: Vec<(ChanNum, Option<ChanFail>)>,
++    /// Drop password requests, answer them later
++    dawdle: bool,
+ }
+ 
+ impl Pair {
+@@ -31,6 +33,7 @@ impl Pair {
+             events: Vec::new(),
+             replies: Vec::new(),
+             refused: Vec::new(),
++            dawdle: false,
+         }
+     }
+ 
+@@ -66,6 +69,7 @@ impl Pair {
+             CliEvent::Hostkey(h) => h.accept().unwrap(),
+             CliEvent::Username(u) => u.username("user").unwrap(),
+             CliEvent::Pubkey(p) => p.skip().unwrap(),
++            CliEvent::Password(_) if self.dawdle => (),
+             CliEvent::Password(p) => p.password("secret").unwrap(),
+             CliEvent::SessionOpened(mut o) => {
+                 o.want_replies();
+@@ -193,3 +197,63 @@ fn refused_channel() {
+         p.cli.channel_done(ch).unwrap();
+     }
+ }
++
++#[test]
++fn manual_window() {
++    const WINDOW: usize = 5000;
++    let mut p = Pair::new();
++    p.cli.set_channel_window(WINDOW, 100_000, true).unwrap_err();
++    p.cli.set_channel_window(1000, 2000, true).unwrap_err();
++    p.cli.set_channel_window(WINDOW, 2000, true).unwrap();
++    let ch = p.session();
++
++    // Reading alone doesn't let the server send more
++    let mut buf = [0; 3000];
++    let mut got = 0;
++    for _ in 0..20 {
++        let c = &p.serv_chans[0];
++        let l = p.serv.write_channel(c, ChanData::Normal, &[1; 3000]).unwrap();
++        assert!(l <= 2000);
++        p.run("");
++        got += p.cli.read_channel(&ch, ChanData::Normal, &mut buf).unwrap();
++        p.run("");
++    }
++    assert_eq!(got, WINDOW);
++    p.cli.channel_consumed(&ch, 4000).unwrap();
++    p.run("");
++    let c = &p.serv_chans[0];
++    let ready = p.serv.write_channel_ready(c, ChanData::Normal).unwrap();
++    assert_eq!(ready, Some(2000));
++}
++
++#[test]
++fn keepalive_is_answered() {
++    let mut p = Pair::new();
++    let _ch = p.session();
++    assert!(!p.cli.is_output_pending());
++    p.cli.send_keepalive().unwrap();
++    assert!(p.cli.is_output_pending());
++    pump(&mut p.cli, &mut p.serv, &mut p.wires[0]);
++    p.serv_progress();
++    assert!(p.serv.is_output_pending());
++    p.run("");
++}
++
++#[test]
++fn late_answer() {
++    let mut p = Pair::new();
++    p.dawdle = true;
++    assert!(matches!(p.cli.pending_event().unwrap(), Event::None));
++    assert!(p.run("CliEvent(Password)"));
++    for _ in 0..2 {
++        // Asking again changes nothing
++        let ev = p.cli.pending_event().unwrap();
++        assert!(matches!(ev, Event::Cli(CliEvent::Password(_))));
++    }
++    let Event::Cli(CliEvent::Password(r)) = p.cli.pending_event().unwrap() else {
++        panic!()
++    };
++    r.password("secret").unwrap();
++    assert!(matches!(p.cli.pending_event().unwrap(), Event::None));
++    assert!(p.run("CliEvent(Authenticated)"));
++}

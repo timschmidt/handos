@@ -1,0 +1,266 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HandOS <handos@invalid>
+Date: Fri, 25 Dec 2026 00:13:25 -0500
+Subject: [PATCH 2/8] Return only the data length to the channel window
+
+The packet header was counted too, so each received packet let the peer
+send 14 bytes (stderr: 18) more than the window allows.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/traffic.rs  |  27 +++++----
+ tests/client.rs | 156 ++++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 173 insertions(+), 10 deletions(-)
+ create mode 100644 tests/client.rs
+
+diff --git a/src/traffic.rs b/src/traffic.rs
+index adad8cc..188a056 100644
+--- a/src/traffic.rs
++++ b/src/traffic.rs
+@@ -103,8 +103,10 @@ enum RxState {
+         dt: ChanData,
+         /// read index of channel data. should transition to Idle once `idx==len`
+         idx: usize,
+-        /// length of channel data
++        /// end of channel data in the buffer
+         len: usize,
++        /// length of the channel data alone, to give back to the window
++        data_len: usize,
+     },
+ }
+ 
+@@ -263,7 +265,7 @@ impl<'a> TrafIn<'a> {
+     /// Returns `(channel, dt, length)`
+     pub fn read_channel_ready(&self) -> Option<(ChanNum, ChanData, usize)> {
+         match self.state {
+-            RxState::InChannelData { chan, dt, idx, len } => {
++            RxState::InChannelData { chan, dt, idx, len, .. } => {
+                 debug_assert!(len > idx);
+                 let rem = len - idx;
+                 Some((chan, dt, rem))
+@@ -285,6 +287,7 @@ impl<'a> TrafIn<'a> {
+                     dt: di.dt,
+                     idx,
+                     len: idx + di.len.get(),
++                    data_len: di.len.get(),
+                 };
+                 Ok((di.num, di.dt))
+             }
+@@ -301,9 +304,13 @@ impl<'a> TrafIn<'a> {
+         buf: &mut [u8],
+     ) -> (usize, Option<usize>) {
+         match self.state {
+-            RxState::InChannelData { chan: c, dt: e, ref mut idx, len }
+-                if (c, e) == (chan, dt) =>
+-            {
++            RxState::InChannelData {
++                chan: c,
++                dt: e,
++                ref mut idx,
++                len,
++                data_len,
++            } if (c, e) == (chan, dt) => {
+                 debug_assert!(len > *idx);
+                 let wlen = (len - *idx).min(buf.len());
+                 buf[..wlen].copy_from_slice(&self.buf[*idx..*idx + wlen]);
+@@ -312,7 +319,7 @@ impl<'a> TrafIn<'a> {
+                 if *idx == len {
+                     // all done.
+                     self.state = RxState::Idle;
+-                    (wlen, Some(len))
++                    (wlen, Some(data_len))
+                 } else {
+                     (wlen, None)
+                 }
+@@ -328,7 +335,7 @@ impl<'a> TrafIn<'a> {
+         buf: &mut [u8],
+     ) -> (usize, Option<usize>, ChanData) {
+         match self.state {
+-            RxState::InChannelData { chan: c, dt, ref mut idx, len }
++            RxState::InChannelData { chan: c, dt, ref mut idx, len, data_len }
+                 if c == chan =>
+             {
+                 debug_assert!(len > *idx);
+@@ -340,7 +347,7 @@ impl<'a> TrafIn<'a> {
+                 if *idx == len {
+                     // all done.
+                     self.state = RxState::Idle;
+-                    (wlen, Some(len), dt)
++                    (wlen, Some(data_len), dt)
+                 } else {
+                     (wlen, None, dt)
+                 }
+@@ -352,9 +359,9 @@ impl<'a> TrafIn<'a> {
+     /// Returns the length of data discarded
+     pub fn discard_read_channel(&mut self, chan: ChanNum) -> usize {
+         match self.state {
+-            RxState::InChannelData { chan: c, len, .. } if c == chan => {
++            RxState::InChannelData { chan: c, data_len, .. } if c == chan => {
+                 self.state = RxState::Idle;
+-                len
++                data_len
+             }
+             _ => 0,
+         }
+diff --git a/tests/client.rs b/tests/client.rs
+new file mode 100644
+index 0000000..f6c3482
+--- /dev/null
++++ b/tests/client.rs
+@@ -0,0 +1,156 @@
++//! Client tests against a sunset server, both in memory.
++#![cfg(feature = "std")]
++
++use sunset::{
++    ChanData, ChanHandle, CliEvent, Client, Event, KeyType, Runner, ServEvent,
++    Server, SignKey,
++};
++
++/// A client and a server joined by buffers.
++struct Pair {
++    cli: Runner<'static, Client>,
++    serv: Runner<'static, Server>,
++    host: SignKey,
++    serv_chans: Vec<ChanHandle>,
++    /// Bytes on their way, to the server and to the client
++    wires: [Vec<u8>; 2],
++    /// Names of the client events seen
++    events: Vec<String>,
++}
++
++impl Pair {
++    fn new() -> Self {
++        Self {
++            cli: Runner::new_client_owned(),
++            serv: Runner::new_server_owned(),
++            host: SignKey::generate(KeyType::Ed25519, None).unwrap(),
++            serv_chans: Vec::new(),
++            wires: Default::default(),
++            events: Vec::new(),
++        }
++    }
++
++    /// Runs until a client event `until` has been handled, or nothing moves.
++    fn run(&mut self, until: &str) -> bool {
++        let mut idle = 0;
++        while idle < 3 {
++            let mut moved = self.serv_progress();
++            let (m, name) = self.cli_progress();
++            moved |= m;
++            moved |= pump(&mut self.cli, &mut self.serv, &mut self.wires[0]);
++            moved |= pump(&mut self.serv, &mut self.cli, &mut self.wires[1]);
++            if let Some(name) = name {
++                let done = name == until;
++                self.events.push(name);
++                if done {
++                    return true;
++                }
++            }
++            idle = if moved { 0 } else { idle + 1 };
++        }
++        false
++    }
++
++    fn cli_progress(&mut self) -> (bool, Option<String>) {
++        let ev = match self.cli.progress().unwrap() {
++            Event::Cli(ev) => ev,
++            Event::Progressed => return (true, None),
++            _ => return (false, None),
++        };
++        let name = format!("{ev:?}");
++        match ev {
++            CliEvent::Hostkey(h) => h.accept().unwrap(),
++            CliEvent::Username(u) => u.username("user").unwrap(),
++            CliEvent::Pubkey(p) => p.skip().unwrap(),
++            CliEvent::Password(p) => p.password("secret").unwrap(),
++            CliEvent::SessionOpened(mut o) => o.shell().unwrap(),
++            _ => (),
++        }
++        (true, Some(name))
++    }
++
++    fn serv_progress(&mut self) -> bool {
++        match self.serv.progress().unwrap() {
++            Event::Serv(ev) => match ev {
++                ServEvent::Hostkeys(h) => h.hostkeys(&[&self.host]).unwrap(),
++                ServEvent::PasswordAuth(p) => {
++                    if p.password().unwrap() == "secret" {
++                        p.allow().unwrap()
++                    } else {
++                        p.reject().unwrap()
++                    }
++                }
++                ServEvent::OpenSession(o) => {
++                    self.serv_chans.push(o.accept().unwrap())
++                }
++                ServEvent::SessionShell(s) => s.succeed().unwrap(),
++                _ => (),
++            },
++            Event::Progressed => (),
++            _ => return false,
++        }
++        true
++    }
++
++    /// Logs in and opens a session channel.
++    fn session(&mut self) -> ChanHandle {
++        assert!(self.run("CliEvent(Authenticated)"), "{:?}", self.events);
++        let ch = self.cli.open_client_session().unwrap();
++        assert!(self.run("CliEvent(SessionOpened)"), "{:?}", self.events);
++        self.run("");
++        ch
++    }
++}
++
++/// Moves output of one side to the other.
++fn pump<A: sunset::CliServ, B: sunset::CliServ>(
++    from: &mut Runner<'static, A>,
++    to: &mut Runner<'static, B>,
++    wire: &mut Vec<u8>,
++) -> bool {
++    let out = from.output_buf();
++    let sent = out.len();
++    wire.extend_from_slice(out);
++    from.consume_output(sent);
++
++    let mut taken = 0;
++    if !wire.is_empty() && to.is_input_ready() {
++        taken = to.input(wire).unwrap();
++        wire.drain(..taken);
++    }
++    sent + taken > 0
++}
++
++/// The window must stay the size it was opened with: no more may be sent
++/// than was read, and reading must always let more be sent.
++#[test]
++fn window_follows_reading() {
++    let mut p = Pair::new();
++    let ch = p.session();
++
++    let total = 100_000;
++    let (mut sent, mut got) = (0, 0);
++    let mut buf = [0; 100];
++    let data: Vec<u8> = (0..total).map(|i| (i % 251) as u8).collect();
++    let mut most = 0;
++    while got < total {
++        // The server sends all it may
++        loop {
++            let c = &p.serv_chans[0];
++            let l =
++                p.serv.write_channel(c, ChanData::Normal, &data[sent..]).unwrap();
++            sent += l;
++            p.run("");
++            if l == 0 {
++                break;
++            }
++        }
++        most = most.max(sent - got);
++        let l = p.cli.read_channel(&ch, ChanData::Normal, &mut buf).unwrap();
++        assert!(l > 0, "stuck at {got}");
++        assert_eq!(buf[..l], data[got..got + l]);
++        got += l;
++        p.run("");
++    }
++    assert!(most <= sunset::config::DEFAULT_WINDOW, "{most} sent unread");
++}

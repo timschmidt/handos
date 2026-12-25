@@ -1,0 +1,620 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HandOS <handos@invalid>
+Date: Fri, 25 Dec 2026 00:13:25 -0500
+Subject: [PATCH 3/8] Add direct-tcpip client channels, report refusals
+
+Runner::open_direct_tcpip() is what a jump host needs. The server often
+refuses those, so tell the application when a channel failed to open.
+Similarly it can ask for replies to shell, command, subsystem and pty
+requests, which were ignored.
+
+A channel is freed if its open request couldn't be sent. Releasing a
+channel that never opened hit a trap() in debug builds.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ changelog.md                   |  17 ++++++
+ src/channel.rs                 | 101 +++++++++++++++++++++++++--------
+ src/conn.rs                    |  11 ++++
+ src/event.rs                   |  54 +++++++++++++++++-
+ src/runner.rs                  |  48 ++++++++++++++--
+ src/sshnames.rs                |  14 +++++
+ stdasync/src/cmdline_client.rs |   8 +++
+ tests/client.rs                |  45 ++++++++++++++-
+ 8 files changed, 266 insertions(+), 32 deletions(-)
+
+diff --git a/changelog.md b/changelog.md
+index 91436c4..6bd8afe 100644
+--- a/changelog.md
++++ b/changelog.md
+@@ -7,8 +7,25 @@
+ - `CliEvent` and `ServEvent` have a new `Disconnected` variant, so
+   exhaustive matches on them need updating.
+ 
++- `CliEvent` has new `TcpOpened`, `OpenFailed` and `RequestReply`
++  variants.
++
++### Fixed
++
++- Channel window adjustments were wrong. Since the limit to `u32` every
++  adjustment was `u32::MAX`; before that they counted packet headers,
++  so the window grew with every packet.
++
++- Releasing a channel that failed to open panicked in debug builds.
++
+ ### Added
+ 
++- `Runner::open_direct_tcpip()` opens a TCP connection from the server,
++  as used for jump hosts.
++
++- `CliEvent::OpenFailed` reports a channel the server refused, and
++  `CliSessionOpener::want_replies()` a refused shell, command or pty.
++
+ - `Runner::disconnect()` and `SSHServer::disconnect()` send
+   `SSH_MSG_DISCONNECT`, with `DisconnectReason` codes from RFC4253 s11.1.
+ 
+diff --git a/src/channel.rs b/src/channel.rs
+index ada988b..96a4579 100644
+--- a/src/channel.rs
++++ b/src/channel.rs
+@@ -53,6 +53,16 @@ impl Channels {
+         Ok((ch.num(), p))
+     }
+ 
++    /// Frees a channel whose open request could not be sent.
++    pub fn cancel_open(&mut self, num: ChanNum) {
++        if let Some(ch) = self.ch.get_mut(num.0 as usize) {
++            debug_assert!(
++                ch.as_ref().is_some_and(|c| matches!(c.state, ChanState::Opening))
++            );
++            *ch = None;
++        }
++    }
++
+     /// Returns a `Channel` for a local number, any state including `InOpen`.
+     fn get_any(&self, num: ChanNum) -> Result<&Channel> {
+         self.ch
+@@ -86,7 +96,7 @@ impl Channels {
+             .ok_or(error::BadChannel { num }.build())
+     }
+ 
+-    fn get_mut(&mut self, num: ChanNum) -> Result<&mut Channel> {
++    pub(crate) fn get_mut(&mut self, num: ChanNum) -> Result<&mut Channel> {
+         let ch = self.get_any_mut(num)?;
+ 
+         match ch.state {
+@@ -258,7 +268,9 @@ impl Channels {
+                         ));
+                     }
+                     ChanType::Tcp => {
+-                        trace!("TODO tcp channel")
++                        return DispatchEvent::CliEvent(CliEventId::TcpOpened(
++                            ch.num(),
++                        ));
+                     }
+                 }
+             }
+@@ -290,7 +302,7 @@ impl Channels {
+     ) -> Result<()> {
+         let ch = self.get(num)?;
+         match ch.ty {
+-            ChanType::Session => Req::WinChange(winch.clone()).send(ch, s),
++            ChanType::Session => Req::WinChange(winch.clone()).send(ch, false, s),
+             _ => error::BadChannelData.fail(),
+         }
+     }
+@@ -303,7 +315,7 @@ impl Channels {
+     ) -> Result<()> {
+         let ch = self.get(num)?;
+         match ch.ty {
+-            ChanType::Session => Req::ExitStatus(status).send(ch, s),
++            ChanType::Session => Req::ExitStatus(status).send(ch, false, s),
+             _ => error::BadChannelData.fail(),
+         }
+     }
+@@ -319,7 +331,7 @@ impl Channels {
+             length: if length == 0 { 0 } else { length.clamp(500, 3000) },
+         };
+         match ch.ty {
+-            ChanType::Session => Req::Break(br).send(ch, s),
++            ChanType::Session => Req::Break(br).send(ch, false, s),
+             _ => error::BadChannelData.fail(),
+         }
+     }
+@@ -463,8 +475,17 @@ impl Channels {
+                     trace!("open failure late?");
+                     return error::SSHProto.fail();
+                 } else {
+-                    self.remove(ChanNum(p.num))?;
+-                    // TODO event
++                    let num = ChanNum(p.num);
++                    self.remove(num)?;
++                    if is_client {
++                        // Wake anything already waiting on the channel
++                        if let Ok(ch) = self.get_mut(num) {
++                            ch.wake_read(ChanData::Normal, is_client);
++                            ch.wake_read(ChanData::Stderr, is_client);
++                            ch.wake_write(is_client);
++                        }
++                        ev = DispatchEvent::CliEvent(CliEventId::OpenFailed);
++                    }
+                 }
+             }
+             Packet::ChannelWindowAdjust(p) => {
+@@ -529,11 +550,11 @@ impl Channels {
+                     Err(_) => debug!("Ignoring request to unknown channel: {p:#?}"),
+                 }
+             }
+-            Packet::ChannelSuccess(_p) => {
+-                trace!("channel success, TODO");
++            Packet::ChannelSuccess(p) => {
++                ev = self.get_mut(ChanNum(p.num))?.request_reply(true);
+             }
+-            Packet::ChannelFailure(_p) => {
+-                trace!("channel failure, TODO");
++            Packet::ChannelFailure(p) => {
++                ev = self.get_mut(ChanNum(p.num))?.request_reply(false);
+             }
+             _ => Error::bug_msg("unreachable")?,
+         };
+@@ -709,7 +730,12 @@ pub enum Req<'a> {
+ }
+ 
+ impl Req<'_> {
+-    pub(crate) fn send(self, ch: &Channel, s: &mut TrafSend) -> Result<()> {
++    pub(crate) fn send(
++        self,
++        ch: &Channel,
++        want_reply: bool,
++        s: &mut TrafSend,
++    ) -> Result<()> {
+         let t;
+         let req = match self {
+             Req::Shell => ChannelReqType::Shell,
+@@ -738,12 +764,7 @@ impl Req<'_> {
+             }
+         };
+ 
+-        let p = ChannelRequest {
+-            num: ch.send_num()?,
+-            // we aren't handling responses for anything
+-            want_reply: false,
+-            req,
+-        };
++        let p = ChannelRequest { num: ch.send_num()?, want_reply, req };
+         let p: Packet = p.into();
+         s.send(p)
+     }
+@@ -815,6 +836,9 @@ pub(crate) struct Channel {
+     /// for the application to handle.
+     open_confirmed: bool,
+ 
++    /// Requests sent that the peer has yet to answer.
++    replies_due: u8,
++
+     /// Set once application has called `done()`. The channel
+     /// will only be removed from the list
+     /// (allowing channel number re-use) if `app_done` is set
+@@ -845,6 +869,7 @@ impl Channel {
+             pending_adjust: 0,
+             full_window: config::DEFAULT_WINDOW,
+             open_confirmed: false,
++            replies_due: 0,
+             app_done: false,
+             read_waker: None,
+             write_waker: None,
+@@ -1075,12 +1100,29 @@ impl Channel {
+         Ok(())
+     }
+ 
++    /// The peer answered a request.
++    fn request_reply(&mut self, success: bool) -> DispatchEvent {
++        if self.replies_due == 0 || self.app_done {
++            debug!("Ignoring unexpected channel request reply");
++            return DispatchEvent::None;
++        }
++        self.replies_due -= 1;
++        DispatchEvent::CliEvent(CliEventId::RequestReply {
++            num: self.num(),
++            success,
++        })
++    }
++
+     fn finished_input(&mut self, len: usize) {
+         self.pending_adjust = self.pending_adjust.saturating_add(len)
+     }
+ 
+     fn have_recv_eof(&self) -> bool {
+-        matches!(self.state, ChanState::RecvEof | ChanState::RecvClose)
++        // PendingDone is a channel that failed to open
++        matches!(
++            self.state,
++            ChanState::RecvEof | ChanState::RecvClose | ChanState::PendingDone
++        )
+     }
+ 
+     fn is_closed(&self) -> bool {
+@@ -1102,7 +1144,7 @@ impl Channel {
+         if self.sent_eof || self.sent_close {
+             return Ok(());
+         }
+-        let Ok(num) = self.send_num() else {
++        let Some(num) = self.send.as_ref().map(|d| d.num) else {
+             // not open yet
+             return Ok(());
+         };
+@@ -1116,7 +1158,7 @@ impl Channel {
+         if self.sent_close {
+             return Ok(());
+         }
+-        let Ok(num) = self.send_num() else {
++        let Some(num) = self.send.as_ref().map(|d| d.num) else {
+             // not open yet
+             return Ok(());
+         };
+@@ -1247,8 +1289,9 @@ impl From<ChanFail> for DispatchOpenError {
+ // constructed from runner::cli_session_opener()
+ /// Sends shell, command, or other requests to a newly opened session channel
+ pub struct CliSessionOpener<'g, 'a> {
+-    pub(crate) ch: &'g Channel,
++    pub(crate) ch: &'g mut Channel,
+     pub(crate) s: TrafSend<'g, 'a>,
++    pub(crate) want_reply: bool,
+ }
+ 
+ impl<'g, 'a> CliSessionOpener<'g, 'a> {
+@@ -1257,6 +1300,14 @@ impl<'g, 'a> CliSessionOpener<'g, 'a> {
+         self.ch.num()
+     }
+ 
++    /// Ask the peer to answer each following request.
++    ///
++    /// A [`CliEvent::RequestReply`] will be emitted for each, in the
++    /// order of the requests. By default a refused request goes unnoticed.
++    pub fn want_replies(&mut self) {
++        self.want_reply = true;
++    }
++
+     /// Requests a Pseudo-TTY for the channel.
+     ///
+     /// This must be sent prior to requesting a shell or command.
+@@ -1285,7 +1336,11 @@ impl<'g, 'a> CliSessionOpener<'g, 'a> {
+     }
+ 
+     fn send(&mut self, req: Req) -> Result<()> {
+-        req.send(self.ch, &mut self.s)
++        req.send(self.ch, self.want_reply, &mut self.s)?;
++        if self.want_reply {
++            self.ch.replies_due = self.ch.replies_due.saturating_add(1);
++        }
++        Ok(())
+     }
+ }
+ 
+diff --git a/src/conn.rs b/src/conn.rs
+index 7aba179..efc29a7 100644
+--- a/src/conn.rs
++++ b/src/conn.rs
+@@ -621,6 +621,17 @@ impl Conn<Client> {
+         CliSessionExit::new(&packet)
+     }
+ 
++    pub(crate) fn fetch_open_failed<'p>(
++        &self,
++        payload: &'p [u8],
++    ) -> Result<event::OpenFailed<'p>> {
++        if let Packet::ChannelOpenFailure(p) = self.packet(payload)? {
++            Ok(event::OpenFailed(p))
++        } else {
++            Error::bug()
++        }
++    }
++
+     pub(crate) fn fetch_cli_banner<'p>(
+         &mut self,
+         payload: &'p [u8],
+diff --git a/src/event.rs b/src/event.rs
+index 9d93935..c2ece5a 100644
+--- a/src/event.rs
++++ b/src/event.rs
+@@ -45,6 +45,20 @@ pub enum CliEvent<'g, 'a> {
+     AgentSign(RequestSign<'g, 'a>),
+     Authenticated,
+     SessionOpened(CliSessionOpener<'g, 'a>),
++    /// A channel from [`Runner::open_direct_tcpip()`] is ready to use.
++    TcpOpened(ChanNum),
++    /// The peer refused to open a channel.
++    ///
++    /// Its [`ChanHandle`] must still be released with
++    /// [`Runner::channel_done()`].
++    OpenFailed(OpenFailed<'g>),
++    /// The peer answered a channel request.
++    ///
++    /// Only emitted after [`CliSessionOpener::want_replies()`].
++    RequestReply {
++        num: ChanNum,
++        success: bool,
++    },
+     /// Remote process exited
+     SessionExit(CliSessionExit<'g>),
+     /// The peer sent a disconnect message, ending the connection.
+@@ -72,6 +86,9 @@ impl Debug for CliEvent<'_, '_> {
+             Self::Pubkey(_) => "Pubkey",
+             Self::Authenticated => "Authenticated",
+             Self::SessionOpened(_) => "SessionOpened",
++            Self::TcpOpened(_) => "TcpOpened",
++            Self::OpenFailed(_) => "OpenFailed",
++            Self::RequestReply { .. } => "RequestReply",
+             Self::SessionExit(_) => "SessionExit",
+             Self::AgentSign(_) => "AgentSign",
+             Self::Banner(_) => "Banner",
+@@ -190,6 +207,26 @@ impl Disconnected<'_> {
+     }
+ }
+ 
++/// The peer refused to open a channel.
++pub struct OpenFailed<'a>(pub(crate) packets::ChannelOpenFailure<'a>);
++
++impl OpenFailed<'_> {
++    /// The channel that failed to open.
++    pub fn channel(&self) -> ChanNum {
++        ChanNum(self.0.num)
++    }
++
++    /// The reason, or `None` for a code not defined by RFC4254.
++    pub fn reason(&self) -> Option<ChanFail> {
++        ChanFail::from_code(self.0.reason)
++    }
++
++    /// The peer's description. Untrusted remote text.
++    pub fn desc(&self) -> Result<&str> {
++        self.0.desc.to_str()
++    }
++}
++
+ pub struct Banner<'a>(pub(crate) packets::UserauthBanner<'a>);
+ 
+ impl Banner<'_> {
+@@ -213,6 +250,12 @@ pub(crate) enum CliEventId {
+     AgentSign,
+     Authenticated,
+     SessionOpened(ChanNum),
++    TcpOpened(ChanNum),
++    OpenFailed,
++    RequestReply {
++        num: ChanNum,
++        success: bool,
++    },
+     SessionExit,
+     Banner,
+     Disconnected,
+@@ -220,7 +263,6 @@ pub(crate) enum CliEventId {
+     Defunct,
+     // TODO:
+     // OpenTCPForwarded (new session)
+-    // TCPDirectOpened (response)
+ }
+ 
+ impl CliEventId {
+@@ -243,6 +285,13 @@ impl CliEventId {
+             Self::SessionOpened(h) => {
+                 Ok(CliEvent::SessionOpened(runner.cli_session_opener(h)?))
+             }
++            Self::TcpOpened(num) => Ok(CliEvent::TcpOpened(num)),
++            Self::OpenFailed => {
++                Ok(CliEvent::OpenFailed(runner.fetch_open_failed()?))
++            }
++            Self::RequestReply { num, success } => {
++                Ok(CliEvent::RequestReply { num, success })
++            }
+             // (Self::Banner, Packet::UserauthBanner(p)) => {
+             //     CliEvent::Banner { banner: p.message, language: p.lang }
+             // }
+@@ -266,6 +315,9 @@ impl CliEventId {
+         match self {
+             Self::Authenticated
+             | Self::SessionOpened(_)
++            | Self::TcpOpened(_)
++            | Self::OpenFailed
++            | Self::RequestReply { .. }
+             | Self::SessionExit
+             | Self::Banner
+             | Self::Disconnected
+diff --git a/src/runner.rs b/src/runner.rs
+index efe1d95..908a063 100644
+--- a/src/runner.rs
++++ b/src/runner.rs
+@@ -93,14 +93,19 @@ impl<'a> Runner<'a, client::Client> {
+         self.conn.fetch_cli_banner(payload)
+     }
+ 
++    pub(crate) fn fetch_open_failed(&self) -> Result<event::OpenFailed<'_>> {
++        let (payload, _seq) = self.traf_in.payload().trap()?;
++        self.conn.fetch_open_failed(payload)
++    }
++
+     pub(crate) fn cli_session_opener(
+         &mut self,
+         ch: ChanNum,
+     ) -> Result<CliSessionOpener<'_, 'a>> {
+-        let ch = self.conn.channels.get(ch)?;
++        let ch = self.conn.channels.get_mut(ch)?;
+         let s = self.traf_out.sender(&mut self.keys);
+ 
+-        Ok(CliSessionOpener { ch, s })
++        Ok(CliSessionOpener { ch, s, want_reply: false })
+     }
+ 
+     pub(crate) fn resume_cliusername(&mut self, username: &str) -> Result<()> {
+@@ -998,10 +1003,43 @@ impl<CS: CliServ> Runner<'static, CS> {
+ impl<'a> Runner<'a, client::Client> {
+     pub fn open_client_session(&mut self) -> Result<ChanHandle> {
+         trace!("open_client_session");
++        self.open_channel(packets::ChannelOpenType::Session)
++    }
+ 
+-        let (chan, p) =
+-            self.conn.channels.open(packets::ChannelOpenType::Session)?;
+-        self.traf_out.send_packet(p, &mut self.keys)?;
++    /// Ask the server to connect to `host` and `port`, and pass the data of
++    /// that TCP connection through a channel. This is `ssh -W` or a jump host.
++    ///
++    /// `origin` and `origin_port` say where the connection comes from. They
++    /// are informational, `"127.0.0.1"` and `0` will do.
++    ///
++    /// [`CliEvent::TcpOpened`] or [`CliEvent::OpenFailed`] will follow.
++    pub fn open_direct_tcpip(
++        &mut self,
++        host: &str,
++        port: u16,
++        origin: &str,
++        origin_port: u16,
++    ) -> Result<ChanHandle> {
++        self.open_channel(packets::ChannelOpenType::DirectTcpip(
++            packets::DirectTcpip {
++                address: host.into(),
++                port: port.into(),
++                origin: origin.into(),
++                origin_port: origin_port.into(),
++            },
++        ))
++    }
++
++    fn open_channel(
++        &mut self,
++        ty: packets::ChannelOpenType<'_>,
++    ) -> Result<ChanHandle> {
++        let (chan, p) = self.conn.channels.open(ty)?;
++        if let Err(e) = self.traf_out.send_packet(p, &mut self.keys) {
++            // May be BusySend, the caller can try again.
++            self.conn.channels.cancel_open(chan);
++            return Err(e);
++        }
+         self.wake();
+         Ok(ChanHandle(chan))
+     }
+diff --git a/src/sshnames.rs b/src/sshnames.rs
+index 045e674..fb0bf4b 100644
+--- a/src/sshnames.rs
++++ b/src/sshnames.rs
+@@ -89,6 +89,20 @@ pub enum ChanFail {
+     SSH_OPEN_RESOURCE_SHORTAGE = 4,
+ }
+ 
++impl ChanFail {
++    /// Returns `None` for a code not defined by RFC4254.
++    pub fn from_code(code: u32) -> Option<Self> {
++        [
++            Self::SSH_OPEN_ADMINISTRATIVELY_PROHIBITED,
++            Self::SSH_OPEN_CONNECT_FAILED,
++            Self::SSH_OPEN_UNKNOWN_CHANNEL_TYPE,
++            Self::SSH_OPEN_RESOURCE_SHORTAGE,
++        ]
++        .into_iter()
++        .find(|c| *c as u32 == code)
++    }
++}
++
+ /// [RFC4253](https://tools.ietf.org/html/rfc4253#section-11.1) Reason codes for `SSH_MSG_DISCONNECT`
+ #[allow(non_camel_case_types)]
+ #[derive(Debug, PartialEq, Eq, Copy, Clone, Hash)]
+diff --git a/stdasync/src/cmdline_client.rs b/stdasync/src/cmdline_client.rs
+index f594b39..56b290b 100644
+--- a/stdasync/src/cmdline_client.rs
++++ b/stdasync/src/cmdline_client.rs
+@@ -325,6 +325,14 @@ impl CmdlineClient {
+                             EscapeBanner(b.banner()?)
+                         )
+                     }
++                    CliEvent::OpenFailed(f) => {
++                        println!(
++                            "Server refused the session: {}",
++                            EscapeBanner(f.desc()?)
++                        );
++                        break Ok::<_, Error>(());
++                    }
++                    CliEvent::TcpOpened(_) | CliEvent::RequestReply { .. } => (),
+                     CliEvent::Disconnected(d) => {
+                         let desc = EscapeBanner(d.desc()?);
+                         match d.reason() {
+diff --git a/tests/client.rs b/tests/client.rs
+index f6c3482..c5cab5b 100644
+--- a/tests/client.rs
++++ b/tests/client.rs
+@@ -2,8 +2,8 @@
+ #![cfg(feature = "std")]
+ 
+ use sunset::{
+-    ChanData, ChanHandle, CliEvent, Client, Event, KeyType, Runner, ServEvent,
+-    Server, SignKey,
++    ChanData, ChanFail, ChanHandle, ChanNum, CliEvent, Client, Event, KeyType,
++    Runner, ServEvent, Server, SignKey,
+ };
+ 
+ /// A client and a server joined by buffers.
+@@ -16,6 +16,8 @@ struct Pair {
+     wires: [Vec<u8>; 2],
+     /// Names of the client events seen
+     events: Vec<String>,
++    replies: Vec<(ChanNum, bool)>,
++    refused: Vec<(ChanNum, Option<ChanFail>)>,
+ }
+ 
+ impl Pair {
+@@ -27,6 +29,8 @@ impl Pair {
+             serv_chans: Vec::new(),
+             wires: Default::default(),
+             events: Vec::new(),
++            replies: Vec::new(),
++            refused: Vec::new(),
+         }
+     }
+ 
+@@ -63,7 +67,18 @@ impl Pair {
+             CliEvent::Username(u) => u.username("user").unwrap(),
+             CliEvent::Pubkey(p) => p.skip().unwrap(),
+             CliEvent::Password(p) => p.password("secret").unwrap(),
+-            CliEvent::SessionOpened(mut o) => o.shell().unwrap(),
++            CliEvent::SessionOpened(mut o) => {
++                o.want_replies();
++                o.shell().unwrap();
++                // The server doesn't implement it
++                o.subsystem("none").unwrap()
++            }
++            CliEvent::RequestReply { num, success } => {
++                self.replies.push((num, success))
++            }
++            CliEvent::OpenFailed(f) => {
++                self.refused.push((f.channel(), f.reason()));
++            }
+             _ => (),
+         }
+         (true, Some(name))
+@@ -154,3 +169,27 @@ fn window_follows_reading() {
+     }
+     assert!(most <= sunset::config::DEFAULT_WINDOW, "{most} sent unread");
+ }
++
++#[test]
++fn request_replies() {
++    let mut p = Pair::new();
++    let ch = p.session();
++    assert_eq!(p.replies, [(ch.num(), true), (ch.num(), false)]);
++}
++
++#[test]
++fn refused_channel() {
++    let mut p = Pair::new();
++    let _shell = p.session();
++    // More than there are channels, they must be freed each time
++    for _ in 0..10 {
++        let ch = p.cli.open_direct_tcpip("example.org", 22, "127.0.0.1", 0).unwrap();
++        assert!(p.run("CliEvent(OpenFailed)"), "{:?}", p.events);
++        let (num, reason) = p.refused.pop().unwrap();
++        assert_eq!(num, ch.num());
++        assert_eq!(reason, Some(ChanFail::SSH_OPEN_UNKNOWN_CHANNEL_TYPE));
++        assert!(p.cli.is_channel_eof(&ch));
++        assert_eq!(p.cli.write_channel_ready(&ch, ChanData::Normal).unwrap(), None);
++        p.cli.channel_done(ch).unwrap();
++    }
++}

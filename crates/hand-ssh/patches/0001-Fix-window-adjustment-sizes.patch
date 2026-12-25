@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HandOS <handos@invalid>
+Date: Fri, 25 Dec 2026 00:13:25 -0500
+Subject: [PATCH 1/8] Fix window adjustment sizes
+
+Limiting to u32 used max() rather than min(), so every adjustment was
+u32::MAX and pending_adjust underflowed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/channel.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/channel.rs b/src/channel.rs
+index 556b912..ada988b 100644
+--- a/src/channel.rs
++++ b/src/channel.rs
+@@ -1136,7 +1136,7 @@ impl Channel {
+     /// Send a window adjust packet if required.
+     fn check_send_window_adjust(&mut self, s: &mut TrafSend) {
+         if self.pending_adjust > self.full_window / 2 {
+-            let adjust = self.pending_adjust.max(u32::MAX as usize) as u32;
++            let adjust = self.pending_adjust.min(u32::MAX as usize) as u32;
+             let Some(sdir) = self.send.as_mut() else {
+                 return;
+             };

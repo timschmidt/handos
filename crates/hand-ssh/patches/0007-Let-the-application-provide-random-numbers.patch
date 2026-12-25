@@ -1,0 +1,589 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HandOS <handos@invalid>
+Date: Fri, 25 Dec 2026 00:13:26 -0500
+Subject: [PATCH 7/8] Let the application provide random numbers
+
+getrandom needs a backend for bare metal platforms, set by a cfg flag for
+the whole build. Runner::set_random() avoids that, and can report that no
+good random numbers are available. getrandom becomes a default feature.
+
+StaticSecret is used in place of EphemeralSecret since it can be made
+from bytes, it is still consumed by the only use. Also refuse an all-zero
+X25519 result, as RFC 8731 requires.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Cargo.toml      | 16 ++++++-----
+ changelog.md    |  5 ++++
+ src/encrypt.rs  | 21 ++++++++++-----
+ src/kex.rs      | 72 ++++++++++++++++++++++++++++++++-----------------
+ src/lib.rs      |  1 +
+ src/random.rs   | 39 ++++++++++++++++++++++++---
+ src/runner.rs   |  8 ++++++
+ src/sign.rs     |  1 +
+ src/traffic.rs  | 11 +++++++-
+ tests/client.rs | 26 ++++++++++++++++++
+ 10 files changed, 159 insertions(+), 41 deletions(-)
+
+diff --git a/Cargo.toml b/Cargo.toml
+index 4057691..6e5d0e2 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -71,7 +71,7 @@ ascii = { version = "1.0", default-features = false }
+ 
+ arbitrary = { workspace = true, optional = true }
+ 
+-getrandom = { workspace = true, features = ["sys_rng"] }
++getrandom = { workspace = true, features = ["sys_rng"], optional = true }
+ rand_core.workspace = true
+ 
+ ctr = { version = "0.10", features = ["zeroize"] }
+@@ -85,7 +85,7 @@ zeroize.workspace = true
+ cipher = { version = "0.5", features = ["zeroize"] }
+ subtle.workspace = true
+ ed25519-dalek = { version = "3.0", default-features = false, features = ["zeroize", "rand_core", "hazmat"] }
+-x25519-dalek = { version = "3.0", default-features = false, features = ["zeroize"] }
++x25519-dalek = { version = "3.0", default-features = false, features = ["zeroize", "static_secrets"] }
+ ml-kem = { version = "0.3.2", default-features = false, features = ["zeroize"], optional = true }
+ ml-dsa = { version = "0.1.2", default-features = false, features = ["rand_core", "zeroize"], optional = true }
+ rsa = { version = "0.10", default-features = false, optional = true, features = ["pkcs1v15"] }
+@@ -98,18 +98,22 @@ p384 = { version = "0.14", optional = true, default-features = false, features =
+ ecdsa = { version = "0.17.0", default-features = false, optional = true , features = ["algorithm"]}
+ 
+ [features]
+-default = ["mlkem"]
+-std = ["snafu/std", "ssh-key?/alloc", "larger", "mlkem", "alloc"]
++default = ["mlkem", "getrandom"]
++std = ["snafu/std", "ssh-key?/alloc", "larger", "mlkem", "alloc", "getrandom"]
+ alloc = ["ssh-key?/alloc"]
+ backtrace = ["snafu/backtrace"]
+-rsa = ["dep:rsa", "ssh-key?/rsa"]
++rsa = ["dep:rsa", "ssh-key?/rsa", "getrandom"]
+ mlkem = ["dep:ml-kem"]
+ 
++# Use the platform's random numbers by default, and allow generating keys.
++# Without it, applications must call Runner::set_random()
++getrandom = ["dep:getrandom"]
++
+ _ecdsa = ["dep:ecdsa", "ssh-key?/ecdsa"]
+ # ecdsa-sha2-nistp256
+ ecdsa256 = ["_ecdsa", "dep:p256", "ssh-key?/p256"]
+ # ssh-mldsa44-ed25519
+-mldsa = ["dep:ml-dsa", "ssh-key?/mldsa44-ed25519"]
++mldsa = ["dep:ml-dsa", "getrandom", "ssh-key?/mldsa44-ed25519"]
+ # ssh-mldsa87-p384
+ mldsa87 = ["mldsa", "dep:p384", "ssh-key?/mldsa87-p384"]
+ 
+diff --git a/changelog.md b/changelog.md
+index b1b5298..ad9c26e 100644
+--- a/changelog.md
++++ b/changelog.md
+@@ -19,6 +19,8 @@
+   adjustment was `u32::MAX`; before that they counted packet headers,
+   so the window grew with every packet.
+ 
++- A X25519 shared secret of zero is refused, as RFC 8731 requires.
++
+ - Releasing a channel that failed to open panicked in debug builds.
+ 
+ ### Added
+@@ -31,6 +33,9 @@
+ 
+ - `Runner::send_keepalive()`
+ 
++- `Runner::set_random()`. With that the `getrandom` crate is optional, a
++  default feature.
++
+ - `Runner::pending_event()` returns an unanswered event again.
+ 
+ - `Pty::modes` are sent to the server. They were ignored.
+diff --git a/src/encrypt.rs b/src/encrypt.rs
+index bb46bc7..873b343 100644
+--- a/src/encrypt.rs
++++ b/src/encrypt.rs
+@@ -21,6 +21,7 @@ use zeroize::ZeroizeOnDrop;
+ 
+ use crate::*;
+ use kex::{self, SessId};
++use random::Rand;
+ use ssh_chapoly::SSHChaPoly;
+ use sshnames::*;
+ 
+@@ -156,8 +157,9 @@ impl KeyState {
+         &mut self,
+         payload_len: usize,
+         buf: &mut [u8],
++        rng: &mut Rand,
+     ) -> Result<usize, Error> {
+-        let e = self.enc.encrypt(payload_len, buf, self.seq_encrypt.0);
++        let e = self.enc.encrypt(payload_len, buf, self.seq_encrypt.0, rng);
+ 
+         // NoRoom failure allows retries.
+         if !matches!(e, Err(Error::NoRoom { .. })) {
+@@ -287,6 +289,7 @@ impl KeysSend {
+         payload_len: usize,
+         buf: &mut [u8],
+         seq: u32,
++        rng: &mut Rand,
+     ) -> Result<usize, Error> {
+         let size_block = self.cipher.size_block();
+         let size_integ = self.integ.size_out();
+@@ -313,7 +316,7 @@ impl KeysSend {
+         buf[SSH_LENGTH_SIZE] = padlen as u8;
+         let pad_start = SSH_LENGTH_SIZE + 1 + payload_len;
+         debug_assert_eq!(pad_start + padlen, len);
+-        random::fill_random(&mut buf[pad_start..pad_start + padlen])?;
++        rng.fill(&mut buf[pad_start..pad_start + padlen])?;
+ 
+         let (enc, rest) = buf.split_at_mut(len);
+         let (mac, _) = rest.split_at_mut(size_integ);
+@@ -760,7 +763,8 @@ mod tests {
+             let mut v: std::vec::Vec<u8> = (0u8..i as u8 + 60).collect();
+             let orig_payload = v[SSH_PAYLOAD_START..SSH_PAYLOAD_START + i].to_vec();
+ 
+-            let written = keys_enc.encrypt(i, v.as_mut_slice()).unwrap();
++            let written =
++                keys_enc.encrypt(i, v.as_mut_slice(), &mut Rand::default()).unwrap();
+ 
+             v.truncate(written);
+ 
+@@ -822,7 +826,11 @@ mod tests {
+             .iter()
+             .map(|(ce, ie, cd, id)| {
+                 Some(kex::Algos {
+-                    kex: kex::SharedSecret::from_name(SSH_NAME_CURVE25519).unwrap(),
++                    kex: kex::SharedSecret::from_name(
++                        SSH_NAME_CURVE25519,
++                        &mut Rand::default(),
++                    )
++                    .unwrap(),
+                     hostsig: sign::SigType::Ed25519,
+                     cipher_enc: ce.clone(),
+                     cipher_dec: cd.clone(),
+@@ -914,13 +922,14 @@ mod tests {
+                 let p = keys.max_enc_payload(i);
+                 trace!("i {i} p {p}");
+                 if p > 0 {
+-                    let l = keys.encrypt(p, &mut buf).unwrap();
++                    let l = keys.encrypt(p, &mut buf, &mut Rand::default()).unwrap();
+                     trace!("i {i} p {p} l {l}");
+                     assert!(l <= i);
+                     assert!(l >= i.saturating_sub(keys.enc.cipher.size_block()));
+ 
+                     // check a larger payload would bump the packet size
+-                    let l = keys.encrypt(p + 1, &mut buf).unwrap();
++                    let l =
++                        keys.encrypt(p + 1, &mut buf, &mut Rand::default()).unwrap();
+                     assert!(l > i);
+                 }
+             }
+diff --git a/src/kex.rs b/src/kex.rs
+index 48599d6..ad9a89c 100644
+--- a/src/kex.rs
++++ b/src/kex.rs
+@@ -27,6 +27,7 @@ use event::ServEventId;
+ use ident::RemoteVersion;
+ use namelist::{LocalNames, NameList};
+ use packets::{KexCookie, Packet, PubKey, Signature};
++use random::Rand;
+ use sign::SigType;
+ use sshnames::*;
+ use sshwire::{
+@@ -317,9 +318,9 @@ impl Algos<Client> {
+ }
+ 
+ impl KexCookie {
+-    pub fn generate() -> Result<Self> {
++    fn generate(rng: &mut Rand) -> Result<Self> {
+         let mut c = KexCookie([0; _]);
+-        random::fill_random(&mut c.0)?;
++        rng.fill(&mut c.0)?;
+         Ok(c)
+     }
+ }
+@@ -375,7 +376,7 @@ impl<CS: CliServ> Kex<CS> {
+             Kex::StartKexInit => {
+                 if s.is_drained() {
+                     s.set_drain_output(false);
+-                    let our_cookie = KexCookie::generate()?;
++                    let our_cookie = KexCookie::generate(s.rng())?;
+                     s.send(make_kexinit(&our_cookie, conf))?;
+                     *self = Kex::KexInit { our_cookie };
+                 }
+@@ -413,7 +414,7 @@ impl<CS: CliServ> Kex<CS> {
+     ) -> Result<()> {
+         let our_cookie = match self {
+             Kex::KexInit { our_cookie } => our_cookie.clone(),
+-            Kex::Idle | Kex::StartKexInit => KexCookie::generate()?,
++            Kex::Idle | Kex::StartKexInit => KexCookie::generate(s.rng())?,
+             _ => {
+                 // already received a KexInit
+                 return error::PacketWrong.fail();
+@@ -423,7 +424,7 @@ impl<CS: CliServ> Kex<CS> {
+         // start is set when a KexInit hasn't yet been sent.
+         let start = matches!(self, Kex::Idle | Kex::StartKexInit);
+ 
+-        let mut algos = Self::algo_negotiation(&remote_kexinit, algo_conf)?;
++        let mut algos = Self::algo_negotiation(&remote_kexinit, algo_conf, s.rng())?;
+         debug!("{algos}");
+ 
+         if first_kex && algos.strict_kex && s.recv_seq() != 1 {
+@@ -479,6 +480,7 @@ impl<CS: CliServ> Kex<CS> {
+     fn algo_negotiation(
+         p: &packets::KexInit,
+         conf: &AlgoConfig,
++        rng: &mut Rand,
+     ) -> Result<Algos<CS>> {
+         let kexguess2 = p.kex.has_algo(SSH_NAME_KEXGUESS2);
+ 
+@@ -495,7 +497,7 @@ impl<CS: CliServ> Kex<CS> {
+             return Err(Error::AlgoNoMatch { algo: "kex" });
+         }
+ 
+-        let kex = SharedSecret::from_name(kex_method)?;
++        let kex = SharedSecret::from_name(kex_method, rng)?;
+         let goodguess_kex = if kexguess2 {
+             p.kex.first() == kex_method
+         } else {
+@@ -749,14 +751,14 @@ impl fmt::Display for SharedSecret {
+ }
+ 
+ impl SharedSecret {
+-    pub fn from_name(name: &'static str) -> Result<Self> {
++    pub fn from_name(name: &'static str, rng: &mut Rand) -> Result<Self> {
+         match name {
+             SSH_NAME_CURVE25519 | SSH_NAME_CURVE25519_LIBSSH => {
+-                Ok(SharedSecret::KexCurve25519(KexCurve25519::new()?))
++                Ok(SharedSecret::KexCurve25519(KexCurve25519::new(rng)?))
+             }
+             #[cfg(feature = "mlkem")]
+             SSH_NAME_MLKEM_X25519 => {
+-                Ok(SharedSecret::KexMlkemX25519(KexMlkemX25519::new()?))
++                Ok(SharedSecret::KexMlkemX25519(KexMlkemX25519::new(rng)?))
+             }
+             _ => Error::bug(),
+         }
+@@ -769,7 +771,7 @@ impl SharedSecret {
+             Self::KexCurve25519(k) => k.pubkey(),
+             #[cfg(feature = "mlkem")]
+             Self::KexMlkemX25519(k) => {
+-                mlkem_bytes = k.init_pubkey_arr_client()?;
++                mlkem_bytes = k.init_pubkey_arr_client(s.rng())?;
+                 &mlkem_bytes
+             }
+         };
+@@ -839,7 +841,8 @@ impl SharedSecret {
+             #[cfg(feature = "mlkem")]
+             SharedSecret::KexMlkemX25519(k) => {
+                 let ko;
+-                (ko, mlkem_bytes) = k.secret_encap_server(p.q_c.0, kex_hash)?;
++                (ko, mlkem_bytes) =
++                    k.secret_encap_server(p.q_c.0, kex_hash, s.rng())?;
+                 (ko, mlkem_bytes.as_slice())
+             }
+         };
+@@ -974,7 +977,7 @@ impl KexOutput {
+ #[derive(ZeroizeOnDrop)]
+ pub(crate) struct KexCurve25519 {
+     // Initialised in `new()`, cleared after deriving the secret
+-    ours: Option<x25519_dalek::EphemeralSecret>,
++    ours: Option<x25519_dalek::StaticSecret>,
+     // pubkey is relatively expensive to compute from the secret key
+     pubkey: [u8; 32],
+ }
+@@ -989,9 +992,10 @@ impl core::fmt::Debug for KexCurve25519 {
+ }
+ 
+ impl KexCurve25519 {
+-    fn new() -> Result<Self> {
+-        let ours =
+-            x25519_dalek::EphemeralSecret::random_from_rng(&mut random::rng());
++    fn new(rng: &mut Rand) -> Result<Self> {
++        let mut secret = zeroize::Zeroizing::new([0; 32]);
++        rng.fill(secret.as_mut())?;
++        let ours = x25519_dalek::StaticSecret::from(*secret);
+         let pubkey = x25519_dalek::PublicKey::from(&ours);
+         let pubkey = pubkey.to_bytes();
+         Ok(KexCurve25519 { ours: Some(ours), pubkey })
+@@ -1004,7 +1008,12 @@ impl KexCurve25519 {
+     fn raw_secret(&mut self, theirs: &[u8]) -> Result<x25519_dalek::SharedSecret> {
+         let theirs: [u8; 32] = theirs.try_into().map_err(|_| Error::BadKex)?;
+         let theirs = theirs.into();
+-        Ok(self.ours.take().trap()?.diffie_hellman(&theirs))
++        let shared = self.ours.take().trap()?.diffie_hellman(&theirs);
++        if !shared.was_contributory() {
++            // RFC8731 section 3, abort on an all-zero secret
++            return error::BadKex.fail();
++        }
++        Ok(shared)
+     }
+ 
+     fn secret(
+@@ -1058,17 +1067,20 @@ impl KexMlkemX25519 {
+     const _CHECK1: () =
+         assert!(Self::MLKEM768_CIPHERTEXT_SIZE == size_of::<Ciphertext<MlKem768>>());
+ 
+-    fn new() -> Result<Self> {
+-        Ok(Self { ecdh: KexCurve25519::new()?, mlkem_seed: None })
++    fn new(rng: &mut Rand) -> Result<Self> {
++        Ok(Self { ecdh: KexCurve25519::new(rng)?, mlkem_seed: None })
+     }
+ 
+     /// Generates the publickey for a sent kexdhinit.The key is re-derived from the seed during
+     /// decapsulation to avoid storing it in memory.
+-    fn init_pubkey_arr_client(&mut self) -> Result<[u8; Self::PUBLICKEY_SIZE]> {
++    fn init_pubkey_arr_client(
++        &mut self,
++        rng: &mut Rand,
++    ) -> Result<[u8; Self::PUBLICKEY_SIZE]> {
+         debug_assert!(self.mlkem_seed.is_none());
+ 
+         let mut seed = Seed::default();
+-        random::fill_random(&mut seed)?;
++        rng.fill(&mut seed)?;
+ 
+         let dk = DecapsulationKey::from_seed(seed);
+         let pubkey = self.pubkey_client(dk.encapsulation_key());
+@@ -1097,6 +1109,7 @@ impl KexMlkemX25519 {
+         &mut self,
+         c_pk: &[u8],
+         mut kex_hash: KexHash,
++        rng: &mut Rand,
+     ) -> Result<(KexOutput, [u8; Self::CIPHERTEXT_SIZE])> {
+         let mut ct_out = [0u8; Self::CIPHERTEXT_SIZE];
+ 
+@@ -1114,7 +1127,7 @@ impl KexMlkemX25519 {
+         let pq: &mut [u8; Self::MLKEM768_CIPHERTEXT_SIZE] = pq.try_into().unwrap();
+ 
+         let mut m = B32::default();
+-        random::fill_random(&mut m)?;
++        rng.fill(&mut m)?;
+         let (ct, pq_secret) = ek.encapsulate_deterministic(&m);
+ 
+         *pq = ct.into();
+@@ -1186,7 +1199,7 @@ mod tests {
+     fn test_name_match() {
+         // check that the from_name() functions are complete
+         for k in kex::fixed_options_kex.iter() {
+-            kex::SharedSecret::from_name(k).unwrap();
++            kex::SharedSecret::from_name(k, &mut Rand::default()).unwrap();
+         }
+         for k in kex::fixed_options_hostsig.iter() {
+             sign::SigType::from_name(k).unwrap();
+@@ -1206,7 +1219,7 @@ mod tests {
+     #[test]
+     #[should_panic]
+     fn test_unknown_kex() {
+-        kex::SharedSecret::from_name("bad").unwrap();
++        kex::SharedSecret::from_name("bad", &mut Rand::default()).unwrap();
+     }
+     #[test]
+     #[should_panic]
+@@ -1293,6 +1306,17 @@ mod tests {
+     // - first_follows, and kexguess2
+     // - kex rejection. is in conn though.
+ 
++    #[test]
++    fn zero_x25519() {
++        // Points of small order, the shared secret is zero
++        for theirs in [0, 1] {
++            let mut p = [0; 32];
++            p[0] = theirs;
++            let mut k = KexCurve25519::new(&mut Rand::default()).unwrap();
++            assert!(matches!(k.raw_secret(&p), Err(Error::BadKex)));
++        }
++    }
++
+     #[test]
+     fn test_each_kex() {
+         for name in fixed_options_kex {
+@@ -1437,7 +1461,7 @@ mod tests {
+         b.extend_from_slice(payload);
+         b.resize(100, 0);
+ 
+-        let l = enc.encrypt(payload.len(), &mut b).unwrap();
++        let l = enc.encrypt(payload.len(), &mut b, &mut Rand::default()).unwrap();
+         let l_dec = dec.decrypt_first_block(&mut b).unwrap();
+         assert_eq!(l, l_dec);
+         b.resize(l_dec, 0u8);
+diff --git a/src/lib.rs b/src/lib.rs
+index 27694c7..a69b016 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -65,6 +65,7 @@ pub use sign::{KeyType, OwnedSig, SignKey};
+ pub use sshnames::{ChanFail, DisconnectReason};
+ 
+ pub use event::{CliEvent, Event, ServEvent};
++pub use random::Random;
+ pub use runner::ChanHandle;
+ pub use runner::Runner;
+ 
+diff --git a/src/random.rs b/src/random.rs
+index d7a7945..7fef751 100644
+--- a/src/random.rs
++++ b/src/random.rs
+@@ -1,14 +1,45 @@
+-use rand_core::{CryptoRng, UnwrapErr};
+ #[allow(unused_imports)]
+ use {
+     crate::error::{Error, Result, TrapBug},
+     log::{debug, error, info, log, trace, warn},
+ };
+ 
+-pub(crate) fn rng() -> impl CryptoRng {
+-    UnwrapErr(getrandom::SysRng)
++#[cfg(feature = "getrandom")]
++pub(crate) fn rng() -> impl rand_core::CryptoRng {
++    rand_core::UnwrapErr(getrandom::SysRng)
+ }
+ 
+-pub fn fill_random(buf: &mut [u8]) -> Result<(), Error> {
++#[cfg(feature = "getrandom")]
++pub fn fill_random(buf: &mut [u8]) -> Result<()> {
+     getrandom::fill(buf).map_err(|_| Error::msg("RNG failed"))
+ }
++
++/// Random numbers provided by the application
++///
++/// For platforms without a `getrandom` backend, or where the application
++/// must be able to say that no good random numbers are available. See
++/// [`Runner::set_random()`][crate::Runner::set_random].
++pub trait Random {
++    /// Fill `buf` with random bytes suitable for making keys, or fail.
++    fn fill(&mut self, buf: &mut [u8]) -> Result<()>;
++}
++
++/// The random numbers of one session
++#[derive(Default)]
++pub(crate) struct Rand<'a>(Option<&'a mut (dyn Random + Send)>);
++
++impl<'a> Rand<'a> {
++    pub fn new(r: &'a mut (dyn Random + Send)) -> Self {
++        Self(Some(r))
++    }
++
++    pub fn fill(&mut self, buf: &mut [u8]) -> Result<()> {
++        if let Some(r) = &mut self.0 {
++            return r.fill(buf);
++        }
++        #[cfg(feature = "getrandom")]
++        return fill_random(buf);
++        #[cfg(not(feature = "getrandom"))]
++        Err(Error::msg("No random numbers, see Runner::set_random()"))
++    }
++}
+diff --git a/src/runner.rs b/src/runner.rs
+index cbbaff9..5ea2479 100644
+--- a/src/runner.rs
++++ b/src/runner.rs
+@@ -579,6 +579,14 @@ impl<'a, CS: CliServ> Runner<'a, CS> {
+         self.wake();
+     }
+ 
++    /// Use random numbers from the application rather than from `getrandom`.
++    ///
++    /// Call this before the first [`progress()`][Self::progress]. If `rng`
++    /// fails then so does the session.
++    pub fn set_random(&mut self, rng: &'a mut (dyn Random + Send)) {
++        self.traf_out.rng = random::Rand::new(rng);
++    }
++
+     /// Set the receive window and packet size of channels opened from now on.
+     ///
+     /// `window` is how much a peer may send before the application has read
+diff --git a/src/sign.rs b/src/sign.rs
+index b31b71c..4df509e 100644
+--- a/src/sign.rs
++++ b/src/sign.rs
+@@ -397,6 +397,7 @@ pub enum SignKey {
+ }
+ 
+ impl SignKey {
++    #[cfg(feature = "getrandom")]
+     pub fn generate(ty: KeyType, bits: Option<usize>) -> Result<Self> {
+         match ty {
+             KeyType::Ed25519 => {
+diff --git a/src/traffic.rs b/src/traffic.rs
+index a19b26e..b1b67b7 100644
+--- a/src/traffic.rs
++++ b/src/traffic.rs
+@@ -17,6 +17,7 @@ use crate::channel::{ChanData, ChanNum};
+ use crate::encrypt::{KeyState, KeysRecv, KeysSend, SSH_PAYLOAD_START};
+ use crate::ident::RemoteVersion;
+ use crate::packets::{MessageNumber, Packet};
++use crate::random::Rand;
+ use crate::*;
+ 
+ /// Number of `DeferredPacket`s to queue.
+@@ -394,6 +395,9 @@ pub(crate) struct TrafOut<'a> {
+     sending_kex: bool,
+ 
+     deferred_packets: Deque<DeferredPacket, DEFER_COUNT>,
++
++    /// Used for padding, and by kex through `TrafSend`
++    pub(crate) rng: Rand<'a>,
+ }
+ 
+ /// State machine for writes
+@@ -439,6 +443,7 @@ impl<'a> TrafOut<'a> {
+             drain: false,
+             sending_kex: false,
+             deferred_packets: Deque::new(),
++            rng: Rand::default(),
+         }
+     }
+ 
+@@ -568,7 +573,7 @@ impl<'a> TrafOut<'a> {
+         trace!("Sending {p:?}");
+ 
+         // Encrypt in place
+-        let elen = keys.encrypt(plen, wbuf)?;
++        let elen = keys.encrypt(plen, wbuf, &mut self.rng)?;
+         self.state = TxState::Write { idx, len: len + elen };
+         Ok(())
+     }
+@@ -699,6 +704,10 @@ impl<'s, 'a> TrafSend<'s, 'a> {
+         self.out.send_packet(p.into(), self.keys)
+     }
+ 
++    pub fn rng(&mut self) -> &mut Rand<'a> {
++        &mut self.out.rng
++    }
++
+     pub fn rekey_send(&mut self, keys: KeysSend) {
+         self.keys.rekey_send(keys);
+     }
+diff --git a/tests/client.rs b/tests/client.rs
+index 201d188..9e2ce3f 100644
+--- a/tests/client.rs
++++ b/tests/client.rs
+@@ -257,3 +257,29 @@ fn late_answer() {
+     assert!(matches!(p.cli.pending_event().unwrap(), Event::None));
+     assert!(p.run("CliEvent(Authenticated)"));
+ }
++
++struct Broken;
++
++impl sunset::Random for Broken {
++    fn fill(&mut self, _buf: &mut [u8]) -> sunset::Result<()> {
++        Err(sunset::Error::msg("not today"))
++    }
++}
++
++/// No key exchange without good random numbers.
++#[test]
++fn application_random_can_fail() {
++    let mut cli = Runner::new_client_owned();
++    cli.set_random(Box::leak(Box::new(Broken)));
++    // Sends the version first, that needs none
++    let mut r = Ok(());
++    for _ in 0..5 {
++        r = cli.progress().map(|_| ());
++        if r.is_err() {
++            break;
++        }
++        let l = cli.output_buf().len();
++        cli.consume_output(l);
++    }
++    assert!(matches!(r, Err(sunset::Error::Custom { msg: "not today" })));
++}

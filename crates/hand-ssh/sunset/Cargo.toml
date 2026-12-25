@@ -1,0 +1,48 @@
+# See HANDOS.md. The sources are upstream's with the changes in ../patches; this file
+# is cut down to the features that HandOS uses.
+[package]
+name = "sunset"
+version = "0.6.0"
+edition = "2024"
+description = "A SSH library suitable for embedded and larger programs (copy for HandOS)"
+repository = "https://github.com/mkj/sunset"
+license = "0BSD"
+rust-version = "1.95"
+publish = false
+
+[lib]
+# Upstream's tests run in upstream's tree
+test = false
+bench = false
+doctest = false
+
+[dependencies]
+sunset-sshwire-derive = "0.3"
+snafu = { version = "0.9", default-features = false, features = ["rust_1_81"] }
+log = "0.4"
+heapless = "0.9"
+ascii = { version = "1.0", default-features = false }
+rand_core = { version = "0.10", default-features = false }
+ctr = { version = "0.10", features = ["zeroize"] }
+aes = { version = "0.9", features = ["zeroize"] }
+chacha20 = { version = "0.10", features = ["zeroize"] }
+sha2 = { version = "0.11", default-features = false, features = ["zeroize"] }
+hmac = { version = "0.13", features = ["zeroize"] }
+poly1305 = "0.9"
+digest = "0.11"
+zeroize = { version = "1", default-features = false, features = ["derive"] }
+cipher = { version = "0.5", features = ["zeroize"] }
+subtle = { version = "2.6", default-features = false }
+ed25519-dalek = { version = "3.0", default-features = false, features = ["zeroize", "rand_core", "hazmat"] }
+x25519-dalek = { version = "3.0", default-features = false, features = ["zeroize", "static_secrets"] }
+ml-kem = { version = "0.3.2", default-features = false, features = ["zeroize"], optional = true }
+
+[features]
+mlkem = ["dep:ml-kem"]
+larger = []
+
+[lints.rust]
+unexpected_cfgs = { level = "allow", check-cfg = ['cfg(fuzzing)'] }
+
+[lints.clippy]
+all = { level = "allow", priority = -1 }
