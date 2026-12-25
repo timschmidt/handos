@@ -1,0 +1,154 @@
+== 307 12 10
+pi@attic:~$ ls -l
+total 20
+drwxr-xr-x. 2 pi pi   40 Dec 25 02:17 lo
+gs
+-rw-r--r--. 1 pi pi  663 Dec 25 02:17 ma
+in.rs
+-rw-r--r--. 1 pi pi 9800 Dec 25 02:17 no
+tes.txt
+-rw-r--r--. 1 pi pi   85 Dec 25 02:17 vi
+mrc
+pi@attic:~$
+
+
+
+
+
+
+
+
+
+
+== 475 12 14
+pi@attic:~$ ls -l
+total 20
+drwxr-xr-x. 2 pi pi   40 Dec 25 02:17 lo
+gs
+-rw-r--r--. 1 pi pi  663 Dec 25 02:17 ma
+in.rs
+-rw-r--r--. 1 pi pi 9800 Dec 25 02:17 no
+tes.txt
+-rw-r--r--. 1 pi pi   85 Dec 25 02:17 vi
+mrc
+pi@attic:~$ echo one two three four five
+ six seven eight nine ten eleven
+one two three four five six seven eight
+nine ten eleven
+pi@attic:~$
+
+
+
+
+
+
+== 1252 12 20
+tes.txt
+-rw-r--r--. 1 pi pi   85 Dec 25 02:17 vi
+mrc
+pi@attic:~$ echo one two three four five
+ six seven eight nine ten eleven
+one two three four five six seven eight
+nine ten eleven
+pi@attic:~$ grep --color=always -n west
+notes.txt | head -5
+1:  1 The ferry left at 7:07, wind 5 fro
+m the west, naïve café Ærø 日本 é.
+2:  2 The ferry left at 8:14, wind 1 fro
+m the west, naïve café Ærø 日本 é.
+3:  3 The ferry left at 9:21, wind 6 fro
+m the west, naïve café Ærø 日本 é.
+4:  4 The ferry left at 10:28, wind 2 fr
+om the west, naïve café Ærø 日本 é.
+5:  5 The ferry left at 11:35, wind 7 fr
+om the west, naïve café Ærø 日本 é.
+grep: write error: Broken pipe
+pi@attic:~$
+== 1627 12 20
+mrc
+pi@attic:~$ echo one two three four five
+ six seven eight nine ten eleven
+one two three four five six seven eight
+nine ten eleven
+pi@attic:~$ grep --color=always -n west
+notes.txt | head -5
+1:  1 The ferry left at 7:07, wind 5 fro
+m the west, naïve café Ærø 日本 é.
+2:  2 The ferry left at 8:14, wind 1 fro
+m the west, naïve café Ærø 日本 é.
+3:  3 The ferry left at 9:21, wind 6 fro
+m the west, naïve café Ærø 日本 é.
+4:  4 The ferry left at 10:28, wind 2 fr
+om the west, naïve café Ærø 日本 é.
+5:  5 The ferry left at 11:35, wind 7 fr
+om the west, naïve café Ærø 日本 é.
+grep: write error: Broken pipe
+pi@attic:~$ echo this
+this
+pi@attic:~$
+== 1853 12 20
+nine ten eleven
+pi@attic:~$ grep --color=always -n west
+notes.txt | head -5
+1:  1 The ferry left at 7:07, wind 5 fro
+m the west, naïve café Ærø 日本 é.
+2:  2 The ferry left at 8:14, wind 1 fro
+m the west, naïve café Ærø 日本 é.
+3:  3 The ferry left at 9:21, wind 6 fro
+m the west, naïve café Ærø 日本 é.
+4:  4 The ferry left at 10:28, wind 2 fr
+om the west, naïve café Ærø 日本 é.
+5:  5 The ferry left at 11:35, wind 7 fr
+om the west, naïve café Ærø 日本 é.
+grep: write error: Broken pipe
+pi@attic:~$ echo this
+this
+pi@attic:~$ printf 'a\tb\tc\n%.0s' 1 2 3
+a       b       c
+a       b       c
+a       b       c
+pi@attic:~$
+== 1920 12 0
+pi@attic:~$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+== 2671 12 20
+        // "Größe" and "größe" are one w
+ord.
+        *seen.entry(word.to_lowercase())
+.or_default() += 1;
+    }
+    let mut all: Vec<_> = seen.into_iter
+().collect();
+    all.sort_by(|a, b| b.1.cmp(&a.1).the
+n(a.0.cmp(&b.0)));
+    all
+}
+
+fn main() {
+    let text = std::fs::read_to_string("
+notes.txt").unwrap();
+    for (word, n) in count(&text).iter()
+.take(10) {
+        println!("{n:>5} {word}");
+    }
+}
+pi@attic:~$

@@ -1,0 +1,403 @@
+== 1304 12 2
+pi@attic:~$ ls
+logs  main.rs  notes.txt  vimrc
+pi@attic:~$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[0] 0:main*                                              "attic" 02:18 25-Dec-26
+== 2647 53 0
+pi@attic:~$ ls                          │pi@attic:~$
+logs  main.rs  notes.txt  vimrc         │
+pi@attic:~$                             │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+[0] 0:main*                                              "attic" 02:18 25-Dec-26
+== 2966 53 10
+pi@attic:~$ ls                          │pi@attic:~$ ls -l
+logs  main.rs  notes.txt  vimrc         │total 20
+pi@attic:~$                             │drwxr-xr-x. 2 pi pi   40 Dec 25 02:18 l
+                                        │ogs
+                                        │-rw-r--r--. 1 pi pi  663 Dec 25 02:18 m
+                                        │ain.rs
+                                        │-rw-r--r--. 1 pi pi 9800 Dec 25 02:18 n
+                                        │otes.txt
+                                        │-rw-r--r--. 1 pi pi   85 Dec 25 02:18 v
+                                        │imrc
+                                        │pi@attic:~$
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+[0] 0:main*                                              "attic" 02:18 25-Dec-26
+== 4757 53 15
+pi@attic:~$ ls                          │pi@attic:~$ ls -l
+logs  main.rs  notes.txt  vimrc         │total 20
+pi@attic:~$                             │drwxr-xr-x. 2 pi pi   40 Dec 25 02:18 l
+                                        │ogs
+                                        │-rw-r--r--. 1 pi pi  663 Dec 25 02:18 m
+                                        │ain.rs
+                                        │-rw-r--r--. 1 pi pi 9800 Dec 25 02:18 n
+                                        │otes.txt
+                                        │-rw-r--r--. 1 pi pi   85 Dec 25 02:18 v
+                                        │imrc
+                                        │pi@attic:~$
+                                        │
+                                        │
+                                        │
+                                        ├───────────────────────────────────────
+                                        │pi@attic:~$
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+                                        │
+[0] 0:main*                                              "attic" 02:18 25-Dec-26
+== 7616 53 28
+pi@attic:~$ ls                          │pi@attic:~$ ls -l
+logs  main.rs  notes.txt  vimrc         │total 20
+pi@attic:~$                             │drwxr-xr-x. 2 pi pi   40 Dec 25 02:18 l
+                                        │ogs
+                                        │-rw-r--r--. 1 pi pi  663 Dec 25 02:18 m
+                                        │ain.rs
+                                        │-rw-r--r--. 1 pi pi 9800 Dec 25 02:18 n
+                                        │otes.txt
+                                        │-rw-r--r--. 1 pi pi   85 Dec 25 02:18 v
+                                        │imrc
+                                        │pi@attic:~$
+                                        │
+                                        │
+                                        │
+                                        ├───────────────────────────────────────
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │ 35 The ferry left at 17:05, wind 4 fro
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │ 36 The ferry left at 6:12, wind 0 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 37 The ferry left at 7:19, wind 5 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 38 The ferry left at 8:26, wind 1 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 39 The ferry left at 9:33, wind 6 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 40 The ferry left at 10:40, wind 2 fro
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │pi@attic:~$
+[0] 0:main*                                              "attic" 02:18 25-Dec-26
+== 9956 12 2
+pi@attic:~$ ls                          │pi@attic:~$ ls -l
+logs  main.rs  notes.txt  vimrc         │total 20
+pi@attic:~$                             │drwxr-xr-x. 2 pi pi   40 Dec 25 02:18 l
+                                        │ogs
+                                        │-rw-r--r--. 1 pi pi  663 Dec 25 02:18 m
+                                        │ain.rs
+                                        │-rw-r--r--. 1 pi pi 9800 Dec 25 02:18 n
+                                        │otes.txt
+                                        │-rw-r--r--. 1 pi pi   85 Dec 25 02:18 v
+                                        │imrc
+                                        │pi@attic:~$
+                                        │
+                                        │
+                                        │
+                                        ├───────────────────────────────────────
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │ 35 The ferry left at 17:05, wind 4 fro
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │ 36 The ferry left at 6:12, wind 0 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 37 The ferry left at 7:19, wind 5 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 38 The ferry left at 8:26, wind 1 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 39 The ferry left at 9:33, wind 6 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 40 The ferry left at 10:40, wind 2 fro
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │pi@attic:~$
+[0] 0:main*                                              "attic" 02:18 25-Dec-26
+== 10403 12 2
+pi@attic:~$ ls
+logs  main.rs  notes.txt  vimrc
+pi@attic:~$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[0] 0:main*Z                                             "attic" 02:18 25-Dec-26
+== 12791 12 2
+pi@attic:~$ ls                          │pi@attic:~$ ls -l
+logs  main.rs  notes.txt  vimrc         │total 20
+pi@attic:~$                             │drwxr-xr-x. 2 pi pi   40 Dec 25 02:18 l
+                                        │ogs
+                                        │-rw-r--r--. 1 pi pi  663 Dec 25 02:18 m
+                                        │ain.rs
+                                        │-rw-r--r--. 1 pi pi 9800 Dec 25 02:18 n
+                                        │otes.txt
+                                        │-rw-r--r--. 1 pi pi   85 Dec 25 02:18 v
+                                        │imrc
+                                        │pi@attic:~$
+                                        │
+                                        │
+                                        │
+                                        ├───────────────────────────────────────
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │ 35 The ferry left at 17:05, wind 4 fro
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │ 36 The ferry left at 6:12, wind 0 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 37 The ferry left at 7:19, wind 5 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 38 The ferry left at 8:26, wind 1 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 39 The ferry left at 9:33, wind 6 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 40 The ferry left at 10:40, wind 2 fro
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │pi@attic:~$
+[0] 0:main*                                              "attic" 02:18 25-Dec-26
+== 13599 12 2
+pi@attic:~$ ls                     [0/0]│pi@attic:~$ ls -l
+logs  main.rs  notes.txt  vimrc         │total 20
+pi@attic:~$                             │drwxr-xr-x. 2 pi pi   40 Dec 25 02:18 l
+                                        │ogs
+                                        │-rw-r--r--. 1 pi pi  663 Dec 25 02:18 m
+                                        │ain.rs
+                                        │-rw-r--r--. 1 pi pi 9800 Dec 25 02:18 n
+                                        │otes.txt
+                                        │-rw-r--r--. 1 pi pi   85 Dec 25 02:18 v
+                                        │imrc
+                                        │pi@attic:~$
+                                        │
+                                        │
+                                        │
+                                        ├───────────────────────────────────────
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │ 35 The ferry left at 17:05, wind 4 fro
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │ 36 The ferry left at 6:12, wind 0 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 37 The ferry left at 7:19, wind 5 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 38 The ferry left at 8:26, wind 1 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 39 The ferry left at 9:33, wind 6 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 40 The ferry left at 10:40, wind 2 fro
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │pi@attic:~$
+[0] 0:main*                                              "attic" 02:18 25-Dec-26
+== 14381 12 2
+pi@attic:~$ ls                          │pi@attic:~$ ls -l
+logs  main.rs  notes.txt  vimrc         │total 20
+pi@attic:~$                             │drwxr-xr-x. 2 pi pi   40 Dec 25 02:18 l
+                                        │ogs
+                                        │-rw-r--r--. 1 pi pi  663 Dec 25 02:18 m
+                                        │ain.rs
+                                        │-rw-r--r--. 1 pi pi 9800 Dec 25 02:18 n
+                                        │otes.txt
+                                        │-rw-r--r--. 1 pi pi   85 Dec 25 02:18 v
+                                        │imrc
+                                        │pi@attic:~$
+                                        │
+                                        │
+                                        │
+                                        ├───────────────────────────────────────
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │ 35 The ferry left at 17:05, wind 4 fro
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │ 36 The ferry left at 6:12, wind 0 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 37 The ferry left at 7:19, wind 5 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 38 The ferry left at 8:26, wind 1 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 39 The ferry left at 9:33, wind 6 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 40 The ferry left at 10:40, wind 2 fro
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │pi@attic:~$
+[0] 0:main*                                              "attic" 02:18 25-Dec-26
+== 14699 12 0
+pi@attic:~$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[0] 0:main- 1:bash*                                      "attic" 02:18 25-Dec-26
+== 17053 12 2
+pi@attic:~$ ls                          │pi@attic:~$ ls -l
+logs  main.rs  notes.txt  vimrc         │total 20
+pi@attic:~$                             │drwxr-xr-x. 2 pi pi   40 Dec 25 02:18 l
+                                        │ogs
+                                        │-rw-r--r--. 1 pi pi  663 Dec 25 02:18 m
+                                        │ain.rs
+                                        │-rw-r--r--. 1 pi pi 9800 Dec 25 02:18 n
+                                        │otes.txt
+                                        │-rw-r--r--. 1 pi pi   85 Dec 25 02:18 v
+                                        │imrc
+                                        │pi@attic:~$
+                                        │
+                                        │
+                                        │
+                                        ├───────────────────────────────────────
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │ 35 The ferry left at 17:05, wind 4 fro
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │ 36 The ferry left at 6:12, wind 0 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 37 The ferry left at 7:19, wind 5 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 38 The ferry left at 8:26, wind 1 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 39 The ferry left at 9:33, wind 6 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 40 The ferry left at 10:40, wind 2 fro
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │pi@attic:~$
+[0] 0:main*                                              "attic" 02:18 25-Dec-26
+== 17119 1 29
+pi@attic:~$ ls                          │pi@attic:~$ ls -l
+logs  main.rs  notes.txt  vimrc         │total 20
+pi@attic:~$                             │drwxr-xr-x. 2 pi pi   40 Dec 25 02:18 l
+                                        │ogs
+                                        │-rw-r--r--. 1 pi pi  663 Dec 25 02:18 m
+                                        │ain.rs
+                                        │-rw-r--r--. 1 pi pi 9800 Dec 25 02:18 n
+                                        │otes.txt
+                                        │-rw-r--r--. 1 pi pi   85 Dec 25 02:18 v
+                                        │imrc
+                                        │pi@attic:~$
+                                        │
+                                        │
+                                        │
+                                        ├───────────────────────────────────────
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │ 35 The ferry left at 17:05, wind 4 fro
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │ 36 The ferry left at 6:12, wind 0 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 37 The ferry left at 7:19, wind 5 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 38 The ferry left at 8:26, wind 1 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 39 The ferry left at 9:33, wind 6 from
+                                        │ the west, naïve café Ærø 日本 é.
+                                        │ 40 The ferry left at 10:40, wind 2 fro
+                                        │m the west, naïve café Ærø 日本 é.
+                                        │pi@attic:~$
+:

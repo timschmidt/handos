@@ -1,0 +1,89 @@
+[?1049h[22;0;0t[H[2J[?1h=[?12l[?25h[?1000l[?1002l[?1003l[?1006l[?1005l[?2004h[?2031h[?996n(B[m[?12l[?25h[?1006l[?1000l[?1002l[?1003l[1;1H[1;21r[c[>c[>q[?2026$p]10;?\]11;?\[1;1H[?1006l[?1000l[?1002l[?1003l[?1006h[?1000h[?1002h[?25l[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[30m[42m
+[0] [4m0:main*(B[m[30m[42m      "attic" 02:18 25-Dec-26(B[m[?12l[?25h[1;1H(B[m[?12l[?25h[?1006l[?1000l[?1002l[?1003l[1;1H[1;21r(B[m[?12l[?25h[?1006l[?1000l[?1002l[?1003l[1;1H[1;21r(B[m[?12l[?25h[?1006l[?1000l[?1002l[?1003l[1;1H[1;21r(B[m[?12l[?25h[?1006l[?1000l[?1002l[?1003l[1;1H[1;21r[18t[14t(B[m[?12l[?25h[?1006l[?1000l[?1002l[?1003l[1;1H[1;21r[1;1H[?1006l[?1000l[?1002l[?1003l[?1006h[?1000h[?1002h[?2026h[?25l[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[30m[42m
+[0] [4m0:main*(B[m[30m[42m      "attic" 02:18 25-Dec-26(B[m[?12l[?25h[1;1H[?2026l[32m[1mpi@attic(B[m:[34m[1m~(B[m$ [?2026h[?25l[32m[1m[Hpi@attic(B[m:[34m[1m~(B[m$[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[37m─────────────────────[32m───────────────────(B[m[12;1H[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K[30m[42m
+[0] [4m0:main*(B[m[30m[42m      "attic" 02:18 25-Dec-26(B[m[?12l[?25h[12;1H[?2026l[?2026h[H[32m[1mpi@attic(B[m:[34m[1m~(B[m$ [K[12;1H[?2026l[32m[1mpi@attic(B[m:[34m[1m~(B[m$ cat main.rs
+[?2026h[12;20r[1;1H[4S[12d/// Every word with its number, most frequent first.
+pub fn count(text: &str) -> Vec<(String, usize)> {
+    let mut seen: HashMap<String, usize> = HashMap::new();[K
+    for word in text.split_whitespace() {[K
+        // "Gr[Köße" and "größ[9S[12dfn main() {[K
+    let text = std::fs::read_to_string("notes.txt").unwrap();[K
+    for (word, n) in count(&text).iter().take(10) {[K
+        println!("{n:>5} {word}");[K
+    }[K
+}[K
+[K[1;21r[20;1H[?2026l[32m[1mpi@attic(B[m:[34m[1m~(B[m$ [?2026h[?25l[32m[1m[Hpi@attic(B[m:[34m[1m~(B[m$[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[K
+[32m─────────────────────[37m───────────────────(B[m[12;1Hfn main() {[K
+    let text = std::fs::read_to_string("notes.txt").unwrap();[K
+    for (word, n) in count(&text).iter().take(10) {[K
+        println!("{n:>5} {word}");      [18;1H    }[K
+}[K[32m[1m
+pi@attic(B[m:[34m[1m~(B[m$[K[30m[42m
+[0] [4m0:main*(B[m[30m[42m      "attic" 02:18 25-Dec-26(B[m[?12l[?25h[1;13H[?2026lls
+[34m[1mlogs(B[m  main.rs  notes.txt  vimrc
+[32m[1mpi@attic(B[m:[34m[1m~(B[m$ [?2026h[?25l[30m[43m[21;1H:[39m[K(B[m[?12l[?25h[?2026l

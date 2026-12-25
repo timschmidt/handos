@@ -1,0 +1,496 @@
+== 2760 4 0
+  1 //! Counts words.
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most frequent first.
+  5 pub fn count(text: &str) -> Vec<(String, usize)> {
+  6     let mut seen: HashMap<String, usize> = HashMap::new();
+  7     for word in text.split_whitespace() {
+  8         // "Größe" and "größe" are one word.
+  9         *seen.entry(word.to_lowercase()).or_default() += 1;
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_iter().collect();
+ 12     all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+ 13     all
+ 14 }
+ 15
+ 16 fn main() {
+ 17     let text = std::fs::read_to_string("notes.txt").unwrap();
+ 18     for (word, n) in count(&text).iter().take(10) {
+ 19         println!("{n:>5} {word}");
+ 20     }
+ 21 }
+~
+~
+~
+~
+~
+~
+~
+main.rs                                                       1,1            All
+"main.rs" 21L, 663B
+== 2973 15 0
+  1 //! Counts words.
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most frequent first.
+  5 pub fn count(text: &str) -> Vec<(String, usize)> {
+  6     let mut seen: HashMap<String, usize> = HashMap::new();
+  7     for word in text.split_whitespace() {
+  8         // "Größe" and "größe" are one word.
+  9         *seen.entry(word.to_lowercase()).or_default() += 1;
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_iter().collect();
+ 12     all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+ 13     all
+ 14 }
+ 15
+ 16 fn main() {
+ 17     let text = std::fs::read_to_string("notes.txt").unwrap();
+ 18     for (word, n) in count(&text).iter().take(10) {
+ 19         println!("{n:>5} {word}");
+ 20     }
+ 21 }
+~
+~
+~
+~
+~
+~
+~
+main.rs                                                       1,12           All
+/word
+== 3173 43 7
+  1 //! Counts words.
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most frequent first.
+  5 pub fn count(text: &str) -> Vec<(String, usize)> {
+  6     let mut seen: HashMap<String, usize> = HashMap::new();
+  7     for word in text.split_whitespace() {
+  8         // "Größe" and "größe" are one word.
+  9         *seen.entry(word.to_lowercase()).or_default() += 1;
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_iter().collect();
+ 12     all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+ 13     all
+ 14 }
+ 15
+ 16 fn main() {
+ 17     let text = std::fs::read_to_string("notes.txt").unwrap();
+ 18     for (word, n) in count(&text).iter().take(10) {
+ 19         println!("{n:>5} {word}");
+ 20     }
+ 21 }
+~
+~
+~
+~
+~
+~
+~
+main.rs                                                       8,44-40        All
+/word
+== 3502 36 8
+  1 //! Counts words.
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most frequent first.
+  5 pub fn count(text: &str) -> Vec<(String, usize)> {
+  6     let mut seen: HashMap<String, usize> = HashMap::new();
+  7     for word in text.split_whitespace() {
+  8         // "Größe" and "größe" are one word.
+  9         // // a new line: ä € 日本
+ 10         *seen.entry(word.to_lowercase()).or_default() += 1;
+ 11     }
+ 12     let mut all: Vec<_> = seen.into_iter().collect();
+ 13     all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+ 14     all
+ 15 }
+ 16
+ 17 fn main() {
+ 18     let text = std::fs::read_to_string("notes.txt").unwrap();
+ 19     for (word, n) in count(&text).iter().take(10) {
+ 20         println!("{n:>5} {word}");
+ 21     }
+ 22 }
+~
+~
+~
+~
+~
+~
+main.rs [+]                                                   9,40-35        All
+-- INSERT --                                                         ^[
+== 3860 12 8
+  1 //! Counts words.
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most frequent first.
+  5 pub fn count(text: &str) -> Vec<(String, usize)> {
+  6     let mut seen: HashMap<String, usize> = HashMap::new();
+  7     for word in text.split_whitespace() {
+  8         // "Größe" and "größe" are one word.
+  9         *seen.entry(word.to_lowercase()).or_default() += 1;
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_iter().collect();
+ 12     all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+ 13     all
+ 14 }
+ 15
+ 16 fn main() {
+ 17     let text = std::fs::read_to_string("notes.txt").unwrap();
+ 18     for (word, n) in count(&text).iter().take(10) {
+ 19         println!("{n:>5} {word}");
+ 20     }
+ 21 }
+~
+~
+~
+~
+~
+~
+~
+main.rs [+]                                                   9,9            All
+
+== 4187 4 2
+  1 //! Counts words.
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most frequent first.
+  5 pub fn count(text: &str) -> Vec<(String, usize)> {
+  6     let mut seen: HashMap<String, usize> = HashMap::new();
+  7     for word in text.split_whitespace() {
+  8         // "Größe" and "größe" are one word.
+  9         *seen.entry(word.to_lowercase()).or_default() += 1;
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_iter().collect();
+ 12     all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+ 13     all
+ 14 }
+ 15
+ 16 fn main() {
+ 17     let text = std::fs::read_to_string("notes.txt").unwrap();
+ 18     for (word, n) in count(&text).iter().take(10) {
+ 19         println!("{n:>5} {word}");
+ 20     }
+ 21 }
+~
+~
+~
+~
+~
+~
+~
+main.rs [+]                                                   3,0-1          All
+-- VISUAL LINE --                                                    3
+== 7648 6 0
+  1   1 The ferry left at 7:07, wind 5 from the west, naïve café Ærø 日本 é.
+  2   2 The ferry left at 8:14, wind 1 from the west, naïve café Ærø 日本 é.
+  3   3 The ferry left at 9:21, wind 6 from the west, naïve café Ærø 日本 é.
+  4   4 The ferry left at 10:28, wind 2 from the west, naïve café Ærø 日本 é.
+  5   5 The ferry left at 11:35, wind 7 from the west, naïve café Ærø 日本 é.
+  6   6 The ferry left at 12:42, wind 3 from the west, naïve café Ærø 日本 é.
+  7   7 The ferry left at 13:49, wind 8 from the west, naïve café Ærø 日本 é.
+  8   8 The ferry left at 14:56, wind 4 from the west, naïve café Ærø 日本 é.
+  9   9 The ferry left at 15:03, wind 0 from the west, naïve café Ærø 日本 é.
+ 10  10 The ferry left at 16:10, wind 5 from the west, naïve café Ærø 日本 é.
+ 11  11 The ferry left at 17:17, wind 1 from the west, naïve café Ærø 日本 é.
+ 12  12 The ferry left at 6:24, wind 6 from the west, naïve café Ærø 日本 é.
+ 13  13 The ferry left at 7:31, wind 2 from the west, naïve café Ærø 日本 é.
+ 14  14 The ferry left at 8:38, wind 7 from the west, naïve café Ærø 日本 é.
+notes.txt                                                     1,3            Top
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most frequent first.
+  5 pub fn count(text: &str) -> Vec<(String, usize)> {
+  6     let mut seen: HashMap<String, usize> = HashMap::new();
+  7     for word in text.split_whitespace() {
+  8         // "Größe" and "größe" are one word.
+  9         *seen.entry(word.to_lowercase()).or_default() += 1;
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_iter().collect();
+ 12     all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+ 13     all
+ 14 }
+main.rs [+]                                                   3,0-1          12%
+"notes.txt" 120L, 9800B
+== 9230 5 0
+ 13  13 The ferry left at 7:31, wind 2 from the west, naïve café Ærø 日本 é.
+ 14  14 The ferry left at 8:38, wind 7 from the west, naïve café Ærø 日本 é.
+ 15  15 The ferry left at 9:45, wind 3 from the west, naïve café Ærø 日本 é.
+ 16  16 The ferry left at 10:52, wind 8 from the west, naïve café Ærø 日本 é.
+ 17  17 The ferry left at 11:59, wind 4 from the west, naïve café Ærø 日本 é.
+ 18  18 The ferry left at 12:06, wind 0 from the west, naïve café Ærø 日本 é.
+ 19  19 The ferry left at 13:13, wind 5 from the west, naïve café Ærø 日本 é.
+ 20  20 The ferry left at 14:20, wind 1 from the west, naïve café Ærø 日本 é.
+ 21  21 The ferry left at 15:27, wind 6 from the west, naïve café Ærø 日本 é.
+ 22  22 The ferry left at 16:34, wind 2 from the west, naïve café Ærø 日本 é.
+ 23  23 The ferry left at 17:41, wind 7 from the west, naïve café Ærø 日本 é.
+ 24  24 The ferry left at 6:48, wind 3 from the west, naïve café Ærø 日本 é.
+ 25  25 The ferry left at 7:55, wind 8 from the west, naïve café Ærø 日本 é.
+ 26  26 The ferry left at 8:02, wind 4 from the west, naïve café Ærø 日本 é.
+notes.txt                                                     13,2           11%
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most frequent first.
+  5 pub fn count(text: &str) -> Vec<(String, usize)> {
+  6     let mut seen: HashMap<String, usize> = HashMap::new();
+  7     for word in text.split_whitespace() {
+  8         // "Größe" and "größe" are one word.
+  9         *seen.entry(word.to_lowercase()).or_default() += 1;
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_iter().collect();
+ 12     all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+ 13     all
+ 14 }
+main.rs [+]                                                   3,0-1          12%
+
+== 9888 5 0
+ 16  16 The ferry left at 10:52, wind 8 from the west, naïve café Ærø 日本 é.
+ 17  17 The ferry left at 11:59, wind 4 from the west, naïve café Ærø 日本 é.
+ 18  18 The ferry left at 12:06, wind 0 from the west, naïve café Ærø 日本 é.
+ 19  19 The ferry left at 13:13, wind 5 from the west, naïve café Ærø 日本 é.
+ 20  20 The ferry left at 14:20, wind 1 from the west, naïve café Ærø 日本 é.
+ 21  21 The ferry left at 15:27, wind 6 from the west, naïve café Ærø 日本 é.
+ 22  22 The ferry left at 16:34, wind 2 from the west, naïve café Ærø 日本 é.
+ 23  23 The ferry left at 17:41, wind 7 from the west, naïve café Ærø 日本 é.
+ 24  24 The ferry left at 6:48, wind 3 from the west, naïve café Ærø 日本 é.
+ 25  25 The ferry left at 7:55, wind 8 from the west, naïve café Ærø 日本 é.
+ 26  26 The ferry left at 8:02, wind 4 from the west, naïve café Ærø 日本 é.
+ 27  27 The ferry left at 9:09, wind 0 from the west, naïve café Ærø 日本 é.
+ 28  28 The ferry left at 10:16, wind 5 from the west, naïve café Ærø 日本 é.
+ 29  29 The ferry left at 11:23, wind 1 from the west, naïve café Ærø 日本 é.
+notes.txt                                                     16,2           14%
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most frequent first.
+  5 pub fn count(text: &str) -> Vec<(String, usize)> {
+  6     let mut seen: HashMap<String, usize> = HashMap::new();
+  7     for word in text.split_whitespace() {
+  8         // "Größe" and "größe" are one word.
+  9         *seen.entry(word.to_lowercase()).or_default() += 1;
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_iter().collect();
+ 12     all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+ 13     all
+ 14 }
+main.rs [+]                                                   3,0-1          12%
+
+== 10846 6 0
+  9   9 The ferry left at 15:03, wind 0 from the west, naïve café Ærø 日本 é.
+ 10  10 The ferry left at 16:10, wind 5 from the west, naïve café Ærø 日本 é.
+ 11  11 The ferry left at 17:17, wind 1 from the west, naïve café Ærø 日本 é.
+ 12  12 The ferry left at 6:24, wind 6 from the west, naïve café Ærø 日本 é.
+ 13  13 The ferry left at 7:31, wind 2 from the west, naïve café Ærø 日本 é.
+ 14  14 The ferry left at 8:38, wind 7 from the west, naïve café Ærø 日本 é.
+ 15  15 The ferry left at 9:45, wind 3 from the west, naïve café Ærø 日本 é.
+ 16  16 The ferry left at 10:52, wind 8 from the west, naïve café Ærø 日本 é.
+ 17  17 The ferry left at 11:59, wind 4 from the west, naïve café Ærø 日本 é.
+ 18  18 The ferry left at 12:06, wind 0 from the west, naïve café Ærø 日本 é.
+ 19  19 The ferry left at 13:13, wind 5 from the west, naïve café Ærø 日本 é.
+ 20  20 The ferry left at 14:20, wind 1 from the west, naïve café Ærø 日本 é.
+ 21  21 The ferry left at 15:27, wind 6 from the west, naïve café Ærø 日本 é.
+ 22  22 The ferry left at 16:34, wind 2 from the west, naïve café Ærø 日本 é.
+notes.txt                                                     9,3             7%
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most frequent first.
+  5 pub fn count(text: &str) -> Vec<(String, usize)> {
+  6     let mut seen: HashMap<String, usize> = HashMap::new();
+  7     for word in text.split_whitespace() {
+  8         // "Größe" and "größe" are one word.
+  9         *seen.entry(word.to_lowercase()).or_default() += 1;
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_iter().collect();
+ 12     all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+ 13     all
+ 14 }
+main.rs [+]                                                   3,0-1          12%
+
+== 13810 4 2
+  1 //! Counts words.
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most frequent first.
+  5 pub fn count(text: &str) -> Vec<(String, usize)> {
+  6     let mut seen: HashMap<String, usize> = HashMap::new();
+  7     for word in text.split_whitespace() {
+  8         // "Größe" and "größe" are one word.
+  9         *seen.entry(word.to_lowercase()).or_default() += 1;
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_iter().collect();
+ 12     all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+ 13     all
+ 14 }
+ 15
+ 16 fn main() {
+ 17     let text = std::fs::read_to_string("notes.txt").unwrap();
+ 18     for (word, n) in count(&text).iter().take(10) {
+ 19         println!("{n:>5} {word}");
+ 20     }
+ 21 }
+~
+~
+~
+~
+~
+~
+~
+main.rs [+]                                                   3,0-1          All
+:q
+== 14150 16 18
+  1 //! Counts words.
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most frequent first.
+  5 pub fn count(text: &str) -> Vec<(String, usize)> {
+  6     let mut seen: HashMap<String, usize> = HashMap::new();
+  7     for word in text.split_whitespace() {
+  8         // "Größe" and "größe" are one word.
+  9         *seen.entry(word.to_lowercase()).or_default() += 1;
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_iter().collect();
+ 12     all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+ 13     all
+ 14 }
+ 15
+ 16 fn main() {
+ 17     let text = std::fs::read_to_string("notes.txt").unwrap();
+ 18     for (word, n) in count(&text).iter().take(10) {
+ 19             println!("{n:>5} {word}");
+ 20     }
+ 21 }
+~
+~
+~
+~
+~
+~
+~
+main.rs [+]                                                   19,13          All
+:q
+== 14344 16 18
+  1 //! Counts Worts.
+  2 use std::collections::HashMap;
+  3
+  4 /// Every Wort with its number, most frequent first.
+  5 pub fn count(text: &str) -> Vec<(String, usize)> {
+  6     let mut seen: HashMap<String, usize> = HashMap::new();
+  7     for Wort in text.split_whitespace() {
+  8         // "Größe" and "größe" are one Wort.
+  9         *seen.entry(Wort.to_lowercase()).or_default() += 1;
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_iter().collect();
+ 12     all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+ 13     all
+ 14 }
+ 15
+ 16 fn main() {
+ 17     let text = std::fs::read_to_string("notes.txt").unwrap();
+ 18     for (Wort, n) in count(&text).iter().take(10) {
+ 19             println!("{n:>5} {Wort}");
+ 20     }
+ 21 }
+~
+~
+~
+~
+~
+~
+~
+main.rs [+]                                                   19,13          All
+7 substitutions on 7 lines
+== 14779 4 18
+  1 //! Counts words.
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most frequent first.
+  5 pub fn count(text: &str) -> Vec<(String, usize)> {
+  6     let mut seen: HashMap<String, usize> = HashMap::new();
+  7     for word in text.split_whitespace() {
+  8         // "Größe" and "größe" are one word.
+  9         *seen.entry(word.to_lowercase()).or_default() += 1;
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_iter().collect();
+ 12     all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+ 13     all
+ 14 }
+ 15
+ 16 fn main() {
+ 17     let text = std::fs::read_to_string("notes.txt").unwrap();
+ 18     for (word, n) in count(&text).iter().take(10) {
+ 19         println!("{n:>5} {word}");
+ 20     }
+ 21 }
+~
+~
+~
+~
+~
+~
+~
+main.rs [+]                                                   19,1           All
+1 change; before #3  1 second ago
+== 17043 48 0
+                                                {motion} movement
+{motion}        A command that moves the cursor.  These are explained in
+                motion.txt.  Examples:
+                        w               to start of next word
+                        b               to begin of current word
+                        4j              four lines down
+                        /The<CR>        to next occurrence of "The"
+                This is used after an operator command to move over the text
+                that is to be operated upon.
+                - If the motion includes a count and the operator also has a
+                  count, the two counts are multiplied.  For example: "2d3w"
+                  deletes six words.
+                - The motion can be backwards, e.g. "db" to delete to the
+                  start of the word.
+                - The motion can also be a mouse click.  The mouse is not
+                  supported in every terminal though.
+                - The ":omap" command can be used to map characters while an
+                  operator is pending.
+                - Ex commands can be used to move the cursor.  This can be
+                  used to call a function that does some complicated motion.
+intro.txt [Help][RO]                                          368,7-49       40%
+ 15
+ 16 fn main() {
+ 17     let text = std::fs::read_to_string("notes.txt").unwrap();
+ 18     for (word, n) in count(&text).iter().take(10) {
+ 19         println!("{n:>5} {word}");
+ 20     }
+ 21 }
+main.rs [+]                                                   19,1           Bot
+"intro.txt" [readonly] 928L, 40165B
+== 17171 0 0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

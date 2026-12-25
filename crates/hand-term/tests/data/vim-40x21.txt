@@ -1,0 +1,286 @@
+== 1842 4 0
+  1 //! Counts words.
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most
+     frequent first.
+  5 pub fn count(text: &str) -> Vec<(Str
+    ing, usize)> {
+  6     let mut seen: HashMap<String, us
+    ize> = HashMap::new();
+  7     for word in text.split_whitespac
+    e() {
+  8         // "Größe" and "größe" are o
+    ne word.
+  9         *seen.entry(word.to_lowercas
+    e()).or_default() += 1;
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_
+    iter().collect();
+    @
+main.rs               1,1            Top
+"main.rs" 21L, 663B
+== 1918 4 16
+  1 //! Counts words.
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most
+     frequent first.
+  5 pub fn count(text: &str) -> Vec<(Str
+    ing, usize)> {
+  6     let mut seen: HashMap<String, us
+    ize> = HashMap::new();
+  7     for word in text.split_whitespac
+    e() {
+  8         // "Größe" and "größe" are o
+    ne word.
+  9         *seen.entry(word.to_lowercas
+    e()).or_default() += 1;
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_
+    iter().collect();
+    @
+main.rs               11,1           Top
+"main.rs" 21L, 663B
+== 2082 25 17
+  1 //! Counts words.
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most
+     frequent first.
+  5 pub fn count(text: &str) -> Vec<(Str
+    ing, usize)> {
+  6     let mut seen: HashMap<String, us
+    ize> = HashMap::new();
+  7     for word in text.split_whitespac
+    e() {
+  8         // "Größe" and "größe" are o
+    ne word.
+  9         *seen.entry(word.to_lowercas
+    e()).or_default() += 1;
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_
+    iter().collect(); more
+    @
+main.rs [+]           11,59          Top
+-- INSERT --                 ^[
+== 2473 8 17
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most
+     frequent first.
+  5 pub fn count(text: &str) -> Vec<(Str
+    ing, usize)> {
+  6     let mut seen: HashMap<String, us
+    ize> = HashMap::new();
+  7     for word in text.split_whitespac
+    e() {
+  8         // "Größe" and "größe" are o
+    ne word.
+  9         *seen.entry(word.to_lowercas
+    e()).or_default() += 1;
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_
+    iter().collect(); more
+ 12     let mut all: Vec<_> = seen.into_
+    iter().collect(); more
+main.rs [+]           12,5            9%
+
+== 2691 8 17
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most
+     frequent first.
+  5 pub fn count(text: &str) -> Vec<(Str
+    ing, usize)> {
+  6     let mut seen: HashMap<String, us
+    ize> = HashMap::new();
+  7     for word in text.split_whitespac
+    e() {
+  8         // "Größe" and "größe" are o
+    ne word.
+  9         *seen.entry(word.to_lowercas
+    e()).or_default() += 1;
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_
+    iter().collect(); more
+ 12     mut all: Vec<_> = seen.into_iter
+    ().collect(); more
+main.rs [+]           12,5            9%
+
+== 4163 8 0
+ 12     mut all: Vec<_> = seen.into_iter
+    ().collect(); more
+ 13     all.sort_by(|a, b| b.1.cmp(&a.1)
+    .then(a.0.cmp(&b.0)));
+ 14     all
+ 15 }
+ 16
+ 17 fn main() {
+ 18     let text = std::fs::read_to_stri
+    ng("notes.txt").unwrap();
+ 19     for (word, n) in count(&text).it
+    er().take(10) {
+ 20         println!("{n:>5} {word}");
+ 21     }
+ 22 }
+~
+~
+~
+~
+main.rs [+]           12,5           Bot
+
+== 5804 8 17
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most
+     frequent first.
+  5 pub fn count(text: &str) -> Vec<(Str
+    ing, usize)> {
+  6     let mut seen: HashMap<String, us
+    ize> = HashMap::new();
+  7     for word in text.split_whitespac
+    e() {
+  8         // "Größe" and "größe" are o
+    ne word.
+  9         *seen.entry(word.to_lowercas
+    e()).or_default() += 1;
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_
+    iter().collect(); more
+ 12     mut all: Vec<_> = seen.into_iter
+    ().collect(); more
+main.rs [+]           12,5            9%
+
+== 7292 8 10
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most
+  5 pub fn count(text: &str) -> Vec<(Str
+  6     let mut seen: HashMap<String, us
+  7     for word in text.split_whitespac
+  8         // "Größe" and "größe" are o
+  9         *seen.entry(word.to_lowercas
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_
+ 12     mut all: Vec<_> = seen.into_iter
+ 13     all.sort_by(|a, b| b.1.cmp(&a.1)
+ 14     all
+ 15 }
+ 16
+ 17 fn main() {
+ 18     let text = std::fs::read_to_stri
+ 19     for (word, n) in count(&text).it
+ 20         println!("{n:>5} {word}");
+main.rs [+]           12,5           33%
+:set nowrap
+== 8083 22 10
+  2
+  3
+  4 t frequent first.
+  5 ring, usize)> {
+  6 size> = HashMap::new();
+  7 ce() {
+  8 one word.
+  9 se()).or_default() += 1;
+ 10
+ 11 _iter().collect(); more
+ 12 r().collect(); more
+ 13 ).then(a.0.cmp(&b.0)));
+ 14
+ 15
+ 16
+ 17
+ 18 ing("notes.txt").unwrap();
+ 19 ter().take(10) {
+ 20
+main.rs [+]           12,54          33%
+:set nowrap
+== 9389 4 10
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most
+  5 pub fn count(text: &str) -> Vec<(Str
+  6     let mut seen: HashMap<String, us
+  7     for word in text.split_whitespac
+  8         // "Größe" and "größe" are o
+  9         *seen.entry(word.to_lowercas
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_
+ 12     mut all: Vec<_> = seen.into_iter
+ 13     all.sort_by(|a, b| b.1.cmp(&a.1)
+ 14     all
+ 15 }
+ 16
+ 17 fn main() {
+ 18     let text = std::fs::read_to_stri
+ 19     for (word, n) in count(&text).it
+ 20         println!("{n:>5} {word}");
+main.rs [+]           12,1           33%
+:set nowrap
+== 10510 4 0
+  1
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+main.rs [+]           0,0-1          All
+--No lines in buffer--
+== 12218 4 0
+  1 //! Counts words.
+  2 use std::collections::HashMap;
+  3
+  4 /// Every word with its number, most
+  5 pub fn count(text: &str) -> Vec<(Str
+  6     let mut seen: HashMap<String, us
+  7     for word in text.split_whitespac
+  8         // "Größe" and "größe" are o
+  9         *seen.entry(word.to_lowercas
+ 10     }
+ 11     let mut all: Vec<_> = seen.into_
+ 12     mut all: Vec<_> = seen.into_iter
+ 13     all.sort_by(|a, b| b.1.cmp(&a.1)
+ 14     all
+ 15 }
+ 16
+ 17 fn main() {
+ 18     let text = std::fs::read_to_stri
+ 19     for (word, n) in count(&text).it
+main.rs [+]           1,1            Top
+22 more line... 1 second ago
+== 12346 0 0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

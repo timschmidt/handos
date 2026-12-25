@@ -1,0 +1,124 @@
+== 1763 3 1
+  GNU nano 8.5                        main.rs
+ 1 //! Counts words.
+ 2 use std::collections::HashMap;
+ 3
+ 4 /// Every word with its number, most frequent first.
+ 5 pub fn count(text: &str) -> Vec<(String, usize)> {
+ 6     let mut seen: HashMap<String, usize> = HashMap::new();
+ 7     for word in text.split_whitespace() {
+ 8         // "Größe" and "größe" are one word.
+ 9         *seen.entry(word.to_lowercase()).or_default() += 1;
+10     }
+11     let mut all: Vec<_> = seen.into_iter().collect();
+12     all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+13     all
+14 }
+15
+16 fn main() {
+17     let text = std::fs::read_to_string("notes.txt").unwrap();
+18     for (word, n) in count(&text).iter().take(10) {
+19         println!("{n:>5} {word}");
+20     }
+21 }
+22
+
+
+
+
+                               [ Read 21 lines ]
+^G Help      ^O Write Out ^F Where Is  ^K Cut       ^T Execute   ^C Location
+^X Exit      ^R Read File ^\ Replace   ^U Paste     ^J Justify   ^/ Go To Line
+== 1785 3 6
+  GNU nano 8.5                        main.rs
+ 1 //! Counts words.
+ 2 use std::collections::HashMap;
+ 3
+ 4 /// Every word with its number, most frequent first.
+ 5 pub fn count(text: &str) -> Vec<(String, usize)> {
+ 6     let mut seen: HashMap<String, usize> = HashMap::new();
+ 7     for word in text.split_whitespace() {
+ 8         // "Größe" and "größe" are one word.
+ 9         *seen.entry(word.to_lowercase()).or_default() += 1;
+10     }
+11     let mut all: Vec<_> = seen.into_iter().collect();
+12     all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+13     all
+14 }
+15
+16 fn main() {
+17     let text = std::fs::read_to_string("notes.txt").unwrap();
+18     for (word, n) in count(&text).iter().take(10) {
+19         println!("{n:>5} {word}");
+20     }
+21 }
+22
+
+
+
+
+                               [ Read 21 lines ]
+^G Help      ^O Write Out ^F Where Is  ^K Cut       ^T Execute   ^C Location
+^X Exit      ^R Read File ^\ Replace   ^U Paste     ^J Justify   ^/ Go To Line
+== 2377 3 6
+  GNU nano 8.5                        main.rs                         Modified
+ 1 //! Counts words.
+ 2 use std::collections::HashMap;
+ 3
+ 4 /// Every word with its number, most frequent first.
+ 5 pub fn count(text: &str) -> Vec<(String, usize)> {
+ 6     for word in text.split_whitespace() {
+ 7         // "Größe" and "größe" are one word.
+ 8         *seen.entry(word.to_lowercase()).or_default() += 1;
+ 9     }
+10     let mut all: Vec<_> = seen.into_iter().collect();
+11     all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+12     all
+13 }
+14
+15 fn main() {
+16     let text = std::fs::read_to_string("notes.txt").unwrap();
+17     for (word, n) in count(&text).iter().take(10) {
+18         println!("{n:>5} {word}");
+19     }
+20 }
+21
+
+
+
+
+
+
+^G Help      ^O Write Out ^F Where Is  ^K Cut       ^T Execute   ^C Location
+^X Exit      ^R Read File ^\ Replace   ^U Paste     ^J Justify   ^/ Go To Line
+== 2449 0 0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

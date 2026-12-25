@@ -1,0 +1,15 @@
+[package]
+name = "hand-term"
+description = "Terminal emulator for a small one-bit panel: xterm subset, packed scrollback, keys, drawing. No allocation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+unicode-width = { version = "0.2.3", default-features = false }
+vte = { version = "0.15", default-features = false }
+
+[lints]
+workspace = true

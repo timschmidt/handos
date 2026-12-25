@@ -1,0 +1,136 @@
+== 3841 47 32
+
+  CPU[||          4.3%] Tasks: 15, 0 thr, 0 kt
+  Mem[||||||30.3G/126G] Load average: 2.86 3.5
+  Swp[|||||4.52G/8.00G] Uptime: 20 days, 17:22
+
+  [Main] [I/O]
+    PID USER       PRI  NI  VIRT   RES   SHR S
+     12 pi          20   0  225M  1984  1868 R
+      1 pi          20   0  3752  1480  1288 S
+      2 pi          20   0  226M  3408  3144 S
+      3 pi          20   0  225M  2084  1980 S
+      4 pi          20   0  225M  2140  2032 S
+      5 pi          20   0  225M  2092  1988 S
+      6 pi          20   0  225M  2104  1996 S
+      7 pi          20   0  225M  2100  1988 S
+      8 pi          20   0  225M  2144  2032 S
+      9 pi          20   0  225M  1956  1848 S
+     10 pi          20   0  225M  1964  1856 S
+     11 pi          20   0  225M  2096  1988 S
+     13 pi          30  10  226M  3448  3180 S
+     14 pi          20   0  228M  4548  3900 R
+     45 pi          30  10  225M  1960  1852 S
+
+
+
+
+
+
+
+
+
+
+F1Help  F2Setup F3SearchF4FilterF5Tree  F6SortBy
+== 4050 47 32
+
+  CPU[||          4.3%] Tasks: 15, 0 thr, 0 kt
+  Mem[||||||30.3G/126G] Load average: 2.86 3.5
+  Swp[|||||4.52G/8.00G] Uptime: 20 days, 17:22
+
+  [Main] [I/O]
+    PID USER       PRI  NI  VIRT   RES   SHR S
+     12 pi          20   0  225M  1984  1868 R
+      1 pi          20   0  3752  1480  1288 S
+      2 pi          20   0  226M  3408  3144 S
+      3 pi          20   0  225M  2084  1980 S
+      4 pi          20   0  225M  2140  2032 S
+      5 pi          20   0  225M  2092  1988 S
+      6 pi          20   0  225M  2104  1996 S
+      7 pi          20   0  225M  2100  1988 S
+      8 pi          20   0  225M  2144  2032 S
+      9 pi          20   0  225M  1956  1848 S
+     10 pi          20   0  225M  1964  1856 S
+     11 pi          20   0  225M  2096  1988 S
+     13 pi          30  10  226M  3448  3180 S
+     14 pi          20   0  228M  4548  3900 R
+     45 pi          30  10  225M  1960  1852 S
+
+
+
+
+
+
+
+
+
+
+F1Help  F2Setup F3SearchF4FilterF5Tree  F6SortBy
+== 11957 47 32
+
+  CPU[|||        10.4%] Tasks: 15, 0 thr, 0 kt
+  Mem[||||||30.3G/126G] Load average: 2.86 3.5
+  Swp[|||||4.52G/8.00G] Uptime: 20 days, 17:22
+
+  [Main] [I/O]
+RI  NI  VIRT   RES   SHR S  CPU%▽MEM%   TIME+  C
+20   0  225M  1984  1868 R   6.5  0.0  0:03.76 y
+30  10  226M  3448  3180 S   0.1  0.0  0:00.01 s
+20   0  3752  1480  1288 S   0.0  0.0  0:00.00 b
+20   0  226M  3408  3144 S   0.0  0.0  0:00.00 s
+20   0  225M  2084  1980 S   0.0  0.0  0:00.00 s
+20   0  225M  2140  2032 S   0.0  0.0  0:00.00 s
+20   0  225M  2092  1988 S   0.0  0.0  0:00.00 s
+20   0  225M  2104  1996 S   0.0  0.0  0:00.00 s
+20   0  225M  2100  1988 S   0.0  0.0  0:00.00 s
+20   0  225M  2144  2032 S   0.0  0.0  0:00.00 s
+20   0  225M  1956  1848 S   0.0  0.0  0:00.00 s
+20   0  225M  1964  1856 S   0.0  0.0  0:00.00 s
+20   0  225M  2096  1988 S   0.0  0.0  0:00.00 s
+20   0  228M  4548  3900 R   0.0  0.0  0:00.00 h
+30  10  225M  2104  1996 S   0.0  0.0  0:00.00 s
+
+
+
+
+
+
+
+
+
+
+F1Help  F2Setup F3SearchF4FilterF5Tree  F6SortBy
+== 12018 0 2
+hwloc/linux: failed to find sysfs cpu topology d
+irectory, aborting linux discovery.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

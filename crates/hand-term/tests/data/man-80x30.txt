@@ -1,0 +1,93 @@
+== 1583 55 29
+X(1)                        General Commands Manual                        X(1)
+
+NAME
+       x - one ^LBbold^LP and ^LIunder^LP
+
+TEXT
+         1  The  ferry  left at 7:07, wind 5 from the west, naïve café Ærø 日本
+       é.
+         2 The ferry left at 8:14, wind 1 from the west, naïve  café  Ærø  日本
+       é.
+         3  The  ferry  left at 9:21, wind 6 from the west, naïve café Ærø 日本
+       é.
+         4 The ferry left at 10:28, wind 2 from the west, naïve café  Ærø  日本
+       é.
+         5  The  ferry left at 11:35, wind 7 from the west, naïve café Ærø 日本
+       é.
+         6 The ferry left at 12:42, wind 3 from the west, naïve café  Ærø  日本
+       é.
+         7  The  ferry left at 13:49, wind 8 from the west, naïve café Ærø 日本
+       é.
+         8 The ferry left at 14:56, wind 4 from the west, naïve café  Ærø  日本
+       é.
+         9  The  ferry left at 15:03, wind 0 from the west, naïve café Ærø 日本
+       é.
+        10 The ferry left at 16:10, wind 5 from the west, naïve café  Ærø  日本
+       é.
+        11  The  ferry left at 17:17, wind 1 from the west, naïve café Ærø 日本
+       é.
+        12 The ferry left at 6:24, wind 6 from the west, naïve  café  Ærø  日本
+ Manual page x.1 line 1 (press h for help or q to quit)
+== 3155 56 29
+       é.
+        13  The  ferry  left at 7:31, wind 2 from the west, naïve café Ærø 日本
+       é.
+        14 The ferry left at 8:38, wind 7 from the west, naïve  café  Ærø  日本
+       é.
+        15  The  ferry  left at 9:45, wind 3 from the west, naïve café Ærø 日本
+       é.
+        16 The ferry left at 10:52, wind 8 from the west, naïve café  Ærø  日本
+       é.
+        17  The  ferry left at 11:59, wind 4 from the west, naïve café Ærø 日本
+       é.
+        18 The ferry left at 12:06, wind 0 from the west, naïve café  Ærø  日本
+       é.
+        19  The  ferry left at 13:13, wind 5 from the west, naïve café Ærø 日本
+       é.
+        20 The ferry left at 14:20, wind 1 from the west, naïve café  Ærø  日本
+       é.
+        21  The  ferry left at 15:27, wind 6 from the west, naïve café Ærø 日本
+       é.
+        22 The ferry left at 16:34, wind 2 from the west, naïve café  Ærø  日本
+       é.
+        23  The  ferry left at 17:41, wind 7 from the west, naïve café Ærø 日本
+       é.
+        24 The ferry left at 6:48, wind 3 from the west, naïve  café  Ærø  日本
+       é.
+        25  The  ferry  left at 7:55, wind 8 from the west, naïve café Ærø 日本
+       é.
+        26 The ferry left at 8:02, wind 4 from the west, naïve  café  Ærø  日本
+       é.
+ Manual page x.1 line 30 (press h for help or q to quit)
+== 3187 0 0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

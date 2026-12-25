@@ -1,0 +1,279 @@
+== 4751 79 29
+
+  CPU[||||                       10.2%] Tasks: 15, 0 thr, 0 kthr; 1 running
+  Mem[||||||||||||||||||||||30.1G/126G] Load average: 3.02 3.56 4.68
+  Swp[|||||||||||||||||||| 4.52G/8.00G] Uptime: 20 days, 17:22:19
+
+  [Main] [I/O]
+    PID USER       PRI  NI  VIRT   RES   SHR S  CPU%▽MEM%   TIME+  Command
+     12 pi          20   0  225M  1976  1856 R   6.5  0.0  0:03.06 sh -c for i i
+      1 pi          20   0  3752  1540  1352 S   0.0  0.0  0:00.00 bwrap --unsha
+      2 pi          20   0  226M  3504  3244 S   0.0  0.0  0:00.00 sh -c for i i
+      3 pi          20   0  225M  2088  1980 S   0.0  0.0  0:00.00 sleep 91
+      4 pi          20   0  225M  2092  1988 S   0.0  0.0  0:00.00 sleep 92
+      5 pi          20   0  225M  2088  1980 S   0.0  0.0  0:00.00 sleep 93
+      6 pi          20   0  225M  1964  1856 S   0.0  0.0  0:00.00 sleep 94
+      7 pi          20   0  225M  2088  1980 S   0.0  0.0  0:00.00 sleep 95
+      8 pi          20   0  225M  2076  1972 S   0.0  0.0  0:00.00 sleep 96
+      9 pi          20   0  225M  2096  1988 S   0.0  0.0  0:00.00 sleep 97
+     10 pi          20   0  225M  2096  1988 S   0.0  0.0  0:00.00 sleep 98
+     11 pi          20   0  225M  1960  1852 S   0.0  0.0  0:00.00 sleep 99
+     13 pi          30  10  226M  3572  3308 S   0.0  0.0  0:00.00 sh -c for i i
+     14 pi          20   0  228M  4624  3896 R   0.0  0.0  0:00.00 htop -d 5
+     45 pi          30  10  225M  2080  1972 S   0.0  0.0  0:00.00 sleep 0.1
+
+
+
+
+
+
+
+F1Help  F2Setup F3SearchF4FilterF5Tree  F6SortByF7Nice -F8Nice +F9Kill  F10Quit
+== 5048 79 29
+
+  CPU[||||                       10.2%] Tasks: 15, 0 thr, 0 kthr; 1 running
+  Mem[||||||||||||||||||||||30.1G/126G] Load average: 3.02 3.56 4.68
+  Swp[|||||||||||||||||||| 4.52G/8.00G] Uptime: 20 days, 17:22:19
+
+  [Main] [I/O]
+    PID USER       PRI  NI  VIRT   RES   SHR S  CPU%▽MEM%   TIME+  Command
+     12 pi          20   0  225M  1976  1856 R   6.5  0.0  0:03.06 sh -c for i i
+      1 pi          20   0  3752  1540  1352 S   0.0  0.0  0:00.00 bwrap --unsha
+      2 pi          20   0  226M  3504  3244 S   0.0  0.0  0:00.00 sh -c for i i
+      3 pi          20   0  225M  2088  1980 S   0.0  0.0  0:00.00 sleep 91
+      4 pi          20   0  225M  2092  1988 S   0.0  0.0  0:00.00 sleep 92
+      5 pi          20   0  225M  2088  1980 S   0.0  0.0  0:00.00 sleep 93
+      6 pi          20   0  225M  1964  1856 S   0.0  0.0  0:00.00 sleep 94
+      7 pi          20   0  225M  2088  1980 S   0.0  0.0  0:00.00 sleep 95
+      8 pi          20   0  225M  2076  1972 S   0.0  0.0  0:00.00 sleep 96
+      9 pi          20   0  225M  2096  1988 S   0.0  0.0  0:00.00 sleep 97
+     10 pi          20   0  225M  2096  1988 S   0.0  0.0  0:00.00 sleep 98
+     11 pi          20   0  225M  1960  1852 S   0.0  0.0  0:00.00 sleep 99
+     13 pi          30  10  226M  3572  3308 S   0.0  0.0  0:00.00 sh -c for i i
+     14 pi          20   0  228M  4624  3896 R   0.0  0.0  0:00.00 htop -d 5
+     45 pi          30  10  225M  2080  1972 S   0.0  0.0  0:00.00 sleep 0.1
+
+
+
+
+
+
+
+F1Help  F2Setup F3SearchF4FilterF5Tree  F6SortByF7Nice -F8Nice +F9Kill  F10Quit
+== 5459 79 29
+
+  CPU[||                          5.9%] Tasks: 15, 0 thr, 0 kthr; 1 running
+  Mem[||||||||||||||||||||||30.1G/126G] Load average: 3.02 3.56 4.68
+  Swp[|||||||||||||||||||| 4.52G/8.00G] Uptime: 20 days, 17:22:20
+
+  [Main] [I/O]
+    PID USER       PRI  NI  VIRT   RES   SHR S  CPU%▽MEM%   TIME+  Command
+     12 pi          20   0  225M  1976  1856 R   6.5  0.0  0:03.76 sh -c for i i
+      1 pi          20   0  3752  1540  1352 S   0.0  0.0  0:00.00 bwrap --unsha
+      2 pi          20   0  226M  3504  3244 S   0.0  0.0  0:00.00 sh -c for i i
+      3 pi          20   0  225M  2088  1980 S   0.0  0.0  0:00.00 sleep 91
+      4 pi          20   0  225M  2092  1988 S   0.0  0.0  0:00.00 sleep 92
+      5 pi          20   0  225M  2088  1980 S   0.0  0.0  0:00.00 sleep 93
+      6 pi          20   0  225M  1964  1856 S   0.0  0.0  0:00.00 sleep 94
+      7 pi          20   0  225M  2088  1980 S   0.0  0.0  0:00.00 sleep 95
+      8 pi          20   0  225M  2076  1972 S   0.0  0.0  0:00.00 sleep 96
+      9 pi          20   0  225M  2096  1988 S   0.0  0.0  0:00.00 sleep 97
+     10 pi          20   0  225M  2096  1988 S   0.0  0.0  0:00.00 sleep 98
+     11 pi          20   0  225M  1960  1852 S   0.0  0.0  0:00.00 sleep 99
+     13 pi          30  10  226M  3572  3308 S   0.0  0.0  0:00.00 sh -c for i i
+     14 pi          20   0  228M  4624  3896 R   0.0  0.0  0:00.00 htop -d 5
+     52 pi          30  10  225M  2104  1996 S   0.0  0.0  0:00.00 sleep 0.1
+
+
+
+
+
+
+
+F1Help  F2Setup F3SearchF4FilterF5Tree  F6SortByF7Nice -F8Nice +F9Kill  F10Quit
+== 8891 56 28
+htop 3.4.1 - (C) 2004-2019 Hisham Muhammad. (C) 2020-2025 htop dev team.
+Released under the GNU GPLv2+. See 'man' page for more info.
+
+CPU usage bar: [low/normal/kernel/guest                            used%]
+Memory bar:    [used/shared/compressed/buffers/cache          used/total]
+Swap bar:      [used/cache/frontswap                          used/total]
+
+Type and layout of header meters are configurable in the setup screen.
+
+Process state: R: running; S: sleeping; t: traced/stopped; Z: zombie; D: disk sl
+eep
+       #: hide/show header meters            S-Tab: switch to previous screen ta
+b    Tab: switch to next screen tab          Space: tag process
+  Arrows: scroll process list                    c: tag process and its children
+  Digits: incremental PID search                 U: untag all processes
+    F3 /: incremental name search             F9 k: kill process/tagged processe
+s   F4 \: incremental name filtering          F7 ]: higher priority (root only)
+    F5 t: tree view                           F8 [: lower priority (+ nice)
+       p: toggle program path                    a: set CPU affinity
+       m: toggle merged command                  e: show process environment
+       Z: pause/resume process updates           i: set IO priority
+       u: show processes of a single user        l: list open files with lsof
+       H: hide/show user process threads         x: list file locks of process
+       K: hide/show kernel threads               s: trace syscalls with strace
+       O: hide/show processes in containers      w: wrap process command in mult
+iple linescursor follows process                 Y: set scheduling policy
+   + - *: expand/collapse tree/toggle all   F2 C S: setup
+ N P M T: sort by PID, CPU%, MEM% or TIME   F1 h ?: show this help screen
+       I: invert sort order                  F10 q: quit
+  F6 > .: select sort column
+== 12287 79 29
+
+  CPU[||||                        8.8%] Tasks: 15, 0 thr, 0 kthr; 1 running
+  Mem[||||||||||||||||||||||30.1G/126G] Load average: 3.02 3.56 4.68
+  Swp[|||||||||||||||||||| 4.52G/8.00G] Uptime: 20 days, 17:22:21
+
+  [Main] [I/O]
+    PID USER       PRI  NI  VIRT   RES   SHR S  CPU%▽MEM%   TIME+  Command
+     12 pi          20   0  225M  1976  1856 R   6.5  0.0  0:04.46 sh -c for i i
+      1 pi          20   0  3752  1540  1352 S   0.0  0.0  0:00.00 bwrap --unsha
+      2 pi          20   0  226M  3504  3244 S   0.0  0.0  0:00.00 sh -c for i i
+      3 pi          20   0  225M  2088  1980 S   0.0  0.0  0:00.00 sleep 91
+      4 pi          20   0  225M  2092  1988 S   0.0  0.0  0:00.00 sleep 92
+      5 pi          20   0  225M  2088  1980 S   0.0  0.0  0:00.00 sleep 93
+      6 pi          20   0  225M  1964  1856 S   0.0  0.0  0:00.00 sleep 94
+      7 pi          20   0  225M  2088  1980 S   0.0  0.0  0:00.00 sleep 95
+      8 pi          20   0  225M  2076  1972 S   0.0  0.0  0:00.00 sleep 96
+      9 pi          20   0  225M  2096  1988 S   0.0  0.0  0:00.00 sleep 97
+     10 pi          20   0  225M  2096  1988 S   0.0  0.0  0:00.00 sleep 98
+     11 pi          20   0  225M  1960  1852 S   0.0  0.0  0:00.00 sleep 99
+     13 pi          30  10  226M  3572  3308 S   0.0  0.0  0:00.00 sh -c for i i
+     14 pi          20   0  228M  4624  3896 R   0.0  0.0  0:00.00 htop -d 5
+     59 pi          30  10  225M  2092  1980 S   0.0  0.0  0:00.00 sleep 0.1
+
+
+
+
+
+
+
+F1Help  F2Setup F3SearchF4FilterF5Tree  F6SortByF7Nice -F8Nice +F9Kill  F10Quit
+== 13850 79 29
+
+  CPU[||||                        8.8%] Tasks: 15, 0 thr, 0 kthr; 1 running
+  Mem[||||||||||||||||||||||30.1G/126G] Load average: 3.02 3.56 4.68
+  Swp[|||||||||||||||||||| 4.52G/8.00G] Uptime: 20 days, 17:22:21
+
+  [Main] [I/O]
+    PID△USER       PRI  NI  VIRT   RES   SHR S  CPU% MEM%   TIME+  Command
+      1 pi          20   0  3752  1540  1352 S   0.0  0.0  0:00.00 bwrap --unsha
+      2 pi          20   0  226M  3504  3244 S   0.0  0.0  0:00.00 └─ sh -c for
+      3 pi          20   0  225M  2088  1980 S   0.0  0.0  0:00.00    ├─ sleep 9
+      4 pi          20   0  225M  2092  1988 S   0.0  0.0  0:00.00    ├─ sleep 9
+      5 pi          20   0  225M  2088  1980 S   0.0  0.0  0:00.00    ├─ sleep 9
+      6 pi          20   0  225M  1964  1856 S   0.0  0.0  0:00.00    ├─ sleep 9
+      7 pi          20   0  225M  2088  1980 S   0.0  0.0  0:00.00    ├─ sleep 9
+      8 pi          20   0  225M  2076  1972 S   0.0  0.0  0:00.00    ├─ sleep 9
+      9 pi          20   0  225M  2096  1988 S   0.0  0.0  0:00.00    ├─ sleep 9
+     10 pi          20   0  225M  2096  1988 S   0.0  0.0  0:00.00    ├─ sleep 9
+     11 pi          20   0  225M  1960  1852 S   0.0  0.0  0:00.00    ├─ sleep 9
+     12 pi          20   0  225M  1976  1856 R   6.5  0.0  0:04.46    ├─ sh -c f
+     13 pi          30  10  226M  3572  3308 S   0.0  0.0  0:00.00    ├─ sh -c f
+     59 pi          30  10  225M  2092  1980 S   0.0  0.0  0:00.00    │  └─ slee
+     14 pi          20   0  228M  4624  3896 R   0.0  0.0  0:00.00    └─ htop -d
+
+
+
+
+
+
+
+F1Help  F2Setup F3SearchF4FilterF5List  F6SortByF7Nice -F8Nice +F9Kill  F10Quit
+== 16476 17 28
+
+  CPU[||                          4.5%] Tasks: 15, 0 thr, 0 kthr; 1 running
+  Mem[||||||||||||||||||||||30.1G/126G] Load average: 3.02 3.56 4.68
+  Swp[|||||||||||||||||||| 4.52G/8.00G] Uptime: 20 days, 17:22:21
+
+  [Setup]
+Categories       Display options
+Display options  For current screen tab: Main
+Header layout    [x]    Tree view
+Meters           [ ]    - Tree view is always sorted by PID (htop 2 behavior)
+Screens          [ ]    - Tree view is collapsed by default
+Colors           Global options:
+                 [x]    Show tabs for screens
+                 [ ]    Shadow other users' processes
+                 [x]    Hide kernel threads
+                 [ ]    Hide userland process threads
+                 [ ]    Hide processes running in containers
+                 [x]    Display threads in a different color
+                 [ ]    Show custom thread names
+                 [x]    Show program path
+                 [ ]    Highlight program "basename"
+                 [x]    Highlight out-dated/removed programs (red) / libraries (
+                 [ ]    Shadow distribution path prefixes
+                 [ ]    Merge exe, comm and cmdline in Command
+                 [x]    - Try to find comm in cmdline (when Command is merged)
+                 [x]    - Try to strip exe from cmdline (when Command is merged)
+                 [x]    Highlight large numbers in memory counters
+                 [x]    Leave a margin around header
+                 [ ]    Detailed CPU time (System/IO-Wait/Hard-IRQ/Soft-IRQ/Stea
+F1      F2      F3      F4      F5      F6      F7      F8      F9      F10Done
+== 19641 79 29
+
+  CPU[||                          5.4%] Tasks: 15, 0 thr, 0 kthr; 1 running
+  Mem[||||||||||||||||||||||30.1G/126G] Load average: 3.02 3.56 4.68
+  Swp[|||||||||||||||||||| 4.52G/8.00G] Uptime: 20 days, 17:22:22
+
+  [Main] [I/O]
+    PID△USER       PRI  NI  VIRT   RES   SHR S  CPU% MEM%   TIME+  Command
+      1 pi          20   0  3752  1540  1352 S   0.0  0.0  0:00.00 bwrap --unsha
+      2 pi          20   0  226M  3504  3244 S   0.0  0.0  0:00.00 └─ sh -c for
+      3 pi          20   0  225M  2088  1980 S   0.0  0.0  0:00.00    ├─ sleep 9
+      4 pi          20   0  225M  2092  1988 S   0.0  0.0  0:00.00    ├─ sleep 9
+      5 pi          20   0  225M  2088  1980 S   0.0  0.0  0:00.00    ├─ sleep 9
+      6 pi          20   0  225M  1964  1856 S   0.0  0.0  0:00.00    ├─ sleep 9
+      7 pi          20   0  225M  2088  1980 S   0.0  0.0  0:00.00    ├─ sleep 9
+      8 pi          20   0  225M  2076  1972 S   0.0  0.0  0:00.00    ├─ sleep 9
+      9 pi          20   0  225M  2096  1988 S   0.0  0.0  0:00.00    ├─ sleep 9
+     10 pi          20   0  225M  2096  1988 S   0.0  0.0  0:00.00    ├─ sleep 9
+     11 pi          20   0  225M  1960  1852 S   0.0  0.0  0:00.00    ├─ sleep 9
+     12 pi          20   0  225M  1976  1856 R   6.2  0.0  0:05.52    ├─ sh -c f
+     13 pi          30  10  226M  3572  3308 S   0.0  0.0  0:00.01    ├─ sh -c f
+     69 pi          30  10  225M  1964  1856 S   0.0  0.0  0:00.00    │  └─ slee
+     14 pi          20   0  228M  4624  3896 R   0.0  0.0  0:00.01    └─ htop -d
+
+
+
+
+
+
+
+F1Help  F2Setup F3SearchF4FilterF5List  F6SortByF7Nice -F8Nice +F9Kill  F10Quit
+== 19702 0 2
+hwloc/linux: failed to find sysfs cpu topology directory, aborting linux discove
+ry.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,198 @@
+== 1483 0 1
+  GNU nano 8.5   notes.txt
+  1 The ferry left at 7:07, wind 5 from>
+  2 The ferry left at 8:14, wind 1 from>
+  3 The ferry left at 9:21, wind 6 from>
+  4 The ferry left at 10:28, wind 2 fro>
+  5 The ferry left at 11:35, wind 7 fro>
+  6 The ferry left at 12:42, wind 3 fro>
+  7 The ferry left at 13:49, wind 8 fro>
+  8 The ferry left at 14:56, wind 4 fro>
+  9 The ferry left at 15:03, wind 0 fro>
+ 10 The ferry left at 16:10, wind 5 fro>
+ 11 The ferry left at 17:17, wind 1 fro>
+ 12 The ferry left at 6:24, wind 6 from>
+ 13 The ferry left at 7:31, wind 2 from>
+ 14 The ferry left at 8:38, wind 7 from>
+ 15 The ferry left at 9:45, wind 3 from>
+ 16 The ferry left at 10:52, wind 8 fro>
+ 17 The ferry left at 11:59, wind 4 fro>
+           [ Read 120 lines ]
+^G Help   ^O Write O^F Where I^K Cut
+^X Exit   ^R Read Fi^\ Replace^U Paste
+== 1990 0 1
+  GNU nano 8.5   notes.txt
+ 16 The ferry left at 10:52, wind 8 fro>
+ 17 The ferry left at 11:59, wind 4 fro>
+ 18 The ferry left at 12:06, wind 0 fro>
+ 19 The ferry left at 13:13, wind 5 fro>
+ 20 The ferry left at 14:20, wind 1 fro>
+ 21 The ferry left at 15:27, wind 6 fro>
+ 22 The ferry left at 16:34, wind 2 fro>
+ 23 The ferry left at 17:41, wind 7 fro>
+ 24 The ferry left at 6:48, wind 3 from>
+ 25 The ferry left at 7:55, wind 8 from>
+ 26 The ferry left at 8:02, wind 4 from>
+ 27 The ferry left at 9:09, wind 0 from>
+ 28 The ferry left at 10:16, wind 5 fro>
+ 29 The ferry left at 11:23, wind 1 fro>
+ 30 The ferry left at 12:30, wind 6 fro>
+ 31 The ferry left at 13:37, wind 2 fro>
+ 32 The ferry left at 14:44, wind 7 fro>
+           [ Read 120 lines ]
+^G Help   ^O Write O^F Where I^K Cut
+^X Exit   ^R Read Fi^\ Replace^U Paste
+== 2191 0 1
+  GNU nano 8.5   notes.txt    Modified
+ 18 The ferry left at 12:06, wind 0 fro>
+ 19 The ferry left at 13:13, wind 5 fro>
+ 20 The ferry left at 14:20, wind 1 fro>
+ 21 The ferry left at 15:27, wind 6 fro>
+ 22 The ferry left at 16:34, wind 2 fro>
+ 23 The ferry left at 17:41, wind 7 fro>
+ 24 The ferry left at 6:48, wind 3 from>
+ 25 The ferry left at 7:55, wind 8 from>
+ 26 The ferry left at 8:02, wind 4 from>
+ 27 The ferry left at 9:09, wind 0 from>
+ 28 The ferry left at 10:16, wind 5 fro>
+ 29 The ferry left at 11:23, wind 1 fro>
+ 30 The ferry left at 12:30, wind 6 fro>
+ 31 The ferry left at 13:37, wind 2 fro>
+ 32 The ferry left at 14:44, wind 7 fro>
+ 33 The ferry left at 15:51, wind 3 fro>
+ 34 The ferry left at 16:58, wind 8 fro>
+
+^G Help   ^O Write O^F Where I^K Cut
+^X Exit   ^R Read Fi^\ Replace^U Paste
+== 2357 0 3
+  GNU nano 8.5   notes.txt    Modified
+ 16 The ferry left at 10:52, wind 8 fro>
+ 17 The ferry left at 11:59, wind 4 fro>
+ 18 The ferry left at 12:06, wind 0 fro>
+ 19 The ferry left at 13:13, wind 5 fro>
+ 20 The ferry left at 14:20, wind 1 fro>
+ 21 The ferry left at 15:27, wind 6 fro>
+ 22 The ferry left at 16:34, wind 2 fro>
+ 23 The ferry left at 17:41, wind 7 fro>
+ 24 The ferry left at 6:48, wind 3 from>
+ 25 The ferry left at 7:55, wind 8 from>
+ 26 The ferry left at 8:02, wind 4 from>
+ 27 The ferry left at 9:09, wind 0 from>
+ 28 The ferry left at 10:16, wind 5 fro>
+ 29 The ferry left at 11:23, wind 1 fro>
+ 30 The ferry left at 12:30, wind 6 fro>
+ 31 The ferry left at 13:37, wind 2 fro>
+ 32 The ferry left at 14:44, wind 7 fro>
+
+^G Help   ^O Write O^F Where I^K Cut
+^X Exit   ^R Read Fi^\ Replace^U Paste
+== 2419 6 3
+  GNU nano 8.5   notes.txt    Modified
+ 16 The ferry left at 10:52, wind 8 fro>
+ 17 The ferry left at 11:59, wind 4 fro>
+text ä 18 The ferry left at 12:06, wind>
+ 19 The ferry left at 13:13, wind 5 fro>
+ 20 The ferry left at 14:20, wind 1 fro>
+ 21 The ferry left at 15:27, wind 6 fro>
+ 22 The ferry left at 16:34, wind 2 fro>
+ 23 The ferry left at 17:41, wind 7 fro>
+ 24 The ferry left at 6:48, wind 3 from>
+ 25 The ferry left at 7:55, wind 8 from>
+ 26 The ferry left at 8:02, wind 4 from>
+ 27 The ferry left at 9:09, wind 0 from>
+ 28 The ferry left at 10:16, wind 5 fro>
+ 29 The ferry left at 11:23, wind 1 fro>
+ 30 The ferry left at 12:30, wind 6 fro>
+ 31 The ferry left at 13:37, wind 2 fro>
+ 32 The ferry left at 14:44, wind 7 fro>
+
+^G Help   ^O Write O^F Where I^K Cut
+^X Exit   ^R Read Fi^\ Replace^U Paste
+== 2859 19 3
+  GNU nano 8.5   notes.txt    Modified
+ 16 The ferry left at 10:52, wind 8 fro>
+ 17 The ferry left at 11:59, wind 4 fro>
+<, wind 0 from the west, naïve café Ærø>
+ 19 The ferry left at 13:13, wind 5 fro>
+ 20 The ferry left at 14:20, wind 1 fro>
+ 21 The ferry left at 15:27, wind 6 fro>
+ 22 The ferry left at 16:34, wind 2 fro>
+ 23 The ferry left at 17:41, wind 7 fro>
+ 24 The ferry left at 6:48, wind 3 from>
+ 25 The ferry left at 7:55, wind 8 from>
+ 26 The ferry left at 8:02, wind 4 from>
+ 27 The ferry left at 9:09, wind 0 from>
+ 28 The ferry left at 10:16, wind 5 fro>
+ 29 The ferry left at 11:23, wind 1 fro>
+ 30 The ferry left at 12:30, wind 6 fro>
+ 31 The ferry left at 13:37, wind 2 fro>
+ 32 The ferry left at 14:44, wind 7 fro>
+
+^G Help   ^O Write O^F Where I^K Cut
+^X Exit   ^R Read Fi^\ Replace^U Paste
+== 3784 0 1
+           Main nano help text
+
+ The nano editor is designed to emulate
+ the functionality and ease-of-use of
+ the UW Pico text editor.  There are
+ four main sections of the editor.  The
+ top line shows the program version, the
+ current filename being edited, and
+ whether or not the file has been
+ modified.  Next is the main editor
+ window showing the file being edited.
+ The status line is the third line from
+ the bottom and shows important
+ messages.  The bottom two lines show
+ the most commonly used shortcuts in the
+ editor.
+
+ Shortcuts are written as follows:
+
+^L Refresh^F Where IM-B Previo^P Prev Li
+^X Close  ^B Where WM-F Next  ^N Next Li
+== 5089 19 3
+  GNU nano 8.5   notes.txt    Modified
+ 16 The ferry left at 10:52, wind 8 fro>
+ 17 The ferry left at 11:59, wind 4 fro>
+<, wind 0 from the west, naïve café Ærø>
+ 19 The ferry left at 13:13, wind 5 fro>
+ 20 The ferry left at 14:20, wind 1 fro>
+ 21 The ferry left at 15:27, wind 6 fro>
+ 22 The ferry left at 16:34, wind 2 fro>
+ 23 The ferry left at 17:41, wind 7 fro>
+ 24 The ferry left at 6:48, wind 3 from>
+ 25 The ferry left at 7:55, wind 8 from>
+ 26 The ferry left at 8:02, wind 4 from>
+ 27 The ferry left at 9:09, wind 0 from>
+ 28 The ferry left at 10:16, wind 5 fro>
+ 29 The ferry left at 11:23, wind 1 fro>
+ 30 The ferry left at 12:30, wind 6 fro>
+ 31 The ferry left at 13:37, wind 2 fro>
+ 32 The ferry left at 14:44, wind 7 fro>
+
+^G Help   ^O Write O^F Where I^K Cut
+^X Exit   ^R Read Fi^\ Replace^U Paste
+== 5161 0 0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

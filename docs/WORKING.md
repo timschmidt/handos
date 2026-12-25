@@ -12,6 +12,6 @@ Rules for everyone who changes this repository, people and agents alike. The pla
 - **Style:** plain short comments that say why. Lines up to 120 characters. Run `cargo fmt -p`, `cargo clippy -p … --all-targets -- -D warnings` and `cargo test -p …` for your crate.
 - **The bench unit** belongs to one worker at a time. It is a V1.1 board, audio model, with no external LoRa antenna: **never transmit on LoRa.** Before the first LoRa or cellular transmission, eFuse writes, higher charge limits or wear tests, ask the owner.
 - **Privacy:** no names, addresses, serial numbers, home paths or desk photographs in the repository or in requests to outside services.
-- **Disk:** use the shared `target` folders, never a private one. Delete downloads, captures and scratch files when done. Never delete what you did not make.
+- **Disk:** use the shared `target` folders, never a private one. Scratch files go into a subfolder of your own, and you delete them by name, not by pattern. Delete downloads, captures and scratch files when done. Never delete what you did not make.
 - **Git:** only the coordinator commits and pushes.
 - **Report** what was done, how it was checked, and what is not known or not finished.
