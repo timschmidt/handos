@@ -1,0 +1,6 @@
+Stand-up call|Room 4, second floor|Dial in:/https://example.org/x?a=1,2||1796653800..1800|[0, 3, 10, 14, 17, 21, 24, 28]|[10, -15]||None
+Stand-up call (moved)||||1797609600..1800|[0]|[]||Some(-1)
+Pay day||A long line that Outlook folds in the middle of a word, as it likes to do/||1785528000..3600|[0, 31]|[1440]|private|None
+Priya’s birthday|||Birthdays|1772492400..86400|[0]|[-540]||None
+Where is that||||1780308000..5400|[0]|[]|cancelled|None
+Every hour||||1780315200..0|[0]|[]||None

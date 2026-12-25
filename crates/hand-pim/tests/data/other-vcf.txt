@@ -1,0 +1,4 @@
+Devi|Priya|Lindqvist Instruments, Research|Email None priya@example.org, Address Home 1 Hill Road/Ferrow/AB1 2CD/United Kingdom, Phone Mobile +44 555 0163|Some((0, 3, 3))|Has the spare 18650s./Ask her.|Friends
+Müller|Jörg||Phone Mobile 0171 1, Phone Fax 030 2|None|one/two|
+Tanaka|Yui||Phone Home +81-3-1234, Email Work yui@example.net, Other None xmpp:yui@example.net|Some((1985, 4, 12))||
+||Hut warden|Phone None +47 555 0177|None||

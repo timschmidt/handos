@@ -138,7 +138,7 @@ Budgets, checked by the build and measured on the device:
 ### Flash (16 MB)
 
 - Two firmware slots of 4 MB, so an update can fall back.
-- About 2 MB fonts, strings and icons; about 1.5 MB world overview map; about 3 MB record store; settings, crash log, reserve.
+- About 5 MB record store; about 1.5 MB world overview map; settings, crash log, reserve. Fonts and icons are part of the firmware: measured, they need about 0.1 MB, not the 2 MB first planned.
 - The organiser works completely without an SD card.
 
 ### Data
@@ -147,7 +147,7 @@ Budgets, checked by the build and measured on the device:
 - Every record has an id, category, private flag, change counter and deleted marker; that is enough for two-way sync.
 - Nightly backup to SD when present: 7 daily and 4 weekly.
 - Open formats out: iCalendar, vCard, Markdown, CSV, GPX.
-- Limits for 1.0: 10,000 contacts, 20,000 events, 5,000 notes of up to 32 KB, checked by tests with full stores.
+- Limits for 1.0: 10,000 contacts, 20,000 events, 1,000 tasks, and notes of up to 32 KB each with about 1.4 MB for all of them together, checked by tests with full stores. (First planned were 5,000 notes; at full length those would need 160 MB.)
 
 ### Power
 

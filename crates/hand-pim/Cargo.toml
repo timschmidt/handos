@@ -1,0 +1,18 @@
+[package]
+name = "hand-pim"
+description = "HandOS organiser data: record store on NOR flash, calendar, contacts, tasks, notes, search, import, export, sync"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# For one function: names must fold the same way in Find and on the map.
+hand-map = { path = "../hand-map" }
+embedded-storage-async = "0.4.1"
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["zeroize"] }
+zeroize = { version = "1.8", default-features = false }

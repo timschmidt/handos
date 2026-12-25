@@ -1,0 +1,1671 @@
+//! The record store: a log of checksummed frames on NOR flash.
+//!
+//! **Sectors.** The partition is a set of 4 KB sectors. Each starts with a
+//! header in two steps: an erase count right after the erase, and a sequence
+//! number when the sector is taken into use. Frames follow. The frame that is
+//! latest in the log counts; nothing is ever changed in place, and no word is
+//! written twice between two erases.
+//!
+//! **Records.** Up to [`BODY`] bytes a record is one frame. A longer one is a
+//! head frame with a list of part names and its first bytes, and up to
+//! [`MAX_PARTS`] part frames. An edit writes the parts that changed under new
+//! names, then the head. The head is what makes the edit count, so a power
+//! cut leaves either the old record or the new one.
+//!
+//! **Collecting.** To get space back, the live frames of a sector are copied
+//! to the end of the log and the sector is erased. One such step is the
+//! longest single piece of work: at most 4 KB read, 4 KB written, one erase.
+//! [`Store::tidy`] does them ahead of need while the device is idle.
+//!
+//! **Checksums** cover the place of a frame too, so stale or misplaced bytes,
+//! or a note whose text looks like a frame, are never taken for one.
+//!
+//! Futures must run to their end. Dropping one keeps flash consistent, but
+//! the edit may come back at the next start.
+
+use crate::index::{ALARM, At, DELETED, Index, MARK, MULTI, PRIVATE, Slot, UNKNOWN};
+use crate::record::{Contact, Event, Kind, MAX_ALARMS, Malformed, NAME_TAGS, Note, Task, fields};
+use crate::rule::{End, Freq, Rule};
+use crate::seal::{KEY, NONCE, OVERHEAD, Sealer};
+use crate::text::fold_into;
+use crate::time::MIN_DAY;
+use crate::wire::{NoSpace, text};
+use crate::zone::ZoneRule;
+use core::ops::Range;
+use embedded_storage_async::nor_flash::{NorFlash, NorFlashError, NorFlashErrorKind};
+use zeroize::Zeroize;
+
+pub const SECTOR: usize = 4096;
+const SECTOR_HEAD: usize = 20;
+/// Bytes of a sector that hold frames.
+pub const USABLE: usize = SECTOR - SECTOR_HEAD;
+const MAGIC: u32 = u32::from_le_bytes(*b"HPM1");
+/// Frame: tag, category, payload length (2), checksum (4), id (4), change
+/// counter or part name (4), time of the change (4).
+pub const FRAME_HEAD: usize = 20;
+/// Longest text in one frame. Four such frames fill a sector, sealed or not.
+pub const BODY: usize = 956;
+const FRAME: usize = FRAME_HEAD + OVERHEAD + BODY;
+/// Parts are first written this long: five fill a sector, and there is room to type.
+const PART: usize = 752;
+/// What the head of a long record holds itself, enough for lists and titles.
+pub const INLINE: usize = 256;
+pub const MAX_PARTS: usize = 64;
+/// Longest record: a note of 32 KB and some more.
+pub const MAX_CONTENT: usize = 34 * 1024;
+
+const HEAD_TAG: u8 = 0x40;
+const PART_TAG: u8 = 0x80;
+
+/// Records of the store itself.
+const STATE_ID: u32 = 0;
+const INTENT_ID: u32 = 257;
+const KEY_CHECK_ID: u32 = 258;
+const KEY_CHECK: &[u8] = b"HandOS private records";
+/// Ids below this are not the owner's records.
+pub const FIRST_ID: u32 = 1 << 24;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// The flash driver reports an error, or what was written does not read back.
+    Flash(NorFlashErrorKind),
+    /// No space left for this record. Deleting still works.
+    Full,
+    /// Longer than [`MAX_CONTENT`], or than the buffer given.
+    TooLong,
+    NotFound,
+    /// A private record and no key.
+    Locked,
+    WrongKey,
+    /// The record's bytes in flash are bad.
+    Damaged,
+    /// There is no store in this partition.
+    NotFormatted,
+    /// The memory given is too small for the partition or what it holds.
+    Memory,
+    /// Contents that no version of this code has written.
+    Malformed,
+}
+
+impl From<Malformed> for Error {
+    fn from(_: Malformed) -> Self {
+        Error::Malformed
+    }
+}
+
+impl From<NoSpace> for Error {
+    fn from(_: NoSpace) -> Self {
+        Error::TooLong
+    }
+}
+
+fn flash_error(e: impl NorFlashError) -> Error {
+    Error::Flash(e.kind())
+}
+
+/// What the store needs from outside when it writes.
+pub trait Env {
+    /// Seconds since 1970; 0 if the time is not known.
+    fn now(&mut self) -> u32;
+    /// Fill with random bytes from the hardware generator. A repeated value
+    /// would break the secrecy of private records.
+    fn random(&mut self, out: &mut [u8]);
+}
+
+/// What is known about one sector. 12 bytes.
+#[derive(Clone, Copy, Debug)]
+pub struct Sector {
+    /// Place in the log, from 1.
+    seq: u32,
+    erases: u32,
+    /// Bytes of frames that still count.
+    live: u16,
+    state: State,
+    has_parts: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    /// Must be erased before use.
+    Dirty,
+    Free,
+    Log,
+}
+
+impl Sector {
+    pub const NEW: Sector = Sector { seq: 0, erases: 0, live: 0, state: State::Dirty, has_parts: false };
+}
+
+/// Buffers for work in progress. Their contents mean nothing between calls.
+pub struct Work {
+    sector: [u8; SECTOR],
+    frame: [u8; FRAME],
+}
+
+impl Work {
+    pub const NEW: Work = Work { sector: [0; SECTOR], frame: [0; FRAME] };
+}
+
+/// The memory a store works in, meant for PSRAM.
+pub struct Memory<'m> {
+    pub slots: &'m mut [Slot],
+    pub buckets: &'m mut [u16],
+    pub sectors: &'m mut [Sector],
+    pub names: &'m mut [u8],
+    pub work: &'m mut Work,
+}
+
+/// [`Memory`] in one piece. `SLOTS`: records, deletion marks and parts of
+/// long records. `BUCKETS`: a power of two above `SLOTS`, better 1.5 times.
+/// `SECTORS`: partition size / 4096. `NAMES`: about 30 bytes a contact.
+pub struct Arena<const SLOTS: usize, const BUCKETS: usize, const SECTORS: usize, const NAMES: usize> {
+    slots: [Slot; SLOTS],
+    buckets: [u16; BUCKETS],
+    sectors: [Sector; SECTORS],
+    names: [u8; NAMES],
+    work: Work,
+}
+
+impl<const S: usize, const B: usize, const T: usize, const N: usize> Arena<S, B, T, N> {
+    #[allow(clippy::new_without_default, reason = "far too large to build on a stack")]
+    pub const fn new() -> Self {
+        Arena { slots: [Slot::EMPTY; S], buckets: [0; B], sectors: [Sector::NEW; T], names: [0; N], work: Work::NEW }
+    }
+
+    pub fn memory(&mut self) -> Memory<'_> {
+        Memory {
+            slots: &mut self.slots,
+            buckets: &mut self.buckets,
+            sectors: &mut self.sectors,
+            names: &mut self.names,
+            work: &mut self.work,
+        }
+    }
+}
+
+/// How the store looked at start-up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Report {
+    /// Sectors with bytes that are no frame. One after a power cut is normal.
+    pub damaged_sectors: u32,
+    /// Parts of long records that are missing.
+    pub lost_parts: u32,
+    /// A change of two records that was cut half way has been taken back.
+    pub undone: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Usage {
+    /// Bytes that count, and how many there may be.
+    pub live: usize,
+    pub limit: usize,
+    /// Sectors ready to be written.
+    pub free_sectors: usize,
+    pub slots: usize,
+    pub slots_free: usize,
+    pub least_erased: u32,
+    pub most_erased: u32,
+    /// Since the start: collecting steps, records lost to bad flash, writes that had to be repeated.
+    pub collected: u32,
+    pub lost: u32,
+    pub bad_writes: u32,
+}
+
+/// A record without its contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Meta {
+    pub id: u32,
+    pub kind: Kind,
+    pub category: u8,
+    pub private: bool,
+    pub deleted: bool,
+    /// The store's counter at the record's last change.
+    pub change: u32,
+    /// Seconds since 1970.
+    pub modified: u32,
+}
+
+/// What a caller decides about a record besides its contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Class {
+    pub kind: Kind,
+    /// 0 is none.
+    pub category: u8,
+    pub private: bool,
+}
+
+impl Class {
+    pub fn new(kind: Kind) -> Self {
+        Class { kind, category: 0, private: false }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Frame {
+    offset: usize,
+    /// Header and payload, without padding.
+    len: usize,
+    tag: u8,
+    category: u8,
+    id: u32,
+    change: u32,
+    modified: u32,
+}
+
+/// A frame read into the work buffer: where its part names and its text are.
+struct Loaded {
+    frame: Frame,
+    table: Range<usize>,
+    body: Range<usize>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+struct Saved {
+    next_id: u32,
+    change: u32,
+    purge: u32,
+}
+
+/// How a long record is laid out after an edit.
+struct Plan {
+    names: [u16; MAX_PARTS],
+    count: usize,
+    /// Which of them are new, and the text they share out.
+    new: Range<usize>,
+    text: Range<usize>,
+}
+
+const fn aligned(n: usize) -> usize {
+    n.next_multiple_of(4)
+}
+
+const CRC: [u32; 256] = {
+    let mut t = [0; 256];
+    let mut i = 0;
+    while i < 256 {
+        let (mut c, mut k) = (i as u32, 0);
+        while k < 8 {
+            c = if c & 1 != 0 { 0xedb8_8320 ^ c >> 1 } else { c >> 1 };
+            k += 1;
+        }
+        t[i] = c;
+        i += 1;
+    }
+    t
+};
+
+/// CRC-32 as in Ethernet and zip; start and end with `!0` and `!`.
+fn crc(state: u32, bytes: &[u8]) -> u32 {
+    bytes.iter().fold(state, |c, b| CRC[usize::from(c as u8 ^ b)] ^ c >> 8)
+}
+
+fn frame_crc(seq: u32, offset: usize, frame: &[u8]) -> u32 {
+    let mut c = crc(!0, &seq.to_le_bytes());
+    c = crc(c, &(offset as u32).to_le_bytes());
+    c = crc(c, frame.get(..4).unwrap_or(&[]));
+    !crc(c, frame.get(8..).unwrap_or(&[]))
+}
+
+fn u32_at(b: &[u8], at: usize) -> u32 {
+    b.get(at..at + 4).and_then(|b| b.try_into().ok()).map_or(0, u32::from_le_bytes)
+}
+
+fn u16_at(b: &[u8], at: usize) -> u16 {
+    b.get(at..at + 2).and_then(|b| b.try_into().ok()).map_or(0, u16::from_le_bytes)
+}
+
+impl Frame {
+    fn at(buf: &[u8], offset: usize, seq: u32) -> Option<Frame> {
+        let b = buf.get(offset..)?;
+        let head = b.get(..FRAME_HEAD)?;
+        let len = FRAME_HEAD + usize::from(u16_at(head, 2));
+        let known = matches!(head[0] & 0xc0, HEAD_TAG | PART_TAG);
+        if !known || len > FRAME || frame_crc(seq, offset, b.get(..len)?) != u32_at(head, 4) {
+            return None;
+        }
+        Some(Frame {
+            offset,
+            len,
+            tag: head[0],
+            category: head[1],
+            id: u32_at(head, 8),
+            change: u32_at(head, 12),
+            modified: u32_at(head, 16),
+        })
+    }
+
+    /// The next good frame of a sector. After bad bytes the search goes on
+    /// word by word, so that damage to one frame costs only that frame.
+    fn next(buf: &[u8], offset: &mut usize, seq: u32, bad: &mut bool) -> Option<Frame> {
+        while *offset + FRAME_HEAD <= buf.len() {
+            let rest = &buf[*offset..];
+            if u32_at(rest, 0) == u32::MAX && rest.iter().all(|b| *b == 0xff) {
+                return None;
+            }
+            if let Some(f) = Frame::at(buf, *offset, seq) {
+                *offset += aligned(f.len);
+                return Some(f);
+            }
+            *bad = true;
+            *offset += 4;
+        }
+        None
+    }
+
+    fn is_head(&self) -> bool {
+        self.tag & 0xc0 == HEAD_TAG
+    }
+
+    fn part(&self) -> u16 {
+        if self.is_head() { 0 } else { self.change as u16 }
+    }
+
+    fn payload(&self) -> Range<usize> {
+        self.offset + FRAME_HEAD..self.offset + self.len
+    }
+
+    /// The list of parts, as a range of the buffer the frame is in.
+    fn table(&self, buf: &[u8]) -> Range<usize> {
+        let p = self.payload();
+        if !self.is_head() || self.tag & MULTI == 0 {
+            return p.start..p.start;
+        }
+        let n = usize::from(buf.get(p.start).copied().unwrap_or(0)).min(MAX_PARTS);
+        p.start..(p.start + 1 + 2 * n).min(p.end)
+    }
+}
+
+/// The part names in a head's table.
+fn names_in(table: &[u8]) -> impl Iterator<Item = u16> {
+    table.get(1..).unwrap_or(&[]).as_chunks::<2>().0.iter().map(|b| u16_at(b, 0))
+}
+
+/// What is sealed together with the text, so that parts cannot be exchanged.
+fn bound(id: u32, part: u16, kind: u8, table: &[u8], out: &mut [u8; 8 + 1 + 2 * MAX_PARTS]) -> usize {
+    out[..4].copy_from_slice(&id.to_le_bytes());
+    out[4..6].copy_from_slice(&part.to_le_bytes());
+    out[6..8].copy_from_slice(&[if part == 0 { kind & 7 } else { 0xff }, 0]);
+    let n = table.len().min(out.len() - 8);
+    out[8..8 + n].copy_from_slice(&table[..n]);
+    8 + n
+}
+
+/// For lists and searches, by kind:
+/// - event: first and last minute since 1970 it can touch
+/// - contact: place of its name, first four letters for sorting
+/// - task: due day counted from 1600, priority (1 to 4)
+/// - note: time of the last change
+///
+/// A deletion mark has its change counter.
+#[derive(Clone, Copy)]
+struct Keys {
+    k0: u32,
+    k1: u32,
+    flags: u8,
+}
+
+/// Minutes since 1970, within what a `u32` holds.
+pub(crate) fn minute(t: i64) -> u32 {
+    (t.div_euclid(60)).clamp(0, i64::from(UNKNOWN - 2)) as u32
+}
+
+/// An upper bound for the last day of a rule, if one is easy to give.
+fn last_day(rule: &Rule, start: i32) -> Option<i32> {
+    match rule.end {
+        End::Never => None,
+        End::Day(d) => Some(d),
+        End::Moment(t) => Some((t / crate::time::DAY) as i32 + 1),
+        End::Count(n) => {
+            let every = i64::from(n) * i64::from(rule.interval.max(1));
+            let plain = rule.months == 0 && rule.month_days | rule.month_days_back == 0 && rule.positions == [0; 4];
+            let by_day = rule.weekdays != 0 || rule.nth.iter().any(|n| n.nth != 0);
+            let days = match rule.freq {
+                Freq::Daily if plain && !by_day => every,
+                Freq::Weekly if plain => (every + 1) * 7,
+                _ => return None,
+            };
+            i32::try_from(i64::from(start) + days).ok()
+        }
+    }
+}
+
+fn event_keys(e: &Event) -> Keys {
+    let (start, end) = e.span(e.start.day, &ZoneRule::UTC);
+    let mut keys = Keys { k0: minute(start), k1: minute(end + 59), flags: 0 };
+    if let Some(r) = &e.rule {
+        keys.flags |= MARK;
+        keys.k1 = match last_day(r, e.start.day) {
+            Some(d) => minute((i64::from(d) + 2) * crate::time::DAY + i64::from(e.length)),
+            None => UNKNOWN - 1,
+        };
+    }
+    if !e.alarms.as_slice().is_empty() {
+        keys.flags |= ALARM;
+    }
+    const { assert!(MAX_ALARMS > 0) };
+    keys
+}
+
+fn contact_name(content: &[u8], out: &mut [u8; crate::index::MAX_NAME]) -> usize {
+    let mut n = 0;
+    let Ok(all) = fields(content) else { return 0 };
+    for tag in NAME_TAGS {
+        let mut i = all;
+        while let Some((t, b)) = i.field() {
+            if t == tag {
+                // A byte below the space, so that "Li, Wu" sorts before "Li Wu, An".
+                let start = if n == 0 { 0 } else { n + 1 };
+                let len = out.get_mut(start..).map_or(0, |o| fold_into(text(b), o));
+                if len > 0 {
+                    if n > 0 {
+                        out[n] = 1;
+                    }
+                    n = start + len;
+                }
+                break;
+            }
+        }
+    }
+    n
+}
+
+pub struct Store<'m, F> {
+    flash: F,
+    pub(crate) index: Index<'m>,
+    sectors: &'m mut [Sector],
+    work: &'m mut Work,
+    /// The sector being filled and how far.
+    open: Option<(usize, usize)>,
+    next_seq: u32,
+    /// The change counter: the value of the latest change.
+    change: u32,
+    next_id: u32,
+    saved: Saved,
+    purging: bool,
+    /// Sectors that are not in the log.
+    free: usize,
+    live: usize,
+    key: Option<Sealer>,
+    /// Goes up whenever a record changes, so that lists know they are old.
+    epoch: u32,
+    turn: u32,
+    collected: u32,
+    lost: u32,
+    bad_writes: u32,
+}
+
+/// Sectors kept back: one so that collecting always works, one for deleting when full.
+const RESERVE: usize = 2;
+/// Fewer sectors than this make no store.
+const MIN_SECTORS: usize = 8;
+
+impl<'m, F: NorFlash> Store<'m, F> {
+    const SIZES: () = assert!(
+        F::ERASE_SIZE == SECTOR && F::WRITE_SIZE <= 4 && F::READ_SIZE <= 4,
+        "the store is made for 4 KB sectors and words of 4 bytes"
+    );
+
+    /// Make an empty store, over whatever is in the partition. Only flash
+    /// that is not blank is erased now; `tidy` prepares the rest.
+    pub async fn format(flash: &mut F, work: &mut Work) -> Result<(), Error> {
+        let () = Self::SIZES;
+        for s in 0..flash.capacity() / SECTOR {
+            let at = (s * SECTOR) as u32;
+            flash.read(at, &mut work.sector).await.map_err(flash_error)?;
+            if work.sector.iter().any(|b| *b != 0xff) {
+                flash.erase(at, at + SECTOR as u32).await.map_err(flash_error)?;
+            }
+        }
+        // One sector in the log, still without frames, tells a store from blank flash.
+        let mut head = [0; SECTOR_HEAD];
+        sector_head(&mut head, 1, 1);
+        flash.write(0, &head[..12]).await.map_err(flash_error)?;
+        flash.write(12, &head[12..]).await.map_err(flash_error)
+    }
+
+    /// Read the whole log and build the index. `replica` marks the ids of
+    /// records made here: the device is 1, each computer has its own number.
+    pub async fn mount(flash: F, memory: Memory<'m>, replica: u8) -> Result<(Self, Report), Error> {
+        let () = Self::SIZES;
+        let count = flash.capacity() / SECTOR;
+        let Memory { slots, buckets, sectors, names, work } = memory;
+        let sectors = sectors.get_mut(..count).ok_or(Error::Memory)?;
+        if !(MIN_SECTORS..=4095).contains(&count) || replica == 0 {
+            return Err(Error::Memory);
+        }
+        sectors.fill(Sector::NEW);
+        let mut s = Store {
+            flash,
+            index: Index::new(slots, buckets, names).ok_or(Error::Memory)?,
+            sectors,
+            work,
+            open: None,
+            next_seq: 1,
+            change: 0,
+            next_id: u32::from(replica) << 24,
+            saved: Saved::default(),
+            purging: false,
+            free: 0,
+            live: 0,
+            key: None,
+            epoch: 0,
+            turn: 0,
+            collected: 0,
+            lost: 0,
+            bad_writes: 0,
+        };
+        let mut report = Report::default();
+        s.read_sector_heads().await?;
+        s.read_heads(&mut report).await?;
+        s.read_parts(&mut report).await?;
+        s.live = s.sectors.iter().map(|s| usize::from(s.live)).sum();
+        report.undone = s.finish_intent().await?;
+        s.purging = s.saved.purge > 0;
+        Ok((s, report))
+    }
+
+    async fn read_sector_heads(&mut self) -> Result<(), Error> {
+        let (mut sum, mut known) = (0u64, 0u64);
+        for i in 0..self.sectors.len() {
+            let mut b = [0; SECTOR_HEAD];
+            self.flash.read((i * SECTOR) as u32, &mut b).await.map_err(flash_error)?;
+            let mut want = [0; SECTOR_HEAD];
+            let (erases, seq) = (u32_at(&b, 4), u32_at(&b, 12));
+            sector_head(&mut want, erases, seq);
+            let s = &mut self.sectors[i];
+            if b[..12] != want[..12] {
+                continue;
+            }
+            s.erases = erases;
+            (sum, known) = (sum + u64::from(erases), known + 1);
+            if b == want && (1..u32::MAX).contains(&seq) {
+                (s.state, s.seq) = (State::Log, seq);
+                self.next_seq = self.next_seq.max(seq + 1);
+            } else if b[12..] == [0xff; 8] {
+                s.state = State::Free;
+            }
+        }
+        // A sector whose erase was cut has lost its count.
+        let usual = sum.checked_div(known).unwrap_or(0) as u32;
+        self.sectors.iter_mut().filter(|s| s.state == State::Dirty && s.erases == 0).for_each(|s| s.erases = usual);
+        self.free = self.sectors.iter().filter(|s| s.state != State::Log).count();
+        if self.free == self.sectors.len() { Err(Error::NotFormatted) } else { Ok(()) }
+    }
+
+    /// The sector that follows `seq` in the log.
+    fn after(&self, seq: u32) -> Option<usize> {
+        let log = self.sectors.iter().enumerate().filter(|(_, s)| s.state == State::Log && s.seq > seq);
+        log.min_by_key(|(_, s)| s.seq).map(|(i, _)| i)
+    }
+
+    async fn read_whole(&mut self, sector: usize) -> Result<(), Error> {
+        self.flash.read((sector * SECTOR) as u32, &mut self.work.sector).await.map_err(flash_error)
+    }
+
+    async fn read_heads(&mut self, report: &mut Report) -> Result<(), Error> {
+        let mut seq = 0;
+        while let Some(i) = self.after(seq) {
+            seq = self.sectors[i].seq;
+            self.read_whole(i).await?;
+            let (mut offset, mut bad) = (SECTOR_HEAD, false);
+            while let Some(f) = Frame::next(&self.work.sector, &mut offset, seq, &mut bad) {
+                if f.id >> 24 == self.next_id >> 24 {
+                    self.next_id = self.next_id.max(f.id.saturating_add(1));
+                }
+                if !f.is_head() {
+                    self.sectors[i].has_parts = true;
+                    continue;
+                }
+                self.change = self.change.max(f.change);
+                let table = f.table(&self.work.sector);
+                let body = table.end..f.payload().end;
+                let content = &self.work.sector[body];
+                if f.id == STATE_ID && content.len() == 12 {
+                    let word = |i: usize| u32_at(content, 4 * i);
+                    self.saved = Saved { next_id: word(0), change: word(1), purge: word(2) };
+                    self.change = self.change.max(self.saved.change);
+                    if self.saved.next_id >> 24 == self.next_id >> 24 {
+                        self.next_id = self.next_id.max(self.saved.next_id);
+                    }
+                }
+                let at = At::new(i, f.offset, f.len);
+                let mut slot = slot_of(&f, at);
+                if !slot.is(PRIVATE) {
+                    set_keys(&mut self.index, &mut slot, content, f.modified).map_err(|_| Error::Memory)?;
+                } else if slot.kind() == Kind::NOTE && !slot.is(DELETED) {
+                    // No secret, and the list of notes is sorted by it.
+                    slot.k0 = f.modified;
+                }
+                let old = self.index.insert(slot).map_err(|_| Error::Memory)?;
+                self.sectors[i].live += at.len() as u16;
+                if let Some(o) = old {
+                    self.sectors[o.at.sector()].live -= o.at.len() as u16;
+                }
+            }
+            report.damaged_sectors += u32::from(bad);
+        }
+        Ok(())
+    }
+
+    /// Now that it is known which heads count, find the parts they name.
+    async fn read_parts(&mut self, report: &mut Report) -> Result<(), Error> {
+        let heads = self.index.slots().len();
+        for i in 0..heads {
+            let Some(slot) = self.index.get(i).copied().filter(|s| s.is(MULTI)) else { continue };
+            let table = self.load(&slot, false).await?.table;
+            for name in names_in(&self.work.sector[table]) {
+                self.index.insert(Slot { id: slot.id, part: name, ..Slot::EMPTY }).map_err(|_| Error::Memory)?;
+            }
+        }
+        let mut seq = 0;
+        while let Some(i) = self.after(seq) {
+            seq = self.sectors[i].seq;
+            if !self.sectors[i].has_parts {
+                continue;
+            }
+            self.read_whole(i).await?;
+            let (mut offset, mut bad) = (SECTOR_HEAD, false);
+            while let Some(f) = Frame::next(&self.work.sector, &mut offset, seq, &mut bad) {
+                if f.is_head() {
+                    continue;
+                }
+                if let Some(n) = self.index.find(f.id, f.part()) {
+                    self.place(n, At::new(i, f.offset, f.len));
+                }
+            }
+        }
+        report.lost_parts = self.index.slots().iter().filter(|s| s.at == At::NONE).count() as u32;
+        Ok(())
+    }
+
+    /// Note that a slot's frame is now at `at`.
+    fn place(&mut self, slot: usize, at: At) {
+        let Some(s) = self.index.get_mut(slot) else { return };
+        let old = core::mem::replace(&mut s.at, at);
+        self.count(at, old);
+    }
+
+    fn count(&mut self, new: At, old: At) {
+        if new != At::NONE {
+            self.sectors[new.sector()].live += new.len() as u16;
+            self.live += new.len();
+        }
+        if old != At::NONE {
+            self.sectors[old.sector()].live -= old.len() as u16;
+            self.live = self.live.saturating_sub(old.len());
+        }
+    }
+
+    // Reading.
+
+    /// Read one frame into the work buffer and check it; `open` also unseals it.
+    async fn load(&mut self, slot: &Slot, open: bool) -> Result<Loaded, Error> {
+        if slot.at == At::NONE {
+            return Err(Error::Damaged);
+        }
+        let (sector, offset, len) = (slot.at.sector(), slot.at.offset(), slot.at.len());
+        let seq = self.sectors[sector].seq;
+        let mut frame = None;
+        // Once more before giving up: a bad read is not yet bad flash.
+        for _ in 0..2 {
+            let to = self.work.sector.get_mut(offset..offset + len).ok_or(Error::Damaged)?;
+            self.flash.read((sector * SECTOR + offset) as u32, to).await.map_err(flash_error)?;
+            frame = Frame::at(&self.work.sector, offset, seq).filter(|f| f.id == slot.id && f.part() == slot.part);
+            if frame.is_some() {
+                break;
+            }
+        }
+        let frame = frame.ok_or(Error::Damaged)?;
+        let table = frame.table(&self.work.sector);
+        let mut body = table.end..frame.payload().end;
+        if open && frame.tag & PRIVATE != 0 && frame.tag & DELETED == 0 {
+            let key = self.key.as_ref().ok_or(Error::Locked)?;
+            let mut ad = [0; 8 + 1 + 2 * MAX_PARTS];
+            let n = bound(frame.id, frame.part(), frame.tag, &self.work.sector[table.clone()], &mut ad);
+            key.open(&ad[..n], &mut self.work.sector[body.clone()]).ok_or(Error::Damaged)?;
+            body = body.start + NONCE..body.end - crate::seal::TAG;
+        }
+        Ok(Loaded { frame, table, body })
+    }
+
+    pub(crate) fn slot(&self, id: u32) -> Result<Slot, Error> {
+        self.index.head(id).filter(|s| s.alive()).copied().ok_or(Error::NotFound)
+    }
+
+    /// The whole record. `buf` must hold it; [`MAX_CONTENT`] always does.
+    pub async fn read<'b>(&mut self, id: u32, buf: &'b mut [u8]) -> Result<(Meta, &'b [u8]), Error> {
+        let slot = self.slot(id)?;
+        let l = self.load(&slot, true).await?;
+        let meta = meta_of(&l.frame);
+        let (mut names, count) = self.names(&l);
+        let mut len = l.body.len();
+        buf.get_mut(..len).ok_or(Error::TooLong)?.copy_from_slice(&self.work.sector[l.body]);
+        for name in &mut names[..count] {
+            let part = self.index.find(id, *name).and_then(|i| self.index.get(i)).copied().ok_or(Error::Damaged)?;
+            let l = self.load(&part, true).await?;
+            let to = buf.get_mut(len..len + l.body.len()).ok_or(Error::TooLong)?;
+            to.copy_from_slice(&self.work.sector[l.body.clone()]);
+            len += l.body.len();
+        }
+        Ok((meta, buf.get(..len).unwrap_or(&[])))
+    }
+
+    /// The first bytes of a record with one read, for lists: everything up to
+    /// [`BODY`] bytes, or [`INLINE`] bytes of a longer record. The flag says
+    /// whether that is all.
+    pub async fn peek<'b>(&mut self, id: u32, buf: &'b mut [u8; BODY]) -> Result<(Meta, &'b [u8], bool), Error> {
+        let slot = self.slot(id)?;
+        let l = self.load(&slot, true).await?;
+        let to = buf.get_mut(..l.body.len()).ok_or(Error::Damaged)?;
+        to.copy_from_slice(&self.work.sector[l.body]);
+        Ok((meta_of(&l.frame), to, !slot.is(MULTI)))
+    }
+
+    /// What is known without the contents; works for deleted and locked records too.
+    pub async fn meta(&mut self, id: u32) -> Result<Meta, Error> {
+        let slot = self.index.head(id).copied().ok_or(Error::NotFound)?;
+        Ok(meta_of(&self.load(&slot, false).await?.frame))
+    }
+
+    /// Give the pieces of a record's contents to `f`, in order.
+    pub(crate) async fn pieces(&mut self, id: u32, mut f: impl FnMut(&[u8])) -> Result<(), Error> {
+        let slot = self.slot(id)?;
+        let l = self.load(&slot, true).await?;
+        let (names, count) = self.names(&l);
+        f(&self.work.sector[l.body]);
+        for name in &names[..count] {
+            let part = self.index.find(id, *name).and_then(|i| self.index.get(i)).copied().ok_or(Error::Damaged)?;
+            let l = self.load(&part, true).await?;
+            f(&self.work.sector[l.body]);
+        }
+        Ok(())
+    }
+
+    /// A number that two records share only if class and contents are equal.
+    /// Sync uses it to tell a conflict from the same change made twice.
+    pub async fn digest(&mut self, id: u32) -> Result<u64, Error> {
+        let slot = self.slot(id)?;
+        let mut d =
+            crate::sync::Digest::new(Class { kind: slot.kind(), category: slot.category, private: slot.is(PRIVATE) });
+        self.pieces(id, |b| d.add(b)).await?;
+        Ok(d.finish())
+    }
+
+    fn names(&self, l: &Loaded) -> ([u16; MAX_PARTS], usize) {
+        let mut names = [0; MAX_PARTS];
+        let mut n = 0;
+        for (to, name) in names.iter_mut().zip(names_in(&self.work.sector[l.table.clone()])) {
+            *to = name;
+            n += 1;
+        }
+        (names, n)
+    }
+
+    // Writing.
+
+    /// Store a new record and return its id. When this returns, the record
+    /// is safe in flash; the same goes for all changes below.
+    pub async fn add(&mut self, class: Class, content: &[u8], env: &mut impl Env) -> Result<u32, Error> {
+        let id = self.next_id;
+        if (id + 1) >> 24 != id >> 24 {
+            return Err(Error::Full);
+        }
+        self.write(id, class, false, content, env.now(), env).await?;
+        Ok(id)
+    }
+
+    /// Replace a record, or create it under an id from elsewhere (sync,
+    /// Undo). Writing what is already there does nothing.
+    pub async fn put(&mut self, id: u32, class: Class, content: &[u8], env: &mut impl Env) -> Result<(), Error> {
+        self.write(id, class, false, content, env.now(), env).await
+    }
+
+    /// Leaves a mark, so that sync can pass the deletion on; see [`Store::purge`].
+    pub async fn delete(&mut self, id: u32, env: &mut impl Env) -> Result<(), Error> {
+        let slot = self.slot(id)?;
+        let class = Class { kind: slot.kind(), category: 0, private: slot.is(PRIVATE) };
+        self.write(id, class, true, &[], env.now(), env).await
+    }
+
+    /// Move to another category. Works for private records without the key.
+    pub async fn set_category(&mut self, id: u32, category: u8, env: &mut impl Env) -> Result<(), Error> {
+        let mut slot = self.slot(id)?;
+        if slot.category == category {
+            return Ok(());
+        }
+        self.make_room(slot.at.len(), RESERVE).await?;
+        slot = self.slot(id)?;
+        let l = self.load(&slot, false).await?;
+        let payload = l.frame.payload();
+        let len = l.frame.len;
+        self.work.frame[FRAME_HEAD..len].copy_from_slice(&self.work.sector[payload]);
+        self.change += 1;
+        let now = env.now();
+        frame_head(&mut self.work.frame, l.frame.tag, category, len, id, self.change, now);
+        let at = self.append(len).await?;
+        let i = self.index.find(id, 0).ok_or(Error::NotFound)?;
+        self.place(i, at);
+        if let Some(s) = self.index.get_mut(i) {
+            s.category = category;
+            if s.kind() == Kind::NOTE {
+                s.k0 = now;
+            }
+        }
+        self.epoch = self.epoch.wrapping_add(1);
+        Ok(())
+    }
+
+    async fn write(
+        &mut self,
+        id: u32,
+        class: Class,
+        deleted: bool,
+        content: &[u8],
+        now: u32,
+        env: &mut impl Env,
+    ) -> Result<(), Error> {
+        if content.len() > MAX_CONTENT {
+            return Err(Error::TooLong);
+        }
+        let sealed = class.private && !deleted;
+        if sealed && self.key.is_none() {
+            return Err(Error::Locked);
+        }
+        let old = self.index.head(id).copied();
+        let long = content.len() > BODY;
+        let (inline, rest) = content.split_at(if long { INLINE } else { content.len() });
+        let mut old_names = ([0; MAX_PARTS], 0);
+        let mut same_head = false;
+        // The parts of the old record are of use if they are readable and sealed alike.
+        let mut alike = false;
+        if let Some(o) = old {
+            alike = o.alive() && !deleted && o.is(PRIVATE) == class.private && o.kind() == class.kind;
+            let l = match self.load(&o, alike).await {
+                Err(Error::Damaged) => None,
+                l => Some(l?),
+            };
+            alike &= l.is_some();
+            if let Some(l) = l {
+                old_names = self.names(&l);
+                same_head =
+                    alike && o.category == class.category && o.is(MULTI) == long && self.work.sector[l.body] == *inline;
+            }
+        }
+        let old_parts = &old_names.0[..old_names.1];
+        let plan = if long {
+            self.plan(id, if alike { old_parts } else { &[] }, old_parts, rest).await?
+        } else {
+            Plan { names: [0; MAX_PARTS], count: 0, new: 0..0, text: 0..0 }
+        };
+        if same_head && plan.new.is_empty() && plan.count == old_names.1 {
+            return Ok(());
+        }
+
+        // Everything that can fail for lack of room is tried before anything is written.
+        let extra = if sealed { OVERHEAD } else { 0 };
+        let piece = |i: usize| share(&plan.text, plan.new.len(), i);
+        let part_len = |i: usize| FRAME_HEAD + extra + piece(i).len();
+        let table = if long { 1 + 2 * plan.count } else { 0 };
+        let head_len = FRAME_HEAD + table + extra + inline.len();
+        let need = aligned(head_len) + (0..plan.new.len()).map(|i| aligned(part_len(i))).sum::<usize>();
+        let gone = |n: &&u16| !plan.names[..plan.count].contains(n);
+        let parts = old_parts.iter().filter(gone).filter_map(|n| self.index.get(self.index.find(id, *n)?));
+        let freed = old.map_or(0, |o| o.at.len()) + parts.map(|s| s.at.len()).sum::<usize>();
+        let too_much = !deleted && self.live + need > self.limit() + freed;
+        if too_much || self.index.room() < plan.new.len() + usize::from(old.is_none()) {
+            return Err(Error::Full);
+        }
+        let mut name = [0; crate::index::MAX_NAME];
+        let name_len = if class.kind == Kind::CONTACT { contact_name(inline, &mut name) } else { 0 };
+        self.index.names_room(name_len).map_err(|_| Error::Full)?;
+        name.zeroize();
+        self.make_room(need, if deleted { 1 } else { RESERVE }).await?;
+
+        let mut nonce = [0; NONCE];
+        if sealed {
+            env.random(&mut nonce);
+        }
+        let private = if class.private { PRIVATE } else { 0 };
+        let mut places = [At::NONE; MAX_PARTS];
+        for i in 0..plan.new.len() {
+            let part = plan.names[plan.new.start + i];
+            let text = &rest[piece(i)];
+            let len = self.compose(id, part, PART_TAG | private, &[], text, &nonce, sealed)?;
+            frame_head(&mut self.work.frame, PART_TAG | private, 0, len, id, u32::from(part), 0);
+            places[i] = self.append(len).await?;
+        }
+        let mut tag = HEAD_TAG | private | class.kind.0 & 7;
+        let mut list = [0; 1 + 2 * MAX_PARTS];
+        if long {
+            tag |= MULTI;
+            list[0] = plan.count as u8;
+            for (to, n) in list[1..].as_chunks_mut::<2>().0.iter_mut().zip(&plan.names[..plan.count]) {
+                to.copy_from_slice(&n.to_le_bytes());
+            }
+        }
+        if deleted {
+            tag |= DELETED;
+        }
+        let len = self.compose(id, 0, tag, &list[..table], inline, &nonce, sealed)?;
+        self.change += 1;
+        let change = self.change;
+        frame_head(&mut self.work.frame, tag, class.category, len, id, change, now);
+        let at = self.append(len).await?;
+
+        // It counts from here on.
+        let f = Frame { offset: 0, len, tag, category: class.category, id, change, modified: now };
+        let mut slot = slot_of(&f, at);
+        set_keys(&mut self.index, &mut slot, inline, now).map_err(|_| Error::Memory)?;
+        let old = self.index.insert(slot).map_err(|_| Error::Memory)?;
+        self.count(at, old.map_or(At::NONE, |o| o.at));
+        for n in old_parts.iter().filter(|n| !plan.names[..plan.count].contains(n)) {
+            if let Some(s) = self.index.remove(id, *n) {
+                self.count(At::NONE, s.at);
+            }
+        }
+        for (i, at) in places[..plan.new.len()].iter().enumerate() {
+            let part = plan.names[plan.new.start + i];
+            let old = self.index.insert(Slot { id, part, at: *at, ..Slot::EMPTY }).map_err(|_| Error::Memory)?;
+            self.count(*at, old.map_or(At::NONE, |o| o.at));
+        }
+        if id >> 24 == self.next_id >> 24 {
+            self.next_id = self.next_id.max(id.saturating_add(1));
+        }
+        self.epoch = self.epoch.wrapping_add(1);
+        Ok(())
+    }
+
+    /// Find what an edit left alone: the parts at the front and at the back
+    /// that still match. What lies between is written anew.
+    async fn plan(&mut self, id: u32, old: &[u16], taken: &[u16], rest: &[u8]) -> Result<Plan, Error> {
+        let mut lens = [0; MAX_PARTS];
+        let (mut i, mut j) = (0, old.len());
+        let (mut from, mut to) = (0, rest.len());
+        while i < j {
+            let Some(l) = self.load_part(id, old[i]).await? else { break };
+            if !rest[from..].starts_with(&self.work.sector[l.clone()]) {
+                break;
+            }
+            lens[i] = l.len();
+            from += l.len();
+            i += 1;
+        }
+        while j > i {
+            let Some(l) = self.load_part(id, old[j - 1]).await? else { break };
+            if !rest[from..to].ends_with(&self.work.sector[l.clone()]) {
+                break;
+            }
+            to -= l.len();
+            j -= 1;
+            lens[j] = l.len();
+        }
+        // A few typed letters join the part before or after them.
+        let n = to - from;
+        if n > 0 && n < INLINE {
+            if i > 0 && lens[i - 1] + n <= BODY {
+                i -= 1;
+                from -= lens[i];
+            } else if j < old.len() && lens[j] + n <= BODY {
+                to += lens[j];
+                j += 1;
+            }
+        }
+        let pieces = |n: usize| if n <= BODY { n.min(1) } else { n.div_ceil(PART) };
+        if i + pieces(to - from) + old.len() - j > MAX_PARTS {
+            (i, j, from, to) = (0, old.len(), 0, rest.len());
+        }
+        let new = pieces(to - from);
+        let mut p = Plan { names: [0; MAX_PARTS], count: i + new + old.len() - j, new: i..i + new, text: from..to };
+        p.names[..i].copy_from_slice(&old[..i]);
+        p.names[i + new..p.count].copy_from_slice(&old[j..]);
+        // Names the old head does not use; until the new head is written, it counts.
+        let mut name = taken.iter().copied().max().unwrap_or(0);
+        for n in &mut p.names[i..i + new] {
+            loop {
+                name = name.wrapping_add(1);
+                if name != 0 && !taken.contains(&name) {
+                    break;
+                }
+            }
+            *n = name;
+        }
+        Ok(p)
+    }
+
+    /// `None` for a part that cannot be read and so must be replaced.
+    async fn load_part(&mut self, id: u32, name: u16) -> Result<Option<Range<usize>>, Error> {
+        let Some(slot) = self.index.find(id, name).and_then(|i| self.index.get(i)).copied() else { return Ok(None) };
+        match self.load(&slot, true).await {
+            Ok(l) => Ok(Some(l.body)),
+            Err(Error::Damaged) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Build a frame's payload in the work buffer and return the frame's length.
+    #[allow(clippy::too_many_arguments, reason = "one caller, all of it needed")]
+    fn compose(
+        &mut self,
+        id: u32,
+        part: u16,
+        tag: u8,
+        table: &[u8],
+        text: &[u8],
+        nonce: &[u8; NONCE],
+        sealed: bool,
+    ) -> Result<usize, Error> {
+        let start = FRAME_HEAD + table.len();
+        let (before, after) = if sealed { (NONCE, crate::seal::TAG) } else { (0, 0) };
+        let end = start + before + text.len() + after;
+        let buf = self.work.frame.get_mut(..end).ok_or(Error::TooLong)?;
+        buf[FRAME_HEAD..start].copy_from_slice(table);
+        buf[start + before..end - after].copy_from_slice(text);
+        if sealed {
+            // One random value a record, made different for each part.
+            let mut nonce = *nonce;
+            for (n, p) in nonce[NONCE - 2..].iter_mut().zip(part.to_le_bytes()) {
+                *n ^= p;
+            }
+            let mut ad = [0; 8 + 1 + 2 * MAX_PARTS];
+            let n = bound(id, part, tag, table, &mut ad);
+            let key = self.key.as_ref().ok_or(Error::Locked)?;
+            key.seal(&nonce, &ad[..n], &mut buf[start..]).ok_or(Error::TooLong)?;
+        }
+        Ok(end)
+    }
+
+    /// Write the frame in the work buffer at the end of the log and read it back.
+    async fn append(&mut self, len: usize) -> Result<At, Error> {
+        let room = aligned(len);
+        for _ in 0..3 {
+            let (sector, offset) = match self.open {
+                Some((s, o)) if o + room <= SECTOR => (s, o),
+                _ => self.open_next().await?,
+            };
+            // Whatever happens next, this space is used.
+            self.open = Some((sector, offset + room));
+            let c = frame_crc(self.sectors[sector].seq, offset, &self.work.frame[..len]);
+            self.work.frame[4..8].copy_from_slice(&c.to_le_bytes());
+            self.work.frame[len..room].fill(0);
+            let at = (sector * SECTOR + offset) as u32;
+            self.flash.write(at, &self.work.frame[..room]).await.map_err(flash_error)?;
+            if self.reads_back(at, room).await? {
+                self.sectors[sector].has_parts |= self.work.frame[0] & 0xc0 == PART_TAG;
+                return Ok(At::new(sector, offset, len));
+            }
+            self.open = None;
+            self.bad_writes += 1;
+        }
+        Err(Error::Flash(NorFlashErrorKind::Other))
+    }
+
+    async fn reads_back(&mut self, at: u32, len: usize) -> Result<bool, Error> {
+        let mut b = [0; 64];
+        for (i, want) in self.work.frame[..len].chunks(64).enumerate() {
+            let got = &mut b[..want.len()];
+            self.flash.read(at + 64 * i as u32, got).await.map_err(flash_error)?;
+            if got != want {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Take the least worn free sector into use.
+    async fn open_next(&mut self) -> Result<(usize, usize), Error> {
+        for _ in 0..3 {
+            let free = self.sectors.iter().enumerate().filter(|(_, s)| s.state != State::Log);
+            let next = free.min_by_key(|(_, s)| (s.state == State::Dirty, s.erases)).map(|(i, _)| i);
+            let i = next.ok_or(Error::Full)?;
+            // An erase that was cut can leave the header of a free sector with
+            // old bytes behind it, so its state alone is not to be trusted.
+            if self.sectors[i].state == State::Dirty || !self.is_blank(i).await? {
+                self.erase(i).await?;
+            }
+            let mut head = [0; SECTOR_HEAD];
+            let (erases, seq) = (self.sectors[i].erases, self.next_seq);
+            sector_head(&mut head, erases, seq);
+            self.sectors[i].state = State::Dirty;
+            self.next_seq += 1;
+            let at = (i * SECTOR) as u32;
+            self.flash.write(at + 12, &head[12..]).await.map_err(flash_error)?;
+            let mut back = [0; SECTOR_HEAD];
+            self.flash.read(at, &mut back).await.map_err(flash_error)?;
+            if back == head {
+                self.sectors[i] = Sector { seq, erases, live: 0, state: State::Log, has_parts: false };
+                self.free -= 1;
+                return Ok((i, SECTOR_HEAD));
+            }
+            self.bad_writes += 1;
+        }
+        Err(Error::Flash(NorFlashErrorKind::Other))
+    }
+
+    /// Whether a free sector has nothing behind the first part of its header.
+    async fn is_blank(&mut self, i: usize) -> Result<bool, Error> {
+        let mut b = [0; 256];
+        for at in (0..SECTOR).step_by(b.len()) {
+            self.flash.read((i * SECTOR + at) as u32, &mut b).await.map_err(flash_error)?;
+            let skip = if at == 0 { 12 } else { 0 };
+            if b[skip..].iter().any(|b| *b != 0xff) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Erase a sector that is not in the log.
+    async fn erase(&mut self, i: usize) -> Result<(), Error> {
+        let at = (i * SECTOR) as u32;
+        let erases = self.sectors[i].erases.saturating_add(1);
+        self.sectors[i] = Sector { erases, ..Sector::NEW };
+        self.flash.erase(at, at + SECTOR as u32).await.map_err(flash_error)?;
+        let mut head = [0; SECTOR_HEAD];
+        sector_head(&mut head, erases, 0);
+        self.flash.write(at, &head[..12]).await.map_err(flash_error)?;
+        self.sectors[i].state = State::Free;
+        Ok(())
+    }
+
+    // Collecting.
+
+    /// Bytes of frames there may be. The rest keeps collecting cheap: at
+    /// this limit a step still frees a tenth of a sector or more.
+    fn limit(&self) -> usize {
+        self.sectors.len().saturating_sub(4) * USABLE / 10 * 9
+    }
+
+    /// Collect until `bytes` can be written with `reserve` sectors left over.
+    async fn make_room(&mut self, bytes: usize, reserve: usize) -> Result<(), Error> {
+        let mut steps = 0;
+        loop {
+            let left = self.open.map_or(0, |(_, o)| SECTOR - o);
+            // A frame that does not fit leaves less than its own length unused.
+            let sectors = match bytes {
+                b if b <= FRAME && b <= left => 0,
+                b if b <= USABLE - FRAME => 1,
+                b => 1 + b.div_ceil(USABLE - FRAME),
+            };
+            if self.free >= sectors + reserve {
+                return Ok(());
+            }
+            // Beyond this the space that is left is too scattered to be worth it.
+            if steps >= 24 * (sectors + 1) || !self.collect(false).await? {
+                return Err(Error::Full);
+            }
+            steps += 1;
+        }
+    }
+
+    /// The closed sector with the least that counts, or the oldest.
+    fn victim(&self, oldest: bool) -> Option<usize> {
+        let open = self.open.map(|(s, _)| s);
+        let closed = self.sectors.iter().enumerate().filter(|(i, s)| s.state == State::Log && Some(*i) != open);
+        if oldest {
+            return closed.min_by_key(|(_, s)| s.seq).map(|(i, _)| i);
+        }
+        closed.min_by_key(|(_, s)| (s.live, s.erases)).map(|(i, _)| i)
+    }
+
+    /// Whether some sector has not moved for so long that it should, to share out the wear.
+    fn stale(&self) -> bool {
+        let oldest = self.victim(true).map_or(self.next_seq, |i| self.sectors[i].seq);
+        (self.next_seq - oldest) as usize > 4 * self.sectors.len()
+    }
+
+    /// One step. `false` if there is nothing to gain.
+    async fn collect(&mut self, oldest: bool) -> Result<bool, Error> {
+        self.turn = self.turn.wrapping_add(1);
+        let oldest = oldest || (self.turn.is_multiple_of(4) && self.stale());
+        let Some(v) = self.victim(oldest) else { return Ok(false) };
+        if self.free == 0 || (!oldest && usize::from(self.sectors[v].live) + 40 > USABLE) {
+            return Ok(false);
+        }
+        self.collected += 1;
+        // Deletion marks may go only with the oldest sector: an older version
+        // of the record elsewhere would come back to life.
+        let may_purge = self.free >= 2
+            && self.victim(true) == Some(v)
+            && self.sectors.iter().all(|s| s.state != State::Dirty)
+            && self.open.is_none_or(|(o, _)| self.sectors[o].seq > self.sectors[v].seq);
+        for _ in 0..2 {
+            if self.sectors[v].live == 0 {
+                break;
+            }
+            self.read_whole(v).await?;
+            self.move_frames(v, may_purge).await?;
+        }
+        if self.sectors[v].live > 0 {
+            self.drop_unreadable(v);
+        }
+        self.sectors[v].state = State::Dirty;
+        self.free += 1;
+        self.erase(v).await?;
+        Ok(true)
+    }
+
+    /// Copy what counts from the sector in the work buffer to the end of the log.
+    async fn move_frames(&mut self, v: usize, may_purge: bool) -> Result<(), Error> {
+        let seq = self.sectors[v].seq;
+        let (mut offset, mut bad) = (SECTOR_HEAD, false);
+        while let Some(f) = Frame::next(&self.work.sector, &mut offset, seq, &mut bad) {
+            let at = At::new(v, f.offset, f.len);
+            let Some(i) = self.index.find(f.id, f.part()) else { continue };
+            let Some(slot) = self.index.get(i).copied().filter(|s| s.at == at) else { continue };
+            if may_purge && slot.is(DELETED) && slot.k0 <= self.saved.purge && !self.earlier(&f, seq) {
+                // The counters must not fall back when their last holder goes.
+                self.save_state().await?;
+                self.index.remove(f.id, 0);
+                self.count(At::NONE, at);
+                self.epoch = self.epoch.wrapping_add(1);
+                continue;
+            }
+            self.work.frame[..f.len].copy_from_slice(&self.work.sector[f.offset..f.offset + f.len]);
+            let to = self.append(f.len).await?;
+            // The slot is still where it was: nothing else runs in between.
+            self.place(i, to);
+        }
+        Ok(())
+    }
+
+    /// Whether the sector in the work buffer has an older version of the record.
+    fn earlier(&self, f: &Frame, seq: u32) -> bool {
+        let (mut offset, mut bad) = (SECTOR_HEAD, false);
+        core::iter::from_fn(|| Frame::next(&self.work.sector, &mut offset, seq, &mut bad))
+            .take_while(|e| e.offset < f.offset)
+            .any(|e| e.id == f.id)
+    }
+
+    /// Frames that count but cannot be read any more are given up.
+    fn drop_unreadable(&mut self, v: usize) {
+        let mut i = 0;
+        while let Some(s) = self.index.get(i).copied() {
+            if s.at == At::NONE || s.at.sector() != v {
+                i += 1;
+                continue;
+            }
+            self.lost += 1;
+            self.epoch = self.epoch.wrapping_add(1);
+            if s.part == 0 {
+                // The last slot moves here and is looked at next.
+                self.index.remove(s.id, 0);
+                self.count(At::NONE, s.at);
+            } else {
+                self.place(i, At::NONE);
+                i += 1;
+            }
+        }
+        self.sectors[v].live = 0;
+    }
+
+    /// Do one piece of housekeeping, or return `false` if there is none.
+    /// Call it while the device is idle, again and again until it says so.
+    /// Each piece includes at most one erase.
+    pub async fn tidy(&mut self) -> Result<bool, Error> {
+        if let Some(i) = self.sectors.iter().position(|s| s.state == State::Dirty) {
+            self.erase(i).await?;
+            return Ok(true);
+        }
+        if self.purging && self.free > RESERVE {
+            let due = |s: &Slot| s.part == 0 && s.is(DELETED) && s.k0 <= self.saved.purge;
+            self.purging = self.index.slots().iter().any(due) && self.collect(true).await?;
+            if self.purging {
+                return Ok(true);
+            }
+        }
+        if self.free > RESERVE && self.stale() {
+            return self.collect(true).await;
+        }
+        // Enough for the longest record, and more for a longer run of edits
+        // as long as it comes cheap.
+        let least = self.victim(false).map_or(USABLE, |v| usize::from(self.sectors[v].live));
+        let wanted = (self.sectors.len() / 16).clamp(4, 32);
+        let worth = (self.free < 16.min(wanted) && least < USABLE / 100 * 95) || least < USABLE / 2;
+        if self.free < wanted && worth {
+            return self.collect(false).await;
+        }
+        Ok(false)
+    }
+
+    /// All partners have seen the changes up to this counter: deletion marks
+    /// that old are no longer needed. `tidy` removes them.
+    pub async fn purge(&mut self, change: u32) -> Result<(), Error> {
+        self.make_room(aligned(FRAME_HEAD + 12), 1).await?;
+        self.saved.purge = self.saved.purge.max(change.min(self.change));
+        self.saved.next_id = 0;
+        self.save_state().await?;
+        self.purging = true;
+        Ok(())
+    }
+
+    async fn save_state(&mut self) -> Result<(), Error> {
+        let now = Saved { next_id: self.next_id, change: self.change, purge: self.saved.purge };
+        if now == self.saved {
+            return Ok(());
+        }
+        let b = &mut self.work.frame;
+        for (i, v) in [now.next_id, now.change, now.purge].into_iter().enumerate() {
+            b[FRAME_HEAD + 4 * i..FRAME_HEAD + 4 * i + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let len = FRAME_HEAD + 12;
+        frame_head(b, HEAD_TAG, 0, len, STATE_ID, self.change, 0);
+        let at = self.append(len).await?;
+        let slot = Slot { id: STATE_ID, at, ..Slot::EMPTY };
+        let old = self.index.insert(slot).map_err(|_| Error::Memory)?;
+        self.count(at, old.map_or(At::NONE, |o| o.at));
+        self.saved = now;
+        Ok(())
+    }
+
+    // Two records at once.
+
+    /// Add a record and change another that refers to it: both or neither.
+    /// The calendar needs this when one occurrence of a repeating event is
+    /// changed. Returns the new id.
+    pub async fn add_linked(
+        &mut self,
+        class: Class,
+        content: &[u8],
+        other: u32,
+        other_content: &[u8],
+        env: &mut impl Env,
+    ) -> Result<u32, Error> {
+        let slot = self.slot(other)?;
+        let before = self.meta(other).await?.change;
+        let id = self.next_id;
+        // Written first: if this is still there at the next start, and the
+        // other record has not changed, the new one is taken back.
+        let mut intent = [0; 12];
+        for (to, v) in intent.as_chunks_mut::<4>().0.iter_mut().zip([id, other, before]) {
+            to.copy_from_slice(&v.to_le_bytes());
+        }
+        let system = Class::new(Kind::SYSTEM);
+        self.write(INTENT_ID, system, false, &intent, 0, env).await?;
+        let class_other = Class { kind: slot.kind(), category: slot.category, private: slot.is(PRIVATE) };
+        let mut done = self.add(class, content, env).await;
+        if done.is_ok()
+            && let Err(e) = self.put(other, class_other, other_content, env).await
+        {
+            self.delete(id, env).await?;
+            done = Err(e);
+        }
+        self.write(INTENT_ID, system, true, &[], 0, env).await?;
+        done
+    }
+
+    async fn finish_intent(&mut self) -> Result<bool, Error> {
+        let mut b = [0; 12];
+        let (id, at) = match self.read(INTENT_ID, &mut b).await {
+            Ok((m, content)) if content.len() == 12 => (u32_at(content, 0), m.change),
+            Err(e @ Error::Flash(_)) => return Err(e),
+            _ => return Ok(false),
+        };
+        let mut change = [None; 2];
+        for (c, id) in change.iter_mut().zip([id, u32_at(&b, 4)]) {
+            *c = match self.meta(id).await {
+                Ok(m) => Some(m.change),
+                Err(e @ Error::Flash(_)) => return Err(e),
+                Err(_) => None,
+            };
+        }
+        // The new record was the very next change, and the other never followed.
+        let unchanged = change[0] == Some(at + 1) && change[1].is_none_or(|c| c == u32_at(&b, 8));
+        let mut env = NoEnv;
+        let undo = unchanged && self.slot(id).is_ok();
+        if undo {
+            self.delete(id, &mut env).await?;
+        }
+        self.write(INTENT_ID, Class::new(Kind::SYSTEM), true, &[], 0, &mut env).await?;
+        Ok(undo)
+    }
+
+    // Private records.
+
+    /// Give the key for private records. The first key given to a store is
+    /// the one it keeps; another is refused. Reads every private record to
+    /// put it into lists and searches.
+    pub async fn unlock(&mut self, key: &[u8; KEY], env: &mut impl Env) -> Result<(), Error> {
+        self.key = Some(Sealer::new(key));
+        if let Err(e) = self.check_key(env).await {
+            self.lock();
+            return Err(e);
+        }
+        for i in 0..self.index.slots().len() {
+            let Some(mut slot) = self.index.get(i).copied().filter(|s| s.alive() && s.is(PRIVATE)) else { continue };
+            let l = match self.load(&slot, true).await {
+                Err(Error::Damaged) => continue,
+                l => l?,
+            };
+            let content = &self.work.sector[l.body];
+            set_keys(&mut self.index, &mut slot, content, l.frame.modified).map_err(|_| Error::Memory)?;
+            if let Some(s) = self.index.get_mut(i) {
+                *s = slot;
+            }
+        }
+        self.epoch = self.epoch.wrapping_add(1);
+        Ok(())
+    }
+
+    async fn check_key(&mut self, env: &mut impl Env) -> Result<(), Error> {
+        let mut b = [0; KEY_CHECK.len()];
+        match self.read(KEY_CHECK_ID, &mut b).await {
+            Ok((_, content)) if content == KEY_CHECK => Ok(()),
+            Err(Error::NotFound) => {
+                let class = Class { private: true, ..Class::new(Kind::SYSTEM) };
+                self.write(KEY_CHECK_ID, class, false, KEY_CHECK, 0, env).await
+            }
+            Err(e @ Error::Flash(_)) => Err(e),
+            _ => Err(Error::WrongKey),
+        }
+    }
+
+    /// Forget the key and everything read with it. Alarms of private events
+    /// are not found while locked: ask for the next ones before.
+    pub fn lock(&mut self) {
+        self.key = None;
+        self.index.forget_private();
+        self.work.sector.zeroize();
+        self.work.frame.zeroize();
+        self.epoch = self.epoch.wrapping_add(1);
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.key.is_none()
+    }
+
+    // Looking around.
+
+    /// Names of categories, 1 to 255. An empty name removes one.
+    pub async fn set_category_name(&mut self, category: u8, name: &str, env: &mut impl Env) -> Result<(), Error> {
+        let id = u32::from(category.max(1));
+        if !name.is_empty() {
+            return self.put(id, Class::new(Kind::SYSTEM), name.as_bytes(), env).await;
+        }
+        match self.delete(id, env).await {
+            Err(Error::NotFound) => Ok(()),
+            r => r,
+        }
+    }
+
+    pub async fn category_name<'b>(&mut self, category: u8, buf: &'b mut [u8; BODY]) -> Result<&'b str, Error> {
+        let id = u32::from(category.max(1));
+        Ok(text(self.peek(id, buf).await?.1))
+    }
+
+    /// The id of the n-th record in memory, with deleted ones if `deleted`.
+    /// `None` at the end. Sync and backup walk through all numbers; the
+    /// order holds only while nothing is changed.
+    pub fn nth(&self, n: usize) -> Option<Listed> {
+        let s = self.index.get(n)?;
+        let own = s.part == 0 && (s.id >= FIRST_ID || (1..256).contains(&s.id));
+        Some(Listed { id: s.id, kind: s.kind(), deleted: s.is(DELETED), private: s.is(PRIVATE), record: own })
+    }
+
+    /// How many records of a kind there are.
+    pub fn count_of(&self, kind: Kind) -> usize {
+        self.index.slots().iter().filter(|s| s.alive() && s.kind() == kind && s.id >= FIRST_ID).count()
+    }
+
+    /// The change counter of the latest change.
+    pub fn change(&self) -> u32 {
+        self.change
+    }
+
+    /// A number that differs after any change to any record.
+    pub fn epoch(&self) -> u32 {
+        self.epoch
+    }
+
+    #[cfg(test)]
+    pub(crate) fn flash(&self) -> &F {
+        &self.flash
+    }
+
+    pub fn usage(&self) -> Usage {
+        let erases = self.sectors.iter().map(|s| s.erases);
+        Usage {
+            live: self.live,
+            limit: self.limit(),
+            free_sectors: self.free,
+            slots: self.index.slots().len(),
+            slots_free: self.index.room(),
+            least_erased: erases.clone().min().unwrap_or(0),
+            most_erased: erases.max().unwrap_or(0),
+            collected: self.collected,
+            lost: self.lost,
+            bad_writes: self.bad_writes,
+        }
+    }
+
+    // For Find: the log sector by sector.
+
+    /// The sector that follows `seq` in the log, now in the work buffer:
+    /// its place and sequence number.
+    pub(crate) async fn next_sector(&mut self, seq: u32) -> Result<Option<(usize, u32)>, Error> {
+        let Some(i) = self.after(seq) else { return Ok(None) };
+        self.read_whole(i).await?;
+        Ok(Some((i, self.sectors[i].seq)))
+    }
+
+    /// The next record in the sector in the work buffer that counts, and its
+    /// text. Of long records only the first part is given.
+    pub(crate) fn next_record(&mut self, sector: usize, offset: &mut usize) -> Option<(Slot, &[u8])> {
+        let (i, seq) = (sector, self.sectors.get(sector)?.seq);
+        *offset = (*offset).max(SECTOR_HEAD);
+        loop {
+            let f = Frame::next(&self.work.sector, offset, seq, &mut false)?;
+            let at = At::new(i, f.offset, f.len);
+            let Some(slot) = self.index.head(f.id).copied() else { continue };
+            if !f.is_head() || slot.at != at || !slot.alive() || (slot.is(PRIVATE) && self.key.is_none()) {
+                continue;
+            }
+            let table = f.table(&self.work.sector);
+            let mut body = table.end..f.payload().end;
+            if slot.is(PRIVATE) {
+                let mut ad = [0; 8 + 1 + 2 * MAX_PARTS];
+                let n = bound(f.id, 0, f.tag, &self.work.sector[table], &mut ad);
+                let opened = self.key.as_ref().and_then(|k| k.open(&ad[..n], &mut self.work.sector[body.clone()]));
+                if opened.is_none() {
+                    continue;
+                }
+                body = body.start + NONCE..body.end - crate::seal::TAG;
+            }
+            return Some((slot, &self.work.sector[body]));
+        }
+    }
+}
+
+/// One line of [`Store::nth`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub id: u32,
+    pub kind: Kind,
+    pub deleted: bool,
+    pub private: bool,
+    /// `false` for what only the store itself needs: skip it.
+    pub record: bool,
+}
+
+/// Undoing needs neither time nor secrets: it only deletes.
+struct NoEnv;
+
+impl Env for NoEnv {
+    fn now(&mut self) -> u32 {
+        0
+    }
+
+    fn random(&mut self, _: &mut [u8]) {}
+}
+
+fn sector_head(b: &mut [u8; SECTOR_HEAD], erases: u32, seq: u32) {
+    b[..4].copy_from_slice(&MAGIC.to_le_bytes());
+    b[4..8].copy_from_slice(&erases.to_le_bytes());
+    let c = !crc(!0, &b[..8]);
+    b[8..12].copy_from_slice(&c.to_le_bytes());
+    b[12..16].copy_from_slice(&seq.to_le_bytes());
+    let c = !crc(!0, &b[..16]);
+    b[16..].copy_from_slice(&c.to_le_bytes());
+}
+
+fn frame_head(b: &mut [u8; FRAME], tag: u8, category: u8, len: usize, id: u32, change: u32, modified: u32) {
+    b[0] = tag;
+    b[1] = category;
+    b[2..4].copy_from_slice(&((len - FRAME_HEAD) as u16).to_le_bytes());
+    b[8..12].copy_from_slice(&id.to_le_bytes());
+    b[12..16].copy_from_slice(&change.to_le_bytes());
+    b[16..20].copy_from_slice(&modified.to_le_bytes());
+}
+
+/// The i-th of `n` nearly equal shares.
+fn share(all: &Range<usize>, n: usize, i: usize) -> Range<usize> {
+    let cut = |i: usize| all.start + all.len() * i / n.max(1);
+    cut(i)..cut(i + 1)
+}
+
+fn slot_of(f: &Frame, at: At) -> Slot {
+    let kind = f.tag & (7 | PRIVATE | DELETED | MULTI);
+    let k0 = if kind & DELETED != 0 { f.change } else { UNKNOWN };
+    Slot { id: f.id, at, part: 0, kind, category: f.category, k0, k1: UNKNOWN }
+}
+
+fn meta_of(f: &Frame) -> Meta {
+    Meta {
+        id: f.id,
+        kind: Kind(f.tag & 7),
+        category: f.category,
+        private: f.tag & PRIVATE != 0,
+        deleted: f.tag & DELETED != 0,
+        change: f.change,
+        modified: f.modified,
+    }
+}
+
+/// Fill in what lists and searches need. `content` may be the first part of a long record.
+fn set_keys(ix: &mut Index, slot: &mut Slot, content: &[u8], modified: u32) -> Result<(), crate::index::Crowded> {
+    if slot.is(DELETED) {
+        return Ok(());
+    }
+    let unknown = Keys { k0: UNKNOWN, k1: UNKNOWN, flags: 0 };
+    let keys = match slot.kind() {
+        Kind::EVENT => Event::decode(content).map_or(unknown, |e| event_keys(&e)),
+        Kind::CONTACT => {
+            let mut name = [0; crate::index::MAX_NAME];
+            let n = contact_name(content, &mut name);
+            let first = [0, 1, 2, 3].map(|i| if i < n { name[i] } else { 0 });
+            let k0 = if n == 0 { UNKNOWN } else { ix.add_name(slot.id, &name[..n])? };
+            name.zeroize();
+            let star = Contact::decode(content).is_ok_and(|c| c.star);
+            Keys { k0, k1: u32::from_be_bytes(first), flags: if star { MARK } else { 0 } }
+        }
+        Kind::TASK => Task::decode(content).map_or(unknown, |t| Keys {
+            k0: t.due.map_or(UNKNOWN - 1, |d| (d - MIN_DAY) as u32),
+            k1: if t.priority == 0 { 4 } else { u32::from(t.priority) },
+            flags: if t.done.is_some() { MARK } else { 0 } | if t.remind.is_some() { ALARM } else { 0 },
+        }),
+        Kind::NOTE => Note::decode(content).map_or(unknown, |_| Keys { k0: modified, ..unknown }),
+        _ => unknown,
+    };
+    (slot.k0, slot.k1) = (keys.k0, keys.k1);
+    slot.kind |= keys.flags;
+    Ok(())
+}
