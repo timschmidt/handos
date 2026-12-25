@@ -60,7 +60,7 @@ impl<'r> Row<'r> {
         self
     }
 
-    /// A status icon at the right.
+    /// A status or action icon at the right.
     #[must_use]
     pub fn mark(mut self, im: Option<&'static Image>) -> Self {
         self.mark = im;
@@ -131,8 +131,9 @@ pub fn draw_row(c: &mut Canvas<'_>, r: Rect, row: &Row<'_>, sel: bool) {
     // With a corner note, the mark goes below it, beside the second line.
     let mut sub_end = end;
     if let Some(im) = row.mark {
-        c.image(end - 12, if row.corner.is_empty() { mid - 1 } else { r.y + 17 }, im, ink);
-        sub_end -= 16;
+        let middle = if row.corner.is_empty() { mid + 5 } else { r.y + 23 };
+        c.image(end - im.w, middle - im.h / 2, im, ink);
+        sub_end -= im.w + 4;
         if row.corner.is_empty() {
             end = sub_end;
         }

@@ -1,0 +1,118 @@
+//! Numbers that a screen shows and another crate defines, and the memory that
+//! the services take.
+
+use hand_apps::fake::Fake;
+use hand_apps::services::{Lock, Vault};
+use hand_apps::strings::EN;
+use hand_recorder::{Format, Params};
+use hand_system::map::{Map, Painter, Shelf};
+use hand_system::organiser::Full;
+use hand_system::remote::{Paper, Remote};
+use hand_system::talk::{Letters, Talk};
+
+#[test]
+fn recordings_take_as_much_as_is_said() {
+    let all = [(Format::Adpcm, 16_000), (Format::Flac, 16_000), (Format::Flac, 48_000), (Format::Wav, 48_000)];
+    for ((format, rate), text) in all.into_iter().zip(EN.record_sizes) {
+        let said: f64 = text.split(' ').rev().nth(3).unwrap().parse().unwrap();
+        let p = Params { rate, channels: 1, format, level: 0 };
+        let real = f64::from(p.bytes_per_second()) * 3600. / 1e6;
+        assert!((said / real - 1.).abs() < 0.03, "{text}: {real}");
+    }
+}
+
+#[test]
+fn the_invented_pin_waits_like_the_real_one() {
+    let mut s = Fake::new();
+    for wrong in 1..=9 {
+        assert!(!s.try_pin(Lock::Vault, "0000"));
+        let t = s.tries();
+        assert_eq!((t.wrong, u64::from(t.wait) * 1000), (wrong, hand_vault::lock::delay(wrong)));
+        s.pass(t.wait * 10);
+    }
+}
+
+/// These are what the documentation says; see also `docs/PLAN.md`.
+#[test]
+fn memory_is_as_stated() {
+    let all = [
+        ("organiser", size_of::<Full>(), 1400),
+        ("map pictures and track", size_of::<Shelf>(), 236),
+        ("map painter", size_of::<Painter>(), 68),
+        ("terminal", size_of::<Paper>(), 150),
+        ("messages", size_of::<Letters>(), 200),
+        ("Map", size_of::<Map<'_>>(), 20),
+        ("Remote", size_of::<Remote<'_>>(), 12),
+        ("Talk", size_of::<Talk<'_>>(), 40),
+    ];
+    for (name, bytes, kb) in all {
+        println!("{name}: {bytes}");
+        assert!(bytes <= kb * 1024, "{name}: {bytes} bytes");
+    }
+}
+
+/// Whatever a host or a neighbour sends: nothing breaks, and nothing is
+/// answered to a host that floods.
+#[test]
+fn noise_does_no_harm() {
+    use hand_apps::services::{Console, Host, Link, Messages};
+    use hand_meshcore::Identity;
+    use hand_meshcore::model::Signal;
+    let mut seed = 9u64;
+    let mut random = move || {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) as u8
+    };
+    let mut paper = Box::new(Paper::new());
+    let mut r = Remote::new(&mut paper);
+    r.set_hosts([Host::default()]);
+    r.connect(0);
+    r.set_link(Link::Open);
+    for i in 0..400 {
+        let mut bytes: Vec<u8> = (0..300).map(|_| random()).collect();
+        // Mostly what looks like control sequences, and questions.
+        bytes.iter_mut().filter(|b| **b > 200).for_each(|b| *b = 0x1b);
+        bytes.extend(b"\x1b[c\x1b[6n");
+        r.feed(&bytes);
+        r.set_wide(i % 7 < 3);
+        r.scroll_console(i % 50 - 25);
+        assert!(r.outgoing().len() <= 4096);
+    }
+    r.sent(usize::MAX);
+    assert_eq!(r.outgoing(), b"");
+
+    let mut letters = Box::new(Letters::new());
+    let timing = hand_meshcore::Timing { empty_us: 60_000, full_us: 1_000_000 };
+    let me = Identity::from_seed(&[1; 32]).unwrap();
+    let mut t = Talk::new(&mut letters, me, "Heron", timing, 7, |out| out.fill(7));
+    t.set_silent(false);
+    for i in 0..3000 {
+        t.set_time(1_800_000_000 + i, hand_pim::zone::Zone::Floating, i as u64 * 1000);
+        let raw: Vec<u8> = (0..random()).map(|_| random()).collect();
+        t.receive(&raw, Signal { rssi_dbm: -100, snr_quarter_db: 0 });
+        while t.tick().is_some() {}
+    }
+    assert_eq!(t.unread(), 0);
+}
+
+/// The only way on after a changed key is the key itself.
+#[test]
+fn a_changed_key_is_replaced_by_its_own_letters_only() {
+    use hand_apps::services::{Console, Host, Link};
+    use hand_system::remote::Wish;
+    let mut paper = Box::new(Paper::new());
+    let mut r = Remote::new(&mut paper);
+    r.set_hosts([Host::default()]);
+    r.connect(0);
+    assert_eq!(r.take_wish(), Some(Wish::Open(0)));
+    let link = Link::ChangedKey { kind: "ED25519".into(), print: "q7Yw2mXc0PZ5tB9dLkVhR1sGf8uNa3JeTi6WoQx4EbK".into() };
+    r.set_link(link);
+    r.trust_key();
+    r.answer_host("yes");
+    for wrong in ["", "x4EbK", "qx4ebk", "WoQx4EbK", "q7Yw2m"] {
+        assert!(!r.replace_key(wrong));
+    }
+    assert_eq!((r.link(), r.take_wish()), (link, None));
+    assert!(r.replace_key("Qx4EbK"));
+    assert_eq!(r.take_wish(), Some(Wish::Replace));
+}

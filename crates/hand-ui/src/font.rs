@@ -42,7 +42,8 @@ pub struct Glyph {
 
 impl Glyph {
     /// Up to 32 pixels of row `y` from column `x`, leftmost in the top bit.
-    pub(crate) fn row(&self, x: i32, y: i32) -> u32 {
+    #[must_use]
+    pub fn row(&self, x: i32, y: i32) -> u32 {
         take(self.bits, (y * self.w + x) as usize, self.w - x)
     }
 }

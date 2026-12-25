@@ -3,9 +3,9 @@
 
 use hand_apps::fake::Fake;
 use hand_apps::scenes::Stage;
-use hand_apps::services::{Action, Notes, Radio, Radios, UsbUse};
+use hand_apps::services::{Action, Link, Notes, Radio, Radios, UsbUse};
 use hand_apps::{Id, Notice, Shell};
-use hand_ui::{Key, Panel, Point, Switch, WORDS};
+use hand_ui::{Key, Panel, Point, Str, Switch, WORDS};
 
 fn letters(s: &mut Stage, text: &str) {
     for b in text.bytes() {
@@ -417,4 +417,58 @@ fn random_input_does_no_harm() {
     }
     shell.press(&mut sys, Key::Home.into(), now);
     assert_eq!(shell.screen(), Id::Launcher);
+}
+
+/// Somebody may be in between: neither Enter nor a tap goes on, only the new
+/// key itself does.
+#[test]
+fn a_changed_host_key_must_be_typed() {
+    let asked = || {
+        let mut s = Stage::new();
+        s.open(Id::Hosts, 0);
+        s.keys(&[Key::Down, Key::Down, Key::Down, Key::Enter]);
+        assert_eq!(s.shell.sheet(), Some(Id::HostAsks));
+        let print = "q7Yw2mXc0PZ5tB9dLkVhR1sGf8uNa3JeTi6WoQx4EbK".into();
+        s.sys.link = Link::ChangedKey { kind: "ED25519".into(), print };
+        s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+        s
+    };
+    let changed = |s: &Stage| matches!(s.sys.link, Link::ChangedKey { .. });
+    let replace = (180, 235);
+    let mut s = asked();
+    s.keys(&[Key::Enter]);
+    s.tap(replace.0, replace.1);
+    assert!(changed(&s) && s.shell.sheet().is_some());
+    s.type_text("Qx4EbX");
+    s.tap(replace.0, replace.1);
+    assert!(changed(&s));
+    s.keys(&[Key::Backspace]);
+    s.type_text("K");
+    s.tap(replace.0, replace.1);
+    assert_eq!((s.sys.link, s.shell.screen(), s.shell.sheet()), (Link::Open, Id::Terminal, None));
+    // Cancel ends it.
+    let mut s = asked();
+    s.tap(100, replace.1);
+    assert_eq!((s.sys.link, s.shell.screen(), s.shell.sheet()), (Link::Closed(Str::new()), Id::Hosts, None));
+}
+
+#[test]
+fn a_new_host_needs_a_choice_and_enter_is_the_safe_one() {
+    let mut s = Stage::new();
+    s.open(Id::Hosts, 0);
+    s.keys(&[Key::Down, Key::Down, Key::Down, Key::Enter, Key::Enter]);
+    assert_eq!((s.sys.link, s.shell.screen()), (Link::Closed(Str::new()), Id::Hosts));
+    s.keys(&[Key::Enter, Key::Right, Key::Enter]);
+    assert_eq!((s.sys.link, s.shell.screen()), (Link::Open, Id::Terminal));
+}
+
+#[test]
+fn a_dragged_terminal_scrolls_by_rows() {
+    let mut s = Stage::new();
+    s.open(Id::Terminal, 0);
+    s.swipe(Point::new(100, 80), Point::new(102, 142));
+    assert_eq!((s.sys.scrolled, s.shell.screen()), (5, Id::Terminal));
+    s.keys(&[Key::Command('W')]);
+    s.swipe(Point::new(120, 80), Point::new(83, 81));
+    assert_eq!(s.sys.scrolled, 2);
 }

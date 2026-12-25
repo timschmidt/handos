@@ -1,5 +1,6 @@
 //! Pictures and scripts, from the outside.
 use hand_apps::scenes::Stage;
+use hand_sim::machine::Sim;
 use hand_sim::{pixels, save_png, script};
 
 #[test]
@@ -24,11 +25,11 @@ fn a_saved_picture_holds_the_frame() {
 
 #[test]
 fn a_script_reaches_the_same_screen_as_the_scene() {
-    let mut a = Stage::new();
+    let mut a = Sim::fake();
     script::run(&mut a, "open wifi; tap 80 205; type cold-boots-7", 1).unwrap();
     let mut b = Stage::new();
     assert!(b.play("17-wifi"));
-    assert!(a.frame() == b.frame());
+    assert!(a.stage.frame() == b.frame());
 }
 
 #[test]
@@ -39,6 +40,6 @@ fn mistakes_in_a_script_are_explained() {
         ("press sym q9", "q9: no such key cap"),
         ("scene 99", "99: no such scene"),
     ] {
-        assert_eq!(script::run(&mut Stage::new(), text, 1).unwrap_err(), want);
+        assert_eq!(script::run(&mut Sim::fake(), text, 1).unwrap_err(), want);
     }
 }

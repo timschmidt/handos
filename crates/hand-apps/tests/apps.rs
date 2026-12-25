@@ -115,14 +115,40 @@ fn a_new_pin_is_typed_twice_and_wrong_ones_make_it_wait() {
     assert_eq!(s.sys.tools.pin, "2222");
     s.sys.close(Lock::Vault);
     s.open(Id::Pin, 1);
-    for _ in 0..3 {
+    for wrong in 1..=4 {
+        assert_eq!(s.sys.tries(), Tries { wrong: wrong - 1, wait: 0 });
         s.type_text("1111");
         s.keys(&[Key::Enter]);
     }
-    assert!(matches!(s.sys.pin_state(), PinAnswer::Wait(_)));
+    assert_eq!(s.sys.tries(), Tries { wrong: 4, wait: 30 });
+    // While it waits, the right one does not help either, and is no try.
     s.type_text("2222");
     s.keys(&[Key::Enter]);
     assert!(!s.sys.is_open(Lock::Vault));
+    assert_eq!(s.sys.tries().wrong, 4);
+    s.sys.pass(300);
+    s.keys(&[Key::Enter]);
+    assert!(s.sys.is_open(Lock::Vault));
+    assert_eq!(s.sys.tries(), Tries::default());
+}
+
+/// Ten wrong tries erase the vault only where its owner asked for that.
+#[test]
+fn tries_run_out_only_with_the_setting() {
+    for on in [0, 1] {
+        let mut s = Stage::new();
+        s.sys.set_pref(Pref::EraseVault, on);
+        s.open(Id::Pin, 1);
+        for _ in 0..10 {
+            s.type_text("1111");
+            s.keys(&[Key::Enter]);
+            s.sys.pass(3600 * 10);
+        }
+        s.type_text("270924");
+        s.keys(&[Key::Enter]);
+        assert!(s.sys.is_open(Lock::Vault));
+        assert_eq!(s.sys.code(0).is_none(), on != 0);
+    }
 }
 
 #[test]
@@ -290,10 +316,14 @@ fn a_message_is_sent_on_purpose_and_a_draft_stays() {
     assert_eq!(s.sys.unread(), unread - 1);
     let before = lines_of(&s, 1);
     s.type_text("On my way");
-    // Enter alone only says how it goes.
+    // Enter alone makes a new line, and the arrows move between the lines.
     s.keys(&[Key::Enter]);
+    s.type_text("Bring rope");
+    s.keys(&[Key::Up, Key::Char('!'), Key::Down]);
     assert_eq!(lines_of(&s, 1), before);
-    s.keys(&[Key::Backspace; 9]);
+    let draft = s.sys.draft(1).unwrap();
+    assert_eq!(draft.text(), "On my way!\nBring rope");
+    draft.splice(0..21, "");
     s.type_text("Later");
     s.keys(&[Key::Home]);
     s.open(Id::Conversation, 1);
@@ -308,8 +338,13 @@ fn a_message_is_sent_on_purpose_and_a_draft_stays() {
     // With the setting, Enter does it.
     s.sys.set_pref(Pref::EnterSends, 1);
     s.type_text("ok");
+    s.switch(Switch::Shift);
+    s.switch(Switch::Enter);
+    assert_eq!(lines_of(&s, 1), before + 1);
+    s.type_text("then");
     s.keys(&[Key::Enter]);
     assert_eq!(lines_of(&s, 1), before + 2);
+    assert_eq!(s.sys.message(1, 0).unwrap().text, "ok\nthen");
 }
 
 #[test]
@@ -329,11 +364,17 @@ fn a_message_that_is_too_long_waits() {
 #[test]
 fn a_position_leaves_only_after_a_question() {
     let mut s = Stage::new();
+    s.sys.gps = true;
     s.open(Id::Conversation, 1);
     let before = lines_of(&s, 1);
     s.tap(45, 303);
     s.keys(&[Key::Enter]);
     assert_eq!(lines_of(&s, 1), before, "the safe answer has the focus");
+    s.tap(45, 303);
+    s.keys(&[Key::Right, Key::Enter]);
+    assert_eq!(lines_of(&s, 1), before + 1);
+    // Without a position there is nothing to send.
+    s.sys.gps = false;
     s.tap(45, 303);
     s.keys(&[Key::Right, Key::Enter]);
     assert_eq!(lines_of(&s, 1), before + 1);
@@ -571,4 +612,24 @@ fn twelve_hours_are_shown_and_typed() {
         assert_eq!(time(m, false), want);
     }
     assert_eq!((figures(785, false).as_str(), time(785, true).as_str()), ("1:05", "13:05"));
+}
+
+/// The field grows by a line at the very key that needs it; the first line
+/// must not slip out of it then.
+#[test]
+fn a_growing_message_shows_its_first_line() {
+    let mut s = Stage::new();
+    s.open(Id::Conversation, 1);
+    s.type_text("hello there this is a longer message that needs more than one line");
+    // Three lines of 15 pixels, away from the caret.
+    let first = |s: &mut Stage| -> Vec<u32> {
+        let f = *s.frame();
+        (225..245).map(|y| hand_ui::Surface::read(&hand_ui::Panel(&mut { f }), 24, y)).collect()
+    };
+    let typed = first(&mut s);
+    // Opened again, it is shown from its beginning.
+    s.keys(&[Key::Home]);
+    s.open(Id::Conversation, 1);
+    assert_eq!(typed, first(&mut s));
+    assert!(typed.iter().any(|r| *r != 0));
 }

@@ -12,6 +12,8 @@ workspace = true
 
 [dependencies]
 hand-ui = { path = "../hand-ui" }
+# Only its geometry: places, distances, the scale.
+hand-map = { path = "../hand-map" }
 # Sine and logarithm for the calculator: `core` has none.
 libm = "0.2"
 

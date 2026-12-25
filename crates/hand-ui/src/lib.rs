@@ -61,7 +61,7 @@ pub use font::Font;
 pub use geom::{Point, Rect};
 pub use image::{Image, icons};
 pub use keys::{Key, Keyboard, Mode, Press, Switch};
-pub use string::{Str, TextBuf};
+pub use string::{Str, TextBuf, splice};
 pub use surface::{Panel, Sideways, Surface, WORDS};
 pub use tools::{Refused, TEXT_ROOM, TextTools};
 pub use touch::{Dir, Gesture, Touch};

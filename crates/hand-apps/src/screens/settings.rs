@@ -215,7 +215,11 @@ impl SettingsPage {
                 What::Choice(p) => {
                     let on = cx.sys.pref(p) as usize;
                     let info = cx.sys.info(Info::ClockSet);
-                    let base = if p == Pref::TimeFrom { base.second(&info) } else { base };
+                    let base = match p {
+                        Pref::TimeFrom => base.second(&info),
+                        Pref::Recordings => base.second(cx.s.record_sizes.get(on).copied().unwrap_or("")),
+                        _ => base,
+                    };
                     if ui.row(r, &base.value(item.options.get(on).copied().unwrap_or(""))).clicked {
                         self.row = i;
                         choose(cx, 0, item.options, Some(on));
@@ -393,6 +397,7 @@ impl Screen for SettingsPage {
                 let new = match r {
                     Reply::Time { from, .. } => Moment { minute: from, ..now },
                     Reply::Day(day) => Moment { day, ..now },
+                    Reply::Done => return Nav::Stay,
                 };
                 cx.sys.set_clock(DateTime::at(new));
                 cx.sys.set_pref(Pref::TimeFrom, 2);

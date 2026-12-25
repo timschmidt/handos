@@ -7,7 +7,7 @@
 use crate::font::Font;
 use crate::geom::Rect;
 use crate::image::Image;
-use crate::surface::Surface;
+use crate::surface::{Sideways, Surface};
 
 /// Black or white.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -354,8 +354,9 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Fills a four-cornered shape without dents.
-    fn quad(&mut self, p: [(i32, i32); 4], ink: Ink) {
+    /// Fills a four-cornered shape without dents. A corner given twice makes
+    /// a triangle.
+    pub fn quad(&mut self, p: [(i32, i32); 4], ink: Ink) {
         let top = p.iter().map(|p| p.1).min().unwrap_or(0);
         let bottom = p.iter().map(|p| p.1).max().unwrap_or(0);
         for y in top..=bottom {
@@ -388,6 +389,35 @@ impl<'a> Canvas<'a> {
                 self.line(q, p, t, ink);
             }
             last = Some(p);
+        }
+    }
+
+    /// Copies a picture, black and white, with rows of `words` groups of 32
+    /// pixels each.
+    pub fn bitmap(&mut self, x: i32, y: i32, words: usize, bits: &[u32]) {
+        let clip = self.clip();
+        // The word after the row is white.
+        let word = |row: &[u32], i: i32| usize::try_from(i).ok().and_then(|i| row.get(i)).copied().unwrap_or(0);
+        for (j, row) in bits.chunks_exact(words.max(1)).enumerate() {
+            let y = y + j as i32;
+            if !(clip.y..clip.bottom()).contains(&y) {
+                continue;
+            }
+            let (mut at, to) = (clip.x.max(x), clip.right().min(x + 32 * words as i32));
+            while at < to {
+                let (i, s) = ((at - x) / 32, (at - x) % 32);
+                let v = if s == 0 { word(row, i) } else { word(row, i) << s | word(row, i + 1) >> (32 - s) };
+                self.bits(at, y, u32::MAX << (32 - (to - at).min(32)), v);
+                at += 32;
+            }
+        }
+    }
+
+    /// Draws on the whole surface as if it were held [`Sideways`], without
+    /// this canvas's clip.
+    pub fn sideways(&mut self, draw: impl FnOnce(&mut Canvas<'_>)) {
+        if let Some(s) = self.surface.as_deref_mut() {
+            draw(&mut Canvas::new(&mut Sideways(s)));
         }
     }
 
@@ -473,6 +503,29 @@ mod tests {
                 assert_eq!(on(Fill::Hatch), (x + y) % 4 == 0);
                 assert_eq!(on(Fill::Lines), y % 3 == 0);
                 assert_eq!(Fill::P12.row(x, y) << 5 >> 31, Fill::P12.row(x + 5, y) >> 31);
+            }
+        }
+    }
+
+    #[test]
+    fn a_bitmap_lands_where_it_should_at_every_offset() {
+        // 64 by 3 pixels of no pattern.
+        let bits = [0x8123_4567, 0x89ab_cdef, 0xfedc_ba98, 0x7654_3211, 0x0f0f_1234, 0x5a5a_8001];
+        let clip = Rect::new(10, 5, 90, 40);
+        for (x, y) in [(10, 5), (11, 6), (-20, 4), (41, 43), (70, 20), (-60, 10), (10, -2), (300, 10), (69, 44)] {
+            let mut w = [0; WORDS];
+            let mut p = Panel(&mut w);
+            let mut c = Canvas::new(&mut p);
+            c.clipped(clip, |c| c.bitmap(x, y, 2, &bits));
+            for py in 0..60 {
+                for px_ in 0..120 {
+                    let (i, j) = (px_ - x, py - y);
+                    let inside = clip.contains(crate::geom::Point::new(px_, py));
+                    let there = inside && (0..64).contains(&i) && (0..3).contains(&j);
+                    // What is not touched stays black here.
+                    let want = !there || bits[(j * 2 + i / 32) as usize] << (i % 32) >> 31 != 0;
+                    assert_eq!(px(&mut w, px_, py), want, "{x} {y}: {px_} {py}");
+                }
             }
         }
     }

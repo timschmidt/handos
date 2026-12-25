@@ -2,18 +2,19 @@
 //!
 //! Each scene is reached the way its owner would reach it, by keys and
 //! touches, so drawing one also tests the way there. Used by the golden
-//! tests, by `hand-sim --screen`, and to show screens on the panel.
+//! tests, by `hand-sim --screen`, and to show screens on the panel. A
+//! [`Stage`] drives real services in the same way.
 
 use crate::fake::Fake;
 use crate::screen::Notice;
-use crate::services::Delivery;
+use crate::services::{Delivery, Maps, System, Trip};
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, Switch, WORDS};
 
 /// A shell, its system and a clock that the scene advances.
-pub struct Stage {
+pub struct Stage<S = Fake> {
     pub shell: Shell,
-    pub sys: Fake,
+    pub sys: S,
     pub now: u64,
     frame: [u32; WORDS],
 }
@@ -24,7 +25,7 @@ const LUNCH: u32 = 9;
 type Scene = fn(&mut Stage);
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 75] = [
+pub static SCENES: [(&str, Scene); 84] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -186,7 +187,35 @@ pub static SCENES: [(&str, Scene); 75] = [
         s.open(Id::InCall, 0);
     }),
     ("35-channel", |s| s.open(Id::Channel, 1)),
+    ("40-map", |s| {
+        s.sys.gps = true;
+        s.open(Id::Maps, 0);
+    }),
+    ("41-map-download", |s| {
+        s.sys.set_map_place(s.sys.map_place().0, 10);
+        s.touch_mode();
+        s.open(Id::MapSave, 0);
+    }),
+    ("42-gps", |s| {
+        s.sys.gps = true;
+        s.open(Id::Gps, 0);
+    }),
+    ("43-track", |s| {
+        s.sys.gps = true;
+        s.sys.nav.trip = Some(Trip { paused: false, seconds: 3130, metres: 3420, climb: 148 });
+        s.open(Id::Track, 0);
+    }),
+    ("44-map-areas", |s| s.open(Id::MapAreas, 0)),
     ("50-terminal", Stage::terminal),
+    ("51-terminal-wide", |s| {
+        s.terminal();
+        s.keys(&[Key::Command('W')]);
+    }),
+    ("52-ssh-hosts", |s| s.open(Id::Hosts, 0)),
+    ("53-host-key", |s| {
+        s.open(Id::Hosts, 0);
+        s.keys(&[Key::Down, Key::Down, Key::Down, Key::Enter]);
+    }),
     ("60-calculator", |s| {
         s.open(Id::Calculator, 0);
         s.type_text("299792458/868E3=ANS/4=ANS*0.97=");
@@ -258,6 +287,15 @@ pub static SCENES: [(&str, Scene); 75] = [
         s.keys(&[Key::Enter]);
         s.type_text("270");
     }),
+    ("81b-pin-wait", |s| {
+        s.open(Id::Pin, 1);
+        for _ in 0..6 {
+            s.type_text("1111");
+            s.keys(&[Key::Enter]);
+            let wait = s.sys.tools.tries.wait;
+            s.sys.pass(if wait == 300 { 480 } else { wait * 10 });
+        }
+    }),
     ("82-power-menu", |s| {
         s.home();
         s.touch_mode();
@@ -282,11 +320,7 @@ pub static SCENES: [(&str, Scene); 75] = [
 impl Stage {
     #[must_use]
     pub fn new() -> Self {
-        let mut sys = Fake::new();
-        let shell = Shell::new(&mut sys, 0);
-        let mut s = Self { shell, sys, now: 0, frame: [0; WORDS] };
-        s.settle();
-        s
+        Self::with(Fake::new())
     }
 
     /// Plays the scene `name`; false if there is none.
@@ -295,6 +329,48 @@ impl Stage {
         scene(self);
         self.settle();
         true
+    }
+
+    /// Takes entry `i` of the choice at the right of the command bar, which
+    /// stands on its first one.
+    fn pick(&mut self, i: usize) {
+        self.tap(205, 303);
+        self.keys(&[Key::Down; 3][..i]);
+        self.keys(&[Key::Enter]);
+        self.settle();
+    }
+
+    fn vault(&mut self, tab: u32) {
+        self.sys.tools.open = [true; 3];
+        if tab == 0 {
+            self.touch_mode();
+        }
+        self.open(Id::Vault, tab);
+    }
+
+    fn settings(&mut self, page: u32) {
+        self.sys.tools.open = [true; 3];
+        self.touch_mode();
+        self.open(Id::SettingsPage, page);
+    }
+
+    /// A touch that does nothing but show that touch is in use.
+    fn touch_mode(&mut self) {
+        self.swipe(Point::new(100, 200), Point::new(106, 209));
+    }
+
+    fn terminal(&mut self) {
+        self.open(Id::Terminal, 0);
+    }
+}
+
+impl<S: System> Stage<S> {
+    #[must_use]
+    pub fn with(mut sys: S) -> Self {
+        let shell = Shell::new(&mut sys, 0);
+        let mut s = Self { shell, sys, now: 0, frame: [0; WORDS] };
+        s.settle();
+        s
     }
 
     /// Draws the present state.
@@ -381,38 +457,6 @@ impl Stage {
         self.now += 40;
         self.shell.touch(&mut self.sys, &[], self.now);
         self.settle();
-    }
-
-    /// Takes entry `i` of the choice at the right of the command bar, which
-    /// stands on its first one.
-    fn pick(&mut self, i: usize) {
-        self.tap(205, 303);
-        self.keys(&[Key::Down; 3][..i]);
-        self.keys(&[Key::Enter]);
-        self.settle();
-    }
-
-    fn vault(&mut self, tab: u32) {
-        self.sys.tools.open = [true; 3];
-        if tab == 0 {
-            self.touch_mode();
-        }
-        self.open(Id::Vault, tab);
-    }
-
-    fn settings(&mut self, page: u32) {
-        self.sys.tools.open = [true; 3];
-        self.touch_mode();
-        self.open(Id::SettingsPage, page);
-    }
-
-    /// A touch that does nothing but show that touch is in use.
-    fn touch_mode(&mut self) {
-        self.swipe(Point::new(100, 200), Point::new(106, 209));
-    }
-
-    fn terminal(&mut self) {
-        self.open(Id::Terminal, 0);
     }
 }
 

@@ -2,14 +2,14 @@
 
 A pocket organiser for the LilyGO T-Deck Pro (ESP32-S3, e-paper, keyboard, LoRa, GPS), in the spirit of Palm OS: instant, legible, days of battery. Planned: calendar, contacts, tasks and notes, offline OpenStreetMap maps, an SSH terminal, and mesh messaging.
 
-**Early days.** This repository holds the plan, the complete design (85 screens), the display driver, the map tool, and a first firmware that only tests the board and shows the design's screens.
+**Early days.** This repository holds the plan, the complete design (86 screens), the display driver, the map tool, and a first firmware that only tests the board and shows the design's screens.
 
 ![HandOS screens drawn on the device](design/sheets/device.png)
 
 *Drawings from the design packet, not photographs.*
 
 - [Development plan](docs/PLAN.md) and [status](docs/STATUS.md)
-- [Design packet](design/README.md): 85 screens and the rules behind them
+- [Design packet](design/README.md): 86 screens and the rules behind them
 - `crates/uc8253`: display driver, 30 frames a second on the T-Deck Pro's panel
 - `crates/hand-map`: map format, one-bit drawing and name search, without allocation
 
@@ -32,3 +32,12 @@ Map data is © OpenStreetMap contributors, under the [Open Database Licence](htt
 ## Licence
 
 MIT or Apache-2.0, at your choice. `crates/uc8253` is MIT only. The Spleen fonts in `design/fonts` are BSD-2-Clause.
+
+## Try it on a PC
+
+```
+cargo run -p hand-sim                       # every screen, with invented data
+cargo run -p hand-sim -- --store my.store   # the real organiser, maps and messages
+```
+
+The mouse is the finger; `--help` lists the keys.

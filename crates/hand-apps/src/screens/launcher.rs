@@ -31,7 +31,7 @@ static APPS: [App; 19] = [
     app(&icons::APP_PHONE, 2, Some(Id::Phone), Some(Part::Modem)),
     app(&icons::APP_PICTURES, 4, Some(Id::Pictures), None),
     app(&icons::APP_MAPS, 3, Some(Id::Maps), None),
-    app(&icons::APP_TERMINAL, 3, Some(Id::Terminal), None),
+    app(&icons::APP_TERMINAL, 3, Some(Id::Hosts), None),
     app(&icons::APP_FILES, 3, Some(Id::Files), None),
     app(&icons::APP_MUSIC, 4, Some(Id::Music), Some(Part::Audio)),
     app(&icons::APP_RECORDER, 4, Some(Id::Recorder), None),
@@ -59,6 +59,7 @@ pub fn app_of(id: Id) -> Option<usize> {
         Picture => Pictures,
         Library | Queue => Music,
         Page => Books,
+        Terminal => Hosts,
         SettingsPage | Radios | Wifi | Power => Settings,
         id => id,
     };

@@ -339,14 +339,14 @@
   "id": "52-ssh-hosts",
   "group": "Tools",
   "note": "Saved hosts. A tick means the host key is known; keys live in the vault and never leave it.",
-  "black": 0.174,
+  "black": 0.171,
   "grey": false
  },
  {
   "id": "53-host-key",
   "group": "Tools",
   "note": "First contact with a host. The key is shown in full; a changed key gets a stronger warning and no default button.",
-  "black": 0.185,
+  "black": 0.142,
   "grey": false
  },
  {
@@ -506,8 +506,15 @@
  {
   "id": "81-pin",
   "group": "System",
-  "note": "The PIN, for the lock screen, the vault and private notes. Number keys type without alt. After three wrong ones it waits, longer each time.",
+  "note": "The PIN, for the lock screen, the vault and private notes. Number keys type without alt. After a wrong one it says so; with \"Erase after 10 wrong\" it also counts what is left.",
   "black": 0.078,
+  "grey": false
+ },
+ {
+  "id": "81b-pin-wait",
+  "group": "System",
+  "note": "The PIN after six wrong ones. The first three are free; then it waits 30 seconds, 1, 5 and 15 minutes, and an hour each. A restart begins the wait anew.",
+  "black": 0.073,
   "grey": false
  },
  {
@@ -542,7 +549,7 @@
   "id": "86-keys",
   "group": "Settings pages",
   "note": "Keys and touch. For slow or heavy fingers, the two times come first.",
-  "black": 0.073,
+  "black": 0.074,
   "grey": false
  },
  {
@@ -556,7 +563,7 @@
   "id": "88-storage",
   "group": "Settings pages",
   "note": "Storage. What takes the room, on the card and inside.",
-  "black": 0.107,
+  "black": 0.106,
   "grey": false
  },
  {

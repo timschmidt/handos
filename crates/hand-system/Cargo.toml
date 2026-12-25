@@ -1,0 +1,27 @@
+[package]
+name = "hand-system"
+description = "The services behind the screens of HandOS: organiser, maps, terminal and messages"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+hand-ui = { path = "../hand-ui" }
+hand-apps = { path = "../hand-apps" }
+hand-pim = { path = "../hand-pim" }
+hand-map = { path = "../hand-map" }
+hand-term = { path = "../hand-term" }
+hand-meshcore = { path = "../hand-meshcore" }
+embedded-storage-async = "0.4.1"
+zeroize = { version = "1.8", default-features = false }
+
+[dev-dependencies]
+hand-recorder = { path = "../hand-recorder" }
+hand-vault = { path = "../hand-vault" }
+hand-sim = { path = "../hand-sim", default-features = false }
+
+[lints]
+workspace = true

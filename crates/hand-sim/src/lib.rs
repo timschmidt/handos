@@ -3,7 +3,12 @@
 //! This crate runs on a PC only, so it uses `std` and allocates.
 #![forbid(unsafe_code)]
 
+pub mod flash;
+pub mod machine;
+pub mod neighbours;
+pub mod pty;
 pub mod script;
+pub mod village;
 
 use hand_ui::WORDS;
 use hand_ui::tokens::screen::{HEIGHT, WIDTH};

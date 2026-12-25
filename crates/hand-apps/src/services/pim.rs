@@ -12,6 +12,8 @@ pub enum Record {
     Event,
     Contact,
     Task,
+    /// Its own methods are in [`Notes`](super::Notes).
+    Note,
 }
 
 /// A text of a record, edited in place: every change is stored as it is
@@ -75,9 +77,10 @@ pub struct Event {
     pub place: Str<32>,
     /// The start of its notes.
     pub note: Str<64>,
-    /// Minutes since midnight.
+    /// Minutes since midnight, within this day.
     pub from: u16,
     pub to: u16,
+    pub all_day: bool,
 }
 
 /// When an event is, for editing.
@@ -85,6 +88,7 @@ pub struct Event {
 pub struct Times {
     pub day: Day,
     pub from: u16,
+    /// More than 24 hours if it ends on a later day.
     pub to: u16,
     pub all_day: bool,
     pub repeat: Repeat,
@@ -109,6 +113,8 @@ pub trait Agenda {
     fn parts(&self, day: Day) -> u8;
     /// The first day from `day` on with something in it.
     fn next_busy(&self, day: Day) -> Option<Day>;
+    /// The last day before `day` with something in it, within a year.
+    fn last_busy(&self, day: Day) -> Option<Day>;
     fn times(&self, id: u32) -> Option<Times>;
     fn set_times(&mut self, id: u32, t: Times);
     fn alarm(&self) -> Option<Alarm>;

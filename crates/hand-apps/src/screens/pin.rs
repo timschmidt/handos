@@ -4,7 +4,7 @@
 use super::Id;
 use super::parts::{Face, pad_key, pad_place};
 use crate::screen::{Cx, Nav, Screen};
-use crate::services::{Lock, PinAnswer};
+use crate::services::{ERASE_AFTER, Lock, Pref, Tries};
 use hand_ui::font::{HEAD, SMALL};
 use hand_ui::{Button, Ink, Key, Mode, Rect, Str, TextBuf, Ui, icons, text};
 
@@ -65,14 +65,12 @@ impl Pin {
             self.typed.wipe();
             return Nav::Stay;
         }
-        let answer = cx.sys.try_pin(lock, &self.typed);
+        let right = cx.sys.try_pin(lock, &self.typed);
         self.typed.wipe();
-        match answer {
-            PinAnswer::Right if self.what == what::SECURITY => {
-                Nav::Replace(Id::SettingsPage, super::settings::SECURITY)
-            }
-            PinAnswer::Right => Nav::Back,
-            _ => Nav::Stay,
+        match right {
+            true if self.what == what::SECURITY => Nav::Replace(Id::SettingsPage, super::settings::SECURITY),
+            true => Nav::Back,
+            false => Nav::Stay,
         }
     }
 
@@ -103,16 +101,21 @@ impl Screen for Pin {
                 ui.c.ring(r, 1, Ink::Black);
             }
         }
-        let state = if new { PinAnswer::Right } else { cx.sys.pin_state() };
-        let line: Str<40> = match state {
-            PinAnswer::Right if !self.first.is_empty() => s.pin_again.into(),
-            PinAnswer::Right => Str::new(),
-            PinAnswer::Wrong(n) => s.count(n.into(), s.tries_left).as_str().into(),
-            PinAnswer::Wait(seconds) => {
-                ui.wake_at(ui.now + 1000);
-                text!("{} {}", s.try_again_in, crate::strings::span(seconds))
-            }
-        };
+        let Tries { wrong, wait } = if new { Tries::default() } else { cx.sys.tries() };
+        let mut line: Str<64> = Str::new();
+        if !self.first.is_empty() {
+            line.push_str(s.pin_again);
+        } else if wait > 0 {
+            line = text!("{} {}", s.try_again_in, crate::strings::span(wait));
+            ui.wake_at(ui.now + 1000);
+        } else if wrong > 0 {
+            line.push_str(s.wrong_pin);
+        }
+        // A number of tries counts down only where something happens at zero.
+        if wrong > 0 && wrong < ERASE_AFTER && cx.sys.pref(Pref::EraseVault) != 0 {
+            line.push_str(" · ");
+            line.push_str(&s.count((ERASE_AFTER - wrong) as usize, s.tries_left));
+        }
         ui.c.text_centre(120, 96, &line, &SMALL, Ink::Black);
 
         let mut key = match ui.press().map(|p| p.key) {
@@ -140,7 +143,11 @@ impl Screen for Pin {
         } else {
             s.unlock_word
         };
-        let enter = ui.autofocus().button(Rect::new(12, 290, 216, 24), Button::new(word).enter());
+        let mut unlock = Button::new(word).enter();
+        if wait > 0 {
+            unlock = unlock.disabled(&line);
+        }
+        let enter = ui.autofocus().button(Rect::new(12, 290, 216, 24), unlock);
         match key {
             Some('x') => return self.leave(),
             Some('<') if self.typed.is_empty() => return self.leave(),

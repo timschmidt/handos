@@ -37,6 +37,8 @@ pub enum Reply {
         to: u16,
         all_day: bool,
     },
+    /// There is news where the sheet was opened.
+    Done,
 }
 
 /// An app and the place where it was left.
@@ -64,6 +66,11 @@ pub enum Notice {
     /// An app stopped; [`Settings::crash`](crate::services::Settings::crash)
     /// says why.
     Crashed,
+    /// Something typed could not be stored; it stays in memory for now.
+    NotSaved {
+        /// For want of room.
+        full: bool,
+    },
     /// A message arrived.
     Message {
         from: Str<32>,

@@ -1,0 +1,1439 @@
+//! Calendar, contacts, tasks and notes in the record store of `hand-pim`.
+//!
+//! The screens ask row by row. Rows are read from flash when they are drawn;
+//! what needs a look at all records, the lists' order and the calendar, is
+//! kept until something changes. Only searching every text takes long, so
+//! [`Organiser::work`] does that while nothing else happens.
+//!
+//! **Typing.** One record at a time is open. Its texts live in memory and go
+//! to flash one second after the first change, when another record is opened,
+//! or when [`Organiser::save`] is called. So a power cut loses the last
+//! second. Everything else is stored before the call returns.
+
+use crate::sheet::{Sheet, TEXTS};
+use crate::{Work, finish};
+use core::cell::RefCell;
+use embedded_storage_async::nor_flash::NorFlash;
+use hand_apps::services::{
+    Agenda, Alarm, Contact, ContactRow, Contacts, DateTime, Day, Event, Field, Finder, Hit, Kind as HitKind, Moment,
+    NoteHead, Notes, Record, Records, Repeat, Task, Tasks, Times,
+};
+use hand_apps::strings::{Strings, clock};
+use hand_pim::calendar::{Scratch, delete_event};
+use hand_pim::query::{self, Filter, Find, KeptAlarms, List, Occurrence, Order, Ringing, Sorted, Step, WhoIs};
+use hand_pim::record::{self, Alarms, Birthday, Kind, Label, Reach, ReachKind, Reaches};
+use hand_pim::rule::{Freq, Rule};
+use hand_pim::store::{self, Arena, BODY, Class, Env, Error, MAX_CONTENT, Memory, Store, Work as StoreWork};
+use hand_pim::text::Query;
+use hand_pim::time::Local;
+use hand_pim::zone::{Zone, ZoneRule};
+use hand_ui::{Str, TextBuf, text};
+use zeroize::Zeroize;
+
+/// Texts go to flash so long after the first change that is not stored.
+pub const SAVE_AFTER_MS: u64 = 1000;
+/// If that fails, the next try is so much later.
+const RETRY_AFTER_MS: u64 = 10_000;
+/// Tidying the flash waits until the owner has done nothing for so long.
+const TIDY_AFTER_MS: u64 = 3000;
+/// Days that the calendar works out at once: a month with the weeks around it.
+const SPAN: i32 = 64;
+/// Days of a span before the one that it is made for.
+const BEFORE: i32 = 8;
+/// Entries of such a span. If there are more, the span becomes shorter.
+const ENTRIES: usize = 1024;
+/// The next alarm is looked for so far ahead.
+const ALARM_DAYS: i64 = 370;
+const DAY: i64 = 86_400;
+/// Most ways to reach a person that can be edited here.
+const REACHES: usize = 48;
+/// Search results that are kept.
+const HITS: usize = 24;
+/// Sectors that a search looks through before the first answer: 128 KB.
+const EAGER: usize = 32;
+/// Categories that the screens offer.
+const CATEGORIES: usize = 15;
+
+/// What the organiser needs besides the store's own memory.
+struct Desk {
+    contacts: [u32; 10_000],
+    tasks: [u32; 2_000],
+    notes: [u32; 5_000],
+    /// Places in the list of contacts that fit what is typed.
+    found: [u16; 10_000],
+    spans: [[Entry; ENTRIES]; 2],
+    read: [u8; MAX_CONTENT],
+    write: [u8; MAX_CONTENT],
+    sheet: [u8; MAX_CONTENT],
+    /// The contents of the record that was deleted last, for Undo.
+    last: [u8; MAX_CONTENT],
+    scratch: Scratch,
+}
+
+/// All memory of an organiser in one piece, for a `static` in PSRAM. See
+/// [`Arena`] for the numbers.
+pub struct Memories<const SLOTS: usize, const BUCKETS: usize, const SECTORS: usize, const NAMES: usize> {
+    arena: Arena<SLOTS, BUCKETS, SECTORS, NAMES>,
+    desk: Desk,
+}
+
+/// For the limits in the plan, on a partition of 5 MB: 10,000 contacts,
+/// 20,000 events, 1,000 tasks, 1.4 MB of notes.
+pub type Full = Memories<36_000, 48_000, 1_280, 330_000>;
+
+impl<const S: usize, const B: usize, const T: usize, const N: usize> Memories<S, B, T, N> {
+    #[allow(clippy::new_without_default, reason = "far too large to build on a stack")]
+    #[must_use]
+    pub const fn new() -> Self {
+        let desk = Desk {
+            contacts: [0; 10_000],
+            tasks: [0; 2_000],
+            notes: [0; 5_000],
+            found: [0; 10_000],
+            spans: [[Entry::NONE; ENTRIES]; 2],
+            read: [0; MAX_CONTENT],
+            write: [0; MAX_CONTENT],
+            sheet: [0; MAX_CONTENT],
+            last: [0; MAX_CONTENT],
+            scratch: Scratch::NEW,
+        };
+        Self { arena: Arena::new(), desk }
+    }
+
+    fn parts(&mut self) -> (Memory<'_>, &mut Desk) {
+        (self.arena.memory(), &mut self.desk)
+    }
+}
+
+/// The clock and the randomness that writing needs.
+struct Writer {
+    now: u32,
+    random: fn(&mut [u8]),
+}
+
+impl Env for Writer {
+    fn now(&mut self) -> u32 {
+        self.now
+    }
+    fn random(&mut self, out: &mut [u8]) {
+        (self.random)(out);
+    }
+}
+
+/// An event on one day. The order of the fields is the order of a day.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+struct Entry {
+    /// Counted from the span's first day.
+    day: u16,
+    timed: bool,
+    from: u16,
+    id: u32,
+    to: u16,
+}
+
+impl Entry {
+    const NONE: Self = Self { day: 0, timed: false, from: 0, id: 0, to: 0 };
+}
+
+struct Span<'m> {
+    first: Day,
+    days: i32,
+    entries: &'m mut [Entry],
+    len: usize,
+    /// The store's state that this is from.
+    epoch: Option<u32>,
+}
+
+impl Span<'_> {
+    fn covers(&self, day: Day, epoch: u32) -> bool {
+        self.epoch == Some(epoch) && (self.first..self.first.saturating_add(self.days)).contains(&day)
+    }
+
+    /// The entries from `day` on.
+    fn from(&self, day: Day) -> &[Entry] {
+        let all = self.entries.get(..self.len).unwrap_or(&[]);
+        &all[all.partition_point(|e| i32::from(e.day) < day - self.first)..]
+    }
+
+    fn on(&self, day: Day) -> &[Entry] {
+        let rest = self.from(day);
+        &rest[..rest.partition_point(|e| i32::from(e.day) <= day - self.first)]
+    }
+}
+
+/// A list of ids in order, and what it was made from.
+struct Rows<'m> {
+    ids: &'m mut [u32],
+    len: usize,
+    made: Option<(u32, Filter)>,
+}
+
+impl<'m> Rows<'m> {
+    fn new(ids: &'m mut [u32]) -> Self {
+        Self { ids, len: 0, made: None }
+    }
+
+    fn refresh<F: NorFlash>(&mut self, store: &Store<'_, F>, filter: Filter, order: Order) {
+        if self.made != Some((store.epoch(), filter)) {
+            let mut list = List::new(self.ids, filter, order);
+            while !matches!(list.step(store), Step::Done) {}
+            self.len = list.ids().len();
+            self.made = Some((store.epoch(), filter));
+        }
+    }
+
+    fn all(&self) -> &[u32] {
+        self.ids.get(..self.len).unwrap_or(&[])
+    }
+}
+
+/// The record whose texts are in the sheet.
+#[derive(Clone, Copy)]
+struct Open {
+    id: u32,
+    kind: Kind,
+    private: bool,
+    /// The sheet's counter when it was stored last.
+    stored: u32,
+    /// Since when something is not stored.
+    since: Option<u64>,
+    /// The store's state and the sheet's counter when storing failed.
+    failed: Option<(u32, u32)>,
+}
+
+struct Search {
+    what: Str<48>,
+    find: Option<Find>,
+    hits: [query::Hit; HITS],
+    len: usize,
+}
+
+struct Inner<'m, F> {
+    store: Store<'m, F>,
+    writer: Writer,
+    now: i64,
+    ms: u64,
+    /// The last time that somebody wanted something.
+    used: u64,
+    zone: Zone,
+    here: ZoneRule,
+    words: &'static Strings,
+    contacts: Rows<'m>,
+    tasks: Rows<'m>,
+    notes: Rows<'m>,
+    found: &'m mut [u16],
+    found_len: usize,
+    /// What `found` is for.
+    looked: Option<Str<32>>,
+    look_up: Str<32>,
+    shown: [Option<u8>; 4],
+    show_done: bool,
+    spans: [Span<'m>; 2],
+    names: [Str<24>; CATEGORIES],
+    read: &'m mut [u8; MAX_CONTENT],
+    write: &'m mut [u8; MAX_CONTENT],
+    sheet: Sheet<'m>,
+    open: Option<Open>,
+    last: &'m mut [u8; MAX_CONTENT],
+    /// The last deleted record: its id, class and length.
+    gone: Option<(u32, Class, usize)>,
+    scratch: &'m mut Scratch,
+    page: [u8; BODY],
+    search: Search,
+    /// The next alarm, and the store's state it is from.
+    next: Option<(u32, Option<query::Alarm>)>,
+    /// Alarms up to here have rung.
+    rung: i64,
+    ringing: Option<query::Alarm>,
+    snoozed: Option<query::Alarm>,
+    kept: KeptAlarms,
+    problem: Option<Error>,
+    tidy: bool,
+}
+
+/// See the [module's](self) description.
+pub struct Organiser<'m, F>(RefCell<Inner<'m, F>>);
+
+fn kind_of(what: Record) -> Kind {
+    match what {
+        Record::Event => Kind::EVENT,
+        Record::Contact => Kind::CONTACT,
+        Record::Task => Kind::TASK,
+        Record::Note => Kind::NOTE,
+    }
+}
+
+/// Where a text stands in the sheet.
+fn place_of(f: Field) -> (Kind, usize) {
+    match f {
+        Field::EventTitle => (Kind::EVENT, 0),
+        Field::EventPlace => (Kind::EVENT, 1),
+        Field::EventNotes => (Kind::EVENT, 2),
+        Field::TaskTitle => (Kind::TASK, 0),
+        Field::TaskNotes => (Kind::TASK, 1),
+        Field::Given => (Kind::CONTACT, 0),
+        Field::Family => (Kind::CONTACT, 1),
+        Field::Company => (Kind::CONTACT, 2),
+        Field::Mobile => (Kind::CONTACT, 3),
+        Field::Email => (Kind::CONTACT, 4),
+        Field::Mesh => (Kind::CONTACT, 5),
+        Field::ContactNotes => (Kind::CONTACT, 6),
+    }
+}
+
+/// The ways to reach a person that have a field of their own.
+const OWN: [(ReachKind, Label); 3] =
+    [(ReachKind::Phone, Label::Mobile), (ReachKind::Email, Label::None), (ReachKind::Mesh, Label::None)];
+
+/// Which of `all` the field for `(kind, label)` shows: the one with that
+/// label, else the first of its kind.
+fn own_place<'a>(all: impl Iterator<Item = Reach<'a>>, (kind, label): (ReachKind, Label)) -> Option<usize> {
+    let mut first = None;
+    for (i, r) in all.enumerate().filter(|(_, r)| r.kind == kind) {
+        if r.label == label {
+            return Some(i);
+        }
+        first = first.or(Some(i));
+    }
+    first
+}
+
+/// The texts of a record as the sheet holds them.
+fn texts_of(kind: Kind, content: &[u8]) -> Option<[&str; TEXTS]> {
+    let mut t = [""; TEXTS];
+    match kind {
+        Kind::EVENT => {
+            let e = record::Event::decode(content).ok()?;
+            (t[0], t[1], t[2]) = (e.title, e.place, e.notes);
+        }
+        Kind::TASK => {
+            let k = record::Task::decode(content).ok()?;
+            (t[0], t[1]) = (k.title, k.notes);
+        }
+        Kind::NOTE => t[0] = record::Note::decode(content).ok()?.text,
+        Kind::CONTACT => {
+            let c = record::Contact::decode(content).ok()?;
+            (t[0], t[1], t[2], t[6]) = (c.given, c.family, c.company, c.notes);
+            for (to, own) in t[3..6].iter_mut().zip(OWN) {
+                let at = own_place(c.reach.iter(), own);
+                *to = at.and_then(|i| c.reach.iter().nth(i)).map_or("", |r| r.value);
+            }
+        }
+        _ => return None,
+    }
+    Some(t)
+}
+
+/// The record in `content` with the sheet's texts, in `buf`.
+fn with_texts<'b>(kind: Kind, content: &[u8], sheet: &Sheet<'_>, buf: &'b mut [u8]) -> Result<&'b [u8], Error> {
+    let t: [&str; TEXTS] = core::array::from_fn(|i| sheet.get(i));
+    Ok(match kind {
+        Kind::EVENT => {
+            let e = record::Event::decode(content)?;
+            record::Event { title: t[0], place: t[1], notes: t[2], ..e }.encode(buf)?
+        }
+        Kind::TASK => record::Task { title: t[0], notes: t[1], ..record::Task::decode(content)? }.encode(buf)?,
+        Kind::NOTE => record::Note { text: t[0], ..record::Note::decode(content)? }.encode(buf)?,
+        Kind::CONTACT => {
+            let c = record::Contact::decode(content)?;
+            let mut list = [Reach { kind: ReachKind::Phone, label: Label::None, value: "" }; REACHES];
+            let mut n = 0;
+            for r in c.reach.iter() {
+                // Rather no change than a contact that has lost something.
+                *list.get_mut(n).ok_or(Error::TooLong)? = r;
+                n += 1;
+            }
+            for (value, own) in t[3..6].iter().zip(OWN) {
+                match own_place(c.reach.iter(), own) {
+                    Some(i) => list[i].value = value,
+                    None if value.is_empty() => {}
+                    None => {
+                        *list.get_mut(n).ok_or(Error::TooLong)? = Reach { kind: own.0, label: own.1, value };
+                        n += 1;
+                    }
+                }
+            }
+            // An emptied field takes its entry along.
+            let mut left = 0;
+            for i in 0..n {
+                if !list[i].value.is_empty() {
+                    list[left] = list[i];
+                    left += 1;
+                }
+            }
+            let reach = Reaches::List(&list[..left]);
+            record::Contact { given: t[0], family: t[1], company: t[2], notes: t[6], reach, ..c }.encode(buf)?
+        }
+        _ => return Err(Error::NotFound),
+    })
+}
+
+/// "Devi, Priya", as lists are sorted.
+fn sort_name(given: &str, family: &str, company: &str) -> Str<48> {
+    match (family.is_empty(), given.is_empty()) {
+        (true, true) => company.into(),
+        (true, false) => given.into(),
+        (false, true) => family.into(),
+        (false, false) => text!("{family}, {given}"),
+    }
+}
+
+fn full_name(given: &str, family: &str, company: &str) -> Str<48> {
+    if given.is_empty() || family.is_empty() { sort_name(given, family, company) } else { text!("{given} {family}") }
+}
+
+/// A note's title, and the start of the rest on one line.
+fn note_lines(text: &str) -> (Str<48>, Str<48>) {
+    let title = record::Note { text, uid: "" }.title();
+    let rest = text.lines().skip_while(|l| title.is_empty() || !l.contains(title)).skip(1);
+    let mut preview = Str::new();
+    for word in rest.flat_map(str::split_whitespace).take(48) {
+        preview.push_str(if preview.is_empty() { "" } else { " " });
+        preview.push_str(word);
+    }
+    (title.into(), preview)
+}
+
+fn rule_for(r: Repeat) -> Option<Rule> {
+    let (freq, interval, weekdays) = match r {
+        Repeat::Never | Repeat::Other => return None,
+        Repeat::Daily => (Freq::Daily, 1, 0),
+        Repeat::Weekdays => (Freq::Weekly, 1, 0b1_1111),
+        Repeat::Weekly => (Freq::Weekly, 1, 0),
+        Repeat::Fortnightly => (Freq::Weekly, 2, 0),
+        Repeat::Monthly => (Freq::Monthly, 1, 0),
+        Repeat::Yearly => (Freq::Yearly, 1, 0),
+    };
+    Some(Rule { interval, weekdays, ..Rule::every(freq) })
+}
+
+/// Which choice says the same as a rule for something that starts on `day`.
+fn repeat_of(rule: Option<&Rule>, day: Day) -> Repeat {
+    let Some(rule) = rule else { return Repeat::Never };
+    let mut r = Rule { interval: rule.interval.max(1), ..*rule };
+    let start = DateTime::at(Moment { day, minute: 0 });
+    // Programs like to say what follows from the start anyway.
+    if r.freq == Freq::Weekly && r.weekdays == 1 << start.weekday {
+        r.weekdays = 0;
+    }
+    if matches!(r.freq, Freq::Monthly | Freq::Yearly) && r.month_days == 1 << start.day {
+        r.month_days = 0;
+    }
+    if r.freq == Freq::Yearly && r.months == 1 << start.month {
+        r.months = 0;
+    }
+    if r.weekdays == 0 || r.interval == 1 {
+        // It matters only for some days of every second week.
+        r.week_start = 0;
+    }
+    if r.freq == Freq::Daily && r.weekdays == 0b1_1111 && r.interval == 1 {
+        r.freq = Freq::Weekly;
+    }
+    Repeat::ALL.into_iter().find(|x| rule_for(*x).is_some_and(|x| x == r)).unwrap_or(Repeat::Other)
+}
+
+fn moment(l: Local) -> Moment {
+    Moment { day: l.day, minute: (l.secs / 60) as u16 }
+}
+
+fn local(day: Day, minute: u16) -> Local {
+    Local { day: day.saturating_add(i32::from(minute / 1440)), secs: u32::from(minute % 1440) * 60 }
+}
+
+fn class_of(m: &store::Meta) -> Class {
+    Class { kind: m.kind, category: m.category, private: m.private }
+}
+
+impl<'m, F: NorFlash> Organiser<'m, F> {
+    /// Make an empty store, over whatever is in the partition.
+    ///
+    /// # Errors
+    /// Those of the flash.
+    pub fn format(flash: &mut F, work: &mut StoreWork) -> Result<(), Error> {
+        finish(Store::<F>::format(flash, work))
+    }
+
+    /// Read the store. `random` must fill its argument from the hardware
+    /// generator; private records depend on it.
+    ///
+    /// # Errors
+    /// [`Error::NotFormatted`] on a new device: [`Organiser::format`] it.
+    pub fn mount<const S: usize, const B: usize, const T: usize, const N: usize>(
+        flash: F,
+        memory: &'m mut Memories<S, B, T, N>,
+        random: fn(&mut [u8]),
+        words: &'static Strings,
+    ) -> Result<(Self, store::Report), Error> {
+        let (memory, desk) = memory.parts();
+        let (store, report) = finish(Store::mount(flash, memory, 1))?;
+        let [a, b] = &mut desk.spans;
+        let none = query::Hit { id: 0, kind: Kind::SYSTEM, in_title: false };
+        let mut inner = Inner {
+            store,
+            writer: Writer { now: 0, random },
+            now: 0,
+            ms: 0,
+            used: 0,
+            zone: Zone::Floating,
+            here: ZoneRule::UTC,
+            words,
+            contacts: Rows::new(&mut desk.contacts),
+            tasks: Rows::new(&mut desk.tasks),
+            notes: Rows::new(&mut desk.notes),
+            found: &mut desk.found,
+            found_len: 0,
+            looked: None,
+            look_up: Str::new(),
+            shown: [None; 4],
+            show_done: true,
+            spans: [
+                Span { first: 0, days: 0, entries: a, len: 0, epoch: None },
+                Span { first: 0, days: 0, entries: b, len: 0, epoch: None },
+            ],
+            names: [Str::new(); CATEGORIES],
+            read: &mut desk.read,
+            write: &mut desk.write,
+            sheet: Sheet::new(&mut desk.sheet),
+            open: None,
+            last: &mut desk.last,
+            gone: None,
+            scratch: &mut desk.scratch,
+            page: [0; BODY],
+            search: Search { what: Str::new(), find: None, hits: [none; HITS], len: 0 },
+            next: None,
+            rung: 0,
+            ringing: None,
+            snoozed: None,
+            kept: KeptAlarms::NONE,
+            problem: None,
+            tidy: true,
+        };
+        inner.read_names();
+        Ok((Self(RefCell::new(inner)), report))
+    }
+
+    /// The time in seconds since 1970, the owner's zone, and milliseconds
+    /// since the start. Call it before each event.
+    pub fn set_time(&mut self, now: i64, zone: Zone, ms: u64) {
+        let s = self.0.get_mut();
+        if s.now == 0 {
+            // What should have rung while the device was off is over.
+            (s.rung, s.next) = (now, None);
+        }
+        (s.now, s.ms, s.writer.now) = (now, ms, u32::try_from(now).unwrap_or(0));
+        if s.zone != zone {
+            (s.zone, s.here) = (zone, zone.rule(&ZoneRule::UTC));
+            s.spans.iter_mut().for_each(|s| s.epoch = None);
+            s.next = None;
+        }
+    }
+
+    /// One short piece of waiting work.
+    pub fn work(&mut self) -> Work {
+        let s = self.0.get_mut();
+        s.notice_edits();
+        if s.open.is_some_and(|o| o.since.is_some_and(|t| s.ms.saturating_sub(t) >= SAVE_AFTER_MS)) {
+            s.save();
+            return Work::More;
+        }
+        if s.search.find.is_some() {
+            return if s.search_on(1) { Work::Changed } else { Work::More };
+        }
+        if s.tidy && s.ms.saturating_sub(s.used) >= TIDY_AFTER_MS {
+            // An error shows itself again when something is to be stored.
+            s.tidy = finish(s.store.tidy()).unwrap_or(false);
+            return Work::More;
+        }
+        Work::Idle
+    }
+
+    /// Stores what is typed. Call it before the device sleeps or switches off.
+    ///
+    /// # Errors
+    /// The text stays in memory, and the next call tries again.
+    pub fn save(&mut self) -> Result<(), Error> {
+        let s = self.0.get_mut();
+        s.notice_edits();
+        s.problem = None;
+        s.save();
+        s.problem.take().map_or(Ok(()), Err)
+    }
+
+    /// What went wrong since the last call: the owner should hear of a full
+    /// store or bad flash.
+    pub fn problem(&mut self) -> Option<Error> {
+        self.0.get_mut().problem.take()
+    }
+
+    /// True once when an alarm has become due; [`Agenda::alarm`] then says
+    /// which.
+    pub fn rings(&mut self) -> bool {
+        self.0.get_mut().rings()
+    }
+
+    /// The next moment at which something has to ring, for the wake-up timer.
+    pub fn next_alarm(&mut self) -> Option<i64> {
+        self.0.get_mut().coming().map(|a| a.at)
+    }
+
+    /// Opens private records with the key that the vault gives.
+    ///
+    /// # Errors
+    /// [`Error::WrongKey`] if the store was closed with another.
+    pub fn unlock(&mut self, key: &[u8; 32]) -> Result<(), Error> {
+        let s = self.0.get_mut();
+        finish(s.store.unlock(key, &mut s.writer))?;
+        s.kept.forget();
+        Ok(())
+    }
+
+    /// Forgets the key and everything read with it. Private alarms of the
+    /// next weeks still ring, without their names.
+    pub fn lock(&mut self) {
+        let s = self.0.get_mut();
+        s.settle();
+        if s.open.is_none_or(|o| o.private) {
+            s.open = None;
+            s.sheet.wipe();
+        }
+        if s.gone.is_some_and(|g| g.1.private) {
+            s.gone = None;
+            s.last.zeroize();
+        }
+        if !s.store.is_locked() {
+            s.kept = finish(KeptAlarms::lock(&mut s.store, s.now, s.here, s.read)).0;
+        }
+        s.write.zeroize();
+        s.page.zeroize();
+        s.search.what = Str::new();
+        (s.search.find, s.search.len) = (None, 0);
+    }
+
+    #[must_use]
+    pub fn is_locked(&self) -> bool {
+        self.0.borrow().store.is_locked()
+    }
+
+    /// Names category `i`.
+    ///
+    /// # Errors
+    /// Those of the store.
+    pub fn name_category(&mut self, i: usize, name: &str) -> Result<(), Error> {
+        let s = self.0.get_mut();
+        let number = u8::try_from(i.min(CATEGORIES - 1) + 1).unwrap_or(1);
+        finish(s.store.set_category_name(number, name, &mut s.writer))?;
+        s.read_names();
+        Ok(())
+    }
+
+    /// Kilobytes left and in all, for the storage page.
+    #[must_use]
+    pub fn space(&self) -> (u32, u32) {
+        let u = self.0.borrow().store.usage();
+        ((u.limit.saturating_sub(u.live) / 1000) as u32, (u.limit / 1000) as u32)
+    }
+
+    /// The contact with this number, for calls and text messages.
+    #[must_use]
+    pub fn whose(&self, number: &str) -> Option<(u32, Str<48>)> {
+        let s = &mut *self.0.borrow_mut();
+        s.settle();
+        let mut who = WhoIs::new(number);
+        while matches!(finish(who.step(&mut s.store, s.read)), Ok(Step::More | Step::Item(()))) {}
+        let id = who.found()?.1;
+        Some((id, s.contact(id)?.0.name))
+    }
+
+    /// The mesh address in a contact, as it was typed.
+    #[must_use]
+    pub fn mesh_of(&self, id: u32) -> Option<Str<72>> {
+        self.0.borrow_mut().contact(id).map(|c| c.1).filter(|m| !m.is_empty())
+    }
+
+    /// The store itself, for sync, import and backup.
+    pub fn store(&mut self) -> &mut Store<'m, F> {
+        let s = self.0.get_mut();
+        s.settle();
+        // Whoever has it may change anything.
+        s.open = None;
+        (s.next, s.tidy) = (None, true);
+        &mut s.store
+    }
+}
+
+impl<F: NorFlash> Inner<'_, F> {
+    fn read_names(&mut self) {
+        for (i, to) in self.names.iter_mut().enumerate() {
+            let number = u8::try_from(i + 1).unwrap_or(1);
+            *to = finish(self.store.category_name(number, &mut self.page)).unwrap_or("").into();
+        }
+    }
+
+    /// Keeps what went wrong for the owner. What is only not there is not
+    /// worth a word.
+    fn note<T>(&mut self, r: Result<T, Error>) -> Option<T> {
+        self.tidy = true;
+        match r {
+            Ok(t) => return Some(t),
+            Err(Error::NotFound | Error::Locked) => {}
+            Err(e) => self.problem = Some(e),
+        }
+        None
+    }
+
+    // The open record.
+
+    /// The sheet is changed by the screens directly, so that this looks for
+    /// changes whenever something else happens.
+    fn notice_edits(&mut self) {
+        if let Some(o) = &mut self.open
+            && o.since.is_none()
+            && o.stored != self.sheet.edits
+        {
+            o.since = Some(self.ms);
+        }
+    }
+
+    fn save(&mut self) {
+        let Some(o) = self.open.filter(|o| o.stored != self.sheet.edits) else { return };
+        let done = (|| {
+            let (meta, content) = finish(self.store.read(o.id, self.read))?;
+            let new = with_texts(o.kind, content, &self.sheet, self.write)?;
+            finish(self.store.put(o.id, class_of(&meta), new, &mut self.writer))
+        })();
+        self.open = Some(match done {
+            // Deleted meanwhile: there is nothing to store any more.
+            Ok(()) | Err(Error::NotFound) => Open { stored: self.sheet.edits, since: None, failed: None, ..o },
+            Err(_) => {
+                let failed = Some((self.store.epoch(), self.sheet.edits));
+                Open { since: Some(self.ms + RETRY_AFTER_MS), failed, ..o }
+            }
+        });
+        self.note(done);
+    }
+
+    /// Whatever shows titles from the store wants them as they are now.
+    fn settle(&mut self) {
+        self.used = self.ms;
+        self.notice_edits();
+        // What has just failed would fail again, for every row of a list.
+        let now = (self.store.epoch(), self.sheet.edits);
+        if self.open.is_some_and(|o| o.failed != Some(now)) {
+            self.save();
+        }
+    }
+
+    fn open(&mut self, kind: Kind, id: u32) -> Option<()> {
+        self.used = self.ms;
+        self.notice_edits();
+        if self.open.is_some_and(|o| (o.id, o.kind) == (id, kind)) {
+            return Some(());
+        }
+        self.save();
+        if self.open.is_some_and(|o| o.stored != self.sheet.edits) {
+            // Not stored, so it must not be forgotten either.
+            return None;
+        }
+        self.open = None;
+        let (meta, content) = finish(self.store.read(id, self.read)).ok().filter(|r| r.0.kind == kind)?;
+        self.sheet.fill(texts_of(kind, content)?).then_some(())?;
+        self.open = Some(Open { id, kind, private: meta.private, stored: self.sheet.edits, since: None, failed: None });
+        Some(())
+    }
+
+    // Records.
+
+    /// The start of a record, in `page`; its texts may be cut.
+    fn peek(&mut self, id: u32, kind: Kind) -> Option<(store::Meta, usize)> {
+        if self.open.is_some_and(|o| o.id == id) {
+            self.settle();
+        }
+        let (meta, content, _) = finish(self.store.peek(id, &mut self.page)).ok()?;
+        (meta.kind == kind).then_some((meta, content.len()))
+    }
+
+    /// Reads a record, lets `change` write another of it, and stores that.
+    fn change(&mut self, id: u32, change: impl FnOnce(&[u8], &mut [u8]) -> Result<usize, Error>) {
+        self.settle();
+        let done = (|| {
+            let (meta, content) = finish(self.store.read(id, self.read))?;
+            let len = change(content, &mut self.write[..])?;
+            let new = self.write.get(..len).unwrap_or(&[]);
+            finish(self.store.put(id, class_of(&meta), new, &mut self.writer))
+        })();
+        self.note(done);
+    }
+
+    /// Stores what is in `write` as a new record.
+    fn add(&mut self, class: Class, len: usize) -> u32 {
+        let done = finish(self.store.add(class, self.write.get(..len).unwrap_or(&[]), &mut self.writer));
+        self.note(done).unwrap_or(0)
+    }
+
+    fn set_category(&mut self, id: u32, i: Option<u8>) {
+        let number = i.map_or(0, |i| i.saturating_add(1));
+        let done = finish(self.store.set_category(id, number, &mut self.writer));
+        self.note(done);
+    }
+
+    fn trash(&mut self, id: u32) {
+        self.settle();
+        self.gone = None;
+        let done = finish(self.store.read(id, self.last)).map(|(m, c)| (class_of(&m), c.len()));
+        let Some((class, len)) = self.note(done) else { return };
+        let done = if class.kind == Kind::EVENT {
+            finish(delete_event(&mut self.store, id, self.scratch, &mut self.writer))
+        } else {
+            finish(self.store.delete(id, &mut self.writer))
+        };
+        if self.note(done).is_some() {
+            self.gone = Some((id, class, len));
+        }
+        if self.open.is_some_and(|o| o.id == id) {
+            self.open = None;
+        }
+    }
+
+    fn restore(&mut self, id: u32) {
+        if let Some((_, class, len)) = self.gone.take_if(|g| g.0 == id) {
+            let content = self.last.get(..len).unwrap_or(&[]);
+            let done = finish(self.store.put(id, class, content, &mut self.writer));
+            self.note(done);
+        }
+    }
+
+    fn category(&self, number: u8) -> Str<24> {
+        let i = usize::from(number).checked_sub(1);
+        i.and_then(|i| self.names.get(i)).copied().unwrap_or_default()
+    }
+
+    fn filter(&self, what: Record) -> Filter {
+        let category = self.shown[what as usize].map(|i| i + 1);
+        Filter { category, ..Filter::all(kind_of(what)) }
+    }
+
+    // Calendar.
+
+    /// The span with this day.
+    fn span(&mut self, day: Day) -> &Span<'_> {
+        self.settle();
+        let epoch = self.store.epoch();
+        if !self.spans[0].covers(day, epoch) {
+            // The one used last comes first; the other one goes.
+            self.spans.swap(0, 1);
+            if !self.spans[0].covers(day, epoch) {
+                self.make_span(day);
+            }
+        }
+        &self.spans[0]
+    }
+
+    fn make_span(&mut self, day: Day) {
+        let first = day.saturating_sub(BEFORE);
+        let category = self.shown[Record::Event as usize].map(|i| i + 1);
+        let mut agenda = query::Agenda::days(first, SPAN, self.here, category);
+        let span = &mut self.spans[0];
+        let mut sorted = Sorted::new(span.entries);
+        loop {
+            match finish(agenda.step(&mut self.store, &mut self.read[..])) {
+                Ok(Step::Item(o)) => entries(&o, first, &self.here, |e| sorted.push(e)),
+                Ok(Step::More) => {}
+                Ok(Step::Done | Step::Stale) => break,
+                Err(e) => {
+                    self.problem = Some(e);
+                    break;
+                }
+            }
+        }
+        let len = sorted.as_slice().len();
+        // The day that did not fit whole is left to the next span, unless it
+        // is the one that is wanted.
+        let end = sorted.cut.then(|| sorted.as_slice().last().map_or(0, |e| i32::from(e.day)));
+        span.days = end.unwrap_or(SPAN).max(day - first + 1);
+        (span.first, span.len, span.epoch) = (first, len, Some(self.store.epoch()));
+    }
+
+    fn next_busy(&mut self, day: Day) -> Option<Day> {
+        let (mut at, end) = (day, day.saturating_add(400));
+        while at < end {
+            let span = self.span(at);
+            let after = span.first.saturating_add(span.days);
+            if let Some(d) = span.from(at).first().map(|e| span.first + i32::from(e.day)).filter(|d| *d < after) {
+                return Some(d);
+            }
+            at = after;
+        }
+        None
+    }
+
+    fn last_busy(&mut self, day: Day) -> Option<Day> {
+        let end = day.saturating_sub(366);
+        let mut at = day.saturating_sub(1);
+        while at > end {
+            let epoch = self.store.epoch();
+            if !self.spans.iter().any(|s| s.covers(at, epoch)) {
+                // Going back needs a span that ends here, not one that begins.
+                self.settle();
+                self.spans.swap(0, 1);
+                self.make_span(at.saturating_sub(SPAN - BEFORE - 1));
+            }
+            let span = self.span(at);
+            let all = span.entries.get(..span.len).unwrap_or(&[]);
+            let n = all.partition_point(|e| i32::from(e.day) <= at - span.first);
+            if let Some(e) = n.checked_sub(1).and_then(|n| all.get(n)) {
+                return Some(span.first + i32::from(e.day)).filter(|d| *d > end);
+            }
+            at = span.first.saturating_sub(1);
+        }
+        None
+    }
+
+    fn times(&mut self, id: u32) -> Option<Times> {
+        let (_, len) = self.peek(id, Kind::EVENT)?;
+        let e = record::Event::decode(self.page.get(..len)?).ok()?;
+        Some(times_of(&e, &self.here))
+    }
+
+    // Alarms.
+
+    fn coming(&mut self) -> Option<query::Alarm> {
+        let epoch = self.store.epoch();
+        if self.next.is_none_or(|n| n.0 != epoch) {
+            let mut ringing = Ringing::new(self.rung, self.now + ALARM_DAYS * DAY, self.here);
+            let mut next: Option<query::Alarm> = None;
+            loop {
+                match finish(ringing.step(&mut self.store, &mut self.read[..])) {
+                    Ok(Step::Item(a)) => next = Some(next.map_or(a, |n| n.min(a))),
+                    Ok(Step::More) => {}
+                    Ok(Step::Done | Step::Stale) => break,
+                    Err(e) => {
+                        self.problem = Some(e);
+                        break;
+                    }
+                }
+            }
+            if let Some(k) = self.kept.after(&self.store, self.rung).next() {
+                let kept = query::Alarm { at: k.at, start: k.at, id: k.id, day: 0 };
+                next = Some(next.map_or(kept, |n| n.min(kept)));
+            }
+            self.next = Some((epoch, next));
+        }
+        let next = self.next.and_then(|n| n.1);
+        match (next, self.snoozed) {
+            (Some(a), Some(b)) => Some(if b.at <= a.at { b } else { a }),
+            (a, b) => a.or(b),
+        }
+    }
+
+    fn rings(&mut self) -> bool {
+        let Some(a) = self.coming().filter(|a| a.at <= self.now) else { return false };
+        if self.snoozed == Some(a) {
+            self.snoozed = None;
+        } else {
+            (self.rung, self.next) = (a.at, None);
+        }
+        self.ringing = Some(a);
+        true
+    }
+
+    fn alarm(&mut self) -> Option<Alarm> {
+        self.settle();
+        let a = match self.ringing {
+            Some(a) => a,
+            None => self.coming()?,
+        };
+        let mut out = Alarm { at: DateTime::at(moment(self.here.to_local(a.at))), ..Alarm::default() };
+        match finish(self.store.peek(a.id, &mut self.page)) {
+            Ok((meta, c, _)) if meta.kind == Kind::TASK => {
+                let t = record::Task::decode(c).ok()?;
+                (out.title, out.note) = (t.title.into(), t.notes.into());
+            }
+            Ok((_, c, _)) => {
+                let e = record::Event::decode(c).ok()?;
+                (out.title, out.note) = (e.title.into(), if e.place.is_empty() { e.notes } else { e.place }.into());
+                if a.start != a.at {
+                    let start = moment(self.here.to_local(a.start));
+                    out.more = text!("{} {}", self.words.starts_at, clock(start.minute));
+                }
+            }
+            Err(_) => out.title = self.words.private_note.into(),
+        }
+        Some(out)
+    }
+
+    // Contacts.
+
+    /// The contact, and its mesh address.
+    fn contact(&mut self, id: u32) -> Option<(Contact, Str<72>)> {
+        let (meta, len) = self.peek(id, Kind::CONTACT)?;
+        let c = record::Contact::decode(self.page.get(..len)?).ok()?;
+        let mesh = c.reach.iter().find(|r| r.kind == ReachKind::Mesh).map_or("", |r| r.value);
+        let contact = Contact {
+            name: full_name(c.given, c.family, c.company),
+            birthday: c.birthday.map(|b| (b.month, b.day)),
+            star: c.star,
+            category: meta.category.checked_sub(1),
+            chat: None,
+            heard: None,
+        };
+        Some((contact, mesh.into()))
+    }
+
+    fn find_contacts(&mut self) {
+        self.settle();
+        let filter = self.filter(Record::Contact);
+        if self.contacts.made == Some((self.store.epoch(), filter)) && self.looked == Some(self.look_up) {
+            return;
+        }
+        // The list is made again even if only the look-up is new: `hand-pim`
+        // looks up in a `List`, and that borrows the memory for the ids.
+        let mut list = List::new(self.contacts.ids, filter, Order::Name);
+        while !matches!(list.step(&self.store), Step::Done) {}
+        let (query, mut at) = (Query::new(&self.look_up), 0);
+        self.found_len = 0;
+        loop {
+            match list.look_up(&self.store, &query, &mut at) {
+                Step::Item(i) => {
+                    let Some(to) = self.found.get_mut(self.found_len) else { break };
+                    *to = i as u16;
+                    self.found_len += 1;
+                }
+                Step::More => {}
+                Step::Done | Step::Stale => break,
+            }
+        }
+        self.contacts.len = list.ids().len();
+        self.contacts.made = Some((self.store.epoch(), filter));
+        self.looked = Some(self.look_up);
+    }
+
+    // Notes.
+
+    fn note_head(&mut self, id: u32) -> Option<NoteHead> {
+        if let Some((meta, len)) = self.peek(id, Kind::NOTE) {
+            let (title, preview) = note_lines(record::Note::decode(self.page.get(..len)?).ok()?.text);
+            return Some(NoteHead { title, preview, ..self.head_of(&meta) });
+        }
+        // A locked one: that it exists is no secret.
+        let meta = finish(self.store.meta(id)).ok()?;
+        (meta.private && !meta.deleted && meta.kind == Kind::NOTE).then(|| self.head_of(&meta))
+    }
+
+    fn head_of(&self, m: &store::Meta) -> NoteHead {
+        let (changed, category) = (moment(self.here.to_local(m.modified.into())), self.category(m.category));
+        NoteHead { id: m.id, changed, private: m.private, category, ..NoteHead::default() }
+    }
+
+    // Tasks.
+
+    fn task(&mut self, id: u32) -> Option<Task> {
+        let (meta, len) = self.peek(id, Kind::TASK)?;
+        let t = record::Task::decode(self.page.get(..len)?).ok()?;
+        Some(Task {
+            id,
+            title: t.title.into(),
+            due: t.due,
+            priority: t.priority,
+            done: t.done.is_some(),
+            repeat: repeat_of(t.rule.as_ref(), t.due.unwrap_or_default()),
+            remind: t.remind.map(|r| moment(r).minute),
+            category: meta.category.checked_sub(1),
+        })
+    }
+
+    fn refresh_tasks(&mut self) {
+        self.settle();
+        let marked = if self.show_done { None } else { Some(false) };
+        let filter = Filter { marked, ..self.filter(Record::Task) };
+        self.tasks.refresh(&self.store, filter, Order::Due);
+    }
+
+    // Search.
+
+    /// Looks through up to `sectors`. True if something was found or the end
+    /// is reached.
+    fn search_on(&mut self, sectors: usize) -> bool {
+        let mut left = sectors;
+        let mut news = false;
+        while let Some(find) = self.search.find.as_mut().filter(|_| left > 0) {
+            match finish(find.step(&mut self.store)) {
+                Ok(Step::Item(h)) => {
+                    let s = &mut self.search;
+                    let known = s.hits[..s.len].iter().any(|k| k.id == h.id);
+                    let shown = matches!(h.kind, Kind::EVENT | Kind::CONTACT | Kind::TASK | Kind::NOTE);
+                    // Names and titles go before other words.
+                    let at = if h.in_title { s.hits[..s.len].partition_point(|k| k.in_title) } else { s.len };
+                    if !known && shown && at < HITS {
+                        s.len = (s.len + 1).min(HITS);
+                        s.hits.copy_within(at..s.len - 1, at + 1);
+                        s.hits[at] = h;
+                        news = true;
+                    }
+                }
+                Ok(Step::More) => left -= 1,
+                Ok(Step::Done | Step::Stale) | Err(_) => {
+                    self.search.find = None;
+                    news = true;
+                }
+            }
+        }
+        news
+    }
+
+    fn describe(&mut self, h: query::Hit) -> Option<Hit> {
+        let id = h.id;
+        let (kind, title, detail): (_, Str<32>, Str<40>) = match h.kind {
+            Kind::EVENT => {
+                let t = self.times(id)?;
+                let (_, len) = self.peek(id, h.kind)?;
+                let e = record::Event::decode(self.page.get(..len)?).ok()?;
+                let day = self.words.day(t.day);
+                let detail = if t.all_day { day.as_str().into() } else { text!("{day}, {}", clock(t.from)) };
+                (HitKind::Event, e.title.into(), detail)
+            }
+            Kind::CONTACT => {
+                let (_, len) = self.peek(id, h.kind)?;
+                let c = record::Contact::decode(self.page.get(..len)?).ok()?;
+                let reach = c.reach.iter().next().map_or("", |r| r.value);
+                (HitKind::Contact, full_name(c.given, c.family, c.company).as_str().into(), reach.into())
+            }
+            Kind::TASK => {
+                let t = self.task(id)?;
+                let due = t.due.map_or(Str::new(), |d| self.words.day(d));
+                (HitKind::Task, t.title.as_str().into(), due.as_str().into())
+            }
+            Kind::NOTE => {
+                let n = self.note_head(id)?;
+                (HitKind::Note, n.title.as_str().into(), n.preview.as_str().into())
+            }
+            _ => return None,
+        };
+        Some(Hit { kind, id, title, detail })
+    }
+}
+
+/// The days that an occurrence touches, as entries.
+fn entries(o: &Occurrence, first: Day, here: &ZoneRule, mut put: impl FnMut(Entry)) {
+    let (start, end) = (moment(here.to_local(o.start)), here.to_local(o.end.max(o.start)));
+    // What ends at midnight is not on the day after.
+    let last = if end.secs == 0 && o.end > o.start { end.day - 1 } else { end.day };
+    for day in start.day.max(first)..=last.min(first + SPAN - 1) {
+        let from = if day == start.day && o.timed { start.minute } else { 0 };
+        let to = if day == end.day && o.timed { moment(end).minute } else { 1440 };
+        put(Entry { day: (day - first) as u16, timed: o.timed, from, id: o.id, to });
+    }
+}
+
+/// When an event is, on the owner's clock.
+fn times_of(e: &record::Event<'_>, here: &ZoneRule) -> Times {
+    let (start, end) = e.span(e.start.day, here);
+    let at = moment(here.to_local(start));
+    let odd = !e.other_rule.is_empty() || (e.rule.is_none() && e.repeats());
+    let repeat = if odd { Repeat::Other } else { repeat_of(e.rule.as_ref(), e.start.day) };
+    let alarm = e.alarms.as_slice().first().map(|a| u16::try_from(*a).unwrap_or(0));
+    // An all-day event keeps no hours: these are for when it gets some.
+    let (from, to) = if e.all_day {
+        (540, 600)
+    } else {
+        (at.minute, at.minute.saturating_add(u16::try_from((end - start) / 60).unwrap_or(u16::MAX)))
+    };
+    Times { day: at.day, from, to, all_day: e.all_day, repeat, alarm }
+}
+
+/// `e` at other times. What the choices cannot say stays as it is.
+fn at_times<'a>(e: &record::Event<'a>, t: &Times, zone: Zone, here: &ZoneRule) -> record::Event<'a> {
+    let old = times_of(e, here);
+    let mut new = *e;
+    if (t.day, t.from, t.to, t.all_day) != (old.day, old.from, old.to, old.all_day) {
+        if t.all_day {
+            let days = if e.all_day { e.length } else { DAY as u32 };
+            (new.all_day, new.length, new.start) = (true, days, Local { day: t.day, secs: 0 });
+        } else {
+            // An event from elsewhere stays in its zone.
+            new.zone = if e.all_day { zone } else { e.zone };
+            new.all_day = false;
+            new.start = new.zone.rule(here).to_local(here.to_utc(local(t.day, t.from)));
+            // Until after midnight.
+            let to = if t.to < t.from { t.to + 1440 } else { t.to };
+            new.length = u32::from(to - t.from) * 60;
+        }
+    }
+    if t.repeat != old.repeat {
+        (new.rule, new.other_rule, new.extra) = (rule_for(t.repeat), "", record::Exceptions::default());
+    } else if t.repeat != Repeat::Other {
+        // The rule follows the start to another day of the week or month.
+        new.rule = rule_for(t.repeat);
+    }
+    if t.alarm != old.alarm {
+        new.alarms = Alarms::default();
+        if let Some(a) = t.alarm {
+            new.alarms.add(a.into());
+        }
+    }
+    new
+}
+
+impl<F: NorFlash> Records for Organiser<'_, F> {
+    fn add(&mut self, what: Record, at: Moment) -> u32 {
+        let s = self.0.get_mut();
+        s.settle();
+        let start = s.zone.rule(&s.here).to_local(s.here.to_utc(local(at.day, at.minute)));
+        let event = record::Event { start, zone: s.zone, length: 3600, ..record::Event::default() };
+        let buf = &mut s.write[..];
+        let new = match what {
+            Record::Event => event.encode(buf),
+            Record::Contact => record::Contact::default().encode(buf),
+            Record::Task => record::Task::default().encode(buf),
+            Record::Note => record::Note::default().encode(buf),
+        };
+        let len = new.map_or(0, <[u8]>::len);
+        // What is added to a filtered list should show up in it.
+        let category = s.shown[what as usize].map_or(0, |i| i + 1);
+        s.add(Class { category, ..Class::new(kind_of(what)) }, len)
+    }
+    fn trash(&mut self, _: Record, id: u32) {
+        self.0.get_mut().trash(id);
+    }
+    fn restore(&mut self, _: Record, id: u32) {
+        self.0.get_mut().restore(id);
+    }
+    fn text(&mut self, f: Field, id: u32) -> Option<&mut dyn TextBuf> {
+        let s = self.0.get_mut();
+        let (kind, i) = place_of(f);
+        s.open(kind, id)?;
+        Some(s.sheet.pick(i))
+    }
+    fn category(&self, _: Record, i: usize) -> Option<Str<24>> {
+        self.0.borrow().names.get(i).copied().filter(|n| !n.is_empty())
+    }
+    fn show_category(&mut self, what: Record, i: Option<u8>) {
+        let s = self.0.get_mut();
+        s.shown[what as usize] = i;
+        if what == Record::Event {
+            s.spans.iter_mut().for_each(|s| s.epoch = None);
+        }
+    }
+    fn shown_category(&self, what: Record) -> Option<u8> {
+        self.0.borrow().shown[what as usize]
+    }
+}
+
+impl<F: NorFlash> Agenda for Organiser<'_, F> {
+    fn event(&self, day: Day, i: usize) -> Option<Event> {
+        let s = &mut *self.0.borrow_mut();
+        let Entry { timed, from, id, to, .. } = *s.span(day).on(day).get(i)?;
+        let shown = Event { id, from, to, all_day: !timed, ..Event::default() };
+        // `None` would mean the end of the day.
+        let Some((_, len)) = s.peek(id, Kind::EVENT) else { return Some(shown) };
+        let Ok(e) = record::Event::decode(s.page.get(..len)?) else { return Some(shown) };
+        Some(Event { title: e.title.into(), place: e.place.into(), note: e.notes.into(), ..shown })
+    }
+    fn parts(&self, day: Day) -> u8 {
+        let s = &mut *self.0.borrow_mut();
+        s.span(day).on(day).iter().fold(0, |bits, e| {
+            let taken = |a: u16, b: u16| u8::from(e.from < b && e.to.max(e.from + 1) > a);
+            bits | if e.timed { taken(0, 720) | taken(720, 1020) << 1 | taken(1020, 1440) << 2 } else { 1 }
+        })
+    }
+    fn next_busy(&self, day: Day) -> Option<Day> {
+        self.0.borrow_mut().next_busy(day)
+    }
+    fn last_busy(&self, day: Day) -> Option<Day> {
+        self.0.borrow_mut().last_busy(day)
+    }
+    fn times(&self, id: u32) -> Option<Times> {
+        self.0.borrow_mut().times(id)
+    }
+    fn set_times(&mut self, id: u32, t: Times) {
+        let s = self.0.get_mut();
+        let (zone, here) = (s.zone, s.here);
+        s.change(id, |old, buf| Ok(at_times(&record::Event::decode(old)?, &t, zone, &here).encode(buf)?.len()));
+    }
+    fn alarm(&self) -> Option<Alarm> {
+        self.0.borrow_mut().alarm()
+    }
+    fn snooze(&mut self, minutes: u16) {
+        let s = self.0.get_mut();
+        if let Some(a) = s.ringing.take() {
+            s.snoozed = Some(query::Alarm { at: s.now + i64::from(minutes) * 60, ..a });
+        }
+    }
+    fn stop_alarm(&mut self) {
+        self.0.get_mut().ringing = None;
+    }
+}
+
+impl<F: NorFlash> Contacts for Organiser<'_, F> {
+    fn look_up(&mut self, what: &str) {
+        self.0.get_mut().look_up = what.into();
+    }
+    fn contacts(&self) -> usize {
+        let s = &mut *self.0.borrow_mut();
+        s.find_contacts();
+        s.found_len
+    }
+    fn contact_row(&self, i: usize) -> Option<ContactRow> {
+        let s = &mut *self.0.borrow_mut();
+        s.find_contacts();
+        let at = *s.found.get(..s.found_len)?.get(i)?;
+        let id = *s.contacts.all().get(usize::from(at))?;
+        let Some((_, len)) = s.peek(id, Kind::CONTACT) else {
+            return Some(ContactRow { id, name: s.words.private_note.into(), reach: "–".into() });
+        };
+        let c = record::Contact::decode(s.page.get(..len)?).ok()?;
+        let has = |k| c.reach.iter().find(|r| r.kind == k).map(|r| r.value);
+        let reach = match has(ReachKind::Mesh) {
+            Some(_) => "",
+            None => has(ReachKind::Phone).or_else(|| has(ReachKind::Email)).unwrap_or("–"),
+        };
+        Some(ContactRow { id, name: sort_name(c.given, c.family, c.company), reach: reach.into() })
+    }
+    fn contact(&self, id: u32) -> Option<Contact> {
+        self.0.borrow_mut().contact(id).map(|c| c.0)
+    }
+    fn set_contact(&mut self, id: u32, new: &Contact) {
+        let s = self.0.get_mut();
+        s.change(id, |old, buf| {
+            let c = record::Contact::decode(old)?;
+            let year = c.birthday.map_or(0, |b| b.year);
+            let birthday = new.birthday.map(|(month, day)| Birthday { year, month, day });
+            Ok(record::Contact { star: new.star, birthday, ..c }.encode(buf)?.len())
+        });
+        s.set_category(id, new.category);
+    }
+}
+
+impl<F: NorFlash> Tasks for Organiser<'_, F> {
+    fn tasks(&self) -> usize {
+        let s = &mut *self.0.borrow_mut();
+        s.refresh_tasks();
+        s.tasks.len
+    }
+    fn task_row(&self, i: usize) -> Option<Task> {
+        let s = &mut *self.0.borrow_mut();
+        s.refresh_tasks();
+        let id = *s.tasks.all().get(i)?;
+        s.task(id).or_else(|| Some(Task { id, title: s.words.private_note.into(), ..Task::default() }))
+    }
+    fn task(&self, id: u32) -> Option<Task> {
+        self.0.borrow_mut().task(id)
+    }
+    fn set_task(&mut self, id: u32, t: &Task) {
+        let s = self.0.get_mut();
+        let (now, today) = (s.writer.now, s.here.to_local(s.now).day);
+        s.change(id, |old, buf| {
+            let old = record::Task::decode(old)?;
+            let remind = t.remind.map(|m| local(t.due.unwrap_or(today), m));
+            let mut new = record::Task { priority: t.priority, due: t.due, remind, ..old };
+            if t.repeat != repeat_of(old.rule.as_ref(), old.due.unwrap_or_default()) {
+                new.rule = rule_for(t.repeat);
+            }
+            match (t.done, old.done) {
+                // One that repeats moves on to its next day.
+                (true, None) => new = new.ticked(now, today),
+                (false, Some(_)) => new.done = None,
+                _ => {}
+            }
+            Ok(new.encode(buf)?.len())
+        });
+        s.set_category(id, t.category);
+    }
+    fn show_done(&mut self, show: bool) {
+        self.0.get_mut().show_done = show;
+    }
+    fn shows_done(&self) -> bool {
+        self.0.borrow().show_done
+    }
+}
+
+impl<F: NorFlash> Notes for Organiser<'_, F> {
+    fn notes(&self) -> usize {
+        let s = &mut *self.0.borrow_mut();
+        s.settle();
+        let filter = s.filter(Record::Note);
+        s.notes.refresh(&s.store, filter, Order::Newest);
+        s.notes.len
+    }
+    fn note(&self, i: usize) -> Option<NoteHead> {
+        self.notes();
+        let s = &mut *self.0.borrow_mut();
+        let id = *s.notes.all().get(i)?;
+        s.note_head(id)
+    }
+    fn note_head(&self, id: u32) -> Option<NoteHead> {
+        let s = &mut *self.0.borrow_mut();
+        if !s.open.is_some_and(|o| o.id == id && o.kind == Kind::NOTE) {
+            return s.note_head(id);
+        }
+        // The page being written asks for this at each letter, which must not
+        // send each letter to flash.
+        let meta = finish(s.store.meta(id)).ok()?;
+        let (title, preview) = note_lines(s.sheet.get(0));
+        Some(NoteHead { title, preview, ..s.head_of(&meta) })
+    }
+    fn set_private(&mut self, id: u32, on: bool) -> bool {
+        let s = self.0.get_mut();
+        if s.store.is_locked() {
+            return false;
+        }
+        s.settle();
+        let done = (|| {
+            let (meta, content) = finish(s.store.read(id, s.read))?;
+            finish(s.store.put(id, Class { private: on, ..class_of(&meta) }, content, &mut s.writer))
+        })();
+        if let Some(o) = s.open.as_mut().filter(|o| o.id == id && done.is_ok()) {
+            o.private = on;
+        }
+        s.note(done).is_some()
+    }
+    fn set_note_category(&mut self, id: u32, i: Option<u8>) {
+        self.0.get_mut().set_category(id, i);
+    }
+    fn note_text(&mut self, id: u32) -> Option<&mut dyn TextBuf> {
+        let s = self.0.get_mut();
+        s.open(Kind::NOTE, id)?;
+        Some(s.sheet.pick(0))
+    }
+    fn add_note(&mut self) -> u32 {
+        self.add(Record::Note, Moment::default())
+    }
+    fn copy_note(&mut self, id: u32) -> Option<u32> {
+        let s = self.0.get_mut();
+        s.settle();
+        let (meta, content) = finish(s.store.read(id, s.read)).ok()?;
+        // Without the name that other programs know it by, or they would take
+        // both for one.
+        let text = record::Note::decode(content).ok()?.text;
+        let len = record::Note { text, uid: "" }.encode(&mut s.write[..]).ok()?.len();
+        Some(s.add(class_of(&meta), len)).filter(|id| *id != 0)
+    }
+    fn trash_note(&mut self, id: u32) {
+        self.0.get_mut().trash(id);
+    }
+    fn restore_note(&mut self, id: u32) {
+        self.0.get_mut().restore(id);
+    }
+}
+
+impl<F: NorFlash> Finder for Organiser<'_, F> {
+    fn find(&self, what: &str, hit: &mut dyn FnMut(Hit)) {
+        let s = &mut *self.0.borrow_mut();
+        s.settle();
+        if s.search.what != what {
+            s.search.what = what.into();
+            s.search.len = 0;
+            s.search.find = (!what.is_empty()).then(|| Find::new(Query::new(what)));
+            s.search_on(EAGER);
+        }
+        for kind in [Kind::CONTACT, Kind::EVENT, Kind::TASK, Kind::NOTE] {
+            for i in 0..s.search.len {
+                let h = s.search.hits[i];
+                if h.kind == kind
+                    && let Some(h) = s.describe(h)
+                {
+                    hit(h);
+                }
+            }
+        }
+    }
+}

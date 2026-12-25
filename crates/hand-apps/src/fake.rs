@@ -4,11 +4,13 @@
 
 mod comms;
 mod media;
+mod nav;
 mod pim;
 mod tools;
 
 use crate::services::*;
-use hand_ui::{Key, Str, TextBuf, text};
+use hand_ui::font::{TERM5, TERM6};
+use hand_ui::{Canvas, Ink, Key, Rect, Str, TextBuf, text};
 
 /// A note and what the list needs to know about it.
 #[derive(Clone, Copy)]
@@ -47,11 +49,17 @@ pub struct Fake {
     pub snoozed: u16,
     /// What was typed into the terminal's last line.
     pub typed: Str<96>,
+    pub link: Link,
+    host: Str<24>,
+    wide: bool,
+    /// Rows that the terminal was scrolled back.
+    pub scrolled: i32,
     notes: [Option<Note>; NOTES],
     pub pim: pim::Pim,
     pub comms: comms::Comms,
     pub tools: tools::Tools,
     pub media: media::Media,
+    pub nav: nav::Nav,
 }
 
 /// Title and text, day of December and minute, category, private.
@@ -139,11 +147,9 @@ impl Fake {
             t.timer.left = t.timer.left.saturating_sub(seconds);
             t.timer.running = t.timer.left > 0;
         }
-        if t.tries == 0 {
-            t.wait = t.wait.saturating_sub(seconds);
-            if t.wait == 0 {
-                (t.tries, t.wait) = (1, 30);
-            }
+        t.tries.wait = t.tries.wait.saturating_sub(seconds);
+        if let Some(t) = self.nav.trip.as_mut().filter(|t| !t.paused) {
+            t.seconds += seconds;
         }
         if let Some(track) = self.media.track.as_mut().filter(|t| !t.paused) {
             track.at = (track.at + seconds).min(track.length);
@@ -200,11 +206,16 @@ impl Fake {
             joined: (0, Str::new()),
             snoozed: 0,
             typed: Str::new(),
+            link: Link::Open,
+            host: Str::new(),
+            wide: false,
+            scrolled: 0,
             notes,
             pim: pim::Pim::new(),
             comms: comms::Comms::new(),
             tools: tools::Tools::new(),
             media: media::Media::new(),
+            nav: nav::Nav::new(),
         }
     }
 
@@ -215,7 +226,9 @@ impl Fake {
     }
 
     fn shown(&self) -> impl Iterator<Item = (usize, &Note)> {
-        self.notes.iter().enumerate().filter_map(|(i, n)| Some((i, n.as_ref()?))).filter(|(_, n)| !n.trashed)
+        let shown = self.shown_category(Record::Note).and_then(|i| self.category(Record::Note, i.into()));
+        let all = self.notes.iter().enumerate().filter_map(|(i, n)| Some((i, n.as_ref()?)));
+        all.filter(move |(_, n)| !n.trashed && shown.is_none_or(|c| c == n.category))
     }
 
     fn note_mut(&mut self, id: u32) -> Option<&mut Note> {
@@ -348,7 +361,10 @@ impl Notes for Fake {
         self.shown().count()
     }
     fn note(&self, i: usize) -> Option<NoteHead> {
-        let (id, n) = self.shown().nth(i)?;
+        self.note_head(self.shown().nth(i)?.0 as u32)
+    }
+    fn note_head(&self, id: u32) -> Option<NoteHead> {
+        let n = self.notes.get(id as usize)?.as_ref()?;
         let (title, rest) = n.text.split_once('\n').unwrap_or((n.text.as_str(), ""));
         let mut preview = Str::new();
         for word in rest.split_whitespace() {
@@ -358,13 +374,26 @@ impl Notes for Fake {
         let hidden = n.private && !self.is_open(Lock::Notes);
         let title = if hidden { "" } else { title };
         Some(NoteHead {
-            id: id as u32,
+            id,
             title: title.into(),
             preview: if hidden { Str::new() } else { preview },
             changed: n.changed,
             private: n.private,
             category: n.category,
         })
+    }
+    fn set_private(&mut self, id: u32, on: bool) -> bool {
+        let may = self.has_pin() && self.is_open(Lock::Notes);
+        if let Some(n) = self.note_mut(id).filter(|_| may) {
+            n.private = on;
+        }
+        may
+    }
+    fn set_note_category(&mut self, id: u32, i: Option<u8>) {
+        let name = i.and_then(|i| self.category(Record::Note, i.into())).unwrap_or_default();
+        if let Some(n) = self.note_mut(id) {
+            n.category = name;
+        }
     }
     fn note_text(&mut self, id: u32) -> Option<&mut dyn TextBuf> {
         self.note_mut(id).map(|n| &mut n.text as &mut dyn TextBuf)
@@ -406,19 +435,118 @@ impl Finder for Fake {
     }
 }
 
-impl Console for Fake {
-    fn name(&self) -> Str<32> {
-        "pi@attic".into()
-    }
-    fn line(&self, i: usize) -> Str<96> {
-        let mut s: Str<96> = CONSOLE.get(i).copied().unwrap_or("").into();
-        if i + 1 == CONSOLE.len() {
-            s.push_str(&self.typed);
+/// The picture of `51-terminal-wide`.
+const HTOP: [&str; 14] = [
+    "  CPU[||||||||                 21.4%]  Tasks: 48, 91 thr; 1 run",
+    "  Mem[|||||||||||||||     312M/924M]  Load average: 0.08 0.05",
+    "  Swp[|                    2M/100M]  Uptime: 12 days, 03:18:44",
+    "",
+    "  PID USER   PRI  NI  VIRT   RES S CPU% MEM%   TIME+  Command",
+    " 1893 pi      20   0 41200 18024 S  6.0  1.9  1:04.12 meshlog",
+    "  612 root    20   0 14220  6100 S  2.0  0.6  9:41.80 wpa_suppl",
+    " 2207 pi      20   0  8120  3204 R  1.3  0.3  0:00.41 htop",
+    "  701 root    20   0 28110  9020 S  0.7  1.0  4:12.03 python3 w",
+    "  398 root    20   0 18330  7224 S  0.0  0.8  0:21.55 systemd-j",
+    "  645 avahi   20   0  6110  2901 S  0.0  0.3  0:58.17 avahi-dae",
+    "  731 root    20   0 12004  5510 S  0.0  0.6  0:01.92 sshd",
+    " 2188 pi      20   0 12330  4412 S  0.0  0.5  0:00.08 sshd: pi@",
+    "    1 root    20   0 33020  8100 S  0.0  0.9  0:14.36 init",
+];
+const HTOP_KEYS: [&str; 9] = ["Help", "Setup", "Search", "Filter", "Tree", "Sort", "Nice-", "Nice+", "Kill"];
+
+fn draw_htop(c: &mut Canvas<'_>, y: i32) {
+    for (i, line) in HTOP.iter().enumerate() {
+        let y = y + 10 * i as i32;
+        let end = line.len().min(64);
+        c.text(0, y, &line[..end], &TERM5, Ink::Black);
+        if i == 4 || i == 5 {
+            c.invert(Rect::new(0, y - 1, 320, 10));
         }
-        s
     }
-    fn cursor(&self) -> (usize, usize) {
-        (12 + self.typed.chars().count(), CONSOLE.len() - 1)
+    let mut x = 0;
+    for (i, word) in HTOP_KEYS.iter().enumerate() {
+        x = c.text(x, 228, &text!("F{}", i + 1) as &Str<4>, &TERM5, Ink::Black);
+        let w = 5 * word.len() as i32;
+        c.fill(Rect::new(x, 226, w, 12), Ink::Black);
+        x = c.text(x, 228, word, &TERM5, Ink::White);
+    }
+}
+
+impl Console for Fake {
+    fn host(&self, i: usize) -> Option<Host> {
+        use HostState::{Known, New, Plain};
+        const ALL: [(&str, &str, HostState); 6] = [
+            ("attic", "pi@192.168.4.10 · key “handos”", Known),
+            ("build", "me@build.example.org:2222", Known),
+            ("nas", "admin@192.168.4.2 · password", Known),
+            ("ridge-gw", "root@10.8.0.5 · via attic", New),
+            ("USB serial", "115200 8N1", Plain),
+            ("This device", "HandOS shell", Plain),
+        ];
+        let (name, detail, state) = *ALL.get(i)?;
+        Some(Host { name: name.into(), detail: detail.into(), state })
+    }
+    fn connect(&mut self, i: usize) {
+        let Some(h) = self.host(i) else { return };
+        self.host = h.name;
+        self.link = match h.state {
+            HostState::New => {
+                Link::NewKey { kind: "ED25519".into(), print: "q7Yw2mXc0PZ5tB9dLkVhR1sGf8uNa3JeTi6WoQx4EbK".into() }
+            }
+            _ if h.name == "nas" => Link::Password,
+            _ => Link::Open,
+        };
+    }
+    fn link(&self) -> Link {
+        self.link
+    }
+    fn trust_key(&mut self) {
+        self.link = Link::Open;
+    }
+    fn replace_key(&mut self, typed: &str) -> bool {
+        let same = matches!(&self.link, Link::ChangedKey { print, .. } if typed.len() == 6 && print.ends_with(typed));
+        if same {
+            self.link = Link::Open;
+        }
+        same
+    }
+    fn answer_host(&mut self, _: &str) {
+        self.link = Link::Open;
+    }
+    fn disconnect(&mut self) {
+        self.link = Link::Closed(Str::new());
+    }
+    fn name(&self) -> Str<32> {
+        match self.link {
+            Link::Open if self.wide => "pi@attic: htop".into(),
+            Link::Open => "pi@attic".into(),
+            _ => self.host.as_str().into(),
+        }
+    }
+    fn set_wide(&mut self, wide: bool) {
+        self.wide = wide;
+    }
+    fn console_size(&self) -> (usize, usize) {
+        if self.wide { (64, 27) } else { (40, 21) }
+    }
+    fn draw_console(&self, c: &mut Canvas<'_>, y: i32) {
+        if self.wide {
+            return draw_htop(c, y + 2);
+        }
+        for (i, line) in CONSOLE.iter().enumerate() {
+            let end = c.text(0, y + 12 * i as i32, line, &TERM6, Ink::Black);
+            if i + 1 == CONSOLE.len() {
+                let end = c.text(end, y + 12 * i as i32, &self.typed, &TERM6, Ink::Black);
+                c.fill(Rect::new(end, y + 12 * i as i32, 6, 12), Ink::Black);
+            }
+        }
+    }
+    fn paste_console(&mut self, text: &str) -> bool {
+        self.typed.push_str(text);
+        true
+    }
+    fn scroll_console(&mut self, rows: i32) {
+        self.scrolled += rows;
     }
     fn type_key(&mut self, k: Key) {
         match k {

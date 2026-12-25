@@ -1,13 +1,13 @@
 //! The window: the mouse is a finger, the PC's keyboard the device's.
 
-use hand_apps::fake::Fake;
-use hand_apps::{Notice, Shell};
+use hand_apps::{Id, Notice};
+use hand_sim::machine::{Machine, Sim};
 use hand_sim::{pixels, save_png};
 use hand_ui::tokens::screen::{HEIGHT, WIDTH};
-use hand_ui::{Key, Panel, Point, Switch, WORDS};
+use hand_ui::{Key, Point, Switch};
 use minifb::{Key as Pc, MouseButton, MouseMode, Window, WindowOptions};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// Paper and ink of the panel.
 const PAPER: u32 = 0x00E6_E4DD;
@@ -62,50 +62,48 @@ fn notice(k: Pc) -> Option<Notice> {
     })
 }
 
-pub fn run(scale: u32, night: bool) -> Result<(), String> {
+pub fn run<S: Machine>(mut sim: Sim<S>, scale: u32) -> Result<(), String> {
     let scale = scale.clamp(1, 8) as usize;
     let (w, h) = (WIDTH as usize * scale, HEIGHT as usize * scale);
     let mut win = Window::new("HandOS", w, h, WindowOptions::default()).map_err(|e| e.to_string())?;
     win.set_target_fps(60);
 
     let start = Instant::now();
-    let mut tenth = 0;
-    let mut sys = Fake::new();
-    sys.flags[0] = night;
-    let mut shell = Shell::new(&mut sys, 0);
-    let mut frame = [0u32; WORDS];
+    let first = sim.stage.now;
     let mut screen = vec![PAPER; w * h];
     // Where the finger went down, for the mirrored second one.
     let mut origin: Option<Point> = None;
     let mut fingers: Vec<Point> = Vec::new();
-    let mut minute = Duration::from_secs(60);
     let mut pictures = 0;
 
     while win.is_open() {
-        let now = start.elapsed().as_millis() as u64;
-        if shell.screen() == hand_apps::Id::Boot {
-            sys.started = (now / 15).min(100) as u8;
-            shell.notify(&mut sys, if now > 1500 { Notice::Started } else { Notice::Changed }, now);
+        let now = first + start.elapsed().as_millis() as u64;
+        sim.stage.now = now;
+        let s = &mut sim.stage;
+        if s.shell.screen() == Id::Boot {
+            let since = now - first;
+            s.sys.fake().started = (since / 15).min(100) as u8;
+            s.shell.notify(&mut s.sys, if since > 1500 { Notice::Started } else { Notice::Changed }, now);
         }
         for k in win.get_keys_released() {
-            if let Some(s) = switch(k) {
-                shell.switch(&mut sys, s, false, now);
+            if let Some(cap) = switch(k) {
+                s.shell.switch(&mut s.sys, cap, false, now);
             }
         }
         for k in win.get_keys_pressed(minifb::KeyRepeat::No) {
-            if let Some(s) = switch(k) {
-                shell.switch(&mut sys, s, true, now);
+            if let Some(cap) = switch(k) {
+                s.shell.switch(&mut s.sys, cap, true, now);
             } else if let Some(n) = notice(k) {
-                shell.notify(&mut sys, n, now);
+                s.shell.notify(&mut s.sys, n, now);
             } else if k == Pc::F9 {
                 pictures += 1;
                 let path = PathBuf::from(format!("hand-sim-{pictures}.png"));
-                save_png(&frame, 1, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+                save_png(s.frame(), 1, &path).map_err(|e| format!("{}: {e}", path.display()))?;
             }
         }
         for k in win.get_keys_pressed(minifb::KeyRepeat::Yes) {
             if let Some(k) = shortcut(k) {
-                shell.press(&mut sys, k.into(), now);
+                s.shell.press(&mut s.sys, k.into(), now);
             }
         }
 
@@ -123,23 +121,16 @@ pub fn run(scale: u32, night: bool) -> Result<(), String> {
             origin = None;
         }
         if touch != fingers {
-            shell.touch(&mut sys, &touch, now);
+            s.shell.touch(&mut s.sys, &touch, now);
             fingers = touch;
         }
 
-        sys.pass((now / 100 - tenth) as u32);
-        tenth = now / 100;
-        if start.elapsed() >= minute {
-            minute += Duration::from_secs(60);
-            sys.now.minute = (sys.now.minute + 1) % 60;
-            sys.now.hour = (sys.now.hour + u8::from(sys.now.minute == 0)) % 24;
-            shell.notify(&mut sys, Notice::Minute, now);
+        if s.shell.due().is_some_and(|t| now >= t) {
+            s.shell.tick(&mut s.sys, now);
         }
-        if shell.due().is_some_and(|t| now >= t) {
-            shell.tick(&mut sys, now);
-        }
-        if shell.take_dirty() {
-            shell.draw(&mut sys, &mut Panel(&mut frame), now);
+        sim.beat();
+        if sim.stage.shell.take_dirty() {
+            let frame = *sim.stage.frame();
             let white: Vec<bool> = pixels(&frame).collect();
             for (i, p) in screen.iter_mut().enumerate() {
                 let at = i / w / scale * WIDTH as usize + i % w / scale;

@@ -686,6 +686,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-about"
+version = "0.1.0"
+dependencies = [
+ "hand-ui",
+]
+
+[[package]]
 name = "hand-apps"
 version = "0.1.0"
 dependencies = [
@@ -879,11 +886,14 @@ dependencies = [
  "embedded-storage-async",
  "hand-apps",
  "hand-map",
+ "hand-meshcore",
  "hand-pim",
  "hand-system",
+ "hand-term",
  "hand-ui",
  "minifb",
  "png",
+ "pty-process",
 ]
 
 [[package]]
@@ -932,9 +942,13 @@ dependencies = [
  "embedded-storage-async",
  "hand-apps",
  "hand-map",
+ "hand-meshcore",
  "hand-pim",
+ "hand-recorder",
  "hand-sim",
+ "hand-term",
  "hand-ui",
+ "hand-vault",
  "zeroize",
 ]
 
@@ -1455,6 +1469,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3e36c2f31e0a47f9280fb347ef5e461ffcd2c52dd520d8e216b52f93b0b0d7d6"
 dependencies = [
  "thiserror",
+]
+
+[[package]]
+name = "pty-process"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5f0cff49b5194f464ce14bfaef7d6dba180889934e9bfa37ca5f2528ea515c0b"
+dependencies = [
+ "rustix 1.1.7",
 ]
 
 [[package]]
@@ -2244,11 +2267,16 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ed25519-dalek",
  "flate2",
+ "getrandom",
  "hand-map",
+ "hand-update",
  "osmpbf",
  "png",
  "rayon",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

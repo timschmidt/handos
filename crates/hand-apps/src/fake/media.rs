@@ -112,7 +112,7 @@ impl Media {
             let i = i as i32;
             *l = (6 + wave(i, 14, 30) + wave(i * 5, 9, 14)) as u8;
         }
-        let (name, format) = ("Hut meeting 24 Dec".into(), "Opus 24 kbit/s".into());
+        let (name, format) = ("Hut meeting 24 Dec".into(), "FLAC 16 kHz".into());
         self.recording = Some(Recording { name, format, seconds: 258, paused: false, levels, marks: 2 });
     }
 }
@@ -182,7 +182,7 @@ impl Recorder for Fake {
         }
     }
     fn hours_left(&self) -> u32 {
-        41 * 24 + 3
+        303
     }
     fn takes(&self) -> usize {
         TAKES.len()

@@ -68,9 +68,20 @@ impl Calendar {
                 ui.c.fill(Rect::new(x + 14, y + 30, 4, 2), Ink::Black);
             }
         }
-        let y0 = CONTENT.y + 36;
+        let mut y0 = CONTENT.y + 36;
+        let mut nav = Nav::Stay;
+        // What lasts all day stands above the hours, two at most.
+        for e in (0..).map_while(|i| cx.sys.event(day, i)).filter(|e| e.all_day).take(2) {
+            let hit = ui.target(Rect::new(40, y0 - 1, 196, 17));
+            ui.c.text_right(36, y0 + 4, cx.s.all_day_short, &SMALL, Ink::Black);
+            draw_strip(ui, y0, &e, hit.focused && ui.focus_shown());
+            if hit.clicked {
+                nav = Nav::Go(Id::EventEdit, e.id);
+            }
+            y0 += 18;
+        }
         ui.c.hline(0, y0 - 1, CONTENT.w);
-        let events = || (0..).map_while(|i| cx.sys.event(day, i));
+        let events = || (0..).map_while(|i| cx.sys.event(day, i)).filter(|e| !e.all_day);
         let own = events().map(|e| i32::from(e.from) / 60).min().unwrap_or(9).min(9);
         let first = self.hour.unwrap_or(own);
         let at = |minutes: i32| y0 + ((minutes - 60 * first) * HOUR + 30).div_euclid(60);
@@ -80,7 +91,7 @@ impl Calendar {
             ui.c.dots(40, y, 196, Ink::Black);
         }
         let hours = Rect::new(0, y0, CONTENT.w, CONTENT.bottom() - y0);
-        let (mut nav, mut to) = (Nav::Stay, None);
+        let mut to = None;
         ui.clipped(hours, |ui| {
             for e in events() {
                 let (y, end) = (at(e.from.into()), at(i32::from(e.to).max(i32::from(e.from) + 30)));
@@ -177,7 +188,7 @@ impl Calendar {
             if ui.touched(Rect::new(0, y - 2, CONTENT.w, ROW_COMPACT)).clicked {
                 nav = Nav::Go(Id::EventEdit, e.id);
             }
-            ui.c.text(8, y + 5, &cx.clock(e.from), &SMALL_BOLD, Ink::Black);
+            ui.c.text(8, y + 5, &start(cx, &e), &SMALL_BOLD, Ink::Black);
             ui.c.text_fit(48 + wide, y + 4, 184 - wide, &e.title, &UI, Ink::Black);
             ui.c.dots(8, y + 22, 224, Ink::Black);
             y += ROW_COMPACT;
@@ -227,7 +238,7 @@ impl Calendar {
                         nav = Nav::Go(Id::EventEdit, e.id);
                     }
                 }
-                ui.c.text(8, y + 8, &cx.clock(e.from), &SMALL_BOLD, ink);
+                ui.c.text(8, y + 8, &start(cx, &e), &SMALL_BOLD, ink);
                 ui.c.text_fit(48 + wide, y + 7, 184 - wide, &e.title, &UI, ink);
                 (y, line) = (y + ROW_COMPACT, line + 1);
             }
@@ -248,10 +259,21 @@ impl Calendar {
 
     fn earlier(&mut self, cx: &Cx<'_>) {
         // A year of empty days is the end.
-        if let Some(d) = (1..366).map(|n| self.day - n).find(|d| cx.sys.parts(*d) != 0) {
+        if let Some(d) = cx.sys.last_busy(self.day) {
             self.go_to(d);
         }
     }
+}
+
+fn draw_strip(ui: &mut Ui<'_>, y: i32, e: &Event, on: bool) {
+    let r = Rect::new(40, y, 196, 16);
+    ui.c.card(r, 3, if on { 2 } else { 1 }, Ink::Black, Ink::White);
+    ui.c.text_fit(48, y + 4, 180, &e.title, &SMALL_BOLD, Ink::Black);
+}
+
+/// When an event starts, as a list has room for it.
+fn start(cx: &Cx<'_>, e: &Event) -> Str<8> {
+    if e.all_day { cx.s.all_day_short.into() } else { cx.clock(e.from) }
 }
 
 fn draw_event(ui: &mut Ui<'_>, r: Rect, e: &Event, on: bool) {

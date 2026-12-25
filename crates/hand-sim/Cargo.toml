@@ -18,5 +18,12 @@ window = ["dep:minifb"]
 [dependencies]
 hand-ui = { path = "../hand-ui" }
 hand-apps = { path = "../hand-apps" }
+hand-meshcore = { path = "../hand-meshcore" }
+hand-term = { path = "../hand-term" }
+pty-process = "0.5.4"
+hand-map = { path = "../hand-map" }
+hand-pim = { path = "../hand-pim" }
+hand-system = { path = "../hand-system" }
+embedded-storage-async = "0.4.1"
 png = "0.18"
 minifb = { version = "0.29", default-features = false, features = ["x11"], optional = true }

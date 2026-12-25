@@ -5,7 +5,10 @@
 mod window;
 
 use hand_apps::scenes::{SCENES, Stage};
-use hand_sim::{save_png, script};
+use hand_apps::services::Flag;
+use hand_sim::flash::Flash;
+use hand_sim::machine::{Machine, STORE, Sim, start};
+use hand_sim::{save_png, script, village};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -18,6 +21,13 @@ hand-sim --script 'tap 100 40; shot a.png'
                                       drive it without a window; the commands
                                       are listed in src/script.rs
 Options: --night, --scale N (window 2, pictures 1)
+  --store FILE     the real organiser, on this file; it is made if it is not
+                   there. Without it, everything is invented and forgotten.
+  --map FILE       with --store: this map instead of the made-up village; may
+                   be given several times
+  --shell          with --store: the terminal has a host, This PC, with your
+                   own shell. What is typed there, also by a script, happens.
+  --pc-clock       the PC's time instead of 24 December 2026, 10:41
 
 In the window the mouse is the finger; the right button adds a second one
 opposite the first, for pinching. Letters, space, Enter, Backspace and Shift
@@ -36,6 +46,10 @@ struct Options {
     out: Option<PathBuf>,
     all: Option<PathBuf>,
     script: Option<String>,
+    store: Option<PathBuf>,
+    maps: Vec<PathBuf>,
+    shell: bool,
+    pc_clock: bool,
     list: bool,
     help: bool,
 }
@@ -48,6 +62,10 @@ fn parse() -> Result<Options, String> {
         out: None,
         all: None,
         script: None,
+        store: None,
+        maps: Vec::new(),
+        shell: false,
+        pc_clock: false,
         list: false,
         help: false,
     };
@@ -61,6 +79,10 @@ fn parse() -> Result<Options, String> {
             "--out" => o.out = Some(value()?.into()),
             "--all" => o.all = Some(value()?.into()),
             "--script" => o.script = Some(value()?),
+            "--store" => o.store = Some(value()?.into()),
+            "--map" => o.maps.push(value()?.into()),
+            "--shell" => o.shell = true,
+            "--pc-clock" => o.pc_clock = true,
             "--list" => o.list = true,
             "--help" | "-h" => o.help = true,
             _ => return Err(format!("{a}: unknown option, see --help")),
@@ -89,17 +111,38 @@ fn run() -> Result<(), String> {
         }
     } else if let Some(name) = &o.screen {
         picture(name, o.out.clone().unwrap_or_else(|| format!("{name}.png").into()))?;
-    } else if let Some(text) = &o.script {
-        let mut s = Stage::new();
-        s.sys.flags[0] = o.night;
-        script::run(&mut s, text, o.scale.unwrap_or(1))?;
+    } else if let Some(path) = &o.store {
+        let flash = Flash::open(path, STORE).map_err(|e| format!("{}: {e}", path.display()))?;
+        let read = |p: &PathBuf| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+        let mut maps = o.maps.iter().map(read).collect::<Result<Vec<_>, _>>()?;
+        if maps.is_empty() {
+            maps.push(village::build());
+        }
+        let mut all = start(flash, maps)?;
+        if o.shell {
+            let program = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
+            all.1.allow_shell(&mut all.0, program);
+        }
+        play(Sim::new(all), &o)?;
     } else {
-        #[cfg(feature = "window")]
-        window::run(o.scale.unwrap_or(2), o.night)?;
-        #[cfg(not(feature = "window"))]
-        return Err("built without a window, see --help".into());
+        play(Sim::fake(), &o)?;
     }
     Ok(())
+}
+
+/// A script or a window.
+fn play<S: Machine>(mut sim: Sim<S>, o: &Options) -> Result<(), String> {
+    sim.stage.sys.set_flag(Flag::Night, o.night);
+    if o.pc_clock {
+        sim.use_pc_clock();
+    }
+    if let Some(text) = &o.script {
+        return script::run(&mut sim, text, o.scale.unwrap_or(1));
+    }
+    #[cfg(feature = "window")]
+    return window::run(sim, o.scale.unwrap_or(2));
+    #[cfg(not(feature = "window"))]
+    Err("built without a window, see --help".into())
 }
 
 fn main() -> ExitCode {

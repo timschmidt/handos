@@ -56,7 +56,7 @@ pub const LEVELS: usize = 56;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Recording {
     pub name: Str<48>,
-    /// "Opus 24 kbit/s"
+    /// "FLAC 16 kHz"
     pub format: Str<24>,
     pub seconds: u32,
     pub paused: bool,

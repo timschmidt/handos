@@ -431,7 +431,7 @@ def map_dl(c):
     c.rect(0, 162, W, BOT - 162, Wh)
     c.rect(0, 162, W, 2)
     c.text(8, 172, "Ferrow and the lake", "uib")
-    c.text(8, 189, "12 × 7 km, with paths", "small")
+    c.text(8, 189, "17 × 10 km, with paths", "small")
     c.text(232, 172, "8.4 MB", "uib", align="r")
     c.text(232, 189, "card: 21 GB free", "small", align="r")
     c.dots(8, 204, 224)
@@ -458,8 +458,9 @@ def gps(c):
         x, y = cx + (r) * math.sin(math.radians(a)), cy - (r) * math.cos(math.radians(a))
         c.rect(round(x) - 5, round(y) - 5, 11, 11, Wh)
         c.text(round(x) + 1, round(y) - 3, s, "smallb", align="c")
-    for a, e, u in ((20, 40, 1), (75, 20, 1), (130, 52, 1), (200, 30, 1), (250, 57, 0), (290, 38, 1), (330, 56, 0), (160, 58, 0), (45, 55, 1)):
-        x, y = cx + e * math.sin(math.radians(a)), cy - e * math.cos(math.radians(a))
+    for a, e, u in ((20, 32, 1), (75, 61, 1), (130, 15, 1), (200, 46, 1), (290, 35, 1), (45, 10, 1), (250, 7, 0), (330, 9, 0), (160, 6, 0)):
+        far = (90 - e) * 62 / 90
+        x, y = cx + round(far * math.sin(math.radians(a))), cy - round(far * math.cos(math.radians(a)))
         c.d.ellipse((x - 5, y - 5, x + 5, y + 5), fill=B if u else Wh, outline=B)
     for i, (a, b) in enumerate((("Fix", "3D, 6 used"), ("Accuracy", "4 m"), ("Height", "212 m"), ("Speed", "4.1 km/h"), ("Course", "38° NE"))):
         c.text(150, 34 + i * 28, a, "smallb")
@@ -481,7 +482,7 @@ def gps(c):
 @screen("43-track", "Recording a track. Large numbers for walking pace; the track is written to the card every ten seconds.", NAV)
 def track(c):
     town(c, y1=170, oy=-46)
-    ui.title(c, "Track", ("track",) + ui.WITH_GPS, back=True)
+    ui.title(c, "Track", ("message", "track", "gps", "mesh", "wifi"), back=True)
     c.line([(36, 160), (52, 132), (88, 124), (124, 114), (130, 96), (131, 78)], 5, Wh)
     c.line([(36, 160), (52, 132), (88, 124), (124, 114), (130, 96), (131, 78)], 3)
     me(c, 131, 76, 5)
@@ -539,21 +540,21 @@ def terminal_wide(c):
 
 
 @screen("52-ssh-hosts", "Saved hosts. A tick means the host key is known; keys live in the vault and never leave it.", TOOL)
-def hosts(c):
-    ui.title(c, "Hosts", back=True)
+def hosts(c, sel=0):
+    ui.title(c, "Hosts")
     rows = [("attic", "pi@192.168.4.10 · key “handos”", "check"), ("build", "me@build.example.org:2222", "check"), ("nas", "admin@192.168.4.2 · password", "check"),
             ("ridge-gw", "root@10.8.0.5 · via attic", "alert"), ("USB serial", "115200 8N1", None), ("This device", "HandOS shell", None)]
     for i, (a, b, ic) in enumerate(rows):
         y = TOP + i * ROW
-        ui.row(c, y, a, b, sel=i == 0, bold=True)
+        ui.row(c, y, a, b, sel=i == sel, bold=True)
         if ic:
-            c.icon(act(ic), 214, y + 8, Wh if i == 0 else B)
+            c.icon(act(ic), 216, y + 9, Wh if i == sel else B)
     ui.bar(c, "Connect", "New", right=("Keys",))
 
 
 @screen("53-host-key", "First contact with a host. The key is shown in full; a changed key gets a stronger warning and no default button.", TOOL)
 def hostkey(c):
-    hosts(c)
+    hosts(c, 3)
     x, y, w = ui.dialog(c, "New host", "First time connecting to ridge-gw. Compare its key:", [("Cancel", {"default": True}), ("Trust", {})], extra=62)
     for i, s in enumerate(("ED25519 SHA256:", "q7Yw2mXc0PZ5tB9dLkVh", "R1sGf8uNa3JeTi6WoQx4", "EbK")):
         c.text(x + 14, y + 6 + i * 13, s, "term")
@@ -641,11 +642,11 @@ def music(c):
 def recorder(c):
     ui.title(c, "Recorder", ("message", "record", "mesh", "wifi"))
     c.text(120, 44, "04:18", "num72", align="c")
-    c.text(120, 116, "Hut meeting 24 Dec · Opus 24 kbit/s", "small", align="c")
+    c.text(120, 116, "Hut meeting 24 Dec · FLAC 16 kHz", "small", align="c")
     for i, h in enumerate(story.LEVELS):
         c.rect(8 + i * 4, 166 - h // 2, 2, h)
     c.dots(8, 166, 224)
-    c.text(8, 200, "Left on card: 41 days", "small")
+    c.text(8, 200, "Left on card: 12 days", "small")
     for i, (t, s) in enumerate((("02:10", "Gas bottle is new"), ("03:44", "Key is with the warden"))):
         c.dots(8, 214 + i * 24, 224)
         c.icon(act("star"), 8, 218 + i * 24)
@@ -735,8 +736,8 @@ def areas(c):
             ui.progress(c, 142, y + 20, 88, .62)
     y = TOP + 172
     c.text(8, y, "Card", "smallb")
-    ui.progress(c, 44, y, 188, .32, 9)
-    c.text(8, y + 18, "Maps 69 MB · other 9.8 GB · free 21 GB", "small")
+    ui.progress(c, 44, y, 188, 11 / 32, 9)
+    c.text(8, y + 18, "Maps 69 MB · other 11 GB · free 21 GB", "small")
     c.text(8, y + 44, "Map data © OpenStreetMap contributors,", "small")
     c.text(8, y + 57, "available under the Open Database Licence", "small")
     ui.bar(c, "Update", "icon:trash", right=("New area",))

@@ -11,6 +11,24 @@ use std::path::PathBuf;
 /// Scene, area as x, y, width, height, and why the packet is wrong there.
 const KNOWN: &[(&str, [usize; 4], &str)] = &[];
 
+/// Maps, where the packet has a drawing of its own and the fake blank paper.
+/// `hand-sim` compares maps with pictures of a made-up village.
+const MAPS: &[(&str, [usize; 4])] = &[
+    ("40-map", [0, 22, 206, 253]),
+    ("40-map", [206, 22, 28, 8]),
+    ("40-map", [206, 58, 28, 4]),
+    ("40-map", [206, 90, 34, 185]),
+    ("40-map", [234, 22, 6, 253]),
+    ("40-map", [0, 275, 60, 13]),
+    // Around the round corners of its two buttons.
+    ("40-map", [206, 30, 28, 2]),
+    ("40-map", [206, 56, 28, 2]),
+    ("40-map", [206, 62, 28, 2]),
+    ("40-map", [206, 88, 28, 2]),
+    ("41-map-download", [0, 22, 240, 140]),
+    ("43-track", [0, 22, 240, 146]),
+];
+
 fn load(name: &str) -> Vec<bool> {
     let path = format!("{}/../../design/screens/{name}.png", env!("CARGO_MANIFEST_DIR"));
     let mut d = png::Decoder::new(std::io::BufReader::new(File::open(path).unwrap()));
@@ -69,6 +87,9 @@ fn scenes_match_the_packet() {
                 continue;
             }
             let inside = |k: &[usize; 4]| (k[0]..k[0] + k[2]).contains(&x) && (k[1]..k[1] + k[3]).contains(&y);
+            if MAPS.iter().any(|m| m.0 == *name && inside(&m.1)) {
+                continue;
+            }
             match known.iter().position(|k| inside(&k.1)) {
                 Some(k) => used[k] = true,
                 None => diff.push((x, y)),

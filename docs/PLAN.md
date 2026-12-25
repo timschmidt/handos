@@ -176,7 +176,7 @@ Budgets, checked by the build and measured on the device:
 
 ## User interface
 
-The design packet is the specification: 85 screens (52 at first), tokens, icons, key map, movement rules. Implementation rules:
+The design packet is the specification: 86 screens (52 at first), tokens, icons, key map, movement rules. Implementation rules:
 
 - `hand-ui` draws into the driver's 1-bit frame and hands over whole frames; the driver finds the changes.
 - Key or touch to first changed pixel: at most 50 ms. App open: at most 150 ms, or at most 300 ms from SD.

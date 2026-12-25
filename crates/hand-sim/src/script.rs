@@ -1,7 +1,7 @@
 //! Scripts that drive the simulator: commands separated by `;` or new lines.
 //!
 //! ```text
-//! scene 02-launcher      the state of a packet screen
+//! scene 02-launcher      the state of a packet screen, not with a store
 //! open settings          any screen by its name; a number after it is its
 //!                        argument: open settingspage 1
 //! tap 100 40             hold 100 40        swipe 200 160 40 160
@@ -12,11 +12,13 @@
 //! type hello world       letters as typed
 //! notice usb             usb usbgone alarm message minute
 //! night on               wait 500
+//! forward 90             the clock goes on by 90 minutes
 //! shot out.png           writes the picture
 //! ```
 
+use crate::machine::{Machine, Sim};
 use hand_apps::scenes::Stage;
-use hand_apps::services::{Device, Flag};
+use hand_apps::services::Flag;
 use hand_apps::{Id, Notice};
 use hand_ui::{Key, Point, Switch};
 use std::path::Path;
@@ -81,21 +83,31 @@ fn key(name: &str) -> Option<Key> {
 }
 
 /// Runs one command. `scale` is for `shot`.
-fn step(s: &mut Stage, line: &str, scale: u32) -> Result<(), String> {
+fn step<S: Machine>(sim: &mut Sim<S>, line: &str, scale: u32) -> Result<(), String> {
     let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
     let rest = rest.trim();
     let number = |i: usize| -> Result<i32, String> {
         let n = rest.split_whitespace().nth(i).ok_or_else(|| format!("{line}: a number is missing"))?;
         n.parse().map_err(|_| format!("{line}: {n} is not a number"))
     };
+    match word {
+        "scene" => sim.stage = S::scene(rest).ok_or_else(|| format!("{rest}: no such scene"))?,
+        "wait" => sim.wait(number(0)?.unsigned_abs().into()),
+        "forward" => sim.forward(number(0)?.unsigned_abs()),
+        "shot" => crate::save_png(sim.stage.frame(), scale, Path::new(rest)).map_err(|e| format!("{rest}: {e}"))?,
+        _ => return input(&mut sim.stage, line, word, rest),
+    }
+    Ok(())
+}
+
+/// What a finger, a key or the outside does.
+fn input<S: Machine>(s: &mut Stage<S>, line: &str, word: &str, rest: &str) -> Result<(), String> {
+    let number = |i: usize| -> Result<i32, String> {
+        let n = rest.split_whitespace().nth(i).ok_or_else(|| format!("{line}: a number is missing"))?;
+        n.parse().map_err(|_| format!("{line}: {n} is not a number"))
+    };
     let point = |i: usize| Ok::<_, String>(Point::new(number(i)?, number(i + 1)?));
     match word {
-        "scene" => {
-            *s = Stage::new();
-            if !s.play(rest) {
-                return Err(format!("{rest}: no such scene"));
-            }
-        }
         "open" => {
             let (name, arg) = rest.split_once(' ').unwrap_or((rest, "0"));
             let id = screen(name).ok_or_else(|| format!("{name}: no such screen"))?;
@@ -105,7 +117,11 @@ fn step(s: &mut Stage, line: &str, scale: u32) -> Result<(), String> {
         "hold" => {
             let p = point(0)?;
             s.shell.touch(&mut s.sys, &[p], s.now);
-            wait(s, 600);
+            for _ in 0..15 {
+                s.now += 40;
+                s.shell.tick(&mut s.sys, s.now);
+                s.frame();
+            }
             s.shell.touch(&mut s.sys, &[], s.now);
             s.settle();
         }
@@ -117,7 +133,6 @@ fn step(s: &mut Stage, line: &str, scale: u32) -> Result<(), String> {
             }
         }
         "type" => s.type_text(rest),
-        "wait" => wait(s, number(0)?.unsigned_abs().into()),
         "night" => s.sys.set_flag(Flag::Night, rest != "off"),
         "notice" => {
             let n = match rest {
@@ -131,31 +146,20 @@ fn step(s: &mut Stage, line: &str, scale: u32) -> Result<(), String> {
             s.shell.notify(&mut s.sys, n, s.now);
             s.settle();
         }
-        "shot" => crate::save_png(s.frame(), scale, Path::new(rest)).map_err(|e| format!("{rest}: {e}"))?,
         _ => return Err(format!("{word}: no such command")),
     }
     Ok(())
-}
-
-/// Lets time pass as the device would see it.
-fn wait(s: &mut Stage, ms: u64) {
-    let end = s.now + ms;
-    s.sys.pass((end / 100 - s.now / 100) as u32);
-    while s.now < end {
-        s.now = s.shell.due().unwrap_or(end).clamp(s.now + 1, end);
-        s.shell.tick(&mut s.sys, s.now);
-        s.frame();
-    }
 }
 
 /// Runs a script. It starts at the launcher.
 ///
 /// # Errors
 /// A sentence about the first command that cannot be done.
-pub fn run(s: &mut Stage, script: &str, scale: u32) -> Result<(), String> {
-    s.home();
+pub fn run<S: Machine>(s: &mut Sim<S>, script: &str, scale: u32) -> Result<(), String> {
+    s.stage.home();
     for line in script.split([';', '\n']).map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         step(s, line, scale)?;
+        s.beat();
     }
     Ok(())
 }

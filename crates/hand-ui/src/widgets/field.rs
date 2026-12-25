@@ -36,6 +36,11 @@ impl Page {
     }
 }
 
+/// From the top of a page to the first capitals, and from the capitals to
+/// the ruled line below them.
+const FIRST: i32 = 10;
+const RULE: i32 = 12;
+
 /// The caret's room above and below the capitals.
 const CARET_UP: i32 = 3;
 const CARET_H: i32 = 15;
@@ -235,14 +240,56 @@ impl Ui<'_> {
         changed
     }
 
+    /// A field in which Enter makes a new line. `r` is its place with one line
+    /// of text; with more it grows upwards, up to `most` lines. Returns the
+    /// row where its frame begins.
+    pub fn tall_field(&mut self, r: Rect, most: i32, st: &mut Edit, buf: &mut dyn TextBuf, hint: &str) -> i32 {
+        static LOOK: Page = Page { font: &UI, title: &UI, lead: 15, ruled: false };
+        let w = r.w - 14;
+        let rows = |text: &str| UI.lines(text, w).take(most.max(1) as usize).count().max(1) as i32;
+        let place = |rows: i32| {
+            let up = (rows - 1) * LOOK.lead;
+            Rect::new(r.x, r.y - up, r.w, r.h + up)
+        };
+        // Where the text begins: 7 pixels in, and in the middle of one line.
+        let inside = |f: Rect| Rect::new(f.x - 1, f.y + (r.h - 9) / 2 - FIRST, w + 16, f.h);
+        let lines = rows(buf.text());
+        if UI.lines(buf.text(), w).nth(most.max(1) as usize).is_none() {
+            // The field has grown with the text, so that all of it is seen,
+            // also after a key for which it was still too small.
+            st.top = 0;
+        }
+        let frame = place(lines);
+        let focused = self.focusable(frame);
+        self.c.card(frame, 3, if focused { 2 } else { 1 }, Ink::Black, Ink::White);
+        if buf.text().is_empty() {
+            let (x, y) = (r.x + 7, r.y + (r.h - 9) / 2);
+            self.c.text_fit(x, y, w, hint, &UI, Ink::Black);
+            self.c.fade(Rect::new(x, y - 2, r.right() - 3 - x, 15));
+        }
+        self.text_lines((frame, focused), inside(frame), lines, st, buf, &LOOK);
+        place(rows(buf.text())).y
+    }
+
     /// A page of text that is written on directly. True when the text
     /// changed.
     pub fn page(&mut self, area: Rect, st: &mut Edit, buf: &mut dyn TextBuf, look: &Page) -> bool {
-        const FIRST: i32 = 10; // from the top to the first capitals
-        const RULE: i32 = 12; // from the capitals to the line below
-        let mut focused = self.focusable(area);
-        let (x, w) = (area.x + 8, area.w - 16);
         let lines = ((area.h - FIRST - RULE) / look.lead + 1).max(1);
+        let focused = self.focusable(area);
+        self.text_lines((area, focused), area, lines, st, buf, look)
+    }
+
+    /// The common part: text in `area`, touched in `r`.
+    fn text_lines(
+        &mut self,
+        (r, mut focused): (Rect, bool),
+        area: Rect,
+        lines: i32,
+        st: &mut Edit,
+        buf: &mut dyn TextBuf,
+        look: &Page,
+    ) -> bool {
+        let (x, w) = (area.x + 8, area.w - 16);
         st.settle(buf.text());
         let mut changed = false;
         if focused {
@@ -285,7 +332,7 @@ impl Ui<'_> {
             let line = text.get(edit::line_of(text, font, w, start)).unwrap_or("");
             start + column(line, font, p.x - x)
         };
-        let gesture = self.gesture(area);
+        let gesture = self.gesture(Ui::reach(r));
         if matches!(gesture, Some(Gesture::Tap(_) | Gesture::Hold(_))) {
             self.focus_here();
             focused = true;

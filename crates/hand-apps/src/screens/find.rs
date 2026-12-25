@@ -51,6 +51,8 @@ impl Screen for Find {
                 Kind::Contact => (s.contacts, &icons::PERSON),
                 Kind::Message => (s.messages, &icons::SEND),
                 Kind::Event => (s.calendar, &icons::FILE),
+                Kind::Task => (s.tasks, &icons::CHECK),
+                Kind::Note => (s.notes, &icons::FILE),
                 Kind::Place => (s.maps, &icons::PIN),
             };
             if y + if group == Some(h.kind) { 36 } else { 56 } > CONTENT.bottom() {
@@ -85,7 +87,10 @@ impl Screen for Find {
         match hits.get(self.sel) {
             Some(Some(h)) if open => match h.kind {
                 Kind::Event => Nav::Go(Id::EventEdit, h.id),
-                Kind::Place => Nav::Go(Id::Maps, h.id),
+                Kind::Task => Nav::Go(Id::TaskEdit, h.id),
+                // A private note does not show up while it is locked.
+                Kind::Note => Nav::Go(Id::NoteEdit, h.id),
+                Kind::Place => Nav::Go(Id::Maps, h.id + 1),
                 Kind::Contact => Nav::Go(Id::ContactCard, h.id),
                 Kind::Message => Nav::Go(Id::Conversation, h.id),
             },

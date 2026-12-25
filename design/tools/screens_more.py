@@ -43,14 +43,14 @@ def switcher(c):
     c.rect(0, TOP + 240, W, 2)
 
 
-@screen("81-pin", "The PIN, for the lock screen, the vault and private notes. Number keys type without alt. After three wrong ones it waits, longer each time.")
-def pin(c):
+@screen("81-pin", "The PIN, for the lock screen, the vault and private notes. Number keys type without alt. After a wrong one it says so; with \"Erase after 10 wrong\" it also counts what is left.")
+def pin(c, wait=False):
     c.icon(act("lock"), 112, 16)
     c.text(120, 42, "Enter PIN", "head", align="c")
     for i in range(6):
         x = 63 + i * 20
-        c.d.ellipse((x, 70, x + 13, 83), fill=B if i < 3 else Wh, outline=B)
-    c.text(120, 96, "2 tries left", "small", align="c")
+        c.d.ellipse((x, 70, x + 13, 83), fill=B if i < 3 and not wait else Wh, outline=B)
+    c.text(120, 96, "Wrong PIN" if not wait else "Try again in 4:12", "small", align="c")
     for i, k in enumerate("123456789 0 "):
         x, y = 12 + (i % 3) * 74, 114 + (i // 3) * 43
         if k == " ":
@@ -59,7 +59,12 @@ def pin(c):
         c.text(x + 34, y + 11, k, "num24", align="c")
     ui.button(c, 12, 243, 68, "Cancel", h=39)
     ui.button(c, 160, 243, 68, None, "erase", h=39)
-    ui.button(c, 12, 290, 216, "Unlock", h=24, default=True)
+    ui.button(c, 12, 290, 216, "Unlock", h=24, default=True, disabled=wait)
+
+
+@screen("81b-pin-wait", "The PIN after six wrong ones. The first three are free; then it waits 30 seconds, 1, 5 and 15 minutes, and an hour each. A restart begins the wait anew.")
+def pin_wait(c):
+    pin(c, True)
 
 
 @screen("82-power-menu", "Power menu, from holding the side key for two seconds. A list, so that a slip does nothing; switching off asks nothing because nothing is lost.")
@@ -113,12 +118,12 @@ def set_display(c):
 @screen("85-sound", "Sound and haptics. Keys are always silent.", SET)
 def set_sound(c):
     page(c, "Sound", [("Volume", None, .6), ("Silent", "Alarms still sound", False), ("Vibrate", "Holds, messages, alarms", True), ("Message sound", None, "Drop"),
-                                ("Alarm sound", None, "Bell"), ("Recordings", "Opus, about 11 MB an hour", "24 kbit/s")], "Try")
+                                ("Alarm sound", None, "Bell"), ("Recordings", "FLAC 16 kHz, about 70 MB an hour", "Speech")], "Try")
 
 
 @screen("86-keys", "Keys and touch. For slow or heavy fingers, the two times come first.", SET)
 def set_keys(c):
-    page(c, "Keys & touch", [("Hold time", "Until a press counts as a hold", "0.5 s"), ("Repeat after", "Arrows and delete", "0.4 s"), ("Enter sends", "Otherwise shift and Enter do", False),
+    page(c, "Keys & touch", [("Hold time", "Until a press counts as a hold", "0.5 s"), ("Repeat after", "Arrows and delete", "0.4 s"), ("Enter sends", "And shift-Enter makes a new line", False),
                              ("Keyboard light", None, "In the dark")])
 
 
@@ -132,7 +137,7 @@ def set_security(c):
 def set_storage(c):
     ui.title(c, "Storage", back=True)
     y = TOP + 8
-    for name, free, frac in (("Card", "21 GB free of 32 GB", 11 / 32), ("Inside", "6.2 MB free of 9.4 MB", 3.2 / 9.4)):
+    for name, free, frac in (("Card", "21 GB free of 32 GB", 11 / 32), ("Inside", "3.4 MB free of 5.0 MB", 1.6 / 5)):
         c.text(8, y, name, "uib")
         c.text(232, y + 1, free, "small", align="r")
         ui.progress(c, 8, y + 16, 224, frac, 9)
@@ -413,7 +418,7 @@ def recordings(c):
     ui.title(c, "Recorder")
     for i, (a, b, t) in enumerate((("Gate antenna", "1:12 · in the note Antenna lengths", "Wed"), ("Tide table reading", "14:03 · 3 marks", "Sat"), ("Choir, second half", "48:20 · 5 marks", "7 Dec"))):
         ui.row(c, TOP + i * ROW, a, b, corner=t, sel=i == 0, bold=True)
-    c.text(8, BOT - 16, "Left on card: 41 days", "small")
+    c.text(8, BOT - 16, "Left on card: 12 days", "small")
     ui.bar(c, ("icon:record|Record", {}), "icon:play", right=("icon:share|Send",))
 
 

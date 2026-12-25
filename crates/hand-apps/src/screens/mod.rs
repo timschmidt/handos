@@ -133,6 +133,14 @@ screens! {
     Pictures: pictures::Pictures,
     /// Argument: its place in the list.
     Picture: pictures::Picture,
+    /// Argument: 0, or one more than the id of a place that was found.
     Maps: maps::Maps,
+    MapSave: maps::MapSave,
+    MapAreas: maps::MapAreas,
+    Track: maps::Track,
+    Gps: maps::Gps,
     Terminal: terminal::Terminal,
+    Hosts: terminal::Hosts,
+    /// Sheet: what the host asks before it lets one in.
+    HostAsks: terminal::HostAsks,
 }

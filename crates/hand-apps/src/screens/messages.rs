@@ -62,7 +62,7 @@ impl Screen for Messages {
         let mut list = self.list;
         let event = ui.autofocus().list(CONTENT, 37, count, &mut list, |c, r, i, on| {
             if let Some(chat) = self.shown(cx, i) {
-                draw_chat(c, r, s, &chat, &cx.when(today, chat.at), on);
+                draw_chat(c, r, s, &chat, &if chat.text.is_empty() { Str::new() } else { cx.when(today, chat.at) }, on);
             }
         });
         self.list = list;
@@ -100,9 +100,9 @@ impl Screen for Messages {
     }
 }
 
-/// Where the messages end.
-const END: i32 = 248;
-const ROOM: i32 = END - 1 - CONTENT.y - 8;
+/// The field for one line of text; it grows upwards.
+const FIELD: Rect = Rect::new(6, 255, 192, 26);
+const FIELD_LINES: i32 = 5;
 /// Width of the text in a bubble.
 const TEXT: i32 = 160;
 
@@ -177,8 +177,10 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    fn lines(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
-        let area = Rect::new(0, CONTENT.y, CONTENT.w, END - CONTENT.y);
+    /// The messages, down to the row `end`.
+    fn lines(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>, end: i32) {
+        let area = Rect::new(0, CONTENT.y, CONTENT.w, end - CONTENT.y);
+        let room = end - 1 - CONTENT.y - 8;
         if let Some(Gesture::Drag { dy, .. }) = ui.gesture(area) {
             ui.take();
             self.up += dy;
@@ -191,21 +193,21 @@ impl Conversation {
         self.up = self.up.max(0);
         // Only as many messages are asked for as the scroll position needs.
         let (mut all, mut count) = (0, 0);
-        while all < ROOM + self.up {
+        while all < room + self.up {
             let Some(m) = cx.sys.message(self.id, count) else { break };
             (all, count) = (all + height(&m), count + 1);
         }
-        self.up = self.up.min((all - ROOM).max(0));
+        self.up = self.up.min((all - room).max(0));
         if !ui.drawing() {
             return;
         }
         let today = cx.sys.now().moment().day;
-        let mut y = if all <= ROOM { CONTENT.y + 8 + all } else { END - 1 + self.up };
+        let mut y = if all <= room { CONTENT.y + 8 + all } else { end - 1 + self.up };
         ui.clipped(area, |ui| {
             for back in 0..count {
                 let Some(m) = cx.sys.message(self.id, back) else { break };
                 y -= height(&m);
-                if y < END {
+                if y < end {
                     draw_bubble(&mut ui.c, y, &m, &note(cx, today, &m));
                 }
             }
@@ -237,24 +239,23 @@ impl Screen for Conversation {
         let s = cx.s;
         let name = cx.sys.chat(self.id).map_or(Str::new(), |c| c.name);
         ui.title_back(&name);
+        // What is sent cannot be taken back, so that Enter alone makes a new
+        // line, unless its owner wants it the other way round.
+        let mut send = matches!(ui.press(), Some(Press { key: Key::Enter, shift, .. })
+            if shift != (cx.sys.pref(Pref::EnterSends) != 0));
+        if send {
+            ui.take();
+        }
         let limit = cx.sys.limit(self.id);
         let mut left = limit as i32;
+        let mut top = FIELD.y;
         if let Some(d) = cx.sys.draft(self.id) {
-            ui.autofocus().field(Rect::new(6, 255, 192, 26), &mut self.edit, d, s.message_hint);
+            top = ui.autofocus().tall_field(FIELD, FIELD_LINES, &mut self.edit, d, s.message_hint);
             left -= d.text().len() as i32;
         }
-        self.lines(ui, cx);
-        ui.c.hline(0, END, CONTENT.w);
-        let mut send = ui.button(Rect::new(203, 255, 31, 26), Button::only(&icons::SEND).on(true));
-        if let Some(Press { key: Key::Enter, shift, .. }) = ui.press() {
-            ui.take();
-            if shift || cx.sys.pref(Pref::EnterSends) != 0 {
-                send = true;
-            } else {
-                // What is sent cannot be taken back.
-                cx.toast(s.how_to_send);
-            }
-        }
+        self.lines(ui, cx, top - 7);
+        ui.c.hline(0, top - 7, CONTENT.w);
+        send |= ui.button(Rect::new(203, 255, 31, 26), Button::only(&icons::SEND).on(true));
         if send {
             self.send(cx);
         }
@@ -293,7 +294,13 @@ impl Screen for Conversation {
             }
             Message::Command(1) => return Nav::Go(Id::Nodes, 0),
             Message::Command(_) => return Nav::Go(Id::Phone, 0),
-            Message::Confirmed(_) => cx.sys.send_position(self.id),
+            Message::Confirmed(_) => {
+                if cx.sys.fix().is_some() {
+                    cx.sys.send_position(self.id);
+                } else {
+                    cx.toast(cx.s.no_position_yet);
+                }
+            }
             // Put into the field, to be changed or sent.
             Message::Chosen(i) => {
                 let t = cx.s.quick_texts.get(usize::from(i)).copied().unwrap_or("");

@@ -14,9 +14,9 @@ pub struct Tools {
     pub request: Option<Request>,
     pub pin: Str<8>,
     pub open: [bool; 3],
-    /// Tries left, and the seconds to wait when there are none.
-    pub tries: u8,
-    pub wait: u32,
+    pub tries: Tries,
+    /// Too many wrong tries have erased the vault.
+    pub erased: bool,
     pub beat: u32,
     wakes: [Option<Wake>; 8],
     pub timer: Timer,
@@ -107,8 +107,8 @@ impl Tools {
             request: None,
             pin: "270924".into(),
             open: [true, false, false],
-            tries: 3,
-            wait: 30,
+            tries: Tries::default(),
+            erased: false,
             beat: 0,
             wakes,
             timer: Timer { all: 300, left: 252, running: true },
@@ -154,7 +154,7 @@ impl Settings for Fake {
         self.card.then_some(Space { free: 21_000_000, all: 32_000_000 })
     }
     fn inner_space(&self) -> Space {
-        Space { free: 6_200, all: 9_400 }
+        Space { free: 3_400, all: 5_000 }
     }
     fn used(&self, what: usize) -> u32 {
         [7_100_000, 2_400_000, 310_000, 69_000, 820_000].get(what).copied().unwrap_or(0)
@@ -188,35 +188,42 @@ impl Vault for Fake {
     fn set_pin(&mut self, pin: &str) {
         self.tools.pin = pin.into();
     }
-    fn try_pin(&mut self, l: Lock, pin: &str) -> PinAnswer {
+    fn try_pin(&mut self, l: Lock, pin: &str) -> bool {
+        let erase = self.pref(Pref::EraseVault) != 0;
         let t = &mut self.tools;
-        if t.tries == 0 {
-            return PinAnswer::Wait(t.wait);
+        if t.tries.wait > 0 {
+            return false;
         }
         if t.pin == pin {
-            (t.tries, t.open[l as usize]) = (3, true);
-            return PinAnswer::Right;
+            (t.tries, t.open[l as usize]) = (Tries::default(), true);
+            return true;
         }
-        t.tries -= 1;
-        self.pin_state()
+        t.tries.wrong += 1;
+        // As in hand-vault: the first three are free.
+        t.tries.wait = match t.tries.wrong {
+            0..=3 => 0,
+            4 => 30,
+            5 => 60,
+            6 => 5 * 60,
+            7 => 15 * 60,
+            _ => 60 * 60,
+        };
+        t.erased |= erase && t.tries.wrong >= ERASE_AFTER;
+        false
     }
-    fn pin_state(&self) -> PinAnswer {
-        match self.tools.tries {
-            0 => PinAnswer::Wait(self.tools.wait),
-            3 => PinAnswer::Right,
-            n => PinAnswer::Wrong(n),
-        }
+    fn tries(&self) -> Tries {
+        self.tools.tries
     }
     fn code(&self, i: usize) -> Option<Code> {
-        let (title, sub, digits) = *CODES.get(i).filter(|_| self.is_open(Lock::Vault))?;
+        let (title, sub, digits) = *CODES.get(i).filter(|_| self.is_open(Lock::Vault) && !self.tools.erased)?;
         Some(Code { title: title.into(), sub: sub.into(), digits: digits.into(), left: 21, period: 30 })
     }
     fn login(&self, i: usize) -> Option<Secret> {
-        let (title, sub) = *LOGINS.get(i).filter(|_| self.is_open(Lock::Vault))?;
+        let (title, sub) = *LOGINS.get(i).filter(|_| self.is_open(Lock::Vault) && !self.tools.erased)?;
         Some(Secret { title: title.into(), sub: sub.into() })
     }
     fn key(&self, i: usize) -> Option<Secret> {
-        let (title, sub) = *KEYS.get(i).filter(|_| self.is_open(Lock::Vault))?;
+        let (title, sub) = *KEYS.get(i).filter(|_| self.is_open(Lock::Vault) && !self.tools.erased)?;
         Some(Secret { title: title.into(), sub: sub.into() })
     }
     fn reveal(&mut self, key: bool, i: usize) -> Str<256> {

@@ -1,0 +1,691 @@
+//! Maps, position and tracks on `hand-map`.
+//!
+//! Drawing a piece of map takes the processor longer than a frame may, and the
+//! card can be slow. So the work is in two halves that need no lock between
+//! them:
+//!
+//! - [`Map`] belongs to the screens. It keeps ready pictures and says in
+//!   [`Map::next_job`] what is missing.
+//! - [`Painter`] does a [`Job`] in a task of its own, on the other processor
+//!   core if there is one, and its result goes back with [`Map::deliver`].
+//!
+//! While a picture is missing, one of the neighbouring zoom levels stands in
+//! for it, so that zooming answers at once.
+
+use crate::trip::Recorder;
+use core::cell::RefCell;
+use hand_apps::services::*;
+use hand_map::draw::{Bitmap, Part, draw};
+use hand_map::format::{HEADER_LEN, Header, MAX_TILE};
+use hand_map::geo::{bearing, distance_mm};
+use hand_map::label::{self, Face, labels};
+use hand_map::names::{MAX_RECORD, Record as Name, fold};
+use hand_ui::font::{Font, SMALL, SMALL_BOLD, UI_BOLD};
+use hand_ui::{Str, text};
+
+/// Pictures that are kept, 8 KB each. A view needs up to six, and the ring
+/// around it fourteen more.
+pub const PICTURES: usize = 24;
+/// Map files that can be used at once.
+pub const MAPS: usize = 8;
+/// Points of the present track that are drawn.
+pub const POINTS: usize = 4096;
+const SATELLITES: usize = 24;
+const PINS: usize = 32;
+const FOUND: usize = 8;
+/// Names with the right beginning that are looked at.
+const NAMES: u32 = 64;
+const SIDE: i32 = 256;
+
+/// The map files. Offsets are those of `docs/MAP-FORMAT.md`.
+#[allow(async_fn_in_trait, reason = "the painter stays in one task")]
+pub trait Source {
+    /// Bytes of file `map`; `None` behind the last one.
+    fn size(&self, map: usize) -> Option<u64>;
+    /// Fills `buf` from `at` on; returns fewer bytes at the end of the file.
+    ///
+    /// # Errors
+    /// When the card is gone or fails.
+    async fn read(&mut self, map: usize, at: u32, buf: &mut [u8]) -> Result<usize, ReadFailed>;
+}
+
+/// The map file could not be read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReadFailed;
+
+/// The packet's fonts as map labels need them.
+pub struct MapFont;
+
+impl MapFont {
+    fn font(face: Face) -> &'static Font {
+        match face {
+            Face::Small => &SMALL,
+            Face::Bold => &SMALL_BOLD,
+            Face::Large => &UI_BOLD,
+        }
+    }
+}
+
+impl label::Font for MapFont {
+    fn advance(&self, face: Face, c: char) -> i32 {
+        Self::font(face).advance(c)
+    }
+
+    fn rows(&self, face: Face) -> (i32, i32) {
+        // How far a letter reaches below the line.
+        (Self::font(face).cap, if face == Face::Large { 3 } else { 2 })
+    }
+
+    fn pixels(&self, face: Face, c: char, put: &mut dyn FnMut(i32, i32)) {
+        let g = Self::font(face).glyph(c);
+        for y in 0..g.h {
+            let mut row = g.row(0, y);
+            while row != 0 {
+                let x = row.leading_zeros();
+                row &= !(1 << (31 - x));
+                put(g.dx + x as i32, g.dy + y);
+            }
+        }
+    }
+}
+
+/// What a map file says about itself.
+#[derive(Clone, Copy, Debug, Default)]
+struct Info {
+    header: Header,
+    name: Str<48>,
+    credit: Str<64>,
+    bytes: u64,
+}
+
+/// All map files; both halves have one.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Catalog([Option<Info>; MAPS]);
+
+impl Catalog {
+    /// The best map for a picture, the stored tile, and which part of it. A
+    /// picture that lies on two maps gets one of them.
+    fn tile(&self, p: Place) -> Option<(usize, u32, Part)> {
+        let all = self.0.iter().enumerate().filter_map(|(i, m)| {
+            let level = m.as_ref()?.header.level_for(p.zoom)?;
+            let deeper = p.zoom - level.zoom;
+            let part = Part { deeper, x: (p.x & ((1 << deeper) - 1)) as u16, y: (p.y & ((1 << deeper) - 1)) as u16 };
+            let entry = level.entry(p.x >> deeper, p.y >> deeper).filter(|_| deeper <= Part::MAX_DEEPER)?;
+            Some((level.zoom, core::cmp::Reverse(level.tiles()), (i, entry, part)))
+        });
+        all.max_by_key(|a| (a.0, a.1)).map(|a| a.2)
+    }
+}
+
+/// A picture: tile `x`, `y` of a zoom level.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Place {
+    pub zoom: u8,
+    pub x: u32,
+    pub y: u32,
+}
+
+/// Work for the [`Painter`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Job {
+    Picture(Place),
+    /// Places whose names have a word that starts like this, `near` first.
+    Names {
+        what: Str<48>,
+        near: World,
+    },
+}
+
+/// A named place on a map.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Named {
+    id: u32,
+    name: Str<48>,
+    at: LatLon,
+}
+
+/// What became of a [`Job`].
+#[allow(clippy::large_enum_variant, reason = "without an allocator there is no box")]
+pub enum Done<'p> {
+    /// White if the map could not be read.
+    Picture(Place, &'p Bitmap),
+    Names(Str<48>, [Option<Named>; FOUND]),
+}
+
+/// The half that reads and draws, 67 KB. For PSRAM.
+pub struct Painter {
+    tile: [u8; MAX_TILE],
+    picture: Bitmap,
+    mask: Bitmap,
+    maps: Catalog,
+}
+
+impl Default for Painter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Painter {
+    #[must_use]
+    pub const fn new() -> Self {
+        let maps = Catalog([const { None }; MAPS]);
+        Self { tile: [0; MAX_TILE], picture: Bitmap::WHITE, mask: Bitmap::WHITE, maps }
+    }
+
+    /// Reads what the files say about themselves. Files that are not maps are
+    /// left out. The result is for [`Map::set_catalog`].
+    pub async fn open(&mut self, files: &mut impl Source) -> Catalog {
+        self.maps = Catalog::default();
+        for i in 0..MAPS {
+            let Some(bytes) = files.size(i) else { break };
+            let mut head = [0; HEADER_LEN];
+            if files.read(i, 0, &mut head).await != Ok(HEADER_LEN) {
+                continue;
+            }
+            let Ok(header) = Header::decode(&head) else { continue };
+            let mut buf = [0; 160];
+            let want = usize::from(header.text_len).min(buf.len());
+            let got = files.read(i, header.text, &mut buf[..want]).await.unwrap_or(0);
+            let words = buf[..got].utf8_chunks().next().map_or("", |c| c.valid());
+            let (name, credit) = words.split_once('\n').unwrap_or((words, ""));
+            self.maps.0[i] = Some(Info { header, name: name.into(), credit: credit.into(), bytes });
+        }
+        self.maps
+    }
+
+    pub async fn run(&mut self, files: &mut impl Source, job: Job) -> Done<'_> {
+        match job {
+            Job::Picture(p) => {
+                if self.paint(files, p).await.is_none() {
+                    self.picture.0.fill(0);
+                }
+                Done::Picture(p, &self.picture)
+            }
+            Job::Names { what, near } => {
+                let mut found = [None; FOUND];
+                for i in 0..MAPS {
+                    // A card that fails has nothing to find.
+                    _ = self.names(files, i, &what, near, &mut found).await;
+                }
+                Done::Names(what, found.map(|f: Option<(u64, Named)>| f.map(|f| f.1)))
+            }
+        }
+    }
+
+    async fn paint(&mut self, files: &mut impl Source, p: Place) -> Option<()> {
+        let (map, entry, part) = self.maps.tile(p)?;
+        let mut ends = [0; 8];
+        files.read(map, entry, &mut ends).await.ok().filter(|n| *n == 8)?;
+        let (at, len) = self.maps.0[map]?.header.tile(&ends).ok()?;
+        let buf = self.tile.get_mut(..len)?;
+        let got = files.read(map, at, buf).await.ok()?;
+        // Damaged tiles end early and never more than that.
+        let tile = self.tile.get(..got)?;
+        draw(tile, p.zoom, part, &mut self.picture, &mut self.mask);
+        labels(tile, p.zoom, part, &MapFont).paint_on(&MapFont, &mut self.picture);
+        Some(())
+    }
+
+    /// The offset of entry `i` in the name table, then its record.
+    async fn record<'b>(
+        files: &mut impl Source,
+        map: usize,
+        table: u32,
+        i: u32,
+        buf: &'b mut [u8; MAX_RECORD],
+    ) -> Option<Name<'b>> {
+        let mut at = [0; 4];
+        files.read(map, table.checked_add(i.checked_mul(4)?)?, &mut at).await.ok()?;
+        let n = files.read(map, u32::from_le_bytes(at), buf).await.ok()?;
+        Name::decode(&buf[..n])
+    }
+
+    /// Adds the names of one map to `best`, which is sorted by distance.
+    async fn names(
+        &self,
+        files: &mut impl Source,
+        map: usize,
+        what: &str,
+        near: World,
+        best: &mut [Option<(u64, Named)>; FOUND],
+    ) -> Option<()> {
+        let h = self.maps.0[map]?.header;
+        let mut query: Str<48> = Str::new();
+        what.trim().chars().for_each(|c| fold(c, |c| query.push(c)));
+        if query.is_empty() {
+            return None;
+        }
+        let mut buf = [0; MAX_RECORD];
+        // As `hand_map::names::lower_bound`, which cannot wait for the card.
+        let (mut lo, mut hi) = (0, h.name_count);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let r = Self::record(files, map, h.names, mid, &mut buf).await?;
+            if r.key < query.as_str() { lo = mid + 1 } else { hi = mid }
+        }
+        for i in lo..h.name_count.min(lo.saturating_add(NAMES)) {
+            let r = Self::record(files, map, h.names, i, &mut buf).await?;
+            if !r.key.starts_with(query.as_str()) {
+                break;
+            }
+            let at = World::new(r.at);
+            // East and west of the date line are neighbours.
+            let dx = u64::from((at.x.wrapping_sub(near.x) as i32).unsigned_abs());
+            let far = dx + u64::from(at.y.abs_diff(near.y));
+            // Towns before streets, wherever they are.
+            let town = matches!(r.kind as u8, 17..=20);
+            let rank = far | u64::from(!town) << 40;
+            let end = best.iter().position(|b| b.is_none_or(|b| rank < b.0));
+            if let Some(end) = end {
+                let new = Named { id: (map as u32) << 28 | i & 0x0fff_ffff, name: r.name.into(), at: r.at };
+                best[end..].rotate_right(1);
+                best[end] = Some((rank, new));
+            }
+        }
+        Some(())
+    }
+}
+
+/// Ready pictures and the points of the track, 232 KB. For PSRAM.
+pub struct Shelf {
+    pictures: [[u32; MAP_WORDS]; PICTURES],
+    /// A stand-in for one that is missing.
+    spare: [u32; MAP_WORDS],
+    points: [World; POINTS],
+}
+
+impl Default for Shelf {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Shelf {
+    #[must_use]
+    pub const fn new() -> Self {
+        let points = [World { x: 0, y: 0 }; POINTS];
+        Self { pictures: [[0; MAP_WORDS]; PICTURES], spare: [0; MAP_WORDS], points }
+    }
+}
+
+/// Paper with a dot every 16 pixels: no map covers this.
+static OUTSIDE: [u32; MAP_WORDS] = {
+    let mut p = [0; MAP_WORDS];
+    let mut y = 8;
+    while y < 256 {
+        let mut x = 0;
+        while x < 8 {
+            p[y * 8 + x] = 0x0080_0080;
+            x += 1;
+        }
+        y += 16;
+    }
+    p
+};
+
+#[derive(Clone, Copy)]
+struct Slot {
+    place: Place,
+    used: u32,
+}
+
+/// The tiles of the last view.
+#[derive(Clone, Copy, Default)]
+struct Wanted {
+    zoom: u8,
+    x: (i32, i32),
+    y: (i32, i32),
+}
+
+struct Cache<'m> {
+    pictures: &'m mut [[u32; MAP_WORDS]; PICTURES],
+    spare: &'m mut [u32; MAP_WORDS],
+    slots: [Option<Slot>; PICTURES],
+    /// Counts the views.
+    now: u32,
+    wanted: Option<Wanted>,
+}
+
+impl Cache<'_> {
+    fn find(&self, p: Place) -> Option<usize> {
+        self.slots.iter().position(|s| s.is_some_and(|s| s.place == p))
+    }
+
+    /// Fills `spare` from the zoom level above or below. False if that is
+    /// not there either.
+    fn stand_in(&mut self, p: Place) -> bool {
+        let up = Place { zoom: p.zoom.saturating_sub(1), x: p.x / 2, y: p.y / 2 };
+        if let Some(i) = self.find(up).filter(|_| p.zoom > 0) {
+            let (from, x0, y0) = (&self.pictures[i], (p.x % 2) as usize * 4, (p.y % 2) as usize * 128);
+            for (y, row) in self.spare.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+                let line = &from[(y0 + y / 2) * 8 + x0..][..4];
+                for (x, w) in row.iter_mut().enumerate() {
+                    *w = widen((line[x / 2] >> if x % 2 == 0 { 16 } else { 0 }) as u16);
+                }
+            }
+            return true;
+        }
+        let quarter = |i: u32| Place { zoom: p.zoom + 1, x: 2 * p.x + i % 2, y: 2 * p.y + i / 2 };
+        let from = [0, 1, 2, 3].map(|i| self.find(quarter(i)));
+        for (q, from) in from.iter().enumerate() {
+            let (x0, y0) = (q % 2 * 4, q / 2 * 128);
+            for y in 0..128 {
+                for x in 0..4 {
+                    // Of each two rows the darker one, so that lines stay whole.
+                    self.spare[(y0 + y) * 8 + x0 + x] = from.map_or(0, |i| {
+                        let at = |dx| self.pictures[i][y * 16 + 2 * x + dx] | self.pictures[i][y * 16 + 8 + 2 * x + dx];
+                        u32::from(narrow(at(0))) << 16 | u32::from(narrow(at(1)))
+                    });
+                }
+            }
+        }
+        from.iter().any(Option::is_some)
+    }
+
+    /// Where a new picture goes: over the one that was not used for longest.
+    fn oldest(&self) -> usize {
+        let age = |s: &Option<Slot>| s.map_or(0, |s| s.used + 1);
+        self.slots.iter().enumerate().min_by_key(|(_, s)| age(s)).map_or(0, |s| s.0)
+    }
+}
+
+/// Each pixel twice.
+fn widen(v: u16) -> u32 {
+    let mut v = u32::from(v);
+    for (shift, mask) in [(8, 0x00ff_00ff), (4, 0x0f0f_0f0f), (2, 0x3333_3333), (1, 0x5555_5555)] {
+        v = (v | v << shift) & mask;
+    }
+    v | v << 1
+}
+
+/// Of each two pixels the darker one.
+fn narrow(v: u32) -> u16 {
+    let mut v = (v | v >> 1) & 0x5555_5555;
+    for (shift, mask) in [(1, 0x3333_3333), (2, 0x0f0f_0f0f), (4, 0x00ff_00ff), (8, 0x0000_ffff)] {
+        v = (v | v >> shift) & mask;
+    }
+    v as u16
+}
+
+struct Search {
+    what: Str<48>,
+    /// The results are those of `what`.
+    done: bool,
+    found: [Option<Named>; FOUND],
+}
+
+/// Something outside the maps that the owner asked for.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Wishes {
+    /// Delete this file, then [`Painter::open`] again.
+    pub delete: Option<usize>,
+    pub restart_gps: bool,
+}
+
+/// The half that belongs to the screens. See the [module's](self)
+/// description.
+pub struct Map<'m> {
+    cache: RefCell<Cache<'m>>,
+    maps: Catalog,
+    search: RefCell<Search>,
+    place: Option<(World, u8)>,
+    fix: Option<Fix>,
+    satellites: [Option<Satellite>; SATELLITES],
+    pins: [Option<Pin>; PINS],
+    /// The track that is recorded.
+    pub recorder: Recorder<'m>,
+    wishes: Wishes,
+}
+
+impl<'m> Map<'m> {
+    #[must_use]
+    pub fn new(shelf: &'m mut Shelf) -> Self {
+        let cache = Cache {
+            pictures: &mut shelf.pictures,
+            spare: &mut shelf.spare,
+            slots: [None; PICTURES],
+            now: 0,
+            wanted: None,
+        };
+        Self {
+            cache: RefCell::new(cache),
+            maps: Catalog::default(),
+            search: RefCell::new(Search { what: Str::new(), done: true, found: [None; FOUND] }),
+            place: None,
+            fix: None,
+            satellites: [None; SATELLITES],
+            pins: [None; PINS],
+            recorder: Recorder::new(&mut shelf.points),
+            wishes: Wishes::default(),
+        }
+    }
+
+    /// Takes the maps that [`Painter::open`] has found.
+    pub fn set_catalog(&mut self, maps: Catalog) {
+        self.maps = maps;
+        let c = self.cache.get_mut();
+        c.slots = [None; PICTURES];
+        if self.place.is_none() {
+            self.place = self.area_place(0);
+        }
+    }
+
+    /// The most urgent piece of work, if there is any. The same one comes
+    /// again until it is delivered.
+    pub fn next_job(&mut self) -> Option<Job> {
+        let s = self.search.get_mut();
+        if !s.done {
+            let near = self.fix.map(|f| World::new(f.at)).or(self.place.map(|p| p.0)).unwrap_or_default();
+            return Some(Job::Names { what: s.what, near });
+        }
+        let c = self.cache.get_mut();
+        let w = c.wanted?;
+        let n = 1i32 << w.zoom.min(24);
+        // Twice the distance from the middle of the view; the ring around it
+        // comes after all that can be seen.
+        let far = |x: i32, y: i32| {
+            let seen = (w.x.0..=w.x.1).contains(&x) && (w.y.0..=w.y.1).contains(&y);
+            (2 * x - w.x.0 - w.x.1).abs() + (2 * y - w.y.0 - w.y.1).abs() + if seen { 0 } else { 100 }
+        };
+        let all = (w.y.0 - 1..=w.y.1 + 1).flat_map(|y| (w.x.0 - 1..=w.x.1 + 1).map(move |x| (x, y)));
+        let missing = all.filter(|(_, y)| (0..n).contains(y)).filter_map(|(x, y)| {
+            let p = Place { zoom: w.zoom, x: x.rem_euclid(n) as u32, y: y as u32 };
+            (c.find(p).is_none() && self.maps.tile(p).is_some()).then_some((far(x, y), p))
+        });
+        missing.min_by_key(|m| m.0).map(|m| Job::Picture(m.1))
+    }
+
+    /// Takes a result. True if the screen may show something else now.
+    pub fn deliver(&mut self, done: &Done<'_>) -> bool {
+        match done {
+            Done::Picture(p, picture) => {
+                let c = self.cache.get_mut();
+                let i = c.find(*p).unwrap_or_else(|| c.oldest());
+                c.pictures[i] = picture.0;
+                c.slots[i] = Some(Slot { place: *p, used: c.now });
+                let n = 1i32 << p.zoom.min(24);
+                c.wanted.is_some_and(|w| {
+                    w.zoom == p.zoom
+                        && (w.y.0..=w.y.1).contains(&(p.y as i32))
+                        && (w.x.0..=w.x.1).any(|x| x.rem_euclid(n) as u32 == p.x)
+                })
+            }
+            Done::Names(what, found) => {
+                let s = self.search.get_mut();
+                // Otherwise more was typed meanwhile.
+                let same = s.what == *what;
+                if same {
+                    (s.found, s.done) = (*found, true);
+                }
+                same
+            }
+        }
+    }
+
+    /// The receiver's news, `utc` in seconds since 1970. `None` when it has
+    /// lost the sky.
+    pub fn set_fix(&mut self, fix: Option<Fix>, utc: u32) {
+        self.fix = fix;
+        if let Some(f) = fix {
+            self.recorder.take(&f, utc);
+        }
+    }
+
+    /// The satellites in view; those in use should come first.
+    pub fn set_satellites(&mut self, all: &[Satellite]) {
+        self.satellites = core::array::from_fn(|i| all.get(i).copied());
+    }
+
+    /// The people who share where they are.
+    pub fn set_pins(&mut self, all: impl IntoIterator<Item = Pin>) {
+        self.pins = [None; PINS];
+        self.pins.iter_mut().zip(all).for_each(|(to, p)| *to = Some(p));
+    }
+
+    pub fn take_wishes(&mut self) -> Wishes {
+        core::mem::take(&mut self.wishes)
+    }
+
+    fn known(&self) -> impl Iterator<Item = (usize, &Info)> {
+        self.maps.0.iter().enumerate().filter_map(|(i, m)| Some((i, m.as_ref()?)))
+    }
+}
+
+impl Finder for Map<'_> {
+    fn find(&self, what: &str, hit: &mut dyn FnMut(Hit)) {
+        let mut s = self.search.borrow_mut();
+        if s.what != what {
+            // The old results stay out: they belong to other words.
+            *s = Search { what: what.into(), done: what.is_empty(), found: [None; FOUND] };
+        }
+        for f in s.found.iter().flatten() {
+            let detail = match self.fix {
+                Some(me) => {
+                    let metres = distance_mm(me.at, f.at) / 1000;
+                    let way = hand_apps::strings::EN.compass[(usize::from(bearing(me.at, f.at)) + 2250) / 4500 % 8];
+                    if metres < 1000 {
+                        text!("{metres} m {way}")
+                    } else {
+                        text!("{}.{} km {way}", metres / 1000, metres / 100 % 10)
+                    }
+                }
+                None => self.maps.0[f.id as usize >> 28 & (MAPS - 1)].map_or(Str::new(), |m| m.name.as_str().into()),
+            };
+            hit(Hit { kind: Kind::Place, id: f.id, title: f.name.as_str().into(), detail });
+        }
+    }
+}
+
+impl Maps for Map<'_> {
+    fn draw_map(&self, v: &MapView, put: &mut dyn FnMut(i32, i32, &[u32; MAP_WORDS])) {
+        let c = &mut *self.cache.borrow_mut();
+        let span = |at: i32, len: i32| (at.div_euclid(SIDE), (at + len - 1).div_euclid(SIDE));
+        let w = Wanted { zoom: v.zoom, x: span(v.x, v.w), y: span(v.y, v.h) };
+        (c.wanted, c.now) = (Some(w), c.now.wrapping_add(1));
+        let n = 1i32 << v.zoom.min(22);
+        for y in w.y.0.max(0)..=w.y.1.min(n - 1) {
+            for x in w.x.0..=w.x.1 {
+                let p = Place { zoom: v.zoom, x: x.rem_euclid(n) as u32, y: y as u32 };
+                let (dx, dy) = (x * SIDE - v.x, y * SIDE - v.y);
+                if let Some(i) = c.find(p) {
+                    if let Some(s) = &mut c.slots[i] {
+                        s.used = c.now;
+                    }
+                    put(dx, dy, &c.pictures[i]);
+                } else if self.maps.tile(p).is_none() {
+                    put(dx, dy, &OUTSIDE);
+                } else if c.stand_in(p) {
+                    put(dx, dy, c.spare);
+                }
+            }
+        }
+    }
+    fn map_place(&self) -> (World, u8) {
+        self.place.unwrap_or((World { x: 1 << 31, y: 1 << 31 }, 2))
+    }
+    fn set_map_place(&mut self, at: World, zoom: u8) {
+        self.place = Some((at, zoom));
+    }
+    fn map_credit(&self) -> Str<64> {
+        let here = self.map_place().0.lat_lon();
+        let covers = |m: &Info| {
+            let h = &m.header;
+            (h.min.lat..=h.max.lat).contains(&here.lat) && (h.min.lon..=h.max.lon).contains(&here.lon)
+        };
+        let m = self.known().find(|m| covers(m.1)).or_else(|| self.known().next());
+        m.map_or(Str::new(), |m| m.1.credit)
+    }
+    fn fix(&self) -> Option<Fix> {
+        self.fix
+    }
+    fn satellite(&self, i: usize) -> Option<Satellite> {
+        self.satellites.get(i).copied().flatten()
+    }
+    fn restart_gps(&mut self) {
+        self.wishes.restart_gps = true;
+        (self.fix, self.satellites) = (None, [None; SATELLITES]);
+    }
+    fn pin(&self, i: usize) -> Option<Pin> {
+        self.pins.get(i).copied().flatten()
+    }
+    fn place(&self, id: u32) -> Option<Pin> {
+        let s = self.search.borrow();
+        let f = s.found.iter().flatten().find(|f| f.id == id)?;
+        Some(Pin { at: World::new(f.at), name: f.name })
+    }
+    fn area(&self, i: usize) -> Option<MapArea> {
+        let m = self.known().nth(i)?.1;
+        let day = (m.header.data_time != 0).then_some((m.header.data_time / 86_400) as Day);
+        Some(MapArea { name: m.name, bytes: m.bytes, day, loading: None, built_in: None })
+    }
+    fn area_place(&self, i: usize) -> Option<(World, u8)> {
+        let h = &self.known().nth(i)?.1.header;
+        let (a, b) = (World::new(h.min), World::new(h.max));
+        let middle = World { x: a.x.wrapping_add(b.x.wrapping_sub(a.x) / 2), y: b.y / 2 + a.y / 2 };
+        let fits = |z: &u8| b.x.wrapping_sub(a.x) >> (24 - z) < 240 && a.y.abs_diff(b.y) >> (24 - z) < 260;
+        // Not further out than the map itself goes.
+        let least = h.levels.iter().flatten().next().map_or(2, |l| l.zoom);
+        Some((middle, (2..=18).rev().find(fits).unwrap_or(2).max(least)))
+    }
+    fn update_area(&mut self, _: usize) {}
+    fn delete_area(&mut self, i: usize) {
+        let file = self.known().nth(i).map(|m| m.0);
+        self.wishes.delete = file;
+    }
+    fn map_source(&self, _: usize) -> Option<MapSource> {
+        // Maps come over USB until there is a server to fetch them from.
+        None
+    }
+    fn plan_area(&self, _: &AreaWish) -> AreaPlan {
+        AreaPlan::default()
+    }
+    fn fetch_area(&mut self, _: &AreaWish) {}
+    fn trip(&self) -> Option<Trip> {
+        self.recorder.trip()
+    }
+    fn trip_key(&mut self, k: TripKey) {
+        self.recorder.key(k);
+    }
+    fn trip_point(&self, i: usize) -> Option<World> {
+        self.recorder.point(i)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stand_ins_keep_every_line() {
+        for v in [0, 1, 0x8000, 0x1234, 0xffff] {
+            let wide = widen(v);
+            for i in 0..16 {
+                assert_eq!(wide >> (2 * i) & 3, if v >> i & 1 != 0 { 3 } else { 0 });
+            }
+            assert_eq!(narrow(wide), v);
+            assert_eq!(narrow(wide & 0x5555_5555), v);
+            assert_eq!(narrow(wide & 0xaaaa_aaaa), v);
+        }
+    }
+}

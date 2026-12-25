@@ -76,7 +76,7 @@ pub struct Pim {
     contacts: [Option<ContactRecord>; CONTACTS],
     tasks: [Option<TaskRecord>; TASKS],
     look_up: Str<32>,
-    shown: [Option<u8>; 3],
+    shown: [Option<u8>; 4],
     show_done: bool,
 }
 
@@ -147,7 +147,8 @@ const TO_DO: [(&str, i32, u8, bool); 8] = [
     ("Back up the card", 23, 3, true),
 ];
 
-const CATEGORIES: [&[&str]; 3] = [&["Home", "Work"], &["Friends", "Family", "Work"], &["Home", "Workshop"]];
+const CATEGORIES: [&[&str]; 4] =
+    [&["Home", "Work"], &["Friends", "Family", "Work"], &["Home", "Workshop"], &["Home", "Workshop"]];
 
 impl Pim {
     pub fn new() -> Self {
@@ -156,7 +157,7 @@ impl Pim {
             contacts: [None; CONTACTS],
             tasks: [None; TASKS],
             look_up: Str::new(),
-            shown: [None; 3],
+            shown: [None; 4],
             show_done: true,
         };
         for (slot, (day, from, to, title, place, notes, repeat)) in p.events.iter_mut().zip(STORY) {
@@ -260,13 +261,20 @@ impl Records for Fake {
             }
             Record::Contact => free(&mut p.contacts, ContactRecord::default()),
             Record::Task => free(&mut p.tasks, TaskRecord::default()),
+            Record::Note => self.add_note(),
         }
     }
     fn trash(&mut self, what: Record, id: u32) {
-        self.pim.set_trashed(what, id, true);
+        match what {
+            Record::Note => self.trash_note(id),
+            _ => self.pim.set_trashed(what, id, true),
+        }
     }
     fn restore(&mut self, what: Record, id: u32) {
-        self.pim.set_trashed(what, id, false);
+        match what {
+            Record::Note => self.restore_note(id),
+            _ => self.pim.set_trashed(what, id, false),
+        }
     }
     fn text(&mut self, f: Field, id: u32) -> Option<&mut dyn TextBuf> {
         let p = &mut self.pim;
@@ -302,6 +310,7 @@ impl Pim {
             Record::Event => self.event_mut(id).map(|e| &mut e.trashed),
             Record::Contact => self.contact_mut(id).map(|c| &mut c.trashed),
             Record::Task => self.task_mut(id).map(|t| &mut t.trashed),
+            Record::Note => None,
         };
         if let Some(t) = place {
             *t = yes;
@@ -319,8 +328,9 @@ impl Agenda for Fake {
             title: e.title,
             place: e.place.as_str().into(),
             note: e.notes.as_str().into(),
-            from: e.times.from,
-            to: e.times.to,
+            from: if e.times.all_day { 0 } else { e.times.from },
+            to: if e.times.all_day { 1440 } else { e.times.to },
+            all_day: e.times.all_day,
         })
     }
     fn parts(&self, day: Day) -> u8 {
@@ -329,6 +339,9 @@ impl Agenda for Fake {
     }
     fn next_busy(&self, day: Day) -> Option<Day> {
         (day..day.saturating_add(400)).find(|d| self.pim.on(*d).next().is_some())
+    }
+    fn last_busy(&self, day: Day) -> Option<Day> {
+        (1..366).map(|n| day - n).find(|d| self.pim.on(*d).next().is_some())
     }
     fn times(&self, id: u32) -> Option<Times> {
         Some(self.pim.events.get(id as usize)?.as_ref()?.times)

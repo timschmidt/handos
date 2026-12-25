@@ -11,7 +11,7 @@ All names, places, numbers, keys and codes in the screens are invented. `tools/s
 ## What is here
 
 - `tokens.toml`: sizes, fills and timings. The generator and the firmware's `hand-ui` crate both read it.
-- `screens/`: 85 screens at native size, plus `index.json` with their notes. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
+- `screens/`: 86 screens at native size, plus `index.json` with their notes. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
 - `sheets/`: overview, components, type and fills, icons, keyboard, navigation, device view.
 - `icons/`: 25 app icons (32 px), 35 action icons (16 px), 15 status icons (12 px). App and action icons are SVG and 1-bit PNG.
 - `logo/`: the mark as SVG, a simplified small mark, and PNGs from 16 to 512 px.
@@ -110,7 +110,7 @@ What a key does depends on what has the focus:
 - Holding `⌫` repeats while a text has the focus. Anywhere else it goes Home; the press itself goes back one step first.
 - In the terminal, `mic` is Ctrl, `alt` `mic` is Esc, `sym` still opens the menu, and the strip has Esc, Tab, Ctrl and arrows.
 - In number fields, the digit keys type digits without `alt`.
-- Enter in a conversation makes a new line and shift-Enter sends. A setting swaps them.
+- Enter in a conversation makes a new line and shift-Enter sends. A setting swaps them. The field grows upwards with the text, up to five lines.
 
 **Touch:** tap, hold (0.5 s) for the item's menu, vertical drag to scroll, horizontal swipe for next and previous day, page or tab, swipe down from the title bar for the quick panel. Two-finger pinch on maps and pictures only. Every one of these also has a key or a button.
 
@@ -129,7 +129,8 @@ The app switcher (hold the title tab) lists the last six apps without the presen
 - Space leaves the lock screen, then the PIN is asked. Without a PIN, space is enough.
 - The PIN also opens the vault, private notes and the security settings, each on its own. All of them close when the screen locks; the vault and the notes also close after a time without use.
 - A new PIN is typed twice.
-- After three wrong ones the device waits, longer each time. The screen says how long.
+- Three wrong ones are free. After that the device waits: 30 seconds, 1, 5 and 15 minutes, then an hour each. The screen counts down, and Unlock is off meanwhile. A restart begins the wait anew.
+- "Erase after 10 wrong" is off by default. Only while it is on does the screen say how many tries are left.
 - A copied password leaves the clipboard after one minute.
 - The power menu works while the device is locked: switching it off gives nothing away.
 

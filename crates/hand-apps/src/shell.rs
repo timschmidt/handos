@@ -336,6 +336,10 @@ impl Shell {
                     self.sheet = None;
                 }
             }
+            Notice::NotSaved { full } => {
+                let s = self.strings;
+                self.show_toast(if full { s.store_full } else { s.store_bad }, None, now);
+            }
             Notice::Message { from, text, chat } if !alone && !sys.flag(Flag::Silent) => {
                 let b = Banner { icon: &icons::STATUS_MESSAGE, head: from, when: self.strings.now.into(), text };
                 if self.is_clear() {
@@ -752,6 +756,7 @@ impl Shell {
         };
         let all = [
             (sys.unread() > 0, &icons::STATUS_MESSAGE),
+            (sys.trip().is_some_and(|t| !t.paused), &icons::STATUS_TRACK),
             (sys.recording().is_some_and(|r| !r.paused), &icons::STATUS_RECORD),
             (sys.on_usb(), &icons::STATUS_USB),
             (sys.has(Part::Modem) && on(Radio::Cellular), &icons::BARS_3),

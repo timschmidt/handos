@@ -116,14 +116,17 @@ pub enum Lock {
     Notes,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PinAnswer {
-    Right,
-    /// Tries left before it makes one wait.
-    Wrong(u8),
-    /// Seconds until the next try.
-    Wait(u32),
+/// What wrong PINs have led to.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Tries {
+    /// Wrong tries since the last right one.
+    pub wrong: u32,
+    /// Seconds until the next one is taken; it grows with each.
+    pub wait: u32,
 }
+
+/// With [`Pref::EraseVault`], so many wrong tries erase what is locked.
+pub const ERASE_AFTER: u32 = 10;
 
 /// A one-time code.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -148,9 +151,9 @@ pub trait Vault {
     fn close(&mut self, l: Lock);
     fn has_pin(&self) -> bool;
     fn set_pin(&mut self, pin: &str);
-    fn try_pin(&mut self, l: Lock, pin: &str) -> PinAnswer;
-    /// The state before a try, for the line under the dots.
-    fn pin_state(&self) -> PinAnswer;
+    /// True if the PIN is right. While there is a wait, no try is taken.
+    fn try_pin(&mut self, l: Lock, pin: &str) -> bool;
+    fn tries(&self) -> Tries;
     /// These are empty while the vault is closed.
     fn code(&self, i: usize) -> Option<Code>;
     fn login(&self, i: usize) -> Option<Secret>;

@@ -7,15 +7,17 @@
 
 mod comms;
 mod media;
+mod nav;
 mod pim;
 mod tools;
 
 pub use comms::*;
 pub use media::*;
+pub use nav::*;
 pub use pim::*;
 pub use tools::*;
 
-use hand_ui::{Key, Str, TextBuf};
+use hand_ui::{Canvas, Key, Str, TextBuf};
 
 /// Days since 1 January 1970, a Thursday.
 pub type Day = i32;
@@ -240,6 +242,13 @@ pub struct NoteHead {
 pub trait Notes {
     fn notes(&self) -> usize;
     fn note(&self, i: usize) -> Option<NoteHead>;
+    /// The same by its id, wherever it is in the list.
+    fn note_head(&self, id: u32) -> Option<NoteHead>;
+    /// Keeps the note's text secret, or no longer. False without a PIN, or
+    /// while private notes are locked.
+    fn set_private(&mut self, id: u32, on: bool) -> bool;
+    /// Categories are those of [`Records::category`] for a note's kind.
+    fn set_note_category(&mut self, id: u32, i: Option<u8>);
     /// The note's text for editing; every change is stored as it is made.
     fn note_text(&mut self, id: u32) -> Option<&mut dyn TextBuf>;
     /// Makes an empty note and returns its id.
@@ -255,6 +264,8 @@ pub enum Kind {
     Contact,
     Message,
     Event,
+    Task,
+    Note,
     Place,
 }
 
@@ -272,13 +283,82 @@ pub trait Finder {
     fn find(&self, what: &str, hit: &mut dyn FnMut(Hit));
 }
 
-/// The terminal's picture: lines of plain text.
+/// A computer to work on.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Host {
+    pub name: Str<24>,
+    /// Who, where, and how one proves it.
+    pub detail: Str<48>,
+    pub state: HostState,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum HostState {
+    /// Nothing that a stranger could stand in for, such as a cable.
+    #[default]
+    Plain,
+    /// Its key is known.
+    Known,
+    New,
+    Connected,
+}
+
+/// What the terminal's connection is doing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Link {
+    /// It ended; why, in a few words, if not as wished.
+    Closed(Str<48>),
+    Connecting,
+    /// Nothing is known of the host: [`Console::trust_key`] after a person
+    /// has compared its key.
+    NewKey {
+        /// "ED25519"
+        kind: Str<16>,
+        /// SHA-256 in base 64, 43 letters.
+        print: Str<44>,
+    },
+    /// The host has another key than before. This is the end, unless the new
+    /// one is given to [`Console::replace_key`].
+    ChangedKey {
+        kind: Str<16>,
+        print: Str<44>,
+    },
+    /// [`Console::answer_host`] with the password.
+    Password,
+    /// The host asks something in its own words, which nobody has checked.
+    Question {
+        text: Str<96>,
+        /// The answer may be seen while it is typed.
+        shown: bool,
+    },
+    Open,
+}
+
+/// Hosts, and a terminal on one of them.
 pub trait Console {
+    fn host(&self, i: usize) -> Option<Host>;
+    /// Leaves the present host. What follows is in [`Console::link`].
+    fn connect(&mut self, i: usize);
+    fn link(&self) -> Link;
+    fn trust_key(&mut self);
+    /// The last six characters of the new key, typed by a person. False, and
+    /// nothing is done, if they are others.
+    fn replace_key(&mut self, typed: &str) -> bool;
+    fn answer_host(&mut self, answer: &str);
+    fn disconnect(&mut self);
+    /// The host, or the title that its program has set.
     fn name(&self) -> Str<32>;
-    fn line(&self, i: usize) -> Str<96>;
-    /// Column and line of the cursor.
-    fn cursor(&self) -> (usize, usize);
+    /// Many columns, for a device on its side.
+    fn set_wide(&mut self, wide: bool);
+    /// Columns and rows.
+    fn console_size(&self) -> (usize, usize);
+    /// Draws the whole picture from row `y` of the canvas down.
+    fn draw_console(&self, c: &mut Canvas<'_>, y: i32);
     fn type_key(&mut self, k: Key);
+    /// False if it is too much at once.
+    fn paste_console(&mut self, text: &str) -> bool;
+    /// Rows back into what has gone by, or forward if negative.
+    fn scroll_console(&mut self, rows: i32);
 }
 
 /// All services together.
@@ -306,6 +386,7 @@ pub trait System:
     + Recorder
     + Books
     + Pictures
+    + Maps
 {
 }
 impl<
@@ -331,7 +412,8 @@ impl<
         + Player
         + Recorder
         + Books
-        + Pictures,
+        + Pictures
+        + Maps,
 > System for T
 {
 }
