@@ -46,6 +46,8 @@ pub struct Fake {
     pub light: i32,
     pub volume: i32,
     pub usb: UsbUse,
+    /// What a program wants to tell the owner next, with the program's id.
+    pub banner: Option<(u32, Str<64>)>,
     /// The last thing the system was asked to do.
     pub action: Option<Action>,
     /// The next alarm.
@@ -225,6 +227,7 @@ impl Fake {
             light: 35,
             volume: 60,
             usb: UsbUse::default(),
+            banner: None,
             action: None,
             alarm: DateTime { year: 2026, month: 12, day: 26, weekday: 5, hour: 7, minute: 0 },
             joined: (0, Str::new()),

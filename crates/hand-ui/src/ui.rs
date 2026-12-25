@@ -13,6 +13,7 @@
 
 use crate::canvas::Canvas;
 use crate::geom::{Point, Rect};
+use crate::image::Image;
 use crate::keys::{Key, Mode, Press};
 use crate::string::Str;
 use crate::tokens::{layout, motion, screen, touch};
@@ -180,6 +181,8 @@ pub struct Ui<'a> {
     drawing: bool,
     /// In place of the keyboard's sign in the title bar.
     pub(crate) sign: Option<&'static str>,
+    /// Before the name in the title bar.
+    pub(crate) mark: Option<&'static Image>,
     /// Width and height that sheets and menus are laid out for.
     size: (i32, i32),
 }
@@ -203,6 +206,7 @@ impl<'a> Ui<'a> {
             enter: false,
             drawing,
             sign: None,
+            mark: None,
             size: (screen::WIDTH, screen::HEIGHT),
         }
     }
@@ -261,7 +265,7 @@ impl<'a> Ui<'a> {
         }
         let mut ui = Ui::new(self.c.lend(), st, self.status, self.input, self.now);
         // An event that somebody took already is still an event.
-        (ui.drawing, ui.size) = (self.drawing, self.size);
+        (ui.drawing, ui.size, ui.mark) = (self.drawing, self.size, self.mark);
         ui.tools = self.tools.as_deref_mut();
         let out = f(&mut ui);
         let done = ui.finish();
@@ -291,6 +295,11 @@ impl<'a> Ui<'a> {
         self.st.enter = self.enter;
         self.done.unused = self.input;
         self.done
+    }
+
+    /// Puts a picture before the name in the title bar. Before the title.
+    pub fn mark_title(&mut self, mark: &'static Image) {
+        self.mark = Some(mark);
     }
 
     /// Shows `sign` in the title bar, where a modifier of the keyboard has its

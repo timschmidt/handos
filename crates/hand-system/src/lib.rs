@@ -18,6 +18,10 @@
 //! | [`reader`] | `Desk` 56 KB | `Reader` 1 KB |
 //! | [`rune`] | `Memory` 494 KB, `Desk` 210 KB | |
 //! | [`talk`] | `Letters` 226 KB, `Bag` 144 KB | `Talk` 19 KB |
+//! | [`bare`] | | `Bare` 2 KB |
+//!
+//! [`Bare`] is for what no part does yet: it has nothing and says so. The
+//! invented data of `hand_apps::fake` never belongs on a device.
 //!
 //! Fill the large ones where they stay, as with `StaticCell::init_with`: an
 //! optimised build then needs no stack for it. As the first value of a
@@ -26,6 +30,7 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+pub mod bare;
 mod clocks;
 pub mod dictaphone;
 pub mod fetch;
@@ -45,6 +50,7 @@ pub mod ssh;
 pub mod talk;
 mod trip;
 
+pub use bare::Bare;
 pub use joined::Joined;
 pub use trip::Recorder;
 

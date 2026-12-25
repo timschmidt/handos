@@ -6,11 +6,12 @@
 //! about the lock says so to the owner. Passwords are therefore not kept
 //! here, and of an SSH key only its number in the vault.
 
+use crate::bare::Rest;
 use crate::fetch::Downloads;
 use crate::finish;
 use crate::hosts::{Hosts, Saved};
 use embedded_storage_async::nor_flash::NorFlash;
-use hand_apps::services::{Flag, Level, Pref, Radio, System, Wake};
+use hand_apps::services::{Flag, Level, Pref, Radio, Wake};
 use hand_settings::{Nor, Store};
 use hand_ui::Str;
 
@@ -18,9 +19,9 @@ use hand_ui::Str;
 pub const SIZE: usize = 3 * hand_settings::SECTOR as usize;
 
 /// A partition as `hand-settings` wants to see it.
-pub struct Bare<F>(F);
+pub struct Chip<F>(F);
 
-impl<F: NorFlash> Nor for Bare<F> {
+impl<F: NorFlash> Nor for Chip<F> {
     type Error = F::Error;
     async fn read(&mut self, off: u32, buf: &mut [u8]) -> Result<(), F::Error> {
         self.0.read(off, buf).await
@@ -37,13 +38,13 @@ impl<F: NorFlash> Nor for Bare<F> {
 pub type Error<F> = hand_settings::Error<<F as embedded_storage_async::nor_flash::ErrorType>::Error>;
 
 /// A store of small values, with room for `K` of them.
-struct Drawer<F: NorFlash, const K: usize>(Store<Bare<F>, 3, K>);
+struct Drawer<F: NorFlash, const K: usize>(Store<Chip<F>, 3, K>);
 
 impl<F: NorFlash, const K: usize> Drawer<F, K> {
     /// An erased partition becomes an empty store.
     fn mount(flash: F) -> Result<Self, Error<F>> {
         const { assert!(F::WRITE_SIZE <= 4 && F::ERASE_SIZE <= hand_settings::SECTOR as usize) };
-        finish(Store::mount(Bare(flash))).map(Self)
+        finish(Store::mount(Chip(flash))).map(Self)
     }
 
     fn get<'b>(&mut self, key: u16, buf: &'b mut [u8]) -> Option<&'b [u8]> {
@@ -51,12 +52,13 @@ impl<F: NorFlash, const K: usize> Drawer<F, K> {
         buf.get(..n)
     }
 
-    /// Nothing is written if it is there already: flash wears out.
-    fn put(&mut self, key: u16, value: &[u8]) -> Result<(), Error<F>> {
+    /// Nothing is written if it is there already: flash wears out. True if
+    /// something was.
+    fn put(&mut self, key: u16, value: &[u8]) -> Result<bool, Error<F>> {
         if self.get(key, &mut [0; 512]) == Some(value) {
-            return Ok(());
+            return Ok(false);
         }
-        finish(self.0.set(key, value))
+        finish(self.0.set(key, value)).map(|()| true)
     }
 }
 
@@ -64,8 +66,11 @@ const PREF: u16 = 0x100;
 const LEVEL: u16 = 0x200;
 const FLAG: u16 = 0x300;
 const RADIO: u16 = 0x400;
-const MESH_NAME: u16 = 0x500;
-const WAKE: u16 = 0x600;
+const MESH_NAME: u16 = 0x510;
+const WAKE: u16 = 0x610;
+/// Where the name and the alarms were as long as the device began with
+/// invented ones. They would come back from there.
+const INVENTED: [core::ops::Range<u16>; 2] = [0x500..0x501, 0x600..0x608];
 /// The server for maps, and behind it the downloads.
 const MAPS: u16 = 0x700;
 
@@ -77,24 +82,34 @@ const FLAGS: [Flag; 4] = [Flag::Night, Flag::Silent, Flag::Aeroplane, Flag::Save
 const LEVELS: [Level; 2] = [Level::ScreenLight, Level::Volume];
 const WAKES: usize = 8;
 
+/// Values that one step of saving writes. Each takes the flash half a
+/// millisecond, and the first time all of them have to go there.
+pub const AT_ONCE: usize = 6;
+
 /// The settings in flash. They are used from wherever the system has them;
 /// this compares, and stores what has changed.
 pub struct Settings<F: NorFlash> {
     drawer: Drawer<F, 96>,
+    /// The value that the next step of [`Settings::save_some`] begins with.
+    next: usize,
 }
 
 impl<F: NorFlash> Settings<F> {
     /// # Errors
     /// Those of the flash.
     pub fn mount(flash: F) -> Result<Self, Error<F>> {
-        Drawer::mount(flash).map(|drawer| Self { drawer })
+        Drawer::mount(flash).map(|drawer| Self { drawer, next: 0 })
     }
 
     /// Gives `sys` what was kept. Whatever is not there, or damaged, stays as
     /// it is.
-    pub fn load(&mut self, sys: &mut impl System) {
+    pub fn load(&mut self, sys: &mut impl Rest) {
         let mut buf = [0; 64];
         let d = &mut self.drawer;
+        for key in INVENTED.into_iter().flatten() {
+            // Written once, and not worth a word if it fails.
+            _ = finish(d.0.remove(key));
+        }
         for p in Pref::ALL {
             if let Some(Ok(v)) = d.get(PREF + p as u16, &mut buf).map(<[u8; 4]>::try_from) {
                 sys.set_pref(p, i32::from_le_bytes(v));
@@ -137,7 +152,7 @@ impl<F: NorFlash> Settings<F> {
     pub(crate) fn save_maps(&mut self, from: &mut Downloads) -> Result<(), Error<F>> {
         from.store(|i, b| {
             let key = MAPS + i as u16;
-            if b.is_empty() { finish(self.drawer.0.remove(key)) } else { self.drawer.put(key, b) }
+            if b.is_empty() { finish(self.drawer.0.remove(key)) } else { self.drawer.put(key, b).map(drop) }
         })
     }
 
@@ -147,37 +162,73 @@ impl<F: NorFlash> Settings<F> {
     }
 
     pub(crate) fn set_timer(&mut self, t: &[u8; 16]) -> Result<(), Error<F>> {
-        self.drawer.put(TIMER, t)
+        self.drawer.put(TIMER, t).map(drop)
     }
 
-    /// Stores what is different now. It reads some 50 small values.
+    /// Stores what is different now, in steps: each reads some 50 small
+    /// values at most and writes up to [`AT_ONCE`]. True if there is more, for
+    /// the next call.
     ///
     /// # Errors
-    /// The rest is not tried then.
-    pub fn save(&mut self, sys: &impl System) -> Result<(), Error<F>> {
-        let d = &mut self.drawer;
-        for p in Pref::ALL {
-            d.put(PREF + p as u16, &sys.pref(p).to_le_bytes())?;
-        }
-        for l in LEVELS {
-            d.put(LEVEL + l as u16, &[sys.level(l).clamp(0, 100) as u8])?;
-        }
-        for f in FLAGS {
-            d.put(FLAG + f as u16, &[sys.flag(f).into()])?;
-        }
-        for r in Radio::ALL {
-            // None: there is no such part, or aeroplane mode hides it.
-            if let Some(on) = sys.radio(r).on {
-                d.put(RADIO + r as u16, &[on.into()])?;
+    /// The rest is not tried then, and the next call begins anew.
+    pub fn save_some(&mut self, sys: &impl Rest) -> Result<bool, Error<F>> {
+        let from = core::mem::take(&mut self.next);
+        let mut written = 0;
+        for i in from..VALUES {
+            let mut buf = [0; 32];
+            let Some((key, value)) = value(sys, i, &mut buf) else { continue };
+            written += usize::from(self.drawer.put(key, value)?);
+            if written == AT_ONCE {
+                self.next = i + 1;
+                return Ok(true);
             }
         }
-        d.put(MESH_NAME, sys.mesh_name().as_bytes())?;
-        for (i, w) in (0..WAKES).map_while(|i| Some((i, sys.wake(i)?))) {
-            let mut out = [0; 32];
-            d.put(WAKE + i as u16, write_wake(&w, &mut out))?;
-        }
-        Ok(())
+        Ok(false)
     }
+
+    /// The settings have changed again: the next step begins with the first.
+    pub fn begin_again(&mut self) {
+        self.next = 0;
+    }
+}
+
+/// Every value has a number here, for steps.
+const VALUES: usize = Pref::COUNT + LEVELS.len() + FLAGS.len() + Radio::ALL.len() + 1 + WAKES;
+
+/// Value `i` with its key, if there is one to be kept.
+fn value<'b>(sys: &impl Rest, mut i: usize, out: &'b mut [u8; 32]) -> Option<(u16, &'b [u8])> {
+    let one = |v: u8, out: &'b mut [u8; 32]| {
+        out[0] = v;
+        &out[..1]
+    };
+    if let Some(p) = Pref::ALL.get(i) {
+        out[..4].copy_from_slice(&sys.pref(*p).to_le_bytes());
+        return Some((PREF + *p as u16, &out[..4]));
+    }
+    i -= Pref::COUNT;
+    if let Some(l) = LEVELS.get(i) {
+        return Some((LEVEL + *l as u16, one(sys.level(*l).clamp(0, 100) as u8, out)));
+    }
+    i -= LEVELS.len();
+    if let Some(f) = FLAGS.get(i) {
+        return Some((FLAG + *f as u16, one(sys.flag(*f).into(), out)));
+    }
+    i -= FLAGS.len();
+    if let Some(r) = Radio::ALL.get(i) {
+        // None: nothing works it. In aeroplane mode nobody can see which ones
+        // are to come back.
+        let on = sys.radio(*r).on.filter(|_| !sys.flag(Flag::Aeroplane))?;
+        return Some((RADIO + *r as u16, one(on.into(), out)));
+    }
+    i -= Radio::ALL.len();
+    let Some(i) = i.checked_sub(1) else {
+        let name = sys.mesh_name();
+        let out = out.get_mut(..name.len())?;
+        out.copy_from_slice(name.as_bytes());
+        return Some((MESH_NAME, out));
+    };
+    // Alarms have no gaps: what comes after the last one is none.
+    Some((WAKE + i as u16, write_wake(&sys.wake(i)?, out)))
 }
 
 fn write_wake<'b>(w: &Wake, out: &'b mut [u8; 32]) -> &'b [u8] {

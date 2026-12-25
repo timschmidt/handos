@@ -116,15 +116,18 @@ fn note(cx: &Cx<'_>, today: i32, m: &Line) -> Str<96> {
     let mut n: Str<96> = Str::new();
     if !m.author.is_empty() {
         n.push_str(&m.author);
-        n.push_str(" · ");
     }
-    if m.at.day != today {
-        n.push_str(&s.day_month(m.at.day));
-        n.push_str(", ");
+    let sep = |n: &mut Str<96>| n.push_str(if n.is_empty() { "" } else { " · " });
+    if m.at.is_known() {
+        sep(&mut n);
+        if m.at.day != today {
+            n.push_str(&s.day_month(m.at.day));
+            n.push_str(", ");
+        }
+        n.push_str(&cx.clock(m.at.minute));
     }
-    n.push_str(&cx.clock(m.at.minute));
     if let Some(d) = m.delivery {
-        n.push_str(" · ");
+        sep(&mut n);
         match d {
             Delivery::Relayed(by) if !by.is_empty() => {
                 n.push_str(s.heard_by);
@@ -139,12 +142,13 @@ fn note(cx: &Cx<'_>, today: i32, m: &Line) -> Str<96> {
         }
     }
     if let Some(h) = m.hops {
-        n.push_str(" · ");
+        sep(&mut n);
         n.push_str(&hops_text(s, h));
     }
     if let Some(d) = m.dbm {
         let sign = if d < 0 { "−" } else { "" };
-        n.push_str(&text!(" · {sign}{} dBm", d.unsigned_abs()) as &Str<16>);
+        sep(&mut n);
+        n.push_str(&text!("{sign}{} dBm", d.unsigned_abs()) as &Str<16>);
     }
     n
 }

@@ -47,6 +47,13 @@ impl Calendar {
         (self.day, self.hour, self.line) = (day.clamp(0, 200_000), None, 0);
     }
 
+    fn go_to_today(&mut self, cx: &mut Cx<'_>) {
+        if !cx.sys.knows_time() {
+            cx.toast(cx.s.no_time_why);
+        }
+        self.go_to(cx.first_day());
+    }
+
     fn new_event(&self, cx: &mut Cx<'_>) -> Nav {
         // The next full hour today, else the morning.
         let now = cx.sys.now();
@@ -312,7 +319,7 @@ fn draw_event(ui: &mut Ui<'_>, r: Rect, e: &Event, on: bool) {
 
 impl Screen for Calendar {
     fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
-        self.day = if arg == 0 { cx.sys.now().moment().day } else { arg.cast_signed() };
+        self.day = if arg == 0 { cx.first_day() } else { arg.cast_signed() };
     }
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
@@ -333,7 +340,7 @@ impl Screen for Calendar {
             nav = self.new_event(cx);
         }
         if bar.left(s.today) {
-            self.go_to(cx.sys.now().moment().day);
+            self.go_to_today(cx);
         }
         let view = self.view as usize;
         if bar.pop(s.views.get(view).copied().unwrap_or("")) {
@@ -353,7 +360,7 @@ impl Screen for Calendar {
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         match m {
             Message::Command(command::NEW) => return self.new_event(cx),
-            Message::Command(command::TODAY) => self.go_to(cx.sys.now().moment().day),
+            Message::Command(command::TODAY) => self.go_to_today(cx),
             Message::Command(v) => self.view = u32::from(v - command::VIEW),
             Message::Chosen(command::SERIES) => return Nav::Go(Id::EventEdit, self.asked.0),
             Message::Chosen(command::ONE) => {

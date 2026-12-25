@@ -158,8 +158,11 @@ impl Screen for Picture {
             }
         }
         let t = DateTime::at(p.at);
-        let line: Str<64> =
-            text!("{} {} {count} · {} {}, {}", self.i + 1, s.of, s.day_month(p.at.day), t.year, cx.clock(p.at.minute));
+        let mut line: Str<64> = text!("{} {} {count}", self.i + 1, s.of);
+        if p.at.is_known() {
+            let at: Str<40> = text!(" · {} {}, {}", s.day_month(p.at.day), t.year, cx.clock(p.at.minute));
+            line.push_str(&at);
+        }
         ui.c.text(8, AREA.bottom() + 10, &line, &SMALL, Ink::Black);
         let mut by = match ui.gesture(AREA) {
             Some(Gesture::Drop { swipe: Some(Dir::Left), .. }) => 1,

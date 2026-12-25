@@ -47,7 +47,8 @@ impl Terminal {
     }
 
     fn draw_strip(&self, ui: &mut Ui<'_>, cx: &Cx<'_>, state: Option<&str>) {
-        let now = cx.clock(cx.sys.now().moment().minute);
+        let known = cx.sys.knows_time();
+        let now = if known { cx.clock(cx.sys.now().moment().minute) } else { cx.s.no_time.into() };
         ui.c.fill(Rect::new(0, 0, SCREEN.h, STRIP), Ink::Black);
         let (columns, rows) = cx.sys.console_size();
         let right: Str<48> = match state {

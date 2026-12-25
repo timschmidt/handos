@@ -2,6 +2,7 @@
 
 use super::shelf::{Bell, LONGEST, Part, Shelf, What};
 use super::{Order, Side};
+use crate::bare::Rest;
 use crate::fetch::{Got, Line, reason};
 use crate::keeper::Keeper;
 use crate::map::Map;
@@ -9,8 +10,7 @@ use crate::organiser::Organiser;
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use embedded_storage_async::nor_flash::NorFlash;
 use hand_apps::services::{
-    self, DateTime, Flag, LatLon, Lock, Maps as _, Moment, Permission, Pin, Radio, Report, Sense, Services, System,
-    World,
+    self, DateTime, Flag, LatLon, Lock, Maps as _, Moment, Permission, Pin, Radio, Report, Sense, Services, World,
 };
 use hand_apps::strings::Strings;
 use hand_apps::{Id, app_by_name};
@@ -189,7 +189,7 @@ impl Wish {
     }
 }
 
-impl<F: NorFlash, R: System> Hand<'_, '_, F, R> {
+impl<F: NorFlash, R: Rest> Hand<'_, '_, F, R> {
     /// Notes a time at which the program wants to be heard.
     fn set_bell(&mut self, time: i64, wake: bool, text: &str) -> Result<(), Sentence> {
         if !self.around.rest.knows_time() {
@@ -247,7 +247,7 @@ fn shut<F: NorFlash>(keeper: &mut Keeper<'_, F>, organiser: &mut Organiser<'_, F
     side.empty_clip();
 }
 
-impl<F: NorFlash, R: System> Services for Hand<'_, '_, F, R> {
+impl<F: NorFlash, R: Rest> Services for Hand<'_, '_, F, R> {
     fn begins(&mut self, origin: Origin) {
         // Before a `wake` they are closed already, and it cannot see the
         // clipboard.

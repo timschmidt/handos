@@ -53,7 +53,14 @@ impl Screen for Radios {
         }
         let y = area.y + 8;
         ui.c.text(8, y, s.radio_power, &SMALL_BOLD, Ink::Black);
+        let measured = Radio::ALL.iter().any(|r| cx.sys.radio(*r).share != 0);
+        if !measured {
+            ui.c.text(8, y + 15, s.not_measured, &SMALL, Ink::Black);
+        }
         for (i, (r, name)) in [(Radio::Mesh, s.lora), (Radio::Wifi, s.wifi), (Radio::Gps, s.gps)].iter().enumerate() {
+            if !measured {
+                break;
+            }
             let y = y + 15 + 13 * i as i32;
             let share = cx.sys.radio(*r).share;
             ui.c.text(8, y, name, &SMALL, Ink::Black);
@@ -80,8 +87,11 @@ impl Screen for Wifi {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         ui.title_back(cx.s.wifi);
         let mut area = CONTENT;
-        let on = cx.sys.radio(Radio::Wifi).on == Some(true);
-        if ui.row(area.take_top(ROW), &Row::new(cx.s.wifi).toggle(on).bold().last()).clicked {
+        let st = cx.sys.radio(Radio::Wifi);
+        let on = st.on == Some(true);
+        let row = Row::new(cx.s.wifi).bold().last();
+        let row = if st.on.is_some() { row.toggle(on) } else { row.second(&st.detail) };
+        if ui.row(area.take_top(ROW), &row).clicked && st.on.is_some() {
             cx.sys.set_radio(Radio::Wifi, !on);
         }
         // The rule takes the row's last line, so that whole rows fit below.

@@ -283,7 +283,8 @@ impl Code {
         }
         self.key(ui, cx);
         let (s, name, foreign) = (cx.s, self.name, self.foreign);
-        let time = cx.figures(u16::try_from(cx.sys.now().minutes()).unwrap_or(0));
+        let now = u16::try_from(cx.sys.now().minutes()).unwrap_or(0);
+        let time = if cx.sys.knows_time() { cx.figures(now) } else { s.no_time.into() };
         with(cx, |w| {
             w.resize(WIDE_SIZE.0, WIDE_SIZE.1);
             self.point(ui, w, Rect::new(0, 14, 320, 226), WIDE_AT, WIDE);

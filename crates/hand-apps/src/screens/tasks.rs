@@ -244,6 +244,10 @@ impl Screen for TaskEdit {
             Message::Reply(Reply::Day(d)) => self.change(cx, |t| t.due = Some(d)),
             Message::Reply(Reply::Time { from, .. }) => {
                 // A reminder needs a day.
+                if !cx.sys.knows_time() && cx.sys.task(self.id).is_none_or(|t| t.due.is_none()) {
+                    cx.toast(cx.s.no_time_why);
+                    return Nav::Stay;
+                }
                 self.change(cx, |t| (t.remind, t.due) = (Some(from), t.due.or(Some(today))));
             }
             Message::Chosen(c) if c >= CATEGORY => {
@@ -256,9 +260,11 @@ impl Screen for TaskEdit {
             }
             Message::Chosen(c) if c >= PRIORITY => self.change(cx, |t| t.priority = (c - PRIORITY) as u8),
             Message::Chosen(3) => {
-                let due = cx.sys.task(self.id).and_then(|t| t.due).unwrap_or(today);
+                let due = cx.sys.task(self.id).and_then(|t| t.due).unwrap_or(cx.first_day());
                 return Nav::Go(Id::PickDay, due.cast_unsigned());
             }
+            // Nobody knows when today and tomorrow are.
+            Message::Chosen(1..) if !cx.sys.knows_time() => cx.toast(cx.s.no_time_why),
             Message::Chosen(c) => {
                 self.change(cx, |t| t.due = c.checked_sub(1).map(|n| today + Day::from(n)));
             }

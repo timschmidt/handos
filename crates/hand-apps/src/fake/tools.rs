@@ -57,22 +57,6 @@ const CHIPS: [&str; 7] =
 
 impl Tools {
     pub fn new() -> Self {
-        let mut prefs = [0; Pref::COUNT];
-        for (p, v) in [
-            (Pref::LightTime, 1),
-            (Pref::Vibrate, 1),
-            (Pref::Recordings, 1),
-            (Pref::HoldTime, 1),
-            (Pref::RepeatTime, 1),
-            (Pref::KeyLight, 1),
-            (Pref::LockAfter, 1),
-            (Pref::LockNews, 1),
-            (Pref::Hours24, 1),
-            (Pref::SpeechRate, 40),
-            (Pref::LookForUpdates, 1),
-        ] {
-            prefs[p as usize] = v;
-        }
         let wake = |minute, name: &str, days, day, on| Some(Wake { minute, name: name.into(), days, day, on });
         let mut wakes = [None; 8];
         wakes[0] = wake(420, "Ridge walk", 0, TODAY + 2, true);
@@ -81,7 +65,7 @@ impl Tools {
         let mut laps = [(0, 0); 20];
         laps[..3].copy_from_slice(&[(694, 694), (712, 1406), (668, 2074)]);
         Self {
-            prefs,
+            prefs: Pref::FIRST,
             mesh_name: "Heron".into(),
             crash: None,
             request: None,

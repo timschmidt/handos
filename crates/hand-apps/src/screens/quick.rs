@@ -57,20 +57,21 @@ impl QuickPanel {
         for (i, (what, im, name)) in tiles.enumerate() {
             let i = i as i32;
             let r = Rect::new(6 + i % 3 * 77, CONTENT.y + 8 + i / 3 * 58, 74, 52);
-            let (on, state): (bool, Str<16>) = match what {
+            let (on, state): (Option<bool>, Str<16>) = match what {
                 Tile::Radio(r) => {
                     let st = cx.sys.radio(r);
-                    (st.on == Some(true), st.short)
+                    (st.on, if st.on.is_some() { st.short } else { "–".into() })
                 }
                 Tile::Flag(f) => {
                     let on = cx.sys.flag(f);
-                    (on, if on { s.on } else { s.off }.into())
+                    (Some(on), if on { s.on } else { s.off }.into())
                 }
             };
-            if tile(ui, r, im, name, &state, on) {
-                match what {
-                    Tile::Radio(r) => cx.sys.set_radio(r, !on),
-                    Tile::Flag(f) => cx.sys.set_flag(f, !on),
+            if tile(ui, r, im, name, &state, on == Some(true)) {
+                match (what, on) {
+                    (_, None) => cx.toast(s.not_there),
+                    (Tile::Radio(r), Some(on)) => cx.sys.set_radio(r, !on),
+                    (Tile::Flag(f), Some(on)) => cx.sys.set_flag(f, !on),
                 }
             }
         }

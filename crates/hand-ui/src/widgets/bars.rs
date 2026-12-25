@@ -90,7 +90,9 @@ impl<'a> Ui<'a> {
         self.c.fill(bar, Ink::White);
         let status = Status { sign: self.sign.or(self.status.sign), ..*self.status };
         let left = draw_status(&mut self.c, screen::WIDTH - 4, 5, &status, Ink::Black);
-        let extra = 16 + if back { 12 } else { 0 };
+        let start = if back { 16 } else { 8 };
+        let mark = self.mark.map_or(0, |m| m.w + 4);
+        let extra = start + 8 + mark + if back { 4 } else { 0 };
         let room = left - 6 - extra;
         let (head, cut) = UI_BOLD.fit(name, room);
         let w = UI_BOLD.width(head) + if cut { UI_BOLD.advance('…') } else { 0 } + extra;
@@ -102,7 +104,10 @@ impl<'a> Ui<'a> {
         if back {
             self.c.image(5, 4, &icons::TAB_BACK, Ink::White);
         }
-        self.c.text_fit(if back { 16 } else { 8 }, 5, room, name, &UI_BOLD, Ink::White);
+        if let Some(m) = self.mark {
+            self.c.image(start - 2, (h - m.h) / 2, m, Ink::White);
+        }
+        self.c.text_fit(start + mark, 5, room, name, &UI_BOLD, Ink::White);
 
         let reach = h + touch::SLOP;
         if let Some(Gesture::Drop { swipe: Some(Dir::Down), .. }) = self.gesture(bar) {

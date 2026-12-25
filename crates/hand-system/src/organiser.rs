@@ -51,6 +51,8 @@ const ENTRIES: usize = 1024;
 /// The next alarm is looked for so far ahead.
 const ALARM_DAYS: i64 = 370;
 const DAY: i64 = 86_400;
+/// The end of 1970.
+const FIRST_YEAR: i64 = 365 * DAY;
 /// Most ways to reach a person that can be edited here.
 const REACHES: usize = 48;
 /// Search results that are kept.
@@ -554,10 +556,15 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         Ok((Self(RefCell::new(inner)), report))
     }
 
-    /// The time in seconds since 1970, the owner's zone, and milliseconds
-    /// since the start. Call it before each event.
+    /// The time in seconds since 1970 or 0 if nobody knows it, the owner's
+    /// zone, and milliseconds since the start. Call it before each event.
+    ///
+    /// What is written without a clock has no time, also not later: only the
+    /// next change gives it one.
     pub fn set_time(&mut self, now: i64, zone: Zone, ms: u64) {
         let s = self.0.get_mut();
+        // A clock that stands in 1970 has only counted since the start.
+        let now = if now < FIRST_YEAR { 0 } else { now };
         if s.now == 0 {
             // What should have rung while the device was off is over.
             (s.rung, s.next) = (now, None);

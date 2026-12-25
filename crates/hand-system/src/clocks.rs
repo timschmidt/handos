@@ -9,6 +9,7 @@
 //! the start, the difference is added. One that is put forward by hand cannot
 //! be told from that.
 
+use crate::bare::Rest;
 use crate::joined::Joined;
 use embedded_storage_async::nor_flash::NorFlash;
 use hand_apps::services::*;
@@ -163,7 +164,20 @@ impl Clocks {
     }
 }
 
-impl<F: NorFlash, R: System> Joined<'_, F, R> {
+impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
+    /// The time has become known. An alarm that was made before is for the
+    /// next time that it is that late.
+    pub(crate) fn date_wakes(&mut self) {
+        for i in 0.. {
+            let Some(w) = self.rest.wake(i) else { break };
+            if w.on && w.days & 0x7f == 0 && !(Moment { day: w.day, minute: w.minute }).is_known() {
+                let w = self.wake_of(&w);
+                self.rest.set_wake(i, &w);
+                self.setting_changed();
+            }
+        }
+    }
+
     /// When an alarm of the clock rings next after `after`, in seconds since
     /// 1970. For one that rings once: its time, also if that is over.
     fn wake_at(&self, w: &Wake, after: i64) -> Option<i64> {

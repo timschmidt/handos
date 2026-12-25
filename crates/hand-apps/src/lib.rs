@@ -23,7 +23,7 @@ pub mod strings;
 pub mod workshop;
 
 pub use screen::{Cx, Message, Nav, Notice, Question, Resume, Screen};
-pub use screens::launcher::by_name as app_by_name;
+pub use screens::launcher::{by_name as app_by_name, is_our_name};
 pub use screens::{Id, MapForRune};
 pub use services::System;
 pub use shell::Shell;

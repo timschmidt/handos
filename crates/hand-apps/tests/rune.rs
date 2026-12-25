@@ -360,3 +360,24 @@ fn no_rune_is_not_the_fault_of_the_app() {
     let (absent, fell) = (stopped(&mut s, false), stopped(&mut s, true));
     assert!(absent != fell);
 }
+
+/// Whatever an app from somebody else calls itself, the title bar has a mark.
+#[test]
+fn the_title_bar_tells_whose_app_it_is() {
+    let title = |foreign: bool| {
+        let mut s = stage();
+        s.sys.rune.receive();
+        let id = 7;
+        assert!(s.sys.program_by(id).is_some_and(|p| p.foreign));
+        if !foreign {
+            s.sys.adopt_program(id);
+        }
+        s.open(Id::RuneApp, id);
+        s.settle();
+        let f = *s.frame();
+        // The rows of the title bar.
+        f[..22 * 8].to_vec()
+    };
+    let (theirs, own) = (title(true), title(false));
+    assert!(theirs != own);
+}

@@ -388,7 +388,7 @@ impl Tape {
     }
 
     /// What the owner pressed. `begun` is the time now, for the file's name,
-    /// `None` if nobody knows it; `ms` are milliseconds of any clock.
+    /// `None` or a year before 1980 if nobody knows it; `ms` are milliseconds of any clock.
     ///
     /// # Errors
     /// If a recording cannot begin.
@@ -402,6 +402,7 @@ impl Tape {
         let Self { ring, running } = self;
         let Some(r) = running else {
             let Order::Start(p) = o else { return Ok(()) };
+            let begun = begun.filter(|b| b.year >= 1980);
             let free = card.free_bytes().await.map_err(|_| Ended::CardFailed)?;
             let (file, stem) = match create(card, p, begun).await {
                 Ok(f) => f,

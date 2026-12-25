@@ -2,6 +2,7 @@
 //! system that has the rest.
 
 use crate::Work;
+use crate::bare::Rest;
 use crate::clocks::Clocks as Bells;
 use crate::dictaphone::{Dictaphone, Ended, Progress, params};
 use crate::fetch;
@@ -20,7 +21,7 @@ use core::fmt::{self, Write as _};
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use embedded_storage_async::nor_flash::NorFlash;
 use hand_apps::services::*;
-use hand_apps::strings::Strings;
+use hand_apps::strings::{Strings, size};
 use hand_fs::{BlockDevice, Volume};
 use hand_pim::zone::Zone;
 use hand_recorder::name::Stamp;
@@ -28,7 +29,8 @@ use hand_ui::{Canvas, Key, Str, TextBuf};
 use hand_vault::Block;
 
 /// See the [module's](self) description. `rest` answers whatever no other
-/// part does.
+/// part does: on the device [`Bare`](crate::Bare), and in the simulator a
+/// system with invented data.
 pub struct Joined<'m, F: NorFlash, R> {
     pub organiser: Organiser<'m, F>,
     pub map: Map<'m>,
@@ -50,6 +52,8 @@ pub struct Joined<'m, F: NorFlash, R> {
     pub(crate) ms: u64,
     /// Of the present minute.
     second: u8,
+    /// The time was known once since the start.
+    dated: bool,
     card_failed: Option<bool>,
     mail_problem: Option<hand_pim::store::Error>,
 }
@@ -61,6 +65,8 @@ pub struct Kept<F: NorFlash> {
     /// The settings may be others than in flash, since then (ms).
     settings_since: Option<u64>,
     hosts_since: Option<u64>,
+    /// The settings are being written, step by step.
+    saving: bool,
     /// The last writing failed.
     failed: bool,
 }
@@ -72,14 +78,14 @@ impl<F: NorFlash> Kept<F> {
     /// Those of the flash.
     pub fn mount(settings: F, hosts: F) -> Result<Self, kept::Error<F>> {
         let (settings, hosts) = (kept::Settings::mount(settings)?, HostStore::mount(hosts)?);
-        Ok(Self { settings, hosts, settings_since: None, hosts_since: None, failed: false })
+        Ok(Self { settings, hosts, settings_since: None, hosts_since: None, saving: false, failed: false })
     }
 }
 
 /// A slider or a name being typed is written once, when it rests.
 const REST_MS: u64 = 1500;
 
-impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
+impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// Puts the parts together. [`Joined::load`] comes next.
     #[allow(clippy::too_many_arguments, reason = "each is a part of its own")]
     pub fn new(
@@ -116,6 +122,7 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
             clocks: Bells::default(),
             ms: 0,
             second: 0,
+            dated: false,
             card_failed: None,
             mail_problem: None,
         }
@@ -131,8 +138,8 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
             self.kept.settings_since.get_or_insert(self.ms);
         }
         let rested = |since: Option<u64>| since.is_some_and(|t| self.ms.saturating_sub(t) >= REST_MS);
-        if rested(self.kept.hosts_since) || rested(self.kept.settings_since) {
-            self.keep_settings();
+        if self.kept.saving || rested(self.kept.hosts_since) || rested(self.kept.settings_since) {
+            self.keep_some();
             return Work::More;
         }
         if self.rune.work(&mut self.organiser) || self.mail.work(&mut self.talk) {
@@ -156,8 +163,11 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
     /// One short piece of work on the card. Call it as [`Joined::work`], with
     /// the file system that [`Joined::set_card`] is about.
     pub async fn card_step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Work {
-        let DateTime { year, month, day, hour, minute, .. } = self.rest.now();
-        card.set_time(hand_fs::DateTime { year, month, day, hour, minute, second: 0, centis: 0 });
+        // Without a clock a file gets the time that `hand-fs` takes for none.
+        if self.rest.knows_time() {
+            let DateTime { year, month, day, hour, minute, .. } = self.rest.now();
+            card.set_time(hand_fs::DateTime { year, month, day, hour, minute, second: 0, centis: 0 });
+        }
         let mut done = self.folder.step(card).await;
         if self.folder.take_changed() {
             self.reader.look_again();
@@ -189,7 +199,8 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
         self.dictaphone.set_progress(now);
     }
 
-    /// The time for the name of a recording.
+    /// The time for the name of a recording; of 1970 if nobody knows it, and
+    /// then the [`Tape`](crate::dictaphone::Tape) counts instead.
     #[must_use]
     pub fn stamp(&self) -> Stamp {
         let DateTime { year, month, day, hour, minute, .. } = self.rest.now();
@@ -202,6 +213,11 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
         self.kept.settings.load_maps(&mut self.map.downloads);
         if let Some(t) = self.kept.settings.timer() {
             self.clocks.load_timer(&t);
+        }
+        // The last wrong try counts before it is compared. If the power went
+        // then, what it should have erased is still there.
+        if self.rest.pref(Pref::EraseVault) != 0 && self.keeper.is_spent() {
+            self.organiser.erase_locked();
         }
         self.talk.set_name(&self.rest.mesh_name());
         self.console.hosts = self.kept.hosts.load();
@@ -228,18 +244,31 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
     pub fn keep(&mut self) {
         self.rune.keep(&mut self.organiser);
         self.mail.save(&mut self.talk);
-        self.keep_settings();
+        while self.keep_some() {}
     }
 
-    fn keep_settings(&mut self) {
+    /// One step of writing settings and hosts down. True if there is more.
+    fn keep_some(&mut self) -> bool {
         let k = &mut self.kept;
-        let changed = k.settings_since.take().is_some();
-        let timer = self.clocks.timer_bytes(self.organiser.utc().into());
-        let mut failed = changed && (k.settings.save(&self.rest).is_err() | k.settings.set_timer(&timer).is_err());
+        if k.settings_since.take().is_some() {
+            k.saving = true;
+            k.settings.begin_again();
+        }
+        let mut failed = false;
+        if k.saving {
+            match k.settings.save_some(&self.rest) {
+                Ok(true) => return true,
+                done => failed = done.is_err(),
+            }
+            k.saving = false;
+            let timer = self.clocks.timer_bytes(self.organiser.utc().into());
+            failed |= k.settings.set_timer(&timer).is_err();
+        }
         failed |= self.map.downloads.is_changed() && k.settings.save_maps(&mut self.map.downloads).is_err();
         k.hosts_since = None;
         failed |= self.console.hosts.is_changed() && k.hosts.save(&mut self.console.hosts).is_err();
         k.failed |= failed;
+        false
     }
 
     /// True once if settings, hosts or messages could not be written down.
@@ -263,7 +292,12 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
         self.organiser.set_time(utc, zone, ms);
         self.keeper.set_time(utc, ms);
         self.rune.set_time(ms);
-        self.clocks.set_time(utc, ms);
+        let known = self.organiser.utc() != 0;
+        // The time by itself says nothing if it counts from the start.
+        self.clocks.set_time(if known { utc } else { 0 }, ms);
+        if known && !core::mem::replace(&mut self.dated, true) {
+            self.date_wakes();
+        }
     }
 
     /// Compares the code that was typed, if [`Joined::code_waits`]. This takes a
@@ -277,6 +311,28 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
         let erase = self.rest.pref(Pref::EraseVault) != 0;
         self.keeper.work(&mut self.organiser, erase, memory);
         self.open_mail();
+    }
+
+    /// Overwrites what secrets may have left on the stack, once after they
+    /// were closed; otherwise it does nothing. Call it from the main loop of
+    /// the interface after each event, and not from deeper, since nothing
+    /// above the caller is wiped. `bottom` is the lowest address of its stack.
+    ///
+    /// With `off` it forgets every key first, also that of the messages, which
+    /// a locked device keeps: for the moment before it switches off or starts
+    /// anew, after [`Joined::keep`]. Memory outlives a restart.
+    ///
+    /// True if it did something.
+    pub fn wipe_secrets(&mut self, bottom: usize, off: bool) -> bool {
+        if off {
+            self.keeper.forget();
+            self.organiser.lock();
+        }
+        let due = self.keeper.take_unwiped();
+        if due {
+            hand_vault::secret::wipe_stack(bottom);
+        }
+        due
     }
 
     /// Carries the terminal over SSH; see
@@ -329,7 +385,7 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
 /// `method(arguments) -> result` of a trait, answered by a part of the whole.
 macro_rules! forward {
     ($to:ident: $tr:ident { $($body:tt)* }) => {
-        impl<F: NorFlash, R: System> $tr for Joined<'_, F, R> { forward!(@ $to $($body)*); }
+        impl<F: NorFlash, R: Rest> $tr for Joined<'_, F, R> { forward!(@ $to $($body)*); }
     };
     (@ $to:ident) => {};
     (@ $to:ident &$f:ident($($a:ident: $t:ty),*) $(-> $r:ty)?; $($more:tt)*) => {
@@ -354,7 +410,7 @@ forward!(organiser: Records {
     &shown_category(what: Record) -> Option<u8>;
 });
 
-impl<F: NorFlash, R: System> Trash for Joined<'_, F, R> {
+impl<F: NorFlash, R: Rest> Trash for Joined<'_, F, R> {
     fn thrown(&self) -> usize {
         self.organiser.thrown()
     }
@@ -506,11 +562,27 @@ forward!(rest: Device {
     &started() -> u8;
     &flag(f: Flag) -> bool;
     &level(l: Level) -> i32;
-    &setting(page: usize) -> Str<32>;
     act(a: Action);
     set_usb(u: UsbUse);
     &on_usb() -> bool;
-    = fn has(&self, p: Part) -> bool {
+    = fn setting(&self, page: usize) -> Str<32> {
+        const SECURITY: usize = 5;
+        const STORAGE: usize = 6;
+        let known = self.rest.setting(page);
+        match page {
+            SECURITY if known.is_empty() => self.info(Info::Lock).as_str().into(),
+            STORAGE if known.is_empty() => {
+                let (w, kb) = (self.words, |n: u32| size(u64::from(n) * 1000));
+                match self.folder.space() {
+                    Some(s) => hand_ui::text!("{} {} {}", kb(s.free), w.free_of[0], kb(s.all)),
+                    None if self.folder.has_card() => Str::new(),
+                    None => w.free_of[1].into(),
+                }
+            }
+            _ => known,
+        }
+    }
+    fn has(&self, p: Part) -> bool {
         if p == Part::Card { self.folder.has_card() } else { self.rest.has(p) }
     }
     fn set_flag(&mut self, f: Flag, on: bool) {
@@ -567,6 +639,10 @@ forward!(rest: Settings {
         self.setting_changed();
     }
     fn set_pref(&mut self, p: Pref, v: i32) {
+        // Too late after so many: the right code sets the count to zero.
+        if p == Pref::EraseVault && v != 0 && self.keeper.is_spent() {
+            return;
+        }
         self.rest.set_pref(p, v);
         self.setting_changed();
     }

@@ -192,6 +192,8 @@ impl Screen for Pin {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         let style = cx.sys.lock_style();
+        // Something was locked meanwhile, and with it goes what was typed.
+        self.asked &= cx.sys.check() != Check::None;
         let Tries { wrong, wait } = cx.sys.tries();
         let mut line: Str<64> = Str::new();
         if self.asked {

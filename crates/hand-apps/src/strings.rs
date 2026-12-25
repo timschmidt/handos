@@ -8,6 +8,7 @@ use hand_ui::Str;
 macro_rules! strings {
     ($($name:ident: $ty:ty = $en:expr,)*) => {
         /// The words of one language.
+        #[derive(Debug)]
         #[allow(missing_docs)]
         pub struct Strings { $(pub $name: $ty,)* }
 
@@ -18,6 +19,7 @@ macro_rules! strings {
 
 /// The words of a settings row. `options` are the values of a choice; a row
 /// without any is a switch, a slider or a page of its own.
+#[derive(Debug)]
 pub struct Item {
     pub name: &'static str,
     pub note: &'static str,
@@ -46,6 +48,9 @@ strings! {
     today: &'static str = "Today",
     day: &'static str = "Day",
     not_yet: &'static str = "Not built yet",
+    // Of a part that is missing, or that nothing works yet.
+    not_there: &'static str = "Not available",
+    not_measured: &'static str = "Not measured yet",
     undo: &'static str = "Undo",
     silent_on: &'static str = "Silent",
     silent_off: &'static str = "Sound on",
@@ -958,6 +963,9 @@ strings! {
     together: &'static str = "Together: it could tell",
     stays_here: &'static str = "It cannot use the network: what it learns stays here.",
     talks_only_to: &'static str = "It can talk to nobody but",
+    talks_to: &'static str = "It can talk to",
+    any_host: &'static str = "hosts on the network",
+    name_is_ours: &'static str = "An app was not taken: it has the name of one of HandOS",
     nobody_checked: [&'static str; 2] = [
         "Nobody has checked this app. It is",
         "long. While it is open, your vault and private notes stay locked. You are asked again when it first \
@@ -1030,10 +1038,11 @@ impl Strings {
     }
 
     /// When something was: the time today, the weekday within a week, else
-    /// the date.
+    /// the date. Nothing if nobody knew the time then.
     #[must_use]
     pub fn when(&self, now: Day, m: Moment, long: bool) -> Str<16> {
         match now.saturating_sub(m.day) {
+            _ if !m.is_known() => Str::new(),
             0 => time(m.minute, long).as_str().into(),
             1..=6 => self.weekday(weekday(m.day)).into(),
             _ => self.day_month(m.day),

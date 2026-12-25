@@ -160,8 +160,7 @@ impl<'m> Remote<'m> {
         }
         let mut news = false;
         line.shown(|b| news |= self.feed(b));
-        if let (Some(key), Some(h)) = (line.learned(), self.hosts.get(self.host)) {
-            let (address, port) = (h.form.address, h.form.port);
+        if let Some((address, port, key)) = line.learned() {
             self.hosts.learn(&address, port, key);
         }
         if let Some(l) = line.link() {

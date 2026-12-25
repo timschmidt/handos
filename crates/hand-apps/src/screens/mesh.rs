@@ -165,6 +165,7 @@ impl Screen for Channel {
         let now = cx.sys.now().moment();
         let heard: Str<32> = match ch.heard {
             None => s.none.into(),
+            Some(h) if !h.is_known() => s.no_date.into(),
             Some(h) if h.day == now.day => text!("{}, {}", s.today, cx.when(now.day, h)),
             Some(h) => s.day(h.day).as_str().into(),
         };

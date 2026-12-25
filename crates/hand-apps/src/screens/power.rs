@@ -38,12 +38,16 @@ impl Screen for Power {
         let (s, b, now) = (cx.s, cx.sys.battery(), cx.sys.now());
         ui.title_back(s.power);
         let c = &mut ui.c;
-        c.text(10, 36, &text!("{}%", b.percent) as &Str<8>, &NUM56, Ink::Black);
+        let known = b.is_known();
+        if known {
+            c.text(10, 36, &text!("{}%", b.percent) as &Str<8>, &NUM56, Ink::Black);
+        }
         // On USB nothing is taken from the battery, and nobody can say how
         // long it would last.
         let (head, note) = match (b.charging, cx.sys.on_usb()) {
             (true, _) => (s.charging.into(), s.on_usb),
             (false, true) => (s.on_usb.into(), s.not_charging),
+            _ if b.hours_left == 0 => (s.not_measured.into(), ""),
             (false, false) => (s.duration(u32::from(b.hours_left) * 60), s.at_todays_use),
         };
         c.text(134, 40, &head, &UI_BOLD, Ink::Black);
@@ -51,14 +55,20 @@ impl Screen for Power {
         let sign = if b.milliamps < 0 { "−" } else { "+" };
         let (v, cv) = (b.millivolts / 1000, b.millivolts % 1000 / 10);
         let amps = b.milliamps.unsigned_abs();
-        c.text(134, 72, &text!("{v}.{cv:02} V   {sign}{amps} mA") as &Str<32>, &SMALL, Ink::Black);
+        if known {
+            c.text(134, 72, &text!("{v}.{cv:02} V   {sign}{amps} mA") as &Str<32>, &SMALL, Ink::Black);
+        }
         c.hline(0, 92, 240);
         c.text(8, 100, s.last_48_hours, &SMALL_BOLD, Ink::Black);
         let mut values = [0; 49];
         let n = cx.sys.history(&mut values).min(values.len());
         chart(c, Rect::new(30, 116, 200, 76), &values[..n]);
-        c.text(30, 196, s.weekday((now.weekday + 5) % 7), &SMALL, Ink::Black);
-        c.text_centre(130, 196, s.weekday((now.weekday + 6) % 7), &SMALL, Ink::Black);
+        if n == 0 {
+            c.text_centre(130, 142, s.not_measured, &SMALL, Ink::Black);
+        } else if cx.sys.knows_time() {
+            c.text(30, 196, s.weekday((now.weekday + 5) % 7), &SMALL, Ink::Black);
+            c.text_centre(130, 196, s.weekday((now.weekday + 6) % 7), &SMALL, Ink::Black);
+        }
         c.text_right(230, 196, s.now_word, &SMALL, Ink::Black);
 
         let saver = cx.sys.flag(Flag::Saver);

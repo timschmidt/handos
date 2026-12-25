@@ -79,6 +79,16 @@ macro_rules! cx {
     };
 }
 
+/// What a locked device may show, whoever asks for it. Everything else waits
+/// behind the lock.
+fn is_open_to_all(id: Id, arg: u32) -> bool {
+    match id {
+        Id::Boot | Id::Lock | Id::Alarm | Id::PowerMenu => true,
+        Id::Pin | Id::Recover => arg == what::DEVICE,
+        _ => false,
+    }
+}
+
 /// A living screen.
 struct Layer {
     screen: AppScreen,
@@ -161,6 +171,11 @@ pub struct Shell {
     /// must not lead past the lock.
     ask_crash: bool,
     dirty: bool,
+}
+
+/// Not the lock, and not the page for its code.
+fn is_no_lock(e: &Entry) -> bool {
+    e.id != Id::Lock && (e.id, e.arg) != (Id::Pin, what::DEVICE)
 }
 
 fn min(a: Option<u64>, b: Option<u64>) -> Option<u64> {
@@ -257,8 +272,8 @@ impl Shell {
             l.ui.calm = self.calm;
         }
         const TIMES: [u64; 3] = [MINUTE, 5 * MINUTE, 15 * MINUTE];
-        let alone = self.top.screen.get().is_alone();
-        self.lock_ms = TIMES.get(at(Pref::LockAfter)).copied().filter(|_| !alone && sys.call().is_none());
+        let locks = !self.is_locked(sys) && sys.call().is_none();
+        self.lock_ms = TIMES.get(at(Pref::LockAfter)).copied().filter(|_| locks);
         let open = sys.lock_style() != LockStyle::Off && (sys.is_open(Lock::Vault) || sys.is_open(Lock::Notes));
         self.vault_ms = TIMES.get(at(Pref::LockVault)).copied().filter(|_| open);
     }
@@ -271,8 +286,40 @@ impl Shell {
             self.lock_vault(sys, now);
         }
         if lock {
-            self.go(sys, Id::Lock, 0, now);
+            self.lock(sys, now);
         }
+    }
+
+    /// Whether somebody has to unlock the device before anything else, also
+    /// if that takes no code.
+    fn is_locked(&self, sys: &dyn System) -> bool {
+        // Behind an alarm there can be a lock too.
+        let behind = self.top.id == Id::Alarm && self.stack.last().is_some_and(|e| e.id == Id::Lock);
+        // Nothing is there yet that a lock would guard.
+        let early = self.top.id == Id::Boot || self.top.id == Id::Setup && sys.lock_style() == LockStyle::Off;
+        !sys.is_open(Lock::Device) || self.top.id == Id::Lock || behind || early
+    }
+
+    /// Whether this screen must not open now.
+    fn is_barred(&self, sys: &dyn System, id: Id, arg: u32) -> bool {
+        (!sys.is_open(Lock::Device) || self.top.id == Id::Lock) && !is_open_to_all(id, arg)
+    }
+
+    /// Locks the device. An alarm that rings stays, so that anybody can end
+    /// it, and what lies behind it is the lock.
+    fn lock(&mut self, sys: &mut dyn System, now: u64) {
+        self.close_all();
+        if self.top.id != Id::Alarm {
+            return self.go(sys, Id::Lock, 0, now);
+        }
+        self.toast = None;
+        for l in [Lock::Device, Lock::Vault, Lock::Notes] {
+            sys.close(l);
+        }
+        self.forget_secrets();
+        self.stack.retain(is_no_lock);
+        self.stack.push(Entry { id: Id::Lock, arg: 0, resume: Resume::default() });
+        (self.lock_ms, self.dirty) = (None, true);
     }
 
     /// Closes what the PIN guards, and forgets what came out of it.
@@ -294,6 +341,10 @@ impl Shell {
             self.tools.forget_clip();
         }
         self.tools.forget_steps();
+        // The first line of a note that has become private since.
+        for r in self.recent.iter_mut().filter(|r| r.entry.id == Id::NoteEdit) {
+            r.place.wipe();
+        }
     }
 
     /// The clipboard goes both ways between the screens and the programs in
@@ -483,17 +534,16 @@ impl Shell {
         self.dirty = true;
         self.somebody(now);
         self.trade(sys);
-        let alone = self.active().screen.get().is_alone();
+        let alone = self.active().screen.get().is_alone() || !sys.is_open(Lock::Device);
         match p.key {
-            Key::Lock if self.top.id != Id::Lock => {
-                self.close_all();
-                return self.go(sys, Id::Lock, 0, now);
-            }
+            // To an alarm it is one key of many.
+            Key::Lock if self.top.id == Id::Alarm => self.lock(sys, now),
+            Key::Lock if self.top.id != Id::Lock => return self.lock(sys, now),
             Key::PowerMenu => {
                 self.close_all();
                 return self.go(sys, Id::PowerMenu, 0, now);
             }
-            Key::Silent => {
+            Key::Silent if !self.is_barred(sys, Id::QuickPanel, 0) => {
                 let on = !sys.flag(Flag::Silent);
                 sys.set_flag(Flag::Silent, on);
                 let word = if on { self.strings.silent_on } else { self.strings.silent_off };
@@ -531,7 +581,7 @@ impl Shell {
     /// A gesture, after [`Touch`].
     pub fn gesture(&mut self, sys: &mut dyn System, g: Gesture, now: u64) {
         self.dirty = true;
-        if let Some(to) = self.banner.as_ref().map(|b| b.to) {
+        if let Some(to) = self.banner.as_ref().map(|b| b.to).filter(|_| !self.is_locked(sys)) {
             let status = Status::default();
             let mut st = UiState::default();
             let mut ui = Ui::event(&mut st, &status, Input::Touch(g), now);
@@ -574,10 +624,14 @@ impl Shell {
         }
         let status = self.status(sys);
         let ctrl = self.keyboard.ctrl() != hand_ui::keys::Sticky::Off;
-        let turned = self.is_turned();
+        let (turned, open) = (self.is_turned(), sys.is_open(Lock::Device));
         let layer = self.sheet.as_mut().unwrap_or(&mut self.top);
         let mut cx = cx!(self, sys, now, layer.opened, ctrl, None);
-        let mut ui = event(&mut layer.ui, &status, input, now, turned).with_tools(&mut self.tools);
+        let mut ui = event(&mut layer.ui, &status, input, now, turned);
+        // A locked device does not show what its owner has copied.
+        if open {
+            ui = ui.with_tools(&mut self.tools);
+        }
         let nav = layer.screen.get_mut().view(&mut ui, &mut cx);
         let done = ui.finish();
         self.follow(sys, nav, now);
@@ -663,8 +717,7 @@ impl Shell {
             self.lock_vault(sys, now);
         }
         if w.lock {
-            self.close_all();
-            self.go(sys, Id::Lock, 0, now);
+            self.lock(sys, now);
         }
     }
 
@@ -725,7 +778,7 @@ impl Shell {
     fn toggle_panel(&mut self, sys: &mut dyn System, now: u64) {
         if self.sheet() == Some(Id::QuickPanel) {
             self.sheet = None;
-        } else if !self.active().screen.get().is_alone() {
+        } else if !self.active().screen.get().is_alone() && !self.is_locked(sys) {
             self.go(sys, Id::QuickPanel, 0, now);
         }
     }
@@ -803,6 +856,9 @@ impl Shell {
             }
             Nav::Switch(i) => {
                 let Some(e) = self.recent.get(..self.recents).and_then(|r| r.get(i)).map(|r| r.entry) else { return };
+                if self.is_barred(sys, e.id, e.arg) {
+                    return;
+                }
                 self.home(sys, now);
                 self.stack.push(Entry { id: Id::Launcher, arg: 0, resume: Resume::default() });
                 self.enter(sys, e.id, e.arg, Some(e.resume), now);
@@ -810,8 +866,13 @@ impl Shell {
         }
     }
 
-    /// Opens a screen over the present one. Also for notifications.
+    /// Opens a screen over the present one. Also for notifications. While the
+    /// device is locked nothing happens, but for the few screens that belong
+    /// to the lock.
     pub fn go(&mut self, sys: &mut dyn System, id: Id, arg: u32, now: u64) {
+        if self.is_barred(sys, id, arg) {
+            return self.stay_locked(sys, now);
+        }
         let (by_touch, was) = (self.active().ui.by_touch(), self.top.id);
         // A menu belongs to the screen that it was opened on.
         self.over = None;
@@ -835,7 +896,7 @@ impl Shell {
         if id == Id::Lock {
             // It guards all that lies below: the page for the PIN there would
             // only ask a second time.
-            self.stack.retain(|e| e.id != Id::Lock && (e.id, e.arg) != (Id::Pin, what::DEVICE));
+            self.stack.retain(is_no_lock);
         }
         self.enter(sys, id, arg, None, now);
     }
@@ -866,6 +927,14 @@ impl Shell {
         if self.sheet.take().is_some() {
             return;
         }
+        // What is open to nobody yet stays where it is.
+        let closed = !sys.is_open(Lock::Device);
+        if closed && self.stack.last().is_none_or(|e| !is_open_to_all(e.id, e.arg)) {
+            if self.top.id != Id::Lock {
+                self.enter(sys, Id::Lock, 0, None, now);
+            }
+            return;
+        }
         if let Some(e) = self.stack.pop() {
             self.enter(sys, e.id, e.arg, Some(e.resume), now);
         } else if self.top.id != Id::Launcher {
@@ -873,17 +942,34 @@ impl Shell {
         }
     }
 
+    /// Something wanted to open that is behind the lock.
+    fn stay_locked(&mut self, sys: &mut dyn System, now: u64) {
+        if !is_open_to_all(self.top.id, self.top.arg) {
+            self.enter(sys, Id::Lock, 0, None, now);
+        }
+    }
+
     fn home(&mut self, sys: &mut dyn System, now: u64) {
+        if self.is_barred(sys, Id::Launcher, 0) {
+            return self.stay_locked(sys, now);
+        }
         self.stack.clear();
         self.sheet = None;
         self.enter(sys, Id::Launcher, 0, None, now);
     }
 
     fn enter(&mut self, sys: &mut dyn System, id: Id, arg: u32, from: Option<Resume>, now: u64) {
+        // The last door: whoever comes here has not asked, or not well.
+        let (id, arg, from) = match sys.is_open(Lock::Device) || is_open_to_all(id, arg) {
+            true => (id, arg, from),
+            false => (Id::Lock, 0, None),
+        };
         let by_touch = self.top.ui.by_touch();
         self.leave(sys, now);
         self.remember(sys, now);
         if id == Id::Lock {
+            self.close_all();
+            (self.toast, self.lock_ms) = (None, None);
             self.forget_secrets();
         }
         self.app = launcher::app_of(id, arg);
@@ -982,7 +1068,7 @@ impl Shell {
         if let Some(t) = &self.toast {
             on_side(surface, turned, |s| hand_ui::draw_toast(&mut Canvas::new(s), &t.text));
         }
-        if let Some(News { banner: b, opened, .. }) = &self.banner {
+        if let Some(News { banner: b, opened, .. }) = self.banner.as_ref().filter(|_| !self.is_locked(sys)) {
             let lag = lag(now, *opened, BANNER_H);
             if lag > 0 {
                 self.wake = min(self.wake, Some(now + motion::FRAME));

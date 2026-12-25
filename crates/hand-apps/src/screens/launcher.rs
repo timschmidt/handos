@@ -115,6 +115,37 @@ pub fn by_name(name: &str, s: &Strings, has: impl Fn(Part) -> bool) -> Option<(I
     Some((app.screen.filter(|_| app.needs.is_none_or(has))?, 0))
 }
 
+/// Whether somebody could take this name for one of HandOS's own apps, or for
+/// HandOS. Case, spaces and signs do not count, nor do letters that look like
+/// others.
+#[must_use]
+pub fn is_our_name(name: &str, s: &Strings) -> bool {
+    fn letters(s: &str) -> impl Iterator<Item = char> + '_ {
+        s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).map(|c| match c {
+            '0' | 'о' | 'ο' => 'o',
+            '1' | 'i' | 'í' | 'ì' | 'ı' | 'і' | 'ι' => 'l',
+            '3' | 'е' | 'ε' | 'é' | 'è' | 'ê' | 'ë' => 'e',
+            '5' | 'ѕ' => 's',
+            'а' | 'α' | 'á' | 'à' | 'â' | 'ä' | 'å' | 'ã' => 'a',
+            'с' | 'ç' => 'c',
+            'р' | 'ρ' => 'p',
+            'т' | 'τ' => 't',
+            'м' => 'm',
+            'к' | 'κ' => 'k',
+            'н' => 'h',
+            'в' => 'b',
+            'у' | 'ү' => 'y',
+            'х' | 'χ' => 'x',
+            'ν' => 'v',
+            'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' | 'υ' => 'u',
+            'ñ' | 'η' => 'n',
+            c => c,
+        })
+    }
+    s.apps.iter().chain([&s.home]).any(|ours| letters(ours).eq(letters(name)))
+}
+
 /// The app's first screen.
 pub fn screen(app: usize) -> Option<(Id, u32)> {
     match program(app) {

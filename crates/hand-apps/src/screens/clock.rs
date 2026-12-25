@@ -3,7 +3,7 @@
 use super::Id;
 use super::pick::one_time;
 use crate::screen::{Cx, Message, Nav, Reply, Resume, Screen};
-use crate::services::{Pref, Wake};
+use crate::services::{Moment, Pref, Wake};
 use crate::strings::{Strings, clock};
 use hand_ui::font::{NUM26, NUM84, SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::tokens::layout::{ROW, ROW_COMPACT};
@@ -25,7 +25,9 @@ pub struct Clock {
 /// "Sat 26 Dec", "Mon to Fri", "Sun, Tue"
 fn days(s: &Strings, w: &Wake) -> Str<40> {
     match w.days & 0x7F {
-        0 => s.day(w.day).as_str().into(),
+        0 if Moment { day: w.day, minute: w.minute }.is_known() => s.day(w.day).as_str().into(),
+        // Made without a clock: the day comes with the time.
+        0 => s.no_date.into(),
         0x7F => s.every_day.into(),
         0x1F => s.mon_to_fri.into(),
         days => {
@@ -140,7 +142,7 @@ impl Clock {
             let all: Str<32> = text!("{} {}", s.of, s.duration(t.all.div_ceil(60)));
             ui.c.text(8, 160, &all, &SMALL, Ink::Black);
         }
-        if t.running {
+        if t.running && cx.sys.knows_time() {
             let end = (cx.sys.now().minutes() as u32 + t.left / 60) % 1440;
             let end: Str<24> = text!("{} {}", s.rings, cx.clock(end as u16));
             ui.c.text_right(232, 160, &end, &SMALL, Ink::Black);
@@ -225,7 +227,7 @@ impl Screen for Clock {
             let now = cx.sys.now().moment();
             let old = cx.sys.wake(self.editing).unwrap_or_default();
             // One that rings once rings the next time it is that late.
-            let day = now.day + i32::from(from <= now.minute);
+            let day = if cx.sys.knows_time() { now.day + i32::from(from <= now.minute) } else { 0 };
             let days = old.days;
             cx.sys.set_wake(self.editing, &Wake { minute: from, day, days, on: true, ..old });
             self.alarms.select(self.editing);

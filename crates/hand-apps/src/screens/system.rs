@@ -235,7 +235,7 @@ pub struct Crash;
 impl Screen for Crash {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
-        let info = cx.sys.crash().unwrap_or_default();
+        let Some(info) = cx.sys.crash() else { return Nav::Home };
         let app = launcher::name(cx, info.app);
         let of_app = info.damage != Damage::NoStore;
         let mut body: Str<160> = s.no_store_why.into();

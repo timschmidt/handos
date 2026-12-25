@@ -1,0 +1,369 @@
+//! What a device has that no part of this crate does: the settings, the
+//! calculator's tape, and whatever the firmware has found out about the
+//! hardware. Everything else that the screens ask for is missing here, and
+//! they say so.
+//!
+//! [`Fake`](hand_apps::fake::Fake) is for pictures: it has invented data.
+//! [`Bare`] is for the device, and has nowhere to keep any.
+
+use hand_apps::services::*;
+use hand_apps::strings::Strings;
+use hand_ui::{Str, text};
+
+/// What [`Joined`](crate::Joined) takes from its `rest`.
+pub trait Rest: Device + Power + Radios + Phone + Settings + Clocks + Sensors + Tape + Player {}
+impl<T: Device + Power + Radios + Phone + Settings + Clocks + Sensors + Tape + Player> Rest for T {}
+
+/// Parts in `Strings::parts`.
+const PARTS: usize = 7;
+const WAKES: usize = 8;
+const LINES: usize = 8;
+
+/// See the [module's](self) description. The firmware writes into the public
+/// fields what it knows. Whatever it leaves alone counts as missing.
+pub struct Bare {
+    pub now: DateTime,
+    pub knows_time: bool,
+    /// Start-up progress in percent.
+    pub started: u8,
+    pub battery: Battery,
+    /// Something is in the USB port, also if the battery is not charging.
+    pub plugged: bool,
+    /// For these three: it is there, and something works it.
+    pub modem: bool,
+    pub audio: bool,
+    pub screen_light: bool,
+    /// Whether each is on, in the order of [`Radio`]. `None`: nothing works
+    /// it, and its switch does nothing.
+    pub radios: [Option<bool>; Radio::ALL.len()],
+    /// The name of the model, as far as it is known.
+    pub model: &'static str,
+    /// The chips that were looked for at the start; `None` was not looked
+    /// for, and is not listed.
+    pub parts: [Option<PartRow>; PARTS],
+    pub usb: UsbUse,
+    /// The last thing the system was asked to do. Take it.
+    pub action: Option<Action>,
+    /// The last request of a settings page. Take it.
+    pub request: Option<Request>,
+    pub crash: Option<Crash>,
+    version: &'static str,
+    words: &'static Strings,
+    flags: [bool; 4],
+    light: i32,
+    volume: i32,
+    prefs: [i32; Pref::COUNT],
+    mesh_name: Str<32>,
+    wakes: [Option<Wake>; WAKES],
+    held: bool,
+    calc: CalcState,
+    /// The last line first.
+    tape: [Option<(Str<64>, f64)>; LINES],
+}
+
+impl Bare {
+    /// A device that knows nothing yet. `version` is the firmware's.
+    #[must_use]
+    pub fn new(words: &'static Strings, version: &'static str) -> Self {
+        Self {
+            now: DateTime::at(Moment::default()),
+            knows_time: false,
+            started: 0,
+            battery: Battery::default(),
+            plugged: false,
+            modem: false,
+            audio: false,
+            screen_light: false,
+            radios: [None; Radio::ALL.len()],
+            model: "T-Deck Pro",
+            parts: [None; PARTS],
+            usb: UsbUse::default(),
+            action: None,
+            request: None,
+            crash: None,
+            version,
+            words,
+            flags: [false, false, false, true],
+            light: 35,
+            volume: 60,
+            prefs: Pref::FIRST,
+            mesh_name: Str::new(),
+            wakes: [None; WAKES],
+            held: false,
+            calc: CalcState { memory: 0.0, radians: false, places: 1 },
+            tape: [None; LINES],
+        }
+    }
+
+    /// Whether the owner wants this radio on and nothing speaks against it.
+    #[must_use]
+    pub fn is_on(&self, r: Radio) -> bool {
+        // A receiver may stay on in an aeroplane.
+        self.radios[r as usize] == Some(true) && (r == Radio::Gps || !self.flag(Flag::Aeroplane))
+    }
+
+    /// The choice of a row in a table of settings.
+    fn chosen(&self, row: &hand_apps::strings::Item, p: Pref) -> Str<32> {
+        usize::try_from(self.pref(p)).ok().and_then(|i| row.options.get(i)).map_or(Str::new(), |o| (*o).into())
+    }
+}
+
+impl Device for Bare {
+    fn now(&self) -> DateTime {
+        self.now
+    }
+    fn knows_time(&self) -> bool {
+        self.knows_time
+    }
+    fn version(&self) -> &str {
+        self.version
+    }
+    fn started(&self) -> u8 {
+        self.started
+    }
+    /// The card is [`Folder`](crate::folder::Folder)'s.
+    fn has(&self, p: Part) -> bool {
+        match p {
+            Part::Modem => self.modem,
+            Part::Audio => self.audio,
+            Part::ScreenLight => self.screen_light,
+            Part::Card => false,
+        }
+    }
+    fn flag(&self, f: Flag) -> bool {
+        self.flags[f as usize]
+    }
+    fn set_flag(&mut self, f: Flag, on: bool) {
+        self.flags[f as usize] = on;
+    }
+    fn level(&self, l: Level) -> i32 {
+        match l {
+            Level::ScreenLight => self.light,
+            Level::Volume => self.volume,
+        }
+    }
+    fn set_level(&mut self, l: Level, v: i32) {
+        match l {
+            Level::ScreenLight => self.light = v,
+            Level::Volume => self.volume = v,
+        }
+    }
+    /// Empty where nothing is known; the security and storage pages are the
+    /// matter of [`Joined`](crate::Joined).
+    fn setting(&self, page: usize) -> Str<32> {
+        let w = self.words;
+        match page {
+            0 => {
+                let mut out: Str<32> = Str::new();
+                let names = [w.wifi, w.bluetooth, w.mesh, w.cellular, w.gps];
+                for (_, name) in Radio::ALL.iter().zip(names).filter(|r| self.is_on(*r.0)) {
+                    out.push_str(if out.is_empty() { "" } else { ", " });
+                    out.push_str(name);
+                }
+                if out.is_empty() { w.off.into() } else { out }
+            }
+            1 => self.chosen(&w.display[3], Pref::Movement),
+            2 if self.flag(Flag::Silent) => w.silent_on.into(),
+            2 if self.audio => text!("{} {} %", w.volume, self.volume),
+            4 if self.battery.is_known() && self.on_usb() => text!("{} %, {}", self.battery.percent, w.on_usb),
+            4 if self.battery.is_known() => text!("{} %", self.battery.percent),
+            7 if !self.knows_time => w.not_set.into(),
+            7 => self.chosen(&w.time[0], Pref::TimeFrom),
+            8 => w.language[0].options.first().map_or(Str::new(), |o| (*o).into()),
+            9 => self.chosen(&w.display[4], Pref::RowSize),
+            10 => w.not_there.into(),
+            11 => text!("{} {}", w.home, self.version),
+            _ => Str::new(),
+        }
+    }
+    fn act(&mut self, a: Action) {
+        self.action = Some(a);
+    }
+    fn set_usb(&mut self, u: UsbUse) {
+        self.usb = u;
+    }
+    fn on_usb(&self) -> bool {
+        self.plugged || self.battery.charging
+    }
+}
+
+impl Power for Bare {
+    fn battery(&self) -> Battery {
+        self.battery
+    }
+    fn history(&self, _: &mut [u8]) -> usize {
+        0
+    }
+}
+
+impl Radios for Bare {
+    fn radio(&self, r: Radio) -> RadioState {
+        let on = self.radios[r as usize].map(|_| self.is_on(r));
+        let word = match on {
+            Some(true) => self.words.on,
+            Some(false) => self.words.off,
+            None => self.words.not_there,
+        };
+        RadioState { on, short: word.into(), detail: word.into(), share: 0 }
+    }
+    fn set_radio(&mut self, r: Radio, on: bool) {
+        if let Some(r) = &mut self.radios[r as usize] {
+            *r = on;
+        }
+    }
+    fn networks(&self) -> usize {
+        0
+    }
+    fn network(&self, _: usize) -> Option<Network> {
+        None
+    }
+    fn join(&mut self, _: usize, _: &str) {}
+}
+
+/// There is no telephone yet.
+impl Phone for Bare {
+    fn call(&self) -> Option<Call> {
+        None
+    }
+    fn dial(&mut self, _: &str) {}
+    fn hang_up(&mut self) {}
+    fn set_call(&mut self, _: bool, _: bool) {}
+    fn tone(&mut self, _: char) {}
+    fn past_calls(&self) -> usize {
+        0
+    }
+    fn past_call(&self, _: usize) -> Option<PastCall> {
+        None
+    }
+    fn whose(&self, _: &str) -> Str<48> {
+        Str::new()
+    }
+}
+
+impl Settings for Bare {
+    fn pref(&self, p: Pref) -> i32 {
+        self.prefs[p as usize]
+    }
+    fn set_pref(&mut self, p: Pref, v: i32) {
+        self.prefs[p as usize] = v;
+    }
+    fn info(&self, i: Info) -> Str<48> {
+        match i {
+            Info::ClockSet if !self.knows_time => self.words.no_time_why.into(),
+            Info::UpdateState => self.words.not_there.into(),
+            Info::Model => self.model.into(),
+            Info::ClockSet | Info::OldVersion | Info::Lock => Str::new(),
+        }
+    }
+    fn set_clock(&mut self, t: DateTime) {
+        (self.now, self.knows_time) = (t, true);
+    }
+    fn mesh_name(&self) -> Str<32> {
+        self.mesh_name
+    }
+    fn set_mesh_name(&mut self, name: &str) {
+        self.mesh_name = name.into();
+    }
+    fn card_space(&self) -> Option<Space> {
+        None
+    }
+    fn inner_space(&self) -> Space {
+        Space::default()
+    }
+    fn used(&self, _: usize) -> Option<u32> {
+        None
+    }
+    fn part(&self, i: usize) -> Option<PartRow> {
+        self.parts.get(i).copied().flatten()
+    }
+    fn request(&mut self, r: Request) {
+        self.request = Some(r);
+    }
+    fn crash(&self) -> Option<Crash> {
+        self.crash
+    }
+}
+
+/// Timer and stopwatch are [`Joined`](crate::Joined)'s own.
+impl Clocks for Bare {
+    fn city(&self, _: usize) -> Option<City> {
+        None
+    }
+    fn wake(&self, i: usize) -> Option<Wake> {
+        self.wakes.get(i).copied().flatten()
+    }
+    fn set_wake(&mut self, i: usize, w: &Wake) {
+        let n = self.wakes.iter().flatten().count();
+        if let Some(slot) = self.wakes.get_mut(i.min(n)) {
+            *slot = Some(*w);
+        }
+    }
+    fn timer(&self) -> Timer {
+        Timer::default()
+    }
+    fn start_timer(&mut self, _: u32) {}
+    fn pause_timer(&mut self, _: bool) {}
+    fn stopwatch(&self) -> Stopwatch {
+        Stopwatch::default()
+    }
+    fn lap(&self, _: usize) -> (u32, u32) {
+        (0, 0)
+    }
+    fn run_stopwatch(&mut self, _: bool) {}
+    fn add_lap(&mut self) {}
+    fn reset_stopwatch(&mut self) {}
+}
+
+/// Nothing reads the sensors yet.
+impl Sensors for Bare {
+    fn reading(&self, _: Sense) -> [Option<i32>; 3] {
+        [None; 3]
+    }
+    fn chart(&self, _: Sense, _: usize, _: &mut [i8; CHART]) -> bool {
+        false
+    }
+    fn hold_sensors(&mut self, on: bool) {
+        self.held = on;
+    }
+    fn sensors_held(&self) -> bool {
+        self.held
+    }
+}
+
+impl Tape for Bare {
+    fn calc(&self) -> CalcState {
+        self.calc
+    }
+    fn set_calc(&mut self, c: CalcState) {
+        self.calc = c;
+    }
+    fn tape(&self, back: usize) -> Option<(Str<64>, f64)> {
+        self.tape.get(back).copied().flatten()
+    }
+    fn add_tape(&mut self, what: &str, result: f64) {
+        self.tape.rotate_right(1);
+        self.tape[0] = Some((what.into(), result));
+    }
+    fn clear_tape(&mut self) {
+        self.tape = [None; LINES];
+    }
+}
+
+/// Nothing plays music yet.
+impl Player for Bare {
+    fn track(&self) -> Option<Track> {
+        None
+    }
+    fn player_key(&mut self, _: PlayerKey) {}
+    fn queued(&self, _: usize) -> Option<Str<64>> {
+        None
+    }
+    fn play_queued(&mut self, _: usize) {}
+    fn albums(&self) -> usize {
+        0
+    }
+    fn album(&self, _: usize) -> Option<Album> {
+        None
+    }
+    fn play_album(&mut self, _: usize, _: bool) {}
+}

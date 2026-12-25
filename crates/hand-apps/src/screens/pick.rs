@@ -91,7 +91,7 @@ impl Screen for PickDay {
             }
         });
         match used {
-            Some(0) => self.day = cx.sys.now().moment().day,
+            Some(0) => self.day = cx.first_day(),
             Some(1) => return Nav::Back,
             Some(_) => return Nav::Reply(Reply::Day(self.day)),
             None if ui.key(Key::Backspace) => return Nav::Back,

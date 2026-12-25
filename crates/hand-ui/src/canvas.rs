@@ -8,6 +8,7 @@ use crate::font::Font;
 use crate::geom::Rect;
 use crate::image::Image;
 use crate::surface::{Sideways, Surface};
+use core::ops::Range;
 
 /// Black or white.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -106,15 +107,60 @@ impl Iterator for Quarter {
     }
 }
 
-/// Columns of row `k` from the top of a corner that belong to its line:
-/// `outer` is the first, `inner` the last. `d` is one less than the corner
-/// circle's diameter, `t` the line's thickness; `inner` is `None` where the
-/// line runs on to the opposite corner.
-fn corner(d: i32, t: i32, k: i32) -> (i32, Option<i32>) {
-    let y = d - 2 * k;
-    let outer = Quarter::new(d).find(|p| p.1 == y).map_or(0, |p| (d - p.0) / 2);
-    let inner = Quarter::new(d - 2 * (t - 1)).filter(|p| p.1 == y).last().map(|p| (d - p.0) / 2);
-    (outer, inner)
+/// The largest circle that is walked around; about the screen's height.
+/// Larger ones are worked out row by row, so that one of any size costs no
+/// more than its rows on the screen.
+const WALKED: i32 = 320;
+
+/// The corners of a round shape: which columns of each row belong to the line.
+/// `d` is one less than the corner circle's diameter, `t` the line's
+/// thickness.
+struct Corners {
+    d: i32,
+    t: i32,
+    /// Outer and inner end by row, for a circle that was walked; -1 is none.
+    rows: [(i16, i16); WALKED as usize / 2 + 1],
+}
+
+impl Corners {
+    fn new(d: i32, t: i32) -> Self {
+        let mut rows = [(0, -1); WALKED as usize / 2 + 1];
+        if d <= WALKED {
+            let row = |y: i32| ((d - y) / 2) as usize;
+            // From the widest row outwards: the first pixel of a row is the
+            // outer end, the last one of the inner circle the inner end.
+            let mut last = -1;
+            for (x, y) in Quarter::new(d) {
+                if y != last {
+                    rows[row(y)].0 = ((d - x) / 2) as i16;
+                    last = y;
+                }
+            }
+            for (x, y) in Quarter::new(d.saturating_sub((t.max(1) - 1).saturating_mul(2))) {
+                rows[row(y)].1 = ((d - x) / 2) as i16;
+            }
+        }
+        Self { d, t, rows }
+    }
+
+    /// The first and the last column of row `k` from the top. No last one
+    /// where the line runs on to the opposite corner.
+    fn row(&self, k: i32) -> (i32, Option<i32>) {
+        if self.d <= WALKED {
+            let (outer, inner) = self.rows.get(k as usize).copied().unwrap_or((0, -1));
+            return (outer.into(), (inner >= 0).then_some(inner.into()));
+        }
+        // Half the width of a circle at `y`, both in half pixels.
+        let half = |d: i64, y: i64| ((d * d - y * y).max(0) as u64).isqrt() as i64;
+        let (d, y) = (i64::from(self.d), i64::from(self.d) - 2 * i64::from(k));
+        let column = |x: i64| ((d - x + 1) / 2) as i32;
+        let within = d - 2 * (i64::from(self.t) - 1);
+        // A row is two half pixels high: the circle enters it at its lower
+        // edge and leaves it at the upper one.
+        let outer = column(half(d, y - 1));
+        let inner = (y + 2 <= within).then(|| (column(half(within, y + 1)) - 1).max(outer));
+        (outer, inner)
+    }
 }
 
 /// `a / b` rounded to the nearest whole number; halves go up or down.
@@ -256,7 +302,9 @@ impl<'a> Canvas<'a> {
 
     /// A dotted horizontal line: every other pixel, starting at `x`.
     pub fn dots(&mut self, x: i32, y: i32, w: i32, ink: Ink) {
-        for i in (0..w).step_by(32) {
+        let clip = self.clip();
+        let from = clip.x.saturating_sub(x).max(0) / 32 * 32;
+        for i in (from..w.min(clip.right().saturating_sub(x))).step_by(32) {
             let n = (w - i).min(32);
             self.bits(x + i, y, 0xAAAA_AAAA & u32::MAX << (32 - n), ink.bits());
         }
@@ -264,7 +312,7 @@ impl<'a> Canvas<'a> {
 
     /// A dotted vertical line.
     pub fn dots_down(&mut self, x: i32, y: i32, h: i32, ink: Ink) {
-        for j in (0..h).step_by(2) {
+        for j in self.rows(y, h).filter(|j| j % 2 == 0) {
             self.bits(x, y + j, 1 << 31, ink.bits());
         }
     }
@@ -277,25 +325,34 @@ impl<'a> Canvas<'a> {
         self.fill(Rect::new(r.right() - t.min(r.w), r.y, t.min(r.w), r.h), ink);
     }
 
+    /// Those of `h` rows from `y` on that can be seen, counted from `y`. A
+    /// shape may be far larger than the screen.
+    fn rows(&self, y: i32, h: i32) -> Range<i32> {
+        let clip = self.clip();
+        clip.y.saturating_sub(y).max(0)..clip.bottom().saturating_sub(y).min(h)
+    }
+
     /// A filled rectangle with rounded corners.
     pub fn round(&mut self, r: Rect, radius: i32, ink: Ink) {
-        let d = (2 * radius).min(r.w - 1).min(r.h - 1).max(0);
-        for j in 0..r.h {
+        let d = radius.saturating_mul(2).min(r.w - 1).min(r.h - 1).max(0);
+        let corners = Corners::new(d, 1);
+        for j in self.rows(r.y, r.h) {
             let k = j.min(r.h - 1 - j);
-            let cut = if 2 * k <= d { corner(d, 1, k).0 } else { 0 };
+            let cut = if k <= d / 2 { corners.row(k).0 } else { 0 };
             self.fill(Rect::new(r.x + cut, r.y + j, r.w - 2 * cut, 1), ink);
         }
     }
 
     /// The outline of a rounded rectangle, `t` pixels thick, inside `r`.
     pub fn round_frame(&mut self, r: Rect, radius: i32, t: i32, ink: Ink) {
-        let d = (2 * radius).min(r.w - 1).min(r.h - 1).max(0);
-        for j in 0..r.h {
+        let d = radius.saturating_mul(2).min(r.w - 1).min(r.h - 1).max(0);
+        let corners = Corners::new(d, t);
+        for j in self.rows(r.y, r.h) {
             let k = j.min(r.h - 1 - j);
-            let (outer, inner) = if 2 * k <= d { corner(d, t, k) } else { (0, Some(t - 1)) };
+            let (outer, inner) = if k <= d / 2 { corners.row(k) } else { (0, Some(t - 1)) };
             let y = r.y + j;
             match inner {
-                Some(inner) if k >= t && 2 * inner < r.w => {
+                Some(inner) if k >= t && inner < r.w - inner => {
                     let w = inner - outer + 1;
                     self.fill(Rect::new(r.x + outer, y, w, 1), ink);
                     self.fill(Rect::new(r.right() - outer - w, y, w, 1), ink);
@@ -339,33 +396,37 @@ impl<'a> Canvas<'a> {
         self.quad([(x0 - ax, y0 + by), (x1 - ax, y1 + by), (x1 + bx, y1 - ay), (x0 + bx, y0 - ay)], ink);
     }
 
-    fn thin_line(&mut self, (mut x, mut y): (i32, i32), (x1, y1): (i32, i32), ink: Ink) {
-        let (dx, dy) = ((x1 - x).abs(), -(y1 - y).abs());
+    /// Bresenham's line: along its longer side `a` it takes every pixel, and
+    /// goes `(2 n b + a) / 2 a` to the side after `n` of them. So it can begin
+    /// where it comes into view.
+    fn thin_line(&mut self, (x, y): (i32, i32), (x1, y1): (i32, i32), ink: Ink) {
+        let (dx, dy) = ((x1 - x).abs(), (y1 - y).abs());
         let (sx, sy) = ((x1 - x).signum(), (y1 - y).signum());
-        let mut e = dx + dy;
-        loop {
-            self.bits(x, y, 1 << 31, ink.bits());
-            if (x, y) == (x1, y1) {
-                return;
-            }
-            let e2 = 2 * e;
-            if e2 >= dy {
-                e += dy;
-                x += sx;
-            }
-            if e2 <= dx {
-                e += dx;
-                y += sy;
-            }
+        let (clip, flat) = (self.clip(), dx >= dy);
+        let (a, b) = if flat { (dx, dy) } else { (dy, dx) };
+        let (at, step, from, to) = if flat { (x, sx, clip.x, clip.right()) } else { (y, sy, clip.y, clip.bottom()) };
+        let seen = match step {
+            0 => 0..1,
+            1 => from.saturating_sub(at)..to.saturating_sub(at),
+            _ => at.saturating_sub(to).saturating_add(1)..at.saturating_sub(from).saturating_add(1),
+        };
+        for n in seen.start.max(0)..seen.end.min(a + 1) {
+            let (n64, a64) = (i64::from(n), i64::from(a.max(1)));
+            let m = ((2 * n64 * i64::from(b) + a64) / (2 * a64)) as i32;
+            let (i, j) = if flat { (n, m) } else { (m, n) };
+            self.bits(x + sx * i, y + sy * j, 1 << 31, ink.bits());
         }
     }
 
     /// Fills a four-cornered shape without dents. A corner given twice makes
     /// a triangle.
     pub fn quad(&mut self, p: [(i32, i32); 4], ink: Ink) {
+        // Farther away the numbers below would not hold the products.
+        let far = |v: i32| v.clamp(-(1 << 24), 1 << 24);
+        let p = p.map(|(x, y)| (far(x), far(y)));
         let top = p.iter().map(|p| p.1).min().unwrap_or(0);
         let bottom = p.iter().map(|p| p.1).max().unwrap_or(0);
-        for y in top..=bottom {
+        for y in self.rows(top, (bottom - top).saturating_add(1)).map(|j| top + j) {
             let (mut l, mut r) = (i32::MAX, i32::MIN);
             for i in 0..4 {
                 let ((x0, y0), (x1, y1)) = (p[i], p[(i + 1) % 4]);
@@ -495,9 +556,11 @@ impl<'a> Canvas<'a> {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
     use crate::surface::{Panel, WORDS};
     use crate::tokens::screen::{HEIGHT, WIDTH};
+    use std::vec;
 
     fn px(w: &mut [u32; WORDS], x: i32, y: i32) -> bool {
         Panel(w).read(x, y) >> 31 != 0
@@ -576,6 +639,102 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Bresenham's line from its beginning, as it was drawn at first.
+    fn whole_line((mut x, mut y): (i32, i32), (x1, y1): (i32, i32), mut dot: impl FnMut(i32, i32)) {
+        let (dx, dy) = ((x1 - x).abs(), -(y1 - y).abs());
+        let mut e = dx + dy;
+        loop {
+            dot(x, y);
+            if (x, y) == (x1, y1) {
+                return;
+            }
+            let e2 = 2 * e;
+            if e2 >= dy {
+                e += dy;
+                x += (x1 - x).signum();
+            }
+            if e2 <= dx {
+                e += dx;
+                y += (y1 - y).signum();
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_is_the_same_where_it_comes_into_view() {
+        let mut seed = 7_u32;
+        let mut dice = |n: i32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as i32 % n
+        };
+        for i in 0..4000 {
+            let far = [20, 300, 3000][i % 3];
+            let mut p = || (dice(far) - far / 3, dice(far) - far / 3);
+            let (a, b) = (p(), p());
+            let (mut new, mut old) = ([u32::MAX; WORDS], [u32::MAX; WORDS]);
+            Canvas::new(&mut Panel(&mut new)).line(a, b, 1, Ink::Black);
+            let mut panel = Panel(&mut old);
+            let mut c = Canvas::new(&mut panel);
+            whole_line(a, b, |x, y| c.bits(x, y, 1 << 31, u32::MAX));
+            assert!(new == old, "{a:?} {b:?}");
+        }
+    }
+
+    /// Where the walk ends and the formula begins nothing jumps.
+    #[test]
+    fn large_circles_are_round() {
+        for d in WALKED + 1..1200 {
+            let c = Corners::new(d, 1);
+            let mut rows = vec![(i32::MAX, 0); d as usize / 2 + 1];
+            for (x, y) in Quarter::new(d) {
+                let r = &mut rows[((d - y) / 2) as usize];
+                *r = (r.0.min((d - x) / 2), (d - x) / 2);
+            }
+            for (k, r) in rows.iter().enumerate() {
+                let (outer, inner) = c.row(k as i32);
+                assert!((outer - r.0).abs() <= 1, "{d}, row {k}: {outer} {r:?}");
+                assert!(k == 0 || (inner.unwrap() - r.1).abs() <= 1, "{d}, row {k}: {inner:?} {r:?}");
+            }
+        }
+    }
+
+    /// A program without any permission may draw these. Their size must not
+    /// matter: one such circle took 24 s once.
+    #[test]
+    fn a_shape_costs_what_can_be_seen_of_it() {
+        const FAR: i32 = i32::MAX;
+        let mut w = [u32::MAX; WORDS];
+        let mut panel = Panel(&mut w);
+        let mut c = Canvas::new(&mut panel);
+        let start = std::time::Instant::now();
+        for i in 0..200 {
+            for r in [
+                Rect::new(-32_767 + i, -32_767, 65_535, 65_535),
+                Rect::new(-FAR / 2, -FAR / 2, FAR, FAR),
+                Rect::new(0, -FAR, 240, FAR),
+                Rect::new(-FAR, 0, FAR, FAR),
+            ] {
+                c.disc(r, Ink::Black);
+                c.ring(r, 1, Ink::White);
+                c.ring(r, FAR, Ink::White);
+                c.card(r, 6, 2, Ink::Black, Ink::White);
+                c.frame(r, 1, Ink::Black);
+                c.pattern(r, Fill::P25);
+                c.fade(r);
+                c.invert(r);
+                c.dots(r.x, 5, r.w, Ink::Black);
+                c.dots_down(5, r.y, r.h, Ink::Black);
+                for t in [1, 5, 30_000] {
+                    c.line((r.x, r.y), (r.right(), r.bottom()), t, Ink::Black);
+                    c.line((r.right(), r.y), (r.x, 100 + i), t, Ink::Black);
+                }
+                c.quad([(r.x, r.y), (r.right(), r.y), (r.right(), r.bottom()), (0, 0)], Ink::White);
+            }
+        }
+        let took = start.elapsed();
+        assert!(took.as_secs() < 10, "{took:?}");
     }
 
     #[test]

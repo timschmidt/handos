@@ -167,3 +167,26 @@ fn title_with_everything_on() {
         }
     }
 }
+
+/// A program may ask for any number as the end of a slider.
+#[test]
+fn a_slider_can_be_as_long_as_a_number() {
+    let (mut st, status) = (UiState::default(), Status::default());
+    let mut sheet = Sheet::blank(240, 320);
+    for v in [i32::MAX - 5, 5] {
+        let mut value = v;
+        let mut ui = Ui::draw(&mut st, &status, &mut sheet, 0);
+        ui.autofocus().slider(20, 20, 120, &mut value, i32::MAX);
+        ui.finish();
+    }
+    let mut value = i32::MAX - 5;
+    let mut press = |key: Key, value: &mut i32| {
+        let mut ui = Ui::event(&mut st, &status, Input::Key(key.into()), 0);
+        ui.autofocus().slider(20, 20, 120, value, i32::MAX);
+        ui.finish();
+    };
+    press(Key::Right, &mut value);
+    assert_eq!(value, i32::MAX);
+    (0..12).for_each(|_| press(Key::Left, &mut value));
+    assert_eq!(value, 0);
+}

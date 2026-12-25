@@ -12,14 +12,19 @@ const SNOOZE_MINUTES: u16 = 9;
 impl Screen for Alarm {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
-        let a = cx.sys.alarm().unwrap_or_default();
+        let rings = cx.sys.alarm();
+        let a = rings.unwrap_or_default();
         let c = &mut ui.c;
         c.fill(SCREEN, Ink::Black);
         c.image(88, 26, &icons::BELL_64, Ink::White);
-        c.text_centre(120, 104, &cx.figures(a.at.minutes() as u16), &NUM84, Ink::White);
+        // The timer rings without a clock too.
+        let known = cx.sys.knows_time() && rings.is_some();
+        let time = if known { cx.figures(a.at.minutes() as u16) } else { s.no_time.into() };
+        c.text_centre(120, 104, &time, &NUM84, Ink::White);
         c.text_centre(120, 180, &a.title, &HEAD, Ink::White);
-        let sep = if a.note.is_empty() { "" } else { " · " };
-        c.text_centre(120, 204, &text!("{}{sep}{}", s.short_date(&a.at), a.note) as &Str<80>, &UI, Ink::White);
+        let date = if known { s.short_date(&a.at) } else { Str::new() };
+        let sep = if a.note.is_empty() || !known { "" } else { " · " };
+        c.text_centre(120, 204, &text!("{date}{sep}{}", a.note) as &Str<80>, &UI, Ink::White);
         let (snooze, stop) = (Rect::new(8, 236, 108, 44), Rect::new(124, 236, 108, 44));
         c.round_frame(snooze, 6, 2, Ink::White);
         c.text_centre(62, 254, s.snooze, &UI_BOLD, Ink::White);

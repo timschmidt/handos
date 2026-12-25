@@ -137,13 +137,13 @@ impl Screen for Projects {
         let new = ui.key(Key::Command('N'));
         let reference = ui.key(Key::Command('L'));
         let mut bar = ui.bar();
-        let run = bar.left(Button::new(s.run).icon(&icons::PLAY));
+        let run = count > 0 && bar.left(Button::new(s.run).icon(&icons::PLAY));
         let new = bar.left(s.new) || new;
         if bar.right(s.reference) || reference {
             nav = Nav::Go(Id::Reference, 0);
         } else if new {
             nav = Nav::Go(Id::NewProject, 0);
-        } else if run && count > 0 {
+        } else if run {
             nav = self.start(cx);
         }
         nav
@@ -357,10 +357,9 @@ pub struct Versions {
 
 impl Versions {
     fn line(cx: &Cx<'_>, today: i32, (at, lines): (Moment, u32)) -> (Str<24>, Str<24>) {
-        (
-            text!("{} {}", cx.when(today, at), cx.clock(at.minute)),
-            cx.s.count(lines as usize, cx.s.lines).as_str().into(),
-        )
+        let when =
+            if at.is_known() { text!("{} {}", cx.when(today, at), cx.clock(at.minute)) } else { cx.s.no_date.into() };
+        (when, cx.s.count(lines as usize, cx.s.lines).as_str().into())
     }
 }
 

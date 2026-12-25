@@ -1,6 +1,6 @@
 //! What a screen is, and how screens follow each other.
 
-use crate::services::{Day, Moment, Pref, System};
+use crate::services::{Day, Moment, Pref, System, day_number};
 use crate::strings::{Strings, figures, time};
 use hand_ui::{Image, Menu, Rect, Str, TextTools, Ui, text};
 
@@ -214,8 +214,15 @@ impl Cx<'_> {
         figures(minutes, self.long())
     }
 
+    /// Where a calendar begins: today, or if nobody knows the day, one that
+    /// is not half a century away.
+    #[must_use]
+    pub fn first_day(&self) -> Day {
+        if self.sys.knows_time() { self.sys.now().moment().day } else { day_number(2027, 1, 1) }
+    }
+
     /// When something was: the time today, the weekday within a week, else
-    /// the date.
+    /// the date; nothing if nobody knew the time then.
     #[must_use]
     pub fn when(&self, today: Day, m: Moment) -> Str<16> {
         self.s.when(today, m, self.long())
@@ -342,6 +349,12 @@ impl Stack {
 
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// What [`Stack::pop`] would give.
+    #[must_use]
+    pub fn last(&self) -> Option<&Entry> {
+        self.entries.get(self.len.checked_sub(1)?)?.as_ref()
     }
 
     #[must_use]

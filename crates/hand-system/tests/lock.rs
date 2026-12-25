@@ -1,0 +1,132 @@
+//! The lock behind the lock screen.
+
+mod device;
+
+use device::{Parts, System, Unit};
+use hand_apps::Id;
+use hand_apps::services::*;
+use hand_ui::Key;
+use hand_vault::Block;
+
+const PIN: &str = "2468";
+
+fn check(sys: &mut System) {
+    let blocks = sys.keeper.blocks();
+    sys.check_code(&mut vec![Block::new(); blocks]);
+}
+
+/// A device with a PIN, open, and a private note in it.
+fn locked_device(p: &Parts) -> Unit {
+    let mut u = Unit::start(p, None);
+    let sys = &mut u.stage.sys;
+    sys.set_code("", LockStyle::Pin, PIN, false);
+    check(sys);
+    assert_eq!(sys.check(), Check::Right);
+    sys.end_check();
+    let id = sys.add_note();
+    sys.note_text(id).unwrap().splice(0..0, "Where the key is");
+    assert!(sys.set_private(id, true));
+    u.wait(3000);
+    u
+}
+
+/// The code was typed, and before it is compared the side key is pressed.
+#[test]
+fn a_code_opens_nothing_after_the_lock() {
+    for what in [Lock::Device, Lock::Vault, Lock::Notes] {
+        let p = Parts::new();
+        let mut u = locked_device(&p);
+        u.stage.keys(&[Key::Lock, Key::Char(' ')]);
+        assert_eq!(u.stage.shell.screen(), Id::Pin);
+        let sys = &mut u.stage.sys;
+        sys.try_code(what, PIN);
+        assert!(sys.code_waits());
+        sys.close(what);
+        assert_eq!((sys.code_waits(), sys.check()), (false, Check::None));
+        check(sys);
+        assert!(!sys.is_open(what), "{what:?}");
+
+        // The same by the keys.
+        u.stage.type_text(PIN);
+        u.stage.keys(&[Key::Enter, Key::Lock]);
+        check(&mut u.stage.sys);
+        u.stage.shell.notify(&mut u.stage.sys, hand_apps::Notice::Changed, u.stage.now);
+        assert!(!u.stage.sys.is_open(Lock::Device));
+        assert_eq!(u.stage.shell.screen(), Id::Lock);
+    }
+}
+
+fn try_wrong(u: &mut Unit) {
+    // Longer than any wait.
+    u.stage.now += 86_400_000;
+    u.wait(1);
+    u.stage.sys.try_code(Lock::Device, "1111");
+    check(&mut u.stage.sys);
+    u.stage.sys.end_check();
+}
+
+/// The tenth wrong try is written down before the code is compared. Then the
+/// power goes.
+#[test]
+fn a_power_cut_does_not_save_what_ten_wrong_tries_erase() {
+    for erases in [false, true] {
+        let p = Parts::new();
+        let mut u = locked_device(&p);
+        u.stage.sys.close(Lock::Device);
+        u.stage.sys.close(Lock::Vault);
+        for _ in 0..ERASE_AFTER {
+            try_wrong(&mut u);
+        }
+        assert_eq!((u.stage.sys.notes(), u.stage.sys.tries().wrong), (1, ERASE_AFTER));
+        // As it stands in flash if the power goes at the last of them.
+        u.stage.sys.rest.set_pref(Pref::EraseVault, erases.into());
+        u.stage.sys.set_level(Level::Volume, 10);
+        u.stage.sys.keep();
+        let u = Unit::start(&p, None);
+        assert_eq!(u.stage.sys.pref(Pref::EraseVault), erases.into());
+        assert_eq!(u.stage.sys.notes(), usize::from(!erases));
+    }
+}
+
+/// Whoever switches it on with the count already full would lose everything
+/// at the next start. The right code comes first.
+#[test]
+fn erasing_is_not_switched_on_with_the_count_full() {
+    let p = Parts::new();
+    let mut u = locked_device(&p);
+    for _ in 0..ERASE_AFTER {
+        try_wrong(&mut u);
+    }
+    u.stage.sys.set_pref(Pref::EraseVault, 1);
+    assert_eq!(u.stage.sys.pref(Pref::EraseVault), 0);
+    u.stage.now += 86_400_000;
+    u.wait(1);
+    u.stage.sys.try_code(Lock::Device, PIN);
+    check(&mut u.stage.sys);
+    u.stage.sys.set_pref(Pref::EraseVault, 1);
+    assert_eq!((u.stage.sys.pref(Pref::EraseVault), u.stage.sys.notes()), (1, 1));
+}
+
+/// Once after each lock, and with every key before the device switches off.
+#[test]
+fn secrets_are_wiped_after_the_lock() {
+    let p = Parts::new();
+    let mut u = locked_device(&p);
+    let here = 0_u8;
+    let bottom = &raw const here as usize - 64 * 1024;
+    let sys = &mut u.stage.sys;
+    sys.wipe_secrets(bottom, false);
+    assert!(!sys.wipe_secrets(bottom, false));
+    sys.close(Lock::Vault);
+    assert!(sys.wipe_secrets(bottom, false));
+    assert!(!sys.wipe_secrets(bottom, false));
+    sys.keep();
+    assert!(sys.wipe_secrets(bottom, true));
+    assert!(!sys.is_open(Lock::Device) && !sys.is_open(Lock::Vault) && !sys.is_open(Lock::Notes));
+    // The next start has everything.
+    let mut u = Unit::start(&p, None);
+    u.stage.sys.try_code(Lock::Device, PIN);
+    check(&mut u.stage.sys);
+    assert!(u.stage.sys.is_open(Lock::Notes));
+    assert_eq!(u.stage.sys.note(0).unwrap().title, "Where the key is");
+}

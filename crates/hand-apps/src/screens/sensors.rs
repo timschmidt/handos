@@ -64,11 +64,15 @@ impl Screen for Sensors {
         ui.c.frame(r, 1, Ink::Black);
         ui.c.dots(8, r.y + r.h / 2, 224, Ink::Black);
         if ui.drawing() {
-            let mut values = [0; CHART];
+            let (mut values, mut lines) = ([0; CHART], 0);
             for k in 0..3 {
                 if cx.sys.chart(sense, k, &mut values) {
                     draw_line(&mut ui.c, r, k, &values);
+                    lines += 1;
                 }
+            }
+            if lines == 0 && now == [None; 3] {
+                ui.c.text_centre(120, r.y + r.h / 2 - 16, s.not_measured, &SMALL, Ink::Black);
             }
         }
         ui.c.text(8, 270, s.chart_from.get(self.tab).copied().unwrap_or(""), &SMALL, Ink::Black);

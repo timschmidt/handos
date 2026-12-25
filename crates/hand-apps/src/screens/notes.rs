@@ -233,6 +233,10 @@ impl Screen for NoteEdit {
     }
 
     fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
+        // The switcher shows it, also after the notes are closed.
+        if cx.sys.note_head(self.id).is_some_and(|n| n.private) {
+            return Str::new();
+        }
         self.title(cx).as_str().into()
     }
 

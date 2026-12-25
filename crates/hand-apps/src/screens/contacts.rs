@@ -322,7 +322,7 @@ impl Screen for ContactEdit {
         let shown = p.birthday.map_or(s.none.into(), |b| birthday(cx, b));
         let mut nav = Nav::Stay;
         if ui.popup(74, y + 9, &shown) {
-            let year = i32::from(cx.sys.now().year);
+            let year = i32::from(DateTime::at(Moment { day: cx.first_day(), minute: 0 }).year);
             let (m, d) = p.birthday.unwrap_or((1, 1));
             nav = Nav::Go(Id::PickDay, day_number(year, m, d).cast_unsigned());
         }

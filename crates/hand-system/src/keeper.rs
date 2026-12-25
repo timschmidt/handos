@@ -158,6 +158,8 @@ pub struct Keeper<'m, F> {
     recovery: Str<34>,
     /// The device was unlocked.
     device: bool,
+    /// See [`Keeper::take_unwiped`].
+    unwiped: bool,
     /// Milliseconds since the start, and seconds since 1970.
     ms: u64,
     unix: u64,
@@ -244,6 +246,7 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
             check: Check::None,
             recovery: Str::new(),
             device: false,
+            unwiped: false,
             ms: 0,
             unix: 0,
             until: 0,
@@ -293,7 +296,7 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
         };
         if done.is_ok() {
             self.opened(organiser);
-        } else if erase && self.lock.failures() >= ERASE_AFTER {
+        } else if erase && self.is_spent() {
             organiser.erase_locked();
         }
     }
@@ -380,6 +383,9 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
     }
 
     pub(crate) fn close(&mut self, what: What) {
+        // A code that was typed before opens nothing after it.
+        self.job = None;
+        self.check = Check::None;
         if self.lock.style() == Style::Off {
             return;
         }
@@ -387,7 +393,12 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
             self.device = false;
             return;
         }
+        self.lock_keys();
+    }
+
+    fn lock_keys(&mut self) {
         self.keys.lock();
+        self.unwiped = true;
         while let Some(id) = self.list.rows().last().map(|r| r.id) {
             self.list.remove(id);
         }
@@ -398,6 +409,25 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
         desk.draft.wipe();
         desk.old.zeroize();
         desk.new.zeroize();
+    }
+
+    /// Whether secrets were closed since the last call: copies of them may
+    /// still lie on the stack.
+    pub(crate) fn take_unwiped(&mut self) -> bool {
+        core::mem::take(&mut self.unwiped)
+    }
+
+    /// Wipes every key, also that of the messages. Only a restart brings them
+    /// back.
+    pub(crate) fn forget(&mut self) {
+        (self.job, self.check, self.device) = (None, Check::None, false);
+        self.lock_keys();
+        self.keys.forget();
+    }
+
+    /// Whether there were as many wrong tries as may erase what is locked.
+    pub(crate) fn is_spent(&self) -> bool {
+        self.lock.failures() >= ERASE_AFTER
     }
 
     #[must_use]

@@ -389,7 +389,9 @@ impl Screen for AppPage {
         ui.c.text_fit(50, 32, 182, &p.name, &HEAD, Ink::Black);
         let made = if p.foreign { s.made_elsewhere } else { s.made_here };
         let lines = s.count(p.lines as usize, s.lines);
-        ui.c.text(50, 52, &text!("{made} · {lines} · {}", cx.when(today, p.changed)) as &Str<64>, &SMALL, Ink::Black);
+        let when = cx.when(today, p.changed);
+        let sep = if when.is_empty() { "" } else { " · " };
+        ui.c.text(50, 52, &text!("{made} · {lines}{sep}{when}") as &Str<64>, &SMALL, Ink::Black);
         ui.c.hline(0, 70, CONTENT.w);
         let mut nav = Nav::Stay;
         let mut y = ui.section(72, s.it_may) - 1;
@@ -431,7 +433,11 @@ impl Screen for AppPage {
         }
         let versions = (0..).take_while(|i| cx.sys.version_of(self.id, *i).is_some()).count();
         let last = cx.sys.version_of(self.id, 0).map_or(Str::new(), |v| cx.when(today, v.0));
-        let sub: Str<48> = if versions > 0 { text!("{versions}, {} {last}", s.the_last_from) } else { "".into() };
+        let sub: Str<48> = match versions {
+            0 => "".into(),
+            n if last.is_empty() => text!("{n}"),
+            n => text!("{n}, {} {last}", s.the_last_from),
+        };
         let row = Rect::new(0, row.bottom(), CONTENT.w, ROW);
         if ui.row(row, &Row::new(s.versions).second(&sub).chevron().last()).clicked {
             nav = Nav::Go(Id::Versions, self.id);
@@ -468,10 +474,9 @@ fn access_row(ui: &mut Ui<'_>, cx: &mut Cx<'_>, id: u32, i: usize, r: Rect, toda
     let Some(a) = cx.sys.access(id, i) else { return };
     let (what, limit) = words(cx, &a);
     let on = a.allowed == Some(true);
-    let sub: Str<96> = match a.used {
-        Some(day) if on => {
-            text!("{limit} · {} {}", cx.s.used, cx.when(today, crate::services::Moment { day, minute: 0 }))
-        }
+    let used = a.used.map(|day| crate::services::Moment { day, minute: 0 }).filter(crate::services::Moment::is_known);
+    let sub: Str<96> = match used {
+        Some(day) if on => text!("{limit} · {} {}", cx.s.used, cx.when(today, day)),
         _ if a.allowed.is_none() => text!("{limit} · {}", cx.s.not_asked_yet),
         _ => limit.as_str().into(),
     };
@@ -516,7 +521,8 @@ impl Screen for Received {
         launcher::draw_tile(&mut ui.c, 8, 30, p.icon.as_ref(), Ink::Black);
         ui.c.text_fit(50, 32, 182, &p.name, &HEAD, Ink::Black);
         let when = cx.when(cx.sys.now().moment().day, from.at);
-        let sub: Str<80> = text!("{} {}, {}, {when}", s.from_word, from.from, from.way);
+        let sep = if when.is_empty() { "" } else { ", " };
+        let sub: Str<80> = text!("{} {}, {}{sep}{when}", s.from_word, from.from, from.way);
         ui.c.text_fit(50, 52, 182, &sub, &SMALL, Ink::Black);
         ui.c.hline(0, 70, CONTENT.w);
         let mut y = ui.section(72, s.it_can_ask);
@@ -527,11 +533,11 @@ impl Screen for Received {
         }
         // The page has room for three; more are told as a number.
         let shown = if count > 3 { 2 } else { count };
-        let (mut told, mut host) = (None, Str::<48>::new());
+        let (mut told, mut hosts, mut host) = (None, 0, Str::<48>::new());
         for i in 0..count {
             let Some(a) = cx.sys.access(p.id, i) else { break };
             match a.what {
-                Permission::Http => host = a.host,
+                Permission::Http => (hosts, host) = (hosts + 1, a.host),
                 w if told.is_none() => told = s.may_tell.get(w as usize).copied().filter(|t| !t.is_empty()),
                 _ => {}
             }
@@ -556,9 +562,12 @@ impl Screen for Received {
         ui.c.dots(8, y, 224, Ink::Black);
         // What it adds up to: something of the owner's, and a way out.
         let sum: Str<128> = match told {
-            Some(t) if !host.is_empty() => text!("{} {host} {t}.", s.together),
-            _ if host.is_empty() => s.stays_here.into(),
-            _ => text!("{} {host}.", s.talks_only_to),
+            _ if hosts == 0 => s.stays_here.into(),
+            // It names several, or none yet.
+            Some(t) if hosts > 1 || host.is_empty() => text!("{} {} {t}.", s.together, s.any_host),
+            _ if hosts > 1 || host.is_empty() => text!("{} {}.", s.talks_to, s.any_host),
+            Some(t) => text!("{} {host} {t}.", s.together),
+            None => text!("{} {host}.", s.talks_only_to),
         };
         ui.c.paragraph(8, y + 9, 224, 15, &sum, &UI, Ink::Black);
         ui.c.hline(0, y + 44, CONTENT.w);
@@ -650,6 +659,10 @@ impl Screen for RuneApp {
         let is_back = !ui.drawing() && core::mem::take(&mut self.covered);
         if is_back {
             cx.sys.cover_program(false);
+        }
+        // Whatever it is called, this line says that somebody else made it.
+        if cx.sys.program_by(self.id).is_none_or(|p| p.foreign) {
+            ui.mark_title(&icons::PERSON);
         }
         cx.sys.stage(&mut |session, view, services, map| {
             if is_back {

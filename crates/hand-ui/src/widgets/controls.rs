@@ -262,9 +262,9 @@ impl Ui<'_> {
         if focused {
             let step = (max / 10).max(1);
             if self.key(Key::Left) {
-                *value -= step;
+                *value = value.saturating_sub(step);
             } else if self.key(Key::Right) {
-                *value += step;
+                *value = value.saturating_add(step);
             }
         }
         *value = (*value).clamp(0, max);

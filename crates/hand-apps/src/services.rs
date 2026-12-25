@@ -34,6 +34,17 @@ pub struct Moment {
     pub minute: u16,
 }
 
+impl Moment {
+    /// False for what was written while nobody knew the time: 1970 in our
+    /// stores, and on a card the first minute of 1980 or, by `hand-fs`, of
+    /// 2000. No screen shows such a one.
+    #[must_use]
+    pub fn is_known(&self) -> bool {
+        const NOBODY_KNEW: [Day; 2] = [day_number(1980, 1, 1), day_number(2000, 1, 1)];
+        self.day > 0 && !(self.minute == 0 && NOBODY_KNEW.contains(&self.day))
+    }
+}
+
 /// Local time.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct DateTime {
@@ -85,10 +96,16 @@ impl DateTime {
 
 /// The number of a date. A day past the month's end counts into the next.
 #[must_use]
-pub fn day_number(year: i32, month: u8, day: u8) -> Day {
-    let month = i64::from(month.clamp(1, 12));
-    let year = i64::from(year) - i64::from(month <= 2);
-    let in_year = (153 * ((month + 9) % 12) + 2) / 5 + i64::from(day) - 1;
+pub const fn day_number(year: i32, month: u8, day: u8) -> Day {
+    let month = if month < 1 {
+        1
+    } else if month > 12 {
+        12
+    } else {
+        month as i64
+    };
+    let year = year as i64 - (month <= 2) as i64;
+    let in_year = (153 * ((month + 9) % 12) + 2) / 5 + day as i64 - 1;
     let era = year.div_euclid(400);
     let y = year.rem_euclid(400);
     (era * 146_097 + y * 365 + y / 4 - y / 100 + in_year - 719_468) as Day
@@ -100,7 +117,7 @@ pub fn weekday(day: Day) -> u8 {
     (i64::from(day) + 3).rem_euclid(7) as u8
 }
 
-/// Hardware that differs between devices.
+/// Hardware that differs between devices, and that something here works.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Part {
     Modem,
@@ -181,8 +198,16 @@ pub struct Battery {
     pub millivolts: u16,
     /// Negative while discharging.
     pub milliamps: i16,
-    /// Until empty, at today's average use.
+    /// Until empty, at today's average use; 0 if nobody can say.
     pub hours_left: u16,
+}
+
+impl Battery {
+    /// Whether anything has read the gauge: no battery has 0 volts.
+    #[must_use]
+    pub fn is_known(&self) -> bool {
+        self.millivolts != 0
+    }
 }
 
 pub trait Power {
@@ -207,13 +232,14 @@ impl Radio {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RadioState {
-    /// `None` where the hardware is missing.
+    /// `None` where the hardware is missing, or nothing works it.
     pub on: Option<bool>,
     /// One word or two, for the quick panel.
     pub short: Str<16>,
     /// What it is doing, for the radios page.
     pub detail: Str<48>,
-    /// Its share of what the radios used today, in percent.
+    /// Its share of what the radios used today, in percent. If all have 0,
+    /// nobody has measured it.
     pub share: u8,
 }
 

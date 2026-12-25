@@ -631,7 +631,7 @@ impl Programs for Fake {
     }
     fn cover_program(&mut self, _: bool) {}
     fn banner_news(&mut self) -> Option<(u32, Str<64>)> {
-        None
+        self.banner.take()
     }
     fn way_news(&mut self) -> Option<(crate::Id, u32)> {
         None

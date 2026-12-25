@@ -95,6 +95,9 @@ pub struct Target {
     pub size: (usize, usize),
 }
 
+/// The key of a host: its address, its port, and the key.
+pub type Learned = (Str<64>, u16, [u8; 32]);
+
 struct State {
     typed: Ring<4096>,
     shown: Ring<8192>,
@@ -108,7 +111,9 @@ struct State {
     answer: Answer,
     answered: bool,
     link: Option<Link>,
-    learned: Option<[u8; 32]>,
+    /// With the address that it belongs to: the screens may have gone on to
+    /// another host.
+    learned: Option<Learned>,
 }
 
 /// What passes between the screens and the connection, 13 KB.
@@ -226,12 +231,18 @@ impl<M: RawMutex> Line<M> {
         self.with(|s| s.link.take())
     }
 
-    /// The host has proven that this is its key: keep it.
-    pub fn learned(&self) -> Option<[u8; 32]> {
+    /// A host has proven that this is its key: keep it.
+    pub fn learned(&self) -> Option<Learned> {
         self.with(|s| s.learned.take())
     }
 
     // -- the side of the connection -------------------------------------------
+
+    /// This key belongs to the host that the connection was opened to.
+    fn learn(&self, t: &Target, key: [u8; 32]) {
+        self.with(|s| s.learned = Some((t.address, t.port, key)));
+        self.news.signal(());
+    }
 
     fn tell(&self, l: Link) {
         // Whoever was asked to leave has nothing to tell any more.
@@ -439,8 +450,9 @@ async fn login<R: Read, W: Write, T: Time, M: RawMutex>(
                 }
             }
             Event::RememberHost => {
-                line.with(|s| s.learned = c.host_key().map(|k| k.0));
-                line.news.signal(());
+                if let Some(k) = c.host_key() {
+                    line.learn(t, k.0);
+                }
             }
             Event::Key => match seed.take() {
                 Some(seed) => c.use_key(&PrivateKey::from_seed(&seed, ""))?,
@@ -603,6 +615,34 @@ mod tests {
         }
         assert_eq!(out, b"abcdefghijklmn");
         assert_eq!(r.bytes, [0; 8]);
+    }
+
+    /// The owner accepts the key of one host and opens another one, before
+    /// the first connection has noticed.
+    #[test]
+    fn a_key_stays_with_its_host() {
+        use crate::remote::{Paper, Remote};
+        use hand_apps::services::{Console as _, HostForm};
+        let mut paper = Box::new(Paper::new());
+        let mut remote = Remote::new(&mut paper);
+        let line = Line::<embassy_sync::blocking_mutex::raw::NoopRawMutex>::new();
+        for (i, name) in ["a.example.org", "b.example.org"].into_iter().enumerate() {
+            let form = HostForm { name: name.into(), address: name.into(), port: 22, ..HostForm::default() };
+            assert!(remote.hosts.set(i, &form));
+        }
+        let at = |r: &Remote<'_>, a: &str| (0..2).find(|i| r.hosts.get(*i).unwrap().form.address == a).unwrap();
+        let open = |r: &mut Remote<'_>, a: &str| {
+            let i = at(r, a);
+            r.connect(i);
+            r.exchange(&line, |_| None);
+            line.with(|s| s.target.take()).unwrap()
+        };
+        let first = open(&mut remote, "a.example.org");
+        let _second = open(&mut remote, "b.example.org");
+        line.learn(&first, [7; 32]);
+        remote.exchange(&line, |_| None);
+        assert_eq!(remote.hosts.known("a.example.org", 22), Some([7; 32]));
+        assert_eq!(remote.hosts.known("b.example.org", 22), None);
     }
 
     #[test]

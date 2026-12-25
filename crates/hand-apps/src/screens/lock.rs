@@ -10,6 +10,10 @@ use hand_ui::{Ink, Key, Rect, Status, Str, Ui, draw_status, icons, text};
 #[derive(Default)]
 pub struct Lock;
 
+fn charge(b: &services::Battery) -> Str<8> {
+    if b.is_known() { text!("{} %", b.percent) } else { "–".into() }
+}
+
 impl Screen for Lock {
     fn open(&mut self, cx: &mut Cx<'_>, _: u32) {
         for l in [services::Lock::Device, services::Lock::Vault, services::Lock::Notes] {
@@ -48,14 +52,14 @@ impl Screen for Lock {
             }
         }
         c.dots(16, 244, 208, Ink::Black);
-        if let Some(a) = cx.sys.alarm() {
+        if let Some(a) = cx.sys.alarm().filter(|_| known) {
             c.image(16, 254, &icons::STATUS_ALARM, Ink::Black);
             let at: Str<16> = text!("{} {}", s.weekday(a.at.weekday), cx.clock(a.at.minutes() as u16));
             c.text(34, 256, &at, &SMALL, Ink::Black);
         }
         // The status, with the charge as a number instead of the clock and
         // only what still works in standby.
-        let mut st = Status { clock: text!("{} %", ui.status.percent), sign: None, ..*ui.status };
+        let mut st = Status { clock: charge(&cx.sys.battery()), sign: None, ..*ui.status };
         st.icons.iter_mut().for_each(|i| *i = i.take_if(|i| core::ptr::eq(*i, &icons::STATUS_MESH)));
         draw_status(c, 224, 255, &st, Ink::Black);
         c.image(112, 276, &icons::LOCK, Ink::Black);

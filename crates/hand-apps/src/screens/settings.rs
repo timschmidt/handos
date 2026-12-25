@@ -5,7 +5,7 @@ use super::Id;
 use super::parts::{choose, restore_list, save_list};
 use super::pin::what;
 use crate::screen::{Cx, Message, Nav, Question, Reply, Resume, Screen};
-use crate::services::{Action, DateTime, Flag, Info, Level, Moment, Pref, Request, Space};
+use crate::services::{Action, DateTime, Day, ERASE_AFTER, Flag, Info, Level, Moment, Part, Pref, Request, Space};
 use crate::strings::{Item, Strings, size};
 use hand_ui::font::{HEAD, SMALL, UI, UI_BOLD};
 use hand_ui::tokens::layout::{ROW, ROW_COMPACT};
@@ -176,6 +176,9 @@ pub struct SettingsPage {
     page: u32,
     /// The row whose choices are open.
     row: usize,
+    /// The day that was chosen while nobody knew the time: the hour comes
+    /// next, and only both set the clock.
+    day: Option<Day>,
 }
 
 impl SettingsPage {
@@ -188,6 +191,12 @@ impl SettingsPage {
                 ui.autofocus();
             }
             match *what {
+                What::Slider(Level::ScreenLight) if !cx.sys.has(Part::ScreenLight) => {
+                    draw_row(&mut ui.c, r, &base.value(cx.s.not_there), false);
+                }
+                What::Slider(Level::Volume) if !cx.sys.has(Part::Audio) => {
+                    draw_row(&mut ui.c, r, &base.value(cx.s.not_there), false);
+                }
                 What::Slider(l) => {
                     let mut v = cx.sys.level(l);
                     if slider(ui, r, &base, &mut v) {
@@ -203,6 +212,11 @@ impl SettingsPage {
                 What::Switch(p) => {
                     let on = cx.sys.pref(p) != 0;
                     if ui.row(r, &base.toggle(on)).clicked {
+                        // With the count full already the next slip, or a
+                        // restart, would erase everything.
+                        if p == Pref::EraseVault && !on && cx.sys.tries().wrong >= ERASE_AFTER {
+                            return Nav::Go(Id::Pin, super::pin::what::SECURITY);
+                        }
                         cx.sys.set_pref(p, i32::from(!on));
                     }
                 }
@@ -231,13 +245,17 @@ impl SettingsPage {
                     let v: Str<24> =
                         if known { text!("{} {}", cx.s.short_date(&now), now.year) } else { cx.s.not_set.into() };
                     if ui.row(r, &base.value(&v)).clicked {
-                        return Nav::Go(Id::PickDay, now.moment().day.cast_unsigned());
+                        return Nav::Go(Id::PickDay, cx.first_day().cast_unsigned());
                     }
                 }
                 What::Time => {
                     let now = cx.sys.now().minutes() as u16;
                     let v = if cx.sys.knows_time() { cx.clock(now) } else { cx.s.not_set.into() };
                     if ui.row(r, &base.value(&v)).clicked {
+                        // An hour alone makes no time.
+                        if !cx.sys.knows_time() {
+                            return Nav::Go(Id::PickDay, cx.first_day().cast_unsigned());
+                        }
                         return Nav::Go(Id::PickTime, super::pick::one_time(now));
                     }
                 }
@@ -275,7 +293,7 @@ impl SettingsPage {
             let Space { free, all } = space.unwrap_or_default();
             let line: Str<40> = match space {
                 Some(_) => text!("{} {} {}", kb(free), s.free_of[0], kb(all)),
-                None if cx.sys.has(crate::services::Part::Card) => "…".into(),
+                None if cx.sys.has(Part::Card) => "…".into(),
                 None => s.free_of[1].into(),
             };
             ui.c.text(8, y, name, &UI_BOLD, Ink::Black);
@@ -402,7 +420,14 @@ impl Screen for SettingsPage {
             Message::Reply(r) => {
                 let now = cx.sys.now().moment();
                 let new = match r {
-                    Reply::Time { from, .. } => Moment { minute: from, ..now },
+                    Reply::Day(day) if !cx.sys.knows_time() => {
+                        self.day = Some(day);
+                        return Nav::Go(Id::PickTime, super::pick::one_time(720));
+                    }
+                    Reply::Time { from, .. } => {
+                        let day = self.day.take().filter(|_| !cx.sys.knows_time());
+                        Moment { day: day.unwrap_or(now.day), minute: from }
+                    }
                     Reply::Day(day) => Moment { day, ..now },
                     Reply::Done => return Nav::Stay,
                 };

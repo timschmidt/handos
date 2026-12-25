@@ -33,6 +33,7 @@
 mod hand;
 mod shelf;
 
+use crate::bare::Rest;
 use crate::fetch;
 use crate::joined::Joined;
 use crate::organiser::Organiser;
@@ -374,7 +375,7 @@ impl Desk {
     }
 
     /// Lets the program's messages in, and writes down how a start ended.
-    fn pump<F: NorFlash, R: System>(&mut self, mut a: Around<'_, '_, F, R>) {
+    fn pump<F: NorFlash, R: Rest>(&mut self, mut a: Around<'_, '_, F, R>) {
         let was = self.bench.progress();
         // What waits starts one round after the end of what ran: a Rune that
         // is dead can be replaced in between.
@@ -421,7 +422,7 @@ impl Desk {
     }
 
     /// Answers for the owner while a `wake` runs, and looks to its end.
-    fn watch_wake<F: NorFlash, R: System>(&mut self, a: &mut Around<'_, '_, F, R>) {
+    fn watch_wake<F: NorFlash, R: Rest>(&mut self, a: &mut Around<'_, '_, F, R>) {
         let Some((id, since)) = self.waking else { return };
         let Self { bench, shelf, side, reads, ms, .. } = self;
         while bench.session.question().is_some() {
@@ -450,7 +451,7 @@ impl Desk {
 
     /// The first program whose `wake` is due and would not disturb the owner,
     /// and whether it is still allowed: they may have changed their mind.
-    fn due_wake<F: NorFlash, R: System>(&self, a: &Around<'_, '_, F, R>) -> Option<(u32, bool)> {
+    fn due_wake<F: NorFlash, R: Rest>(&self, a: &Around<'_, '_, F, R>) -> Option<(u32, bool)> {
         let now = a.organiser.utc();
         let open = a.keeper.waits() || a.keeper.is_open(Lock::Vault) || a.keeper.is_open(Lock::Notes);
         let shut = !open || a.keeper.lock_style() == LockStyle::Off;
@@ -463,7 +464,7 @@ impl Desk {
     }
 
     /// Starts the next `wake`, or makes room for it.
-    fn wake_next<F: NorFlash, R: System>(&mut self, a: &Around<'_, '_, F, R>, free: bool) {
+    fn wake_next<F: NorFlash, R: Rest>(&mut self, a: &Around<'_, '_, F, R>, free: bool) {
         let Some((id, may)) = self.due_wake(a).filter(|_| self.next.is_none()) else { return };
         let idle = self.covered && self.waking.is_none() && self.side.later.iter().all(Option::is_none);
         if may && !self.bench.is_free() {
@@ -544,7 +545,7 @@ impl Desk {
     }
 
     /// Starts what was asked for, once nothing else runs.
-    fn begin<F: NorFlash, R: System>(&mut self, mut a: Around<'_, '_, F, R>, next: Next) -> bool {
+    fn begin<F: NorFlash, R: Rest>(&mut self, mut a: Around<'_, '_, F, R>, next: Next) -> bool {
         self.next = None;
         let (Next::Run(id, _) | Next::Line(id, _) | Next::Wake(id)) = next;
         let edited = !matches!(next, Next::Run(_, false) | Next::Wake(_));
@@ -624,7 +625,7 @@ pub struct Arrival<'a> {
     pub from: Option<(&'a str, &'a str)>,
 }
 
-impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
+impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     fn desk(&mut self) -> (&mut Desk, Around<'_, 'm, F, R>) {
         let Self { rune, organiser, keeper, map, rest, words, .. } = self;
         (rune, Around { organiser, keeper, map, rest, words })
@@ -729,8 +730,19 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
         Shelf::read(&self.organiser, self.rune.shelf.file(program, name)?, f)
     }
 
-    /// Takes an app in. `None` if there is no room for it.
+    /// Why an app is not taken, for [`Notice::Refused`](hand_apps::Notice::Refused):
+    /// somebody else gave it the name of one of ours.
+    #[must_use]
+    pub fn refuses(&self, new: &Arrival<'_>) -> Option<&'static str> {
+        (new.from.is_some() && hand_apps::is_our_name(new.name, self.words)).then_some(self.words.name_is_ours)
+    }
+
+    /// Takes an app in. `None` if there is no room for it, or if it
+    /// [has a wrong name](Self::refuses).
     pub fn receive_program(&mut self, new: &Arrival<'_>) -> Option<u32> {
+        if self.refuses(new).is_some() {
+            return None;
+        }
         let mut p = Project::new(new.name);
         (p.head.icon, p.head.category, p.uses) = (new.icon, new.category, new.uses);
         p.head.foreign = new.from.is_some();
@@ -771,7 +783,7 @@ impl<'m, F: NorFlash, R: System> Joined<'m, F, R> {
     }
 }
 
-impl<F: NorFlash, R: System> Programs for Joined<'_, F, R> {
+impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
     fn programs(&self) -> usize {
         self.rune.shelf.all().filter(|p| p.sender.is_none()).count()
     }

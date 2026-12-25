@@ -77,6 +77,30 @@ impl Pref {
             BooksAnywhere,
         ]
     };
+
+    /// What they are on a new device, in the order of [`Pref::ALL`].
+    pub const FIRST: [i32; Self::COUNT] = {
+        let mut all = [0; Self::COUNT];
+        let on = [
+            Self::LightTime,
+            Self::Vibrate,
+            Self::Recordings,
+            Self::HoldTime,
+            Self::RepeatTime,
+            Self::KeyLight,
+            Self::LockAfter,
+            Self::LockNews,
+            Self::Hours24,
+            Self::LookForUpdates,
+        ];
+        let mut i = 0;
+        while i < on.len() {
+            all[on[i] as usize] = 1;
+            i += 1;
+        }
+        all[Self::SpeechRate as usize] = 40;
+        all
+    };
 }
 
 /// A line of text that only the system knows.
