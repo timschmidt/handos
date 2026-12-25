@@ -175,7 +175,7 @@ Budgets, checked by the build and measured on the device:
 
 ## User interface
 
-The design packet is the specification: 52 screens, tokens, icons, key map, movement rules. Implementation rules:
+The design packet is the specification: 85 screens (52 at first), tokens, icons, key map, movement rules. Implementation rules:
 
 - `hand-ui` draws into the driver's 1-bit frame and hands over whole frames; the driver finds the changes.
 - Key or touch to first changed pixel: at most 50 ms. App open: at most 150 ms, or at most 300 ms from SD.
@@ -275,7 +275,7 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 - **0.3 (S)** Orpheus port: vendor the chosen crates, build and test each for the new target.
 - **0.6 (M)** Map tool: OpenStreetMap extract to map file, with a PC viewer that draws it as the device will.
 - **0.4 (S)** Bench tool; identify the board; answer the verification list where the bench can.
-- **0.5 (S)** Show all 52 packet screens on the panel and photograph them. Correct the packet where paper disagrees with the drawing.
+- **0.5 (S)** Show the packet screens on the panel and photograph them. Correct the packet where paper disagrees with the drawing.
 - *Exit:* photographs reviewed, versions fixed, board known.
 
 ### M1 Display and memory proof (go or no-go)

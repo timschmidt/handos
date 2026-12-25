@@ -9,7 +9,7 @@ A pocket organiser for the LilyGO T-Deck Pro (ESP32-S3, e-paper, keyboard, LoRa,
 *Drawings from the design packet, not photographs.*
 
 - [Development plan](docs/PLAN.md) and [status](docs/STATUS.md)
-- [Design packet](design/README.md): 52 screens and the rules behind them
+- [Design packet](design/README.md): 85 screens and the rules behind them
 - `crates/uc8253`: display driver, 30 frames a second on the T-Deck Pro's panel
 - `crates/hand-map`: map format, one-bit drawing and name search, without allocation
 
