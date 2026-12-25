@@ -320,7 +320,7 @@ pub async fn download<'a, T: TcpConnect + 'a, D: Dns>(
     if right && region.bytes >= head.len() as u64 {
         card.read(0, &mut head).await?;
     }
-    if !right || hand_map::format::Header::decode(&head).is_err() {
+    if !right || !hand_map::format::Header::decode(&head).is_ok_and(|h| h.fits(region.bytes)) {
         card.discard().await?;
         // The right bytes, but for another version of this software.
         return Err(if right { Error::Unusable } else { Error::Damaged });

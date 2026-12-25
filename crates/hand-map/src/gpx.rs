@@ -66,7 +66,12 @@ enum State {
     Comment(u8),
     /// `<![CDATA[ … ]]>`
     Raw(u8),
+    /// Nested deeper than [`DEEPEST`]: no more is read of this file.
+    Over,
 }
+
+/// Open tags that are followed. GPX itself needs five, and its extensions a few more.
+const DEEPEST: u16 = 256;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Holder {
@@ -130,6 +135,7 @@ impl Reader {
                 self.state = State::Tag(0);
             }
             State::Text => self.text.push(b),
+            State::Over => {}
             State::Tag(0) if b == b'>' => {
                 self.state = State::Text;
                 self.element(f);
@@ -187,8 +193,10 @@ impl Reader {
         if closing {
             self.close(name, f);
             self.depth = self.depth.saturating_sub(1);
+        } else if self.depth == DEEPEST {
+            self.state = State::Over;
         } else {
-            self.depth = self.depth.saturating_add(1);
+            self.depth += 1;
             self.open(name, rest, f);
             // The last character is a slash even if the tag was cut: a cut
             // tag is longer than any that is empty in practice.
@@ -586,6 +594,21 @@ mod tests {
         for bad in ["", "2026-12-24", "2026-13-01T00:00:00Z", "1969-12-31T23:59:59Z", "2026-12-24T1é:41:00Z"] {
             assert_eq!(parse_time(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn deep_nesting_ends_the_reading() {
+        let point = "<trkpt lat=\"1\" lon=\"2\"><ele>3</ele></trkpt>";
+        for deep in [65_534, 65_535, 65_536, 200_000, 1000] {
+            let mut s = "<a>".repeat(deep);
+            s += point;
+            s += &"</a>".repeat(deep);
+            s += point;
+            assert!(read(s.as_bytes(), 4096).is_empty(), "{deep}");
+        }
+        // More than any program nests, and still read.
+        let s = "<a>".repeat(50) + point;
+        assert_eq!(read(s.as_bytes(), 4096).len(), 1);
     }
 
     #[test]

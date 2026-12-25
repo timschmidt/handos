@@ -854,12 +854,19 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                 DirSpec { first: 0, contig: false, len: u64::from(self.g.root_entries) * 32, self_loc: EntryLoc::NONE }
             }
             FsKind::Fat32 => {
-                DirSpec { first: self.g.root_cluster, contig: false, len: FAT_DIR_MAX_BYTES, self_loc: EntryLoc::NONE }
+                let len = self.dir_limit(FAT_DIR_MAX_BYTES);
+                DirSpec { first: self.g.root_cluster, contig: false, len, self_loc: EntryLoc::NONE }
             }
             FsKind::ExFat => {
-                DirSpec { first: self.g.root_cluster, contig: false, len: 256 << 20, self_loc: EntryLoc::NONE }
+                let len = self.dir_limit(256 << 20);
+                DirSpec { first: self.g.root_cluster, contig: false, len, self_loc: EntryLoc::NONE }
             }
         }
+    }
+
+    /// The most a folder can have, and never more than the volume: that ends one whose chain goes in circles.
+    fn dir_limit(&self, most: u64) -> u64 {
+        most.min(u64::from(self.g.cluster_count) << self.g.cbits())
     }
 
     pub(crate) fn dir_spec(&self, info: &EntryInfo) -> DirSpec {
@@ -867,13 +874,14 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             DirSpec {
                 first: info.first_cluster,
                 contig: info.contig,
-                len: info.size.min(256 << 20),
+                len: self.dir_limit(info.size.min(256 << 20)),
                 self_loc: info.start,
             }
         } else if info.first_cluster == 0 {
             self.spec_root()
         } else {
-            DirSpec { first: info.first_cluster, contig: false, len: FAT_DIR_MAX_BYTES, self_loc: info.main }
+            let len = self.dir_limit(FAT_DIR_MAX_BYTES);
+            DirSpec { first: info.first_cluster, contig: false, len, self_loc: info.main }
         }
     }
 
@@ -917,6 +925,8 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                 return Ok(());
             }
             match self.next_cluster(pos.cluster, spec.contig).await? {
+                // The usual circle; `dir_limit` ends the others.
+                Some(n) if n == spec.first => return Err(Error::Corrupt),
                 Some(n) => {
                     pos.cluster = n;
                     pos.off = 0;
@@ -1333,7 +1343,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             DirSpec {
                 first: loc.dir,
                 contig,
-                len: if self.g.is_exfat() { 256 << 20 } else { FAT_DIR_MAX_BYTES },
+                len: self.dir_limit(if self.g.is_exfat() { 256 << 20 } else { FAT_DIR_MAX_BYTES }),
                 self_loc: EntryLoc::NONE,
             }
         };
@@ -1987,7 +1997,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             return Ok(());
         }
         let contig = if self.g.is_exfat() && info.contig {
-            Some(info.size.div_ceil(u64::from(self.g.cluster_bytes())) as u32)
+            Some(u32::try_from(info.size.div_ceil(u64::from(self.g.cluster_bytes()))).unwrap_or(u32::MAX))
         } else {
             None
         };

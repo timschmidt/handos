@@ -21,5 +21,10 @@ hand-fs = { path = ".", features = ["std"] }
 hand-testkit = { path = "../hand-testkit" }
 proptest = { version = "1.11", default-features = false, features = ["std"] }
 
+# Tests with a `usize` of 32 bits, for wasm32: see there.
+[[example]]
+name = "damage32"
+crate-type = ["cdylib"]
+
 [lints]
 workspace = true

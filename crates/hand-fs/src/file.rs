@@ -252,6 +252,10 @@ impl<D: BlockDevice> Volume<'_, D> {
         if f.first == 0 || idx >= f.clusters {
             return Ok(None);
         }
+        // The size can say anything, and a chain can go in circles, but no file is longer than the volume.
+        if !self.g.valid_cluster(f.first) || idx >= self.g.cluster_count {
+            return Err(Error::Corrupt);
+        }
         if f.flags & CONTIG != 0 {
             let c = f.first.checked_add(idx).ok_or(Error::Corrupt)?;
             return if self.g.valid_cluster(c) { Ok(Some(c)) } else { Err(Error::Corrupt) };
@@ -299,10 +303,11 @@ impl<D: BlockDevice> Volume<'_, D> {
         }
     }
 
-    /// Clusters from `idx` to the end of its contiguous run (after `cluster_at`).
-    fn run_left(f: &File, idx: u32) -> u32 {
+    /// Clusters from `idx`, which is cluster `c`, to the end of its contiguous run (after `cluster_at`).
+    fn run_left(&self, f: &File, idx: u32, c: u32) -> u32 {
         if f.flags & CONTIG != 0 {
-            f.clusters - idx
+            // Only the size says how long the run is: it must not lead out of the volume.
+            (f.clusters - idx).min(self.g.cluster_count + 2 - c)
         } else if f.run_len > 0 && idx >= f.run_idx && idx - f.run_idx < f.run_len {
             f.run_idx + f.run_len - idx
         } else {
@@ -387,7 +392,7 @@ impl<D: BlockDevice> Volume<'_, D> {
             let byte = (in_cl & 511) as usize;
             let lba = self.g.cluster_lba(c) + sec;
             let adv = if byte == 0 && lim >= 512 {
-                let avail = u64::from(Self::run_left(f, idx)) * spc - u64::from(sec);
+                let avail = u64::from(self.run_left(f, idx, c)) * spc - u64::from(sec);
                 let k = (lim / 512).min(avail).min(u64::from(u32::MAX >> 9)) as u32;
                 let len = k as usize * 512;
                 self.cache.flush_range(&mut self.dev, lba, k).await?;
@@ -440,7 +445,7 @@ impl<D: BlockDevice> Volume<'_, D> {
             let lba = self.g.cluster_lba(c) + sec;
             let rem = len - done;
             let adv: u64 = if byte == 0 && rem >= 512 {
-                let avail = u64::from(Self::run_left(f, idx)) * spc - u64::from(sec);
+                let avail = u64::from(self.run_left(f, idx, c)) * spc - u64::from(sec);
                 let k = (rem / 512).min(avail).min(u64::from(u32::MAX >> 9)) as u32;
                 match data {
                     Some(d) => {
@@ -457,7 +462,7 @@ impl<D: BlockDevice> Volume<'_, D> {
                 self.cache.invalidate_range(lba, k);
                 u64::from(k) * 512
             } else {
-                let m = (512 - byte).min(rem as usize);
+                let m = (512 - byte).min(rem.min(512) as usize);
                 let fresh = pos - byte as u64 >= f.valid;
                 let i = self.cache.load(&mut self.dev, lba, Kind::Data, fresh).await?;
                 let s = self.cache.data_mut(i);
@@ -575,7 +580,7 @@ impl<D: BlockDevice> Volume<'_, D> {
         if len == f.size {
             return Ok(());
         }
-        let keep = len.div_ceil(1 << cbits) as u32;
+        let keep = u32::try_from(len.div_ceil(1 << cbits)).unwrap_or(u32::MAX);
         let old = f.clusters;
         let contig = f.flags & CONTIG != 0;
         f.size = len;
@@ -737,13 +742,14 @@ impl<D: BlockDevice> Volume<'_, D> {
             return Ok(None);
         }
         let c = it.next_cluster;
-        if !self.g.valid_cluster(c) {
+        // A file longer than the volume is damaged, and its chain may go in circles.
+        if !self.g.valid_cluster(c) || it.clusters > self.g.cluster_count {
             return Err(Error::Corrupt);
         }
         let mut len = 1u32;
         if it.contig {
             len = it.clusters - i;
-            if !self.g.valid_cluster(c + len - 1) {
+            if len > self.g.cluster_count + 2 - c {
                 return Err(Error::Corrupt);
             }
         } else {

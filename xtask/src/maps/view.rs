@@ -27,6 +27,9 @@ impl Map {
             Err(Error::Version(v)) => bail!("made by a newer tool (format {v})"),
             Err(Error::Corrupt) => bail!("the header is damaged"),
         };
+        if !header.fits(file.metadata()?.len()) {
+            bail!("the file is cut short");
+        }
         Ok(Self { file, header })
     }
 

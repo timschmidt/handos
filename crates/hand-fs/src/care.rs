@@ -54,7 +54,20 @@ impl<D: BlockDevice> Volume<'_, D> {
             match self.read_dir(cur, e).await {
                 Ok(true) if e.is_dir() => {
                     r.dirs += 1;
-                    match (stack.get_mut(depth), self.dir_cursor(e)) {
+                    // Every folder has a cluster of its own. More of them means that some are found again and again.
+                    if r.dirs > self.cluster_count() {
+                        r.problems += 1;
+                        break;
+                    }
+                    let inside = self.dir_cursor(e);
+                    if let Ok(c) = &inside
+                        && stack.iter().take(depth).any(|s| s.dir_cluster() == c.dir_cluster())
+                    {
+                        // It leads back to a folder that it is in.
+                        r.problems += 1;
+                        continue;
+                    }
+                    match (stack.get_mut(depth), inside) {
                         (Some(next), Ok(c)) => {
                             *next = c;
                             depth += 1;

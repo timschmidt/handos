@@ -80,12 +80,12 @@ impl RamDisk {
         save_sparse(path, self.data.len() as u64, blocks)
     }
     fn range(&self, lba: u32, n: usize) -> Result<core::ops::Range<usize>, HostError> {
-        let s = lba as usize * SECTOR_SIZE;
-        let e = s + n * SECTOR_SIZE;
-        if e > self.data.len() {
+        // In sectors, as the bytes may be more than 32 bits hold.
+        let (s, all) = (lba as usize, self.data.len() / SECTOR_SIZE);
+        if s > all || n > all - s {
             return Err(HostError::OutOfRange);
         }
-        Ok(s..e)
+        Ok(s * SECTOR_SIZE..(s + n) * SECTOR_SIZE)
     }
 }
 
@@ -467,8 +467,7 @@ impl<'a> OverlayDisk<'a> {
             return *s;
         }
         let mut s = [0u8; SECTOR_SIZE];
-        let o = lba as usize * SECTOR_SIZE;
-        if let Some(src) = self.base.get(o..o + SECTOR_SIZE) {
+        if let Some(src) = self.base.as_chunks::<SECTOR_SIZE>().0.get(lba as usize) {
             s.copy_from_slice(src);
         }
         s

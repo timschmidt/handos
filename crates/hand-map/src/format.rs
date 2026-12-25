@@ -17,6 +17,8 @@ pub const MAX_LEVELS: usize = 6;
 pub const MAX_TILE: usize = 48 * 1024;
 /// Bytes of one name-table entry: see [`crate::names`].
 pub const NAME_ENTRY_LEN: usize = 4;
+/// No level is deeper: a tile is 2.4 m wide there.
+pub const MAX_ZOOM: u8 = 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -48,10 +50,23 @@ impl Level {
         u32::from(self.w) * u32::from(self.h)
     }
 
+    /// Where the directory ends: one entry of 4 bytes for each tile, and one for the end of the last.
+    fn end(&self) -> u64 {
+        u64::from(self.directory) + 4 * (u64::from(self.tiles()) + 1)
+    }
+
+    /// The tiles exist in the world. The rest of the system counts on it.
+    fn sound(&self) -> bool {
+        let inside = |from: u32, n: u16| n > 0 && u64::from(from) + u64::from(n) <= 1 << self.zoom;
+        self.zoom <= MAX_ZOOM && inside(self.x0, self.w) && inside(self.y0, self.h)
+    }
+
     /// File offset of the 8 bytes that bound tile `(x, y)`.
     pub fn entry(&self, x: u32, y: u32) -> Option<u32> {
         let (dx, dy) = (x.checked_sub(self.x0)?, y.checked_sub(self.y0)?);
-        (dx < u32::from(self.w) && dy < u32::from(self.h)).then(|| self.directory + 4 * (dy * u32::from(self.w) + dx))
+        let inside = dx < u32::from(self.w) && dy < u32::from(self.h);
+        let before = inside.then(|| dy * u32::from(self.w) + dx)?;
+        before.checked_mul(4)?.checked_add(self.directory)
     }
 }
 
@@ -128,8 +143,9 @@ impl Header {
             put32(&mut b, at, v);
         }
         let mut n = 0;
+        let mut last = None;
         for l in self.levels.iter().flatten() {
-            if l.zoom > 24 || l.w == 0 || l.h == 0 {
+            if !l.sound() || last.replace(l.zoom) >= Some(l.zoom) {
                 return Err(Error::Corrupt);
             }
             b[ZOOMS_AT + n] = l.zoom;
@@ -142,10 +158,24 @@ impl Header {
             n += 1;
         }
         b[44] = n as u8;
+        if !self.fits(u32::MAX.into()) {
+            return Err(Error::Corrupt);
+        }
         put32(&mut b, LARGEST_AT, self.largest);
         let crc = crc32(&b[..CRC_AT]);
         put32(&mut b, CRC_AT, crc);
         Ok(b)
+    }
+
+    /// Every part begins and ends within a file of `len` bytes. [`decode`] only makes sure of the 4 GB that offsets
+    /// can reach, for it does not know the length: whoever opens a map asks this once.
+    ///
+    /// [`decode`]: Self::decode
+    pub fn fits(&self, len: u64) -> bool {
+        let part = |at: u32, bytes: u64| u64::from(at) + bytes;
+        let names = part(self.names, 4 * u64::from(self.name_count));
+        let ends = [part(self.text, self.text_len.into()), names, self.tiles.into()];
+        ends.into_iter().chain(self.levels.iter().flatten().map(Level::end)).all(|end| end <= len)
     }
 
     pub fn decode(b: &[u8; HEADER_LEN]) -> Result<Self, Error> {
@@ -164,19 +194,24 @@ impl Header {
             return Err(Error::Corrupt);
         }
         let mut levels = [None; MAX_LEVELS];
+        let mut last = None;
         for (i, l) in levels.iter_mut().take(n).enumerate() {
             let at = LEVELS_AT + i * LEVEL_LEN;
-            *l = Some(Level {
+            let level = Level {
                 zoom: b[ZOOMS_AT + i],
                 directory: get32(b, at),
                 x0: get32(b, at + 4),
                 y0: get32(b, at + 8),
                 w: get16(b, at + 12),
                 h: get16(b, at + 14),
-            });
+            };
+            if !level.sound() || last.replace(level.zoom) >= Some(level.zoom) {
+                return Err(Error::Corrupt);
+            }
+            *l = Some(level);
         }
         let at = |i| LatLon { lat: get32(b, i) as i32, lon: get32(b, i + 4) as i32 };
-        Ok(Self {
+        let header = Self {
             min: at(8),
             max: at(16),
             data_time: get32(b, 24),
@@ -187,7 +222,8 @@ impl Header {
             text: get32(b, 40),
             text_len: get16(b, 6),
             largest,
-        })
+        };
+        if header.fits(u32::MAX.into()) { Ok(header) } else { Err(Error::Corrupt) }
     }
 
     /// File offset and length of a tile, from the 8 bytes at
@@ -198,7 +234,8 @@ impl Header {
         if len > MAX_TILE {
             return Err(Error::Corrupt);
         }
-        Ok((self.tiles.checked_add(start).ok_or(Error::Corrupt)?, len))
+        self.tiles.checked_add(end).ok_or(Error::Corrupt)?;
+        Ok((self.tiles + start, len))
     }
 
     /// The stored level to draw `zoom` from: the deepest one not above it.
@@ -514,8 +551,14 @@ mod tests {
             ..Default::default()
         };
         h.levels[0] = Some(Level { zoom: 8, x0: 1, y0: 2, w: 1, h: 1, directory: 77 });
-        h.levels[1] =
-            Some(Level { zoom: 19, x0: (1 << 19) - 1, y0: (1 << 19) - 1, w: u16::MAX, h: 1, directory: u32::MAX });
+        h.levels[1] = Some(Level {
+            zoom: 19,
+            x0: (1 << 19) - 65_535,
+            y0: (1 << 19) - 1,
+            w: u16::MAX,
+            h: 1,
+            directory: u32::MAX - (4 << 16),
+        });
         let b = h.encode().unwrap();
         assert_eq!(Header::decode(&b), Ok(h));
         assert_eq!(h.level_for(7), None);
@@ -525,6 +568,118 @@ mod tests {
             c[i] ^= 1;
             assert!(Header::decode(&c).is_err(), "byte {i}");
         }
+    }
+
+    /// A header with a right checksum around whatever one level says.
+    fn crafted(zoom: u8, [directory, x0, y0]: [u32; 3], w: u16, h: u16) -> Result<Header, Error> {
+        let level = Level { zoom: 9, x0: 1, y0: 1, w: 1, h: 1, directory: 500 };
+        let mut b = Header { levels: [Some(level), None, None, None, None, None], ..Header::default() }.encode()?;
+        b[ZOOMS_AT] = zoom;
+        for (i, v) in [directory, x0, y0].into_iter().enumerate() {
+            put32(&mut b, LEVELS_AT + 4 * i, v);
+        }
+        put16(&mut b, LEVELS_AT + 12, w);
+        put16(&mut b, LEVELS_AT + 14, h);
+        let crc = crc32(&b[..CRC_AT]);
+        put32(&mut b, CRC_AT, crc);
+        Header::decode(&b)
+    }
+
+    #[test]
+    fn levels_must_ascend() {
+        let l = |zoom| Some(Level { zoom, x0: 1, y0: 1, w: 1, h: 1, directory: 500 });
+        let with = |a, b| Header { levels: [l(a), l(b), None, None, None, None], ..Header::default() }.encode();
+        let good = with(9, 12).unwrap();
+        assert!(Header::decode(&good).is_ok());
+        assert!(with(9, 9).is_err() && with(12, 9).is_err());
+        for zoom in [9, 8] {
+            let mut b = good;
+            b[ZOOMS_AT + 1] = zoom;
+            let crc = crc32(&b[..CRC_AT]);
+            put32(&mut b, CRC_AT, crc);
+            assert_eq!(Header::decode(&b), Err(Error::Corrupt));
+        }
+    }
+
+    #[test]
+    fn crafted_levels_are_refused() {
+        assert!(crafted(9, [500, 511, 511], 1, 1).is_ok());
+        assert!(crafted(24, [500, (1 << 24) - 1, 0], 1, 1).is_ok());
+        for (zoom, at, w, h) in [
+            (25, [500, 0, 0], 1, 1),
+            (255, [500, 0, 0], 1, 1),
+            // Nothing in it, or tiles beyond the edge of the world.
+            (9, [500, 0, 0], 0, 1),
+            (9, [500, 0, 0], 1, 0),
+            (9, [500, 511, 0], 2, 1),
+            (9, [500, 0, u32::MAX], 1, 1),
+            // A directory that ends beyond 4 GB.
+            (9, [u32::MAX, 0, 0], 1, 1),
+            (9, [u32::MAX - 7, 0, 0], 1, 1),
+            (16, [500, 0, 0], u16::MAX, u16::MAX),
+        ] {
+            assert_eq!(crafted(zoom, at, w, h), Err(Error::Corrupt), "{zoom} {at:?} {w} {h}");
+        }
+        assert!(crafted(9, [u32::MAX - 8, 0, 0], 1, 1).is_ok());
+    }
+
+    /// Any numbers under a right checksum: what is accepted can be used.
+    #[test]
+    fn crafted_headers_never_overflow() {
+        let mut s = 3u32;
+        let mut next = || {
+            s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            s >> 8
+        };
+        let level = |i: u8| Some(Level { zoom: 9 + i, x0: 1, y0: 1, w: 3, h: 2, directory: 500 });
+        let good = Header { levels: [0, 1, 2, 3, 4, 5].map(level), names: 900, name_count: 3, ..Header::default() };
+        let good = good.encode().unwrap();
+        let mut accepted = 0;
+        for _ in 0..200_000 {
+            let mut b = good;
+            for _ in 0..=next() % 3 {
+                let at = 6 + next() as usize % (CRC_AT - 6);
+                let v = [0, 1, 0x7f, 0x80, 0xff, next() as u8][next() as usize % 6];
+                b[at..(at + 1 + next() as usize % 4).min(CRC_AT)].fill(v);
+            }
+            let crc = crc32(&b[..CRC_AT]);
+            put32(&mut b, CRC_AT, crc);
+            let Ok(h) = Header::decode(&b) else { continue };
+            accepted += 1;
+            assert_eq!(h.encode().and_then(|e| Header::decode(&e)), Ok(h));
+            assert!(h.fits(1 << 32));
+            assert!(h.names.checked_add(4 * h.name_count).is_some());
+            assert!(h.text.checked_add(h.text_len.into()).is_some());
+            for l in h.levels.iter().flatten() {
+                let (x, y) = (l.x0 + u32::from(l.w) - 1, l.y0 + u32::from(l.h) - 1);
+                for (x, y) in [(0, 0), (l.x0, l.y0), (x, y), (u32::MAX, u32::MAX), (next(), next())] {
+                    assert!(l.entry(x, y).is_none_or(|e| e.checked_add(8).is_some()));
+                }
+                let _ = h.level_for(l.zoom);
+            }
+            let _ = h.tile(&[next() as u8; 8]);
+        }
+        assert!(accepted > 10_000, "{accepted}");
+    }
+
+    #[test]
+    fn sections_must_lie_in_the_file() {
+        let level = Some(Level { zoom: 9, x0: 1, y0: 1, w: 3, h: 2, directory: 500 });
+        let h = Header {
+            levels: [level, None, None, None, None, None],
+            text: 160,
+            text_len: 40,
+            names: 600,
+            name_count: 10,
+            tiles: 700,
+            ..Header::default()
+        };
+        assert!(h.fits(700) && !h.fits(699));
+        let ends = |h: Header, end| h.fits(end) && !h.fits(end - 1);
+        assert!(ends(Header { tiles: 0, ..h }, 640));
+        assert!(ends(Header { tiles: 0, name_count: 0, ..h }, 600));
+        assert!(ends(Header { tiles: 0, name_count: 0, names: 0, ..h }, 528));
+        assert!(!Header { names: u32::MAX, name_count: u32::MAX, ..h }.fits(u32::MAX.into()));
     }
 
     #[test]

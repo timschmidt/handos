@@ -468,6 +468,9 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         if u64::from(fat_len) * 128 < u64::from(count) + 2 {
             return Err(Error::Corrupt);
         }
+        if u64::from(fat_off) + u64::from(nfats) * u64::from(fat_len) > u64::from(heap) {
+            return Err(Error::Corrupt);
+        }
         if u64::from(heap) + (u64::from(count) << spc_shift) > vol_len {
             return Err(Error::Corrupt);
         }
@@ -529,15 +532,17 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         let Some((bc, blen)) = bitmap else {
             return Err(Error::Corrupt);
         };
-        if !self.g.valid_cluster(bc) || blen < u64::from(count).div_ceil(8) || blen > u64::from(u32::MAX) {
+        let used = count.div_ceil(8);
+        if !self.g.valid_cluster(bc) || blen < u64::from(used) {
             return Err(Error::Corrupt);
         }
-        // The bitmap must be contiguous (it always is when formatted).
-        let nclus = blen.div_ceil(u64::from(self.g.cluster_bytes())) as u32;
-        if !self.g.valid_cluster(bc + nclus - 1) {
+        // The bitmap must be contiguous (it always is when formatted). What it has beyond the last cluster's bit is
+        // never read, so a length that is too large does no harm.
+        let nclus = used.div_ceil(self.g.cluster_bytes());
+        if nclus > count + 2 - bc {
             return Err(Error::Corrupt);
         }
-        for k in 0..nclus.saturating_sub(1) {
+        for k in 0..nclus - 1 {
             // A FAT chain, if present, must be the contiguous one.
             if let Link::Next(n) = self.fat_get(bc + k).await?
                 && n != bc + k + 1
@@ -546,7 +551,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             }
         }
         self.g.bitmap_start = self.g.cluster_lba(bc);
-        self.g.bitmap_bytes = u64::from(count).div_ceil(8) as u32;
+        self.g.bitmap_bytes = used;
         if let Some((sum, uc, ulen)) = upcase {
             self.upcase_std = sum == crate::tables::STD_UPCASE_CHECKSUM && ulen == crate::tables::STD_UPCASE_LEN;
             if self.g.valid_cluster(uc) {
@@ -978,11 +983,11 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
 
     async fn free_chain_inner(&mut self, first: u32, contig_len: Option<u32>) -> Result<(), D::Error> {
         if let Some(n) = contig_len {
-            for k in 0..n {
-                let c = first.wrapping_add(k);
-                if !self.g.valid_cluster(c) {
-                    return Err(Error::Corrupt);
-                }
+            // The size is wrong: nobody knows what is the file's, so nothing is freed. `free_chain` checked `first`.
+            if n > self.g.cluster_count + 2 - first {
+                return Err(Error::Corrupt);
+            }
+            for c in first..first + n {
                 self.release_cluster(c).await?;
             }
             return Ok(());

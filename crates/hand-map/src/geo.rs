@@ -20,8 +20,9 @@ pub const MAX_LAT: i32 = 850_511_287;
 /// Zoom at which a pixel is one step of [`World`].
 const DEEPEST: u8 = 24;
 
-/// 1e-7 degrees to radians.
+/// 1e-7 degrees to radians. Files can say more than half a turn; it counts as that.
 fn radians(e7: i32) -> i64 {
+    let e7 = e7.clamp(-1_800_000_000, 1_800_000_000);
     (i128::from(e7) * i128::from(PI) / 1_800_000_000) as i64
 }
 
@@ -237,7 +238,7 @@ impl Utm {
 fn zone(at: LatLon) -> u8 {
     const D: i32 = 10_000_000;
     // 180° east belongs to the first zone.
-    let lon = if at.lon.abs() >= 180 * D { -180 * D } else { at.lon };
+    let lon = if at.lon.unsigned_abs() >= 1_800_000_000 { -180 * D } else { at.lon };
     let plain = (lon.div_euclid(6 * D) + 31) as u8;
     match at.lat {
         l if (56 * D..64 * D).contains(&l) && (3 * D..12 * D).contains(&lon) => 32,
@@ -543,6 +544,27 @@ mod tests {
         for zoom in 0..=19 {
             let (m, px) = scale_bar(470_000_000, zoom, 60);
             assert!((12..=60).contains(&px) && m > 0, "{zoom}: {m} {px}");
+        }
+    }
+
+    /// Positions come out of files; none may be too much.
+    #[test]
+    fn any_position_is_computed_with() {
+        let edges =
+            [i32::MIN, -1_800_000_001, -1_800_000_000, -900_000_001, -1, 0, 5, 900_000_001, 1_800_000_000, i32::MAX];
+        let all: Vec<LatLon> =
+            edges.iter().flat_map(|&lat| edges.iter().map(move |&lon| LatLon { lat, lon })).collect();
+        for &a in &all {
+            let _ = World::new(a).lat_lon();
+            let _ = (Utm::new(a), Mgrs::new(a, 5));
+            for zoom in [0, 24, 255] {
+                let (x, y) = World::new(a).pixel(zoom);
+                let _ = (World::from_pixel(x, y, zoom), World::from_pixel(a.lat, a.lon, zoom));
+                let _ = (pixel_size(a.lat, zoom), scale_bar(a.lat, zoom, 80));
+            }
+            for &b in &all {
+                let _ = (distance_mm(a, b), bearing(a, b));
+            }
         }
     }
 }

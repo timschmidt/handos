@@ -259,6 +259,9 @@ impl Painter {
                 continue;
             }
             let Ok(header) = Header::decode(&head) else { continue };
+            if !header.fits(bytes) {
+                continue;
+            }
             let mut buf = [0; 160];
             let want = usize::from(header.text_len).min(buf.len());
             let got = files.read(i, header.text, &mut buf[..want]).await.unwrap_or(0);
