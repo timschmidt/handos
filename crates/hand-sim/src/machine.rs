@@ -8,6 +8,7 @@ use crate::card::Card;
 use crate::flash::Flash;
 use crate::neighbours::{Neighbours, TIMING};
 use crate::pty::Shell;
+use crate::rune::Engine;
 use crate::ssh::Carrier;
 use crate::village::HERE;
 use hand_apps::fake::Fake;
@@ -332,6 +333,7 @@ impl Machine for Fake {
     }
     fn scene(name: &str) -> Option<Stage<Self>> {
         let mut s = Stage::new();
+        s.sys.rune.desk = crate::rune::invented();
         s.play(name).then_some(s)
     }
 }
@@ -437,7 +439,7 @@ pub(crate) fn random(out: &mut [u8]) {
 
 /// Memory that is too large for a stack to hold, given up until the program
 /// ends, as a `static` would be.
-fn keep<T: Send + 'static>(make: fn() -> T) -> Result<&'static mut T, String> {
+pub(crate) fn keep<T: Send + 'static>(make: impl FnOnce() -> T + Send + 'static) -> Result<&'static mut T, String> {
     // In a thread of its own, since it passes over the stack once.
     let make = std::thread::Builder::new().stack_size(32 << 20).spawn(move || Box::new(make()));
     make.map_err(|e| e.to_string())?.join().map(Box::leak).map_err(|_| "no memory".to_string())
@@ -471,6 +473,7 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
     let (mut organiser, _) = Organiser::mount(disk.store, memory, random, words).map_err(bad)?;
     let mut rest = Fake::new();
     rest.started = 100;
+    rest.rune.desk = crate::rune::invented();
     let safe = keep(Safe::new)?;
     let keeper = Keeper::mount(disk.lock, safe, random, Cost::UNLOCK, &mut organiser);
     let keeper = keeper.map_err(|e| format!("the lock cannot be used: {e:?}"))?;
@@ -521,6 +524,8 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
 pub struct Sim<S: Machine> {
     pub stage: Stage<S>,
     pub helpers: S::Helpers,
+    /// The real Rune, if that is wanted.
+    pub engine: Option<Engine>,
     /// Seconds since 1970 at the start.
     start: i64,
     zone: Zone,
@@ -531,7 +536,9 @@ pub struct Sim<S: Machine> {
 impl Sim<Fake> {
     #[must_use]
     pub fn fake() -> Self {
-        Self::new((Fake::new(), ()))
+        let mut sys = Fake::new();
+        sys.rune.desk = crate::rune::invented();
+        Self::new((sys, ()))
     }
 }
 
@@ -542,7 +549,15 @@ impl<S: Machine> Sim<S> {
         let m = sys.fake().now.moment();
         let start = i64::from(m.day) * 86_400 + i64::from(m.minute) * 60;
         let _ = sys.set_time(&mut helpers, start, Zone::Floating, 0);
-        Self { stage: Stage::with(sys), helpers, start, zone: Zone::Floating, tenths: 0, minute: start / 60 }
+        Self {
+            stage: Stage::with(sys),
+            helpers,
+            engine: None,
+            start,
+            zone: Zone::Floating,
+            tenths: 0,
+            minute: start / 60,
+        }
     }
 
     /// Takes the PC's clock and zone.
@@ -573,6 +588,17 @@ impl<S: Machine> Sim<S> {
         fake.pass((s.now / 100 - self.tenths) as u32);
         self.tenths = s.now / 100;
         let mut news = s.sys.set_time(&mut self.helpers, utc, self.zone, s.now);
+        if let Some(e) = &mut self.engine {
+            let there = e.carry(local.day as i64 * 86_400 + i64::from(local.secs));
+            if s.sys.fake().poll_rune(s.now) {
+                news = news.or(Some(Notice::Changed));
+            }
+            e.carry(local.day as i64 * 86_400 + i64::from(local.secs));
+            if !there {
+                eprintln!("hand-sim: Rune has ended");
+                self.engine = None;
+            }
+        }
         if utc / 60 != self.minute {
             self.minute = utc / 60;
             s.shell.notify(&mut s.sys, Notice::Minute, s.now);
@@ -596,7 +622,12 @@ impl<S: Machine> Sim<S> {
         while self.stage.now < end {
             let s = &mut self.stage;
             let next = (s.now / 100 + 1) * 100;
+            let before = s.now;
             s.now = s.shell.due().unwrap_or(next).clamp(s.now + 1, next.min(end));
+            if self.engine.is_some() {
+                // Rune lives in the PC's time.
+                std::thread::sleep(std::time::Duration::from_millis(s.now - before));
+            }
             s.shell.tick(&mut s.sys, s.now);
             s.frame();
             self.beat();

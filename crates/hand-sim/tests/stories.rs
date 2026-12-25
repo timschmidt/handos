@@ -176,18 +176,21 @@ fn the_vault_keeps_its_secrets_to_itself() {
 }
 
 /// Ten wrong tries, with the setting that erases: the vault and private
-/// notes are gone, and the PIN and everything else stay.
+/// notes are gone, also those in the trash, and the PIN and everything else
+/// stay.
 #[test]
 fn ten_wrong_tries_erase_what_is_locked() {
-    let mut s = boot(&Disk::new());
+    let disk = Disk::new();
+    let mut s = boot(&disk);
     let sys = &mut s.stage.sys;
     sys.set_pref(Pref::EraseVault, 1);
-    let (open, private) = (sys.add_note(), sys.add_note());
-    for (id, text) in [(open, "Rice"), (private, "Secret")] {
+    let (open, private, thrown) = (sys.add_note(), sys.add_note(), sys.add_note());
+    for (id, text) in [(open, "Rice"), (private, "Secret"), (thrown, "Hidden")] {
         sys.note_text(id).unwrap().splice(0..0, text);
         sys.organiser.save().unwrap();
     }
-    assert!(sys.set_private(private, true));
+    assert!(sys.set_private(private, true) && sys.set_private(thrown, true));
+    sys.trash_note(thrown);
     sys.make_key("handos").unwrap();
     sys.set_code("", LockStyle::Pin, "2468", false);
     s.wait(300);
@@ -205,6 +208,16 @@ fn ten_wrong_tries_erase_what_is_locked() {
     assert!(s.stage.sys.is_open(Lock::Device));
     assert_eq!((s.stage.sys.secrets(2), s.stage.sys.notes()), (0, 1));
     assert_eq!(s.stage.sys.note(0).unwrap().title, "Rice");
+    s.stage.sys.restore_note(thrown);
+    assert_eq!(s.stage.sys.notes(), 1);
+    // The old copies go without waiting for a quiet moment.
+    while s.stage.sys.organiser.has_remains() {
+        s.stage.sys.work();
+    }
+    let bytes = disk.store.bytes();
+    for word in ["Secret", "Hidden"] {
+        assert!(!bytes.windows(word.len()).any(|w| w == word.as_bytes()), "{word}");
+    }
 }
 
 #[test]

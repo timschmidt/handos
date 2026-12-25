@@ -39,8 +39,15 @@ impl Screen for Power {
         ui.title_back(s.power);
         let c = &mut ui.c;
         c.text(10, 36, &text!("{}%", b.percent) as &Str<8>, &NUM56, Ink::Black);
-        c.text(134, 40, &s.duration(u32::from(b.hours_left) * 60), &UI_BOLD, Ink::Black);
-        c.text(134, 56, s.at_todays_use, &SMALL, Ink::Black);
+        // On USB nothing is taken from the battery, and nobody can say how
+        // long it would last.
+        let (head, note) = match (b.charging, cx.sys.on_usb()) {
+            (true, _) => (s.charging.into(), s.on_usb),
+            (false, true) => (s.on_usb.into(), s.not_charging),
+            (false, false) => (s.duration(u32::from(b.hours_left) * 60), s.at_todays_use),
+        };
+        c.text(134, 40, &head, &UI_BOLD, Ink::Black);
+        c.text(134, 56, note, &SMALL, Ink::Black);
         let sign = if b.milliamps < 0 { "−" } else { "+" };
         let (v, cv) = (b.millivolts / 1000, b.millivolts % 1000 / 10);
         let amps = b.milliamps.unsigned_abs();

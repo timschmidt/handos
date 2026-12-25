@@ -6,6 +6,7 @@ mod comms;
 mod media;
 mod nav;
 mod pim;
+pub mod rune;
 mod tools;
 mod vault;
 
@@ -29,8 +30,12 @@ const NOTES: usize = 12;
 /// can put the system into any state.
 pub struct Fake {
     pub now: DateTime,
+    /// If not, no screen shows `now`.
+    pub knows_time: bool,
     pub started: u8,
     pub battery: Battery,
+    /// Something is in the USB port, also if the battery is not charging.
+    pub plugged: bool,
     pub modem: bool,
     pub card: bool,
     pub wifi: bool,
@@ -67,6 +72,7 @@ pub struct Fake {
     pub media: media::Media,
     pub vault: vault::Safe,
     pub nav: nav::Nav,
+    pub rune: rune::Rune,
 }
 
 /// Title and text, day of December and minute, category, private.
@@ -196,8 +202,10 @@ impl Fake {
         }
         Self {
             now: DateTime { year: 2026, month: 12, day: 24, weekday: 3, hour: 10, minute: 41 },
+            knows_time: true,
             started: 40,
             battery: Battery { percent: 72, charging: false, millivolts: 3910, milliamps: -8, hours_left: 124 },
+            plugged: false,
             modem: false,
             card: true,
             wifi: true,
@@ -227,6 +235,7 @@ impl Fake {
             media: media::Media::new(),
             vault: vault::Safe::new(),
             nav: nav::Nav::new(),
+            rune: rune::Rune::new(),
         }
     }
 
@@ -257,6 +266,9 @@ impl Fake {
 impl Device for Fake {
     fn now(&self) -> DateTime {
         self.now
+    }
+    fn knows_time(&self) -> bool {
+        self.knows_time
     }
     fn version(&self) -> &str {
         "0.1.0"
@@ -299,6 +311,7 @@ impl Device for Fake {
                 (false, false) => "Off".into(),
             },
             2 => text!("Volume {} %", self.volume),
+            4 if self.on_usb() => text!("{} %, on USB", self.battery.percent),
             4 => text!("{} %, {} days left", self.battery.percent, self.battery.hours_left / 24),
             i => PAGES.get(i).copied().unwrap_or("").into(),
         }
@@ -310,7 +323,7 @@ impl Device for Fake {
         self.usb = u;
     }
     fn on_usb(&self) -> bool {
-        self.battery.charging
+        self.plugged || self.battery.charging
     }
 }
 

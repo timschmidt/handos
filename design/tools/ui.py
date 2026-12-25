@@ -213,7 +213,8 @@ def field(c, x, y, w, text, focus=False, h=24, ph=None, sel=None):
     else:
         ex = x + 7
         if ph:
-            c.text(ex, ty, ph, "ui")
+            # The caret stands before it, not on it.
+            c.text(ex + 4, ty, ph, "ui")
             for j in range(ty - 2, ty + 13):
                 for i in range(ex, x + w - 3):
                     if (i + j) % 2:

@@ -120,7 +120,7 @@ impl Settings for Fake {
         .into()
     }
     fn set_clock(&mut self, t: DateTime) {
-        self.now = t;
+        (self.now, self.knows_time) = (t, true);
     }
     fn mesh_name(&self) -> Str<32> {
         self.tools.mesh_name

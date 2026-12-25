@@ -1,0 +1,5 @@
+pub fn start() {}
+
+pub fn view(s) {
+    ui::page("App", [ui::text("Hello")])
+}

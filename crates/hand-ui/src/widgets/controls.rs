@@ -1,6 +1,6 @@
 //! Buttons, switches, sliders and other small controls.
 
-use crate::font::{SMALL_BOLD, UI, UI_BOLD};
+use crate::font::{SMALL_BOLD, TERM8, UI, UI_BOLD};
 use crate::geom::Rect;
 use crate::image::{Image, icons};
 use crate::keys::Key;
@@ -15,6 +15,17 @@ pub enum StripKey {
     Press(Key),
     /// Ctrl for the next key.
     Ctrl,
+}
+
+/// A key of [`Ui::code_strip`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CodeKey {
+    /// Both signs of a pair, with the caret between them, or a single sign.
+    Pair(&'static str),
+    /// Held: only the closing sign.
+    Close(&'static str),
+    /// The last key, with a picture.
+    Last,
 }
 
 /// A button's looks. A plain label converts into one.
@@ -345,6 +356,40 @@ impl Ui<'_> {
             x += w + 1;
         }
         used
+    }
+
+    /// The signs that code is full of, by touch, and one more key with a
+    /// picture, in place of the command bar.
+    pub fn code_strip(&mut self, last: &'static Image) -> Option<CodeKey> {
+        const KEYS: [&str; 7] = ["{}", "()", "[]", "||", "\"\"", ";", ":"];
+        const STEP: i32 = crate::tokens::code::STRIP_KEY;
+        let (w, bar) = (self.screen().w, self.bar_top());
+        self.c.fill(Rect::new(0, bar, w, layout::COMMAND_BAR), Ink::White);
+        self.c.hline(0, bar, w);
+        let (mut x, mut used) = ((w - screen::WIDTH) / 2 + 3, None);
+        for key in KEYS {
+            let r = Rect::new(x, bar + 5, STEP - 1, 26);
+            // Not part of the focus: arrows belong to the text.
+            let hit = self.touched(Ui::reach(r));
+            let (ink, paper) = if hit.lit { (Ink::White, Ink::Black) } else { (Ink::Black, Ink::White) };
+            self.c.card(r, layout::RADIUS, 1, Ink::Black, paper);
+            // The two quotes stand apart, or they look like one sign.
+            let (step, shift) = if key == "\"\"" { (12, 2) } else { (8, 0) };
+            for j in 0..key.len() {
+                let at = x + 14 - 4 * key.len() as i32 + step * j as i32 - shift;
+                self.c.text(at, bar + 10, &key[j..=j], &TERM8, ink);
+            }
+            if hit.clicked {
+                used = Some(CodeKey::Pair(key));
+            } else if hit.held {
+                used = Some(CodeKey::Close(&key[key.len() - 1..]));
+            }
+            x += STEP;
+        }
+        let r = Rect::new(x + 1, bar + 5, 37, 26);
+        let hit = self.touched(Ui::reach(r));
+        Button::only(last).draw(&mut self.c, r, false, hit.lit);
+        if hit.clicked { Some(CodeKey::Last) } else { used }
     }
 
     /// Something is empty, missing or failed: a picture, a heading, one

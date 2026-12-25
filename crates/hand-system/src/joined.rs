@@ -16,6 +16,7 @@ use crate::talk::{Talk, parse_key};
 use core::fmt::{self, Write as _};
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use embedded_storage_async::nor_flash::NorFlash;
+use hand_apps::MapForRune;
 use hand_apps::services::*;
 use hand_apps::strings::Strings;
 use hand_fs::{BlockDevice, Volume};
@@ -381,8 +382,41 @@ forward!(talk: MeshNet {
     trace(i: usize);
 });
 
+forward!(rest: Programs {
+    &programs() -> usize;
+    &program(i: usize) -> Option<Program>;
+    &program_by(id: u32) -> Option<Program>;
+    create_program(name: &str, source: &str) -> Option<u32>;
+    duplicate_program(id: u32) -> Option<u32>;
+    trash_program(id: u32);
+    restore_program();
+    dress_program(id: u32, name: &str, icon: Option<Icon>, category: u8);
+    set_in_launcher(id: u32, on: bool);
+    adopt_program(id: u32);
+    &version_of(id: u32, i: usize) -> Option<(Moment, u32)>;
+    restore_version(id: u32, i: usize);
+    &access(id: u32, i: usize) -> Option<Access>;
+    set_access(id: u32, i: usize, on: bool);
+    &needs(id: u32) -> Takes;
+    &parcel() -> Option<Parcel>;
+    keep_parcel(keep: bool);
+    edit_program(id: u32) -> bool;
+    workshop(f: &mut dyn FnMut(&mut Workshop<'static>));
+    run_program(id: u32, edited: bool) -> bool;
+    close_program();
+    &progress() -> (u32, RunState);
+    &report() -> Option<&Report>;
+    clear_output();
+    work_out(id: u32, line: &str) -> bool;
+    = fn stage(&mut self, f: Play<'_>) {
+        // Whatever runs programs has no maps; they are here.
+        let map = &self.map;
+        self.rest.stage(&mut |session, view, services, _| f(session, view, services, &mut MapForRune(map)));
+    }
+});
 forward!(rest: Device {
     &now() -> DateTime;
+    &knows_time() -> bool;
     &version() -> &str;
     &started() -> u8;
     &flag(f: Flag) -> bool;

@@ -404,8 +404,9 @@ fn private_notes_are_shut_without_the_key() {
 #[test]
 fn categories_have_names_and_filter() {
     let (flash, mut o) = new();
-    o.name_category(0, "Workshop").unwrap();
-    o.name_category(1, "Hut").unwrap();
+    o.name_category(Record::Note, 0, "Workshop").unwrap();
+    o.name_category(Record::Note, 1, "Hut").unwrap();
+    o.name_category(Record::Contact, 0, "Neighbours").unwrap();
     let (a, b) = (o.add_note(), o.add_note());
     o.set_note_category(a, Some(0));
     write_note(&mut o, b, "Other");
@@ -418,6 +419,111 @@ fn categories_have_names_and_filter() {
     let o = mount(&flash);
     assert_eq!(o.category(Record::Note, 1).unwrap(), "Hut");
     assert_eq!(o.category(Record::Note, 2), None);
+    // Each kind has its own.
+    assert_eq!(o.category(Record::Contact, 0).unwrap(), "Neighbours");
+    assert_eq!(o.category(Record::Contact, 1), None);
+}
+
+#[test]
+fn a_category_and_letters_narrow_the_contacts_together() {
+    let (_, mut o) = new();
+    let mut add = |name: &str, category| {
+        let id = o.add(Record::Contact, Moment::default());
+        write(&mut o, Field::Family, id, name);
+        let c = o.contact(id).unwrap();
+        o.set_contact(id, &Contact { category, ..c });
+        id
+    };
+    let brandt = add("Brandt", Some(0));
+    let ids = [add("Braun", None), add("Abel", Some(0)), brandt, add("Bruns", Some(0)), add("Zeller", None)];
+    let seen = |o: &Org| (0..).map_while(|i| o.contact_row(i)).map(|r| r.id).collect::<Vec<_>>();
+    assert_eq!(seen(&o), [ids[1], ids[2], ids[0], ids[3], ids[4]]);
+    o.look_up("br");
+    assert_eq!(seen(&o), [ids[2], ids[0], ids[3]]);
+    o.show_category(Record::Contact, Some(0));
+    assert_eq!(seen(&o), [ids[2], ids[3]]);
+    o.look_up("");
+    assert_eq!(seen(&o), [ids[1], ids[2], ids[3]]);
+    o.trash(Record::Contact, ids[2]);
+    assert_eq!(seen(&o), [ids[1], ids[3]]);
+}
+
+/// Lets the organiser do all that waits, long after the last touch.
+fn rest(o: &mut Org, day: Day, ms: u64) {
+    o.set_time(at(day, 700), Zone::Floating, ms);
+    let mut steps = 0;
+    while o.work() != Work::Idle {
+        steps += 1;
+        assert!(steps < 10_000, "the work never ends");
+    }
+}
+
+#[test]
+fn the_trash_keeps_for_thirty_days_and_not_longer() {
+    let (flash, mut o) = new();
+    let note = o.add_note();
+    write_note(&mut o, note, "Seeds");
+    let weekly = Times { day: TODAY, from: 600, to: 660, repeat: Repeat::Weekly, ..Times::default() };
+    let series = event(&mut o, "Choir", weekly);
+    let moved = o.take_out(series, TODAY + 7).unwrap();
+    let list = |o: &Org| (o.notes(), day(o, TODAY).len(), day(o, TODAY + 7).len());
+    assert_eq!(list(&o), (1, 1, 1));
+    o.trash_note(note);
+    o.trash(Record::Event, series);
+    assert_eq!(list(&o), (0, 0, 0));
+    assert!(o.note_text(note).is_none() && o.note_head(note).is_none());
+    drop(o);
+
+    // After a restart and nearly a month everything can still come back.
+    let mut o = mount(&flash);
+    rest(&mut o, TODAY + 29, 10_000);
+    o.restore_note(note);
+    o.restore(Record::Event, series);
+    assert_eq!(list(&o), (1, 1, 1));
+    assert_eq!(o.event(TODAY + 7, 0).unwrap().id, moved);
+    assert_eq!(o.note_text(note).unwrap().text(), "Seeds");
+
+    o.trash_note(note);
+    rest(&mut o, TODAY + 60, 20_000);
+    o.restore_note(note);
+    assert_eq!(o.notes(), 0);
+    assert_eq!(o.problem(), None);
+}
+
+#[test]
+fn nothing_is_too_old_without_a_clock() {
+    let (flash, mut o) = new();
+    let note = o.add_note();
+    write_note(&mut o, note, "Seeds");
+    o.trash_note(note);
+    drop(o);
+    let mut o = Organiser::mount(flash.clone(), memory(), random, &EN).unwrap().0;
+    o.set_time(0, Zone::Floating, 10_000);
+    while o.work() != Work::Idle {}
+    o.restore_note(note);
+    assert_eq!(o.notes(), 1);
+}
+
+#[test]
+fn old_text_is_overwritten_at_once() {
+    let (flash, mut o) = new();
+    let lies_there = |what: &str| flash.bytes().windows(what.len()).any(|w| w == what.as_bytes());
+    let id = o.add_note();
+    write_note(&mut o, id, "The gate code is 2491");
+    o.save().unwrap();
+    assert!(lies_there("gate code"));
+    o.unlock(&KEY).unwrap();
+    // The owner is still at it: `ms` does not move on.
+    assert!(o.set_private(id, true));
+    let mut steps = 0;
+    while o.has_remains() {
+        assert_eq!(o.work(), Work::More);
+        steps += 1;
+        assert!(steps < 2000);
+    }
+    assert!(!lies_there("gate code"));
+    assert_eq!(o.note_text(id).unwrap().text(), "The gate code is 2491");
+    assert_eq!(o.work(), Work::Idle);
 }
 
 #[test]

@@ -35,6 +35,8 @@ pub enum Mode {
     /// A list: letters look up.
     List,
     Text,
+    /// Program text: as [`Mode::Text`], and `mic` with a letter is a sign.
+    Code,
     /// A field for digits: they need no `alt`.
     Number,
     /// `mic` is Ctrl, everything else is typed.
@@ -47,6 +49,8 @@ pub enum Key {
     Char(char),
     /// Ctrl with a letter, in the terminal.
     Ctrl(char),
+    /// In code: the sign that belongs to this letter, see `r07-signs`.
+    Sign(char),
     Enter,
     Backspace,
     Escape,
@@ -55,6 +59,9 @@ pub enum Key {
     Down,
     Left,
     Right,
+    /// The ends of the line, while `mic` twice moves the caret.
+    LineStart,
+    LineEnd,
     PageUp,
     PageDown,
     /// The menu command with this letter.
@@ -150,6 +157,8 @@ pub const REPEAT_AFTER_MS: u64 = 400;
 /// Two display frames.
 const REPEAT_EVERY_MS: u64 = 66;
 const POWER_MENU_MS: u64 = 2000;
+/// How long a tapped `mic` waits in code before the sheet of signs opens.
+const SIGN_WAIT_MS: u64 = 250;
 
 /// What each letter key prints with `alt`, from `a` to `z`.
 const ALT: &[u8; 26] = b"*!9526/:-;'\".,+@#34(_?18)7";
@@ -195,6 +204,13 @@ pub struct Keyboard {
     /// A key whose hold means something else, and since when it is down.
     hold: Option<(Switch, u64)>,
     voice: bool,
+    /// `mic` was tapped in a text then: a second tap moves the caret, and in
+    /// code a letter is a sign.
+    mic_wait: Option<u64>,
+    /// `mic` is down in code, and no letter was pressed with it.
+    mic_down: bool,
+    /// E S D F W R move the caret.
+    caret: bool,
     /// Time that makes a press a hold, ms.
     pub hold_ms: u64,
     /// When a held key starts to repeat; `None` for never.
@@ -221,6 +237,9 @@ impl Keyboard {
             repeat: None,
             hold: None,
             voice: false,
+            mic_wait: None,
+            mic_down: false,
+            caret: false,
             hold_ms: motion::HOLD,
             repeat_ms: Some(REPEAT_AFTER_MS),
         }
@@ -253,6 +272,19 @@ impl Keyboard {
         self.sym_down.is_some() || self.sym_wait.is_some()
     }
 
+    /// `mic` was tapped twice: E S D F are arrows in the text, W and R go to
+    /// the ends of the line.
+    #[must_use]
+    pub fn moves_caret(&self) -> bool {
+        self.caret
+    }
+
+    /// The next letter is a sign of code.
+    #[must_use]
+    pub fn signs(&self, mode: Mode) -> bool {
+        mode == Mode::Code && (self.mic_down || self.mic_wait.is_some())
+    }
+
     /// Ctrl, tapped on the terminal's strip.
     pub fn tap_ctrl(&mut self, now: u64) {
         self.ctrl.press();
@@ -268,6 +300,7 @@ impl Keyboard {
             hold,
             self.sym_down.map(|t| t + self.hold_ms),
             self.sym_wait.map(|t| t + SYM_WAIT_MS),
+            self.mic_wait.map(|t| t + SIGN_WAIT_MS),
         ]
         .into_iter()
         .flatten()
@@ -284,6 +317,12 @@ impl Keyboard {
         if self.sym_down.is_some_and(|t| now >= t + self.hold_ms) {
             self.sym_down = None;
             out.push(Key::QuickPanel.into());
+        }
+        if self.mic_wait.is_some_and(|t| now >= t + SIGN_WAIT_MS) {
+            self.mic_wait = None;
+            if mode == Mode::Code {
+                out.push(Key::Symbols.into());
+            }
         }
         if let Some((s, t)) = self.hold {
             if s == Switch::Side && now >= t + POWER_MENU_MS {
@@ -322,7 +361,37 @@ impl Keyboard {
     fn down(&mut self, s: Switch, now: u64, mode: Mode) -> Presses {
         let mut out = Presses::default();
         self.repeat = None;
+        let tapped = self.mic_wait.take().is_some();
+        if self.caret {
+            if let Some(p) = self.caret_key(s, mode) {
+                if !matches!(p.key, Key::LineStart | Key::LineEnd) {
+                    self.repeat = self.repeat_ms.map(|ms| (s, p, now + ms));
+                }
+                out.push(p);
+                return out;
+            }
+            if s != Switch::Shift {
+                self.caret = false;
+                // Shift was for selecting, not for this key.
+                self.shift = Modifier { tapped: None, state: Sticky::Off, ..self.shift };
+                if s == Switch::Mic {
+                    return out;
+                }
+            }
+        }
         match s {
+            // Before `mic` gets another meaning: the second tap.
+            Switch::Mic if tapped && matches!(mode, Mode::Text | Mode::Code) => self.caret = true,
+            Switch::Letter(c) if mode == Mode::Code && (tapped || self.mic_down) => {
+                self.mic_down = false;
+                // `sym` keeps its meaning even then.
+                if self.sym_held || self.sym_wait.is_some() {
+                    (self.sym_down, self.sym_wait) = (None, None);
+                    out.push(Key::Command(char::from(c.to_ascii_uppercase())).into());
+                } else {
+                    out.push(Key::Sign(char::from(c)).into());
+                }
+            }
             Switch::Shift => self.shift.press(),
             Switch::Alt => self.alt.press(),
             Switch::Sym => {
@@ -341,6 +410,7 @@ impl Keyboard {
                 self.alt.spend();
                 out.push(Key::Char('0').into());
             }
+            Switch::Mic if mode == Mode::Code => self.mic_down = true,
             Switch::Mic | Switch::Side => self.hold = Some((s, now)),
             Switch::Dollar if self.alt.on() => {
                 self.alt.spend();
@@ -401,12 +471,33 @@ impl Keyboard {
                 if core::mem::take(&mut self.voice) {
                     out.push(Key::Voice(false).into());
                 }
+                if core::mem::take(&mut self.mic_down) || held && mode == Mode::Text {
+                    self.mic_wait = Some(now);
+                }
             }
             Switch::Side if held => out.push(Key::Lock.into()),
             Switch::Dollar if held => out.push(Key::Char('$').into()),
             _ => {}
         }
         out
+    }
+
+    /// What a key does while `mic` twice moves the caret, if anything.
+    fn caret_key(&self, s: Switch, mode: Mode) -> Option<Press> {
+        if !matches!(mode, Mode::Text | Mode::Code) || self.sym_held || self.sym_wait.is_some() || self.alt.on() {
+            return None;
+        }
+        let key = match s {
+            Switch::Letter(b'e') => Key::Up,
+            Switch::Letter(b's') => Key::Left,
+            Switch::Letter(b'd') => Key::Down,
+            Switch::Letter(b'f') => Key::Right,
+            Switch::Letter(b'w') => Key::LineStart,
+            Switch::Letter(b'r') => Key::LineEnd,
+            _ => return None,
+        };
+        // Shift is not spent: a selection takes more than one step.
+        Some(Press { key, shift: self.shift.on(), repeat: false })
     }
 
     /// A key that is not a modifier, with the modifiers that are on.
@@ -441,7 +532,7 @@ impl Keyboard {
 /// Whether keys type in this mode.
 #[must_use]
 pub const fn typing(mode: Mode) -> bool {
-    matches!(mode, Mode::Text | Mode::Number | Mode::Terminal)
+    matches!(mode, Mode::Text | Mode::Code | Mode::Number | Mode::Terminal)
 }
 
 #[cfg(test)]
@@ -568,6 +659,78 @@ mod tests {
         use Key::{Char, Ctrl, Escape, Lock};
         assert_eq!(tap(&mut k, &mut t, Mode::Terminal, &keys), [Ctrl('c'), Char('c'), Escape, Char('$'), Lock]);
         assert_eq!(tap(&mut k, &mut t, Mode::Keys, &[Switch::Alt, Switch::Dollar]), [Key::Volume]);
+    }
+
+    #[test]
+    fn mic_and_a_letter_is_a_sign_in_code_only() {
+        use Key::{Char, Sign, Symbols};
+        let (mut k, mut t) = (Keyboard::new(), 0);
+        let keys = [Switch::Mic, L('q'), L('q'), Switch::Dollar];
+        assert_eq!(tap(&mut k, &mut t, Mode::Code, &keys), [Sign('q'), Char('q'), Char('$')]);
+        assert_eq!(tap(&mut k, &mut t, Mode::Text, &keys), [Char('q'), Char('q'), Char('$')]);
+        // Held down with it, and more than once.
+        k.switch(Switch::Mic, true, 9000, Mode::Code);
+        assert!(k.signs(Mode::Code) && !k.signs(Mode::Text));
+        assert_eq!(k.switch(L('y'), true, 9100, Mode::Code).into_iter().next().unwrap().key, Sign('y'));
+        k.switch(L('y'), false, 9150, Mode::Code);
+        k.switch(Switch::Mic, false, 9200, Mode::Code);
+        assert_eq!(k.due(), None);
+        // Alone it opens the sheet, a quarter second later; `sym` twice too.
+        t = 10_000;
+        assert_eq!(tap(&mut k, &mut t, Mode::Code, &[Switch::Mic]), []);
+        let due = k.due().unwrap();
+        assert_eq!(due, t + 250);
+        assert_eq!(k.poll(due, Mode::Code).into_iter().next().unwrap().key, Symbols);
+        assert_eq!(k.due(), None);
+        t += 1000;
+        assert_eq!(tap(&mut k, &mut t, Mode::Code, &[Switch::Sym, Switch::Sym]), [Symbols]);
+        // In other texts a lone tap does nothing.
+        assert_eq!(tap(&mut k, &mut t, Mode::Text, &[Switch::Mic]), []);
+        assert_eq!(k.poll(t + 1000, Mode::Text), Presses::default());
+        // `alt` `mic` stays 0.
+        assert_eq!(tap(&mut k, &mut t, Mode::Code, &[Switch::Alt, Switch::Mic]), [Char('0')]);
+    }
+
+    #[test]
+    fn mic_twice_moves_the_caret() {
+        use Key::{Char, Command, Down, Left, LineEnd, LineStart, Right, Up};
+        for mode in [Mode::Text, Mode::Code] {
+            let (mut k, mut t) = (Keyboard::new(), 0);
+            let on = [Switch::Mic, Switch::Mic];
+            assert_eq!(tap(&mut k, &mut t, mode, &on), []);
+            assert!(k.moves_caret());
+            let keys = ['e', 's', 'd', 'f', 'w', 'r'].map(L);
+            assert_eq!(tap(&mut k, &mut t, mode, &keys), [Up, Left, Down, Right, LineStart, LineEnd]);
+            // Another key ends it and does its own work.
+            assert_eq!(tap(&mut k, &mut t, mode, &[L('a'), L('e')]), [Char('a'), Char('e')]);
+            assert!(!k.moves_caret());
+            // Shift selects until the end, and does not get into the text.
+            tap(&mut k, &mut t, mode, &on);
+            tap(&mut k, &mut t, mode, &[Switch::Shift]);
+            for c in ['s', 's'] {
+                t += 100;
+                let p = k.switch(L(c), true, t, mode).into_iter().next().unwrap();
+                assert!(p.shift && p.key == Left);
+                k.switch(L(c), false, t + 20, mode);
+            }
+            assert_eq!(tap(&mut k, &mut t, mode, &[L('x')]), [Char('x')]);
+            // `mic` once more ends it without anything else.
+            tap(&mut k, &mut t, mode, &on);
+            assert_eq!(tap(&mut k, &mut t, mode, &[Switch::Mic]), []);
+            assert_eq!(k.poll(t + 1000, mode), Presses::default());
+            assert!(!k.moves_caret());
+            // The commands go on working, to copy what was selected.
+            tap(&mut k, &mut t, mode, &on);
+            assert_eq!(tap(&mut k, &mut t, mode, &[Switch::Sym, L('c')]), [Command('C')]);
+            // A held key repeats, and outside of a text letters are letters.
+            tap(&mut k, &mut t, mode, &on);
+            k.switch(L('s'), true, t + 10, mode);
+            assert_eq!(k.poll(t + 500, mode).into_iter().next().unwrap().key, Left);
+            k.switch(L('s'), false, t + 510, mode);
+            t += 600;
+            assert_eq!(tap(&mut k, &mut t, Mode::List, &[L('s')]), [Char('s')]);
+            assert!(!k.moves_caret());
+        }
     }
 
     #[test]

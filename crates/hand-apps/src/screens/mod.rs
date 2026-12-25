@@ -7,6 +7,7 @@ mod boot;
 mod calculator;
 mod calendar;
 mod clock;
+mod code;
 mod contacts;
 mod files;
 mod find;
@@ -26,6 +27,9 @@ mod power;
 mod quick;
 mod radios;
 mod recorder;
+mod reference;
+mod rune;
+mod rune_app;
 mod sensors;
 mod settings;
 mod system;
@@ -33,6 +37,8 @@ mod tasks;
 mod terminal;
 mod usb;
 mod vault;
+
+pub use maps::ForRune as MapForRune;
 
 use crate::screen::Screen;
 
@@ -158,4 +164,32 @@ screens! {
     HostEdit: terminal::HostEdit,
     /// Sheet: what the host asks before it lets one in.
     HostAsks: terminal::HostAsks,
+    /// The programs in Rune.
+    Projects: rune::Projects,
+    NewProject: rune::NewProject,
+    /// Argument: the program's id, as for all below but the reference.
+    RenameProject: rune::RenameProject,
+    Versions: rune::Versions,
+    /// The editor.
+    Code: code::Code,
+    GoTo: code::GoTo,
+    /// What a program printed, and the errors.
+    Output: code::Output,
+    Console: code::Console,
+    Reference: reference::Reference,
+    /// The functions of a module. Argument: the page, as below.
+    RefModule: reference::RefModule,
+    RefPage: reference::RefPage,
+    AddApp: rune_app::AddApp,
+    PickIcon: rune_app::PickIcon,
+    IconEdit: rune_app::IconEdit,
+    AppPage: rune_app::AppPage,
+    AppAccess: rune_app::AppAccess,
+    /// An app from someone else.
+    Received: rune_app::Received,
+    /// The program that runs.
+    RuneApp: rune_app::RuneApp,
+    /// Sheet: it does not answer.
+    Busy: rune_app::Busy,
+    Stopped: rune_app::Stopped,
 }

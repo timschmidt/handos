@@ -1,0 +1,22 @@
+// Weather: the next hours at the hut.
+const HUT = "https://wx.example.org/hut";
+
+pub fn start() {
+    #{ rows: [] }
+}
+
+pub fn view(s) {
+    let rows = [];
+    for h in hours {
+        let t = `${h.temp} °C`;
+        let r = ui::row(h.at).value(t);
+        rows.push(r);
+    }
+    let list = ui::list(rows);
+    ui::page("Weather", [list])
+        .button("Fetch", fetch)
+}
+
+async fn fetch(s) {
+    s.rows = http::json(HTU).await?;
+}

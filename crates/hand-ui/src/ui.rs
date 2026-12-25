@@ -178,6 +178,8 @@ pub struct Ui<'a> {
     mode: Mode,
     enter: bool,
     drawing: bool,
+    /// In place of the keyboard's sign in the title bar.
+    pub(crate) sign: Option<&'static str>,
     /// Width and height that sheets and menus are laid out for.
     size: (i32, i32),
 }
@@ -200,6 +202,7 @@ impl<'a> Ui<'a> {
             mode: Mode::Keys,
             enter: false,
             drawing,
+            sign: None,
             size: (screen::WIDTH, screen::HEIGHT),
         }
     }
@@ -246,6 +249,33 @@ impl<'a> Ui<'a> {
         self.size.1 - layout::COMMAND_BAR
     }
 
+    /// The same pass for a part with a state of its own, such as the page of
+    /// a program that has its own way of keeping the focus. What it leaves
+    /// over comes back to this pass.
+    pub fn nested<R>(&mut self, st: &mut UiState, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+        if let Some(input) = self.input {
+            st.by_touch = matches!(input, Input::Touch(_));
+            if let Input::Touch(g) = input {
+                st.note(g, self.now);
+            }
+        }
+        let mut ui = Ui::new(self.c.lend(), st, self.status, self.input, self.now);
+        // An event that somebody took already is still an event.
+        (ui.drawing, ui.size) = (self.drawing, self.size);
+        ui.tools = self.tools.as_deref_mut();
+        let out = f(&mut ui);
+        let done = ui.finish();
+        self.mode = st.mode;
+        self.input = done.unused;
+        self.done.request = done.request.or(self.done.request);
+        self.done.say = done.say.or(self.done.say);
+        self.done.text = done.text.or(self.done.text);
+        if let Some(at) = done.wake {
+            self.wake_at(at);
+        }
+        out
+    }
+
     /// Ends the pass.
     pub fn finish(mut self) -> Done {
         if let (Some(b), Some(_)) = (self.best, self.arrow_input()) {
@@ -263,6 +293,12 @@ impl<'a> Ui<'a> {
         self.done
     }
 
+    /// Shows `sign` in the title bar, where a modifier of the keyboard has its
+    /// place: for a sheet that such a key opened. Before the title.
+    pub fn sign(&mut self, sign: &'static str) {
+        self.sign = Some(sign);
+    }
+
     /// True in a drawing pass.
     #[must_use]
     pub fn drawing(&self) -> bool {
@@ -278,6 +314,12 @@ impl<'a> Ui<'a> {
         self.done.request = Some(r);
     }
 
+    /// Takes back a request that this pass made: for a page that has its own
+    /// idea of Back or of a menu.
+    pub fn withdraw(&mut self, r: Request) -> bool {
+        self.done.request.take_if(|q| *q == r).is_some()
+    }
+
     /// Puts a text on the clipboard, and says so.
     pub fn copy(&mut self, text: &str) {
         let Some(t) = self.tools.as_deref_mut() else { return };
@@ -285,8 +327,19 @@ impl<'a> Ui<'a> {
         self.text_news(news);
     }
 
+    /// Opens the menu with Copy, Cut and Paste, for a text that edits itself.
+    pub fn text_menu(&mut self) {
+        self.text_news(TextNews::Menu);
+    }
+
     pub(crate) fn text_news(&mut self, n: TextNews) {
         self.done.text = Some(n);
+    }
+
+    /// The clipboard, for a text that edits itself. Empty without tools.
+    #[must_use]
+    pub fn clip(&self) -> &str {
+        self.tools.as_deref().map_or("", |t| &t.clip)
     }
 
     /// Shows a short sentence in a toast.
@@ -335,7 +388,7 @@ impl<'a> Ui<'a> {
     /// Takes the event if it is this letter and nothing is being typed.
     /// Call it after the widgets, so that a focused field comes first.
     pub fn shortcut(&mut self, letter: char) -> bool {
-        let hit = !matches!(self.mode, Mode::Text | Mode::Number | Mode::Terminal)
+        let hit = !crate::keys::typing(self.mode)
             && matches!(self.press(), Some(Press { key: Key::Char(c), .. }) if c.eq_ignore_ascii_case(&letter));
         if hit {
             self.take();

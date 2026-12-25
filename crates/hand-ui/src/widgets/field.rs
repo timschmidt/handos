@@ -149,6 +149,10 @@ impl Ui<'_> {
                 // At the end of the text an arrow leads out of the field.
                 before != (st.caret(), st.selection())
             }
+            Key::LineStart | Key::LineEnd => {
+                st.go(buf.text(), if p.key == Key::LineStart { Move::LineStart } else { Move::LineEnd }, p.shift);
+                true
+            }
             Key::Command(c) => match tools.and_then(|t| text_command(t, st, buf, c)) {
                 Some(n) => {
                     news = n;
@@ -247,7 +251,8 @@ impl Ui<'_> {
 
         self.c.card(r, 3, if focused { 2 } else { 1 }, Ink::Black, Ink::White);
         if text.is_empty() {
-            self.c.text_fit(x, y, w, hint, &UI, Ink::Black);
+            // The caret stands before it, not on it.
+            self.c.text_fit(x + 4, y, w - 4, hint, &UI, Ink::Black);
             self.c.fade(Rect::new(x, y - 2, r.right() - 3 - x, 15));
         } else if focused {
             let shown = text.get(st.top..).unwrap_or("");

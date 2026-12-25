@@ -32,10 +32,10 @@ impl Screen for Switcher {
             if hit.lit {
                 ui.c.fill(Rect::new(0, y, SCREEN.w, ROW), Ink::Black);
             }
-            ui.c.image(8, y + 4, launcher::icon(r.app), ink);
+            launcher::draw_icon(&mut ui.c, cx, r.app, 8, y + 4, ink);
             let two = !r.place.is_empty();
-            let name = cx.s.apps.get(r.app).copied().unwrap_or("");
-            ui.c.text(50, if two { y + 9 } else { y + 15 }, name, &UI_BOLD, ink);
+            let name = launcher::name(cx, r.app);
+            ui.c.text(50, if two { y + 9 } else { y + 15 }, &name, &UI_BOLD, ink);
             ui.c.text_fit(50, y + 24, 182, &r.place, &SMALL, ink);
             if k > 0 {
                 ui.c.dots(8, y + ROW - 1, 224, Ink::Black);
@@ -233,9 +233,9 @@ impl Screen for Crash {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         let info = cx.sys.crash().unwrap_or_default();
-        let app = s.apps.get(info.app).copied().unwrap_or("");
+        let app = launcher::name(cx, info.app);
         ui.title(&text!("{app} {}", s.stopped) as &Str<48>);
-        ui.c.image(10, 34, launcher::icon(info.app), Ink::Black);
+        launcher::draw_icon(&mut ui.c, cx, info.app, 10, 34, Ink::Black);
         let [before, after] = s.crashed;
         let sep = if info.saved.is_empty() { "" } else { " " };
         let body: Str<160> = text!("{before}{app}{after}{sep}{}", info.saved);
@@ -248,7 +248,7 @@ impl Screen for Crash {
         ui.c.paragraph(8, 218, 224, 13, s.report_note, &SMALL, Ink::Black);
         let mut bar = ui.bar();
         if bar.left(Button::new(s.reopen).enter()) {
-            return launcher::screen(info.app).map_or(Nav::Home, |id| Nav::Replace(id, 0));
+            return launcher::screen(info.app).map_or(Nav::Home, |(id, arg)| Nav::Replace(id, arg));
         }
         if bar.left(s.home_word) {
             return Nav::Home;

@@ -1,0 +1,80 @@
+// Weather: now and the next days, where you are.
+// The data comes from Open-Meteo.com, under CC BY 4.0.
+const URL = "https://api.open-meteo.com/v1/forecast";
+
+pub fn start() {
+    #{ now: (), days: [], at: 0 }
+}
+
+pub fn view(s) {
+    if s.at == 0 {
+        return ui::page("Weather", [
+            ui::text("Press Update for the weather here."),
+        ])
+        .button("Update", update);
+    }
+    let rows = [];
+    for d in s.days {
+        let low = d.low.round() as i64;
+        let high = d.high.round() as i64;
+        let row = ui::row(clock::date(d.day))
+            .sub(words(d.code))
+            .value(`${low} to ${high} °C`);
+        rows.push(row);
+    }
+    let now = s.now;
+    ui::page("Weather", [
+        ui::text(format!("{:.0} °C", now.heat)).big(),
+        ui::text(format!("{}, wind {:.0} km/h", words(now.code), now.wind)),
+        ui::text(`From ${clock::hm(s.at)} by Open-Meteo.com`).small(),
+        ui::list(rows),
+    ])
+    .button("Update", update)
+}
+
+async fn update(s) {
+    let p = gps::here().await?;
+    // About ten kilometres: nobody needs to know it better than that.
+    let url = format!("{URL}?latitude={:.1}&longitude={:.1}", p.lat, p.lon);
+    url += "&current=temperature_2m,weather_code,wind_speed_10m";
+    url += "&daily=weather_code,temperature_2m_max,temperature_2m_min";
+    url += "&timezone=auto";
+    let w = http::json(url).await?;
+    let c = w.current;
+    s.now = #{
+        heat: c.temperature_2m as f64,
+        wind: c.wind_speed_10m as f64,
+        code: c.weather_code,
+    };
+    let today = clock::today();
+    let days = [];
+    let d = w.daily;
+    for i in 0..d.time.len() {
+        days.push(#{
+            day: today + i,
+            code: d.weather_code[i],
+            low: d.temperature_2m_min[i] as f64,
+            high: d.temperature_2m_max[i] as f64,
+        });
+    }
+    s.days = days;
+    s.at = clock::now();
+    Ok(())
+}
+
+// The codes of the World Meteorological Organization.
+fn words(code) {
+    match code {
+        0 => "Clear",
+        1 | 2 => "Some clouds",
+        3 => "Cloudy",
+        45 | 48 => "Fog",
+        n if n >= 51 && n < 60 => "Drizzle",
+        n if n >= 60 && n < 70 => "Rain",
+        n if n >= 70 && n < 80 => "Snow",
+        n if n >= 80 && n < 85 => "Showers",
+        85 | 86 => "Snow showers",
+        n if n >= 95 => "Thunderstorm",
+        _ => "Unknown",
+    }
+}

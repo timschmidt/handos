@@ -1,0 +1,4 @@
+# Rune needs 1.100, and the rest of HandOS stays at its own version.
+[toolchain]
+channel = "1.100.0"
+components = ["clippy", "rustfmt"]

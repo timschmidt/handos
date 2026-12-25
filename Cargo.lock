@@ -1001,7 +1001,11 @@ dependencies = [
 name = "hand-apps"
 version = "0.1.0"
 dependencies = [
+ "hand-edit",
  "hand-map",
+ "hand-reference",
+ "hand-rune-abi",
+ "hand-term",
  "hand-ui",
  "libm",
  "png",
@@ -1201,6 +1205,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-reference"
+version = "0.1.0"
+dependencies = [
+ "hand-books",
+ "hand-ui",
+]
+
+[[package]]
 name = "hand-rns"
 version = "0.1.0"
 dependencies = [
@@ -1213,6 +1225,13 @@ dependencies = [
  "sha2",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "hand-rune-abi"
+version = "0.1.0"
+dependencies = [
+ "hand-ui",
 ]
 
 [[package]]
@@ -1238,6 +1257,7 @@ dependencies = [
  "hand-meshcore",
  "hand-pim",
  "hand-recorder",
+ "hand-rune-abi",
  "hand-ssh",
  "hand-system",
  "hand-term",
@@ -3076,6 +3096,8 @@ dependencies = [
  "flate2",
  "getrandom 0.4.4",
  "hand-map",
+ "hand-reference",
+ "hand-ui",
  "hand-update",
  "osmpbf",
  "png",

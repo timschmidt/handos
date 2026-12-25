@@ -1,0 +1,235 @@
+//! Programs in Rune, by keys and touches: making, changing, running and
+//! getting rid of them. The fake's Rune knows only the packet's programs.
+
+use hand_apps::bench::Memory;
+use hand_apps::fake::rune::Desk;
+use hand_apps::scenes::Stage;
+use hand_apps::services::{Programs, RunState, Standing};
+use hand_apps::{Id, Notice};
+use hand_ui::Key;
+
+fn stage() -> Stage {
+    let mut s = Stage::new();
+    s.sys.rune.desk = Desk::new(Box::leak(Box::new(Memory::new()))).map(|d| Box::leak(Box::new(d)));
+    s
+}
+
+fn source(s: &mut Stage) -> String {
+    let mut out = String::new();
+    s.sys.workshop(&mut |w| out = w.ed.text().parts(0..w.ed.text().len()).concat());
+    out
+}
+
+fn line(s: &mut Stage) -> usize {
+    let mut n = 0;
+    s.sys.workshop(&mut |w| n = w.place().0);
+    n
+}
+
+#[test]
+fn a_template_becomes_a_program() {
+    let mut s = stage();
+    s.open(Id::Projects, 0);
+    s.keys(&[Key::Command('N')]);
+    assert_eq!(s.shell.screen(), Id::NewProject);
+    // The name follows the template until somebody types one.
+    s.keys(&[Key::Down, Key::Down, Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::Code);
+    let p = s.sys.program(0).unwrap();
+    assert_eq!((&*p.name, p.standing), ("Dice", Standing::New));
+    assert!(source(&mut s).contains("ui::canvas"));
+    // Back leads to the list, not to the choice of a template.
+    s.keys(&[Key::Backspace]);
+    s.type_text("");
+    assert_eq!(s.shell.screen(), Id::Code, "Backspace deletes in a text");
+    s.tap(10, 10);
+    assert_eq!(s.shell.screen(), Id::Projects);
+    // Gone and back again.
+    let count = s.sys.programs();
+    s.keys(&[Key::Command('T')]);
+    assert_eq!(s.sys.programs(), count - 1);
+    s.keys(&[Key::Command('Z')]);
+    assert_eq!(s.sys.programs(), count);
+}
+
+#[test]
+fn what_is_typed_is_what_runs() {
+    let mut s = stage();
+    s.open(Id::Code, 3);
+    s.keys(&[Key::Command('R')]);
+    // It does not start; the caret is at the first error, E goes on.
+    assert_eq!((s.shell.screen(), s.sys.progress()), (Id::Code, (3, RunState::Refused)));
+    assert_eq!(line(&mut s), 10);
+    s.keys(&[Key::Command('E')]);
+    assert_eq!(line(&mut s), 21);
+    // From the list of errors, Enter goes to the place.
+    s.keys(&[Key::Command('O'), Key::Enter]);
+    assert_eq!((s.shell.screen(), line(&mut s)), (Id::Code, 10));
+    // Without the mistakes it runs.
+    s.sys.workshop(&mut |w| {
+        let all =
+            w.ed.text().parts(0..w.ed.text().len()).concat().replace("in hours", "in s.rows").replace("HTU", "HUT");
+        w.ed.select_all();
+        w.ed.insert(&all).unwrap();
+    });
+    assert_eq!(s.sys.program_by(3).unwrap().standing, Standing::Changed);
+    s.keys(&[Key::Command('R')]);
+    assert_eq!((s.shell.screen(), s.sys.progress()), (Id::RuneApp, (3, RunState::Open)));
+    assert_eq!(s.sys.program_by(3).unwrap().standing, Standing::Runs);
+}
+
+#[test]
+fn an_app_of_ones_own_stays_open_behind_others() {
+    let mut s = stage();
+    s.home();
+    s.type_text("ha");
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::RuneApp);
+    // The third row gets its tick, and has it after a look elsewhere;
+    // the focus is where it was too.
+    s.keys(&[Key::Down, Key::Down, Key::Char(' ')]);
+    let ticked = *s.frame();
+    s.keys(&[Key::Home]);
+    assert_eq!(s.sys.progress(), (1, RunState::Open));
+    s.type_text("ha");
+    s.keys(&[Key::Enter]);
+    s.settle();
+    assert!(*s.frame() == ticked);
+    // Back closes it.
+    s.keys(&[Key::Backspace]);
+    assert_eq!((s.shell.screen(), s.sys.progress()), (Id::Launcher, (1, RunState::Ended)));
+    // Its menu ends with the system's lines.
+    s.keys(&[Key::Enter, Key::Command('I')]);
+    assert_eq!(s.shell.screen(), Id::AppPage);
+    s.keys(&[Key::Backspace, Key::Command('E')]);
+    assert_eq!(s.shell.screen(), Id::Code);
+}
+
+#[test]
+fn a_foreign_app_closes_when_it_is_left() {
+    let mut s = stage();
+    s.sys.rune.receive();
+    s.open(Id::Received, 0);
+    // Nothing ran. Read it has the focus.
+    assert_eq!(s.sys.progress().1, RunState::Nothing);
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::Code);
+    s.keys(&[Key::Command('R')]);
+    assert_eq!(s.sys.progress(), (7, RunState::Open));
+    s.keys(&[Key::Lock]);
+    assert_eq!(s.sys.progress(), (7, RunState::Ended));
+    // Another one can be thrown away without having run.
+    let mut s = stage();
+    let count = s.sys.programs();
+    s.sys.rune.receive();
+    s.open(Id::Received, 0);
+    s.tap(205, 303);
+    assert_eq!((s.sys.parcel(), s.sys.programs()), (None, count));
+    assert_eq!(s.shell.screen(), Id::Launcher);
+}
+
+#[test]
+fn an_app_that_does_not_answer_can_be_left_alone_or_stopped() {
+    let mut s = stage();
+    s.sys.rune.receive();
+    s.open(Id::RuneApp, 7);
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.sheet(), Some(Id::Busy));
+    // Wait has the focus.
+    s.keys(&[Key::Enter]);
+    assert_eq!((s.shell.sheet(), s.shell.screen()), (None, Id::RuneApp));
+    assert_eq!(s.sys.progress(), (7, RunState::Open));
+    s.keys(&[Key::Enter]);
+    s.tap(120, 233);
+    assert_eq!((s.shell.sheet(), s.shell.screen()), (None, Id::Launcher));
+    assert_eq!(s.sys.progress(), (7, RunState::Ended));
+    // The system goes on in the meantime.
+    s.open(Id::RuneApp, 7);
+    s.keys(&[Key::Enter, Key::Home]);
+    assert_eq!(s.shell.screen(), Id::Launcher);
+}
+
+#[test]
+fn an_error_leads_to_its_line() {
+    let mut s = stage();
+    assert!(s.play("r19-stopped"));
+    assert_eq!((s.shell.screen(), s.sys.progress()), (Id::Stopped, (1, RunState::Failed)));
+    let n = s.sys.report().unwrap().failure.unwrap().line as usize;
+    s.keys(&[Key::Enter]);
+    assert_eq!((s.shell.screen(), line(&mut s)), (Id::Code, n));
+    // The list says so as well.
+    assert_eq!(s.sys.program_by(1).unwrap().standing, Standing::Wrong(n as u32));
+}
+
+#[test]
+fn adding_to_the_launcher_and_drawing_an_icon() {
+    let mut s = stage();
+    s.open(Id::AddApp, 2);
+    s.type_text("s 24");
+    s.tap(190, 172);
+    assert_eq!(s.shell.screen(), Id::IconEdit);
+    // The cell in the middle, by key and by finger.
+    s.keys(&[Key::Char(' '), Key::Char('f'), Key::Char(' ')]);
+    s.tap(8 + 3, 25 + 3);
+    s.tap(10, 10);
+    assert_eq!(s.shell.screen(), Id::AddApp);
+    let icon = s.sys.program_by(2).unwrap().icon.unwrap();
+    assert_eq!(icon.iter().map(|b| b.count_ones()).sum::<u32>(), 3);
+    assert_eq!((icon[0], icon[15 * 4 + 1]), (0x80, 0b0001_1000));
+    s.tap(30, 303);
+    let p = s.sys.program_by(2).unwrap();
+    assert_eq!((&*p.name, p.in_launcher), ("Tips 24", true));
+    s.home();
+    s.keys(&[Key::Home]);
+    s.type_text("tips");
+    s.keys(&[Key::Enter]);
+    assert_eq!((s.shell.screen(), s.sys.progress().0), (Id::RuneApp, 2));
+}
+
+#[test]
+fn the_reference_opens_from_a_word_and_its_examples_can_be_tried() {
+    let mut s = stage();
+    s.open(Id::Code, 2);
+    s.sys.workshop(&mut |w| {
+        let at = (0..w.ed.text().len()).find(|i| w.ed.text().is_at(*i, "ui::slider")).unwrap() + 6;
+        w.ed.select(at..at);
+    });
+    s.keys(&[Key::Command('L')]);
+    assert_eq!(s.shell.screen(), Id::RefPage);
+    let count = s.sys.programs();
+    s.keys(&[Key::Enter]);
+    assert_eq!((s.shell.screen(), s.sys.programs()), (Id::Code, count + 1));
+    assert_eq!(&*s.sys.program(0).unwrap().name, "slider");
+    assert!(source(&mut s).contains("ui::slider("));
+    // Typing searches; the first hit opens with Enter.
+    s.open(Id::Reference, 0);
+    s.type_text("slider");
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::RefPage);
+}
+
+#[test]
+fn sideways_and_back() {
+    let mut s = stage();
+    s.open(Id::Code, 1);
+    let flat = *s.frame();
+    s.keys(&[Key::Command('W')]);
+    assert!(*s.frame() != flat);
+    s.type_text("x");
+    assert!(source(&mut s).starts_with('x'));
+    s.keys(&[Key::Command('Z'), Key::Command('W')]);
+    assert!(*s.frame() == flat);
+}
+
+/// Without the memory for a desk, all of these screens still open.
+#[test]
+fn without_a_desk_nothing_breaks() {
+    let mut s = Stage::new();
+    s.sys.rune.receive();
+    for id in [Id::Code, Id::Output, Id::Console, Id::RuneApp, Id::Stopped, Id::RefPage, Id::AddApp, Id::IconEdit] {
+        s.open(id, 1);
+        s.keys(&[Key::Enter, Key::Down, Key::Char('a'), Key::Command('R'), Key::Menu, Key::Backspace]);
+        s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+        s.settle();
+    }
+}

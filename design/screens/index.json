@@ -640,7 +640,7 @@
   "id": "r06-complete",
   "group": "Rune",
   "note": "Help while typing. The list opens after a dot, after :: and from the first letter of a name. Enter takes the marked line and brings brackets and quotes; Enter again goes to the next argument. More letters narrow it, and it opens above the line when there is no room below.",
-  "black": 0.155,
+  "black": 0.153,
   "grey": false
  },
  {
@@ -661,14 +661,14 @@
   "id": "r09-errors",
   "group": "Rune",
   "note": "The list of errors, from Output after a Run. Enter goes to the place. The old version stays in the launcher until this one runs.",
-  "black": 0.227,
+  "black": 0.224,
   "grey": false
  },
  {
   "id": "r10-output",
   "group": "Rune",
   "note": "Output beside the code. Each printed line carries the number of the line that printed it; the marked one is black above as well. Apps print here too, and it stays readable after they close. dbg! shows a value as Rune sees it.",
-  "black": 0.191,
+  "black": 0.194,
   "grey": false
  },
  {
@@ -681,22 +681,22 @@
  {
   "id": "r12-reference",
   "group": "Rune",
-  "note": "The reference works offline. Typing searches names and texts of all three parts at once; without a search it lists topics. Sym L in the editor opens the page of the word at the caret.",
-  "black": 0.141,
+  "note": "The reference works offline. Typing searches names and texts of all three parts at once; without a search it lists topics, and other words for them. Sym L in the editor opens the page of the word at the caret.",
+  "black": 0.152,
   "grey": false
  },
  {
   "id": "r13-reference-function",
   "group": "Rune",
-  "note": "One HandOS function. The form, one sentence, the arguments, an example that runs. Try puts the example in a new project; the arrows go to the next page. Below the example: related pages.",
-  "black": 0.111,
+  "note": "One HandOS function. The form with its types, a sentence or two, an example that runs. Try puts the example in a new project; the arrows go to the next page. Below the example: related pages.",
+  "black": 0.084,
   "grey": false
  },
  {
   "id": "r14-reference-language",
   "group": "Rune",
-  "note": "A page on the language, adapted from Rune's own book, which its last page names. One sentence, one example, and beside the example what it prints.",
-  "black": 0.091,
+  "note": "A page on the language, adapted from Rune's own book, which its last page names. One sentence, one example, and below the example what it prints.",
+  "black": 0.088,
   "grey": false
  },
  {
@@ -724,14 +724,14 @@
   "id": "r18-no-answer",
   "group": "Rune",
   "note": "An app that does not answer. HandOS itself is not held up: Home, alarms and messages go on. After five seconds it asks; an app that answers meanwhile takes the question away.",
-  "black": 0.152,
+  "black": 0.128,
   "grey": false
  },
  {
   "id": "r19-stopped",
   "group": "Rune",
   "note": "An app stopped with an error. Like the page of a built-in app, but the cause is a line you can change: Edit opens it there. An app from someone else has Edit too.",
-  "black": 0.101,
+  "black": 0.097,
   "grey": false
  },
  {
@@ -752,14 +752,14 @@
   "id": "r22-habits-menu",
   "group": "Rune",
   "note": "Its menu. Every Rune app has the two lines below the dots; Edit is the only sign that it is one. The lines above are the app's own, for the row in focus or for the page.",
-  "black": 0.086,
+  "black": 0.13,
   "grey": false
  },
  {
   "id": "r23-app-page",
   "group": "Rune",
   "note": "An app's page, from Settings or its menu. What it may do, each with its switch; what it uses; and the way out. Built-in apps have the same page without Edit and Remove.",
-  "black": 0.098,
+  "black": 0.096,
   "grey": false
  },
  {

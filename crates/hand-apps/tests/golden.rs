@@ -4,6 +4,7 @@
 //! Such an area must really differ, so that a corrected packet or program
 //! removes its entry.
 
+use hand_apps::fake::rune::Desk;
 use hand_apps::scenes::{SCENES, Stage};
 use std::fs::File;
 use std::path::PathBuf;
@@ -27,6 +28,11 @@ const MAPS: &[(&str, [usize; 4])] = &[
     ("40-map", [206, 88, 28, 2]),
     ("41-map-download", [0, 22, 240, 140]),
     ("43-track", [0, 22, 240, 146]),
+    // Around the question.
+    ("r17-permission", [0, 22, 240, 68]),
+    ("r17-permission", [0, 90, 12, 140]),
+    ("r17-permission", [228, 90, 12, 140]),
+    ("r17-permission", [0, 230, 240, 56]),
 ];
 
 fn load(name: &str) -> Vec<bool> {
@@ -71,6 +77,11 @@ fn scenes_match_the_packet() {
     let mut bad = Vec::new();
     for (name, _) in &SCENES {
         let mut stage = Stage::new();
+        if name.starts_with('r') {
+            // The programs need a desk to be edited and run on.
+            let memory = Box::leak(Box::new(hand_apps::bench::Memory::new()));
+            stage.sys.rune.desk = Desk::new(memory).map(|d| Box::leak(Box::new(d)));
+        }
         assert!(stage.play(name));
         let words = *stage.frame();
         let got: Vec<bool> = (0..240 * 320).map(|i| words[i / 32] >> (8 * (i / 8 % 4) + 7 - i % 8) & 1 == 0).collect();

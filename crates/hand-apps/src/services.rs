@@ -9,6 +9,7 @@ mod comms;
 mod media;
 mod nav;
 mod pim;
+mod programs;
 mod tools;
 mod vault;
 
@@ -16,6 +17,7 @@ pub use comms::*;
 pub use media::*;
 pub use nav::*;
 pub use pim::*;
+pub use programs::*;
 pub use tools::*;
 pub use vault::*;
 
@@ -149,6 +151,9 @@ pub enum UsbUse {
 
 pub trait Device {
     fn now(&self) -> DateTime;
+    /// Whether anything has told the time since the clock last stood still.
+    /// If not, `now` is a number like any other, and no screen shows it.
+    fn knows_time(&self) -> bool;
     fn version(&self) -> &str;
     /// Start-up progress in percent.
     fn started(&self) -> u8;
@@ -161,13 +166,15 @@ pub trait Device {
     fn setting(&self, page: usize) -> Str<32>;
     fn act(&mut self, a: Action);
     fn set_usb(&mut self, u: UsbUse);
-    /// A computer or a charger is connected.
+    /// A computer or a charger is connected, whether or not the battery is
+    /// being charged.
     fn on_usb(&self) -> bool;
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Battery {
     pub percent: u8,
+    /// Being charged; on USB that may be off, or done.
     pub charging: bool,
     pub millivolts: u16,
     /// Negative while discharging.
@@ -426,6 +433,7 @@ pub trait System:
     + Books
     + Pictures
     + Maps
+    + Programs
 {
 }
 impl<
@@ -452,7 +460,8 @@ impl<
         + Recorder
         + Books
         + Pictures
-        + Maps,
+        + Maps
+        + Programs,
 > System for T
 {
 }

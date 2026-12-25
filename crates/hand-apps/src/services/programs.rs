@@ -1,0 +1,148 @@
+//! Programs in Rune: their projects, the editor's desk, and the one that runs.
+
+use super::{Day, Moment};
+pub use crate::bench::Report;
+pub use crate::workshop::Workshop;
+pub use hand_rune_abi::calls::Permission;
+pub use hand_rune_abi::host::{Services, Session};
+pub use hand_rune_abi::package::Icon;
+pub use hand_rune_abi::view::{AppView, MapPainter};
+use hand_ui::Str;
+
+/// How a project stands, as its list says in words.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Standing {
+    /// From a template, or received, and never run.
+    #[default]
+    New,
+    /// Changed since its last run.
+    Changed,
+    /// The last run found an error in this line, from 1.
+    Wrong(u32),
+    Runs,
+}
+
+/// A program with what the lists need to know.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Program {
+    /// Never 0, and the same as long as the program exists.
+    pub id: u32,
+    pub name: Str<24>,
+    pub lines: u32,
+    pub changed: Moment,
+    pub standing: Standing,
+    /// It has no page and only prints.
+    pub script: bool,
+    pub in_launcher: bool,
+    /// An index into `Strings::categories`.
+    pub category: u8,
+    /// None is the tile with the diamond.
+    pub icon: Option<Icon>,
+    /// It came from someone else and was not accepted as one's own.
+    pub foreign: bool,
+}
+
+/// Something that a program may ask for, and the owner's answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Access {
+    pub what: Permission,
+    /// The host, for the network.
+    pub host: Str<48>,
+    /// `None`: it did not ask yet.
+    pub allowed: Option<bool>,
+    pub used: Option<Day>,
+}
+
+/// What a program takes up.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Takes {
+    /// Of the memory while it runs, in KB, and the most that it may use.
+    pub memory: u32,
+    pub limit: u32,
+    /// Bytes that it saved.
+    pub saved: u32,
+}
+
+/// An app that somebody sent.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Parcel {
+    pub id: u32,
+    /// Whom it says it is from, and how it came: "by mesh".
+    pub from: Str<32>,
+    pub way: Str<16>,
+    pub at: Moment,
+}
+
+/// What the last start came to.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RunState {
+    #[default]
+    Nothing,
+    /// The compiler works, or the first page is not there yet.
+    Starting,
+    Open,
+    /// It did not start: the errors are in the report.
+    Refused,
+    /// It ended by itself, or was closed.
+    Ended,
+    /// An error ended it: see [`Report::failure`].
+    Failed,
+}
+
+/// What [`Programs::stage`] lends.
+pub type Play<'a> = &'a mut dyn FnMut(&mut Session<'static>, &mut AppView, &mut dyn Services, &mut dyn MapPainter);
+
+/// The programs. Without the memory for a desk (see [`crate::bench`]) all
+/// that edits and runs does nothing.
+pub trait Programs {
+    /// The projects, the one that was changed last first.
+    fn programs(&self) -> usize;
+    fn program(&self, i: usize) -> Option<Program>;
+    fn program_by(&self, id: u32) -> Option<Program>;
+    /// `None` when there is no room for another one.
+    fn create_program(&mut self, name: &str, source: &str) -> Option<u32>;
+    fn duplicate_program(&mut self, id: u32) -> Option<u32>;
+    fn trash_program(&mut self, id: u32);
+    /// The one deleted last comes back.
+    fn restore_program(&mut self);
+    /// Name, picture and category as the launcher shows them.
+    fn dress_program(&mut self, id: u32, name: &str, icon: Option<Icon>, category: u8);
+    fn set_in_launcher(&mut self, id: u32, on: bool);
+    /// The owner has read it and takes it as their own.
+    fn adopt_program(&mut self, id: u32);
+
+    /// Saved versions, the latest first: when, and how many lines.
+    fn version_of(&self, id: u32, i: usize) -> Option<(Moment, u32)>;
+    /// The present text becomes a version of its own.
+    fn restore_version(&mut self, id: u32, i: usize);
+    /// What it can ask for.
+    fn access(&self, id: u32, i: usize) -> Option<Access>;
+    fn set_access(&mut self, id: u32, i: usize, on: bool);
+    fn needs(&self, id: u32) -> Takes;
+    /// The app that arrived last and was not decided on.
+    fn parcel(&self) -> Option<Parcel>;
+    /// Keeps it, or throws it away.
+    fn keep_parcel(&mut self, keep: bool);
+
+    /// Opens a program in the editor. Nothing happens to one that is open
+    /// already. False if there is none, or no desk.
+    fn edit_program(&mut self, id: u32) -> bool;
+    /// Lends the editor. `f` is not called without a desk.
+    fn workshop(&mut self, f: &mut dyn FnMut(&mut Workshop<'static>));
+
+    /// Starts a program: the text as it is in the editor, or the last version
+    /// that ran, as the launcher does. What ran before ends. False if it
+    /// cannot be started now.
+    fn run_program(&mut self, id: u32, edited: bool) -> bool;
+    fn close_program(&mut self);
+    /// The program that was started last, and what came of it.
+    fn progress(&self) -> (u32, RunState);
+    /// Lends the running program, with what answers it and what draws maps.
+    fn stage(&mut self, f: Play<'_>);
+    /// What the program printed, and what Rune found wrong.
+    fn report(&self) -> Option<&Report>;
+    fn clear_output(&mut self);
+    /// Works out one line with the state of the program; line and answer go
+    /// to the report. False if this cannot be done now.
+    fn work_out(&mut self, id: u32, line: &str) -> bool;
+}

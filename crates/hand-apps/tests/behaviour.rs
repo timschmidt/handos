@@ -3,7 +3,7 @@
 
 use hand_apps::fake::Fake;
 use hand_apps::scenes::Stage;
-use hand_apps::services::{Action, Link, LockStyle, Notes, Radio, Radios, UsbUse};
+use hand_apps::services::{Action, Device, Link, LockStyle, Notes, Power, Radio, Radios, Settings, UsbUse};
 use hand_apps::{Id, Notice, Shell};
 use hand_ui::{Key, Panel, Point, Str, Switch, WORDS};
 
@@ -471,4 +471,44 @@ fn a_dragged_terminal_scrolls_by_rows() {
     s.keys(&[Key::Command('W')]);
     s.swipe(Point::new(120, 80), Point::new(83, 81));
     assert_eq!(s.sys.scrolled, 2);
+}
+
+/// Without a clock no screen shows a time that is not true, and setting it by
+/// hand brings it back.
+#[test]
+fn an_unknown_time_is_not_shown() {
+    let frame = |id: Id, known: bool, minute: u8| {
+        let mut s = Stage::new();
+        s.sys.knows_time = known;
+        s.sys.now.minute = minute;
+        s.open(id, 0);
+        *s.frame()
+    };
+    for id in [Id::Launcher, Id::Lock, Id::Clock] {
+        assert!(frame(id, true, 41) != frame(id, true, 42), "{id:?}");
+        assert!(frame(id, false, 41) == frame(id, false, 42), "{id:?}");
+        assert!(frame(id, false, 41) != frame(id, true, 41), "{id:?}");
+    }
+    let mut s = Stage::new();
+    s.sys.knows_time = false;
+    let now = s.sys.now;
+    s.sys.set_clock(now);
+    assert!(s.sys.knows_time());
+}
+
+#[test]
+fn a_full_battery_on_usb_is_not_charging() {
+    let mut s = Stage::new();
+    s.sys.plugged = true;
+    assert!(s.sys.on_usb() && !s.sys.battery().charging);
+    s.open(Id::Power, 0);
+    let plugged = *s.frame();
+    s.sys.battery.charging = true;
+    s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+    let charging = *s.frame();
+    assert!(plugged != charging);
+    s.sys.battery.charging = false;
+    s.sys.plugged = false;
+    s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+    assert!(*s.frame() != plugged);
 }

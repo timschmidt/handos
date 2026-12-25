@@ -1,0 +1,14 @@
+# The real Rune, to try the examples of the reference with. Not part of the
+# workspace: it needs Rust 1.100. `cargo xtask reference examples` runs it.
+[package]
+name = "hand-reference-original"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+futures-executor = "0.3"
+rune = { git = "https://github.com/rune-rs/rune", rev = "01004d6ca9dbb28ad59eca137efab3318b0910bd", default-features = false, features = ["std", "emit", "capture-io"] }

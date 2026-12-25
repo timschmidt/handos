@@ -2,6 +2,7 @@
 mod gate;
 mod licences;
 mod maps;
+mod reference;
 mod sign;
 
 const HELP: &str = "\
@@ -24,6 +25,10 @@ cargo xtask maps serve FOLDER [--port N]
 cargo xtask maps list FOLDER          print the list of its files, for any other web server
 cargo xtask licences [--check]        list the firmware's parts and their licences for the
                                       About screen (needs the device's compiler)
+cargo xtask reference [--check]       make the reference for the device from docs/rune
+cargo xtask reference examples [PAGE] run its examples with the real Rune (needs Rust 1.100)
+cargo xtask reference rune            take the documentation of the standard functions
+                                      out of Rune again (needs Rust 1.100)
 cargo xtask sign new-key FILE         make the private key that signs updates, outside
                                       every git repository, and show the public one
 cargo xtask sign public-key FILE      show the public key again
@@ -38,6 +43,7 @@ fn main() -> anyhow::Result<()> {
         Some((&"gate", [])) => gate::run(),
         Some((&"maps", rest)) => maps::run(rest),
         Some((&"licences", rest)) => licences::run(rest),
+        Some((&"reference", rest)) => reference::run(rest),
         Some((&"sign", rest)) => sign::run(rest),
         None | Some((&"help", _)) => {
             print!("{HELP}");

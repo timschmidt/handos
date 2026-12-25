@@ -146,6 +146,12 @@ impl<'a> Canvas<'a> {
         Self { surface: None, clip: Rect::new(0, 0, 0, 0), dx: 0, dy: 0 }
     }
 
+    /// The same canvas for a while.
+    pub fn lend(&mut self) -> Canvas<'_> {
+        let surface = self.surface.as_deref_mut().map(|s| s as &mut dyn Surface);
+        Canvas { surface, clip: self.clip, dx: self.dx, dy: self.dy }
+    }
+
     /// The area that can be drawn on, in this canvas's coordinates.
     #[must_use]
     pub fn clip(&self) -> Rect {

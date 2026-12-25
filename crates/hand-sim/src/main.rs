@@ -8,7 +8,7 @@ use hand_apps::scenes::{SCENES, Stage};
 use hand_apps::services::Flag;
 use hand_sim::card::{self, Card};
 use hand_sim::machine::{Disk, Machine, Sim, start};
-use hand_sim::{save_png, script, village};
+use hand_sim::{rune, save_png, script, village};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -35,6 +35,12 @@ Options: --night, --scale N (window 2, pictures 1)
                    own shell. What is typed there, also by a script, happens.
   --ssh            with --store: the terminal connects to the hosts in its list
                    over the network of this PC
+  --rune           programs run in the real Rune, target/rune/hand-rune, which
+                   cargo build --profile rune in crates/hand-rune makes.
+                   Without it, only the packet's own programs seem to run.
+  --app PATH       with --rune: an app of your own, as a folder, a file or a
+                   program; may be given several times
+  --app-from PATH  the same from someone else
   --pc-clock       the PC's time instead of 24 December 2026, 10:41
 
 In the window the mouse is the finger; the right button adds a second one
@@ -60,6 +66,9 @@ struct Options {
     put: Vec<String>,
     shell: bool,
     ssh: bool,
+    rune: bool,
+    /// With whether it is from someone else.
+    apps: Vec<(PathBuf, bool)>,
     pc_clock: bool,
     list: bool,
     help: bool,
@@ -79,6 +88,8 @@ fn parse() -> Result<Options, String> {
         put: Vec::new(),
         shell: false,
         ssh: false,
+        rune: false,
+        apps: Vec::new(),
         pc_clock: false,
         list: false,
         help: false,
@@ -99,6 +110,9 @@ fn parse() -> Result<Options, String> {
             "--put" => o.put.push(value()?),
             "--shell" => o.shell = true,
             "--ssh" => o.ssh = true,
+            "--rune" => o.rune = true,
+            "--app" => o.apps.push((value()?.into(), false)),
+            "--app-from" => o.apps.push((value()?.into(), true)),
             "--pc-clock" => o.pc_clock = true,
             "--list" => o.list = true,
             "--help" | "-h" => o.help = true,
@@ -112,6 +126,7 @@ fn run() -> Result<(), String> {
     let o = parse()?;
     let picture = |name: &str, path: PathBuf| {
         let mut s = Stage::new();
+        s.sys.rune.desk = rune::invented();
         if !s.play(name) {
             return Err(format!("{name}: no such scene, see --list"));
         }
@@ -162,6 +177,14 @@ fn run() -> Result<(), String> {
 /// A script or a window.
 fn play<S: Machine>(mut sim: Sim<S>, o: &Options) -> Result<(), String> {
     sim.stage.sys.set_flag(Flag::Night, o.night);
+    if o.rune {
+        let engine = rune::built().ok_or("no engine: run cargo build --profile rune in crates/hand-rune")?;
+        let started = rune::Engine::start(&engine, sim.stage.sys.fake());
+        sim.engine = Some(started.map_err(|e| format!("{}: {e}", engine.display()))?);
+    }
+    for (path, foreign) in &o.apps {
+        rune::install(sim.stage.sys.fake(), path, *foreign)?;
+    }
     if o.pc_clock {
         sim.use_pc_clock();
     }

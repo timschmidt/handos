@@ -21,13 +21,15 @@ impl Screen for Lock {
         let (s, now) = (cx.s, cx.sys.now());
         let today = now.moment().day;
         let c = &mut ui.c;
-        let time = cx.figures(now.minutes() as u16);
+        let known = cx.sys.knows_time();
+        let time = if known { cx.figures(now.minutes() as u16) } else { s.no_time.into() };
         c.text_centre(120, 34, &time, &NUM84, Ink::Black);
-        c.text_centre(120, 112, &s.long_date(&now), &UI_BOLD, Ink::Black);
+        let date = if known { s.long_date(&now) } else { s.no_time_why.into() };
+        c.text_centre(120, 112, &date, &UI_BOLD, Ink::Black);
         c.fill(Rect::new(16, 138, 208, 2), Ink::Black);
 
         let next = (0..).map_while(|i| cx.sys.event(today, i)).find(|e| i32::from(e.from) > now.minutes());
-        if let Some(e) = next {
+        if let Some(e) = next.filter(|_| known) {
             let wait = s.duration((i32::from(e.from) - now.minutes()) as u32);
             c.image(16, 152, &icons::APP_CALENDAR, Ink::Black);
             let head: Str<64> = text!("{}  {}", cx.clock(e.from), e.title);

@@ -52,9 +52,12 @@ fn minutes(seconds: u32) -> Str<8> {
 impl Clock {
     fn world(ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
         let (s, now) = (cx.s, cx.sys.now());
-        ui.c.text_centre(120, 62, &cx.figures(now.minutes() as u16), &NUM84, Ink::Black);
+        let known = cx.sys.knows_time();
+        let time = if known { cx.figures(now.minutes() as u16) } else { s.no_time.into() };
+        ui.c.text_centre(120, 62, &time, &NUM84, Ink::Black);
         let from = s.from_clock.get(cx.sys.pref(Pref::TimeFrom) as usize).copied().unwrap_or("");
-        ui.c.text_centre(120, 134, &text!("{} · {from}", s.long_date(&now)) as &Str<64>, &SMALL, Ink::Black);
+        let from: Str<64> = if known { text!("{} · {from}", s.long_date(&now)) } else { s.no_time_why.into() };
+        ui.c.text_centre(120, 134, &from, &SMALL, Ink::Black);
         for i in 0..4 {
             let Some(city) = cx.sys.city(i) else { break };
             let y = 152 + i as i32 * ROW;
@@ -67,7 +70,8 @@ impl Clock {
             };
             ui.c.text_centre(110, y + 14, &ahead, &SMALL, Ink::Black);
             let there = (now.minutes() + i32::from(city.ahead)).rem_euclid(1440);
-            ui.c.text_right(232, y + 8, &cx.clock(there as u16), &NUM26, Ink::Black);
+            let there = if known { cx.clock(there as u16) } else { s.no_time.into() };
+            ui.c.text_right(232, y + 8, &there, &NUM26, Ink::Black);
         }
         let mut bar = ui.bar();
         if bar.left(s.add) {

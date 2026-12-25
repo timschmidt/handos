@@ -1,0 +1,18 @@
+// Form: fields in, a result out.
+pub fn start() {
+    #{ miles: 1.0, both: false }
+}
+
+pub fn view(s) {
+    let km = s.miles * 1.609;
+    if s.both {
+        km = km * 2.0;
+    }
+    let text = format!("{:.1} km", km);
+    ui::page("Form", [
+        ui::number("Miles", "miles"),
+        ui::switch("And back", "both"),
+        ui::line(),
+        ui::text(text).big(),
+    ])
+}

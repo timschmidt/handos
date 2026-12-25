@@ -227,14 +227,17 @@ impl SettingsPage {
                 }
                 What::Date => {
                     let now = cx.sys.now();
-                    let v: Str<24> = text!("{} {}", cx.s.short_date(&now), now.year);
+                    let known = cx.sys.knows_time();
+                    let v: Str<24> =
+                        if known { text!("{} {}", cx.s.short_date(&now), now.year) } else { cx.s.not_set.into() };
                     if ui.row(r, &base.value(&v)).clicked {
                         return Nav::Go(Id::PickDay, now.moment().day.cast_unsigned());
                     }
                 }
                 What::Time => {
                     let now = cx.sys.now().minutes() as u16;
-                    if ui.row(r, &base.value(&cx.clock(now))).clicked {
+                    let v = if cx.sys.knows_time() { cx.clock(now) } else { cx.s.not_set.into() };
+                    if ui.row(r, &base.value(&v)).clicked {
                         return Nav::Go(Id::PickTime, super::pick::one_time(now));
                     }
                 }

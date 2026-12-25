@@ -1,0 +1,145 @@
+// Track: how far, how high and how fast, from a GPX file.
+pub fn start() {
+    #{ tab: 0, name: "", points: [], far: 0.0, up: 0.0, down: 0.0, low: 0.0, high: 0.0, time: 0, moving: 0 }
+}
+
+pub fn view(s) {
+    if s.points.is_empty() {
+        return ui::page("Track", [
+            ui::text("Open a track that Maps has saved, or any other GPX file."),
+        ])
+        .button("Open", open);
+    }
+    let part = match s.tab {
+        0 => numbers(s),
+        1 => ui::canvas(profile),
+        _ => {
+            let first = s.points[0];
+            ui::map(s.points[s.points.len() / 2])
+                .track(s.points)
+                .pin(first, "Start")
+        }
+    };
+    ui::page(s.name, [part])
+        .tabs("tab", ["Numbers", "Profile", "Map"])
+        .button("Open", open)
+}
+
+fn numbers(s) {
+    let speed = if s.moving > 0 {
+        s.far / s.moving as f64 * 3.6
+    } else {
+        0.0
+    };
+    ui::list([
+        ui::row("Length").value(format!("{:.2} km", s.far / 1000.0)),
+        ui::row("Time").value(clock::length(s.time)),
+        ui::row("Moving").value(clock::length(s.moving)),
+        ui::row("Speed").value(format!("{:.1} km/h", speed)),
+        ui::row("Up").value(format!("{:.0} m", s.up)),
+        ui::row("Down").value(format!("{:.0} m", s.down)),
+        ui::row("Highest").value(format!("{:.0} m", s.high)),
+    ])
+}
+
+async fn open(s) {
+    let file = files::open().await?;
+    let points = [];
+    for piece in file.text.split("<trkpt") {
+        if let Some(p) = point(piece) {
+            points.push(p);
+        }
+    }
+    if points.len() < 2 {
+        return Err("There is no track in this file");
+    }
+    count(s, points);
+    s.name = file.name.replace(".gpx", "");
+    // For the pictures, some of them are enough.
+    let step = points.len() / 200 + 1;
+    let few = [];
+    for i in 0..points.len() {
+        if i % step == 0 {
+            few.push(points[i]);
+        }
+    }
+    s.points = few;
+    s.tab = 0;
+    Ok(())
+}
+
+fn point(piece) {
+    let lat = between(piece, "lat=\"", "\"")?.parse::<f64>().ok()?;
+    let lon = between(piece, "lon=\"", "\"")?.parse::<f64>().ok()?;
+    let ele = match between(piece, "<ele>", "</ele>") {
+        Some(e) => e.parse::<f64>().ok()?,
+        None => 0.0,
+    };
+    let time = match between(piece, "<time>", "</time>") {
+        Some(t) => seconds(t)?,
+        None => 0,
+    };
+    Some(#{ lat, lon, ele, time })
+}
+
+fn between(text, before, after) {
+    let rest = text.split_once(before)?.1;
+    Some(rest.split_once(after)?.0)
+}
+
+// 2026-12-24T10:41:00Z
+fn seconds(t) {
+    let n = |a, b| t.get(a..b)?.parse::<i64>().ok();
+    let day = clock::time(n(0, 4)?, n(5, 7)?, n(8, 10)?, n(11, 13)?, n(14, 16)?);
+    Some(day + n(17, 19)?)
+}
+
+fn count(s, points) {
+    let a = points[0];
+    s.far = 0.0;
+    s.up = 0.0;
+    s.down = 0.0;
+    s.moving = 0;
+    s.low = a.ele;
+    s.high = a.ele;
+    s.time = points[points.len() - 1].time - a.time;
+    // Heights jump by some metres, so only count what is more than that.
+    let level = a.ele;
+    for b in points {
+        let way = map::far(a, b);
+        let time = b.time - a.time;
+        s.far += way;
+        if time > 0 && way / time as f64 > 0.3 {
+            s.moving += time;
+        }
+        if b.ele > level + 5.0 {
+            s.up += b.ele - level;
+            level = b.ele;
+        } else if b.ele < level - 5.0 {
+            s.down += level - b.ele;
+            level = b.ele;
+        }
+        s.low = f64::min(s.low, b.ele);
+        s.high = f64::max(s.high, b.ele);
+        a = b;
+    }
+}
+
+// Height over the way.
+fn profile(s, c) {
+    let n = s.points.len();
+    let range = f64::max(s.high - s.low, 10.0);
+    let old = ();
+    for i in 0..n {
+        let x = 8 + i * 224 / (n - 1);
+        let y = 190 - ((s.points[i].ele - s.low) / range * 160.0) as i64;
+        c.fill(x, y, 224 / (n - 1) + 1, 200 - y, 2);
+        if let (a, b) = old {
+            c.line(a, b, x, y);
+        }
+        old = (x, y);
+    }
+    c.line(8, 200, 232, 200);
+    c.text(8, 8, format!("{:.0} m", s.high));
+    c.text(8, 206, format!("{:.0} m", s.low));
+}

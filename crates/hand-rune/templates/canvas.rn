@@ -1,0 +1,22 @@
+// Canvas: draws where your finger goes.
+pub fn start() {
+    #{ x: 120, y: 132 }
+}
+
+pub fn view(s) {
+    let c = ui::canvas(draw)
+        .tap(touch)
+        .drag(touch);
+    ui::page("Canvas", [c])
+}
+
+fn draw(s, c) {
+    c.line(s.x, 0, s.x, 263);
+    c.line(0, s.y, 239, s.y);
+    c.disc(s.x, s.y, 12);
+}
+
+fn touch(s, x, y) {
+    s.x = x;
+    s.y = y;
+}

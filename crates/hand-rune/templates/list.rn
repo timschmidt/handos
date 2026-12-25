@@ -1,0 +1,32 @@
+// List: things to tick off.
+pub fn start() {
+    #{ items: [] }
+}
+
+pub fn view(s) {
+    let rows = [];
+    for i in s.items {
+        let row = ui::row(i.name);
+        rows.push(row.ticked(i.done));
+    }
+    let list = ui::list(rows)
+        .tick(flip)
+        .menu("Delete", delete)
+        .empty("Press Add.");
+    ui::page("List", [list])
+        .button("Add", add)
+}
+
+async fn add(s) {
+    let name = ui::input("New", "");
+    let name = name.await?;
+    s.items.push(#{name, done: false});
+}
+
+fn flip(s, i) {
+    s.items[i].done = !s.items[i].done;
+}
+
+fn delete(s, i) {
+    s.items.remove(i);
+}

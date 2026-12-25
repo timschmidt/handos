@@ -1,0 +1,37 @@
+// Timer: rings also in standby.
+const LONG = 240;
+
+pub fn start() {
+    #{ end: 0 }
+}
+
+pub fn view(s) {
+    let left = s.end - clock::now();
+    if left <= 0 {
+        let long = clock::length(LONG);
+        return ui::page("Timer", [
+            ui::text(long).big(),
+        ])
+        .button("Start", go);
+    }
+    let text = clock::length(left);
+    ui::page("Timer", [
+        ui::text(text).big(),
+        ui::progress(LONG - left, LONG),
+    ])
+    .button("Stop", stop)
+    .every(1000, tick)
+}
+
+fn go(s) {
+    s.end = clock::now() + LONG;
+    clock::alarm(s.end, "Time is up");
+}
+
+fn stop(s) {
+    s.end = 0;
+    clock::cancel();
+}
+
+// After it, the page is drawn anew.
+fn tick(s) {}

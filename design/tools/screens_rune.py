@@ -262,7 +262,7 @@ def complete(c):
             c.text(x + 8 + dx, yy + 3, n, "term", ink)
         c.text(x + 8 + 6 * len(n) + 1, yy + 3, f"({a})", "term", ink)
     c.dots(x + 6, y + 55, w - 12)
-    c.text(x + 8, y + 59, "One of a few, kept in the state.", "small")
+    c.text(x + 8, y + 59, "One of a few texts.", "small")
     ui.keycap(c, x + 8, y + 69, "⏎")
     c.text(x + 28, y + 73, "takes it", "small")
     c.text(x + w - 8, y + 73, "sym L: read more", "small", align="r")
@@ -356,7 +356,7 @@ def errors(c):
         y += 44
     c.dots(8, y - 1, 224)
     c.para(8, y + 14, "Nothing ran. Rune reads the whole file first, so these are all it could find.", 224, "small", 13)
-    ui.bar(c, ("Go to line", {"default": True}), "icon:play|Run", right=("Copy",))
+    ui.bar(c, "Go to line", "icon:play|Run", right=("Copy",))
 
 
 WEEK = """// Week: how full are the next days?
@@ -364,12 +364,13 @@ pub fn main() {
     let day = clock::today();
     let all = 0;
     for d in day..day + 4 {
-        let n = calendar::day(d).len();
+        let n = calendar::day(d)?.len();
         let name = clock::date(d);
         println!("{name}: {n}");
         all += n;
     }
     println!("{all} in four days");
+    Ok(())
 }""".split("\n")
 
 
@@ -378,7 +379,7 @@ def output(c):
     ui.title(c, "Week", back=True)
     text(c, WEEK, focus=7, rows=12)
     y = TOP + 3 + 12 * LINE + 3
-    ui.tabs(c, y, ("Errors", "Output", "Console"), 1, 24)
+    ui.tabs(c, y, ("Errors", "Output", "Console"), 1)
     c.rect(0, y, W, 1)
     names = "Mon Tue Wed Thu Fri Sat Sun".split()
     count = [(d, len(story.events(d))) for d in range(story.DAY, story.DAY + 4)]
@@ -423,89 +424,139 @@ def console(c):
 
 
 # -- Reference -----------------------------------------------------------------
-@screen("r12-reference", "The reference works offline. Typing searches names and texts of all three parts at once; without a search it lists topics. Sym L in the editor opens the page of the word at the caret.", RUNE)
+DOCS = px.ROOT.parent / "docs" / "rune"
+
+
+def topics():
+    """Name, words and number of functions of the pages in the first part, as
+    `xtask` puts them into the file for the device."""
+    names = [f"language/{n}" for n in ("app", "app-state", "permissions")]
+    names += [f"api/{n}" for n in ("ui", "nav", "store")]
+    for n in names:
+        lines = (DOCS / f"{n}.md").read_text().split("\n")
+        words = next(x for x in lines if x.startswith("Words: "))[7:]
+        parts = [re.split(r"[(\s]", re.sub("^(type|async) ", "", x[3:]))[0] for x in lines if x.startswith("## ")]
+        yield lines[0][2:], words, str(sum(p.count("::") == 1 for p in parts)) if n.startswith("api") else ""
+
+
+@screen("r12-reference", "The reference works offline. Typing searches names and texts of all three parts at once; without a search it lists topics, and other words for them. Sym L in the editor opens the page of the word at the caret.", RUNE)
 def reference(c):
     ui.title(c, "Reference", back=True)
-    ui.field(c, 8, TOP + 6, 224, "", True, 26, ph=" Search all pages")
+    ui.field(c, 8, TOP + 6, 224, "", True, 26, ph="Search all pages")
     ui.tabs(c, TOP + 38, ("HandOS", "Language", "Standard"), 0)
-    def n(*mods):
-        return str(sum(len(FN[m]) for m in mods) + (len(ME) if "ui" in mods else 0))
-    rows = [("Start here", "How an app is built: start, view, handlers", ""), ("ui", "Pages, lists, fields, questions, drawing", n("ui")), ("nav", "Other pages and apps", n("nav")),
-            ("store, files", "What an app keeps", n("store", "files")), ("clock", "Time, days, alarms", n("clock")), ("Your records", "calendar, contacts, tasks, notes", n("calendar", "contacts", "tasks", "notes"))]
-    for i, (a, b, n) in enumerate(rows):
-        ui.row(c, TOP + 65 + i * ROW, a, b, corner=n, bold=True)
-    ui.scrollbar(c, 0, 6, 11, TOP + 64, BOT - TOP - 64)
-    ui.bar(c, "Open", right=("Examples",))
+    for i, (a, b, n) in enumerate(topics()):
+        ui.row(c, TOP + 64 + i * ROW, a, b, corner=n, bold=True)
+    count = 3 + len(list((DOCS / "api").glob("*.md")))
+    ui.scrollbar(c, 0, 6, count, TOP + 64, BOT - TOP - 64)
+    ui.bar(c, ("Open", {"default": True}), right=("Examples",))
 
 
-SLIDER = """pub fn start() {
-    #{ tip: 10.0 }
-}
+def page(c, title, lines):
+    """A page of the reference from its source in `docs/rune`: a declaration,
+    headings, paragraphs with `code` in them, examples and what they print."""
+    ui.title(c, title, back=True)
+    c.d.rectangle((0, TOP, W, BOT), fill=Wh)
+    y, last, i = TOP + 8, None, 0
 
-pub fn view(s) {
-    ui::page("Tip", [
-        ui::slider("%", "tip", 0, 30)
-    ])
-}""".split("\n")
+    def begin(kind):
+        nonlocal y, last
+        y += 5 if last else 0
+        last = kind
+
+    def prose(s):
+        """Words of up to two fonts. A line breaks at spaces only."""
+        nonlocal y
+        words, f, part = [[]], "ui", ""
+        s = re.sub(r"\[([^]]*)\]\([^)]*\)", r"\1", s.removeprefix("N: "))
+        for ch in s + "\0":
+            if ch in " `\0":
+                if part:
+                    words[-1].append((part, f))
+                part = ""
+                if ch == " ":
+                    words[-1].append((" ", f))
+                    words.append([])
+                if ch == "`":
+                    f = "term" if f == "ui" else "ui"
+            else:
+                part += ch
+        x = 8
+        for w in words:
+            wide = sum(F[f].width(t) for t, f in w if t != " ")
+            if x > 8 and x + wide > 234:
+                x, y = 8, y + 15
+            for t, f in w:
+                c.text(x, y, t, f)
+                x += F[f].width(t)
+        y += 15
+
+    while i < len(lines):
+        s = lines[i]
+        i += 1
+        if s.startswith("## ") and "::" in s:
+            begin("declaration")
+            rest = s[3:]
+            c.text(9, y, rest.split("(")[0], "term")
+            while rest:
+                cut = len(rest) if len(rest) <= 37 else rest.rfind(" ", 0, 38)
+                c.text(8, y, rest[:cut], "term")
+                rest, y = rest[cut:].lstrip(), y + 13
+        elif s.startswith("## "):
+            begin("heading")
+            c.text(8, y, s[3:], "head")
+            y += 22
+        elif s.startswith("```rune"):
+            begin("code")
+            while lines[i] != "```":
+                rest, x = lines[i], 14
+                while rest or x == 14:
+                    cut = len(rest) if len(rest) <= 35 else rest.rfind(" ", 0, 36)
+                    c.rect(8, y - 1, 1, LINE)
+                    if x > 14:
+                        c.line([(15, y + 2), (15, y + 6), (18, y + 6)], 1, B)
+                    code(c, x, y, rest[:cut])
+                    rest, x, y = rest[cut:].lstrip(), 20, y + LINE
+                i += 1
+            i += 1
+        elif s.startswith("```output"):
+            begin("output")
+            c.text(8, y + 2, "Prints", "smallb")
+            while lines[i] != "```":
+                c.text(50, y, lines[i], "term")
+                i, y = i + 1, y + LINE
+            i += 1
+        elif s.startswith("See: "):
+            begin("see")
+            c.text(8, y, "See", "smallb")
+            c.text(32, y, s[5:], "small")
+            y += 13
+        elif s and not s.startswith("Words: "):
+            begin("prose")
+            prose(s)
+    c.rect(0, BOT, W, H - BOT, Wh)
+    ui.bar(c, ("Try", {"default": True}), "Copy", right=("icon:back", "icon:forward"))
+    return y - TOP + 6
 
 
-def section(c, y, s):
-    c.text(8, y, s, "smallb")
-    return y + 13
+def source(name, start=None):
+    """The lines of a page, or of the part about one function."""
+    lines = (DOCS / name).read_text().rstrip("\n").split("\n")[1:]
+    if start:
+        i = next(k for k, x in enumerate(lines) if x.startswith(f"## {start}("))
+        n = next((k for k, x in enumerate(lines[i + 1:]) if x.startswith("## ")), len(lines))
+        lines = lines[i:i + 1 + n]
+    return lines
 
 
-@screen("r13-reference-function", "One HandOS function. The form, one sentence, the arguments, an example that runs. Try puts the example in a new project; the arrows go to the next page. Below the example: related pages.", RUNE)
+@screen("r13-reference-function", "One HandOS function. The form with its types, a sentence or two, an example that runs. Try puts the example in a new project; the arrows go to the next page. Below the example: related pages.", RUNE)
 def ref_function(c):
-    ui.title(c, "ui::slider", back=True)
-    y = TOP + 8
-    c.text(8, y, "ui::slider(label, key, from, to)", "term")
-    c.text(9, y, "ui::slider", "term")
-    y = c.para(8, y + 19, "A number between two others, changed with a slider or the arrow keys.", 224, lead=15) + 2
-    c.rect(0, y - 1, W, 1)
-    for a, b in (("label", "The text at the left"), ("key", "Its name in the state: \"tip\" is s.tip"), ("from, to", "The smallest and the largest")):
-        c.text(8, y + 6, a, "smallb")
-        c.text(62, y + 6, b, "small", w=172)
-        y += 14
-    c.rect(0, y + 5, W, 1)
-    y = section(c, y + 12, "Example")
-    top = y
-    for s in SLIDER:
-        code(c, 12, y + 1, s)
-        y += LINE
-    c.rect(8, top, 1, y - top + 1)
-    y += 10
-    ui.scrollbar(c, 0, 20, 27)
-    ui.bar(c, ("Try", {"default": True}), "Copy", right=("icon:back", "icon:forward"))
+    page(c, "ui::slider", source("api/ui.md", "ui::slider"))
 
 
-LOOPS = """for name in ["Ash", "Birch"] {
-    println!("{name}");
-}""".split("\n"), """for i in (1..=3).iter().rev() {
-    println!("{i}");
-}""".split("\n")
-
-
-@screen("r14-reference-language", "A page on the language, adapted from Rune's own book, which its last page names. One sentence, one example, and beside the example what it prints.", RUNE)
+@screen("r14-reference-language", "A page on the language, adapted from Rune's own book, which its last page names. One sentence, one example, and below the example what it prints.", RUNE)
 def ref_language(c):
-    ui.title(c, "Loops", back=True)
-    c.text(8, TOP + 8, "For each", "head")
-
-    def example(y, lines, out):
-        top = y
-        for s in lines:
-            code(c, 14, y + 2, s)
-            y += LINE
-        c.rect(8, top + 1, 1, y - top + 2)
-        c.text(8, y + 9, "Prints", "smallb")
-        c.text(50, y + 7, out, "term")
-        return y + 27
-    y = c.para(8, TOP + 32, "for takes the values of a list one by one.", 220, lead=15) + 2
-    y = example(y, LOOPS[0], "Ash, Birch")
-    y = c.para(8, y, "Ranges count: 0..3 is 0, 1, 2 and 1..=3 is 1, 2, 3. Backwards:", 220, lead=15) + 2
-    y = example(y, LOOPS[1], "3, 2, 1")
-    c.text(8, y + 2, "While", "head")
-    ui.scrollbar(c, 0, 11, 29)
-    ui.bar(c, ("Try", {"default": True}), "Copy", right=("icon:back", "icon:forward"))
+    high = page(c, "Loops", source("language/loops.md"))
+    ui.scrollbar(c, 0, BOT - TOP, high)
 
 
 # -- Into the launcher ---------------------------------------------------------
@@ -530,7 +581,7 @@ def add(c):
     c.dots(8, y, 224)
     c.text(8, y + 9, "Asks for", "smallb")
     c.text(74, y + 8, "Nothing")
-    c.para(74, y + 24, "It keeps its own list and sees nothing else of yours.", 158, "small", 12)
+    c.para(74, y + 24, "It keeps its own data and sees nothing else of yours.", 158, "small", 12)
     ui.bar(c, ("Add", {"default": True}), "Cancel")
 
 
@@ -570,7 +621,7 @@ def icon_editor(c):
 @screen("r17-permission", "A question at the first use, in plain words: what the app will learn, and what it could do with it. \"Not now\" has the focus; the app then goes on without. The answer can be changed on the app's page.", RUNE)
 def permission(c):
     places(c)
-    ui.dialog(c, "Places asks", "May it know where you are? It can read GPS while it is open, and keep places in its own folder. It does not ask for the network.", [("Not now", {"default": True}), ("Allow", {})], "locate")
+    ui.dialog(c, "Places asks", "May it know where you are? It can read GPS while it is open. It does not ask for the network.", [("Not now", {"default": True}), ("Allow", {})], "locate")
 
 
 def places(c):
@@ -579,15 +630,15 @@ def places(c):
     A.town(c)
     ui.title(c, "Places")
     A.attribution(c)
-    ui.bar(c, "Pin here")
+    ui.bar(c, ("Pin here", {"default": True}))
 
 
 @screen("r18-no-answer", "An app that does not answer. HandOS itself is not held up: Home, alarms and messages go on. After five seconds it asks; an app that answers meanwhile takes the question away.", RUNE)
 def no_answer(c):
     ui.title(c, "Tide clock")
-    c.text(120, 40, "14:05", "num72", align="c")
-    ui.bar(c, "Fetch")
-    ui.dialog(c, "Tide clock does not answer", f"It has been busy in line 10 for {CODE['no_answer']} seconds. What it had saved is kept.", [("Edit", {}), ("Stop", {}), ("Wait", {"default": True})], "alert", y=134)
+    c.text(8, TOP + 11, "14:05", "num24")
+    ui.bar(c, ("Fetch", {"default": True}))
+    ui.dialog(c, "Tide clock does not answer", f"The function in line 10 has been busy for {CODE['no_answer']} seconds. What it had saved is kept.", [("Edit", {}), ("Stop", {}), ("Wait", {"default": True})], "alert", y=134)
 
 
 # Habits with a slip in one line.
@@ -599,7 +650,7 @@ def stopped(c):
     ui.title(c, "Habits stopped")
     n = next(i for i, s in enumerate(SLIP) if "i + 1" in s) + 1
     c.icon(SPROUT, 10, 34)
-    c.para(52, 36, f"Line {n} asked for something that is not there. Your list is saved as it was.", 180)
+    c.para(52, 36, f"Line {n} asked for something that is not there. What it had saved is kept.", 180)
     c.rect(0, 96, W, 1)
     c.text(8, 104, f"Habits, line {n}", "smallb")
     for i, s in enumerate(SLIP[n - 2:n + 1]):
@@ -610,11 +661,7 @@ def stopped(c):
     c.dots_v(27, 118, 48)
     c.text(8, 178, "Rune says", "smallb")
     y = 194
-    for ln in ("Type `::std::vec::Vec`", "missing integer index `4`"):
-        c.text(8, y, ln, "term")
-        y += 14
-    c.text(8, y + 8, "Called by", "smallb")
-    c.text(66, y + 8, "a tick in the list, row 4", "small")
+    c.para(8, y, "Type `::std::vec::Vec` missing integer index `4`", 224, "term", 14)
     ui.bar(c, ("Edit", {"default": True}), "Reopen", right=("Home",))
 
 
@@ -651,7 +698,7 @@ def habits(c):
 @screen("r22-habits-menu", "Its menu. Every Rune app has the two lines below the dots; Edit is the only sign that it is one. The lines above are the app's own, for the row in focus or for the page.", RUNE)
 def habits_menu(c):
     habits(c)
-    ui.menu(c, [[("Delete", "D")], [("Edit this app", "E"), ("About, access…", "I")]], sel=None)
+    ui.menu(c, [[("Delete", "D")], [("Edit this app", "E"), ("About, access…", "I")]], sel=0)
 
 
 @screen("r23-app-page", "An app's page, from Settings or its menu. What it may do, each with its switch; what it uses; and the way out. Built-in apps have the same page without Edit and Remove.", RUNE)
@@ -668,10 +715,10 @@ def app_page(c):
     ui.progress(c, 84, y + 6, 76, .3)
     c.text(232, y + 6, "0.3 of 1 MB", "small", align="r")
     c.text(8, y + 23, "Saved")
-    c.text(232, y + 24, "2 KB, 9 places", "small", align="r")
+    c.text(232, y + 24, "2 kB", "small", align="r")
     c.dots(8, y + 38, 224)
     ui.row(c, y + 39, "In the launcher", toggle=False)
-    ui.row(c, y + 39 + ROW, "Versions", "Three, the last from Tue", chev=True, rule=False)
+    ui.row(c, y + 39 + ROW, "Versions", "3, the last from Tue", chev=True, rule=False)
     ui.bar(c, "Edit", "Send…", right=("Remove…",))
 
 

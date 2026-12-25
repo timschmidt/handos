@@ -1,0 +1,5 @@
+id: weather
+name: Weather
+category: Tools
+version: 1
+uses: gps http

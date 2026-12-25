@@ -19,11 +19,11 @@ use hand_apps::services::{
     NoteHead, Notes, Record, Records, Repeat, Task, Tasks, Times,
 };
 use hand_apps::strings::{Strings, clock};
-use hand_pim::calendar::{Scratch, change_occurrence, delete_event, remove_occurrence};
-use hand_pim::query::{self, Filter, Find, KeptAlarms, List, Occurrence, Order, Ringing, Sorted, Step, WhoIs};
+use hand_pim::calendar::{Scratch, change_occurrence, remove_occurrence, restore_event, trash_event};
+use hand_pim::query::{self, Filter, Find, KeptAlarms, List, Occurrence, Order, Ringing, Sorted, Step, View, WhoIs};
 use hand_pim::record::{self, Alarms, Birthday, Kind, Label, Reach, ReachKind, Reaches};
 use hand_pim::rule::{Freq, Rule};
-use hand_pim::store::{self, Arena, BODY, Class, Env, Error, MAX_CONTENT, Memory, Store, Work as StoreWork};
+use hand_pim::store::{self, Arena, BODY, Class, Env, Error, MAX_CONTENT, Memory, Remains, Store, Work as StoreWork};
 use hand_pim::text::Query;
 use hand_pim::time::Local;
 use hand_pim::zone::{Zone, ZoneRule};
@@ -36,6 +36,10 @@ pub const SAVE_AFTER_MS: u64 = 1000;
 const RETRY_AFTER_MS: u64 = 10_000;
 /// Tidying the flash waits until the owner has done nothing for so long.
 const TIDY_AFTER_MS: u64 = 3000;
+/// If there was no room to overwrite old text, the next try is so much later.
+const WIPE_AGAIN_MS: u64 = 30_000;
+/// What is thrown away can come back for so long.
+const TRASH_DAYS: u32 = 30;
 /// Days that the calendar works out at once: a month with the weeks around it.
 const SPAN: i32 = 64;
 /// Days of a span before the one that it is made for.
@@ -59,13 +63,16 @@ struct Desk {
     contacts: [u32; 10_000],
     tasks: [u32; 2_000],
     notes: [u32; 5_000],
-    /// Places in the list of contacts that fit what is typed.
+    /// Places in the list of contacts: those of the category shown, and of
+    /// these the ones that fit what is typed.
+    people: [u16; 10_000],
     found: [u16; 10_000],
     spans: [[Entry; ENTRIES]; 2],
     read: [u8; MAX_CONTENT],
     write: [u8; MAX_CONTENT],
     sheet: [u8; MAX_CONTENT],
-    /// The contents of the record that was deleted last, for Undo.
+    /// The contents of a record as it was, for Undo where the trash is no
+    /// help.
     last: [u8; MAX_CONTENT],
     scratch: Scratch,
 }
@@ -89,6 +96,7 @@ impl<const S: usize, const B: usize, const T: usize, const N: usize> Memories<S,
             contacts: [0; 10_000],
             tasks: [0; 2_000],
             notes: [0; 5_000],
+            people: [0; 10_000],
             found: [0; 10_000],
             spans: [[Entry::NONE; ENTRIES]; 2],
             read: [0; MAX_CONTENT],
@@ -177,11 +185,12 @@ impl<'m> Rows<'m> {
     }
 
     fn refresh<F: NorFlash>(&mut self, store: &Store<'_, F>, filter: Filter, order: Order) {
-        if self.made != Some((store.epoch(), filter)) {
+        let epoch = store.epoch_of(filter.kind);
+        if self.made != Some((epoch, filter)) {
             let mut list = List::new(self.ids, filter, order);
             while !matches!(list.step(store), Step::Done) {}
             self.len = list.ids().len();
-            self.made = Some((store.epoch(), filter));
+            self.made = Some((epoch, filter));
         }
     }
 
@@ -221,24 +230,30 @@ struct Inner<'m, F> {
     zone: Zone,
     here: ZoneRule,
     words: &'static Strings,
-    contacts: Rows<'m>,
+    /// All of them by name; typing a name or choosing a category does not
+    /// sort them again.
+    contacts: List<'m>,
+    people: View<'m>,
     tasks: Rows<'m>,
     notes: Rows<'m>,
     found: &'m mut [u16],
     found_len: usize,
-    /// What `found` is for.
-    looked: Option<Str<32>>,
+    /// What `found` is for: the state of the contacts, the category and the
+    /// letters.
+    looked: Option<(u32, Filter, Str<32>)>,
     look_up: Str<32>,
     shown: [Option<u8>; 4],
     show_done: bool,
     spans: [Span<'m>; 2],
-    names: [Str<24>; CATEGORIES],
+    /// The categories of each kind, and the store's state they are from.
+    names: [[Str<24>; CATEGORIES]; 4],
+    named: Option<u32>,
     read: &'m mut [u8; MAX_CONTENT],
     write: &'m mut [u8; MAX_CONTENT],
     sheet: Sheet<'m>,
     open: Option<Open>,
     last: &'m mut [u8; MAX_CONTENT],
-    /// The last deleted record: its id, class and length.
+    /// The record in `last`: its id, class and length.
     gone: Option<(u32, Class, usize)>,
     scratch: &'m mut Scratch,
     page: [u8; BODY],
@@ -252,10 +267,17 @@ struct Inner<'m, F> {
     kept: KeptAlarms,
     problem: Option<Error>,
     tidy: bool,
+    /// Old copies are not overwritten before this.
+    wipe_at: u64,
+    /// The trash and the day when it was last looked through for what is too
+    /// old.
+    swept: Option<(u32, u32)>,
 }
 
 /// See the [module's](self) description.
 pub struct Organiser<'m, F>(RefCell<Inner<'m, F>>);
+
+const KINDS: [Record; 4] = [Record::Event, Record::Contact, Record::Task, Record::Note];
 
 fn kind_of(what: Record) -> Kind {
     match what {
@@ -480,7 +502,8 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
             zone: Zone::Floating,
             here: ZoneRule::UTC,
             words,
-            contacts: Rows::new(&mut desk.contacts),
+            contacts: List::new(&mut desk.contacts, Filter::all(Kind::CONTACT), Order::Name),
+            people: View::new(&mut desk.people, Filter::all(Kind::CONTACT)),
             tasks: Rows::new(&mut desk.tasks),
             notes: Rows::new(&mut desk.notes),
             found: &mut desk.found,
@@ -493,7 +516,8 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
                 Span { first: 0, days: 0, entries: a, len: 0, epoch: None },
                 Span { first: 0, days: 0, entries: b, len: 0, epoch: None },
             ],
-            names: [Str::new(); CATEGORIES],
+            names: [[Str::new(); CATEGORIES]; 4],
+            named: None,
             read: &mut desk.read,
             write: &mut desk.write,
             sheet: Sheet::new(&mut desk.sheet),
@@ -510,6 +534,8 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
             kept: KeptAlarms::NONE,
             problem: None,
             tidy: true,
+            wipe_at: 0,
+            swept: None,
         };
         inner.read_names();
         Ok((Self(RefCell::new(inner)), report))
@@ -542,12 +568,34 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         if s.search.find.is_some() {
             return if s.search_on(1) { Work::Changed } else { Work::More };
         }
-        if s.tidy && s.ms.saturating_sub(s.used) >= TIDY_AFTER_MS {
-            // An error shows itself again when something is to be stored.
-            s.tidy = finish(s.store.tidy()).unwrap_or(false);
+        // What was made private or deleted should not lie about in the clear
+        // until the device has nothing to do.
+        if s.store.remains() == Remains::Left && s.ms >= s.wipe_at {
+            let more = finish(s.store.wipe()).unwrap_or(false);
+            if !more && s.store.remains() == Remains::Left {
+                (s.wipe_at, s.tidy) = (s.ms + WIPE_AGAIN_MS, true);
+            }
             return Work::More;
         }
+        if s.ms.saturating_sub(s.used) >= TIDY_AFTER_MS {
+            if s.sweep() {
+                return Work::More;
+            }
+            if s.tidy {
+                // An error shows itself again when something is to be stored.
+                s.tidy = finish(s.store.tidy()).unwrap_or(false);
+                return Work::More;
+            }
+        }
         Work::Idle
+    }
+
+    /// Whether old copies of what is private now, or deleted, are still in
+    /// flash. Then [`Organiser::work`] is wanted before the device sleeps, and
+    /// nobody may be told yet that something is erased.
+    #[must_use]
+    pub fn has_remains(&self) -> bool {
+        self.0.borrow().store.remains() == Remains::Left
     }
 
     /// Stores what is typed. Call it before the device sleeps or switches off.
@@ -650,31 +698,37 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         s.note(done)
     }
 
+    /// The trash is no place for secrets: this deletes for good, and only
+    /// what is in memory can bring it back.
     pub(crate) fn trash_sealed(&mut self, id: u32) {
-        self.0.get_mut().trash(id);
+        self.0.get_mut().delete(id);
     }
 
     pub(crate) fn restore_sealed(&mut self, id: u32) {
         self.0.get_mut().restore(id);
     }
 
-    /// Deletes the vault and all private records. They need no key for that.
+    /// Deletes the vault and all private records, also those in the trash.
+    /// They need no key for that. The bytes themselves are gone once
+    /// [`Organiser::has_remains`] says so.
     pub(crate) fn erase_locked(&mut self) {
         let s = self.0.get_mut();
         s.gone = None;
         s.last.zeroize();
-        let mut n = 0;
-        while let Some(l) = s.store.nth(n) {
-            let what = l.record && !l.deleted && (l.kind == SEALED || l.private);
-            let done = what.then(|| finish(s.store.delete(l.id, &mut s.writer)));
-            // A deleted record may leave its place, or keep it as a mark.
-            if s.store.nth(n).is_some_and(|m| m.id == l.id) || done.is_none() {
+        // Deleting one moves others to another place in the list, so that one
+        // pass may miss some.
+        let mut found = true;
+        while core::mem::take(&mut found) {
+            let mut n = 0;
+            while let Some(l) = s.store.nth(n) {
                 n += 1;
-            }
-            if let Some(done) = done {
-                s.note(done);
+                if l.record && (l.trashed || !l.deleted) && (l.kind == SEALED || l.private) {
+                    let done = finish(s.store.delete(l.id, &mut s.writer));
+                    found |= s.note(done).is_some();
+                }
             }
         }
+        s.wipe_at = 0;
     }
 
     #[must_use]
@@ -682,16 +736,14 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         self.0.borrow().store.is_locked()
     }
 
-    /// Names category `i`.
+    /// Names category `i` of one kind of records.
     ///
     /// # Errors
     /// Those of the store.
-    pub fn name_category(&mut self, i: usize, name: &str) -> Result<(), Error> {
+    pub fn name_category(&mut self, what: Record, i: usize, name: &str) -> Result<(), Error> {
         let s = self.0.get_mut();
         let number = u8::try_from(i.min(CATEGORIES - 1) + 1).unwrap_or(1);
-        finish(s.store.set_category_name(number, name, &mut s.writer))?;
-        s.read_names();
-        Ok(())
+        finish(s.store.set_category_name_of(kind_of(what), number, name, &mut s.writer))
     }
 
     /// Kilobytes left and in all, for the storage page.
@@ -730,11 +782,19 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
 }
 
 impl<F: NorFlash> Inner<'_, F> {
+    /// Reads the categories if they are not those in memory.
     fn read_names(&mut self) {
-        for (i, to) in self.names.iter_mut().enumerate() {
-            let number = u8::try_from(i + 1).unwrap_or(1);
-            *to = finish(self.store.category_name(number, &mut self.page)).unwrap_or("").into();
+        let epoch = Some(self.store.epoch_of(Kind::SYSTEM));
+        if self.named == epoch {
+            return;
         }
+        for (what, names) in KINDS.into_iter().zip(&mut self.names) {
+            for (i, to) in names.iter_mut().enumerate() {
+                let number = u8::try_from(i + 1).unwrap_or(1);
+                *to = finish(self.store.category_name_of(kind_of(what), number, &mut self.page)).unwrap_or("").into();
+            }
+        }
+        self.named = epoch;
     }
 
     /// Keeps what went wrong for the owner. What is only not there is not
@@ -847,32 +907,72 @@ impl<F: NorFlash> Inner<'_, F> {
     fn trash(&mut self, id: u32) {
         self.settle();
         self.gone = None;
+        let done = finish(self.store.meta(id)).and_then(|m| {
+            if m.kind == Kind::EVENT {
+                finish(trash_event(&mut self.store, id, self.scratch, &mut self.writer))
+            } else {
+                finish(self.store.trash(id, &[], &mut self.writer))
+            }
+        });
+        self.note(done);
+        self.forget(id);
+    }
+
+    /// Deletes for good, except for what `last` keeps.
+    fn delete(&mut self, id: u32) {
+        self.settle();
+        self.gone = None;
         let done = finish(self.store.read(id, self.last)).map(|(m, c)| (class_of(&m), c.len()));
         let Some((class, len)) = self.note(done) else { return };
-        let done = if class.kind == Kind::EVENT {
-            finish(delete_event(&mut self.store, id, self.scratch, &mut self.writer))
-        } else {
-            finish(self.store.delete(id, &mut self.writer))
-        };
+        let done = finish(self.store.delete(id, &mut self.writer));
         if self.note(done).is_some() {
             self.gone = Some((id, class, len));
         }
+        self.forget(id);
+    }
+
+    /// The open record is no longer there.
+    fn forget(&mut self, id: u32) {
         if self.open.is_some_and(|o| o.id == id) {
             self.open = None;
         }
     }
 
     fn restore(&mut self, id: u32) {
-        if let Some((_, class, len)) = self.gone.take_if(|g| g.0 == id) {
+        let done = if let Some((_, class, len)) = self.gone.take_if(|g| g.0 == id) {
             let content = self.last.get(..len).unwrap_or(&[]);
-            let done = finish(self.store.put(id, class, content, &mut self.writer));
-            self.note(done);
-        }
+            finish(self.store.put(id, class, content, &mut self.writer))
+        } else {
+            finish(self.store.meta(id)).and_then(|m| {
+                if m.kind == Kind::EVENT {
+                    finish(restore_event(&mut self.store, id, self.scratch, &mut self.writer))
+                } else {
+                    finish(self.store.restore(id, &mut self.writer))
+                }
+            })
+        };
+        self.note(done);
     }
 
-    fn category(&self, number: u8) -> Str<24> {
+    /// Deletes for good what has been in the trash for too long. True if
+    /// there may be more. Without a clock nothing is too old.
+    fn sweep(&mut self) -> bool {
+        let now = self.writer.now;
+        if now == 0 || self.swept == Some((self.store.epoch_of_trash(), now / DAY as u32)) {
+            return false;
+        }
+        let before = now.saturating_sub(TRASH_DAYS * DAY as u32);
+        let more = finish(self.store.empty_trash(before, &mut self.writer)).unwrap_or(false);
+        if !more {
+            self.swept = Some((self.store.epoch_of_trash(), now / DAY as u32));
+        }
+        more
+    }
+
+    fn category(&mut self, what: Record, number: u8) -> Str<24> {
+        self.read_names();
         let i = usize::from(number).checked_sub(1);
-        i.and_then(|i| self.names.get(i)).copied().unwrap_or_default()
+        i.and_then(|i| self.names[what as usize].get(i)).copied().unwrap_or_default()
     }
 
     fn filter(&self, what: Record) -> Filter {
@@ -885,7 +985,7 @@ impl<F: NorFlash> Inner<'_, F> {
     /// The span with this day.
     fn span(&mut self, day: Day) -> &Span<'_> {
         self.settle();
-        let epoch = self.store.epoch();
+        let epoch = self.store.epoch_of(Kind::EVENT);
         if !self.spans[0].covers(day, epoch) {
             // The one used last comes first; the other one goes.
             self.spans.swap(0, 1);
@@ -918,7 +1018,7 @@ impl<F: NorFlash> Inner<'_, F> {
         // is the one that is wanted.
         let end = sorted.cut.then(|| sorted.as_slice().last().map_or(0, |e| i32::from(e.day)));
         span.days = end.unwrap_or(SPAN).max(day - first + 1);
-        (span.first, span.len, span.epoch) = (first, len, Some(self.store.epoch()));
+        (span.first, span.len, span.epoch) = (first, len, Some(self.store.epoch_of(Kind::EVENT)));
     }
 
     fn next_busy(&mut self, day: Day) -> Option<Day> {
@@ -938,7 +1038,7 @@ impl<F: NorFlash> Inner<'_, F> {
         let end = day.saturating_sub(366);
         let mut at = day.saturating_sub(1);
         while at > end {
-            let epoch = self.store.epoch();
+            let epoch = self.store.epoch_of(Kind::EVENT);
             if !self.spans.iter().any(|s| s.covers(at, epoch)) {
                 // Going back needs a span that ends here, not one that begins.
                 self.settle();
@@ -1005,7 +1105,7 @@ impl<F: NorFlash> Inner<'_, F> {
     // Alarms.
 
     fn coming(&mut self) -> Option<query::Alarm> {
-        let epoch = self.store.epoch();
+        let epoch = self.store.epoch_of(Kind::EVENT).wrapping_add(self.store.epoch_of(Kind::TASK));
         if self.next.is_none_or(|n| n.0 != epoch) {
             let mut ringing = Ringing::new(self.rung, self.now + ALARM_DAYS * DAY, self.here);
             let mut next: Option<query::Alarm> = None;
@@ -1090,29 +1190,33 @@ impl<F: NorFlash> Inner<'_, F> {
     fn find_contacts(&mut self) {
         self.settle();
         let filter = self.filter(Record::Contact);
-        if self.contacts.made == Some((self.store.epoch(), filter)) && self.looked == Some(self.look_up) {
+        let wanted = (self.store.epoch_of(Kind::CONTACT), filter, self.look_up);
+        if self.looked == Some(wanted) {
             return;
         }
-        // The list is made again even if only the look-up is new: `hand-pim`
-        // looks up in a `List`, and that borrows the memory for the ids.
-        let mut list = List::new(self.contacts.ids, filter, Order::Name);
-        while !matches!(list.step(&self.store), Step::Done) {}
+        while !matches!(self.contacts.step(&self.store), Step::Done) {}
+        self.people.set_filter(filter);
+        while matches!(self.people.step(&self.store, &self.contacts), Step::More) {}
         let (query, mut at) = (Query::new(&self.look_up), 0);
+        // Both go through the list from its start.
+        let mut people = self.people.rows().iter().copied().peekable();
         self.found_len = 0;
         loop {
-            match list.look_up(&self.store, &query, &mut at) {
+            match self.contacts.look_up(&self.store, &query, &mut at) {
                 Step::Item(i) => {
-                    let Some(to) = self.found.get_mut(self.found_len) else { break };
-                    *to = i as u16;
-                    self.found_len += 1;
+                    while people.next_if(|p| usize::from(*p) < i).is_some() {}
+                    if let Some(p) = people.next_if(|p| usize::from(*p) == i)
+                        && let Some(to) = self.found.get_mut(self.found_len)
+                    {
+                        *to = p;
+                        self.found_len += 1;
+                    }
                 }
                 Step::More => {}
                 Step::Done | Step::Stale => break,
             }
         }
-        self.contacts.len = list.ids().len();
-        self.contacts.made = Some((self.store.epoch(), filter));
-        self.looked = Some(self.look_up);
+        self.looked = Some(wanted);
     }
 
     // Notes.
@@ -1124,11 +1228,13 @@ impl<F: NorFlash> Inner<'_, F> {
         }
         // A locked one: that it exists is no secret.
         let meta = finish(self.store.meta(id)).ok()?;
-        (meta.private && !meta.deleted && meta.kind == Kind::NOTE).then(|| self.head_of(&meta))
+        let there = !meta.deleted && meta.trashed.is_none();
+        (meta.private && there && meta.kind == Kind::NOTE).then(|| self.head_of(&meta))
     }
 
-    fn head_of(&self, m: &store::Meta) -> NoteHead {
-        let (changed, category) = (moment(self.here.to_local(m.modified.into())), self.category(m.category));
+    fn head_of(&mut self, m: &store::Meta) -> NoteHead {
+        let category = self.category(Record::Note, m.category);
+        let changed = moment(self.here.to_local(m.modified.into()));
         NoteHead { id: m.id, changed, private: m.private, category, ..NoteHead::default() }
     }
 
@@ -1319,8 +1425,9 @@ impl<F: NorFlash> Records for Organiser<'_, F> {
         s.open(kind, id)?;
         Some(s.sheet.pick(i))
     }
-    fn category(&self, _: Record, i: usize) -> Option<Str<24>> {
-        self.0.borrow().names.get(i).copied().filter(|n| !n.is_empty())
+    fn category(&self, what: Record, i: usize) -> Option<Str<24>> {
+        let number = u8::try_from(i.checked_add(1)?).ok()?;
+        Some(self.0.borrow_mut().category(what, number)).filter(|n| !n.is_empty())
     }
     fn show_category(&mut self, what: Record, i: Option<u8>) {
         let s = self.0.get_mut();
@@ -1404,7 +1511,7 @@ impl<F: NorFlash> Contacts for Organiser<'_, F> {
         let s = &mut *self.0.borrow_mut();
         s.find_contacts();
         let at = *s.found.get(..s.found_len)?.get(i)?;
-        let id = *s.contacts.all().get(usize::from(at))?;
+        let id = *s.contacts.ids().get(usize::from(at))?;
         let Some((_, len)) = s.peek(id, Kind::CONTACT) else {
             return Some(ContactRow { id, name: s.words.private_note.into(), reach: "–".into() });
         };
@@ -1496,8 +1603,9 @@ impl<F: NorFlash> Notes for Organiser<'_, F> {
         // The page being written asks for this at each letter, which must not
         // send each letter to flash.
         let meta = finish(s.store.meta(id)).ok()?;
+        let head = s.head_of(&meta);
         let (title, preview) = note_lines(s.sheet.get(0));
-        Some(NoteHead { title, preview, ..s.head_of(&meta) })
+        Some(NoteHead { title, preview, ..head })
     }
     fn set_private(&mut self, id: u32, on: bool) -> bool {
         let s = self.0.get_mut();
@@ -1512,6 +1620,8 @@ impl<F: NorFlash> Notes for Organiser<'_, F> {
         if let Some(o) = s.open.as_mut().filter(|o| o.id == id && done.is_ok()) {
             o.private = on;
         }
+        // At once, even if there was no room for it a moment ago.
+        s.wipe_at = 0;
         s.note(done).is_some()
     }
     fn set_note_category(&mut self, id: u32, i: Option<u8>) {

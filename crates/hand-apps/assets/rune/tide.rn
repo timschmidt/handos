@@ -1,0 +1,22 @@
+// Tide clock for the pier, by S. Times: harbour office.
+const URL = "https://tides.example.org/pier.json";
+
+pub fn start() {
+    #{ tides: [], at: 0 }
+}
+
+pub fn view(s) {
+    let now = clock::now();
+    let next = s.tides.iter().filter(|t| t.at > now).next();
+    let parts = match next {
+        Some(t) => [ui::text(clock::hm(t.at)).big()],
+        None => [ui::text("No times yet. Press Fetch.")],
+    };
+    ui::page("Tide clock", parts).button("Fetch", fetch)
+}
+
+async fn fetch(s) {
+    let here = gps::here().await?;
+    s.tides = http::json(`${URL}?lat=${here.lat}`).await?;
+    s.at = clock::now();
+}

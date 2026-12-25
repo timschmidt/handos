@@ -1,0 +1,21 @@
+[package]
+name = "hand-rune-abi"
+description = "What HandOS and its Rune image share: messages, app files, the session of a running app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Draws an app's page with hand-ui.
+view = ["dep:hand-ui"]
+
+[dependencies]
+hand-ui = { path = "../hand-ui", optional = true }
+
+[dev-dependencies]
+hand-ui = { path = "../hand-ui" }

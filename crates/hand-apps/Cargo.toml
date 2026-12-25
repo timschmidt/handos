@@ -14,6 +14,10 @@ workspace = true
 hand-ui = { path = "../hand-ui" }
 # Only its geometry: places, distances, the scale.
 hand-map = { path = "../hand-map" }
+hand-term = { path = "../hand-term" }
+hand-edit = { path = "../hand-edit" }
+hand-reference = { path = "../hand-reference" }
+hand-rune-abi = { path = "../hand-rune-abi", features = ["view"] }
 # Sine and logarithm for the calculator: `core` has none.
 libm = "0.2"
 

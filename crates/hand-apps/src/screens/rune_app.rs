@@ -1,0 +1,839 @@
+//! `r15` to `r24`: Rune apps in the system. Their way into the launcher, the
+//! page of an app, one from somebody else, the app that runs, and how it
+//! comes to an end.
+
+use super::Id;
+use super::launcher;
+use super::rune::run;
+use crate::screen::{Cx, Message, Nav, Screen};
+use crate::services::{Access, AppView, Icon, Permission, RunState};
+use crate::workshop::{draw_icon, draw_line, draw_zigzag};
+use hand_rune_abi::host::{Origin, Phase};
+use hand_rune_abi::msg::Trouble;
+use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, TERM6, UI};
+use hand_ui::tokens::code::NO_ANSWER;
+use hand_ui::tokens::layout::ROW;
+use hand_ui::{
+    BAR_TOP, Button, CONTENT, Dialog, Edit, Gesture, Image, Ink, Key, Menu, Mode, Point, Rect, Request, Row, Str, Ui,
+    draw_keycap, draw_progress, icons, text,
+};
+
+/// Everything that a program can ask for.
+fn asks(cx: &Cx<'_>, id: u32) -> usize {
+    (0..).take_while(|i| cx.sys.access(id, *i).is_some()).count()
+}
+
+/// The words of a permission: what it is, and its limits.
+fn words(cx: &Cx<'_>, a: &Access) -> (&'static str, Str<64>) {
+    let (what, limit) = cx.s.may.get(a.what as usize).copied().unwrap_or_default();
+    (what, if a.host.is_empty() { limit.into() } else { text!("{limit} {}", a.host) })
+}
+
+/// `r15-add`.
+#[derive(Default)]
+pub struct AddApp {
+    id: u32,
+    name: Str<24>,
+    edit: Edit,
+}
+
+impl AddApp {
+    /// What was typed is kept, also on the way to the icon editor.
+    fn store(&self, cx: &mut Cx<'_>, category: Option<u8>) {
+        let Some(p) = cx.sys.program_by(self.id) else { return };
+        let name = if self.name.trim().is_empty() { &p.name } else { self.name.trim() };
+        cx.sys.dress_program(self.id, name, p.icon, category.unwrap_or(p.category));
+    }
+}
+
+impl Screen for AddApp {
+    fn open(&mut self, cx: &mut Cx<'_>, id: u32) {
+        self.id = id;
+        self.name = cx.sys.program_by(id).unwrap_or_default().name;
+        self.edit = Edit::at_end(&self.name);
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        let p = cx.sys.program_by(self.id).unwrap_or_default();
+        ui.title_back(s.add_app);
+        ui.c.round(Rect::new(92, CONTENT.y + 9, 56, 62), 5, Ink::Black);
+        launcher::draw_tile(&mut ui.c, 104, CONTENT.y + 15, p.icon.as_ref(), Ink::White);
+        ui.c.text_centre(120, CONTENT.y + 55, &self.name, &SMALL, Ink::White);
+        ui.c.hline(0, CONTENT.y + 82, CONTENT.w);
+        let y = CONTENT.y + 92;
+        let label = |ui: &mut Ui<'_>, y: i32, s: &str| ui.c.text(8, y + 9, s, &SMALL_BOLD, Ink::Black);
+        label(ui, y, s.name);
+        ui.autofocus().field(Rect::new(70, y, 162, 26), &mut self.edit, &mut self.name, "");
+        label(ui, y + 34, s.icon);
+        let mut nav = Nav::Stay;
+        if ui.button(Rect::new(70, y + 34, 78, 26), s.choose) {
+            nav = Nav::Go(Id::PickIcon, self.id);
+        }
+        if ui.button(Rect::new(154, y + 34, 78, 26), Button::new(s.draw).icon(&icons::EDIT)) {
+            nav = Nav::Go(Id::IconEdit, self.id);
+        }
+        label(ui, y + 68, s.category_word);
+        let category = s.categories.get(usize::from(p.category)).copied().unwrap_or("");
+        if ui.popup(74, y + 77, category) {
+            // All is no category of an app.
+            super::parts::choose(cx, 1, &s.categories[1..], Some(usize::from(p.category).wrapping_sub(1)));
+        }
+        ui.c.dots(8, y + 98, 224, Ink::Black);
+        label(ui, y + 98, s.asks_for);
+        let count = asks(cx, self.id);
+        if count == 0 {
+            ui.c.text(74, y + 106, s.asks_nothing, &UI, Ink::Black);
+            ui.c.paragraph(74, y + 122, 158, 12, s.asks_nothing_why, &SMALL, Ink::Black);
+        }
+        for i in 0..count.min(4) {
+            let Some(a) = cx.sys.access(self.id, i) else { break };
+            ui.c.text_fit(74, y + 106 + 16 * i as i32, 158, words(cx, &a).0, &UI, Ink::Black);
+        }
+        if nav != Nav::Stay {
+            self.store(cx, None);
+            return nav;
+        }
+        let mut bar = ui.bar();
+        let add = bar.left(Button::new(s.add).enter());
+        if add {
+            self.store(cx, None);
+            cx.sys.set_in_launcher(self.id, true);
+            cx.toast(s.is_in_launcher);
+        }
+        if add || bar.left(s.cancel) { Nav::Back } else { Nav::Stay }
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        if let Message::Chosen(i) = m {
+            self.store(cx, Some(i as u8));
+        }
+        Nav::Stay
+    }
+}
+
+/// Every picture of an app that HandOS has.
+static PICTURES: [&Image; 27] = [
+    &icons::APP_CALENDAR,
+    &icons::APP_CONTACTS,
+    &icons::APP_TASKS,
+    &icons::APP_NOTES,
+    &icons::APP_MESSAGES,
+    &icons::APP_PHONE,
+    &icons::APP_MAPS,
+    &icons::APP_TERMINAL,
+    &icons::APP_FILES,
+    &icons::APP_SETTINGS,
+    &icons::APP_MUSIC,
+    &icons::APP_RECORDER,
+    &icons::APP_READER,
+    &icons::APP_PICTURES,
+    &icons::APP_CALCULATOR,
+    &icons::APP_CLOCK,
+    &icons::APP_VAULT,
+    &icons::APP_MESH,
+    &icons::APP_GAMES,
+    &icons::APP_MAIL,
+    &icons::APP_SATELLITE,
+    &icons::APP_SCOPE,
+    &icons::APP_SYNC,
+    &icons::APP_FIND,
+    &icons::APP_APPS,
+    &icons::APP_RUNE,
+    &icons::APP_RUNEAPP,
+];
+
+/// Icons to choose from: those of HandOS.
+#[derive(Default)]
+pub struct PickIcon {
+    id: u32,
+    top: usize,
+}
+
+impl Screen for PickIcon {
+    fn open(&mut self, _: &mut Cx<'_>, id: u32) {
+        self.id = id;
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        const EDGE: i32 = 48;
+        const SHOWN: usize = 25;
+        ui.title_back(cx.s.choose_icon);
+        let count = PICTURES.len();
+        let mut picked = None;
+        for k in 0..SHOWN.min(count - self.top) {
+            let r = Rect::new(k as i32 % 5 * EDGE, CONTENT.y + 6 + k as i32 / 5 * EDGE, EDGE, EDGE);
+            if k == 0 {
+                ui.autofocus();
+            }
+            let hit = ui.target_in(r, r);
+            if hit.lit {
+                ui.c.round(r.inset(2), 5, Ink::Black);
+            }
+            let ink = if hit.lit { Ink::White } else { Ink::Black };
+            ui.c.image(r.x + 8, r.y + 8, PICTURES[self.top + k], ink);
+            if hit.clicked {
+                picked = Some(PICTURES[self.top + k]);
+            }
+        }
+        let mut bar = ui.bar();
+        if count > SHOWN && bar.left(cx.s.more) {
+            self.top = if self.top + SHOWN < count { self.top + SHOWN } else { 0 };
+        }
+        let Some(im) = picked else { return Nav::Stay };
+        let mut icon = [0; 128];
+        for (y, row) in icon.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            *row = im.row(0, y as i32).to_be_bytes();
+        }
+        let p = cx.sys.program_by(self.id).unwrap_or_default();
+        cx.sys.dress_program(self.id, &p.name, Some(icon), p.category);
+        Nav::Back
+    }
+}
+
+const EMPTY: Icon = [0; 128];
+
+/// `r16-icon-editor`: 32 by 32, seven times as large.
+pub struct IconEdit {
+    id: u32,
+    icon: Icon,
+    /// Before the last stroke.
+    before: Icon,
+    at: (i32, i32),
+    /// What the finger draws, and where it was last.
+    pen: Option<(bool, (i32, i32))>,
+}
+
+impl Default for IconEdit {
+    fn default() -> Self {
+        Self { id: 0, icon: EMPTY, before: EMPTY, at: (11, 15), pen: None }
+    }
+}
+
+/// The edge of a cell, and the first one.
+const CELL: i32 = 7;
+const GRID: (i32, i32) = (8, CONTENT.y + 3);
+
+impl IconEdit {
+    fn is_black(&self, (x, y): (i32, i32)) -> bool {
+        self.icon.get((y * 4 + x / 8) as usize).is_some_and(|b| b & 0x80 >> (x % 8) != 0)
+    }
+
+    fn set(&mut self, (x, y): (i32, i32), black: bool) {
+        if !(0..32).contains(&x) || !(0..32).contains(&y) {
+            return;
+        }
+        let bit = 0x80 >> (x % 8);
+        if let Some(b) = self.icon.get_mut((y * 4 + x / 8) as usize) {
+            *b = if black { *b | bit } else { *b & !bit };
+        }
+    }
+
+    /// Every cell between two, so that a quick finger leaves no gaps.
+    fn stroke(&mut self, from: (i32, i32), to: (i32, i32), black: bool) {
+        let n = (to.0 - from.0).abs().max((to.1 - from.1).abs()).max(1);
+        for i in 0..=n {
+            self.set((from.0 + (to.0 - from.0) * i / n, from.1 + (to.1 - from.1) * i / n), black);
+        }
+    }
+
+    fn turn(&mut self) {
+        self.before = self.icon;
+        self.set(self.at, !self.is_black(self.at));
+    }
+
+    fn store(&self, cx: &mut Cx<'_>) {
+        if let Some(p) = cx.sys.program_by(self.id).filter(|p| p.icon.unwrap_or(EMPTY) != self.icon) {
+            cx.sys.dress_program(self.id, &p.name, Some(self.icon), p.category);
+        }
+    }
+
+    fn draw_grid(&self, ui: &mut Ui<'_>) {
+        let (x0, y0) = GRID;
+        for y in 0..32 {
+            for x in 0..32 {
+                if self.is_black((x, y)) {
+                    ui.c.fill(Rect::new(x0 + x * CELL, y0 + y * CELL, CELL, CELL), Ink::Black);
+                }
+            }
+        }
+        // A point at each corner, and dotted lines at every eighth cell, both
+        // in the other colour.
+        for j in 0..=32 {
+            for i in 0..=32 {
+                let (x, y) = (x0 + i * CELL, y0 + j * CELL);
+                let (down, along) = (i % 8 == 0 && j < 32, j % 8 == 0 && i < 32);
+                for q in (0..CELL).step_by(2).filter(|q| *q > 0 || !(down && along)) {
+                    if down {
+                        ui.c.invert(Rect::new(x, y + q, 1, 1));
+                    }
+                    if along {
+                        ui.c.invert(Rect::new(x + q, y, 1, 1));
+                    }
+                }
+                if i % 8 != 0 && j % 8 != 0 {
+                    ui.c.invert(Rect::new(x, y, 1, 1));
+                }
+            }
+        }
+        let (x, y) = (x0 + self.at.0 * CELL, y0 + self.at.1 * CELL);
+        ui.c.frame(Rect::new(x - 2, y - 2, CELL + 5, CELL + 5), 1, Ink::White);
+        ui.c.frame(Rect::new(x - 1, y - 1, CELL + 3, CELL + 3), 2, Ink::Black);
+    }
+}
+
+impl Screen for IconEdit {
+    fn open(&mut self, cx: &mut Cx<'_>, id: u32) {
+        self.id = id;
+        self.icon = cx.sys.program_by(id).and_then(|p| p.icon).unwrap_or(EMPTY);
+        self.before = self.icon;
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        ui.title_back(s.icon);
+        let (dx, dy) = match ui.press().map(|p| p.key) {
+            Some(Key::Up | Key::Char('e')) => (0, -1),
+            Some(Key::Down | Key::Char('d')) => (0, 1),
+            Some(Key::Left | Key::Char('s')) => (-1, 0),
+            Some(Key::Right | Key::Char('f')) => (1, 0),
+            Some(Key::Char(' ')) => {
+                self.turn();
+                ui.take();
+                (0, 0)
+            }
+            _ => (0, 0),
+        };
+        if (dx, dy) != (0, 0) {
+            self.at = ((self.at.0 + dx).clamp(0, 31), (self.at.1 + dy).clamp(0, 31));
+            ui.take();
+        }
+        let area = Rect::new(GRID.0, GRID.1, 32 * CELL, 32 * CELL);
+        let cell = |p: Point| (((p.x - GRID.0) / CELL).clamp(0, 31), ((p.y - GRID.1) / CELL).clamp(0, 31));
+        match ui.gesture(area) {
+            Some(Gesture::Down(p)) => {
+                self.at = cell(p);
+                self.turn();
+                self.pen = Some((self.is_black(self.at), self.at));
+            }
+            Some(Gesture::Drag { at, .. }) => {
+                if let Some((black, from)) = self.pen {
+                    self.stroke(from, cell(at), black);
+                    self.at = cell(at);
+                    self.pen = Some((black, self.at));
+                }
+                ui.take();
+            }
+            Some(Gesture::Tap(_) | Gesture::Hold(_) | Gesture::Lift(_) | Gesture::Drop { .. }) => ui.take(),
+            _ => {}
+        }
+        if ui.drawing() {
+            self.draw_grid(ui);
+        }
+        let y = GRID.1 + 32 * CELL + 2;
+        draw_icon(&mut ui.c, 8, y + 1, &self.icon, Ink::Black);
+        ui.c.round(Rect::new(46, y, 34, 34), 4, Ink::Black);
+        draw_icon(&mut ui.c, 47, y + 1, &self.icon, Ink::White);
+        draw_keycap(&mut ui.c, 92, y + 3, "E S D F", Ink::Black);
+        ui.c.text(140, y + 7, s.moves, &SMALL, Ink::Black);
+        draw_keycap(&mut ui.c, 92, y + 19, s.space_key, Ink::Black);
+        ui.c.text(140, y + 23, s.turns_pixel, &SMALL, Ink::Black);
+        let place: Str<8> = text!("{}, {}", self.at.0 + 1, self.at.1 + 1);
+        ui.c.text_right(232, y + 7, &place, &SMALL, Ink::Black);
+        ui.set_mode(Mode::Keys);
+        let mut bar = ui.bar();
+        let done = bar.left(s.done);
+        if bar.left(s.undo) {
+            core::mem::swap(&mut self.icon, &mut self.before);
+        }
+        if bar.right(s.start_from) {
+            self.store(cx);
+            return Nav::Go(Id::PickIcon, self.id);
+        }
+        if done { Nav::Back } else { Nav::Stay }
+    }
+
+    fn leave(&mut self, cx: &mut Cx<'_>) {
+        self.store(cx);
+    }
+}
+
+/// Switches that fit on the page of an app.
+const SWITCHES: usize = 2;
+
+/// `r23-app-page`.
+#[derive(Default)]
+pub struct AppPage {
+    id: u32,
+}
+
+impl Screen for AppPage {
+    fn open(&mut self, _: &mut Cx<'_>, id: u32) {
+        self.id = id;
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let (s, today) = (cx.s, cx.sys.now().moment().day);
+        let Some(p) = cx.sys.program_by(self.id) else { return Nav::Back };
+        ui.title_back(&p.name);
+        launcher::draw_tile(&mut ui.c, 8, 30, p.icon.as_ref(), Ink::Black);
+        ui.c.text_fit(50, 32, 182, &p.name, &HEAD, Ink::Black);
+        let made = if p.foreign { s.made_elsewhere } else { s.made_here };
+        let lines = s.count(p.lines as usize, s.lines);
+        ui.c.text(50, 52, &text!("{made} · {lines} · {}", cx.when(today, p.changed)) as &Str<64>, &SMALL, Ink::Black);
+        ui.c.hline(0, 70, CONTENT.w);
+        let mut nav = Nav::Stay;
+        let mut y = ui.section(72, s.it_may) - 1;
+        let count = asks(cx, self.id);
+        if count == 0 {
+            ui.c.text(8, y + 12, s.asks_nothing, &UI, Ink::Black);
+            y += ROW;
+        } else if count > SWITCHES {
+            let on = (0..count).filter(|i| cx.sys.access(self.id, *i).is_some_and(|a| a.allowed == Some(true))).count();
+            let sub: Str<32> = text!("{on} {} {count}", s.of);
+            if ui
+                .autofocus()
+                .row(Rect::new(0, y, CONTENT.w, ROW), &Row::new(s.permissions).second(&sub).chevron())
+                .clicked
+            {
+                nav = Nav::Go(Id::AppAccess, self.id);
+            }
+            y += ROW;
+        } else {
+            for i in 0..count {
+                access_row(ui, cx, self.id, i, Rect::new(0, y, CONTENT.w, ROW), today);
+                y += ROW;
+            }
+        }
+        let y = ui.section(y + 1, s.it_uses);
+        let n = cx.sys.needs(self.id);
+        ui.c.text(8, y + 5, s.memory, &UI, Ink::Black);
+        draw_progress(&mut ui.c, Rect::new(84, y + 6, 76, 8), n.memory as i32, n.limit.max(1) as i32);
+        let tenth = |kb: u32| (kb * 10 + 512) / 1024;
+        let of: Str<24> = text!("{}.{} {} {} MB", tenth(n.memory) / 10, tenth(n.memory) % 10, s.of, n.limit / 1024);
+        ui.c.text_right(232, y + 6, &of, &SMALL, Ink::Black);
+        ui.c.text(8, y + 23, s.saved_data, &UI, Ink::Black);
+        let saved = if n.saved == 0 { s.nothing_word.into() } else { crate::strings::size(n.saved.into()) };
+        ui.c.text_right(232, y + 24, &saved, &SMALL, Ink::Black);
+        ui.c.dots(8, y + 38, 224, Ink::Black);
+        let row = Rect::new(0, y + 39, CONTENT.w, ROW);
+        if ui.row(row, &Row::new(s.in_the_launcher).toggle(p.in_launcher)).clicked {
+            cx.sys.set_in_launcher(self.id, !p.in_launcher);
+        }
+        let versions = (0..).take_while(|i| cx.sys.version_of(self.id, *i).is_some()).count();
+        let last = cx.sys.version_of(self.id, 0).map_or(Str::new(), |v| cx.when(today, v.0));
+        let sub: Str<48> = if versions > 0 { text!("{versions}, {} {last}", s.the_last_from) } else { "".into() };
+        let row = Rect::new(0, row.bottom(), CONTENT.w, ROW);
+        if ui.row(row, &Row::new(s.versions).second(&sub).chevron().last()).clicked {
+            nav = Nav::Go(Id::Versions, self.id);
+        }
+        let mut bar = ui.bar();
+        if bar.left(s.edit) {
+            nav = Nav::Go(Id::Code, self.id);
+        }
+        if bar.left(s.send_to) {
+            cx.toast(s.not_yet);
+        }
+        if bar.right(s.remove) {
+            cx.sys.trash_program(self.id);
+            cx.toast_undo(s.program_deleted, self.id);
+            nav = Nav::Home;
+        }
+        nav
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        if let Message::Undo(_) = m {
+            cx.sys.restore_program();
+        }
+        Nav::Stay
+    }
+
+    fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
+        cx.sys.program_by(self.id).map_or(Str::new(), |p| p.name.as_str().into())
+    }
+}
+
+/// One permission with its switch.
+fn access_row(ui: &mut Ui<'_>, cx: &mut Cx<'_>, id: u32, i: usize, r: Rect, today: i32) {
+    let Some(a) = cx.sys.access(id, i) else { return };
+    let (what, limit) = words(cx, &a);
+    let on = a.allowed == Some(true);
+    let sub: Str<96> = match a.used {
+        Some(day) if on => {
+            text!("{limit} · {} {}", cx.s.used, cx.when(today, crate::services::Moment { day, minute: 0 }))
+        }
+        _ if a.allowed.is_none() => text!("{limit} · {}", cx.s.not_asked_yet),
+        _ => limit.as_str().into(),
+    };
+    if ui.autofocus().row(r, &Row::new(what).second(&sub).toggle(on)).clicked {
+        cx.sys.set_access(id, i, !on);
+    }
+}
+
+/// All permissions of an app that has many.
+#[derive(Default)]
+pub struct AppAccess {
+    id: u32,
+}
+
+impl Screen for AppAccess {
+    fn open(&mut self, _: &mut Cx<'_>, id: u32) {
+        self.id = id;
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let today = cx.sys.now().moment().day;
+        ui.title_back(cx.s.permissions);
+        for i in 0..asks(cx, self.id).min(8) {
+            access_row(ui, cx, self.id, i, Rect::new(0, CONTENT.y + ROW * i as i32, CONTENT.w, ROW), today);
+        }
+        ui.bar();
+        Nav::Stay
+    }
+}
+
+/// `r24-received`: an app from someone else, before it ever ran.
+#[derive(Default)]
+pub struct Received;
+
+impl Screen for Received {
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        let Some((from, p)) = cx.sys.parcel().and_then(|f| Some((f, cx.sys.program_by(f.id)?))) else {
+            return Nav::Back;
+        };
+        ui.title_back(s.new_app);
+        launcher::draw_tile(&mut ui.c, 8, 30, p.icon.as_ref(), Ink::Black);
+        ui.c.text_fit(50, 32, 182, &p.name, &HEAD, Ink::Black);
+        let when = cx.when(cx.sys.now().moment().day, from.at);
+        let sub: Str<80> = text!("{} {}, {}, {when}", s.from_word, from.from, from.way);
+        ui.c.text_fit(50, 52, 182, &sub, &SMALL, Ink::Black);
+        ui.c.hline(0, 70, CONTENT.w);
+        let mut y = ui.section(72, s.it_can_ask);
+        let count = asks(cx, p.id);
+        if count == 0 {
+            ui.c.text(32, y + 5, s.asks_nothing, &UI, Ink::Black);
+            y += ROW;
+        }
+        // The page has room for three; more are told as a number.
+        let shown = if count > 3 { 2 } else { count };
+        let (mut told, mut host) = (None, Str::<48>::new());
+        for i in 0..count {
+            let Some(a) = cx.sys.access(p.id, i) else { break };
+            match a.what {
+                Permission::Http => host = a.host,
+                w if told.is_none() => told = s.may_tell.get(w as usize).copied().filter(|t| !t.is_empty()),
+                _ => {}
+            }
+            if i < shown {
+                let (what, limit) = words(cx, &a);
+                let im = match a.what {
+                    Permission::Http => &icons::SEND,
+                    Permission::Gps => &icons::LOCATE,
+                    Permission::Mic => &icons::RECORD,
+                    _ => &icons::PERSON,
+                };
+                ui.c.image(8, y + 7, im, Ink::Black);
+                ui.c.text_fit(32, y + 5, 200, what, &UI, Ink::Black);
+                ui.c.text_fit(32, y + 19, 200, &limit, &SMALL, Ink::Black);
+                y += ROW;
+            }
+        }
+        if count > shown {
+            ui.c.text(32, y + 5, &text!("{} {}", count - shown, s.more_things) as &Str<32>, &UI, Ink::Black);
+            y += ROW;
+        }
+        ui.c.dots(8, y, 224, Ink::Black);
+        // What it adds up to: something of the owner's, and a way out.
+        let sum: Str<128> = match told {
+            Some(t) if !host.is_empty() => text!("{} {host} {t}.", s.together),
+            _ if host.is_empty() => s.stays_here.into(),
+            _ => text!("{} {host}.", s.talks_only_to),
+        };
+        ui.c.paragraph(8, y + 9, 224, 15, &sum, &UI, Ink::Black);
+        ui.c.hline(0, y + 44, CONTENT.w);
+        let [a, b] = s.nobody_checked;
+        let lines = s.count(p.lines as usize, s.lines);
+        ui.c.paragraph(8, y + 53, 224, 13, &text!("{a} {lines} {b}") as &Str<256>, &SMALL, Ink::Black);
+        let mut bar = ui.bar();
+        let read = bar.left(Button::new(s.read_it).enter());
+        let keep = bar.left(s.keep);
+        let delete = bar.right(s.delete);
+        match () {
+            () if read => Nav::Go(Id::Code, p.id),
+            () if keep || delete => {
+                cx.sys.keep_parcel(keep);
+                if delete {
+                    cx.toast_undo(s.program_deleted, p.id);
+                } else {
+                    cx.toast(s.kept_in_rune);
+                }
+                Nav::Back
+            }
+            () => Nav::Stay,
+        }
+    }
+}
+
+mod command {
+    /// The app's own lines come before.
+    pub const EDIT: u16 = 1000;
+    pub const ABOUT: u16 = 1001;
+}
+
+/// A running app. The title bar, the menu's last lines, and all ways out are
+/// the system's. Argument: the program.
+#[derive(Default)]
+pub struct RuneApp {
+    id: u32,
+    menu: Menu,
+    phase: Phase,
+    /// Something else was in front: the app does not know yet that it is back.
+    covered: bool,
+}
+
+impl RuneApp {
+    /// Where the state of the app leads.
+    fn follow(&mut self, cx: &mut Cx<'_>) -> Nav {
+        let (id, state) = cx.sys.progress();
+        if id != self.id {
+            return Nav::Back;
+        }
+        if self.phase == Phase::Slow {
+            return Nav::Go(Id::Busy, self.id);
+        }
+        match state {
+            RunState::Refused => Nav::Replace(Id::Code, self.id),
+            RunState::Failed => Nav::Replace(Id::Stopped, self.id),
+            RunState::Ended | RunState::Nothing => Nav::Back,
+            RunState::Starting | RunState::Open => Nav::Stay,
+        }
+    }
+
+    /// Calls `f` with the app, and takes over what it left behind.
+    fn stage(&mut self, cx: &mut Cx<'_>, f: &mut dyn FnMut(&mut hand_rune_abi::host::Session<'static>, &mut AppView)) {
+        let mut toast = None;
+        cx.sys.stage(&mut |session, view, _, _| {
+            f(session, view);
+            toast = session.take_toast();
+            self.phase = session.phase();
+        });
+        if let Some(t) = toast {
+            cx.toast(&t);
+        }
+    }
+}
+
+impl Screen for RuneApp {
+    fn open(&mut self, cx: &mut Cx<'_>, id: u32) {
+        self.id = id;
+        let (runs, state) = cx.sys.progress();
+        if runs != id || !matches!(state, RunState::Starting | RunState::Open) {
+            // From the app switcher, or after it was closed for another one.
+            run(cx, id, false);
+        }
+        self.covered = true;
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let (mut toast, mut leave) = (None, false);
+        let is_back = !ui.drawing() && core::mem::take(&mut self.covered);
+        cx.sys.stage(&mut |session, view, services, map| {
+            if is_back {
+                session.cover(false);
+            }
+            view.pass(ui, session, services, map);
+            let mut m = Menu::new();
+            view.menu(session, &mut m);
+            self.menu = m;
+            // Back belongs to the page first.
+            let back = matches!(ui.press(), Some(p) if p.key == Key::Backspace && !p.repeat);
+            if ui.withdraw(Request::Back) || back {
+                ui.take();
+                leave = !view.back(session);
+            }
+            // What a drawing pass asks for is lost.
+            if !ui.drawing() {
+                toast = session.take_toast();
+            }
+            self.phase = session.phase();
+        });
+        if let Some(t) = toast {
+            cx.toast(&t);
+        }
+        if leave {
+            cx.sys.close_program();
+            return Nav::Back;
+        }
+        if ui.drawing() {
+            return Nav::Stay;
+        }
+        // The app may have answered by now.
+        self.stage(cx, &mut |_, _| {});
+        self.follow(cx)
+    }
+
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        *m = self.menu;
+        if !m.is_empty() {
+            m.group();
+        }
+        m.item(cx.s.edit_this_app, 'E', command::EDIT).item(cx.s.about_access, 'I', command::ABOUT);
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        match m {
+            Message::Command(command::EDIT) => return Nav::Go(Id::Code, self.id),
+            Message::Command(command::ABOUT) => return Nav::Go(Id::AppPage, self.id),
+            Message::Command(i) => self.stage(cx, &mut |session, view| view.command(session, i)),
+            Message::Notice(_) => {
+                let is_back = core::mem::take(&mut self.covered);
+                self.stage(cx, &mut |session, _| {
+                    if is_back {
+                        session.cover(false);
+                    }
+                });
+                return self.follow(cx);
+            }
+            _ => {}
+        }
+        Nav::Stay
+    }
+
+    /// An app from someone else does not stay behind other screens: while it
+    /// runs, the vault is closed.
+    fn leave(&mut self, cx: &mut Cx<'_>) {
+        let mut foreign = false;
+        self.covered = true;
+        self.stage(cx, &mut |session, _| {
+            session.cover(true);
+            foreign = session.origin() == Some(Origin::Foreign);
+        });
+        if foreign {
+            cx.sys.close_program();
+        }
+    }
+}
+
+/// Sheet: `r18-no-answer`.
+#[derive(Default)]
+pub struct Busy {
+    id: u32,
+}
+
+impl Screen for Busy {
+    fn open(&mut self, _: &mut Cx<'_>, id: u32) {
+        self.id = id;
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        let mut line = 0;
+        cx.sys.stage(&mut |session, _, _, _| line = session.slow_line());
+        let name = cx.sys.program_by(self.id).unwrap_or_default().name;
+        let [who, long] = s.is_busy;
+        let who: Str<64> = if line > 0 { text!("{who} {line}") } else { s.it.into() };
+        let body: Str<160> = text!("{who} {long} {NO_ANSWER} {} {}", s.seconds, s.saved_is_kept);
+        let head: Str<48> = text!("{name} {}", s.no_answer);
+        let d = Dialog { head: &head, body: &body, icon: Some(&icons::ALERT), y: Some(134), ..Dialog::default() };
+        let used = ui.dialog(&d, &[s.edit.into(), s.stop.into(), Button::new(s.wait).enter()], |_, _| {});
+        match used {
+            Some(2) => cx.sys.stage(&mut |session, _, _, _| session.go_on()),
+            Some(i) => {
+                cx.sys.close_program();
+                return if i == 0 { Nav::Replace(Id::Code, self.id) } else { Nav::Home };
+            }
+            None if ui.key(Key::Backspace) => cx.sys.stage(&mut |session, _, _, _| session.go_on()),
+            None => return Nav::Stay,
+        }
+        Nav::Back
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        // It answers again, or has ended: the question goes away.
+        let mut slow = true;
+        if matches!(m, Message::Notice(_)) {
+            cx.sys.stage(&mut |session, _, _, _| slow = session.phase() == Phase::Slow);
+        }
+        if slow { Nav::Stay } else { Nav::Back }
+    }
+
+    fn is_sheet(&self) -> bool {
+        true
+    }
+}
+
+/// `r19-stopped`.
+#[derive(Default)]
+pub struct Stopped {
+    id: u32,
+}
+
+impl Screen for Stopped {
+    fn open(&mut self, _: &mut Cx<'_>, id: u32) {
+        self.id = id;
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        let p = cx.sys.program_by(self.id).unwrap_or_default();
+        ui.title(&text!("{} {}", p.name, s.stopped) as &Str<48>);
+        launcher::draw_tile(&mut ui.c, 10, 34, p.icon.as_ref(), Ink::Black);
+        let f = cx.sys.report().and_then(|r| r.failure).unwrap_or_default();
+        let why = match f.trouble {
+            Trouble::Memory => s.why_stopped[1],
+            Trouble::Endless => s.why_stopped[2],
+            Trouble::Deep => s.why_stopped[3],
+            Trouble::Stopped => s.why_stopped[4],
+            Trouble::Defect => s.why_stopped[5],
+            _ => s.why_stopped[0],
+        };
+        let known = f.line > 0;
+        let who: Str<24> = if known { text!("{} {}", s.line, f.line) } else { s.it.into() };
+        ui.c.paragraph(52, 36, 180, 16, &text!("{who} {why} {}", s.saved_is_kept) as &Str<200>, &UI, Ink::Black);
+        ui.c.hline(0, 96, CONTENT.w);
+        let mut y = 104;
+        if known {
+            let head: Str<48> = text!("{}, {} {}", p.name, s.line_small, f.line);
+            ui.c.text(8, y, &head, &SMALL_BOLD, Ink::Black);
+            for (i, code) in f.code.iter().enumerate().filter(|c| f.line as usize + c.0 > 1) {
+                let y = 122 + i as i32 * 15;
+                ui.c.text_right(24, y + 2, &text!("{}", f.line as usize + i - 1) as &Str<8>, &SMALL, Ink::Black);
+                draw_line(&mut ui.c, 32, y, code, &TERM6, Ink::Black);
+            }
+            // As far as the line can be seen.
+            let (from, length) = (f.column as i32, (f.length as i32).min(34 - f.column as i32));
+            draw_zigzag(&mut ui.c, 32 + from * 6, 147, length.max(0) * 6, Ink::Black);
+            ui.c.dots_down(27, 118, 48, Ink::Black);
+            y = 178;
+        }
+        ui.c.text(8, y, s.rune_says, &SMALL_BOLD, Ink::Black);
+        let y = ui.c.paragraph(8, y + 16, 224, 14, &f.text, &TERM6, Ink::Black);
+        if !f.trace.is_empty() && y + 20 < BAR_TOP {
+            ui.c.text_fit(8, y + 8, 224, f.trace.lines().next().unwrap_or(""), &SMALL, Ink::Black);
+        }
+        let mut bar = ui.bar();
+        let edit = bar.left(Button::new(s.edit).enter());
+        let again = bar.left(s.reopen);
+        if bar.right(s.home_word) {
+            return Nav::Home;
+        }
+        if edit {
+            cx.sys.edit_program(self.id);
+            cx.sys.workshop(&mut |w| {
+                if known {
+                    w.ed.go_line(f.line as usize - 1, f.column as usize);
+                }
+            });
+            return Nav::Replace(Id::Code, self.id);
+        }
+        if again {
+            return match run(cx, self.id, false) {
+                Nav::Go(id, arg) => Nav::Replace(id, arg),
+                nav => nav,
+            };
+        }
+        Nav::Stay
+    }
+}

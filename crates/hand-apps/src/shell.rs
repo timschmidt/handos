@@ -73,7 +73,7 @@ macro_rules! cx {
             ctrl: $ctrl,
             tools: $tools,
             recent: $shell.recent.get(..$shell.recents).unwrap_or(&[]),
-            app: launcher::app_of($shell.shown),
+            app: $shell.app,
         }
     };
 }
@@ -132,7 +132,7 @@ pub struct Shell {
     /// When a copied password is forgotten, unless something else was copied.
     forget_clip: Option<(u64, u32)>,
     /// The screen on top, also while it is borrowed.
-    shown: Id,
+    app: Option<usize>,
     strings: &'static Strings,
     wake: Option<u64>,
     /// The last key or touch, for [`Shell::due`] and the two times below.
@@ -174,7 +174,7 @@ impl Shell {
             recent: [Recent { app: 0, place: Str::new(), entry }; RECENT],
             recents: 0,
             forget_clip: None,
-            shown: id,
+            app: launcher::app_of(id, 0),
             strings: &EN,
             wake: None,
             ask_usb: false,
@@ -739,7 +739,7 @@ impl Shell {
 
     /// Puts the app that is open at the front of the switcher.
     fn remember(&mut self, sys: &mut dyn System, now: u64) {
-        let Some(app) = launcher::app_of(self.top.id) else { return };
+        let Some(app) = launcher::app_of(self.top.id, self.top.arg) else { return };
         let mut cx = cx!(self, sys, now, self.top.opened, false);
         let place = self.top.screen.get().place(&mut cx);
         let entry = Entry { id: self.top.id, arg: self.top.arg, resume: self.top.screen.get().save() };
@@ -783,7 +783,7 @@ impl Shell {
         if id == Id::Lock {
             self.forget_secrets();
         }
-        self.shown = id;
+        self.app = launcher::app_of(id, arg);
         self.top = Layer { screen: AppScreen::create(id), ui: UiState::new(by_touch), id, arg, opened: now };
         let mut cx = cx!(self, sys, now, now, false);
         let s = self.top.screen.get_mut();
@@ -802,7 +802,11 @@ impl Shell {
         let b = sys.battery();
         let on = |r| sys.radio(r).on == Some(true);
         let mut s = Status {
-            clock: figures(u16::try_from(sys.now().minutes()).unwrap_or(0), sys.pref(Pref::Hours24) != 0),
+            clock: if sys.knows_time() {
+                figures(u16::try_from(sys.now().minutes()).unwrap_or(0), sys.pref(Pref::Hours24) != 0)
+            } else {
+                self.strings.no_time.into()
+            },
             percent: b.percent,
             charging: b.charging,
             ..Status::default()
@@ -824,6 +828,8 @@ impl Shell {
         }
         s.sign = match (self.keyboard.alt(), self.keyboard.shift(), self.keyboard.ctrl()) {
             _ if self.keyboard.sym() => Some("sym"),
+            _ if self.keyboard.moves_caret() => Some("←→"),
+            _ if self.keyboard.signs(self.mode()) => Some("{ }"),
             (Locked, ..) if hand_ui::keys::typing(self.mode()) => Some("123"),
             (Locked, ..) => Some("←→"),
             (Once, ..) => Some("alt"),

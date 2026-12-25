@@ -17,6 +17,8 @@ ed25519-dalek = "3"
 flate2 = "1"
 getrandom = "0.4"
 hand-map = { path = "../crates/hand-map" }
+hand-reference = { path = "../crates/hand-reference" }
+hand-ui = { path = "../crates/hand-ui" }
 hand-update = { path = "../crates/hand-update" }
 osmpbf = "0.3.8"
 rayon = "1.10"

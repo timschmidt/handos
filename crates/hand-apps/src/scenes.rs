@@ -25,7 +25,7 @@ const LUNCH: u32 = 9;
 type Scene = fn(&mut Stage);
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 84] = [
+pub static SCENES: [(&str, Scene); 108] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -315,6 +315,113 @@ pub static SCENES: [(&str, Scene); 84] = [
     ("91-access", |s| s.settings(9)),
     ("92-updates", |s| s.settings(10)),
     ("93-about", |s| s.settings(11)),
+    // The programs of the fake, by their ids: 1 Habits, 2 Tip, 3 Weather,
+    // 4 Places, 6 Week, 7 the app from someone else.
+    ("r01-projects", |s| s.open(Id::Projects, 0)),
+    ("r02-new-project", |s| s.open(Id::NewProject, 0)),
+    ("r03-editor", |s| {
+        s.open(Id::Code, 1);
+        s.caret(".menu(\"Delete\", delete", true);
+    }),
+    ("r04-editor-menu", |s| {
+        s.open(Id::Code, 1);
+        s.caret(".menu(\"Delete\", delete", true);
+        s.keys(&[Key::Menu]);
+    }),
+    ("r05-editor-wide", |s| {
+        s.sys.rune.receive();
+        s.open(Id::Code, 7);
+        s.caret("gps::here().await?;", true);
+        s.keys(&[Key::Command('W')]);
+    }),
+    ("r06-complete", |s| {
+        let tip = include_str!("../../../design/rune/tip.rn");
+        let slider = tip.find("ui::slider").unwrap_or(0);
+        let end = slider + tip[slider..].find('\n').unwrap_or(0) + 1;
+        s.write("Tip", &[&tip[..end], "        ui::\n    ])\n}\n"]);
+        s.caret("        ui::\n", false);
+        s.keys(&[Key::LineEnd]);
+        s.type_text("p");
+        s.keys(&[Key::Down]);
+    }),
+    ("r07-signs", |s| {
+        let habits = include_str!("../../../design/rune/habits.rn");
+        let at = habits.find("    if h.last == day {").unwrap_or(0);
+        let from = habits[..at].rmatch_indices('\n').nth(3).map_or(0, |m| m.0 + 1);
+        s.write("Habits", &[&habits[from..at], "    if h.last "]);
+        s.caret("if h.last ", true);
+        s.switch(Switch::Mic);
+        s.now += 300;
+        s.shell.tick(&mut s.sys, s.now);
+        s.settle();
+    }),
+    ("r08-error", |s| {
+        s.open(Id::Code, 3);
+        s.keys(&[Key::Command('R')]);
+    }),
+    ("r09-errors", |s| {
+        s.open(Id::Code, 3);
+        s.keys(&[Key::Command('R'), Key::Command('O')]);
+    }),
+    ("r10-output", |s| {
+        s.open(Id::Projects, 0);
+        s.keys(&[Key::Down, Key::Down, Key::Down, Key::Down, Key::Down, Key::Command('R'), Key::Down, Key::Down]);
+    }),
+    ("r11-console", |s| {
+        s.open(Id::Console, 1);
+        for line in [
+            "s.habits.len()",
+            "s.habits[0].name",
+            "clock::date(clock::today() + 7)",
+            "s.habits.iter().filter(|h| h.days > 5).count()",
+            "2 * 1.5",
+        ] {
+            s.type_text(line);
+            s.keys(&[Key::Enter]);
+        }
+        s.type_text("s.habits[1]");
+    }),
+    ("r12-reference", |s| s.open(Id::Reference, 0)),
+    ("r13-reference-function", |s| s.page("ui::slider")),
+    ("r14-reference-language", |s| s.page("Loops")),
+    ("r15-add", |s| s.open(Id::AddApp, 1)),
+    ("r16-icon-editor", |s| s.open(Id::IconEdit, 1)),
+    ("r17-permission", |s| {
+        s.sys.rune.forget_answers();
+        s.open(Id::RuneApp, 4);
+    }),
+    ("r18-no-answer", |s| {
+        s.sys.rune.receive();
+        s.open(Id::RuneApp, 7);
+        s.keys(&[Key::Enter]);
+    }),
+    ("r19-stopped", |s| {
+        s.open(Id::Code, 1);
+        s.caret("let h = s.habits[i", true);
+        s.type_text(" + 1");
+        s.keys(&[Key::Command('R')]);
+        s.tap(100, 150);
+    }),
+    ("r20-launcher", |s| {
+        s.home();
+        s.type_text("ha");
+    }),
+    ("r21-habits", |s| {
+        s.open(Id::RuneApp, 1);
+        s.keys(&[Key::Down, Key::Down]);
+    }),
+    ("r22-habits-menu", |s| {
+        s.open(Id::RuneApp, 1);
+        s.keys(&[Key::Down, Key::Down, Key::Menu]);
+    }),
+    ("r23-app-page", |s| {
+        s.touch_mode();
+        s.open(Id::AppPage, 4);
+    }),
+    ("r24-received", |s| {
+        s.sys.rune.receive();
+        s.open(Id::Received, 0);
+    }),
 ];
 
 impl Stage {
@@ -457,6 +564,35 @@ impl<S: System> Stage<S> {
         self.now += 40;
         self.shell.touch(&mut self.sys, &[], self.now);
         self.settle();
+    }
+}
+
+impl Stage {
+    /// Opens a new program made of `parts` in the editor.
+    fn write(&mut self, name: &str, parts: &[&str]) {
+        let id = crate::services::Programs::create_program(&mut self.sys, name, "").unwrap_or(0);
+        self.open(Id::Code, id);
+        for p in parts {
+            crate::services::Programs::workshop(&mut self.sys, &mut |w| _ = w.ed.insert(p));
+        }
+        self.settle();
+    }
+
+    /// Puts the caret before `what` in the program, or behind it.
+    fn caret(&mut self, what: &str, behind: bool) {
+        crate::services::Programs::workshop(&mut self.sys, &mut |w| {
+            let text = w.ed.text();
+            let at = (0..text.len()).find(|i| text.is_at(*i, what));
+            let at = at.unwrap_or(0) + if behind { what.len() } else { 0 };
+            w.ed.select(at..at);
+        });
+        self.settle();
+    }
+
+    /// A page of the reference.
+    fn page(&mut self, name: &str) {
+        let id = crate::workshop::reference().named(name).map_or(0, |e| e.id.0);
+        self.open(Id::RefPage, id.into());
     }
 }
 

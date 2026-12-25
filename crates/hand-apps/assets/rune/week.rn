@@ -1,0 +1,13 @@
+// Week: how full are the next days?
+pub fn main() {
+    let day = clock::today();
+    let all = 0;
+    for d in day..day + 4 {
+        let n = calendar::day(d)?.len();
+        let name = clock::date(d);
+        println!("{name}: {n}");
+        all += n;
+    }
+    println!("{all} in four days");
+    Ok(())
+}

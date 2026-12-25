@@ -11,6 +11,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod bench;
 mod calc;
 pub mod fake;
 pub mod scenes;
@@ -19,8 +20,9 @@ mod screens;
 pub mod services;
 pub mod shell;
 pub mod strings;
+pub mod workshop;
 
 pub use screen::{Cx, Message, Nav, Notice, Question, Resume, Screen};
-pub use screens::Id;
+pub use screens::{Id, MapForRune};
 pub use services::System;
 pub use shell::Shell;

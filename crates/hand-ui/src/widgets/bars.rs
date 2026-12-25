@@ -88,8 +88,8 @@ impl<'a> Ui<'a> {
         let h = layout::TITLE_BAR;
         let bar = Rect::new(0, 0, screen::WIDTH, h);
         self.c.fill(bar, Ink::White);
-        let status = self.status;
-        let left = draw_status(&mut self.c, screen::WIDTH - 4, 5, status, Ink::Black);
+        let status = Status { sign: self.sign.or(self.status.sign), ..*self.status };
+        let left = draw_status(&mut self.c, screen::WIDTH - 4, 5, &status, Ink::Black);
         let extra = 16 + if back { 12 } else { 0 };
         let room = left - 6 - extra;
         let (head, cut) = UI_BOLD.fit(name, room);

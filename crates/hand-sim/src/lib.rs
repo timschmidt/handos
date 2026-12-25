@@ -8,6 +8,7 @@ pub mod flash;
 pub mod machine;
 pub mod neighbours;
 pub mod pty;
+pub mod rune;
 pub mod script;
 pub mod ssh;
 pub mod village;

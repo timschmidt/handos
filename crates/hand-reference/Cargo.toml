@@ -1,0 +1,17 @@
+[package]
+name = "hand-reference"
+description = "The reference on the device: the Rune language, its standard functions and those of HandOS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+hand-books = { path = "../hand-books" }
+
+[dev-dependencies]
+hand-ui = { path = "../hand-ui" }
+
+[lints]
+workspace = true

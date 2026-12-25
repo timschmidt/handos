@@ -4,7 +4,7 @@
 //! is drawn first and receives no events.
 
 use super::controls::{Button, StripKey};
-use crate::font::{HEAD, SMALL, UI, UI_BOLD};
+use crate::font::{HEAD, SMALL, TERM6, TERM8, UI, UI_BOLD};
 use crate::geom::{Point, Rect};
 use crate::image::{Image, icons};
 use crate::keys::{Key, Mode, Press};
@@ -324,6 +324,21 @@ pub enum Symbol {
     Close,
 }
 
+/// The state of the sheet of signs for code: the marked one, once an arrow
+/// was used.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Signs(Option<(usize, usize)>);
+
+/// What came out of [`Ui::signs`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Sign {
+    /// The sign of this letter; the sheet closes.
+    Letter(char),
+    /// The strip below was touched, which belongs to the screen.
+    Strip,
+    Close,
+}
+
 const SIGNS: [&str; 3] = ["=%&<>[]{}|", "~`\\^€£°§•©", "→←↑↓…–«»¿¡"];
 const LETTERS: [&str; 3] = ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"];
 
@@ -389,6 +404,64 @@ impl Ui<'_> {
         if out.is_none() && (down || self.touched(away).clicked) {
             self.take();
             out = Some(Symbol::Close);
+        }
+        out
+    }
+
+    /// The signs of code over the lower half, down to the strip. `sign` gives
+    /// what a letter types; a line feed is shown as an arrow.
+    pub fn signs(&mut self, st: &mut Signs, sign: impl Fn(char) -> Option<&'static str>) -> Option<Sign> {
+        let screen = self.screen();
+        let (left, top, bar) = ((screen.w - 240) / 2, screen.h - 156, self.bar_top());
+        let letter = |(r, i): (usize, usize)| LETTERS.get(r).and_then(|l| nth(l, i)).map(|c| c.to_ascii_lowercase());
+        self.set_mode(Mode::Text);
+        let mut out = None;
+        if let Some(p) = self.press() {
+            self.take();
+            let (r, i) = st.0.unwrap_or_default();
+            let go = |r: usize, i: usize| Some((r, i.min(LETTERS[r].len() - 1)));
+            match p.key {
+                Key::Up => st.0 = go(r.saturating_sub(1), i),
+                Key::Down => st.0 = go((r + 1).min(2), i),
+                Key::Left => st.0 = go(r, i.saturating_sub(1)),
+                Key::Right => st.0 = go(r, i + 1),
+                Key::Enter => out = st.0.and_then(letter).map(Sign::Letter),
+                Key::Char(c) | Key::Sign(c) if c.is_ascii_alphabetic() => {
+                    out = Some(Sign::Letter(c.to_ascii_lowercase()));
+                }
+                Key::Backspace | Key::Symbols | Key::Menu => out = Some(Sign::Close),
+                _ => {}
+            }
+        }
+        self.c.fill(Rect::new(0, top, screen.w, bar - top), Ink::White);
+        self.c.fill(Rect::new(0, top, screen.w, 2), Ink::Black);
+        for (r, line) in LETTERS.iter().enumerate() {
+            for (i, key) in line.chars().enumerate() {
+                let b = Rect::new(left + 24 * i as i32 + 1, top + 6 + 38 * r as i32, 22, 35);
+                let hit = self.touched(b.inset(-1));
+                let on = hit.lit || st.0 == Some((r, i));
+                let (ink, paper) = if on { (Ink::White, Ink::Black) } else { (Ink::Black, Ink::White) };
+                self.c.card(b, 3, 1, Ink::Black, paper);
+                match sign(key.to_ascii_lowercase()).unwrap_or("") {
+                    "\n" => self.c.text_centre(b.x + 11, b.y + 8, "⏎", &UI_BOLD, ink),
+                    s if s.len() == 2 => _ = self.c.text(b.x + 5, b.y + 5, s, &TERM6, ink),
+                    s => _ = self.c.text(b.x + 7, b.y + 5, s, &TERM8, ink),
+                }
+                self.c.text_centre(b.x + 11, b.y + 25, key.encode_utf8(&mut [0; 4]), &SMALL, ink);
+                if hit.clicked {
+                    out = Some(Sign::Letter(key.to_ascii_lowercase()));
+                }
+            }
+        }
+        let strip = Rect::new(0, bar, screen.w, screen.h - bar);
+        if out.is_none() && matches!(self.gesture(strip), Some(Gesture::Tap(_) | Gesture::Hold(_))) {
+            return Some(Sign::Strip);
+        }
+        let sheet = Rect::new(0, top, screen.w, bar - top);
+        let down = matches!(self.gesture(sheet), Some(Gesture::Drop { swipe: Some(Dir::Down), .. }));
+        if out.is_none() && (down || self.touched(Rect::new(0, 0, screen.w, top)).clicked) {
+            self.take();
+            out = Some(Sign::Close);
         }
         out
     }

@@ -1,0 +1,39 @@
+# Frequent mistakes
+Words: error, problem, help, debug, missing, wrong, message
+
+What the messages mean:
+
+- *No local variable* or *Missing item*: a name is misspelt, or a `let` is missing. Capital letters count.
+- *Missing instance function*: this kind of value has no such method. `dbg!(x)` shows what `x` really is. Often it is still an [Option](option) and must be unpacked first.
+- *Expected number type, but found f64*: whole numbers and decimals do not mix. Write `n as f64`, see [Numbers](numbers).
+- *Unsupported binary operation ADD on Option*: the value is still packed in an [Option](option). With `String` in it: join texts with a [template](text), not with `+`.
+- *Missing index* or *Missing field*: the place or key is not there. Use `get`, see [Lists](vectors) and [Objects](objects).
+- *Missing protocol function DISPLAY_FMT*: `{}` shows numbers and texts only. Write `{:?}` for lists, objects and options.
+- *Wrong number of arguments*: look at the function's page.
+- *Numerical overflow*, *Numerical underflow* or *Division by zero*: often `list.len() - 1` with an empty list; see [Numbers](numbers).
+
+When there is no message:
+
+- *Nothing happens* in an `async` function: `.await` is missing.
+- *The function gives nothing back*, that is `()`: there is a `;` behind its last line.
+- *Both lists changed*: they are the same list, see [Variables](variables). It is the same with texts.
+- *The condition never fits*: only `true` counts, not `1` or a full list.
+- *The button does nothing*: `view` works with a value that is not in the state. Keep it in `s`.
+- *The app stops after a change*: the saved state is from the old version, see [When the state changes](app-state).
+
+## Find a mistake
+Put `dbg!(value);` before the line that fails; it prints the value to Output. Try a small piece in a script with `main`. Make one change at a time.
+
+```rune main
+let list = ["Ash"];
+let first = list.get(0);
+println!("{first:?}");
+println!(
+    "{}", first.unwrap_or("none"),
+);
+```
+```output
+Some("Ash")
+Ash
+```
+See: errors, start

@@ -1,12 +1,13 @@
-//! `02-launcher`: every app, four in a row.
+//! `02-launcher` and `r20-launcher`: every app, four in a row. Programs in
+//! Rune stand behind the others, in the order in which they were made.
 
 use super::Id;
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
-use crate::services::{Link, Part};
+use crate::services::{Icon, Link, Part};
 use core::ops::Deref;
 use hand_ui::font::{SMALL, SMALL_BOLD};
 use hand_ui::tokens::layout::{LAUNCHER_CELL_H as CELL_H, LAUNCHER_CELL_W as CELL_W};
-use hand_ui::{Button, CONTENT, Dir, Image, Ink, Key, Menu, Mode, Rect, Str, Ui, draw_scrollbar, icons, text};
+use hand_ui::{Button, CONTENT, Canvas, Dir, Image, Ink, Key, Menu, Mode, Rect, Str, Ui, draw_scrollbar, icons, text};
 
 /// An app: its picture, its category (an index into `Strings::categories`),
 /// its first screen if it is built, and the part it cannot do without.
@@ -22,7 +23,7 @@ const fn app(icon: &'static Image, category: usize, screen: Option<Id>, needs: O
 }
 
 /// In the order of `Strings::apps`.
-static APPS: [App; 19] = [
+static APPS: [App; 20] = [
     app(&icons::APP_CALENDAR, 1, Some(Id::Calendar), None),
     app(&icons::APP_CONTACTS, 1, Some(Id::Contacts), None),
     app(&icons::APP_TASKS, 1, Some(Id::Tasks), None),
@@ -43,13 +44,22 @@ static APPS: [App; 19] = [
     app(&icons::APP_SCOPE, 3, Some(Id::Sensors), None),
     // The place for hand-games: give it a screen in `screens!`.
     app(&icons::APP_GAMES, 4, None, None),
+    app(&icons::APP_RUNE, 3, Some(Id::Projects), None),
 ];
 
+/// Numbers of apps from here on are programs in Rune: this and their id.
+const PROGRAM: usize = 1000;
+/// The most that the launcher shows.
+const SHOWN: usize = 64;
+
 /// The app that a screen belongs to; none for the system's own.
-pub fn app_of(id: Id) -> Option<usize> {
+pub fn app_of(id: Id, arg: u32) -> Option<usize> {
     #[allow(clippy::enum_glob_use)]
     use Id::*;
     let first = match id {
+        RuneApp | Stopped => return Some(PROGRAM + arg as usize),
+        NewProject | RenameProject | Versions | Code | GoTo | Output | Console | Reference | RefModule | RefPage
+        | AddApp | PickIcon | IconEdit | AppPage | AppAccess | Received => Projects,
         EventEdit => Calendar,
         ContactCard | ContactEdit => Contacts,
         TaskEdit => Tasks,
@@ -67,13 +77,41 @@ pub fn app_of(id: Id) -> Option<usize> {
     APPS.iter().position(|a| a.screen == Some(first))
 }
 
-pub fn icon(app: usize) -> &'static Image {
-    APPS.get(app).map_or(&icons::APP_APPS, |a| a.icon)
+/// The id of an app that is a program in Rune.
+pub fn program(app: usize) -> Option<u32> {
+    app.checked_sub(PROGRAM).map(|id| id as u32)
+}
+
+/// Its picture, 32 by 32.
+pub fn draw_icon(c: &mut Canvas<'_>, cx: &Cx<'_>, app: usize, x: i32, y: i32, ink: Ink) {
+    if let Some(id) = program(app) {
+        draw_tile(c, x, y, cx.sys.program_by(id).and_then(|p| p.icon).as_ref(), ink);
+    } else {
+        c.image(x, y, APPS.get(app).map_or(&icons::APP_APPS, |a| a.icon), ink);
+    }
+}
+
+/// The picture of a program: its own, or the tile with the diamond.
+pub fn draw_tile(c: &mut Canvas<'_>, x: i32, y: i32, icon: Option<&Icon>, ink: Ink) {
+    match icon {
+        Some(im) => crate::workshop::draw_icon(c, x, y, im, ink),
+        None => c.image(x, y, &icons::APP_RUNEAPP, ink),
+    }
+}
+
+pub fn name(cx: &Cx<'_>, app: usize) -> Str<24> {
+    match program(app) {
+        Some(id) => cx.sys.program_by(id).map_or(Str::new(), |p| p.name),
+        None => cx.s.apps.get(app).copied().unwrap_or("").into(),
+    }
 }
 
 /// The app's first screen.
-pub fn screen(app: usize) -> Option<Id> {
-    APPS.get(app).and_then(|a| a.screen)
+pub fn screen(app: usize) -> Option<(Id, u32)> {
+    match program(app) {
+        Some(id) => Some((Id::RuneApp, id)),
+        None => APPS.get(app).and_then(|a| a.screen).map(|id| (id, 0)),
+    }
 }
 
 /// Rows that fit.
@@ -120,7 +158,7 @@ fn starts_with(name: &str, start: &str) -> bool {
 #[derive(Default)]
 pub struct Launcher {
     category: usize,
-    /// The app that had the focus, as an index into [`APPS`].
+    /// The app that had the focus.
     last: usize,
     /// The first row shown, and whether an app has the focus.
     top: usize,
@@ -129,13 +167,21 @@ pub struct Launcher {
 }
 
 impl Launcher {
-    fn shown(&self, cx: &Cx<'_>) -> [Option<usize>; APPS.len()] {
-        let mut out = [None; APPS.len()];
-        let fits =
-            |a: &App| (self.category == 0 || a.category == self.category) && a.needs.is_none_or(|p| cx.sys.has(p));
-        for (slot, (i, _)) in out.iter_mut().zip(APPS.iter().enumerate().filter(|(_, a)| fits(a))) {
+    fn shown(&self, cx: &Cx<'_>) -> [Option<usize>; SHOWN] {
+        let mut out = [None; SHOWN];
+        let is_in = |c: usize| self.category == 0 || c == self.category;
+        let built_in = APPS.iter().enumerate();
+        let built_in =
+            built_in.filter(|(_, a)| is_in(a.category) && a.needs.is_none_or(|p| cx.sys.has(p))).map(|(i, _)| i);
+        let programs = (0..cx.sys.programs()).filter_map(|i| cx.sys.program(i));
+        let programs = programs.filter(|p| p.in_launcher && is_in(p.category.into())).map(|p| PROGRAM + p.id as usize);
+        let mut count = 0;
+        for (slot, i) in out.iter_mut().zip(built_in.chain(programs)) {
             *slot = Some(i);
+            count += 1;
         }
+        // The list of programs changes its order with every change of one.
+        out[..count].sort_unstable();
         out
     }
 
@@ -158,11 +204,10 @@ impl Screen for Launcher {
         ui.title(cx.s.home);
         let mut nav = Nav::Stay;
         let shown = self.shown(cx);
-        let name = |i: usize| cx.s.apps.get(i).copied().unwrap_or("");
-        let nth = |k: usize| shown.get(k).copied().flatten().map_or("", name);
-        let mut jump = ui.typed().and_then(|c| self.look_up.letter(c, ui.now, shown.len(), nth));
-        // More apps than fit: rows scroll when an arrow leaves the last one.
         let count = shown.iter().flatten().count();
+        let nth = |k: usize| shown.get(k).copied().flatten().map_or(Str::new(), |i| name(cx, i));
+        let mut jump = ui.typed().and_then(|c| self.look_up.letter(c, ui.now, count, nth));
+        // More apps than fit: rows scroll when an arrow leaves the last one.
         let rows = count.div_ceil(4);
         let at = shown.iter().position(|i| *i == Some(self.last)).unwrap_or(0);
         if self.on_app && at / 4 + 1 < rows && ui.key(Key::Down) {
@@ -183,7 +228,6 @@ impl Screen for Launcher {
         self.top = self.top.min(rows.saturating_sub(ROWS));
         self.on_app = false;
         for (k, i) in shown.iter().flatten().enumerate() {
-            let Some(app) = APPS.get(*i) else { continue };
             if !(self.top..self.top + ROWS).contains(&(k / 4)) {
                 continue;
             }
@@ -203,17 +247,23 @@ impl Screen for Launcher {
             if hit.lit {
                 ui.c.round(Rect::new(x + 2, y + 2, 56, 62), 5, Ink::Black);
             }
-            ui.c.image(x + 14, y + 8, app.icon, ink);
-            ui.c.text_centre(x + 30, y + 48, name(*i), &SMALL, ink);
-            if app.screen == Some(Id::Messages) && cx.sys.unread() > 0 {
+            draw_icon(&mut ui.c, cx, *i, x + 14, y + 8, ink);
+            let label = name(cx, *i);
+            if SMALL.width(&label) <= CELL_W - 4 {
+                ui.c.text_centre(x + 30, y + 48, &label, &SMALL, ink);
+            } else {
+                ui.c.text_fit(x + 4, y + 48, CELL_W - 8, &label, &SMALL, ink);
+            }
+            let first = screen(*i);
+            if first == Some((Id::Messages, 0)) && cx.sys.unread() > 0 {
                 badge(ui, x, y, cx.sys.unread());
             }
             if hit.clicked {
                 self.last = *i;
-                match app.screen {
+                match first {
                     // An open shell is what one wants to go back to.
-                    Some(Id::Hosts) if cx.sys.link() == Link::Open => nav = Nav::Go(Id::Terminal, 0),
-                    Some(id) => nav = Nav::Go(id, 0),
+                    Some((Id::Hosts, _)) if cx.sys.link() == Link::Open => nav = Nav::Go(Id::Terminal, 0),
+                    Some((id, arg)) => nav = Nav::Go(id, arg),
                     None => cx.toast(cx.s.not_yet),
                 }
             }

@@ -28,11 +28,22 @@ const INSIDE: &[(&str, &str, &str, &str)] = &[
         "CDLA-Permissive-2.0",
         "crates/hand-net/licenses/roots-CDLA-Permissive-2.0.txt",
     ),
+    ("hand-reference", "Rune documentation", "MIT", "crates/hand-reference/licenses/rune-MIT.txt"),
     ("hand-speech", "CMU Pronouncing Dictionary", "BSD-2-Clause", "crates/hand-speech/data/LICENSE-CMUDICT"),
     ("hand-ui", "DejaVu fonts", "Bitstream-Vera", "crates/hand-ui/assets/LICENSE-DejaVu.txt"),
     ("hand-ui", "Fira Sans", "OFL-1.1", "crates/hand-ui/assets/LICENSE-Fira.txt"),
     ("hand-ui", "Spleen", "BSD-2-Clause", "crates/hand-ui/assets/LICENSE-Spleen.txt"),
 ];
+
+/// The terms of 0BSD, as <https://spdx.org/licenses/0BSD.html> has them.
+const ZERO_BSD: &str = "\
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted.
+
+THE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL \
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, \
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN \
+AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR \
+PERFORMANCE OF THIS SOFTWARE.";
 
 struct Part {
     name: String,
@@ -150,7 +161,9 @@ fn collect(root: &Path) -> anyhow::Result<Vec<Part>> {
             let text = tidy(&fs::read_to_string(root.join(text)).with_context(|| (*text).to_owned())?);
             parts.push(Part { name: (*what).into(), version: String::new(), licence: (*licence).into(), text });
         }
-        if folder.starts_with(root.join("fw")) || folder.starts_with(root.join("crates")) {
+        // Somebody's package that we had to change a little is still theirs.
+        let is_ours = folder.starts_with(root.join("fw")) || folder.starts_with(root.join("crates"));
+        if is_ours && !folder.starts_with(root.join("fw/vendor")) {
             // A licence file in our own package stands for somebody's work.
             let known = |f: &Path| INSIDE.iter().any(|i| root.join(i.3) == f);
             let own = licence_files(folder)?;
@@ -213,9 +226,19 @@ fn licence_files(folder: &Path) -> anyhow::Result<Vec<PathBuf>> {
 
 /// The licence that a package is used under, and its text.
 fn text_of(p: &Value, folder: &Path, spdx: &str, apache: &str, mit: &str) -> anyhow::Result<(String, String)> {
+    // Both count, for example one for the code and one for the tables in it.
+    if spdx.contains(" AND ") {
+        let mut all: Vec<(String, String)> = Vec::new();
+        for part in spdx.split(" AND ") {
+            let part = part.strip_prefix('(').and_then(|p| p.strip_suffix(')')).unwrap_or(part);
+            all.push(text_of(p, folder, part, apache, mit)?);
+        }
+        let (names, texts): (Vec<String>, Vec<String>) = all.into_iter().unzip();
+        return Ok((names.join(" AND "), texts.join("\n\n")));
+    }
     // `A/B` is the old way to write `A OR B`.
     let choice: Vec<&str> = spdx.split(" OR ").flat_map(|s| s.split('/')).map(str::trim).collect();
-    ensure!(!spdx.contains(['(', ')']) && !spdx.contains(" AND "), "decide by hand about the licence {spdx:?}");
+    ensure!(!spdx.contains(['(', ')']), "decide by hand about the licence {spdx:?}");
     if choice.contains(&APACHE) {
         // Section 4(d): a NOTICE file goes with it.
         let mut text = apache.to_owned();
@@ -231,11 +254,24 @@ fn text_of(p: &Value, folder: &Path, spdx: &str, apache: &str, mit: &str) -> any
         .iter()
         .find(|c| ["MIT", "BSD-3-Clause", "BSD-2-Clause", "ISC", "Zlib", "0BSD", "Unicode-3.0"].contains(c))
         .with_context(|| format!("no accepted licence in {spdx:?}"))?;
-    // `LICENSE-MIT` before `LICENSE`, and never the text of another choice.
-    let named = |f: &&PathBuf| f.to_string_lossy().to_uppercase().ends_with(&format!("-{}", licence.to_uppercase()));
+    // `LICENSE-MIT` or `LICENSE-MIT.txt` before `LICENSE`, and never the text
+    // of another choice. Not by the stem: `LICENSE-Unicode-3.0` has a point.
+    let named = |f: &&PathBuf| {
+        let name = f.to_string_lossy().to_uppercase();
+        let name = [".TXT", ".MD"].iter().find_map(|e| name.strip_suffix(e)).unwrap_or(&name);
+        // `LICENSE-UNICODE` is without the version.
+        let family = licence.strip_suffix("-3.0").unwrap_or(licence);
+        [licence, family].iter().any(|l| name.ends_with(&format!("-{}", l.to_uppercase())))
+    };
     let plain = |f: &&PathBuf| f.file_stem().is_some_and(|s| ["LICENSE", "LICENCE", "COPYING"].iter().any(|n| s == *n));
     if let Some(f) = files.iter().find(named).or_else(|| files.iter().find(plain)) {
         return Ok((licence.into(), tidy(&fs::read_to_string(f)?)));
+    }
+    // It asks for no notice, so the terms and where it comes from are enough.
+    if licence == "0BSD" {
+        let from = |key: &str| p[key].as_str().unwrap_or("").trim_end_matches(".git");
+        let whose = format!("Copyright: the authors of {} {}", from("name"), from("repository"));
+        return Ok((licence.into(), format!("{}\n\n{ZERO_BSD}", whose.trim_end())));
     }
     ensure!(licence == "MIT", "it has no licence file");
     // Some packages name the licence and forget the text. The authors stand in
@@ -302,11 +338,16 @@ mod tests {
 
     #[test]
     fn a_missing_text_is_written_without_addresses() {
-        let p = serde_json::json!({ "authors": ["A Person <a@example.org>", "B"] });
+        let p = serde_json::json!({ "name": "x", "authors": ["A Person <a@example.org>", "B"] });
         let empty = std::env::temp_dir().join(format!("handos-licences-{}", std::process::id()));
         fs::create_dir_all(&empty).unwrap();
         let mit = include_str!("../../LICENSE-MIT");
         let got = text_of(&p, &empty, "MIT", "", mit);
+        let bare = text_of(&p, &empty, "0BSD", "", mit);
+        fs::write(empty.join("LICENSE-0BSD.txt"), "Zero").unwrap();
+        let zero = text_of(&p, &empty, "0BSD", "", mit);
+        fs::write(empty.join("LICENSE-UNICODE"), "Tables").unwrap();
+        let two = text_of(&p, &empty, "(MIT OR Apache-2.0) AND Unicode-3.0", "Code", mit);
         let none = text_of(&serde_json::json!({}), &empty, "MIT", "", mit);
         let gpl = text_of(&p, &empty, "GPL-3.0-only", "", mit);
         let both = text_of(&p, &empty, "MIT AND GPL-2.0", "", mit);
@@ -314,6 +355,9 @@ mod tests {
         let (licence, text) = got.unwrap();
         assert_eq!(licence, "MIT");
         assert!(text.contains("Copyright (c) A Person, B\n\nPermission is") && !text.contains('@'), "{text}");
+        assert_eq!(bare.unwrap().1, format!("Copyright: the authors of x\n\n{ZERO_BSD}"));
+        assert_eq!(zero.unwrap(), ("0BSD".into(), "Zero".into()));
+        assert_eq!(two.unwrap(), ("Apache-2.0 AND Unicode-3.0".into(), "Code\n\nTables".into()));
         assert!(none.is_err() && gpl.is_err() && both.is_err());
     }
 }

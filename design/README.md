@@ -198,7 +198,7 @@ Screens `r15` to `r24`. In the launcher, Find, the app switcher and Settings a R
 
 - **Adding** (`r15`) takes a name, an icon and a category. The icon comes from the HandOS set, from another app, or from the editor (`r16`). Without one it is the tile with the diamond, `runeapp`.
 - **What it may do** is read from the compiled program. It is asked at the first use (`r17`), named in plain words with what could follow from it, and "Not now" has the focus. The answer is a switch on the app's page (`r23`).
-- **It does not answer** (`r18`): after 5 seconds, with the line it is in. Wait has the focus. Home works at any time without the question.
+- **It does not answer** (`r18`): after 5 seconds, with the line where the busy function begins. Wait has the focus. Home works at any time without the question.
 - **It stopped** (`r19`): the same page as for a built-in app, with the line in place of the bug report. First HandOS's sentence, then Rune's own words, since those can be looked up.
 - **From someone else** (`r24`): it is stored but has not run. The page lists what it can ask for and says what that adds up to, such as "it could tell tides.example.org where you are". HandOS never calls an app safe or checked. Read it has the focus. While such an app is open, the vault, private notes and clipboard are closed, and no PIN is asked for. The title bar belongs to the system in every app, so none can draw a false lock screen. Opening the source and choosing "Make it mine" in the editor's menu lifts this.
 

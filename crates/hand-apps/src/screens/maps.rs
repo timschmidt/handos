@@ -5,6 +5,7 @@ use super::mesh::compass;
 use super::mesh::distance;
 use super::parts::choose;
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
+use crate::services::MapPainter;
 use crate::services::{AreaWish, Fix, LatLon, MapArea, MapView, Part, Pin, Pref, Radio, Satellite, TripKey, World};
 use crate::strings::size;
 use hand_map::geo::{distance_mm, scale_bar};
@@ -136,6 +137,52 @@ impl Window {
             }
         });
     }
+}
+
+/// Draws the maps of programs in Rune, as this app would.
+pub struct ForRune<'a, M: ?Sized>(pub &'a M);
+
+impl<M: crate::services::Maps + ?Sized> MapPainter for ForRune<'_, M> {
+    fn paint(&mut self, c: &mut Canvas<'_>, r: Rect, map: &hand_rune_abi::page::Map<'_>) {
+        let sys = self.0;
+        let world = |p: hand_rune_abi::page::Place| World::new(LatLon { lat: p.lat, lon: p.lon });
+        // Where the program says, where we are, at its last pin, or where the
+        // map was left.
+        let (left, zoom) = sys.map_place();
+        let here = sys.fix().map(|f| World::new(f.at));
+        let at = map.middle.map(world).or(here).or_else(|| map.pins().last().map(|p| world(p.0))).unwrap_or(left);
+        let mut w = Window { at, zoom, pinch: None };
+        if map.zoom > 0 {
+            w.set_zoom(map.zoom.into());
+        }
+        sys.draw_map(&w.view(r), &mut |x, y, bits| c.bitmap(r.x + x, r.y + y, 8, bits));
+        for (t, ink) in [(5, Ink::White), (3, Ink::Black)] {
+            let mut last = None;
+            for p in map.track().map(|p| w.point(r, world(p))) {
+                if let Some(q) = last {
+                    c.line(q, p, t, ink);
+                }
+                last = Some(p);
+            }
+        }
+        for (p, name) in map.pins() {
+            let (x, y) = w.point(r, world(p));
+            draw_pin(c, x, y, name);
+        }
+        if let Some(f) = sys.fix() {
+            let (x, y) = w.point(r, World::new(f.at));
+            draw_me(c, x, y, f.course);
+        }
+        draw_credit(c, r, &sys.map_credit());
+    }
+}
+
+/// Who made the map, in its right lower corner.
+fn draw_credit(c: &mut Canvas<'_>, r: Rect, credit: &str) {
+    let credit = credit.split([',', '(']).next().unwrap_or("").trim_end();
+    let w = SMALL.width(credit) + 8;
+    c.fill(Rect::new(r.right() - w, r.bottom() - 13, w, 13), Ink::White);
+    c.text_right(r.right() - 4, r.bottom() - 10, credit, &SMALL, Ink::Black);
 }
 
 /// A dot, with a tip in the direction of movement.
@@ -286,11 +333,7 @@ impl Screen for Maps {
             });
             draw_scale(&mut ui.c, &self.w);
             // Licence and address are on the page of saved areas.
-            let credit = cx.sys.map_credit();
-            let credit = credit.split([',', '(']).next().unwrap_or("").trim_end();
-            let w = SMALL.width(credit) + 8;
-            ui.c.fill(Rect::new(240 - w, BAR_TOP - 13, w, 13), Ink::White);
-            ui.c.text_right(236, BAR_TOP - 10, credit, &SMALL, Ink::Black);
+            draw_credit(&mut ui.c, CONTENT, &cx.sys.map_credit());
         }
         for (i, (im, by)) in [(&icons::ADD, 1), (&icons::REMOVE, -1)].into_iter().enumerate() {
             if ui.button(Rect::new(206, CONTENT.y + 8 + 32 * i as i32, 28, 28), Button::only(im)) {
