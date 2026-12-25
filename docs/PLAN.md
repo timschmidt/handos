@@ -60,7 +60,7 @@ Order of importance when goals conflict: never lose the owner's data; never tran
 - Display, SD card and LoRa share one SPI bus: SCK 36, MOSI 33, MISO 47; selects 34, 48 and 3. Display DC 35, busy 37.
 - All sensors share one I2C bus: SDA 13, SCL 14.
 - No real-time clock chip and no 32 kHz crystal, so the clock drifts in sleep and is lost without battery.
-- No power button. BOOT is a usable side key; RST is a hard reset.
+- No power button. The schematic has two buttons, BOOT (GPIO0), which we use as the side key, and RST/EN, a hard reset. The maker does not say where RST sits or whether it can be reached with the case closed.
 - USB flashing/console and USB device modes share one port: while the device acts as a card reader, the debug link is gone.
 
 ### Parts and what uses them
