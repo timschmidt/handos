@@ -2,7 +2,7 @@
 //! that find out write here; the interface copies it into its services.
 use crate::{
     charge::Bus,
-    input::{What, send},
+    input::{EVENTS, Event, What, send},
 };
 use core::cell::Cell;
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
@@ -25,19 +25,20 @@ use hand_apps::{
 use hand_board::{
     charger::Phase,
     gauge::{DEADBAND_MA, Gauge},
-    gps::{Clock, ClockSample, Gps, Message, config},
+    gps::{Clock, ClockSample, Gps, Message, Utc, config},
 };
 
 #[derive(Clone, Copy, Default)]
 struct Live {
     battery: Option<Battery>,
     charging: bool,
+    usb: bool,
     clock: Option<ClockSample>,
     card: bool,
 }
 
 static LIVE: Mutex<Cs, Cell<Live>> =
-    Mutex::new(Cell::new(Live { battery: None, charging: false, clock: None, card: false }));
+    Mutex::new(Cell::new(Live { battery: None, charging: false, usb: false, clock: None, card: false }));
 
 fn change(f: impl FnOnce(&mut Live)) {
     LIVE.lock(|l| {
@@ -47,9 +48,14 @@ fn change(f: impl FnOnce(&mut Live)) {
     });
 }
 
-pub fn set_phase(phase: Phase) {
-    // Until charging is allowed this is never true, also on a full battery.
-    change(|l| l.charging = matches!(phase, Phase::Precharge | Phase::Charging));
+/// From the guard of the charger, who must never wait.
+pub fn set_charger(phase: Phase, usb: bool) {
+    change(|l| {
+        // Until charging is allowed this is never true, also on a full battery.
+        l.charging = matches!(phase, Phase::Precharge | Phase::Charging);
+        l.usb = usb;
+    });
+    _ = EVENTS.try_send(Event { at: Instant::now(), what: What::Live });
 }
 
 pub fn set_card(present: bool) {
@@ -63,15 +69,25 @@ pub fn unix() -> Option<i64> {
     Some(us.div_euclid(1_000_000))
 }
 
+/// What the owner has set by hand, UTC. The receiver knows better.
+pub fn set_clock(t: DateTime) {
+    let m = t.moment();
+    let secs = i64::from(m.day) * 86_400 + i64::from(m.minute) * 60;
+    let at_us = Instant::now().as_micros();
+    let utc = Utc { unix_ns: secs * 1_000_000_000 };
+    change(|l| l.clock = Some(ClockSample { utc, at_us, uncertainty_ns: 60_000_000_000 }));
+}
+
 /// Copies what is known into the interface's services. True if the minute
 /// has changed.
 pub fn apply(sys: &mut Fake) -> bool {
     let live = LIVE.lock(Cell::get);
     // Nothing invented: without a reading the battery is empty, not 72 %.
     sys.battery = Battery { charging: live.charging, ..live.battery.unwrap_or_default() };
+    sys.plugged = live.usb;
     sys.card = live.card;
-    // The services cannot say that the time is unknown, so it is the first
-    // minute of 1970, and stands still. There is no time zone yet: UTC.
+    sys.knows_time = live.clock.is_some();
+    // There is no time zone yet: UTC.
     let minutes = unix().unwrap_or(0).div_euclid(60);
     let now = DateTime::at(Moment { day: minutes.div_euclid(1440) as i32, minute: minutes.rem_euclid(1440) as u16 });
     core::mem::replace(&mut sys.now, now) != now

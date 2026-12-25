@@ -1,10 +1,47 @@
-//! Packs the design packet's screens into one file: 9,600 bytes each, one bit
-//! per pixel, leftmost pixel in the top bit, 1 is white. Greys become a
+//! Compares the three files that have to agree about addresses. For the bench
+//! it also packs the design packet's screens into one file: 9,600 bytes each,
+//! one bit per pixel, leftmost pixel in the top bit, 1 is white. Greys become a
 //! checkerboard or the nearer end.
 use std::{env, fs, path::Path};
 
+fn number(s: &str) -> u32 {
+    let s = s.trim();
+    u32::from_str_radix(s.trim_start_matches("0x"), 16).unwrap_or_else(|_| panic!("no number: {s}"))
+}
+
+/// The Rune image is linked for the place of its partition and for its window,
+/// and src/flash.rs maps the partitions at 0x3d000000 plus their offset.
+fn check_addresses() {
+    let dir = env::var("CARGO_MANIFEST_DIR").unwrap();
+    let read = |name: &str| {
+        println!("cargo:rerun-if-changed={name}");
+        fs::read_to_string(Path::new(&dir).join(name)).unwrap()
+    };
+    let table = read("partitions.csv");
+    let part = |name: &str| {
+        let line = table.lines().find(|l| l.starts_with(&format!("{name},"))).unwrap_or_else(|| panic!("no {name}"));
+        let f: Vec<_> = line.split(',').collect();
+        (number(f[3]), number(f[4]))
+    };
+    let link = read("../fw-rune/link.x");
+    let address = |name: &str| {
+        let line =
+            link.lines().find_map(|l| l.strip_prefix(&format!("{name} = "))).unwrap_or_else(|| panic!("no {name}"));
+        number(line.trim_end_matches(';'))
+    };
+    let (rune, _) = part("rune");
+    assert_eq!(address("DATA"), 0x3d00_0000 + rune, "fw-rune/link.x and partitions.csv");
+    assert_eq!(address("CODE"), 0x4300_0000 + rune, "fw-rune/link.x and partitions.csv");
+    // src/flash.rs, src/trial.rs and tools/install.py rely on these.
+    assert_eq!((rune, part("otadata")), (0x81_0000, (0x9000, 0x2000)));
+    assert_eq!((part("ota_0"), part("ota_1")), ((0x1_0000, 0x40_0000), (0x41_0000, 0x40_0000)));
+    println!("cargo:rustc-env=RUNE_RAM={:x}", address("RAM"));
+}
+
 fn main() {
     println!("cargo:rustc-link-arg=-Tlinkall.x");
+    println!("cargo:rerun-if-changed=build.rs");
+    check_addresses();
     if env::var_os("CARGO_FEATURE_LAB").is_none() {
         return;
     }

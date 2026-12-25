@@ -37,10 +37,15 @@ use hand_rune_abi::{
     link::Link,
 };
 
-/// The window. fw-rune/link.x has the same address.
-pub const RAM: usize = 0x3d40_0000;
-const RAM_PAGES: usize = 48;
-const RAM_BYTES: usize = RAM_PAGES * 64 * 1024;
+/// The window, at the end of the PSRAM. The address is that of fw-rune/link.x.
+pub const RAM: usize = match usize::from_str_radix(env!("RUNE_RAM"), 16) {
+    Ok(at) => at,
+    Err(_) => panic!("RUNE_RAM"),
+};
+/// Rune asks for 2 MB of heap. More would leave too little for the services and
+/// for comparing a code.
+const RAM_PAGES: usize = 36;
+pub const RAM_BYTES: usize = RAM_PAGES * 64 * 1024;
 /// More than any header may ask for.
 const STACK: usize = 96 * 1024;
 /// The interface's desk has a ring of its own.
@@ -85,6 +90,8 @@ pub enum State {
 static STATE: Mutex<Cs, Cell<State>> = Mutex::new(Cell::new(State::Off));
 /// The image was looked at since the start, and is good.
 static CHECKED: Mutex<Cs, Cell<bool>> = Mutex::new(Cell::new(false));
+/// The window holds nothing but zeros.
+static CLEAN: AtomicBool = AtomicBool::new(false);
 /// Its thread, for the end.
 static THREAD: AtomicUsize = AtomicUsize::new(0);
 
@@ -97,6 +104,7 @@ pub fn state() -> State {
 }
 
 /// HandOS's end of the link, while Rune is [`State::On`].
+#[cfg(feature = "lab")]
 pub fn link() -> Option<Link<'static>> {
     CURRENT.lock(Cell::get)
 }
@@ -107,25 +115,6 @@ pub fn wake() {
     if let Some(s) = TO_RUNE.try_get() {
         s.give();
     }
-}
-
-/// Before core 1 runs: takes the end of the PSRAM for the window.
-pub fn reserve() {
-    let Some((old, page)) = memory::take_end(RAM_BYTES) else { return };
-    for i in 0..RAM_PAGES {
-        // One address for one place, or the cache would keep it twice.
-        flash::unmap(old + (i << 16));
-        flash::map(RAM + (i << 16), (page + i) as u32, true);
-    }
-}
-
-/// Runs `f` on a very large stack, which is the window as long as Rune was
-/// never started, and waits for it.
-pub fn before_the_first(f: impl FnOnce() + Send + 'static) {
-    assert!(state() == State::Off);
-    // SAFETY: nobody else uses the window yet; a stack's bytes need no value.
-    let stack = unsafe { &mut *(RAM as *mut thread::Stack<{ RAM_BYTES - 64 * 1024 }>) };
-    thread::ThreadSpawner::from_static(stack).with_name("first").with_pinned_to(Cpu::ProCpu).spawn(f).join();
 }
 
 fn file() -> Option<(flash::Area, &'static File)> {
@@ -198,6 +187,7 @@ fn launch(file: &'static File, ring: &'static [AtomicU32]) {
     // SAFETY: the window belongs to Rune, and `end` has made sure that no
     // thread uses it. Both parts are written before they are used.
     let top = unsafe { &mut *(TOP as *mut Top) };
+    CLEAN.store(false, Ordering::Relaxed);
     memory::paint("rune", &mut top.stack);
     top.start = Start {
         version: hand_rune_abi::VERSION,
@@ -241,18 +231,43 @@ pub async fn end() {
         unsafe { threads::schedule_task_deletion(NonNull::new(thread as *mut ()).map(|p| p.cast())) };
         STATE.lock(|s| s.set(State::Off));
     }
+    if CLEAN.load(Ordering::Relaxed) {
+        return;
+    }
     // In parts: 3 MB would hold up core 0 for a tenth of a second.
     for at in (RAM..RAM + RAM_BYTES).step_by(64 * 1024) {
         // SAFETY: the window, which nobody uses now.
         unsafe { core::ptr::write_bytes(at as *mut u8, 0, 64 * 1024) };
         yield_now().await;
     }
+    CLEAN.store(true, Ordering::Relaxed);
 }
 
-/// Whether this is Rune's thread, for the panic handler.
-pub fn is_here() -> bool {
+/// Survives a restart: whether Rune took the device down with it, which can
+/// only happen by a wild access or a full stack.
+#[esp_hal::ram(unstable(rtc_fast, persistent))]
+static mut LAST: u32 = 0;
+const FELL: u32 = 0x5275_6e65;
+static HAS_FALLEN: AtomicBool = AtomicBool::new(false);
+
+/// For the panic handler: was it Rune?
+pub fn note_fall() {
     let thread = THREAD.load(Ordering::Relaxed);
-    thread != 0 && threads::current_task().as_ptr() as usize == thread
+    let here = thread != 0 && threads::current_task().as_ptr() as usize == thread;
+    // SAFETY: nothing else runs any more that would use it.
+    unsafe { (&raw mut LAST).write(if here { FELL } else { 0 }) };
+}
+
+/// Once, before core 1 runs.
+pub fn learn_fall() {
+    // SAFETY: there is only this thread yet.
+    let last = unsafe { (&raw mut LAST).replace(0) };
+    HAS_FALLEN.store(last == FELL, Ordering::Relaxed);
+}
+
+/// The device had to start again because of Rune.
+pub fn fell() -> bool {
+    HAS_FALLEN.load(Ordering::Relaxed)
 }
 
 // What the image may call. Nothing here keeps a lock that the end of the

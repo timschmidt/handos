@@ -1,47 +1,44 @@
 //! Rune apps in the interface: the desk with the editor and the app that
 //! runs, on this side of the link; and a caretaker on core 0 that starts Rune
 //! and puts a new one in the place of a dead one.
-use crate::{memory, rune};
+use crate::{rune, system::System};
 use core::sync::atomic::{AtomicU32, Ordering};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex as Cs, once_lock::OnceLock, signal::Signal};
 use esp_println::println;
-use hand_apps::{
-    bench::Memory,
-    fake::{Fake, rune::Desk},
-    services::{Programs as _, RunState},
-};
-use hand_rune_abi::{host::Phase, link::Link};
+use hand_apps::services::{Programs as _, RunState};
 
 /// The words of the link, which lie in the desk's memory.
-static RING: OnceLock<&'static [AtomicU32]> = OnceLock::new();
+pub static RING: OnceLock<&'static [AtomicU32]> = OnceLock::new();
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 enum Want {
-    /// What the interface has already put into the link is for this one.
-    First,
-    /// The link has to be made again.
-    New,
+    Start,
+    End,
+}
+enum Done {
+    Started(rune::State),
+    Ended,
 }
 static WANT: Signal<Cs, Want> = Signal::new();
-static STARTED: Signal<Cs, rune::State> = Signal::new();
-
-/// 800 KB. Only on a stack that has room for the desk three times.
-pub fn desk() -> Option<&'static mut Desk> {
-    let memory = memory::psram().write(Memory::new());
-    let (desk, ring) = memory::psram().write(Desk::for_rune(memory)?);
-    RING.init(ring).ok()?;
-    Some(desk)
-}
+static DONE: Signal<Cs, Done> = Signal::new();
 
 /// On core 0, where Rune's thread is.
 #[embassy_executor::task]
 pub async fn care() {
     let ring = *RING.get().await;
     loop {
-        let want = WANT.wait().await;
-        let state = rune::start(ring, want == Want::New).await;
-        println!("hand_rune {state:?}");
-        STARTED.signal(state);
+        DONE.signal(match WANT.wait().await {
+            // The interface has made the link, and may have used it already.
+            Want::Start => {
+                let state = rune::start(ring, false).await;
+                println!("hand_rune {state:?}");
+                Done::Started(state)
+            }
+            Want::End => {
+                rune::end().await;
+                Done::Ended
+            }
+        });
     }
 }
 
@@ -72,7 +69,7 @@ impl Apps {
     /// Makes Rune ready before the first app is opened: it needs a second for
     /// itself.
     pub fn prepare(&mut self) {
-        self.ask(Want::First);
+        self.ask(Want::Start);
     }
 
     /// An app runs, or is about to.
@@ -81,36 +78,31 @@ impl Apps {
     }
 
     /// Handles what came from Rune. True if something changed that can be seen.
-    pub fn step(&mut self, sys: &mut Fake, now: u64) -> bool {
-        let started = STARTED.try_take();
-        self.asked &= started.is_none();
-        let mut seen = sys.poll_rune(now);
-        let mut phase = Phase::Idle;
-        sys.stage(&mut |session, _, services, _| {
-            if let Some(state) = started.filter(|s| *s != rune::State::On)
-                && session.phase() != Phase::Dead
-            {
-                session.give_up(services, why(state));
-            }
-            if started.is_some() && session.phase() == Phase::Dead {
-                // Without an image the next app gets a link to nobody, and
-                // then the same answer.
-                let ring = RING.try_get().filter(|_| rune::state() != rune::State::On);
-                if let Some(link) = ring.and_then(|r| Link::create(r)).or_else(rune::link) {
-                    session.buried(services, link);
-                    seen = true;
+    pub fn step(&mut self, sys: &mut System) -> bool {
+        let mut seen = sys.poll_rune();
+        let done = DONE.try_take();
+        self.asked &= done.is_none();
+        match done {
+            Some(Done::Started(rune::State::On)) | None => {}
+            Some(Done::Started(s)) => sys.refuse_rune(why(s)),
+            Some(Done::Ended) => {
+                // This makes the link anew, so there must be no Rune now.
+                if sys.rune_is_dead() {
+                    sys.bury_rune();
                 }
+                seen = true;
+                self.ask(Want::Start);
             }
-            phase = session.phase();
-        });
-        match phase {
-            Phase::Dead => self.ask(Want::New),
-            Phase::Starting if rune::state() != rune::State::On => self.ask(Want::First),
-            _ => {}
         }
-        let active = !matches!(phase, Phase::Idle | Phase::Ended | Phase::Failed);
+        let run = sys.progress().1;
+        if sys.rune_is_dead() {
+            self.ask(Want::End);
+        } else if run == RunState::Starting && rune::state() != rune::State::On {
+            self.ask(Want::Start);
+        }
+        let active = matches!(run, RunState::Starting | RunState::Open);
         if core::mem::replace(&mut self.active, active) || active {
-            rune::COMPILING.store(sys.progress().1 == RunState::Starting, Ordering::Relaxed);
+            rune::COMPILING.store(run == RunState::Starting, Ordering::Relaxed);
         }
         self.tell();
         seen

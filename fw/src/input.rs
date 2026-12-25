@@ -1,6 +1,6 @@
 //! Keys and fingers, from the hardware or from the bench, as one stream of
 //! events for the interface.
-use crate::{charge::Bus, panel};
+use crate::{charge::Bus, panel, restart::How};
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
 use embassy_futures::select::select;
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
@@ -24,6 +24,8 @@ pub enum What {
     Notice(Notice),
     /// Values of [`crate::live`] have changed.
     Live,
+    /// Store everything, then restart.
+    Restart(How),
 }
 
 #[derive(Clone, Copy)]

@@ -222,6 +222,20 @@ name = "bytemuck"
 version = "1.25.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797"
+dependencies = [
+ "bytemuck_derive",
+]
+
+[[package]]
+name = "bytemuck_derive"
+version = "1.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a1f896587b6f2c069c73d2f0913e2d590c3990285cd2f0b6aa02b786b4c679c"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
 
 [[package]]
 name = "byteorder"
@@ -292,6 +306,12 @@ name = "const-default"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b396d1f76d455557e1218ec8066ae14bba60b4b36ecd55577ba979f5db7ecaa"
+
+[[package]]
+name = "const-oid"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "cordyceps"
@@ -561,6 +581,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
  "block-buffer 0.12.3",
+ "const-oid",
  "crypto-common 0.2.2",
  "ctutils",
  "zeroize",
@@ -1485,6 +1506,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-audio"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "hand-stream",
+]
+
+[[package]]
 name = "hand-board"
 version = "0.1.0"
 dependencies = [
@@ -1515,8 +1544,44 @@ name = "hand-fs"
 version = "0.1.0"
 
 [[package]]
+name = "hand-image"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "hand-stream",
+]
+
+[[package]]
 name = "hand-map"
 version = "0.1.0"
+
+[[package]]
+name = "hand-meshcore"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "curve25519-dalek",
+ "ed25519-dalek",
+ "hmac",
+ "sha2",
+ "zeroize",
+]
+
+[[package]]
+name = "hand-net"
+version = "0.1.0"
+dependencies = [
+ "embassy-time",
+ "embedded-io-async 0.7.0",
+ "embedded-nal-async",
+ "embedded-storage-async",
+ "hand-books",
+ "hand-map",
+ "hand-update",
+ "hand-vault",
+ "sha2",
+ "zeroize",
+]
 
 [[package]]
 name = "hand-otp"
@@ -1536,6 +1601,10 @@ dependencies = [
  "hand-map",
  "zeroize",
 ]
+
+[[package]]
+name = "hand-recorder"
+version = "0.1.0"
 
 [[package]]
 name = "hand-reference"
@@ -1567,6 +1636,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-settings"
+version = "0.1.0"
+
+[[package]]
 name = "hand-ssh"
 version = "0.1.0"
 dependencies = [
@@ -1588,6 +1661,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-stream"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
+name = "hand-system"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "embassy-sync 0.8.0",
+ "embassy-time",
+ "embedded-io-async 0.7.0",
+ "embedded-nal-async",
+ "embedded-storage-async",
+ "hand-apps",
+ "hand-audio",
+ "hand-books",
+ "hand-fs",
+ "hand-image",
+ "hand-map",
+ "hand-meshcore",
+ "hand-net",
+ "hand-otp",
+ "hand-pim",
+ "hand-recorder",
+ "hand-rune-abi",
+ "hand-settings",
+ "hand-ssh",
+ "hand-stream",
+ "hand-tags",
+ "hand-term",
+ "hand-ui",
+ "hand-vault",
+ "log",
+ "zeroize",
+]
+
+[[package]]
+name = "hand-tags"
+version = "0.1.0"
+dependencies = [
+ "hand-audio",
+]
+
+[[package]]
 name = "hand-term"
 version = "0.1.0"
 dependencies = [
@@ -1596,8 +1716,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-trial"
+version = "0.1.0"
+dependencies = [
+ "embedded-storage-async",
+ "hand-update",
+]
+
+[[package]]
 name = "hand-ui"
 version = "0.1.0"
+
+[[package]]
+name = "hand-update"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "embedded-storage-async",
+ "sha2",
+]
 
 [[package]]
 name = "hand-vault"
@@ -1642,15 +1779,20 @@ dependencies = [
  "hand-board",
  "hand-fs",
  "hand-map",
+ "hand-meshcore",
+ "hand-pim",
  "hand-rns",
  "hand-rune-abi",
  "hand-ssh",
+ "hand-system",
  "hand-term",
+ "hand-trial",
  "hand-ui",
  "hand-vault",
  "heapless",
  "ml-kem",
  "png",
+ "sha2",
  "static_cell",
  "uc8253",
  "x25519-dalek",

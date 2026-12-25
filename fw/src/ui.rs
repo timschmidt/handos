@@ -1,11 +1,15 @@
 //! The interface: `hand-apps` on core 1, drawing into a picture of its own.
 //!
-//! Its data are still the design packet's inventions, except where
-//! [`crate::live`] knows better.
+//! What stands behind the screens is [`crate::system`], which works here
+//! too, a short piece at a time, while nobody moves anything.
 use crate::{
-    apps::{self, Apps},
+    apps::Apps,
+    charge::Guarded,
     input::{EVENTS, Event, What},
-    live, memory, panel, rune,
+    live, memory, panel,
+    restart::{self, How},
+    rune,
+    system::{self, System},
 };
 use core::{
     cell::Cell,
@@ -18,17 +22,15 @@ use embassy_sync::{
 };
 use embassy_time::{Duration, Instant, Timer};
 use esp_println::println;
-use hand_apps::{
-    Notice, Shell,
-    fake::Fake,
-    services::{Action, Pref, Settings as _},
-};
+use hand_apps::{Notice, Shell, services::Action};
+use hand_pim::{store::Error, zone::Zone};
+use hand_system::Work;
 use hand_ui::{Panel, Point};
 use static_cell::ConstStaticCell;
 use uc8253::Frame;
 
 /// The services and the screens, once there is a place for them.
-static PARTS: Signal<Cs, (&'static mut Fake, &'static mut Shell)> = Signal::new();
+static PARTS: Signal<Cs, (&'static mut System, &'static mut Shell)> = Signal::new();
 static CANVAS: ConstStaticCell<Frame> = ConstStaticCell::new(Frame::white());
 
 /// Counted since the last [`take_stats`].
@@ -39,12 +41,19 @@ pub struct Stats {
     pub draw_max_us: u32,
     /// Handling an event, without drawing.
     pub event_max_us: u32,
+    /// The longest piece of the services' own work.
+    pub work_max_us: u32,
     /// Pictures that followed the one before within [`MOVING`], how long
     /// that took together, and the longest time between two.
     pub moving: u32,
     pub moving_ms: u32,
     pub gap_max_ms: u32,
 }
+
+/// The services want time so often after something happened, and for so long:
+/// what was typed is stored a second later, an app's state after ten.
+const BEAT: Duration = Duration::from_millis(250);
+const BEATS: Duration = Duration::from_secs(15);
 
 /// Two pictures closer together than this belong to one movement.
 const MOVING: Duration = Duration::from_millis(250);
@@ -61,11 +70,13 @@ static STATS: Mutex<Cs, Cell<Stats>> = Mutex::new(Cell::new(Stats {
     draw_sum_us: 0,
     draw_max_us: 0,
     event_max_us: 0,
+    work_max_us: 0,
     moving: 0,
     moving_ms: 0,
     gap_max_ms: 0,
 }));
 static DRAWING: AtomicBool = AtomicBool::new(false);
+static DRAWN: AtomicBool = AtomicBool::new(false);
 /// When the last finger or key came, in milliseconds since the start.
 static INPUT: AtomicU32 = AtomicU32::new(0);
 /// The screen that is open, for the bench.
@@ -76,6 +87,11 @@ static OPEN: Mutex<Cs, Cell<(hand_apps::Id, Option<hand_apps::Id>)>> =
 /// the PSRAM alone.
 pub fn wants_all() -> bool {
     DRAWING.load(Ordering::Relaxed)
+}
+
+/// The panel has taken a picture of the interface.
+pub fn has_drawn() -> bool {
+    DRAWN.load(Ordering::Relaxed)
 }
 
 /// Somebody moves something, so the next picture is due soon.
@@ -101,18 +117,15 @@ fn change(f: impl FnOnce(&mut Stats)) {
 }
 
 /// Makes the services and the screens. They are built on the stack and then
-/// moved to their places, so this needs one of some 1.5 MB.
-pub fn build() {
-    let sys = memory::psram().write(Fake::new());
-    sys.rune.desk = apps::desk();
-    // Nobody can unlock what locked itself while the owner looks elsewhere.
-    sys.set_pref(Pref::LockAfter, 3);
-    // Invented radios would be the worst invention.
-    (sys.wifi, sys.mesh) = (false, false);
-    live::apply(sys);
-    sys.started = 40;
-    let shell = memory::psram().write(Shell::new(sys, Instant::now().as_millis()));
-    PARTS.signal((sys, shell));
+/// moved to their places, so this needs one of some 3 MB. The interface may
+/// ask for memory at once, so it starts when that stack is gone again.
+pub fn build(guarded: Guarded) {
+    PARTS.signal(memory::with_huge_stack(guarded, || {
+        let sys = memory::place(system::start);
+        live::apply(&mut sys.rest);
+        let shell = memory::place(|| Shell::new(sys, Instant::now().as_millis()));
+        (sys, shell)
+    }));
 }
 
 #[embassy_executor::task]
@@ -124,6 +137,9 @@ pub async fn run() {
     apps.prepare();
     let mut since = None;
     let mut last = Instant::MIN;
+    // When the services want to go on, and when something last happened.
+    let mut work = Instant::now();
+    let mut touched = Instant::now();
     loop {
         if shell.take_dirty() {
             let start = Instant::now();
@@ -149,8 +165,17 @@ pub async fn run() {
             OPEN.lock(|o| o.set(now));
             // One picture ahead of the panel is enough.
             panel::TAKEN.wait().await;
+            DRAWN.store(true, Ordering::Relaxed);
         }
-        let mut due = shell.due().map_or(Instant::MAX, Instant::from_millis);
+        if sys.code_waits() {
+            // The picture that says "One moment" is on its way.
+            let start = Instant::now();
+            sys.check_code(system::blocks());
+            println!("hand_code ms={}", start.elapsed().as_millis());
+            shell.notify(sys, Notice::Changed, ms());
+            continue;
+        }
+        let mut due = shell.due().map_or(Instant::MAX, Instant::from_millis).min(work);
         if apps.is_active() {
             // Somebody has to notice when it does not answer.
             due = due.min(Instant::now() + Duration::from_millis(500));
@@ -160,6 +185,10 @@ pub async fn run() {
             _ => None,
         };
         let start = Instant::now();
+        sys.set_time(live::unix().unwrap_or(0), Zone::Floating, start.as_millis());
+        if event.is_some() {
+            touched = start;
+        }
         let mut waiting = event;
         while let Some(e) = waiting {
             // What came while we were drawing belongs into the same picture.
@@ -170,16 +199,57 @@ pub async fn run() {
                 since.get_or_insert(e.at);
                 continue;
             }
+            if let What::Restart(how) = e.what {
+                restart(shell, sys, how, ms()).await;
+                continue;
+            }
             handle(shell, sys, e, &mut since);
         }
         if shell.due().is_some_and(|d| d <= ms()) {
             shell.tick(sys, ms());
         }
-        if apps.step(sys, ms()) {
+        if apps.step(sys) {
             shell.notify(sys, Notice::Changed, ms());
         }
-        serve(sys).await;
+        if let Some(n) = news(sys) {
+            shell.notify(sys, n, ms());
+        }
+        work = serve_stores(shell, sys, touched);
+        serve(shell, sys).await;
         change(|s| s.event_max_us = s.event_max_us.max(start.elapsed().as_micros() as u32));
+    }
+}
+
+/// What the services have to say.
+fn news(sys: &mut System) -> Option<Notice> {
+    if let Some(e) = sys.organiser.problem() {
+        println!("hand_error records {e:?}");
+        return Some(Notice::NotSaved { full: matches!(e, Error::Full(_)) });
+    }
+    if sys.not_kept() {
+        return Some(Notice::NotSaved { full: false });
+    }
+    sys.organiser.rings().then_some(Notice::Alarm)
+}
+
+/// One piece of the services' own work, unless somebody moves something:
+/// erasing a sector stops everything for 46 ms. Returns when to come again.
+fn serve_stores(shell: &mut Shell, sys: &mut System, touched: Instant) -> Instant {
+    let now = Instant::now();
+    if is_moving() {
+        return now + BEAT;
+    }
+    let done = sys.work();
+    let us = now.elapsed().as_micros() as u32;
+    change(|s| s.work_max_us = s.work_max_us.max(us));
+    match done {
+        Work::Idle if touched.elapsed() < BEATS => now + BEAT,
+        Work::Idle => Instant::MAX,
+        Work::More => now,
+        Work::Changed => {
+            shell.notify(sys, Notice::Changed, now.as_millis());
+            now
+        }
     }
 }
 
@@ -188,11 +258,12 @@ fn moves(what: What) -> bool {
     matches!(what, What::Touch([Some(_), None]))
 }
 
-fn handle(shell: &mut Shell, sys: &mut Fake, e: Event, since: &mut Option<Instant>) {
+fn handle(shell: &mut Shell, sys: &mut System, e: Event, since: &mut Option<Instant>) {
     let now = e.at.as_millis();
     if matches!(e.what, What::Key(..) | What::Touch(_)) {
         INPUT.store(Instant::now().as_millis() as u32, Ordering::Relaxed);
     }
+    let time = sys.rest.now;
     match e.what {
         What::Key(s, down) => {
             since.get_or_insert(e.at);
@@ -206,20 +277,37 @@ fn handle(shell: &mut Shell, sys: &mut Fake, e: Event, since: &mut Option<Instan
         }
         What::Notice(n) => shell.notify(sys, n, now),
         What::Live => {
-            let minute = live::apply(sys);
+            let minute = live::apply(&mut sys.rest);
             shell.notify(sys, if minute { Notice::Minute } else { Notice::Changed }, now);
+            return;
         }
+        What::Restart(_) => return,
+    }
+    if sys.rest.now != time {
+        live::set_clock(sys.rest.now);
     }
 }
 
 /// Does what the screens have asked the system for, as far as this firmware
 /// can.
-async fn serve(sys: &mut Fake) {
-    live::wish_gps(sys.gps);
-    match sys.action.take() {
+async fn serve(shell: &mut Shell, sys: &mut System) {
+    live::wish_gps(sys.rest.gps);
+    match sys.rest.action.take() {
         Some(Action::Clean) => panel::ORDERS.send(panel::Order::Clean).await,
-        Some(Action::Restart) => esp_hal::system::software_reset(),
+        Some(Action::Restart) => restart(shell, sys, How::Again, Instant::now().as_millis()).await,
+        Some(Action::Install) => restart(shell, sys, How::Install, Instant::now().as_millis()).await,
         Some(other) => println!("hand_todo {other:?}"),
         None => {}
     }
+}
+
+/// Stores what is open and restarts, or tells the owner why not.
+async fn restart(shell: &mut Shell, sys: &mut System, how: How, now: u64) {
+    sys.keep();
+    if let Err(e) = sys.organiser.save() {
+        println!("hand_error records {e:?}");
+    }
+    let why = restart::go(how).await;
+    println!("hand_error {why}");
+    shell.notify(sys, Notice::Refused(why), now);
 }

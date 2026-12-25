@@ -1,11 +1,15 @@
 //! The flash chip and its partitions.
 //!
 //! The second half of the chip, from the partition `rune` to the end, is
-//! mapped for as long as the device runs, at [`WINDOW`] plus its offset. So
-//! reading is copying from memory and stops nobody. Writing and erasing stop
+//! mapped for as long as the device runs, at [`WINDOW`] plus its offset, and
+//! the first page just below the PSRAM. So reading is copying from memory and stops nobody. Writing and erasing stop
 //! both cores until the chip is done, in small steps, and only on a stack in
-//! internal memory: PSRAM cannot be reached meanwhile.
-use core::cell::Cell;
+//! internal memory: PSRAM cannot be reached meanwhile. A thread with another
+//! stack asks [`help`] to do it.
+use core::{
+    cell::Cell,
+    sync::atomic::{AtomicU32, Ordering},
+};
 use embassy_futures::yield_now;
 use embassy_sync::{
     blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
@@ -17,9 +21,11 @@ use embedded_storage_async::nor_flash::{
 use esp_hal::{
     Blocking,
     flash::{Config, Flash, flash_mmu_drom_entries, flash_mmu_entry_offset},
-    peripherals::{FLASH, MMU_TABLE},
+    peripherals::{CPU_CTRL, FLASH, MMU_TABLE},
+    time::Duration,
 };
 use esp_println::println;
+use esp_rtos::CurrentThreadHandle;
 
 pub const SECTOR: u32 = 4096;
 const PAGE: u32 = 64 * 1024;
@@ -27,6 +33,10 @@ const PAGE: u32 = 64 * 1024;
 const WINDOW: u32 = 0x3d00_0000;
 /// What is mapped: `rune` and everything behind it in partitions.csv.
 const MAPPED: core::ops::Range<u32> = 0x81_0000..0x100_0000;
+/// And the first page, for the partitions `otadata` and `lock`. Its place also
+/// makes esp-hal show the PSRAM where we want it: see [`crate::memory::start`].
+const FIRST: core::ops::Range<u32> = 0..PAGE;
+const FIRST_AT: u32 = crate::memory::START as u32 - PAGE;
 /// A page of the chip, which it writes in one go.
 const PIECE: usize = 256;
 
@@ -48,15 +58,32 @@ pub struct Area {
 
 /// HandOS's own type of partition; the subtypes are in partitions.csv.
 const OWN: u8 = 0x40;
+pub const LOCK: [u8; 2] = [OWN, 0];
+/// Which slot starts, for the boot loader. Its number is Espressif's.
+pub const OTADATA: [u8; 2] = [1, 0];
 pub const RUNE: [u8; 2] = [OWN, 1];
-#[cfg(feature = "lab")]
 pub const RECORDS: [u8; 2] = [OWN, 2];
+pub const MESSAGES: [u8; 2] = [OWN, 3];
+pub const SETTINGS: [u8; 2] = [OWN, 4];
+/// Nothing keeps anything there yet.
+#[cfg(feature = "lab")]
+pub const LOG: [u8; 2] = [OWN, 5];
 
 static TABLE: Mutex<Cs, Cell<[Area; 12]>> = Mutex::new(Cell::new([Area { kind: [0; 2], start: 0, len: 0 }; 12]));
 
-/// Reads the partition table and maps the second half of the chip. Before
-/// core 1 runs, on a stack in internal memory.
-pub fn start(flash: FLASH<'static>) {
+/// Where the second firmware slot begins.
+const SLOT_1: u32 = 0x41_0000;
+static RUNNING: AtomicU32 = AtomicU32::new(0);
+
+/// Which slot this firmware was started from: 0 or 1.
+pub fn running() -> u32 {
+    RUNNING.load(Ordering::Relaxed)
+}
+
+/// Reads the partition table and maps the first page. Nothing of ours comes
+/// earlier, so that a bad firmware can still give up: see [`crate::trial`].
+/// Before core 1 runs, on a stack in internal memory.
+pub fn start(flash: FLASH<'static>, _alone: &CPU_CTRL<'static>) {
     let mut flash = match Flash::new(flash, Config::default()) {
         Ok(f) => f,
         Err(e) => return println!("hand_error flash {e:?}"),
@@ -76,45 +103,114 @@ pub fn start(flash: FLASH<'static>) {
         }
     }
     TABLE.lock(|t| t.set(table));
-    for page in MAPPED.step_by(PAGE as usize) {
-        map((WINDOW + page) as usize, page / PAGE, false);
-    }
+    map(FIRST_AT, FIRST.start / PAGE);
     let id = flash.chip_info();
     // The page at the beginning of the data window comes from the slot.
     let slot = flash_mmu_entry_offset(flash_mmu_drom_entries().start).unwrap_or(0);
+    RUNNING.store((slot >= SLOT_1).into(), Ordering::Relaxed);
     println!("hand_flash id={:06x} bytes={} running_from={slot:#x}", id.chip_id, id.capacity);
     if let Ok(mut c) = CHIP.try_lock() {
         *c = Some(Chip { flash, piece: [0; PIECE / 4] });
     }
 }
 
-/// Shows one page of 64 KB of the flash, or of the PSRAM, at an address of
-/// the data bus that nothing uses. The same page appears on the code bus,
-/// 0x600_0000 higher.
-pub fn map(at: usize, page: u32, psram: bool) {
-    let entry = (at - 0x3c00_0000) / PAGE as usize;
-    // SAFETY: a number; nobody has used this address before.
-    MMU_TABLE::regs().entry(entry).write(|w| unsafe {
+/// Maps the second half of the chip. After [`crate::memory::start`], which
+/// needs the end of the address space empty, and before core 1 runs.
+pub fn show(_alone: &CPU_CTRL<'static>) {
+    for page in MAPPED.step_by(PAGE as usize) {
+        map(WINDOW + page, page / PAGE);
+    }
+}
+
+/// Shows one page of 64 KB at an address of the data bus that nobody has used
+/// since the reset: then the cache knows nothing of it. The page appears on
+/// the code bus too, 0x600_0000 higher.
+///
+/// Only at the start. To change a page that was used, the cache would have to
+/// be written back and stopped, and core 1 with it; without that both cores
+/// can stand still for ever.
+fn map(at: u32, page: u32) {
+    let entry = MMU_TABLE::regs().entry((at - 0x3c00_0000) as usize / PAGE as usize);
+    if entry.read().invalid().bit_is_clear() {
+        return println!("hand_error {at:#x} is in use");
+    }
+    // SAFETY: a number.
+    entry.write(|w| unsafe {
         w.paddr().bits(page as u16);
-        w.access_spiram().bit(psram);
+        w.access_spiram().clear_bit();
         w.invalid().clear_bit()
     });
 }
 
-/// Nothing is at this address any more.
-pub fn unmap(at: usize) {
-    MMU_TABLE::regs().entry((at - 0x3c00_0000) / PAGE as usize).write(|w| w.invalid().set_bit());
+/// Where the byte at this offset of the chip can be read.
+fn shown(at: u32) -> usize {
+    (if FIRST.contains(&at) { FIRST_AT + at } else { WINDOW + at }) as usize
 }
 
-/// The partition of this kind, if it lies in the mapped half.
+/// The partition of this kind, if it lies in what is mapped.
 pub fn area(kind: [u8; 2]) -> Option<Area> {
     let a = TABLE.lock(Cell::get).into_iter().find(|a| a.kind == kind)?;
-    let good = a.start >= MAPPED.start
-        && a.len <= MAPPED.end
-        && a.start + a.len <= MAPPED.end
-        && a.start.is_multiple_of(SECTOR)
-        && a.len.is_multiple_of(SECTOR);
+    let inside =
+        |r: core::ops::Range<u32>| a.start >= r.start && a.start.checked_add(a.len).is_some_and(|end| end <= r.end);
+    let good = (inside(FIRST) || inside(MAPPED)) && a.start.is_multiple_of(SECTOR) && a.len.is_multiple_of(SECTOR);
     good.then_some(a)
+}
+
+impl Chip {
+    /// Writes so many words from `piece`, or erases a sector for 0. The
+    /// place must be in one of our partitions, and no code may run from it.
+    fn change(&mut self, at: u32, words: usize) -> Result<(), Error> {
+        // SAFETY: that is asked of the caller.
+        let done = unsafe {
+            if words == 0 { self.flash.erase(at, at + SECTOR) } else { self.flash.write(at, &self.piece[..words]) }
+        };
+        done.map_err(|_| Error::Chip)
+    }
+}
+
+/// What a thread waits for whose stack is in PSRAM.
+#[derive(Clone, Copy)]
+struct Job {
+    chip: *mut Chip,
+    at: u32,
+    words: usize,
+    done: Option<Result<(), Error>>,
+}
+// SAFETY: who asks holds the lock of the chip, and waits.
+unsafe impl Send for Job {}
+static JOB: Mutex<Cs, Cell<Option<Job>>> = Mutex::new(Cell::new(None));
+
+fn on_internal_stack(chip: &mut Chip, at: u32, words: usize) -> Result<(), Error> {
+    let here = 0u8;
+    if (0x3fc8_8000..0x3fd0_0000).contains(&(&raw const here as usize)) {
+        return chip.change(at, words);
+    }
+    JOB.lock(|j| j.set(Some(Job { chip, at, words, done: None })));
+    loop {
+        CurrentThreadHandle::get().delay(Duration::from_millis(1));
+        if let Some(done) = JOB.lock(Cell::get).and_then(|j| j.done) {
+            JOB.lock(|j| j.set(None));
+            return done;
+        }
+    }
+}
+
+/// Changes the flash for a thread that cannot, until `end`. On a stack in
+/// internal memory.
+pub fn help(end: impl Fn() -> bool) {
+    while !end() {
+        match JOB.lock(Cell::get).filter(|j| j.done.is_none()) {
+            Some(j) => {
+                // SAFETY: see `Job`.
+                let done = unsafe { &mut *j.chip }.change(j.at, j.words);
+                JOB.lock(|all| all.set(Some(Job { done: Some(done), ..j })));
+                // A whole store may have to be erased, once. Only work counts:
+                // if the other thread hangs, the dog has to notice.
+                crate::dog::mark();
+            }
+            None => CurrentThreadHandle::get().delay(Duration::from_millis(1)),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,9 +235,14 @@ impl Area {
         self.len
     }
 
+    /// A piece of it.
+    pub fn part(&self, from: u32, len: u32) -> Option<Self> {
+        (from.checked_add(len)? <= self.len).then(|| Self { start: self.start + from, len, ..*self })
+    }
+
     /// Where its first byte is mapped.
     pub fn address(&self) -> usize {
-        (WINDOW + self.start) as usize
+        shown(self.start)
     }
 
     /// Its offset in the chip for `len` bytes at `from`.
@@ -169,7 +270,7 @@ impl ReadNorFlash for Area {
         // Not while somebody writes.
         let _chip = CHIP.lock().await;
         // SAFETY: a mapped place. It changes only under the lock.
-        unsafe { core::ptr::copy_nonoverlapping((WINDOW + at) as *const u8, out.as_mut_ptr(), out.len()) };
+        unsafe { core::ptr::copy_nonoverlapping(shown(at) as *const u8, out.as_mut_ptr(), out.len()) };
         Ok(())
     }
 
@@ -188,9 +289,9 @@ impl NorFlash for Area {
         for sector in (at..at + len).step_by(SECTOR as usize) {
             let mut chip = CHIP.lock().await;
             let chip = chip.as_mut().ok_or(Error::Chip)?;
-            // SAFETY: inside a partition of ours, which nothing borrows:
-            // `read` copies, and rune.rs ends the image before.
-            unsafe { chip.flash.erase(sector, sector + SECTOR) }.map_err(|_| Error::Chip)?;
+            // Inside a partition of ours, which nothing borrows: `read` copies,
+            // and rune.rs ends the image before.
+            on_internal_stack(chip, sector, 0)?;
             yield_now().await;
         }
         Ok(())
@@ -202,12 +303,11 @@ impl NorFlash for Area {
         while !left.is_empty() {
             let (now, rest) = left.split_at(left.len().min(PIECE - at as usize % PIECE));
             let mut chip = CHIP.lock().await;
-            let Chip { flash, piece } = chip.as_mut().ok_or(Error::Chip)?;
-            for (p, b) in piece.iter_mut().zip(now.as_chunks::<4>().0) {
+            let chip = chip.as_mut().ok_or(Error::Chip)?;
+            for (p, b) in chip.piece.iter_mut().zip(now.as_chunks::<4>().0) {
                 *p = u32::from_le_bytes(*b);
             }
-            // SAFETY: as above.
-            unsafe { flash.write(at, &piece[..now.len() / 4]) }.map_err(|_| Error::Chip)?;
+            on_internal_stack(chip, at, now.len() / 4)?;
             at += now.len() as u32;
             left = rest;
             yield_now().await;

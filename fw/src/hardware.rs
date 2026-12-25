@@ -4,16 +4,20 @@
 //! It has the highest priority on core 1. A thread rather than an interrupt
 //! executor, because an interrupt handler runs on the stack of whatever it
 //! interrupts, and the radio's threads have small ones.
-use crate::{card, charge, input, live, panel, probe, spi};
+use crate::{
+    card,
+    charge::{self, Guarded},
+    dice, input, live, panel, parts, probe, spi,
+};
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
 use embassy_executor::Spawner;
-use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel, signal::Signal};
 use embassy_time::{Delay, Timer};
 use esp_hal::{
     dma_rx_buffer, dma_tx_buffer,
     gpio::{AnyPin, Input, InputConfig, Level, Output, OutputConfig, Pull},
     i2c::master::{Config, I2c},
-    peripherals::{DMA_CH0, GPIO13, GPIO14, GPIO33, GPIO36, GPIO47, I2C0, SPI2},
+    peripherals::{ADC1, DMA_CH0, GPIO13, GPIO14, GPIO33, GPIO36, GPIO47, I2C0, RNG, SPI2},
     spi::master::Spi,
     time::Rate,
 };
@@ -36,6 +40,8 @@ pub fn input(pin: AnyPin<'static>, pull: Pull) -> Input<'static> {
 }
 
 pub struct Parts {
+    pub rng: RNG<'static>,
+    pub adc: ADC1<'static>,
     pub i2c: I2C0<'static>,
     pub sda: GPIO13<'static>,
     pub scl: GPIO14<'static>,
@@ -67,6 +73,10 @@ pub enum Ask {
 }
 pub static ASK: Channel<CriticalSectionRawMutex, Ask, 2> = Channel::new();
 
+/// The battery is guarded and the dice are ready. Core 0 waits for this
+/// before it goes on.
+pub static READY: Signal<CriticalSectionRawMutex, Guarded> = Signal::new();
+
 static TASKS: StaticCell<Executor> = StaticCell::new();
 static I2C: StaticCell<charge::Bus> = StaticCell::new();
 static SPI: StaticCell<spi::Bus> = StaticCell::new();
@@ -87,7 +97,17 @@ async fn start(spawner: Spawner, p: Parts) {
     let i2c: &'static charge::Bus = I2C.init(charge::Bus::new(i2c));
     // First of all: the charger's own limits are too high for this battery.
     spawner.spawn(charge::keep(i2c).unwrap());
-    Timer::after_millis(50).await;
+    let guarded = charge::guarded().await;
+    println!("hand_boot guarded");
+    // Here and now: this thread sets up all hardware of core 1, and core 0
+    // waits for `READY`.
+    if parts::has(parts::DICE) {
+        dice::start(p.rng, p.adc, guarded);
+    } else {
+        dice::poor();
+    }
+    println!("hand_boot dice");
+    READY.signal(guarded);
 
     let revision = probe::revision(&mut *i2c.lock().await);
     println!("hand_revision {revision:?}");

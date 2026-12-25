@@ -239,10 +239,11 @@ strings! {
     pin_again: &'static str = "The same again",
     pin_differs: &'static str = "The two were not the same",
     pin_stored: &'static str = "PIN stored",
-    power_choices: [(&'static str, &'static str); 3] = [
+    power_choices: [(&'static str, &'static str); 4] = [
         ("Lock and sleep", "Alarms and mesh go on"),
         ("Restart", "About 5 seconds"),
         ("Switch off", "No alarms, no messages"),
+        ("Restart for installing", "Waits for the computer"),
     ],
 
     // Setup

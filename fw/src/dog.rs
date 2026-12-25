@@ -1,8 +1,9 @@
 //! The hardware watchdog: restarts the device if it stands still.
 //!
-//! The task that guards the charger feeds it, so a device whose guard has
-//! stopped restarts and sets the limits again. That task runs on core 1; it
-//! feeds only while core 0 beats too.
+//! It runs from the beginning. The task that guards the charger feeds it, so a
+//! device whose guard has stopped, or never came to work, restarts and sets
+//! the limits again. That task runs on core 1; it feeds only while core 0
+//! beats too.
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use embassy_time::{Instant, Timer};
 use esp_hal::{
@@ -18,6 +19,8 @@ const HUNGRY: Duration = Duration::from_secs(15);
 const CORE_0_SECS: u32 = 20;
 
 static RUNS: AtomicBool = AtomicBool::new(false);
+/// Never again before the next start.
+static GONE: AtomicBool = AtomicBool::new(false);
 static BEAT: AtomicU32 = AtomicU32::new(0);
 
 fn dog() -> Rwdt {
@@ -37,21 +40,40 @@ fn within(time: Duration) {
     dog.feed();
 }
 
-/// Called by the guard of the charger, for the first time when the limits are
-/// set. Not earlier: whatever goes wrong with the watchdog, the battery is safe.
-pub fn feed() {
-    if !RUNS.load(Ordering::Relaxed) {
-        // The hardware counts in ticks of this length, in 1/2^19 us. Without
-        // it the time would be nonsense.
-        let tick = LPWR::regs().store1().read().bits();
-        println!("hand_dog tick={tick}");
-        if tick != 0 {
+/// As early as the clocks are known.
+pub fn start() {
+    // The hardware counts in ticks of this length, in 1/2^19 us. Without
+    // it the time would be nonsense.
+    let tick = LPWR::regs().store1().read().bits();
+    println!("hand_dog tick={tick}");
+    critical_section::with(|_| {
+        if tick != 0 && !GONE.load(Ordering::Relaxed) {
             within(HUNGRY);
             RUNS.store(true, Ordering::Relaxed);
         }
-    } else if secs().saturating_sub(BEAT.load(Ordering::Relaxed)) < CORE_0_SECS {
-        dog().feed();
+    });
+}
+
+/// Called by the guard of the charger whenever it has looked.
+pub fn feed() {
+    if !RUNS.load(Ordering::Relaxed) {
+        return start();
     }
+    critical_section::with(|_| {
+        let beats = secs().saturating_sub(BEAT.load(Ordering::Relaxed)) < CORE_0_SECS;
+        if beats && RUNS.load(Ordering::Relaxed) {
+            dog().feed();
+        }
+    });
+}
+
+/// Stops it until the next [`feed`], or for good.
+pub fn let_go(for_good: bool) {
+    critical_section::with(|_| {
+        RUNS.store(false, Ordering::Relaxed);
+        GONE.store(for_good, Ordering::Relaxed);
+        dog().disable();
+    });
 }
 
 /// The device is about to restart: so it does even if that fails.
@@ -61,10 +83,16 @@ pub fn hurry() {
     }
 }
 
+/// Core 0 works.
+pub fn mark() {
+    BEAT.store(secs(), Ordering::Relaxed);
+}
+
 #[embassy_executor::task]
 pub async fn beat() {
     loop {
-        BEAT.store(secs(), Ordering::Relaxed);
+        mark();
+        crate::last::lives(secs());
         Timer::after_secs(2).await;
     }
 }

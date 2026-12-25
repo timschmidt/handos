@@ -1,6 +1,6 @@
 //! `flash` on the bench: may a page be written twice without an erase, as
 //! `hand-pim` does when it wipes private text? One sector of the partition
-//! `records`, its last, erased twice. Destroys what is there.
+//! `log`, its last, erased twice. Destroys what is there.
 use crate::flash::{self, Area, SECTOR};
 use embassy_time::Instant;
 use embedded_storage_async::nor_flash::{NorFlash, ReadNorFlash};
@@ -20,7 +20,7 @@ async fn holds(area: &mut Area, at: u32, expected: impl Fn(u32) -> u8) -> bool {
 }
 
 pub async fn run() {
-    let Some(mut area) = flash::area(flash::RECORDS) else {
+    let Some(mut area) = flash::area(flash::LOG) else {
         return println!("hand_error no partition for records");
     };
     let at = area.len() - SECTOR;

@@ -1,0 +1,18 @@
+[package]
+name = "hand-trial"
+description = "Counts the starts of a new firmware in flash, and goes back to the old one when it does not get well"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+embedded-storage-async = "0.4.1"
+hand-update = { path = "../hand-update" }
+
+[dev-dependencies]
+embassy-futures = "0.1"
+
+[lints]
+workspace = true

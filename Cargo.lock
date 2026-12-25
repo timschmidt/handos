@@ -1373,6 +1373,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-trial"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "embedded-storage-async",
+ "hand-update",
+]
+
+[[package]]
 name = "hand-ui"
 version = "0.1.0"
 dependencies = [

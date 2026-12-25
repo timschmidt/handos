@@ -446,6 +446,7 @@ impl Shell {
                 let s = self.strings;
                 self.show_toast(if full { s.store_full } else { s.store_bad }, None, now);
             }
+            Notice::Refused(why) => self.show_toast(why, None, now),
             Notice::CardNotWritten { full } => {
                 let s = self.strings;
                 self.show_toast(if full { s.card_full } else { s.card_unwritten }, None, now);

@@ -56,7 +56,8 @@ impl Screen for Switcher {
     }
 }
 
-/// Holding the side key. A list, so that a slip does nothing.
+/// Holding the side key. A list, so that a slip does nothing. Installing needs
+/// a computer, so it is offered only while USB is plugged in.
 #[derive(Default)]
 pub struct PowerMenu;
 
@@ -64,10 +65,11 @@ impl Screen for PowerMenu {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         let mut picked = None;
-        let d = Dialog { head: s.power, room: 108, ..Dialog::default() };
+        let rows = if cx.sys.on_usb() { 4 } else { 3 };
+        let d = Dialog { head: s.power, room: rows * 36, ..Dialog::default() };
         let cancel = ui.dialog(&d, &[Button::new(s.cancel).enter()], |ui, r| {
-            let pictures = [&icons::LOCK, &icons::REPEAT, &icons::CLOSE];
-            for (i, ((a, b), im)) in s.power_choices.iter().zip(pictures).enumerate() {
+            let pictures = [&icons::LOCK, &icons::REPEAT, &icons::CLOSE, &icons::REPEAT];
+            for (i, ((a, b), im)) in s.power_choices.iter().zip(pictures).enumerate().take(rows as usize) {
                 let y = r.y - 5 + i as i32 * 36;
                 let row = Rect::new(r.x + 3, y - 1, r.w - 6, 36);
                 let hit = ui.target_in(row, row);
@@ -78,7 +80,7 @@ impl Screen for PowerMenu {
                 ui.c.image(r.x + 14, y + 10, im, ink);
                 ui.c.text(r.x + 40, y + 6, a, &UI_BOLD, ink);
                 ui.c.text(r.x + 40, y + 21, b, &SMALL, ink);
-                if i < 2 {
+                if i as i32 + 1 < rows {
                     ui.c.dots(r.x + 12, y + 35, r.w - 24, Ink::Black);
                 }
                 if hit.clicked {
@@ -92,7 +94,8 @@ impl Screen for PowerMenu {
                 cx.lock();
             }
             Some(1) => cx.sys.act(Action::Restart),
-            Some(_) => cx.sys.act(Action::SwitchOff),
+            Some(2) => cx.sys.act(Action::SwitchOff),
+            Some(_) => cx.sys.act(Action::Install),
             None if cancel.is_some() || ui.key(Key::Backspace) => {}
             None => return Nav::Stay,
         }

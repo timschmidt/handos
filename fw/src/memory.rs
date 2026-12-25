@@ -1,21 +1,36 @@
 //! PSRAM, and how much of each stack was ever used.
+//!
+//! All of the PSRAM lies in one piece at [`START`], and no page of it ever
+//! moves. Its end is Rune's window, whose address the Rune image was linked
+//! for. Before Rune runs for the first time, the end is lent to one very large
+//! stack: [`with_huge_stack`].
+use crate::{charge::Guarded, flash, rune};
 use core::{
     cell::Cell,
     mem::{MaybeUninit, size_of, size_of_val},
+    sync::atomic::AtomicU8,
 };
 use embassy_sync::blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs};
 use esp_hal::{
-    peripherals::PSRAM,
+    peripherals::{CPU_CTRL, PSRAM},
     psram::{FlashFreq, Psram, PsramConfig, PsramMode, SpiRamFreq},
+    system::Cpu,
 };
 use esp_println::println;
+use esp_rtos::thread;
 
-/// Next free byte and end of the PSRAM, which is given out once and for ever.
+/// What this board has.
+const SIZE: usize = 8 * 1024 * 1024;
+const END: usize = rune::RAM + rune::RAM_BYTES;
+pub const START: usize = END - SIZE;
+
+/// Next free byte and end of what is given out, once and for ever: all but
+/// Rune's window.
 static FREE: Mutex<Cs, Cell<(usize, usize)>> = Mutex::new(Cell::new((0, 0)));
-/// Where the PSRAM begins, which is also its first page of 64 KB.
-static FIRST: Mutex<Cs, Cell<usize>> = Mutex::new(Cell::new(0));
 
-pub fn start(psram: PSRAM<'static>) {
+/// After [`flash::start`] and before core 1 runs, whose accesses it would
+/// disturb.
+pub fn start(psram: PSRAM<'static>, _alone: &CPU_CTRL<'static>) {
     // Four data lines at 80 MHz, the most this board's chip allows.
     let config = PsramConfig {
         mode: PsramMode::QuadSpi,
@@ -24,38 +39,95 @@ pub fn start(psram: PSRAM<'static>) {
         ..PsramConfig::default()
     };
     let psram = Psram::new(psram, config);
+    // esp-hal shows it behind the last page of the address space that is in
+    // use, and `flash::start` has put one just below `START`.
     let (start, size) = psram.raw_parts();
-    FREE.lock(|f| f.set((start as usize, start as usize + size)));
-    FIRST.lock(|f| f.set(start as usize));
+    if (start as usize, size) == (START, SIZE) {
+        FREE.lock(|f| f.set((START, rune::RAM)));
+    } else {
+        // Whoever wants some will panic, but the guard comes before them.
+        println!("hand_error psram at={start:?} size={size}");
+    }
 }
 
-/// Cuts whole pages of 64 KB off the end, for somebody who shows them at
-/// another address: where they are now, and the number of the first page.
-pub fn take_end(size: usize) -> Option<(usize, usize)> {
-    const PAGE: usize = 64 * 1024;
-    FREE.lock(|f| {
-        let (free, end) = f.get();
-        let at = end.checked_sub(size)? / PAGE * PAGE;
-        if at < free {
-            return None;
-        }
-        f.set((free, at));
-        Some((at, (at - FIRST.lock(Cell::get)) / PAGE))
-    })
+/// A stack for things that are built on it and then moved to their places.
+type Huge = thread::Stack<{ 3 * 1024 * 1024 + 512 * 1024 }>;
+/// At the very end. It covers Rune's window and some of what is free.
+const HUGE: usize = (END - size_of::<Huge>()) / 64 * 64;
+const _: () = assert!(HUGE < rune::RAM);
+
+/// Runs `f` on a very large stack at the end of the PSRAM, which is free again
+/// afterwards, and waits for it. Meanwhile this thread, whose stack is in
+/// internal memory, writes the flash for `f`. Once, and before Rune.
+pub fn with_huge_stack<T: Send + 'static>(_: Guarded, f: impl FnOnce() -> T + Send + 'static) -> T {
+    let set_end = |end| {
+        FREE.lock(|f| {
+            assert!(f.get().0 <= end, "PSRAM is full");
+            f.set((f.get().0, end));
+        });
+    };
+    set_end(HUGE);
+    // SAFETY: inside the PSRAM, and nobody else gets this memory before the
+    // thread has ended; a stack's bytes need no value.
+    let stack = unsafe { &mut *(HUGE as *mut Huge) };
+    let first = thread::ThreadSpawner::from_static(stack).with_name("first").with_pinned_to(Cpu::ProCpu).spawn(f);
+    flash::help(|| first.is_finished());
+    let (made, _) = first.join();
+    set_end(rune::RAM);
+    made
 }
 
 /// Room for a `T` until the next reset. PSRAM is slower than internal
 /// memory, and cannot be reached while the flash is written.
 pub fn psram<T>() -> &'static mut MaybeUninit<T> {
-    let at = FREE.lock(|f| {
+    try_psram().expect("PSRAM is full")
+}
+
+/// The same, for somebody who can do without.
+pub fn try_psram<T>() -> Option<&'static mut MaybeUninit<T>> {
+    let at = take(size_of::<T>(), align_of::<T>())?;
+    // SAFETY: inside the PSRAM, aligned, and never given out twice.
+    Some(unsafe { &mut *(at as *mut MaybeUninit<T>) })
+}
+
+/// So many bytes, each `0xff` like erased flash.
+pub fn erased(len: usize) -> &'static [AtomicU8] {
+    let at = take(len, 4).expect("PSRAM is full");
+    // SAFETY: as above; written before it is lent.
+    unsafe {
+        core::ptr::write_bytes(at as *mut u8, 0xff, len);
+        core::slice::from_raw_parts(at as *const AtomicU8, len)
+    }
+}
+
+fn take(size: usize, align: usize) -> Option<usize> {
+    FREE.lock(|f| {
         let (free, end) = f.get();
-        let at = free.next_multiple_of(align_of::<T>().max(16));
-        assert!(at + size_of::<T>() <= end, "PSRAM is full");
-        f.set((at + size_of::<T>(), end));
-        at
-    });
-    // SAFETY: inside the mapped PSRAM, aligned, and never given out twice.
-    unsafe { &mut *(at as *mut MaybeUninit<T>) }
+        let at = free.next_multiple_of(align.max(16));
+        let next = at.checked_add(size).filter(|n| *n <= end)?;
+        f.set((next, end));
+        Some(at)
+    })
+}
+
+/// A `T` in PSRAM. Large values pass over the stack once: this has a frame of
+/// its own, so that a caller who makes several needs room for one.
+#[inline(never)]
+pub fn place<T>(make: impl FnOnce() -> T) -> &'static mut T {
+    psram().write(make())
+}
+
+/// How much was given out, for [`back_to`].
+pub fn mark() -> usize {
+    FREE.lock(|f| f.get().0)
+}
+
+/// Takes back all that was given out since.
+///
+/// # Safety
+/// Nobody uses any of it any more, and nobody else has asked meanwhile.
+pub unsafe fn back_to(mark: usize) {
+    FREE.lock(|f| f.set((mark, f.get().1)));
 }
 
 /// The same place for every call: only for one user at a time, and only until
@@ -76,7 +148,7 @@ pub fn scratch<T>() -> &'static mut MaybeUninit<T> {
 
 /// The stack for [`with_large_stack`], when nobody uses it.
 #[cfg(feature = "lab")]
-static LARGE: Mutex<Cs, Cell<Option<esp_rtos::thread::ThreadSpawner>>> = Mutex::new(Cell::new(None));
+static LARGE: Mutex<Cs, Cell<Option<thread::ThreadSpawner>>> = Mutex::new(Cell::new(None));
 
 /// Forgets how much of the large stack was used before.
 #[cfg(feature = "lab")]
@@ -93,8 +165,6 @@ pub fn repaint_large() {
 /// else on this executor. For things that are done once.
 #[cfg(feature = "lab")]
 pub fn with_large_stack(f: impl FnOnce() + Send + 'static) {
-    use esp_hal::system::Cpu;
-    use esp_rtos::thread;
     let spawner = LARGE.lock(Cell::take).unwrap_or_else(|| {
         // SAFETY: the stack consists of bytes that need not be initialised.
         let stack = unsafe { psram::<thread::Stack<{ 192 * 1024 }>>().assume_init_mut() };

@@ -4,8 +4,11 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-25
 
-- **Real data on the device: not working yet.** The firmware with the real services started once and ran on empty stores in memory, because the store in flash was refused. The unit's USB then stopped answering; the cause is unknown and may be this firmware. It is not published. One of its test builds restarted without end before the charger's limits were set.
-- **Accident:** a USB reset sent to the unit took down a USB controller of the PC, with a disk on it. Such resets are now forbidden (`WORKING.md`). Work on the unit has stopped until the owner has checked the disk.
+- **Real data on the device.** The firmware with the real services runs on the bench unit, its stores in flash. Its parts were started one after the other, two minutes each, then all together; the charger's limits were set and charging was off every time. Two notes typed on the device were there after a restart, one of them never closed with Done. The longest piece of the organiser's work in that test held the interface up for 2.3 ms. Only software restarts were tried, no power cut, and only with nearly empty stores.
+- **The earlier build of it restarted without end.** It changed the memory map while core 1 ran; now all of that happens before core 1 starts, and the fault has not come back. That this was the cause is likely, not proven. USB stopped answering twice with that build; why is unknown.
+- **A new firmware is on trial.** `hand-trial` counts its starts, and after three that did not get well the firmware in the other slot is back. The end of a good trial was seen on the unit, the way back only in tests. `tools/install.py` installs with one single connection.
+- **Accident:** a USB reset sent to the unit took down a USB controller of the PC, with a disk on it. The disk is fine. Such resets are now forbidden (`WORKING.md`).
+- **Open on the device:** without a set clock, notes show 00:00 as their time. Alarms, web access for apps and exchange with the mesh are not wired in yet. No card was in the unit.
 - **Map downloads and web access for apps,** in the simulator with `--net`: whole maps or an area, from an address that the owner sets on a new screen; none is built in. A download goes on after a bad line or a power cut. An app's web access is asked once for each host. "Update" still loads the whole file again.
 - **Rune apps can now** set alarms, wake up, show banners and badges, open another app, show a place, buzz and play sounds; on the device the board's part is still missing.
 - **The clock rings.** Its alarms and timer did nothing before.

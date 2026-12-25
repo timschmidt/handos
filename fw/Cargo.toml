@@ -15,9 +15,11 @@ test = false
 bench = false
 
 [features]
+# For the bench: on trial it starts with the least, and the port adds the rest.
+steps = []
 # Panel experiments, the design packet's screens as pictures, and one-shot
 # measurements.
-lab = ["uc8253/selftest", "dep:hand-map", "dep:hand-term", "dep:hand-vault", "dep:ml-kem", "dep:x25519-dalek"]
+lab = ["uc8253/selftest", "dep:hand-map", "dep:hand-term", "dep:ml-kem", "dep:x25519-dalek"]
 
 [dependencies]
 uc8253 = { path = "../crates/uc8253", features = ["iram"] }
@@ -26,15 +28,20 @@ hand-board = { path = "../crates/hand-board" }
 hand-fs = { path = "../crates/hand-fs" }
 argon2 = { version = "0.6", default-features = false }
 hand-map = { path = "../crates/hand-map", optional = true }
+hand-meshcore = { path = "../crates/hand-meshcore" }
+hand-pim = { path = "../crates/hand-pim" }
 hand-rns = { path = "../crates/hand-rns" }
 hand-rune-abi = { path = "../crates/hand-rune-abi" }
 hand-ssh = { path = "../crates/hand-ssh", default-features = false }
+hand-system = { path = "../crates/hand-system" }
 hand-term = { path = "../crates/hand-term", optional = true }
+hand-trial = { path = "../crates/hand-trial" }
 hand-ui = { path = "../crates/hand-ui" }
 esp-hal = { version = "=1.3.0", features = ["esp32s3", "unstable"] }
 esp-rtos = { version = "=0.5.0", features = ["esp32s3", "embassy", "esp-radio", "esp-alloc"] }
 embassy-futures = "0.1.2"
-hand-vault = { path = "../crates/hand-vault", optional = true }
+hand-vault = { path = "../crates/hand-vault" }
+sha2 = { version = "0.11", default-features = false }
 heapless = "0.9"
 ml-kem = { version = "0.3.2", default-features = false, optional = true }
 x25519-dalek = { version = "3", default-features = false, features = ["static_secrets"], optional = true }

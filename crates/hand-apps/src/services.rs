@@ -138,6 +138,8 @@ pub enum Action {
     SwitchOff,
     /// Disconnect the battery until USB wakes it.
     StorageMode,
+    /// Restart into the chip's own loader, for a new firmware over USB.
+    Install,
 }
 
 /// What the USB port does while a computer is connected.

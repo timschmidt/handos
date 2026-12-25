@@ -76,6 +76,8 @@ pub enum Notice {
         /// For want of room.
         full: bool,
     },
+    /// The system could not do what was asked for; a sentence says why.
+    Refused(&'static str),
     /// A message arrived.
     Message {
         from: Str<32>,

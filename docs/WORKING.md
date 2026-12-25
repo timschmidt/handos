@@ -11,7 +11,7 @@ Rules for everyone who changes this repository, people and agents alike. The pla
 - **Tests** check behaviour against something independent: published vectors, a reference program, a slow and obvious second version. Parsers of outside data get a random-damage test. Every fixed bug gets a test.
 - **Style:** plain short comments that say why. Lines up to 120 characters. Run `cargo fmt -p`, `cargo clippy -p … --all-targets -- -D warnings` and `cargo test -p …` for your crate.
 - **The bench unit** belongs to one worker at a time. It is a V1.1 board, audio model, with no external LoRa antenna: **never transmit on LoRa.** Every firmware put on it must start `fw/src/charge.rs` first: the charger's own limits are dangerous for this battery. Before the first LoRa or cellular transmission, eFuse writes, higher charge limits or wear tests, ask the owner.
-- **Never reset USB** on the PC: no device reset, no unbinding, no switching of ports, not even for the bench unit alone. One such reset stopped the whole USB controller, and a disk on it went offline while it was being written. If the unit does not answer over USB, stop and ask the owner to unplug it. Do not work on the unit while a disk hangs on the same USB controller.
+- **Never reset USB** on the PC: no device reset, no unbinding, no switching of ports, not even for the bench unit alone. One such reset stopped the whole USB controller, and a disk on it went offline while it was being written. If the unit does not answer over USB, stop and ask the owner to unplug it. If a disk hangs on the same USB controller, connect a flasher only while nothing is written to it: `tools/install.py` sees to that.
 - **Privacy:** no names, addresses, serial numbers, home paths or desk photographs in the repository or in requests to outside services.
 - **Disk:** use the shared `target` folders, never a private one. Scratch files go into a subfolder of your own, and you delete them by name, not by pattern. Delete downloads, captures and scratch files when done. Never delete what you did not make.
 - **Git:** only the coordinator commits and pushes.
@@ -19,7 +19,7 @@ Rules for everyone who changes this repository, people and agents alike. The pla
 
 ## Firmware
 
-It needs the Xtensa toolchain 1.100 (`espup`), with its `LIBCLANG_PATH` and `PATH` set as `espup` says, and `espflash`. HandOS and the Rune image are built and installed together; other versions refuse each other.
+It needs the Xtensa toolchain 1.100 (`espup`), with its `LIBCLANG_PATH` and `PATH` set as `espup` says, `espflash` to make images and `esptool` to write them. HandOS and the Rune image are built and installed together; other versions refuse each other.
 
 ```sh
 (cd fw && cargo build --release)
@@ -28,9 +28,11 @@ B=fw/target/xtensa-esp32s3-none-elf/release
 python3 tools/check_stack.py xtensa-esp32s3-elf-objdump $B/handos
 python3 tools/check_atomics.py xtensa-esp32s3-elf-objdump $B/handos-rune none
 python3 tools/rune_image.py xtensa-esp32s3-elf-objcopy $B/handos-rune rune.bin
-espflash write-bin --chip esp32s3 0x810000 rune.bin
-espflash flash --chip esp32s3 -s 16mb -m dio -f 80mhz --partition-table fw/partitions.csv $B/handos
+python3 tools/install.py $B/handos --rune rune.bin
 ```
+
+- `install.py` connects once, to the running unit. If that fails, do not run it again: ask the owner. It puts the firmware into the second slot, on trial: after three starts that did not get well, the one in the first slot is back. `--old` writes the first slot, `--fresh` erases all data, `--save` copies it first. A unit whose USB hangs is reached with `--at-next-start`, while somebody restarts it from the power menu with the cable plugged in.
+- A firmware built with `--features steps` starts with the charger's guard and the port only while it is on trial. `start services`, `start stores` and so on restart it with those parts, `start all` with everything; the parts are in `fw/src/parts.rs`. `boot` tells how the last start came about.
 
 - Every firmware for this board must set the charger's limits first (`fw/src/charge.rs`): the charger's own are too high for the battery.
 - `python3 tools/bench.py do state probe` asks the device; `shot FILE` fetches its screen.

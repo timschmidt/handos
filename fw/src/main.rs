@@ -10,8 +10,8 @@ mod apps;
 mod card;
 mod charge;
 mod console;
+mod dice;
 mod dog;
-#[cfg_attr(not(feature = "lab"), expect(dead_code, reason = "no screen uses all of it yet"))]
 mod flash;
 #[cfg(feature = "lab")]
 mod flash_lab;
@@ -19,13 +19,16 @@ mod hardware;
 mod input;
 #[cfg(feature = "lab")]
 mod lab;
+mod last;
 mod live;
 #[cfg(feature = "lab")]
 mod measure;
 mod memory;
 mod net;
 mod panel;
+mod parts;
 mod probe;
+mod restart;
 mod rune;
 #[cfg(feature = "lab")]
 mod rune_lab;
@@ -33,6 +36,8 @@ mod sha;
 mod spi;
 #[cfg_attr(not(feature = "lab"), expect(dead_code, reason = "no screen uses all of it yet"))]
 mod stamp;
+mod system;
+mod trial;
 mod ui;
 
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -47,18 +52,13 @@ use esp_hal::{
 };
 use esp_println::println;
 use esp_rtos::{CurrentThreadHandle, embassy::Executor, thread};
+use last::Step;
 use static_cell::{ConstStaticCell, StaticCell};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
 // Without fw/vendor/argon2 unlocking would crash: see there.
 const _: () = assert!(align_of::<argon2::Block>() <= 16);
-
-/// Survives a restart: whether Rune took the device down with it, which can
-/// only happen by a wild access or a full stack. See `rune`.
-#[esp_hal::ram(unstable(rtc_fast, persistent))]
-static mut LAST: u32 = 0;
-const RUNE_FELL: u32 = 0x5275_6e65;
 
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
@@ -67,10 +67,10 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     if AGAIN.swap(true, Ordering::Relaxed) {
         esp_hal::system::software_reset();
     }
+    last::keep(info);
     dog::hurry();
     println!("hand_panic {info}");
-    // SAFETY: nothing else runs any more that would use it.
-    unsafe { (&raw mut LAST).write(if rune::is_here() { RUNE_FELL } else { 0 }) };
+    rune::note_fall();
     // Start again soon: nobody watches the charger until then.
     esp_hal::delay::Delay::new().delay_millis(500);
     esp_hal::system::software_reset()
@@ -84,7 +84,7 @@ static NET_TASKS: StaticCell<Executor> = StaticCell::new();
 
 /// More for the radio, whose two halves need 80 KB together before anything is
 /// connected. Panel experiments take their code's room from it.
-const RADIO_HEAP: usize = if cfg!(feature = "lab") { 12 * 1024 } else { 42 * 1024 };
+const RADIO_HEAP: usize = if cfg!(feature = "lab") { 12 * 1024 } else { 38 * 1024 };
 
 /// Above everything else, also above the threads of the radio.
 const HIGHEST: usize = 31;
@@ -97,19 +97,26 @@ async fn main(spawner: Spawner) {
     memory::paint_main();
     let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
     esp_rtos::start(TimerGroup::new(p.TIMG0).timer0);
-    // SAFETY: core 1 does not run yet.
-    let fell = unsafe { (&raw mut LAST).replace(0) } == RUNE_FELL;
-    println!("hand_boot version={} rune_fell={fell}", env!("CARGO_PKG_VERSION"));
+    println!("hand_boot version={}", env!("CARGO_PKG_VERSION"));
+    dog::start();
+    restart::forget_download();
+    rune::learn_fall();
+    last::start();
     // Rune and the search for stamps lie below, at 0.
     CurrentThreadHandle::get().set_priority(1);
 
-    // Before core 1 runs: this takes the flash away for a moment.
-    memory::start(p.PSRAM);
-    flash::start(p.FLASH);
-    rune::reserve();
+    // All that changes the address space comes before core 1 runs. It borrows
+    // CPU_CTRL, which starting core 1 consumes, so the compiler sees to that.
+    flash::start(p.FLASH, &p.CPU_CTRL);
+    trial::begin().await;
+    parts::choose(trial::is_on());
+    memory::start(p.PSRAM, &p.CPU_CTRL);
+    flash::show(&p.CPU_CTRL);
+    last::reached(Step::Memory);
     sha::start(p.SHA);
-    panel::start();
     let parts = hardware::Parts {
+        rng: p.RNG,
+        adc: p.ADC1,
         i2c: p.I2C0,
         sda: p.GPIO13,
         scl: p.GPIO14,
@@ -146,23 +153,34 @@ async fn main(spawner: Spawner) {
         UI_TASKS.init(Executor::new()).run(|s| s.spawn(ui::run().unwrap()));
     });
 
-    rune::before_the_first(ui::build);
-
+    // The battery comes before all that is large.
+    let guarded = hardware::READY.wait().await;
+    last::reached(Step::Guarded);
+    panel::start();
     let (rx, _tx) = UsbSerialJtag::new(p.USB_DEVICE, p.GPIO20, p.GPIO19, Default::default()).unwrap().split();
     spawner.spawn(console::run(rx).unwrap());
-    spawner.spawn(live::minutes().unwrap());
     spawner.spawn(dog::beat().unwrap());
-    // SSH takes much stack and little time: it can have slow memory.
-    // SAFETY: the bytes of a stack need not be initialised.
-    let network = unsafe { memory::psram::<thread::Stack<{ 96 * 1024 }>>().assume_init_mut() };
-    memory::paint("network", network);
-    let (wifi, bt) = (p.WIFI, p.BT);
-    thread::ThreadSpawner::from_static(network)
-        .with_name("network")
-        .with_priority(1)
-        .with_pinned_to(Cpu::ProCpu)
-        .spawn(move || NET_TASKS.init(Executor::new()).run(|s| s.spawn(net::run(s, wifi, bt).unwrap())))
-        .detach();
+    if parts::has(parts::SERVICES) {
+        // Everything else on this thread waits meanwhile, also the console.
+        dog::mark();
+        ui::build(guarded);
+        last::reached(Step::Built);
+        println!("hand_boot built");
+    }
+    spawner.spawn(live::minutes().unwrap());
+    if parts::has(parts::NET) {
+        // SSH takes much stack and little time: it can have slow memory.
+        // SAFETY: the bytes of a stack need not be initialised.
+        let network = unsafe { memory::psram::<thread::Stack<{ 96 * 1024 }>>().assume_init_mut() };
+        memory::paint("network", network);
+        let (wifi, bt) = (p.WIFI, p.BT);
+        thread::ThreadSpawner::from_static(network)
+            .with_name("network")
+            .with_priority(1)
+            .with_pinned_to(Cpu::ProCpu)
+            .spawn(move || NET_TASKS.init(Executor::new()).run(|s| s.spawn(net::run(s, wifi, bt).unwrap())))
+            .detach();
+    }
     let uart = Uart::new(p.UART1, UartConfig::default().with_baudrate(hand_board::gps::BAUD))
         .unwrap()
         .with_rx(p.GPIO44)
@@ -171,11 +189,22 @@ async fn main(spawner: Spawner) {
     let (supply, pulse) = (hardware::low(p.GPIO39.into()), hardware::input(p.GPIO1.into(), Pull::None));
     spawner.spawn(live::gps(uart, supply, pulse).unwrap());
 
-    spawner.spawn(apps::care().unwrap());
+    if parts::has(parts::RUNE) {
+        spawner.spawn(apps::care().unwrap());
+    }
     stamp::start();
     #[cfg(feature = "lab")]
     spawner.spawn(rune_lab::task().unwrap());
+    last::reached(Step::Running);
+    println!("hand_boot running");
 
-    panel::STARTED.wait().await;
-    input::send(input::What::Notice(hand_apps::Notice::Started)).await;
+    if parts::has(parts::SERVICES) {
+        panel::STARTED.wait().await;
+        input::send(input::What::Notice(hand_apps::Notice::Started)).await;
+        // The page about it waits until the device is unlocked.
+        if system::HAS_NEWS.load(Ordering::Relaxed) {
+            input::send(input::What::Notice(hand_apps::Notice::Crashed)).await;
+        }
+        trial::get_well().await;
+    }
 }

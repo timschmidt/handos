@@ -210,6 +210,36 @@ fn the_power_menu_restarts_and_a_slip_does_nothing() {
 }
 
 #[test]
+fn installing_is_offered_only_with_a_computer() {
+    let picked = |plugged: bool| {
+        let mut all = Vec::new();
+        for y in (60..260).step_by(12) {
+            let mut s = Stage::new();
+            s.home();
+            (s.sys.plugged, s.sys.battery.charging) = (plugged, false);
+            s.keys(&[Key::PowerMenu]);
+            s.settle();
+            s.tap(120, y);
+            all.extend(s.sys.action);
+        }
+        all.dedup();
+        all
+    };
+    assert_eq!(picked(false), [Action::Sleep, Action::Restart, Action::SwitchOff]);
+    assert_eq!(picked(true), [Action::Sleep, Action::Restart, Action::SwitchOff, Action::Install]);
+}
+
+/// Nothing happens, and the owner reads why.
+#[test]
+fn a_refusal_is_shown() {
+    let mut s = Stage::new();
+    s.home();
+    let before = s.frame().to_vec();
+    s.shell.notify(&mut s.sys, Notice::Refused("Charger not in a safe state"), s.now);
+    assert_ne!(s.frame().to_vec(), before);
+}
+
+#[test]
 fn setup_never_chooses_a_region_by_itself() {
     let mut s = Stage::new();
     s.sys.vault.style = LockStyle::Off;

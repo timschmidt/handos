@@ -1,6 +1,10 @@
 //! Commands from the USB serial port, for the bench: see [`run`].
-use crate::{card, hardware, input, memory, net, panel, ui};
-use embassy_time::Timer;
+use crate::{
+    card, hardware, input, last, memory, net, panel, parts,
+    restart::{self, How},
+    trial, ui,
+};
+use embassy_time::{Instant, Timer};
 use esp_hal::{Blocking, usb::usb_serial_jtag::UsbSerialJtagRx};
 use esp_println::println;
 use uc8253::Frame;
@@ -41,6 +45,17 @@ fn number(word: Option<&str>) -> u32 {
     word.and_then(|w| w.parse().ok()).unwrap_or(0)
 }
 
+/// The interface stores what it has first. If it does not answer, or if there
+/// is none, it goes without.
+async fn again(how: How) {
+    println!("hand_ok");
+    if parts::has(parts::SERVICES) {
+        _ = input::EVENTS.try_send(input::Event { at: Instant::now(), what: input::What::Restart(how) });
+        Timer::after_secs(4).await;
+    }
+    println!("hand_error {}", restart::go(how).await);
+}
+
 /// `key NAME...`, `down NAME`, `up NAME`, `tap X Y [MS]`, `drag X Y X Y [MS]`
 /// do what a person would; `state` names the open screen, `shot` prints its
 /// pixels, `stats` tells what was measured since the last `stats`, `memory`
@@ -48,6 +63,10 @@ fn number(word: Option<&str>) -> u32 {
 /// `card [SECTORS]` looks at the card and reads so much; `scan [N]` looks for
 /// networks, `bluetooth` starts its controller, `ssh A.B.C.D` tries a host,
 /// `radio off` ends all that.
+///
+/// `boot` tells how this start came about and how far the last one came.
+/// `start [PART...]` restarts with those parts only, see [`crate::parts`];
+/// `start all` with everything. `install` restarts into the chip's own loader.
 #[embassy_executor::task]
 pub async fn run(mut rx: UsbSerialJtagRx<'static, Blocking>) {
     let shot = memory::psram().write(Frame::white());
@@ -66,6 +85,14 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Blocking>) {
                 println!("hand_stats pictures_per_s={}.{} {:?} {ui:?}", rate / 10, rate % 10, panel::take_stats());
             }
             "memory" => memory::report(),
+            "boot" => {
+                last::story();
+                println!("hand_boot on_trial={} parts={:#07b}", trial::is_on(), parts::on());
+                println!("hand_ok");
+            }
+            "start" if parts::ask(&mut words) => again(How::Again).await,
+            "start" => println!("hand_error no such part"),
+            "install" => again(How::Install).await,
             "clean" => panel::ORDERS.send(panel::Order::Clean).await,
             "shot" => {
                 panel::copy(shot);
