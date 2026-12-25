@@ -7,7 +7,13 @@
 //!
 //! - [`format`]: header, tile addressing, feature encoding.
 //! - [`draw`]: a tile to a 256 × 256 one-bit picture, with an 8 KiB scratch.
+//! - [`label`]: which names and symbols go on a picture, and where.
 //! - [`names`]: search keys and the binary search over the name index.
+//! - [`geo`]: pixels, distance, bearing, scale, UTM and MGRS, in the whole
+//!   numbers of [`fixed`].
+//! - [`track`] and [`gpx`]: thinning a track, and GPX files as streams.
+//! - [`pmtiles`] and [`mvt`]: the other map source, PMTiles files with vector
+//!   tiles of the Protomaps basemap.
 //!
 //! The crate allocates nothing and does no I/O. Callers read byte ranges and
 //! pass them in, so the same code runs on the device and on a PC.
@@ -15,5 +21,12 @@
 #![forbid(unsafe_code)]
 
 pub mod draw;
+pub mod fixed;
 pub mod format;
+pub mod geo;
+pub mod gpx;
+pub mod label;
+pub mod mvt;
 pub mod names;
+pub mod pmtiles;
+pub mod track;

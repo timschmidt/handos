@@ -1,7 +1,6 @@
 //! Drawing a tile into a 256 × 256 one-bit picture.
 //!
-//! Points and names are not drawn here: they cross tile edges and must stay
-//! upright, so the app lays them over the finished map.
+//! Names and place symbols are a layer of their own, see [`crate::label`].
 
 use crate::format::{EXTENT, Feature, Kind, Shape, features};
 
@@ -20,6 +19,15 @@ impl Bitmap {
         (0..SIZE).contains(&x)
             && (0..SIZE).contains(&y)
             && self.0[y as usize * ROW + x as usize / 32] << (x % 32) >> 31 != 0
+    }
+
+    /// Set a pixel; outside the picture nothing happens.
+    #[inline]
+    pub fn set(&mut self, x: i32, y: i32, black: bool) {
+        if (x | y) & !(SIZE - 1) == 0 {
+            let (word, bit) = (&mut self.0[y as usize * ROW + x as usize / 32], 1 << (31 - x % 32));
+            *word = if black { *word | bit } else { *word & !bit };
+        }
     }
 
     /// Set `x0..x1` of row `y`, clipped.
@@ -56,8 +64,22 @@ impl Part {
     /// Most a tile can be enlarged.
     pub const MAX_DEEPER: u8 = 5;
 
+    /// A length in tile units in 1/16 pixel.
+    pub(crate) fn scale(self, v: i32) -> i32 {
+        v.clamp(-4 * EXTENT, 4 * EXTENT) << self.deeper.min(Self::MAX_DEEPER)
+    }
+
+    /// What the picture shows and `margin` pixels around it, in tile units:
+    /// west, north, east, south.
+    fn window(self, margin: i32) -> [i32; 4] {
+        let d = self.deeper.min(Self::MAX_DEEPER);
+        let (side, m) = (EXTENT >> d, (margin << 4 >> d) + 1);
+        let (x, y) = (i32::from(self.x) * side, i32::from(self.y) * side);
+        [x - m, y - m, x + side + m, y + side + m]
+    }
+
     /// Tile units to 1/16 pixel in the picture.
-    fn map(self, x: i32, y: i32) -> (i32, i32) {
+    pub(crate) fn map(self, x: i32, y: i32) -> (i32, i32) {
         let d = self.deeper.min(Self::MAX_DEEPER);
         let side = EXTENT >> d;
         // Real coordinates stay within a tile and its buffer; clamping keeps
@@ -68,17 +90,17 @@ impl Part {
 }
 
 /// Widths in pixels of a road's black casing and white inside; no inside
-/// means a solid line, no width means not shown.
+/// means a solid line, no width means not shown. From zoom 17 a street name
+/// fits inside.
 fn road(kind: Kind, zoom: u8) -> (i32, i32) {
-    let step = |t: [(i32, i32); 5]| t[usize::from(zoom.clamp(12, 16) - 12)];
+    let step = |t: [(i32, i32); 7]| t[usize::from(zoom.clamp(12, 18) - 12)];
     match kind {
-        Kind::Motorway if zoom < 10 => (2, 0),
-        Kind::Motorway => step([(2, 0), (4, 2), (6, 4), (8, 5), (10, 7)]),
+        Kind::Motorway => step([(2, 0), (4, 2), (6, 4), (8, 6), (10, 8), (13, 11), (16, 14)]),
         Kind::Primary if zoom < 11 => (1, 0),
-        Kind::Primary => step([(2, 0), (4, 2), (5, 3), (7, 5), (9, 7)]),
-        Kind::Secondary => step([(1, 0), (2, 0), (4, 2), (6, 4), (8, 6)]),
-        Kind::Street => step([(0, 0), (1, 0), (1, 0), (4, 2), (6, 4)]),
-        Kind::Service => step([(0, 0), (0, 0), (0, 0), (1, 0), (3, 1)]),
+        Kind::Primary => step([(2, 0), (4, 2), (5, 3), (7, 5), (9, 7), (13, 11), (16, 14)]),
+        Kind::Secondary => step([(1, 0), (2, 0), (4, 2), (6, 4), (8, 6), (12, 10), (15, 13)]),
+        Kind::Street => step([(0, 0), (1, 0), (1, 0), (4, 2), (6, 4), (11, 9), (14, 12)]),
+        Kind::Service => step([(0, 0), (0, 0), (0, 0), (0, 0), (3, 1), (5, 3), (7, 5)]),
         _ => (0, 0),
     }
 }
@@ -86,15 +108,25 @@ fn road(kind: Kind, zoom: u8) -> (i32, i32) {
 /// Draw `tile` as it looks at `zoom`. `mask` is scratch.
 pub fn draw(tile: &[u8], zoom: u8, part: Part, out: &mut Bitmap, mask: &mut Bitmap) {
     out.0.fill(0);
-    for f in features(tile).take_while(|f| f.kind.shape() == Shape::Area) {
-        area(&f, zoom, part, out, mask);
+    let mut lines = features(tile);
+    loop {
+        let next = lines;
+        match lines.next() {
+            // Rivers before the water areas, which hide them.
+            Some(f) if f.kind == Kind::River => stroke(&f, part, out, if zoom < 14 { 1 } else { 2 }, true, |_| true),
+            Some(f) if f.kind == Kind::Stream && zoom >= 13 => stroke(&f, part, out, 1, true, |n| n % 6 != 5),
+            Some(f) if f.kind <= Kind::Building => area(&f, zoom, part, out, mask),
+            _ => {
+                lines = next;
+                break;
+            }
+        }
     }
-    let lines = || features(tile).filter(|f| f.kind.shape() == Shape::Line);
+    let lines = || lines.take_while(|f| f.kind.shape() == Shape::Line);
     // All casings before all insides, so that crossings are open.
     for f in lines() {
         match f.kind {
-            Kind::Coast => stroke(&f, part, out, 2, true, |_| true),
-            Kind::Stream if zoom >= 13 => stroke(&f, part, out, 1, true, |n| n % 5 != 4),
+            Kind::Coast => stroke(&f, part, out, 1, true, |_| true),
             Kind::Border => stroke(&f, part, out, 1, true, |n| matches!(n % 12, 0..=6 | 9)),
             Kind::Rail if zoom >= 10 => {
                 stroke(&f, part, out, 1, true, |_| true);
@@ -113,12 +145,14 @@ pub fn draw(tile: &[u8], zoom: u8, part: Part, out: &mut Bitmap, mask: &mut Bitm
 }
 
 /// The fills of `design/tokens.toml`, as the 32 pixels of row `y`.
-fn pattern(kind: Kind, y: usize) -> u32 {
+fn pattern(kind: Kind, zoom: u8, y: usize) -> u32 {
     match kind {
+        // p50: at zoom 15 a house is a few pixels, too small for a hatch.
+        Kind::Building if zoom < 16 => 0x5555_5555 << (y % 2),
         // hatch: x + y divisible by 4
         Kind::Building => 0x8888_8888u32.rotate_left(y as u32 % 4),
         // p25: one pixel in four, every other row shifted by two
-        Kind::Water => [0x8888_8888, 0x2222_2222][y % 2],
+        Kind::Water | Kind::Sea => [0x8888_8888, 0x2222_2222][y % 2],
         // p12: one pixel in eight
         _ => [0x8888_8888, 0, 0x2222_2222, 0][y % 4],
     }
@@ -130,28 +164,49 @@ fn area(f: &Feature, zoom: u8, part: Part, out: &mut Bitmap, mask: &mut Bitmap) 
     }
     // Even-odd fill without an edge list: flip one bit where an edge crosses
     // a row's centre line, then run the parity along the row.
-    let (mut top, mut bottom) = (SIZE, 0);
-    f.segments(|x0, y0, x1, y1| {
-        let (a, b) = (part.map(x0, y0), part.map(x1, y1));
-        let (a, b) = if a.1 <= b.1 { (a, b) } else { (b, a) };
-        // Rows whose centre 16 y + 8 lies in a.1..b.1.
-        let (r0, r1) = (((a.1 + 7) >> 4).max(0), ((b.1 + 7) >> 4).min(SIZE));
-        if r0 >= r1 {
-            return;
-        }
-        top = top.min(r0);
-        bottom = bottom.max(r1);
-        let slope = (i64::from(b.0 - a.0) << 16) / i64::from(b.1 - a.1);
-        let mut x = (i64::from(a.0) << 16) + slope * i64::from(16 * r0 + 8 - a.1);
-        for y in r0..r1 {
-            // First pixel whose centre is not left of the crossing.
-            let px = ((x + (7 << 16)) >> 20).max(0) as usize;
-            if px < SIZE as usize {
-                mask.0[y as usize * ROW + px / 32] ^= 1 << (31 - px % 32);
+    let (mut top, mut bottom, mut left, mut right) = (SIZE, 0, i32::MAX, i32::MIN);
+    f.segments(
+        part.window(1),
+        |x, y| part.map(x, y),
+        |a, b, _| {
+            let (a, b) = if a.1 <= b.1 { (a, b) } else { (b, a) };
+            // Rows whose centre 16 y + 8 lies in a.1..b.1.
+            let (r0, r1) = (((a.1 + 7) >> 4).max(0), ((b.1 + 7) >> 4).min(SIZE));
+            if r0 >= r1 {
+                return;
             }
-            x += slope << 4;
-        }
-    });
+            top = top.min(r0);
+            bottom = bottom.max(r1);
+            left = left.min(a.0.min(b.0));
+            right = right.max(a.0.max(b.0));
+            // First pixel whose centre is not left of the crossing.
+            let mut flip = |y: i32, px: i32| {
+                let px = px.max(0) as usize;
+                if px < SIZE as usize {
+                    mask.0[y as usize * ROW + px / 32] ^= 1 << (31 - px % 32);
+                }
+            };
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            if dy < 1 << 12 {
+                // Exact to 1/16 pixel over this height, and all in 32 bits.
+                let slope = (dx << 12) / dy;
+                let mut x = (a.0 << 12) + slope * (16 * r0 + 8 - a.1);
+                for y in r0..r1 {
+                    flip(y, (x + (7 << 12)) >> 16);
+                    x = x.wrapping_add(slope << 4);
+                }
+            } else {
+                let slope = (i64::from(dx) << 16) / i64::from(dy);
+                let mut x = (i64::from(a.0) << 16) + slope * i64::from(16 * r0 + 8 - a.1);
+                for y in r0..r1 {
+                    flip(y, ((x + (7 << 16)) >> 20) as i32);
+                    x += slope << 4;
+                }
+            }
+        },
+    );
+    // The dots of a park are 4 pixels apart: in a tiny one they look like dirt.
+    let speck = f.kind <= Kind::Park && (right.saturating_sub(left) < 8 << 4 || bottom - top < 8);
     for y in top..bottom {
         let y = y as usize;
         let mut inside = 0u32;
@@ -166,18 +221,25 @@ fn area(f: &Feature, zoom: u8, part: Part, out: &mut Bitmap, mask: &mut Bitmap) 
             }
             m ^= inside;
             inside = 0u32.wrapping_sub(m & 1);
-            let p = pattern(f.kind, y);
+            if speck {
+                continue;
+            }
+            let p = pattern(f.kind, zoom, y);
             out.0[i] = out.0[i] & !m | m & p;
         }
     }
-    if matches!(f.kind, Kind::Building | Kind::Water) {
+    // Houses in a row are too narrow for outlines at zoom 15.
+    if f.kind == Kind::Water || f.kind == Kind::Building && zoom >= 16 {
         stroke(f, part, out, 1, true, |_| true);
     }
 }
 
-/// Half widths of a round brush: `BRUSH[w][row]`, for widths up to 10.
-const fn brush(w: i32) -> [i8; 10] {
-    let mut t = [0i8; 10];
+/// Widest line in pixels.
+const MAX_WIDTH: usize = 16;
+
+/// Row widths of a round brush: `BRUSH[w][row]`.
+const fn brush(w: i32) -> [i8; MAX_WIDTH] {
+    let mut t = [0i8; MAX_WIDTH];
     let mut y = 0;
     while y < w {
         // Distance of the row's centre from the middle, doubled.
@@ -196,14 +258,26 @@ const fn brush(w: i32) -> [i8; 10] {
     t
 }
 
-const BRUSH: [[i8; 10]; 11] = {
-    let mut b = [[0; 10]; 11];
+const BRUSH: [[i8; MAX_WIDTH]; MAX_WIDTH + 1] = {
+    let mut b = [[0; MAX_WIDTH]; MAX_WIDTH + 1];
     let mut w = 0;
-    while w < 11 {
+    while w <= MAX_WIDTH {
         b[w] = brush(w as i32);
         w += 1;
     }
     b
+};
+
+/// How much taller a slanted line of the same width is in its column (or
+/// wider in its row), for slopes of 0 to 16 sixteenths; 8 bits after the point.
+const SLANT: [i32; 17] = {
+    let mut t = [0; 17];
+    let mut k = 0;
+    while k < 17 {
+        t[k] = (256 * 256 + 256 * (k * k) as u32).isqrt() as i32;
+        k += 1;
+    }
+    t
 };
 
 /// Draw a line `width` pixels wide where `on` says so; it is given the
@@ -214,43 +288,88 @@ fn stroke(f: &Feature, part: Part, out: &mut Bitmap, width: i32, black: bool, on
     }
     let brush = &BRUSH[width as usize];
     let margin = (width + 1) << 4;
-    let mut walked = 0;
-    let mut end = (i32::MIN, i32::MIN);
-    f.segments(|x0, y0, x1, y1| {
-        if (x0, y0) != end {
-            walked = 0;
+    let mut walked = 0u32;
+    let stamp = |out: &mut Bitmap, x: i32, y: i32| {
+        for (y, &w) in (y - width / 2..).zip(&brush[..width as usize]) {
+            let w = i32::from(w);
+            out.span(y, x - w / 2, x - w / 2 + w, black);
         }
-        end = (x1, y1);
-        let (a, b) = (part.map(x0, y0), part.map(x1, y1));
-        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let steps = (dx.abs().max(dy.abs()) >> 4).max(1);
-        let edge = SIZE << 4;
-        let off = |p: i32, q: i32| p.max(q) < -margin || p.min(q) > edge + margin;
-        if !off(a.0, b.0) && !off(a.1, b.1) {
-            let (sx, sy) = ((i64::from(dx) << 16) / i64::from(steps), (i64::from(dy) << 16) / i64::from(steps));
-            let (mut x, mut y) = (i64::from(a.0) << 16, i64::from(a.1) << 16);
-            for n in 0..=steps {
-                if on(walked + n as u32) {
-                    let (px, py) = ((x >> 20) as i32, (y >> 20) as i32);
-                    for (r, &w) in brush.iter().enumerate().take(width as usize) {
-                        let w = i32::from(w);
-                        out.span(py - width / 2 + r as i32, px - w / 2, px - w / 2 + w, black);
-                    }
-                }
-                x += sx;
-                y += sy;
+    };
+    // A wide line without gaps: stamps at the corners, runs between them.
+    let solid = width > 1 && (0..12).all(&on);
+    f.segments(
+        part.window(width + 1),
+        |x, y| part.map(x, y),
+        |a, b, first| {
+            if first {
+                walked = 0;
             }
-        }
-        walked += steps as u32;
-    });
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let flat = dx.abs() >= dy.abs();
+            let steps = (dx.abs().max(dy.abs()) >> 4).max(1);
+            let before = walked;
+            walked = walked.wrapping_add(steps as u32);
+            let edge = SIZE << 4;
+            let off = |p: i32, q: i32| p.max(q) < -margin || p.min(q) > edge + margin;
+            if off(a.0, b.0) || off(a.1, b.1) {
+                return;
+            }
+            // Pixels with 16 bits after the point. Mapped positions are below
+            // 2^18 sixteenths, differences below 2^18.6, so all this fits.
+            let (sx, sy) = ((dx << 12) / steps, (dy << 12) / steps);
+            // Only the steps near the picture: an enlarged line can be long.
+            let (mut first, mut last) = (0, steps);
+            for (p, s) in [(a.0, sx), (a.1, sy)] {
+                let (lo, hi) = ((-margin - p) << 12, (edge + margin - p) << 12);
+                let (lo, hi) = if s < 0 { (hi, lo) } else { (lo, hi) };
+                if s != 0 {
+                    first = first.max(lo / s);
+                    last = last.min(hi / s + 1);
+                }
+            }
+            let (mut x, mut y) = ((a.0 << 12) + sx * first, (a.1 << 12) + sy * first);
+            if solid {
+                stamp(out, x >> 16, y >> 16);
+                let (minor, major) = (dx.abs().min(dy.abs()), dx.abs().max(dy.abs()).max(1));
+                let w = (width * SLANT[(minor * 16 / major) as usize] + 128) >> 8;
+                for _ in first..=last {
+                    let (px, py) = (x >> 16, y >> 16);
+                    if flat {
+                        (py - w / 2..py - w / 2 + w).for_each(|y| out.set(px, y, black));
+                    } else {
+                        out.span(py, px - w / 2, px - w / 2 + w, black);
+                    }
+                    x = x.wrapping_add(sx);
+                    y = y.wrapping_add(sy);
+                }
+                stamp(out, x.wrapping_sub(sx) >> 16, y.wrapping_sub(sy) >> 16);
+            } else {
+                for n in first..=last {
+                    if on(before.wrapping_add(n as u32)) {
+                        if width == 1 {
+                            out.set(x >> 16, y >> 16, black);
+                        } else {
+                            stamp(out, x >> 16, y >> 16);
+                        }
+                    }
+                    x = x.wrapping_add(sx);
+                    y = y.wrapping_add(sy);
+                }
+            }
+        },
+    );
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::format::{write_varint, zigzag};
 
-    fn feature(kind: Kind, parts: &[&[(i32, i32)]]) -> Vec<u8> {
+    pub fn feature(kind: Kind, parts: &[&[(i32, i32)]]) -> Vec<u8> {
+        named(kind, "", parts)
+    }
+
+    pub fn named(kind: Kind, name: &str, parts: &[&[(i32, i32)]]) -> Vec<u8> {
         let mut body: Vec<u8> = Vec::new();
         let mut put = |v: u32| {
             let mut b = [0; 5];
@@ -266,7 +385,8 @@ mod tests {
                 at = (x, y);
             }
         }
-        let mut out = vec![kind as u8, 0];
+        let mut out = vec![kind as u8, name.len() as u8];
+        out.extend(name.as_bytes());
         let mut b = [0; 5];
         let n = write_varint(body.len() as u32, &mut b);
         out.extend(&b[..n]);
@@ -306,7 +426,17 @@ mod tests {
             assert_eq!(l.get(255, y), r.get(0, y));
         }
         let black: Vec<i32> = (0..256).filter(|&y| l.get(128, y)).collect();
-        assert_eq!(black.len(), 3, "8 px casing with 5 px inside: {black:?}");
+        assert_eq!(black.len(), 2, "8 px casing with 6 px inside: {black:?}");
+    }
+
+    #[test]
+    fn water_hides_the_river_in_it() {
+        let mut t = feature(Kind::River, &[&[(0, 2048), (4096, 2048)]]);
+        let square = [(1024, 1024), (3072, 1024), (3072, 3072), (1024, 3072)];
+        t.extend(feature(Kind::Water, &[&square]));
+        let b = drawn(&t, 13, Part::default());
+        assert!((0..64).all(|x| b.get(x, 128)));
+        assert_eq!((66..190).filter(|&x| b.get(x, 128)).count(), 31, "one pixel in four");
     }
 
     #[test]
@@ -331,7 +461,7 @@ mod tests {
 
     #[test]
     fn brushes_are_full_width() {
-        for w in 1..=10 {
+        for w in 1..=MAX_WIDTH {
             let b = &BRUSH[w][..w];
             assert_eq!(*b.iter().max().unwrap() as usize, w, "{b:?}");
             assert!((0..w).all(|i| b[i] == b[w - 1 - i]));

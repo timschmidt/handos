@@ -1,8 +1,10 @@
 //! Looking into a map file, with the code the device uses.
-use super::project;
+use super::font::MapFont;
 use anyhow::{Context, bail};
 use hand_map::draw::{Bitmap, Part, SIZE, draw as draw_tile};
-use hand_map::format::{Error, HEADER_LEN, Header, Kind, Shape, features};
+use hand_map::format::{Error, HEADER_LEN, Header, Kind, LatLon, features};
+use hand_map::geo::{World, scale_bar};
+use hand_map::label::{Face, Font, labels};
 use hand_map::names::{MAX_RECORD, Record, fold, lower_bound};
 use std::collections::HashMap;
 use std::fs::File;
@@ -36,8 +38,9 @@ impl Map {
 
     fn tile(&self, entry: u32) -> anyhow::Result<Vec<u8>> {
         let b = self.read(entry, 8)?;
-        let n = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
-        self.read(self.header.tiles + n(0), n(4).checked_sub(n(0)).context("the tile directory is damaged")? as usize)
+        let (at, len) =
+            self.header.tile(b[..].try_into()?).ok().context("the tile directory is damaged, or a tile is too long")?;
+        self.read(at, len)
     }
 
     fn text(&self) -> anyhow::Result<(String, String)> {
@@ -47,7 +50,7 @@ impl Map {
     }
 }
 
-pub fn info(path: &Path) -> anyhow::Result<()> {
+pub fn info(path: &Path, detail: bool) -> anyhow::Result<()> {
     let m = Map::open(path)?;
     let (h, (title, attribution)) = (m.header, m.text()?);
     let d = |v: i32| f64::from(v) / 1e7;
@@ -56,22 +59,38 @@ pub fn info(path: &Path) -> anyhow::Result<()> {
     println!("data    {} days since 1970", h.data_time / 86_400);
     println!("names   {} search entries", h.name_count);
     for l in h.levels.iter().flatten() {
-        let (mut bytes, mut largest, mut kinds) = (0, 0, HashMap::<Kind, usize>::new());
+        let (mut sizes, mut kinds) = (Vec::new(), HashMap::<Kind, (usize, usize)>::new());
         for i in 0..l.tiles() {
             let t = m.tile(l.directory + 4 * i)?;
-            bytes += t.len();
-            largest = largest.max(t.len());
-            features(&t).for_each(|f| *kinds.entry(f.kind).or_default() += 1);
+            sizes.push(t.len());
+            let mut before = t.len();
+            let mut f = features(&t);
+            while let Some(x) = f.next() {
+                let k = kinds.entry(x.kind).or_default();
+                *k = (k.0 + 1, k.1 + before - f.left());
+                before = f.left();
+            }
+            if before > 0 {
+                bail!("tile {i} of zoom {} is damaged", l.zoom);
+            }
         }
+        sizes.sort_unstable();
         println!(
-            "zoom {:2} {} x {} tiles, {:.2} MB, largest {} B, {} features",
+            "zoom {:2} {} x {} tiles, {:.2} MB, largest {} B, half of those not empty under {} B",
             l.zoom,
             l.w,
             l.h,
-            bytes as f64 / 1e6,
-            largest,
-            kinds.values().sum::<usize>()
+            sizes.iter().sum::<usize>() as f64 / 1e6,
+            sizes[sizes.len() - 1],
+            sizes[(sizes.partition_point(|&s| s == 0) + sizes.len() - 1) / 2],
         );
+        if detail {
+            let mut kinds: Vec<_> = kinds.into_iter().collect();
+            kinds.sort_by_key(|k| std::cmp::Reverse(k.1.1));
+            for (kind, (n, bytes)) in kinds {
+                println!("        {:<10} {n:8} features {:10.1} kB", format!("{kind:?}"), bytes as f64 / 1e3);
+            }
+        }
     }
     Ok(())
 }
@@ -80,6 +99,7 @@ pub fn find(path: &Path, text: &str) -> anyhow::Result<()> {
     let m = Map::open(path)?;
     let mut query = String::new();
     text.chars().for_each(|c| fold(c, |c| query.push(c)));
+    let query = query.trim();
     let reads = std::cell::Cell::new(0);
     let end = m.file.metadata()?.len();
     let load = |i: u32| -> anyhow::Result<Vec<u8>> {
@@ -88,12 +108,12 @@ pub fn find(path: &Path, text: &str) -> anyhow::Result<()> {
         m.read(at, MAX_RECORD.min((end - u64::from(at)) as usize))
     };
     let start = lower_bound(m.header.name_count, |i| {
-        anyhow::Ok(Record::decode(&load(i)?).context("damaged name")?.key < query.as_str())
+        anyhow::Ok(Record::decode(&load(i)?).context("damaged name")?.key < query)
     })?;
     for i in (start..m.header.name_count).take(12) {
         let b = load(i)?;
         let r = Record::decode(&b).context("damaged name")?;
-        if !r.key.starts_with(&query) {
+        if !r.key.starts_with(query) {
             break;
         }
         println!(
@@ -105,6 +125,53 @@ pub fn find(path: &Path, text: &str) -> anyhow::Result<()> {
         );
     }
     println!("({} reads)", reads.get());
+    Ok(())
+}
+
+/// Draw the largest tiles at every zoom they serve and tell the slowest. Times
+/// are of this PC; run it under `perf stat` to count instructions.
+pub fn time(path: &Path, tiles: usize) -> anyhow::Result<()> {
+    let m = Map::open(path)?;
+    let font = MapFont::load()?;
+    let (mut bits, mut mask) = (Bitmap::WHITE, Bitmap::WHITE);
+    let mut drawn = 0;
+    for l in m.header.levels.iter().flatten() {
+        let mut all = Vec::new();
+        for i in 0..l.tiles() {
+            let entry = l.directory + 4 * i;
+            all.push((
+                m.header.tile(m.read(entry, 8)?[..].try_into()?).ok().context("damaged tile directory")?.1,
+                entry,
+            ));
+        }
+        all.sort_unstable_by(|a, b| b.cmp(a));
+        let last = super::thin::shown(l.zoom);
+        for zoom in l.zoom..=last {
+            let (mut slow, mut names) = (Vec::new(), Vec::new());
+            for &(_, entry) in all.iter().take(tiles) {
+                let tile = m.tile(entry)?;
+                // Of an enlarged tile, a part in the middle.
+                let deeper = zoom - l.zoom;
+                let half = (1u16 << deeper) / 2;
+                let part = Part { deeper, x: half, y: half };
+                // The quickest of a few, so that other work on the PC counts less.
+                let best = |f: &mut dyn FnMut()| {
+                    let once = |_| {
+                        let start = std::time::Instant::now();
+                        f();
+                        start.elapsed()
+                    };
+                    (0..5).map(once).min().unwrap_or_default()
+                };
+                slow.push(best(&mut || draw_tile(&tile, zoom, part, &mut bits, &mut mask)));
+                names.push(best(&mut || labels(&tile, zoom, part, &font).paint_on(&font, &mut bits)));
+                drawn += 1;
+            }
+            let max = |v: &[std::time::Duration]| v.iter().max().map_or(0.0, |d| d.as_secs_f64() * 1e3);
+            println!("zoom {zoom:2}: slowest tile {:.2} ms, names {:.2} ms", max(&slow), max(&names));
+        }
+    }
+    println!("{drawn} pictures");
     Ok(())
 }
 
@@ -121,59 +188,42 @@ impl Picture {
             self.px[(y * self.w + x) as usize] = v;
         }
     }
-}
 
-/// Spleen 6 x 12 from the design packet: rows of each glyph, left bit first.
-fn font() -> anyhow::Result<HashMap<char, Vec<u8>>> {
-    let bdf = include_str!("../../../design/fonts/spleen-6x12.bdf");
-    let mut out = HashMap::new();
-    for g in bdf.split("STARTCHAR ").skip(1) {
-        let code = g.lines().find_map(|l| l.strip_prefix("ENCODING ")).context("font")?.trim().parse()?;
-        let rows = g
-            .lines()
-            .skip_while(|l| *l != "BITMAP")
-            .skip(1)
-            .take_while(|l| *l != "ENDCHAR")
-            .map(|l| u8::from_str_radix(l, 16))
-            .collect::<Result<_, _>>()?;
-        if let Some(c) = char::from_u32(code) {
-            out.insert(c, rows);
-        }
+    fn clear(&mut self, x: i32, y: i32, w: i32, h: i32, v: bool) {
+        (y..y + h).for_each(|y| (x..x + w).for_each(|x| self.set(x, y, v)));
     }
-    Ok(out)
-}
 
-fn label(p: &mut Picture, font: &HashMap<char, Vec<u8>>, x: i32, y: i32, text: &str) {
-    for halo in [true, false] {
-        for (i, rows) in text.chars().map(|c| font.get(&c).or(font.get(&'?')).map_or(&[][..], |v| v)).enumerate() {
-            for (dy, bits) in rows.iter().enumerate() {
-                for dx in (0..6).filter(|dx| bits << dx & 0x80 != 0) {
-                    let (px, py) = (x + i as i32 * 6 + dx, y + dy as i32);
-                    if halo {
-                        (-1..=1).for_each(|a| (-1..=1).for_each(|b| p.set(px + a, py + b, false)));
-                    } else {
-                        p.set(px, py, true);
-                    }
-                }
-            }
+    fn text(&mut self, font: &MapFont, mut x: i32, y: i32, text: &str) {
+        for c in text.chars() {
+            font.pixels(Face::Small, c, &mut |dx, dy| self.set(x + dx, y + dy, true));
+            x += font.advance(Face::Small, c);
         }
     }
 }
 
-pub fn draw(path: &Path, output: &Path, (lat, lon): (f64, f64), zoom: u8, (w, h): (i32, i32)) -> anyhow::Result<()> {
+pub struct View {
+    pub at: LatLon,
+    pub zoom: u8,
+    pub size: (i32, i32),
+    pub labels: bool,
+    /// Scale and attribution over the map.
+    pub frame: bool,
+}
+
+pub fn draw(path: &Path, output: &Path, view: &View) -> anyhow::Result<()> {
+    let View { at, zoom, size: (w, h), .. } = *view;
     let m = Map::open(path)?;
+    let font = MapFont::load()?;
     let level = m.header.level_for(zoom).with_context(|| format!("the file starts above zoom {zoom}"))?;
     let deeper = zoom - level.zoom;
     if deeper > Part::MAX_DEEPER {
         bail!("zoom {zoom} is too deep for this file");
     }
-    let (cx, cy) = project(lon, lat);
-    let side = f64::from(1u32 << zoom) * f64::from(SIZE);
-    let (left, top) = ((cx * side) as i32 - w / 2, (cy * side) as i32 - h / 2);
+    let (cx, cy) = World::new(at).pixel(zoom);
+    let (left, top) = (cx - w / 2, cy - h / 2);
     let mut p = Picture { w, h, px: vec![false; (w * h) as usize] };
     let (mut bits, mut mask) = (Bitmap::WHITE, Bitmap::WHITE);
-    let mut labels = Vec::new();
-    let mut slowest = std::time::Duration::ZERO;
+    let (mut slowest, mut slowest_names) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
     for ty in top.div_euclid(SIZE)..=(top + h - 1).div_euclid(SIZE) {
         for tx in left.div_euclid(SIZE)..=(left + w - 1).div_euclid(SIZE) {
             let Some(entry) = level.entry((tx >> deeper) as u32, (ty >> deeper) as u32) else { continue };
@@ -183,59 +233,40 @@ pub fn draw(path: &Path, output: &Path, (lat, lon): (f64, f64), zoom: u8, (w, h)
             let start = std::time::Instant::now();
             draw_tile(&tile, zoom, part, &mut bits, &mut mask);
             slowest = slowest.max(start.elapsed());
+            if view.labels {
+                let start = std::time::Instant::now();
+                labels(&tile, zoom, part, &font).paint_on(&font, &mut bits);
+                slowest_names = slowest_names.max(start.elapsed());
+            }
             for y in 0..SIZE {
                 for x in 0..SIZE {
                     p.set(tx * SIZE + x - left, ty * SIZE + y - top, bits.get(x, y));
                 }
             }
-            // Names: where the middle of a line, or a point, falls.
-            for f in features(&tile).filter(|f| !f.name.is_empty()) {
-                let mut points = Vec::new();
-                f.points(|part, x, y| points.push((part, x, y)));
-                let Some(&(_, x, y)) = points.get(points.len() / 2) else { continue };
-                let ((ox, oy), d) = ((tx >> deeper, ty >> deeper), i32::from(deeper));
-                let at = (((ox * 4096 + x) << d) / 16 - left, ((oy * 4096 + y) << d) / 16 - top);
-                let rank = match f.kind {
-                    Kind::City => 0,
-                    Kind::Town => 1,
-                    Kind::Village | Kind::Station => 2,
-                    Kind::Suburb | Kind::Peak if zoom >= 13 => 3,
-                    Kind::Motorway | Kind::Primary | Kind::Secondary if zoom >= 13 => 4,
-                    Kind::Place | Kind::Health if zoom >= 15 => 5,
-                    Kind::Street if zoom >= 15 => 6,
-                    k if zoom >= 17 && k.shape() == Shape::Point => 7,
-                    _ => continue,
-                };
-                labels.push((rank, f.name.to_owned(), at));
-            }
         }
     }
-    labels.sort();
-    labels.dedup();
-    let font = font()?;
-    let mut taken: Vec<(i32, i32, i32, i32, String)> = Vec::new();
-    for (_, name, (x, y)) in labels {
-        let lw = name.chars().count() as i32 * 6;
-        let (x, y) = (x - lw / 2, y - 6);
-        let clash = taken.iter().any(|t| {
-            x < t.2 + 6 && t.0 < x + lw + 6 && y < t.3 + 2 && t.1 < y + 14
-                || t.4 == name && (t.0 - x).abs() + (t.1 - y).abs() < 160
-        });
-        if x < 0 || y < 0 || x + lw > w || y + 12 > h || clash {
-            continue;
-        }
-        label(&mut p, &font, x, y, &name);
-        taken.push((x, y, x + lw, y + 12, name));
+    if view.frame {
+        let credit = "© OpenStreetMap contributors";
+        let width: i32 = credit.chars().map(|c| font.advance(Face::Small, c)).sum();
+        p.clear(w - width - 8, h - 13, width + 8, 13, false);
+        p.text(&font, w - width - 4, h - 10, credit);
+        let (metres, px) = scale_bar(at.lat, zoom, 60);
+        let px = px as i32;
+        p.clear(5, h - 36, px + 8, 17, false);
+        p.text(&font, 8, h - 33, &if metres < 1000 { format!("{metres} m") } else { format!("{} km", metres / 1000) });
+        p.clear(8, h - 22, px, 2, true);
+        p.clear(8, h - 25, 1, 4, true);
+        p.clear(7 + px, h - 25, 1, 4, true);
     }
-    label(&mut p, &font, w - 28 * 6 - 1, h - 12, "© OpenStreetMap contributors");
     let mut e = png::Encoder::new(File::create(output)?, w as u32, h as u32);
     e.set_color(png::ColorType::Grayscale);
     e.write_header()?.write_image_data(&p.px.iter().map(|&b| if b { 0 } else { 255 }).collect::<Vec<_>>())?;
     println!(
-        "{}: zoom {zoom} from {}, slowest tile {:.2} ms here",
+        "{}: zoom {zoom} from {}, slowest tile {:.2} ms and its names {:.2} ms here",
         output.display(),
         level.zoom,
-        slowest.as_secs_f64() * 1e3
+        slowest.as_secs_f64() * 1e3,
+        slowest_names.as_secs_f64() * 1e3
     );
     Ok(())
 }

@@ -5,11 +5,16 @@ pub const EXTENT: i32 = 4096;
 /// Features are cut this far outside the tile, so that wide roads and their
 /// casings meet at the edges.
 pub const BUFFER: i32 = 96;
-pub const HEADER_LEN: usize = 128;
+pub const HEADER_LEN: usize = 160;
 pub const MAGIC: [u8; 4] = *b"HMAP";
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 /// Most zoom levels one file can store.
-pub const MAX_LEVELS: usize = 4;
+pub const MAX_LEVELS: usize = 6;
+/// No tile is longer than this. A reader can give one fixed buffer to the
+/// tile it draws, and one read of this size bounds the time on the card. The
+/// tool leaves out the least visible features to keep it; [`Header::tile`]
+/// refuses a longer tile.
+pub const MAX_TILE: usize = 48 * 1024;
 /// Bytes of one name-table entry: see [`crate::names`].
 pub const NAME_ENTRY_LEN: usize = 4;
 
@@ -71,6 +76,8 @@ pub struct Header {
     /// Name table offset and entry count.
     pub names: u32,
     pub name_count: u32,
+    /// Bytes of the largest tile, at most [`MAX_TILE`].
+    pub largest: u32,
     /// UTF-8 text: title, then attribution, separated by a newline.
     pub text: u32,
     pub text_len: u16,
@@ -99,12 +106,14 @@ fn crc32(data: &[u8]) -> u32 {
 const ZOOMS_AT: usize = 45;
 const LEVELS_AT: usize = 52;
 const LEVEL_LEN: usize = 16;
+const LARGEST_AT: usize = LEVELS_AT + MAX_LEVELS * LEVEL_LEN;
 const CRC_AT: usize = HEADER_LEN - 4;
 
 impl Header {
     // 0 magic, 4 version, 6 text_len, 8 min, 16 max, 24 data_time, 28 tiles,
-    // 32 names, 36 name_count, 40 text, 44 level count, 45 zooms (4 x 1),
-    // 52 levels (4 x 16: directory, x0, y0, w, h), 124 crc.
+    // 32 names, 36 name_count, 40 text, 44 level count, 45 zooms (6 x 1),
+    // 52 levels (6 x 16: directory, x0, y0, w, h), 148 largest, 152 zero,
+    // 156 crc.
     pub fn encode(&self) -> Result<[u8; HEADER_LEN], Error> {
         let mut b = [0; HEADER_LEN];
         b[..4].copy_from_slice(&MAGIC);
@@ -133,6 +142,7 @@ impl Header {
             n += 1;
         }
         b[44] = n as u8;
+        put32(&mut b, LARGEST_AT, self.largest);
         let crc = crc32(&b[..CRC_AT]);
         put32(&mut b, CRC_AT, crc);
         Ok(b)
@@ -147,6 +157,10 @@ impl Header {
         }
         let n = usize::from(b[44]);
         if get32(b, CRC_AT) != crc32(&b[..CRC_AT]) || n > MAX_LEVELS {
+            return Err(Error::Corrupt);
+        }
+        let largest = get32(b, LARGEST_AT);
+        if largest as usize > MAX_TILE {
             return Err(Error::Corrupt);
         }
         let mut levels = [None; MAX_LEVELS];
@@ -172,7 +186,19 @@ impl Header {
             name_count: get32(b, 36),
             text: get32(b, 40),
             text_len: get16(b, 6),
+            largest,
         })
+    }
+
+    /// File offset and length of a tile, from the 8 bytes at
+    /// [`Level::entry`]. The length is at most [`MAX_TILE`].
+    pub fn tile(&self, entry: &[u8; 8]) -> Result<(u32, usize), Error> {
+        let (start, end) = (get32(entry, 0), get32(entry, 4));
+        let len = end.checked_sub(start).ok_or(Error::Corrupt)? as usize;
+        if len > MAX_TILE {
+            return Err(Error::Corrupt);
+        }
+        Ok((self.tiles.checked_add(start).ok_or(Error::Corrupt)?, len))
     }
 
     /// The stored level to draw `zoom` from: the deepest one not above it.
@@ -187,32 +213,43 @@ impl Header {
 pub enum Kind {
     Wood = 0,
     Park = 1,
-    Water = 2,
-    Building = 3,
-    Stream = 4,
-    Coast = 5,
-    Border = 6,
-    Rail = 7,
-    Path = 8,
-    Track = 9,
-    Service = 10,
-    Street = 11,
-    Secondary = 12,
-    Primary = 13,
-    Motorway = 14,
-    City = 15,
-    Town = 16,
-    Village = 17,
-    Suburb = 18,
-    Peak = 19,
-    Station = 20,
-    Food = 21,
-    Shop = 22,
-    Lodging = 23,
-    Health = 24,
-    Fountain = 25,
-    Toilet = 26,
-    Place = 27,
+    /// A river or canal: a line, drawn under the water areas that hide it.
+    River = 2,
+    Stream = 3,
+    /// Sea next to the edge of the known area: filled, without an outline.
+    Sea = 4,
+    /// Lakes, wide rivers and sea; outlined.
+    Water = 5,
+    Building = 6,
+    /// Coastline, only next to [`Kind::Sea`].
+    Coast = 7,
+    Border = 8,
+    Rail = 9,
+    Path = 10,
+    Track = 11,
+    Service = 12,
+    Street = 13,
+    Secondary = 14,
+    Primary = 15,
+    Motorway = 16,
+    City = 17,
+    Town = 18,
+    Village = 19,
+    Suburb = 20,
+    Peak = 21,
+    Station = 22,
+    /// The name of a water area. See [`Feature::room`].
+    Lake = 23,
+    /// The name of a park or wood. See [`Feature::room`].
+    Green = 24,
+    Health = 25,
+    Lodging = 26,
+    Food = 27,
+    Shop = 28,
+    Fountain = 29,
+    Toilet = 30,
+    /// Any other named place.
+    Place = 31,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,11 +260,12 @@ pub enum Shape {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 28] = {
+    pub const ALL: [Kind; 32] = {
         use Kind::*;
         [
-            Wood, Park, Water, Building, Stream, Coast, Border, Rail, Path, Track, Service, Street, Secondary, Primary,
-            Motorway, City, Town, Village, Suburb, Peak, Station, Food, Shop, Lodging, Health, Fountain, Toilet, Place,
+            Wood, Park, River, Stream, Sea, Water, Building, Coast, Border, Rail, Path, Track, Service, Street,
+            Secondary, Primary, Motorway, City, Town, Village, Suburb, Peak, Station, Lake, Green, Health, Lodging,
+            Food, Shop, Fountain, Toilet, Place,
         ]
     };
 
@@ -236,9 +274,11 @@ impl Kind {
     }
 
     pub fn shape(self) -> Shape {
-        match self as u8 {
-            0..=3 => Shape::Area,
-            4..=14 => Shape::Line,
+        use Kind::*;
+        match self {
+            Wood | Park | Sea | Water | Building => Shape::Area,
+            River | Stream => Shape::Line,
+            k if k <= Motorway => Shape::Line,
             _ => Shape::Point,
         }
     }
@@ -278,7 +318,21 @@ impl<'a> Reader<'a> {
         Some(b)
     }
 
+    #[inline]
     fn varint(&mut self) -> Option<u32> {
+        // Most numbers are steps of a line and take one or two bytes.
+        if let [a @ 0..0x80, rest @ ..] = self.0 {
+            self.0 = rest;
+            return Some(u32::from(*a));
+        }
+        if let [a, b @ 0..0x80, rest @ ..] = self.0 {
+            self.0 = rest;
+            return Some(u32::from(a & 0x7f) | u32::from(*b) << 7);
+        }
+        self.long_varint()
+    }
+
+    fn long_varint(&mut self) -> Option<u32> {
         let mut v = 0;
         for shift in (0..35).step_by(7) {
             let b = self.byte()?;
@@ -327,28 +381,88 @@ impl<'a> Feature<'a> {
         }
     }
 
-    /// Call `f(x0, y0, x1, y1)` for every segment; rings are closed.
-    pub fn segments(&self, mut f: impl FnMut(i32, i32, i32, i32)) {
-        let closed = self.kind.shape() == Shape::Area;
-        type P = (i32, i32);
-        // The part, its first point and the point before.
-        let mut state: Option<(usize, P, P)> = None;
-        self.points(|part, x, y| {
-            state = Some(match state {
-                Some((p, first, last)) if p == part => {
-                    f(last.0, last.1, x, y);
-                    (p, first, (x, y))
-                }
-                other => {
-                    if let (true, Some((_, first, last))) = (closed, other) {
-                        f(last.0, last.1, first.0, first.1);
-                    }
-                    (part, (x, y), (x, y))
-                }
-            });
+    /// Position of a point feature.
+    pub fn at(&self) -> Option<(i32, i32)> {
+        let mut first = None;
+        self.points(|_, x, y| first = first.or(Some((x, y))));
+        first
+    }
+
+    /// Width and height that the name of an area may fill without leaving it,
+    /// in tile units. Stored as a second point, relative to the first.
+    pub fn room(&self) -> Option<(i32, i32)> {
+        let (mut n, mut first, mut room) = (0, (0, 0), None);
+        self.points(|_, x, y| {
+            match n {
+                0 => first = (x, y),
+                1 => room = Some((x.wrapping_sub(first.0), y.wrapping_sub(first.1))),
+                _ => {}
+            }
+            n += 1;
         });
-        if let (true, Some((_, first, last))) = (closed, state) {
-            f(last.0, last.1, first.0, first.1);
+        room
+    }
+
+    /// Call `f(a, b, first)` for every segment of the parts that reach into
+    /// the window; rings are closed. Points go through `map` once each.
+    /// `first` marks the first segment of a part. `window` is west, north,
+    /// east, south in tile units. Small parts outside of it, most of an
+    /// enlarged tile, cost no more than reading them; of long ones all
+    /// segments are given.
+    pub(crate) fn segments(
+        &self,
+        window: [i32; 4],
+        map: impl Fn(i32, i32) -> (i32, i32),
+        mut f: impl FnMut((i32, i32), (i32, i32), bool),
+    ) {
+        let closed = self.kind.shape() == Shape::Area;
+        let mut r = self.body;
+        let (mut x, mut y) = (0i32, 0i32);
+        let mut buf = [(0i32, 0i32); 24];
+        while let Some(n) = r.varint() {
+            let mut next = || {
+                let (dx, dy) = (r.varint()?, r.varint()?);
+                x = x.wrapping_add(unzigzag(dx));
+                y = y.wrapping_add(unzigzag(dy));
+                Some((x, y))
+            };
+            if n as usize <= buf.len() {
+                let points = &mut buf[..n as usize];
+                let (mut lo, mut hi) = ((i32::MAX, i32::MAX), (i32::MIN, i32::MIN));
+                for p in points.iter_mut() {
+                    let Some(q) = next() else { return };
+                    *p = q;
+                    lo = (lo.0.min(q.0), lo.1.min(q.1));
+                    hi = (hi.0.max(q.0), hi.1.max(q.1));
+                }
+                if hi.0 < window[0] || hi.1 < window[1] || lo.0 > window[2] || lo.1 > window[3] {
+                    continue;
+                }
+                let Some((&first, rest)) = points.split_first() else { continue };
+                let first = map(first.0, first.1);
+                let mut last = first;
+                for (i, p) in rest.iter().enumerate() {
+                    let p = map(p.0, p.1);
+                    f(last, p, i == 0);
+                    last = p;
+                }
+                if closed {
+                    f(last, first, false);
+                }
+            } else {
+                let Some(first) = next() else { return };
+                let first = map(first.0, first.1);
+                let mut last = first;
+                for i in 1..n {
+                    let Some(p) = next() else { break };
+                    let p = map(p.0, p.1);
+                    f(last, p, i == 1);
+                    last = p;
+                }
+                if closed {
+                    f(last, first, false);
+                }
+            }
         }
     }
 }
@@ -359,6 +473,13 @@ pub struct Features<'a>(Reader<'a>);
 
 pub fn features(tile: &[u8]) -> Features<'_> {
     Features(Reader(tile))
+}
+
+impl Features<'_> {
+    /// Bytes not read yet; more than none at the end means damage.
+    pub fn left(&self) -> usize {
+        self.0.0.len()
+    }
 }
 
 impl<'a> Iterator for Features<'a> {
@@ -385,6 +506,7 @@ mod tests {
             max: LatLon { lat: 5, lon: 9 },
             data_time: 7,
             tiles: 128,
+            largest: MAX_TILE as u32,
             names: 900,
             name_count: 3,
             text: 1000,
@@ -403,6 +525,23 @@ mod tests {
             c[i] ^= 1;
             assert!(Header::decode(&c).is_err(), "byte {i}");
         }
+    }
+
+    #[test]
+    fn a_tile_over_the_bound_is_refused() {
+        let h = Header { tiles: 1000, ..Default::default() };
+        let entry = |a: u32, b: u32| {
+            let mut e = [0; 8];
+            put32(&mut e, 0, a);
+            put32(&mut e, 4, b);
+            h.tile(&e)
+        };
+        assert_eq!(entry(5, 5 + MAX_TILE as u32), Ok((1005, MAX_TILE)));
+        assert_eq!(entry(5, 6 + MAX_TILE as u32), Err(Error::Corrupt));
+        assert_eq!(entry(6, 5), Err(Error::Corrupt));
+        assert_eq!(entry(u32::MAX - 5, u32::MAX), Err(Error::Corrupt));
+        let big = Header { largest: MAX_TILE as u32 + 1, ..h }.encode().unwrap();
+        assert_eq!(Header::decode(&big), Err(Error::Corrupt));
     }
 
     #[test]
@@ -445,7 +584,8 @@ mod tests {
                 *v = (seed >> 24) as u8 & if seed & 0x300 == 0 { 0xff } else { 0x1f };
             }
             for f in features(&b) {
-                f.segments(|_, _, _, _| {});
+                f.segments([0, 0, 9, 9], |x, y| (x, y), |_, _, _| {});
+                let _ = (f.at(), f.room());
             }
         }
     }

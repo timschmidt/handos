@@ -4,12 +4,21 @@ mod maps;
 
 const HELP: &str = "\
 cargo xtask gate                      every check a change must pass
-cargo xtask maps build IN.osm.pbf OUT.hmap [--bbox W,S,E,N] [--title TEXT]
+cargo xtask maps build IN OUT.hmap [--bbox W,S,E,N] [--title TEXT]
                                       make a map file from an OpenStreetMap extract
-cargo xtask maps info FILE.hmap       what a map file holds
+                                      (.osm.pbf), or from a .pmtiles file or address
+                                      with the Protomaps basemap
+cargo xtask maps info FILE.hmap [--detail]
+                                      what a map file holds
 cargo xtask maps find FILE.hmap TEXT  search its names
 cargo xtask maps draw FILE.hmap OUT.png --at LAT,LON --zoom Z [--size WxH]
+                       [--no-labels] [--no-frame]
                                       draw it as the device does
+cargo xtask maps time FILE.hmap [--tiles N]
+                                      time the drawing of its N largest tiles
+cargo xtask maps serve FOLDER [--port N]
+                                      offer its .hmap and .pmtiles files to devices on
+                                      the local network
 ";
 
 fn main() -> anyhow::Result<()> {

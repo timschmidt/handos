@@ -13,6 +13,8 @@ workspace = true
 
 [dependencies]
 anyhow = "1"
+flate2 = "1"
 hand-map = { path = "../crates/hand-map" }
 osmpbf = "0.3.8"
+rayon = "1.10"
 png = "0.18"
