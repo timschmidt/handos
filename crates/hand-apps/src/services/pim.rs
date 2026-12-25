@@ -1,0 +1,175 @@
+//! Calendar, contacts and tasks. Lists are asked for row by row, and `None`
+//! for a row that should exist means that it is not read yet: it stays empty
+//! until [`Notice::Changed`](crate::Notice::Changed). So a store that is
+//! slow, or larger than memory, can stand behind these traits.
+
+use super::{DateTime, Day, Moment};
+use hand_ui::{Str, TextBuf};
+
+/// What can be made, thrown away and brought back.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Record {
+    Event,
+    Contact,
+    Task,
+}
+
+/// A text of a record, edited in place: every change is stored as it is
+/// made, and nothing is cut to the size of a screen's buffer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Field {
+    EventTitle,
+    EventPlace,
+    EventNotes,
+    TaskTitle,
+    TaskNotes,
+    Given,
+    Family,
+    Company,
+    Mobile,
+    Email,
+    Mesh,
+    ContactNotes,
+}
+
+pub trait Records {
+    /// Makes an empty record; an event lies on `at`.
+    fn add(&mut self, what: Record, at: Moment) -> u32;
+    /// Thirty days in the trash.
+    fn trash(&mut self, what: Record, id: u32);
+    fn restore(&mut self, what: Record, id: u32);
+    fn text(&mut self, f: Field, id: u32) -> Option<&mut dyn TextBuf>;
+    /// Category `i` of this kind of record.
+    fn category(&self, what: Record, i: usize) -> Option<Str<24>>;
+    /// Lists only this category from now on.
+    fn show_category(&mut self, what: Record, i: Option<u8>);
+    fn shown_category(&self, what: Record) -> Option<u8>;
+}
+
+/// How often something comes back.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Repeat {
+    #[default]
+    Never,
+    Daily,
+    Weekdays,
+    Weekly,
+    Fortnightly,
+    Monthly,
+    Yearly,
+    /// A rule from elsewhere that these words cannot say. It is kept.
+    Other,
+}
+
+impl Repeat {
+    /// Those that can be chosen, in the order of `Strings::repeats`.
+    pub const ALL: [Self; 7] =
+        [Self::Never, Self::Daily, Self::Weekdays, Self::Weekly, Self::Fortnightly, Self::Monthly, Self::Yearly];
+}
+
+/// An event on one day, as lists show it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Event {
+    pub id: u32,
+    pub title: Str<48>,
+    pub place: Str<32>,
+    /// The start of its notes.
+    pub note: Str<64>,
+    /// Minutes since midnight.
+    pub from: u16,
+    pub to: u16,
+}
+
+/// When an event is, for editing.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Times {
+    pub day: Day,
+    pub from: u16,
+    pub to: u16,
+    pub all_day: bool,
+    pub repeat: Repeat,
+    /// Minutes before it starts.
+    pub alarm: Option<u16>,
+}
+
+/// The next alarm, or the one that rings.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Alarm {
+    pub at: DateTime,
+    pub title: Str<48>,
+    pub note: Str<48>,
+    /// A last line of what is worth knowing now.
+    pub more: Str<64>,
+}
+
+pub trait Agenda {
+    /// Entry `i` of a day, by its start.
+    fn event(&self, day: Day, i: usize) -> Option<Event>;
+    /// When a day is taken: bit 0 before noon, bit 1 until 17:00, bit 2 later.
+    fn parts(&self, day: Day) -> u8;
+    /// The first day from `day` on with something in it.
+    fn next_busy(&self, day: Day) -> Option<Day>;
+    fn times(&self, id: u32) -> Option<Times>;
+    fn set_times(&mut self, id: u32, t: Times);
+    fn alarm(&self) -> Option<Alarm>;
+    fn snooze(&mut self, minutes: u16);
+    fn stop_alarm(&mut self);
+}
+
+/// A line in the list of contacts.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ContactRow {
+    pub id: u32,
+    /// "Devi, Priya"
+    pub name: Str<48>,
+    /// The best way to reach them; empty means by mesh.
+    pub reach: Str<32>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Contact {
+    /// "Priya Devi"
+    pub name: Str<48>,
+    /// Their conversation, if the mesh reaches them.
+    pub chat: Option<u32>,
+    /// Minutes since they were heard, and repeaters in between.
+    pub heard: Option<(u32, u8)>,
+    /// Month and day.
+    pub birthday: Option<(u8, u8)>,
+    pub star: bool,
+    pub category: Option<u8>,
+}
+
+pub trait Contacts {
+    /// Lists only names with a word that starts like this; empty for all.
+    fn look_up(&mut self, what: &str);
+    fn contacts(&self) -> usize;
+    fn contact_row(&self, i: usize) -> Option<ContactRow>;
+    fn contact(&self, id: u32) -> Option<Contact>;
+    /// Stores the star, the birthday and the category.
+    fn set_contact(&mut self, id: u32, c: &Contact);
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Task {
+    pub id: u32,
+    pub title: Str<48>,
+    pub due: Option<Day>,
+    /// 1 is the most urgent; 0 means none.
+    pub priority: u8,
+    pub done: bool,
+    pub repeat: Repeat,
+    /// Minutes since midnight of the due day.
+    pub remind: Option<u16>,
+    pub category: Option<u8>,
+}
+
+pub trait Tasks {
+    fn tasks(&self) -> usize;
+    fn task_row(&self, i: usize) -> Option<Task>;
+    fn task(&self, id: u32) -> Option<Task>;
+    /// Stores everything but the title, which is a [`Field`].
+    fn set_task(&mut self, id: u32, t: &Task);
+    fn show_done(&mut self, show: bool);
+    fn shows_done(&self) -> bool;
+}

@@ -14,6 +14,10 @@ use hand_ui::{
 pub struct Radios;
 
 impl Screen for Radios {
+    fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
+        cx.s.radios.into()
+    }
+
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         let mut nav = Nav::Stay;

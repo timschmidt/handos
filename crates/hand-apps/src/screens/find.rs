@@ -84,12 +84,10 @@ impl Screen for Find {
         }
         match hits.get(self.sel) {
             Some(Some(h)) if open => match h.kind {
-                Kind::Event => Nav::Go(Id::Calendar, 0),
-                Kind::Place => Nav::Go(Id::Maps, 0),
-                _ => {
-                    cx.toast(s.not_yet);
-                    Nav::Stay
-                }
+                Kind::Event => Nav::Go(Id::EventEdit, h.id),
+                Kind::Place => Nav::Go(Id::Maps, h.id),
+                Kind::Contact => Nav::Go(Id::ContactCard, h.id),
+                Kind::Message => Nav::Go(Id::Conversation, h.id),
             },
             _ => Nav::Stay,
         }

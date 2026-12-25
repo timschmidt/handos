@@ -6,8 +6,16 @@ use crate::image::{Image, icons};
 use crate::keys::Key;
 use crate::tokens::{layout, screen};
 use crate::touch::{Dir, Gesture};
-use crate::ui::{Response, Ui};
+use crate::ui::{BAR_TOP, Response, Ui};
 use crate::{Canvas, Ink};
+
+/// A key of [`Ui::key_strip`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StripKey {
+    Press(Key),
+    /// Ctrl for the next key.
+    Ctrl,
+}
 
 /// A button's looks. A plain label converts into one.
 #[derive(Clone, Copy, Debug, Default)]
@@ -168,6 +176,16 @@ pub fn draw_keycap(c: &mut Canvas<'_>, x: i32, y: i32, key: &str, ink: Ink) {
     c.text_centre(x + (w + 1) / 2, y + 4, key, &SMALL_BOLD, ink);
 }
 
+/// One of a few choices with a line of explanation.
+pub fn draw_option(c: &mut Canvas<'_>, r: Rect, text: &str, sub: &str, on: bool, framed: bool) {
+    if framed {
+        c.round_frame(r, 5, layout::RULE, Ink::Black);
+    }
+    draw_radio(c, r.x + 8, r.y + 11, on, Ink::Black);
+    c.text_fit(r.x + 30, r.y + 7, r.w - 34, text, &UI_BOLD, Ink::Black);
+    c.text_fit(r.x + 30, r.y + 22, r.w - 34, sub, &crate::font::SMALL, Ink::Black);
+}
+
 impl Ui<'_> {
     /// A button; true when it is used.
     pub fn button<'b>(&mut self, r: Rect, b: impl Into<Button<'b>>) -> bool {
@@ -207,12 +225,8 @@ impl Ui<'_> {
     /// The whole row is the target.
     pub fn option(&mut self, r: Rect, text: &str, sub: &str, on: bool) -> Response {
         let hit = self.target(r);
-        if hit.focused && self.focus_shown() {
-            self.c.round_frame(r, 5, layout::RULE, Ink::Black);
-        }
-        draw_radio(&mut self.c, r.x + 8, r.y + 11, on, Ink::Black);
-        self.c.text_fit(r.x + 30, r.y + 7, r.w - 34, text, &UI_BOLD, Ink::Black);
-        self.c.text_fit(r.x + 30, r.y + 22, r.w - 34, sub, &crate::font::SMALL, Ink::Black);
+        let framed = hit.focused && self.focus_shown();
+        draw_option(&mut self.c, r, text, sub, on, framed);
         hit
     }
 
@@ -301,22 +315,33 @@ impl Ui<'_> {
         y + 20
     }
 
-    /// Keys that the keyboard lacks, as a strip of buttons. `keys` gives each
-    /// key's word; words are 40 pixels wide, signs `sign` pixels, `gap`
-    /// pixels apart after a word and 1 after a sign. Returns the key used.
-    pub fn key_strip(&mut self, x: i32, y: i32, sign: i32, gap: i32, keys: &[(&str, bool)]) -> Option<usize> {
-        let (mut x, mut used) = (x, None);
-        for (i, (word, on)) in keys.iter().enumerate() {
-            let one = word.chars().count() == 1;
-            let w = if one { sign } else { 40 };
-            let r = Rect::new(x, y, w, 26);
+    /// The keys that a shell needs and the keyboard lacks, in place of the
+    /// command bar. Returns the key used; Ctrl is for the caller to keep,
+    /// and drawn black while `ctrl` is on.
+    pub fn key_strip(&mut self, ctrl: bool) -> Option<StripKey> {
+        use StripKey::{Ctrl, Press};
+        const KEYS: [(&str, StripKey); 7] = [
+            ("Esc", Press(Key::Escape)),
+            ("Tab", Press(Key::Tab)),
+            ("Ctrl", Ctrl),
+            ("←", Press(Key::Left)),
+            ("↓", Press(Key::Down)),
+            ("↑", Press(Key::Up)),
+            ("→", Press(Key::Right)),
+        ];
+        self.c.fill(Rect::new(0, BAR_TOP, screen::WIDTH, layout::COMMAND_BAR), Ink::White);
+        self.c.hline(0, BAR_TOP, screen::WIDTH);
+        let (mut x, mut used) = (3, None);
+        for (word, key) in KEYS {
+            let w = if word.is_ascii() { 40 } else { 27 };
+            let r = Rect::new(x, BAR_TOP + 5, w, 26);
             // Not part of the focus: arrows belong to the terminal.
             let hit = self.touched(Ui::reach(r));
-            Button::new(word).draw(&mut self.c, r, false, *on || hit.lit);
+            Button::new(word).draw(&mut self.c, r, false, (ctrl && key == Ctrl) || hit.lit);
             if hit.clicked {
-                used = Some(i);
+                used = Some(key);
             }
-            x += w + if one { 1 } else { gap };
+            x += w + 1;
         }
         used
     }
@@ -333,7 +358,7 @@ impl Ui<'_> {
             y += 18;
         }
         let Some(action) = action else { return false };
-        let w = (UI.width(action) + 30).max(90);
+        let w = (UI.width(action) + 34).max(90);
         self.button(Rect::new(mid - w / 2, y + 14, w, 30), Button::new(action).enter())
     }
 }

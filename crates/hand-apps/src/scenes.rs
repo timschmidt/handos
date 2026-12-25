@@ -6,6 +6,7 @@
 
 use crate::fake::Fake;
 use crate::screen::Notice;
+use crate::services::Delivery;
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, Switch, WORDS};
 
@@ -17,10 +18,13 @@ pub struct Stage {
     frame: [u32; WORDS],
 }
 
+/// The event of the packet's editing screens.
+const LUNCH: u32 = 9;
+
 type Scene = fn(&mut Stage);
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 21] = [
+pub static SCENES: [(&str, Scene); 75] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -35,17 +39,14 @@ pub static SCENES: [(&str, Scene); 21] = [
         s.swipe(Point::new(100, 10), Point::new(100, 150));
     }),
     ("05-menu", |s| {
-        s.quiet();
         s.open(Id::NoteEdit, 0);
         s.keys(&[Key::Menu, Key::Down, Key::Down, Key::Down, Key::Down]);
     }),
     ("06-dialog", |s| {
-        s.sys.unread = 0;
         s.open(Id::Notes, 0);
-        s.keys(&[Key::Command('X')]);
+        s.keys(&[Key::Command('T')]);
     }),
     ("07-find", |s| {
-        s.sys.unread = 0;
         s.open(Id::Find, 0);
         s.type_text("ridge");
     }),
@@ -56,65 +57,226 @@ pub static SCENES: [(&str, Scene); 21] = [
         s.keys(&[Key::Right; 9]);
     }),
     ("09-settings", |s| {
-        s.sys.unread = 0;
         s.open(Id::Settings, 0);
     }),
     ("10-radios", |s| {
-        s.sys.unread = 0;
         s.home();
         s.open(Id::Settings, 0);
         s.tap(100, 40);
     }),
+    ("11-setup", |s| {
+        s.open(Id::Setup, 2);
+        s.keys(&[Key::Enter]);
+    }),
+    ("11b-setup-name", |s| s.open(Id::Setup, 3)),
     ("12-battery", |s| {
-        s.sys.unread = 0;
         s.open(Id::Settings, 0);
         s.tap(100, 170);
     }),
     ("13-usb", |s| {
         s.home();
         s.touch_mode();
+        s.sys.battery.charging = true;
         s.shell.notify(&mut s.sys, Notice::UsbConnected, s.now);
     }),
+    ("14-crash", |s| {
+        s.home();
+        s.sys.fail();
+        s.shell.notify(&mut s.sys, Notice::Crashed, s.now);
+    }),
     ("15-night", |s| {
-        s.sys.unread = 0;
         s.sys.flags[0] = true;
         s.open(Id::Settings, 0);
     }),
     ("16-notification", |s| {
-        s.sys.unread = 0;
         s.open(Id::Calendar, 0);
         let (from, text) = ("Ridge group".into(), "Sam: at the hut, 2 °C and clear".into());
         s.shell.notify(&mut s.sys, Notice::Message { from, text, chat: 0 }, s.now);
     }),
     ("17-wifi", |s| {
-        s.sys.unread = 0;
         s.open(Id::Wifi, 0);
         s.tap(80, 205);
         s.type_text("cold-boots-7");
     }),
     ("18-alarm", |s| {
         s.home();
-        (s.sys.alarm.day, s.sys.alarm.weekday) = (26, 5);
+        // Two days later.
+        (s.sys.now, s.sys.battery.percent) = (s.sys.alarm, 45);
         s.shell.notify(&mut s.sys, Notice::Alarm, s.now);
     }),
     ("19-no-card", |s| {
-        s.sys.unread = 0;
-        (s.sys.gps, s.sys.wifi) = (true, false);
+        s.sys.card = false;
         s.open(Id::Maps, 0);
     }),
     ("20-calendar-day", |s| {
-        s.sys.unread = 0;
         s.open(Id::Calendar, 0);
     }),
+    ("21-calendar-month", |s| {
+        s.open(Id::Calendar, 0);
+        s.pick(1);
+    }),
+    ("22-event-edit", |s| s.open(Id::EventEdit, LUNCH)),
+    ("22b-pick-day", |s| {
+        s.open(Id::EventEdit, LUNCH);
+        s.tap(100, 76);
+        s.keys(&[Key::Left, Key::Right]);
+    }),
+    ("22c-pick-time", |s| {
+        s.open(Id::EventEdit, LUNCH);
+        s.tap(100, 104);
+        s.keys(&[Key::Right]);
+    }),
+    ("23-contacts", |s| {
+        s.open(Id::Contacts, 0);
+        s.keys(&[Key::Down; 4]);
+        // The caret has stopped blinking.
+        s.now += 6000;
+    }),
+    ("24-contact", |s| s.open(Id::ContactCard, 4)),
+    ("24b-contact-edit", |s| s.open(Id::ContactEdit, 4)),
+    ("25-tasks", |s| {
+        s.open(Id::Tasks, 0);
+        s.keys(&[Key::Down]);
+    }),
+    ("25b-task-edit", |s| {
+        s.open(Id::Tasks, 0);
+        s.keys(&[Key::Down, Key::Enter]);
+    }),
+    ("28-agenda", |s| {
+        s.open(Id::Calendar, 0);
+        s.pick(2);
+    }),
     ("26-notes", |s| {
-        s.sys.unread = 0;
         s.open(Id::Notes, 0);
     }),
     ("27-note-edit", |s| {
-        s.quiet();
         s.open(Id::NoteEdit, 0);
     }),
+    ("30-messages", |s| {
+        s.sys.modem = true;
+        s.open(Id::Messages, 0);
+    }),
+    ("31-conversation", |s| {
+        let at = s.sys.now.moment();
+        s.sys.comms.say(1, "Yes, the long one", at, Delivery::Relayed("Ridge Repeater".into()));
+        s.open(Id::Conversation, 1);
+        s.type_text("Back before dark?");
+    }),
+    ("32-nodes", |s| {
+        s.open(Id::Nodes, 0);
+        s.keys(&[Key::Down]);
+    }),
+    ("32b-channels", |s| {
+        s.touch_mode();
+        s.open(Id::Nodes, 2);
+    }),
+    ("33-phone", |s| {
+        s.sys.modem = true;
+        s.open(Id::Phone, 0);
+        s.type_text("+44 555 0163");
+    }),
+    ("33b-recent", |s| {
+        s.sys.modem = true;
+        s.touch_mode();
+        s.open(Id::Phone, 1);
+    }),
+    ("34-call", |s| {
+        s.sys.modem = true;
+        s.sys.comms.talk();
+        s.open(Id::InCall, 0);
+    }),
+    ("35-channel", |s| s.open(Id::Channel, 1)),
     ("50-terminal", Stage::terminal),
+    ("60-calculator", |s| {
+        s.open(Id::Calculator, 0);
+        s.type_text("299792458/868E3=ANS/4=ANS*0.97=");
+    }),
+    ("61-clock", |s| {
+        s.touch_mode();
+        s.open(Id::Clock, 0);
+    }),
+    ("61b-alarms", |s| {
+        s.touch_mode();
+        s.open(Id::Clock, 1);
+    }),
+    ("61c-timer", |s| {
+        s.touch_mode();
+        s.open(Id::Clock, 2);
+    }),
+    ("61d-watch", |s| {
+        s.touch_mode();
+        s.open(Id::Clock, 3);
+    }),
+    ("62-files", |s| {
+        s.open(Id::Files, 0);
+        s.keys(&[Key::Down, Key::Down]);
+    }),
+    ("63-vault", |s| s.vault(0)),
+    ("63b-logins", |s| s.vault(1)),
+    ("63c-keys", |s| s.vault(2)),
+    ("65-sensors", |s| {
+        s.touch_mode();
+        s.open(Id::Sensors, 0);
+    }),
+    ("70-music", |s| {
+        s.touch_mode();
+        s.sys.media.play();
+        s.open(Id::Music, 0);
+    }),
+    ("70b-library", |s| s.open(Id::Library, 0)),
+    ("70c-queue", |s| {
+        s.sys.media.play();
+        s.open(Id::Queue, 0);
+    }),
+    ("71-recorder", |s| {
+        s.sys.media.record();
+        s.open(Id::Recorder, 0);
+    }),
+    ("71b-recordings", |s| s.open(Id::Recorder, 0)),
+    ("72-reader", |s| s.open(Id::Page, 0)),
+    ("72b-books", |s| s.open(Id::Books, 0)),
+    ("73-pictures", |s| s.open(Id::Picture, 0)),
+    ("73b-pictures", |s| s.open(Id::Pictures, 0)),
+    ("80-switcher", |s| {
+        for (id, arg) in [
+            (Id::Terminal, 0),
+            (Id::Files, 0),
+            (Id::Radios, 0),
+            (Id::Page, 0),
+            (Id::NoteEdit, 0),
+            (Id::Conversation, 1),
+            (Id::Calendar, 0),
+        ] {
+            s.open(id, arg);
+        }
+        s.hold(30, 10);
+        s.keys(&[Key::Down, Key::Up]);
+    }),
+    ("81-pin", |s| {
+        s.open(Id::Pin, 1);
+        s.type_text("1111");
+        s.keys(&[Key::Enter]);
+        s.type_text("270");
+    }),
+    ("82-power-menu", |s| {
+        s.home();
+        s.touch_mode();
+        s.keys(&[Key::PowerMenu]);
+    }),
+    ("83-text-menu", |s| {
+        s.open(Id::NoteEdit, 0);
+        s.hold(44, 207);
+    }),
+    ("84-display", |s| s.settings(1)),
+    ("85-sound", |s| s.settings(2)),
+    ("86-keys", |s| s.settings(3)),
+    ("87-security", |s| s.settings(5)),
+    ("88-storage", |s| s.settings(6)),
+    ("89-time", |s| s.settings(7)),
+    ("90-language", |s| s.settings(8)),
+    ("91-access", |s| s.settings(9)),
+    ("92-updates", |s| s.settings(10)),
+    ("93-about", |s| s.settings(11)),
 ];
 
 impl Stage {
@@ -208,21 +370,48 @@ impl Stage {
         self.settle();
     }
 
+    /// Holds a finger still, then lifts it.
+    pub fn hold(&mut self, x: i32, y: i32) {
+        for _ in 0..20 {
+            self.now += 40;
+            self.shell.touch(&mut self.sys, &[Point::new(x, y)], self.now);
+            self.shell.tick(&mut self.sys, self.now);
+            self.frame();
+        }
+        self.now += 40;
+        self.shell.touch(&mut self.sys, &[], self.now);
+        self.settle();
+    }
+
+    /// Takes entry `i` of the choice at the right of the command bar, which
+    /// stands on its first one.
+    fn pick(&mut self, i: usize) {
+        self.tap(205, 303);
+        self.keys(&[Key::Down; 3][..i]);
+        self.keys(&[Key::Enter]);
+        self.settle();
+    }
+
+    fn vault(&mut self, tab: u32) {
+        self.sys.tools.open = [true; 3];
+        if tab == 0 {
+            self.touch_mode();
+        }
+        self.open(Id::Vault, tab);
+    }
+
+    fn settings(&mut self, page: u32) {
+        self.sys.tools.open = [true; 3];
+        self.touch_mode();
+        self.open(Id::SettingsPage, page);
+    }
+
     /// A touch that does nothing but show that touch is in use.
     fn touch_mode(&mut self) {
         self.swipe(Point::new(100, 200), Point::new(106, 209));
     }
 
-    /// Only what the device cannot switch off: the packet shows some screens
-    /// with an empty status area.
-    fn quiet(&mut self) {
-        self.sys.unread = 0;
-        (self.sys.wifi, self.sys.mesh) = (false, false);
-    }
-
     fn terminal(&mut self) {
-        self.sys.unread = 0;
-        self.sys.mesh = false;
         self.open(Id::Terminal, 0);
     }
 }

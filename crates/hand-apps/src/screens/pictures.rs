@@ -1,0 +1,180 @@
+//! `73b-pictures` and `73-pictures`.
+
+use super::Id;
+use crate::screen::{Cx, Message, Nav, Resume, Screen};
+use crate::services::{DateTime, THUMB};
+use hand_ui::font::SMALL;
+use hand_ui::{Button, CONTENT, Dir, Gesture, Ink, Key, Rect, Str, Ui, draw_scrollbar, icons, text};
+
+const ACROSS: usize = 3;
+const ROWS: usize = 3;
+const CELL_W: i32 = 77;
+const CELL_H: i32 = 86;
+
+#[derive(Default)]
+pub struct Pictures {
+    sel: usize,
+    /// The first row shown.
+    top: usize,
+}
+
+impl Pictures {
+    fn delete(&self, cx: &mut Cx<'_>) {
+        if cx.sys.picture(self.sel).is_some() {
+            cx.sys.trash_picture(self.sel);
+            cx.toast_undo(cx.s.picture_deleted, 0);
+        }
+    }
+}
+
+impl Screen for Pictures {
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        ui.title(s.pictures);
+        let count = cx.sys.pictures();
+        let rows = count.div_ceil(ACROSS);
+        let last = count.saturating_sub(1);
+        let mut open = ui.key(Key::Enter);
+        for (k, to) in [
+            (Key::Left, self.sel.saturating_sub(1)),
+            (Key::Right, self.sel + 1),
+            (Key::Up, if self.sel < ACROSS { self.sel } else { self.sel - ACROSS }),
+            (Key::Down, if self.sel / ACROSS + 1 < rows { self.sel + ACROSS } else { self.sel }),
+            (Key::PageDown, self.sel + ACROSS * ROWS),
+            (Key::PageUp, self.sel.saturating_sub(ACROSS * ROWS)),
+        ] {
+            if ui.key(k) {
+                self.sel = to;
+                self.top = self.top.clamp((to.min(last) / ACROSS + 1).saturating_sub(ROWS), to.min(last) / ACROSS);
+            }
+        }
+        self.sel = self.sel.min(last);
+        match ui.swipe(CONTENT) {
+            Some(Dir::Up) => self.top += ROWS - 1,
+            Some(Dir::Down) => self.top = self.top.saturating_sub(ROWS - 1),
+            _ => {}
+        }
+        self.top = self.top.min(rows.saturating_sub(ROWS));
+        if count == 0 {
+            ui.empty(&icons::APP_PICTURES, s.no_pictures, s.no_pictures_why, None);
+        }
+        for i in (self.top * ACROSS..count).take(ACROSS * ROWS) {
+            let k = (i - self.top * ACROSS) as i32;
+            let (x, y) = (6 + k % 3 * CELL_W, CONTENT.y + 6 + k / 3 * CELL_H);
+            if ui.touched(Rect::new(x - 1, y - 3, CELL_W, CELL_H)).clicked {
+                (self.sel, open) = (i, true);
+            }
+            if ui.drawing() {
+                for v in 0..THUMB {
+                    for (w, bits) in cx.sys.thumb_row(i, v).into_iter().enumerate() {
+                        ui.c.bits(x + w as i32 * 32, y + v, bits, u32::MAX);
+                    }
+                }
+            }
+            if i == self.sel && ui.focus_shown() {
+                ui.c.frame(Rect::new(x - 3, y - 3, 80, 80), 2, Ink::Black);
+            }
+            let name = cx.sys.picture(i).unwrap_or_default().name;
+            ui.c.text_centre(x + 37, y + 77, SMALL.fit(&name, 74).0, &SMALL, Ink::Black);
+        }
+        if rows > ROWS {
+            draw_scrollbar(&mut ui.c, CONTENT, self.top as i32, ROWS as i32, rows as i32);
+        }
+        let mut bar = ui.bar();
+        open |= bar.left(s.open);
+        if bar.left(Button::only(&icons::TRASH)) {
+            self.delete(cx);
+        }
+        if bar.pop(s.card) {
+            cx.toast(s.not_yet);
+        }
+        if open && count > 0 { Nav::Go(Id::Picture, self.sel as u32) } else { Nav::Stay }
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        if let Message::Undo(_) = m {
+            cx.sys.restore_picture();
+        }
+        Nav::Stay
+    }
+
+    fn save(&self) -> Resume {
+        Resume([self.sel as u32, self.top as u32, 0, 0, 0, 0])
+    }
+
+    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+        (self.sel, self.top) = (r.0[0] as usize, r.0[1] as usize);
+    }
+}
+
+const AREA: Rect = Rect::new(0, CONTENT.y, CONTENT.w, 236);
+
+/// One picture. Argument: its place in the list.
+#[derive(Default)]
+pub struct Picture {
+    i: usize,
+}
+
+impl Screen for Picture {
+    fn open(&mut self, _: &mut Cx<'_>, arg: u32) {
+        self.i = arg as usize;
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        let count = cx.sys.pictures();
+        let p = cx.sys.picture(self.i).unwrap_or_default();
+        ui.title_back(&p.name);
+        if ui.drawing() {
+            for y in 0..AREA.h {
+                for (w, bits) in cx.sys.picture_row(self.i, y).into_iter().enumerate() {
+                    ui.c.bits(w as i32 * 32, AREA.y + y, bits, u32::MAX);
+                }
+            }
+        }
+        let t = DateTime::at(p.at);
+        let line: Str<64> =
+            text!("{} {} {count} · {} {}, {}", self.i + 1, s.of, s.day_month(p.at.day), t.year, cx.clock(p.at.minute));
+        ui.c.text(8, AREA.bottom() + 10, &line, &SMALL, Ink::Black);
+        let mut by = match ui.gesture(AREA) {
+            Some(Gesture::Drop { swipe: Some(Dir::Left), .. }) => 1,
+            Some(Gesture::Drop { swipe: Some(Dir::Right), .. }) => -1,
+            _ => 0,
+        };
+        if by != 0 {
+            ui.take();
+        } else if ui.key(Key::Right) || ui.key(Key::Char(' ')) {
+            by = 1;
+        } else if ui.key(Key::Left) {
+            by = -1;
+        }
+        let mut bar = ui.bar();
+        if bar.left(Button::only(&icons::BACK)) {
+            by = -1;
+        }
+        if bar.left(Button::only(&icons::FORWARD)) {
+            by = 1;
+        }
+        if bar.right(Button::new(s.send).icon(&icons::SHARE)) {
+            cx.toast(s.not_yet);
+        }
+        self.i = self.i.saturating_add_signed(by).min(count.saturating_sub(1));
+        Nav::Stay
+    }
+
+    fn grey_area(&self) -> Option<(Rect, usize)> {
+        Some((AREA, self.i))
+    }
+
+    fn save(&self) -> Resume {
+        Resume([self.i as u32, 0, 0, 0, 0, 0])
+    }
+
+    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+        self.i = r.0[0] as usize;
+    }
+
+    fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
+        cx.sys.picture(self.i).map_or(Str::new(), |p| p.name.as_str().into())
+    }
+}

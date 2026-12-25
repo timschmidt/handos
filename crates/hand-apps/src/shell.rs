@@ -15,15 +15,28 @@
 //! }
 //! ```
 
-use crate::screen::{Cx, Entry, Message, Nav, Notice, Question, Resume, Stack, Wishes};
-use crate::screens::{AppScreen, Id};
-use crate::services::{Flag, Part, Radio, System};
-use crate::strings::{EN, Strings, clock};
+use crate::screen::{Cx, Entry, Message, Nav, Notice, Question, Recent, Resume, Stack, Wishes};
+use crate::screens::{AppScreen, Id, launcher};
+use crate::services::{Flag, Lock, Part, Pref, Radio, System};
+use crate::strings::{EN, Strings, figures};
 use hand_ui::tokens::{motion, screen};
 use hand_ui::{
     BANNER_H, Banner, Button, Canvas, Dialog, Done, Gesture, Input, Key, Keyboard, Menu, MenuEvent, Point, Press,
-    Request, SCREEN, Status, Str, Surface, Switch, Symbol, Symbols, Touch, Ui, UiState, icons, text,
+    Refused, Request, SCREEN, Status, Str, Surface, Switch, Symbol, Symbols, TextNews, TextTools, Touch, Ui, UiState,
+    icons, text,
 };
+
+/// The commands of a text, in the order of `Strings::text_menu`. They work
+/// after `sym` without the menu, so no app's menu may use them.
+pub const TEXT_LETTERS: [char; 5] = ['C', 'X', 'V', 'A', 'Z'];
+
+/// Apps in the switcher, with the one that is open.
+const RECENT: usize = 7;
+
+const MINUTE: u64 = 60_000;
+
+/// How long a password stays on the clipboard, ms.
+const SECRET_MS: u64 = MINUTE;
 
 /// How long a banner stays, ms.
 const BANNER_MS: u64 = 5000;
@@ -48,6 +61,9 @@ fn lag(now: u64, since: u64, h: i32) -> i32 {
 /// borrowed from `self` as well.
 macro_rules! cx {
     ($shell:ident, $sys:expr, $now:expr, $opened:expr, $ctrl:expr) => {
+        cx!($shell, $sys, $now, $opened, $ctrl, Some(&mut $shell.tools))
+    };
+    ($shell:ident, $sys:expr, $now:expr, $opened:expr, $ctrl:expr, $tools:expr) => {
         Cx {
             sys: &mut *$sys,
             s: $shell.strings,
@@ -55,7 +71,9 @@ macro_rules! cx {
             wishes: &mut $shell.wishes,
             opened: $opened,
             ctrl: $ctrl,
-            clip: &mut $shell.clip,
+            tools: $tools,
+            recent: $shell.recent.get(..$shell.recents).unwrap_or(&[]),
+            app: launcher::app_of($shell.shown),
         }
     };
 }
@@ -75,6 +93,8 @@ enum Modal {
     Menu(Menu),
     /// The list of a pop-up trigger.
     Choice(Menu),
+    /// Copy, cut and paste, after a hold on a text.
+    Text(Menu),
     Question(Question),
     Symbols(Symbols),
 }
@@ -99,12 +119,28 @@ pub struct Shell {
     over: Option<Over>,
     toast: Option<Toast>,
     banner: Option<(Banner, u64, u32)>,
+    /// News that came while something was open; the last one is shown when
+    /// it closes.
+    held_banner: Option<(Banner, u32)>,
     keyboard: Keyboard,
     touch: Touch,
     wishes: Wishes,
-    clip: Str<512>,
+    tools: TextTools,
+    /// Apps by their last use; the first `recents` places are taken.
+    recent: [Recent; RECENT],
+    recents: usize,
+    /// When a copied password is forgotten, unless something else was copied.
+    forget_clip: Option<(u64, u32)>,
+    /// The screen on top, also while it is borrowed.
+    shown: Id,
     strings: &'static Strings,
     wake: Option<u64>,
+    /// The last key or touch, for [`Shell::due`] and the two times below.
+    used: u64,
+    lock_ms: Option<u64>,
+    vault_ms: Option<u64>,
+    /// Less movement: nothing slides.
+    calm: bool,
     /// The question about USB waits until nothing lies over the screen.
     ask_usb: bool,
     dirty: bool,
@@ -122,6 +158,7 @@ impl Shell {
 
     /// Starts with any screen; Back leads nowhere from there.
     pub fn starting_at(sys: &mut dyn System, id: Id, arg: u32, now: u64) -> Self {
+        let entry = Entry { id, arg, resume: Resume::default() };
         let mut s = Self {
             stack: Stack::default(),
             top: Layer { screen: AppScreen::create(id), ui: UiState::default(), id, arg, opened: now },
@@ -129,13 +166,22 @@ impl Shell {
             over: None,
             toast: None,
             banner: None,
+            held_banner: None,
             keyboard: Keyboard::new(),
             touch: Touch::new(),
             wishes: Wishes::default(),
-            clip: Str::new(),
+            tools: TextTools::new(),
+            recent: [Recent { app: 0, place: Str::new(), entry }; RECENT],
+            recents: 0,
+            forget_clip: None,
+            shown: id,
             strings: &EN,
             wake: None,
             ask_usb: false,
+            used: now,
+            lock_ms: None,
+            vault_ms: None,
+            calm: false,
             dirty: true,
         };
         s.enter(sys, id, arg, None, now);
@@ -162,11 +208,48 @@ impl Shell {
     /// When [`Shell::tick`] has to be called, if nothing happens before.
     #[must_use]
     pub fn due(&self) -> Option<u64> {
-        if self.ask_usb && self.is_clear() {
+        if (self.ask_usb || self.held_banner.is_some()) && self.is_clear() {
             return Some(0);
         }
-        let timers = min(self.toast.as_ref().map(|t| t.until), self.banner.as_ref().map(|b| b.1 + BANNER_MS));
-        min(min(self.wake, timers), min(self.keyboard.due(), self.touch.due()))
+        let timers = min(
+            self.forget_clip.map(|f| f.0),
+            min(self.toast.as_ref().map(|t| t.until), self.banner.as_ref().map(|b| b.1 + BANNER_MS)),
+        );
+        let after = |ms: Option<u64>| ms.map(|ms| self.used + ms);
+        let idle = min(after(self.lock_ms), after(self.vault_ms));
+        min(min(self.wake, timers), min(min(self.keyboard.due(), self.touch.due()), idle))
+    }
+
+    /// Takes over the settings that are the shell's to obey.
+    fn obey(&mut self, sys: &dyn System) {
+        let at = |p| usize::try_from(sys.pref(p)).unwrap_or(0);
+        let hold = [300, 500, 800, 1200].get(at(Pref::HoldTime)).copied().unwrap_or(500);
+        (self.keyboard.hold_ms, self.touch.hold_ms) = (hold, hold);
+        self.keyboard.repeat_ms = [300, 400, 700].get(at(Pref::RepeatTime)).copied();
+        self.calm = sys.pref(Pref::LessMovement) != 0;
+        self.top.ui.calm = self.calm;
+        if let Some(l) = &mut self.sheet {
+            l.ui.calm = self.calm;
+        }
+        const TIMES: [u64; 3] = [MINUTE, 5 * MINUTE, 15 * MINUTE];
+        let alone = self.top.screen.get().is_alone();
+        self.lock_ms = TIMES.get(at(Pref::LockAfter)).copied().filter(|_| !alone && sys.call().is_none());
+        let open = sys.has_pin() && (sys.is_open(Lock::Vault) || sys.is_open(Lock::Notes));
+        self.vault_ms = TIMES.get(at(Pref::LockVault)).copied().filter(|_| open);
+    }
+
+    /// Locks what nobody has used for a while.
+    fn idle(&mut self, sys: &mut dyn System, now: u64) {
+        let over = |ms: Option<u64>| ms.is_some_and(|ms| now >= self.used + ms);
+        let (lock, vault) = (over(self.lock_ms), over(self.vault_ms));
+        if vault {
+            sys.close(Lock::Vault);
+            sys.close(Lock::Notes);
+            self.dirty = true;
+        }
+        if lock {
+            self.go(sys, Id::Lock, 0, now);
+        }
     }
 
     // -- events ---------------------------------------------------------------
@@ -175,6 +258,8 @@ impl Shell {
     pub fn switch(&mut self, sys: &mut dyn System, s: Switch, down: bool, now: u64) {
         // A sticky modifier shows in the title bar.
         self.dirty = true;
+        self.used = now;
+        self.obey(sys);
         for p in self.keyboard.switch(s, down, now, self.mode()) {
             self.press(sys, p, now);
         }
@@ -182,6 +267,10 @@ impl Shell {
 
     /// The fingers on the screen now; none after the last one left.
     pub fn touch(&mut self, sys: &mut dyn System, fingers: &[Point], now: u64) {
+        if !fingers.is_empty() {
+            self.used = now;
+        }
+        self.obey(sys);
         for g in self.touch.report(now, fingers) {
             self.gesture(sys, g, now);
         }
@@ -189,6 +278,8 @@ impl Shell {
 
     /// The time named by [`Shell::due`] has come.
     pub fn tick(&mut self, sys: &mut dyn System, now: u64) {
+        self.obey(sys);
+        self.idle(sys, now);
         for p in self.keyboard.poll(now, self.mode()) {
             self.press(sys, p, now);
         }
@@ -197,6 +288,17 @@ impl Shell {
         }
         if self.ask_usb && self.is_clear() {
             self.go(sys, Id::Usb, 0, now);
+        }
+        if self.is_clear()
+            && let Some((b, chat)) = self.held_banner.take()
+        {
+            self.banner = Some((b, now, chat));
+            self.dirty = true;
+        }
+        if let Some((_, copies)) = self.forget_clip.take_if(|f| now >= f.0)
+            && copies == self.tools.copies()
+        {
+            self.tools.forget_clip();
         }
         if self.toast.as_ref().is_some_and(|t| now >= t.until) {
             self.toast = None;
@@ -221,6 +323,10 @@ impl Shell {
                 self.close_all();
                 self.go(sys, Id::Alarm, 0, now);
             }
+            Notice::Crashed => {
+                self.close_all();
+                self.go(sys, Id::Crash, 0, now);
+            }
             // Never in place of a sheet with something typed into it.
             Notice::UsbConnected if !alone && !self.is_clear() => self.ask_usb = true,
             Notice::UsbConnected if !alone => self.go(sys, Id::Usb, 0, now),
@@ -232,7 +338,11 @@ impl Shell {
             }
             Notice::Message { from, text, chat } if !alone && !sys.flag(Flag::Silent) => {
                 let b = Banner { icon: &icons::STATUS_MESSAGE, head: from, when: self.strings.now.into(), text };
-                self.banner = Some((b, now, chat));
+                if self.is_clear() {
+                    self.banner = Some((b, now, chat));
+                } else {
+                    self.held_banner = Some((b, chat));
+                }
             }
             _ => {}
         }
@@ -256,6 +366,10 @@ impl Shell {
             Key::Lock if self.top.id != Id::Lock => {
                 self.close_all();
                 return self.go(sys, Id::Lock, 0, now);
+            }
+            Key::PowerMenu => {
+                self.close_all();
+                return self.go(sys, Id::PowerMenu, 0, now);
             }
             Key::Silent => {
                 let on = !sys.flag(Flag::Silent);
@@ -334,8 +448,8 @@ impl Shell {
         let status = self.status(sys);
         let ctrl = self.keyboard.ctrl() != hand_ui::keys::Sticky::Off;
         let layer = self.sheet.as_mut().unwrap_or(&mut self.top);
-        let mut cx = cx!(self, sys, now, layer.opened, ctrl);
-        let mut ui = Ui::event(&mut layer.ui, &status, input, now);
+        let mut cx = cx!(self, sys, now, layer.opened, ctrl, None);
+        let mut ui = Ui::event(&mut layer.ui, &status, input, now).with_tools(&mut self.tools);
         let nav = layer.screen.get_mut().view(&mut ui, &mut cx);
         let done = ui.finish();
         self.follow(sys, nav, now);
@@ -349,12 +463,33 @@ impl Shell {
         if let Some(s) = &done.say {
             self.show_toast(s, None, now);
         }
+        let s = self.strings;
+        match done.text {
+            Some(TextNews::Menu) => {
+                let mut m = Menu::new();
+                for (i, (name, letter)) in s.text_menu.iter().zip(TEXT_LETTERS).enumerate() {
+                    if letter == 'A' {
+                        m.group();
+                    }
+                    m.item(name, letter, i as u16);
+                }
+                self.open_over(Modal::Text(m), now);
+            }
+            Some(TextNews::Copied) => self.show_toast(s.copied, None, now),
+            Some(TextNews::NothingSelected) => self.show_toast(s.nothing_selected, None, now),
+            Some(TextNews::NothingToUndo) => self.show_toast(s.nothing_to_undo, None, now),
+            Some(TextNews::Refused(Refused::NoRoom)) => self.show_toast(s.text_full, None, now),
+            Some(TextNews::Refused(Refused::TooLong)) => self.show_toast(s.too_long, None, now),
+            None => {}
+        }
         match done.request {
             Some(Request::Back) => self.back(sys, now),
             Some(Request::Menu) => self.open_menu(sys, now),
             Some(Request::QuickPanel) => self.toggle_panel(sys, now),
-            // The app switcher is described in the packet, not drawn yet.
-            Some(Request::Switcher) => self.show_toast(self.strings.not_yet, None, now),
+            Some(Request::Switcher) => {
+                self.remember(sys, now);
+                self.go(sys, Id::Switcher, 0, now);
+            }
             None => {}
         }
     }
@@ -384,6 +519,12 @@ impl Shell {
         if w.ctrl {
             self.keyboard.tap_ctrl(now);
         }
+        if let Some(s) = w.secret
+            && self.tools.copy(&s).is_ok()
+        {
+            self.forget_clip = Some((now + SECRET_MS, self.tools.copies()));
+            self.show_toast(self.strings.copied_minute, None, now);
+        }
         if w.lock {
             self.close_all();
             self.go(sys, Id::Lock, 0, now);
@@ -402,7 +543,7 @@ impl Shell {
     }
 
     fn close_all(&mut self) {
-        (self.sheet, self.over, self.banner) = (None, None, None);
+        (self.sheet, self.over, self.banner, self.held_banner) = (None, None, None, None);
     }
 
     fn show_toast(&mut self, s: &str, undo: Option<u32>, now: u64) {
@@ -412,7 +553,8 @@ impl Shell {
 
     fn open_over(&mut self, modal: Modal, now: u64) {
         let by_touch = self.active().ui.by_touch();
-        self.over = Some(Over { modal, ui: UiState::new(by_touch), opened: now });
+        self.banner = None;
+        self.over = Some(Over { modal, ui: UiState::new(by_touch), opened: if self.calm { 0 } else { now } });
     }
 
     fn menu(&mut self, sys: &mut dyn System, now: u64) -> Menu {
@@ -441,7 +583,7 @@ impl Shell {
     /// Draws or handles the modal; returns what it answered.
     fn over_view(ui: &mut Ui<'_>, over: &mut Modal, opened: u64, s: &Strings) -> Option<Answer> {
         match over {
-            Modal::Menu(m) | Modal::Choice(m) => {
+            Modal::Menu(m) | Modal::Choice(m) | Modal::Text(m) => {
                 let lag = slide(ui, opened, m.height());
                 ui.menu(m, lag).map(Answer::Menu)
             }
@@ -481,6 +623,10 @@ impl Shell {
                     (Answer::Menu(MenuEvent::Pick(id)), Some(Modal::Menu(_))) => {
                         self.message(sys, Message::Command(id), now);
                     }
+                    (Answer::Menu(MenuEvent::Pick(id)), Some(Modal::Text(_))) => {
+                        let letter = TEXT_LETTERS.get(usize::from(id)).copied().unwrap_or(' ');
+                        self.input(sys, Key::Command(letter).into(), now);
+                    }
                     (Answer::Menu(MenuEvent::Pick(id)), _) => self.message(sys, Message::Chosen(id), now),
                     (Answer::Yes, Some(Modal::Question(q))) => self.message(sys, Message::Confirmed(q.id), now),
                     _ => {}
@@ -501,6 +647,16 @@ impl Shell {
             Nav::Replace(id, arg) => self.go(sys, id, arg, now),
             Nav::Back => self.back(sys, now),
             Nav::Home => self.home(sys, now),
+            Nav::Reply(r) => {
+                self.sheet = None;
+                self.message(sys, Message::Reply(r), now);
+            }
+            Nav::Switch(i) => {
+                let Some(e) = self.recent.get(..self.recents).and_then(|r| r.get(i)).map(|r| r.entry) else { return };
+                self.home(sys, now);
+                self.stack.push(Entry { id: Id::Launcher, arg: 0, resume: Resume::default() });
+                self.enter(sys, e.id, e.arg, Some(e.resume), now);
+            }
         }
     }
 
@@ -512,11 +668,12 @@ impl Shell {
         self.ask_usb &= id != Id::Usb;
         let mut screen = AppScreen::create(id);
         if screen.get_mut().is_sheet() {
-            let mut layer = Layer { screen, ui: UiState::new(by_touch), id, arg, opened: now };
+            let mut layer =
+                Layer { screen, ui: UiState::new(by_touch), id, arg, opened: if self.calm { 0 } else { now } };
             let mut cx = cx!(self, sys, now, now, false);
             layer.screen.get_mut().open(&mut cx, arg);
             self.sheet = Some(layer);
-            self.dirty = true;
+            (self.banner, self.dirty) = (None, true);
             return;
         }
         self.sheet = None;
@@ -525,6 +682,27 @@ impl Shell {
             self.stack.push(Entry { id: was, arg: self.top.arg, resume: self.top.screen.get().save() });
         }
         self.enter(sys, id, arg, None, now);
+    }
+
+    /// Puts the app that is open at the front of the switcher.
+    fn remember(&mut self, sys: &mut dyn System, now: u64) {
+        let Some(app) = launcher::app_of(self.top.id) else { return };
+        let mut cx = cx!(self, sys, now, self.top.opened, false);
+        let place = self.top.screen.get().place(&mut cx);
+        let entry = Entry { id: self.top.id, arg: self.top.arg, resume: self.top.screen.get().save() };
+        let known = self.recent.iter().take(self.recents).position(|r| r.app == app);
+        let last = known.unwrap_or(self.recents.min(RECENT - 1));
+        self.recents = self.recents.max(last + 1);
+        self.recent.copy_within(..last, 1);
+        self.recent[0] = Recent { app, place, entry };
+    }
+
+    /// The part of the screen, and the number of the picture, to draw in
+    /// grey levels once nothing moves and nothing lies over it.
+    #[must_use]
+    pub fn grey_area(&self) -> Option<(hand_ui::Rect, usize)> {
+        let clear = self.is_clear() && self.toast.is_none() && self.banner.is_none();
+        self.top.screen.get().grey_area().filter(|_| clear)
     }
 
     fn back(&mut self, sys: &mut dyn System, now: u64) {
@@ -547,6 +725,8 @@ impl Shell {
 
     fn enter(&mut self, sys: &mut dyn System, id: Id, arg: u32, from: Option<Resume>, now: u64) {
         let by_touch = self.top.ui.by_touch();
+        self.remember(sys, now);
+        self.shown = id;
         self.top = Layer { screen: AppScreen::create(id), ui: UiState::new(by_touch), id, arg, opened: now };
         let mut cx = cx!(self, sys, now, now, false);
         let s = self.top.screen.get_mut();
@@ -565,13 +745,15 @@ impl Shell {
         let b = sys.battery();
         let on = |r| sys.radio(r).on == Some(true);
         let mut s = Status {
-            clock: clock(u16::try_from(sys.now().minutes()).unwrap_or(0)),
+            clock: figures(u16::try_from(sys.now().minutes()).unwrap_or(0), sys.pref(Pref::Hours24) != 0),
             percent: b.percent,
             charging: b.charging,
             ..Status::default()
         };
         let all = [
             (sys.unread() > 0, &icons::STATUS_MESSAGE),
+            (sys.recording().is_some_and(|r| !r.paused), &icons::STATUS_RECORD),
+            (sys.on_usb(), &icons::STATUS_USB),
             (sys.has(Part::Modem) && on(Radio::Cellular), &icons::BARS_3),
             (on(Radio::Gps), &icons::STATUS_GPS),
             (on(Radio::Mesh), &icons::STATUS_MESH),
@@ -583,6 +765,8 @@ impl Shell {
             *slot = Some(im);
         }
         s.sign = match (self.keyboard.alt(), self.keyboard.shift(), self.keyboard.ctrl()) {
+            _ if self.keyboard.sym() => Some("sym"),
+            (Locked, ..) if hand_ui::keys::typing(self.mode()) => Some("123"),
             (Locked, ..) => Some("←→"),
             (Once, ..) => Some("alt"),
             (_, Locked, _) => Some("⇧⇧"),
@@ -603,7 +787,7 @@ impl Shell {
         for (layer, covered) in [(Some(&mut self.top), sheet || over), (self.sheet.as_mut(), over)] {
             let Some(layer) = layer else { continue };
             layer.ui.covered = covered;
-            let mut cx = cx!(self, sys, now, layer.opened, ctrl);
+            let mut cx = cx!(self, sys, now, layer.opened, ctrl, None);
             let mut ui = Ui::draw(&mut layer.ui, &status, surface, now);
             layer.screen.get_mut().view(&mut ui, &mut cx);
             self.wake = min(self.wake, ui.finish().wake);

@@ -9,14 +9,14 @@
  {
   "id": "02-launcher",
   "group": "System",
-  "note": "Home on the audio model. Four by four, one page per category. Type a letter to jump; the badge counts unread messages. Apps whose hardware is not fitted are absent, so the 4G model shows Phone and not Music.",
-  "black": 0.137,
+  "note": "Home on the audio model. Four by four, the rest below. Type a letter to jump; the badge counts unread messages. Apps whose hardware is not fitted are absent, so the 4G model shows Phone and not Music.",
+  "black": 0.143,
   "grey": false
  },
  {
   "id": "03-lock",
   "group": "System",
-  "note": "Standby. The panel keeps this image with no power, so it shows what is worth a glance. Private items are never drawn here.",
+  "note": "Standby. The panel keeps this image with no power, so it shows what is worth a glance. Private items are never drawn here, and Wi-Fi is off.",
   "black": 0.101,
   "grey": false
  },
@@ -31,7 +31,7 @@
   "id": "05-menu",
   "group": "System",
   "note": "Menu. Tap the title tab or press sym. Every item has a letter: sym then the letter does it without opening the menu.",
-  "black": 0.146,
+  "black": 0.142,
   "grey": false
  },
  {
@@ -45,14 +45,14 @@
   "id": "07-find",
   "group": "System",
   "note": "Find. Searches every app's records and the map index as you type; results are grouped by app.",
-  "black": 0.175,
+  "black": 0.176,
   "grey": false
  },
  {
   "id": "08-symbols",
   "group": "System",
   "note": "Symbol sheet. Tap sym twice in any text field. It holds what the keycaps lack; the shown letter types the symbol.",
-  "black": 0.152,
+  "black": 0.153,
   "grey": false
  },
  {
@@ -66,7 +66,7 @@
   "id": "10-radios",
   "group": "System",
   "note": "Radios. Every transmitter in one place, with what it is doing and what it costs.",
-  "black": 0.12,
+  "black": 0.121,
   "grey": false
  },
  {
@@ -74,6 +74,13 @@
   "group": "System",
   "note": "First start. Five steps, all skippable except the radio region, without which LoRa stays off.",
   "black": 0.089,
+  "grey": false
+ },
+ {
+  "id": "11b-setup-name",
+  "group": "System",
+  "note": "First start, step 4. A field instead of a choice; Skip is always there except at the region.",
+  "black": 0.067,
   "grey": false
  },
  {
@@ -87,7 +94,7 @@
   "id": "13-usb",
   "group": "System",
   "note": "USB connected. Charging is the default; the card is only handed to the computer on request.",
-  "black": 0.146,
+  "black": 0.151,
   "grey": false
  },
  {
@@ -108,14 +115,14 @@
   "id": "16-notification",
   "group": "System",
   "note": "A message arrives. The banner covers the title bar and one line below it for 5 s. It never moves the content and never takes the focus.",
-  "black": 0.205,
+  "black": 0.207,
   "grey": false
  },
  {
   "id": "17-wifi",
   "group": "System",
   "note": "Joining a network. The password is visible as typed: the keyboard is small and the screen is private.",
-  "black": 0.13,
+  "black": 0.131,
   "grey": false
  },
  {
@@ -129,14 +136,14 @@
   "id": "19-no-card",
   "group": "System",
   "note": "Empty and missing states. One picture, one sentence of cause, one action. Everything that works without the card keeps working.",
-  "black": 0.075,
+  "black": 0.073,
   "grey": false
  },
  {
   "id": "20-calendar-day",
   "group": "Organiser",
   "note": "Day view. Hours scroll by whole rows. Free hours collapse when a day would not fit.",
-  "black": 0.12,
+  "black": 0.123,
   "grey": false
  },
  {
@@ -149,127 +156,176 @@
  {
   "id": "22-event-edit",
   "group": "Organiser",
-  "note": "Editing an event. No Save button: closing keeps it, Undo is in the menu.",
-  "black": 0.092,
+  "note": "Editing an event. No Save button: closing keeps it. Undo is sym Z, or in the menu of a held word.",
+  "black": 0.096,
+  "grey": false
+ },
+ {
+  "id": "22b-pick-day",
+  "group": "Organiser",
+  "note": "Choosing a day. Arrows walk, letters do nothing, Enter takes it.",
+  "black": 0.148,
+  "grey": false
+ },
+ {
+  "id": "22c-pick-time",
+  "group": "Organiser",
+  "note": "Choosing a time. Number keys type without alt; 930 is enough for 09:30.",
+  "black": 0.139,
   "grey": false
  },
  {
   "id": "23-contacts",
   "group": "Organiser",
   "note": "Contacts. Typing filters at once: the look-up line is always ready. Right column: how to reach them.",
-  "black": 0.17,
+  "black": 0.173,
   "grey": false
  },
  {
   "id": "24-contact",
   "group": "Organiser",
   "note": "One person, every way to reach them. Only the ways this device can use now are offered as buttons.",
-  "black": 0.104,
+  "black": 0.111,
+  "grey": false
+ },
+ {
+  "id": "24b-contact-edit",
+  "group": "Organiser",
+  "note": "Editing a contact. Arrows go from field to field; empty ones cost nothing.",
+  "black": 0.128,
   "grey": false
  },
  {
   "id": "25-tasks",
   "group": "Organiser",
   "note": "Tasks. Space ticks the focused one. A dot marks what is late.",
-  "black": 0.188,
+  "black": 0.189,
+  "grey": false
+ },
+ {
+  "id": "25b-task-edit",
+  "group": "Organiser",
+  "note": "Editing a task. The same page as an event, with what a task has.",
+  "black": 0.08,
   "grey": false
  },
  {
   "id": "26-notes",
   "group": "Organiser",
   "note": "Notes. First line is the title. A lock marks private notes: listed as \u201cPrivate\u201d until unlocked.",
-  "black": 0.174,
+  "black": 0.172,
   "grey": false
  },
  {
   "id": "27-note-edit",
   "group": "Organiser",
   "note": "A note. Plain text on ruled lines, saved as it is typed. The caret stops blinking after 5 s so the panel can rest.",
-  "black": 0.105,
+  "black": 0.101,
+  "grey": false
+ },
+ {
+  "id": "28-agenda",
+  "group": "Organiser",
+  "note": "Agenda. Days with something in them, one after the other; empty days are skipped.",
+  "black": 0.149,
   "grey": false
  },
  {
   "id": "30-messages",
   "group": "Communication",
-  "note": "Messages. One inbox for mesh and SMS; the icon says how each one travels.",
-  "black": 0.2,
+  "note": "Messages. One inbox for mesh and, on the 4G model drawn here, SMS; the icon says how each one travels.",
+  "black": 0.201,
   "grey": false
  },
  {
   "id": "31-conversation",
   "group": "Communication",
   "note": "A conversation. Delivery is stated in words: sent, heard by a repeater, or delivered.",
-  "black": 0.227,
+  "black": 0.221,
   "grey": false
  },
  {
   "id": "32-nodes",
   "group": "Communication",
   "note": "Who is out there. Sorted by when they were last heard; bars show the signal of the last packet.",
-  "black": 0.221,
+  "black": 0.226,
+  "grey": false
+ },
+ {
+  "id": "32b-channels",
+  "group": "Communication",
+  "note": "Channels. The lock says that a key protects it; everyone can read the others.",
+  "black": 0.099,
   "grey": false
  },
  {
   "id": "33-phone",
   "group": "Communication",
   "note": "Phone (4G model). Digits come from the number keys without alt; tapping works too.",
-  "black": 0.154,
+  "black": 0.155,
+  "grey": false
+ },
+ {
+  "id": "33b-recent",
+  "group": "Communication",
+  "note": "Recent calls (4G model). Missed ones are bold and say so.",
+  "black": 0.092,
   "grey": false
  },
  {
   "id": "34-call",
   "group": "Communication",
   "note": "In a call. The largest target ends it. The rest of the system stays usable; the title bar then shows the call.",
-  "black": 0.188,
+  "black": 0.19,
   "grey": false
  },
  {
   "id": "35-channel",
   "group": "Communication",
   "note": "A channel. Shows what protects it in plain words, and who can read it.",
-  "black": 0.113,
+  "black": 0.114,
   "grey": false
  },
  {
   "id": "40-map",
   "group": "Maps",
   "note": "Map. Drag pans at 30 fps from ready-made 1-bit tiles; plus and minus on the O and I keys zoom. Attribution is always visible.",
-  "black": 0.139,
+  "black": 0.14,
   "grey": false
  },
  {
   "id": "41-map-download",
   "group": "Maps",
   "note": "Save an area. The size, and the source's own permission for offline use, are stated before anything is fetched.",
-  "black": 0.144,
+  "black": 0.146,
   "grey": false
  },
  {
   "id": "42-gps",
   "group": "Maps",
   "note": "Satellites. For when a fix is slow: shows what is heard, so \u201cgo outside\u201d is a fact and not a guess.",
-  "black": 0.129,
+  "black": 0.131,
   "grey": false
  },
  {
   "id": "43-track",
   "group": "Maps",
   "note": "Recording a track. Large numbers for walking pace; the track is written to the card every ten seconds.",
-  "black": 0.128,
+  "black": 0.13,
   "grey": false
  },
  {
   "id": "44-map-areas",
   "group": "Maps",
   "note": "Saved areas. Size, age and source of each; Update fetches only what changed.",
-  "black": 0.225,
+  "black": 0.226,
   "grey": false
  },
  {
   "id": "50-terminal",
   "group": "Tools",
   "note": "Terminal. 40 columns by 21 rows at 6 x 12; the strip holds the keys a shell needs and the keyboard lacks.",
-  "black": 0.1,
+  "black": 0.101,
   "grey": false
  },
  {
@@ -283,21 +339,21 @@
   "id": "52-ssh-hosts",
   "group": "Tools",
   "note": "Saved hosts. A tick means the host key is known; keys live in the vault and never leave it.",
-  "black": 0.172,
+  "black": 0.174,
   "grey": false
  },
  {
   "id": "53-host-key",
   "group": "Tools",
   "note": "First contact with a host. The key is shown in full; a changed key gets a stronger warning and no default button.",
-  "black": 0.184,
+  "black": 0.185,
   "grey": false
  },
  {
   "id": "60-calculator",
   "group": "Tools",
   "note": "Calculator. The physical keys do the typing, so the screen keeps the tape and the functions.",
-  "black": 0.151,
+  "black": 0.153,
   "grey": false
  },
  {
@@ -308,59 +364,234 @@
   "grey": false
  },
  {
+  "id": "61b-alarms",
+  "group": "Tools",
+  "note": "Alarms. The switch keeps an alarm for later; events ring by themselves and are not listed.",
+  "black": 0.096,
+  "grey": false
+ },
+ {
+  "id": "61c-timer",
+  "group": "Tools",
+  "note": "Timer. A tap on a length starts it. It rings like an alarm, also in standby.",
+  "black": 0.147,
+  "grey": false
+ },
+ {
+  "id": "61d-watch",
+  "group": "Tools",
+  "note": "Stopwatch. Tenths stand still until it stops: the panel shows five steps a second.",
+  "black": 0.128,
+  "grey": false
+ },
+ {
   "id": "62-files",
   "group": "Tools",
   "note": "Files. Card and internal store side by side; opening a file picks the right app.",
-  "black": 0.159,
+  "black": 0.16,
   "grey": false
  },
  {
   "id": "63-vault",
   "group": "Tools",
   "note": "Vault. Passwords, SSH keys and one-time codes behind the PIN. The bar runs down with the code.",
-  "black": 0.136,
+  "black": 0.137,
+  "grey": false
+ },
+ {
+  "id": "63b-logins",
+  "group": "Tools",
+  "note": "Logins. A row opens the entry; Copy takes the password for one minute and then forgets it.",
+  "black": 0.202,
+  "grey": false
+ },
+ {
+  "id": "63c-keys",
+  "group": "Tools",
+  "note": "Keys for SSH and signing. The private half never leaves the device.",
+  "black": 0.173,
   "grey": false
  },
  {
   "id": "64-sync",
   "group": "Tools",
   "note": "Sync with a computer. Both sides list what will change before anything does; a full backup is made first.",
-  "black": 0.082,
+  "black": 0.083,
+  "grey": false
+ },
+ {
+  "id": "65-sensors",
+  "group": "Tools",
+  "note": "Sensors. Numbers above, the last 30 s below. Thick is X, thin is Y, dotted is Z.",
+  "black": 0.107,
   "grey": false
  },
  {
   "id": "70-music",
   "group": "Media",
   "note": "Now playing (audio model). The progress line moves once a second: enough to see, cheap to draw.",
-  "black": 0.173,
+  "black": 0.174,
+  "grey": false
+ },
+ {
+  "id": "70b-library",
+  "group": "Media",
+  "note": "The music library. Albums first; a row plays from there.",
+  "black": 0.167,
+  "grey": false
+ },
+ {
+  "id": "70c-queue",
+  "group": "Media",
+  "note": "What plays next. A row plays at once.",
+  "black": 0.148,
   "grey": false
  },
  {
   "id": "71-recorder",
   "group": "Media",
   "note": "Recorder. A steady level meter, elapsed time and what is left on the card.",
-  "black": 0.178,
+  "black": 0.183,
+  "grey": false
+ },
+ {
+  "id": "71b-recordings",
+  "group": "Media",
+  "note": "Recordings. Each has its length and its marks; a voice note says where it belongs.",
+  "black": 0.16,
   "grey": false
  },
  {
   "id": "72-reader",
   "group": "Media",
   "note": "Reader. A page is a page: no scrolling. Space turns it; the panel then settles to full black.",
-  "black": 0.136,
+  "black": 0.138,
+  "grey": false
+ },
+ {
+  "id": "72b-books",
+  "group": "Media",
+  "note": "Books. The last one read is on top; the bar shows how far.",
+  "black": 0.185,
   "grey": false
  },
  {
   "id": "73-pictures",
   "group": "Media",
   "note": "Pictures, the only place that uses the panel's four grey levels. Shown with the driver's exact mode after the page has settled.",
-  "black": 0.127,
+  "black": 0.129,
   "grey": true
+ },
+ {
+  "id": "73b-pictures",
+  "group": "Media",
+  "note": "Pictures. Three across, in black and white; the open picture gets the greys.",
+  "black": 0.355,
+  "grey": false
  },
  {
   "id": "74-game",
   "group": "Media",
   "note": "Games carry over from Orpheus: 4096, Solitaire, Blocks, Bricks and Salvo, re-laid for this screen.",
-  "black": 0.172,
+  "black": 0.174,
+  "grey": false
+ },
+ {
+  "id": "80-switcher",
+  "group": "System",
+  "note": "App switcher. Hold the title tab. The last six apps and where each was left; Enter goes to the one before this.",
+  "black": 0.209,
+  "grey": false
+ },
+ {
+  "id": "81-pin",
+  "group": "System",
+  "note": "The PIN, for the lock screen, the vault and private notes. Number keys type without alt. After three wrong ones it waits, longer each time.",
+  "black": 0.078,
+  "grey": false
+ },
+ {
+  "id": "82-power-menu",
+  "group": "System",
+  "note": "Power menu, from holding the side key for two seconds. A list, so that a slip does nothing; switching off asks nothing because nothing is lost.",
+  "black": 0.15,
+  "grey": false
+ },
+ {
+  "id": "83-text-menu",
+  "group": "System",
+  "note": "Text menu. Hold a word, drag to take more, lift. The letters work after sym without the menu.",
+  "black": 0.089,
+  "grey": false
+ },
+ {
+  "id": "84-display",
+  "group": "Settings pages",
+  "note": "Display. What costs battery says so. A tap on a row with a value opens its choices.",
+  "black": 0.074,
+  "grey": false
+ },
+ {
+  "id": "85-sound",
+  "group": "Settings pages",
+  "note": "Sound and haptics. Keys are always silent.",
+  "black": 0.078,
+  "grey": false
+ },
+ {
+  "id": "86-keys",
+  "group": "Settings pages",
+  "note": "Keys and touch. For slow or heavy fingers, the two times come first.",
+  "black": 0.073,
+  "grey": false
+ },
+ {
+  "id": "87-security",
+  "group": "Settings pages",
+  "note": "Security. Everything here asks for the PIN first.",
+  "black": 0.075,
+  "grey": false
+ },
+ {
+  "id": "88-storage",
+  "group": "Settings pages",
+  "note": "Storage. What takes the room, on the card and inside.",
+  "black": 0.107,
+  "grey": false
+ },
+ {
+  "id": "89-time",
+  "group": "Settings pages",
+  "note": "Date and time. The device asks GPS first, then the network; by hand works too.",
+  "black": 0.074,
+  "grey": false
+ },
+ {
+  "id": "90-language",
+  "group": "Settings pages",
+  "note": "Language and region. The radio region is here as well, because it follows the country.",
+  "black": 0.059,
+  "grey": false
+ },
+ {
+  "id": "91-access",
+  "group": "Settings pages",
+  "note": "Access. Each switch works alone.",
+  "black": 0.075,
+  "grey": false
+ },
+ {
+  "id": "92-updates",
+  "group": "Settings pages",
+  "note": "Updates. Signed, over Wi-Fi or USB. The old version stays until the new one has started once.",
+  "black": 0.085,
+  "grey": false
+ },
+ {
+  "id": "93-about",
+  "group": "Settings pages",
+  "note": "About. The board and every part it found, so that a missing one is no riddle.",
+  "black": 0.096,
   "grey": false
  }
 ]

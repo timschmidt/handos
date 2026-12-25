@@ -1,8 +1,8 @@
 //! What a screen is, and how screens follow each other.
 
-use crate::services::System;
-use crate::strings::Strings;
-use hand_ui::{Image, Menu, Str, Ui};
+use crate::services::{Day, Moment, Pref, System};
+use crate::strings::{Strings, figures, time};
+use hand_ui::{Image, Menu, Rect, Str, TextTools, Ui, text};
 
 /// What a screen leaves behind when another covers it. Only the top screen
 /// is alive; the ones below are rebuilt from this record.
@@ -21,6 +21,31 @@ pub enum Nav<Id = crate::Id> {
     Back,
     /// To the launcher, forgetting the way.
     Home,
+    /// Closes the sheet and answers the screen below it.
+    Reply(Reply),
+    /// To the app at this place in [`Cx::recent`], where it was left.
+    Switch(usize),
+}
+
+/// What a sheet was asked for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Reply {
+    Day(Day),
+    /// Minutes since midnight. An end before the start is on the next day.
+    Time {
+        from: u16,
+        to: u16,
+        all_day: bool,
+    },
+}
+
+/// An app and the place where it was left.
+#[derive(Clone, Copy, Debug)]
+pub struct Recent {
+    /// An index into `Strings::apps`.
+    pub app: usize,
+    pub place: Str<32>,
+    pub(crate) entry: Entry,
 }
 
 /// Something that happened outside the screen.
@@ -36,6 +61,9 @@ pub enum Notice {
     UsbGone,
     /// An alarm rings now.
     Alarm,
+    /// An app stopped; [`Settings::crash`](crate::services::Settings::crash)
+    /// says why.
+    Crashed,
     /// A message arrived.
     Message {
         from: Str<32>,
@@ -55,6 +83,8 @@ pub enum Message {
     Confirmed(u32),
     /// Undo in the toast with this id.
     Undo(u32),
+    /// The answer of a sheet that this screen opened.
+    Reply(Reply),
     Notice(Notice),
 }
 
@@ -78,6 +108,7 @@ pub(crate) struct Wishes {
     pub choice: Option<Menu>,
     pub ctrl: bool,
     pub lock: bool,
+    pub secret: Option<Str<256>>,
 }
 
 /// A screen's view of the world.
@@ -92,8 +123,12 @@ pub struct Cx<'a> {
     pub(crate) opened: u64,
     /// Ctrl is on, for the terminal's strip.
     pub ctrl: bool,
-    /// Text that was copied.
-    pub clip: &'a mut Str<512>,
+    /// The apps used last, the latest first, and the one that is open.
+    pub recent: &'a [Recent],
+    pub app: Option<usize>,
+    /// Not during a [`Screen::view`], where the [`Ui`] has it: see
+    /// [`Ui::copy`].
+    pub(crate) tools: Option<&'a mut TextTools>,
 }
 
 impl Cx<'_> {
@@ -116,6 +151,58 @@ impl Cx<'_> {
     pub fn choose(&mut self, mut m: Menu) {
         m.place = hand_ui::Place::Corner;
         self.wishes.choice = Some(m);
+    }
+
+    /// Puts a text on the clipboard, for a command from the menu.
+    pub fn copy(&mut self, text: &str) {
+        let done = self.tools.as_deref_mut().is_some_and(|t| t.copy(text).is_ok());
+        self.toast(if done { self.s.copied } else { self.s.too_long });
+    }
+
+    fn long(&self) -> bool {
+        self.sys.pref(Pref::Hours24) != 0
+    }
+
+    /// Pixels that a column of times needs more for "12:30p".
+    #[must_use]
+    pub fn wide(&self) -> i32 {
+        if self.long() { 0 } else { 8 }
+    }
+
+    /// A time of day, by 24 or by 12 hours.
+    #[must_use]
+    pub fn clock(&self, minutes: u16) -> Str<8> {
+        time(minutes, self.long())
+    }
+
+    /// A full hour for a narrow column: "13:00" or "1p".
+    #[must_use]
+    pub fn hour(&self, hour: i32) -> Str<8> {
+        let minutes = (60 * hour) as u16;
+        if self.long() {
+            return time(minutes, true);
+        }
+        let s = time(minutes, false);
+        let (h, half) = s.split_once(":00").unwrap_or((&s, ""));
+        text!("{h}{half}")
+    }
+
+    /// The same without "a" or "p", for large figures.
+    #[must_use]
+    pub fn figures(&self, minutes: u16) -> Str<8> {
+        figures(minutes, self.long())
+    }
+
+    /// When something was: the time today, the weekday within a week, else
+    /// the date.
+    #[must_use]
+    pub fn when(&self, today: Day, m: Moment) -> Str<16> {
+        self.s.when(today, m, self.long())
+    }
+
+    /// The same for a password: it is forgotten after a minute.
+    pub fn copy_secret(&mut self, text: &str) {
+        self.wishes.secret = Some(text.into());
     }
 
     /// Turns Ctrl on for the next key.
@@ -149,6 +236,15 @@ pub trait Screen {
     /// The place to come back to.
     fn save(&self) -> Resume {
         Resume::default()
+    }
+    /// Where in its app this is, for the app switcher: a name, a folder.
+    fn place(&self, _cx: &mut Cx<'_>) -> Str<32> {
+        Str::new()
+    }
+    /// The part of the screen, and the number of the picture, that the
+    /// firmware draws over in grey levels when nothing moves any more.
+    fn grey_area(&self) -> Option<(Rect, usize)> {
+        None
     }
     /// Called after [`Screen::open`] when coming back.
     fn restore(&mut self, _cx: &mut Cx<'_>, _r: &Resume) {}

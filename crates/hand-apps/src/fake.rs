@@ -2,6 +2,11 @@
 //! design packet. For the simulator, the tests, and a first look on the
 //! device before the real services exist.
 
+mod comms;
+mod media;
+mod pim;
+mod tools;
+
 use crate::services::*;
 use hand_ui::{Key, Str, TextBuf, text};
 
@@ -9,7 +14,7 @@ use hand_ui::{Key, Str, TextBuf, text};
 #[derive(Clone, Copy)]
 struct Note {
     text: Str<512>,
-    changed: Str<12>,
+    changed: Moment,
     category: Str<24>,
     private: bool,
     trashed: bool,
@@ -25,7 +30,6 @@ pub struct Fake {
     pub battery: Battery,
     pub modem: bool,
     pub card: bool,
-    pub unread: u32,
     pub wifi: bool,
     pub bluetooth: bool,
     pub mesh: bool,
@@ -44,23 +48,27 @@ pub struct Fake {
     /// What was typed into the terminal's last line.
     pub typed: Str<96>,
     notes: [Option<Note>; NOTES],
+    pub pim: pim::Pim,
+    pub comms: comms::Comms,
+    pub tools: tools::Tools,
+    pub media: media::Media,
 }
 
-/// Title and text, time, category, private.
-const TEXTS: [(&str, &str, &str, bool); 7] = [
+/// Title and text, day of December and minute, category, private.
+const TEXTS: [(&str, (i32, u16), &str, bool); 7] = [
     (
         "Antenna lengths\n\nQuarter wave, in air:\n  433 MHz   173 mm\n  868 MHz    86 mm\n  915 MHz    82 mm\n\n\
          Cut 3 % short, then trim.\nThe case detunes it: measure\nwith the lid on.\n\nAsk Sam for the analyser",
-        "10:12",
+        (24, 612),
         "Workshop",
         false,
     ),
-    ("Shopping\nRice, limes, AA cells, solder", "Wed", "", false),
-    ("Codes\nNot shown", "Tue", "", true),
-    ("Hut rules\nBoots off, last out closes gas", "Mon", "", false),
-    ("Ideas\nWeather log over mesh?", "19 Dec", "", false),
-    ("Bike sizes\nTyre 40-622, chain 11 sp", "12 Dec", "", false),
-    ("Reading list\nThe map that came to life", "4 Dec", "", false),
+    ("Shopping\nRice, limes, AA cells, solder", (23, 600), "", false),
+    ("Codes\nThe gate opens with the year", (22, 600), "", true),
+    ("Hut rules\nBoots off, last out closes gas", (21, 600), "", false),
+    ("Ideas\nWeather log over mesh?", (19, 600), "", false),
+    ("Bike sizes\nTyre 40-622, chain 11 sp", (12, 600), "", false),
+    ("Reading list\nThe map that came to life", (4, 600), "", false),
 ];
 
 const NETWORKS: [(&str, &str, u8, bool); 5] = [
@@ -69,16 +77,6 @@ const NETWORKS: [(&str, &str, u8, bool); 5] = [
     ("lindqvist-5", "Saved", 2, true),
     ("Printer 4F", "WPA2", 2, true),
     ("ridge-hut", "WPA3", 1, true),
-];
-
-/// Day from today, from, to, title, place, note.
-const EVENTS: [(i32, u16, u16, &str, &str, &str); 6] = [
-    (-2, 600, 660, "Dentist", "", ""),
-    (0, 570, 630, "Stand-up call", "", ""),
-    (0, 690, 780, "Lunch with Priya", "Café Lindqvist", "2 km"),
-    (0, 840, 930, "Fix the gate antenna", "", "Bring the 868 MHz whip"),
-    (2, 540, 900, "Ridge walk", "", "Meet at the pier"),
-    (9, 600, 660, "Boiler service", "", ""),
 ];
 
 const CONSOLE: [&str; 18] = [
@@ -128,11 +126,59 @@ impl Default for Fake {
 }
 
 impl Fake {
+    /// Lets time pass for all that runs: timer, stopwatch, music, recording,
+    /// call, and the wait after wrong PINs.
+    pub fn pass(&mut self, tenths: u32) {
+        let t = &mut self.tools;
+        let seconds = (t.beat + tenths) / 10;
+        t.beat = (t.beat + tenths) % 10;
+        if t.watch.running {
+            t.watch.tenths += tenths;
+        }
+        if t.timer.running {
+            t.timer.left = t.timer.left.saturating_sub(seconds);
+            t.timer.running = t.timer.left > 0;
+        }
+        if t.tries == 0 {
+            t.wait = t.wait.saturating_sub(seconds);
+            if t.wait == 0 {
+                (t.tries, t.wait) = (1, 30);
+            }
+        }
+        if let Some(track) = self.media.track.as_mut().filter(|t| !t.paused) {
+            track.at = (track.at + seconds).min(track.length);
+        }
+        if let Some(r) = self.media.recording.as_mut().filter(|r| !r.paused) {
+            r.seconds += seconds;
+        }
+        if let Some(c) = &mut self.comms.call {
+            c.seconds = Some(c.seconds.unwrap_or(0) + seconds);
+        }
+    }
+
+    /// The map stops working, for [`Notice::Crashed`](crate::Notice::Crashed).
+    pub fn fail(&mut self) {
+        self.tools.crash = Some(Crash {
+            app: 7,
+            saved: "Your track was saved up to 10:40.".into(),
+            lines: [
+                "map/tile.rs:214",
+                "arena full: 1,572,864 B",
+                "tile 14/8514/5504",
+                "build 0.1.0+3f2a91c",
+                "task maps  core 1",
+                "saved as crash-0007",
+            ]
+            .map(Into::into),
+        });
+    }
+
     #[must_use]
     pub fn new() -> Self {
         let mut notes = [None; NOTES];
         for (slot, (text, changed, category, private)) in notes.iter_mut().zip(TEXTS) {
-            let (changed, category) = (changed.into(), category.into());
+            let changed = Moment { day: 20_811 - 24 + changed.0, minute: changed.1 };
+            let category = category.into();
             *slot = Some(Note { text: text.into(), changed, category, private, trashed: false });
         }
         Self {
@@ -140,8 +186,7 @@ impl Fake {
             started: 40,
             battery: Battery { percent: 72, charging: false, millivolts: 3910, milliamps: -8, hours_left: 124 },
             modem: false,
-            card: false,
-            unread: 3,
+            card: true,
             wifi: true,
             bluetooth: false,
             mesh: true,
@@ -151,11 +196,15 @@ impl Fake {
             volume: 60,
             usb: UsbUse::default(),
             action: None,
-            alarm: DateTime { year: 2026, month: 12, day: 25, weekday: 4, hour: 7, minute: 0 },
+            alarm: DateTime { year: 2026, month: 12, day: 26, weekday: 5, hour: 7, minute: 0 },
             joined: (0, Str::new()),
             snoozed: 0,
             typed: Str::new(),
             notes,
+            pim: pim::Pim::new(),
+            comms: comms::Comms::new(),
+            tools: tools::Tools::new(),
+            media: media::Media::new(),
         }
     }
 
@@ -236,6 +285,9 @@ impl Device for Fake {
     fn set_usb(&mut self, u: UsbUse) {
         self.usb = u;
     }
+    fn on_usb(&self) -> bool {
+        self.battery.charging
+    }
 }
 
 impl Power for Fake {
@@ -291,51 +343,24 @@ impl Radios for Fake {
     }
 }
 
-impl Agenda for Fake {
-    fn event(&self, days: i32, i: usize) -> Option<Event> {
-        let (_, from, to, title, place, note) = *EVENTS.iter().filter(|e| e.0 == days).nth(i)?;
-        Some(Event { title: title.into(), place: place.into(), note: note.into(), from, to })
-    }
-    fn alarm(&self) -> Option<Alarm> {
-        Some(Alarm {
-            at: self.alarm,
-            title: "Ridge walk".into(),
-            note: "Meet at the pier".into(),
-            more: text!("{} %  ·  2 °C at the hut, 06:40", self.battery.percent),
-        })
-    }
-    fn snooze(&mut self, minutes: u16) {
-        self.snoozed = minutes;
-    }
-    fn stop_alarm(&mut self) {
-        self.snoozed = 0;
-    }
-}
-
-impl Inbox for Fake {
-    fn unread(&self) -> u32 {
-        self.unread
-    }
-    fn unread_from(&self) -> Str<48> {
-        "Ridge group, Sam".into()
-    }
-}
-
 impl Notes for Fake {
     fn notes(&self) -> usize {
         self.shown().count()
     }
     fn note(&self, i: usize) -> Option<NoteHead> {
         let (id, n) = self.shown().nth(i)?;
-        let mut lines = n.text.lines().filter(|l| !l.is_empty());
-        let title = if n.private { "" } else { lines.next().unwrap_or("") };
-        // The packet's preview of the first note is its second paragraph in
-        // short; a real one is the start of the text.
-        let preview = if id == 0 { "Quarter wave at 868: 86 mm" } else { lines.next().unwrap_or("") };
+        let (title, rest) = n.text.split_once('\n').unwrap_or((n.text.as_str(), ""));
+        let mut preview = Str::new();
+        for word in rest.split_whitespace() {
+            preview.push_str(if preview.is_empty() { "" } else { " " });
+            preview.push_str(word);
+        }
+        let hidden = n.private && !self.is_open(Lock::Notes);
+        let title = if hidden { "" } else { title };
         Some(NoteHead {
             id: id as u32,
             title: title.into(),
-            preview: if n.private { "".into() } else { preview.into() },
+            preview: if hidden { Str::new() } else { preview },
             changed: n.changed,
             private: n.private,
             category: n.category,
@@ -346,7 +371,7 @@ impl Notes for Fake {
     }
     fn add_note(&mut self) -> u32 {
         let (text, category) = (Str::new(), Str::new());
-        self.put(Note { text, changed: "now".into(), category, private: false, trashed: false })
+        self.put(Note { text, changed: self.now.moment(), category, private: false, trashed: false })
     }
     fn copy_note(&mut self, id: u32) -> Option<u32> {
         let n = *self.note_mut(id)?;
@@ -366,23 +391,17 @@ impl Notes for Fake {
 
 impl Finder for Fake {
     fn find(&self, what: &str, hit: &mut dyn FnMut(Hit)) {
-        const ALL: [(Kind, &str, &str); 7] = [
-            (Kind::Contact, "Ridge Repeater", "Mesh node · 4.2 km"),
-            (Kind::Contact, "Sam Bright", "Mesh · heard 2 min ago"),
-            (Kind::Message, "Ridge group", "Sam: on the ridge by noon"),
-            (Kind::Event, "Ridge walk", "Sat 26 Dec, 09:00"),
-            (Kind::Event, "Lunch with Priya", "Thu 24 Dec, 11:30"),
-            (Kind::Place, "Ridge Road", "1.1 km north-east"),
-            (Kind::Place, "Harbour", "2.0 km south"),
+        const ALL: [(Kind, u32, &str, &str); 7] = [
+            (Kind::Contact, 7, "Ridge Repeater", "Mesh node · 4.2 km"),
+            (Kind::Contact, 1, "Sam Bright", "Mesh · heard 2 min ago"),
+            (Kind::Message, 0, "Ridge group", "Sam: on the ridge by noon"),
+            (Kind::Event, 11, "Ridge walk", "Sat 26 Dec, 09:00"),
+            (Kind::Event, 9, "Lunch with Priya", "Thu 24 Dec, 11:30"),
+            (Kind::Place, 0, "Ridge Road", "1.1 km north-east"),
+            (Kind::Place, 1, "Harbour", "2.0 km south"),
         ];
-        let begins = |title: &str| {
-            title.split(' ').any(|w| {
-                let mut w = w.chars().flat_map(char::to_lowercase);
-                what.chars().flat_map(char::to_lowercase).all(|c| w.next() == Some(c))
-            })
-        };
-        for (kind, title, detail) in ALL.iter().filter(|h| !what.is_empty() && begins(h.1)) {
-            hit(Hit { kind: *kind, title: (*title).into(), detail: (*detail).into() });
+        for (kind, id, title, detail) in ALL.iter().filter(|h| !what.is_empty() && pim::starts(h.2, what)) {
+            hit(Hit { kind: *kind, id: *id, title: (*title).into(), detail: (*detail).into() });
         }
     }
 }

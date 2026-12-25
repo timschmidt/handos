@@ -1,0 +1,253 @@
+//! App switcher `80`, power menu `82`, first start `11`, and `14-crash`.
+
+use super::Id;
+use super::launcher;
+use crate::screen::{Cx, Nav, Screen};
+use crate::services::{Action, Pref, Request};
+use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
+use hand_ui::tokens::layout::TITLE_BAR;
+use hand_ui::{Button, Dialog, Edit, Ink, Key, Rect, SCREEN, Str, Ui, draw_option, icons, text};
+
+/// The last six apps. The one that is open is not listed: Enter goes to the
+/// one before it.
+#[derive(Default)]
+pub struct Switcher;
+
+impl Screen for Switcher {
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        const ROW: i32 = 40;
+        let shown = || cx.recent.iter().enumerate().filter(|(_, r)| Some(r.app) != cx.app);
+        let h = shown().count() as i32 * ROW;
+        let page = Rect::new(0, TITLE_BAR, SCREEN.w, SCREEN.h - TITLE_BAR);
+        ui.c.fade(page);
+        ui.c.fill(Rect::new(0, TITLE_BAR, SCREEN.w, h), Ink::White);
+        let mut nav = Nav::Stay;
+        for (k, (i, r)) in shown().enumerate() {
+            let y = TITLE_BAR + k as i32 * ROW;
+            if k == 0 {
+                ui.autofocus();
+            }
+            let hit = ui.target_in(Rect::new(0, y, SCREEN.w, ROW), Rect::new(0, y, SCREEN.w, ROW));
+            let ink = if hit.lit { Ink::White } else { Ink::Black };
+            if hit.lit {
+                ui.c.fill(Rect::new(0, y, SCREEN.w, ROW), Ink::Black);
+            }
+            ui.c.image(8, y + 4, launcher::icon(r.app), ink);
+            let two = !r.place.is_empty();
+            let name = cx.s.apps.get(r.app).copied().unwrap_or("");
+            ui.c.text(50, if two { y + 9 } else { y + 15 }, name, &UI_BOLD, ink);
+            ui.c.text_fit(50, y + 24, 182, &r.place, &SMALL, ink);
+            if k > 0 {
+                ui.c.dots(8, y + ROW - 1, 224, Ink::Black);
+            }
+            if hit.clicked {
+                nav = Nav::Switch(i);
+            }
+        }
+        ui.c.fill(Rect::new(0, TITLE_BAR + h, SCREEN.w, 2), Ink::Black);
+        if nav == Nav::Stay && (h == 0 || ui.key(Key::Backspace) || ui.touched(SCREEN).clicked) {
+            return Nav::Back;
+        }
+        nav
+    }
+
+    fn is_sheet(&self) -> bool {
+        true
+    }
+}
+
+/// Holding the side key. A list, so that a slip does nothing.
+#[derive(Default)]
+pub struct PowerMenu;
+
+impl Screen for PowerMenu {
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        let mut picked = None;
+        let d = Dialog { head: s.power, room: 108, ..Dialog::default() };
+        let cancel = ui.dialog(&d, &[Button::new(s.cancel).enter()], |ui, r| {
+            let pictures = [&icons::LOCK, &icons::REPEAT, &icons::CLOSE];
+            for (i, ((a, b), im)) in s.power_choices.iter().zip(pictures).enumerate() {
+                let y = r.y - 5 + i as i32 * 36;
+                let row = Rect::new(r.x + 3, y - 1, r.w - 6, 36);
+                let hit = ui.target_in(row, row);
+                let ink = if hit.lit { Ink::White } else { Ink::Black };
+                if hit.lit {
+                    ui.c.fill(row, Ink::Black);
+                }
+                ui.c.image(r.x + 14, y + 10, im, ink);
+                ui.c.text(r.x + 40, y + 6, a, &UI_BOLD, ink);
+                ui.c.text(r.x + 40, y + 21, b, &SMALL, ink);
+                if i < 2 {
+                    ui.c.dots(r.x + 12, y + 35, r.w - 24, Ink::Black);
+                }
+                if hit.clicked {
+                    picked = Some(i);
+                }
+            }
+        });
+        match picked {
+            Some(0) => {
+                cx.sys.act(Action::Sleep);
+                cx.lock();
+            }
+            Some(1) => cx.sys.act(Action::Restart),
+            Some(_) => cx.sys.act(Action::SwitchOff),
+            None if cancel.is_some() || ui.key(Key::Backspace) => {}
+            None => return Nav::Stay,
+        }
+        Nav::Back
+    }
+
+    fn is_sheet(&self) -> bool {
+        true
+    }
+}
+
+const REGION: usize = 2;
+const NAME: usize = 3;
+const PIN: usize = 4;
+
+/// Five steps, all of which can be skipped but the radio region: without it
+/// LoRa stays silent.
+#[derive(Default)]
+pub struct Setup {
+    step: usize,
+    /// The answers of the first three steps. The region starts without one:
+    /// nobody shall transmit by pressing Next too often.
+    picked: [Option<usize>; 3],
+    /// The framed one of the present step.
+    at: usize,
+    name: Str<32>,
+    pin: Str<8>,
+    edit: Edit,
+}
+
+impl Setup {
+    fn store(&mut self, cx: &mut Cx<'_>) {
+        let picked = self.picked.get(self.step).copied().flatten().unwrap_or(0) as i32;
+        match self.step {
+            0 => {
+                cx.sys.set_pref(Pref::Hours24, i32::from(picked < 2));
+                cx.sys.set_pref(Pref::WeekStart, i32::from(picked >= 2));
+                cx.sys.set_pref(Pref::Units, [0, 1, 2, 0].get(picked as usize).copied().unwrap_or(0));
+            }
+            1 => cx.sys.set_pref(Pref::Zone, picked),
+            REGION => cx.sys.set_pref(Pref::Region, picked),
+            NAME => cx.sys.set_mesh_name(&self.name),
+            _ if self.pin.len() >= 4 => cx.sys.set_pin(&self.pin),
+            _ => {}
+        }
+    }
+}
+
+impl Screen for Setup {
+    fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
+        self.step = arg as usize;
+        self.picked = [Some(0), Some(0), None];
+        self.name = cx.sys.mesh_name();
+        self.edit = Edit::at_end(&self.name);
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        let (head, body) = s.setup.get(self.step).copied().unwrap_or_default();
+        ui.c.image(8, 10, &icons::HAND_32, Ink::Black);
+        ui.c.text(48, 14, head, &HEAD, Ink::Black);
+        ui.c.text(48, 34, &text!("{} {} {}", s.step[0], self.step + 1, s.step[1]) as &Str<24>, &SMALL, Ink::Black);
+        ui.c.fill(Rect::new(0, 50, SCREEN.w, 2), Ink::Black);
+        let y = ui.c.paragraph(8, 62, 224, 16, body, &UI, Ink::Black);
+        let options = [&s.setup_units, &s.setup_zones, &s.setup_regions];
+        if let (Some(options), Some(picked)) = (options.get(self.step), self.picked.get_mut(self.step)) {
+            // Enter picks the framed one; when it is picked, Enter goes on.
+            if ui.key(Key::Up) {
+                self.at = self.at.saturating_sub(1);
+            } else if ui.key(Key::Down) {
+                self.at = (self.at + 1).min(options.len() - 1);
+            }
+            if *picked != Some(self.at) && (ui.key(Key::Enter) || ui.key(Key::Char(' '))) {
+                *picked = Some(self.at);
+            }
+            for (i, (a, b)) in options.iter().enumerate() {
+                let r = Rect::new(6, y.max(108) + 4 + i as i32 * 38, 228, 36);
+                if ui.touched(r).clicked {
+                    (*picked, self.at) = (Some(i), i);
+                }
+                let framed = self.at == i && ui.focus_shown();
+                draw_option(&mut ui.c, r, a, b, *picked == Some(i), framed);
+            }
+        } else if self.step == NAME {
+            ui.autofocus().field(Rect::new(8, y + 6, 224, 26), &mut self.edit, &mut self.name, "");
+        } else {
+            ui.autofocus().number_field(Rect::new(8, y + 6, 224, 26), &mut self.edit, &mut self.pin, "");
+        }
+
+        let mut bar = ui.bar();
+        let back = self.step > 0 && bar.left(s.back);
+        let mut next = Button::new(if self.step == PIN { s.done } else { s.next }).width(64);
+        if self.picked.get(self.step).is_none_or(Option::is_some) {
+            next = next.enter();
+        } else {
+            next = next.disabled(s.setup[REGION].0);
+        }
+        let next = bar.right(next);
+        let skip = self.step != REGION && bar.right(s.skip);
+        if next {
+            self.store(cx);
+        }
+        if back {
+            self.step -= 1;
+        } else if next || skip {
+            if self.step == PIN {
+                return Nav::Replace(Id::Launcher, 0);
+            }
+            self.step += 1;
+        } else {
+            return Nav::Stay;
+        }
+        self.at = self.picked.get(self.step).copied().flatten().unwrap_or(0);
+        self.edit = Edit::at_end(if self.step == NAME { &self.name } else { &self.pin });
+        ui.refocus();
+        Nav::Stay
+    }
+
+    fn is_alone(&self) -> bool {
+        true
+    }
+}
+
+/// One app stopped; the system did not.
+#[derive(Default)]
+pub struct Crash;
+
+impl Screen for Crash {
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        let info = cx.sys.crash().unwrap_or_default();
+        let app = s.apps.get(info.app).copied().unwrap_or("");
+        ui.title(&text!("{app} {}", s.stopped) as &Str<48>);
+        ui.c.image(10, 34, launcher::icon(info.app), Ink::Black);
+        let [before, after] = s.crashed;
+        let sep = if info.saved.is_empty() { "" } else { " " };
+        let body: Str<160> = text!("{before}{app}{after}{sep}{}", info.saved);
+        ui.c.paragraph(52, 36, 180, 16, &body, &UI, Ink::Black);
+        ui.c.hline(0, 96, SCREEN.w);
+        ui.c.text(8, 104, s.for_report, &SMALL_BOLD, Ink::Black);
+        for (i, line) in info.lines.iter().enumerate() {
+            ui.c.text_fit(8, 122 + i as i32 * 14, 224, line, &TERM6, Ink::Black);
+        }
+        ui.c.paragraph(8, 218, 224, 13, s.report_note, &SMALL, Ink::Black);
+        let mut bar = ui.bar();
+        if bar.left(Button::new(s.reopen).enter()) {
+            return launcher::screen(info.app).map_or(Nav::Home, |id| Nav::Replace(id, 0));
+        }
+        if bar.left(s.home_word) {
+            return Nav::Home;
+        }
+        if bar.right(s.save_to_card) {
+            cx.sys.request(Request::SaveCrash);
+            cx.toast(s.saved);
+        }
+        Nav::Stay
+    }
+}

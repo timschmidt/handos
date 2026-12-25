@@ -77,7 +77,7 @@ def type_sheet():
 
 
 def component_sheet():
-    c = Canvas(560, 510)
+    c = Canvas(560, 590)
     y = head(c, 10, "Components", "heights and radii from tokens.toml")
     t = Canvas(240, 24)
     ui.title(t, "Title tab")
@@ -129,6 +129,12 @@ def component_sheet():
         c.dots(x0, y + 11 + round(i * 16.5), 120)
     for i, ln in enumerate(("One title tab: tap it for the menu.", "Status at the right, never tappable", "one by one: it opens the quick panel.", "Actions left, view choice right.")):
         c.text(x0 + 134, y + 90 + i * 13, ln, "small")
+    y = head(c, y + 178, "Signs", "left of the status: what the next key means")
+    for i, (s, note) in enumerate((("⇧", "Next letter is a capital"), ("⇧⇧", "Capitals stay on"), ("alt", "Next key: its small sign"), ("123", "alt stays on, in text"),
+                                   ("←→", "alt stays on: E S D F move"), ("sym", "Waits for a command"), ("ctrl", "Next key with Ctrl"))):
+        x, yy = 14 + i % 3 * 180, y + i // 3 * 20
+        ui.keycap(c, x, yy, s)
+        c.text(x + 4 + ui.keycap_w(s), yy + 4, note, "small", w=140)
     save(c, "components")
 
 
@@ -187,16 +193,17 @@ def device():
 def keyboard():
     kb, kh = keyboard_svg(40, 80, 620, 54, 46)
     notes = [("alt", "Tap, then a key: the small printed character. Tap twice: stays on. Hold in lists: page keys."),
-             ("sym", "Tap: menu. sym then a letter: that menu command. Tap twice in text: symbol sheet. Hold: quick panel."),
+             ("sym", "Tap: menu. A letter within a quarter second: that command. Twice in text: symbols. Hold: quick panel."),
              ("⇧", "Tap: next letter capital. Tap twice: caps lock. Either side is the same key."),
              ("mic", "Hold: record a voice note into the open note or event. In the terminal: Ctrl."),
              ("$ / vol", "alt then $: volume. Hold: silent."), ("⏎", "Open or accept. In text: new line; ⇧⏎ sends a message."),
-             ("⌫", "Delete left. In lists and on empty fields: back. Hold: Home."), ("space", "Tick, play or pause, next page. On the lock screen: unlock."),
-             ("E S D F", "In lists, after alt twice: up, left, down, right (the 2 4 5 6 block)."), ("BOOT", "Side key. Tap: lock and sleep, or wake. Hold 2 s: power menu. RST beside it is a hardware reset.")]
+             ("⌫", "Delete left, and again while held. In lists and on empty fields: back. Hold outside text: Home."), ("space", "Tick, play or pause, next page. On the lock screen: unlock."),
+             ("E S D F", "After alt twice, unless a text has the focus: up, left, down, right (the 2 4 5 6 block)."),
+             ("sym C X V Z A", "In text: copy, cut, paste, undo, select all. Without a selection, copy takes everything."), ("BOOT", "Side key. Tap: lock and sleep, or wake. Hold 2 s: power menu. RST beside it is a hardware reset.")]
     t = []
     y = 80 + kh + 46
     for k, s in notes:
-        t.append(f'<text x="40" y="{y}" font-size="14" font-weight="700">{html.escape(k)}</text><text x="130" y="{y}" font-size="14">{html.escape(s)}</text>')
+        t.append(f'<text x="40" y="{y}" font-size="14" font-weight="700">{html.escape(k)}</text><text x="160" y="{y}" font-size="14">{html.escape(s)}</text>')
         y += 25
     svg_png(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 {y + 10}" {FONT}><rect width="900" height="{y + 10}" fill="#fff"/>'
             f'<text x="40" y="46" font-size="22" font-weight="700">Keys</text>{kb}{"".join(t)}</svg>\n', "keyboard", 1800)
@@ -241,7 +248,7 @@ def index(meta):
         o.append(f'<h2 id="{g.lower()}">{g}</h2><div class="g">')
         for m in meta:
             if m["group"] == g:
-                o.append(f'<figure><img src="screens/{m["id"]}.png" alt="{m["id"][3:].replace("-", " ")}" loading="lazy"><figcaption><b>{m["id"]}</b>{html.escape(m["note"])}</figcaption></figure>')
+                o.append(f'<figure><img src="screens/{m["id"]}.png" alt="{m["id"].partition("-")[2].replace("-", " ")}" loading="lazy"><figcaption><b>{m["id"]}</b>{html.escape(m["note"])}</figcaption></figure>')
         o.append("</div>")
     for a, t, f, k in (("navigation", "Navigation", "navigation.svg", "w"), ("keys", "Keys", "keyboard.svg", "w"), ("components", "Components", "components.png", "s"), ("type", "Type and fills", "type-and-fills.png", "s"), ("icons", "Icons", "icons.png", "s")):
         im = f'<img src="sheets/{f}" alt="{t}">'

@@ -2,7 +2,7 @@
 
 A pocket organiser for the LilyGO T-Deck Pro (ESP32-S3, e-paper, keyboard, LoRa, GPS), in the spirit of Palm OS: instant, legible, days of battery. Planned: calendar, contacts, tasks and notes, offline OpenStreetMap maps, an SSH terminal, and mesh messaging.
 
-**Early days.** This repository holds the plan, the complete design, the display driver, the map tool, and a first firmware that only tests the board and shows the design's screens.
+**Early days.** This repository holds the plan, the complete design (85 screens), the display driver, the map tool, and a first firmware that only tests the board and shows the design's screens.
 
 ![HandOS screens drawn on the device](design/sheets/device.png)
 

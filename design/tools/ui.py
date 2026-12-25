@@ -5,6 +5,13 @@ from px import B, BAR, BOT, Canvas, F, H, ROW, ROWC, T, TITLE, TOP, W, Wh, fit
 
 CLOCK = "10:41"
 
+# What the status area shows, from the clock outwards. One state for the whole
+# packet: three unread messages, mesh and Wi-Fi on. Screens that need another
+# one name it.
+STATE = ("message", "mesh", "wifi")
+ON_4G = ("message", "cell", "mesh", "wifi")
+WITH_GPS = ("message", "gps", "mesh", "wifi")
+
 
 def act(name, cache={}):
     if name not in cache:
@@ -18,7 +25,7 @@ def app_icon(name, cache={}):
     return cache[name]
 
 
-def status_row(c, right, y, icons=("mesh", "wifi"), pct=72, charging=False, clock=CLOCK, ink=B):
+def status_row(c, right, y, icons=STATE, pct=72, charging=False, clock=CLOCK, ink=B, sign=None):
     """Right to left: battery, clock, then what is switched on."""
     x = right - 18
     c.icon(I.battery(pct, charging), x, y, ink)
@@ -28,12 +35,18 @@ def status_row(c, right, y, icons=("mesh", "wifi"), pct=72, charging=False, cloc
     for n in icons:
         x -= 15
         c.icon(I.cells(3) if n == "cell" else I.status(n), x, y - 1, ink)
+    if sign:
+        x -= keycap_w(sign) + 4
+        keycap(c, x, y - 2, sign, ink)
     return x
 
 
-def title(c, name, icons=("mesh", "wifi"), back=False, **kw):
+def title(c, name, icons=STATE, back=False, **kw):
     """Tab on the left, 2 px rule, status on the right."""
-    tw = F["uib"].width(name) + 16 + (12 if back else 0)
+    left = status_row(c, W - 4, 5, icons, **kw)
+    extra = 16 + (12 if back else 0)
+    name = fit(name, "uib", left - 6 - extra)
+    tw = F["uib"].width(name) + extra
     c.rrect(0, 0, tw, TITLE, T["layout"]["radius_tab"])
     c.rect(0, 0, 6, TITLE)
     c.rect(0, TITLE - 6, tw, 6)
@@ -41,7 +54,6 @@ def title(c, name, icons=("mesh", "wifi"), back=False, **kw):
     if back:
         c.line([(9, 5), (5, 9), (9, 13)], 2, Wh)
     c.text(8 + (8 if back else 0), 5, name, "uib", Wh)
-    status_row(c, W - 4, 5, icons, **kw)
 
 
 def button(c, x, y, w, label=None, icon=None, on=False, h=26, default=False, disabled=False):
@@ -104,7 +116,7 @@ def popup(c, x, y, label, ink=B, f="ui"):
     return c.text(x + 11, y, label, f, ink)
 
 
-def row(c, y, text, sub=None, value=None, icon=None, sel=False, h=ROW, chev=False, bold=False, x0=0, w=W, rule=True, check=None, toggle=None, status=None):
+def row(c, y, text, sub=None, value=None, icon=None, sel=False, h=ROW, chev=False, bold=False, x0=0, w=W, rule=True, check=None, toggle=None, status=None, corner=None):
     if sel:
         c.rect(x0, y, w, h)
     ink = Wh if sel else B
@@ -129,8 +141,12 @@ def row(c, y, text, sub=None, value=None, icon=None, sel=False, h=ROW, chev=Fals
         c.icon(I.status(status), r - 12, mid - 1, ink)
         r -= 16
     f = "uib" if bold else "ui"
+    end = r
+    if corner:
+        c.text(r, y + 6, corner, "small", ink, "r")
+        end -= F["small"].width(corner) + 8
     if sub:
-        c.text(x, y + 6, text, f, ink, w=r - x)
+        c.text(x, y + 6, text, f, ink, w=end - x)
         c.text(x, y + 20, sub, "small", ink, w=r - x)
     else:
         c.text(x, mid, text, f, ink, w=r - x)
@@ -169,11 +185,16 @@ def progress(c, x, y, w, frac, h=8):
     c.rect(x + 2, y + 2, round((w - 4) * frac), h - 4)
 
 
-def scrollbar(c, first, shown, y=TOP, h=BOT - TOP, x=W - 4):
-    """3 px, drawn only when the content overflows."""
+def share(n, part, whole):
+    """n * part / whole, rounded half up as the firmware does."""
+    return (2 * n * part + whole) // (2 * whole)
+
+
+def scrollbar(c, first, shown, count, y=TOP, h=BOT - TOP, x=W - 4):
+    """3 px, drawn only when the content overflows: the rows shown of all."""
     c.rect(x - 1, y, 5, h, Wh)
     c.dots_v(x + 1, y, h)
-    c.rect(x, y + round(h * first), 3, max(12, round(h * shown)))
+    c.rect(x, y + share(h, first, count), 3, max(12, share(h, shown, count)))
 
 
 def dots_v(self, x, y, h):
@@ -235,10 +256,14 @@ def dialog(c, head, body, buttons, icon=None, y=None, extra=0, w=216):
     return x, y + 33 + 16 * len(lines), w
 
 
-def menu(c, groups, x=6, y=TITLE - 2, w=150, sel=None):
-    """The menu sheet: groups of (label, shortcut)."""
+def menu(c, groups, x=6, y=TITLE - 2, sel=None, corner=False, mark=None):
+    """The menu sheet: groups of (label, letter), below the title tab. With
+    `corner`, the list of a pop-up trigger; `mark` is the present choice."""
+    w = max(164, max(F["ui"].width(lab) for g in groups for lab, _ in g) + 44)
     n = sum(len(g) for g in groups)
     h = 24 * n + 5 * (len(groups) - 1) + 8
+    if corner:
+        x, y = W - 6 - w, BOT - h - 2
     scrim(c)
     c.rect(x + 2, y + 2, w, h)
     c.frame(x, y, w, h, 2, r=4, fill=Wh)
@@ -254,11 +279,17 @@ def menu(c, groups, x=6, y=TITLE - 2, w=150, sel=None):
             c.text(x + 10, yy + 8, lab, "ui", Wh if on else B)
             if key:
                 keycap(c, x + w - 24, yy + 5, key, Wh if on else B)
+            if k == mark:
+                c.line([(x + w - 20, yy + 11), (x + w - 18, yy + 14), (x + w - 13, yy + 8)], 2, Wh if on else B)
             yy, k = yy + 24, k + 1
 
 
+def keycap_w(k):
+    return max(15, F["smallb"].width(k) + 7)
+
+
 def keycap(c, x, y, k, ink=B):
-    w = max(15, F["smallb"].width(k) + 7)
+    w = keycap_w(k)
     c.frame(x, y, w, 14, 1, ink, 3)
     c.text(x + (w + 1) // 2, y + 4, k, "smallb", ink, "c")
     return x + w
@@ -288,3 +319,14 @@ def section(c, y, s):
     x = 14 + F["smallb"].width(s)
     c.rect(x, y + 9, W - 8 - x, 1)
     return y + 20
+
+
+def key_strip(c, on=None):
+    """The keys a shell needs and the keyboard lacks, in place of the command bar."""
+    c.rect(0, BOT, W, 34, Wh)
+    c.rect(0, BOT, W, 1)
+    x = 3
+    for k in ("Esc", "Tab", "Ctrl", "←", "↓", "↑", "→"):
+        w = 40 if len(k) > 1 else 27
+        button(c, x, BOT + 5, w, k, on=k == on)
+        x += w + 1

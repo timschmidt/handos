@@ -11,6 +11,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod calc;
 pub mod fake;
 pub mod scenes;
 pub mod screen;

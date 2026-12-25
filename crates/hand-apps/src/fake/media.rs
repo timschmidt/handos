@@ -1,0 +1,285 @@
+//! Music, recordings, books and pictures.
+
+use super::Fake;
+use super::tools::wave;
+use crate::services::*;
+use hand_ui::Str;
+
+const TODAY: Day = 20_811;
+
+pub struct Media {
+    pub track: Option<Track>,
+    pub recording: Option<Recording>,
+    marks: [(u32, &'static str); 2],
+    pub book: usize,
+    pub page: i32,
+    trashed: Option<usize>,
+}
+
+const ALBUMS: [(&str, &str, u16); 5] = [
+    ("Lowlands", "The Paper Lanterns", 11),
+    ("Night Ferry", "Ida Holm", 9),
+    ("Peat and Salt", "The Paper Lanterns", 12),
+    ("Radio Plays", "Various", 24),
+    ("Small Hours", "Trio Vesper", 8),
+];
+const SONGS: [&str; 11] = [
+    "Harbour Light",
+    "Reeds",
+    "Slow Weather",
+    "The Long Pier",
+    "Salt Road",
+    "Lantern Walk",
+    "Heron",
+    "Low Water",
+    "Bells over Fog",
+    "Ferry Song",
+    "Home by Ten",
+];
+const TAKES: [(&str, u32, u16, &str, i32); 3] = [
+    ("Gate antenna", 72, 0, "Antenna lengths", 23),
+    ("Tide table reading", 843, 3, "", 19),
+    ("Choir, second half", 2900, 5, "", 7),
+];
+const BOOKS: [(&str, &str, Option<u8>); 4] = [
+    ("The Glass Ferry", "I. Marrow", Some(31)),
+    ("Knots for Cold Hands", "P. Oduya", Some(72)),
+    ("A Field Guide to Fog", "S. Lindqvist", Some(8)),
+    ("The Peat Atlas", "Several hands", None),
+];
+const PICTURES: [&str; 14] = [
+    "ridge.jpg",
+    "hut.jpg",
+    "pier.jpg",
+    "gate.jpg",
+    "fog.jpg",
+    "map.png",
+    "boat.jpg",
+    "snow.jpg",
+    "tide.png",
+    "rope.jpg",
+    "mast.jpg",
+    "bell.jpg",
+    "reeds.jpg",
+    "lamp.png",
+];
+/// A page as the layout would break it.
+const PAGE: [&str; 11] = [
+    "Nobody in Orrin owned a clock",
+    "that agreed with another, so the",
+    "town kept time by the ferry. When",
+    "its bell came over the water the",
+    "bakers opened and the school",
+    "shut, and if there was fog, the day",
+    "simply waited. Ida had the only",
+    "tide table. She had ruled it",
+    "herself, in pencil, on the back of a",
+    "chart of some other sea.",
+    "",
+];
+
+impl Media {
+    pub fn new() -> Self {
+        Self {
+            track: None,
+            recording: None,
+            marks: [(130, "Gas bottle is new"), (224, "Key is with the warden")],
+            book: 0,
+            page: 62,
+            trashed: None,
+        }
+    }
+
+    /// Track 3 of the first album, at 1:34.
+    pub fn play(&mut self) {
+        self.track = Some(Track {
+            title: SONGS[2].into(),
+            artist: ALBUMS[0].1.into(),
+            album: ALBUMS[0].0.into(),
+            format: "FLAC".into(),
+            place: 3,
+            of: 11,
+            at: 94,
+            length: 255,
+            paused: false,
+            repeat: false,
+        });
+    }
+
+    pub fn record(&mut self) {
+        let mut levels = [0; LEVELS];
+        for (i, l) in levels.iter_mut().enumerate() {
+            let i = i as i32;
+            *l = (6 + wave(i, 14, 30) + wave(i * 5, 9, 14)) as u8;
+        }
+        let (name, format) = ("Hut meeting 24 Dec".into(), "Opus 24 kbit/s".into());
+        self.recording = Some(Recording { name, format, seconds: 258, paused: false, levels, marks: 2 });
+    }
+}
+
+impl Player for Fake {
+    fn track(&self) -> Option<Track> {
+        self.media.track
+    }
+    fn player_key(&mut self, k: PlayerKey) {
+        let Some(t) = &mut self.media.track else { return };
+        match k {
+            PlayerKey::Previous => (t.place, t.at) = (t.place.max(2) - 1, 0),
+            PlayerKey::Next => (t.place, t.at) = ((t.place + 1).min(t.of), 0),
+            PlayerKey::Toggle => t.paused = !t.paused,
+            PlayerKey::Repeat => t.repeat = !t.repeat,
+            PlayerKey::Seek(s) => t.at = s.min(t.length),
+        }
+        t.title = SONGS[usize::from(t.place - 1).min(SONGS.len() - 1)].into();
+    }
+    fn queued(&self, i: usize) -> Option<Str<64>> {
+        self.media.track.and(SONGS.get(i)).map(|s| (*s).into())
+    }
+    fn play_queued(&mut self, i: usize) {
+        if let Some(t) = &mut self.media.track {
+            t.place = i as u16 + 2;
+        }
+        self.player_key(PlayerKey::Previous);
+    }
+    fn albums(&self) -> usize {
+        ALBUMS.len()
+    }
+    fn album(&self, i: usize) -> Option<Album> {
+        let (title, artist, tracks) = *ALBUMS.get(i)?;
+        Some(Album { title: title.into(), artist: artist.into(), tracks })
+    }
+    fn play_album(&mut self, i: usize, _: bool) {
+        self.media.play();
+        self.play_queued(0);
+        if let (Some(t), Some(a)) = (&mut self.media.track, ALBUMS.get(i)) {
+            (t.album, t.artist, t.of) = (a.0.into(), a.1.into(), a.2);
+        }
+    }
+}
+
+impl Recorder for Fake {
+    fn recording(&self) -> Option<Recording> {
+        self.media.recording
+    }
+    fn mark(&self, i: usize) -> Option<(u32, Str<48>)> {
+        self.media.recording.filter(|r| i < r.marks)?;
+        self.media.marks.get(i).map(|(t, s)| (*t, (*s).into()))
+    }
+    fn record(&mut self) {
+        self.media.record();
+    }
+    fn stop_recording(&mut self) {
+        self.media.recording = None;
+    }
+    fn pause_recording(&mut self, pause: bool) {
+        if let Some(r) = &mut self.media.recording {
+            r.paused = pause;
+        }
+    }
+    fn add_mark(&mut self) {
+        if let Some(r) = &mut self.media.recording {
+            r.marks += 1;
+        }
+    }
+    fn hours_left(&self) -> u32 {
+        41 * 24 + 3
+    }
+    fn takes(&self) -> usize {
+        TAKES.len()
+    }
+    fn take(&self, i: usize) -> Option<Take> {
+        let (name, seconds, marks, note, day) = *TAKES.get(i)?;
+        let at = Moment { day: TODAY - 24 + day, minute: 900 };
+        Some(Take { name: name.into(), seconds, marks, note: note.into(), at })
+    }
+    fn play_take(&mut self, _: usize) {}
+}
+
+impl Books for Fake {
+    fn books(&self) -> usize {
+        BOOKS.len()
+    }
+    fn book(&self, i: usize) -> Option<Book> {
+        let (title, author, read) = *BOOKS.get(i)?;
+        Some(Book { title: title.into(), author: author.into(), read })
+    }
+    fn open_book(&mut self, i: usize) {
+        self.media.book = i;
+    }
+    fn book_place(&self) -> BookPlace {
+        BookPlace { page: self.media.page.unsigned_abs(), pages: 201, minutes: Some(12) }
+    }
+    fn book_line(&self, i: usize) -> Option<BookLine> {
+        let head = |y, text: &str| BookLine { x: 0, y, text: text.into(), bold: true, centred: true };
+        match i {
+            0 => Some(head(14, "4")),
+            1 => Some(head(36, "The Tide Table")),
+            _ => {
+                let text = PAGE.get(i - 2).filter(|t| !t.is_empty())?;
+                let y = 64 + 19 * (i as i16 - 2);
+                Some(BookLine { x: 12, y, text: (*text).into(), bold: false, centred: false })
+            }
+        }
+    }
+    fn turn(&mut self, by: i32) -> bool {
+        let to = self.media.page + by;
+        let ok = (1..=201).contains(&to);
+        if ok {
+            self.media.page = to;
+        }
+        ok
+    }
+}
+
+impl Fake {
+    fn picture_place(&self, i: usize) -> usize {
+        i + usize::from(self.media.trashed.is_some_and(|k| i >= k))
+    }
+}
+
+impl Pictures for Fake {
+    fn pictures(&self) -> usize {
+        PICTURES.len() - usize::from(self.media.trashed.is_some())
+    }
+    fn picture(&self, i: usize) -> Option<Picture> {
+        let name = (*PICTURES.get(self.picture_place(i))?).into();
+        Some(Picture { name, at: Moment { day: TODAY - 2, minute: 906 } })
+    }
+    fn thumb_row(&self, i: usize, v: i32) -> [u32; 3] {
+        let n = self.picture_place(i) as i32;
+        let mut row = [0; 3];
+        for u in 0..THUMB {
+            let far = 44 - wave(u + 13 * n, 46, 18);
+            let near = 60 - wave(u + 29 * n, 62, 14);
+            let sun = (u - 20 - 5 * n % 40).pow(2) + (v - 14).pow(2) < 64;
+            let edge = u == 0 || v == 0 || u == THUMB - 1 || v == THUMB - 1;
+            let black = match () {
+                () if edge || v >= near => true,
+                () if v >= far => (u + v) % 2 == 0,
+                () => !sun && u % 4 == 0 && v % 4 == 0,
+            };
+            row[u as usize / 32] |= u32::from(black) << (31 - u % 32);
+        }
+        row
+    }
+    fn picture_row(&self, i: usize, y: i32) -> [u32; 8] {
+        let n = self.picture_place(i) as i32;
+        core::array::from_fn(|w| {
+            (0..32).fold(0, |row, b| {
+                let x = w as i32 * 32 + b;
+                let black = match y - 170 + wave(x + 29 * n, 90, 40) {
+                    0.. => true,
+                    -40..0 => (x + y) % 2 == 0,
+                    _ => x % 4 == 0 && y % 4 == 0,
+                };
+                row << 1 | u32::from(black)
+            })
+        })
+    }
+    fn trash_picture(&mut self, i: usize) {
+        self.media.trashed = Some(i);
+    }
+    fn restore_picture(&mut self) {
+        self.media.trashed = None;
+    }
+}

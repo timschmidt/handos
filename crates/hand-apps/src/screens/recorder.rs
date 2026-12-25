@@ -1,0 +1,106 @@
+//! `71-recorder` while it records, `71b-recordings` otherwise.
+
+use super::parts::{restore_list, save_list};
+use crate::screen::{Cx, Nav, Resume, Screen};
+use crate::services::Recording;
+use crate::strings::span;
+use hand_ui::font::{NUM84, SMALL, SMALL_BOLD, UI};
+use hand_ui::tokens::layout::ROW;
+use hand_ui::{BAR_TOP, Button, CONTENT, Ink, Key, ListEvent, ListState, Rect, Row, Str, Ui, draw_row, icons, text};
+
+#[derive(Default)]
+pub struct Recorder {
+    list: ListState,
+}
+
+fn left(cx: &Cx<'_>) -> Str<48> {
+    let (s, h) = (cx.s, cx.sys.hours_left());
+    if h < 48 {
+        text!("{} {h} {}", s.left_on_card, s.hours)
+    } else {
+        text!("{} {} {}", s.left_on_card, h / 24, s.days_word)
+    }
+}
+
+fn running(ui: &mut Ui<'_>, cx: &mut Cx<'_>, r: &Recording) {
+    let s = cx.s;
+    let time: Str<8> = if r.seconds < 6000 {
+        text!("{:02}:{:02}", r.seconds / 60, r.seconds % 60)
+    } else {
+        crate::strings::clock((r.seconds / 60) as u16)
+    };
+    ui.c.text_centre(120, 44, &time, &NUM84, Ink::Black);
+    ui.c.text_centre(120, 116, &text!("{} · {}", r.name, r.format) as &Str<80>, &SMALL, Ink::Black);
+    for (i, h) in r.levels.iter().enumerate() {
+        let h = i32::from(*h).min(50);
+        ui.c.fill(Rect::new(8 + i as i32 * 4, 166 - h / 2, 2, h), Ink::Black);
+    }
+    ui.c.dots(8, 166, 224, Ink::Black);
+    ui.c.text(8, 200, &left(cx), &SMALL, Ink::Black);
+    // The last three marks.
+    for (row, i) in (r.marks.saturating_sub(3)..r.marks).enumerate() {
+        let Some((at, words)) = cx.sys.mark(i) else { break };
+        let y = 214 + row as i32 * 24;
+        ui.c.dots(8, y, 224, Ink::Black);
+        ui.c.image(8, y + 4, &icons::STAR, Ink::Black);
+        ui.c.text(30, y + 8, &text!("{:02}:{:02}", at / 60, at % 60) as &Str<8>, &SMALL_BOLD, Ink::Black);
+        ui.c.text_fit(72, y + 8, 160, &words, &UI, Ink::Black);
+    }
+    if !r.paused {
+        ui.wake_at(ui.now + 200);
+    }
+    let mark = ui.key(Key::Char(' '));
+    let mut bar = ui.bar();
+    if bar.left(Button::new(s.stop).icon(&icons::STOP).on(true)) {
+        cx.sys.stop_recording();
+    }
+    if bar.left(Button::only(if r.paused { &icons::RECORD } else { &icons::PAUSE })) {
+        cx.sys.pause_recording(!r.paused);
+    }
+    if bar.right(Button::new(s.mark).icon(&icons::STAR)) || mark {
+        cx.sys.add_mark();
+    }
+}
+
+impl Screen for Recorder {
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let (s, today) = (cx.s, cx.sys.now().moment().day);
+        ui.title(s.recorder);
+        if let Some(r) = cx.sys.recording() {
+            running(ui, cx, &r);
+            return Nav::Stay;
+        }
+        let area = Rect::new(0, CONTENT.y, CONTENT.w, 7 * ROW);
+        let event = ui.autofocus().list(area, ROW, cx.sys.takes(), &mut self.list, |c, r, i, on| {
+            let Some(t) = cx.sys.take(i) else { return };
+            let long = span(t.seconds);
+            let sub: Str<80> = match (t.note.is_empty(), t.marks) {
+                (false, _) => text!("{long} · {} {}", s.in_note, t.note),
+                (true, 0) => long.as_str().into(),
+                (true, n) => text!("{long} · {}", s.count(n.into(), s.marks)),
+            };
+            draw_row(c, r, &Row::new(&t.name).second(&sub).corner(&cx.when(today, t.at)).bold(), on);
+        });
+        ui.c.text(8, BAR_TOP - 16, &left(cx), &SMALL, Ink::Black);
+        let mut bar = ui.bar();
+        if bar.left(Button::new(s.record).icon(&icons::RECORD)) {
+            cx.sys.record();
+        }
+        let play = bar.left(Button::only(&icons::PLAY)) || matches!(event, Some(ListEvent::Open(_)));
+        if bar.right(Button::new(s.send).icon(&icons::SHARE)) {
+            cx.toast(s.not_yet);
+        }
+        if play {
+            cx.sys.play_take(self.list.sel());
+        }
+        Nav::Stay
+    }
+
+    fn save(&self) -> Resume {
+        save_list(&self.list, 0, 0)
+    }
+
+    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+        self.list = restore_list(r);
+    }
+}

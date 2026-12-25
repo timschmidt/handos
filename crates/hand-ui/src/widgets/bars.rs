@@ -92,7 +92,8 @@ impl<'a> Ui<'a> {
         let left = draw_status(&mut self.c, screen::WIDTH - 4, 5, status, Ink::Black);
         let extra = 16 + if back { 12 } else { 0 };
         let room = left - 6 - extra;
-        let w = UI_BOLD.width(name).min(room) + extra;
+        let (head, cut) = UI_BOLD.fit(name, room);
+        let w = UI_BOLD.width(head) + if cut { UI_BOLD.advance('…') } else { 0 } + extra;
         // Rounded at the top right only.
         self.c.round(Rect::new(0, 0, w, h), layout::RADIUS_TAB, Ink::Black);
         self.c.fill(Rect::new(0, 0, 6, h), Ink::Black);

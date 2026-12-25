@@ -146,7 +146,7 @@ impl Modifier {
 const DOUBLE_MS: u64 = 350;
 /// How long a tapped `sym` waits for a letter before the menu opens.
 const SYM_WAIT_MS: u64 = 250;
-const REPEAT_AFTER_MS: u64 = 400;
+pub const REPEAT_AFTER_MS: u64 = 400;
 /// Two display frames.
 const REPEAT_EVERY_MS: u64 = 66;
 const POWER_MENU_MS: u64 = 2000;
@@ -197,6 +197,8 @@ pub struct Keyboard {
     voice: bool,
     /// Time that makes a press a hold, ms.
     pub hold_ms: u64,
+    /// When a held key starts to repeat; `None` for never.
+    pub repeat_ms: Option<u64>,
 }
 
 impl Default for Keyboard {
@@ -220,12 +222,13 @@ impl Keyboard {
             hold: None,
             voice: false,
             hold_ms: motion::HOLD,
+            repeat_ms: Some(REPEAT_AFTER_MS),
         }
     }
 
     /// Forgets every key that is down: for wake-up, or after lost events.
     pub fn reset(&mut self) {
-        *self = Self { hold_ms: self.hold_ms, ..Self::new() };
+        *self = Self { hold_ms: self.hold_ms, repeat_ms: self.repeat_ms, ..Self::new() };
     }
 
     #[must_use]
@@ -233,7 +236,7 @@ impl Keyboard {
         self.shift.state
     }
 
-    /// `Locked` means that E S D F are arrows.
+    /// `Locked` means that E S D F are arrows, unless a text has the focus.
     #[must_use]
     pub fn alt(&self) -> Sticky {
         self.alt.state
@@ -242,6 +245,12 @@ impl Keyboard {
     #[must_use]
     pub fn ctrl(&self) -> Sticky {
         self.ctrl.state
+    }
+
+    /// `sym` is down, or was tapped and waits for a letter.
+    #[must_use]
+    pub fn sym(&self) -> bool {
+        self.sym_down.is_some() || self.sym_wait.is_some()
     }
 
     /// Ctrl, tapped on the terminal's strip.
@@ -358,7 +367,7 @@ impl Keyboard {
                     press.key,
                     Key::Up | Key::Down | Key::Left | Key::Right | Key::PageUp | Key::PageDown | Key::Backspace
                 ) {
-                    self.repeat = Some((s, press, now + REPEAT_AFTER_MS));
+                    self.repeat = self.repeat_ms.map(|ms| (s, press, now + ms));
                 }
                 out.push(press);
             }
@@ -403,7 +412,7 @@ impl Keyboard {
     /// A key that is not a modifier, with the modifiers that are on.
     fn meaning(&mut self, s: Switch, mode: Mode) -> Press {
         let (shift, alt) = (self.shift.on(), self.alt.on());
-        let arrows = self.alt.state == Sticky::Locked && !self.alt.down;
+        let arrows = self.alt.state == Sticky::Locked && !self.alt.down && !typing(mode);
         // Holding `alt` in a list turns pages.
         let pages = self.alt.down && mode == Mode::List;
         let key = match s {
@@ -429,7 +438,9 @@ impl Keyboard {
     }
 }
 
-const fn typing(mode: Mode) -> bool {
+/// Whether keys type in this mode.
+#[must_use]
+pub const fn typing(mode: Mode) -> bool {
     matches!(mode, Mode::Text | Mode::Number | Mode::Terminal)
 }
 
@@ -506,7 +517,10 @@ mod tests {
         let (mut k, mut t) = (Keyboard::new(), 0);
         let keys = [Switch::Alt, Switch::Alt, L('e'), L('s'), L('d'), L('f'), L('w'), Switch::Alt, L('e')];
         use Key::{Char, Down, Left, Right, Up};
-        assert_eq!(tap(&mut k, &mut t, Mode::Text, &keys), [Up, Left, Down, Right, Char('1'), Char('e')]);
+        assert_eq!(tap(&mut k, &mut t, Mode::List, &keys), [Up, Left, Down, Right, Char('1'), Char('e')]);
+        // In a text they type what is printed.
+        let typed = tap(&mut k, &mut t, Mode::Text, &keys);
+        assert_eq!(typed, [Char('2'), Char('4'), Char('5'), Char('6'), Char('1'), Char('e')]);
         // Number fields need no alt, and letters without a digit still type.
         assert_eq!(
             tap(&mut k, &mut t, Mode::Number, &[L('e'), Switch::Mic, L('b')]),
@@ -519,7 +533,9 @@ mod tests {
         let (mut k, mut t) = (Keyboard::new(), 0);
         assert_eq!(tap(&mut k, &mut t, Mode::Text, &[Switch::Sym, L('n')]), [Key::Command('N')]);
         assert_eq!(tap(&mut k, &mut t, Mode::Text, &[Switch::Sym, Switch::Sym]), [Key::Symbols]);
+        assert!(!k.sym());
         tap(&mut k, &mut t, Mode::Text, &[Switch::Sym]);
+        assert!(k.sym());
         let due = k.due().unwrap();
         assert!(k.poll(due - 1, Mode::Text).into_iter().next().is_none());
         assert_eq!(k.poll(due, Mode::Text).into_iter().next().unwrap().key, Key::Menu);

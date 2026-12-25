@@ -22,6 +22,8 @@ pub enum Gesture {
     Tap(Point),
     /// The finger rested for the hold time. It may drag afterwards.
     Hold(Point),
+    /// The finger left after a hold without moving.
+    Lift(Point),
     /// The finger moved by `(dx, dy)` since the last event. The first one
     /// carries the whole way from the touch, so that content stays under the
     /// finger. `held` if a hold came before.
@@ -205,7 +207,7 @@ impl Touch {
                 // The hold may be overdue if nobody polled.
                 let tap = !held && now < since + self.hold_ms;
                 self.state = State::Idle;
-                out.push(if tap { Gesture::Tap(from) } else { Gesture::Cancel });
+                out.push(if tap { Gesture::Tap(from) } else { Gesture::Lift(from) });
             }
             (State::Drag { from, at, held }, [p]) => {
                 self.remember(now, *p);
@@ -267,7 +269,7 @@ mod tests {
     #[test]
     fn hold_is_not_a_tap() {
         let a = p(50, 60);
-        let want = [Gesture::Down(a), Gesture::Hold(a), Gesture::Cancel];
+        let want = [Gesture::Down(a), Gesture::Hold(a), Gesture::Lift(a)];
         assert_eq!(play(&[(0, &[a]), (510, &[a]), (700, &[])]), want);
     }
 

@@ -5,8 +5,9 @@ use crate::font::{Font, UI};
 use crate::geom::{Point, Rect};
 use crate::keys::{Key, Mode, Press};
 use crate::string::TextBuf;
+use crate::tools::{Refused, TextTools};
 use crate::touch::Gesture;
-use crate::ui::Ui;
+use crate::ui::{TextNews, Ui};
 use crate::{Canvas, Ink};
 
 /// The looks of a text page.
@@ -39,28 +40,43 @@ impl Page {
 const CARET_UP: i32 = 3;
 const CARET_H: i32 = 15;
 
-/// Handles the keys that every text shares. False if the key is not one.
-fn edit_key(st: &mut Edit, buf: &mut dyn TextBuf, p: Press, mode: Mode) -> bool {
-    let go = |st: &mut Edit, buf: &mut dyn TextBuf, m| {
-        let before = (st.caret(), st.selection());
-        st.go(buf.text(), m, p.shift);
-        // At the end of the text an arrow leads out of the field.
-        before != (st.caret(), st.selection())
+/// Replaces the selection by `s`, with a way back if there are tools.
+fn replace(tools: Option<&mut TextTools>, st: &mut Edit, buf: &mut dyn TextBuf, s: &str) -> Option<TextNews> {
+    let done = match tools {
+        Some(t) => t.replace(st, buf, s),
+        None if st.insert(buf, s) => Ok(()),
+        None => Err(Refused::NoRoom),
     };
-    match p.key {
-        Key::Char(c) if mode != Mode::Number || c.is_ascii_digit() || "+-.,:#*".contains(c) => {
-            st.insert(buf, c.encode_utf8(&mut [0; 4]));
-            true
+    done.err().map(TextNews::Refused)
+}
+
+/// Copy, cut, paste, undo and select all, by their letters. `None` if it is
+/// another letter.
+fn text_command(t: &mut TextTools, st: &mut Edit, buf: &mut dyn TextBuf, letter: char) -> Option<Option<TextNews>> {
+    st.settle(buf.text());
+    let sel = st.selection();
+    Some(match letter.to_ascii_uppercase() {
+        'C' => {
+            let range = if sel.is_empty() { 0..buf.text().len() } else { sel };
+            let part = buf.text().get(range).unwrap_or("");
+            Some(t.copy(part).map_or_else(TextNews::Refused, |()| TextNews::Copied))
         }
-        // Letters that do not belong into a number are swallowed.
-        Key::Char(_) => true,
-        // On an empty field Backspace means back, unless it is still held
-        // down from deleting.
-        Key::Backspace => st.backspace(buf) || !buf.text().is_empty() || p.repeat,
-        Key::Left => go(st, buf, Move::Left),
-        Key::Right => go(st, buf, Move::Right),
-        _ => false,
-    }
+        'X' if sel.is_empty() => Some(TextNews::NothingSelected),
+        'X' => match t.copy(buf.text().get(sel).unwrap_or("")) {
+            Ok(()) => replace(Some(t), st, buf, ""),
+            Err(e) => Some(TextNews::Refused(e)),
+        },
+        'V' => {
+            let clip = t.clip;
+            replace(Some(t), st, buf, &clip)
+        }
+        'Z' => (!t.undo(st, buf)).then_some(TextNews::NothingToUndo),
+        'A' => {
+            st.select_all(buf.text());
+            None
+        }
+        _ => return None,
+    })
 }
 
 /// Draws the part of `line` that is selected in reverse, and the caret.
@@ -81,6 +97,71 @@ fn draw_marks(c: &mut Canvas<'_>, line: &str, start: usize, st: &Edit, font: &Fo
 }
 
 impl Ui<'_> {
+    /// Handles the keys that every text shares. False if the key is not one.
+    fn edit_key(&mut self, st: &mut Edit, buf: &mut dyn TextBuf, p: Press, mode: Mode) -> bool {
+        let tools = self.tools.as_deref_mut();
+        let mut news = None;
+        let used = match p.key {
+            Key::Char(c) if mode != Mode::Number || c.is_ascii_digit() || "+-.,:#*".contains(c) => {
+                news = replace(tools, st, buf, c.encode_utf8(&mut [0; 4]));
+                true
+            }
+            // Letters that do not belong into a number are swallowed.
+            Key::Char(_) => true,
+            Key::Backspace => {
+                st.settle(buf.text());
+                if st.selection().is_empty() {
+                    st.go(buf.text(), Move::Left, true);
+                }
+                // On an empty field Backspace means back, unless it is still
+                // held down from deleting.
+                if st.selection().is_empty() {
+                    !buf.text().is_empty() || p.repeat
+                } else {
+                    news = replace(tools, st, buf, "");
+                    true
+                }
+            }
+            Key::Left | Key::Right => {
+                let before = (st.caret(), st.selection());
+                st.go(buf.text(), if p.key == Key::Left { Move::Left } else { Move::Right }, p.shift);
+                // At the end of the text an arrow leads out of the field.
+                before != (st.caret(), st.selection())
+            }
+            Key::Command(c) => match tools.and_then(|t| text_command(t, st, buf, c)) {
+                Some(n) => {
+                    news = n;
+                    true
+                }
+                None => false,
+            },
+            _ => false,
+        };
+        if let Some(n) = news {
+            self.text_news(n);
+        }
+        used
+    }
+
+    /// Selecting with a finger: a tap puts the caret at `under`, a hold
+    /// selects the word, moving on extends it, and lifting offers the menu.
+    /// False if the gesture is something else.
+    fn edit_touch(&mut self, st: &mut Edit, text: &str, g: Gesture, under: impl Fn(&Edit, Point) -> usize) -> bool {
+        match g {
+            Gesture::Tap(p) => st.set(under(st, p), false),
+            Gesture::Hold(p) => {
+                st.select_word(text, under(st, p));
+                st.held = true;
+            }
+            Gesture::Drag { at, held: true, .. } => st.set(under(st, at), true),
+            Gesture::Lift(_) | Gesture::Drop { .. } if core::mem::take(&mut st.held) => {
+                self.text_news(TextNews::Menu);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// A field for one line of text. True when the text changed.
     ///
     /// Enter, Up and Down are left for others: the default button, the list
@@ -101,26 +182,20 @@ impl Ui<'_> {
         let mut changed = false;
         if focused {
             self.set_mode(mode);
-            if let Some(p) = self.press() {
-                let len = buf.text().len();
-                if edit_key(st, buf, p, mode) {
-                    self.take();
-                    self.caret_moved();
-                    changed = matches!(p.key, Key::Char(_)) || buf.text().len() != len;
-                }
+            if let Some(p) = self.press()
+                && self.edit_key(st, buf, p, mode)
+            {
+                self.take();
+                self.caret_moved();
+                changed = matches!(p.key, Key::Char(_) | Key::Backspace | Key::Command(_));
             }
         }
         let under = |st: &Edit, p: Point| {
             let shown = buf.text().get(st.top..).unwrap_or("");
             st.top + column(shown, &UI, p.x - x)
         };
-        match self.gesture(Ui::reach(r)) {
-            Some(Gesture::Tap(p)) => st.set(under(st, p), false),
-            Some(Gesture::Hold(p)) => st.select_word(buf.text(), under(st, p)),
-            Some(Gesture::Drag { at, held: true, .. }) => st.set(under(st, at), true),
-            _ => {}
-        }
-        if self.gesture(Ui::reach(r)).is_some() {
+        if let Some(g) = self.gesture(Ui::reach(r)) {
+            self.edit_touch(st, buf.text(), g, under);
             self.take();
             self.focus_here();
             self.caret_moved();
@@ -174,10 +249,11 @@ impl Ui<'_> {
             self.set_mode(Mode::Text);
             self.claim_enter();
             if let Some(p) = self.press() {
-                let len = buf.text().len();
                 let used = match p.key {
                     Key::Enter => {
-                        st.insert(buf, "\n");
+                        if let Some(n) = replace(self.tools.as_deref_mut(), st, buf, "\n") {
+                            self.text_news(n);
+                        }
                         true
                     }
                     Key::Up | Key::Down | Key::PageUp | Key::PageDown => {
@@ -190,12 +266,12 @@ impl Ui<'_> {
                         let font = look.font(buf.text(), st.caret());
                         st.go_lines(buf.text(), font, w, n, p.shift)
                     }
-                    _ => edit_key(st, buf, p, Mode::Text),
+                    _ => self.edit_key(st, buf, p, Mode::Text),
                 };
                 if used {
                     self.take();
                     self.caret_moved();
-                    changed = matches!(p.key, Key::Char(_) | Key::Enter) || buf.text().len() != len;
+                    changed = matches!(p.key, Key::Char(_) | Key::Enter | Key::Backspace | Key::Command(_));
                 }
             }
         }
@@ -209,14 +285,13 @@ impl Ui<'_> {
             let line = text.get(edit::line_of(text, font, w, start)).unwrap_or("");
             start + column(line, font, p.x - x)
         };
-        match self.gesture(area) {
-            Some(Gesture::Tap(p)) => {
-                st.set(under(st, p), false);
-                self.focus_here();
-                focused = true;
-            }
-            Some(Gesture::Hold(p)) => st.select_word(text, under(st, p)),
-            Some(Gesture::Drag { at, held: true, .. }) => st.set(under(st, at), true),
+        let gesture = self.gesture(area);
+        if matches!(gesture, Some(Gesture::Tap(_) | Gesture::Hold(_))) {
+            self.focus_here();
+            focused = true;
+        }
+        match gesture {
+            Some(g) if self.edit_touch(st, text, g, under) => {}
             // The page moves by lines: one for each line the finger passes.
             Some(Gesture::Drag { from, at, dy, .. }) => {
                 let passed = |y: i32| (y - from.y).div_euclid(look.lead);
@@ -229,7 +304,7 @@ impl Ui<'_> {
             }
             _ => {}
         }
-        if self.gesture(area).is_some() {
+        if gesture.is_some() {
             self.take();
             self.caret_moved();
         }

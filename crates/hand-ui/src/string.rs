@@ -23,6 +23,12 @@ impl<const N: usize> Str<N> {
         self.bytes.get(..self.len).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("")
     }
 
+    /// Empties it and overwrites what it held, for passwords.
+    pub fn wipe(&mut self) {
+        (self.bytes, self.len) = ([0; N], 0);
+        core::hint::black_box(&mut self.bytes);
+    }
+
     pub fn clear(&mut self) {
         self.len = 0;
     }

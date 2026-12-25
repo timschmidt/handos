@@ -3,7 +3,7 @@
 //! They get their own [`UiState`](crate::UiState) and pass; the screen below
 //! is drawn first and receives no events.
 
-use super::controls::Button;
+use super::controls::{Button, StripKey};
 use crate::font::{HEAD, SMALL, UI, UI_BOLD};
 use crate::geom::{Point, Rect};
 use crate::image::{Image, icons};
@@ -319,8 +319,6 @@ pub enum Symbol {
 
 const SIGNS: [&str; 3] = ["=%&<>[]{}|", "~`\\^€£°§•©", "→←↑↓…–«»¿¡"];
 const LETTERS: [&str; 3] = ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"];
-const STRIP: [(&str, bool); 7] =
-    [("Esc", false), ("Tab", false), ("Ctrl", false), ("←", false), ("↓", false), ("↑", false), ("→", false)];
 
 fn nth(s: &str, i: usize) -> Option<char> {
     s.chars().nth(i)
@@ -371,13 +369,9 @@ impl Ui<'_> {
                 }
             }
         }
-        self.c.hline(0, Y + 122, screen::WIDTH);
-        match self.key_strip(5, Y + 128, 26, 2, &STRIP) {
-            Some(2) => out = Some(Symbol::Ctrl),
-            Some(i) => {
-                let keys = [Key::Escape, Key::Tab, Key::Tab, Key::Left, Key::Down, Key::Up, Key::Right];
-                out = keys.get(i).map(|k| Symbol::Key(*k));
-            }
+        match self.key_strip(false) {
+            Some(StripKey::Ctrl) => out = Some(Symbol::Ctrl),
+            Some(StripKey::Press(k)) => out = Some(Symbol::Key(k)),
             None => {}
         }
         // A tap or a quick movement above the sheet puts it away.

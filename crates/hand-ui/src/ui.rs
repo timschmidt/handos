@@ -16,6 +16,7 @@ use crate::geom::{Point, Rect};
 use crate::keys::{Key, Mode, Press};
 use crate::string::Str;
 use crate::tokens::{layout, motion, screen, touch};
+use crate::tools::{Refused, TextTools};
 use crate::touch::{Dir, Gesture};
 use crate::widgets::Status;
 use crate::{Surface, keys};
@@ -44,6 +45,17 @@ pub enum Request {
     QuickPanel,
 }
 
+/// What a text has to tell.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TextNews {
+    /// A hold ended on it: offer copy, cut, paste and undo.
+    Menu,
+    Copied,
+    NothingSelected,
+    NothingToUndo,
+    Refused(Refused),
+}
+
 /// A finger on the screen, for the inverted look of what it presses.
 #[derive(Clone, Copy, Debug)]
 struct Finger {
@@ -69,6 +81,8 @@ pub struct UiState {
     finger: Option<Finger>,
     /// Something lies over this screen: nothing on it blinks.
     pub covered: bool,
+    /// Lists move by pages when the finger lifts, not under it.
+    pub calm: bool,
     /// Last time the caret moved: it blinks from then on, for a while.
     pub(crate) caret_since: u64,
 }
@@ -121,6 +135,7 @@ pub struct Done {
     pub wake: Option<u64>,
     /// A sentence to show in a toast: why something is disabled.
     pub say: Option<Str<48>>,
+    pub text: Option<TextNews>,
 }
 
 /// What happened to a widget.
@@ -151,6 +166,7 @@ pub struct Ui<'a> {
     /// Milliseconds since start.
     pub now: u64,
     pub status: &'a Status,
+    pub(crate) tools: Option<&'a mut TextTools>,
     st: &'a mut UiState,
     input: Option<Input>,
     done: Done,
@@ -171,6 +187,7 @@ impl<'a> Ui<'a> {
             c,
             now,
             status,
+            tools: None,
             st,
             input,
             done: Done::default(),
@@ -196,6 +213,14 @@ impl<'a> Ui<'a> {
     /// A pass that draws.
     pub fn draw(st: &'a mut UiState, status: &'a Status, surface: &'a mut dyn Surface, now: u64) -> Self {
         Self::new(Canvas::new(surface), st, status, None, now)
+    }
+
+    /// Lends the clipboard and the undo steps. Without them a text only
+    /// takes keys.
+    #[must_use]
+    pub fn with_tools(mut self, tools: &'a mut TextTools) -> Self {
+        self.tools = Some(tools);
+        self
     }
 
     /// Ends the pass.
@@ -228,6 +253,17 @@ impl<'a> Ui<'a> {
 
     pub fn request(&mut self, r: Request) {
         self.done.request = Some(r);
+    }
+
+    /// Puts a text on the clipboard, and says so.
+    pub fn copy(&mut self, text: &str) {
+        let Some(t) = self.tools.as_deref_mut() else { return };
+        let news = t.copy(text).map_or_else(TextNews::Refused, |()| TextNews::Copied);
+        self.text_news(news);
+    }
+
+    pub(crate) fn text_news(&mut self, n: TextNews) {
+        self.done.text = Some(n);
     }
 
     /// Shows a short sentence in a toast.
@@ -290,7 +326,7 @@ impl<'a> Ui<'a> {
     pub fn gesture(&self, area: Rect) -> Option<Gesture> {
         let Some(Input::Touch(g)) = self.input else { return None };
         let start = match g {
-            Gesture::Down(p) | Gesture::Tap(p) | Gesture::Hold(p) => p,
+            Gesture::Down(p) | Gesture::Tap(p) | Gesture::Hold(p) | Gesture::Lift(p) => p,
             Gesture::Drag { from, .. } | Gesture::Drop { from, .. } => from,
             Gesture::Pinch { at, .. } => at,
             Gesture::Cancel | Gesture::PinchEnd => return None,
@@ -350,6 +386,10 @@ impl<'a> Ui<'a> {
         false
     }
 
+    pub(crate) fn calm(&self) -> bool {
+        self.st.calm
+    }
+
     /// False while the owner uses touch: draw no focus then, except in text.
     #[must_use]
     pub fn focus_shown(&self) -> bool {
@@ -360,6 +400,11 @@ impl<'a> Ui<'a> {
     pub fn focus_here(&mut self) {
         self.st.focus = self.count.checked_sub(1);
         (self.st.settled, self.seen) = (true, true);
+    }
+
+    /// The page changed as a whole: the next [`Ui::autofocus`] applies again.
+    pub fn refocus(&mut self) {
+        self.st.unfocus();
     }
 
     /// The focused widget says what the keyboard should produce.

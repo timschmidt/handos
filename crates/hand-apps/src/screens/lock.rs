@@ -1,7 +1,9 @@
 //! `03-lock`: the image that stays while the device sleeps.
 
+use super::Id;
+use super::pin::what;
 use crate::screen::{Cx, Nav, Screen};
-use crate::strings::clock;
+use crate::services;
 use hand_ui::font::{NUM84, SMALL, UI_BOLD};
 use hand_ui::{Ink, Key, Rect, Status, Str, Ui, draw_status, icons, text};
 
@@ -9,19 +11,26 @@ use hand_ui::{Ink, Key, Rect, Status, Str, Ui, draw_status, icons, text};
 pub struct Lock;
 
 impl Screen for Lock {
+    fn open(&mut self, cx: &mut Cx<'_>, _: u32) {
+        for l in [services::Lock::Device, services::Lock::Vault, services::Lock::Notes] {
+            cx.sys.close(l);
+        }
+    }
+
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let (s, now) = (cx.s, cx.sys.now());
+        let today = now.moment().day;
         let c = &mut ui.c;
-        let time = clock(now.minutes() as u16);
+        let time = cx.figures(now.minutes() as u16);
         c.text_centre(120, 34, &time, &NUM84, Ink::Black);
         c.text_centre(120, 112, &s.long_date(&now), &UI_BOLD, Ink::Black);
         c.fill(Rect::new(16, 138, 208, 2), Ink::Black);
 
-        let next = (0..).map_while(|i| cx.sys.event(0, i)).find(|e| i32::from(e.from) > now.minutes());
+        let next = (0..).map_while(|i| cx.sys.event(today, i)).find(|e| i32::from(e.from) > now.minutes());
         if let Some(e) = next {
             let wait = s.duration((i32::from(e.from) - now.minutes()) as u32);
             c.image(16, 152, &icons::APP_CALENDAR, Ink::Black);
-            let head: Str<64> = text!("{}  {}", clock(e.from), e.title);
+            let head: Str<64> = text!("{}  {}", cx.clock(e.from), e.title);
             c.text_fit(58, 154, 166, &head, &UI_BOLD, Ink::Black);
             let sep = if e.place.is_empty() { "" } else { " · " };
             let sub: Str<64> = text!("{}{sep}{} {wait}", e.place, s.within);
@@ -32,12 +41,14 @@ impl Screen for Lock {
             c.image(16, 196, &icons::APP_MESSAGES, Ink::Black);
             let word = if n == 1 { s.new_message } else { s.new_messages };
             c.text_fit(58, 198, 166, &text!("{n} {word}") as &Str<32>, &UI_BOLD, Ink::Black);
-            c.text_fit(58, 216, 166, &cx.sys.unread_from(), &SMALL, Ink::Black);
+            if cx.sys.pref(services::Pref::LockNews) != 0 {
+                c.text_fit(58, 216, 166, &cx.sys.unread_from(), &SMALL, Ink::Black);
+            }
         }
         c.dots(16, 244, 208, Ink::Black);
         if let Some(a) = cx.sys.alarm() {
             c.image(16, 254, &icons::STATUS_ALARM, Ink::Black);
-            let at: Str<16> = text!("{} {}", s.weekday(a.at.weekday), clock(a.at.minutes() as u16));
+            let at: Str<16> = text!("{} {}", s.weekday(a.at.weekday), cx.clock(a.at.minutes() as u16));
             c.text(34, 256, &at, &SMALL, Ink::Black);
         }
         // The status, with the charge as a number instead of the clock and
@@ -48,7 +59,12 @@ impl Screen for Lock {
         c.image(112, 276, &icons::LOCK, Ink::Black);
         c.text_centre(120, 300, s.unlock, &SMALL, Ink::Black);
 
-        if ui.key(Key::Char(' ')) || ui.key(Key::Lock) { Nav::Back } else { Nav::Stay }
+        match ui.key(Key::Char(' ')) || ui.key(Key::Lock) {
+            true if cx.sys.is_open(services::Lock::Device) => Nav::Back,
+            // The PIN takes the place of this screen: behind it lies the app.
+            true => Nav::Replace(Id::Pin, what::DEVICE),
+            false => Nav::Stay,
+        }
     }
 
     fn is_alone(&self) -> bool {

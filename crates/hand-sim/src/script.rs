@@ -2,10 +2,11 @@
 //!
 //! ```text
 //! scene 02-launcher      the state of a packet screen
-//! open settings          any screen by its name
+//! open settings          any screen by its name; a number after it is its
+//!                        argument: open settingspage 1
 //! tap 100 40             hold 100 40        swipe 200 160 40 160
 //! key down               a logical key: up down left right enter back home menu
-//!                        symbols panel lock pageup pagedown
+//!                        symbols panel lock power pageup pagedown
 //! press sym n            key caps, one after the other: a letter, or space
 //!                        enter backspace dollar shift alt sym mic side
 //! type hello world       letters as typed
@@ -20,26 +21,24 @@ use hand_apps::{Id, Notice};
 use hand_ui::{Key, Point, Switch};
 use std::path::Path;
 
-const SCREENS: [(&str, Id); 18] = [
-    ("boot", Id::Boot),
-    ("launcher", Id::Launcher),
-    ("lock", Id::Lock),
+/// Shorter names than those of [`Id`].
+const SHORT: [(&str, Id); 9] = [
     ("panel", Id::QuickPanel),
-    ("find", Id::Find),
-    ("settings", Id::Settings),
-    ("radios", Id::Radios),
-    ("wifi", Id::Wifi),
     ("join", Id::WifiJoin),
-    ("power", Id::Power),
-    ("usb", Id::Usb),
-    ("alarm", Id::Alarm),
-    ("notes", Id::Notes),
     ("note", Id::NoteEdit),
-    ("calendar", Id::Calendar),
-    ("messages", Id::Messages),
-    ("maps", Id::Maps),
-    ("terminal", Id::Terminal),
+    ("event", Id::EventEdit),
+    ("chat", Id::Conversation),
+    ("page", Id::SettingsPage),
+    ("reader", Id::Page),
+    ("contact", Id::ContactCard),
+    ("task", Id::TaskEdit),
 ];
+
+/// A screen by its short name, or by its [`Id`] in small letters.
+fn screen(name: &str) -> Option<Id> {
+    let same = |id: &&Id| format!("{id:?}").eq_ignore_ascii_case(name);
+    SHORT.iter().find(|s| s.0 == name).map(|s| s.1).or_else(|| Id::ALL.iter().find(same).copied())
+}
 
 /// A key cap by name.
 #[must_use]
@@ -74,6 +73,7 @@ fn key(name: &str) -> Option<Key> {
         "symbols" => Key::Symbols,
         "panel" => Key::QuickPanel,
         "lock" => Key::Lock,
+        "power" => Key::PowerMenu,
         "pageup" => Key::PageUp,
         "pagedown" => Key::PageDown,
         _ => return None,
@@ -98,7 +98,7 @@ fn step(s: &mut Stage, line: &str, scale: u32) -> Result<(), String> {
         }
         "open" => {
             let (name, arg) = rest.split_once(' ').unwrap_or((rest, "0"));
-            let id = SCREENS.iter().find(|x| x.0 == name).ok_or_else(|| format!("{name}: no such screen"))?.1;
+            let id = screen(name).ok_or_else(|| format!("{name}: no such screen"))?;
             s.open(id, arg.parse().map_err(|_| format!("{arg}: not a number"))?);
         }
         "tap" => s.tap(number(0)?, number(1)?),
@@ -140,6 +140,7 @@ fn step(s: &mut Stage, line: &str, scale: u32) -> Result<(), String> {
 /// Lets time pass as the device would see it.
 fn wait(s: &mut Stage, ms: u64) {
     let end = s.now + ms;
+    s.sys.pass((end / 100 - s.now / 100) as u32);
     while s.now < end {
         s.now = s.shell.due().unwrap_or(end).clamp(s.now + 1, end);
         s.shell.tick(&mut s.sys, s.now);

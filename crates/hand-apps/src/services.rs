@@ -5,7 +5,27 @@
 //! come back as a [`Notice`](crate::Notice). [`Fake`](crate::fake::Fake)
 //! implements everything for the simulator and the tests.
 
+mod comms;
+mod media;
+mod pim;
+mod tools;
+
+pub use comms::*;
+pub use media::*;
+pub use pim::*;
+pub use tools::*;
+
 use hand_ui::{Key, Str, TextBuf};
+
+/// Days since 1 January 1970, a Thursday.
+pub type Day = i32;
+
+/// A day and the minutes since its midnight.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, PartialOrd, Ord)]
+pub struct Moment {
+    pub day: Day,
+    pub minute: u16,
+}
 
 /// Local time.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -26,6 +46,51 @@ impl DateTime {
     pub fn minutes(&self) -> i32 {
         i32::from(self.hour) * 60 + i32::from(self.minute)
     }
+
+    #[must_use]
+    pub fn moment(&self) -> Moment {
+        Moment { day: day_number(self.year.into(), self.month, self.day), minute: self.minutes() as u16 }
+    }
+
+    /// The reverse, for years that a `u16` holds.
+    #[must_use]
+    pub fn at(m: Moment) -> Self {
+        // Counted in years from March, so that a leap day is a year's last.
+        let days = i64::from(m.day) + 719_468;
+        let era = days.div_euclid(146_097);
+        let in_era = days.rem_euclid(146_097);
+        let year = (in_era - in_era / 1460 + in_era / 36_524 - in_era / 146_096) / 365;
+        let in_year = in_era - (365 * year + year / 4 - year / 100);
+        let month = (5 * in_year + 2) / 153;
+        let day = in_year - (153 * month + 2) / 5 + 1;
+        let month = if month < 10 { month + 3 } else { month - 9 };
+        let year = year + era * 400 + i64::from(month <= 2);
+        Self {
+            year: year.clamp(0, 65_535) as u16,
+            month: month as u8,
+            day: day as u8,
+            weekday: weekday(m.day),
+            hour: (m.minute / 60 % 24) as u8,
+            minute: (m.minute % 60) as u8,
+        }
+    }
+}
+
+/// The number of a date. A day past the month's end counts into the next.
+#[must_use]
+pub fn day_number(year: i32, month: u8, day: u8) -> Day {
+    let month = i64::from(month.clamp(1, 12));
+    let year = i64::from(year) - i64::from(month <= 2);
+    let in_year = (153 * ((month + 9) % 12) + 2) / 5 + i64::from(day) - 1;
+    let era = year.div_euclid(400);
+    let y = year.rem_euclid(400);
+    (era * 146_097 + y * 365 + y / 4 - y / 100 + in_year - 719_468) as Day
+}
+
+/// 0 is Monday.
+#[must_use]
+pub fn weekday(day: Day) -> u8 {
+    (i64::from(day) + 3).rem_euclid(7) as u8
 }
 
 /// Hardware that differs between devices.
@@ -61,6 +126,9 @@ pub enum Action {
     Clean,
     /// Lock and go to standby.
     Sleep,
+    Restart,
+    /// Off until the side key is pressed.
+    SwitchOff,
     /// Disconnect the battery until USB wakes it.
     StorageMode,
 }
@@ -88,6 +156,8 @@ pub trait Device {
     fn setting(&self, page: usize) -> Str<32>;
     fn act(&mut self, a: Action);
     fn set_usb(&mut self, u: UsbUse);
+    /// A computer or a charger is connected.
+    fn on_usb(&self) -> bool;
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -154,42 +224,6 @@ pub trait Radios {
     fn join(&mut self, i: usize, password: &str);
 }
 
-/// An entry in the calendar.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Event {
-    pub title: Str<48>,
-    pub place: Str<32>,
-    /// How far it is, or what to bring.
-    pub note: Str<32>,
-    /// Minutes since midnight.
-    pub from: u16,
-    pub to: u16,
-}
-
-/// The next alarm, or the one that rings.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Alarm {
-    pub at: DateTime,
-    pub title: Str<48>,
-    pub note: Str<48>,
-    /// A last line of what is worth knowing now.
-    pub more: Str<64>,
-}
-
-pub trait Agenda {
-    /// Entry `i` of the day `days` from today.
-    fn event(&self, days: i32, i: usize) -> Option<Event>;
-    fn alarm(&self) -> Option<Alarm>;
-    fn snooze(&mut self, minutes: u16);
-    fn stop_alarm(&mut self);
-}
-
-pub trait Inbox {
-    fn unread(&self) -> u32;
-    /// Who wrote the unread messages.
-    fn unread_from(&self) -> Str<48>;
-}
-
 /// What the list of notes shows.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct NoteHead {
@@ -198,7 +232,7 @@ pub struct NoteHead {
     pub title: Str<48>,
     /// The start of the text.
     pub preview: Str<48>,
-    pub changed: Str<12>,
+    pub changed: Moment,
     pub private: bool,
     pub category: Str<24>,
 }
@@ -227,6 +261,8 @@ pub enum Kind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Hit {
     pub kind: Kind,
+    /// The record's id: a contact, a conversation, an event, a place.
+    pub id: u32,
     pub title: Str<32>,
     pub detail: Str<40>,
 }
@@ -246,5 +282,85 @@ pub trait Console {
 }
 
 /// All services together.
-pub trait System: Device + Power + Radios + Agenda + Inbox + Notes + Finder + Console {}
-impl<T: Device + Power + Radios + Agenda + Inbox + Notes + Finder + Console> System for T {}
+pub trait System:
+    Device
+    + Power
+    + Radios
+    + Notes
+    + Finder
+    + Console
+    + Records
+    + Agenda
+    + Contacts
+    + Tasks
+    + Messages
+    + MeshNet
+    + Phone
+    + Settings
+    + Vault
+    + Clocks
+    + Files
+    + Sensors
+    + Tape
+    + Player
+    + Recorder
+    + Books
+    + Pictures
+{
+}
+impl<
+    T: Device
+        + Power
+        + Radios
+        + Notes
+        + Finder
+        + Console
+        + Records
+        + Agenda
+        + Contacts
+        + Tasks
+        + Messages
+        + MeshNet
+        + Phone
+        + Settings
+        + Vault
+        + Clocks
+        + Files
+        + Sensors
+        + Tape
+        + Player
+        + Recorder
+        + Books
+        + Pictures,
+> System for T
+{
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Against a count day by day.
+    #[test]
+    fn day_numbers_follow_the_calendar() {
+        let (mut y, mut m, mut d) = (1970u16, 1u8, 1u8);
+        for n in 0..60_000 {
+            let t = DateTime::at(Moment { day: n, minute: 61 });
+            assert_eq!((t.year, t.month, t.day, t.hour, t.minute), (y, m, d, 1, 1));
+            assert_eq!(i32::from(t.weekday), (n + 3) % 7);
+            assert_eq!(t.moment(), Moment { day: n, minute: 61 });
+            let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+            let len = [31, 28 + u8::from(leap), 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][usize::from(m) - 1];
+            d += 1;
+            if d > len {
+                (d, m) = (1, m + 1);
+            }
+            if m > 12 {
+                (m, y) = (1, y + 1);
+            }
+        }
+        assert_eq!(day_number(2026, 12, 24), 20_811);
+        assert_eq!(day_number(1969, 12, 31), -1);
+        _ = DateTime::at(Moment { day: i32::MIN, minute: u16::MAX });
+    }
+}

@@ -19,6 +19,10 @@ pub struct Edit {
     goal: Option<i32>,
     /// The caret moved, so that the view must follow.
     pub(crate) follow: bool,
+    /// Names this text in [`TextTools`](crate::TextTools); 0 at first.
+    pub(crate) owner: u32,
+    /// A finger rests on the text; its menu opens when it leaves.
+    pub(crate) held: bool,
 }
 
 /// One move of the caret.

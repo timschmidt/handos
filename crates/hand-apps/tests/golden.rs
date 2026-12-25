@@ -9,11 +9,7 @@ use std::fs::File;
 use std::path::PathBuf;
 
 /// Scene, area as x, y, width, height, and why the packet is wrong there.
-const KNOWN: &[(&str, [usize; 4], &str)] = &[
-    ("09-settings", [236, 196, 3, 2], "the bar shows 0.66 of the list; 8 of 12 rows are 0.667"),
-    ("15-night", [236, 196, 3, 2], "the same bar"),
-    ("19-no-card", [0, 167, 240, 101], "the first line is 237 px wide and ignores the 8 px margin, so it has to wrap"),
-];
+const KNOWN: &[(&str, [usize; 4], &str)] = &[];
 
 fn load(name: &str) -> Vec<bool> {
     let path = format!("{}/../../design/screens/{name}.png", env!("CARGO_MANIFEST_DIR"));
@@ -64,8 +60,14 @@ fn scenes_match_the_packet() {
         let known: Vec<_> = KNOWN.iter().filter(|k| k.0 == *name).collect();
         let mut used = vec![false; known.len()];
         let mut diff = Vec::new();
+        // Pictures come in greys on the panel, which this one-bit frame has
+        // not: the area counts, not what is in it.
+        let grey = stage.shell.grey_area().map(|g| g.0);
         for i in (0..240 * 320).filter(|i| got[*i] != want[*i]) {
             let (x, y) = (i % 240, i / 240);
+            if grey.is_some_and(|r| r.contains(hand_ui::Point::new(x as i32, y as i32))) {
+                continue;
+            }
             let inside = |k: &[usize; 4]| (k[0]..k[0] + k[2]).contains(&x) && (k[1]..k[1] + k[3]).contains(&y);
             match known.iter().position(|k| inside(&k.1)) {
                 Some(k) => used[k] = true,

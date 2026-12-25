@@ -2,10 +2,14 @@
 
 use super::Id;
 use super::launcher::LookUp;
+use super::pin::what;
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
+use crate::services::Lock;
 use hand_ui::font::{UI, UI_BOLD};
 use hand_ui::tokens::layout::ROW;
-use hand_ui::{Button, CONTENT, Edit, ListEvent, ListState, Menu, Page, Row, Str, Ui, draw_row, icons, text};
+use hand_ui::{
+    Button, CONTENT, Edit, ListEvent, ListState, Menu, Page, Row, Str, TEXT_ROOM, Ui, draw_row, icons, text,
+};
 
 /// Commands of both screens.
 mod command {
@@ -23,7 +27,7 @@ fn menu(cx: &Cx<'_>, m: &mut Menu) {
     let s = cx.s;
     m.item(s.new_note, 'N', command::NEW)
         .item(s.duplicate, 'D', command::DUPLICATE)
-        .item(s.delete_note, 'X', command::DELETE)
+        .item(s.delete_note, 'T', command::DELETE)
         .group()
         .item(s.find_in_note, 'F', command::FIND)
         .item(s.send_by_mesh, 'S', command::SEND)
@@ -60,10 +64,11 @@ fn act(cx: &mut Cx<'_>, id: Option<u32>, title: &str, m: Message) -> Nav {
         }
         (Message::Undo(id), _) => cx.sys.restore_note(id),
         (Message::Command(command::COPY), Some(id)) => {
+            let mut text: Str<TEXT_ROOM> = Str::new();
             if let Some(t) = cx.sys.note_text(id) {
-                *cx.clip = t.text().into();
-                cx.toast(s.note_copied);
+                text.push_str(t.text());
             }
+            cx.copy(&text);
         }
         (Message::Command(_), _) => cx.toast(s.not_yet),
         _ => {}
@@ -79,7 +84,7 @@ pub struct Notes {
 
 impl Screen for Notes {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
-        let s = cx.s;
+        let (s, today) = (cx.s, cx.sys.now().moment().day);
         ui.title(s.notes);
         let mut nav = Nav::Stay;
         let count = cx.sys.notes();
@@ -89,17 +94,18 @@ impl Screen for Notes {
         let event = ui.autofocus().list(CONTENT, ROW, count, &mut self.list, |c, r, i, sel| {
             let Some(n) = cx.sys.note(i) else { return };
             let (title, preview) = match () {
-                () if n.private => (s.private_note, s.unlock_to_read),
+                () if n.title.is_empty() && n.private => (s.private_note, s.unlock_to_read),
                 () if n.title.is_empty() => (s.empty_note, &*n.preview),
                 () => (&*n.title, &*n.preview),
             };
             let mark = n.private.then_some(&icons::STATUS_LOCK);
-            draw_row(c, r, &Row::new(title).second(preview).corner(&n.changed).mark(mark).bold(), sel);
+            draw_row(c, r, &Row::new(title).second(preview).corner(&cx.when(today, n.changed)).mark(mark).bold(), sel);
         });
         match event {
             Some(ListEvent::Open(i)) => match cx.sys.note(i) {
-                Some(n) if !n.private => nav = Nav::Go(Id::NoteEdit, n.id),
-                _ => cx.toast(s.not_yet),
+                Some(n) if n.private && !cx.sys.is_open(Lock::Notes) => nav = Nav::Go(Id::Pin, what::NOTES),
+                Some(n) => nav = Nav::Go(Id::NoteEdit, n.id),
+                None => {}
             },
             // The row's own menu is the app's: it acts on the row in focus.
             Some(ListEvent::Hold(_)) => ui.request(hand_ui::Request::Menu),
@@ -191,6 +197,10 @@ impl Screen for NoteEdit {
         let nav = act(cx, Some(self.id), &title, m);
         // The list, not a deleted note, is what comes next; Undo works there.
         if matches!(m, Message::Confirmed(_)) { Nav::Back } else { nav }
+    }
+
+    fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
+        self.title(cx).as_str().into()
     }
 
     fn save(&self) -> Resume {

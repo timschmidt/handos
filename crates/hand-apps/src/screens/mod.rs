@@ -2,19 +2,37 @@
 //! largest variant of [`AppScreen`] is what they cost in memory.
 
 mod alarm;
+mod books;
 mod boot;
+mod calculator;
 mod calendar;
+mod clock;
+mod contacts;
+mod files;
 mod find;
-mod launcher;
+pub(crate) mod launcher;
 mod lock;
 mod maps;
+mod mesh;
+mod messages;
+mod music;
 mod notes;
+mod parts;
+mod phone;
+mod pick;
+mod pictures;
+mod pin;
 mod power;
 mod quick;
 mod radios;
+mod recorder;
+mod sensors;
 mod settings;
+mod system;
+mod tasks;
 mod terminal;
 mod usb;
+mod vault;
 
 use crate::screen::Screen;
 
@@ -23,6 +41,10 @@ macro_rules! screens {
         /// Names every screen.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub enum Id { $($(#[$doc])* $name,)* }
+
+        impl Id {
+            pub const ALL: &[Self] = &[$(Self::$name,)*];
+        }
 
         pub(crate) enum AppScreen { $($name($ty),)* }
 
@@ -47,10 +69,22 @@ screens! {
     /// Home.
     Launcher: launcher::Launcher,
     Lock: lock::Lock,
+    /// Argument: 0 opens the device, 1 the vault, 2 private notes; 3 sets a
+    /// new PIN.
+    Pin: pin::Pin,
+    /// The first start. Argument: the step, from 0.
+    Setup: system::Setup,
+    Crash: system::Crash,
+    /// Sheet: the last six apps.
+    Switcher: system::Switcher,
+    /// Sheet: sleep, restart, off.
+    PowerMenu: system::PowerMenu,
     /// Sheet: radios, light, volume.
     QuickPanel: quick::QuickPanel,
     Find: find::Find,
     Settings: settings::Settings,
+    /// Argument: the page, as its place in `Strings::pages`.
+    SettingsPage: settings::SettingsPage,
     Radios: radios::Radios,
     Wifi: radios::Wifi,
     /// Sheet: the password. Argument: the network's index.
@@ -63,8 +97,42 @@ screens! {
     /// Argument: the note's id.
     NoteEdit: notes::NoteEdit,
     Calendar: calendar::Calendar,
-    /// Argument: the conversation. Not built yet.
-    Messages: launcher::NotBuilt,
+    /// Argument: an event's id.
+    EventEdit: calendar::EventEdit,
+    /// Sheets that answer with [`Message::Reply`](crate::Message::Reply).
+    PickDay: pick::PickDay,
+    PickTime: pick::PickTime,
+    Contacts: contacts::Contacts,
+    /// Argument: the contact's id, also for its editor.
+    ContactCard: contacts::ContactCard,
+    ContactEdit: contacts::ContactEdit,
+    Tasks: tasks::Tasks,
+    TaskEdit: tasks::TaskEdit,
+    Messages: messages::Messages,
+    /// Argument: the conversation.
+    Conversation: messages::Conversation,
+    /// Argument: the tab.
+    Nodes: mesh::Nodes,
+    /// Argument: the channel's id.
+    Channel: mesh::Channel,
+    Phone: phone::Phone,
+    InCall: phone::InCall,
+    Files: files::Files,
+    Calculator: calculator::Calculator,
+    /// Argument: the tab, as for the two below.
+    Clock: clock::Clock,
+    Vault: vault::Vault,
+    Sensors: sensors::Sensors,
+    Music: music::Music,
+    Library: music::Library,
+    Queue: music::Queue,
+    Recorder: recorder::Recorder,
+    Books: books::Books,
+    /// The reader. Argument: the book's place in the list.
+    Page: books::Page,
+    Pictures: pictures::Pictures,
+    /// Argument: its place in the list.
+    Picture: pictures::Picture,
     Maps: maps::Maps,
     Terminal: terminal::Terminal,
 }

@@ -3,6 +3,7 @@ import math
 import random
 
 import icons as I
+import story
 import ui
 from px import B, BOT, Canvas, F, H, ROW, ROWC, TITLE, TOP, W, Wh
 from screens_system import screen
@@ -23,7 +24,7 @@ def calendar_day(c):
             c.rrect(x, TOP + 4, 32, 26, 4)
         c.text(x + 16, TOP + 7, d, "small", Wh if on else B, "c")
         c.text(x + 16, TOP + 18, str(21 + i), "smallb", Wh if on else B, "c")
-        if i in (1, 5):
+        if i != 3 and story.events(21 + i):
             c.rect(x + 14, TOP + 30, 4, 2)
     y0 = TOP + 36
     c.rect(0, y0 - 1, W, 1)
@@ -42,9 +43,8 @@ def calendar_day(c):
         c.text(52, y + 6, a, "uib", w=178)
         if b:
             c.text(52, y + 20, b, "small", w=178)
-    ev(9.5, 10.5, "Stand-up call", None)
-    ev(11.5, 13, "Lunch with Priya", "Café Lindqvist · 2 km")
-    ev(14, 15.5, "Fix the gate antenna", "Bring the 868 MHz whip")
+    for _, a, b, what, place, note, _ in story.events(story.DAY):
+        ev(a / 60, b / 60, what, " · ".join(filter(None, (place, note))))
     y = y0 + round((10.68 - 9) * 28)
     c.rect(36, y, 204, 2)
     c.d.ellipse((32, y - 3, 39, y + 4), fill=B)
@@ -57,7 +57,6 @@ def calendar_month(c):
     for i, d in enumerate(("M", "T", "W", "T", "F", "S", "S")):
         c.text(9 + i * 32 + 15, TOP + 5, d, "smallb", align="c")
     y0, ch = TOP + 16, 31
-    ev = {2: 1, 4: 2, 7: 5, 9: 1, 10: 3, 14: 4, 16: 2, 17: 7, 21: 1, 22: 3, 24: 7, 26: 1, 29: 2}
     for n in range(35):
         d = n  # 1 December 2026 is a Tuesday
         x, y = 8 + (n % 7) * 32, y0 + (n // 7) * ch
@@ -69,28 +68,28 @@ def calendar_month(c):
             c.rect(x + 2, y + 2, 17, 12, B if on else Wh)
             c.text(x + 4, y + 4, str(d), "smallb" if on else "small", Wh if on else B)
             for b in range(3):
-                if ev.get(d, 0) >> b & 1:
+                if story.parts(d) >> b & 1:
                     c.rect(x + 4 + b * 9, y + 20, 7, 6)
     y = y0 + 5 * ch + 6
-    for i, (t, s) in enumerate((("09:30", "Stand-up call"), ("11:30", "Lunch with Priya"), ("14:00", "Fix the gate antenna"))):
-        c.text(8, y + 5 + i * 24, t, "smallb")
+    for i, (_, t, _, s, *_) in enumerate(story.events(story.DAY)):
+        c.text(8, y + 5 + i * 24, story.hm(t), "smallb")
         c.text(48, y + 4 + i * 24, s)
         c.dots(8, y + 22 + i * 24, 224)
     ui.bar(c, "New", "Today", right=("pop:Month",))
 
 
-@screen("22-event-edit", "Editing an event. No Save button: closing keeps it, Undo is in the menu.", PIM)
+@screen("22-event-edit", "Editing an event. No Save button: closing keeps it. Undo is sym Z, or in the menu of a held word.", PIM)
 def event_edit(c):
     ui.title(c, "Event", back=True)
     ui.field(c, 8, TOP + 8, 224, "Lunch with Priya", True, 28)
     y = TOP + 42
     for a, v in (("When", "Thu 24 Dec"), ("Time", "11:30 – 13:00"), ("Repeat", "Never"), ("Alarm", "15 min before"), ("Place", "Café Lindqvist")):
         c.text(8, y + 8, a, "smallb")
-        ui.popup(c, 70, y + 8, v)
+        ui.field(c, 70, y, 162, v, h=24) if a == "Place" else ui.popup(c, 70, y + 8, v)
         c.dots(8, y + 26, 224)
         y += 28
     c.text(8, y + 8, "Notes", "smallb")
-    c.para(70, y + 8, "She has the spare battery. Ask about the hut key.", 162, lead=15)
+    c.para(70, y + 8, next(e[5] for e in story.events(story.DAY) if e[4]), 162, lead=15)
     ui.bar(c, "Done", "icon:trash", right=("icon:share|Send",))
 
 
@@ -112,7 +111,7 @@ def contacts(c):
             c.icon(I.status("mesh"), 180, y + 6, ink)
         if not sel:
             c.dots(8, y + ROWC - 1, 220)
-    ui.scrollbar(c, 0, .4, h=9 * ROWC)
+    ui.scrollbar(c, 0, 9, 12, h=9 * ROWC)
     c.rect(0, TOP + 9 * ROWC, W, 1)
     c.text(8, TOP + 9 * ROWC + 21, "Look up", "smallb")
     ui.field(c, 62, TOP + 9 * ROWC + 12, 170, "", True)
@@ -135,7 +134,7 @@ def contact(c):
         c.text(8, y + 10, a, "smallb")
         c.text(70, y + 10, v)
         y += 28
-    ui.bar(c, "Edit", right=("icon:star", "pop:Friends"))
+    ui.bar(c, "Edit", right=(("icon:star", {"on": True}), "pop:Friends"))
 
 
 @screen("25-tasks", "Tasks. Space ticks the focused one. A dot marks what is late.", PIM)
@@ -166,35 +165,35 @@ def tasks(c):
 @screen("26-notes", "Notes. First line is the title. A lock marks private notes: listed as “Private” until unlocked.", PIM)
 def notes(c):
     ui.title(c, "Notes")
-    rows = [("Antenna lengths", "Quarter wave at 868: 86 mm", "10:12", None), ("Shopping", "Rice, limes, AA cells, solder", "Wed", None), ("Private", "Unlock to read", "Tue", "lock"),
-            ("Hut rules", "Boots off, last out closes gas", "Mon", None), ("Ideas", "Weather log over mesh?", "19 Dec", None), ("Bike sizes", "Tyre 40-622, chain 11 sp", "12 Dec", None), ("Reading list", "The map that came to life", "4 Dec", None)]
-    for i, (a, b, t, s) in enumerate(rows):
-        ui.row(c, TOP + i * ROW, a, b, sel=i == 0, bold=True)
-        if s:
-            c.icon(I.status(s), 220, TOP + i * ROW + 17)
-        c.text(232, TOP + i * ROW + 6, t, "small", Wh if i == 0 else B, "r")
+    for i, (text, t, _, private) in enumerate(story.NOTES):
+        name, sub = ("Private", "Unlock to read") if private else (text.split("\n")[0], story.preview(text))
+        y, ink = TOP + i * ROW, Wh if i == 0 else B
+        ui.row(c, y, name, sub, sel=i == 0, bold=True, corner=t)
+        if private:
+            c.icon(I.status("lock"), 220, y + 17, ink)
     ui.bar(c, "New", right=("pop:All",))
 
 
 @screen("27-note-edit", "A note. Plain text on ruled lines, saved as it is typed. The caret stops blinking after 5 s so the panel can rest.", PIM)
-def note_edit(c):
-    ui.title(c, "Antenna lengths", (), back=True)
-    lines = ["Antenna lengths", "", "Quarter wave, in air:", "  433 MHz   173 mm", "  868 MHz    86 mm", "  915 MHz    82 mm", "", "Cut 3 % short, then trim.", "The case detunes it: measure", "with the lid on.", "", "Ask Sam for the analyser"]
+def note_edit(c, caret=True):
+    ui.title(c, "Antenna lengths", back=True)
+    lines = story.NOTES[0][0].split("\n")
     for i in range(12):
         y = TOP + 22 + i * 21
         if y < BOT:
             c.dots(8, y, 224)
         if i < len(lines):
             e = c.text(8, y - 12, lines[i], "uib" if i == 0 else "ui")
-    c.rect(e + 1, TOP + 22 + 11 * 21 - 15, 2, 15)
+    if caret:
+        c.rect(e + 1, TOP + 22 + 11 * 21 - 15, 2, 15)
     ui.bar(c, "Done", "icon:find", right=("pop:Workshop",))
 
 
 # -- Communication -------------------------------------------------------------
-@screen("30-messages", "Messages. One inbox for mesh and SMS; the icon says how each one travels.", COM)
+@screen("30-messages", "Messages. One inbox for mesh and, on the 4G model drawn here, SMS; the icon says how each one travels.", COM)
 def messages(c):
-    ui.title(c, "Messages", ("message", "mesh", "wifi"))
-    rows = [("Ridge group", "Sam: at the hut, 2 °C and clear", "10:39", "mesh", 2), ("Sam Bright", "Bring the long rope if you can", "10:02", "mesh", 1),
+    ui.title(c, "Messages", ui.ON_4G)
+    rows = [("Ridge group", "Sam: at the hut, 2 °C and clear", "10:39", "mesh", 2), ("Sam Bright", "A little, above the trees. Bring the rope?", "10:02", "mesh", 1),
             ("Priya Devi", "You: see you at half past", "09:51", "mesh", 0), ("Public", "Fox: anyone hear me from the pier?", "08:20", "mesh", 0),
             ("+44 555 0190", "Your parcel arrives today", "Wed", "message", 0), ("Marina Costa", "Photos are on the card", "Tue", "message", 0), ("Weather bot", "Wind 6 m/s NW, dry until 18:00", "Tue", "mesh", 0)]
     for i, (a, b, t, ic, n) in enumerate(rows):
@@ -206,7 +205,7 @@ def messages(c):
         c.icon(I.status(ic), 8, y + 7, ink)
         c.text(26, y + 8, a, "uib" if n else "ui", ink, w=150)
         c.text(232, y + 9, t, "small", ink, "r")
-        c.text(26, y + 23, b, "small", ink, w=184)
+        c.text(26, y + 23, b, "small", ink, w=184 if n else 206)
         if n:
             c.rrect(216, y + 21, 16, 13, 6, ink)
             c.text(224, y + 24, str(n), "smallb", B if sel else Wh, "c")
@@ -232,8 +231,8 @@ def conversation(c):
         return y + h + 19
     y = bub(TOP + 8, "Are you still coming up today?", False, "09:58 · 2 hops · −97 dBm")
     y = bub(y, "Yes, leaving after lunch. Snow on the path?", True, "10:00 · Delivered")
-    y = bub(y, "A little, above the trees", False, "10:02 · 2 hops")
-    y = bub(y, "Good, bringing the rope", True, "10:41 · Heard by Ridge Repeater")
+    y = bub(y, "A little, above the trees. Bring the rope?", False, "10:02 · 2 hops")
+    y = bub(y, "Yes, the long one", True, "10:41 · Heard by Ridge Repeater")
     c.rect(0, 248, W, 1)
     ui.field(c, 6, 255, 192, "Back before dark?", True, 26)
     ui.button(c, 203, 255, 31, None, "send", on=True)
@@ -246,8 +245,8 @@ def conversation(c):
 def nodes(c):
     ui.title(c, "Mesh nodes", back=True)
     ui.tabs(c, TOP, ("Heard", "Map", "Channels"), 0)
-    rows = [("Ridge Repeater", "Repeater · 4.2 km NE", "1 min", 4), ("Sam Bright", "Companion · 5.0 km", "2 min", 3), ("Priya Devi", "Companion · 1.9 km", "6 min", 3),
-            ("Pier Room", "Room server · 7.7 km", "14 min", 2), ("Fox", "Companion · no position", "2 h", 1), ("Weather bot", "Sensor · 4.2 km", "3 h", 3), ("Harbour 2", "Repeater · 9.1 km", "5 h", 1)]
+    rows = [("Ridge Repeater", "Repeater · 4.2 km NE", "1 min", 4), ("Sam Bright", "Companion · 5.0 km N", "2 min", 3), ("Priya Devi", "Companion · 1.9 km SW", "6 min", 3),
+            ("Pier Room", "Room server · 7.7 km E", "14 min", 2), ("Fox", "Companion · no position", "2 h", 1), ("Weather bot", "Sensor · 4.2 km NE", "3 h", 3), ("Harbour 2", "Repeater · 9.1 km S", "5 h", 1)]
     for i, (a, b, t, s) in enumerate(rows):
         y = TOP + 26 + i * 34
         sel = i == 1
@@ -260,12 +259,13 @@ def nodes(c):
         c.text(232, y + 7, t, "small", ink, "r")
         if not sel:
             c.dots(8, y + 33, 224)
+    ui.scrollbar(c, 0, 7, 14, TOP + 26, 238)
     ui.bar(c, "Message", "Trace", right=("pop:MeshCore",))
 
 
 @screen("33-phone", "Phone (4G model). Digits come from the number keys without alt; tapping works too.", COM)
 def phone(c):
-    ui.title(c, "Phone", ("cell",))
+    ui.title(c, "Phone", ui.ON_4G)
     ui.tabs(c, TOP, ("Keypad", "Recent", "Contacts"), 0)
     c.text(120, 62, "+44 555 0163", "num24", align="c")
     c.text(120, 92, "Priya Devi", "uib", align="c")
@@ -278,7 +278,7 @@ def phone(c):
 
 @screen("34-call", "In a call. The largest target ends it. The rest of the system stays usable; the title bar then shows the call.", COM)
 def call(c):
-    ui.title(c, "Call", ("cell",))
+    ui.title(c, "Call", ui.ON_4G)
     c.frame(84, 40, 72, 72, 2, r=8)
     c.text(120, 62, "PD", "num24", align="c")
     c.text(120, 126, "Priya Devi", "head", align="c")
@@ -400,7 +400,7 @@ def scale(c, x=8, y=BOT - 24, s="200 m", w=52):
 @screen("40-map", "Map. Drag pans at 30 fps from ready-made 1-bit tiles; plus and minus on the O and I keys zoom. Attribution is always visible.", NAV)
 def map_(c):
     town(c)
-    ui.title(c, "Maps", ("gps", "mesh"))
+    ui.title(c, "Maps", ui.WITH_GPS)
     me(c, 128, 168, 40)
     for x, y, n in ((186, 104, "Sam"), (60, 142, "Priya")):
         c.icon(act("pin"), x - 8, y - 16)
@@ -417,7 +417,7 @@ def map_(c):
 @screen("41-map-download", "Save an area. The size, and the source's own permission for offline use, are stated before anything is fetched.", NAV)
 def map_dl(c):
     town(c, z=.7)
-    ui.title(c, "Save area", (), back=True)
+    ui.title(c, "Save area", back=True)
     x, y, w, h = 34, 42, 172, 104
     for (a, b, d, e) in ((0, TOP, W, y - TOP), (0, y + h, W, 40), (0, y, x, h), (x + w, y, W - x - w, h)):
         for j in range(b, b + e):
@@ -448,7 +448,7 @@ def map_dl(c):
 
 @screen("42-gps", "Satellites. For when a fix is slow: shows what is heard, so “go outside” is a fact and not a guess.", NAV)
 def gps(c):
-    ui.title(c, "GPS", ("gps",), back=True)
+    ui.title(c, "GPS", ui.WITH_GPS, back=True)
     cx, cy, r = 74, 104, 62
     for k in (62, 41, 20):
         c.d.ellipse((cx - k, cy - k, cx + k, cy + k), outline=B)
@@ -481,7 +481,7 @@ def gps(c):
 @screen("43-track", "Recording a track. Large numbers for walking pace; the track is written to the card every ten seconds.", NAV)
 def track(c):
     town(c, y1=170, oy=-46)
-    ui.title(c, "Track", ("track", "gps"), back=True)
+    ui.title(c, "Track", ("track",) + ui.WITH_GPS, back=True)
     c.line([(36, 160), (52, 132), (88, 124), (124, 114), (130, 96), (131, 78)], 5, Wh)
     c.line([(36, 160), (52, 132), (88, 124), (124, 114), (130, 96), (131, 78)], 3)
     me(c, 131, 76, 5)
@@ -500,7 +500,7 @@ def track(c):
 # -- Terminal ------------------------------------------------------------------
 @screen("50-terminal", "Terminal. 40 columns by 21 rows at 6 x 12; the strip holds the keys a shell needs and the keyboard lacks.", TOOL)
 def terminal(c):
-    ui.title(c, "pi@attic", ("wifi",))
+    ui.title(c, "pi@attic")
     t = ["pi@attic:~$ uptime", " 10:41:07 up 12 days, 3:18, 1 user,", "  load average: 0.08, 0.05, 0.01", "pi@attic:~$ ls -l logs", "total 48",
          "-rw-r--r-- 1 pi pi 18231 Dec 24 mesh.lo", "g", "-rw-r--r-- 1 pi pi  9042 Dec 23 wx.csv", "pi@attic:~$ tail -4 logs/wx.csv", "10:10,1.8,71,1013.2", "10:20,1.9,70,1013.2",
          "10:30,2.0,70,1013.1", "10:40,2.0,69,1013.1", "pi@attic:~$ git -C site status -sb", "## main...origin/main", " M map/style.toml", "?? notes/ridge.md", "pi@attic:~$ "]
@@ -509,17 +509,7 @@ def terminal(c):
         c.text(0, y + i * 12, s[:40], "term")
     x = len(t[-1]) * 6
     c.rect(x, y + 17 * 12, 6, 12)
-    keys(c)
-
-
-def keys(c, on=None):
-    c.rect(0, BOT, W, 34, Wh)
-    c.rect(0, BOT, W, 1)
-    x = 3
-    for k in ("Esc", "Tab", "Ctrl", "←", "↓", "↑", "→"):
-        w = 40 if len(k) > 1 else 27
-        ui.button(c, x, BOT + 5, w, k, on=k == on)
-        x += w + 1
+    ui.key_strip(c)
 
 
 @screen("51-terminal-wide", "Terminal on its side: 80 columns by 24 rows in a 4 x 8 face, for what will not wrap. Drawn here with 5 x 8 at 64 columns until that face exists.", TOOL)
@@ -550,7 +540,7 @@ def terminal_wide(c):
 
 @screen("52-ssh-hosts", "Saved hosts. A tick means the host key is known; keys live in the vault and never leave it.", TOOL)
 def hosts(c):
-    ui.title(c, "Hosts", ("wifi",), back=True)
+    ui.title(c, "Hosts", back=True)
     rows = [("attic", "pi@192.168.4.10 · key “handos”", "check"), ("build", "me@build.example.org:2222", "check"), ("nas", "admin@192.168.4.2 · password", "check"),
             ("ridge-gw", "root@10.8.0.5 · via attic", "alert"), ("USB serial", "115200 8N1", None), ("This device", "HandOS shell", None)]
     for i, (a, b, ic) in enumerate(rows):
@@ -573,23 +563,24 @@ def hostkey(c):
 @screen("60-calculator", "Calculator. The physical keys do the typing, so the screen keeps the tape and the functions.", TOOL)
 def calc(c):
     ui.title(c, "Calculator")
-    for i, (a, b) in enumerate((("299792458 / 868E6", "345.38"), ("ANS / 4", "86.35"), ("ANS × 0.97", "83.76"))):
+    for i, (a, b) in enumerate((("299792458 / 868E3", "345.38"), ("ANS / 4", "86.35"), ("ANS × 0.97", "83.76"))):
         c.text(8, TOP + 9 + i * 18, a, "small")
         c.text(232, TOP + 8 + i * 18, b, "ui", align="r")
     c.dots(8, 88, 224)
+    c.text(8, 96, "deg", "small")
     c.text(232, 98, "83.76", "num48", align="r")
     c.rect(0, 146, W, 2)
-    k = ["sin", "cos", "tan", "x²", "√", "ln", "log", "eˣ", "1/x", "π", "(", ")", "AC", "÷", "×", "7", "8", "9", "−", "M+", "4", "5", "6", "+", "MR", "1", "2", "3", "=", "0"]
+    k = ["sin", "cos", "tan", "x²", "√", "ln", "log", "eˣ", ".", "π", "(", ")", "AC", "÷", "×", "7", "8", "9", "−", "M+", "4", "5", "6", "+", "MR", "1", "2", "3", "=", "0"]
     for i, s in enumerate(k):
         x, y = 4 + (i % 5) * 47, 151 + (i // 5) * 22 + (0 if i < 10 else 1)
         c.frame(x, y, 44, 20, 1, r=3, fill=B if s == "=" else Wh)
         c.text(x + 22, y + 6, s, "uib" if s.isdigit() else "ui", Wh if s == "=" else B, "c")
-    ui.bar(c, "Copy", "Tape", right=("pop:Scientific",))
+    ui.bar(c, "Copy", "Clear tape", right=("pop:2 places",))
 
 
 @screen("61-clock", "Clock. Alarms, timer, stopwatch and world time behind four tabs.", TOOL)
 def clock(c):
-    ui.title(c, "Clock", ("alarm", "wifi"))
+    ui.title(c, "Clock")
     ui.tabs(c, TOP, ("World", "Alarm", "Timer", "Watch"), 0)
     c.text(120, 62, "10:41", "num72", align="c")
     c.text(120, 134, "Thursday 24 December · from GPS", "small", align="c")
@@ -604,7 +595,7 @@ def clock(c):
 
 @screen("62-files", "Files. Card and internal store side by side; opening a file picks the right app.", TOOL)
 def files(c):
-    ui.title(c, "Files", ("sd", "wifi"))
+    ui.title(c, "Files")
     c.text(8, TOP + 8, "Card / Maps", "smallb")
     c.text(232, TOP + 8, "7 items", "small", align="r")
     c.rect(0, TOP + 23, W, 1)
@@ -616,7 +607,7 @@ def files(c):
 
 @screen("63-vault", "Vault. Passwords, SSH keys and one-time codes behind the PIN. The bar runs down with the code.", TOOL)
 def vault(c):
-    ui.title(c, "Vault", ("lock",))
+    ui.title(c, "Vault")
     ui.tabs(c, TOP, ("Codes", "Logins", "Keys"), 0)
     for i, (a, b, k, f) in enumerate((("Forge", "me@example.org", "408 278", .7), ("Mail", "me@example.org", "775 825", .7), ("Bank", "Card reader", "228 460", .7), ("Attic", "root", "330 510", .7))):
         y = TOP + 32 + i * 58
@@ -631,7 +622,7 @@ def vault(c):
 # -- Media ---------------------------------------------------------------------
 @screen("70-music", "Now playing (audio model). The progress line moves once a second: enough to see, cheap to draw.", MED)
 def music(c):
-    ui.title(c, "Music", ("wifi",))
+    ui.title(c, "Music")
     c.frame(60, 34, 120, 120, 2)
     for r in range(56, 0, -7):
         c.d.ellipse((120 - r, 94 - r, 120 + r, 94 + r), fill=B if (r // 7) % 2 == 0 else Wh)
@@ -648,12 +639,10 @@ def music(c):
 
 @screen("71-recorder", "Recorder. A steady level meter, elapsed time and what is left on the card.", MED)
 def recorder(c):
-    ui.title(c, "Recorder", ("record",))
+    ui.title(c, "Recorder", ("message", "record", "mesh", "wifi"))
     c.text(120, 44, "04:18", "num72", align="c")
     c.text(120, 116, "Hut meeting 24 Dec · Opus 24 kbit/s", "small", align="c")
-    r = random.Random(3)
-    for i in range(56):
-        h = round(6 + 44 * abs(math.sin(i / 5)) * r.random() + 4 * r.random())
+    for i, h in enumerate(story.LEVELS):
         c.rect(8 + i * 4, 166 - h // 2, 2, h)
     c.dots(8, 166, 224)
     c.text(8, 200, "Left on card: 41 days", "small")
@@ -667,7 +656,7 @@ def recorder(c):
 
 @screen("72-reader", "Reader. A page is a page: no scrolling. Space turns it; the panel then settles to full black.", MED)
 def reader(c):
-    ui.title(c, "The Glass Ferry", ())
+    ui.title(c, "The Glass Ferry")
     c.text(120, TOP + 14, "4", "readb", align="c")
     c.text(120, TOP + 36, "The Tide Table", "readb", align="c")
     c.para(12, TOP + 64, "    Nobody in Orrin owned a clock that agreed with another, so the town kept time by the ferry. When its bell came over the water the bakers opened and the school shut, and if there was fog, the day simply waited. Ida had the only tide table. She had ruled it herself, in pencil, on the back of a chart of some other sea.", 218, "read", 19, maxl=11)
@@ -708,15 +697,15 @@ def pictures(c):
                 if 0 <= x + dx < w and y + dy < h:
                     e[y + dy][x + dx] += d * k / 16
     c.gray_image(im, 0, TOP)
-    ui.title(c, "ridge.jpg", (), back=True)
+    ui.title(c, "ridge.jpg", back=True)
     c.rect(0, TOP + h, W, BOT - TOP - h, Wh)
-    c.text(8, TOP + h + 10, "2 of 14 · 22 Dec 2026, 15:06", "small")
+    c.text(8, TOP + h + 10, "1 of 14 · 22 Dec 2026, 15:06", "small")
     ui.bar(c, "icon:back", "icon:forward", right=("icon:share|Send",))
 
 
 @screen("35-channel", "A channel. Shows what protects it in plain words, and who can read it.", COM)
 def channel(c):
-    ui.title(c, "Ridge group", ("mesh",), back=True)
+    ui.title(c, "Ridge group", back=True)
     c.icon(ui.app_icon("mesh"), 8, 30)
     c.text(50, 33, "Ridge group", "head")
     c.text(50, 53, "MeshCore · private channel", "small")
@@ -735,7 +724,7 @@ def channel(c):
 
 @screen("44-map-areas", "Saved areas. Size, age and source of each; Update fetches only what changed.", NAV)
 def areas(c):
-    ui.title(c, "Saved areas", ("sd", "wifi"), back=True)
+    ui.title(c, "Saved areas", back=True)
     rows = [("Ferrow and the lake", "8.4 MB · 12 Dec 2026", "check"), ("North coast", "61 MB · 3 Nov 2026", "check"), ("Ridge walk", "Downloading, 62 %", None), ("World overview", "Built in · zoom 0 to 5", "lock")]
     for i, (a, b, ic) in enumerate(rows):
         y = TOP + i * 40
@@ -755,7 +744,7 @@ def areas(c):
 
 @screen("64-sync", "Sync with a computer. Both sides list what will change before anything does; a full backup is made first.", TOOL)
 def sync(c):
-    ui.title(c, "Sync", ("usb",))
+    ui.title(c, "Sync", ("message", "usb", "mesh", "wifi"), charging=True)
     c.icon(ui.app_icon("sync"), 8, 32)
     c.text(50, 35, "With “workbench”", "uib")
     c.text(50, 52, "USB · last Wed 21:14", "small")
@@ -778,7 +767,7 @@ def sync(c):
 
 @screen("74-game", "Games carry over from Orpheus: 4096, Solitaire, Blocks, Bricks and Salvo, re-laid for this screen.", MED)
 def game(c):
-    ui.title(c, "4096", ())
+    ui.title(c, "4096")
     c.text(8, 32, "Score", "smallb")
     c.text(8, 45, "3,268", "num24")
     c.text(232, 32, "Best", "smallb", align="r")

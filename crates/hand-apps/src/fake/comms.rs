@@ -1,0 +1,252 @@
+//! Messages, mesh and telephone.
+
+use super::Fake;
+use crate::services::*;
+use hand_ui::{Str, TextBuf};
+
+const TODAY: Day = 20_811;
+const LINES: usize = 12;
+
+#[derive(Clone, Copy)]
+struct Thread {
+    chat: Chat,
+    lines: [Option<Line>; LINES],
+    draft: Str<240>,
+}
+
+pub struct Comms {
+    threads: [Thread; 7],
+    channels: [Option<Channel>; 3],
+    pub call: Option<Call>,
+    pub traced: Option<usize>,
+}
+
+const fn at(day: i32, h: u16, m: u16) -> Moment {
+    Moment { day: TODAY - 24 + day, minute: 60 * h + m }
+}
+
+/// Name, author, text, time, network, unread.
+const CHATS: [(&str, &str, &str, Moment, Net, u32); 7] = [
+    ("Ridge group", "Sam", "at the hut, 2 °C and clear", at(24, 10, 39), Net::MeshCore, 2),
+    ("Sam Bright", "", "A little, above the trees. Bring the rope?", at(24, 10, 2), Net::MeshCore, 1),
+    ("Priya Devi", "me", "see you at half past", at(24, 9, 51), Net::MeshCore, 0),
+    ("Public", "Fox", "anyone hear me from the pier?", at(24, 8, 20), Net::MeshCore, 0),
+    ("+44 555 0190", "", "Your parcel arrives today", at(23, 11, 5), Net::Sms, 0),
+    ("Marina Costa", "", "Photos are on the card", at(22, 19, 40), Net::Sms, 0),
+    ("Weather bot", "", "Wind 6 m/s NW, dry until 18:00", at(22, 7, 0), Net::MeshCore, 0),
+];
+
+type NodeRow = (&'static str, NodeKind, u32, u16, u32, u8, Option<u32>);
+const NODES: [NodeRow; 14] = [
+    ("Ridge Repeater", NodeKind::Repeater, 4200, 45, 1, 4, None),
+    ("Sam Bright", NodeKind::Person, 5000, 0, 2, 3, Some(1)),
+    ("Priya Devi", NodeKind::Person, 1900, 225, 6, 3, Some(2)),
+    ("Pier Room", NodeKind::Room, 7700, 90, 14, 2, None),
+    ("Fox", NodeKind::Person, 0, 0, 125, 1, None),
+    ("Weather bot", NodeKind::Sensor, 4200, 45, 185, 3, Some(6)),
+    ("Harbour 2", NodeKind::Repeater, 9100, 180, 310, 1, None),
+    ("Kestrel", NodeKind::Person, 3300, 300, 420, 2, None),
+    ("Mill Lane", NodeKind::Repeater, 800, 120, 500, 4, None),
+    ("Old Mast", NodeKind::Repeater, 12_400, 10, 700, 1, None),
+    ("Wren", NodeKind::Person, 0, 0, 900, 1, None),
+    ("Lake level", NodeKind::Sensor, 2100, 250, 1500, 2, None),
+    ("Bothy", NodeKind::Room, 9800, 330, 3000, 1, None),
+    ("Dipper", NodeKind::Person, 6100, 80, 4400, 1, None),
+];
+
+const PAST: [(&str, &str, CallKind, u16, Moment); 4] = [
+    ("Priya Devi", "+44 555 0163", CallKind::Out, 6, at(24, 9, 12)),
+    ("+44 555 0190", "+44 555 0190", CallKind::Missed, 0, at(23, 16, 30)),
+    ("Hut warden", "+47 555 0177", CallKind::In, 2, at(22, 12, 0)),
+    ("Café Lindqvist", "+46 555 0118", CallKind::Out, 1, at(21, 18, 0)),
+];
+
+fn line(text: &str, at: Moment, hops: Option<u8>, dbm: Option<i16>, delivery: Option<Delivery>) -> Option<Line> {
+    Some(Line { author: Str::new(), text: text.into(), at, hops, dbm, delivery })
+}
+
+impl Comms {
+    pub fn new() -> Self {
+        let mut id = 0;
+        let mut threads = CHATS.map(|(name, author, text, at, net, unread)| {
+            let mine = author == "me";
+            let author: Str<32> = if mine { "" } else { author }.into();
+            let channel = [Some(1), None, None, Some(0)].get(id as usize).copied().flatten();
+            let chat = Chat { id, net, name: name.into(), author, mine, text: text.into(), at, unread, channel };
+            id += 1;
+            let mut lines = [None; LINES];
+            lines[0] = line(text, at, Some(1), None, mine.then_some(Delivery::Delivered)).map(|l| Line { author, ..l });
+            Thread { chat, lines, draft: Str::new() }
+        });
+        let sam = &mut threads[1];
+        sam.lines[0] = line("Are you still coming up today?", at(24, 9, 58), Some(2), Some(-97), None);
+        let mine = "Yes, leaving after lunch. Snow on the path?";
+        sam.lines[1] = line(mine, at(24, 10, 0), None, None, Some(Delivery::Delivered));
+        sam.lines[2] = line("A little, above the trees. Bring the rope?", at(24, 10, 2), Some(2), None, None);
+        let ch = |id, name: &str, public, people, heard, notify, chat| {
+            Some(Channel {
+                id,
+                name: name.into(),
+                net: Net::MeshCore,
+                public,
+                people,
+                key_bits: 128,
+                heard: Some(heard),
+                notify,
+                share_position: false,
+                chat,
+            })
+        };
+        let channels = [
+            ch(0, "Public", true, 0, at(24, 8, 20), 2, 3),
+            ch(1, "Ridge group", false, 4, at(24, 10, 39), 1, 0),
+            ch(2, "Harbour watch", false, 11, at(22, 21, 0), 0, 0),
+        ];
+        Self { threads, channels, call: None, traced: None }
+    }
+
+    /// A call of some minutes.
+    pub fn talk(&mut self) {
+        let (who, number) = ("Priya Devi".into(), "+44 555 0163".into());
+        self.call = Some(Call { who, number, seconds: Some(134), muted: false, speaker: true });
+    }
+
+    /// Adds a message of our own at the end of a conversation.
+    pub fn say(&mut self, chat: u32, text: &str, at: Moment, delivery: Delivery) {
+        let Some(t) = self.threads.get_mut(chat as usize) else { return };
+        if t.lines[LINES - 1].is_some() {
+            t.lines.copy_within(1.., 0);
+            t.lines[LINES - 1] = None;
+        }
+        if let Some(slot) = t.lines.iter_mut().find(|l| l.is_none()) {
+            *slot = line(text, at, None, None, Some(delivery));
+        }
+        (t.chat.text, t.chat.at, t.chat.mine) = (text.into(), at, true);
+    }
+}
+
+impl Messages for Fake {
+    fn unread(&self) -> u32 {
+        self.comms.threads.iter().map(|t| t.chat.unread).sum()
+    }
+    fn unread_from(&self) -> Str<48> {
+        let mut s = Str::new();
+        for t in self.comms.threads.iter().filter(|t| t.chat.unread > 0) {
+            s.push_str(if s.is_empty() { "" } else { ", " });
+            // First names do for people.
+            let name = &t.chat.name;
+            s.push_str(if t.chat.channel.is_some() { name } else { name.split(' ').next().unwrap_or("") });
+        }
+        s
+    }
+    fn chats(&self) -> usize {
+        let with = |t: &&Thread| self.modem || t.chat.net != Net::Sms;
+        self.comms.threads.iter().filter(with).count()
+    }
+    fn chat_row(&self, i: usize) -> Option<Chat> {
+        let with = |t: &&Thread| self.modem || t.chat.net != Net::Sms;
+        self.comms.threads.iter().filter(with).nth(i).map(|t| t.chat)
+    }
+    fn chat(&self, id: u32) -> Option<Chat> {
+        self.comms.threads.get(id as usize).map(|t| t.chat)
+    }
+    fn message(&self, chat: u32, back: usize) -> Option<Line> {
+        self.comms.threads.get(chat as usize)?.lines.iter().rev().flatten().nth(back).copied()
+    }
+    fn draft(&mut self, chat: u32) -> Option<&mut dyn TextBuf> {
+        self.comms.threads.get_mut(chat as usize).map(|t| &mut t.draft as &mut dyn TextBuf)
+    }
+    fn limit(&self, chat: u32) -> usize {
+        let sms = self.chat(chat).is_some_and(|c| c.net == Net::Sms);
+        if sms { 160 } else { 133 }
+    }
+    fn send(&mut self, chat: u32) {
+        let now = self.now.moment();
+        let Some(t) = self.comms.threads.get_mut(chat as usize) else { return };
+        let text = core::mem::take(&mut t.draft);
+        self.comms.say(chat, &text, now, Delivery::Waiting);
+    }
+    fn send_position(&mut self, chat: u32) {
+        let now = self.now.moment();
+        self.comms.say(chat, "Position: 1.1 km north-east of Ferrow", now, Delivery::Waiting);
+    }
+    fn mark_read(&mut self, chat: u32) {
+        if let Some(t) = self.comms.threads.get_mut(chat as usize) {
+            t.chat.unread = 0;
+        }
+    }
+}
+
+impl MeshNet for Fake {
+    fn nodes(&self) -> usize {
+        if self.mesh { NODES.len() } else { 0 }
+    }
+    fn node(&self, i: usize) -> Option<Node> {
+        let (name, kind, metres, bearing, heard, bars, chat) = *NODES.get(i)?;
+        let away = (metres > 0).then_some((metres, bearing));
+        Some(Node { name: name.into(), kind, away, heard, bars, chat })
+    }
+    fn channels(&self) -> usize {
+        self.comms.channels.iter().flatten().count()
+    }
+    fn channel(&self, i: usize) -> Option<Channel> {
+        self.comms.channels.iter().flatten().nth(i).copied()
+    }
+    fn channel_by_id(&self, id: u32) -> Option<Channel> {
+        self.comms.channels.iter().flatten().find(|c| c.id == id).copied()
+    }
+    fn set_channel(&mut self, id: u32, notify: u8, share_position: bool) {
+        if let Some(c) = self.comms.channels.iter_mut().flatten().find(|c| c.id == id) {
+            (c.notify, c.share_position) = (notify, share_position);
+        }
+    }
+    fn new_key(&mut self, id: u32) {
+        if let Some(c) = self.comms.channels.iter_mut().flatten().find(|c| c.id == id) {
+            c.people = 0;
+        }
+    }
+    fn leave(&mut self, id: u32) {
+        if let Some(c) = self.comms.channels.iter_mut().find(|c| c.is_some_and(|c| c.id == id)) {
+            *c = None;
+        }
+    }
+    fn trace(&mut self, i: usize) {
+        self.comms.traced = Some(i);
+    }
+}
+
+impl Phone for Fake {
+    fn call(&self) -> Option<Call> {
+        self.comms.call
+    }
+    fn dial(&mut self, number: &str) {
+        let whose = self.whose(number);
+        let who = if whose.is_empty() { number.into() } else { whose.as_str().into() };
+        self.comms.call = Some(Call { who, number: number.into(), ..Call::default() });
+    }
+    fn hang_up(&mut self) {
+        self.comms.call = None;
+    }
+    fn set_call(&mut self, muted: bool, speaker: bool) {
+        if let Some(c) = &mut self.comms.call {
+            (c.muted, c.speaker) = (muted, speaker);
+        }
+    }
+    fn tone(&mut self, _: char) {}
+    fn past_calls(&self) -> usize {
+        PAST.len()
+    }
+    fn past_call(&self, i: usize) -> Option<PastCall> {
+        let (who, number, kind, minutes, at) = *PAST.get(i)?;
+        Some(PastCall { who: who.into(), number: number.into(), kind, minutes, at })
+    }
+    fn whose(&self, number: &str) -> Str<48> {
+        let digits = |s: &str| -> Str<24> {
+            let mut out = Str::new();
+            s.chars().filter(|c| !c.is_whitespace()).for_each(|c| out.push(c));
+            out
+        };
+        let n = PAST.iter().find(|p| digits(p.1) == digits(number) && p.0 != p.1);
+        n.map_or(Str::new(), |p| p.0.into())
+    }
+}

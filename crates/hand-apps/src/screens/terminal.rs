@@ -3,7 +3,7 @@
 
 use crate::screen::{Cx, Nav, Screen};
 use hand_ui::font::TERM6;
-use hand_ui::{BAR_TOP, CONTENT, Dir, Gesture, Ink, Input, Key, Mode, Rect, SCREEN, Ui};
+use hand_ui::{CONTENT, Dir, Gesture, Ink, Input, Key, Mode, Rect, Str, StripKey, Ui};
 
 #[derive(Default)]
 pub struct Terminal;
@@ -12,6 +12,10 @@ const COLUMNS: usize = 40;
 const ROWS: usize = 21;
 
 impl Screen for Terminal {
+    fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
+        cx.sys.name()
+    }
+
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         ui.title(&cx.sys.name());
         ui.set_mode(Mode::Terminal);
@@ -34,13 +38,9 @@ impl Screen for Terminal {
         let (column, row) = cx.sys.cursor();
         ui.c.fill(Rect::new(6 * column as i32, y + 12 * row as i32, 6, 12), Ink::Black);
 
-        ui.c.fill(Rect::new(0, BAR_TOP, SCREEN.w, SCREEN.h - BAR_TOP), Ink::White);
-        ui.c.hline(0, BAR_TOP, SCREEN.w);
-        const KEYS: [Key; 7] = [Key::Escape, Key::Tab, Key::Home, Key::Left, Key::Down, Key::Up, Key::Right];
-        let words = ["Esc", "Tab", "Ctrl", "←", "↓", "↑", "→"].map(|w| (w, w == "Ctrl" && cx.ctrl));
-        match ui.key_strip(3, BAR_TOP + 5, 27, 1, &words) {
-            Some(2) => cx.tap_ctrl(),
-            Some(i) => cx.sys.type_key(KEYS[i]),
+        match ui.key_strip(cx.ctrl) {
+            Some(StripKey::Ctrl) => cx.tap_ctrl(),
+            Some(StripKey::Press(k)) => cx.sys.type_key(k),
             None => {}
         }
         // There is no arrow back in the title, so a movement to the right is.

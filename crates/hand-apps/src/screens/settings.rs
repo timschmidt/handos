@@ -1,25 +1,46 @@
-//! `09-settings`: one flat list; each row shows its present value.
+//! `09-settings`: one flat list; each row shows its present value. Its
+//! pages, `84` to `93`, are tables of rows and three pages of their own.
 
 use super::Id;
-use crate::screen::{Cx, Nav, Resume, Screen};
-use hand_ui::tokens::layout;
-use hand_ui::{Button, CONTENT, Image, ListEvent, ListState, Row, Ui, draw_row, icons};
+use super::parts::{choose, restore_list, save_list};
+use super::pin::what;
+use crate::screen::{Cx, Message, Nav, Question, Reply, Resume, Screen};
+use crate::services::{Action, DateTime, Flag, Info, Level, Moment, Pref, Request, Space};
+use crate::strings::{Item, Strings, size};
+use hand_ui::font::{HEAD, SMALL, UI, UI_BOLD};
+use hand_ui::tokens::layout::{ROW, ROW_COMPACT};
+use hand_ui::{
+    Button, CONTENT, Image, Ink, ListEvent, ListState, Rect, Row, SCREEN, Str, Ui, draw_progress, draw_row, icons, text,
+};
 
-/// Icon and page, in the order of `Strings::pages`.
-static PAGES: [(&Image, Option<Id>); 12] = [
-    (&icons::LAYERS, Some(Id::Radios)),
-    (&icons::EDIT, None),
-    (&icons::PLAY, None),
-    (&icons::KEYBOARD, None),
-    (&icons::ALERT, Some(Id::Power)),
-    (&icons::LOCK, None),
-    (&icons::FOLDER, None),
-    (&icons::REPEAT, None),
-    (&icons::SHARE, None),
-    (&icons::PERSON, None),
-    (&icons::DOWNLOAD, None),
-    (&icons::FILE, None),
+/// The icons, in the order of `Strings::pages`.
+static ICONS: [&Image; 12] = [
+    &icons::LAYERS,
+    &icons::EDIT,
+    &icons::PLAY,
+    &icons::KEYBOARD,
+    &icons::ALERT,
+    &icons::LOCK,
+    &icons::FOLDER,
+    &icons::REPEAT,
+    &icons::SHARE,
+    &icons::PERSON,
+    &icons::DOWNLOAD,
+    &icons::FILE,
 ];
+
+// Arguments of `Id::SettingsPage`: places in `Strings::pages`.
+const RADIOS: u32 = 0;
+const DISPLAY: u32 = 1;
+const SOUND: u32 = 2;
+const KEYS: u32 = 3;
+const POWER: u32 = 4;
+pub const SECURITY: u32 = 5;
+const STORAGE: u32 = 6;
+const TIME: u32 = 7;
+const LANGUAGE: u32 = 8;
+const ACCESS: u32 = 9;
+const UPDATES: u32 = 10;
 
 #[derive(Default)]
 pub struct Settings {
@@ -30,34 +51,354 @@ impl Screen for Settings {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         ui.title(s.settings);
-        let opened = ui.autofocus().list(CONTENT, layout::ROW, PAGES.len(), &mut self.list, |c, r, i, sel| {
+        let opened = ui.autofocus().list(CONTENT, ROW, ICONS.len(), &mut self.list, |c, r, i, sel| {
             let value = cx.sys.setting(i);
             let name = s.pages.get(i).copied().unwrap_or("");
-            draw_row(c, r, &Row::new(name).second(&value).icon(PAGES[i].0).chevron(), sel);
+            draw_row(c, r, &Row::new(name).second(&value).icon(ICONS[i]).chevron(), sel);
         });
         let mut nav = Nav::Stay;
         if let Some(ListEvent::Open(i)) = opened {
-            match PAGES[i].1 {
-                Some(id) => nav = Nav::Go(id, 0),
-                None => cx.toast(s.not_yet),
-            }
+            nav = match i as u32 {
+                RADIOS => Nav::Go(Id::Radios, 0),
+                POWER => Nav::Go(Id::Power, 0),
+                SECURITY if cx.sys.has_pin() => Nav::Go(Id::Pin, what::SECURITY),
+                i => Nav::Go(Id::SettingsPage, i),
+            };
         }
         let mut bar = ui.bar();
         if bar.left(Button::new(s.find).icon(&icons::FIND)) {
             nav = Nav::Go(Id::Find, 0);
         }
         if bar.pop(s.device) {
-            cx.toast(s.not_yet);
+            nav = Nav::Go(Id::SettingsPage, UPDATES + 1);
         }
         nav
     }
 
     fn save(&self) -> Resume {
-        let (sel, top) = self.list.save();
-        Resume([sel, top, 0, 0, 0, 0])
+        save_list(&self.list, 0, 0)
     }
 
     fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
-        self.list = ListState::restore((r.0[0], r.0[1]));
+        self.list = restore_list(r);
+    }
+}
+
+/// What a row changes.
+#[derive(Clone, Copy)]
+enum What {
+    Switch(Pref),
+    Flag(Flag),
+    Slider(Level),
+    Percent(Pref),
+    Choice(Pref),
+    Date,
+    Time,
+    Do(Action),
+    Open(Id, u32),
+}
+
+/// The rows of a page, each beside its words.
+fn rows(s: &'static Strings, page: u32) -> (&'static [Item], &'static [What]) {
+    use What::{Choice, Date, Do, Open, Percent, Slider, Switch, Time};
+    match page {
+        DISPLAY => (
+            &s.display,
+            &[
+                Slider(Level::ScreenLight),
+                Choice(Pref::LightTime),
+                What::Flag(Flag::Night),
+                Choice(Pref::Movement),
+                Choice(Pref::RowSize),
+                Do(Action::Clean),
+            ],
+        ),
+        SOUND => (
+            &s.sound,
+            &[
+                Slider(Level::Volume),
+                What::Flag(Flag::Silent),
+                Switch(Pref::Vibrate),
+                Choice(Pref::MessageSound),
+                Choice(Pref::AlarmSound),
+                Choice(Pref::Recordings),
+            ],
+        ),
+        KEYS => (
+            &s.keys,
+            &[Choice(Pref::HoldTime), Choice(Pref::RepeatTime), Switch(Pref::EnterSends), Choice(Pref::KeyLight)],
+        ),
+        SECURITY => (
+            &s.security,
+            &[
+                Open(Id::Pin, what::NEW),
+                Choice(Pref::LockAfter),
+                Switch(Pref::LockNews),
+                Switch(Pref::EraseVault),
+                Choice(Pref::LockVault),
+            ],
+        ),
+        TIME => (
+            &s.time,
+            &[Choice(Pref::TimeFrom), Date, Time, Choice(Pref::Zone), Switch(Pref::Hours24), Choice(Pref::WeekStart)],
+        ),
+        LANGUAGE => (
+            &s.language,
+            &[
+                // One language so far: it can be seen, not changed.
+                Open(Id::SettingsPage, LANGUAGE),
+                Choice(Pref::Units),
+                Choice(Pref::DecimalSign),
+                Choice(Pref::Region),
+            ],
+        ),
+        ACCESS => (
+            &s.access,
+            &[
+                Switch(Pref::RowSize),
+                Switch(Pref::LessMovement),
+                Switch(Pref::Speech),
+                Percent(Pref::SpeechRate),
+                Choice(Pref::HoldTime),
+            ],
+        ),
+        _ => (&[], &[]),
+    }
+}
+
+/// Question ids.
+const FORMAT: u32 = 0;
+const REGION: u32 = 100;
+
+/// Argument: the page, as its place in `Strings::pages`.
+#[derive(Default)]
+pub struct SettingsPage {
+    page: u32,
+    /// The row whose choices are open.
+    row: usize,
+}
+
+impl SettingsPage {
+    fn table(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let (items, whats) = rows(cx.s, self.page);
+        for (i, (item, what)) in items.iter().zip(whats).enumerate() {
+            let r = Rect::new(0, CONTENT.y + i as i32 * ROW, SCREEN.w, ROW);
+            let base = Row::new(item.name).second(item.note);
+            if i == 0 {
+                ui.autofocus();
+            }
+            match *what {
+                What::Slider(l) => {
+                    let mut v = cx.sys.level(l);
+                    if slider(ui, r, &base, &mut v) {
+                        cx.sys.set_level(l, v);
+                    }
+                }
+                What::Percent(p) => {
+                    let mut v = cx.sys.pref(p);
+                    if slider(ui, r, &base, &mut v) {
+                        cx.sys.set_pref(p, v);
+                    }
+                }
+                What::Switch(p) => {
+                    let on = cx.sys.pref(p) != 0;
+                    if ui.row(r, &base.toggle(on)).clicked {
+                        cx.sys.set_pref(p, i32::from(!on));
+                    }
+                }
+                What::Flag(f) => {
+                    let on = cx.sys.flag(f);
+                    if ui.row(r, &base.toggle(on)).clicked {
+                        cx.sys.set_flag(f, !on);
+                    }
+                }
+                What::Choice(p) => {
+                    let on = cx.sys.pref(p) as usize;
+                    let info = cx.sys.info(Info::ClockSet);
+                    let base = if p == Pref::TimeFrom { base.second(&info) } else { base };
+                    if ui.row(r, &base.value(item.options.get(on).copied().unwrap_or(""))).clicked {
+                        self.row = i;
+                        choose(cx, 0, item.options, Some(on));
+                    }
+                }
+                What::Date => {
+                    let now = cx.sys.now();
+                    let v: Str<24> = text!("{} {}", cx.s.short_date(&now), now.year);
+                    if ui.row(r, &base.value(&v)).clicked {
+                        return Nav::Go(Id::PickDay, now.moment().day.cast_unsigned());
+                    }
+                }
+                What::Time => {
+                    let now = cx.sys.now().minutes() as u16;
+                    if ui.row(r, &base.value(&cx.clock(now))).clicked {
+                        return Nav::Go(Id::PickTime, super::pick::one_time(now));
+                    }
+                }
+                What::Do(a) => {
+                    if ui.row(r, &base.chevron()).clicked {
+                        cx.sys.act(a);
+                    }
+                }
+                What::Open(Id::SettingsPage, _) => {
+                    _ = ui.row(r, &base.value(item.options.first().copied().unwrap_or("")));
+                }
+                What::Open(id, arg) => {
+                    if ui.row(r, &base.chevron()).clicked {
+                        return Nav::Go(id, arg);
+                    }
+                }
+            }
+        }
+        if self.page == SOUND {
+            if ui.bar().left(cx.s.try_it) {
+                cx.sys.request(Request::TrySound);
+            }
+        } else {
+            _ = ui.bar();
+        }
+        Nav::Stay
+    }
+
+    fn storage(ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
+        let s = cx.s;
+        let mut y = CONTENT.y + 8;
+        for (name, space) in [(s.card, cx.sys.card_space()), (s.inside, Some(cx.sys.inner_space()))] {
+            let Space { free, all } = space.unwrap_or_default();
+            let line: Str<40> = match space {
+                Some(_) => text!("{} {} {}", kb(free), s.free_of[0], kb(all)),
+                None => s.free_of[1].into(),
+            };
+            ui.c.text(8, y, name, &UI_BOLD, Ink::Black);
+            ui.c.text_right(232, y + 1, &line, &SMALL, Ink::Black);
+            draw_progress(&mut ui.c, Rect::new(8, y + 16, 224, 9), all.saturating_sub(free) as i32, all as i32);
+            y += 36;
+        }
+        ui.c.hline(0, 100, SCREEN.w);
+        for (i, name) in s.stores.iter().enumerate() {
+            let used = if cx.sys.card_space().is_some() { kb(cx.sys.used(i)) } else { "–".into() };
+            let r = Rect::new(0, 101 + i as i32 * ROW_COMPACT, SCREEN.w, ROW_COMPACT);
+            draw_row(&mut ui.c, r, &Row::new(name).value(&used), false);
+        }
+        ui.c.paragraph(8, 230, 224, 13, s.storage_page_note, &SMALL, Ink::Black);
+        let card = cx.sys.card_space().is_some();
+        let make = |label| if card { Button::new(label) } else { Button::new(label).disabled(s.free_of[1]) };
+        let mut bar = ui.bar();
+        if bar.left(make(s.eject)) {
+            cx.sys.request(Request::EjectCard);
+        }
+        if bar.left(make(s.format)) {
+            let (head, body, yes) = (s.format_head, s.format_ask.into(), s.format_yes);
+            cx.ask(Question { id: FORMAT, head, body, icon: Some(&icons::ALERT), yes });
+        }
+    }
+
+    fn updates(ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
+        let s = cx.s;
+        head(ui, cx, Info::UpdateState);
+        let r = |i: i32| Rect::new(0, 77 + i * ROW, SCREEN.w, ROW);
+        for (i, p) in [Pref::LookForUpdates, Pref::EarlyVersions].into_iter().enumerate() {
+            let on = cx.sys.pref(p) != 0;
+            if ui.row(r(i as i32), &Row::new(s.updates[i].name).second(s.updates[i].note).toggle(on)).clicked {
+                cx.sys.set_pref(p, i32::from(!on));
+            }
+        }
+        let old = cx.sys.info(Info::OldVersion);
+        if !old.is_empty() {
+            let name: Str<48> = text!("{} {old}", s.updates[2].name);
+            if ui.row(r(2), &Row::new(&name).second(s.updates[2].note).chevron()).clicked {
+                cx.sys.request(Request::OldVersion);
+            }
+        }
+        if ui.bar().left(Button::new(s.look_now).enter()) {
+            cx.sys.request(Request::LookForUpdate);
+        }
+    }
+
+    fn about(ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
+        let s = cx.s;
+        head(ui, cx, Info::Model);
+        for (i, name) in s.parts.iter().enumerate() {
+            let Some(p) = cx.sys.part(i) else { continue };
+            let y = 77 + i as i32 * ROW_COMPACT;
+            ui.c.image(6, y + 4, if p.found { &icons::CHECK } else { &icons::REMOVE }, Ink::Black);
+            ui.c.text(28, y + 8, name, &UI, Ink::Black);
+            let chip = if p.found { p.chip.as_str() } else { s.not_fitted };
+            ui.c.text_right(232, y + 9, chip, &SMALL, Ink::Black);
+            ui.c.dots(8, y + ROW_COMPACT - 1, 224, Ink::Black);
+        }
+        let mut bar = ui.bar();
+        if bar.left(s.licences) | bar.right(s.hardware_test) {
+            cx.toast(s.not_yet);
+        }
+    }
+}
+
+fn kb(n: u32) -> Str<12> {
+    size(u64::from(n) * 1000)
+}
+
+fn slider(ui: &mut Ui<'_>, r: Rect, row: &Row<'_>, v: &mut i32) -> bool {
+    draw_row(&mut ui.c, r, row, false);
+    ui.slider(108, r.y + 9, 124, v, 100)
+}
+
+/// The system's name and one line below it.
+fn head(ui: &mut Ui<'_>, cx: &Cx<'_>, info: Info) {
+    ui.c.image(8, 32, &icons::HAND_32, Ink::Black);
+    ui.c.text(50, 34, &text!("{} {}", cx.s.home, cx.sys.version()) as &Str<32>, &HEAD, Ink::Black);
+    ui.c.text(50, 54, &cx.sys.info(info), &SMALL, Ink::Black);
+    ui.c.hline(0, 76, SCREEN.w);
+}
+
+impl Screen for SettingsPage {
+    fn open(&mut self, _: &mut Cx<'_>, arg: u32) {
+        self.page = arg;
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        ui.title_back(match self.page {
+            SOUND => s.sound_title,
+            LANGUAGE => s.language_title,
+            i => s.pages.get(i as usize).copied().unwrap_or(""),
+        });
+        match self.page {
+            STORAGE => Self::storage(ui, cx),
+            UPDATES => Self::updates(ui, cx),
+            i if i > UPDATES => Self::about(ui, cx),
+            _ => return self.table(ui, cx),
+        }
+        Nav::Stay
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        let s = cx.s;
+        match m {
+            Message::Chosen(v) => match rows(s, self.page).1.get(self.row) {
+                // Transmitting under the wrong rules can be an offence.
+                Some(What::Choice(Pref::Region)) => cx.ask(Question {
+                    id: REGION + u32::from(v),
+                    head: s.region_head,
+                    body: s.region_ask.into(),
+                    icon: Some(&icons::ALERT),
+                    yes: s.region_yes,
+                }),
+                Some(What::Choice(p)) => cx.sys.set_pref(*p, v.into()),
+                _ => {}
+            },
+            Message::Confirmed(FORMAT) => cx.sys.request(Request::FormatCard),
+            Message::Confirmed(id) => cx.sys.set_pref(Pref::Region, id.saturating_sub(REGION) as i32),
+            Message::Reply(r) => {
+                let now = cx.sys.now().moment();
+                let new = match r {
+                    Reply::Time { from, .. } => Moment { minute: from, ..now },
+                    Reply::Day(day) => Moment { day, ..now },
+                };
+                cx.sys.set_clock(DateTime::at(new));
+                cx.sys.set_pref(Pref::TimeFrom, 2);
+            }
+            _ => {}
+        }
+        Nav::Stay
     }
 }

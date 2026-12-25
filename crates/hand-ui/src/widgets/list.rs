@@ -235,6 +235,10 @@ impl Ui<'_> {
     /// One row that is not part of a list.
     pub fn row(&mut self, r: Rect, row: &Row<'_>) -> Response {
         let mut hit = self.target_in(r, r);
+        if hit.clicked && !hit.focused {
+            // Keys go on from the row that a finger chose.
+            self.focus_here();
+        }
         if hit.focused && (row.toggle.is_some() || row.check.is_some()) {
             hit.clicked |= self.key(Key::Char(' '));
         }
@@ -300,7 +304,9 @@ impl Ui<'_> {
             }
             // Sideways movement is for whoever holds the list.
             Some(Gesture::Drag { from, at, dy, .. }) if st.moving || (at.y - from.y).abs() >= (at.x - from.x).abs() => {
-                st.top = (st.top - dy).clamp(0, most);
+                if !self.calm() {
+                    st.top = (st.top - dy).clamp(0, most);
+                }
                 (st.moving, st.loose, st.slide) = (true, true, None);
                 self.take();
             }
@@ -312,7 +318,7 @@ impl Ui<'_> {
                 };
                 let from = st.top;
                 st.top = ((from + row_h / 2) / row_h + more).saturating_mul(row_h).clamp(0, most);
-                (st.moving, st.slide) = (false, Some((from, self.now)));
+                (st.moving, st.slide) = (false, (!self.calm()).then_some((from, self.now)));
                 self.take();
             }
             _ => {}

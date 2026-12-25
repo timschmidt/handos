@@ -1,0 +1,273 @@
+//! `25-tasks` and `25b-task-edit`.
+
+use super::Id;
+use super::calendar::{NOTES, ask_delete, notes_area, title_of};
+use super::contacts::{category_name, choose_category};
+use super::parts::{choose, pop_row, restore_list, save_list};
+use super::pick::one_time;
+use crate::screen::{Cx, Message, Nav, Reply, Resume, Screen};
+use crate::services::{Day, Field, Record, Repeat, Task};
+use crate::strings::clock;
+use hand_ui::font::{SMALL, SMALL_BOLD, UI};
+use hand_ui::tokens::layout::ROW;
+use hand_ui::{
+    Button, CONTENT, Canvas, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Point, Rect, Str, Ui, draw_check,
+    icons, text,
+};
+
+/// "Today", "28 Dec", "Late, 21 Dec"; empty without a day.
+fn due_text(cx: &Cx<'_>, t: &Task, today: Day) -> Str<32> {
+    let s = cx.s;
+    match t.due {
+        _ if t.done => s.done.into(),
+        None => Str::new(),
+        Some(d) if d == today => s.today.into(),
+        Some(d) if d == today + 1 => s.tomorrow.into(),
+        Some(d) if d < today => text!("{} {}", s.late, s.day_month(d)),
+        Some(d) => s.day_month(d).as_str().into(),
+    }
+}
+
+fn draw_task(c: &mut Canvas<'_>, r: Rect, t: &Task, due: &str, late: bool, on: bool) {
+    let ink = if on { Ink::White } else { Ink::Black };
+    c.fill(r, if on { Ink::Black } else { Ink::White });
+    draw_check(c, 9, r.y + 10, t.done, ink);
+    if t.priority > 0 {
+        c.text(32, r.y + 12, &text!("{}", t.priority) as &Str<4>, &SMALL_BOLD, ink);
+    }
+    let y = r.y + if due.is_empty() { 12 } else { 6 };
+    let end = c.text_fit(46, y, 184, &t.title, &UI, ink);
+    if t.done {
+        c.fill(Rect::new(46, r.y + 11, end - 46, 1), ink);
+    }
+    c.text(46, r.y + 20, due, if late { &SMALL_BOLD } else { &SMALL }, ink);
+    if late {
+        c.disc(Rect::new(224, r.y + 13, 7, 7), ink);
+    }
+    if !on {
+        c.dots(8, r.bottom() - 1, 224, Ink::Black);
+    }
+}
+
+#[derive(Default)]
+pub struct Tasks {
+    list: ListState,
+}
+
+fn add(cx: &mut Cx<'_>) -> Nav {
+    let at = cx.sys.now().moment();
+    let id = cx.sys.add(Record::Task, at);
+    let category = cx.sys.shown_category(Record::Task);
+    cx.sys.set_task(id, &Task { category, ..Task::default() });
+    Nav::Go(Id::TaskEdit, id)
+}
+
+impl Screen for Tasks {
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let (s, today) = (cx.s, cx.sys.now().moment().day);
+        ui.title(s.tasks);
+        let count = cx.sys.tasks();
+        // Space and the box itself tick; the rest of the row opens.
+        let boxes = Rect::new(0, CONTENT.y, 34, CONTENT.h);
+        let (_, top) = self.list.save();
+        let row = |p: Point| (p.y - CONTENT.y + top as i32) / ROW;
+        let mut tick = match ui.gesture(boxes) {
+            Some(Gesture::Tap(p)) => usize::try_from(row(p)).ok().filter(|i| *i < count),
+            _ => None,
+        };
+        if tick.is_some() || ui.key(Key::Char(' ')) {
+            ui.take();
+            let i = tick.get_or_insert(self.list.sel());
+            if let Some(t) = cx.sys.task_row(*i) {
+                cx.sys.set_task(t.id, &Task { done: !t.done, ..t });
+            }
+        }
+        let event = ui.autofocus().list(CONTENT, ROW, count, &mut self.list, |c, r, i, on| {
+            let Some(t) = cx.sys.task_row(i) else { return };
+            let late = !t.done && t.due.is_some_and(|d| d < today);
+            draw_task(c, r, &t, &due_text(cx, &t, today), late, on);
+        });
+        let mut nav = Nav::Stay;
+        if count == 0 {
+            ui.empty(&icons::APP_TASKS, s.no_tasks, s.no_tasks_why, None);
+        }
+        match event {
+            Some(ListEvent::Open(i)) => {
+                nav = cx.sys.task_row(i).map_or(Nav::Stay, |t| Nav::Go(Id::TaskEdit, t.id));
+            }
+            Some(ListEvent::Hold(_)) => ui.request(hand_ui::Request::Menu),
+            None => {}
+        }
+        let shown = cx.sys.shown_category(Record::Task);
+        let mut bar = ui.bar();
+        if bar.left(s.new) {
+            nav = add(cx);
+        }
+        if bar.left(s.show) {
+            let done = cx.sys.shows_done();
+            choose(cx, 0, [s.show_done, s.hide_done], Some(usize::from(!done)));
+        }
+        if bar.pop(&category_name(cx, Record::Task, shown, s.all)) {
+            choose_category(cx, Record::Task, 16, s.all, shown);
+        }
+        nav
+    }
+
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        m.item(cx.s.new_task, 'N', 0).item(cx.s.delete_task, 'T', 1);
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        match m {
+            Message::Command(0) => return add(cx),
+            Message::Command(_) => {
+                if let Some(t) = cx.sys.task_row(self.list.sel()) {
+                    ask_delete(cx, t.id, cx.s.delete_task, t.title.get(..40).unwrap_or(&t.title));
+                }
+            }
+            Message::Confirmed(id) => {
+                cx.sys.trash(Record::Task, id);
+                cx.toast_undo(cx.s.task_deleted, id);
+            }
+            Message::Undo(id) => cx.sys.restore(Record::Task, id),
+            Message::Chosen(i) if i >= 16 => {
+                cx.sys.show_category(Record::Task, (i - 16).checked_sub(1).map(|i| i as u8));
+            }
+            Message::Chosen(i) => cx.sys.show_done(i == 0),
+            _ => {}
+        }
+        Nav::Stay
+    }
+
+    fn save(&self) -> Resume {
+        save_list(&self.list, 0, 0)
+    }
+
+    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+        self.list = restore_list(r);
+    }
+}
+
+// Bases of the lists of choices.
+const DUE: u16 = 0;
+const PRIORITY: u16 = 16;
+const REPEAT: u16 = 32;
+const CATEGORY: u16 = 48;
+
+/// Argument: the task's id.
+#[derive(Default)]
+pub struct TaskEdit {
+    id: u32,
+    edits: [Edit; 2],
+}
+
+impl TaskEdit {
+    fn change(&self, cx: &mut Cx<'_>, f: impl FnOnce(&mut Task)) {
+        if let Some(mut t) = cx.sys.task(self.id) {
+            f(&mut t);
+            cx.sys.set_task(self.id, &t);
+        }
+    }
+
+    fn ask_delete(&self, cx: &mut Cx<'_>) {
+        let title = title_of(cx, Field::TaskTitle, self.id, cx.s.new_task);
+        ask_delete(cx, self.id, cx.s.delete_task, &title);
+    }
+}
+
+impl Screen for TaskEdit {
+    fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
+        self.id = arg;
+        for (e, f) in self.edits.iter_mut().zip([Field::TaskTitle, Field::TaskNotes]) {
+            *e = cx.sys.text(f, arg).map_or(Edit::default(), |t| Edit::at_end(t.text()));
+        }
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        ui.title_back(s.task);
+        let Some(t) = cx.sys.task(self.id) else { return Nav::Stay };
+        if let Some(buf) = cx.sys.text(Field::TaskTitle, self.id) {
+            ui.autofocus().field(Rect::new(8, 30, 224, 28), &mut self.edits[0], buf, s.new_task);
+        }
+        let due = t.due.map_or(s.dues[0].into(), |d| s.day(d));
+        if pop_row(ui, 64, s.task_rows[0], &due) {
+            choose(cx, DUE, s.dues, None);
+        }
+        let priority = usize::from(t.priority);
+        if pop_row(ui, 92, s.task_rows[1], s.priorities.get(priority).copied().unwrap_or("")) {
+            choose(cx, PRIORITY, s.priorities, Some(priority));
+        }
+        if pop_row(ui, 120, s.task_rows[2], s.repeat(t.repeat)) {
+            choose(cx, REPEAT, &s.repeats[..Repeat::ALL.len()], Some(t.repeat as usize));
+        }
+        let remind = t.remind.map_or(s.repeats[0].into(), clock);
+        let mut nav = Nav::Stay;
+        if pop_row(ui, 148, s.task_rows[3], &remind) {
+            if t.remind.is_some() {
+                self.change(cx, |t| t.remind = None);
+            } else {
+                nav = Nav::Go(Id::PickTime, one_time(540));
+            }
+        }
+        ui.c.text(8, 184, s.task_rows[4], &SMALL_BOLD, Ink::Black);
+        if let Some(buf) = cx.sys.text(Field::TaskNotes, self.id) {
+            ui.page(notes_area(176), &mut self.edits[1], buf, &NOTES);
+        }
+        let mut bar = ui.bar();
+        if bar.left(s.done) {
+            return Nav::Back;
+        }
+        if bar.left(Button::only(&icons::TRASH)) {
+            self.ask_delete(cx);
+        }
+        if bar.pop(&category_name(cx, Record::Task, t.category, s.none)) {
+            choose_category(cx, Record::Task, CATEGORY, s.none, t.category);
+        }
+        nav
+    }
+
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        m.item(cx.s.new_task, 'N', 0).item(cx.s.delete_task, 'T', 1);
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        let today = cx.sys.now().moment().day;
+        match m {
+            Message::Command(0) => return add(cx),
+            Message::Command(_) => self.ask_delete(cx),
+            Message::Confirmed(id) if id == self.id => {
+                cx.sys.trash(Record::Task, id);
+                cx.toast_undo(cx.s.task_deleted, id);
+                return Nav::Back;
+            }
+            Message::Reply(Reply::Day(d)) => self.change(cx, |t| t.due = Some(d)),
+            Message::Reply(Reply::Time { from, .. }) => {
+                // A reminder needs a day.
+                self.change(cx, |t| (t.remind, t.due) = (Some(from), t.due.or(Some(today))));
+            }
+            Message::Chosen(c) if c >= CATEGORY => {
+                self.change(cx, |t| t.category = (c - CATEGORY).checked_sub(1).map(|i| i as u8));
+            }
+            Message::Chosen(c) if c >= REPEAT => {
+                if let Some(r) = Repeat::ALL.get(usize::from(c - REPEAT)) {
+                    self.change(cx, |t| t.repeat = *r);
+                }
+            }
+            Message::Chosen(c) if c >= PRIORITY => self.change(cx, |t| t.priority = (c - PRIORITY) as u8),
+            Message::Chosen(3) => {
+                let due = cx.sys.task(self.id).and_then(|t| t.due).unwrap_or(today);
+                return Nav::Go(Id::PickDay, due.cast_unsigned());
+            }
+            Message::Chosen(c) => {
+                self.change(cx, |t| t.due = c.checked_sub(1).map(|n| today + Day::from(n)));
+            }
+            _ => {}
+        }
+        Nav::Stay
+    }
+
+    fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
+        title_of(cx, Field::TaskTitle, self.id, cx.s.new_task).as_str().into()
+    }
+}

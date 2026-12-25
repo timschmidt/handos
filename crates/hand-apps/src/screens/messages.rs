@@ -1,0 +1,313 @@
+//! `30-messages` and `31-conversation`: one inbox for every network.
+
+use super::Id;
+use super::contacts::hops_text;
+use super::parts::{choose, restore_list, save_list};
+use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
+use crate::services::{Chat, Delivery, Line, Net, Pref};
+use crate::strings::Strings;
+use hand_ui::font::{SMALL, SMALL_BOLD, UI, UI_BOLD};
+use hand_ui::{
+    BAR_TOP, Button, CONTENT, Canvas, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Press, Rect, Str, Ui, icons,
+    text,
+};
+
+const NETS: [Net; 3] = [Net::MeshCore, Net::Reticulum, Net::Sms];
+
+#[derive(Default)]
+pub struct Messages {
+    list: ListState,
+    /// 0 for all, else one more than the place in [`NETS`].
+    net: usize,
+}
+
+impl Messages {
+    fn shown(&self, cx: &Cx<'_>, i: usize) -> Option<Chat> {
+        let net = self.net.checked_sub(1).and_then(|n| NETS.get(n));
+        match net {
+            None => cx.sys.chat_row(i),
+            Some(n) => (0..cx.sys.chats()).filter_map(|i| cx.sys.chat_row(i)).filter(|c| c.net == *n).nth(i),
+        }
+    }
+}
+
+fn draw_chat(c: &mut Canvas<'_>, r: Rect, s: &Strings, chat: &Chat, when: &str, on: bool) {
+    let y = r.y;
+    let ink = if on { Ink::White } else { Ink::Black };
+    c.fill(r, if on { Ink::Black } else { Ink::White });
+    let sms = chat.net == Net::Sms;
+    c.image(8, y + 7, if sms { &icons::STATUS_MESSAGE } else { &icons::STATUS_MESH }, ink);
+    let new = chat.unread > 0;
+    c.text_fit(26, y + 8, 150, &chat.name, if new { &UI_BOLD } else { &UI }, ink);
+    c.text_right(232, y + 9, when, &SMALL, ink);
+    let author = if chat.mine { s.you } else { &chat.author };
+    let sep = if author.is_empty() { "" } else { ": " };
+    let line: Str<112> = text!("{author}{sep}{}", chat.text);
+    c.text_fit(26, y + 23, if new { 184 } else { 206 }, &line, &SMALL, ink);
+    if new {
+        c.round(Rect::new(216, y + 21, 16, 13), 6, ink);
+        let n: Str<4> = if chat.unread > 9 { "9+".into() } else { text!("{}", chat.unread) };
+        c.text_centre(224, y + 24, &n, &SMALL_BOLD, ink.flip());
+    }
+    if !on {
+        c.dots(8, r.bottom() - 1, 224, Ink::Black);
+    }
+}
+
+impl Screen for Messages {
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let (s, today) = (cx.s, cx.sys.now().moment().day);
+        ui.title(s.messages);
+        let count = if self.net == 0 { cx.sys.chats() } else { (0..).map_while(|i| self.shown(cx, i)).count() };
+        let mut list = self.list;
+        let event = ui.autofocus().list(CONTENT, 37, count, &mut list, |c, r, i, on| {
+            if let Some(chat) = self.shown(cx, i) {
+                draw_chat(c, r, s, &chat, &cx.when(today, chat.at), on);
+            }
+        });
+        self.list = list;
+        let mut nav = Nav::Stay;
+        if count == 0 {
+            ui.empty(&icons::APP_MESSAGES, s.no_messages, "", None);
+        }
+        if let Some(ListEvent::Open(i)) = event {
+            nav = self.shown(cx, i).map_or(Nav::Stay, |c| Nav::Go(Id::Conversation, c.id));
+        }
+        let mut bar = ui.bar();
+        if bar.left(s.new) | bar.left(s.nodes) {
+            nav = Nav::Go(Id::Nodes, 0);
+        }
+        let name = self.net.checked_sub(1).and_then(|n| s.nets.get(n)).copied().unwrap_or(s.all);
+        if bar.pop(name) {
+            choose(cx, 0, core::iter::once(s.all).chain(s.nets), Some(self.net));
+        }
+        nav
+    }
+
+    fn message(&mut self, _: &mut Cx<'_>, m: Message) -> Nav {
+        if let Message::Chosen(i) = m {
+            (self.net, self.list) = (i.into(), ListState::new());
+        }
+        Nav::Stay
+    }
+
+    fn save(&self) -> Resume {
+        save_list(&self.list, self.net as u32, 0)
+    }
+
+    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+        (self.list, self.net) = (restore_list(r), r.0[2] as usize);
+    }
+}
+
+/// Where the messages end.
+const END: i32 = 248;
+const ROOM: i32 = END - 1 - CONTENT.y - 8;
+/// Width of the text in a bubble.
+const TEXT: i32 = 160;
+
+fn height(m: &Line) -> i32 {
+    15 * UI.lines(&m.text, TEXT).count().max(1) as i32 + 28
+}
+
+/// "10:02 · 2 hops · −97 dBm", "10:00 · Delivered"
+fn note(cx: &Cx<'_>, today: i32, m: &Line) -> Str<96> {
+    let s = cx.s;
+    let mut n: Str<96> = Str::new();
+    if !m.author.is_empty() {
+        n.push_str(&m.author);
+        n.push_str(" · ");
+    }
+    if m.at.day != today {
+        n.push_str(&s.day_month(m.at.day));
+        n.push_str(", ");
+    }
+    n.push_str(&cx.clock(m.at.minute));
+    if let Some(d) = m.delivery {
+        n.push_str(" · ");
+        match d {
+            Delivery::Relayed(by) if !by.is_empty() => {
+                n.push_str(s.heard_by);
+                n.push_str(" ");
+                n.push_str(&by);
+            }
+            Delivery::Waiting => n.push_str(s.deliveries[0]),
+            Delivery::Sent => n.push_str(s.deliveries[1]),
+            Delivery::Relayed(_) => n.push_str(s.deliveries[2]),
+            Delivery::Delivered => n.push_str(s.deliveries[3]),
+            Delivery::Failed => n.push_str(s.deliveries[4]),
+        }
+    }
+    if let Some(h) = m.hops {
+        n.push_str(" · ");
+        n.push_str(&hops_text(s, h));
+    }
+    if let Some(d) = m.dbm {
+        let sign = if d < 0 { "−" } else { "" };
+        n.push_str(&text!(" · {sign}{} dBm", d.unsigned_abs()) as &Str<16>);
+    }
+    n
+}
+
+fn draw_bubble(c: &mut Canvas<'_>, y: i32, m: &Line, note: &str) {
+    let mine = m.delivery.is_some();
+    let lines = || UI.lines(&m.text, TEXT);
+    let w = lines().map(|l| UI.width(l)).max().unwrap_or(0) + 16;
+    let h = height(m) - 19;
+    let x = if mine { 232 - w } else { 8 };
+    let (ink, paper) = if mine { (Ink::White, Ink::Black) } else { (Ink::Black, Ink::White) };
+    c.card(Rect::new(x, y, w, h), 6, 1, Ink::Black, paper);
+    for (i, l) in lines().enumerate() {
+        c.text(x + 8, y + 8 + i as i32 * 15, l, &UI, ink);
+    }
+    if mine {
+        c.text_right(232, y + h + 4, note, &SMALL, Ink::Black);
+    } else {
+        c.text_fit(8, y + h + 4, 224, note, &SMALL, Ink::Black);
+    }
+}
+
+/// Argument: the conversation.
+#[derive(Default)]
+pub struct Conversation {
+    id: u32,
+    edit: Edit,
+    /// Pixels between the newest message and the bottom.
+    up: i32,
+}
+
+impl Conversation {
+    fn lines(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
+        let area = Rect::new(0, CONTENT.y, CONTENT.w, END - CONTENT.y);
+        if let Some(Gesture::Drag { dy, .. }) = ui.gesture(area) {
+            ui.take();
+            self.up += dy;
+        }
+        for (k, by) in [(Key::Up, 40), (Key::Down, -40), (Key::PageUp, 180), (Key::PageDown, -180)] {
+            if ui.key(k) {
+                self.up += by;
+            }
+        }
+        self.up = self.up.max(0);
+        // Only as many messages are asked for as the scroll position needs.
+        let (mut all, mut count) = (0, 0);
+        while all < ROOM + self.up {
+            let Some(m) = cx.sys.message(self.id, count) else { break };
+            (all, count) = (all + height(&m), count + 1);
+        }
+        self.up = self.up.min((all - ROOM).max(0));
+        if !ui.drawing() {
+            return;
+        }
+        let today = cx.sys.now().moment().day;
+        let mut y = if all <= ROOM { CONTENT.y + 8 + all } else { END - 1 + self.up };
+        ui.clipped(area, |ui| {
+            for back in 0..count {
+                let Some(m) = cx.sys.message(self.id, back) else { break };
+                y -= height(&m);
+                if y < END {
+                    draw_bubble(&mut ui.c, y, &m, &note(cx, today, &m));
+                }
+            }
+        });
+        if count == 0 {
+            ui.empty(&icons::APP_MESSAGES, cx.s.no_messages, cx.s.no_messages_why, None);
+        }
+    }
+
+    fn send(&mut self, cx: &mut Cx<'_>) {
+        let len = cx.sys.draft(self.id).map_or(0, |d| d.text().len());
+        if len > cx.sys.limit(self.id) {
+            cx.toast(cx.s.too_long);
+        } else if len > 0 {
+            cx.sys.send(self.id);
+            (self.up, self.edit) = (0, Edit::default());
+        }
+    }
+}
+
+impl Screen for Conversation {
+    fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
+        self.id = arg;
+        cx.sys.mark_read(arg);
+        self.edit = cx.sys.draft(arg).map_or(Edit::default(), |d| Edit::at_end(d.text()));
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        let name = cx.sys.chat(self.id).map_or(Str::new(), |c| c.name);
+        ui.title_back(&name);
+        let limit = cx.sys.limit(self.id);
+        let mut left = limit as i32;
+        if let Some(d) = cx.sys.draft(self.id) {
+            ui.autofocus().field(Rect::new(6, 255, 192, 26), &mut self.edit, d, s.message_hint);
+            left -= d.text().len() as i32;
+        }
+        self.lines(ui, cx);
+        ui.c.hline(0, END, CONTENT.w);
+        let mut send = ui.button(Rect::new(203, 255, 31, 26), Button::only(&icons::SEND).on(true));
+        if let Some(Press { key: Key::Enter, shift, .. }) = ui.press() {
+            ui.take();
+            if shift || cx.sys.pref(Pref::EnterSends) != 0 {
+                send = true;
+            } else {
+                // What is sent cannot be taken back.
+                cx.toast(s.how_to_send);
+            }
+        }
+        if send {
+            self.send(cx);
+        }
+        let mut bar = ui.bar();
+        if bar.left(Button::new(s.position).icon(&icons::LOCATE)) {
+            let (head, body) = (s.position_head, s.position_ask.into());
+            cx.ask(Question { id: 0, head, body, icon: Some(&icons::LOCATE), yes: s.send });
+        }
+        if bar.left(s.quick) {
+            choose(cx, 0, s.quick_texts, None);
+        }
+        let font = if left < 0 { &SMALL_BOLD } else { &SMALL };
+        let sign = if left < 0 { "−" } else { "" };
+        let room: Str<24> = text!("{sign}{} {}", left.unsigned_abs(), s.left);
+        ui.c.text_right(232, BAR_TOP + 13, &room, font, Ink::Black);
+        Nav::Stay
+    }
+
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        let s = cx.s;
+        if cx.sys.chat(self.id).is_some_and(|c| c.channel.is_some()) {
+            m.item(s.channel_word, 'D', 0);
+        }
+        m.item(s.mesh_nodes, 'N', 1);
+        if cx.sys.has(crate::services::Part::Modem) {
+            m.item(s.call, 'L', 2);
+        }
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        match m {
+            Message::Command(0) => {
+                if let Some(c) = cx.sys.chat(self.id).and_then(|c| c.channel) {
+                    return Nav::Go(Id::Channel, c);
+                }
+            }
+            Message::Command(1) => return Nav::Go(Id::Nodes, 0),
+            Message::Command(_) => return Nav::Go(Id::Phone, 0),
+            Message::Confirmed(_) => cx.sys.send_position(self.id),
+            // Put into the field, to be changed or sent.
+            Message::Chosen(i) => {
+                let t = cx.s.quick_texts.get(usize::from(i)).copied().unwrap_or("");
+                if let Some(d) = cx.sys.draft(self.id) {
+                    self.edit.insert(d, t);
+                }
+            }
+            Message::Notice(crate::Notice::Message { chat, .. }) if chat == self.id => cx.sys.mark_read(chat),
+            _ => {}
+        }
+        Nav::Stay
+    }
+
+    fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
+        cx.sys.chat(self.id).map_or(Str::new(), |c| c.name)
+    }
+}

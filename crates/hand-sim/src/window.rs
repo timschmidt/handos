@@ -69,6 +69,7 @@ pub fn run(scale: u32, night: bool) -> Result<(), String> {
     win.set_target_fps(60);
 
     let start = Instant::now();
+    let mut tenth = 0;
     let mut sys = Fake::new();
     sys.flags[0] = night;
     let mut shell = Shell::new(&mut sys, 0);
@@ -126,6 +127,8 @@ pub fn run(scale: u32, night: bool) -> Result<(), String> {
             fingers = touch;
         }
 
+        sys.pass((now / 100 - tenth) as u32);
+        tenth = now / 100;
         if start.elapsed() >= minute {
             minute += Duration::from_secs(60);
             sys.now.minute = (sys.now.minute + 1) % 60;

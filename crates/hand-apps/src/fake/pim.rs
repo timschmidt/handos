@@ -1,0 +1,407 @@
+//! Calendar, contacts and tasks, after `design/tools/story.py`.
+
+use super::Fake;
+use crate::services::*;
+use hand_ui::{Str, TextBuf, text};
+
+/// 24 December 2026.
+const TODAY: Day = 20_811;
+const EVENTS: usize = 20;
+const CONTACTS: usize = 16;
+const TASKS: usize = 14;
+
+#[derive(Clone, Copy, Default)]
+struct EventRecord {
+    title: Str<48>,
+    place: Str<48>,
+    notes: Str<256>,
+    times: Times,
+    trashed: bool,
+}
+
+impl EventRecord {
+    fn is_on(&self, day: Day) -> bool {
+        let first = self.times.day;
+        let gone = day - first;
+        if gone < 0 {
+            return false;
+        }
+        let at = |d| DateTime::at(Moment { day: d, minute: 0 });
+        match self.times.repeat {
+            Repeat::Never | Repeat::Other => gone == 0,
+            Repeat::Daily => true,
+            Repeat::Weekdays => weekday(day) < 5,
+            Repeat::Weekly => gone % 7 == 0,
+            Repeat::Fortnightly => gone % 14 == 0,
+            Repeat::Monthly => at(day).day == at(first).day,
+            Repeat::Yearly => (at(day).day, at(day).month) == (at(first).day, at(first).month),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct ContactRecord {
+    given: Str<32>,
+    family: Str<32>,
+    company: Str<48>,
+    mobile: Str<24>,
+    email: Str<48>,
+    mesh: Str<32>,
+    notes: Str<128>,
+    more: Contact,
+    trashed: bool,
+}
+
+impl ContactRecord {
+    fn sort_name(&self) -> Str<48> {
+        match (self.family.is_empty(), self.given.is_empty()) {
+            (true, true) => self.company,
+            (true, false) => self.given.as_str().into(),
+            (false, true) => self.family.as_str().into(),
+            (false, false) => text!("{}, {}", self.family, self.given),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct TaskRecord {
+    title: Str<64>,
+    notes: Str<256>,
+    task: Task,
+    trashed: bool,
+}
+
+pub struct Pim {
+    events: [Option<EventRecord>; EVENTS],
+    contacts: [Option<ContactRecord>; CONTACTS],
+    tasks: [Option<TaskRecord>; TASKS],
+    look_up: Str<32>,
+    shown: [Option<u8>; 3],
+    show_done: bool,
+}
+
+/// Day in December, from, to, title, place, notes, repeat.
+const STORY: [(i32, u16, u16, &str, &str, &str, Repeat); 13] = [
+    (3, 570, 630, "Stand-up call", "", "", Repeat::Weekly),
+    (2, 840, 900, "Pick up the parcel", "Station", "", Repeat::Never),
+    (4, 1110, 1200, "Climbing hall", "", "", Repeat::Fortnightly),
+    (7, 720, 780, "Team lunch", "", "", Repeat::Never),
+    (9, 540, 570, "Eye test", "", "", Repeat::Never),
+    (10, 1170, 1320, "Concert", "Harbour hall", "", Repeat::Never),
+    (14, 480, 750, "Boiler service", "", "", Repeat::Never),
+    (16, 780, 810, "Call the bank", "", "", Repeat::Never),
+    (22, 600, 660, "Dentist", "", "", Repeat::Never),
+    (
+        24,
+        690,
+        780,
+        "Lunch with Priya",
+        "Café Lindqvist",
+        "Has the spare battery. Ask about the hut key.",
+        Repeat::Never,
+    ),
+    (24, 840, 930, "Fix the gate antenna", "", "Bring the 868 MHz whip", Repeat::Never),
+    (26, 540, 900, "Ridge walk", "", "Meet at the pier", Repeat::Never),
+    (29, 900, 960, "Return the rope", "", "", Repeat::Never),
+];
+
+/// Given, family, company, mobile, email, mesh, notes, chat, heard.
+type Person = (&'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str);
+type Known = (Person, Option<u32>, Option<(u32, u8)>);
+const PEOPLE: [Known; 12] = [
+    (("Jonas", "Amsel", "", "+49 555 0142", "", "", ""), None, None),
+    (("Sam", "Bright", "", "+44 555 0127", "", "5c70 1e88 d2a4", ""), Some(1), Some((2, 2))),
+    (("", "", "Café Lindqvist", "+46 555 0118", "", "", ""), None, None),
+    (("Marina", "Costa", "", "", "marina@example.org", "", ""), Some(5), None),
+    (
+        (
+            "Priya",
+            "Devi",
+            "Lindqvist Instruments",
+            "+44 555 0163",
+            "priya@example.org",
+            "a41f 09c2 77be",
+            "Has the spare 18650s.",
+        ),
+        Some(2),
+        Some((6, 2)),
+    ),
+    (("Hut warden", "", "", "+47 555 0177", "", "", ""), None, None),
+    (("Chidi", "Okafor", "", "+44 555 0190", "", "", ""), Some(4), None),
+    (("Ridge Repeater", "", "4.2 km", "", "", "", ""), None, Some((1, 0))),
+    (("Yui", "Tanaka", "", "", "yui@example.net", "", ""), None, None),
+    (("Ada", "Verne", "", "+33 555 0111", "", "", ""), None, None),
+    (("Workshop", "", "", "+44 555 0104", "", "", ""), None, None),
+    (("Leo", "Young", "", "", "leo@example.org", "", ""), None, None),
+];
+
+/// Title, day in December, priority, done.
+const TO_DO: [(&str, i32, u8, bool); 8] = [
+    ("Charge the head torch", 24, 1, false),
+    ("Reply to Marina", 24, 2, false),
+    ("Order SMA adapters", 23, 2, true),
+    ("Renew library card", 21, 1, false),
+    ("Update repeater firmware", 28, 2, false),
+    ("Map: download the ridge", 28, 3, false),
+    ("Clean the bike chain", 0, 3, false),
+    ("Back up the card", 23, 3, true),
+];
+
+const CATEGORIES: [&[&str]; 3] = [&["Home", "Work"], &["Friends", "Family", "Work"], &["Home", "Workshop"]];
+
+impl Pim {
+    pub fn new() -> Self {
+        let mut p = Self {
+            events: [None; EVENTS],
+            contacts: [None; CONTACTS],
+            tasks: [None; TASKS],
+            look_up: Str::new(),
+            shown: [None; 3],
+            show_done: true,
+        };
+        for (slot, (day, from, to, title, place, notes, repeat)) in p.events.iter_mut().zip(STORY) {
+            let alarm = (title == "Lunch with Priya").then_some(15);
+            let times = Times { day: TODAY - 24 + day, from, to, all_day: false, repeat, alarm };
+            let (title, place, notes) = (title.into(), place.into(), notes.into());
+            *slot = Some(EventRecord { title, place, notes, times, trashed: false });
+        }
+        for (slot, (n, chat, heard)) in p.contacts.iter_mut().zip(PEOPLE) {
+            let friend = n.1 == "Devi" || n.1 == "Bright";
+            let birthday = (n.1 == "Devi").then_some((3, 3));
+            *slot = Some(ContactRecord {
+                given: n.0.into(),
+                family: n.1.into(),
+                company: n.2.into(),
+                mobile: n.3.into(),
+                email: n.4.into(),
+                mesh: n.5.into(),
+                notes: n.6.into(),
+                more: Contact {
+                    chat,
+                    heard,
+                    birthday,
+                    star: friend,
+                    category: friend.then_some(0),
+                    ..Contact::default()
+                },
+                trashed: false,
+            });
+        }
+        for (slot, (title, day, priority, done)) in p.tasks.iter_mut().zip(TO_DO) {
+            let due = (day > 0).then_some(TODAY - 24 + day);
+            let reply = title == "Reply to Marina";
+            let notes = if reply { "Say yes to the photos, and ask for the big ones." } else { "" };
+            let category = reply.then_some(0);
+            let task = Task { due, priority, done, category, ..Task::default() };
+            *slot = Some(TaskRecord { title: title.into(), notes: notes.into(), task, trashed: false });
+        }
+        p
+    }
+
+    fn event_mut(&mut self, id: u32) -> Option<&mut EventRecord> {
+        self.events.get_mut(id as usize)?.as_mut()
+    }
+    fn contact_mut(&mut self, id: u32) -> Option<&mut ContactRecord> {
+        self.contacts.get_mut(id as usize)?.as_mut()
+    }
+    fn task_mut(&mut self, id: u32) -> Option<&mut TaskRecord> {
+        self.tasks.get_mut(id as usize)?.as_mut()
+    }
+
+    fn on(&self, day: Day) -> impl Iterator<Item = (usize, &EventRecord)> {
+        let all = self.events.iter().enumerate().filter_map(|(i, e)| Some((i, e.as_ref()?)));
+        all.filter(move |(_, e)| !e.trashed && e.is_on(day))
+    }
+
+    /// The `i`th by name of those that fit the look-up.
+    fn nth_contact(&self, i: usize) -> Option<(usize, &ContactRecord)> {
+        let fits = |c: &&ContactRecord| {
+            let shown = self.shown[Record::Contact as usize];
+            !c.trashed && shown.is_none_or(|k| c.more.category == Some(k)) && starts(&c.sort_name(), &self.look_up)
+        };
+        let all = || self.contacts.iter().enumerate().filter_map(|(i, c)| Some((i, c.as_ref().filter(fits)?)));
+        let rank = |(k, c): (usize, &ContactRecord)| {
+            all().filter(|(j, d)| (d.sort_name().as_str(), *j) < (c.sort_name().as_str(), k)).count()
+        };
+        all().find(|c| rank(*c) == i)
+    }
+
+    fn shown_tasks(&self) -> impl Iterator<Item = (usize, &TaskRecord)> {
+        let shown = self.shown[Record::Task as usize];
+        let all = self.tasks.iter().enumerate().filter_map(|(i, t)| Some((i, t.as_ref()?)));
+        all.filter(move |(_, t)| {
+            !t.trashed && (self.show_done || !t.task.done) && shown.is_none_or(|k| t.task.category == Some(k))
+        })
+    }
+}
+
+/// Whether a word of `text` starts with `what`, without regard to case.
+pub(super) fn starts(text: &str, what: &str) -> bool {
+    what.is_empty()
+        || text.split([' ', ',']).any(|w| {
+            let mut w = w.chars().flat_map(char::to_lowercase);
+            what.chars().flat_map(char::to_lowercase).all(|c| w.next() == Some(c))
+        })
+}
+
+fn free<T>(all: &mut [Option<T>], new: T) -> u32 {
+    let i = all.iter().position(Option::is_none).unwrap_or(all.len() - 1);
+    all[i] = Some(new);
+    i as u32
+}
+
+impl Records for Fake {
+    fn add(&mut self, what: Record, at: Moment) -> u32 {
+        let p = &mut self.pim;
+        match what {
+            Record::Event => {
+                let times = Times { day: at.day, from: at.minute, to: at.minute + 60, ..Times::default() };
+                free(&mut p.events, EventRecord { times, ..EventRecord::default() })
+            }
+            Record::Contact => free(&mut p.contacts, ContactRecord::default()),
+            Record::Task => free(&mut p.tasks, TaskRecord::default()),
+        }
+    }
+    fn trash(&mut self, what: Record, id: u32) {
+        self.pim.set_trashed(what, id, true);
+    }
+    fn restore(&mut self, what: Record, id: u32) {
+        self.pim.set_trashed(what, id, false);
+    }
+    fn text(&mut self, f: Field, id: u32) -> Option<&mut dyn TextBuf> {
+        let p = &mut self.pim;
+        Some(match f {
+            Field::EventTitle => &mut p.event_mut(id)?.title,
+            Field::EventPlace => &mut p.event_mut(id)?.place,
+            Field::EventNotes => &mut p.event_mut(id)?.notes,
+            Field::TaskTitle => &mut p.task_mut(id)?.title,
+            Field::TaskNotes => &mut p.task_mut(id)?.notes,
+            Field::Given => &mut p.contact_mut(id)?.given,
+            Field::Family => &mut p.contact_mut(id)?.family,
+            Field::Company => &mut p.contact_mut(id)?.company,
+            Field::Mobile => &mut p.contact_mut(id)?.mobile,
+            Field::Email => &mut p.contact_mut(id)?.email,
+            Field::Mesh => &mut p.contact_mut(id)?.mesh,
+            Field::ContactNotes => &mut p.contact_mut(id)?.notes,
+        })
+    }
+    fn category(&self, what: Record, i: usize) -> Option<Str<24>> {
+        CATEGORIES[what as usize].get(i).map(|c| (*c).into())
+    }
+    fn show_category(&mut self, what: Record, i: Option<u8>) {
+        self.pim.shown[what as usize] = i;
+    }
+    fn shown_category(&self, what: Record) -> Option<u8> {
+        self.pim.shown[what as usize]
+    }
+}
+
+impl Pim {
+    fn set_trashed(&mut self, what: Record, id: u32, yes: bool) {
+        let place = match what {
+            Record::Event => self.event_mut(id).map(|e| &mut e.trashed),
+            Record::Contact => self.contact_mut(id).map(|c| &mut c.trashed),
+            Record::Task => self.task_mut(id).map(|t| &mut t.trashed),
+        };
+        if let Some(t) = place {
+            *t = yes;
+        }
+    }
+}
+
+impl Agenda for Fake {
+    fn event(&self, day: Day, i: usize) -> Option<Event> {
+        let from = |(k, e): &(usize, &EventRecord)| (e.times.from, *k);
+        let rank = |x: &(usize, &EventRecord)| self.pim.on(day).filter(|y| from(y) < from(x)).count();
+        let (id, e) = self.pim.on(day).find(|x| rank(x) == i)?;
+        Some(Event {
+            id: id as u32,
+            title: e.title,
+            place: e.place.as_str().into(),
+            note: e.notes.as_str().into(),
+            from: e.times.from,
+            to: e.times.to,
+        })
+    }
+    fn parts(&self, day: Day) -> u8 {
+        let taken = |a: u16, b: u16| self.pim.on(day).any(|(_, e)| e.times.from < b && e.times.to > a);
+        u8::from(taken(0, 720)) | u8::from(taken(720, 1020)) << 1 | u8::from(taken(1020, 1440)) << 2
+    }
+    fn next_busy(&self, day: Day) -> Option<Day> {
+        (day..day.saturating_add(400)).find(|d| self.pim.on(*d).next().is_some())
+    }
+    fn times(&self, id: u32) -> Option<Times> {
+        Some(self.pim.events.get(id as usize)?.as_ref()?.times)
+    }
+    fn set_times(&mut self, id: u32, t: Times) {
+        if let Some(e) = self.pim.event_mut(id) {
+            e.times = t;
+        }
+    }
+    fn alarm(&self) -> Option<Alarm> {
+        Some(Alarm {
+            at: self.alarm,
+            title: "Ridge walk".into(),
+            note: "Meet at the pier".into(),
+            more: text!("{} %  ·  −1 °C at the hut, 06:40", self.battery.percent),
+        })
+    }
+    fn snooze(&mut self, minutes: u16) {
+        self.snoozed = minutes;
+    }
+    fn stop_alarm(&mut self) {
+        self.snoozed = 0;
+    }
+}
+
+impl Contacts for Fake {
+    fn look_up(&mut self, what: &str) {
+        self.pim.look_up = what.into();
+    }
+    fn contacts(&self) -> usize {
+        (0..CONTACTS).take_while(|i| self.pim.nth_contact(*i).is_some()).count()
+    }
+    fn contact_row(&self, i: usize) -> Option<ContactRow> {
+        let (id, c) = self.pim.nth_contact(i)?;
+        let reach = [c.mobile.as_str(), c.email.as_str(), if c.more.heard.is_some() { c.company.as_str() } else { "" }];
+        let reach = if c.mesh.is_empty() { reach.into_iter().find(|r| !r.is_empty()).unwrap_or("–") } else { "" };
+        Some(ContactRow { id: id as u32, name: c.sort_name(), reach: reach.into() })
+    }
+    fn contact(&self, id: u32) -> Option<Contact> {
+        let c = self.pim.contacts.get(id as usize)?.as_ref()?;
+        let name = match (c.given.is_empty(), c.family.is_empty()) {
+            (false, false) => text!("{} {}", c.given, c.family),
+            _ => c.sort_name(),
+        };
+        Some(Contact { name, ..c.more })
+    }
+    fn set_contact(&mut self, id: u32, new: &Contact) {
+        if let Some(c) = self.pim.contact_mut(id) {
+            c.more = *new;
+        }
+    }
+}
+
+impl Tasks for Fake {
+    fn tasks(&self) -> usize {
+        self.pim.shown_tasks().count()
+    }
+    fn task_row(&self, i: usize) -> Option<Task> {
+        self.task(self.pim.shown_tasks().nth(i)?.0 as u32)
+    }
+    fn task(&self, id: u32) -> Option<Task> {
+        let t = self.pim.tasks.get(id as usize)?.as_ref()?;
+        Some(Task { id, title: t.title.as_str().into(), ..t.task })
+    }
+    fn set_task(&mut self, id: u32, new: &Task) {
+        if let Some(t) = self.pim.task_mut(id) {
+            t.task = *new;
+        }
+    }
+    fn show_done(&mut self, show: bool) {
+        self.pim.show_done = show;
+    }
+    fn shows_done(&self) -> bool {
+        self.pim.show_done
+    }
+}

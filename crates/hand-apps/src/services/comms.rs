@@ -1,0 +1,169 @@
+//! Messages, the mesh and the telephone. The words are those of
+//! `hand-meshcore`'s model, so that its data only needs to be handed over.
+
+use super::Moment;
+use hand_ui::{Str, TextBuf};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Net {
+    #[default]
+    MeshCore,
+    Reticulum,
+    Sms,
+}
+
+/// A line in the inbox.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Chat {
+    pub id: u32,
+    pub net: Net,
+    pub name: Str<32>,
+    /// Who wrote the last message: empty for the person the chat is with.
+    pub author: Str<32>,
+    pub mine: bool,
+    /// The start of the last message.
+    pub text: Str<64>,
+    pub at: Moment,
+    pub unread: u32,
+    /// The channel behind it, for its details.
+    pub channel: Option<u32>,
+}
+
+/// What became of a message of our own.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Delivery {
+    Waiting,
+    Sent,
+    /// Passed on, by this repeater if known.
+    Relayed(Str<32>),
+    Delivered,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Line {
+    /// Empty in a chat between two.
+    pub author: Str<32>,
+    pub text: Str<240>,
+    pub at: Moment,
+    pub hops: Option<u8>,
+    /// Signal in dBm, if heard without a repeater or measured by the last one.
+    pub dbm: Option<i16>,
+    /// `Some` for messages of our own.
+    pub delivery: Option<Delivery>,
+}
+
+pub trait Messages {
+    fn unread(&self) -> u32;
+    /// Who wrote the unread messages.
+    fn unread_from(&self) -> Str<48>;
+    fn chats(&self) -> usize;
+    fn chat_row(&self, i: usize) -> Option<Chat>;
+    fn chat(&self, id: u32) -> Option<Chat>;
+    /// Message `back` before the last one.
+    fn message(&self, chat: u32, back: usize) -> Option<Line>;
+    /// The text being written; it waits in the chat until it is sent.
+    fn draft(&mut self, chat: u32) -> Option<&mut dyn TextBuf>;
+    /// Bytes that one message may have.
+    fn limit(&self, chat: u32) -> usize;
+    fn send(&mut self, chat: u32);
+    fn send_position(&mut self, chat: u32);
+    fn mark_read(&mut self, chat: u32);
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum NodeKind {
+    #[default]
+    Person,
+    Repeater,
+    Room,
+    Sensor,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Node {
+    pub name: Str<32>,
+    pub kind: NodeKind,
+    /// Metres, and degrees from north.
+    pub away: Option<(u32, u16)>,
+    /// Minutes since it was heard.
+    pub heard: u32,
+    /// 1 to 4.
+    pub bars: u8,
+    pub chat: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Channel {
+    pub id: u32,
+    pub name: Str<32>,
+    pub net: Net,
+    /// The key is widely known.
+    pub public: bool,
+    /// People we gave the key to.
+    pub people: u16,
+    pub key_bits: u16,
+    pub heard: Option<Moment>,
+    /// An index into `Strings::notify`.
+    pub notify: u8,
+    pub share_position: bool,
+    pub chat: u32,
+}
+
+pub trait MeshNet {
+    fn nodes(&self) -> usize;
+    /// By the time they were last heard.
+    fn node(&self, i: usize) -> Option<Node>;
+    fn channels(&self) -> usize;
+    fn channel(&self, i: usize) -> Option<Channel>;
+    fn channel_by_id(&self, id: u32) -> Option<Channel>;
+    fn set_channel(&mut self, id: u32, notify: u8, share_position: bool);
+    fn new_key(&mut self, id: u32);
+    fn leave(&mut self, id: u32);
+    /// Asks which way messages go to this node.
+    fn trace(&mut self, i: usize);
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CallKind {
+    #[default]
+    Out,
+    In,
+    Missed,
+}
+
+/// A past call.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PastCall {
+    /// The name, else the number.
+    pub who: Str<32>,
+    pub number: Str<24>,
+    pub kind: CallKind,
+    pub minutes: u16,
+    pub at: Moment,
+}
+
+/// The present call.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Call {
+    pub who: Str<32>,
+    pub number: Str<24>,
+    /// `None` while it rings.
+    pub seconds: Option<u32>,
+    pub muted: bool,
+    pub speaker: bool,
+}
+
+pub trait Phone {
+    fn call(&self) -> Option<Call>;
+    fn dial(&mut self, number: &str);
+    fn hang_up(&mut self);
+    fn set_call(&mut self, muted: bool, speaker: bool);
+    /// A tone while a call lasts.
+    fn tone(&mut self, key: char);
+    fn past_calls(&self) -> usize;
+    fn past_call(&self, i: usize) -> Option<PastCall>;
+    /// Whose number this is; empty if unknown.
+    fn whose(&self, number: &str) -> Str<48>;
+}

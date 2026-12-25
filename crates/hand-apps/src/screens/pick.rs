@@ -1,0 +1,262 @@
+//! Sheets that answer with a day (`22b`) or a time (`22c`).
+
+use crate::screen::{Cx, Nav, Reply, Screen};
+use crate::services::{DateTime, Day, Moment, Pref, day_number, weekday};
+use crate::strings::clock;
+use hand_ui::font::{SMALL, SMALL_BOLD, UI, UI_BOLD};
+use hand_ui::{Button, Dialog, Edit, Ink, Key, Rect, Str, Ui, draw_check, icons, text};
+
+/// The first of a month, `by` months from the one that `day` is in.
+pub fn month_start(day: Day, by: i32) -> Day {
+    let t = DateTime::at(Moment { day, minute: 0 });
+    let months = i32::from(t.year) * 12 + i32::from(t.month) - 1 + by;
+    day_number(months.div_euclid(12), (months.rem_euclid(12) + 1) as u8, 1)
+}
+
+/// The same day of another month, or its last.
+pub fn month_away(day: Day, by: i32) -> Day {
+    let in_month = day - month_start(day, 0);
+    (month_start(day, by) + in_month).min(month_start(day, by + 1) - 1)
+}
+
+/// Columns between the week's first day and the month's first.
+pub fn lead(cx: &Cx<'_>, first: Day) -> i32 {
+    let sunday = cx.sys.pref(Pref::WeekStart) != 0;
+    (i32::from(weekday(first)) + i32::from(sunday)) % 7
+}
+
+/// The letters over the columns.
+pub fn week_letters(cx: &Cx<'_>) -> [&'static str; 7] {
+    let mut l = cx.s.weekday_letters;
+    if cx.sys.pref(Pref::WeekStart) != 0 {
+        l.rotate_right(1);
+    }
+    l
+}
+
+/// Moves a day by the arrow keys: true when one was used.
+pub fn walk(ui: &mut Ui<'_>, day: &mut Day) -> bool {
+    for (k, by) in [(Key::Left, -1), (Key::Right, 1), (Key::Up, -7), (Key::Down, 7)] {
+        if ui.key(k) {
+            *day = day.saturating_add(by);
+            return true;
+        }
+    }
+    false
+}
+
+/// Argument: the day to start from.
+#[derive(Default)]
+pub struct PickDay {
+    day: Day,
+}
+
+impl Screen for PickDay {
+    fn open(&mut self, _: &mut Cx<'_>, arg: u32) {
+        // Within the years that a date can have.
+        self.day = arg.cast_signed().clamp(0, 200_000);
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        // The arrows walk through the days, not to the buttons.
+        walk(ui, &mut self.day);
+        let d = Dialog { head: s.choose_day, room: 156, ..Dialog::default() };
+        let buttons = [Button::new(s.today), Button::new(s.cancel), Button::new(s.use_day).enter()];
+        let used = ui.dialog(&d, &buttons, |ui, r| {
+            for (im, x, by) in [(&icons::BACK, r.x + 12, -1), (&icons::FORWARD, r.right() - 28, 1)] {
+                ui.c.image(x, r.y - 4, im, Ink::Black);
+                if ui.touched(Rect::new(x - 9, r.y - 10, 34, 26)).clicked {
+                    self.day = month_away(self.day, by);
+                }
+            }
+            let first = month_start(self.day, 0);
+            let name = s.month(&DateTime::at(Moment { day: first, minute: 0 }));
+            ui.c.text_centre(r.x + r.w / 2, r.y, &name, &UI_BOLD, Ink::Black);
+            for (i, l) in week_letters(cx).iter().enumerate() {
+                ui.c.text_centre(r.x + 24 + i as i32 * 28, r.y + 18, l, &SMALL_BOLD, Ink::Black);
+            }
+            let lead = lead(cx, first);
+            for i in 0..month_start(first, 1) - first {
+                let (x, y) = (r.x + 10 + (lead + i) % 7 * 28, r.y + 30 + (lead + i) / 7 * 20);
+                if ui.touched(Rect::new(x, y - 1, 28, 20)).clicked {
+                    self.day = first + i;
+                }
+                let on = first + i == self.day;
+                if on {
+                    ui.c.round(Rect::new(x + 2, y, 24, 18), 4, Ink::Black);
+                }
+                let (font, ink) = if on { (&UI_BOLD, Ink::White) } else { (&UI, Ink::Black) };
+                ui.c.text_centre(x + 14, y + 5, &text!("{}", i + 1) as &Str<4>, font, ink);
+            }
+        });
+        match used {
+            Some(0) => self.day = cx.sys.now().moment().day,
+            Some(1) => return Nav::Back,
+            Some(_) => return Nav::Reply(Reply::Day(self.day)),
+            None if ui.key(Key::Backspace) => return Nav::Back,
+            None => {}
+        }
+        Nav::Stay
+    }
+
+    fn is_sheet(&self) -> bool {
+        true
+    }
+}
+
+const ONE: u32 = 1 << 23;
+const ALL_DAY: u32 = 1 << 22;
+
+/// The argument of [`PickTime`] for a single time.
+pub fn one_time(minute: u16) -> u32 {
+    ONE | u32::from(minute)
+}
+
+/// The same for a start and an end.
+pub fn time_range(from: u16, to: u16, all_day: bool) -> u32 {
+    u32::from(from) | u32::from(to) << 11 | if all_day { ALL_DAY } else { 0 }
+}
+
+/// Reads "9", "930", "9:30", "21.05" as minutes since midnight.
+fn read_time(s: &str) -> Option<u16> {
+    let mut digits: Str<4> = Str::new();
+    let mut colon = None;
+    for c in s.trim().chars() {
+        match c {
+            '0'..='9' if digits.len() < 4 => digits.push(c),
+            ':' | '.' | ',' if colon.is_none() && !digits.is_empty() => colon = Some(digits.len()),
+            _ => return None,
+        }
+    }
+    let split = colon.unwrap_or(if digits.len() <= 2 { digits.len() } else { digits.len() - 2 });
+    let (h, m) = digits.split_at_checked(split)?;
+    let m = if m.is_empty() { 0 } else { m.parse::<u16>().ok()? };
+    let h: u16 = h.parse().ok()?;
+    ((h < 24 && m < 60) || (h, m) == (24, 0)).then_some(h * 60 + m)
+}
+
+/// From the first to the second. An end before the start is on the next day.
+fn length(times: [Option<u16>; 2]) -> u16 {
+    let [Some(a), Some(b)] = times else { return 0 };
+    (b + 1440 - a) % 1440
+}
+
+/// Argument: from [`one_time`] or [`time_range`].
+#[derive(Default)]
+pub struct PickTime {
+    one: bool,
+    all_day: bool,
+    /// Minutes between the two: the end follows the start.
+    long: u16,
+    text: [Str<8>; 2],
+    edit: [Edit; 2],
+}
+
+impl Screen for PickTime {
+    fn open(&mut self, _: &mut Cx<'_>, arg: u32) {
+        (self.one, self.all_day) = (arg & ONE != 0, arg & ALL_DAY != 0);
+        for (i, t) in self.text.iter_mut().enumerate() {
+            *t = clock((arg >> (11 * i) & 0x7FF) as u16 % 1440);
+            self.edit[i].select_all(t);
+        }
+        self.long = length(self.text.map(|t| read_time(&t)));
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        let times = [read_time(&self.text[0]), read_time(&self.text[1])];
+        let d = Dialog { head: s.time_word, room: if self.one { 24 } else { 84 }, ..Dialog::default() };
+        let used = ui.dialog(&d, &[Button::new(s.cancel), Button::new(s.use_day).enter()], |ui, r| {
+            for (i, name) in [s.from, s.to].iter().enumerate().take(if self.one { 1 } else { 2 }) {
+                let y = r.y + i as i32 * 32;
+                ui.c.text(r.x + 14, y + 6, if self.one { s.time_word } else { name }, &UI_BOLD, Ink::Black);
+                if i == 0 {
+                    ui.autofocus();
+                }
+                let field = Rect::new(r.x + 70, y - 2, 72, 26);
+                if !ui.number_field(field, &mut self.edit[i], &mut self.text[i], "") {
+                    continue;
+                }
+                match (i, read_time(&self.text[0])) {
+                    (0, Some(from)) => {
+                        self.text[1] = clock((from + self.long) % 1440);
+                        self.edit[1].select_all(&self.text[1]);
+                    }
+                    (0, None) => {}
+                    (_, from) => self.long = length([from, read_time(&self.text[1])]),
+                }
+            }
+            if self.one {
+                return;
+            }
+            if let [Some(_), Some(_)] = times {
+                let long = length(times);
+                ui.c.text_right(r.right() - 14, r.y + 7, &s.duration(long.into()), &SMALL, Ink::Black);
+            }
+            let hit = ui.target(Rect::new(r.x + 12, r.y + 60, 100, 21));
+            draw_check(&mut ui.c, r.x + 14, r.y + 64, self.all_day, Ink::Black);
+            ui.c.text(r.x + 36, r.y + 66, s.all_day, &UI, Ink::Black);
+            if hit.focused && ui.focus_shown() {
+                ui.c.round_frame(Rect::new(r.x + 10, r.y + 60, 84, 21), 4, 1, Ink::Black);
+            }
+            if hit.clicked || (hit.focused && ui.key(Key::Char(' '))) {
+                self.all_day = !self.all_day;
+            }
+        });
+        match (used, times) {
+            (Some(1), [Some(from), to]) if self.one || to.is_some() => {
+                Nav::Reply(Reply::Time { from, to: to.unwrap_or(from), all_day: self.all_day })
+            }
+            (Some(1), _) => {
+                cx.toast(s.bad_time);
+                Nav::Stay
+            }
+            (Some(_), _) => Nav::Back,
+            (None, _) if ui.key(Key::Backspace) => Nav::Back,
+            _ => Nav::Stay,
+        }
+    }
+
+    fn is_sheet(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_are_read_as_they_are_typed() {
+        let t = |h: u16, m: u16| Some(h * 60 + m);
+        for (s, want) in [
+            ("9", t(9, 0)),
+            ("930", t(9, 30)),
+            ("0930", t(9, 30)),
+            ("9:30", t(9, 30)),
+            ("21.05", t(21, 5)),
+            ("9:5", t(9, 5)),
+            ("24", t(24, 0)),
+            ("2400", t(24, 0)),
+            ("2401", None),
+            ("25", None),
+            ("960", None),
+            (":30", None),
+            ("", None),
+            ("12345", None),
+            ("9-30", None),
+        ] {
+            assert_eq!(read_time(s), want, "{s}");
+        }
+    }
+
+    #[test]
+    fn a_month_away_stays_in_the_month() {
+        let d = |y, m, d| day_number(y, m, d);
+        assert_eq!(month_away(d(2027, 1, 31), 1), d(2027, 2, 28));
+        assert_eq!(month_away(d(2028, 3, 31), -1), d(2028, 2, 29));
+        assert_eq!(month_away(d(2026, 12, 24), 1), d(2027, 1, 24));
+        assert_eq!(month_start(d(2026, 1, 9), -1), d(2025, 12, 1));
+    }
+}

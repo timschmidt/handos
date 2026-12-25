@@ -1,7 +1,6 @@
 //! `18-alarm`: any key snoozes; Stop needs a tap or S.
 
 use crate::screen::{Cx, Nav, Screen};
-use crate::strings::clock;
 use hand_ui::font::{HEAD, NUM84, SMALL, UI, UI_BOLD};
 use hand_ui::{Ink, Input, Key, Rect, SCREEN, Str, Ui, icons, text};
 
@@ -17,7 +16,7 @@ impl Screen for Alarm {
         let c = &mut ui.c;
         c.fill(SCREEN, Ink::Black);
         c.image(88, 26, &icons::BELL_64, Ink::White);
-        c.text_centre(120, 104, &clock(a.at.minutes() as u16), &NUM84, Ink::White);
+        c.text_centre(120, 104, &cx.figures(a.at.minutes() as u16), &NUM84, Ink::White);
         c.text_centre(120, 180, &a.title, &HEAD, Ink::White);
         let sep = if a.note.is_empty() { "" } else { " · " };
         c.text_centre(120, 204, &text!("{}{sep}{}", s.short_date(&a.at), a.note) as &Str<80>, &UI, Ink::White);

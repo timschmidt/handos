@@ -12,6 +12,8 @@ workspace = true
 
 [dependencies]
 hand-ui = { path = "../hand-ui" }
+# Sine and logarithm for the calculator: `core` has none.
+libm = "0.2"
 
 [dev-dependencies]
 png = "0.18"

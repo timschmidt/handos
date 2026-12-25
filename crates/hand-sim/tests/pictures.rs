@@ -26,7 +26,6 @@ fn a_saved_picture_holds_the_frame() {
 fn a_script_reaches_the_same_screen_as_the_scene() {
     let mut a = Stage::new();
     script::run(&mut a, "open wifi; tap 80 205; type cold-boots-7", 1).unwrap();
-    a.sys.unread = 0;
     let mut b = Stage::new();
     assert!(b.play("17-wifi"));
     assert!(a.frame() == b.frame());

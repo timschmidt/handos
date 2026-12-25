@@ -6,12 +6,12 @@ Open `index.html` for every screen with its note. This file holds the rules behi
 
 ![Four screens on the device](sheets/device.png)
 
-All names, places, numbers, keys and codes in the screens are invented. The screens are drawings; no firmware produced them, and none has been checked on the panel yet.
+All names, places, numbers, keys and codes in the screens are invented. `tools/story.py` holds what the screens have in common, so that they agree: it is Thursday 24 December 2026, 10:41, on an audio model with three unread messages, mesh and Wi-Fi on. Where a screen shows another state, its note says so.
 
 ## What is here
 
-- `tokens.toml`: sizes, fills and timings. The generator reads it; the firmware's `hand-ui` crate is to read the same file.
-- `screens/`: 52 screens at native size, plus `index.json` with their notes. They become the first golden images of the firmware tests.
+- `tokens.toml`: sizes, fills and timings. The generator and the firmware's `hand-ui` crate both read it.
+- `screens/`: 85 screens at native size, plus `index.json` with their notes. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
 - `sheets/`: overview, components, type and fills, icons, keyboard, navigation, device view.
 - `icons/`: 25 app icons (32 px), 35 action icons (16 px), 15 status icons (12 px). App and action icons are SVG and 1-bit PNG.
 - `logo/`: the mark as SVG, a simplified small mark, and PNGs from 16 to 512 px.
@@ -37,7 +37,14 @@ From top to bottom:
 
 Side margin is 8 px. Rows are separated by dotted lines, sections by a solid line. Rows carry one or two lines of text; the second is always the small face.
 
-Touch targets are at least 34 px (6.7 mm) both ways. Smaller controls such as checkboxes sit in a row that is itself the target. The scientific calculator keys are the one exception, at 44 × 22 px: the physical keys do that work.
+The status shows, from the clock outwards: unread messages, what records now (track, sound), USB, the cellular signal, GPS, mesh, Wi-Fi, Bluetooth, silent. An icon means "on" or "waiting for you", never "exists".
+
+Free-standing controls have touch targets of at least 34 px (6.7 mm) both ways. Smaller controls such as checkboxes sit in a row that is itself the target. The named exceptions:
+
+- **Menu items**, 24 px high and as wide as the menu. A finger that is a little off drags to the right one before it lifts.
+- **The title bar**, 22 px and 6 px of slop below. Its targets are wide and end at the screen's edge.
+- **Compact rows**, 24 px, for lists that are used with keys first.
+- **Calculator keys**, 44 × 22 px: the physical keys do that work.
 
 ## Type
 
@@ -55,7 +62,8 @@ DejaVu, Fira Sans (SIL OFL) and Spleen allow embedding; their licence texts ship
 
 ## Black, white and fills
 
-- Black means focus, pressed or on. One screen has one focused thing.
+- Black means focus, pressed or on. **List rows, tiles, tabs and menu items are filled when they have the focus. Buttons get a second outline instead,** because a black button already means pressed or on. One screen has one focused thing.
+- The focus is drawn while keys are in use and hidden after a touch. The next key shows it again.
 - Five fills: `p12` parks and weekends, `p25` water and chart areas, `p50` scrim and disabled, `hatch` buildings and busy time, `lines` an area being fetched. Text never sits directly on a fill; map labels clear a patch behind them.
 - Disabled means `p50` over the ink. A disabled item explains itself when tapped ("No SIM"), it never just does nothing.
 - The panel's four grey levels are for pictures only. Their result depends on what was on screen before, so no meaning may rest on them.
@@ -81,8 +89,9 @@ An open hand whose fingers rise like signal bars, with one white pixel in the pa
 - **Checkbox** for several of many, **radio** for one of a few, **switch** for something that acts at once.
 - **Slider**: arrows move it by a tenth, a tap jumps, a drag follows.
 - **Dialog**: one question, at most three buttons, the safe one focused. A tap outside does nothing.
-- **Menu**: drops from the title tab, eight items at most in up to three groups, each with its letter.
-- **Banner**: top 44 px, five seconds. A tap opens the item, a swipe up dismisses it. Never takes key presses.
+- **Menu**: drops from the title tab, eight items at most in up to three groups, each with its letter. The list of a pop-up trigger is the same sheet above the command bar, with a tick at the present choice.
+- **Text menu**: a hold on a text selects the word; dragging on extends it. Lifting the finger offers Copy, Cut, Paste, Select all and Undo.
+- **Banner**: top 44 px, five seconds. A tap opens the item, a swipe up dismisses it. Never takes key presses. While a menu, a question or a sheet is open the banner waits. Alarms do not wait: they close whatever is open.
 - **Toast**: one line above the command bar, 2.5 seconds, with Undo when there is something to undo.
 - **Empty, missing, failed**: one picture, one sentence of cause, one action (see `19-no-card`).
 - **Waiting**: under 300 ms show nothing; up to 3 s show "Working…" in the title tab; longer needs a progress bar and Cancel. There are no spinners.
@@ -93,10 +102,12 @@ An open hand whose fingers rise like signal bars, with one white pixel in the pa
 
 What a key does depends on what has the focus:
 
-- **Text focused:** letters type.
+- **Text focused:** letters type. `sym` with C, X, V, Z or A copies, cuts, pastes, undoes and selects all; no app menu uses these letters for something else.
 - **List focused:** letters start a look-up (contacts, launcher, notes, files) and the first match takes the focus.
 - **Anything else:** letters are shortcuts, and the menu shows them.
-- `alt` twice turns E S D F into arrows everywhere, including text. The title bar then shows an arrow sign.
+- `alt` twice keeps it on. Where a text has the focus, every key then types its small sign, so E S D F type 2 4 5 6. Everywhere else E S D F are arrows. The title bar shows which.
+- A modifier shows its sign in the title bar at once: that is the answer within 50 ms. `sym` then waits 250 ms for a letter before the menu opens.
+- Holding `⌫` repeats while a text has the focus. Anywhere else it goes Home; the press itself goes back one step first.
 - In the terminal, `mic` is Ctrl, `alt` `mic` is Esc, `sym` still opens the menu, and the strip has Esc, Tab, Ctrl and arrows.
 - In number fields, the digit keys type digits without `alt`.
 - Enter in a conversation makes a new line and shift-Enter sends. A setting swaps them.
@@ -108,6 +119,19 @@ What a key does depends on what has the focus:
 ![Navigation](sheets/navigation.png)
 
 Home, app, record: three levels, rarely four. Back always goes up one, and Home is always one key. An app reopens where it was left. Coming back from the lock screen returns to the same place.
+
+The launcher shows four rows of four. Further apps follow on more rows: arrows walk there, a swipe up shows them. A swipe to the side changes the category.
+
+The app switcher (hold the title tab) lists the last six apps without the present one, so that Hold, Enter goes back and forth between two.
+
+## Locks
+
+- Space leaves the lock screen, then the PIN is asked. Without a PIN, space is enough.
+- The PIN also opens the vault, private notes and the security settings, each on its own. All of them close when the screen locks; the vault and the notes also close after a time without use.
+- A new PIN is typed twice.
+- After three wrong ones the device waits, longer each time. The screen says how long.
+- A copied password leaves the clipboard after one minute.
+- The power menu works while the device is locked: switching it off gives nothing away.
 
 ## Movement on e-paper
 
@@ -123,7 +147,7 @@ The rules below use figures measured on the UC8253 driver. New content is visibl
 
 ## Light, sound, touch feedback
 
-Hardware differs by board revision, and the interface asks instead of assuming. The first board revision has a light sensor and no screen light; the later one has a screen light and no light sensor. Both have a keyboard light. A missing part removes its control; it is never shown greyed out.
+Hardware differs by board revision, and the interface asks instead of assuming. The first board revision has a light sensor and no screen light; the later one has a screen light and no light sensor. Both have a keyboard light. A missing part removes its control; it is never shown greyed out. Its app is absent from the launcher. Settings is the exception: it names the missing part ("Not fitted"), so that people can find out why.
 
 Key presses are silent. Haptics: one short tick for a completed hold, two for a message, a pattern for alarms. Sound exists only on the audio model, and through the modem on the 4G model.
 
@@ -133,22 +157,20 @@ Key presses are silent. Haptics: one short tick for a completed hold, two for a 
 - The screen reader from Orpheus speaks the focused item and the screen's summary on the audio model.
 - Nothing is told by blink, position or fill alone; there is always a word or a shape.
 - Sticky `shift`, `alt` and `sym` are the normal behaviour, so nothing needs two keys at once. Hold time is adjustable from 0.3 to 1.5 s.
-- Reduced motion: no slides, page-wise scrolling, 15 fps.
+- Less movement: no slides, 15 fps, and lists turn by a page when the finger lifts instead of following it.
 
 ## Words
 
-Plain, short, sentence case. Buttons are verbs. No exclamation marks, no "please", no "oops". Say what happened, then what to do: "No card. Saved areas live on the microSD card." Errors never show a code alone. Units have a space (4.2 km), times are 24-hour unless changed, dates put the weekday first. All text goes through the string table; layouts leave 30 % spare for translation.
+Plain, short, sentence case. Buttons are verbs. No exclamation marks, no "please", no "oops". Say what happened, then what to do: "No card. Saved areas live on the card." Errors never show a code alone. Units have a space (4.2 km), dates put the weekday first. Times are 24-hour unless changed; the other form is short, 1:05p, and large figures leave the letter out. Times are typed by 24 hours in both forms. All text goes through the string table; layouts leave 30 % spare for translation.
 
 ## Screens described but not drawn
 
 They use the parts above and get drawn when their app is built.
 
-- **App switcher**: six rows, icon, name, and where each app was left.
 - **Calendar week**: seven columns, busy time as `hatch` blocks, tap a block to open the day.
-- **Calendar agenda**: compact rows grouped by day; empty days are skipped.
 - **Mail**: the Messages list with sender and subject; reading uses the reader layout with a 12 px face.
 - **Mesh network**: a radio list of the installed networks, the frequency and one line on what each can reach. Changing it shows that the other network stops being heard.
-- **Sensors**: four tabs, Motion, Steps, Light, Radio. A line chart over 30 s, numbers above it.
 - **Shortcuts**: the menu letters of the current app over its scrim, from holding `sym` and pressing `?`.
 - **Sources of maps**: each source with address, licence line and whether it allows offline copies. The last is off until the owner turns it on.
-- **About**: versions, licences, board revision and the parts found.
+- **Licences** and **Hardware test**: opened from `93-about`.
+- **Level**: a bubble level, opened from `65-sensors`.

@@ -6,7 +6,7 @@ use crate::services::Part;
 use core::ops::Deref;
 use hand_ui::font::{SMALL, SMALL_BOLD};
 use hand_ui::tokens::layout::{LAUNCHER_CELL_H as CELL_H, LAUNCHER_CELL_W as CELL_W};
-use hand_ui::{Button, CONTENT, Dir, Image, Ink, Menu, Mode, Rect, Str, Ui, icons, text};
+use hand_ui::{Button, CONTENT, Dir, Image, Ink, Key, Menu, Mode, Rect, Str, Ui, draw_scrollbar, icons, text};
 
 /// An app: its picture, its category (an index into `Strings::categories`),
 /// its first screen if it is built, and the part it cannot do without.
@@ -22,25 +22,60 @@ const fn app(icon: &'static Image, category: usize, screen: Option<Id>, needs: O
 }
 
 /// In the order of `Strings::apps`.
-static APPS: [App; 17] = [
+static APPS: [App; 19] = [
     app(&icons::APP_CALENDAR, 1, Some(Id::Calendar), None),
-    app(&icons::APP_CONTACTS, 1, None, None),
-    app(&icons::APP_TASKS, 1, None, None),
+    app(&icons::APP_CONTACTS, 1, Some(Id::Contacts), None),
+    app(&icons::APP_TASKS, 1, Some(Id::Tasks), None),
     app(&icons::APP_NOTES, 1, Some(Id::Notes), None),
     app(&icons::APP_MESSAGES, 2, Some(Id::Messages), None),
-    app(&icons::APP_PHONE, 2, None, Some(Part::Modem)),
-    app(&icons::APP_PICTURES, 4, None, None),
+    app(&icons::APP_PHONE, 2, Some(Id::Phone), Some(Part::Modem)),
+    app(&icons::APP_PICTURES, 4, Some(Id::Pictures), None),
     app(&icons::APP_MAPS, 3, Some(Id::Maps), None),
     app(&icons::APP_TERMINAL, 3, Some(Id::Terminal), None),
-    app(&icons::APP_FILES, 3, None, None),
-    app(&icons::APP_MUSIC, 4, None, Some(Part::Audio)),
-    app(&icons::APP_RECORDER, 4, None, None),
-    app(&icons::APP_READER, 4, None, None),
-    app(&icons::APP_CALCULATOR, 3, None, None),
-    app(&icons::APP_CLOCK, 1, None, None),
-    app(&icons::APP_VAULT, 3, None, None),
+    app(&icons::APP_FILES, 3, Some(Id::Files), None),
+    app(&icons::APP_MUSIC, 4, Some(Id::Music), Some(Part::Audio)),
+    app(&icons::APP_RECORDER, 4, Some(Id::Recorder), None),
+    app(&icons::APP_READER, 4, Some(Id::Books), None),
+    app(&icons::APP_CALCULATOR, 3, Some(Id::Calculator), None),
+    app(&icons::APP_CLOCK, 1, Some(Id::Clock), None),
+    app(&icons::APP_VAULT, 3, Some(Id::Vault), None),
     app(&icons::APP_SETTINGS, 3, Some(Id::Settings), None),
+    app(&icons::APP_SCOPE, 3, Some(Id::Sensors), None),
+    // The place for hand-games: give it a screen in `screens!`.
+    app(&icons::APP_GAMES, 4, None, None),
 ];
+
+/// The app that a screen belongs to; none for the system's own.
+pub fn app_of(id: Id) -> Option<usize> {
+    #[allow(clippy::enum_glob_use)]
+    use Id::*;
+    let first = match id {
+        EventEdit => Calendar,
+        ContactCard | ContactEdit => Contacts,
+        TaskEdit => Tasks,
+        NoteEdit => Notes,
+        Conversation | Nodes | Channel => Messages,
+        InCall => Phone,
+        Picture => Pictures,
+        Library | Queue => Music,
+        Page => Books,
+        SettingsPage | Radios | Wifi | Power => Settings,
+        id => id,
+    };
+    APPS.iter().position(|a| a.screen == Some(first))
+}
+
+pub fn icon(app: usize) -> &'static Image {
+    APPS.get(app).map_or(&icons::APP_APPS, |a| a.icon)
+}
+
+/// The app's first screen.
+pub fn screen(app: usize) -> Option<Id> {
+    APPS.get(app).and_then(|a| a.screen)
+}
+
+/// Rows that fit.
+const ROWS: usize = 4;
 
 /// Letters typed one after the other look up a name.
 #[derive(Clone, Copy, Debug, Default)]
@@ -85,12 +120,15 @@ pub struct Launcher {
     category: usize,
     /// The app that had the focus, as an index into [`APPS`].
     last: usize,
+    /// The first row shown, and whether an app has the focus.
+    top: usize,
+    on_app: bool,
     look_up: LookUp,
 }
 
 impl Launcher {
-    fn shown(&self, cx: &Cx<'_>) -> [Option<usize>; 16] {
-        let mut out = [None; 16];
+    fn shown(&self, cx: &Cx<'_>) -> [Option<usize>; APPS.len()] {
+        let mut out = [None; APPS.len()];
         let fits =
             |a: &App| (self.category == 0 || a.category == self.category) && a.needs.is_none_or(|p| cx.sys.has(p));
         for (slot, (i, _)) in out.iter_mut().zip(APPS.iter().enumerate().filter(|(_, a)| fits(a))) {
@@ -101,7 +139,7 @@ impl Launcher {
 
     fn turn(&mut self, cx: &Cx<'_>, by: usize) {
         let n = cx.s.categories.len();
-        self.category = (self.category + by) % n;
+        (self.category, self.top) = ((self.category + by) % n, 0);
     }
 }
 
@@ -120,10 +158,34 @@ impl Screen for Launcher {
         let shown = self.shown(cx);
         let name = |i: usize| cx.s.apps.get(i).copied().unwrap_or("");
         let nth = |k: usize| shown.get(k).copied().flatten().map_or("", name);
-        let jump = ui.typed().and_then(|c| self.look_up.letter(c, ui.now, shown.len(), nth));
+        let mut jump = ui.typed().and_then(|c| self.look_up.letter(c, ui.now, shown.len(), nth));
+        // More apps than fit: rows scroll when an arrow leaves the last one.
+        let count = shown.iter().flatten().count();
+        let rows = count.div_ceil(4);
+        let at = shown.iter().position(|i| *i == Some(self.last)).unwrap_or(0);
+        if self.on_app && at / 4 + 1 < rows && ui.key(Key::Down) {
+            jump = Some((at + 4).min(count - 1));
+        } else if self.on_app && at >= 4 && ui.key(Key::Up) {
+            jump = Some(at - 4);
+        }
+        match ui.swipe(CONTENT) {
+            Some(Dir::Left) => self.turn(cx, 1),
+            Some(Dir::Right) => self.turn(cx, cx.s.categories.len() - 1),
+            Some(Dir::Up) => self.top += ROWS - 1,
+            Some(Dir::Down) => self.top = self.top.saturating_sub(ROWS - 1),
+            None => {}
+        }
+        if let Some(k) = jump {
+            self.top = self.top.clamp((k / 4 + 1).saturating_sub(ROWS), k / 4);
+        }
+        self.top = self.top.min(rows.saturating_sub(ROWS));
+        self.on_app = false;
         for (k, i) in shown.iter().flatten().enumerate() {
             let Some(app) = APPS.get(*i) else { continue };
-            let (x, y) = (k as i32 % 4 * CELL_W, CONTENT.y + k as i32 / 4 * CELL_H);
+            if !(self.top..self.top + ROWS).contains(&(k / 4)) {
+                continue;
+            }
+            let (x, y) = (k as i32 % 4 * CELL_W, CONTENT.y + (k / 4 - self.top) as i32 * CELL_H);
             let r = Rect::new(x, y, CELL_W, CELL_H);
             if *i == self.last || shown.iter().flatten().all(|i| *i != self.last) {
                 ui.autofocus();
@@ -133,7 +195,7 @@ impl Screen for Launcher {
                 ui.focus_here();
             }
             if hit.focused || jump == Some(k) {
-                self.last = *i;
+                (self.last, self.on_app) = (*i, true);
             }
             let ink = if hit.lit { Ink::White } else { Ink::Black };
             if hit.lit {
@@ -153,10 +215,8 @@ impl Screen for Launcher {
             }
         }
         ui.set_mode(Mode::List);
-        match ui.swipe(CONTENT) {
-            Some(Dir::Left) => self.turn(cx, 1),
-            Some(Dir::Right) => self.turn(cx, cx.s.categories.len() - 1),
-            _ => {}
+        if rows > ROWS {
+            draw_scrollbar(&mut ui.c, CONTENT, self.top as i32, ROWS as i32, rows as i32);
         }
         let mut bar = ui.bar();
         if bar.left(Button::new(cx.s.find).icon(&icons::FIND)) {
@@ -181,30 +241,18 @@ impl Screen for Launcher {
             Message::Command(0) => return Nav::Go(Id::Find, 0),
             Message::Command(1) => return Nav::Go(Id::Settings, 0),
             Message::Command(2) => cx.lock(),
-            Message::Chosen(i) => self.category = usize::from(i),
+            Message::Chosen(i) => (self.category, self.top) = (usize::from(i), 0),
             _ => {}
         }
         Nav::Stay
     }
 
     fn save(&self) -> Resume {
-        Resume([self.category as u32, self.last as u32, 0, 0, 0, 0])
+        Resume([self.category as u32, self.last as u32, self.top as u32, 0, 0, 0])
     }
 
     fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
-        (self.category, self.last) = (r.0[0] as usize, r.0[1] as usize);
-    }
-}
-
-/// Stands in for an app that is not built.
-#[derive(Default)]
-pub struct NotBuilt;
-
-impl Screen for NotBuilt {
-    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
-        ui.title(cx.s.messages);
-        ui.empty(&icons::APP_MESSAGES, cx.s.not_yet, "", None);
-        Nav::Stay
+        (self.category, self.last, self.top) = (r.0[0] as usize, r.0[1] as usize, r.0[2] as usize);
     }
 }
 
