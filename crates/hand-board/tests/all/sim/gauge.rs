@@ -15,6 +15,16 @@ pub struct Bq27220 {
     block: [u8; 36],
     control: [u8; 2],
     keys: Vec<u16>,
+    /// It takes a block only if sum and length come in one transfer (reference manual 2.31).
+    pub wants_word: bool,
+    /// Those of the manual do not open it.
+    pub other_keys: bool,
+    /// It takes nothing, for whatever reason.
+    pub deaf: bool,
+    /// It misses bytes for the data memory that follow each other faster.
+    pub gap_us: u64,
+    /// How often it has given up what it had counted.
+    pub started_over: u32,
     pointer: u8,
     /// End of the last transfer, for the gap that the chip needs.
     last_us: u64,
@@ -36,6 +46,11 @@ impl Bq27220 {
             block: [0; 36],
             control: [0; 2],
             keys: vec![],
+            wants_word: false,
+            other_keys: false,
+            deaf: false,
+            gap_us: 5000,
+            started_over: 0,
             pointer: 0,
             last_us: 0,
             asked: BTreeMap::new(),
@@ -62,7 +77,8 @@ impl Bq27220 {
     fn command(&mut self, now_us: u64, command: u16) {
         self.keys.push(command);
         let ends = |keys: &[u16]| self.keys.ends_with(keys);
-        if self.access == 3 && ends(&[0x0414, 0x3672]) {
+        if self.other_keys {
+        } else if self.access == 3 && ends(&[0x0414, 0x3672]) {
             self.access = 2;
         } else if self.access == 2 && ends(&[0xFFFF, 0xFFFF]) {
             self.access = 1;
@@ -70,7 +86,10 @@ impl Bq27220 {
         match command {
             0x0030 => self.access = 3,
             0x0090 if self.access != 3 => self.config_from_us = Some(now_us + 900_000),
-            0x0091 | 0x0092 if self.in_config() => self.leaves_at_us = Some(now_us + 900_000),
+            0x0091 | 0x0092 if self.in_config() => {
+                self.started_over += u32::from(command == 0x0091);
+                self.leaves_at_us = Some(now_us + 900_000);
+            }
             _ => {}
         }
     }
@@ -78,7 +97,7 @@ impl Bq27220 {
     /// The length was written: takes the block over if length and sum are right.
     fn commit(&mut self, now_us: u64) {
         let length = usize::from(self.block[35]);
-        let ready = self.config_from_us.is_some_and(|t| t <= now_us) && self.access == 1;
+        let ready = self.config_from_us.is_some_and(|t| t <= now_us) && self.access == 1 && !self.deaf;
         if !(5..=36).contains(&length) || !ready {
             return;
         }
@@ -95,11 +114,21 @@ impl Bq27220 {
 impl Chip for Bq27220 {
     fn write(&mut self, now_us: u64, data: &[u8]) -> bool {
         assert!(now_us >= self.last_us + 66, "the gauge needs 66 us between transfers");
-        assert!(data.len() <= 2, "above 100 kHz the gauge wants one byte per write");
+        let word = data.len() == 3 && data[0] == 0x60;
+        assert!(data.len() <= 2 || word, "above 100 kHz the gauge wants one byte per write");
+        let fast = now_us < self.last_us + self.gap_us;
         self.last_us = now_us + data.len() as u64 * 23;
         self.pointer = data[0];
+        if word {
+            if self.wants_word {
+                self.block[34..].copy_from_slice(&data[1..]);
+                self.commit(now_us);
+            }
+            return true;
+        }
         let [register, value] = *data else { return true };
         match register {
+            0x3E..=0x61 if fast => {}
             0x00 => self.control[0] = value,
             0x01 => {
                 self.control[1] = value;
@@ -113,7 +142,7 @@ impl Chip for Bq27220 {
                         self.block[2 + usize::from(n)] = self.memory.get(&(address + n)).copied().unwrap_or(0);
                     }
                 }
-                if register == 0x61 {
+                if register == 0x61 && !self.wants_word {
                     self.commit(now_us);
                 }
             }

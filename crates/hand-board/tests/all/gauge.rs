@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use hand_board::Error;
-use hand_board::gauge::{ADDRESS, Gauge, Written};
+use hand_board::gauge::{ADDRESS, Gauge, Step, Written};
 
 use crate::block_on;
 use crate::sim::{Bq27220, Bus, Fault, Time};
@@ -42,7 +42,7 @@ fn sets_the_capacity_once() {
         assert_eq!((chip.borrow().design(), chip.borrow().full()), (1400, 1400));
         assert!(!chip.borrow().in_config());
         assert_eq!(chip.borrow().access, 3, "locked at the end");
-        assert!(bus.time.ms() < 6000);
+        assert!(bus.time.ms() < 10_000);
 
         // What the chip has learned since is not overwritten.
         chip.borrow_mut().memory.insert(0x929E, 0x50);
@@ -50,6 +50,45 @@ fn sets_the_capacity_once() {
         assert_eq!(block_on(gauge.set_design_capacity()), Ok(Written::Before));
         assert_eq!(chip.borrow().full(), 0x0550);
     }
+}
+
+/// The manual has two ways, and no document says which one the chip takes.
+#[test]
+fn either_way_of_writing_is_found() {
+    for wants_word in [false, true] {
+        let (_, chip, mut gauge) = fixture();
+        chip.borrow_mut().wants_word = wants_word;
+        assert_eq!(block_on(gauge.set_design_capacity()), Ok(Written::Now));
+        let r = gauge.report();
+        assert_eq!((r.step, r.access, r.as_word), (Step::Check, [2, 1], wants_word));
+        let [old, new] = [3000_u16, 1400].map(u16::to_be_bytes).map(|[h, l]| [0x9D, 0x92, h, l, h, l]);
+        assert_eq!((r.before, r.written, r.after), (old, new, new));
+        assert_eq!((chip.borrow().design(), chip.borrow().full()), (1400, 1400));
+    }
+}
+
+/// What it has counted is worth more than a write that it does not take.
+#[test]
+fn a_write_that_is_not_taken_costs_nothing() {
+    let (_, chip, mut gauge) = fixture();
+    // Slower than we write.
+    chip.borrow_mut().gap_us = 50_000;
+    assert_eq!(block_on(gauge.set_design_capacity()), Err(Error::Damaged));
+    assert_eq!((gauge.report().step, chip.borrow().started_over), (Step::Select, 0));
+
+    let (_, chip, mut gauge) = fixture();
+    chip.borrow_mut().deaf = true;
+    assert_eq!(block_on(gauge.set_design_capacity()), Err(Error::State));
+    assert_eq!((gauge.report().step, gauge.report().as_word), (Step::Write, true));
+    assert_eq!((chip.borrow().started_over, chip.borrow().in_config()), (0, false));
+
+    // Keys that it does not know.
+    let (_, chip, mut gauge) = fixture();
+    chip.borrow_mut().access = 3;
+    chip.borrow_mut().other_keys = true;
+    assert_eq!(block_on(gauge.set_design_capacity()), Err(Error::State));
+    assert_eq!((gauge.report().step, gauge.report().access), (Step::Unseal, [3, 3]));
+    assert_eq!((chip.borrow().started_over, chip.borrow().in_config()), (0, false));
 }
 
 #[test]

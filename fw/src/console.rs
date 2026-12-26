@@ -48,7 +48,9 @@ async fn again(how: How) {
 /// `light SCREEN KEYS` lights both with so many percent, `light` alone gives
 /// them back to the settings. `sensor` tells what the motion sensor feels: g
 /// times 4096, which edge is up, and its count of steps. `battery PERCENT`
-/// plays a battery that is so full and not on USB, `battery` alone ends that.
+/// plays a battery that is so full and not on USB, `battery` alone ends that
+/// and prints what the gauge says, and how it was told the size of the cell.
+/// `battery again` tells it once more after it has refused.
 ///
 /// `boot` tells how this start came about and how far the last one came.
 /// `start [PART...]` restarts with those parts only, see [`crate::parts`];
@@ -163,7 +165,10 @@ pub async fn run() {
                 println!("hand_ok");
             }
             "battery" => {
-                crate::live::play_battery(words.next().and_then(|w| w.parse().ok()));
+                match words.next() {
+                    Some("again") => crate::live::teach_again(),
+                    word => crate::live::play_battery(word.and_then(|w| w.parse().ok())),
+                }
                 println!("hand_ok");
             }
             "sensor" => motion::show().await,

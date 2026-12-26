@@ -10,7 +10,7 @@ use core::{
     sync::atomic::{AtomicBool, AtomicU8, Ordering},
 };
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
-use embassy_futures::select::{Either3, Either4, select, select3, select4};
+use embassy_futures::select::{Either, Either3, Either4, select, select3, select4};
 use embassy_sync::{
     blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
     once_lock::OnceLock,
@@ -26,8 +26,9 @@ use esp_hal::{
 };
 use hand_apps::services::{Battery, DateTime, Fix, LatLon, Moment, Satellite};
 use hand_board::{
+    Error as Fault,
     charger::Phase,
-    gauge::{DEADBAND_MA, Gauge},
+    gauge::{self, DEADBAND_MA, DESIGN_MAH, Gauge},
     gps::{self, Clock, ClockSample, Gps, Message, Pvt, System, Utc, assist, config},
     power::Budget,
 };
@@ -317,9 +318,74 @@ pub fn play_battery(percent: Option<u8>) {
     LOOK.signal(());
 }
 
+/// That the gauge has not taken the size of the cell, and by which way of
+/// writing. It outlives a restart, but not a loss of power, after which the
+/// gauge has nothing to lose either.
+#[esp_hal::ram(unstable(rtc_fast, persistent))]
+static mut REFUSED: u32 = 0;
+/// Another number for another way: a new firmware may try again.
+const THIS_WAY: u32 = 0x6761_7502;
+
+/// What came of telling the gauge, for the bench: what is said at the start
+/// comes before anybody reads the port.
+#[derive(Clone, Copy, Debug)]
+#[expect(dead_code, reason = "it is only printed")]
+enum Lesson {
+    /// It knew.
+    Knows,
+    /// An earlier start has failed.
+    Refused,
+    /// Nobody could read it, so nothing was tried.
+    Silent,
+    Given {
+        taken: bool,
+        design_before: u16,
+        report: gauge::Report,
+    },
+}
+
+/// Tells the gauge how much the cell holds, if it does not know: it forgets
+/// that without a battery, and then believes in one of twice the size. This
+/// goes to its RAM only, see [`hand_board::gauge`].
+async fn teach(bus: &'static Bus, lesson: &'static Mutex<Cs, Cell<Lesson>>) {
+    let mut gauge = Gauge::new(I2cDevice::new(bus), Delay);
+    // SAFETY: only this task comes here.
+    let refused = unsafe { (&raw const REFUSED).read() } == THIS_WAY;
+    let now = match gauge.read().await {
+        Ok(r) if r.design_mah == DESIGN_MAH => Lesson::Knows,
+        Ok(_) if refused => Lesson::Refused,
+        Ok(r) => {
+            // The gauge does not like to be asked too often.
+            Timer::after_secs(1).await;
+            let done = gauge.set_design_capacity().await;
+            println!("hand_gauge taught {done:?}");
+            // A fault of the bus may be gone the next time.
+            let refuses = matches!(done, Err(Fault::State | Fault::Damaged));
+            // SAFETY: as above.
+            unsafe { (&raw mut REFUSED).write(if refuses { THIS_WAY } else { 0 }) };
+            Lesson::Given { taken: done.is_ok(), design_before: r.design_mah, report: gauge.report() }
+        }
+        Err(_) => Lesson::Silent,
+    };
+    println!("hand_gauge {now:x?}");
+    lesson.lock(|l| l.set(now));
+}
+
+/// From the bench: once more, although it was refused.
+pub fn teach_again() {
+    AGAIN.store(true, Ordering::Relaxed);
+    LOOK.signal(());
+}
+
+static AGAIN: AtomicBool = AtomicBool::new(false);
+
 #[embassy_executor::task]
 pub async fn battery(bus: &'static Bus) {
     let mut gauge = Gauge::new(I2cDevice::new(bus), Delay);
+    let lesson = &*memory::place(|| Mutex::new(Cell::new(Lesson::Silent)));
+    // Only once, but a place in internal memory would be kept for ever.
+    memory::far_away(teach(bus, lesson)).await;
+    Timer::after_secs(1).await;
     let mut last = Battery::default();
     let mut budget = Budget::default();
     loop {
@@ -356,7 +422,17 @@ pub async fn battery(bus: &'static Bus) {
             }
             Err(e) => println!("hand_gauge {e:?}"),
         }
-        select(Timer::after_secs(10), LOOK.wait()).await;
+        if let Either::Second(()) = select(Timer::after_secs(10), LOOK.wait()).await {
+            Timer::after_secs(1).await;
+            if AGAIN.swap(false, Ordering::Relaxed) {
+                // SAFETY: only this task comes here.
+                unsafe { (&raw mut REFUSED).write(0) };
+                // It takes some memory each time, which nobody gets back.
+                memory::far_away(teach(bus, lesson)).await;
+                Timer::after_secs(1).await;
+            }
+            println!("hand_gauge {:?}\nhand_gauge {:x?}", gauge.read().await, lesson.lock(Cell::get));
+        }
         // The gauge does not like to be asked too often.
         Timer::after_secs(1).await;
     }
