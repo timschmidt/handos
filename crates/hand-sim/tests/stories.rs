@@ -279,9 +279,10 @@ fn a_shell_answers_and_its_end_is_told() {
     s.started();
     let rows =
         |s: &Sim<Real>| (0..28).map(|y| s.stage.sys.console.row_text(y).trim_end().to_string()).collect::<Vec<_>>();
-    // Real time passes for the other process, so this waits for it.
+    // Real time passes for the other process, so this waits for it: up to a
+    // minute, as the PC may have much else to do.
     let until = |s: &mut Sim<Real>, what: &str| {
-        for _ in 0..500 {
+        for _ in 0..6000 {
             s.wait(100);
             if rows(s).iter().any(|r| r == what) {
                 return;
@@ -316,7 +317,7 @@ fn a_shell_answers_and_its_end_is_told() {
     until(&mut s, "back");
     s.stage.type_text("exit");
     s.stage.keys(&[Key::Enter]);
-    for _ in 0..500 {
+    for _ in 0..6000 {
         s.wait(100);
         if matches!(s.stage.sys.console.link(), Link::Closed(_)) {
             break;

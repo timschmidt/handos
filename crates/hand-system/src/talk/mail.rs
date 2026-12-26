@@ -353,7 +353,14 @@ impl<F: NorFlash> Inner<'_, F> {
         Ok(())
     }
 
-    /// True if something was written.
+    /// Its messages follow in `tidy`.
+    #[inline(never)]
+    fn delete(&mut self, chat: u32) -> Result<(), Error> {
+        unless_gone(finish(self.all.start_delete(chat, &mut self.writer)))
+    }
+
+    /// True if something was written. What needs much stack is in functions of
+    /// its own, so that it does not lie below `write_chat`.
     fn write_one(&mut self, talk: &mut Talk<'_>, ms: u64) -> Result<bool, Error> {
         while let Some(ContactId(id)) = talk.node.take_changed() {
             talk.touch(id.into(), super::LATER_MS);
@@ -367,8 +374,7 @@ impl<F: NorFlash> Inner<'_, F> {
             }
         }
         if let Some(g) = talk.gone.iter_mut().find(|g| **g != 0) {
-            // Its messages follow in `tidy`.
-            unless_gone(finish(self.all.start_delete(*g, &mut self.writer)))?;
+            self.delete(*g)?;
             *g = 0;
             return Ok(true);
         }
@@ -376,8 +382,7 @@ impl<F: NorFlash> Inner<'_, F> {
         let line = (0..LINES).map(|i| (next + i) % LINES);
         let line = line.into_iter().find(|i| talk.kept.lines[*i].as_ref().is_some_and(|k| k.unsaved));
         if let Some(i) = line {
-            let Some(k) = talk.kept.lines[i] else { return Ok(false) };
-            let c = usize::from(k.chat);
+            let Some(c) = talk.kept.lines[i].as_ref().map(|k| usize::from(k.chat)) else { return Ok(false) };
             if talk.kept.rooms[c].stored == 0 {
                 // Again when it is due: up to where it is read is only known
                 // once its messages are there.
@@ -387,10 +392,9 @@ impl<F: NorFlash> Inner<'_, F> {
             }
             let chat = talk.kept.rooms[c].stored;
             if chat != 0 {
-                let id = self.write_line(chat, &k)?;
-                if let Some(k) = &mut talk.kept.lines[i] {
-                    k.stored = id;
-                }
+                let Some(k) = &mut talk.kept.lines[i] else { return Ok(false) };
+                k.stored = self.write_line(chat, k)?;
+                let id = k.stored;
                 let r = &mut talk.kept.rooms[c];
                 r.last_stored = r.last_stored.max(id);
             }
@@ -405,6 +409,7 @@ impl<F: NorFlash> Inner<'_, F> {
     }
 
     /// Gives the number of the message.
+    #[inline(never)]
     fn write_line(&mut self, chat: u32, k: &Kept) -> Result<u32, Error> {
         let delivery = k.delivery.as_ref().map(|d| match d {
             Delivery::Waiting => Stored::Waiting,
@@ -437,6 +442,7 @@ impl<F: NorFlash> Inner<'_, F> {
         finish(self.all.post(&m, self.page, &mut self.writer))
     }
 
+    #[inline(never)]
     fn write_chat(&mut self, talk: &mut Talk<'_>, c: usize) -> Result<(), Error> {
         let r = &mut talk.kept.rooms[c];
         r.due = NONE;
