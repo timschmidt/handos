@@ -50,6 +50,14 @@ pub fn speaker() -> Option<Speaker<'static, Cs>> {
     DECK.try_get().map(|d| d.speaker())
 }
 
+/// Pauses it, for the bench.
+#[cfg(not(feature = "release"))]
+pub fn pause() {
+    if let Some(d) = DECK.try_get() {
+        d.music().pause();
+    }
+}
+
 /// How often the sound ran out in the middle of a song.
 pub fn starved() -> u32 {
     DECK.try_get().map_or(0, |d| d.starved())

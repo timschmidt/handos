@@ -691,6 +691,9 @@ pub async fn command<'a>(mut words: impl Iterator<Item = &'a str>) {
                 line.quiet();
                 line.hush();
             }
+            music::pause();
+            // The page of the player shows it.
+            crate::input::send(crate::input::What::Notice(hand_apps::Notice::Changed)).await;
             println!("hand_ok");
         }
         Some("tone") => {

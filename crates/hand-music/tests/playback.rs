@@ -36,6 +36,23 @@ fn songs_follow_each_other_without_a_gap() {
     });
 }
 
+/// 50 dB in 100 steps, once and not twice.
+#[test]
+fn the_volume_counts_once() {
+    let song = noise(8, 44_100 * 2);
+    let loudest = |all: &[[i16; 2]]| f64::from(all.iter().flatten().map(|x| x.unsigned_abs()).max().unwrap());
+    let disk = shared(card_with(&[("/a.wav", &wav(44_100, &song))]));
+    for (volume, db) in [(100, 0.), (60, -20.), (20, -40.)] {
+        with_rig(&disk, &Card::slow(), |rig| {
+            rig.music.set_volume(volume);
+            rig.music.play_path("/a.wav", true);
+            rig.run_ms(1500);
+            let is = 20. * (loudest(&rig.sound()) / loudest(&song)).log10();
+            assert!((is - db).abs() < 0.1, "{volume} %: {is} dB");
+        });
+    }
+}
+
 #[test]
 fn a_pause_and_a_jump() {
     let song = noise(5, 44_100 * 20);
