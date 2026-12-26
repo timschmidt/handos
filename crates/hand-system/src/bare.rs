@@ -16,8 +16,8 @@ use hand_pim::zone::ZoneRule;
 use hand_ui::{Str, text};
 
 /// What [`Joined`](crate::Joined) takes from its `rest`.
-pub trait Rest: Device + Power + Radios + Phone + Settings + Clocks + Sensors + Tape {}
-impl<T: Device + Power + Radios + Phone + Settings + Clocks + Sensors + Tape> Rest for T {}
+pub trait Rest: Device + Power + Radios + Phone + Settings + Clocks + Sensors + Bench + Tape {}
+impl<T: Device + Power + Radios + Phone + Settings + Clocks + Sensors + Bench + Tape> Rest for T {}
 
 /// Parts in `Strings::parts`.
 const PARTS: usize = 7;
@@ -81,6 +81,16 @@ pub struct Bare {
     /// The last request of a settings page. Take it.
     pub request: Option<Request>,
     pub crash: Option<Crash>,
+    /// The part under test. Whoever works it does what [`Bench::run_test`]
+    /// says as long as this stands.
+    pub testing: Option<Test>,
+    /// All lights go on while they are tested.
+    pub can_light: bool,
+    /// Satellites and positions of the receiver reach [`Map`](crate::map::Map).
+    pub can_locate: bool,
+    /// What it says while it is tested; `None`: nothing works it.
+    pub microphone: Option<Finding>,
+    tested: Tested,
     version: &'static str,
     words: &'static Strings,
     flags: [bool; 4],
@@ -131,6 +141,11 @@ impl Bare {
             mesh_name: Str::new(),
             wakes: Wakes::default(),
             cities: Cities::default(),
+            testing: None,
+            can_light: false,
+            can_locate: false,
+            microphone: None,
+            tested: Tested::default(),
             calc: CalcState::START,
             calc_lines: [Str::new(); 3],
             tape: [None; LINES],
@@ -436,6 +451,32 @@ impl Clocks for Bare {
     fn run_stopwatch(&mut self, _: bool) {}
     fn add_lap(&mut self) {}
     fn reset_stopwatch(&mut self) {}
+}
+
+/// Card and networks are the matter of [`Joined`](crate::Joined).
+impl Bench for Bare {
+    fn finding(&self, t: Test) -> Option<Finding> {
+        match t {
+            Test::Lights => self.can_light.then(Finding::default),
+            Test::Gps => self.can_locate.then(Finding::default),
+            Test::Microphone => self.microphone,
+            Test::Motion => self.motion.works.then(Finding::default),
+            _ => None,
+        }
+    }
+    fn run_test(&mut self, t: Option<Test>) {
+        self.testing = t;
+        // What was seen in an earlier test proves nothing now.
+        if let Some(f) = &mut self.microphone {
+            *f = Finding::default();
+        }
+    }
+    fn tested(&self) -> Tested {
+        self.tested
+    }
+    fn set_tested(&mut self, t: Tested) {
+        self.tested = t;
+    }
 }
 
 impl Sensors for Bare {

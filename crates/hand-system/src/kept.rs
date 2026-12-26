@@ -12,7 +12,7 @@ use crate::fetch::Downloads;
 use crate::finish;
 use crate::hosts::{Hosts, Saved};
 use embedded_storage_async::nor_flash::NorFlash;
-use hand_apps::services::{CalcState, Flag, Level, Pref, Radio, Wake, Wakes};
+use hand_apps::services::{CalcState, Day, Flag, Level, Pref, Radio, Test, Tested, Verdict, Wake, Wakes};
 use hand_apps::zones::Place;
 use hand_settings::{Nor, Store};
 
@@ -102,6 +102,8 @@ const TIMER: u16 = 0x800;
 /// How the calculator was left, with its lines; and its tape.
 const CALC: u16 = 0x900;
 const TAPE: u16 = 0x901;
+/// What the hardware test has found.
+const TESTED: u16 = 0x902;
 /// The longest value.
 const LONG: usize = 512;
 
@@ -189,6 +191,9 @@ impl<F: NorFlash> Settings<F> {
         if let Some(b) = d.get(TAPE, &mut buf) {
             read_tape(b, sys);
         }
+        if let Some(b) = d.get(TESTED, &mut buf) {
+            read_tested(b, sys);
+        }
     }
 
     pub(crate) fn load_maps(&mut self, to: &mut Downloads) {
@@ -247,7 +252,7 @@ impl<F: NorFlash> Settings<F> {
 }
 
 /// Every value has a number here, for steps.
-const VALUES: usize = Pref::COUNT + LEVELS.len() + FLAGS.len() + Radio::ALL.len() + 1 + Wakes::MOST + 3;
+const VALUES: usize = Pref::COUNT + LEVELS.len() + FLAGS.len() + Radio::ALL.len() + 1 + Wakes::MOST + 4;
 
 /// Value `i` with its key, if it is one to be kept. Without a value there is
 /// none any more.
@@ -289,6 +294,7 @@ fn value<'b>(sys: &impl Rest, mut i: usize, out: &'b mut [u8; LONG]) -> Option<(
     match i - Wakes::MOST {
         1 => return Some((CALC, Some(write_calc(sys, out)))),
         2 => return Some((TAPE, write_tape(sys, out))),
+        3 => return Some((TESTED, write_tested(&sys.tested(), out))),
         _ => {}
     }
     let mut end = 0;
@@ -297,6 +303,28 @@ fn value<'b>(sys: &impl Rest, mut i: usize, out: &'b mut [u8; LONG]) -> Option<(
         end += 2;
     }
     Some((CITIES, (end > 0).then_some(&out[..end])))
+}
+
+/// The day, or none, and one byte for each part. Nothing before the first test.
+fn write_tested<'b>(t: &Tested, out: &'b mut [u8; LONG]) -> Option<&'b [u8]> {
+    out[..4].copy_from_slice(&t.day.unwrap_or(Day::MIN).to_le_bytes());
+    for (o, v) in out[4..].iter_mut().zip(t.found) {
+        *o = v as u8;
+    }
+    (*t != Tested::default()).then_some(&out[..4 + Test::COUNT])
+}
+
+fn read_tested(b: &[u8], sys: &mut impl Rest) {
+    let Some((day, found)) = b.split_first_chunk() else { return };
+    let mut t = Tested { day: Some(Day::from_le_bytes(*day)).filter(|d| *d != Day::MIN), ..Tested::default() };
+    for (v, b) in t.found.iter_mut().zip(found) {
+        *v = match b {
+            1 => Verdict::Passed,
+            2 => Verdict::Failed,
+            _ => Verdict::NotTried,
+        };
+    }
+    sys.set_tested(t);
 }
 
 /// Bytes before the first line.

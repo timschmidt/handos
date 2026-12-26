@@ -62,6 +62,10 @@ There is no release yet, and HandOS does not look for updates by itself. A new v
 
 Never send a USB reset to the device from a tool that offers it. Use **Restart** in the power menu.
 
+## Is a part broken?
+
+**Settings**, **About**, **Hardware test** goes through the parts one by one. A part has passed when it has shown that it works, or you have seen it. **Not tried** says nothing about the part, and **Not available** means that this version cannot test it. What was found is kept.
+
 ## Telling us
 
 Say what you did, what you expected and what came instead. The version stands in **Settings**, **About**. Leave out names, addresses and codes.

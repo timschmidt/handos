@@ -1078,6 +1078,34 @@
   "grey": false
  },
  {
+  "id": "93d-hardware-test",
+  "group": "Settings pages",
+  "note": "Hardware test. What was found about each part, kept over a restart. A part that nobody tried is not said to be good.",
+  "black": 0.168,
+  "grey": false
+ },
+ {
+  "id": "93e-hardware-keys",
+  "group": "Settings pages",
+  "note": "The keys as they lie on the device. Each turns black when it was pressed.",
+  "black": 0.13,
+  "grey": false
+ },
+ {
+  "id": "93f-hardware-touch",
+  "group": "Settings pages",
+  "note": "Touch. The finger wipes over fields; each that felt it turns black.",
+  "black": 0.252,
+  "grey": false
+ },
+ {
+  "id": "93g-hardware-card",
+  "group": "Settings pages",
+  "note": "A part that answers by itself. It has passed when it has shown that it works.",
+  "black": 0.058,
+  "grey": false
+ },
+ {
   "id": "r01-projects",
   "group": "Rune",
   "note": "The Rune app: your projects. The second line says in words how each one stands. Enter opens the code, sym R runs it. Its menu also has Duplicate, Rename, Versions, Add to launcher, Console, Send and Delete.",

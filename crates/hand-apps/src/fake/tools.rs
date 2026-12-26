@@ -24,8 +24,14 @@ pub struct Tools {
     filed: [Filed; 24],
     held: Option<(usize, Carried)>,
     still: bool,
+    /// In hundredths of g.
+    pub gravity: [i32; 3],
     /// What the card did not do.
     pub fault: Option<CardFault>,
+    pub tested: Tested,
+    /// The test that runs, and what its part says.
+    pub testing: Option<Test>,
+    pub finding: Finding,
     calc: CalcState,
     lines: [Str<64>; 3],
     cleared: [Option<(Str<64>, f64)>; 8],
@@ -113,7 +119,11 @@ impl Tools {
             filed: filed(),
             held: None,
             still: false,
+            gravity: [12, -31, 94],
             fault: None,
+            tested: Tested::default(),
+            testing: None,
+            finding: Finding::default(),
             calc: CalcState::START,
             lines: [Str::new(); 3],
             cleared: [None; 8],
@@ -380,10 +390,25 @@ pub(super) fn wave(i: i32, period: i32, height: i32) -> i32 {
     height * (2 * p.min(period - p)) / period
 }
 
+impl Bench for Fake {
+    fn finding(&self, t: Test) -> Option<Finding> {
+        (t != Test::Microphone || !self.modem).then_some(self.tools.finding)
+    }
+    fn run_test(&mut self, t: Option<Test>) {
+        self.tools.testing = t;
+    }
+    fn tested(&self) -> Tested {
+        self.tools.tested
+    }
+    fn set_tested(&mut self, t: Tested) {
+        self.tools.tested = t;
+    }
+}
+
 impl Sensors for Fake {
     fn reading(&self, s: Sense) -> [Option<i32>; 3] {
         match s {
-            Sense::Motion => [Some(12), Some(-31), Some(94)],
+            Sense::Motion => self.tools.gravity.map(Some),
             Sense::Steps => [Some(4218), None, None],
             Sense::Light => [Some(340), Some(12), None],
             Sense::Radio => [Some(-97), Some(-112), None],

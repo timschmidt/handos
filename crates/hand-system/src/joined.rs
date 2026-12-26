@@ -31,7 +31,7 @@ use hand_apps::zones;
 use hand_fs::{BlockDevice, Volume};
 use hand_pim::zone::{Zone, ZoneRule};
 use hand_recorder::name::Stamp;
-use hand_ui::{Canvas, Key, Str, TextBuf};
+use hand_ui::{Canvas, Key, Str, TextBuf, text};
 use hand_vault::Block;
 
 /// The screens' half of the player. Its other halves are tasks of their own,
@@ -67,6 +67,7 @@ pub struct Joined<'m, F: NorFlash, R> {
     second: u8,
     /// The time was known once since the start.
     dated: bool,
+    testing: Option<Test>,
     card_failed: Option<bool>,
     mail_problem: Option<hand_pim::store::Error>,
     mixed: RefCell<Mixed>,
@@ -142,6 +143,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             ms: 0,
             second: 0,
             dated: false,
+            testing: None,
             card_failed: None,
             mail_problem: None,
             mixed: RefCell::new(Mixed::NEW),
@@ -433,6 +435,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// is on the screen. True if the screen may show something else now.
     pub fn exchange_nets<M: RawMutex>(&mut self, line: &nets::Line<M>, watched: bool) -> bool {
         let on = self.rest.radio(Radio::Wifi).on == Some(true);
+        let watched = watched || self.testing == Some(Test::Wifi);
         let time = (self.ms, self.organiser.utc().into());
         self.nets.exchange(line, on, watched, self.keeper.wifi().0, time)
     }
@@ -1102,6 +1105,36 @@ impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
         let name = self.folder.file(i).map(|f| f.name).unwrap_or_default();
         let at = if folder.is_empty() { name.as_str() } else { &folder };
         self.dictaphone.recording().is_some() && at.eq_ignore_ascii_case(own)
+    }
+}
+impl<F: NorFlash, R: Rest> Bench for Joined<'_, F, R> {
+    fn finding(&self, t: Test) -> Option<Finding> {
+        if t != Test::Card {
+            return self.rest.finding(t);
+        }
+        Some(match self.folder.proof() {
+            None => Finding::default(),
+            Some(Ok(kb)) => Finding { works: Some(true), seen: text!("{kb} {}", self.words.card_proved) },
+            // A full card may be a good one.
+            Some(Err(e)) => {
+                let works = (e != Trouble::Full).then_some(false);
+                Finding { works, seen: self.words.card_troubles[e as usize].into() }
+            }
+        })
+    }
+    fn run_test(&mut self, t: Option<Test>) {
+        self.testing = t;
+        if t == Some(Test::Card) {
+            self.folder.prove();
+        }
+        self.rest.run_test(t);
+    }
+    fn tested(&self) -> Tested {
+        self.rest.tested()
+    }
+    fn set_tested(&mut self, t: Tested) {
+        self.rest.set_tested(t);
+        self.setting_changed();
     }
 }
 forward!(rest: Sensors {

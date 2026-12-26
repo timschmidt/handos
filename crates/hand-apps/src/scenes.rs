@@ -8,8 +8,9 @@
 use crate::fake::Fake;
 use crate::screen::Notice;
 use crate::services::{
-    Agenda, AreaPlan, CalcState, CardFault, Change, Changes, Collection, Delivery, Errand, Field, Maps, Moment,
-    Pairing, Pref, Record, Records, Saving, SentTime, Space, SyncNews, System, Tape, Times, Trip, Trouble,
+    Agenda, AreaPlan, Bench, CalcState, CardFault, Change, Changes, Collection, Delivery, Errand, Field, Finding, Maps,
+    Moment, Pairing, Pref, Record, Records, Saving, SentTime, Space, SyncNews, System, Tape, Test, Tested, Times, Trip,
+    Trouble, Verdict,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, Switch, WORDS};
@@ -28,7 +29,7 @@ const LUNCH: u32 = 9;
 type Scene = fn(&mut Stage);
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 181] = [
+pub static SCENES: [(&str, Scene); 185] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -626,6 +627,32 @@ pub static SCENES: [(&str, Scene); 181] = [
     }),
     ("93c-licence", |s| {
         s.open(Id::Licence, 0);
+    }),
+    ("93d-hardware-test", |s| {
+        let mut t = Tested { day: Some(s.sys.now.moment().day), ..Tested::default() };
+        t.found[..10].fill(Verdict::Passed);
+        t.found[Test::Microphone as usize] = Verdict::NotTried;
+        t.found[Test::Gps as usize] = Verdict::Failed;
+        s.sys.set_tested(t);
+        s.open(Id::HardwareTest, 0);
+    }),
+    ("93e-hardware-keys", |s| {
+        s.open(Id::HardwareStep, 0);
+        for c in "handos".bytes() {
+            s.switch(Switch::Letter(c));
+        }
+    }),
+    ("93f-hardware-touch", |s| {
+        s.open(Id::HardwareStep, 1);
+        s.swipe(Point::new(24, 95), Point::new(216, 95));
+        s.swipe(Point::new(24, 137), Point::new(120, 137));
+    }),
+    ("93g-hardware-card", |s| {
+        s.sys.tools.finding = Finding { works: Some(true), seen: "128 kB written and read again".into() };
+        s.open(Id::HardwareStep, Test::Card as u32);
+        s.frame();
+        s.now += 1000;
+        s.shell.tick(&mut s.sys, s.now);
     }),
     // The programs of the fake, by their ids: 1 Habits, 2 Tip, 3 Weather,
     // 4 Places, 6 Week, 7 the app from someone else.

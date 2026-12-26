@@ -8,9 +8,10 @@
 
 use crate::Work;
 use crate::carry::{Carrier, trouble};
+use crate::proof::Proof;
 use crate::waste::{Bin, Order};
 use core::cell::Cell;
-use hand_apps::services::{CardFault, Carried, FileRow, Files, FolderState, Moment, NameFault, Space};
+use hand_apps::services::{CardFault, Carried, FileRow, Files, FolderState, Moment, NameFault, Space, Trouble};
 use hand_fs::unicode::eq_ignore_case;
 use hand_fs::{BlockDevice, DirCursor, DirEntry, Error, Volume};
 use hand_ui::{Str, TextBuf};
@@ -92,6 +93,7 @@ pub struct Folder<'m> {
     /// The card could not be written; true if it is full.
     failed: Option<bool>,
     fault: Option<CardFault>,
+    proof: Proof,
     /// Kilobytes on the card, once somebody has asked.
     space: Option<Space>,
     want_space: Cell<bool>,
@@ -119,6 +121,7 @@ impl<'m> Folder<'m> {
             changed: false,
             failed: None,
             fault: None,
+            proof: Proof::Rest,
             space: None,
             want_space: Cell::new(false),
         }
@@ -129,6 +132,7 @@ impl<'m> Folder<'m> {
         self.state = if there { FolderState::Ready } else { FolderState::NoCard };
         (self.len, self.more, self.path, self.next) = (0, false, Path::new(), Path::new());
         (self.reading, self.space, self.fault) = (None, None, None);
+        self.proof = Proof::Rest;
         self.rows.1.set_card(there);
         self.rows.2.set_card(there);
         self.opened = (self.opened.0.wrapping_add(2), 0);
@@ -146,6 +150,17 @@ impl<'m> Folder<'m> {
     pub fn space(&self) -> Option<Space> {
         self.want_space.set(true);
         self.space
+    }
+
+    /// Writes something and reads it again, without a trace.
+    pub fn prove(&mut self) {
+        self.proof = if self.has_card() { Proof::Asked } else { Proof::Rest };
+    }
+
+    /// The kilobytes that came back as they were written, or what was wrong.
+    #[must_use]
+    pub fn proof(&self) -> Option<Result<u32, Trouble>> {
+        if let Proof::Done(r) = self.proof { Some(r) } else { None }
     }
 
     /// True once after a file was deleted or came back.
@@ -234,6 +249,8 @@ impl<'m> Folder<'m> {
             self.act(card).await.map(|()| false)
         } else if let Some(w) = self.wish.take() {
             self.start(card, w).await.map(|()| false)
+        } else if self.proof.is_running() {
+            return if self.proof.step(card).await { Work::Changed } else { Work::More };
         } else if self.want_space.take() {
             let all = u64::from(card.cluster_count()) * u64::from(card.cluster_size()) / 1000;
             card.free_bytes().await.map(|free| {

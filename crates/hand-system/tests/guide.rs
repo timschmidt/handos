@@ -327,7 +327,6 @@ fn what_is_not_built_is_in_the_list() {
         (Feature::Request(Request::SaveCrash), EN.save_to_card),
         // Of the many that only the pictures show, these.
         (Feature::Planned, EN.send_by_mesh),
-        (Feature::Planned, EN.hardware_test),
         (Feature::Pref(Pref::Movement), EN.display[3].name),
         (Feature::Pref(Pref::RowSize), EN.access[0].name),
         (Feature::Pref(Pref::Vibrate), EN.sound[2].name),

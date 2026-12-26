@@ -3,8 +3,8 @@
 
 use hand_apps::Id;
 use hand_apps::services::{
-    Agenda, Clocks, Device as _, Flag, Lock, LockStyle, Maps, Permission, Programs, RunState, Tape as _, Trash, Vault,
-    Wake, Waste,
+    Agenda, Bench as _, Clocks, Device as _, Flag, Lock, LockStyle, Maps, Permission, Programs, RunState, Tape as _,
+    Test, Tested, Trash, Vault, Verdict, Wake, Waste,
 };
 use hand_sim::machine::{Disk, Real, Sim, start};
 use hand_sim::rune::built;
@@ -416,4 +416,21 @@ fn the_calculator_is_as_it_was_left() {
     play(&mut s, "open calculator; wait 100; tap 100 303");
     s.switch_off().unwrap();
     assert_eq!(tape(&boot(&disk)), []);
+}
+
+/// The card is really written; what was found is there after a restart.
+#[test]
+fn the_hardware_test_is_kept() {
+    let disk = Disk::new();
+    let mut s = boot(&disk);
+    let play = |s: &mut Sim<Real>, what: &str| script::run(s, what, 1).unwrap();
+    assert_eq!(s.stage.sys.tested(), Tested::default());
+    s.stage.open(Id::HardwareStep, Test::Card as u32);
+    play(&mut s, "wait 5000");
+    let found = s.stage.sys.tested();
+    assert_eq!(found.found[Test::Card as usize], Verdict::Passed, "{:?}", s.stage.sys.finding(Test::Card));
+    assert!(found.day.is_some());
+    s.stage.open(Id::Launcher, 0);
+    s.switch_off().unwrap();
+    assert_eq!(boot(&disk).stage.sys.tested(), found);
 }

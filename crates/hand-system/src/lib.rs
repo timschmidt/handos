@@ -52,6 +52,7 @@ pub mod motion;
 pub mod nets;
 pub mod organiser;
 pub mod port;
+mod proof;
 pub mod put;
 pub mod reader;
 pub mod remote;

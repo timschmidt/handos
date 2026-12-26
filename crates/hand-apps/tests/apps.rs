@@ -2043,6 +2043,78 @@ fn setup_leaves_out_what_is_for_a_radio() {
     }
 }
 
+/// Each says what was seen, and nothing that was not.
+#[test]
+fn the_hardware_test_goes_from_part_to_part() {
+    let mut s = Stage::new();
+    s.open(Id::SettingsPage, 11);
+    s.tap(200, 303);
+    assert_eq!(s.shell.screen(), Id::HardwareTest);
+    s.tap(40, 303);
+    assert_eq!((s.shell.screen(), s.sys.tools.testing), (Id::HardwareStep, Some(Test::Keys)));
+    let verdict = |s: &Stage, t: Test| s.sys.tested().found[t as usize];
+    let wait = |s: &mut Stage| {
+        s.frame();
+        s.now += 2000;
+        s.shell.tick(&mut s.sys, s.now);
+    };
+    // Every key, Enter and Backspace too, and the last one does not go on.
+    let mut keys: Vec<_> = (b'a'..=b'z').map(Switch::Letter).collect();
+    keys.extend([Switch::Shift, Switch::Alt, Switch::Sym, Switch::Mic, Switch::Space, Switch::Dollar]);
+    keys.extend([Switch::Backspace, Switch::Enter]);
+    for k in keys {
+        assert_eq!(verdict(&s, Test::Keys), Verdict::NotTried, "{k:?}");
+        s.switch(k);
+        assert_eq!(s.sys.tools.testing, Some(Test::Keys), "{k:?}");
+    }
+    assert_eq!(verdict(&s, Test::Keys), Verdict::Passed);
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.sys.tools.testing, Some(Test::Touch));
+    for y in (95..300).step_by(42) {
+        assert_eq!(verdict(&s, Test::Touch), Verdict::NotTried);
+        s.swipe(Point::new(24, y), Point::new(216, y));
+    }
+    assert_eq!(verdict(&s, Test::Touch), Verdict::Passed);
+    // Four pictures, and then the question.
+    s.keys(&[Key::Enter, Key::Enter, Key::Enter, Key::Enter, Key::Enter, Key::Enter]);
+    assert_eq!((s.sys.tools.testing, verdict(&s, Test::Display)), (Some(Test::Display), Verdict::NotTried));
+    s.tap(70, 303);
+    assert_eq!((s.sys.tools.testing, verdict(&s, Test::Display)), (Some(Test::Lights), Verdict::Failed));
+    s.tap(20, 303);
+    assert_eq!((s.sys.tools.testing, verdict(&s, Test::Lights)), (Some(Test::Sound), Verdict::Passed));
+    // Without a tone nobody can have heard it.
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.sys.tools.request, Some(Request::TrySound));
+    s.tap(220, 303);
+    // This part says nothing, and later that it is broken.
+    assert_eq!((s.sys.tools.testing, verdict(&s, Test::Sound)), (Some(Test::Microphone), Verdict::NotTried));
+    wait(&mut s);
+    assert_eq!(verdict(&s, Test::Microphone), Verdict::NotTried);
+    s.sys.tools.finding.works = Some(false);
+    wait(&mut s);
+    assert_eq!(verdict(&s, Test::Microphone), Verdict::Failed);
+    s.keys(&[Key::Home]);
+    assert_eq!((s.sys.tools.testing, s.sys.tested().day), (None, Some(TODAY)));
+    // Old numbers of the motion sensor are no movement, a turned device is one.
+    s.open(Id::HardwareStep, Test::Motion as u32);
+    for (gravity, want) in
+        [([0, 0, -99], Verdict::NotTried), ([5, -31, -94], Verdict::NotTried), ([0, 90, 9], Verdict::Passed)]
+    {
+        for _ in 0..3 {
+            wait(&mut s);
+        }
+        assert_eq!(verdict(&s, Test::Motion), Verdict::NotTried);
+        s.sys.tools.gravity = gravity;
+        wait(&mut s);
+        assert_eq!(verdict(&s, Test::Motion), want, "{gravity:?}");
+    }
+    // A part that is switched off, or not there, has not failed.
+    s.sys.wifi = false;
+    s.open(Id::HardwareStep, Test::Wifi as u32);
+    wait(&mut s);
+    assert_eq!(verdict(&s, Test::Wifi), Verdict::NotTried);
+}
+
 /// The calendar comes back to the event that was just made or moved, so that
 /// Delete means that one.
 #[test]

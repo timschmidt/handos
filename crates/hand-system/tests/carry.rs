@@ -363,3 +363,47 @@ fn what_was_not_done_is_told() {
         });
     }
 }
+
+/// The hardware test of the card leaves nothing behind, and calls no card bad
+/// for being full.
+#[test]
+fn a_card_proves_itself() {
+    for kind in KINDS {
+        let first = card(kind);
+        for left in [None, Some(40 << 10)] {
+            let (_, d) = on(&first, None, async |v| {
+                let Some(left) = left else { return };
+                let mut f = v.open("/fill", OpenMode::CreateNew).await.unwrap();
+                let mut n = v.free_bytes().await.unwrap() - left;
+                while n > 0 {
+                    n -= v.write(&mut f, &vec![1; n.min(65536) as usize]).await.unwrap() as u64;
+                }
+                v.close(f).await.unwrap();
+            });
+            let d = d.inner.freeze();
+            let was = owners(&state(&d));
+            let (before, proof, after) = with(&d, None, at(TODAY), async |f, v| {
+                let before = v.free_bytes().await.unwrap();
+                assert_eq!(f.proof(), None);
+                f.prove();
+                assert_eq!(f.proof(), None);
+                settle(f, v, at(TODAY)).await;
+                (before, f.proof(), v.free_bytes().await.unwrap())
+            })
+            .0;
+            assert_eq!(proof, Some(if left.is_some() { Err(Trouble::Full) } else { Ok(128) }), "{kind:?}");
+            // The system's own folder may be new.
+            assert!(before - after <= 32 << 10, "{kind:?} {before} {after}");
+            assert_eq!(owners(&state(&d)), was);
+        }
+        // A card that fails says so.
+        let bad = with(&first, Some(40), at(TODAY), async |f, v| {
+            f.prove();
+            for _ in 0..200 {
+                f.step(v, at(TODAY)).await;
+            }
+            f.proof()
+        });
+        assert_ne!(bad.0, Some(Ok(128)));
+    }
+}

@@ -285,6 +285,67 @@ def set_licence(c):
     c.text(232, BOT + 21, licence, "small", align="r")
 
 
+TESTS = ["Keys", "Touch", "Display", "Lights", "Sound", "Microphone", "Card", "Wi-Fi", "GPS", "Mesh radio", "Motion", "Battery"]
+
+
+@screen("93d-hardware-test", "Hardware test. What was found about each part, kept over a restart. A part that nobody tried is not said to be good.", SET)
+def hardware_test(c):
+    ui.title(c, "Hardware test", back=True)
+    c.text(8, TOP + 5, "Last tested on Thu 24 Dec", "small")
+    found = dict.fromkeys(TESTS[:10], "Passed") | {"Microphone": "Not tried", "GPS": "Failed"}
+    for i, name in enumerate(TESTS[:11]):
+        ui.row(c, TOP + 20 + i * ROWC, name, value=found.get(name, "Not tried"), sel=i == 0, h=ROWC)
+    ui.scrollbar(c, 0, 10, 12, y=TOP + 20, h=BOT - TOP - 20)
+    ui.bar(c, "Test all")
+
+
+def test_step(c, name, words):
+    from px import wrap
+    ui.title(c, name, back=True)
+    lines = wrap(words, "ui", 224)
+    for i, ln in enumerate(lines):
+        c.text(8, TOP + 8 + i * 16, ln)
+    return TOP + 8 + len(lines) * 16 + 8
+
+
+@screen("93e-hardware-keys", "The keys as they lie on the device. Each turns black when it was pressed.", SET)
+def hardware_keys(c):
+    test_step(c, "Keys", "Press every key once. It turns black. If touch fails too, hold ⌫ to leave.")
+    rows = [[(k, 10) for k in "QWERTYUIOP"], [(k, 10) for k in "ASDFGHJKL⌫"], [("alt", 10)] + [(k, 10) for k in "ZXCVBNM$⏎"],
+            [("shift", 15), ("mic", 15), ("", 40), ("sym", 15), ("shift", 15)]]
+    for j, row in enumerate(rows):
+        x = 10
+        for k, n in row:
+            w, y, on = n * 22 // 10 - 2, 100 + j * 30, k and k in "HANDOS"
+            if on:
+                c.rrect(x, y, w, 26, 3)
+            else:
+                c.frame(x, y, w, 26, 1, r=3)
+            c.text(x + w // 2, y + (9 if len(k) > 1 else 8), k, "small" if len(k) > 1 else "uib", Wh if on else B, "c")
+            x += n * 22 // 10
+    ui.bar(c, "It fails", right=("Skip",))
+
+
+@screen("93f-hardware-touch", "Touch. The finger wipes over fields; each that felt it turns black.", SET)
+def hardware_touch(c):
+    test_step(c, "Touch", "Wipe over all fields. They turn black.")
+    for n in range(25):
+        x, y = n % 5 * 48 + 2, 74 + n // 5 * 42 + 2
+        if n < 8:
+            c.rect(x, y, 44, 38)
+        else:
+            c.frame(x, y, 44, 38, 1)
+    ui.bar(c, "It fails", right=("Skip",))
+
+
+@screen("93g-hardware-card", "A part that answers by itself. It has passed when it has shown that it works.", SET)
+def hardware_card(c):
+    y = test_step(c, "Card", "Writes a small file, reads it again and deletes it. Your files stay as they are.")
+    c.text(8, y, "128 kB written and read again", "uib")
+    ui.bar(c, ("Done", {"default": True}))
+    c.text(232, BOT + 13, "Passed", "uib", align="r")
+
+
 # -- Organiser -----------------------------------------------------------------
 @screen("22b-pick-day", "Choosing a day. Arrows walk, letters do nothing, Enter takes it.", PIM)
 def pick_day(c):

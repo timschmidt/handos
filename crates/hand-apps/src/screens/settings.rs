@@ -423,8 +423,8 @@ impl SettingsPage {
         }
         let mut bar = ui.bar();
         let licences = bar.left(s.licences);
-        if cx.planned() {
-            _ = bar.right(s.hardware_test);
+        if bar.right(s.hardware_test) {
+            return Nav::Go(Id::HardwareTest, 0);
         }
         if licences { Nav::Go(Id::Licences, 0) } else { Nav::Stay }
     }

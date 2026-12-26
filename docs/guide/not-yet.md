@@ -20,7 +20,6 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 | **Updates** | No updates by themselves. |
 | **Save to card** | The report of a crash can be read, not stored. |
 | **Send by mesh…** | Nothing can be sent from Files or Notes. |
-| **Hardware test** | A button on the page about the device. |
 | **Movement** | The speed of moving pictures is fixed. |
 | **Large text** | There is one size of text. |
 | **Vibrate** | The motor cannot be switched off by itself. |

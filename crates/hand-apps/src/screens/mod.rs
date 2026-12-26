@@ -3,6 +3,7 @@
 
 mod about;
 mod alarm;
+mod bench;
 mod books;
 pub(crate) mod boot;
 mod calc_pages;
@@ -111,6 +112,10 @@ screens! {
     Licences: about::Licences,
     /// Argument: the part's place in `hand_about::PARTS`.
     Licence: about::Licence,
+    /// What was found about each part.
+    HardwareTest: bench::HardwareTest,
+    /// Argument: the part's place in `Test::ALL`.
+    HardwareStep: bench::HardwareStep,
     /// Argument: 1 if it asks by itself.
     Zone: zone::Zone,
     /// Those that may sync.

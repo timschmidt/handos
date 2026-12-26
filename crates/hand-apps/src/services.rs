@@ -5,6 +5,7 @@
 //! come back as a [`Notice`](crate::Notice). [`Fake`](crate::fake::Fake)
 //! implements everything for the simulator and the tests.
 
+mod bench;
 mod comms;
 mod games;
 mod media;
@@ -15,6 +16,7 @@ mod sync;
 mod tools;
 mod vault;
 
+pub use bench::*;
 pub use comms::*;
 pub use games::*;
 pub use media::*;
@@ -497,6 +499,7 @@ pub trait System:
     + Clocks
     + Files
     + Sensors
+    + Bench
     + Tape
     + Player
     + Games
@@ -528,6 +531,7 @@ impl<
         + Clocks
         + Files
         + Sensors
+        + Bench
         + Tape
         + Player
         + Games
