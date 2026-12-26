@@ -174,9 +174,9 @@ Budgets, checked by the build and measured on the device:
 
 ### Time
 
-- Source order: GPS, network time, cellular, mesh (marked approximate), by hand.
+- Source order: network time from three servers that must agree, GPS, cellular, mesh (marked approximate). If the owner chooses to set it by hand, nothing else changes it.
 - In sleep the chip's own oscillator counts, corrected by the measured drift. Alarms wake early and re-check.
-- After an empty battery the device says that the time is unknown instead of showing a wrong one. The GPS backup cell may still supply it.
+- After an empty battery the device says that the time is unknown instead of showing a wrong one. The GPS receiver does not keep the time either; it has to find satellites first.
 
 ### Security
 
