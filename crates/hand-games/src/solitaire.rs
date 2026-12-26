@@ -848,6 +848,13 @@ impl Solitaire {
         }
     }
 
+    /// The same game after so many moves, for tests and pictures.
+    #[must_use]
+    pub fn further(mut self, moves: u32) -> Solitaire {
+        self.moves = moves;
+        self
+    }
+
     /// A board where every card but the given ones is on the foundations
     /// in order and those stand in the columns (tests, simulator scripts:
     /// an almost finished game). `cols[i]`: cards of column `i`, face up.
@@ -1115,6 +1122,11 @@ impl Solitaire {
             self.clear_held();
             return self.try_move(p, f, 1);
         }
+        self.collect()
+    }
+
+    /// Every card that can go to a foundation goes; one undo takes them back.
+    pub fn collect(&mut self) -> bool {
         let Some((p, f)) = self.b.any_foundation_move() else { return false };
         self.clear_held();
         let m = self.b.apply(p, f, 1, false);
@@ -1250,6 +1262,14 @@ impl Solitaire {
     #[must_use]
     pub fn completing(&self) -> bool {
         self.cfg.auto_complete && !self.hold_auto && self.b.settled()
+    }
+
+    /// The timer alone, for an app that does not step a game in which nothing
+    /// moves.
+    pub fn pass(&mut self, steps: u32) {
+        if !self.won() {
+            self.steps = self.steps.saturating_add(steps);
+        }
     }
 
     /// One logic step: the timer, and the auto-complete's next card.

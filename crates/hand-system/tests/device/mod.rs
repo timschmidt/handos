@@ -14,7 +14,7 @@ use hand_sim::flash::{Failed, Flash};
 use hand_system::bare::Rest;
 use hand_system::organiser::{Full, Organiser};
 use hand_system::{Bare, Joined, Work};
-use hand_system::{dictaphone, folder, gallery, keeper, kept, map, reader, remote, rune, talk};
+use hand_system::{dictaphone, folder, gallery, games, keeper, kept, map, reader, remote, rune, talk};
 use hand_vault::kdf::Cost;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -76,6 +76,7 @@ pub struct Parts {
     messages: Metered,
     settings: Metered,
     hosts: Metered,
+    games: Metered,
     pub traffic: Rc<Cell<Traffic>>,
 }
 
@@ -89,6 +90,7 @@ impl Parts {
             messages: make(0x10_0000),
             settings: make(kept::SIZE),
             hosts: make(kept::SIZE),
+            games: make(games::SIZE),
             traffic: traffic.clone(),
         }
     }
@@ -152,6 +154,7 @@ pub fn build<R: Rest>(p: &Parts, rest: R) -> Joined<'static, Metered, R> {
         mail.unwrap_or_else(|e| panic!("{e:?}")),
         keeper.unwrap_or_else(|e| panic!("{e:?}")),
         kept,
+        games::Saves::mount(p.games.clone(), keep(hand_games::Shelf::new)).unwrap_or_else(|_| panic!("games")),
         folder::Folder::new(keep(folder::Rows::new), &[("Organiser", 0x3c_0000)]),
         reader::Reader::new(keep(reader::Desk::new)),
         gallery::Gallery::new(keep(gallery::Roll::new)),

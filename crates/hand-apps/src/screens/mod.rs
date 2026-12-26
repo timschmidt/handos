@@ -11,6 +11,7 @@ mod code;
 mod contacts;
 mod files;
 mod find;
+mod games;
 pub(crate) mod launcher;
 mod lock;
 mod maps;
@@ -135,6 +136,12 @@ screens! {
     InCall: phone::InCall,
     Files: files::Files,
     Calculator: calculator::Calculator,
+    Games: games::Games,
+    /// Argument of these: the game, as its place in `Strings::games`.
+    Game: games::Play,
+    GameRules: games::GameRules,
+    GameScores: games::GameScores,
+    GameHelp: games::GameHelp,
     /// Argument: the tab, as for the two below.
     Clock: clock::Clock,
     Vault: vault::Vault,

@@ -29,6 +29,7 @@ use hand_recorder::fake::{FakeAdc, Signal};
 use hand_system::dictaphone::{Dictaphone, Ended, Order, Takes, Tape};
 use hand_system::folder::{Folder, Rows};
 use hand_system::gallery::{Darkroom, Gallery, Roll};
+use hand_system::games::{self, Saves};
 use hand_system::joined::Kept;
 use hand_system::keeper::{self, Keeper, Safe};
 use hand_system::kept;
@@ -62,6 +63,7 @@ pub struct Disk {
     pub lock: Flash,
     pub settings: Flash,
     pub hosts: Flash,
+    pub games: Flash,
 }
 
 impl Default for Disk {
@@ -81,11 +83,12 @@ impl Disk {
             lock: Flash::new(keeper::LOCK),
             settings: small(),
             hosts: small(),
+            games: Flash::new(games::SIZE),
         }
     }
 
     /// The store in this file, and the others in files beside it, with
-    /// `-messages`, `-lock`, `-settings` and `-hosts` behind its name.
+    /// `-messages`, `-lock`, `-settings`, `-hosts` and `-games` behind its name.
     ///
     /// # Errors
     /// Those of the files.
@@ -101,6 +104,7 @@ impl Disk {
             lock: beside("-lock", keeper::LOCK)?,
             settings: beside("-settings", kept::SIZE)?,
             hosts: beside("-hosts", kept::SIZE)?,
+            games: beside("-games", games::SIZE)?,
         })
     }
 }
@@ -610,12 +614,13 @@ pub(crate) fn keep<T: Send + 'static>(make: impl FnOnce() -> T + Send + 'static)
 }
 
 /// What the store inside holds.
-const INSIDE: [(&str, u64); 5] = [
+const INSIDE: [(&str, u64); 6] = [
     ("Organiser", STORE as u64),
     ("Messages", talk::SIZE as u64),
     ("Lock and vault", keeper::LOCK as u64),
     ("Settings", kept::SIZE as u64),
     ("SSH hosts", kept::SIZE as u64),
+    ("Games", games::SIZE as u64),
 ];
 
 /// Starts the services on `disk`, which gets empty stores where it is erased.
@@ -644,6 +649,8 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
     let keeper = Keeper::mount(disk.lock, safe, random, Cost::UNLOCK, &mut organiser);
     let keeper = keeper.map_err(|e| format!("the lock cannot be used: {e:?}"))?;
     let kept = Kept::mount(disk.settings, disk.hosts).map_err(|e| format!("the settings cannot be used: {e:?}"))?;
+    let games = Saves::mount(disk.games, keep(hand_games::Shelf::new)?);
+    let games = games.map_err(|e| format!("the games cannot be used: {e:?}"))?;
     let mut map = Map::new(keep(Shelf::new)?);
     let talk = Talk::new(keep(Letters::new)?, &rest.mesh_name(), TIMING, 7, random);
     let mail = Mail::mount(disk.messages, keep(Bag::new)?, random);
@@ -678,8 +685,8 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
     let gallery = Gallery::new(keep(Roll::new)?);
     let dictaphone = Dictaphone::new(keep(Takes::new)?, words.recording);
     let mut all = Joined::new(
-        organiser, map, console, talk, mail, keeper, kept, folder, reader, gallery, dictaphone, music, rune, rest,
-        words,
+        organiser, map, console, talk, mail, keeper, kept, games, folder, reader, gallery, dictaphone, music, rune,
+        rest, words,
     );
     all.load();
     helpers.insert(&mut all, Some(Card::sample())).map_err(|e| format!("no card: {e:?}"))?;

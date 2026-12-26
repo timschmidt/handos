@@ -220,7 +220,7 @@ The design packet is the specification: 112 screens, 24 of them for Rune, with t
 - **Pictures.** JPEG, PNG, BMP; zoom, pan; set as lock image.
 - **Recorder.** Opus or WAV, markers, attach to a note. *Done when* one hour records without a gap while the screen is used.
 - **Music** (audio model). Orpheus player, library and codecs. *Done when* FLAC plays without gaps during map dragging and Wi-Fi traffic. If quad PSRAM is too slow, codec state moves to internal memory.
-- **Games.** 4096, Solitaire, Blocks, Bricks, Salvo, re-laid for this screen.
+- **Games.** 4096, Solitaire, Blocks, Bricks, Salvo, re-laid for this screen. One is in memory, and each is kept where it was left. *Done when* all five can be played by keys alone and by touch alone, a restart, the lock or an alarm loses no game, and an hour of play makes at most some 150 records in the flash.
 - **Sensors and hardware test.** Motion, steps, light, radio levels, GPS detail, battery; a guided test of every part with a saved result.
 
 ## Maps

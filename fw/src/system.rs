@@ -19,6 +19,7 @@ use hand_system::{
     Joined,
     bare::Bare,
     dictaphone, folder, gallery,
+    games::{self, Saves},
     joined::Kept,
     keeper::{self, Keeper},
     kept, map,
@@ -153,6 +154,24 @@ fn stores([mut records, lock, messages]: [Place; 3]) -> Option<Stores> {
     Some((organiser, keeper, mail))
 }
 
+/// Who lies where in the partition of the settings: offset and size. All of
+/// them stand here, or two would take the same place.
+mod small {
+    use hand_system::{games, kept};
+
+    pub const SETTINGS: (u32, u32) = (0, kept::SIZE as u32);
+    pub const HOSTS: (u32, u32) = after(SETTINGS, kept::SIZE);
+    /// The networks that the owner has joined.
+    pub const NETWORKS: (u32, u32) = after(HOSTS, kept::SIZE);
+    pub const GAMES: (u32, u32) = after(NETWORKS, games::SIZE);
+    // As in partitions.csv.
+    const _: () = assert!(GAMES.0 + GAMES.1 <= 0x2_0000);
+
+    const fn after(before: (u32, u32), size: usize) -> (u32, u32) {
+        (before.0 + before.1, size as u32)
+    }
+}
+
 /// Opens all stores, or makes them on a new device. Most of the values pass
 /// over the stack: 3 MB, see [`memory::with_huge_stack`].
 pub fn start() -> System {
@@ -169,7 +188,8 @@ pub fn start() -> System {
     // is all to be chosen again.
     let on_flash = parts::has(parts::STORES);
     let small = |i: usize| {
-        let part = flash::area(flash::SETTINGS)?.part((i * kept::SIZE) as u32, kept::SIZE as u32)?;
+        let (at, size) = [small::SETTINGS, small::HOSTS][i];
+        let part = flash::area(flash::SETTINGS)?.part(at, size)?;
         Some(Place::Flash(part))
     };
     let kept =
@@ -180,6 +200,18 @@ pub fn start() -> System {
         }
         let spare = || Place::memory(kept::SIZE);
         Kept::mount(spare(), spare()).unwrap_or_else(|_| panic!("settings"))
+    });
+    // Behind the two, in the same partition.
+    let games = flash::area(flash::SETTINGS)
+        .and_then(|a| a.part(small::GAMES.0, small::GAMES.1))
+        .filter(|_| on_flash)
+        .and_then(|a| Saves::mount(Place::Flash(a), memory::place(hand_games::Shelf::new)).ok());
+    let games = games.unwrap_or_else(|| {
+        if on_flash {
+            broken("games", ());
+        }
+        let shelf = memory::place(hand_games::Shelf::new);
+        Saves::mount(Place::memory(games::SIZE), shelf).unwrap_or_else(|_| panic!("games"))
     });
     // The rest stands or falls together. Beside an empty lock, which opens to
     // everybody, nothing old may be seen; and an owner who is told that
@@ -245,6 +277,7 @@ pub fn start() -> System {
         mail,
         keeper,
         kept,
+        games,
         folder::Folder::new(memory::place(folder::Rows::new), &INSIDE),
         reader::Reader::new(memory::place(reader::Desk::new)),
         gallery::Gallery::new(memory::place(gallery::Roll::new)),

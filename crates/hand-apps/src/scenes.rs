@@ -25,7 +25,7 @@ const LUNCH: u32 = 9;
 type Scene = fn(&mut Stage);
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 124] = [
+pub static SCENES: [(&str, Scene); 136] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -258,6 +258,51 @@ pub static SCENES: [(&str, Scene); 124] = [
     ("65-sensors", |s| {
         s.touch_mode();
         s.open(Id::Sensors, 0);
+    }),
+    ("74-game", |s| s.open(Id::Game, 0)),
+    ("74a-games", |s| {
+        for i in 0..5 {
+            s.game(i);
+        }
+        s.open(Id::Games, 0);
+    }),
+    ("74b-solitaire", |s| {
+        s.game(1);
+        s.open(Id::Game, 1);
+        s.keys(&[Key::Right, Key::Right, Key::Right, Key::Up, Key::Up, Key::Enter]);
+    }),
+    ("74c-blocks", |s| {
+        s.game(2);
+        s.open(Id::Game, 2);
+        s.type_text("p");
+    }),
+    ("74d-bricks", |s| {
+        s.game(3);
+        s.open(Id::Game, 3);
+        s.type_text("p");
+    }),
+    ("74e-salvo", |s| {
+        s.game(4);
+        s.open(Id::Game, 4);
+    }),
+    ("74f-paused", |s| {
+        s.game(2);
+        s.open(Id::Game, 2);
+    }),
+    ("74g-game-over", |s| {
+        s.game(5);
+        s.open(Id::Game, 0);
+    }),
+    ("74h-game-settings", |s| {
+        s.touch_mode();
+        s.open(Id::GameRules, 1);
+    }),
+    ("74i-scores", |s| s.open(Id::GameScores, 1)),
+    ("74j-game-help", |s| s.open(Id::GameHelp, 2)),
+    ("74k-weapons", |s| {
+        s.game(4);
+        s.open(Id::Game, 4);
+        s.switch(Switch::Letter(b'w'));
     }),
     ("70-music", |s| {
         s.touch_mode();
@@ -526,6 +571,12 @@ impl Stage {
             self.settle();
             self.keys(&[Key::Down, Key::Up]);
         }
+    }
+
+    /// Puts a game of the packet on the shelf; 5 is 4096 at its end.
+    fn game(&mut self, i: usize) {
+        self.sys.games.put(crate::fake::games::packet(i));
+        self.sys.games.keep();
     }
 
     fn settings(&mut self, page: u32) {

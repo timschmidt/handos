@@ -808,12 +808,16 @@ def sync(c):
 
 @screen("74-game", "Games carry over from Orpheus: 4096, Solitaire, Blocks, Bricks and Salvo, re-laid for this screen.", MED)
 def game(c):
-    ui.title(c, "4096")
+    ui.title(c, "4096", back=True)
+    board_4096(c)
+    ui.bar(c, "New", "Undo", right=("Scores",))
+
+
+def board_4096(c, g=((2, 4, 0, 2), (16, 8, 4, 0), (64, 32, 8, 2), (256, 128, 32, 4))):
     c.text(8, 32, "Score", "smallb")
     c.text(8, 45, "3,268", "num24")
     c.text(232, 32, "Best", "smallb", align="r")
     c.text(232, 45, "12,804", "num24", align="r")
-    g = [[2, 4, 0, 2], [16, 8, 4, 0], [64, 32, 8, 2], [256, 128, 32, 4]]
     for j, r in enumerate(g):
         for i, v in enumerate(r):
             x, y = 14 + i * 54, 72 + j * 53
@@ -824,4 +828,3 @@ def game(c):
             c.frame(x, y, 50, 49, 2 if v >= 16 else 1, r=5, fill=B if dark else Wh)
             f = "num24" if v < 1000 else "head"
             c.text(x + 25, y + 16, str(v), f, Wh if dark else B, "c")
-    ui.bar(c, "New", "Undo", right=("Scores",))

@@ -30,6 +30,15 @@ const fn item(name: &'static str, note: &'static str, options: &'static [&'stati
     Item { name, note, options }
 }
 
+/// A game's page of help.
+#[derive(Debug)]
+pub struct Guide {
+    pub rules: &'static str,
+    /// Key caps and what they do.
+    pub keys: &'static [(&'static [&'static str], &'static str)],
+    pub touch: &'static str,
+}
+
 strings! {
     home: &'static str = "HandOS",
     find: &'static str = "Find",
@@ -1050,6 +1059,184 @@ strings! {
     // Above what HandOS says, where Rune cannot say anything.
     the_reason: &'static str = "The reason",
     rune_says: &'static str = "Rune says",
+
+    // Games. Those in the order of `hand_games::shelf::Game::ALL`.
+    games: [&'static str; 5] = ["4096", "Solitaire", "Blocks", "Bricks", "Salvo"],
+    game_saved: &'static str = "Saved:",
+    game_none: &'static str = "No saved game",
+    game_best: &'static str = "Best:",
+    game_no_best: &'static str = "Not played to the end yet",
+    game_points: [&'static str; 2] = ["1 point", "points"],
+    game_cards: &'static str = "of 52 cards",
+    game_round: &'static str = "round",
+    game_scores: &'static str = "Scores",
+    game_settings: &'static str = "Settings",
+    game_help: &'static str = "Help",
+    game_new: &'static str = "New game",
+    game_new_why: &'static str = "The game that is open ends here. It counts as played.",
+    game_score: &'static str = "Score",
+    game_best_word: &'static str = "Best",
+    game_pause: &'static str = "Pause",
+    game_go_on: &'static str = "Go on",
+    game_paused: &'static str = "Paused",
+    game_paused_why: &'static str = "Tap or press P to go on",
+    game_ready: &'static str = "Ready",
+    game_ready_why: &'static str = "Tap or press Enter to begin",
+    game_over: &'static str = "Game over",
+    game_new_best: &'static str = "Your best result",
+    game_from_next: &'static str = "A change counts from the next game",
+    game_played: &'static str = "Played",
+    game_won: &'static str = "Won",
+    game_won_small: &'static str = "won",
+    game_played_small: &'static str = "played",
+    game_share: &'static str = "Share",
+    game_results: &'static str = "Best results",
+    game_no_results: &'static str = "No results yet",
+    game_no_results_why: &'static str = "They come with the first game\nthat is played to its end.",
+    game_clear: &'static str = "Clear…",
+    game_clear_yes: &'static str = "Clear",
+    game_clear_ask: &'static str = "Clear the scores",
+    game_clear_why: &'static str = "All results of this game are lost. A saved game stays.",
+    game_keys: &'static str = "Keys",
+    game_touch: &'static str = "Touch",
+    game_undo_none: &'static str = "Nothing to take back",
+    // 4096.
+    tiles_done: &'static str = "Goal reached",
+    tiles_done_why: &'static str = "Go on for more points",
+    // Solitaire.
+    solitaire_collect: &'static str = "Collect",
+    solitaire_no_place: &'static str = "It fits nowhere now",
+    solitaire_none_up: &'static str = "No card can go up now",
+    solitaire_won: &'static str = "Solved",
+    solitaire_stuck: &'static str = "No moves left",
+    solitaire_stuck_why: &'static str = "Take some back, or start anew",
+    // Blocks.
+    blocks_lines: &'static str = "Lines",
+    blocks_level: &'static str = "Level",
+    blocks_time: &'static str = "Time",
+    blocks_next: &'static str = "Next",
+    blocks_hold: &'static str = "Hold",
+    blocks_drop: &'static str = "Drop",
+    blocks_done: [&'static str; 2] = ["40 lines done", "Time is up"],
+    // Bricks.
+    bricks_serve: &'static str = "Tap to launch",
+    bricks_serve_why: [&'static str; 2] = ["Slide to move the paddle", "Keys: S, F and Enter"],
+    bricks_cleared: &'static str = "cleared",
+    // The first letters of the extras, in the order of `bricks::Power`.
+    bricks_signs: [&'static str; 5] = ["W", "S", "3", "C", "+"],
+    // Salvo.
+    salvo_you: &'static str = "You",
+    salvo_player: &'static str = "Player",
+    salvo_computer: &'static str = "Computer",
+    salvo_fire: &'static str = "Fire",
+    salvo_ready: &'static str = "Ready",
+    salvo_fast: &'static str = "Fast",
+    salvo_pass: &'static str = "Pass to",
+    salvo_pass_why: &'static str = "Tap when you are ready",
+    salvo_wins: [&'static str; 4] = ["You win", "You win the round", "wins", "wins the round"],
+    salvo_nobody: &'static str = "Nobody wins",
+    salvo_points: &'static str = "Points:",
+    salvo_round: &'static str = "Round",
+    salvo_to: &'static str = "to",
+    salvo_choose: &'static str = "Choose a weapon",
+    salvo_none_left: &'static str = "None left",
+    salvo_shop: &'static str = "Shop:",
+    salvo_credits: &'static str = "credits",
+    salvo_have: &'static str = "You have",
+    salvo_dear: &'static str = "Not enough credits",
+    // In the order of `salvo::Weapon`.
+    salvo_weapons: [(&'static str, &'static str); 7] = [
+        ("Shell", "Never runs out"),
+        ("Heavy shell", "A bigger blast"),
+        ("Cluster", "Splits into three at the top"),
+        ("Roller", "Rolls downhill, then goes off"),
+        ("Digger", "Cuts a trench first"),
+        ("Dirt bomb", "Buries, does not hurt"),
+        ("Smoke", "Shows the wind"),
+    ],
+    // The rows of `hand_games::shelf::Rules` for each game.
+    game_rules: [&'static [Item]; 5] = [
+        &[
+            item("Board", "", &["4 × 4", "5 × 5", "6 × 6"]),
+            item("Goal", "The tile to reach", &["2048", "4096", "8192", "No goal"]),
+            item("Taking back", "The last moves, one by one", &["No undo", "1 undo", "2 undos", "3 undos"]),
+        ],
+        &[
+            item("Cards at a time", "", &["One", "Three"]),
+            item("Through the stock", "", &["No limit", "3 times", "Once"]),
+            item("Counted", "", &["Points", "Time"]),
+            item("Deals", "Checked: a way to win was found", &["Checked", "Any"]),
+            item("Safe cards", "Go to their piles by themselves", &["On", "Off"]),
+        ],
+        &[
+            item("Goal", "", &["Endless", "40 lines", "2 minutes"]),
+            item("First level", "How fast they fall", &["1", "3", "5", "8", "11"]),
+            item("One aside", "Keep a piece for later", &["Hold", "No hold"]),
+        ],
+        &[
+            item("Ball", "", &["Slow", "Normal", "Fast"]),
+            item("Paddle", "", &["Wide", "Medium", "Narrow"]),
+            item("Lives", "", &["3 lives", "5 lives", "7 lives"]),
+            item("What falls", "Some bricks drop a help", &["Extras", "No extras"]),
+            item("Keys", "How fast they move the paddle", &["Slow", "Normal", "Fast"]),
+        ],
+        &[
+            item("Against", "", &["Novice", "Easy", "Hard", "Expert", "A person"]),
+            item("Length", "", &["1 round", "3 rounds", "5 rounds"]),
+            item("Wind", "", &["No wind", "Light wind", "Strong wind"]),
+            item("Land", "", &["Hills", "Mountains", "Canyon", "Islands", "Plateaus", "Mixed"]),
+            item("Weapons", "", &["All weapons", "Shells only"]),
+        ],
+    ],
+    game_guides: [Guide; 5] = [
+        Guide {
+            rules: "Slide all tiles at once. Two of the same number become one of twice as much. The game ends when \
+                    nothing can move.",
+            keys: &[(&["S", "F"], "Left, right"), (&["E", "D"], "Up, down"), (&["U"], "Take back a move")],
+            touch: "Slide a finger the way the tiles should go.",
+        },
+        Guide {
+            rules: "Build the four piles from ace to king. Columns go down in turns of black and red; red is \
+                    outlined.",
+            keys: &[
+                (&["S", "F", "E", "D"], "Choose a card"),
+                (&["Enter"], "Pick up, put down"),
+                (&["Space"], "Turn the stock"),
+                (&["C"], "Collect all that can go up"),
+                (&["U"], "Take back a move"),
+            ],
+            touch: "Tap a card to send it where it fits, or drag it from pile to pile.",
+        },
+        Guide {
+            rules: "Fill whole rows with the falling pieces; they go. The game ends when the pile reaches the top.",
+            keys: &[
+                (&["S", "F"], "Left, right"),
+                (&["E"], "Turn"),
+                (&["D"], "Faster while held"),
+                (&["Space"], "Drop at once"),
+                (&["W"], "Hold for later"),
+                (&["P"], "Pause"),
+            ],
+            touch: "Slide to move, tap to turn, flick down to drop and up to hold.",
+        },
+        Guide {
+            rules: "Keep the ball in play and break all bricks. Dark ones take more hits, hatched ones never break. \
+                    Catch what falls: Wide, Slow, 3 balls, Catch, + a life.",
+            keys: &[(&["S", "F"], "Move the paddle"), (&["Enter"], "Launch the ball"), (&["P"], "Pause")],
+            touch: "The paddle follows the finger, wherever it is. Tap to launch.",
+        },
+        Guide {
+            rules: "Hit the other tank. The wind carries the shell; the arrow shows where to and how much. Between \
+                    rounds a shop sells weapons.",
+            keys: &[
+                (&["E", "D"], "Turn the barrel"),
+                (&["S", "F"], "Less, more power"),
+                (&["Enter"], "Fire"),
+                (&["W"], "Choose a weapon"),
+            ],
+            touch: "The barrel points at the finger. Further away is stronger.",
+        },
+    ],
 }
 
 fn pick(list: &[&'static str], i: u8) -> &'static str {

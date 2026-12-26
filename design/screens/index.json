@@ -563,6 +563,83 @@
   "id": "74-game",
   "group": "Media",
   "note": "Games carry over from Orpheus: 4096, Solitaire, Blocks, Bricks and Salvo, re-laid for this screen.",
+  "black": 0.176,
+  "grey": false
+ },
+ {
+  "id": "74a-games",
+  "group": "Media",
+  "note": "Every game goes on where it was left, also after a restart. Settings, Help and Scores belong to the game in focus.",
+  "black": 0.235,
+  "grey": false
+ },
+ {
+  "id": "74b-solitaire",
+  "group": "Media",
+  "note": "Hearts and diamonds are outlined. A tap sends a card where it fits, a drag from pile to pile chooses. Black: what is picked up.",
+  "black": 0.14,
+  "grey": false
+ },
+ {
+  "id": "74c-blocks",
+  "group": "Media",
+  "note": "The falling piece is solid, what lies still has a hole, the outline shows where it lands. Tap turns, a slide moves, a flick down drops.",
+  "black": 0.156,
+  "grey": false
+ },
+ {
+  "id": "74d-bricks",
+  "group": "Media",
+  "note": "The ball is as large as a step it makes between two pictures, so its way has no gaps. The paddle follows the finger, wherever that is.",
+  "black": 0.114,
+  "grey": false
+ },
+ {
+  "id": "74e-salvo",
+  "group": "Media",
+  "note": "The barrel points at the finger, and the dots reach as far as the shot is strong. The arrow is the wind.",
+  "black": 0.284,
+  "grey": false
+ },
+ {
+  "id": "74f-paused",
+  "group": "Media",
+  "note": "A game in real time stops when it is left, covered or locked, and waits. What comes next is hidden meanwhile.",
+  "black": 0.151,
+  "grey": false
+ },
+ {
+  "id": "74g-game-over",
+  "group": "Media",
+  "note": "The end of a game with its result, and what it is worth.",
+  "black": 0.184,
+  "grey": false
+ },
+ {
+  "id": "74h-game-settings",
+  "group": "Media",
+  "note": "What a new game is like. The game that is open keeps its rules.",
+  "black": 0.08,
+  "grey": false
+ },
+ {
+  "id": "74i-scores",
+  "group": "Media",
+  "note": "Best results for each set of rules, the one in use first.",
+  "black": 0.167,
+  "grey": false
+ },
+ {
+  "id": "74j-game-help",
+  "group": "Media",
+  "note": "The rules in a few lines, then the keys. One page for each game.",
+  "black": 0.095,
+  "grey": false
+ },
+ {
+  "id": "74k-weapons",
+  "group": "Media",
+  "note": "The weapons of Salvo, from the pop-up in its command bar or W.",
   "black": 0.174,
   "grey": false
  },

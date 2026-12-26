@@ -1638,6 +1638,7 @@ name = "hand-apps"
 version = "0.1.0"
 dependencies = [
  "hand-edit",
+ "hand-games",
  "hand-map",
  "hand-pim",
  "hand-reference",
@@ -1690,6 +1691,10 @@ dependencies = [
 
 [[package]]
 name = "hand-fs"
+version = "0.1.0"
+
+[[package]]
+name = "hand-games"
 version = "0.1.0"
 
 [[package]]
@@ -1897,6 +1902,7 @@ dependencies = [
  "hand-audio",
  "hand-books",
  "hand-fs",
+ "hand-games",
  "hand-image",
  "hand-map",
  "hand-meshcore",
@@ -1997,6 +2003,7 @@ dependencies = [
  "hand-board",
  "hand-dsp",
  "hand-fs",
+ "hand-games",
  "hand-map",
  "hand-meshcore",
  "hand-music",

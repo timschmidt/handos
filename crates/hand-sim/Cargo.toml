@@ -31,6 +31,7 @@ hand-meshcore = { path = "../hand-meshcore" }
 hand-term = { path = "../hand-term" }
 pty-process = "0.5.4"
 hand-map = { path = "../hand-map" }
+hand-games = { path = "../hand-games" }
 hand-net = { path = "../hand-net" }
 hand-pim = { path = "../hand-pim" }
 hand-system = { path = "../hand-system", features = ["pq", "tls"] }

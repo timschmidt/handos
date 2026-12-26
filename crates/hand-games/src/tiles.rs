@@ -199,6 +199,13 @@ impl Tiles {
         t
     }
 
+    /// The same game with a score, for tests and pictures.
+    #[must_use]
+    pub fn further(mut self, score: u32) -> Tiles {
+        self.score = score;
+        self
+    }
+
     #[must_use]
     pub fn config(&self) -> Config {
         self.cfg

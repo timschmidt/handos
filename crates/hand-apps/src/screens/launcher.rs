@@ -43,8 +43,7 @@ static APPS: [App; 20] = [
     app(&icons::APP_VAULT, 3, Some(Id::Vault), None),
     app(&icons::APP_SETTINGS, 3, Some(Id::Settings), None),
     app(&icons::APP_SCOPE, 3, Some(Id::Sensors), None),
-    // The place for hand-games: give it a screen in `screens!`.
-    app(&icons::APP_GAMES, 4, None, None),
+    app(&icons::APP_GAMES, 4, Some(Id::Games), None),
     app(&icons::APP_RUNE, 3, Some(Id::Projects), None),
 ];
 
@@ -72,6 +71,7 @@ pub fn app_of(id: Id, arg: u32) -> Option<usize> {
         Page | Contents => Books,
         Terminal | HostEdit => Hosts,
         Secret | SecretEdit => Vault,
+        Game | GameRules | GameScores | GameHelp => Games,
         SettingsPage | Radios | Wifi | Power | LockSetup | Recovery => Settings,
         id => id,
     };

@@ -117,6 +117,19 @@ impl Scores {
         self.records().iter().find(|r| r.game == game && r.variant == variant)
     }
 
+    /// Forgets all results of a game.
+    pub fn clear(&mut self, game: u8) {
+        let mut n = 0;
+        for i in 0..usize::from(self.n) {
+            if self.recs[i].game != game {
+                self.recs[n] = self.recs[i];
+                n += 1;
+            }
+        }
+        self.recs[n..].fill(EMPTY);
+        self.n = n as u8;
+    }
+
     /// Count a finished game; returns true if its result is a new best.
     pub fn record(&mut self, game: u8, variant: u16, o: Outcome) -> bool {
         let i = match self.records().iter().position(|r| r.game == game && r.variant == variant) {

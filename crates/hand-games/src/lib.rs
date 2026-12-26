@@ -8,8 +8,7 @@
 //! games, fixed logic steps at [`STEP_HZ`] counted by a [`StepClock`] from
 //! the UI's ticks. The rules know no screen, but Salvo's and Bricks' worlds
 //! are as large as the 240 × 264 px between the title bar and the command bar.
-//! [`view`] draws these two and takes touches; the other games are drawn by
-//! the app.
+//! The app draws them and takes the touches.
 //!
 //! * [`rng`]: the seedable generator every game draws from; a game started
 //!   with the same seed and fed the same inputs at the same steps is the
@@ -24,9 +23,8 @@
 //! * [`salvo`]: Salvo, the artillery duel.
 //! * [`bricks`]: Bricks, paddle, ball and bricks
 //!   (integer physics).
-//! * [`view`]: Bricks and Salvo on the screen, with `hand-ui`.
-//! * [`Session`] and [`Hub`]: the one game in RAM, the scores, and which
-//!   games have a save file; what the app's `GamesService` keeps.
+//! * [`Session`]: the one game in RAM.
+//! * [`shelf`]: that game, the saved ones, the scores and the settings.
 //!
 //! Original implementations of the genres: own names, rules texts, tables
 //! (gravity, scoring, kicks) and look.
@@ -40,12 +38,13 @@ pub mod rng;
 pub mod salvo;
 pub mod save;
 pub mod scores;
+pub mod shelf;
 pub mod solitaire;
 pub mod tiles;
-pub mod view;
 
 pub use rng::Rng;
 pub use scores::{Outcome, Record, Scores};
+pub use shelf::Shelf;
 
 use blocks::Blocks;
 use bricks::Bricks;
@@ -66,8 +65,6 @@ pub mod id {
     pub const SALVO: u8 = 4;
     /// The brick-breaking game.
     pub const BRICKS: u8 = 5;
-    /// Bit per game in [`super::Hub::saved`]: ids are below 8.
-    pub const MAX: u8 = 7;
 }
 
 /// The game buttons. The app maps the player's keys onto them (Blocks:
@@ -313,57 +310,6 @@ impl Session {
     }
 }
 
-/// What the app's `GamesService` keeps for the screens: the game in RAM,
-/// the score table, which games have a save file, and the hand-over flags
-/// between the game screen and its pause menu.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct Hub {
-    pub session: Session,
-    pub scores: Scores,
-    /// Bit `id` set: `/.handos/games/<game>.sav` exists.
-    pub saved: u8,
-    /// The scores and `saved` were read from the card.
-    pub loaded: bool,
-    /// Set by the pause menu's Resume and New game: the game screen comes
-    /// back playing. A game screen rebuilt without it was covered by
-    /// something else (an interruption) and comes back paused.
-    pub resume: bool,
-    /// The game whose save file is being read (a service whose card is
-    /// another task's answers `Open` later): the session is not this
-    /// game's yet; the game screen waits.
-    pub opening: Option<u8>,
-}
-
-impl Hub {
-    /// No game, no scores (a `const` for a firmware static).
-    #[must_use]
-    pub const fn new() -> Hub {
-        Hub { session: Session::None, scores: Scores::new(), saved: 0, loaded: false, resume: false, opening: None }
-    }
-
-    /// A save file for `game` exists.
-    #[must_use]
-    pub fn has_save(&self, game: u8) -> bool {
-        game <= id::MAX && self.saved & (1 << game) != 0
-    }
-
-    /// The game `game` can be continued: in RAM and not over, or saved.
-    #[must_use]
-    pub fn can_continue(&self, game: u8) -> bool {
-        (self.session.game() == Some(game) && self.session.in_progress()) || self.has_save(game)
-    }
-
-    pub fn set_saved(&mut self, game: u8, on: bool) {
-        if game <= id::MAX {
-            if on {
-                self.saved |= 1 << game;
-            } else {
-                self.saved &= !(1 << game);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,8 +351,8 @@ mod tests {
         assert_eq!(steps_to_ms(1), 17);
     }
 
-    /// The app keeps one `Hub`: raise these only with a reason. Salvo is the largest: 720 columns of terrain,
-    /// four tanks, three shells.
+    /// Raise these only with a reason. Salvo is the largest: 720 columns of
+    /// terrain, four tanks, three shells.
     #[test]
     fn sizes() {
         use core::mem::size_of;
@@ -418,22 +364,7 @@ mod tests {
         {
             assert!(size_of::<Salvo>() <= 1024, "Salvo {}", size_of::<Salvo>());
             assert!(size_of::<Session>() <= 1024, "Session {}", size_of::<Session>());
-            assert!(size_of::<Hub>() <= 1520, "Hub {}", size_of::<Hub>());
         }
-    }
-
-    #[test]
-    fn hub_saved_bits() {
-        let mut h = Hub::default();
-        assert!(!h.can_continue(id::TILES));
-        h.set_saved(id::TILES, true);
-        assert!(h.has_save(id::TILES) && h.can_continue(id::TILES) && !h.has_save(id::BLOCKS));
-        h.set_saved(id::TILES, false);
-        assert!(!h.has_save(id::TILES));
-        h.set_saved(200, true);
-        assert_eq!(h.saved, 0);
-        h.session = Session::Tiles(Tiles::new(tiles::Config::DEFAULT, 1));
-        assert!(h.can_continue(id::TILES));
     }
 
     #[test]

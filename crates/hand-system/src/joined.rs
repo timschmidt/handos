@@ -8,6 +8,7 @@ use crate::dictaphone::{Dictaphone, Ended, Progress, params};
 use crate::fetch;
 use crate::folder::Folder;
 use crate::gallery::Gallery;
+use crate::games::Saves;
 use crate::keeper::{Keeper, strength};
 use crate::kept::{self, HostStore};
 use crate::map::Map;
@@ -45,6 +46,7 @@ pub struct Joined<'m, F: NorFlash, R> {
     pub mail: Mail<'m, F>,
     pub keeper: Keeper<'m, F>,
     pub kept: Kept<F>,
+    pub games: Saves<'m, F>,
     pub folder: Folder<'m>,
     pub reader: Reader<'m>,
     pub gallery: Gallery<'m>,
@@ -102,6 +104,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         mail: Mail<'m, F>,
         keeper: Keeper<'m, F>,
         kept: Kept<F>,
+        games: Saves<'m, F>,
         folder: Folder<'m>,
         reader: Reader<'m>,
         gallery: Gallery<'m>,
@@ -119,6 +122,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             mail,
             keeper,
             kept,
+            games,
             folder,
             reader,
             gallery,
@@ -148,6 +152,9 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         let rested = |since: Option<u64>| since.is_some_and(|t| self.ms.saturating_sub(t) >= REST_MS);
         if self.kept.saving || rested(self.kept.hosts_since) || rested(self.kept.settings_since) {
             self.keep_some();
+            return Work::More;
+        }
+        if self.games.work(self.ms) {
             return Work::More;
         }
         if self.rune.work(&mut self.organiser) || self.mail.work(&mut self.talk) {
@@ -255,7 +262,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         }
     }
 
-    /// Writes down settings, hosts, programs and messages now. Call it, and
+    /// Writes down settings, hosts, programs, messages and games now. Call it, and
     /// [`Organiser::save`](crate::organiser::Organiser::save), before the
     /// device sleeps or switches off.
     pub fn keep(&mut self) {
@@ -263,6 +270,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.rune.keep(&mut self.organiser);
         self.mail.save(&mut self.talk);
         while self.keep_some() {}
+        self.games.keep();
     }
 
     /// One step of writing settings and hosts down. True if there is more.
@@ -289,10 +297,11 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         false
     }
 
-    /// True once if settings, hosts or messages could not be written down.
+    /// True once if settings, hosts, messages or games could not be written down.
     pub fn not_kept(&mut self) -> bool {
         let mail = self.mail.not_kept();
-        core::mem::take(&mut self.kept.failed) || mail
+        let games = self.games.not_kept();
+        core::mem::take(&mut self.kept.failed) || mail || games
     }
 
     /// Why the messages cannot be read, though the device was unlocked. The
@@ -879,6 +888,15 @@ forward!(music: Player {
         place.is_some_and(|(folder, index)| self.music.play_entry(folder, index, &row.name, false))
     }
 });
+impl<F: NorFlash, R: Rest> Games for Joined<'_, F, R> {
+    fn games(&self) -> &hand_games::Shelf {
+        self.games.shelf
+    }
+    fn games_mut(&mut self) -> &mut hand_games::Shelf {
+        self.games.shelf
+    }
+}
+
 forward!(dictaphone: Recorder {
     look_for_takes();
     &recording() -> Option<Recording>;

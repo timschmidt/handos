@@ -17,6 +17,7 @@
 //! | [`gallery`] | `Roll` 152 KB, `Darkroom` 395 KB | `Gallery` 1 KB |
 //! | [`reader`] | `Desk` 56 KB | `Reader` 1 KB |
 //! | [`rune`] | `Memory` 494 KB, `Desk` 213 KB | |
+//! | [`games`] | `hand_games::Shelf` 5 KB | |
 //! | [`talk`] | `Letters` 231 KB, `Bag` 144 KB | `Talk` 19 KB |
 //! | [`bare`] | | `Bare` 2 KB |
 //!
@@ -36,6 +37,7 @@ pub mod dictaphone;
 pub mod fetch;
 pub mod folder;
 pub mod gallery;
+pub mod games;
 pub mod hosts;
 pub mod joined;
 pub mod keeper;

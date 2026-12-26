@@ -2,15 +2,15 @@
 //!
 //! An original game in the brick-breaking genre: own levels, power-ups,
 //! rules and look. The field is 240 × 244 px: the screen between the title
-//! bar and the command bar, less a line for the score. Bricks of 18 × 10 px
-//! stand in up to ten rows of twelve from y = 20; the paddle runs along
-//! y = 230; the ball is 8 px across and hits like a square. Walls on the
+//! bar and the command bar, less a line for the score. Bricks of 18 × 13 px
+//! stand in up to ten rows of twelve from y = 14; the paddle runs along
+//! y = 228; the ball is 12 px across and hits like a square. Walls on the
 //! left, the right and the top; a ball that falls past the bottom is lost.
 //!
-//! **Made for e-paper.** A pixel needs two or three refreshes to turn black.
-//! At 30 fps the ball moves 3 to 8 px between two pictures, never more than its
-//! own size, so its path has no gaps and most of it is darkened twice. A
-//! smaller or faster ball would be a row of grey dots.
+//! **Made for e-paper.** What moves gets some eleven pictures a second there,
+//! and is dark only where it stays black for more than one. So the ball is
+//! large and slow: at 70 to 131 px/s it moves 6 to 12 px between two
+//! pictures, never more than its own size, and its path has no gaps.
 //!
 //! **Physics.** Integers only (positions and speeds in 1/256 px, a sine
 //! table in 1/4096): the same game on every target, no floating point and
@@ -45,7 +45,7 @@
 //!
 //! **Power-ups** (setting): one breakable brick in seven carries a capsule
 //! that falls when it breaks (three at most at a time); the paddle
-//! catches it: wider (+16 px, up to 80, until a life is lost or the level
+//! catches it: wider (+16 px, up to 84, until a life is lost or the level
 //! ends), slower (the speed × ¾), split (up to three balls), catch (for
 //! 20 s the paddle holds a ball it meets; OK or 2.5 s lets it go, aimed by
 //! where it sits), and an extra life (nine at most).
@@ -59,8 +59,8 @@ use crate::rng::Rng;
 use crate::save::{Reader, Writer};
 use crate::{Button, Input};
 
-/// 1 was the field of 128 × 116 px.
-pub const VERSION: u8 = 2;
+/// 1 was the field of 128 × 116 px, 2 had a ball of 8 px.
+pub const VERSION: u8 = 3;
 
 /// Fixed point: 1/256 px.
 pub const ONE: i32 = 256;
@@ -72,31 +72,32 @@ pub const COLS: usize = 12;
 pub const ROWS: usize = 10;
 pub const CELLS: usize = COLS * ROWS;
 pub const BRICK_W: i32 = 18;
-pub const BRICK_H: i32 = 10;
+pub const BRICK_H: i32 = 13;
 /// The grid's top-left corner in the field, px.
 pub const BRICKS_X: i32 = 12;
-pub const BRICKS_Y: i32 = 20;
-/// The ball's side, px.
-pub const BALL: i32 = 8;
+pub const BRICKS_Y: i32 = 14;
+/// The ball's side, px. A brick is larger both ways, so the ball fits where
+/// one is missing.
+pub const BALL: i32 = 12;
 /// The paddle's top and height, px.
-pub const PADDLE_Y: i32 = 230;
-pub const PADDLE_H: i32 = 6;
+pub const PADDLE_Y: i32 = 228;
+pub const PADDLE_H: i32 = 8;
 /// Paddle widths of the setting (small, medium, large), px.
-pub const PADDLE_WIDTHS: [u8; 3] = [32, 44, 56];
+pub const PADDLE_WIDTHS: [u8; 3] = [36, 48, 60];
 /// The wider power-up adds this much, up to [`PADDLE_MAX`].
 pub const WIDE_STEP: u8 = 16;
-pub const PADDLE_MAX: u8 = 80;
+pub const PADDLE_MAX: u8 = 84;
 pub const MAX_BALLS: usize = 3;
 pub const MAX_CAPS: usize = 3;
 /// A capsule, px; it falls 1.25 px a step.
-pub const CAP_W: i32 = 16;
-pub const CAP_H: i32 = 10;
+pub const CAP_W: i32 = 18;
+pub const CAP_H: i32 = 13;
 pub const CAP_FALL: i32 = 320;
 /// Ball speeds of the setting (slow, normal, fast), 1/256 px a step:
-/// 100, 140 and 190 px/s.
-pub const BASE_SPEEDS: [i32; 3] = [427, 597, 811];
-/// No ball is ever faster (4 px a step, 240 px/s) or slower.
-pub const MAX_SPEED: i32 = 4 * ONE;
+/// 70, 90 and 115 px/s.
+pub const BASE_SPEEDS: [i32; 3] = [299, 384, 490];
+/// No ball is ever faster (131 px/s: its own size in 90 ms) or slower.
+pub const MAX_SPEED: i32 = 560;
 pub const MIN_SPEED: i32 = ONE;
 /// Play steps between speed-ups.
 pub const SPEEDUP_STEPS: u16 = 240;
@@ -126,7 +127,7 @@ const SERVE_ANGLE: u8 = 3;
 /// Paddle speed of the setting (low, medium, high): at the press and
 /// after [`PADDLE_RAMP`] steps held, 1/256 px a step.
 pub const PADDLE_START: [i32; 3] = [384, 576, 768];
-pub const PADDLE_TOP: [i32; 3] = [1024, 1536, 2304];
+pub const PADDLE_TOP: [i32; 3] = [768, 1088, 1536];
 pub const PADDLE_RAMP: i32 = 15;
 /// The paddle follows a finger this fast at most, 1/256 px a step: across the
 /// field in a quarter of a second.
@@ -641,6 +642,14 @@ impl Bricks {
         let mut g = Bricks::new(cfg, seed);
         g.set_cells(cells);
         g
+    }
+
+    /// The same game further on, for tests and pictures: a level's number and
+    /// a score. The bricks stay.
+    #[must_use]
+    pub fn further(mut self, level: u16, score: u32) -> Bricks {
+        (self.level, self.score) = (level.max(1), score);
+        self
     }
 
     /// The bricks become `cells` (invalid cells dropped); the ball is

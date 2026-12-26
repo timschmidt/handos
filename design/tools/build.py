@@ -17,6 +17,7 @@ import screens_system as SY  # noqa: E402
 import screens_apps  # noqa: E402,F401
 import screens_more  # noqa: E402,F401
 import screens_rune  # noqa: E402,F401
+import screens_games  # noqa: E402,F401
 import sheets  # noqa: E402
 
 R = px.ROOT

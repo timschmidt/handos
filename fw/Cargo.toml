@@ -31,6 +31,7 @@ lab = ["uc8253/selftest", "dep:hand-map", "dep:hand-term", "dep:ml-kem", "dep:x2
 [dependencies]
 uc8253 = { path = "../crates/uc8253", features = ["iram"] }
 hand-apps = { path = "../crates/hand-apps" }
+hand-games = { path = "../crates/hand-games" }
 hand-board = { path = "../crates/hand-board" }
 hand-fs = { path = "../crates/hand-fs" }
 argon2 = { version = "0.6", default-features = false }
@@ -133,6 +134,10 @@ overflow-checks = false
 overflow-checks = false
 
 [profile.release.package.crypto-bigint]
+overflow-checks = false
+
+# Its tests run with these checks; here they would cost flash.
+[profile.release.package.hand-games]
 overflow-checks = false
 
 # The original of 0.6.0 with one line changed: see vendor/argon2/src/block.rs.

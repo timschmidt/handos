@@ -3,6 +3,7 @@
 //! device before the real services exist.
 
 mod comms;
+pub(crate) mod games;
 mod media;
 mod nav;
 mod pim;
@@ -72,6 +73,7 @@ pub struct Fake {
     pub comms: comms::Comms,
     pub tools: tools::Tools,
     pub media: media::Media,
+    pub games: hand_games::Shelf,
     pub vault: vault::Safe,
     pub nav: nav::Nav,
     pub rune: rune::Rune,
@@ -245,6 +247,7 @@ impl Fake {
             comms: comms::Comms::new(),
             tools: tools::Tools::new(),
             media: media::Media::new(),
+            games: games::new(),
             vault: vault::Safe::new(),
             nav: nav::Nav::new(),
             rune: rune::Rune::new(),

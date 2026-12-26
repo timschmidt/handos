@@ -316,6 +316,12 @@ impl<'a> Ui<'a> {
         self.drawing
     }
 
+    /// Something lies over this screen: what moves by itself waits.
+    #[must_use]
+    pub fn is_covered(&self) -> bool {
+        self.st.covered
+    }
+
     /// Asks to be drawn again at `at`.
     pub fn wake_at(&mut self, at: u64) {
         self.done.wake = Some(self.done.wake.map_or(at, |w| w.min(at)));

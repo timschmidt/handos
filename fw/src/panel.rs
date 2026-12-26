@@ -29,6 +29,10 @@ const DRAW_US: u32 = 40_000;
 const MANY: u32 = 1000;
 /// Black pulses that such a picture gets in one go, with the ordinary voltage.
 const PULSES: u8 = 4;
+/// For a game that moves by itself. A ball of 12 px at 90 px/s gets half of the
+/// black that a still one has, and with fewer pulses a third; with short
+/// refreshes it is not seen at all. So says the model in `uc8253`.
+const GAME_PULSES: u8 = 8;
 /// Up to this many px/s of the finger each picture stays for two refreshes:
 /// that is darker, and at this pace it can be read. Above it the list
 /// should rather follow.
@@ -205,6 +209,7 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
             owed = true;
             (display.engine_mut().stride, held) = match strides {
                 Strides::Fixed(pulses, stay) => (pulses, stay),
+                Strides::Auto if ui::is_playing() => (Some(GAME_PULSES), 1),
                 Strides::Auto if changed < MANY => (None, 1),
                 Strides::Auto => (Some(PULSES), if ui::pace().is_some_and(|p| p <= READABLE) { 2 } else { 1 }),
             };
@@ -216,7 +221,7 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
         // Between two pictures of a movement the driver would think that this
         // is a still one and deepen its black. That takes 44 ms, and the next
         // picture would have to wait.
-        let rest = news.is_none() && ui::is_moving() && display.engine().settled();
+        let rest = news.is_none() && (ui::is_moving() || ui::is_playing()) && display.engine().settled();
         let shown = if rest { Ok(None) } else { display.show(frame).await };
         let now = Instant::now();
         if owed && held <= 1 {

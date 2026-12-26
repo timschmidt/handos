@@ -2,7 +2,7 @@
 
 use crate::services::{Day, Moment, Pref, System, day_number};
 use crate::strings::{Strings, figures, time};
-use hand_ui::{Image, Menu, Rect, Str, TextTools, Ui, text};
+use hand_ui::{Image, Menu, Rect, Str, Switch, TextTools, Ui, text};
 
 /// What a screen leaves behind when another covers it. Only the top screen
 /// is alive; the ones below are rebuilt from this record.
@@ -283,6 +283,18 @@ pub trait Screen {
     fn restore(&mut self, _cx: &mut Cx<'_>, _r: &Resume) {}
     /// Called before another screen takes its place, or the vault closes.
     fn leave(&mut self, _cx: &mut Cx<'_>) {}
+    /// A key switch went down or up: for games, which must know when a key is
+    /// let go. [`Screen::view`] hears of what it types as well. Only while
+    /// nothing lies over the screen.
+    fn switch(&mut self, _cx: &mut Cx<'_>, _s: Switch, _down: bool) {}
+    /// The time that it asked for with [`Ui::wake_at`] has come, or an earlier
+    /// one. Unlike drawing, this may change something.
+    fn beat(&mut self, _cx: &mut Cx<'_>, _covered: bool) {}
+    /// Something moves in it by itself, and small things must be dark enough
+    /// to be followed: the panel gives each picture a long refresh.
+    fn moves(&self) -> bool {
+        false
+    }
     /// It is drawn for a device that lies on its side, 320 by 240.
     fn is_sideways(&self) -> bool {
         false

@@ -17,6 +17,7 @@ hand-map = { path = "../hand-map" }
 # Only its time zones.
 hand-pim = { path = "../hand-pim" }
 hand-term = { path = "../hand-term" }
+hand-games = { path = "../hand-games" }
 hand-edit = { path = "../hand-edit" }
 hand-reference = { path = "../hand-reference" }
 hand-rune-abi = { path = "../hand-rune-abi", features = ["view"] }

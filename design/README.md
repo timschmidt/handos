@@ -11,7 +11,7 @@ All names, places, numbers, keys and codes in the screens are invented. `tools/s
 ## What is here
 
 - `tokens.toml`: sizes, fills and timings. The generator and the firmware's `hand-ui` crate both read it.
-- `screens/`: 126 screens at native size, plus `index.json` with their notes. Those that begin with `r` belong to Rune: the IDE, its reference, and Rune apps in the system. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
+- `screens/`: 137 screens at native size, plus `index.json` with their notes. Those that begin with `r` belong to Rune: the IDE, its reference, and Rune apps in the system. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
 - `sheets/`: overview, components, type and fills, icons, keyboard, navigation, device view.
 - `icons/`: 27 app icons (32 px), 35 action icons (16 px), 15 status icons (12 px). App and action icons are SVG and 1-bit PNG.
 - `logo/`: the mark as SVG, a simplified small mark, and PNGs from 16 to 512 px.
@@ -245,6 +245,15 @@ Key presses are silent. Haptics: one short tick for a completed hold, two for a 
 ## Words
 
 Plain, short, sentence case. Buttons are verbs. No exclamation marks, no "please", no "oops". Say what happened, then what to do: "No card. Saved areas live on the card." Errors never show a code alone. Units have a space (4.2 km), dates put the weekday first. Times are 24-hour unless changed; the other form is short, 1:05p, and large figures leave the letter out. Times are typed by 24 hours in both forms. All text goes through the string table; layouts leave 30 % spare for translation.
+
+## Games
+
+Screens `74-game` to `74k-weapons`. The list says how far each saved game has come and the best result under the present rules. Opening a game goes on with the saved one.
+
+- **Keys lie in the hand:** E S D F are the arrows here without `alt`, for the other hand I J K L; Enter confirms, Space does the large thing (drop, turn the stock), W opens the second one (hold, weapons), P stops. A finger does all of it as well.
+- **Nothing goes on unseen.** Blocks and Bricks stop when they are left, locked or covered by a menu, a question or an alarm, and wait for somebody to go on. The other three wait by nature.
+- **Movement is made for e-paper.** Large things that jump by less than their own size, about eleven pictures a second. The ball has 12 px and does at most 131 px/s, so its pictures touch each other. Nothing scrolls, and full rows vanish without a flash. A shell is a streak as long as three pictures of its way.
+- **A box says what happened** (paused, over, solved), and the default button goes on from there. New asks only if something would be lost.
 
 ## Screens described but not drawn
 

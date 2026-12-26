@@ -185,6 +185,12 @@ pub fn is_moving() -> bool {
     input != 0 && (Instant::now().as_millis() as u32).wrapping_sub(input) < 100
 }
 
+/// A game moves something by itself, so the next picture is due soon.
+pub fn is_playing() -> bool {
+    PLAYING.load(Ordering::Relaxed)
+}
+static PLAYING: AtomicBool = AtomicBool::new(false);
+
 /// How fast one finger glides, in px/s. `None` if none does.
 pub fn pace() -> Option<u32> {
     let pace = PACE.load(Ordering::Relaxed);
@@ -272,6 +278,7 @@ pub async fn run() {
             DRAWING.store(true, Ordering::Relaxed);
             apart(|| draw(shell, sys, narrator, &mut Panel(canvas.words_mut()), start.as_millis()));
             DRAWING.store(false, Ordering::Relaxed);
+            PLAYING.store(shell.moves(), Ordering::Relaxed);
             apps.tell();
             let us = start.elapsed().as_micros() as u32;
             panel::publish(canvas, since.take());

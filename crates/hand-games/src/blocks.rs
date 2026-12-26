@@ -41,16 +41,19 @@ pub const LINES_GOAL: u32 = 40;
 pub const ATTACK_STEPS: u32 = 120 * crate::STEP_HZ;
 /// Steps a cleared row flashes before it goes.
 pub const CLEAR_STEPS: u8 = 12;
-/// Soft drop: at least one row every this many steps (30 rows/s).
-const SOFT_STEPS: u16 = 2;
+/// Soft drop: at least one row every this many steps (20 rows/s, two rows a
+/// picture on e-paper).
+const SOFT_STEPS: u16 = 3;
 /// Shifts and turns of a resting piece that restart its lock delay.
 const MAX_RESETS: u8 = 15;
 /// Queue capacity: three previews and a fresh bag.
 const QCAP: usize = 14;
 
 /// Steps per row of gravity for levels 1 ..= 20 (own table: about 0.8 s
-/// per row at level 1, one row per step at 20).
-const GRAVITY: [u8; MAX_LEVEL as usize] = [48, 42, 37, 32, 28, 24, 20, 17, 14, 11, 9, 8, 7, 6, 5, 4, 3, 3, 2, 1];
+/// per row at level 1, 0.18 s at 20). E-paper shows some eleven pictures a
+/// second: a piece that stayed for less than two of them would not get dark.
+const GRAVITY: [u8; MAX_LEVEL as usize] =
+    [48, 43, 39, 35, 32, 29, 26, 24, 22, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 11];
 /// Points for clearing 0–4 rows with one piece, times the level.
 pub const CLEAR_POINTS: [u32; 5] = [0, 100, 250, 450, 800];
 /// Points per consecutive clearing piece after the first, times the level.
@@ -162,8 +165,9 @@ impl Config {
         bag: true,
         hold: true,
         lock_ms: 500,
-        das_ms: 167,
-        arr_ms: 33,
+        // One column a picture, after a pause that leaves time to let go.
+        das_ms: 217,
+        arr_ms: 83,
         kicks: true,
     };
 
@@ -326,6 +330,22 @@ impl Blocks {
             *dst = src.map(|c| c.min(7));
         }
         b
+    }
+
+    /// The same game further on, for tests and pictures: lines, with the
+    /// level that belongs to them, a score, and a piece that has fallen `down`
+    /// rows.
+    #[must_use]
+    pub fn further(mut self, lines: u32, score: u32, down: i8) -> Blocks {
+        (self.lines, self.score, self.pieces) = (lines, score, lines * 5 / 2 + 1);
+        self.level = level_for(self.cfg.start_level, lines);
+        if let Some(a) = self.active
+            && self.fits(a.piece, a.rot, a.x, a.y + down)
+        {
+            self.active = Some(Active { y: a.y + down, ..a });
+            self.lowest = a.y + down;
+        }
+        self
     }
 
     // ------------------------------------------------------------ queries
@@ -787,6 +807,26 @@ impl Blocks {
             Input::Long(_) => {}
         }
         StepOut::default()
+    }
+
+    /// The falling piece goes down at once and locks (a key or a button of
+    /// its own; holding Down does the same).
+    pub fn drop_now(&mut self) -> StepOut {
+        if self.phase != Phase::Playing || self.active.is_none() {
+            return StepOut::default();
+        }
+        self.down_piece = NO_PIECE;
+        self.hard_drop()
+    }
+
+    /// Moves the falling piece by `dx` columns, as far as there is room (a
+    /// finger that slides).
+    pub fn shift_by(&mut self, dx: i32) {
+        if self.phase == Phase::Playing {
+            for _ in 0..dx.unsigned_abs().min(W as u32) {
+                self.try_shift(dx.signum() as i8);
+            }
+        }
     }
 
     /// Forget held keys (the game was paused; nothing is held on resume).

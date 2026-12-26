@@ -374,6 +374,7 @@ impl Shell {
         self.somebody(now);
         self.obey(sys);
         self.trade(sys);
+        self.play(sys, Some((s, down)), now);
         for p in self.keyboard.switch(s, down, now, self.mode()) {
             self.press(sys, p, now);
         }
@@ -431,8 +432,29 @@ impl Shell {
         if self.wake.is_some_and(|w| now >= w) {
             self.wake = None;
             self.dirty = true;
+            self.play(sys, None, now);
         }
         self.hear_programs(sys, now);
+    }
+
+    /// Tells the screen of a key switch, or that time has passed.
+    fn play(&mut self, sys: &mut dyn System, key: Option<(Switch, bool)>, now: u64) {
+        let clear = self.is_clear();
+        let mut cx = cx!(self, sys, now, self.top.opened, false);
+        let screen = self.top.screen.get_mut();
+        match key {
+            Some((s, down)) if clear => screen.switch(&mut cx, s, down),
+            Some(_) => return,
+            None => screen.beat(&mut cx, !clear),
+        }
+        self.grant(sys, now);
+    }
+
+    /// Something small moves on the screen by itself, and nothing lies over
+    /// it: see [`Screen::moves`](crate::Screen::moves).
+    #[must_use]
+    pub fn moves(&self) -> bool {
+        self.is_clear() && self.top.screen.get().moves()
     }
 
     /// Somebody presses or touches something.

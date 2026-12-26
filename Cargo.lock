@@ -1002,6 +1002,7 @@ name = "hand-apps"
 version = "0.1.0"
 dependencies = [
  "hand-edit",
+ "hand-games",
  "hand-map",
  "hand-pim",
  "hand-reference",
@@ -1074,7 +1075,6 @@ name = "hand-games"
 version = "0.1.0"
 dependencies = [
  "hand-testkit",
- "hand-ui",
  "proptest",
 ]
 
@@ -1277,6 +1277,7 @@ dependencies = [
  "hand-apps",
  "hand-audio",
  "hand-fs",
+ "hand-games",
  "hand-map",
  "hand-meshcore",
  "hand-music",
@@ -1381,6 +1382,7 @@ dependencies = [
  "hand-audio",
  "hand-books",
  "hand-fs",
+ "hand-games",
  "hand-image",
  "hand-map",
  "hand-meshcore",

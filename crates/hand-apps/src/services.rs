@@ -6,6 +6,7 @@
 //! implements everything for the simulator and the tests.
 
 mod comms;
+mod games;
 mod media;
 mod nav;
 mod pim;
@@ -14,6 +15,7 @@ mod tools;
 mod vault;
 
 pub use comms::*;
+pub use games::*;
 pub use media::*;
 pub use nav::*;
 pub use pim::*;
@@ -462,6 +464,7 @@ pub trait System:
     + Sensors
     + Tape
     + Player
+    + Games
     + Recorder
     + Books
     + Pictures
@@ -491,6 +494,7 @@ impl<
         + Sensors
         + Tape
         + Player
+        + Games
         + Recorder
         + Books
         + Pictures

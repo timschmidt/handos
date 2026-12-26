@@ -21,6 +21,12 @@ pub const SIZE: usize = 3 * hand_settings::SECTOR as usize;
 /// A partition as `hand-settings` wants to see it.
 pub struct Chip<F>(F);
 
+impl<F> Chip<F> {
+    pub(crate) fn new(flash: F) -> Self {
+        Self(flash)
+    }
+}
+
 impl<F: NorFlash> Nor for Chip<F> {
     type Error = F::Error;
     async fn read(&mut self, off: u32, buf: &mut [u8]) -> Result<(), F::Error> {
