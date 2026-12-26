@@ -126,6 +126,15 @@ impl<C: OutputPin> Card<C> {
         for _ in 0..(SECTOR + 8) / 8 {
             bus.write(&[0xFF; 8]).await.map_err(Error::Spi)?;
         }
+        // In the middle of a transfer of many sectors to it, a card waits for the next one or for this sign, and may
+        // hear no command before, not even the one that makes it idle.
+        bus.write(&[NO_MORE, 0xFF]).await.map_err(Error::Spi)?;
+        // 0.3 s at most, as long as a card may store.
+        for _ in 0..60 {
+            if idle(bus).await? {
+                break;
+            }
+        }
         _ = self.stop(bus, || false).await;
         self.release(bus).await?;
         self.greet(bus).await
@@ -148,10 +157,9 @@ impl<C: OutputPin> Card<C> {
     /// and [`Card::describe`] want to know. At [`START_KHZ`]. Others may use the bus between all steps.
     pub async fn begin<B: SpiBus>(&mut self, bus: &mut B) -> Result<bool, Error<B::Error>> {
         self.info = None;
-        if self.open.take().is_some() {
+        // One that does not answer may be missing, or still in the middle of a transfer.
+        if self.open.take().is_some() || self.greet(bus).await.is_err() {
             self.quiet(bus).await?;
-        } else {
-            self.greet(bus).await?;
         }
         // 2.7 to 3.6 V, and a pattern that must come back. Cards from before version 2 do not know the command.
         let mut echo = [0; 4];
