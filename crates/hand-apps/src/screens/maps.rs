@@ -61,6 +61,25 @@ impl Window {
         self.at = World::from_pixel(x - dx, y - dy, self.zoom);
     }
 
+    /// After a move from `old`: beyond the edge of the maps at most a quarter
+    /// of the screen can be seen. Who was further out can only come back.
+    fn stay(&mut self, old: World, area: Rect, edges: (World, World)) {
+        let (a, b) = edges;
+        let one = |at: u32, old: u32, from: u32, long: u32, side: i32| {
+            // All around the world there is no edge.
+            if long > 0xff00_0000 {
+                return at;
+            }
+            let middle = from.wrapping_add(long / 2);
+            let off = |v: u32| i64::from(v.wrapping_sub(middle).cast_signed());
+            let room = (i64::from(long / 2) - (i64::from(side / 4) << (24 - self.zoom.min(24)))).max(0);
+            let to = off(at).clamp(off(old).min(-room), off(old).max(room));
+            middle.wrapping_add(to as i32 as u32)
+        };
+        self.at.x = one(self.at.x, old.x, a.x, b.x.wrapping_sub(a.x), area.w);
+        self.at.y = one(self.at.y, old.y, a.y, b.y.saturating_sub(a.y), area.h);
+    }
+
     fn set_zoom(&mut self, z: i32) {
         self.zoom = z.clamp((*ZOOMS.start()).into(), (*ZOOMS.end()).into()) as u8;
     }
@@ -284,6 +303,8 @@ pub struct Maps {
     /// The map moves with us until it is moved by hand.
     follow: bool,
     found: Option<Pin>,
+    /// The zoom from which the map has its name already.
+    named_from: Option<u8>,
 }
 
 const PLACES: u16 = 100;
@@ -335,6 +356,7 @@ impl Screen for Maps {
     fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
         self.w = Window::open(cx);
         self.found = arg.checked_sub(1).and_then(|i| cx.sys.place(i));
+        self.named_from = arg.checked_sub(1).and_then(|i| cx.sys.named_from(i));
         if let Some(p) = self.found {
             (self.w.at, self.w.zoom) = (p.at, 15);
             cx.sys.set_map_place(p.at, 15);
@@ -356,8 +378,12 @@ impl Screen for Maps {
             cx.sys.set_map_place(self.w.at, self.w.zoom);
             return What::Place(NEW_PLACE).ask();
         }
+        let old = self.w.at;
         if self.w.input(ui, area) {
             self.follow = false;
+            if let Some(edges) = cx.sys.map_edges() {
+                self.w.stay(old, area, edges);
+            }
         }
         if let Some(f) = cx.sys.fix().filter(|_| self.follow) {
             self.w.at = World::new(f.at);
@@ -366,9 +392,18 @@ impl Screen for Maps {
         self.w.draw_us(ui, cx, area);
         if ui.drawing() {
             ui.clipped(area, |ui| {
-                for p in (0..).map_while(|i| cx.sys.pin(i)).chain(self.found) {
+                for p in (0..).map_while(|i| cx.sys.pin(i)) {
                     let (x, y) = self.w.point(area, p.at);
                     draw_pin(&mut ui.c, x, y, &p.name);
+                }
+                if let Some(p) = self.found {
+                    let (x, y) = self.w.point(area, p.at);
+                    if self.named_from.is_some_and(|z| self.w.zoom >= z) {
+                        // Over the name, which stands on the place itself.
+                        ui.c.image(x - 8, y - 23, &icons::PIN, Ink::Black);
+                    } else {
+                        draw_pin(&mut ui.c, x, y, &p.name);
+                    }
                 }
                 let seen = Rect::new(area.x - 60, area.y - 16, area.w + 120, area.h + 32);
                 for p in (0..).map_while(|i| cx.sys.my_place(i)) {

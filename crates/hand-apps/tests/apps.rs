@@ -1699,6 +1699,41 @@ fn a_value_shows_in_every_unit() {
 }
 
 #[test]
+fn a_map_stops_at_its_edge() {
+    let mut s = Stage::new();
+    s.open(Id::Maps, 0);
+    let (middle, zoom) = s.sys.map_place();
+    let (x, y) = middle.pixel(zoom);
+    let at = |dx: i32, dy: i32| World::from_pixel(x + dx, y + dy, zoom);
+    let off = |s: &Stage| {
+        let (a, b) = s.sys.map_place().0.pixel(zoom);
+        (a - x, b - y)
+    };
+    let drag = |s: &mut Stage, dx: i32, dy: i32| {
+        s.swipe(Point::new(100, 150), Point::new(100 + dx, 150 + dy));
+        s.settle();
+    };
+    // 400 pixels wide and 80 high; 60 more may be seen on each side of the
+    // width, and all of the height is on the screen as it is.
+    s.sys.nav.edges = Some((at(-200, -40), at(200, 40)));
+    drag(&mut s, -50, 0);
+    assert_eq!(off(&s).0, 50, "with the finger, and no further");
+    for _ in 0..3 {
+        drag(&mut s, -80, -60);
+    }
+    let (dx, dy) = off(&s);
+    assert!((139..=141).contains(&dx) && dy.abs() <= 1, "{dx} {dy}");
+    s.keys(&[Key::Right, Key::Up]);
+    assert_eq!(off(&s), (dx, dy));
+    // Who stands outside gets back, and does not jump.
+    s.sys.nav.edges = Some((at(1000, -40), at(1400, 40)));
+    drag(&mut s, 60, 0);
+    assert_eq!(off(&s).0, dx);
+    drag(&mut s, -60, 0);
+    assert_eq!(off(&s).0, dx + 60);
+}
+
+#[test]
 fn places_and_tracks_are_shown_and_deleted() {
     let mut s = Stage::new();
     s.open(Id::Maps, 0);

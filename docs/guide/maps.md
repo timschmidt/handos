@@ -18,7 +18,7 @@ If there is no card, or no map on it, Maps says so and still shows your position
 
 ## Maps
 
-Drag to move the map. The buttons at the upper right come closer and go further away, and so do the keys `O` and `I`. The magnifier finds a place by its name.
+Drag to move the map. It stops a little beyond the edge of the maps on the card. The buttons at the upper right come closer and go further away, and so do the keys `O` and `I`. The magnifier finds a place by its name; the name itself comes first, then longer ones that begin like it.
 
 | Keys | What they do |
 |---|---|

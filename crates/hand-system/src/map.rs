@@ -20,7 +20,7 @@ use hand_apps::services::*;
 use hand_apps::strings::EN;
 use hand_fs::{BlockDevice, DirEntry, File, Volume};
 use hand_map::draw::{Bitmap, Part, draw};
-use hand_map::format::{HEADER_LEN, Header, MAX_TILE, MAX_ZOOM};
+use hand_map::format::{HEADER_LEN, Header, Kind as MapKind, MAX_TILE, MAX_ZOOM};
 use hand_map::geo::{bearing, distance_mm};
 use hand_map::label::{self, Face, labels};
 use hand_map::names::{MAX_RECORD, Record as Name, fold};
@@ -223,6 +223,7 @@ pub struct Named {
     id: u32,
     name: Str<48>,
     at: LatLon,
+    named_from: Option<u8>,
 }
 
 /// What became of a [`Job`].
@@ -333,7 +334,7 @@ impl Painter {
         Name::decode(&buf[..n])
     }
 
-    /// Adds the names of one map to `best`, which is sorted by distance.
+    /// Adds the names of one map to `best`, which has the best one first.
     async fn names(
         &self,
         files: &mut impl Source,
@@ -365,17 +366,54 @@ impl Painter {
             // East and west of the date line are neighbours.
             let dx = u64::from((at.x.wrapping_sub(near.x) as i32).unsigned_abs());
             let far = dx + u64::from(at.y.abs_diff(near.y));
-            // Towns before streets, wherever they are.
-            let town = matches!(r.kind as u8, 17..=20);
-            let rank = far | u64::from(!town) << 40;
+            let name: Str<48> = r.name.into();
+            // A name can have two words that begin like this, and maps overlap.
+            if best.iter().flatten().any(|b| b.1.name == name && b.1.at == r.at) {
+                continue;
+            }
+            let rank = far | order(r.name, &query, r.kind) << 40;
             let end = best.iter().position(|b| b.is_none_or(|b| rank < b.0));
             if let Some(end) = end {
-                let new = Named { id: (map as u32) << 28 | i & 0x0fff_ffff, name: r.name.into(), at: r.at };
+                let new =
+                    Named { id: (map as u32) << 28 | i & 0x0fff_ffff, name, at: r.at, named_from: named_from(r.kind) };
                 best[end..].rotate_right(1);
                 best[end] = Some((rank, new));
             }
         }
         Some(())
+    }
+}
+
+/// What decides before the distance: the name itself, then names that begin
+/// like this, then those with a later word that does; among these towns before
+/// streets, lakes and stations, and all of them before shops and schools.
+fn order(name: &str, query: &str, kind: MapKind) -> u64 {
+    let mut key: Str<96> = Str::new();
+    name.trim().chars().for_each(|c| fold(c, |c| key.push(c)));
+    let word = if key.as_str() == query { 0 } else { 1 + u64::from(!key.starts_with(query)) };
+    let kind = match kind {
+        MapKind::City | MapKind::Town | MapKind::Village | MapKind::Suburb => 0,
+        MapKind::Health
+        | MapKind::Lodging
+        | MapKind::Food
+        | MapKind::Shop
+        | MapKind::Fountain
+        | MapKind::Toilet
+        | MapKind::Place => 2,
+        _ => 1,
+    };
+    word * 3 + kind
+}
+
+/// From which zoom a map has room for the names of this kind, wherever they
+/// are. `hand_map::label` leaves out many of the others.
+fn named_from(kind: MapKind) -> Option<u8> {
+    match kind {
+        MapKind::City | MapKind::Town => Some(0),
+        MapKind::Village => Some(11),
+        MapKind::Suburb => Some(13),
+        MapKind::Station => Some(14),
+        _ => None,
     }
 }
 
@@ -820,6 +858,24 @@ impl Maps for Map<'_> {
         let f = s.found.iter().flatten().find(|f| f.id == id)?;
         Some(Pin { at: World::new(f.at), name: f.name })
     }
+    fn named_from(&self, id: u32) -> Option<u8> {
+        self.search.borrow().found.iter().flatten().find(|f| f.id == id)?.named_from
+    }
+    fn map_edges(&self) -> Option<(World, World)> {
+        let boxes = self.known().map(|m| (World::new(m.1.header.min), World::new(m.1.header.max)));
+        boxes
+            .reduce(|(a, b), (c, d)| {
+                // Around the world, the shorter way from one to the other.
+                let (first, last, other, end) =
+                    if c.x.wrapping_sub(a.x) < 1 << 31 { (a.x, b.x, c.x, d.x) } else { (c.x, d.x, a.x, b.x) };
+                let long = u64::from(last.wrapping_sub(first));
+                let long = long.max(u64::from(other.wrapping_sub(first)) + u64::from(end.wrapping_sub(other)));
+                let x = first.wrapping_add(long.min(u32::MAX.into()) as u32);
+                // North is up: the smaller corner of a header has the larger y.
+                (World { x: first, y: a.y.max(c.y) }, World { x, y: b.y.min(d.y) })
+            })
+            .map(|(a, b)| (World { x: a.x, y: b.y }, World { x: b.x, y: a.y }))
+    }
     fn area(&self, i: usize) -> Option<MapArea> {
         let d = &self.downloads;
         if let Some(j) = self.new_one(i) {
@@ -986,6 +1042,51 @@ mod tests {
                 map.deliver(&Done::Picture(place, &Bitmap([!0; MAP_WORDS])));
                 map.draw_map(&v, &mut |_, _, _| pieces += 1);
             }
+        }
+    }
+
+    #[test]
+    fn the_name_itself_comes_first() {
+        let mut all = [
+            ("Neu Triesen", MapKind::Village),
+            ("Triesen Schule", MapKind::Place),
+            ("Triesenbach", MapKind::Stream),
+            ("Gasthof Triesen", MapKind::Lodging),
+            ("Triesenberg", MapKind::Village),
+            ("Triesen", MapKind::Village),
+        ];
+        all.sort_by_key(|(name, kind)| order(name, "triesen", *kind));
+        assert_eq!(
+            all.map(|a| a.0),
+            ["Triesen", "Triesenberg", "Triesenbach", "Triesen Schule", "Neu Triesen", "Gasthof Triesen"]
+        );
+    }
+
+    #[test]
+    fn the_edges_of_all_maps_together() {
+        let mut shelf = Box::<Shelf>::default();
+        let mut map = Map::new(&mut shelf);
+        assert_eq!(map.map_edges(), None);
+        let at = |lat: i32, lon: i32| LatLon { lat: lat * 10_000_000, lon: lon * 10_000_000 };
+        let info = |min, max| Some(Info { header: Header { min, max, ..Header::default() }, ..Info::default() });
+        let mut edges = |a, b| {
+            (map.maps.0[0], map.maps.0[1]) = (a, b);
+            map.map_edges().map(|(a, b)| (a.x, a.y, b.x, b.y))
+        };
+        let want = |nw: LatLon, se: LatLon| {
+            let (a, b) = (World::new(nw), World::new(se));
+            Some((a.x, a.y, b.x, b.y))
+        };
+        let (alps, isle) = (info(at(46, 9), at(48, 10)), info(at(60, -20), at(66, -10)));
+        assert_eq!(edges(alps, None), want(at(48, 9), at(46, 10)));
+        for (a, b) in [(alps, isle), (isle, alps)] {
+            assert_eq!(edges(a, b), want(at(66, -20), at(46, 10)));
+        }
+        // One within the other, and two on both sides of the date line.
+        assert_eq!(edges(info(at(40, 0), at(50, 20)), alps), want(at(50, 0), at(40, 20)));
+        let (east, west) = (info(at(-20, 170), at(-10, 178)), info(at(-20, -175), at(-10, -170)));
+        for (a, b) in [(east, west), (west, east)] {
+            assert_eq!(edges(a, b), want(at(-10, 170), at(-20, -170)));
         }
     }
 

@@ -12,6 +12,8 @@ pub struct Nav {
     pub wish: Option<AreaWish>,
     pub server: hand_ui::Str<128>,
     place: (World, u8),
+    /// Of all maps together; `None`: they never end.
+    pub edges: Option<(World, World)>,
     areas: [Option<MapArea>; 4],
     places: [Option<Pin>; 6],
     gone: Option<Pin>,
@@ -55,6 +57,7 @@ impl Nav {
             wish: None,
             server: "http://192.168.1.20:8000/".into(),
             place: (World::new(at), 14),
+            edges: None,
             areas: [
                 Some(area("Ferrow and the lake", 8_400_000, Some(day_number(2026, 12, 12)))),
                 Some(area("North coast", 61_000_000, Some(day_number(2026, 11, 3)))),
@@ -111,6 +114,12 @@ impl Maps for Fake {
         let (dx, dy, name) = *[(140, -120, "Ridge Road"), (0, 330, "Harbour")].get(id as usize)?;
         let (x, y) = World::new(self.nav.fix.at).pixel(14);
         Some(Pin { at: World::from_pixel(x + dx, y + dy, 14), name: name.into() })
+    }
+    fn named_from(&self, id: u32) -> Option<u8> {
+        (id == 1).then_some(11)
+    }
+    fn map_edges(&self) -> Option<(World, World)> {
+        self.nav.edges
     }
     fn area(&self, i: usize) -> Option<MapArea> {
         self.nav.areas.iter().filter(|_| self.card).flatten().nth(i).copied()

@@ -192,6 +192,11 @@ pub trait Maps {
     fn pin(&self, i: usize) -> Option<Pin>;
     /// A result of [`Finder`](super::Finder).
     fn place(&self, id: u32) -> Option<Pin>;
+    /// The zoom from which the map itself writes the name of this result.
+    fn named_from(&self, id: u32) -> Option<u8>;
+    /// The north-western and south-eastern corners of all maps together. The
+    /// first may lie east of the second, across the date line.
+    fn map_edges(&self) -> Option<(World, World)>;
     fn area(&self, i: usize) -> Option<MapArea>;
     /// Its middle, and a zoom that shows it whole.
     fn area_place(&self, i: usize) -> Option<(World, u8)>;

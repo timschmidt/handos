@@ -97,6 +97,27 @@ fn a_place_is_found_and_shown() {
     assert_eq!(zoom, 15);
 }
 
+/// The map writes the name of a village itself; a peak keeps its frame, as the
+/// map may have no room for its name.
+#[test]
+fn a_found_village_is_named_once() {
+    // Below the place, where the frame stands.
+    let framed = |find: &str| {
+        let mut s = boot(vec![village::build()]);
+        play(&mut s, &format!("open find; type {find}; wait 300; key enter; wait 500"));
+        assert_eq!(s.stage.shell.screen(), Id::Maps);
+        let with = picture(&mut s);
+        play(&mut s, "open launcher; open maps; wait 500");
+        let without = picture(&mut s);
+        let differs = |y: usize| (90..150).any(|x| with[y * 240 + x] != without[y * 240 + x]);
+        let middle = 22 + (320 - 22 - 34) / 2;
+        assert!((middle - 23..middle).any(differs), "no pin for {find}");
+        (middle + 1..middle + 14).any(differs)
+    };
+    assert!(!framed("ferrow"));
+    assert!(framed("old mast"));
+}
+
 fn eject(s: &mut Sim<Real>) -> Card {
     s.helpers.eject(&mut s.stage.sys).unwrap()
 }

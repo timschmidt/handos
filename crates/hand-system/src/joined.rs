@@ -1324,6 +1324,8 @@ forward!(map: Maps {
     &place(id: u32) -> Option<Pin>;
     &area(i: usize) -> Option<MapArea>;
     &area_place(i: usize) -> Option<(World, u8)>;
+    &named_from(id: u32) -> Option<u8>;
+    &map_edges() -> Option<(World, World)>;
     update_area(i: usize) -> bool;
     delete_area(i: usize);
     &map_server() -> MapServer;
