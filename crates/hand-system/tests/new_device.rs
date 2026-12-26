@@ -94,11 +94,14 @@ fn invented_settings_are_forgotten() {
     embassy_futures::block_on(async {
         old.set(0x500, b"Heron").await.unwrap();
         old.set(0x600, &[1; 14]).await.unwrap();
+        // The battery saver, from when it did nothing.
+        old.set(0x303, &[1]).await.unwrap();
     });
     drop(old);
     let mut u = Unit::start(&p, None);
     assert_eq!((u.stage.sys.mesh_name().as_str(), u.stage.sys.wake(0)), ("", None));
-    assert!(drawer(&p).keys().all(|k| k != 0x500 && k != 0x600));
+    assert!(!u.stage.sys.flag(Flag::Saver));
+    assert!(drawer(&p).keys().all(|k| ![0x303, 0x500, 0x600].contains(&k)));
 
     u.stage.sys.set_mesh_name("Otter");
     u.stage.sys.set_wake(0, &Wake { on: true, minute: 400, days: 0x1f, ..Wake::default() });

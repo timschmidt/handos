@@ -85,6 +85,7 @@ impl<F: NorFlash> Drawer<F> {
 const PREF: u16 = 0x100;
 const LEVEL: u16 = 0x200;
 const FLAG: u16 = 0x300;
+const SAVER: u16 = 0x310;
 const RADIO: u16 = 0x400;
 const MESH_NAME: u16 = 0x510;
 /// The alarms, each with a key of its own; there may be gaps.
@@ -92,8 +93,9 @@ const WAKE: u16 = 0x610;
 /// The zones of the world clock, two bytes each.
 const CITIES: u16 = 0x620;
 /// Where the name and the alarms were as long as the device began with
-/// invented ones. They would come back from there.
-const INVENTED: [core::ops::Range<u16>; 2] = [0x500..0x501, 0x600..0x608];
+/// invented ones. They would come back from there. And the battery saver from
+/// the time when it did nothing: it was kept as on, on every device.
+const INVENTED: [core::ops::Range<u16>; 3] = [0x303..0x304, 0x500..0x501, 0x600..0x608];
 /// The server for maps, and behind it the downloads.
 const MAPS: u16 = 0x700;
 
@@ -111,6 +113,10 @@ const LONG: usize = 512;
 /// to transmit because the battery ran empty in the air.
 const FLAGS: [Flag; 4] = [Flag::Night, Flag::Silent, Flag::Aeroplane, Flag::Saver];
 const LEVELS: [Level; 2] = [Level::ScreenLight, Level::Volume];
+
+fn flag_key(f: Flag) -> u16 {
+    if f == Flag::Saver { SAVER } else { FLAG + f as u16 }
+}
 
 /// Values that one step of saving writes. Each takes the flash half a
 /// millisecond, and the first time all of them have to go there.
@@ -157,7 +163,7 @@ impl<F: NorFlash> Settings<F> {
         }
         // After the radios: whoever switches one on takes it out of the saver.
         for f in FLAGS {
-            if let Some(&[v]) = d.get(FLAG + f as u16, &mut buf) {
+            if let Some(&[v]) = d.get(flag_key(f), &mut buf) {
                 sys.set_flag(f, v != 0);
             }
         }
@@ -272,7 +278,7 @@ fn value<'b>(sys: &impl Rest, mut i: usize, out: &'b mut [u8; LONG]) -> Option<(
     }
     i -= LEVELS.len();
     if let Some(f) = FLAGS.get(i) {
-        return Some((FLAG + *f as u16, one((sys.flag(*f) && sys.is_chosen(*f)).into(), out)));
+        return Some((flag_key(*f), one((sys.flag(*f) && sys.is_chosen(*f)).into(), out)));
     }
     i -= FLAGS.len();
     if let Some(r) = Radio::ALL.get(i) {

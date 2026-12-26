@@ -94,7 +94,7 @@
   "id": "12-battery",
   "group": "System",
   "note": "Power. Real numbers from the fuel gauge; the estimate names the load it assumes.",
-  "black": 0.132,
+  "black": 0.133,
   "grey": false
  },
  {

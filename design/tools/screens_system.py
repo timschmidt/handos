@@ -231,7 +231,7 @@ def battery(c):
     c.text(30, 196, "Tue", "small")
     c.text(130, 196, "Wed", "small", align="c")
     c.text(230, 196, "Now", "small", align="r")
-    ui.row(c, 211, "Battery saver", "At 15 %: radios off, 15 fps", toggle=True)
+    ui.row(c, 211, "Battery saver", "Radios off. By itself at 15 %", toggle=True)
     ui.row(c, 244, "Storage mode…", "Cuts the battery; USB wakes it", chev=True, rule=False)
     ui.bar(c, "Use by app")
 
