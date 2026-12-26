@@ -390,7 +390,9 @@ impl Shelf {
     /// Reads everything from flash again. What is left of a program that is
     /// gone goes too.
     pub fn load<F: NorFlash>(&mut self, org: &mut Organiser<'_, F>) {
-        (self.list, self.count) = ([None; PROGRAMS], 0);
+        // In place: as a value the list would take 95 KB of stack.
+        self.list.fill(None);
+        self.count = 0;
         let mut heads = [0; PROGRAMS];
         let mut n = 0;
         org.each_of_rune(|id, start| match Part::read(id, &mut Reader::new(start)) {
