@@ -27,7 +27,7 @@ Map data is © OpenStreetMap contributors, under the [Open Database Licence](htt
 
 ## Developing
 
-`cargo xtask gate` runs every check a change must pass. The firmware is in `fw/`, a workspace of its own; `fw/rust-toolchain.toml` says how to install its compiler.
+`cargo xtask gate` runs every check a change must pass. It names what this PC could not check. `cargo xtask soak 10` feeds random input for ten minutes to everything that reads outside data. The firmware is in `fw/`, a workspace of its own; `fw/rust-toolchain.toml` says how to install its compiler.
 
 ## Licence
 

@@ -154,7 +154,8 @@ impl Server {
     fn run(mut c: Command, port: u16, dir: PathBuf, key: PrivateKey, user: String) -> Self {
         let child = c.stdin(Stdio::null()).spawn().unwrap();
         let s = Self { child, port, dir, user, key };
-        for _ in 0..100 {
+        // A minute: on a busy PC Python alone needs seconds
+        for _ in 0..1200 {
             if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
                 return s;
             }

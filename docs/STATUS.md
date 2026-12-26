@@ -2,6 +2,14 @@
 
 Newest first. Each entry says what was done, how it was checked, and what is still open.
 
+## 2026-12-26
+
+- **Games:** 4096, Solitaire, Blocks, Bricks and Salvo, by keys alone and by touch alone in the simulator. Each is kept where it was left; Blocks and Bricks wait while anything lies over them. A move never writes to flash: a game is written when it is left or ends, and every five minutes. 135 KB of flash. How the moving ball looks on the display is only reckoned so far.
+- **The device's side of the sync with a PC** has its session and screens, and the real tool pairs and syncs with the simulator. A lock ends a session at once. It stays off in the firmware until the last points of the review are closed.
+- **What promised something and did nothing is hidden** until it is built: one table in `hand-system/src/bare.rs` says what the firmware can do, and buttons, settings and apps follow it. So the unit shows no Switch off, Sleep, Recorder or Terminal at present. Maps without a card says so, and shows the position as numbers.
+- **Wi-Fi in Settings:** joining, and forgetting a network after a question. The firmware's part is not in yet.
+- **The gate** checks licences, private data, made files, sizes and stacks too, says what it could not check, and repeats failed tests alone. `cargo xtask soak` feeds random input to 61 parsers; it found five faults, all fixed. One complete run without a failure is still missing: the three failures of the only one came from checks and tests, and were corrected afterwards.
+
 ## 2026-12-25
 
 - **Moving text can be read on the display,** seen on the bench unit: a picture that moves gets one long pulse instead of many short ones, 7 to 14 pictures a second instead of 29. At a slow scroll the camera sees about 40 % of the contrast at rest, before it saw nothing. Letters while typing still go out at once. A better cleaning leaves about 1 % of the old page as a shadow.

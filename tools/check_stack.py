@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Look for what goes wrong with the stacks of a firmware.
 
-  check_stack.py OBJDUMP FIRMWARE
+  check_stack.py OBJDUMP FIRMWARE [aligned]
 
 1. Functions that align their stack frame. The Xtensa compiler (LLVM of
    esp-1.100) does it wrong when a local variable wants more than 16 bytes: it
@@ -11,6 +11,8 @@
 2. Frames and paths of calls that take too much of their thread's stack
    (THREADS). What only the start calls may take more: it has a stack of
    3.5 MB, which is given back.
+
+With `aligned` only the first: the Rune image has no threads of its own.
 
 A call through a table (`dyn`, a waker) is not seen here. So the sums are the
 least that a path needs: `memory` on the console says what was really used.
@@ -87,9 +89,11 @@ def deepest(at, size, calls, known, above=()):
     return known[at]
 
 
-def main(objdump, firmware):
+def main(objdump, firmware, only=None):
     names, size, calls, aligns = read(objdump, firmware)
     print("\n".join(aligns) or "no function aligns its stack frame")
+    if only == "aligned":
+        sys.exit(bool(aligns))
     wrong, known = len(aligns), {}
     rest = set(names)
     for thread, kb, frame, begin in THREADS:
@@ -126,4 +130,4 @@ def main(objdump, firmware):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:]) if len(sys.argv) == 3 else sys.exit(__doc__)
+    main(*sys.argv[1:]) if len(sys.argv) in (3, 4) else sys.exit(__doc__)

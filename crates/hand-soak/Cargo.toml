@@ -1,0 +1,45 @@
+[package]
+name = "hand-soak"
+description = "Long random tests for everything that reads outside data; see cargo xtask soak"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+hand-audio = { path = "../hand-audio" }
+hand-board = { path = "../hand-board" }
+hand-books = { path = "../hand-books" }
+hand-fs = { path = "../hand-fs", features = ["std"] }
+hand-games = { path = "../hand-games" }
+hand-image = { path = "../hand-image" }
+hand-index = { path = "../hand-index" }
+hand-library = { path = "../hand-library" }
+hand-map = { path = "../hand-map" }
+hand-meshcore = { path = "../hand-meshcore" }
+hand-net = { path = "../hand-net" }
+hand-otp = { path = "../hand-otp" }
+hand-pim = { path = "../hand-pim" }
+hand-player = { path = "../hand-player" }
+hand-radio = { path = "../hand-radio" }
+hand-rns = { path = "../hand-rns" }
+hand-rune-abi = { path = "../hand-rune-abi" }
+hand-settings = { path = "../hand-settings" }
+hand-speech = { path = "../hand-speech" }
+hand-ssh = { path = "../hand-ssh" }
+hand-tags = { path = "../hand-tags" }
+hand-term = { path = "../hand-term" }
+hand-update = { path = "../hand-update" }
+hand-vault = { path = "../hand-vault" }
+sunset = { path = "../hand-ssh/sunset", default-features = false, features = ["larger"] }
+
+embassy-futures = "0.1.2"
+embassy-time = { version = "0.5", features = ["generic-queue-64", "std"] }
+embedded-io-async = "0.7"
+embedded-nal-async = "0.9"
+embedded-storage-async = "0.4.1"
+
+[lints]
+workspace = true

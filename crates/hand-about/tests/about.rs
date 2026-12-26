@@ -20,10 +20,12 @@ fn every_part_has_a_text_that_the_fonts_can_show() {
             "MIT" => "The above copyright notice and this permission notice shall be included",
             "BSD-3-Clause" | "BSD-2-Clause" => "Redistributions in binary form must reproduce the above copyright",
             "OFL-1.1" => "SIL OPEN FONT LICENSE",
+            "CDLA-Permissive-2.0" => "makes available the text of this agreement with the shared Data",
             _ => "",
         };
         assert!(p.text.contains(must), "{}: not the text of {}", p.name, p.licence);
-        if p.licence != "Apache-2.0" {
+        // These two name nobody in their text.
+        if !["Apache-2.0", "CDLA-Permissive-2.0"].contains(&p.licence) {
             assert!(p.text.to_lowercase().contains("copyright") || p.text.contains("(c)"), "{}: whose?", p.name);
         }
     }

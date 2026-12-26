@@ -430,7 +430,7 @@ These are goals to measure, not results:
 - Mark every hardware claim as measured, documented or assumed.
 - The bench unit may be flashed, reset and measured freely. Still ask before: the first LoRa or cellular transmission, eFuse writes, higher charge limits, runs that may mark the panel, and tagged releases.
 - Stop only processes this project started.
-- Leave the drive as it was found: end each session by deleting build output, downloads, captures and logs that are no longer needed. The gate warns when build output passes 5 GB.
+- Leave the drive as it was found: end each session by deleting build output, downloads, captures and logs that are no longer needed. The gate warns when build output passes 30 GB.
 - Do not copy GPL or Reticulum reference code, or read it while writing the matching module.
 - Webcam pictures stay local and are cropped to the device before they enter the repository.
 

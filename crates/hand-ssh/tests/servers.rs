@@ -154,12 +154,20 @@ async fn slow_reader() {
     let mut c = s.login_at(port, 8192).await;
     c.open(Open::Command(&format!("cat {}/data", s.dir.display()))).await.unwrap();
     // Nobody reads for a while: only the window arrives
-    let _ = timeout(Duration::from_secs(1), async {
-        loop {
-            c.next().await.unwrap();
+    // The first round is over when it is full, which takes a busy PC a while; the second shows that no more comes
+    for full in [true, false] {
+        for _ in 0..if full { 200 } else { 5 } {
+            let _ = timeout(Duration::from_millis(200), async {
+                loop {
+                    c.next().await.unwrap();
+                }
+            })
+            .await;
+            if full && c.available() == 8192 {
+                break;
+            }
         }
-    })
-    .await;
+    }
     assert_eq!(c.available(), 8192);
     assert!(sent.lock().unwrap().len() < 20_000);
     let mut got = Vec::<u8>::new();
@@ -575,6 +583,17 @@ async fn damaged_answers() {
     }
     println!("{good} unharmed, {bad} failed");
     assert!(bad > 50);
+    // Only three that were hung up may still run, and on a busy PC they take a while to end
+    for _ in 0..100 {
+        match c.open(Open::Command("true")).await {
+            Err(Error::Refused(Refused::Session)) => _ = timeout(Duration::from_millis(200), c.next()).await,
+            r => {
+                r.unwrap();
+                finished(&mut c).await;
+                break;
+            }
+        }
+    }
     assert_eq!(run(&mut c, "echo x").await.0, "x\n");
 }
 
@@ -677,8 +696,10 @@ async fn lost_connections() {
         for fault in [Fault::Cut(at), Fault::Freeze(at)] {
             let (port, _) = network(s.port, fault).await;
             let user: &'static str = s.user.clone().leak();
-            let mut c = connect_with(Config { login_s: 1, ..Config::new("127.0.0.1", port, user) }, 4096).await;
-            let r = timeout(Duration::from_secs(5), login(&mut c, &mut Answers::key(&s.key))).await;
+            // On a busy PC the server needs seconds to get as far as the cut
+            let login_s = if matches!(fault, Fault::Freeze(_)) { 1 } else { 20 };
+            let mut c = connect_with(Config { login_s, ..Config::new("127.0.0.1", port, user) }, 4096).await;
+            let r = timeout(Duration::from_secs(25), login(&mut c, &mut Answers::key(&s.key))).await;
             match (fault, r.expect("hangs")) {
                 (Fault::Cut(_), Err(Error::Closed | Error::Socket(_))) | (Fault::Freeze(_), Err(Error::Timeout)) => (),
                 (_, Ok(())) if at > 1500 => (),

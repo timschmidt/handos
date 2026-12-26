@@ -5,10 +5,14 @@ mod licences;
 mod maps;
 mod reference;
 mod sign;
+mod soak;
 mod zones;
 
 const HELP: &str = "\
-cargo xtask gate                      every check a change must pass
+cargo xtask gate [STEP...] [--jobs N] every check a change must pass, or only these steps
+cargo xtask gate list                 the names of the steps
+cargo xtask soak [MINUTES] [TARGET...] [--seed N] [--jobs N]
+                                      random input for all that reads outside data
 cargo xtask flash records OLD.bin NEW.bin
                                       carry the organiser's records over to the smaller
                                       partition; see tools/relayout.py
@@ -56,7 +60,8 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.split_first() {
         Some((&"flash", rest)) => flash::run(rest),
-        Some((&"gate", [])) => gate::run(),
+        Some((&"gate", rest)) => gate::run(rest),
+        Some((&"soak", rest)) => soak::run(rest),
         Some((&"maps", rest)) => maps::run(rest),
         Some((&"licences", rest)) => licences::run(rest),
         Some((&"reference", rest)) => reference::run(rest),

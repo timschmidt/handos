@@ -1301,6 +1301,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-soak"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "embassy-time",
+ "embedded-io-async",
+ "embedded-nal-async",
+ "embedded-storage-async",
+ "hand-audio",
+ "hand-board",
+ "hand-books",
+ "hand-fs",
+ "hand-games",
+ "hand-image",
+ "hand-index",
+ "hand-library",
+ "hand-map",
+ "hand-meshcore",
+ "hand-net",
+ "hand-otp",
+ "hand-pim",
+ "hand-player",
+ "hand-radio",
+ "hand-rns",
+ "hand-rune-abi",
+ "hand-settings",
+ "hand-speech",
+ "hand-ssh",
+ "hand-tags",
+ "hand-term",
+ "hand-update",
+ "hand-vault",
+ "sunset",
+]
+
+[[package]]
 name = "hand-sound"
 version = "0.1.0"
 dependencies = [
