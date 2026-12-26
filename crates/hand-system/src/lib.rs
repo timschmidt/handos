@@ -54,6 +54,7 @@ pub mod organiser;
 pub mod port;
 mod proof;
 pub mod put;
+pub mod queue;
 pub mod reader;
 pub mod remote;
 pub mod rune;

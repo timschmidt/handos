@@ -41,6 +41,12 @@ THREADS = (
 )
 # So much of a stack one path may take, for the rest is not seen.
 MOST = 0.75
+# The least that must be left for `main`, in KB. Its deepest path is some 8.2 KB
+# (Rune's caretaker checks a signature). The interrupts of this core run on the
+# same stack: three levels inside each other, some 600 bytes each. With a panic,
+# the executor and the guard that makes about 11 KB, reckoned and not
+# measured. The rest is for calls through tables, which nobody sees here.
+FLOOR = 16
 
 
 def read(objdump, firmware):
@@ -112,7 +118,11 @@ def main(objdump, firmware, only=None):
     wrong, known = len(aligns), {}
     rest = set(names)
     for thread, kb, frame, begin in THREADS:
-        kb = kb or rest_of_memory(objdump, firmware)
+        if kb is None:
+            kb = rest_of_memory(objdump, firmware)
+            if kb < FLOOR:
+                print(f"internal memory has only {kb * 1024:.0f} bytes left for `{thread}`: {FLOOR} KB is the least")
+                wrong += 1
         roots = [a for a, n in names.items() if re.match("<?(" + begin + ")", n)]
         if not roots:
             sys.exit(f"nothing found where the thread `{thread}` begins: correct THREADS")

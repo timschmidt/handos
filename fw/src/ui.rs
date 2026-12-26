@@ -458,6 +458,7 @@ pub async fn run() {
         // its way locks nothing.
         if ask && memory::wipe(STACK, |bottom| sys.wipe_secrets(bottom, false)) {
             memory::LOCKED.iter().for_each(|l| l.signal(()));
+            input::wipe();
             sound::hush();
             if narrator.has_spoken() {
                 narrator.forget();
@@ -787,6 +788,7 @@ async fn put_away(sys: &mut System) {
     // found unsafe a moment from now, the device stays on, and locked.
     memory::wipe(STACK, |bottom| sys.wipe_secrets(bottom, true));
     memory::LOCKED.iter().for_each(|l| l.signal(()));
+    input::wipe();
     // Erasing needs no keys.
     let start = Instant::now();
     while sys.organiser.has_remains() && start.elapsed() < ERASING {

@@ -69,6 +69,17 @@ pub fn events() -> &'static Events {
     EVENTS.try_get().expect("input::start comes first")
 }
 
+/// Wipes what was typed and touched from the queue: a code may be among it,
+/// and memory outlives a restart. What waits stays.
+pub fn wipe() {
+    if let Some(events) = EVENTS.try_get() {
+        let at = Instant::MIN;
+        let key = Event { at, what: What::Key(Switch::Letter(0), false) };
+        let touch = Event { at, what: What::Touch([Some(Point::new(0, 0)); 2]) };
+        critical_section::with(|_| hand_system::queue::overwrite(events, &[key, touch]));
+    }
+}
+
 pub async fn send(what: What) {
     put(Instant::now(), what).await;
 }
