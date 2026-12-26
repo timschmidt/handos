@@ -39,6 +39,11 @@ pub fn can(wake: Wake) -> Result<(), &'static str> {
 }
 
 /// Low in the end, whatever their drivers were doing: motor, GPS, sound, LoRa.
+///
+/// Not among them are the two lights, pins 42 and 45. This firmware never
+/// drives them, so they are inputs all the time, and 100 kOhm to ground keep
+/// their transistors shut (V1.1 schematic, R77 and R39). Whoever writes a
+/// driver for a light adds its pin here.
 const LOW: [u8; 4] = [2, 39, 41, 46];
 /// These stay as they are: the chips that nobody may select (display and
 /// card), the display's data line, and the reset of the touch controller,
@@ -72,7 +77,11 @@ fn hold_pins() {
     LPWR::regs().pad_hold().modify(|_, w| w.touch_pad2().set_bit());
 }
 
-/// Sleeps. Whatever goes wrong from here on ends in a restart: the page says
+/// Sleeps. The key that wakes it also chooses the loader, but only at a reset
+/// of the whole chip. Waking resets the core only, which leaves that choice
+/// alone (Technical Reference Manual 1.8, 8.1 and table 7.1-1).
+///
+/// Whatever goes wrong from here on ends in a restart: the page says
 /// already that the device is off, and the keys are gone.
 pub async fn now(key: &mut Input<'static>, wake: Wake) -> ! {
     // A pressed key would wake it at once.
