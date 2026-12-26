@@ -21,6 +21,7 @@
 //! | [`games`] | `hand_games::Shelf` 5 KB | |
 //! | [`sync`] | `Memory` 35 KB | `Shared` 1 KB |
 //! | [`port`] | `Port` 2 KB | |
+//! | [`put`] | `Memory` 7 KB | |
 //! | [`talk`] | `Letters` 231 KB, `Bag` 144 KB | `Talk` 19 KB |
 //! | [`bare`], [`motion`] | | `Bare` 4 KB |
 //!
@@ -51,6 +52,7 @@ pub mod motion;
 pub mod nets;
 pub mod organiser;
 pub mod port;
+pub mod put;
 pub mod reader;
 pub mod remote;
 pub mod rune;

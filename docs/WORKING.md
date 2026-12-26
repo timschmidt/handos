@@ -41,3 +41,4 @@ python3 tools/install.py $B/handos --rune rune.bin
 
 - Every firmware for this board must set the charger's limits first (`fw/src/charge.rs`): the charger's own are too high for the battery.
 - `python3 tools/bench.py do state probe` asks the device; `shot FILE` fetches its screen.
+- `python3 tools/bench.py put FILE /Music/Song.mp3` writes a file to the card in the unit, whole or not at all, and replaces nothing. The path is ASCII, 100 characters at most.

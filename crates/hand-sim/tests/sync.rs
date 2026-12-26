@@ -1,6 +1,8 @@
 //! The device and the real `handsync`: how a computer becomes a partner, and
 //! that nothing happens without the owner.
 
+mod usb;
+
 use hand_apps::Id;
 use hand_apps::services::{
     Agenda, Computers as _, Field, LockStyle, Moment, Notes as _, Pairing, Record, Records as _, Vault as _,
@@ -450,119 +452,11 @@ fn an_event_that_a_computer_deletes_closes_its_page() {
     assert_eq!(d.s.stage.shell.screen(), Id::Calendar);
 }
 
-/// A serial port as the firmware has it, console and all, in front of the
-/// simulator's device. What the console was told to do.
-mod usb {
-    use embassy_futures::select::{select, select3};
-    use embassy_time::Timer;
-    use embedded_io_async::{ErrorKind, ErrorType, Read, Write};
-    use hand_system::port::{Outside, Port};
-    use std::os::fd::AsRawFd;
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
-
-    /// Anything that says "not now" instead of waiting.
-    struct Way<T>(T);
-
-    impl<T> ErrorType for Way<T> {
-        type Error = ErrorKind;
-    }
-
-    async fn when_ready(mut f: impl FnMut() -> std::io::Result<usize>) -> Result<usize, ErrorKind> {
-        use std::io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
-        loop {
-            match f() {
-                Err(e) if matches!(e.kind(), WouldBlock | TimedOut | Interrupted) => Timer::after_millis(1).await,
-                r => return r.map_err(|_| ErrorKind::Other),
-            }
-        }
-    }
-
-    impl<T: std::io::Read> Read for Way<T> {
-        async fn read(&mut self, to: &mut [u8]) -> Result<usize, ErrorKind> {
-            when_ready(|| self.0.read(to)).await
-        }
-    }
-
-    impl<T: std::io::Write> Write for Way<T> {
-        async fn write(&mut self, bytes: &[u8]) -> Result<usize, ErrorKind> {
-            when_ready(|| self.0.write(bytes)).await
-        }
-        async fn flush(&mut self) -> Result<(), ErrorKind> {
-            Ok(())
-        }
-    }
-
-    struct Console(Arc<Mutex<Vec<String>>>);
-
-    impl Outside for Console {
-        async fn command(&mut self, line: &str) {
-            self.0.lock().unwrap().push(line.into());
-        }
-        fn speak(&mut self, _: bool) {}
-        fn serves(&self) -> bool {
-            true
-        }
-        fn is_connected(&mut self) -> bool {
-            true
-        }
-    }
-
-    pub struct Plug {
-        /// `/dev/pts/…`
-        pub name: String,
-        pub commands: Arc<Mutex<Vec<String>>>,
-        /// The computer's end, for what is not the tool.
-        pub typed: serial2::SerialPort,
-        pub port: &'static Port,
-    }
-
-    /// It ends with the test.
-    pub fn plug(device: String) -> Plug {
-        let (mut ours, theirs) = serial2::SerialPort::pair().unwrap();
-        let mut raw = theirs.get_configuration().unwrap();
-        raw.set_raw();
-        theirs.set_configuration(&raw).unwrap();
-        ours.set_read_timeout(Duration::ZERO).unwrap();
-        ours.set_write_timeout(Duration::ZERO).unwrap();
-        let name = std::fs::read_link(format!("/proc/self/fd/{}", theirs.as_raw_fd())).unwrap();
-        let (port, commands): (&'static Port, _) = (Box::leak(Box::new(Port::new())), Arc::default());
-        let mut console = Console(Arc::clone(&commands));
-        std::thread::spawn(move || {
-            let tx = Way(ours.try_clone().unwrap());
-            let sessions = async {
-                loop {
-                    let mut line = port.computer(|| false).await;
-                    let net = std::net::TcpStream::connect(&device).unwrap();
-                    net.set_nonblocking(true).unwrap();
-                    let (mut to, mut from) = (Way(net.try_clone().unwrap()), Way(net));
-                    let (mut a, mut b) = ([0; 700], [0; 700]);
-                    // Both ways, until one of the ends is gone.
-                    loop {
-                        use embassy_futures::select::Either;
-                        let ok = match select(line.read(&mut a), from.read(&mut b)).await {
-                            Either::First(Ok(n)) if n > 0 => to.write_all(&a[..n]).await.is_ok(),
-                            Either::Second(Ok(n)) if n > 0 => line.write_all(&b[..n]).await.is_ok(),
-                            _ => false,
-                        };
-                        if !ok {
-                            break;
-                        }
-                    }
-                }
-            };
-            let nothing = std::future::pending::<()>();
-            embassy_futures::block_on(select3(port.keep(Way(ours), tx, &mut console), sessions, nothing));
-        });
-        Plug { name: name.to_str().unwrap().into(), commands, typed: theirs, port }
-    }
-}
-
 /// The real tool on a port that it shares with a console.
 #[test]
 fn over_a_port_with_a_console() {
     let mut d = Desk::new("sync-console");
-    let plug = usb::plug(d.port.clone());
+    let plug = usb::plug(usb::to_net(d.port.clone()));
     plug.typed.write_all(b"state\nhalf a li").unwrap();
     d.port = plug.name.clone();
     d.pair();

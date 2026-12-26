@@ -590,3 +590,37 @@ fn the_longest_piece() {
     println!("{most} ms");
     assert!((700..2000).contains(&most), "{most} ms");
 }
+
+/// Somebody else than the sync waits for a computer: it gets the next one, and
+/// only that one, also if there is no sync.
+#[test]
+fn the_next_computer_is_for_somebody_else() {
+    let (mut d, key) = paired();
+    let wire = d.wire.clone();
+    let (port, sessions) = (d.port, d.ends.borrow().len());
+    // Nobody comes.
+    assert!(matches!(d.run(port.other(embassy_time::Duration::from_millis(50)), 5.0), Some(None)));
+    d.seen.borrow_mut().serves = false;
+    let bench = async {
+        let mut line = port.other(embassy_time::Duration::from_secs(5)).await.unwrap();
+        let mut b = [0; 3];
+        line.read_exact(&mut b).await.unwrap();
+        line.write_all(b"yes").await.unwrap();
+        b
+    };
+    let tool = async {
+        let mut end = hail(&wire, 4).await;
+        end.write_all(&[0xf5, 1, 2]).await.unwrap();
+        // A new line comes after the word.
+        let mut b = [0; 4];
+        end.read_exact(&mut b).await.unwrap();
+        b
+    };
+    let both = d.run(embassy_futures::join::join(bench, tool), 10.0);
+    assert_eq!(both, Some(([0xf5, 1, 2], *b"\nyes")));
+    d.wait_for_console(2.0);
+    assert_eq!(d.ends.borrow().len(), sessions);
+    d.seen.borrow_mut().serves = true;
+    wire.heard();
+    assert_eq!(d.run(sync(&wire, &key, 7), 10.0), Some(Ok(1)));
+}

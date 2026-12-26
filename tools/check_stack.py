@@ -31,7 +31,7 @@ THREADS = (
     ("start", 3584, 3072, r"esp_rtos::thread::thread_entry::<handos::ui::build"),
     ("hardware", 8, 2, TASK + r"(hardware|charge|panel|input|card::__run|live::__battery|sound::__run)|handos::hardware::run$"),
     ("main", 24, 8, TASK + r"(__main|dog|apps|flash|port|stamp|live::__(gps|minutes))|handos::(port|console)::run\b"),
-    ("network", 96, 24, TASK + r"net|handos::(net::run|card::desk)\b|hand_system::fetch::run\b"),
+    ("network", 96, 24, TASK + r"net|handos::(net::run|card::desk|put::serve)\b|hand_system::fetch::run\b"),
     ("sound", 24, 10, r"handos::sound::speak\b|<hand_sound::voice::Voice>"),
     ("music", 28, 8, r"handos::music::read\b|<hand_music::reader::Reader<"),
     ("decoder", 10, 5, r"<hand_music::engine::Engine<"),

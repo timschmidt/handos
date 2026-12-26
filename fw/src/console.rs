@@ -1,7 +1,7 @@
 //! Commands from the USB serial port, for the bench: see [`run`]. They come
 //! through [`crate::port`].
 use crate::{
-    card, hardware, input, last, light, memory, motion, net, panel, parts, port,
+    card, hardware, input, last, light, memory, motion, net, panel, parts, port, put,
     restart::{self, How},
     sound, trial, ui,
 };
@@ -39,7 +39,8 @@ async fn again(how: How) {
 /// flash, `clean` does it with the factory's waveform, `even` with all black
 /// after that.
 /// `card [SECTORS]` looks at the card and reads so much, `card try` writes a
-/// file of 256 KB, compares and removes it; `scan [N]` looks for
+/// file of 256 KB, compares and removes it; `put PATH SIZE` takes a file from
+/// `tools/bench.py put`; `scan [N]` looks for
 /// networks, `bluetooth` starts its controller, `ssh A.B.C.D` tries a host,
 /// `join NAME|PASSWORD` joins one, `leave` leaves and forgets it, `radio off`
 /// ends all that.
@@ -102,6 +103,11 @@ pub async fn run() {
                 }
                 _ => println!("hand_error off SECONDS, 5 to 3600"),
             },
+            "put" => {
+                if !put::ask(&line.text().trim_start()[command.len()..]) {
+                    println!("hand_error put PATH SIZE");
+                }
+            }
             "update" => {
                 let Some(path) = words.next().and_then(|w| w.parse().ok()) else {
                     println!("hand_error update FILE [BUILD]");

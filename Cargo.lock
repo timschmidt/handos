@@ -1281,6 +1281,7 @@ dependencies = [
  "embedded-storage-async",
  "hand-apps",
  "hand-audio",
+ "hand-books",
  "hand-fs",
  "hand-games",
  "hand-map",

@@ -26,6 +26,8 @@ use embassy_sync::{
     signal::Signal,
 };
 use embassy_time::Instant;
+#[cfg(not(feature = "release"))]
+use embassy_time::{Duration, Timer};
 use esp_hal::{
     Async,
     peripherals::USB_DEVICE,
@@ -128,6 +130,20 @@ pub fn listen(shell: &Shell, open: bool) {
     if WANTED.swap(wanted, Ordering::Relaxed) != wanted {
         #[cfg(feature = "release")]
         WANTS.signal(());
+    }
+}
+
+/// The next computer is for the bench, not for the sync.
+#[cfg(not(feature = "release"))]
+pub async fn other(most: Duration) -> Option<hand_system::port::Line<'static>> {
+    PORT.get().await.other(most).await
+}
+
+/// Until the console has the port again.
+#[cfg(not(feature = "release"))]
+pub async fn quiet() {
+    while !TEXT.load(Ordering::Relaxed) {
+        Timer::after_millis(50).await;
     }
 }
 

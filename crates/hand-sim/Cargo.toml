@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dev-dependencies]
+hand-books = { path = "../hand-books" }
 hand-audio = { path = "../hand-audio" }
 hand-testkit = { path = "../hand-testkit" }
 embassy-futures = "0.1.2"

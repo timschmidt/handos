@@ -6,6 +6,8 @@
   bench.py snap OUT.jpg            one still from the webcam
   bench.py do 'CMD' 'CMD'...       send several, wait for each to be done;
                                    `sleep S` waits here, `!CMD` waits for nothing
+  bench.py put FILE PATH           a file onto the unit's card, for example to
+                                   /Music/Song.mp3; replaces nothing
   bench.py shot OUT.png            the pixels the firmware shows, by USB
   bench.py screens OUT.png N...    show screens, photograph them, tile the
                                    straightened panel pictures (needs Pillow
@@ -16,12 +18,15 @@ say and nowhere else.
 """
 import fcntl
 import os
+import re
 import select
+import struct
 import subprocess
 import sys
 import termios
 import time
 import tty
+import zlib
 from pathlib import Path
 
 PORT = os.environ.get("HAND_PORT", "/dev/ttyACM0")
@@ -53,6 +58,102 @@ def talk(command, seconds, until=None):
         return heard.decode(errors="replace").splitlines()
     finally:
         os.close(fd)
+
+
+# As in crates/hand-system/src/put.rs.
+PIECE = 4096
+WHY = ("", "no card, or another one", "the card is read-only or failed", "the card is full",
+       "there is such a file already",
+       "that cannot be the path of a file", "the line was cut", "what arrived is not the same")
+
+
+class Line:
+    """The port for one session: crates/hand-sync/src/port.rs."""
+
+    def __init__(self, fd):
+        self.fd, self.heard = fd, b""
+
+    def send(self, data, seconds=15):
+        end = time.monotonic() + seconds
+        while data:
+            if not select.select([], [self.fd], [], max(0, end - time.monotonic()))[1]:
+                sys.exit("the unit takes nothing")
+            data = data[os.write(self.fd, data):]
+
+    def until(self, pattern, seconds):
+        """The next match, or None. What comes before it is thrown away."""
+        end = time.monotonic() + seconds
+        while not (m := re.search(pattern, self.heard, re.S)):
+            if not select.select([self.fd], [], [], max(0, end - time.monotonic()))[0]:
+                return None
+            self.heard += os.read(self.fd, 4096)
+        self.heard = self.heard[m.end():]
+        return m
+
+
+def put(name, path):
+    size = os.path.getsize(name)
+    if not re.fullmatch(r"(/[ -.0-~]+)+", path) or len(path) > 100:
+        sys.exit("PATH begins with / and has at most 100 characters, all of them ASCII")
+    number = os.urandom(4).hex().encode()
+    word = lambda kind: b"\xfeHandSync " + kind + number + b"\xfd"  # noqa: E731
+    fd = os.open(PORT, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    line, open_ = Line(fd), False
+    try:
+        tty.setraw(fd)
+        termios.tcflush(fd, termios.TCIFLUSH)
+        line.send(f"\nput {path} {size}\n".encode())
+        # The card may have to be searched for free space.
+        m = line.until(rb"hand_put ready|hand_error put ([^\r\n]*)[\r\n]", 60)
+        if not m or m[1]:
+            sys.exit(f"the unit says: {m[1].decode() if m else 'nothing'}")
+        open_ = True
+        for _ in range(8):
+            line.send(word(b"?"))
+            if m := line.until(re.escape(word(b"!")) + b"|" + re.escape(word(b"-")), 1):
+                break
+        if not m or m[0] == word(b"-"):
+            sys.exit("the unit does not begin")
+        began = said = time.monotonic()
+        with open(name, "rb") as f:
+            place = total = 0
+            # How far each check sum goes; a piece may have to be sent again.
+            while True:
+                f.seek(place)
+                piece = f.read(PIECE)
+                if piece:
+                    line.send(struct.pack("<BBHQI", 0xF5, ord("P"), len(piece), place, zlib.crc32(piece)) + piece)
+                else:
+                    line.send(struct.pack("<BBHQI", 0xF5, ord("E"), 0, place, total))
+                m = line.until(rb"\xf5([KRX])(.{14})|" + re.escape(word(b".")), 30)
+                if not m or not m[1]:
+                    sys.exit("the unit has ended it" if m else "the unit does not answer")
+                why, now, _ = struct.unpack("<HQI", m[2])
+                if m[1] == b"X":
+                    if why:
+                        sys.exit(f"not written: {WHY[why] if why < len(WHY) else why}")
+                    break
+                if m[1] == b"K" and piece and now == place + len(piece):
+                    total, place = zlib.crc32(piece, total), now
+                elif m[1] == b"K" or now != place:
+                    sys.exit("the unit is somewhere else in the file")
+                if time.monotonic() > said + 5:
+                    said = time.monotonic()
+                    print(f"{place * 100 // size} %, {place / (said - began) / 1000:.0f} kB/s", flush=True)
+        took = time.monotonic() - began
+        print(f"{size} bytes in {took:.1f} s, {size / took / 1000:.0f} kB/s")
+        open_ = not line.until(re.escape(word(b".")), 5)
+    finally:
+        if open_:
+            try:
+                os.write(fd, word(b"."))
+            except OSError:
+                pass
+        os.close(fd)
+        # Until then the console hears nothing.
+        time.sleep(0.5)
+    # Everything looks at the card again.
+    run(["card"])
 
 
 def run(commands):
@@ -144,6 +245,8 @@ def main(a):
         print("\n".join(talk(a[1], float(a[2]) if len(a) > 2 else 3)))
     elif a[:1] == ["do"]:
         run(a[1:])
+    elif a[:1] == ["put"] and len(a) == 3:
+        put(a[1], a[2])
     elif a[:1] == ["shot"]:
         shot(a[1])
     elif a[:1] == ["snap"]:

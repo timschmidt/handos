@@ -91,6 +91,9 @@ pub struct Port {
     out: Pipe<Cs, ROOM>,
     /// There is a computer for the session.
     call: Signal<Cs, ()>,
+    /// Somebody else waits for the next computer, and there it is.
+    other: Mutex<Cs, Cell<bool>>,
+    other_call: Signal<Cs, ()>,
     /// The line of the present session leads nowhere any more.
     cut: AtomicBool,
     cut_now: Signal<Cs, ()>,
@@ -125,6 +128,8 @@ impl Port {
             into: Pipe::new(),
             out: Pipe::new(),
             call: Signal::new(),
+            other: Mutex::new(Cell::new(false)),
+            other_call: Signal::new(),
             cut: AtomicBool::new(true),
             cut_now: Signal::new(),
             busy: Mutex::new(Cell::new(false)),
@@ -162,6 +167,21 @@ impl Port {
     pub async fn computer(&self, moves: fn() -> bool) -> Line<'_> {
         self.call.wait().await;
         Line { port: self, moves }
+    }
+
+    /// The line to the next computer, if one comes in time: for something else
+    /// than the sync, which does not get this one.
+    pub async fn other(&self, most: Duration) -> Option<Line<'_>> {
+        self.other.lock(|o| o.set(true));
+        let came = with_timeout(most, self.other_call.wait()).await.is_ok();
+        if !came {
+            if self.other.lock(|o| o.replace(false)) {
+                return None;
+            }
+            // Just now.
+            self.other_call.wait().await;
+        }
+        Some(Line { port: self, moves: || false })
     }
 
     /// Whether a computer is there, or the session has not noticed yet that it
@@ -224,7 +244,7 @@ impl Port {
                     number = n;
                     speaks = false;
                     outside.speak(false);
-                    if outside.serves() && self.is_free().await {
+                    if (outside.serves() || self.other.lock(Cell::get)) && self.is_free().await {
                         say(&mut tx, Word::Ready, number).await;
                     } else {
                         self.count(|c| c.refused += 1);
@@ -262,7 +282,12 @@ impl Port {
         self.cut.store(false, Ordering::Release);
         self.busy.lock(|b| b.set(true));
         self.count(|c| c.sessions += 1);
-        self.call.signal(());
+        let other = self.other.lock(|o| o.replace(false));
+        if other {
+            self.other_call.signal(())
+        } else {
+            self.call.signal(())
+        }
 
         let end = match select3(self.inbound(gate, packet, rx), self.outbound(tx), pulled(outside)).await {
             Either3::First(h) => End::Heard(h),
