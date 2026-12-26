@@ -3,7 +3,7 @@
 //!
 //! No position reaches them so far, and the mesh stays silent. The card's
 //! part is in [`crate::card`], the network's in [`crate::net`].
-use crate::{apps, card, dice, flash, memory, music, net, parts, port, rune};
+use crate::{apps, card, dice, flash, memory, motion, music, net, parts, port, rune};
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use embassy_futures::block_on;
 use embedded_storage_async::nor_flash::{ErrorType, MultiwriteNorFlash, NorFlash, ReadNorFlash};
@@ -179,6 +179,7 @@ pub fn start() -> System {
     // On every other board this firmware stops before there is a picture.
     rest.model = "T-Deck Pro V1.1";
     rest.lights = true;
+    motion::remember(&mut rest);
     // Of the radios Bluetooth and LoRa have no use yet. `sound` says when it
     // works.
     rest.radios[Radio::Gps as usize] = Some(false);

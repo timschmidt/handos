@@ -313,7 +313,7 @@ impl Device for Fake {
             Part::Modem => self.modem,
             Part::Audio => !self.modem,
             Part::Music => !self.modem && self.card,
-            Part::ScreenLight => true,
+            Part::ScreenLight | Part::Motion => true,
             Part::Card => self.card,
         }
     }

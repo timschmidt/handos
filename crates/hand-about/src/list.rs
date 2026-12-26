@@ -23,6 +23,7 @@ pub(crate) static PARTS: &[Part] = &[
     Part { name: "block-buffer", version: "0.12.3", licence: "Apache-2.0", text: include_str!("../texts/apache-2.0.txt") },
     Part { name: "block-device-driver", version: "0.2.0", licence: "MIT", text: include_str!("../texts/block-device-driver.txt") },
     Part { name: "blowfish", version: "0.10.0", licence: "Apache-2.0", text: include_str!("../texts/apache-2.0.txt") },
+    Part { name: "Bosch BHI260AP firmware", version: "", licence: "BSD-3-Clause", text: include_str!("../texts/bosch-bhi260ap-firmware.txt") },
     Part { name: "bt-hci", version: "0.9.0", licence: "Apache-2.0", text: include_str!("../texts/apache-2.0.txt") },
     Part { name: "bt-hci-transport", version: "0.1.0", licence: "Apache-2.0", text: include_str!("../texts/apache-2.0.txt") },
     Part { name: "btuuid", version: "0.1.1", licence: "Apache-2.0", text: include_str!("../texts/apache-2.0.txt") },

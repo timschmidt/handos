@@ -454,11 +454,12 @@ strings! {
         "WAV 48 kHz, 346 MB an hour",
     ],
     try_it: &'static str = "Try",
-    keys: [Item; 4] = [
+    keys: [Item; 5] = [
         item("Hold time", "Until a press counts as a hold", &["0.3 s", "0.5 s", "0.8 s", "1.2 s"]),
         item("Repeat after", "Arrows and delete", &["0.3 s", "0.4 s", "0.7 s", "Never"]),
         item("Enter sends", "And shift-Enter makes a new line", &[]),
         item("Keyboard light", "", &["Never", "With screen", "Always"]),
+        item("Light on pick-up", "Uses a little battery", &[]),
     ],
     security: [Item; 5] = [
         item("PIN", "Six digits", &[]),
@@ -1027,6 +1028,7 @@ strings! {
     sensor_notes: [&'static str; 4] = ["in g", "steps since midnight", "as the sensor counts", "dBm, the last packet heard"],
     tilted: [&'static str; 3] = ["tilted", "° to the left", "° to the right"],
     chart_from: [&'static str; 4] = ["30 s ago", "Midnight", "30 s ago", "30 min ago"],
+    no_motion: [&'static str; 2] = ["The motion sensor has no program.", "It comes with an update."],
     hold: &'static str = "Hold",
     level: &'static str = "Level",
     test: &'static str = "Test…",

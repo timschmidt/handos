@@ -143,6 +143,44 @@ pub fn reference() -> Option<Reference<'static>> {
     Reference::open(hand_rune_abi::image::reference(image)?).ok().filter(Reference::check)
 }
 
+/// The program of the motion sensor, which is in the image too. It is copied
+/// out in small pieces, and not after somebody wants to write a new image: that
+/// one waits for nobody but the interface.
+pub struct Sensor {
+    at: usize,
+    pub left: usize,
+}
+
+/// `None`: there is no image, or an older one without it.
+pub fn sensor() -> Option<Sensor> {
+    if RESTING.load(Ordering::Acquire) {
+        return None;
+    }
+    let (area, file) = file()?;
+    let len = (file.len as usize).min(area.len() as usize - NOTES - HASH);
+    // SAFETY: inside the mapped partition, and gone at the end of this function.
+    let image = unsafe { slice::from_raw_parts(area.address() as *const u8, len) };
+    hand_rune_abi::image::sensor(image).map(|b| Sensor { at: b.as_ptr() as usize, left: b.len() })
+}
+
+impl embedded_io_async::ErrorType for Sensor {
+    type Error = embedded_io_async::ErrorKind;
+}
+
+impl embedded_io_async::Read for Sensor {
+    async fn read(&mut self, out: &mut [u8]) -> Result<usize, Self::Error> {
+        if RESTING.load(Ordering::Acquire) {
+            return Err(embedded_io_async::ErrorKind::Interrupted);
+        }
+        let n = out.len().min(self.left);
+        // SAFETY: inside the mapped partition. Should it change just now, wrong
+        // bytes arrive, and the sensor refuses them: it checks a signature.
+        unsafe { core::ptr::copy_nonoverlapping(self.at as *const u8, out.as_mut_ptr(), n) };
+        (self.at, self.left) = (self.at + n, self.left - n);
+        Ok(n)
+    }
+}
+
 /// Looks at the whole image, 2.5 MB: once after each start of the device,
 /// when Rune is wanted for the first time.
 async fn check() -> Result<&'static File, State> {

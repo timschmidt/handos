@@ -19,10 +19,16 @@ SECTIONS {
     /* Since version 3.2: where the reference is, and its length. */
     LONG(_reference - DATA);
     LONG(_reference_end - _reference);
+    /* Since version 3.3: the same for the motion sensor's program. */
+    LONG(_sensor - DATA);
+    LONG(_sensor_end - _sensor);
     *(.rodata .rodata.* .srodata .srodata.*)
     _reference = .;
     KEEP(*(.reference))
     _reference_end = .;
+    _sensor = .;
+    KEEP(*(.sensor))
+    _sensor_end = .;
     . = ALIGN(16);
   } :head
 

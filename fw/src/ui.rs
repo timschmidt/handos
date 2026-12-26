@@ -9,7 +9,7 @@ use crate::{
     dog, flash,
     hardware::{MOTOR, Motor},
     input::{self, EVENTS, Event, What},
-    light, live, memory, music, net, off, panel, port,
+    light, live, memory, motion, music, net, off, panel, port,
     restart::{self, How},
     rune, sound,
     system::{self, System},
@@ -622,6 +622,8 @@ async fn serve(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, rings: &
     if core::mem::replace(&mut sys.rest.audio, sound::works()) != sound::works() {
         shell.notify(sys, Notice::Changed, Instant::now().as_millis());
     }
+    let raise = sys.rest.pref(Pref::RaiseToWake) != 0;
+    motion::trade(&mut sys.rest, raise);
     live::wish_gps(sys.rest.is_on(Radio::Gps));
     live::wish_clock(sys.rest.pref(Pref::TimeFrom));
     live::watch_clock(shell.shows_clock());

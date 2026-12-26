@@ -2,7 +2,7 @@
 
 Rune apps run in an image of their own, on a thread of their own. This file says what crosses the border, and what each side may rely on. The code is in `crates/hand-rune-abi`, which both sides use; where this file and the code differ, one of them has a defect.
 
-**Version 3.2.** (1.0 counted instructions in RUN instead of milliseconds. 2.0 did not answer functions such as *buzz*, for which Rune now waits, and its *permit* did not name the function. 3.1 adds the names of parts at the end of a page; 3.0 on either side works with it, but then a field loses letters when a part comes or goes. 3.2 brings the reference in the image; HandOS starts a 3.1 image, but has no reference then, and an older HandOS does not look for it.) One number, `VERSION`: the upper 16 bits change when an old partner would misunderstand something, the lower 16 bits when something is added. Each side checks the upper half of the other's.
+**Version 3.3.** (1.0 counted instructions in RUN instead of milliseconds. 2.0 did not answer functions such as *buzz*, for which Rune now waits, and its *permit* did not name the function. 3.1 adds the names of parts at the end of a page; 3.0 on either side works with it, but then a field loses letters when a part comes or goes. 3.2 brings the reference in the image; HandOS starts a 3.1 image, but has no reference then, and an older HandOS does not look for it. 3.3 brings the program of the motion sensor in the image, under the same rules.) One number, `VERSION`: the upper 16 bits change when an old partner would misunderstand something, the lower 16 bits when something is added. Each side checks the upper half of the other's.
 
 ## Rules
 
@@ -27,6 +27,8 @@ The Rune image begins with a `Header` (32-bit fields, little endian, in this ord
 | variables | bytes that the image's own variables take of its window |
 | reference | since 3.2: where in the file the pages about Rune and HandOS begin |
 | its length | since 3.2 |
+| sensor | since 3.3: where the program of the motion sensor begins. It has nothing to do with Rune; the firmware has no room for it |
+| its length | since 3.3 |
 
 HandOS reads the reference where it lies in flash, also while no Rune runs. Before it writes a new image it lets go of all that points there, and it opens the new one afterwards.
 

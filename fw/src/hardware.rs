@@ -7,7 +7,7 @@
 use crate::{
     card,
     charge::{self, Guarded},
-    dice, input, light, live, memory, panel, parts, probe, sound, spi,
+    dice, input, light, live, memory, motion, panel, parts, probe, sound, spi,
 };
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
 use embassy_executor::Spawner;
@@ -63,6 +63,7 @@ pub struct Parts {
     /// Not an output before the board's revision is known.
     pub touch_reset: AnyPin<'static>,
     pub motor: Output<'static>,
+    pub motion: Input<'static>,
     /// Not outputs either before the revision is known.
     pub light: light::Parts,
     pub sound: sound::Parts,
@@ -198,6 +199,9 @@ async fn start(spawner: Spawner, p: Parts) {
     spawner.spawn(input::touch(i2c, high(p.touch_reset), p.touch).unwrap());
     spawner.spawn(light::run(p.light).unwrap());
     spawner.spawn(live::battery(i2c).unwrap());
+    if parts::has(parts::SERVICES) {
+        spawner.spawn(memory::far(memory::far_away(motion::run(i2c, p.motion))).unwrap());
+    }
     spawner.spawn(card::run(reader).unwrap());
     spawner.spawn(sound::run(p.sound).unwrap());
 

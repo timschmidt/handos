@@ -581,3 +581,18 @@ fn the_reference_is_found_only_where_there_is_one() {
         assert_eq!(image::reference(&good[..n]), None);
     }
 }
+
+/// So does an image from before the motion sensor's program came into it.
+#[test]
+fn the_sensor_has_its_own_part() {
+    let image = |version: u32, from: u32, len: u32| {
+        let head = [image::MAGIC, version, 0, 0, 0, 0, 0, 44, 5, from, len].map(u32::to_le_bytes).concat();
+        [&head[..], b"pagesprogram"].concat()
+    };
+    let now = hand_rune_abi::VERSION;
+    let good = image(now, 49, 7);
+    assert_eq!((image::reference(&good), image::sensor(&good)), (Some(&b"pages"[..]), Some(&b"program"[..])));
+    for (version, from, len) in [(3 << 16 | 2, 49, 7), (4 << 16 | 3, 49, 7), (now, 49, 8), (now, 49, 0)] {
+        assert_eq!(image::sensor(&image(version, from, len)), None, "{version:#x} {from} {len}");
+    }
+}

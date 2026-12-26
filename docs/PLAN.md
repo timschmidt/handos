@@ -74,7 +74,7 @@ Order of importance when goals conflict: never lose the owner's data; never tran
 - **Cellular** A7682E, 4G model (enable 41, power key 40, UART 10/11, ring 7, reset 9, DTR 8): data by PPP, SMS, voice.
 - **Audio** PCM5102A, audio model (I2S 7/8/9): Music, alarms, screen reader.
 - **Microphone** PDM (17/18): Recorder and voice notes on both models.
-- **Motion** BHI260AP (0x28, interrupt 21): steps, raise to wake, orientation. Needs a vendor firmware blob; its licence must allow shipping.
+- **Motion** BHI260AP (0x28, interrupt 21): steps, raise to wake, orientation. It needs Bosch's program, 104 KB under the BSD 3-clause licence, which lies in the Rune image.
 - **Haptics**: motor on GPIO 2 (V1.0) or DRV2605 (0x5A, V1.1).
 - **Light** LTR-553 (0x23): V1.0 only; night mode and keyboard light.
 - **Screen light** PWM 45: in the pin list of V1.1, but the bench unit has none, so HandOS offers it only where the board's port says so. The keyboard light on 42 follows it there, as V1.1 has no light sensor.

@@ -66,7 +66,7 @@ fn memory_is_as_stated() {
         ("Remote", size_of::<Remote<'_>>(), 12),
         ("Talk", size_of::<Talk<'_>>(), 40),
         ("Mail", size_of::<Mail<'_, Flash>>(), 3),
-        ("Bare", size_of::<hand_system::Bare>(), 4),
+        ("Bare", size_of::<hand_system::Bare>(), 5),
     ];
     for (name, bytes, kb) in all {
         println!("{name}: {bytes}");

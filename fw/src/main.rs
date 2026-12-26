@@ -38,6 +38,7 @@ mod live;
 #[cfg(feature = "lab")]
 mod measure;
 mod memory;
+mod motion;
 mod music;
 mod net;
 mod off;
@@ -173,6 +174,7 @@ async fn main(spawner: Spawner) {
         touch: hardware::input(p.GPIO12.into(), Pull::Up),
         touch_reset: p.GPIO38.into(),
         motor: hardware::low(p.GPIO2.into()),
+        motion: hardware::input(p.GPIO21.into(), Pull::Down),
         light: light::Parts { ledc: p.LEDC, screen: p.GPIO45, keys: p.GPIO42 },
         sound: sound::Parts {
             i2s: p.I2S0,

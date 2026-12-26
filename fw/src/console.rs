@@ -1,7 +1,7 @@
 //! Commands from the USB serial port, for the bench: see [`run`]. They come
 //! through [`crate::port`].
 use crate::{
-    card, hardware, input, last, light, memory, net, panel, parts, port,
+    card, hardware, input, last, light, memory, motion, net, panel, parts, port,
     restart::{self, How},
     sound, trial, ui,
 };
@@ -24,7 +24,8 @@ async fn again(how: How) {
 }
 
 /// `key NAME...`, `down NAME`, `up NAME`, `tap X Y [MS]`, `drag X Y X Y [MS]`
-/// do what a person would; `state` names the open screen, `shot` prints its
+/// do what a person would; `later MS COMMAND; MS COMMAND...` does it after so
+/// long, also while a computer syncs. `state` names the open screen, `shot` prints its
 /// pixels, `stats` tells what was measured since the last `stats`, `memory`
 /// how full it is, `motion N` sets how the panel takes boosted black back while
 /// something moves (8 at the start, 0: in long refreshes, as it was), `buzz`
@@ -44,7 +45,8 @@ async fn again(how: How) {
 /// ends all that.
 ///
 /// `light SCREEN KEYS` lights both with so many percent, `light` alone gives
-/// them back to the settings.
+/// them back to the settings. `sensor` tells what the motion sensor feels: g
+/// times 4096, which edge is up, and its count of steps.
 ///
 /// `boot` tells how this start came about and how far the last one came.
 /// `start [PART...]` restarts with those parts only, see [`crate::parts`];
@@ -64,6 +66,17 @@ pub async fn run() {
         }
         match command {
             "state" => println!("hand_state {:?}", ui::open()),
+            // Its answers are not heard if a computer has the port by then.
+            "later" => {
+                println!("hand_ok");
+                for part in line.text().split_once("later").map_or("", |l| l.1).split(';') {
+                    let mut words = part.split_whitespace();
+                    Timer::after_millis(number(words.next()).min(60_000).into()).await;
+                    if let Some(command) = words.next() {
+                        input::act(command, words).await;
+                    }
+                }
+            }
             "stats" => {
                 let ui = ui::take_stats();
                 let rate = ui.rate();
@@ -142,6 +155,7 @@ pub async fn run() {
                 light::fix(fixed);
                 println!("hand_ok");
             }
+            "sensor" => motion::show().await,
             "buzz" => hardware::ASK.send(hardware::Ask::Buzz).await,
             "card" => match words.next() {
                 Some("try") => card::TRY.signal(()),

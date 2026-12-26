@@ -21,6 +21,7 @@ const INSIDE: &[(&str, &str, &str, &str)] = &[
     ("hand-audio", "Opus decoder (libopus)", "BSD-3-Clause", "crates/hand-audio/licenses/opus-BSD-3-Clause.txt"),
     ("hand-audio", "MP3 decoder (mbop3)", APACHE, "crates/hand-audio/licenses/mp3-mbop3-APACHE.txt"),
     ("hand-audio", "Vorbis table (lewton)", APACHE, "LICENSE-APACHE"),
+    ("hand-board", "Bosch BHI260AP firmware", "BSD-3-Clause", "crates/hand-board/licenses/bhi260ap-BSD-3-Clause.txt"),
     ("hand-meshcore", "MeshCore", "MIT", "crates/hand-meshcore/LICENSE-MeshCore"),
     (
         "hand-net",

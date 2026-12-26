@@ -38,6 +38,13 @@ static HEADER: Header = Header { magic: MAGIC, version: VERSION, stack: 64 * 102
 static REFERENCE: [u8; include_bytes!("../../crates/hand-reference/data/reference.bin").len()] =
     *include_bytes!("../../crates/hand-reference/data/reference.bin");
 
+/// The program of the motion sensor. Rune has no use for it: it lies here for
+/// the same reasons, and comes with an update the same way.
+#[used]
+#[unsafe(link_section = ".sensor")]
+static SENSOR: [u8; include_bytes!("../../crates/hand-board/firmware/BHI260AP.fw").len()] =
+    *include_bytes!("../../crates/hand-board/firmware/BHI260AP.fw");
+
 /// All of Rune's memory. Rune may ask for thousands of small pieces for one
 /// line of a program, so taking and giving back must be quick.
 struct Heap(UnsafeCell<Tlsf<'static, u32, u32, 20, 32>>);

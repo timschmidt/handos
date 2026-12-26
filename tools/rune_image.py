@@ -29,6 +29,9 @@ def main(objcopy, elf, out):
     at, size = struct.unpack_from("<2I", image, 28)
     if version & 0xFFFF >= 2 and image[at : at + 4] != b"HREF":
         sys.exit("the image does not say where the reference is")
+    from_, long = struct.unpack_from("<2I", image, 36)
+    if version & 0xFFFF >= 3 and image[from_ : from_ + 2] != b"+f":
+        sys.exit("the image does not say where the motion sensor's program is")
     struct.pack_into("<I", image, 20, len(image))
     image += hashlib.sha256(image).digest()
     if len(image) > ROOM:
@@ -39,6 +42,7 @@ def main(objcopy, elf, out):
     print(f"version {version >> 16}.{version & 0xFFFF}, {len(image)} bytes, {part} % of its place")
     print(f"its own variables {ram} bytes, stack {stack}, heap at least {heap}, starts at {entry:#x}")
     print(f"the reference {size} bytes at {at:#x}")
+    print(f"the motion sensor's program {long} bytes at {from_:#x}")
 
 
 if __name__ == "__main__":

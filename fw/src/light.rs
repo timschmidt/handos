@@ -73,6 +73,12 @@ pub fn follow(wish: Wish, pressed: bool, locked: bool) {
     });
 }
 
+/// As with a key, but nobody has pressed one.
+pub fn stir() {
+    let now = Instant::now().as_millis();
+    change(|s| s.lights.touch(now));
+}
+
 /// For the bench: `None` gives them back to the settings.
 pub fn fix(percent: Option<[u8; 2]>) {
     change(|s| s.fixed = percent);

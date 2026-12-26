@@ -1,7 +1,7 @@
 //! `65-sensors`: the numbers, and how they moved lately.
 
 use crate::screen::{Cx, Nav, Screen};
-use crate::services::{CHART, Sense};
+use crate::services::{CHART, Part, Sense};
 use hand_ui::font::{NUM26, SMALL, SMALL_BOLD};
 use hand_ui::{CONTENT, Canvas, Ink, Rect, Str, Ui, text};
 
@@ -71,7 +71,12 @@ impl Screen for Sensors {
                     lines += 1;
                 }
             }
-            if lines == 0 && now == [None; 3] {
+            let moves = matches!(sense, Sense::Motion | Sense::Steps);
+            if moves && !cx.sys.has(Part::Motion) {
+                for (i, line) in s.no_motion.iter().enumerate() {
+                    ui.c.text_centre(120, r.y + r.h / 2 - 32 + 14 * i as i32, line, &SMALL, Ink::Black);
+                }
+            } else if lines == 0 && now == [None; 3] {
                 ui.c.text_centre(120, r.y + r.h / 2 - 16, s.not_measured, &SMALL, Ink::Black);
             }
         }

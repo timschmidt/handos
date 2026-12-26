@@ -124,6 +124,8 @@ pub fn weekday(day: Day) -> u8 {
 /// Hardware that differs between devices, and that something here works.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Part {
+    /// The motion sensor has its program, or may still get it.
+    Motion,
     Modem,
     Audio,
     ScreenLight,

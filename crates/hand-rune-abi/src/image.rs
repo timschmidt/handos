@@ -43,13 +43,28 @@ const REFERENCE_AT: usize = 28;
 /// it. An image before 3.2 has none, and other bytes in that place.
 #[must_use]
 pub fn reference(image: &[u8]) -> Option<&[u8]> {
+    part(image, 2, REFERENCE_AT)
+}
+
+/// Where the image has the [`sensor`]'s program.
+const SENSOR_AT: usize = 36;
+
+/// The program of the motion sensor, which has nothing to do with Rune: the
+/// firmware has no room for it. An image before 3.3 has none.
+#[must_use]
+pub fn sensor(image: &[u8]) -> Option<&[u8]> {
+    part(image, 3, SENSOR_AT)
+}
+
+/// The part whose place and length are at `at`, in images from version 3.`since` on.
+fn part(image: &[u8], since: u32, at: usize) -> Option<&[u8]> {
     let word = |at: usize| image.get(at..)?.first_chunk().map(|b| u32::from_le_bytes(*b));
     let version = word(4)?;
-    if word(0)? != MAGIC || !crate::understands(version) || version & 0xffff < 2 {
+    if word(0)? != MAGIC || !crate::understands(version) || version & 0xffff < since {
         return None;
     }
-    let from = word(REFERENCE_AT)? as usize;
-    image.get(from..)?.get(..word(REFERENCE_AT + 4)? as usize).filter(|b| !b.is_empty())
+    let from = word(at)? as usize;
+    image.get(from..)?.get(..word(at + 4)? as usize).filter(|b| !b.is_empty())
 }
 
 /// What HandOS gives to [`Header::entry`]. It stays valid and unchanged for as

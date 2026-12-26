@@ -2,9 +2,12 @@
 //!
 //! **It does nothing without firmware from Bosch**, which it keeps in RAM: it must be loaded after every power-on. On
 //! this board nothing switches its supply (Schematic), so it stays through sleep and resets of the ESP32, and goes with
-//! storage mode or an empty battery. The image is not part of this repository. It is published by Bosch in
-//! `boschsensortec/BHI2xy_SensorAPI` under the BSD 3-clause licence as `firmware/bhi260ap/BHI260AP.fw`, 103,676 bytes;
-//! LilyGO's repository has the same bytes. The chip checks its signature, so a damaged image does not run.
+//! storage mode or an empty battery. The chip checks the signature of the image, so a damaged one does not run.
+//!
+//! The image is `firmware/BHI260AP.fw`, 103,676 bytes, unchanged. Bosch publishes it in
+//! `boschsensortec/BHI2xy_SensorAPI` as `firmware/bhi260ap/BHI260AP.fw` (commit 177681d) under the BSD 3-clause licence
+//! of that repository, which is in `licenses/`. LilyGO's repository has the same bytes. This crate does not contain it:
+//! it lies in the image of Rune, beside which the firmware reads it.
 //!
 //! **Its interrupt line reaches 1.8 V only** (Schematic: supply 1.8 V, straight to GPIO 21), while the ESP32-S3
 //! promises to see "high" from 2.475 V. It will mostly work, and may fail with temperature. So the line stays active

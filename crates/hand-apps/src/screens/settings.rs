@@ -167,7 +167,13 @@ fn rows(s: &'static Strings, page: u32) -> (&'static [Item], &'static [What]) {
         ),
         KEYS => (
             &s.keys,
-            &[Choice(Pref::HoldTime), Choice(Pref::RepeatTime), Switch(Pref::EnterSends), Choice(Pref::KeyLight)],
+            &[
+                Choice(Pref::HoldTime),
+                Choice(Pref::RepeatTime),
+                Switch(Pref::EnterSends),
+                Choice(Pref::KeyLight),
+                Switch(Pref::RaiseToWake),
+            ],
         ),
         SECURITY => (
             &s.security,

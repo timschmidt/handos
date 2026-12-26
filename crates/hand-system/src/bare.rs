@@ -6,6 +6,7 @@
 //! [`Fake`](hand_apps::fake::Fake) is for pictures: it has invented data.
 //! [`Bare`] is for the device, and has nowhere to keep any.
 
+use crate::motion::Motion;
 use hand_apps::Id;
 use hand_apps::services::*;
 use hand_apps::strings::Strings;
@@ -64,6 +65,8 @@ pub struct Bare {
     pub lights: bool,
     /// The screen has one too. No part tells, so the board's port has to know.
     pub screen_light: bool,
+    /// What the motion sensor tells.
+    pub motion: Motion,
     /// Whether each is on, in the order of [`Radio`]. `None`: nothing works
     /// it, and its switch does nothing.
     pub radios: [Option<bool>; Radio::ALL.len()],
@@ -87,7 +90,6 @@ pub struct Bare {
     mesh_name: Str<32>,
     wakes: Wakes,
     cities: Cities,
-    held: bool,
     calc: CalcState,
     calc_lines: [Str<64>; 3],
     /// The last line first.
@@ -112,6 +114,7 @@ impl Bare {
             music: false,
             lights: false,
             screen_light: false,
+            motion: Motion::default(),
             radios: [None; Radio::ALL.len()],
             model: "T-Deck Pro",
             parts: [None; PARTS],
@@ -128,7 +131,6 @@ impl Bare {
             mesh_name: Str::new(),
             wakes: Wakes::default(),
             cities: Cities::default(),
-            held: false,
             calc: CalcState::START,
             calc_lines: [Str::new(); 3],
             tape: [None; LINES],
@@ -194,6 +196,7 @@ impl Device for Bare {
             Part::Music => self.audio && self.music,
             Part::Audio => self.audio,
             Part::ScreenLight => self.screen_light,
+            Part::Motion => !self.motion.lacks,
             Part::Card => false,
         }
     }
@@ -207,6 +210,7 @@ impl Device for Bare {
                 Pref::MessageSound | Pref::AlarmSound | Pref::Speech | Pref::SpeechVolume | Pref::SpeechRate,
             ) => self.audio,
             Feature::Pref(Pref::LightTime | Pref::KeyLight) => self.lights,
+            Feature::Pref(Pref::RaiseToWake) => self.lights && self.motion.works,
             Feature::Planned | Feature::Request(_) | Feature::Usb | Feature::Flag(Flag::Saver) => false,
             Feature::Act(a) => matches!(a, Action::Clean | Action::Restart | Action::Install),
             Feature::Pref(p) => !matches!(
@@ -432,19 +436,18 @@ impl Clocks for Bare {
     fn reset_stopwatch(&mut self) {}
 }
 
-/// Nothing reads the sensors yet.
 impl Sensors for Bare {
-    fn reading(&self, _: Sense) -> [Option<i32>; 3] {
-        [None; 3]
+    fn reading(&self, s: Sense) -> [Option<i32>; 3] {
+        self.motion.reading(s)
     }
-    fn chart(&self, _: Sense, _: usize, _: &mut [i8; CHART]) -> bool {
-        false
+    fn chart(&self, s: Sense, k: usize, out: &mut [i8; CHART]) -> bool {
+        self.motion.chart(s, k, out)
     }
     fn hold_sensors(&mut self, on: bool) {
-        self.held = on;
+        self.motion.held = on;
     }
     fn sensors_held(&self) -> bool {
-        self.held
+        self.motion.held
     }
 }
 

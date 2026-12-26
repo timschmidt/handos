@@ -136,9 +136,9 @@ pub fn far_away(work: impl Future<Output = ()> + 'static) -> Far {
 }
 
 /// The task for one of those: network, its time, card, fetching, speech, two for
-/// music, two for the USB port, and the console. One place too few shows itself
+/// music, two for the USB port, the console and the motion sensor. One place too few shows itself
 /// only on the device, so there is one to spare.
-#[embassy_executor::task(pool_size = 11)]
+#[embassy_executor::task(pool_size = 12)]
 pub async fn far(work: Far) {
     work.await;
 }

@@ -49,6 +49,8 @@ pub enum Pref {
     Model,
     /// The list of books goes by title, not by when they were read.
     BooksByTitle,
+    /// The lights come on when somebody picks the device up.
+    RaiseToWake,
 }
 
 /// The one with a converter for sound. The other has a modem at the same pins,
@@ -60,7 +62,7 @@ impl Pref {
     pub const COUNT: usize = Self::ALL.len();
     /// In their order. A new one goes to the end: the numbers are kept in
     /// flash.
-    pub const ALL: [Self; 31] = {
+    pub const ALL: [Self; 32] = {
         use Pref::*;
         [
             LightTime,
@@ -94,6 +96,7 @@ impl Pref {
             SpeechVolume,
             Model,
             BooksByTitle,
+            RaiseToWake,
         ]
     };
 

@@ -22,7 +22,7 @@
 //! | [`sync`] | `Memory` 35 KB | `Shared` 1 KB |
 //! | [`port`] | `Port` 2 KB | |
 //! | [`talk`] | `Letters` 231 KB, `Bag` 144 KB | `Talk` 19 KB |
-//! | [`bare`] | | `Bare` 3 KB |
+//! | [`bare`], [`motion`] | | `Bare` 4 KB |
 //!
 //! [`Bare`] is for what no part does yet: it has nothing and says so. The
 //! invented data of `hand_apps::fake` never belongs on a device.
@@ -47,6 +47,7 @@ pub mod joined;
 pub mod keeper;
 pub mod kept;
 pub mod map;
+pub mod motion;
 pub mod nets;
 pub mod organiser;
 pub mod port;
