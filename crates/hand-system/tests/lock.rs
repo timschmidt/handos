@@ -281,3 +281,40 @@ fn the_first_pin_waits_for_its_recovery_code() {
     assert_eq!((u.stage.sys.lock_style(), u.stage.sys.has_recovery()), (LockStyle::Pin, true));
     assert!(!u.stage.sys.is_open(Lock::Device));
 }
+
+/// The same in the settings: the present PIN counts until the new one's
+/// recovery code is on paper, also over a restart.
+#[test]
+fn another_pin_waits_for_its_recovery_code() {
+    for proven in [false, true] {
+        let p = Parts::new();
+        let mut u = locked_device(&p);
+        u.stage.open(Id::LockSetup, 0);
+        u.stage.keys(&[Key::Enter]);
+        for pin in [PIN, "97531", "97531"] {
+            u.stage.type_text(pin);
+            u.stage.keys(&[Key::Enter]);
+        }
+        assert!(!u.stage.sys.code_waits(), "first the question");
+        u.stage.keys(&[Key::Enter]);
+        right(&mut u);
+        assert_eq!(u.stage.shell.screen(), Id::Recovery);
+        let code = u.stage.sys.recovery();
+        assert_eq!(code.len(), 34);
+        if proven {
+            u.stage.type_text(&code[30..]);
+            u.stage.keys(&[Key::Enter]);
+        }
+        assert_eq!(u.stage.sys.has_recovery(), proven);
+        u.wait(3000);
+        drop(u);
+        let mut u = Unit::start(&p, None);
+        for (pin, opens) in [(PIN, !proven), ("97531", proven)] {
+            u.stage.sys.try_code(Lock::Notes, pin);
+            check(&mut u.stage.sys);
+            assert_eq!(u.stage.sys.check() == Check::Right, opens, "{proven} {pin}");
+            u.stage.sys.end_check();
+        }
+        assert_eq!(u.stage.sys.note(0).unwrap().title, "Where the key is");
+    }
+}

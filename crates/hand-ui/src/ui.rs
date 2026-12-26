@@ -189,6 +189,8 @@ pub struct Ui<'a> {
     pub(crate) mark: Option<&'static Image>,
     /// Width and height that sheets and menus are laid out for.
     size: (i32, i32),
+    /// The row of tabs of this pass.
+    pub(crate) tabs: Option<(u16, Rect)>,
 }
 
 impl<'a> Ui<'a> {
@@ -212,6 +214,7 @@ impl<'a> Ui<'a> {
             sign: None,
             mark: None,
             size: (screen::WIDTH, screen::HEIGHT),
+            tabs: None,
         }
     }
 
@@ -388,9 +391,10 @@ impl<'a> Ui<'a> {
         }
     }
 
-    /// Takes the event if it is the key `k`.
+    /// Takes the event if it is the key `k`. What goes back with Backspace
+    /// does so with [`Key::Leave`] too.
     pub fn key(&mut self, k: Key) -> bool {
-        let hit = self.press().is_some_and(|p| p.key == k);
+        let hit = self.press().is_some_and(|p| p.key == k || (p.key == Key::Leave && k == Key::Backspace));
         if hit {
             self.take();
         }
@@ -447,6 +451,25 @@ impl<'a> Ui<'a> {
         }
     }
 
+    /// An arrow to the side for which there is nothing on the page turns to
+    /// the tab beside, so that nobody has to go up to the names first. Call it
+    /// after the widgets, with the same `on` and the number of tabs. True when
+    /// `on` changed; the names then have the focus.
+    pub fn tabs_beside(&mut self, on: &mut usize, count: usize) -> bool {
+        let to = match self.arrow_input() {
+            Some(Dir::Left) => on.checked_sub(1),
+            Some(Dir::Right) => Some(*on + 1).filter(|i| *i < count),
+            _ => None,
+        };
+        // In a text the arrow is about the text, also at its end.
+        let free = self.best.is_none() && !keys::typing(self.mode);
+        let (Some(to), Some((id, at))) = (to.filter(|_| free), self.tabs) else { return false };
+        self.take();
+        (self.st.focus, self.st.at, self.seen) = (Some(id), at, true);
+        *on = to;
+        true
+    }
+
     // -- focus ----------------------------------------------------------------
 
     /// The next widget has the focus when the screen opens. (It takes it in
@@ -482,6 +505,11 @@ impl<'a> Ui<'a> {
             self.best = Some(Best { score, id, at });
         }
         false
+    }
+
+    /// The number that the next widget gets.
+    pub(crate) fn count(&self) -> u16 {
+        self.count
     }
 
     pub(crate) fn calm(&self) -> bool {

@@ -197,7 +197,8 @@ def keyboard():
              ("⇧", "Tap: next letter capital. Tap twice: caps lock. Either side is the same key."),
              ("mic", "Hold: record a voice note into the open note or event. In the terminal: Ctrl. In code: signs."),
              ("$ / vol", "alt then $: volume. Hold: silent."), ("⏎", "Open or accept. In text: new line; ⇧⏎ sends a message."),
-             ("⌫", "Delete left, and again while held. In lists and on empty fields: back. Hold outside text: Home."), ("space", "Tick, play or pause, next page. On the lock screen: unlock."),
+             ("⌫", "Delete left, and again while held. In lists and on empty fields: back. Hold outside text: Home."),
+             ("sym ⌫", "Back from anywhere, also out of a text."), ("space", "Tick, play or pause, next page. On the lock screen: unlock."),
              ("E S D F", "After alt twice, unless a text has the focus: up, left, down, right (the 2 4 5 6 block)."),
              ("sym C X V Z A", "In text: copy, cut, paste, undo, select all. Without a selection, copy takes everything."), ("mic mic", "In text: E S D F move the caret, W and R go to the ends of the line, ⇧ first selects. Any other key ends it."),
              ("In code", "mic, then a letter: { } [ ] | = < > and signs of two characters (r07-signs). $ alone writes =."), ("BOOT", "Side key. Tap: lock and sleep, or wake. Hold 2 s: power menu.")]

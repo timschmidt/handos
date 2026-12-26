@@ -5,7 +5,7 @@ use super::mesh::distance;
 use super::parts::{restore_list, save_list};
 use crate::screen::{Cx, Nav, Resume, Screen};
 use crate::services::Pref;
-use crate::zones::{Hits, NEAR, NONE, Place, is_open, near, places};
+use crate::zones::{Hit, Hits, NEAR, NONE, Place, is_open, near, places};
 use hand_ui::font::UI;
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{Button, CONTENT, Edit, Ink, Key, ListEvent, ListState, Rect, Row, Str, Ui, draw_row, icons, text};
@@ -48,12 +48,13 @@ impl Zone {
         if self.is_searching() { self.hits.len() } else { self.near().count() + places().len() }
     }
 
-    fn get(&self, i: usize) -> Option<&'static Place> {
+    fn get(&self, i: usize) -> Option<Hit> {
         if self.is_searching() {
             return self.hits.get(i);
         }
         let n = self.near().count();
-        if i < n { self.near().nth(i) } else { places().get(i - n) }
+        let place = if i < n { self.near().nth(i) } else { places().get(i - n) };
+        place.map(|place| Hit { place, big: None })
     }
 
     /// The nearest places come first, and the list begins there; without a
@@ -108,7 +109,7 @@ impl Screen for Zone {
         let sel = ui.focus_shown().then_some(self.list.sel());
         let mut list = self.list;
         let event = ui.list(area, ROW, count, &mut list, |c, r, i, on| {
-            let Some(p) = self.get(i) else { return };
+            let Some(Hit { place: p, big }) = self.get(i) else { return };
             let mut country: Str<64> = p.country().into();
             if country.is_empty() {
                 country = s.zone_world.into();
@@ -116,9 +117,15 @@ impl Screen for Zone {
             if let Some((_, metres)) = near.iter().flatten().nth(i) {
                 country = text!("{country} · {}", distance(cx, *metres));
             }
+            // The clock will say the name of the zone, so this line does too.
+            let mut name = p.city();
+            if let Some(big) = big {
+                country = text!("{name} · {country}");
+                name = big.into();
+            }
             let there = if self.city { has_city(cx, p) } else { p.pref() == now };
             let mark = there.then_some(&icons::CHECK);
-            draw_row(c, r, &Row::new(&p.city()).second(&country).corner(&p.hours()).mark(mark), on || sel == Some(i));
+            draw_row(c, r, &Row::new(&name).second(&country).corner(&p.hours()).mark(mark), on || sel == Some(i));
         });
         self.list = list;
         if count == 0 {
@@ -132,7 +139,7 @@ impl Screen for Zone {
             return Nav::Back;
         }
         if (go || matches!(event, Some(ListEvent::Open(_))))
-            && let Some(p) = self.get(self.list.sel())
+            && let Some(Hit { place: p, .. }) = self.get(self.list.sel())
         {
             if self.city {
                 if has_city(cx, p) {

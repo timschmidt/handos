@@ -2,7 +2,7 @@
 
 A pocket organiser for the LilyGO T-Deck Pro (ESP32-S3, e-paper, keyboard, LoRa, GPS), in the spirit of Palm OS: instant, legible, days of battery. Calendar, contacts, tasks and notes, offline OpenStreetMap maps, an SSH terminal, mesh messaging, and small apps written on the device itself in [Rune](https://rune-rs.github.io).
 
-**In development.** Most apps run in the simulator on a PC. The interface runs on the device, still with invented contents. There is no release yet, and the radio does not transmit.
+**In development.** Most apps run in the simulator on a PC. The interface runs on the device with real services and the owner's own records; what has no service yet says so. There is no release yet, and the radio does not transmit.
 
 ![HandOS screens drawn on the device](design/sheets/device.png)
 

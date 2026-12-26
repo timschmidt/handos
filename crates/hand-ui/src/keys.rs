@@ -53,6 +53,8 @@ pub enum Key {
     Sign(char),
     Enter,
     Backspace,
+    /// Back, also out of a text, where [`Key::Backspace`] deletes.
+    Leave,
     Escape,
     Tab,
     Up,
@@ -425,6 +427,10 @@ impl Keyboard {
                 (self.sym_down, self.sym_wait) = (None, None);
                 out.push(Key::Speak.into());
             }
+            Switch::Backspace if self.sym_held || self.sym_wait.is_some() => {
+                (self.sym_down, self.sym_wait) = (None, None);
+                out.push(Key::Leave.into());
+            }
             Switch::Letter(_) if self.sym_held || self.sym_wait.is_some() => {
                 (self.sym_down, self.sym_wait) = (None, None);
                 if let Switch::Letter(c) = s {
@@ -754,6 +760,26 @@ mod tests {
             assert_eq!(tap(&mut k, &mut t, Mode::List, &[L('s')]), [Char('s')]);
             assert!(!k.moves_caret());
         }
+    }
+
+    /// `sym` tapped or held with it, and in every mode.
+    #[test]
+    fn sym_and_backspace_leave_a_text() {
+        use Switch::{Backspace, Mic, Sym};
+        for mode in [Mode::Text, Mode::Code, Mode::Number, Mode::Terminal, Mode::List, Mode::Keys] {
+            let (mut k, mut t) = (Keyboard::new(), 0);
+            assert_eq!(tap(&mut k, &mut t, mode, &[Sym, Backspace]), [Key::Leave], "{mode:?}");
+            k.switch(Sym, true, 5000, mode);
+            assert_eq!(k.switch(Backspace, true, 5100, mode).into_iter().next().unwrap().key, Key::Leave);
+            // Held, it does not go on to delete, or to Home.
+            assert!(k.poll(9000, mode).into_iter().next().is_none());
+            k.switch(Backspace, false, 9100, mode);
+            assert!(k.switch(Sym, false, 9200, mode).into_iter().next().is_none());
+        }
+        // Also while the caret is being moved.
+        let (mut k, mut t) = (Keyboard::new(), 0);
+        assert_eq!(tap(&mut k, &mut t, Mode::Text, &[Mic, Mic, Sym, Backspace]), [Key::Leave]);
+        assert!(!k.moves_caret());
     }
 
     #[test]

@@ -23,7 +23,12 @@ mod command {
     pub const COPY: u16 = 5;
     pub const CATEGORY: u16 = 6;
     pub const PRIVATE: u16 = 7;
+    pub const SHOW: u16 = 8;
 }
+
+/// The question whether to set a PIN first. No note has this number, and the
+/// one above it is the shell's own question.
+const NO_LOCK: u32 = u32::MAX - 1;
 
 /// Answers of the two lists of categories start here.
 const FILTER: u16 = 32;
@@ -41,11 +46,11 @@ fn menu(cx: &Cx<'_>, m: &mut Menu, open: bool) {
     if cx.planned() {
         m.item(s.send_by_mesh, 'S', command::SEND);
     }
-    m.item(s.copy_all, 'C', command::COPY).group().item(s.category, 'K', command::CATEGORY).item(
-        s.private,
-        'P',
-        command::PRIVATE,
-    );
+    m.item(s.copy_all, 'C', command::COPY).group().item(s.category, 'K', command::CATEGORY);
+    if !open {
+        m.item(s.show_category, 'L', command::SHOW);
+    }
+    m.item(s.private, 'P', command::PRIVATE);
 }
 
 /// Does what the commands say to the note `id`.
@@ -89,14 +94,22 @@ fn act(cx: &mut Cx<'_>, id: Option<u32>, title: &str, m: Message) -> Nav {
         },
         (Message::Command(command::PRIVATE), Some(id)) => {
             let on = !cx.sys.note_head(id).is_some_and(|n| n.private);
-            if cx.sys.set_private(id, on) {
+            if on && cx.sys.lock_style() == LockStyle::Off {
+                // It would only look as if it were kept from others.
+                cx.ask(Question {
+                    id: NO_LOCK,
+                    head: s.no_lock_head,
+                    body: s.no_lock_why.into(),
+                    icon: Some(&icons::STATUS_LOCK),
+                    yes: s.set_a_lock,
+                });
+            } else if cx.sys.set_private(id, on) {
                 cx.toast(if on { s.now_private } else { s.no_longer_private });
             } else {
-                // Without a PIN nothing can be kept secret.
-                let locked = cx.sys.lock_style() != LockStyle::Off;
-                return if locked { Nav::Go(Id::Pin, what::NOTES) } else { Nav::Go(Id::LockSetup, 0) };
+                return Nav::Go(Id::Pin, what::NOTES);
             }
         }
+        (Message::Confirmed(NO_LOCK), _) => return Nav::Go(Id::LockSetup, 0),
         _ => {}
     }
     Nav::Stay
@@ -164,6 +177,10 @@ impl Screen for Notes {
                 Err(nav) => return nav,
             }
             self.list = ListState::new();
+            return Nav::Stay;
+        }
+        if m == Message::Command(command::SHOW) {
+            categories::choose(cx, Record::Note, FILTER, cx.s.all, cx.sys.shown_category(Record::Note));
             return Nav::Stay;
         }
         let n = cx.sys.note(self.list.sel());
@@ -269,7 +286,7 @@ impl Screen for NoteEdit {
         let title = self.title(cx);
         let nav = act(cx, Some(self.id), &title, m);
         // The list, not a deleted note, is what comes next; Undo works there.
-        if matches!(m, Message::Confirmed(_)) { Nav::Back } else { nav }
+        if m == Message::Confirmed(self.id) { Nav::Back } else { nav }
     }
 
     fn place(&self, cx: &mut Cx<'_>) -> Str<32> {

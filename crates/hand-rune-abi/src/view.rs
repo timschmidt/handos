@@ -1071,12 +1071,14 @@ impl AppView {
             }
         };
         let input = matches!(what, Asked::Input { .. });
-        let escape = !input && ui.key(Key::Backspace);
+        // In a field Backspace deletes.
+        let escape = ui.key(if input { Key::Leave } else { Key::Backspace });
         match used {
             Some(1) if input => s.enter(Some(&self.answer.1)),
             Some(1) => s.agree(services, true),
             Some(_) if input => s.enter(None),
             Some(_) => s.agree(services, false),
+            None if escape && input => s.enter(None),
             None if escape => s.agree(services, false),
             None => {}
         }
@@ -1113,7 +1115,7 @@ impl AppView {
             self.open_menu(s);
             done.request = None;
         }
-        let back = matches!(done.unused, Some(Input::Key(p)) if p.key == Key::Backspace);
+        let back = matches!(done.unused, Some(Input::Key(p)) if matches!(p.key, Key::Backspace | Key::Leave));
         if (back || done.request == Some(Request::Back)) && self.back(s) {
             (done.request, done.unused) = (None, None);
         } else if back {

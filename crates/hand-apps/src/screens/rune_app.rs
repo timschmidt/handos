@@ -736,7 +736,7 @@ impl Screen for RuneApp {
             view.menu(session, &mut m);
             self.menu = m;
             // Back belongs to the page first.
-            let back = matches!(ui.press(), Some(p) if p.key == Key::Backspace && !p.repeat);
+            let back = matches!(ui.press(), Some(p) if matches!(p.key, Key::Backspace | Key::Leave) && !p.repeat);
             if ui.withdraw(Request::Back) || back {
                 ui.take();
                 leave = !view.back(session);

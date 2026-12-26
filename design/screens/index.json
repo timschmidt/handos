@@ -1038,7 +1038,7 @@
  {
   "id": "89b-zone",
   "group": "Settings pages",
-  "note": "The time zone, found by city, country or part of the world. Cities whose own name begins that way come first. Each row says its hours, so that a neighbour with the same ones does as well.",
+  "note": "The time zone, found by city, country or part of the world. Cities whose own name begins that way come first, then big cities that go by the clocks of another, and then the rest, the usual zones of a large country before the others. Each row says its hours, so that a neighbour with the same ones does as well.",
   "black": 0.195,
   "grey": false
  },

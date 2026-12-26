@@ -25,7 +25,7 @@ Digits need no `alt` here, and `⏎` gives the result.
 
 ## Clock
 
-Four pages: **World**, **Alarm**, **Timer** and **Watch**. Swipe sideways to change, or go up to the row of names with the arrows and then left or right.
+Four pages: **World**, **Alarm**, **Timer** and **Watch**. Swipe sideways to change, or press the arrow left or right. Among the lengths of the timer the arrow first goes to the end of the row, and then to the next page.
 
 ![Alarms](../../design/screens/61b-alarms.png)
 

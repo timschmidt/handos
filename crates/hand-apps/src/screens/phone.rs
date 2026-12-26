@@ -40,7 +40,9 @@ impl Phone {
             _ = bar.left(s.sms);
         }
         let erase = bar.right(Button::only(&icons::ERASE));
-        if (erase || (!self.number.is_empty() && ui.key(Key::Backspace))) && !self.number.is_empty() {
+        if (erase || (!self.number.is_empty() && ui.press().is_some_and(|p| p.key == Key::Backspace)))
+            && !self.number.is_empty()
+        {
             let end = self.number.len();
             self.number.splice(end - 1..end, "");
         }

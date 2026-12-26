@@ -17,7 +17,7 @@ A later version will also ask for the region and the name of the LoRa radio. Thi
 
 Tap it, or go up and down with the arrows and press `⏎`. This keyboard has no arrow keys: press `alt` twice, and `E` `S` `D` `F` are arrows. While you type in a field, press `mic` twice for that. The chapter [Keys and touch](keys-and-touch.md) explains it.
 
-If your city is not in the list of time zones, type a larger one nearby, or the country. The list has some 400 places, not every city.
+The list has some 400 places and 260 more big cities. If yours is one of these, the line below it says whose clocks it has: Boston has those of New York, and **Date & time** then shows New York. If a city is not found, type a larger one nearby, or the country; of a large country the usual zones come first.
 
 ## The PIN and the recovery code
 

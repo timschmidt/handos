@@ -247,7 +247,6 @@ strings! {
     one_moment: &'static str = "One moment…",
     enter_phrase: &'static str = "Enter passphrase",
     wrong_phrase: &'static str = "Wrong passphrase",
-    or_recovery: &'static str = "use recovery code",
     lock_off: &'static str = "Not locked",
     used_by: &'static str = " · used by ",
     recovery_word: &'static str = "Recovery code",
@@ -290,6 +289,13 @@ strings! {
     recovery_type: &'static str = "Type the 28 letters from the paper.",
     recovery_long: &'static str = "It has 28 letters",
     wrong_recovery: &'static str = "That is not the recovery code",
+
+    // Where a lock is still missing, and one that was not finished
+    no_lock_head: &'static str = "No PIN is set",
+    no_lock_why: &'static str = "Private hides nothing while the device has no lock. Set a PIN, then choose Private again.",
+    set_a_lock: &'static str = "Set a PIN",
+    recovery_key: &'static str = "Recovery code · sym R",
+    lock_as_before: &'static str = "The lock is as it was",
 
     // App switcher, PIN, power menu
     enter_pin: &'static str = "Enter PIN",

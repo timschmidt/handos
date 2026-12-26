@@ -418,3 +418,48 @@ fn a_version_says_its_time_once() {
     }
     assert!(seen > 0);
 }
+
+/// Whoever leaves before the end of the recovery code was typed hears that
+/// the new PIN does not count.
+#[test]
+fn a_lock_that_was_not_finished_says_so() {
+    for made in [false, true] {
+        let mut l = Listener::new();
+        l.s.open(Id::LockSetup, 0);
+        l.s.keys(&[Key::Enter]);
+        for pin in ["270924", "2222", "2222"] {
+            l.s.type_text(pin);
+            l.s.keys(&[Key::Enter]);
+        }
+        if made {
+            l.s.keys(&[Key::Enter]);
+        }
+        let said = l.keys(&[Key::Leave]);
+        assert!(said.contains(EN.lock_as_before), "{made}: {said}");
+    }
+}
+
+/// The way out for whoever forgot the PIN is a button, and names its key.
+#[test]
+fn the_recovery_code_is_offered_by_a_button() {
+    for touch in [false, true] {
+        let mut l = Listener::new();
+        l.s.sys.make_recovery("270924");
+        l.s.sys.end_check();
+        assert!(l.s.sys.confirm_recovery());
+        l.s.open(Id::Pin, 1);
+        l.s.type_text("1111");
+        l.s.keys(&[Key::Enter]);
+        l.s.settle();
+        l.hear();
+        if touch {
+            l.s.tap(157, 302);
+        } else {
+            // From Unlock to the button beside it.
+            let said = l.keys(&[Key::Right]);
+            assert!(said.contains(EN.recovery_key), "{said}");
+            l.s.keys(&[Key::Enter]);
+        }
+        assert_eq!(l.s.shell.screen(), Id::Recover, "{touch}");
+    }
+}

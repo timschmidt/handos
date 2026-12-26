@@ -74,16 +74,17 @@ For everything else. The first line is the title.
 | `sym` `F` | **Find in note**, on the page of a note |
 | `sym` `C` | **Copy all** |
 | `sym` `K` | **Category…** |
+| `sym` `L` | **Show category…**, in the list |
 | `sym` `P` | **Private** |
 | `sym` `T` | **Delete note…** |
 
-The choice at the lower right of the list shows one category only. While you search a note, `⏎` goes to the next place. `⌫` in the empty line ends it.
+While you search a note, `⏎` goes to the next place. `⌫` in the empty line ends it.
 
-A private note is locked with the PIN and has a small lock in the list. Without a PIN the word promises nothing: such a note lies open. Set the PIN first, see [the lock](lock.md).
+A private note is locked with the PIN and has a small lock in the list. Without a PIN it would hide nothing, so HandOS says that and offers **Set a PIN**. Choose **Private** again afterwards. See [the lock](lock.md).
 
 ## Categories
 
-Home, work, a club: up to fifteen, the same for all four apps. **Category…** puts a record into one, **Show category…** shows only one of them; in Notes the choice at the lower right does that. The last line of both lists, **Categories…**, leads to the page where you make and rename them.
+Home, work, a club: up to fifteen, the same for all four apps. **Category…** puts a record into one, **Show category…** shows only one of them. The last line of both lists, **Categories…**, leads to the page where you make and rename them.
 
 ![Categories](../../design/screens/29-categories.png)
 

@@ -427,7 +427,7 @@ impl Ui<'_> {
                     let at = LETTERS.iter().enumerate().find_map(|(r, l)| Some((r, find(l)?)));
                     out = at.and_then(|(r, i)| nth(SIGNS[r], i)).map(Symbol::Char);
                 }
-                Key::Backspace | Key::Symbols | Key::Menu => out = Some(Symbol::Close),
+                Key::Backspace | Key::Leave | Key::Symbols | Key::Menu => out = Some(Symbol::Close),
                 _ => {}
             }
         }
@@ -486,7 +486,7 @@ impl Ui<'_> {
                 Key::Char(c) | Key::Sign(c) if c.is_ascii_alphabetic() => {
                     out = Some(Sign::Letter(c.to_ascii_lowercase()));
                 }
-                Key::Backspace | Key::Symbols | Key::Menu => out = Some(Sign::Close),
+                Key::Backspace | Key::Leave | Key::Symbols | Key::Menu => out = Some(Sign::Close),
                 _ => {}
             }
         }

@@ -40,7 +40,7 @@ If that does not help, hold the key at the side for two seconds and choose **Res
 
 ## I forgot the PIN
 
-Type any PIN. After a wrong one, tap the line that says **use recovery code**. Without a recovery code what is encrypted is lost. See [The lock and the recovery code](lock.md#the-recovery-code).
+Type any PIN. After a wrong one there is a button **Recovery code · sym R**. Without a recovery code what is encrypted is lost. See [The lock and the recovery code](lock.md#the-recovery-code).
 
 ## I deleted something
 

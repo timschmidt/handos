@@ -177,18 +177,18 @@ def zones(c, y, rows, sel=0):
             ui.row(c, y + i * ROW, city, country, corner=hours, sel=i == sel)
 
 
-@screen("89b-zone", "The time zone, found by city, country or part of the world. Cities whose own name begins that way come first. Each row says its hours, so that a neighbour with the same ones does as well.", SET)
+@screen("89b-zone", "The time zone, found by city, country or part of the world. Cities whose own name begins that way come first, then big cities that go by the clocks of another, and then the rest, the usual zones of a large country before the others. Each row says its hours, so that a neighbour with the same ones does as well.", SET)
 def zone(c):
     ui.title(c, "Time zone", back=True)
     zones(c, TOP + 38, ZONES)
-    ui.scrollbar(c, 0, len(ZONES), len(ZONES) + 1, TOP + 38, BOT - TOP - 38)
+    ui.scrollbar(c, 0, len(ZONES), len(ZONES) + 3, TOP + 38, BOT - TOP - 38)
     ui.field(c, 8, TOP + 6, 224, "new", True, 26)
     ui.bar(c, ("Use", {"default": True}))
 
 
-# What a search for "new" finds, but for the last one.
-ZONES = [("New Salem", "United States", "UTC−6, summer −5"), ("New York", "United States", "UTC−5, summer −4"), ("Auckland", "New Zealand", "UTC+12, summer +13"),
-         ("Bougainville", "Papua New Guinea", "UTC+11"), ("Chatham", "New Zealand", "UTC+12:45, summer +13:45"), ("Noumea", "New Caledonia", "UTC+11")]
+# What a search for "new" finds, but for the last three.
+ZONES = [("New Salem", "United States", "UTC−6, summer −5"), ("New York", "United States", "UTC−5, summer −4"), ("New Delhi", "Kolkata · India", "UTC+5:30"),
+         ("New Orleans", "Chicago · United States", "UTC−6, summer −5"), ("Auckland", "New Zealand", "UTC+12, summer +13"), ("Port Moresby", "Papua New Guinea", "UTC+10")]
 
 
 @screen("89c-zone-first", "Asked once, at Home, when the clock is first right and nobody has chosen a zone. With a position the nearest places with different hours stand first, each with its distance. Later leaves UTC, and Settings has the same page.", SET)

@@ -27,13 +27,15 @@ Open **Settings**, **Security**, **PIN**.
 - **Passphrase** is six words that HandOS makes for you. It withstands that too. The price is more typing. One that you make up yourself is worth far less than its length suggests.
 - **Nothing** leaves all of it open, private notes and the vault as well.
 
+A new PIN is typed twice, and the six words once, from the screen. If there is no recovery code yet, HandOS then offers one. With **Make one** the new lock counts only when you have typed the last four letters of the code; if you leave before that, the lock is as it was. With **Without** it counts at once.
+
 Nothing helps while the device is unlocked in somebody else's hand.
 
 ## The recovery code
 
 28 letters, shown once, to be written on paper. It opens the device at once if you forgot the PIN. It does the same for anybody who has both the paper and the device, so keep them apart.
 
-To use it: type any wrong PIN. The line below the circles then says **use recovery code** as well. Tap that line, or press `sym` and then `R`. Type the 28 letters, and choose a new PIN.
+To use it: type any wrong PIN. Beside **Unlock** there is then a button **Recovery code · sym R**. Tap it, or press `sym` and then `R`. Type the 28 letters, and choose a new PIN.
 
 Without a code there is no way back. What is encrypted stays closed for good, and nobody can open it for you. What is not encrypted is still there.
 

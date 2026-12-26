@@ -171,7 +171,13 @@ impl Screen for Terminal {
         if let Some(Input::Key(p)) = ui.input()
             && !matches!(
                 p.key,
-                Key::Menu | Key::Command(_) | Key::Symbols | Key::QuickPanel | Key::Volume | Key::PowerMenu
+                Key::Leave
+                    | Key::Menu
+                    | Key::Command(_)
+                    | Key::Symbols
+                    | Key::QuickPanel
+                    | Key::Volume
+                    | Key::PowerMenu
             )
         {
             ui.take();

@@ -2,6 +2,8 @@
 //! the tz database (public domain). The rules themselves are `hand-pim`'s, whose
 //! `tools/zones.py` takes them from the same copy; a test here compares them
 //! with it.
+mod cities;
+
 use anyhow::{Context, bail, ensure};
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -73,11 +75,13 @@ fn build() -> anyhow::Result<Made> {
         rows(&read("iso3166.tab")?).into_iter().filter_map(|r| Some((r.first()?.clone(), r.get(1)?.clone()))).collect();
     let numbers: BTreeMap<_, _> = hand_pim::zone::all().map(|(i, name)| (name, i)).collect();
     // The world's own time belongs to no country, and lies nowhere.
+    let mut many: BTreeMap<String, usize> = BTreeMap::new();
     let mut all = vec![("UTC".to_string(), String::new(), i32::from(i16::MIN), 0)];
     for r in rows(&read("zone.tab")?) {
         let [code, at, zone, ..] = &r[..] else { bail!("zone.tab: {r:?}") };
         let (lat, lon) = position(at).with_context(|| format!("zone.tab: {at}"))?;
         let country = names.get(code).with_context(|| format!("no country {code}"))?;
+        *many.entry(code.clone()).or_default() += 1;
         all.push((zone.clone(), country.clone(), lat, lon));
     }
     let mut countries: Vec<_> = all.iter().map(|p| p.1.clone()).collect();
@@ -106,7 +110,58 @@ fn build() -> anyhow::Result<Made> {
         writeln!(text, "{}\\n\\", c.replace('"', "\\\""))?;
     }
     text += "\";\n";
-    Ok(Made { text, places: all.len(), countries: countries.len() - 1, size: all.len() * 8 + list.len() + 1 })
+    let known = cities(&mut text, &all, &names, &many)?;
+    let size = all.len() * 8 + list.len() + 1 + known;
+    Ok(Made { text, places: all.len(), countries: countries.len() - 1, size })
+}
+
+/// Writes what is known beyond the database, see [`cities`](mod@cities), and
+/// says how many bytes that takes.
+fn cities(
+    text: &mut String,
+    all: &[(String, String, i32, i32)],
+    names: &BTreeMap<String, String>,
+    many: &BTreeMap<String, usize>,
+) -> anyhow::Result<usize> {
+    let place = |zone: &str| all.iter().position(|p| p.0 == zone).with_context(|| format!("{zone} is no place"));
+    // Nobody has a city in the Antarctic.
+    for (code, n) in many.iter().filter(|(c, n)| **n > 3 && *c != "AQ") {
+        ensure!(cities::COMMON.iter().any(|c| c.0 == code), "{code} has {n} zones: which come first?");
+    }
+    *text += "\n/// The usual zones of the countries that have several, by their places.\n\
+              #[rustfmt::skip]\npub static COMMON: &[u16] = &[\n";
+    let mut size = 0;
+    for (code, zones) in cities::COMMON {
+        write!(text, "   ")?;
+        for zone in *zones {
+            let i = place(zone)?;
+            ensure!(names.get(*code) == Some(&all[i].1), "{zone} is not in {code}");
+            write!(text, " {i},")?;
+            size += 2;
+        }
+        writeln!(text, " // {code}")?;
+    }
+    let mut big = Vec::new();
+    for (zone, cities) in cities::BIG {
+        let i = place(zone)?;
+        for city in *cities {
+            ensure!(zone.rsplit('/').next() != Some(*city), "{city} has a zone");
+            big.push((*city, i));
+        }
+    }
+    big.sort_unstable();
+    *text += "];\n\n/// Big cities without a zone of their own, one in each line.\npub static CITIES: &str = \"\\\n";
+    for (city, _) in &big {
+        writeln!(text, "{city}\\n\\")?;
+        size += city.len() + 1;
+    }
+    *text += "\";\n\n/// The places whose clocks they have.\n#[rustfmt::skip]\npub static CITY_PLACES: &[u16] = &[\n";
+    for part in big.chunks(16) {
+        let line: Vec<_> = part.iter().map(|c| format!("{},", c.1)).collect();
+        writeln!(text, "    {}", line.join(" "))?;
+    }
+    *text += "];\n";
+    Ok(size + big.len() * 2)
 }
 
 #[cfg(test)]

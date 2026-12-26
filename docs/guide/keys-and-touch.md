@@ -4,12 +4,13 @@ Everything can be done with keys alone, and everything with a finger alone. Mix 
 
 ![The keyboard](../../design/sheets/keyboard.png)
 
-## The six keys to know
+## The keys to know
 
 | Key | What it does |
 |---|---|
 | `⏎` | Does the thing with the double border, or opens the chosen line. |
 | `⌫` | One step back. Held: Home. In a text it deletes instead. |
+| `sym`, then `⌫` | One step back from anywhere, also out of a text. |
 | `alt` twice | `E` `S` `D` `F` become arrows: up, left, down, right. `alt` once ends it. |
 | `sym` | Opens the menu. |
 | `sym`, then a letter | A command of the menu, without opening it. |
@@ -61,7 +62,7 @@ To move in a text, press `mic` twice. `E` `S` `D` `F` are arrows then, `W` and `
 
 By touch: tap to place the caret, hold a word to select it, drag to select more. A small menu offers the same five.
 
-`⌫` deletes in a text, so it is not the way out. Tap **Done**. By keys: `mic` twice, then `D` down to the bar at the bottom, and `⏎`. If the text is empty, wait a second and press `⌫`. You cannot lose a note by leaving its page: it is kept as you type.
+`⌫` deletes in a text, so it is not the way out. Press `sym` and then `⌫`, or tap **Done**. You cannot lose a note by leaving its page: it is kept as you type.
 
 ## By finger
 

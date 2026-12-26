@@ -113,7 +113,10 @@ fn a_new_pin_is_typed_twice_and_wrong_ones_make_it_wait() {
         s.type_text(pin);
         s.keys(&[Key::Enter]);
     }
-    assert_eq!(s.sys.vault.pin, "2222");
+    // Whoever wants no recovery code says so, and then it counts.
+    assert_eq!(s.sys.vault.pin, "270924");
+    s.keys(&[Key::Down, Key::Right, Key::Enter]);
+    assert_eq!((s.sys.vault.pin.as_str(), s.sys.has_recovery()), ("2222", false));
     s.sys.close(Lock::Vault);
     s.open(Id::Pin, 1);
     for wrong in 1..=4 {
@@ -1075,10 +1078,13 @@ fn a_passphrase_replaces_the_pin() {
     assert_eq!(s.sys.lock_style(), LockStyle::Pin);
     s.type_text(" meadow violin thunder");
     s.keys(&[Key::Enter]);
-    assert_eq!(s.sys.lock_style(), LockStyle::Phrase);
-    // Without a recovery code there is an offer of one.
+    // Without a recovery code there is an offer of one, and the phrase waits
+    // for it.
     s.keys(&[Key::Enter]);
-    assert_eq!(s.shell.screen(), Id::Recovery);
+    assert_eq!((s.shell.screen(), s.sys.lock_style()), (Id::Recovery, LockStyle::Pin));
+    s.type_text("a5ge");
+    s.keys(&[Key::Enter]);
+    assert_eq!((s.sys.lock_style(), s.sys.has_recovery()), (LockStyle::Phrase, true));
     // The field takes the phrase like the pad took the digits.
     s.sys.close(Lock::Vault);
     s.open(Id::Pin, 1);
@@ -2188,4 +2194,172 @@ fn letters_find_a_file() {
     s.type_text("no");
     s.keys(&[Key::Command('C')]);
     assert_eq!(s.sys.carried().unwrap().name, *"north-coast.hmap");
+}
+
+/// Changing the PIN in the settings, up to the offer of a recovery code.
+fn new_pin(s: &mut Stage) {
+    s.open(Id::LockSetup, 0);
+    s.keys(&[Key::Enter]);
+    for pin in ["270924", "2222", "2222"] {
+        s.type_text(pin);
+        s.keys(&[Key::Enter]);
+    }
+}
+
+/// As at the first start: until the end of the code was typed, the device
+/// keeps its old lock. `narrator.rs` hears what it says then.
+#[test]
+fn a_new_pin_counts_with_its_recovery_code() {
+    for (steps, counts) in [(0, false), (1, false), (2, false), (3, true)] {
+        let mut s = Stage::new();
+        new_pin(&mut s);
+        assert_eq!(s.sys.vault.pin, "270924");
+        if steps > 0 {
+            s.keys(&[Key::Enter]);
+            assert_eq!(s.shell.screen(), Id::Recovery);
+        }
+        if steps > 1 {
+            s.type_text(if steps == 2 { "0000" } else { "a5ge" });
+            s.keys(&[Key::Enter]);
+        }
+        if counts {
+            assert_ne!(s.shell.screen(), Id::Recovery);
+        } else {
+            s.keys(&[Key::Leave]);
+        }
+        let pin = if counts { "2222" } else { "270924" };
+        assert_eq!((s.sys.vault.pin.as_str(), s.sys.has_recovery()), (pin, counts), "{steps}");
+        assert!(s.sys.recovery().is_empty());
+    }
+    // With a code on paper already the next PIN counts at once.
+    let mut s = Stage::new();
+    s.sys.make_recovery("270924");
+    s.sys.end_check();
+    assert!(s.sys.confirm_recovery());
+    new_pin(&mut s);
+    assert_eq!(s.sys.vault.pin, "2222");
+}
+
+/// "Private" without a lock would only look like one.
+#[test]
+fn private_without_a_pin_offers_to_set_one() {
+    for page in [Id::Notes, Id::NoteEdit] {
+        let mut s = Stage::new();
+        s.sys.vault.style = LockStyle::Off;
+        let id = s.sys.note(0).unwrap().id;
+        s.open(page, if page == Id::Notes { 0 } else { id });
+        s.keys(&[Key::Command('P')]);
+        assert!(!s.sys.note_head(id).unwrap().private);
+        assert_eq!(s.shell.screen(), page);
+        // Cancel has the focus, and stays on the page.
+        s.keys(&[Key::Enter]);
+        assert_eq!((s.shell.screen(), s.sys.lock_style()), (page, LockStyle::Off));
+        s.keys(&[Key::Command('P'), Key::Right, Key::Enter]);
+        assert_eq!(s.shell.screen(), Id::LockSetup);
+        // Back from there it is still the same note, and not in the trash.
+        s.keys(&[Key::Leave]);
+        assert_eq!(s.shell.screen(), page);
+        assert!(s.sys.note_head(id).is_some_and(|n| !n.private));
+        // The whole way by keys: the PIN has the focus there.
+        s.keys(&[Key::Command('P'), Key::Right, Key::Enter, Key::Enter]);
+        for _ in 0..2 {
+            s.type_text("2222");
+            s.keys(&[Key::Enter]);
+        }
+        s.keys(&[Key::Enter]);
+        s.type_text("a5ge");
+        s.keys(&[Key::Enter]);
+        assert_eq!((s.shell.screen(), s.sys.lock_style()), (page, LockStyle::Pin));
+        s.sys.vault.open = [true; 3];
+        s.keys(&[Key::Command('P')]);
+        assert!(s.sys.note_head(id).unwrap().private);
+    }
+}
+
+#[test]
+fn notes_show_one_category_by_a_key() {
+    let mut s = Stage::new();
+    s.open(Id::Notes, 0);
+    let all = s.sys.notes();
+    // The first line is all of them.
+    s.keys(&[Key::Command('L'), Key::Down, Key::Enter]);
+    assert_eq!(s.sys.shown_category(Record::Note), Some(0));
+    assert!(s.sys.notes() < all);
+    s.keys(&[Key::Command('L'), Key::Up, Key::Enter]);
+    assert_eq!((s.sys.shown_category(Record::Note), s.sys.notes()), (None, all));
+}
+
+/// From anywhere on a page of the clock to the one beside it, without the way
+/// up to their names.
+#[test]
+fn arrows_turn_the_tabs_of_the_clock() {
+    use Key::{Down, Left, Right};
+    let steps: [(u32, &[Key], u32); 6] = [
+        // Down to the lengths, and past the end of their row.
+        (2, &[Down, Left, Left], 1),
+        (2, &[Down, Right, Right], 3),
+        // Twice, since the names have the focus then.
+        (2, &[Down, Left, Left, Left], 0),
+        (1, &[Right], 2),
+        (0, &[Down, Right], 1),
+        // The last one stays.
+        (3, &[Right], 3),
+    ];
+    for (from, keys, to) in steps {
+        let mut s = Stage::new();
+        s.open(Id::Clock, from);
+        s.keys(keys);
+        s.settle();
+        let mut same = Stage::new();
+        same.open(Id::Clock, to);
+        // The list of alarms has the focus at first.
+        same.keys(if to == 1 { &[Key::Up] } else { &[] });
+        same.settle();
+        assert!(*s.frame() == *same.frame(), "{from} {keys:?}");
+    }
+    // Among the lengths an arrow still goes from one to the next.
+    let mut s = Stage::new();
+    s.open(Id::Clock, 2);
+    s.keys(&[Down, Left, Right, Key::Enter]);
+    assert_eq!(s.sys.timer().all, 180);
+}
+
+/// `sym` and Backspace: out of a text that is not empty, and what was typed
+/// stays typed.
+#[test]
+fn one_key_leaves_any_text() {
+    let mut s = Stage::new();
+    s.open(Id::Notes, 0);
+    s.open(Id::NoteEdit, s.sys.note(0).unwrap().id);
+    let id = s.sys.note(0).unwrap().id;
+    s.type_text("Quince");
+    s.keys(&[Key::Backspace]);
+    s.switch(Switch::Sym);
+    s.switch(Switch::Backspace);
+    assert_eq!(s.shell.screen(), Id::Notes);
+    assert!(s.sys.note_text(id).unwrap().text().contains("Quinc"));
+    // Out of the search in a note, which is still the note.
+    s.open(Id::NoteEdit, id);
+    s.keys(&[Key::Command('F')]);
+    s.type_text("Qui");
+    s.keys(&[Key::Leave]);
+    assert_eq!(s.shell.screen(), Id::NoteEdit);
+    s.keys(&[Key::Leave]);
+    assert_eq!(s.shell.screen(), Id::Notes);
+    for (page, arg) in
+        [(Id::ContactEdit, 1), (Id::Find, 0), (Id::Zone, 0), (Id::Code, 1), (Id::Terminal, 0), (Id::Calculator, 0)]
+    {
+        s.open(Id::Notes, 0);
+        s.open(page, arg);
+        assert_eq!(s.shell.screen(), page);
+        s.type_text("12");
+        s.keys(&[Key::Leave]);
+        assert_eq!(s.shell.screen(), Id::Notes, "{page:?}");
+    }
+    // On a sheet of signs it closes the sheet, and no more.
+    s.open(Id::NoteEdit, id);
+    s.keys(&[Key::Symbols, Key::Leave]);
+    assert_eq!(s.shell.screen(), Id::NoteEdit);
+    s.type_text("s");
+    assert!(s.sys.note_text(id).unwrap().text().contains('s'));
 }

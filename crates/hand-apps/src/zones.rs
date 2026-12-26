@@ -10,7 +10,7 @@ use hand_map::geo::distance_mm;
 use hand_map::names::fold;
 use hand_pim::zone::{Summer, Zone, ZoneRule, all};
 use hand_ui::Str;
-use table::{COUNTRIES, PLACES};
+use table::{CITIES, CITY_PLACES, COMMON, COUNTRIES, PLACES};
 
 /// Nobody has asked the owner for the zone yet. Up to 5 the first versions
 /// have kept another list there, which nothing ever used.
@@ -129,16 +129,31 @@ pub fn city(z: Zone) -> Str<24> {
     out
 }
 
-/// Which places a search has found, those whose own name begins with it
-/// first.
+/// Which places a search has found: those whose own name begins with it, then
+/// big cities that have no zone, then the rest, of which the usual zones of a
+/// large country come first.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Hits {
     city: Set,
+    /// By their lines in `CITIES`.
+    big: Set,
     other: Set,
 }
 
+/// A line of the list.
+#[derive(Clone, Copy, Debug)]
+pub struct Hit {
+    pub place: &'static Place,
+    /// The city that was looked for, if it goes by the clocks of another.
+    pub big: Option<&'static str>,
+}
+
 type Set = [u32; 14];
-const _: () = assert!(PLACES.len() <= 14 * 32);
+const _: () = assert!(PLACES.len() <= 14 * 32 && CITY_PLACES.len() <= 14 * 32);
+
+fn has(s: &Set, i: usize) -> bool {
+    s.get(i / 32).is_some_and(|w| w >> (i % 32) & 1 != 0)
+}
 
 fn put(s: &mut Set, i: usize) {
     if let Some(w) = s.get_mut(i / 32) {
@@ -182,12 +197,16 @@ impl Hits {
                 put(&mut hits.other, i);
             }
         }
+        // A second word is as good as the first: "francisco".
+        for (i, _) in CITIES.lines().enumerate().filter(|c| plain(c.1).contains(what)) {
+            put(&mut hits.big, i);
+        }
         hits
     }
 
     #[must_use]
     pub fn len(&self) -> usize {
-        self.city.iter().chain(&self.other).map(|w| w.count_ones() as usize).sum()
+        self.city.iter().chain(&self.big).chain(&self.other).map(|w| w.count_ones() as usize).sum()
     }
 
     #[must_use]
@@ -196,8 +215,17 @@ impl Hits {
     }
 
     #[must_use]
-    pub fn get(&self, i: usize) -> Option<&'static Place> {
-        PLACES.get(members(&self.city).chain(members(&self.other)).nth(i)?)
+    pub fn get(&self, i: usize) -> Option<Hit> {
+        let own = |i: usize| Some(Hit { place: PLACES.get(i)?, big: None });
+        let big = |i: usize| {
+            let place = PLACES.get(usize::from(*CITY_PLACES.get(i)?))?;
+            Some(Hit { place, big: CITIES.lines().nth(i) })
+        };
+        let usual = || COMMON.iter().map(|i| usize::from(*i));
+        let first = usual().filter(|i| has(&self.other, *i));
+        let rest = members(&self.other).filter(|i| !usual().any(|u| u == *i));
+        let all = members(&self.city).map(own).chain(members(&self.big).map(big)).chain(first.chain(rest).map(own));
+        all.flatten().nth(i)
     }
 }
 
@@ -232,11 +260,13 @@ pub fn places() -> &'static [Place] {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
+    use std::vec::Vec;
 
     fn found(what: &str) -> impl Iterator<Item = Str<24>> {
         let h = Hits::of(what);
-        (0..h.len()).filter_map(move |i| h.get(i)).map(Place::city)
+        (0..h.len()).filter_map(move |i| h.get(i)).map(|h| h.big.map_or_else(|| h.place.city(), Into::into))
     }
 
     fn only(what: &str, city: &str) -> bool {
@@ -255,6 +285,49 @@ mod tests {
         assert!(found("mexico").count() > 5);
         assert_eq!((found("").count(), found("atlantis").count()), (0, 0));
         assert!(Hits::of("a").len() > 100 && Hits::of("a").get(PLACES.len()).is_none());
+    }
+
+    #[test]
+    fn the_usual_zones_of_a_large_country_come_first() {
+        let first = |what: &str, want: &[&str]| {
+            let got: Vec<_> = found(what).take(want.len()).collect();
+            assert_eq!(got.iter().map(|c| &**c).collect::<Vec<_>>(), want, "{what}");
+        };
+        first("united states", &["New York", "Chicago", "Denver", "Los Angeles", "Phoenix", "Anchorage", "Honolulu"]);
+        first("canada", &["Toronto", "Vancouver"]);
+        first("russia", &["Moscow"]);
+        first("brazil", &["Sao Paulo"]);
+        first("australia", &["Sydney", "Melbourne"]);
+        first("spain", &["Madrid"]);
+        // None is lost by it, and none comes twice.
+        let h = Hits::of("united states");
+        let mut all: Vec<_> = (0..29).map(|i| h.get(i).unwrap().place.pref()).collect();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!((all.len(), h.get(29).is_none()), (29, true));
+    }
+
+    #[test]
+    fn a_big_city_leads_to_its_zone() {
+        for (what, city, zone) in [
+            ("boston", "Boston", "America/New_York"),
+            ("San Franc", "San Francisco", "America/Los_Angeles"),
+            ("mumbai", "Mumbai", "Asia/Kolkata"),
+            ("münch", "", ""),
+            ("beijing", "Beijing", "Asia/Shanghai"),
+            ("cape town", "Cape Town", "Africa/Johannesburg"),
+            ("saint peter", "Saint Petersburg", "Europe/Moscow"),
+        ] {
+            let hits = Hits::of(what);
+            let Some(h) = hits.get(0) else {
+                assert!(city.is_empty(), "{what}");
+                continue;
+            };
+            assert_eq!((h.big, h.place.pref()), (Some(city), by_name(zone).unwrap()), "{what}");
+        }
+        assert_eq!(CITIES.lines().count(), CITY_PLACES.len());
+        // Of two with one name, the second line says which.
+        assert_eq!(found("san jose").count(), 2);
     }
 
     #[test]

@@ -767,7 +767,7 @@ impl Shell {
             return;
         }
         match p.key {
-            Key::Backspace if !p.repeat => self.back(sys, now),
+            Key::Backspace | Key::Leave if !p.repeat => self.back(sys, now),
             Key::Menu => self.open_menu(sys, now),
             Key::Command(c) => {
                 let m = self.menu(sys, now);

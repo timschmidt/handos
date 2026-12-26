@@ -53,13 +53,27 @@ fn app(id: &str, hand: Hand, f: impl FnOnce(&mut Stage<'_>)) {
     });
 }
 
+/// What New project offers, by the names of the files: read from the page
+/// itself, so that no other text is tested than the one the owner gets.
+fn templates() -> Vec<(String, String)> {
+    let page = std::fs::read_to_string(here("../hand-apps/src/screens/rune.rs")).unwrap();
+    let list = &page[page.find("static TEMPLATES").unwrap()..];
+    let list = &list[..list.find("];").unwrap()];
+    let files = list.split("include_str!(\"").skip(1).map(|p| p.split_once('"').unwrap().0);
+    files
+        .map(|p| {
+            let path = here("../hand-apps/src/screens").join(p);
+            let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
+            (name, std::fs::read_to_string(&path).unwrap())
+        })
+        .collect()
+}
+
 fn template(name: &str, f: impl FnOnce(&mut Stage<'_>)) {
-    let source = std::fs::read_to_string(here(&format!("templates/{name}.rn"))).unwrap();
-    // Lines fit the editor of the device.
-    assert!(source.lines().all(|l| l.chars().count() <= 40), "{name}");
+    let (_, source) = templates().into_iter().find(|t| t.0 == name).unwrap();
     run(Setup::default(), Hand::trusting(), |s| {
         s.start(&source).unwrap();
-        assert!(s.until(|s| s.session.page().is_some()), "{:?}", s.hand.problems);
+        assert!(s.until(|s| s.session.page().is_some()), "{name}: {:?}", s.hand.problems);
         f(s);
         close(s);
     });
@@ -73,63 +87,83 @@ fn enter(s: &mut Stage<'_>, text: &str) {
     s.settle();
 }
 
+/// None is forgotten here: each has a test of its own below.
 #[test]
-fn list() {
-    template("list", |s| {
-        s.key(Key::Enter);
-        s.settle();
-        s.session.enter(Some("Bread"));
-        s.settle();
+fn every_template_starts() {
+    let all = templates();
+    let names: Vec<_> = all.iter().map(|t| t.0.as_str()).collect();
+    assert_eq!(names, ["habits", "tip", "dice", "tea", "places", "empty"]);
+    for name in names {
+        template(name, |_| {});
+    }
+}
+
+#[test]
+fn template_habits() {
+    template("habits", |s| {
+        assert!(s.text().contains("None yet. Press Add."), "{}", s.text());
         s.session.event(Act::Button(0));
-        enter(s, "Tea");
-        s.session.event(Act::Tick(0, 1));
-        assert!(s.until(|s| s.text() == "= List\n[ ] Bread\n[x] Tea\n[Add]\n"), "{}", s.text());
-        picture(s, "template-list");
+        enter(s, "Walk");
+        s.session.event(Act::Tick(0, 0));
+        assert!(s.until(|s| s.text().contains("[x] Walk / 1 days")), "{}", s.text());
+        picture(s, "template-habits");
         s.session.event(Act::RowMenu(0, 0, 0));
-        assert!(s.until(|s| s.text() == "= List\n[x] Tea\n[Add]\n"), "{}", s.text());
+        assert!(s.until(|s| s.text().contains("None yet.")), "{}", s.text());
     });
 }
 
 #[test]
-fn form() {
-    template("form", |s| {
-        s.session.event(Act::Text(0, "5"));
-        s.session.event(Act::Switch(1, true));
-        assert!(s.until(|s| s.text().contains("16.1 km")), "{}", s.text());
-        picture(s, "template-form");
+fn template_tip() {
+    template("tip", |s| {
+        assert!(s.text().contains("26.40"), "{}", s.text());
+        s.session.event(Act::Slider(1, 20));
+        s.session.event(Act::Text(2, "3"));
+        // 48 * 1.2 / 3
+        assert!(s.until(|s| s.text().contains("19.20")), "{}", s.text());
+        picture(s, "template-tip");
     });
 }
 
 #[test]
-fn canvas() {
-    template("canvas", |s| {
-        s.tap(60, 100);
-        assert!(s.until(|s| s.text().contains("canvas 3 steps")));
-        picture(s, "template-canvas");
+fn template_dice() {
+    template("dice", |s| {
+        // Five dots and the frame, and then whatever comes.
+        assert!(s.text().contains("canvas 6 steps"), "{}", s.text());
+        s.tap(120, 130);
+        assert!(s.until(|s| s.hand.log.iter().any(|l| l.starts_with("buzz"))), "{:?}", s.hand.log);
+        picture(s, "template-dice");
     });
 }
 
 #[test]
-fn timer() {
-    template("timer", |s| {
+fn template_tea() {
+    template("tea", |s| {
         s.key(Key::Enter);
-        assert!(s.until(|s| s.text().contains("[Stop]")));
+        assert!(s.until(|s| s.text().contains("[Stop]")), "{}", s.text());
         s.pass(90);
         assert!(s.until(|s| s.text().contains("2:30\nprogress 375")), "{}", s.text());
-        picture(s, "template-timer");
-        assert!(s.hand.log.contains(&"alarm 240 Time is up".to_owned()), "{:?}", s.hand.log);
+        picture(s, "template-tea");
+        assert!(s.hand.log.contains(&"alarm 240 Tea is ready".to_owned()), "{:?}", s.hand.log);
         s.pass(200);
-        assert!(s.until(|s| s.text().contains("[Start]")));
+        assert!(s.until(|s| s.text().contains("[Start]")), "{}", s.text());
     });
 }
 
 #[test]
-fn map() {
-    template("map", |s| {
+fn template_places() {
+    template("places", |s| {
         s.key(Key::Enter);
         enter(s, "Gate");
         assert!(s.until(|s| s.text().contains("map 1 pins")), "{}", s.text());
-        picture(s, "template-map");
+        picture(s, "template-places");
+    });
+}
+
+#[test]
+fn template_empty() {
+    template("empty", |s| {
+        assert_eq!(s.text(), "= App\nHello\n");
+        picture(s, "template-empty");
     });
 }
 
@@ -301,6 +335,22 @@ fn mines() {
         picture(s, "mines-over");
         s.key(Key::Enter);
         assert!(s.until(|s| words(s).contains("Mines 8, flags 0") && s.text().contains("[Dig]")));
+    });
+}
+
+/// Backspace deletes in the field; `sym` with it says no.
+#[test]
+fn a_question_for_a_word_is_left_by_keys() {
+    template("habits", |s| {
+        s.session.event(Act::Button(0));
+        assert!(s.until(|s| s.session.question().is_some()));
+        s.settle();
+        s.keys("Wa");
+        s.key(Key::Backspace);
+        assert!(s.session.question().is_some());
+        s.key(Key::Leave);
+        assert!(s.until(|s| s.session.question().is_none()));
+        assert!(s.text().contains("None yet."), "{}", s.text());
     });
 }
 

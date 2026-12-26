@@ -91,6 +91,7 @@ An open hand whose fingers rise like signal bars, with one white pixel in the pa
 - **Field**: 1 px frame, 2 px with focus. A caret blinks for five seconds, then stays solid so the panel can sleep.
 - **Checkbox** for several of many, **radio** for one of a few, **switch** for something that acts at once.
 - **Slider**: arrows move it by a tenth, a tap jumps, a drag follows.
+- **Tabs**: a swipe turns them, and so does an arrow to the side while the names have the focus. In the clock the arrow also turns them from anywhere on the page, once nothing lies further to that side; then the names have the focus.
 - **Dialog**: one question, at most three buttons, the safe one focused. A tap outside does nothing.
 - **Menu**: drops from the title tab, eight items at most in up to three groups, each with its letter. The list of a pop-up trigger is the same sheet above the command bar, with a tick at the present choice.
 - **Text menu**: a hold on a text selects the word; dragging on extends it. Lifting the finger offers Copy, Cut, Paste, Select all and Undo.
@@ -114,6 +115,7 @@ What a key does depends on what has the focus:
 - `alt` twice keeps it on. Where a text has the focus, every key then types its small sign, so E S D F type 2 4 5 6. Everywhere else E S D F are arrows. The title bar shows which.
 - A modifier shows its sign in the title bar at once: that is the answer within 50 ms. `sym` then waits 250 ms for a letter before the menu opens.
 - Holding `⌫` repeats while a text has the focus. Anywhere else it goes Home; the press itself goes back one step first. Once a text is empty, more presses do nothing until the key has rested for 0.8 seconds, so that one too many does not leave the page.
+- **`sym` `⌫` leaves a text:** it goes back one step from anywhere, as `⌫` does where nothing is typed; also from the editor, the terminal and the search in a note. It does what the arrow in the title bar does, and nothing is lost by it, since closing keeps the work.
 - In code, `mic` and a letter types a sign. See "Typing code".
 - In the terminal, `mic` is Ctrl, `alt` `mic` is Esc, `sym` still opens the menu, and the strip has Esc, Tab, Ctrl and arrows.
 - **`sym` `space` speaks:** with the screen reader on it says again what has the focus, and pressed twice, letter by letter. It is the only way to hear a password, a code or a key; by itself the reader says "hidden".
@@ -215,7 +217,7 @@ Screens `r15` to `r24`. In the launcher, Find, the app switcher and Settings a R
 
 ## The time zone
 
-GPS, the network and the mesh tell the time but not the zone. So HandOS asks once, at Home, when the clock is first right (`89c`), or on the first start. Settings has the same page (`89b`). The owner picks a place by city, country or part of the world, never a number of hours, and summer time follows from the place. With a position the nearest places with different hours come first; borders are not known, so nothing is chosen without the owner. Until then the clock shows UTC, and Settings says so. An alarm keeps its time of day when the zone changes.
+GPS, the network and the mesh tell the time but not the zone. So HandOS asks once, at Home, when the clock is first right (`89c`), or on the first start. Settings has the same page (`89b`). The owner picks a place by city, country or part of the world, never a number of hours, and summer time follows from the place. In a large country the zones that most people live in come first, and a big city that has no zone of its own leads to the one whose clocks it has (Boston to New York). With a position the nearest places with different hours come first; borders are not known, so nothing is chosen without the owner. Until then the clock shows UTC, and Settings says so. An alarm keeps its time of day when the zone changes.
 
 ## Sync with a computer
 

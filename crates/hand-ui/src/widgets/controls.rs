@@ -290,6 +290,7 @@ impl Ui<'_> {
         let w = screen::WIDTH / n as i32;
         let old = *on;
         let bar = Rect::new(0, y, screen::WIDTH, 26);
+        self.tabs = Some((self.count(), bar));
         let focused = self.focusable(bar);
         let swipe = match self.gesture(page) {
             Some(Gesture::Drop { swipe: Some(d @ (Dir::Left | Dir::Right)), .. }) => Some(d),

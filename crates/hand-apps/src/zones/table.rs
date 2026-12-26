@@ -677,3 +677,319 @@ Zambia\n\
 Zimbabwe\n\
 Åland Islands\n\
 ";
+
+/// The usual zones of the countries that have several, by their places.
+#[rustfmt::skip]
+pub static COMMON: &[u16] = &[
+    273, 83, 109, 213, 299, 11, 160, // US
+    382, 395, 121, 411, 319, 151, 356, // CA
+    254, 262, 377, 156, 71, // MX
+    340, 31, 132, 318, 233, // BR
+    64, 95, // AR
+    338, // CL
+    148, // EC
+    284, // GL
+    224, // ES
+    207, // PT
+    275, // CY
+    266, 178, 332, 415, 286, 283, 195, 165, 402, // RU
+    7, // KZ
+    370, // UZ
+    388, // MN
+    168, 228, 170, // ID
+    364, 249, 58, 296, 4, 158, 105, // AU
+    28, // NZ
+    305, // PG
+];
+
+/// Big cities without a zone of their own, one in each line.
+pub static CITIES: &str = "\
+Aarhus\n\
+Abu Dhabi\n\
+Abuja\n\
+Ahmedabad\n\
+Albuquerque\n\
+Aleppo\n\
+Alexandria\n\
+Ankara\n\
+Antalya\n\
+Antwerp\n\
+Arequipa\n\
+Astana\n\
+Atlanta\n\
+Austin\n\
+Bali\n\
+Baltimore\n\
+Bandung\n\
+Bangalore\n\
+Barcelona\n\
+Barranquilla\n\
+Basel\n\
+Basra\n\
+Beijing\n\
+Belfast\n\
+Belo Horizonte\n\
+Bengaluru\n\
+Bergen\n\
+Bern\n\
+Bilbao\n\
+Birmingham\n\
+Bologna\n\
+Bordeaux\n\
+Boston\n\
+Brasilia\n\
+Bremen\n\
+Bristol\n\
+Brno\n\
+Buffalo\n\
+Bursa\n\
+Busan\n\
+Cairns\n\
+Calgary\n\
+Cali\n\
+Canberra\n\
+Cape Town\n\
+Cardiff\n\
+Cartagena\n\
+Cebu\n\
+Charlotte\n\
+Chelyabinsk\n\
+Chengdu\n\
+Chennai\n\
+Chiang Mai\n\
+Chittagong\n\
+Chongqing\n\
+Christchurch\n\
+Cincinnati\n\
+Cleveland\n\
+Cluj\n\
+Cologne\n\
+Colorado Springs\n\
+Columbus\n\
+Concepcion\n\
+Cork\n\
+Curitiba\n\
+Cusco\n\
+Da Nang\n\
+Dallas\n\
+Davao\n\
+Delhi\n\
+Denpasar\n\
+Dnipro\n\
+Dodoma\n\
+Dresden\n\
+Dunedin\n\
+Durban\n\
+Dusseldorf\n\
+Edinburgh\n\
+Eindhoven\n\
+El Paso\n\
+Erbil\n\
+Fez\n\
+Florence\n\
+Florianopolis\n\
+Fort Worth\n\
+Frankfurt\n\
+Fukuoka\n\
+Galway\n\
+Gdansk\n\
+Geneva\n\
+Genoa\n\
+Ghent\n\
+Giza\n\
+Glasgow\n\
+Goiania\n\
+Gold Coast\n\
+Gothenburg\n\
+Graz\n\
+Guadalajara\n\
+Guangzhou\n\
+Haifa\n\
+Hamburg\n\
+Hamilton\n\
+Hangzhou\n\
+Hanoi\n\
+Hanover\n\
+Harbin\n\
+Hiroshima\n\
+Houston\n\
+Hyderabad\n\
+Ibadan\n\
+Incheon\n\
+Innsbruck\n\
+Isfahan\n\
+Islamabad\n\
+Izmir\n\
+Jacksonville\n\
+Jaipur\n\
+Jeddah\n\
+Johor Bahru\n\
+Kano\n\
+Kansas City\n\
+Kaohsiung\n\
+Kazan\n\
+Kharkiv\n\
+Kobe\n\
+Kochi\n\
+Krakow\n\
+Kumasi\n\
+Kyoto\n\
+La Plata\n\
+Lahore\n\
+Las Palmas\n\
+Las Vegas\n\
+Lausanne\n\
+Leeds\n\
+Leipzig\n\
+Leon\n\
+Lille\n\
+Linz\n\
+Liverpool\n\
+Lodz\n\
+Lviv\n\
+Lyon\n\
+Malaga\n\
+Malmo\n\
+Manchester\n\
+Mandalay\n\
+Mar del Plata\n\
+Maracaibo\n\
+Marrakesh\n\
+Marseille\n\
+Mashhad\n\
+Mecca\n\
+Medan\n\
+Medellin\n\
+Medina\n\
+Memphis\n\
+Miami\n\
+Milan\n\
+Milwaukee\n\
+Minneapolis\n\
+Mombasa\n\
+Montreal\n\
+Mosul\n\
+Mumbai\n\
+Munich\n\
+Nagoya\n\
+Nanjing\n\
+Nantes\n\
+Naples\n\
+Nashville\n\
+Natal\n\
+New Delhi\n\
+New Orleans\n\
+Nice\n\
+Nizhny Novgorod\n\
+Nuremberg\n\
+Odesa\n\
+Oklahoma City\n\
+Omaha\n\
+Oran\n\
+Orlando\n\
+Osaka\n\
+Ottawa\n\
+Palermo\n\
+Penang\n\
+Perm\n\
+Peshawar\n\
+Philadelphia\n\
+Phuket\n\
+Pittsburgh\n\
+Port Elizabeth\n\
+Portland\n\
+Porto\n\
+Porto Alegre\n\
+Poznan\n\
+Pretoria\n\
+Puebla\n\
+Pune\n\
+Quebec\n\
+Quezon City\n\
+Quito\n\
+Rabat\n\
+Raleigh\n\
+Rawalpindi\n\
+Rio de Janeiro\n\
+Rosario\n\
+Rostov\n\
+Rotterdam\n\
+Sacramento\n\
+Saint Petersburg\n\
+Salt Lake City\n\
+Salvador\n\
+Salzburg\n\
+San Antonio\n\
+San Diego\n\
+San Francisco\n\
+San Jose\n\
+San Jose\n\
+San Juan\n\
+Sanaa\n\
+Santa Cruz\n\
+Sapporo\n\
+Saskatoon\n\
+Seattle\n\
+Seville\n\
+Sharjah\n\
+Sheffield\n\
+Shenzhen\n\
+Shiraz\n\
+Sochi\n\
+St Louis\n\
+Stavanger\n\
+Strasbourg\n\
+Stuttgart\n\
+Surabaya\n\
+Taichung\n\
+Tampa\n\
+Tampere\n\
+Tangier\n\
+Tel Aviv\n\
+The Hague\n\
+Thessaloniki\n\
+Tianjin\n\
+Toulouse\n\
+Townsville\n\
+Tromso\n\
+Trondheim\n\
+Tucson\n\
+Turin\n\
+Turku\n\
+Ufa\n\
+Utrecht\n\
+Valencia\n\
+Valparaiso\n\
+Venice\n\
+Washington\n\
+Wellington\n\
+Wroclaw\n\
+Wuhan\n\
+Xian\n\
+Yaounde\n\
+Yokohama\n\
+Zanzibar\n\
+Zaragoza\n\
+";
+
+/// The places whose clocks they have.
+#[rustfmt::skip]
+pub static CITY_PLACES: &[u16] = &[
+    94, 116, 203, 192, 109, 102, 67, 167, 167, 61, 205, 7, 273, 83, 228, 273,
+    168, 192, 224, 53, 418, 30, 346, 210, 340, 192, 288, 418, 224, 210, 327, 295,
+    273, 340, 45, 210, 309, 273, 167, 345, 58, 121, 53, 364, 173, 210, 53, 234,
+    273, 415, 346, 192, 36, 111, 346, 28, 273, 273, 62, 45, 109, 273, 338, 117,
+    340, 205, 157, 83, 234, 192, 228, 200, 104, 45, 28, 173, 45, 210, 9, 109,
+    30, 74, 327, 340, 83, 45, 379, 117, 407, 418, 327, 61, 67, 210, 340, 58,
+    362, 398, 254, 346, 172, 45, 382, 346, 157, 45, 346, 379, 83, 192, 203, 345,
+    398, 373, 182, 167, 273, 192, 326, 196, 203, 83, 367, 266, 200, 379, 192, 407,
+    1, 379, 64, 182, 70, 213, 418, 210, 45, 254, 295, 398, 210, 407, 200, 295,
+    224, 362, 210, 414, 64, 73, 74, 295, 373, 326, 168, 53, 326, 83, 273, 327,
+    83, 83, 268, 382, 30, 192, 45, 379, 346, 295, 327, 83, 132, 192, 83, 295,
+    266, 45, 200, 83, 83, 6, 273, 379, 382, 327, 196, 415, 182, 273, 36, 273,
+    173, 213, 207, 340, 407, 173, 254, 192, 382, 234, 148, 74, 273, 182, 340, 95,
+    266, 9, 213, 266, 109, 31, 398, 83, 213, 213, 96, 213, 310, 5, 201, 379,
+    319, 213, 224, 116, 210, 346, 373, 266, 83, 288, 295, 45, 168, 367, 273, 155,
+    74, 172, 9, 25, 346, 295, 58, 288, 288, 299, 327, 155, 415, 9, 224, 338,
+    327, 273, 28, 407, 346, 346, 115, 379, 104, 224,
+];

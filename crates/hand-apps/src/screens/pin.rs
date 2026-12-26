@@ -45,6 +45,8 @@ enum Act {
     None,
     Accept,
     Leave,
+    /// To the recovery code.
+    Recover,
 }
 
 /// What stands around the place where a code is typed.
@@ -55,6 +57,8 @@ struct Around<'a> {
     word: &'a str,
     /// Why it cannot be used now.
     off: Option<&'a str>,
+    /// Whether the way out for somebody who forgot the code is offered.
+    recover: bool,
 }
 
 /// A page that asks for a code: the pad for a PIN, a field for a passphrase.
@@ -76,12 +80,18 @@ fn ask_for(ui: &mut Ui<'_>, cx: &Cx<'_>, style: LockStyle, t: &mut Typed, a: &Ar
     if let Some(why) = a.off {
         enter = enter.disabled(why);
     }
+    if a.recover && ui.key(Key::Command('R')) {
+        return Act::Recover;
+    }
     if style == LockStyle::Phrase {
         ui.autofocus().secret_field(Rect::new(8, 70, 224, 26), &mut t.edit, &mut t.text, "");
         ui.c.paragraph(8, 108, 224, 13, a.line, &SMALL, Ink::Black);
         let leave = ui.button(Rect::new(8, 150, 106, 26), cx.s.cancel);
         if ui.button(Rect::new(126, 150, 106, 26), enter) {
             return Act::Accept;
+        }
+        if a.recover && ui.button(Rect::new(8, 186, 224, 26), cx.s.recovery_key) {
+            return Act::Recover;
         }
         return if leave || ui.key(Key::Backspace) { Act::Leave } else { Act::None };
     }
@@ -115,7 +125,13 @@ fn ask_for(ui: &mut Ui<'_>, cx: &Cx<'_>, style: LockStyle, t: &mut Typed, a: &Ar
             key = Some(c);
         }
     }
-    let accept = ui.autofocus().button(Rect::new(12, 290, 216, 24), enter);
+    // Below the pad, where buttons are: a line of text beside the circles was
+    // not taken for something to tap.
+    let wide = if a.recover { 62 } else { 216 };
+    let accept = ui.autofocus().button(Rect::new(12, 290, wide, 24), enter);
+    if a.recover && ui.button(Rect::new(78, 290, 150, 24), cx.s.recovery_key) {
+        return Act::Recover;
+    }
     match key {
         Some('x') => return Act::Leave,
         Some('<') if t.text.is_empty() => return Act::Leave,
@@ -230,23 +246,12 @@ impl Screen for Pin {
         // Whoever has forgotten it finds the way out here, and nobody else
         // is bothered with it.
         let recover = wrong > 0 && !self.asked && cx.sys.has_recovery();
-        if recover && line.len() + s.or_recovery.len() + 3 < 44 {
-            line.push_str(" · ");
-            line.push_str(s.or_recovery);
-        }
         let head = if style == LockStyle::Phrase { s.enter_phrase } else { s.enter_pin };
         let off = (self.asked || wait > 0).then_some(line.as_str());
-        let around = Around { head, line: &line, word: s.unlock_word, off };
-        let act = ask(ui, cx, style, &mut self.typed, &around);
-        if recover {
-            let touched = style != LockStyle::Phrase && ui.touched(Rect::new(0, 88, 240, 24)).clicked;
-            let button = style == LockStyle::Phrase && ui.button(Rect::new(8, 186, 224, 26), s.recovery_word);
-            if touched || button || ui.key(Key::Command('R')) {
-                return Nav::Go(Id::Recover, self.what);
-            }
-        }
-        match act {
+        let around = Around { head, line: &line, word: s.unlock_word, off, recover };
+        match ask(ui, cx, style, &mut self.typed, &around) {
             Act::None => Nav::Stay,
+            Act::Recover => Nav::Go(Id::Recover, self.what),
             Act::Accept => self.accept(cx),
             // Behind the PIN of the device lies the lock screen, not the app.
             Act::Leave if self.what == what::DEVICE => Nav::Replace(Id::Lock, 0),
@@ -292,10 +297,10 @@ enum Step {
     /// A new code is typed twice: nobody sees it, and a slip would lock its
     /// owner out.
     Again,
+    /// A recovery code or none: only then is anything stored.
+    Offer,
     /// The device works on it.
     Work,
-    /// It is done; offer a recovery code.
-    Offer,
 }
 
 /// Which lock the device has: what each kind is worth, then the code.
@@ -312,6 +317,8 @@ pub struct LockSetup {
     again: Typed,
     /// Only the present code is missing.
     ready: bool,
+    /// The new code waits for a recovery code on paper.
+    paper: bool,
 }
 
 /// Words of a passphrase that withstands whoever has a copy of the flash.
@@ -327,7 +334,7 @@ impl LockSetup {
     }
 
     fn picked(&mut self, cx: &mut Cx<'_>, style: LockStyle) -> Nav {
-        (self.style, self.ready) = (style, false);
+        (self.style, self.ready, self.paper) = (style, false, false);
         if cx.sys.lock_style() == LockStyle::Off {
             return if style == LockStyle::Off { Nav::Back } else { self.ask_new(cx) };
         }
@@ -349,6 +356,16 @@ impl LockSetup {
         Nav::Stay
     }
 
+    /// The new code is known. Without a recovery code there is a question
+    /// first, and nothing counts before its answer.
+    fn typed(&mut self, cx: &mut Cx<'_>) -> Nav {
+        if cx.sys.has_recovery() {
+            return self.set(cx);
+        }
+        self.step = Step::Offer;
+        Nav::Stay
+    }
+
     fn set(&mut self, cx: &mut Cx<'_>) -> Nav {
         self.ready = true;
         if self.old.text.is_empty() && cx.sys.lock_style() != LockStyle::Off && !cx.sys.holds_code() {
@@ -357,7 +374,7 @@ impl LockSetup {
             return Nav::Stay;
         }
         self.step = Step::Work;
-        cx.sys.set_code(&self.old.text, self.style, &self.new.text, false);
+        cx.sys.set_code(&self.old.text, self.style, &self.new.text, self.paper);
         self.answer(cx)
     }
 
@@ -368,12 +385,15 @@ impl LockSetup {
         }
         cx.sys.end_check();
         match check {
+            // As at the first start: it counts with the end of its recovery
+            // code.
+            Check::Right if self.paper => {
+                self.paper = false;
+                return Nav::Replace(Id::Recovery, NEW);
+            }
             Check::Right => {
                 cx.toast(cx.s.lock_stored);
-                if self.style == LockStyle::Off || cx.sys.has_recovery() {
-                    return Nav::Back;
-                }
-                self.step = Step::Offer;
+                return Nav::Back;
             }
             Check::Failed | Check::NoRoom => {
                 cx.toast(if check == Check::Failed { cx.s.store_bad } else { cx.s.no_room_for_code });
@@ -398,7 +418,8 @@ impl LockSetup {
         for (style, (name, why)) in [LockStyle::Pin, LockStyle::Phrase, LockStyle::Off].into_iter().zip(&s.lock_kinds) {
             let lines = SMALL.lines(why, 208).count() as i32;
             let r = Rect::new(6, y, 228, 26 + 13 * lines);
-            if style == now {
+            // Whoever has no lock comes for one.
+            if style == if now == LockStyle::Off { LockStyle::Pin } else { now } {
                 ui.autofocus();
             }
             let hit = ui.target_in(r, r);
@@ -455,7 +476,7 @@ impl LockSetup {
             cx.toast(s.pin_differs);
         } else if next && long_enough(cx, self.style, &self.new.text) {
             if !own {
-                return self.set(cx);
+                return self.typed(cx);
             }
             self.step = Step::Again;
         }
@@ -464,7 +485,7 @@ impl LockSetup {
 
     fn again(&mut self, cx: &mut Cx<'_>) -> Nav {
         if self.new.text == self.again.text {
-            return self.set(cx);
+            return self.typed(cx);
         }
         cx.toast(cx.s.pin_differs);
         self.new.clear();
@@ -485,7 +506,7 @@ impl Screen for LockSetup {
             ui.refocus();
         }
         let phrase = self.style == LockStyle::Phrase;
-        let around = |head, line, word| Around { head, line, word, off: None };
+        let around = |head, line, word| Around { head, line, word, off: None, recover: false };
         let act = match self.step {
             Step::Choose => return self.choose(ui, cx),
             Step::New if phrase => return self.phrase(ui, cx),
@@ -511,15 +532,16 @@ impl Screen for LockSetup {
                 ui.title_back(s.recovery_word);
                 ui.c.paragraph(8, CONTENT.y + 12, 224, 16, s.recovery_why, &UI, Ink::Black);
                 let mut bar = ui.bar();
-                if bar.left(Button::new(s.make_one).enter()) {
-                    cx.sys.make_recovery(&self.new.text);
-                    return Nav::Replace(Id::Recovery, 0);
+                let make = bar.left(Button::new(s.make_one).enter());
+                if !make && !bar.right(s.without_it) {
+                    return Nav::Stay;
                 }
-                return if bar.right(s.without_it) { Nav::Back } else { Nav::Stay };
+                self.paper = make;
+                return self.set(cx);
             }
         };
         match (act, self.step) {
-            (Act::None, _) => Nav::Stay,
+            (Act::None | Act::Recover, _) => Nav::Stay,
             (Act::Leave, _) => {
                 *self = Self { drawn: self.drawn, ..Self::default() };
                 Nav::Stay
@@ -539,7 +561,17 @@ impl Screen for LockSetup {
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         if m == Message::Notice(Notice::Changed) { self.answer(cx) } else { Nav::Stay }
     }
+
+    fn leave(&mut self, cx: &mut Cx<'_>) {
+        // Whoever has typed a new code twice must not believe that it counts.
+        if self.step == Step::Offer || (self.step == Step::Work && self.paper) {
+            cx.toast(cx.s.lock_as_before);
+        }
+    }
 }
+
+/// Argument of [`Id::Recovery`] for a new code of the lock that waits for it.
+const NEW: u32 = 3;
 
 /// Argument of [`Id::Recovery`] for the first PIN, which does not count before
 /// its recovery code: the page stays until the owner has it on paper, or goes
@@ -547,11 +579,13 @@ impl Screen for LockSetup {
 pub(super) const FIRST: u32 = 2;
 
 /// Shows the new recovery code. It counts once the owner has typed the end of
-/// it. Argument: 1 asks for the present code and makes one first; 0 if it is
-/// on its way; or [`FIRST`].
+/// it. Argument: 1 asks for the present code and makes one first; [`NEW`] or
+/// [`FIRST`].
 #[derive(Default)]
 pub struct Recovery {
     first: bool,
+    /// The lock itself changes with it.
+    lock: bool,
     ask: bool,
     typed: Typed,
     proof: Str<8>,
@@ -568,7 +602,7 @@ impl Recovery {
 
 impl Screen for Recovery {
     fn open(&mut self, _: &mut Cx<'_>, arg: u32) {
-        (self.ask, self.first) = (arg == 1, arg == FIRST);
+        (self.ask, self.first, self.lock) = (arg == 1, arg == FIRST, arg == NEW);
     }
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
@@ -579,8 +613,8 @@ impl Screen for Recovery {
             let style = cx.sys.lock_style();
             let head = if style == LockStyle::Phrase { s.present_phrase } else { s.present_pin };
             let line = if check == Check::Wrong { s.wrong_old } else { "" };
-            match ask(ui, cx, style, &mut self.typed, &Around { head, line, word: s.next, off: None }) {
-                Act::None => return Nav::Stay,
+            match ask(ui, cx, style, &mut self.typed, &Around { head, line, word: s.next, off: None, recover: false }) {
+                Act::None | Act::Recover => return Nav::Stay,
                 Act::Leave => return Nav::Back,
                 Act::Accept => {}
             }
@@ -628,6 +662,9 @@ impl Screen for Recovery {
         } else if !cx.sys.confirm_recovery() {
             cx.toast(s.store_bad);
         } else {
+            if self.lock {
+                cx.toast(s.lock_stored);
+            }
             return if self.first { Nav::Replace(Id::Launcher, 0) } else { Nav::Back };
         }
         Nav::Stay
@@ -651,7 +688,7 @@ impl Screen for Recovery {
         }
         cx.sys.end_check();
         if !cx.sys.recovery().is_empty() {
-            cx.toast(cx.s.recovery_dropped);
+            cx.toast(if self.lock { cx.s.lock_as_before } else { cx.s.recovery_dropped });
         }
         cx.sys.forget_recovery();
     }
@@ -708,7 +745,7 @@ impl Screen for Recover {
         match self.step {
             Step::New => {
                 let line = if phrase { s.phrase_own.into() } else { worth(cx, self.new.text.len()) };
-                let around = Around { head, line: &line, word: s.next, off: None };
+                let around = Around { head, line: &line, word: s.next, off: None, recover: false };
                 match ask(ui, cx, style, &mut self.new, &around) {
                     Act::Accept if long_enough(cx, style, &self.new.text) => self.step = Step::Again,
                     Act::Leave => self.step = Step::Choose,
@@ -716,8 +753,13 @@ impl Screen for Recover {
                 }
             }
             Step::Again => {
-                match ask(ui, cx, style, &mut self.again, &Around { head, line: s.pin_again, word: s.done, off: None })
-                {
+                match ask(
+                    ui,
+                    cx,
+                    style,
+                    &mut self.again,
+                    &Around { head, line: s.pin_again, word: s.done, off: None, recover: false },
+                ) {
                     Act::Accept if self.again.text == self.new.text => {
                         self.step = Step::Work;
                         cx.sys.recover(&self.written.text, style, &self.new.text);

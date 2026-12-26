@@ -323,13 +323,17 @@ impl Screen for Clock {
             ui.autofocus();
         }
         ui.tabs(CONTENT.y, &cx.s.clock_tabs, &mut self.tab, CONTENT);
-        match self.tab {
-            0 => return self.world(ui, cx),
-            1 => return self.wakes(ui, cx),
-            2 => return Self::timer(ui, cx),
-            _ => self.watch(ui, cx),
-        }
-        Nav::Stay
+        let nav = match self.tab {
+            0 => self.world(ui, cx),
+            1 => self.wakes(ui, cx),
+            2 => Self::timer(ui, cx),
+            _ => {
+                self.watch(ui, cx);
+                Nav::Stay
+            }
+        };
+        ui.tabs_beside(&mut self.tab, cx.s.clock_tabs.len());
+        nav
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
