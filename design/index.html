@@ -4,7 +4,7 @@ p{max-width:70ch}nav{display:flex;flex-wrap:wrap;gap:6px 18px;margin:20px 0}a{co
 figure{margin:0}figure img{display:block;width:240px;height:320px;image-rendering:pixelated;background:#fff;outline:1px solid #bbb}figcaption{font-size:13px;margin-top:8px;max-width:250px}figcaption b{display:block;font-size:14px}
 .w{display:block;width:100%;height:auto;margin-top:16px;background:#fff}.s{overflow-x:auto}.s img{max-width:none;image-rendering:pixelated}</style></head><body><main>
 <header><img src="logo/handos-mark.svg" alt=""><div><h1>HandOS design packet</h1>240 × 320, one bit. The rules are in <a href="README.md">README.md</a>.</div></header><nav>
-<a href="#system">System</a><a href="#organiser">Organiser</a><a href="#communication">Communication</a><a href="#maps">Maps</a><a href="#tools">Tools</a><a href="#media">Media</a><a href="#settings pages">Settings pages</a><a href="#rune">Rune</a><a href="#navigation">Navigation</a><a href="#keys">Keys</a><a href="#components">Components</a><a href="#type">Type</a><a href="#icons">Icons</a></nav>
+<a href="#system">System</a><a href="#organiser">Organiser</a><a href="#communication">Communication</a><a href="#maps">Maps</a><a href="#tools">Tools</a><a href="#settings pages">Settings pages</a><a href="#media">Media</a><a href="#rune">Rune</a><a href="#navigation">Navigation</a><a href="#keys">Keys</a><a href="#components">Components</a><a href="#type">Type</a><a href="#icons">Icons</a></nav>
 <img class="w" src="sheets/device.png" alt="Four HandOS screens drawn on the T-Deck Pro">
 <h2 id="system">System</h2><div class="g">
 <figure><img src="screens/01-boot.png" alt="boot" loading="lazy"><figcaption><b>01-boot</b>Start-up. Shown while the panel does its one factory refresh, so it is also the reference image for that refresh.</figcaption></figure>
@@ -26,7 +26,7 @@ figure{margin:0}figure img{display:block;width:240px;height:320px;image-renderin
 <figure><img src="screens/16-notification.png" alt="notification" loading="lazy"><figcaption><b>16-notification</b>A message arrives. The banner covers the title bar and one line below it for 5 s. It never moves the content and never takes the focus.</figcaption></figure>
 <figure><img src="screens/17-wifi.png" alt="wifi" loading="lazy"><figcaption><b>17-wifi</b>Joining a network. The password is visible as typed: the keyboard is small and the screen is private.</figcaption></figure>
 <figure><img src="screens/18-alarm.png" alt="alarm" loading="lazy"><figcaption><b>18-alarm</b>An alarm. It wakes the device from standby, vibrates and, on the audio model, sounds. Any key snoozes; Stop needs a tap or S.</figcaption></figure>
-<figure><img src="screens/19-no-card.png" alt="no card" loading="lazy"><figcaption><b>19-no-card</b>Empty and missing states. One picture, one sentence of cause, one action. Everything that works without the card keeps working.</figcaption></figure>
+<figure><img src="screens/19-no-card.png" alt="no card" loading="lazy"><figcaption><b>19-no-card</b>Empty and missing states. One picture, one sentence of cause, one action, and only what works: all maps are on the card, but the position needs none. Its numbers are there once GPS has a fix.</figcaption></figure>
 <figure><img src="screens/80-switcher.png" alt="switcher" loading="lazy"><figcaption><b>80-switcher</b>App switcher. Hold the title tab. The last six apps and where each was left; Enter goes to the one before this.</figcaption></figure>
 <figure><img src="screens/81-pin.png" alt="pin" loading="lazy"><figcaption><b>81-pin</b>The PIN, for the lock screen, the vault and private notes. Number keys type without alt. After a wrong one it says so; with &quot;Erase after 10 wrong&quot; it also counts what is left.</figcaption></figure>
 <figure><img src="screens/81b-pin-wait.png" alt="pin wait" loading="lazy"><figcaption><b>81b-pin-wait</b>The PIN after six wrong ones. The first three are free; then it waits 30 seconds, 1, 5 and 15 minutes, and an hour each. A restart begins the wait anew.</figcaption></figure>
@@ -82,8 +82,30 @@ figure{margin:0}figure img{display:block;width:240px;height:320px;image-renderin
 <figure><img src="screens/63-vault.png" alt="vault" loading="lazy"><figcaption><b>63-vault</b>Vault. Passwords, SSH keys and one-time codes behind the PIN. The bar runs down with the code.</figcaption></figure>
 <figure><img src="screens/63b-logins.png" alt="logins" loading="lazy"><figcaption><b>63b-logins</b>Logins. A row opens the entry; Copy takes the password for one minute and then forgets it.</figcaption></figure>
 <figure><img src="screens/63c-keys.png" alt="keys" loading="lazy"><figcaption><b>63c-keys</b>Keys for SSH and signing. The private half never leaves the device.</figcaption></figure>
-<figure><img src="screens/64-sync.png" alt="sync" loading="lazy"><figcaption><b>64-sync</b>Sync with a computer. Both sides list what will change before anything does; a full backup is made first.</figcaption></figure>
+<figure><img src="screens/64-sync.png" alt="sync" loading="lazy"><figcaption><b>64-sync</b>Before a computer changes anything, the device says what. No has the focus, and is the answer after two minutes. Keys and touches of the first second do not count.</figcaption></figure>
+<figure><img src="screens/64e-connect.png" alt="connect" loading="lazy"><figcaption><b>64e-connect</b>A paired computer wants to sync. Private entries are asked for anew each time, and the tick is off.</figcaption></figure>
+<figure><img src="screens/64f-restore.png" alt="restore" loading="lazy"><figcaption><b>64f-restore</b>Putting a backup back is no sync, and does not look like one.</figcaption></figure>
+<figure><img src="screens/64g-warnings.png" alt="warnings" loading="lazy"><figcaption><b>64g-warnings</b>What the owner may regret stands on lines of its own: entries that are private no longer, and old versions for which the trash has no room.</figcaption></figure>
+<figure><img src="screens/64h-broke-off.png" alt="broke off" loading="lazy"><figcaption><b>64h-broke-off</b>The cable was pulled or the device locked after some of the changes were made. The owner reads it at the next unlocking, and it stays until OK.</figcaption></figure>
 <figure><img src="screens/65-sensors.png" alt="sensors" loading="lazy"><figcaption><b>65-sensors</b>Sensors. Numbers above, the last 30 s below. Thick is X, thin is Y, dotted is Z.</figcaption></figure>
+</div>
+<h2 id="settings pages">Settings pages</h2><div class="g">
+<figure><img src="screens/64b-computers.png" alt="computers" loading="lazy"><figcaption><b>64b-computers</b>Computers, from Settings: who may ask for a sync, and since when. Removing one takes effect at once, also in the middle of a sync.</figcaption></figure>
+<figure><img src="screens/64c-pair.png" alt="pair" loading="lazy"><figcaption><b>64c-pair</b>Pairing. The code holds for one try, and only while this page is open and in front.</figcaption></figure>
+<figure><img src="screens/64d-code-used.png" alt="code used" loading="lazy"><figcaption><b>64d-code-used</b>A try that failed uses the code up. Nobody can pair before the owner asks for another code, and Close has the focus.</figcaption></figure>
+<figure><img src="screens/84-display.png" alt="display" loading="lazy"><figcaption><b>84-display</b>Display. What costs battery says so. A tap on a row with a value opens its choices.</figcaption></figure>
+<figure><img src="screens/85-sound.png" alt="sound" loading="lazy"><figcaption><b>85-sound</b>Sound and haptics. Keys are always silent.</figcaption></figure>
+<figure><img src="screens/86-keys.png" alt="keys" loading="lazy"><figcaption><b>86-keys</b>Keys and touch. For slow or heavy fingers, the two times come first.</figcaption></figure>
+<figure><img src="screens/87-security.png" alt="security" loading="lazy"><figcaption><b>87-security</b>Security. Everything here asks for the PIN first.</figcaption></figure>
+<figure><img src="screens/88-storage.png" alt="storage" loading="lazy"><figcaption><b>88-storage</b>Storage. What takes the room, on the card and inside.</figcaption></figure>
+<figure><img src="screens/88b-trash.png" alt="trash" loading="lazy"><figcaption><b>88b-trash</b>Trash. Deleted notes, events, contacts, tasks and programs stay for 30 days. A locked private note does not say what it is.</figcaption></figure>
+<figure><img src="screens/89-time.png" alt="time" loading="lazy"><figcaption><b>89-time</b>Date and time. The device asks GPS first, then the network; by hand works too.</figcaption></figure>
+<figure><img src="screens/89b-zone.png" alt="zone" loading="lazy"><figcaption><b>89b-zone</b>The time zone, found by city, country or part of the world. Cities whose own name begins that way come first. Each row says its hours, so that a neighbour with the same ones does as well.</figcaption></figure>
+<figure><img src="screens/89c-zone-first.png" alt="zone first" loading="lazy"><figcaption><b>89c-zone-first</b>Asked once, at Home, when the clock is first right and nobody has chosen a zone. With a position the nearest places with different hours stand first, each with its distance. Later leaves UTC, and Settings has the same page.</figcaption></figure>
+<figure><img src="screens/90-language.png" alt="language" loading="lazy"><figcaption><b>90-language</b>Language and region. The radio region is here as well, because it follows the country.</figcaption></figure>
+<figure><img src="screens/91-access.png" alt="access" loading="lazy"><figcaption><b>91-access</b>Access. Each switch works alone.</figcaption></figure>
+<figure><img src="screens/92-updates.png" alt="updates" loading="lazy"><figcaption><b>92-updates</b>Updates. Signed, over Wi-Fi or USB. The old version stays until the new one has started once.</figcaption></figure>
+<figure><img src="screens/93-about.png" alt="about" loading="lazy"><figcaption><b>93-about</b>About. The board and every part it found, so that a missing one is no riddle.</figcaption></figure>
 </div>
 <h2 id="media">Media</h2><div class="g">
 <figure><img src="screens/70-music.png" alt="music" loading="lazy"><figcaption><b>70-music</b>Now playing (audio model). The progress line moves once a second: enough to see, cheap to draw.</figcaption></figure>
@@ -114,21 +136,6 @@ figure{margin:0}figure img{display:block;width:240px;height:320px;image-renderin
 <figure><img src="screens/74i-scores.png" alt="scores" loading="lazy"><figcaption><b>74i-scores</b>Best results for each set of rules, the one in use first.</figcaption></figure>
 <figure><img src="screens/74j-game-help.png" alt="game help" loading="lazy"><figcaption><b>74j-game-help</b>The rules in a few lines, then the keys. One page for each game.</figcaption></figure>
 <figure><img src="screens/74k-weapons.png" alt="weapons" loading="lazy"><figcaption><b>74k-weapons</b>The weapons of Salvo, from the pop-up in its command bar or W.</figcaption></figure>
-</div>
-<h2 id="settings pages">Settings pages</h2><div class="g">
-<figure><img src="screens/84-display.png" alt="display" loading="lazy"><figcaption><b>84-display</b>Display. What costs battery says so. A tap on a row with a value opens its choices.</figcaption></figure>
-<figure><img src="screens/85-sound.png" alt="sound" loading="lazy"><figcaption><b>85-sound</b>Sound and haptics. Keys are always silent.</figcaption></figure>
-<figure><img src="screens/86-keys.png" alt="keys" loading="lazy"><figcaption><b>86-keys</b>Keys and touch. For slow or heavy fingers, the two times come first.</figcaption></figure>
-<figure><img src="screens/87-security.png" alt="security" loading="lazy"><figcaption><b>87-security</b>Security. Everything here asks for the PIN first.</figcaption></figure>
-<figure><img src="screens/88-storage.png" alt="storage" loading="lazy"><figcaption><b>88-storage</b>Storage. What takes the room, on the card and inside.</figcaption></figure>
-<figure><img src="screens/88b-trash.png" alt="trash" loading="lazy"><figcaption><b>88b-trash</b>Trash. Deleted notes, events, contacts, tasks and programs stay for 30 days. A locked private note does not say what it is.</figcaption></figure>
-<figure><img src="screens/89-time.png" alt="time" loading="lazy"><figcaption><b>89-time</b>Date and time. The device asks GPS first, then the network; by hand works too.</figcaption></figure>
-<figure><img src="screens/89b-zone.png" alt="zone" loading="lazy"><figcaption><b>89b-zone</b>The time zone, found by city, country or part of the world. Cities whose own name begins that way come first. Each row says its hours, so that a neighbour with the same ones does as well.</figcaption></figure>
-<figure><img src="screens/89c-zone-first.png" alt="zone first" loading="lazy"><figcaption><b>89c-zone-first</b>Asked once, at Home, when the clock is first right and nobody has chosen a zone. With a position the nearest places with different hours stand first, each with its distance. Later leaves UTC, and Settings has the same page.</figcaption></figure>
-<figure><img src="screens/90-language.png" alt="language" loading="lazy"><figcaption><b>90-language</b>Language and region. The radio region is here as well, because it follows the country.</figcaption></figure>
-<figure><img src="screens/91-access.png" alt="access" loading="lazy"><figcaption><b>91-access</b>Access. Each switch works alone.</figcaption></figure>
-<figure><img src="screens/92-updates.png" alt="updates" loading="lazy"><figcaption><b>92-updates</b>Updates. Signed, over Wi-Fi or USB. The old version stays until the new one has started once.</figcaption></figure>
-<figure><img src="screens/93-about.png" alt="about" loading="lazy"><figcaption><b>93-about</b>About. The board and every part it found, so that a missing one is no riddle.</figcaption></figure>
 </div>
 <h2 id="rune">Rune</h2><div class="g">
 <figure><img src="screens/r01-projects.png" alt="projects" loading="lazy"><figcaption><b>r01-projects</b>The Rune app: your projects. The second line says in words how each one stands. Enter opens the code, sym R runs it. Its menu also has Duplicate, Rename, Versions, Add to launcher, Console, Send and Delete.</figcaption></figure>

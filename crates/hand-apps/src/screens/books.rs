@@ -52,10 +52,9 @@ impl Screen for Books {
         }
         let mut bar = ui.bar();
         let read = bar.left(s.read) || matches!(event, Some(ListEvent::Open(_)));
-        if bar.left(Button::only(&icons::FIND))
-            | bar.pop(if cx.sys.books_by_title() { s.by_title } else { s.last_read })
-        {
-            cx.toast(s.not_yet);
+        if cx.planned() {
+            _ = bar.left(Button::only(&icons::FIND));
+            _ = bar.pop(if cx.sys.books_by_title() { s.by_title } else { s.last_read });
         }
         if read && count > 0 {
             return Nav::Go(Id::Page, self.list.sel() as u32);

@@ -75,7 +75,7 @@ impl Nodes {
         match node.filter(|_| message) {
             Some(n) if n.chat.is_some() => return Nav::Go(Id::Conversation, n.chat.unwrap_or(0)),
             Some(n) if n.kind != NodeKind::Person => cx.toast(s.node_kinds[n.kind as usize]),
-            Some(_) => cx.toast(s.not_yet),
+            Some(_) => cx.toast(s.not_on_mesh),
             None => {}
         }
         Nav::Stay
@@ -95,8 +95,8 @@ impl Nodes {
             draw_row(c, r, &Row::new(&ch.name).second(&sub).corner(&when).mark(lock), on);
         });
         let mut bar = ui.bar();
-        if bar.left(s.new) | bar.left(s.join_channel) {
-            cx.toast(s.not_yet);
+        if cx.planned() {
+            _ = bar.left(s.new) | bar.left(s.join_channel);
         }
         _ = bar.pop(s.nets[0]);
         match open {
@@ -233,8 +233,8 @@ impl Screen for Channel {
         }
         ui.c.dots(8, 258, 224, Ink::Black);
         let mut bar = ui.bar();
-        if bar.left(s.invite) {
-            cx.toast(s.not_yet);
+        if cx.planned() {
+            _ = bar.left(s.invite);
         }
         let key = Button::new(s.new_key);
         if bar.left(if ch.public { key.disabled(s.reads_public) } else { key }) {

@@ -1889,6 +1889,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-sync"
+version = "0.1.0"
+dependencies = [
+ "chacha20poly1305",
+ "curve25519-dalek",
+ "embassy-futures",
+ "embedded-io-async 0.7.0",
+ "embedded-storage-async",
+ "hand-pim",
+ "hkdf",
+ "hmac",
+ "sha2",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
 name = "hand-system"
 version = "0.1.0"
 dependencies = [
@@ -1915,6 +1932,7 @@ dependencies = [
  "hand-settings",
  "hand-ssh",
  "hand-stream",
+ "hand-sync",
  "hand-tags",
  "hand-term",
  "hand-ui",

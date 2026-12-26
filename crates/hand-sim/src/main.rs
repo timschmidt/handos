@@ -7,7 +7,7 @@ mod window;
 use hand_apps::scenes::{SCENES, Stage};
 use hand_apps::services::Flag;
 use hand_sim::card::{self, Card};
-use hand_sim::machine::{Disk, Machine, Sim, start};
+use hand_sim::machine::{Disk, Machine, Sim, start, start_with_sync};
 use hand_sim::{rune, save_png, script, village};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -41,6 +41,10 @@ Options: --night, --scale N (window 2, pictures 1)
   --net            with --store: maps can be downloaded from the server that is
                    set in Maps, and programs can use http, over the network of
                    this PC. The downloads go to the card.
+  --sync PORT      with --store: the real handsync can pair and sync with it, at
+                   127.0.0.1:PORT; 0 takes any free port and names it. Open
+                   Settings, Computers, Pair and run
+                   handsync pair 127.0.0.1:PORT FOLDER
   --root CERT      with --net: also trust servers with a certificate signed by
                    this one (PEM or DER), such as a server of your own for
                    trying an app; may be given several times
@@ -77,6 +81,7 @@ struct Options {
     shell: bool,
     ssh: bool,
     net: bool,
+    sync: Option<u16>,
     roots: Vec<PathBuf>,
     rune: bool,
     /// With whether it is from someone else.
@@ -102,6 +107,7 @@ fn parse() -> Result<Options, String> {
         shell: false,
         ssh: false,
         net: false,
+        sync: None,
         roots: Vec::new(),
         rune: false,
         apps: Vec::new(),
@@ -127,6 +133,7 @@ fn parse() -> Result<Options, String> {
             "--shell" => o.shell = true,
             "--ssh" => o.ssh = true,
             "--net" => o.net = true,
+            "--sync" => o.sync = Some(value()?.parse().map_err(|_| "--sync needs the number of a port".to_string())?),
             "--root" => o.roots.push(value()?.into()),
             "--rune" => o.rune = true,
             "--app" => o.apps.push((value()?.into(), false)),
@@ -144,6 +151,9 @@ fn run() -> Result<(), String> {
     let o = parse()?;
     if !o.roots.is_empty() && !(o.net && o.store.is_some()) {
         return Err("--root needs --net and --store".into());
+    }
+    if o.sync.is_some() && o.store.is_none() {
+        return Err("--sync needs --store".into());
     }
     let picture = |name: &str, path: PathBuf| {
         let mut s = Stage::new();
@@ -171,7 +181,13 @@ fn run() -> Result<(), String> {
         if maps.is_empty() {
             maps.push(village::build());
         }
-        let mut all = start(disk, maps)?;
+        let mut all = match o.sync {
+            None => start(disk, maps)?,
+            Some(port) => start_with_sync(disk, maps, port)?,
+        };
+        if let Some(d) = &all.1.dock {
+            eprintln!("hand-sim: handsync finds the device at {}", d.address());
+        }
         if o.card.is_some() || !o.put.is_empty() {
             let mut c = o.card.as_ref().map_or_else(|| Ok(Card::sample()), |p| Card::open(p))?;
             for p in &o.put {

@@ -3,7 +3,9 @@
 
 use hand_apps::fake::Fake;
 use hand_apps::scenes::Stage;
-use hand_apps::services::{Action, Device, Link, LockStyle, Notes, Power, Radio, Radios, Settings, UsbUse};
+use hand_apps::services::{
+    Action, Change, Changes, Device, Link, LockStyle, Notes, Power, Radio, Radios, Settings, SyncNews, UsbUse,
+};
 use hand_apps::{Id, Notice, Shell};
 use hand_ui::{Key, Panel, Point, Str, Switch, WORDS};
 
@@ -100,17 +102,36 @@ fn wifi_password_is_typed_in_a_sheet() {
     s.open(Id::Wifi, 0);
     s.tap(80, 205);
     assert_eq!(s.shell.sheet(), Some(Id::WifiJoin));
+    // Too short for any network.
     letters(&mut s, "boots");
+    s.switch(Switch::Enter);
+    assert_eq!((s.sys.joined.0, s.shell.sheet()), (0, Some(Id::WifiJoin)));
+    letters(&mut s, "x");
     for k in [Switch::Alt, Switch::Letter(b'i'), Switch::Alt, Switch::Letter(b'z'), Switch::Enter] {
         s.switch(k);
     }
-    assert_eq!((s.sys.joined.0, s.sys.joined.1.as_str()), (4, "boots-7"));
+    assert_eq!((s.sys.joined.0, s.sys.joined.1.as_str()), (4, "bootsx-7"));
     assert_eq!((s.shell.sheet(), s.shell.screen()), (None, Id::Wifi));
     // Backspace on the empty field cancels.
     s.tap(80, 170);
     assert_eq!(s.shell.sheet(), Some(Id::WifiJoin));
     s.switch(Switch::Backspace);
     assert_eq!(s.shell.sheet(), None);
+}
+
+#[test]
+fn a_saved_network_is_forgotten_after_a_question() {
+    let mut s = Stage::new();
+    s.open(Id::Wifi, 0);
+    // The one in use, which is the first.
+    s.keys(&[Key::Command('T'), Key::Enter]);
+    assert_eq!(s.sys.forgotten, [false; 5]);
+    s.keys(&[Key::Command('T'), Key::Right, Key::Enter]);
+    assert_eq!((s.sys.forgotten, s.sys.joined.0), ([true, false, false, false, false], usize::MAX));
+    // One that is not saved has nothing to forget; it asks for a password.
+    s.keys(&[Key::Command('T'), Key::Right, Key::Enter]);
+    assert_eq!(s.sys.forgotten, [true, false, false, false, false]);
+    assert_eq!(s.shell.sheet(), Some(Id::WifiJoin));
 }
 
 #[test]
@@ -205,12 +226,12 @@ fn the_usb_question_waits_for_an_open_sheet() {
     let mut s = Stage::new();
     s.open(Id::Wifi, 0);
     s.tap(80, 205);
-    letters(&mut s, "boots");
+    letters(&mut s, "coldboots");
     s.shell.notify(&mut s.sys, Notice::UsbConnected, s.now);
     s.settle();
     assert_eq!(s.shell.sheet(), Some(Id::WifiJoin));
     s.switch(Switch::Enter);
-    assert_eq!(s.sys.joined.1.as_str(), "boots");
+    assert_eq!(s.sys.joined.1.as_str(), "coldboots");
     assert!(s.shell.due().is_some_and(|t| t <= s.now));
     s.settle();
     assert_eq!(s.shell.sheet(), Some(Id::Usb));
@@ -511,4 +532,98 @@ fn a_full_battery_on_usb_is_not_charging() {
     s.sys.plugged = false;
     s.shell.notify(&mut s.sys, Notice::Changed, s.now);
     assert!(*s.frame() != plugged);
+}
+
+/// A computer that syncs asks only where nothing is covered by it, and what
+/// was meant for the screen before answers nothing.
+#[test]
+fn a_computer_waits_for_its_turn() {
+    let mut s = Stage::new();
+    s.sys.vault.open = [true; 3];
+    s.open(Id::Notes, 0);
+    s.keys(&[Key::Command('T')]);
+    s.sys.sync.ask(false, None);
+    s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+    assert_eq!(s.shell.sheet(), None);
+    s.keys(&[Key::Backspace]);
+    s.shell.tick(&mut s.sys, s.now);
+    assert_eq!(s.shell.sheet(), Some(Id::ComputerAsks));
+    // Too early, by a key and by a finger that was down before.
+    s.keys(&[Key::Right, Key::Enter, Key::Backspace]);
+    s.tap(60, 230);
+    let button = [Point::new(60, 230)];
+    s.shell.touch(&mut s.sys, &button, s.now);
+    s.now += 1500;
+    s.shell.touch(&mut s.sys, &[], s.now);
+    assert!(s.sys.sync.asked.is_some() && s.sys.sync.answer.is_none());
+    s.sys.sync.ask(true, None);
+    // Another question starts anew.
+    s.frame();
+    s.keys(&[Key::Right, Key::Enter]);
+    assert!(s.sys.sync.answer.is_none());
+    s.now += 1500;
+    s.keys(&[Key::Right, Key::Enter]);
+    assert_eq!((s.sys.sync.answer, s.shell.sheet()), (Some((true, false)), None));
+    // Home does not answer, and the question comes back.
+    s.sys.sync.ask(false, None);
+    s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+    s.keys(&[Key::Home]);
+    s.shell.tick(&mut s.sys, s.now);
+    assert_eq!((s.shell.screen(), s.shell.sheet()), (Id::Launcher, Some(Id::ComputerAsks)));
+    // Nothing of it comes over the lock.
+    s.keys(&[Key::Lock]);
+    s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+    s.sys.sync.news = Some(SyncNews::BrokeOff("workbench".into()));
+    s.shell.tick(&mut s.sys, s.now);
+    assert_eq!((s.shell.screen(), s.shell.sheet()), (Id::Lock, None));
+    assert!(s.sys.sync.news.is_some());
+}
+
+/// Any numbers and names fit onto the screen.
+#[test]
+fn hostile_numbers_and_names_fit() {
+    let most = Change { new: u32::MAX, changed: u32::MAX, deleted: u32::MAX, made_public: u32::MAX };
+    let mut s = Stage::new();
+    s.sys.vault.open = [true; 3];
+    s.home();
+    s.sys.sync.ask(true, Some(Changes { kinds: [most; 5], sent: u32::MAX, keeps_old: false }));
+    s.sys.sync.asked.as_mut().unwrap().name = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW".into();
+    s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+    s.frame();
+    s.now += 1500;
+    // The safe answer is still on the screen.
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.sys.sync.answer, Some((false, false)));
+}
+
+/// Whatever the device cannot do yet has no button that a finger could find.
+#[test]
+fn what_is_not_built_is_not_offered() {
+    let mut s = Stage::new();
+    s.sys.bare = true;
+    // The light of the screen is all that is left there.
+    s.open(Id::SettingsPage, 1);
+    s.keys(&[Key::Down]);
+    let before = s.sys.tools.prefs;
+    s.keys(&[Key::Enter]);
+    assert_eq!((s.shell.sheet(), s.sys.tools.prefs), (None, before));
+    for y in (30..300).step_by(9) {
+        for x in (20..240).step_by(20) {
+            s.sys.action = None;
+            s.shell.go(&mut s.sys, Id::PowerMenu, 0, s.now);
+            s.tap(x, y);
+            assert!(matches!(s.sys.action, None | Some(Action::Restart)), "{x}, {y}: {:?}", s.sys.action);
+            s.keys(&[Key::Home]);
+        }
+    }
+}
+
+/// Without a card there is no map, but there is a position.
+#[test]
+fn without_a_card_maps_leads_to_the_position() {
+    let mut s = Stage::new();
+    (s.sys.card, s.sys.gps) = (false, false);
+    s.open(Id::Maps, 0);
+    s.keys(&[Key::Enter]);
+    assert_eq!((s.shell.screen(), s.sys.gps), (Id::Gps, true));
 }

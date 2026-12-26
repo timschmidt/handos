@@ -1,14 +1,17 @@
 //! `10-radios` and `17-wifi`: every transmitter, and joining a network.
 
 use super::Id;
-use crate::screen::{Cx, Nav, Screen};
-use crate::services::{Flag, Radio};
+use crate::screen::{Cx, Message, Nav, Question, Screen};
+use crate::services::{Flag, Network, Radio, System};
 use hand_ui::font::{SMALL, SMALL_BOLD};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
-    Button, CONTENT, Dialog, Edit, Ink, Key, ListEvent, ListState, Rect, Row, Str, Ui, draw_progress, draw_row, icons,
-    signal_bars, text,
+    Button, CONTENT, Dialog, Edit, Ink, Key, ListEvent, ListState, Menu, Rect, Request, Row, Str, Ui, draw_progress,
+    draw_row, icons, signal_bars, text,
 };
+
+/// Where the region is chosen: `Strings::pages` has it under the language.
+const REGION_PAGE: u32 = super::settings::LANGUAGE;
 
 #[derive(Default)]
 pub struct Radios;
@@ -69,7 +72,7 @@ impl Screen for Radios {
         }
         let mut bar = ui.bar();
         if bar.left(s.region) {
-            cx.toast(s.not_yet);
+            nav = Nav::Go(Id::SettingsPage, REGION_PAGE);
         }
         if bar.left(s.details) {
             nav = Nav::Go(Id::Wifi, 0);
@@ -81,6 +84,21 @@ impl Screen for Radios {
 #[derive(Default)]
 pub struct Wifi {
     list: ListState,
+    /// The one that the question is about.
+    asked: Str<32>,
+}
+
+/// The network there, if it still has this name: the list changes while one
+/// looks at it, and a password must not go to another network.
+fn still(sys: &dyn System, i: usize, name: &str) -> Option<Network> {
+    sys.network(i).filter(|n| n.name.as_str() == name)
+}
+
+impl Wifi {
+    fn saved(&self, cx: &Cx<'_>) -> Option<Network> {
+        let on = cx.sys.radio(Radio::Wifi).on == Some(true);
+        cx.sys.network(self.list.sel()).filter(|n| on && n.saved)
+    }
 }
 
 impl Screen for Wifi {
@@ -120,9 +138,47 @@ impl Screen for Wifi {
             }
             cx.sys.join(i, "");
         }
+        if matches!(opened, Some(ListEvent::Hold(_))) {
+            ui.request(Request::Menu);
+        }
+        Nav::Stay
+    }
+
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        if self.saved(cx).is_some() {
+            m.item(cx.s.forget_network, 'T', 0);
+        }
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        match m {
+            Message::Command(0) => {
+                if let Some(n) = self.saved(cx) {
+                    let [a, b] = cx.s.forget_ask;
+                    let body = text!("{a}{}{b}", n.name);
+                    self.asked = n.name;
+                    let id = self.list.sel() as u32;
+                    cx.ask(Question {
+                        id,
+                        head: cx.s.forget_network,
+                        body,
+                        icon: Some(&icons::ALERT),
+                        yes: cx.s.forget,
+                    });
+                }
+            }
+            Message::Confirmed(i) => match still(cx.sys, i as usize, &self.asked) {
+                Some(_) => cx.sys.forget(i as usize),
+                None => cx.toast(cx.s.network_gone),
+            },
+            _ => {}
+        }
         Nav::Stay
     }
 }
+
+/// The shortest password that WPA takes.
+const SHORTEST: usize = 8;
 
 /// The password is shown as it is typed: the keyboard is small and the
 /// screen is private.
@@ -143,14 +199,19 @@ impl Screen for WifiJoin {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let head: Str<48> = text!("{} {}", cx.s.join, self.name);
         let d = Dialog { head: &head, body: cx.s.password, room: 30, y: Some(150), ..Dialog::default() };
-        let buttons = [Button::new(cx.s.cancel), Button::new(cx.s.join).enter()];
+        let join = Button::new(cx.s.join).enter();
+        let join = if self.password.len() < SHORTEST { join.disabled(cx.s.password_short) } else { join };
+        let buttons = [Button::new(cx.s.cancel), join];
         let used = ui.dialog(&d, &buttons, |ui, r| {
             let field = Rect::new(r.x + 12, r.y - 2, r.w - 24, 26);
             ui.autofocus().secret_field(field, &mut self.edit, &mut self.password, "");
         });
         match used {
             Some(1) => {
-                cx.sys.join(self.network, &self.password);
+                match still(cx.sys, self.network, &self.name) {
+                    Some(_) => cx.sys.join(self.network, &self.password),
+                    None => cx.toast(cx.s.network_gone),
+                }
                 Nav::Back
             }
             Some(_) => Nav::Back,

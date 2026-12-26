@@ -11,7 +11,7 @@ All names, places, numbers, keys and codes in the screens are invented. `tools/s
 ## What is here
 
 - `tokens.toml`: sizes, fills and timings. The generator and the firmware's `hand-ui` crate both read it.
-- `screens/`: 137 screens at native size, plus `index.json` with their notes. Those that begin with `r` belong to Rune: the IDE, its reference, and Rune apps in the system. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
+- `screens/`: 144 screens at native size, plus `index.json` with their notes. Those that begin with `r` belong to Rune: the IDE, its reference, and Rune apps in the system. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
 - `sheets/`: overview, components, type and fills, icons, keyboard, navigation, device view.
 - `icons/`: 27 app icons (32 px), 35 action icons (16 px), 15 status icons (12 px). App and action icons are SVG and 1-bit PNG.
 - `logo/`: the mark as SVG, a simplified small mark, and PNGs from 16 to 512 px.
@@ -24,7 +24,7 @@ All names, places, numbers, keys and codes in the screens are invented. `tools/s
 1. **One glance, one action.** The common thing on each screen needs one tap or one key. Palm OS counted taps; so do we.
 2. **Paper first.** The image is still most of the time. Nothing moves unless the owner moved it or it carries news.
 3. **Every action has a key and a touch.** Neither is a fallback for the other.
-4. **Say what is true.** "Heard by Ridge Repeater", not a tick with a meaning to learn. Estimates name what they assume.
+4. **Say what is true.** "Heard by Ridge Repeater", not a tick with a meaning to learn. Estimates name what they assume. A button that would do nothing yet is not there: these pictures show the whole design, a device only what it can do (`Device::built`).
 5. **Nothing to save.** Closing keeps the work. Undo and a 30-day Trash replace "are you sure", except where something leaves the device or cannot come back.
 6. **Radios are visible.** What transmits, and what it costs, is never more than one gesture away.
 
@@ -215,6 +215,18 @@ Screens `r15` to `r24`. In the launcher, Find, the app switcher and Settings a R
 ## The time zone
 
 GPS, the network and the mesh tell the time but not the zone. So HandOS asks once, at Home, when the clock is first right (`89c`), or on the first start. Settings has the same page (`89b`). The owner picks a place by city, country or part of the world, never a number of hours, and summer time follows from the place. With a position the nearest places with different hours come first; borders are not known, so nothing is chosen without the owner. Until then the clock shows UTC, and Settings says so. An alarm keeps its time of day when the zone changes.
+
+## Sync with a computer
+
+The computer begins, with `handsync`; the device decides. It asks each time, first whether the computer may read, then with the numbers whether it may write. No has the focus, two minutes without an answer count as No, and no question comes over the lock. What is pressed or touched in the first second is ignored, since it was meant for the screen before.
+
+- **Who asks:** the name with the day of pairing. Another computer can take a name that looks the same, but not the day.
+- **Reading** (`64e`): private entries only with a tick, which is off each time.
+- **Writing** (`64`): new, changed and deleted for each kind. Entries that would no longer be private, and old versions that the trash has no room for, stand on lines of their own (`64g`).
+- **Restoring a backup** (`64f`) has another heading and another button, and says what can be lost.
+- **Pairing** (`64c`): a code of six digits, only while its page is in front. One try uses it up; after a wrong one (`64d`) Close has the focus.
+- **Computers** (`64b`) in Settings: name, day of pairing, last sync. Removing one works at once.
+- **A lock ends the sync.** If some of the changes were made, the owner is told at the next unlocking (`64h`). Until a sync has ended the device locks by itself only after 15 minutes.
 
 ## Movement on e-paper
 

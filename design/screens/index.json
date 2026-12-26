@@ -135,8 +135,8 @@
  {
   "id": "19-no-card",
   "group": "System",
-  "note": "Empty and missing states. One picture, one sentence of cause, one action. Everything that works without the card keeps working.",
-  "black": 0.073,
+  "note": "Empty and missing states. One picture, one sentence of cause, one action, and only what works: all maps are on the card, but the position needs none. Its numbers are there once GPS has a fix.",
+  "black": 0.069,
   "grey": false
  },
  {
@@ -436,8 +436,57 @@
  {
   "id": "64-sync",
   "group": "Tools",
-  "note": "Sync with a computer. Both sides list what will change before anything does; a full backup is made first.",
-  "black": 0.083,
+  "note": "Before a computer changes anything, the device says what. No has the focus, and is the answer after two minutes. Keys and touches of the first second do not count.",
+  "black": 0.149,
+  "grey": false
+ },
+ {
+  "id": "64b-computers",
+  "group": "Settings pages",
+  "note": "Computers, from Settings: who may ask for a sync, and since when. Removing one takes effect at once, also in the middle of a sync.",
+  "black": 0.157,
+  "grey": false
+ },
+ {
+  "id": "64c-pair",
+  "group": "Settings pages",
+  "note": "Pairing. The code holds for one try, and only while this page is open and in front.",
+  "black": 0.093,
+  "grey": false
+ },
+ {
+  "id": "64d-code-used",
+  "group": "Settings pages",
+  "note": "A try that failed uses the code up. Nobody can pair before the owner asks for another code, and Close has the focus.",
+  "black": 0.065,
+  "grey": false
+ },
+ {
+  "id": "64e-connect",
+  "group": "Tools",
+  "note": "A paired computer wants to sync. Private entries are asked for anew each time, and the tick is off.",
+  "black": 0.155,
+  "grey": false
+ },
+ {
+  "id": "64f-restore",
+  "group": "Tools",
+  "note": "Putting a backup back is no sync, and does not look like one.",
+  "black": 0.156,
+  "grey": false
+ },
+ {
+  "id": "64g-warnings",
+  "group": "Tools",
+  "note": "What the owner may regret stands on lines of its own: entries that are private no longer, and old versions for which the trash has no room.",
+  "black": 0.162,
+  "grey": false
+ },
+ {
+  "id": "64h-broke-off",
+  "group": "Tools",
+  "note": "The cable was pulled or the device locked after some of the changes were made. The owner reads it at the next unlocking, and it stays until OK.",
+  "black": 0.147,
   "grey": false
  },
  {

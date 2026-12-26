@@ -3,7 +3,7 @@
 use super::Id;
 use super::launcher;
 use crate::screen::{Cx, Nav, Resume, Screen};
-use crate::services::{Action, Damage, LockStyle, Pref, Request};
+use crate::services::{Action, Damage, Feature, LockStyle, Pref, Request};
 use crate::strings::Strings;
 use crate::zones::Place;
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
@@ -67,12 +67,18 @@ impl Screen for PowerMenu {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         let mut picked = None;
-        let rows = if cx.sys.on_usb() { 4 } else { 3 };
+        // Without a deeper sleep the first one only locks.
+        let first = if cx.sys.built(Feature::Act(Action::Sleep)) { s.power_choices[0] } else { s.only_lock };
+        let there = [true, true, cx.sys.built(Feature::Act(Action::SwitchOff)), cx.sys.on_usb()];
+        let last = there.iter().rposition(|t| *t).unwrap_or(0);
+        let rows = there.iter().filter(|t| **t).count() as i32;
         let d = Dialog { head: s.power, room: rows * 36, ..Dialog::default() };
         let cancel = ui.dialog(&d, &[Button::new(s.cancel).enter()], |ui, r| {
             let pictures = [&icons::LOCK, &icons::REPEAT, &icons::CLOSE, &icons::REPEAT];
-            for (i, ((a, b), im)) in s.power_choices.iter().zip(pictures).enumerate().take(rows as usize) {
-                let y = r.y - 5 + i as i32 * 36;
+            let choices = s.power_choices.iter().zip(pictures).enumerate().filter(|(i, _)| there[*i]);
+            for ((i, ((a, b), im)), row) in choices.zip(0..) {
+                let (a, b) = if i == 0 { first } else { (*a, *b) };
+                let y = r.y - 5 + row * 36;
                 let row = Rect::new(r.x + 3, y - 1, r.w - 6, 36);
                 let hit = ui.target_in(row, row);
                 let ink = if hit.lit { Ink::White } else { Ink::Black };
@@ -82,7 +88,7 @@ impl Screen for PowerMenu {
                 ui.c.image(r.x + 14, y + 10, im, ink);
                 ui.c.text(r.x + 40, y + 6, a, &UI_BOLD, ink);
                 ui.c.text(r.x + 40, y + 21, b, &SMALL, ink);
-                if i as i32 + 1 < rows {
+                if i < last {
                     ui.c.dots(r.x + 12, y + 35, r.w - 24, Ink::Black);
                 }
                 if hit.clicked {
@@ -92,7 +98,9 @@ impl Screen for PowerMenu {
         });
         match picked {
             Some(0) => {
-                cx.sys.act(Action::Sleep);
+                if cx.sys.built(Feature::Act(Action::Sleep)) {
+                    cx.sys.act(Action::Sleep);
+                }
                 cx.lock();
             }
             Some(1) => cx.sys.act(Action::Restart),
@@ -303,7 +311,7 @@ impl Screen for Crash {
         if bar.left(if of_app { home } else { home.enter() }) {
             return Nav::Home;
         }
-        if bar.right(s.save_to_card) {
+        if cx.sys.built(Feature::Request(Request::SaveCrash)) && bar.right(s.save_to_card) {
             cx.sys.request(Request::SaveCrash);
             cx.toast(s.saved);
         }

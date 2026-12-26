@@ -314,7 +314,7 @@ impl Hosts {
         let i = self.list.sel();
         match id {
             0 => return Nav::Go(Id::HostEdit, 0),
-            _ if cx.sys.host_form(i).is_none() => cx.toast(cx.s.not_yet),
+            _ if cx.sys.host_form(i).is_none() => {}
             1 => return Nav::Go(Id::HostEdit, i as u32 + 1),
             _ => {
                 cx.sys.trash_host(i);

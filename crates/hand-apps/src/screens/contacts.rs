@@ -191,11 +191,17 @@ impl Screen for ContactCard {
         if ui.autofocus().button(place(0), message) {
             nav = Nav::Go(Id::Conversation, p.chat.unwrap_or(0));
         }
-        if ui.button(place(1), s.find_them) {
+        // Only who tells us where they are can be found.
+        let at = p.chat.and_then(|chat| cx.sys.whereabouts(chat));
+        let find = Button::new(s.find_them);
+        if ui.button(place(1), if at.is_some() { find } else { find.disabled(s.no_position_told) })
+            && let Some(at) = at
+        {
+            cx.sys.set_map_place(at, 15);
             nav = Nav::Go(Id::Maps, 0);
         }
-        if ui.button(place(2), s.share) {
-            cx.toast(s.not_yet);
+        if cx.planned() {
+            _ = ui.button(place(2), s.share);
         }
         let mut y = 130;
         let mut line = |ui: &mut Ui<'_>, label: &str, value: &str| {

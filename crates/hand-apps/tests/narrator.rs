@@ -1,7 +1,7 @@
 //! What the screen reader says while somebody uses the device.
 
 use hand_apps::scenes::Stage;
-use hand_apps::services::{Device, Flag};
+use hand_apps::services::{Computers as _, Device, Flag, Pairing};
 use hand_apps::strings::EN;
 use hand_apps::{Id, Narrator, Notice};
 use hand_ui::{Key, Panel, Surface, Switch, Told, WORDS};
@@ -199,4 +199,22 @@ fn it_survives_whatever_is_drawn() {
         }
     }
     _ = n.say(1000, &EN);
+}
+
+/// Whoever hears the code could pair as well. The question of a computer is
+/// read out with what it is about.
+#[test]
+fn a_code_for_pairing_is_not_said() {
+    let mut l = Listener::new();
+    l.s.sys.vault.open = [true; 3];
+    let page = l.open(Id::Pair, 0);
+    let Pairing::Code(code) = l.s.sys.pairing() else { panic!("no code") };
+    let (a, b) = code.split_at(3);
+    assert!(page.contains("type this code") && !page.contains(a) && !page.contains(b), "{page}");
+    l.s.home();
+    l.hear();
+    l.s.sys.sync.ask(false, None);
+    l.s.shell.notify(&mut l.s.sys, Notice::Changed, l.s.now);
+    let asks = l.hear();
+    assert!(asks.contains("workbench") && asks.contains("Private entries too"), "{asks}");
 }

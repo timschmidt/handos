@@ -3,7 +3,7 @@
 
 use super::Id;
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
-use crate::services::{Icon, Link, Part};
+use crate::services::{Feature, Icon, Link, Part};
 use crate::strings::Strings;
 use core::ops::Deref;
 use hand_ui::font::{SMALL, SMALL_BOLD};
@@ -233,8 +233,13 @@ impl Launcher {
         let mut out = [None; SHOWN];
         let is_in = |c: usize| self.category == 0 || c == self.category;
         let built_in = APPS.iter().enumerate();
-        let built_in =
-            built_in.filter(|(_, a)| is_in(a.category) && a.needs.is_none_or(|p| cx.sys.has(p))).map(|(i, _)| i);
+        let built_in = built_in
+            .filter(|(_, a)| {
+                is_in(a.category)
+                    && a.screen.map_or(cx.planned(), |id| cx.sys.built(Feature::App(id)))
+                    && a.needs.is_none_or(|p| cx.sys.has(p))
+            })
+            .map(|(i, _)| i);
         let programs = (0..cx.sys.programs()).filter_map(|i| cx.sys.program(i));
         let programs = programs.filter(|p| p.in_launcher && is_in(p.category.into())).map(|p| PROGRAM + p.id as usize);
         let mut count = 0;
@@ -331,7 +336,7 @@ impl Screen for Launcher {
                     // An open shell is what one wants to go back to.
                     Some((Id::Hosts, _)) if cx.sys.link() == Link::Open => nav = Nav::Go(Id::Terminal, 0),
                     Some((id, arg)) => nav = Nav::Go(id, arg),
-                    None => cx.toast(cx.s.not_yet),
+                    None => {}
                 }
             }
         }

@@ -76,8 +76,8 @@ impl Clock {
             ui.c.text_right(232, y + 8, &there, &NUM26, Ink::Black);
         }
         let mut bar = ui.bar();
-        if bar.left(s.add) {
-            cx.toast(s.not_yet);
+        if cx.planned() {
+            _ = bar.left(s.add);
         }
         let long = usize::from(cx.sys.pref(Pref::Hours24) != 0);
         if bar.pop(s.hour_forms[long]) {

@@ -162,7 +162,7 @@ def settings(c):
     ic = ["layers", "edit", "play", "keyboard", "alert", "lock", "folder", "repeat"]
     for i, (a, b, _) in enumerate(rows):
         ui.row(c, TOP + i * ROW, a, b, icon=ic[i], sel=i == 0, chev=True)
-    ui.scrollbar(c, 0, 8, 12)
+    ui.scrollbar(c, 0, 8, 13)
     ui.bar(c, "icon:find|Find", right=("pop:Device",))
 
 
@@ -304,15 +304,16 @@ def alarm(c):
     c.text(120, 298, "45 %  ·  −1 °C at the hut, 06:40", "small", Wh, "c")
 
 
-@screen("19-no-card", "Empty and missing states. One picture, one sentence of cause, one action. Everything that works without the card keeps working.")
+@screen("19-no-card", "Empty and missing states. One picture, one sentence of cause, one action, and only what works: all maps are on the card, but the position needs none. Its numbers are there once GPS has a fix.")
 def nocard(c):
-    ui.title(c, "Maps")
+    ui.title(c, "Maps", ui.WITH_GPS)
     im = I.png(I.CARD, 32, 2)
     c.icon(im, 88, 62)
     c.text(120, 142, "No card", "head", align="c")
     y = 168
-    for ln in ("Saved areas live on the card.", "The world overview still works."):
+    for ln in ("All maps are on the card.", "Your position needs none."):
         c.text(120, y, ln, "ui", align="c")
         y += 18
-    ui.button(c, 58, 218, 124, "Show overview", default=True, h=30)
-    ui.bar(c, "icon:locate", "icon:find", right=("Storage…",))
+    ui.button(c, 68, 218, 104, "My position", default=True, h=30)
+    c.text(120, 262, "51.00412, -0.99127", "term", align="c")
+    ui.bar(c, right=("Storage…",))

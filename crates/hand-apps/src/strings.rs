@@ -56,7 +56,6 @@ strings! {
     not_set: &'static str = "Not set",
     today: &'static str = "Today",
     day: &'static str = "Day",
-    not_yet: &'static str = "Not built yet",
     // Of a part that is missing, or that nothing works yet.
     not_there: &'static str = "Not available",
     not_measured: &'static str = "Not measured yet",
@@ -120,9 +119,9 @@ strings! {
 
     // Settings
     settings: &'static str = "Settings",
-    pages: [&'static str; 12] = [
+    pages: [&'static str; 13] = [
         "Radios", "Display", "Sound & haptics", "Keys & touch", "Power", "Security", "Storage", "Date & time",
-        "Language & region", "Access", "Updates", "About",
+        "Language & region", "Access", "Updates", "About", "Computers",
     ],
     device: &'static str = "Device",
 
@@ -139,6 +138,11 @@ strings! {
     // Wi-Fi
     join: &'static str = "Join",
     password: &'static str = "Password",
+    password_short: &'static str = "8 characters or more",
+    network_gone: &'static str = "The list has changed. Try again.",
+    forget: &'static str = "Forget",
+    forget_network: &'static str = "Forget network",
+    forget_ask: [&'static str; 2] = ["Forget “", "”? Its password is deleted here."],
 
     // Power
     power: &'static str = "Power",
@@ -170,8 +174,8 @@ strings! {
 
     // Maps without a card
     no_card: &'static str = "No card",
-    no_card_why: &'static str = "Saved areas live on the card.\nThe world overview still works.",
-    show_overview: &'static str = "Show overview",
+    no_card_why: &'static str = "All maps are on the card.\nYour position needs none.",
+    my_position: &'static str = "My position",
     storage: &'static str = "Storage…",
 
     // Notes
@@ -259,6 +263,7 @@ strings! {
         ("Switch off", "No alarms, no messages"),
         ("Restart for installing", "Waits for the computer"),
     ],
+    only_lock: (&'static str, &'static str) = ("Lock", "Alarms and mesh go on"),
 
     // Setup
     back: &'static str = "Back",
@@ -297,6 +302,77 @@ strings! {
     home_word: &'static str = "Home",
     save_to_card: &'static str = "Save to card",
     saved: &'static str = "Saved",
+
+    // Computers that sync
+    computers: &'static str = "Computers",
+    paired_on: &'static str = "Paired",
+    last_sync: &'static str = "Last sync:",
+    no_sync_yet: &'static str = "No sync yet",
+    syncing_now: &'static str = "Syncing now",
+    sync_begins: &'static str =
+        "A sync begins at the computer, with handsync. This device then asks here each time.",
+    pair_dots: &'static str = "Pair…",
+    four_computers: &'static str = "Four at most: remove one first",
+    no_computers: &'static str = "No computers",
+    no_computers_why: &'static str = "Pair one to keep events, contacts, tasks and notes there too.",
+    computers_locked: &'static str = "Locked",
+    computers_locked_why: &'static str = "Computers can be seen, and can sync, while private notes are open.",
+    remove_it: &'static str = "Remove",
+    remove_computer: &'static str = "Remove computer",
+    remove_computer_ask: [&'static str; 2] = ["Remove “", "”? It cannot sync until you pair it again."],
+    computer_removed: &'static str = "Computer removed",
+    pair: &'static str = "Pair",
+    pair_steps: [&'static str; 2] = ["Run this at the computer:", "and type this code there:"],
+    pair_command: &'static str = "handsync pair PORT FOLDER",
+    pair_note: &'static str =
+        "It holds for one try, and only while this page is open. Do not tell it to anybody else.",
+    pair_trying: &'static str = "A computer tries the code…",
+    code_used: &'static str = "The code did not fit",
+    code_used_why: &'static str =
+        "Somebody has tried it, or the line was cut. The code is used up. If that was you, take a new one. If not, close this page.",
+    close: &'static str = "Close",
+    new_code: &'static str = "New code",
+    no: &'static str = "No",
+    allow_it: &'static str = "Allow",
+    sync: &'static str = "Sync",
+    asks_paired: [&'static str; 2] = [", paired ", ","],
+    sync_reads: &'static str = " wants to read events, contacts, tasks and notes.",
+    restore_backup: &'static str = "Restore a backup",
+    restore_reads: &'static str =
+        " wants to put back a backup. What was written here since may be replaced or deleted.",
+    private_too: &'static str = "Private entries too",
+    private_too_note: &'static str = "If off, they stay here",
+    change_entries: &'static str = "Change entries?",
+    sync_changes: &'static str = " wants to change:",
+    sync_changes_nothing: &'static str = " changes nothing on this device.",
+    change_it: &'static str = "Change",
+    restore_it: &'static str = "Restore",
+    change_heads: [&'static str; 3] = ["New", "Changed", "Deleted"],
+    change_kinds: [&'static str; 5] = ["Events", "Contacts", "Tasks", "Notes", "Categories"],
+    change_counts: [[&'static str; 2]; 5] = [
+        ["1 event", "events"],
+        ["1 contact", "contacts"],
+        ["1 task", "tasks"],
+        ["1 note", "notes"],
+        ["1 category", "categories"],
+    ],
+    made_public: &'static str = "Private no longer",
+    old_lost: &'static str = "Old versions not kept",
+    old_lost_why: &'static str = "The trash has no room for them",
+    goes_there: [&'static str; 2] = ["1 goes to the computer", "go to the computer"],
+    nothing_goes: &'static str = "Nothing goes to the computer",
+    now_paired: [&'static str; 2] = ["“", "” is paired"],
+    now_unpaired: [&'static str; 2] = ["“", "” is not paired any more"],
+    synced_with: [&'static str; 2] = ["Synced with “", "”"],
+    entries_changed: [&'static str; 2] = ["1 change", "changes"],
+    entries_deleted: [&'static str; 2] = ["1 deleted", "deleted"],
+    broke_off_head: &'static str = "Sync not finished",
+    broke_off: [&'static str; 2] = [
+        "“",
+        "” had changed some entries when it broke off. Sync again: it goes on from there. What was replaced is in the trash.",
+    ],
+    kept_both: &'static str = "A computer changed this too. Its version is in the trash.",
+    ok: &'static str = "OK",
 
     // Settings pages
     display: [Item; 7] = [
@@ -467,6 +543,7 @@ strings! {
     new_contact: &'static str = "New contact",
     contact_deleted: &'static str = "Contact deleted",
     delete_contact: &'static str = "Delete contact",
+    no_position_told: &'static str = "No position from them",
     not_on_mesh: &'static str = "Not on the mesh",
     nobody: &'static str = "Nobody",
     nobody_why: &'static str = "No name starts like this.",
@@ -801,6 +878,8 @@ strings! {
     no_playlists_why: &'static str = "Put M3U files into the folder\nPlaylists of the card.",
     music_again: &'static str = "Look for music again",
     stop_looking: &'static str = "Stop looking",
+    no_player: &'static str = "Nothing plays music here yet",
+    no_sound: &'static str = "This device has no sound",
     not_from_inside: &'static str = "Music plays from the card only",
     // In the order of `MusicFault`.
     music_faults: [&'static str; 9] = [

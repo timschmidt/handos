@@ -16,10 +16,11 @@
 //! ```
 
 use crate::screen::{Cx, Entry, Message, Nav, Notice, Question, Recent, Resume, Stack, Wishes};
+use crate::screens::computers::Late;
 use crate::screens::pin::what;
 use crate::screens::zone::FIRST_TIME;
 use crate::screens::{AppScreen, Id, launcher};
-use crate::services::{Flag, Lock, LockStyle, Part, Pref, Radio, System};
+use crate::services::{Feature, Flag, Lock, LockStyle, Pairing, Part, Pref, Radio, SyncNews, System};
 use crate::strings::{EN, Strings, figures};
 use crate::zones;
 use hand_ui::tokens::{motion, screen};
@@ -110,6 +111,8 @@ enum Modal {
     Text(Menu),
     Question(Question),
     Symbols(Symbols),
+    /// Something that the owner has to know, with one button.
+    Told(&'static str, Str<192>, Late),
 }
 
 struct Over {
@@ -172,6 +175,8 @@ pub struct Shell {
     /// So does the page about a crash until the device is unlocked: its Home
     /// must not lead past the lock.
     ask_crash: bool,
+    /// So does what a computer wants, and how its sync has ended.
+    ask_sync: bool,
     dirty: bool,
 }
 
@@ -214,6 +219,7 @@ impl Shell {
             wake: None,
             ask_usb: false,
             ask_crash: false,
+            ask_sync: false,
             used: now,
             lock_ms: None,
             vault_ms: None,
@@ -244,7 +250,7 @@ impl Shell {
     /// When [`Shell::tick`] has to be called, if nothing happens before.
     #[must_use]
     pub fn due(&self) -> Option<u64> {
-        if (self.ask_usb || self.held_banner.is_some() && self.banner.is_none()) && self.is_clear() {
+        if (self.ask_usb || self.ask_sync || self.held_banner.is_some() && self.banner.is_none()) && self.is_clear() {
             return Some(0);
         }
         if self.ask_crash && !self.top.screen.get().is_alone() {
@@ -275,9 +281,15 @@ impl Shell {
         }
         const TIMES: [u64; 3] = [MINUTE, 5 * MINUTE, 15 * MINUTE];
         let locks = !self.is_locked(sys) && sys.call().is_none();
-        self.lock_ms = TIMES.get(at(Pref::LockAfter)).copied().filter(|_| locks);
+        // Whoever waits for a computer does not touch the device meanwhile.
+        let least = match (sys.syncing().is_some(), sys.pairing() != Pairing::Off) {
+            (true, _) => 15 * MINUTE,
+            (_, true) => 5 * MINUTE,
+            _ => 0,
+        };
+        self.lock_ms = TIMES.get(at(Pref::LockAfter)).map(|t| least.max(*t)).filter(|_| locks);
         let open = sys.lock_style() != LockStyle::Off && (sys.is_open(Lock::Vault) || sys.is_open(Lock::Notes));
-        self.vault_ms = TIMES.get(at(Pref::LockVault)).copied().filter(|_| open);
+        self.vault_ms = TIMES.get(at(Pref::LockVault)).map(|t| least.max(*t)).filter(|_| open);
     }
 
     /// Locks what nobody has used for a while.
@@ -378,6 +390,7 @@ impl Shell {
         for p in self.keyboard.switch(s, down, now, self.mode()) {
             self.press(sys, p, now);
         }
+        self.hear_computers(sys, now);
     }
 
     /// The fingers on the screen now; none after the last one left.
@@ -390,6 +403,7 @@ impl Shell {
         for g in self.touch.report(now, fingers) {
             self.gesture(sys, g, now);
         }
+        self.hear_computers(sys, now);
     }
 
     /// The time named by [`Shell::due`] has come.
@@ -435,6 +449,74 @@ impl Shell {
             self.play(sys, None, now);
         }
         self.hear_programs(sys, now);
+        self.hear_computers(sys, now);
+    }
+
+    /// What a computer that syncs has for the owner. Nothing of it comes over
+    /// the lock, or over something that is open. And the system hears whether
+    /// the page with the code for pairing is in front.
+    fn hear_computers(&mut self, sys: &mut dyn System, now: u64) {
+        let locked = self.is_locked(sys);
+        if !locked && self.is_clear() {
+            if let Some(n) = sys.sync_news() {
+                self.tell_sync(n, now);
+            } else if sys.asked().is_some() {
+                self.go(sys, Id::ComputerAsks, 0, now);
+            }
+        }
+        self.ask_sync = !locked && sys.asked().is_some() && self.sheet() != Some(Id::ComputerAsks);
+        let paired = sys.pairing();
+        sys.show_pairing(self.top.id == Id::Pair && self.is_clear() && !locked);
+        self.dirty |= sys.pairing() != paired;
+    }
+
+    /// Closes the page of an entry that a computer has deleted.
+    fn leave_gone(&mut self, sys: &mut dyn System, now: u64) {
+        // A contact's editor lies over its card.
+        for _ in 0..2 {
+            let id = self.top.arg;
+            let gone = match self.top.id {
+                Id::NoteEdit => sys.note_head(id).is_none(),
+                Id::EventEdit => sys.times(id).is_none(),
+                Id::TaskEdit => sys.task(id).is_none(),
+                Id::ContactCard | Id::ContactEdit => sys.contact(id).is_none(),
+                _ => false,
+            };
+            if !gone {
+                return;
+            }
+            // With whatever lies over it: that was about the entry.
+            (self.sheet, self.over) = (None, None);
+            self.back(sys, now);
+        }
+    }
+
+    fn tell_sync(&mut self, n: SyncNews, now: u64) {
+        let s = self.strings;
+        let of = |[a, b]: [&str; 2], name: &str| -> Str<192> { text!("{a}{name}{b}") };
+        let words = match n {
+            SyncNews::Paired(name) => of(s.now_paired, &name),
+            SyncNews::Unpaired(name) => of(s.now_unpaired, &name),
+            SyncNews::Synced { name, written, deleted } => {
+                let mut out = of(s.synced_with, &name);
+                for (n, forms) in [(written, s.entries_changed), (deleted, s.entries_deleted)] {
+                    if n > 0 {
+                        out.push_str(" · ");
+                        out.push_str(&s.count(n as usize, forms));
+                    }
+                }
+                out
+            }
+            SyncNews::KeptBoth => s.kept_both.into(),
+            SyncNews::BrokeOff(name) => {
+                let body = of(s.broke_off, &name);
+                self.open_over(Modal::Told(s.broke_off_head, body, Late::new(now)), now);
+                self.dirty = true;
+                return;
+            }
+        };
+        self.show_toast(&words, None, now);
+        self.dirty = true;
     }
 
     /// Tells the screen of a key switch, or that time has passed.
@@ -509,6 +591,7 @@ impl Shell {
             Notice::Crashed if alone => self.ask_crash = true,
             Notice::Crashed => self.show_crash(sys, now),
             // Never in place of a sheet with something typed into it.
+            Notice::UsbConnected if !sys.built(Feature::Usb) => {}
             Notice::UsbConnected if !alone && !self.is_clear() => self.ask_usb = true,
             Notice::UsbConnected if !alone => self.go(sys, Id::Usb, 0, now),
             Notice::UsbGone => {
@@ -542,7 +625,11 @@ impl Shell {
         // A program may have ended with this as its last word.
         self.hear_programs(sys, now);
         self.message(sys, Message::Notice(n), now);
+        if n == Notice::Changed {
+            self.leave_gone(sys, now);
+        }
         self.ask_zone(sys, now);
+        self.hear_computers(sys, now);
     }
 
     /// What the keyboard should produce for whatever has the focus.
@@ -827,6 +914,12 @@ impl Shell {
                 }
             }
             Modal::Symbols(st) => ui.symbols(st).map(Answer::Symbol),
+            Modal::Told(head, body, late) => {
+                late.hold_back(ui);
+                let d = Dialog { head, body, icon: Some(&icons::ALERT), ..Dialog::default() };
+                let used = ui.dialog(&d, &[Button::new(s.ok).enter()], |_, _| {});
+                (used.is_some() || ui.key(Key::Backspace)).then_some(Answer::Close)
+            }
         }
     }
 

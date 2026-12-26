@@ -161,6 +161,10 @@ impl Messages for Fake {
     fn chat(&self, id: u32) -> Option<Chat> {
         self.comms.threads.get(id as usize).map(|t| t.chat)
     }
+    fn whereabouts(&self, chat: u32) -> Option<World> {
+        let name = self.chat(chat)?.name;
+        (0..).map_while(|i| self.pin(i)).find(|p| name.starts_with(p.name.as_str())).map(|p| p.at)
+    }
     fn message(&self, chat: u32, back: usize) -> Option<Line> {
         self.comms.threads.get(chat as usize)?.lines.iter().rev().flatten().nth(back).copied()
     }

@@ -132,12 +132,23 @@ pub const VERSION: &str = "9.8.7";
 
 /// The services over these parts, with `rest` for what they lack.
 pub fn build<R: Rest>(p: &Parts, rest: R) -> Joined<'static, Metered, R> {
+    assemble(p, rest, None)
+}
+
+pub type Session = hand_system::sync::Session<'static, Metered>;
+
+/// The same with the sync, whose session goes to `session`.
+fn assemble<R: Rest>(p: &Parts, rest: R, session: Option<&mut Option<Session>>) -> Joined<'static, Metered, R> {
     let mut records = p.records.clone();
     if hand_system::blank(&mut records, &mut [0; 64]).unwrap() {
         let mut work = hand_pim::store::Work::NEW;
         Organiser::format(&mut records, &mut work).unwrap();
     }
     let (mut organiser, _) = Organiser::mount(records, keep(Full::new), random, &EN).unwrap();
+    if let Some(to) = session {
+        let (shared, session) = organiser.share(Box::leak(Box::new(None)));
+        (organiser, *to) = (shared, Some(session));
+    }
     let safe = keep(keeper::Safe::new);
     let keeper = keeper::Keeper::mount(p.lock.clone(), safe, random, COST, &mut organiser);
     let mail = talk::Mail::mount(p.messages.clone(), keep(talk::Bag::new), random);
@@ -190,6 +201,14 @@ impl Unit {
             sys.rest.set_pref(Pref::Zone, zones::NONE);
         }
         Self::with(sys, p, clock)
+    }
+
+    /// One that computers can sync with.
+    pub fn with_sync(p: &Parts, clock: Option<i64>) -> (Self, Session) {
+        let mut session = None;
+        let mut sys = assemble(p, Bare::new(&EN, VERSION), Some(&mut session));
+        sys.rest.set_pref(Pref::Zone, zones::NONE);
+        (Self::with(sys, p, clock), session.unwrap())
     }
 
     /// As it leaves the factory.

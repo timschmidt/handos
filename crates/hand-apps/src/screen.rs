@@ -1,6 +1,6 @@
 //! What a screen is, and how screens follow each other.
 
-use crate::services::{Day, Moment, Pref, System, day_number};
+use crate::services::{Day, Feature, Moment, Pref, System, day_number};
 use crate::strings::{Strings, figures, time};
 use hand_ui::{Image, Menu, Rect, Str, Switch, TextTools, Ui, text};
 
@@ -156,6 +156,12 @@ impl Cx<'_> {
     /// The same with Undo; [`Message::Undo`] brings `id` back.
     pub fn toast_undo(&mut self, s: &str, id: u32) {
         self.wishes.toast = Some((s.into(), Some(id)));
+    }
+
+    /// Whether to show what is not built yet: only in the pictures.
+    #[must_use]
+    pub fn planned(&self) -> bool {
+        self.sys.built(Feature::Planned)
     }
 
     /// Asks before something that leaves the device or cannot come back.

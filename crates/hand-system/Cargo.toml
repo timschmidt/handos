@@ -20,6 +20,7 @@ hand-recorder = { path = "../hand-recorder" }
 hand-tags = { path = "../hand-tags" }
 hand-music = { path = "../hand-music", default-features = false }
 hand-pim = { path = "../hand-pim" }
+hand-sync = { path = "../hand-sync" }
 hand-map = { path = "../hand-map" }
 hand-games = { path = "../hand-games" }
 hand-term = { path = "../hand-term" }

@@ -5,7 +5,9 @@ use super::Id;
 use super::parts::{choose, restore_list, save_list};
 use super::pin::what;
 use crate::screen::{Cx, Message, Nav, Question, Reply, Resume, Screen};
-use crate::services::{Action, DateTime, Day, ERASE_AFTER, Flag, Info, Level, Moment, Part, Pref, Request, Space};
+use crate::services::{
+    Action, DateTime, Day, ERASE_AFTER, Feature, Flag, Info, Level, Moment, Part, Pref, Request, Space,
+};
 use crate::strings::{Item, Strings, size};
 use crate::zones;
 use hand_pim::zone::Zone;
@@ -16,7 +18,7 @@ use hand_ui::{
 };
 
 /// The icons, in the order of `Strings::pages`.
-static ICONS: [&Image; 12] = [
+static ICONS: [&Image; 13] = [
     &icons::LAYERS,
     &icons::EDIT,
     &icons::PLAY,
@@ -29,6 +31,7 @@ static ICONS: [&Image; 12] = [
     &icons::PERSON,
     &icons::DOWNLOAD,
     &icons::FILE,
+    &icons::SHARE,
 ];
 
 // Arguments of `Id::SettingsPage`: places in `Strings::pages`.
@@ -40,9 +43,25 @@ const POWER: u32 = 4;
 pub const SECURITY: u32 = 5;
 const STORAGE: u32 = 6;
 const TIME: u32 = 7;
-const LANGUAGE: u32 = 8;
+pub const LANGUAGE: u32 = 8;
 const ACCESS: u32 = 9;
 const UPDATES: u32 = 10;
+const ABOUT: u32 = 11;
+const COMPUTERS: u32 = 12;
+
+/// The pages in the order of their rows, first those that are there. About
+/// comes last.
+fn pages(cx: &Cx<'_>) -> [Option<usize>; ICONS.len()] {
+    let is_there = |page: &u32| match *page {
+        COMPUTERS => cx.sys.has_sync(),
+        UPDATES => cx.sys.built(Feature::Request(Request::LookForUpdate)),
+        _ => true,
+    };
+    let mut out = [None; ICONS.len()];
+    let all = (RADIOS..=UPDATES).chain([COMPUTERS, ABOUT]).filter(is_there);
+    out.iter_mut().zip(all).for_each(|(o, page)| *o = Some(page as usize));
+    out
+}
 
 #[derive(Default)]
 pub struct Settings {
@@ -53,16 +72,22 @@ impl Screen for Settings {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         ui.title(s.settings);
-        let opened = ui.autofocus().list(CONTENT, ROW, ICONS.len(), &mut self.list, |c, r, i, sel| {
+        let pages = pages(cx);
+        let count = pages.iter().flatten().count();
+        let opened = ui.autofocus().list(CONTENT, ROW, count, &mut self.list, |c, r, i, sel| {
+            let Some(Some(i)) = pages.get(i).copied() else { return };
             let value = cx.sys.setting(i);
             let name = s.pages.get(i).copied().unwrap_or("");
             draw_row(c, r, &Row::new(name).second(&value).icon(ICONS[i]).chevron(), sel);
         });
         let mut nav = Nav::Stay;
-        if let Some(ListEvent::Open(i)) = opened {
-            nav = match i as u32 {
+        if let Some(ListEvent::Open(i)) = opened
+            && let Some(Some(page)) = pages.get(i).copied()
+        {
+            nav = match page as u32 {
                 RADIOS => Nav::Go(Id::Radios, 0),
                 POWER => Nav::Go(Id::Power, 0),
+                COMPUTERS => Nav::Go(Id::Computers, 0),
                 SECURITY if cx.sys.lock_style() != crate::services::LockStyle::Off => Nav::Go(Id::Pin, what::SECURITY),
                 i => Nav::Go(Id::SettingsPage, i),
             };
@@ -99,6 +124,18 @@ enum What {
     Zone,
     Do(Action),
     Open(Id, u32),
+}
+
+impl What {
+    /// Whether anything happens when it is changed.
+    fn is_built(self, cx: &Cx<'_>) -> bool {
+        match self {
+            Self::Switch(p) | Self::Percent(p) | Self::Choice(p) => cx.sys.built(Feature::Pref(p)),
+            Self::Flag(f) => cx.sys.built(Feature::Flag(f)),
+            Self::Do(a) => cx.sys.built(Feature::Act(a)),
+            Self::Slider(_) | Self::Date | Self::Time | Self::Zone | Self::Open(..) => true,
+        }
+    }
 }
 
 /// The rows of a page, each beside its words.
@@ -186,12 +223,17 @@ pub struct SettingsPage {
 impl SettingsPage {
     fn table(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let (items, whats) = rows(cx.s, self.page);
+        let mut y = CONTENT.y;
         for (i, (item, what)) in items.iter().zip(whats).enumerate() {
-            let r = Rect::new(0, CONTENT.y + i as i32 * ROW, SCREEN.w, ROW);
+            if !what.is_built(cx) {
+                continue;
+            }
+            let r = Rect::new(0, y, SCREEN.w, ROW);
             let base = Row::new(item.name).second(item.note);
-            if i == 0 {
+            if y == CONTENT.y {
                 ui.autofocus();
             }
+            y += ROW;
             match *what {
                 What::Slider(Level::ScreenLight) if !cx.sys.has(Part::ScreenLight) => {
                     draw_row(&mut ui.c, r, &base.value(cx.s.not_there), false);
@@ -285,7 +327,7 @@ impl SettingsPage {
                 }
             }
         }
-        if self.page == SOUND {
+        if self.page == SOUND && cx.sys.built(Feature::Request(Request::TrySound)) {
             if ui.bar().left(cx.s.try_it) {
                 cx.sys.request(Request::TrySound);
             }
@@ -320,10 +362,11 @@ impl SettingsPage {
         let card = cx.sys.card_space().is_some();
         let make = |label| if card { Button::new(label) } else { Button::new(label).disabled(s.free_of[1]) };
         let mut bar = ui.bar();
-        if bar.left(make(s.eject)) {
+        let built = |cx: &Cx<'_>, r| cx.sys.built(Feature::Request(r));
+        if built(cx, Request::EjectCard) && bar.left(make(s.eject)) {
             cx.sys.request(Request::EjectCard);
         }
-        if bar.left(make(s.format)) {
+        if built(cx, Request::FormatCard) && bar.left(make(s.format)) {
             let (head, body, yes) = (s.format_head, s.format_ask.into(), s.format_yes);
             cx.ask(Question { id: FORMAT, head, body, icon: Some(&icons::ALERT), yes });
         }
@@ -365,8 +408,8 @@ impl SettingsPage {
             ui.c.dots(8, y + ROW_COMPACT - 1, 224, Ink::Black);
         }
         let mut bar = ui.bar();
-        if bar.left(s.licences) | bar.right(s.hardware_test) {
-            cx.toast(s.not_yet);
+        if cx.planned() {
+            _ = bar.left(s.licences) | bar.right(s.hardware_test);
         }
     }
 }

@@ -740,6 +740,10 @@ impl Messages for Talk<'_> {
         let (order, n) = self.inbox();
         self.chat(self.id_of((*order[..n].get(i)?).into()))
     }
+    fn whereabouts(&self, chat: u32) -> Option<World> {
+        let i = self.seat(chat).filter(|i| *i < PEERS)?;
+        Some(World::new(lat_lon(self.node.contact(ContactId(i as u16))?.position?)))
+    }
     fn chat(&self, id: u32) -> Option<Chat> {
         let c = self.seat(id)?;
         self.place(c)?;

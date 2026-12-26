@@ -8,6 +8,7 @@ mod calculator;
 mod calendar;
 mod clock;
 mod code;
+pub(crate) mod computers;
 mod contacts;
 mod files;
 mod find;
@@ -102,6 +103,11 @@ screens! {
     SettingsPage: settings::SettingsPage,
     /// Argument: 1 if it asks by itself.
     Zone: zone::Zone,
+    /// Those that may sync.
+    Computers: computers::Computers,
+    Pair: computers::Pair,
+    /// Sheet: what a computer wants. Only the shell opens it.
+    ComputerAsks: computers::ComputerAsks,
     Radios: radios::Radios,
     Wifi: radios::Wifi,
     /// Sheet: the password. Argument: the network's index.

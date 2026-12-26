@@ -13,12 +13,15 @@
 mod apps;
 
 use crate::sheet::{Sheet, TEXTS};
+use crate::stock::{Cell, Stock};
+use crate::sync::{Session, Shared, day_of};
 use crate::{Work, finish};
 use core::cell::RefCell;
+use core::ops::DerefMut;
 use embedded_storage_async::nor_flash::NorFlash;
 use hand_apps::services::{
-    Agenda, Alarm, Contact, ContactRow, Contacts, DateTime, Day, Event, Field, Finder, Hit, Kind as HitKind, Moment,
-    NoteHead, Notes, Record, Records, Repeat, Task, Tasks, Thrown, Times, Trash, Waste,
+    Agenda, Alarm, Computer, Contact, ContactRow, Contacts, DateTime, Day, Event, Field, Finder, Hit, Kind as HitKind,
+    Moment, NoteHead, Notes, Record, Records, Repeat, Task, Tasks, Thrown, Times, Trash, Waste,
 };
 use hand_apps::strings::{Strings, clock};
 use hand_pim::calendar::{Scratch, change_occurrence, remove_occurrence, restore_event, trash_event};
@@ -29,6 +32,7 @@ use hand_pim::store::{self, Arena, BODY, Class, Env, Error, MAX_CONTENT, Memory,
 use hand_pim::text::Query;
 use hand_pim::time::Local;
 use hand_pim::zone::{Zone, ZoneRule};
+use hand_sync::Partners;
 use hand_ui::{Str, TextBuf, text};
 use zeroize::Zeroize;
 
@@ -211,6 +215,11 @@ struct Open {
     id: u32,
     kind: Kind,
     private: bool,
+    /// The store's counter at the change that the texts are from: a computer
+    /// may have put another version there since.
+    change: u32,
+    /// The store's state when that was so.
+    epoch: u32,
     /// The sheet's counter when it was stored last.
     stored: u32,
     /// Since when something is not stored.
@@ -227,7 +236,7 @@ struct Search {
 }
 
 struct Inner<'m, F> {
-    store: Store<'m, F>,
+    store: Stock<'m, F>,
     writer: Writer,
     now: i64,
     ms: u64,
@@ -506,7 +515,7 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         let [a, b] = &mut desk.spans;
         let none = query::Hit { id: 0, kind: Kind::SYSTEM, in_title: false };
         let mut inner = Inner {
-            store,
+            store: Stock::Own(Cell::new(store)),
             writer: Writer { now: 0, random },
             now: 0,
             ms: 0,
@@ -556,6 +565,21 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         Ok((Self(RefCell::new(inner)), report))
     }
 
+    /// Lets computers sync: moves the store into `place`, where a session can
+    /// reach it too. Whoever has a line to a computer gives it to the
+    /// [`Session`], in a task of the same thread. Without this call the
+    /// device has no sync, and the screens do not offer it.
+    #[must_use]
+    pub fn share(self, place: &'m mut Option<Shared<'m, F>>) -> (Self, Session<'m, F>) {
+        let inner = self.0.into_inner();
+        let shared: &'m Shared<'m, F> = match inner.store {
+            Stock::Own(store) => place.insert(Shared::new(store)),
+            Stock::Shared(shared) => shared,
+        };
+        let session = Session::new(shared, inner.writer.random);
+        (Self(RefCell::new(Inner { store: Stock::Shared(shared), ..inner })), session)
+    }
+
     /// The time in seconds since 1970 or 0 if nobody knows it, the owner's
     /// zone, and milliseconds since the start. Call it before each event.
     ///
@@ -577,6 +601,40 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
             // What the change has put into the past does not ring now.
             s.rung = now;
         }
+        if let Stock::Shared(shared) = s.store {
+            shared.set_time(s.writer.now, s.here);
+        }
+    }
+
+    /// What a session with a computer shares, if the device has the sync.
+    pub(crate) fn shared(&self) -> Option<&'m Shared<'m, F>> {
+        match self.0.borrow().store {
+            Stock::Shared(shared) => Some(shared),
+            Stock::Own(_) => None,
+        }
+    }
+
+    pub(crate) fn random(&self) -> fn(&mut [u8]) {
+        self.0.borrow().writer.random
+    }
+
+    /// A computer.
+    pub(crate) fn partner(&self, i: usize) -> Option<Computer> {
+        let s = self.0.borrow();
+        let all = s.store.with(|st| finish(Partners::load(st))).ok()?;
+        all.iter().nth(i).map(|p| Computer {
+            id: p.computer,
+            name: p.name.as_str().into(),
+            paired: day_of(p.paired, s.here),
+            last: day_of(p.last, s.here),
+        })
+    }
+
+    /// False if it could not be stored: the computer may still sync.
+    pub(crate) fn remove_partner(&mut self, id: &[u8; 16]) -> bool {
+        let s = self.0.get_mut();
+        let done = s.store.with(|st| finish(Partners::remove(st, id, &mut s.writer)));
+        s.note(done).is_some()
     }
 
     /// One short piece of waiting work.
@@ -596,19 +654,20 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         // What was made private or deleted should not lie about in the clear
         // until the device has nothing to do.
         if s.store.remains() == Remains::Left && s.ms >= s.wipe_at {
-            let more = finish(s.store.wipe_some()).unwrap_or(false);
+            let more = s.store.wipe_some().unwrap_or(false);
             if !more && s.store.remains() == Remains::Left {
                 (s.wipe_at, s.tidy) = (s.ms + WIPE_AGAIN_MS, true);
             }
             return Work::More;
         }
-        if s.ms.saturating_sub(s.used) >= TIDY_AFTER_MS {
+        // Both move records about, and a computer may be reading the list.
+        if s.ms.saturating_sub(s.used) >= TIDY_AFTER_MS && !s.store.is_visited() {
             if s.sweep() {
                 return Work::More;
             }
             if s.tidy {
                 // An error shows itself again when something is to be stored.
-                s.tidy = finish(s.store.tidy()).unwrap_or(false);
+                s.tidy = s.store.tidy().unwrap_or(false);
                 return Work::More;
             }
         }
@@ -664,7 +723,7 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
     /// [`Error::WrongKey`] if the store was closed with another.
     pub fn unlock(&mut self, key: &[u8; 32]) -> Result<(), Error> {
         let s = self.0.get_mut();
-        finish(s.store.unlock(key, &mut s.writer))?;
+        s.store.unlock(key, &mut s.writer)?;
         s.kept.forget();
         Ok(())
     }
@@ -672,6 +731,9 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
     /// Forgets the key and everything read with it. Private alarms of the
     /// next weeks still ring, without their names.
     pub fn lock(&mut self) {
+        if let Some(shared) = self.shared() {
+            shared.lock();
+        }
         let s = self.0.get_mut();
         s.settle();
         if s.open.is_none_or(|o| o.private) {
@@ -683,7 +745,7 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
             s.last.zeroize();
         }
         if !s.store.is_locked() {
-            s.kept = finish(KeptAlarms::lock(&mut s.store, s.now, s.here, s.read)).0;
+            s.kept = s.store.with(|st| finish(KeptAlarms::lock(st, s.now, s.here, s.read))).0;
         }
         s.write.zeroize();
         s.page.zeroize();
@@ -703,7 +765,7 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
             if !l.record || l.deleted || l.kind != kind {
                 continue;
             }
-            if let Ok((_, start, _)) = finish(s.store.peek(l.id, &mut s.page)) {
+            if let Ok((_, start, _)) = s.store.peek(l.id, &mut s.page) {
                 f(l.id, start);
             }
         }
@@ -712,7 +774,7 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
     /// A whole record of this kind.
     fn whole<T>(&self, kind: Kind, id: u32, f: impl FnOnce(&[u8]) -> T) -> Option<T> {
         let s = &mut *self.0.borrow_mut();
-        let (meta, content) = finish(s.store.read(id, s.read)).ok()?;
+        let (meta, content) = s.store.read(id, s.read).ok()?;
         (meta.kind == kind).then(|| f(content))
     }
 
@@ -723,8 +785,8 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         let len = write(&mut s.write[..])?;
         let (class, content) = (Class::new(kind), s.write.get(..len)?);
         let done = match id {
-            0 => finish(s.store.add(class, content, &mut s.writer)),
-            id => finish(s.store.put(id, class, content, &mut s.writer)).map(|()| id),
+            0 => s.store.add(class, content, &mut s.writer),
+            id => s.store.put(id, class, content, &mut s.writer).map(|()| id),
         };
         s.note(done)
     }
@@ -761,7 +823,7 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         s.gone = None;
         s.last.zeroize();
         // Not in the list below: it is none of the owner's records.
-        let done = finish(s.store.delete(store::PARTNERS_ID, &mut s.writer));
+        let done = s.store.delete(store::PARTNERS_ID, &mut s.writer);
         s.note(done);
         // Deleting one moves others to another place in the list, so that one
         // pass may miss some.
@@ -771,7 +833,7 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
             while let Some(l) = s.store.nth(n) {
                 n += 1;
                 if l.record && (l.trashed || !l.deleted) && (l.kind == SEALED || l.private) {
-                    let done = finish(s.store.delete(l.id, &mut s.writer));
+                    let done = s.store.delete(l.id, &mut s.writer);
                     found |= s.note(done).is_some();
                 }
             }
@@ -791,14 +853,13 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
     pub fn name_category(&mut self, what: Record, i: usize, name: &str) -> Result<(), Error> {
         let s = self.0.get_mut();
         let number = u8::try_from(i.min(CATEGORIES - 1) + 1).unwrap_or(1);
-        finish(s.store.set_category_name_of(kind_of(what), number, name, &mut s.writer))
+        s.store.set_category_name_of(kind_of(what), number, name, &mut s.writer)
     }
 
     /// Kilobytes left and in all, for the storage page.
     #[must_use]
     pub fn space(&self) -> (u32, u32) {
-        let u = self.0.borrow().store.usage();
-        ((u.limit.saturating_sub(u.live) / 1000) as u32, (u.limit / 1000) as u32)
+        self.0.borrow().store.space()
     }
 
     /// The contact with this number, for calls and text messages.
@@ -807,7 +868,7 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         let s = &mut *self.0.borrow_mut();
         s.settle();
         let mut who = WhoIs::new(number);
-        while matches!(finish(who.step(&mut s.store, s.read)), Ok(Step::More | Step::Item(()))) {}
+        while matches!(s.store.with(|st| finish(who.step(st, s.read))), Ok(Step::More | Step::Item(()))) {}
         let id = who.found()?.1;
         Some((id, s.contact(id)?.0.name))
     }
@@ -819,13 +880,13 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
     }
 
     /// The store itself, for sync, import and backup.
-    pub fn store(&mut self) -> &mut Store<'m, F> {
+    pub fn store(&mut self) -> impl DerefMut<Target = Store<'m, F>> {
         let s = self.0.get_mut();
         s.settle();
         // Whoever has it may change anything.
         s.open = None;
         (s.next, s.tidy) = (None, true);
-        &mut s.store
+        s.store.get()
     }
 }
 
@@ -839,7 +900,7 @@ impl<F: NorFlash> Inner<'_, F> {
         for (what, names) in KINDS.into_iter().zip(&mut self.names) {
             for (i, to) in names.iter_mut().enumerate() {
                 let number = u8::try_from(i + 1).unwrap_or(1);
-                *to = finish(self.store.category_name_of(kind_of(what), number, &mut self.page)).unwrap_or("").into();
+                *to = self.store.category_name_of(kind_of(what), number, &mut self.page).unwrap_or("").into();
             }
         }
         self.named = epoch;
@@ -873,14 +934,30 @@ impl<F: NorFlash> Inner<'_, F> {
     fn save(&mut self) {
         let Some(o) = self.open.filter(|o| o.stored != self.sheet.edits) else { return };
         let done = (|| {
-            let (meta, content) = finish(self.store.read(o.id, self.read))?;
+            let (meta, content) = self.store.read(o.id, self.read)?;
             let texts = core::array::from_fn(|i| self.sheet.get(i));
             let new = with_texts(o.kind, content, texts, self.write)?;
-            finish(self.store.put(o.id, class_of(&meta), new, &mut self.writer))
+            let class = class_of(&meta);
+            if meta.change != o.change {
+                // A computer was faster by less than a second. The letters just
+                // typed count, and what came goes where it can be found.
+                match self.store.replace(o.id, class, new, true, 0, &mut self.writer) {
+                    Err(Error::Full(_)) => {}
+                    r => {
+                        self.store.say_kept();
+                        return r;
+                    }
+                }
+            }
+            self.store.put(o.id, class, new, &mut self.writer)
         })();
+        let change = self.store.meta(o.id).map_or(o.change, |m| m.change);
         self.open = Some(match done {
             // Deleted meanwhile: there is nothing to store any more.
-            Ok(()) | Err(Error::NotFound) => Open { stored: self.sheet.edits, since: None, failed: None, ..o },
+            Ok(()) | Err(Error::NotFound) => {
+                let epoch = self.store.epoch();
+                Open { change, epoch, stored: self.sheet.edits, since: None, failed: None, ..o }
+            }
             Err(_) => {
                 let failed = Some((self.store.epoch(), self.sheet.edits));
                 Open { since: Some(self.ms + RETRY_AFTER_MS), failed, ..o }
@@ -903,7 +980,9 @@ impl<F: NorFlash> Inner<'_, F> {
     fn open(&mut self, kind: Kind, id: u32) -> Option<()> {
         self.used = self.ms;
         self.notice_edits();
-        if self.open.is_some_and(|o| (o.id, o.kind) == (id, kind)) {
+        if let Some(o) = self.open.filter(|o| (o.id, o.kind) == (id, kind))
+            && (o.stored != self.sheet.edits || !self.has_newer(o))
+        {
             return Some(());
         }
         self.save();
@@ -912,10 +991,33 @@ impl<F: NorFlash> Inner<'_, F> {
             return None;
         }
         self.open = None;
-        let (meta, content) = finish(self.store.read(id, self.read)).ok().filter(|r| r.0.kind == kind)?;
+        let (meta, content) = self.store.read(id, self.read).ok().filter(|r| r.0.kind == kind)?;
         self.sheet.fill(texts_of(kind, content)?).then_some(())?;
-        self.open = Some(Open { id, kind, private: meta.private, stored: self.sheet.edits, since: None, failed: None });
+        self.open = Some(Open {
+            id,
+            kind,
+            private: meta.private,
+            change: meta.change,
+            epoch: self.store.epoch(),
+            stored: self.sheet.edits,
+            since: None,
+            failed: None,
+        });
         Some(())
+    }
+
+    /// Whether the store has another version of the open record than the
+    /// sheet, or none any more.
+    fn has_newer(&mut self, o: Open) -> bool {
+        let epoch = self.store.epoch();
+        if epoch == o.epoch {
+            return false;
+        }
+        let same = self.store.meta(o.id).is_ok_and(|m| m.change == o.change);
+        if same {
+            self.open = Some(Open { epoch, ..o });
+        }
+        !same
     }
 
     // Records.
@@ -925,7 +1027,7 @@ impl<F: NorFlash> Inner<'_, F> {
         if self.open.is_some_and(|o| o.id == id) {
             self.settle();
         }
-        let (meta, content, _) = finish(self.store.peek(id, &mut self.page)).ok()?;
+        let (meta, content, _) = self.store.peek(id, &mut self.page).ok()?;
         (meta.kind == kind).then_some((meta, content.len()))
     }
 
@@ -933,34 +1035,35 @@ impl<F: NorFlash> Inner<'_, F> {
     fn change(&mut self, id: u32, change: impl FnOnce(&[u8], &mut [u8]) -> Result<usize, Error>) {
         self.settle();
         let done = (|| {
-            let (meta, content) = finish(self.store.read(id, self.read))?;
+            let (meta, content) = self.store.read(id, self.read)?;
             let len = change(content, &mut self.write[..])?;
             let new = self.write.get(..len).unwrap_or(&[]);
-            finish(self.store.put(id, class_of(&meta), new, &mut self.writer))
+            self.store.put(id, class_of(&meta), new, &mut self.writer)
         })();
         self.note(done);
     }
 
     /// Stores what is in `write` as a new record.
     fn add(&mut self, class: Class, len: usize) -> u32 {
-        let done = finish(self.store.add(class, self.write.get(..len).unwrap_or(&[]), &mut self.writer));
+        let done = self.store.add(class, self.write.get(..len).unwrap_or(&[]), &mut self.writer);
         self.note(done).unwrap_or(0)
     }
 
     fn set_category(&mut self, id: u32, i: Option<u8>) {
+        self.settle();
         let number = i.map_or(0, |i| i.saturating_add(1));
-        let done = finish(self.store.set_category(id, number, &mut self.writer));
+        let done = self.store.set_category(id, number, &mut self.writer);
         self.note(done);
     }
 
     fn trash(&mut self, id: u32) {
         self.settle();
         self.gone = None;
-        let done = finish(self.store.meta(id)).and_then(|m| {
+        let done = self.store.meta(id).and_then(|m| {
             if m.kind == Kind::EVENT {
-                finish(trash_event(&mut self.store, id, self.scratch, &mut self.writer))
+                self.store.with(|st| finish(trash_event(st, id, self.scratch, &mut self.writer)))
             } else {
-                finish(self.store.trash(id, &[], &mut self.writer))
+                self.store.trash(id, &[], &mut self.writer)
             }
         });
         self.note(done);
@@ -971,9 +1074,9 @@ impl<F: NorFlash> Inner<'_, F> {
     fn delete(&mut self, id: u32) {
         self.settle();
         self.gone = None;
-        let done = finish(self.store.read(id, self.last)).map(|(m, c)| (class_of(&m), c.len()));
+        let done = self.store.read(id, self.last).map(|(m, c)| (class_of(&m), c.len()));
         let Some((class, len)) = self.note(done) else { return };
-        let done = finish(self.store.delete(id, &mut self.writer));
+        let done = self.store.delete(id, &mut self.writer);
         if self.note(done).is_some() {
             self.gone = Some((id, class, len));
         }
@@ -990,13 +1093,13 @@ impl<F: NorFlash> Inner<'_, F> {
     fn restore(&mut self, id: u32) {
         let done = if let Some((_, class, len)) = self.gone.take_if(|g| g.0 == id) {
             let content = self.last.get(..len).unwrap_or(&[]);
-            finish(self.store.put(id, class, content, &mut self.writer))
+            self.store.put(id, class, content, &mut self.writer)
         } else {
-            finish(self.store.meta(id)).and_then(|m| {
+            self.store.meta(id).and_then(|m| {
                 if m.kind == Kind::EVENT {
-                    finish(restore_event(&mut self.store, id, self.scratch, &mut self.writer))
+                    self.store.with(|st| finish(restore_event(st, id, self.scratch, &mut self.writer)))
                 } else {
-                    finish(self.store.restore(id, &mut self.writer))
+                    self.store.restore(id, &mut self.writer)
                 }
             })
         };
@@ -1010,13 +1113,13 @@ impl<F: NorFlash> Inner<'_, F> {
             return;
         }
         let mut list = List::new(self.trash.ids, Filter::trash(), Order::Trashed);
-        while !matches!(list.step(&self.store), Step::Done) {}
+        while !matches!(list.step(&self.store.look()), Step::Done) {}
         self.trash.len = list.ids().len();
         self.trash.made = Some((epoch, Filter::trash()));
     }
 
     fn thrown(&mut self, id: u32) -> Option<Thrown> {
-        let meta = finish(self.store.meta(id)).ok()?;
+        let meta = self.store.meta(id).ok()?;
         let what = match meta.kind {
             Kind::EVENT => Waste::Event,
             Kind::CONTACT => Waste::Contact,
@@ -1034,7 +1137,7 @@ impl<F: NorFlash> Inner<'_, F> {
             (moment(self.here.to_local(at.into())), (TRASH_DAYS as i32 - days).clamp(0, 30) as u8)
         });
         // A private one cannot be read while those are locked.
-        let title = finish(self.store.peek_trash(id, &mut self.page)).ok().and_then(|(_, content, _)| {
+        let title = self.store.peek_trash(id, &mut self.page).ok().and_then(|(_, content, _)| {
             Some(match what {
                 Waste::Event => record::Event::decode(content).ok()?.title.into(),
                 Waste::Contact => {
@@ -1050,8 +1153,8 @@ impl<F: NorFlash> Inner<'_, F> {
 
     /// For good, unless it was brought back in the meantime.
     fn drop_thrown(&mut self, id: u32) -> bool {
-        let done = match finish(self.store.meta(id)) {
-            Ok(m) if m.trashed.is_some() => finish(self.store.delete(id, &mut self.writer)),
+        let done = match self.store.meta(id) {
+            Ok(m) if m.trashed.is_some() => self.store.delete(id, &mut self.writer),
             Ok(_) | Err(Error::NotFound) => Ok(()),
             Err(e) => Err(e),
         };
@@ -1060,13 +1163,13 @@ impl<F: NorFlash> Inner<'_, F> {
 
     /// The next one. True if there are more.
     fn empty_on(&mut self) -> bool {
-        let more = finish(self.store.empty_on(&mut self.writer));
+        let more = self.store.empty_on(&mut self.writer);
         let done = self.note(more);
         if done.is_none() {
             // What cannot be deleted shows up again. Without this it would be
             // tried again and again, and nobody could see it.
             self.empty_at = self.ms + RETRY_AFTER_MS;
-            let _ = finish(self.store.stop_emptying(&mut self.writer));
+            let _ = self.store.stop_emptying(&mut self.writer);
         }
         done == Some(true)
     }
@@ -1088,7 +1191,7 @@ impl<F: NorFlash> Inner<'_, F> {
             return false;
         }
         let before = now.saturating_sub(TRASH_DAYS * DAY as u32);
-        let more = finish(self.store.empty_trash(before, &mut self.writer)).unwrap_or(false);
+        let more = self.store.empty_trash(before, &mut self.writer).unwrap_or(false);
         if !more {
             self.swept = Some((self.store.epoch_of_trash(), now / DAY as u32));
         }
@@ -1129,7 +1232,7 @@ impl<F: NorFlash> Inner<'_, F> {
         let span = &mut self.spans[0];
         let mut sorted = Sorted::new(span.entries);
         loop {
-            match finish(agenda.step(&mut self.store, &mut self.read[..])) {
+            match self.store.with(|st| finish(agenda.step(st, &mut self.read[..]))) {
                 Ok(Step::Item(o)) => entries(&o, first, &self.here, |e| sorted.push(e)),
                 Ok(Step::More) => {}
                 Ok(Step::Done | Step::Stale) => break,
@@ -1196,7 +1299,7 @@ impl<F: NorFlash> Inner<'_, F> {
         let mut find = query::Agenda::days(day, 1, self.here, None);
         let mut found = None;
         loop {
-            match finish(find.step(&mut self.store, self.read)).ok()? {
+            match self.store.with(|st| finish(find.step(st, self.read))).ok()? {
                 Step::Item(o) if o.id == id && o.repeats => {
                     if self.here.to_local(o.start).day == day {
                         return Some(o.day);
@@ -1211,10 +1314,10 @@ impl<F: NorFlash> Inner<'_, F> {
 
     fn take_out(&mut self, id: u32, day: Day) -> Option<u32> {
         let day = self.happens(id, day)?;
-        let done = finish(self.store.read(id, self.read)).and_then(|(_, content)| {
+        let done = self.store.read(id, self.read).and_then(|(_, content)| {
             let mut e = record::Event::decode(content)?;
             e.start.day = day;
-            finish(change_occurrence(&mut self.store, id, day, &e, self.scratch, &mut self.writer))
+            self.store.with(|st| finish(change_occurrence(st, id, day, &e, self.scratch, &mut self.writer)))
         });
         self.note(done)
     }
@@ -1222,9 +1325,9 @@ impl<F: NorFlash> Inner<'_, F> {
     fn leave_out(&mut self, id: u32, day: Day) {
         let Some(day) = self.happens(id, day) else { return };
         // To take it back, the whole series is put back.
-        let done = finish(self.store.read(id, self.last)).map(|(m, c)| (class_of(&m), c.len()));
+        let done = self.store.read(id, self.last).map(|(m, c)| (class_of(&m), c.len()));
         self.gone = self.note(done).map(|(class, len)| (id, class, len));
-        let done = finish(remove_occurrence(&mut self.store, id, day, self.scratch, &mut self.writer));
+        let done = self.store.with(|st| finish(remove_occurrence(st, id, day, self.scratch, &mut self.writer)));
         self.note(done);
     }
 
@@ -1236,7 +1339,7 @@ impl<F: NorFlash> Inner<'_, F> {
             let mut ringing = Ringing::new(self.rung, self.now + ALARM_DAYS * DAY, self.here);
             let mut next: Option<query::Alarm> = None;
             loop {
-                match finish(ringing.step(&mut self.store, &mut self.read[..])) {
+                match self.store.with(|st| finish(ringing.step(st, &mut self.read[..]))) {
                     Ok(Step::Item(a)) => next = Some(next.map_or(a, |n| n.min(a))),
                     Ok(Step::More) => {}
                     Ok(Step::Done | Step::Stale) => break,
@@ -1246,7 +1349,7 @@ impl<F: NorFlash> Inner<'_, F> {
                     }
                 }
             }
-            if let Some(k) = self.kept.after(&self.store, self.rung).next() {
+            if let Some(k) = self.kept.after(&self.store.look(), self.rung).next() {
                 let kept = query::Alarm { at: k.at, start: k.at, id: k.id, day: 0 };
                 next = Some(next.map_or(kept, |n| n.min(kept)));
             }
@@ -1277,7 +1380,7 @@ impl<F: NorFlash> Inner<'_, F> {
             None => self.coming()?,
         };
         let mut out = Alarm { at: DateTime::at(moment(self.here.to_local(a.at))), ..Alarm::default() };
-        match finish(self.store.peek(a.id, &mut self.page)) {
+        match self.store.peek(a.id, &mut self.page) {
             Ok((meta, c, _)) if meta.kind == Kind::TASK => {
                 let t = record::Task::decode(c).ok()?;
                 (out.title, out.note) = (t.title.into(), t.notes.into());
@@ -1320,15 +1423,15 @@ impl<F: NorFlash> Inner<'_, F> {
         if self.looked == Some(wanted) {
             return;
         }
-        while !matches!(self.contacts.step(&self.store), Step::Done) {}
+        while !matches!(self.contacts.step(&self.store.look()), Step::Done) {}
         self.people.set_filter(filter);
-        while matches!(self.people.step(&self.store, &self.contacts), Step::More) {}
+        while matches!(self.people.step(&self.store.look(), &self.contacts), Step::More) {}
         let (query, mut at) = (Query::new(&self.look_up), 0);
         // Both go through the list from its start.
         let mut people = self.people.rows().iter().copied().peekable();
         self.found_len = 0;
         loop {
-            match self.contacts.look_up(&self.store, &query, &mut at) {
+            match self.contacts.look_up(&self.store.look(), &query, &mut at) {
                 Step::Item(i) => {
                     while people.next_if(|p| usize::from(*p) < i).is_some() {}
                     if let Some(p) = people.next_if(|p| usize::from(*p) == i)
@@ -1353,7 +1456,7 @@ impl<F: NorFlash> Inner<'_, F> {
             return Some(NoteHead { title, preview, ..self.head_of(&meta) });
         }
         // A locked one: that it exists is no secret.
-        let meta = finish(self.store.meta(id)).ok()?;
+        let meta = self.store.meta(id).ok()?;
         let there = !meta.deleted && meta.trashed.is_none();
         (meta.private && there && meta.kind == Kind::NOTE).then(|| self.head_of(&meta))
     }
@@ -1385,7 +1488,7 @@ impl<F: NorFlash> Inner<'_, F> {
         self.settle();
         let marked = if self.show_done { None } else { Some(false) };
         let filter = Filter { marked, ..self.filter(Record::Task) };
-        self.tasks.refresh(&self.store, filter, Order::Due);
+        self.tasks.refresh(&self.store.look(), filter, Order::Due);
     }
 
     // Search.
@@ -1396,7 +1499,7 @@ impl<F: NorFlash> Inner<'_, F> {
         let mut left = sectors;
         let mut news = false;
         while let Some(find) = self.search.find.as_mut().filter(|_| left > 0) {
-            match finish(find.step(&mut self.store)) {
+            match self.store.with(|st| finish(find.step(st))) {
                 Ok(Step::Item(h)) => {
                     let s = &mut self.search;
                     let known = s.hits[..s.len].iter().any(|k| k.id == h.id);
@@ -1712,7 +1815,7 @@ impl<F: NorFlash> Notes for Organiser<'_, F> {
         let s = &mut *self.0.borrow_mut();
         s.settle();
         let filter = s.filter(Record::Note);
-        s.notes.refresh(&s.store, filter, Order::Newest);
+        s.notes.refresh(&s.store.look(), filter, Order::Newest);
         s.notes.len
     }
     fn note(&self, i: usize) -> Option<NoteHead> {
@@ -1728,7 +1831,7 @@ impl<F: NorFlash> Notes for Organiser<'_, F> {
         }
         // The page being written asks for this at each letter, which must not
         // send each letter to flash.
-        let meta = finish(s.store.meta(id)).ok()?;
+        let meta = s.store.meta(id).ok()?;
         let head = s.head_of(&meta);
         let (title, preview) = note_lines(s.sheet.get(0));
         Some(NoteHead { title, preview, ..head })
@@ -1740,8 +1843,8 @@ impl<F: NorFlash> Notes for Organiser<'_, F> {
         }
         s.settle();
         let done = (|| {
-            let (meta, content) = finish(s.store.read(id, s.read))?;
-            finish(s.store.put(id, Class { private: on, ..class_of(&meta) }, content, &mut s.writer))
+            let (meta, content) = s.store.read(id, s.read)?;
+            s.store.put(id, Class { private: on, ..class_of(&meta) }, content, &mut s.writer)
         })();
         if let Some(o) = s.open.as_mut().filter(|o| o.id == id && done.is_ok()) {
             o.private = on;
@@ -1764,7 +1867,7 @@ impl<F: NorFlash> Notes for Organiser<'_, F> {
     fn copy_note(&mut self, id: u32) -> Option<u32> {
         let s = self.0.get_mut();
         s.settle();
-        let (meta, content) = finish(s.store.read(id, s.read)).ok()?;
+        let (meta, content) = s.store.read(id, s.read).ok()?;
         // Without the name that other programs know it by, or they would take
         // both for one.
         let text = record::Note::decode(content).ok()?.text;
@@ -1792,14 +1895,14 @@ impl<F: NorFlash> Trash for Organiser<'_, F> {
     fn bring_back(&mut self, id: u32) -> bool {
         let s = self.0.get_mut();
         s.restore(id);
-        finish(s.store.meta(id)).is_ok_and(|m| m.trashed.is_none() && !m.deleted)
+        s.store.meta(id).is_ok_and(|m| m.trashed.is_none() && !m.deleted)
     }
     fn drop_thrown(&mut self, id: u32) {
         self.0.get_mut().drop_thrown(id);
     }
     fn empty_trash(&mut self) {
         let s = self.0.get_mut();
-        let done = finish(s.store.start_emptying(&mut s.writer));
+        let done = s.store.start_emptying(&mut s.writer);
         s.empty_at = 0;
         s.note(done);
     }

@@ -1,7 +1,7 @@
 //! `12-battery`: what the gauge says, and what the estimate assumes.
 
 use crate::screen::{Cx, Message, Nav, Question, Screen};
-use crate::services::{Action, Flag};
+use crate::services::{Action, Feature, Flag};
 use hand_ui::font::{NUM56, SMALL, SMALL_BOLD, UI_BOLD};
 use hand_ui::{Canvas, Fill, Ink, Rect, Row, Str, Ui, icons, text};
 
@@ -73,11 +73,11 @@ impl Screen for Power {
 
         let saver = cx.sys.flag(Flag::Saver);
         let row = Row::new(s.saver).second(s.saver_note).toggle(saver);
-        if ui.autofocus().row(Rect::new(0, 211, 240, 33), &row).clicked {
+        if cx.sys.built(Feature::Flag(Flag::Saver)) && ui.autofocus().row(Rect::new(0, 211, 240, 33), &row).clicked {
             cx.sys.set_flag(Flag::Saver, !saver);
         }
         let row = Row::new(s.storage_mode).second(s.storage_note).chevron().last();
-        if ui.row(Rect::new(0, 244, 240, 33), &row).clicked {
+        if cx.sys.built(Feature::Act(Action::StorageMode)) && ui.row(Rect::new(0, 244, 240, 33), &row).clicked {
             cx.ask(Question {
                 id: 0,
                 head: s.storage_mode.trim_end_matches('…'),
@@ -86,8 +86,9 @@ impl Screen for Power {
                 yes: s.storage_yes,
             });
         }
-        if ui.bar().left(s.use_by_app) {
-            cx.toast(s.not_yet);
+        let mut bar = ui.bar();
+        if cx.planned() {
+            _ = bar.left(s.use_by_app);
         }
         Nav::Stay
     }

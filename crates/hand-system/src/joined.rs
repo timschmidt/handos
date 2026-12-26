@@ -17,6 +17,7 @@ use crate::reader::Reader;
 use crate::remote::Remote;
 use crate::rune::Desk;
 use crate::ssh;
+use crate::sync::Shared;
 use crate::talk::{Mail, Talk, parse_key};
 use core::fmt::{self, Write as _};
 use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, RawMutex};
@@ -322,6 +323,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.second = utc.rem_euclid(60) as u8;
         self.organiser.set_time(utc, zone, ms);
         self.keeper.set_time(utc, ms);
+        self.tell_sync();
         self.rune.set_time(ms);
         let known = self.organiser.utc() != 0;
         // The time by itself says nothing if it counts from the start.
@@ -377,7 +379,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             self.keeper.forget();
             self.organiser.lock();
         }
-        let due = self.keeper.take_unwiped();
+        let session = self.organiser.shared().is_some_and(Shared::take_unwiped);
+        let due = self.keeper.take_unwiped() | session;
         if due {
             hand_vault::secret::wipe_stack(bottom);
         }
@@ -424,6 +427,13 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             }
         }
         s
+    }
+
+    /// Whether a computer may do anything now.
+    fn tell_sync(&self) {
+        if let Some(shared) = self.organiser.shared() {
+            shared.set_open(self.is_open(Lock::Device) && self.is_open(Lock::Notes));
+        }
     }
 
     pub(crate) fn setting_changed(&mut self) {
@@ -580,6 +590,7 @@ forward!(talk: Messages {
     &chats() -> usize;
     &chat_row(i: usize) -> Option<Chat>;
     &chat(id: u32) -> Option<Chat>;
+    &whereabouts(chat: u32) -> Option<World>;
     draft(chat: u32) -> Option<&mut dyn TextBuf>;
     &limit(chat: u32) -> usize;
     send(chat: u32);
@@ -611,6 +622,7 @@ forward!(rest: Device {
     &knows_time() -> bool;
     &version() -> &str;
     &started() -> u8;
+    &built(f: Feature) -> bool;
     &flag(f: Flag) -> bool;
     &level(l: Level) -> i32;
     act(a: Action);
@@ -770,9 +782,16 @@ forward!(keeper: Vault {
     }
     fn close(&mut self, l: Lock) {
         self.keeper.close(l);
+        // Also if there is no code, so that nothing else is locked by it.
+        if l == Lock::Device
+            && let Some(shared) = self.organiser.shared()
+        {
+            shared.lock();
+        }
         if l != Lock::Device && !self.keeper.is_open(l) {
             self.organiser.lock();
         }
+        self.tell_sync();
     }
     fn secret(&self, tab: usize, i: usize) -> Option<Secret> {
         self.keeper.secret(tab, i).map(|s| self.with_use(s))
@@ -805,6 +824,44 @@ forward!(keeper: Vault {
         self.keeper.make_key(&mut self.organiser, name)
     }
 });
+impl<F: NorFlash, R: Rest> Computers for Joined<'_, F, R> {
+    fn has_sync(&self) -> bool {
+        self.organiser.shared().is_some()
+    }
+    fn computer(&self, i: usize) -> Option<Computer> {
+        self.organiser.partner(i)
+    }
+    fn remove_computer(&mut self, id: &[u8; 16]) -> bool {
+        self.organiser.remove_partner(id)
+    }
+    fn show_pairing(&mut self, on: bool) {
+        if let Some(shared) = self.organiser.shared() {
+            shared.show_pairing(on, self.organiser.random());
+        }
+    }
+    fn pairing(&self) -> Pairing {
+        self.organiser.shared().map(Shared::pairing).unwrap_or_default()
+    }
+    fn new_code(&mut self) {
+        if let Some(shared) = self.organiser.shared() {
+            shared.new_code(self.organiser.random());
+        }
+    }
+    fn syncing(&self) -> Option<ComputerName> {
+        self.organiser.shared()?.guest()
+    }
+    fn asked(&self) -> Option<Asked> {
+        self.organiser.shared()?.asked()
+    }
+    fn answer_computer(&mut self, number: u32, yes: bool, private: bool) {
+        if let Some(shared) = self.organiser.shared() {
+            shared.answer(number, yes, private);
+        }
+    }
+    fn sync_news(&mut self) -> Option<SyncNews> {
+        self.organiser.shared()?.take_told()
+    }
+}
 forward!(rest: Clocks {
     &city(i: usize) -> Option<City>;
     &wake(i: usize) -> Option<Wake>;

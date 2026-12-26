@@ -133,7 +133,7 @@ impl<F: NorFlash> Inner<'_, F> {
         when: Option<(i64, i64)>,
         put: &mut dyn FnMut(&Entry<'_>) -> bool,
     ) -> Shown {
-        let Ok((meta, content)) = finish(self.store.read(id, self.read)) else { return Shown::Passed };
+        let Ok((meta, content)) = self.store.read(id, self.read) else { return Shown::Passed };
         if meta.kind != kind || meta.private && !private {
             return Shown::Passed;
         }
@@ -180,9 +180,9 @@ impl<F: NorFlash> Inner<'_, F> {
 
     fn walk(&mut self, kind: Kind, private: bool, what: &str, from: usize, put: &mut dyn FnMut(&Entry<'_>) -> bool) {
         match kind {
-            Kind::CONTACT => while !matches!(self.contacts.step(&self.store), Step::Done) {},
-            Kind::TASK => self.tasks.refresh(&self.store, Filter::all(kind), Order::Due),
-            Kind::NOTE => self.notes.refresh(&self.store, Filter::all(kind), Order::Newest),
+            Kind::CONTACT => while !matches!(self.contacts.step(&self.store.look()), Step::Done) {},
+            Kind::TASK => self.tasks.refresh(&self.store.look(), Filter::all(kind), Order::Due),
+            Kind::NOTE => self.notes.refresh(&self.store.look(), Filter::all(kind), Order::Newest),
             _ => {}
         }
         let start = Walk { kind, epoch: self.store.epoch_of(kind), private, what: what.into(), from: 0, at: 0 };
@@ -213,7 +213,7 @@ impl<F: NorFlash> Inner<'_, F> {
         let mut sorted = Sorted::new(&mut found);
         let mut agenda = Agenda::days(day, 1, self.here, None);
         loop {
-            match finish(agenda.step(&mut self.store, &mut self.read[..])) {
+            match self.store.with(|st| finish(agenda.step(st, &mut self.read[..]))) {
                 Ok(Step::Item(o)) => sorted.push(o),
                 Ok(Step::More) => {}
                 Ok(Step::Done | Step::Stale) | Err(_) => break,
@@ -386,7 +386,7 @@ impl<F: NorFlash> Organiser<'_, F> {
         // An app does not get room from the owner's trash.
         s.store.fits(Room::of(class, content)).map_err(why)?;
         s.tidy = true;
-        finish(s.store.add(class, content, &mut s.writer)).map(i64::from).map_err(why)
+        s.store.add(class, content, &mut s.writer).map(i64::from).map_err(why)
     }
 
     /// Changes a record as an app wants it. What apps do not know of stays.
@@ -401,14 +401,14 @@ impl<F: NorFlash> Organiser<'_, F> {
             _ => false,
         };
         let done = (|| {
-            let (meta, content) = finish(s.store.read(id, s.read))?;
+            let (meta, content) = s.store.read(id, s.read)?;
             if meta.kind != kind || meta.private && !private {
                 return Err(Error::NotFound);
             }
             let len = content.len();
             let len = s.rewrite(len, e, happens)?;
             let new = s.write.get(..len).unwrap_or(&[]);
-            finish(s.store.put(id, class_of(&meta), new, &mut s.writer))
+            s.store.put(id, class_of(&meta), new, &mut s.writer)
         })();
         s.tidy = true;
         // Whoever has it open reads it again.
@@ -421,7 +421,7 @@ impl<F: NorFlash> Organiser<'_, F> {
         let s = self.0.get_mut();
         s.settle();
         let id = u32::try_from(id).map_err(|_| why(Error::NotFound))?;
-        let meta = finish(s.store.meta(id)).map_err(why)?;
+        let meta = s.store.meta(id).map_err(why)?;
         let locked = meta.private && (!private || s.store.is_locked());
         if meta.kind != kind_of(kind) || meta.deleted || meta.trashed.is_some() || locked {
             return Err(why(Error::NotFound));
@@ -454,12 +454,12 @@ impl<F: NorFlash> Organiser<'_, F> {
         write: impl FnOnce(&[u8], &mut [u8]) -> Option<usize>,
     ) -> Option<u32> {
         let s = self.0.get_mut();
-        let (_, old) = finish(s.store.read(from, s.read)).ok()?;
+        let (_, old) = s.store.read(from, s.read).ok()?;
         let len = write(old, &mut s.write[..])?;
         let (class, content) = (Class::new(RUNE), s.write.get(..len)?);
         let done = match to {
-            0 => finish(s.store.add(class, content, &mut s.writer)),
-            id => finish(s.store.put(id, class, content, &mut s.writer)).map(|()| id),
+            0 => s.store.add(class, content, &mut s.writer),
+            id => s.store.put(id, class, content, &mut s.writer).map(|()| id),
         };
         s.note(done)
     }
@@ -474,31 +474,31 @@ impl<F: NorFlash> Organiser<'_, F> {
     /// Into the trash, together with all that belongs to it.
     pub(crate) fn trash_of_rune(&mut self, id: u32, others: &[u32]) -> bool {
         let s = self.0.get_mut();
-        let done = finish(s.store.trash(id, others, &mut s.writer));
+        let done = s.store.trash(id, others, &mut s.writer);
         s.note(done).is_some()
     }
 
     pub(crate) fn restore_of_rune(&mut self, id: u32) -> bool {
         let s = self.0.get_mut();
-        let done = finish(s.store.restore(id, &mut s.writer));
+        let done = s.store.restore(id, &mut s.writer);
         s.note(done).is_some()
     }
 
     /// For good.
     pub(crate) fn delete_of_rune(&mut self, id: u32) {
         let s = self.0.get_mut();
-        let done = finish(s.store.delete(id, &mut s.writer));
+        let done = s.store.delete(id, &mut s.writer);
         s.note(done);
     }
 
     pub(crate) fn is_program(&self, id: u32) -> bool {
-        finish(self.0.borrow_mut().store.meta(id)).is_ok_and(|m| m.kind == RUNE)
+        self.0.borrow_mut().store.meta(id).is_ok_and(|m| m.kind == RUNE)
     }
 
     /// Whether there is, or was, no record of this id that could come back.
     pub(crate) fn is_gone(&self, id: u32) -> bool {
         let s = &mut *self.0.borrow_mut();
-        match finish(s.store.meta(id)) {
+        match s.store.meta(id) {
             Ok(m) => m.deleted,
             Err(e) => e == Error::NotFound,
         }

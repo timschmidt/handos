@@ -6,6 +6,7 @@
 //! [`Fake`](hand_apps::fake::Fake) is for pictures: it has invented data.
 //! [`Bare`] is for the device, and has nowhere to keep any.
 
+use hand_apps::Id;
 use hand_apps::services::*;
 use hand_apps::strings::Strings;
 use hand_apps::zones;
@@ -146,6 +147,30 @@ impl Device for Bare {
             Part::Card => false,
         }
     }
+    /// What the firmware does not do yet. Whoever builds something takes it
+    /// out here, and its row or button is there.
+    fn built(&self, f: Feature) -> bool {
+        match f {
+            // Only a model with sound can make one.
+            Feature::Request(Request::TrySound)
+            | Feature::Pref(Pref::MessageSound | Pref::AlarmSound | Pref::Speech | Pref::SpeechRate) => self.audio,
+            Feature::Planned | Feature::Request(_) | Feature::Usb | Feature::Flag(Flag::Saver) => false,
+            Feature::Act(a) => matches!(a, Action::Clean | Action::Restart | Action::Install),
+            Feature::Pref(p) => !matches!(
+                p,
+                Pref::LightTime
+                    | Pref::Movement
+                    | Pref::RowSize
+                    | Pref::Vibrate
+                    | Pref::KeyLight
+                    | Pref::LookForUpdates
+                    | Pref::EarlyVersions
+            ),
+            // Nothing records yet, and nothing carries a connection.
+            Feature::App(first) => !matches!(first, Id::Recorder | Id::Hosts),
+            Feature::Flag(_) => true,
+        }
+    }
     fn flag(&self, f: Flag) -> bool {
         self.flags[f as usize]
     }
@@ -178,7 +203,7 @@ impl Device for Bare {
                 }
                 if out.is_empty() { w.off.into() } else { out }
             }
-            1 => self.chosen(&w.display[3], Pref::Movement),
+            1 if self.flag(Flag::Night) => w.night.into(),
             2 if self.flag(Flag::Silent) => w.silent_on.into(),
             2 if self.audio => text!("{} {} %", w.volume, self.volume),
             4 if self.battery.is_known() && self.on_usb() => text!("{} %, {}", self.battery.percent, w.on_usb),
@@ -186,8 +211,6 @@ impl Device for Bare {
             7 if !self.knows_time => w.not_set.into(),
             7 => self.chosen(&w.time[0], Pref::TimeFrom),
             8 => w.language[0].options.first().map_or(Str::new(), |o| (*o).into()),
-            9 => self.chosen(&w.display[4], Pref::RowSize),
-            10 => w.not_there.into(),
             11 => text!("{} {}", w.home, self.version),
             _ => Str::new(),
         }

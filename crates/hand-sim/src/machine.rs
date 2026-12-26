@@ -12,6 +12,7 @@ use crate::net::Fetcher;
 use crate::pty::Shell;
 use crate::rune::Engine;
 use crate::ssh::Carrier;
+use crate::sync::Dock;
 use crate::village::HERE;
 use hand_apps::fake::Fake;
 use hand_apps::fake::rune::Far;
@@ -195,6 +196,8 @@ pub struct Helpers {
     ssh: Option<Carrier>,
     /// Downloads, if they are wanted.
     net: Option<Fetcher>,
+    /// The sync, if it is wanted.
+    pub dock: Option<Dock>,
     /// The picture that says "One moment…" was drawn.
     moment: bool,
     /// Plays the part of Rune while there is no real one.
@@ -575,6 +578,9 @@ impl Machine for Real {
         if h.net.as_mut().is_some_and(|n| n.carry(self, h.card.as_mut())) {
             return Work::Changed;
         }
+        if h.dock.as_mut().is_some_and(Dock::carry) {
+            return Work::Changed;
+        }
         if let Some(job) = self.map.next_job() {
             let done = block_on(h.painter.run(&mut h.maps.with(h.card.as_mut()), job));
             return if self.map.deliver(&done) { Work::Changed } else { Work::More };
@@ -630,6 +636,19 @@ const INSIDE: [(&str, u64); 6] = [
 /// # Errors
 /// A sentence about what is wrong with one of the stores.
 pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> {
+    build(disk, maps, None)
+}
+
+/// The same with the sync, on this port of the PC or for 0 on any that is
+/// free: see [`Dock::address`].
+///
+/// # Errors
+/// A sentence about what is wrong with one of the stores, or with the port.
+pub fn start_with_sync(disk: Disk, maps: Vec<Vec<u8>>, port: u16) -> Result<(Real, Helpers), String> {
+    build(disk, maps, Some(port))
+}
+
+fn build(disk: Disk, maps: Vec<Vec<u8>>, port: Option<u16>) -> Result<(Real, Helpers), String> {
     let bad = |e: Error| format!("the store cannot be used: {e:?}");
     let memory = keep(Full::new)?;
     let words = &hand_apps::strings::EN;
@@ -641,6 +660,12 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
         Organiser::format(&mut first, &mut work).map_err(bad)?;
     }
     let (mut organiser, _) = Organiser::mount(disk.store, memory, random, words).map_err(bad)?;
+    let mut dock = None;
+    if let Some(port) = port {
+        let (shared, session) = organiser.share(Box::leak(Box::new(None)));
+        organiser = shared;
+        dock = Some(Dock::new(port, session).map_err(|e| format!("port {port}: {e}"))?);
+    }
     let mut rest = Fake::new();
     rest.started = 100;
     let memory = keep(hand_system::rune::Memory::new)?;
@@ -675,6 +700,7 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
         shell: None,
         ssh: None,
         net: None,
+        dock,
         moment: false,
         invented: Some(invented),
     };

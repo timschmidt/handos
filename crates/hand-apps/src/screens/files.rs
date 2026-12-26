@@ -47,7 +47,11 @@ impl Files {
                 if cx.sys.has(Part::Music) && cx.sys.play_file(i) {
                     return Nav::Go(Id::Music, 0);
                 }
-                cx.toast(if cx.sys.has(Part::Audio) { cx.s.not_from_inside } else { cx.s.not_yet });
+                cx.toast(match (cx.sys.has(Part::Audio), cx.sys.has(Part::Music) || !cx.sys.on_card()) {
+                    (false, _) => cx.s.no_sound,
+                    (_, true) => cx.s.not_from_inside,
+                    (_, false) => cx.s.no_player,
+                });
                 Nav::Stay
             }
             () => {
@@ -124,7 +128,10 @@ impl Screen for Files {
 
     fn menu(&self, cx: &Cx<'_>, m: &mut hand_ui::Menu) {
         let s = cx.s;
-        m.item(s.open, 'O', 0).item(s.send_by_mesh, 'S', 1);
+        m.item(s.open, 'O', 0);
+        if cx.planned() {
+            m.item(s.send_by_mesh, 'S', 1);
+        }
         // Files outside the system's own store only.
         m.item(s.delete, 'T', 2);
         if !cx.sys.on_card() {
@@ -140,7 +147,6 @@ impl Screen for Files {
                 cx.sys.trash_file(i);
                 cx.toast_undo(cx.s.file_deleted, 0);
             }
-            Message::Command(_) => cx.toast(cx.s.not_yet),
             Message::Undo(_) => cx.sys.restore_file(),
             Message::Chosen(i) => {
                 cx.sys.use_card(i == 0);

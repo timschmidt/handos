@@ -8,6 +8,7 @@ mod media;
 mod nav;
 mod pim;
 pub mod rune;
+mod sync;
 mod tools;
 mod vault;
 
@@ -39,6 +40,8 @@ pub struct Fake {
     pub plugged: bool,
     pub modem: bool,
     pub card: bool,
+    /// Only what is built, as on a device; the pictures show all of it.
+    pub bare: bool,
     pub wifi: bool,
     pub bluetooth: bool,
     pub mesh: bool,
@@ -55,6 +58,8 @@ pub struct Fake {
     pub alarm: DateTime,
     /// The network in use, and the password it was joined with.
     pub joined: (usize, Str<64>),
+    /// Networks that were deleted.
+    pub forgotten: [bool; 5],
     pub snoozed: u16,
     /// What was typed into the terminal's last line.
     pub typed: Str<96>,
@@ -77,6 +82,7 @@ pub struct Fake {
     pub vault: vault::Safe,
     pub nav: nav::Nav,
     pub rune: rune::Rune,
+    pub sync: sync::Sync,
 }
 
 /// Title and text, day of December and minute, category, private.
@@ -129,7 +135,7 @@ const CONSOLE: [&str; 18] = [
 const HISTORY: [u8; 25] =
     [38, 34, 30, 28, 27, 26, 24, 22, 40, 62, 84, 98, 97, 95, 94, 93, 90, 88, 86, 85, 84, 82, 78, 74, 72];
 
-const PAGES: [&str; 12] = [
+const PAGES: [&str; 13] = [
     "",
     "30 fps, normal",
     "",
@@ -142,6 +148,7 @@ const PAGES: [&str; 12] = [
     "Normal text",
     "Up to date",
     "HandOS 0.1.0",
+    "2 paired",
 ];
 
 impl Default for Fake {
@@ -221,6 +228,7 @@ impl Fake {
             plugged: false,
             modem: false,
             card: true,
+            bare: false,
             wifi: true,
             bluetooth: false,
             mesh: true,
@@ -233,6 +241,7 @@ impl Fake {
             action: None,
             alarm: DateTime { year: 2026, month: 12, day: 26, weekday: 5, hour: 7, minute: 0 },
             joined: (0, Str::new()),
+            forgotten: [false; 5],
             snoozed: 0,
             typed: Str::new(),
             link: Link::Open,
@@ -251,6 +260,7 @@ impl Fake {
             vault: vault::Safe::new(),
             nav: nav::Nav::new(),
             rune: rune::Rune::new(),
+            sync: sync::Sync::new(),
         }
     }
 
@@ -290,6 +300,9 @@ impl Device for Fake {
     }
     fn started(&self) -> u8 {
         self.started
+    }
+    fn built(&self, _: Feature) -> bool {
+        !self.bare
     }
     fn has(&self, p: Part) -> bool {
         match p {
@@ -354,7 +367,7 @@ impl Power for Fake {
 
 impl Radios for Fake {
     fn radio(&self, r: Radio) -> RadioState {
-        let (name, on) = (NETWORKS[self.joined.0.min(4)].0, !self.flag(Flag::Aeroplane));
+        let (name, on) = (NETWORKS.get(self.joined.0).map_or("On", |n| n.0), !self.flag(Flag::Aeroplane));
         let (on, short, detail, share) = match r {
             Radio::Wifi => (on && self.wifi, name, text!("{name} · 192.168.4.23"), 31),
             Radio::Bluetooth => (on && self.bluetooth, "On", "On".into(), 0),
@@ -388,11 +401,22 @@ impl Radios for Fake {
     fn network(&self, i: usize) -> Option<Network> {
         let (name, state, bars, locked) = *NETWORKS.get(i)?;
         let connected = i == self.joined.0;
-        let state = if connected { "Connected" } else { state };
-        Some(Network { name: name.into(), state: state.into(), bars, locked, connected, saved: state == "Saved" })
+        let saved = connected || state == "Saved" && !self.forgotten[i];
+        let state = match state {
+            _ if connected => "Connected",
+            "Saved" if !saved => "WPA2",
+            state => state,
+        };
+        Some(Network { name: name.into(), state: state.into(), bars, locked, connected, saved })
     }
     fn join(&mut self, i: usize, password: &str) {
         self.joined = (i, password.into());
+    }
+    fn forget(&mut self, i: usize) {
+        self.forgotten[i] = true;
+        if self.joined.0 == i {
+            self.joined = (usize::MAX, Str::new());
+        }
     }
 }
 

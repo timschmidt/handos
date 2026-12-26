@@ -84,8 +84,8 @@ impl Screen for Find {
         }
         let mut bar = ui.bar();
         open |= bar.left(s.open) && count > 0;
-        if bar.pop(s.all_apps) {
-            cx.toast(s.not_yet);
+        if cx.planned() {
+            _ = bar.pop(s.all_apps);
         }
         // A finger moving down puts the results back: nothing to scroll yet.
         if let Some(Gesture::Drop { swipe: Some(Dir::Right), .. }) = ui.gesture(CONTENT) {
@@ -96,10 +96,7 @@ impl Screen for Find {
             Some(Some(h)) if open => match h.kind {
                 Kind::App => match launcher::screen(h.id as usize) {
                     Some((id, arg)) => Nav::Go(id, arg),
-                    None => {
-                        cx.toast(cx.s.not_yet);
-                        Nav::Stay
-                    }
+                    None => Nav::Stay,
                 },
                 Kind::Event => Nav::Go(Id::EventEdit, h.id),
                 Kind::Task => Nav::Go(Id::TaskEdit, h.id),

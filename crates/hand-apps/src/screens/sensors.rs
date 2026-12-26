@@ -85,8 +85,8 @@ impl Screen for Sensors {
         if bar.left(hand_ui::Button::new(s.hold).on(held)) {
             cx.sys.hold_sensors(!held);
         }
-        if bar.left(s.level) | bar.right(s.test) {
-            cx.toast(s.not_yet);
+        if cx.planned() {
+            _ = bar.left(s.level) | bar.right(s.test);
         }
         Nav::Stay
     }

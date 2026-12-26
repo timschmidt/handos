@@ -7,7 +7,9 @@
 
 use crate::fake::Fake;
 use crate::screen::Notice;
-use crate::services::{Collection, Delivery, Maps, Moment, Pref, SentTime, System, Trip};
+use crate::services::{
+    Change, Changes, Collection, Delivery, Maps, Moment, Pairing, Pref, SentTime, SyncNews, System, Trip,
+};
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, Switch, WORDS};
 
@@ -25,7 +27,7 @@ const LUNCH: u32 = 9;
 type Scene = fn(&mut Stage);
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 136] = [
+pub static SCENES: [(&str, Scene); 144] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -106,7 +108,7 @@ pub static SCENES: [(&str, Scene); 136] = [
         s.shell.notify(&mut s.sys, Notice::Alarm, s.now);
     }),
     ("19-no-card", |s| {
-        s.sys.card = false;
+        (s.sys.card, s.sys.gps) = (false, true);
         s.open(Id::Maps, 0);
     }),
     ("20-calendar-day", |s| {
@@ -255,6 +257,27 @@ pub static SCENES: [(&str, Scene); 136] = [
     ("63-vault", |s| s.vault(0)),
     ("63b-logins", |s| s.vault(1)),
     ("63c-keys", |s| s.vault(2)),
+    ("64-sync", |s| s.computer_asks(false, Some(&[(3, 1, 0), (0, 2, 0), (4, 0, 1), (1, 1, 0)]))),
+    ("64b-computers", |s| {
+        s.sys.vault.open = [true; 3];
+        s.open(Id::Computers, 0);
+    }),
+    ("64c-pair", |s| s.pairs()),
+    ("64d-code-used", |s| {
+        s.pairs();
+        s.sys.sync.page = Pairing::Used;
+        s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+    }),
+    ("64e-connect", |s| s.computer_asks(false, None)),
+    ("64f-restore", |s| s.computer_asks(true, None)),
+    ("64g-warnings", |s| {
+        s.computer_asks(true, Some(&[(12, 31, 4), (0, 7, 2), (3, 0, 9), (5, 18, 1), (1, 0, 0)]));
+    }),
+    ("64h-broke-off", |s| {
+        s.computer_comes();
+        s.sys.sync.news = Some(SyncNews::BrokeOff("workbench".into()));
+        s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+    }),
     ("65-sensors", |s| {
         s.touch_mode();
         s.open(Id::Sensors, 0);
@@ -543,6 +566,36 @@ impl Stage {
         scene(self);
         self.settle();
         true
+    }
+
+    fn pairs(&mut self) {
+        self.sys.vault.open = [true; 3];
+        self.open(Id::Pair, 0);
+    }
+
+    fn computer_comes(&mut self) {
+        self.home();
+        self.touch_mode();
+        self.sys.battery.charging = true;
+        self.sys.vault.open = [true; 3];
+    }
+
+    /// Something from the first computer: new, changed and deleted entries of
+    /// each kind, or the question before that.
+    fn computer_asks(&mut self, restore: bool, kinds: Option<&[(u32, u32, u32)]>) {
+        self.computer_comes();
+        let changes = kinds.map(|k| {
+            let mut c = Changes { keeps_old: !restore, sent: if restore { 0 } else { 9 }, ..Changes::default() };
+            for (to, &(new, changed, deleted)) in c.kinds.iter_mut().zip(k) {
+                *to = Change { new, changed, deleted, made_public: 0 };
+            }
+            if restore {
+                (c.kinds[0].made_public, c.kinds[3].made_public) = (1, 2);
+            }
+            c
+        });
+        self.sys.sync.ask(restore, changes);
+        self.shell.notify(&mut self.sys, Notice::Changed, self.now);
     }
 
     /// Takes entry `i` of the choice at the right of the command bar, which

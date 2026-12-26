@@ -161,9 +161,11 @@ impl Screen for Projects {
             .item(s.versions, 'H', command::VERSIONS)
             .item(s.add_to_launcher, 'P', command::ADD)
             .item(s.console, 'K', command::CONSOLE)
-            .group()
-            .item(s.send, 'S', command::SEND)
-            .item(s.delete, 'T', command::DELETE);
+            .group();
+        if cx.planned() {
+            m.item(s.send, 'S', command::SEND);
+        }
+        m.item(s.delete, 'T', command::DELETE);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
@@ -182,7 +184,6 @@ impl Screen for Projects {
                 cx.sys.trash_program(id);
                 cx.toast_undo(cx.s.program_deleted, id);
             }
-            Message::Command(_) => cx.toast(cx.s.not_yet),
             Message::Undo(_) => cx.sys.restore_program(),
             Message::Notice(Notice::Changed) if self.started != 0 => {
                 if let Some(nav) = follow(cx, self.started) {

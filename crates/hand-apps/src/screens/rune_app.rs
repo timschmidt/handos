@@ -479,8 +479,8 @@ impl Screen for AppPage {
         if bar.left(s.edit) {
             nav = Nav::Go(Id::Code, self.id);
         }
-        if bar.left(s.send_to) {
-            cx.toast(s.not_yet);
+        if cx.planned() {
+            _ = bar.left(s.send_to);
         }
         if bar.right(s.remove) {
             cx.sys.trash_program(self.id);

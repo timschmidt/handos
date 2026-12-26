@@ -14,7 +14,7 @@ use hand_ui::{
 /// Plays a recording, where it can be paused and wound.
 fn play_take(cx: &mut Cx<'_>, i: usize) -> Nav {
     if !cx.sys.has(Part::Music) {
-        cx.toast(cx.s.not_yet);
+        cx.toast(if cx.sys.has(Part::Audio) { cx.s.no_player } else { cx.s.no_sound });
         return Nav::Stay;
     }
     if cx.sys.play_take(i) {
@@ -118,8 +118,8 @@ impl Screen for Recorder {
             }
         }
         let play = (bar.left(Button::only(&icons::PLAY)) && count > 0) || matches!(event, Some(ListEvent::Open(_)));
-        if bar.right(Button::new(s.send).icon(&icons::SHARE)) {
-            cx.toast(s.not_yet);
+        if cx.planned() {
+            _ = bar.right(Button::new(s.send).icon(&icons::SHARE));
         }
         if play { play_take(cx, self.list.sel()) } else { Nav::Stay }
     }

@@ -36,8 +36,8 @@ impl Phone {
         }
         let mut bar = ui.bar();
         let call = bar.left(Button::new(s.call).icon(&icons::CALL).on(true).width(90));
-        if bar.left(s.sms) {
-            cx.toast(s.not_yet);
+        if cx.planned() {
+            _ = bar.left(s.sms);
         }
         let erase = bar.right(Button::only(&icons::ERASE));
         if (erase || (!self.number.is_empty() && ui.key(Key::Backspace))) && !self.number.is_empty() {
@@ -64,8 +64,8 @@ impl Phone {
         });
         let mut bar = ui.bar();
         let call = bar.left(Button::new(s.call).icon(&icons::CALL)) || matches!(open, Some(ListEvent::Open(_)));
-        if bar.left(s.sms) {
-            cx.toast(s.not_yet);
+        if cx.planned() {
+            _ = bar.left(s.sms);
         }
         match cx.sys.past_call(self.list.sel()) {
             Some(p) if call => {

@@ -1,7 +1,7 @@
 //! `04-quick-panel`: radios, light and volume, one gesture from anywhere.
 
 use crate::screen::{Cx, Nav, Screen};
-use crate::services::{Action, Flag, Level, Part, Radio};
+use crate::services::{Action, Feature, Flag, Level, Part, Radio};
 use hand_ui::font::{SMALL, UI};
 use hand_ui::{BAR_TOP, Button, CONTENT, Dir, Image, Ink, Key, Rect, SCREEN, Str, Ui, icons};
 
@@ -93,7 +93,7 @@ impl QuickPanel {
             cx.sys.act(Action::Clean);
             nav = Nav::Back;
         }
-        if ui.button(Rect::new(162, y + 7, 72, 26), s.sleep) {
+        if cx.sys.built(Feature::Act(Action::Sleep)) && ui.button(Rect::new(162, y + 7, 72, 26), s.sleep) {
             cx.sys.act(Action::Sleep);
             cx.lock();
         }

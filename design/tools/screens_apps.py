@@ -10,6 +10,7 @@ from screens_system import screen
 from ui import act
 
 PIM, COM, NAV, TOOL, MED = "Organiser", "Communication", "Maps", "Tools", "Media"
+SETTINGS = "Settings pages"
 
 
 # -- Organiser -----------------------------------------------------------------
@@ -783,27 +784,105 @@ def areas(c):
     ui.bar(c, "Update", "icon:trash", right=("New area",))
 
 
-@screen("64-sync", "Sync with a computer. Both sides list what will change before anything does; a full backup is made first.", TOOL)
+def desk(c):
+    from screens_system import launcher
+    launcher(c, None, icons=("message", "usb", "mesh", "wifi"), charging=True)
+
+
+def change_table(c, x, y, rows):
+    """What a computer is about to do: kind, new, changed, deleted."""
+    for right, head in ((102, "New"), (154, "Changed"), (204, "Deleted")):
+        c.text(x + right, y + 4, head, "smallb", align="r")
+    for i, (kind, *n) in enumerate(rows):
+        yy = y + 18 + 14 * i
+        c.text(x + 12, yy, kind)
+        for right, v in zip((102, 154, 204), n):
+            c.text(x + right, yy, str(v) if v else "–", align="r")
+    return y + 22 + 14 * len(rows)
+
+
+def warn(c, x, y, head, sub):
+    c.icon(act("alert"), x + 12, y + 5)
+    c.text(x + 36, y + 2, head, "uib")
+    c.text(x + 36, y + 16, sub, "small")
+    return y + 32
+
+
+def private_too(c, x, y):
+    ui.checkbox(c, x + 12, y + 10, False)
+    c.text(x + 36, y + 6, "Private entries too", "uib")
+    c.text(x + 36, y + 21, "If off, they stay here", "small")
+
+
+NO = ("No", {"default": True})
+
+
+@screen("64-sync", "Before a computer changes anything, the device says what. No has the focus, and is the answer after two minutes. Keys and touches of the first second do not count.", TOOL)
 def sync(c):
-    ui.title(c, "Sync", ("message", "usb", "mesh", "wifi"), charging=True)
-    c.icon(ui.app_icon("sync"), 8, 32)
-    c.text(50, 35, "With “workbench”", "uib")
-    c.text(50, 52, "USB · last Wed 21:14", "small")
-    c.rect(0, 72, W, 1)
-    for i, (a, u, d, on) in enumerate((("Calendar", "3", "1", 1), ("Contacts", "0", "2", 1), ("Tasks", "4", "0", 1), ("Notes", "1", "1", 1), ("Tracks", "1", "0", 1), ("Vault", "", "", 0))):
-        y = 90 + i * 27
-        ui.checkbox(c, 8, y + 6, on)
-        c.text(30, y + 8, a)
-        if on:
-            c.text(150, y + 8, u, "ui", align="r")
-            c.text(210, y + 8, d, "ui", align="r")
-        else:
-            c.text(210, y + 9, "Never leaves", "small", align="r")
-        c.dots(8, y + 26, 224)
-    c.text(150, 79, "Send", "smallb", align="r")
-    c.text(210, 79, "Get", "smallb", align="r")
-    c.text(8, 262, "Backup kept: 7 days, 4 weeks", "small")
-    ui.bar(c, ("Sync now", {"default": True, "w": 84}), right=("Restore…",))
+    desk(c)
+    x, y, _ = ui.dialog(c, "Change entries?", "“workbench”, paired 12 Dec, wants to change:", [NO, ("Change", {})], extra=92)
+    y = change_table(c, x, y, (("Events", 3, 1, 0), ("Contacts", 0, 2, 0), ("Tasks", 4, 0, 1), ("Notes", 1, 1, 0)))
+    c.text(x + 12, y, "9 go to the computer", "small")
+
+
+@screen("64b-computers", "Computers, from Settings: who may ask for a sync, and since when. Removing one takes effect at once, also in the middle of a sync.", SETTINGS)
+def computers(c):
+    ui.title(c, "Computers", back=True)
+    ui.row(c, TOP, "workbench", "Last sync: Wed", corner="Paired 12 Dec", sel=True)
+    ui.row(c, TOP + ROW, "attic-pc", "No sync yet", corner="Paired 20 Dec")
+    c.para(8, 238, "A sync begins at the computer, with handsync. This device then asks here each time.", 224, "small", 13)
+    ui.bar(c, "Pair…", "icon:trash")
+
+
+@screen("64c-pair", "Pairing. The code holds for one try, and only while this page is open and in front.", SETTINGS)
+def pair(c):
+    ui.title(c, "Pair", back=True)
+    c.text(8, 34, "Run this at the computer:")
+    c.text(8, 54, "handsync pair PORT FOLDER", "term")
+    c.text(8, 80, "and type this code there:")
+    c.text(113, 116, "482", "num48", align="r")
+    c.text(127, 116, "913", "num48")
+    c.para(8, 200, "It holds for one try, and only while this page is open. Do not tell it to anybody else.", 224, "small", 13)
+    ui.bar(c, "Cancel")
+
+
+@screen("64d-code-used", "A try that failed uses the code up. Nobody can pair before the owner asks for another code, and Close has the focus.", SETTINGS)
+def code_used(c):
+    ui.title(c, "Pair", back=True)
+    c.icon(act("alert"), 8, 34)
+    c.text(32, 38, "The code did not fit", "uib")
+    c.para(8, 64, "Somebody has tried it, or the line was cut. The code is used up. If that was you, take a new one. If not, close this page.", 224)
+    ui.bar(c, ("Close", {"default": True}), "New code")
+
+
+@screen("64e-connect", "A paired computer wants to sync. Private entries are asked for anew each time, and the tick is off.", TOOL)
+def connect(c):
+    desk(c)
+    x, y, _ = ui.dialog(c, "Sync", "“workbench”, paired 12 Dec, wants to read events, contacts, tasks and notes.", [NO, ("Allow", {})], extra=40)
+    private_too(c, x, y)
+
+
+@screen("64f-restore", "Putting a backup back is no sync, and does not look like one.", TOOL)
+def restore(c):
+    desk(c)
+    x, y, _ = ui.dialog(c, "Restore a backup", "“workbench”, paired 12 Dec, wants to put back a backup. What was written here since may be replaced or deleted.", [NO, ("Go on", {})], "alert", extra=40)
+    private_too(c, x, y)
+
+
+@screen("64g-warnings", "What the owner may regret stands on lines of its own: entries that are private no longer, and old versions for which the trash has no room.", TOOL)
+def sync_warnings(c):
+    desk(c)
+    x, y, _ = ui.dialog(c, "Restore a backup", "“workbench”, paired 12 Dec, wants to change:", [NO, ("Restore", {})], extra=170)
+    y = change_table(c, x, y, (("Events", 12, 31, 4), ("Contacts", 0, 7, 2), ("Tasks", 3, 0, 9), ("Notes", 5, 18, 1), ("Categories", 1, 0, 0)))
+    y = warn(c, x, y, "Private no longer", "1 event, 2 notes")
+    y = warn(c, x, y, "Old versions not kept", "The trash has no room for them")
+    c.text(x + 12, y, "Nothing goes to the computer", "small")
+
+
+@screen("64h-broke-off", "The cable was pulled or the device locked after some of the changes were made. The owner reads it at the next unlocking, and it stays until OK.", TOOL)
+def broke_off(c):
+    desk(c)
+    ui.dialog(c, "Sync not finished", "“workbench” had changed some entries when it broke off. Sync again: it goes on from there. What was replaced is in the trash.", [("OK", {"default": True})], "alert")
 
 
 @screen("74-game", "Games carry over from Orpheus: 4096, Solitaire, Blocks, Bricks and Salvo, re-laid for this screen.", MED)

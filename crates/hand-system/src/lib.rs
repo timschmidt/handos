@@ -18,6 +18,7 @@
 //! | [`reader`] | `Desk` 56 KB | `Reader` 1 KB |
 //! | [`rune`] | `Memory` 494 KB, `Desk` 213 KB | |
 //! | [`games`] | `hand_games::Shelf` 5 KB | |
+//! | [`sync`] | `Memory` 35 KB | `Shared` 1 KB |
 //! | [`talk`] | `Letters` 231 KB, `Bag` 144 KB | `Talk` 19 KB |
 //! | [`bare`] | | `Bare` 2 KB |
 //!
@@ -49,6 +50,8 @@ pub mod remote;
 pub mod rune;
 mod sheet;
 pub mod ssh;
+mod stock;
+pub mod sync;
 pub mod talk;
 mod trip;
 

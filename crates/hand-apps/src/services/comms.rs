@@ -1,7 +1,7 @@
 //! Messages, the mesh and the telephone. The words are those of
 //! `hand-meshcore`'s model, so that its data only needs to be handed over.
 
-use super::Moment;
+use super::{Moment, World};
 use hand_ui::{Str, TextBuf};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -74,6 +74,8 @@ pub trait Messages {
     fn chats(&self) -> usize;
     fn chat_row(&self, i: usize) -> Option<Chat>;
     fn chat(&self, id: u32) -> Option<Chat>;
+    /// Where this person is, if they told.
+    fn whereabouts(&self, chat: u32) -> Option<World>;
     /// Message `back` before the last one.
     fn message(&self, chat: u32, back: usize) -> Option<Line>;
     /// The text being written; it waits in the chat until it is sent.

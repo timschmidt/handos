@@ -280,22 +280,29 @@ impl Maps {
         Nav::Go(Id::Track, 0)
     }
 
-    /// What there is instead of a map.
+    fn has_maps(cx: &Cx<'_>) -> bool {
+        cx.sys.has(Part::Card) && cx.sys.area(0).is_some()
+    }
+
+    /// What there is instead of a map: all maps are on the card, but the
+    /// position needs none.
     fn nothing(ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
-        let mut used = if cx.sys.has(Part::Card) {
-            ui.empty(&icons::CARD_64, s.no_maps, s.no_maps_why, None)
-        } else {
-            ui.autofocus().empty(&icons::CARD_64, s.no_card, s.no_card_why, Some(s.show_overview))
-        };
-        let mut bar = ui.bar();
-        used |= bar.left(Button::only(&icons::LOCATE));
-        used |= bar.left(Button::only(&icons::FIND));
-        let storage = bar.right(s.storage);
-        if used {
-            cx.toast(s.not_yet);
+        let card = cx.sys.has(Part::Card);
+        let (head, why) = if card { (s.no_maps, s.no_maps_why) } else { (s.no_card, s.no_card_why) };
+        let mut nav = Nav::Stay;
+        if ui.autofocus().empty(&icons::CARD_64, head, why, Some(s.my_position)) {
+            _ = find_us(cx);
+            nav = Nav::Go(Id::Gps, 0);
         }
-        if storage { Nav::Go(Id::SettingsPage, 6) } else { Nav::Stay }
+        if let Some(f) = cx.sys.fix() {
+            ui.c.text_centre(120, 262, &position(f.at), &TERM6, Ink::Black);
+        }
+        let mut bar = ui.bar();
+        if card && bar.left(Button::only(&icons::LAYERS)) {
+            nav = Nav::Go(Id::MapAreas, 0);
+        }
+        if bar.right(s.storage) { Nav::Go(Id::SettingsPage, 6) } else { nav }
     }
 }
 
@@ -312,7 +319,7 @@ impl Screen for Maps {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         ui.title(s.maps);
-        if !cx.sys.has(Part::Card) || cx.sys.area(0).is_none() {
+        if !Self::has_maps(cx) {
             return Self::nothing(ui, cx);
         }
         let area = CONTENT;
@@ -367,6 +374,13 @@ impl Screen for Maps {
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
         let s = cx.s;
+        if !Self::has_maps(cx) {
+            if cx.sys.has(Part::Card) {
+                m.item(s.saved_areas, 'A', 2);
+            }
+            m.item(s.gps, 'G', 4);
+            return;
+        }
         m.item(s.position, 'P', 0).item(s.track, 'T', 1).group();
         m.item(s.saved_areas, 'A', 2).item(s.save_area, 'S', 3).item(s.gps, 'G', 4);
     }

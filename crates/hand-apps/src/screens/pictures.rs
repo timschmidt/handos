@@ -95,8 +95,8 @@ impl Screen for Pictures {
         if bar.left(Button::only(&icons::TRASH)) {
             self.delete(cx);
         }
-        if bar.pop(s.card) {
-            cx.toast(s.not_yet);
+        if cx.planned() {
+            _ = bar.pop(s.card);
         }
         if open && count > 0 { Nav::Go(Id::Picture, self.sel as u32) } else { Nav::Stay }
     }
@@ -183,8 +183,8 @@ impl Screen for Picture {
         if bar.left(Button::only(&icons::FORWARD)) {
             by = 1;
         }
-        if bar.right(Button::new(s.send).icon(&icons::SHARE)) {
-            cx.toast(s.not_yet);
+        if cx.planned() {
+            _ = bar.right(Button::new(s.send).icon(&icons::SHARE));
         }
         self.i = self.i.saturating_add_signed(by).min(count.saturating_sub(1));
         Nav::Stay

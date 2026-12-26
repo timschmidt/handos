@@ -511,8 +511,8 @@ impl Screen for EventEdit {
         if bar.left(Button::only(&icons::TRASH)) {
             self.ask_delete(cx);
         }
-        if bar.right(Button::new(s.send).icon(&icons::SHARE)) {
-            cx.toast(s.not_yet);
+        if cx.planned() {
+            _ = bar.right(Button::new(s.send).icon(&icons::SHARE));
         }
         nav
     }

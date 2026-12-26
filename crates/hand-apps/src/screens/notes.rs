@@ -38,13 +38,15 @@ fn menu(cx: &Cx<'_>, m: &mut Menu) {
     m.item(s.new_note, 'N', command::NEW)
         .item(s.duplicate, 'D', command::DUPLICATE)
         .item(s.delete_note, 'T', command::DELETE)
-        .group()
-        .item(s.find_in_note, 'F', command::FIND)
-        .item(s.send_by_mesh, 'S', command::SEND)
-        .item(s.copy_all, 'C', command::COPY)
-        .group()
-        .item(s.category, 'K', command::CATEGORY)
-        .item(s.private, 'P', command::PRIVATE);
+        .group();
+    if cx.planned() {
+        m.item(s.find_in_note, 'F', command::FIND).item(s.send_by_mesh, 'S', command::SEND);
+    }
+    m.item(s.copy_all, 'C', command::COPY).group().item(s.category, 'K', command::CATEGORY).item(
+        s.private,
+        'P',
+        command::PRIVATE,
+    );
 }
 
 /// Does what the commands say to the note `id`.
@@ -96,7 +98,6 @@ fn act(cx: &mut Cx<'_>, id: Option<u32>, title: &str, m: Message) -> Nav {
                 return if locked { Nav::Go(Id::Pin, what::NOTES) } else { Nav::Go(Id::LockSetup, 0) };
             }
         }
-        (Message::Command(_), _) => cx.toast(s.not_yet),
         _ => {}
     }
     Nav::Stay
@@ -211,12 +212,11 @@ impl Screen for NoteEdit {
         if bar.left(cx.s.done) {
             return Nav::Back;
         }
-        let find = bar.left(Button::only(&icons::FIND));
+        if cx.planned() {
+            _ = bar.left(Button::only(&icons::FIND));
+        }
         if bar.pop(&category_name(cx, Record::Note, category, cx.s.none)) {
             choose_category(cx, Record::Note, CATEGORY, cx.s.none, category);
-        }
-        if find {
-            cx.toast(cx.s.not_yet);
         }
         Nav::Stay
     }

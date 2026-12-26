@@ -11,6 +11,7 @@ mod media;
 mod nav;
 mod pim;
 mod programs;
+mod sync;
 mod tools;
 mod vault;
 
@@ -20,6 +21,7 @@ pub use media::*;
 pub use nav::*;
 pub use pim::*;
 pub use programs::*;
+pub use sync::*;
 pub use tools::*;
 pub use vault::*;
 
@@ -130,6 +132,23 @@ pub enum Part {
     Music,
 }
 
+/// What a device may not be able to do yet, although there is a place for it.
+/// A row or a button that would do nothing is left out.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Feature {
+    /// Buttons that nothing stands behind on any device: only the pictures of
+    /// the design show them.
+    Planned,
+    Act(Action),
+    Request(Request),
+    Pref(Pref),
+    Flag(Flag),
+    /// The choice of what the USB port does.
+    Usb,
+    /// The app that begins with this screen.
+    App(crate::Id),
+}
+
 /// Something that is on or off.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Flag {
@@ -181,6 +200,10 @@ pub trait Device {
     /// Start-up progress in percent.
     fn started(&self) -> u8;
     fn has(&self, p: Part) -> bool;
+    /// Whether anything happens when this is used.
+    fn built(&self, _: Feature) -> bool {
+        true
+    }
     fn flag(&self, f: Flag) -> bool;
     fn set_flag(&mut self, f: Flag, on: bool);
     fn level(&self, l: Level) -> i32;
@@ -266,6 +289,8 @@ pub trait Radios {
     fn networks(&self) -> usize;
     fn network(&self, i: usize) -> Option<Network>;
     fn join(&mut self, i: usize, password: &str);
+    /// Leaves this network and deletes its password.
+    fn forget(&mut self, _i: usize) {}
 }
 
 /// What the list of notes shows.
@@ -470,6 +495,7 @@ pub trait System:
     + Pictures
     + Maps
     + Programs
+    + Computers
 {
 }
 impl<
@@ -499,7 +525,8 @@ impl<
         + Books
         + Pictures
         + Maps
-        + Programs,
+        + Programs
+        + Computers,
 > System for T
 {
 }

@@ -13,6 +13,7 @@ pub mod pty;
 pub mod rune;
 pub mod script;
 pub mod ssh;
+pub mod sync;
 pub mod village;
 
 use hand_ui::WORDS;
