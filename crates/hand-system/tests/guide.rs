@@ -310,6 +310,8 @@ fn what_is_not_built_is_in_the_list() {
     device.audio = true;
     // Those of the keys; the screen has none.
     device.lights = true;
+    // It has its program, which comes with the Rune image.
+    device.motion.works = true;
     let mut names = vec![
         (Feature::App(Id::Recorder), EN.recorder),
         (Feature::App(Id::Hosts), EN.apps[8]),

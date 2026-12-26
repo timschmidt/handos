@@ -87,7 +87,7 @@ Hold `sym`, or swipe down from the title bar. It has the radios, **Night** for w
 
 ## In the dark
 
-The screen has no light of its own; read it by a lamp like paper. The keys can shine. **Settings**, **Keys & touch**, **Keyboard light** has three choices: **Never**, **Always**, and **With screen**, which means with the first key or finger, and off again after a while. **Settings**, **Display**, **Light stays on** says how long.
+The screen has no light of its own; read it by a lamp like paper. The keys can shine. **Settings**, **Keys & touch**, **Keyboard light** has three choices: **Never**, **Always**, and **With screen**, which means with the first key or finger, and off again after a while. **Settings**, **Display**, **Light stays on** says how long. With **Light on pick-up**, under **Settings**, **Keys & touch**, they also shine when you take the device in your hand; that is off at first, and it is there only while the motion sensor works.
 
 ## The power menu
 
