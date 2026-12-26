@@ -292,7 +292,7 @@ fn a_shell_answers_and_its_end_is_told() {
     };
     script::run(&mut s, "open hosts; key enter; wait 200", 1).unwrap();
     assert_eq!(s.stage.shell.screen(), Id::Terminal);
-    s.stage.type_text("PS1=; echo $((6*7)); stty size");
+    s.stage.type_text("PS1='> '; echo $((6*7)); stty size");
     s.stage.keys(&[Key::Enter]);
     until(&mut s, "42");
     until(&mut s, "21 40");
@@ -302,11 +302,15 @@ fn a_shell_answers_and_its_end_is_told() {
     s.stage.type_text("stty size");
     s.stage.keys(&[Key::Enter]);
     until(&mut s, "28 80");
-    // Ctrl-C stops what runs.
+    // Ctrl-C stops what runs. The shell throws away what it has read by then,
+    // so the next line has to wait for its prompt, as anybody would.
+    until(&mut s, ">");
     s.stage.type_text("sleep 1000");
+    until(&mut s, "> sleep 1000");
     s.stage.keys(&[Key::Enter]);
     s.wait(300);
     s.stage.keys(&[Key::Ctrl('c')]);
+    until(&mut s, ">");
     s.stage.type_text("echo back");
     s.stage.keys(&[Key::Enter]);
     until(&mut s, "back");
