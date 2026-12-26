@@ -73,7 +73,10 @@ impl fmt::Display for Trouble {
                 Error::Ended(Reason::Refused) => "Refused on the device. Nothing was changed.",
                 Error::Ended(Reason::Busy) => "The device is busy. Try again in a moment.",
                 Error::Ended(Reason::TooMany) => "The device has four computers already. Remove one there first.",
-                Error::Ended(Reason::Version) => "The device speaks another version. Update it, or handsync.",
+                Error::Ended(Reason::Version) => {
+                    "The device and this tool are of different versions. Update the older one of them; until then \
+                     nothing is changed."
+                }
                 Error::Ended(Reason::Store) => "The device reports an error of its memory.",
                 Error::Ended(Reason::NotAllowed) => "The device refused a change that was not agreed to.",
                 Error::Ended(Reason::Full) => {

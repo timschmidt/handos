@@ -114,6 +114,9 @@ pub async fn trash_event<F: NorFlash>(
 /// occurrences that went along, a changed occurrence into its place, if its
 /// repeating event is still there. If that day has another version by now, it
 /// comes back as an event of its own. A private event needs the key.
+///
+/// An old version of a repeating event comes back beside the present one. The
+/// changed days belong to that, so the old version has none of its own on them.
 pub async fn restore_event<F: NorFlash>(
     store: &mut Store<'_, F>,
     id: u32,

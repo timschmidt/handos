@@ -1939,3 +1939,388 @@ fn a_full_device_says_what_helps() {
     let text = Trouble::Device(Error::Full { missing, trash: 0 }).to_string();
     assert!(text.contains("7 records") && !text.contains("KB"), "{text}");
 }
+
+#[test]
+fn another_version_says_what_helps() {
+    let text = Trouble::Device(Error::Ended(hand_sync::Reason::Version)).to_string();
+    assert!(text.contains("device and this tool are of different versions"), "{text}");
+}
+
+/// A device, its folder and a state, to be cut again and again.
+struct Start {
+    flash: crate::flash::Flash,
+    env: TestEnv,
+    key: Key,
+    dir: Scratch,
+}
+
+impl Start {
+    fn new(d: Device, key: Key, dir: Scratch) -> Self {
+        Start { flash: d.store.flash().clone(), env: d.env.clone(), key, dir }
+    }
+
+    /// One sync whose cable is cut at each frame in turn, and one that is not
+    /// cut. `f` gets the device as it is then, and whether the sync was cut.
+    fn cut(&self, consent: hand_sync::Consent, mut f: impl FnMut(&mut Device, &Place, bool)) {
+        let to = Scratch::new("cut-start");
+        let mut frame = 0;
+        loop {
+            let mut frames = 0;
+            for last in [Last::Lost, Last::Arrives] {
+                copy_tree(&self.dir, &to);
+                let mut arena = small();
+                let mut d = Device::start(self.flash.clone(), arena.memory(), self.env.clone());
+                d.consent = consent;
+                let mut cable = Cable::new(1 << 16);
+                if frame > 0 {
+                    cable = cable.cut_at(frame, last);
+                }
+                let p = place(&to);
+                let r = over(&cable, &mut d, &self.key, &p, Options::default(), 1).0;
+                assert!(frame > 0 || r.is_ok());
+                frames = cable.frames();
+                f(&mut d, &p, r.is_err());
+            }
+            if frame > 0 && frames < frame {
+                assert!(frame > 10, "{frame}");
+                return;
+            }
+            frame += 1;
+        }
+    }
+}
+
+/// What the sync that broke off had begun, while the device hides something
+/// private: what has not arrived is sent again, and what has arrived is not
+/// there twice, also if the owner has closed it since.
+#[test]
+fn begun_while_something_is_hidden() {
+    let (mut arena, dir) = (small(), Scratch::new("begun"));
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    run(d.store.add(private(Kind::NOTE), &note("Secret\nx"), &mut d.env)).unwrap();
+    let key = paired(&mut d, &mut Random(3));
+    let p = place(&dir);
+    std::fs::write(p.folder.join("Calendar.ics"), ics(&[("a@x", "Market"), ("b@x", "Opera")])).unwrap();
+    std::fs::create_dir_all(p.folder.join("Notes")).unwrap();
+    std::fs::write(p.folder.join("Notes/Soup.md"), "Soup\nwater").unwrap();
+    let start = Start::new(d, key.clone(), dir);
+    let new = ["Market", "Opera", "Soup"];
+    let once = |d: &mut Device, p: &Place, soups: usize| {
+        let on_device = titles(d);
+        let files: String = tree(&p.folder).into_values().collect();
+        for (t, n) in new.into_iter().zip([1, 1, soups]) {
+            assert_eq!(on_device.iter().filter(|x| x.starts_with(t)).count(), n, "{t} {on_device:?}");
+            assert_eq!(files.matches(t).count(), n, "{t}: {files}");
+        }
+    };
+    let (mut sent_again, mut found_closed) = (0, 0);
+    for (close, change) in [(false, false), (true, false), (true, true)] {
+        start.cut(hand_sync::Consent::WithoutPrivate, |d, p, cut| {
+            let before = titles(d).len();
+            let mut closed = Vec::new();
+            for (id, (class, content)) in records(d) {
+                if close && !class.private && class.kind != Kind::SYSTEM {
+                    run(d.store.put(id, Class { private: true, ..class }, &content, &mut d.env)).unwrap();
+                    closed.push(id);
+                }
+            }
+            if change {
+                alter(p, "Notes/Soup.md", "water", "wine");
+            }
+            let r = go(d, &key, p);
+            sent_again += usize::from(cut && before < 4 && !close);
+            found_closed += usize::from(r.again);
+            assert!(close || !r.again);
+            // It was told to run again, and that is all.
+            let r = go(d, &key, p);
+            assert!(!r.again, "{:?}", r.lines);
+            once(d, p, 1);
+            assert!(closed.iter().all(|id| records(d)[id].0.private));
+            quiet(d, &key, p);
+            // What is hidden comes with the next sync that may have it.
+            d.consent = hand_sync::Consent::WithPrivate;
+            let r = go(d, &key, p);
+            // Closed there and changed here: nobody remembers what it was.
+            let both = what(&r, What::Both);
+            assert!(!r.again && (both.is_empty() || (change && both == ["Soup"])), "{:?}", r.lines);
+            once(d, p, 1 + both.len());
+            let soups = records(d).into_values().filter(|(c, x)| title(c.kind, x) == "Soup");
+            assert!(both.is_empty() || soups.into_iter().all(|(c, _)| c.private));
+            assert!(closed.iter().all(|id| records(d)[id].0.private));
+            assert!(!change || tree(&p.folder).values().any(|f| f.contains("wine")));
+            quiet(d, &key, p);
+        });
+    }
+    assert!(sent_again > 3 && found_closed > 3, "{sent_again} {found_closed}");
+}
+
+/// The same with entries that are private in the folder: nobody can tell
+/// whether they have arrived, but what they are is not forgotten.
+#[test]
+fn begun_and_private() {
+    let (mut arena, dir) = (small(), Scratch::new("begun-private"));
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    run(d.store.add(private(Kind::NOTE), &note("Secret\nx"), &mut d.env)).unwrap();
+    let key = paired(&mut d, &mut Random(3));
+    let p = place(&dir);
+    let cal = ics(&[("a@x", "Doctor\r\nCLASS:PRIVATE")]);
+    std::fs::write(p.folder.join("Calendar.ics"), cal).unwrap();
+    let start = Start::new(d, key.clone(), dir);
+    let mut begun = 0;
+    start.cut(hand_sync::Consent::WithoutPrivate, |d, p, _| {
+        go(d, &key, p);
+        let state = State::load(&p.state_file()).unwrap();
+        let next = |b: &crate::state::Based| b.base.is_none() && !b.next.is_empty();
+        begun += usize::from(state.records.values().any(next));
+        // Another program drops the line.
+        alter(p, "Calendar.ics", "CLASS:PRIVATE\r\n", "");
+        for consent in [hand_sync::Consent::WithoutPrivate, hand_sync::Consent::WithPrivate] {
+            d.consent = consent;
+            go(d, &key, p);
+            let all = records(d).into_values().filter(|(c, _)| c.kind == Kind::EVENT);
+            let all: Vec<_> = all.map(|(c, _)| c.private).collect();
+            assert!(all.iter().all(|private| *private), "{consent:?}");
+        }
+        assert_eq!(titles(d).iter().filter(|t| t.starts_with("Doctor")).count(), 1);
+        assert!(file(p, "Calendar.ics").contains("CLASS:PRIVATE"));
+        quiet(d, &key, p);
+    });
+    assert!(begun > 1, "{begun}");
+}
+
+/// A note that was open at the last sync is closed on the device and split in
+/// the folder. Its second half may be what the owner has closed.
+#[test]
+fn closed_there_and_split_here() {
+    let (mut arena, dir) = (small(), Scratch::new("split"));
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    let id = run(d.store.add(Class::new(Kind::NOTE), &note("Diary\nmonday\ntuesday"), &mut d.env)).unwrap();
+    let key = paired(&mut d, &mut Random(3));
+    let p = place(&dir);
+    d.consent = hand_sync::Consent::WithoutPrivate;
+    go(&mut d, &key, &p);
+    run(d.store.put(id, private(Kind::NOTE), &note("Diary\nmonday\ntuesday"), &mut d.env)).unwrap();
+    // As long as the note is what it was, new ones are only new.
+    std::fs::write(p.folder.join("Notes/a.md"), "Other").unwrap();
+    assert_eq!(what(&go(&mut d, &key, &p), What::NewThere), ["Other"]);
+    alter(&p, "Notes/Diary.md", "\ntuesday", "");
+    std::fs::write(p.folder.join("Notes/b.md"), "tuesday").unwrap();
+    let r = go(&mut d, &key, &p);
+    assert_eq!(what(&r, What::NewPrivate), ["tuesday"], "{:?}", r.lines);
+    let half = records(&mut d).into_values().find(|(c, x)| title(c.kind, x) == "tuesday").unwrap();
+    assert!(half.0.private);
+}
+
+/// The file closes a repeating event. Its changed days follow, unless they say
+/// that they are public, and the owner is told; wherever the sync is cut.
+#[test]
+fn days_follow_an_event_that_is_closed_here() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Also {
+        Nothing,
+        Public,
+        ChangedHere,
+        ChangedThere,
+        ChangedOnBoth,
+        Forgotten,
+        ClosedThere,
+    }
+    use Also::*;
+    for also in [Nothing, Public, ChangedHere, ChangedThere, ChangedOnBoth, Forgotten, ClosedThere] {
+        let (mut arena, dir) = (small(), Scratch::new("follow"));
+        let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+        let class = Class::new(Kind::EVENT);
+        let series = event("Therapy", 20_815, Some(DAILY));
+        let id = run(d.store.add(class, &series, &mut d.env)).unwrap();
+        let mut room = Box::new(Room::NEW);
+        let mut one = Event { title: "Late", start: Local::new(20_817, 11, 0), length: 1800, ..Event::default() };
+        let day = run(change_occurrence(&mut d.store, id, 20_817, &one, &mut room, &mut d.env)).unwrap();
+        let key = paired(&mut d, &mut Random(3));
+        let p = place(&dir);
+        go(&mut d, &key, &p);
+        if also == ClosedThere {
+            // What the owner does on the device holds for what they do it to.
+            let content = records(&mut d)[&id].1.clone();
+            run(d.store.put(id, private(Kind::EVENT), &content, &mut d.env)).unwrap();
+        } else {
+            alter(&p, "Calendar.ics", "SUMMARY:Therapy\r\n", "SUMMARY:Therapy\r\nCLASS:PRIVATE\r\n");
+        }
+        if [ChangedHere, ChangedOnBoth].contains(&also) {
+            alter(&p, "Calendar.ics", "SUMMARY:Late", "SUMMARY:Later");
+        }
+        if [ChangedThere, ChangedOnBoth].contains(&also) {
+            (one.title, one.origin) = ("Later still", Some(Origin { event: id, day: 20_817 }));
+            put(&mut d, day, &encoded(|b| one.encode(b).unwrap().len()));
+        }
+        match also {
+            Public => alter(&p, "Calendar.ics", "SUMMARY:Late", "CLASS:PUBLIC\r\nSUMMARY:Late"),
+            Forgotten => std::fs::remove_file(p.state_file()).unwrap(),
+            _ => {}
+        }
+        let stays_open = [Public, ClosedThere].contains(&also);
+        let start = Start::new(d, key.clone(), dir);
+        start.cut(hand_sync::Consent::WithPrivate, |d, p, cut| {
+            if !cut {
+                // For the lines see below: here all is done already.
+                quiet(d, &key, p);
+            }
+            let r = go(d, &key, p);
+            assert!(!r.again);
+            quiet(d, &key, p);
+            let all = records(d).into_iter().filter(|(_, (c, _))| c.kind == Kind::EVENT);
+            let all: Vec<_> = all.map(|(at, (c, e))| (at, c.private, title(c.kind, &e))).collect();
+            // Without the state too: there is no other difference, so no copy.
+            assert_eq!(all.len(), if also == ChangedOnBoth { 3 } else { 2 }, "{also:?} {all:?}");
+            for (at, private, title) in &all {
+                assert_eq!(*private, *at == id || !stays_open, "{also:?} {title}");
+            }
+            let of = |t: &str| all.iter().filter(|x| x.2.starts_with(t)).count();
+            let want = match also {
+                ChangedHere => (0, 1, 0),
+                ChangedThere => (0, 1, 1),
+                ChangedOnBoth => (0, 2, 1),
+                _ => (1, 0, 0),
+            };
+            assert_eq!((of("Late ("), of("Later"), of("Later still")), want, "{also:?} {all:?}");
+            let cal = file(p, "Calendar.ics");
+            assert_eq!(cal.matches("CLASS:PRIVATE").count(), all.len() - usize::from(stays_open), "{also:?} {cal}");
+        });
+        // Told, in the one sync that does it.
+        let mut arena = small();
+        let mut d = Device::start(start.flash.clone(), arena.memory(), start.env.clone());
+        let r = go(&mut d, &key, &place(&start.dir));
+        assert_eq!(what(&r, What::ClosedThere).len(), usize::from(!stays_open), "{also:?} {:?}", r.lines);
+    }
+}
+
+/// The owner is working on the changed day just when its repeating event is
+/// closed by the file: it follows in the next sync.
+#[test]
+fn a_day_that_could_not_follow_yet() {
+    let mut late = 0;
+    for jobs in 0..12 {
+        let (mut arena, dir) = (small(), Scratch::new("yet"));
+        let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+        let id = add(&mut d, Kind::EVENT, 0, &event("Therapy", 20_815, Some(DAILY)));
+        let mut room = Box::new(Room::NEW);
+        let one = Event { title: "Late", start: Local::new(20_817, 11, 0), length: 1800, ..Event::default() };
+        run(change_occurrence(&mut d.store, id, 20_817, &one, &mut room, &mut d.env)).unwrap();
+        let key = paired(&mut d, &mut Random(3));
+        let p = place(&dir);
+        go(&mut d, &key, &p);
+        alter(&p, "Calendar.ics", "SUMMARY:Therapy\r\n", "SUMMARY:Therapy\r\nCLASS:PRIVATE\r\n");
+        d.meanwhile = Some((jobs, |s, env| {
+            let mut buf = vec![0; MAX_CONTENT];
+            let all = (0..).map_while(|i| s.nth(i)).filter(|e| e.record && e.kind == Kind::EVENT && !e.deleted);
+            for id in all.map(|e| e.id).collect::<Vec<_>>() {
+                let (m, content) = run(s.read(id, &mut buf)).unwrap();
+                let class = Class { kind: m.kind, category: m.category, private: m.private };
+                let e = Event::decode(content).unwrap();
+                if e.origin.is_some() {
+                    let new = encoded(|b| Event { title: "Moved", ..e }.encode(b).unwrap().len());
+                    return run(s.put(id, class, &new, env)).unwrap();
+                }
+            }
+        }));
+        late += usize::from(go(&mut d, &key, &p).again);
+        let moved = d.meanwhile.take().is_none();
+        go(&mut d, &key, &p);
+        quiet(&mut d, &key, &p);
+        let all = records(&mut d).into_values().filter(|(c, _)| c.kind == Kind::EVENT);
+        let all: Vec<_> = all.map(|(c, e)| (title(c.kind, &e), c.private)).collect();
+        assert!(all.len() == 2 && all.iter().all(|a| a.1), "{jobs} {all:?}");
+        assert_eq!(all.iter().any(|a| a.0.starts_with("Moved")), moved);
+    }
+    assert!(late > 0);
+}
+
+/// The list of the device begins anew, and what was on it before does not count:
+/// the owner has closed that note in between.
+#[test]
+fn a_list_that_begins_anew() {
+    let mut anew = 0;
+    for jobs in 0..8 {
+        let (mut arena, dir) = (small(), Scratch::new("anew"));
+        let mut d = Device::start(formatted(64), arena.memory(), TestEnv::new());
+        add(&mut d, Kind::NOTE, 0, &note("Diary\nXYZZY"));
+        add(&mut d, Kind::NOTE, 0, &note(&format!("Long\n{}", "long ".repeat(4000))));
+        for i in 0..60 {
+            add(&mut d, Kind::NOTE, 0, &note(&format!("Number {i}")));
+        }
+        let key = paired(&mut d, &mut Random(3));
+        let p = place(&dir);
+        d.consent = hand_sync::Consent::WithoutPrivate;
+        go(&mut d, &key, &p);
+        d.meanwhile = Some((jobs, |s, env| {
+            let mut buf = vec![0; MAX_CONTENT];
+            let all: Vec<u32> = (0..).map_while(|i| s.nth(i)).filter(|e| e.record).map(|e| e.id).collect();
+            for id in all {
+                let (m, content) = run(s.read(id, &mut buf)).unwrap();
+                if m.kind != Kind::NOTE {
+                    continue;
+                }
+                let text = Note::decode(content).unwrap().text.to_owned();
+                if text.starts_with("Diary") {
+                    run(s.put(id, private(Kind::NOTE), &note(&text), env)).unwrap();
+                } else if text.starts_with("Long") {
+                    // Others take the places of its parts.
+                    run(s.put(id, Class::new(Kind::NOTE), &note("Long\nno more"), env)).unwrap();
+                }
+            }
+        }));
+        let r = go(&mut d, &key, &p);
+        let state = std::fs::read(p.state_file()).unwrap();
+        if r.left_out {
+            anew += 1;
+            assert!(!state.windows(5).any(|w| w == b"XYZZY"), "{jobs}");
+        }
+        d.meanwhile = None;
+        go(&mut d, &key, &p);
+        quiet(&mut d, &key, &p);
+    }
+    assert!(anew > 1, "{anew}");
+}
+
+/// Cut twice. The first time a note has arrived, and the owner closes it there
+/// and changes it here before the second: neither version is lost.
+#[test]
+fn begun_twice() {
+    let (mut arena, dir) = (small(), Scratch::new("begun-twice"));
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    run(d.store.add(private(Kind::NOTE), &note("Secret\nx"), &mut d.env)).unwrap();
+    let key = paired(&mut d, &mut Random(3));
+    let p = place(&dir);
+    std::fs::create_dir_all(p.folder.join("Notes")).unwrap();
+    std::fs::write(p.folder.join("Notes/Soup.md"), "Soup\nwater").unwrap();
+    let first = Start::new(d, key.clone(), dir);
+    let mut second = None;
+    first.cut(hand_sync::Consent::WithoutPrivate, |d, p, cut| {
+        let soup = records(d).into_iter().find(|(_, (c, x))| title(c.kind, x) == "Soup");
+        let state = State::load(&p.state_file()).unwrap();
+        if let Some((id, (_, x))) = soup
+            && state.records.get(&id).is_some_and(|b| cut && b.base.is_none())
+            && second.is_none()
+        {
+            run(d.store.put(id, private(Kind::NOTE), &x, &mut d.env)).unwrap();
+            alter(p, "Notes/Soup.md", "water", "wine");
+            let dir = Scratch::new("begun-second");
+            copy_tree(p.folder.parent().unwrap(), &dir);
+            second = Some(Start { flash: d.store.flash().clone(), env: d.env.clone(), key: key.clone(), dir });
+        }
+    });
+    second.unwrap().cut(hand_sync::Consent::WithoutPrivate, |d, p, _| {
+        for consent in [hand_sync::Consent::WithoutPrivate, hand_sync::Consent::WithPrivate] {
+            d.consent = consent;
+            go(d, &key, p);
+            go(d, &key, p);
+            quiet(d, &key, p);
+        }
+        let files: String = tree(&p.folder).into_values().collect();
+        let all = records(d).into_values().filter(|(c, x)| title(c.kind, x) == "Soup");
+        let all: Vec<_> = all.map(|(c, x)| (c.private, Note::decode(&x).unwrap().text.to_owned())).collect();
+        for text in ["water", "wine"] {
+            assert!(all.iter().any(|a| a.0 && a.1.contains(text)) && files.contains(text), "{text} {all:?} {files}");
+        }
+        assert_eq!(all.len(), 2, "{all:?}");
+    });
+}

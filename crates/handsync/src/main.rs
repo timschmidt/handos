@@ -47,9 +47,17 @@ sometimes be brought back from a disk; use an encrypted one.
 An entry is private until its file says CLASS:PUBLIC (a note: private: false);
 a missing line is put back. If a private entry is gone from the folder or cannot
 be read any more, new ones are private too unless they say otherwise: one of
-them may be it. The same goes for new notes if a private note was changed. This
-is noticed only in the sync in which it goes: an entry that comes back in a
-later one, or after the state was lost, is private only if its file says so.
+them may be it. The same goes for new notes if a private note was changed, but
+not for a part of a note that you make into a task or an event: say there that
+it is private. This is noticed only in the sync in which it goes: an entry that
+comes back in a later one, or after the state was lost, is private only if its
+file says so. If a repeating event becomes private in its file, its changed days
+do too, unless they say CLASS:PUBLIC.
+
+An old version in the device's trash can be brought back there. It then stands
+beside the present one. That of a repeating event has gaps on the days that were
+changed by themselves: these belong to the present one. If the device is full, a
+long one cannot be brought back until there is room; it stays in the trash.
 ";
 
 #[derive(Default)]
@@ -262,6 +270,7 @@ fn show(r: &Report, dry: bool) {
         What::NewThere => "New on the device",
         What::NewPrivate => "New on the device, and private there; the file did not say so, and does now",
         What::ChangedThere => "Changed on the device",
+        What::ClosedThere => "Private on the device now, like the repeating event that it is a day of",
         What::OpenThere => "Changed on the device, AND NOT PRIVATE THERE ANY MORE",
         What::DeletedThere => "Deleted on the device (in its trash)",
         What::NewHere => "New in the folder",

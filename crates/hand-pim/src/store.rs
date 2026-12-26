@@ -1476,7 +1476,9 @@ impl<'m, F: NorFlash> Store<'m, F> {
 
     /// Whether a record in the trash is private once it is brought back. A copy
     /// of something public is not, unless the record that it was made of is
-    /// private by now, or so long gone that nobody can tell.
+    /// private by now, or so long gone that nobody can tell; the same goes for
+    /// the repeating event that a changed day belongs to. For that a copy of an
+    /// event has to be read, which needs the key.
     pub async fn comes_back_private(&mut self, id: u32) -> Result<bool, Error> {
         let slot = self.trashed(id)?;
         if !slot.is_open_copy() {
@@ -1484,7 +1486,15 @@ impl<'m, F: NorFlash> Store<'m, F> {
         }
         let of = self.load(&slot, false).await?.frame.copy_of();
         let of = of.and_then(|of| self.index.head(of)).filter(|s| s.kind() == slot.kind());
-        Ok(of.is_none_or(|s| s.is(PRIVATE) && !s.is_open_copy()))
+        let closed = |s: &Slot| s.is(PRIVATE) && !s.is_open_copy();
+        if of.is_none_or(closed) || slot.kind() != Kind::EVENT {
+            return Ok(of.is_none_or(closed));
+        }
+        // It lies in the first part, whatever comes after it.
+        let l = self.load(&slot, true).await?;
+        let origin = Event::decode(&self.work.sector[l.body]).ok().and_then(|e| e.origin);
+        let series = origin.map(|o| self.index.head(o.event).filter(|s| s.kind() == Kind::EVENT));
+        Ok(series.is_some_and(|s| s.is_none_or(closed)))
     }
 
     /// Bring a copy of something public back from the trash.

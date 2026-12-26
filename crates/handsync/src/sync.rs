@@ -198,6 +198,14 @@ pub async fn sync<S: Read + Write>(
         state.save(&place.state_file())?;
         on_disk = state.clone();
         change_device(&mut device, &p, &mut w, &mut failed, &mut report).await?;
+        for id in p.again.iter().filter(|id| failed.contains(id) && p.steps.contains_key(id)) {
+            let Some(b) = state.records.get_mut(id) else { continue };
+            // The number is ours, and still not free: so the last sync has got
+            // there with it, and the owner has closed the entry since.
+            if let Some(Next::Up(v)) = std::mem::take(&mut b.next).into_iter().next() {
+                (b.base, b.agreed) = (Some(v), true);
+            }
+        }
         w.link();
     }
     // The folder as it is to become.
@@ -296,6 +304,11 @@ fn note_ups(state: &mut State, p: &Plan, scan: &Scan, w: &World) {
     for (id, s) in &p.steps {
         // Without an entry of its own it is a copy, which is known by its id.
         let (Some((r, _)), Some(found)) = (&s.up, s.found) else { continue };
+        // The device's own version, closed. Until the folder's has got there as
+        // a copy, both count as changed, or the folder's would be lost.
+        if s.needs.is_some() {
+            continue;
+        }
         let f = &scan.found[found];
         let mut v = version(w, r, f.seen);
         if s.merged {
@@ -310,7 +323,15 @@ fn note_ups(state: &mut State, p: &Plan, scan: &Scan, w: &World) {
             agreed: false,
             gone: false,
         };
-        state.records.entry(*id).or_insert_with(new).next = vec![Next::Up(v)];
+        let b = state.records.entry(*id).or_insert_with(new);
+        if let Some(d) = w.records.get(id).filter(|_| b.base.is_none()) {
+            // Without this the number would count as a new one, and what is
+            // there now for this one. Its entry in the folder is another.
+            (b.base, b.agreed) = (Some(version(w, d, !f.seen)), true);
+        }
+        // One that is sent again may have arrived the first time.
+        b.next.truncate(1);
+        b.next.push(Next::Up(v));
     }
 }
 
@@ -331,6 +352,12 @@ async fn change_device<S: Read + Write>(
         }
     })
     .await?;
+    // As long as one of its days is open, the closing of a repeating event is
+    // not done.
+    let days = p.steps.iter().filter(|(id, _)| failed.contains(id));
+    let days = days.filter_map(|(_, s)| origin(&s.up.as_ref()?.0.content));
+    let open: Vec<u32> = days.map(|o| o.event).filter(|s| p.closing.contains(s)).collect();
+    failed.extend(open);
     w.records.extend(new.into_iter().map(|r| (r.id, r)));
 
     // A repeating event and its changed days leave together, and could be

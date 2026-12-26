@@ -153,10 +153,11 @@ impl<'m, S: Read + Write> Client<'m, S> {
 
     /// All records that the device shows, in no order. An id may come twice
     /// if the owner is working on it; the later one counts. A list may begin
-    /// anew for the same reason, a few times. A device that does not come to
+    /// anew for the same reason, a few times: then `each` gets `None`, and
+    /// what it got before does not count any more. A device that does not come to
     /// an end even so is none of ours: after [`Client::MOST`] lines without
     /// that it is [`Error::Broken`].
-    pub async fn list(&mut self, mut each: impl FnMut(Entry)) -> Result<Listed, Error> {
+    pub async fn list(&mut self, mut each: impl FnMut(Option<Entry>)) -> Result<Listed, Error> {
         self.ask(&Request::List).await?;
         let (mut left, mut anew) = (Self::MOST, 0);
         loop {
@@ -165,7 +166,7 @@ impl<'m, S: Read + Write> Client<'m, S> {
                     let lines = e.as_chunks::<ENTRY>().0;
                     // An empty message would be one that never counts.
                     left = left.checked_sub(lines.len().max(1)).ok_or(Error::Broken)?;
-                    lines.iter().filter_map(Entry::read).for_each(&mut each);
+                    lines.iter().filter_map(Entry::read).for_each(|e| each(Some(e)));
                 }
                 Reply::Anew => {
                     anew += 1;
@@ -173,6 +174,7 @@ impl<'m, S: Read + Write> Client<'m, S> {
                         return Err(Error::Ended(Reason::Busy));
                     }
                     left = Self::MOST;
+                    each(None);
                 }
                 Reply::Listed { left_out, change } => return Ok(Listed { left_out, change }),
                 _ => return Err(Error::Broken),

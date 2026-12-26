@@ -32,13 +32,20 @@ fn paired(d: &mut Device, x: &mut Random) -> Paired {
     r.unwrap_or_else(|e| panic!("{e:?}"))
 }
 
+fn keep(all: &mut Vec<Entry>, e: Option<Entry>) {
+    match e {
+        Some(e) => all.push(e),
+        None => all.clear(),
+    }
+}
+
 /// A session that lists, fetches everything and says what it got.
 async fn look(end: End, key: &Key, x: &mut Random) -> Result<(Listed, Vec<Entry>, Vec<Vec<u8>>), Error> {
     let mut m = Box::new(Memory::NEW);
     let (mut c, started) = Client::open(end, key, &ME, false, &bytes(x), &mut m).await?;
     assert_eq!(started.replica, 2);
     let mut entries = Vec::new();
-    let listed = c.list(|e| entries.push(e)).await?;
+    let listed = c.list(|e| keep(&mut entries, e)).await?;
     let mut contents = Vec::new();
     let ids: Vec<u32> = entries.iter().map(|e| e.id).collect();
     c.get(&ids, |_, r| contents.extend(r.map(|r| r.content.to_vec()))).await?;
@@ -511,7 +518,7 @@ fn little_stack() {
             let pc = async {
                 let (mut c, _) = Client::open(us, &key, &ME, false, &[8; 32], &mut memory).await?;
                 let mut ids = Vec::new();
-                let end = c.list(|e| ids.push(e)).await?;
+                let end = c.list(|e| keep(&mut ids, e)).await?;
                 c.get(&[ids[0].id, ids[199].id], |_, _| ()).await?;
                 let mut all = Changes::default();
                 all.kinds[4] = Count { new: 1, delete: 9, ..Count::default() };
@@ -824,7 +831,10 @@ fn a_list_without_an_end() {
         let pc = async {
             let mut m = Box::new(Memory::NEW);
             let (mut c, _) = Client::open(us, &key, &ME, false, &bytes(&mut x), &mut m).await?;
-            c.list(|_| n += 1).await
+            let end = c.list(|e| n = e.map_or(0, |_| n + 1)).await?;
+            // Only what came after the last beginning, and with it no line of before.
+            assert_eq!(n as usize, if anew.0 > 0 { anew.0 * lines } else { 0 });
+            Ok(end)
         };
         let device = async {
             let (mut link, mut m) = (Link::new(them), Box::new(Memory::NEW));
@@ -1056,4 +1066,25 @@ fn the_device_counts_what_was_done() {
         c.propose(&most).await
     });
     assert!(matches!(r, Err(Error::Full { trash: 1.., .. })), "{r:?}");
+}
+
+/// A computer with an older or newer version hears why it is turned away, both
+/// when it pairs and when it is a partner already.
+#[test]
+fn another_version_is_told() {
+    let mut arena = small();
+    let mut d = Device::start(formatted(32), arena.memory(), TestEnv::new());
+    for kind in [link::Kind::Hello, link::Kind::Pair] {
+        for version in [VERSION - 1, VERSION + 1] {
+            _ = d.show_code();
+            let (r, done) = session(&mut d, async |end| {
+                let (mut link, mut m) = (Link::new(end), Box::new(Memory::NEW));
+                let body = [version; 1 + noise::HELLO];
+                let body = if kind == link::Kind::Pair { vec![version; 49] } else { body.to_vec() };
+                link.plain(kind, &body).await?;
+                link.receive_plain(&mut m).await.map(|_| ())
+            });
+            assert_eq!((r, done), (Err(Error::Ended(Reason::Version)), Err(Error::Ended(Reason::Version))));
+        }
+    }
 }

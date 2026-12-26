@@ -71,9 +71,12 @@ mod testing;
 #[cfg(test)]
 mod tests;
 
-const VERSION: u8 = 1;
+/// Goes up with each change after which one side would misunderstand the other.
+/// The device tells a computer with another one [`Reason::Version`].
+const VERSION: u8 = 2;
 /// Bound into both handshakes: another version gets other keys.
-const VERSION_NAME: &[u8] = b"HandOS sync 1";
+const VERSION_NAME: &[u8] = b"HandOS sync 2";
+const _: () = assert!(VERSION_NAME[VERSION_NAME.len() - 1] == b'0' + VERSION);
 
 /// Why the device ended a session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

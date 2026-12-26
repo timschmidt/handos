@@ -780,3 +780,51 @@ fn names_stay_on_their_line() {
     let kept: String = EVIL.chars().filter(|c| !c.is_control() || *c == '\n').collect();
     assert_eq!(uids, [kept.clone(), kept]);
 }
+
+/// The old version of a changed day is private again if its repeating event is,
+/// whatever the day itself says by now.
+#[test]
+fn an_old_day_follows_its_event() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Then {
+        Open,
+        Closed,
+        Trashed,
+        Gone,
+    }
+    for then in [Then::Open, Then::Closed, Then::Trashed, Then::Gone] {
+        for text in ["short", &"long ".repeat(2000)] {
+            let (mut flash, mut arena, mut env) = (formatted(40), small(), TestEnv::new());
+            let mut s = open(&mut flash, &mut arena).unwrap();
+            let (mut b, mut scratch) = (vec![0; MAX_CONTENT], Box::new(Scratch::NEW));
+            let rule = Rule::parse("FREQ=DAILY");
+            let e = Event { title: "All", start: Local::new(20_000, 9, 0), rule, ..Event::default() };
+            let class = Class::new(Kind::EVENT);
+            let series = run(s.add(class, e.encode(&mut b).unwrap(), &mut env)).unwrap();
+            let one = Event { title: "One", start: Local::new(20_003, 12, 0), notes: text, ..Event::default() };
+            let day = run(change_occurrence(&mut s, series, 20_003, &one, &mut scratch, &mut env)).unwrap();
+            let origin = Some(Origin { event: series, day: 20_003 });
+            let new = Event { title: "New", origin, ..one };
+            run(s.replace(day, class, new.encode(&mut b).unwrap(), true, 0, &mut env)).unwrap();
+            let copy = (0..).map_while(|i| s.nth(i)).find(|e| e.trashed).unwrap().id;
+            if then != Then::Open {
+                let content = run(s.read(series, &mut b)).unwrap().1.to_vec();
+                run(s.put(series, Class { private: true, ..class }, &content, &mut env)).unwrap();
+            }
+            match then {
+                Then::Trashed => run(s.trash(series, &[], &mut env)).unwrap(),
+                Then::Gone => run(s.delete(series, &mut env)).unwrap(),
+                _ => {}
+            }
+            let private = then != Then::Open;
+            assert_eq!(run(s.comes_back_private(copy)), Ok(private), "{then:?}");
+            run(restore_event(&mut s, copy, &mut scratch, &mut env)).unwrap();
+            assert!(!run(s.meta(day)).unwrap().private);
+            let old = (0..).map_while(|i| s.nth(i)).filter(|e| e.record && !e.deleted && e.kind == Kind::EVENT);
+            let old: Vec<_> = old.map(|e| e.id).filter(|id| ![day, series].contains(id)).collect();
+            let [old] = old[..] else { panic!("{then:?} {old:?}") };
+            let (m, content) = run(s.read(old, &mut b)).unwrap();
+            assert_eq!((m.private, Event::decode(content).unwrap().title), (private, "One"), "{then:?}");
+        }
+    }
+}

@@ -55,10 +55,10 @@ impl World {
         let mut w = World::default();
         let mut list = BTreeMap::new();
         let end = device
-            .list(|e| {
-                if travels(e.id, e.kind) {
-                    list.insert(e.id, e);
-                }
+            .list(|e| match e {
+                Some(e) if travels(e.id, e.kind) => _ = list.insert(e.id, e),
+                Some(_) => {}
+                None => list.clear(),
             })
             .await?;
         (w.left_out, w.change) = (end.left_out, end.change);

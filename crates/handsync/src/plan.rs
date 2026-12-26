@@ -23,6 +23,9 @@ pub enum What {
     /// day of a private event. The file gets the line.
     NewPrivate,
     ChangedThere,
+    /// The file closes a repeating event, and this is a day of it that does
+    /// not say what it is. Said besides what else becomes of it.
+    ClosedThere,
     /// Changed there, and not private any more.
     OpenThere,
     DeletedThere,
@@ -76,6 +79,12 @@ pub struct Plan {
     pub lines: Vec<Line>,
     /// These stay as they are on both sides, and in the state.
     pub held: HashSet<u32>,
+    /// Sent once more under the number that they had when the last sync broke
+    /// off. If the device refuses one, it had arrived, and is closed by now.
+    pub again: HashSet<u32>,
+    /// Repeating events that are private from now on because the file says so,
+    /// and their days with them.
+    pub closing: HashSet<u32>,
     /// Which entry of the folder each record is.
     pub place: HashMap<u32, usize>,
     /// Which entries of the folder are private, whether they say so or not.
@@ -183,8 +192,30 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
     }
     let ids = names(&mut p, w, found, &olds, state, replica, &others)?;
 
+    // Open until now. Also if the closing of it was begun: its days may have
+    // to be closed yet.
+    let closes = |id: &u32| {
+        let b = state.records.get(id);
+        let begun = b.is_some_and(|b| {
+            let up = |n: &Next| matches!(n, Next::Up(v) if v.rec.class.private);
+            b.base.as_ref().is_some_and(|v| !v.rec.class.private) && b.next.iter().any(up)
+        });
+        begun || w.records.get(id).is_some_and(|r| !r.class.private)
+    };
+    let closing = ids.iter().zip(found).filter(|(_, f)| f.read.private && f.kind() == Kind::EVENT);
+    p.closing = closing.filter_map(|(id, _)| *id).filter(closes).collect();
+
     // What the last sync had begun and done.
     for (id, b) in &mut state.records {
+        if w.left_out && !w.records.contains_key(id) && !w.deleted.contains_key(id) {
+            // Nobody can tell yet. What was open and new is sent again: if it
+            // has arrived, the device does not take it a second time.
+            let open = |n: &Next| matches!(n, Next::Up(v) if !v.rec.class.private);
+            if b.base.is_none() && !b.next.is_empty() && b.next.iter().all(open) {
+                p.again.insert(*id);
+            }
+            continue;
+        }
         for n in std::mem::take(&mut b.next) {
             let done = match &n {
                 // The number was a new one, so whatever is there came from here.
@@ -235,7 +266,8 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
         let kind = f.map(Found::kind).or(d.map(|d| d.class.kind)).unwrap_or(Kind::NOTE);
         let unseen = w.odd.contains(&id) || (d.is_none() && w.left_out && !w.deleted.contains_key(&id));
         // It may be there and not shown. A new one has a new number.
-        let may_be_there = based.is_some() || f.is_some_and(|f| id_of(&f.read.uid) == Some(id));
+        let may_be_there =
+            (based.is_some() && !p.again.contains(&id)) || f.is_some_and(|f| id_of(&f.read.uid) == Some(id));
         if unseen && may_be_there {
             p.held.insert(id);
             if f_changed || f.is_none() {
@@ -252,6 +284,8 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
         let private = p.place.get(&id).is_some_and(|i| p.private[*i]);
         let unsaid = f.is_some_and(|f| !f.read.private && private);
         (step.down, step.merged) = (unsaid, unsaid);
+        let follows = unsaid && d.is_some_and(|d| !d.class.private);
+        let shut = |d: &Rec| Rec { class: Class { private: true, ..d.class }, ..d.clone() };
         let over = d.map(|d| d.change).or(w.deleted.get(&id).copied()).unwrap_or(0);
         let series = f.and_then(|f| f.series).and_then(|s| ids[s]);
         let mut added = None;
@@ -310,7 +344,10 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
                 if needs_name(f) {
                     step.down = true;
                 }
-                if !f_changed && !d_changed {
+                if follows && (!f_changed || same(&mut p)) {
+                    step.up = Some((shut(d), over));
+                    d_changed.then(|| (What::ChangedHere, d.title()))
+                } else if !f_changed && !d_changed {
                     // The same moment is written in another way.
                     let other = zone_changed && kind == Kind::TASK && !same(&mut p);
                     step.down |= other;
@@ -328,7 +365,8 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
                         }
                         // Only the line is missing.
                         Ok(r) if unsaid && r.digest() == d.digest() => Some((What::StaysPrivate, d.title())),
-                        Ok(r) if !d_changed => {
+                        // Without a base: the file only says that it is private.
+                        Ok(r) if !d_changed || (b.is_none() && r.digest() == shut(d).digest()) => {
                             let opens = d.class.private && !r.class.private;
                             step.up = Some((r, over));
                             Some((if opens { What::OpenThere } else { What::ChangedThere }, f.title()))
@@ -349,6 +387,11 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
                                 };
                                 step.down = true;
                                 step.needs = Some(copy.id);
+                                // Closed in the file since the last sync: then both are.
+                                if private && !d.class.private && b.is_none_or(|b| !b.rec.class.private) {
+                                    step.up = Some((shut(d), over));
+                                    step.merged = true;
+                                }
                                 if !w.records.contains_key(&copy.id) {
                                     let up = Some((copy.clone(), 0));
                                     p.steps.insert(copy.id, Step { up, down: true, ..Step::default() });
@@ -371,6 +414,9 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
             && (step.up.is_some() || step.down)
         {
             p.lines.push(Line { what: What::Shortened, kind, title: f.title() });
+        }
+        if follows {
+            p.lines.push(Line { what: What::ClosedThere, kind, title: d.map(Rec::title).unwrap_or_default() });
         }
         if let Some((what, title)) = what {
             p.lines.push(Line { what, kind, title });
@@ -417,8 +463,9 @@ fn private_ones(
     // more. What is new there may be the same thing, also as another kind.
     let mut all_closed = closed.iter().chain(unseen.iter().map(|(key, v)| (key, v)));
     let lost = all_closed.any(|(key, (id, gone))| !gone && !held(id, key));
-    // A private note has changed: a new one may be a part of it.
-    let split = closed.values().any(|(id, _)| {
+    // A private note has changed: a new one may be a part of it. One that is
+    // not shown now may be private.
+    let split = closed.values().chain(unseen.iter().map(|(_, v)| v)).any(|(id, _)| {
         let base = state.records.get(id).and_then(|b| b.base.as_ref());
         let changed = |i: &usize| base.is_none_or(|v| !salt.saw(v, olds[*i].1));
         p.place.get(id).is_some_and(|i| scan.found[*i].kind() == Kind::NOTE && changed(i))
@@ -429,7 +476,9 @@ fn private_ones(
         for (i, f) in scan.found.iter().enumerate().filter(|(_, f)| f.series.is_some() == day) {
             let d = ids[i].and_then(|id| w.records.get(&id));
             let base = ids[i].and_then(|id| state.records.get(&id)).filter(|b| b.base.is_some());
+            let follows = f.series.and_then(|s| ids[s]).is_some_and(|s| p.closing.contains(&s));
             let was = match (d, base) {
+                _ if follows => true,
                 (Some(d), _) => d.class.private,
                 (None, b) => {
                     let new = || lost || (split && f.kind() == Kind::NOTE) || f.series.is_some_and(|s| all[s]);
@@ -461,6 +510,8 @@ impl Plan {
             steps: BTreeMap::new(),
             lines: Vec::new(),
             held: HashSet::new(),
+            again: HashSet::new(),
+            closing: HashSet::new(),
             place: HashMap::new(),
             private: Vec::new(),
             maker: Maker::new(convert),
