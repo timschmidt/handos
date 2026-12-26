@@ -4,9 +4,12 @@ use crate::{
     charge::Bus,
     input::{EVENTS, Event, What, send},
 };
-use core::cell::Cell;
+use core::{
+    cell::Cell,
+    sync::atomic::{AtomicBool, AtomicU8, Ordering},
+};
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
-use embassy_futures::select::{Either, Either3, select, select3};
+use embassy_futures::select::{Either3, select3};
 use embassy_sync::{
     blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
     signal::Signal,
@@ -15,15 +18,17 @@ use embassy_time::{Delay, Duration, Instant, Timer};
 use esp_hal::{
     Async,
     gpio::{Input, Output},
+    peripherals::{LPWR, RTC_TIMER},
     uart::Uart,
 };
 use hand_apps::services::{Battery, DateTime, Moment};
 use hand_board::{
     charger::Phase,
     gauge::{DEADBAND_MA, Gauge},
-    gps::{Clock, ClockSample, Gps, Message, Utc, config},
+    gps::{Clock, ClockSample, Gps, Message, Utc, assist, config},
 };
-use hand_system::bare::Bare;
+use hand_net::sntp::Time;
+use hand_system::bare::{Bare, ClockNews, Source};
 
 #[derive(Clone, Copy, Default)]
 struct Live {
@@ -31,10 +36,24 @@ struct Live {
     charging: bool,
     usb: bool,
     clock: Option<ClockSample>,
+    by: Source,
+    /// When it was set, in seconds since 1970.
+    set: i64,
+    /// The receiver is on for the time; and when it last found none.
+    looking: bool,
+    tried: Option<Instant>,
 }
 
-static LIVE: Mutex<Cs, Cell<Live>> =
-    Mutex::new(Cell::new(Live { battery: None, charging: false, usb: false, clock: None }));
+static LIVE: Mutex<Cs, Cell<Live>> = Mutex::new(Cell::new(Live {
+    battery: None,
+    charging: false,
+    usb: false,
+    clock: None,
+    by: Source::Hand,
+    set: 0,
+    looking: false,
+    tried: None,
+}));
 
 fn change(f: impl FnOnce(&mut Live)) {
     LIVE.lock(|l| {
@@ -49,16 +68,106 @@ pub fn set_charger(phase: Phase, usb: bool) {
     change(|l| {
         // Until charging is allowed this is never true, also on a full battery.
         l.charging = matches!(phase, Phase::Precharge | Phase::Charging);
-        l.usb = usb;
+        if core::mem::replace(&mut l.usb, usb) != usb {
+            // The receiver may look more often now.
+            GPS_CLOCK.signal(());
+        }
     });
     _ = EVENTS.try_send(Event { at: Instant::now(), what: What::Live });
 }
 
 /// Seconds since 1970, UTC. `None` until a source has told.
 pub fn unix() -> Option<i64> {
-    let c = LIVE.lock(Cell::get).clock?;
-    let us = c.utc.unix_ns / 1000 + Instant::now().as_micros() as i64 - c.at_us as i64;
-    Some(us.div_euclid(1_000_000))
+    LIVE.lock(Cell::get).clock.map(|c| unix_us(c).div_euclid(1_000_000))
+}
+
+fn unix_us(c: ClockSample) -> i64 {
+    c.utc.unix_ns / 1000 + Instant::now().as_micros() as i64 - c.at_us as i64
+}
+
+/// How far the clock may be off now, in microseconds: a crystal is wrong by up
+/// to 50 millionths.
+fn doubt(c: ClockSample) -> u64 {
+    c.uncertainty_ns / 1000 + Instant::now().as_micros().saturating_sub(c.at_us) / 20_000
+}
+
+fn set(by: Source, c: ClockSample) {
+    change(|l| (l.clock, l.by, l.set) = (Some(c), by, unix_us(c) / 1_000_000));
+    carry();
+    // The receiver may be looking in vain meanwhile.
+    GPS_CLOCK.signal(());
+}
+
+const CARRIED: u32 = 0x636c_6f63;
+
+/// The clock over a restart: a mark, who set it, the counter, the time in
+/// microseconds, its doubt in milliseconds, when it was set, and a sum. This
+/// memory and the counter outlive everything but a loss of power. The board has
+/// no clock chip, and the receiver does not keep the time either.
+#[esp_hal::ram(unstable(rtc_fast, persistent))]
+static mut OVER: [u32; 9] = [0; 9];
+
+/// The counter of the RTC. It runs through every restart, at some 136 kHz.
+fn ticks() -> u64 {
+    critical_section::with(|_| {
+        let r = RTC_TIMER::regs();
+        // As esp-hal does it. Its own function gives microseconds since the
+        // power came, by a rate that it measures anew at each start: days would
+        // change by minutes then.
+        for _ in 0..10 {
+            r.time_update().write(|w| w.time_update().set_bit());
+            esp_hal::rom::ets_delay_us(1);
+        }
+        u64::from(r.time_high0().read().timer_value0_high().bits()) << 32
+            | u64::from(r.time_low0().read().timer_value0_low().bits())
+    })
+}
+
+fn sum(words: &[u32]) -> u32 {
+    words.iter().fold(CARRIED, |s, w| s.rotate_left(5) ^ w)
+}
+
+/// Leaves the time for the next start.
+pub fn carry() {
+    let l = LIVE.lock(Cell::get);
+    let Some(c) = l.clock else { return };
+    let (now, t) = (unix_us(c), ticks());
+    let mut w = [
+        CARRIED,
+        l.by as u32,
+        t as u32,
+        (t >> 32) as u32,
+        now as u32,
+        (now >> 32) as u32,
+        u32::try_from(doubt(c) / 1000).unwrap_or(u32::MAX),
+        l.set as u32,
+        0,
+    ];
+    w[8] = sum(&w[..8]);
+    // SAFETY: plain words, and nobody else touches them meanwhile. One that is
+    // cut off half-way does not match its sum.
+    critical_section::with(|_| unsafe { (&raw mut OVER).write_volatile(w) });
+}
+
+/// Takes over the time from the start before. Once.
+pub fn start() {
+    // SAFETY: as in `carry`.
+    let w = critical_section::with(|_| unsafe { (&raw const OVER).read_volatile() });
+    let [CARRIED, by, t0, t1, u0, u1, doubt_ms, was_set, check] = w else { return };
+    let two = |low: u32, high: u32| u64::from(high) << 32 | u64::from(low);
+    let Some(gone) = ticks().checked_sub(two(t0, t1)).filter(|_| check == sum(&w[..8])) else { return };
+    // Microseconds for each tick, with 19 bits behind the point.
+    let period = u64::from(LPWR::regs().store1().read().bits());
+    let gone = ((u128::from(gone) * u128::from(period)) >> 19) as u64;
+    let clock = ClockSample {
+        utc: Utc { unix_ns: (two(u0, u1).cast_signed() + gone as i64) * 1000 },
+        at_us: Instant::now().as_micros(),
+        // The counter has no crystal.
+        uncertainty_ns: u64::from(doubt_ms) * 1_000_000 + gone * 1000 / 20,
+    };
+    let by = [Source::Hand, Source::Network, Source::Gps].into_iter().find(|s| *s as u32 == by).unwrap_or_default();
+    change(|l| (l.clock, l.by, l.set) = (Some(clock), by, was_set.into()));
+    println!("hand_time carried over, by={by:?} gone_ms={} doubt_ms={}", gone / 1000, clock.uncertainty_ns / 1_000_000);
 }
 
 /// The moment of a time in seconds since 1970. Without a clock those count
@@ -78,7 +187,46 @@ pub fn set_clock(t: DateTime) {
     let secs = i64::from(m.day) * 86_400 + i64::from(m.minute) * 60;
     let at_us = Instant::now().as_micros();
     let utc = Utc { unix_ns: secs * 1_000_000_000 };
-    change(|l| l.clock = Some(ClockSample { utc, at_us, uncertainty_ns: 60_000_000_000 }));
+    set(Source::Hand, ClockSample { utc, at_us, uncertainty_ns: 60_000_000_000 });
+}
+
+/// `Pref::TimeFrom`: 0 network and receiver, 1 the network, 2 the owner, 3 the
+/// receiver.
+/// Until the settings are read nobody looks.
+static CLOCK_FROM: AtomicU8 = AtomicU8::new(2);
+/// Something has changed for whoever looks for the time: the receiver, and the
+/// network.
+static GPS_CLOCK: Signal<Cs, ()> = Signal::new();
+pub static NET_CLOCK: Signal<Cs, ()> = Signal::new();
+
+pub fn wish_clock(from: i32) {
+    let from = u8::try_from(from).unwrap_or(0);
+    if CLOCK_FROM.swap(from, Ordering::Relaxed) != from {
+        GPS_CLOCK.signal(());
+        NET_CLOCK.signal(());
+    }
+}
+
+/// Whether servers may be asked. `sntp` says how often.
+pub fn wants_network_time() -> bool {
+    matches!(CLOCK_FROM.load(Ordering::Relaxed), 0 | 1)
+}
+
+/// The answers of time servers are not signed. So one that is far from what
+/// the receiver or a server said before is not taken: the time decides which
+/// certificates are good. True if it was taken.
+pub fn set_network_time(t: &Time) -> bool {
+    let l = LIVE.lock(Cell::get);
+    if let Some(c) = l.clock.filter(|_| l.by != Source::Hand)
+        && t.surprising(unix_us(c).try_into().unwrap_or(0), doubt(c))
+    {
+        return false;
+    }
+    let Ok(ns) = i64::try_from(t.unix_us.saturating_mul(1000)) else { return false };
+    let utc = Utc { unix_ns: ns };
+    set(Source::Network, ClockSample { utc, at_us: t.at.as_micros(), uncertainty_ns: t.doubt_us * 1000 });
+    _ = EVENTS.try_send(Event { at: Instant::now(), what: What::Live });
+    true
 }
 
 /// Copies what is known into the interface's services. True if the minute
@@ -92,7 +240,15 @@ pub fn apply(sys: &mut Bare) -> bool {
     // In UTC. The services add the owner's time zone.
     let minutes = unix().unwrap_or(0).div_euclid(60);
     let now = DateTime::at(Moment { day: minutes.div_euclid(1440) as i32, minute: minutes.rem_euclid(1440) as u16 });
-    core::mem::replace(&mut sys.now, now) != now
+    let mins = |s: i64| u32::try_from(s / 60).unwrap_or(0);
+    let news = ClockNews {
+        by: live.by,
+        ago: mins(unix().unwrap_or(0) - live.set),
+        looking: live.looking,
+        tried: live.tried.map(|t| mins(t.elapsed().as_secs() as i64)),
+    };
+    let same = core::mem::replace(&mut sys.now, now) == now;
+    core::mem::replace(&mut sys.clock, news) != news || !same
 }
 
 /// How full the battery is, once the gauge has answered.
@@ -105,14 +261,20 @@ pub fn percent() -> Option<u8> {
 /// Wakes the interface at each full minute.
 #[embassy_executor::task]
 pub async fn minutes() {
+    let mut told = Instant::now();
     loop {
         match unix() {
             Some(s) => Timer::after_secs(60 - s.rem_euclid(60) as u64).await,
             None => {
                 Timer::after_secs(5).await;
-                continue;
+                // How long ago the receiver has tried is on a page.
+                if unix().is_none() && told.elapsed() < Duration::from_secs(60) {
+                    continue;
+                }
             }
         }
+        told = Instant::now();
+        carry();
         send(What::Live).await;
     }
 }
@@ -160,72 +322,149 @@ pub fn wish_gps(on: bool) {
     }
 }
 
-/// After a start the receiver may take this long to tell the time; its own
-/// battery often knows it at once.
+/// So long the receiver looks for the time. With a clear sky it needs half a
+/// minute, less if it was given the time.
 const TIME_SECS: u64 = 180;
+/// Then it is off for so many minutes, the last one again and again. Each try
+/// takes some 0.7 mAh, so a day without reception 16 mAh.
+const PAUSES: [u64; 3] = [15, 30, 60];
+/// While USB feeds it.
+const PAUSE_USB: u64 = 10;
+/// The clock is corrected once a day: until then it goes wrong by 4 s at most.
+const DAY: u64 = 86_400;
 
-/// Gets the time after every start, then switches the receiver off unless
-/// somebody wants it. Positions are not used and never written anywhere.
+/// Somebody has opened a page that needs the time, and that was not tried yet.
+static ASKED: AtomicBool = AtomicBool::new(false);
+
+pub fn watch_clock(watched: bool) {
+    static LAST: AtomicBool = AtomicBool::new(false);
+    if !LAST.swap(watched, Ordering::Relaxed) && watched {
+        ASKED.store(true, Ordering::Relaxed);
+        GPS_CLOCK.signal(());
+    }
+}
+
+/// From when on the receiver is needed for the time, if nothing was tried yet.
+/// `None`: the owner does not want it.
+fn receiver_due(l: &Live) -> Option<Instant> {
+    if !matches!(CLOCK_FROM.load(Ordering::Relaxed), 0 | 3) {
+        return None;
+    }
+    let Some(c) = l.clock.filter(|_| l.by != Source::Hand) else { return Some(Instant::MIN) };
+    let age = u64::try_from(unix_us(c) / 1_000_000 - l.set).unwrap_or(0);
+    Some(Instant::now() + Duration::from_secs(DAY.saturating_sub(age)))
+}
+
+/// When the receiver should look for the time again, after so many tries in
+/// vain.
+fn next_try(tries: usize) -> Option<Instant> {
+    let l = LIVE.lock(Cell::get);
+    let due = receiver_due(&l)?;
+    let Some(last) = l.tried else { return Some(due) };
+    let minutes = if due > Instant::MIN {
+        DAY / 60
+    } else if ASKED.load(Ordering::Relaxed) {
+        1
+    } else {
+        let pause = PAUSES[tries.saturating_sub(1).min(PAUSES.len() - 1)];
+        if l.usb { pause.min(PAUSE_USB) } else { pause }
+    };
+    Some(due.max(last + Duration::from_secs(minutes * 60)))
+}
+
+fn needs_receiver() -> bool {
+    receiver_due(&LIVE.lock(Cell::get)).is_some_and(|d| d <= Instant::now())
+}
+
+/// Gets the time after a start and then once a day, and switches the receiver
+/// off in between unless somebody wants it. If the network knows the time, the
+/// receiver need not. Positions are not used and never written anywhere.
 #[embassy_executor::task]
 pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pulse: Input<'static>) {
     let mut gps = Gps::new(uart, Delay);
     let mut wished = false;
-    let mut until = Instant::now() + Duration::from_secs(TIME_SECS);
+    let mut tries = 0;
     loop {
+        while !wished {
+            let due = next_try(tries).unwrap_or(Instant::MAX);
+            if due <= Instant::now() {
+                break;
+            }
+            if let Either3::First(w) = select3(WISH.wait(), GPS_CLOCK.wait(), Timer::at(due)).await {
+                wished = w;
+            }
+        }
+        let mut looks = needs_receiver();
+        if looks {
+            ASKED.store(false, Ordering::Relaxed);
+            change(|l| l.looking = true);
+            send(What::Live).await;
+        }
         supply.set_high();
         Timer::after_millis(500).await;
         let settings = config::Settings { tracking: config::Tracking::default(), satellites_every: 0 };
-        let mut set = gps.configure(&settings, |_| {}).await;
+        let mut configured = gps.configure(&settings, |_| {}).await;
         for _ in 0..3 {
             // Mostly: it talked while we were busy, and the buffer ran over.
-            if !matches!(set, Err(hand_board::gps::Error::Uart(_))) {
+            if !matches!(configured, Err(hand_board::gps::Error::Uart(_))) {
                 break;
             }
-            set = gps.configure(&settings, |_| {}).await;
+            configured = gps.configure(&settings, |_| {}).await;
         }
-        println!("hand_gps on, settings {set:?}");
+        println!("hand_gps on, looks for the time={looks} settings {configured:?}");
+        // It has kept its orbits, but not the time, and cannot use them
+        // without. The owner may be wrong by more than a minute.
+        if let Some(c) = LIVE.lock(|l| Some(l.get()).filter(|l| l.by != Source::Hand).and_then(|l| l.clock)) {
+            let doubt_ms = u32::try_from(doubt(c) / 1000).unwrap_or(u32::MAX);
+            if let Some(m) = assist::time(unix_us(c) / 1000, doubt_ms, &mut [0; 32]) {
+                _ = gps.send(m).await;
+            }
+        }
         let mut clock = Clock::default();
         let (mut heard, mut satellites) = (0, 0);
-        while wished || Instant::now() < until {
+        let mut until = Instant::now() + Duration::from_secs(TIME_SECS);
+        loop {
+            let now = Instant::now();
+            let needed = needs_receiver();
+            if needed && !looks {
+                // It was on already when the time became old, or somebody asks.
+                (looks, until) = (true, now + Duration::from_secs(TIME_SECS));
+                change(|l| l.looking = true);
+            }
+            if looks && (!needed || now >= until) {
+                looks = false;
+                tries = if needed { tries + 1 } else { 0 };
+                change(|l| (l.looking, l.tried) = (false, needed.then_some(now)));
+                println!("hand_gps time found={} messages={heard} satellites={satellites}", !needed);
+                send(What::Live).await;
+            }
+            if !looks && !wished {
+                break;
+            }
             let mut sample = None;
-            let arrived = Instant::now().as_micros();
+            let arrived = now.as_micros();
             let read = gps.receive(|m| {
                 if let Message::Fix(p) = m {
                     heard += 1;
                     satellites = satellites.max(p.satellites);
-                    {
-                        sample = clock.time(&p, arrived);
-                    }
+                    sample = clock.time(&p, arrived);
                 }
             });
-            match select3(read, pulse.wait_for_rising_edge(), select_wish(until, wished)).await {
+            let end = if looks { until } else { Instant::MAX };
+            let changed = select3(WISH.wait(), GPS_CLOCK.wait(), Timer::at(end));
+            match select3(read, pulse.wait_for_rising_edge(), changed).await {
                 Either3::First(Err(e)) => println!("hand_gps {e:?}"),
                 Either3::First(Ok(())) => {}
                 Either3::Second(()) => clock.pulse(Instant::now().as_micros()),
-                Either3::Third(w) => wished = w.unwrap_or(wished),
+                Either3::Third(Either3::First(w)) => wished = w,
+                Either3::Third(_) => {}
             }
-            if let Some(s) = sample {
-                let first = LIVE.lock(Cell::get).clock.is_none();
-                change(|l| l.clock = Some(s));
-                if first {
-                    println!("hand_gps time known, good to {} us", s.uncertainty_ns / 1000);
-                    send(What::Live).await;
-                }
-                until = Instant::now();
+            if let Some(s) = sample.filter(|_| looks) {
+                println!("hand_gps time known, good to {} us", s.uncertainty_ns / 1000);
+                set(Source::Gps, s);
             }
         }
         supply.set_low();
-        println!("hand_gps off, messages={heard} satellites={satellites} time={}", unix().is_some());
-        while !wished {
-            wished = WISH.wait().await;
-        }
-    }
-}
-
-async fn select_wish(until: Instant, wished: bool) -> Option<bool> {
-    let end = if wished { Instant::MAX } else { until };
-    match select(WISH.wait(), Timer::at(end)).await {
-        Either::First(w) => Some(w),
-        _ => None,
+        println!("hand_gps off");
     }
 }

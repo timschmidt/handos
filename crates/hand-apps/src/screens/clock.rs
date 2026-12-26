@@ -6,7 +6,7 @@ use super::parts::{choose, pop_row, restore_list, save_list};
 use super::pick::{a_length, one_time, week_letters};
 use super::zone::CITY;
 use crate::screen::{Cx, Gone, Message, Nav, Reply, Resume, Screen};
-use crate::services::{Day, Moment, Pref, Wake, Wakes};
+use crate::services::{Day, Info, Moment, Pref, Wake, Wakes};
 use crate::strings::{Strings, clock};
 use hand_ui::font::{NUM26, NUM84, SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::tokens::layout::{ROW, ROW_COMPACT};
@@ -118,7 +118,7 @@ impl Clock {
         let known = cx.sys.knows_time();
         let time = if known { cx.figures(now.minutes() as u16) } else { s.no_time.into() };
         ui.c.text_centre(120, 62, &time, &NUM84, Ink::Black);
-        let from = s.from_clock.get(cx.sys.pref(Pref::TimeFrom) as usize).copied().unwrap_or("");
+        let from = cx.sys.info(Info::ClockFrom);
         let from: Str<64> = if known { text!("{} · {from}", s.long_date(&now)) } else { s.no_time_why.into() };
         ui.c.text_centre(120, 134, &from, &SMALL, Ink::Black);
         let count = (0..).take_while(|i| cx.sys.city(*i).is_some()).count();

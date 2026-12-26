@@ -4,7 +4,8 @@
 //!
 //! None of it is sealed: `hand-vault`'s THREATS.md says why, and the page
 //! about the lock says so to the owner. Passwords are therefore not kept
-//! here, and of an SSH key only its number in the vault.
+//! here, and of an SSH key only its number in the vault. Those of Wi-Fi are in
+//! a third store, which is [`nets`](crate::nets)'s, and sealed.
 
 use crate::bare::Rest;
 use crate::fetch::Downloads;
@@ -15,7 +16,7 @@ use hand_apps::services::{Flag, Level, Pref, Radio, Wake, Wakes};
 use hand_apps::zones::Place;
 use hand_settings::{Nor, Store};
 
-/// Bytes of flash for each of the two.
+/// Bytes of flash for each of the three.
 pub const SIZE: usize = 3 * hand_settings::SECTOR as usize;
 
 /// A partition as `hand-settings` wants to see it.
@@ -44,23 +45,23 @@ impl<F: NorFlash> Nor for Chip<F> {
 pub type Error<F> = hand_settings::Error<<F as embedded_storage_async::nor_flash::ErrorType>::Error>;
 
 /// A store of small values, with room for `K` of them.
-struct Drawer<F: NorFlash, const K: usize>(Store<Chip<F>, 3, K>);
+pub(crate) struct Drawer<F: NorFlash, const K: usize>(Store<Chip<F>, 3, K>);
 
 impl<F: NorFlash, const K: usize> Drawer<F, K> {
     /// An erased partition becomes an empty store.
-    fn mount(flash: F) -> Result<Self, Error<F>> {
+    pub(crate) fn mount(flash: F) -> Result<Self, Error<F>> {
         const { assert!(F::WRITE_SIZE <= 4 && F::ERASE_SIZE <= hand_settings::SECTOR as usize) };
         finish(Store::mount(Chip(flash))).map(Self)
     }
 
-    fn get<'b>(&mut self, key: u16, buf: &'b mut [u8]) -> Option<&'b [u8]> {
+    pub(crate) fn get<'b>(&mut self, key: u16, buf: &'b mut [u8]) -> Option<&'b [u8]> {
         let n = finish(self.0.get(key, buf)).ok()??;
         buf.get(..n)
     }
 
     /// Nothing is written if it is there already: flash wears out. True if
     /// something was.
-    fn put(&mut self, key: u16, value: &[u8]) -> Result<bool, Error<F>> {
+    pub(crate) fn put(&mut self, key: u16, value: &[u8]) -> Result<bool, Error<F>> {
         if self.get(key, &mut [0; 512]) == Some(value) {
             return Ok(false);
         }
@@ -73,6 +74,10 @@ impl<F: NorFlash, const K: usize> Drawer<F, K> {
             return Ok(false);
         }
         finish(self.0.remove(key)).map(|()| true)
+    }
+
+    pub(crate) fn remove(&mut self, key: u16) -> Result<(), Error<F>> {
+        finish(self.0.remove(key))
     }
 }
 

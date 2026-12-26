@@ -76,6 +76,7 @@ pub struct Parts {
     messages: Metered,
     settings: Metered,
     hosts: Metered,
+    networks: Metered,
     games: Metered,
     pub traffic: Rc<Cell<Traffic>>,
 }
@@ -90,9 +91,15 @@ impl Parts {
             messages: make(0x10_0000),
             settings: make(kept::SIZE),
             hosts: make(kept::SIZE),
+            networks: make(kept::SIZE),
             games: make(games::SIZE),
             traffic: traffic.clone(),
         }
+    }
+
+    /// Where the networks of Wi-Fi are kept.
+    pub fn networks(&self) -> Metered {
+        self.networks.clone()
     }
 
     /// The settings alone, to put something in there.

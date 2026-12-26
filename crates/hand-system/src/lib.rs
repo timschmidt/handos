@@ -17,6 +17,7 @@
 //! | [`gallery`] | `Roll` 152 KB, `Darkroom` 395 KB | `Gallery` 1 KB |
 //! | [`reader`] | `Desk` 56 KB | `Reader` 1 KB |
 //! | [`rune`] | `Memory` 494 KB, `Desk` 213 KB | |
+//! | [`nets`] | `Line` 3 KB | `Nets` 4 KB |
 //! | [`games`] | `hand_games::Shelf` 5 KB | |
 //! | [`sync`] | `Memory` 35 KB | `Shared` 1 KB |
 //! | [`talk`] | `Letters` 231 KB, `Bag` 144 KB | `Talk` 19 KB |
@@ -44,6 +45,7 @@ pub mod joined;
 pub mod keeper;
 pub mod kept;
 pub mod map;
+pub mod nets;
 pub mod organiser;
 pub mod reader;
 pub mod remote;

@@ -103,7 +103,8 @@ impl Settings for Fake {
     }
     fn info(&self, i: Info) -> Str<48> {
         match i {
-            Info::ClockSet => "Last 09:12, 0.2 s off",
+            Info::ClockSet => "from GPS, 2 h ago",
+            Info::ClockFrom => "from GPS",
             Info::UpdateState => "Up to date · asked Wed 21:14",
             Info::OldVersion => "0.0.9",
             Info::Model if self.modem => "T-Deck Pro 1.1, 4G model",

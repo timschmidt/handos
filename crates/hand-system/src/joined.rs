@@ -12,6 +12,7 @@ use crate::games::Saves;
 use crate::keeper::{Keeper, strength};
 use crate::kept::{self, HostStore};
 use crate::map::Map;
+use crate::nets::{self, Nets};
 use crate::organiser::Organiser;
 use crate::reader::Reader;
 use crate::remote::Remote;
@@ -49,6 +50,7 @@ pub struct Joined<'m, F: NorFlash, R> {
     pub mail: Mail<'m, F>,
     pub keeper: Keeper<'m, F>,
     pub kept: Kept<F>,
+    pub(crate) nets: Nets<F>,
     pub games: Saves<'m, F>,
     pub folder: Folder<'m>,
     pub reader: Reader<'m>,
@@ -126,6 +128,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             mail,
             keeper,
             kept,
+            nets: Nets::new(),
             games,
             folder,
             reader,
@@ -309,8 +312,9 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// True once if settings, hosts, messages or games could not be written down.
     pub fn not_kept(&mut self) -> bool {
         let mail = self.mail.not_kept();
+        let nets = self.nets.not_kept();
         let games = self.games.not_kept();
-        core::mem::take(&mut self.kept.failed) || mail || games
+        core::mem::take(&mut self.kept.failed) || mail || nets || games
     }
 
     /// Why the messages cannot be read, though the device was unlocked. The
@@ -400,6 +404,31 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     pub fn exchange<M: RawMutex>(&mut self, line: &ssh::Line<M>) -> bool {
         let Self { console, keeper, organiser, .. } = self;
         console.exchange(line, |key| keeper.key_seed(organiser, key))
+    }
+
+    /// From now on Wi-Fi is [`nets`]'s and not `rest`'s, which only says
+    /// whether it is on. Once, at the start.
+    ///
+    /// # Errors
+    /// Those of the flash. Networks can be joined all the same, but nothing
+    /// about them is kept.
+    pub fn open_networks(&mut self, flash: F) -> Result<(), kept::Error<F>> {
+        self.nets.open(flash)
+    }
+
+    /// Carries orders to the radio of Wi-Fi and its answers back. Call it after
+    /// each event, and at [`Joined::nets_due`]. `watched`: the list of networks
+    /// is on the screen. True if the screen may show something else now.
+    pub fn exchange_nets<M: RawMutex>(&mut self, line: &nets::Line<M>, watched: bool) -> bool {
+        let on = self.rest.radio(Radio::Wifi).on == Some(true);
+        let time = (self.ms, self.organiser.utc().into());
+        self.nets.exchange(line, on, watched, self.keeper.wifi().0, time)
+    }
+
+    /// Milliseconds since the start.
+    #[must_use]
+    pub fn nets_due(&self) -> Option<u64> {
+        self.nets.due()
     }
 
     /// Carries downloads, and what programs fetch, to and from
@@ -731,13 +760,32 @@ forward!(rest: Power {
     &history(out: &mut [u8]) -> usize;
 });
 forward!(rest: Radios {
-    &radio(r: Radio) -> RadioState;
-    &networks() -> usize;
-    &network(i: usize) -> Option<Network>;
-    join(i: usize, password: &str);
-    = fn set_radio(&mut self, r: Radio, on: bool) {
+    = fn radio(&self, r: Radio) -> RadioState {
+        let mut state = self.rest.radio(r);
+        if r == Radio::Wifi && self.nets.is_open() && state.on == Some(true) {
+            state.detail = self.nets.detail(self.words);
+        }
+        state
+    }
+    fn set_radio(&mut self, r: Radio, on: bool) {
         self.rest.set_radio(r, on);
         self.setting_changed();
+    }
+    fn networks(&self) -> usize {
+        if self.nets.is_open() { self.nets.networks() } else { self.rest.networks() }
+    }
+    fn network(&self, i: usize) -> Option<Network> {
+        if self.nets.is_open() { self.nets.network(i, self.words) } else { self.rest.network(i) }
+    }
+    fn join(&mut self, i: usize, password: &str) {
+        if !self.nets.is_open() {
+            return self.rest.join(i, password);
+        }
+        let (sealer, mut dice) = self.keeper.wifi();
+        self.nets.join(i, password, sealer, &mut dice);
+    }
+    fn forget(&mut self, i: usize) {
+        if self.nets.is_open() { self.nets.forget(i) } else { self.rest.forget(i) }
     }
 });
 forward!(rest: Phone {

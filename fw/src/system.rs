@@ -180,20 +180,24 @@ pub fn start() -> System {
     rest.started = 40;
     // On every other board this firmware stops before there is a picture.
     rest.model = "T-Deck Pro V1.1";
-    // Wi-Fi works only from the console so far, and nothing else at all.
-    // Nobody has looked for a light, and `sound` says when it works.
+    // Of the radios Bluetooth and LoRa have no use yet. Nobody has looked for
+    // a light, and `sound` says when it works.
     rest.radios[Radio::Gps as usize] = Some(false);
+    if parts::has(parts::NET) {
+        rest.radios[Radio::Wifi as usize] = Some(false);
+    }
 
-    // Two small stores in one partition. Nothing in there is worth a page: it
-    // is all to be chosen again.
+    // Small stores in one partition. Nothing in there is worth a page: it is all
+    // to be chosen again.
     let on_flash = parts::has(parts::STORES);
-    let small = |i: usize| {
-        let (at, size) = [small::SETTINGS, small::HOSTS][i];
+    let small = |(at, size): (u32, u32)| {
         let part = flash::area(flash::SETTINGS)?.part(at, size)?;
         Some(Place::Flash(part))
     };
-    let kept =
-        small(0).zip(small(1)).filter(|_| on_flash).and_then(|(settings, hosts)| Kept::mount(settings, hosts).ok());
+    let kept = small(small::SETTINGS)
+        .zip(small(small::HOSTS))
+        .filter(|_| on_flash)
+        .and_then(|(settings, hosts)| Kept::mount(settings, hosts).ok());
     let kept = kept.unwrap_or_else(|| {
         if on_flash {
             broken("settings", ());
@@ -257,6 +261,7 @@ pub fn start() -> System {
 
     if parts::has(parts::NET) {
         _ = net::LINE.init(memory::place(net::Line::new));
+        _ = net::NETS.init(memory::place(net::Nets::new));
         // Made here, as it is too large for the stack of the thread that uses it.
         card::PAINTER.signal(memory::place(map::Painter::new));
     }
@@ -287,6 +292,12 @@ pub fn start() -> System {
         rest,
         words,
     );
+    if parts::has(parts::NET) {
+        let place = small(small::NETWORKS).filter(|_| on_flash).unwrap_or_else(|| Place::memory(kept::SIZE));
+        if all.open_networks(place).is_err() {
+            broken("networks", ());
+        }
+    }
     all.load();
     if let Some(e) = all.mail_problem() {
         println!("hand_error store messages: {e:?}");

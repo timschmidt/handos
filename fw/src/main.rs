@@ -121,6 +121,7 @@ async fn main(spawner: Spawner) {
     restart::forget_download();
     rune::learn_fall();
     last::start();
+    live::start();
     // Rune and the search for stamps lie below, at 0.
     CurrentThreadHandle::get().set_priority(1);
 

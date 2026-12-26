@@ -160,9 +160,9 @@ def set_trash(c):
     ui.bar(c, "Restore", "icon:trash", right=("Empty…",))
 
 
-@screen("89-time", "Date and time. The device asks GPS first, then the network; by hand works too.", SET)
+@screen("89-time", "Date and time. The device asks the network first, then GPS; by hand works too.", SET)
 def set_time(c):
-    page(c, "Date & time", [("Set by", "Last 09:12, 0.2 s off", "GPS"), ("Date", None, "Thu 24 Dec 2026"), ("Time", None, "10:41"), ("Time zone", "Summer time by itself", "London>"),
+    page(c, "Date & time", [("Set by", "from GPS, 2 h ago", "Automatic"), ("Date", None, "Thu 24 Dec 2026"), ("Time", None, "10:41"), ("Time zone", "Summer time by itself", "London>"),
                             ("24 hours", None, True), ("Week starts", None, "Monday")])
 
 

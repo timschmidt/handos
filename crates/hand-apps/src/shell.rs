@@ -239,6 +239,17 @@ impl Shell {
         self.top.id
     }
 
+    /// Whether the open page is about the time, or needs it: then it is worth
+    /// some current to find out.
+    #[must_use]
+    pub fn shows_clock(&self) -> bool {
+        match self.top.id {
+            Id::Maps | Id::Sensors | Id::Clock => true,
+            Id::SettingsPage => self.top.arg == crate::screens::TIME_PAGE,
+            _ => false,
+        }
+    }
+
     /// The sheet over it.
     #[must_use]
     pub fn sheet(&self) -> Option<Id> {

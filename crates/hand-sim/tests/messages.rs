@@ -4,8 +4,9 @@
 use hand_apps::services::*;
 use hand_sim::machine::{Disk, Real, Sim, start};
 
-fn boot(disk: &Disk) -> Sim<Real> {
-    let mut s = Sim::new(start(disk.clone(), Vec::new()).unwrap());
+/// In a box: it is large, and some tests have several on their stack.
+fn boot(disk: &Disk) -> Box<Sim<Real>> {
+    let mut s = Box::new(Sim::new(start(disk.clone(), Vec::new()).unwrap()));
     s.started();
     s
 }
@@ -37,7 +38,7 @@ fn sam(s: &Sim<Real>) -> u32 {
 }
 
 /// Sam is known, has got a message and answered.
-fn talked(disk: &Disk) -> Sim<Real> {
+fn talked(disk: &Disk) -> Box<Sim<Real>> {
     let mut s = boot(disk);
     s.wait(8000);
     let id = node(&s, "Sam Bright").unwrap().chat.unwrap();

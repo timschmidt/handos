@@ -1,11 +1,11 @@
-//! Radio, network, SSH, and what the interface and Rune apps fetch.
+//! Radio, network, network time, SSH, and what the interface and Rune apps
+//! fetch.
 //!
 //! The radio is off, and nothing is sent, until somebody asks. It joins only
-//! the network that the owner has named, and forgets name and password with
-//! the next start.
-use crate::{card, memory};
-#[cfg(feature = "tls")]
-use crate::{dice, live, parts};
+//! the network that the owner has named: in the settings (`hand_system::nets`
+//! keeps those, and decides) or on the console, which forgets name and
+//! password with the next start.
+use crate::{card, dice, live, memory, parts};
 use core::sync::atomic::{AtomicBool, Ordering};
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, Either3, select, select3};
@@ -14,9 +14,10 @@ use embassy_net::{
     dns::DnsSocket,
     tcp::TcpSocket,
     tcp::client::{TcpClient, TcpClientState},
+    udp::{PacketMetadata, UdpSocket},
 };
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel, once_lock::OnceLock};
-use embassy_time::{Duration, Instant, Timer};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 use esp_hal::{
     peripherals::{BT, WIFI},
     rng::{Rng, Trng},
@@ -24,15 +25,24 @@ use esp_hal::{
 use esp_radio::{
     ble::controller::BleConnector,
     wifi::{
-        AuthenticationMethodConfig, Config as WifiConfig, ControllerConfig, Interface, WifiController,
-        scan::ScanConfig, sta::StationConfig,
+        AuthenticationMethod, AuthenticationMethodConfig, Config as WifiConfig, ConnectionError, ControllerConfig,
+        DisconnectReason, Interface, WifiController,
+        scan::{ScanConfig, ScanTypeConfig},
+        sta::StationConfig,
     },
 };
 use hand_net::http::{self, Buffers};
 #[cfg(feature = "tls")]
 use hand_net::tls::{Clock, Crypto, Entropy, Tls};
+use hand_net::{
+    sntp,
+    wifi::{Offers, Seen, Ssid},
+};
 use hand_ssh::{Client, Config, Memory};
-use hand_system::fetch;
+use hand_system::{
+    fetch,
+    nets::{self, Do, News, Order, Report, Trouble, Wanted},
+};
 use static_cell::StaticCell;
 
 /// The name of a network is at most 32 bytes long, a password 64.
@@ -56,11 +66,17 @@ pub enum Ask {
 }
 pub static ASK: Channel<CriticalSectionRawMutex, Ask, 2> = Channel::new();
 
-static SOCKETS: StaticCell<StackResources<4>> = StaticCell::new();
+/// Address, names, one connection for what is fetched, SSH, and the time.
+/// 4 KB, in PSRAM: it is not asked for much, and internal memory is short.
+const SOCKETS: usize = 5;
 
 /// Between the interface and [`fetch::run`]. 73 KB, in PSRAM.
 pub type Line = fetch::Line<CriticalSectionRawMutex>;
 pub static LINE: OnceLock<&'static Line> = OnceLock::new();
+
+/// Between the settings and this radio, in PSRAM too.
+pub type Nets = nets::Line<CriticalSectionRawMutex>;
+pub static NETS: OnceLock<&'static Nets> = OnceLock::new();
 
 static ONLINE: AtomicBool = AtomicBool::new(false);
 
@@ -72,12 +88,44 @@ pub fn is_online() -> bool {
 /// After a network was not found, or was lost.
 const AGAIN: Duration = Duration::from_secs(20);
 
+/// What to do next: from the console, or from the settings.
+enum Next {
+    Ask(Ask),
+    Order(Order),
+}
+
+async fn next() -> Next {
+    let Some(line) = NETS.try_get() else { return Next::Ask(ASK.receive().await) };
+    match select(ASK.receive(), line.orders.receive()).await {
+        Either::First(a) => Next::Ask(a),
+        Either::Second(o) => Next::Order(o),
+    }
+}
+
+async fn tell(id: u8, news: News) {
+    let Some(line) = NETS.try_get() else { return };
+    line.reports.send(Report { id, news }).await;
+    crate::input::send(crate::input::What::Services).await;
+}
+
+/// Who wanted the network that we are in.
+#[derive(Clone, Copy, PartialEq)]
+enum Joined {
+    No,
+    Console,
+    Settings,
+}
+
 pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>, bt: BT<'static>) {
     spawner.spawn(memory::far(memory::far_away(card::desk())).unwrap());
     let mut stack = None;
     loop {
         // Nothing runs, and nothing costs current, until somebody asks.
-        let first = ASK.receive().await;
+        let first = next().await;
+        if let Next::Order(Order { id, what: Do::Off | Do::Leave }) = first {
+            tell(id, News::Done).await;
+            continue;
+        }
         let start = Instant::now();
         // Fewer buffers that are always there: 6 KB less.
         let config = ControllerConfig::default().with_static_rx_buf_num(6);
@@ -85,6 +133,9 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>, bt: BT<'static>) {
             Ok(r) => r,
             Err(e) => {
                 println!("hand_radio {e:?}");
+                if let Next::Order(o) = first {
+                    tell(o.id, News::Failed(Trouble::Other)).await;
+                }
                 continue;
             }
         };
@@ -93,49 +144,104 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>, bt: BT<'static>) {
             let seed = u64::from(Rng::new().random()) << 32 | u64::from(Rng::new().random());
             let config = embassy_net::Config::dhcpv4(Default::default());
             let (stack, runner) =
-                embassy_net::new(Interface::station(), config, SOCKETS.init(StackResources::new()), seed);
+                embassy_net::new(Interface::station(), config, memory::place(StackResources::<SOCKETS>::new), seed);
             spawner.spawn(carry(runner).unwrap());
             spawner.spawn(watch(stack).unwrap());
+            spawner.spawn(memory::far(memory::far_away(keep_time(stack))).unwrap());
             stack
         });
         let mut bluetooth = None;
-        let mut joined = false;
+        let mut joined = Joined::No;
         let mut again = Instant::MAX;
-        let mut ask = Some(first);
+        let mut todo = Some(first);
         loop {
-            let Some(now) = ask.take() else {
+            let Some(now) = todo.take() else {
                 let lost = async {
-                    if joined && again == Instant::MAX {
+                    if joined != Joined::No && again == Instant::MAX {
                         _ = radio.wait_for_disconnect_async().await;
                     } else {
                         core::future::pending::<()>().await;
                     }
                 };
-                match select3(ASK.receive(), lost, Timer::at(again)).await {
-                    Either3::First(a) => ask = Some(a),
+                match select3(next(), lost, Timer::at(again)).await {
+                    Either3::First(n) => todo = Some(n),
                     Either3::Second(()) => {
                         println!("hand_net lost");
-                        again = Instant::now() + AGAIN;
+                        if joined == Joined::Settings {
+                            joined = Joined::No;
+                            tell(0, News::Lost).await;
+                        } else {
+                            again = Instant::now() + AGAIN;
+                        }
                     }
                     Either3::Third(()) => again = connect(&mut radio).await,
                 }
                 continue;
             };
-            match now {
+            let ask = match now {
+                Next::Ask(a) => a,
+                Next::Order(Order { id, what: Do::Off }) => {
+                    joined = Joined::No;
+                    tell(id, News::Done).await;
+                    break;
+                }
+                Next::Order(Order { id, what }) => {
+                    let looks = matches!(what, Do::Look);
+                    if !looks {
+                        (joined, again) = (Joined::No, Instant::MAX);
+                    }
+                    let work = async {
+                        match what {
+                            Do::Look => look(&mut radio).await,
+                            Do::Join(w) => join(&mut radio, stack, &w).await,
+                            Do::Leave | Do::Off => {
+                                leave(&mut radio, stack).await;
+                                News::Done
+                            }
+                        }
+                    };
+                    // The next order makes this one pointless.
+                    let another = async {
+                        match NETS.try_get() {
+                            Some(l) => l.orders.ready_to_receive().await,
+                            None => core::future::pending().await,
+                        }
+                    };
+                    let done = match select(another, work).await {
+                        Either::First(()) => None,
+                        Either::Second(news) => Some(news),
+                    };
+                    match done {
+                        None if looks => {}
+                        None => leave(&mut radio, stack).await,
+                        Some(news) => {
+                            if matches!(news, News::Joined) {
+                                joined = Joined::Settings;
+                                fetch_things(spawner, stack);
+                            }
+                            tell(id, news).await;
+                        }
+                    }
+                    continue;
+                }
+            };
+            match ask {
+                Ask::Join(_) if joined == Joined::Settings => println!("hand_error the settings have joined a network"),
                 Ask::Join(n) => {
-                    if joined {
+                    if joined != Joined::No {
                         _ = radio.disconnect_async().await;
                     }
-                    joined = choose(&mut radio, &n);
-                    again = if joined { connect(&mut radio).await } else { Instant::MAX };
-                    if joined {
+                    let known = choose(&mut radio, n.name.as_bytes(), &n.password);
+                    joined = if known { Joined::Console } else { Joined::No };
+                    again = if known { connect(&mut radio).await } else { Instant::MAX };
+                    if known {
                         fetch_things(spawner, stack);
                     }
                 }
+                Ask::Leave if joined == Joined::Settings => println!("hand_error switch it off in the settings"),
                 Ask::Leave => {
-                    if core::mem::take(&mut joined) {
-                        _ = radio.disconnect_async().await;
-                        _ = radio.set_config(&WifiConfig::Station(StationConfig::default()));
+                    if core::mem::replace(&mut joined, Joined::No) != Joined::No {
+                        leave(&mut radio, stack).await;
                     }
                     again = Instant::MAX;
                 }
@@ -163,6 +269,10 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>, bt: BT<'static>) {
         drop(radio);
         println!("hand_radio off");
         println!("hand_done");
+        if joined == Joined::Settings {
+            // Switched off from the console, but the settings want it.
+            tell(0, News::Lost).await;
+        }
     }
 }
 
@@ -172,15 +282,16 @@ async fn carry(mut runner: embassy_net::Runner<'static, Interface>) {
 }
 
 /// Tells the radio which network the owner wants.
-fn choose(radio: &mut WifiController<'_>, n: &Network) -> bool {
-    let (Ok(name), Ok(password)) = (n.name.as_str().try_into(), n.password.as_str().try_into()) else {
+fn choose(radio: &mut WifiController<'_>, name: &[u8], password: &str) -> bool {
+    let (Ok(name), Ok(secret)) = (name.try_into(), password.try_into()) else {
         println!("hand_net this cannot be a network");
         return false;
     };
-    let how = if n.password.is_empty() {
+    // The least that is accepted. The driver cannot do WPA3.
+    let how = if password.is_empty() {
         AuthenticationMethodConfig::Open
     } else {
-        AuthenticationMethodConfig::Wpa2Personal(password)
+        AuthenticationMethodConfig::Wpa2Personal(secret)
     };
     let config = StationConfig::default().with_ssid(name).with_authentication(how);
     let done = radio.set_config(&WifiConfig::Station(config));
@@ -188,6 +299,97 @@ fn choose(radio: &mut WifiController<'_>, n: &Network) -> bool {
         println!("hand_net {e:?}");
     }
     done.is_ok()
+}
+
+/// Listens on each channel for a little longer than the pause between two
+/// beacons. Nothing is sent, unlike in an active scan.
+const LISTEN: esp_hal::time::Duration = esp_hal::time::Duration::from_millis(120);
+
+async fn look(radio: &mut WifiController<'_>) -> News {
+    let start = Instant::now();
+    let how = ScanConfig::default().with_scan_type(ScanTypeConfig::Passive(LISTEN)).with_max(2 * nets::FOUND);
+    let found = match radio.scan_async(&how).await {
+        Ok(f) => f,
+        Err(e) => {
+            println!("hand_scan {e:?}");
+            return News::Failed(Trouble::Other);
+        }
+    };
+    println!("hand_scan networks={} ms={}", found.len(), start.elapsed().as_millis());
+    let mut list = [None; nets::FOUND];
+    // The strongest come first, and those without a name are of no use.
+    let named = found.iter().filter_map(|n| {
+        let offers = n.auth_method.map_or(Offers::Broken, offers);
+        Some(Seen { ssid: Ssid::new(n.ssid.as_bytes()).ok()?, offers, signal: n.signal_strength })
+    });
+    list.iter_mut().zip(named).for_each(|(to, s)| *to = Some(s));
+    News::Seen(list)
+}
+
+fn offers(m: AuthenticationMethod) -> Offers {
+    use AuthenticationMethod as M;
+    match m {
+        M::None => Offers::Open,
+        M::Wpa2Personal | M::WpaWpa2Personal => Offers::Wpa2,
+        M::Wpa2Wpa3Personal | M::Wpa3ExtPskMixed => Offers::Wpa2Wpa3,
+        // OWE is the part of WPA3 for networks without a password.
+        M::Wpa3Personal | M::Wpa3ExtPsk | M::Owe => Offers::Wpa3,
+        M::Wep | M::Wpa | M::WapiPersonal => Offers::Broken,
+        _ => Offers::Enterprise,
+    }
+}
+
+/// Leaves whatever there is. The next network must not begin with the address
+/// of this one.
+async fn leave(radio: &mut WifiController<'_>, stack: Stack<'static>) {
+    const LIMIT: Duration = Duration::from_secs(3);
+    _ = with_timeout(LIMIT, radio.disconnect_async()).await;
+    _ = radio.set_config(&WifiConfig::Station(StationConfig::default()));
+    _ = with_timeout(LIMIT, stack.wait_config_down()).await;
+}
+
+/// Joins what the owner has chosen in the settings, once.
+async fn join(radio: &mut WifiController<'_>, stack: Stack<'static>, w: &Wanted) -> News {
+    leave(radio, stack).await;
+    if !choose(radio, w.ssid.bytes(), w.password.as_ref().map_or("", |p| p.as_str())) {
+        return News::Failed(Trouble::Other);
+    }
+    let start = Instant::now();
+    let done = with_timeout(Duration::from_secs(20), radio.connect_async()).await;
+    let why = match done {
+        Ok(Ok(_)) => None,
+        // Only the reason: the rest names the network.
+        Ok(Err(ConnectionError::Failed(info))) => {
+            println!("hand_net refused {:?}", info.reason);
+            Some(trouble(info.reason))
+        }
+        _ => Some(Trouble::Other),
+    };
+    println!("hand_net joined={} ms={}", why.is_none(), start.elapsed().as_millis());
+    if let Some(why) = why {
+        leave(radio, stack).await;
+        return News::Failed(why);
+    }
+    if with_timeout(Duration::from_secs(15), stack.wait_config_up()).await.is_err() {
+        println!("hand_net no address");
+        leave(radio, stack).await;
+        return News::Failed(Trouble::NoAddress);
+    }
+    News::Joined
+}
+
+fn trouble(r: DisconnectReason) -> Trouble {
+    use DisconnectReason as R;
+    match r {
+        // With a wrong password the keys do not fit, and one side goes silent.
+        R::FourWayHandshakeTimeout | R::HandshakeTimeout | R::MicFailure | R::AuthenticationFailed => Trouble::Password,
+        R::NoAccessPointFound
+        | R::NoAccessPointFoundWithCompatibleSecurity
+        | R::NoAccessPointFoundInAuthmodeThreshold
+        | R::NoAccessPointFoundInRssiThreshold
+        | R::BeaconTimeout => Trouble::Gone,
+        _ => Trouble::Other,
+    }
 }
 
 /// Tries once. Returns when to try again.
@@ -211,6 +413,94 @@ async fn watch(stack: Stack<'static>) {
         ONLINE.store(false, Ordering::Relaxed);
         println!("hand_net offline");
         crate::input::send(crate::input::What::Services).await;
+    }
+}
+
+/// A socket for one server, as `sntp` wants it.
+struct Server<'a>(UdpSocket<'a>, embassy_net::IpEndpoint);
+
+impl embedded_nal_async::ConnectedUdp for Server<'_> {
+    type Error = embedded_io_async::ErrorKind;
+
+    async fn send(&mut self, data: &[u8]) -> Result<(), Self::Error> {
+        self.0.send_to(data, self.1).await.map_err(|_| embedded_io_async::ErrorKind::Other)
+    }
+
+    async fn receive_into(&mut self, buffer: &mut [u8]) -> Result<usize, Self::Error> {
+        loop {
+            // A longer one is not from a clock, and strangers do not count.
+            if let Ok((n, from)) = self.0.recv_from(buffer).await
+                && from.endpoint == self.1
+            {
+                return Ok(n);
+            }
+        }
+    }
+}
+
+struct Marks;
+
+impl hand_vault::Random for Marks {
+    fn fill(&mut self, out: &mut [u8]) -> Result<(), hand_vault::NoRandom> {
+        if !parts::has(parts::DICE) {
+            return Err(hand_vault::NoRandom);
+        }
+        dice::fill(out);
+        Ok(())
+    }
+}
+
+/// Asks one server of the list for the time.
+async fn ask_time(stack: Stack<'static>, server: &str) -> Result<sntp::Time, sntp::Error> {
+    let names = stack.dns_query(server, embassy_net::dns::DnsQueryType::A);
+    let names = with_timeout(Duration::from_secs(5), names).await.map_err(|_| sntp::Error::Timeout)?;
+    let address = names.ok().and_then(|n| n.first().copied()).ok_or(sntp::Error::Socket)?;
+    let (mut rx_meta, mut tx_meta) = ([PacketMetadata::EMPTY; 2], [PacketMetadata::EMPTY; 1]);
+    let (mut rx, mut tx) = ([0; 160], [0; 64]);
+    let mut socket = UdpSocket::new(stack, &mut rx_meta, &mut rx, &mut tx_meta, &mut tx);
+    socket.bind(0).map_err(|_| sntp::Error::Socket)?;
+    sntp::ask(&mut Server(socket, (address, sntp::PORT).into()), &mut Marks).await
+}
+
+/// Keeps the clock right while there is a network, unless the owner sets it.
+/// `sntp` says how often a server may be asked.
+async fn keep_time(stack: Stack<'static>) {
+    let (mut failed, mut from) = (0u32, 0);
+    let mut due = Instant::MIN;
+    loop {
+        stack.wait_config_up().await;
+        if !live::wants_network_time() {
+            live::NET_CLOCK.wait().await;
+            continue;
+        }
+        if due > Instant::now() {
+            select(live::NET_CLOCK.wait(), Timer::at(due)).await;
+            continue;
+        }
+        let mut times = heapless::Vec::<sntp::Time, 3>::new();
+        let mut last = None;
+        // Three, so that one that is wrong is outvoted; others each time.
+        for i in 0..3 {
+            match ask_time(stack, sntp::DEFAULT[(from + i) % sntp::DEFAULT.len()]).await {
+                Ok(t) => _ = times.push(t),
+                Err(e) => last = Some(e),
+            }
+        }
+        from += 1;
+        let refused = last == Some(sntp::Error::Refused);
+        let last = match sntp::agree(&times) {
+            Ok(t) => {
+                let taken = live::set_network_time(&t);
+                println!("hand_time network answers={} doubt_ms={} taken={taken}", times.len(), t.doubt_us / 1000);
+                refused.then_some(sntp::Error::Refused)
+            }
+            Err(e) => {
+                println!("hand_time network answers={} {e:?} {last:?}", times.len());
+                last.or(Some(e))
+            }
+        };
+        failed = if last.is_none() { 0 } else { failed.saturating_add(1) };
+        due = Instant::now() + Duration::from_secs(sntp::wait(last, failed, Rng::new().random()).into());
     }
 }
 

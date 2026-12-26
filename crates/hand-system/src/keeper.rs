@@ -28,7 +28,7 @@ use hand_ui::{Str, TextBuf};
 use hand_vault::entry::{Entry, Field, Head, HeadBuffer, Kind, List, MAX_ENTRY, MAX_SEALED, Role, Row, open_head};
 use hand_vault::generate;
 use hand_vault::kdf::Cost;
-use hand_vault::keys::{Keys, State};
+use hand_vault::keys::{Keys, Purpose, Sealer, State};
 use hand_vault::lock::{Lock, NewCode, RecoveryCode, Style};
 use hand_vault::{Block, Error, NoRandom};
 use zeroize::{Zeroize, Zeroizing};
@@ -144,7 +144,8 @@ enum Job {
 }
 
 /// The generator, as `hand-vault` wants to see it.
-struct Dice(fn(&mut [u8]));
+#[derive(Clone, Copy)]
+pub(crate) struct Dice(fn(&mut [u8]));
 
 impl hand_vault::Random for Dice {
     fn fill(&mut self, out: &mut [u8]) -> Result<(), NoRandom> {
@@ -311,6 +312,12 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
     /// the device is locked.
     pub(crate) fn messages_key(&self) -> Option<&[u8; 32]> {
         self.keys.messages().ok()
+    }
+
+    /// What seals the passwords of Wi-Fi, as [`Keeper::messages_key`], and
+    /// random numbers for it.
+    pub(crate) fn wifi(&self) -> (Option<Sealer<'_>>, Dice) {
+        (self.keys.sealer(Purpose::Wifi).ok(), self.random)
     }
 
     /// Blocks of memory, a kilobyte each, that it needs.

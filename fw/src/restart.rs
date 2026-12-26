@@ -15,6 +15,7 @@ pub enum How {
 
 pub fn now() -> ! {
     last::on_purpose();
+    crate::live::carry();
     software_reset()
 }
 

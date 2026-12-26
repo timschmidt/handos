@@ -270,6 +270,8 @@ pub async fn run() {
     let mut desk = card::Desk::default();
     // The line to the network, if there is one.
     let line = net::LINE.try_get().copied();
+    let nets = net::NETS.try_get().copied();
+    let mut nets_due = Instant::MAX;
     loop {
         dog::interface(true);
         let mut laps = Laps::new();
@@ -314,7 +316,7 @@ pub async fn run() {
             shell.notify(sys, Notice::Changed, ms());
             continue;
         }
-        let mut due = shell.due().map_or(Instant::MAX, Instant::from_millis).min(work).min(alarm);
+        let mut due = shell.due().map_or(Instant::MAX, Instant::from_millis).min(work).min(alarm).min(nets_due);
         due = due.min(narrator.due().map_or(Instant::MAX, Instant::from_millis));
         if apps.is_active() {
             // Somebody has to notice when it does not answer.
@@ -384,6 +386,13 @@ pub async fn run() {
                 shell.notify(sys, n, ms());
             }
             alarm = sys.next_alarm().map_or(Instant::MAX, live::until);
+            if let Some(l) = nets {
+                let watched = shell.screen() == Id::Wifi || shell.sheet() == Some(Id::WifiJoin);
+                if apart(|| sys.exchange_nets(l, watched)) {
+                    shell.notify(sys, Notice::Changed, ms());
+                }
+                nets_due = sys.nets_due().map_or(Instant::MAX, Instant::from_millis);
+            }
             if let Some(l) = line
                 && apart(|| sys.exchange_net(l, net::is_online() && !sys.code_waits()))
             {
@@ -546,6 +555,8 @@ async fn serve(shell: &mut Shell, sys: &mut System, rings: &mut bool) {
         shell.notify(sys, Notice::Changed, Instant::now().as_millis());
     }
     live::wish_gps(sys.rest.is_on(Radio::Gps));
+    live::wish_clock(sys.rest.pref(Pref::TimeFrom));
+    live::watch_clock(shell.shows_clock());
     // The page of the alarm is open until somebody answers.
     let rings_now = shell.screen() == Id::Alarm || shell.sheet() == Some(Id::Alarm);
     if core::mem::replace(rings, rings_now) != rings_now {

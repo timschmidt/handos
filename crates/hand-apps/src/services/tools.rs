@@ -111,6 +111,8 @@ impl Pref {
 pub enum Info {
     /// When and how well the clock was set.
     ClockSet,
+    /// "from GPS": who has set it.
+    ClockFrom,
     /// "Up to date · asked Wed 21:14"
     UpdateState,
     /// The version that can be gone back to; empty if there is none.

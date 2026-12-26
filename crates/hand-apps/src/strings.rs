@@ -138,6 +138,12 @@ strings! {
     // Wi-Fi
     join: &'static str = "Join",
     password: &'static str = "Password",
+    // In the order of `hand_system::nets`; at most 16 letters.
+    wifi_says: [&'static str; 17] = [
+        "Connected", "Joining…", "Saved", "Open", "WPA2", "Needs WPA3", "Not safe: old", "Needs a login",
+        "Wrong password", "Not found", "No address", "Failed", "Forget it first", "Looking…", "No network",
+        "Connected, WPA2", "Uses WPA2",
+    ],
     password_short: &'static str = "8 characters or more",
     network_gone: &'static str = "The list has changed. Try again.",
     forget: &'static str = "Forget",
@@ -458,7 +464,8 @@ strings! {
     format_ask: &'static str = "Everything on the card is lost: music, maps, pictures and recordings.",
     format_yes: &'static str = "Format",
     time: [Item; 6] = [
-        item("Set by", "", &["GPS", "Network", "Hand"]),
+        // Network and GPS; one of them; or neither.
+        item("Set by", "", &["Automatic", "Network", "Hand", "GPS"]),
         item("Date", "", &[]),
         item("Time", "", &[]),
         item("Time zone", "Summer time by itself", &[]),
@@ -808,7 +815,9 @@ strings! {
     tape_cleared: &'static str = "Tape cleared",
     clock: &'static str = "Clock",
     clock_tabs: [&'static str; 4] = ["World", "Alarm", "Timer", "Watch"],
-    from_clock: [&'static str; 3] = ["from GPS", "from the network", "set by hand"],
+    from_clock: [&'static str; 3] = ["set by hand", "from the network", "from GPS"],
+    gps_looks: &'static str = "GPS is looking for the time",
+    gps_vain: &'static str = "No GPS reception",
     add: &'static str = "Add",
     mon_to_fri: &'static str = "Mon to Fri",
     every_day: &'static str = "Every day",

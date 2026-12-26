@@ -63,7 +63,7 @@ Flash is not changed in place: a new version is written elsewhere, and the old o
 
 - **Vault entries** (records of kind 5 in `hand-pim`) are therefore overwritten with zeros as soon as they are changed or deleted, just like private records and messages. After a power cut or a failed write the store looks for what is left; do not say "erased" before `Store::remains` says `Gone`. What is in the trash is still there, sealed, until the trash is emptied.
 - **The lock** has its own 16 KB, where the old wrapping of the master key goes by erasing the sector.
-- **Wi-Fi passwords** are sealed, but lie in the settings, which do not overwrite old versions. An old one can stay for some time.
+- **Wi-Fi passwords** are sealed, but lie in a small store beside the settings, which does not overwrite old versions. An old one, also of a network that was forgotten, can stay there for some time; it can only be read with the PIN.
 - **This holds only on flash like ours:** plain NOR flash, where a second write may turn more ones into zeros. It does not with the chip's flash encryption switched on, nor with flash that corrects errors; the store then notices that the zeros are missing and erases the sector instead. **It is tested only against a model on the PC, and not yet on the real chip.**
 - Copies of the flash that somebody made earlier are out of reach.
 

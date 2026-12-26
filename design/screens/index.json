@@ -814,8 +814,8 @@
  {
   "id": "89-time",
   "group": "Settings pages",
-  "note": "Date and time. The device asks GPS first, then the network; by hand works too.",
-  "black": 0.074,
+  "note": "Date and time. The device asks the network first, then GPS; by hand works too.",
+  "black": 0.075,
   "grey": false
  },
  {

@@ -22,12 +22,34 @@ impl<T: Device + Power + Radios + Phone + Settings + Clocks + Sensors + Tape> Re
 const PARTS: usize = 7;
 const LINES: usize = 8;
 
+/// Who has set the clock. The numbers are places in `Strings::from_clock`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Source {
+    #[default]
+    Hand,
+    Network,
+    Gps,
+}
+
+/// How the clock came to its time, or why it has none.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ClockNews {
+    pub by: Source,
+    /// Minutes since then.
+    pub ago: u32,
+    /// The satellite receiver is on for the time.
+    pub looking: bool,
+    /// Minutes since it last found none.
+    pub tried: Option<u32>,
+}
+
 /// See the [module's](self) description. The firmware writes into the public
 /// fields what it knows. Whatever it leaves alone counts as missing.
 pub struct Bare {
     /// UTC. What the screens show is the owner's time: [`Device::now`].
     pub now: DateTime,
     pub knows_time: bool,
+    pub clock: ClockNews,
     /// Start-up progress in percent.
     pub started: u8,
     pub battery: Battery,
@@ -75,6 +97,7 @@ impl Bare {
         Self {
             now: DateTime::at(Moment::default()),
             knows_time: false,
+            clock: ClockNews::default(),
             started: 0,
             battery: Battery::default(),
             plugged: false,
@@ -114,6 +137,23 @@ impl Bare {
     /// The rule of the owner's time zone.
     fn zone(&self) -> ZoneRule {
         zones::zone(self.pref(Pref::Zone)).rule(&ZoneRule::UTC)
+    }
+
+    fn clock_says(&self) -> Str<48> {
+        let (w, c) = (self.words, self.clock);
+        let ago = |m: u32| -> Str<16> {
+            match m {
+                0..60 => text!("{m} min {}", w.ago),
+                60..2880 => text!("{} h {}", m / 60, w.ago),
+                _ => text!("{} d {}", m / 1440, w.ago),
+            }
+        };
+        match c.tried {
+            _ if c.looking => w.gps_looks.into(),
+            _ if self.knows_time => text!("{}, {}", w.from_clock[c.by as usize], ago(c.ago)),
+            Some(m) => text!("{}, {}", w.gps_vain, ago(m)),
+            None => w.no_time_why.into(),
+        }
     }
 
     /// The choice of a row in a table of settings.
@@ -289,10 +329,11 @@ impl Settings for Bare {
     }
     fn info(&self, i: Info) -> Str<48> {
         match i {
-            Info::ClockSet if !self.knows_time => self.words.no_time_why.into(),
+            Info::ClockSet => self.clock_says(),
+            Info::ClockFrom => self.words.from_clock[self.clock.by as usize].into(),
             Info::UpdateState => self.words.not_there.into(),
             Info::Model => self.model.into(),
-            Info::ClockSet | Info::OldVersion | Info::Lock => Str::new(),
+            Info::OldVersion | Info::Lock => Str::new(),
         }
     }
     fn set_clock(&mut self, t: DateTime) {
