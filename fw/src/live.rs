@@ -28,7 +28,7 @@ use hand_apps::services::{Battery, DateTime, Fix, LatLon, Moment, Satellite};
 use hand_board::{
     Error as Fault,
     charger::Phase,
-    gauge::{self, DEADBAND_MA, DESIGN_MAH, Gauge},
+    gauge::{self, DEADBAND_MA, DESIGN_MAH, Gauge, Written},
     gps::{self, Clock, ClockSample, Gps, Message, Pvt, System, Utc, assist, config},
     power::Budget,
 };
@@ -352,8 +352,7 @@ async fn teach(bus: &'static Bus, lesson: &'static Mutex<Cs, Cell<Lesson>>) {
     // SAFETY: only this task comes here.
     let refused = unsafe { (&raw const REFUSED).read() } == THIS_WAY;
     let now = match gauge.read().await {
-        Ok(r) if r.design_mah == DESIGN_MAH => Lesson::Knows,
-        Ok(_) if refused => Lesson::Refused,
+        Ok(r) if refused && r.design_mah != DESIGN_MAH => Lesson::Refused,
         Ok(r) => {
             // The gauge does not like to be asked too often.
             Timer::after_secs(1).await;
@@ -363,7 +362,12 @@ async fn teach(bus: &'static Bus, lesson: &'static Mutex<Cs, Cell<Lesson>>) {
             let refuses = matches!(done, Err(Fault::State | Fault::Damaged));
             // SAFETY: as above.
             unsafe { (&raw mut REFUSED).write(if refuses { THIS_WAY } else { 0 }) };
-            Lesson::Given { taken: done.is_ok(), design_before: r.design_mah, report: gauge.report() }
+            match done {
+                // Asked all the same: a restart in between may have left it in
+                // the mode in which it does not count, and this ends that.
+                Ok(Written::Before) => Lesson::Knows,
+                _ => Lesson::Given { taken: done.is_ok(), design_before: r.design_mah, report: gauge.report() },
+            }
         }
         Err(_) => Lesson::Silent,
     };
