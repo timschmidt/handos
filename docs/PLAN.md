@@ -77,7 +77,7 @@ Order of importance when goals conflict: never lose the owner's data; never tran
 - **Motion** BHI260AP (0x28, interrupt 21): steps, raise to wake, orientation. Needs a vendor firmware blob; its licence must allow shipping.
 - **Haptics**: motor on GPIO 2 (V1.0) or DRV2605 (0x5A, V1.1).
 - **Light** LTR-553 (0x23): V1.0 only; night mode and keyboard light.
-- **Screen light** PWM 45: V1.1 only. The keyboard light on 42 follows it there, as V1.1 has no light sensor.
+- **Screen light** PWM 45: in the pin list of V1.1, but the bench unit has none, so HandOS offers it only where the board's port says so. The keyboard light on 42 follows it there, as V1.1 has no light sensor.
 - **Power** BQ25896 charger (0x6B) and BQ27220 gauge (0x55): battery page, charge limits, storage mode.
 - **SD card**: maps, media, backups. **USB**: sync, serial, card reader.
 

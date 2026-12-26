@@ -228,10 +228,11 @@ fn what_is_missing_cannot_be_switched_on() {
 /// How long they shine, and the keys, can be chosen only where they shine.
 #[test]
 fn the_lights_come_with_their_settings() {
-    for there in [false, true] {
+    // The keys may shine alone.
+    for (there, screen) in [(false, false), (true, false), (true, true)] {
         let mut u = Unit::start(&Parts::new(), None);
-        u.stage.sys.rest.lights = there;
-        assert_eq!(u.stage.sys.has(Part::ScreenLight), there);
+        (u.stage.sys.rest.lights, u.stage.sys.rest.screen_light) = (there, screen);
+        assert_eq!(u.stage.sys.has(Part::ScreenLight), screen);
         for p in [Pref::LightTime, Pref::KeyLight] {
             assert_eq!(u.stage.sys.built(Feature::Pref(p)), there);
         }

@@ -60,8 +60,10 @@ pub struct Bare {
     pub audio: bool,
     /// Something plays files too, not only the sounds of the device.
     pub music: bool,
-    /// Both lights: the screen's and that of the keys.
+    /// There is a light, at least that of the keys.
     pub lights: bool,
+    /// The screen has one too. No part tells, so the board's port has to know.
+    pub screen_light: bool,
     /// Whether each is on, in the order of [`Radio`]. `None`: nothing works
     /// it, and its switch does nothing.
     pub radios: [Option<bool>; Radio::ALL.len()],
@@ -109,6 +111,7 @@ impl Bare {
             audio: false,
             music: false,
             lights: false,
+            screen_light: false,
             radios: [None; Radio::ALL.len()],
             model: "T-Deck Pro",
             parts: [None; PARTS],
@@ -190,7 +193,7 @@ impl Device for Bare {
             // For music there must be a card too, which `Joined` knows.
             Part::Music => self.audio && self.music,
             Part::Audio => self.audio,
-            Part::ScreenLight => self.lights,
+            Part::ScreenLight => self.screen_light,
             Part::Card => false,
         }
     }

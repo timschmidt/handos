@@ -483,10 +483,17 @@ fn light_up(shell: &Shell, sys: &System, pressed: bool) {
         _ => Keys::WithScreen,
     };
     let stay = usize::try_from(sys.pref(Pref::LightTime)).ok().and_then(|i| LIGHT_MS.get(i));
-    let screen = sys.level(Level::ScreenLight).clamp(0, 100) as u8;
+    // Without a screen light nobody can set its level, which the keys follow.
+    let screen = match sys.has(hand_apps::services::Part::ScreenLight) {
+        true => sys.level(Level::ScreenLight).clamp(0, 100) as u8,
+        false => KEYS_ALONE,
+    };
     let wish = Wish { screen, keys, stay_ms: stay.copied().unwrap_or(LIGHT_MS[1]) };
     light::follow(wish, pressed, shell.is_locked(sys));
 }
+
+/// Per cent for the keys where the screen has no light.
+const KEYS_ALONE: u8 = 35;
 
 /// The choices of "Light stays on".
 const LIGHT_MS: [u32; 5] = [5_000, 15_000, 30_000, 60_000, 300_000];
