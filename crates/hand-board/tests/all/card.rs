@@ -2,7 +2,7 @@
 use core::cell::RefCell;
 use core::convert::Infallible;
 use embedded_hal_async::spi::{ErrorType, SpiBus};
-use hand_board::card::{Card, Error, Info, SECTOR};
+use hand_board::card::{Card, Error, Id, Info, SECTOR};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
@@ -10,6 +10,10 @@ use std::rc::Rc;
 struct State {
     selected: bool,
     spi_mode: bool,
+    /// It has power, and was told to wake up since then.
+    awake: bool,
+    /// The last figure of its name.
+    name: u8,
     /// The bytes of a command that arrives.
     frame: Vec<u8>,
     answer: VecDeque<u8>,
@@ -49,6 +53,8 @@ fn crc16(data: &[u8]) -> u16 {
     })
 }
 
+const NAME: Id = Id([0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0]);
+
 fn content(sector: u32) -> [u8; SECTOR] {
     core::array::from_fn(|i| (sector as usize * 31 + i * 7) as u8)
 }
@@ -73,10 +79,19 @@ impl State {
         self.answer.push_back(0xFF);
         let idle = u8::from(self.slow > 0);
         let app = core::mem::take(&mut self.app);
+        // In its other mode the select line means nothing to it, and it answers elsewhere.
+        if !self.spi_mode && command != 0 {
+            self.answer.clear();
+            return;
+        }
+        if !self.awake && ![0, 8, 41, 55, 58, 59].contains(&command) {
+            self.answer.push_back(5);
+            return;
+        }
         match command {
             0 => {
                 assert_eq!(f[5], 0x95);
-                self.spi_mode = true;
+                (self.spi_mode, self.awake) = (true, false);
                 self.answer.push_back(1);
             }
             8 if self.old => self.answer.push_back(5),
@@ -90,6 +105,7 @@ impl State {
             }
             41 if app => {
                 self.answer.push_back(idle);
+                self.awake = idle == 0;
                 self.slow = self.slow.saturating_sub(1);
             }
             58 => self.answer.extend([0, if self.by_sector { 0xC0 } else { 0x80 }, 0xFF, 0x80, 0]),
@@ -102,6 +118,11 @@ impl State {
                 }
                 csd[14] = u8::from(self.locked) << 4;
                 self.block(&csd);
+            }
+            10 => {
+                let mut id = [0x5A; 16];
+                id[15] = self.name;
+                self.block(&id);
             }
             13 => {
                 let error = core::mem::take(&mut self.error);
@@ -237,10 +258,19 @@ impl embedded_hal::digital::OutputPin for Select {
     }
 }
 
-struct NoDelay;
-
-impl embedded_hal_async::delay::DelayNs for NoDelay {
-    async fn delay_ns(&mut self, _: u32) {}
+/// Starts a card as the firmware does.
+fn start(bus: &mut Sim, card: &mut Card<Select>) -> Result<Info, Error<Infallible>> {
+    wait(async {
+        let modern = card.begin(bus).await?;
+        for _ in 0..100 {
+            if card.ready(bus, modern).await? {
+                return card.describe(bus, modern).await;
+            }
+            // Others use the bus meanwhile.
+            bus.write(&[0x40, 0, 0, 0, 0, 0x95]).await.unwrap();
+        }
+        Err(Error::Timeout)
+    })
 }
 
 fn sim(state: State) -> (Sim, Card<Select>) {
@@ -258,7 +288,7 @@ fn reads_large_and_old_cards() {
         let (mut bus, mut card) = sim(State { slow: 7, old, by_sector, ..State::default() });
         let mut out = [0; SECTOR];
         assert_eq!(wait(card.read(&mut bus, 0, &mut out, || false)), Err(Error::Missing), "not started");
-        assert_eq!(wait(card.start(&mut bus, &mut NoDelay)), Ok(Info { sectors, by_sector, writable: true }));
+        assert_eq!(start(&mut bus, &mut card), Ok(Info { sectors, by_sector, writable: true, id: NAME }));
         for sector in [0, 1, 77_777] {
             wait(card.read(&mut bus, sector, &mut out, || false)).unwrap();
             assert!(out == content(sector));
@@ -270,10 +300,10 @@ fn reads_large_and_old_cards() {
 #[test]
 fn reading_never_writes() {
     let (mut bus, mut card) = sim(State { slow: 2, by_sector: true, ..State::default() });
-    wait(card.start(&mut bus, &mut NoDelay)).unwrap();
+    start(&mut bus, &mut card).unwrap();
     wait(card.read(&mut bus, 9, &mut [0; SECTOR], || false)).unwrap();
     let state = bus.0.borrow();
-    assert!(state.commands.iter().all(|c| [0, 8, 9, 17, 41, 55, 58, 59].contains(&c.0)), "{:?}", state.commands);
+    assert!(state.commands.iter().all(|c| [0, 8, 9, 10, 17, 41, 55, 58, 59].contains(&c.0)), "{:?}", state.commands);
 }
 
 #[test]
@@ -281,18 +311,18 @@ fn reports_what_is_wrong() {
     // The bus floats high without a card.
     let (mut bus, _) = sim(State::default());
     let (_, mut card) = sim(State::default());
-    assert_eq!(wait(card.start(&mut bus, &mut NoDelay)), Err(Error::Missing));
+    assert_eq!(start(&mut bus, &mut card), Err(Error::Missing));
     let (mut bus, mut card) = sim(State { slow: u32::MAX, ..State::default() });
-    assert_eq!(wait(card.start(&mut bus, &mut NoDelay)), Err(Error::Timeout));
+    assert_eq!(start(&mut bus, &mut card), Err(Error::Timeout));
     let (mut bus, mut card) = sim(State { damage: true, ..State::default() });
-    assert_eq!(wait(card.start(&mut bus, &mut NoDelay)), Err(Error::Damaged));
+    assert_eq!(start(&mut bus, &mut card), Err(Error::Damaged));
 }
 
 /// A dying card must not hold the bus for longer than the caller allows.
 #[test]
 fn gives_up_when_it_is_late() {
     let (mut bus, mut card) = sim(State::default());
-    wait(card.start(&mut bus, &mut NoDelay)).unwrap();
+    start(&mut bus, &mut card).unwrap();
     bus.0.borrow_mut().silent = true;
     let asked = core::cell::Cell::new(0);
     let late = || {
@@ -307,7 +337,7 @@ fn gives_up_when_it_is_late() {
 
 fn ready(state: State) -> (Sim, Card<Select>) {
     let (mut bus, mut card) = sim(state);
-    wait(card.start(&mut bus, &mut NoDelay)).unwrap();
+    start(&mut bus, &mut card).unwrap();
     (bus, card)
 }
 
@@ -375,6 +405,53 @@ fn a_busy_card_takes_nothing_for_an_answer() {
     assert_eq!(bus.0.borrow().sectors.len(), 1);
 }
 
+/// Pulls the card out and puts in one with this name.
+fn swap(bus: &Sim, name: u8) {
+    let mut s = bus.0.borrow_mut();
+    (s.spi_mode, s.awake, s.name, s.checks) = (false, false, name, false);
+}
+
+/// A card that was away, if only for a moment, and another one in its place: neither may get what belongs to the files
+/// of before, whether anybody has asked or not.
+#[test]
+fn a_card_that_was_away_gets_nothing() {
+    for (name, asks) in [(0, true), (0, false), (1, true), (1, false)] {
+        let (mut bus, mut card) = ready(State { by_sector: true, ..State::default() });
+        assert_eq!(wait(card.is_same(&mut bus, || false)), Ok(true));
+        put(&mut bus, &mut card, 5, &[1; SECTOR]).unwrap();
+        swap(&bus, name);
+        if asks {
+            assert_eq!(wait(card.is_same(&mut bus, || false)), Ok(false));
+        }
+        assert!(put(&mut bus, &mut card, 6, &[2; SECTOR]).is_err());
+        assert!(wait(card.read(&mut bus, 5, &mut [0; SECTOR], || false)).is_err());
+        assert_eq!(bus.0.borrow().sectors.len(), 1);
+        // A new start makes it a card again, and tells the two apart.
+        assert_eq!(start(&mut bus, &mut card).unwrap().id == NAME, name == 0);
+        assert_eq!(wait(card.is_same(&mut bus, || false)), Ok(true));
+        put(&mut bus, &mut card, 6, &[2; SECTOR]).unwrap();
+    }
+}
+
+/// Another card that somebody else has started: only its name says so.
+#[test]
+fn another_card_is_known_by_its_name() {
+    let (mut bus, mut card) = ready(State { by_sector: true, ..State::default() });
+    bus.0.borrow_mut().name = 7;
+    assert_eq!(wait(card.is_same(&mut bus, || false)), Ok(false));
+    assert_eq!(card.info(), None);
+    assert!(put(&mut bus, &mut card, 6, &[2; SECTOR]).is_err());
+    assert!(bus.0.borrow().sectors.is_empty());
+}
+
+/// Nobody learns the number of somebody's card from what the device prints.
+#[test]
+fn the_name_is_not_printed() {
+    let (_, card) = ready(State { name: 0x77, ..State::default() });
+    let said = format!("{:?}", card.info().unwrap());
+    assert!(said.contains("id: Id }") && !said.contains("90"), "{said}");
+}
+
 /// The file system above the driver: what it wrote is there after a new start, and blocks that are spoiled on their way
 /// are sent again.
 #[test]
@@ -419,7 +496,7 @@ fn files_go_through_it() {
     drop(v);
 
     let mut card = Card::new(Select(bus.clone()));
-    wait(card.start(&mut bus.clone(), &mut NoDelay)).unwrap();
+    start(&mut bus.clone(), &mut card).unwrap();
     let mut cache = [const { hand_fs::CacheSlot::EMPTY }; 8];
     let mut v = wait(hand_fs::Volume::mount(Disk(bus, card), &mut cache, hand_fs::MountOptions::default())).unwrap();
     let mut f = wait(v.open("/A long name.bin", hand_fs::OpenMode::Read)).unwrap();

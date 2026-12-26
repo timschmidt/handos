@@ -6,6 +6,10 @@
 //! maps and draws them: [`desk`]. The interface lets the services have the
 //! file system for one short step at a time: [`Desk`]. The player's reads ahead:
 //! [`crate::music`].
+//!
+//! No pin tells whether there is a card: the socket's contact goes to the modem only (schematic of V1.1, page 6). So
+//! [`run`] asks, as long as somebody uses the device. Each start of a card has a number, and whoever wants sectors says
+//! which start it means: what was read from one card cannot get onto the next.
 use crate::{input, memory, music, net, spi, system::System, update};
 use core::{
     cell::{Cell, RefCell},
@@ -13,16 +17,17 @@ use core::{
 };
 use embassy_futures::{
     block_on,
-    select::{Either, Either4, select, select4},
+    select::{Either4, select4},
 };
 use embassy_sync::{
     blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
     mutex::Mutex as Shared,
     signal::Signal,
 };
-use embassy_time::{Delay, Duration, Instant, Timer};
+use embassy_time::{Duration, Instant, Timer};
 use esp_hal::gpio::Output;
-use hand_board::card::{Card, Error, READ_KHZ, SECTOR, START_KHZ, STORE_MS};
+use hand_apps::{Notice, Slot};
+use hand_board::card::{Card, Error, Info, READ_KHZ, SECTOR, START_KHZ, STORE_MS, WAKE_MS};
 use hand_fs::{BlockDevice, CacheSlot, DirEntry, MountOptions, OpenMode, Sector, Volume};
 use hand_system::{Work, dictaphone::Ended, fetch, map};
 use hand_update::Ask;
@@ -47,12 +52,58 @@ impl Reader {
         Self { bus, card }
     }
 
-    async fn start(&mut self) -> Result<hand_board::card::Info, Error<Spi>> {
-        let b = &mut *self.bus.lock().await;
-        let _ = b.apply_config(&spi::config(START_KHZ));
-        let result = self.card.start(b, &mut Delay).await;
-        let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
-        result
+    /// Without a card this takes the bus for 2 ms; with one it is free most of
+    /// the time.
+    async fn start(&mut self) -> Result<Info, Error<Spi>> {
+        let modern = {
+            let b = &mut *self.bus.lock().await;
+            let _ = b.apply_config(&spi::config(START_KHZ));
+            let result = self.card.begin(b).await;
+            let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
+            result?
+        };
+        let start = Instant::now();
+        loop {
+            {
+                let b = &mut *self.bus.lock().await;
+                let _ = b.apply_config(&spi::config(START_KHZ));
+                let result = match self.card.ready(b, modern).await {
+                    Ok(false) => None,
+                    Ok(true) => {
+                        let _ = b.apply_config(&spi::config(READ_KHZ));
+                        Some(self.card.describe(b, modern).await)
+                    }
+                    Err(e) => Some(Err(e)),
+                };
+                let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
+                if let Some(result) = result {
+                    return result;
+                }
+            }
+            if start.elapsed() > Duration::from_millis(WAKE_MS as u64) {
+                return Err(Error::Timeout);
+            }
+            Timer::after_millis(10).await;
+        }
+    }
+
+    /// Whether the card is there as it was started. The bus is taken for
+    /// 0.2 ms.
+    async fn is_same(&mut self) -> bool {
+        for _ in 0..TRIES {
+            let b = &mut *self.bus.lock().await;
+            let _ = b.apply_config(&spi::config(READ_KHZ));
+            let start = Instant::now();
+            let result = self.card.is_same(b, || start.elapsed() > Duration::from_millis(200)).await;
+            let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
+            match result {
+                Ok(same) => return same,
+                // It was spoiled on its way.
+                Err(Error::Damaged) => {}
+                Err(_) => return false,
+            }
+        }
+        false
     }
 
     async fn read(&mut self, sector: u32, out: &mut Sector) -> Result<(), Error<Spi>> {
@@ -107,9 +158,20 @@ impl Reader {
 /// So often a sector is sent, if it does not arrive whole.
 const TRIES: u32 = 3;
 
-/// Look at the card again and, for a number above 0, measure the time to read
-/// so many sectors.
+/// Start the card anew and, for a number above 0, measure the time to read so
+/// many sectors.
 pub static LOOK: Signal<Cs, u32> = Signal::new();
+
+/// Somebody begins to use the device again. A card may have come or gone.
+pub static USED: Signal<Cs, ()> = Signal::new();
+/// How often to look for a card, and whether it is still there, for so long
+/// after [`USED`]. Whoever puts one in looks at the screen.
+const EVERY: Duration = Duration::from_secs(3);
+const USE: Duration = Duration::from_secs(120);
+/// A card that answers but does not work is tried again after this.
+const REST: Duration = Duration::from_secs(30);
+/// What was not used for so long is looked at before it is written.
+const TRUSTED: Duration = Duration::from_millis(100);
 
 /// So many sectors are brought or taken in one go.
 const PIECE: usize = 8;
@@ -121,65 +183,128 @@ struct Slip {
     first: u32,
     count: usize,
     write: bool,
+    /// The number of the start that it means: see [`Found`].
+    card: u32,
     result: Option<Result<(), Failed>>,
     /// In PSRAM.
     data: Option<&'static mut [Sector; PIECE]>,
 }
 static SLIP: Mutex<Cs, RefCell<Slip>> =
-    Mutex::new(RefCell::new(Slip { serial: 0, first: 0, count: 0, write: false, result: None, data: None }));
+    Mutex::new(RefCell::new(Slip { serial: 0, first: 0, count: 0, write: false, card: 0, result: None, data: None }));
 static ASKED: Signal<Cs, ()> = Signal::new();
 static BROUGHT: Signal<Cs, ()> = Signal::new();
-/// The card that was just started; none if there is none.
-static STARTED: Signal<Cs, Option<hand_board::card::Info>> = Signal::new();
+/// What is in the slot now.
+#[derive(Clone, Copy)]
+enum Found {
+    Nothing,
+    /// It answers, but does not work.
+    Broken,
+    /// It was started; each start has another number.
+    Card(u32, Info),
+}
+static FOUND: Signal<Cs, Found> = Signal::new();
 
-/// After so many failures without a success in between there is no card any
-/// more, until somebody looks again. Each may have taken 0.2 s, or 1 s to
-/// write.
+/// After so many failures without a success in between a card that is still
+/// there is given up for [`REST`]. Each may have taken 0.2 s, or 1 s to write.
 const GIVE_UP: u32 = 8;
 
 /// The part of the hardware's thread.
 #[embassy_executor::task]
 pub async fn run(mut reader: Reader) {
-    let mut wanted = 0;
+    // The number of the card that is there.
+    let (mut card, mut starts) = (None, 0);
+    let (mut failed, mut wanted) = (0, 0);
+    // When it was last known to be there, or not to be. When to try again one
+    // that does not work, and until when somebody uses the device.
+    let (mut seen, mut again, mut used) = (Instant::now(), Instant::MIN, Instant::now() + USE);
+    // The interface was told of one that does not work.
+    let mut broken = false;
+    // Somebody waits for the answer: at the start, and on the console.
+    let mut asked = true;
     loop {
-        let start = Instant::now();
-        match reader.start().await {
-            Ok(info) => {
-                println!("hand_card {} MB {info:?} ready_ms={}", info.sectors / 2048, start.elapsed().as_millis());
-                speed(&mut reader, wanted.min(info.sectors)).await;
-            }
-            Err(e) => println!("hand_card {e:?} after_ms={}", start.elapsed().as_millis()),
-        }
-        let info = reader.card.info();
-        STARTED.signal(info);
-        println!("hand_card done");
-        let mut failed = 0;
-        loop {
-            match select(LOOK.wait(), ASKED.wait()).await {
-                Either::First(n) => {
-                    wanted = n;
-                    break;
+        if card.is_none() && Instant::now() >= again {
+            let start = Instant::now();
+            let result = reader.start().await;
+            seen = Instant::now();
+            match result {
+                Ok(info) => {
+                    println!("hand_card {} MB {info:?} ready_ms={}", info.sectors / 2048, start.elapsed().as_millis());
+                    speed(&mut reader, wanted.min(info.sectors)).await;
+                    (starts, failed, broken) = (starts + 1, 0, false);
+                    card = Some(starts);
+                    FOUND.signal(Found::Card(starts, info));
                 }
-                Either::Second(()) => {
-                    failed = if carry(&mut reader).await { 0 } else { failed + 1 };
-                    if failed == GIVE_UP {
-                        println!("hand_error card given up");
-                        STARTED.signal(None);
+                Err(e) => {
+                    let before = core::mem::replace(&mut broken, e != Error::Missing);
+                    if asked || broken {
+                        println!("hand_card {e:?} after_ms={}", start.elapsed().as_millis());
+                    }
+                    if asked || broken != before {
+                        FOUND.signal(if broken { Found::Broken } else { Found::Nothing });
+                    }
+                    if broken {
+                        again = seen + REST;
                     }
                 }
             }
+            if asked {
+                println!("hand_card done");
+            }
+            (asked, wanted) = (false, 0);
+        }
+        let next = if seen < used { seen + EVERY } else { Instant::MAX };
+        // Of what comes at the same time, the sectors are first.
+        let is_there = match select4(ASKED.wait(), LOOK.wait(), USED.wait(), Timer::at(next)).await {
+            Either4::First(()) => match carry(&mut reader, card, seen.elapsed() > TRUSTED).await {
+                Some(true) => {
+                    (failed, seen) = (0, Instant::now());
+                    true
+                }
+                None => card.is_some(),
+                Some(false) => {
+                    failed += 1;
+                    let is_there = reader.is_same().await;
+                    seen = Instant::now();
+                    if is_there && failed == GIVE_UP {
+                        println!("hand_error card given up");
+                        again = seen + REST;
+                    }
+                    is_there && failed < GIVE_UP
+                }
+            },
+            Either4::Second(n) => {
+                (wanted, asked, again) = (n, true, Instant::MIN);
+                false
+            }
+            Either4::Third(()) => {
+                used = Instant::now() + USE;
+                continue;
+            }
+            Either4::Fourth(()) => {
+                let is_there = card.is_some() && reader.is_same().await;
+                seen = Instant::now();
+                is_there
+            }
+        };
+        if !is_there && card.take().is_some() {
+            println!("hand_card gone");
+            broken = failed >= GIVE_UP;
+            FOUND.signal(if broken { Found::Broken } else { Found::Nothing });
         }
     }
 }
 
-/// Does what the slip asks for. False if the card failed.
-async fn carry(reader: &mut Reader) -> bool {
-    let (serial, first, count, write) = SLIP.lock(|s| {
+/// Does what the slip asks for. Whether the card could; `None` if it was not
+/// asked, because the slip means another one than `card`. `look` before
+/// anything is written.
+async fn carry(reader: &mut Reader, card: Option<u32>, look: bool) -> Option<bool> {
+    let (serial, first, count, write, means) = SLIP.lock(|s| {
         let s = s.borrow();
-        (s.serial, s.first, s.count, s.write)
+        (s.serial, s.first, s.count, s.write, s.card)
     });
-    let mut result = Ok(());
-    for i in 0..count {
+    let is_ours = card == Some(means);
+    let mut result = if is_ours && (!write || !look || reader.is_same().await) { Ok(()) } else { Err(Failed) };
+    for i in 0..if result.is_ok() { count } else { 0 } {
         let mut sector = [0; SECTOR];
         let at = first + i as u32;
         let done = if write {
@@ -217,7 +342,7 @@ async fn carry(reader: &mut Reader) -> bool {
         }
     });
     BROUGHT.signal(());
-    result.is_ok()
+    is_ours.then_some(result.is_ok())
 }
 
 async fn speed(reader: &mut Reader, sectors: u32) {
@@ -244,6 +369,8 @@ pub struct Failed;
 /// The card as other threads see it. There is one, inside [`FILES`].
 pub struct Far {
     sectors: u32,
+    /// See [`Found`].
+    card: u32,
 }
 
 impl Far {
@@ -257,7 +384,7 @@ impl Far {
         let serial = SLIP.lock(|s| {
             let s = &mut *s.borrow_mut();
             s.serial = s.serial.wrapping_add(1);
-            (s.first, s.count, s.write, s.result) = (first, count, data.is_some(), None);
+            (s.first, s.count, s.write, s.card, s.result) = (first, count, data.is_some(), self.card, None);
             if let (Some(to), Some(from)) = (&mut s.data, data) {
                 to[..count].copy_from_slice(from);
             }
@@ -348,8 +475,10 @@ enum Errand {
 }
 /// What became of it.
 enum Outcome {
-    /// Whether there is a card with files now.
-    Card(bool),
+    /// Another card is there, or none. With the value of [`MOUNTED`].
+    Card(Slot, u32),
+    /// There was no card for the map.
+    NoMap,
     Maps(&'static map::Catalog),
     Map(&'static map::Done<'static>),
 }
@@ -432,7 +561,7 @@ pub async fn desk() {
     let entry = memory::place(DirEntry::new);
     let room = memory::place(|| update::Room::NEW);
     loop {
-        match select4(STARTED.wait(), ERRAND.wait(), UPDATE.wait(), TRY.wait()).await {
+        match select4(FOUND.wait(), ERRAND.wait(), UPDATE.wait(), TRY.wait()).await {
             Either4::Third((path, agreed)) => {
                 let mut files = FILES.lock().await;
                 let ask = agreed.map_or(Ask::Newer, Ask::OwnerAgreed);
@@ -449,17 +578,18 @@ pub async fn desk() {
                 },
                 None => println!("hand_error no card"),
             },
-            Either4::First(info) => {
+            Either4::First(found) => {
                 let mut files = FILES.lock().await;
                 // Its cache is free again after this.
                 *files = None;
                 *maps = map::Files::new();
-                if let Some(info) = info {
+                let mut slot = if matches!(found, Found::Nothing) { Slot::Gone } else { Slot::Unreadable };
+                if let Found::Card(number, info) = found {
                     let options = MountOptions { read_only: !info.writable, ..MountOptions::default() };
                     let sectors = info.sectors;
                     // SAFETY: only the file system uses it, and the last one
                     // is gone.
-                    match Volume::mount(Far { sectors }, unsafe { &mut *cache }, options).await {
+                    match Volume::mount(Far { sectors, card: number }, unsafe { &mut *cache }, options).await {
                         Ok(v) => {
                             println!(
                                 "hand_card format={:?} cluster_bytes={} read_only={}",
@@ -467,16 +597,16 @@ pub async fn desk() {
                                 v.cluster_size(),
                                 v.is_read_only()
                             );
+                            slot = if v.is_read_only() { Slot::Locked } else { Slot::Ready };
                             *files = Some(v);
                         }
                         Err(e) => println!("hand_card no file system: {e:?}"),
                     }
                 }
-                let there = files.is_some();
-                MOUNTED.fetch_add(1, Ordering::Relaxed);
+                let count = MOUNTED.fetch_add(1, Ordering::Relaxed) + 1;
                 drop(files);
                 music::CARD.signal(());
-                tell(Outcome::Card(there)).await;
+                tell(Outcome::Card(slot, count)).await;
             }
             Either4::Second(Errand::Look(delete)) => {
                 let painter = match &mut painter {
@@ -510,7 +640,7 @@ pub async fn desk() {
                 match &done {
                     // SAFETY: as above; the painter waits with it.
                     Some(done) => tell(Outcome::Map(unsafe { &*core::ptr::from_ref(done).cast() })).await,
-                    None => tell(Outcome::Card(false)).await,
+                    None => tell(Outcome::NoMap).await,
                 }
             }
         }
@@ -523,27 +653,39 @@ pub struct Desk {
     /// [`desk`] is at work for us.
     busy: bool,
     downloads: fetch::Desk,
+    /// The value of [`MOUNTED`] that the services know. Until they hear of
+    /// another card, what they have open belongs to the last one.
+    knows: u32,
+    slot: Option<Slot>,
 }
 
 impl Desk {
     /// Gives out the next piece of work for a map, and takes the last one. As
-    /// often as something happened. True if there is something else to see.
-    pub fn trade(&mut self, sys: &mut System) -> bool {
-        let mut seen = false;
+    /// often as something happened. What there is to say about it.
+    pub fn trade(&mut self, sys: &mut System) -> Option<Notice> {
+        let mut news = None;
         if let Some(r) = RESULT.try_take() {
             match r {
-                Outcome::Card(there) => {
+                Outcome::Card(slot, count) => {
                     self.downloads.close();
-                    sys.set_card(there);
-                    seen = true;
+                    sys.set_card(matches!(slot, Slot::Ready | Slot::Locked));
+                    self.knows = count;
+                    // What was there at the start is no news. A good card after
+                    // a good one is another one, or was away.
+                    let before = self.slot.replace(slot);
+                    let good = matches!(slot, Slot::Ready | Slot::Locked);
+                    let is_news = before.is_some_and(|b| b != slot || good);
+                    news = Some(if is_news { Notice::Card(slot) } else { Notice::Changed });
                 }
                 Outcome::Maps(m) => {
                     sys.map.set_catalog(*m);
-                    seen = true;
+                    news = Some(Notice::Changed);
                 }
-                Outcome::Map(done) => seen = sys.map.deliver(done),
+                Outcome::Map(done) => news = sys.map.deliver(done).then_some(Notice::Changed),
+                Outcome::NoMap => {}
             }
-            self.busy &= matches!(r, Outcome::Card(true));
+            // A new card stops nothing that waits for its turn.
+            self.busy &= matches!(r, Outcome::Card(Slot::Ready | Slot::Locked, _));
             SEEN.signal(());
         }
         if !self.busy && net::LINE.try_get().is_some() {
@@ -554,7 +696,7 @@ impl Desk {
                 ERRAND.signal(e);
             }
         }
-        seen
+        news
     }
 
     /// One short step of the services on the card. `None` while the file
@@ -567,6 +709,9 @@ impl Desk {
         let files = FILES.try_lock();
         ASKS.store(files.is_err(), Ordering::Relaxed);
         let mut files = files.ok()?;
+        if self.knows != MOUNTED.load(Ordering::Relaxed) {
+            return Some(Work::Idle);
+        }
         let Some(card) = &mut *files else { return Some(Work::Idle) };
         // The hardware's thread has the higher priority on this core, so it
         // goes on while we wait.

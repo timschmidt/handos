@@ -33,7 +33,7 @@ The time comes from GPS or from the network, as soon as one of them knows it. GP
 
 ## A memory card
 
-HandOS works without a card. Maps, music, books, pictures and files need one: FAT or exFAT, as cameras use it. Put it in and restart the device, because this version does not notice a card that comes later: hold the key at the side for two seconds and choose **Restart**. Put your things into these folders:
+HandOS works without a card. Maps, music, books, pictures and files need one: FAT or exFAT, as cameras use it. You can put it in while the device runs: within a few seconds it says **Card ready**. Put your things into these folders:
 
 | Folder | What goes there |
 |---|---|

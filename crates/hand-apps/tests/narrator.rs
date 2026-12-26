@@ -5,7 +5,7 @@ use hand_apps::services::{
     Computers as _, Device, Flag, Lock, Pairing, Pref, Programs as _, SecretKind, Settings, Vault as _,
 };
 use hand_apps::strings::EN;
-use hand_apps::{Id, Narrator, Notice};
+use hand_apps::{Id, Narrator, Notice, Slot};
 use hand_ui::{Key, Panel, Surface, Switch, Told, WORDS};
 
 struct Listener {
@@ -334,6 +334,24 @@ fn it_survives_whatever_is_drawn() {
         }
     }
     _ = n.say(1000, &EN);
+}
+
+/// A card that comes or goes is shown, and said to whoever does not see it.
+#[test]
+fn a_card_that_comes_or_goes_is_told() {
+    let mut l = Listener::new();
+    for (slot, words) in [
+        (Slot::Gone, "Card removed"),
+        (Slot::Ready, "Card ready"),
+        (Slot::Locked, "read only"),
+        (Slot::Unreadable, "cannot be read"),
+    ] {
+        l.s.home();
+        l.hear();
+        l.s.shell.notify(&mut l.s.sys, Notice::Card(slot), l.s.now);
+        let said = l.hear();
+        assert!(said.contains(words), "{slot:?}: {said}");
+    }
 }
 
 /// Whoever hears the code could pair as well. The question of a computer is

@@ -84,6 +84,8 @@ pub enum Notice {
         /// For want of room.
         full: bool,
     },
+    /// Another card is in the slot, or none.
+    Card(Slot),
     /// The system could not do what was asked for; a sentence says why.
     Refused(&'static str),
     /// A message arrived.
@@ -101,6 +103,18 @@ pub enum Low {
     Saver,
     /// It may go out at any time.
     Empty,
+}
+
+/// What is in the slot for the card. The numbers are places in
+/// [`Strings::card_news`](crate::strings::Strings).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Slot {
+    Gone,
+    Ready,
+    /// It can only be read.
+    Locked,
+    /// No file system that this device knows.
+    Unreadable,
 }
 
 /// An answer or a command for a screen.

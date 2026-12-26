@@ -79,7 +79,7 @@ Order of importance when goals conflict: never lose the owner's data; never tran
 - **Light** LTR-553 (0x23): V1.0 only; night mode and keyboard light.
 - **Screen light** PWM 45: in the pin list of V1.1, but the bench unit has none, so HandOS offers it only where the board's port says so. The keyboard light on 42 follows it there, as V1.1 has no light sensor.
 - **Power** BQ25896 charger (0x6B) and BQ27220 gauge (0x55): battery page, charge limits, storage mode.
-- **SD card**: maps, media, backups. **USB**: sync, serial, card reader.
+- **SD card**: maps, media, backups. Nothing tells the ESP32 that a card came or went: the socket's contact goes to the modem only (V1.1 schematic, page 6). So the firmware asks every 3 s while the device is used. **USB**: sync, serial, card reader.
 
 ### Differences between boards
 

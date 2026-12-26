@@ -442,8 +442,10 @@ pub async fn run() {
             }
         }
         // A map that is being moved wants its next piece soon.
-        if (ask || shell.screen() == Id::Maps) && apart(|| desk.trade(sys)) {
-            shell.notify(sys, Notice::Changed, ms());
+        if (ask || shell.screen() == Id::Maps)
+            && let Some(n) = apart(|| desk.trade(sys))
+        {
+            shell.notify(sys, n, ms());
         }
         laps.end(Part::News);
         work = serve_stores(shell, sys, &mut desk, touched);
@@ -588,7 +590,10 @@ fn moves(what: What) -> bool {
 fn handle(shell: &mut Shell, sys: &mut System, e: Event, since: &mut Option<Instant>) {
     let now = e.at.as_millis();
     if matches!(e.what, What::Key(..) | What::Touch(_)) {
-        INPUT.store(Instant::now().as_millis() as u32, Ordering::Relaxed);
+        let now = Instant::now().as_millis() as u32;
+        if now.wrapping_sub(INPUT.swap(now, Ordering::Relaxed)) > 1000 {
+            card::USED.signal(());
+        }
     }
     let time = sys.rest.now;
     match e.what {

@@ -1143,6 +1143,13 @@ strings! {
     no_trash_ask: [&'static str; 2] =
         ["“", "” does not fit into the trash. Delete it for good? It cannot be brought back."],
     card_unwritten: &'static str = "The card cannot be written",
+    // By `Slot`.
+    card_news: [&'static str; 4] = [
+        "Card removed",
+        "Card ready",
+        "Card ready, read only",
+        "The card cannot be read",
+    ],
     mark: &'static str = "Mark",
     marks: [&'static str; 2] = ["1 mark", "marks"],
     in_note: &'static str = "in the note",

@@ -7,9 +7,12 @@
 //!
 //! **Before anyone else uses the bus after power-up, call [`Card::quiet`].** Until its first reset command with the
 //! select line low, a card listens in its other mode, in which the select line means nothing (*SD* 7.2.1). It could
-//! take traffic for the display as commands.
+//! take traffic for the display as commands. That holds for a card that is put in later, too, so look for one often.
+//!
+//! **Nothing tells when a card comes or goes.** But one that has lost its power, if only for a moment, obeys nothing
+//! before it is started anew, and so does another one in its place. So what was read from a card is true for as long as
+//! [`Card::is_same`] says so, and a write can never reach a card that nobody has started.
 use embedded_hal::digital::OutputPin;
-use embedded_hal_async::delay::DelayNs;
 use embedded_hal_async::spi::SpiBus;
 
 /// The most that is allowed before the card is ready (*SD* 7.2.1 with 4.2.1.1: 100 to 400 kHz).
@@ -19,6 +22,8 @@ pub const READ_KHZ: u32 = 20_000;
 pub const SECTOR: usize = 512;
 /// The longest that a card may take to store what was written (*SD* 4.6.2.2, for SDXC), in ms.
 pub const STORE_MS: u32 = 500;
+/// The longest that a card may take to wake up (*SD* 4.2.3).
+pub const WAKE_MS: u32 = 1000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error<E> {
@@ -35,6 +40,17 @@ pub enum Error<E> {
     Unknown,
 }
 
+/// What a card calls itself: maker, name and serial number (*SD* 5.2). The number is the owner's business, so it is
+/// never printed.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct Id(pub [u8; 16]);
+
+impl core::fmt::Debug for Id {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Id")
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Info {
     pub sectors: u32,
@@ -42,6 +58,7 @@ pub struct Info {
     pub by_sector: bool,
     /// It is not locked, and it looks at check sums before it stores anything.
     pub writable: bool,
+    pub id: Id,
 }
 
 impl Info {
@@ -57,6 +74,7 @@ const WAIT_BYTES: u32 = 50_000;
 const GO_IDLE: u8 = 0;
 const SEND_IF_COND: u8 = 8;
 const SEND_CSD: u8 = 9;
+const SEND_CID: u8 = 10;
 const SEND_STATUS: u8 = 13;
 const READ_SECTOR: u8 = 17;
 const WRITE_SECTOR: u8 = 24;
@@ -96,29 +114,32 @@ impl<C: OutputPin> Card<C> {
         answer.and(Err(Error::Missing))
     }
 
-    /// Makes the card ready and finds out its size. At [`START_KHZ`]. Takes up to a second with some cards; the bus
-    /// is needed all the time, so do it when nothing moves on the screen.
-    pub async fn start<B: SpiBus, D: DelayNs>(&mut self, bus: &mut B, delay: &mut D) -> Result<Info, Error<B::Error>> {
+    /// The first of three steps to start a card, 2 ms; without a card 1 ms. True for one of today, which [`Card::ready`]
+    /// and [`Card::describe`] want to know. At [`START_KHZ`]. Others may use the bus between all steps.
+    pub async fn begin<B: SpiBus>(&mut self, bus: &mut B) -> Result<bool, Error<B::Error>> {
         self.info = None;
         self.quiet(bus).await?;
         // 2.7 to 3.6 V, and a pattern that must come back. Cards from before version 2 do not know the command.
         let mut echo = [0; 4];
-        let answer = self.command(bus, SEND_IF_COND, 0x1AA, &mut echo).await?;
-        let modern = answer == IDLE;
+        let modern = self.command(bus, SEND_IF_COND, 0x1AA, &mut echo).await? == IDLE;
         if modern && echo[2..] != [0x01, 0xAA] {
             return Err(Error::Unknown);
         }
-        let mut tries = 0;
-        loop {
-            self.command(bus, APP, 0, &mut []).await?;
-            match self.command(bus, APP_SEND_OP_COND, u32::from(modern) << 30, &mut []).await? {
-                0 => break,
-                IDLE if tries < 100 => tries += 1,
-                IDLE => return Err(Error::Timeout),
-                other => return Err(Error::Refused(APP_SEND_OP_COND, other)),
-            }
-            delay.delay_ms(10).await;
+        Ok(modern)
+    }
+
+    /// Whether the card has woken up. Ask every some milliseconds, for [`WAKE_MS`]. At [`START_KHZ`], 1 ms.
+    pub async fn ready<B: SpiBus>(&mut self, bus: &mut B, modern: bool) -> Result<bool, Error<B::Error>> {
+        self.command(bus, APP, 0, &mut []).await?;
+        match self.command(bus, APP_SEND_OP_COND, u32::from(modern) << 30, &mut []).await? {
+            0 => Ok(true),
+            IDLE => Ok(false),
+            other => Err(Error::Refused(APP_SEND_OP_COND, other)),
         }
+    }
+
+    /// Asks the card what it is. At [`READ_KHZ`], 1 ms.
+    pub async fn describe<B: SpiBus>(&mut self, bus: &mut B, modern: bool) -> Result<Info, Error<B::Error>> {
         let mut ocr = [0; 4];
         self.expect(bus, READ_OCR, 0, &mut ocr).await?;
         let by_sector = modern && ocr[0] & 0x40 != 0;
@@ -126,11 +147,30 @@ impl<C: OutputPin> Card<C> {
         let checks = self.command(bus, CHECK_SUMS, 1, &mut []).await? == 0;
         let mut csd = [0; 16];
         self.data(bus, SEND_CSD, 0, &mut csd, || false).await?;
+        let mut id = Id([0; 16]);
+        self.data(bus, SEND_CID, 0, &mut id.0, || false).await?;
         // Locked for good, or for now.
         let writable = checks && csd[14] & 0x30 == 0;
-        let info = Info { sectors: sectors(&csd).ok_or(Error::Unknown)?, by_sector, writable };
+        let info = Info { sectors: sectors(&csd).ok_or(Error::Unknown)?, by_sector, writable, id };
         self.info = Some(info);
         Ok(info)
+    }
+
+    /// Whether the card that was started is still there and had power all the time. If not, nothing is read or written
+    /// any more until the next start. 0.2 ms at [`READ_KHZ`]; `late` as in [`Card::read`].
+    pub async fn is_same<B: SpiBus>(&mut self, bus: &mut B, late: impl Fn() -> bool) -> Result<bool, Error<B::Error>> {
+        let Some(info) = self.info else { return Ok(false) };
+        let mut id = Id([0; 16]);
+        let same = match self.data(bus, SEND_CID, 0, &mut id.0, late).await {
+            Ok(()) => id == info.id,
+            // One without a start does not answer, or says that it does not know the command yet.
+            Err(Error::Missing | Error::Refused(..)) => false,
+            Err(e) => return Err(e),
+        };
+        if !same {
+            self.info = None;
+        }
+        Ok(same)
     }
 
     /// Reads one sector: 0.3 ms at [`READ_KHZ`], and what the card takes to find it. That is 100 ms at most
