@@ -476,6 +476,9 @@ fn news(sys: &mut System) -> Option<Notice> {
         println!("hand_error records {e:?}");
         return Some(Notice::NotSaved { full: matches!(e, Error::Full(_)) });
     }
+    if let Some(full) = sys.card_failed() {
+        return Some(Notice::CardNotWritten { full });
+    }
     if sys.not_kept() {
         return Some(Notice::NotSaved { full: false });
     }
