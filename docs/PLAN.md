@@ -32,8 +32,8 @@ The goal now includes a small IDE for Rune, bindings for the HandOS interface an
 - **D-10 SIM and paid services.** Tested with a SIM you supply; no calls or messages without your number and permission.
 - **D-11 App language.** Rune replaces the WebAssembly apps once planned for after 1.0. One way to write apps, not two.
 - **D-12 Flash space.** Rune gets 3 MB. The world overview map moves to the card, and the record store shrinks from 5 to 3.75 MB. By my estimate that means a limit of 10,000 events instead of 20,000 if notes are to keep about 1.3 MB.
-- **D-13 A new flash layout before the first release.** With encryption for the web, music, sync, time zones and games the firmware needs about 4.4 MB, and the rest of 1.0 some 0.5 MB more. So each slot grows to 4.75 MB and the record store shrinks to 2.25 MB. The language reference moves into the Rune image, which becomes a general second image; codecs and speech can follow if space runs short. Without the second image the start, lock, notes, calendar, alarms, messages, maps and updates still work. After the first release this layout cannot change any more.
 - **D-13 Apps from other people.** Allowed from a file, card or mesh, never started by themselves, always with the list of what they ask for. HandOS will not call this safe: Rune's own book says its limits are only "meant to move Rune toward running untrusted code", and nothing in the hardware stops a faulty app yet. Correction: an earlier version said the chip has no memory protection. It has a permission controller and a "world controller" that could fence off the Rune image; whether they work with Rust and PSRAM is looked into in R.3.
+- **D-14 A new flash layout before the first release.** With encryption for the web, music, sync, time zones and games the firmware needs about 4.4 MB, and the rest of 1.0 some 0.5 MB more. So each slot grows to 4.75 MB and the record store shrinks to 2.25 MB. The language reference moves into the Rune image, which becomes a general second image; codecs and speech can follow if space runs short. Without the second image the start, lock, notes, calendar, alarms, messages, maps and updates still work. After the first release this layout cannot change any more.
 
 ## What 1.0 contains
 
@@ -149,9 +149,9 @@ Budgets, checked by the build and measured on the device:
 
 ### Flash (16 MB)
 
-- Two firmware slots of 4.75 MB (D-13), so an update can fall back.
+- Two firmware slots of 4.75 MB (D-14), so an update can fall back.
 - One Rune image of up to 3 MB less 8 KB, which hold its signature: compiler, bindings and reference. It exists once. If its update breaks, HandOS runs on and only Rune apps wait until it is written again. An update writes it only after the new firmware has passed its trial, so that a firmware that fails comes back to its own Rune image. Firmware and Rune come in one signed file; a release starts only a signed Rune image, and one whose interface version matches.
-- Record store 2.25 MB (D-13), messages 1 MB, settings and crash log 0.19 MB, boot data 0.06 MB. The world overview map moves to the card.
+- Record store 2.25 MB (D-14), messages 1 MB, settings and crash log 0.19 MB, boot data 0.06 MB. The world overview map moves to the card.
 - Fonts and icons are part of the firmware: measured, they need about 0.1 MB, not the 2 MB first planned.
 - The organiser works completely without an SD card.
 
@@ -161,7 +161,7 @@ Budgets, checked by the build and measured on the device:
 - Every record has an id, category, private flag, change counter and deleted marker; that is enough for two-way sync.
 - Nightly backup to SD when present: 7 daily and 4 weekly.
 - Open formats out: iCalendar, vCard, Markdown, CSV, GPX.
-- Limits for 1.0 with the store of D-13: 10,000 events, 2,000 contacts and 1,000 tasks together, and notes of up to 32 KB each with about 0.7 MB for all of them, to be checked by tests with full stores. (First planned were 5,000 notes; at full length those would need 160 MB.)
+- Limits for 1.0 with the store of D-14: 10,000 events, 2,000 contacts and 1,000 tasks together, and notes of up to 32 KB each with about 0.7 MB for all of them, to be checked by tests with full stores. (First planned were 5,000 notes; at full length those would need 160 MB.)
 
 ### Power
 
