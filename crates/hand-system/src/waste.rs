@@ -70,6 +70,8 @@ pub(crate) enum Order {
         index: u32,
         name: Str<48>,
         row: usize,
+        /// Not into the trash: that had no room for it.
+        for_good: bool,
     },
     Back(u32),
     Drop(u32),
@@ -101,6 +103,8 @@ pub struct Bin {
     /// There are older ones on the card.
     more: bool,
     orders: [Option<Order>; QUEUE],
+    /// What a full card has no room for in the trash.
+    refused: Option<Order>,
     /// The next number, and the card's.
     next: u32,
     card: u8,
@@ -252,6 +256,7 @@ impl Bin {
             len: 0,
             more: false,
             orders: [None; QUEUE],
+            refused: None,
             next: 1,
             card: 0,
             due: false,
@@ -274,7 +279,7 @@ impl Bin {
     pub(crate) fn set_card(&mut self, there: bool) {
         (self.len, self.more, self.orders, self.sweep, self.count) = (0, false, [None; QUEUE], None, None);
         (self.doomed_len, self.emptying, self.today, self.next) = (0, false, None, 1);
-        (self.card, self.due) = (self.card.wrapping_add(1), there);
+        (self.card, self.due, self.refused) = (self.card.wrapping_add(1), there, None);
         self.revision += 1;
     }
 
@@ -333,7 +338,8 @@ impl Bin {
     /// Its id, by which it can come back. `None` if too much waits already.
     pub(crate) fn throw(&mut self, folder: &str, index: u32, name: &str, row: usize) -> Option<u32> {
         let n = self.next;
-        if n >= LIMIT || !self.put(Order::Throw { n, folder: folder.into(), index, name: name.into(), row }) {
+        let order = Order::Throw { n, folder: folder.into(), index, name: name.into(), row, for_good: false };
+        if n >= LIMIT || !self.put(order) {
             return None;
         }
         self.next += 1;
@@ -352,6 +358,28 @@ impl Bin {
         }
         self.revision += 1;
         true
+    }
+
+    /// After the order that is next has failed on a full card: the name of what
+    /// can only be deleted for good, if it was about that.
+    pub(crate) fn refuse(&mut self) -> Option<Str<48>> {
+        let Some(Order::Throw { for_good: false, name, .. }) = &self.orders[0] else { return None };
+        let name = *name;
+        self.refused = self.orders[0];
+        Some(name)
+    }
+
+    /// Deletes for good what was refused.
+    pub(crate) fn drop_refused(&mut self) -> bool {
+        let Some(mut o) = self.refused else { return false };
+        if let Order::Throw { for_good, .. } = &mut o {
+            *for_good = true;
+        }
+        let done = self.put(o);
+        if done {
+            self.refused = None;
+        }
+        done
     }
 
     /// False if there is no such thing any more.
@@ -588,6 +616,26 @@ impl Bin {
             leaving: false,
         });
         Ok(())
+    }
+
+    /// Deletes `e`, which is in `folder` of the order that is next, without the
+    /// trash.
+    pub(crate) async fn burn<D: BlockDevice>(
+        &mut self,
+        card: &mut Volume<'_, D>,
+        e: &mut DirEntry,
+    ) -> Result<(), Error<D::Error>> {
+        let Some(Order::Throw { folder, .. }) = &self.orders[0] else { return Ok(()) };
+        self.paths[0] = below(folder, e.name()).ok_or(Error::NameTooLong)?;
+        let marked = may_have_marks(kind(folder, e.name(), e.is_dir()));
+        card.remove_tree(&self.paths[0], &mut self.path, e).await?;
+        if marked {
+            match card.remove(&beside(&self.paths[0])).await {
+                Ok(()) | Err(Error::NotFound) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        card.flush().await
     }
 
     /// Writes the text of `n` for the first of the paths.

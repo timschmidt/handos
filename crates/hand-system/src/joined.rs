@@ -1074,6 +1074,8 @@ forward!(folder: Files {
     enter_folder(i: usize);
     leave_folder() -> bool;
     restore_file(id: u32) -> bool;
+    card_fault() -> Option<CardFault>;
+    delete_for_good() -> bool;
     &carried() -> Option<Carried>;
     &fits_here() -> bool;
     put_down() -> bool;

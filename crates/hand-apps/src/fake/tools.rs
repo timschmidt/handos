@@ -24,6 +24,8 @@ pub struct Tools {
     filed: [Filed; 24],
     held: Option<(usize, Carried)>,
     still: bool,
+    /// What the card did not do.
+    pub fault: Option<CardFault>,
     calc: CalcState,
     lines: [Str<64>; 3],
     cleared: [Option<(Str<64>, f64)>; 8],
@@ -111,6 +113,7 @@ impl Tools {
             filed: filed(),
             held: None,
             still: false,
+            fault: None,
             calc: CalcState::START,
             lines: [Str::new(); 3],
             cleared: [None; 8],
@@ -316,6 +319,12 @@ impl Files for Fake {
         let k = self.file_place(i).filter(|_| self.tools.on_card)?;
         self.tools.filed[k].gone = true;
         Some(k as u32)
+    }
+    fn card_fault(&mut self) -> Option<CardFault> {
+        self.tools.fault
+    }
+    fn delete_for_good(&mut self) -> bool {
+        self.tools.fault.take().is_some()
     }
     fn restore_file(&mut self, id: u32) -> bool {
         if let Some(f) = self.tools.filed.get_mut(id as usize) {

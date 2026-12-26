@@ -61,6 +61,8 @@ To copy a file: go to it, press `sym` `C` for **Copy**, open the folder where it
 | `sym` `E` | **Rename…** |
 | `sym` `T` | **Delete**: it goes to the trash |
 
+On a full card there is no room to note what was deleted, so the trash cannot take it. HandOS asks then whether it may delete for good, without a way back.
+
 The choice at the lower right changes between **Card** and **Inside**. What lies inside belongs to HandOS and can only be looked at.
 
 Files were copied, renamed and deleted on the device, but not many yet. Keep the originals of what matters.

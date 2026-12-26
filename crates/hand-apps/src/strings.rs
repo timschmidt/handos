@@ -1085,6 +1085,8 @@ strings! {
     no_takes: &'static str = "No recordings",
     take_deleted: &'static str = "Recording deleted",
     card_full: &'static str = "The card is full",
+    no_trash_ask: [&'static str; 2] =
+        ["“", "” does not fit into the trash. Delete it for good? It cannot be brought back."],
     card_unwritten: &'static str = "The card cannot be written",
     mark: &'static str = "Mark",
     marks: [&'static str; 2] = ["1 mark", "marks"],

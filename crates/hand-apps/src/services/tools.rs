@@ -463,6 +463,13 @@ pub enum NameFault {
 }
 
 /// One folder at a time is open.
+/// What was not done on the card, if there is more to say than that.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CardFault {
+    /// This was not deleted: the card is too full to keep it in the trash.
+    NoTrash(Str<48>),
+}
+
 pub trait Files {
     /// Somebody looks at it: it may have changed.
     fn look_in_folder(&mut self);
@@ -488,6 +495,11 @@ pub trait Files {
     /// Out of the trash, also a picture or a recording. False if that is not
     /// possible now.
     fn restore_file(&mut self, id: u32) -> bool;
+    /// Once after something was not done.
+    fn card_fault(&mut self) -> Option<CardFault>;
+    /// Deletes for good what the last [`CardFault::NoTrash`] was about. False
+    /// if that is not possible now.
+    fn delete_for_good(&mut self) -> bool;
     /// Remembers a file or folder, to be copied or moved. False while
     /// something is being copied.
     fn pick_up(&mut self, i: usize, copy: bool) -> bool;

@@ -4,7 +4,7 @@
 mod disk;
 
 use disk::*;
-use hand_apps::services::{Files, FolderState, Waste};
+use hand_apps::services::{CardFault, Files, FolderState, Waste};
 use hand_fs::host::{FaultyDisk, SparseDisk, block_on};
 use hand_fs::{CacheSlot, MountOptions, OpenMode, Volume};
 use hand_system::folder::{Folder, Rows};
@@ -251,7 +251,7 @@ fn a_full_card_says_so_and_deletes_nothing() {
                 f.trash_file(index_of(f, "keep.txt")).unwrap();
                 settle(f, v, at(TODAY)).await;
                 assert_eq!(f.folder_state(), FolderState::Ready);
-                (f.take_failed(), thrown(f).len())
+                (f.take_failed(), thrown(f).len(), f.card_fault())
             });
             let now = state(&d.inner);
             if failed.1 == 1 {
@@ -261,9 +261,47 @@ fn a_full_card_says_so_and_deletes_nothing() {
                 assert_eq!((failed.0, owners(&now)), (Some(true), first), "{kind:?} with {spare}");
                 let left: Vec<_> = now.keys().filter(|k| k.starts_with("/.handos/trash/")).collect();
                 assert!(left.is_empty(), "{left:?}");
+                assert_eq!(failed.2, Some(CardFault::NoTrash("keep.txt".into())));
             }
         }
         assert!((1..12).contains(&done), "{kind:?}: {done}");
+    }
+}
+
+#[test]
+fn on_a_full_card_things_can_go_for_good() {
+    for kind in KINDS {
+        let ((), full) = on(&card(kind), None, async |v| {
+            put(v, "/take.wav", b"sound").await;
+            put(v, "/take.marks.txt", b"marks").await;
+            let mut f = v.open("/fill", OpenMode::CreateNew).await.unwrap();
+            let mut left = v.free_bytes().await.unwrap();
+            let block = vec![1; 64 * 1024];
+            while left > 0 {
+                let n = left.min(block.len() as u64) as usize;
+                left -= v.write(&mut f, &block[..n]).await.unwrap() as u64;
+            }
+            v.close(f).await.unwrap();
+        });
+        let first = owners(&state(&full.inner));
+        let mut gone = first.clone();
+        for name in ["take.wav", "Walks"] {
+            let (_, d) = with(&full.inner, None, at(TODAY), async |f, v| {
+                assert!(!f.delete_for_good(), "nobody has asked");
+                f.trash_file(index_of(f, name)).unwrap();
+                settle(f, v, at(TODAY)).await;
+                assert_eq!((f.take_failed(), f.card_fault()), (Some(true), Some(CardFault::NoTrash(name.into()))));
+                assert_eq!(f.card_fault(), None, "said once");
+                assert!(f.delete_for_good() && !f.delete_for_good());
+                settle(f, v, at(TODAY)).await;
+                assert_eq!((f.take_failed(), thrown(f).len()), (None, 0));
+                assert!((0..f.files()).all(|i| f.file(i).unwrap().name != *name));
+            });
+            gone = first.clone();
+            gone.retain(|k, _| !k.starts_with(&format!("/{}", name.trim_end_matches("wav"))));
+            assert_eq!(owners(&state(&d.inner)), gone, "{kind:?} {name}");
+        }
+        assert!(gone.len() < first.len());
     }
 }
 

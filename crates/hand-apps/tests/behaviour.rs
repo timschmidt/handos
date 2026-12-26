@@ -4,7 +4,8 @@
 use hand_apps::fake::Fake;
 use hand_apps::scenes::Stage;
 use hand_apps::services::{
-    Action, Change, Changes, Device, Link, LockStyle, Notes, Power, Pref, Radio, Radios, Settings, SyncNews, UsbUse,
+    Action, CardFault, Change, Changes, Device, Link, LockStyle, Notes, Power, Pref, Radio, Radios, Settings, SyncNews,
+    UsbUse,
 };
 use hand_apps::{Id, Notice, Shell};
 use hand_ui::{Key, Panel, Point, Str, Switch, WORDS};
@@ -725,4 +726,28 @@ fn the_light_of_the_keys_has_the_slider_alone() {
     s.sys.screen_light = false;
     let (light, keys) = slide(&mut s);
     assert!(light > 70 && keys == 1, "{light} {keys}: that of the keys");
+}
+
+/// The trash needs a little room for each thing. Without any the owner is
+/// asked, over whatever screen, and nothing goes by a key pressed too often.
+#[test]
+fn what_the_trash_has_no_room_for_goes_only_after_a_question() {
+    let mut s = Stage::new();
+    s.open(Id::Pictures, 0);
+    let fail = |s: &mut Stage| {
+        s.sys.tools.fault = Some(CardFault::NoTrash("Pier.bmp".into()));
+        s.shell.notify(&mut s.sys, Notice::CardNotWritten { full: true }, s.now);
+        s.settle();
+    };
+    fail(&mut s);
+    s.keys(&[Key::Enter; 2]);
+    assert!(s.sys.tools.fault.is_some(), "the safe answer has the focus");
+    fail(&mut s);
+    s.keys(&[Key::Right, Key::Enter]);
+    assert_eq!(s.sys.tools.fault, None);
+    // A locked device asks nothing.
+    s.switch(Switch::Side);
+    fail(&mut s);
+    s.keys(&[Key::Right, Key::Enter]);
+    assert!(s.sys.tools.fault.is_some());
 }

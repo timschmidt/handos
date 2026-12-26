@@ -841,6 +841,14 @@ def files_rename(c):
     ui.field(c, x + 12, y - 2, w - 24, "ferrow north.hmap", True, 26, caret="ferrow north")
 
 
+@screen("62e-files-full", "On a full card the trash has no room for the note that it keeps with each thing. So nothing was deleted, and the owner may do it for good.", TOOL)
+def files_full(c):
+    folder(c)
+    ui.bar(c, "Open", "icon:menu", right=("pop:Card",))
+    ui.dialog(c, "The card is full", "“ferrow.hmap” does not fit into the trash. Delete it for good? It cannot be brought back.",
+              [("Cancel", {"default": True}), ("Delete", {})], "alert")
+
+
 @screen("63-vault", "Vault. Passwords, SSH keys and one-time codes behind the PIN. The bar runs down with the code.", TOOL)
 def vault(c):
     ui.title(c, "Vault")

@@ -20,7 +20,7 @@ use crate::screens::computers::Late;
 use crate::screens::pin::what;
 use crate::screens::zone::FIRST_TIME;
 use crate::screens::{AppScreen, Id, launcher};
-use crate::services::{Feature, Flag, Lock, LockStyle, Pairing, Part, Pref, Radio, SyncNews, System};
+use crate::services::{CardFault, Feature, Flag, Lock, LockStyle, Pairing, Part, Pref, Radio, SyncNews, System};
 use crate::strings::{EN, Strings, figures};
 use crate::usage::{Front, Usage};
 use crate::zones;
@@ -129,6 +129,10 @@ struct Over {
 /// A finger that bounces must not choose from what its tap has opened: the
 /// menu may have "Delete" where the finger is.
 const BOUNCE: u64 = 250;
+
+/// The shell's own question, whatever screen it is asked over: whether to
+/// delete for good what the trash has no room for.
+const FOR_GOOD: u32 = u32::MAX;
 
 /// News at the top, and the screen that a tap on it opens.
 struct News {
@@ -648,10 +652,7 @@ impl Shell {
                 self.show_toast(if full { s.store_full } else { s.store_bad }, None, now);
             }
             Notice::Refused(why) => self.show_toast(why, None, now),
-            Notice::CardNotWritten { full } => {
-                let s = self.strings;
-                self.show_toast(if full { s.card_full } else { s.card_unwritten }, None, now);
-            }
+            Notice::CardNotWritten { full } => self.tell_card_fault(sys, full, now),
             Notice::Message { from, text, chat } if !alone && !sys.flag(Flag::Silent) => {
                 let banner = Banner { icon: &icons::STATUS_MESSAGE, head: from, when: self.strings.now.into(), text };
                 let b = News { banner, to: (Id::Messages, chat), opened: now, since: now, waits: false };
@@ -673,6 +674,22 @@ impl Shell {
         }
         self.ask_zone(sys, now);
         self.hear_computers(sys, now);
+    }
+
+    fn tell_card_fault(&mut self, sys: &mut dyn System, full: bool, now: u64) {
+        let s = self.strings;
+        let fault = sys.card_fault();
+        if let Some(CardFault::NoTrash(name)) = fault
+            && self.is_clear()
+            && !self.is_locked(sys)
+        {
+            // It said that this is deleted, and offered to undo it.
+            self.toast = None;
+            let body = text!("{}{name}{}", s.no_trash_ask[0], s.no_trash_ask[1]);
+            let q = Question { id: FOR_GOOD, head: s.card_full, body, icon: Some(&icons::ALERT), yes: s.delete };
+            return self.open_over(Modal::Question(q, None), now);
+        }
+        self.show_toast(if full { s.card_full } else { s.card_unwritten }, None, now);
     }
 
     /// What the keyboard should produce for whatever has the focus.
@@ -1039,6 +1056,11 @@ impl Shell {
                         self.input(sys, Key::Command(letter).into(), now);
                     }
                     (Answer::Menu(MenuEvent::Pick(id)), _) => self.message(sys, Message::Chosen(id), now),
+                    (Answer::Yes, Some(Modal::Question(Question { id: FOR_GOOD, .. }, _))) => {
+                        if !sys.delete_for_good() {
+                            self.show_toast(self.strings.card_busy, None, now);
+                        }
+                    }
                     (Answer::Yes, Some(Modal::Question(q, _))) => self.message(sys, Message::Confirmed(q.id), now),
                     _ => {}
                 }

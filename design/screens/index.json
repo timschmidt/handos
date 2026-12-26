@@ -623,6 +623,13 @@
   "grey": false
  },
  {
+  "id": "62e-files-full",
+  "group": "Tools",
+  "note": "On a full card the trash has no room for the note that it keeps with each thing. So nothing was deleted, and the owner may do it for good.",
+  "black": 0.134,
+  "grey": false
+ },
+ {
   "id": "63-vault",
   "group": "Tools",
   "note": "Vault. Passwords, SSH keys and one-time codes behind the PIN. The bar runs down with the code.",

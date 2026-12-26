@@ -10,7 +10,7 @@ use crate::Work;
 use crate::carry::Carrier;
 use crate::waste::{Bin, Order};
 use core::cell::Cell;
-use hand_apps::services::{Carried, FileRow, Files, FolderState, Moment, NameFault, Space};
+use hand_apps::services::{CardFault, Carried, FileRow, Files, FolderState, Moment, NameFault, Space};
 use hand_fs::unicode::eq_ignore_case;
 use hand_fs::{BlockDevice, DirCursor, DirEntry, Error, Volume};
 use hand_ui::{Str, TextBuf};
@@ -91,6 +91,7 @@ pub struct Folder<'m> {
     changed: bool,
     /// The card could not be written; true if it is full.
     failed: Option<bool>,
+    fault: Option<CardFault>,
     /// Kilobytes on the card, once somebody has asked.
     space: Option<Space>,
     want_space: Cell<bool>,
@@ -117,6 +118,7 @@ impl<'m> Folder<'m> {
             on_card: true,
             changed: false,
             failed: None,
+            fault: None,
             space: None,
             want_space: Cell::new(false),
         }
@@ -126,7 +128,7 @@ impl<'m> Folder<'m> {
     pub fn set_card(&mut self, there: bool) {
         self.state = if there { FolderState::Ready } else { FolderState::NoCard };
         (self.len, self.more, self.path, self.next) = (0, false, Path::new(), Path::new());
-        (self.reading, self.space) = (None, None);
+        (self.reading, self.space, self.fault) = (None, None, None);
         self.rows.1.set_card(there);
         self.rows.2.set_card(there);
         self.opened = (self.opened.0.wrapping_add(2), 0);
@@ -221,7 +223,8 @@ impl<'m> Folder<'m> {
         }
         // What is deleted for good may be what is being copied.
         let copying = self.rows.2.is_copying();
-        let waits = |o: &Order| copying && matches!(o, Order::Drop(_) | Order::Empty);
+        let waits =
+            |o: &Order| copying && matches!(o, Order::Drop(_) | Order::Empty | Order::Throw { for_good: true, .. });
         let done = if self.rows.1.order().is_some_and(|o| !waits(o)) {
             self.reading = None;
             self.obey(card, now).await.map(|()| false)
@@ -322,11 +325,12 @@ impl<'m> Folder<'m> {
         let (mut row, mut more) = (usize::MAX, false);
         let done = match self.rows.1.order() {
             None => return Ok(()),
-            Some(Order::Throw { n, folder, index, name, row: r }) => {
+            Some(Order::Throw { n, folder, index, name, row: r, for_good }) => {
                 row = *r;
-                let n = *n;
+                let (n, for_good) = (*n, *for_good);
                 self.changed = true;
                 match find(card, folder, *index, name, &mut self.entry).await {
+                    Ok(()) if for_good => self.rows.1.burn(card, &mut self.entry).await,
                     Ok(()) => self.rows.1.take_in(card, &self.entry, n, now).await,
                     // Gone already: then it is as it should be.
                     Err(Error::NotFound) => Ok(()),
@@ -353,6 +357,7 @@ impl<'m> Folder<'m> {
         if let Err(e) = done {
             self.rows.1.undone();
             self.failed = Some(is_full(&e));
+            self.fault = if is_full(&e) { self.rows.1.refuse().map(CardFault::NoTrash) } else { None };
         }
         if more {
             return Ok(());
@@ -566,6 +571,12 @@ impl Files for Folder<'_> {
         let Row { shown, index } = *self.shown(i).filter(|_| self.on_card && self.has_card())?;
         let folder = self.path;
         self.rows.1.throw(&folder, index, &shown.name, i)
+    }
+    fn card_fault(&mut self) -> Option<CardFault> {
+        self.fault.take()
+    }
+    fn delete_for_good(&mut self) -> bool {
+        self.rows.1.drop_refused()
     }
     fn restore_file(&mut self, id: u32) -> bool {
         self.rows.1.bring_back(id)

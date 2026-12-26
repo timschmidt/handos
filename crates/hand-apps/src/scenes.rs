@@ -8,8 +8,8 @@
 use crate::fake::Fake;
 use crate::screen::Notice;
 use crate::services::{
-    AreaPlan, CalcState, Change, Changes, Collection, Delivery, Maps, Moment, Pairing, Pref, Record, Records, Saving,
-    SentTime, Space, SyncNews, System, Tape, Trip,
+    AreaPlan, CalcState, CardFault, Change, Changes, Collection, Delivery, Files, Maps, Moment, Pairing, Pref, Record,
+    Records, Saving, SentTime, Space, SyncNews, System, Tape, Trip,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, Switch, WORDS};
@@ -28,7 +28,7 @@ const LUNCH: u32 = 9;
 type Scene = fn(&mut Stage);
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 177] = [
+pub static SCENES: [(&str, Scene); 178] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -299,8 +299,7 @@ pub static SCENES: [(&str, Scene); 177] = [
     ("41b-map-server", |s| s.open(Id::MapServer, 0)),
     ("41c-map-large", |s| {
         s.sys.set_map_place(s.sys.map_place().0, 2);
-        s.sys.nav.plan =
-            AreaPlan { name: "Lake region".into(), rough: true, bytes: 96_000_000_000, ..s.sys.nav.plan };
+        s.sys.nav.plan = AreaPlan { name: "Lake region".into(), rough: true, bytes: 96_000_000_000, ..s.sys.nav.plan };
         s.sys.card_space = Space { free: 126_000_000, all: 128_000_000 };
         s.touch_mode();
         s.open(Id::MapSave, 0);
@@ -411,6 +410,14 @@ pub static SCENES: [(&str, Scene); 177] = [
         s.open(Id::Files, 0);
         s.keys(&[Key::Down, Key::Down, Key::Command('E')]);
         s.type_text(" north");
+    }),
+    ("62e-files-full", |s| {
+        s.open(Id::Files, 0);
+        s.keys(&[Key::Down, Key::Down]);
+        // It was away for a moment, and is there again.
+        s.sys.tools.fault = Some(CardFault::NoTrash("ferrow.hmap".into()));
+        s.shell.notify(&mut s.sys, Notice::CardNotWritten { full: true }, s.now);
+        s.settle();
     }),
     ("63-vault", |s| s.vault(0)),
     ("63b-logins", |s| s.vault(1)),
