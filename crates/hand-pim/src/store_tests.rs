@@ -1417,6 +1417,49 @@ fn categories_by_kind() {
     assert_eq!(run(s.category_name_of(Kind::NOTE, 4, &mut [0; BODY])), Ok("Trips"));
 }
 
+/// A category whose name was deleted keeps its records, and none of them turns
+/// up in a new one, also not from the trash.
+#[test]
+fn a_new_category_is_empty() {
+    use crate::import::{category_for, category_for_kind};
+    let (mut flash, mut arena, mut env) = (formatted(64), small(), TestEnv::new());
+    let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+    let class = |kind, category| Class { category, ..Class::new(kind) };
+    let old = run(s.add(class(Kind::NOTE, 1), b"old", &mut env)).unwrap();
+    let gone = run(s.add(class(Kind::NOTE, 2), b"gone", &mut env)).unwrap();
+    run(s.trash(gone, &[], &mut env)).unwrap();
+    let task = run(s.add(class(Kind::TASK, 3), b"task", &mut env)).unwrap();
+    // Another kind has numbers of its own; what is for all kinds has not.
+    assert_eq!(run(category_for_kind(&mut s, Kind::NOTE, "New", &mut env)), Ok(3));
+    assert_eq!(run(category_for_kind(&mut s, Kind::EVENT, "New", &mut env)), Ok(1));
+    assert_eq!(run(category_for(&mut s, "All", &mut env)), Ok(4));
+
+    // No number is left without records: the one with the fewest goes, off its
+    // records here and in the trash, and nothing else changes.
+    for n in 1..=255 {
+        run(s.set_category_name_of(Kind::NOTE, n, if n < 3 { "" } else { "x" }, &mut env)).unwrap();
+    }
+    let more = run(s.add(class(Kind::NOTE, 1), b"more", &mut env)).unwrap();
+    let since = s.trashed(gone).unwrap().since();
+    assert_eq!(run(category_for_kind(&mut s, Kind::NOTE, "Newer", &mut env)), Ok(2));
+    assert_eq!((s.trashed(gone).unwrap().category, s.trashed(gone).unwrap().since()), (0, since));
+    run(s.restore(gone, &mut env)).unwrap();
+    assert_eq!(run(s.read(gone, &mut [0; 9])).map(|(m, c)| (m.category, c.to_vec())), Ok((0, b"gone".to_vec())));
+    assert_eq!(run(category_for_kind(&mut s, Kind::NOTE, "Newest", &mut env)), Ok(1));
+    let category = |s: &mut S, id| run(s.meta(id)).unwrap().category;
+    assert_eq!([old, more, task].map(|id| category(&mut s, id)), [0, 0, 3]);
+    assert_eq!(run(category_for_kind(&mut s, Kind::NOTE, "None left", &mut env)), Ok(0));
+
+    // Too many records: no category, and all stays.
+    run(s.set_category_name_of(Kind::NOTE, 9, "", &mut env)).unwrap();
+    let many = [(); MOST_TAKEN_OFF + 1].map(|()| run(s.add(class(Kind::NOTE, 9), b"many", &mut env)).unwrap());
+    let change = s.change();
+    assert_eq!((run(category_for_kind(&mut s, Kind::NOTE, "Late", &mut env)), s.change()), (Ok(0), change));
+    run(s.set_category(many[0], 0, &mut env)).unwrap();
+    assert_eq!(run(category_for_kind(&mut s, Kind::NOTE, "Late", &mut env)), Ok(9));
+    assert!(many.iter().all(|id| category(&mut s, *id) == 0));
+}
+
 /// The driver reports an error, and part of the text is there all the same.
 #[test]
 fn a_failed_write_leaves_nothing() {

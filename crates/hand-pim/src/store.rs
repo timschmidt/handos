@@ -110,6 +110,9 @@ pub const LAST_IN_RANGE: u32 = 0xff_0000;
 /// Names of categories: 1 to 255 for all kinds, as earlier versions had them,
 /// and from here on 256 for each kind.
 const CATEGORIES: u32 = 1 << 16;
+/// So many records lose a category whose name is gone for a new one, at most.
+/// Each takes a frame, up to 14 ms, and now and then a sector is erased.
+pub const MOST_TAKEN_OFF: usize = 64;
 /// From this kind on the store does not know what the contents are, only that
 /// other crates keep secrets there: old copies are always wiped at once.
 const GUARDED: u8 = 5;
@@ -2773,6 +2776,55 @@ impl<'m, F: NorFlash> Store<'m, F> {
         let id = if self.slot(own).is_ok() { own } else { u32::from(category.max(1)) };
         let name = text(self.peek(id, buf).await?.1);
         if name.is_empty() { Err(Error::NotFound) } else { Ok(name) }
+    }
+
+    /// A number for a new category of one kind, or of all kinds, among those
+    /// that are `nameless`. One whose name was deleted still stands in the
+    /// records it had, also in the trash. So this looks for one that no record
+    /// has, which is one walk through memory. If there is none, the one with
+    /// the fewest is taken off them, a frame for each. `None` if that would be
+    /// more than [`MOST_TAKEN_OFF`], or if one of them is damaged: rather no category than a wrong one.
+    ///
+    /// # Errors
+    /// Those of [`Store::set_category`]. Some records may have none by then.
+    pub async fn free_category(
+        &mut self,
+        kind: Option<Kind>,
+        nameless: &[bool; 256],
+        env: &mut impl Env,
+    ) -> Result<Option<u8>, Error> {
+        let of_kind = |s: &Slot| {
+            let there = s.id >= FIRST_ID && !s.is_part() && (s.alive() || s.in_trash());
+            there && s.category != 0 && kind.is_none_or(|k| k == s.kind())
+        };
+        let mut counts = [0u16; 256];
+        for s in self.index.slots().iter().filter(|s| of_kind(s)) {
+            let n = &mut counts[usize::from(s.category)];
+            // What a number means to those who keep secrets here is unknown.
+            *n = if s.kind().0 >= GUARDED { u16::MAX } else { n.saturating_add(1) };
+        }
+        let free = (1..=u8::MAX).filter(|i| nameless[usize::from(*i)]).min_by_key(|i| counts[usize::from(*i)]);
+        let Some(i) = free.filter(|i| usize::from(counts[usize::from(*i)]) <= MOST_TAKEN_OFF) else {
+            return Ok(None);
+        };
+        for _ in 0..counts[usize::from(i)] {
+            let next = self.index.slots().iter().find(|s| of_kind(s) && s.category == i).copied();
+            let Some(s) = next else { break };
+            let done = if s.alive() {
+                self.set_category(s.id, 0, env).await
+            } else {
+                match self.load(&s, false).await.map(|l| l.frame.trashed) {
+                    Ok(trashed) => self.rehead(s.id, 0, None, trashed).await,
+                    Err(e) => Err(e),
+                }
+            };
+            match done {
+                // It cannot be written anew, and keeps the number.
+                Err(Error::Damaged) => return Ok(None),
+                done => done?,
+            }
+        }
+        Ok(Some(i))
     }
 
     /// The id of the n-th record in memory, with deleted ones if `deleted`.

@@ -656,26 +656,12 @@ impl Estimate {
 
 /// The number of a category by its name among the names that all kinds share,
 /// made if there is none. 0, no category, for an empty name or when all
-/// numbers are taken.
+/// numbers are taken. A new one gets a number that no record has: one whose
+/// name was deleted still stands in the records it had, and they must not turn
+/// up under the new name. If all are in use so, one is taken off its records
+/// first; see [`Store::free_category`] for how long that takes.
 pub async fn category_for<F: NorFlash>(store: &mut Store<'_, F>, name: &str, env: &mut impl Env) -> Result<u8, Error> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Ok(0);
-    }
-    let mut free = None;
-    let mut b = [0; BODY];
-    for i in 1..=u8::MAX {
-        match store.category_name(i, &mut b).await {
-            Ok(n) if n.eq_ignore_ascii_case(name) => return Ok(i),
-            Ok(_) => {}
-            Err(Error::NotFound) => free = free.or(Some(i)),
-            Err(e) => return Err(e),
-        }
-    }
-    match free {
-        Some(i) => store.set_category_name(i, name, env).await.map(|()| i),
-        None => Ok(0),
-    }
+    number_for(store, None, name, env).await
 }
 
 /// The same for one kind of records.
@@ -685,22 +671,37 @@ pub async fn category_for_kind<F: NorFlash>(
     name: &str,
     env: &mut impl Env,
 ) -> Result<u8, Error> {
+    number_for(store, Some(kind), name, env).await
+}
+
+async fn number_for<F: NorFlash>(
+    store: &mut Store<'_, F>,
+    kind: Option<Kind>,
+    name: &str,
+    env: &mut impl Env,
+) -> Result<u8, Error> {
     let name = name.trim();
     if name.is_empty() {
         return Ok(0);
     }
-    let mut free = None;
+    let mut nameless = [false; 256];
     let mut b = [0; BODY];
     for i in 1..=u8::MAX {
-        match store.category_name_of(kind, i, &mut b).await {
+        let found = match kind {
+            Some(kind) => store.category_name_of(kind, i, &mut b).await,
+            None => store.category_name(i, &mut b).await,
+        };
+        match found {
             Ok(n) if n.eq_ignore_ascii_case(name) => return Ok(i),
             Ok(_) => {}
-            Err(Error::NotFound) => free = free.or(Some(i)),
+            Err(Error::NotFound) => nameless[usize::from(i)] = true,
             Err(e) => return Err(e),
         }
     }
-    match free {
-        Some(i) => store.set_category_name_of(kind, i, name, env).await.map(|()| i),
-        None => Ok(0),
+    let Some(i) = store.free_category(kind, &nameless, env).await? else { return Ok(0) };
+    match kind {
+        Some(kind) => store.set_category_name_of(kind, i, name, env).await?,
+        None => store.set_category_name(i, name, env).await?,
     }
+    Ok(i)
 }
