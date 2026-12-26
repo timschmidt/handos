@@ -1,2 +1,7 @@
 [alias]
 xtask = "run --release -q -p xtask --"
+
+[env]
+# The simulator has the whole system on the stack of a test, unoptimised. What
+# the device needs is measured there (tools/check_stack.py, `memory`).
+RUST_MIN_STACK = "16777216"
