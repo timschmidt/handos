@@ -29,7 +29,9 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 These are in the firmware and work in the simulator. On the device they have not run at all, or only for a moment:
 
 - joining a Wi-Fi network, and the time from the network
-- the music player
+- the music player: it ran, but nobody has listened to it yet
+- the reader: a very large text takes minutes until it opens
+- Pictures: it finds them, but does not open them yet
 - a card that is put in after the start: it is not noticed
 - fetching a map by Wi-Fi
 - the sync with a computer: it worked with a few entries made for the trial, see [Backup](backup.md). There is no other backup of what is in the device
