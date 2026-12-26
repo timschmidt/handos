@@ -34,7 +34,7 @@ const RECORDS: u32 = 1 << 17;
 /// So many seconds: the owner's yes is not for ever.
 const LONGEST: u32 = 60 * 60;
 /// So many times a list begins anew because records have changed their places.
-const ANEW: u8 = 8;
+pub(crate) const ANEW: u8 = 8;
 /// Longest name of a category.
 const CATEGORY_NAME: usize = 100;
 
@@ -633,7 +633,7 @@ async fn put<F: NorFlash, E: Env>(
         // hidden, none of them is taken, so that the answers do not tell which.
         // Looked at each time: the owner may have closed one a moment ago.
         let own = is_category(id) || id >> 24 == u32::from(rights.who.replica);
-        let hidden = |e: store::Listed| e.record && e.private && travels(e.id, e.kind);
+        let hidden = |e: store::Listed| e.record && closed(&e) && travels(e.id, e.kind);
         let hides = || !rights.private && (0..).map_while(|i| store.nth(i)).any(hidden);
         same = !there.hidden && (own || !hides());
     }
@@ -664,6 +664,13 @@ async fn put<F: NorFlash, E: Env>(
     reply(memory, &Reply::Stored { id, change: new })
 }
 
+/// Whether nobody may know of it without the owner's consent. What is sealed
+/// only as an old version of something public is not meant: else the owner
+/// would hear after each sync that something was held back.
+fn closed(e: &store::Listed) -> bool {
+    e.private && !e.was_open
+}
+
 /// Contents that the organiser can read.
 fn readable(class: Class, content: &[u8]) -> bool {
     match class.kind {
@@ -678,11 +685,11 @@ fn readable(class: Class, content: &[u8]) -> bool {
 
 async fn present<F: NorFlash>(store: &mut Store<'_, F>, id: u32, private: bool) -> Result<Present, store::Error> {
     match store.meta(id).await {
-        Ok(m) if m.private && !private => Ok(Present { hidden: true, ..Present::default() }),
+        Ok(m) if m.private && !m.was_open && !private => Ok(Present { hidden: true, ..Present::default() }),
         Ok(m) => Ok(Present {
             change: m.change,
             alive: !m.deleted && m.trashed.is_none(),
-            private: m.private,
+            private: m.private && !m.was_open,
             kind: Some(m.kind),
             hidden: false,
         }),
@@ -705,7 +712,8 @@ async fn list<F: NorFlash>(
         if state.anew > ANEW {
             return Err(Reason::Busy);
         }
-        state.next = 0;
+        (state.next, state.moves) = (0, moves);
+        return reply(memory, &Reply::Anew);
     }
     state.moves = moves;
     let change = *state.change.get_or_insert(store.change());
@@ -721,7 +729,7 @@ async fn list<F: NorFlash>(
             continue;
         }
         // Not even that a private one was deleted.
-        if e.private && !private {
+        if closed(&e) && !private {
             state.left_out = true;
             continue;
         }
@@ -740,7 +748,7 @@ async fn list<F: NorFlash>(
             }
         };
         let mut o = Out::new(&mut lines[n..n + ENTRY]);
-        let line = Entry { id: e.id, change, kind: e.kind, deleted: e.deleted, private: e.private, digest };
+        let line = Entry { id: e.id, change, kind: e.kind, deleted: e.deleted, private: closed(&e), digest };
         line.write(&mut o).map_err(|_| Reason::Store)?;
         n += ENTRY;
     }

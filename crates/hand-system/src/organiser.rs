@@ -1148,7 +1148,10 @@ impl<F: NorFlash> Inner<'_, F> {
                 Waste::Program => crate::rune::name_in(content)?.into(),
             })
         });
-        Some(Thrown { what, id, title: title.unwrap_or_default(), private: meta.private, since })
+        // An old version of something public is sealed too. As long as it cannot
+        // be read, it stands there as what it is; then as what it will be.
+        let private = meta.private && (title.is_none() || self.store.comes_back_private(id).unwrap_or(true));
+        Some(Thrown { what, id, title: title.unwrap_or_default(), private, since })
     }
 
     /// For good, unless it was brought back in the meantime.

@@ -420,6 +420,8 @@ fn typing_against_the_computer_loses_nothing() {
     assert_eq!(d.titles(), ["My Plan"]);
     use hand_apps::services::Trash as _;
     assert_eq!((d.s.stage.sys.thrown(), d.s.stage.sys.thrown_at(0).unwrap().title.as_str()), (2, "Plan"));
+    // Both are sealed there, but were never private to the owner.
+    assert!((0..2).all(|i| !d.s.stage.sys.thrown_at(i).unwrap().private));
 }
 
 #[test]

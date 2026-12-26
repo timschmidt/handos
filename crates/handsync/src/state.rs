@@ -245,20 +245,34 @@ fn save(path: &Path, head: &str, body: Put) -> Result<(), Trouble> {
 }
 
 /// Give `read` what [`save`] has written. `None` if there is no such file.
-fn load<T>(path: &Path, head: &str, read: impl FnOnce(&mut Get) -> Option<T>) -> Result<Option<T>, Trouble> {
+/// `help`: what to do if it cannot be read.
+fn load<T>(
+    path: &Path,
+    head: &str,
+    help: &str,
+    read: impl FnOnce(&mut Get) -> Option<T>,
+) -> Result<Option<T>, Trouble> {
     let Some(all) = disk::read(path).map_err(|e| Trouble::file(path, &e))?.map(Zeroizing::new) else {
         return Ok(None);
     };
     let whole = all.split_last_chunk::<32>().filter(|(all, sum)| Sha256::digest(all)[..] == sum[..]);
     let mut get = Get(whole.and_then(|(all, _)| all.strip_prefix(head.as_bytes())).unwrap_or(&[]));
     let read = if whole.is_some() { read(&mut get).filter(|_| get.0.is_empty()) } else { None };
-    let damaged = || Trouble::File(path.display().to_string(), "damaged, or from another version of handsync".into());
+    let damaged =
+        || Trouble::File(path.display().to_string(), format!("damaged, or from another version of handsync.{help}"));
     read.map(Some).ok_or_else(damaged)
 }
 
 const STATE: &str = "handsync state 3\n";
 const PAIRING: &str = "handsync pairing 1\n";
 const BACKUP: &str = "HandOS backup 1\n";
+
+const STATE_HELP: &str = " Delete this file and run handsync again; no entry is lost by that. The next sync \
+                          then compares everything as if it were the first: entries that differ are kept in both \
+                          versions, and what you have deleted on one side since the last sync comes back. Look \
+                          first whether your private entries still say so in their files: a missing line cannot be \
+                          noticed then.";
+const PAIRING_HELP: &str = " Delete this file and pair again.";
 
 impl Version {
     /// Real contents have one byte at least.
@@ -303,7 +317,7 @@ impl State {
     }
 
     pub fn load(path: &Path) -> Result<Self, Trouble> {
-        let state = load(path, STATE, |g| {
+        let state = load(path, STATE, STATE_HELP, |g| {
             let here = if g.byte()? != 0 { Some(g.zone()?) } else { None };
             let (last, salt) = (g.number()?, Salt(g.take(16)?.try_into().ok()?));
             let mut s = State { here, last, salt, records: BTreeMap::new() };
@@ -374,7 +388,7 @@ impl State {
 
 impl Pairing {
     pub fn load(path: &Path) -> Result<Option<Self>, Trouble> {
-        load(path, PAIRING, |g| {
+        load(path, PAIRING, PAIRING_HELP, |g| {
             Some(Pairing {
                 computer: g.take(16)?.try_into().ok()?,
                 key: Zeroizing::new(g.take(32)?.try_into().ok()?),
@@ -399,7 +413,7 @@ impl Pairing {
 
 impl Backup {
     pub fn load(path: &Path) -> Result<Option<Self>, Trouble> {
-        load(path, BACKUP, |g| {
+        load(path, BACKUP, "", |g| {
             let mut b = Backup { left_out: g.byte()? != 0, here: g.zone()?, records: Vec::new() };
             for _ in 0..g.number()? {
                 b.records.push(g.rec()?);

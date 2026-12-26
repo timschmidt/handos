@@ -29,6 +29,12 @@ pub type Known = (u32, u32);
 /// ones are left out.
 const SAME_NAME: usize = 8;
 
+/// The n-th of those that wait for their repeating event to say whether they
+/// are private.
+fn waiting(uid: &str, n: i32) -> u32 {
+    hash(Kind::EVENT, uid.as_bytes(), Some(n)) ^ 0x3c6e_f372
+}
+
 /// Finds records by the names other programs gave them. Rarely two names
 /// share a hash, so a match is checked against the record itself.
 struct Names<'b>(&'b mut [Known]);
@@ -127,7 +133,8 @@ pub struct Counts {
     pub kept: u32,
     pub skipped: u32,
     /// Changed occurrences that came before their repeating event and stand
-    /// alone. If there are any, import the file a second time.
+    /// alone. If there are any, import the file a second time. Until the event
+    /// is here and public, they are private, unless the file says otherwise.
     pub early: u32,
 }
 
@@ -195,6 +202,8 @@ struct Incoming<'u> {
     modified: Option<u32>,
     /// The file says that it is not private.
     public: bool,
+    /// Nobody knows yet whether it is private. If it is new, it counts as that.
+    waits: bool,
 }
 
 impl<'b> Importer<'b> {
@@ -327,7 +336,7 @@ impl<'b> Importer<'b> {
         env: &mut impl Env,
         encode: impl Fn(&str, &mut [u8]) -> Result<usize, NoSpace>,
     ) -> Result<Outcome, Error> {
-        let Incoming { class, uid, modified, public } = item;
+        let Incoming { class, uid, modified, public, waits } = item;
         // A private record is made public only if the file says so.
         let class_for = |m: &Meta| Class { private: class.private || (m.private && !public), ..class };
         let Ok(len) = encode(uid, write) else { return Ok(self.done(Outcome::Skipped)) };
@@ -358,6 +367,7 @@ impl<'b> Importer<'b> {
                 if self.is_crowded(hash) && self.is_crowded(hash_more(class.kind, hash, &write[..len])) {
                     return Ok(self.done(Outcome::Skipped));
                 }
+                let class = Class { private: class.private || waits, ..class };
                 let id = store.add(class, &write[..len], env).await?;
                 if !uid.is_empty() {
                     self.names.add_named(class.kind, hash, &write[..len], id)?;
@@ -397,6 +407,7 @@ impl<'b> Importer<'b> {
             }
             self.counts.early += u32::from(!item.cancelled);
         }
+        let waits = item.replaces.is_some() && !item.private && !item.public;
         if item.cancelled {
             return Ok(self.done(Outcome::Skipped));
         }
@@ -409,8 +420,62 @@ impl<'b> Importer<'b> {
             }
             None => item.event,
         };
-        let item = Incoming { class, uid, modified: item.modified, public: item.public };
-        self.settle(store, item, read, write, env, |uid, b| Event { uid, ..event }.encode(b).map(<[u8]>::len)).await
+        let new = Incoming { class, uid, modified: item.modified, public: item.public, waits };
+        let encode = |uid: &str, b: &mut [u8]| Event { uid, ..event }.encode(b).map(<[u8]>::len);
+        let outcome = self.settle(store, new, read, write, env, encode).await?;
+        match outcome {
+            // Told the repeating event when it comes.
+            Outcome::Added(id) if waits && !uid.is_empty() => {
+                // The first free number, in few steps: a file may have thousands.
+                let used = |n| self.names.nth(waiting(item.event.uid, n), 0).is_some();
+                let (mut from, mut to) = (0, 1);
+                while used(to - 1) {
+                    (from, to) = (to, to * 2);
+                }
+                while from < to - 1 {
+                    let half = from + (to - from) / 2;
+                    if used(half - 1) { from = half } else { to = half }
+                }
+                self.names.add(waiting(item.event.uid, from), id)?;
+            }
+            Outcome::Added(id) | Outcome::Updated(id) | Outcome::Same(id) | Outcome::Kept(id)
+                if item.replaces.is_none() && self.names.nth(waiting(item.event.uid, 0), 0).is_some() =>
+            {
+                self.open_waiting(store, id, item.event.uid, scratch, env).await?;
+            }
+            _ => {}
+        }
+        Ok(outcome)
+    }
+
+    /// If a repeating event is public, so are its days that came before it and
+    /// said nothing.
+    async fn open_waiting<F: NorFlash>(
+        &mut self,
+        store: &mut Store<'_, F>,
+        series: u32,
+        uid: &str,
+        scratch: &mut Scratch,
+        env: &mut impl Env,
+    ) -> Result<(), Error> {
+        if store.meta(series).await?.private {
+            return Ok(());
+        }
+        for n in 0.. {
+            let Some(id) = self.names.nth(waiting(uid, n), 0) else { break };
+            let (m, content) = match store.read(id, &mut scratch.read).await {
+                Ok(r) => r,
+                Err(e @ Error::Flash(_)) => return Err(e),
+                Err(_) => continue,
+            };
+            // Another name can have the same hash.
+            let name = uid_of(m.kind, content).and_then(|name| name.strip_prefix(uid.as_bytes()));
+            if m.kind == Kind::EVENT && m.private && name.is_some_and(|day| day.starts_with(b"#")) {
+                let class = Class { private: false, ..class_of(&m) };
+                store.put(id, class, content, &mut Dated(env, Some(m.modified))).await?;
+            }
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments, reason = "one caller, all of it needed")]
@@ -504,7 +569,7 @@ impl<'b> Importer<'b> {
     ) -> Result<Outcome, Error> {
         let c = item.contact;
         let class = Class { kind: Kind::CONTACT, category, private: item.private };
-        let item = Incoming { class, uid: c.uid, modified: item.modified, public: item.public };
+        let item = Incoming { class, uid: c.uid, modified: item.modified, public: item.public, waits: false };
         let Scratch { read, write, .. } = scratch;
         self.settle(store, item, read, write, env, |uid, b| Contact { uid, ..c }.encode(b).map(<[u8]>::len)).await
     }
@@ -519,7 +584,7 @@ impl<'b> Importer<'b> {
     ) -> Result<Outcome, Error> {
         let t = item.task;
         let class = Class { kind: Kind::TASK, category, private: item.private };
-        let item = Incoming { class, uid: t.uid, modified: item.modified, public: item.public };
+        let item = Incoming { class, uid: t.uid, modified: item.modified, public: item.public, waits: false };
         let Scratch { read, write, .. } = scratch;
         self.settle(store, item, read, write, env, |uid, b| Task { uid, ..t }.encode(b).map(<[u8]>::len)).await
     }
@@ -534,7 +599,7 @@ impl<'b> Importer<'b> {
     ) -> Result<Outcome, Error> {
         let text = item.text;
         let class = Class { kind: Kind::NOTE, category, private: item.private };
-        let item = Incoming { class, uid: item.uid, modified: item.modified, public: item.public };
+        let item = Incoming { class, uid: item.uid, modified: item.modified, public: item.public, waits: false };
         let Scratch { read, write, .. } = scratch;
         self.settle(store, item, read, write, env, |uid, b| Note { text, uid }.encode(b).map(<[u8]>::len)).await
     }
@@ -563,11 +628,13 @@ impl Estimate {
     }
 
     pub fn event(&mut self, item: &ReadEvent, scratch: &mut Scratch) {
-        let class = Class { private: item.private, ..Class::new(Kind::EVENT) };
+        let class = Class { private: item.private || item.replaces.is_some(), ..Class::new(Kind::EVENT) };
         self.add(class, item.category, item.event.encode(&mut scratch.write));
         if item.replaces.is_some() {
-            // The series gets longer by an exception.
+            // The series gets longer by an exception. If it comes later, the
+            // day may be sealed, and takes a second place in the table.
             self.needed.bytes = self.needed.bytes.saturating_add(8);
+            self.items = self.items.saturating_add(1);
         }
     }
 

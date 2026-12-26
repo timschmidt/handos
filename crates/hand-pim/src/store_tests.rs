@@ -238,7 +238,8 @@ impl Model {
         let latest = gone.iter().map(|id| self.since[id].0).max();
         gone.iter().for_each(|id| self.bury(*id));
         let mut others = self.since.iter().filter(|(id, _)| Some(**id) != revived);
-        assert!(others.all(|(_, t)| Some(t.0) >= latest), "a later one was dropped first");
+        // The index knows the time to two seconds.
+        assert!(others.all(|(_, t)| Some(t.0 | 1) >= latest), "a later one was dropped first");
         match (op, revived) {
             (Op::Revive(_, c, v), Some(id)) => {
                 Op::Revive(self.trash.keys().position(|k| *k == id).unwrap(), *c, v.clone())
@@ -248,7 +249,7 @@ impl Model {
     }
 
     fn before(&self, i: Option<usize>) -> u32 {
-        i.and_then(|i| pick(&self.trash, i)).map_or(u32::MAX, |id| self.since[&id].0)
+        i.and_then(|i| pick(&self.trash, i)).map_or(u32::MAX, |id| self.since[&id].0 & !1)
     }
 
     /// Remember what is going to be written.
@@ -1669,8 +1670,8 @@ fn all_of(s: &mut S) -> Vec<(u32, bool, bool, Vec<u8>)> {
     all
 }
 
-/// What another version replaces lies in the trash, whole and as private as
-/// it was, whenever the power goes.
+/// What another version replaces lies in the trash, whole and sealed, whenever
+/// the power goes, and comes back as private as it was.
 #[test]
 fn what_is_replaced_goes_to_the_trash() {
     let text = |c: u8, n: usize| (0..n).map(|i| if i == 0 { 1 } else { c + (i / 97 % 20) as u8 }).collect::<Vec<u8>>();
@@ -1696,7 +1697,8 @@ fn what_is_replaced_goes_to_the_trash() {
             let there = all.iter().find(|r| r.0 == id).unwrap();
             let kept: Vec<_> = all.iter().filter(|r| r.0 != id).collect();
             if there.3 == new {
-                assert_eq!((kept.len(), kept[0].1, kept[0].2, &kept[0].3), (1, true, private, &old), "{len} {cut}");
+                assert_eq!((kept.len(), kept[0].1, kept[0].2, &kept[0].3), (1, true, true, &old), "{len} {cut}");
+                assert_eq!(run(s.meta(kept[0].0)).unwrap().was_open, !private);
             } else {
                 assert!(there.3 == old && !done && kept.len() <= 1, "{len} {cut}");
             }
@@ -1704,7 +1706,9 @@ fn what_is_replaced_goes_to_the_trash() {
                 // It comes back as a record of its own, and can be deleted for good.
                 let copy = kept[0].0;
                 run(s.restore(copy, &mut env)).unwrap();
-                assert_eq!(run(s.read(copy, &mut vec![0; MAX_CONTENT])).unwrap().1, old);
+                let mut b = vec![0; MAX_CONTENT];
+                let (m, is) = run(s.read(copy, &mut b)).unwrap();
+                assert_eq!((m.private, is), (private, &old[..]));
                 run(s.trash(copy, &[], &mut env)).unwrap();
                 while run(s.empty_trash(u32::MAX, &mut env)).unwrap() {}
                 assert_eq!(all_of(&mut s).len(), 1);
@@ -1773,15 +1777,168 @@ fn what_is_replaced_by_something_private_is_sealed() {
             let secret = Class { private: true, ..Class::new(Kind::NOTE) };
             let left = s.room();
             run(s.replace(id, secret, b"\x01new", true, 0, &mut env)).unwrap();
-            let took = left.bytes + room_for_copy(Class::new(Kind::NOTE), &old).bytes - s.room().bytes;
+            let took = left.bytes + Room::of(Class::new(Kind::NOTE), &old).bytes - s.room().bytes;
             let all = all_of(&mut s);
             assert_eq!((all.len(), all.iter().all(|r| r.2)), (2, true), "{len}");
             assert_eq!(all.iter().find(|r| r.1).unwrap().3, old);
-            assert!(took <= room_for_copy(secret, &old).bytes + 100, "{len} {took}");
+            assert!(took <= room_for_copy(Class::new(Kind::NOTE), &old).bytes + 100, "{len} {took}");
             while run(s.wipe()).unwrap() {}
             assert_eq!(s.remains(), Remains::Gone);
         }
         assert_eq!(seen(&flash, "quokka"), 0, "{len}");
+    }
+}
+
+/// A copy that was made while its record was public is not readable after the
+/// owner has made that private, and comes back as private as the record is then.
+#[test]
+fn copies_follow_their_record() {
+    let open_note = Class { category: 3, ..Class::new(Kind::NOTE) };
+    let secret = Class { private: true, ..open_note };
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Then {
+        Nothing,
+        Closed,
+        ClosedAndTrashed,
+        ClosedAndDeleted,
+        ClosedAndOpened,
+        Trashed,
+        Deleted,
+    }
+    use Then::*;
+    for then in [Nothing, Closed, ClosedAndTrashed, ClosedAndDeleted, ClosedAndOpened, Trashed, Deleted] {
+        for len in [30, 940, 957, 20_000] {
+            let old: Vec<u8> = b"\x01quokka ".iter().copied().cycle().take(len).collect();
+            let (mut flash, mut arena, mut env) = (formatted(40), small(), TestEnv::new());
+            let (id, copy) = {
+                let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+                let id = run(s.add(open_note, &old, &mut env)).unwrap();
+                run(s.replace(id, open_note, b"\x01new", true, 0, &mut env)).unwrap();
+                let copy = all_of(&mut s).into_iter().find(|r| r.1).unwrap().0;
+                if ![Nothing, Trashed, Deleted].contains(&then) {
+                    run(s.put(id, secret, b"\x01new", &mut env)).unwrap();
+                }
+                match then {
+                    ClosedAndTrashed | Trashed => run(s.trash(id, &[], &mut env)).unwrap(),
+                    ClosedAndDeleted | Deleted => run(s.delete(id, &mut env)).unwrap(),
+                    ClosedAndOpened => run(s.put(id, open_note, b"\x01new", &mut env)).unwrap(),
+                    _ => {}
+                }
+                while run(s.wipe()).unwrap() {}
+                assert_eq!(s.remains(), Remains::Gone);
+                (id, copy)
+            };
+            // Old versions of what is public may lie anywhere.
+            let clean = ![Nothing, ClosedAndOpened, Trashed].contains(&then);
+            if clean {
+                assert_eq!(seen(&flash, "quokka"), 0, "{then:?} {len}");
+            }
+            let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+            let private = [Closed, ClosedAndTrashed, ClosedAndDeleted].contains(&then);
+            assert_eq!(run(s.comes_back_private(copy)), Ok(private), "{then:?}");
+            let was = run(s.meta(copy)).unwrap();
+            assert_eq!((was.private, was.was_open, was.deleted), (true, true, false));
+            // Without a clock it gets its date later.
+            s.lock();
+            assert_eq!(run(s.restore(copy, &mut env)), Err(Error::Locked));
+            run(s.unlock(&KEY, &mut env)).unwrap();
+            run(s.restore(copy, &mut env)).unwrap();
+            let is = run(s.meta(copy)).unwrap();
+            assert_eq!(is, Meta { private, trashed: None, was_open: false, change: is.change, ..was }, "{then:?}");
+            assert!(is.change > was.change);
+            assert_eq!(run(s.read(copy, &mut vec![0; MAX_CONTENT])).unwrap().1, old);
+            while run(s.wipe()).unwrap() {}
+            drop(s);
+            // Neither is anything left of it after the owner has thrown it away.
+            let (mut s, r) = open(&mut flash, &mut arena, &mut env);
+            assert_eq!((r.lost_parts, r.damaged_sectors), (0, 0));
+            assert_eq!(run(s.read(copy, &mut vec![0; MAX_CONTENT])).unwrap().1, old);
+            assert!(run(s.meta(id)).is_ok());
+            run(s.delete(copy, &mut env)).unwrap();
+            while run(s.wipe()).unwrap() {}
+            assert!(!clean || seen(s.flash(), "quokka") == 0, "{then:?} {len}");
+        }
+    }
+}
+
+/// The mark of a deleted copy does not say that there was something private.
+#[test]
+fn a_copy_leaves_an_open_mark() {
+    let (mut flash, mut arena, mut env) = (formatted(16), small(), TestEnv::new());
+    let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+    for private in [false, true] {
+        let class = Class { private, ..Class::new(Kind::NOTE) };
+        let id = run(s.add(class, b"\x01old", &mut env)).unwrap();
+        run(s.replace(id, class, b"\x01newer", true, 0, &mut NoClock)).unwrap();
+        let copy = all_of(&mut s).into_iter().find(|r| r.1).unwrap().0;
+        // Thrown away without a clock; it gets its time, and stays what it is.
+        assert_eq!(run(s.meta(copy)).unwrap().trashed, Some(0));
+        while run(s.empty_trash(env.0 - 30 * 86_400, &mut env)).unwrap() {}
+        let m = run(s.meta(copy)).unwrap();
+        assert!(m.trashed.unwrap() > 0 && m.was_open != private);
+        // A copy of a copy is one of the same record.
+        run(s.replace(copy, Class { private: true, ..class }, b"\x01other", true, 0, &mut env)).unwrap();
+        let second = all_of(&mut s).into_iter().find(|r| r.1).unwrap();
+        assert_eq!((run(s.comes_back_private(second.0)), &second.3[..]), (Ok(private), &b"\x01old"[..]));
+        while run(s.empty_trash(u32::MAX, &mut env)).unwrap() {}
+        let m = run(s.meta(second.0)).unwrap();
+        assert_eq!((m.deleted, m.private), (true, private));
+    }
+}
+
+/// A contact that comes back is found by its name.
+#[test]
+fn a_copy_of_a_contact_comes_back() {
+    let (mut flash, mut arena, mut env) = (formatted(16), small(), TestEnv::new());
+    let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+    let (class, mut b) = (Class::new(Kind::CONTACT), [0; 200]);
+    let mut text = |family| Contact { family, ..Contact::default() }.encode(&mut b).unwrap().to_vec();
+    let id = run(s.add(class, &text("Wombat"), &mut env)).unwrap();
+    run(s.replace(id, class, &text("Quokka"), true, 0, &mut env)).unwrap();
+    let copy = all_of(&mut s).into_iter().find(|r| r.1).unwrap().0;
+    assert_eq!(s.count_of(Kind::CONTACT), 1);
+    run(s.restore(copy, &mut env)).unwrap();
+    assert_eq!((s.count_of(Kind::CONTACT), s.index.name(s.index.head(copy).unwrap())), (2, &b"wombat"[..]));
+}
+
+/// Bringing a copy back happens as a whole or not at all, and if not, no
+/// open text of it stays.
+#[test]
+fn a_copy_comes_back_whole() {
+    let class = Class::new(Kind::NOTE);
+    for len in [30, 5000] {
+        let old: Vec<u8> = b"\x01quokka ".iter().copied().cycle().take(len).collect();
+        let (mut flash, mut arena, mut env) = (formatted(16), small(), TestEnv::new());
+        let copy = {
+            let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+            let id = run(s.add(class, &old, &mut env)).unwrap();
+            run(s.replace(id, class, b"\x01new", true, 0, &mut env)).unwrap();
+            run(s.delete(id, &mut env)).unwrap();
+            while run(s.wipe()).unwrap() {}
+            all_of(&mut s).into_iter().find(|r| r.1).unwrap().0
+        };
+        assert_eq!(seen(&flash, "quokka"), 0);
+        let (mut cuts, mut done) = (0, false);
+        while !done {
+            for tear in TEARS {
+                let mut f = flash.clone();
+                {
+                    let (mut s, _) = open(&mut f, &mut arena, &mut env);
+                    let steps = s.flash().steps;
+                    s.flash_mut().cut = Some((steps + 1 + cuts, tear));
+                    done = run(s.restore(copy, &mut env)).is_ok();
+                }
+                f.power_on();
+                let (mut s, _) = open(&mut f, &mut arena, &mut env);
+                let all = all_of(&mut s);
+                assert_eq!((all.len(), &all[0].3), (1, &old), "{len} {cuts} {tear:?}");
+                while run(s.wipe()).unwrap() {}
+                assert!(!(done && all[0].1));
+                assert_eq!(all[0].1, seen(s.flash(), "quokka") == 0, "{len} {cuts} {tear:?}");
+            }
+            cuts += 1;
+        }
+        assert!(cuts > len as u64 / 1000, "{cuts}");
     }
 }
 

@@ -126,7 +126,8 @@ pub async fn restore_event<F: NorFlash>(
         if is_changed(store, o, &mut scratch.write).await? {
             // Two for one day would be taken for one by whoever looks them up.
             let alone = Event { origin: None, uid: "", ..event };
-            let class = Class { kind: meta.kind, category: meta.category, private: meta.private };
+            let private = store.comes_back_private(id).await?;
+            let class = Class { kind: meta.kind, category: meta.category, private };
             return store.put(id, class, alone.encode(&mut scratch.write)?, env).await;
         }
         // First the day in the repeating event: if the power is cut in

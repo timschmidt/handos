@@ -37,6 +37,13 @@
 //! **Trash.** A record in the trash keeps its parts; only its head is written
 //! anew, with the time in front. It needs no key for that.
 //!
+//! The copies that [`Store::replace`] puts there are always sealed: the record
+//! may be made private later, and nobody would think of them. A copy of
+//! something public has the bit `DELETED` in its tag, and the record that it was
+//! made of in place of the one it went along with. Both are bound to what is
+//! sealed, so they cannot be forged; anyone can read them. It comes back public,
+//! unless that record is private by then.
+//!
 //! **Checksums** cover the place of a frame too, so stale or misplaced bytes,
 //! or a note whose text looks like a frame, are never taken for one.
 //!
@@ -67,7 +74,7 @@ pub const FRAME_HEAD: usize = 20;
 /// Longest text in one frame. Four such frames fill a sector, sealed or not.
 pub const BODY: usize = 956;
 /// In front of the payload of a head in the trash: since when, and the record
-/// that it went along with, or 0.
+/// that it went along with, or 0. Of an open copy, the record it was made of.
 const TRASH: usize = 8;
 const FRAME: usize = FRAME_HEAD + TRASH + OVERHEAD + BODY;
 /// Parts are first written this long: five fill a sector, and there is room to type.
@@ -195,10 +202,10 @@ impl Room {
     }
 }
 
-/// The room that [`Store::replace`] takes to keep what is replaced. `class` is
-/// private if either version is.
+/// The room that [`Store::replace`] takes to keep what is replaced. The copy is
+/// sealed, whatever `class` says.
 pub fn room_for_copy(class: Class, content: &[u8]) -> Room {
-    let r = Room::of(class, content);
+    let r = Room::of(Class { private: true, ..class }, content);
     Room { bytes: r.bytes.saturating_add(TRASH as u32), names: 0, ..r }
 }
 
@@ -380,6 +387,9 @@ pub struct Meta {
     pub deleted: bool,
     /// In the trash since then; 0 if the time was not known.
     pub trashed: Option<u32>,
+    /// `private` only because it is a copy in the trash: it was public. See
+    /// [`Store::comes_back_private`].
+    pub was_open: bool,
     /// The store's counter at the record's last change.
     pub change: u32,
     /// Seconds since 1970.
@@ -411,7 +421,7 @@ struct Frame {
     id: u32,
     change: u32,
     modified: u32,
-    /// Since when, and along with which record.
+    /// Since when, and along with which record, or a copy of which.
     trashed: Option<(u32, u32)>,
 }
 
@@ -533,6 +543,11 @@ impl Frame {
         if self.is_head() { 0 } else { self.change as u16 }
     }
 
+    /// Of a copy of something public in the trash: the record it was made of.
+    fn copy_of(&self) -> Option<u32> {
+        self.trashed.filter(|_| self.tag & DELETED != 0).map(|t| t.1)
+    }
+
     fn payload(&self) -> Range<usize> {
         self.offset + FRAME_HEAD..self.offset + self.len
     }
@@ -554,14 +569,28 @@ fn names_in(table: &[u8]) -> impl Iterator<Item = u16> {
     table.get(1..).unwrap_or(&[]).as_chunks::<2>().0.iter().map(|b| u16_at(b, 0))
 }
 
-/// What is sealed together with the text, so that parts cannot be exchanged.
-fn bound(id: u32, part: u16, kind: u8, table: &[u8], out: &mut [u8; 8 + 1 + 2 * MAX_PARTS]) -> usize {
-    out[..4].copy_from_slice(&id.to_le_bytes());
-    out[4..6].copy_from_slice(&part.to_le_bytes());
-    out[6..8].copy_from_slice(&[if part == 0 { kind & 7 } else { 0xff }, 0]);
-    let n = table.len().min(out.len() - 8);
-    out[8..8 + n].copy_from_slice(&table[..n]);
-    8 + n
+/// What is sealed together with the text, so that parts cannot be exchanged,
+/// and nothing private be passed off as a copy of something public.
+struct Bound([u8; 8 + 1 + 2 * MAX_PARTS + 4], usize);
+
+impl Bound {
+    fn new(id: u32, part: u16, kind: u8, table: &[u8], copy_of: Option<u32>) -> Self {
+        let mut out = [0; 8 + 1 + 2 * MAX_PARTS + 4];
+        out[..4].copy_from_slice(&id.to_le_bytes());
+        out[4..6].copy_from_slice(&part.to_le_bytes());
+        out[6..8].copy_from_slice(&[if part == 0 { kind & 7 } else { 0xff }, copy_of.is_some().into()]);
+        let mut n = 8 + table.len().min(1 + 2 * MAX_PARTS);
+        out[8..n].copy_from_slice(&table[..n - 8]);
+        if let Some(of) = copy_of {
+            out[n..n + 4].copy_from_slice(&of.to_le_bytes());
+            n += 4;
+        }
+        Bound(out, n)
+    }
+
+    fn get(&self) -> &[u8] {
+        &self.0[..self.1]
+    }
 }
 
 /// For lists and searches, by kind:
@@ -952,11 +981,11 @@ impl<'m, F: NorFlash> Store<'m, F> {
         let frame = frame.ok_or(Error::Damaged)?;
         let table = frame.table(&self.work.sector);
         let mut body = table.end..frame.payload().end;
-        if open && frame.tag & PRIVATE != 0 && frame.tag & DELETED == 0 {
+        if open && frame.tag & PRIVATE != 0 && (frame.tag & DELETED == 0 || frame.trashed.is_some()) {
             let key = self.key.as_ref().ok_or(Error::Locked)?;
-            let mut ad = [0; 8 + 1 + 2 * MAX_PARTS];
-            let n = bound(frame.id, frame.part(), frame.tag, &self.work.sector[table.clone()], &mut ad);
-            key.open(&ad[..n], &mut self.work.sector[body.clone()]).ok_or(Error::Damaged)?;
+            let table = &self.work.sector[table.clone()];
+            let ad = Bound::new(frame.id, frame.part(), frame.tag, table, frame.copy_of());
+            key.open(ad.get(), &mut self.work.sector[body.clone()]).ok_or(Error::Damaged)?;
             body = body.start + NONCE..body.end - crate::seal::TAG;
         }
         Ok(Loaded { frame, table, body })
@@ -1113,8 +1142,10 @@ impl<'m, F: NorFlash> Store<'m, F> {
     /// trash first, as a copy under a number of its own, if `keep` says so and
     /// the new contents are others. Nothing leaves the trash to make room; if
     /// there is none, nothing is changed. A power cut in between leaves one
-    /// copy too many in the trash, never one too few. If either version is
-    /// private, so is the copy.
+    /// copy too many in the trash, never one too few.
+    ///
+    /// The copy is always sealed, which needs the key: the record may be made
+    /// private one day. If it was public, it comes back so.
     ///
     /// `modified` is when it was changed there, 0 for now; never later than now.
     /// The copy is in the trash from now on, whatever that says.
@@ -1143,7 +1174,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
             }
         }
         if let Some(old) = keep {
-            let copy = self.copy_to_trash(&old, class.private, env).await?;
+            let copy = self.copy_to_trash(&old, env).await?;
             if copy.is_none() && old.alive() {
                 return Err(Error::Damaged);
             }
@@ -1177,15 +1208,16 @@ impl<'m, F: NorFlash> Store<'m, F> {
     }
 
     /// Returns the number of the copy, or `None` if the record cannot be read.
-    /// The copy of a private one is private in any case, others if `private`
-    /// says so.
-    async fn copy_to_trash(&mut self, old: &Slot, private: bool, env: &mut dyn Env) -> Result<Option<u32>, Error> {
-        let sealed = private || old.is(PRIVATE);
-        if sealed && self.key.is_none() {
+    async fn copy_to_trash(&mut self, old: &Slot, env: &mut dyn Env) -> Result<Option<u32>, Error> {
+        if self.key.is_none() {
             return Err(Error::Locked);
         }
+        let of = match self.load(old, false).await?.frame.copy_of() {
+            None if !old.is(PRIVATE) => Some(old.id),
+            of => of,
+        };
         let (_, mut needed) = self.taken(old).await?;
-        if !old.is(PRIVATE) && sealed {
+        if !old.is(PRIVATE) {
             needed.bytes = needed.bytes.saturating_add(needed.records * aligned(OVERHEAD) as u32);
         }
         needed.bytes = needed.bytes.saturating_add(TRASH as u32);
@@ -1194,54 +1226,102 @@ impl<'m, F: NorFlash> Store<'m, F> {
         // It may lie in another place now.
         let old = self.index.head(old.id).copied().ok_or(Error::NotFound)?;
         let id = self.free_id()?;
-        let private = if sealed { PRIVATE } else { 0 };
+        let time = env.now();
+        let done = self.rewrite(&old, id, true, Some((time, of)), env).await?;
+        self.count_id(id);
+        Ok(done.then_some(id))
+    }
+
+    /// Write what `old` holds once more under a number, a new one or its own,
+    /// sealed or not. `trashed`: since when, and if it was public, which
+    /// record it was. The room for it must be there. `false` if it cannot be
+    /// read: then nothing has changed.
+    async fn rewrite(
+        &mut self,
+        old: &Slot,
+        id: u32,
+        private: bool,
+        trashed: Option<(u32, Option<u32>)>,
+        env: &mut dyn Env,
+    ) -> Result<bool, Error> {
+        let copy_of = trashed.and_then(|t| t.1);
+        let private_tag = if private { PRIVATE } else { 0 };
         let mut nonce = [0; NONCE];
-        if sealed {
+        if private {
             env.random(&mut nonce);
         }
         let mut text = zeroize::Zeroizing::new([0; BODY]);
-        let l = self.load(&old, true).await?;
+        let l = self.load(old, true).await?;
         let (names, count) = self.names(&l);
-        let mut places = [At::NONE; MAX_PARTS];
-        for (name, place) in names[..count].iter().zip(&mut places) {
-            let Some(part) = self.load_part(old.id, *name).await? else { return Ok(None) };
-            let n = part.len();
-            text.get_mut(..n).ok_or(Error::Damaged)?.copy_from_slice(&self.work.sector[part]);
-            let len = self.compose(id, *name, PART_TAG | private, &[], &text[..n], &nonce, sealed)?;
-            frame_head(&mut self.work.frame, PART_TAG | private, 0, len, id, u32::from(*name), 0);
-            *place = self.append(len).await?;
-        }
-        let l = self.load(&old, true).await?;
+        let names = &names[..count];
         let mut table = [0; 1 + 2 * MAX_PARTS];
         let t = l.table.len();
         table.get_mut(..t).ok_or(Error::Damaged)?.copy_from_slice(&self.work.sector[l.table]);
+        // New names: under its own number the old parts count until the end.
+        let mut parts = [(0, At::NONE); MAX_PARTS];
+        let mut new = 0u16;
+        for (i, name) in names.iter().enumerate() {
+            new = new.wrapping_add(1);
+            while new == 0 || names.contains(&new) {
+                new = new.wrapping_add(1);
+            }
+            let Some(part) = self.load_part(old.id, *name).await? else { return Ok(false) };
+            let n = part.len();
+            text.get_mut(..n).ok_or(Error::Damaged)?.copy_from_slice(&self.work.sector[part]);
+            let len = self.compose(id, new, PART_TAG | private_tag, &[], None, &text[..n], &nonce, private)?;
+            frame_head(&mut self.work.frame, PART_TAG | private_tag, 0, len, id, u32::from(new), 0);
+            parts[i] = (new, self.append(len).await?);
+            table[1 + 2 * i..3 + 2 * i].copy_from_slice(&new.to_le_bytes());
+        }
+        let l = self.load(old, true).await?;
         let n = l.body.len();
         text.get_mut(..n).ok_or(Error::Damaged)?.copy_from_slice(&self.work.sector[l.body]);
-        let tag = l.frame.tag & !FORM | TRASH_TAG | private;
-        let len = self.compose(id, 0, tag, &table[..t], &text[..n], &nonce, sealed)?;
-        // The time comes in between; it is not part of what is sealed.
-        let (time, start) = (env.now(), FRAME_HEAD + TRASH);
-        self.work.frame.copy_within(FRAME_HEAD..len, start);
-        self.work.frame[FRAME_HEAD..FRAME_HEAD + 4].copy_from_slice(&time.to_le_bytes());
-        self.work.frame[FRAME_HEAD + 4..start].fill(0);
-        let len = len + TRASH;
+        let form = if trashed.is_some() { TRASH_TAG } else { HEAD_TAG };
+        let open = if copy_of.is_some() { DELETED } else { 0 };
+        let tag = l.frame.tag & !(FORM | PRIVATE | DELETED) | form | private_tag | open;
+        let mut len = self.compose(id, 0, tag, &table[..t], copy_of, &text[..n], &nonce, private)?;
+        let trashed = trashed.map(|(time, of)| (time, of.unwrap_or(0)));
+        if let Some((time, of)) = trashed {
+            // This comes in between.
+            let start = FRAME_HEAD + TRASH;
+            self.work.frame.copy_within(FRAME_HEAD..len, start);
+            self.work.frame[FRAME_HEAD..FRAME_HEAD + 4].copy_from_slice(&time.to_le_bytes());
+            self.work.frame[FRAME_HEAD + 4..start].copy_from_slice(&of.to_le_bytes());
+            len += TRASH;
+        }
         self.change += 1;
         let (category, modified, change) = (old.category, l.frame.modified, self.change);
         frame_head(&mut self.work.frame, tag, category, len, id, change, modified);
         let at = self.append(len).await?;
 
         // It counts from here on.
-        let f = Frame { offset: 0, len, tag, category, id, change, modified, trashed: Some((time, 0)) };
-        self.index.insert(slot_of(&f, at)).map_err(|_| Error::Memory)?;
-        self.count(at, At::NONE);
-        for (name, at) in names[..count].iter().zip(places) {
-            self.index.insert(Slot::of_part(id, *name, at)).map_err(|_| Error::Memory)?;
-            self.count(at, At::NONE);
+        let f = Frame { offset: 0, len, tag, category, id, change, modified, trashed };
+        let mut slot = slot_of(&f, at);
+        set_key(&mut self.index, &mut slot, &text[..n], modified).map_err(|_| Error::Memory)?;
+        let before = self.index.insert(slot).map_err(|_| Error::Memory)?;
+        self.count(at, before.map_or(At::NONE, |b| b.at));
+        let mut gone = [At::NONE; 1 + MAX_PARTS];
+        if let Some(b) = before {
+            gone[0] = b.at;
+            for (name, gone) in names.iter().zip(&mut gone[1..]) {
+                if let Some(s) = self.index.remove(id, *name) {
+                    self.count(At::NONE, s.at);
+                    *gone = s.at;
+                }
+            }
         }
-        self.count_id(id);
+        for (name, at) in &parts[..count] {
+            self.index.insert(Slot::of_part(id, *name, *at)).map_err(|_| Error::Memory)?;
+            self.count(*at, At::NONE);
+        }
         self.touch(old.kind());
         self.touch_trash();
-        Ok(Some(id))
+        if secret(Some(&slot)) {
+            for at in gone {
+                self.wipe_frame(at).await;
+            }
+        }
+        Ok(true)
     }
 
     /// Delete a record for good, also one in the trash, with those that went
@@ -1265,7 +1345,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
 
     async fn delete_one(&mut self, id: u32, env: &mut dyn Env) -> Result<(), Error> {
         let slot = self.index.head(id).filter(|s| s.alive() || s.in_trash()).ok_or(Error::NotFound)?;
-        let class = Class { kind: slot.kind(), category: 0, private: slot.is(PRIVATE) };
+        let class = Class { kind: slot.kind(), category: 0, private: slot.is(PRIVATE) && !slot.is_open_copy() };
         self.write(id, class, true, &[], env.now(), env).await
     }
 
@@ -1376,8 +1456,13 @@ impl<'m, F: NorFlash> Store<'m, F> {
 
     /// Bring a record back from the trash, with those that went there along
     /// with it. For events see [`crate::calendar::restore_event`].
+    ///
+    /// Needs no key, unless it is a copy that [`Store::replace`] has made. That
+    /// may also be [`Error::Full`]: it is written anew.
     pub async fn restore(&mut self, id: u32, env: &mut impl Env) -> Result<(), Error> {
-        self.trashed(id)?;
+        if self.trashed(id)?.is_open_copy() {
+            return self.reopen(id, env).await;
+        }
         let mut ids = [0; MOST_AT_ONCE];
         loop {
             let n = self.followers(id, &mut ids[..MOST_AT_ONCE - 1]).await?;
@@ -1386,6 +1471,47 @@ impl<'m, F: NorFlash> Store<'m, F> {
                 return self.all_at_once(Batch::Restore, &ids[..=n], env).await;
             }
             self.all_at_once(Batch::Restore, &ids[..n], env).await?;
+        }
+    }
+
+    /// Whether a record in the trash is private once it is brought back. A copy
+    /// of something public is not, unless the record that it was made of is
+    /// private by now, or so long gone that nobody can tell.
+    pub async fn comes_back_private(&mut self, id: u32) -> Result<bool, Error> {
+        let slot = self.trashed(id)?;
+        if !slot.is_open_copy() {
+            return Ok(slot.is(PRIVATE));
+        }
+        let of = self.load(&slot, false).await?.frame.copy_of();
+        let of = of.and_then(|of| self.index.head(of)).filter(|s| s.kind() == slot.kind());
+        Ok(of.is_none_or(|s| s.is(PRIVATE) && !s.is_open_copy()))
+    }
+
+    /// Bring a copy of something public back from the trash.
+    async fn reopen(&mut self, id: u32, env: &mut dyn Env) -> Result<(), Error> {
+        if self.key.is_none() {
+            return Err(Error::Locked);
+        }
+        let private = self.comes_back_private(id).await?;
+        let old = self.trashed(id)?;
+        if old.kind() == Kind::CONTACT {
+            let l = self.load(&old, true).await?;
+            let mut name = [0; crate::index::MAX_NAME];
+            let entry = contact_entry(&self.work.sector[l.body], old.is(MULTI), &mut name).2;
+            name.zeroize();
+            self.index.names_room(entry).map_err(|c| Error::Full(Room { names: c.0 as u32, ..Room::default() }))?;
+        }
+        // Not longer than it is now, so it does not count against the limit.
+        let needed = self.taken(&old).await?.1.bytes;
+        self.make_room(needed as usize, RESERVE).await?;
+        let old = self.trashed(id)?;
+        match self.rewrite(&old, id, private, None, env).await {
+            Ok(true) => Ok(()),
+            r => {
+                // Some of it may lie there open now, and it is still in the trash.
+                self.wipe_all();
+                r.and(Err(Error::Damaged))
+            }
         }
     }
 
@@ -1423,7 +1549,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
         let now = env.now();
         let mut ids = [0; MOST_AT_ONCE];
         let mut n = 0;
-        let due = |s: &&Slot| s.in_trash() && (before == u32::MAX || (s.key != 0 && s.key < before));
+        let due = |s: &&Slot| s.in_trash() && (before == u32::MAX || (s.since() != 0 && s.since() < before));
         for (to, s) in ids.iter_mut().zip(self.index.slots().iter().filter(due)) {
             *to = s.id;
             n += 1;
@@ -1432,7 +1558,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
             self.delete_all(&ids[..n], env).await?;
             return Ok(self.index.slots().iter().any(|s| due(&s)));
         }
-        let undated = self.index.slots().iter().find(|s| s.in_trash() && s.key == 0).copied();
+        let undated = self.index.slots().iter().find(|s| s.in_trash() && s.since() == 0).copied();
         let Some(s) = undated.filter(|_| now != 0) else { return Ok(false) };
         match self.load(&s, false).await.map(|l| l.frame.trashed.map_or(0, |t| t.1)) {
             Ok(along) => self.rehead(s.id, s.category, None, Some((now, along))).await?,
@@ -1524,7 +1650,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
             return Err(Error::Full(missing));
         }
         // An unknown time counts as late, and the leader comes first.
-        let order = |s: &&Slot| (s.key.wrapping_sub(1), s.kind & ALARM != 0);
+        let order = |s: &&Slot| (s.since().wrapping_sub(1), s.kind & ALARM != 0);
         let oldest = self.index.slots().iter().filter(|s| s.in_trash() && s.id != keep).min_by_key(order);
         let id = oldest.ok_or(Error::Full(missing))?.id;
         let before = self.trash_size().records;
@@ -1622,7 +1748,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
         for i in 0..plan.new.len() {
             let part = plan.names[plan.new.start + i];
             let text = &rest[piece(i)];
-            let len = self.compose(id, part, PART_TAG | private, &[], text, &nonce, sealed)?;
+            let len = self.compose(id, part, PART_TAG | private, &[], None, text, &nonce, sealed)?;
             frame_head(&mut self.work.frame, PART_TAG | private, 0, len, id, u32::from(part), 0);
             places[i] = self.append(len).await?;
         }
@@ -1638,7 +1764,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
         if deleted {
             tag |= DELETED;
         }
-        let len = self.compose(id, 0, tag, &list[..table], inline, &nonce, sealed)?;
+        let len = self.compose(id, 0, tag, &list[..table], None, inline, &nonce, sealed)?;
         self.change += 1;
         let change = self.change;
         frame_head(&mut self.work.frame, tag, class.category, len, id, change, now);
@@ -1778,6 +1904,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
         part: u16,
         tag: u8,
         table: &[u8],
+        copy_of: Option<u32>,
         text: &[u8],
         nonce: &[u8; NONCE],
         sealed: bool,
@@ -1794,10 +1921,9 @@ impl<'m, F: NorFlash> Store<'m, F> {
             for (n, p) in nonce[NONCE - 2..].iter_mut().zip(part.to_le_bytes()) {
                 *n ^= p;
             }
-            let mut ad = [0; 8 + 1 + 2 * MAX_PARTS];
-            let n = bound(id, part, tag, table, &mut ad);
+            let ad = Bound::new(id, part, tag, table, copy_of);
             let key = self.key.as_ref().ok_or(Error::Locked)?;
-            key.seal(&nonce, &ad[..n], &mut buf[start..]).ok_or(Error::TooLong)?;
+            key.seal(&nonce, ad.get(), &mut buf[start..]).ok_or(Error::TooLong)?;
         }
         Ok(end)
     }
@@ -2475,7 +2601,9 @@ impl<'m, F: NorFlash> Store<'m, F> {
             Batch::Trash(time, with) if slot.alive() => {
                 self.rehead(id, slot.category, None, Some((time, if with == id { 0 } else { with }))).await
             }
-            Batch::Restore if slot.in_trash() => self.rehead(id, slot.category, None, None).await,
+            Batch::Restore if slot.in_trash() && !slot.is_open_copy() => {
+                self.rehead(id, slot.category, None, None).await
+            }
             _ => Ok(()),
         }
     }
@@ -2643,8 +2771,8 @@ impl<'m, F: NorFlash> Store<'m, F> {
     pub fn nth(&self, n: usize) -> Option<Listed> {
         let s = self.index.get(n)?;
         let own = !s.is_part() && (s.id >= CATEGORIES || (1..256).contains(&{ s.id }));
-        let (trashed, deleted) = (s.in_trash(), !s.alive());
-        Some(Listed { id: s.id, kind: s.kind(), deleted, trashed, private: s.is(PRIVATE), record: own })
+        let (trashed, deleted, was_open) = (s.in_trash(), !s.alive(), s.is_open_copy());
+        Some(Listed { id: s.id, kind: s.kind(), deleted, trashed, private: s.is(PRIVATE), was_open, record: own })
     }
 
     /// The room that is left. Show the owner how full the store is long
@@ -2752,9 +2880,8 @@ impl<'m, F: NorFlash> Store<'m, F> {
             let table = f.table(&self.work.sector);
             let mut body = table.end..f.payload().end;
             if slot.is(PRIVATE) {
-                let mut ad = [0; 8 + 1 + 2 * MAX_PARTS];
-                let n = bound(f.id, 0, f.tag, &self.work.sector[table], &mut ad);
-                let opened = self.key.as_ref().and_then(|k| k.open(&ad[..n], &mut self.work.sector[body.clone()]));
+                let ad = Bound::new(f.id, 0, f.tag, &self.work.sector[table], None);
+                let opened = self.key.as_ref().and_then(|k| k.open(ad.get(), &mut self.work.sector[body.clone()]));
                 if opened.is_none() {
                     continue;
                 }
@@ -2774,6 +2901,8 @@ pub struct Listed {
     pub deleted: bool,
     pub trashed: bool,
     pub private: bool,
+    /// As in [`Meta`].
+    pub was_open: bool,
     /// `false` for what only the store itself needs: skip it.
     pub record: bool,
 }
@@ -2873,7 +3002,7 @@ fn share(all: &Range<usize>, n: usize, i: usize) -> Range<usize> {
 fn slot_of(f: &Frame, at: At) -> Slot {
     let kind = f.tag & (7 | PRIVATE | DELETED | MULTI);
     let (kind, key) = match f.trashed {
-        Some((time, with)) => Slot::trashed(kind, time, with != 0),
+        Some((time, with)) => Slot::trashed(kind, time, with != 0 && f.copy_of().is_none(), f.copy_of().is_some()),
         None if kind & DELETED != 0 => (kind & !MULTI, f.change),
         None => (kind, UNKNOWN),
     };
@@ -2886,8 +3015,9 @@ fn meta_of(f: &Frame) -> Meta {
         kind: Kind(f.tag & 7),
         category: f.category,
         private: f.tag & PRIVATE != 0,
-        deleted: f.tag & DELETED != 0,
+        deleted: f.tag & DELETED != 0 && f.trashed.is_none(),
         trashed: f.trashed.map(|t| t.0),
+        was_open: f.copy_of().is_some(),
         change: f.change,
         modified: f.modified,
     }
@@ -2923,4 +3053,47 @@ fn set_key(ix: &mut Index, slot: &mut Slot, content: &[u8], modified: u32) -> Re
     slot.key = key.key;
     slot.kind |= key.flags;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::*;
+    use std::vec;
+
+    /// Who can write to the flash, but has no key, marks something private in
+    /// the trash as a copy of something public. It must not come back open.
+    #[test]
+    fn a_forged_copy_opens_nothing() {
+        const SECRET: Class = Class { private: true, ..Class { kind: Kind::NOTE, category: 0, private: false } };
+        for forged in [false, true] {
+            let (mut flash, mut arena, mut env) = (Flash::new(16), small(), TestEnv::new());
+            run(Store::<&mut Flash>::format(&mut &mut flash, &mut { Work::NEW })).unwrap();
+            let (public, id, at, seq) = {
+                let (mut s, _) = run(Store::mount(&mut flash, arena.memory(), 1)).unwrap();
+                run(s.unlock(&[7; 32], &mut env)).unwrap();
+                let public = run(s.add(Class::new(Kind::NOTE), b"\x01open", &mut env)).unwrap();
+                let id = run(s.add(SECRET, b"\x01secret", &mut env)).unwrap();
+                run(s.trash(id, &[], &mut env)).unwrap();
+                let at = s.trashed(id).unwrap().at;
+                (public, id, at.sector() * SECTOR + at.offset(), s.sectors[at.sector()].seq)
+            };
+            if forged {
+                let frame = &mut flash.data[at..];
+                let len = FRAME_HEAD + usize::from(u16_at(frame, 2));
+                frame[0] |= DELETED;
+                frame[FRAME_HEAD + 4..FRAME_HEAD + 8].copy_from_slice(&public.to_le_bytes());
+                let sum = frame_crc(seq, at % SECTOR, &frame[..len]);
+                frame[4..8].copy_from_slice(&sum.to_le_bytes());
+            }
+            let (mut s, _) = run(Store::mount(&mut flash, arena.memory(), 1)).unwrap();
+            run(s.unlock(&[7; 32], &mut env)).unwrap();
+            assert_eq!(run(s.meta(id)).unwrap().was_open, forged);
+            let done = run(s.restore(id, &mut env));
+            assert_eq!(done, if forged { Err(Error::Damaged) } else { Ok(()) });
+            assert!(run(s.meta(id)).unwrap().private);
+            let mut b = vec![0; 100];
+            assert_eq!(run(s.read(id, &mut b)).is_ok(), !forged);
+        }
+    }
 }

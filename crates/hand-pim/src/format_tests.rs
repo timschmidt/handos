@@ -26,6 +26,7 @@ fn meta(id: u32, private: bool) -> Meta {
         private,
         deleted: false,
         trashed: None,
+        was_open: false,
         change: 1,
         modified: 1_798_000_000,
     }

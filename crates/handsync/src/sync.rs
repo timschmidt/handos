@@ -14,7 +14,7 @@ use crate::trouble::Trouble;
 use crate::world::World;
 use embedded_io_async::{Read, Write};
 use hand_pim::record::Kind;
-use hand_pim::store::{Class, Room, is_category, room_for_copy};
+use hand_pim::store::{Room, is_category, room_for_copy};
 use hand_sync::{Changes, Client, KINDS, Record, Started};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -104,10 +104,8 @@ pub fn count_one(c: &mut Changes, new: &Rec, w: &World) {
 pub fn room_for_old<'a>(all: impl Iterator<Item = (&'a Rec, Option<&'a Rec>, u32)>) -> Room {
     all.filter(|(new, _, over)| *over != 0 && !is_category(new.id))
         .map(|(new, old, _)| {
-            // The copy is private if either version is.
             let old = old.unwrap_or(new);
-            let class = Class { private: old.class.private || new.class.private, ..old.class };
-            room_for_copy(class, &old.content)
+            room_for_copy(old.class, &old.content)
         })
         .fold(Room::default(), Room::and)
 }

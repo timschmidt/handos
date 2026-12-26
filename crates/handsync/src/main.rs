@@ -45,8 +45,11 @@ these, but whoever has the state can try out a guess. A deleted file can
 sometimes be brought back from a disk; use an encrypted one.
 
 An entry is private until its file says CLASS:PUBLIC (a note: private: false);
-a missing line is put back. If a private entry is gone from the folder, new ones
-of its kind are private too unless they say otherwise: one of them may be it.
+a missing line is put back. If a private entry is gone from the folder or cannot
+be read any more, new ones are private too unless they say otherwise: one of
+them may be it. The same goes for new notes if a private note was changed. This
+is noticed only in the sync in which it goes: an entry that comes back in a
+later one, or after the state was lost, is private only if its file says so.
 ";
 
 #[derive(Default)]

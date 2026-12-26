@@ -38,11 +38,19 @@ impl fmt::Display for Trouble {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Trouble::Device(Error::Full { missing, trash }) => {
-                write!(
-                    f,
-                    "The device has not enough room; {} KB are missing. Nothing was changed.",
-                    missing.bytes / 1024 + 1
-                )?;
+                let mut what = Vec::new();
+                if missing.bytes > 0 {
+                    what.push(format!("{} KB", missing.bytes / 1024 + 1));
+                }
+                if missing.records > 0 {
+                    // A long one takes several.
+                    what.push(format!("places for {} records", missing.records));
+                }
+                if missing.names > 0 {
+                    what.push("memory for the names of contacts".into());
+                }
+                let what = what.join(" and ");
+                write!(f, "The device has not enough room. Missing: {what}. Nothing was changed.")?;
                 if *trash > 0 {
                     // Each sync puts something there: old versions, and what was deleted.
                     write!(f, " Its trash holds {} KB: empty the trash on the device.", trash / 1024 + 1)?;

@@ -141,6 +141,8 @@ pub(crate) enum Reply<'a> {
     Deleted(Ids<'a>),
     Finished,
     End(Reason),
+    /// The list begins from the start once more.
+    Anew,
 }
 
 /// Pairs of an id and a counter, eight bytes each.
@@ -292,6 +294,7 @@ impl<'a> Reply<'a> {
             }
             Reply::Finished => o.byte(10)?,
             Reply::End(why) => o.bytes(&[11, *why as u8])?,
+            Reply::Anew => o.byte(12)?,
         }
         Ok(o.len())
     }
@@ -310,6 +313,7 @@ impl<'a> Reply<'a> {
             9 => Reply::Deleted(Ids(i.0)),
             10 => Reply::Finished,
             11 => Reply::End(Reason::of(i.byte()?)),
+            12 => Reply::Anew,
             _ => return None,
         })
     }

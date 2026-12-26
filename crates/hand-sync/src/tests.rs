@@ -658,7 +658,8 @@ fn each_sort_of_change_by_itself() {
     assert!(d.asked.iter().all(|a| a.1));
     let mut kept = Vec::new();
     for l in (0..).map_while(|i| d.store.nth(i)).filter(|l| l.trashed).collect::<Vec<_>>() {
-        kept.push((l.private, run(d.store.read_trash(l.id, &mut [0; 100])).unwrap().1.to_vec()));
+        assert!(l.private, "every copy is sealed");
+        kept.push((!l.was_open, run(d.store.read_trash(l.id, &mut [0; 100])).unwrap().1.to_vec()));
     }
     kept.sort();
     assert_eq!(kept, [(false, note("one")), (true, note("two"))]);
@@ -803,11 +804,20 @@ fn a_session_has_an_end() {
     assert!(d.clock < 2 * 60 * 60, "{}", d.clock);
 }
 
-/// A device that never ends its list, with messages that hold nothing.
+/// A device that never ends its list, with messages that hold nothing; and one
+/// that begins anew. `anew`: after so many messages, and how often.
 #[test]
 fn a_list_without_an_end() {
     let (key, mut x) = (Key::new([3; 32]), Random(1));
-    for lines in [0, 200] {
+    // Of 200 lines each: as many as a device can have.
+    let whole = (1 << 16) / 200;
+    for (lines, anew, want) in [
+        (0, (0, 0), Err(Error::Broken)),
+        (200, (0, 0), Err(Error::Broken)),
+        (200, (whole, 8), Ok(9)),
+        (200, (whole, 9), Err(Error::Ended(Reason::Busy))),
+        (0, (0, 100_000), Err(Error::Ended(Reason::Busy))),
+    ] {
         let cable = Cable::new(1 << 16);
         let (us, them) = cable.ends();
         let mut n = 0u32;
@@ -828,6 +838,20 @@ fn a_list_without_an_end() {
             link.send(&mut m, started).await.unwrap();
             link.receive(&mut m).await.unwrap();
             let entries = vec![1; lines * message::ENTRY];
+            if anew.1 > 0 {
+                for i in 0..=anew.1 {
+                    let begin = (i > 0).then_some(Reply::Anew);
+                    let all = (0..anew.0).map(|_| Reply::Entries(&entries));
+                    let end = (i == anew.1).then_some(Reply::Listed { left_out: false, change: 9 });
+                    for r in begin.into_iter().chain(all).chain(end) {
+                        let len = r.write(m.text()).unwrap();
+                        if link.send(&mut m, len).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+                return;
+            }
             for _ in 0..1_000_000 {
                 let len = Reply::Entries(&entries).write(m.text()).unwrap();
                 if link.send(&mut m, len).await.is_err() {
@@ -836,8 +860,10 @@ fn a_list_without_an_end() {
             }
             panic!("the computer has read all of it");
         };
-        assert_eq!(both(&cable, pc, device).0, Err(Error::Broken));
-        assert!(n as usize <= Client::<End>::MOST);
+        let r = both(&cable, pc, device).0;
+        assert_eq!(r.map(|l| l.change), want, "{lines} {anew:?}");
+        let times = if anew.0 > 0 { 9 } else { 1 };
+        assert!(n as usize <= times * Client::<End>::MOST);
     }
 }
 
@@ -948,6 +974,34 @@ fn from_the_trash_into_the_open() {
         let r = if i == 1 { put(&mut d, new, true) } else { put(&mut d, Count { open: 1, ..new }, false) };
         assert!(r.unwrap()[0].is_some(), "{i}");
     }
+}
+
+/// Old versions of what is public are sealed, but they are no secret: the owner
+/// does not hear that something was held back, and a backup can be put back.
+#[test]
+fn old_versions_are_not_held_back() {
+    let (mut arena, mut x) = (small(), Random(1));
+    let mut d = Device::start(formatted(32), arena.memory(), TestEnv::new());
+    let id = run(d.store.add(class(false), &note("mine"), &mut d.env)).unwrap();
+    let key = paired(&mut d, &mut x).key;
+    d.consent = Consent::WithoutPrivate;
+    let over = run(d.store.meta(id)).unwrap().change;
+    let one = Count { changed: 1, ..Count::default() };
+    let r = send(&mut d, &key, &mut x, false, one, &[(id, over, class(false), "yours")]).unwrap();
+    assert!(r[0].is_some());
+    let copy = (0..).map_while(|i| d.store.nth(i)).find(|e| e.trashed).unwrap();
+    assert!(copy.private && copy.was_open);
+    let mut look_at = |d: &mut Device| session(d, async |end| look(end, &key, &mut x).await).0.unwrap();
+    let (listed, all, _) = look_at(&mut d);
+    assert!(!listed.left_out);
+    let line = all.iter().find(|e| e.id == copy.id).unwrap();
+    assert_eq!((line.deleted, line.private), (true, false));
+    run(d.store.delete(copy.id, &mut d.env)).unwrap();
+    let (listed, all, _) = look_at(&mut d);
+    assert!(!listed.left_out && all.iter().any(|e| e.id == copy.id && !e.private));
+    let one = Count { new: 1, ..Count::default() };
+    let all = [(0x0100_0105, 0, class(false), "a")];
+    assert!(send(&mut d, &key, &mut x, true, one, &all).unwrap()[0].is_some());
 }
 
 /// The owner makes something private after saying yes. From then on, numbers

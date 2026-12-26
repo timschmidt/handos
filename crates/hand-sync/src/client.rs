@@ -3,7 +3,7 @@
 //! out the last ones changes nothing on the device.
 
 use crate::cpace::{POINT, RUN};
-use crate::device::{ASKED, DELETED};
+use crate::device::{ANEW, ASKED, DELETED};
 use crate::link::{Kind as Frame, Link, Memory};
 use crate::message::{COMPUTER, Changes, ENTRY, Entry, Ids, Record, Reply, Request, Started, Want};
 use crate::noise::{self, HELLO, Key};
@@ -152,12 +152,13 @@ impl<'m, S: Read + Write> Client<'m, S> {
     }
 
     /// All records that the device shows, in no order. An id may come twice
-    /// if the owner is working on it; the later one counts. A device that
-    /// does not come to an end is none of ours: after [`Client::MOST`] it is
-    /// [`Error::Broken`].
+    /// if the owner is working on it; the later one counts. A list may begin
+    /// anew for the same reason, a few times. A device that does not come to
+    /// an end even so is none of ours: after [`Client::MOST`] lines without
+    /// that it is [`Error::Broken`].
     pub async fn list(&mut self, mut each: impl FnMut(Entry)) -> Result<Listed, Error> {
         self.ask(&Request::List).await?;
-        let mut left = Self::MOST;
+        let (mut left, mut anew) = (Self::MOST, 0);
         loop {
             match self.reply().await? {
                 Reply::Entries(e) => {
@@ -165,6 +166,13 @@ impl<'m, S: Read + Write> Client<'m, S> {
                     // An empty message would be one that never counts.
                     left = left.checked_sub(lines.len().max(1)).ok_or(Error::Broken)?;
                     lines.iter().filter_map(Entry::read).for_each(&mut each);
+                }
+                Reply::Anew => {
+                    anew += 1;
+                    if anew > ANEW {
+                        return Err(Error::Ended(Reason::Busy));
+                    }
+                    left = Self::MOST;
                 }
                 Reply::Listed { left_out, change } => return Ok(Listed { left_out, change }),
                 _ => return Err(Error::Broken),
@@ -241,9 +249,8 @@ impl<'m, S: Read + Write> Client<'m, S> {
 
     pub const TOGETHER: usize = DELETED;
 
-    /// No device has more records: it counts them with 16 bits. Twice as many,
-    /// for those that come twice.
-    pub const MOST: usize = 2 << 16;
+    /// No device has more records: it counts them with 16 bits.
+    pub const MOST: usize = 1 << 16;
 
     /// The end. With the counter from [`Listed`], the device takes everything
     /// up to it as safe here, and may drop its marks of deleted records; with

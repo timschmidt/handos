@@ -305,6 +305,7 @@ impl Converter {
             private: r.class.private,
             deleted: false,
             trashed: None,
+            was_open: false,
             change: r.change,
             modified: r.modified,
         };

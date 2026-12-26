@@ -153,6 +153,11 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
     };
     let closed = state.records.iter().filter(|(id, b)| closed(id, b));
     let closed: HashMap<Key, (u32, bool)> = closed.map(|(id, b)| (b.key.clone(), (*id, b.gone))).collect();
+    // What was open then and is not shown now: the owner may have made it
+    // private on the device since.
+    let shown = |id: &u32| w.records.contains_key(id) || w.deleted.contains_key(id);
+    let unseen = state.records.iter().filter(|(id, b)| w.left_out && b.base.is_some() && !shown(id));
+    let unseen: Vec<(Key, (u32, bool))> = unseen.map(|(id, b)| (b.key.clone(), (*id, b.gone))).collect();
     // Under the numbers of an erased device there may be something else now.
     let mut others = HashSet::new();
     state.records.retain(|id, b| {
@@ -204,7 +209,7 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
     }
     p.lines.extend(scan.doubles.iter().map(|h| Line { what: What::Held(h.why), kind: h.kind, title: held_title(h) }));
 
-    p.private = private_ones(&p, scan, w, state, &ids, &olds, &closed);
+    p.private = private_ones(&p, scan, w, state, &ids, &olds, &closed, &unseen);
 
     let mut names = Names::new(w);
     let zone_changed = !before.is_empty();
@@ -384,6 +389,11 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
 /// line that says so, and with it the name. A private record stays private
 /// until the file says in so many words that it is not; of two lines, the one
 /// that keeps it closed counts.
+///
+/// This looks at one sync alone. What goes in one and comes back without its
+/// line in a later one is new, and so is everything once the state is lost.
+/// The help says so.
+#[allow(clippy::too_many_arguments, reason = "one caller, all of it needed")]
 fn private_ones(
     p: &Plan,
     scan: &Scan,
@@ -392,6 +402,7 @@ fn private_ones(
     ids: &[Option<u32>],
     olds: &[(Key, u64)],
     closed: &HashMap<Key, (u32, bool)>,
+    unseen: &[(Key, (u32, bool))],
 ) -> Vec<bool> {
     let salt = state.salt;
     let mut there: HashSet<Key> = HashSet::new();
@@ -400,12 +411,18 @@ fn private_ones(
     }
     let held = |id: &u32, key: &Key| {
         let of = |h: &crate::folder::Held| h.kind.0 == key.kind && [&h.uid, &salt.name(&h.uid)].contains(&&key.uid);
-        p.place.contains_key(id) || there.contains(key) || scan.held.iter().chain(&scan.doubles).any(of)
+        p.place.contains_key(id) || there.contains(key) || scan.doubles.iter().any(of)
     };
-    // Something private has just gone from the folder. What is new there may
-    // be the same thing.
-    let lost: HashSet<u8> =
-        closed.iter().filter(|(key, (id, gone))| !gone && !held(id, key)).map(|(key, _)| key.kind).collect();
+    // Something private has just gone from the folder, or cannot be read any
+    // more. What is new there may be the same thing, also as another kind.
+    let mut all_closed = closed.iter().chain(unseen.iter().map(|(key, v)| (key, v)));
+    let lost = all_closed.any(|(key, (id, gone))| !gone && !held(id, key));
+    // A private note has changed: a new one may be a part of it.
+    let split = closed.values().any(|(id, _)| {
+        let base = state.records.get(id).and_then(|b| b.base.as_ref());
+        let changed = |i: &usize| base.is_none_or(|v| !salt.saw(v, olds[*i].1));
+        p.place.get(id).is_some_and(|i| scan.found[*i].kind() == Kind::NOTE && changed(i))
+    });
     let mut all = vec![false; scan.found.len()];
     // Days of repeating events after these.
     for day in [false, true] {
@@ -415,7 +432,7 @@ fn private_ones(
             let was = match (d, base) {
                 (Some(d), _) => d.class.private,
                 (None, b) => {
-                    let new = || lost.contains(&f.key.kind) || f.series.is_some_and(|s| all[s]);
+                    let new = || lost || (split && f.kind() == Kind::NOTE) || f.series.is_some_and(|s| all[s]);
                     // Its number is in the name, if that is one of ours.
                     [ids[i], id_of(&f.read.uid)].into_iter().flatten().any(|id| w.was_private.contains(&id))
                         || salt.find(closed, &olds[i].0).is_some()

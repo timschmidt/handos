@@ -77,6 +77,7 @@ impl<'m, F: NorFlash> Stock<'m, F> {
         peek<'b>(id: u32, buf: &'b mut [u8; BODY]) -> Result<(Meta, &'b [u8], bool), Error>;
         peek_trash<'b>(id: u32, buf: &'b mut [u8; BODY]) -> Result<(Meta, &'b [u8], bool), Error>;
         meta(id: u32) -> Result<Meta, Error>;
+        comes_back_private(id: u32) -> Result<bool, Error>;
         add(class: Class, content: &[u8], env: &mut impl Env) -> Result<u32, Error>;
         put(id: u32, class: Class, content: &[u8], env: &mut impl Env) -> Result<(), Error>;
         replace(id: u32, class: Class, content: &[u8], keep: bool, modified: u32, env: &mut impl Env) -> Result<(), Error>;

@@ -34,7 +34,7 @@ pub(crate) const ALARM: u8 = 1 << 7;
 /// A deletion mark never has parts, so this says that the slot is one.
 const PART: u8 = DELETED | MULTI;
 /// Not a deletion mark but in the trash. `key` is then the time it went there,
-/// and `ALARM` says that it went along with another record.
+/// see [`Slot::since`], and `ALARM` says that it went along with another record.
 const TRASHED: u8 = DELETED | MARK;
 /// No key: a private record while locked, or one that could not be read.
 pub(crate) const UNKNOWN: u32 = u32::MAX;
@@ -103,9 +103,21 @@ impl Slot {
         self.kind & (TRASHED | MULTI) == DELETED
     }
 
-    /// In the trash since `time`, `along` with another record.
-    pub(crate) fn trashed(kind: u8, time: u32, along: bool) -> (u8, u32) {
-        (kind | TRASHED | if along { ALARM } else { 0 }, time)
+    /// In the trash since `time`, `along` with another record. `open`: a copy
+    /// of something public. The last bit of the time says that, as there is no
+    /// other left.
+    pub(crate) fn trashed(kind: u8, time: u32, along: bool, open: bool) -> (u8, u32) {
+        (kind | TRASHED | if along { ALARM } else { 0 }, time & !1 | u32::from(open))
+    }
+
+    /// When a record went to the trash, to two seconds; 0 if that is not known.
+    pub(crate) fn since(&self) -> u32 {
+        self.key & !1
+    }
+
+    /// In the trash as a copy of something that was public.
+    pub(crate) fn is_open_copy(&self) -> bool {
+        self.in_trash() && self.key & 1 != 0
     }
 }
 

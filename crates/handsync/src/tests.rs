@@ -1637,6 +1637,115 @@ fn a_lost_name_opens_nothing() {
     }
 }
 
+/// The owner makes something private on the device and lets nothing private
+/// go. This computer has only seen it open, so all that it can tell is that the
+/// device does not show it any more.
+#[test]
+fn closed_there_and_unknown_here() {
+    for other in ["", " X"] {
+        let (mut arena, dir) = (small(), Scratch::new("closed"));
+        let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+        let class = Class::new(Kind::EVENT);
+        let id = run(d.store.add(class, &event("Doctor", 20_820, None), &mut d.env)).unwrap();
+        run(d.store.add(class, &event("Market", 20_821, None), &mut d.env)).unwrap();
+        let key = paired(&mut d, &mut Random(3));
+        let p = place(&dir);
+        d.consent = hand_sync::Consent::WithoutPrivate;
+        go(&mut d, &key, &p);
+        run(d.store.put(id, private(Kind::EVENT), &event("Doctor", 20_820, None), &mut d.env)).unwrap();
+        // Another program writes the file with names of its own.
+        let cal = file(&p, "Calendar.ics");
+        for (i, uid) in cal.lines().filter(|l| l.starts_with("UID:")).enumerate() {
+            alter(&p, "Calendar.ics", uid, &format!("UID:new{i}@x"));
+        }
+        alter(&p, "Calendar.ics", "SUMMARY:Doctor", &format!("SUMMARY:Doctor{other}"));
+        go(&mut d, &key, &p);
+        for (_, (c, e)) in records(&mut d) {
+            assert!(c.private || !title(c.kind, &e).starts_with("Doctor"), "{other}");
+        }
+        // Once.
+        let more = ics(&[("later@x", "Later")]);
+        std::fs::write(p.folder.join("More.ics"), more).unwrap();
+        let r = go(&mut d, &key, &p);
+        assert_eq!(what(&r, What::NewThere).len(), 1, "{:?}", r.lines);
+    }
+}
+
+/// What is new may be something private in another form: as another kind, the
+/// second half of a note, or what is left of an entry that is broken now.
+#[test]
+fn private_in_another_form() {
+    let (mut arena, dir) = (small(), Scratch::new("form"));
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    run(d.store.add(private(Kind::TASK), &task("Pills"), &mut d.env)).unwrap();
+    run(d.store.add(private(Kind::NOTE), &note("Diary\nmonday\ntuesday"), &mut d.env)).unwrap();
+    run(d.store.add(private(Kind::NOTE), &note("Letter\nx"), &mut d.env)).unwrap();
+    run(d.store.add(Class::new(Kind::NOTE), &note("Open\nx"), &mut d.env)).unwrap();
+    let key = paired(&mut d, &mut Random(3));
+    let p = place(&dir);
+    go(&mut d, &key, &p);
+    quiet(&mut d, &key, &p);
+    let write = |name: &str, text: &[u8]| std::fs::write(p.folder.join(name), text).unwrap();
+    let new = |d: &mut Device, name: &str, text: &str, closed: bool| {
+        write(name, text.as_bytes());
+        let r = go(d, &key, &p);
+        let (is, not) = if closed { (What::NewPrivate, What::NewThere) } else { (What::NewThere, What::NewPrivate) };
+        assert_eq!((what(&r, is).len(), what(&r, not).len()), (1, 0), "{name} {:?}", r.lines);
+        assert_eq!(file(&p, name).contains("private: true"), closed);
+        quiet(d, &key, &p);
+    };
+    // The change of a public one says nothing.
+    alter(&p, "Notes/Open.md", "\nx", "\ny");
+    new(&mut d, "Notes/a.md", "a", false);
+    // The second half.
+    alter(&p, "Notes/Diary.md", "\ntuesday", "");
+    new(&mut d, "Notes/b.md", "tuesday", true);
+    new(&mut d, "Notes/c.md", "c", false);
+    // A task that is a note now.
+    write("Tasks.ics", b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n");
+    new(&mut d, "Notes/e.md", "Pills", true);
+    new(&mut d, "Notes/f.md", "f", false);
+    // Too long to be read, now and at each later sync.
+    write("Notes/Letter.md", format!("---\nprivate: true\n---\n{}", "x".repeat(40_000)).as_bytes());
+    new(&mut d, "Notes/g.md", "x", true);
+    new(&mut d, "Notes/h.md", "h", false);
+}
+
+/// Whoever comes with an old state is told what to do, and that does it.
+#[test]
+fn an_old_state_says_what_helps() {
+    let (mut arena, dir) = (small(), Scratch::new("old"));
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    let class = Class::new(Kind::NOTE);
+    let [one, two, _] =
+        ["One\nx", "Two\nx", "Three\nx"].map(|t| run(d.store.add(class, &note(t), &mut d.env)).unwrap());
+    let key = paired(&mut d, &mut Random(3));
+    let p = place(&dir);
+    go(&mut d, &key, &p);
+    let mut all = std::fs::read(p.state_file()).unwrap();
+    let digit = all.iter().position(|b| *b == b'\n').unwrap() - 1;
+    all[digit] -= 1;
+    let body = all.len() - 32;
+    let sum = <sha2::Sha256 as sha2::Digest>::digest(&all[..body]);
+    all[body..].copy_from_slice(&sum);
+    std::fs::write(p.state_file(), all).unwrap();
+    let text = State::load(&p.state_file()).map(|_| ()).unwrap_err().to_string();
+    assert!(text.contains("Delete this file and run handsync again") && text.contains("no entry is lost"), "{text}");
+    // As it says.
+    run(d.store.put(one, class, &note("One\nthere"), &mut d.env)).unwrap();
+    alter(&p, "Notes/One.md", "\nx", "\nhere");
+    std::fs::remove_file(p.folder.join("Notes/Two.md")).unwrap();
+    std::fs::remove_file(p.state_file()).unwrap();
+    go(&mut d, &key, &p);
+    let texts: Vec<String> =
+        records(&mut d).values().map(|r| String::from_utf8_lossy(&r.1).into_owned()).collect::<Vec<_>>();
+    for t in ["One\nthere", "One\nhere", "Two\nx", "Three\nx"] {
+        assert_eq!(texts.iter().filter(|x| x.contains(t)).count(), 1, "{t} {texts:?}");
+    }
+    assert!(run(d.store.meta(two)).is_ok_and(|m| !m.deleted));
+    quiet(&mut d, &key, &p);
+}
+
 /// A new day of a private event is private; one that the owner has opened on
 /// the device stays open.
 #[test]
@@ -1825,4 +1934,8 @@ fn a_full_device_says_what_helps() {
     let text = |trash| Trouble::Device(Error::Full { missing, trash }).to_string();
     assert!(!text(0).contains("trash"));
     assert!(text(70_000).contains("69 KB: empty the trash on the device"), "{}", text(70_000));
+    assert!(text(0).contains("5 KB") && !text(0).contains("records"), "{}", text(0));
+    let missing = hand_pim::store::Room { records: 7, ..Default::default() };
+    let text = Trouble::Device(Error::Full { missing, trash: 0 }).to_string();
+    assert!(text.contains("7 records") && !text.contains("KB"), "{text}");
 }

@@ -653,6 +653,8 @@ fn list_of_the_trash() {
         if s.slot(ids[i]).is_ok() && s.slot(ids[i + 1]).is_ok() {
             // The second one goes along and has no row of its own.
             run(s.trash(ids[i], &[ids[i + 1]], &mut env)).unwrap();
+            // The index knows the time to two seconds.
+            env.0 += 2;
             want.insert(0, ids[i]);
         }
     }

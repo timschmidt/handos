@@ -624,6 +624,89 @@ fn a_changed_day_opens_nothing() {
     }
 }
 
+/// A changed day may stand before its repeating event. Until that says that it
+/// is public, nobody knows whether the day is.
+#[test]
+fn a_day_before_its_series() {
+    const PRIVATE: &str = "CLASS:PRIVATE\r\n";
+    const PUBLIC: &str = "CLASS:PUBLIC\r\n";
+    let series = |uid: &str, class: &str| {
+        format!(
+            "BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART:20261224T100000Z\r\nRRULE:FREQ=DAILY\r\nSUMMARY:All\r\n\
+             {class}END:VEVENT\r\n"
+        )
+    };
+    let day = |uid: &str, n: usize, class: &str| {
+        format!(
+            "BEGIN:VEVENT\r\nUID:{uid}\r\nRECURRENCE-ID:202612{n}T100000Z\r\nDTSTART:202612{n}T120000Z\r\n\
+             LAST-MODIFIED:20260101T000000Z\r\nSUMMARY:Day {n}\r\n{class}END:VEVENT\r\n"
+        )
+    };
+    let calendar = |all: &str| format!("BEGIN:VCALENDAR\r\n{all}END:VCALENDAR\r\n");
+    let class_of = |s: &mut S, title: &str| {
+        let id = events(s).into_iter().find(|e| e.1 == title).unwrap().0;
+        let m = run(s.meta(id)).unwrap();
+        (m.private, m.modified)
+    };
+    let written = 1_767_225_600;
+    for (of_series, of_day, alone, after) in [
+        ("", "", true, false),
+        (PUBLIC, "", true, false),
+        (PRIVATE, "", true, true),
+        ("", PRIVATE, true, true),
+        ("", PUBLIC, false, false),
+        // As by the other order.
+        (PRIVATE, PUBLIC, false, true),
+    ] {
+        let days = |s: &mut S| (25..=31).map(|n| class_of(s, &format!("Day {n}"))).collect::<Vec<_>>();
+        let early: String = (25..=31).map(|n| day("p@x", n, of_day)).collect();
+        // Another one waits for longer.
+        let early = early + &day("q@x", 20, "");
+        let (mut flash, mut arena) = (formatted(16), small());
+        let mut s = open(&mut flash, &mut arena).unwrap();
+        assert_eq!(read(&mut s, &calendar(&early)).early, 8);
+        assert_eq!(days(&mut s), [(alone, written); 7], "{of_series}{of_day}");
+
+        let (mut flash, mut arena) = (formatted(16), small());
+        let mut s = open(&mut flash, &mut arena).unwrap();
+        let all = calendar(&(early + &series("r@x", "") + &series("p@x", of_series)));
+        assert_eq!(read(&mut s, &all).early, 8);
+        let once = if (of_series, of_day) == (PRIVATE, PUBLIC) { false } else { after };
+        assert_eq!(days(&mut s), [(once, written); 7], "{of_series}{of_day}");
+        assert!(class_of(&mut s, "Day 20").0);
+        // The second time they find their places.
+        read(&mut s, &all);
+        assert_eq!(days(&mut s), [(after, written); 7], "{of_series}{of_day}");
+        assert_eq!(events(&mut s).iter().filter(|e| e.2.is_some()).count(), 7);
+    }
+}
+
+/// A file with very many of them is not slow by that, and a full table is an
+/// error and no endless search.
+#[test]
+fn many_days_before_their_series() {
+    let day = |n: usize| {
+        let (month, day) = (1 + n / 28, 1 + n % 28);
+        format!(
+            "BEGIN:VEVENT\r\nUID:p@x\r\nRECURRENCE-ID:2027{month:02}{day:02}T100000Z\r\n\
+             DTSTART:2027{month:02}{day:02}T120000Z\r\nSUMMARY:{n}\r\nEND:VEVENT\r\n"
+        )
+    };
+    let all: String = (0..150).map(day).collect();
+    let series = "BEGIN:VEVENT\r\nUID:p@x\r\nDTSTART:20270101T100000Z\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\n";
+    let (mut flash, mut arena) = (formatted(40), small());
+    let mut s = open(&mut flash, &mut arena).unwrap();
+    read(&mut s, &format!("BEGIN:VCALENDAR\r\n{all}{series}END:VCALENDAR\r\n"));
+    let ids: Vec<u32> = events(&mut s).iter().map(|e| e.0).collect();
+    assert_eq!(ids.len(), 151);
+    assert!(ids.iter().all(|id| !run(s.meta(*id)).unwrap().private));
+    let (mut flash, mut arena) = (formatted(40), small());
+    let mut s = open(&mut flash, &mut arena).unwrap();
+    let more: String = (150..300).map(day).collect();
+    let r = import(&mut s, &format!("BEGIN:VCALENDAR\r\n{all}{more}END:VCALENDAR\r\n"), Doubt::KeepBoth, 1);
+    assert_eq!(r.err(), Some(Error::Memory));
+}
+
 /// A day that was changed anew while its old version lay in the trash.
 #[test]
 fn two_versions_of_a_day() {
@@ -662,6 +745,7 @@ fn names_stay_on_their_line() {
         private: false,
         deleted: false,
         trashed: None,
+        was_open: false,
         change: 1,
         modified: 1_800_000_000,
     };
