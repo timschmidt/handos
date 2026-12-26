@@ -26,6 +26,9 @@ def main(objcopy, elf, out):
     magic, version, stack, heap, entry, length, ram = struct.unpack_from("<4s6I", image)
     if magic != b"HRim" or length != 0:
         sys.exit("this is no Rune image")
+    at, size = struct.unpack_from("<2I", image, 28)
+    if version & 0xFFFF >= 2 and image[at : at + 4] != b"HREF":
+        sys.exit("the image does not say where the reference is")
     struct.pack_into("<I", image, 20, len(image))
     image += hashlib.sha256(image).digest()
     if len(image) > ROOM:
@@ -35,6 +38,7 @@ def main(objcopy, elf, out):
     part = len(image) * 100 // ROOM
     print(f"version {version >> 16}.{version & 0xFFFF}, {len(image)} bytes, {part} % of its place")
     print(f"its own variables {ram} bytes, stack {stack}, heap at least {heap}, starts at {entry:#x}")
+    print(f"the reference {size} bytes at {at:#x}")
 
 
 if __name__ == "__main__":

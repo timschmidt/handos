@@ -35,6 +35,23 @@ impl Header {
     }
 }
 
+/// Where the image has its [`reference`], after the header, the length of the
+/// file and what its variables take.
+const REFERENCE_AT: usize = 28;
+
+/// The reference in a whole image of this version, as `hand-reference` reads
+/// it. An image before 3.2 has none, and other bytes in that place.
+#[must_use]
+pub fn reference(image: &[u8]) -> Option<&[u8]> {
+    let word = |at: usize| image.get(at..)?.first_chunk().map(|b| u32::from_le_bytes(*b));
+    let version = word(4)?;
+    if word(0)? != MAGIC || !crate::understands(version) || version & 0xffff < 2 {
+        return None;
+    }
+    let from = word(REFERENCE_AT)? as usize;
+    image.get(from..)?.get(..word(REFERENCE_AT + 4)? as usize).filter(|b| !b.is_empty())
+}
+
 /// What HandOS gives to [`Header::entry`]. It stays valid and unchanged for as
 /// long as the thread lives.
 #[derive(Clone, Copy, Debug)]

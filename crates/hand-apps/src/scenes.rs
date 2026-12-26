@@ -798,7 +798,7 @@ impl Stage {
 
     /// A page of the reference.
     fn page(&mut self, name: &str) {
-        let id = crate::workshop::reference().named(name).map_or(0, |e| e.id.0);
+        let id = crate::workshop::shipped().named(name).map_or(0, |e| e.id.0);
         self.open(Id::RefPage, id.into());
     }
 }

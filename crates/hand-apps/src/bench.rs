@@ -10,6 +10,7 @@ use crate::services::RunState;
 use crate::workshop::{ENTRIES, FLAWS, Flaw, Room, WORDS, Workshop};
 use core::sync::atomic::AtomicU32;
 use hand_edit::{Entry, Line};
+use hand_reference::Reference;
 use hand_rune_abi::calls::Permissions;
 use hand_rune_abi::host::{BUFFER, Origin, Phase, Services, Session, usual};
 use hand_rune_abi::link::{Link, words};
@@ -270,9 +271,9 @@ pub struct Bench {
 
 impl Bench {
     /// The desk, and the memory that the other side of the link joins.
-    pub fn new(m: &'static mut Memory) -> Option<(Self, &'static [AtomicU32])> {
+    pub fn new(m: &'static mut Memory, book: Reference<'static>) -> Option<(Self, &'static [AtomicU32])> {
         let editor = hand_edit::Memory { text: &mut m.text, lines: &mut m.lines, undo: &mut m.undo, log: &mut m.log };
-        let shop = Workshop::new(Room { editor, entries: &mut m.entries, words: &mut m.words })?;
+        let shop = Workshop::new(Room { editor, entries: &mut m.entries, words: &mut m.words }, book)?;
         let ring: &'static [AtomicU32] = &m.ring;
         let [inbox, outbox, page] = &mut m.buffers;
         let session = Session::new(Link::create(ring)?, inbox, outbox, page);

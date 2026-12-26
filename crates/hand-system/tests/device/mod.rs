@@ -178,7 +178,7 @@ fn assemble<R: Rest>(p: &Parts, rest: R, session: Option<&mut Option<Session>>) 
         gallery::Gallery::new(keep(gallery::Roll::new)),
         dictaphone::Dictaphone::new(keep(dictaphone::Takes::new), EN.recording),
         player().music(),
-        keep(|| rune::Desk::new(memory)).as_mut().unwrap(),
+        keep(|| rune::Desk::new(memory, hand_apps::workshop::shipped())).as_mut().unwrap(),
         rest,
         &EN,
     );

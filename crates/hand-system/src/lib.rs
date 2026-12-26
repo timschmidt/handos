@@ -16,7 +16,7 @@
 //! | [`folder`] | `Rows` 154 KB | `Folder` 4 KB |
 //! | [`gallery`] | `Roll` 152 KB, `Darkroom` 395 KB | `Gallery` 1 KB |
 //! | [`reader`] | `Desk` 56 KB | `Reader` 1 KB |
-//! | [`rune`] | `Memory` 494 KB, `Desk` 213 KB | |
+//! | [`rune`] | `Memory` 506 KB, `Desk` 213 KB | |
 //! | [`nets`] | `Line` 3 KB | `Nets` 4 KB |
 //! | [`games`] | `hand_games::Shelf` 5 KB | |
 //! | [`sync`] | `Memory` 35 KB | `Shared` 1 KB |

@@ -2,7 +2,7 @@
 
 Rune apps run in an image of their own, on a thread of their own. This file says what crosses the border, and what each side may rely on. The code is in `crates/hand-rune-abi`, which both sides use; where this file and the code differ, one of them has a defect.
 
-**Version 3.1.** (1.0 counted instructions in RUN instead of milliseconds. 2.0 did not answer functions such as *buzz*, for which Rune now waits, and its *permit* did not name the function. 3.1 adds the names of parts at the end of a page; 3.0 on either side works with it, but then a field loses letters when a part comes or goes.) One number, `VERSION`: the upper 16 bits change when an old partner would misunderstand something, the lower 16 bits when something is added. Each side checks the upper half of the other's.
+**Version 3.2.** (1.0 counted instructions in RUN instead of milliseconds. 2.0 did not answer functions such as *buzz*, for which Rune now waits, and its *permit* did not name the function. 3.1 adds the names of parts at the end of a page; 3.0 on either side works with it, but then a field loses letters when a part comes or goes. 3.2 brings the reference in the image; HandOS starts a 3.1 image, but has no reference then, and an older HandOS does not look for it.) One number, `VERSION`: the upper 16 bits change when an old partner would misunderstand something, the lower 16 bits when something is added. Each side checks the upper half of the other's.
 
 ## Rules
 
@@ -23,6 +23,12 @@ The Rune image begins with a `Header` (32-bit fields, little endian, in this ord
 | stack | bytes that the thread must have; an app that uses three quarters of them ends with an error |
 | heap | bytes that it needs at least |
 | entry | function of the C kind that takes a `&Start` and never returns |
+| length | of the file without the hash behind it; `tools/rune_image.py` fills it in |
+| variables | bytes that the image's own variables take of its window |
+| reference | since 3.2: where in the file the pages about Rune and HandOS begin |
+| its length | since 3.2 |
+
+HandOS reads the reference where it lies in flash, also while no Rune runs. Before it writes a new image it lets go of all that points there, and it opens the new one afterwards.
 
 `Start`: version; words in the link block; pointer to the link block; pointer to the heap block, aligned to 16; its bytes; then five functions of the C kind:
 

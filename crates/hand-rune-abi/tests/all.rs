@@ -4,6 +4,7 @@
 use hand_rune_abi::bytes::{Reader, Text, Writer, cut};
 use hand_rune_abi::calls::{Call, Permission, Permissions};
 use hand_rune_abi::host::{Origin, host_of, is_file_name};
+use hand_rune_abi::image;
 use hand_rune_abi::link::{Link, LinkError, words};
 use hand_rune_abi::msg::*;
 use hand_rune_abi::package::{self, BadPackage, FILE_MAX, Manifest, Package};
@@ -546,4 +547,37 @@ fn icons() {
     assert!(std::ptr::eq(picture(icons::number("trash").unwrap()).unwrap(), &hand_ui::icons::TRASH));
     assert!(std::ptr::eq(picture(icons::number("place").unwrap()).unwrap(), &hand_ui::icons::PIN));
     assert!(std::ptr::eq(picture(icons::number("repeat").unwrap()).unwrap(), &hand_ui::icons::REPEAT));
+}
+
+/// An older image has code where a newer one says where its reference is.
+#[test]
+fn the_reference_is_found_only_where_there_is_one() {
+    let image = |version: u32, from: u32, len: u32| {
+        let head = [image::MAGIC, version, 0, 0, 0, 0, 0, from, len].map(u32::to_le_bytes).concat();
+        [&head[..], b"the reference"].concat()
+    };
+    let now = hand_rune_abi::VERSION;
+    let good = image(now, 36, 13);
+    assert_eq!(image::reference(&good), Some(&b"the reference"[..]));
+    // It may have learned something since.
+    assert!(image::reference(&image(now + 1, 36, 13)).is_some());
+    for (version, from, len) in [
+        (3 << 16 | 1, 36, 13),
+        (3 << 16, 36, 13),
+        (2 << 16 | 2, 36, 13),
+        (4 << 16 | 2, 36, 13),
+        (now, 36, 14),
+        (now, 36, 0),
+        (now, 50, 1),
+        (now, u32::MAX, u32::MAX),
+        (now, 36, u32::MAX),
+    ] {
+        assert_eq!(image::reference(&image(version, from, len)), None, "{version:#x} {from} {len}");
+    }
+    let mut other = good.clone();
+    other[0] ^= 1;
+    assert_eq!(image::reference(&other), None);
+    for n in 0..good.len() {
+        assert_eq!(image::reference(&good[..n]), None);
+    }
 }

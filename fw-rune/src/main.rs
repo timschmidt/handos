@@ -30,6 +30,14 @@ use rlsf::Tlsf;
 #[unsafe(link_section = ".header")]
 static HEADER: Header = Header { magic: MAGIC, version: VERSION, stack: 64 * 1024, heap: 2 * 1024 * 1024, entry };
 
+/// The reference that HandOS shows. It lies here because it belongs to this
+/// Rune, and because the firmware has little room. `../link.x` writes down
+/// where it is.
+#[used]
+#[unsafe(link_section = ".reference")]
+static REFERENCE: [u8; include_bytes!("../../crates/hand-reference/data/reference.bin").len()] =
+    *include_bytes!("../../crates/hand-reference/data/reference.bin");
+
 /// All of Rune's memory. Rune may ask for thousands of small pieces for one
 /// line of a program, so taking and giving back must be quick.
 struct Heap(UnsafeCell<Tlsf<'static, u32, u32, 20, 32>>);

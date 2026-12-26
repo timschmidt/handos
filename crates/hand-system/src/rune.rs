@@ -250,9 +250,10 @@ pub struct Desk {
 }
 
 impl Desk {
-    /// `None` cannot happen with a [`Memory`] as it is made here.
-    pub fn new(m: &'static mut Memory) -> Option<Self> {
-        let (bench, ring) = Bench::new(&mut m.bench)?;
+    /// With `book` as the reference, or [`Reference::EMPTY`]. `None` cannot
+    /// happen with a [`Memory`] as it is made here.
+    pub fn new(m: &'static mut Memory, book: Reference<'static>) -> Option<Self> {
+        let (bench, ring) = Bench::new(&mut m.bench, book)?;
         Some(Self {
             bench,
             ring,
@@ -751,6 +752,16 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.pump();
     }
 
+    /// Nothing reads the reference after this, until there is another one: call
+    /// it before the image that it lies in is written.
+    pub fn close_reference(&mut self) {
+        self.rune.bench.shop.close_book();
+    }
+
+    pub fn open_reference(&mut self, book: Reference<'static>) {
+        self.rune.bench.shop.open_book(book);
+    }
+
     /// There is no Rune that could run what waits to be started, for this
     /// reason, which the owner sees. The session is dead then, until
     /// [`Joined::bury_rune`]. Does nothing if no program waits or runs.
@@ -1076,6 +1087,9 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
         (rune.open, rune.stored) = (id, shop.ed.revision());
         true
     }
+    fn reference(&self) -> Reference<'static> {
+        self.rune.bench.shop.book()
+    }
     fn workshop(&mut self, f: &mut dyn FnMut(&mut Workshop<'static>)) {
         f(&mut self.rune.bench.shop);
         self.rune.notice(self.organiser.utc());
@@ -1156,6 +1170,6 @@ mod tests {
     fn the_sizes_in_the_table_are_right() {
         // The device's pointers are shorter.
         let kb = [size_of::<Memory>(), size_of::<Desk>()].map(|b| b.div_ceil(1024));
-        assert!(kb[0] <= 494 && kb[1] <= 213, "{kb:?}");
+        assert!(kb[0] <= 506 && kb[1] <= 213, "{kb:?}");
     }
 }

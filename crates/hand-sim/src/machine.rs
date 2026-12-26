@@ -669,7 +669,9 @@ fn build(disk: Disk, maps: Vec<Vec<u8>>, port: Option<u16>) -> Result<(Real, Hel
     let mut rest = Fake::new();
     rest.started = 100;
     let memory = keep(hand_system::rune::Memory::new)?;
-    let rune = keep(|| hand_system::rune::Desk::new(memory))?.as_mut().ok_or("no desk for Rune")?;
+    let rune = keep(|| hand_system::rune::Desk::new(memory, hand_apps::workshop::shipped()))?
+        .as_mut()
+        .ok_or("no desk for Rune")?;
     let safe = keep(Safe::new)?;
     let keeper = Keeper::mount(disk.lock, safe, random, Cost::UNLOCK, &mut organiser);
     let keeper = keeper.map_err(|e| format!("the lock cannot be used: {e:?}"))?;

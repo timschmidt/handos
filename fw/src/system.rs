@@ -9,7 +9,7 @@ use embassy_futures::block_on;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embedded_storage_async::nor_flash::{ErrorType, MultiwriteNorFlash, NorFlash, ReadNorFlash};
 use hand_apps::{
-    services::{Crash, Damage, Radio, Settings as _},
+    services::{Crash, Damage, Radio, Reference, Settings as _},
     strings::EN,
 };
 use hand_meshcore::Timing;
@@ -254,7 +254,9 @@ pub fn start() -> System {
 
     let desk = {
         let memory = memory::place(Memory::new);
-        memory::place(|| Desk::new(memory))
+        let book = if parts::has(parts::RUNE) { crate::rune::reference() } else { None };
+        println!("hand_rune reference={}", book.is_some());
+        memory::place(|| Desk::new(memory, book.unwrap_or(Reference::EMPTY)))
     };
     let desk = desk.as_mut().unwrap_or_else(|| panic!("no desk for Rune"));
     apps::RING.init(desk.ring()).unwrap_or_else(|_| panic!("a second system"));

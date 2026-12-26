@@ -3,6 +3,7 @@
 use super::{Day, Moment};
 pub use crate::bench::Report;
 pub use crate::workshop::Workshop;
+pub use hand_reference::Reference;
 pub use hand_rune_abi::calls::Permission;
 pub use hand_rune_abi::host::{Services, Session};
 pub use hand_rune_abi::package::Icon;
@@ -155,6 +156,8 @@ pub trait Programs {
     /// Opens a program in the editor. Nothing happens to one that is open
     /// already. False if there is none, or no desk.
     fn edit_program(&mut self, id: u32) -> bool;
+    /// Pages about Rune and HandOS. Empty if the device has none.
+    fn reference(&self) -> Reference<'static>;
     /// Lends the editor. `f` is not called without a desk.
     fn workshop(&mut self, f: &mut dyn FnMut(&mut Workshop<'static>));
 

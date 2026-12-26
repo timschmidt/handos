@@ -1090,6 +1090,8 @@ strings! {
 
     // Rune: reference
     reference_parts: [&'static str; 3] = ["HandOS", "Language", "Standard"],
+    no_reference: &'static str =
+        "The reference comes with Rune, and there is none for this version. An update brings it.",
     search_pages: &'static str = "Search all pages",
     examples: &'static str = "Examples",
     // What Examples looks for.

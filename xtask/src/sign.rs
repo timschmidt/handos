@@ -345,7 +345,7 @@ mod tests {
         run(args).map_err(|e| format!("{e:#}"))
     }
 
-    const BUILT: Stamp = Stamp { build: 12, interface: 3 << 16 | 1 };
+    const BUILT: Stamp = Stamp { build: 12, interface: 3 << 16 | 2 };
 
     /// An application image with two segments and this stamp.
     fn image(stamp: Stamp) -> Vec<u8> {

@@ -16,7 +16,13 @@ SECTIONS {
        makes the file fills in the length. */
     LONG(0);
     LONG(_ram_end - RAM);
+    /* Since version 3.2: where the reference is, and its length. */
+    LONG(_reference - DATA);
+    LONG(_reference_end - _reference);
     *(.rodata .rodata.* .srodata .srodata.*)
+    _reference = .;
+    KEEP(*(.reference))
+    _reference_end = .;
     . = ALIGN(16);
   } :head
 

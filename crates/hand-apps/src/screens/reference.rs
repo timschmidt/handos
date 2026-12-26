@@ -5,9 +5,8 @@
 use super::Id;
 use super::parts::{restore_list, save_list};
 use crate::screen::{Cx, Nav, Resume, Screen};
-use crate::workshop::reference;
 use core::fmt::Write;
-use hand_reference::{Entry, Id as Page, Kind, LineKind, Measure, Style};
+use hand_reference::{Entry, Id as Page, Kind, LineKind, Measure, Reference as Book, Style};
 use hand_ui::font::{Font, HEAD, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
@@ -20,8 +19,7 @@ use hand_ui::{
 const LANGUAGE: &str = "First steps";
 
 /// What part `tab` lists.
-fn listed(tab: usize) -> impl Iterator<Item = Entry<'static>> {
-    let book = reference();
+fn listed(book: Book<'static>, tab: usize) -> impl Iterator<Item = Entry<'static>> {
     let language = book.named(LANGUAGE).map_or(0, |e| e.id.0);
     book.entries().filter(move |e| match (tab, e.kind) {
         (0, Kind::Chapter) => e.id.0 < language,
@@ -33,7 +31,7 @@ fn listed(tab: usize) -> impl Iterator<Item = Entry<'static>> {
 }
 
 /// The second line: other words for it, or what is in it.
-fn about(e: &Entry<'static>) -> Str<64> {
+fn about(book: Book<'static>, e: &Entry<'static>) -> Str<64> {
     if !e.words.is_empty() {
         return e.words.into();
     }
@@ -41,16 +39,16 @@ fn about(e: &Entry<'static>) -> Str<64> {
         return e.args.into();
     }
     let mut s = Str::new();
-    for (i, c) in reference().children(e.id).take(6).enumerate() {
+    for (i, c) in book.children(e.id).take(6).enumerate() {
         _ = write!(s, "{}{}", if i > 0 { ", " } else { "" }, c.short());
     }
     s
 }
 
-fn row(c: &mut hand_ui::Canvas<'_>, r: Rect, e: &Entry<'static>, on: bool) {
-    let n = if e.kind == Kind::Chapter { 0 } else { reference().children(e.id).count() };
+fn row(book: Book<'static>, c: &mut hand_ui::Canvas<'_>, r: Rect, e: &Entry<'static>, on: bool) {
+    let n = if e.kind == Kind::Chapter { 0 } else { book.children(e.id).count() };
     let count: Str<8> = if n > 0 { text!("{n}") } else { Str::new() };
-    draw_row(c, r, &Row::new(e.name).second(&about(e)).corner(&count).bold(), on);
+    draw_row(c, r, &Row::new(e.name).second(&about(book, e)).corner(&count).bold(), on);
 }
 
 /// A module is a list first, all else a page.
@@ -70,14 +68,18 @@ pub struct Reference {
 impl Reference {
     fn search(&mut self, cx: &mut Cx<'_>) {
         self.list = ListState::default();
-        cx.sys.workshop(&mut |w| reference().search(&self.what, &mut w.found));
+        cx.sys.workshop(&mut |w| w.book().search(&self.what, &mut w.found));
     }
 }
 
 impl Screen for Reference {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
-        let s = cx.s;
+        let (s, book) = (cx.s, cx.sys.reference());
         ui.title_back(s.reference);
+        if book.is_empty() {
+            ui.c.paragraph(8, CONTENT.y + 8, 224, 15, s.no_reference, &UI, Ink::Black);
+            return Nav::Stay;
+        }
         // The field takes letters; the arrows are for the list.
         let step = i32::from(ui.key(Key::Down)) - i32::from(ui.key(Key::Up));
         let field = Rect::new(8, CONTENT.y + 6, 224, 26);
@@ -102,9 +104,9 @@ impl Screen for Reference {
                 hits.iter_mut().zip(w.found.iter()).for_each(|(a, b)| *a = b);
             });
         } else {
-            count = listed(self.tab).count();
+            count = listed(book, self.tab).count();
         }
-        let entry = |i: usize| if searching { reference().entry(*hits.get(i)?) } else { listed(tab).nth(i) };
+        let entry = |i: usize| if searching { book.entry(*hits.get(i)?) } else { listed(book, tab).nth(i) };
         if step != 0 {
             self.list.select((self.list.sel() as i32 + step).clamp(0, count.max(1) as i32 - 1) as usize);
         }
@@ -113,7 +115,7 @@ impl Screen for Reference {
         let sel = Some(self.list.sel()).filter(|i| ui.focus_shown() && (searching || *i > 0));
         let event = ui.list(area, ROW, count, &mut self.list, |c, r, i, on| {
             if let Some(e) = entry(i) {
-                row(c, r, &e, on || sel == Some(i));
+                row(book, c, r, &e, on || sel == Some(i));
             }
         });
         if searching && count == 0 {
@@ -157,7 +159,7 @@ impl Screen for RefModule {
     }
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
-        let (s, book) = (cx.s, reference());
+        let (s, book) = (cx.s, cx.sys.reference());
         let id = Page(self.id as u16);
         let name = book.entry(id).map_or("", |e| e.name);
         ui.title_back(name);
@@ -170,9 +172,9 @@ impl Screen for RefModule {
             let Some(e) = nth(i) else { return };
             if i == 0 {
                 let head: Str<48> = text!("{} {name}", s.about_module);
-                draw_row(c, r, &Row::new(&head).second(&about(&e)).bold(), on);
+                draw_row(c, r, &Row::new(&head).second(&about(book, &e)).bold(), on);
             } else {
-                row(c, r, &e, on);
+                row(book, c, r, &e, on);
             }
         });
         let mut bar = ui.bar();
@@ -252,7 +254,7 @@ impl RefPage {
     fn page(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
         let s = cx.s;
         cx.sys.workshop(&mut |w| {
-            let Ok(page) = reference().page(Page(self.id as u16), &mut w.memory) else { return };
+            let Ok(page) = w.book().page(Page(self.id as u16), &mut w.memory) else { return };
             let mut y = CONTENT.y + 8 - self.top;
             let mut last: Option<LineKind> = None;
             let mut links = 0;
@@ -343,7 +345,7 @@ impl RefPage {
     fn take(&self, cx: &mut Cx<'_>, name: &str, attempt: bool) -> Nav {
         let mut source: Str<TEXT_ROOM> = Str::new();
         cx.sys.workshop(&mut |w| {
-            if let Ok(page) = reference().page(Page(self.id as u16), &mut w.memory)
+            if let Ok(page) = w.book().page(Page(self.id as u16), &mut w.memory)
                 && let Some(e) = page.examples().next()
             {
                 _ = write!(source, "{e}");
@@ -372,7 +374,7 @@ impl Screen for RefPage {
     }
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
-        let (s, book) = (cx.s, reference());
+        let (s, book) = (cx.s, cx.sys.reference());
         let name = book.entry(Page(self.id as u16)).map_or("", |e| e.name);
         ui.title_back(name);
         self.page(ui, cx);
@@ -428,8 +430,8 @@ impl Screen for RefPage {
         self.top = r.0[0] as i32;
     }
 
-    fn place(&self, _: &mut Cx<'_>) -> Str<32> {
-        reference().entry(Page(self.id as u16)).map_or(Str::new(), |e| e.name.into())
+    fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
+        cx.sys.reference().entry(Page(self.id as u16)).map_or(Str::new(), |e| e.name.into())
     }
 }
 
@@ -439,13 +441,14 @@ mod tests {
 
     #[test]
     fn every_part_lists_its_own() {
-        assert!(listed(0).any(|e| e.name == "ui"));
-        assert_eq!(listed(1).next().unwrap().name, LANGUAGE);
-        assert!(listed(1).all(|e| e.kind == Kind::Chapter));
-        assert!(listed(2).all(|e| e.name.starts_with("std")));
-        let all = listed(0).chain(listed(1)).chain(listed(2)).count();
-        assert_eq!(all, reference().entries().filter(|e| matches!(e.kind, Kind::Chapter | Kind::Module)).count());
+        let book = crate::workshop::shipped();
+        assert!(listed(book, 0).any(|e| e.name == "ui"));
+        assert_eq!(listed(book, 1).next().unwrap().name, LANGUAGE);
+        assert!(listed(book, 1).all(|e| e.kind == Kind::Chapter));
+        assert!(listed(book, 2).all(|e| e.name.starts_with("std")));
+        let all = listed(book, 0).chain(listed(book, 1)).chain(listed(book, 2)).count();
+        assert_eq!(all, book.entries().filter(|e| matches!(e.kind, Kind::Chapter | Kind::Module)).count());
         // A page without words says what is in it.
-        assert!(!about(&reference().named("std::vec").unwrap()).is_empty());
+        assert!(!about(book, &book.named("std::vec").unwrap()).is_empty());
     }
 }

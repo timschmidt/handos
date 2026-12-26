@@ -11,7 +11,7 @@ use hand_apps::fake::Fake;
 use hand_apps::scenes::{SCENES, Stage};
 use hand_apps::services::*;
 use hand_apps::strings::EN;
-use hand_apps::workshop::reference;
+use hand_apps::workshop::shipped;
 use hand_apps::{Id, Notice};
 use hand_rune_abi::calls::{Permission, Permissions};
 use hand_system::rune::Arrival;
@@ -222,7 +222,7 @@ fn own_words() -> BTreeSet<String> {
     for f in std::fs::read_dir("../../design/rune").unwrap() {
         all.push_str(&plain(&std::fs::read_to_string(f.unwrap().path()).unwrap()));
     }
-    for e in reference().entries() {
+    for e in shipped().entries() {
         all.push_str(&plain(&format!(" {} {} {}", e.name, e.args, e.words)));
     }
     // Keys of the calculator, the model, and the channel that everybody has.

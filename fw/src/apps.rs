@@ -98,6 +98,7 @@ impl Apps {
                 }
                 seen = true;
                 if self.rests {
+                    sys.close_reference();
                     rune::RESTS.signal(());
                 } else {
                     self.ask(Want::Start);
@@ -112,6 +113,10 @@ impl Apps {
         }
         if !rune::should_rest() {
             if core::mem::take(&mut self.rests) {
+                // The new image brings its own.
+                if let Some(book) = rune::reference() {
+                    sys.open_reference(book);
+                }
                 self.ask(Want::Start);
             }
         } else if !self.rests && !self.active {

@@ -32,6 +32,7 @@ use esp_radio_rtos_driver::{
     semaphore::{SemaphoreHandle, SemaphoreKind},
 };
 use esp_rtos::{CurrentThreadHandle, thread};
+use hand_apps::services::Reference;
 use hand_rune_abi::{
     image::{Header, Start},
     link::Link,
@@ -129,6 +130,17 @@ fn file() -> Option<(flash::Area, &'static File)> {
     // SAFETY: mapped, aligned, and plain numbers; it only changes while
     // nobody runs it.
     Some((area, unsafe { &*(area.address() as *const File) }))
+}
+
+/// The pages about Rune, in the image. They are shown and never run, and have a
+/// sum of their own, so this does not wait for [`check`], which takes long.
+pub fn reference() -> Option<Reference<'static>> {
+    let (area, file) = file()?;
+    let len = (file.len as usize).min(area.len() as usize - NOTES - HASH);
+    // SAFETY: inside the mapped partition. It changes only after the interface
+    // has closed the reference: see `rest`.
+    let image = unsafe { slice::from_raw_parts(area.address() as *const u8, len) };
+    Reference::open(hand_rune_abi::image::reference(image)?).ok().filter(Reference::check)
 }
 
 /// Looks at the whole image, 2.5 MB: once after each start of the device,
@@ -272,7 +284,7 @@ impl Drop for Rest {
     }
 }
 
-/// Asks the interface to end Rune, for a new image. `None` if an app is open,
+/// Asks the interface to end Rune and to close the reference, for a new image. `None` if an app is open,
 /// or if nobody answers. One at a time.
 pub async fn rest() -> Option<Rest> {
     RESTS.reset();

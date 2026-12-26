@@ -20,8 +20,10 @@ pub const FLAWS: usize = 16;
 const ITEMS: usize = 96;
 /// Functions that the editor knows.
 pub const ENTRIES: usize = 640;
-/// Bytes for their names, where the reference has them in another form.
-pub const WORDS: usize = 6 * 1024;
+/// Bytes for their names, where the reference has them in another form: for the
+/// reference at the start, and for one that an update brings. After more than
+/// one, the hints of the editor are not as short.
+pub const WORDS: usize = 12 * 1024;
 /// Bytes of text that are gone over at once while nobody waits.
 const BUDGET: usize = 4096;
 
@@ -31,11 +33,12 @@ const MODULES: [&str; 19] = [
     "buzz", "sound", "mic", "clip", "http", "messages",
 ];
 
-/// The reference that ships with this version.
+/// The reference that ships with this version, for everything but the device:
+/// there it lies in the Rune image, and calling this would put a second one
+/// into the firmware.
 #[must_use]
-pub fn reference() -> Reference<'static> {
-    // It is part of the firmware; a test opens it.
-    Reference::open(FILE).unwrap_or_else(|_| unreachable!("the reference is part of the firmware"))
+pub fn shipped() -> Reference<'static> {
+    Reference::open(FILE).unwrap_or(Reference::EMPTY)
 }
 
 /// Something that Rune does not accept.
@@ -68,6 +71,20 @@ pub enum Keyed {
     Full,
 }
 
+/// The names that the editor offers.
+struct Table<'m> {
+    all: &'m mut [Entry<'m>],
+    known: usize,
+    /// What is left for names in another form.
+    words: &'m mut [u8],
+}
+
+impl<'m> Table<'m> {
+    fn list(&self) -> &[Entry<'m>] {
+        self.all.get(..self.known).unwrap_or(&[])
+    }
+}
+
 /// See the [module's](self) description.
 pub struct Workshop<'m> {
     pub ed: Editor<'m>,
@@ -78,8 +95,10 @@ pub struct Workshop<'m> {
     /// The text changed, and nobody looked for names yet: the changed row is
     /// drawn first.
     owed: bool,
+    /// Empty if there is none, or while it is replaced.
+    book: Reference<'static>,
     /// The functions of HandOS and Rune.
-    table: &'m [Entry<'m>],
+    table: Table<'m>,
     flaws: [Flaw; FLAWS],
     flaw_count: usize,
     items: [Item; ITEMS],
@@ -135,9 +154,9 @@ fn keep<'m>(s: &str, words: &mut &'m mut [u8]) -> Option<&'m str> {
     core::str::from_utf8(to).ok()
 }
 
-/// How a function is written: `ui::list`, `Vec::push`, `println!`.
-fn table<'m>(entries: &'m mut [Entry<'m>], mut words: &'m mut [u8]) -> &'m [Entry<'m>] {
-    let book = reference();
+/// How a function is written: `ui::list`, `Vec::push`, `println!`. Returns how
+/// many there are.
+fn table<'m>(book: Reference<'static>, entries: &mut [Entry<'m>], words: &mut &'m mut [u8]) -> usize {
     let mut n = 0;
     for e in book.entries() {
         if matches!(e.kind, Kind::Chapter | Kind::Module | Kind::Type | Kind::Trait) {
@@ -150,7 +169,7 @@ fn table<'m>(entries: &'m mut [Entry<'m>], mut words: &'m mut [u8]) -> &'m [Entr
             Kind::Macro => {
                 let mut s: Str<48> = e.short().into();
                 s.push('!');
-                keep(&s, &mut words).unwrap_or(e.short())
+                keep(&s, words).unwrap_or(e.short())
             }
             _ if of_type => {
                 let from = e.path().rfind("::").map_or(0, |i| i + 2);
@@ -160,17 +179,16 @@ fn table<'m>(entries: &'m mut [Entry<'m>], mut words: &'m mut [u8]) -> &'m [Entr
         };
         let gives = e.args.split_once("-> ").map_or("", |p| p.1);
         let gives = gives.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("");
-        let args = if e.kind == Kind::Constant { "" } else { arguments(e.args, &mut words) };
+        let args = if e.kind == Kind::Constant { "" } else { arguments(e.args, words) };
         *slot = Entry { path, args, gives, help: "", method: e.kind == Kind::Method };
         n += 1;
     }
-    let entries: &'m [Entry<'m>] = entries;
-    entries.get(..n).unwrap_or(&[])
+    n
 }
 
 impl<'m> Workshop<'m> {
     /// `None` without memory for a line of text.
-    pub fn new(room: Room<'m>) -> Option<Self> {
+    pub fn new(room: Room<'m>, book: Reference<'static>) -> Option<Self> {
         let mut ed = Editor::new(room.editor)?;
         ed.assist = Assist { modules: &MODULES, ..Assist::default() };
         let mut view = View::new(size::COLUMNS as usize, size::ROWS as usize);
@@ -178,13 +196,14 @@ impl<'m> Workshop<'m> {
             Class::Keyword => Style::BOLD,
             _ => Style::PLAIN,
         };
-        Some(Self {
+        let mut this = Self {
             ed,
             view,
             names: Completer::new(),
             pick: None,
             owed: false,
-            table: table(room.entries, room.words),
+            book: Reference::EMPTY,
+            table: Table { all: room.entries, known: 0, words: room.words },
             flaws: [Flaw::default(); FLAWS],
             flaw_count: 0,
             items: [Item::NONE; ITEMS],
@@ -193,7 +212,33 @@ impl<'m> Workshop<'m> {
             found: Found::new(),
             help: Str::new(),
             help_for: None,
-        })
+        };
+        this.open_book(book);
+        Some(this)
+    }
+
+    #[must_use]
+    pub fn book(&self) -> Reference<'static> {
+        self.book
+    }
+
+    /// Takes another reference.
+    pub fn open_book(&mut self, book: Reference<'static>) {
+        self.close_book();
+        self.table.known = table(book, self.table.all, &mut self.table.words);
+        self.book = book;
+    }
+
+    /// Lets go of the reference and of all names from it: the memory in which
+    /// they lie is about to change.
+    pub fn close_book(&mut self) {
+        self.close_names();
+        self.pick = None;
+        (self.book, self.table.known) = (Reference::EMPTY, 0);
+        self.table.all.fill(Entry::default());
+        (self.memory, self.found) = (hand_reference::Memory::new(), Found::new());
+        self.help.clear();
+        self.help_for = None;
     }
 
     /// Another program was loaded into the editor.
@@ -207,7 +252,7 @@ impl<'m> Workshop<'m> {
 
     #[must_use]
     pub fn table(&self) -> &[Entry<'m>] {
-        self.table
+        self.table.list()
     }
 
     // -- errors ---------------------------------------------------------------
@@ -280,8 +325,8 @@ impl<'m> Workshop<'m> {
             Key::Sign('m') => self.ed.new_line(),
             Key::Sign(c) => self.ed.type_symbol(c),
             Key::Enter => match self.pick.filter(|_| self.offers()) {
-                Some(i) => self.names.accept(&mut self.ed, self.table, i),
-                None => self.names.enter(&mut self.ed, self.table),
+                Some(i) => self.names.accept(&mut self.ed, self.table.list(), i),
+                None => self.names.enter(&mut self.ed, self.table.list()),
             },
             // On an empty text Backspace means back.
             Key::Backspace if self.ed.text().is_empty() && !p.repeat => return Keyed::No,
@@ -355,7 +400,7 @@ impl<'m> Workshop<'m> {
     fn look_for_names(&mut self) -> bool {
         let owed = core::mem::take(&mut self.owed);
         if owed {
-            self.names.start(&mut self.ed, self.table);
+            self.names.start(&mut self.ed, self.table.list());
         }
         owed
     }
@@ -378,7 +423,7 @@ impl<'m> Workshop<'m> {
 
     /// Takes name `i` of those that are offered.
     pub fn take_name(&mut self, i: usize) -> Keyed {
-        let done = self.names.accept(&mut self.ed, self.table, i);
+        let done = self.names.accept(&mut self.ed, self.table.list(), i);
         self.changed(true);
         if done.is_ok() { Keyed::Yes } else { Keyed::Full }
     }
@@ -391,7 +436,7 @@ impl<'m> Workshop<'m> {
         }
         let done = self.ed.work(BUDGET);
         if !self.names.is_done() {
-            self.names.step(&mut self.ed, self.table, BUDGET);
+            self.names.step(&mut self.ed, self.table.list(), BUDGET);
         }
         done && self.names.is_done()
     }
@@ -401,7 +446,7 @@ impl<'m> Workshop<'m> {
         if self.help_for != Some(i) {
             self.help_for = Some(i);
             self.help.clear();
-            let book = reference();
+            let book = self.book;
             // The table leaves out what is no function.
             let known = |k: Kind| !matches!(k, Kind::Chapter | Kind::Module | Kind::Type | Kind::Trait);
             if let Some(e) = book.entries().filter(|e| known(e.kind)).nth(i) {
@@ -417,15 +462,15 @@ impl<'m> Workshop<'m> {
     /// What the reference has on the word at the caret goes to
     /// [`Workshop::found`]. With names offered it is the marked one.
     pub fn look_up(&mut self) -> bool {
-        let book = reference();
+        let book = self.book;
         let mut buf = [0; hand_edit::complete::NAME_MAX];
         if let Some(c) = self.marked().and_then(|i| self.names.choices().get(i)) {
-            let mut path: Str<64> = c.name(&self.ed, self.table, &mut buf).into();
-            if let Some(e) = c.entry().and_then(|i| self.table.get(i)) {
+            let mut path: Str<64> = c.name(&self.ed, self.table.list(), &mut buf).into();
+            if let Some(e) = c.entry().and_then(|i| self.table.list().get(i)) {
                 path = e.path.into();
             }
             let mut line: Str<64> = path;
-            if self.table.iter().any(|e| e.method && e.path == path.as_str()) {
+            if self.table.list().iter().any(|e| e.method && e.path == path.as_str()) {
                 line.clear();
                 _ = write!(line, ".{}", path.rsplit("::").next().unwrap_or(""));
             }
@@ -543,8 +588,8 @@ impl<'m> Workshop<'m> {
     /// Draws the call that the caret is in so that it ends at `right`, with
     /// the present argument in bold.
     pub fn draw_call(&self, c: &mut Canvas<'_>, right: i32, y: i32, room: i32, font: &'static Font) {
-        let Some(k) = call(&self.ed, self.table) else { return };
-        let Some(e) = k.entry.and_then(|i| self.table.get(i)) else { return };
+        let Some(k) = call(&self.ed, self.table.list()) else { return };
+        let Some(e) = k.entry.and_then(|i| self.table.list().get(i)) else { return };
         if e.args.len() <= 2 {
             return;
         }
@@ -652,7 +697,7 @@ mod tests {
             log: &mut [],
         };
         let entries = Box::leak(vec![Entry::default(); ENTRIES].into());
-        Workshop::new(Room { editor, entries, words: Box::leak(vec![0; WORDS].into()) }).unwrap()
+        Workshop::new(Room { editor, entries, words: Box::leak(vec![0; WORDS].into()) }, shipped()).unwrap()
     }
 
     fn text(w: &Workshop<'_>) -> String {
@@ -661,7 +706,7 @@ mod tests {
 
     #[test]
     fn the_editor_knows_every_function_of_the_reference() {
-        assert!(reference().check());
+        assert!(shipped().check());
         let w = shop();
         let find = |p: &str| *w.table().iter().find(|e| e.path == p).unwrap_or_else(|| panic!("{p}"));
         assert_eq!(find("ui::slider").args, "(label, key, from, to)");
@@ -669,13 +714,12 @@ mod tests {
         assert_eq!((find("Page::every").args, find("ui::list").gives), ("(ms, fn)", "List"));
         assert_eq!((find("Vec::push").args, find("println!").path), ("(value)", "println!"));
         // Nothing was left out for want of room.
-        let all = reference()
-            .entries()
-            .filter(|e| !matches!(e.kind, Kind::Chapter | Kind::Module | Kind::Type | Kind::Trait));
+        let all =
+            shipped().entries().filter(|e| !matches!(e.kind, Kind::Chapter | Kind::Module | Kind::Type | Kind::Trait));
         assert_eq!(all.count(), w.table().len());
         assert!(w.table().iter().all(|e| !e.args.contains(':')), "no room for the names of arguments");
         let mut modules: std::vec::Vec<_> =
-            reference().entries().filter(|e| e.kind == Kind::Module && e.is_handos()).map(|e| e.name).collect();
+            shipped().entries().filter(|e| e.kind == Kind::Module && e.is_handos()).map(|e| e.name).collect();
         modules.sort_unstable();
         let mut mine = MODULES;
         mine.sort_unstable();
@@ -702,9 +746,36 @@ mod tests {
         let i = w.names.choices()[1].entry().unwrap();
         assert!(w.help(i).starts_with("One of"), "{}", w.help(i));
         assert!(w.look_up());
-        assert_eq!(reference().entry(w.found.best().unwrap()).unwrap().name, "ui::pick");
+        assert_eq!(shipped().entry(w.found.best().unwrap()).unwrap().name, "ui::pick");
         w.key(Key::Enter.into());
         assert_eq!(text(&w), "ui::pick(\"\")");
+    }
+
+    /// While the image that it lies in is replaced, nothing may point there.
+    #[test]
+    fn without_a_reference_one_can_still_write() {
+        let mut w = shop();
+        for c in "ui.p".chars() {
+            w.key(Key::Char(c).into());
+        }
+        while !w.work() {}
+        assert!(w.offers());
+        w.close_book();
+        assert!(!w.offers() && w.table().is_empty() && w.book().is_empty());
+        for c in "a".chars() {
+            w.key(Key::Char(c).into());
+        }
+        while !w.work() {}
+        assert!(!w.look_up());
+        assert_eq!((text(&w).as_str(), w.help(0)), ("ui::pa", ""));
+        // An update has brought another one; then many more.
+        for i in 0..4 {
+            w.open_book(shipped());
+            let find = |p: &str| w.table().iter().find(|e| e.path == p).map(|e| e.args);
+            // Later there is no room left for the short form: see `WORDS`.
+            assert!(if i == 0 { find("Page::menu") == Some("(text, fn)") } else { find("Page::menu").is_some() });
+            w.close_book();
+        }
     }
 
     #[test]

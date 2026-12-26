@@ -123,7 +123,7 @@ impl Desk {
     /// A desk for the real Rune, which joins the link in this memory. Call
     /// [`Rune::poll`](Fake::poll_rune) as often as something may have come.
     pub fn for_rune(m: &'static mut Memory) -> Option<(Self, &'static [AtomicU32])> {
-        let (bench, ring) = Bench::new(m)?;
+        let (bench, ring) = Bench::new(m, crate::workshop::shipped())?;
         let nothing = Kept { len: 0, bytes: [0; KEPT] };
         let desk = Self {
             bench,
@@ -587,6 +587,9 @@ impl Programs for Fake {
         shop.opened();
         (d.open, d.saved) = (id, shop.ed.revision());
         true
+    }
+    fn reference(&self) -> hand_reference::Reference<'static> {
+        crate::workshop::shipped()
     }
     fn workshop(&mut self, f: &mut dyn FnMut(&mut crate::workshop::Workshop<'static>)) {
         if let Some(d) = self.rune.desk.as_deref_mut() {

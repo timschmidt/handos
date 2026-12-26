@@ -36,7 +36,8 @@ use hand_books::zip::crc32;
 
 use format::{BLOCK, ENTRY, HEADER, MAGIC, MAX_PAGES, NONE, VERSION};
 
-/// The reference that belongs to this version of HandOS.
+/// The reference that belongs to this version of HandOS. On the device it lies
+/// in the Rune image, and the firmware does not use this.
 pub static FILE: &[u8] = include_bytes!("../data/reference.bin");
 
 /// The file is not a reference, or not of this version, or damaged.
@@ -188,6 +189,10 @@ fn text(b: &[u8]) -> Option<(&str, &[u8])> {
 }
 
 impl<'a> Reference<'a> {
+    /// For a device without one.
+    pub const EMPTY: Self =
+        Self { file: &[], entries: &[], names: &[], blocks: &[], data: &[], words: &[], index: &[] };
+
     /// Looks only at the start of the file; see [`Self::check`].
     pub fn open(file: &'a [u8]) -> Result<Self, Damaged> {
         Self::parts(file).ok_or(Damaged)
