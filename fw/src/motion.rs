@@ -59,6 +59,9 @@ struct Seen {
     turn: Option<u8>,
     /// The Rune image has no program for it.
     lacks: bool,
+    /// For the bench: whether it had to be given its program, and how many
+    /// milliseconds its start took.
+    began: Option<(bool, u32)>,
 }
 
 #[derive(Clone, Copy)]
@@ -77,7 +80,7 @@ impl State {
     }
 }
 
-const NOTHING: Seen = Seen { works: false, fresh: false, steps: None, g: None, turn: None, lacks: false };
+const NOTHING: Seen = Seen { works: false, fresh: false, steps: None, g: None, turn: None, lacks: false, began: None };
 static STATE: Mutex<Cs, Cell<State>> =
     Mutex::new(Cell::new(State { asked: None, raise: false, seen: NOTHING, all: NOTHING }));
 static NEWS: Signal<Cs, ()> = Signal::new();
@@ -109,7 +112,11 @@ pub async fn show() {
     Timer::after_millis(500).await;
     let s = STATE.lock(Cell::get);
     let g = s.all.g.map(|(g, at)| (g, at.elapsed().as_millis()));
-    println!("hand_motion works={} g,ms={g:?} turn={:?} steps={:?}", s.seen.works, s.all.turn, s.all.steps);
+    let (loaded, ms) = s.all.began.unzip();
+    println!(
+        "hand_motion loaded={loaded:?} ms={ms:?} works={} g,ms={g:?} turn={:?} steps={:?}",
+        s.seen.works, s.all.turn, s.all.steps
+    );
 }
 
 /// Trades news with the services. Only the interface calls it.
@@ -189,10 +196,11 @@ async fn begin(chip: &mut Chip) -> Result<(), Fault> {
         change(|s| s.seen.fresh = true);
     }
     let all = chip.sensors().await?;
+    let ms = start.elapsed().as_millis() as u32;
+    change(|s| s.all.began = Some((!there, ms)));
     println!(
-        "hand_motion loaded={} ms={} steps={} raise={}",
+        "hand_motion loaded={} ms={ms} steps={} raise={}",
         !there,
-        start.elapsed().as_millis(),
         all.has(Sensor::StepsQuiet),
         all.has(Sensor::PickUp)
     );
