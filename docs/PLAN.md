@@ -319,7 +319,7 @@ The design packet is the specification: 112 screens, 24 of them for Rune, with t
 
 ## Connectivity and sync
 
-- **Wi-Fi:** WPA2 and WPA3, saved networks, hotspot sign-in page shown as an address to open elsewhere, own access point for setup and file transfer.
+- **Wi-Fi:** WPA2; WPA3 as soon as the radio's driver has it (esp-radio 1.0.0-rc.0 does not). Until then a network that offers both is joined with WPA2, and the list says so of one that wants WPA3 only. Saved networks, hotspot sign-in page shown as an address to open elsewhere, own access point for setup and file transfer.
 - **BLE:** phone companion, sync, keyboards. **Cellular:** data on request with a monthly counter, SMS. Automatic choice prefers USB, then Wi-Fi, then cellular.
 - **`handsync`** on the PC over USB or Wi-Fi: shows changes on both sides, backs up, then syncs. It writes ordinary iCalendar, vCard and Markdown files, so any desktop tool can use them. Pairing by a code shown on the device.
 - *Done when* a random mix of edits on both sides, with breaks at any point, ends with equal stores and nothing lost; real conflicts keep both versions.

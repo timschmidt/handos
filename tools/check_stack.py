@@ -46,7 +46,9 @@ def read(objdump, firmware):
             at, line, values = m[1], 0, {}
             names[at], size[at], calls[at] = m[2], 0, set()
         line += 1
-        if m := re.search(r"\tentry\s+a1, (\w+)", x):
+        # Always the first instruction. Further on it is a constant between the
+        # functions, which objdump takes for one, or a nameless one of the radio.
+        if line == 2 and (m := re.search(r"\tentry\s+a1, (\w+)", x)):
             size[at] = int(m[1], 0)
         if m := re.search(r"\tl32r\s+(a\d+), .*\(([0-9a-f]+)", x):
             values[m[1]] = m[2]
@@ -100,6 +102,8 @@ def main(objdump, firmware):
                 print(f"{size[a]} bytes are too much for `{thread}` with {kb} KB: {names[a][:140]}")
                 wrong += 1
         total, path = max((deepest(a, size, calls, known) for a in roots), key=lambda t: t[0])
+        if not total:
+            sys.exit(f"no stack frame found for `{thread}`: this script does not understand the listing")
         print(f"{thread}: {total} of {kb * 1024} bytes on the deepest path that is seen")
         bad = total > MOST * kb * 1024
         wrong += bad
