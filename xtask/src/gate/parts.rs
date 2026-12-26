@@ -220,11 +220,11 @@ pub fn design(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
     }
     let copy = gate.dir.join("design-copy");
     let _ = fs::remove_dir_all(&copy);
-    // The generator quotes the reference.
+    // The generator quotes the reference and the list of licences.
     let (files, more): (Vec<PathBuf>, Vec<PathBuf>) = gate
         .files()?
         .into_iter()
-        .filter(|f| f.starts_with("design") || f.starts_with("docs/rune"))
+        .filter(|f| ["design", "docs/rune", "crates/hand-about"].iter().any(|d| f.starts_with(d)))
         .partition(|f| f.starts_with("design"));
     for f in files.iter().chain(&more) {
         let to = copy.join(f);
