@@ -42,7 +42,7 @@ fn sets_the_capacity_once() {
         assert_eq!((chip.borrow().design(), chip.borrow().full()), (1400, 1400));
         assert!(!chip.borrow().in_config());
         assert_eq!(chip.borrow().access, 3, "locked at the end");
-        assert!(bus.time.ms() < 10_000);
+        assert!(bus.time.ms() < 16_000);
 
         // What the chip has learned since is not overwritten.
         chip.borrow_mut().memory.insert(0x929E, 0x50);
@@ -139,10 +139,13 @@ fn any_fault_leaves_it_counting() {
 /// The procedure is cut off in the middle, for example by a reset of the ESP32: the next call ends the mode.
 #[test]
 fn a_call_that_was_cut_off_is_cleaned_up() {
-    for stop in 5..20 {
+    for stop in 5.. {
         let (bus, chip, mut gauge) = fixture();
         bus.fail(move |_, n| (n >= stop).then_some(Fault::NoAnswer));
-        assert!(block_on(gauge.set_design_capacity()).is_err());
+        if block_on(gauge.set_design_capacity()).is_ok() {
+            assert!(stop > 30, "cut off at every transfer");
+            break;
+        }
         let left_behind = chip.borrow().in_config();
         bus.work();
         bus.time.pass_ms(2000);

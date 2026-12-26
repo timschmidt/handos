@@ -29,13 +29,17 @@ pub const DEADBAND_MA: u16 = 5;
 
 /// Between two transfers: 66 us at least (BQ27220 DS 7.3.1.3).
 const GAP_US: u32 = 100;
-/// Between two bytes for the data memory, and between the bytes of a key. *Guess*: no document names it, but with
-/// [`GAP_US`] the chip did not take them, and somebody in TI's forum needed longer pauses, too (E2E, thread 634162).
+/// Between two bytes for the data memory, and between the bytes of a key. No document names it. Seen on the unit: with
+/// this and [`TAKEN_MS`] the chip took the values, with [`GAP_US`] and 10 ms it did not. Somebody in TI's forum needed
+/// longer pauses, too (E2E, thread 634162).
 const SLOWLY_MS: u32 = 10;
 /// Until the data memory has changed: 100 ms at least (TRM 5.3).
 const TAKEN_MS: u32 = 200;
 /// "At least an 1100-ms delay" until the mode is fully entered (TRM 4.6 and 8.1.4), whatever the bit says.
 const ENTERED_MS: u32 = 1_100;
+/// So many seconds the chip gets until it tells the new design capacity. Seen on the unit: one second after it has
+/// started over it still tells the old one.
+const TELLS_S: u32 = 10;
 
 const CONTROL: u8 = 0x00;
 const OPERATION: u8 = 0x3A;
@@ -167,8 +171,8 @@ impl<I: I2c, D: DelayNs> Gauge<I, D> {
         if possible { Ok(reading) } else { Err(Error::Damaged) }
     }
 
-    /// Tells the chip that the cell holds [`DESIGN_MAH`], if it does not know yet. Takes some 6 seconds, during which
-    /// it does not count: call it while little current flows. See the module's text for how long this lasts.
+    /// Tells the chip that the cell holds [`DESIGN_MAH`], if it does not know yet. Takes some 8 seconds, 16 at
+    /// most if all goes well, and the chip does not count for some of them: call it while little current flows. See the module's text for how long this lasts.
     ///
     /// Whatever goes wrong, it leaves the chip counting, with the old value or the new one, and may be called again.
     /// What it has counted is only given up for a value that it has taken. [`Gauge::report`] tells more.
@@ -211,7 +215,13 @@ impl<I: I2c, D: DelayNs> Gauge<I, D> {
         // LilyGO's code locks it at the end, too. A failure changes nothing for us.
         let _ = self.control(SEAL).await;
         result?;
-        if self.words::<1>(DESIGN).await? == [DESIGN_MAH] { Ok(Written::Now) } else { Err(Error::State) }
+        for _ in 0..TELLS_S {
+            if self.words::<1>(DESIGN).await? == [DESIGN_MAH] {
+                return Ok(Written::Now);
+            }
+            self.link.delay.delay_ms(READ_MS).await;
+        }
+        Err(Error::State)
     }
 
     /// Without full access the chip drops what is written, and says nothing.
@@ -247,7 +257,8 @@ impl<I: I2c, D: DelayNs> Gauge<I, D> {
         // elsewhere: the present design capacity is known from the other command.
         let before = self.look().await?;
         self.report.before = before;
-        if before[..2] != wanted[..2] || before[4..] != design.to_be_bytes() {
+        // After a call that was cut off the new values may lie there already, while the command still tells the old one.
+        if before[..2] != wanted[..2] || ![design, DESIGN_MAH].map(u16::to_be_bytes).iter().any(|d| before[4..] == *d) {
             return Err(Error::Damaged);
         }
         self.report.step = Step::Write;

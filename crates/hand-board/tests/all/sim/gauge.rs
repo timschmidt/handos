@@ -10,6 +10,9 @@ pub struct Bq27220 {
     pub current_ma: i16,
     /// Bits of the status: 3 sealed, 2 unsealed, 1 full access.
     pub access: u8,
+    /// The design capacity that the command tells, and when it follows the memory: only after starting over, and late.
+    told: u16,
+    tells_at_us: Option<u64>,
     config_from_us: Option<u64>,
     leaves_at_us: Option<u64>,
     block: [u8; 36],
@@ -41,6 +44,8 @@ impl Bq27220 {
             battery_mv: 3805,
             current_ma: -120,
             access: 2,
+            told: 0,
+            tells_at_us: None,
             config_from_us: None,
             leaves_at_us: None,
             block: [0; 36],
@@ -89,6 +94,9 @@ impl Bq27220 {
             0x0091 | 0x0092 if self.in_config() => {
                 self.started_over += u32::from(command == 0x0091);
                 self.leaves_at_us = Some(now_us + 900_000);
+                if command == 0x0091 {
+                    self.tells_at_us = Some(now_us + 4_500_000);
+                }
             }
             _ => {}
         }
@@ -161,6 +169,9 @@ impl Chip for Bq27220 {
         if self.leaves_at_us.is_some_and(|t| t <= now_us) {
             (self.leaves_at_us, self.config_from_us) = (None, None);
         }
+        if self.tells_at_us.is_some_and(|t| t <= now_us) {
+            (self.tells_at_us, self.told) = (None, self.design());
+        }
         let config = self.config_from_us.is_some_and(|t| t <= now_us);
         let mut all = [0; 0x62];
         let mut put = |at: usize, value: u16| all[at..at + 2].copy_from_slice(&value.to_le_bytes());
@@ -173,7 +184,7 @@ impl Chip for Bq27220 {
         put(0x2C, 50);
         put(0x2E, 100);
         put(0x3A, u16::from(config) << 10 | u16::from(self.access) << 1);
-        put(0x3C, self.design());
+        put(0x3C, self.told);
         all[0x3E..].copy_from_slice(&self.block);
         for out in data.iter_mut() {
             *out = all.get(usize::from(self.pointer)).copied().unwrap_or(0);
@@ -189,6 +200,7 @@ impl Chip for Bq27220 {
         // It starts unsealed (reference manual 3.2).
         self.access = 2;
         (self.config_from_us, self.leaves_at_us) = (None, None);
+        (self.tells_at_us, self.told) = (None, DEFAULT_MAH);
         self.keys.clear();
         self.block = [0; 36];
     }
