@@ -1,11 +1,12 @@
 //! Keys and fingers, from the hardware or from the bench, as one stream of
 //! events for the interface.
-use crate::{charge::Bus, off, panel, restart::How};
+use crate::{charge::Bus, memory, off, panel, restart::How};
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
 use embassy_futures::select::{Either, select};
 use embassy_sync::{
     blocking_mutex::raw::{CriticalSectionRawMutex, NoopRawMutex},
     channel::Channel,
+    once_lock::OnceLock,
     signal::Signal,
 };
 use embassy_time::{Delay, Instant, Timer};
@@ -46,10 +47,35 @@ pub struct Event {
     pub what: What,
 }
 
-pub static EVENTS: Channel<CriticalSectionRawMutex, Event, 32> = Channel::new();
+pub type Events = Channel<CriticalSectionRawMutex, Event, 32>;
+
+/// In PSRAM: internal memory is short. No interrupt handler comes here, and
+/// nobody runs while the flash is erased.
+static EVENTS: OnceLock<&'static Events> = OnceLock::new();
+
+/// After [`memory::start`], and before anybody has an event. Without PSRAM
+/// there are none, but the guard of the battery, who offers some, goes on.
+#[inline(never)]
+pub fn start() {
+    if let Some(place) = memory::try_psram() {
+        _ = EVENTS.init(place.write(Channel::new()));
+    }
+}
+
+/// For those who run only if there is PSRAM.
+pub fn events() -> &'static Events {
+    EVENTS.try_get().expect("input::start comes first")
+}
 
 pub async fn send(what: What) {
     put(Instant::now(), what).await;
+}
+
+/// The same, for somebody who cannot wait. With a full queue it is lost.
+pub fn offer(what: What) {
+    if let Some(events) = EVENTS.try_get() {
+        _ = events.try_send(Event { at: Instant::now(), what });
+    }
 }
 
 async fn put(at: Instant, what: What) {
@@ -58,7 +84,9 @@ async fn put(at: Instant, what: What) {
         #[cfg(feature = "doze")]
         crate::doze::STIR.signal(());
     }
-    EVENTS.send(Event { at, what }).await;
+    if let Some(events) = EVENTS.try_get() {
+        events.send(Event { at, what }).await;
+    }
 }
 
 #[embassy_executor::task]

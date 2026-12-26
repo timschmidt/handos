@@ -5,7 +5,7 @@ use crate::{
     restart::{self, How},
     sound, trial, ui,
 };
-use embassy_time::{Instant, Timer};
+use embassy_time::Timer;
 use uc8253::Frame;
 
 fn number(word: Option<&str>) -> u32 {
@@ -17,7 +17,7 @@ fn number(word: Option<&str>) -> u32 {
 async fn again(how: How) {
     println!("hand_ok");
     if parts::has(parts::SERVICES) {
-        _ = input::EVENTS.try_send(input::Event { at: Instant::now(), what: input::What::Restart(how) });
+        input::offer(input::What::Restart(how));
         Timer::after_secs(4).await;
     }
     println!("hand_error {}", restart::go(how).await);

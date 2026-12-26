@@ -25,13 +25,15 @@ sys.setrecursionlimit(100_000)
 LARGE = 8 * 1024
 TASK = r"<embassy_executor::raw::TaskStorage<handos::"
 # (thread, its stack in KB as in fw/src/main.rs and memory.rs, the largest frame
-# in KB, where it begins). `far` polls futures through a table, so those of the
-# network, of speech and of the sync are named too.
+# in KB, where it begins). `far` polls futures through a table, so what it runs
+# is named too. The one of `main` is what internal memory has left: section
+# `.stack`, read from the firmware.
 THREADS = (
     ("start", 3584, 3072, r"esp_rtos::thread::thread_entry::<handos::ui::build"),
     ("hardware", 8, 2, TASK + r"(hardware|charge|panel|input|card::__run|live::__battery|sound::__run)|handos::hardware::run$"),
-    ("main", 24, 8, TASK + r"(__main|dog|apps|flash|port|stamp|live::__(gps|minutes))|handos::(port|console)::run\b"),
-    ("network", 96, 24, TASK + r"net|handos::(net::run|card::desk|put::serve)\b|hand_system::fetch::run\b"),
+    ("main", None, 8, TASK + r"(__main|dog|flash|port|stamp)"
+     r"|handos::(port::run|console::run|apps::care|live::gps|live::minutes)\b"),
+    ("network", 96, 24, TASK + r"net|handos::(net::run|net::watch|card::desk|put::serve)\b|hand_system::fetch::run\b"),
     ("sound", 24, 10, r"handos::sound::speak\b|<hand_sound::voice::Voice>"),
     ("music", 28, 8, r"handos::music::read\b|<hand_music::reader::Reader<"),
     ("decoder", 10, 5, r"<hand_music::engine::Engine<"),
@@ -76,6 +78,14 @@ def read(objdump, firmware):
     return names, size, {a: {c for c in to if c in names and c != a} for a, to in calls.items()}, aligns
 
 
+def rest_of_memory(objdump, firmware):
+    """The main stack of core 0, in KB."""
+    parts = subprocess.run([objdump, "-h", firmware], capture_output=True, text=True, check=True).stdout
+    if m := re.search(r"\s\.stack\s+([0-9a-f]+)", parts):
+        return int(m[1], 16) / 1024
+    sys.exit("the firmware has no section `.stack`")
+
+
 def reached(roots, calls):
     seen, todo = set(roots), list(roots)
     while todo:
@@ -102,6 +112,7 @@ def main(objdump, firmware, only=None):
     wrong, known = len(aligns), {}
     rest = set(names)
     for thread, kb, frame, begin in THREADS:
+        kb = kb or rest_of_memory(objdump, firmware)
         roots = [a for a, n in names.items() if re.match("<?(" + begin + ")", n)]
         if not roots:
             sys.exit(f"nothing found where the thread `{thread}` begins: correct THREADS")
@@ -109,12 +120,12 @@ def main(objdump, firmware, only=None):
         rest -= mine
         for a in mine:
             if size[a] > frame * 1024:
-                print(f"{size[a]} bytes are too much for `{thread}` with {kb} KB: {names[a][:140]}")
+                print(f"{size[a]} bytes are too much for `{thread}` with {kb:.0f} KB: {names[a][:140]}")
                 wrong += 1
         total, path = max((deepest(a, size, calls, known) for a in roots), key=lambda t: t[0])
         if not total:
             sys.exit(f"no stack frame found for `{thread}`: this script does not understand the listing")
-        print(f"{thread}: {total} of {kb * 1024} bytes on the deepest path that is seen")
+        print(f"{thread}: {total} of {kb * 1024:.0f} bytes on the deepest path that is seen")
         bad = total > MOST * kb * 1024
         wrong += bad
         if bad:

@@ -2,7 +2,7 @@
 //! that find out write here; the interface copies it into its services.
 use crate::{
     charge::Bus,
-    input::{EVENTS, Event, What, send},
+    input::{What, offer, send},
 };
 use core::{
     cell::Cell,
@@ -82,7 +82,7 @@ pub fn set_charger(phase: Phase, usb: bool) {
             crate::doze::STIR.signal(());
         }
     });
-    _ = EVENTS.try_send(Event { at: Instant::now(), what: What::Live });
+    offer(What::Live);
 }
 
 /// The charger sees USB.
@@ -239,7 +239,7 @@ pub fn set_network_time(t: &Time) -> bool {
     let Ok(ns) = i64::try_from(t.unix_us.saturating_mul(1000)) else { return false };
     let utc = Utc { unix_ns: ns };
     set(Source::Network, ClockSample { utc, at_us: t.at.as_micros(), uncertainty_ns: t.doubt_us * 1000 });
-    _ = EVENTS.try_send(Event { at: Instant::now(), what: What::Live });
+    offer(What::Live);
     true
 }
 
@@ -273,7 +273,6 @@ pub fn percent() -> Option<u8> {
 }
 
 /// Wakes the interface at each full minute.
-#[embassy_executor::task]
 pub async fn minutes() {
     let mut told = Instant::now();
     loop {
@@ -427,7 +426,6 @@ fn needs_receiver() -> bool {
 /// Gets the time after a start and then once a day, and switches the receiver
 /// off in between unless somebody wants it. If the network knows the time, the
 /// receiver need not. Positions are not used and never written anywhere.
-#[embassy_executor::task]
 pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pulse: Input<'static>) {
     let mut gps = Gps::new(uart, Delay);
     let mut wished = false;

@@ -8,7 +8,7 @@ use crate::{
     charge::Guarded,
     dog, flash,
     hardware::{MOTOR, Motor},
-    input::{self, EVENTS, Event, What},
+    input::{self, Event, What},
     light, live, memory, motion, music, net, off, panel, port,
     restart::{self, How},
     rune, sound,
@@ -360,15 +360,16 @@ pub async fn run() {
         port::listen(shell, sys.is_open(Lock::Device));
         dog::interface(false);
         let mut synced = false;
-        let (event, called) = match select4(EVENTS.receive(), Timer::at(due), rune::FROM_RUNE.wait(), told).await {
-            Either4::First(e) => (Some(e), false),
-            Either4::Fourth(Either::Second(())) => {
-                synced = true;
-                (None, false)
-            }
-            Either4::Second(()) | Either4::Fourth(_) => (None, false),
-            Either4::Third(()) => (None, true),
-        };
+        let (event, called) =
+            match select4(input::events().receive(), Timer::at(due), rune::FROM_RUNE.wait(), told).await {
+                Either4::First(e) => (Some(e), false),
+                Either4::Fourth(Either::Second(())) => {
+                    synced = true;
+                    (None, false)
+                }
+                Either4::Second(()) | Either4::Fourth(_) => (None, false),
+                Either4::Third(()) => (None, true),
+            };
         dog::interface(true);
         laps.end(Part::Wait);
         let start = Instant::now();
@@ -387,7 +388,7 @@ pub async fn run() {
         let mut pressed = false;
         while let Some(e) = waiting {
             // What came while we were drawing belongs into the same picture.
-            waiting = EVENTS.try_receive().ok();
+            waiting = input::events().try_receive().ok();
             // Of a finger's way only the last place counts: a screen takes
             // 5 ms to handle each.
             if moves(e.what) && waiting.is_some_and(|w| moves(w.what)) {
@@ -722,7 +723,7 @@ async fn switch_off(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, wak
     // With a full queue the task of the side key would wait for us.
     let nobody = async {
         loop {
-            EVENTS.receive().await;
+            input::events().receive().await;
         }
     };
     join(end, nobody).await;

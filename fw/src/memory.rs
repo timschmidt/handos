@@ -131,14 +131,18 @@ pub type Far = Pin<&'static mut dyn Future<Output = ()>>;
 
 /// What a task keeps between two steps, in PSRAM. For slow tasks: a task's own
 /// place is in internal memory, which is short.
+///
+/// Not for one that uses the SPI bus: esp-hal keeps the descriptors of a
+/// transfer in the future, and the hardware finds them in internal memory only.
 pub fn far_away(work: impl Future<Output = ()> + 'static) -> Far {
     Pin::static_mut(place(|| work))
 }
 
 /// The task for one of those: network, its time, card, fetching, speech, two for
-/// music, three for the USB port, the console and the motion sensor. One place
-/// too few shows itself only on the device, so there is one to spare.
-#[embassy_executor::task(pool_size = 13)]
+/// music, three for the USB port, the console, the motion sensor, the minutes,
+/// the receiver, Rune's caretaker and who watches the network. One place too few
+/// shows itself only on the device, so there is one to spare.
+#[embassy_executor::task(pool_size = 17)]
 pub async fn far(work: Far) {
     work.await;
 }

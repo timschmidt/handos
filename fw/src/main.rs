@@ -149,6 +149,7 @@ async fn main(spawner: Spawner) {
     trial::begin().await;
     parts::choose(trial::is_on());
     memory::start(p.PSRAM, &p.CPU_CTRL);
+    input::start();
     flash::show(&p.CPU_CTRL);
     last::reached(Step::Memory);
     sha::start(p.SHA);
@@ -237,7 +238,7 @@ async fn main(spawner: Spawner) {
         sound::start();
         music::start();
     }
-    spawner.spawn(live::minutes().unwrap());
+    spawner.spawn(memory::far(memory::far_away(live::minutes())).unwrap());
     if parts::has(parts::NET) {
         // SSH takes much stack and little time: it can have slow memory.
         // SAFETY: the bytes of a stack need not be initialised.
@@ -265,10 +266,10 @@ async fn main(spawner: Spawner) {
     // `live::gps` sees to it.
     esp_hal::rtc_cntl::WakeLock::release();
     let (supply, pulse) = (hardware::low(p.GPIO39.into()), hardware::input(p.GPIO1.into(), Pull::None));
-    spawner.spawn(live::gps(uart, supply, pulse).unwrap());
+    spawner.spawn(memory::far(memory::far_away(live::gps(uart, supply, pulse))).unwrap());
 
     if parts::has(parts::RUNE) {
-        spawner.spawn(apps::care().unwrap());
+        spawner.spawn(memory::far(memory::far_away(apps::care())).unwrap());
     }
     stamp::start();
     #[cfg(feature = "doze")]

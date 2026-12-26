@@ -22,7 +22,6 @@ static WANT: Signal<Cs, Want> = Signal::new();
 static DONE: Signal<Cs, Done> = Signal::new();
 
 /// On core 0, where Rune's thread is.
-#[embassy_executor::task]
 pub async fn care() {
     let ring = *RING.get().await;
     loop {

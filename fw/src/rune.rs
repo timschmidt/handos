@@ -318,7 +318,7 @@ impl Drop for Rest {
         CHECKED.lock(|c| c.set(false));
         RESTING.store(false, Ordering::Release);
         // Rune is made ready again.
-        _ = input::EVENTS.try_send(input::Event { at: Instant::now(), what: input::What::Services });
+        input::offer(input::What::Services);
     }
 }
 

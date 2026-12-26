@@ -50,12 +50,12 @@ pub async fn get_well() {
 
 /// The guard works, and the interface has drawn and takes its events.
 async fn is_well() -> bool {
-    if charge::state().is_err() || !ui::has_drawn() || input::EVENTS.is_full() {
+    if charge::state().is_err() || !ui::has_drawn() || input::events().is_full() {
         return false;
     }
     input::send(input::What::Live).await;
     Timer::after_secs(2).await;
-    input::EVENTS.is_empty()
+    input::events().is_empty()
 }
 
 /// Before a restart that somebody wants: it is no failure of this firmware.

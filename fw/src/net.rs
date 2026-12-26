@@ -178,7 +178,7 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>, bt: BT<'static>) {
             let (stack, runner) =
                 embassy_net::new(Interface::station(), config, memory::place(StackResources::<SOCKETS>::new), seed);
             spawner.spawn(carry(runner).unwrap());
-            spawner.spawn(watch(stack).unwrap());
+            spawner.spawn(memory::far(memory::far_away(watch(stack))).unwrap());
             spawner.spawn(memory::far(memory::far_away(keep_time(stack))).unwrap());
             stack
         });
@@ -435,7 +435,6 @@ async fn connect(radio: &mut WifiController<'_>) -> Instant {
 }
 
 /// Knows whether there is an address, and tells the interface.
-#[embassy_executor::task]
 async fn watch(stack: Stack<'static>) {
     loop {
         stack.wait_config_up().await;
