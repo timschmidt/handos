@@ -7,7 +7,7 @@
 
 use crate::fake::Fake;
 use crate::screen::Notice;
-use crate::services::{Delivery, Maps, System, Trip};
+use crate::services::{Collection, Delivery, Maps, Moment, Pref, SentTime, System, Trip};
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, Switch, WORDS};
 
@@ -25,7 +25,7 @@ const LUNCH: u32 = 9;
 type Scene = fn(&mut Stage);
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 110] = [
+pub static SCENES: [(&str, Scene); 124] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -163,6 +163,12 @@ pub static SCENES: [(&str, Scene); 110] = [
         s.open(Id::Conversation, 1);
         s.type_text("Back before dark?");
     }),
+    ("31b-sent-earlier", |s| {
+        let at = s.sys.now.moment();
+        let sent = SentTime::Earlier(Moment { minute: 475, ..at });
+        s.sys.comms.hear(1, "Left the car at the bridge", at, sent);
+        s.open(Id::Conversation, 1);
+    }),
     ("32-nodes", |s| {
         s.open(Id::Nodes, 0);
         s.keys(&[Key::Down]);
@@ -170,6 +176,11 @@ pub static SCENES: [(&str, Scene); 110] = [
     ("32b-channels", |s| {
         s.touch_mode();
         s.open(Id::Nodes, 2);
+    }),
+    ("32c-stranger", |s| {
+        s.sys.comms.stranger = Some(4);
+        s.open(Id::Nodes, 0);
+        s.keys(&[Key::Down, Key::Down, Key::Down, Key::Down]);
     }),
     ("33-phone", |s| {
         s.sys.modem = true;
@@ -258,6 +269,28 @@ pub static SCENES: [(&str, Scene); 110] = [
         s.sys.media.play();
         s.open(Id::Queue, 0);
     }),
+    ("70d-library-views", |s| {
+        s.touch_mode();
+        s.library(0);
+        s.tap(200, 303);
+    }),
+    ("70e-artists", |s| s.library(1)),
+    ("70f-album", |s| {
+        s.library(0);
+        s.keys(&[Key::Command('O')]);
+    }),
+    ("70g-songs", |s| s.library(2)),
+    ("70h-playlists", |s| s.library(3)),
+    ("70i-looking", |s| {
+        s.touch_mode();
+        s.sys.media.collection = Collection::Looking(214);
+        s.open(Id::Library, 0);
+    }),
+    ("70j-sorting", |s| {
+        s.touch_mode();
+        s.sys.media.collection = Collection::Sorting(64);
+        s.open(Id::Library, 0);
+    }),
     ("71-recorder", |s| {
         s.sys.media.record();
         s.open(Id::Recorder, 0);
@@ -313,6 +346,15 @@ pub static SCENES: [(&str, Scene); 110] = [
     ("88-storage", |s| s.settings(6)),
     ("88b-trash", |s| s.open(Id::Trash, 0)),
     ("89-time", |s| s.settings(7)),
+    ("89b-zone", |s| {
+        s.open(Id::Zone, 0);
+        s.type_text("new");
+    }),
+    ("89c-zone-first", |s| {
+        s.sys.gps = true;
+        s.sys.tools.prefs[Pref::Zone as usize] = 0;
+        s.home();
+    }),
     ("90-language", |s| s.settings(8)),
     ("91-access", |s| s.settings(9)),
     ("92-updates", |s| s.settings(10)),
@@ -404,6 +446,12 @@ pub static SCENES: [(&str, Scene); 110] = [
         s.keys(&[Key::Command('R')]);
         s.tap(100, 150);
     }),
+    ("r19b-its-data", |s| {
+        s.open(Id::Code, 1);
+        s.caret("    h.days", true);
+        s.type_text(" + h.before");
+        s.keys(&[Key::Command('R')]);
+    }),
     ("r20-launcher", |s| {
         s.home();
         s.type_text("ha");
@@ -411,6 +459,12 @@ pub static SCENES: [(&str, Scene); 110] = [
     ("r21-habits", |s| {
         s.open(Id::RuneApp, 1);
         s.keys(&[Key::Down, Key::Down]);
+    }),
+    ("r21b-long-toast", |s| {
+        s.open(Id::RuneApp, 1);
+        s.keys(&[Key::Down, Key::Down]);
+        let words = "This habit is there already. Give it another name, or tick that one.";
+        s.shell.notify(&mut s.sys, Notice::Refused(words), s.now);
     }),
     ("r22-habits-menu", |s| {
         s.open(Id::RuneApp, 1);
@@ -423,6 +477,12 @@ pub static SCENES: [(&str, Scene); 110] = [
     ("r24-received", |s| {
         s.sys.rune.receive();
         s.open(Id::Received, 0);
+    }),
+    ("r24b-update", |s| {
+        s.sys.rune.receive();
+        s.sys.rune.is_newer(3);
+        s.open(Id::Received, 0);
+        s.tap(105, 303);
     }),
 ];
 
@@ -455,6 +515,17 @@ impl Stage {
             self.touch_mode();
         }
         self.open(Id::Vault, tab);
+    }
+
+    /// The library's view `i`, chosen from its list.
+    fn library(&mut self, i: usize) {
+        self.open(Id::Library, 0);
+        if i > 0 {
+            self.tap(200, 303);
+            self.tap(160, 196 + 24 * i as i32);
+            self.settle();
+            self.keys(&[Key::Down, Key::Up]);
+        }
     }
 
     fn settings(&mut self, page: u32) {

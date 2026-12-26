@@ -24,6 +24,8 @@ use crate::reader::Reader;
 /// Work of one step of going over the card: a file with its tags is 8, an entry
 /// of a folder 1.
 const PIECE: u32 = 8;
+/// Places of the library that one step looks at in search of a song.
+const PROBES: u32 = 5;
 /// Bytes of a file that its tags are looked for in at a time.
 const WINDOW: usize = 4608;
 
@@ -92,19 +94,41 @@ impl<M: RawMutex> Reader<'_, M> {
             f.lines.clear();
             f.queue.clear();
         });
-        self.named = 0;
+        (self.named, self.search) = (0, None);
     }
 
-    /// The names of the file at `at`, if the library knows it; with the hash of
+    /// Goes on looking for the song in the library, a few places at a time;
+    /// `None` until that is over.
+    async fn find<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, at: Locator) -> Option<Option<u32>> {
+        let Some(library) = self.library else { return Some(None) };
+        let begun = self.search.take().filter(|s| s.0 == at);
+        let mut search = begun.map_or_else(|| library.find_begin(at, None), |s| s.1);
+        let found = self.ask(card, |store, l| {
+            for _ in 0..PROBES {
+                if let Some(row) = l.find_step(store, &mut search)? {
+                    return Ok(Some(row));
+                }
+            }
+            Ok(None)
+        });
+        // What cannot be read is not there.
+        let found = found.await.unwrap_or(Some(None));
+        if found.is_none() {
+            self.search = Some((at, search));
+        }
+        found
+    }
+
+    /// The names of the file in a row of the library's songs; with the hash of
     /// its name, only if it is the same file still.
     async fn names_of<D: BlockDevice>(
         &mut self,
         card: &mut Volume<'_, D>,
-        at: Locator,
+        row: Option<u32>,
         hash: Option<u32>,
     ) -> Option<Names> {
+        let row = row?;
         let names = self.ask(card, |store, l| {
-            let Some(row) = l.find(store, at)? else { return Ok(None) };
             let t = l.track(store, row)?;
             if hash.is_some_and(|h| h != t.r.name_hash) {
                 return Ok(None);
@@ -128,8 +152,9 @@ impl<M: RawMutex> Reader<'_, M> {
             return false;
         }
         let (id, track, file, kind) = (song.id, song.track, song.file.clone(), song.kind);
+        let Some(row) = self.find(card, track.locator()).await else { return true };
         self.named = id;
-        let names = match self.names_of(card, track.locator(), Some(track.name_hash)).await {
+        let names = match self.names_of(card, row, Some(track.name_hash)).await {
             Some(n) => n,
             None => self.read_tags(card, file, &kind).await,
         };
@@ -174,7 +199,8 @@ impl<M: RawMutex> Reader<'_, M> {
         let Some(row) = self.deck.with(|f| f.queue.missing(f.len)) else { return false };
         let mut title = Str::new();
         if let Some(at) = self.queue().get(self.player.item_at(row) as usize).copied() {
-            title = self.names_of(card, at, None).await.unwrap_or_default().title;
+            let Some(row) = self.find(card, at).await else { return true };
+            title = self.names_of(card, row, None).await.unwrap_or_default().title;
             if title.is_empty() && card.open_locator(at, &mut self.entry).await.is_ok() {
                 let name = self.entry.name();
                 title = name.rsplit_once('.').map_or(name, |(n, _)| n).into();
@@ -254,7 +280,12 @@ impl<M: RawMutex> Reader<'_, M> {
 
     fn start_scan<D: BlockDevice>(&mut self, card: &Volume<'_, D>) {
         self.scanned = true;
-        let config = Config { serial: self.serial, now: self.stamp, ignore_articles: true, ..Config::default() };
+        let config = Config {
+            serial: self.serial,
+            now: self.deck.with(|f| f.stamp),
+            ignore_articles: true,
+            ..Config::default()
+        };
         self.scan = Suspended::new(self.shelf.scratch.len(), config).filter(|_| !card.is_read_only());
         self.scan_tags = TagState::new();
         let state = if self.scan.is_some() { Scan::Looking(0) } else { Scan::Failed };
@@ -277,7 +308,7 @@ impl<M: RawMutex> Reader<'_, M> {
     }
 
     fn end_scan(&mut self, state: Scan) {
-        (self.scan, self.scan_handles) = (None, Handles::new());
+        (self.scan, self.scan_handles, self.ending) = (None, Handles::new(), false);
         self.deck.with(|f| f.scan = state);
         if state == Scan::Failed {
             self.complain(Complaint::NotWritten, "");
@@ -288,6 +319,15 @@ impl<M: RawMutex> Reader<'_, M> {
     pub(crate) async fn scan<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> bool {
         let (looked, state) = self.deck.with(|f| (f.looked, f.scan));
         if self.scan.is_none() && looked && !self.scanned {
+            // Each folder in a step of its own: a new one is filled with zeros.
+            if !card.is_read_only() {
+                for dir in [&LIBRARY_DIR[..LIBRARY_DIR.rfind('/').unwrap_or(0)], LIBRARY_DIR] {
+                    // Else it is there already, or what comes next tells what is wrong.
+                    if card.create_dir(dir).await.is_ok() {
+                        return true;
+                    }
+                }
+            }
             self.start_scan(card);
             return true;
         }
@@ -296,12 +336,31 @@ impl<M: RawMutex> Reader<'_, M> {
             return false;
         }
         let (handles, scratch) = (&mut self.scan_handles, &mut self.shelf.scratch);
+        if self.ending {
+            let cut = scan.stats().cut;
+            let closed = poll_fn(|cx| {
+                let io = CardIo::new_in(card, cx, handles, Mode::Write { alt: false }, LIBRARY_DIR);
+                Poll::Ready(io.close_one())
+            });
+            match closed.await {
+                Ok(false) => {}
+                Ok(true) => {
+                    if cut {
+                        self.complain(Complaint::TooMany, "");
+                    }
+                    self.end_scan(Scan::Idle);
+                }
+                Err(_) => self.end_scan(Scan::Failed),
+            }
+            return true;
+        }
         let (tags, entry, old) = (&mut self.scan_tags, &mut self.entry, self.library);
         let r = poll_fn(|cx| {
             let io = CardIo::new_in(card, cx, handles, Mode::Write { alt: false }, LIBRARY_DIR);
-            let mut r = scan.step_in(scratch, &mut io.store(), &mut CardTags::new(&io, tags, entry), PIECE);
+            let r = scan.step_in(scratch, &mut io.store(), &mut CardTags::new(&io, tags, entry), PIECE);
             let s = scan.stats();
-            let same = old.is_some_and(|l| l.tracks() == s.tracks && s.read == 0 && l.ignores_articles());
+            let same = scan.library().is_none()
+                && old.is_some_and(|l| l.tracks() == s.tracks && s.read == 0 && l.ignores_articles());
             let done = match &r {
                 Ok(Progress::Scanning { .. }) => false,
                 // Nothing was read anew and nothing is missing: the tables are
@@ -309,19 +368,26 @@ impl<M: RawMutex> Reader<'_, M> {
                 Ok(Progress::Indexing { .. }) => same,
                 _ => true,
             };
-            if done && let Err(e) = io.close_all() {
-                r = Err(Error::Io(e));
+            if r.is_err() {
+                // It has failed already.
+                _ = io.close_all();
             }
             Poll::Ready(r.map(|p| (p, done)))
         })
         .await;
+        // The new library is complete before the scan is over: what still comes
+        // removes the old one.
+        if r.is_ok()
+            && let Some(l) = self.scan.as_ref().and_then(Suspended::library)
+            && self.library.is_none_or(|old| old.generation() != l.generation())
+        {
+            self.handles = Handles::new();
+            self.set_library(Some(l));
+        }
         match r {
-            Ok((Progress::Done(l), _)) => {
-                self.end_scan(Scan::Idle);
-                self.handles = Handles::new();
-                self.set_library(Some(l));
+            Ok((Progress::Done(_), _) | (_, true)) => {
+                self.ending = true;
             }
-            Ok((_, true)) => self.end_scan(Scan::Idle),
             Ok((Progress::Scanning { tracks, .. }, _)) => self.deck.with(|f| f.scan = Scan::Looking(tracks)),
             Ok((Progress::Indexing { stage, stages }, _)) => {
                 let percent = u32::from(stage) * 100 / u32::from(stages.max(1));

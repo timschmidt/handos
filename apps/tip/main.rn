@@ -35,19 +35,12 @@ pub fn view(s) {
         ui::number("People", "people"),
         ui::line(),
     ];
-    // Always the same number of parts.
-    // If a part comes or goes while you
-    // type fast, the field loses
-    // letters.
-    let lines = match problem(s) {
-        Some(why) => [
-            ui::text(why),
-            ui::text(""),
-            ui::text(""),
-        ],
-        None => answer(s),
-    };
-    parts.extend(lines);
+    match problem(s) {
+        Some(why) => {
+            parts.push(ui::text(why));
+        }
+        None => parts.extend(answer(s)),
+    }
     ui::page("Tip", parts)
         .button("New bill", clear)
         .choice("round", ROUND)

@@ -245,6 +245,13 @@
   "grey": false
  },
  {
+  "id": "31b-sent-earlier",
+  "group": "Communication",
+  "note": "A message that was long on its way. It stands where it came in; the bold line says when it was sent by the sender's clock. The same line tells of a clock that is wrong.",
+  "black": 0.194,
+  "grey": false
+ },
+ {
   "id": "32-nodes",
   "group": "Communication",
   "note": "Who is out there. Sorted by when they were last heard; bars show the signal of the last packet.",
@@ -256,6 +263,13 @@
   "group": "Communication",
   "note": "Channels. The lock says that a key protects it; everyone can read the others.",
   "black": 0.099,
+  "grey": false
+ },
+ {
+  "id": "32c-stranger",
+  "group": "Communication",
+  "note": "A node that was only heard makes room for others when the list is full. Keep in its menu, or a message to it, makes it stay.",
+  "black": 0.228,
   "grey": false
  },
  {
@@ -455,6 +469,55 @@
   "grey": false
  },
  {
+  "id": "70d-library-views",
+  "group": "Media",
+  "note": "The library's four views, from the trigger at the bottom right.",
+  "black": 0.079,
+  "grey": false
+ },
+ {
+  "id": "70e-artists",
+  "group": "Media",
+  "note": "Artists. A row opens the albums; Play takes everything by them.",
+  "black": 0.16,
+  "grey": false
+ },
+ {
+  "id": "70f-album",
+  "group": "Media",
+  "note": "An album. Enter or a tap plays from that song on.",
+  "black": 0.16,
+  "grey": false
+ },
+ {
+  "id": "70g-songs",
+  "group": "Media",
+  "note": "All songs by name. Play goes on through the list.",
+  "black": 0.202,
+  "grey": false
+ },
+ {
+  "id": "70h-playlists",
+  "group": "Media",
+  "note": "Playlists: the M3U files in the folders Playlists and Music of the card, or outside of any folder.",
+  "black": 0.117,
+  "grey": false
+ },
+ {
+  "id": "70i-looking",
+  "group": "Media",
+  "note": "The first look over the card. Music plays on meanwhile, and the device can be used.",
+  "black": 0.062,
+  "grey": false
+ },
+ {
+  "id": "70j-sorting",
+  "group": "Media",
+  "note": "All songs are read; now the lists are put in order.",
+  "black": 0.072,
+  "grey": false
+ },
+ {
   "id": "71-recorder",
   "group": "Media",
   "note": "Recorder. A steady level meter, elapsed time and what is left on the card.",
@@ -588,6 +651,20 @@
   "grey": false
  },
  {
+  "id": "89b-zone",
+  "group": "Settings pages",
+  "note": "The time zone, found by city, country or part of the world. Cities whose own name begins that way come first. Each row says its hours, so that a neighbour with the same ones does as well.",
+  "black": 0.195,
+  "grey": false
+ },
+ {
+  "id": "89c-zone-first",
+  "group": "Settings pages",
+  "note": "Asked once, at Home, when the clock is first right and nobody has chosen a zone. With a position the nearest places with different hours stand first, each with its distance. Later leaves UTC, and Settings has the same page.",
+  "black": 0.2,
+  "grey": false
+ },
+ {
   "id": "90-language",
   "group": "Settings pages",
   "note": "Language and region. The radio region is here as well, because it follows the country.",
@@ -696,7 +773,7 @@
   "id": "r12-reference",
   "group": "Rune",
   "note": "The reference works offline. Typing searches names and texts of all three parts at once; without a search it lists topics, and other words for them. Sym L in the editor opens the page of the word at the caret.",
-  "black": 0.152,
+  "black": 0.159,
   "grey": false
  },
  {
@@ -738,13 +815,20 @@
   "id": "r18-no-answer",
   "group": "Rune",
   "note": "An app that does not answer. HandOS itself is not held up: Home, alarms and messages go on. After five seconds it asks; an app that answers meanwhile takes the question away.",
-  "black": 0.128,
+  "black": 0.132,
   "grey": false
  },
  {
   "id": "r19-stopped",
   "group": "Rune",
   "note": "An app stopped with an error. Like the page of a built-in app, but the cause is a line you can change: Edit opens it there. An app from someone else has Edit too.",
+  "black": 0.097,
+  "grey": false
+ },
+ {
+  "id": "r19b-its-data",
+  "group": "Rune",
+  "note": "An app that stopped before its first page, with data of an earlier version. A line at the bottom names what may help. Clearing asks first, because the data does not come back.",
   "black": 0.097,
   "grey": false
  },
@@ -763,10 +847,17 @@
   "grey": false
  },
  {
+  "id": "r21b-long-toast",
+  "group": "Rune",
+  "note": "Words that do not fit into one line get up to four, here those of an app. They stay as long as any other toast.",
+  "black": 0.282,
+  "grey": false
+ },
+ {
   "id": "r22-habits-menu",
   "group": "Rune",
   "note": "Its menu. Every Rune app has the two lines below the dots; Edit is the only sign that it is one. The lines above are the app's own, for the row in focus or for the page.",
-  "black": 0.13,
+  "black": 0.12,
   "grey": false
  },
  {
@@ -781,6 +872,13 @@
   "group": "Rune",
   "note": "An app from someone else, by mesh, card or USB. It has not run and will not start by itself. HandOS says what it can ask for and what that adds up to, and that nobody has checked it. Read shows the code first.",
   "black": 0.119,
+  "grey": false
+ },
+ {
+  "id": "r24b-update",
+  "group": "Rune",
+  "note": "A newer edition of an app that is here. Update stands where Keep was and asks first. HandOS says whether the same author is proven; only then do the old permissions stay.",
+  "black": 0.149,
   "grey": false
  }
 ]

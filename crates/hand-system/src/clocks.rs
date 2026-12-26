@@ -178,6 +178,21 @@ impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
         }
     }
 
+    /// The owner is in another zone. An alarm keeps its time of day; one that
+    /// rings once, and whose time the change has put into the past, is for the
+    /// next time that it is that late.
+    pub(crate) fn move_wakes(&mut self) {
+        self.clocks.rung = self.organiser.utc().into();
+        for i in 0.. {
+            let Some(w) = self.rest.wake(i) else { break };
+            let new = self.wake_of(&w);
+            if new != w {
+                self.rest.set_wake(i, &new);
+                self.setting_changed();
+            }
+        }
+    }
+
     /// When an alarm of the clock rings next after `after`, in seconds since
     /// 1970. For one that rings once: its time, also if that is over.
     fn wake_at(&self, w: &Wake, after: i64) -> Option<i64> {

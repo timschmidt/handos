@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use hand_apps::services::Player;
+use hand_apps::services::{Player, Shelf};
 use hand_music::{List, Scan};
 
 const ARTISTS: usize = 500;
@@ -68,7 +68,7 @@ fn ten_thousand_songs() {
     let all = (ARTISTS * ALBUMS * SONGS + 1) as u32;
     with_rig(&disk, &card, |rig| {
         // Music plays from the first minute of it.
-        rig.music.play_file("/z.wav", true);
+        rig.music.play_path("/z.wav", true);
         rig.run_ms(500);
         let (from, wrote, pc) = (rig.now(), card.writes.get(), std::time::Instant::now());
         let read = card.reads.get();
@@ -94,7 +94,10 @@ fn ten_thousand_songs() {
         assert!(rig.sound() == play);
         assert_eq!((rig.music.starved(), rig.music.take_trouble()), (0, None));
         println!("the longest step: {} ms", rig.longest / 1000);
-        assert!(rig.longest < 700_000, "{}", rig.longest);
+        // Others need the card too. All but a few steps take less than 20 ms;
+        // the longest goes along the clusters of the library, which on this
+        // card are small and therefore many.
+        assert!(rig.longest < 50_000, "{}", rig.longest);
         assert_eq!(rig.music.counts().map(|c| (c[0], c[1])), Some((all, ARTISTS as u32 + 1)));
 
         // Any row of a list is there soon.
@@ -152,22 +155,33 @@ fn ten_thousand_songs() {
 fn what_is_new_is_found() {
     let disk = shared(big_card(3, &[]));
     with_rig(&disk, &Card::slow(), |rig| {
-        assert_eq!(rig.music.albums(), 0);
+        assert_eq!(rig.music.shelf(Shelf::Albums), None);
         rig.until(60_000, |r| looked(r));
-        assert_eq!(rig.music.albums(), 6);
-        rig.until(1000, |r| r.music.album(5).is_some());
-        let a = rig.music.album(5).unwrap();
-        assert_eq!((a.title.as_str(), a.artist.as_str(), a.tracks), ("Album 002-1", "Artist 002", 10));
-        rig.music.play_album(1, false);
-        rig.until(1000, |r| r.track().title.as_str() == "Song 00010");
-        assert_eq!((rig.track().artist.as_str(), rig.track().album.as_str()), ("Artist 000", "Album 000-1"));
+        assert_eq!(rig.music.shelf(Shelf::Albums), Some(6));
+        rig.until(1000, |r| r.music.shelf_row(Shelf::Albums, 5).is_some());
+        let a = rig.music.shelf_row(Shelf::Albums, 5).unwrap();
+        assert_eq!((a.title.as_str(), a.second.as_str(), a.count), ("Album 002-1", "Artist 002", 10));
+        // The songs of it know what they belong to, as does what is above.
+        let songs = a.opens.unwrap();
+        rig.until(1000, |r| r.music.shelf(songs) == Some(10));
+        assert_eq!(rig.music.shelf_name(songs).as_str(), "Album 002-1");
+        rig.until(1000, |r| r.music.shelf_row(Shelf::Artists, 1).is_some());
+        let albums = rig.music.shelf_row(Shelf::Artists, 1).unwrap().opens.unwrap();
+        rig.until(1000, |r| r.music.shelf_row(albums, 1).is_some());
+        assert_eq!(rig.music.shelf_name(albums).as_str(), "Artist 001");
+        assert_eq!(rig.music.shelf_name(songs).as_str(), "Album 002-1");
+        rig.until(1000, |r| r.music.shelf(Shelf::Albums) == Some(6));
+        rig.music.play_shelf(Shelf::Albums, 1, false);
+        // These files hold no sound, so that each is passed over at once: which
+        // of them is seen here is a matter of milliseconds.
+        rig.until(1000, |r| r.track().album.as_str() == "Album 000-1");
+        assert_eq!(rig.track().artist.as_str(), "Artist 000");
+        assert!(rig.track().title.starts_with("Song 0001"), "{:?}", rig.track());
     });
     add_files(&mut disk.borrow_mut(), &[("/Music/New/n.mp3", &song(7, 0, 0))]);
     with_rig(&disk, &Card::slow(), |rig| {
-        rig.run_ms(300);
-        assert_eq!(rig.music.albums(), 6);
-        rig.run_ms(200);
-        rig.until(60_000, |r| looked(r) && r.music.albums() == 7);
+        rig.until(300, |r| r.music.shelf(Shelf::Albums) == Some(6));
+        rig.until(60_000, |r| looked(r) && r.music.counts().is_some_and(|c| c[2] == 7));
         assert_eq!(rig.music.counts().map(|c| c[0]), Some(61));
     });
 }

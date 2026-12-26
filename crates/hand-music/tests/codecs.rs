@@ -43,7 +43,7 @@ fn play(files: &[(&str, Vec<u8>)], ms: u64) -> (Vec<[i16; 2]>, u32) {
     let list: Vec<_> = files.iter().map(|(n, f)| (*n, &f[..])).collect();
     let disk = shared(card_with(&list));
     with_rig(&disk, &Card::slow(), |rig| {
-        rig.music.play_file(files[0].0, false);
+        rig.music.play_path(files[0].0, false);
         rig.run_ms(ms);
         assert_eq!((rig.music.take_trouble(), rig.music.starved()), (None, 0), "{}", files[0].0);
         assert!(rig.track().paused, "{} is not over", files[0].0);
@@ -175,7 +175,7 @@ fn the_card_falls_silent() {
             let ms = (good + bad) / 2;
             let card = Card::slow();
             let starved = with_rig(&disk, &card, |rig| {
-                rig.music.play_file(&path, true);
+                rig.music.play_path(&path, true);
                 rig.run_ms(5000);
                 card.stall.set(Some((rig.now(), ms * 1000)));
                 rig.run_ms(ms + 2000);

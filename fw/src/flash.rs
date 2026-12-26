@@ -94,6 +94,13 @@ pub fn running() -> u32 {
     RUNNING.load(Ordering::Relaxed)
 }
 
+static FOREIGN: AtomicBool = AtomicBool::new(false);
+
+/// The partitions are not those of this firmware, so no store is opened.
+pub fn is_foreign() -> bool {
+    FOREIGN.load(Ordering::Relaxed)
+}
+
 /// Reads the partition table and maps the first page. Nothing of ours comes
 /// earlier, so that a bad firmware can still give up: see [`crate::trial`].
 /// Before core 1 runs, on a stack in internal memory.
@@ -121,6 +128,7 @@ pub fn start(flash: FLASH<'static>, _alone: &CPU_CTRL<'static>) {
     let own = |k: [u8; 2]| table.iter().find(|a| a.kind == k).map(|a| (a.start, a.len));
     if (own(RUNE), own(RECORDS)) != (Some((MAPPED.start, 0x30_0000)), Some((MAPPED.start + 0x30_0000, 0x24_0000))) {
         println!("hand_flash another layout: the stores stay closed");
+        FOREIGN.store(true, Ordering::Relaxed);
         for a in table.iter_mut().filter(|a| a.kind[0] == OWN) {
             *a = Area::default();
         }

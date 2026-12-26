@@ -1,7 +1,8 @@
 //! The half that the screens see.
 
 use embassy_sync::blocking_mutex::raw::RawMutex;
-use hand_apps::services::{Album, Player, PlayerKey, Track};
+use hand_apps::services::{self, Again, Collection, MusicFault, Player, PlayerKey, ShelfRow, Track};
+use hand_fs::DateTime;
 use hand_library::List;
 use hand_player::Repeat;
 use hand_ui::Str;
@@ -9,8 +10,8 @@ use hand_ui::Str;
 use crate::Deck;
 use crate::front::{LISTS, Line, Press, Scan, Trouble};
 
-/// Music for the screens: [`Player`], and beyond it what that has no words
-/// for yet. Nothing here waits; what is pressed is done by the
+/// Music for the screens: [`Player`], and beyond it what they have no place
+/// for: the queue's order, playing next, and a timer to fall asleep. Nothing here waits; what is pressed is done by the
 /// [`Reader`](crate::Reader) at its next step, but pause and volume act at
 /// once.
 pub struct Music<'d, M: RawMutex> {
@@ -81,6 +82,11 @@ impl<'d, M: RawMutex> Music<'d, M> {
     #[must_use]
     pub fn has_card(&self) -> bool {
         self.deck.with(|f| f.card)
+    }
+
+    /// The owner's time, for what the library remembers of the files.
+    pub fn set_time(&mut self, t: DateTime) {
+        self.deck.with(|f| f.stamp = hand_index::mtime_of(&t));
     }
 
     /// What went wrong since this was last asked, for a message.
@@ -166,9 +172,19 @@ impl<'d, M: RawMutex> Music<'d, M> {
 
     /// Plays a file: `alone`, as for a recording, or with the sound files that
     /// follow it in its folder. False if the path is too long.
-    pub fn play_file(&mut self, path: &str, alone: bool) -> bool {
+    pub fn play_path(&mut self, path: &str, alone: bool) -> bool {
+        self.play_in(path, None, alone)
+    }
+
+    /// The same by the file's place in its folder. `name`, or the start of it,
+    /// must be there still: the card may have changed since it was read.
+    pub fn play_entry(&mut self, folder: &str, index: u32, name: &str, alone: bool) -> bool {
+        self.play_in(folder, Some((index, name.into())), alone)
+    }
+
+    fn play_in(&mut self, path: &str, entry: Option<(u32, Str<64>)>, alone: bool) -> bool {
         let fits = self.deck.with(|f| {
-            f.path = path.into();
+            (f.path, f.entry) = (path.into(), entry);
             f.path == path
         });
         if fits {
@@ -208,7 +224,11 @@ impl<M: RawMutex> Player for Music<'_, M> {
                     t.at = t.at.min(t.length);
                 }
             }
-            t.repeat = f.repeat != Repeat::Off;
+            t.again = match f.repeat {
+                Repeat::Off => Again::Off,
+                Repeat::All => Again::All,
+                Repeat::One => Again::One,
+            };
             Some(t)
         })
     }
@@ -228,8 +248,11 @@ impl<M: RawMutex> Player for Music<'_, M> {
                 }
             }
             PlayerKey::Repeat => {
-                let on = self.repeat() != Repeat::Off;
-                self.set_repeat(if on { Repeat::Off } else { Repeat::All });
+                self.set_repeat(match self.repeat() {
+                    Repeat::Off => Repeat::All,
+                    Repeat::All => Repeat::One,
+                    Repeat::One => Repeat::Off,
+                });
             }
         }
     }
@@ -246,19 +269,81 @@ impl<M: RawMutex> Player for Music<'_, M> {
         self.press_and_play(Press::Jump(i as u32));
     }
 
-    fn albums(&self) -> usize {
-        self.deck.with(|f| {
-            f.turn_to(List::Albums);
-            f.counts.map_or(0, |c| c[2] as usize)
-        })
+    fn shuffled(&self) -> bool {
+        self.shuffled()
     }
 
-    fn album(&self, i: usize) -> Option<Album> {
-        let l = self.line(List::Albums, i)?;
-        Some(Album { title: l.title.as_str().into(), artist: l.second, tracks: l.count.min(65_535) as u16 })
+    fn set_shuffle(&mut self, on: bool) {
+        self.set_shuffle(on);
     }
 
-    fn play_album(&mut self, i: usize, shuffle: bool) {
-        self.play_list(List::Albums, i, shuffle);
+    fn collection(&self) -> Collection {
+        match self.scan() {
+            _ if !self.has_card() => Collection::NoCard,
+            Scan::Idle => Collection::Ready,
+            Scan::Looking(n) => Collection::Looking(n),
+            Scan::Sorting(percent) => Collection::Sorting(percent),
+            Scan::Stopped => Collection::Stopped,
+            Scan::Failed => Collection::Failed,
+        }
     }
+
+    fn find_music(&mut self, on: bool) {
+        self.set_scan(on);
+    }
+
+    fn shelf(&self, s: services::Shelf) -> Option<usize> {
+        let Some(list) = list(s) else {
+            let n = self.playlists();
+            return self.deck.with(|f| f.lists_known || n > 0).then_some(n);
+        };
+        self.count(list)
+    }
+
+    fn shelf_row(&self, s: services::Shelf, i: usize) -> Option<ShelfRow> {
+        let Some(list) = list(s) else {
+            return self.playlist(i).map(|name| ShelfRow { title: name.as_str().into(), ..ShelfRow::default() });
+        };
+        let l = self.line(list, i)?;
+        let opens = l.opens.and_then(|o| match o {
+            List::ArtistAlbums(a) => Some(services::Shelf::AlbumsOf(a)),
+            List::AlbumTracks(a) => Some(services::Shelf::SongsOf(a)),
+            _ => None,
+        });
+        Some(ShelfRow { title: l.title, second: l.second, count: l.count, opens })
+    }
+
+    fn shelf_name(&self, s: services::Shelf) -> Str<64> {
+        list(s).map_or(Str::new(), |l| self.deck.with(|f| f.name(l)))
+    }
+
+    fn play_shelf(&mut self, s: services::Shelf, i: usize, shuffle: bool) {
+        match list(s) {
+            Some(l) => self.play_list(l, i, shuffle),
+            None => self.play_playlist(i),
+        }
+    }
+
+    /// Which file that is, only the system knows: it calls
+    /// [`play_path`](Music::play_path).
+    fn play_file(&mut self, _: usize) -> bool {
+        false
+    }
+
+    fn music_trouble(&mut self) -> Option<(MusicFault, Str<48>)> {
+        self.take_trouble().map(|t| (t.what, t.name.as_str().into()))
+    }
+}
+
+/// The library's list behind a shelf; `None` for the playlists.
+fn list(s: services::Shelf) -> Option<List> {
+    use services::Shelf;
+    Some(match s {
+        Shelf::Albums => List::Albums,
+        Shelf::Artists => List::Artists,
+        Shelf::Songs => List::Songs,
+        Shelf::AlbumsOf(i) => List::ArtistAlbums(i),
+        Shelf::SongsOf(i) => List::AlbumTracks(i),
+        Shelf::Playlists => return None,
+    })
 }

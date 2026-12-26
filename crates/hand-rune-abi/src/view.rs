@@ -309,21 +309,37 @@ pub fn draw_strokes(c: &mut Canvas<'_>, at: Point, strokes: Strokes<'_>) {
     }
 }
 
-/// The first id of a line for the row in focus, see [`AppView::menu`].
-const ROW_LINE: u16 = 100;
+/// Ids of menu lines: from 0 on those of the page, then its buttons, and those
+/// for the row in focus, with their number and twelve bits that tell the row.
+const BUTTON_LINE: u16 = 100;
+const ROW_LINE: u16 = 0x8000;
 
-/// A letter for each line of a menu: its first that no line before has.
-fn letters(texts: Texts<'_>, m: &mut Menu) {
-    add_lines(texts, 0, MENU_MAX, &mut Str::new(), m);
+fn row_line(row: &str) -> u16 {
+    ROW_LINE | (mark(row) & 0xFFF) as u16
 }
 
-/// At most `most` lines, with ids from `id` on.
-fn add_lines(texts: Texts<'_>, id: u16, most: usize, used: &mut Str<16>, m: &mut Menu) {
-    for (i, t) in texts.take(most).enumerate() {
-        let free = |c: &char| c.is_ascii_alphabetic() && !used.contains(c.to_ascii_uppercase());
-        let letter = t.chars().find(free).or_else(|| ('A'..='Z').find(free)).unwrap_or('?').to_ascii_uppercase();
-        used.push(letter);
-        m.item(t, letter, id + i as u16);
+/// Letters that HandOS has for itself: copy, cut, paste, undo and select all in
+/// every text, and its own two lines in the menu of an app.
+const TAKEN: &str = "CXVZAEI";
+
+/// Finds a letter for each line: the first in it that no line before has.
+struct Letters(Str<28>);
+
+impl Letters {
+    fn next(&mut self, text: &str) -> char {
+        let free = |c: &char| c.is_ascii_uppercase() && !self.0.contains(*c);
+        let own = text.chars().map(|c| c.to_ascii_uppercase()).find(free);
+        let letter = own.or_else(|| ('A'..='Z').find(free)).unwrap_or('?');
+        self.0.push(letter);
+        letter
+    }
+}
+
+/// The menu of a row that is held.
+fn row_menu(texts: Texts<'_>, m: &mut Menu) {
+    let mut letters = Letters(TAKEN.into());
+    for (i, t) in texts.take(MENU_MAX).enumerate() {
+        m.item(t, letters.next(t), i as u16);
     }
 }
 
@@ -339,32 +355,78 @@ impl AppView {
         !matches!(self.over, Over::None) || s.question().is_some()
     }
 
-    /// The lines of the app's own menu, six at most: first those for the row in
-    /// focus, then those for the page. [`AppView::command`] takes the id.
+    /// The lines of the app's own menu, six at most: those for the row in
+    /// focus, the buttons of the page, and what the app has for the menu only.
+    /// Buttons give way to the others, as they can be touched, and the first
+    /// one of them goes first: Enter presses it. [`AppView::command`] takes the
+    /// id.
     pub fn menu(&self, s: &Session<'_>, m: &mut Menu) {
         let Some((p, _)) = s.page() else { return };
-        let mut used = Str::new();
-        let mut room = MENU_MAX;
-        if let Some((_, _, texts)) = self.row_in_focus(&p) {
-            add_lines(texts, ROW_LINE, room, &mut used, m);
-            room = room.saturating_sub(texts.len());
+        let row = self.row_in_focus(&p);
+        let rows = row.map_or(0, |r| r.3.len());
+        // Some apps have a line for a button already.
+        let buttons = || p.buttons.enumerate().filter(|(_, b)| !p.menu.clone().any(|t| t == *b));
+        let room = MENU_MAX.saturating_sub(rows + p.menu.len());
+        let without = buttons().count().saturating_sub(room);
+
+        // Those of the page come first here, so that their letters stay when
+        // the focus moves.
+        let mut letters = Letters(TAKEN.into());
+        let mut some = |texts: Texts<'_>| {
+            let mut all = Str::<8>::new();
+            texts.for_each(|t| all.push(letters.next(t)));
+            all
+        };
+        let (of_buttons, of_page) = (some(p.buttons), some(p.menu));
+        if let Some((_, _, text, texts)) = row {
+            for (i, t) in texts.take(MENU_MAX).enumerate() {
+                m.item(t, letters.next(t), row_line(text) | ((i as u16) << 12));
+            }
+            m.group();
         }
-        add_lines(p.menu, 0, room, &mut used, m);
+        let letter = |of: &Str<8>, i: usize| of.chars().nth(i).unwrap_or('?');
+        for (i, t) in buttons().skip(without) {
+            m.item(t, letter(&of_buttons, i), BUTTON_LINE + i as u16);
+        }
+        for (i, t) in p.menu.enumerate().take(MENU_MAX.saturating_sub(rows)) {
+            m.item(t, letter(&of_page, i), i as u16);
+        }
     }
 
-    pub fn command(&mut self, s: &mut Session<'_>, id: u16) {
-        let row = s.page().and_then(|(p, _)| self.row_in_focus(&p).map(|(part, row, _)| (part, row)));
-        self.tell(s);
-        match (id.checked_sub(ROW_LINE), row) {
-            (Some(i), Some((part, row))) => _ = s.event(Act::RowMenu(part, row, i as u8)),
-            (Some(_), None) => {}
-            (None, _) => _ = s.event(Act::Menu(id as u8)),
+    /// The owner has chosen a line of the menu. The page may be another one by
+    /// now: `label` is what they saw, and if no such line is there any more, or
+    /// another row has the focus, nothing happens.
+    pub fn command(&mut self, s: &mut Session<'_>, id: u16, label: &str) {
+        if let Some(act) = self.meant(s, id, Some(label)) {
+            self.tell(s);
+            s.event(act);
         }
     }
 
-    /// The list with a menu that has the focus: its part, the row, the menu.
+    /// What a line does. Without a label it is the one with this number.
+    fn meant<'a>(&self, s: &Session<'_>, id: u16, label: Option<&str>) -> Option<Act<'a>> {
+        let (p, _) = s.page()?;
+        // As long as a menu keeps them.
+        let short = |t: &str| Str::<28>::from(t);
+        let find = |mut texts: Texts<'_>, number: u16| match label {
+            Some(l) => texts.position(|t| short(t) == short(l)).map(|i| i as u8),
+            None => Some(number as u8),
+        };
+        if id >= ROW_LINE {
+            let (part, row, text, texts) = self.row_in_focus(&p)?;
+            let same = id & 0x8FFF == row_line(text);
+            return find(texts, (id >> 12) & 7).filter(|_| same).map(|i| Act::RowMenu(part, row, i));
+        }
+        match id.checked_sub(BUTTON_LINE) {
+            Some(i) => find(p.buttons, i).map(Act::Button),
+            None => find(p.menu, id).map(Act::Menu),
+        }
+    }
+
+    /// The list with a menu that has the focus: its part, the row
+    /// and its text, the menu.
     /// Not after a touch, when no focus is shown; there one holds the row.
-    fn row_in_focus<'p>(&self, page: &Page<'p>) -> Option<(u16, u16, Texts<'p>)> {
+    fn row_in_focus<'p>(&self, page: &Page<'p>) -> Option<(u16, u16, &'p str, Texts<'p>)> {
         if self.ui.by_touch() {
             return None;
         }
@@ -376,7 +438,7 @@ impl AppView {
                 return match p {
                     Part::List(l) if !l.menu.is_empty() => {
                         let row = self.memory[0].list.sel().min(l.rows.len().saturating_sub(1));
-                        Some((i as u16, row as u16, l.menu))
+                        Some((i as u16, row as u16, l.rows.clone().nth(row)?.text, l.menu))
                     }
                     _ => None,
                 };
@@ -908,7 +970,9 @@ impl AppView {
 
     /// Opens the app's menu over the page, for whoever has no shell.
     pub fn open_menu(&mut self, s: &Session<'_>) {
-        if s.page().is_some_and(|(p, _)| !p.menu.is_empty()) {
+        let mut m = Menu::new();
+        self.menu(s, &mut m);
+        if !m.is_empty() {
             self.over = Over::Menu;
             self.over_ui = UiState::new(self.ui.by_touch());
         }
@@ -923,6 +987,11 @@ impl AppView {
         let Some((page, _)) = s.page() else { return };
         let mut closed = false;
         let mut act = None;
+        let mut picked = None;
+        let mut menu = Menu::new();
+        if matches!(self.over, Over::Menu) {
+            self.menu(s, &mut menu);
+        }
         match &mut self.over {
             // It has just closed, because the page changed.
             Over::None => {
@@ -930,19 +999,15 @@ impl AppView {
                     ui.take();
                 }
             }
-            Over::Menu => {
-                let mut m = Menu::new();
-                letters(page.menu, &mut m);
-                match ui.menu(&m, 0) {
-                    Some(MenuEvent::Pick(id)) => act = Some(Act::Menu(id as u8)),
-                    Some(MenuEvent::Close) => closed = true,
-                    None => {}
-                }
-            }
+            Over::Menu => match ui.menu(&menu, 0) {
+                Some(MenuEvent::Pick(id)) => picked = Some(id),
+                Some(MenuEvent::Close) => closed = true,
+                None => {}
+            },
             Over::Row(part, row, _) => {
                 let mut m = Menu::new();
                 if let Some(Part::List(l)) = page.parts.clone().nth((*part).into()) {
-                    letters(l.menu, &mut m);
+                    row_menu(l.menu, &mut m);
                 }
                 m.place = MenuPlace::Corner;
                 match ui.menu(&m, 0) {
@@ -963,7 +1028,7 @@ impl AppView {
                 }
             }
         }
-        if let Some(act) = act {
+        if let Some(act) = act.or_else(|| self.meant(s, picked?, None)) {
             self.tell(s);
             s.event(act);
             closed = true;

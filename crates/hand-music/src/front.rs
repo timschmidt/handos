@@ -146,6 +146,11 @@ pub(crate) struct Shown {
 pub(crate) struct Front {
     presses: [Option<Press>; PRESSES],
     pub path: Str<256>,
+    /// The file in the folder `path`: its place, and its name or the start of
+    /// it.
+    pub entry: Option<(u32, Str<64>)>,
+    /// The time for the library, as the file system writes it.
+    pub stamp: u32,
     pub shown: Option<Shown>,
     pub repeat: Repeat,
     pub shuffle: bool,
@@ -155,11 +160,15 @@ pub(crate) struct Front {
     pub list: List,
     pub list_len: Option<u32>,
     pub lines: Window<Line>,
+    /// The artist and the album whose lists were opened last.
+    names: [(List, Str<64>); 2],
     /// Songs, artists, albums and genres in the library, if there is one.
     pub counts: Option<[u32; 4]>,
     pub scan: Scan,
     pub lists: [Str<48>; LISTS],
     pub lists_len: usize,
+    /// All playlists were found.
+    pub lists_known: bool,
     pub trouble: Option<Trouble>,
     pub card: bool,
     /// Somebody looked at the library since the card is there.
@@ -171,6 +180,8 @@ impl Front {
         Self {
             presses: [None; PRESSES],
             path: Str::new(),
+            entry: None,
+            stamp: 0,
             shown: None,
             repeat: Repeat::Off,
             shuffle: false,
@@ -179,24 +190,27 @@ impl Front {
             list: List::Albums,
             list_len: None,
             lines: Window::new(),
+            names: [(List::Albums, Str::new()); 2],
             counts: None,
             scan: Scan::Idle,
             lists: [Str::new(); LISTS],
             lists_len: 0,
+            lists_known: false,
             trouble: None,
             card: false,
             looked: false,
         }
     }
 
-    /// Forgets all but the trouble. Piece by piece: a whole new one would take
+    /// Forgets all but the trouble and the time. Piece by piece: a whole new one would take
     /// 8 KB of stack.
     pub fn clear(&mut self, card: bool) {
         self.presses = [None; PRESSES];
-        self.path = Str::new();
+        (self.path, self.entry) = (Str::new(), None);
         (self.shown, self.repeat, self.shuffle, self.len) = (None, Repeat::Off, false, 0);
         (self.list, self.list_len, self.counts, self.scan) = (List::Albums, None, None, Scan::Idle);
-        (self.lists_len, self.card, self.looked) = (0, card, false);
+        (self.lists_len, self.lists_known, self.card, self.looked) = (0, false, card, false);
+        self.names = [(List::Albums, Str::new()); 2];
         self.queue.reset();
         self.lines.reset();
     }
@@ -226,9 +240,19 @@ impl Front {
     pub fn turn_to(&mut self, list: List) {
         self.looked = true;
         if self.list != list {
+            // It was opened from one of the rows, which are gone now.
+            let from = self.lines.rows.iter().flatten().find(|l| l.opens == Some(list));
+            if let Some(l) = from {
+                self.names[usize::from(matches!(list, List::AlbumTracks(_)))] = (list, l.title);
+            }
             (self.list, self.list_len) = (list, None);
             self.lines = Window::new();
         }
+    }
+
+    /// The name of the artist or album that such a list belongs to.
+    pub fn name(&self, list: List) -> Str<64> {
+        self.names.iter().find(|n| n.0 == list).map_or(Str::new(), |n| n.1)
     }
 }
 

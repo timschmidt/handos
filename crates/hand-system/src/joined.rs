@@ -18,15 +18,20 @@ use crate::rune::Desk;
 use crate::ssh;
 use crate::talk::{Mail, Talk, parse_key};
 use core::fmt::{self, Write as _};
-use embassy_sync::blocking_mutex::raw::RawMutex;
+use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, RawMutex};
 use embedded_storage_async::nor_flash::NorFlash;
 use hand_apps::services::*;
 use hand_apps::strings::{Strings, size};
+use hand_apps::zones;
 use hand_fs::{BlockDevice, Volume};
-use hand_pim::zone::Zone;
+use hand_pim::zone::{Zone, ZoneRule};
 use hand_recorder::name::Stamp;
 use hand_ui::{Canvas, Key, Str, TextBuf};
 use hand_vault::Block;
+
+/// The screens' half of the player. Its other halves are tasks of their own,
+/// perhaps on the other core: see `hand_music`.
+pub type Music<'m> = hand_music::Music<'m, CriticalSectionRawMutex>;
 
 /// See the [module's](self) description. `rest` answers whatever no other
 /// part does: on the device [`Bare`](crate::Bare), and in the simulator a
@@ -44,6 +49,7 @@ pub struct Joined<'m, F: NorFlash, R> {
     pub reader: Reader<'m>,
     pub gallery: Gallery<'m>,
     pub dictaphone: Dictaphone<'m>,
+    pub music: Music<'m>,
     pub rune: &'static mut Desk,
     pub rest: R,
     pub words: &'static Strings,
@@ -100,6 +106,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         reader: Reader<'m>,
         gallery: Gallery<'m>,
         dictaphone: Dictaphone<'m>,
+        music: Music<'m>,
         rune: &'static mut Desk,
         rest: R,
         words: &'static Strings,
@@ -116,6 +123,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             reader,
             gallery,
             dictaphone,
+            music,
             rune,
             rest,
             words,
@@ -152,6 +160,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     }
 
     /// There is a card in the slot now, perhaps another one; or there is none.
+    /// The player hears of it from whoever has the card, by
+    /// `hand_music::Reader::set_card`.
     pub fn set_card(&mut self, there: bool) {
         self.folder.set_card(there);
         self.reader.set_card(there);
@@ -166,7 +176,9 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         // Without a clock a file gets the time that `hand-fs` takes for none.
         if self.rest.knows_time() {
             let DateTime { year, month, day, hour, minute, .. } = self.rest.now();
-            card.set_time(hand_fs::DateTime { year, month, day, hour, minute, second: 0, centis: 0 });
+            let t = hand_fs::DateTime { year, month, day, hour, minute, second: 0, centis: 0 };
+            card.set_time(t);
+            self.music.set_time(t);
         }
         let mut done = self.folder.step(card).await;
         if self.folder.take_changed() {
@@ -210,6 +222,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// Gives the system what was kept. Once, at the start.
     pub fn load(&mut self) {
         self.kept.settings.load(&mut self.rest);
+        self.set_volume();
         self.kept.settings.load_maps(&mut self.map.downloads);
         if let Some(t) = self.kept.settings.timer() {
             self.clocks.load_timer(&t);
@@ -224,6 +237,10 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.reader.set_whole_card(self.rest.pref(Pref::BooksAnywhere) != 0);
         self.rune.load(&mut self.organiser);
         self.open_mail();
+    }
+
+    fn set_volume(&mut self) {
+        self.music.set_volume(self.rest.level(Level::Volume).clamp(0, 100) as u8);
     }
 
     /// The messages can be read from the first unlocking on.
@@ -285,9 +302,13 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.mail_problem
     }
 
-    /// The time in seconds since 1970, the owner's zone, and milliseconds
-    /// since the start. Call it before each event.
+    /// The time in seconds since 1970, the zone, and milliseconds since the
+    /// start. Call it before each event. [`Zone::Floating`] means the zone that
+    /// the owner has chosen, which is what a device says; a test may name
+    /// another.
     pub fn set_time(&mut self, utc: i64, zone: Zone, ms: u64) {
+        let zone = if zone == Zone::Floating { self.zone() } else { zone };
+        let (before, here) = (self.organiser.here(), zone.rule(&ZoneRule::UTC));
         self.ms = ms;
         self.second = utc.rem_euclid(60) as u8;
         self.organiser.set_time(utc, zone, ms);
@@ -298,7 +319,25 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.clocks.set_time(if known { utc } else { 0 }, ms);
         if known && !core::mem::replace(&mut self.dated, true) {
             self.date_wakes();
+        } else if known && before != here {
+            let moved = |at: u32| here.to_utc(before.to_local(at.into()));
+            self.rune.move_bells(|at| u32::try_from(moved(at)).unwrap_or(at));
+            self.move_wakes();
         }
+    }
+
+    /// The zone that the owner has chosen, or UTC: for whatever has a clock of
+    /// its own.
+    #[must_use]
+    pub fn zone(&self) -> Zone {
+        zones::zone(self.rest.pref(Pref::Zone))
+    }
+
+    /// Seconds since 1970 as the owner's clock shows them: what a program in
+    /// Rune gets.
+    #[must_use]
+    pub fn local(&self, utc: i64) -> i64 {
+        utc + self.zone().rule(&ZoneRule::UTC).offset_at(utc)
     }
 
     /// Compares the code that was typed, if [`Joined::code_waits`]. This takes a
@@ -586,7 +625,11 @@ forward!(rest: Device {
         }
     }
     fn has(&self, p: Part) -> bool {
-        if p == Part::Card { self.folder.has_card() } else { self.rest.has(p) }
+        match p {
+            Part::Card => self.folder.has_card(),
+            Part::Music => self.folder.has_card() && self.rest.has(p),
+            p => self.rest.has(p),
+        }
     }
     fn set_flag(&mut self, f: Flag, on: bool) {
         self.rest.set_flag(f, on);
@@ -594,6 +637,9 @@ forward!(rest: Device {
     }
     fn set_level(&mut self, l: Level, v: i32) {
         self.rest.set_level(l, v);
+        if l == Level::Volume {
+            self.set_volume();
+        }
         self.setting_changed();
     }
 });
@@ -648,6 +694,9 @@ forward!(rest: Settings {
         }
         self.rest.set_pref(p, v);
         self.setting_changed();
+        if p == Pref::Zone && self.dated {
+            self.set_time(self.organiser.utc().into(), Zone::Floating, self.ms);
+        }
     }
     fn info(&self, i: Info) -> Str<48> {
         match i {
@@ -810,14 +859,25 @@ forward!(rest: Tape {
     add_tape(what: &str, result: f64);
     clear_tape();
 });
-forward!(rest: Player {
+forward!(music: Player {
     &track() -> Option<Track>;
     player_key(k: PlayerKey);
     &queued(i: usize) -> Option<Str<64>>;
     play_queued(i: usize);
-    &albums() -> usize;
-    &album(i: usize) -> Option<Album>;
-    play_album(i: usize, shuffle: bool);
+    &shuffled() -> bool;
+    set_shuffle(on: bool);
+    &collection() -> Collection;
+    find_music(on: bool);
+    &shelf(s: Shelf) -> Option<usize>;
+    &shelf_row(s: Shelf, i: usize) -> Option<ShelfRow>;
+    &shelf_name(s: Shelf) -> Str<64>;
+    play_shelf(s: Shelf, i: usize, shuffle: bool);
+    music_trouble() -> Option<(MusicFault, Str<48>)>;
+    = fn play_file(&mut self, i: usize) -> bool {
+        let Some(row) = self.folder.file(i).filter(|r| !r.folder) else { return false };
+        let place = self.folder.place(i);
+        place.is_some_and(|(folder, index)| self.music.play_entry(folder, index, &row.name, false))
+    }
 });
 forward!(dictaphone: Recorder {
     look_for_takes();
@@ -828,8 +888,11 @@ forward!(dictaphone: Recorder {
     add_mark();
     &takes() -> usize;
     &take(i: usize) -> Option<Take>;
-    play_take(i: usize) -> bool;
-    = fn record(&mut self) {
+    = fn play_take(&mut self, i: usize) -> bool {
+        let place = self.dictaphone.place(i);
+        place.is_some_and(|(folder, index, name)| self.music.play_entry(folder, index, &name, true))
+    }
+    fn record(&mut self) {
         self.dictaphone.set_choice(self.rest.pref(Pref::Recordings));
         self.dictaphone.record();
     }

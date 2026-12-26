@@ -47,8 +47,16 @@ fn run_with(seed: u64, count: usize, max_len: usize, scratch_len: usize, every: 
     let mut scratch = vec![0u8; scratch_len];
     let mut s = ExtSort::new(FileName::new("x-a.tmp").unwrap(), FileName::new("x-b.tmp").unwrap());
     s.reset(&mut st).unwrap();
+    // Half of the runs in pieces, as a caller does that shares the card.
+    let pieces = seed.is_multiple_of(2);
     for it in &items {
+        while pieces && s.wants_spill(&scratch, it.len()) && !s.spill(&mut st, &mut scratch, &cmp).unwrap() {
+            maybe_suspend(&mut s, &mut st, &mut scratch, &mut r, every);
+        }
         s.push(&mut st, &mut scratch, it, &cmp).unwrap();
+        maybe_suspend(&mut s, &mut st, &mut scratch, &mut r, every);
+    }
+    while pieces && s.has_runs() && !s.spill(&mut st, &mut scratch, &cmp).unwrap() {
         maybe_suspend(&mut s, &mut st, &mut scratch, &mut r, every);
     }
     s.seal(&mut st, &mut scratch, &cmp).unwrap();

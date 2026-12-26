@@ -211,11 +211,12 @@ fn what_is_missing_cannot_be_switched_on() {
         u.stage.sys.set_radio(r, true);
         assert_eq!(u.stage.sys.radio(r).on, None);
     }
-    for p in [Part::Modem, Part::Audio, Part::ScreenLight, Part::Card] {
+    for p in [Part::Modem, Part::Audio, Part::Music, Part::ScreenLight, Part::Card] {
         assert!(!u.stage.sys.has(p));
     }
     assert!((0..12).all(|p| p == 0 || !u.stage.sys.setting(p).contains("Wi-Fi")));
-    assert_eq!((u.stage.sys.past_calls(), u.stage.sys.networks(), u.stage.sys.albums()), (0, 0, 0));
+    assert_eq!((u.stage.sys.past_calls(), u.stage.sys.networks()), (0, 0));
+    assert_eq!((u.stage.sys.collection(), u.stage.sys.track()), (Collection::NoCard, None));
     assert_eq!(u.stage.sys.history(&mut [0; 48]), 0);
     assert!(
         [Sense::Motion, Sense::Steps, Sense::Light, Sense::Radio].iter().all(|s| u.stage.sys.reading(*s) == [None; 3])

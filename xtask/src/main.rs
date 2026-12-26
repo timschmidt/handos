@@ -5,6 +5,7 @@ mod licences;
 mod maps;
 mod reference;
 mod sign;
+mod zones;
 
 const HELP: &str = "\
 cargo xtask gate                      every check a change must pass
@@ -35,6 +36,8 @@ cargo xtask reference [--check]       make the reference for the device from doc
 cargo xtask reference examples [PAGE] run its examples with the real Rune (needs Rust 1.100)
 cargo xtask reference rune            take the documentation of the standard functions
                                       out of Rune again (needs Rust 1.100)
+cargo xtask zones [--check]           make the list of places for the time zone page from
+                                      this computer's tz database
 cargo xtask sign new-key FILE         make the private key that signs updates, outside
                                       every git repository, and show the public one
 cargo xtask sign public-key FILE      show the public key again
@@ -58,6 +61,7 @@ fn main() -> anyhow::Result<()> {
         Some((&"licences", rest)) => licences::run(rest),
         Some((&"reference", rest)) => reference::run(rest),
         Some((&"sign", rest)) => sign::run(rest),
+        Some((&"zones", rest)) => zones::run(rest),
         None | Some((&"help", _)) => {
             print!("{HELP}");
             Ok(())

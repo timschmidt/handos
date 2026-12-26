@@ -124,6 +124,8 @@ pub enum Part {
     Audio,
     ScreenLight,
     Card,
+    /// The player: sound, and a card with the music.
+    Music,
 }
 
 /// Something that is on or off.

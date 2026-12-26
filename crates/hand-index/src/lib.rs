@@ -218,6 +218,12 @@ pub trait Storage {
     fn sync(&mut self, _file: FileName) -> Result<(), Self::Error> {
         Ok(())
     }
+    /// Write one of the sectors that wait in memory; `true` if none did. A
+    /// caller that must be brief does this until all is written, and then
+    /// changes folders or syncs.
+    fn settle(&mut self) -> Result<bool, Self::Error> {
+        Ok(true)
+    }
     /// Delete a file the builder no longer needs (default: empty it). A
     /// missing file is not an error.
     fn remove(&mut self, file: FileName) -> Result<(), Self::Error> {

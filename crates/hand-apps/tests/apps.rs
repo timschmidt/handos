@@ -604,6 +604,113 @@ fn music_and_recorder_obey_their_keys() {
     assert!(s.sys.recording().is_none());
 }
 
+fn row_of(s: &Stage, shelf: Shelf, i: usize) -> String {
+    s.sys.shelf_row(shelf, i).unwrap().title.to_string()
+}
+
+#[test]
+fn music_is_found_by_keys_and_by_touch() {
+    // An album from its row, by key and by touch.
+    let mut s = Stage::new();
+    s.open(Id::Library, 0);
+    s.keys(&[Key::Down, Key::Enter]);
+    assert_eq!(s.sys.track().unwrap().album.as_str(), "Night Ferry");
+    s.open(Id::Library, 0);
+    s.tap(80, 22 + 33 * 2 + 16);
+    assert_eq!(s.sys.track().unwrap().album.as_str(), "Peat and Salt");
+    // The songs of the album that is chosen, and one of them.
+    s.open(Id::Library, 0);
+    s.keys(&[Key::Down, Key::Command('O')]);
+    assert_eq!(s.shell.screen(), Id::Shelf);
+    s.keys(&[Key::Down, Key::Down, Key::Enter]);
+    let t = s.sys.track().unwrap();
+    assert_eq!((s.shell.screen(), t.album.as_str(), t.place), (Id::Music, "Night Ferry", 3));
+    // Back from there is the library.
+    s.keys(&[Key::Backspace]);
+    assert_eq!(s.shell.screen(), Id::Library);
+
+    // By artist: albums, then an album's songs, all by touch.
+    s.open(Id::Library, 0);
+    s.tap(200, 303);
+    s.tap(160, 220);
+    s.tap(80, 22 + 33 + 16);
+    assert_eq!(s.shell.screen(), Id::Shelf);
+    assert_eq!(row_of(&s, Shelf::AlbumsOf(1), 1), "Peat and Salt");
+    s.tap(80, 22 + 33 + 16);
+    assert_eq!(s.sys.track().unwrap().album.as_str(), "Peat and Salt");
+
+    // Shuffle from the bar, and back in order from the menu of the player.
+    s.open(Id::Library, 0);
+    s.tap(100, 303);
+    assert!(s.sys.shuffled());
+    s.open(Id::Music, 0);
+    s.keys(&[Key::Command('S')]);
+    assert!(!s.sys.shuffled());
+    // Repeat has three ways.
+    for again in [Again::All, Again::One, Again::Off] {
+        s.tap(220, 303);
+        assert_eq!(s.sys.track().unwrap().again, again);
+    }
+}
+
+#[test]
+fn the_library_says_how_far_it_is() {
+    let mut s = Stage::new();
+    s.sys.media.collection = Collection::Looking(214);
+    s.open(Id::Library, 0);
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.sys.media.collection, Collection::Stopped);
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.sys.media.collection, Collection::Looking(214));
+    s.sys.media.collection = Collection::Sorting(3);
+    s.tap(120, 227);
+    assert_eq!(s.sys.media.collection, Collection::Stopped);
+    s.tap(120, 218);
+    assert_eq!(s.sys.media.collection, Collection::Looking(214));
+    // Nothing can be played by then, and the bar says so instead of doing it.
+    s.tap(30, 303);
+    assert_eq!((s.shell.screen(), s.sys.track()), (Id::Library, None));
+    // Again, with a library there: from the menu.
+    s.sys.media.collection = Collection::Ready;
+    s.keys(&[Key::Command('R')]);
+    assert_eq!(s.sys.media.collection, Collection::Looking(214));
+    s.sys.card = false;
+    s.keys(&[Key::Command('R'), Key::Enter]);
+    assert_eq!(s.sys.media.collection, Collection::Looking(214), "there is no card to look at");
+}
+
+/// What the packet's picture of a toast shows cannot be read back, so this
+/// compares with the same screen without one.
+#[test]
+fn the_player_says_what_went_wrong_once() {
+    let mut s = Stage::new();
+    s.sys.media.play();
+    s.open(Id::Music, 0);
+    let before = *s.frame();
+    s.sys.media.trouble = Some((MusicFault::Damaged, "Reeds"));
+    s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+    assert!(*s.frame() != before);
+    assert_eq!(s.sys.media.trouble, None);
+    s.now += 5000;
+    s.settle();
+    assert!(*s.frame() == before);
+}
+
+#[test]
+fn files_and_recordings_are_played() {
+    let mut s = Stage::new();
+    s.open(Id::Recorder, 0);
+    s.keys(&[Key::Command('P')]);
+    assert_eq!((s.shell.screen(), s.sys.track().unwrap().title.as_str()), (Id::Music, "Gate antenna"));
+
+    // Where nothing makes sound, no empty player opens.
+    let mut s = Stage::new();
+    s.sys.modem = true;
+    s.open(Id::Recorder, 0);
+    s.keys(&[Key::Command('P')]);
+    assert_eq!((s.shell.screen(), s.sys.track().is_none()), (Id::Recorder, true));
+}
+
 #[test]
 fn pages_turn_by_key_and_by_side() {
     let mut s = Stage::new();

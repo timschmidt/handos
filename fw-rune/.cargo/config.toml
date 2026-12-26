@@ -5,7 +5,7 @@ target-dir = "../fw/target"
 
 [unstable]
 build-std = ["core", "alloc"]
-build-std-features = ["optimize_for_size"]
+# For the profile in Cargo.toml.
 trim-paths = true
 
 [target.xtensa-esp32s3-none-elf]
@@ -13,4 +13,13 @@ trim-paths = true
 # promised to work. Without the instruction every atomic operation, also in
 # core and alloc, becomes a call to src/atomic.rs. The compiler says that this
 # will not be allowed for ever; tools/check_atomics.py tells when it ends.
-rustflags = ["-C", "link-arg=-nostartfiles", "-C", "link-arg=-Tlink.x", "-C", "target-feature=-s32c1i"]
+#
+# inlinehint-threshold: with opt-level "s" LLVM still copies what is marked
+# `#[inline]` as generously as for speed (325), and nearly all of Rune is. With
+# 75 the image is 0.22 MB smaller. On a PC Rune then takes about 4 % more
+# instructions to compile a program and 6 % more to run it; with opt-level "z"
+# it is 0.5 MB less, but 30 % more instructions.
+rustflags = [
+    "-C", "link-arg=-nostartfiles", "-C", "link-arg=-Tlink.x", "-C", "target-feature=-s32c1i",
+    "-C", "llvm-args=-inlinehint-threshold=75",
+]

@@ -1,14 +1,28 @@
 //! `71-recorder` while it records, `71b-recordings` otherwise.
 
+use super::Id;
 use super::parts::{restore_list, save_list};
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
-use crate::services::{Part, Recording};
+use crate::services::{MusicFault, Part, Recording};
 use crate::strings::span;
 use hand_ui::font::{NUM84, SMALL, SMALL_BOLD, UI};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
     BAR_TOP, Button, CONTENT, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_row, icons, text,
 };
+
+/// Plays a recording, where it can be paused and wound.
+fn play_take(cx: &mut Cx<'_>, i: usize) -> Nav {
+    if !cx.sys.has(Part::Audio) {
+        cx.toast(cx.s.not_yet);
+        return Nav::Stay;
+    }
+    if cx.sys.play_take(i) {
+        return Nav::Go(Id::Music, 0);
+    }
+    cx.toast(cx.s.music_faults[MusicFault::Gone as usize]);
+    Nav::Stay
+}
 
 #[derive(Default)]
 pub struct Recorder {
@@ -107,10 +121,7 @@ impl Screen for Recorder {
         if bar.right(Button::new(s.send).icon(&icons::SHARE)) {
             cx.toast(s.not_yet);
         }
-        if play && !cx.sys.play_take(self.list.sel()) {
-            cx.toast(s.not_yet);
-        }
-        Nav::Stay
+        if play { play_take(cx, self.list.sel()) } else { Nav::Stay }
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
@@ -122,7 +133,7 @@ impl Screen for Recorder {
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         let i = self.list.sel();
         match m {
-            Message::Command(0) if !cx.sys.play_take(i) => cx.toast(cx.s.not_yet),
+            Message::Command(0) => return play_take(cx, i),
             Message::Command(1) if cx.sys.take(i).is_some() => {
                 cx.sys.trash_take(i);
                 cx.toast_undo(cx.s.take_deleted, 0);

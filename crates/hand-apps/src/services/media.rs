@@ -18,14 +18,81 @@ pub struct Track {
     pub at: u32,
     pub length: u32,
     pub paused: bool,
-    pub repeat: bool,
+    pub again: Again,
+}
+
+/// What comes after the last song.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Again {
+    #[default]
+    Off,
+    /// The queue from the start.
+    All,
+    /// The same song, always.
+    One,
+}
+
+/// A list of music. The numbers are rows of the list above it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Shelf {
+    #[default]
+    Albums,
+    Artists,
+    Songs,
+    Playlists,
+    /// The albums of an artist.
+    AlbumsOf(u32),
+    /// The songs of an album, by a number from [`ShelfRow::opens`].
+    SongsOf(u32),
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Album {
-    pub title: Str<48>,
-    pub artist: Str<48>,
-    pub tracks: u16,
+pub struct ShelfRow {
+    pub title: Str<64>,
+    /// Of an album or a song the artist.
+    pub second: Str<48>,
+    /// Songs in it; of a song its seconds; of a playlist 0.
+    pub count: u32,
+    /// The list behind it.
+    pub opens: Option<Shelf>,
+}
+
+/// How far the library is.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Collection {
+    #[default]
+    Ready,
+    NoCard,
+    /// The card is looked through; so many songs were found by now.
+    Looking(u32),
+    /// The lists are put in order. Percent.
+    Sorting(u8),
+    /// Looking was stopped; [`Player::find_music`] goes on.
+    Stopped,
+    /// The library could not be written.
+    Failed,
+}
+
+/// Why something did not play or was not found.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MusicFault {
+    Damaged,
+    /// Not one of the kinds of sound file that can be played.
+    Unknown,
+    /// More than stereo.
+    Channels,
+    /// A sample rate far out of the usual.
+    Rate,
+    /// The file is not there any more.
+    Gone,
+    /// The card gives errors.
+    Card,
+    /// The card is full or protected.
+    NotWritten,
+    /// A list or a folder without anything to play.
+    Empty,
+    /// More folders than are looked into.
+    TooMany,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -34,6 +101,7 @@ pub enum PlayerKey {
     /// Play or pause.
     Toggle,
     Next,
+    /// The next of [`Again`]'s ways.
     Repeat,
     /// Seconds from the start.
     Seek(u32),
@@ -44,9 +112,29 @@ pub trait Player {
     fn player_key(&mut self, k: PlayerKey);
     fn queued(&self, i: usize) -> Option<Str<64>>;
     fn play_queued(&mut self, i: usize);
-    fn albums(&self) -> usize;
-    fn album(&self, i: usize) -> Option<Album>;
-    fn play_album(&mut self, i: usize, shuffle: bool);
+    fn shuffled(&self) -> bool;
+    /// Plays what is left of the queue in any order, or in its own again.
+    fn set_shuffle(&mut self, on: bool);
+    /// The first look at any shelf begins to look for music.
+    fn collection(&self) -> Collection;
+    /// Goes over the card for what has changed, or stops doing so.
+    fn find_music(&mut self, on: bool);
+    /// Rows of a list; `None` while that is not known.
+    fn shelf(&self, s: Shelf) -> Option<usize>;
+    /// `None` also while the row is being read.
+    fn shelf_row(&self, s: Shelf, i: usize) -> Option<ShelfRow>;
+    /// Of the artist or album that such a list was opened from; empty if that
+    /// is not known any more.
+    fn shelf_name(&self, s: Shelf) -> Str<64>;
+    /// Plays a list from row `i` on: songs, or all the songs in what the row
+    /// stands for.
+    fn play_shelf(&mut self, s: Shelf, i: usize, shuffle: bool);
+    /// Plays file `i` of the folder that [`Files`](super::Files) shows, and
+    /// what follows it there. False if it is not on the card.
+    fn play_file(&mut self, i: usize) -> bool;
+    /// What went wrong since this was last asked, and with which file or
+    /// list; the name may be empty.
+    fn music_trouble(&mut self) -> Option<(MusicFault, Str<48>)>;
 }
 
 /// Bars of the level meter, newest last.

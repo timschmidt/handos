@@ -172,6 +172,12 @@ impl<'m> Dictaphone<'m> {
         Some((FOLDER, index, file))
     }
 
+    /// The folder of recording `i`, its index there and its file's name.
+    #[must_use]
+    pub fn place(&self, i: usize) -> Option<(&'static str, u32, Str<48>)> {
+        self.rows.0[self.side].get(..self.len)?.get(i).map(|r| (FOLDER, r.index, r.file))
+    }
+
     /// One short piece of reading the folder: one recording.
     pub async fn step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Work {
         if !self.has_card {
@@ -316,7 +322,7 @@ impl Recorder for Dictaphone<'_> {
     fn take(&self, i: usize) -> Option<Take> {
         self.rows.0[self.side][..self.len].get(i).map(|r| r.shown)
     }
-    /// The player's work, which is not built yet.
+    /// The player's work, by [`Dictaphone::place`].
     fn play_take(&mut self, _: usize) -> bool {
         false
     }

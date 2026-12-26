@@ -89,7 +89,7 @@ pub fn apply(sys: &mut Bare) -> bool {
     sys.battery = Battery { charging: live.charging, ..live.battery.unwrap_or_default() };
     sys.plugged = live.usb;
     sys.knows_time = live.clock.is_some();
-    // There is no time zone yet: UTC.
+    // In UTC. The services add the owner's time zone.
     let minutes = unix().unwrap_or(0).div_euclid(60);
     let now = DateTime::at(Moment { day: minutes.div_euclid(1440) as i32, minute: minutes.rem_euclid(1440) as u16 });
     core::mem::replace(&mut sys.now, now) != now

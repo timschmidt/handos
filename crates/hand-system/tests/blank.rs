@@ -271,6 +271,10 @@ impl Samples {
         for (t, place) in seen {
             let line = plain(t);
             let is_time = !line.contains(char::is_alphabetic) && line.contains(':');
+            // The places of the world are the same for everybody.
+            if place.starts_with("Zone") {
+                continue;
+            }
             let own = is_time && has_times(place) || self.own.contains(line.trim_end_matches('…'));
             if !own && self.lines.contains(&line) || words(&line).any(|w| self.words.contains(w)) {
                 out.push(format!("{place}: {t:?}"));

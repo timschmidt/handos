@@ -16,8 +16,8 @@
 //! | [`folder`] | `Rows` 154 KB | `Folder` 4 KB |
 //! | [`gallery`] | `Roll` 152 KB, `Darkroom` 395 KB | `Gallery` 1 KB |
 //! | [`reader`] | `Desk` 56 KB | `Reader` 1 KB |
-//! | [`rune`] | `Memory` 494 KB, `Desk` 210 KB | |
-//! | [`talk`] | `Letters` 226 KB, `Bag` 144 KB | `Talk` 19 KB |
+//! | [`rune`] | `Memory` 494 KB, `Desk` 213 KB | |
+//! | [`talk`] | `Letters` 231 KB, `Bag` 144 KB | `Talk` 19 KB |
 //! | [`bare`] | | `Bare` 2 KB |
 //!
 //! [`Bare`] is for what no part does yet: it has nothing and says so. The
@@ -51,7 +51,7 @@ pub mod talk;
 mod trip;
 
 pub use bare::Bare;
-pub use joined::Joined;
+pub use joined::{Joined, Music};
 pub use trip::Recorder;
 
 use core::future::Future;

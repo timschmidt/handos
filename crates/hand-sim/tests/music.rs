@@ -1,9 +1,11 @@
 //! The music on the simulator's card, through the screens and the real player.
 
 use hand_apps::Id;
-use hand_apps::services::{Device, Level, Player, PlayerKey};
+use hand_apps::services::{Collection, Device, Files, Level, Part, Player, PlayerKey, Recorder, Shelf};
 use hand_sim::card::Card;
 use hand_sim::machine::{Disk, Real, Sim, start};
+use hand_sim::script;
+use hand_ui::Key;
 
 fn boot(disk: &Disk) -> Sim<Real> {
     let mut s = Sim::new(start(disk.clone(), Vec::new()).unwrap());
@@ -32,12 +34,12 @@ fn an_album_from_the_card() {
     let mut s = boot(&disk);
     assert!(s.stage.sys.track().is_none(), "nothing plays, and nothing is invented");
     // Nobody looked at the music so far; then the card is gone over.
-    until(&mut s, "albums", |s| s.stage.sys.albums() == 1);
-    until(&mut s, "an album", |s| s.stage.sys.album(0).is_some());
-    let a = s.stage.sys.album(0).unwrap();
-    assert_eq!((a.title.as_str(), a.artist.as_str(), a.tracks), ("Pier", "The Simulator", 2));
+    until(&mut s, "albums", |s| s.stage.sys.shelf(Shelf::Albums) == Some(1));
+    until(&mut s, "an album", |s| s.stage.sys.shelf_row(Shelf::Albums, 0).is_some());
+    let a = s.stage.sys.shelf_row(Shelf::Albums, 0).unwrap();
+    assert_eq!((a.title.as_str(), a.second.as_str(), a.count), ("Pier", "The Simulator", 2));
 
-    s.stage.sys.play_album(0, false);
+    s.stage.sys.play_shelf(Shelf::Albums, 0, false);
     until(&mut s, "the first song", |s| title(s) == "Fog Bell");
     s.helpers.jukebox.peak = 0;
     s.wait(2000);
@@ -77,4 +79,98 @@ fn an_album_from_the_card() {
     s.helpers.insert(&mut s.stage.sys, Some(Card::empty())).unwrap();
     s.wait(500);
     assert!(s.stage.sys.track().is_none());
+}
+
+fn play(s: &mut Sim<Real>, script: &str) {
+    script::run(s, script, 1).unwrap();
+}
+
+/// Files and recordings play from their own screens, by keys alone.
+#[test]
+fn files_and_recordings_play_from_their_screens() {
+    let mut s = boot(&Disk::new());
+    play(&mut s, "open files; wait 300");
+    let row = |s: &Sim<Real>, name: &str| {
+        let names: Vec<_> = (0..).map_while(|i| s.stage.sys.file(i)).map(|f| f.name.to_string()).collect();
+        names.iter().position(|n| n.contains(name)).unwrap_or_else(|| panic!("no {name}: {names:?}"))
+    };
+    for name in ["Music", "Pier"] {
+        let i = row(&s, name);
+        s.stage.sys.enter_folder(i);
+        s.wait(300);
+    }
+    // The second of the folder, to which the first belongs.
+    assert_eq!(row(&s, "Low Tide"), 1);
+    play(&mut s, "key down; key enter");
+    assert_eq!(s.stage.shell.screen(), Id::Music);
+    until(&mut s, "the file", |s| title(s) == "Low Tide");
+    let t = s.stage.sys.track().unwrap();
+    assert_eq!((t.place, t.of, t.paused), (2, 2, false));
+
+    // A recording plays alone, and is not taken for music.
+    s.stage.sys.record();
+    s.wait(3000);
+    s.stage.sys.stop_recording();
+    s.wait(300);
+    play(&mut s, "open recorder; wait 300; key enter");
+    assert_eq!(s.stage.shell.screen(), Id::Music);
+    until(&mut s, "the recording", |s| s.stage.sys.track().is_some_and(|t| t.of == 1));
+    let t = s.stage.sys.track().unwrap();
+    assert!(!t.paused && (2..=4).contains(&t.length), "{t:?}");
+
+    // What is inside the device is not music.
+    s.stage.sys.use_card(false);
+    assert!(!s.stage.sys.play_file(0));
+}
+
+#[test]
+fn the_library_is_there_from_the_first_look_on() {
+    let mut s = boot(&Disk::new());
+    assert!(s.stage.sys.has(Part::Music));
+    play(&mut s, "open library");
+    until(&mut s, "the library", |s| s.stage.sys.shelf(Shelf::Albums) == Some(1));
+    // The rows are there while the old files are still being tidied up.
+    until(&mut s, "the end", |s| s.stage.sys.collection() == Collection::Ready);
+    // To the album's songs by its menu, and from the second on.
+    s.wait(300);
+    s.stage.keys(&[Key::Command('O')]);
+    s.wait(300);
+    assert_eq!(s.stage.shell.screen(), Id::Shelf);
+    let songs = s.stage.sys.shelf_row(Shelf::Albums, 0);
+    assert_eq!(songs, None, "the other list is looked at now");
+    s.stage.open(Id::Library, 0);
+    until(&mut s, "the row", |s| s.stage.sys.shelf_row(Shelf::Albums, 0).is_some());
+    let songs = s.stage.sys.shelf_row(Shelf::Albums, 0).unwrap().opens.unwrap();
+    s.stage.keys(&[Key::Command('O')]);
+    until(&mut s, "the songs", |s| s.stage.sys.shelf_row(songs, 1).is_some());
+    assert_eq!(s.stage.sys.shelf_name(songs).as_str(), "Pier");
+    s.stage.keys(&[Key::Down, Key::Enter]);
+    assert_eq!(s.stage.shell.screen(), Id::Music);
+    until(&mut s, "the second song", |s| title(s) == "Low Tide");
+
+    // Without a card there is no player, and nothing to look for.
+    s.helpers.eject(&mut s.stage.sys);
+    s.wait(200);
+    assert!(!s.stage.sys.has(Part::Music));
+    assert_eq!(s.stage.sys.collection(), Collection::NoCard);
+}
+
+/// The settings are there before the player: it must hear of the volume too.
+#[test]
+fn the_volume_is_there_after_a_restart() {
+    let disk = Disk::new();
+    let mut s = boot(&disk);
+    s.stage.sys.set_level(Level::Volume, 0);
+    s.stage.sys.keep();
+    let mut s = boot(&disk);
+    assert_eq!(s.stage.sys.level(Level::Volume), 0);
+    play(&mut s, "open files");
+    s.stage.sys.find_music(true);
+    until(&mut s, "albums", |s| s.stage.sys.shelf(Shelf::Albums) == Some(1));
+    s.stage.sys.play_shelf(Shelf::Albums, 0, false);
+    until(&mut s, "a song", |s| s.stage.sys.track().is_some_and(|t| t.at > 0));
+    assert_eq!(s.helpers.jukebox.peak, 0);
+    s.stage.sys.set_level(Level::Volume, 60);
+    s.wait(1000);
+    assert!(s.helpers.jukebox.peak > 0);
 }

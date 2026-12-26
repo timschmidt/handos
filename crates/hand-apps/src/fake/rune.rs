@@ -221,6 +221,13 @@ impl Rune {
         );
     }
 
+    /// What has come is a newer edition of an app that is here.
+    pub fn is_newer(&mut self, id: u32) {
+        if let Some(p) = &mut self.parcel {
+            p.former = Some(Former { id, proven: true });
+        }
+    }
+
     /// The owner was not asked anything yet.
     pub fn forget_answers(&mut self) {
         for a in self.list.iter_mut().flatten().flat_map(|p| p.access.iter_mut().flatten()) {
@@ -963,6 +970,15 @@ impl Far {
     }
 }
 
+impl Desk {
+    /// The running app changes by itself, as by a timer: its first row goes.
+    pub fn first_row_goes(&mut self) {
+        if let Some(Far { mind, .. }) = &mut self.far {
+            mind.event(Act::RowMenu(0, 0, 0));
+        }
+    }
+}
+
 impl Mind {
     fn send(&self, kind: u16, f: impl FnOnce(&mut Writer<'_>)) {
         let mut buf = [0; 1536];
@@ -1032,6 +1048,8 @@ impl Mind {
         if wrong {
             return self.end(false);
         }
+        // Its data is from before the text asked for this.
+        let misses = line("h.before");
         let script = self.app == App::Week;
         let mut buf = [0; 64];
         let mut w = Writer::new(&mut buf);
@@ -1050,6 +1068,12 @@ impl Mind {
                 self.send(from_rune::PRINT, |w| _ = w.u32(n).text(s));
             }
             return self.end(true);
+        }
+        if let Some(line) = misses {
+            let (text, trace) = ("Missing index by static string slot `10`", "called from line 11\n");
+            let trouble = Trouble::Fault;
+            self.problem(&Problem { trouble, line, column: 14, length: 8, text, trace, ..Problem::default() });
+            return self.end(false);
         }
         self.page();
         if self.app == App::Places {

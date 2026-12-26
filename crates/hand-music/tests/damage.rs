@@ -66,7 +66,7 @@ fn a_damaged_song_and_a_good_one() {
         let name = format!("/1.{end}");
         let disk = shared(card_with(&[(&name, &bad), ("/2.wav", &good)]));
         with_rig(&disk, &std::rc::Rc::new(Card::default()), |rig| {
-            rig.music.play_file(&name, false);
+            rig.music.play_path(&name, false);
             rig.run_ms(100);
             // Not into the good one, whose end is waited for.
             let seek = r.below(3) == 0 && rig.track().title.as_str() == "1" && !rig.track().paused;
@@ -159,7 +159,7 @@ fn damage_in_what_the_music_keeps() {
             rig.music.set_scan(true);
             rig.run_ms(50);
             rig.until(60_000, |r| r.music.scan() == hand_music::Scan::Idle);
-            rig.music.play_file("/Music/05.wav", true);
+            rig.music.play_path("/Music/05.wav", true);
             rig.until(500, |r| r.track().title.as_str() == "05" && !r.track().paused);
             rig.until(500, |r| !r.sound().is_empty());
             assert!(rig.steps < 40_000, "turn {turn}: {} steps", rig.steps);

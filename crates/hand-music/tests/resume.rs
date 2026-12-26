@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use hand_apps::services::{Player, PlayerKey};
+use hand_apps::services::{Again, Player, PlayerKey};
 use hand_fs::host::SparseDisk;
 
 const RATE: u32 = 16_000;
@@ -22,7 +22,7 @@ fn it_goes_on_where_it_was() {
     let (disk, songs) = card();
     let disk = shared(disk);
     with_rig(&disk, &Card::slow(), |rig| {
-        rig.music.play_file("/Music/1.wav", false);
+        rig.music.play_path("/Music/1.wav", false);
         rig.run_ms(300);
         rig.music.player_key(PlayerKey::Next);
         rig.run_ms(300);
@@ -35,7 +35,7 @@ fn it_goes_on_where_it_was() {
         rig.run_ms(300);
         let t = rig.track();
         assert_eq!((t.title.as_str(), t.place, t.of, t.length), ("2", 3, 5, 100));
-        assert!(t.paused && t.repeat && (41..=42).contains(&t.at), "{}", t.at);
+        assert!(t.paused && t.again == Again::All && (41..=42).contains(&t.at), "{}", t.at);
         assert!(rig.sound().is_empty());
         assert_eq!(rig.music.take_trouble(), None);
         rig.music.player_key(PlayerKey::Toggle);
@@ -55,7 +55,7 @@ fn the_power_goes_in_any_write() {
     let (disk, _) = card();
     let first = shared(disk);
     with_rig(&first, &Card::slow(), |rig| {
-        rig.music.play_file("/Music/1.wav", false);
+        rig.music.play_path("/Music/1.wav", false);
         rig.run_ms(500);
         hand_fs::host::block_on(rig.reader.keep(&mut rig.volume));
     });
@@ -97,7 +97,7 @@ fn the_power_goes_in_any_write() {
                 rig.run_ms(500);
                 assert!(!rig.track().paused && !rig.sound().is_empty(), "after {cut} sectors");
             }
-            rig.music.play_file("/Music/0.wav", false);
+            rig.music.play_path("/Music/0.wav", false);
             rig.run_ms(400);
             assert_eq!(rig.track().title.as_str(), "0");
         });
@@ -112,7 +112,7 @@ fn another_file_is_in_its_place() {
     let (disk, _) = card();
     let disk = shared(disk);
     with_rig(&disk, &Card::slow(), |rig| {
-        rig.music.play_file("/Music/1.wav", false);
+        rig.music.play_path("/Music/1.wav", false);
         rig.run_ms(500);
         hand_fs::host::block_on(rig.reader.keep(&mut rig.volume));
     });
@@ -142,7 +142,7 @@ fn a_card_that_takes_no_writes() {
     let disk = shared(disk);
     let card = Card::slow();
     with_opts(&disk, &card, true, |rig| {
-        rig.music.play_file("/Music/1.wav", false);
+        rig.music.play_path("/Music/1.wav", false);
         rig.run_ms(3000);
         assert!(rig.sound() == songs[1][..rig.sound().len()]);
         rig.music.set_scan(true);
@@ -157,7 +157,7 @@ fn the_card_is_taken_out_and_put_back() {
     let (disk, songs) = card();
     let disk = shared(disk);
     with_rig(&disk, &Card::slow(), |rig| {
-        rig.music.play_file("/Music/1.wav", false);
+        rig.music.play_path("/Music/1.wav", false);
         rig.run_ms(2000);
         rig.reader.set_card(false);
         let before = rig.heard[1].1.len();

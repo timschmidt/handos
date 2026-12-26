@@ -195,6 +195,13 @@ pub fn pace() -> Option<u32> {
 static WAY: Mutex<Cs, Cell<Option<(Point, Instant)>>> = Mutex::new(Cell::new(None));
 static PACE: AtomicU32 = AtomicU32::new(0);
 
+/// `Floating` stands for the time zone that the owner chose.
+fn tell_time(sys: &mut System, now: Instant) {
+    let utc = live::unix();
+    sys.set_time(utc.unwrap_or(0), Zone::Floating, now.as_millis());
+    crate::rune::set_ahead(utc.map_or(0, |t| sys.local(t) - t));
+}
+
 fn follow(finger: Option<Point>, at: Instant) {
     let before = WAY.lock(|w| w.replace(finger.map(|p| (p, at))));
     let pace = match (finger, before) {
@@ -324,7 +331,7 @@ pub async fn run() {
         dog::interface(true);
         laps.end(Part::Wait);
         let start = Instant::now();
-        sys.set_time(live::unix().unwrap_or(0), Zone::Floating, start.as_millis());
+        tell_time(sys, start);
         if event.is_some() {
             touched = start;
         }
@@ -547,7 +554,7 @@ async fn restart(shell: &mut Shell, sys: &mut System, how: How, now: u64) {
     // Erasing needs no keys.
     let start = Instant::now();
     while sys.organiser.has_remains() && start.elapsed() < ERASING {
-        sys.set_time(live::unix().unwrap_or(0), Zone::Floating, Instant::now().as_millis());
+        tell_time(sys, Instant::now());
         if apart(|| sys.work()) == Work::Idle {
             break;
         }

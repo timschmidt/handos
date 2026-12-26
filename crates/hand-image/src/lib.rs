@@ -167,7 +167,7 @@ pub enum Unsupported {
     Layout,
     /// A header unit is larger than [`MAX_PEEK`].
     HeaderTooLarge,
-    /// Width or height 0 or above [`MAX_DIM`].
+    /// Width or height 0 or above [`MAX_DIM`], or a run-length coded BMP with more than 32 megapixels.
     Dimensions,
     /// BMP compression other than none, RLE4/8, bit fields.
     Compression,

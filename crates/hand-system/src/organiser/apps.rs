@@ -10,6 +10,7 @@ use hand_pim::record::{self, Kind};
 use hand_pim::store::{Class, Env as _, Error, Room};
 use hand_pim::text::Query;
 use hand_pim::time::{Local, MAX_DAY, MIN_DAY};
+use hand_pim::zone::ZoneRule;
 use hand_rune_abi::host::{Kind as Sort, Pick, Record as Entry, Sentence};
 use hand_ui::Str;
 use zeroize::Zeroize;
@@ -516,6 +517,11 @@ impl<F: NorFlash> Organiser<'_, F> {
     pub(crate) fn utc_at(&self, local: i64) -> Result<i64, Sentence> {
         let here = &self.0.borrow().here;
         Ok(here.to_utc(local_at(local)?))
+    }
+
+    /// The rule of the owner's zone.
+    pub(crate) fn here(&self) -> ZoneRule {
+        self.0.borrow().here
     }
 
     /// The owner's clock at a time.

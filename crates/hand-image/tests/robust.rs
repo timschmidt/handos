@@ -92,3 +92,28 @@ fn hostile_headers() {
         assert!(t.elapsed().as_secs() < 5);
     }
 }
+
+/// 730 bytes of a run-length coded BMP claimed nearly a thousand megapixels, and each was worked through as white.
+#[test]
+fn regress_few_bytes_many_pixels() {
+    let bmp = |w: u32, h: u32, bits: u8, coding: u8| {
+        let mut b = vec![0; 14 + 40 + 1024];
+        b[..2].copy_from_slice(b"BM");
+        b[10..14].copy_from_slice(&(14u32 + 40 + 1024).to_le_bytes());
+        b[14] = 40;
+        b[18..22].copy_from_slice(&w.to_le_bytes());
+        b[22..26].copy_from_slice(&h.to_le_bytes());
+        (b[26], b[28], b[30]) = (1, bits, coding);
+        // The end of the picture, at once.
+        b.extend([0, 1]);
+        decode(&b, 200 * 1024, &mut Capture::default(), Feed::All).result
+    };
+    let too_many = Err(Error::Unsupported(hand_image::Unsupported::Dimensions));
+    for (bits, coding) in [(8, 1), (4, 2)] {
+        assert_eq!(bmp(29_957, 32_512, bits, coding), too_many);
+        assert_eq!(bmp(8192, 4097, bits, coding), too_many);
+        assert_eq!(bmp(800, 600, bits, coding), Ok(()));
+    }
+    // Without compression a large picture is only as large as its file.
+    assert_eq!(bmp(8192, 4097, 8, 0), Err(Error::Truncated));
+}

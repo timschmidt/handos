@@ -40,6 +40,8 @@ hand-ssh = { path = "../hand-ssh" }
 hand-vault = { path = "../hand-vault" }
 embedded-storage-async = "0.4.1"
 embassy-sync = "0.8"
+# The player is shared as on the device, between tasks of several threads.
+critical-section = { version = "1.2", features = ["std"] }
 # The PC's clock drives its time limits.
 embassy-time = { version = "0.5", features = ["generic-queue-64", "std"] }
 embedded-nal-async = "0.9"

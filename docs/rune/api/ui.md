@@ -33,6 +33,8 @@ What [ui::page](ui::page) gives, and what `view` must give back. Its functions a
 ## ui::Page::button(text: String, call: fn(s)) -> Page
 A button in the command bar at the bottom, three at most. The first one is also pressed by Enter if nothing else wants that key.
 
+The buttons also stand in the menu, with a letter for the keyboard. You need not add them there. If the menu has more than six lines, the first buttons are left out of it.
+
 ```rune
 pub fn start() {
     #{ on: false }

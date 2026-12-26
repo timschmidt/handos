@@ -19,6 +19,8 @@ pub struct Comms {
     channels: [Option<Channel>; 3],
     pub call: Option<Call>,
     pub traced: Option<usize>,
+    /// The node of this row has only been heard, and its owner is not known.
+    pub stranger: Option<usize>,
 }
 
 const fn at(day: i32, h: u16, m: u16) -> Moment {
@@ -102,7 +104,7 @@ impl Comms {
             ch(1, "Ridge group", false, 4, at(24, 10, 39), 1, 0),
             ch(2, "Harbour watch", false, 11, at(22, 21, 0), 0, 0),
         ];
-        Self { threads, channels, call: None, traced: None }
+        Self { threads, channels, call: None, traced: None, stranger: None }
     }
 
     /// A call of some minutes.
@@ -113,15 +115,24 @@ impl Comms {
 
     /// Adds a message of our own at the end of a conversation.
     pub fn say(&mut self, chat: u32, text: &str, at: Moment, delivery: Delivery) {
-        let Some(t) = self.threads.get_mut(chat as usize) else { return };
+        self.add(chat, line(text, at, None, None, Some(delivery)));
+    }
+
+    /// The same with one from the other side that was long on its way.
+    pub fn hear(&mut self, chat: u32, text: &str, at: Moment, sent: SentTime) {
+        self.add(chat, line(text, at, Some(3), None, None).map(|l| Line { sent: Some(sent), ..l }));
+    }
+
+    fn add(&mut self, chat: u32, new: Option<Line>) {
+        let (Some(t), Some(new)) = (self.threads.get_mut(chat as usize), new) else { return };
         if t.lines[LINES - 1].is_some() {
             t.lines.copy_within(1.., 0);
             t.lines[LINES - 1] = None;
         }
         if let Some(slot) = t.lines.iter_mut().find(|l| l.is_none()) {
-            *slot = line(text, at, None, None, Some(delivery));
+            *slot = Some(new);
         }
-        (t.chat.text, t.chat.at, t.chat.mine) = (text.into(), at, true);
+        (t.chat.text, t.chat.at, t.chat.mine) = (new.text.as_str().into(), new.at, new.delivery.is_some());
     }
 }
 
@@ -184,7 +195,8 @@ impl MeshNet for Fake {
     fn node(&self, i: usize) -> Option<Node> {
         let (name, kind, metres, bearing, heard, bars, chat) = *NODES.get(i)?;
         let away = if metres > 0 { Away::At(metres, bearing) } else { Away::Untold };
-        Some(Node { id: i as u32, stranger: false, name: name.into(), kind, away, heard, bars, chat })
+        let stranger = self.comms.stranger == Some(i);
+        Some(Node { id: i as u32, stranger, name: name.into(), kind, away, heard, bars, chat })
     }
     fn channels(&self) -> usize {
         self.comms.channels.iter().flatten().count()

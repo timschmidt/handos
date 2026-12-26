@@ -2,11 +2,13 @@
 //! [`Bare`] for the rest and nothing invented anywhere.
 #![allow(dead_code, reason = "each test uses a part of it")]
 
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embedded_storage_async::nor_flash::{ErrorType, NorFlash, ReadNorFlash};
 use hand_apps::Notice;
 use hand_apps::scenes::Stage;
-use hand_apps::services::{DateTime, Moment};
+use hand_apps::services::{DateTime, Moment, Pref, Settings as _};
 use hand_apps::strings::EN;
+use hand_apps::zones;
 use hand_pim::zone::Zone;
 use hand_sim::flash::{Failed, Flash};
 use hand_system::bare::Rest;
@@ -16,6 +18,7 @@ use hand_system::{dictaphone, folder, gallery, keeper, kept, map, reader, remote
 use hand_vault::kdf::Cost;
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::atomic::AtomicU32;
 
 /// What was done to the flash.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -110,6 +113,15 @@ fn keep<T: Send + 'static>(make: impl FnOnce() -> T + Send + 'static) -> &'stati
     Box::leak(make.unwrap().join().unwrap())
 }
 
+type Player = hand_music::Deck<'static, CriticalSectionRawMutex>;
+
+/// A player that no decoder and no converter works for.
+pub fn player() -> &'static Player {
+    let stream = vec![0; hand_music::STREAM].leak();
+    let frames = (0..hand_music::FRAMES).map(|_| AtomicU32::new(0)).collect::<Vec<_>>().leak();
+    Box::leak(Box::new(Player::new(hand_music::Memory { stream, frames })))
+}
+
 /// Of comparing a code, so that a test can do it often.
 const COST: Cost = Cost { kib: 64, passes: 1 };
 
@@ -144,6 +156,7 @@ pub fn build<R: Rest>(p: &Parts, rest: R) -> Joined<'static, Metered, R> {
         reader::Reader::new(keep(reader::Desk::new)),
         gallery::Gallery::new(keep(gallery::Roll::new)),
         dictaphone::Dictaphone::new(keep(dictaphone::Takes::new), EN.recording),
+        player().music(),
         keep(|| rune::Desk::new(memory)).as_mut().unwrap(),
         rest,
         &EN,
@@ -167,8 +180,21 @@ pub struct Unit {
 }
 
 impl Unit {
+    /// With an owner who does not want to be asked for the time zone: UTC.
     pub fn start(p: &Parts, clock: Option<i64>) -> Self {
         let mut sys = build(p, Bare::new(&EN, VERSION));
+        if zones::is_open(sys.pref(Pref::Zone)) {
+            sys.rest.set_pref(Pref::Zone, zones::NONE);
+        }
+        Self::with(sys, p, clock)
+    }
+
+    /// As it leaves the factory.
+    pub fn new_one(p: &Parts, clock: Option<i64>) -> Self {
+        Self::with(build(p, Bare::new(&EN, VERSION)), p, clock)
+    }
+
+    fn with(mut sys: System, p: &Parts, clock: Option<i64>) -> Self {
         set_time(&mut sys, clock, 0);
         sys.rest.started = 100;
         let mut d = Self { stage: Stage::with(sys), traffic: p.traffic.clone(), clock, steps: Vec::new() };

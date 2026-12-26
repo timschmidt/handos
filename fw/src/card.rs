@@ -266,6 +266,9 @@ unsafe impl Send for Outcome {}
 /// it is not newer.
 pub static UPDATE: Signal<Cs, (heapless::String<96>, Option<u32>)> = Signal::new();
 
+/// From the start, for [`desk`].
+pub static PAINTER: Signal<Cs, &'static mut map::Painter> = Signal::new();
+
 static ERRAND: Signal<Cs, Errand> = Signal::new();
 static RESULT: Signal<Cs, Outcome> = Signal::new();
 static SEEN: Signal<Cs, ()> = Signal::new();
@@ -286,7 +289,7 @@ pub async fn desk() {
     let data = memory::place(|| [[0; SECTOR]; PIECE]);
     SLIP.lock(|s| s.borrow_mut().data = Some(data));
     let cache: *mut [CacheSlot; CACHE] = memory::place(|| [CacheSlot::EMPTY; CACHE]);
-    let painter = memory::place(map::Painter::new);
+    let mut painter = None;
     let maps = memory::place(map::Files::new);
     let entry = memory::place(DirEntry::new);
     let room = memory::place(|| update::Room::NEW);
@@ -323,6 +326,10 @@ pub async fn desk() {
                 tell(Outcome::Card(there)).await;
             }
             Either3::Second(Errand::Look(delete)) => {
+                let painter = match &mut painter {
+                    Some(p) => p,
+                    none => none.insert(PAINTER.wait().await),
+                };
                 let mut files = FILES.lock().await;
                 let mut found = map::Catalog::default();
                 if let Some(card) = &mut *files {
@@ -337,6 +344,10 @@ pub async fn desk() {
                 tell(Outcome::Maps(unsafe { &*core::ptr::from_ref(&found) })).await;
             }
             Either3::Second(Errand::Map(job)) => {
+                let painter = match &mut painter {
+                    Some(p) => p,
+                    none => none.insert(PAINTER.wait().await),
+                };
                 let mut files = FILES.lock().await;
                 let done = match &mut *files {
                     Some(card) => Some(painter.run(&mut maps.on(card), job).await),

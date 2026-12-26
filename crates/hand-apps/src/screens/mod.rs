@@ -38,6 +38,7 @@ mod terminal;
 mod trash;
 mod usb;
 mod vault;
+pub(crate) mod zone;
 
 pub use maps::ForRune as MapForRune;
 
@@ -98,6 +99,8 @@ screens! {
     Settings: settings::Settings,
     /// Argument: the page, as its place in `Strings::pages`.
     SettingsPage: settings::SettingsPage,
+    /// Argument: 1 if it asks by itself.
+    Zone: zone::Zone,
     Radios: radios::Radios,
     Wifi: radios::Wifi,
     /// Sheet: the password. Argument: the network's index.
@@ -143,6 +146,8 @@ screens! {
     Sensors: sensors::Sensors,
     Music: music::Music,
     Library: music::Library,
+    /// Argument: an artist or an album, see there.
+    Shelf: music::Shelves,
     Queue: music::Queue,
     Trash: trash::Trash,
     Recorder: recorder::Recorder,

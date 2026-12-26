@@ -19,10 +19,10 @@
 //! out.
 
 use embassy_sync::blocking_mutex::raw::RawMutex;
-use hand_fs::{BlockDevice, DateTime, DirEntry, Error, File, Locator, Volume};
+use hand_fs::{BlockDevice, DirEntry, Error, File, Locator, Volume};
 use hand_index::card::Handles;
 use hand_library::card::TagState;
-use hand_library::{Library, Suspended};
+use hand_library::{FindStep, Library, Suspended};
 use hand_player::queue::{Edit, edit};
 use hand_player::{Action, Actions, Command, Config, Event, Player, State, TrackRef, image};
 use hand_stream::ByteSource;
@@ -117,6 +117,10 @@ pub struct Reader<'d, M: RawMutex> {
     lost: bool,
     /// The song whose names were looked up.
     pub(crate) named: u32,
+    /// The song that is being looked up in the library.
+    pub(crate) search: Option<(Locator, FindStep)>,
+    /// Going over the card is done, but for closing its files.
+    pub(crate) ending: bool,
     pub(crate) fill: Option<Fill>,
     pub(crate) entry: DirEntry,
     pub(crate) library: Option<Library>,
@@ -125,8 +129,6 @@ pub struct Reader<'d, M: RawMutex> {
     pub(crate) scan_handles: Handles,
     pub(crate) scan_tags: TagState,
     pub(crate) scanned: bool,
-    /// The time as the library notes it; 0 if unknown.
-    pub(crate) stamp: u32,
     /// For what is left to chance.
     pub(crate) chance: u32,
     pub(crate) lists: crate::lists::Lists,
@@ -155,6 +157,8 @@ impl<'d, M: RawMutex> Reader<'d, M> {
             asked: false,
             lost: false,
             named: 0,
+            search: None,
+            ending: false,
             fill: None,
             entry: DirEntry::new(),
             library: None,
@@ -163,7 +167,6 @@ impl<'d, M: RawMutex> Reader<'d, M> {
             scan_handles: Handles::new(),
             scan_tags: TagState::new(),
             scanned: false,
-            stamp: 0,
             chance: 0,
             lists: crate::lists::Lists::new(),
             rows_of: (0, None),
@@ -183,18 +186,14 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         self.player = Player::new(Config::default(), &mut self.keep.image.load(&[]));
         (self.now, self.ahead, self.want_ahead, self.fill) = (None, None, None, None);
         (self.len, self.queue, self.asked, self.lost, self.named) = (0, 0, false, false, 0);
-        (self.library, self.scan, self.scanned) = (None, None, false);
+        (self.library, self.search) = (None, None);
+        (self.scan, self.scanned, self.ending) = (None, false, false);
         (self.handles, self.scan_handles, self.scan_tags) = (Handles::new(), Handles::new(), TagState::new());
         self.lists = crate::lists::Lists::new();
         (self.there, self.ms) = (there, None);
         // Who looks at the library now, asks again.
         self.deck.with(|f| f.clear(there));
         self.deck.card_wake.signal(());
-    }
-
-    /// The time, for which songs count as the latest.
-    pub fn set_time(&mut self, t: DateTime) {
-        self.stamp = hand_index::mtime_of(&t);
     }
 
     /// Ready when something wants a [`step`](Self::step).

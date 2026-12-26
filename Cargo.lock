@@ -1003,6 +1003,7 @@ version = "0.1.0"
 dependencies = [
  "hand-edit",
  "hand-map",
+ "hand-pim",
  "hand-reference",
  "hand-rune-abi",
  "hand-term",
@@ -1267,6 +1268,7 @@ dependencies = [
 name = "hand-sim"
 version = "0.1.0"
 dependencies = [
+ "critical-section",
  "embassy-sync",
  "embassy-time",
  "embedded-io-adapters",
@@ -1370,6 +1372,7 @@ dependencies = [
  "hand-image",
  "hand-map",
  "hand-meshcore",
+ "hand-music",
  "hand-net",
  "hand-otp",
  "hand-pim",

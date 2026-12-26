@@ -574,6 +574,8 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
             (s.zone, s.here) = (zone, zone.rule(&ZoneRule::UTC));
             s.spans.iter_mut().for_each(|s| s.epoch = None);
             s.next = None;
+            // What the change has put into the past does not ring now.
+            s.rung = now;
         }
     }
 

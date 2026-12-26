@@ -292,6 +292,7 @@ impl Device for Fake {
         match p {
             Part::Modem => self.modem,
             Part::Audio => !self.modem,
+            Part::Music => !self.modem && self.card,
             Part::ScreenLight => true,
             Part::Card => self.card,
         }

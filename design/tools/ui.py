@@ -1,7 +1,7 @@
 """HandOS widgets, drawn from the tokens. Each function is the reference
 drawing of one component in README.md section 6."""
 import icons as I
-from px import B, BAR, BOT, Canvas, F, H, ROW, ROWC, T, TITLE, TOP, W, Wh, fit
+from px import B, BAR, BOT, Canvas, F, H, ROW, ROWC, T, TITLE, TOP, W, Wh, fit, wrap
 
 CLOCK = "10:41"
 
@@ -41,10 +41,12 @@ def status_row(c, right, y, icons=STATE, pct=72, charging=False, clock=CLOCK, in
     return x
 
 
-def title(c, name, icons=STATE, back=False, **kw):
-    """Tab on the left, 2 px rule, status on the right."""
+def title(c, name, icons=STATE, back=False, mark=None, **kw):
+    """Tab on the left, 2 px rule, status on the right. The mark is an icon
+    before the name: a person for an app from someone else."""
     left = status_row(c, W - 4, 5, icons, **kw)
-    extra = 16 + (12 if back else 0)
+    before = 20 if mark else 0
+    extra = 16 + (12 if back else 0) + before
     name = fit(name, "uib", left - 6 - extra)
     tw = F["uib"].width(name) + extra
     c.rrect(0, 0, tw, TITLE, T["layout"]["radius_tab"])
@@ -53,7 +55,10 @@ def title(c, name, icons=STATE, back=False, **kw):
     c.rect(0, TITLE - 2, W, 2)
     if back:
         c.line([(9, 5), (5, 9), (9, 13)], 2, Wh)
-    c.text(8 + (8 if back else 0), 5, name, "uib", Wh)
+    x = 8 + (8 if back else 0)
+    if mark:
+        c.icon(act(mark), x - 2, (TITLE - 16) // 2, Wh)
+    c.text(x + before, 5, name, "uib", Wh)
 
 
 def button(c, x, y, w, label=None, icon=None, on=False, h=26, default=False, disabled=False):
@@ -299,6 +304,16 @@ def keycap(c, x, y, k, ink=B):
 
 
 def toast(c, s, y=BOT - 32):
+    if F["uib"].width(s) > W - 24:
+        # More than a line: up to four, each centred.
+        lines = wrap(s, "uib", W - 32)[:4]
+        w, h = max(F["uib"].width(ln) for ln in lines) + 24, 9 + 15 * len(lines)
+        x, y = (W - w) // 2, y + 24 - h
+        c.rrect(x - 2, y - 2, w + 4, h + 4, 8, Wh)
+        c.rrect(x, y, w, h, 6)
+        for i, ln in enumerate(lines):
+            c.text(W // 2, y + 8 + 15 * i, ln, "uib", Wh, "c")
+        return
     w = F["uib"].width(s) + 24
     x = (W - w) // 2
     c.rrect(x - 2, y - 2, w + 4, 28, 8, Wh)

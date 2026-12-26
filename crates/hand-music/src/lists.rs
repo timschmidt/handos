@@ -9,7 +9,7 @@
 //! with the letter of a drive, in UTF-8 or Latin-1.
 
 use embassy_sync::blocking_mutex::raw::RawMutex;
-use hand_fs::{BlockDevice, DirCursor, File, Locator, Volume};
+use hand_fs::{BlockDevice, DirCursor, DirEntry, Error, File, Locator, Volume};
 use hand_library::{List, SampleStep};
 use hand_player::TrackRef;
 use hand_player::queue::is_audio;
@@ -128,6 +128,19 @@ impl Batch {
     }
 }
 
+/// Reads the entry at this place of a folder. False if another file is there.
+async fn find<D: BlockDevice>(
+    card: &mut Volume<'_, D>,
+    folder: &str,
+    index: u32,
+    name: &str,
+    entry: &mut DirEntry,
+) -> Result<bool, Error<D::Error>> {
+    let mut at = card.open_dir(if folder.is_empty() { "/" } else { folder }).await?;
+    card.seek_dir(&mut at, index).await?;
+    Ok(card.read_dir(&mut at, entry).await? && entry.index() == index && entry.name().starts_with(name))
+}
+
 impl<M: RawMutex> Reader<'_, M> {
     fn random(&self, below: u32) -> u32 {
         ((u64::from(self.chance) * u64::from(below)) >> 32) as u32
@@ -186,13 +199,21 @@ impl<M: RawMutex> Reader<'_, M> {
     }
 
     pub(crate) async fn fill_file<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, alone: bool) {
-        let path = self.deck.with(|f| f.path);
+        let (path, place) = self.deck.with(|f| (f.path, f.entry));
         let e = &mut self.entry;
-        if card.stat(&path, e).await.is_err() || e.is_dir() {
-            return self.complain(Complaint::Gone, &path);
+        let there = match &place {
+            None => card.stat(&path, e).await.is_ok(),
+            Some((index, name)) => find(card, &path, *index, name, e).await.unwrap_or(false),
+        };
+        if !there || e.is_dir() {
+            return self.complain(Complaint::Gone, place.as_ref().map_or(&path, |p| &p.1));
         }
         let first = e.locator();
-        let folder = path.rsplit_once('/').map_or("/", |(f, _)| if f.is_empty() { "/" } else { f });
+        let folder = match place {
+            None => path.rsplit_once('/').map_or("", |(f, _)| f),
+            Some(_) => &path,
+        };
+        let folder = if folder.is_empty() { "/" } else { folder };
         if !alone && let Ok(at) = card.open_dir(folder).await {
             self.fill_with(Source::Folder { at, first }, 0, false);
         } else {
@@ -277,12 +298,14 @@ impl<M: RawMutex> Reader<'_, M> {
         let Some(at) = &mut lists.walk else {
             lists.walk = card.open_dir(folder).await.ok();
             lists.folder += usize::from(lists.walk.is_none());
+            self.deck.with(|f| f.lists_known = lists.folder == FOLDERS.len());
             return true;
         };
         for _ in 0..ENTRIES {
             let e = &mut self.entry;
             if lists.n == LISTS || !matches!(card.read_dir(at, e).await, Ok(true)) {
                 (lists.walk, lists.folder) = (None, lists.folder + 1);
+                self.deck.with(|f| f.lists_known = lists.folder == FOLDERS.len());
                 break;
             }
             let Some((name, kind)) = e.name().rsplit_once('.') else { continue };

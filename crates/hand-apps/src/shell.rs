@@ -17,9 +17,11 @@
 
 use crate::screen::{Cx, Entry, Message, Nav, Notice, Question, Recent, Resume, Stack, Wishes};
 use crate::screens::pin::what;
+use crate::screens::zone::FIRST_TIME;
 use crate::screens::{AppScreen, Id, launcher};
 use crate::services::{Flag, Lock, LockStyle, Part, Pref, Radio, System};
 use crate::strings::{EN, Strings, figures};
+use crate::zones;
 use hand_ui::tokens::{motion, screen};
 use hand_ui::{
     BANNER_H, Banner, Button, Canvas, Dialog, Done, Gesture, Input, Key, Keyboard, Menu, MenuEvent, Point, Press,
@@ -518,6 +520,7 @@ impl Shell {
         // A program may have ended with this as its last word.
         self.hear_programs(sys, now);
         self.message(sys, Message::Notice(n), now);
+        self.ask_zone(sys, now);
     }
 
     /// What the keyboard should produce for whatever has the focus.
@@ -984,6 +987,19 @@ impl Shell {
         }
         self.dirty = true;
         self.grant(sys, now);
+        self.ask_zone(sys, now);
+    }
+
+    /// Asks once for the time zone, at Home, as soon as the clock is right.
+    fn ask_zone(&mut self, sys: &mut dyn System, now: u64) {
+        if self.top.id == Id::Launcher
+            && self.is_clear()
+            && sys.knows_time()
+            && zones::is_open(sys.pref(Pref::Zone))
+            && !self.is_barred(sys, Id::Zone, 0)
+        {
+            self.go(sys, Id::Zone, FIRST_TIME, now);
+        }
     }
 
     // -- drawing --------------------------------------------------------------

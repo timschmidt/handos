@@ -21,6 +21,7 @@ pub mod services;
 pub mod shell;
 pub mod strings;
 pub mod workshop;
+pub mod zones;
 
 pub use screen::{Cx, Message, Nav, Notice, Question, Resume, Screen};
 pub use screens::launcher::{by_name as app_by_name, is_our_name};

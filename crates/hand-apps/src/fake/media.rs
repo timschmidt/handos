@@ -16,6 +16,9 @@ pub struct Media {
     bookmarks: [Option<i32>; 4],
     trashed: Option<usize>,
     take_gone: Option<usize>,
+    pub collection: Collection,
+    pub trouble: Option<(MusicFault, &'static str)>,
+    shuffled: bool,
 }
 
 const ALBUMS: [(&str, &str, u16); 5] = [
@@ -38,6 +41,12 @@ const SONGS: [&str; 11] = [
     "Ferry Song",
     "Home by Ten",
 ];
+/// Their lengths in seconds.
+const LENGTHS: [u32; 11] = [192, 178, 255, 302, 217, 281, 140, 368, 229, 185, 266];
+/// The songs by name, as the library sorts them.
+const BY_NAME: [usize; 11] = [8, 9, 0, 6, 10, 5, 3, 7, 1, 4, 2];
+const ARTISTS: [(&str, u32); 4] = [("Ida Holm", 9), ("The Paper Lanterns", 23), ("Trio Vesper", 8), ("Various", 24)];
+const PLAYLISTS: [&str; 3] = ["Evening", "Long drives", "Rain"];
 const TAKES: [(&str, u32, u16, &str, i32); 3] = [
     ("Gate antenna", 72, 0, "Antenna lengths", 23),
     ("Tide table reading", 843, 3, "", 19),
@@ -91,6 +100,9 @@ impl Media {
             page: 62,
             trashed: None,
             take_gone: None,
+            collection: Collection::Ready,
+            trouble: None,
+            shuffled: false,
         }
     }
 
@@ -106,7 +118,7 @@ impl Media {
             at: 94,
             length: 255,
             paused: false,
-            repeat: false,
+            again: Again::Off,
         });
     }
 
@@ -131,7 +143,13 @@ impl Player for Fake {
             PlayerKey::Previous => (t.place, t.at) = (t.place.max(2) - 1, 0),
             PlayerKey::Next => (t.place, t.at) = ((t.place + 1).min(t.of), 0),
             PlayerKey::Toggle => t.paused = !t.paused,
-            PlayerKey::Repeat => t.repeat = !t.repeat,
+            PlayerKey::Repeat => {
+                t.again = match t.again {
+                    Again::Off => Again::All,
+                    Again::All => Again::One,
+                    Again::One => Again::Off,
+                }
+            }
             PlayerKey::Seek(s) => t.at = s.min(t.length),
         }
         t.title = SONGS[usize::from(t.place - 1).min(SONGS.len() - 1)].into();
@@ -145,19 +163,73 @@ impl Player for Fake {
         }
         self.player_key(PlayerKey::Previous);
     }
-    fn albums(&self) -> usize {
-        ALBUMS.len()
+    fn shuffled(&self) -> bool {
+        self.media.shuffled
     }
-    fn album(&self, i: usize) -> Option<Album> {
-        let (title, artist, tracks) = *ALBUMS.get(i)?;
-        Some(Album { title: title.into(), artist: artist.into(), tracks })
+    fn set_shuffle(&mut self, on: bool) {
+        self.media.shuffled = on;
     }
-    fn play_album(&mut self, i: usize, _: bool) {
+    fn collection(&self) -> Collection {
+        if self.card { self.media.collection } else { Collection::NoCard }
+    }
+    fn find_music(&mut self, on: bool) {
+        self.media.collection = if on { Collection::Looking(214) } else { Collection::Stopped };
+    }
+    fn shelf(&self, s: Shelf) -> Option<usize> {
+        if s == Shelf::Playlists {
+            return Some(PLAYLISTS.len());
+        }
+        (self.collection() == Collection::Ready).then(|| match s {
+            Shelf::Artists => ARTISTS.len(),
+            Shelf::AlbumsOf(a) => ALBUMS.iter().filter(|b| Some(b.1) == ARTISTS.get(a as usize).map(|a| a.0)).count(),
+            Shelf::SongsOf(a) => ALBUMS.get(a as usize).map_or(0, |a| a.2.min(11).into()),
+            Shelf::Songs => SONGS.len(),
+            _ => ALBUMS.len(),
+        })
+    }
+    fn shelf_row(&self, s: Shelf, i: usize) -> Option<ShelfRow> {
+        self.shelf(s).filter(|n| i < *n)?;
+        let row = |title: &str, second: &str, count, opens| {
+            Some(ShelfRow { title: title.into(), second: second.into(), count, opens })
+        };
+        let album = |n: usize| ALBUMS.get(n).and_then(|a| row(a.0, a.1, a.2.into(), Some(Shelf::SongsOf(n as u32))));
+        match s {
+            Shelf::Playlists => row(PLAYLISTS[i], "", 0, None),
+            Shelf::Artists => row(ARTISTS[i].0, "", ARTISTS[i].1, Some(Shelf::AlbumsOf(i as u32))),
+            Shelf::Albums => album(i),
+            Shelf::AlbumsOf(a) => {
+                let by = ARTISTS.get(a as usize)?.0;
+                album(ALBUMS.iter().enumerate().filter(|(_, b)| b.1 == by).nth(i)?.0)
+            }
+            Shelf::Songs => row(SONGS[BY_NAME[i]], ALBUMS[0].1, LENGTHS[BY_NAME[i]], None),
+            Shelf::SongsOf(a) => row(SONGS[i], ALBUMS.get(a as usize)?.1, LENGTHS[i], None),
+        }
+    }
+    fn shelf_name(&self, s: Shelf) -> Str<64> {
+        match s {
+            Shelf::AlbumsOf(i) => ARTISTS.get(i as usize).map_or("", |a| a.0).into(),
+            Shelf::SongsOf(i) => ALBUMS.get(i as usize).map_or("", |a| a.0).into(),
+            _ => Str::new(),
+        }
+    }
+    fn play_shelf(&mut self, s: Shelf, i: usize, shuffle: bool) {
+        self.media.shuffled = shuffle;
         self.media.play();
-        self.play_queued(0);
-        if let (Some(t), Some(a)) = (&mut self.media.track, ALBUMS.get(i)) {
+        self.play_queued(if matches!(s, Shelf::Songs | Shelf::SongsOf(_)) { i } else { 0 });
+        let album = match self.shelf_row(s, i).and_then(|r| r.opens).unwrap_or(s) {
+            Shelf::SongsOf(a) => a as usize,
+            _ => 0,
+        };
+        if let (Some(t), Some(a)) = (&mut self.media.track, ALBUMS.get(album)) {
             (t.album, t.artist, t.of) = (a.0.into(), a.1.into(), a.2);
         }
+    }
+    fn play_file(&mut self, _: usize) -> bool {
+        self.media.play();
+        true
+    }
+    fn music_trouble(&mut self) -> Option<(MusicFault, Str<48>)> {
+        self.media.trouble.take().map(|(f, name)| (f, name.into()))
     }
 }
 
@@ -198,8 +270,12 @@ impl Recorder for Fake {
         let at = Moment { day: TODAY - 24 + day, minute: 900 };
         Some(Take { name: name.into(), seconds, marks, note: note.into(), at })
     }
-    fn play_take(&mut self, _: usize) -> bool {
-        false
+    fn play_take(&mut self, i: usize) -> bool {
+        self.media.play();
+        if let (Some(t), Some(r)) = (&mut self.media.track, TAKES.get(i)) {
+            (t.title, t.length, t.at) = (r.0.into(), r.1, 0);
+        }
+        true
     }
     fn trash_take(&mut self, i: usize) {
         self.media.take_gone = Some(i);

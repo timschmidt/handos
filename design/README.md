@@ -11,7 +11,7 @@ All names, places, numbers, keys and codes in the screens are invented. `tools/s
 ## What is here
 
 - `tokens.toml`: sizes, fills and timings. The generator and the firmware's `hand-ui` crate both read it.
-- `screens/`: 111 screens at native size, plus `index.json` with their notes. Those that begin with `r` belong to Rune: the IDE, its reference, and Rune apps in the system. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
+- `screens/`: 126 screens at native size, plus `index.json` with their notes. Those that begin with `r` belong to Rune: the IDE, its reference, and Rune apps in the system. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
 - `sheets/`: overview, components, type and fills, icons, keyboard, navigation, device view.
 - `icons/`: 27 app icons (32 px), 35 action icons (16 px), 15 status icons (12 px). App and action icons are SVG and 1-bit PNG.
 - `logo/`: the mark as SVG, a simplified small mark, and PNGs from 16 to 512 px.
@@ -95,7 +95,7 @@ An open hand whose fingers rise like signal bars, with one white pixel in the pa
 - **Menu**: drops from the title tab, eight items at most in up to three groups, each with its letter. The list of a pop-up trigger is the same sheet above the command bar, with a tick at the present choice.
 - **Text menu**: a hold on a text selects the word; dragging on extends it. Lifting the finger offers Copy, Cut, Paste, Select all and Undo.
 - **Banner**: top 44 px, five seconds; one of a Rune app stays until somebody is there, and then five seconds. A tap opens the item, a swipe up dismisses it. Never takes key presses. While a menu, a question or a sheet is open the banner waits. Alarms do not wait: they close whatever is open.
-- **Toast**: one line above the command bar, 2.5 seconds, with Undo when there is something to undo.
+- **Toast**: one line above the command bar, or up to four if the words need them (`r21b-long-toast`), 2.5 seconds, with Undo when there is something to undo.
 - **Empty, missing, failed**: one picture, one sentence of cause, one action (see `19-no-card`).
 - **Mark of an error in code**: a zigzag under the word, 3 px high. A shape, not a colour.
 - **List of names** while typing code: 17 px a line, below the caret or above it where there is no room.
@@ -113,7 +113,7 @@ What a key does depends on what has the focus:
 - **`mic` twice moves the caret in a text:** then E S D F are arrows, W and R go to the ends of the line, and `⇧` first selects. Any other key ends it and does its own work. The title bar shows the arrows meanwhile.
 - `alt` twice keeps it on. Where a text has the focus, every key then types its small sign, so E S D F type 2 4 5 6. Everywhere else E S D F are arrows. The title bar shows which.
 - A modifier shows its sign in the title bar at once: that is the answer within 50 ms. `sym` then waits 250 ms for a letter before the menu opens.
-- Holding `⌫` repeats while a text has the focus. Anywhere else it goes Home; the press itself goes back one step first.
+- Holding `⌫` repeats while a text has the focus. Anywhere else it goes Home; the press itself goes back one step first. Once a text is empty, more presses do nothing until the key has rested for 0.8 seconds, so that one too many does not leave the page.
 - In code, `mic` and a letter types a sign. See "Typing code".
 - In the terminal, `mic` is Ctrl, `alt` `mic` is Esc, `sym` still opens the menu, and the strip has Esc, Tab, Ctrl and arrows.
 - In number fields, the digit keys type digits without `alt`.
@@ -199,8 +199,8 @@ Screens `r15` to `r24`. In the launcher, Find, the app switcher and Settings a R
 - **Adding** (`r15`) takes a name, an icon and a category. The icon comes from the HandOS set, from another app, or from the editor (`r16`). Without one it is the tile with the diamond, `runeapp`.
 - **What it may do** is read from the compiled program. It is asked at the first use (`r17`), named in plain words with what could follow from it, and "Not now" has the focus. The answer is a switch on the app's page (`r23`).
 - **It does not answer** (`r18`): after 5 seconds, with the line where the busy function begins. Wait has the focus. Home works at any time without the question.
-- **It stopped** (`r19`): the same page as for a built-in app, with the line in place of the bug report. First HandOS's sentence, then Rune's own words, since those can be looked up.
-- **From someone else** (`r24`): it is stored but has not run. The page lists what it can ask for and says what that adds up to, such as "it could tell tides.example.org where you are". HandOS never calls an app safe or checked. Read it has the focus. While such an app is open, the vault, private notes and clipboard are closed, and no PIN is asked for. The title bar belongs to the system in every app, so none can draw a false lock screen. Opening the source and choosing "Make it mine" in the editor's menu lifts this.
+- **It stopped** (`r19`): the same page as for a built-in app, with the line in place of the bug report. First HandOS's sentence, then Rune's own words, since those can be looked up. If it never got to a page and has data of an earlier version, a line says that Clear data in the menu may help (`r19b`).
+- **From someone else** (`r24`): it is stored but has not run. The page lists what it can ask for and says what that adds up to, such as "it could tell tides.example.org where you are". HandOS never calls an app safe or checked. Read it has the focus. While such an app is open, the vault, private notes and clipboard are closed, and no PIN is asked for. The title bar belongs to the system in every app, so none can draw a false lock screen; a person before the name marks an app from someone else (`r18`). A newer edition of an app that is here replaces it by Update, which asks first (`r24b`). Opening the source and choosing "Make it mine" in the editor's menu lifts this.
 
 ## Locks
 
@@ -211,6 +211,10 @@ Screens `r15` to `r24`. In the launcher, Find, the app switcher and Settings a R
 - "Erase after 10 wrong" is off by default. Only while it is on does the screen say how many tries are left.
 - A copied password leaves the clipboard after one minute.
 - The power menu works while the device is locked: switching it off gives nothing away.
+
+## The time zone
+
+GPS, the network and the mesh tell the time but not the zone. So HandOS asks once, at Home, when the clock is first right (`89c`), or on the first start. Settings has the same page (`89b`). The owner picks a place by city, country or part of the world, never a number of hours, and summer time follows from the place. With a position the nearest places with different hours come first; borders are not known, so nothing is chosen without the owner. Until then the clock shows UTC, and Settings says so. An alarm keeps its time of day when the zone changes.
 
 ## Movement on e-paper
 

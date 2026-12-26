@@ -1639,6 +1639,7 @@ version = "0.1.0"
 dependencies = [
  "hand-edit",
  "hand-map",
+ "hand-pim",
  "hand-reference",
  "hand-rune-abi",
  "hand-term",
@@ -1673,6 +1674,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-dsp"
+version = "0.1.0"
+dependencies = [
+ "hand-audio",
+]
+
+[[package]]
 name = "hand-edit"
 version = "0.1.0"
 dependencies = [
@@ -1693,6 +1701,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-index"
+version = "0.1.0"
+dependencies = [
+ "hand-fs",
+]
+
+[[package]]
+name = "hand-library"
+version = "0.1.0"
+dependencies = [
+ "hand-fs",
+ "hand-index",
+ "hand-player",
+ "hand-tags",
+]
+
+[[package]]
 name = "hand-map"
 version = "0.1.0"
 
@@ -1706,6 +1731,24 @@ dependencies = [
  "hmac",
  "sha2",
  "zeroize",
+]
+
+[[package]]
+name = "hand-music"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "embassy-sync 0.8.0",
+ "hand-apps",
+ "hand-audio",
+ "hand-dsp",
+ "hand-fs",
+ "hand-index",
+ "hand-library",
+ "hand-player",
+ "hand-stream",
+ "hand-tags",
+ "hand-ui",
 ]
 
 [[package]]
@@ -1750,6 +1793,14 @@ dependencies = [
  "embedded-storage-async",
  "hand-map",
  "zeroize",
+]
+
+[[package]]
+name = "hand-player"
+version = "0.1.0"
+dependencies = [
+ "hand-fs",
+ "hand-index",
 ]
 
 [[package]]
@@ -1834,6 +1885,7 @@ dependencies = [
  "hand-image",
  "hand-map",
  "hand-meshcore",
+ "hand-music",
  "hand-net",
  "hand-otp",
  "hand-pim",
@@ -1931,6 +1983,7 @@ dependencies = [
  "hand-fs",
  "hand-map",
  "hand-meshcore",
+ "hand-music",
  "hand-net",
  "hand-pim",
  "hand-rns",

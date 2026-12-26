@@ -432,8 +432,8 @@ DOCS = px.ROOT.parent / "docs" / "rune"
 def topics():
     """Name, words and number of functions of the pages in the first part, as
     `xtask` puts them into the file for the device."""
-    names = [f"language/{n}" for n in ("app", "app-state", "permissions")]
-    names += [f"api/{n}" for n in ("ui", "nav", "store")]
+    names = [f"language/{n}" for n in ("app", "app-state", "limits", "permissions")]
+    names += [f"api/{n}" for n in ("ui", "nav")]
     for n in names:
         lines = (DOCS / f"{n}.md").read_text().split("\n")
         words = next(x for x in lines if x.startswith("Words: "))[7:]
@@ -448,7 +448,7 @@ def reference(c):
     ui.tabs(c, TOP + 38, ("HandOS", "Language", "Standard"), 0)
     for i, (a, b, n) in enumerate(topics()):
         ui.row(c, TOP + 64 + i * ROW, a, b, corner=n, bold=True)
-    count = 3 + len(list((DOCS / "api").glob("*.md")))
+    count = 4 + len(list((DOCS / "api").glob("*.md")))
     ui.scrollbar(c, 0, 6, count, TOP + 64, BOT - TOP - 64)
     ui.bar(c, ("Open", {"default": True}), right=("Examples",))
 
@@ -637,7 +637,7 @@ def places(c):
 
 @screen("r18-no-answer", "An app that does not answer. HandOS itself is not held up: Home, alarms and messages go on. After five seconds it asks; an app that answers meanwhile takes the question away.", RUNE)
 def no_answer(c):
-    ui.title(c, "Tide clock")
+    ui.title(c, "Tide clock", mark="person")
     c.text(8, TOP + 11, "14:05", "num24")
     ui.bar(c, ("Fetch", {"default": True}))
     ui.dialog(c, "Tide clock does not answer", f"The function in line 10 has been busy for {CODE['no_answer']} seconds. What it had saved is kept.", [("Edit", {}), ("Stop", {}), ("Wait", {"default": True})], "alert", y=134)
@@ -649,22 +649,36 @@ SLIP = [s.replace("let h = s.habits[i];", "let h = s.habits[i + 1];") for s in S
 
 @screen("r19-stopped", "An app stopped with an error. Like the page of a built-in app, but the cause is a line you can change: Edit opens it there. An app from someone else has Edit too.", RUNE)
 def stopped(c):
-    ui.title(c, "Habits stopped")
     n = next(i for i, s in enumerate(SLIP) if "i + 1" in s) + 1
+    stop_page(c, SLIP, n, 12, 15, "Type `::std::vec::Vec` missing integer index `4`")
+
+
+def stop_page(c, lines, n, column, length, words, way=None):
+    ui.title(c, "Habits stopped")
     c.icon(SPROUT, 10, 34)
     c.para(52, 36, f"Line {n} asked for something that is not there. What it had saved is kept.", 180)
     c.rect(0, 96, W, 1)
     c.text(8, 104, f"Habits, line {n}", "smallb")
-    for i, s in enumerate(SLIP[n - 2:n + 1]):
+    for i, s in enumerate(lines[n - 2:n + 1]):
         y = 122 + i * 15
         c.text(24, y + 2, str(n - 1 + i), "small", align="r")
         code(c, 32, y, s)
-    zigzag(c, 32 + 12 * 6, 122 + 15 + 10, 15 * 6)
+    zigzag(c, 32 + column * 6, 122 + 15 + 10, length * 6)
     c.dots_v(27, 118, 48)
     c.text(8, 178, "Rune says", "smallb")
     y = 194
-    c.para(8, y, "Type `::std::vec::Vec` missing integer index `4`", 224, "term", 14)
+    y = c.para(8, y, words, 224, "term", 14)
+    if way:
+        c.text(8, y + 8, way, "small")
     ui.bar(c, ("Edit", {"default": True}), "Reopen", right=("Home",))
+
+
+@screen("r19b-its-data", "An app that stopped before its first page, with data of an earlier version. A line at the bottom names what may help. Clearing asks first, because the data does not come back.", RUNE)
+def its_data(c):
+    lines = [s.replace("    h.days", "    h.days + h.before") if s == "    h.days" else s for s in SRC["habits"]]
+    n = next(i for i, s in enumerate(lines) if "h.before" in s) + 1
+    stop_page(c, lines, n, 13, 8, "Missing index by static string slot `10`", "called from line 11")
+    c.text(8, BOT - 16, "If its data is the cause: menu, Clear data", "small")
 
 
 @screen("r20-launcher", "The launcher, one row further down. Rune and the Habits app stand among the others; nothing marks an app as home-made.", RUNE)
@@ -697,10 +711,16 @@ def habits(c):
     ui.bar(c, "Add")
 
 
+@screen("r21b-long-toast", "Words that do not fit into one line get up to four, here those of an app. They stay as long as any other toast.", RUNE)
+def long_toast(c):
+    habits(c)
+    ui.toast(c, "This habit is there already. Give it another name, or tick that one.")
+
+
 @screen("r22-habits-menu", "Its menu. Every Rune app has the two lines below the dots; Edit is the only sign that it is one. The lines above are the app's own, for the row in focus or for the page.", RUNE)
 def habits_menu(c):
     habits(c)
-    ui.menu(c, [[("Delete", "D")], [("Edit this app", "E"), ("About, access…", "I")]], sel=0)
+    ui.menu(c, [[("Delete", "L")], [("Add", "D")], [("Edit this app", "E"), ("About, access…", "I")]], sel=0)
 
 
 @screen("r23-app-page", "An app's page, from Settings or its menu. What it may do, each with its switch; what it uses; and the way out. Built-in apps have the same page without Edit and Remove.", RUNE)
@@ -725,7 +745,7 @@ def app_page(c):
 
 
 @screen("r24-received", "An app from someone else, by mesh, card or USB. It has not run and will not start by itself. HandOS says what it can ask for and what that adds up to, and that nobody has checked it. Read shows the code first.", RUNE)
-def received(c):
+def received(c, keep="Keep"):
     ui.title(c, "New app", back=True)
     c.icon(ui.app_icon("runeapp"), 8, 30)
     c.text(50, 32, "Tide clock", "head")
@@ -741,4 +761,10 @@ def received(c):
     c.para(8, y + 9, "Together: it could tell tides.example.org where you are.", 224, lead=15)
     c.rect(0, y + 44, W, 1)
     c.para(8, y + 53, "Nobody has checked this app. It is 22 lines long. While it is open, your vault and private notes stay locked. You are asked again when it first wants something.", 224, "small", 13)
-    ui.bar(c, ("Read it", {"default": True}), "Keep", right=("Delete",))
+    ui.bar(c, ("Read it", {"default": True}), keep, right=("Delete",))
+
+
+@screen("r24b-update", "A newer edition of an app that is here. Update stands where Keep was and asks first. HandOS says whether the same author is proven; only then do the old permissions stay.", RUNE)
+def update(c):
+    received(c, "Update")
+    ui.dialog(c, "Replace the older one?", "It is from the same author. It keeps its data, and you are asked for new permissions only.", [("Cancel", {"default": True}), ("Update", {})], "alert")

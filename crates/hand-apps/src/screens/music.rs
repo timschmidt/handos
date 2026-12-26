@@ -1,15 +1,60 @@
-//! `70-music`, `70b-library` and `70c-queue`.
+//! `70-music`, and the library with its lists: `70b-library` to
+//! `70j-sorting`.
 
 use super::Id;
-use super::parts::{restore_list, save_list};
-use crate::screen::{Cx, Nav, Resume, Screen};
-use crate::services::PlayerKey;
+use super::parts::{choose, restore_list, save_list};
+use crate::screen::{Cx, Message, Nav, Resume, Screen};
+use crate::services::{Again, Collection, PlayerKey, Shelf};
 use crate::strings::span;
 use hand_ui::font::{HEAD, SMALL, UI};
 use hand_ui::tokens::layout::{ROW, ROW_COMPACT};
 use hand_ui::{
-    Button, CONTENT, Gesture, Ink, Key, ListEvent, ListState, Rect, Row, Str, Ui, draw_progress, draw_row, icons, text,
+    Button, CONTENT, Gesture, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_progress, draw_row, icons,
+    text,
 };
+
+/// Menu items. The letters are the same in all screens here.
+const SHUFFLE: u16 = 0;
+const SONGS: u16 = 1;
+const LOOK: u16 = 2;
+const STOP: u16 = 3;
+
+/// Says why something did not play, once.
+pub fn say_trouble(cx: &mut Cx<'_>) {
+    let Some((what, name)) = cx.sys.music_trouble() else { return };
+    let why = cx.s.music_faults[what as usize];
+    if name.is_empty() {
+        cx.toast(why);
+    } else {
+        cx.toast(&text!("{name}: {why}") as &Str<96>);
+    }
+}
+
+/// The button for what comes after the last song.
+fn repeat(cx: &mut Cx<'_>) {
+    cx.sys.player_key(PlayerKey::Repeat);
+    if let Some(t) = cx.sys.track() {
+        cx.toast(cx.s.songs_again[t.again as usize]);
+    }
+}
+
+fn shuffle_item(cx: &Cx<'_>, m: &mut Menu) {
+    if cx.sys.track().is_some() {
+        m.item(if cx.sys.shuffled() { cx.s.in_order } else { cx.s.shuffle }, 'S', SHUFFLE);
+    }
+}
+
+/// What the screens of the player do with messages.
+fn answer(cx: &mut Cx<'_>, m: Message) {
+    match m {
+        Message::Command(SHUFFLE) => {
+            let on = !cx.sys.shuffled();
+            cx.sys.set_shuffle(on);
+        }
+        Message::Notice(_) => say_trouble(cx),
+        _ => {}
+    }
+}
 
 #[derive(Default)]
 pub struct Music;
@@ -25,6 +70,10 @@ fn cover(ui: &mut Ui<'_>) {
 }
 
 impl Screen for Music {
+    fn open(&mut self, cx: &mut Cx<'_>, _: u32) {
+        say_trouble(cx);
+    }
+
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         ui.title(s.music);
@@ -67,9 +116,18 @@ impl Screen for Music {
         if bar.left(s.queue) {
             return Nav::Go(Id::Queue, 0);
         }
-        if bar.right(Button::only(&icons::REPEAT).on(t.repeat)) {
-            cx.sys.player_key(PlayerKey::Repeat);
+        if bar.right(Button::only(&icons::REPEAT).on(t.again != Again::Off)) {
+            repeat(cx);
         }
+        Nav::Stay
+    }
+
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        shuffle_item(cx, m);
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        answer(cx, m);
         Nav::Stay
     }
 
@@ -78,32 +136,209 @@ impl Screen for Music {
     }
 }
 
+/// One line of a list that has only names, two of the others.
+fn height(shelf: Shelf) -> i32 {
+    if matches!(shelf, Shelf::SongsOf(_) | Shelf::Playlists) { ROW_COMPACT } else { ROW }
+}
+
+/// The rows of a list; true if one was opened.
+fn rows(ui: &mut Ui<'_>, cx: &Cx<'_>, shelf: Shelf, count: usize, list: &mut ListState) -> bool {
+    let s = cx.s;
+    let event = ui.autofocus().list(CONTENT, height(shelf), count, list, |c, r, i, on| {
+        let Some(l) = cx.sys.shelf_row(shelf, i) else { return };
+        let row = Row::new(&l.title);
+        match shelf {
+            Shelf::Playlists => draw_row(c, r, &row, on),
+            Shelf::Artists => {
+                draw_row(c, r, &row.second(&s.count(l.count as usize, s.songs)).chevron().bold(), on);
+            }
+            Shelf::Albums | Shelf::AlbumsOf(_) => {
+                draw_row(c, r, &row.second(&l.second).value(&text!("{}", l.count) as &Str<8>).bold(), on);
+            }
+            Shelf::Songs => draw_row(c, r, &row.second(&l.second).value(&span(l.count)).bold(), on),
+            Shelf::SongsOf(_) => draw_row(c, r, &row.value(&span(l.count)), on),
+        }
+    });
+    matches!(event, Some(ListEvent::Open(_)))
+}
+
+/// Why there are no rows. True if its button was used.
+fn no_rows(ui: &mut Ui<'_>, cx: &Cx<'_>, shelf: Shelf, state: Collection, is_known: bool) -> bool {
+    let s = cx.s;
+    let music = &icons::APP_MUSIC;
+    match state {
+        Collection::NoCard => ui.empty(&icons::CARD_64, s.no_card, s.no_music_card, None),
+        _ if is_known && shelf == Shelf::Playlists => ui.empty(music, s.no_playlists, s.no_playlists_why, None),
+        Collection::Looking(n) => {
+            // The button stands where it does while the lists are sorted.
+            ui.empty(music, s.looking_for_music, &s.count(n as usize, s.songs_found), None);
+            stop_button(ui, s.stop)
+        }
+        Collection::Sorting(percent) => {
+            ui.empty(music, s.sorting_music, &text!("{percent} %") as &Str<8>, None);
+            draw_progress(&mut ui.c, Rect::new(40, 190, 160, 9), percent.into(), 100);
+            stop_button(ui, s.stop)
+        }
+        Collection::Stopped => ui.empty(music, s.look_stopped, s.look_stopped_why, Some(s.look_go_on)),
+        Collection::Failed => ui.empty(&icons::ALERT, s.library_failed, s.library_failed_why, Some(s.music_again)),
+        Collection::Ready if is_known => ui.empty(music, s.no_music, s.no_music_why, Some(s.music_again)),
+        // It comes in a moment.
+        Collection::Ready => false,
+    }
+}
+
+fn stop_button(ui: &mut Ui<'_>, name: &str) -> bool {
+    let w = (UI.width(name) + 34).max(90);
+    ui.button(Rect::new(120 - w / 2, 212, w, 30), Button::new(name).enter())
+}
+
+/// A list of the library with what can be done with it. The argument `views`
+/// is the place of the present one of them, if there is a choice.
+fn view_shelf(ui: &mut Ui<'_>, cx: &mut Cx<'_>, shelf: Shelf, list: &mut ListState, views: Option<usize>) -> Nav {
+    let s = cx.s;
+    let known = cx.sys.shelf(shelf);
+    let count = known.unwrap_or(0);
+    let state = cx.sys.collection();
+    let mut open = false;
+    if count > 0 {
+        open = rows(ui, cx, shelf, count, list);
+    } else if no_rows(ui, cx, shelf, state, known.is_some()) {
+        cx.sys.find_music(!matches!(state, Collection::Looking(_) | Collection::Sorting(_)));
+    }
+    let able = |b: Button<'static>| if count > 0 { b } else { b.disabled(s.music_faults[7]) };
+    let mut bar = ui.bar();
+    let mut play = bar.left(able(Button::new(s.play).icon(&icons::PLAY)));
+    let shuffle = shelf != Shelf::Playlists && bar.left(able(Button::new(s.shuffle)));
+    if let Some(on) = views
+        && bar.pop(s.shelves[on])
+    {
+        choose(cx, 0, s.shelves, views);
+    }
+    if open {
+        match cx.sys.shelf_row(shelf, list.sel()).and_then(|r| r.opens) {
+            Some(to @ Shelf::AlbumsOf(_)) => return Nav::Go(Id::Shelf, pack(to)),
+            _ => play = true,
+        }
+    }
+    if (play || shuffle) && count > 0 {
+        cx.sys.play_shelf(shelf, list.sel(), shuffle);
+        return if views.is_some() { Nav::Back } else { Nav::Replace(Id::Music, 0) };
+    }
+    Nav::Stay
+}
+
+fn shelf_menu(cx: &Cx<'_>, m: &mut Menu, shelf: Shelf) {
+    let s = cx.s;
+    if matches!(shelf, Shelf::Albums | Shelf::AlbumsOf(_)) && cx.sys.shelf(shelf).is_some_and(|n| n > 0) {
+        m.item(s.shelves[2], 'O', SONGS).group();
+    }
+    match cx.sys.collection() {
+        Collection::NoCard => {}
+        Collection::Looking(_) | Collection::Sorting(_) => {
+            m.item(s.stop_looking, 'R', STOP);
+        }
+        _ => {
+            m.item(s.music_again, 'R', LOOK);
+        }
+    }
+}
+
+fn shelf_message(cx: &mut Cx<'_>, m: Message, shelf: Shelf, list: &ListState) -> Nav {
+    match m {
+        Message::Command(SONGS) => {
+            if let Some(to) = cx.sys.shelf_row(shelf, list.sel()).and_then(|r| r.opens) {
+                return Nav::Go(Id::Shelf, pack(to));
+            }
+        }
+        Message::Command(c @ (LOOK | STOP)) => {
+            cx.sys.find_music(c == LOOK);
+            if c == LOOK {
+                cx.toast(cx.s.looking_for_music);
+            }
+        }
+        Message::Notice(_) => say_trouble(cx),
+        _ => {}
+    }
+    Nav::Stay
+}
+
+const VIEWS: [Shelf; 4] = [Shelf::Albums, Shelf::Artists, Shelf::Songs, Shelf::Playlists];
+
 #[derive(Default)]
 pub struct Library {
+    /// One of [`VIEWS`].
+    view: usize,
     list: ListState,
+}
+
+impl Library {
+    fn shelf(&self) -> Shelf {
+        VIEWS.get(self.view).copied().unwrap_or_default()
+    }
 }
 
 impl Screen for Library {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
-        let s = cx.s;
-        ui.title_back(s.library);
-        let count = cx.sys.albums();
-        let event = ui.autofocus().list(CONTENT, ROW, count, &mut self.list, |c, r, i, on| {
-            let Some(a) = cx.sys.album(i) else { return };
-            let n: Str<8> = text!("{}", a.tracks);
-            draw_row(c, r, &Row::new(&a.title).second(&a.artist).value(&n).bold(), on);
-        });
-        let mut bar = ui.bar();
-        let play = bar.left(Button::new(s.play).icon(&icons::PLAY)) || matches!(event, Some(ListEvent::Open(_)));
-        let shuffle = bar.left(s.shuffle);
-        if bar.pop(s.albums) {
-            cx.toast(s.not_yet);
+        ui.title_back(cx.s.library);
+        view_shelf(ui, cx, self.shelf(), &mut self.list, Some(self.view))
+    }
+
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        shelf_menu(cx, m, self.shelf());
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        if let Message::Chosen(i) = m {
+            (self.view, self.list) = (usize::from(i).min(VIEWS.len() - 1), ListState::new());
         }
-        if (play || shuffle) && count > 0 {
-            cx.sys.play_album(self.list.sel(), shuffle);
-            return Nav::Back;
-        }
-        Nav::Stay
+        shelf_message(cx, m, self.shelf(), &self.list)
+    }
+
+    fn save(&self) -> Resume {
+        save_list(&self.list, self.view as u32, 0)
+    }
+
+    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+        (self.list, self.view) = (restore_list(r), (r.0[2] as usize).min(VIEWS.len() - 1));
+    }
+}
+
+/// In the argument of [`Id::Shelf`]: songs, not albums.
+const OF_ALBUM: u32 = 1 << 31;
+
+fn pack(s: Shelf) -> u32 {
+    match s {
+        Shelf::SongsOf(i) => i | OF_ALBUM,
+        Shelf::AlbumsOf(i) => i,
+        _ => 0,
+    }
+}
+
+/// The albums of an artist, or the songs of an album.
+#[derive(Default)]
+pub struct Shelves {
+    shelf: Shelf,
+    list: ListState,
+}
+
+impl Screen for Shelves {
+    fn open(&mut self, _: &mut Cx<'_>, arg: u32) {
+        let i = arg & !OF_ALBUM;
+        self.shelf = if arg == i { Shelf::AlbumsOf(i) } else { Shelf::SongsOf(i) };
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let name = cx.sys.shelf_name(self.shelf);
+        ui.title_back(if name.is_empty() { cx.s.library } else { &name });
+        view_shelf(ui, cx, self.shelf, &mut self.list, None)
+    }
+
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        shelf_menu(cx, m, self.shelf);
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        shelf_message(cx, m, self.shelf, &self.list)
     }
 
     fn save(&self) -> Resume {
@@ -112,6 +347,10 @@ impl Screen for Library {
 
     fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
         self.list = restore_list(r);
+    }
+
+    fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
+        cx.sys.shelf_name(self.shelf).as_str().into()
     }
 }
 
@@ -143,9 +382,18 @@ impl Screen for Queue {
         if bar.left(s.library) {
             return Nav::Replace(Id::Library, 0);
         }
-        if bar.right(Button::only(&icons::REPEAT).on(track.repeat)) {
-            cx.sys.player_key(PlayerKey::Repeat);
+        if bar.right(Button::only(&icons::REPEAT).on(track.again != Again::Off)) {
+            repeat(cx);
         }
+        Nav::Stay
+    }
+
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        shuffle_item(cx, m);
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        answer(cx, m);
         Nav::Stay
     }
 }

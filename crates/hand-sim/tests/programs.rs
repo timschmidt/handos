@@ -607,3 +607,22 @@ fn an_app_without_rune_ends_with_the_reason() {
         assert!(!s.stage.sys.rune_is_dead());
     }
 }
+
+/// What a program sets for seven in the evening rings at seven, wherever the
+/// owner is by then.
+#[test]
+fn an_alarm_of_a_program_keeps_its_time_of_day() {
+    let disk = Disk::new();
+    let mut s = boot(&disk);
+    let id = s.stage.sys.create_program("Tea", "pub fn view(s) {}\n").unwrap();
+    let zone = |name| hand_apps::zones::by_name(name).unwrap();
+    s.stage.sys.set_pref(Pref::Zone, zone("Europe/London"));
+    s.wait(1000);
+    runs(&mut s, id, true);
+    let evening = TODAY * DAY + 19 * 3600;
+    asks(&mut s, |v| v.alarm(evening, "Tea").unwrap());
+    assert_eq!(s.stage.sys.next_alarm(), Some(evening));
+    s.stage.sys.set_pref(Pref::Zone, zone("Europe/Oslo"));
+    s.wait(1000);
+    assert_eq!(s.stage.sys.next_alarm(), Some(evening - 3600));
+}

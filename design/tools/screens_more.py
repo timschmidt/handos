@@ -93,7 +93,8 @@ def text_menu(c):
 # -- Settings pages ------------------------------------------------------------
 def page(c, name, rows, *bar, right=()):
     """Rows of (text, second line, what): a bool is a switch, a float a
-    slider, a string the present value, None opens a page."""
+    slider, a string the present value, None opens a page, and so does a
+    value that ends in ">"."""
     ui.title(c, name, back=True)
     for i, (a, b, v) in enumerate(rows):
         y = TOP + i * ROW
@@ -102,8 +103,8 @@ def page(c, name, rows, *bar, right=()):
         elif isinstance(v, float):
             ui.row(c, y, a, b)
             ui.slider(c, 108, y + 9, 124, v)
-        elif v is None:
-            ui.row(c, y, a, b, chev=True)
+        elif v is None or v.endswith(">"):
+            ui.row(c, y, a, b, value=v and v[:-1], chev=True)
         else:
             ui.row(c, y, a, b, value=v)
     ui.bar(c, *bar, right=right)
@@ -161,8 +162,43 @@ def set_trash(c):
 
 @screen("89-time", "Date and time. The device asks GPS first, then the network; by hand works too.", SET)
 def set_time(c):
-    page(c, "Date & time", [("Set by", "Last 09:12, 0.2 s off", "GPS"), ("Date", None, "Thu 24 Dec 2026"), ("Time", None, "10:41"), ("Time zone", "Summer time by itself", "London"),
+    page(c, "Date & time", [("Set by", "Last 09:12, 0.2 s off", "GPS"), ("Date", None, "Thu 24 Dec 2026"), ("Time", None, "10:41"), ("Time zone", "Summer time by itself", "London>"),
                             ("24 hours", None, True), ("Week starts", None, "Monday")])
+
+
+def zones(c, y, rows, sel=0):
+    for i, (city, country, hours) in enumerate(rows):
+        if y + i * ROW < BOT:
+            ui.row(c, y + i * ROW, city, country, corner=hours, sel=i == sel)
+
+
+@screen("89b-zone", "The time zone, found by city, country or part of the world. Cities whose own name begins that way come first. Each row says its hours, so that a neighbour with the same ones does as well.", SET)
+def zone(c):
+    ui.title(c, "Time zone", back=True)
+    zones(c, TOP + 38, ZONES)
+    ui.scrollbar(c, 0, len(ZONES), len(ZONES) + 1, TOP + 38, BOT - TOP - 38)
+    ui.field(c, 8, TOP + 6, 224, "new", True, 26)
+    ui.bar(c, ("Use", {"default": True}))
+
+
+# What a search for "new" finds, but for the last one.
+ZONES = [("New Salem", "United States", "UTC−6, summer −5"), ("New York", "United States", "UTC−5, summer −4"), ("Auckland", "New Zealand", "UTC+12, summer +13"),
+         ("Bougainville", "Papua New Guinea", "UTC+11"), ("Chatham", "New Zealand", "UTC+12:45, summer +13:45"), ("Noumea", "New Caledonia", "UTC+11")]
+
+
+@screen("89c-zone-first", "Asked once, at Home, when the clock is first right and nobody has chosen a zone. With a position the nearest places with different hours stand first, each with its distance. Later leaves UTC, and Settings has the same page.", SET)
+def zone_first(c):
+    ui.title(c, "Time zone", ui.WITH_GPS, back=True)
+    y = c.para(8, TOP + 8, "The clock is set. Which place has the same time as you? Summer time comes by itself.", 224)
+    zones(c, y + 38, NEAR)
+    # Behind them all the places there are, by their names.
+    ui.scrollbar(c, 0, len(NEAR), len(NEAR) + 419, y + 38, BOT - y - 38)
+    ui.field(c, 8, y + 6, 224, "", True, 26, ph="City or country")
+    ui.bar(c, ("Use", {"default": True}), right=("Later",))
+
+
+NEAR = [("London", "Britain (UK) · 82 km", "UTC, summer +1"), ("Paris", "France · 336 km", "UTC+1, summer +2"), ("Kaliningrad", "Russia · 1499 km", "UTC+2"),
+        ("Algiers", "Algeria · 1613 km", "UTC+1"), ("Mariehamn", "Åland Islands · 1653 km", "UTC+2, summer +3")]
 
 
 @screen("90-language", "Language and region. The radio region is here as well, because it follows the country.", SET)
@@ -408,10 +444,10 @@ def chart(c, lines, low, high, y0=122, h=142):
 
 # -- Media ---------------------------------------------------------------------
 @screen("70b-library", "The music library. Albums first; a row plays from there.", MED)
-def library(c):
+def library(c, sel=0):
     ui.title(c, "Library", back=True)
     for i, (a, b, n) in enumerate((("Lowlands", "The Paper Lanterns", "11"), ("Night Ferry", "Ida Holm", "9"), ("Peat and Salt", "The Paper Lanterns", "12"), ("Radio Plays", "Various", "24"), ("Small Hours", "Trio Vesper", "8"))):
-        ui.row(c, TOP + i * ROW, a, b, value=n, sel=i == 0, bold=True)
+        ui.row(c, TOP + i * ROW, a, b, value=n, sel=i == sel, bold=True)
     ui.bar(c, ("icon:play|Play", {}), "Shuffle", right=("pop:Albums",))
 
 
@@ -421,6 +457,75 @@ def queue(c):
     for i, a in enumerate(("Harbour Light", "Reeds", "Slow Weather", "The Long Pier", "Salt Road", "Lantern Walk", "Heron", "Low Water", "Bells over Fog", "Ferry Song", "Home by Ten")):
         ui.row(c, TOP + i * ROWC, a, value=str(i + 1), sel=i == 2, h=ROWC)
     ui.bar(c, "Library", right=("icon:repeat",))
+
+
+VIEWS = ("Albums", "Artists", "Songs", "Playlists")
+
+
+@screen("70d-library-views", "The library's four views, from the trigger at the bottom right.", MED)
+def library_views(c):
+    library(c, None)
+    ui.menu(c, [[(v, None) for v in VIEWS]], corner=True, mark=0)
+
+
+@screen("70e-artists", "Artists. A row opens the albums; Play takes everything by them.", MED)
+def artists(c):
+    ui.title(c, "Library", back=True)
+    for i, (a, n) in enumerate((("Ida Holm", 9), ("The Paper Lanterns", 23), ("Trio Vesper", 8), ("Various", 24))):
+        ui.row(c, TOP + i * ROW, a, f"{n} songs", sel=i == 0, bold=True, chev=True)
+    ui.bar(c, ("icon:play|Play", {}), "Shuffle", right=("pop:Artists",))
+
+
+@screen("70f-album", "An album. Enter or a tap plays from that song on.", MED)
+def album(c):
+    ui.title(c, "Lowlands", back=True)
+    for i, (a, t) in enumerate(ALBUM):
+        ui.row(c, TOP + i * ROWC, a, value=t, sel=i == 0, h=ROWC)
+    ui.bar(c, ("icon:play|Play", {}), "Shuffle")
+
+
+ALBUM = (("Harbour Light", "3:12"), ("Reeds", "2:58"), ("Slow Weather", "4:15"), ("The Long Pier", "5:02"), ("Salt Road", "3:37"), ("Lantern Walk", "4:41"), ("Heron", "2:20"), ("Low Water", "6:08"), ("Bells over Fog", "3:49"), ("Ferry Song", "3:05"), ("Home by Ten", "4:26"))
+
+
+@screen("70g-songs", "All songs by name. Play goes on through the list.", MED)
+def songs(c):
+    ui.title(c, "Library", back=True)
+    for i, (a, t) in enumerate(sorted(ALBUM, key=lambda s: s[0].removeprefix("The "))[:8]):
+        ui.row(c, TOP + i * ROW, a, "The Paper Lanterns", value=t, sel=i == 0, bold=True)
+    ui.scrollbar(c, 0, 8, len(ALBUM))
+    ui.bar(c, ("icon:play|Play", {}), "Shuffle", right=("pop:Songs",))
+
+
+@screen("70h-playlists", "Playlists: the M3U files in the folders Playlists and Music of the card, or outside of any folder.", MED)
+def playlists(c):
+    ui.title(c, "Library", back=True)
+    for i, a in enumerate(("Evening", "Long drives", "Rain")):
+        ui.row(c, TOP + i * ROWC, a, sel=i == 0, h=ROWC)
+    ui.bar(c, ("icon:play|Play", {}), right=("pop:Playlists",))
+
+
+def finding(c, head, line, action, part=None):
+    """The library while it is not there yet."""
+    ui.title(c, "Library", back=True)
+    im = ui.app_icon("music")
+    c.icon(im, 120 - im.width // 2, 62)
+    c.text(120, 142, head, "head", align="c")
+    c.text(120, 168, line, "ui", align="c")
+    if part is not None:
+        ui.progress(c, 40, 190, 160, part, 9)
+    w = max(90, ui.F["ui"].width(action) + 34)
+    ui.button(c, 120 - w // 2, 212, w, action, default=True, h=30)
+    ui.bar(c, ("icon:play|Play", {"disabled": True}), ("Shuffle", {"disabled": True}), right=("pop:Albums",))
+
+
+@screen("70i-looking", "The first look over the card. Music plays on meanwhile, and the device can be used.", MED)
+def looking(c):
+    finding(c, "Looking for music", "214 songs found", "Stop")
+
+
+@screen("70j-sorting", "All songs are read; now the lists are put in order.", MED)
+def sorting(c):
+    finding(c, "Sorting the library", "64 %", "Stop", .64)
 
 
 @screen("71b-recordings", "Recordings. Each has its length and its marks; a voice note says where it belongs.", MED)

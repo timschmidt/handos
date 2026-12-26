@@ -58,12 +58,7 @@ pub fn view(s) {
     ui::page("Weather", parts)
         .button("Update", update)
         .button("Set up", set_up)
-        // Made anew each minute: at
-        // midnight a day is over.
-        .every(60000, again)
 }
-
-fn again(s) {}
 
 // Old weather is better than none, but
 // it has to say how old it is.

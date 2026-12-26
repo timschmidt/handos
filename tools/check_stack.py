@@ -1,67 +1,123 @@
 #!/usr/bin/env python3
-"""Look for functions of the firmware that align their stack frame, and list
-those whose frame is very large (from LARGE bytes). A frame that takes too much
-of its thread's stack (THREADS) is an error too. That is one frame, not the sum
-of all that call each other: `memory` on the console says what was used.
+"""Look for what goes wrong with the stacks of a firmware.
 
   check_stack.py OBJDUMP FIRMWARE
 
-The Xtensa compiler (LLVM of esp-1.100) does it wrong when a local variable
-wants more than 16 bytes: it moves a1 after `entry`, then reads arguments that
-came on the stack from the wrong place, and an interrupt in between spoils the
-caller's registers. The cure is a smaller alignment of that type.
+1. Functions that align their stack frame. The Xtensa compiler (LLVM of
+   esp-1.100) does it wrong when a local variable wants more than 16 bytes: it
+   moves a1 after `entry`, then reads arguments that came on the stack from the
+   wrong place, and an interrupt in between spoils the caller's registers. The
+   cure is a smaller alignment of that type.
+2. Frames and paths of calls that take too much of their thread's stack
+   (THREADS). What only the start calls may take more: it has a stack of
+   3.5 MB, which is given back.
+
+A call through a table (`dyn`, a waker) is not seen here. So the sums are the
+least that a path needs: `memory` on the console says what was really used.
 """
 import re
 import subprocess
 import sys
 
-
+sys.setrecursionlimit(100_000)
 LARGE = 8 * 1024
+TASK = r"<embassy_executor::raw::TaskStorage<handos::"
 # (thread, its stack in KB as in fw/src/main.rs and memory.rs, the largest frame
-# in KB, what runs there and nowhere else). A function belongs to the first that
-# fits, and to the interface if none does: it calls most of the crates.
+# in KB, where it begins). `far` polls futures through a table, so those of the
+# network are named too.
 THREADS = (
-    # Makes the services once, on a stack that is given back afterwards.
-    # `place` moves each of them over the stack into its place in PSRAM.
-    ("start", 3584, 3072, r"handos::memory::place::<|handos::system::(stores|start)\b"),
-    # Panel, keys, touch, battery, card reader and the charger's guard.
-    ("hardware", 8, 2, r"handos::(hardware|input|charge|panel|spi|card::__run)\b|handos::live::__battery|uc8253::"),
-    # Wi-Fi, downloads, SSH, the files on the card, updates.
-    ("network", 96, 24, r"handos::(net|card|update)\b|hand_system::fetch::run\b|hand_net::|crypto_bigint::|rustls::"),
-    ("interface", 36, 18, r""),
+    ("start", 3584, 3072, r"esp_rtos::thread::thread_entry::<handos::ui::build"),
+    ("hardware", 8, 2, TASK + r"(hardware|charge|panel|input|card::__run|live::__battery)|handos::hardware::run$"),
+    ("main", 24, 8, TASK + r"(__main|dog|apps|flash|console|stamp|live::__(gps|minutes))"),
+    ("network", 96, 24, TASK + r"net|handos::(net::run|card::desk)\b|hand_system::fetch::run\b"),
+    ("interface", 36, 18, TASK + r"ui"),
 )
+# So much of a stack one path may take, for the rest is not seen.
+MOST = 0.75
+
+
+def read(objdump, firmware):
+    """Of each function: its name, its frame, what it calls, whether it aligns."""
+    dump = subprocess.Popen([objdump, "-d", "-C", firmware], stdout=subprocess.PIPE, text=True, errors="replace")
+    names, size, calls, aligns = {}, {}, {}, []
+    at, line, literal, values = "", 0, 0, {}
+    for x in dump.stdout:
+        if m := re.match(r"([0-9a-f]+) <(.*)>:$", x):
+            at, line, values = m[1], 0, {}
+            names[at], size[at], calls[at] = m[2], 0, set()
+        line += 1
+        if m := re.search(r"\tentry\s+a1, (\w+)", x):
+            size[at] = int(m[1], 0)
+        if m := re.search(r"\tl32r\s+(a\d+), .*\(([0-9a-f]+)", x):
+            values[m[1]] = m[2]
+            # Too large for `entry`: the rest is a constant, subtracted from a1.
+            if line < 14:
+                literal = int(m[2], 16)
+        if line < 14 and re.search(r"\tmovsp\s+a1, ", x):
+            size[at] += literal
+        if line < 14 and re.search(r"\badd(\.n)?\s+a1, a1, a\d", x):
+            aligns.append(names[at])
+        if m := re.search(r"\tcall\d+\s+([0-9a-f]+) <", x):
+            calls[at].add(m[1])
+        elif m := re.search(r"\tcallx\d+\s+(a\d+)", x):
+            calls[at].add(values.get(m[1]))
+    if dump.wait():
+        sys.exit("objdump failed: nothing was checked")
+    return names, size, {a: {c for c in to if c in names and c != a} for a, to in calls.items()}, aligns
+
+
+def reached(roots, calls):
+    seen, todo = set(roots), list(roots)
+    while todo:
+        new = calls[todo.pop()] - seen
+        seen |= new
+        todo += new
+    return seen
+
+
+def deepest(at, size, calls, known, above=()):
+    """The most that a path of calls from here takes, and the path."""
+    if at not in known:
+        inner = [deepest(c, size, calls, known, (*above, at)) for c in calls[at] if c not in above]
+        total, path = max(inner, default=(0, []), key=lambda t: t[0])
+        known[at] = size[at] + total, [at, *path]
+    return known[at]
 
 
 def main(objdump, firmware):
-    dump = subprocess.Popen([objdump, "-d", "-C", firmware], stdout=subprocess.PIPE, text=True, errors="replace")
-    name, line, found, sizes, literal = "", 0, [], {}, 0
-    for x in dump.stdout:
-        if m := re.match(r"[0-9a-f]+ <(.*)>:$", x):
-            name, line = m[1], 0
-        line += 1
-        if m := re.search(r"\tentry\s+a1, (\w+)", x):
-            sizes[name] = int(m[1], 0)
-        # Too large for `entry`: the rest is a constant, subtracted from a1.
-        if line < 14 and (m := re.search(r"\tl32r\s.*\(([0-9a-f]+)", x)):
-            literal = int(m[1], 16)
-        if line < 14 and re.search(r"\tmovsp\s+a1, ", x):
-            sizes[name] = sizes.get(name, 0) + literal
-        if line < 14 and re.search(r"\badd(\.n)?\s+a1, a1, a\d", x):
-            found.append(name)
-    if dump.wait():
-        sys.exit("objdump failed: nothing was checked")
-    for size, name in sorted(((s, n) for n, s in sizes.items() if s >= LARGE), reverse=True):
-        print(f"{size:8} {name[:140]}", file=sys.stderr)
-    print("\n".join(found) or "no function aligns its stack frame")
-    large = 0
-    for name, size in sizes.items():
-        # Where the name of the function begins, also in `<Type as Trait>::f`,
-        # and the names of tasks, which only appear inside another's.
-        whose = next(t for t in THREADS if re.match(r"<*(embassy_executor::raw::TaskStorage<)?(" + t[3] + ")", name))
-        if size > whose[2] * 1024:
-            print(f"{size} bytes are too much for the thread `{whose[0]}` with {whose[1]} KB: {name[:140]}")
-            large += 1
-    sys.exit(bool(found or large))
+    names, size, calls, aligns = read(objdump, firmware)
+    print("\n".join(aligns) or "no function aligns its stack frame")
+    wrong, known = len(aligns), {}
+    rest = set(names)
+    for thread, kb, frame, begin in THREADS:
+        roots = [a for a, n in names.items() if re.match("<?(" + begin + ")", n)]
+        if not roots:
+            sys.exit(f"nothing found where the thread `{thread}` begins: correct THREADS")
+        mine = reached(roots, calls)
+        rest -= mine
+        for a in mine:
+            if size[a] > frame * 1024:
+                print(f"{size[a]} bytes are too much for `{thread}` with {kb} KB: {names[a][:140]}")
+                wrong += 1
+        total, path = max((deepest(a, size, calls, known) for a in roots), key=lambda t: t[0])
+        print(f"{thread}: {total} of {kb * 1024} bytes on the deepest path that is seen")
+        bad = total > MOST * kb * 1024
+        wrong += bad
+        if bad:
+            print("  that is too much:")
+        for a in path if bad else ():
+            if size[a] >= 512:
+                print(f"  {size[a]:8} {names[a][:140]}")
+    # Called through a table. Most of it is the interface's.
+    thread, kb, frame, _ = THREADS[-1]
+    for a in rest:
+        if size[a] > frame * 1024:
+            print(f"{size[a]} bytes are too much for `{thread}` with {kb} KB, or whoever calls it: {names[a][:140]}")
+            wrong += 1
+    for a in sorted(names, key=size.get, reverse=True):
+        if size[a] >= LARGE:
+            print(f"{size[a]:8} {names[a][:140]}", file=sys.stderr)
+    sys.exit(bool(wrong))
 
 
 if __name__ == "__main__":

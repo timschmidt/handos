@@ -8,14 +8,15 @@ use super::rune::run;
 use crate::screen::{Cx, Message, Nav, Question, Screen};
 use crate::services::{Access, AppView, Icon, Permission, RunState};
 use crate::workshop::{draw_icon, draw_line, draw_zigzag};
+use core::cell::Cell;
 use hand_rune_abi::host::Phase;
 use hand_rune_abi::msg::Trouble;
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, TERM6, UI};
 use hand_ui::tokens::code::NO_ANSWER;
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
-    BAR_TOP, Button, CONTENT, Dialog, Edit, Gesture, Image, Ink, Key, Menu, Mode, Point, Rect, Request, Row, Str, Ui,
-    draw_keycap, draw_progress, icons, text,
+    BAR_TOP, Button, CONTENT, Dialog, Edit, Gesture, Image, Ink, Key, MENU_MAX, Menu, Mode, Point, Rect, Request, Row,
+    Str, Ui, draw_keycap, draw_progress, icons, text,
 };
 
 /// Everything that a program can ask for.
@@ -657,12 +658,20 @@ mod command {
     pub const ABOUT: u16 = 1001;
 }
 
+/// Tells a text from others without keeping it (FNV-1a).
+fn sum(text: &str) -> u32 {
+    text.bytes().fold(0x811C_9DC5, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
+}
+
 /// A running app. The title bar, the menu's last lines, and all ways out are
 /// the system's. Argument: the program.
 #[derive(Default)]
 pub struct RuneApp {
     id: u32,
     menu: Menu,
+    /// The menu that the owner saw last, by its ids and sums of its texts. The
+    /// app may change its own while that is open.
+    offered: Cell<[(u16, u32); MENU_MAX]>,
     phase: Phase,
     /// Something else was in front: the app does not know yet that it is back.
     covered: bool,
@@ -762,13 +771,24 @@ impl Screen for RuneApp {
             m.group();
         }
         m.item(cx.s.edit_this_app, 'E', command::EDIT).item(cx.s.about_access, 'I', command::ABOUT);
+        let mut offered = [(0, 0); MENU_MAX];
+        offered.iter_mut().zip(self.menu.lines()).for_each(|(o, (id, text))| *o = (id, sum(text)));
+        self.offered.set(offered);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         match m {
             Message::Command(command::EDIT) => return Nav::Go(Id::Code, self.id),
             Message::Command(command::ABOUT) => return Nav::Go(Id::AppPage, self.id),
-            Message::Command(i) => self.stage(cx, &mut |session, view| view.command(session, i)),
+            Message::Command(i) => {
+                let seen = self.offered.get().into_iter().find(|o| o.0 == i && o.1 != 0);
+                // Its text; if the menu has none like it now, it is gone.
+                let Some(seen) = seen else { return Nav::Stay };
+                let menu = self.menu;
+                if let Some((_, text)) = menu.lines().find(|l| sum(l.1) == seen.1) {
+                    self.stage(cx, &mut |session, view| view.command(session, i, text));
+                }
+            }
             Message::Notice(_) => {
                 let is_back = core::mem::take(&mut self.covered);
                 if is_back {

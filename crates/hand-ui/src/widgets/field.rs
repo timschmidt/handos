@@ -306,7 +306,7 @@ impl Ui<'_> {
         self.c.card(frame, 3, if focused { 2 } else { 1 }, Ink::Black, Ink::White);
         if buf.text().is_empty() {
             let (x, y) = (r.x + 7, r.y + (r.h - 9) / 2);
-            self.c.text_fit(x, y, w, hint, &UI, Ink::Black);
+            self.c.text_fit(x + 4, y, w - 4, hint, &UI, Ink::Black);
             self.c.fade(Rect::new(x, y - 2, r.right() - 3 - x, 15));
         }
         self.text_lines((frame, focused), inside(frame), lines, st, buf, &LOOK);

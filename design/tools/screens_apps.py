@@ -214,42 +214,66 @@ def messages(c):
     ui.bar(c, "New", "Nodes", right=("pop:All",))
 
 
+def bubble(c, y, s, mine, note, sent=None):
+    """A message, the line below it, and one more if it was sent at another
+    time than it came. Returns where the next one begins."""
+    from px import wrap
+    ls = wrap(s, "ui", 160)
+    w = max(F["ui"].width(q) for q in ls) + 16
+    h = 15 * len(ls) + 9
+    x = W - 8 - w if mine else 8
+    c.frame(x, y, w, h, 1, r=6, fill=B if mine else Wh)
+    for i, q in enumerate(ls):
+        c.text(x + 8, y + 8 + i * 15, q, "ui", Wh if mine else B)
+    c.text(W - 8 if mine else 8, y + h + 4, note, "small", align="r" if mine else "l")
+    if sent:
+        c.text(8, y + h + 17, sent, "smallb")
+    return y + h + (32 if sent else 19)
+
+
+def talk(c, y=TOP + 8):
+    ui.title(c, "Sam Bright", back=True)
+    y = bubble(c, y, "Are you still coming up today?", False, "09:58 · 2 hops · −97 dBm")
+    y = bubble(c, y, "Yes, leaving after lunch. Snow on the path?", True, "10:00 · Delivered")
+    return bubble(c, y, "A little, above the trees. Bring the rope?", False, "10:02 · 2 hops")
+
+
+def answer_below(c, text, left):
+    """The field, the bar, and how many letters still fit."""
+    c.rect(0, 248, W, 1)
+    ui.field(c, 6, 255, 192, text, True, 26, ph="Message")
+    ui.button(c, 203, 255, 31, None, "send", on=True)
+    ui.bar(c, "icon:locate|Position", "Quick…", right=((str(left), {"w": 40}),))
+    c.rect(188, BOT + 2, 50, 30, Wh)
+    c.text(232, BOT + 13, f"{left} left", "small", align="r")
+
+
 @screen("31-conversation", "A conversation. Delivery is stated in words: sent, heard by a repeater, or delivered.", COM)
 def conversation(c):
-    ui.title(c, "Sam Bright", back=True)
+    bubble(c, talk(c), "Yes, the long one", True, "10:41 · Heard by Ridge Repeater")
+    answer_below(c, "Back before dark?", 116)
 
-    def bub(y, s, mine, note):
-        from px import wrap
-        ls = wrap(s, "ui", 160)
-        w = max(F["ui"].width(q) for q in ls) + 16
-        h = 15 * len(ls) + 9
-        x = W - 8 - w if mine else 8
-        c.frame(x, y, w, h, 1, r=6, fill=B if mine else Wh)
-        for i, q in enumerate(ls):
-            c.text(x + 8, y + 8 + i * 15, q, "ui", Wh if mine else B)
-        c.text(W - 8 if mine else 8, y + h + 4, note, "small", align="r" if mine else "l")
-        return y + h + 19
-    y = bub(TOP + 8, "Are you still coming up today?", False, "09:58 · 2 hops · −97 dBm")
-    y = bub(y, "Yes, leaving after lunch. Snow on the path?", True, "10:00 · Delivered")
-    y = bub(y, "A little, above the trees. Bring the rope?", False, "10:02 · 2 hops")
-    y = bub(y, "Yes, the long one", True, "10:41 · Heard by Ridge Repeater")
-    c.rect(0, 248, W, 1)
-    ui.field(c, 6, 255, 192, "Back before dark?", True, 26)
-    ui.button(c, 203, 255, 31, None, "send", on=True)
-    ui.bar(c, "icon:locate|Position", "Quick…", right=(("116", {"w": 40}),))
-    c.rect(188, BOT + 2, 50, 30, Wh)
-    c.text(232, BOT + 13, "116 left", "small", align="r")
+
+@screen("31b-sent-earlier", "A message that was long on its way. It stands where it came in; the bold line says when it was sent by the sender's clock. The same line tells of a clock that is wrong.", COM)
+def sent_earlier(c):
+    # The last one stands at the bottom, and the first reaches behind the title.
+    bubble(c, talk(c, TOP - 5), "Left the car at the bridge", False, "10:41 · 3 hops", "Sent earlier, or a copy: 07:55")
+    c.rect(0, 0, W, TOP, Wh)
+    ui.title(c, "Sam Bright", back=True)
+    answer_below(c, "", 133)
 
 
 @screen("32-nodes", "Who is out there. Sorted by when they were last heard; bars show the signal of the last packet.", COM)
-def nodes(c):
+def nodes(c, focus=1, only_heard=None):
     ui.title(c, "Mesh nodes", back=True)
     ui.tabs(c, TOP, ("Heard", "Map", "Channels"), 0)
     rows = [("Ridge Repeater", "Repeater · 4.2 km NE", "1 min", 4), ("Sam Bright", "Companion · 5.0 km N", "2 min", 3), ("Priya Devi", "Companion · 1.9 km SW", "6 min", 3),
             ("Pier Room", "Room server · 7.7 km E", "14 min", 2), ("Fox", "Companion · no position", "2 h", 1), ("Weather bot", "Sensor · 4.2 km NE", "3 h", 3), ("Harbour 2", "Repeater · 9.1 km S", "5 h", 1)]
     for i, (a, b, t, s) in enumerate(rows):
         y = TOP + 26 + i * 34
-        sel = i == 1
+        sel = i == focus
+        if i == only_heard:
+            b = b.replace(" ·", ", only heard ·", 1)
         if sel:
             c.rect(0, y, W, 34)
         ink = Wh if sel else B
@@ -261,6 +285,11 @@ def nodes(c):
             c.dots(8, y + 33, 224)
     ui.scrollbar(c, 0, 7, 14, TOP + 26, 238)
     ui.bar(c, "Message", "Trace", right=("pop:MeshCore",))
+
+
+@screen("32c-stranger", "A node that was only heard makes room for others when the list is full. Keep in its menu, or a message to it, makes it stay.", COM)
+def stranger(c):
+    nodes(c, 4, 4)
 
 
 @screen("33-phone", "Phone (4G model). Digits come from the number keys without alt; tapping works too.", COM)

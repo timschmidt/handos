@@ -3,15 +3,17 @@
 //!
 //! No position reaches them so far, and the mesh stays silent. The card's
 //! part is in [`crate::card`], the network's in [`crate::net`].
-use crate::{apps, dice, flash, memory, net, parts, rune};
-use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use crate::{apps, card, dice, flash, memory, net, parts, rune};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use embassy_futures::block_on;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embedded_storage_async::nor_flash::{ErrorType, MultiwriteNorFlash, NorFlash, ReadNorFlash};
 use hand_apps::{
     services::{Crash, Damage, Radio, Settings as _},
     strings::EN,
 };
 use hand_meshcore::Timing;
+use hand_music::Deck;
 use hand_pim::store::Work;
 use hand_system::{
     Joined,
@@ -202,7 +204,12 @@ pub fn start() -> System {
         let damage = if damaged { Damage::NoStore } else { Damage::Restarted };
         let mut lines = [Str::new(); 6];
         lines[0] = concat!("HandOS ", env!("CARGO_PKG_VERSION")).into();
-        lines[1] = if damaged { "A store is damaged" } else { "Rune took the processor down" }.into();
+        lines[1] = match damaged {
+            true if flash::is_foreign() => "Flash has another layout",
+            true => "A store is damaged",
+            false => "Rune took the processor down",
+        }
+        .into();
         HAS_NEWS.store(true, Ordering::Relaxed);
         rest.crash = Some(Crash { damage, app: RUNE_APP, lines, ..Crash::default() });
     }
@@ -218,7 +225,17 @@ pub fn start() -> System {
 
     if parts::has(parts::NET) {
         _ = net::LINE.init(memory::place(net::Line::new));
+        // Made here, as it is too large for the stack of the thread that uses it.
+        card::PAINTER.signal(memory::place(map::Painter::new));
     }
+
+    // The least that it can do with: nothing plays yet, as the threads for it
+    // and the sound are missing. `Bare` says so, and its icon stays hidden.
+    let deck: &'static Deck<'static, CriticalSectionRawMutex> = memory::place(|| {
+        let stream = memory::place(|| [0; 64 * 1024]);
+        let frames = memory::place(|| [const { AtomicU32::new(0) }; 4096]);
+        Deck::new(hand_music::Memory { stream, frames })
+    });
 
     let mut all = Joined::new(
         organiser,
@@ -232,6 +249,7 @@ pub fn start() -> System {
         reader::Reader::new(memory::place(reader::Desk::new)),
         gallery::Gallery::new(memory::place(gallery::Roll::new)),
         dictaphone::Dictaphone::new(memory::place(dictaphone::Takes::new), words.recording),
+        deck.music(),
         desk,
         rest,
         words,

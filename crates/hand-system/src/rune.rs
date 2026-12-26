@@ -529,6 +529,16 @@ impl Desk {
         }
     }
 
+    /// The owner's clock has changed: what a program has set for a time of day
+    /// keeps that.
+    pub(crate) fn move_bells(&mut self, to: impl Fn(u32) -> u32) {
+        for p in self.shelf.all_mut() {
+            for b in p.bells.iter_mut().flatten() {
+                (b.at, p.dirty) = (to(b.at), true);
+            }
+        }
+    }
+
     /// The next time at which a program rings (or `wake`s), and with what.
     pub(crate) fn next_bell(&self, wake: bool) -> Option<(Str<24>, i64, Str<40>)> {
         let all = self.shelf.all().filter(|p| p.sender.is_none());

@@ -865,30 +865,132 @@ fn clear(s) { s.all.clear(); }
         s.settle();
         s.key(Key::Down);
         s.settle();
-        // Opens the menu and presses a letter, as the shell does.
-        let line = |s: &mut Stage<'_>, letter: char| {
-            let mut m = Menu::new();
-            s.view.menu(&s.session, &mut m);
-            let (mut st, status) = (UiState::default(), Status::default());
-            let mut ui = Ui::event(&mut st, &status, Input::Key(Key::Char(letter).into()), 0);
-            match ui.menu(&m, 0) {
-                Some(MenuEvent::Pick(id)) => {
-                    s.view.command(&mut s.session, id);
-                    true
-                }
-                _ => false,
-            }
-        };
-        assert!(line(s, 'd'));
+        // D belongs to "Day", which has it wherever the focus is.
+        assert!(line(s, 'b', "Double"));
         assert!(s.until(|s| s.text().contains("[ ] a\n[ ] bb\n[ ] c\n")), "{}", s.text());
-        // "Delete" has to take another letter.
-        assert!(line(s, 'e'));
+        // E is for "Edit this app", and D and L are gone.
+        assert!(line(s, 't', "Delete"));
         assert!(s.until(|s| s.text().contains("R\n[ ] a\n[ ] c\n")), "{}", s.text());
         // Six lines at most: "Dog" is one too many.
-        assert!(!line(s, 'o'));
-        assert!(line(s, 'a'));
+        assert!(!line(s, 'o', "Dog"));
+        // A selects all in every text.
+        assert!(!line(s, 'a', "All gone"));
+        assert!(line(s, 'l', "All gone"));
         assert!(s.until(|s| !s.text().contains("[ ]")), "{}", s.text());
-        assert!(line(s, 'o'));
+        assert!(line(s, 'o', "Dog"));
+    });
+}
+
+/// Opens the menu and presses a letter, as the shell does. False if no line has
+/// this letter.
+fn line(s: &mut Stage<'_>, letter: char, label: &str) -> bool {
+    let id = id_of(s, letter);
+    if let Some(id) = id {
+        s.view.command(&mut s.session, id, label);
+    }
+    id.is_some()
+}
+
+fn id_of(s: &Stage<'_>, letter: char) -> Option<u16> {
+    let mut m = Menu::new();
+    s.view.menu(&s.session, &mut m);
+    let (mut st, status) = (UiState::default(), Status::default());
+    let mut ui = Ui::event(&mut st, &status, Input::Key(Key::Char(letter).into()), 0);
+    match ui.menu(&m, 0) {
+        Some(MenuEvent::Pick(id)) => Some(id),
+        _ => None,
+    }
+}
+
+/// Whoever uses no finger finds the buttons in the menu, with letters.
+#[test]
+fn buttons_stand_in_the_menu() {
+    let source = r#"
+pub fn start() { #{ did: "", many: false } }
+pub fn view(s) {
+    let page = ui::page("B", [ui::text(s.did)]).button("Save", save).button("Edit", edit).button("Send", send);
+    page = page.menu("Send", other).menu("More", more);
+    if s.many { page.menu("Three", more).menu("Four", more).menu("Five", more) } else { page }
+}
+fn save(s) { s.did = "saved"; }
+fn edit(s) { s.did = "edited"; }
+fn send(s) { s.did = "sent"; }
+fn other(s) { s.did = "sent by the menu"; }
+fn more(s) { s.many = true; }
+"#;
+    with(Hand::default(), |s| {
+        s.start(source).unwrap();
+        assert!(s.until(|s| s.session.page().is_some()));
+        s.settle();
+        for (letter, label, did) in [('s', "Save", "saved"), ('d', "Edit", "edited")] {
+            assert!(line(s, letter, label));
+            assert!(s.until(|s| s.text().contains(did)), "{}", s.text());
+        }
+        // A line of the app with the same words is enough.
+        assert!(id_of(s, 'n').is_none());
+        // E and I are for the lines of HandOS, the others for texts.
+        assert!("eicxvza".chars().all(|c| id_of(s, c).is_none()));
+        assert!(line(s, 'b', "Send") || line(s, 'f', "Send"));
+        assert!(s.until(|s| s.text().contains("sent by the menu")), "{}", s.text());
+        // Room for one button: the first has Enter.
+        assert!(line(s, 'm', "More"));
+        assert!(s.until(|s| s.session.page().unwrap().0.menu.len() == 5));
+        s.settle();
+        assert!(id_of(s, 's').is_none() && id_of(s, 'd').is_some());
+        s.key(Key::Enter);
+        assert!(s.until(|s| s.text().contains("saved")), "{}", s.text());
+    });
+}
+
+/// The page changes while its menu is open: what the owner has read is done, or
+/// nothing.
+#[test]
+fn a_line_of_the_menu_is_what_was_read() {
+    let source = r#"
+pub fn start() { #{ n: 0, did: "nothing", all: ["a", "b"] } }
+pub fn view(s) {
+    let page = ui::page("M", [ui::text(s.did), ui::list(s.all.iter().map(|a| ui::row(a)).collect::<Vec>())
+        .menu("Delete", |s, i| { s.did = `deleted ${s.all.remove(i)}`; })]).key(next);
+    page = if s.n > 0 { page.button("Undo", undo).button("Keep", keep) } else { page.button("Keep", keep) };
+    if s.n > 0 { page.menu("Wipe", wipe).menu("Look", look) } else { page.menu("Look", look) }
+}
+fn next(s, k) { s.n += 1; if s.n == 2 { s.all.remove(0); } }
+fn undo(s) { s.did = "undone"; }
+fn keep(s) { s.did = "kept"; }
+fn wipe(s) { s.did = "wiped"; }
+fn look(s) { s.did = "looked"; }
+"#;
+    let next = |s: &mut Stage<'_>| {
+        s.key(Key::Char('1'));
+        s.wait(100);
+        s.settle();
+    };
+    with(Hand::default(), |s| {
+        s.start(source).unwrap();
+        assert!(s.until(|s| s.session.page().is_some()));
+        s.settle();
+        let (look, keep) = (id_of(s, 'l').unwrap(), id_of(s, 'k').unwrap());
+        next(s);
+        s.view.command(&mut s.session, look, "Look");
+        assert!(s.until(|s| s.text().contains("looked")), "{}", s.text());
+        s.view.command(&mut s.session, keep, "Keep");
+        assert!(s.until(|s| s.text().contains("kept")), "{}", s.text());
+        s.view.command(&mut s.session, look, "Gone");
+
+        // The first row goes, and the second takes its place and the focus.
+        s.key(Key::Down);
+        s.key(Key::Up);
+        s.settle();
+        let delete = id_of(s, 't').or_else(|| id_of(s, 'd')).unwrap();
+        next(s);
+        assert!(s.text().contains("b\n") && !s.text().contains("a\n"), "{}", s.text());
+        s.view.command(&mut s.session, delete, "Delete");
+        s.wait(100);
+        s.settle();
+        assert!(s.text().contains("kept"), "{}", s.text());
+        let delete = id_of(s, 't').or_else(|| id_of(s, 'd')).unwrap();
+        s.view.command(&mut s.session, delete, "Delete");
+        assert!(s.until(|s| s.text().contains("deleted b")), "{}", s.text());
     });
 }
 
@@ -948,7 +1050,7 @@ async fn ask(s) { ui::input("Word", "").await }
         // Back and the menu are for the shell.
         let left = key(s, Key::Menu);
         assert!(left.request == Some(Request::Menu) || left.unused.is_some());
-        s.view.command(&mut s.session, 0);
+        s.view.command(&mut s.session, 0, "More");
         assert!(s.until(|s| s.session.question().is_some()));
         same(s);
         for c in "yew".chars() {

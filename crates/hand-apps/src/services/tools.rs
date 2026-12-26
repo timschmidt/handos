@@ -25,6 +25,7 @@ pub enum Pref {
     EraseVault,
     LockVault,
     TimeFrom,
+    /// See [`zones`](crate::zones).
     Zone,
     Hours24,
     WeekStart,

@@ -10,8 +10,7 @@ use std::fs::File;
 use std::path::PathBuf;
 
 /// Scene, area as x, y, width, height, and why the packet is wrong there.
-const KNOWN: &[(&str, [usize; 4], &str)] =
-    &[("r18-no-answer", [0, 0, 112, 20], "the title bar lacks the mark of an app from somebody else")];
+const KNOWN: &[(&str, [usize; 4], &str)] = &[];
 
 /// Maps, where the packet has a drawing of its own and the fake blank paper.
 /// `hand-sim` compares maps with pictures of a made-up village.

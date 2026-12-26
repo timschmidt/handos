@@ -18,6 +18,7 @@ hand-stream = { path = "../hand-stream" }
 hand-audio = { path = "../hand-audio", default-features = false }
 hand-recorder = { path = "../hand-recorder" }
 hand-tags = { path = "../hand-tags" }
+hand-music = { path = "../hand-music", default-features = false }
 hand-pim = { path = "../hand-pim" }
 hand-map = { path = "../hand-map" }
 hand-term = { path = "../hand-term" }

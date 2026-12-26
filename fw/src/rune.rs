@@ -17,7 +17,7 @@ use core::{
     cell::Cell,
     ptr::NonNull,
     slice,
-    sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering},
 };
 use embassy_futures::yield_now;
 use embassy_sync::{
@@ -346,9 +346,18 @@ extern "C" fn now() -> u64 {
     Instant::now().as_millis()
 }
 
+/// Seconds that the owner's clock is ahead of UTC, also with summer time.
+static AHEAD: AtomicI32 = AtomicI32::new(0);
+
+/// From the interface, which knows the owner's time zone, whenever it looks at
+/// the time.
+pub fn set_ahead(seconds: i64) {
+    AHEAD.store(seconds as i32, Ordering::Relaxed);
+}
+
 extern "C" fn clock() -> i64 {
-    // There is no time zone yet: UTC. 0 while the time is unknown.
-    live::unix().unwrap_or(0)
+    // 0 while the time is unknown.
+    live::unix().map_or(0, |utc| utc + i64::from(AHEAD.load(Ordering::Relaxed)))
 }
 
 extern "C" fn wait(ms: u32) {

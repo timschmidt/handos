@@ -7,6 +7,8 @@ use super::pin::what;
 use crate::screen::{Cx, Message, Nav, Question, Reply, Resume, Screen};
 use crate::services::{Action, DateTime, Day, ERASE_AFTER, Flag, Info, Level, Moment, Part, Pref, Request, Space};
 use crate::strings::{Item, Strings, size};
+use crate::zones;
+use hand_pim::zone::Zone;
 use hand_ui::font::{HEAD, SMALL, UI, UI_BOLD};
 use hand_ui::tokens::layout::{ROW, ROW_COMPACT};
 use hand_ui::{
@@ -94,6 +96,7 @@ enum What {
     Choice(Pref),
     Date,
     Time,
+    Zone,
     Do(Action),
     Open(Id, u32),
 }
@@ -138,10 +141,9 @@ fn rows(s: &'static Strings, page: u32) -> (&'static [Item], &'static [What]) {
                 Choice(Pref::LockVault),
             ],
         ),
-        TIME => (
-            &s.time,
-            &[Choice(Pref::TimeFrom), Date, Time, Choice(Pref::Zone), Switch(Pref::Hours24), Choice(Pref::WeekStart)],
-        ),
+        TIME => {
+            (&s.time, &[Choice(Pref::TimeFrom), Date, Time, What::Zone, Switch(Pref::Hours24), Choice(Pref::WeekStart)])
+        }
         LANGUAGE => (
             &s.language,
             &[
@@ -245,7 +247,7 @@ impl SettingsPage {
                     let v: Str<24> =
                         if known { text!("{} {}", cx.s.short_date(&now), now.year) } else { cx.s.not_set.into() };
                     if ui.row(r, &base.value(&v)).clicked {
-                        return Nav::Go(Id::PickDay, cx.first_day().cast_unsigned());
+                        return set(cx, Nav::Go(Id::PickDay, cx.first_day().cast_unsigned()));
                     }
                 }
                 What::Time => {
@@ -254,9 +256,16 @@ impl SettingsPage {
                     if ui.row(r, &base.value(&v)).clicked {
                         // An hour alone makes no time.
                         if !cx.sys.knows_time() {
-                            return Nav::Go(Id::PickDay, cx.first_day().cast_unsigned());
+                            return set(cx, Nav::Go(Id::PickDay, cx.first_day().cast_unsigned()));
                         }
-                        return Nav::Go(Id::PickTime, super::pick::one_time(now));
+                        return set(cx, Nav::Go(Id::PickTime, super::pick::one_time(now)));
+                    }
+                }
+                What::Zone => {
+                    let zone = zones::zone(cx.sys.pref(Pref::Zone));
+                    let base = if zone == Zone::Utc { base.second(cx.s.zone_none) } else { base };
+                    if ui.row(r, &base.value(&zones::city(zone)).chevron()).clicked {
+                        return Nav::Go(Id::Zone, 0);
                     }
                 }
                 What::Do(a) => {
@@ -360,6 +369,12 @@ impl SettingsPage {
             cx.toast(s.not_yet);
         }
     }
+}
+
+/// Before the clock is set by hand the zone must be known, or the time would
+/// jump when it is.
+fn set(cx: &Cx<'_>, to: Nav) -> Nav {
+    if zones::is_open(cx.sys.pref(Pref::Zone)) { Nav::Go(Id::Zone, 0) } else { to }
 }
 
 fn kb(n: u32) -> Str<12> {

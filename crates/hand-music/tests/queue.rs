@@ -218,12 +218,38 @@ fn a_timer_to_fall_asleep() {
     let song = noise(1, 8000 * 150);
     let disk = shared(card_with(&[("/a.wav", &wav(8000, &song))]));
     with_rig(&disk, &Card::slow(), |rig| {
-        rig.music.play_file("/a.wav", true);
+        rig.music.play_path("/a.wav", true);
         rig.run_ms(500);
         rig.music.sleep_after(1);
         rig.run_ms(58_000);
         assert!(!rig.track().paused);
         rig.run_ms(3000);
         assert!(rig.track().paused, "{:?}", rig.track());
+    });
+}
+
+/// From a list of files: by the place in the folder, unless the card has
+/// changed since and another file is there.
+#[test]
+fn a_file_by_its_place() {
+    let sound = noise(5, 44_100 * 5);
+    let disk = shared(card_with(&[("/In/a.wav", &wav(44_100, &sound)), ("/In/b.wav", &wav(44_100, &sound))]));
+    with_rig(&disk, &Card::slow(), |rig| {
+        let mut e = hand_fs::DirEntry::new();
+        let index = hand_fs::host::block_on(async {
+            let mut at = rig.volume.open_dir("/In").await.unwrap();
+            while rig.volume.read_dir(&mut at, &mut e).await.unwrap() && e.name() != "b.wav" {}
+            e.index()
+        });
+        for (name, alone, of) in [("b.wav", true, 1), ("b", false, 2)] {
+            assert!(rig.music.play_entry("/In", index, name, alone));
+            rig.until(1000, |r| r.music.track().is_some_and(|t| t.of == of));
+            assert_eq!(rig.track().title.as_str(), "b");
+        }
+        rig.music.play_entry("/In", index, "c.wav", true);
+        rig.run_ms(300);
+        assert_eq!(rig.music.take_trouble().map(|t| t.what), Some(hand_music::Complaint::Gone));
+        assert_eq!(rig.track().title.as_str(), "b");
+        assert!(!rig.music.play_entry(&"/long".repeat(60), 1, "a", true));
     });
 }

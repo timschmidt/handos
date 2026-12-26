@@ -109,6 +109,39 @@ fn an_app_of_ones_own_stays_open_behind_others() {
     assert_eq!(s.shell.screen(), Id::Code);
 }
 
+/// An app may change its rows while its menu is open. A line that was chosen
+/// for a row does nothing to the one that has taken its place.
+#[test]
+fn a_line_of_the_menu_is_meant_for_what_was_seen() {
+    let mut s = stage();
+    s.open(Id::RuneApp, 1);
+    let page = |s: &mut Stage| *s.frame();
+    let four = page(&mut s);
+    s.keys(&[Key::Menu]);
+    s.sys.rune.desk.as_mut().unwrap().first_row_goes();
+    s.settle();
+    s.keys(&[Key::Enter]);
+    s.settle();
+    let three = page(&mut s);
+    assert!(three != four);
+
+    // As long as nothing changes it does what it says.
+    s.keys(&[Key::Menu, Key::Enter]);
+    s.settle();
+    let two = page(&mut s);
+    assert!(two != three);
+    s.keys(&[Key::Menu, Key::Backspace]);
+    s.settle();
+    assert!(page(&mut s) == two);
+
+    // What the first part came to is one row less, not two.
+    let mut t = stage();
+    t.open(Id::RuneApp, 1);
+    t.keys(&[Key::Menu, Key::Enter]);
+    t.settle();
+    assert!(page(&mut t) == three);
+}
+
 #[test]
 fn a_foreign_app_closes_when_it_is_left() {
     let mut s = stage();

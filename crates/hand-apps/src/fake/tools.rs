@@ -64,8 +64,10 @@ impl Tools {
         wakes[2] = wake(510, "Water the plants", 0b100_0000, 0, false);
         let mut laps = [(0, 0); 20];
         laps[..3].copy_from_slice(&[(694, 694), (712, 1406), (668, 2074)]);
+        let mut prefs = Pref::FIRST;
+        prefs[Pref::Zone as usize] = crate::zones::by_name("Europe/London").unwrap_or(0);
         Self {
-            prefs: Pref::FIRST,
+            prefs,
             mesh_name: "Heron".into(),
             crash: None,
             request: None,

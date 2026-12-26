@@ -4,7 +4,7 @@ use super::Id;
 use super::parts::{choose, restore_list, save_list};
 use super::pictures::ASKED;
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
-use crate::services::FolderState;
+use crate::services::{FolderState, Part};
 use crate::strings::size;
 use hand_ui::font::{SMALL, SMALL_BOLD};
 use hand_ui::{Button, CONTENT, Ink, Key, ListEvent, ListState, Rect, Row, Str, Ui, draw_row, icons, text};
@@ -43,7 +43,13 @@ impl Files {
                 cx.sys.picture_of_file(i);
                 Nav::Go(Id::Picture, ASKED)
             }
-            () if is(&["mp3", "flac", "wav", "opus", "ogg", "m4a"]) => Nav::Go(Id::Music, 0),
+            () if is(&["mp3", "flac", "wav", "opus", "ogg", "m4a"]) => {
+                if cx.sys.has(Part::Audio) && cx.sys.play_file(i) {
+                    return Nav::Go(Id::Music, 0);
+                }
+                cx.toast(if cx.sys.has(Part::Audio) { cx.s.not_from_inside } else { cx.s.not_yet });
+                Nav::Stay
+            }
             () => {
                 cx.toast(cx.s.no_app_for_it);
                 Nav::Stay

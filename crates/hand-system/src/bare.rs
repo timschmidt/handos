@@ -8,11 +8,14 @@
 
 use hand_apps::services::*;
 use hand_apps::strings::Strings;
+use hand_apps::zones;
+use hand_pim::time::Local;
+use hand_pim::zone::ZoneRule;
 use hand_ui::{Str, text};
 
 /// What [`Joined`](crate::Joined) takes from its `rest`.
-pub trait Rest: Device + Power + Radios + Phone + Settings + Clocks + Sensors + Tape + Player {}
-impl<T: Device + Power + Radios + Phone + Settings + Clocks + Sensors + Tape + Player> Rest for T {}
+pub trait Rest: Device + Power + Radios + Phone + Settings + Clocks + Sensors + Tape {}
+impl<T: Device + Power + Radios + Phone + Settings + Clocks + Sensors + Tape> Rest for T {}
 
 /// Parts in `Strings::parts`.
 const PARTS: usize = 7;
@@ -22,6 +25,7 @@ const LINES: usize = 8;
 /// See the [module's](self) description. The firmware writes into the public
 /// fields what it knows. Whatever it leaves alone counts as missing.
 pub struct Bare {
+    /// UTC. What the screens show is the owner's time: [`Device::now`].
     pub now: DateTime,
     pub knows_time: bool,
     /// Start-up progress in percent.
@@ -102,6 +106,11 @@ impl Bare {
         self.radios[r as usize] == Some(true) && (r == Radio::Gps || !self.flag(Flag::Aeroplane))
     }
 
+    /// The rule of the owner's time zone.
+    fn zone(&self) -> ZoneRule {
+        zones::zone(self.pref(Pref::Zone)).rule(&ZoneRule::UTC)
+    }
+
     /// The choice of a row in a table of settings.
     fn chosen(&self, row: &hand_apps::strings::Item, p: Pref) -> Str<32> {
         usize::try_from(self.pref(p)).ok().and_then(|i| row.options.get(i)).map_or(Str::new(), |o| (*o).into())
@@ -110,7 +119,9 @@ impl Bare {
 
 impl Device for Bare {
     fn now(&self) -> DateTime {
-        self.now
+        let m = self.now.moment();
+        let l = self.zone().to_local(i64::from(m.day) * 86_400 + i64::from(m.minute) * 60);
+        DateTime::at(Moment { day: l.day, minute: (l.secs / 60) as u16 })
     }
     fn knows_time(&self) -> bool {
         self.knows_time
@@ -125,7 +136,8 @@ impl Device for Bare {
     fn has(&self, p: Part) -> bool {
         match p {
             Part::Modem => self.modem,
-            Part::Audio => self.audio,
+            // For music there must be a card too, which `Joined` knows.
+            Part::Audio | Part::Music => self.audio,
             Part::ScreenLight => self.screen_light,
             Part::Card => false,
         }
@@ -256,7 +268,10 @@ impl Settings for Bare {
         }
     }
     fn set_clock(&mut self, t: DateTime) {
-        (self.now, self.knows_time) = (t, true);
+        let m = t.moment();
+        let utc = self.zone().to_utc(Local { day: m.day, secs: u32::from(m.minute) * 60 }).div_euclid(60);
+        let utc = Moment { day: utc.div_euclid(1440) as Day, minute: utc.rem_euclid(1440) as u16 };
+        (self.now, self.knows_time) = (DateTime::at(utc), true);
     }
     fn mesh_name(&self) -> Str<32> {
         self.mesh_name
@@ -347,23 +362,4 @@ impl Tape for Bare {
     fn clear_tape(&mut self) {
         self.tape = [None; LINES];
     }
-}
-
-/// Nothing plays music yet.
-impl Player for Bare {
-    fn track(&self) -> Option<Track> {
-        None
-    }
-    fn player_key(&mut self, _: PlayerKey) {}
-    fn queued(&self, _: usize) -> Option<Str<64>> {
-        None
-    }
-    fn play_queued(&mut self, _: usize) {}
-    fn albums(&self) -> usize {
-        0
-    }
-    fn album(&self, _: usize) -> Option<Album> {
-        None
-    }
-    fn play_album(&mut self, _: usize, _: bool) {}
 }

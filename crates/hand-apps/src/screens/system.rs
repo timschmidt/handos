@@ -2,11 +2,13 @@
 
 use super::Id;
 use super::launcher;
-use crate::screen::{Cx, Nav, Screen};
+use crate::screen::{Cx, Nav, Resume, Screen};
 use crate::services::{Action, Damage, LockStyle, Pref, Request};
+use crate::strings::Strings;
+use crate::zones::Place;
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
-use hand_ui::tokens::layout::TITLE_BAR;
-use hand_ui::{Button, Dialog, Edit, Ink, Key, Rect, SCREEN, Str, Ui, draw_option, icons, text};
+use hand_ui::tokens::layout::{ROW, TITLE_BAR};
+use hand_ui::{Button, Dialog, Edit, Ink, Key, Rect, Row, SCREEN, Str, Ui, draw_option, icons, text};
 
 /// The last six apps. The one that is open is not listed: Enter goes to the
 /// one before it.
@@ -107,6 +109,7 @@ impl Screen for PowerMenu {
     }
 }
 
+const ZONE: usize = 1;
 const REGION: usize = 2;
 const NAME: usize = 3;
 const PIN: usize = 4;
@@ -116,9 +119,9 @@ const PIN: usize = 4;
 #[derive(Default)]
 pub struct Setup {
     step: usize,
-    /// The answers of the first three steps. The region starts without one:
+    /// The answers about units and the region. The region starts without one:
     /// nobody shall transmit by pressing Next too often.
-    picked: [Option<usize>; 3],
+    picked: [Option<usize>; 2],
     /// The framed one of the present step.
     at: usize,
     name: Str<32>,
@@ -133,15 +136,29 @@ impl Drop for Setup {
 }
 
 impl Setup {
+    /// Where the answer of a step that shows its choices is, and these.
+    fn choices(step: usize, s: &'static Strings) -> Option<(usize, &'static [(&'static str, &'static str); 4])> {
+        match step {
+            0 => Some((0, &s.setup_units)),
+            REGION => Some((1, &s.setup_regions)),
+            _ => None,
+        }
+    }
+
+    fn picked(&self, s: &'static Strings) -> Option<Option<usize>> {
+        self.picked.get(Self::choices(self.step, s)?.0).copied()
+    }
+
     fn store(&mut self, cx: &mut Cx<'_>) {
-        let picked = self.picked.get(self.step).copied().flatten().unwrap_or(0) as i32;
+        let picked = self.picked(cx.s).flatten().unwrap_or(0) as i32;
         match self.step {
             0 => {
                 cx.sys.set_pref(Pref::Hours24, i32::from(picked < 2));
                 cx.sys.set_pref(Pref::WeekStart, i32::from(picked >= 2));
                 cx.sys.set_pref(Pref::Units, [0, 1, 2, 0].get(picked as usize).copied().unwrap_or(0));
             }
-            1 => cx.sys.set_pref(Pref::Zone, picked),
+            // Its own page has stored it.
+            ZONE => {}
             REGION => cx.sys.set_pref(Pref::Region, picked),
             NAME => cx.sys.set_mesh_name(&self.name),
             _ if self.pin.len() >= 4 => cx.sys.set_code("", LockStyle::Pin, &self.pin, true),
@@ -153,7 +170,7 @@ impl Setup {
 impl Screen for Setup {
     fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
         self.step = arg as usize;
-        self.picked = [Some(0), Some(0), None];
+        self.picked = [Some(0), None];
         self.name = cx.sys.mesh_name();
         self.edit = Edit::at_end(&self.name);
     }
@@ -166,8 +183,10 @@ impl Screen for Setup {
         ui.c.text(48, 34, &text!("{} {} {}", s.step[0], self.step + 1, s.step[1]) as &Str<24>, &SMALL, Ink::Black);
         ui.c.fill(Rect::new(0, 50, SCREEN.w, 2), Ink::Black);
         let y = ui.c.paragraph(8, 62, 224, 16, body, &UI, Ink::Black);
-        let options = [&s.setup_units, &s.setup_zones, &s.setup_regions];
-        if let (Some(options), Some(picked)) = (options.get(self.step), self.picked.get_mut(self.step)) {
+        let mut nav = Nav::Stay;
+        if let Some((i, options)) = Self::choices(self.step, s)
+            && let Some(picked) = self.picked.get_mut(i)
+        {
             // Enter picks the framed one; when it is picked, Enter goes on.
             if ui.key(Key::Up) {
                 self.at = self.at.saturating_sub(1);
@@ -185,6 +204,17 @@ impl Screen for Setup {
                 let framed = self.at == i && ui.focus_shown();
                 draw_option(&mut ui.c, r, a, b, *picked == Some(i), framed);
             }
+        } else if self.step == ZONE {
+            let place = Place::chosen(cx.sys.pref(Pref::Zone));
+            let (city, hours) = place.map_or((s.not_set.into(), Str::new()), |p| (p.city(), p.hours()));
+            let row = Row::new(&city).second(place.map_or(s.zone_none, Place::country)).corner(&hours).bold();
+            if place.is_none() {
+                // Then Enter goes there, and not on.
+                ui.autofocus();
+            }
+            if ui.row(Rect::new(0, y + 6, SCREEN.w, ROW), &row).clicked {
+                nav = Nav::Go(Id::Zone, 0);
+            }
         } else if self.step == NAME {
             ui.autofocus().field(Rect::new(8, y + 6, 224, 26), &mut self.edit, &mut self.name, "");
         } else {
@@ -194,7 +224,7 @@ impl Screen for Setup {
         let mut bar = ui.bar();
         let back = self.step > 0 && bar.left(s.back);
         let mut next = Button::new(if self.step == PIN { s.done } else { s.next }).width(64);
-        if self.picked.get(self.step).is_none_or(Option::is_some) {
+        if self.picked(s).is_none_or(|p| p.is_some()) {
             next = next.enter();
         } else {
             next = next.disabled(s.setup[REGION].0);
@@ -215,12 +245,21 @@ impl Screen for Setup {
             }
             self.step += 1;
         } else {
-            return Nav::Stay;
+            return nav;
         }
-        self.at = self.picked.get(self.step).copied().flatten().unwrap_or(0);
+        self.at = self.picked(s).flatten().unwrap_or(0);
         self.edit = Edit::at_end(if self.step == NAME { &self.name } else { &self.pin });
         ui.refocus();
         Nav::Stay
+    }
+
+    fn save(&self) -> Resume {
+        Resume([self.step as u32, 0, 0, 0, 0, 0])
+    }
+
+    /// Back from the page of the time zone.
+    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+        self.step = r.0[0] as usize;
     }
 
     fn is_alone(&self) -> bool {

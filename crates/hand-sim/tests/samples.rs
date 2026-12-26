@@ -235,7 +235,7 @@ fn tip() {
 }
 
 fn add(o: &mut Owner, name: &str) {
-    o.play("press sym a");
+    o.play("press sym d");
     o.answers("Name of the habit", name);
     o.until("end of the question", |o| !o.text().contains('?'));
 }
@@ -255,7 +255,7 @@ fn habits() {
     o.answers("At most", "Walk to the station and back");
     o.sees("= Habits 0/1\n[ ] Walk to the station and back / 0 of 7 this week");
     add(&mut o, "Tea");
-    o.play("press sym a");
+    o.play("press sym d");
     o.answers("Name", "Tea");
     o.sees("? You have this one: Tea");
     o.play("wait 300; tap 118 148");
@@ -297,12 +297,12 @@ fn habits() {
     // The order, and away with one; Cancel has the focus.
     o.play("key down; press sym m");
     o.sees("= Habits 0/2\n[ ] Tea");
-    o.play("key up; press sym d");
+    o.play("key up; press sym l");
     o.sees("? Delete");
     o.picture("delete");
     o.play("key enter");
     o.sees("= Habits 0/2");
-    o.play("press sym d");
+    o.play("press sym l");
     o.sees("? Delete");
     o.play("wait 300; key right; key enter");
     o.sees("= Habits 0/1");
@@ -312,7 +312,7 @@ fn habits() {
         add(&mut o, &format!("Number {i}"));
     }
     o.sees("= Habits 0/30");
-    o.play("press sym a; wait 500");
+    o.play("press sym d; wait 500");
     assert!(!o.text().contains('?'));
     o.picture("many");
     o.restart();

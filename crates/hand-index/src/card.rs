@@ -39,8 +39,9 @@ pub type FsError<D> = hand_fs::Error<<D as BlockDevice>::Error>;
 /// The directory under which every index file lives.
 pub const INDEX_DIR: &str = "/.handos/index";
 
-/// Files kept open at once (the index and the two scratch files).
-const OPEN: usize = 3;
+/// Files kept open at once. The library's builder writes five lists while it
+/// reads and sorts three more; with fewer, each switch looks a file up again.
+const OPEN: usize = 8;
 
 /// Longest path this module builds: `/.handos/index/X/` + 16.
 const PATH: usize = 40;
@@ -75,7 +76,7 @@ pub fn spin_in<F: Future>(cx: &mut Context<'_>, make: impl FnOnce() -> F) -> F::
     spin_pinned(cx, f)
 }
 
-/// Files opened by a [`CardIo`] (plain values, about 250 bytes). Keep the
+/// Files opened by a [`CardIo`] (plain values, about 650 bytes). Keep the
 /// table between calls of one session and call [`CardIo::close_all`] at
 /// its end (before the volume is used for anything that might touch these
 /// files, and before it is unmounted).
@@ -88,7 +89,7 @@ pub struct Handles {
 impl Handles {
     #[must_use]
     pub const fn new() -> Handles {
-        Handles { open: [None, None, None], next: 0 }
+        Handles { open: [const { None }; OPEN], next: 0 }
     }
 
     /// No file is open.
@@ -426,6 +427,15 @@ impl<'a, 'v, 'c, D: BlockDevice> CardIo<'a, 'v, 'c, D> {
         f(io.vol, io.cx)
     }
 
+    /// Close one of the open files, for a caller that must be brief; `true` if
+    /// none was open.
+    pub fn close_one(&self) -> Result<bool, FsError<D>> {
+        let mut io = self.inner.borrow_mut();
+        let io = &mut *io;
+        let Some((_, f)) = io.h.open.iter_mut().find_map(Option::take) else { return Ok(true) };
+        spin_in(io.cx, || io.vol.close(f)).map(|()| false)
+    }
+
     /// Close every open file (writes back their directory entries).
     pub fn close_all(&self) -> Result<(), FsError<D>> {
         let mut io = self.inner.borrow_mut();
@@ -481,6 +491,12 @@ impl<D: BlockDevice> Storage for CardStore<'_, '_, '_, '_, D> {
         // The entry (size), then every dirty sector: data before anything
         // written later.
         self.io.borrow_mut().on(file, false, |vol, cx, f| spin_in(cx, || vol.flush_file(f))).map(|_| ())
+    }
+
+    fn settle(&mut self) -> Result<bool, Self::Error> {
+        let mut io = self.io.borrow_mut();
+        let io = &mut *io;
+        spin_in(io.cx, || io.vol.flush_step())
     }
 
     fn remove(&mut self, file: FileName) -> Result<(), Self::Error> {

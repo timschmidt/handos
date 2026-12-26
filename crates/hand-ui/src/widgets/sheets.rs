@@ -186,6 +186,11 @@ impl Menu {
         Some(i.off.map_or(Ok(i.id), Err))
     }
 
+    /// The ids and texts of the items.
+    pub fn lines(&self) -> impl Iterator<Item = (u16, &str)> {
+        self.items().iter().map(|i| (i.id, &*i.label))
+    }
+
     /// Height of the sheet, for sliding it in.
     #[must_use]
     pub fn height(&self) -> i32 {

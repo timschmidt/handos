@@ -46,20 +46,10 @@ pub fn view(s) {
     }
     ui::page(title, [list])
         .button("Add", add)
-        // For keys: Enter opens a row,
-        // if one is chosen, and does
-        // not press Add.
-        .menu("Add", add)
         .choice("day", [
             "Today", "Yesterday",
         ])
-        // The page is made anew each
-        // minute, because at midnight a
-        // day is over.
-        .every(60000, again)
 }
-
-fn again(s) {}
 
 // The day that the ticks are for.
 fn chosen(s) {

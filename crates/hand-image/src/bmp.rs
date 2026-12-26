@@ -78,6 +78,10 @@ pub struct Bmp<'a> {
 
 const ROWS_PER_STEP: u32 = 8;
 
+/// Most pixels of a run-length coded picture: a few bytes can claim any size, and each pixel is work. Without
+/// compression every pixel must be in the file, which is bound enough.
+const RLE_PIXELS: u32 = 32 << 20;
+
 impl<'a> Bmp<'a> {
     #[must_use]
     pub fn new(arena: Arena<'a>, opts: Options) -> Self {
@@ -149,6 +153,10 @@ impl<'a> Bmp<'a> {
             (0 | 3 | 6, _) | (1 | 2, _) => return Err(Error::Corrupt),
             _ => return Err(Error::Unsupported(Unsupported::Compression)),
         };
+        // At most 2^30: `check_dims` has seen both.
+        if comp != Comp::Raw && w * h > RLE_PIXELS {
+            return Err(Error::Unsupported(Unsupported::Dimensions));
+        }
         // Colour masks.
         let mut masks = match bpp {
             16 => [0x7C00, 0x03E0, 0x001F, 0],

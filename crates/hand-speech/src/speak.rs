@@ -1196,6 +1196,11 @@ impl Speaker {
         any
     }
 
+    /// The text held nothing to say, like a lone `*`: the renderer never started, so it will not report an end.
+    fn nothing_said(&self) -> bool {
+        self.active && self.conv.is_done() && self.synth.is_idle()
+    }
+
     /// Renders like [`Synth::render`], pulling tokens from the converter
     /// as needed. Returns fewer frames when more text is needed or when
     /// everything was spoken ([`Event::End`]).
@@ -1205,6 +1210,11 @@ impl Speaker {
         let mut done = 0;
         while self.active && done < frames {
             let pushed = self.pump();
+            if self.nothing_said() {
+                self.active = false;
+                ev(done, Event::End);
+                break;
+            }
             let mut ended = false;
             let n = self.synth.render(&mut out[done * ch..frames * ch], |k, e| {
                 ended |= e == Event::End;
@@ -1226,6 +1236,11 @@ impl Speaker {
         let mut done = 0;
         while self.active && done < out.len() {
             let pushed = self.pump();
+            if self.nothing_said() {
+                self.active = false;
+                ev(done, Event::End);
+                break;
+            }
             let mut ended = false;
             let n = self.synth.render_f32(&mut out[done..], |k, e| {
                 ended |= e == Event::End;
@@ -1323,6 +1338,25 @@ mod tests {
             }
         }
         assert_eq!(rest, all);
+    }
+
+    /// An utterance without a word or a pause never ended, and whoever waited for its end waited for ever.
+    #[test]
+    fn regress_nothing_to_say_never_ended() {
+        for text in [&b"*-\x07\x03*-"[..], b"*", b"\x07", b" "] {
+            let mut sp = Speaker::new(Config::default(), Options::default());
+            sp.feed(text);
+            sp.finish();
+            let (mut block, mut ends) = ([0i16; 64], 0);
+            for _ in 0..10_000 {
+                sp.render(&mut block, |_, e| ends += usize::from(e == Event::End));
+            }
+            assert!(sp.is_idle() && ends == 1, "{text:?}: {ends} ends");
+            // The next one is spoken as usual.
+            sp.feed(b"yes");
+            sp.finish();
+            assert!(sp.render(&mut block, |_, _| {}) > 0);
+        }
     }
 
     #[test]

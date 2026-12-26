@@ -6,7 +6,7 @@
 
 use crate::card::Card;
 use crate::flash::Flash;
-use crate::jukebox::{Invented, Jukebox};
+use crate::jukebox::Jukebox;
 use crate::neighbours::{Neighbours, TIMING};
 use crate::net::Fetcher;
 use crate::pty::Shell;
@@ -17,10 +17,10 @@ use hand_apps::fake::Fake;
 use hand_apps::fake::rune::Far;
 use hand_apps::scenes::Stage;
 use hand_apps::services::{
-    Books, Console as _, DateTime, Fix, Host, HostState, LatLon, Link, Maps as _, Moment, Programs as _, Settings as _,
-    System,
+    Books, Console as _, DateTime, Fix, Host, HostState, LatLon, Link, Maps as _, Moment, Pref, Programs as _,
+    Settings as _, System,
 };
-use hand_apps::{Id, Notice};
+use hand_apps::{Id, Notice, zones};
 use hand_fs::host::{HostError, block_on};
 use hand_fs::{DirEntry, Volume};
 use hand_pim::store::{Error, Work as StoreWork};
@@ -49,7 +49,7 @@ use std::sync::atomic::AtomicU32;
 
 /// The services of `hand-system`, and invented data for what they do not
 /// cover yet.
-pub type Real = Joined<'static, Flash, Invented>;
+pub type Real = Joined<'static, Flash, Fake>;
 
 /// The size of the organiser's partition on the device.
 pub const STORE: usize = 5 << 20;
@@ -465,12 +465,12 @@ impl Machine for Fake {
 impl Machine for Real {
     type Helpers = Helpers;
     fn fake(&mut self) -> &mut Fake {
-        &mut self.rest.fake
+        &mut self.rest
     }
     fn set_time(&mut self, h: &mut Helpers, utc: i64, zone: Zone, ms: u64) -> Option<Notice> {
         Joined::set_time(self, utc, zone, ms);
         let mut news = h.record(self, ms).then_some(Notice::Changed);
-        if h.jukebox.run(&mut self.rest, h.card.as_mut(), ms) {
+        if h.jukebox.run(&self.music, h.card.as_mut(), ms) {
             news = Some(Notice::Changed);
         }
         // The receiver tells once a second.
@@ -493,6 +493,7 @@ impl Machine for Real {
             h.introduced = Some(utc);
         }
         self.talk.set_position(self.map.fix().map(|f| f.at));
+        let zone = self.zone();
         for n in h.air.run(&mut self.talk, ms, utc, zone) {
             // A message is more than a change.
             news = Some(news.filter(|n| *n != Notice::Changed).unwrap_or(n));
@@ -647,7 +648,7 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
     let talk = Talk::new(keep(Letters::new)?, &rest.mesh_name(), TIMING, 7, random);
     let mail = Mail::mount(disk.messages, keep(Bag::new)?, random);
     let mail = mail.map_err(|e| format!("the messages cannot be used: {e:?}"))?;
-    let (rest, jukebox) = Jukebox::new(rest);
+    let (music, jukebox) = Jukebox::new();
     let ring = rune.ring();
     let invented = keep(|| Far::new(ring))?;
     let mut helpers = Helpers {
@@ -677,7 +678,8 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
     let gallery = Gallery::new(keep(Roll::new)?);
     let dictaphone = Dictaphone::new(keep(Takes::new)?, words.recording);
     let mut all = Joined::new(
-        organiser, map, console, talk, mail, keeper, kept, folder, reader, gallery, dictaphone, rune, rest, words,
+        organiser, map, console, talk, mail, keeper, kept, folder, reader, gallery, dictaphone, music, rune, rest,
+        words,
     );
     all.load();
     helpers.insert(&mut all, Some(Card::sample())).map_err(|e| format!("no card: {e:?}"))?;
@@ -692,7 +694,6 @@ pub struct Sim<S: Machine> {
     pub engine: Option<Engine>,
     /// Seconds since 1970 at the start.
     start: i64,
-    zone: Zone,
     tenths: u64,
     minute: i64,
 }
@@ -707,21 +708,13 @@ impl Sim<Fake> {
 }
 
 impl<S: Machine> Sim<S> {
-    /// It is the time of the design packet, and no zone.
+    /// It is the time of the design packet, in the zone of its settings.
     #[must_use]
     pub fn new((mut sys, mut helpers): (S, S::Helpers)) -> Self {
         let m = sys.fake().now.moment();
         let start = i64::from(m.day) * 86_400 + i64::from(m.minute) * 60;
         let _ = sys.set_time(&mut helpers, start, Zone::Floating, 0);
-        Self {
-            stage: Stage::with(sys),
-            helpers,
-            engine: None,
-            start,
-            zone: Zone::Floating,
-            tenths: 0,
-            minute: start / 60,
-        }
+        Self { stage: Stage::with(sys), helpers, engine: None, start, tenths: 0, minute: start / 60 }
     }
 
     /// Programs run in the real Rune from here on: this engine.
@@ -742,7 +735,9 @@ impl<S: Machine> Sim<S> {
         // Such as /usr/share/zoneinfo/Europe/Oslo
         let link = std::fs::read_link("/etc/localtime").unwrap_or_default();
         let name = link.to_str().and_then(|l| l.split_once("zoneinfo/")).map_or("", |l| l.1);
-        self.zone = Zone::by_name(name).unwrap_or(Zone::Floating);
+        if let Some(zone) = zones::by_name(name) {
+            self.stage.sys.set_pref(Pref::Zone, zone);
+        }
         self.minute = 0;
         self.beat();
     }
@@ -757,12 +752,12 @@ impl<S: Machine> Sim<S> {
     pub fn beat(&mut self) {
         let s = &mut self.stage;
         let utc = self.start + (s.now / 1000) as i64;
-        let local = self.zone.rule(&ZoneRule::UTC).to_local(utc);
+        let local = zones::zone(s.sys.pref(Pref::Zone)).rule(&ZoneRule::UTC).to_local(utc);
         let fake = s.sys.fake();
         fake.now = DateTime::at(Moment { day: local.day, minute: (local.secs / 60) as u16 });
         fake.pass((s.now / 100 - self.tenths) as u32);
         self.tenths = s.now / 100;
-        let mut news = s.sys.set_time(&mut self.helpers, utc, self.zone, s.now);
+        let mut news = s.sys.set_time(&mut self.helpers, utc, Zone::Floating, s.now);
         if let Some(e) = &mut self.engine {
             let clock = i64::from(local.day) * 86_400 + i64::from(local.secs);
             let there = e.carry(clock);

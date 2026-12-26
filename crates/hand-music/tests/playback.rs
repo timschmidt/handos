@@ -21,7 +21,7 @@ fn songs_follow_each_other_without_a_gap() {
     let list: Vec<_> = names.iter().zip(&files).map(|(n, f)| (*n, &f[..])).collect();
     let disk = shared(card_with(&list));
     with_rig(&disk, &Card::slow(), |rig| {
-        assert!(rig.music.play_file(names[0], false));
+        assert!(rig.music.play_path(names[0], false));
         rig.run_ms(300);
         assert_eq!((rig.track().title.as_str(), rig.track().place, rig.track().of), ("1", 1, 4));
         rig.run_ms(7000);
@@ -41,7 +41,7 @@ fn a_pause_and_a_jump() {
     let song = noise(5, 44_100 * 20);
     let disk = shared(card_with(&[("/a.wav", &wav(44_100, &song))]));
     with_rig(&disk, &Card::slow(), |rig| {
-        rig.music.play_file("/a.wav", true);
+        rig.music.play_path("/a.wav", true);
         rig.run_ms(1000);
         rig.music.player_key(PlayerKey::Toggle);
         rig.run_ms(100);
@@ -79,7 +79,7 @@ fn every_rate_of_a_file() {
         let next = chord(9, 44_100, 30_000);
         let disk = shared(card_with(&[("/a.wav", &wav(rate, &song)), ("/b.wav", &wav(44_100, &next))]));
         with_rig(&disk, &Card::slow(), |rig| {
-            rig.music.play_file("/a.wav", false);
+            rig.music.play_path("/a.wav", false);
             rig.run_ms(1000);
             let out = rig.rate;
             assert!([16_000, 32_000, 44_100, 48_000].contains(&out), "{rate} at {out}");
@@ -105,7 +105,7 @@ fn survives(rate: u32, file: &[u8], name: &str) -> u64 {
         let ms = (good + bad) / 2;
         let card = Card::slow();
         let starved = with_rig(&disk, &card, |rig| {
-            rig.music.play_file(name, true);
+            rig.music.play_path(name, true);
             // At several moments, as the rings are not always as full.
             for wait in [5000, 1130, 1270, 1310, 1490] {
                 rig.run_ms(wait);
@@ -138,7 +138,7 @@ fn after_too_long_a_silence_it_goes_on() {
     let disk = shared(card_with(&[("/a.wav", &wav(44_100, &song))]));
     let card = Card::slow();
     with_rig(&disk, &card, |rig| {
-        rig.music.play_file("/a.wav", true);
+        rig.music.play_path("/a.wav", true);
         rig.run_ms(3000);
         card.stall.set(Some((rig.now(), 5_000_000)));
         rig.run_ms(16_000);
@@ -160,7 +160,7 @@ fn others_use_the_card_too() {
     let disk = shared(card_with(&[("/a.wav", &wav(48_000, &song))]));
     with_rig(&disk, &Card::slow(), |rig| {
         rig.others = 15_000;
-        rig.music.play_file("/a.wav", true);
+        rig.music.play_path("/a.wav", true);
         rig.run_ms(21_500);
         assert!(rig.sound() == song);
         // None of the steps took long.
@@ -178,7 +178,7 @@ fn a_card_that_fails() {
     // A few errors are not heard at all.
     let card = Card::slow();
     with_rig(&disk, &card, |rig| {
-        rig.music.play_file("/a.wav", true);
+        rig.music.play_path("/a.wav", true);
         rig.run_ms(2000);
         card.broken.set((rig.now(), rig.now() + 1500));
         rig.run_ms(9000);
@@ -188,7 +188,7 @@ fn a_card_that_fails() {
     // For longer: a sentence, and no endless trying.
     let card = Card::slow();
     with_rig(&disk, &card, |rig| {
-        rig.music.play_file("/a.wav", false);
+        rig.music.play_path("/a.wav", false);
         rig.run_ms(2000);
         card.broken.set((rig.now(), u64::MAX));
         rig.run_ms(12_000);
@@ -199,7 +199,7 @@ fn a_card_that_fails() {
         assert!(rig.steps - steps < 200, "{} steps for nothing", rig.steps - steps);
         // And it plays again when the card does.
         card.broken.set((0, 0));
-        rig.music.play_file("/b.wav", true);
+        rig.music.play_path("/b.wav", true);
         let before = rig.sound().len();
         rig.run_ms(3500);
         assert!(rig.sound().ends_with(&next) && before > 0);
@@ -223,7 +223,7 @@ fn what_cannot_be_played_is_passed_over() {
     ];
     let disk = shared(card_with(&files));
     with_rig(&disk, &Card::slow(), |rig| {
-        rig.music.play_file("/1.wav", false);
+        rig.music.play_path("/1.wav", false);
         let mut said = Vec::new();
         let end = rig.now() + 6_000_000;
         while rig.now() < end {
