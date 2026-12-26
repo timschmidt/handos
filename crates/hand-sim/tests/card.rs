@@ -91,7 +91,8 @@ fn folders_are_walked_and_files_deleted_and_restored() {
         s.stage.keys(&[Key::Command('Z')]);
         s.wait(200);
         assert_eq!(names(&s).len(), 2);
-        // Two are deleted: only the last one can come back.
+        // Two are deleted: Undo is for the last one, and the other one is in the
+        // trash.
         play(&mut s, "key back; wait 200");
         for left in [4, 3] {
             play(&mut s, "key down; key down; key down; key down; key down");
@@ -104,13 +105,13 @@ fn folders_are_walked_and_files_deleted_and_restored() {
         assert_eq!(names(&s), ["Zoo", "Ärger", "a.png", "B9.txt"]);
         s.stage.keys(&[Key::Command('T')]);
         s.wait(200);
-        let trash = "/.handos/trash/B9.txt";
         let card = eject(&mut s);
-        // Taken out with a file in the trash: the next start erases it.
+        // Taken out and put in again: both are still in it.
         let mut s = boot(card);
-        s.wait(300);
-        let card = eject(&mut s);
-        assert_eq!(read(card, trash), None);
+        play(&mut s, "wait 300; open trash; wait 100; tap 30 303; wait 300");
+        assert_eq!(s.stage.sys.thrown(), 1);
+        play(&mut s, "open files; wait 300");
+        assert_eq!(names(&s).len(), 4);
         let mut s = boot(Card::empty());
         play(&mut s, "open files; wait 300");
         assert_eq!((s.stage.sys.folder_state(), s.stage.sys.files()), (FolderState::Ready, 0));
@@ -384,7 +385,8 @@ fn pictures_are_listed_shown_deleted_and_restored() {
         s.stage.keys(&[Key::Command('Z')]);
         s.wait(500);
         assert_eq!(picture_names(&s), ["bad.png", "new.BMP", "old.bmp"]);
-        play(&mut s, "tap 82 303; wait 300");
+        s.stage.keys(&[Key::Command('T')]);
+        s.wait(300);
         // Files leads to a picture that is not in one of the usual folders.
         play(&mut s, "open files; wait 300; key down; key enter; wait 300");
         assert_eq!(names(&s), ["a.bmp", "b.bmp"]);
@@ -458,14 +460,18 @@ fn sound_is_recorded_marked_and_listed() {
         // One that runs while the card is taken out is closed first.
         play(&mut s, "wait 2000; tap 40 303; wait 4000");
         assert!(s.stage.sys.recording().is_some());
+        // The folder that it is written into stays where it is.
+        play(&mut s, "open files; wait 300");
+        let own = names(&s).iter().position(|n| n == "Recordings").unwrap();
+        assert_eq!(s.stage.sys.trash_file(own), None);
         let mut s = boot(eject(&mut s));
         play(&mut s, "open recorder; wait 200");
         assert_eq!(s.stage.sys.takes(), 2);
         // Deleted, back, deleted for good.
-        s.stage.sys.trash_take(0);
+        let id = s.stage.sys.trash_take(0).unwrap();
         s.wait(200);
         assert_eq!(s.stage.sys.takes(), 1);
-        s.stage.sys.restore_take();
+        assert!(s.stage.sys.bring_back(Waste::Recording, id));
         s.wait(200);
         assert_eq!(s.stage.sys.takes(), 2);
         s.stage.sys.trash_take(0);

@@ -107,10 +107,17 @@ impl Screen for PickDay {
 
 const ONE: u32 = 1 << 23;
 const ALL_DAY: u32 = 1 << 22;
+/// Minutes, and no time of day.
+const LENGTH: u32 = 1 << 24;
 
 /// The argument of [`PickTime`] for a single time.
 pub fn one_time(minute: u16) -> u32 {
     ONE | u32::from(minute)
+}
+
+/// The same for how long a timer runs; the answer is a [`Reply::Time`] too.
+pub fn a_length(minutes: u16) -> u32 {
+    ONE | LENGTH | u32::from(minutes)
 }
 
 /// The same for a start and an end.
@@ -136,6 +143,16 @@ fn read_time(s: &str) -> Option<u16> {
     ((h < 24 && m < 60) || (h, m) == (24, 0)).then_some(h * 60 + m)
 }
 
+/// Reads "45" as minutes, and "1:30" as hours and minutes; a day at most.
+fn read_length(s: &str) -> Option<u16> {
+    let s = s.trim();
+    let all = match s.split_once([':', '.', ',']) {
+        Some((h, m)) => h.parse::<u16>().ok()?.checked_mul(60)?.checked_add(m.parse().ok().filter(|m| *m < 60)?)?,
+        None => s.parse().ok()?,
+    };
+    (1..=1440).contains(&all).then_some(all)
+}
+
 /// From the first to the second. An end before the start is on the next day.
 fn length(times: [Option<u16>; 2]) -> u16 {
     let [Some(a), Some(b)] = times else { return 0 };
@@ -146,6 +163,7 @@ fn length(times: [Option<u16>; 2]) -> u16 {
 #[derive(Default)]
 pub struct PickTime {
     one: bool,
+    length: bool,
     all_day: bool,
     /// Minutes between the two: the end follows the start.
     long: u16,
@@ -153,9 +171,37 @@ pub struct PickTime {
     edit: [Edit; 2],
 }
 
+impl PickTime {
+    fn length_view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        let d = Dialog { head: s.timer_word, room: 46, ..Dialog::default() };
+        let used = ui.dialog(&d, &[Button::new(s.cancel), Button::new(s.start).enter()], |ui, r| {
+            ui.c.text(r.x + 14, r.y + 6, s.minutes_word, &UI_BOLD, Ink::Black);
+            let field = Rect::new(r.x + 80, r.y - 2, 72, 26);
+            ui.autofocus().number_field(field, &mut self.edit[0], &mut self.text[0], "");
+            ui.c.text(r.x + 14, r.y + 34, s.length_note, &SMALL, Ink::Black);
+        });
+        match (used, read_length(&self.text[0])) {
+            (Some(1), Some(from)) => Nav::Reply(Reply::Time { from, to: from, all_day: false }),
+            (Some(1), None) => {
+                cx.toast(s.bad_length);
+                Nav::Stay
+            }
+            (Some(_), _) => Nav::Back,
+            (None, _) if ui.key(Key::Backspace) => Nav::Back,
+            _ => Nav::Stay,
+        }
+    }
+}
+
 impl Screen for PickTime {
     fn open(&mut self, _: &mut Cx<'_>, arg: u32) {
-        (self.one, self.all_day) = (arg & ONE != 0, arg & ALL_DAY != 0);
+        (self.one, self.all_day, self.length) = (arg & ONE != 0, arg & ALL_DAY != 0, arg & LENGTH != 0);
+        if self.length {
+            self.text[0] = text!("{}", arg & 0x7FF);
+            self.edit[0].select_all(&self.text[0]);
+            return;
+        }
         for (i, t) in self.text.iter_mut().enumerate() {
             *t = clock((arg >> (11 * i) & 0x7FF) as u16 % 1440);
             self.edit[i].select_all(t);
@@ -164,6 +210,9 @@ impl Screen for PickTime {
     }
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        if self.length {
+            return self.length_view(ui, cx);
+        }
         let s = cx.s;
         let times = [read_time(&self.text[0]), read_time(&self.text[1])];
         let d = Dialog { head: s.time_word, room: if self.one { 24 } else { 84 }, ..Dialog::default() };
@@ -248,6 +297,30 @@ mod tests {
             ("9-30", None),
         ] {
             assert_eq!(read_time(s), want, "{s}");
+        }
+    }
+
+    #[test]
+    fn lengths_are_minutes_unless_there_is_a_colon() {
+        for (s, want) in [
+            ("7", Some(7)),
+            ("90", Some(90)),
+            ("1:30", Some(90)),
+            ("0.5", Some(5)),
+            ("24:00", Some(1440)),
+            ("1440", Some(1440)),
+            ("1441", None),
+            ("24:01", None),
+            ("1:60", None),
+            ("1:", None),
+            ("0", None),
+            ("0:00", None),
+            ("", None),
+            ("99999", None),
+            ("1100:30", None),
+            ("-5", None),
+        ] {
+            assert_eq!(read_length(s), want, "{s}");
         }
     }
 

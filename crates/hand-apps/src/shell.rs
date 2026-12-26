@@ -15,7 +15,7 @@
 //! }
 //! ```
 
-use crate::screen::{Cx, Entry, Message, Nav, Notice, Question, Recent, Resume, Stack, Wishes};
+use crate::screen::{Cx, Entry, Gone, Message, Nav, Notice, Question, Recent, Resume, Stack, Wishes};
 use crate::screens::computers::Late;
 use crate::screens::pin::what;
 use crate::screens::zone::FIRST_TIME;
@@ -109,7 +109,8 @@ enum Modal {
     Choice(Menu),
     /// Copy, cut and paste, after a hold on a text.
     Text(Menu),
-    Question(Question),
+    /// And what the screen reader says of it, if not all.
+    Question(Question, Option<&'static str>),
     Symbols(Symbols),
     /// Something that the owner has to know, with one button.
     Told(&'static str, Str<192>, Late),
@@ -134,8 +135,10 @@ struct News {
 
 struct Toast {
     text: Str<112>,
-    undo: Option<u32>,
+    undo: Option<Gone>,
     until: u64,
+    /// For the screen reader, in place of the text.
+    said: Option<&'static str>,
 }
 
 /// See the [module's](self) description.
@@ -343,6 +346,8 @@ impl Shell {
         sys.close(Lock::Vault);
         sys.close(Lock::Notes);
         self.forget_secrets();
+        // It could not be read any more.
+        self.toast.take_if(|t| matches!(t.undo, Some(Gone::Secret(_))));
         self.dirty = true;
     }
 
@@ -726,8 +731,13 @@ impl Shell {
     }
 
     fn undo(&mut self, sys: &mut dyn System, now: u64) {
-        if let Some(id) = self.toast.take().and_then(|t| t.undo) {
-            self.message(sys, Message::Undo(id), now);
+        let Some(gone) = self.toast.take().and_then(|t| t.undo) else { return };
+        if gone.bring_back(sys) {
+            self.message(sys, Message::Notice(Notice::Changed), now);
+        } else {
+            let full = matches!(gone, Gone::Program(_));
+            let why = if full { self.strings.too_many_programs } else { self.strings.card_busy };
+            self.show_toast(why, None, now);
         }
     }
 
@@ -805,9 +815,10 @@ impl Shell {
         let mut w = core::mem::take(&mut self.wishes);
         if let Some((text, undo)) = w.toast {
             self.show_toast(&text, undo, now);
+            self.toast.iter_mut().for_each(|t| t.said = w.said);
         }
         if let Some(q) = w.question {
-            self.open_over(Modal::Question(q), now);
+            self.open_over(Modal::Question(q, w.said), now);
         }
         if let Some(m) = w.choice {
             self.open_over(Modal::Choice(m), now);
@@ -863,9 +874,9 @@ impl Shell {
         (self.sheet, self.over) = (None, None);
     }
 
-    fn show_toast(&mut self, s: &str, undo: Option<u32>, now: u64) {
+    fn show_toast(&mut self, s: &str, undo: Option<Gone>, now: u64) {
         let text = if undo.is_some() { text!("{s} · {}", self.strings.undo) } else { s.into() };
-        self.toast = Some(Toast { text, undo, until: now + motion::TOAST });
+        self.toast = Some(Toast { text, undo, until: now + motion::TOAST, said: None });
     }
 
     fn open_over(&mut self, modal: Modal, now: u64) {
@@ -904,8 +915,8 @@ impl Shell {
                 let lag = slide(ui, opened, m.height());
                 ui.menu(m, lag).map(Answer::Menu)
             }
-            Modal::Question(q) => {
-                let d = Dialog { head: q.head, body: &q.body, icon: q.icon, ..Dialog::default() };
+            Modal::Question(q, said) => {
+                let d = Dialog { head: q.head, body: &q.body, said: *said, icon: q.icon, ..Dialog::default() };
                 let used = ui.dialog(&d, &[Button::new(s.cancel).enter(), Button::new(q.yes)], |_, _| {});
                 match used {
                     Some(1) => Some(Answer::Yes),
@@ -951,7 +962,7 @@ impl Shell {
                         self.input(sys, Key::Command(letter).into(), now);
                     }
                     (Answer::Menu(MenuEvent::Pick(id)), _) => self.message(sys, Message::Chosen(id), now),
-                    (Answer::Yes, Some(Modal::Question(q))) => self.message(sys, Message::Confirmed(q.id), now),
+                    (Answer::Yes, Some(Modal::Question(q, _))) => self.message(sys, Message::Confirmed(q.id), now),
                     _ => {}
                 }
             }
@@ -1202,7 +1213,7 @@ impl Shell {
         }
         if let Some(t) = &self.toast {
             surface.tell(Told::News);
-            on_side(surface, turned, |s| hand_ui::draw_toast(&mut Canvas::new(s), &t.text));
+            on_side(surface, turned, |s| hand_ui::draw_toast(&mut Canvas::new(s), &t.text, t.said));
         }
         if let Some(News { banner: b, opened, .. }) = self.banner.as_ref().filter(|_| !self.is_locked(sys)) {
             let lag = lag(now, *opened, BANNER_H);

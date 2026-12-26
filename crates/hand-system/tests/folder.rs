@@ -20,14 +20,14 @@ fn a_protected_card_keeps_its_files_and_says_so() {
         let mut rows = Box::new(Rows::new());
         let mut f = Folder::new(&mut rows, &[]);
         f.set_card(true);
-        while f.step(&mut v).await != Work::Idle {}
+        while f.step(&mut v, None).await != Work::Idle {}
         assert_eq!((f.folder_state(), f.files(), f.take_failed()), (FolderState::Ready, 1, None));
         f.trash_file(0);
-        while f.step(&mut v).await != Work::Idle {}
+        while f.step(&mut v, None).await != Work::Idle {}
         assert_eq!((f.folder_state(), f.files(), f.take_failed()), (FolderState::Ready, 1, Some(false)));
         f.trash_in("", 0, "a.txt");
         f.trash_in("/no/such", 0, "a.txt");
-        while f.step(&mut v).await != Work::Idle {}
+        while f.step(&mut v, None).await != Work::Idle {}
         assert_eq!((f.folder_state(), f.files()), (FolderState::Ready, 1));
     });
 }

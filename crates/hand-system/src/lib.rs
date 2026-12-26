@@ -54,6 +54,7 @@ mod stock;
 pub mod sync;
 pub mod talk;
 mod trip;
+pub mod waste;
 
 pub use bare::Bare;
 pub use joined::{Joined, Music};

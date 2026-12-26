@@ -20,7 +20,6 @@ impl<T: Device + Power + Radios + Phone + Settings + Clocks + Sensors + Tape> Re
 
 /// Parts in `Strings::parts`.
 const PARTS: usize = 7;
-const WAKES: usize = 8;
 const LINES: usize = 8;
 
 /// See the [module's](self) description. The firmware writes into the public
@@ -61,7 +60,8 @@ pub struct Bare {
     volume: i32,
     prefs: [i32; Pref::COUNT],
     mesh_name: Str<32>,
-    wakes: [Option<Wake>; WAKES],
+    wakes: Wakes,
+    cities: Cities,
     held: bool,
     calc: CalcState,
     /// The last line first.
@@ -96,7 +96,8 @@ impl Bare {
             volume: 60,
             prefs: Pref::FIRST,
             mesh_name: Str::new(),
-            wakes: [None; WAKES],
+            wakes: Wakes::default(),
+            cities: Cities::default(),
             held: false,
             calc: CalcState { memory: 0.0, radians: false, places: 1 },
             tape: [None; LINES],
@@ -328,17 +329,40 @@ impl Settings for Bare {
 
 /// Timer and stopwatch are [`Joined`](crate::Joined)'s own.
 impl Clocks for Bare {
-    fn city(&self, _: usize) -> Option<City> {
-        None
+    fn city(&self, i: usize) -> Option<City> {
+        let m = self.now.moment();
+        self.cities.get(i, self.pref(Pref::Zone), i64::from(m.day) * 86_400 + i64::from(m.minute) * 60)
+    }
+    fn add_city(&mut self, zone: i32) -> bool {
+        self.cities.add(zone)
+    }
+    fn swap_cities(&mut self, a: usize, b: usize) {
+        self.cities.swap(a, b);
+    }
+    fn trash_city(&mut self, i: usize) {
+        self.cities.trash(i);
+    }
+    fn restore_city(&mut self) {
+        self.cities.restore();
     }
     fn wake(&self, i: usize) -> Option<Wake> {
-        self.wakes.get(i).copied().flatten()
+        self.wakes.get(i)
     }
     fn set_wake(&mut self, i: usize, w: &Wake) {
-        let n = self.wakes.iter().flatten().count();
-        if let Some(slot) = self.wakes.get_mut(i.min(n)) {
-            *slot = Some(*w);
-        }
+        self.wakes.set(i, w);
+    }
+    fn add_wake(&mut self, w: &Wake) -> Option<u32> {
+        self.wakes.add(w)
+    }
+    fn trash_wake(&mut self, i: usize) {
+        self.wakes.trash(i);
+    }
+    fn restore_wake(&mut self) {
+        self.wakes.restore();
+    }
+    fn rings_at(&self, i: usize) -> Option<Moment> {
+        let w = self.wake(i).filter(|w| w.on && self.knows_time)?;
+        Some(w.next(self.now().moment()))
     }
     fn timer(&self) -> Timer {
         Timer::default()

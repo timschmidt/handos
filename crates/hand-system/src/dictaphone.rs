@@ -326,11 +326,10 @@ impl Recorder for Dictaphone<'_> {
     fn play_take(&mut self, _: usize) -> bool {
         false
     }
-    fn trash_take(&mut self, i: usize) {
-        self.take_out(i);
+    /// The folder's work, by [`Dictaphone::take_out`].
+    fn trash_take(&mut self, _: usize) -> Option<u32> {
+        None
     }
-    /// The folder's work; the list follows it.
-    fn restore_take(&mut self) {}
 }
 
 impl Progress {

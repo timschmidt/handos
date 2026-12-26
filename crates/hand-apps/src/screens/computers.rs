@@ -314,7 +314,8 @@ impl Screen for ComputerAsks {
                 true => (s.restore_backup, of(s.restore_reads), s.go_on),
                 false => (s.sync, of(s.sync_reads), s.allow_it),
             };
-            let d = Dialog { head, body: &body, icon: a.restore.then_some(&icons::ALERT), room: 40, y: None };
+            let d =
+                Dialog { head, body: &body, icon: a.restore.then_some(&icons::ALERT), room: 40, ..Dialog::default() };
             ui.dialog(&d, &[no, Button::new(yes)], |ui, r| {
                 let row = Rect::new(r.x + 4, r.y, r.w - 8, 36);
                 let hit = ui.target(row);

@@ -3,28 +3,24 @@
 //! The screens see one folder that was read before. What they want is done by
 //! [`Folder::step`], a short piece at a time, by whoever has the card.
 //!
-//! A deleted file goes to [`TRASH`], where the last one waits for "undo". The
-//! next one, or the next start, erases it.
+//! What is deleted goes into the [trash](crate::waste) of the card.
 
 use crate::Work;
+use crate::waste::{Bin, Order};
 use core::cell::Cell;
-use hand_apps::services::{FileRow, Files, FolderState, Space};
+use hand_apps::services::{FileRow, Files, FolderState, Moment, Space};
 use hand_fs::{BlockDevice, DirCursor, DirEntry, Error, Volume};
 use hand_ui::Str;
 
 /// Files that the list has room for. Of a larger folder these are the first
 /// that the card has, in order.
 pub const ROWS: usize = 800;
-/// Where the last deleted file is.
-pub const TRASH: &str = "/.handos/trash";
-/// What this system keeps for itself; hidden from the list.
-const OWN: [&str; 2] = ["/.handos", TRASH];
 /// Entries that one step reads.
 const AT_ONCE: usize = 24;
 /// The marks of hidden files and those of another system.
 const HIDDEN: u8 = 0x02 | 0x04;
 
-type Path = Str<512>;
+pub(crate) type Path = Str<512>;
 
 #[derive(Clone, Copy)]
 struct Row {
@@ -33,14 +29,15 @@ struct Row {
     index: u32,
 }
 
-/// Two lists: the one that is shown, and the next one. For PSRAM, 154 KB.
-pub struct Rows([[Row; ROWS]; 2]);
+/// Two lists: the one that is shown, and the next one; and the trash. For
+/// PSRAM, 162 KB.
+pub struct Rows([[Row; ROWS]; 2], Bin);
 
 impl Rows {
     #[must_use]
     pub const fn new() -> Self {
         let shown = FileRow { name: Str::new(), folder: false, bytes: 0 };
-        Self([[Row { shown, index: 0 }; ROWS]; 2])
+        Self([[Row { shown, index: 0 }; ROWS]; 2], Bin::new())
     }
 }
 
@@ -56,10 +53,6 @@ enum Wish {
     Read,
     Enter(u32),
     Up,
-    Trash(usize, u32),
-    /// A file somewhere else, which [`Folder::other`] tells.
-    TrashOther,
-    Restore,
 }
 
 /// The next list on its way.
@@ -87,15 +80,6 @@ pub struct Folder<'m> {
     opened: (u32, usize),
     wish: Option<Wish>,
     reading: Option<Reading>,
-    /// A file in a folder that is not shown: the folder, its index there and
-    /// the beginning of its name.
-    other: Option<(Path, u32, Str<48>)>,
-    /// It shall be deleted, or come back. This does not wait for the list.
-    urgent: Option<Wish>,
-    /// Where the file in the trash was.
-    gone: Option<Path>,
-    /// The trash was emptied since the start.
-    clean: bool,
     entry: DirEntry,
     /// Files of the store inside, which the owner sees but cannot change.
     inside: &'static [(&'static str, u64)],
@@ -125,10 +109,6 @@ impl<'m> Folder<'m> {
             opened: (2, 0),
             wish: None,
             reading: None,
-            other: None,
-            urgent: None,
-            gone: None,
-            clean: false,
             entry: DirEntry::new(),
             inside,
             on_card: true,
@@ -143,8 +123,8 @@ impl<'m> Folder<'m> {
     pub fn set_card(&mut self, there: bool) {
         self.state = if there { FolderState::Ready } else { FolderState::NoCard };
         (self.len, self.more, self.path, self.next) = (0, false, Path::new(), Path::new());
-        (self.gone, self.clean, self.reading, self.space) = (None, false, None, None);
-        (self.other, self.urgent) = (None, None);
+        (self.reading, self.space) = (None, None);
+        self.rows.1.set_card(there);
         self.opened = (self.opened.0.wrapping_add(2), 0);
         self.wish = there.then_some(Wish::Read);
     }
@@ -180,19 +160,19 @@ impl<'m> Folder<'m> {
     }
 
     /// Deletes a file that need not be in the folder shown. `name` may be cut
-    /// off.
-    pub fn trash_in(&mut self, folder: &str, index: u32, name: &str) {
-        if self.has_card() {
-            self.other = Some((folder.into(), index, name.into()));
-            self.urgent = Some(Wish::TrashOther);
-        }
+    /// off. The id by which it comes back; `None` if too much waits already.
+    pub fn trash_in(&mut self, folder: &str, index: u32, name: &str) -> Option<u32> {
+        if self.has_card() { self.rows.1.throw(folder, index, name, usize::MAX) } else { None }
     }
 
-    /// Brings back the file that was deleted last.
-    pub fn restore(&mut self) {
-        if self.has_card() {
-            self.urgent = Some(Wish::Restore);
-        }
+    /// What was deleted on this card.
+    #[must_use]
+    pub fn trash(&self) -> &Bin {
+        &self.rows.1
+    }
+
+    pub fn trash_mut(&mut self) -> &mut Bin {
+        &mut self.rows.1
     }
 
     /// Takes a wish, unless there is one already: what is shown is about to
@@ -213,18 +193,20 @@ impl<'m> Folder<'m> {
     }
 
     /// One short piece of what waits: a folder's next entries, or one file
-    /// operation.
-    pub async fn step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Work {
+    /// operation. `now` is the owner's time, if it is known.
+    pub async fn step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, now: Option<Moment>) -> Work {
         if !self.has_card() {
             return Work::Idle;
         }
-        let done = if !self.clean {
-            // What waited there at the last start.
-            self.clean = true;
-            self.empty_trash(card).await.map(|()| false)
-        } else if let Some(w) = self.urgent.take() {
+        // Before the first list, so that the trash knows its next number.
+        match self.rows.1.step(card, &mut self.entry, now).await {
+            Ok(Work::Idle) => {}
+            Ok(w) => return w,
+            Err(_) => return self.fail(),
+        }
+        let done = if self.rows.1.order().is_some() {
             self.reading = None;
-            self.start(card, w).await.map(|()| false)
+            self.obey(card, now).await.map(|()| false)
         } else if self.reading.is_some() {
             self.read_on(card).await
         } else if let Some(w) = self.wish.take() {
@@ -247,16 +229,69 @@ impl<'m> Folder<'m> {
                 (self.next, self.reading, self.wish) = (Path::new(), None, Some(Wish::Read));
                 Work::More
             }
-            // The files are as they were; the list says so.
-            Err(e @ (Error::ReadOnly | Error::NoSpace)) => {
-                (self.failed, self.changed, self.wish) = (Some(matches!(e, Error::NoSpace)), true, Some(Wish::Read));
-                Work::Changed
-            }
-            Err(_) => {
-                (self.state, self.len, self.reading, self.wish) = (FolderState::Failed, 0, None, None);
-                Work::Changed
-            }
+            Err(_) => self.fail(),
         }
+    }
+
+    /// Adds up what is in the trash. For the time when nothing else waits.
+    pub async fn count_step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Work {
+        let more = self.has_card() && self.rows.1.count_step(card, &mut self.entry).await;
+        if more { Work::More } else { Work::Idle }
+    }
+
+    fn fail(&mut self) -> Work {
+        (self.state, self.len, self.reading, self.wish) = (FolderState::Failed, 0, None, None);
+        Work::Changed
+    }
+
+    /// Deletes, or brings back. What cannot be done is said and changes
+    /// nothing. The folder is read again afterwards.
+    async fn obey<D: BlockDevice>(
+        &mut self,
+        card: &mut Volume<'_, D>,
+        now: Option<Moment>,
+    ) -> Result<(), Error<D::Error>> {
+        let (mut row, mut more) = (usize::MAX, false);
+        let done = match self.rows.1.order() {
+            None => return Ok(()),
+            Some(Order::Throw { n, folder, index, name, row: r }) => {
+                row = *r;
+                let n = *n;
+                self.changed = true;
+                match find(card, folder, *index, name, &mut self.entry).await {
+                    Ok(()) => self.rows.1.take_in(card, &self.entry, n, now).await,
+                    // Gone already: then it is as it should be.
+                    Err(Error::NotFound) => Ok(()),
+                    e => e,
+                }
+            }
+            Some(Order::Back(n)) => {
+                let n = *n;
+                self.changed = true;
+                let to = self.rows.1.give_back(card, &mut self.entry, n).await;
+                if let Ok(Some((folder, name))) = to.as_ref().map(|t| t.and_then(|t| t.rsplit_once('/')))
+                    && self.path == *folder
+                {
+                    (self.from, row) = (name.into(), 0);
+                }
+                to.map(|_| ())
+            }
+            Some(Order::Drop(n)) => {
+                let n = *n;
+                self.rows.1.wipe(card, &mut self.entry, n).await
+            }
+            Some(Order::Empty) => self.rows.1.empty_on(card, &mut self.entry).await.map(|m| more = m),
+        };
+        if let Err(e) = done {
+            self.rows.1.undone();
+            self.failed = Some(matches!(e, Error::NoSpace | Error::DirectoryFull));
+        }
+        if more {
+            return Ok(());
+        }
+        self.rows.1.done();
+        (self.next, self.row) = (self.path, row);
+        self.open(card).await
     }
 
     async fn start<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, w: Wish) -> Result<(), Error<D::Error>> {
@@ -267,7 +302,7 @@ impl<'m> Folder<'m> {
             Wish::Read => {}
             Wish::Enter(index) => {
                 let name = self.name_at(index);
-                self.find(card, self.path, index, &name).await?;
+                find(card, &self.path, index, &name, &mut self.entry).await?;
                 self.next = below(&self.path, self.entry.name()).ok_or(Error::NameTooLong)?;
                 self.from = Str::new();
             }
@@ -275,37 +310,15 @@ impl<'m> Folder<'m> {
                 let (up, name) = self.path.rsplit_once('/').unwrap_or(("", ""));
                 (self.next, self.from) = (up.into(), name.into());
             }
-            Wish::Trash(row, index) => {
-                self.row = row;
-                let name = self.name_at(index);
-                self.discard(card, self.path, index, &name).await?;
-            }
-            Wish::TrashOther => {
-                if let Some((folder, index, name)) = self.other.take() {
-                    // Gone already: then it is as it should be.
-                    match self.discard(card, folder, index, &name).await {
-                        Ok(()) => {}
-                        Err(Error::NotFound) => self.changed = true,
-                        Err(e) => return Err(e),
-                    }
-                }
-            }
-            Wish::Restore => {
-                if let Some(to) = self.gone.take() {
-                    let from = below(TRASH, name_of(&to)).ok_or(Error::NameTooLong)?;
-                    // A new file of this name stays.
-                    if !card.exists(&to).await? {
-                        card.rename(&from, &to).await?;
-                        card.flush().await?;
-                        self.changed = true;
-                    }
-                    self.from = name_of(&to).into();
-                }
-            }
         }
-        if matches!(w, Wish::Read | Wish::TrashOther) && self.path == self.next {
+        if matches!(w, Wish::Read) && self.path == self.next {
             self.row = usize::MAX;
         }
+        self.open(card).await
+    }
+
+    /// Begins to read the next list.
+    async fn open<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Result<(), Error<D::Error>> {
         let path = if self.next.is_empty() { "/" } else { self.next.as_str() };
         let at = card.open_dir(path).await?;
         self.reading = Some(Reading { at, len: 0, more: false });
@@ -315,56 +328,6 @@ impl<'m> Folder<'m> {
     fn name_at(&self, index: u32) -> Str<64> {
         let row = self.rows.0[self.side][..self.len].iter().find(|r| r.index == index);
         row.map_or(Str::new(), |r| r.shown.name)
-    }
-
-    /// Reads the entry of a file again, with the whole of its name. `name` is
-    /// how it was or begins: another device may have changed the card since.
-    async fn find<D: BlockDevice>(
-        &mut self,
-        card: &mut Volume<'_, D>,
-        folder: Path,
-        index: u32,
-        name: &str,
-    ) -> Result<(), Error<D::Error>> {
-        let mut at = card.open_dir(if folder.is_empty() { "/" } else { &folder }).await?;
-        card.seek_dir(&mut at, index).await?;
-        let there = card.read_dir(&mut at, &mut self.entry).await? && self.entry.index() == index;
-        if there && !name.is_empty() && self.entry.name().starts_with(name) { Ok(()) } else { Err(Error::NotFound) }
-    }
-
-    /// Moves a file to the trash.
-    async fn discard<D: BlockDevice>(
-        &mut self,
-        card: &mut Volume<'_, D>,
-        folder: Path,
-        index: u32,
-        name: &str,
-    ) -> Result<(), Error<D::Error>> {
-        self.find(card, folder, index, name).await?;
-        let from = below(&folder, self.entry.name()).ok_or(Error::NameTooLong)?;
-        self.empty_trash(card).await?;
-        for d in OWN {
-            match card.create_dir(d).await {
-                Ok(()) | Err(Error::AlreadyExists) => {}
-                Err(e) => return Err(e),
-            }
-        }
-        let to = below(TRASH, name_of(&from)).ok_or(Error::NameTooLong)?;
-        card.rename(&from, &to).await?;
-        card.flush().await?;
-        (self.gone, self.changed) = (Some(from), true);
-        Ok(())
-    }
-
-    async fn empty_trash<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Result<(), Error<D::Error>> {
-        self.gone = None;
-        let mut path = [0; 1024];
-        let mut e = DirEntry::new();
-        match card.remove_tree(TRASH, &mut path, &mut e).await {
-            // A card that cannot be written is still good to read.
-            Ok(_) | Err(Error::NotFound | Error::ReadOnly) => card.flush().await,
-            Err(e) => Err(e),
-        }
     }
 
     /// The next entries. True when the new list is there.
@@ -410,16 +373,27 @@ impl<'m> Folder<'m> {
     }
 }
 
-fn below(folder: &str, name: &str) -> Option<Path> {
+/// Reads the entry of a file again, with the whole of its name. `name` is how
+/// it was or begins: another device may have changed the card since.
+async fn find<D: BlockDevice>(
+    card: &mut Volume<'_, D>,
+    folder: &str,
+    index: u32,
+    name: &str,
+    e: &mut DirEntry,
+) -> Result<(), Error<D::Error>> {
+    let mut at = card.open_dir(if folder.is_empty() { "/" } else { folder }).await?;
+    card.seek_dir(&mut at, index).await?;
+    let there = card.read_dir(&mut at, e).await? && e.index() == index;
+    if there && !name.is_empty() && e.name().starts_with(name) { Ok(()) } else { Err(Error::NotFound) }
+}
+
+pub(crate) fn below(folder: &str, name: &str) -> Option<Path> {
     let mut p: Path = folder.into();
     p.push_str("/");
     p.push_str(name);
     // Cut off, it would be another file.
     (p.len() == folder.len() + 1 + name.len()).then_some(p)
-}
-
-fn name_of(path: &str) -> &str {
-    path.rsplit_once('/').map_or(path, |p| p.1)
 }
 
 /// Folders first, then by name as people sort: without regard to case, and
@@ -500,13 +474,13 @@ impl Files for Folder<'_> {
         }
         below
     }
-    fn trash_file(&mut self, i: usize) {
-        if let Some(r) = self.shown(i).filter(|r| self.on_card && !r.shown.folder) {
-            self.wish(Wish::Trash(i, r.index));
-        }
+    fn trash_file(&mut self, i: usize) -> Option<u32> {
+        let Row { shown, index } = *self.shown(i).filter(|_| self.on_card && self.has_card())?;
+        let folder = self.path;
+        self.rows.1.throw(&folder, index, &shown.name, i)
     }
-    fn restore_file(&mut self) {
-        self.restore();
+    fn restore_file(&mut self, id: u32) -> bool {
+        self.rows.1.bring_back(id)
     }
 }
 

@@ -19,6 +19,8 @@ use crate::rune::Desk;
 use crate::ssh;
 use crate::sync::Shared;
 use crate::talk::{Mail, Talk, parse_key};
+use crate::waste;
+use core::cell::RefCell;
 use core::fmt::{self, Write as _};
 use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, RawMutex};
 use embedded_storage_async::nor_flash::NorFlash;
@@ -65,6 +67,7 @@ pub struct Joined<'m, F: NorFlash, R> {
     dated: bool,
     card_failed: Option<bool>,
     mail_problem: Option<hand_pim::store::Error>,
+    mixed: RefCell<Mixed>,
 }
 
 /// The settings and hosts in flash, and what is still to be written.
@@ -138,6 +141,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             dated: false,
             card_failed: None,
             mail_problem: None,
+            mixed: RefCell::new(Mixed::NEW),
         }
     }
 
@@ -188,7 +192,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             card.set_time(t);
             self.music.set_time(t);
         }
-        let mut done = self.folder.step(card).await;
+        let now = self.rest.knows_time().then(|| self.rest.now().moment());
+        let mut done = self.folder.step(card, now).await;
         if self.folder.take_changed() {
             self.reader.look_again();
             self.gallery.look_again();
@@ -201,7 +206,10 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         if done == Work::Idle {
             done = self.gallery.step(card).await;
         }
-        if done == Work::Idle { self.dictaphone.step(card).await } else { done }
+        if done == Work::Idle {
+            done = self.dictaphone.step(card).await;
+        }
+        if done == Work::Idle { self.folder.count_step(card).await } else { done }
     }
 
     /// Once after something could not be written to the card: true if it is
@@ -459,6 +467,41 @@ macro_rules! forward {
     (@ $to:ident = $($own:tt)*) => { $($own)* };
 }
 
+/// The two halves of the trash as one list: for each thing on the card, how many
+/// records were deleted after it. Found once, since each look at a record's
+/// time reads the flash.
+struct Mixed {
+    of: Option<(u32, u32, usize)>,
+    before: [u16; waste::MOST],
+    len: usize,
+}
+
+impl Mixed {
+    const NEW: Self = Self { of: None, before: [0; waste::MOST], len: 0 };
+
+    fn update<F: NorFlash>(&mut self, organiser: &Organiser<'_, F>, card: &waste::Bin) {
+        // Before the epoch: this may put something away first.
+        let records = organiser.thrown();
+        let now = Some((organiser.trash_epoch(), card.revision(), records));
+        if self.of == now {
+            return;
+        }
+        (self.of, self.len) = (now, card.things());
+        let key = |m: Option<Moment>| m.map(|m| (m.day, m.minute));
+        let mut low = 0;
+        for (k, before) in self.before[..self.len].iter_mut().enumerate() {
+            let at = key(card.get(k).and_then(|t| t.since).map(|s| s.0));
+            // Both lists begin with the last one.
+            let mut high = records;
+            while low < high {
+                let middle = usize::midpoint(low, high);
+                if key(organiser.thrown_when(middle)) > at { low = middle + 1 } else { high = middle }
+            }
+            *before = low as u16;
+        }
+    }
+}
+
 forward!(organiser: Records {
     add(what: Record, at: Moment) -> u32;
     trash(what: Record, id: u32);
@@ -471,19 +514,38 @@ forward!(organiser: Records {
 
 impl<F: NorFlash, R: Rest> Trash for Joined<'_, F, R> {
     fn thrown(&self) -> usize {
-        self.organiser.thrown()
+        self.organiser.thrown() + self.folder.trash().things()
     }
     fn thrown_at(&self, i: usize) -> Option<Thrown> {
-        self.organiser.thrown_at(i)
+        // How many things of the card come before it.
+        let mut mixed = self.mixed.borrow_mut();
+        mixed.update(&self.organiser, self.folder.trash());
+        let k = mixed.before[..mixed.len].iter().enumerate().take_while(|(k, n)| k + usize::from(**n) < i).count();
+        if k < mixed.len && k + usize::from(mixed.before[k]) == i {
+            return self.folder.trash().get(k);
+        }
+        self.organiser.thrown_at(i - k)
     }
-    fn bring_back(&mut self, id: u32) -> bool {
-        if self.organiser.is_program(id) { self.bring_back_program(id) } else { self.organiser.bring_back(id) }
+    fn bring_back(&mut self, what: Waste, id: u32) -> bool {
+        match what {
+            Waste::Program => self.bring_back_program(id),
+            w if w.is_on_card() => self.folder.trash_mut().bring_back(id),
+            _ => self.organiser.bring_back(what, id),
+        }
     }
-    fn drop_thrown(&mut self, id: u32) {
-        self.organiser.drop_thrown(id);
+    fn drop_thrown(&mut self, what: Waste, id: u32) {
+        if what.is_on_card() {
+            self.folder.trash_mut().drop_for_good(id);
+        } else {
+            self.organiser.drop_thrown(what, id);
+        }
     }
     fn empty_trash(&mut self) {
         self.organiser.empty_trash();
+        self.folder.trash_mut().empty();
+    }
+    fn trash_on_card(&self) -> u64 {
+        self.folder.trash().bytes()
     }
 }
 
@@ -744,7 +806,6 @@ forward!(keeper: Vault {
     forget_recovery();
     &secrets(tab: usize) -> usize;
     secret_draft(what: Piece) -> Option<&mut dyn TextBuf>;
-    drop_draft();
     make_password(r: &Recipe) -> Str<108>;
     = fn try_code(&mut self, l: Lock, code: &str) {
         // The screens do not ask then; this is for the one that forgets it.
@@ -805,11 +866,14 @@ forward!(keeper: Vault {
     fn reveal(&self, id: u32, what: Piece, out: &mut dyn fmt::Write) {
         self.keeper.reveal(&self.organiser, id, what, out);
     }
-    fn edit_secret(&mut self, id: u32, kind: SecretKind) {
-        self.keeper.edit_secret(&self.organiser, id, kind);
+    fn edit_secret(&mut self, id: u32, kind: SecretKind, again: bool) {
+        self.keeper.edit_secret(&self.organiser, id, kind, again);
     }
-    fn keep_draft(&mut self) -> Result<u32, NotKept> {
-        self.keeper.keep_draft(&mut self.organiser)
+    fn keep_draft(&mut self, as_it_is: bool) -> Result<u32, NotKept> {
+        self.keeper.keep_draft(&mut self.organiser, as_it_is)
+    }
+    fn drop_draft(&mut self) {
+        self.keeper.drop_draft(&mut self.organiser);
     }
     fn trash_secret(&mut self, id: u32) {
         self.keeper.trash_secret(&mut self.organiser, id);
@@ -864,11 +928,39 @@ impl<F: NorFlash, R: Rest> Computers for Joined<'_, F, R> {
 }
 forward!(rest: Clocks {
     &city(i: usize) -> Option<City>;
-    &wake(i: usize) -> Option<Wake>;
-    = fn set_wake(&mut self, i: usize, w: &Wake) {
-        let w = self.wake_of(w);
-        self.rest.set_wake(i, &w);
+    = fn add_city(&mut self, zone: i32) -> bool {
         self.setting_changed();
+        self.rest.add_city(zone)
+    }
+    fn swap_cities(&mut self, a: usize, b: usize) {
+        self.rest.swap_cities(a, b);
+        self.setting_changed();
+    }
+    fn trash_city(&mut self, i: usize) {
+        self.rest.trash_city(i);
+        self.setting_changed();
+    }
+    fn restore_city(&mut self) {
+        self.rest.restore_city();
+        self.setting_changed();
+    }
+    fn wake(&self, i: usize) -> Option<Wake> {
+        self.wake_shown(i)
+    }
+    fn set_wake(&mut self, i: usize, w: &Wake) {
+        self.change_wake(i, w);
+    }
+    fn add_wake(&mut self, w: &Wake) -> Option<u32> {
+        self.make_wake(w)
+    }
+    fn trash_wake(&mut self, i: usize) {
+        self.throw_wake(i);
+    }
+    fn restore_wake(&mut self) {
+        self.unthrow_wake();
+    }
+    fn rings_at(&self, i: usize) -> Option<Moment> {
+        self.wake_rings(i)
     }
     fn timer(&self) -> Timer {
         self.clocks.timer()
@@ -909,8 +1001,18 @@ forward!(folder: Files {
     &file(i: usize) -> Option<FileRow>;
     enter_folder(i: usize);
     leave_folder() -> bool;
-    trash_file(i: usize);
-    restore_file();
+    restore_file(id: u32) -> bool;
+    = fn trash_file(&mut self, i: usize) -> Option<u32> {
+        // Not the folder that a recording is being written into, nor what is in
+        // it.
+        let own = hand_recorder::name::FOLDER.trim_start_matches('/');
+        let (folder, name) = (self.folder.folder(), self.folder.file(i)?.name);
+        let at = if folder.is_empty() { name.as_str() } else { &folder };
+        if self.dictaphone.recording().is_some() && at.eq_ignore_ascii_case(own) {
+            return None;
+        }
+        self.folder.trash_file(i)
+    }
 });
 forward!(rest: Sensors {
     &reading(s: Sense) -> [Option<i32>; 3];
@@ -975,13 +1077,11 @@ forward!(dictaphone: Recorder {
         let rate = params(self.rest.pref(Pref::Recordings)).bytes_per_second();
         self.folder.space().map(|s| (u64::from(s.free) * 1000 / u64::from(rate) / 3600) as u32)
     }
-    fn trash_take(&mut self, i: usize) {
-        if let Some((folder, index, name)) = self.dictaphone.take_out(i) {
-            self.folder.trash_in(folder, index, &name);
-        }
-    }
-    fn restore_take(&mut self) {
-        self.folder.restore();
+    fn trash_take(&mut self, i: usize) -> Option<u32> {
+        let (folder, index, name) = self.dictaphone.place(i)?;
+        let id = self.folder.trash_in(folder, index, &name)?;
+        self.dictaphone.take_out(i);
+        Some(id)
     }
 });
 forward!(reader: Books {
@@ -1025,13 +1125,13 @@ forward!(gallery: Pictures {
             self.gallery.show_folder(folder, index);
         }
     }
-    fn trash_picture(&mut self, i: usize) {
-        if let Some((folder, index, name)) = self.gallery.take_out(i) {
-            self.folder.trash_in(folder, index, name);
+    fn trash_picture(&mut self, i: usize) -> Option<u32> {
+        let (folder, index, name) = self.gallery.take_out(i)?;
+        let id = self.folder.trash_in(folder, index, name);
+        if id.is_none() {
+            self.gallery.look_again();
         }
-    }
-    fn restore_picture(&mut self) {
-        self.folder.restore();
+        id
     }
 });
 forward!(map: Maps {

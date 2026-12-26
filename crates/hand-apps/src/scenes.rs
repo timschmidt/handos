@@ -27,7 +27,7 @@ const LUNCH: u32 = 9;
 type Scene = fn(&mut Stage);
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 144] = [
+pub static SCENES: [(&str, Scene); 150] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -249,6 +249,36 @@ pub static SCENES: [(&str, Scene); 144] = [
     ("61d-watch", |s| {
         s.touch_mode();
         s.open(Id::Clock, 3);
+    }),
+    ("61e-alarm-edit", |s| {
+        s.open(Id::Clock, 1);
+        s.keys(&[Key::Enter]);
+    }),
+    ("61f-alarm-days", |s| {
+        s.open(Id::Clock, 1);
+        s.keys(&[Key::Down, Key::Char(' '), Key::Enter]);
+    }),
+    ("61g-no-alarms", |s| {
+        s.open(Id::Clock, 1);
+        s.keys(&[Key::Command('T'); 3]);
+        // The word about it has gone.
+        s.now += 3000;
+        s.touch_mode();
+    }),
+    ("61h-city-menu", |s| {
+        s.open(Id::Clock, 0);
+        s.keys(&[Key::Down, Key::Down, Key::Menu]);
+    }),
+    ("61i-city", |s| {
+        s.open(Id::Clock, 0);
+        s.keys(&[Key::Command('N')]);
+        s.type_text("kolk");
+    }),
+    ("61j-timer-length", |s| {
+        s.touch_mode();
+        s.open(Id::Clock, 2);
+        s.keys(&[Key::Command('O')]);
+        s.type_text("45");
     }),
     ("62-files", |s| {
         s.open(Id::Files, 0);

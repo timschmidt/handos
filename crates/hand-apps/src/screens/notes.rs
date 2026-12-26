@@ -4,7 +4,7 @@ use super::Id;
 use super::contacts::{category_name, choose_category};
 use super::launcher::LookUp;
 use super::pin::what;
-use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
+use crate::screen::{Cx, Gone, Message, Nav, Question, Resume, Screen};
 use crate::services::{Lock, LockStyle, Record};
 use hand_ui::font::{UI, UI_BOLD};
 use hand_ui::tokens::layout::ROW;
@@ -72,9 +72,8 @@ fn act(cx: &mut Cx<'_>, id: Option<u32>, title: &str, m: Message) -> Nav {
         }
         (Message::Confirmed(q), Some(id)) if q == id => {
             cx.sys.trash_note(id);
-            cx.toast_undo(s.note_deleted, q);
+            cx.toast_undo(s.note_deleted, Gone::Record(Record::Note, q));
         }
-        (Message::Undo(id), _) => cx.sys.restore_note(id),
         (Message::Command(command::COPY), Some(id)) => {
             let mut text: Str<TEXT_ROOM> = Str::new();
             if let Some(t) = cx.sys.note_text(id) {

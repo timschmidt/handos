@@ -394,8 +394,8 @@
  {
   "id": "61c-timer",
   "group": "Tools",
-  "note": "Timer. A tap on a length starts it. It rings like an alarm, also in standby.",
-  "black": 0.147,
+  "note": "Timer. A tap on a length starts it; Other takes any up to a day. It rings like an alarm, also in standby.",
+  "black": 0.15,
   "grey": false
  },
  {
@@ -403,6 +403,48 @@
   "group": "Tools",
   "note": "Stopwatch. Tenths stand still until it stops: the panel shows five steps a second.",
   "black": 0.128,
+  "grey": false
+ },
+ {
+  "id": "61e-alarm-edit",
+  "group": "Tools",
+  "note": "One alarm. A row opens it, the switch in the list does not. The seven letters are the days it comes back on; with none it rings once, on its day. All is kept at once, and what is deleted comes back with Undo.",
+  "black": 0.084,
+  "grey": false
+ },
+ {
+  "id": "61f-alarm-days",
+  "group": "Tools",
+  "note": "An alarm that comes back. Instead of a day to choose it says when it rings next.",
+  "black": 0.123,
+  "grey": false
+ },
+ {
+  "id": "61g-no-alarms",
+  "group": "Tools",
+  "note": "No alarm yet. It says when one can be relied on.",
+  "black": 0.074,
+  "grey": false
+ },
+ {
+  "id": "61h-city-menu",
+  "group": "Tools",
+  "note": "The menu of the world clock is about the city in focus. A hold on a city, a tap, or Enter opens it as well.",
+  "black": 0.17,
+  "grey": false
+ },
+ {
+  "id": "61i-city",
+  "group": "Tools",
+  "note": "Adding a city to the world clock: the list of the time zones, with the same search.",
+  "black": 0.153,
+  "grey": false
+ },
+ {
+  "id": "61j-timer-length",
+  "group": "Tools",
+  "note": "Any length for the timer: minutes, or hours and minutes with a colon.",
+  "black": 0.152,
   "grey": false
  },
  {
@@ -765,7 +807,7 @@
  {
   "id": "88b-trash",
   "group": "Settings pages",
-  "note": "Trash. Deleted notes, events, contacts, tasks and programs stay for 30 days. A locked private note does not say what it is.",
+  "note": "Trash. Deleted notes, events, contacts, tasks and programs stay for 30 days, and so do files and folders of the card, pictures, recordings and music, beside them. A locked private note does not say what it is.",
   "black": 0.174,
   "grey": false
  },

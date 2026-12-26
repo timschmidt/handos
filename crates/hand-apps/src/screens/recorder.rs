@@ -135,10 +135,9 @@ impl Screen for Recorder {
         match m {
             Message::Command(0) => return play_take(cx, i),
             Message::Command(1) if cx.sys.take(i).is_some() => {
-                cx.sys.trash_take(i);
-                cx.toast_undo(cx.s.take_deleted, 0);
+                let id = cx.sys.trash_take(i);
+                cx.toast_file(cx.s.take_deleted, id);
             }
-            Message::Undo(_) => cx.sys.restore_take(),
             _ => {}
         }
         Nav::Stay

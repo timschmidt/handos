@@ -412,11 +412,10 @@ impl Pictures for Gallery<'_> {
         let row = self.roll.large.get(y).filter(|_| self.picture_shown(i) == Some(true));
         row.copied().unwrap_or_default()
     }
-    fn trash_picture(&mut self, i: usize) {
-        self.take_out(i);
+    /// The folder's work, by [`Gallery::take_out`].
+    fn trash_picture(&mut self, _: usize) -> Option<u32> {
+        None
     }
-    /// The file's return is the folder's work; the list follows it.
-    fn restore_picture(&mut self) {}
 }
 
 /// Memory for the decoders: enough for photographs of 12 megapixels.

@@ -3,7 +3,7 @@
 use super::Id;
 use super::parts::{choose, pop_row};
 use super::pick::{lead, month_away, month_start, time_range, walk, week_letters};
-use crate::screen::{Cx, Message, Nav, Question, Reply, Resume, Screen};
+use crate::screen::{Cx, Gone, Message, Nav, Question, Reply, Resume, Screen};
 use crate::services::{DateTime, Day, Event, Field, Leads, Moment, Record, Repeat, Times, weekday};
 use crate::strings::Strings;
 use hand_ui::font::{SMALL, SMALL_BOLD, UI, UI_BOLD};
@@ -370,10 +370,9 @@ impl Screen for Calendar {
             }
             Message::Chosen(command::LEAVE_OUT) => {
                 cx.sys.leave_out(self.asked.0, self.asked.1);
-                cx.toast_undo(cx.s.left_out, self.asked.0);
+                cx.toast_undo(cx.s.left_out, Gone::Record(Record::Event, self.asked.0));
             }
             Message::Chosen(v) => self.view = v.into(),
-            Message::Undo(id) => cx.sys.restore(Record::Event, id),
             _ => {}
         }
         Nav::Stay
@@ -532,7 +531,7 @@ impl Screen for EventEdit {
             Message::Command(_) => self.ask_delete(cx),
             Message::Confirmed(id) if id == self.id => {
                 cx.sys.trash(Record::Event, id);
-                cx.toast_undo(s.event_deleted, id);
+                cx.toast_undo(s.event_deleted, Gone::Record(Record::Event, id));
                 return Nav::Back;
             }
             Message::Reply(Reply::Day(day)) => self.change(cx, |t| t.day = day),

@@ -48,11 +48,11 @@ fn memory_is_as_stated() {
         ("terminal", size_of::<Paper>(), 150),
         ("messages", size_of::<Letters>(), 231),
         ("their store", size_of::<Bag>(), 146),
-        ("vault", size_of::<Safe>(), 185),
+        ("vault", size_of::<Safe>(), 211),
         ("SSH", size_of::<Buffers>(), 30),
         ("Line", size_of::<Line<NoopRawMutex>>(), 14),
         ("Keeper", size_of::<Keeper<'_, Flash>>(), 3),
-        ("files", size_of::<Rows>(), 154),
+        ("files", size_of::<Rows>(), 162),
         ("books", size_of::<Desk>(), 56),
         ("pictures", size_of::<Roll>(), 150),
         ("Darkroom", size_of::<Darkroom>(), 390),
@@ -66,7 +66,7 @@ fn memory_is_as_stated() {
         ("Remote", size_of::<Remote<'_>>(), 12),
         ("Talk", size_of::<Talk<'_>>(), 40),
         ("Mail", size_of::<Mail<'_, Flash>>(), 3),
-        ("Bare", size_of::<hand_system::Bare>(), 2),
+        ("Bare", size_of::<hand_system::Bare>(), 3),
     ];
     for (name, bytes, kb) in all {
         println!("{name}: {bytes}");

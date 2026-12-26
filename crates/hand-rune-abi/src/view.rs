@@ -1156,7 +1156,7 @@ impl AppView {
         }
         if let Some((t, until)) = &self.toast {
             if now < *until {
-                hand_ui::draw_toast(&mut Canvas::new(surface), t);
+                hand_ui::draw_toast(&mut Canvas::new(surface), t, None);
                 wake = Some(wake.map_or(*until, |w| w.min(*until)));
             } else {
                 self.toast = None;

@@ -1,6 +1,8 @@
 //! Settings, PIN, vault, clock, files, sensors, and what crashed.
 
-use super::DateTime;
+use super::{DateTime, Moment, weekday};
+use crate::zones;
+use hand_pim::zone::ZoneRule;
 use hand_ui::Str;
 
 /// A value that a settings page changes. What the numbers mean is said by
@@ -191,6 +193,8 @@ pub trait Settings {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct City {
     pub name: Str<24>,
+    /// As [`Pref::Zone`].
+    pub zone: i32,
     /// Minutes that it is ahead of us now.
     pub ahead: i16,
 }
@@ -198,13 +202,158 @@ pub struct City {
 /// An alarm that is not an event.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Wake {
+    /// Given by the system, and no other alarm's before the next start.
+    pub id: u32,
     pub minute: u16,
-    pub name: Str<24>,
+    pub name: Str<48>,
     /// Bit 0 is Monday; none of them means once.
     pub days: u8,
     /// For one that rings once.
     pub day: i32,
     pub on: bool,
+    /// It has rung and was put off until this minute of the day. Whoever
+    /// stores the alarm without it ends that too.
+    pub again: Option<u16>,
+}
+
+impl Wake {
+    /// It will ring, be it after a snooze.
+    #[must_use]
+    pub fn waits(&self) -> bool {
+        self.on || self.again.is_some()
+    }
+
+    /// When it rings next after `now`, by a clock without summer time.
+    #[must_use]
+    pub fn next(&self, now: Moment) -> Moment {
+        let first = now.day + i32::from(self.minute <= now.minute);
+        let today = |d: &i32| self.days >> weekday(*d) & 1 != 0;
+        let day = match self.days & 0x7F {
+            0 if self.day > first => self.day,
+            0 => first,
+            _ => (first..first + 7).find(today).unwrap_or(first),
+        };
+        Moment { day, minute: self.minute }
+    }
+}
+
+/// The alarms in memory. Each keeps its place while others come and go, so
+/// that none has to be written anew because of another.
+#[derive(Default)]
+pub struct Wakes {
+    places: [Option<Wake>; Self::MOST],
+    made: u32,
+    /// The one deleted last, for Undo.
+    thrown: Option<Wake>,
+}
+
+impl Wakes {
+    pub const MOST: usize = 8;
+
+    /// Where the alarm with this id has its place.
+    #[must_use]
+    pub fn place(id: u32) -> usize {
+        id as usize % Self::MOST
+    }
+
+    fn at(&self, i: usize) -> Option<usize> {
+        (0..Self::MOST).filter(|p| self.places[*p].is_some()).nth(i)
+    }
+
+    #[must_use]
+    pub fn get(&self, i: usize) -> Option<Wake> {
+        self.places[self.at(i)?]
+    }
+
+    /// Stores alarm `i`, or adds one.
+    pub fn set(&mut self, i: usize, w: &Wake) {
+        match self.at(i).and_then(|p| self.places[p].as_mut()) {
+            Some(old) => *old = Wake { id: old.id, again: None, ..*w },
+            None => _ = self.add(w),
+        }
+    }
+
+    /// Adds one behind the last, or in a gap if there is no room behind it.
+    pub fn add(&mut self, w: &Wake) -> Option<u32> {
+        let behind = self.places.iter().rposition(Option::is_some).map_or(0, |p| p + 1);
+        let place = if behind < Self::MOST { behind } else { self.places.iter().position(Option::is_none)? };
+        self.made += 1;
+        let id = self.made * Self::MOST as u32 + place as u32;
+        self.places[place] = Some(Wake { id, again: None, ..*w });
+        Some(id)
+    }
+
+    pub fn trash(&mut self, i: usize) {
+        if let Some(p) = self.at(i) {
+            self.thrown = self.places[p].take();
+        }
+    }
+
+    /// Brings back the one deleted last.
+    pub fn restore(&mut self) {
+        let Some(w) = self.thrown.take() else { return };
+        match &mut self.places[Self::place(w.id)] {
+            free @ None => *free = Some(w),
+            Some(_) => _ = self.add(&w),
+        }
+    }
+}
+
+/// The cities of the world clock in memory, by their zones.
+#[derive(Default)]
+pub struct Cities {
+    zones: [i32; Self::MOST],
+    count: usize,
+    thrown: Option<(usize, i32)>,
+}
+
+impl Cities {
+    pub const MOST: usize = 8;
+
+    /// City `i`, for somebody in the zone `here` at this time UTC.
+    #[must_use]
+    pub fn get(&self, i: usize, here: i32, utc: i64) -> Option<City> {
+        let zone = *self.zones[..self.count].get(i)?;
+        let offset = |z| zones::zone(z).rule(&ZoneRule::UTC).offset_at(utc) / 60;
+        Some(City { name: zones::city(zones::zone(zone)), zone, ahead: (offset(zone) - offset(here)) as i16 })
+    }
+
+    fn insert(&mut self, i: usize, zone: i32) -> bool {
+        if self.count == Self::MOST {
+            return false;
+        }
+        self.zones[i..=self.count].rotate_right(1);
+        self.zones[i] = zone;
+        self.count += 1;
+        true
+    }
+
+    /// False if there is no room.
+    pub fn add(&mut self, zone: i32) -> bool {
+        self.insert(self.count, zone)
+    }
+
+    /// Two change their places.
+    pub fn swap(&mut self, a: usize, b: usize) {
+        if a.max(b) < self.count {
+            self.zones.swap(a, b);
+        }
+    }
+
+    pub fn trash(&mut self, i: usize) {
+        if i < self.count {
+            self.thrown = Some((i, self.zones[i]));
+            self.zones[i..self.count].rotate_left(1);
+            self.count -= 1;
+        }
+    }
+
+    /// Brings back the one deleted last.
+    pub fn restore(&mut self) {
+        if let Some((i, zone)) = self.thrown.take() {
+            self.insert(i.min(self.count), zone);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -225,9 +374,22 @@ pub struct Stopwatch {
 
 pub trait Clocks {
     fn city(&self, i: usize) -> Option<City>;
+    /// Adds a zone, as [`Pref::Zone`]. False if there is no room.
+    fn add_city(&mut self, zone: i32) -> bool;
+    fn swap_cities(&mut self, a: usize, b: usize);
+    fn trash_city(&mut self, i: usize);
+    /// Brings back the city deleted last.
+    fn restore_city(&mut self);
     fn wake(&self, i: usize) -> Option<Wake>;
-    /// Stores alarm `i`, or adds one behind the last.
+    /// Stores alarm `i`, or adds one. It keeps its id.
     fn set_wake(&mut self, i: usize, w: &Wake);
+    /// The id of the new alarm; none if there is no room.
+    fn add_wake(&mut self, w: &Wake) -> Option<u32>;
+    fn trash_wake(&mut self, i: usize);
+    /// Brings back the alarm deleted last.
+    fn restore_wake(&mut self);
+    /// When alarm `i` rings next. None if it is off, or nobody knows the time.
+    fn rings_at(&self, i: usize) -> Option<Moment>;
     fn timer(&self) -> Timer;
     fn start_timer(&mut self, seconds: u32);
     fn pause_timer(&mut self, pause: bool);
@@ -277,8 +439,12 @@ pub trait Files {
     fn enter_folder(&mut self, i: usize);
     /// False at the root.
     fn leave_folder(&mut self) -> bool;
-    fn trash_file(&mut self, i: usize);
-    fn restore_file(&mut self);
+    /// A file, or a folder with all that is in it. The id by which it comes
+    /// back; `None` if that is not possible now.
+    fn trash_file(&mut self, i: usize) -> Option<u32>;
+    /// Out of the trash, also a picture or a recording. False if that is not
+    /// possible now.
+    fn restore_file(&mut self, id: u32) -> bool;
 }
 
 /// What the sensors page shows.

@@ -277,11 +277,9 @@ impl Recorder for Fake {
         }
         true
     }
-    fn trash_take(&mut self, i: usize) {
+    fn trash_take(&mut self, i: usize) -> Option<u32> {
         self.media.take_gone = Some(i);
-    }
-    fn restore_take(&mut self) {
-        self.media.take_gone = None;
+        Some(0)
     }
 }
 
@@ -362,6 +360,11 @@ impl Books for Fake {
 }
 
 impl Fake {
+    /// What was deleted last is back.
+    pub(super) fn restore_media(&mut self) {
+        (self.media.take_gone, self.media.trashed) = (None, None);
+    }
+
     fn picture_place(&self, i: usize) -> usize {
         i + usize::from(self.media.trashed.is_some_and(|k| i >= k))
     }
@@ -417,10 +420,8 @@ impl Pictures for Fake {
             })
         })
     }
-    fn trash_picture(&mut self, i: usize) {
+    fn trash_picture(&mut self, i: usize) -> Option<u32> {
         self.media.trashed = Some(i);
-    }
-    fn restore_picture(&mut self) {
-        self.media.trashed = None;
+        Some(0)
     }
 }

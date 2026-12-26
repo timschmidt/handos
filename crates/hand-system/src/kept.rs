@@ -11,9 +11,9 @@ use crate::fetch::Downloads;
 use crate::finish;
 use crate::hosts::{Hosts, Saved};
 use embedded_storage_async::nor_flash::NorFlash;
-use hand_apps::services::{Flag, Level, Pref, Radio, Wake};
+use hand_apps::services::{Flag, Level, Pref, Radio, Wake, Wakes};
+use hand_apps::zones::Place;
 use hand_settings::{Nor, Store};
-use hand_ui::Str;
 
 /// Bytes of flash for each of the two.
 pub const SIZE: usize = 3 * hand_settings::SECTOR as usize;
@@ -66,6 +66,14 @@ impl<F: NorFlash, const K: usize> Drawer<F, K> {
         }
         finish(self.0.set(key, value)).map(|()| true)
     }
+
+    /// True if there was something.
+    fn drop(&mut self, key: u16) -> Result<bool, Error<F>> {
+        if self.get(key, &mut [0; 512]).is_none() {
+            return Ok(false);
+        }
+        finish(self.0.remove(key)).map(|()| true)
+    }
 }
 
 const PREF: u16 = 0x100;
@@ -73,7 +81,10 @@ const LEVEL: u16 = 0x200;
 const FLAG: u16 = 0x300;
 const RADIO: u16 = 0x400;
 const MESH_NAME: u16 = 0x510;
+/// The alarms, each with a key of its own; there may be gaps.
 const WAKE: u16 = 0x610;
+/// The zones of the world clock, two bytes each.
+const CITIES: u16 = 0x620;
 /// Where the name and the alarms were as long as the device began with
 /// invented ones. They would come back from there.
 const INVENTED: [core::ops::Range<u16>; 2] = [0x500..0x501, 0x600..0x608];
@@ -86,7 +97,6 @@ const TIMER: u16 = 0x800;
 /// to transmit because the battery ran empty in the air.
 const FLAGS: [Flag; 4] = [Flag::Night, Flag::Silent, Flag::Aeroplane, Flag::Saver];
 const LEVELS: [Level; 2] = [Level::ScreenLight, Level::Volume];
-const WAKES: usize = 8;
 
 /// Values that one step of saving writes. Each takes the flash half a
 /// millisecond, and the first time all of them have to go there.
@@ -139,9 +149,25 @@ impl<F: NorFlash> Settings<F> {
         if let Some(Ok(name)) = d.get(MESH_NAME, &mut buf).map(core::str::from_utf8) {
             sys.set_mesh_name(name);
         }
-        for i in 0..WAKES {
+        // Once anything was kept, samples stand for nothing: they may be
+        // changed, or deleted.
+        if d.get(PREF, &mut buf).is_some() {
+            while sys.wake(0).is_some() {
+                sys.trash_wake(0);
+            }
+            while sys.city(0).is_some() {
+                sys.trash_city(0);
+            }
+        }
+        for i in 0..Wakes::MOST {
             if let Some(w) = d.get(WAKE + i as u16, &mut buf).and_then(read_wake) {
-                sys.set_wake(i, &w);
+                sys.add_wake(&w);
+            }
+        }
+        for zone in d.get(CITIES, &mut buf).unwrap_or(&[]).as_chunks().0 {
+            let zone = u16::from_le_bytes(*zone).into();
+            if Place::chosen(zone).is_some() {
+                sys.add_city(zone);
             }
         }
     }
@@ -181,9 +207,12 @@ impl<F: NorFlash> Settings<F> {
         let from = core::mem::take(&mut self.next);
         let mut written = 0;
         for i in from..VALUES {
-            let mut buf = [0; 32];
+            let mut buf = [0; 64];
             let Some((key, value)) = value(sys, i, &mut buf) else { continue };
-            written += usize::from(self.drawer.put(key, value)?);
+            written += usize::from(match value {
+                Some(v) => self.drawer.put(key, v)?,
+                None => self.drawer.drop(key)?,
+            });
             if written == AT_ONCE {
                 self.next = i + 1;
                 return Ok(true);
@@ -199,17 +228,18 @@ impl<F: NorFlash> Settings<F> {
 }
 
 /// Every value has a number here, for steps.
-const VALUES: usize = Pref::COUNT + LEVELS.len() + FLAGS.len() + Radio::ALL.len() + 1 + WAKES;
+const VALUES: usize = Pref::COUNT + LEVELS.len() + FLAGS.len() + Radio::ALL.len() + 1 + Wakes::MOST + 1;
 
-/// Value `i` with its key, if there is one to be kept.
-fn value<'b>(sys: &impl Rest, mut i: usize, out: &'b mut [u8; 32]) -> Option<(u16, &'b [u8])> {
-    let one = |v: u8, out: &'b mut [u8; 32]| {
+/// Value `i` with its key, if it is one to be kept. Without a value there is
+/// none any more.
+fn value<'b>(sys: &impl Rest, mut i: usize, out: &'b mut [u8; 64]) -> Option<(u16, Option<&'b [u8]>)> {
+    let one = |v: u8, out: &'b mut [u8; 64]| {
         out[0] = v;
-        &out[..1]
+        Some(&out[..1])
     };
     if let Some(p) = Pref::ALL.get(i) {
         out[..4].copy_from_slice(&sys.pref(*p).to_le_bytes());
-        return Some((PREF + *p as u16, &out[..4]));
+        return Some((PREF + *p as u16, Some(&out[..4])));
     }
     i -= Pref::COUNT;
     if let Some(l) = LEVELS.get(i) {
@@ -231,13 +261,21 @@ fn value<'b>(sys: &impl Rest, mut i: usize, out: &'b mut [u8; 32]) -> Option<(u1
         let name = sys.mesh_name();
         let out = out.get_mut(..name.len())?;
         out.copy_from_slice(name.as_bytes());
-        return Some((MESH_NAME, out));
+        return Some((MESH_NAME, Some(out)));
     };
-    // Alarms have no gaps: what comes after the last one is none.
-    Some((WAKE + i as u16, write_wake(&sys.wake(i)?, out)))
+    if i < Wakes::MOST {
+        let w = (0..).map_while(|i| sys.wake(i)).find(|w| Wakes::place(w.id) == i);
+        return Some((WAKE + i as u16, w.map(|w| write_wake(&w, out))));
+    }
+    let mut end = 0;
+    for (c, to) in (0..).map_while(|i| sys.city(i)).zip(out.as_chunks_mut().0) {
+        *to = (c.zone as u16).to_le_bytes();
+        end += 2;
+    }
+    Some((CITIES, (end > 0).then_some(&out[..end])))
 }
 
-fn write_wake<'b>(w: &Wake, out: &'b mut [u8; 32]) -> &'b [u8] {
+fn write_wake<'b>(w: &Wake, out: &'b mut [u8; 64]) -> &'b [u8] {
     out[..2].copy_from_slice(&w.minute.to_le_bytes());
     (out[2], out[3]) = (w.days, w.on.into());
     out[4..8].copy_from_slice(&w.day.to_le_bytes());
@@ -248,9 +286,10 @@ fn write_wake<'b>(w: &Wake, out: &'b mut [u8; 32]) -> &'b [u8] {
 
 fn read_wake(b: &[u8]) -> Option<Wake> {
     let (&[m0, m1, days, on, d0, d1, d2, d3], name) = b.split_first_chunk()?;
-    let name: Str<24> = core::str::from_utf8(name).ok()?.into();
+    let name = core::str::from_utf8(name).ok()?.into();
     let minute = Some(u16::from_le_bytes([m0, m1])).filter(|m| *m < 24 * 60)?;
-    Some(Wake { minute, name, days: days & 0x7f, day: i32::from_le_bytes([d0, d1, d2, d3]), on: on != 0 })
+    let day = i32::from_le_bytes([d0, d1, d2, d3]);
+    Some(Wake { minute, name, days: days & 0x7f, day, on: on != 0, ..Wake::default() })
 }
 
 /// The hosts in flash.
@@ -303,9 +342,11 @@ mod tests {
 
     #[test]
     fn an_alarm_reads_back_and_noise_does_not() {
-        let w = Wake { minute: 405, name: "Early bus".into(), days: 0b11111, day: 20_811, on: true };
-        let mut out = [0; 32];
-        assert_eq!(read_wake(write_wake(&w, &mut out)), Some(w));
+        // As long as a name can be.
+        for name in ["Early bus", "", "The early bus to the harbour, from the old mill!"] {
+            let w = Wake { minute: 405, name: name.into(), days: 0b11111, day: 20_811, on: true, ..Wake::default() };
+            assert_eq!(read_wake(write_wake(&w, &mut [0; 64])), Some(w));
+        }
         assert_eq!(read_wake(&[0xff; 20]), None);
         assert_eq!(read_wake(&[1, 2, 3]), None);
     }

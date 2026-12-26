@@ -3,7 +3,7 @@
 
 use hand_apps::Id;
 use hand_apps::services::{
-    Agenda, Clocks, Device as _, Flag, Lock, LockStyle, Maps, Permission, Programs, RunState, Trash, Vault, Wake,
+    Agenda, Clocks, Device as _, Flag, Lock, LockStyle, Maps, Permission, Programs, RunState, Trash, Vault, Wake, Waste,
 };
 use hand_sim::machine::{Disk, Real, Sim, start};
 use hand_sim::rune::built;
@@ -50,6 +50,12 @@ fn run(s: &mut Sim<Real>, id: u32) -> Vec<String> {
     (0..r.lines()).map(|i| r.line(i).unwrap().text.to_string()).collect()
 }
 
+/// After the first moment, in which nobody has seen what rings.
+fn answer(s: &mut Sim<Real>, key: char) {
+    s.wait(1000);
+    s.stage.keys(&[Key::Char(key)]);
+}
+
 fn rings(s: &Sim<Real>) -> Option<(String, String)> {
     let a = s.stage.sys.alarm().filter(|_| s.stage.shell.screen() == Id::Alarm)?;
     Some((a.title.to_string(), a.note.to_string()))
@@ -82,25 +88,26 @@ fn the_clock_rings() {
     let mut s = boot(&disk);
     s.forward(5);
     assert_eq!(rings(&s), Some(("Often".into(), String::new())));
-    s.stage.keys(&[Key::Char('x')]);
+    answer(&mut s, 'x');
     assert_eq!(rings(&s), None);
-    let now = 20_811 * 86_400 + 646 * 60;
+    // The second before the answer counts as well.
+    let now = 20_811 * 86_400 + 646 * 60 + 1;
     assert_eq!(s.stage.sys.next_alarm(), Some(now + 9 * 60));
     s.forward(9);
     assert_eq!(rings(&s).unwrap().0, "Often");
-    s.stage.keys(&[Key::Char('s')]);
+    answer(&mut s, 's');
     s.forward(60);
     assert_eq!(rings(&s), None);
 
     // Tomorrow both, five minutes apart; the one for once is off then.
     s.forward(22 * 60 + 45);
     assert_eq!(rings(&s).unwrap().0, "Once");
-    s.stage.keys(&[Key::Char('s')]);
+    answer(&mut s, 's');
     assert!(!s.stage.sys.wake(0).unwrap().on);
     // Three days later the week is not caught up with.
     s.forward(4 * 24 * 60);
     assert_eq!(rings(&s).unwrap().0, "Often");
-    s.stage.keys(&[Key::Char('s')]);
+    answer(&mut s, 's');
     s.wait(1000);
     assert_eq!(rings(&s), None);
 }
@@ -119,7 +126,7 @@ fn the_timer_rings_and_the_stopwatch_counts() {
     s.wait(1500);
     assert_eq!(rings(&s).unwrap().0, "The time is over");
     assert_eq!((s.stage.sys.timer().left, s.stage.sys.timer().running), (0, false));
-    s.stage.keys(&[Key::Char('s')]);
+    answer(&mut s, 's');
 
     // It goes on over a power cut, and one that stands still stands still.
     for (minutes, pause) in [(5, false), (2, true)] {
@@ -175,12 +182,12 @@ fn an_alarm_of_a_program_outlives_a_power_cut() {
     s.forward(6);
     // Whose it is says HandOS.
     assert_eq!(rings(&s), Some(("Tea is ready".into(), "Kettle".into())));
-    s.stage.keys(&[Key::Char('s')]);
+    answer(&mut s, 's');
     // What lies in the trash is silent, and comes back with its alarms.
     s.stage.sys.trash_program(id);
     s.forward(90);
     assert_eq!(rings(&s), None);
-    assert!(s.stage.sys.bring_back(id));
+    assert!(s.stage.sys.bring_back(Waste::Program, id));
     s.wait(200);
     assert_eq!(rings(&s).unwrap().0, "Later");
 }

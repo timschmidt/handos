@@ -4,7 +4,7 @@ use super::Id;
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
 use crate::services::{DateTime, Listing, PICTURE, THUMB};
 use hand_ui::font::{SMALL, UI};
-use hand_ui::{Button, CONTENT, Dir, Gesture, Ink, Key, Rect, Str, Ui, draw_scrollbar, icons, text};
+use hand_ui::{Button, CONTENT, Dir, Gesture, Ink, Key, Menu, Rect, Str, Ui, draw_scrollbar, icons, text};
 
 const ACROSS: usize = 3;
 const ROWS: usize = 3;
@@ -21,8 +21,8 @@ pub struct Pictures {
 impl Pictures {
     fn delete(&self, cx: &mut Cx<'_>) {
         if cx.sys.picture(self.sel).is_some() {
-            cx.sys.trash_picture(self.sel);
-            cx.toast_undo(cx.s.picture_deleted, 0);
+            let id = cx.sys.trash_picture(self.sel);
+            cx.toast_file(cx.s.picture_deleted, id);
         }
     }
 }
@@ -101,9 +101,17 @@ impl Screen for Pictures {
         if open && count > 0 { Nav::Go(Id::Picture, self.sel as u32) } else { Nav::Stay }
     }
 
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        if cx.sys.picture(self.sel).is_some() {
+            m.item(cx.s.open, 'O', 0).group().item(cx.s.delete, 'T', 1);
+        }
+    }
+
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
-        if let Message::Undo(_) = m {
-            cx.sys.restore_picture();
+        match m {
+            Message::Command(0) => return Nav::Go(Id::Picture, self.sel as u32),
+            Message::Command(_) => self.delete(cx),
+            _ => {}
         }
         Nav::Stay
     }

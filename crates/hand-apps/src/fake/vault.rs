@@ -206,17 +206,21 @@ impl Vault for Fake {
             _ = out.write_str(&e.parts[what as usize]);
         }
     }
-    fn edit_secret(&mut self, id: u32, kind: SecretKind) {
+    fn edit_secret(&mut self, id: u32, kind: SecretKind, _: bool) {
         self.vault.draft = self.entry(id).copied().unwrap_or(Entry { kind, ..Entry::default() });
         self.vault.of = id;
     }
     fn secret_draft(&mut self, what: Piece) -> Option<&mut dyn TextBuf> {
         Some(&mut self.vault.draft.parts[what as usize])
     }
-    fn keep_draft(&mut self) -> Result<u32, NotKept> {
+    fn keep_draft(&mut self, as_it_is: bool) -> Result<u32, NotKept> {
         let v = &mut self.vault;
         if v.draft.parts[0].is_empty() {
             return Err(NotKept::NoTitle);
+        }
+        // Digits that base 32 has not.
+        if !as_it_is && v.draft.parts[Piece::Otp as usize].contains(['0', '1', '8', '9']) {
+            return Err(NotKept::BadOtp);
         }
         let free = v.entries.iter().position(Option::is_none).ok_or(NotKept::Failed);
         let at = (v.of as usize).checked_sub(1).map_or(free, Ok)?;
@@ -254,10 +258,10 @@ impl Vault for Fake {
         u32::from(r.length) * if r.words { 11 } else { 5 }
     }
     fn make_key(&mut self, name: &str) -> Option<u32> {
-        self.edit_secret(0, SecretKind::Key);
+        self.edit_secret(0, SecretKind::Key, false);
         self.vault.draft.parts[0] = name.into();
         self.vault.draft.parts[1] = "ED25519".into();
         self.vault.draft.parts[Piece::PublicKey as usize] = text!("ssh-ed25519 AAAAexample {name}");
-        self.keep_draft().ok()
+        self.keep_draft(false).ok()
     }
 }

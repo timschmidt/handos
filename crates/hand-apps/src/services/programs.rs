@@ -127,8 +127,8 @@ pub trait Programs {
     fn create_program(&mut self, name: &str, source: &str) -> Option<u32>;
     fn duplicate_program(&mut self, id: u32) -> Option<u32>;
     fn trash_program(&mut self, id: u32);
-    /// The one deleted last comes back.
-    fn restore_program(&mut self);
+    /// Out of the trash. False if there is no room for one more.
+    fn restore_program(&mut self, id: u32) -> bool;
     /// Name, picture and category as the launcher shows them.
     fn dress_program(&mut self, id: u32, name: &str, icon: Option<Icon>, category: u8);
     fn set_in_launcher(&mut self, id: u32, on: bool);

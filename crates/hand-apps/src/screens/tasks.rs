@@ -5,7 +5,7 @@ use super::calendar::{NOTES, ask_delete, notes_area, title_of};
 use super::contacts::{category_name, choose_category};
 use super::parts::{choose, pop_row, restore_list, save_list};
 use super::pick::one_time;
-use crate::screen::{Cx, Message, Nav, Reply, Resume, Screen};
+use crate::screen::{Cx, Gone, Message, Nav, Reply, Resume, Screen};
 use crate::services::{Day, Field, Record, Repeat, Task};
 use crate::strings::clock;
 use hand_ui::font::{SMALL, SMALL_BOLD, UI};
@@ -127,9 +127,8 @@ impl Screen for Tasks {
             }
             Message::Confirmed(id) => {
                 cx.sys.trash(Record::Task, id);
-                cx.toast_undo(cx.s.task_deleted, id);
+                cx.toast_undo(cx.s.task_deleted, Gone::Record(Record::Task, id));
             }
-            Message::Undo(id) => cx.sys.restore(Record::Task, id),
             Message::Chosen(i) if i >= 16 => {
                 cx.sys.show_category(Record::Task, (i - 16).checked_sub(1).map(|i| i as u8));
             }
@@ -238,7 +237,7 @@ impl Screen for TaskEdit {
             Message::Command(_) => self.ask_delete(cx),
             Message::Confirmed(id) if id == self.id => {
                 cx.sys.trash(Record::Task, id);
-                cx.toast_undo(cx.s.task_deleted, id);
+                cx.toast_undo(cx.s.task_deleted, Gone::Record(Record::Task, id));
                 return Nav::Back;
             }
             Message::Reply(Reply::Day(d)) => self.change(cx, |t| t.due = Some(d)),

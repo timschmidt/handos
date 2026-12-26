@@ -359,6 +359,11 @@ impl SettingsPage {
             draw_row(&mut ui.c, r, &Row::new(name).value(&used), false);
         }
         ui.c.paragraph(8, 230, 224, 13, s.storage_page_note, &SMALL, Ink::Black);
+        let trash = cx.sys.trash_on_card();
+        if trash > 0 {
+            let used = kb(u32::try_from(trash.div_ceil(1000)).unwrap_or(u32::MAX));
+            ui.c.text(8, 260, &text!("{}: {used} {}", s.trash, s.trash_on_card) as &Str<48>, &SMALL, Ink::Black);
+        }
         let card = cx.sys.card_space().is_some();
         let make = |label| if card { Button::new(label) } else { Button::new(label).disabled(s.free_of[1]) };
         let mut bar = ui.bar();

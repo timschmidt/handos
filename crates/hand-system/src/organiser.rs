@@ -804,6 +804,19 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         self.put(SEALED, id, write)
     }
 
+    /// Another number whenever the trash is another.
+    pub(crate) fn trash_epoch(&self) -> u32 {
+        self.0.borrow().store.epoch_of_trash()
+    }
+
+    /// When the `i`th thing in the trash came there; `None` if nobody knew.
+    pub(crate) fn thrown_when(&self, i: usize) -> Option<Moment> {
+        let s = &mut *self.0.borrow_mut();
+        let id = *s.seen_trash().get(i)?;
+        let at = s.store.meta(id).ok()?.trashed.filter(|at| *at != 0)?;
+        Some(moment(s.here.to_local(at.into())))
+    }
+
     /// The trash is no place for secrets: this deletes for good, and only
     /// what is in memory can bring it back.
     pub(crate) fn trash_sealed(&mut self, id: u32) {
@@ -1146,6 +1159,8 @@ impl<F: NorFlash> Inner<'_, F> {
                 Waste::Task => record::Task::decode(content).ok()?.title.into(),
                 Waste::Note => record::Note::decode(content).ok()?.title().into(),
                 Waste::Program => crate::rune::name_in(content)?.into(),
+                // Those are no records.
+                Waste::File | Waste::Folder | Waste::Picture | Waste::Recording | Waste::Song => return None,
             })
         });
         // An old version of something public is sealed too. As long as it cannot
@@ -1895,13 +1910,16 @@ impl<F: NorFlash> Trash for Organiser<'_, F> {
         s.thrown(id)
     }
     /// A program needs [`crate::rune`] for that.
-    fn bring_back(&mut self, id: u32) -> bool {
+    fn bring_back(&mut self, _: Waste, id: u32) -> bool {
         let s = self.0.get_mut();
         s.restore(id);
         s.store.meta(id).is_ok_and(|m| m.trashed.is_none() && !m.deleted)
     }
-    fn drop_thrown(&mut self, id: u32) {
+    fn drop_thrown(&mut self, _: Waste, id: u32) {
         self.0.get_mut().drop_thrown(id);
+    }
+    fn trash_on_card(&self) -> u64 {
+        0
     }
     fn empty_trash(&mut self) {
         let s = self.0.get_mut();

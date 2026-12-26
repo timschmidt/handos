@@ -237,8 +237,6 @@ pub struct Desk {
     /// A newer edition has taken its place meanwhile: how this run ends says
     /// nothing about that.
     outdated: bool,
-    /// The program that Undo brings back.
-    trashed: u32,
     /// The program whose `wake` runs, and since when.
     waking: Option<(u32, u64)>,
     /// The owner waits for something that it stands in the way of.
@@ -288,7 +286,6 @@ impl Desk {
             before: None,
             hung: false,
             outdated: false,
-            trashed: 0,
             waking: None,
             hurry: false,
             covered: false,
@@ -956,7 +953,6 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
         if !rune.shelf.trash(organiser, id) {
             return;
         }
-        rune.trashed = id;
         if rune.open == id {
             rune.open = 0;
         }
@@ -970,11 +966,8 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
             self.close_program();
         }
     }
-    fn restore_program(&mut self) {
-        let id = core::mem::take(&mut self.rune.trashed);
-        if id != 0 {
-            self.bring_back_program(id);
-        }
+    fn restore_program(&mut self, id: u32) -> bool {
+        self.bring_back_program(id)
     }
     fn dress_program(&mut self, id: u32, name: &str, icon: Option<Icon>, category: u8) {
         self.alter(id, |p| (p.head.name, p.head.icon, p.head.category) = (name.into(), icon, category));

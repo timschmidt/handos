@@ -13,6 +13,7 @@ use crate::bare::Rest;
 use crate::joined::Joined;
 use embedded_storage_async::nor_flash::NorFlash;
 use hand_apps::services::*;
+use hand_apps::strings::Strings;
 use hand_ui::Str;
 
 const DAY: i64 = 86_400;
@@ -22,6 +23,8 @@ const TURN_MS: u64 = 60_000;
 /// was off, does not ring any more.
 const LATE: i64 = 3600;
 const LAPS: usize = 32;
+/// As many can wait after a snooze.
+const SNOOZED: usize = 4;
 
 /// Something that rings.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -30,12 +33,14 @@ struct Ring {
     at: i64,
     title: Str<48>,
     note: Str<48>,
+    /// The id of an alarm of the clock.
+    wake: Option<u32>,
 }
 
 /// Where the next one comes from.
 #[derive(Clone, Copy)]
 enum From {
-    Snoozed,
+    Snoozed(usize),
     Wake(usize),
     Timer,
     Program,
@@ -48,7 +53,9 @@ pub(crate) struct Clocks {
     /// known.
     rung: i64,
     ringing: Option<Ring>,
-    snoozed: Option<Ring>,
+    snoozed: [Option<Ring>; SNOOZED],
+    /// What belongs to the alarm that Undo would bring back.
+    thrown: Option<Ring>,
     /// Milliseconds since the start, with those of sleep; what the caller
     /// said last, and the clock then.
     ms: u64,
@@ -164,6 +171,92 @@ impl Clocks {
     }
 }
 
+impl Clocks {
+    fn snoozed(&mut self, id: u32) -> Option<&mut Option<Ring>> {
+        self.snoozed.iter_mut().find(|r| r.is_some_and(|r| r.wake == Some(id)))
+    }
+}
+
+/// The alarms of the clock, as the screens change them.
+impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
+    fn moment(&self, at: i64) -> Moment {
+        self.organiser.moment_at(u32::try_from(at).unwrap_or(0))
+    }
+
+    pub(crate) fn wake_shown(&self, i: usize) -> Option<Wake> {
+        let w = self.rest.wake(i)?;
+        let again = self.clocks.snoozed.iter().flatten().find(|r| r.wake == Some(w.id));
+        Some(Wake { again: again.map(|r| self.moment(r.at).minute), ..w })
+    }
+
+    /// One that comes back begins now: what it would have rung today is over.
+    fn begin_wake(&mut self, w: &Wake) -> Wake {
+        if w.on && w.days & 0x7f != 0 {
+            self.clocks.rung = self.organiser.utc().into();
+        }
+        self.setting_changed();
+        self.wake_of(w)
+    }
+
+    pub(crate) fn change_wake(&mut self, i: usize, w: &Wake) {
+        let old = self.rest.wake(i).unwrap_or_default();
+        if let Some(r) = self.clocks.snoozed(old.id) {
+            match r {
+                Some(r) if w.again.is_some() => r.title = title(self.words, w),
+                r => *r = None,
+            }
+        }
+        // A new name alone does not make it begin anew.
+        let same = (old.minute, old.days, old.day, old.on) == (w.minute, w.days, w.day, w.on);
+        let w = if same { *w } else { self.begin_wake(w) };
+        self.rest.set_wake(i, &w);
+        self.setting_changed();
+    }
+
+    pub(crate) fn make_wake(&mut self, w: &Wake) -> Option<u32> {
+        let w = self.begin_wake(w);
+        self.rest.add_wake(&w)
+    }
+
+    pub(crate) fn throw_wake(&mut self, i: usize) {
+        let Some(w) = self.rest.wake(i) else { return };
+        self.clocks.thrown = self.clocks.snoozed(w.id).and_then(Option::take);
+        self.rest.trash_wake(i);
+        self.setting_changed();
+    }
+
+    /// It is as if nothing had been: what would have rung meanwhile does now.
+    pub(crate) fn unthrow_wake(&mut self) {
+        self.rest.restore_wake();
+        if let Some(r) = self.clocks.thrown.take() {
+            self.put_off(r);
+        }
+        self.setting_changed();
+    }
+
+    pub(crate) fn wake_rings(&self, i: usize) -> Option<Moment> {
+        if !self.rest.knows_time() {
+            return None;
+        }
+        let w = self.rest.wake(i)?;
+        let again = self.clocks.snoozed.iter().flatten().find(|r| r.wake == Some(w.id)).map(|r| r.at);
+        let now = self.organiser.utc().into();
+        let next = self.wake_at(&w, now).filter(|t| w.on && *t > now);
+        again.into_iter().chain(next).min().map(|t| self.moment(t))
+    }
+
+    /// One that nobody has room for takes the place of the last.
+    fn put_off(&mut self, r: Ring) {
+        let all = &mut self.clocks.snoozed;
+        let free = all.iter().position(Option::is_none).unwrap_or(SNOOZED - 1);
+        all[free] = Some(r);
+    }
+}
+
+fn title(words: &Strings, w: &Wake) -> Str<48> {
+    if w.name.trim().is_empty() { words.alarm_word.into() } else { w.name }
+}
+
 impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
     /// The time has become known. An alarm that was made before is for the
     /// next time that it is that late.
@@ -209,23 +302,25 @@ impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
     /// The next one of those that this module knows.
     fn next_ring(&self) -> Option<(Ring, From)> {
         let c = &self.clocks;
-        let mut next = c.snoozed.map(|r| (r, From::Snoozed));
+        let mut next: Option<(Ring, From)> = None;
         let mut offer = |r: Ring, from| {
             if next.is_none_or(|n| r.at < n.0.at) {
                 next = Some((r, from));
             }
         };
-        let none = Ring { at: 0, title: Str::new(), note: Str::new() };
+        let none = Ring { at: 0, title: Str::new(), note: Str::new(), wake: None };
+        for (i, r) in c.snoozed.iter().enumerate().filter_map(|(i, r)| Some((i, (*r)?))) {
+            offer(r, From::Snoozed(i));
+        }
         if self.rest.knows_time() && c.rung != 0 {
             for (i, w) in (0..).map_while(|i| Some((i, self.rest.wake(i)?))).filter(|w| w.1.on) {
                 if let Some(at) = self.wake_at(&w, c.rung) {
-                    let title = if w.name.is_empty() { self.words.alarm_word } else { &w.name };
-                    offer(Ring { at, title: title.into(), ..none }, From::Wake(i));
+                    offer(Ring { at, title: title(self.words, &w), wake: Some(w.id), ..none }, From::Wake(i));
                 }
             }
             if let Some((name, at, text)) = self.rune.next_bell(false) {
                 // Whatever the text says, HandOS says whose it is.
-                offer(Ring { at, title: text.as_str().into(), note: name.as_str().into() }, From::Program);
+                offer(Ring { at, title: text.as_str().into(), note: name.as_str().into(), wake: None }, From::Program);
             }
         }
         if c.timer.2.is_some() {
@@ -247,7 +342,7 @@ impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
         while let Some((ring, from)) = self.next_ring().filter(|r| r.0.at <= now) {
             let mut over = false;
             match from {
-                From::Snoozed => self.clocks.snoozed = None,
+                From::Snoozed(i) => self.clocks.snoozed[i] = None,
                 From::Timer => {
                     (self.clocks.timer.1, self.clocks.timer.2) = (0, None);
                     self.setting_changed();
@@ -305,7 +400,7 @@ impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
     pub(crate) fn snooze_shown(&mut self, minutes: u16) {
         let now = i64::from(self.organiser.utc());
         match self.clocks.ringing.take() {
-            Some(r) => self.clocks.snoozed = Some(Ring { at: now + i64::from(minutes) * 60, ..r }),
+            Some(r) => self.put_off(Ring { at: now + i64::from(minutes) * 60, ..r }),
             None => self.organiser.snooze(minutes),
         }
     }

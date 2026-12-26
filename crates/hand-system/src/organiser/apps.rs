@@ -491,10 +491,6 @@ impl<F: NorFlash> Organiser<'_, F> {
         s.note(done);
     }
 
-    pub(crate) fn is_program(&self, id: u32) -> bool {
-        self.0.borrow_mut().store.meta(id).is_ok_and(|m| m.kind == RUNE)
-    }
-
     /// Whether there is, or was, no record of this id that could come back.
     pub(crate) fn is_gone(&self, id: u32) -> bool {
         let s = &mut *self.0.borrow_mut();

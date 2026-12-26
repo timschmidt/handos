@@ -173,14 +173,19 @@ pub trait Vault {
     /// Writes a part of an entry. Not wiped by itself: see
     /// [`Cx::copy_secret`](crate::Cx::copy_secret) and [`Str::wipe`].
     fn reveal(&self, id: u32, what: Piece, out: &mut dyn fmt::Write);
-    /// Takes the texts of an entry, or of a new one for 0, for editing.
-    fn edit_secret(&mut self, id: u32, kind: SecretKind);
+    /// Takes the texts of an entry, or of a new one for 0, for editing. `again`
+    /// goes on with a form that was left: [`Vault::drop_draft`] then also
+    /// undoes what was stored of it.
+    fn edit_secret(&mut self, id: u32, kind: SecretKind, again: bool);
     fn secret_draft(&mut self, what: Piece) -> Option<&mut dyn TextBuf>;
-    /// Stores what is being edited and returns its id.
+    /// Stores what is being edited and returns its id. With `as_it_is` a text
+    /// that is no secret of a code is kept too; [`Vault::reveal`] tells it as
+    /// [`Piece::Otp`].
     ///
     /// # Errors
     /// Nothing is lost: the texts stay for another try.
-    fn keep_draft(&mut self) -> Result<u32, NotKept>;
+    fn keep_draft(&mut self, as_it_is: bool) -> Result<u32, NotKept>;
+    /// Everything is as before the form was opened.
     fn drop_draft(&mut self);
     fn trash_secret(&mut self, id: u32);
     fn restore_secret(&mut self, id: u32);

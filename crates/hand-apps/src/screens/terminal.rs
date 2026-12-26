@@ -3,7 +3,7 @@
 
 use super::Id;
 use super::pin::what;
-use crate::screen::{Cx, Message, Nav, Notice, Reply, Resume, Screen};
+use crate::screen::{Cx, Gone, Message, Nav, Notice, Question, Reply, Resume, Screen};
 use crate::services::{HostForm, HostState, Link, Lock};
 use hand_ui::font::{SMALL, SMALL_BOLD, TERM6};
 use hand_ui::{
@@ -316,13 +316,25 @@ impl Hosts {
             0 => return Nav::Go(Id::HostEdit, 0),
             _ if cx.sys.host_form(i).is_none() => {}
             1 => return Nav::Go(Id::HostEdit, i as u32 + 1),
-            _ => {
-                cx.sys.trash_host(i);
-                cx.toast_undo(cx.s.host_deleted, 0);
-            }
+            _ => ask_to_delete(cx, i),
         }
         Nav::Stay
     }
+}
+
+/// The key goes with the host and nothing keeps it, so this asks first.
+fn ask_to_delete(cx: &mut Cx<'_>, i: usize) {
+    let Some(f) = cx.sys.host_form(i) else { return };
+    let [a, b] = cx.s.delete_host_ask;
+    let name = if f.name.is_empty() { f.address.as_str() } else { &f.name };
+    let name: Str<40> = name.into();
+    let body = text!("{a}{name}{b}");
+    cx.ask(Question { id: i as u32, head: cx.s.delete_host_head, body, icon: Some(&icons::ALERT), yes: cx.s.delete });
+}
+
+fn delete_host(cx: &mut Cx<'_>, i: usize) {
+    cx.sys.trash_host(i);
+    cx.toast_undo(cx.s.host_deleted, Gone::Host);
 }
 
 impl Screen for Hosts {
@@ -375,8 +387,8 @@ impl Screen for Hosts {
         match m {
             Message::Notice(Notice::Changed) | Message::Reply(Reply::Done) => self.follow(cx),
             Message::Command(id) => self.command(cx, id),
-            Message::Undo(_) => {
-                cx.sys.restore_host();
+            Message::Confirmed(i) => {
+                delete_host(cx, i as usize);
                 Nav::Stay
             }
             _ => Nav::Stay,
@@ -505,9 +517,9 @@ impl Screen for HostEdit {
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         match (m, self.at) {
-            (Message::Command(_), Some(i)) => {
-                cx.sys.trash_host(i);
-                cx.toast_undo(cx.s.host_deleted, 0);
+            (Message::Command(_), Some(i)) => ask_to_delete(cx, i),
+            (Message::Confirmed(_), Some(i)) => {
+                delete_host(cx, i);
                 return Nav::Back;
             }
             (Message::Chosen(i), _) => {
@@ -589,7 +601,7 @@ impl Screen for HostAsks {
             Link::ChangedKey { kind, print } => {
                 let body: Str<160> = text!("{name}{}", s.changed_host_why);
                 let icon = Some(&icons::ALERT);
-                let d = Dialog { head: s.changed_host, body: &body, icon, room: 112, y: Some(24) };
+                let d = Dialog { head: s.changed_host, body: &body, icon, room: 112, y: Some(24), said: None };
                 let used = ui.dialog(&d, &[cancel, Button::new(s.replace)], |ui, r| {
                     Self::draw_key(ui, r, kind, print);
                     ui.c.text(r.x + 14, r.y + 66, s.type_key_end, &SMALL, Ink::Black);

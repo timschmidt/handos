@@ -9,6 +9,7 @@ use crate::geom::{Point, Rect};
 use crate::image::{Image, icons};
 use crate::keys::{Key, Mode, Press};
 use crate::string::Str;
+use crate::surface::Told;
 use crate::tokens::{layout, screen};
 use crate::touch::{Dir, Gesture};
 use crate::ui::Ui;
@@ -21,6 +22,9 @@ const TITLE: i32 = layout::TITLE_BAR;
 pub struct Dialog<'d> {
     pub head: &'d str,
     pub body: &'d str,
+    /// What a screen reader says in place of the text, if that is not for
+    /// everybody's ears.
+    pub said: Option<&'d str>,
     pub icon: Option<&'static Image>,
     /// Height of the content that the caller draws below the text.
     pub room: i32,
@@ -69,7 +73,16 @@ impl Ui<'_> {
         }
         let mut y = r.y + 33;
         for (i, line) in body().enumerate() {
-            self.c.one_line(r.x + 12 + indent, y, line, &UI, Ink::Black, i > 0);
+            let x = r.x + 12 + indent;
+            match d.said {
+                None => _ = self.c.one_line(x, y, line, &UI, Ink::Black, i > 0),
+                Some(said) => {
+                    self.c.quiet_text(x, y, line, &UI, Ink::Black);
+                    if i == 0 {
+                        self.c.tell(Rect::new(x, y, 1, 9), |at| Told::Text { at, text: said, goes_on: false });
+                    }
+                }
+            }
             y += 16;
         }
         content(self, Rect::new(r.x, y, wide, d.room));
@@ -284,7 +297,9 @@ pub fn toast_lines(s: &str, width: i32) -> i32 {
 
 /// Words above the command bar, or where that would be: one line, or a few if
 /// they need more.
-pub fn draw_toast(c: &mut Canvas<'_>, s: &str) {
+///
+/// A screen reader hears `said` in its place, if there is one.
+pub fn draw_toast(c: &mut Canvas<'_>, s: &str, said: Option<&str>) {
     let (width, height) = c.size();
     let count = toast_lines(s, width);
     if count > 1 {
@@ -296,7 +311,15 @@ pub fn draw_toast(c: &mut Canvas<'_>, s: &str) {
         c.round(r, 6, Ink::Black);
         for (i, line) in lines().enumerate() {
             let x = width / 2 - UI_BOLD.width(line) / 2;
-            c.one_line(x, r.y + 8 + 15 * i as i32, line, &UI_BOLD, Ink::White, i > 0);
+            let y = r.y + 8 + 15 * i as i32;
+            if said.is_some() {
+                c.quiet_text(x, y, line, &UI_BOLD, Ink::White);
+            } else {
+                c.one_line(x, y, line, &UI_BOLD, Ink::White, i > 0);
+            }
+        }
+        if let Some(text) = said {
+            c.tell(r, |at| Told::Text { at, text, goes_on: false });
         }
         return;
     }
@@ -306,7 +329,12 @@ pub fn draw_toast(c: &mut Canvas<'_>, s: &str) {
     c.round(r, 6, Ink::Black);
     let (head, dots) = UI_BOLD.fit(s, w - 16);
     let x = width / 2 - (UI_BOLD.width(head) + if dots { UI_BOLD.advance('…') } else { 0 }) / 2;
-    c.text_fit(x, r.y + 8, w - 16, s, &UI_BOLD, Ink::White);
+    if let Some(text) = said {
+        c.quiet_fit(x, r.y + 8, w - 16, s, &UI_BOLD, Ink::White);
+        c.tell(r, |at| Told::Text { at, text, goes_on: false });
+    } else {
+        c.text_fit(x, r.y + 8, w - 16, s, &UI_BOLD, Ink::White);
+    }
 }
 
 /// News over the top 44 pixels.

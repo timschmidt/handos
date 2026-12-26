@@ -230,7 +230,7 @@ fn settings_outlive_a_restart() {
     s.stage.sys.set_flag(Flag::Silent, true);
     s.stage.sys.set_radio(Radio::Gps, false);
     s.stage.sys.set_mesh_name("Kestrel");
-    let w = Wake { minute: 405, name: "Early bus".into(), days: 31, day: 0, on: true };
+    let w = Wake { minute: 405, name: "Early bus".into(), days: 31, day: 0, on: true, ..Wake::default() };
     s.stage.sys.set_wake(0, &w);
     let steps = disk.settings.steps();
     s.wait(3000);
@@ -245,7 +245,8 @@ fn settings_outlive_a_restart() {
     assert_eq!((sys.pref(Pref::Hours24), sys.pref(Pref::Region)), (0, -1));
     assert_eq!((sys.level(Level::Volume), sys.flag(Flag::Silent)), (40, true));
     assert_eq!((sys.radio(Radio::Gps).on, sys.mesh_name().as_str()), (Some(false), "Kestrel"));
-    assert_eq!(sys.wake(0), Some(w));
+    let kept = sys.wake(0).unwrap();
+    assert_eq!(Wake { id: 0, ..kept }, w);
 }
 
 #[test]
@@ -416,6 +417,7 @@ fn a_note_comes_back_from_the_trash() {
     assert_eq!(s.stage.shell.screen(), Id::Trash);
     s.stage.sys.restore_note(id);
     assert_eq!((s.stage.sys.thrown(), s.stage.sys.notes()), (0, 0));
-    s.stage.sys.restore_program();
-    assert_eq!(s.stage.sys.programs(), 0, "after a restart there is nothing to undo");
+    // By its id, also after a restart; but not after the trash was emptied.
+    assert!(!s.stage.sys.bring_back(Waste::Program, program));
+    assert_eq!(s.stage.sys.programs(), 0);
 }

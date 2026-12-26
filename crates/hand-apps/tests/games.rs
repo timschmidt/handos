@@ -2,7 +2,7 @@
 
 use hand_apps::Id;
 use hand_apps::scenes::Stage;
-use hand_apps::services::Games as _;
+use hand_apps::services::{Games as _, Tasks as _};
 use hand_games::shelf::Game;
 use hand_games::{Session, blocks, salvo};
 use hand_ui::{Key, Point, Switch};
@@ -333,4 +333,25 @@ fn a_duel_to_its_end() {
     run(&mut s, 700);
     s.switch(Switch::Enter);
     assert!(s.sys.games().finish().is_none());
+}
+
+/// What was deleted just before comes back with the shell's own key. U takes
+/// back a move, whatever the toast says.
+#[test]
+fn a_game_keeps_its_own_undo() {
+    let mut s = Stage::new();
+    assert!(s.play("74b-solitaire"));
+    s.keys(&[Key::Enter]);
+    s.swipe(Point::new(50, 84), Point::new(150, 130));
+    let (moved, id, arg) = (moves(&s), s.shell.screen(), Game::Solitaire as u32);
+    let task = s.sys.task_row(0).unwrap().id;
+    let all = s.sys.tasks();
+    s.open(Id::TaskEdit, task);
+    s.keys(&[Key::Command('T'), Key::Right, Key::Enter]);
+    assert_eq!(s.sys.tasks(), all - 1);
+    s.open(id, arg);
+    s.keys(&[Key::Char('u')]);
+    assert_eq!((moves(&s), s.sys.tasks()), (moved - 1, all - 1));
+    s.keys(&[Key::Command('Z')]);
+    assert_eq!((moves(&s), s.sys.tasks()), (moved - 1, all));
 }

@@ -150,7 +150,7 @@ def set_storage(c):
     ui.bar(c, "Eject", "Format…", right=("Trash",))
 
 
-@screen("88b-trash", "Trash. Deleted notes, events, contacts, tasks and programs stay for 30 days. A locked private note does not say what it is.", SET)
+@screen("88b-trash", "Trash. Deleted notes, events, contacts, tasks and programs stay for 30 days, and so do files and folders of the card, pictures, recordings and music, beside them. A locked private note does not say what it is.", SET)
 def set_trash(c):
     ui.title(c, "Trash", back=True)
     for i, (a, b, left) in enumerate((("Old shopping list", "Note · deleted Wed", "29 days"), ("Van rental", "Contact · deleted Mon", "27 days"), ("Team photo", "Event · deleted 14 Dec", "20 days"),
@@ -367,7 +367,7 @@ def alarms(c):
     ui.bar(c, "Add")
 
 
-@screen("61c-timer", "Timer. A tap on a length starts it. It rings like an alarm, also in standby.", TOOL)
+@screen("61c-timer", "Timer. A tap on a length starts it; Other takes any up to a day. It rings like an alarm, also in standby.", TOOL)
 def timer(c):
     ui.title(c, "Clock")
     ui.tabs(c, TOP, ("World", "Alarm", "Timer", "Watch"), 2)
@@ -377,7 +377,72 @@ def timer(c):
     c.text(232, 160, "rings 10:45", "small", align="r")
     for i, s in enumerate(("1 min", "3 min", "5 min", "10 min", "20 min", "60 min")):
         ui.button(c, 8 + i % 3 * 76, 188 + i // 3 * 42, 72, s, h=34)
-    ui.bar(c, ("icon:pause|Pause", {}), "Reset")
+    ui.bar(c, ("icon:pause|Pause", {}), "Reset", right=("Other…",))
+
+
+def alarm_page(c, name, rows, days, note):
+    """One alarm. The chips are Monday to Sunday; `days` are those it rings on."""
+    ui.title(c, "Alarm", back=True)
+    ui.field(c, 8, TOP + 8, 224, name, True, 28)
+    y = TOP + 42
+    for a, v, choice in rows:
+        c.text(8, y + 8, a, "smallb")
+        if choice:
+            ui.popup(c, 70, y + 8, v)
+        else:
+            c.text(81, y + 8, v)
+        c.dots(8, y + 26, 224)
+        y += 28
+    for i, d in enumerate("MTWTFSS"):
+        ui.button(c, 9 + i * 32, y + 4, 30, d, on=i in days)
+    c.dots(8, y + 34, 224)
+    ui.row(c, y + 35, "On", note, toggle=True)
+    ui.bar(c, "Done", "icon:trash")
+
+
+@screen("61e-alarm-edit", "One alarm. A row opens it, the switch in the list does not. The seven letters are the days it comes back on; with none it rings once, on its day. All is kept at once, and what is deleted comes back with Undo.", TOOL)
+def alarm_once(c):
+    alarm_page(c, "Ridge walk", (("Time", "07:00", 1), ("Day", "Sat 26 Dec", 1), ("Repeat", "Never", 1)), (), "Rings in 1 day 20 h")
+
+
+@screen("61f-alarm-days", "An alarm that comes back. Instead of a day to choose it says when it rings next.", TOOL)
+def alarm_days(c):
+    alarm_page(c, "Work", (("Time", "06:45", 1), ("Next", "Fri 25 Dec", 0), ("Repeat", "Mon to Fri", 1)), range(5), "Rings in 20 h 4 min")
+
+
+@screen("61g-no-alarms", "No alarm yet. It says when one can be relied on.", TOOL)
+def no_alarms(c):
+    ui.title(c, "Clock")
+    ui.tabs(c, TOP, ("World", "Alarm", "Timer", "Watch"), 1)
+    c.icon(I.png(I.APPS["clock"], 32), 104, 62)
+    c.text(120, 142, "No alarms", "head", align="c")
+    for i, ln in enumerate(("They ring in standby too, but not", "while the device is switched off.")):
+        c.text(120, 168 + 18 * i, ln, "ui", align="c")
+    ui.bar(c, "Add")
+
+
+@screen("61h-city-menu", "The menu of the world clock is about the city in focus. A hold on a city, a tap, or Enter opens it as well.", TOOL)
+def city_menu(c):
+    import screens_apps as A
+    A.clock(c, sel=1)
+    ui.menu(c, ((("Add a city", "N"),), (("Move up", "U"), ("Move down", "D"), ("Delete city", "T"))), sel=0)
+
+
+@screen("61i-city", "Adding a city to the world clock: the list of the time zones, with the same search.", TOOL)
+def city(c):
+    ui.title(c, "Add a city", back=True)
+    zones(c, TOP + 38, [("Kolkata", "India", "UTC+5:30")])
+    ui.field(c, 8, TOP + 6, 224, "kolk", True, 26)
+    ui.bar(c, ("Add", {"default": True}))
+
+
+@screen("61j-timer-length", "Any length for the timer: minutes, or hours and minutes with a colon.", TOOL)
+def timer_length(c):
+    timer(c)
+    x, y, w = ui.dialog(c, "Timer", "", [("Cancel", {}), ("Start", {"default": True})], extra=46)
+    c.text(x + 14, y + 6, "Minutes", "uib")
+    ui.field(c, x + 80, y - 2, 72, "45", True, 26)
+    c.text(x + 14, y + 34, "1:30 is one hour and a half.", "small")
 
 
 @screen("61d-watch", "Stopwatch. Tenths stand still until it stops: the panel shows five steps a second.", TOOL)

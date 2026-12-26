@@ -500,13 +500,14 @@ impl Programs for Fake {
             d.open = 0;
         }
     }
-    fn restore_program(&mut self) {
+    fn restore_program(&mut self, id: u32) -> bool {
         // Another may have taken its place.
         let free = |list: &[Option<Project>], i: usize| list.get(i).is_some_and(Option::is_none);
         let list = &mut self.rune.list;
-        if let Some((i, p)) = self.rune.trashed.take_if(|t| free(&list[..], t.0)) {
+        if let Some((i, p)) = self.rune.trashed.take_if(|t| t.1.head.id == id && free(&list[..], t.0)) {
             list[i] = Some(p);
         }
+        self.rune.trashed.is_none()
     }
     fn dress_program(&mut self, id: u32, name: &str, icon: Option<Icon>, category: u8) {
         if let Some(p) = self.rune.get_mut(id) {

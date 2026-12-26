@@ -1,6 +1,6 @@
 //! What a screen is, and how screens follow each other.
 
-use crate::services::{Day, Feature, Moment, Pref, System, day_number};
+use crate::services::{Day, Feature, Moment, Pref, Record, System, Waste, day_number};
 use crate::strings::{Strings, figures, time};
 use hand_ui::{Image, Menu, Rect, Str, Switch, TextTools, Ui, text};
 
@@ -95,11 +95,41 @@ pub enum Message {
     Chosen(u16),
     /// The confirming button of the [`Question`] with this id.
     Confirmed(u32),
-    /// Undo in the toast with this id.
-    Undo(u32),
     /// The answer of a sheet that this screen opened.
     Reply(Reply),
     Notice(Notice),
+}
+
+/// What was deleted, for Undo. It is the shell that brings it back, wherever
+/// the owner has gone meanwhile.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Gone {
+    /// Also the day that was left out of an event.
+    Record(Record, u32),
+    Program(u32),
+    /// Something on the card.
+    File(u32),
+    Secret(u32),
+    // Of these only the last one can come back, and each has its own toast.
+    Host,
+    Wake,
+    City,
+}
+
+impl Gone {
+    /// False if it cannot come back now.
+    pub(crate) fn bring_back(self, sys: &mut dyn System) -> bool {
+        match self {
+            Self::Record(what, id) => sys.restore(what, id),
+            Self::Program(id) => return sys.bring_back(Waste::Program, id),
+            Self::File(id) => return sys.restore_file(id),
+            Self::Secret(id) => sys.restore_secret(id),
+            Self::Host => sys.restore_host(),
+            Self::Wake => sys.restore_wake(),
+            Self::City => sys.restore_city(),
+        }
+        true
+    }
 }
 
 /// A yes-or-no question. The safe answer has the focus.
@@ -117,8 +147,10 @@ pub struct Question {
 /// What a screen asked for during a call. The shell acts on it afterwards.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Wishes {
-    pub toast: Option<(Str<96>, Option<u32>)>,
+    pub toast: Option<(Str<96>, Option<Gone>)>,
     pub question: Option<Question>,
+    /// What the screen reader says of either of them instead.
+    pub said: Option<&'static str>,
     pub choice: Option<Menu>,
     pub ctrl: bool,
     pub lock: bool,
@@ -153,9 +185,18 @@ impl Cx<'_> {
         self.wishes.toast = Some((s.into(), None));
     }
 
-    /// The same with Undo; [`Message::Undo`] brings `id` back.
-    pub fn toast_undo(&mut self, s: &str, id: u32) {
-        self.wishes.toast = Some((s.into(), Some(id)));
+    /// The same with Undo, which brings `gone` back.
+    pub fn toast_undo(&mut self, s: &str, gone: Gone) {
+        self.wishes.toast = Some((s.into(), Some(gone)));
+    }
+
+    /// The same for something on the card, by its id in the trash. Without one
+    /// nothing was deleted.
+    pub fn toast_file(&mut self, s: &str, id: Option<u32>) {
+        match id {
+            Some(id) => self.toast_undo(s, Gone::File(id)),
+            None => self.toast(self.s.card_busy),
+        }
     }
 
     /// Whether to show what is not built yet: only in the pictures.
@@ -167,6 +208,19 @@ impl Cx<'_> {
     /// Asks before something that leaves the device or cannot come back.
     pub fn ask(&mut self, q: Question) {
         self.wishes.question = Some(q);
+    }
+
+    /// The same for a question with something in it that is not for everybody's
+    /// ears: the screen reader says `said` instead.
+    pub fn ask_quietly(&mut self, q: Question, said: &'static str) {
+        self.ask(q);
+        self.wishes.said = Some(said);
+    }
+
+    /// A toast of that kind.
+    pub fn toast_quietly(&mut self, s: &str, said: &'static str) {
+        self.toast(s);
+        self.wishes.said = Some(said);
     }
 
     /// Opens the list of a pop-up trigger; [`Message::Chosen`] answers.

@@ -61,6 +61,7 @@ pub fn app_of(id: Id, arg: u32) -> Option<usize> {
         NewProject | RenameProject | Versions | Code | GoTo | Output | Console | Reference | RefModule | RefPage
         | AddApp | PickIcon | IconEdit | AppPage | AppAccess | Received => Projects,
         EventEdit => Calendar,
+        WakeEdit => Clock,
         ContactCard | ContactEdit => Contacts,
         TaskEdit => Tasks,
         NoteEdit => Notes,

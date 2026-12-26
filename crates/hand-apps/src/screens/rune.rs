@@ -4,7 +4,7 @@
 use super::Id;
 use super::launcher::LookUp;
 use super::parts::{restore_list, save_list};
-use crate::screen::{Cx, Message, Nav, Notice, Resume, Screen};
+use crate::screen::{Cx, Gone, Message, Nav, Notice, Resume, Screen};
 use crate::services::{Moment, RunState, Standing};
 use hand_ui::font::{SMALL, SMALL_BOLD, UI_BOLD};
 use hand_ui::tokens::layout::ROW;
@@ -182,9 +182,8 @@ impl Screen for Projects {
             Message::Command(command::CONSOLE) => return Nav::Go(Id::Console, id),
             Message::Command(command::DELETE) => {
                 cx.sys.trash_program(id);
-                cx.toast_undo(cx.s.program_deleted, id);
+                cx.toast_undo(cx.s.program_deleted, Gone::Program(id));
             }
-            Message::Undo(_) => cx.sys.restore_program(),
             Message::Notice(Notice::Changed) if self.started != 0 => {
                 if let Some(nav) = follow(cx, self.started) {
                     self.started = 0;

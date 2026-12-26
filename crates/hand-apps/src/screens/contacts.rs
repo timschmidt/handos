@@ -3,7 +3,7 @@
 use super::Id;
 use super::calendar::{ask_delete, title_of};
 use super::parts::{choose, restore_list, save_list};
-use crate::screen::{Cx, Message, Nav, Reply, Resume, Screen};
+use crate::screen::{Cx, Gone, Message, Nav, Reply, Resume, Screen};
 use crate::services::{Contact, DateTime, Field, Moment, Record, day_number};
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::tokens::layout::ROW_COMPACT;
@@ -120,9 +120,8 @@ impl Screen for Contacts {
             }
             Message::Confirmed(id) => {
                 cx.sys.trash(Record::Contact, id);
-                cx.toast_undo(cx.s.contact_deleted, id);
+                cx.toast_undo(cx.s.contact_deleted, Gone::Record(Record::Contact, id));
             }
-            Message::Undo(id) => cx.sys.restore(Record::Contact, id),
             Message::Chosen(i) => {
                 cx.sys.show_category(Record::Contact, i.checked_sub(1).map(|i| i as u8));
                 self.list = ListState::new();
@@ -276,7 +275,7 @@ fn change(cx: &mut Cx<'_>, id: u32, m: Message) -> Nav {
         }
         Message::Confirmed(q) if q == id => {
             cx.sys.trash(Record::Contact, id);
-            cx.toast_undo(cx.s.contact_deleted, id);
+            cx.toast_undo(cx.s.contact_deleted, Gone::Record(Record::Contact, id));
             return Nav::Back;
         }
         Message::Chosen(i) => {

@@ -363,38 +363,35 @@ impl Trash for Fake {
         let later = |k| self.all_thrown().filter(|t| key(t) > k).count();
         self.all_thrown().find(|t| later(key(t)) == i).map(|t| t.1)
     }
-    fn bring_back(&mut self, id: u32) -> bool {
-        let found = self.all_thrown().find(|t| t.1.id == id).map(|t| t.1.what);
-        let what = match found {
-            Some(Waste::Event) => Record::Event,
-            Some(Waste::Contact) => Record::Contact,
-            Some(Waste::Task) => Record::Task,
-            Some(Waste::Note) => Record::Note,
-            Some(Waste::Program) => {
-                self.restore_program();
-                return self.rune.thrown().is_none();
-            }
-            None => return false,
+    fn bring_back(&mut self, what: Waste, id: u32) -> bool {
+        let what = match what {
+            Waste::Event => Record::Event,
+            Waste::Contact => Record::Contact,
+            Waste::Task => Record::Task,
+            Waste::Note => Record::Note,
+            Waste::Program => return self.restore_program(id),
+            _ => return self.restore_file(id),
         };
         self.restore(what, id);
         true
     }
-    // An id alone does not say of which kind here; the real store's do.
-    fn drop_thrown(&mut self, id: u32) {
-        let found = self.all_thrown().find(|t| t.1.id == id).map(|t| t.1.what);
-        match found {
-            Some(Waste::Event) => self.pim.events[id as usize] = None,
-            Some(Waste::Contact) => self.pim.contacts[id as usize] = None,
-            Some(Waste::Task) => self.pim.tasks[id as usize] = None,
-            Some(Waste::Note) => self.notes[id as usize] = None,
-            Some(Waste::Program) => self.rune.forget_thrown(),
-            None => {}
+    fn drop_thrown(&mut self, what: Waste, id: u32) {
+        match what {
+            Waste::Event => self.pim.events[id as usize] = None,
+            Waste::Contact => self.pim.contacts[id as usize] = None,
+            Waste::Task => self.pim.tasks[id as usize] = None,
+            Waste::Note => self.notes[id as usize] = None,
+            Waste::Program => self.rune.forget_thrown(),
+            _ => {}
         }
     }
     fn empty_trash(&mut self) {
         while let Some(t) = self.thrown_at(0) {
-            self.drop_thrown(t.id);
+            self.drop_thrown(t.what, t.id);
         }
+    }
+    fn trash_on_card(&self) -> u64 {
+        0
     }
 }
 

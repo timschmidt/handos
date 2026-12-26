@@ -13,7 +13,7 @@ enum Asked {
     #[default]
     Nothing,
     Restore(Waste, u32),
-    Drop(u32),
+    Drop(Waste, u32),
     Empty,
 }
 
@@ -61,17 +61,19 @@ impl Trash {
         let [a, b] = if command == command::DROP { s.for_good_ask } else { s.trash_restore_ask };
         let body = text!("{a}{title}{b}");
         if command == command::DROP {
-            self.ask(cx, Asked::Drop(t.id), s.for_good, body, s.delete);
+            self.ask(cx, Asked::Drop(t.what, t.id), s.for_good, body, s.delete);
         } else {
             self.ask(cx, Asked::Restore(t.what, t.id), s.trash_restore, body, s.trash_restore);
         }
     }
 
     fn bring_back(cx: &mut Cx<'_>, what: Waste, id: u32) {
-        if cx.sys.bring_back(id) {
+        if cx.sys.bring_back(what, id) {
             cx.toast(cx.s.brought_back[what as usize]);
         } else if what == Waste::Program {
             cx.toast(cx.s.too_many_programs);
+        } else {
+            cx.toast(cx.s.card_busy);
         }
     }
 }
@@ -135,7 +137,7 @@ impl Screen for Trash {
             Message::Command(c) => self.act(cx, c),
             Message::Confirmed(ASKED) => match core::mem::take(&mut self.asked) {
                 Asked::Restore(what, id) => Self::bring_back(cx, what, id),
-                Asked::Drop(id) => cx.sys.drop_thrown(id),
+                Asked::Drop(what, id) => cx.sys.drop_thrown(what, id),
                 Asked::Empty => cx.sys.empty_trash(),
                 Asked::Nothing => {}
             },

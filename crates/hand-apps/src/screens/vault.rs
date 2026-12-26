@@ -4,7 +4,7 @@
 use super::Id;
 use super::parts::{restore_list, save_list};
 use super::pin::what;
-use crate::screen::{Cx, Message, Nav, Question, Reply, Resume, Screen};
+use crate::screen::{Cx, Gone, Message, Nav, Question, Reply, Resume, Screen};
 use crate::services::{Lock, NotKept, Piece, Recipe, SecretKind};
 use hand_ui::font::{NUM26, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
 use hand_ui::{
@@ -48,7 +48,8 @@ fn ask_delete(cx: &mut Cx<'_>, id: u32) {
     let title = cx.sys.secret_by_id(id).unwrap_or_default().title;
     let [before, after] = cx.s.delete_secret_ask;
     let body = text!("{before}{title}{after}");
-    cx.ask(Question { id, head: cx.s.delete_secret, body, icon: None, yes: cx.s.delete });
+    let q = Question { id, head: cx.s.delete_secret, body, icon: None, yes: cx.s.delete };
+    cx.ask_quietly(q, cx.s.delete_secret_said);
 }
 
 /// Argument of [`Id::SecretEdit`] for a new entry; for others it is the id.
@@ -112,6 +113,9 @@ impl Screen for Vault {
                 c.fill(r, Ink::White);
                 c.text_fit(8, y + 6, 120, &e.title, &UI_BOLD, Ink::Black);
                 c.text_fit(8, y + 24, 126, &e.sub, &SMALL, Ink::Black);
+                if code.digits.is_empty() {
+                    c.text_right(232, y + 13, s.not_a_code, &SMALL, Ink::Black);
+                }
                 c.text_right(232, y + 7, &code.digits, &NUM26, Ink::Black);
                 draw_progress(c, Rect::new(140, y + 36, 92, 6), code.left.into(), code.period.into());
                 c.dots(8, y + 52, 224, Ink::Black);
@@ -172,9 +176,8 @@ impl Screen for Vault {
             (Message::Command(2), Some(id)) => ask_delete(cx, id),
             (Message::Confirmed(id), _) => {
                 cx.sys.trash_secret(id);
-                cx.toast_undo(cx.s.secret_deleted, id);
+                cx.toast_undo(cx.s.secret_deleted, Gone::Secret(id));
             }
-            (Message::Undo(id), _) => cx.sys.restore_secret(id),
             _ => {}
         }
         Nav::Stay
@@ -214,6 +217,7 @@ impl Screen for Secret {
             // A tap copies it: the shortest way into another app.
             ui.touched(Rect::new(0, *y - 28, 240, 28)).clicked
         };
+        let mut nav = Nav::Stay;
         let labels = &s.secret_fields;
         if e.kind != SecretKind::Key && row(ui, &mut y, labels[Piece::User as usize], &e.sub) {
             copy_part(cx, self.id, Piece::User);
@@ -234,6 +238,11 @@ impl Screen for Secret {
             }
             draw_progress(&mut ui.c, Rect::new(150, y - 20, 82, 6), code.left.into(), code.period.into());
         }
+        let mut bad = part(cx, self.id, Piece::Otp);
+        if !bad.is_empty() && row(ui, &mut y, labels[Piece::Otp as usize], s.not_a_code) {
+            nav = Nav::Go(Id::SecretEdit, self.id);
+        }
+        bad.wipe();
         let address = part(cx, self.id, Piece::Address);
         if row(ui, &mut y, labels[Piece::Address as usize], &address) {
             cx.copy(&address);
@@ -253,7 +262,6 @@ impl Screen for Secret {
         }
         notes.wipe();
 
-        let mut nav = Nav::Stay;
         let mut bar = ui.bar();
         if (secret || !key.is_empty()) && bar.left(Button::new(s.copy).enter()) {
             copy_part(cx, self.id, if secret { Piece::Password } else { Piece::PublicKey });
@@ -279,10 +287,9 @@ impl Screen for Secret {
             Message::Command(_) => ask_delete(cx, self.id),
             Message::Confirmed(id) => {
                 cx.sys.trash_secret(id);
-                cx.toast_undo(cx.s.secret_deleted, id);
+                cx.toast_undo(cx.s.secret_deleted, Gone::Secret(id));
                 return Nav::Back;
             }
-            Message::Undo(id) => cx.sys.restore_secret(id),
             _ => {}
         }
         Nav::Stay
@@ -306,26 +313,63 @@ fn pieces(kind: SecretKind, new: bool) -> &'static [Piece] {
 pub struct SecretEdit {
     id: u32,
     kind: SecretKind,
+    /// It was not there before this form.
+    new: bool,
     edits: [Edit; 6],
+    /// The texts are in the draft. They come only once the vault is open.
+    begun: bool,
+    /// The form goes on after something else was on the screen.
+    again: bool,
+    /// The title is only there because an entry has to have one.
+    untitled: bool,
     /// What is typed was stored, or thrown away.
     settled: bool,
 }
 
-impl SecretEdit {
-    /// Stores what is typed. False if something is still wrong with it.
-    fn keep(&mut self, cx: &mut Cx<'_>) -> bool {
-        match cx.sys.keep_draft() {
-            Ok(id) => (self.id, self.settled) = (id, true),
-            Err(e) => {
-                cx.toast(match e {
-                    NotKept::NoTitle => cx.s.needs_title,
-                    NotKept::BadOtp => cx.s.bad_otp,
-                    NotKept::Failed => cx.s.store_bad,
-                });
-                return false;
-            }
+/// What is wrong with a text that is no secret of a code.
+fn bad_otp(cx: &mut Cx<'_>) {
+    let mut wrong = None;
+    if let Some(t) = cx.sys.secret_draft(Piece::Otp)
+        && !t.text().contains(':')
+    {
+        let fits = |c: &char| c.is_ascii_alphabetic() || matches!(c, '2'..='7' | ' ' | '-' | '=');
+        wrong = t.text().trim().chars().find(|c| !fits(c));
+    }
+    match wrong {
+        Some(c) => {
+            let [a, b] = cx.s.bad_letter;
+            cx.toast_quietly(&text!("{a}{c}{b}") as &Str<96>, cx.s.bad_letter_said);
         }
-        true
+        None => cx.toast(cx.s.bad_otp),
+    }
+}
+
+impl SecretEdit {
+    fn begin(&mut self, cx: &mut Cx<'_>) {
+        self.begun = true;
+        if self.id != 0 {
+            self.kind = cx.sys.secret_by_id(self.id).unwrap_or_default().kind;
+        }
+        cx.sys.edit_secret(self.id, self.kind, self.again);
+        if core::mem::take(&mut self.untitled)
+            && let Some(t) = cx.sys.secret_draft(Piece::Title).filter(|t| t.text() == cx.s.no_title)
+        {
+            t.splice(0..t.text().len(), "");
+        }
+        for (e, p) in self.edits.iter_mut().zip(pieces(self.kind, self.new)) {
+            *e = cx.sys.secret_draft(*p).map_or(Edit::default(), |t| Edit::at_end(t.text()));
+        }
+    }
+
+    /// Stores what is typed. False if something is still wrong with it.
+    fn keep(&mut self, cx: &mut Cx<'_>, as_it_is: bool) -> bool {
+        match cx.sys.keep_draft(as_it_is) {
+            Ok(id) => (self.id, self.settled) = (id, true),
+            Err(NotKept::BadOtp) => bad_otp(cx),
+            Err(NotKept::NoTitle) => cx.toast(cx.s.needs_title),
+            Err(NotKept::Failed) => cx.toast(cx.s.store_bad),
+        }
+        self.settled
     }
 
     fn is_empty(&self, cx: &mut Cx<'_>) -> bool {
@@ -334,28 +378,35 @@ impl SecretEdit {
 }
 
 impl Screen for SecretEdit {
-    fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
-        let new = arg & NEW != 0;
-        self.id = if new { 0 } else { arg };
-        self.kind = match (new, arg & 7) {
-            (true, 0) => SecretKind::Code,
-            (true, 2) => SecretKind::Key,
-            (true, 3) => SecretKind::Note,
-            (true, _) => SecretKind::Login,
-            _ => cx.sys.secret_by_id(arg).unwrap_or_default().kind,
+    fn open(&mut self, _: &mut Cx<'_>, arg: u32) {
+        self.new = arg & NEW != 0;
+        self.id = if self.new { 0 } else { arg };
+        self.kind = match arg & 7 {
+            0 => SecretKind::Code,
+            2 => SecretKind::Key,
+            3 => SecretKind::Note,
+            _ => SecretKind::Login,
         };
-        cx.sys.edit_secret(self.id, self.kind);
-        for (e, p) in self.edits.iter_mut().zip(pieces(self.kind, new)) {
-            *e = cx.sys.secret_draft(*p).map_or(Edit::default(), |t| Edit::at_end(t.text()));
-        }
+    }
+
+    /// Only where to go on: the texts themselves are sealed in the entry.
+    fn save(&self) -> Resume {
+        Resume([self.id, (self.begun || self.again).into(), self.untitled.into(), 0, 0, 0])
+    }
+
+    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+        (self.id, self.again, self.untitled) = (r.0[0], r.0[1] != 0, r.0[2] != 0);
     }
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
-        let new = self.id == 0;
+        let new = self.new;
         ui.title_back(if new { s.new_secrets[self.kind as usize] } else { s.edit });
         if !cx.sys.is_open(Lock::Vault) || self.settled {
             return if closed(ui, cx) { Nav::Go(Id::Pin, what::VAULT) } else { Nav::Stay };
+        }
+        if !self.begun {
+            self.begin(cx);
         }
         let mut nav = Nav::Stay;
         for (i, (p, e)) in pieces(self.kind, new).iter().zip(&mut self.edits).enumerate() {
@@ -385,7 +436,7 @@ impl Screen for SecretEdit {
         }
         let mut bar = ui.bar();
         if bar.left(Button::new(s.done).enter()) {
-            if self.keep(cx) {
+            if self.keep(cx, false) {
                 return if new && self.kind == SecretKind::Key { Nav::Replace(Id::Secret, self.id) } else { Nav::Back };
             }
             return Nav::Stay;
@@ -399,8 +450,8 @@ impl Screen for SecretEdit {
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
-        if m == Message::Reply(Reply::Done) {
-            let at = pieces(self.kind, self.id == 0).iter().position(|p| *p == Piece::Password);
+        if m == Message::Reply(Reply::Done) && self.begun {
+            let at = pieces(self.kind, self.new).iter().position(|p| *p == Piece::Password);
             if let (Some(e), Some(t)) = (at.and_then(|i| self.edits.get_mut(i)), cx.sys.secret_draft(Piece::Password)) {
                 *e = Edit::at_end(t.text());
             }
@@ -408,23 +459,23 @@ impl Screen for SecretEdit {
         Nav::Stay
     }
 
-    /// Going back or home, or a lock, must not lose what was typed.
+    /// Going back or home, or a lock, must not lose what was typed. An alarm
+    /// comes back to this form later.
     fn leave(&mut self, cx: &mut Cx<'_>) {
-        if self.settled || (self.id == 0 && (self.kind == SecretKind::Key || self.is_empty(cx))) {
+        // A key is made by Done only; its name waits in the draft.
+        if !self.begun || self.settled || (self.id == 0 && self.kind == SecretKind::Key) {
+            return;
+        }
+        if self.id == 0 && self.is_empty(cx) {
+            self.settled = true;
             return cx.sys.drop_draft();
         }
         let title = cx.s.no_title;
-        if let Some(t) = cx.sys.secret_draft(Piece::Title).filter(|t| t.text().is_empty()) {
-            t.splice(0..0, title);
+        if let Some(t) = cx.sys.secret_draft(Piece::Title).filter(|t| t.text().trim().is_empty()) {
+            t.splice(0..t.text().len(), title);
+            self.untitled = true;
         }
-        if !self.keep(cx) {
-            // The rest is worth more than a code that is none.
-            if let Some(t) = cx.sys.secret_draft(Piece::Otp) {
-                t.splice(0..t.text().len(), "");
-            }
-            _ = cx.sys.keep_draft();
-        }
-        cx.sys.drop_draft();
+        self.keep(cx, true);
     }
 }
 

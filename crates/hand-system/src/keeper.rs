@@ -25,7 +25,7 @@ use hand_apps::services::{
 use hand_otp::Kind as OtpKind;
 use hand_ssh::key::PrivateKey;
 use hand_ui::{Str, TextBuf};
-use hand_vault::entry::{Entry, Field, Head, HeadBuffer, Kind, List, MAX_ENTRY, Role, Row, open_head};
+use hand_vault::entry::{Entry, Field, Head, HeadBuffer, Kind, List, MAX_ENTRY, MAX_SEALED, Role, Row, open_head};
 use hand_vault::generate;
 use hand_vault::kdf::Cost;
 use hand_vault::keys::{Keys, State};
@@ -42,7 +42,7 @@ const NOTES: usize = 4096;
 /// Codes on the screen at once.
 const CODES: usize = 8;
 
-/// What the vault works in, 180 KB. For PSRAM.
+/// What the vault works in, 210 KB. For PSRAM.
 pub struct Safe {
     rows: [Row; ENTRIES],
     desk: Desk,
@@ -53,13 +53,25 @@ struct Desk {
     old: [u8; MAX_ENTRY],
     new: [u8; MAX_ENTRY],
     draft: Draft,
+    before: Before,
+}
+
+/// The entry as it was when its form was opened, still sealed: a lock or an
+/// alarm stores what is typed, and Cancel after that has to undo it.
+struct Before {
+    /// 0 if there is none.
+    id: u32,
+    /// 0 if the entry was not there.
+    len: usize,
+    sealed: [u8; MAX_SEALED],
 }
 
 impl Safe {
     #[allow(clippy::new_without_default, reason = "far too large to build on a stack")]
     #[must_use]
     pub const fn new() -> Self {
-        let desk = Desk { old: [0; MAX_ENTRY], new: [0; MAX_ENTRY], draft: Draft::NEW };
+        let before = Before { id: 0, len: 0, sealed: [0; MAX_SEALED] };
+        let desk = Desk { old: [0; MAX_ENTRY], new: [0; MAX_ENTRY], draft: Draft::NEW, before };
         Self { rows: [const { Row::EMPTY }; ENTRIES], desk }
     }
 }
@@ -76,6 +88,8 @@ struct Draft {
     notes: Str<NOTES>,
     /// The notes are longer than that and stay as they are.
     long: bool,
+    /// Nothing of this form was stored yet.
+    fresh: bool,
 }
 
 impl Draft {
@@ -89,6 +103,7 @@ impl Draft {
         otp: Str::new(),
         notes: Str::new(),
         long: false,
+        fresh: true,
     };
 
     fn wipe(&mut self) {
@@ -212,6 +227,18 @@ fn role_of(p: Piece) -> Option<Role> {
     }
 }
 
+/// What was typed for a one-time code and is none. The import makes the same
+/// field of it.
+const BAD_OTP: &str = "totp";
+
+fn is_bad_otp(f: &Field) -> bool {
+    f.role == Role::CUSTOM && f.label == BAD_OTP
+}
+
+fn bad_otp<'a>(e: &'a Entry) -> Option<&'a str> {
+    e.fields().find(is_bad_otp).and_then(|f| f.text())
+}
+
 impl<'m, F: NorFlash> Keeper<'m, F> {
     /// Finds the lock; an erased partition gets one that is not locked, so
     /// that sealed things can be made before there is a PIN. `cost` is
@@ -307,6 +334,7 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
             self.opened(organiser);
         } else if erase && self.is_spent() {
             organiser.erase_locked();
+            self.desk.get_mut().before.id = 0;
         }
     }
 
@@ -416,7 +444,11 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
         self.codes.take();
         self.recovery.wipe();
         let desk = self.desk.get_mut();
-        desk.draft.wipe();
+        // The name of a key that is not made yet is no secret, and no entry
+        // holds it.
+        if desk.draft.id != 0 || desk.draft.kind != Kind::SSH_KEY {
+            desk.draft.wipe();
+        }
         desk.old.zeroize();
         desk.new.zeroize();
     }
@@ -561,7 +593,10 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
                 Piece::User => head.map(|h| h.subtitle),
                 _ => None,
             };
-            let field = role_of(what).and_then(|r| e.find(r)).and_then(|f| f.text());
+            let field = match what {
+                Piece::Otp => bad_otp(e),
+                _ => role_of(what).and_then(|r| e.find(r)).and_then(|f| f.text()),
+            };
             field.or(of_head).map_or(Ok(()), |s| out.write_str(s))
         });
         _ = done;
@@ -572,9 +607,13 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
         self.read(organiser, id, |e| e.find(Role::SSH_PRIVATE)?.value.try_into().ok().map(Zeroizing::new))?
     }
 
-    pub(crate) fn edit_secret(&mut self, organiser: &Organiser<'_, F>, id: u32, kind: SecretKind) {
+    pub(crate) fn edit_secret(&mut self, organiser: &Organiser<'_, F>, id: u32, kind: SecretKind, again: bool) {
         let Desk { old, draft, .. } = &mut **self.desk.get_mut();
+        if again && id == 0 && draft.id == 0 && draft.kind == kind_of(kind) {
+            return;
+        }
         draft.wipe();
+        draft.fresh = !again || id == 0;
         (draft.id, draft.kind) = (0, kind_of(kind));
         let keys = &self.keys;
         organiser.sealed(id, |record| {
@@ -587,6 +626,7 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
             draft.user = if user.is_empty() { head.subtitle.into() } else { user.into() };
             draft.password = text(Role::PASSWORD).into();
             draft.address = text(Role::URL).into();
+            draft.otp = bad_otp(&e).unwrap_or("").into();
             let notes = text(Role::NOTES);
             draft.long = notes.len() > NOTES;
             if !draft.long {
@@ -608,25 +648,51 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
         })
     }
 
-    pub(crate) fn drop_draft(&mut self) {
-        self.desk.get_mut().draft.wipe();
+    /// Nothing of the form stays: the entry is as it was before, or gone if it
+    /// was new.
+    pub(crate) fn drop_draft(&mut self, organiser: &mut Organiser<'_, F>) {
+        let Desk { draft, before, .. } = &mut **self.desk.get_mut();
+        let id = core::mem::take(&mut draft.id);
+        let stored = !core::mem::replace(&mut draft.fresh, true);
+        draft.wipe();
+        if !stored || id == 0 || before.id != id || self.keys.state() != State::Open {
+            return;
+        }
+        before.id = 0;
+        if before.len == 0 {
+            organiser.trash_sealed(id);
+            self.list.remove(id);
+            return;
+        }
+        let was = &before.sealed[..before.len];
+        _ = organiser
+            .put_sealed(id, |out| out.get_mut(..was.len()).map(|to| to.copy_from_slice(was)).map(|()| was.len()));
+        self.codes.get_mut().iter_mut().for_each(|k| k.digits.wipe());
+        *self.codes.get_mut() = Default::default();
+        self.show_again(organiser, id);
     }
 
-    pub(crate) fn keep_draft(&mut self, organiser: &mut Organiser<'_, F>) -> Result<u32, NotKept> {
+    /// With `as_it_is` also a text that is no secret of a code, for the owner
+    /// to put it right later.
+    pub(crate) fn keep_draft(&mut self, organiser: &mut Organiser<'_, F>, as_it_is: bool) -> Result<u32, NotKept> {
         if self.keys.state() != State::Open {
             return Err(NotKept::Failed);
         }
-        let Desk { old, new, draft: d } = &mut **self.desk.get_mut();
+        let Desk { old, new, draft: d, before } = &mut **self.desk.get_mut();
         let keys = &self.keys;
         // The address in a QR code brings its own names.
+        let mut good = false;
         if !d.otp.is_empty() {
-            let e = Entry::from_otp(new, &d.otp).map_err(|_| NotKept::BadOtp)?;
-            let head = e.head().map_err(|_| NotKept::BadOtp)?;
-            if d.title.trim().is_empty() {
-                d.title = head.title.into();
-            }
-            if d.user.is_empty() {
-                d.user = head.subtitle.into();
+            if let Ok(head) = Entry::from_otp(new, &d.otp).as_ref().map_err(|e| *e).and_then(Entry::head) {
+                good = true;
+                if d.title.trim().is_empty() {
+                    d.title = head.title.into();
+                }
+                if d.user.is_empty() {
+                    d.user = head.subtitle.into();
+                }
+            } else if !as_it_is {
+                return Err(NotKept::BadOtp);
             }
         }
         if d.title.trim().is_empty() {
@@ -647,8 +713,10 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
             for (role, value) in texts.into_iter().filter(|t| !t.1.is_empty()) {
                 e.push(&Field::new(role, value))?;
             }
-            if !d.otp.is_empty() {
+            if good {
                 e.push_otp(&d.otp)?;
+            } else if !d.otp.is_empty() {
+                e.push(&Field::custom(BAD_OTP, &d.otp, true))?;
             }
             // Whatever else is in it stays, also what this version does not
             // know.
@@ -660,8 +728,9 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
                     let replaced = match f.role {
                         Role::USER | Role::PASSWORD | Role::URL => true,
                         Role::NOTES => !d.long,
-                        Role::OTP => !d.otp.is_empty(),
-                        _ => false,
+                        Role::OTP => good,
+                        // It was in the form.
+                        _ => is_bad_otp(&f),
                     };
                     if !replaced {
                         e.push(&f)?;
@@ -676,9 +745,19 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
             Ok::<(), Error>(())
         };
         put().map_err(|_| NotKept::Failed)?;
+        if d.fresh || before.id != d.id {
+            let copy = |record: &[u8]| {
+                let to = before.sealed.get_mut(..record.len())?;
+                to.copy_from_slice(record);
+                Some(record.len())
+            };
+            let len = if d.id == 0 { Some(0) } else { organiser.sealed(d.id, copy).flatten() };
+            before.len = len.ok_or(NotKept::Failed)?;
+        }
         let dice = &mut self.random;
         let id = organiser.put_sealed(d.id, |out| e.seal(keys, out, dice).ok().map(<[u8]>::len));
         let id = id.ok_or(NotKept::Failed)?;
+        before.id = id;
         let head = e.head().map_err(|_| NotKept::Failed)?;
         _ = self.list.put(id, &head);
         self.list.sort();
@@ -697,6 +776,11 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
 
     pub(crate) fn restore_secret(&mut self, organiser: &mut Organiser<'_, F>, id: u32) {
         organiser.restore_sealed(id);
+        self.show_again(organiser, id);
+    }
+
+    /// Reads the row of an entry that changed.
+    fn show_again(&mut self, organiser: &Organiser<'_, F>, id: u32) {
         let (keys, list) = (&self.keys, &mut self.list);
         organiser.sealed(id, |record| {
             let mut buf = HeadBuffer::new();

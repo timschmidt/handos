@@ -150,6 +150,8 @@ screens! {
     GameHelp: games::GameHelp,
     /// Argument: the tab, as for the two below.
     Clock: clock::Clock,
+    /// Argument: the id of an alarm of the clock.
+    WakeEdit: clock::WakeEdit,
     Vault: vault::Vault,
     /// Argument: the entry's id.
     Secret: vault::Secret,

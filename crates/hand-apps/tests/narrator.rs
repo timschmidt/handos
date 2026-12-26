@@ -1,7 +1,7 @@
 //! What the screen reader says while somebody uses the device.
 
 use hand_apps::scenes::Stage;
-use hand_apps::services::{Computers as _, Device, Flag, Pairing};
+use hand_apps::services::{Computers as _, Device, Flag, Pairing, SecretKind, Vault as _};
 use hand_apps::strings::EN;
 use hand_apps::{Id, Narrator, Notice};
 use hand_ui::{Key, Panel, Surface, Switch, Told, WORDS};
@@ -217,4 +217,31 @@ fn a_code_for_pairing_is_not_said() {
     l.s.shell.notify(&mut l.s.sys, Notice::Changed, l.s.now);
     let asks = l.hear();
     assert!(asks.contains("workbench") && asks.contains("Private entries too"), "{asks}");
+}
+
+/// The name of an entry that is deleted, and a letter of a secret, are for the
+/// eye only. Whoever listens still hears what is asked and what is wrong.
+#[test]
+fn news_of_the_vault_name_nothing() {
+    let mut l = Listener::new();
+    l.s.sys.vault.open = [true; 3];
+    let entry = l.s.sys.secret(1, 0).unwrap();
+    l.open(Id::Vault, 0);
+    l.s.open(Id::Secret, entry.id);
+    l.hear();
+    let asks = l.keys(&[Key::Command('T')]);
+    assert!(asks.contains("Delete entry") && asks.contains("Undo is possible"), "{asks}");
+    assert!(!asks.contains(entry.title.as_str()), "{asks}");
+    let gone = l.keys(&[Key::Right, Key::Enter]);
+    assert!(gone.starts_with("Entry deleted"), "{gone}");
+
+    // A new code whose secret has a letter that none can have.
+    l.open(Id::SecretEdit, 1 << 31 | SecretKind::Code as u32);
+    l.s.keys(&"Depot".chars().map(Key::Char).collect::<Vec<_>>());
+    l.s.keys(&[Key::Down, Key::Down]);
+    l.hear();
+    let typed = l.keys(&"JBSW1".chars().map(Key::Char).collect::<Vec<_>>());
+    assert!(!typed.contains("JBSW"), "{typed}");
+    let wrong = l.keys(&[Key::Enter]);
+    assert!(wrong.contains("One of its letters") && !wrong.contains("“"), "{wrong}");
 }

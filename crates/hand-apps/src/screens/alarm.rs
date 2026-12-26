@@ -8,6 +8,9 @@ use hand_ui::{Ink, Input, Key, Rect, SCREEN, Str, Ui, icons, text};
 pub struct Alarm;
 
 const SNOOZE_MINUTES: u16 = 9;
+/// Whoever was typing or touching when it came has not seen it yet: what
+/// comes so soon does nothing, or a letter of theirs would end it.
+const UNSEEN_MS: u64 = 1000;
 
 impl Screen for Alarm {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
@@ -21,7 +24,11 @@ impl Screen for Alarm {
         let known = cx.sys.knows_time() && rings.is_some();
         let time = if known { cx.figures(a.at.minutes() as u16) } else { s.no_time.into() };
         c.text_centre(120, 104, &time, &NUM84, Ink::White);
-        c.text_centre(120, 180, &a.title, &HEAD, Ink::White);
+        if HEAD.width(&a.title) > 224 {
+            c.text_fit(8, 180, 224, &a.title, &HEAD, Ink::White);
+        } else {
+            c.text_centre(120, 180, &a.title, &HEAD, Ink::White);
+        }
         let date = if known { s.short_date(&a.at) } else { Str::new() };
         let sep = if a.note.is_empty() || !known { "" } else { " · " };
         c.text_centre(120, 204, &text!("{date}{sep}{}", a.note) as &Str<80>, &UI, Ink::White);
@@ -32,6 +39,11 @@ impl Screen for Alarm {
         c.text_centre(178, 254, s.stop, &UI_BOLD, Ink::Black);
         c.text_centre(120, 298, &a.more, &SMALL, Ink::White);
 
+        // The side key is not typed by chance.
+        let side = matches!(ui.press(), Some(p) if p.key == Key::Lock);
+        if ui.now < cx.opened + UNSEEN_MS && !side {
+            return Nav::Stay;
+        }
         if ui.touched(stop).clicked || ui.shortcut('s') {
             cx.sys.stop_alarm();
             return Nav::Back;

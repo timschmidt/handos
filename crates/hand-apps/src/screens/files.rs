@@ -143,11 +143,10 @@ impl Screen for Files {
         let i = self.list.sel();
         match m {
             Message::Command(0) => return self.open_file(cx, i),
-            Message::Command(2) if cx.sys.file(i).is_some_and(|f| !f.folder) => {
-                cx.sys.trash_file(i);
-                cx.toast_undo(cx.s.file_deleted, 0);
+            Message::Command(2) if let Some(f) = cx.sys.file(i) => {
+                let id = cx.sys.trash_file(i);
+                cx.toast_file(if f.folder { cx.s.folder_deleted } else { cx.s.file_deleted }, id);
             }
-            Message::Undo(_) => cx.sys.restore_file(),
             Message::Chosen(i) => {
                 cx.sys.use_card(i == 0);
             }

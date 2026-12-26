@@ -550,10 +550,13 @@ fn alarms_are_switched_by_key_and_finger_and_moved() {
     assert_eq!(s.sys.wake(0).unwrap().on, on);
     assert_eq!(s.shell.sheet(), None, "the switch does not open the alarm");
     s.tap(100, 48 + 22);
+    assert_eq!(s.shell.screen(), Id::WakeEdit);
+    s.tap(100, 76);
     assert_eq!(s.shell.sheet(), Some(Id::PickTime));
     s.type_text("0615");
     s.keys(&[Key::Enter]);
     assert_eq!(s.sys.wake(0).unwrap().minute, 375);
+    s.tap(30, 303);
     // A new one goes to the end and rings tomorrow, for six has passed.
     let count = (0..).take_while(|i| s.sys.wake(*i).is_some()).count();
     s.tap(25, 303);
@@ -978,6 +981,9 @@ fn a_host_is_added_changed_and_deleted() {
     s.open(Id::Hosts, 0);
     s.keys(&[Key::Down; 4]);
     s.keys(&[Key::Command('E'), Key::Command('T')]);
+    // There is no trash for the key that it had, so this is asked.
+    assert_eq!((s.shell.screen(), s.sys.host_form(4)), (Id::HostEdit, Some(h)));
+    s.keys(&[Key::Right, Key::Enter]);
     assert_eq!(s.shell.screen(), Id::Hosts);
     assert!(s.sys.host_form(4).is_none());
     s.keys(&[Key::Command('Z')]);

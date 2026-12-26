@@ -53,8 +53,8 @@ fn an_emptied_trash_leaves_no_text() {
 fn deleted_and_too_old_leaves_no_text() {
     let disk = Disk::new();
     let mut s = thrown_away(&disk, 7000);
-    let id = s.stage.sys.thrown_at(0).unwrap().id;
-    s.stage.sys.drop_thrown(id);
+    let t = s.stage.sys.thrown_at(0).unwrap();
+    s.stage.sys.drop_thrown(t.what, t.id);
     s.wait(3000);
     assert_eq!(copies(&disk.store, TEXT), 0);
 
@@ -111,7 +111,7 @@ fn a_program_comes_back_from_the_trash_or_goes_with_all_it_has() {
     let mut all = of(&s);
     all.sort_by_key(|t| t.2);
     assert_eq!(all, [(Waste::Program, "Tea".into(), ids[0]), (Waste::Program, "Egg".into(), ids[1])]);
-    assert!(s.stage.sys.bring_back(ids[0]));
+    assert!(s.stage.sys.bring_back(Waste::Program, ids[0]));
     let p = s.stage.sys.program_by(ids[0]).unwrap();
     assert_eq!((&*p.name, p.in_launcher, p.lines, s.stage.sys.programs()), ("Tea", true, 2, 1));
     assert_eq!((of(&s).len(), copies(&disk.store, "Boil water first")), (1, 2));
@@ -122,6 +122,6 @@ fn a_program_comes_back_from_the_trash_or_goes_with_all_it_has() {
     // With too many of them it stays where it is.
     s.stage.sys.trash_program(ids[0]);
     while s.stage.sys.create_program("One more", "").is_some() {}
-    assert!(!s.stage.sys.bring_back(ids[0]));
+    assert!(!s.stage.sys.bring_back(Waste::Program, ids[0]));
     assert_eq!(of(&s).len(), 1);
 }

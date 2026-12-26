@@ -621,17 +621,20 @@ def calc(c):
 
 
 @screen("61-clock", "Clock. Alarms, timer, stopwatch and world time behind four tabs.", TOOL)
-def clock(c):
+def clock(c, sel=None):
     ui.title(c, "Clock")
     ui.tabs(c, TOP, ("World", "Alarm", "Timer", "Watch"), 0)
     c.text(120, 62, "10:41", "num72", align="c")
     c.text(120, 134, "Thursday 24 December · from GPS", "small", align="c")
     for i, (a, b, t) in enumerate((("Oslo", "+1 h", "11:41"), ("New York", "−5 h", "05:41"), ("Tokyo", "+9 h", "19:41"), ("Auckland", "+13 h", "23:41"))):
-        y = 152 + i * ROW
-        c.dots(8, y, 224)
-        c.text(8, y + 13, a)
-        c.text(110, y + 14, b, "small", align="c")
-        c.text(232, y + 8, t, "num24", align="r")
+        y, ink = 152 + i * ROW, Wh if i == sel else B
+        if i == sel:
+            c.rect(0, y, W, ROW)
+        else:
+            c.dots(8, y, 224)
+        c.text(8, y + 13, a, c=ink)
+        c.text(110, y + 14, b, "small", ink, "c")
+        c.text(232, y + 8, t, "num24", ink, "r")
     ui.bar(c, "Add", right=("pop:24 h",))
 
 

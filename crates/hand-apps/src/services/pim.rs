@@ -58,6 +58,20 @@ pub enum Waste {
     Note,
     /// One in Rune, with its versions, its state and its files.
     Program,
+    // From here on: on the card.
+    File,
+    Folder,
+    Picture,
+    Recording,
+    Song,
+}
+
+impl Waste {
+    /// It lies on the card, and goes with it.
+    #[must_use]
+    pub const fn is_on_card(self) -> bool {
+        self as u8 > Self::Program as u8
+    }
 }
 
 /// Something in the trash.
@@ -73,20 +87,22 @@ pub struct Thrown {
     pub since: Option<(Moment, u8)>,
 }
 
-/// Events, contacts, tasks, notes and programs that were deleted, for thirty
-/// days.
+/// What was deleted, for thirty days: events, contacts, tasks, notes, programs,
+/// and files of the card that is in the slot.
 pub trait Trash {
     fn thrown(&self) -> usize;
     /// The last one thrown away first.
     fn thrown_at(&self, i: usize) -> Option<Thrown>;
     /// Takes one out of the trash. False if it is still in there, as for a
     /// program when there are too many already.
-    fn bring_back(&mut self, id: u32) -> bool;
+    fn bring_back(&mut self, what: Waste, id: u32) -> bool;
     /// Deletes one for good, if it is still in the trash.
-    fn drop_thrown(&mut self, id: u32);
+    fn drop_thrown(&mut self, what: Waste, id: u32);
     /// Deletes for good all that [`Trash::thrown`] counts. This goes on in
-    /// the background, also after a power cut.
+    /// the background, for records also after a power cut.
     fn empty_trash(&mut self);
+    /// Bytes that it takes on the card, as far as they were counted.
+    fn trash_on_card(&self) -> u64;
 }
 
 /// How often something comes back.

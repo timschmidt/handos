@@ -179,9 +179,8 @@ pub trait Recorder {
     fn take(&self, i: usize) -> Option<Take>;
     /// False if it cannot be played.
     fn play_take(&mut self, i: usize) -> bool;
-    fn trash_take(&mut self, i: usize);
-    /// Brings back the recording that was deleted last.
-    fn restore_take(&mut self);
+    /// See [`Files::trash_file`](super::Files::trash_file).
+    fn trash_take(&mut self, i: usize) -> Option<u32>;
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -303,6 +302,6 @@ pub trait Pictures {
     /// [`grey_area`](crate::Shell::grey_area). The firmware draws the greys
     /// over it when the screen has come to rest.
     fn picture_row(&self, i: usize, y: i32) -> [u32; 8];
-    fn trash_picture(&mut self, i: usize);
-    fn restore_picture(&mut self);
+    /// See [`Files::trash_file`](super::Files::trash_file).
+    fn trash_picture(&mut self, i: usize) -> Option<u32>;
 }

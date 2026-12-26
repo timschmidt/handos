@@ -188,6 +188,10 @@ fn alarm_snoozes_on_any_key_and_stops_on_s() {
         s.sys.snoozed = 1;
         s.shell.notify(&mut s.sys, Notice::Alarm, s.now);
         assert_eq!(s.shell.screen(), Id::Alarm);
+        // Whoever was typing has not seen it yet.
+        s.switch(key);
+        assert_eq!((s.sys.snoozed, s.shell.screen()), (1, Id::Alarm));
+        s.now += 1000;
         s.switch(key);
         assert_eq!((s.sys.snoozed, s.shell.screen()), (want, Id::Notes));
     }
@@ -317,6 +321,7 @@ fn an_alarm_and_a_jump_close_an_open_menu() {
     s.keys(&[Key::Menu]);
     s.sys.snoozed = 1;
     s.shell.notify(&mut s.sys, Notice::Alarm, s.now);
+    s.now += 1000;
     s.switch(Switch::Letter(b's'));
     assert_eq!((s.sys.snoozed, s.shell.screen()), (0, Id::Notes));
     let plain = *s.frame();

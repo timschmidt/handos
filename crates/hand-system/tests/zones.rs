@@ -105,7 +105,7 @@ fn alarms_keep_their_time_of_day() {
     // 30 March 2030, 12:00 UTC; Oslo's summer begins the next morning.
     let start = 1_901_102_400;
     let mut u = Unit::start(&Parts::new(), Some(start));
-    let wake = |minute, days, day| Wake { minute, days, day, on: true, name: "".into() };
+    let wake = |minute, days, day| Wake { minute, days, day, on: true, ..Wake::default() };
     let day = (start / DAY) as i32;
     let sys = &mut u.stage.sys;
     sys.set_wake(0, &wake(420, 0x7f, 0));

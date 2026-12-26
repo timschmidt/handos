@@ -13,10 +13,15 @@ use hand_ui::{Button, CONTENT, Edit, Ink, Key, ListEvent, ListState, Rect, Row, 
 /// The argument with which the page asks by itself.
 pub const FIRST_TIME: u32 = 1;
 
+/// The argument with which it adds a city to the world clock instead.
+pub const CITY: u32 = 2;
+
 /// See the [module's](self) description.
 #[derive(Default)]
 pub struct Zone {
     asks: bool,
+    /// See [`CITY`].
+    city: bool,
     list: ListState,
     what: Str<32>,
     edit: Edit,
@@ -61,9 +66,16 @@ impl Zone {
     }
 }
 
+fn has_city(cx: &Cx<'_>, p: &Place) -> bool {
+    (0..).map_while(|i| cx.sys.city(i)).any(|c| c.zone == p.pref())
+}
+
 impl Screen for Zone {
     fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
-        self.asks = arg == FIRST_TIME;
+        (self.asks, self.city) = (arg == FIRST_TIME, arg == CITY);
+        if self.city {
+            return;
+        }
         self.begin(cx);
         // Whoever has seen this page is not asked again.
         if is_open(cx.sys.pref(Pref::Zone)) {
@@ -73,7 +85,7 @@ impl Screen for Zone {
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
-        ui.title_back(s.zone);
+        ui.title_back(if self.city { s.add_city } else { s.zone });
         let mut area = CONTENT;
         if self.asks {
             let y = ui.c.paragraph(8, area.y + 8, 224, 16, s.zone_ask, &UI, Ink::Black);
@@ -104,7 +116,8 @@ impl Screen for Zone {
             if let Some((_, metres)) = near.iter().flatten().nth(i) {
                 country = text!("{country} · {}", distance(cx, *metres));
             }
-            let mark = (p.pref() == now).then_some(&icons::CHECK);
+            let there = if self.city { has_city(cx, p) } else { p.pref() == now };
+            let mark = there.then_some(&icons::CHECK);
             draw_row(c, r, &Row::new(&p.city()).second(&country).corner(&p.hours()).mark(mark), on || sel == Some(i));
         });
         self.list = list;
@@ -113,7 +126,7 @@ impl Screen for Zone {
             ui.c.paragraph(8, area.y + 30, 224, 16, s.zone_tip, &UI, Ink::Black);
         }
         let mut bar = ui.bar();
-        let choose = Button::new(s.zone_use).enter();
+        let choose = Button::new(if self.city { s.add } else { s.zone_use }).enter();
         let go = bar.left(if count == 0 { choose.disabled(s.nothing_found) } else { choose });
         if self.asks && bar.right(s.later) {
             return Nav::Back;
@@ -121,6 +134,16 @@ impl Screen for Zone {
         if (go || matches!(event, Some(ListEvent::Open(_))))
             && let Some(p) = self.get(self.list.sel())
         {
+            if self.city {
+                if has_city(cx, p) {
+                    cx.toast(s.city_there);
+                    return Nav::Stay;
+                }
+                if !cx.sys.add_city(p.pref()) {
+                    cx.toast(s.too_many_cities);
+                }
+                return Nav::Back;
+            }
             cx.sys.set_pref(Pref::Zone, p.pref());
             return Nav::Back;
         }

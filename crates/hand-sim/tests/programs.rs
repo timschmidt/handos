@@ -224,7 +224,7 @@ fn deleted_with_all_it_has_and_back_again() {
     ends(&mut s);
     s.stage.sys.trash_program(id);
     assert_eq!((s.stage.sys.programs(), s.stage.sys.needs(id).saved), (0, 0));
-    s.stage.sys.restore_program();
+    assert!(s.stage.sys.restore_program(id));
     assert_eq!((s.stage.sys.programs(), s.stage.sys.needs(id).saved), (1, 4));
     assert_eq!(text(&mut s, id), "// text\n");
     assert!(s.stage.sys.version_of(id, 0).is_some());

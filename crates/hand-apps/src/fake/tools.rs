@@ -13,7 +13,8 @@ pub struct Tools {
     /// The last request of a settings page.
     pub request: Option<Request>,
     pub beat: u32,
-    wakes: [Option<Wake>; 8],
+    wakes: Wakes,
+    cities: Cities,
     pub timer: Timer,
     pub watch: Stopwatch,
     laps: [(u32, u32); 20],
@@ -51,17 +52,23 @@ const FOLDERS: [Folder; 5] = [
 /// The store inside.
 const INNER: [(&str, u64); 3] = [("organiser.db", 1_400_000), ("vault.db", 64_000), ("notes.db", 210_000)];
 
-const CITIES: [(&str, i16); 4] = [("Oslo", 60), ("New York", -300), ("Tokyo", 540), ("Auckland", 780)];
+const CITIES: [&str; 4] = ["Europe/Oslo", "America/New_York", "Asia/Tokyo", "Pacific/Auckland"];
 const CHIPS: [&str; 7] =
     ["UC8253, 240 × 320", "TCA8418, CST328", "SX1262", "MIA-M10Q", "PCM5102A", "BHI260AP", "A7682E"];
 
 impl Tools {
     pub fn new() -> Self {
-        let wake = |minute, name: &str, days, day, on| Some(Wake { minute, name: name.into(), days, day, on });
-        let mut wakes = [None; 8];
-        wakes[0] = wake(420, "Ridge walk", 0, TODAY + 2, true);
-        wakes[1] = wake(405, "Work", 0b1_1111, 0, false);
-        wakes[2] = wake(510, "Water the plants", 0b100_0000, 0, false);
+        let (mut wakes, mut cities) = (Wakes::default(), Cities::default());
+        for (minute, name, days, day, on) in [
+            (420, "Ridge walk", 0, TODAY + 2, true),
+            (405, "Work", 0b1_1111, 0, false),
+            (510, "Water the plants", 0b100_0000, 0, false),
+        ] {
+            wakes.add(&Wake { minute, name: name.into(), days, day, on, ..Wake::default() });
+        }
+        for zone in CITIES.iter().filter_map(|c| crate::zones::by_name(c)) {
+            cities.add(zone);
+        }
         let mut laps = [(0, 0); 20];
         laps[..3].copy_from_slice(&[(694, 694), (712, 1406), (668, 2074)]);
         let mut prefs = Pref::FIRST;
@@ -73,6 +80,7 @@ impl Tools {
             request: None,
             beat: 0,
             wakes,
+            cities,
             timer: Timer { all: 300, left: 252, running: true },
             watch: Stopwatch { tenths: 2074, running: false, laps: 3 },
             laps,
@@ -141,16 +149,41 @@ impl Settings for Fake {
 
 impl Clocks for Fake {
     fn city(&self, i: usize) -> Option<City> {
-        CITIES.get(i).map(|(name, ahead)| City { name: (*name).into(), ahead: *ahead })
+        // The packet's clock is London's, in winter.
+        let m = self.now.moment();
+        let utc = i64::from(m.day) * 86_400 + i64::from(m.minute) * 60;
+        self.tools.cities.get(i, self.pref(Pref::Zone), utc)
+    }
+    fn add_city(&mut self, zone: i32) -> bool {
+        self.tools.cities.add(zone)
+    }
+    fn swap_cities(&mut self, a: usize, b: usize) {
+        self.tools.cities.swap(a, b);
+    }
+    fn trash_city(&mut self, i: usize) {
+        self.tools.cities.trash(i);
+    }
+    fn restore_city(&mut self) {
+        self.tools.cities.restore();
     }
     fn wake(&self, i: usize) -> Option<Wake> {
-        self.tools.wakes.get(i).copied().flatten()
+        self.tools.wakes.get(i)
     }
     fn set_wake(&mut self, i: usize, w: &Wake) {
-        let n = self.tools.wakes.iter().flatten().count();
-        if let Some(slot) = self.tools.wakes.get_mut(i.min(n)) {
-            *slot = Some(*w);
-        }
+        self.tools.wakes.set(i, w);
+    }
+    fn add_wake(&mut self, w: &Wake) -> Option<u32> {
+        self.tools.wakes.add(w)
+    }
+    fn trash_wake(&mut self, i: usize) {
+        self.tools.wakes.trash(i);
+    }
+    fn restore_wake(&mut self) {
+        self.tools.wakes.restore();
+    }
+    fn rings_at(&self, i: usize) -> Option<Moment> {
+        let w = self.wake(i).filter(|w| w.on && self.knows_time)?;
+        Some(w.next(self.now.moment()))
     }
     fn timer(&self) -> Timer {
         self.tools.timer
@@ -236,11 +269,14 @@ impl Files for Fake {
         self.tools.folder = 0;
         below
     }
-    fn trash_file(&mut self, i: usize) {
+    fn trash_file(&mut self, i: usize) -> Option<u32> {
         self.tools.trashed = Some((self.tools.folder, i));
+        Some(0)
     }
-    fn restore_file(&mut self) {
+    fn restore_file(&mut self, _: u32) -> bool {
         self.tools.trashed = None;
+        self.restore_media();
+        true
     }
 }
 

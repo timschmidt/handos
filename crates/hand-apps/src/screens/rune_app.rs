@@ -5,7 +5,7 @@
 use super::Id;
 use super::launcher;
 use super::rune::run;
-use crate::screen::{Cx, Message, Nav, Question, Screen};
+use crate::screen::{Cx, Gone, Message, Nav, Question, Screen};
 use crate::services::{Access, AppView, Icon, Permission, RunState};
 use crate::workshop::{draw_icon, draw_line, draw_zigzag};
 use core::cell::Cell;
@@ -484,7 +484,7 @@ impl Screen for AppPage {
         }
         if bar.right(s.remove) {
             cx.sys.trash_program(self.id);
-            cx.toast_undo(s.program_deleted, self.id);
+            cx.toast_undo(s.program_deleted, Gone::Program(self.id));
             nav = Nav::Home;
         }
         nav
@@ -495,9 +495,6 @@ impl Screen for AppPage {
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
-        if let Message::Undo(_) = m {
-            cx.sys.restore_program();
-        }
         clearing(cx, m, self.id);
         Nav::Stay
     }
@@ -630,7 +627,7 @@ impl Screen for Received {
             () if keep || delete => {
                 cx.sys.keep_parcel(keep);
                 if delete {
-                    cx.toast_undo(s.program_deleted, p.id);
+                    cx.toast_undo(s.program_deleted, Gone::Program(p.id));
                 } else {
                     cx.toast(s.kept_in_rune);
                 }

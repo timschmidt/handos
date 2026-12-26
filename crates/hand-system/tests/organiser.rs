@@ -551,9 +551,9 @@ fn what_leaves_the_trash_by_hand_is_gone() {
         .collect();
     ids[1..].iter().for_each(|id| o.trash_note(*id));
     let one = o.thrown_at(5).unwrap();
-    o.drop_thrown(one.id);
+    o.drop_thrown(one.what, one.id);
     // One that is not in the trash is none of its business.
-    o.drop_thrown(ids[0]);
+    o.drop_thrown(Waste::Note, ids[0]);
     assert_eq!((o.thrown(), o.notes()), (98, 1));
     assert!(thrown(&o).iter().all(|t| t.1 != *one.title));
 
