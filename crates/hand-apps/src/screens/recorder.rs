@@ -24,6 +24,14 @@ fn play_take(cx: &mut Cx<'_>, i: usize) -> Nav {
     Nav::Stay
 }
 
+fn record(cx: &mut Cx<'_>) {
+    if cx.sys.has(Part::Card) {
+        cx.sys.record();
+    } else {
+        cx.toast(cx.s.no_card);
+    }
+}
+
 #[derive(Default)]
 pub struct Recorder {
     list: ListState,
@@ -111,11 +119,7 @@ impl Screen for Recorder {
         ui.c.text(8, BAR_TOP - 16, &left(cx), &SMALL, Ink::Black);
         let mut bar = ui.bar();
         if bar.left(Button::new(s.record).icon(&icons::RECORD)) {
-            if cx.sys.has(Part::Card) {
-                cx.sys.record();
-            } else {
-                cx.toast(s.no_card);
-            }
+            record(cx);
         }
         let play = (bar.left(Button::only(&icons::PLAY)) && count > 0) || matches!(event, Some(ListEvent::Open(_)));
         if cx.planned() {
@@ -125,8 +129,12 @@ impl Screen for Recorder {
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
-        if cx.sys.recording().is_none() && cx.sys.takes() > 0 {
-            m.item(cx.s.play, 'P', 0).item(cx.s.delete, 'T', 1);
+        if cx.sys.recording().is_some() {
+            return;
+        }
+        m.item(cx.s.record, 'N', 2);
+        if cx.sys.takes() > 0 {
+            m.group().item(cx.s.play, 'P', 0).item(cx.s.delete, 'T', 1);
         }
     }
 
@@ -138,6 +146,7 @@ impl Screen for Recorder {
                 let id = cx.sys.trash_take(i);
                 cx.toast_file(cx.s.take_deleted, id);
             }
+            Message::Command(2) => record(cx),
             _ => {}
         }
         Nav::Stay

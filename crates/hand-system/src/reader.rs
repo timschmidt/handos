@@ -8,7 +8,7 @@ use crate::Work;
 use crate::folder::{Path, below, find};
 use core::cell::Cell;
 use hand_apps::services::{Book, BookLine, BookPlace, BookState, Books, Listing};
-use hand_books::files::PROGRESS_NEW;
+use hand_books::files::{Bookmark, PROGRESS_NEW};
 use hand_books::inflate::SCRATCH;
 use hand_books::layout::{Align, Line, Mark, Metrics, PageInfo, Params, Skip, draw_style, page};
 use hand_books::norm::{BOLD, Item, Kind, item_at};
@@ -88,6 +88,8 @@ pub struct Reader<'m> {
     page: PageInfo,
     /// The row of the open book.
     open: Option<usize>,
+    /// The bookmark that was deleted last, and its book.
+    dropped: Option<(u32, Bookmark)>,
     /// Nobody looks at it any more.
     leaving: bool,
     /// The file has still to be opened.
@@ -110,6 +112,7 @@ impl<'m> Reader<'m> {
             shown: None,
             page: PageInfo::default(),
             open: None,
+            dropped: None,
             leaving: false,
             due: false,
             lost: false,
@@ -410,11 +413,17 @@ impl Books for Reader<'_> {
         has(self)
     }
     fn drop_bookmark(&mut self, i: usize) {
-        if let Ok(i) = u8::try_from(i)
-            && usize::from(i) < self.desk.shelf.book.state.bookmarks().len()
-        {
-            self.ask(Req::DeleteBookmark(i));
+        let b = &self.desk.shelf.book;
+        if let (Ok(n), Some(gone)) = (u8::try_from(i), b.state.bookmarks().get(i)) {
+            self.dropped = Some((b.id, *gone));
+            self.ask(Req::DeleteBookmark(n));
         }
+    }
+    fn restore_bookmark(&mut self) -> bool {
+        let b = &self.desk.shelf.book;
+        let Some((_, m)) = self.dropped.take_if(|d| d.0 == b.id && b.phase == Phase::Ready) else { return false };
+        self.ask(Req::RestoreBookmark(m));
+        true
     }
     fn go_to_bookmark(&mut self, i: usize) {
         self.ask(Req::Bookmark(u8::try_from(i).unwrap_or(u8::MAX)));

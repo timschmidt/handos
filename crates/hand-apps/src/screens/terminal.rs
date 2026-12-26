@@ -279,6 +279,10 @@ impl Hosts {
             Some(h) if h.state == HostState::Connected => return Nav::Replace(Id::Terminal, 0),
             Some(_) => {}
         }
+        if has_no_address(cx, i) {
+            cx.toast(cx.s.no_address);
+            return Nav::Go(Id::HostEdit, i as u32 + 1);
+        }
         if !may_connect(cx, i) {
             self.pending = true;
             return Nav::Go(Id::Pin, what::VAULT);
@@ -322,6 +326,11 @@ impl Hosts {
     }
 }
 
+/// It was not typed yet.
+fn has_no_address(cx: &Cx<'_>, i: usize) -> bool {
+    cx.sys.host_form(i).is_some_and(|f| f.address.is_empty())
+}
+
 /// The key goes with the host and nothing keeps it, so this asks first.
 fn ask_to_delete(cx: &mut Cx<'_>, i: usize) {
     let Some(f) = cx.sys.host_form(i) else { return };
@@ -355,13 +364,14 @@ impl Screen for Hosts {
                     HostState::New => Some(&icons::ALERT),
                     HostState::Connected => Some(&icons::FORWARD),
                 };
-                let detail = if on && connecting { s.connecting } else { &h.detail };
+                let detail = match () {
+                    () if on && connecting => s.connecting,
+                    () if has_no_address(cx, i) => s.no_address,
+                    () => &h.detail,
+                };
                 draw_row(c, r, &Row::new(&h.name).second(detail).bold().mark(mark), on);
             });
             go = matches!(event, Some(ListEvent::Open(_)));
-            if matches!(event, Some(ListEvent::Hold(_))) {
-                ui.request(hand_ui::Request::Menu);
-            }
         }
         let mut bar = ui.bar();
         go |= bar.left(s.connect);
@@ -413,7 +423,7 @@ impl Screen for Hosts {
 /// place in the list. Every change is stored as it is made.
 #[derive(Default)]
 pub struct HostEdit {
-    /// None until there is an address.
+    /// None until something was typed.
     at: Option<usize>,
     form: HostForm,
     port: Str<5>,
@@ -421,10 +431,15 @@ pub struct HostEdit {
 }
 
 impl HostEdit {
+    fn is_blank(&self) -> bool {
+        let f = &self.form;
+        f.name.is_empty() && f.address.is_empty() && f.user.is_empty() && f.command.is_empty()
+    }
+
     fn store(&mut self, cx: &mut Cx<'_>) {
         // The usual one stands for whatever is no number of a port.
         self.form.port = self.port.parse().ok().filter(|p| *p != 0).unwrap_or(22);
-        if self.at.is_none() && self.form.address.is_empty() {
+        if self.at.is_none() && self.is_blank() {
             return;
         }
         let new = || (0..).take_while(|i| cx.sys.host_form(*i).is_some()).count();
@@ -452,6 +467,15 @@ impl Screen for HostEdit {
         let f = &self.form;
         let texts: [&str; 5] = [&f.name, &f.address, &self.port, &f.user, &f.command];
         self.edits = texts.map(Edit::at_end);
+    }
+
+    /// Nothing stays of a host without a word.
+    fn leave(&mut self, cx: &mut Cx<'_>) {
+        if self.is_blank()
+            && let Some(i) = self.at.take()
+        {
+            delete_host(cx, i);
+        }
     }
 
     /// A new host has a place by now.

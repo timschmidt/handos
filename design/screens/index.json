@@ -730,8 +730,8 @@
  {
   "id": "73-pictures",
   "group": "Media",
-  "note": "Pictures, the only place that uses the panel's four grey levels. Shown with the driver's exact mode after the page has settled.",
-  "black": 0.129,
+  "note": "Pictures, the only place that uses the panel's four grey levels. Shown with the driver's exact mode after the page has settled. The bin deletes the picture, and the next one takes its place.",
+  "black": 0.131,
   "grey": true
  },
  {

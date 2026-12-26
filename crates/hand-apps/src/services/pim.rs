@@ -42,7 +42,12 @@ pub trait Records {
     fn add(&mut self, what: Record, at: Moment) -> u32;
     /// Thirty days in the trash.
     fn trash(&mut self, what: Record, id: u32);
-    fn restore(&mut self, what: Record, id: u32);
+    /// False if it stays there: one that is private needs
+    /// [`Lock::Notes`](super::Lock) open.
+    fn restore(&mut self, what: Record, id: u32) -> bool;
+    /// Takes a record out for good if it was made a moment ago and nothing was
+    /// entered into it since. Whether it did.
+    fn drop_blank(&mut self, id: u32) -> bool;
     fn text(&mut self, f: Field, id: u32) -> Option<&mut dyn TextBuf>;
     /// Category `i` of this kind of record, below [`CATEGORIES`]. There may
     /// be gaps where one was deleted.
@@ -106,7 +111,8 @@ pub trait Trash {
     /// The last one thrown away first.
     fn thrown_at(&self, i: usize) -> Option<Thrown>;
     /// Takes one out of the trash. False if it is still in there, as for a
-    /// program when there are too many already.
+    /// program when there are too many already, or for a private record while
+    /// those are locked.
     fn bring_back(&mut self, what: Waste, id: u32) -> bool;
     /// Deletes one for good, if it is still in the trash.
     fn drop_thrown(&mut self, what: Waste, id: u32);

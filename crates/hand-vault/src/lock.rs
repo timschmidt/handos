@@ -175,6 +175,14 @@ impl Attempt {
     }
 }
 
+/// What [`Lock::settle`] makes valid. Like the partition it holds the master
+/// key only wrapped.
+#[derive(Clone, Copy)]
+pub struct Draft {
+    by_code: Option<(Terms, [u8; WRAPPED])>,
+    by_recovery: [u8; WRAPPED],
+}
+
 /// A PIN or passphrase to be set, good for one use.
 pub struct NewCode {
     terms: Terms,
@@ -522,14 +530,45 @@ impl<F: NorFlash> Lock<F> {
         random: &mut impl Random,
         now: u64,
     ) -> Result<(), Error> {
+        let draft = self.draft(attempt, None, code, random, now).await?;
+        self.settle(&draft).await
+    }
+
+    /// Makes a recovery code, and the wrapping for another PIN if there is
+    /// one. Nothing of it counts until [`Lock::settle`]: first the owner must
+    /// have the code on paper.
+    pub async fn draft(
+        &mut self,
+        attempt: &mut Attempt,
+        new: Option<&mut NewCode>,
+        code: &mut RecoveryCode,
+        random: &mut impl Random,
+        now: u64,
+    ) -> Result<Draft, Error> {
+        if new.as_ref().is_some_and(|n| !n.ready) {
+            return Err(Error::Length);
+        }
         let mut master = Secret::new();
         self.check(attempt, now, &mut master).await?;
+        let by_code = match new {
+            Some(new) => {
+                let sheet = Self::new_sheet(0, new, &master, None, random)?;
+                Some((sheet.terms, sheet.by_code))
+            }
+            None => None,
+        };
         fresh(&mut code.0, random)?;
         let mut pair = Secret::new();
         code.pair(&mut pair)?;
-        let by_recovery = Some(wrap(&pair, &[CONTEXT_RECOVERY], &master, random)?);
+        Ok(Draft { by_code, by_recovery: wrap(&pair, &[CONTEXT_RECOVERY], &master, random)? })
+    }
+
+    /// From now on the draft counts, and what it replaces does not. After an
+    /// error it can be tried again.
+    pub async fn settle(&mut self, draft: &Draft) -> Result<(), Error> {
+        let (terms, by_code) = draft.by_code.unwrap_or((self.sheet.terms, self.sheet.by_code));
         let generation = self.sheet.generation + 1;
-        self.write_both(Sheet { generation, by_recovery, ..self.sheet }).await
+        self.write_both(Sheet { generation, terms, by_code, by_recovery: Some(draft.by_recovery) }).await
     }
 
     pub async fn remove_recovery(&mut self, attempt: &mut Attempt, now: u64) -> Result<(), Error> {

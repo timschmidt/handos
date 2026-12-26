@@ -41,6 +41,8 @@ pub enum Input {
 pub enum Request {
     Back,
     Menu,
+    /// The same by a hold on a row, which is silent where there is none.
+    RowMenu,
     /// The list of recent apps.
     Switcher,
     QuickPanel,

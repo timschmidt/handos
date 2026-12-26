@@ -273,6 +273,8 @@ struct Inner<'m, F> {
     last: &'m mut [u8; MAX_CONTENT],
     /// The record in `last`: its id, class and length.
     gone: Option<(u32, Class, usize)>,
+    /// The last records that were made here, and what stood in them.
+    fresh: [(u32, u64); 4],
     scratch: &'m mut Scratch,
     page: [u8; BODY],
     search: Search,
@@ -545,6 +547,7 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
             open: None,
             last: &mut desk.last,
             gone: None,
+            fresh: [(0, 0); 4],
             scratch: &mut desk.scratch,
             page: [0; BODY],
             search: Search { what: Str::new(), find: None, hits: [none; HITS], len: 0 },
@@ -1091,7 +1094,8 @@ impl<F: NorFlash> Inner<'_, F> {
         }
     }
 
-    fn restore(&mut self, id: u32) {
+    /// False if it stays where it is.
+    fn restore(&mut self, id: u32) -> bool {
         let done = if let Some((_, class, len)) = self.gone.take_if(|g| g.0 == id) {
             let content = self.last.get(..len).unwrap_or(&[]);
             self.store.put(id, class, content, &mut self.writer)
@@ -1104,7 +1108,7 @@ impl<F: NorFlash> Inner<'_, F> {
                 }
             })
         };
-        self.note(done);
+        self.note(done).is_some()
     }
 
     /// The list of the trash.
@@ -1668,6 +1672,11 @@ fn at_times<'a>(e: &record::Event<'a>, t: &Times, zone: Zone, here: &ZoneRule) -
     new
 }
 
+/// FNV-1a: only to see whether something is as it was.
+fn fingerprint(content: &[u8]) -> u64 {
+    content.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3))
+}
+
 impl<F: NorFlash> Records for Organiser<'_, F> {
     fn add(&mut self, what: Record, at: Moment) -> u32 {
         let s = self.0.get_mut();
@@ -1684,13 +1693,31 @@ impl<F: NorFlash> Records for Organiser<'_, F> {
         let len = new.map_or(0, <[u8]>::len);
         // What is added to a filtered list should show up in it.
         let category = s.shown[what as usize].map_or(0, |i| i + 1);
-        s.add(Class { category, ..Class::new(kind_of(what)) }, len)
+        let print = fingerprint(s.write.get(..len).unwrap_or(&[]));
+        let id = s.add(Class { category, ..Class::new(kind_of(what)) }, len);
+        s.fresh.rotate_right(1);
+        s.fresh[0] = (id, print);
+        id
+    }
+    fn drop_blank(&mut self, id: u32) -> bool {
+        let s = self.0.get_mut();
+        let Some(new) = s.fresh.iter_mut().find(|f| id != 0 && f.0 == id) else { return false };
+        let print = core::mem::take(new).1;
+        s.settle();
+        let blank = s.store.read(id, s.read).is_ok_and(|(_, content)| fingerprint(content) == print);
+        if blank {
+            // Not what Undo would bring back: nothing was lost.
+            let done = s.store.delete(id, &mut s.writer);
+            s.note(done);
+            s.forget(id);
+        }
+        blank
     }
     fn trash(&mut self, _: Record, id: u32) {
         self.0.get_mut().trash(id);
     }
-    fn restore(&mut self, _: Record, id: u32) {
-        self.0.get_mut().restore(id);
+    fn restore(&mut self, _: Record, id: u32) -> bool {
+        self.0.get_mut().restore(id)
     }
     fn text(&mut self, f: Field, id: u32) -> Option<&mut dyn TextBuf> {
         let s = self.0.get_mut();

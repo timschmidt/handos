@@ -130,8 +130,7 @@ impl Screen for Notes {
                 None => {}
             },
             // The row's own menu is the app's: it acts on the row in focus.
-            Some(ListEvent::Hold(_)) => ui.request(hand_ui::Request::Menu),
-            None => {}
+            Some(ListEvent::Hold(_)) | None => {}
         }
         if let Some(c) = ui.typed() {
             let title = |i| cx.sys.note(i).map_or(Str::<48>::new(), |n| n.title);

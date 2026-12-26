@@ -18,12 +18,11 @@ pub struct Pictures {
     top: usize,
 }
 
-impl Pictures {
-    fn delete(&self, cx: &mut Cx<'_>) {
-        if cx.sys.picture(self.sel).is_some() {
-            let id = cx.sys.trash_picture(self.sel);
-            cx.toast_file(cx.s.picture_deleted, id);
-        }
+/// Into the trash with the `i`th.
+fn delete(cx: &mut Cx<'_>, i: usize) {
+    if cx.sys.picture(i).is_some() {
+        let id = cx.sys.trash_picture(i);
+        cx.toast_file(cx.s.picture_deleted, id);
     }
 }
 
@@ -93,7 +92,7 @@ impl Screen for Pictures {
         let mut bar = ui.bar();
         open |= bar.left(s.open);
         if bar.left(Button::only(&icons::TRASH)) {
-            self.delete(cx);
+            delete(cx, self.sel);
         }
         if cx.planned() {
             _ = bar.pop(s.card);
@@ -110,7 +109,7 @@ impl Screen for Pictures {
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         match m {
             Message::Command(0) => return Nav::Go(Id::Picture, self.sel as u32),
-            Message::Command(_) => self.delete(cx),
+            Message::Command(_) => delete(cx, self.sel),
             _ => {}
         }
         Nav::Stay
@@ -152,6 +151,7 @@ impl Screen for Picture {
             self.i = i;
         }
         let count = cx.sys.pictures();
+        self.i = self.i.min(count.saturating_sub(1));
         let p = cx.sys.picture(self.i).unwrap_or_default();
         ui.title_back(&p.name);
         let shown = cx.sys.picture_shown(self.i);
@@ -191,6 +191,9 @@ impl Screen for Picture {
         if bar.left(Button::only(&icons::FORWARD)) {
             by = 1;
         }
+        if bar.left(Button::only(&icons::TRASH)) {
+            return self.message(cx, Message::Command(0));
+        }
         if cx.planned() {
             _ = bar.right(Button::new(s.send).icon(&icons::SHARE));
         }
@@ -200,6 +203,23 @@ impl Screen for Picture {
 
     fn grey_area(&self) -> Option<(Rect, usize)> {
         Some((AREA, self.i))
+    }
+
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        if cx.sys.picture(self.i).is_some() {
+            m.item(cx.s.delete, 'T', 0);
+        }
+    }
+
+    /// The next one takes its place; after the last one comes the list.
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        if matches!(m, Message::Command(_)) {
+            delete(cx, self.i);
+            if cx.sys.pictures() == 0 {
+                return Nav::Back;
+            }
+        }
+        Nav::Stay
     }
 
     fn save(&self) -> Resume {

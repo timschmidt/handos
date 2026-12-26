@@ -808,7 +808,7 @@ def reader(c):
     c.text(232, BOT + 21, "12 min left in chapter", "small", align="r")
 
 
-@screen("73-pictures", "Pictures, the only place that uses the panel's four grey levels. Shown with the driver's exact mode after the page has settled.", MED)
+@screen("73-pictures", "Pictures, the only place that uses the panel's four grey levels. Shown with the driver's exact mode after the page has settled. The bin deletes the picture, and the next one takes its place.", MED)
 def pictures(c):
     from PIL import Image
     w, h = W, 236
@@ -842,7 +842,7 @@ def pictures(c):
     ui.title(c, "ridge.jpg", back=True)
     c.rect(0, TOP + h, W, BOT - TOP - h, Wh)
     c.text(8, TOP + h + 10, "1 of 14 · 22 Dec 2026, 15:06", "small")
-    ui.bar(c, "icon:back", "icon:forward", right=("icon:share|Send",))
+    ui.bar(c, "icon:back", "icon:forward", "icon:trash", right=("icon:share|Send",))
 
 
 @screen("35-channel", "A channel. Shows what protects it in plain words, and who can read it.", COM)

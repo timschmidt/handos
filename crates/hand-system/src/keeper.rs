@@ -29,7 +29,7 @@ use hand_vault::entry::{Entry, Field, Head, HeadBuffer, Kind, List, MAX_ENTRY, M
 use hand_vault::generate;
 use hand_vault::kdf::Cost;
 use hand_vault::keys::{Keys, Purpose, Sealer, State};
-use hand_vault::lock::{Lock, NewCode, RecoveryCode, Style};
+use hand_vault::lock::{Attempt, Draft as Unproven, Lock, NewCode, RecoveryCode, Style};
 use hand_vault::{Block, Error, NoRandom};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -175,6 +175,8 @@ pub struct Keeper<'m, F> {
     job: Option<Job>,
     check: Check,
     recovery: Str<34>,
+    /// It waits until the owner has that code on paper.
+    unproven: Option<Unproven>,
     /// The present code, typed before the pages of the lock, and since when.
     held: Option<(Typed, u64)>,
     /// The device was unlocked.
@@ -278,6 +280,7 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
             job: None,
             check: Check::None,
             recovery: Str::new(),
+            unproven: None,
             held: None,
             device: false,
             unwiped: false,
@@ -359,14 +362,18 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
                 a.derive(old.0.as_bytes(), &[], memory)?;
                 let mut code = NewCode::new(style, self.cost, dice)?;
                 code.derive(new.0.as_bytes(), &[], memory)?;
+                if recovery {
+                    return self.draft(a, Some(code));
+                }
                 finish(lock.change(&mut a, &mut code, dice, now))?;
                 // Whoever sets it holds the open device.
                 self.device = true;
-                if recovery {
-                    self.add_recovery(&new, memory)?;
-                }
             }
-            Job::Recovery { code } => self.add_recovery(&code, memory)?,
+            Job::Recovery { code } => {
+                let mut a = finish(lock.begin(now))?;
+                a.derive(code.0.as_bytes(), &[], memory)?;
+                self.draft(a, None)?;
+            }
             Job::Recover { written, style, new } => {
                 let mut r = RecoveryCode::new();
                 r.read(&written.0)?;
@@ -379,11 +386,10 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
         Ok(())
     }
 
-    fn add_recovery(&mut self, code: &Typed, memory: &mut [Block]) -> Result<(), Error> {
-        let mut a = finish(self.lock.begin(self.ms))?;
-        a.derive(code.0.as_bytes(), &[], memory)?;
+    fn draft(&mut self, mut a: Attempt, mut new: Option<NewCode>) -> Result<(), Error> {
         let mut r = RecoveryCode::new();
-        finish(self.lock.add_recovery(&mut a, &mut r, &mut self.random, self.ms))?;
+        let draft = finish(self.lock.draft(&mut a, new.as_mut(), &mut r, &mut self.random, self.ms))?;
+        self.unproven = Some(draft);
         let mut letters = Zeroizing::new([0; 34]);
         self.recovery = r.write(&mut letters).into();
         Ok(())
@@ -449,7 +455,7 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
         }
         self.codes.borrow_mut().iter_mut().for_each(|k| k.digits.wipe());
         self.codes.take();
-        self.recovery.wipe();
+        self.forget_recovery();
         let desk = self.desk.get_mut();
         // The name of a key that is not made yet is no secret, and no entry
         // holds it.
@@ -535,8 +541,21 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
         self.recovery
     }
 
+    pub(crate) fn confirm_recovery(&mut self) -> bool {
+        let Some(draft) = &self.unproven else { return false };
+        // Whoever sets it holds the open device.
+        let device = self.device || self.is_open(What::Device);
+        if finish(self.lock.settle(draft)).is_err() {
+            return false;
+        }
+        self.device = device;
+        self.forget_recovery();
+        true
+    }
+
     pub(crate) fn forget_recovery(&mut self) {
         self.recovery.wipe();
+        self.unproven = None;
     }
 
     pub(crate) fn recover(&mut self, written: &str, style: LockStyle, new: &str) {

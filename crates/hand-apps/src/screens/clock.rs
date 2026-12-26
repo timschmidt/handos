@@ -11,8 +11,8 @@ use crate::strings::{Strings, clock};
 use hand_ui::font::{NUM26, NUM84, SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::tokens::layout::{ROW, ROW_COMPACT};
 use hand_ui::{
-    BAR_TOP, Button, CONTENT, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Rect, Request, Row, Str, Ui,
-    draw_progress, draw_switch, icons, text,
+    BAR_TOP, Button, CONTENT, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_progress,
+    draw_switch, icons, text,
 };
 
 const TOP: i32 = CONTENT.y + 26;
@@ -154,7 +154,7 @@ impl Clock {
         }
         if event.is_some() {
             // Of a city there is nothing to open but what can be done to it.
-            ui.request(Request::Menu);
+            ui.request(hand_ui::Request::Menu);
         }
         let mut bar = ui.bar();
         if bar.left(s.add) {
@@ -207,11 +207,7 @@ impl Clock {
         }
         match event {
             Some(ListEvent::Open(i)) => cx.sys.wake(i).map_or(Nav::Stay, |w| Nav::Go(Id::WakeEdit, w.id)),
-            Some(ListEvent::Hold(_)) => {
-                ui.request(Request::Menu);
-                Nav::Stay
-            }
-            None => Nav::Stay,
+            Some(ListEvent::Hold(_)) | None => Nav::Stay,
         }
     }
 

@@ -537,7 +537,8 @@ impl Mixed {
 forward!(organiser: Records {
     add(what: Record, at: Moment) -> u32;
     trash(what: Record, id: u32);
-    restore(what: Record, id: u32);
+    restore(what: Record, id: u32) -> bool;
+    drop_blank(id: u32) -> bool;
     text(f: Field, id: u32) -> Option<&mut dyn TextBuf>;
     &category(what: Record, i: usize) -> Option<Str<24>>;
     make_category(what: Record, name: &str) -> Option<u8>;
@@ -862,6 +863,7 @@ forward!(keeper: Vault {
     &has_recovery() -> bool;
     &recovery() -> Str<34>;
     forget_recovery();
+    confirm_recovery() -> bool;
     &secrets(tab: usize) -> usize;
     secret_draft(what: Piece) -> Option<&mut dyn TextBuf>;
     make_password(r: &Recipe) -> Str<108>;
@@ -1175,6 +1177,7 @@ forward!(reader: Books {
     &bookmark(i: usize) -> Option<(Str<32>, u8)>;
     add_bookmark() -> bool;
     drop_bookmark(i: usize);
+    restore_bookmark() -> bool;
     go_to_bookmark(i: usize);
     &book_place() -> BookPlace;
     &book_line(i: usize) -> Option<BookLine>;

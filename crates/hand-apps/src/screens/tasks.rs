@@ -56,10 +56,23 @@ pub struct Tasks {
 
 fn add(cx: &mut Cx<'_>) -> Nav {
     let at = cx.sys.now().moment();
-    let id = cx.sys.add(Record::Task, at);
-    let category = cx.sys.shown_category(Record::Task);
-    cx.sys.set_task(id, &Task { category, ..Task::default() });
-    Nav::Go(Id::TaskEdit, id)
+    Nav::Go(Id::TaskEdit, cx.sys.add(Record::Task, at))
+}
+
+/// Says what became of a task that is not simply ticked now, for a slip of
+/// the finger must be seen: one that repeats has moved on, and where the done
+/// ones are hidden it is gone.
+fn tick(cx: &mut Cx<'_>, t: &Task) {
+    cx.sys.set_task(t.id, &Task { done: !t.done, ..*t });
+    let s = cx.s;
+    let undo = Gone::Tick { id: t.id, due: t.due, remind: t.remind };
+    match cx.sys.task(t.id) {
+        Some(Task { done: false, due: Some(day), .. }) if !t.done => {
+            cx.toast_undo(&text!("{} {}", s.next_time, s.day(day)) as &Str<48>, undo);
+        }
+        _ if !t.done && !cx.sys.shows_done() => cx.toast_undo(s.done, undo),
+        _ => {}
+    }
 }
 
 impl Screen for Tasks {
@@ -71,15 +84,15 @@ impl Screen for Tasks {
         let boxes = Rect::new(0, CONTENT.y, 34, CONTENT.h);
         let (_, top) = self.list.save();
         let row = |p: Point| (p.y - CONTENT.y + top as i32) / ROW;
-        let mut tick = match ui.gesture(boxes) {
+        let mut boxed = match ui.gesture(boxes) {
             Some(Gesture::Tap(p)) => usize::try_from(row(p)).ok().filter(|i| *i < count),
             _ => None,
         };
-        if tick.is_some() || ui.key(Key::Char(' ')) {
+        if boxed.is_some() || ui.key(Key::Char(' ')) {
             ui.take();
-            let i = tick.get_or_insert(self.list.sel());
+            let i = boxed.get_or_insert(self.list.sel());
             if let Some(t) = cx.sys.task_row(*i) {
-                cx.sys.set_task(t.id, &Task { done: !t.done, ..t });
+                tick(cx, &t);
             }
         }
         let event = ui.autofocus().list(CONTENT, ROW, count, &mut self.list, |c, r, i, on| {
@@ -95,8 +108,7 @@ impl Screen for Tasks {
             Some(ListEvent::Open(i)) => {
                 nav = cx.sys.task_row(i).map_or(Nav::Stay, |t| Nav::Go(Id::TaskEdit, t.id));
             }
-            Some(ListEvent::Hold(_)) => ui.request(hand_ui::Request::Menu),
-            None => {}
+            Some(ListEvent::Hold(_)) | None => {}
         }
         let shown = cx.sys.shown_category(Record::Task);
         let mut bar = ui.bar();
@@ -172,6 +184,7 @@ impl Screen for Tasks {
 const DUE: u16 = 0;
 const PRIORITY: u16 = 16;
 const REPEAT: u16 = 32;
+const REMIND: u16 = 40;
 const CATEGORY: u16 = 48;
 
 /// Argument: the task's id.
@@ -225,7 +238,7 @@ impl Screen for TaskEdit {
         let mut nav = Nav::Stay;
         if pop_row(ui, 148, s.task_rows[3], &remind) {
             if t.remind.is_some() {
-                self.change(cx, |t| t.remind = None);
+                choose(cx, REMIND, s.remind_ways, None);
             } else {
                 nav = Nav::Go(Id::PickTime, one_time(540));
             }
@@ -278,6 +291,11 @@ impl Screen for TaskEdit {
                 Ok(i) => cx.sys.set_category(Record::Task, self.id, i),
                 Err(nav) => return nav,
             },
+            Message::Chosen(REMIND) => self.change(cx, |t| t.remind = None),
+            Message::Chosen(c) if c >= REMIND => {
+                let now = cx.sys.task(self.id).and_then(|t| t.remind).unwrap_or(540);
+                return Nav::Go(Id::PickTime, one_time(now));
+            }
             Message::Chosen(c) if c >= REPEAT => {
                 if let Some(r) = Repeat::ALL.get(usize::from(c - REPEAT)) {
                     self.change(cx, |t| t.repeat = *r);

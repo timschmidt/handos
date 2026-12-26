@@ -66,16 +66,6 @@ impl Trash {
             self.ask(cx, Asked::Restore(t.what, t.id), s.trash_restore, body, s.trash_restore);
         }
     }
-
-    fn bring_back(cx: &mut Cx<'_>, what: Waste, id: u32) {
-        if cx.sys.bring_back(what, id) {
-            cx.toast(cx.s.brought_back[what as usize]);
-        } else if what == Waste::Program {
-            cx.toast(cx.s.too_many_programs);
-        } else {
-            cx.toast(cx.s.card_busy);
-        }
-    }
 }
 
 impl Screen for Trash {
@@ -107,7 +97,7 @@ impl Screen for Trash {
         if bar.left(s.trash_restore)
             && let Some(t) = cx.sys.thrown_at(self.list.sel())
         {
-            Self::bring_back(cx, t.what, t.id);
+            cx.bring_back(t.what, t.id);
         }
         if bar.left(Button::only(&icons::TRASH)) {
             self.act(cx, command::DROP);
@@ -136,7 +126,7 @@ impl Screen for Trash {
         match m {
             Message::Command(c) => self.act(cx, c),
             Message::Confirmed(ASKED) => match core::mem::take(&mut self.asked) {
-                Asked::Restore(what, id) => Self::bring_back(cx, what, id),
+                Asked::Restore(what, id) => cx.bring_back(what, id),
                 Asked::Drop(what, id) => cx.sys.drop_thrown(what, id),
                 Asked::Empty => cx.sys.empty_trash(),
                 Asked::Nothing => {}

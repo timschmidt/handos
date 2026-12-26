@@ -414,3 +414,28 @@ fn the_title_bar_tells_whose_app_it_is() {
     let (theirs, own) = (title(true), title(false));
     assert!(theirs != own);
 }
+
+/// Enter on nothing opens nothing, and the way back leads to the search, not
+/// to the start of the book.
+#[test]
+fn a_search_in_the_reference_is_still_there_after_a_page() {
+    let mut s = stage();
+    s.open(Id::Reference, 0);
+    s.type_text("qqzzxx");
+    s.keys(&[Key::Enter, Key::Command('O')]);
+    assert_eq!(s.shell.screen(), Id::Reference);
+    s.keys(&[Key::Backspace; 6]);
+    s.type_text("pick");
+    s.keys(&[Key::Down]);
+    let found = *s.frame();
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::RefPage);
+    s.keys(&[Key::Backspace]);
+    s.settle();
+    assert_eq!(s.shell.screen(), Id::Reference);
+    assert!(*s.frame() == found);
+    // Opened anew it begins anew.
+    s.home();
+    s.open(Id::Reference, 0);
+    assert!(*s.frame() != found);
+}

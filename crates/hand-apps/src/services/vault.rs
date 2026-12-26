@@ -146,20 +146,25 @@ pub trait Vault {
     fn end_check(&mut self);
     fn tries(&self) -> Tries;
     /// Sets another code if `old` is the present one; if it is empty, the
-    /// [held](Vault::hold_code) one counts. With `recovery` there is then a
-    /// new [`Vault::recovery`] code too.
+    /// [held](Vault::hold_code) one counts. With `recovery` a new
+    /// [`Vault::recovery`] code comes with it, and neither counts until
+    /// [`Vault::confirm_recovery`].
     fn set_code(&mut self, old: &str, style: LockStyle, new: &str, recovery: bool);
     /// Keeps a code that was just right for the next [`Vault::set_code`]: for
     /// a minute at most, and not over the next lock.
     fn hold_code(&mut self, code: &str);
     fn holds_code(&self) -> bool;
     fn has_recovery(&self) -> bool;
-    /// A new recovery code; the one before stops working.
+    /// A new recovery code. The one before works until the new one is
+    /// [confirmed](Vault::confirm_recovery).
     fn make_recovery(&mut self, code: &str);
-    /// The new recovery code, until [`Vault::forget_recovery`]: "ABCD-…",
-    /// seven groups.
+    /// The new recovery code, until it is confirmed or
+    /// [forgotten](Vault::forget_recovery): "ABCD-…", seven groups.
     fn recovery(&self) -> Str<34>;
     fn forget_recovery(&mut self);
+    /// The owner has the new code on paper: now it counts, with the PIN that
+    /// it was made for. False if that could not be stored.
+    fn confirm_recovery(&mut self) -> bool;
     /// Opens with the recovery code and sets another code. Works at once,
     /// however many wrong tries there were.
     fn recover(&mut self, written: &str, style: LockStyle, new: &str);

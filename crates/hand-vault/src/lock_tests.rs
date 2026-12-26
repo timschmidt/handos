@@ -198,6 +198,7 @@ enum Do {
     Right,
     Change,
     AddRecovery,
+    Settle,
     RemoveRecovery,
     Recover,
     Destroy,
@@ -214,7 +215,9 @@ fn cuts() {
     let start = lock.release();
     let mut seeds = Xorshift(3);
     let mut count = 0;
-    for what in [Do::Wrong, Do::Right, Do::Change, Do::AddRecovery, Do::RemoveRecovery, Do::Recover, Do::Destroy] {
+    for what in
+        [Do::Wrong, Do::Right, Do::Change, Do::AddRecovery, Do::Settle, Do::RemoveRecovery, Do::Recover, Do::Destroy]
+    {
         for tear in TEARS {
             for step in 1.. {
                 let mut cut = false;
@@ -239,6 +242,9 @@ fn cuts() {
                             Do::AddRecovery => {
                                 run(lock.add_recovery(&mut a, &mut added, &mut random, 0)).map(|()| is_added = true)
                             }
+                            Do::Settle => run(lock.draft(&mut a, Some(&mut code("1111")), &mut added, &mut random, 0))
+                                .and_then(|d| run(lock.settle(&d)))
+                                .map(|()| is_added = true),
                             Do::RemoveRecovery => run(lock.remove_recovery(&mut a, 0)),
                             _ => run(lock.unlock(&mut a, 0, &mut fresh_keys)),
                         };
@@ -255,7 +261,7 @@ fn cuts() {
                     };
                     assert!(lock.failures() <= 2);
                     let works = ["2580", "1111"].map(|pin| unlock(&mut lock, pin, LATE) == Ok(key));
-                    let may_change = matches!(what, Do::Change | Do::Recover);
+                    let may_change = matches!(what, Do::Change | Do::Settle | Do::Recover);
                     assert!(works == [true, false] || may_change && works == [false, true], "{what:?} {works:?}");
                     if !cut {
                         assert_eq!(works[1], may_change);
@@ -281,6 +287,28 @@ fn cuts() {
         }
     }
     assert!(count > 500, "{count}");
+}
+
+/// A draft changes nothing by itself, and one that was made before the PIN
+/// changed brings back no old one.
+#[test]
+fn a_draft_counts_once_it_is_settled() {
+    let (mut lock, key) = new_lock("2580");
+    let mut random = TestRandom::new();
+    let mut papers = [RecoveryCode::new(), RecoveryCode::new()];
+    let mut a = attempt(&mut lock, "2580", 0).unwrap();
+    run(lock.add_recovery(&mut a, &mut papers[0], &mut random, 0)).unwrap();
+    let mut a = attempt(&mut lock, "2580", 0).unwrap();
+    let draft = run(lock.draft(&mut a, None, &mut papers[1], &mut random, 0)).unwrap();
+    let opens = |lock: &mut Lock<Flash>, paper: &RecoveryCode, pin: &str| {
+        let mut keys = Keys::new();
+        let done = run(lock.recover(paper, &mut code(pin), &mut TestRandom::new(), 0, &mut keys));
+        done.is_ok() && keys.records() == Ok(&key)
+    };
+    assert!(!opens(&mut lock, &papers[1], "3691") && opens(&mut lock, &papers[0], "3691"));
+    run(lock.settle(&draft)).unwrap();
+    assert_eq!(unlock(&mut lock, "3691", LATE), Ok(key));
+    assert!(!opens(&mut lock, &papers[0], "1111") && opens(&mut lock, &papers[1], "1111"));
 }
 
 /// The first set-up, cut anywhere: a whole lock or none, never a damaged one.

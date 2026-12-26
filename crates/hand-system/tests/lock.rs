@@ -205,3 +205,34 @@ fn a_wrong_code_changes_no_lock() {
     check(sys);
     assert_eq!((sys.check(), sys.lock_style()), (Check::Wrong, LockStyle::Pin));
 }
+
+/// The first PIN counts together with its recovery code, once that is on
+/// paper. Without it a forgotten PIN would lock its owner out for good.
+#[test]
+fn the_first_pin_waits_for_its_recovery_code() {
+    let p = Parts::new();
+    for proven in [false, true] {
+        let mut u = Unit::start(&p, None);
+        assert_eq!(u.stage.sys.lock_style(), LockStyle::Off);
+        u.stage.open(Id::Setup, 4);
+        u.stage.type_text(PIN);
+        u.stage.keys(&[Key::Enter]);
+        right(&mut u);
+        assert_eq!(u.stage.shell.screen(), Id::Recovery);
+        let code = u.stage.sys.recovery();
+        assert_eq!(code.len(), 34);
+        // After a rest it is still the same.
+        u.stage.keys(&[Key::Lock]);
+        u.wait(60_000);
+        u.stage.keys(&[Key::Char(' ')]);
+        assert_eq!((u.stage.shell.screen(), u.stage.sys.recovery()), (Id::Recovery, code));
+        u.stage.type_text(if proven { &code[30..] } else { "0000" });
+        u.stage.keys(&[Key::Enter]);
+        assert_eq!(u.stage.sys.has_recovery(), proven);
+        assert_eq!(u.stage.shell.screen(), if proven { Id::Launcher } else { Id::Recovery });
+        u.wait(3000);
+    }
+    let u = Unit::start(&p, None);
+    assert_eq!((u.stage.sys.lock_style(), u.stage.sys.has_recovery()), (LockStyle::Pin, true));
+    assert!(!u.stage.sys.is_open(Lock::Device));
+}

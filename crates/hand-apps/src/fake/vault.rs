@@ -6,6 +6,7 @@ use core::fmt;
 use hand_ui::{Str, TextBuf, text};
 
 const ENTRIES: usize = 20;
+const RECOVERY: &str = "K7QM-2XRB-V4TN-H3WD-9PZC-L6FJ-A5GE";
 /// The key "handos".
 pub const FIRST_KEY: u32 = 11;
 
@@ -45,6 +46,8 @@ pub struct Safe {
     pub erased: bool,
     recovery: Str<34>,
     has_recovery: bool,
+    /// A code that counts together with its recovery code.
+    unproven: Option<(LockStyle, Str<LONGEST_CODE>)>,
     entries: [Option<Entry>; ENTRIES],
     draft: Entry,
     /// The entry that the draft is of; 0 for a new one.
@@ -72,6 +75,7 @@ impl Safe {
             erased: false,
             recovery: Str::new(),
             has_recovery: false,
+            unproven: None,
             entries,
             draft: Entry::default(),
             of: 0,
@@ -140,11 +144,10 @@ impl Vault for Fake {
         let v = &mut self.vault;
         let held = core::mem::take(&mut v.held);
         let right = v.style == LockStyle::Off || v.pin == if old.is_empty() { held.as_str() } else { old };
-        if right {
+        if right && recovery {
+            (v.recovery, v.unproven) = (RECOVERY.into(), Some((style, new.into())));
+        } else if right {
             (v.style, v.pin) = (style, new.into());
-            if recovery {
-                self.make_recovery(new);
-            }
         }
         self.vault.end(right);
     }
@@ -161,7 +164,7 @@ impl Vault for Fake {
         let v = &mut self.vault;
         let right = v.pin == code;
         if right {
-            (v.recovery, v.has_recovery) = ("K7QM-2XRB-V4TN-H3WD-9PZC-L6FJ-A5GE".into(), true);
+            (v.recovery, v.unproven) = (RECOVERY.into(), None);
         }
         v.end(right);
     }
@@ -170,6 +173,21 @@ impl Vault for Fake {
     }
     fn forget_recovery(&mut self) {
         self.vault.recovery.wipe();
+        self.vault.unproven = None;
+    }
+    fn confirm_recovery(&mut self) -> bool {
+        let v = &mut self.vault;
+        if v.recovery.is_empty() {
+            return false;
+        }
+        if let Some(code) = v.unproven.take() {
+            // Whoever sets the first one holds the open device.
+            v.open[Lock::Device as usize] |= v.style == LockStyle::Off;
+            (v.style, v.pin) = code;
+        }
+        v.has_recovery = true;
+        v.recovery.wipe();
+        true
     }
     fn recover(&mut self, written: &str, style: LockStyle, new: &str) {
         let v = &mut self.vault;
@@ -178,7 +196,7 @@ impl Vault for Fake {
             s.chars().filter(char::is_ascii_alphanumeric).for_each(|c| t.push(c.to_ascii_uppercase()));
             t
         };
-        let right = v.has_recovery && letters(written) == letters("K7QM-2XRB-V4TN-H3WD-9PZC-L6FJ-A5GE");
+        let right = v.has_recovery && letters(written) == letters(RECOVERY);
         if right {
             (v.style, v.pin, v.tries, v.open) = (style, new.into(), Tries::default(), [true; 3]);
         }

@@ -957,6 +957,8 @@ impl AppView {
             }
             draw_row(c, r, &out, on);
         });
+        // The hold is the program's own.
+        ui.withdraw(Request::RowMenu);
         match event? {
             ListEvent::Hold(n) if !list.menu.is_empty() => menu(n),
             ListEvent::Open(n) | ListEvent::Hold(n) if list.opens => Some(Did::Act(Act::Open(i, n as u16))),
@@ -1232,6 +1234,7 @@ fn pick(ui: &mut Ui<'_>, values: Texts<'_>, present: Option<usize>, st: &mut Lis
         let tick = (Some(i) == present).then_some(&pictures::TICK);
         draw_row(c, r, &Row::new(values.get(i).unwrap_or("")).mark(tick).last(), on);
     });
+    ui.withdraw(Request::RowMenu);
     if let Some(ListEvent::Open(i) | ListEvent::Hold(i)) = event {
         return Some(Some(i as u16));
     }

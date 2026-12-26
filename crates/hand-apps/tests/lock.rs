@@ -137,6 +137,7 @@ fn nothing_can_be_pasted_while_locked() {
     let mut s = Stage::new();
     s.sys.make_recovery(PIN);
     s.sys.end_check();
+    assert!(s.sys.confirm_recovery());
     s.open(Id::NoteEdit, 0);
     s.keys(&[Key::Command('A'), Key::Command('C'), Key::Lock, Key::Char(' ')]);
     s.type_text("0000");

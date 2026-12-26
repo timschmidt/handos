@@ -149,6 +149,17 @@ fn the_launcher_starts_the_last_good_version() {
     assert_eq!([0, 1].map(|i| s.stage.sys.version_of(id, i).unwrap().1), [2, 1]);
     s.stage.sys.restore_version(id, 0);
     assert!(text(&mut s, id).contains("hours"));
+    // Its errors are not those of the one that takes its place.
+    s.stage.sys.run_program(id, true);
+    s.wait(300);
+    assert_eq!(s.stage.sys.progress().1, RunState::Refused);
+    s.stage.open(Id::Versions, id);
+    s.stage.keys(&[Key::Down, Key::Enter]);
+    assert_eq!((s.stage.shell.screen(), text(&mut s, id)), (Id::Code, "// one\n".into()));
+    let mut flaws = 1;
+    s.stage.sys.workshop(&mut |w| flaws = w.flaws().len());
+    assert_eq!(flaws, 0);
+    s.stage.sys.restore_version(id, 0);
     assert!(s.stage.sys.version_of(id, 2).is_none());
 }
 

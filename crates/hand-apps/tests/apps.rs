@@ -314,15 +314,50 @@ fn setup_never_chooses_a_region_by_itself() {
     assert_eq!(s.sys.mesh_name(), "Heron2");
     s.type_text("4711");
     s.keys(&[Key::Enter]);
-    assert_eq!(s.sys.vault.pin, "4711");
-    // Its recovery code must be on paper before it goes on.
+    // Its recovery code must be on paper before it counts. No key leads away,
+    // and after a rest the same code is there again.
     assert_eq!(s.shell.screen(), Id::Recovery);
+    let shown = s.sys.recovery().to_string();
+    s.keys(&[Key::Enter, Key::Home]);
+    s.switch(Switch::Side);
+    s.settle();
+    s.keys(&[Key::Char(' ')]);
+    s.now += 5_000;
+    s.shell.tick(&mut s.sys, s.now);
+    s.settle();
+    assert_eq!(s.shell.screen(), Id::Recovery);
+    assert_eq!(s.sys.recovery().to_string(), shown);
+    assert_eq!(s.sys.lock_style(), LockStyle::Off);
+    // Back and forth makes a new one.
+    s.tap(20, 303);
+    assert_eq!((s.shell.screen(), s.sys.recovery().len()), (Id::Setup, 0));
+    s.type_text("4711");
     s.keys(&[Key::Enter]);
-    assert_eq!(s.shell.screen(), Id::Recovery);
     s.type_text("a5ge");
     s.keys(&[Key::Enter]);
     assert_eq!(s.shell.screen(), Id::Launcher);
     assert!(s.sys.recovery().is_empty() && s.sys.has_recovery());
+    assert_eq!((s.sys.lock_style(), s.sys.vault.pin.as_str()), (LockStyle::Pin, "4711"));
+}
+
+/// A new recovery code that nobody has on paper replaces none.
+#[test]
+fn an_unproven_recovery_code_does_not_count() {
+    let mut s = Stage::new();
+    for proven in [false, true] {
+        s.open(Id::Recovery, 1);
+        s.type_text("270924");
+        s.keys(&[Key::Enter]);
+        assert_eq!(s.sys.recovery().len(), 34);
+        if proven {
+            s.type_text("a5ge");
+            s.keys(&[Key::Enter]);
+        } else {
+            s.keys(&[Key::Home]);
+        }
+        assert_ne!(s.shell.screen(), Id::Recovery);
+        assert_eq!((s.sys.has_recovery(), s.sys.recovery().len()), (proven, 0));
+    }
 }
 
 #[test]
@@ -960,6 +995,7 @@ fn the_recovery_code_opens_the_locked_device() {
     let mut s = Stage::new();
     s.sys.make_recovery("270924");
     s.sys.end_check();
+    assert!(s.sys.confirm_recovery());
     s.sys.forget_recovery();
     s.home();
     s.switch(Switch::Side);
@@ -1109,6 +1145,29 @@ fn a_host_is_added_changed_and_deleted() {
     assert_eq!(s.sys.host_form(4), Some(h));
 }
 
+/// A host whose address is not known yet is kept and says what it lacks; one
+/// without a word is not.
+#[test]
+fn a_host_without_an_address_is_kept() {
+    let mut s = Stage::new();
+    let hosts = |s: &Stage| (0..).take_while(|i| s.sys.host_form(*i).is_some()).count();
+    let all = hosts(&s);
+    s.open(Id::Hosts, 0);
+    s.keys(&[Key::Command('N')]);
+    s.type_text("shed");
+    s.keys(&[Key::Home]);
+    assert_eq!(hosts(&s), all + 1);
+    s.open(Id::Hosts, 0);
+    s.keys(&[Key::Down; 4]);
+    s.keys(&[Key::Enter]);
+    // Not to nowhere, but to where the address is typed.
+    assert_eq!((s.shell.screen(), s.sys.host_in_use()), (Id::HostEdit, Stage::new().sys.host_in_use()));
+    s.keys(&[Key::Backspace; 4]);
+    s.now += 1_000;
+    s.keys(&[Key::Home]);
+    assert_eq!(hosts(&s), all);
+}
+
 /// An open shell is one step from the launcher, and a lost one is one key
 /// from being open again.
 #[test]
@@ -1239,6 +1298,13 @@ fn chapters_and_bookmarks_lead_back_to_the_page() {
     s.keys(&[Key::Command('B')]);
     s.tap(90, 303);
     assert_eq!(s.sys.bookmark(0), None);
+    s.keys(&[Key::Command('Z')]);
+    assert!(s.sys.bookmark(0).is_some());
+    // From the menu too, and where nothing is left there is no Delete.
+    s.keys(&[Key::Command('T'), Key::Command('T')]);
+    assert_eq!(s.sys.bookmark(0), None);
+    s.keys(&[Key::Command('Z')]);
+    assert!(s.sys.bookmark(0).is_some());
 }
 
 #[test]
@@ -1465,4 +1531,80 @@ fn events_have_categories_too() {
     s.open(Id::Calendar, 0);
     s.keys(&[Key::Command('L'), Key::Down, Key::Enter]);
     assert_eq!(titles_on(&s, TODAY), ["Lunch with Priya"]);
+}
+
+#[test]
+fn a_picture_is_deleted_where_it_is_seen() {
+    let mut s = Stage::new();
+    let count = s.sys.pictures();
+    s.open(Id::Pictures, 0);
+    s.keys(&[Key::Down, Key::Enter, Key::Command('T')]);
+    // The next one takes its place.
+    assert_eq!((s.shell.screen(), s.sys.pictures()), (Id::Picture, count - 1));
+    s.keys(&[Key::Command('Z')]);
+    assert_eq!(s.sys.pictures(), count);
+    s.tap(100, 303);
+    assert_eq!(s.sys.pictures(), count - 1);
+}
+
+/// What is sealed comes back after the PIN, by Undo and from the list, and
+/// says so; without the PIN it stays.
+#[test]
+fn a_sealed_record_asks_for_the_pin() {
+    let mut s = Stage::new();
+    s.sys.close(Lock::Notes);
+    let pin = |s: &mut Stage| {
+        assert_eq!(s.shell.screen(), Id::Pin);
+        s.type_text("270924");
+        s.keys(&[Key::Enter]);
+    };
+    s.open(Id::Trash, 0);
+    let t = s.sys.thrown_at(0).unwrap();
+    s.sys.pim.sealed = Some(t.id);
+    s.tap(30, 303);
+    s.keys(&[Key::Backspace]);
+    assert_eq!((s.shell.screen(), s.sys.thrown()), (Id::Trash, 5));
+    s.tap(30, 303);
+    pin(&mut s);
+    assert_eq!((s.shell.screen(), s.sys.thrown()), (Id::Trash, 4));
+
+    let (id, all) = (s.sys.contact_row(0).unwrap().id, s.sys.contacts());
+    s.open(Id::ContactCard, id);
+    s.keys(&[Key::Command('T'), Key::Right, Key::Enter]);
+    assert_eq!(s.sys.contacts(), all - 1);
+    s.sys.pim.sealed = Some(id);
+    s.sys.close(Lock::Notes);
+    s.keys(&[Key::Command('Z')]);
+    assert_eq!(s.sys.contacts(), all - 1);
+    pin(&mut s);
+    assert_eq!(s.sys.contacts(), all);
+}
+
+/// The tab and the key answer on every page, and a hold is the menu of the row.
+#[test]
+fn menus_are_the_same_everywhere() {
+    let mut s = Stage::new();
+    s.open(Id::Settings, 0);
+    let before = *s.frame();
+    s.keys(&[Key::Menu]);
+    assert!(*s.frame() != before, "a page without a menu says so");
+    // Back closes the menu and not the page.
+    for (id, arg) in [
+        (Id::Recorder, 0),
+        (Id::Trash, 0),
+        (Id::Tasks, 0),
+        (Id::Notes, 0),
+        (Id::Contacts, 0),
+        (Id::Hosts, 0),
+        (Id::Reference, 0),
+        (Id::Contents, 0),
+        (Id::Projects, 0),
+    ] {
+        s.open(id, arg);
+        s.hold(100, 110);
+        s.keys(&[Key::Backspace]);
+        assert_eq!(s.shell.screen(), id);
+        s.keys(&[Key::Backspace]);
+        assert_ne!(s.shell.screen(), id, "nothing else was open");
+    }
 }

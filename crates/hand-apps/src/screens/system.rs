@@ -142,7 +142,7 @@ impl Screen for PowerMenu {
 const ZONE: usize = 1;
 const REGION: usize = 2;
 const NAME: usize = 3;
-const PIN: usize = 4;
+pub(super) const PIN: usize = 4;
 
 /// Five steps, all of which can be skipped but the radio region: without it
 /// LoRa stays silent.
@@ -269,7 +269,7 @@ impl Screen for Setup {
         } else if next || skip {
             if self.step == PIN {
                 if next && self.pin.len() >= 4 {
-                    return Nav::Replace(Id::Recovery, 0);
+                    return Nav::Replace(Id::Recovery, super::pin::FIRST);
                 }
                 return Nav::Replace(Id::Launcher, 0);
             }

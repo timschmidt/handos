@@ -7,7 +7,7 @@ use crate::image::{Image, icons};
 use crate::keys::{Key, Mode, Press};
 use crate::tokens::{layout, motion};
 use crate::touch::{Dir, Gesture};
-use crate::ui::{Response, Ui};
+use crate::ui::{Request, Response, Ui};
 use crate::{Canvas, Ink};
 
 /// One row's content. Text that does not fit ends in "…".
@@ -301,6 +301,9 @@ impl Ui<'_> {
             }
             Some(Gesture::Hold(p)) => {
                 event = hit(p.y).map(ListEvent::Hold);
+                if event.is_some() {
+                    self.request(Request::RowMenu);
+                }
                 self.take();
             }
             // Sideways movement is for whoever holds the list.

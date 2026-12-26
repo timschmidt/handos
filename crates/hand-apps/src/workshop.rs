@@ -106,6 +106,8 @@ pub struct Workshop<'m> {
     /// For the page that is open in the reference, and for looking up help.
     pub memory: hand_reference::Memory,
     pub found: Found,
+    /// What was looked for in the reference, for the way back to it.
+    pub asked: Str<48>,
     help: Str<120>,
     help_for: Option<usize>,
 }
@@ -206,6 +208,7 @@ impl<'m> Workshop<'m> {
             table: Table { all: room.entries, known: 0, words: room.words },
             flaws: [Flaw::default(); FLAWS],
             flaw_count: 0,
+            asked: Str::new(),
             items: [Item::NONE; ITEMS],
             outline: Outline::new(),
             memory: hand_reference::Memory::new(),

@@ -33,7 +33,7 @@ const LEVEL_MS: u32 = 200;
 const SPLIT_MS: u64 = 6 * 3_600_000;
 const MARKS: usize = MAX_CUES;
 /// What follows the name of a recording's file with its marks.
-const MARKS_FILE: &str = ".marks.txt";
+pub(crate) const MARKS_FILE: &str = ".marks.txt";
 
 /// What each choice of [`Pref::Recordings`](hand_apps::services::Pref) stands
 /// for.

@@ -269,6 +269,9 @@ pub trait Books {
     /// Marks the present page. False if there is no more room.
     fn add_bookmark(&mut self) -> bool;
     fn drop_bookmark(&mut self, i: usize);
+    /// The last one that was dropped is there again. False if its book is not
+    /// open any more.
+    fn restore_bookmark(&mut self) -> bool;
     fn go_to_bookmark(&mut self, i: usize);
     fn book_place(&self) -> BookPlace;
     /// Piece `i` of the lines of the present page.

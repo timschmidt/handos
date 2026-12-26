@@ -130,9 +130,6 @@ impl Screen for Vault {
                 }
             })
         };
-        if matches!(event, Some(ListEvent::Hold(_))) {
-            ui.request(hand_ui::Request::Menu);
-        }
         let open = matches!(event, Some(ListEvent::Open(_)));
         let id = self.id(cx);
         let mut nav = Nav::Stay;

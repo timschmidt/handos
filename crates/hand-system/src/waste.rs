@@ -5,13 +5,15 @@
 //! path and the time. The text is there before the move and goes after the
 //! thing, so whenever the power fails, the thing is either where it was or in
 //! here with its text. A text or a folder without a thing means nothing, and
-//! [`Bin::step`] clears it away.
+//! [`Bin::step`] clears it away. The marks of a recording wait beside it as
+//! `12.marks`.
 //!
 //! There is no list on the card that could be wrong: it is read anew from the
 //! folders for each card. What another device or a person put in there is
 //! shown if it looks like one of ours, and otherwise left alone.
 
 use crate::Work;
+use crate::dictaphone::MARKS_FILE;
 use crate::folder::{Path, below};
 use core::fmt::Write as _;
 use hand_apps::services::{DateTime, Day, Moment, Thrown, Waste, day_number};
@@ -138,6 +140,17 @@ fn note(n: u32) -> Short {
     text!("{FOLDER}/{n}.was")
 }
 
+/// The marks of a recording wait here for it.
+fn marks(n: u32) -> Short {
+    text!("{FOLDER}/{n}.marks")
+}
+
+/// Where they lie beside the recording.
+fn beside(recording: &str) -> Path {
+    let stem = recording.rsplit_once('.').map_or(recording, |p| p.0);
+    text!("{stem}{MARKS_FILE}")
+}
+
 /// What a thing is called in the list.
 pub(crate) fn kind(folder: &str, name: &str, is_folder: bool) -> Waste {
     let end = name.rsplit_once('.').map_or("", |p| p.1);
@@ -205,6 +218,16 @@ pub(crate) async fn place_for<D: BlockDevice>(
         *to = below(folder, &another(name, k)).ok_or(Error::NameTooLong)?;
     }
     Ok(())
+}
+
+/// Moves what belongs to a thing after it. Most things have nothing such, and
+/// if it cannot be moved it stays where it is.
+async fn follow<D: BlockDevice>(card: &mut Volume<'_, D>, from: &str, to: &str) -> Result<(), Error<D::Error>> {
+    match card.rename(from, to).await {
+        Ok(()) => card.flush().await,
+        Err(Error::Io(x)) => Err(Error::Io(x)),
+        Err(_) => Ok(()),
+    }
 }
 
 impl Bin {
@@ -436,7 +459,7 @@ impl Bin {
                     Err(_) => {}
                 }
             }
-        } else if let Some(n) = e.name().strip_suffix(".was").and_then(number) {
+        } else if let Some(n) = [".was", ".marks"].iter().find_map(|end| e.name().strip_suffix(end)).and_then(number) {
             self.raise(n);
             match card.exists(&home(n)).await {
                 Ok(false) => doomed = Some(n),
@@ -535,6 +558,12 @@ impl Bin {
         let folder = self.paths[0].rsplit_once('/').map_or("", |p| p.0);
         let is_folder = e.is_dir();
         let what = kind(folder, e.name(), is_folder);
+        if what == Waste::Recording {
+            // Only now: whenever the power fails, they lie with it or where
+            // they were.
+            self.paths[2] = beside(&self.paths[0]);
+            follow(card, &self.paths[2], &marks(n)).await?;
+        }
         self.insert(Item {
             n,
             name: e.name().into(),
@@ -611,6 +640,8 @@ impl Bin {
             folder.clear();
         }
         place_for(card, folder, e.name(), to).await?;
+        *folder = beside(to);
+        follow(card, &marks(n), folder).await?;
         card.rename(from, to).await?;
         match card.remove(&home(n)).await {
             Ok(()) => _ = card.remove(&note(n)).await,
@@ -633,9 +664,11 @@ impl Bin {
             Ok(_) | Err(Error::NotFound) => {}
             Err(e) => return Err(e),
         }
-        match card.remove(&note(n)).await {
-            Ok(()) | Err(Error::NotFound) => {}
-            Err(e) => return Err(e),
+        for file in [marks(n), note(n)] {
+            match card.remove(&file).await {
+                Ok(()) | Err(Error::NotFound) => {}
+                Err(e) => return Err(e),
+            }
         }
         card.flush().await?;
         self.take_out(n);

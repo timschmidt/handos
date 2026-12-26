@@ -74,6 +74,70 @@ fn the_power_may_fail_at_any_write() {
     }
 }
 
+/// The marks of a recording lie in a file beside it. They go with it and come
+/// back with it, under its new name if it gets one.
+#[test]
+fn the_marks_go_with_their_recording() {
+    let folder = hand_recorder::name::FOLDER;
+    let (sound, marks) = (format!("{folder}/Talk.wav"), format!("{folder}/Talk.marks.txt"));
+    let ((), d) = on(&card(KINDS[1]), None, async |v| {
+        v.create_dir(folder).await.unwrap();
+        put(v, &sound, &[1; 2000]).await;
+        put(v, &marks, b"0:07\n").await;
+    });
+    let disk = d.inner.freeze();
+    let first = owners(&state(&disk));
+    let throw = |disk: &SparseDisk, writes| {
+        with(disk, writes, at(TODAY), async |f, v| {
+            f.enter_folder(index_of(f, &folder[1..]));
+            settle(f, v, at(TODAY)).await;
+            f.trash_file(index_of(f, "Talk.wav")).unwrap();
+            settle(f, v, at(TODAY)).await;
+        })
+        .1
+    };
+    let back = |disk: &SparseDisk, writes| {
+        with(disk, writes, at(TODAY), async |f, v| {
+            if let Some(t) = f.trash().get(0) {
+                f.restore_file(t.id);
+            }
+            settle(f, v, at(TODAY)).await;
+        })
+        .1
+    };
+    let gone = throw(&disk, None);
+    let now = owners(&state(&gone.inner));
+    assert!(!now.contains_key(&sound) && !now.contains_key(&marks), "{:?}", now.keys());
+    let returned = back(&gone.inner, None);
+    assert_eq!(owners(&state(&returned.inner)), first);
+    for n in 0..gone.writes_done {
+        assert_eq!(owners(&state(&back(&throw(&disk, Some(n)).inner, None).inner)), first, "cut after {n}");
+    }
+    for n in 0..returned.writes_done {
+        let cut = back(&gone.inner, Some(n));
+        assert_eq!(owners(&state(&back(&cut.inner, None).inner)), first, "back, cut after {n}");
+    }
+
+    // Its place is taken, by one with marks of its own.
+    let ((), other) = on(&gone.inner, None, async |v| {
+        put(v, &sound, b"other").await;
+        put(v, &marks, b"0:01\n").await;
+    });
+    let now = state(&back(&other.inner, None).inner);
+    let there = |name: &str| now.get(&format!("{folder}/{name}")).cloned().flatten().unwrap_or_default();
+    assert_eq!((there("Talk.wav"), there("Talk.marks.txt")), (b"other".to_vec(), b"0:01\n".to_vec()));
+    assert_eq!((there("Talk (2).wav"), there("Talk (2).marks.txt")), (vec![1; 2000], b"0:07\n".to_vec()));
+
+    // Deleted for good, nothing is left of either.
+    let ((), d) = with(&gone.inner, None, at(TODAY), async |f, v| {
+        let id = f.trash().get(0).unwrap().id;
+        assert!(f.trash_mut().drop_for_good(id));
+        settle(f, v, at(TODAY)).await;
+    });
+    let left = state(&d.inner);
+    assert!(!left.keys().any(|k| k.starts_with("/.handos/trash/")), "{:?}", left.keys());
+}
+
 #[test]
 fn each_comes_back_by_its_own_id() {
     for kind in KINDS {

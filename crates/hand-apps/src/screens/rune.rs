@@ -70,6 +70,8 @@ mod command {
     pub const CONSOLE: u16 = 5;
     pub const SEND: u16 = 6;
     pub const DELETE: u16 = 7;
+    pub const NEW: u16 = 8;
+    pub const REFERENCE: u16 = 9;
 }
 
 #[derive(Default)]
@@ -124,8 +126,7 @@ impl Screen for Projects {
         });
         match event {
             Some(ListEvent::Open(_)) => nav = Nav::Go(Id::Code, self.at(cx)),
-            Some(ListEvent::Hold(_)) => ui.request(hand_ui::Request::Menu),
-            None => {}
+            Some(ListEvent::Hold(_)) | None => {}
         }
         if let Some(c) = ui.typed() {
             let name = |i| cx.sys.program(i).map_or(Str::new(), |p| p.name);
@@ -152,6 +153,8 @@ impl Screen for Projects {
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
         let s = cx.s;
         if self.at(cx) == 0 {
+            // Otherwise a menu has no room for what has a button already.
+            m.item(s.new, 'N', command::NEW).item(s.reference, 'L', command::REFERENCE);
             return;
         }
         m.item(s.run, 'R', command::RUN)
@@ -176,6 +179,8 @@ impl Screen for Projects {
                 Some(_) => self.list.select(0),
                 None => cx.toast(cx.s.store_full),
             },
+            Message::Command(command::NEW) => return Nav::Go(Id::NewProject, 0),
+            Message::Command(command::REFERENCE) => return Nav::Go(Id::Reference, 0),
             Message::Command(command::RENAME) => return Nav::Go(Id::RenameProject, id),
             Message::Command(command::VERSIONS) => return Nav::Go(Id::Versions, id),
             Message::Command(command::ADD) => return Nav::Go(Id::AddApp, id),
@@ -357,8 +362,12 @@ pub struct Versions {
 
 impl Versions {
     fn line(cx: &Cx<'_>, today: i32, (at, lines): (Moment, u32)) -> (Str<24>, Str<24>) {
-        let when =
-            if at.is_known() { text!("{} {}", cx.when(today, at), cx.clock(at.minute)) } else { cx.s.no_date.into() };
+        let when = match () {
+            () if !at.is_known() => cx.s.no_date.into(),
+            // That is a time already.
+            () if at.day == today => cx.when(today, at).as_str().into(),
+            () => text!("{} {}", cx.when(today, at), cx.clock(at.minute)),
+        };
         (when, cx.s.count(lines as usize, cx.s.lines).as_str().into())
     }
 }

@@ -14,6 +14,7 @@ pub struct Media {
     pub book: usize,
     pub page: i32,
     bookmarks: [Option<i32>; 4],
+    dropped: Option<i32>,
     trashed: Option<usize>,
     take_gone: Option<usize>,
     pub collection: Collection,
@@ -97,6 +98,7 @@ impl Media {
             marks: [(130, "Gas bottle is new"), (224, "Key is with the warden")],
             book: 0,
             bookmarks: [None; 4],
+            dropped: None,
             page: 62,
             trashed: None,
             take_gone: None,
@@ -315,10 +317,14 @@ impl Books for Fake {
         let free = self.media.bookmarks.iter_mut().find(|b| b.is_none());
         free.map(|b| *b = Some(page)).is_some()
     }
+    fn restore_bookmark(&mut self) -> bool {
+        let Some(page) = self.media.dropped.take() else { return false };
+        self.media.bookmarks.iter_mut().find(|b| b.is_none()).is_some_and(|b| b.replace(page).is_none())
+    }
     fn drop_bookmark(&mut self, i: usize) {
         let mut all = self.media.bookmarks.iter_mut().filter(|b| b.is_some());
         if let Some(b) = all.nth(i) {
-            *b = None;
+            self.media.dropped = b.take();
         }
     }
     fn go_to_bookmark(&mut self, i: usize) {

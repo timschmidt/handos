@@ -3,7 +3,7 @@
 use super::Id;
 use super::parts::{choose, restore_list, save_list};
 use super::pictures::ASKED;
-use crate::screen::{Cx, Message, Nav, Resume, Screen};
+use crate::screen::{Cx, Gone, Message, Nav, Resume, Screen};
 use crate::services::{BookState, Listing};
 use hand_ui::font::{READ, READ_BOLD, SMALL, UI, UI_BOLD};
 use hand_ui::{
@@ -198,6 +198,28 @@ pub struct Contents {
     list: ListState,
 }
 
+impl Contents {
+    fn go(&self, cx: &mut Cx<'_>) -> Nav {
+        let to = self.list.sel();
+        if self.marks && cx.sys.bookmark(to).is_some() {
+            cx.sys.go_to_bookmark(to);
+        } else if !self.marks && to < cx.sys.chapters() {
+            cx.sys.go_to_chapter(to);
+        } else {
+            return Nav::Stay;
+        }
+        Nav::Back
+    }
+
+    fn delete(&self, cx: &mut Cx<'_>) {
+        let i = self.list.sel();
+        if cx.sys.bookmark(i).is_some() {
+            cx.sys.drop_bookmark(i);
+            cx.toast_undo(cx.s.bookmark_gone, Gone::Bookmark);
+        }
+    }
+}
+
 impl Screen for Contents {
     fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
         self.marks = arg != 0;
@@ -230,29 +252,29 @@ impl Screen for Contents {
         }
         let mut bar = ui.bar();
         let go = bar.left(s.open) || matches!(event, Some(ListEvent::Open(_)));
-        if marks && bar.left(Button::only(&icons::TRASH)) && count > 0 {
-            cx.sys.drop_bookmark(self.list.sel());
-            cx.toast(s.bookmark_gone);
+        if marks && bar.left(Button::only(&icons::TRASH)) {
+            self.delete(cx);
         }
         let tabs = [s.contents, s.bookmarks];
         if bar.pop(tabs[usize::from(marks)]) {
             choose(cx, 0, tabs, Some(marks.into()));
         }
-        if !go || count == 0 {
-            return Nav::Stay;
-        }
-        let to = self.list.sel();
-        if marks {
-            cx.sys.go_to_bookmark(to)
-        } else {
-            cx.sys.go_to_chapter(to)
-        }
-        Nav::Back
+        if go { self.go(cx) } else { Nav::Stay }
     }
 
-    fn message(&mut self, _: &mut Cx<'_>, m: Message) -> Nav {
-        if let Message::Chosen(tab) = m {
-            (self.marks, self.list) = (tab != 0, ListState::new());
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        m.item(cx.s.open, 'O', 0);
+        if self.marks && cx.sys.bookmark(self.list.sel()).is_some() {
+            m.group().item(cx.s.delete, 'T', 1);
+        }
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        match m {
+            Message::Chosen(tab) => (self.marks, self.list) = (tab != 0, ListState::new()),
+            Message::Command(0) => return self.go(cx),
+            Message::Command(_) => self.delete(cx),
+            _ => {}
         }
         Nav::Stay
     }

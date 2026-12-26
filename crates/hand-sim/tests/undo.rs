@@ -3,9 +3,12 @@
 
 use hand_apps::Id;
 use hand_apps::services::*;
+use hand_pim::record::Kind;
+use hand_pim::store::{Class, Env};
 use hand_sim::card::Card;
 use hand_sim::machine::{Disk, Real, Sim, start};
 use hand_sim::script;
+use hand_system::finish;
 use hand_ui::{Key, Str, Switch};
 
 fn boot() -> Sim<Real> {
@@ -253,4 +256,119 @@ fn a_code_that_is_none_is_kept_and_put_right() {
     play(&mut s, "wait 100; key down; key down; type 0; key home; wait 100");
     assert_eq!(part(&s, e.id, Piece::Otp), "0");
     assert!(s.stage.sys.code(e.id).is_some());
+}
+
+/// Nothing stays of what was opened with New and left as it was: not by Back,
+/// not by Home, not from below another page. What has a day only stays.
+#[test]
+fn an_empty_record_leaves_no_trace() {
+    let mut s = boot();
+    let all = there(&s);
+    let used = |s: &Sim<Real>| s.stage.sys.thrown();
+    for app in ["tasks", "notes", "contacts"] {
+        for way in ["key back", "key home", "type a; key back; wait 900; key back"] {
+            play(&mut s, &format!("open {app}; tap 30 303; wait 100; {way}; wait 100"));
+            assert_eq!((there(&s), used(&s)), (all, 0), "{app}: {way}");
+        }
+    }
+    let day = s.stage.sys.now().moment().day;
+    play(&mut s, "open calendar; tap 30 303; key back; wait 100");
+    assert_eq!(s.stage.sys.event(day, 0), None);
+
+    // The pages below go too, but nothing goes while the way back leads there.
+    play(&mut s, "open tasks; tap 30 303");
+    let id = s.stage.sys.task_row(0).unwrap().id;
+    s.stage.shell.go(&mut s.stage.sys, Id::PickDay, 0, s.stage.now);
+    assert!(s.stage.sys.task(id).is_some());
+    s.stage.shell.go(&mut s.stage.sys, Id::Notes, 0, s.stage.now);
+    s.stage.switch(Switch::Side);
+    s.wait(3000);
+    assert!(s.stage.sys.task(id).is_some());
+    s.stage.keys(&[Key::Char(' '), Key::Home]);
+    assert!(s.stage.sys.task(id).is_none());
+
+    play(&mut s, "open tasks; tap 30 303");
+    let id = s.stage.sys.task_row(0).unwrap().id;
+    let t = Task { due: Some(day), ..s.stage.sys.task(id).unwrap() };
+    s.stage.sys.set_task(id, &t);
+    s.stage.home();
+    assert_eq!(s.stage.sys.task(id), Some(t));
+}
+
+/// A task that repeats is not done but moves on, which must be seen, and Undo
+/// takes back the day too.
+#[test]
+fn a_ticked_task_that_repeats_comes_back_to_its_day() {
+    let mut s = boot();
+    let [id, ..] = fill(&mut s);
+    let day = s.stage.sys.now().moment().day;
+    let was = Task { due: Some(day), repeat: Repeat::Weekly, remind: Some(540), ..s.stage.sys.task(id).unwrap() };
+    s.stage.sys.set_task(id, &was);
+    s.stage.open(Id::Tasks, 0);
+    s.stage.keys(&[Key::Char(' ')]);
+    s.wait(200);
+    let now = s.stage.sys.task(id).unwrap();
+    assert_eq!((now.done, now.due), (false, Some(day + 7)));
+    undo(&mut s);
+    assert_eq!(s.stage.sys.task(id), Some(was));
+}
+
+/// A tap on the reminder used to remove it.
+#[test]
+fn a_reminder_is_changed_or_removed_by_choice() {
+    let mut s = boot();
+    let [id, ..] = fill(&mut s);
+    let day = s.stage.sys.now().moment().day;
+    let was = Task { due: Some(day), remind: Some(540), ..s.stage.sys.task(id).unwrap() };
+    s.stage.sys.set_task(id, &was);
+    s.stage.open(Id::TaskEdit, id);
+    s.stage.tap(90, 162);
+    s.stage.keys(&[Key::Backspace]);
+    assert_eq!(s.stage.sys.task(id), Some(was));
+    s.stage.tap(90, 162);
+    s.stage.keys(&[Key::Down, Key::Enter]);
+    assert_eq!((s.stage.shell.sheet(), s.stage.sys.task(id)), (Some(Id::PickTime), Some(was)));
+    s.stage.tap(118, 186);
+    s.stage.tap(90, 162);
+    s.stage.keys(&[Key::Enter]);
+    assert_eq!(s.stage.sys.task(id).unwrap().remind, None);
+}
+
+/// Nobody knows the time.
+struct Now;
+impl Env for Now {
+    fn now(&mut self) -> u32 {
+        0
+    }
+    fn random(&mut self, out: &mut [u8]) {
+        out.fill(4);
+    }
+}
+
+/// What a computer replaced lies sealed in the trash, though it was public. To
+/// restore it while the private notes are locked asks for the PIN first.
+#[test]
+fn an_old_version_comes_back_after_the_pin() {
+    let mut s = boot();
+    let [_, note, _] = fill(&mut s);
+    s.stage.sys.set_code("", LockStyle::Pin, "2468", false);
+    s.wait(3000);
+    {
+        let mut store = s.stage.sys.organiser.store();
+        let mut buf = [0; 4096];
+        let old = finish(store.read(note, &mut buf)).unwrap().1.to_vec();
+        let new = [&old[..], b" and more"].concat();
+        finish(store.replace(note, Class::new(Kind::NOTE), &new, true, 0, &mut Now)).unwrap();
+    }
+    s.stage.sys.close(Lock::Notes);
+    s.wait(300);
+    assert_eq!((s.stage.sys.notes(), s.stage.sys.thrown()), (1, 1));
+    s.stage.open(Id::Trash, 0);
+    s.stage.tap(30, 303);
+    assert_eq!((s.stage.shell.screen(), s.stage.sys.thrown()), (Id::Pin, 1));
+    s.stage.type_text("2468");
+    s.stage.keys(&[Key::Enter]);
+    s.wait(300);
+    assert_eq!((s.stage.shell.screen(), s.stage.sys.notes(), s.stage.sys.thrown()), (Id::Trash, 2, 0));
+    assert!((0..2).all(|i| !s.stage.sys.note(i).unwrap().private));
 }

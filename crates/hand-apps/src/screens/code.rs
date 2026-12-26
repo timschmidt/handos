@@ -363,7 +363,9 @@ impl Screen for Code {
         if !cx.sys.edit_program(id) {
             cx.toast(cx.s.no_desk);
         }
-        let refused = cx.sys.progress() == (id, RunState::Refused);
+        // A version that was brought back has not the errors of the text that
+        // ran last.
+        let refused = cx.sys.progress() == (id, RunState::Refused) && matches!(p.standing, Standing::Wrong(_));
         if refused && with(cx, |w| w.flaws().is_empty()) == Some(true) {
             take_flaws(cx);
         }

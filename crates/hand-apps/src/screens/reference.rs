@@ -4,13 +4,13 @@
 
 use super::Id;
 use super::parts::{restore_list, save_list};
-use crate::screen::{Cx, Nav, Resume, Screen};
+use crate::screen::{Cx, Message, Nav, Resume, Screen};
 use core::fmt::Write;
 use hand_reference::{Entry, Id as Page, Kind, LineKind, Measure, Reference as Book, Style};
 use hand_ui::font::{Font, HEAD, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
-    Button, CONTENT, Edit, Gesture, Ink, Key, ListEvent, ListState, Mode, Point, Rect, Row, Str, TEXT_ROOM, Ui,
+    Button, CONTENT, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Mode, Point, Rect, Row, Str, TEXT_ROOM, Ui,
     draw_row, draw_scrollbar, icons, text,
 };
 
@@ -68,7 +68,27 @@ pub struct Reference {
 impl Reference {
     fn search(&mut self, cx: &mut Cx<'_>) {
         self.list = ListState::default();
-        cx.sys.workshop(&mut |w| w.book().search(&self.what, &mut w.found));
+        cx.sys.workshop(&mut |w| {
+            w.asked = self.what;
+            w.book().search(&self.what, &mut w.found);
+        });
+    }
+
+    /// Opens the row in focus, if there is one.
+    fn go(&self, cx: &mut Cx<'_>) -> Nav {
+        let (i, book) = (self.list.sel(), cx.sys.reference());
+        if self.what.trim().is_empty() {
+            return listed(book, self.tab).nth(i).map_or(Nav::Stay, |e| open(&e));
+        }
+        let mut hit = None;
+        cx.sys.workshop(&mut |w| hit = w.found.iter().nth(i));
+        hit.and_then(|p| book.entry(p)).map_or(Nav::Stay, |e| open(&e))
+    }
+
+    fn look_for(&mut self, cx: &mut Cx<'_>, what: Str<48>) {
+        self.what = what;
+        self.edit = Edit::at_end(&self.what);
+        self.search(cx);
     }
 }
 
@@ -124,24 +144,37 @@ impl Screen for Reference {
         let mut bar = ui.bar();
         let go = bar.left(Button::new(s.open).enter());
         if bar.right(s.examples) {
-            self.what = s.example_word.into();
-            self.edit = Edit::at_end(&self.what);
-            self.search(cx);
+            self.look_for(cx, s.example_word.into());
             return Nav::Stay;
         }
-        if (go || matches!(event, Some(ListEvent::Open(_))))
-            && let Some(e) = entry(self.list.sel())
-        {
-            return open(&e);
+        if go || matches!(event, Some(ListEvent::Open(_))) { self.go(cx) } else { Nav::Stay }
+    }
+
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        if !cx.sys.reference().is_empty() {
+            m.item(cx.s.open, 'O', 0).item(cx.s.examples, 'E', 1);
+        }
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        match m {
+            Message::Command(0) => return self.go(cx),
+            Message::Command(_) => self.look_for(cx, cx.s.example_word.into()),
+            _ => {}
         }
         Nav::Stay
     }
 
     fn save(&self) -> Resume {
-        save_list(&self.list, self.tab as u32, 0)
+        save_list(&self.list, self.tab as u32, (!self.what.is_empty()).into())
     }
 
-    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+    fn restore(&mut self, cx: &mut Cx<'_>, r: &Resume) {
+        if r.0[3] != 0 {
+            let mut what = Str::new();
+            cx.sys.workshop(&mut |w| what = w.asked);
+            self.look_for(cx, what);
+        }
         (self.tab, self.list) = (r.0[2] as usize, restore_list(r));
     }
 }

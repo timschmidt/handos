@@ -6,8 +6,8 @@ use crate::services::{Feature, Flag, Network, Radio, System};
 use hand_ui::font::{SMALL, SMALL_BOLD};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
-    Button, CONTENT, Dialog, Edit, Ink, Key, ListEvent, ListState, Menu, Rect, Request, Row, Str, Ui, draw_progress,
-    draw_row, icons, signal_bars, text,
+    Button, CONTENT, Dialog, Edit, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_progress, draw_row,
+    icons, signal_bars, text,
 };
 
 /// Where the region is chosen: `Strings::pages` has it under the language.
@@ -168,9 +168,6 @@ impl Screen for Wifi {
                 return Nav::Go(Id::WifiJoin, i as u32);
             }
             cx.sys.join(i, "");
-        }
-        if matches!(opened, Some(ListEvent::Hold(_))) {
-            ui.request(Request::Menu);
         }
         Nav::Stay
     }

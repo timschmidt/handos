@@ -1,7 +1,7 @@
 //! What the screen reader says while somebody uses the device.
 
 use hand_apps::scenes::Stage;
-use hand_apps::services::{Computers as _, Device, Flag, Pairing, SecretKind, Vault as _};
+use hand_apps::services::{Computers as _, Device, Flag, Pairing, Programs as _, SecretKind, Vault as _};
 use hand_apps::strings::EN;
 use hand_apps::{Id, Narrator, Notice};
 use hand_ui::{Key, Panel, Surface, Switch, Told, WORDS};
@@ -244,4 +244,22 @@ fn news_of_the_vault_name_nothing() {
     assert!(!typed.contains("JBSW"), "{typed}");
     let wrong = l.keys(&[Key::Enter]);
     assert!(wrong.contains("One of its letters") && !wrong.contains("“"), "{wrong}");
+}
+
+/// The time of a version of today stood there twice.
+#[test]
+fn a_version_says_its_time_once() {
+    let mut l = Listener::new();
+    let mut seen = 0;
+    for i in 0..l.s.sys.programs() {
+        let id = l.s.sys.program(i).unwrap().id;
+        let heard = l.open(Id::Versions, id);
+        println!("{heard}");
+        for part in heard.split(" | ") {
+            let times = part.split(' ').filter(|w| w.len() == 5 && w.as_bytes()[2] == b':').count();
+            assert!(times <= 1, "{part}");
+            seen += times;
+        }
+    }
+    assert!(seen > 0);
 }

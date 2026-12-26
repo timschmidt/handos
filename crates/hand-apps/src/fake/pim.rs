@@ -86,6 +86,9 @@ pub struct Pim {
     names: [[Str<24>; CATEGORIES]; 4],
     shown: [Option<u8>; 4],
     show_done: bool,
+    /// Something in the trash that comes back only while the private notes are
+    /// open.
+    pub sealed: Option<u32>,
 }
 
 /// Day in December, from, to, title, place, notes, repeat.
@@ -168,6 +171,7 @@ impl Pim {
             names: FIRST.map(|n| core::array::from_fn(|i| n.get(i).copied().unwrap_or("").into())),
             shown: [None; 4],
             show_done: true,
+            sealed: None,
         };
         for (slot, (day, from, to, title, place, notes, repeat)) in p.events.iter_mut().zip(STORY) {
             let alarms = (title == "Lunch with Priya").then_some(15).into_iter().collect();
@@ -286,7 +290,10 @@ impl Records for Fake {
                 free(&mut p.events, EventRecord { times, category, ..EventRecord::default() })
             }
             Record::Contact => free(&mut p.contacts, ContactRecord::default()),
-            Record::Task => free(&mut p.tasks, TaskRecord::default()),
+            Record::Task => {
+                let category = p.shown[Record::Task as usize];
+                free(&mut p.tasks, TaskRecord { task: Task { category, ..Task::default() }, ..TaskRecord::default() })
+            }
             Record::Note => self.add_note(),
         }
     }
@@ -296,11 +303,19 @@ impl Records for Fake {
             _ => self.pim.set_trashed(what, id, Some(self.now.moment())),
         }
     }
-    fn restore(&mut self, what: Record, id: u32) {
+    fn restore(&mut self, what: Record, id: u32) -> bool {
+        if self.pim.sealed == Some(id) && !self.is_open(Lock::Notes) {
+            return false;
+        }
         match what {
             Record::Note => self.restore_note(id),
             _ => self.pim.set_trashed(what, id, None),
         }
+        true
+    }
+    /// Only the real store has too few places for them.
+    fn drop_blank(&mut self, _: u32) -> bool {
+        false
     }
     fn text(&mut self, f: Field, id: u32) -> Option<&mut dyn TextBuf> {
         let p = &mut self.pim;
@@ -415,8 +430,7 @@ impl Trash for Fake {
             Waste::Program => return self.restore_program(id),
             _ => return self.restore_file(id),
         };
-        self.restore(what, id);
-        true
+        self.restore(what, id)
     }
     fn drop_thrown(&mut self, what: Waste, id: u32) {
         match what {

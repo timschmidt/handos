@@ -1,6 +1,6 @@
 //! What a screen is, and how screens follow each other.
 
-use crate::services::{Day, Feature, Moment, Pref, Record, System, Waste, day_number};
+use crate::services::{Day, Feature, Lock, Moment, Pref, Record, System, Task, Waste, day_number};
 use crate::strings::{Strings, figures, time};
 use hand_ui::{Image, Menu, Rect, Str, Switch, TextTools, Ui, text};
 
@@ -115,6 +115,16 @@ pub enum Gone {
     /// Something on the card.
     File(u32),
     Secret(u32),
+    /// The last bookmark, as long as its book is open.
+    Bookmark,
+    /// Chosen in the list of the trash.
+    Thrown(Waste, u32),
+    /// Not gone but ticked: a task, and when it was due.
+    Tick {
+        id: u32,
+        due: Option<Day>,
+        remind: Option<u16>,
+    },
     // Of these only the last one can come back, and each has its own toast.
     Host,
     Wake,
@@ -122,14 +132,41 @@ pub enum Gone {
 }
 
 impl Gone {
+    /// It may be behind the PIN of the private notes.
+    fn is_record(self) -> bool {
+        match self {
+            Self::Record(..) => true,
+            Self::Thrown(what, _) => what != Waste::Program && !what.is_on_card(),
+            _ => false,
+        }
+    }
+
+    /// Why it did not come back, in words; `None` if the PIN may help.
+    pub(crate) fn why_not(self, sys: &dyn System, s: &'static Strings) -> Option<&'static str> {
+        match self {
+            Self::Program(_) | Self::Thrown(Waste::Program, _) => Some(s.too_many_programs),
+            Self::Bookmark => Some(s.book_closed),
+            _ if !self.is_record() => Some(s.card_busy),
+            _ if sys.is_open(Lock::Notes) => Some(s.stays_in_trash),
+            _ => None,
+        }
+    }
+
     /// False if it cannot come back now.
     pub(crate) fn bring_back(self, sys: &mut dyn System) -> bool {
         match self {
-            Self::Record(what, id) => sys.restore(what, id),
+            Self::Record(what, id) => return sys.restore(what, id),
+            Self::Thrown(what, id) => return sys.bring_back(what, id),
+            Self::Bookmark => return sys.restore_bookmark(),
             Self::Category(what, i, name) => _ = sys.name_category(what, i, &name),
             Self::Program(id) => return sys.bring_back(Waste::Program, id),
             Self::File(id) => return sys.restore_file(id),
             Self::Secret(id) => sys.restore_secret(id),
+            Self::Tick { id, due, remind } => {
+                if let Some(t) = sys.task(id) {
+                    sys.set_task(id, &Task { done: false, due, remind, ..t });
+                }
+            }
             Self::Host => sys.restore_host(),
             Self::Wake => sys.restore_wake(),
             Self::City => sys.restore_city(),
@@ -154,6 +191,7 @@ pub struct Question {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Wishes {
     pub toast: Option<(Str<96>, Option<Gone>)>,
+    pub back: Option<Gone>,
     pub question: Option<Question>,
     /// What the screen reader says of either of them instead.
     pub said: Option<&'static str>,
@@ -194,6 +232,12 @@ impl Cx<'_> {
     /// The same with Undo, which brings `gone` back.
     pub fn toast_undo(&mut self, s: &str, gone: Gone) {
         self.wishes.toast = Some((s.into(), Some(gone)));
+    }
+
+    /// Takes something out of the trash, after the PIN if it needs one, and
+    /// says how that went.
+    pub fn bring_back(&mut self, what: Waste, id: u32) {
+        self.wishes.back = Some(Gone::Thrown(what, id));
     }
 
     /// The same for something on the card, by its id in the trash. Without one
@@ -423,6 +467,12 @@ impl Stack {
                 self.len += 1;
             }
         }
+    }
+
+    /// Whether the way back leads there.
+    #[must_use]
+    pub fn has(&self, id: crate::Id, arg: u32) -> bool {
+        self.entries[..self.len].iter().flatten().any(|e| (e.id, e.arg) == (id, arg))
     }
 
     pub fn clear(&mut self) {

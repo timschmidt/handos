@@ -148,6 +148,8 @@ pub struct Shell {
     sheet: Option<Layer>,
     over: Option<Over>,
     toast: Option<Toast>,
+    /// It comes back once the private notes are open.
+    behind_pin: Option<Gone>,
     banner: Option<News>,
     /// News that came while something was open; the last one is shown when
     /// it closes.
@@ -207,6 +209,7 @@ impl Shell {
             sheet: None,
             over: None,
             toast: None,
+            behind_pin: None,
             banner: None,
             held_banner: None,
             keyboard: Keyboard::new(),
@@ -742,13 +745,24 @@ impl Shell {
     }
 
     fn undo(&mut self, sys: &mut dyn System, now: u64) {
-        let Some(gone) = self.toast.take().and_then(|t| t.undo) else { return };
+        if let Some(gone) = self.toast.take().and_then(|t| t.undo) {
+            self.bring_back(sys, gone, now);
+        }
+    }
+
+    /// Never without a word: what stays where it is says why, or asks for the
+    /// PIN and comes back after it.
+    fn bring_back(&mut self, sys: &mut dyn System, gone: Gone, now: u64) {
         if gone.bring_back(sys) {
+            if let Gone::Thrown(what, _) = gone {
+                self.show_toast(self.strings.brought_back[what as usize], None, now);
+            }
             self.message(sys, Message::Notice(Notice::Changed), now);
-        } else {
-            let full = matches!(gone, Gone::Program(_));
-            let why = if full { self.strings.too_many_programs } else { self.strings.card_busy };
+        } else if let Some(why) = gone.why_not(sys, self.strings) {
             self.show_toast(why, None, now);
+        } else {
+            self.go(sys, Id::Pin, what::NOTES, now);
+            self.behind_pin = Some(gone);
         }
     }
 
@@ -802,6 +816,7 @@ impl Shell {
         match done.request {
             Some(Request::Back) => self.back(sys, now),
             Some(Request::Menu) => self.open_menu(sys, now),
+            Some(Request::RowMenu) => _ = self.show_menu(sys, now),
             Some(Request::QuickPanel) => self.toggle_panel(sys, now),
             Some(Request::Switcher) => {
                 self.remember(sys, now);
@@ -827,6 +842,9 @@ impl Shell {
         if let Some((text, undo)) = w.toast {
             self.show_toast(&text, undo, now);
             self.toast.iter_mut().for_each(|t| t.said = w.said);
+        }
+        if let Some(gone) = w.back {
+            self.bring_back(sys, gone, now);
         }
         if let Some(q) = w.question {
             self.open_over(Modal::Question(q, w.said), now);
@@ -904,11 +922,21 @@ impl Shell {
         m
     }
 
+    /// The tab and the key look the same on every page, so that they answer
+    /// where there is nothing to choose too.
     fn open_menu(&mut self, sys: &mut dyn System, now: u64) {
+        if !self.show_menu(sys, now) && !self.active().screen.get().is_alone() {
+            self.show_toast(self.strings.no_menu, None, now);
+        }
+    }
+
+    fn show_menu(&mut self, sys: &mut dyn System, now: u64) -> bool {
         let m = self.menu(sys, now);
-        if !m.is_empty() {
+        let any = !m.is_empty();
+        if any {
             self.open_over(Modal::Menu(m), now);
         }
+        any
     }
 
     fn toggle_panel(&mut self, sys: &mut dyn System, now: u64) {
@@ -1081,7 +1109,14 @@ impl Shell {
             return;
         }
         if let Some(e) = self.stack.pop() {
+            let waits = self.behind_pin.take();
             self.enter(sys, e.id, e.arg, Some(e.resume), now);
+            // Back from the page of the recovery code is still the PIN.
+            if self.top.id == Id::Pin {
+                self.behind_pin = waits;
+            } else if let Some(gone) = waits.filter(|_| sys.is_open(Lock::Notes)) {
+                self.bring_back(sys, gone, now);
+            }
         } else if self.top.id != Id::Launcher {
             self.enter(sys, Id::Launcher, 0, None, now);
         }
@@ -1098,7 +1133,9 @@ impl Shell {
         if self.is_barred(sys, Id::Launcher, 0) {
             return self.stay_locked(sys, now);
         }
-        self.stack.clear();
+        while let Some(e) = self.stack.pop() {
+            drop_blank(sys, e.id, e.arg);
+        }
         self.sheet = None;
         self.enter(sys, Id::Launcher, 0, None, now);
     }
@@ -1111,7 +1148,17 @@ impl Shell {
         };
         let by_touch = self.top.ui.by_touch();
         self.leave(sys, now);
+        let old = (self.top.id, self.top.arg);
+        if old != (id, arg) && !self.stack.has(old.0, old.1) && drop_blank(sys, old.0, old.1) {
+            // The switcher leads to the list then.
+            let up = launcher::app_of(old.0, old.1).and_then(launcher::screen).unwrap_or((Id::Launcher, 0));
+            self.top =
+                Layer { screen: AppScreen::create(up.0), ui: UiState::new(by_touch), id: up.0, arg: up.1, opened: now };
+        }
         self.remember(sys, now);
+        if !matches!(id, Id::Pin | Id::Recover) {
+            self.behind_pin = None;
+        }
         if id == Id::Lock {
             self.close_all();
             (self.toast, self.lock_ms) = (None, None);
@@ -1261,6 +1308,12 @@ fn event<'a>(st: &'a mut UiState, status: &'a Status, input: Input, now: u64, tu
 }
 
 /// Draws on the surface as it is, or turned.
+/// Nothing was entered into what this screen was opened for with New: then
+/// nothing stays of it. Whether that was so.
+fn drop_blank(sys: &mut dyn System, id: Id, arg: u32) -> bool {
+    matches!(id, Id::EventEdit | Id::ContactEdit | Id::TaskEdit | Id::NoteEdit) && sys.drop_blank(arg)
+}
+
 fn on_side(surface: &mut dyn Surface, turned: bool, draw: impl FnOnce(&mut dyn Surface)) {
     if turned { draw(&mut Sideways::new(surface)) } else { draw(surface) }
 }

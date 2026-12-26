@@ -537,19 +537,34 @@ impl Screen for LockSetup {
     }
 }
 
-/// Shows the new recovery code once. Argument: 1 asks for the present code
-/// and makes one first; 0 if it is on its way.
+/// Argument of [`Id::Recovery`] for the first PIN, which does not count before
+/// its recovery code: the page stays until the owner has it on paper, or goes
+/// back to set none.
+pub(super) const FIRST: u32 = 2;
+
+/// Shows the new recovery code. It counts once the owner has typed the end of
+/// it. Argument: 1 asks for the present code and makes one first; 0 if it is
+/// on its way; or [`FIRST`].
 #[derive(Default)]
 pub struct Recovery {
+    first: bool,
     ask: bool,
     typed: Typed,
     proof: Str<8>,
     edit: Edit,
 }
 
+impl Recovery {
+    /// Back to where the first PIN is typed, or left out.
+    fn again(cx: &mut Cx<'_>) -> Nav {
+        cx.sys.forget_recovery();
+        Nav::Replace(Id::Setup, super::system::PIN as u32)
+    }
+}
+
 impl Screen for Recovery {
     fn open(&mut self, _: &mut Cx<'_>, arg: u32) {
-        self.ask = arg == 1;
+        (self.ask, self.first) = (arg == 1, arg == FIRST);
     }
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
@@ -571,10 +586,17 @@ impl Screen for Recovery {
             ui.refocus();
             return Nav::Stay;
         }
-        ui.title_back(s.recovery_word);
+        if self.first {
+            ui.title(s.recovery_word);
+        } else {
+            ui.title_back(s.recovery_word);
+        }
         if code.is_empty() {
-            let word = if check == Check::Busy { s.one_moment } else { s.no_recovery };
-            ui.c.text_centre(120, 140, word, &UI, Ink::Black);
+            let busy = check == Check::Busy;
+            ui.c.text_centre(120, 140, if busy { s.one_moment } else { s.no_recovery }, &UI, Ink::Black);
+            if self.first && !busy && ui.bar().left(Button::new(s.back).enter()) {
+                return Self::again(cx);
+            }
             return Nav::Stay;
         }
         let y = ui.c.paragraph(8, CONTENT.y + 10, 224, 16, s.recovery_write, &UI, Ink::Black);
@@ -590,11 +612,21 @@ impl Screen for Recovery {
         let right = end.eq_ignore_ascii_case(self.proof.trim());
         code.wipe();
         let mut bar = ui.bar();
-        let done = bar.right(Button::new(s.done).enter());
-        if done && !right {
-            cx.toast(s.other_key);
+        if self.first && bar.left(s.back) {
+            return Self::again(cx);
         }
-        if done && right { Nav::Back } else { Nav::Stay }
+        let done = bar.right(Button::new(s.done).enter());
+        if !done {
+            return Nav::Stay;
+        }
+        if !right {
+            cx.toast(s.other_key);
+        } else if !cx.sys.confirm_recovery() {
+            cx.toast(s.store_bad);
+        } else {
+            return if self.first { Nav::Replace(Id::Launcher, 0) } else { Nav::Back };
+        }
+        Nav::Stay
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
@@ -604,8 +636,19 @@ impl Screen for Recovery {
         Nav::Stay
     }
 
+    fn is_alone(&self) -> bool {
+        self.first
+    }
+
     fn leave(&mut self, cx: &mut Cx<'_>) {
+        // After an alarm, or a rest, the first one is shown again.
+        if self.first {
+            return;
+        }
         cx.sys.end_check();
+        if !cx.sys.recovery().is_empty() {
+            cx.toast(cx.s.recovery_dropped);
+        }
         cx.sys.forget_recovery();
     }
 }

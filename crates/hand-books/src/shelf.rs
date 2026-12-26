@@ -110,6 +110,8 @@ pub enum Req {
     Chapter(bool),
     /// Bookmark this line (the first shown).
     AddBookmark(Mark),
+    /// The same for one that was deleted, with the words that it had.
+    RestoreBookmark(Bookmark),
     /// Delete bookmark `n`.
     DeleteBookmark(u8),
     /// Go to bookmark `n`.
@@ -981,6 +983,7 @@ impl Shelf {
                     b.dirty = true;
                 }
             }
+            Req::RestoreBookmark(b_mark) => b.dirty |= b.state.add(b_mark),
             Req::DeleteBookmark(i) => {
                 b.state.remove(usize::from(i));
                 b.dirty = true;
