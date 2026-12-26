@@ -179,7 +179,7 @@ pub async fn restore<S: Read + Write>(
         all.push((r, over));
         if !is_category(r.id) {
             let what = match there {
-                Some(t) if t.class.private && !r.class.private => What::OpenThere,
+                _ if !r.class.private && w.is_closed(r.id) => What::OpenThere,
                 Some(_) => What::ChangedThere,
                 None => What::NewThere,
             };
@@ -193,7 +193,7 @@ pub async fn restore<S: Read + Write>(
         report.backup = Some(make(place, &w, started.zone, &files, private, now)?);
         let mut c = Changes::default();
         for (r, _) in &all {
-            count_one(&mut c, r, w.records.get(&r.id));
+            count_one(&mut c, r, &w);
         }
         c.room = room(all.iter().map(|(r, _)| (*r, w.records.get(&r.id))));
         c.old = room_for_old(all.iter().map(|(r, over)| (*r, w.records.get(&r.id), *over)));

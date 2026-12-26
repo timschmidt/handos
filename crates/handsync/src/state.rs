@@ -9,7 +9,7 @@ use hand_pim::store::Class;
 use hand_pim::wire::{In, Out};
 use hand_pim::zone::ZoneRule;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -24,11 +24,70 @@ pub struct Key {
     pub day: Option<i32>,
 }
 
+/// Makes names and digests of private entries into something that nobody can
+/// read, and that still can be compared. Lies in the state too, so whoever has
+/// that file can try out what they guess; without a guess there is nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Salt([u8; 16]);
+
+/// In front of names that were made unreadable. No file and no entry has one
+/// like that.
+const SEALED: char = '\u{1}';
+
+impl Salt {
+    fn mix(self, what: &[u8]) -> [u8; 32] {
+        Sha256::new_with_prefix(self.0).chain_update(what).finalize().into()
+    }
+
+    /// What becomes of a digest.
+    pub fn number(self, n: u64) -> u64 {
+        let [a, ..] = *self.mix(&n.to_le_bytes()).as_chunks::<8>().0 else { return 0 };
+        u64::from_le_bytes(a)
+    }
+
+    pub fn name(self, name: &str) -> String {
+        let hex = self.mix(name.as_bytes())[..16].iter().map(|b| format!("{b:02x}")).collect::<String>();
+        format!("{SEALED}{hex}")
+    }
+
+    pub fn key(self, key: &Key) -> Key {
+        let day = key.day.map(|d| self.number(u64::from(d as u32)) as i32);
+        Key { kind: key.kind, uid: self.name(&key.uid), day }
+    }
+
+    /// Whether the version is a record with this digest.
+    pub fn is(self, v: &Version, digest: u64) -> bool {
+        v.digest == if v.is_whole() { digest } else { self.number(digest) }
+    }
+
+    /// Whether its entry in the folder had this digest.
+    pub fn saw(self, v: &Version, seen: u64) -> bool {
+        v.seen == if v.is_whole() { seen } else { self.number(seen) }
+    }
+
+    pub fn is_in(self, v: &Version, category: &str) -> bool {
+        if v.is_whole() { v.category == category } else { v.category == self.name(category) }
+    }
+
+    /// What is noted for an entry, by its key or by what became of that.
+    pub fn find<'a, T>(self, map: &'a HashMap<Key, T>, key: &Key) -> Option<&'a T> {
+        map.get(key).or_else(|| map.get(&self.key(key)))
+    }
+
+    fn seal(self, v: &mut Version) {
+        v.rec.content.zeroize();
+        (v.rec.content, v.rec.modified) = (Vec::new(), 0);
+        (v.digest, v.seen) = (self.number(v.digest), self.number(v.seen));
+        v.category = self.name(&v.category);
+    }
+}
+
 /// A record that was the same on both sides.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version {
     /// Without contents if it is private and the owner does not let private
-    /// ones go any more: see [`State::forget_private`].
+    /// ones go any more: see [`State::forget_private`]. What follows here can
+    /// be compared only by [`Salt`] then.
     pub rec: Rec,
     /// [`Rec::digest`] of the whole record.
     pub digest: u64,
@@ -57,6 +116,15 @@ pub struct Based {
     /// With the present pairing. Otherwise a record missing on one side says
     /// nothing: the device may be a new one.
     pub agreed: bool,
+    /// Its entry was missing in the folder at the last sync already.
+    pub gone: bool,
+}
+
+impl Based {
+    pub fn is_private(&self) -> bool {
+        let next = self.next.iter().map(|(Next::Up(v) | Next::Down(v))| v);
+        self.base.iter().chain(next).any(|v| v.rec.class.private)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -65,6 +133,7 @@ pub struct State {
     pub here: Option<ZoneRule>,
     /// The last number given to a new record.
     pub last: u32,
+    pub salt: Salt,
     pub records: BTreeMap<u32, Based>,
 }
 
@@ -187,7 +256,7 @@ fn load<T>(path: &Path, head: &str, read: impl FnOnce(&mut Get) -> Option<T>) ->
     read.map(Some).ok_or_else(damaged)
 }
 
-const STATE: &str = "handsync state 2\n";
+const STATE: &str = "handsync state 3\n";
 const PAIRING: &str = "handsync pairing 1\n";
 const BACKUP: &str = "HandOS backup 1\n";
 
@@ -204,17 +273,29 @@ impl Version {
 
 impl State {
     /// Take the contents out of everything private, and of what `hidden`
-    /// names: what is left is enough to see whether it has changed. If both
-    /// sides have, both versions are kept then. Returns whether there was any.
+    /// names, and make their names and digests unreadable: what is left is
+    /// enough to see whether it has changed. If both sides have, both versions
+    /// are kept then. Returns whether there was any.
     pub fn forget_private(&mut self, hidden: impl Fn(u32) -> bool) -> bool {
         let mut any = false;
         for (id, b) in &mut self.records {
             let next = b.next.iter_mut().map(|n| match n {
                 Next::Up(v) | Next::Down(v) => v,
             });
-            for v in b.base.iter_mut().chain(next).filter(|v| v.is_whole() && (v.rec.class.private || hidden(*id))) {
-                v.rec.content.zeroize();
-                v.rec.content = Vec::new();
+            let mut sealed = false;
+            for v in b.base.iter_mut().chain(next) {
+                if v.is_whole() && (v.rec.class.private || hidden(*id)) {
+                    self.salt.seal(v);
+                    any = true;
+                }
+                sealed |= !v.is_whole();
+            }
+            if sealed && !b.key.uid.starts_with(SEALED) {
+                b.key = self.salt.key(&b.key);
+                if b.key.kind == Kind::NOTE.0 {
+                    // The name of the file is its title.
+                    b.file = self.salt.name(&b.file);
+                }
                 any = true;
             }
         }
@@ -224,23 +305,29 @@ impl State {
     pub fn load(path: &Path) -> Result<Self, Trouble> {
         let state = load(path, STATE, |g| {
             let here = if g.byte()? != 0 { Some(g.zone()?) } else { None };
-            let mut s = State { here, last: g.number()?, records: BTreeMap::new() };
+            let (last, salt) = (g.number()?, Salt(g.take(16)?.try_into().ok()?));
+            let mut s = State { here, last, salt, records: BTreeMap::new() };
             for _ in 0..g.number()? {
                 let id = g.number()?;
                 let kind = g.byte()?;
                 let day = if g.byte()? != 0 { Some(g.number()? as i32) } else { None };
                 let key = Key { kind, uid: g.text()?, day };
-                let (file, agreed) = (g.text()?, g.byte()? != 0);
+                let (file, agreed, gone) = (g.text()?, g.byte()? != 0, g.byte()? != 0);
                 let base = if g.byte()? != 0 { Some(g.version()?) } else { None };
                 let mut next = Vec::new();
                 for _ in 0..g.byte()? {
                     next.push(if g.byte()? == 0 { Next::Up(g.version()?) } else { Next::Down(g.version()?) });
                 }
-                s.records.insert(id, Based { key, file, base, next, agreed });
+                s.records.insert(id, Based { key, file, base, next, agreed, gone });
             }
             Some(s)
         })?;
-        Ok(state.unwrap_or_default())
+        let mut state = state.unwrap_or_default();
+        if state.salt == Salt::default() {
+            let none = |e| Trouble::Other(format!("No random numbers from the system: {e}"));
+            getrandom::fill(&mut state.salt.0).map_err(none)?;
+        }
+        Ok(state)
     }
 
     /// After a new pairing: the device may be another one, or erased. What was
@@ -260,6 +347,7 @@ impl State {
             p.zone(z);
         }
         p.number(self.last);
+        p.0.extend(self.salt.0);
         p.number(self.records.len() as u32);
         for (id, b) in &self.records {
             p.number(*id);
@@ -269,7 +357,7 @@ impl State {
             }
             p.bytes(b.key.uid.as_bytes());
             p.bytes(b.file.as_bytes());
-            p.0.extend([u8::from(b.agreed), u8::from(b.base.is_some())]);
+            p.0.extend([b.agreed, b.gone, b.base.is_some()].map(u8::from));
             if let Some(v) = &b.base {
                 p.version(v);
             }

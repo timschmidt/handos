@@ -126,8 +126,8 @@ fn head(text: &str) -> Option<ReadNote<'_>> {
         match key {
             "category" => n.category = value,
             "private" => {
-                n.public = ["false", "no", "0"].iter().any(|v| value.eq_ignore_ascii_case(v));
-                n.private = !n.public;
+                n.private |= !["false", "no", "0"].iter().any(|v| value.eq_ignore_ascii_case(v));
+                n.public = !n.private;
             }
             "uid" => n.uid = value,
             // Written in another way, it is another program's header.

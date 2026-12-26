@@ -23,6 +23,7 @@
 //! if the owner lets them go this time; otherwise only "something was left
 //! out". Never: the vault, messages, programs, keys. Changes on the device
 //! need a second yes, and not more is changed than what was shown for it.
+//! What becomes public by it counts for itself, also if it was in the trash.
 //! What is deleted goes to the device's trash, and so does a copy of what is
 //! replaced; if there is no room for that, the question says so
 //! ([`Question`]). A computer makes new records only under numbers of its own
@@ -123,7 +124,11 @@ pub enum Error {
     /// The device has ended it. Before the handshake this is not certain.
     Ended(Reason),
     /// So much is missing in the device's store; nothing has been changed.
-    Full(Room),
+    Full {
+        missing: Room,
+        /// Bytes that emptying the device's trash would give back.
+        trash: u32,
+    },
 }
 
 /// Characters that take no room or turn others around.
@@ -131,7 +136,8 @@ fn is_hidden(c: char) -> bool {
     matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
         | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
         | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
-        | '\u{e0000}'..='\u{e0fff}')
+        | '\u{110bd}' | '\u{110cd}' | '\u{13430}'..='\u{1343f}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d159}'
+        | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
 /// The name of a computer, as its owner sees it.

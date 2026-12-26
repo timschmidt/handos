@@ -195,7 +195,8 @@ impl Room {
     }
 }
 
-/// The room that [`Store::replace`] takes to keep what is replaced.
+/// The room that [`Store::replace`] takes to keep what is replaced. `class` is
+/// private if either version is.
 pub fn room_for_copy(class: Class, content: &[u8]) -> Room {
     let r = Room::of(class, content);
     Room { bytes: r.bytes.saturating_add(TRASH as u32), names: 0, ..r }
@@ -1112,21 +1113,41 @@ impl<'m, F: NorFlash> Store<'m, F> {
     /// trash first, as a copy under a number of its own, if `keep` says so and
     /// the new contents are others. Nothing leaves the trash to make room; if
     /// there is none, nothing is changed. A power cut in between leaves one
-    /// copy too many in the trash, never one too few.
+    /// copy too many in the trash, never one too few. If either version is
+    /// private, so is the copy.
+    ///
+    /// `modified` is when it was changed there, 0 for now; never later than now.
+    /// The copy is in the trash from now on, whatever that says.
+    ///
+    /// Fails with [`Error::Damaged`] if what is to be kept cannot be read. That
+    /// it is in the trash already does not count: nobody could bring it back.
     pub async fn replace(
         &mut self,
         id: u32,
         class: Class,
         content: &[u8],
         keep: bool,
+        modified: u32,
         env: &mut impl Env,
     ) -> Result<(), Error> {
+        let now = env.now();
+        let modified = if modified != 0 && (modified < now || now == 0) { modified } else { now };
         let there = self.index.head(id).copied().filter(|s| keep && !s.is_mark());
-        if let Some(old) = there
-            && !self.has_contents(&old, content).await?
-        {
-            let copy = self.copy_to_trash(&old, env).await?;
-            let done = self.write(id, class, false, content, env.now(), env).await;
+        let mut keep = None;
+        if let Some(old) = there {
+            match self.has_contents(&old, content).await? {
+                Some(true) => {}
+                Some(false) => keep = Some(old),
+                None if old.in_trash() => {}
+                None => return Err(Error::Damaged),
+            }
+        }
+        if let Some(old) = keep {
+            let copy = self.copy_to_trash(&old, class.private, env).await?;
+            if copy.is_none() && old.alive() {
+                return Err(Error::Damaged);
+            }
+            let done = self.write(id, class, false, content, modified, env).await;
             if done.is_err()
                 && let Some(copy) = copy
             {
@@ -1134,38 +1155,46 @@ impl<'m, F: NorFlash> Store<'m, F> {
             }
             return done;
         }
-        self.write(id, class, false, content, env.now(), env).await
+        self.write(id, class, false, content, modified, env).await
     }
 
-    /// Whether a record, in the trash or not, has these contents.
-    async fn has_contents(&mut self, slot: &Slot, content: &[u8]) -> Result<bool, Error> {
+    /// Whether a record, in the trash or not, has these contents. `None` if it
+    /// cannot be read.
+    async fn has_contents(&mut self, slot: &Slot, content: &[u8]) -> Result<Option<bool>, Error> {
         let l = match self.load(slot, true).await {
-            // Of what cannot be read there is nothing to keep.
-            Err(Error::Damaged) => return Ok(true),
+            Err(Error::Damaged) => return Ok(None),
             l => l?,
         };
         let (names, count) = self.names(&l);
         let mut rest = content.strip_prefix(&self.work.sector[l.body]);
         for name in &names[..count] {
-            let Some(r) = rest else { return Ok(false) };
             match self.load_part(slot.id, *name).await? {
-                Some(part) => rest = r.strip_prefix(&self.work.sector[part]),
-                None => return Ok(true),
+                Some(part) => rest = rest.and_then(|r| r.strip_prefix(&self.work.sector[part])),
+                None => return Ok(None),
             }
         }
-        Ok(rest.is_some_and(<[u8]>::is_empty))
+        Ok(Some(rest.is_some_and(<[u8]>::is_empty)))
     }
 
     /// Returns the number of the copy, or `None` if the record cannot be read.
-    async fn copy_to_trash(&mut self, old: &Slot, env: &mut dyn Env) -> Result<Option<u32>, Error> {
+    /// The copy of a private one is private in any case, others if `private`
+    /// says so.
+    async fn copy_to_trash(&mut self, old: &Slot, private: bool, env: &mut dyn Env) -> Result<Option<u32>, Error> {
+        let sealed = private || old.is(PRIVATE);
+        if sealed && self.key.is_none() {
+            return Err(Error::Locked);
+        }
         let (_, mut needed) = self.taken(old).await?;
+        if !old.is(PRIVATE) && sealed {
+            needed.bytes = needed.bytes.saturating_add(needed.records * aligned(OVERHEAD) as u32);
+        }
         needed.bytes = needed.bytes.saturating_add(TRASH as u32);
         needed.beyond(self.room())?;
         self.make_room(needed.bytes as usize, RESERVE).await?;
         // It may lie in another place now.
         let old = self.index.head(old.id).copied().ok_or(Error::NotFound)?;
         let id = self.free_id()?;
-        let (private, sealed) = (old.kind & PRIVATE, old.is(PRIVATE));
+        let private = if sealed { PRIVATE } else { 0 };
         let mut nonce = [0; NONCE];
         if sealed {
             env.random(&mut nonce);
@@ -1188,7 +1217,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
         table.get_mut(..t).ok_or(Error::Damaged)?.copy_from_slice(&self.work.sector[l.table]);
         let n = l.body.len();
         text.get_mut(..n).ok_or(Error::Damaged)?.copy_from_slice(&self.work.sector[l.body]);
-        let tag = l.frame.tag & !FORM | TRASH_TAG;
+        let tag = l.frame.tag & !FORM | TRASH_TAG | private;
         let len = self.compose(id, 0, tag, &table[..t], &text[..n], &nonce, sealed)?;
         // The time comes in between; it is not part of what is sealed.
         let (time, start) = (env.now(), FRAME_HEAD + TRASH);
@@ -2610,7 +2639,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
 
     /// The id of the n-th record in memory, with deleted ones if `deleted`.
     /// `None` at the end. Sync and backup walk through all numbers; the
-    /// order holds only while nothing is changed.
+    /// order holds only as long as [`Store::moves`] says the same.
     pub fn nth(&self, n: usize) -> Option<Listed> {
         let s = self.index.get(n)?;
         let own = !s.is_part() && (s.id >= CATEGORIES || (1..256).contains(&{ s.id }));
@@ -2648,6 +2677,12 @@ impl<'m, F: NorFlash> Store<'m, F> {
     /// A number that differs after any change to any record.
     pub fn epoch(&self) -> u32 {
         self.epoch
+    }
+
+    /// A number that differs if records may have changed their places in
+    /// [`Store::nth`]: a walk with pauses may then have passed one over.
+    pub fn moves(&self) -> u32 {
+        self.index.moves
     }
 
     /// A number that differs after any change to a record of this kind.

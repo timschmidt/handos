@@ -340,6 +340,30 @@ impl Converter {
 mod tests {
     use super::*;
 
+    /// Of two lines that contradict each other, the one that keeps an entry
+    /// closed counts, whichever comes first.
+    #[test]
+    fn private_wins() {
+        let mut c = Converter::new(ZoneRule::UTC);
+        for private_first in [false, true] {
+            let two = |a: &str, b: &str| if private_first { format!("{a}{b}") } else { format!("{b}{a}") };
+            let class = two("CLASS:PRIVATE\r\n", "CLASS:PUBLIC\r\n");
+            let mut all = vec![
+                c.contact(format!("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ada\r\n{class}END:VCARD\r\n").as_bytes()),
+                c.note(format!("---\n{}---\nText", two("private: true\n", "private: false\n")).as_bytes()),
+            ];
+            for kind in ["VEVENT", "VTODO"] {
+                let start = "DTSTART:20270105T090000\r\n";
+                let entry = format!("BEGIN:{kind}\r\n{start}SUMMARY:x\r\n{class}END:{kind}\r\n");
+                all.push(c.calendar(b"", entry.as_bytes()));
+            }
+            for r in all {
+                let r = r.unwrap();
+                assert_eq!((r.private, r.public), (true, false), "{:?} {private_first}", r.kind);
+            }
+        }
+    }
+
     /// A note in an old encoding comes whole.
     #[test]
     fn latin_1_notes_are_not_cut() {

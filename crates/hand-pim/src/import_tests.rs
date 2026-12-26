@@ -582,6 +582,73 @@ fn a_lost_line_makes_nothing_public() {
     assert_eq!(import(&mut s, &file("", "Two", 3), Doubt::TakeTheirs, 1_820_000_000).unwrap().0.same, 1);
     let r = import(&mut s, &file("CLASS:PUBLIC\r\n", "Two", 4), Doubt::TakeTheirs, 1_830_000_000).unwrap().0;
     assert_eq!((r.updated, private(&mut s)), (1, false));
+    // Two lines that contradict each other.
+    for (i, class) in ["CLASS:PRIVATE\r\nCLASS:PUBLIC\r\n", "CLASS:PUBLIC\r\nCLASS:PRIVATE\r\n"].iter().enumerate() {
+        let r = import(&mut s, &file(class, &format!("{i}"), 5 + i as u32), Doubt::TakeTheirs, 1_840_000_000).unwrap();
+        assert_eq!((r.0.updated, private(&mut s)), (1, true), "{class}");
+        let id = events(&mut s)[0].0;
+        let (_, content) = run(s.read(id, &mut [0; 500])).map(|(m, c)| (m, c.to_vec())).unwrap();
+        run(s.put(id, Class::new(Kind::EVENT), &content, &mut TestEnv::new())).unwrap();
+    }
+}
+
+/// One day of a repeating event that is private is private too, and a private
+/// day of an open one stays so.
+#[test]
+fn a_changed_day_opens_nothing() {
+    let file = |series: &str, day: &str, title: &str| {
+        format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:p@x\r\nDTSTART:20261224T100000Z\r\nRRULE:FREQ=DAILY\r\n\
+             SUMMARY:All\r\n{series}END:VEVENT\r\nBEGIN:VEVENT\r\nUID:p@x\r\nRECURRENCE-ID:20261226T100000Z\r\n\
+             DTSTART:20261226T120000Z\r\nSUMMARY:{title}\r\n{day}END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+    };
+    const PRIVATE: &str = "CLASS:PRIVATE\r\n";
+    for (series, day, want) in [("", "", 0), (PRIVATE, "", 2), ("", PRIVATE, 1), (PRIVATE, "CLASS:PUBLIC\r\n", 2)] {
+        let (mut flash, mut arena) = (formatted(16), small());
+        let mut s = open(&mut flash, &mut arena).unwrap();
+        for title in ["Day", "Day", "Other"] {
+            import(&mut s, &file(series, day, title), Doubt::TakeTheirs, 1_810_000_000).unwrap();
+            let all = events(&mut s);
+            let private = all.iter().filter(|e| run(s.meta(e.0)).unwrap().private).count();
+            assert_eq!((all.len(), private), (2, want), "{series}{day}{title}");
+        }
+        // Public here, private in the file.
+        let day_id = events(&mut s).iter().find(|e| e.2.is_some()).unwrap().0;
+        import(&mut s, &file(series, PRIVATE, "Other"), Doubt::TakeTheirs, 1_810_000_000).unwrap();
+        assert!(run(s.meta(day_id)).unwrap().private, "{series}{day}");
+        // Kept beside the one that is here.
+        import(&mut s, &file(series, PRIVATE, "Third"), Doubt::KeepBoth, 1_810_000_000).unwrap();
+        let third = events(&mut s).into_iter().find(|e| e.1 == "Third").unwrap().0;
+        assert!(run(s.meta(third)).unwrap().private, "{series}{day}");
+    }
+}
+
+/// A day that was changed anew while its old version lay in the trash.
+#[test]
+fn two_versions_of_a_day() {
+    let (mut flash, mut arena) = (formatted(16), small());
+    let mut s = open(&mut flash, &mut arena).unwrap();
+    let (mut env, mut scratch, mut b) = (TestEnv::new(), Box::new(Scratch::NEW), [0; 500]);
+    let rule = Rule::parse("FREQ=DAILY");
+    let e = Event { title: "All", start: Local::new(20_000, 9, 0), rule, uid: "all@x", ..Event::default() };
+    let series = run(s.add(Class::new(Kind::EVENT), e.encode(&mut b).unwrap(), &mut env)).unwrap();
+    let mut change = |s: &mut S, title: &str| {
+        let one = Event { title, start: Local::new(20_003, 12, 0), ..Event::default() };
+        run(change_occurrence(s, series, 20_003, &one, &mut scratch, &mut env)).unwrap()
+    };
+    let old = change(&mut s, "Old");
+    let mut scratch = Box::new(Scratch::NEW);
+    let mut env = TestEnv::new();
+    run(trash_event(&mut s, old, &mut scratch, &mut env)).unwrap();
+    let new = change(&mut s, "New");
+    run(restore_event(&mut s, old, &mut scratch, &mut env)).unwrap();
+    let all = events(&mut s);
+    let of = |id| all.iter().find(|e| e.0 == id).unwrap().clone();
+    assert_eq!((of(old).1, of(old).2), ("Old".into(), None));
+    assert_eq!(of(new).2, Some(Origin { event: series, day: 20_003 }));
+    assert_eq!((s.trash_size().records, uid_of(Kind::EVENT, run(s.read(old, &mut b)).unwrap().1)), (0, None));
+    assert_eq!(except(&mut s, series), [Exception { day: 20_003, changed: true }]);
 }
 
 /// Names from outside cannot write lines into the owner's files.

@@ -1688,7 +1688,7 @@ fn what_is_replaced_goes_to_the_trash() {
             f.cut = Some((f.steps + cut, Tear::Scattered));
             let done = {
                 let (mut s, _) = open(&mut f, &mut arena, &mut env);
-                run(s.replace(id, Class::new(Kind::NOTE), &new, true, &mut env)).is_ok()
+                run(s.replace(id, Class::new(Kind::NOTE), &new, true, 0, &mut env)).is_ok()
             };
             f.power_on();
             let (mut s, _) = open(&mut f, &mut arena, &mut env);
@@ -1725,16 +1725,93 @@ fn replacing_takes_nothing_out_of_the_trash() {
     let gone = run(s.add(class, &[2; 900], &mut env)).unwrap();
     run(s.trash(gone, &[], &mut env)).unwrap();
     // The same contents, or not wanted: no copy.
-    run(s.replace(id, Class { category: 3, ..class }, &[1; 900], true, &mut env)).unwrap();
-    run(s.replace(id, class, &[3; 900], false, &mut env)).unwrap();
+    run(s.replace(id, Class { category: 3, ..class }, &[1; 900], true, 0, &mut env)).unwrap();
+    run(s.replace(id, class, &[3; 900], false, 0, &mut env)).unwrap();
     assert_eq!(s.trash_size().records, 1);
     // One in the trash that is brought back with other contents is kept too.
-    run(s.replace(gone, class, &[4; 900], true, &mut env)).unwrap();
+    run(s.replace(gone, class, &[4; 900], true, 0, &mut env)).unwrap();
     assert_eq!((s.trash_size().records, all_of(&mut s).len()), (1, 3));
     while s.fits(Room::of(class, &[5; 900])).is_ok() {
         run(s.add(class, &[5; 900], &mut env)).unwrap();
     }
     let before = all_of(&mut s);
-    assert!(matches!(run(s.replace(id, class, &[6; 900], true, &mut env)), Err(Error::Full(_))));
+    assert!(matches!(run(s.replace(id, class, &[6; 900], true, 0, &mut env)), Err(Error::Full(_))));
     assert_eq!((all_of(&mut s), s.dropped_so_far()), (before, 0));
+}
+
+/// The computer says when a record was changed, not since when the old version
+/// lies in the trash.
+#[test]
+fn an_old_date_does_not_empty_the_trash() {
+    let class = Class::new(Kind::NOTE);
+    for (modified, is) in [(0, 0), (1, 1), (1_700_000_000, 1_700_000_000), (u32::MAX, 0)] {
+        let (mut flash, mut arena, mut env) = (formatted(16), small(), TestEnv::new());
+        let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+        let id = run(s.add(class, &[1; 900], &mut env)).unwrap();
+        let now = env.0;
+        run(s.replace(id, class, &[2; 900], true, modified, &mut env)).unwrap();
+        let m = run(s.meta(id)).unwrap();
+        assert!(m.modified == is || (is == 0 && m.modified >= now && m.modified < now + 100), "{modified} {m:?}");
+        let copy = all_of(&mut s).into_iter().find(|r| r.1).unwrap().0;
+        let since = run(s.meta(copy)).unwrap().trashed.unwrap();
+        assert!((now..now + 100).contains(&since), "{modified}: {since}");
+        // The sweep of the same day.
+        while run(s.empty_trash(now, &mut env)).unwrap() {}
+        assert_eq!(s.trash_size().records, 1, "{modified}");
+    }
+}
+
+/// Neither version is left open if one of them is private.
+#[test]
+fn what_is_replaced_by_something_private_is_sealed() {
+    for len in [30, 940, 957, 20_000] {
+        let old: Vec<u8> = b"\x01quokka ".iter().copied().cycle().take(len).collect();
+        let (mut flash, mut arena, mut env) = (formatted(40), small(), TestEnv::new());
+        {
+            let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+            let id = run(s.add(Class::new(Kind::NOTE), &old, &mut env)).unwrap();
+            let secret = Class { private: true, ..Class::new(Kind::NOTE) };
+            let left = s.room();
+            run(s.replace(id, secret, b"\x01new", true, 0, &mut env)).unwrap();
+            let took = left.bytes + room_for_copy(Class::new(Kind::NOTE), &old).bytes - s.room().bytes;
+            let all = all_of(&mut s);
+            assert_eq!((all.len(), all.iter().all(|r| r.2)), (2, true), "{len}");
+            assert_eq!(all.iter().find(|r| r.1).unwrap().3, old);
+            assert!(took <= room_for_copy(secret, &old).bytes + 100, "{len} {took}");
+            while run(s.wipe()).unwrap() {}
+            assert_eq!(s.remains(), Remains::Gone);
+        }
+        assert_eq!(seen(&flash, "quokka"), 0, "{len}");
+    }
+}
+
+/// If it cannot be kept, it is not replaced either.
+#[test]
+fn what_cannot_be_kept_stays() {
+    let (class, mut b) = (Class::new(Kind::NOTE), vec![0; MAX_CONTENT]);
+    let old: Vec<u8> = (0..20_000).map(|i| if i == 0 { 1 } else { b'a' + (i / 97 % 20) as u8 }).collect();
+    for trashed in [false, true] {
+        let (mut flash, mut arena, mut env) = (formatted(40), small(), TestEnv::new());
+        let id = {
+            let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+            let id = run(s.add(class, &old, &mut env)).unwrap();
+            if trashed {
+                run(s.trash(id, &[], &mut env)).unwrap();
+            }
+            id
+        };
+        // In the last part.
+        let at = flash.data.windows(200).rposition(|w| w == &old[19_700..19_900]).unwrap();
+        flash.data[at] ^= 1;
+        flash.damaged = true;
+        let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+        let r = run(s.replace(id, class, b"\x01new", true, 0, &mut env));
+        if trashed {
+            assert_eq!((r, run(s.read(id, &mut b)).unwrap().1), (Ok(()), &b"\x01new"[..]));
+        } else {
+            assert_eq!((r, s.trash_size().records), (Err(Error::Damaged), 0));
+            // Without that promise.
+            run(s.replace(id, class, b"\x01new", false, 0, &mut env)).unwrap();
+        }
+    }
 }

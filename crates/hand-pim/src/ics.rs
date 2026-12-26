@@ -225,8 +225,9 @@ fn read_event<'a>(text: &str, texts: &'a mut [u8], zones: &Zones, changed: &mut 
             let first = crate::lines::parts(l.value, ',').next().unwrap_or("");
             r.category = texts.plain(first.trim());
         } else if l.is("CLASS") {
-            r.public = l.value.trim().eq_ignore_ascii_case("PUBLIC");
-            r.private = !r.public;
+            // Of two lines, the one that keeps it closed counts.
+            r.private |= !l.value.trim().eq_ignore_ascii_case("PUBLIC");
+            r.public = !r.private;
         } else if l.is("STATUS") {
             r.cancelled = l.value.trim().eq_ignore_ascii_case("CANCELLED");
         } else if l.is("TRANSP") {
@@ -372,8 +373,8 @@ fn read_task<'a>(text: &str, texts: &'a mut [u8], zones: &Zones, changed: &mut b
         } else if l.is("CATEGORIES") {
             r.category = texts.plain(crate::lines::parts(l.value, ',').next().unwrap_or("").trim());
         } else if l.is("CLASS") {
-            r.public = value.eq_ignore_ascii_case("PUBLIC");
-            r.private = !r.public;
+            r.private |= !value.eq_ignore_ascii_case("PUBLIC");
+            r.public = !r.private;
         } else if l.is("LAST-MODIFIED") {
             r.modified = utc_stamp(value);
         } else if l.is("PRIORITY") {

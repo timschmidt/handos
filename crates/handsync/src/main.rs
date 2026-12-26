@@ -39,9 +39,14 @@ goes to its trash.
 Private entries come along only if you allow it there. They are then readable in
 the folder, in the backups for some weeks, and in the state. At the next sync
 without them they are taken out of the state; the folder and the backups keep
-them until you delete them there. A deleted file can sometimes be brought back
-from a disk; use an encrypted one. An entry is private until its file says
-CLASS:PUBLIC (a note: private: false); a missing line is put back.
+them until you delete them there. What stays in the state is how many there
+are, of which kind, and check sums of their names and texts: nobody can read
+these, but whoever has the state can try out a guess. A deleted file can
+sometimes be brought back from a disk; use an encrypted one.
+
+An entry is private until its file says CLASS:PUBLIC (a note: private: false);
+a missing line is put back. If a private entry is gone from the folder, new ones
+of its kind are private too unless they say otherwise: one of them may be it.
 ";
 
 #[derive(Default)]
@@ -252,6 +257,7 @@ fn show(r: &Report, dry: bool) {
     const MOST: usize = 20;
     let sorts = |l: &Line| match l.what {
         What::NewThere => "New on the device",
+        What::NewPrivate => "New on the device, and private there; the file did not say so, and does now",
         What::ChangedThere => "Changed on the device",
         What::OpenThere => "Changed on the device, AND NOT PRIVATE THERE ANY MORE",
         What::DeletedThere => "Deleted on the device (in its trash)",
@@ -262,6 +268,11 @@ fn show(r: &Report, dry: bool) {
         What::Both => "Changed on both sides: BOTH VERSIONS KEPT, please look",
         What::Back => "Deleted on one side but changed on the other: kept",
         What::StaysPrivate => "Still private; the file did not say so any more, and does again",
+        What::Shortened => {
+            "MORE THAN THE DEVICE CAN HOLD: it has only a part of these (texts too long, or rules, alarms and \
+             time zones that it does not know). If one changes there, the file gets that part too; \
+             backups have it whole"
+        }
         What::Held(why) => why,
     };
     if dry {

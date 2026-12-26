@@ -806,3 +806,61 @@ fn extreme_numbers_in_records() {
     }
     assert!(read > 3000, "{read}");
 }
+
+/// Events with a start long ago, a large number of occurrences and an alarm:
+/// what comes before the span is counted once, not at each occurrence.
+#[test]
+fn a_long_past_is_counted_once() {
+    let mut a = arena();
+    let mut s = store(&mut a);
+    let (mut env, mut b) = (TestEnv::new(), vec![0; MAX_CONTENT]);
+    for rule in ["DAILY;BYSETPOS=1", "DAILY;BYMONTH=1,12", "WEEKLY;BYDAY=MO,TU,WE;BYMONTH=1,12;BYSETPOS=1,2,-1"] {
+        let mut alarms = Alarms::default();
+        assert!(alarms.add(10));
+        let e = Event {
+            start: Local::new(crate::time::MIN_DAY, 9, 0),
+            length: 600,
+            rule: Rule::parse(&format!("FREQ={rule};COUNT=2700000")),
+            alarms,
+            ..Event::default()
+        };
+        let content = e.encode(&mut b).unwrap().to_vec();
+        let id = run(s.add(Class::new(Kind::EVENT), &content, &mut env)).unwrap();
+        let first = day(2026, 12, 1);
+        let mut agenda = Agenda::days(first, 42, here(), None);
+        let mut days = 0;
+        while !matches!(run(agenda.step(&mut s, &mut b)).unwrap(), Step::Done) {
+            days += 1;
+        }
+        let at = i64::from(first) * DAY;
+        let mut ringing = Ringing::new(at, at + 42 * DAY, here());
+        while !matches!(run(ringing.step(&mut s, &mut b)).unwrap(), Step::Done) {}
+        assert!(days >= 19, "{rule} {days}");
+        // 5112 months, and 22228 weeks.
+        let walked = [agenda.rule().unwrap().walked, ringing.rule().unwrap().walked];
+        assert!(walked.iter().all(|w| *w < 30_000), "{rule} {walked:?}");
+        run(s.delete(id, &mut env)).unwrap();
+    }
+}
+
+/// One that lasts a century and comes each day.
+#[test]
+fn overlapping_without_end() {
+    let mut a = arena();
+    let mut s = store(&mut a);
+    let (mut env, mut b) = (TestEnv::new(), vec![0; MAX_CONTENT]);
+    let start = Local::new(day(1900, 1, 1), 9, 0);
+    let e = Event { start, length: u32::MAX, rule: Rule::parse("FREQ=DAILY"), ..Event::default() };
+    let content = e.encode(&mut b).unwrap().to_vec();
+    run(s.add(Class::new(Kind::EVENT), &content, &mut env)).unwrap();
+    let mut agenda = Agenda::days(day(2026, 12, 25), 1, here(), None);
+    let mut found = 0;
+    loop {
+        match run(agenda.step(&mut s, &mut b)).unwrap() {
+            Step::Item(_) => found += 1,
+            Step::Done => break,
+            _ => {}
+        }
+    }
+    assert!((400..410).contains(&found), "{found}");
+}

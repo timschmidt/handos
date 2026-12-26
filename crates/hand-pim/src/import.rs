@@ -9,7 +9,7 @@
 //! written, read the file twice: first into an [`Estimate`], then ask
 //! [`Importer::fits`], then import.
 
-use crate::calendar::{Scratch, change_occurrence, delete_event, keep_changed, remove_occurrence};
+use crate::calendar::{Scratch, change_as, delete_event, keep_changed, remove_occurrence};
 use crate::ics::{ReadEvent, ReadTask, Replaces};
 use crate::notes::ReadNote;
 use crate::record::{Contact, Event, Exception, Kind, Note, Origin, Task, uid_of};
@@ -429,8 +429,9 @@ impl<'b> Importer<'b> {
         let day = replaces.day_of(&event, &self.here);
         let listed = event.except.iter().find(|x| x.day == day);
         let origin = Origin { event: series, day };
-        // It takes privacy and category from its series, unless changed here.
-        let class = Class { category: series_meta.category, private: series_meta.private, ..class };
+        // It takes the category from its series, unless changed here, and is
+        // private if either says so.
+        let class = Class { category: series_meta.category, private: series_meta.private || item.private, ..class };
         let e = Event { origin: Some(origin), rule: None, other_rule: "", uid: "", ..item.event };
         let e = Event { except: Default::default(), extra: Default::default(), ..e };
         let Ok(len) = e.encode(&mut scratch.write).map(<[u8]>::len) else { return Ok(Outcome::Skipped) };
@@ -444,7 +445,8 @@ impl<'b> Importer<'b> {
             if m.kind != Kind::EVENT || Event::decode(content).ok().and_then(|e| e.origin) != Some(origin) {
                 continue;
             }
-            if !item.cancelled && same(Kind::EVENT, content, &scratch.write[..len]) {
+            let closes = item.private && !m.private;
+            if !item.cancelled && !closes && same(Kind::EVENT, content, &scratch.write[..len]) {
                 return Ok(Outcome::Same(id));
             }
             first = first.or(Some(m));
@@ -460,7 +462,8 @@ impl<'b> Importer<'b> {
                 Ok(Outcome::Updated(m.id))
             }
             Some((m, Choice::Take)) => {
-                store.put(m.id, class_of(&m), &scratch.write[..len], env).await?;
+                let class = Class { private: m.private || item.private, ..class_of(&m) };
+                store.put(m.id, class, &scratch.write[..len], env).await?;
                 Ok(Outcome::Updated(m.id))
             }
             // More versions of one day than anybody has.
@@ -484,7 +487,7 @@ impl<'b> Importer<'b> {
                 Ok(Outcome::Kept(series))
             }
             None => {
-                let id = change_occurrence(store, series, day, &item.event, scratch, env).await?;
+                let id = change_as(store, series, day, &item.event, item.private, scratch, env).await?;
                 self.names.add(origin_hash(origin), id)?;
                 Ok(Outcome::Added(id))
             }

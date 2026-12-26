@@ -9,7 +9,7 @@ use crate::convert::{Bad, Converter, Rec, exceptions, id_of, with_exceptions};
 use crate::folder::{Files, Found, NAMELESS, NOTES, Scan};
 use crate::state::{Based, Key, Next, State, Version};
 use crate::trouble::Trouble;
-use crate::world::{Maker, Numbers, World, is_private};
+use crate::world::{Maker, Numbers, World, foreign_name};
 use hand_pim::record::Kind;
 use hand_pim::store::{Class, FIRST_ID, LAST_IN_RANGE, category_id};
 use hand_pim::sync::Digest;
@@ -18,6 +18,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum What {
     NewThere,
+    /// The file does not say that it is private. It is taken for that, because
+    /// it may be one that was and has lost its name too, or because it is a
+    /// day of a private event. The file gets the line.
+    NewPrivate,
     ChangedThere,
     /// Changed there, and not private any more.
     OpenThere,
@@ -34,6 +38,9 @@ pub enum What {
     /// The file does not say any more that it is private. It is, so the
     /// file gets that line back.
     StaysPrivate,
+    /// The entry has more than a record can hold. Said besides what else
+    /// becomes of it.
+    Shortened,
     /// Left alone.
     Held(&'static str),
 }
@@ -71,6 +78,8 @@ pub struct Plan {
     pub held: HashSet<u32>,
     /// Which entry of the folder each record is.
     pub place: HashMap<u32, usize>,
+    /// Which entries of the folder are private, whether they say so or not.
+    pub private: Vec<bool>,
     pub maker: Maker,
     /// The files of notes that are to be written.
     pub new_notes: HashMap<String, u32>,
@@ -136,10 +145,18 @@ pub struct Input<'a> {
 
 pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
     let Input { world: w, files, scan, before, state, replica, now, delete } = i;
+    let salt = state.salt;
+    // Everything private that the folder had at the last sync.
+    let closed = |id: &u32, b: &Based| {
+        let there = w.records.get(id).is_some_and(|r| r.class.private);
+        b.is_private() || there || w.was_private.contains(id)
+    };
+    let closed = state.records.iter().filter(|(id, b)| closed(id, b));
+    let closed: HashMap<Key, (u32, bool)> = closed.map(|(id, b)| (b.key.clone(), (*id, b.gone))).collect();
     // Under the numbers of an erased device there may be something else now.
     let mut others = HashSet::new();
     state.records.retain(|id, b| {
-        let same = |v: &Version| w.records.get(id).is_none_or(|r| r.digest() == v.digest);
+        let same = |v: &Version| w.records.get(id).is_none_or(|r| salt.is(v, r.digest()));
         let stays = b.agreed || b.base.as_ref().is_none_or(same);
         if !stays {
             others.insert(*id);
@@ -167,8 +184,8 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
             let done = match &n {
                 // The number was a new one, so whatever is there came from here.
                 Next::Up(_) if b.base.is_none() => w.records.contains_key(id),
-                Next::Up(v) => w.records.get(id).is_some_and(|r| r.digest() == v.digest),
-                Next::Down(v) => p.place.get(id).is_some_and(|i| olds[*i].1 == v.seen),
+                Next::Up(v) => w.records.get(id).is_some_and(|r| salt.is(v, r.digest())),
+                Next::Down(v) => p.place.get(id).is_some_and(|i| salt.saw(v, olds[*i].1)),
             };
             let (Next::Up(v) | Next::Down(v)) = n;
             if done {
@@ -179,13 +196,15 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
 
     // What must be left alone.
     for h in &scan.held {
-        let of = |k: &Key| k.kind == h.kind.0 && k.uid == h.uid;
+        let of = |k: &Key| k.kind == h.kind.0 && (k.uid == h.uid || k.uid == salt.name(&h.uid));
         let mut any: Vec<u32> = state.records.iter().filter(|(_, b)| of(&b.key)).map(|(id, _)| *id).collect();
         any.extend(id_of(&h.uid).filter(|id| w.records.contains_key(id)));
         p.held.extend(any);
         p.lines.push(Line { what: What::Held(h.why), kind: h.kind, title: held_title(h) });
     }
     p.lines.extend(scan.doubles.iter().map(|h| Line { what: What::Held(h.why), kind: h.kind, title: held_title(h) }));
+
+    p.private = private_ones(&p, scan, w, state, &ids, &olds, &closed);
 
     let mut names = Names::new(w);
     let zone_changed = !before.is_empty();
@@ -203,9 +222,9 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
         // With another pairing, something missing says nothing.
         let agreed = based.is_some_and(|b| b.agreed) && b.is_some();
         let old_seen = p.place.get(&id).map(|i| olds[*i].1);
-        let f_changed = b.is_none_or(|b| Some(b.seen) != old_seen);
+        let f_changed = b.is_none_or(|b| old_seen.is_none_or(|s| !salt.saw(b, s)));
         let d_changed = match (b, d) {
-            (Some(b), Some(d)) => d.digest() != b.digest || w.category(d.class.kind, d.class.category) != b.category,
+            (Some(b), Some(d)) => !salt.is(b, d.digest()) || !salt.is_in(b, w.category(d.class.kind, d.class.category)),
             _ => true,
         };
         let kind = f.map(Found::kind).or(d.map(|d| d.class.kind)).unwrap_or(Kind::NOTE);
@@ -225,7 +244,8 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
         let like = d.or(b.map(|b| &b.rec));
         // What the file does not say any more is said again. The entry then
         // differs from what it was, so it counts only when it is written.
-        let unsaid = f.is_some_and(|f| !f.read.private && is_private(f, like));
+        let private = p.place.get(&id).is_some_and(|i| p.private[*i]);
+        let unsaid = f.is_some_and(|f| !f.read.private && private);
         (step.down, step.merged) = (unsaid, unsaid);
         let over = d.map(|d| d.change).or(w.deleted.get(&id).copied()).unwrap_or(0);
         let series = f.and_then(|f| f.series).and_then(|s| ids[s]);
@@ -247,7 +267,7 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
                     None => 0,
                 },
             };
-            p.maker.record(w, f, like, Numbers { id, series, category: number }, now)
+            p.maker.record(w, f, like, Numbers { id, series, category: number, private }, now)
         };
         let what = match (f, d) {
             (None, None) => continue,
@@ -259,7 +279,13 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
                 Ok(r) => {
                     step.up = Some((r, over));
                     step.down |= needs_name(f);
-                    Some((if agreed { What::Back } else { What::NewThere }, f.title()))
+                    let what = match () {
+                        () if !private && w.was_private.contains(&id) => What::OpenThere,
+                        () if agreed => What::Back,
+                        () if unsaid => What::NewPrivate,
+                        () => What::NewThere,
+                    };
+                    Some((what, f.title()))
                 }
                 Err(why) => {
                     p.hold(id, kind, f.title(), why);
@@ -335,6 +361,12 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
             let over = w.records.get(&id).map(|r| r.change).or(w.deleted.get(&id).copied()).unwrap_or(0);
             p.steps.insert(id, Step { up: Some((r, over)), ..Step::default() });
         }
+        if let Some(f) = f
+            && f.read.shortened
+            && (step.up.is_some() || step.down)
+        {
+            p.lines.push(Line { what: What::Shortened, kind, title: f.title() });
+        }
         if let Some((what, title)) = what {
             p.lines.push(Line { what, kind, title });
         }
@@ -346,6 +378,54 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
         p.check(files, state)?;
     }
     Ok(p)
+}
+
+/// Which entries are private. A program that writes a file anew may drop the
+/// line that says so, and with it the name. A private record stays private
+/// until the file says in so many words that it is not; of two lines, the one
+/// that keeps it closed counts.
+fn private_ones(
+    p: &Plan,
+    scan: &Scan,
+    w: &World,
+    state: &State,
+    ids: &[Option<u32>],
+    olds: &[(Key, u64)],
+    closed: &HashMap<Key, (u32, bool)>,
+) -> Vec<bool> {
+    let salt = state.salt;
+    let mut there: HashSet<Key> = HashSet::new();
+    for (key, _) in olds {
+        there.extend([key.clone(), salt.key(key)]);
+    }
+    let held = |id: &u32, key: &Key| {
+        let of = |h: &crate::folder::Held| h.kind.0 == key.kind && [&h.uid, &salt.name(&h.uid)].contains(&&key.uid);
+        p.place.contains_key(id) || there.contains(key) || scan.held.iter().chain(&scan.doubles).any(of)
+    };
+    // Something private has just gone from the folder. What is new there may
+    // be the same thing.
+    let lost: HashSet<u8> =
+        closed.iter().filter(|(key, (id, gone))| !gone && !held(id, key)).map(|(key, _)| key.kind).collect();
+    let mut all = vec![false; scan.found.len()];
+    // Days of repeating events after these.
+    for day in [false, true] {
+        for (i, f) in scan.found.iter().enumerate().filter(|(_, f)| f.series.is_some() == day) {
+            let d = ids[i].and_then(|id| w.records.get(&id));
+            let base = ids[i].and_then(|id| state.records.get(&id)).filter(|b| b.base.is_some());
+            let was = match (d, base) {
+                (Some(d), _) => d.class.private,
+                (None, b) => {
+                    let new = || lost.contains(&f.key.kind) || f.series.is_some_and(|s| all[s]);
+                    // Its number is in the name, if that is one of ours.
+                    [ids[i], id_of(&f.read.uid)].into_iter().flatten().any(|id| w.was_private.contains(&id))
+                        || salt.find(closed, &olds[i].0).is_some()
+                        || b.map_or_else(new, Based::is_private)
+                }
+            };
+            all[i] = f.read.private || (!f.read.public && was);
+        }
+    }
+    all
 }
 
 fn held_title(h: &crate::folder::Held) -> String {
@@ -365,6 +445,7 @@ impl Plan {
             lines: Vec::new(),
             held: HashSet::new(),
             place: HashMap::new(),
+            private: Vec::new(),
             maker: Maker::new(convert),
             new_notes: HashMap::new(),
             last: 0,
@@ -430,23 +511,49 @@ fn names(
     others: &HashSet<u32>,
 ) -> Result<Vec<Option<u32>>, Trouble> {
     let top = u32::from(replica);
+    let salt = state.salt;
     let mut ids: Vec<Option<u32>> = vec![None; found.len()];
     let mut taken = HashSet::new();
     let known: HashMap<Key, u32> = state.records.iter().map(|(id, b)| (b.key.clone(), *id)).collect();
     // Known from an erased device, or deleted so long ago that the device has
     // forgotten the number, and changed here since: such an entry is a new one.
     let mut again: HashMap<usize, Based> = HashMap::new();
+    // Second versions that a sync has made and then broke off, by what they look
+    // like in the folder.
+    let mut made = HashMap::new();
+    let is_made = |id: u32| {
+        let written =
+            |b: &Based| b.base.is_some() || olds.iter().any(|(key, _)| [key, &salt.key(key)].contains(&&b.key));
+        id >> 24 == top && id % FIRST_ID >= COPIES && !state.records.get(&id).is_some_and(written)
+    };
+    for r in w.entries().filter(|r| is_made(r.id)) {
+        if let Some(seen) = p.maker.seen(w, r) {
+            made.insert((r.class.kind.0, seen), r.id);
+        }
+        p.maker.forget(r);
+    }
     let is_there =
         |id: &u32| w.records.contains_key(id) || w.deleted.contains_key(id) || w.odd.contains(id) || w.left_out;
     for (i, (key, seen)) in olds.iter().enumerate() {
-        let Some(id) = known.get(key).copied() else { continue };
+        let Some(id) = salt.find(&known, key).copied() else { continue };
         let was_done = |b: &Based| {
-            let down = |n: &Next| matches!(n, Next::Down(v) if v.seen == *seen);
-            (b.agreed && b.base.as_ref().is_some_and(|v| v.seen == *seen)) || b.next.iter().any(down)
+            let down = |n: &Next| matches!(n, Next::Down(v) if salt.saw(v, *seen));
+            (b.agreed && b.base.as_ref().is_some_and(|v| salt.saw(v, *seen))) || b.next.iter().any(down)
         };
         if !is_there(&id) && id >> 24 != top && !state.records.get(&id).is_some_and(was_done) {
             again.extend(state.records.remove(&id).map(|b| (i, b)));
             continue;
+        }
+        // The first version has been deleted on the device since. The entry is the
+        // second one, and does not come back as a third.
+        let mut id = id;
+        if !w.records.contains_key(&id)
+            && !state.records.get(&id).is_some_and(was_done)
+            && key.day.is_none()
+            && let Some(copy) = made.remove(&(key.kind, found[i].seen))
+        {
+            state.records.remove(&id);
+            id = copy;
         }
         ids[i] = Some(id);
         taken.insert(id);
@@ -457,8 +564,8 @@ fn names(
     let mut lost: HashMap<u64, u32> = lost.filter_map(|(id, b)| Some((b.base.as_ref()?.seen, *id))).collect();
     // Names from other programs.
     let mut foreign = HashMap::new();
-    for r in w.entries().filter(|r| !taken.contains(&r.id) && w.series(r).is_none()) {
-        let uid = crate::convert::uid(r.class.kind, &r.content);
+    for r in w.entries().filter(|r| !taken.contains(&r.id)) {
+        let uid = foreign_name(r);
         if !uid.is_empty() {
             foreign.entry((r.class.kind.0, uid)).or_insert(r.id);
         }
@@ -472,12 +579,12 @@ fn names(
         // A name of ours counts only if the device has that very record, and
         // no better name for it. Anybody can write one into a file.
         let nameless = |id: &u32| {
-            let name = w.records.get(id).map(|r| crate::convert::uid(r.class.kind, &r.content)).unwrap_or_default();
+            let name = w.records.get(id).map(foreign_name).unwrap_or_default();
             name.is_empty() || in_folder.contains(&(f.key.kind, &name[..]))
         };
         let own = || id_of(&f.read.uid).filter(|id| same_kind(id, f) && nameless(id) && !others.contains(id));
         ids[i] = match f.kind() {
-            Kind::NOTE => lost.remove(&olds[i].1),
+            Kind::NOTE => lost.remove(&olds[i].1).or_else(|| lost.remove(&salt.number(olds[i].1))),
             _ => {
                 let theirs = foreign.get(&(f.key.kind, f.read.uid.clone())).copied();
                 theirs.filter(|id| !taken.contains(id)).or_else(|| own().filter(|id| !taken.contains(id)))
@@ -527,7 +634,7 @@ fn names(
                 p.last = id % FIRST_ID;
                 ids[i] = Some(id);
                 if let Some(b) = again.remove(&i) {
-                    state.records.insert(id, Based { agreed: false, next: Vec::new(), ..b });
+                    state.records.insert(id, Based { agreed: false, gone: false, next: Vec::new(), ..b });
                 }
             }
             taken.extend(ids[i]);

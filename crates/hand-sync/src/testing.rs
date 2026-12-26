@@ -192,6 +192,8 @@ pub struct Device<'m> {
     /// So long may the other side keep it waiting.
     pub patience: u32,
     pub zone: &'static str,
+    /// What was written and deleted in the last session that did.
+    pub changed: (u32, u32),
 }
 
 pub const RECORDS_KEY: [u8; 32] = [9; 32];
@@ -222,6 +224,7 @@ impl<'m> Device<'m> {
             meanwhile: None,
             patience: u32::MAX,
             zone: "Europe/Berlin",
+            changed: (0, 0),
         };
         run(d.store.unlock(&RECORDS_KEY, &mut d.env)).unwrap();
         d
@@ -262,6 +265,10 @@ impl Host for Device<'_> {
 
     async fn connect(&mut self, _: &Partner, _: bool) -> Consent {
         self.consent
+    }
+
+    fn changed(&mut self, written: u32, deleted: u32) {
+        self.changed = (written, deleted);
     }
 
     fn uptime(&mut self) -> u32 {

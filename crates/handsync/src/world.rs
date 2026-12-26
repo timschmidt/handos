@@ -23,6 +23,8 @@ pub struct World {
     pub records: BTreeMap<u32, Rec>,
     /// Counters of deleted ones, also of those in the trash.
     pub deleted: BTreeMap<u32, u32>,
+    /// Of those, the ones that were private.
+    pub was_private: HashSet<u32>,
     /// On the list, but not to be read, or of a later version.
     pub odd: HashSet<u32>,
     pub left_out: bool,
@@ -30,6 +32,10 @@ pub struct World {
     pub change: u32,
     /// Changed days of repeating events that are there.
     pub occurrences: HashMap<u32, BTreeMap<i32, u32>>,
+    /// Records that are one day of an event in the folder, and those that
+    /// stand there for themselves.
+    pub(crate) days: HashSet<u32>,
+    pub(crate) alone: HashSet<u32>,
 }
 
 fn readable(kind: Kind, content: &[u8]) -> bool {
@@ -60,6 +66,9 @@ impl World {
         for e in list.values() {
             if e.deleted {
                 w.deleted.insert(e.id, e.change);
+                if e.private {
+                    w.was_private.insert(e.id);
+                }
                 continue;
             }
             let old = known.records.get(&e.id).and_then(|b| b.base.as_ref()).map(|v| &v.rec);
@@ -85,18 +94,35 @@ impl World {
                 return Err(hand_sync::Error::Broken.into());
             }
         }
+        for (id, b) in known.records.iter().filter(|(_, b)| b.base.is_some()) {
+            if b.key.day.is_some() {
+                w.days.insert(*id)
+            } else {
+                w.alone.insert(*id)
+            };
+        }
         w.link();
         Ok(w)
     }
 
-    /// After changes to `records`.
+    /// After changes to `records`. If two of them are for the same day, only
+    /// one can be that in the folder: the one that is it there already, or
+    /// else the first. The other one stands for itself.
     pub fn link(&mut self) {
-        self.occurrences.clear();
+        let mut all = Vec::new();
         for r in self.records.values().filter(|r| r.class.kind == Kind::EVENT) {
             if let Some(o) = origin(&r.content)
                 && self.is_series(o.event)
             {
-                self.occurrences.entry(o.event).or_default().insert(o.day, r.id);
+                let rank = if self.days.contains(&r.id) { 0 } else { 1 + u8::from(self.alone.contains(&r.id)) };
+                all.push((rank, r.id, o));
+            }
+        }
+        all.sort_unstable_by_key(|(rank, id, _)| (*rank, *id));
+        self.occurrences.clear();
+        for (_, id, o) in all {
+            if *self.occurrences.entry(o.event).or_default().entry(o.day).or_insert(id) == id {
+                self.days.insert(id);
             }
         }
     }
@@ -108,7 +134,13 @@ impl World {
     /// The repeating event that this record is one day of.
     pub fn series(&self, r: &Rec) -> Option<(&Rec, i32)> {
         let o = if r.class.kind == Kind::EVENT { origin(&r.content)? } else { return None };
-        self.records.get(&o.event).filter(|_| self.is_series(o.event)).map(|s| (s, o.day))
+        self.occurrences.get(&o.event)?.get(&o.day).filter(|id| **id == r.id)?;
+        self.records.get(&o.event).map(|s| (s, o.day))
+    }
+
+    /// Whether a record is private on the device, or was when it was deleted.
+    pub fn is_closed(&self, id: u32) -> bool {
+        self.records.get(&id).map_or_else(|| self.was_private.contains(&id), |r| r.class.private)
     }
 
     pub fn days(&self, id: u32) -> Vec<i32> {
@@ -130,11 +162,13 @@ impl World {
     }
 }
 
-/// A program that writes the file anew may drop the line that says so. A
-/// private record stays private until the file says in so many words that it
-/// is not.
-pub fn is_private(f: &Found, like: Option<&Rec>) -> bool {
-    f.read.private || (!f.read.public && like.is_some_and(|l| l.class.private))
+/// The name that a record has from another program. One day of a repeating
+/// event has that event's name, so it counts for nothing if it stands alone.
+pub fn foreign_name(r: &Rec) -> String {
+    if r.class.kind == Kind::EVENT && origin(&r.content).is_some() {
+        return String::new();
+    }
+    uid(r.class.kind, &r.content)
 }
 
 /// Where a record belongs on the device.
@@ -143,6 +177,7 @@ pub struct Numbers {
     /// Its repeating event.
     pub series: Option<u32>,
     pub category: u8,
+    pub private: bool,
 }
 
 /// Turns records into entries and back.
@@ -174,7 +209,7 @@ impl Maker {
         if let Some(n) = self.names.get(&r.id) {
             return n.clone();
         }
-        let foreign = uid(r.class.kind, &r.content);
+        let foreign = foreign_name(r);
         let free = !foreign.is_empty() && self.used.insert((r.class.kind.0, foreign.clone()));
         let mut name = if free { foreign } else { own_uid(r.id) };
         let mut n = 1;
@@ -237,7 +272,7 @@ impl Maker {
     /// The record that an entry stands for. `like` is the version that the
     /// device has or had, for what files do not say.
     pub fn record(&self, w: &World, f: &Found, like: Option<&Rec>, n: Numbers, now: u32) -> Result<Rec, Bad> {
-        let Numbers { id, series, category } = n;
+        let Numbers { id, series, category, private } = n;
         let kind = f.kind();
         let mut name = like.map(|l| uid(kind, &l.content)).unwrap_or_default();
         if name.is_empty() && f.read.uid != own_uid(id) && series.is_none() {
@@ -264,7 +299,7 @@ impl Maker {
         if !name.is_empty() || origin.is_some() {
             content = named(kind, &content, &name, origin)?;
         }
-        let class = Class { kind, category, private: is_private(f, like) };
+        let class = Class { kind, category, private };
         let modified = if f.read.modified == 0 { now } else { f.read.modified };
         Ok(Rec { id, class, change: 0, modified, content })
     }

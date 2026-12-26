@@ -771,7 +771,8 @@ fn like_the_rules() {
 /// version is still there at the end, and none twice.
 #[test]
 fn nothing_is_lost_between_cuts() {
-    for seed in 1..=6 {
+    // In the last one, the device deletes the first version of two after a sync that broke off.
+    for seed in (1..=6).chain([103]) {
         let (mut arena, dir) = (small(), Scratch::new("lost"));
         let mut g = game(&mut arena, &dir, seed * 1001);
         for round in 0..40 {
@@ -1577,4 +1578,251 @@ fn a_connection_has_an_end() {
     std::thread::sleep(std::time::Duration::from_millis(2));
     let r = embassy_futures::block_on(embedded_io_async::Read::read(&mut port, &mut [0; 4]));
     assert_eq!(r, Err(embedded_io_async::ErrorKind::TimedOut));
+}
+
+fn private(kind: Kind) -> Class {
+    Class { private: true, ..Class::new(kind) }
+}
+
+#[track_caller]
+fn what(r: &Report, w: What) -> Vec<&str> {
+    r.lines.iter().filter(|l| l.what == w).map(|l| &l.title[..]).collect()
+}
+
+/// An entry that loses the line that says so and its name at once, changed or
+/// not, does not become public, and its file gets the line again.
+#[test]
+fn a_lost_name_opens_nothing() {
+    for (other, consent) in
+        [("", true), (" X", true), ("", false), (" X", false)].map(|(o, c)| (o, c)) as [(&str, bool); 4]
+    {
+        let (mut arena, dir) = (small(), Scratch::new("lost"));
+        let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+        for (kind, c) in [
+            (Kind::EVENT, event("Doctor", 20_820, None)),
+            (Kind::TASK, task("Pills")),
+            (Kind::CONTACT, contact("Secretary")),
+            (Kind::NOTE, note("Diary\nx")),
+        ] {
+            run(d.store.add(private(kind), &c, &mut d.env)).unwrap();
+        }
+        let key = paired(&mut d, &mut Random(3));
+        let p = place(&dir);
+        go(&mut d, &key, &p);
+        if !consent {
+            d.consent = hand_sync::Consent::WithoutPrivate;
+        }
+        for (f, title) in [("Calendar.ics", "Doctor"), ("Tasks.ics", "Pills"), ("Contacts.vcf", "Secretary")] {
+            alter(&p, f, "CLASS:PRIVATE\r\n", "");
+            let text = file(&p, f);
+            let uid = text.lines().find(|l| l.starts_with("UID:")).unwrap().to_owned();
+            alter(&p, f, &(uid + "\r\n"), "");
+            alter(&p, f, title, &format!("{title}{other}"));
+        }
+        std::fs::remove_file(p.folder.join("Notes/Diary.md")).unwrap();
+        std::fs::write(p.folder.join("Notes/diary of mine.md"), format!("Diary\nx{other}")).unwrap();
+        let r = go(&mut d, &key, &p);
+        assert_eq!(what(&r, What::NewPrivate).len(), 4, "{other} {consent} {:?}", r.lines);
+        assert!(records(&mut d).values().all(|r| r.0.private || r.0.kind == Kind::SYSTEM), "{other} {consent}");
+        for f in ["Calendar.ics", "Tasks.ics", "Contacts.vcf"] {
+            assert!(file(&p, f).contains("CLASS:PRIVATE\r\n"), "{f}");
+        }
+        assert!(file(&p, "Notes/diary of mine.md").starts_with("---\nprivate: true\n---\n"));
+        quiet(&mut d, &key, &p);
+        // It holds for this once: what is new later is new.
+        std::fs::write(p.folder.join("Notes/open.md"), "Open").unwrap();
+        let r = go(&mut d, &key, &p);
+        assert_eq!(what(&r, What::NewThere), ["Open"]);
+        assert!(!file(&p, "Notes/open.md").contains("private"));
+    }
+}
+
+/// A new day of a private event is private; one that the owner has opened on
+/// the device stays open.
+#[test]
+fn a_new_day_of_a_private_event() {
+    let (mut arena, dir) = (small(), Scratch::new("day"));
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    let series = run(d.store.add(private(Kind::EVENT), &event("Therapy", 20_815, Some(DAILY)), &mut d.env)).unwrap();
+    let key = paired(&mut d, &mut Random(3));
+    let p = place(&dir);
+    go(&mut d, &key, &p);
+    let cal = file(&p, "Calendar.ics");
+    let uid = cal.lines().find(|l| l.starts_with("UID:")).unwrap();
+    let start = cal.lines().find(|l| l.starts_with("DTSTART")).unwrap().replace("DTSTART", "RECURRENCE-ID");
+    let day = |n: i32, class: &str| {
+        let (id, start) = (start.replace("20261228", &format!("202612{}", 28 + n)), "DTSTART:20261231T200000Z");
+        format!("BEGIN:VEVENT\r\n{uid}\r\n{id}\r\n{start}\r\nSUMMARY:Day {n}\r\n{class}END:VEVENT\r\n")
+    };
+    let days = day(1, "") + &day(2, "CLASS:PUBLIC\r\n") + &day(3, "CLASS:PUBLIC\r\nCLASS:PRIVATE\r\n");
+    alter(&p, "Calendar.ics", "END:VCALENDAR", &(days + "END:VCALENDAR"));
+    let r = go(&mut d, &key, &p);
+    assert_eq!(what(&r, What::NewPrivate).len(), 1, "{:?}", r.lines);
+    let mut all: Vec<_> = records(&mut d)
+        .into_iter()
+        .filter(|(id, _)| *id != series)
+        .map(|(_, (c, e))| (title(c.kind, &e), c.private))
+        .collect();
+    all.sort();
+    let want = [true, false, true];
+    assert_eq!(all.iter().map(|a| a.1).collect::<Vec<_>>(), want, "{all:?}");
+    quiet(&mut d, &key, &p);
+}
+
+/// Two records for one day of a repeating event, as an older device could
+/// have them: both stay, on both sides.
+#[test]
+fn two_records_for_one_day() {
+    for first in [false, true] {
+        let (mut arena, dir) = (small(), Scratch::new("twice"));
+        let (mut b, ids) = bench(&mut arena, &dir);
+        if first {
+            go(&mut b.d, &b.key, &b.p);
+        }
+        let origin = Some(Origin { event: ids["series"], day: 20_817 });
+        let start = Local::new(20_817, 20, 0);
+        let other = Event { title: "Other", start, length: 60, origin, uid: "x@y", ..Event::default() };
+        let other = add(&mut b.d, Kind::EVENT, 1, &encoded(|b| other.encode(b).unwrap().len()));
+        let before = titles(&mut b.d);
+        for _ in 0..3 {
+            let r = go(&mut b.d, &b.key, &b.p);
+            assert_eq!(what(&r, What::DeletedThere).len() + what(&r, What::DeletedHere).len(), 0, "{:?}", r.lines);
+        }
+        quiet(&mut b.d, &b.key, &b.p);
+        assert!(before.iter().all(|t| titles(&mut b.d).contains(t)), "{:?}", titles(&mut b.d));
+        let cal = file(&b.p, "Calendar.ics");
+        assert_eq!((cal.matches("SUMMARY:Other").count(), cal.matches("SUMMARY:Standup late").count()), (1, 1));
+        assert_eq!(cal.matches("RECURRENCE-ID").count(), 1);
+        // A change of either goes to that one.
+        alter(&b.p, "Calendar.ics", "SUMMARY:Other", "SUMMARY:Another");
+        alter(&b.p, "Calendar.ics", "SUMMARY:Standup late", "SUMMARY:Standup later");
+        go(&mut b.d, &b.key, &b.p);
+        let all = records(&mut b.d);
+        assert!(title(Kind::EVENT, &all[&other].1).starts_with("Another"));
+        assert!(title(Kind::EVENT, &all[&ids["late"]].1).starts_with("Standup later"));
+        quiet(&mut b.d, &b.key, &b.p);
+        // Without the one that has the day, the other one stays what it is.
+        run(b.d.store.delete(ids["late"], &mut b.d.env)).unwrap();
+        for _ in 0..2 {
+            go(&mut b.d, &b.key, &b.p);
+        }
+        quiet(&mut b.d, &b.key, &b.p);
+        assert!(titles(&mut b.d).iter().any(|t| t.starts_with("Another")));
+    }
+}
+
+/// Deleted on the device, changed here with the line lost: it comes back
+/// private, also if nobody here remembers what it was. In so many words it
+/// comes back open, and the owner is told that.
+#[test]
+fn back_from_the_trash_as_it_was() {
+    for (class, forgotten) in [("", false), ("", true), ("CLASS:PUBLIC\r\n", false), ("CLASS:PUBLIC\r\n", true)] {
+        let (mut arena, dir) = (small(), Scratch::new("back"));
+        let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+        let id = run(d.store.add(private(Kind::EVENT), &event("Doctor", 20_820, None), &mut d.env)).unwrap();
+        let key = paired(&mut d, &mut Random(3));
+        let p = place(&dir);
+        go(&mut d, &key, &p);
+        run(d.store.trash(id, &[], &mut d.env)).unwrap();
+        alter(&p, "Calendar.ics", "CLASS:PRIVATE\r\n", class);
+        alter(&p, "Calendar.ics", "SUMMARY:Doctor", "SUMMARY:Dentist");
+        // What was there says when it was changed: long ago.
+        let cal = file(&p, "Calendar.ics");
+        let date = cal.lines().find(|l| l.starts_with("LAST-MODIFIED")).unwrap();
+        alter(&p, "Calendar.ics", date, "LAST-MODIFIED:20010101T000000Z");
+        if forgotten {
+            // The number is in the name.
+            std::fs::remove_file(p.state_file()).unwrap();
+        }
+        let r = go(&mut d, &key, &p);
+        let all: Vec<_> = records(&mut d).into_values().map(|(c, e)| (title(c.kind, &e), c.private)).collect();
+        assert_eq!((all.len(), all[0].1), (1, class.is_empty()), "{class} {forgotten} {:?}", r.lines);
+        assert!(all[0].0.starts_with("Dentist"));
+        let opened = d.shown.last().unwrap().kinds[usize::from(Kind::EVENT.0)].open;
+        let told = what(&r, What::OpenThere).len();
+        if !forgotten {
+            assert_eq!((opened, told), (u32::from(!class.is_empty()), usize::from(!class.is_empty())), "{:?}", r.lines);
+        }
+        quiet(&mut d, &key, &p);
+        // The old version is in the trash since today, not since 2001.
+        let month_ago = d.env.0 - 30 * 86_400;
+        while run(d.store.empty_trash(month_ago, &mut d.env)).unwrap() {}
+        assert!(d.store.trash_size().records > 0);
+    }
+}
+
+/// Without leave for private entries, nothing of them can be read in the
+/// state; and what has changed on one side only is known all the same.
+#[test]
+fn nothing_readable_stays_in_the_state() {
+    let (mut arena, dir) = (small(), Scratch::new("sealed"));
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    run(d.store.set_category_name(1, "Clinic", &mut d.env)).unwrap();
+    let class = |kind| Class { category: 1, ..private(kind) };
+    let first = run(d.store.add(class(Kind::NOTE), &note("Diary\nx"), &mut d.env)).unwrap();
+    run(d.store.add(class(Kind::NOTE), &note("Letter\nx"), &mut d.env)).unwrap();
+    run(d.store.add(class(Kind::NOTE), &note("Same\nx"), &mut d.env)).unwrap();
+    let mut b = [0; 500];
+    let e = Event { title: "Doctor", uid: "ward7@clinic", start: Local::new(20_820, 9, 0), ..Event::default() };
+    run(d.store.add(class(Kind::EVENT), e.encode(&mut b).unwrap(), &mut d.env)).unwrap();
+    let key = paired(&mut d, &mut Random(3));
+    let p = place(&dir);
+    go(&mut d, &key, &p);
+    let state = State::load(&p.state_file()).unwrap();
+    let mut digests = Vec::new();
+    for b in state.records.values().filter(|b| b.is_private()) {
+        let v = b.base.as_ref().unwrap();
+        digests.extend([v.digest.to_le_bytes(), v.seen.to_le_bytes()]);
+    }
+    assert_eq!(digests.len(), 8);
+    let has = |what: &[u8]| std::fs::read(p.state_file()).unwrap().windows(what.len()).any(|w| w == what);
+    assert!(has(b"Diary") && has(b"ward7") && has(&digests[0]));
+
+    d.consent = hand_sync::Consent::WithoutPrivate;
+    go(&mut d, &key, &p);
+    let words: [&[u8]; 6] = [b"Diary", b"Letter", b"Notes/", b"ward7", b"Doctor", b"\x06\0\0\0Clinic"];
+    for w in words.into_iter().chain(digests.iter().map(|d| &d[..])) {
+        assert!(!has(w), "{}", String::from_utf8_lossy(w));
+    }
+    // Another name for the file, one change on each side, and one deleted.
+    run(d.store.put(first, class(Kind::NOTE), &note("Diary\ny"), &mut d.env)).unwrap();
+    alter(&p, "Notes/Letter.md", "\nx", "\nz");
+    std::fs::rename(p.folder.join("Notes/Same.md"), p.folder.join("Notes/Other.md")).unwrap();
+    std::fs::remove_file(p.folder.join("Calendar.ics")).unwrap();
+    std::fs::write(p.folder.join("Calendar.ics"), "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n").unwrap();
+    let r = go(&mut d, &key, &p);
+    assert!(r.lines.iter().all(|l| matches!(l.what, What::Held(_))), "{:?}", r.lines);
+    assert!(!has(b"Diary") && !has(b"Other") && !has(b"ward7"));
+    d.consent = hand_sync::Consent::WithPrivate;
+    let r = go(&mut d, &key, &p);
+    let of = |w| what(&r, w).len();
+    assert_eq!([What::ChangedHere, What::ChangedThere, What::DeletedThere].map(of), [1, 1, 1], "{:?}", r.lines);
+    assert_eq!(r.lines.len(), 3);
+    quiet(&mut d, &key, &p);
+}
+
+/// What the device cannot hold is not left out without a word.
+#[test]
+fn the_owner_hears_what_is_left_out() {
+    let (mut arena, dir) = (small(), Scratch::new("short"));
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    let key = paired(&mut d, &mut Random(3));
+    let p = place(&dir);
+    let rule = "RRULE:FREQ=HOURLY\r\n";
+    let cal = ics(&[("a@x", &format!("Often\r\n{}", rule.trim_end())), ("b@x", "Fine")]);
+    std::fs::write(p.folder.join("Calendar.ics"), cal).unwrap();
+    let r = go(&mut d, &key, &p);
+    assert_eq!((what(&r, What::Shortened).len(), what(&r, What::NewThere).len()), (1, 2), "{:?}", r.lines);
+    assert!(file(&p, "Calendar.ics").contains(rule), "the file has it still");
+    // Said once, not each time.
+    quiet(&mut d, &key, &p);
+    assert_eq!(go(&mut d, &key, &p).lines, []);
+}
+
+#[test]
+fn a_full_device_says_what_helps() {
+    let missing = hand_pim::store::Room { bytes: 5000, ..Default::default() };
+    let text = |trash| Trouble::Device(Error::Full { missing, trash }).to_string();
+    assert!(!text(0).contains("trash"));
+    assert!(text(70_000).contains("69 KB: empty the trash on the device"), "{}", text(70_000));
 }

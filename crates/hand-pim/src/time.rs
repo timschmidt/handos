@@ -45,15 +45,16 @@ impl Date {
     }
 
     pub fn from_number(n: i32) -> Self {
-        let z = i64::from(n) + 719_468;
+        // In 32 bits: the device has no division for more.
+        let z = n.saturating_add(719_468);
         let era = z.div_euclid(146_097);
         let doe = z.rem_euclid(146_097);
         let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
         let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
         let mp = (5 * doy + 2) / 153;
         let month = if mp < 10 { mp + 3 } else { mp - 9 };
-        let year = yoe + era * 400 + i64::from(month <= 2);
-        Date { year: year as i32, month: month as u8, day: (doy - (153 * mp + 2) / 5 + 1) as u8 }
+        let year = yoe + era * 400 + i32::from(month <= 2);
+        Date { year, month: month as u8, day: (doy - (153 * mp + 2) / 5 + 1) as u8 }
     }
 }
 
@@ -71,7 +72,7 @@ pub fn month_len(year: i32, month: u8) -> u8 {
 
 /// Monday is 0.
 pub fn weekday(day: i32) -> u8 {
-    (i64::from(day) + 3).rem_euclid(7) as u8
+    (day.rem_euclid(7) + 3) as u8 % 7
 }
 
 impl Local {

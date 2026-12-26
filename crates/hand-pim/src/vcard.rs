@@ -107,8 +107,8 @@ fn read<'a>(text: &str, texts: &'a mut [u8], changed: &mut bool) -> Option<ReadC
         } else if l.is("CATEGORIES") {
             r.category = texts.plain(parts(l.value, ',').next().unwrap_or("").trim());
         } else if l.is("CLASS") {
-            r.public = l.value.trim().eq_ignore_ascii_case("PUBLIC");
-            r.private |= !r.public;
+            r.public |= l.value.trim().eq_ignore_ascii_case("PUBLIC");
+            r.private |= !l.value.trim().eq_ignore_ascii_case("PUBLIC");
         } else if l.is("X-HANDOS-PRIVATE") {
             r.public |= l.value.trim() == "0";
             r.private |= l.value.trim() == "1";
@@ -137,6 +137,7 @@ fn read<'a>(text: &str, texts: &'a mut [u8], changed: &mut bool) -> Option<ReadC
     c.reach = Reaches::Stored(stored);
     let empty = [c.family, c.given, c.company, c.nick, c.notes].iter().all(|s| s.is_empty()) && stored.is_empty();
     r.contact = c;
+    r.public &= !r.private;
     (!empty).then_some(r)
 }
 

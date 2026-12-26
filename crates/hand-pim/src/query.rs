@@ -6,6 +6,7 @@
 use crate::index::{ALARM, MARK, MULTI, PRIVATE, Slot, UNKNOWN};
 use crate::phone::{Digits, Match};
 use crate::record::{Contact, Event, Kind, MAX_LEAD, ReachKind, Task, has_extra};
+use crate::rule::Days;
 use crate::store::{BODY, Error, Store, days_key, due_key, span_of};
 use crate::text::{Query, Scan};
 use crate::time::{DAY, Local, MAX_DAY, MIN_DAY};
@@ -29,6 +30,11 @@ const STRIDE: usize = 2048;
 /// Clocks differ from UTC by less than this many seconds. The index does not
 /// know the owner's zone, so searches by time are this much too generous.
 const SLACK: i64 = 15 * 3600;
+
+/// Of repeating events, those are found that have begun so many seconds
+/// before the span or later: one that lasts a century and comes each day would
+/// be there tens of thousands of times.
+const LONGEST: u32 = 400 * DAY as u32;
 
 /// The state of what a walk through the index goes by. A record that was
 /// removed, of whatever kind, may have moved others past the walk.
@@ -63,18 +69,26 @@ pub struct Agenda {
     at: usize,
     /// The repeating event being followed, and the day to go on with.
     current: Option<(u32, i32)>,
+    /// How far its rule has been followed.
+    rule: Option<Days>,
     stamp: Option<Stamp>,
 }
 
 impl Agenda {
     pub fn new(from: i64, to: i64, here: ZoneRule, category: Option<u8>) -> Self {
-        Agenda { from, to, here, category, at: 0, current: None, stamp: None }
+        Agenda { from, to, here, category, at: 0, current: None, rule: None, stamp: None }
     }
 
     /// Whole days on the owner's calendar: 1 for a day, 7 for a week.
     pub fn days(first: i32, count: i32, here: ZoneRule, category: Option<u8>) -> Self {
         let midnight = |day| here.to_utc(Local { day, secs: 0 });
         Agenda::new(midnight(first), midnight(first.saturating_add(count)), here, category)
+    }
+
+    /// The rule that is followed now, for the tests.
+    #[cfg(test)]
+    pub(crate) fn rule(&self) -> Option<&Days> {
+        self.rule.as_ref()
     }
 
     /// `buf` must be [`crate::store::MAX_CONTENT`] long.
@@ -97,15 +111,19 @@ impl Agenda {
         let (id, day) = match self.current.take() {
             Some(c) => c,
             None => match next_slot(store, &mut self.at, wanted) {
-                Ok(s) => (s.id, MIN_DAY),
+                Ok(s) => {
+                    self.rule = None;
+                    (s.id, MIN_DAY)
+                }
                 Err(done) => return Ok(if done { Step::Done } else { Step::More }),
             },
         };
         let Some(e) = event(store, id, buf).await? else { return Ok(Step::More) };
         let zone = e.zone.rule(&self.here);
-        let first = zone.to_local(self.from.saturating_sub(i64::from(e.length))).day.saturating_sub(1).max(day);
+        let back = i64::from(if e.repeats() { e.length.min(LONGEST) } else { e.length });
+        let first = zone.to_local(self.from.saturating_sub(back)).day.saturating_sub(1).max(day);
         let last = zone.to_local(self.to).day;
-        for day in e.days(first, last, &self.here) {
+        for day in e.days_on(&mut self.rule, first, last, &self.here) {
             let (start, end) = e.span(day, &self.here);
             if start < self.to && (end > self.from || (start == end && start == self.from)) {
                 if e.repeats() {
@@ -224,13 +242,19 @@ pub struct Ringing {
     at: usize,
     /// Record, day and number of the alarm to go on with.
     current: Option<(u32, i32, usize)>,
+    rule: Option<Days>,
     private_only: bool,
     stamp: Option<Stamp>,
 }
 
 impl Ringing {
     pub fn new(after: i64, until: i64, here: ZoneRule) -> Self {
-        Ringing { after, until, here, at: 0, current: None, private_only: false, stamp: None }
+        Ringing { after, until, here, at: 0, current: None, rule: None, private_only: false, stamp: None }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rule(&self) -> Option<&Days> {
+        self.rule.as_ref()
     }
 
     /// `buf` must be [`crate::store::MAX_CONTENT`] long.
@@ -249,7 +273,10 @@ impl Ringing {
         let (id, day, number, kind) = match self.current.take() {
             Some((id, day, n)) => (id, day, n, Kind::EVENT),
             None => match next_slot(store, &mut self.at, wanted) {
-                Ok(s) => (s.id, MIN_DAY, 0, s.kind()),
+                Ok(s) => {
+                    self.rule = None;
+                    (s.id, MIN_DAY, 0, s.kind())
+                }
                 Err(done) => return Ok(if done { Step::Done } else { Step::More }),
             },
         };
@@ -272,7 +299,7 @@ impl Ringing {
         let secs = |m: Option<&i32>| i64::from(m.copied().unwrap_or(0)) * 60;
         let from = zone.to_local(self.after.saturating_add(secs(leads.iter().min()))).day.saturating_sub(1).max(day);
         let to = zone.to_local(self.until.saturating_add(secs(leads.iter().max()))).day.saturating_add(1);
-        for d in e.days(from, to, &self.here) {
+        for d in e.days_on(&mut self.rule, from, to, &self.here) {
             let (start, _) = e.span(d, &self.here);
             let skip = if d == day { number } else { 0 };
             for (i, lead) in leads.iter().enumerate().skip(skip) {

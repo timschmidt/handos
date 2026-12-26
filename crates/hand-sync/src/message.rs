@@ -35,7 +35,8 @@ pub struct Count {
     pub new: u32,
     /// In place of something that is on the device.
     pub changed: u32,
-    /// How many of those are private on the device and will not be any more.
+    /// How many of both are private on the device, or were when they were
+    /// deleted there, and will not be any more.
     pub open: u32,
     /// Deleted on the device; events, contacts, tasks and notes go to its trash.
     pub delete: u32,
@@ -105,6 +106,9 @@ pub struct Entry {
     pub kind: Kind,
     /// Also if it is in the trash.
     pub deleted: bool,
+    /// If it is deleted, it was private. The computer must not bring it back
+    /// as a public one without a word.
+    pub private: bool,
     pub digest: u64,
 }
 
@@ -124,8 +128,9 @@ pub(crate) enum Reply<'a> {
     Gone(u32),
     /// The kinds that the owner agrees to, as bits.
     Agreed(u8),
-    /// So much is missing.
-    Full(Room),
+    /// So much is missing, and so many bytes are in the trash. That counts
+    /// private records too, as the missing room does anyway.
+    Full(Room, u32),
     /// The record's new counter; 0 if nothing was done, because the record
     /// is not the one it was.
     Stored {
@@ -271,9 +276,10 @@ impl<'a> Reply<'a> {
                 o.bytes(&id.to_le_bytes())?;
             }
             Reply::Agreed(kinds) => o.bytes(&[6, *kinds])?,
-            Reply::Full(room) => {
+            Reply::Full(room, trash) => {
                 o.byte(7)?;
                 put_room(&mut o, room)?;
+                o.uint(*trash)?;
             }
             Reply::Stored { id, change } => {
                 o.byte(8)?;
@@ -299,7 +305,7 @@ impl<'a> Reply<'a> {
             4 => Reply::Record(get_record(&mut i)?),
             5 => Reply::Gone(number(&mut i)?),
             6 => Reply::Agreed(i.byte()?),
-            7 => Reply::Full(get_room(&mut i)?),
+            7 => Reply::Full(get_room(&mut i)?, i.uint()?),
             8 => Reply::Stored { id: number(&mut i)?, change: number(&mut i)? },
             9 => Reply::Deleted(Ids(i.0)),
             10 => Reply::Finished,
@@ -313,7 +319,7 @@ impl Entry {
     pub(crate) fn write(&self, o: &mut Out) -> Result<(), NoSpace> {
         o.bytes(&self.id.to_le_bytes())?;
         o.bytes(&self.change.to_le_bytes())?;
-        o.byte(self.kind.0 | u8::from(self.deleted) << 7)?;
+        o.byte(self.kind.0 | u8::from(self.deleted) << 7 | u8::from(self.private) << 6)?;
         o.bytes(&self.digest.to_le_bytes())
     }
 
@@ -321,6 +327,7 @@ impl Entry {
         let mut i = In(b);
         let (id, change, kind) = (number(&mut i)?, number(&mut i)?, i.byte()?);
         let digest = i.bytes(8)?.try_into().map(u64::from_le_bytes).ok()?;
-        Some(Entry { id, change, kind: Kind(kind & 0x7f), deleted: kind & 0x80 != 0, digest })
+        let (deleted, private) = (kind & 0x80 != 0, kind & 0x40 != 0);
+        Some(Entry { id, change, kind: Kind(kind & 0x3f), deleted, private, digest })
     }
 }

@@ -14,7 +14,7 @@ use crate::trouble::Trouble;
 use crate::world::World;
 use embedded_io_async::{Read, Write};
 use hand_pim::record::Kind;
-use hand_pim::store::{Room, is_category, room_for_copy};
+use hand_pim::store::{Class, Room, is_category, room_for_copy};
 use hand_sync::{Changes, Client, KINDS, Record, Started};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -90,24 +90,25 @@ pub async fn send<S: Read + Write>(
 
 /// Add one record on its way to the device, over what is there now, as the
 /// device will count it.
-pub fn count_one(c: &mut Changes, new: &Rec, there: Option<&Rec>) {
+pub fn count_one(c: &mut Changes, new: &Rec, w: &World) {
     let Some(k) = c.kinds.get_mut(usize::from(new.class.kind.0)) else { return };
-    match there {
-        Some(old) => {
-            k.changed += 1;
-            k.open += u32::from(old.class.private && !new.class.private);
-        }
-        None => k.new += 1,
-    }
+    let there = w.records.get(&new.id);
+    k.changed += u32::from(there.is_some());
+    k.new += u32::from(there.is_none());
+    k.open += u32::from(!new.class.private && w.is_closed(new.id));
 }
 
 /// Room for the copies that the device makes of what is replaced. Of what is
 /// in its trash nobody here knows the size; it is taken for as long as the
 /// new version, or as what was there at the last sync.
 pub fn room_for_old<'a>(all: impl Iterator<Item = (&'a Rec, Option<&'a Rec>, u32)>) -> Room {
-    let of = |r: &Rec| room_for_copy(r.class, &r.content);
     all.filter(|(new, _, over)| *over != 0 && !is_category(new.id))
-        .map(|(new, old, _)| old.map_or_else(|| of(new), of))
+        .map(|(new, old, _)| {
+            // The copy is private if either version is.
+            let old = old.unwrap_or(new);
+            let class = Class { private: old.class.private || new.class.private, ..old.class };
+            room_for_copy(class, &old.content)
+        })
         .fold(Room::default(), Room::and)
 }
 
@@ -169,7 +170,7 @@ pub async fn sync<S: Read + Write>(
     }
     let mut failed: HashSet<u32> = HashSet::new();
     if !p.steps.is_empty() {
-        let private = scan.found.iter().any(|f| f.read.private);
+        let private = p.private.contains(&true);
         report.backup = Some(backup::make(place, &w, here, &files, private, now)?);
         let agreed = ask(&mut device, &p, &w).await?;
         for kind in [Kind::EVENT, Kind::CONTACT, Kind::TASK, Kind::NOTE] {
@@ -212,10 +213,12 @@ pub async fn sync<S: Read + Write>(
         half.save(&place.state_file())?;
     }
     drop(on_disk);
-    let moved = write(&place.folder, &files, &new, &private, &mut report.closed)?;
+    let mut moved = write(&place.folder, &files, &new, &private, &mut report.closed)?;
     let mut last = after;
     if !moved.is_empty() {
         report.again = true;
+        // Names of private notes are not readable in there.
+        moved.extend(moved.clone().iter().map(|m| last.salt.name(m)));
         // What was to be written there is still open.
         for (id, b) in std::mem::take(&mut half.records) {
             let file = last.records.get(&id).map_or(&b.file, |l| &l.file);
@@ -261,7 +264,7 @@ async fn ask<S: Read + Write>(device: &mut Client<'_, S>, p: &Plan, w: &World) -
         count.get += u32::from(s.down || s.delete_here);
         change |= s.up.is_some() || s.delete_there.is_some();
         if let Some((r, _)) = &s.up {
-            count_one(&mut c, r, w.records.get(id));
+            count_one(&mut c, r, w);
         }
     }
     if !change {
@@ -301,7 +304,14 @@ fn note_ups(state: &mut State, p: &Plan, scan: &Scan, w: &World) {
             // No category has this name, so it counts as changed there.
             v.category = "\0".into();
         }
-        let new = || Based { key: f.key.clone(), file: f.file.clone(), base: None, next: Vec::new(), agreed: false };
+        let new = || Based {
+            key: f.key.clone(),
+            file: f.file.clone(),
+            base: None,
+            next: Vec::new(),
+            agreed: false,
+            gone: false,
+        };
         state.records.entry(*id).or_insert_with(new).next = vec![Next::Up(v)];
     }
 }
@@ -470,10 +480,13 @@ fn settled(
     let now = read.scan(here);
     let places: HashMap<&Key, usize> = now.found.iter().enumerate().map(|(i, f)| (&f.key, i)).collect();
     let notes: HashMap<u32, &String> = p.new_notes.iter().map(|(file, id)| (*id, file)).collect();
-    let mut s = State { here: Some(here), last: p.last, records: BTreeMap::new() };
+    let mut s = State { here: Some(here), last: p.last, salt: state.salt, records: BTreeMap::new() };
     let stays = |id: &u32| failed.contains(id) || p.held.contains(id);
     for (id, b) in state.records.iter().filter(|(id, _)| stays(id)) {
-        s.records.insert(*id, b.clone());
+        let mut b = b.clone();
+        // If something was not done, it is looked at again next time.
+        b.gone = !p.place.contains_key(id) && (b.gone || failed.is_empty());
+        s.records.insert(*id, b);
     }
     for r in w.entries().filter(|r| !stays(&r.id)) {
         let found = p.place.get(&r.id).map(|i| &scan.found[*i]);
@@ -488,8 +501,8 @@ fn settled(
         let place = places.get(&key).or_else(|| places.get(&found?.key));
         let Some(f) = place.map(|i| &now.found[*i]) else { continue };
         let base = Some(version(w, r, f.seen));
-        s.records
-            .insert(r.id, Based { key: f.key.clone(), file: f.file.clone(), base, next: Vec::new(), agreed: true });
+        let (key, file) = (f.key.clone(), f.file.clone());
+        s.records.insert(r.id, Based { key, file, base, next: Vec::new(), agreed: true, gone: false });
     }
     s
 }
@@ -497,7 +510,7 @@ fn settled(
 /// The state while files are being written: what is new in them is noted as
 /// begun, all else as done.
 fn between(state: &State, after: &State, p: &Plan, failed: &HashSet<u32>) -> State {
-    let mut s = State { here: state.here, last: after.last, records: BTreeMap::new() };
+    let mut s = State { here: state.here, last: after.last, salt: after.salt, records: BTreeMap::new() };
     for (id, a) in &after.records {
         let Some(step) = p.steps.get(id).filter(|s| s.down && !failed.contains(id)) else {
             s.records.insert(*id, a.clone());

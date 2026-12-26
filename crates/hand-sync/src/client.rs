@@ -146,7 +146,7 @@ impl<'m, S: Read + Write> Client<'m, S> {
         let len = self.link.receive(self.memory).await?;
         match Reply::read(&self.memory.text()[..len]) {
             Some(Reply::End(why)) => Err(Error::Ended(why)),
-            Some(Reply::Full(room)) => Err(Error::Full(room)),
+            Some(Reply::Full(missing, trash)) => Err(Error::Full { missing, trash }),
             r => r.ok_or(Error::Broken),
         }
     }

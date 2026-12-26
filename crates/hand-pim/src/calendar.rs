@@ -56,6 +56,19 @@ pub async fn change_occurrence<F: NorFlash>(
     scratch: &mut Scratch,
     env: &mut impl Env,
 ) -> Result<u32, Error> {
+    change_as(store, id, day, changed, false, scratch, env).await
+}
+
+/// The same; the new event is private if its series is or `private` says so.
+pub(crate) async fn change_as<F: NorFlash>(
+    store: &mut Store<'_, F>,
+    id: u32,
+    day: i32,
+    changed: &Event<'_>,
+    private: bool,
+    scratch: &mut Scratch,
+    env: &mut impl Env,
+) -> Result<u32, Error> {
     let (meta, content) = store.read(id, &mut scratch.read).await?;
     if meta.kind != Kind::EVENT {
         return Err(Error::NotFound);
@@ -65,7 +78,7 @@ pub async fn change_occurrence<F: NorFlash>(
     let none = Exceptions::default();
     let single = Event { except: none, extra: none, uid: event.uid, ..single };
     event.except = event.except.with(Exception { day, changed: true }, &mut scratch.days)?;
-    let class = Class { kind: Kind::EVENT, category: meta.category, private: meta.private };
+    let class = Class { kind: Kind::EVENT, category: meta.category, private: meta.private || private };
     let (new, old) = (single.encode(&mut scratch.other)?, event.encode(&mut scratch.write)?);
     store.add_linked(class, new, id, old, env).await
 }
@@ -99,15 +112,23 @@ pub async fn trash_event<F: NorFlash>(
 
 /// Bring an event back from the trash: a repeating one with the changed
 /// occurrences that went along, a changed occurrence into its place, if its
-/// repeating event is still there. A private event needs the key.
+/// repeating event is still there. If that day has another version by now, it
+/// comes back as an event of its own. A private event needs the key.
 pub async fn restore_event<F: NorFlash>(
     store: &mut Store<'_, F>,
     id: u32,
     scratch: &mut Scratch,
     env: &mut impl Env,
 ) -> Result<(), Error> {
-    let (_, content) = store.read_trash(id, &mut scratch.read).await?;
-    if let Some(o) = Event::decode(content)?.origin {
+    let (meta, content) = store.read_trash(id, &mut scratch.read).await?;
+    let event = Event::decode(content)?;
+    if let Some(o) = event.origin {
+        if is_changed(store, o, &mut scratch.write).await? {
+            // Two for one day would be taken for one by whoever looks them up.
+            let alone = Event { origin: None, uid: "", ..event };
+            let class = Class { kind: meta.kind, category: meta.category, private: meta.private };
+            return store.put(id, class, alone.encode(&mut scratch.write)?, env).await;
+        }
         // First the day in the repeating event: if the power is cut in
         // between, doing it again ends well.
         match set_exception(store, o.event, Exception { day: o.day, changed: true }, scratch, env).await {
@@ -116,6 +137,26 @@ pub async fn restore_event<F: NorFlash>(
         }
     }
     store.restore(id, env).await
+}
+
+/// Whether there is a record for this day of a repeating event.
+async fn is_changed<F: NorFlash>(store: &mut Store<'_, F>, o: Origin, buf: &mut [u8]) -> Result<bool, Error> {
+    let listed = match store.read(o.event, buf).await {
+        Ok((_, series)) => Event::decode(series).is_ok_and(|e| e.except.iter().any(|x| x.day == o.day && x.changed)),
+        Err(Error::NotFound) => false,
+        Err(e) => return Err(e),
+    };
+    let mut seq = 0;
+    while let Some((sector, s)) = if listed { store.next_sector(seq).await? } else { None } {
+        seq = s;
+        let mut offset = 0;
+        while let Some((slot, content)) = store.next_record(sector, &mut offset) {
+            if slot.kind() == Kind::EVENT && Event::decode(content).is_ok_and(|e| e.origin == Some(o)) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 async fn remove<F: NorFlash>(

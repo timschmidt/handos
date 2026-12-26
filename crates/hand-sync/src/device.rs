@@ -33,6 +33,8 @@ const QUESTIONS: u32 = 8;
 const RECORDS: u32 = 1 << 17;
 /// So many seconds: the owner's yes is not for ever.
 const LONGEST: u32 = 60 * 60;
+/// So many times a list begins anew because records have changed their places.
+const ANEW: u8 = 8;
 /// Longest name of a category.
 const CATEGORY_NAME: usize = 100;
 
@@ -79,6 +81,12 @@ pub trait Host {
     /// Returns when the other side has kept the session waiting too long; 60
     /// seconds are good.
     async fn patience(&mut self);
+
+    /// So many records were written and deleted in this session so far. Called
+    /// after each job that has changed something, before anything is awaited.
+    /// If the session then does not end with [`Ok`], or is dropped, tell the
+    /// owner that only part of what was agreed to was done.
+    fn changed(&mut self, _written: u32, _deleted: u32) {}
 }
 
 /// What the owner is asked before anything is changed. New, changed, made
@@ -168,9 +176,15 @@ async fn job_for(
     task: Task<'_>,
     rights: Option<&mut Rights>,
 ) -> Result<Outcome, Error> {
+    let count = |r: &Option<&mut Rights>| r.as_ref().map_or((0, 0), |r| (r.written, r.deleted));
+    let before = count(&rights);
     let mut job = Job { task, memory, rights, done: None };
     host.run(&mut job).await;
-    job.done.unwrap_or(Err(Reason::Busy)).map_err(Error::Ended)
+    let (now, done) = (count(&job.rights), job.done);
+    if now != before {
+        host.changed(now.0, now.1);
+    }
+    done.unwrap_or(Err(Reason::Busy)).map_err(Error::Ended)
 }
 
 impl From<store::Error> for Reason {
@@ -256,7 +270,6 @@ async fn talk<S: Read + Write, H: Host>(link: &mut Link<S>, host: &mut H, memory
         checked: None,
         private,
         restore,
-        hides: true,
         keeps_old: false,
         allowed: [Count::default(); KINDS],
         written: 0,
@@ -309,8 +322,6 @@ struct Rights {
     checked: Option<u32>,
     private: bool,
     restore: bool,
-    /// Something private is there that it does not see.
-    hides: bool,
     keeps_old: bool,
     /// What is left of what the owner has agreed to.
     allowed: [Count; KINDS],
@@ -422,6 +433,9 @@ struct Listing {
     left_out: bool,
     /// The counter when it began: what changes meanwhile counts as unseen.
     change: Option<u32>,
+    /// [`Store::moves`] when it began, or began anew.
+    moves: u32,
+    anew: u8,
     over: bool,
 }
 
@@ -459,20 +473,6 @@ pub struct Job<'a> {
     done: Option<Result<Outcome, Reason>>,
 }
 
-/// Gives a record the time of its last change, unless that is in the future.
-struct Dated<'e, E>(&'e mut E, u32);
-
-impl<E: Env> Env for Dated<'_, E> {
-    fn now(&mut self) -> u32 {
-        let now = self.0.now();
-        if self.1 != 0 && (self.1 < now || now == 0) { self.1 } else { now }
-    }
-
-    fn random(&mut self, out: &mut [u8]) {
-        self.0.random(out);
-    }
-}
-
 /// What is there now under an id.
 #[derive(Default)]
 struct Present {
@@ -497,6 +497,9 @@ impl Job<'_> {
             match &mut self.task {
                 Task::Load(to) => **to = Partners::load(store).await?,
                 Task::Add(new, wished) => {
+                    if let Some(n) = new {
+                        n.paired = env.now();
+                    }
                     // As they are now: the owner may have removed one meanwhile.
                     let mut all = Partners::load(store).await?;
                     **new = new.take().and_then(|n| all.add(n, *wished, store));
@@ -514,13 +517,12 @@ impl Job<'_> {
             Task::List(state) => list(store, state, rights.private, memory).await,
             Task::Get(id) => get(store, *id, rights.private, memory).await,
             Task::Room(room, old) => {
-                let hidden = |e: store::Listed| e.record && e.private && travels(e.id, e.kind);
-                rights.hides = !rights.private && (0..).map_while(|i| store.nth(i)).any(hidden);
                 rights.keeps_old = store.fits(room.and(*old)).is_ok();
                 match store.fits(*room) {
-                    Err(store::Error::Full(missing)) => {
-                        Ok(Outcome { stop: true, ..reply(memory, &Reply::Full(missing))? })
-                    }
+                    Err(store::Error::Full(missing)) => Ok(Outcome {
+                        stop: true,
+                        ..reply(memory, &Reply::Full(missing, store.trash_size().room.bytes))?
+                    }),
                     r => Ok(r.map(|()| Outcome::default())?),
                 }
             }
@@ -629,20 +631,30 @@ async fn put<F: NorFlash, E: Env>(
         }
         // With a backup come numbers of all ranges. As long as something is
         // hidden, none of them is taken, so that the answers do not tell which.
+        // Looked at each time: the owner may have closed one a moment ago.
         let own = is_category(id) || id >> 24 == u32::from(rights.who.replica);
-        same = !there.hidden && (own || !rights.hides);
+        let hidden = |e: store::Listed| e.record && e.private && travels(e.id, e.kind);
+        let hides = || !rights.private && (0..).map_while(|i| store.nth(i)).any(hidden);
+        same = !there.hidden && (own || !hides());
     }
     let new = if same {
         let c = &mut rights.allowed[usize::from(class.kind.0)];
         let one = |n: &mut u32| n.checked_sub(1).map(|left| *n = left).ok_or(Reason::NotAllowed);
         one(if there.alive { &mut c.changed } else { &mut c.new })?;
-        if there.alive && there.private && !class.private {
+        // Also one that was deleted: the owner once said that nobody sees it.
+        if there.private && !class.private {
             one(&mut c.open)?;
         }
         let keep = rights.keeps_old && !name;
-        store.replace(id, class, r.content, keep, &mut Dated(env, r.modified)).await?;
-        rights.written = rights.written.saturating_add(1);
-        store.meta(id).await?.change
+        match store.replace(id, class, r.content, keep, r.modified, env).await {
+            Ok(()) => {
+                rights.written = rights.written.saturating_add(1);
+                store.meta(id).await?.change
+            }
+            // It was to be kept and cannot be read any more: so it stays.
+            Err(store::Error::Damaged) => 0,
+            Err(e) => return Err(e.into()),
+        }
     } else if there.alive && there.kind == Some(class.kind) && store.digest(id).await? == Digest::of(class, r.content) {
         // Sent before, only the answer was lost.
         there.change
@@ -685,6 +697,17 @@ async fn list<F: NorFlash>(
     private: bool,
     memory: &mut Memory,
 ) -> Result<Outcome, Reason> {
+    let moves = store.moves();
+    if state.change.is_some() && state.moves != moves {
+        // One may have been passed over, and the computer would take it for
+        // deleted. Lines that come twice do no harm.
+        state.anew += 1;
+        if state.anew > ANEW {
+            return Err(Reason::Busy);
+        }
+        state.next = 0;
+    }
+    state.moves = moves;
     let change = *state.change.get_or_insert(store.change());
     let mut lines = [0; LINES * ENTRY];
     let mut n = 0;
@@ -717,7 +740,7 @@ async fn list<F: NorFlash>(
             }
         };
         let mut o = Out::new(&mut lines[n..n + ENTRY]);
-        let line = Entry { id: e.id, change, kind: e.kind, deleted: e.deleted, digest };
+        let line = Entry { id: e.id, change, kind: e.kind, deleted: e.deleted, private: e.private, digest };
         line.write(&mut o).map_err(|_| Reason::Store)?;
         n += ENTRY;
     }

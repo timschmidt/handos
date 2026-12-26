@@ -6,7 +6,7 @@
 //! text. Find uses that. Fields the lists need come first, long text last.
 //! A field may be added; a tag may never change its meaning.
 
-use crate::rule::Rule;
+use crate::rule::{Days, Rule};
 use crate::time::{DAY, Date, Local};
 use crate::wire::{In, NoSpace, Out, text};
 use crate::zone::{Change, Summer, Zone, ZoneRule};
@@ -423,11 +423,24 @@ impl<'a> Event<'a> {
 
     /// The days on which the event happens, without its exceptions.
     pub fn days(&self, from: i32, until: i32, here: &ZoneRule) -> impl Iterator<Item = i32> + use<'a> {
+        self.days_on(&mut None, from, until, here)
+    }
+
+    /// The same for one that is asked again and again, with later days each
+    /// time: `at` keeps how far the rule has been followed.
+    pub(crate) fn days_on(
+        &self,
+        at: &mut Option<Days>,
+        from: i32,
+        until: i32,
+        here: &ZoneRule,
+    ) -> impl Iterator<Item = i32> + use<'a> {
         let (start, except) = (self.start, self.except);
         let mut extra = self.extra.iter().map(|e| e.day).filter(move |d| (from..=until).contains(d)).peekable();
-        let mut days = self.rule.map(|r| r.days(start, self.zone.rule(here)));
+        let mut days = self.rule.map(|r| at.take().unwrap_or_else(|| r.days(start, self.zone.rule(here))));
         if let Some(d) = &mut days {
             d.seek(from);
+            *at = Some(d.clone());
         }
         let mut single = days.is_none().then_some(start.day);
         let mut main = core::iter::from_fn(move || match &mut days {

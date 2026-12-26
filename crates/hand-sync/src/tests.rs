@@ -458,6 +458,9 @@ fn hostile_device() {
 fn names() {
     assert_eq!(Name::new(" work\u{202e}bench\n").as_str(), "workbench");
     assert_eq!(Name::new("\t").as_str(), "Computer");
+    // Of music, shorthand and hieroglyphs: signs that nobody sees.
+    let unseen = "\u{1d159}\u{1d173}\u{1d17a}\u{1bca0}\u{13430}\u{110bd}\u{2800}\u{e0041}";
+    assert!(Name::new(&format!("de{unseen}sk")).is_like(&Name::new("Desk")));
     assert_eq!(Name::new(&"ä".repeat(40)).as_str(), "ä".repeat(16));
 }
 
@@ -621,6 +624,10 @@ fn nobody_takes_the_name_of_another() {
     let asked: Vec<&str> = d.asked.iter().map(|a| &a.0[..]).collect();
     assert_eq!(asked, ["des k 2", "Desk"]);
     assert_eq!(names(&mut d), want);
+    // Letters of another script look the same, the day of the pairing does not.
+    let all = run(Partners::load(&mut d.store)).unwrap();
+    let days: Vec<u32> = all.iter().map(|p| p.paired).collect();
+    assert!(days.windows(2).all(|d| d[0] < d[1]) && days[0] > 1_700_000_000, "{days:?}");
 }
 
 /// New, changed, made public: none passes for another. And what is replaced
@@ -710,7 +717,7 @@ fn extreme_numbers() {
             c.finish(M).await
         });
         if room == most {
-            assert!(matches!(r, Err(Error::Full(_))), "{r:?}");
+            assert!(matches!(r, Err(Error::Full { trash: 0, .. })), "{r:?}");
         } else {
             assert_eq!((r, done), (Ok(()), Ok(Done::Synced { written: 1, deleted: 0 })));
         }
@@ -888,4 +895,111 @@ fn nothing_stays_in_memory() {
         assert!(wait.as_mut().poll(&mut core::task::Context::from_waker(core::task::Waker::noop())).is_pending());
     }
     assert!(m.bytes.iter().all(|b| *b == 0));
+}
+
+/// While the list is on its way, a long note gets shorter, and the last
+/// records take the places of its parts. None may be missing: the computer
+/// would take it for deleted.
+#[test]
+fn a_list_while_records_change_places() {
+    let (mut arena, mut x) = (small(), Random(1));
+    let mut d = Device::start(formatted(64), arena.memory(), TestEnv::new());
+    let mut ids = vec![run(d.store.add(class(false), &note(&"long ".repeat(4000)), &mut d.env)).unwrap()];
+    let key = paired(&mut d, &mut x).key;
+    ids.extend((0..60).map(|i| run(d.store.add(class(false), &note(&i.to_string()), &mut d.env)).unwrap()));
+    for jobs in 1..5 {
+        run(d.store.put(ids[0], class(false), &note(&"long ".repeat(4000)), &mut d.env)).unwrap();
+        d.meanwhile = Some((jobs, |s, env| {
+            let first = (0..).map_while(|i| s.nth(i)).filter(|e| e.record).map(|e| e.id).min().unwrap();
+            run(s.put(first, class(false), &note("short"), env)).unwrap();
+        }));
+        let (r, _) = session(&mut d, async |end| look(end, &key, &mut x).await);
+        let mut there: Vec<u32> = r.unwrap().1.iter().map(|e| e.id).collect();
+        there.sort_unstable();
+        there.dedup();
+        assert_eq!(there, ids, "{jobs}");
+    }
+}
+
+/// What was private and lies in the trash does not come back open without a
+/// word, and the computer can see that it was.
+#[test]
+fn from_the_trash_into_the_open() {
+    let (mut arena, mut x) = (small(), Random(1));
+    let mut d = Device::start(formatted(32), arena.memory(), TestEnv::new());
+    let ids = [0, 1, 2].map(|i| run(d.store.add(class(i > 0), &note("mine"), &mut d.env)).unwrap());
+    run(d.store.trash(ids[0], &[], &mut d.env)).unwrap();
+    run(d.store.trash(ids[1], &[], &mut d.env)).unwrap();
+    run(d.store.delete(ids[2], &mut d.env)).unwrap();
+    let key = paired(&mut d, &mut x).key;
+    let (r, _) = session(&mut d, async |end| look(end, &key, &mut x).await);
+    assert_eq!(
+        r.unwrap().1.iter().map(|e| (e.deleted, e.private)).collect::<Vec<_>>(),
+        [(true, false), (true, true), (true, true)]
+    );
+    let new = Count { new: 1, ..Count::default() };
+    for (i, id) in ids.into_iter().enumerate() {
+        let over = run(d.store.meta(id)).unwrap().change;
+        let mut put =
+            |d: &mut Device, c, private| send(d, &key, &mut x, false, c, &[(id, over, class(private), "back")]);
+        if i > 0 {
+            assert_eq!(put(&mut d, new, false), Err(Error::Ended(Reason::NotAllowed)), "{i}");
+        }
+        let r = if i == 1 { put(&mut d, new, true) } else { put(&mut d, Count { open: 1, ..new }, false) };
+        assert!(r.unwrap()[0].is_some(), "{i}");
+    }
+}
+
+/// The owner makes something private after saying yes. From then on, numbers
+/// of the device's own range tell nothing.
+#[test]
+fn closed_while_a_backup_is_put_back() {
+    let (mut arena, mut x) = (small(), Random(1));
+    let mut d = Device::start(formatted(32), arena.memory(), TestEnv::new());
+    run(d.store.add(class(false), &note("mine"), &mut d.env)).unwrap();
+    let key = paired(&mut d, &mut x).key;
+    d.consent = Consent::WithoutPrivate;
+    let one = Count { new: 2, ..Count::default() };
+    // Load, Room, and then the first of two.
+    d.meanwhile = Some((2, |s, env| {
+        let id = (0..).map_while(|i| s.nth(i)).find(|e| e.record && e.kind == Kind::NOTE).unwrap().id;
+        run(s.put(id, class(true), &note("mine"), env)).unwrap();
+    }));
+    let all = [(0x0100_0105, 0, class(false), "a"), (0x0100_0106, 0, class(false), "b")];
+    let r = send(&mut d, &key, &mut x, true, one, &all).unwrap();
+    assert!(r[0].is_some() && r[1].is_none(), "{r:?}");
+}
+
+/// The device knows what was done, also if the cable is pulled then.
+#[test]
+fn the_device_counts_what_was_done() {
+    let (mut arena, mut x) = (small(), Random(1));
+    let mut d = Device::start(formatted(32), arena.memory(), TestEnv::new());
+    let gone = run(d.store.add(class(false), &note("mine"), &mut d.env)).unwrap();
+    let key = paired(&mut d, &mut x).key;
+    assert_eq!(d.changed, (0, 0));
+    let over = run(d.store.meta(gone)).unwrap().change;
+    let all = Changes { kinds: [Count { new: 2, delete: 1, ..Count::default() }; KINDS], ..Changes::default() };
+    let (_, done) = session(&mut d, async |end| {
+        let mut m = Box::new(Memory::NEW);
+        let (mut c, _) = Client::open(end, &key, &ME, false, &bytes(&mut x), &mut m).await?;
+        c.propose(&all).await?;
+        for id in [0x0200_0001, 0x0200_0002] {
+            let text = note("new");
+            c.put(&Record { id, change: 0, modified: 0, class: class(false), content: &text }).await?;
+            c.stored(id).await?;
+        }
+        // Another version by now: nothing is done and nothing counts.
+        c.delete(&[(gone, over + 100)], |_, _| {}).await?;
+        c.delete(&[(gone, over)], |_, _| {}).await
+    });
+    assert_eq!((done, d.changed), (Err(Error::Cut), (2, 1)));
+    // For the answer "no room": what the trash holds.
+    let most = Changes { room: Room { bytes: u32::MAX, ..Room::default() }, ..all };
+    let (r, _) = session(&mut d, async |end| {
+        let mut m = Box::new(Memory::NEW);
+        let (mut c, _) = Client::open(end, &key, &ME, false, &bytes(&mut x), &mut m).await?;
+        c.propose(&most).await
+    });
+    assert!(matches!(r, Err(Error::Full { trash: 1.., .. })), "{r:?}");
 }

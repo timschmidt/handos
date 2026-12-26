@@ -31,11 +31,15 @@ pub struct Partner {
     pub seen: u32,
     /// The end of the last sync, in seconds since 1970, or 0.
     pub last: u32,
+    /// When it was paired, or 0 if the time was not known. Show it wherever the
+    /// name is shown: another computer can take a name that looks the same,
+    /// with letters of another script, but not the day.
+    pub paired: u32,
 }
 
 impl Partner {
     pub(crate) fn new(computer: [u8; COMPUTER], key: Key, name: Name) -> Self {
-        Partner { computer, key, name, replica: 0, seen: 0, last: 0 }
+        Partner { computer, key, name, replica: 0, seen: 0, last: 0, paired: 0 }
     }
 
     pub(crate) fn key(&self) -> &Key {
@@ -49,8 +53,8 @@ impl Partner {
 #[derive(Clone, Default)]
 pub struct Partners(pub(crate) [Option<Partner>; MOST]);
 
-const FORM: u8 = 1;
-const SIZE: usize = 4 + MOST * (COMPUTER + KEY + 1 + 4 + 4 + 1 + Name::MAX);
+const FORM: u8 = 2;
+const SIZE: usize = 4 + MOST * (COMPUTER + KEY + 1 + 3 * 4 + 1 + Name::MAX);
 
 impl Partners {
     pub fn iter(&self) -> impl Iterator<Item = &Partner> {
@@ -131,6 +135,7 @@ impl Partners {
             o.byte(p.replica)?;
             o.bytes(&p.seen.to_le_bytes())?;
             o.bytes(&p.last.to_le_bytes())?;
+            o.bytes(&p.paired.to_le_bytes())?;
             o.byte(p.name.as_str().len() as u8)?;
             o.bytes(p.name.as_str().as_bytes())?;
         }
@@ -153,9 +158,10 @@ impl Partners {
             let replica = i.byte()?;
             let seen = i.bytes(4)?.try_into().map(u32::from_le_bytes).ok()?;
             let last = i.bytes(4)?.try_into().map(u32::from_le_bytes).ok()?;
+            let paired = i.bytes(4)?.try_into().map(u32::from_le_bytes).ok()?;
             let len = i.byte()?;
             let name = Name::new(text(i.bytes(len.into())?));
-            *to = Some(Partner { computer, key, name, replica, seen, last });
+            *to = Some(Partner { computer, key, name, replica, seen, last, paired });
         }
         Some(all)
     }
@@ -233,6 +239,7 @@ mod tests {
             replica: n,
             seen: 7,
             last: 9,
+            paired: 11,
         };
         let all = Partners([Some(p(2)), None, Some(p(200)), Some(p(0))]);
         let mut b = [0; SIZE];
@@ -242,6 +249,7 @@ mod tests {
         let back = Partners::decode(b).unwrap();
         for (a, b) in all.iter().zip(back.iter()) {
             assert_eq!((a.computer, &a.key, a.name, a.replica), (b.computer, &b.key, b.name, b.replica));
+            assert_eq!((b.seen, b.last, b.paired), (7, 9, 11));
         }
         assert_eq!(back.iter().count(), 3);
         // Cut or damaged: some partners or none, never a panic.

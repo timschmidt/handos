@@ -37,12 +37,17 @@ impl std::error::Error for Trouble {}
 impl fmt::Display for Trouble {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Trouble::Device(Error::Full(room)) => {
+            Trouble::Device(Error::Full { missing, trash }) => {
                 write!(
                     f,
                     "The device has not enough room; {} KB are missing. Nothing was changed.",
-                    room.bytes / 1024 + 1
-                )
+                    missing.bytes / 1024 + 1
+                )?;
+                if *trash > 0 {
+                    // Each sync puts something there: old versions, and what was deleted.
+                    write!(f, " Its trash holds {} KB: empty the trash on the device.", trash / 1024 + 1)?;
+                }
+                Ok(())
             }
             Trouble::Device(e) => f.write_str(match e {
                 Error::Cut => "The connection was lost. Nothing is lost by that; run handsync again.",
@@ -63,10 +68,13 @@ impl fmt::Display for Trouble {
                 Error::Ended(Reason::Version) => "The device speaks another version. Update it, or handsync.",
                 Error::Ended(Reason::Store) => "The device reports an error of its memory.",
                 Error::Ended(Reason::NotAllowed) => "The device refused a change that was not agreed to.",
-                Error::Ended(Reason::Full) => "The device is full. What was not sent is still here.",
+                Error::Ended(Reason::Full) => {
+                    "The device is full. What was not sent is still here. Empty the trash on the device, then run \
+                     handsync again."
+                }
                 Error::Ended(Reason::TooLong) => "That took too long for one sync. Run handsync again to go on.",
                 Error::Ended(Reason::Other) => "The device has ended it for an unknown reason.",
-                Error::Broken | Error::Full(_) => "What the device sent makes no sense. Is it the right one?",
+                Error::Broken | Error::Full { .. } => "What the device sent makes no sense. Is it the right one?",
             }),
             Trouble::File(file, what) => write!(f, "{file}: {what}"),
             Trouble::TooMany { deleted, of, on_device } => {
