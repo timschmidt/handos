@@ -25,6 +25,8 @@ pub struct Tools {
     held: Option<(usize, Carried)>,
     still: bool,
     calc: CalcState,
+    lines: [Str<64>; 3],
+    cleared: [Option<(Str<64>, f64)>; 8],
     /// The last line first.
     tape: [Option<(Str<64>, f64)>; 8],
 }
@@ -109,7 +111,9 @@ impl Tools {
             filed: filed(),
             held: None,
             still: false,
-            calc: CalcState { memory: 0.0, radians: false, places: 1 },
+            calc: CalcState::START,
+            lines: [Str::new(); 3],
+            cleared: [None; 8],
             tape: [None; 8],
         }
     }
@@ -408,6 +412,14 @@ impl Tape for Fake {
     fn set_calc(&mut self, c: CalcState) {
         self.tools.calc = c;
     }
+    fn calc_line(&self, page: u8) -> Str<64> {
+        self.tools.lines.get(usize::from(page)).copied().unwrap_or_default()
+    }
+    fn set_calc_line(&mut self, page: u8, line: &str) {
+        if let Some(l) = self.tools.lines.get_mut(usize::from(page)) {
+            *l = line.into();
+        }
+    }
     fn tape(&self, back: usize) -> Option<(Str<64>, f64)> {
         self.tools.tape.get(back).copied().flatten()
     }
@@ -416,6 +428,11 @@ impl Tape for Fake {
         self.tools.tape[0] = Some((what.into(), result));
     }
     fn clear_tape(&mut self) {
-        self.tools.tape = [None; 8];
+        self.tools.cleared = core::mem::take(&mut self.tools.tape);
+    }
+    fn restore_tape(&mut self) {
+        let t = &mut self.tools;
+        let free = t.tape.iter_mut().filter(|l| l.is_none());
+        free.zip(core::mem::take(&mut t.cleared)).for_each(|(to, l)| *to = l);
     }
 }

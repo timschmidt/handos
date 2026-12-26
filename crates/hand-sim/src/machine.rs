@@ -181,8 +181,6 @@ pub struct Helpers {
     microphone: FakeAdc,
     /// Until when it was heard, in milliseconds.
     heard: u64,
-    /// The track as it goes to the card.
-    pub gpx: String,
     second: i64,
     /// The player.
     pub jukebox: Jukebox,
@@ -490,10 +488,6 @@ impl Machine for Real {
                 self.map.set_satellites(&sky);
                 news = Some(Notice::Changed);
             }
-            if utc % 10 == 0 {
-                // A String takes everything.
-                _ = self.map.recorder.write("Track", &mut h.gpx);
-            }
         }
         self.talk.set_silent(!self.rest.mesh);
         if h.introduced.is_none_or(|t| utc - t >= 1800) && self.talk.introduce(false) {
@@ -693,7 +687,6 @@ fn build(disk: Disk, maps: Vec<Vec<u8>>, port: Option<u16>) -> Result<(Real, Hel
         tape: keep(Tape::new)?,
         microphone: FakeAdc::new(16_000, 1, TALK, 1),
         heard: 0,
-        gpx: String::new(),
         second: 0,
         jukebox,
         air: Neighbours::new(),

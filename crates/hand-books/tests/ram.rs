@@ -44,9 +44,9 @@ fn ram_figures() {
     assert!(size_of::<Book>() >= WINDOW);
     // Upper bounds, so that growth is noticed. The search, conversion and
     // layout share one union.
-    assert!(size_of::<Books>() <= 15_296, "{} B", size_of::<Books>());
-    assert!(size_of::<Shelf>() <= 7_552, "{} B", size_of::<Shelf>());
-    assert!(size_of::<Desk>() <= 7_744, "{} B", size_of::<Desk>());
+    assert!(size_of::<Books>() <= 15_792, "{} B", size_of::<Books>());
+    assert!(size_of::<Shelf>() <= 7_680, "{} B", size_of::<Shelf>());
+    assert!(size_of::<Desk>() <= 8_112, "{} B", size_of::<Desk>());
     assert!(size_of::<Epub>() <= 2_944, "{} B", size_of::<Epub>());
     assert!(size_of::<Liner>() + size_of::<Pager>() <= 160, "{} B", size_of::<Liner>() + size_of::<Pager>());
 }

@@ -1,8 +1,9 @@
 //! Small pieces that several screens share.
 
 use crate::screen::{Cx, Resume};
+use crate::strings::Strings;
 use hand_ui::font::{NUM26, SMALL_BOLD};
-use hand_ui::{Image, Ink, ListState, Menu, Rect, Ui};
+use hand_ui::{BAR_TOP, Button, Edit, Image, Ink, Key, ListState, Menu, Rect, Str, Ui, icons};
 
 /// A label at the left and a pop-up trigger with the present value; 28
 /// pixels high. True when it is used.
@@ -11,6 +12,68 @@ pub fn pop_row(ui: &mut Ui<'_>, y: i32, label: &str, value: &str) -> bool {
     let used = ui.popup(70, y + 8, value);
     ui.c.dots(8, y + 26, 224, Ink::Black);
     used
+}
+
+/// Looks for words in the text above it; it takes the place of the command
+/// bar.
+#[derive(Default)]
+pub struct Finder {
+    pub what: Str<32>,
+    edit: Edit,
+    begun: bool,
+}
+
+pub enum FinderEvent {
+    /// The next place.
+    Next,
+    Close,
+}
+
+impl Finder {
+    pub fn view(&mut self, ui: &mut Ui<'_>, s: &Strings) -> Option<FinderEvent> {
+        if !self.begun {
+            // From the text above to this line.
+            ui.refocus();
+            self.begun = true;
+        }
+        let mut close = false;
+        let mut bar = ui.bar();
+        close |= bar.right(Button::only(&icons::CLOSE));
+        let next = bar.right(Button::new(s.next).enter());
+        let w = 224 - 5 - Button::only(&icons::CLOSE).bar_width() - 5 - Button::new(s.next).bar_width();
+        ui.autofocus().field(Rect::new(8, BAR_TOP + 5, w, 26), &mut self.edit, &mut self.what, s.find_what);
+        // Backspace in the empty line leaves it.
+        close |= self.what.is_empty() && ui.key(Key::Backspace);
+        match () {
+            () if close => Some(FinderEvent::Close),
+            () if next && !self.what.trim().is_empty() => Some(FinderEvent::Next),
+            () => None,
+        }
+    }
+}
+
+/// The next place of `what` in a text after byte `from`, and round to its
+/// beginning; without regard to case.
+pub fn find_after(text: &str, what: &str, from: usize) -> Option<core::ops::Range<usize>> {
+    let begins = |at: usize| {
+        let mut words = what.chars().flat_map(char::to_lowercase).peekable();
+        for (i, c) in text.get(at..)?.char_indices() {
+            for l in c.to_lowercase() {
+                if words.next_if_eq(&l).is_none() {
+                    // It may end within a letter that is two small ones.
+                    return words.peek().is_none().then_some(at + i);
+                }
+            }
+            if words.peek().is_none() {
+                return Some(at + i + c.len_utf8());
+            }
+        }
+        None
+    };
+    let places = || text.char_indices().map(|c| c.0);
+    let hit = |at| begins(at).map(|end| at..end);
+    let from = text.floor_char_boundary(from);
+    places().filter(|i| *i >= from).find_map(hit).or_else(|| places().filter(|i| *i < from).find_map(hit))
 }
 
 /// What a key of a number pad shows.
@@ -58,4 +121,20 @@ pub fn save_list(list: &ListState, a: u32, b: u32) -> Resume {
 
 pub fn restore_list(r: &Resume) -> ListState {
     ListState::restore((r.0[0], r.0[1]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find_after;
+
+    #[test]
+    fn words_are_found_round_the_end() {
+        let t = "Rope, tarp. ROPE and Äpfel; rope";
+        let all = [(0, 0..4), (1, 12..16), (13, 29..33), (30, 0..4), (99, 0..4)];
+        for (from, want) in all {
+            assert_eq!(find_after(t, "rope", from), Some(want), "{from}");
+        }
+        assert_eq!(find_after(t, "äPFEL", 25).map(|r| &t[r]), Some("Äpfel"));
+        assert_eq!((find_after(t, "ropes", 0), find_after("", "a", 5)), (None, None));
+    }
 }

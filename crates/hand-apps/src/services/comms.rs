@@ -85,6 +85,11 @@ pub trait Messages {
     fn send(&mut self, chat: u32);
     fn send_position(&mut self, chat: u32);
     fn mark_read(&mut self, chat: u32);
+    /// Deletes what was written; the person or the channel stays.
+    fn delete_chat(&mut self, chat: u32);
+    /// Brings back the conversation or the node that was deleted last. False
+    /// if it is too late.
+    fn restore_chat(&mut self) -> bool;
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -167,7 +172,8 @@ pub trait MeshNet {
     fn trace(&mut self, i: usize) -> Traced;
     /// It is no stranger any more, and stays.
     fn keep_node(&mut self, id: u32);
-    /// Deletes a node and what was written with it.
+    /// Deletes a node and what was written with it. For a moment
+    /// [`Messages::restore_chat`] brings it back.
     fn delete_node(&mut self, id: u32);
 }
 

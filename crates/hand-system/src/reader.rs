@@ -7,12 +7,12 @@
 use crate::Work;
 use crate::folder::{Path, below, find};
 use core::cell::Cell;
-use hand_apps::services::{Book, BookLine, BookPlace, BookState, Books, Listing};
+use hand_apps::services::{Book, BookLine, BookPlace, BookState, Books, Hunt, Listing};
 use hand_books::files::{Bookmark, PROGRESS_NEW};
 use hand_books::inflate::SCRATCH;
 use hand_books::layout::{Align, Line, Mark, Metrics, PageInfo, Params, Skip, draw_style, page};
 use hand_books::norm::{BOLD, Item, Kind, item_at};
-use hand_books::shelf::{Books as Shelf, LibPhase, Phase, Req, Scope};
+use hand_books::shelf::{Books as Shelf, Found, LibPhase, Phase, Req, Scope};
 use hand_fs::{BlockDevice, DirEntry, Volume};
 use hand_ui::Str;
 use hand_ui::font::{Font, READ, READ_BOLD};
@@ -39,7 +39,7 @@ impl Metrics for Fonts {
     }
 }
 
-/// The large part, for PSRAM: 56 KB.
+/// The large part, for PSRAM: 57 KB.
 pub struct Desk {
     shelf: Shelf,
     /// For unpacking EPUB.
@@ -57,8 +57,11 @@ struct BookFile {
     name: Str<64>,
 }
 
+/// What the pieces are of: a book, a place in it, and what was found there.
+type Shown = (u32, Mark, Skip, Option<(u32, u32)>);
+
 /// In [`Reader::open`] for that one, which has no row.
-const AS_FILE: usize = usize::MAX;
+const AS_FILE: u32 = u32::MAX;
 
 impl Desk {
     #[must_use]
@@ -83,11 +86,10 @@ impl Default for Desk {
 pub struct Reader<'m> {
     desk: &'m mut Desk,
     len: usize,
-    /// What the pieces are of.
-    shown: Option<(u32, Mark, Skip)>,
+    shown: Option<Shown>,
     page: PageInfo,
-    /// The row of the open book.
-    open: Option<usize>,
+    /// The number of the open book.
+    open: Option<u32>,
     /// The bookmark that was deleted last, and its book.
     dropped: Option<(u32, Bookmark)>,
     /// Nobody looks at it any more.
@@ -136,6 +138,11 @@ impl<'m> Reader<'m> {
     /// its folder for books.
     pub fn set_whole_card(&mut self, whole: bool) {
         self.scope = if whole { Scope::WholeCard } else { Scope::BooksFolder };
+    }
+
+    /// Whether the list goes by title, or the last one read comes first.
+    pub fn set_by_title(&mut self, by_title: bool) {
+        self.desk.shelf.request(Req::Recent(!by_title));
     }
 
     /// Opens a file as a book: its folder, its place there and the beginning of
@@ -193,14 +200,18 @@ impl<'m> Reader<'m> {
     fn lay_out(&mut self) -> bool {
         let Desk { shelf, pieces, .. } = &mut *self.desk;
         let b = &shelf.shelf.book;
-        let now = Some((b.id, b.top, b.skip));
+        let found = match shelf.shelf.find.state {
+            Found::At(from, to) => Some((from, to)),
+            _ => None,
+        };
+        let now = Some((b.id, b.top, b.skip, found));
         if b.phase != Phase::Ready || self.shown == now {
             return false;
         }
         let Some((base, text, at_end)) = b.window() else { return false };
         let mut len = 0;
         let info = page(text, base, at_end, b.top, b.skip, PAGE, &Fonts, &mut |l: &Line, y| {
-            len += cut(l, text, base, y, pieces.get_mut(len..).unwrap_or(&mut []));
+            len += cut(l, (text, base), y, found, pieces.get_mut(len..).unwrap_or(&mut []));
         });
         (self.len, self.page, self.shown) = (len, info, now);
         if let Some(first) = info.first {
@@ -220,7 +231,10 @@ impl<'m> Reader<'m> {
 // the 36 KB that the interface has.
 #[inline(never)]
 fn renew_shelf(s: &mut Shelf) {
+    // The owner's choice is not about this card.
+    let recent = s.lib.recent;
     s.shelf = hand_books::shelf::Shelf::new();
+    s.lib.recent = recent;
 }
 
 #[inline(never)]
@@ -235,11 +249,17 @@ fn look(s: &Shelf) -> impl PartialEq + use<> {
     let rows = row.map_or(0, |r| (r..l.count).take_while(|i| l.row(*i).is_some()).count());
     // A number that counts up need not be shown at each step.
     let pages = if b.complete { b.pages } else { b.pages / 50 };
-    ((l.phase, l.count, l.found, row, rows), (b.phase, b.permille / 50, b.toc_count, chapter), (b.page_no, pages))
+    let found = s.shelf.find.state;
+    (
+        (l.phase, l.count, l.found, row, rows),
+        found,
+        (b.phase, b.permille / 50, b.toc_count, chapter),
+        (b.page_no, pages),
+    )
 }
 
-/// Cuts a line where bold begins or ends. The number of pieces.
-fn cut(l: &Line, text: &[u8], base: u32, y: u16, out: &mut [BookLine]) -> usize {
+/// Cuts a line where bold or the words that were `found` begin or end. The number of pieces.
+fn cut(l: &Line, (text, base): (&[u8], u32), y: u16, found: Option<(u32, u32)>, out: &mut [BookLine]) -> usize {
     let kind = l.mark.kind;
     let left = PAGE.left(kind, l.mark.first);
     let room = PAGE.width.saturating_sub(l.width);
@@ -253,7 +273,7 @@ fn cut(l: &Line, text: &[u8], base: u32, y: u16, out: &mut [BookLine]) -> usize 
     if kind == Kind::Break {
         // Three stars stand for a pause in the story.
         if let Some(p) = out.first_mut() {
-            *p = BookLine { x, y: y - 5, text: "* * *".into(), bold: false, centred: true };
+            *p = BookLine { x, y: y - 5, text: "* * *".into(), centred: true, ..BookLine::default() };
         }
         return 1;
     }
@@ -262,6 +282,7 @@ fn cut(l: &Line, text: &[u8], base: u32, y: u16, out: &mut [BookLine]) -> usize 
     let (mut i, end) = ((l.mark.offset - base) as usize, (l.end - base) as usize);
     while i < end {
         let Some((item, bytes)) = item_at(text, i) else { break };
+        let hit = found.is_some_and(|(from, to)| (from..to).contains(&(base + i as u32)));
         i += bytes;
         match item {
             Item::Style(s) => style = s,
@@ -270,14 +291,14 @@ fn cut(l: &Line, text: &[u8], base: u32, y: u16, out: &mut [BookLine]) -> usize 
                 let bold = drawn & BOLD != 0;
                 let mut utf8 = [0; 4];
                 let c8 = c.encode_utf8(&mut utf8);
-                let fits = |p: &BookLine| p.bold == bold && p.text.len() + c8.len() <= 96;
+                let fits = |p: &BookLine| p.bold == bold && p.found == hit && p.text.len() + c8.len() <= 96;
                 if let Some(p) = piece.take_if(|p| !fits(p))
                     && let Some(slot) = out.get_mut(n)
                 {
                     *slot = p;
                     n += 1;
                 }
-                let p = piece.get_or_insert(BookLine { x, y, text: Str::new(), bold, centred: false });
+                let p = piece.get_or_insert(BookLine { x, y, bold, found: hit, ..BookLine::default() });
                 p.text.push_str(c8);
                 x += font(drawn).advance(c) as i16;
             }
@@ -313,7 +334,10 @@ impl Books for Reader<'_> {
         }
     }
     fn books_by_title(&self) -> bool {
-        true
+        !self.desk.shelf.lib.recent
+    }
+    fn sort_books(&mut self, by_title: bool) {
+        self.set_by_title(by_title);
     }
     fn books(&self) -> usize {
         let l = &self.desk.shelf.lib;
@@ -330,18 +354,19 @@ impl Books for Reader<'_> {
             return None;
         };
         let read = (r.progress != PROGRESS_NEW).then(|| percent(r.progress));
-        Some(Book { title: r.title.as_str().into(), author: r.author.as_str().into(), read })
+        let key = l.record_of(i)?.into();
+        Some(Book { key, title: r.title.as_str().into(), author: r.author.as_str().into(), read })
     }
-    fn open_book(&mut self, i: usize) {
+    fn open_book(&mut self, key: u32) {
         (self.leaving, self.due, self.lost) = (false, false, false);
-        if self.open == Some(i) && self.desk.shelf.book.phase != Phase::Closed {
+        if self.open == Some(key) && self.desk.shelf.book.phase != Phase::Closed {
             return;
         }
-        if let Ok(row) = u16::try_from(i)
-            && i < self.books()
+        if self.books() > 0
+            && let Ok(rec) = u16::try_from(key)
+            && self.desk.shelf.open_record(rec)
         {
-            (self.open, self.shown, self.len) = (Some(i), None, 0);
-            self.desk.shelf.request(Req::Open(row));
+            (self.open, self.shown, self.len) = (Some(key), None, 0);
         }
     }
     /// Which file that is only the [folder](crate::folder) knows.
@@ -442,6 +467,18 @@ impl Books for Reader<'_> {
     }
     fn book_line(&self, i: usize) -> Option<BookLine> {
         self.desk.pieces.get(..self.len)?.get(i).copied()
+    }
+    fn find_in_book(&mut self, words: &str) {
+        self.desk.shelf.find(words);
+        self.lay_out();
+    }
+    fn hunt(&self) -> Hunt {
+        match self.desk.shelf.find.state {
+            Found::Idle => Hunt::Idle,
+            Found::Looking => Hunt::Looking,
+            Found::At(..) => Hunt::Found,
+            Found::Nowhere => Hunt::Nowhere,
+        }
     }
     fn turn(&mut self, by: i32) -> bool {
         let at_start = self.desk.shelf.book.top.offset == 0;

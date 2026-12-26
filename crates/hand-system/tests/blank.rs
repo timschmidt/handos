@@ -236,6 +236,9 @@ fn has_times(place: &str) -> bool {
     ["PickTime", "Calendar", "Clock", "Code"].iter().any(|p| place.starts_with(p))
 }
 
+/// The list and the texts are part of every firmware.
+const LICENCES: &str = "Licence";
+
 /// What only the sample data can have: words, and lines with a time or a
 /// measurement.
 #[derive(Debug)]
@@ -248,8 +251,9 @@ struct Samples {
 
 impl Samples {
     fn new(reader: &Reader) -> Self {
-        let mut all: BTreeSet<String> = tour(&mut Stage::new(), reader).into_keys().collect();
-        for (name, _) in SCENES.iter().filter(|s| !s.0.contains("reference")) {
+        let seen = tour(&mut Stage::new(), reader).into_iter().filter(|(_, place)| !place.starts_with(LICENCES));
+        let mut all: BTreeSet<String> = seen.map(|s| s.0).collect();
+        for (name, _) in SCENES.iter().filter(|s| !s.0.contains("reference") && !s.0.contains("licence")) {
             let mut s = Stage::new();
             s.play(name);
             all.extend(look(&mut s, reader));
@@ -272,7 +276,7 @@ impl Samples {
             let line = plain(t);
             let is_time = !line.contains(char::is_alphabetic) && line.contains(':');
             // The places of the world are the same for everybody.
-            if place.starts_with("Zone") {
+            if place.starts_with("Zone") || place.starts_with(LICENCES) {
                 continue;
             }
             let own = is_time && has_times(place) || self.own.contains(line.trim_end_matches('…'));

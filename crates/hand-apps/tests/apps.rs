@@ -1626,3 +1626,335 @@ fn menus_are_the_same_everywhere() {
         assert_ne!(s.shell.screen(), id, "nothing else was open");
     }
 }
+
+#[test]
+fn the_calculator_keeps_what_was_typed() {
+    let mut s = Stage::new();
+    s.open(Id::Calculator, 0);
+    s.type_text("12+3");
+    s.keys(&[Key::Home]);
+    s.open(Id::Calculator, 0);
+    s.type_text("0=");
+    assert!((s.sys.tape(0).unwrap().1 - 42.0).abs() < 1e-9);
+    // The tape comes back below what was calculated since.
+    let before = s.sys.tape(1);
+    let clear = |s: &mut Stage| s.tap(100, 303);
+    clear(&mut s);
+    assert_eq!(s.sys.tape(0), None);
+    s.type_text("5=");
+    s.keys(&[Key::Command('Z')]);
+    let results: Vec<_> = (0..2).map(|i| s.sys.tape(i).unwrap().1).collect();
+    assert_eq!((results, s.sys.tape(2)), (vec![5.0, 42.0], before));
+}
+
+#[test]
+fn whole_numbers_show_in_every_base() {
+    let mut s = Stage::new();
+    s.open(Id::Calculator, 0);
+    // From the page's own list, by touch.
+    s.tap(210, 303);
+    s.keys(&[Key::Down, Key::Enter]);
+    assert_eq!(s.sys.calc().page, 1);
+    s.type_text("ff<<4=");
+    assert_eq!(s.sys.calc().bits, 0xff0);
+    // Its keys on the glass: A, then =.
+    s.tap(20, 160);
+    s.tap(210, 272);
+    assert_eq!(s.sys.calc().bits, 0xa);
+    // A base chosen in the middle of a line takes its value along.
+    s.type_text("10+");
+    s.keys(&[Key::Backspace]);
+    s.tap(100, 54);
+    assert_eq!((s.sys.calc().base, s.sys.calc().bits, s.sys.calc_line(1).len()), (1, 0x10, 0));
+    // In that base there is no A.
+    s.tap(20, 160);
+    assert_eq!(s.sys.calc_line(1), "");
+    s.type_text("-100=");
+    assert_eq!(s.sys.calc().bits, u64::from((16 - 100_i32) as u32));
+    s.keys(&[Key::Command('U')]);
+    assert!(!s.sys.calc().signed);
+    s.type_text("300");
+    s.keys(&[Key::Home]);
+    s.open(Id::Calculator, 0);
+    assert_eq!(s.sys.calc_line(1), "300", "it is still there");
+}
+
+#[test]
+fn a_value_shows_in_every_unit() {
+    let mut s = Stage::new();
+    s.sys.set_calc(CalcState { page: 2, ..CalcState::START });
+    s.open(Id::Calculator, 0);
+    s.type_text("5*2");
+    assert_eq!(s.sys.calc_line(2), "5 × 2");
+    s.tap(100, 78 + 22 * 4 + 10);
+    assert_eq!((s.sys.calc().quantity, s.sys.calc().unit), (0, 4));
+    s.keys(&[Key::Down]);
+    assert_eq!(s.sys.calc().unit, 5);
+    // The next kind and the one before, by touch and by key.
+    s.tap(225, 40);
+    assert_eq!((s.sys.calc().quantity, s.sys.calc().unit), (1, 0));
+    s.tap(12, 40);
+    s.keys(&[Key::Left]);
+    assert_eq!(s.sys.calc().quantity, 11);
+    s.keys(&[Key::Right]);
+    assert_eq!(s.sys.calc().quantity, 0);
+}
+
+#[test]
+fn places_and_tracks_are_shown_and_deleted() {
+    let mut s = Stage::new();
+    s.open(Id::Maps, 0);
+    s.keys(&[Key::Command('L')]);
+    assert_eq!(s.shell.screen(), Id::MapPlaces);
+    s.keys(&[Key::Down, Key::Command('T')]);
+    assert_eq!(s.sys.my_place(1).unwrap().name, "Harbour steps");
+    s.keys(&[Key::Command('Z')]);
+    assert!((0..3).any(|i| s.sys.my_place(i).unwrap().name == "Where the car is"));
+    let at = s.sys.my_place(1).unwrap().at;
+    s.tap(100, 48 + 36 + 18);
+    assert_eq!((s.shell.screen(), s.sys.map_place()), (Id::Maps, (at, 15)));
+    // The tracks: by tab, and in the page of one.
+    s.open(Id::MapPlaces, 0);
+    s.tap(180, 35);
+    s.keys(&[Key::Enter]);
+    assert_eq!((s.shell.screen(), s.sys.track_shown().unwrap().name.as_str()), (Id::TrackShow, "2026-12-24 10.41"));
+    s.keys(&[Key::Command('T')]);
+    assert_eq!((s.shell.screen(), s.sys.track_file(0).unwrap().name.as_str()), (Id::MapPlaces, "2026-12-19 14.05"));
+}
+
+/// A tap whose finger bounces: down and up again after a few milliseconds.
+fn bounce(s: &mut Stage, x: i32, y: i32, apart: u64) {
+    for fingers in [&[Point::new(x, y)][..], &[], &[Point::new(x, y)], &[]] {
+        s.now += apart;
+        s.shell.touch(&mut s.sys, fingers, s.now);
+        s.shell.tick(&mut s.sys, s.now);
+        s.frame();
+    }
+}
+
+#[test]
+fn a_bouncing_finger_opens_a_menu_and_chooses_nothing() {
+    for (x, y) in (8..100).step_by(6).flat_map(|x| (2..18).step_by(3).map(move |y| (x, y))) {
+        for apart in [5, 20, 40, 60] {
+            let mut s = Stage::new();
+            s.open(Id::Tasks, 0);
+            let before = s.sys.tasks();
+            bounce(&mut s, x, y, apart);
+            assert_eq!((s.shell.screen(), s.sys.tasks()), (Id::Tasks, before), "{x}, {y}, {apart} ms");
+        }
+    }
+    // A second tap at the same place, when the menu is there, closes it. No
+    // line of it lies under the title, not even the last one, "Delete".
+    for id in [Id::Projects, Id::Tasks, Id::Notes, Id::Messages, Id::Files] {
+        for (x, y) in (8..100).step_by(12).flat_map(|x| (2..20).step_by(4).map(move |y| (x, y))) {
+            let mut s = Stage::new();
+            s.open(id, 0);
+            s.tap(8, 310);
+            s.open(id, 0);
+            let before = *s.frame();
+            s.tap(x, y);
+            s.tap(x, y);
+            assert_eq!(s.shell.screen(), id, "{x}, {y}");
+            assert!(*s.frame() == before, "{id:?}: {x}, {y}");
+        }
+    }
+    // The menu is open, and the next key chooses.
+    let mut s = Stage::new();
+    s.open(Id::Tasks, 0);
+    bounce(&mut s, 30, 8, 20);
+    s.settle();
+    s.keys(&[Key::Char('n')]);
+    assert_eq!(s.shell.screen(), Id::TaskEdit);
+}
+
+/// Without a time: a unit whose clock was never set.
+fn timeless() -> Stage {
+    let mut s = Stage::new();
+    s.sys.knows_time = false;
+    s
+}
+
+#[test]
+fn without_a_time_no_day_is_today() {
+    let first = day_number(2027, 1, 1);
+    for view in ['D', 'W', 'M', 'G'] {
+        let mut s = timeless();
+        s.open(Id::Calendar, 0);
+        // "Today" says why not, and leads to the page where the time is set.
+        s.keys(&[Key::Command(view), Key::Command('H')]);
+        assert_eq!(s.shell.screen(), Id::SettingsPage, "{view}");
+    }
+    // A new event needs a day first.
+    let mut s = timeless();
+    s.open(Id::Calendar, 0);
+    s.keys(&[Key::Command('N')]);
+    assert_eq!(s.shell.sheet(), Some(Id::PickDay));
+    s.keys(&[Key::Right, Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::EventEdit);
+    assert!((0..).map_while(|i| s.sys.event(first + 1, i)).any(|e| e.from == 540));
+    // The time comes while the calendar is open: it goes to today, but not
+    // away from a day that the owner has chosen.
+    for (keys, day) in [(&[][..], TODAY), (&[Key::Right], first + 1)] {
+        let mut s = timeless();
+        s.open(Id::Calendar, 0);
+        s.keys(keys);
+        s.sys.knows_time = true;
+        s.settle();
+        s.keys(&[Key::Command('N')]);
+        assert!((0..).map_while(|i| s.sys.event(day, i)).any(|e| e.title.is_empty()));
+    }
+    // One that the owner has chosen is as good.
+    let mut s = timeless();
+    s.open(Id::Calendar, 0);
+    s.keys(&[Key::Right, Key::Command('N')]);
+    assert_eq!(s.shell.screen(), Id::EventEdit);
+}
+
+/// Whatever the clock says that was never set, nothing on any page may depend
+/// on it.
+#[test]
+fn without_a_time_nothing_depends_on_the_clock() {
+    let clocks = [(1970, 1, 1), (2026, 12, 24), (2027, 1, 1), (2027, 1, 2)];
+    let mut wrong = Vec::new();
+    for id in Id::ALL.iter().copied() {
+        for view in ['D', 'W', 'M', 'G'] {
+            // The samples in the trash were thrown away "yesterday".
+            if id == Id::Trash || id != Id::Calendar && view != 'D' {
+                continue;
+            }
+            let picture = |(year, month, day)| {
+                let mut s = timeless();
+                s.sys.now = DateTime { year, month, day, ..s.sys.now };
+                s.open(id, 0);
+                if id == Id::Calendar {
+                    s.keys(&[Key::Command(view)]);
+                }
+                *s.frame()
+            };
+            let first = picture(clocks[0]);
+            if clocks.iter().any(|c| picture(*c) != first) {
+                wrong.push((id, view));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+#[test]
+fn a_birthday_is_chosen_without_a_year_and_removed() {
+    let mut s = Stage::new();
+    let id = 4;
+    s.open(Id::ContactEdit, id);
+    let day = |s: &Stage| s.sys.contact(id).unwrap().birthday;
+    s.tap(100, 266);
+    s.keys(&[Key::Right, Key::Enter]);
+    assert_eq!(day(&s), Some((3, 4)));
+    // None, and again: then it begins today, and not in 1970.
+    s.tap(100, 266);
+    s.tap(40, 262);
+    assert_eq!((s.shell.sheet(), day(&s)), (None, None));
+    s.tap(100, 266);
+    s.keys(&[Key::Right, Key::Enter]);
+    assert_eq!(day(&s), Some((12, 25)));
+}
+
+#[test]
+fn words_are_found_in_a_note_and_an_app_among_all() {
+    let mut s = Stage::new();
+    s.open(Id::NoteEdit, 0);
+    let before = s.sys.note_text(0).unwrap().text().to_owned();
+    s.keys(&[Key::Command('F')]);
+    s.type_text("mhz");
+    // Enter goes on and round; what is found is chosen, and nothing changes.
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        s.keys(&[Key::Enter]);
+        seen.push(*s.frame());
+    }
+    assert!(seen[0] != seen[1] && seen[1] != seen[2] && seen[0] == seen[3]);
+    assert_eq!(s.sys.note_text(0).unwrap().text(), before);
+    // Backspace in the empty line ends it, and the place is still chosen.
+    s.keys(&[Key::Backspace; 3]);
+    s.now += 2000;
+    s.keys(&[Key::Backspace]);
+    assert_eq!(s.shell.screen(), Id::NoteEdit);
+    s.type_text("X");
+    assert_eq!(s.sys.note_text(0).unwrap().text(), before.replacen("MHz", "X", 1));
+}
+
+#[test]
+fn every_licence_can_be_read_to_its_end() {
+    let mut s = Stage::new();
+    s.open(Id::SettingsPage, 11);
+    s.tap(40, 300);
+    assert_eq!(s.shell.screen(), Id::Licences);
+    s.keys(&[Key::Down, Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::Licence);
+    // By finger and by key, and no further than the last page.
+    let mut seen = vec![*s.frame()];
+    for i in 0..60 {
+        if i % 2 == 0 {
+            s.tap(160, 200)
+        } else {
+            s.keys(&[Key::Char(' ')])
+        }
+        s.now += 10_000;
+        s.settle();
+        seen.push(*s.frame());
+    }
+    seen.dedup();
+    assert!((5..40).contains(&seen.len()), "{}", seen.len());
+    s.tap(20, 200);
+    assert_eq!(*s.frame(), seen[seen.len() - 2]);
+    s.keys(&[Key::Backspace]);
+    assert_eq!(s.shell.screen(), Id::Licences);
+}
+
+#[test]
+fn use_by_app_begins_without_usb() {
+    let mut s = Stage::new();
+    s.sys.plugged = true;
+    s.open(Id::Maps, 0);
+    s.now += 3_600_000;
+    // Somebody is there, or it would lock.
+    s.keys(&[Key::Down]);
+    s.open(Id::Power, 0);
+    let empty = |s: &mut Stage| {
+        s.tap(40, 300);
+        assert_eq!(s.shell.screen(), Id::PowerUse);
+        let shown = *s.frame();
+        s.keys(&[Key::Down, Key::Backspace]);
+        assert_eq!(s.shell.screen(), Id::Power);
+        shown
+    };
+    let before = empty(&mut s);
+    s.sys.plugged = false;
+    s.open(Id::Maps, 0);
+    s.now += 3_600_000;
+    // Somebody is there, or it would lock.
+    s.keys(&[Key::Down]);
+    s.open(Id::Power, 0);
+    assert_ne!(empty(&mut s), before);
+}
+
+#[test]
+fn find_can_look_in_one_app_alone() {
+    let mut s = Stage::new();
+    s.open(Id::Find, 0);
+    s.type_text("priya");
+    let all = *s.frame();
+    // The list of kinds is at the right of the bar; the calendar is
+    // the fourth app.
+    s.tap(200, 300);
+    s.keys(&[Key::Down; 4]);
+    s.keys(&[Key::Enter]);
+    let one = *s.frame();
+    assert_ne!(all, one);
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::EventEdit);
+    // The choice is still there on return.
+    s.tap(20, 8);
+    assert_eq!(s.shell.screen(), Id::Find);
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::EventEdit);
+}

@@ -1,11 +1,15 @@
 //! Maps, position and tracks through the real services, on a made-up village.
 
 use hand_apps::Id;
-use hand_apps::services::{Finder, Maps, Trip};
+use hand_apps::services::{Files, Finder, LatLon, Listing, Maps, PlaceFault, Saving, Trash, Trip};
+use hand_fs::FsKind;
+use hand_fs::host::{blank, block_on};
+use hand_fs::{CacheSlot, DirEntry, MountOptions, Volume};
 use hand_map::gpx::{Event, Reader};
+use hand_sim::card::{Card, put};
 use hand_sim::machine::{Disk, Real, Sim, start, walk};
 use hand_sim::{pixels, save_png, script, village};
-use hand_ui::Point;
+use hand_ui::{Key, Point};
 use std::path::{Path, PathBuf};
 
 fn boot(maps: Vec<Vec<u8>>) -> Sim<Real> {
@@ -93,9 +97,62 @@ fn a_place_is_found_and_shown() {
     assert_eq!(zoom, 15);
 }
 
+fn eject(s: &mut Sim<Real>) -> Card {
+    s.helpers.eject(&mut s.stage.sys).unwrap()
+}
+
+fn insert(s: &mut Sim<Real>, card: Card) {
+    s.helpers.insert(&mut s.stage.sys, Some(card)).unwrap();
+    s.wait(1000);
+}
+
+/// All files of a folder with their contents, and the card again.
+fn files(card: Card, folder: &str) -> (Vec<(String, String)>, Card) {
+    let mut cache = vec![CacheSlot::EMPTY; 8];
+    block_on(async {
+        let mut v = Volume::mount(card, &mut cache, MountOptions::default()).await.unwrap();
+        let (mut all, mut e) = (Vec::new(), DirEntry::new());
+        if let Ok(mut at) = v.open_dir(folder).await {
+            while v.read_dir(&mut at, &mut e).await.unwrap() {
+                let mut bytes = vec![0; e.size() as usize];
+                let mut f = v.open_entry(&e).unwrap();
+                v.read_exact_or_eof(&mut f, &mut bytes).await.unwrap();
+                all.push((e.name().to_string(), String::from_utf8(bytes).unwrap()));
+            }
+        }
+        all.sort();
+        (all, v.unmount().await.0)
+    })
+}
+
+struct Read {
+    points: Vec<(LatLon, u32)>,
+    stretches: usize,
+    marks: Vec<String>,
+}
+
+fn read(gpx: &str) -> Read {
+    assert!(gpx.starts_with("<?xml") && gpx.ends_with("</gpx>\n"), "{gpx}");
+    for tag in ["gpx", "trk", "trkseg", "trkpt"] {
+        let begun = gpx.matches(&format!("<{tag}>")).count() + gpx.matches(&format!("<{tag} ")).count();
+        assert_eq!(begun, gpx.matches(&format!("</{tag}>")).count(), "{tag}");
+    }
+    let mut r = Read { points: Vec::new(), stretches: 0, marks: Vec::new() };
+    Reader::new().push(gpx.as_bytes(), |e| match e {
+        Event::SegmentStart => r.stretches += 1,
+        Event::TrackPoint(p) => {
+            r.points.push((p.at, p.time.unwrap()));
+            r.marks.extend((!p.name.is_empty()).then(|| p.name.to_string()));
+        }
+        _ => {}
+    });
+    r
+}
+
 #[test]
 fn a_walk_is_counted_and_becomes_a_file() {
     let mut s = boot(vec![village::build()]);
+    insert(&mut s, Card::empty());
     s.stage.sys.rest.gps = true;
     play(&mut s, "open maps; tap 210 303");
     // Meanwhile the device locks itself.
@@ -107,24 +164,155 @@ fn a_walk_is_counted_and_becomes_a_file() {
     play(&mut s, "press space; open track; tap 110 303; tap 30 303; wait 60000");
     let paused = s.stage.sys.trip().unwrap();
     assert!(paused.paused && paused.metres - t.metres < 10, "{t:?} {paused:?}");
-    play(&mut s, "open track; tap 30 303; wait 30000; tap 205 303; key right; key enter");
-    assert_eq!(s.stage.sys.trip(), None::<Trip>);
-    s.wait(10_000);
-    let (mut points, mut stretches, mut marks) = (Vec::new(), 0, Vec::new());
-    Reader::new().push(s.helpers.gpx.as_bytes(), |e| match e {
-        Event::SegmentStart => stretches += 1,
-        Event::TrackPoint(p) => {
-            points.push((p.at, p.time.unwrap()));
-            marks.extend((!p.name.is_empty()).then(|| p.name.to_string()));
-        }
-        _ => {}
-    });
-    assert!(s.helpers.gpx.ends_with("</gpx>\n"));
-    assert_eq!((stretches, marks), (2, vec!["1".to_string()]));
+    play(&mut s, "open track; tap 30 303; wait 30000");
+    // It is not in the list before it is finished.
+    s.stage.sys.look_for_tracks();
+    s.wait(1000);
+    assert_eq!((s.stage.sys.track_list(), s.stage.sys.track_file(0)), (Listing::Ready, None));
+    play(&mut s, "tap 205 303; key right; key enter");
+    assert_eq!((s.stage.sys.trip(), s.stage.shell.screen()), (None::<Trip>, Id::MapPlaces));
+    s.wait(1000);
+    // The page says that it is there only when it is.
+    assert_eq!(s.stage.sys.track_saving(), Saving::Done);
+    let row = s.stage.sys.track_file(0).unwrap();
+    // Read again, it comes to the same.
+    play(&mut s, "key enter; wait 1000");
+    let shown = s.stage.sys.track_shown().unwrap();
+    assert_eq!((s.stage.shell.screen(), shown.ready, shown.name), (Id::TrackShow, Some(true), row.name));
+    assert!((680..=740).contains(&shown.trip.metres) && (600..=640).contains(&shown.trip.seconds), "{shown:?}");
+    let (all, _) = files(eject(&mut s), "/Tracks");
+    assert_eq!(all.iter().map(|f| f.0.clone()).collect::<Vec<_>>(), [format!("{}.gpx", row.name.as_str())]);
+    let r = read(&all[0].1);
+    assert_eq!((r.stretches, r.marks), (2, vec!["1".to_string()]));
     // A straight road needs few points, and each lies where we were.
-    assert!((4..20).contains(&points.len()), "{}", points.len());
-    for (at, time) in points {
+    assert!((4..20).contains(&r.points.len()), "{}", r.points.len());
+    for (at, time) in r.points {
         assert!(hand_map::geo::distance_mm(at, walk(time.into()).at) < 100);
+    }
+}
+
+/// The card leaves in the middle of a track: its file is complete as far as it
+/// goes, and the track goes on in another one.
+#[test]
+fn a_track_survives_its_card() {
+    let mut s = boot(vec![village::build()]);
+    insert(&mut s, Card::empty());
+    s.stage.sys.rest.gps = true;
+    play(&mut s, "open maps; tap 210 303");
+    for _ in 0..10 {
+        // Marks make points of a straight road.
+        play(&mut s, "press space; open track; tap 110 303");
+        s.wait(20_000);
+    }
+    let (first, card) = files(eject(&mut s), "/Tracks");
+    assert_eq!((first.len(), read(&first[0].1).marks.len()), (1, 10));
+    // Finished without a card, it waits for one, and says so.
+    play(&mut s, "press space; open track; tap 110 303; wait 5000; tap 205 303; key right; key enter; wait 20000");
+    assert_eq!(s.stage.sys.track_saving(), Saving::NoCard);
+    insert(&mut s, card);
+    s.wait(1000);
+    assert_eq!(s.stage.sys.track_saving(), Saving::Done);
+    let (all, _) = files(eject(&mut s), "/Tracks");
+    assert_eq!((all.len(), all.contains(&first[0])), (2, true));
+    let second = all.iter().find(|f| **f != first[0]).unwrap();
+    assert_eq!(read(&second.1).marks, ["11"]);
+}
+
+/// A full card keeps what is there; the page says that it is tried again, and
+/// it works once there is room.
+#[test]
+fn a_track_waits_for_room() {
+    let mut s = boot(vec![village::build()]);
+    let mut card = Card::Memory(blank(FsKind::Fat32, 1, 64 << 11));
+    put(&mut card, "/old", &vec![1; 1 << 20]).unwrap();
+    insert(&mut s, card);
+    // In the trash it still needs its room.
+    play(&mut s, "open files; wait 500");
+    assert!(s.stage.sys.trash_file(0).is_some());
+    s.wait(1000);
+    let (free, mut card) = block_on(async {
+        let mut cache = vec![CacheSlot::EMPTY; 8];
+        let mut v = Volume::mount(eject(&mut s), &mut cache, MountOptions::default()).await.unwrap();
+        let free = v.free_bytes().await.unwrap();
+        (free, v.unmount().await.0)
+    });
+    put(&mut card, "/big", &vec![1; free as usize]).unwrap();
+    insert(&mut s, card);
+    s.stage.sys.rest.gps = true;
+    play(
+        &mut s,
+        "open maps; tap 210 303; wait 30000; press space; open track; tap 205 303; key right; key enter; wait 1000",
+    );
+    assert_eq!(s.stage.sys.track_saving(), Saving::Failed);
+    s.stage.sys.empty_trash();
+    s.wait(30_000);
+    assert_eq!(s.stage.sys.track_saving(), Saving::Done);
+    let (all, _) = files(eject(&mut s), "/Tracks");
+    assert_eq!((all.len(), read(&all[0].1).points.len()), (1, 2), "and no empty one beside it");
+}
+
+/// Places are kept by a finger on the map, found, renamed and deleted, and are
+/// there after a restart.
+#[test]
+fn places_are_kept() {
+    let mut s = boot(vec![village::build()]);
+    insert(&mut s, Card::empty());
+    let names = |s: &Sim<Real>| {
+        (0..).map_while(|i| s.stage.sys.my_place(i)).map(|p| p.name.as_str().to_string()).collect::<Vec<_>>()
+    };
+    play(&mut s, "open maps; wait 300");
+    let (middle, zoom) = s.stage.sys.map_place();
+    s.stage.hold(60, 100);
+    s.wait(300);
+    assert_eq!(s.stage.shell.sheet(), Some(Id::Rename));
+    play(&mut s, "type Café <&> bench; key enter; wait 1000");
+    let p = s.stage.sys.my_place(0).unwrap();
+    let (a, b) = (p.at.pixel(zoom), middle.pixel(zoom));
+    assert_eq!((a.0 - b.0, a.1 - b.1), (60 - 120, 100 - 154));
+    play(&mut s, "open mapplaces; wait 300; tap 20 303; type Second; key enter; wait 1000");
+    assert_eq!(names(&s), ["Second", "Café <&> bench"]);
+    let mut found = Vec::new();
+    s.stage.sys.find("cafe", &mut |h| found.push(h));
+    assert_eq!(s.stage.sys.place(found[0].id).unwrap().at, p.at);
+    s.stage.keys(&[Key::Command('E')]);
+    s.wait(100);
+    play(&mut s, "type -time; key enter; wait 1000");
+    s.stage.keys(&[Key::Down, Key::Command('T')]);
+    assert_eq!(names(&s), ["Second-time"]);
+    s.wait(1000);
+    // Undo.
+    s.stage.keys(&[Key::Command('Z')]);
+    s.wait(1000);
+    assert_eq!(names(&s), ["Second-time", "Café <&> bench"]);
+    let card = eject(&mut s);
+    assert!(names(&s).is_empty());
+    let (all, card) = files(card, "/Maps");
+    assert_eq!(all.len(), 1);
+    assert!(all[0].1.contains("Café &lt;&amp;&gt; bench"));
+    let mut s = boot(vec![village::build()]);
+    insert(&mut s, card);
+    assert_eq!(names(&s), ["Second-time", "Café <&> bench"]);
+    // As far as a file can tell: a ten-millionth of a degree.
+    let far = hand_map::geo::distance_mm(s.stage.sys.my_place(1).unwrap().at.lat_lon(), p.at.lat_lon());
+    assert!(far < 50, "{far}");
+}
+
+/// A file with more in it than we know is read, and never written.
+#[test]
+fn a_foreign_file_of_places_stays_as_it_is() {
+    let one = |i: u32| format!("<wpt lat=\"51.0\" lon=\"{}\"><name>P{i}</name></wpt>", f64::from(i) / 100.0);
+    let many: String = (0..130).map(one).collect();
+    for inside in [many, one(1) + "<trk><trkseg><trkpt lat=\"1\" lon=\"1\"/></trkseg></trk>"] {
+        let text = format!("<?xml version=\"1.0\"?><gpx version=\"1.1\">{inside}</gpx>");
+        let mut card = Card::empty();
+        put(&mut card, "/Maps/Places.gpx", text.as_bytes()).unwrap();
+        let mut s = boot(vec![village::build()]);
+        insert(&mut s, card);
+        let p = s.stage.sys.my_place(0).unwrap();
+        assert_eq!(s.stage.sys.keep_place(None, &p), Err(PlaceFault::Foreign));
+        assert!(!s.stage.sys.trash_place(0));
+        s.wait(1000);
+        assert_eq!(files(eject(&mut s), "/Maps").0[0].1, text);
     }
 }
 

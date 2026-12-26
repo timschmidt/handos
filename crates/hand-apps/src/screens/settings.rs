@@ -402,7 +402,7 @@ impl SettingsPage {
         }
     }
 
-    fn about(ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
+    fn about(ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         head(ui, cx, Info::Model);
         for (i, name) in s.parts.iter().enumerate() {
@@ -415,9 +415,11 @@ impl SettingsPage {
             ui.c.dots(8, y + ROW_COMPACT - 1, 224, Ink::Black);
         }
         let mut bar = ui.bar();
+        let licences = bar.left(s.licences);
         if cx.planned() {
-            _ = bar.left(s.licences) | bar.right(s.hardware_test);
+            _ = bar.right(s.hardware_test);
         }
+        if licences { Nav::Go(Id::Licences, 0) } else { Nav::Stay }
     }
 }
 
@@ -459,7 +461,7 @@ impl Screen for SettingsPage {
         match self.page {
             STORAGE => return Self::storage(ui, cx),
             UPDATES => Self::updates(ui, cx),
-            i if i > UPDATES => Self::about(ui, cx),
+            i if i > UPDATES => return Self::about(ui, cx),
             _ => return self.table(ui, cx),
         }
         Nav::Stay
@@ -494,7 +496,7 @@ impl Screen for SettingsPage {
                         Moment { day: day.unwrap_or(now.day), minute: from }
                     }
                     Reply::Day(day) => Moment { day, ..now },
-                    Reply::Done | Reply::Chosen(_) => return Nav::Stay,
+                    Reply::NoDay | Reply::Done | Reply::Chosen(_) => return Nav::Stay,
                 };
                 cx.sys.set_clock(DateTime::at(new));
                 cx.sys.set_pref(Pref::TimeFrom, 2);

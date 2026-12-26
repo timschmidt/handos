@@ -12,7 +12,7 @@ use crate::fetch::Downloads;
 use crate::finish;
 use crate::hosts::{Hosts, Saved};
 use embedded_storage_async::nor_flash::NorFlash;
-use hand_apps::services::{Flag, Level, Pref, Radio, Wake, Wakes};
+use hand_apps::services::{CalcState, Flag, Level, Pref, Radio, Wake, Wakes};
 use hand_apps::zones::Place;
 use hand_settings::{Nor, Store};
 
@@ -98,6 +98,12 @@ const MAPS: u16 = 0x700;
 
 const TIMER: u16 = 0x800;
 
+/// How the calculator was left, with its lines; and its tape.
+const CALC: u16 = 0x900;
+const TAPE: u16 = 0x901;
+/// The longest value.
+const LONG: usize = 512;
+
 /// Those that make sense after a restart. Aeroplane mode does: nobody wants
 /// to transmit because the battery ran empty in the air.
 const FLAGS: [Flag; 4] = [Flag::Night, Flag::Silent, Flag::Aeroplane, Flag::Saver];
@@ -175,6 +181,13 @@ impl<F: NorFlash> Settings<F> {
                 sys.add_city(zone);
             }
         }
+        let mut buf = [0; LONG];
+        if let Some(b) = d.get(CALC, &mut buf) {
+            read_calc(b, sys);
+        }
+        if let Some(b) = d.get(TAPE, &mut buf) {
+            read_tape(b, sys);
+        }
     }
 
     pub(crate) fn load_maps(&mut self, to: &mut Downloads) {
@@ -212,7 +225,7 @@ impl<F: NorFlash> Settings<F> {
         let from = core::mem::take(&mut self.next);
         let mut written = 0;
         for i in from..VALUES {
-            let mut buf = [0; 64];
+            let mut buf = [0; LONG];
             let Some((key, value)) = value(sys, i, &mut buf) else { continue };
             written += usize::from(match value {
                 Some(v) => self.drawer.put(key, v)?,
@@ -233,12 +246,12 @@ impl<F: NorFlash> Settings<F> {
 }
 
 /// Every value has a number here, for steps.
-const VALUES: usize = Pref::COUNT + LEVELS.len() + FLAGS.len() + Radio::ALL.len() + 1 + Wakes::MOST + 1;
+const VALUES: usize = Pref::COUNT + LEVELS.len() + FLAGS.len() + Radio::ALL.len() + 1 + Wakes::MOST + 3;
 
 /// Value `i` with its key, if it is one to be kept. Without a value there is
 /// none any more.
-fn value<'b>(sys: &impl Rest, mut i: usize, out: &'b mut [u8; 64]) -> Option<(u16, Option<&'b [u8]>)> {
-    let one = |v: u8, out: &'b mut [u8; 64]| {
+fn value<'b>(sys: &impl Rest, mut i: usize, out: &'b mut [u8; LONG]) -> Option<(u16, Option<&'b [u8]>)> {
+    let one = |v: u8, out: &'b mut [u8; LONG]| {
         out[0] = v;
         Some(&out[..1])
     };
@@ -272,6 +285,11 @@ fn value<'b>(sys: &impl Rest, mut i: usize, out: &'b mut [u8; 64]) -> Option<(u1
         let w = (0..).map_while(|i| sys.wake(i)).find(|w| Wakes::place(w.id) == i);
         return Some((WAKE + i as u16, w.map(|w| write_wake(&w, out))));
     }
+    match i - Wakes::MOST {
+        1 => return Some((CALC, Some(write_calc(sys, out)))),
+        2 => return Some((TAPE, write_tape(sys, out))),
+        _ => {}
+    }
     let mut end = 0;
     for (c, to) in (0..).map_while(|i| sys.city(i)).zip(out.as_chunks_mut().0) {
         *to = (c.zone as u16).to_le_bytes();
@@ -280,7 +298,75 @@ fn value<'b>(sys: &impl Rest, mut i: usize, out: &'b mut [u8; 64]) -> Option<(u1
     Some((CITIES, (end > 0).then_some(&out[..end])))
 }
 
-fn write_wake<'b>(w: &Wake, out: &'b mut [u8; 64]) -> &'b [u8] {
+/// Bytes before the first line.
+const CALC_HEAD: usize = 24;
+
+fn write_calc<'b>(sys: &impl Rest, out: &'b mut [u8; LONG]) -> &'b [u8] {
+    let c = sys.calc();
+    out[..8].copy_from_slice(&c.memory.to_le_bytes());
+    out[8..16].copy_from_slice(&c.bits.to_le_bytes());
+    let small = [c.radians.into(), c.places, c.page, c.base, c.width, c.signed.into(), c.quantity, c.unit];
+    out[16..CALC_HEAD].copy_from_slice(&small);
+    let mut end = CALC_HEAD;
+    for page in 0..3 {
+        end += write_text(&sys.calc_line(page), &mut out[end..]).unwrap_or(0);
+    }
+    &out[..end]
+}
+
+/// A text with its length before it. `None` if there is no room.
+fn write_text(s: &str, out: &mut [u8]) -> Option<usize> {
+    out.get_mut(1..=s.len())?.copy_from_slice(s.as_bytes());
+    out[0] = s.len() as u8;
+    Some(1 + s.len())
+}
+
+fn read_text<'b>(b: &mut &'b [u8]) -> Option<&'b str> {
+    let (n, rest) = b.split_first()?;
+    let (s, rest) = rest.split_at_checked(usize::from(*n))?;
+    *b = rest;
+    core::str::from_utf8(s).ok()
+}
+
+fn read_calc(b: &[u8], sys: &mut impl Rest) {
+    let Some((memory, b)) = b.split_first_chunk() else { return };
+    let Some((bits, b)) = b.split_first_chunk() else { return };
+    let Some((&[radians, places, page, base, width, signed, quantity, unit], mut b)) = b.split_first_chunk() else {
+        return;
+    };
+    let memory = Some(f64::from_le_bytes(*memory)).filter(|m| m.is_finite()).unwrap_or(0.0);
+    let (radians, signed, bits) = (radians != 0, signed != 0, u64::from_le_bytes(*bits));
+    sys.set_calc(CalcState { memory, radians, places, page, bits, base, width, signed, quantity, unit });
+    for page in 0..3 {
+        let Some(line) = read_text(&mut b) else { return };
+        sys.set_calc_line(page, line);
+    }
+}
+
+/// The last line first, as many as there is room for.
+fn write_tape<'b>(sys: &impl Rest, out: &'b mut [u8; LONG]) -> Option<&'b [u8]> {
+    let mut end = 0;
+    for (what, v) in (0..).map_while(|i| sys.tape(i)) {
+        let Some((to, rest)) = out[end..].split_first_chunk_mut() else { break };
+        let Some(n) = write_text(&what, rest) else { break };
+        *to = v.to_le_bytes();
+        end += 8 + n;
+    }
+    (end > 0).then_some(&out[..end])
+}
+
+fn read_tape(mut b: &[u8], sys: &mut impl Rest) {
+    let mut all = [None; 32];
+    for to in &mut all {
+        let Some((v, rest)) = b.split_first_chunk() else { break };
+        b = rest;
+        let Some(what) = read_text(&mut b) else { break };
+        *to = Some((what, f64::from_le_bytes(*v))).filter(|l| l.1.is_finite());
+    }
+    all.iter().rev().flatten().for_each(|(what, v)| sys.add_tape(what, *v));
+}
+
+fn write_wake<'b>(w: &Wake, out: &'b mut [u8]) -> &'b [u8] {
     out[..2].copy_from_slice(&w.minute.to_le_bytes());
     (out[2], out[3]) = (w.days, w.on.into());
     out[4..8].copy_from_slice(&w.day.to_le_bytes());

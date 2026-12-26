@@ -13,6 +13,11 @@ pub struct Nav {
     pub server: hand_ui::Str<128>,
     place: (World, u8),
     areas: [Option<MapArea>; 4],
+    places: [Option<Pin>; 6],
+    gone: Option<Pin>,
+    tracks: [Option<TrackFile>; 3],
+    shown: Option<TrackShown>,
+    pub saving: Saving,
 }
 
 /// Number, degrees up, degrees from north, signal.
@@ -31,6 +36,15 @@ const SKY: [(u8, u8, u16, u8); 9] = [
 impl Nav {
     pub fn new() -> Self {
         let at = LatLon { lat: 510_041_200, lon: -9_912_700 };
+        // Outside of the packet's picture of the map.
+        let far = |dx: i32, dy: i32, name: &str| {
+            let (x, y) = World::new(at).pixel(14);
+            Some(Pin { at: World::from_pixel(x + dx, y + dy, 14), name: name.into() })
+        };
+        let walk = |name: &str, d, bytes| {
+            let at = Moment { day: day_number(2026, 12, d), minute: 641 };
+            Some(TrackFile { name: name.into(), at, bytes })
+        };
         let area = |name: &str, bytes, day| MapArea { name: name.into(), bytes, day, ..MapArea::default() };
         Self {
             fix: Fix { at, accuracy: 4, height: Some(212), speed: 41, course: Some(38), satellites: 6, took: 38 },
@@ -45,6 +59,22 @@ impl Nav {
                 Some(MapArea { loading: Some(62), ..area("Ridge walk", 0, None) }),
                 Some(MapArea { built_in: Some((0, 5)), ..area("World overview", 0, None) }),
             ],
+            places: [
+                far(210, -260, "Bench with a view"),
+                far(-330, 40, "Where the car is"),
+                far(20, 900, "Harbour steps"),
+                None,
+                None,
+                None,
+            ],
+            gone: None,
+            tracks: [
+                walk("2026-12-24 10.41", 24, 182_000),
+                walk("2026-12-19 14.05", 19, 96_000),
+                walk("Ridge walk", 6, 1_240_000),
+            ],
+            shown: None,
+            saving: Saving::Done,
         }
     }
 }
@@ -134,6 +164,63 @@ impl Maps for Fake {
     fn trip_point(&self, i: usize) -> Option<World> {
         let shape = [(-95, 84), (-79, 56), (-43, 48), (-7, 38), (-1, 20), (0, 0)];
         let (dx, dy) = *shape.get(i).filter(|_| self.nav.trip.is_some())?;
+        let (x, y) = World::new(self.nav.fix.at).pixel(14);
+        Some(World::from_pixel(x + dx, y + dy, 14))
+    }
+    fn my_place(&self, i: usize) -> Option<Pin> {
+        self.nav.places.get(i).copied().flatten()
+    }
+    fn keep_place(&mut self, i: Option<usize>, p: &Pin) -> Result<(), PlaceFault> {
+        if !self.card {
+            return Err(PlaceFault::NoCard);
+        }
+        if i.is_none() {
+            if self.nav.places.iter().all(Option::is_some) {
+                return Err(PlaceFault::Full);
+            }
+            self.nav.places.rotate_right(1);
+        }
+        self.nav.places[i.unwrap_or(0)] = Some(*p);
+        Ok(())
+    }
+    fn trash_place(&mut self, i: usize) -> bool {
+        let all = &mut self.nav.places;
+        self.nav.gone = all[i].take();
+        all[i..].rotate_left(1);
+        true
+    }
+    fn restore_place(&mut self) -> bool {
+        self.nav.gone.take().is_some_and(|p| self.keep_place(None, &p).is_ok())
+    }
+    fn look_for_tracks(&mut self) {}
+    fn track_list(&self) -> Listing {
+        if self.card { Listing::Ready } else { Listing::NoCard }
+    }
+    fn track_file(&self, i: usize) -> Option<TrackFile> {
+        self.nav.tracks.get(i).filter(|_| self.card).copied().flatten()
+    }
+    fn trash_track(&mut self, i: usize) -> Option<u32> {
+        self.nav.tracks[i] = None;
+        self.nav.tracks[i..].rotate_left(1);
+        Some(0)
+    }
+    fn track_saving(&self) -> Saving {
+        self.nav.saving
+    }
+    fn open_track(&mut self, i: usize) {
+        self.nav.shown = self.track_file(i).map(|t| {
+            let (x, y) = World::new(self.nav.fix.at).pixel(14);
+            let at = |dx, dy| World::from_pixel(x + dx, y + dy, 14);
+            let trip = Trip { paused: false, seconds: 3130, metres: 3420, climb: 148 };
+            TrackShown { name: t.name, ready: Some(true), trip, from: at(-95, -10), to: at(12, 94) }
+        });
+    }
+    fn track_shown(&self) -> Option<TrackShown> {
+        self.nav.shown
+    }
+    fn shown_point(&self, i: usize) -> Option<World> {
+        let shape = [(-95, 94), (-79, 66), (-43, 58), (-7, 48), (-1, 30), (0, -10), (12, 4)];
+        let (dx, dy) = *shape.get(i)?;
         let (x, y) = World::new(self.nav.fix.at).pixel(14);
         Some(World::from_pixel(x + dx, y + dy, 14))
     }

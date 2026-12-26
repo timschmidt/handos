@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bench;
+mod bits;
 mod calc;
 pub mod fake;
 pub mod narrator;
@@ -21,6 +22,8 @@ mod screens;
 pub mod services;
 pub mod shell;
 pub mod strings;
+mod units;
+mod usage;
 pub mod workshop;
 pub mod zones;
 

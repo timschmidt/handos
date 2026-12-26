@@ -2,6 +2,7 @@
 
 use crate::services::{Day, Feature, Lock, Moment, Pref, Record, System, Task, Waste, day_number};
 use crate::strings::{Strings, figures, time};
+use crate::usage::Use;
 use hand_ui::{Image, Menu, Rect, Str, Switch, TextTools, Ui, text};
 
 /// What a screen leaves behind when another covers it. Only the top screen
@@ -31,6 +32,8 @@ pub enum Nav<Id = crate::Id> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Reply {
     Day(Day),
+    /// None at all, where the sheet offered it.
+    NoDay,
     /// Minutes since midnight. An end before the start is on the next day.
     Time {
         from: u16,
@@ -129,6 +132,10 @@ pub enum Gone {
     Host,
     Wake,
     City,
+    Tape,
+    Place,
+    /// A conversation or a node.
+    Chat,
 }
 
 impl Gone {
@@ -170,6 +177,9 @@ impl Gone {
             Self::Host => sys.restore_host(),
             Self::Wake => sys.restore_wake(),
             Self::City => sys.restore_city(),
+            Self::Tape => sys.restore_tape(),
+            Self::Place => return sys.restore_place(),
+            Self::Chat => return sys.restore_chat(),
         }
         true
     }
@@ -218,10 +228,15 @@ pub struct Cx<'a> {
     /// The apps used last, the latest first, and the one that is open.
     pub recent: &'a [Recent],
     pub app: Option<usize>,
+    /// What the apps have taken from the battery, the hungriest first.
+    pub(crate) usage: &'a [Use],
     /// Not during a [`Screen::view`], where the [`Ui`] has it: see
     /// [`Ui::copy`].
     pub(crate) tools: Option<&'a mut TextTools>,
 }
+
+/// Where a calendar begins while nobody knows the day: not half a century away.
+pub(crate) const SOME_DAY: Day = day_number(2027, 1, 1);
 
 impl Cx<'_> {
     /// Words above the command bar, for 2.5 seconds.
@@ -328,13 +343,22 @@ impl Cx<'_> {
     /// is not half a century away.
     #[must_use]
     pub fn first_day(&self) -> Day {
-        if self.sys.knows_time() { self.sys.now().moment().day } else { day_number(2027, 1, 1) }
+        if self.sys.knows_time() { self.sys.now().moment().day } else { SOME_DAY }
+    }
+
+    /// `None` while nobody knows it: then nothing is of today, and nothing is
+    /// late.
+    #[must_use]
+    pub fn today(&self) -> Option<Day> {
+        self.sys.knows_time().then(|| self.sys.now().moment().day)
     }
 
     /// When something was: the time today, the weekday within a week, else
     /// the date; nothing if nobody knew the time then.
     #[must_use]
     pub fn when(&self, today: Day, m: Moment) -> Str<16> {
+        // Then every day is another one.
+        let today = if self.sys.knows_time() { today } else { Day::MIN };
         self.s.when(today, m, self.long())
     }
 

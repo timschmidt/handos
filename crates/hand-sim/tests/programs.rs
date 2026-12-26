@@ -637,3 +637,32 @@ fn an_alarm_of_a_program_keeps_its_time_of_day() {
     s.wait(1000);
     assert_eq!(s.stage.sys.next_alarm(), Some(evening - 3600));
 }
+
+/// What was changed and changed back is the text that ran.
+#[test]
+fn a_change_that_is_undone_still_runs() {
+    let disk = Disk::new();
+    let mut s = boot(&disk);
+    let id = s.stage.sys.create_program("App", "// one\n").unwrap();
+    s.stage.sys.edit_program(id);
+    runs(&mut s, id, true);
+    ends(&mut s);
+    let standing = |s: &Sim<Real>| s.stage.sys.program_by(id).unwrap().standing;
+    for _ in 0..2 {
+        types(&mut s, id, "// two\n");
+        s.wait(1500);
+        assert_eq!(standing(&s), Standing::Changed);
+        s.stage.sys.workshop(&mut |w| {
+            let end = w.ed.text().len();
+            w.ed.go_to(end - 7, false);
+            w.ed.go_to(end, true);
+            w.ed.insert("").unwrap();
+        });
+        assert_eq!(text(&mut s, id), "// one\n");
+        s.wait(1500);
+        assert_eq!(standing(&s), Standing::Runs);
+    }
+    s.switch_off().unwrap();
+    drop(s);
+    assert_eq!(standing(&boot(&disk)), Standing::Runs);
+}

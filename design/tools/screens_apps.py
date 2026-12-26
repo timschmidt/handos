@@ -52,6 +52,26 @@ def calendar_day(c):
     ui.bar(c, "New", "Today", right=("pop:Day",))
 
 
+@screen("20b-calendar-no-time", "The day view while the time is not known. No day is today: the frame is only where the arrows are. Today leads to the page where the time is set, and New asks for the day.", PIM)
+def calendar_no_time(c):
+    ui.title(c, "Fri 1 Jan", clock="--:--")
+    for i, d in enumerate("MTWTFSS"):
+        x = 8 + i * 32
+        if i == 4:
+            c.frame(x, TOP + 4, 32, 26, 1, r=4)
+        c.text(x + 16, TOP + 7, d, "small", align="c")
+        c.text(x + 16, TOP + 18, str((28, 29, 30, 31, 1, 2, 3)[i]), "smallb", align="c")
+        if i < 4 and story.events(28 + i):
+            c.rect(x + 14, TOP + 30, 4, 2)
+    y0 = TOP + 36
+    c.rect(0, y0 - 1, W, 1)
+    for i in range(8):
+        y = y0 + i * 28
+        c.text(6, y + 4, f"{9 + i:02d}:00", "small")
+        c.dots(40, y, 196)
+    ui.bar(c, "New", "Today", right=("pop:Day",))
+
+
 @screen("21-calendar-month", "Month. Bars under a date show morning, midday and evening; the picked day is listed below.", PIM)
 def calendar_month(c, sel=None):
     ui.title(c, "December 2026")
@@ -246,6 +266,22 @@ def note_edit(c, caret=True):
     if caret:
         c.rect(e + 1, TOP + 22 + 11 * 21 - 15, 2, 15)
     ui.bar(c, "Done", "icon:find", right=("pop:Workshop",))
+
+
+def find_line(c, what):
+    """Looks for words in the text above it, in place of the command bar."""
+    ui.bar(c, right=(("Next", {"default": True}), "icon:close"))
+    w = 224 - 10 - (F["ui"].width("Next") + 18) - 30
+    ui.field(c, 8, BOT + 5, w, what, True, 26)
+
+
+@screen("27b-find-in-note", "Finding in a note. Enter goes to the next place and round to the beginning; Backspace in the empty line ends it.", PIM)
+def note_find(c):
+    note_edit(c, False)
+    y = TOP + 22 + 3 * 21 - 12
+    x = 8 + F["ui"].width("  433 ")
+    c.invert(x, y - 3, F["ui"].width("MHz"), 15)
+    find_line(c, "mhz")
 
 
 # -- Communication -------------------------------------------------------------
@@ -585,16 +621,20 @@ def track(c):
     c.line([(36, 160), (52, 132), (88, 124), (124, 114), (130, 96), (131, 78)], 5, Wh)
     c.line([(36, 160), (52, 132), (88, 124), (124, 114), (130, 96), (131, 78)], 3)
     me(c, 131, 76, 5)
+    track_numbers(c, "Speed", "4.1")
+    ui.bar(c, ("icon:pause|Pause", {}), "icon:pin|Mark", right=("Finish",))
+
+
+def track_numbers(c, word, fast):
     c.rect(0, 168, W, BOT - 168, Wh)
     c.rect(0, 168, W, 2)
     c.rect(120, 170, 1, 116)
     c.rect(0, 228, W, 1)
-    for i, (a, b, u) in enumerate((("Distance", "3.42", "km"), ("Time", "0:52", "h"), ("Speed", "4.1", "km/h"), ("Climb", "148", "m"))):
+    for i, (a, b, u) in enumerate((("Distance", "3.42", "km"), ("Time", "0:52", "h"), (word, fast, "km/h"), ("Climb", "148", "m"))):
         x, y = (i % 2) * 121 + 10, 176 + (i // 2) * 58
         c.text(x, y, a, "smallb")
         e = c.text(x, y + 18, b, "num24")
         c.text(e + 4, y + 29, u, "small")
-    ui.bar(c, ("icon:pause|Pause", {}), "icon:pin|Mark", right=("Finish",))
 
 
 # -- Terminal ------------------------------------------------------------------
@@ -675,7 +715,56 @@ def calc(c):
         x, y = 4 + (i % 5) * 47, 151 + (i // 5) * 22 + (0 if i < 10 else 1)
         c.frame(x, y, 44, 20, 1, r=3, fill=B if s == "=" else Wh)
         c.text(x + 22, y + 6, s, "uib" if s.isdigit() else "ui", Wh if s == "=" else B, "c")
-    ui.bar(c, "Copy", "Clear tape", right=("pop:2 places",))
+    ui.bar(c, "Copy", "Clear tape", right=("pop:Standard",))
+
+
+HEX = ["A", "B", "C", "D", "E", "F", "&", "|", "^", "~", "(", ")", "<<", ">>", "AC", "7", "8", "9", "÷", "×", "4", "5", "6", "−", "+", "1", "2", "3", "0", "="]
+
+
+@screen("60b-calculator-hex", "Whole numbers in four bases at once. A tap on a base is where typing goes on; the line shows its value before it is finished.", TOOL)
+def calc_hex(c):
+    ui.title(c, "Calculator")
+    v = 0x3F8C0080
+    for (y, a, b) in ((24, "HEX", f"{v:X}"), (44, "DEC", str(v)), (64, "OCT", f"{v:o}"), (84, "BIN", None)):
+        on = a == "HEX"
+        if on:
+            c.rect(4, y + 2, 28, 15)
+        c.text(18, y + 5, a, "smallb", Wh if on else B, "c")
+        if b:
+            c.text(232, y + 5, b, "uib" if on else "ui", align="r")
+    for i, bit in enumerate(reversed(f"{v:b}")):
+        c.text(226 - i * 6 - i // 4 * 2, 89, bit, "small")
+    c.dots(8, 114, 224)
+    c.text(8, 128, "Signed", "small")
+    c.text(232, 122, "3F8C0000 | 1<<7", "head", align="r")
+    c.rect(0, 146, W, 2)
+    for i, s in enumerate(HEX):
+        x, y = 4 + (i % 5) * 47, 151 + (i // 5) * 22 + (0 if i < 10 else 1)
+        c.frame(x, y, 44, 20, 1, r=3, fill=B if s == "=" else Wh)
+        c.text(x + 22, y + 6, s, "uib" if len(s) == 1 and s in "0123456789ABCDEF" else "ui", Wh if s == "=" else B, "c")
+    ui.bar(c, "Copy", right=("pop:32 bits", "pop:Hex"))
+
+
+@screen("60c-calculator-units", "One value in every unit of its kind. The black row is the one that is typed in.", TOOL)
+def calc_units(c):
+    ui.title(c, "Calculator")
+    c.icon(act("back"), 8, 30)
+    c.icon(act("forward"), 216, 30)
+    c.text(120, 33, "Length", "uib", align="c")
+    x = 232 - F["uib"].width("km")
+    c.text(232, 54, "km", "uib", align="r")
+    c.text(x - 6, 50, "42.195", "head", align="r")
+    c.rect(0, 76, W, 2)
+    rows = (("m", "42195"), ("km", "42.195"), ("cm", "4219500"), ("mm", "42195000"), ("in", "1661220.472"), ("ft", "138435.0394"), ("yd", "46145.01312"), ("mi", "26.21875746"), ("nmi", "22.78347732"))
+    for i, (a, b) in enumerate(rows):
+        y, on = 78 + i * 22, i == 1
+        if on:
+            c.rect(0, y, W, 22)
+        c.text(8, y + 6, a, "uib" if on else "ui", Wh if on else B)
+        c.text(232, y + 6, b, "uib" if on else "ui", Wh if on else B, "r")
+        if not on:
+            c.dots(8, y + 21, 224)
+    ui.bar(c, "Copy", right=("pop:Units",))
 
 
 @screen("61-clock", "Clock. Alarms, timer, stopwatch and world time behind four tabs.", TOOL)
@@ -808,6 +897,16 @@ def reader(c):
     c.text(232, BOT + 21, "12 min left in chapter", "small", align="r")
 
 
+@screen("72c-find-in-book", "Finding in the open book, from this page on. It goes through the whole text on the card; the page turns to what it finds.", MED)
+def book_find(c):
+    reader(c)
+    x, y = 12 + F["read"].width("town kept time by "), TOP + 64 + 2 * 19
+    w = F["read"].width("the ferry")
+    c.rect(x - 1, y - 3, w + 2, 18)
+    c.text(x, y, "the ferry", "read", Wh)
+    find_line(c, "the ferry")
+
+
 @screen("73-pictures", "Pictures, the only place that uses the panel's four grey levels. Shown with the driver's exact mode after the page has settled. The bin deletes the picture, and the next one takes its place.", MED)
 def pictures(c):
     from PIL import Image
@@ -882,6 +981,40 @@ def areas(c):
     c.text(8, y + 44, "Map data © OpenStreetMap contributors,", "small")
     c.text(8, y + 57, "available under the Open Database Licence", "small")
     ui.bar(c, "Update", "icon:trash", right=("New area",))
+
+
+@screen("44b-map-places", "Places that the owner has kept, with the way there. They are a GPX file on the card.", NAV)
+def places(c):
+    ui.title(c, "Places", ui.WITH_GPS, back=True)
+    ui.tabs(c, TOP, ("Places", "Tracks"), 0)
+    rows = (("Bench with a view", "2.0 km NE"), ("Where the car is", "2.0 km W"), ("Harbour steps", "5.4 km S"))
+    for i, (a, b) in enumerate(rows):
+        ui.row(c, TOP + 26 + i * 36, a, b, icon="pin", h=36, sel=i == 0)
+    ui.bar(c, "New", "icon:trash")
+
+
+@screen("44c-map-tracks", "Finished tracks, the newest first. The line below says so until the last one is really on the card.", NAV)
+def tracks(c):
+    ui.title(c, "Places", back=True)
+    ui.tabs(c, TOP, ("Places", "Tracks"), 1)
+    rows = (("2026-12-24 10.41", "24 Dec 2026 · 182 kB"), ("2026-12-19 14.05", "19 Dec 2026 · 96 kB"), ("Ridge walk", "6 Dec 2026 · 1.2 MB"))
+    for i, (a, b) in enumerate(rows):
+        ui.row(c, TOP + 26 + i * 36, a, b, h=36, sel=i == 0, chev=True)
+    c.rect(0, BOT - 20, W, 1)
+    c.text(8, BOT - 14, "The track is being written…", "smallb")
+    ui.bar(c, "icon:trash")
+
+
+@screen("44d-map-track", "A finished track with its numbers. Pauses count neither as way nor as time.", NAV)
+def track_show(c):
+    ui.title(c, "Track", back=True)
+    way = [(66, 147), (82, 119), (118, 111), (154, 101), (160, 83), (161, 43), (173, 57)]
+    c.line(way, 5, Wh)
+    c.line(way, 3)
+    c.rect(0, TOP, F["smallb"].width("2026-12-24 10.41") + 14, 17, Wh)
+    c.text(8, TOP + 5, "2026-12-24 10.41", "smallb")
+    track_numbers(c, "Average", "3.9")
+    ui.bar(c, "icon:trash")
 
 
 def desk(c):

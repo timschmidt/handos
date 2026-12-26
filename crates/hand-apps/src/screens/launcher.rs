@@ -73,7 +73,7 @@ pub fn app_of(id: Id, arg: u32) -> Option<usize> {
         Terminal | HostEdit => Hosts,
         Secret | SecretEdit => Vault,
         Game | GameRules | GameScores | GameHelp => Games,
-        SettingsPage | Radios | Wifi | Power | LockSetup | Recovery => Settings,
+        SettingsPage | Licences | Licence | Radios | Wifi | Power | PowerUse | LockSetup | Recovery => Settings,
         id => id,
     };
     APPS.iter().position(|a| a.screen == Some(first))

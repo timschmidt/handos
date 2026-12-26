@@ -1,5 +1,7 @@
 """Screens that complete the packet: what the apps need besides their main
 view. Same parts, same story."""
+from pathlib import Path
+
 import icons as I
 import story
 import ui
@@ -244,6 +246,45 @@ def set_about(c):
     ui.bar(c, "Licences", right=("Hardware test",))
 
 
+def licence_parts():
+    """The first ones of the list that the firmware shows."""
+    import re
+    here = Path(__file__).resolve().parents[2] / "crates/hand-about"
+    rows = re.findall(r'name: "([^"]*)", version: "([^"]*)", licence: "([^"]*)", text: include_str!\("../([^"]*)"', (here / "src/list.rs").read_text())
+    return here, rows
+
+
+@screen("93b-licences", "Licences. Everything that the firmware is made of, HandOS first.", SET)
+def set_licences(c):
+    ui.title(c, "Licences", back=True)
+    for i, (name, version, licence, _) in enumerate(licence_parts()[1][:9]):
+        ui.row(c, TOP + i * ROW, name, licence, corner=version or None, bold=True, sel=i == 0)
+    ui.scrollbar(c, 0, 9, len(licence_parts()[1]), h=9 * ROW)
+
+
+@screen("93c-licence", "One licence, read like a book.", SET)
+def set_licence(c):
+    from px import F, wrap
+    here, rows = licence_parts()
+    name, _, licence, path = rows[0]
+    ui.title(c, name, back=True)
+    lines = [ln for p in (here / path).read_text().split("\n") for ln in (wrap(p, "ui", 224) or [""])]
+    n = (BOT - TOP - 8) // 16
+    for i, ln in enumerate(lines[:n]):
+        c.text(8, TOP + 8 + i * 16, ln)
+    # A page never begins with an empty line.
+    pages, at = 0, 0
+    while any(lines[at:]):
+        while not lines[at]:
+            at += 1
+        pages, at = pages + 1, at + n
+    c.rect(0, BOT, W, 1)
+    c.frame(8, BOT + 9, 224, 6)
+    c.rect(10, BOT + 11, ui.share(220, 1, pages), 2)
+    c.text(8, BOT + 21, f"Page 1 of {pages}", "small")
+    c.text(232, BOT + 21, licence, "small", align="r")
+
+
 # -- Organiser -----------------------------------------------------------------
 @screen("22b-pick-day", "Choosing a day. Arrows walk, letters do nothing, Enter takes it.", PIM)
 def pick_day(c):
@@ -304,6 +345,21 @@ def contact_edit(c):
     c.text(8, y + 9, "Birthday", "smallb")
     ui.popup(c, 74, y + 9, "3 March")
     ui.bar(c, "Done", "icon:trash", right=(("icon:star", {"on": True}), "pop:Friends"))
+
+
+@screen("24c-birthday", "Choosing a birthday. It has no year, and None takes it away.", PIM)
+def birthday(c):
+    contact_edit(c)
+    x, y, w = ui.dialog(c, "Choose a day", "", [("None", {}), ("Cancel", {}), ("Use", {"default": True})], extra=156)
+    c.icon(act("back"), x + 12, y - 4)
+    c.icon(act("forward"), x + w - 28, y - 4)
+    c.text(120, y, "March", "uib", align="c")
+    for d in range(1, 32):
+        cx, cy = x + 10 + (d - 1) % 7 * 28, y + 30 + (d - 1) // 7 * 20
+        on = d == 3
+        if on:
+            c.rrect(cx + 2, cy, 24, 18, 4)
+        c.text(cx + 14, cy + 5, str(d), "uib" if on else "ui", Wh if on else B, "c")
 
 
 @screen("25b-task-edit", "Editing a task. The same page as an event, with what a task has.", PIM)
@@ -660,7 +716,7 @@ def books(c):
             c.rect(170, y + 27, ui.share(60, p, 100), 2, Wh)
         if i:
             c.dots(8, y + 39, 224)
-    ui.bar(c, "Read", "icon:find", right=("pop:Last read",))
+    ui.bar(c, "Read", right=("pop:Last read",))
 
 
 @screen("73b-pictures", "Pictures. Three across, in black and white; the open picture gets the greys.", MED)

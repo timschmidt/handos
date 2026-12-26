@@ -87,8 +87,11 @@ pub struct Bare {
     cities: Cities,
     held: bool,
     calc: CalcState,
+    calc_lines: [Str<64>; 3],
     /// The last line first.
     tape: [Option<(Str<64>, f64)>; LINES],
+    /// For Undo.
+    cleared: [Option<(Str<64>, f64)>; LINES],
 }
 
 impl Bare {
@@ -123,8 +126,10 @@ impl Bare {
             wakes: Wakes::default(),
             cities: Cities::default(),
             held: false,
-            calc: CalcState { memory: 0.0, radians: false, places: 1 },
+            calc: CalcState::START,
+            calc_lines: [Str::new(); 3],
             tape: [None; LINES],
+            cleared: [None; LINES],
         }
     }
 
@@ -447,6 +452,14 @@ impl Tape for Bare {
     fn set_calc(&mut self, c: CalcState) {
         self.calc = c;
     }
+    fn calc_line(&self, page: u8) -> Str<64> {
+        self.calc_lines.get(usize::from(page)).copied().unwrap_or_default()
+    }
+    fn set_calc_line(&mut self, page: u8, line: &str) {
+        if let Some(l) = self.calc_lines.get_mut(usize::from(page)) {
+            *l = line.into();
+        }
+    }
     fn tape(&self, back: usize) -> Option<(Str<64>, f64)> {
         self.tape.get(back).copied().flatten()
     }
@@ -455,6 +468,10 @@ impl Tape for Bare {
         self.tape[0] = Some((what.into(), result));
     }
     fn clear_tape(&mut self) {
-        self.tape = [None; LINES];
+        self.cleared = core::mem::take(&mut self.tape);
+    }
+    fn restore_tape(&mut self) {
+        let free = self.tape.iter_mut().filter(|l| l.is_none());
+        free.zip(core::mem::take(&mut self.cleared)).for_each(|(to, l)| *to = l);
     }
 }

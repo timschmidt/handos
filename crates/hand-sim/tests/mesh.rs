@@ -261,11 +261,14 @@ fn a_node_is_kept_and_deleted_by_the_menu() {
     picture(&mut s, "mesh-stranger");
     s.stage.keys(&[Key::Command('K')]);
     assert!(!node(&s, "P1").unwrap().stranger);
-    // Cancel has the focus.
-    s.stage.keys(&[Key::Command('D'), Key::Enter]);
-    assert!(node(&s, "P1").is_some());
-    s.stage.keys(&[Key::Command('D'), Key::Right, Key::Enter]);
-    assert_eq!((node(&s, "P1"), s.stage.sys.chat(chat)), (None, None));
+    let before = s.stage.sys.nodes();
+    s.stage.keys(&[Key::Command('T')]);
+    assert_eq!((node(&s, "P1"), s.stage.sys.chat(chat), s.stage.sys.nodes()), (None, None, before - 1));
+    s.stage.keys(&[Key::Command('Z')]);
+    assert_eq!((s.stage.sys.nodes(), lines(&s, chat).len()), (before, 1));
+    s.stage.keys(&[Key::Command('T')]);
+    s.wait(16_000);
+    assert!(!s.stage.sys.restore_chat());
     // Heard again, it is new, and nothing is left of what was said.
     hear(&mut s, &p.advert(START + 10));
     let new = node(&s, "P1").unwrap();
@@ -299,4 +302,112 @@ fn a_trace_that_is_too_long_says_so() {
     assert!(s.stage.sys.talk.add_peer(Contact::from_bytes(&record).unwrap()));
     assert_eq!(s.stage.sys.node(0).unwrap().name, "Far");
     assert_eq!(s.stage.sys.trace(0), Traced::TooFar);
+}
+
+/// The person and the channel stay, with all that belongs to them.
+#[test]
+fn a_conversation_is_deleted_and_comes_back() {
+    let disk = Disk::new();
+    let mut s = boot(&disk);
+    let (mut p, chat) = met(&mut s, 1);
+    let channel = public(&s);
+    let c = s.stage.sys.chat(channel).unwrap().channel.unwrap();
+    s.stage.sys.set_channel(c, 2, true);
+    hear(&mut s, &p.post("To all", START));
+    hear(&mut s, &p.text("Hello", START));
+    s.wait(3000);
+    s.stage.open(Id::Messages, 0);
+    let rows = |s: &Sim<Real>| s.stage.sys.chats();
+    let (before, channels) = (rows(&s), s.stage.sys.channels());
+    s.stage.keys(&[Key::Command('T')]);
+    assert_eq!((rows(&s), s.stage.sys.unread(), lines(&s, chat)), (before - 1, 1, vec![]));
+    s.stage.keys(&[Key::Command('Z')]);
+    assert_eq!((rows(&s), s.stage.sys.unread(), lines(&s, chat).len()), (before, 2, 1));
+
+    // For good, and it begins anew with the next message.
+    s.stage.keys(&[Key::Command('T')]);
+    hear(&mut s, &p.text("Again", START + 60));
+    assert!(!s.stage.sys.restore_chat());
+    let texts = |s: &Sim<Real>, chat| lines(s, chat).iter().map(|l| l.text.to_string()).collect::<Vec<_>>();
+    assert_eq!(texts(&s, chat), ["Again"]);
+
+    s.stage.sys.delete_chat(channel);
+    s.switch_off().unwrap();
+    let mut s = boot(&disk);
+    let chat = node(&s, "P1").unwrap().chat.unwrap();
+    let c = s.stage.sys.chat(public(&s)).unwrap().channel.unwrap();
+    let now = s.stage.sys.channel_by_id(c).unwrap();
+    assert_eq!((texts(&s, chat), texts(&s, public(&s))), (vec!["Again".into()], vec![]));
+    assert_eq!((now.notify, now.share_position, s.stage.sys.channels()), (2, true, channels));
+    // Opened from the nodes, it is an empty one at once.
+    s.stage.sys.delete_chat(chat);
+    s.stage.open(Id::Conversation, chat);
+    let back = s.stage.sys.restore_chat();
+    assert_eq!((s.stage.shell.screen(), back, texts(&s, chat).len()), (Id::Conversation, false, 0));
+}
+
+/// Whatever is written when the power goes: everybody stays, and what was
+/// said is there or not.
+#[test]
+fn a_power_cut_while_deleting_loses_nobody() {
+    for cut in (0..24).chain([1000]) {
+        let disk = Disk::new();
+        let mut s = boot(&disk);
+        let (mut p, chat) = met(&mut s, 1);
+        hear(&mut s, &p.text("Hello", START));
+        hear(&mut s, &p.post("To all", START));
+        s.wait(3000);
+        let channels = s.stage.sys.channels();
+        let channel = public(&s);
+        s.stage.sys.delete_chat(chat);
+        s.stage.sys.delete_chat(channel);
+        disk.messages.cut_after(Some(cut));
+        s.wait(20_000);
+        drop(s);
+        disk.messages.cut_after(None);
+        let mut s = boot(&disk);
+        let all = |s: &Sim<Real>| {
+            let chat = node(s, "P1").unwrap().chat.unwrap();
+            (
+                s.stage.sys.channels(),
+                lines(s, chat).len(),
+                lines(s, public(s)).iter().filter(|l| l.text == "To all").count(),
+            )
+        };
+        let now = all(&s);
+        assert!(now.0 == channels && now.1 <= 1 && now.2 <= 1, "{cut}: {now:?}");
+        assert!(cut < 1000 || (now.1, now.2) == (0, 0), "{cut}: {now:?}");
+        // It is the same after another start.
+        s.wait(5000);
+        s.switch_off().unwrap();
+        assert_eq!(all(&boot(&disk)), now, "{cut}");
+    }
+}
+
+#[test]
+fn words_are_found_in_messages() {
+    let disk = Disk::new();
+    let mut s = boot(&disk);
+    let (mut p, chat) = met(&mut s, 1);
+    hear(&mut s, &p.text("Meet at the Hütte, north of the ridge. Bring some rope", START));
+    hear(&mut s, &p.text("And gloves", START + 60));
+    let find = |s: &Sim<Real>, what: &str| {
+        let mut all = Vec::new();
+        s.stage.sys.find(what, &mut |h| {
+            if h.kind == hand_apps::services::Kind::Message && h.id == chat {
+                all.push(h.detail.to_string());
+            }
+        });
+        all
+    };
+    // Once each, by a word's beginning, without regard to case and accents.
+    assert_eq!(find(&s, "hutte"), ["Meet at the Hütte, north of the ridge. "]);
+    assert_eq!(find(&s, "THE RID"), ["…the ridge. Bring some rope"]);
+    assert_eq!(find(&s, "p1"), ["And gloves"]);
+    for what in ["", " ", "utte", "ropes", "zebra"] {
+        assert_eq!(find(&s, what), [""; 0], "{what:?}");
+    }
+    // It is deleted, and not found either.
+    s.stage.sys.delete_chat(chat);
+    assert_eq!(find(&s, "rope"), [""; 0]);
 }

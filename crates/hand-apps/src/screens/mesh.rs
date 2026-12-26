@@ -2,7 +2,7 @@
 
 use super::Id;
 use super::parts::{choose, restore_list, save_list};
-use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
+use crate::screen::{Cx, Gone, Message, Nav, Question, Resume, Screen};
 use crate::services::{Away, NodeKind, Pref, Traced};
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, UI};
 use hand_ui::{
@@ -133,13 +133,13 @@ impl Screen for Nodes {
         if n.stranger {
             m.item(cx.s.keep_node, 'K', KEEP);
         }
-        m.item(cx.s.delete_node, 'D', DELETE);
+        m.group().item(cx.s.delete_node, 'T', DELETE);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         let s = cx.s;
         // The list may have moved while the menu was open, so the name is
-        // said; the number stays with the node.
+        // said.
         let node = cx.sys.node(self.lists[0].sel());
         match (m, node) {
             (Message::Command(KEEP), Some(n)) => {
@@ -147,11 +147,9 @@ impl Screen for Nodes {
                 cx.toast(&text!("{} {}", n.name, s.node_kept) as &Str<64>);
             }
             (Message::Command(_), Some(n)) => {
-                let body = text!("{} {}", n.name, s.delete_node_why);
-                let icon = Some(&icons::ALERT);
-                cx.ask(Question { id: n.id, head: s.delete_node_head, body, icon, yes: s.delete });
+                cx.sys.delete_node(n.id);
+                cx.toast_undo(s.node_deleted, Gone::Chat);
             }
-            (Message::Confirmed(id), _) => cx.sys.delete_node(id),
             _ => {}
         }
         Nav::Stay
@@ -206,7 +204,7 @@ impl Screen for Channel {
         let heard: Str<32> = match ch.heard {
             None => s.none.into(),
             Some(h) if !h.is_known() => s.no_date.into(),
-            Some(h) if h.day == now.day => text!("{}, {}", s.today, cx.when(now.day, h)),
+            Some(h) if Some(h.day) == cx.today() => text!("{}, {}", s.today, cx.when(now.day, h)),
             Some(h) => s.day(h.day).as_str().into(),
         };
         let key: Str<32> = text!("{}{}", ch.key_bits, s.key_made[usize::from(ch.public)]);

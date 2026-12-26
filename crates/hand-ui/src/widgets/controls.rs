@@ -92,7 +92,9 @@ impl<'b> Button<'b> {
         self
     }
 
-    pub(super) fn bar_width(&self) -> i32 {
+    /// Its width in a command bar.
+    #[must_use]
+    pub fn bar_width(&self) -> i32 {
         if self.width > 0 {
             return self.width;
         }

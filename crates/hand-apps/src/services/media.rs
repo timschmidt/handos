@@ -185,6 +185,8 @@ pub trait Recorder {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Book {
+    /// What [`Books::open_book`] knows it by; the order of the list changes.
+    pub key: u32,
     pub title: Str<64>,
     pub author: Str<48>,
     /// Percent read; `None` if it was never opened.
@@ -200,6 +202,19 @@ pub struct BookLine {
     pub text: Str<96>,
     pub bold: bool,
     pub centred: bool,
+    /// The words that were looked for.
+    pub found: bool,
+}
+
+/// How far a search in the open book is.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Hunt {
+    #[default]
+    Idle,
+    Looking,
+    /// The page with the words is shown, or on its way.
+    Found,
+    Nowhere,
 }
 
 /// Where the open book is.
@@ -240,11 +255,13 @@ pub trait Books {
     fn book_list(&self) -> Listing;
     /// The list goes by title, not by when they were read.
     fn books_by_title(&self) -> bool;
+    fn sort_books(&mut self, by_title: bool);
     fn books(&self) -> usize;
     /// `None` also while a row of a long list is being read.
     fn book(&self, i: usize) -> Option<Book>;
-    /// Opens it where it was left. The page size is the reader's own.
-    fn open_book(&mut self, i: usize);
+    /// Opens the one with this [key](Book::key) where it was left. The page
+    /// size is the reader's own.
+    fn open_book(&mut self, key: u32);
     /// Opens file `i` of the [folder](super::Files) that is shown as a book.
     /// False if it cannot be read there.
     fn open_book_file(&mut self, i: usize) -> bool;
@@ -276,6 +293,10 @@ pub trait Books {
     fn book_place(&self) -> BookPlace;
     /// Piece `i` of the lines of the present page.
     fn book_line(&self, i: usize) -> Option<BookLine>;
+    /// Looks for words from this page on, the same ones again for the next
+    /// place. Nothing ends it.
+    fn find_in_book(&mut self, words: &str);
+    fn hunt(&self) -> Hunt;
     /// Turns this many pages; false at an end.
     fn turn(&mut self, by: i32) -> bool;
 }

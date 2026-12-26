@@ -16,6 +16,7 @@ pub use mail::{Bag, Mail, SIZE};
 use hand_apps::Notice;
 use hand_apps::services::*;
 use hand_map::geo::{bearing, distance_mm};
+use hand_map::names::fold;
 use hand_meshcore::model::{self, Address, Freshness, Name, Place, Position, Signal};
 use hand_meshcore::{
     ChannelId, Config, Contact as Peer, ContactId, Event as News, Identity, MAX_PACKET, MAX_TEXT, MessageId,
@@ -86,6 +87,9 @@ const TOO_OLD: u32 = 86_400;
 /// A text for a channel that was sent so much before or after it came shows
 /// when, in seconds: nothing else tells that somebody sent it again.
 const FAR: u32 = 600;
+/// What was deleted can come back for so long, in ms: longer than its toast
+/// shows.
+const UNDO_MS: u64 = 15_000;
 /// So far ahead is a clock that nobody set right, in seconds.
 const AHEAD: u32 = 86_400;
 
@@ -113,6 +117,19 @@ struct Room {
     /// conversation with somebody else.
     taken: bool,
     before: u16,
+    /// Emptied by the owner. It has to be stored anew before the old one is
+    /// deleted, or a power cut in between would lose who it is with.
+    emptied: bool,
+}
+
+/// What is on its way out: hidden, until it is too late for Undo.
+#[derive(Clone, Copy)]
+struct Leaving {
+    /// The place in the table of chats.
+    chat: usize,
+    /// The node goes too.
+    node: bool,
+    until: u64,
 }
 
 impl Room {
@@ -130,6 +147,7 @@ impl Room {
         share_position: false,
         taken: false,
         before: 0,
+        emptied: false,
     };
 }
 
@@ -152,6 +170,25 @@ impl Letters {
     }
 }
 
+/// Where a word of `text` begins with `key`, whose letters are folded.
+fn word_at(text: &str, key: &str) -> Option<usize> {
+    let begins = |at: usize| {
+        let (mut rest, mut same) = (key.chars(), true);
+        for c in text.get(at..).unwrap_or("").chars() {
+            fold(c, |f| same = same && (rest.as_str().is_empty() || rest.next() == Some(f)));
+            if !same || rest.as_str().is_empty() {
+                break;
+            }
+        }
+        same && rest.as_str().is_empty()
+    };
+    let mut before = false;
+    text.char_indices().find_map(|(i, c)| {
+        let first = !core::mem::replace(&mut before, c.is_alphanumeric()) && c.is_alphanumeric();
+        (first && begins(i)).then_some(i)
+    })
+}
+
 /// See the [module's](self) description. 19 KB, most of it the node.
 pub struct Talk<'m> {
     node: Mc<Dice, PEERS, CHANNELS, 8, 8>,
@@ -164,6 +201,7 @@ pub struct Talk<'m> {
     /// they were stored, and nothing is stored before these are deleted, so
     /// that they and those in [`Letters`] are never more than places.
     gone: [u32; CHATS],
+    leaving: Option<Leaving>,
     /// There is an identity.
     open: bool,
     now: Now,
@@ -208,7 +246,20 @@ impl<'m> Talk<'m> {
         let node = Mc::new(nobody, Config::new(name, timing), random);
         let now = Now { ms: 0, unix: 0 };
         let zone = Zone::Floating;
-        Self { node, kept, next: 0, turn: 0, gone: [0; CHATS], open: false, now, zone, here: None, spreading, random }
+        Self {
+            node,
+            kept,
+            next: 0,
+            turn: 0,
+            gone: [0; CHATS],
+            leaving: None,
+            open: false,
+            now,
+            zone,
+            here: None,
+            spreading,
+            random,
+        }
     }
 
     /// This is who we are. Contacts, channels and messages come after it.
@@ -227,6 +278,7 @@ impl<'m> Talk<'m> {
             *r = Room::NEW;
         }
         (self.next, self.turn, self.gone, self.open) = (0, 0, [0; CHATS], true);
+        self.leaving = None;
     }
 
     /// Who we are, for others to add.
@@ -285,7 +337,7 @@ impl<'m> Talk<'m> {
     /// heard, and the repeaters in between.
     #[must_use]
     pub fn whose_key(&self, key: &PublicKey) -> Option<(u32, Option<(u32, u8)>)> {
-        let id = self.node.find(key)?;
+        let id = self.node.find(key).filter(|id| !self.node_leaves(id.0.into()))?;
         let p = self.node.contact(id)?;
         let heard = (p.heard != 0).then(|| (self.minutes_since(p.heard), p.hops.unwrap_or(0)));
         Some((self.id_of(id.0.into()), heard))
@@ -293,7 +345,7 @@ impl<'m> Talk<'m> {
 
     /// Everybody who told where they are.
     pub fn pins(&self) -> impl Iterator<Item = Pin> + '_ {
-        let all = self.node.contacts().filter(|c| c.1.kind == model::Kind::Person);
+        let all = self.node.contacts().filter(|c| c.1.kind == model::Kind::Person && !self.node_leaves(c.0.0.into()));
         all.filter_map(|(_, c)| Some(Pin { at: World::new(lat_lon(c.position?)), name: c.name.as_str().into() }))
     }
 
@@ -311,6 +363,9 @@ impl<'m> Talk<'m> {
 
     /// What has waited long enough. Call it until it returns nothing.
     pub fn tick(&mut self) -> Option<Notice> {
+        if self.leaving.is_some_and(|l| l.until <= self.now.ms) {
+            self.let_go();
+        }
         if self.open && self.now.unix != 0 && !self.node.config().silent {
             self.go_on();
         }
@@ -380,7 +435,8 @@ impl<'m> Talk<'m> {
     /// next, in the milliseconds of [`set_time`](Self::set_time).
     #[must_use]
     pub fn wake_at(&self) -> Option<u64> {
-        self.node.wake_at().filter(|_| self.open)
+        let leaving = self.leaving.map(|l| l.until);
+        [self.node.wake_at(), leaving].into_iter().flatten().min().filter(|_| self.open)
     }
 
     // ---- What is kept ----
@@ -394,7 +450,45 @@ impl<'m> Talk<'m> {
     /// The place with this number, unless somebody else has it by now.
     fn seat(&self, id: u32) -> Option<usize> {
         let chat = id as usize & 0xff;
-        (chat < CHATS && self.id_of(chat) == id).then_some(chat)
+        (chat < CHATS && self.id_of(chat) == id && !self.node_leaves(chat)).then_some(chat)
+    }
+
+    fn node_leaves(&self, chat: usize) -> bool {
+        self.leaving.is_some_and(|l| l.node && l.chat == chat)
+    }
+
+    /// What was written there is deleted, though it can still come back.
+    fn is_hidden(&self, chat: usize) -> bool {
+        self.leaving.is_some_and(|l| l.chat == chat)
+    }
+
+    /// Hides something, and deletes for good what was hidden before.
+    fn hide(&mut self, chat: usize, node: bool) {
+        self.let_go();
+        self.leaving = Some(Leaving { chat, node, until: self.now.ms.saturating_add(UNDO_MS) });
+    }
+
+    /// Too late for Undo.
+    pub(crate) fn let_go(&mut self) {
+        let Some(l) = self.leaving.take() else { return };
+        if l.node {
+            self.node.remove_contact(ContactId(l.chat as u16));
+            self.forget(l.chat);
+            return;
+        }
+        let Some(was) = self.kept.rooms.get(l.chat) else { return };
+        // The same partner has it, so that its number stays as well.
+        let room = Room {
+            notify: was.notify,
+            share_position: was.share_position,
+            taken: was.taken,
+            before: was.before,
+            emptied: true,
+            ..Room::NEW
+        };
+        self.forget(l.chat);
+        self.kept.rooms[l.chat] = room;
+        self.touch(l.chat, 0);
     }
 
     /// Somebody new has this place.
@@ -408,6 +502,9 @@ impl<'m> Talk<'m> {
 
     /// An empty conversation for whoever has this place now.
     fn forget(&mut self, chat: usize) {
+        if self.is_hidden(chat) {
+            self.leaving = None;
+        }
         self.kept.lines.iter_mut().filter(|l| l.is_some_and(|l| usize::from(l.chat) == chat)).for_each(|l| *l = None);
         if let Some(r) = self.kept.rooms.get_mut(chat) {
             r.draft.wipe();
@@ -458,7 +555,7 @@ impl<'m> Talk<'m> {
     /// are here and not there; for message `back`, unless that is here.
     pub(crate) fn in_store(&self, chat: u32, back: usize) -> Option<(u32, usize)> {
         let (mut here, mut new) = (0, 0);
-        let chat = self.seat(chat)?;
+        let chat = self.seat(chat).filter(|c| !self.is_hidden(*c))?;
         for k in self.lines(chat) {
             (here, new) = (here + 1, new + usize::from(k.stored == 0));
         }
@@ -483,7 +580,36 @@ impl<'m> Talk<'m> {
     /// The messages of a conversation, the last one first.
     fn lines(&self, chat: usize) -> impl Iterator<Item = &Kept> {
         let all = (1..=LINES).map(move |i| &self.kept.lines[(self.next + LINES - i) % LINES]);
-        all.flatten().filter(move |k| usize::from(k.chat) == chat)
+        let hidden = self.is_hidden(chat);
+        all.flatten().filter(move |k| usize::from(k.chat) == chat && !hidden)
+    }
+
+    /// The conversations, the latest first, whose name or messages have a word
+    /// that begins with `what`. Each comes once, with its newest message that
+    /// has it.
+    pub(crate) fn find(&self, what: &str, hit: &mut dyn FnMut(Hit)) {
+        let mut key = Str::<48>::new();
+        what.trim().chars().for_each(|c| fold(c, |c| key.push_str(c.encode_utf8(&mut [0; 4]))));
+        if key.is_empty() {
+            return;
+        }
+        let (order, n) = self.inbox();
+        for c in order.iter().take(n).map(|c| usize::from(*c)) {
+            let found = self.lines(c).find_map(|k| Some((k, word_at(&k.text, &key)?)));
+            let name = self.name(c);
+            if found.is_none() && word_at(&name, &key).is_none() {
+                continue;
+            }
+            let Some((k, at)) = found.or_else(|| Some((self.lines(c).next()?, 0))) else { continue };
+            // What was found must be seen in a short line.
+            let (dots, from) = if at > 20 { ("…", at) } else { ("", 0) };
+            let text = k.text.get(from..).unwrap_or("");
+            let detail = match k.author.is_empty() {
+                true => text!("{dots}{text}"),
+                false => text!("{}: {dots}{text}", k.author),
+            };
+            hit(Hit { kind: Kind::Message, id: self.id_of(c), title: name.as_str().into(), detail });
+        }
     }
 
     fn local(&self, unix: u32) -> Moment {
@@ -524,6 +650,15 @@ impl<'m> Talk<'m> {
             Seen::Text { chat, author, text, sent, fresh, hops, dbm } => {
                 let channel = chat & 0x100 != 0;
                 let chat = if channel { PEERS + usize::from(chat & 0xff) } else { usize::from(chat) };
+                if self.is_hidden(chat) {
+                    // It begins anew with this one; a node that was deleted
+                    // stays away.
+                    let node = self.node_leaves(chat);
+                    self.let_go();
+                    if node {
+                        return Notice::Changed;
+                    }
+                }
                 // Whoever records a packet can send it again. In a channel
                 // nothing else keeps the same words from coming twice.
                 let same = |k: &Kept| k.delivery.is_none() && k.sent == sent && k.author == author && k.text == text;
@@ -593,6 +728,9 @@ impl<'m> Talk<'m> {
     }
 
     fn say(&mut self, chat: usize, text: &str) {
+        if self.is_hidden(chat) {
+            self.let_go();
+        }
         let id = self.hand_over(chat, text);
         let delivery = Some(if id.is_some() { Delivery::Waiting } else { Delivery::Failed });
         let at = self.now.unix;
@@ -607,7 +745,8 @@ impl<'m> Talk<'m> {
         for (c, r) in self.kept.rooms.iter().enumerate() {
             // What was begun must be found again, and channels are places to
             // go even while nobody speaks.
-            if r.last.is_some() || !r.draft.is_empty() || c >= PEERS && self.place(c).is_some() {
+            let any = !self.is_hidden(c) && (r.last.is_some() || !r.draft.is_empty());
+            if any || c >= PEERS && self.place(c).is_some() {
                 (order[n], n) = (c as u8, n + 1);
             }
         }
@@ -619,7 +758,7 @@ impl<'m> Talk<'m> {
     /// Everybody, the last one heard first.
     fn nearest_in_time(&self) -> ([u8; PEERS], usize) {
         let (mut order, mut n) = ([0; PEERS], 0);
-        for (id, _) in self.node.contacts() {
+        for (id, _) in self.node.contacts().filter(|c| !self.node_leaves(c.0.0.into())) {
             (order[n], n) = (id.0 as u8, n + 1);
         }
         let heard = |i: &u8| core::cmp::Reverse(self.node.contact(ContactId((*i).into())).map_or(0, |c| c.heard));
@@ -720,12 +859,14 @@ impl Seen {
 
 impl Messages for Talk<'_> {
     fn unread(&self) -> u32 {
-        self.kept.rooms.iter().map(|r| r.unread).sum()
+        self.kept.rooms.iter().enumerate().filter(|(c, _)| !self.is_hidden(*c)).map(|(_, r)| r.unread).sum()
     }
     fn unread_from(&self) -> Str<48> {
         let mut s = Str::new();
         let (order, n) = self.inbox();
-        for c in order[..n].iter().map(|c| usize::from(*c)).filter(|c| self.kept.rooms[*c].unread > 0) {
+        for c in
+            order[..n].iter().map(|c| usize::from(*c)).filter(|c| self.kept.rooms[*c].unread > 0 && !self.is_hidden(*c))
+        {
             s.push_str(if s.is_empty() { "" } else { ", " });
             let name = self.name(c);
             // First names do for people.
@@ -748,7 +889,8 @@ impl Messages for Talk<'_> {
         let c = self.seat(id)?;
         self.place(c)?;
         // What became of a message of ours is known only there.
-        let last = self.lines(c).next().or(self.kept.rooms[c].last.as_ref());
+        let room = (!self.is_hidden(c)).then_some(&self.kept.rooms[c]);
+        let last = self.lines(c).next().or(room.and_then(|r| r.last.as_ref()));
         Some(Chat {
             id,
             net: Net::MeshCore,
@@ -757,7 +899,7 @@ impl Messages for Talk<'_> {
             mine: last.is_some_and(|k| k.delivery.is_some()),
             text: last.map_or(Str::new(), |k| k.text.as_str().into()),
             at: last.map_or(self.local(self.now.unix), |k| self.local(k.at)),
-            unread: self.kept.rooms[c].unread,
+            unread: room.map_or(0, |r| r.unread),
             channel: c.checked_sub(PEERS).map(|c| c as u32),
         })
     }
@@ -800,7 +942,19 @@ impl Messages for Talk<'_> {
             self.say(chat, &at);
         }
     }
+    fn delete_chat(&mut self, chat: u32) {
+        if let Some(chat) = self.seat(chat).filter(|c| self.place(*c).is_some()) {
+            self.hide(chat, false);
+        }
+    }
+    fn restore_chat(&mut self) -> bool {
+        self.leaving.take().is_some()
+    }
     fn mark_read(&mut self, chat: u32) {
+        // Whoever opens it goes on there.
+        if self.seat(chat).is_some_and(|c| self.is_hidden(c)) {
+            self.let_go();
+        }
         if let Some(chat) = self.seat(chat)
             && core::mem::take(&mut self.kept.rooms[chat].unread) > 0
         {
@@ -811,7 +965,7 @@ impl Messages for Talk<'_> {
 
 impl MeshNet for Talk<'_> {
     fn nodes(&self) -> usize {
-        self.node.contacts().count()
+        self.nearest_in_time().1
     }
     fn node(&self, i: usize) -> Option<Node> {
         let (order, n) = self.nearest_in_time();
@@ -854,6 +1008,7 @@ impl MeshNet for Talk<'_> {
     fn new_key(&mut self, id: u32) {
         let id = ChannelId(id as u8);
         let Some(name) = self.node.channel(id).map(|c| c.name) else { return };
+        self.let_go();
         let mut key = [0; 16];
         (self.random)(&mut key);
         self.node.remove_channel(id);
@@ -900,8 +1055,7 @@ impl MeshNet for Talk<'_> {
     }
     fn delete_node(&mut self, id: u32) {
         if let Some(chat) = self.seat(id).filter(|c| *c < PEERS) {
-            self.node.remove_contact(ContactId(chat as u16));
-            self.forget(chat);
+            self.hide(chat, true);
         }
     }
 }

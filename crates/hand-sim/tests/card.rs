@@ -560,3 +560,59 @@ fn a_full_card_ends_the_recording_and_keeps_it() {
     let t = s.stage.sys.take(0).unwrap();
     assert!((5..30).contains(&t.seconds), "{t:?}");
 }
+
+/// Words are found in a book and round to its beginning, and the list has the
+/// last book first or goes by title.
+#[test]
+fn words_are_found_in_a_book_and_books_are_sorted() {
+    let mut card = Card::empty();
+    let text = |w: &str| (0..4000).map(|i| format!("{w}{i} ")).collect::<String>();
+    put(&mut card, "/Books/Apples.txt", text("a").as_bytes()).unwrap();
+    put(&mut card, "/Books/Bears.txt", (text("b") + "The Ferry leaves. " + &text("c")).as_bytes()).unwrap();
+    let store = Disk::new();
+    let mut s = boot_on(&store, card);
+    let titles = |s: &Sim<Real>| [0, 1].map(|i| s.stage.sys.book(i).unwrap().title.as_str().to_string());
+    play(&mut s, "open books; wait 1000");
+    assert_eq!(titles(&s), ["Apples", "Bears"]);
+    play(&mut s, "key down; key enter; wait 5000");
+    assert_eq!(s.stage.sys.book_title(), "Bears");
+    s.stage.keys(&[Key::Command('F')]);
+    s.stage.type_text("the ferry");
+    let found = |s: &Sim<Real>| {
+        let line = (0..).map_while(|i| s.stage.sys.book_line(i)).filter(|l| l.found);
+        line.map(|l| l.text.as_str().to_string()).collect::<String>()
+    };
+    let mut place = 0;
+    for _ in 0..2 {
+        play(&mut s, "key enter; wait 3000");
+        assert_eq!(found(&s), "The Ferry");
+        // Once more: there is only this one.
+        assert!(place == 0 || place == s.stage.sys.book_place().page);
+        place = s.stage.sys.book_place().page;
+    }
+    assert!(place > 5);
+    // The page stays, without the mark.
+    s.stage.keys(&[Key::Backspace; 9]);
+    s.wait(2000);
+    s.stage.keys(&[Key::Backspace]);
+    s.wait(300);
+    assert_eq!((s.stage.shell.screen(), found(&s).as_str(), s.stage.sys.book_place().page), (Id::Page, "", place));
+    // What is nowhere says so, and changes nothing.
+    s.stage.keys(&[Key::Command('F')]);
+    s.stage.type_text("zebra");
+    play(&mut s, "key enter; wait 5000");
+    assert_eq!((s.stage.sys.hunt(), s.stage.sys.book_place().page), (Hunt::Nowhere, place));
+    play(&mut s, "wait 3000; open books; wait 1000");
+    assert_eq!(titles(&s), ["Bears", "Apples"]);
+    s.stage.sys.sort_books(true);
+    s.wait(1000);
+    assert_eq!(titles(&s), ["Apples", "Bears"]);
+    // Also after a restart, and Enter opens the one that is shown.
+    s.wait(3000);
+    let card = eject(&mut s);
+    let mut s = boot_on(&store, card);
+    play(&mut s, "open books; wait 1000");
+    assert_eq!(titles(&s), ["Apples", "Bears"]);
+    play(&mut s, "key down; key enter; wait 3000");
+    assert_eq!((s.stage.sys.book_title().as_str(), s.stage.sys.book_place().page), ("Bears", place));
+}

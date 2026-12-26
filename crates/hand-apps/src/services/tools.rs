@@ -47,6 +47,8 @@ pub enum Pref {
     /// Which T-Deck Pro this is, as its owner says: nobody else can tell. 0 is
     /// unknown, see [`MODEL_AUDIO`].
     Model,
+    /// The list of books goes by title, not by when they were read.
+    BooksByTitle,
 }
 
 /// The one with a converter for sound. The other has a modem at the same pins,
@@ -58,7 +60,7 @@ impl Pref {
     pub const COUNT: usize = Self::ALL.len();
     /// In their order. A new one goes to the end: the numbers are kept in
     /// flash.
-    pub const ALL: [Self; 30] = {
+    pub const ALL: [Self; 31] = {
         use Pref::*;
         [
             LightTime,
@@ -91,6 +93,7 @@ impl Pref {
             BooksAnywhere,
             SpeechVolume,
             Model,
+            BooksByTitle,
         ]
     };
 
@@ -525,19 +528,50 @@ pub trait Sensors {
 }
 
 /// How the calculator works, kept while it is closed.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CalcState {
     pub memory: f64,
     pub radians: bool,
     /// An index into `Strings::places`.
     pub places: u8,
+    /// An index into `Strings::calc_pages`.
+    pub page: u8,
+    /// The last result of the page for whole numbers.
+    pub bits: u64,
+    /// Indexes into `Strings::bases` and `Strings::widths`.
+    pub base: u8,
+    pub width: u8,
+    pub signed: bool,
+    /// An index into `Strings::quantities`, and one of its units.
+    pub quantity: u8,
+    pub unit: u8,
+}
+
+impl CalcState {
+    pub const START: Self = Self {
+        memory: 0.0,
+        radians: false,
+        places: 1,
+        page: 0,
+        bits: 0,
+        base: 0,
+        width: 2,
+        signed: true,
+        quantity: 0,
+        unit: 0,
+    };
 }
 
 pub trait Tape {
     fn calc(&self) -> CalcState;
     fn set_calc(&mut self, c: CalcState);
+    /// What is typed on a page, and not calculated yet.
+    fn calc_line(&self, page: u8) -> Str<64>;
+    fn set_calc_line(&mut self, page: u8, line: &str);
     /// Line `back` before the last one: what was asked, and the result.
     fn tape(&self, back: usize) -> Option<(Str<64>, f64)>;
     fn add_tape(&mut self, what: &str, result: f64);
     fn clear_tape(&mut self);
+    /// The lines cleared last, below those that have come since.
+    fn restore_tape(&mut self);
 }

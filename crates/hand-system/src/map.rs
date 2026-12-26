@@ -14,6 +14,7 @@
 
 use crate::fetch::{Downloads, FOLDER, Name as FileName};
 use crate::trip::Recorder;
+use crate::walks::{Sheets, Walks};
 use core::cell::{Cell, RefCell};
 use hand_apps::services::*;
 use hand_apps::strings::EN;
@@ -38,6 +39,8 @@ const PINS: usize = 32;
 const FOUND: usize = 8;
 /// [`Map::show`]'s number; none of a name found is like it.
 const SHOWN: u32 = u32::MAX - 1;
+/// The owner's places have numbers from here. Those of the maps end below.
+const OWN: u32 = 0xf000_0000;
 /// Names with the right beginning that are looked at.
 const NAMES: u32 = 64;
 const SIDE: i32 = 256;
@@ -369,12 +372,14 @@ impl Painter {
     }
 }
 
-/// Ready pictures and the points of the track, 232 KB. For PSRAM.
+/// Ready pictures, the points of the track, and the lists of tracks and
+/// places, 273 KB. For PSRAM.
 pub struct Shelf {
     pictures: [[u32; MAP_WORDS]; PICTURES],
     /// A stand-in for one that is missing.
     spare: [u32; MAP_WORDS],
     points: [World; POINTS],
+    sheets: Sheets,
 }
 
 impl Default for Shelf {
@@ -387,7 +392,7 @@ impl Shelf {
     #[must_use]
     pub const fn new() -> Self {
         let points = [World { x: 0, y: 0 }; POINTS];
-        Self { pictures: [[0; MAP_WORDS]; PICTURES], spare: [0; MAP_WORDS], points }
+        Self { pictures: [[0; MAP_WORDS]; PICTURES], spare: [0; MAP_WORDS], points, sheets: Sheets::new() }
     }
 }
 
@@ -523,6 +528,8 @@ pub struct Map<'m> {
     shown: Cell<Option<Pin>>,
     /// The track that is recorded.
     pub recorder: Recorder<'m>,
+    /// Those that are finished, and the owner's places.
+    pub(crate) walks: Walks<'m>,
     wishes: Wishes,
     pub(crate) downloads: Downloads,
 }
@@ -547,6 +554,7 @@ impl<'m> Map<'m> {
             pins: [None; PINS],
             shown: Cell::new(None),
             recorder: Recorder::new(&mut shelf.points),
+            walks: Walks::new(&mut shelf.sheets),
             wishes: Wishes::default(),
             downloads: Downloads::new(),
         }
@@ -654,6 +662,7 @@ impl<'m> Map<'m> {
     /// There is a card now, perhaps another one; or there is none.
     pub(crate) fn set_card(&mut self, there: bool) {
         self.downloads.set_card(there);
+        self.walks.set_card(there);
         self.wishes.look = true;
     }
 
@@ -672,6 +681,18 @@ impl<'m> Map<'m> {
     }
 }
 
+/// Whether a word of `name` begins with `what`, as in the names of the maps.
+fn has_word(name: &str, what: &str) -> bool {
+    let key = |s: &str| {
+        let mut k = Str::<96>::new();
+        s.trim().chars().for_each(|c| fold(c, |c| k.push_str(c.encode_utf8(&mut [0; 4]))));
+        k
+    };
+    let (name, what) = (key(name), key(what));
+    let mut found = name.match_indices(what.as_str()).map(|m| m.0);
+    !what.is_empty() && found.any(|i| i == 0 || name.as_bytes()[i - 1] == b' ')
+}
+
 impl Finder for Map<'_> {
     fn find(&self, what: &str, hit: &mut dyn FnMut(Hit)) {
         let mut s = self.search.borrow_mut();
@@ -679,19 +700,27 @@ impl Finder for Map<'_> {
             // The old results stay out: they belong to other words.
             *s = Search { what: what.into(), done: what.is_empty(), found: [None; FOUND] };
         }
-        for f in s.found.iter().flatten() {
-            let detail = match self.fix {
+        let far = |to: LatLon, or: Str<40>| -> Str<40> {
+            match self.fix {
                 Some(me) => {
-                    let metres = distance_mm(me.at, f.at) / 1000;
-                    let way = hand_apps::strings::EN.compass[(usize::from(bearing(me.at, f.at)) + 2250) / 4500 % 8];
+                    let metres = distance_mm(me.at, to) / 1000;
+                    let way = EN.compass[(usize::from(bearing(me.at, to)) + 2250) / 4500 % 8];
                     if metres < 1000 {
                         text!("{metres} m {way}")
                     } else {
                         text!("{}.{} km {way}", metres / 1000, metres / 100 % 10)
                     }
                 }
-                None => self.maps.0[f.id as usize >> 28 & (MAPS - 1)].map_or(Str::new(), |m| m.name.as_str().into()),
-            };
+                None => or,
+            }
+        };
+        for (i, p) in self.walks.places().iter().enumerate().filter(|p| has_word(&p.1.name, what)) {
+            let detail = far(p.at.lat_lon(), EN.my_places.into());
+            hit(Hit { kind: Kind::Place, id: OWN + i as u32, title: p.name.as_str().into(), detail });
+        }
+        for f in s.found.iter().flatten() {
+            let map = self.maps.0[f.id as usize >> 28 & (MAPS - 1)].map_or(Str::new(), |m| m.name.as_str().into());
+            let detail = far(f.at, map);
             hit(Hit { kind: Kind::Place, id: f.id, title: f.name.as_str().into(), detail });
         }
     }
@@ -754,6 +783,9 @@ impl Maps for Map<'_> {
     fn place(&self, id: u32) -> Option<Pin> {
         if id == SHOWN {
             return self.shown.get();
+        }
+        if let Some(i) = id.checked_sub(OWN) {
+            return self.walks.places().get(i as usize).copied();
         }
         let s = self.search.borrow();
         let f = s.found.iter().flatten().find(|f| f.id == id)?;
@@ -823,6 +855,43 @@ impl Maps for Map<'_> {
     }
     fn trip_point(&self, i: usize) -> Option<World> {
         self.recorder.point(i)
+    }
+    fn my_place(&self, i: usize) -> Option<Pin> {
+        self.walks.places().get(i).copied()
+    }
+    fn keep_place(&mut self, i: Option<usize>, p: &Pin) -> Result<(), PlaceFault> {
+        self.walks.keep(i, p)
+    }
+    fn trash_place(&mut self, i: usize) -> bool {
+        self.walks.drop_place(i)
+    }
+    fn restore_place(&mut self) -> bool {
+        self.walks.bring_back()
+    }
+    fn look_for_tracks(&mut self) {
+        self.walks.look_for_tracks();
+    }
+    fn track_list(&self) -> Listing {
+        self.walks.listing()
+    }
+    fn track_file(&self, i: usize) -> Option<TrackFile> {
+        self.walks.track(i)
+    }
+    /// The folder's work, by [`Walks::place`].
+    fn trash_track(&mut self, _: usize) -> Option<u32> {
+        None
+    }
+    fn track_saving(&self) -> Saving {
+        self.walks.saving(&self.recorder)
+    }
+    fn open_track(&mut self, i: usize) {
+        self.walks.show(i);
+    }
+    fn track_shown(&self) -> Option<TrackShown> {
+        self.walks.shown()
+    }
+    fn shown_point(&self, i: usize) -> Option<World> {
+        self.walks.point(i)
     }
 }
 

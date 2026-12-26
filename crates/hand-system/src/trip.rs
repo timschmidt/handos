@@ -1,5 +1,6 @@
 //! Recording a track: how far, how high, and a GPX file as it grows.
 
+use crate::walks::Buffer;
 use core::fmt::Write;
 use hand_apps::services::{Fix, LatLon, Trip, TripKey, World};
 use hand_map::geo::distance_mm;
@@ -179,39 +180,61 @@ impl<'m> Recorder<'m> {
         }
     }
 
-    /// Writes what is new for the file; to be called every ten seconds or so.
-    /// Returns true when the file is complete: the next text belongs to
-    /// another one.
-    ///
-    /// # Errors
-    /// Those of `out`; what was not written comes again.
-    pub fn write(&mut self, name: &str, out: &mut impl Write) -> Result<bool, core::fmt::Error> {
-        while let Some(l) = self.waiting[self.first].filter(|_| self.count > 0) {
-            let mut w = self.writer;
-            match l {
-                Line::Start => {
-                    w = Writer::start(out)?;
-                    w.track(out, name)?;
-                }
-                Line::Point { at, height, time, mark } => {
+    /// Whether there is something for the file.
+    pub(crate) fn is_waiting(&self) -> bool {
+        self.count > 0
+    }
+
+    /// A track has ended, and is not in its file yet.
+    pub(crate) fn has_finished(&self) -> bool {
+        (0..self.count).any(|i| self.waiting[(self.first + i) % WAITING] == Some(Line::End))
+    }
+
+    /// Writes what is new, as far as there is room. A `fresh` file gets its
+    /// beginning first. The same comes again until it is [committed](Self::commit).
+    pub(crate) fn render(&self, fresh: bool, name: &str, out: &mut Buffer<'_>) -> Result<Piece, core::fmt::Error> {
+        let mut p = Piece { writer: self.writer, lines: 0, ended: false };
+        if fresh {
+            p.writer = Writer::start(out)?;
+            p.writer.track(out, name)?;
+        }
+        while !p.ended && p.lines < self.count && out.has_room() {
+            match self.waiting[(self.first + p.lines) % WAITING] {
+                // It has made the file fresh.
+                Some(Line::Start) | None => {}
+                Some(Line::Point { at, height, time, mark }) => {
                     let mut label: hand_ui::Str<8> = hand_ui::Str::new();
                     if let Some(m) = mark {
                         write!(label, "{m}")?;
                     }
                     let height = height.map(|h| h * 100);
-                    w.track_point(out, &Point { at, height, time: Some(time), name: &label })?;
+                    p.writer.track_point(out, &Point { at, height, time: Some(time), name: &label })?;
                 }
-                Line::Break => w.segment(out)?,
-                Line::End => w.end(out)?,
+                Some(Line::Break) => p.writer.segment(out)?,
+                Some(Line::End) => {
+                    p.writer.end(out)?;
+                    p.ended = true;
+                }
             }
-            self.writer = w;
-            (self.first, self.count) = ((self.first + 1) % WAITING, self.count - 1);
-            if l == Line::End {
-                return Ok(true);
-            }
+            p.lines += 1;
         }
-        Ok(false)
+        Ok(p)
     }
+
+    /// This piece is on the card.
+    pub(crate) fn commit(&mut self, p: &Piece) {
+        self.writer = p.writer;
+        (self.first, self.count) = ((self.first + p.lines) % WAITING, self.count - p.lines);
+    }
+}
+
+/// What [`Recorder::render`] has written.
+#[derive(Clone, Copy)]
+pub(crate) struct Piece {
+    pub(crate) writer: Writer,
+    lines: usize,
+    /// The track is complete: the next piece belongs to another file.
+    pub(crate) ended: bool,
 }
 
 #[cfg(test)]
@@ -267,9 +290,15 @@ mod tests {
         assert_eq!(r.point(n - 1), Some(World::new(fix(1999.0 * 50.0, 100.0, 0).at)));
         r.key(TripKey::Finish);
         let mut out = String::new();
-        assert_eq!(r.write("Up & down", &mut out), Ok(true));
+        let mut buf = [0; 2048];
+        while r.is_waiting() {
+            let mut b = Buffer::new(&mut buf);
+            let p = r.render(out.is_empty(), "Up & down", &mut b).unwrap();
+            let len = b.len;
+            assert!(p.lines > 0);
+            r.commit(&p);
+            out += std::str::from_utf8(&buf[..len]).unwrap();
+        }
         assert!(out.starts_with("<?xml") && out.contains("Up &amp; down") && out.ends_with("</gpx>\n"));
-        out.clear();
-        assert_eq!((r.write("", &mut out), out.len()), (Ok(false), 0));
     }
 }

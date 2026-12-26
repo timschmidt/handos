@@ -86,7 +86,12 @@ impl Screen for Trash {
                 None => (kind.into(), Str::new()),
                 Some((at, left)) => (
                     text!("{kind} · {} {}", s.thrown_on, cx.when(today, at)),
-                    if left == 0 { s.goes_today.into() } else { s.days(left.into()) },
+                    // Without a time nobody counts the days.
+                    match cx.today() {
+                        None => Str::new(),
+                        Some(_) if left == 0 => s.goes_today.into(),
+                        Some(_) => s.days(left.into()),
+                    },
                 ),
             };
             draw_row(c, r, &Row::new(&title(cx, &t)).second(&second).corner(&left).bold(), on);

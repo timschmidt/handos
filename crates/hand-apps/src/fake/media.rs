@@ -4,6 +4,7 @@ use super::Fake;
 use super::tools::wave;
 use crate::services::*;
 use hand_ui::Str;
+use hand_ui::font::READ;
 
 const TODAY: Day = 20_811;
 
@@ -15,6 +16,8 @@ pub struct Media {
     pub page: i32,
     bookmarks: [Option<i32>; 4],
     dropped: Option<i32>,
+    /// Looked for in the open book.
+    words: Str<32>,
     trashed: Option<usize>,
     take_gone: Option<usize>,
     pub collection: Collection,
@@ -99,6 +102,7 @@ impl Media {
             book: 0,
             bookmarks: [None; 4],
             dropped: None,
+            words: Str::new(),
             page: 62,
             trashed: None,
             take_gone: None,
@@ -293,7 +297,21 @@ impl Books for Fake {
         Listing::Ready
     }
     fn books_by_title(&self) -> bool {
-        false
+        self.pref(Pref::BooksByTitle) != 0
+    }
+    fn sort_books(&mut self, by_title: bool) {
+        self.set_pref(Pref::BooksByTitle, by_title.into());
+    }
+    fn find_in_book(&mut self, words: &str) {
+        self.media.words = words.trim().into();
+    }
+    fn hunt(&self) -> Hunt {
+        let words = &*self.media.words;
+        match words.is_empty() {
+            true => Hunt::Idle,
+            false if PAGE.iter().any(|l| l.contains(words)) => Hunt::Found,
+            false => Hunt::Nowhere,
+        }
     }
     fn close_book(&mut self) {}
     fn stay_in_book(&mut self) {}
@@ -334,11 +352,16 @@ impl Books for Fake {
         BOOKS.len()
     }
     fn book(&self, i: usize) -> Option<Book> {
+        let mut order: [usize; BOOKS.len()] = core::array::from_fn(|i| i);
+        if self.books_by_title() {
+            order.sort_unstable_by_key(|i| BOOKS[*i].0);
+        }
+        let i = *order.get(i)?;
         let (title, author, read) = *BOOKS.get(i)?;
-        Some(Book { title: title.into(), author: author.into(), read })
+        Some(Book { key: i as u32, title: title.into(), author: author.into(), read })
     }
-    fn open_book(&mut self, i: usize) {
-        self.media.book = i;
+    fn open_book(&mut self, key: u32) {
+        self.media.book = key as usize;
     }
     fn open_book_file(&mut self, i: usize) -> bool {
         let name = self.file(i).map(|f| f.name).unwrap_or_default();
@@ -353,14 +376,28 @@ impl Books for Fake {
         BookPlace { page: self.media.page.unsigned_abs(), pages: 201, minutes: Some(12) }
     }
     fn book_line(&self, i: usize) -> Option<BookLine> {
-        let head = |y, text: &str| BookLine { x: 0, y, text: text.into(), bold: true, centred: true };
+        let head = |y, text: &str| BookLine { x: 0, y, text: text.into(), bold: true, centred: true, found: false };
         match i {
             0 => Some(head(14, "4")),
             1 => Some(head(36, "The Tide Table")),
             _ => {
-                let text = PAGE.get(i - 2).filter(|t| !t.is_empty())?;
-                let y = 64 + 19 * (i as i16 - 2);
-                Some(BookLine { x: 12, y, text: (*text).into(), bold: false, centred: false })
+                // The line with what was found comes in three pieces.
+                let mut left = i - 2;
+                for (y, text) in (0..).map(|l| 64 + 19 * l).zip(PAGE).take_while(|l| !l.1.is_empty()) {
+                    let words = &*self.media.words;
+                    let at = Some(words).filter(|w| !w.is_empty()).and_then(|w| text.find(w));
+                    let cut = at.map_or([0..text.len(), 0..0, 0..0], |a| {
+                        [0..a, a..a + words.len(), a + words.len()..text.len()]
+                    });
+                    for (k, r) in cut.into_iter().enumerate().filter(|c| !c.1.is_empty()) {
+                        if left == 0 {
+                            let x = 12 + READ.width(&text[..r.start]) as i16;
+                            return Some(BookLine { x, y, text: text[r].into(), found: k == 1, ..BookLine::default() });
+                        }
+                        left -= 1;
+                    }
+                }
+                None
             }
         }
     }

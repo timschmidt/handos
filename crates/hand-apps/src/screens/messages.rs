@@ -3,7 +3,7 @@
 use super::Id;
 use super::contacts::hops_text;
 use super::parts::{choose, restore_list, save_list};
-use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
+use crate::screen::{Cx, Gone, Message, Nav, Question, Resume, Screen};
 use crate::services::{Chat, Delivery, Line, Moment, Net, Pref, SentTime};
 use crate::strings::Strings;
 use hand_ui::font::{SMALL, SMALL_BOLD, UI, UI_BOLD};
@@ -28,6 +28,20 @@ impl Messages {
             None => cx.sys.chat_row(i),
             Some(n) => (0..cx.sys.chats()).filter_map(|i| cx.sys.chat_row(i)).filter(|c| c.net == *n).nth(i),
         }
+    }
+}
+
+/// Deletes with a way back. A channel stays, without its messages.
+fn delete(cx: &mut Cx<'_>, chat: &Chat) {
+    cx.sys.delete_chat(chat.id);
+    cx.toast_undo(if chat.channel.is_some() { cx.s.messages_deleted } else { cx.s.chat_deleted }, Gone::Chat);
+}
+
+fn delete_item(cx: &Cx<'_>, m: &mut Menu, chat: &Chat, id: u16) {
+    // An empty channel has nothing to delete.
+    if chat.channel.is_none() || !chat.text.is_empty() {
+        let name = if chat.channel.is_some() { cx.s.delete_all_messages } else { cx.s.delete_chat };
+        m.group().item(name, 'T', id);
     }
 }
 
@@ -84,9 +98,21 @@ impl Screen for Messages {
         nav
     }
 
-    fn message(&mut self, _: &mut Cx<'_>, m: Message) -> Nav {
-        if let Message::Chosen(i) = m {
-            (self.net, self.list) = (i.into(), ListState::new());
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        if let Some(chat) = self.shown(cx, self.list.sel()) {
+            delete_item(cx, m, &chat, 0);
+        }
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        match m {
+            Message::Chosen(i) => (self.net, self.list) = (i.into(), ListState::new()),
+            Message::Command(_) => {
+                if let Some(chat) = self.shown(cx, self.list.sel()) {
+                    delete(cx, &chat);
+                }
+            }
+            _ => {}
         }
         Nav::Stay
     }
@@ -113,7 +139,11 @@ fn height(m: &Line) -> i32 {
 /// "09:12", or with the day if it is not today.
 fn day_and_time(cx: &Cx<'_>, today: i32, at: Moment) -> Str<32> {
     let clock = cx.clock(at.minute);
-    if at.day == today { clock.as_str().into() } else { text!("{}, {clock}", cx.s.day_month(at.day)) }
+    if cx.today().is_some() && at.day == today {
+        clock.as_str().into()
+    } else {
+        text!("{}, {clock}", cx.s.day_month(at.day))
+    }
 }
 
 /// What the time by the sender's clock says: "Sent 3 Dec, 09:12".
@@ -303,6 +333,9 @@ impl Screen for Conversation {
         if cx.sys.has(crate::services::Part::Modem) {
             m.item(s.call, 'L', 2);
         }
+        if let Some(chat) = cx.sys.chat(self.id) {
+            delete_item(cx, m, &chat, 3);
+        }
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
@@ -313,7 +346,13 @@ impl Screen for Conversation {
                 }
             }
             Message::Command(1) => return Nav::Go(Id::Nodes, 0),
-            Message::Command(_) => return Nav::Go(Id::Phone, 0),
+            Message::Command(2) => return Nav::Go(Id::Phone, 0),
+            Message::Command(_) => {
+                if let Some(chat) = cx.sys.chat(self.id) {
+                    delete(cx, &chat);
+                }
+                return Nav::Back;
+            }
             Message::Confirmed(_) => {
                 if cx.sys.fix().is_some() {
                     cx.sys.send_position(self.id);

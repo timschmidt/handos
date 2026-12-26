@@ -45,24 +45,48 @@ pub fn walk(ui: &mut Ui<'_>, day: &mut Day) -> bool {
     false
 }
 
+/// No year, and none at all is an answer.
+const EACH_YEAR: u32 = 1 << 24;
+
+/// A leap year, so that 29 February is there.
+fn in_leap_year(day: Day) -> Day {
+    let t = DateTime::at(Moment { day, minute: 0 });
+    day_number(2024, t.month, t.day)
+}
+
+/// The argument of [`PickDay`] for a day of each year.
+pub fn each_year(day: Day) -> u32 {
+    EACH_YEAR | in_leap_year(day).cast_unsigned()
+}
+
 /// Argument: the day to start from.
 #[derive(Default)]
 pub struct PickDay {
     day: Day,
+    each_year: bool,
 }
 
 impl Screen for PickDay {
     fn open(&mut self, _: &mut Cx<'_>, arg: u32) {
         // Within the years that a date can have.
-        self.day = arg.cast_signed().clamp(0, 200_000);
+        self.each_year = arg & EACH_YEAR != 0;
+        self.day = (arg & !EACH_YEAR).cast_signed().clamp(0, 200_000);
     }
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         // The arrows walk through the days, not to the buttons.
         walk(ui, &mut self.day);
+        if self.each_year {
+            self.day = in_leap_year(self.day);
+        }
         let d = Dialog { head: s.choose_day, room: 156, ..Dialog::default() };
-        let buttons = [Button::new(s.today), Button::new(s.cancel), Button::new(s.use_day).enter()];
+        let first = match cx.sys.knows_time() {
+            _ if self.each_year => Button::new(s.none),
+            true => Button::new(s.today),
+            false => Button::new(s.today).disabled(s.no_time_why),
+        };
+        let buttons = [first, Button::new(s.cancel), Button::new(s.use_day).enter()];
         let used = ui.dialog(&d, &buttons, |ui, r| {
             for (im, x, by) in [(&icons::BACK, r.x + 12, -1), (&icons::FORWARD, r.right() - 28, 1)] {
                 ui.c.image(x, r.y - 4, im, Ink::Black);
@@ -71,12 +95,14 @@ impl Screen for PickDay {
                 }
             }
             let first = month_start(self.day, 0);
-            let name = s.month(&DateTime::at(Moment { day: first, minute: 0 }));
+            let t = DateTime::at(Moment { day: first, minute: 0 });
+            let name = if self.each_year { s.months[usize::from(t.month - 1) % 12].into() } else { s.month(&t) };
             ui.c.text_centre(r.x + r.w / 2, r.y, &name, &UI_BOLD, Ink::Black);
-            for (i, l) in week_letters(cx).iter().enumerate() {
+            // Without a year there are no days of the week.
+            for (i, l) in week_letters(cx).iter().enumerate().filter(|_| !self.each_year) {
                 ui.c.text_centre(r.x + 24 + i as i32 * 28, r.y + 18, l, &SMALL_BOLD, Ink::Black);
             }
-            let lead = lead(cx, first);
+            let lead = if self.each_year { 0 } else { lead(cx, first) };
             for i in 0..month_start(first, 1) - first {
                 let (x, y) = (r.x + 10 + (lead + i) % 7 * 28, r.y + 30 + (lead + i) / 7 * 20);
                 if ui.touched(Rect::new(x, y - 1, 28, 20)).clicked {
@@ -91,6 +117,7 @@ impl Screen for PickDay {
             }
         });
         match used {
+            Some(0) if self.each_year => return Nav::Reply(Reply::NoDay),
             Some(0) => self.day = cx.first_day(),
             Some(1) => return Nav::Back,
             Some(_) => return Nav::Reply(Reply::Day(self.day)),

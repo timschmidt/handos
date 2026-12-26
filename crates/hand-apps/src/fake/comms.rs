@@ -21,6 +21,9 @@ pub struct Comms {
     pub traced: Option<usize>,
     /// The node of this row has only been heard, and its owner is not known.
     pub stranger: Option<usize>,
+    /// What was deleted last: a conversation, or the row of a node.
+    gone_chat: Option<u32>,
+    gone_node: Option<u32>,
 }
 
 const fn at(day: i32, h: u16, m: u16) -> Moment {
@@ -104,7 +107,7 @@ impl Comms {
             ch(1, "Ridge group", false, 4, at(24, 10, 39), 1, 0),
             ch(2, "Harbour watch", false, 11, at(22, 21, 0), 0, 0),
         ];
-        Self { threads, channels, call: None, traced: None, stranger: None }
+        Self { threads, channels, call: None, traced: None, stranger: None, gone_chat: None, gone_node: None }
     }
 
     /// A call of some minutes.
@@ -138,7 +141,7 @@ impl Comms {
 
 impl Messages for Fake {
     fn unread(&self) -> u32 {
-        self.comms.threads.iter().map(|t| t.chat.unread).sum()
+        self.comms.threads.iter().filter(|t| self.comms.gone_chat != Some(t.chat.id)).map(|t| t.chat.unread).sum()
     }
     fn unread_from(&self) -> Str<48> {
         let mut s = Str::new();
@@ -151,11 +154,11 @@ impl Messages for Fake {
         s
     }
     fn chats(&self) -> usize {
-        let with = |t: &&Thread| self.modem || t.chat.net != Net::Sms;
-        self.comms.threads.iter().filter(with).count()
+        (0..).map_while(|i| self.chat_row(i)).count()
     }
     fn chat_row(&self, i: usize) -> Option<Chat> {
-        let with = |t: &&Thread| self.modem || t.chat.net != Net::Sms;
+        let gone = self.comms.gone_chat;
+        let with = |t: &&Thread| (self.modem || t.chat.net != Net::Sms) && gone != Some(t.chat.id);
         self.comms.threads.iter().filter(with).nth(i).map(|t| t.chat)
     }
     fn chat(&self, id: u32) -> Option<Chat> {
@@ -185,6 +188,12 @@ impl Messages for Fake {
         let now = self.now.moment();
         self.comms.say(chat, "Position: 1.1 km north-east of Ferrow", now, Delivery::Waiting);
     }
+    fn delete_chat(&mut self, chat: u32) {
+        self.comms.gone_chat = Some(chat);
+    }
+    fn restore_chat(&mut self) -> bool {
+        self.comms.gone_chat.take().or(self.comms.gone_node.take()).is_some()
+    }
     fn mark_read(&mut self, chat: u32) {
         if let Some(t) = self.comms.threads.get_mut(chat as usize) {
             t.chat.unread = 0;
@@ -194,9 +203,10 @@ impl Messages for Fake {
 
 impl MeshNet for Fake {
     fn nodes(&self) -> usize {
-        if self.mesh { NODES.len() } else { 0 }
+        if self.mesh { NODES.len() - usize::from(self.comms.gone_node.is_some()) } else { 0 }
     }
     fn node(&self, i: usize) -> Option<Node> {
+        let i = i + usize::from(self.comms.gone_node.is_some_and(|g| i >= g as usize));
         let (name, kind, metres, bearing, heard, bars, chat) = *NODES.get(i)?;
         let away = if metres > 0 { Away::At(metres, bearing) } else { Away::Untold };
         let stranger = self.comms.stranger == Some(i);
@@ -232,7 +242,9 @@ impl MeshNet for Fake {
     }
     // The people of the packet stay.
     fn keep_node(&mut self, _: u32) {}
-    fn delete_node(&mut self, _: u32) {}
+    fn delete_node(&mut self, id: u32) {
+        self.comms.gone_node = Some(id);
+    }
 }
 
 impl Phone for Fake {

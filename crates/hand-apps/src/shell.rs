@@ -22,6 +22,7 @@ use crate::screens::zone::FIRST_TIME;
 use crate::screens::{AppScreen, Id, launcher};
 use crate::services::{Feature, Flag, Lock, LockStyle, Pairing, Part, Pref, Radio, SyncNews, System};
 use crate::strings::{EN, Strings, figures};
+use crate::usage::{Front, Usage};
 use crate::zones;
 use hand_ui::tokens::{motion, screen};
 use hand_ui::{
@@ -78,6 +79,7 @@ macro_rules! cx {
             tools: $tools,
             recent: $shell.recent.get(..$shell.recents).unwrap_or(&[]),
             app: $shell.app,
+            usage: $shell.usage.all(),
         }
     };
 }
@@ -120,7 +122,13 @@ struct Over {
     modal: Modal,
     ui: UiState,
     opened: u64,
+    /// If a finger has opened it.
+    late: Option<Late>,
 }
+
+/// A finger that bounces must not choose from what its tap has opened: the
+/// menu may have "Delete" where the finger is.
+const BOUNCE: u64 = 250;
 
 /// News at the top, and the screen that a tap on it opens.
 struct News {
@@ -167,6 +175,7 @@ pub struct Shell {
     shared: u32,
     /// The screen on top, also while it is borrowed.
     app: Option<usize>,
+    usage: Usage,
     strings: &'static Strings,
     wake: Option<u64>,
     /// The last key or touch, for [`Shell::due`] and the two times below.
@@ -228,6 +237,7 @@ impl Shell {
             forget_clip: None,
             shared: 0,
             app: launcher::app_of(id, 0),
+            usage: Usage::new(now),
             strings: &EN,
             wake: None,
             ask_usb: false,
@@ -439,6 +449,10 @@ impl Shell {
     pub fn tick(&mut self, sys: &mut dyn System, now: u64) {
         self.obey(sys);
         self.trade(sys);
+        // The current changes also while the same app stays in front.
+        if self.usage.is_due(now) {
+            self.measure(sys, now);
+        }
         self.idle(sys, now);
         for p in self.keyboard.poll(now, self.mode()) {
             self.press(sys, p, now);
@@ -927,7 +941,12 @@ impl Shell {
     fn open_over(&mut self, modal: Modal, now: u64) {
         let by_touch = self.active().ui.by_touch();
         self.banner = None;
-        self.over = Some(Over { modal, ui: UiState::new(by_touch), opened: if self.calm { 0 } else { now } });
+        self.over = Some(Over {
+            modal,
+            ui: UiState::new(by_touch),
+            opened: if self.calm { 0 } else { now },
+            late: by_touch.then(|| Late::after(now + BOUNCE)),
+        });
     }
 
     fn menu(&mut self, sys: &mut dyn System, now: u64) -> Menu {
@@ -993,6 +1012,9 @@ impl Shell {
         let (status, turned) = (self.status(sys), self.is_turned());
         let over = self.over.as_mut()?;
         let mut ui = event(&mut over.ui, &status, input, now, turned);
+        if let Some(l) = &mut over.late {
+            l.hold_back_touch(&mut ui);
+        }
         let answer = Self::over_view(&mut ui, &mut over.modal, over.opened, self.strings);
         let done = ui.finish();
         self.serve(sys, &done, now);
@@ -1090,6 +1112,16 @@ impl Shell {
         self.enter(sys, id, arg, None, now);
     }
 
+    /// Counts for whatever was in front until now.
+    fn measure(&mut self, sys: &dyn System, now: u64) {
+        let who = match self.app {
+            Some(app) => Front::App(app),
+            None if self.top.id == Id::Lock || !sys.is_open(Lock::Device) => Front::Locked,
+            None => Front::Home,
+        };
+        self.usage.count(now, who, &sys.battery(), sys.on_usb());
+    }
+
     /// Puts the app that is open at the front of the switcher.
     fn remember(&mut self, sys: &mut dyn System, now: u64) {
         let Some(app) = launcher::app_of(self.top.id, self.top.arg) else { return };
@@ -1163,6 +1195,7 @@ impl Shell {
             false => (Id::Lock, 0, None),
         };
         let by_touch = self.top.ui.by_touch();
+        self.measure(sys, now);
         self.leave(sys, now);
         let old = (self.top.id, self.top.arg);
         if old != (id, arg) && !self.stack.has(old.0, old.1) && drop_blank(sys, old.0, old.1) {

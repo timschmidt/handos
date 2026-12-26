@@ -13,7 +13,7 @@ mod kit;
 use hand_books::files::{self, CACHE_DIR, LibRecord, NORM_HEADER, PROGRESS_NEW};
 use hand_books::layout::{self, Line, Mark, Metrics, Params, Skip};
 use hand_books::norm::{BOLD, Item, item_at};
-use hand_books::shelf::{Books, LibPhase, Phase, Req, Scope, Shelf};
+use hand_books::shelf::{Books, Found, LibPhase, Phase, Req, Scope, Shelf};
 use hand_fs::host::{SparseDisk, blank, block_on};
 use hand_fs::{BlockDevice, CacheSlot, FsKind, MountOptions, OpenMode, Sector, Volume};
 
@@ -1001,4 +1001,105 @@ fn a_book_is_opened_by_its_path() {
         done.unwrap();
         fsck(&dev.disk, exfat);
     }
+}
+
+/// Words are found across styles, paragraphs and pieces of the text, from the
+/// page on and round to the beginning.
+#[test]
+fn words_are_found_in_a_book() {
+    let mut cache = vec![CacheSlot::EMPTY; 8];
+    let dev = Counting { disk: image(false), reads: 0, writes: 0 };
+    let mut vol: Vol<'_> = block_on(Volume::mount(dev, &mut cache, MountOptions::default())).unwrap();
+    block_on(vol.create_dir("/Books")).unwrap();
+    // Some 40 KB, so that places lie anywhere in the pieces.
+    let mut book = String::new();
+    for i in 0..600 {
+        book += &format!("Paragraph {i} is about **Nothing** at all, Émile said.\n\n");
+    }
+    put(&mut vol, "/Books/long.md", book.as_bytes());
+    let mut shelf = Books::new();
+    shelf.request(Req::Params(P));
+    shelf.request(Req::Library(Scope::BooksFolder));
+    idle(&mut shelf, &mut vol);
+    assert!(shelf.open_record(0) && !shelf.open_record(1));
+    idle(&mut shelf, &mut vol);
+    let mut found = |shelf: &mut Books, what: &str| {
+        shelf.find(what);
+        run(shelf, &mut vol, |s| s.find.state != Found::Looking && !s.book.busy());
+        let Found::At(from, to) = shelf.find.state else { return None };
+        let (base, w, _) = shelf.book.window().unwrap();
+        let (lines, _) = view_lines(shelf);
+        Some((words(&w[(from - base) as usize..(to - base) as usize]), lines.join(" ")))
+    };
+    for i in [0, 7, 77, 301, 599] {
+        let what = format!("paragraph {i} is ABOUT nothing");
+        let (hit, page) = found(&mut shelf, &what).unwrap();
+        assert_eq!(hit.to_lowercase(), what.to_lowercase().replace(' ', ""));
+        assert!(page.contains(&format!("{i}")), "{page}");
+    }
+    // Over the end of a paragraph, and round to the beginning.
+    let (hit, _) = found(&mut shelf, "émile said. paragraph 12 ").unwrap();
+    assert_eq!(hit, "Émilesaid.Paragraph12");
+    // The same again is the next one, and after the last comes the first.
+    let mut at = Vec::new();
+    for _ in 0..3 {
+        _ = found(&mut shelf, "graph 59").unwrap();
+        let Found::At(from, _) = shelf.find.state else { panic!() };
+        at.push(from);
+    }
+    assert!(at[0] < at[1] && at[1] < at[2], "59, 590 and 591: {at:?}");
+    assert_eq!((found(&mut shelf, "Something"), shelf.find.state), (None, Found::Nowhere));
+    assert_eq!((found(&mut shelf, "  "), shelf.find.state), (None, Found::Idle));
+}
+
+/// The last one read is on top, also after the card was searched again.
+#[test]
+fn the_last_book_read_comes_first() {
+    let mut cache = vec![CacheSlot::EMPTY; 8];
+    let dev = Counting { disk: image(false), reads: 0, writes: 0 };
+    let mut vol: Vol<'_> = block_on(Volume::mount(dev, &mut cache, MountOptions::default())).unwrap();
+    block_on(vol.create_dir("/Books")).unwrap();
+    for name in ["a", "b", "c", "d"] {
+        put(&mut vol, &format!("/Books/{name}.txt"), format!("{name} once more. ").repeat(400).as_bytes());
+    }
+    let mut shelf = Books::new();
+    shelf.request(Req::Params(P));
+    shelf.request(Req::Recent(true));
+    let list = |s: &mut Books, vol: &mut Vol<'_>| {
+        s.request(Req::Library(Scope::BooksFolder));
+        idle(s, vol);
+        titles(s, vol).into_iter().map(|t| t.0).collect::<Vec<_>>().concat()
+    };
+    assert_eq!(list(&mut shelf, &mut vol), "abcd");
+    let read = |s: &mut Books, vol: &mut Vol<'_>, title: &str, permille| {
+        let row = row_of(s, title);
+        s.request(Req::Open(row));
+        idle(s, vol);
+        s.request(Req::Permille(permille));
+        idle(s, vol);
+        let at = view_lines(s).1.first.unwrap();
+        s.request(Req::Seen(at));
+        s.request(Req::Close);
+        idle(s, vol);
+    };
+    read(&mut shelf, &mut vol, "c", 500);
+    // What is shown stays until the list is asked for again.
+    assert_eq!(titles(&mut shelf, &mut vol)[0].0, "a");
+    assert_eq!(list(&mut shelf, &mut vol), "cabd");
+    read(&mut shelf, &mut vol, "b", 300);
+    read(&mut shelf, &mut vol, "b", 600);
+    assert_eq!(list(&mut shelf, &mut vol), "bcad");
+    shelf.request(Req::Recent(false));
+    idle(&mut shelf, &mut vol);
+    assert_eq!(list(&mut shelf, &mut vol), "abcd");
+
+    let mut again = Books::new();
+    again.request(Req::Params(P));
+    again.request(Req::Recent(true));
+    assert_eq!(list(&mut again, &mut vol), "bcad");
+    again.request(Req::Rescan(Scope::BooksFolder));
+    assert_eq!(list(&mut again, &mut vol), "bcad");
+    let progress: Vec<u16> = (0..4).map(|i| again.lib.row(i).unwrap().progress).collect();
+    assert!((550..=600).contains(&progress[0]) && (450..=500).contains(&progress[1]), "{progress:?}");
+    assert_eq!(progress[2..], [PROGRESS_NEW; 2]);
 }

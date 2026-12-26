@@ -12,6 +12,8 @@ workspace = true
 
 [dependencies]
 hand-ui = { path = "../hand-ui" }
+# The licence texts that must be shown.
+hand-about = { path = "../hand-about" }
 # Only its geometry: places, distances, the scale.
 hand-map = { path = "../hand-map" }
 # Only its time zones.
@@ -26,3 +28,4 @@ libm = "0.2"
 
 [dev-dependencies]
 png = "0.18"
+proptest = { version = "1.11", default-features = false, features = ["std"] }

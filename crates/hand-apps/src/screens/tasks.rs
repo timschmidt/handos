@@ -16,14 +16,14 @@ use hand_ui::{
 };
 
 /// "Today", "28 Dec", "Late, 21 Dec"; empty without a day.
-fn due_text(cx: &Cx<'_>, t: &Task, today: Day) -> Str<32> {
+fn due_text(cx: &Cx<'_>, t: &Task, today: Option<Day>) -> Str<32> {
     let s = cx.s;
     match t.due {
         _ if t.done => s.done.into(),
         None => Str::new(),
-        Some(d) if d == today => s.today.into(),
-        Some(d) if d == today + 1 => s.tomorrow.into(),
-        Some(d) if d < today => text!("{} {}", s.late, s.day_month(d)),
+        Some(d) if Some(d) == today => s.today.into(),
+        Some(d) if today.is_some_and(|t| t + 1 == d) => s.tomorrow.into(),
+        Some(d) if today.is_some_and(|t| d < t) => text!("{} {}", s.late, s.day_month(d)),
         Some(d) => s.day_month(d).as_str().into(),
     }
 }
@@ -77,7 +77,7 @@ fn tick(cx: &mut Cx<'_>, t: &Task) {
 
 impl Screen for Tasks {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
-        let (s, today) = (cx.s, cx.sys.now().moment().day);
+        let (s, today) = (cx.s, cx.today());
         ui.title(s.tasks);
         let count = cx.sys.tasks();
         // Space and the box itself tick; the rest of the row opens.
@@ -97,7 +97,7 @@ impl Screen for Tasks {
         }
         let event = ui.autofocus().list(CONTENT, ROW, count, &mut self.list, |c, r, i, on| {
             let Some(t) = cx.sys.task_row(i) else { return };
-            let late = !t.done && t.due.is_some_and(|d| d < today);
+            let late = !t.done && t.due.zip(today).is_some_and(|(d, today)| d < today);
             draw_task(c, r, &t, &due_text(cx, &t, today), late, on);
         });
         let mut nav = Nav::Stay;

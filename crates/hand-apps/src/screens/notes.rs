@@ -3,6 +3,7 @@
 use super::Id;
 use super::categories;
 use super::launcher::LookUp;
+use super::parts::{Finder, FinderEvent, find_after};
 use super::pin::what;
 use crate::screen::{Cx, Gone, Message, Nav, Question, Resume, Screen};
 use crate::services::{Lock, LockStyle, Record};
@@ -28,14 +29,17 @@ mod command {
 const FILTER: u16 = 32;
 const CATEGORY: u16 = 64;
 
-fn menu(cx: &Cx<'_>, m: &mut Menu) {
+fn menu(cx: &Cx<'_>, m: &mut Menu, open: bool) {
     let s = cx.s;
     m.item(s.new_note, 'N', command::NEW)
         .item(s.duplicate, 'D', command::DUPLICATE)
         .item(s.delete_note, 'T', command::DELETE)
         .group();
+    if open {
+        m.item(s.find_in_note, 'F', command::FIND);
+    }
     if cx.planned() {
-        m.item(s.find_in_note, 'F', command::FIND).item(s.send_by_mesh, 'S', command::SEND);
+        m.item(s.send_by_mesh, 'S', command::SEND);
     }
     m.item(s.copy_all, 'C', command::COPY).group().item(s.category, 'K', command::CATEGORY).item(
         s.private,
@@ -150,7 +154,7 @@ impl Screen for Notes {
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
-        menu(cx, m);
+        menu(cx, m, false);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
@@ -181,6 +185,7 @@ impl Screen for Notes {
 pub struct NoteEdit {
     id: u32,
     edit: Edit,
+    finder: Option<Finder>,
 }
 
 static LOOK: Page = Page { font: &UI, title: &UI_BOLD, lead: 21, ruled: true };
@@ -189,6 +194,31 @@ impl NoteEdit {
     fn title(&self, cx: &mut Cx<'_>) -> Str<48> {
         let t = cx.sys.note_text(self.id).map_or(Str::new(), |t| t.text().lines().next().unwrap_or("").into());
         if t.is_empty() { cx.s.empty_note.into() } else { t }
+    }
+}
+
+impl NoteEdit {
+    fn find(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
+        let Some(f) = &mut self.finder else { return };
+        match f.view(ui, cx.s) {
+            Some(FinderEvent::Next) => {
+                let text = cx.sys.note_text(self.id);
+                // What is found is selected, and the next one is behind it.
+                let from = self.edit.selection().end;
+                match text.and_then(|t| find_after(t.text(), &f.what, from)) {
+                    Some(r) => {
+                        self.edit.set(r.start, false);
+                        self.edit.set(r.end, true);
+                    }
+                    None => cx.toast(cx.s.nothing_found),
+                }
+            }
+            Some(FinderEvent::Close) => {
+                self.finder = None;
+                ui.refocus();
+            }
+            None => {}
+        }
     }
 }
 
@@ -201,28 +231,41 @@ impl Screen for NoteEdit {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let title = self.title(cx);
         ui.title_back(&title);
+        if self.finder.is_none() {
+            ui.autofocus();
+        }
         if let Some(t) = cx.sys.note_text(self.id) {
-            ui.autofocus().page(CONTENT, &mut self.edit, t, &LOOK);
+            ui.page(CONTENT, &mut self.edit, t, &LOOK);
+        }
+        if self.finder.is_some() {
+            self.find(ui, cx);
+            return Nav::Stay;
         }
         let category = cx.sys.category_of(Record::Note, self.id);
         let mut bar = ui.bar();
         if bar.left(cx.s.done) {
             return Nav::Back;
         }
-        if cx.planned() {
-            _ = bar.left(Button::only(&icons::FIND));
-        }
+        let find = bar.left(Button::only(&icons::FIND));
         if bar.pop(&categories::name(cx, Record::Note, category, cx.s.none)) {
             categories::choose(cx, Record::Note, CATEGORY, cx.s.none, category);
+        }
+        if find {
+            self.finder = Some(Finder::default());
+            ui.refocus();
         }
         Nav::Stay
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
-        menu(cx, m);
+        menu(cx, m, true);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        if m == Message::Command(command::FIND) {
+            self.finder = Some(Finder::default());
+            return Nav::Stay;
+        }
         let title = self.title(cx);
         let nav = act(cx, Some(self.id), &title, m);
         // The list, not a deleted note, is what comes next; Undo works there.

@@ -43,7 +43,7 @@ fn the_invented_pin_waits_like_the_real_one() {
 fn memory_is_as_stated() {
     let all = [
         ("organiser", size_of::<Full>(), 1400),
-        ("map pictures and track", size_of::<Shelf>(), 236),
+        ("map pictures, tracks and places", size_of::<Shelf>(), 283),
         ("map painter", size_of::<Painter>(), 68),
         ("terminal", size_of::<Paper>(), 150),
         ("messages", size_of::<Letters>(), 231),
@@ -53,7 +53,7 @@ fn memory_is_as_stated() {
         ("Line", size_of::<Line<NoopRawMutex>>(), 14),
         ("Keeper", size_of::<Keeper<'_, Flash>>(), 3),
         ("files", size_of::<Rows>(), 171),
-        ("books", size_of::<Desk>(), 56),
+        ("books", size_of::<Desk>(), 57),
         ("pictures", size_of::<Roll>(), 150),
         ("Darkroom", size_of::<Darkroom>(), 390),
         ("recordings", size_of::<Takes>(), 76),
@@ -66,7 +66,7 @@ fn memory_is_as_stated() {
         ("Remote", size_of::<Remote<'_>>(), 12),
         ("Talk", size_of::<Talk<'_>>(), 40),
         ("Mail", size_of::<Mail<'_, Flash>>(), 3),
-        ("Bare", size_of::<hand_system::Bare>(), 3),
+        ("Bare", size_of::<hand_system::Bare>(), 4),
     ];
     for (name, bytes, kb) in all {
         println!("{name}: {bytes}");

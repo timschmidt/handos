@@ -1,12 +1,14 @@
 //! `60-calculator`: the keys do the typing, so the screen keeps the tape and
-//! the functions.
+//! the functions. What is typed stays when the app is left.
 
+use super::calc_pages;
 use super::parts::choose;
 use crate::calc::{Error, Values, calculate, show};
-use crate::screen::{Cx, Message, Nav, Screen};
+use crate::screen::{Cx, Gone, Message, Nav, Screen};
 use crate::services::{CalcState, Pref};
+use crate::strings::Strings;
 use hand_ui::font::{HEAD, NUM26, NUM56, SMALL, UI, UI_BOLD};
-use hand_ui::{CONTENT, Dir, Ink, Key, Menu, Mode, Rect, Str, TextBuf, Ui};
+use hand_ui::{Bar, CONTENT, Dir, Ink, Key, Menu, Mode, Rect, Str, TextBuf, Ui};
 
 /// What a key shows and what it writes.
 const KEYS: [(&str, &str); 30] = [
@@ -41,6 +43,27 @@ const KEYS: [(&str, &str); 30] = [
     ("=", ""),
     ("0", "0"),
 ];
+
+/// As in `Strings::calc_pages`: this one, that for whole numbers, and units.
+pub const PAGES: usize = 3;
+const PLACES: u16 = 3;
+const PLACES_FROM: u16 = 30;
+
+/// The choice of the page, at the right end of the bar.
+pub fn page_menu(bar: &mut Bar<'_, '_>, cx: &mut Cx<'_>, c: &CalcState) {
+    let on = usize::from(c.page) % PAGES;
+    if bar.pop(cx.s.calc_pages[on]) {
+        choose(cx, 0, cx.s.calc_pages, Some(on));
+    }
+}
+
+pub fn error_text(s: &'static Strings, e: Error) -> &'static str {
+    match e {
+        Error::NotUnderstood => s.calc_error[0],
+        Error::NotANumber => s.calc_error[1],
+        Error::TooLarge => s.calc_error[2],
+    }
+}
 
 #[derive(Default)]
 pub struct Calculator {
@@ -80,11 +103,7 @@ impl Calculator {
                 cx.sys.add_tape(self.line.trim(), v);
                 self.line.clear();
             }
-            Err(e) => cx.toast(match e {
-                Error::NotUnderstood => cx.s.calc_error[0],
-                Error::NotANumber => cx.s.calc_error[1],
-                Error::TooLarge => cx.s.calc_error[2],
-            }),
+            Err(e) => cx.toast(error_text(cx.s, e)),
         }
     }
 
@@ -120,6 +139,19 @@ impl Screen for Calculator {
         let comma = cx.sys.pref(Pref::DecimalSign) != 0;
         let show = |v| show(v, state.places, comma);
         ui.title(s.calculator);
+        match usize::from(state.page) % PAGES {
+            1 => {
+                calc_pages::hex(ui, cx);
+                return Nav::Stay;
+            }
+            2 => {
+                calc_pages::units(ui, cx);
+                return Nav::Stay;
+            }
+            _ => {}
+        }
+        self.line = cx.sys.calc_line(0);
+        let was = self.line;
         ui.set_mode(Mode::Number);
         match ui.press().map(|p| p.key) {
             Some(Key::Char('=')) | Some(Key::Enter) if !self.line.is_empty() => {
@@ -193,12 +225,15 @@ impl Screen for Calculator {
         let mut bar = ui.bar();
         let copy = bar.left(s.copy);
         if bar.left(s.tape) {
-            cx.sys.clear_tape();
+            if cx.sys.tape(0).is_some() {
+                cx.sys.clear_tape();
+                cx.toast_undo(s.tape_cleared, Gone::Tape);
+            }
             self.back = 0;
-            cx.toast(s.tape_cleared);
         }
-        if bar.pop(s.places.get(usize::from(state.places)).copied().unwrap_or("")) {
-            choose(cx, 0, s.places, Some(state.places.into()));
+        page_menu(&mut bar, cx, &state);
+        if self.line != was {
+            cx.sys.set_calc_line(0, &self.line);
         }
         if copy {
             // All digits, whatever is shown.
@@ -208,15 +243,30 @@ impl Screen for Calculator {
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
-        m.item(cx.s.degrees, 'D', 0).item(cx.s.radians, 'R', 1).group().item(cx.s.clear_memory, 'M', 2);
+        if usize::from(cx.sys.calc().page).is_multiple_of(PAGES) {
+            m.item(cx.s.degrees, 'D', 0).item(cx.s.radians, 'R', 1).group().item(cx.s.places_menu, 'P', PLACES).item(
+                cx.s.clear_memory,
+                'M',
+                2,
+            );
+        }
+        calc_pages::menu(cx, m);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         let c = cx.sys.calc();
         match m {
             Message::Command(2) => cx.sys.set_calc(CalcState { memory: 0.0, ..c }),
-            Message::Command(i) => cx.sys.set_calc(CalcState { radians: i == 1, ..c }),
-            Message::Chosen(i) => cx.sys.set_calc(CalcState { places: i as u8, ..c }),
+            Message::Command(PLACES) => {
+                let on = usize::from(c.places) % cx.s.places.len();
+                choose(cx, PLACES_FROM, cx.s.places, Some(on));
+            }
+            Message::Command(i @ (0 | 1)) => cx.sys.set_calc(CalcState { radians: i == 1, ..c }),
+            Message::Chosen(i) if usize::from(i) < PAGES => cx.sys.set_calc(CalcState { page: i as u8, ..c }),
+            Message::Chosen(i) if i >= PLACES_FROM => {
+                cx.sys.set_calc(CalcState { places: (i - PLACES_FROM) as u8, ..c });
+            }
+            Message::Command(i) | Message::Chosen(i) => calc_pages::chosen(cx, i),
             _ => {}
         }
         Nav::Stay

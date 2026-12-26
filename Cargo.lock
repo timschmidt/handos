@@ -1001,6 +1001,7 @@ dependencies = [
 name = "hand-apps"
 version = "0.1.0"
 dependencies = [
+ "hand-about",
  "hand-edit",
  "hand-games",
  "hand-map",
@@ -1011,6 +1012,7 @@ dependencies = [
  "hand-ui",
  "libm",
  "png",
+ "proptest",
 ]
 
 [[package]]

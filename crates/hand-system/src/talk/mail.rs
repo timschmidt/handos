@@ -177,6 +177,7 @@ impl<'m, F: NorFlash> Mail<'m, F> {
         if !self.is_open() {
             return;
         }
+        talk.let_go();
         let s = self.inner.get_mut();
         s.writer.unix = talk.now.unix;
         loop {
@@ -272,7 +273,11 @@ impl<F: NorFlash> Inner<'_, F> {
                 Form::Channel => {
                     let long = c.data.first_chunk().map(|k| Channel::with_long_key(c.name, k));
                     let short = || c.data.first_chunk().map(|k| Channel::new(c.name, k));
-                    let channel = long.or_else(short).and_then(|c| talk.node.add_channel(c));
+                    let new = long.or_else(short);
+                    let same = |n: &Channel, c: &Channel| n.name == c.name && n.key() == c.key();
+                    let there =
+                        new.as_ref().and_then(|n| talk.node.channels().find(|(_, c)| same(n, c)).map(|(id, _)| id));
+                    let channel = there.or_else(|| new.and_then(|c| talk.node.add_channel(c)));
                     channel.map(|id| PEERS + usize::from(id.0))
                 }
                 _ => {
@@ -281,6 +286,12 @@ impl<F: NorFlash> Inner<'_, F> {
                 }
             };
             if let Some(r) = place.and_then(|p| talk.kept.rooms.get_mut(p)) {
+                // The power went while it was emptied: the new one counts.
+                if r.stored != 0
+                    && let Some(free) = talk.gone.iter_mut().find(|g| **g == 0)
+                {
+                    *free = r.stored;
+                }
                 *r = Room {
                     unread: l.unread,
                     draft: c.draft.into(),
@@ -349,6 +360,12 @@ impl<F: NorFlash> Inner<'_, F> {
         }
         // In this order: whoever has a new place in the table is a new
         // conversation, and a message belongs to one that is stored.
+        if talk.gone.iter().any(|g| *g != 0) {
+            while let Some(c) = talk.kept.rooms.iter().position(|r| r.emptied) {
+                self.write_chat(talk, c)?;
+                talk.kept.rooms[c].emptied = false;
+            }
+        }
         if let Some(g) = talk.gone.iter_mut().find(|g| **g != 0) {
             // Its messages follow in `tidy`.
             unless_gone(finish(self.all.start_delete(*g, &mut self.writer)))?;

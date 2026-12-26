@@ -91,6 +91,13 @@
   "grey": false
  },
  {
+  "id": "12b-use-by-app",
+  "group": "System",
+  "note": "Use by app, the hungriest first. Nobody can measure one app alone, so the page says how it counts.",
+  "black": 0.187,
+  "grey": false
+ },
+ {
   "id": "13-usb",
   "group": "System",
   "note": "USB connected. Charging is the default; the card is only handed to the computer on request.",
@@ -165,6 +172,13 @@
   "group": "Organiser",
   "note": "Day view. Hours scroll by whole rows. Free hours collapse when a day would not fit.",
   "black": 0.123,
+  "grey": false
+ },
+ {
+  "id": "20b-calendar-no-time",
+  "group": "Organiser",
+  "note": "The day view while the time is not known. No day is today: the frame is only where the arrows are. Today leads to the page where the time is set, and New asks for the day.",
+  "black": 0.062,
   "grey": false
  },
  {
@@ -245,6 +259,13 @@
   "grey": false
  },
  {
+  "id": "24c-birthday",
+  "group": "Organiser",
+  "note": "Choosing a birthday. It has no year, and None takes it away.",
+  "black": 0.157,
+  "grey": false
+ },
+ {
   "id": "25-tasks",
   "group": "Organiser",
   "note": "Tasks. Space ticks the focused one. A dot marks what is late.",
@@ -270,6 +291,13 @@
   "group": "Organiser",
   "note": "A note. Plain text on ruled lines, saved as it is typed. The caret stops blinking after 5 s so the panel can rest.",
   "black": 0.101,
+  "grey": false
+ },
+ {
+  "id": "27b-find-in-note",
+  "group": "Organiser",
+  "note": "Finding in a note. Enter goes to the next place and round to the beginning; Backspace in the empty line ends it.",
+  "black": 0.112,
   "grey": false
  },
  {
@@ -413,6 +441,27 @@
   "grey": false
  },
  {
+  "id": "44b-map-places",
+  "group": "Maps",
+  "note": "Places that the owner has kept, with the way there. They are a GPX file on the card.",
+  "black": 0.198,
+  "grey": false
+ },
+ {
+  "id": "44c-map-tracks",
+  "group": "Maps",
+  "note": "Finished tracks, the newest first. The line below says so until the last one is really on the card.",
+  "black": 0.205,
+  "grey": false
+ },
+ {
+  "id": "44d-map-track",
+  "group": "Maps",
+  "note": "A finished track with its numbers. Pauses count neither as way nor as time.",
+  "black": 0.077,
+  "grey": false
+ },
+ {
   "id": "50-terminal",
   "group": "Tools",
   "note": "Terminal. 40 columns by 21 rows at 6 x 12; the strip holds the keys a shell needs and the keyboard lacks.",
@@ -444,7 +493,21 @@
   "id": "60-calculator",
   "group": "Tools",
   "note": "Calculator. The physical keys do the typing, so the screen keeps the tape and the functions.",
-  "black": 0.153,
+  "black": 0.154,
+  "grey": false
+ },
+ {
+  "id": "60b-calculator-hex",
+  "group": "Tools",
+  "note": "Whole numbers in four bases at once. A tap on a base is where typing goes on; the line shows its value before it is finished.",
+  "black": 0.144,
+  "grey": false
+ },
+ {
+  "id": "60c-calculator-units",
+  "group": "Tools",
+  "note": "One value in every unit of its kind. The black row is the one that is typed in.",
+  "black": 0.152,
   "grey": false
  },
  {
@@ -724,7 +787,14 @@
   "id": "72b-books",
   "group": "Media",
   "note": "Books. The last one read is on top; the bar shows how far.",
-  "black": 0.185,
+  "black": 0.183,
+  "grey": false
+ },
+ {
+  "id": "72c-find-in-book",
+  "group": "Media",
+  "note": "Finding in the open book, from this page on. It goes through the whole text on the card; the page turns to what it finds.",
+  "black": 0.151,
   "grey": false
  },
  {
@@ -949,6 +1019,20 @@
   "group": "Settings pages",
   "note": "About. The board and every part it found, so that a missing one is no riddle.",
   "black": 0.096,
+  "grey": false
+ },
+ {
+  "id": "93b-licences",
+  "group": "Settings pages",
+  "note": "Licences. Everything that the firmware is made of, HandOS first.",
+  "black": 0.178,
+  "grey": false
+ },
+ {
+  "id": "93c-licence",
+  "group": "Settings pages",
+  "note": "One licence, read like a book.",
+  "black": 0.123,
   "grey": false
  },
  {

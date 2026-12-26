@@ -449,6 +449,8 @@ impl Ui<'_> {
             self.c.tell_hidden(area.inset(2), text, false);
         }
         let caret = focused && self.caret_shown();
+        // On a page, what a search has found shows while its line is typed in.
+        let marks = focused || r == area && !st.selection().is_empty();
         let mut start = Some(st.top);
         for i in 0..lines {
             let y = area.y + FIRST + i * look.lead;
@@ -465,7 +467,7 @@ impl Ui<'_> {
             } else {
                 self.c.one_line(x, y, line, font, Ink::Black, goes_on);
             }
-            if focused {
+            if marks {
                 draw_marks(&mut self.c, line, s, st, font, x, y, caret);
             }
             start = look.after(text, w, s);

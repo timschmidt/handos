@@ -2,7 +2,7 @@
 
 use super::Id;
 use crate::screen::{Cx, Nav, Reply, Screen};
-use crate::services::{CATEGORIES, NameFault, Record};
+use crate::services::{CATEGORIES, NameFault, Pin, PlaceFault, Record};
 use hand_ui::{Button, Dialog, Edit, Key, Rect, Str, Ui};
 
 /// For something that is not there yet.
@@ -17,11 +17,15 @@ pub enum What {
     File(usize),
     /// A new folder in the one that is open.
     Folder,
+    /// A place of the owner, or [`NEW_PLACE`]: the middle of the map.
+    Place(usize),
 }
 
 /// What the argument begins with for the others than categories.
 const FILE: u32 = 1 << 24;
 const FOLDER: u32 = 2 << 24;
+const PLACE: u32 = 3 << 24;
+pub const NEW_PLACE: usize = 0xff_ffff;
 
 impl What {
     const KINDS: [Record; 4] = [Record::Event, Record::Contact, Record::Task, Record::Note];
@@ -32,12 +36,14 @@ impl What {
             Self::Category(what, i) => (what as u32) << 8 | u32::from(i),
             Self::File(i) => FILE | i as u32,
             Self::Folder => FOLDER,
+            Self::Place(i) => PLACE | i as u32,
         };
         Nav::Go(Id::Rename, arg)
     }
 
     fn from(arg: u32) -> Self {
         match arg {
+            PLACE.. => Self::Place((arg - PLACE) as usize),
             FOLDER.. => Self::Folder,
             FILE.. => Self::File((arg - FILE) as usize),
             _ => Self::Category(*Self::KINDS.get(arg as usize >> 8).unwrap_or(&Record::Event), arg as u8),
@@ -48,7 +54,8 @@ impl What {
         match self {
             Self::Category(_, NEW) => cx.s.new_category,
             Self::Folder => cx.s.new_folder,
-            Self::Category(..) | Self::File(_) => cx.s.rename_head,
+            Self::Place(NEW_PLACE) => cx.s.new_place,
+            Self::Category(..) | Self::File(_) | Self::Place(_) => cx.s.rename_head,
         }
     }
 
@@ -57,6 +64,7 @@ impl What {
             Self::Category(what, i) => cx.sys.category(what, i.into()).unwrap_or_default().as_str().into(),
             Self::File(i) => cx.sys.file(i).map(|f| f.name).unwrap_or_default(),
             Self::Folder => Str::new(),
+            Self::Place(i) => cx.sys.my_place(i).map_or(Str::new(), |p| p.name.as_str().into()),
         }
     }
 
@@ -76,6 +84,16 @@ impl What {
                     i => cx.sys.name_category(what, i, &name),
                 };
                 if done { Ok(()) } else { Err(cx.s.not_stored) }
+            }
+            Self::Place(i) => {
+                let old = cx.sys.my_place(i).filter(|_| i != NEW_PLACE);
+                let at = old.map_or(cx.sys.map_place().0, |p| p.at);
+                cx.sys.keep_place(old.map(|_| i), &Pin { at, name: name.into() }).map_err(|e| match e {
+                    PlaceFault::NoCard => cx.s.no_card,
+                    PlaceFault::Full => cx.s.places_full,
+                    PlaceFault::Busy => cx.s.card_busy,
+                    PlaceFault::Foreign => cx.s.places_foreign,
+                })
             }
             Self::File(_) | Self::Folder => {
                 let done = match self {

@@ -1,10 +1,10 @@
 //! `72b-books`, `72-reader`, and the contents of a book.
 
 use super::Id;
-use super::parts::{choose, restore_list, save_list};
+use super::parts::{Finder, FinderEvent, choose, restore_list, save_list};
 use super::pictures::ASKED;
 use crate::screen::{Cx, Gone, Message, Nav, Resume, Screen};
-use crate::services::{BookState, Listing};
+use crate::services::{BookState, Hunt, Listing};
 use hand_ui::font::{READ, READ_BOLD, SMALL, UI, UI_BOLD};
 use hand_ui::{
     BAR_TOP, Button, CONTENT, Dir, Gesture, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_progress,
@@ -53,14 +53,15 @@ impl Screen for Books {
         }
         let mut bar = ui.bar();
         let read = bar.left(s.read) || matches!(event, Some(ListEvent::Open(_)));
-        if cx.planned() {
-            _ = bar.left(Button::only(&icons::FIND));
-            _ = bar.pop(if cx.sys.books_by_title() { s.by_title } else { s.last_read });
+        let by_title = cx.sys.books_by_title();
+        if bar.pop(if by_title { s.by_title } else { s.last_read }) {
+            choose(cx, 0, [s.last_read, s.by_title], Some(by_title.into()));
         }
-        if read && count > 0 {
-            return Nav::Go(Id::Page, self.list.sel() as u32);
+        // A row that is still being read cannot be opened yet.
+        match cx.sys.book(self.list.sel()).filter(|_| read) {
+            Some(b) => Nav::Go(Id::Page, b.key),
+            None => Nav::Stay,
         }
-        Nav::Stay
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
@@ -68,10 +69,12 @@ impl Screen for Books {
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
-        if let Message::Command(c) = m {
-            cx.sys.find_books(Some(c == WHOLE_CARD));
-            self.list = ListState::new();
+        match m {
+            Message::Command(c) => cx.sys.find_books(Some(c == WHOLE_CARD)),
+            Message::Chosen(by_title) => cx.sys.sort_books(by_title != 0),
+            _ => return Nav::Stay,
         }
+        self.list = ListState::new();
         Nav::Stay
     }
 
@@ -79,16 +82,48 @@ impl Screen for Books {
         save_list(&self.list, 0, 0)
     }
 
-    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
-        self.list = restore_list(r);
+    fn restore(&mut self, cx: &mut Cx<'_>, r: &Resume) {
+        // The one that was read just now is on top.
+        if cx.sys.books_by_title() {
+            self.list = restore_list(r);
+        }
     }
 }
 
-/// A page is a page: no scrolling. Argument: the book's place in the list, or
+/// A page is a page: no scrolling. Argument: the book's key, or
 /// [`ASKED`] for one that was opened as a file.
 #[derive(Default)]
 pub struct Page {
     title: Str<64>,
+    finder: Option<Finder>,
+    /// Somebody waits for what the search says.
+    asked: bool,
+}
+
+impl Page {
+    fn find(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
+        let Some(f) = &mut self.finder else { return };
+        match f.view(ui, cx.s) {
+            Some(FinderEvent::Next) => {
+                cx.sys.find_in_book(&f.what);
+                self.asked = true;
+            }
+            Some(FinderEvent::Close) => {
+                (self.finder, self.asked) = (None, false);
+                cx.sys.find_in_book("");
+                ui.refocus();
+            }
+            None => {}
+        }
+        if self.asked {
+            match cx.sys.hunt() {
+                Hunt::Looking => return,
+                Hunt::Nowhere => cx.toast(cx.s.nothing_found),
+                Hunt::Idle | Hunt::Found => {}
+            }
+            self.asked = false;
+        }
+    }
 }
 
 impl Screen for Page {
@@ -98,8 +133,8 @@ impl Screen for Page {
             self.title = cx.sys.book_title();
             return;
         }
-        self.title = cx.sys.book(arg as usize).map_or(Str::new(), |b| b.title);
-        cx.sys.open_book(arg as usize);
+        cx.sys.open_book(arg);
+        self.title = cx.sys.book_title();
     }
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
@@ -122,12 +157,17 @@ impl Screen for Page {
                 return Nav::Stay;
             }
         }
+        // Letters, Enter and the arrows to the sides belong to the search.
+        let finding = self.finder.is_some();
         let mut by = match ui.press().map(|p| p.key) {
+            Some(Key::Down | Key::PageDown) if finding => 1,
+            Some(Key::Up | Key::PageUp) if finding => -1,
+            _ if finding => 0,
             Some(Key::Char(' ') | Key::Right | Key::Down | Key::PageDown | Key::Enter) => 1,
             Some(Key::Left | Key::Up | Key::PageUp) => -1,
             _ => 0,
         };
-        let page = Rect::new(0, CONTENT.y, CONTENT.w, CONTENT.h + 34);
+        let page = Rect::new(0, CONTENT.y, CONTENT.w, CONTENT.h + if finding { 0 } else { 34 });
         match ui.gesture(page) {
             // The left third goes back, as the thumb of that hand expects.
             Some(Gesture::Tap(p)) => by = if p.x < 80 { -1 } else { 1 },
@@ -144,11 +184,16 @@ impl Screen for Page {
         for l in (0..).map_while(|i| cx.sys.book_line(i)) {
             let font = if l.bold { &READ_BOLD } else { &READ };
             let (x, y) = (i32::from(l.x), CONTENT.y + i32::from(l.y));
-            if l.centred {
-                ui.c.text_centre(120, y, &l.text, font, Ink::Black);
-            } else {
-                ui.c.text(x, y, &l.text, font, Ink::Black);
+            let x = if l.centred { 120 - font.width(&l.text) / 2 } else { x };
+            let ink = if l.found { Ink::White } else { Ink::Black };
+            if l.found {
+                ui.c.fill(Rect::new(x - 1, y - 3, font.width(&l.text) + 2, 18), Ink::Black);
             }
+            ui.c.text(x, y, &l.text, font, ink);
+        }
+        if finding {
+            self.find(ui, cx);
+            return Nav::Stay;
         }
         let p = cx.sys.book_place();
         ui.c.hline(0, BAR_TOP, CONTENT.w);
@@ -167,6 +212,7 @@ impl Screen for Page {
         }
         let s = cx.s;
         m.item(s.contents, 'C', 0).item(s.bookmarks, 'B', 1).item(s.add_bookmark, 'M', 2);
+        m.group().item(s.find_in_book, 'F', 3);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
@@ -175,6 +221,7 @@ impl Screen for Page {
                 let done = cx.sys.add_bookmark();
                 cx.toast(if done { cx.s.bookmarked } else { cx.s.many_bookmarks });
             }
+            Message::Command(3) => self.finder = Some(Finder::default()),
             Message::Command(tab) => return Nav::Go(Id::Contents, tab.into()),
             _ => {}
         }

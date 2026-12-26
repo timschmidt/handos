@@ -1634,9 +1634,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-about"
+version = "0.1.0"
+
+[[package]]
 name = "hand-apps"
 version = "0.1.0"
 dependencies = [
+ "hand-about",
  "hand-edit",
  "hand-games",
  "hand-map",

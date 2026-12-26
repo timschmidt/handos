@@ -8,8 +8,8 @@
 use crate::fake::Fake;
 use crate::screen::Notice;
 use crate::services::{
-    Change, Changes, Collection, Delivery, Maps, Moment, Pairing, Pref, Record, Records, SentTime, SyncNews, System,
-    Trip,
+    CalcState, Change, Changes, Collection, Delivery, Maps, Moment, Pairing, Pref, Record, Records, Saving, SentTime,
+    SyncNews, System, Tape, Trip,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, Switch, WORDS};
@@ -28,7 +28,7 @@ const LUNCH: u32 = 9;
 type Scene = fn(&mut Stage);
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 163] = [
+pub static SCENES: [(&str, Scene); 175] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -76,6 +76,28 @@ pub static SCENES: [(&str, Scene); 163] = [
     ("12-battery", |s| {
         s.open(Id::Settings, 0);
         s.tap(100, 170);
+    }),
+    ("12b-use-by-app", |s| {
+        let day = [
+            (Id::Messages, 0, 95, 31),
+            (Id::Maps, 0, 48, 62),
+            (Id::Launcher, 0, 22, 24),
+            (Id::Books, 0, 160, 14),
+            (Id::RuneApp, 1, 6, 38),
+            (Id::Calendar, 0, 17, 22),
+            (Id::Lock, 0, 41 * 60, 2),
+        ];
+        s.home();
+        for (id, arg, minutes, milliamps) in day {
+            s.shell.go(&mut s.sys, id, arg, s.now);
+            s.sys.battery.milliamps = -milliamps;
+            s.now += minutes * 60_000;
+        }
+        s.keys(&[Key::Char(' ')]);
+        s.type_text("270924");
+        s.keys(&[Key::Enter]);
+        s.shell.go(&mut s.sys, Id::PowerUse, 0, s.now);
+        s.settle();
     }),
     ("13-usb", |s| {
         s.home();
@@ -127,6 +149,10 @@ pub static SCENES: [(&str, Scene); 163] = [
     ("20-calendar-day", |s| {
         s.open(Id::Calendar, 0);
     }),
+    ("20b-calendar-no-time", |s| {
+        s.sys.knows_time = false;
+        s.open(Id::Calendar, 0);
+    }),
     ("21-calendar-month", |s| {
         s.open(Id::Calendar, 0);
         s.pick(2);
@@ -171,6 +197,10 @@ pub static SCENES: [(&str, Scene); 163] = [
     }),
     ("24-contact", |s| s.open(Id::ContactCard, 4)),
     ("24b-contact-edit", |s| s.open(Id::ContactEdit, 4)),
+    ("24c-birthday", |s| {
+        s.open(Id::ContactEdit, 4);
+        s.tap(100, 266);
+    }),
     ("25-tasks", |s| {
         s.open(Id::Tasks, 0);
         s.keys(&[Key::Down]);
@@ -198,6 +228,14 @@ pub static SCENES: [(&str, Scene); 163] = [
     }),
     ("27-note-edit", |s| {
         s.open(Id::NoteEdit, 0);
+    }),
+    ("27b-find-in-note", |s| {
+        s.open(Id::NoteEdit, 0);
+        s.keys(&[Key::Command('F')]);
+        s.type_text("mhz");
+        s.keys(&[Key::Enter]);
+        // The caret has stopped blinking.
+        s.now += 6000;
     }),
     ("30-messages", |s| {
         s.sys.modem = true;
@@ -264,6 +302,15 @@ pub static SCENES: [(&str, Scene); 163] = [
         s.open(Id::Track, 0);
     }),
     ("44-map-areas", |s| s.open(Id::MapAreas, 0)),
+    ("44b-map-places", |s| {
+        s.sys.gps = true;
+        s.open(Id::MapPlaces, 0);
+    }),
+    ("44c-map-tracks", |s| {
+        s.sys.nav.saving = Saving::Writing;
+        s.open(Id::MapPlaces, 1);
+    }),
+    ("44d-map-track", |s| s.open(Id::TrackShow, 0)),
     ("50-terminal", Stage::terminal),
     ("51-terminal-wide", |s| {
         s.terminal();
@@ -277,6 +324,16 @@ pub static SCENES: [(&str, Scene); 163] = [
     ("60-calculator", |s| {
         s.open(Id::Calculator, 0);
         s.type_text("299792458/868E3=ANS/4=ANS*0.97=");
+    }),
+    ("60b-calculator-hex", |s| {
+        s.sys.set_calc(CalcState { page: 1, ..CalcState::START });
+        s.open(Id::Calculator, 0);
+        s.type_text("3f8c0000|1<<7");
+    }),
+    ("60c-calculator-units", |s| {
+        s.sys.set_calc(CalcState { page: 2, unit: 1, ..CalcState::START });
+        s.open(Id::Calculator, 0);
+        s.type_text("42.195");
     }),
     ("61-clock", |s| {
         s.touch_mode();
@@ -453,6 +510,13 @@ pub static SCENES: [(&str, Scene); 163] = [
     }),
     ("71b-recordings", |s| s.open(Id::Recorder, 0)),
     ("72-reader", |s| s.open(Id::Page, 0)),
+    ("72c-find-in-book", |s| {
+        s.open(Id::Page, 0);
+        s.keys(&[Key::Command('F')]);
+        s.type_text("the ferry");
+        s.keys(&[Key::Enter]);
+        s.now += 6000;
+    }),
     ("72b-books", |s| s.open(Id::Books, 0)),
     ("73-pictures", |s| s.open(Id::Picture, 0)),
     ("73b-pictures", |s| s.open(Id::Pictures, 0)),
@@ -515,6 +579,12 @@ pub static SCENES: [(&str, Scene); 163] = [
     ("91-access", |s| s.settings(9)),
     ("92-updates", |s| s.settings(10)),
     ("93-about", |s| s.settings(11)),
+    ("93b-licences", |s| {
+        s.open(Id::Licences, 0);
+    }),
+    ("93c-licence", |s| {
+        s.open(Id::Licence, 0);
+    }),
     // The programs of the fake, by their ids: 1 Habits, 2 Tip, 3 Weather,
     // 4 Places, 6 Week, 7 the app from someone else.
     ("r01-projects", |s| s.open(Id::Projects, 0)),

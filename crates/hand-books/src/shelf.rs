@@ -14,9 +14,9 @@
 //! the page index).
 //!
 //! RAM, all fixed (sizes in `tests/ram.rs`): the
-//! [`Shelf`] (7.5 KB: the 4 KiB text window, the library's row window and
+//! [`Shelf`] (7.7 KB: the 4 KiB text window, the library's row window and
 //! sort order, the contents window, the page-index cache, the book's state
-//! with its bookmarks) and the [`Desk`] (7.7 KB: the card work of the
+//! with its bookmarks) and the [`Desk`] (8.1 KB: the card work of the
 //! moment — the search, the conversion or the layout, never two at once —
 //! the open book's files, a 1 KiB I/O buffer and a directory entry, which
 //! keep the step's future small).
@@ -28,8 +28,8 @@ use crate::epub::{Epub, Step, Store, Table};
 use crate::fb2::MetaText;
 use crate::files::{
     self, BOOKS_DIR, BookState, Bookmark, CACHE_DIR, INDEX_ENTRY, INDEX_HEADER, IndexHeader, LIB_HEADER, LIB_ORDER,
-    LIB_PROGRESS_AT, LIB_RECORD, LIBRARY_PATH, LibHeader, LibRecord, MAX_BOOKS, NORM_HEADER, NormHeader, PathBuf,
-    SNIPPET, STATE_BYTES, TOC_ENTRY,
+    LIB_PROGRESS_AT, LIB_RECENT, LIB_RECORD, LIBRARY_PATH, LibHeader, LibRecord, MAX_BOOKS, NORM_HEADER, NormHeader,
+    PathBuf, SNIPPET, STATE_BYTES, TOC_ENTRY,
 };
 use crate::layout::{MAX_PAGE_BYTES, Mark, Metrics, Paginator, Params, Skip};
 use crate::norm::{Item, Sink, TocEntry, item_at};
@@ -50,6 +50,8 @@ const SCAN_ENTRIES: u8 = 16;
 pub const BOOKS_FOLDER: &str = "/Books";
 /// The row and the record of a book that the library does not have.
 const LOOSE: u16 = u16::MAX;
+/// Pieces of the text that one step looks through.
+const FIND_READS: usize = 6;
 /// Library records that one step compares with a path.
 const FIND_AT_ONCE: u16 = 8;
 /// Reading-position changes before the state is written anyway (a power
@@ -118,6 +120,96 @@ pub enum Req {
     Bookmark(u8),
     /// The first line shown (the reading position).
     Seen(Mark),
+    /// The last book read comes first (`true`), or they go by title.
+    Recent(bool),
+}
+
+/// Characters that one can look for.
+pub const FIND_MAX: usize = 32;
+
+/// What became of the words that somebody looks for in the open book.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Found {
+    /// Nobody looks for any.
+    #[default]
+    Idle,
+    Looking,
+    /// Where they are in the text, first byte and end.
+    At(u32, u32),
+    Nowhere,
+}
+
+/// Looking for words in the open book, some KB in a step.
+#[derive(Clone, Copy, Debug)]
+pub struct Finding {
+    pub state: Found,
+    what: [char; FIND_MAX],
+    n: u8,
+    /// Everything between `from` and here has been looked at.
+    at: u32,
+    from: u32,
+    /// The end was reached; it goes on from the beginning.
+    wrapped: bool,
+}
+
+impl Finding {
+    const NONE: Self = Self { state: Found::Idle, what: [' '; FIND_MAX], n: 0, at: 0, from: 0, wrapped: false };
+
+    fn words(&self) -> &[char] {
+        self.what.get(..usize::from(self.n)).unwrap_or(&[])
+    }
+}
+
+/// Characters are compared in small letters, and every kind of space, also the
+/// end of a paragraph, is one.
+fn fold(c: char) -> char {
+    if c.is_whitespace() { ' ' } else { c.to_lowercase().next().unwrap_or(c) }
+}
+
+/// What `look` found in a piece of the text.
+enum Piece {
+    Hit(usize, usize),
+    /// Nothing before this byte.
+    Nothing(usize),
+}
+
+/// Looks for words in a piece of the text; `last` if the text ends with it.
+fn look(b: &[u8], words: &[char], last: bool) -> Piece {
+    let mut i = 0;
+    while let Some((item, n)) = item_at(b, i) {
+        if matches!(item, Item::Char(_)) {
+            match ends(b, i, words) {
+                Some(Some(end)) => return Piece::Hit(i, end),
+                // Cut by the end of the piece: again with the next one.
+                None if !last && i > 0 => return Piece::Nothing(i),
+                _ => {}
+            }
+        }
+        i += n;
+    }
+    Piece::Nothing(i)
+}
+
+/// Where the words end if they begin at byte `i`; `None` if the piece ends
+/// before one can tell.
+fn ends(b: &[u8], mut i: usize, words: &[char]) -> Option<Option<usize>> {
+    let mut words = words.iter();
+    let mut word = words.next();
+    while let Some(w) = word {
+        let (item, n) = item_at(b, i)?;
+        i += n;
+        let c = match item {
+            // A place where a word may be broken is no character.
+            Item::Style(_) | Item::Char('\u{ad}') => continue,
+            Item::Para(_) => ' ',
+            Item::Char(c) => fold(c),
+        };
+        if c != *w {
+            return Some(None);
+        }
+        word = words.next();
+    }
+    Some(Some(i))
 }
 
 /// The library's state.
@@ -151,6 +243,10 @@ pub struct Library {
     pub count: u16,
     /// Books found so far while searching.
     pub found: u16,
+    /// The last one read comes first.
+    pub recent: bool,
+    /// The order is to be read again.
+    reorder: bool,
     order: [u8; MAX_BOOKS],
     first: u16,
     rows: [BookRow; LIB_ROWS],
@@ -168,6 +264,8 @@ impl Default for Library {
             scope: Scope::BooksFolder,
             count: 0,
             found: 0,
+            recent: false,
+            reorder: false,
             order: [0; MAX_BOOKS],
             first: 0,
             rows: [BookRow::default(); LIB_ROWS],
@@ -186,9 +284,26 @@ impl Library {
         (k < u16::from(self.loaded) && i < self.count).then(|| self.rows.get(usize::from(k))).flatten()
     }
 
-    fn record_of(&self, row: u16) -> Option<u16> {
+    /// The number of the book in this row. It stays when the order changes,
+    /// until the card is searched again.
+    #[must_use]
+    pub fn record_of(&self, row: u16) -> Option<u16> {
         (row < self.count).then(|| self.order.get(usize::from(row)).map(|&r| u16::from(r))).flatten()
     }
+}
+
+impl Library {
+    /// The row of a record, if it is in the loaded window.
+    fn row_with(&mut self, rec: u16) -> Option<&mut BookRow> {
+        let k = (0..u16::from(self.loaded)).find(|k| self.record_of(self.first + k) == Some(rec))?;
+        self.rows.get_mut(usize::from(k))
+    }
+}
+
+/// The part of the library file before its records, for the order that is
+/// wanted.
+fn order_of(head: &[u8], recent: bool) -> &[u8] {
+    head.get(LIB_HEADER + if recent { LIB_RECENT } else { 0 }..).unwrap_or(&[])
 }
 
 /// The open book's state.
@@ -519,14 +634,13 @@ fn permille(a: u32, b: u32) -> u16 {
 struct SaveRec {
     id: u32,
     rec: u16,
-    row: u16,
     text_len: u32,
     state: BookState,
 }
 
 impl SaveRec {
     fn of(b: &Book) -> SaveRec {
-        SaveRec { id: b.id, rec: b.rec, row: b.row, text_len: b.text_len, state: b.state }
+        SaveRec { id: b.id, rec: b.rec, text_len: b.text_len, state: b.state }
     }
 }
 
@@ -551,6 +665,8 @@ struct ScanJob {
     lib: Option<File>,
     count: u16,
     keys: [u32; MAX_BOOKS],
+    /// When they were read last, see [`BookState::turn`].
+    turns: [u16; MAX_BOOKS],
     /// A candidate's head being read: how, its file (`Some` while there is
     /// one) and its record (each set in place: [`begin_meta`]).
     head: Head,
@@ -703,6 +819,7 @@ fn layout_of(w: &Work) -> Option<&LayoutJob> {
 pub struct Shelf {
     pub lib: Library,
     pub book: Book,
+    pub find: Finding,
     /// The layout the reader asked for (and the font id it measures with).
     pub params: Option<Params>,
     /// Open asked for this library row.
@@ -855,6 +972,7 @@ impl Shelf {
         Shelf {
             lib: Library::default(),
             book: Book::default(),
+            find: Finding::NONE,
             params: None,
             open: None,
             save: None,
@@ -865,8 +983,6 @@ impl Shelf {
         }
     }
 
-    /// A screen's request. Cheap, and only the model: the card work
-    /// happens in [`Desk::step_with`].
     /// Opens the book at `path`, whether the library has it or not. Its
     /// position and bookmarks are the same either way. False if that is no
     /// book, or the path is too long.
@@ -882,6 +998,40 @@ impl Shelf {
         true
     }
 
+    /// Opens the book with this number, see [`Library::record_of`].
+    pub fn open_record(&mut self, rec: u16) -> bool {
+        let row = (0..self.lib.count).find(|r| self.lib.record_of(*r) == Some(rec));
+        row.map(|r| self.request(Req::Open(r))).is_some()
+    }
+
+    /// Looks for words in the open book, from the page that is shown on; the
+    /// same ones again: for the next place. [`Finding::state`] says what came
+    /// of it, and the page with them is shown.
+    pub fn find(&mut self, words: &str) {
+        let (f, top) = (&mut self.find, self.book.top.offset);
+        let mut n = 0;
+        let mut same = true;
+        for (slot, c) in f.what.iter_mut().zip(words.trim().chars().map(fold)) {
+            same &= *slot == c;
+            (*slot, n) = (c, n + 1);
+        }
+        same &= n == f.n;
+        f.n = n;
+        f.from = match f.state {
+            Found::At(at, _) if same => at + 1,
+            _ => top,
+        };
+        (f.at, f.wrapped) = (f.from, false);
+        f.state = if n > 0 && self.book.phase == Phase::Ready { Found::Looking } else { Found::Idle };
+    }
+
+    /// Nobody looks for anything any more.
+    pub fn end_find(&mut self) {
+        self.find.state = Found::Idle;
+    }
+
+    /// A screen's request. Cheap, and only the model: the card work
+    /// happens in [`Desk::step_with`].
     pub fn request(&mut self, r: Req) {
         let b = &mut self.book;
         match r {
@@ -889,8 +1039,12 @@ impl Shelf {
                 if self.lib.phase == LibPhase::Unknown {
                     self.lib.phase = LibPhase::Loading;
                     self.lib.scope = scope;
-                } else if self.lib.scope != scope && self.lib.phase == LibPhase::Ready {
-                    self.lib.rescan = Some(scope);
+                } else if self.lib.phase == LibPhase::Ready {
+                    if self.lib.scope != scope {
+                        self.lib.rescan = Some(scope);
+                    }
+                    // Another one may have been read last.
+                    self.lib.reorder = self.lib.recent;
                 }
             }
             Req::Rescan(scope) => {
@@ -898,6 +1052,10 @@ impl Shelf {
                 if self.lib.phase != LibPhase::Searching {
                     self.lib.rescan = Some(scope);
                 }
+            }
+            Req::Recent(recent) => {
+                self.lib.reorder |= self.lib.recent != recent;
+                self.lib.recent = recent;
             }
             Req::Rows(first) => self.lib.want = Some(first),
             Req::Open(row) => {
@@ -913,6 +1071,10 @@ impl Shelf {
                 self.close = false;
                 self.open = Some(row);
                 self.book.reset(Phase::Opening, row);
+                self.find.state = Found::Idle;
+                if let Some(r) = self.lib.row(row) {
+                    self.book.title = r.title;
+                }
             }
             Req::Close => {
                 if b.dirty && b.phase == Phase::Ready {
@@ -1019,6 +1181,11 @@ impl Shelf {
         }
         match self.book.phase {
             Phase::Closed => {}
+            // Its row may have changed, its path has not.
+            _ if !self.book.src.is_empty() => {
+                let path = self.book.src;
+                self.open_path(path.as_str());
+            }
             _ => {
                 let row = self.book.row;
                 self.open = Some(row);
@@ -1121,6 +1288,7 @@ impl Desk {
             return Some(Kind::Scan);
         }
         if sh.lib.phase == LibPhase::Loading
+            || (sh.lib.reorder && sh.lib.phase == LibPhase::Ready)
             || (sh.lib.want.is_some() && sh.lib.phase == LibPhase::Ready)
             || sh.open.is_some()
             || self.opening.is_some()
@@ -1133,7 +1301,12 @@ impl Desk {
         if b.phase != Phase::Ready {
             return None;
         }
-        if !b.win_ok || b.pending.is_some() || b.page_no.is_none() || b.toc_want.is_some() {
+        if !b.win_ok
+            || sh.find.state == Found::Looking
+            || b.pending.is_some()
+            || b.page_no.is_none()
+            || b.toc_want.is_some()
+        {
             return Some(Kind::Read);
         }
         (!b.complete && sh.params.is_some()).then_some(Kind::Layout)
@@ -1271,6 +1444,11 @@ impl Desk {
             self.load_library(sh, vol).await;
             return true;
         }
+        if sh.lib.reorder && sh.lib.phase == LibPhase::Ready {
+            sh.lib.reorder = false;
+            self.load_library(sh, vol).await;
+            return true;
+        }
         // Rows already loaded: nothing done, and the work below goes on in
         // this step. (Returning "nothing to do" here ended the firmware's
         // card work with an open still pending: the book never opened.)
@@ -1298,6 +1476,10 @@ impl Desk {
         // 4. The reader: its window, jumps, contents, then the layout.
         if !sh.book.win_ok {
             self.load_window(sh, vol).await;
+            return true;
+        }
+        if sh.find.state == Found::Looking {
+            self.find_step(sh, vol).await;
             return true;
         }
         if sh.book.pending.is_some() && self.resolve(sh, vol).await {
@@ -1329,8 +1511,9 @@ impl Desk {
             Some(h) if h.scope == sh.lib.scope as u8 => {
                 sh.lib.count = h.count;
                 let n = usize::from(h.count).min(MAX_BOOKS);
-                sh.lib.order[..n].copy_from_slice(&buf[LIB_HEADER..LIB_HEADER + n]);
+                sh.lib.order[..n].copy_from_slice(&order_of(buf, sh.lib.recent)[..n]);
                 sh.lib.phase = LibPhase::Ready;
+                sh.lib.reorder = false;
                 sh.lib.loaded = 0;
                 sh.lib.want.get_or_insert(0);
             }
@@ -1414,7 +1597,7 @@ impl Desk {
             return true;
         }
         if job.cand.is_some() {
-            return Self::meta_step(job, vol, &mut sh.lib, &mut self.io, scratch).await;
+            return Self::meta_step(job, vol, &mut sh.lib, &mut self.io, &mut self.path, scratch).await;
         }
         if job.depth == 0 || usize::from(job.count) >= MAX_BOOKS {
             Self::finish_scan(job, vol, &mut sh.lib, &mut self.io, scope).await;
@@ -1478,6 +1661,7 @@ impl Desk {
         vol: &mut Volume<'_, D>,
         lib: &mut Library,
         io: &mut [u8; IO],
+        path: &mut PathBuf,
         scratch: Option<&mut [u8]>,
     ) -> bool {
         let (Some(f), head, rec) = (job.cand.as_mut(), &mut job.head, &mut job.rec) else { return false };
@@ -1509,6 +1693,13 @@ impl Desk {
             rec.title = title;
         }
         rec.author = author;
+        // Read before the card was searched again.
+        let state = &mut io[..STATE_BYTES];
+        let known = match vol.open(path.file(BOOKS_DIR, files::book_id(rec.path()), "pos"), OpenMode::Read).await {
+            Ok(mut f) => vol.read_exact_or_eof(&mut f, state).await.is_ok_and(|n| n == STATE_BYTES),
+            Err(_) => false,
+        };
+        let turn = if known { reading_of(state, &mut rec.progress) } else { 0 };
         io[..LIB_RECORD].copy_from_slice(&rec.encode());
         let key = rec.sort_key();
         job.cand = None;
@@ -1517,6 +1708,7 @@ impl Desk {
             lf.set_position(files::lib_record_at(job.count));
             if vol.write(lf, &io[..LIB_RECORD]).await.is_ok() {
                 job.keys[usize::from(job.count)] = key;
+                job.turns[usize::from(job.count)] = turn;
                 job.count += 1;
                 lib.found = job.count;
             }
@@ -1532,26 +1724,27 @@ impl Desk {
         scope: Scope,
     ) {
         let n = usize::from(job.count);
-        // Sorted by title key (insertion sort: at most 200), ties in the
-        // order found; in the model's order table (no rows are shown
-        // while searching).
+        // Sorted by title key, ties in the order found; in the model's order
+        // table (no rows are shown while searching).
         let order = &mut lib.order;
         *order = [0; MAX_BOOKS];
         for (i, o) in order.iter_mut().enumerate().take(n) {
             *o = i as u8;
         }
-        for i in 1..n {
-            let mut j = i;
-            while j > 0 && job.keys[usize::from(order[j - 1])] > job.keys[usize::from(order[j])] {
-                order.swap(j - 1, j);
-                j -= 1;
-            }
-        }
+        sort(&mut order[..n], |a, b| job.keys[usize::from(a)] > job.keys[usize::from(b)]);
         let head = &mut io[..LIB_HEADER + LIB_ORDER];
         head.fill(0);
-        head[..LIB_HEADER]
-            .copy_from_slice(&LibHeader { count: job.count, scope: scope as u8, complete: true }.encode());
+        let turn = job.turns[..n].iter().copied().max().unwrap_or(0);
+        let h = LibHeader { count: job.count, scope: scope as u8, complete: true, turn };
+        head[..LIB_HEADER].copy_from_slice(&h.encode());
         head[LIB_HEADER..LIB_HEADER + n].copy_from_slice(&order[..n]);
+        // The last one read first, then those that nobody has read, by title.
+        let recent = &mut head[LIB_HEADER + LIB_RECENT..][..n];
+        recent.copy_from_slice(&order[..n]);
+        sort(recent, |a, b| job.turns[usize::from(a)] < job.turns[usize::from(b)]);
+        if lib.recent {
+            order[..n].copy_from_slice(recent);
+        }
         if let Some(mut f) = job.lib.take() {
             f.set_position(0);
             let _ = vol.write(&mut f, head).await;
@@ -1560,6 +1753,7 @@ impl Desk {
         lib.count = job.count;
         lib.found = job.count;
         lib.phase = LibPhase::Ready;
+        lib.reorder = false;
         lib.first = 0;
         lib.loaded = 0;
         lib.want = Some(0);
@@ -1908,10 +2102,7 @@ impl Desk {
                 if !meta.title.is_empty() {
                     self.retitle = (b.rec != LOOSE).then_some((b.rec, meta.title, meta.author));
                     b.title = meta.title;
-                    if let Some(k) = b.row.checked_sub(sh.lib.first)
-                        && k < u16::from(sh.lib.loaded)
-                        && let Some(row) = sh.lib.rows.get_mut(usize::from(k))
-                    {
+                    if let Some(row) = sh.lib.row_with(b.rec) {
                         row.title = meta.title;
                         row.author = meta.author;
                     }
@@ -1944,12 +2135,57 @@ impl Desk {
         b.win_ok = true;
     }
 
+    /// Some more of the text looked through for the words that are wanted.
+    async fn find_step<D: BlockDevice>(&mut self, sh: &mut Shelf, vol: &mut Volume<'_, D>) {
+        let (f, b) = (&mut sh.find, &mut sh.book);
+        let Some(norm) = self.norm.as_mut() else {
+            f.state = Found::Nowhere;
+            return;
+        };
+        for _ in 0..FIND_READS {
+            // Up to where it began, and a little further: a place across it.
+            if f.at >= b.text_len || (f.wrapped && f.at > f.from) {
+                if f.wrapped {
+                    f.state = Found::Nowhere;
+                    return;
+                }
+                (f.at, f.wrapped) = (0, true);
+            }
+            let len = (b.text_len - f.at).min(IO as u32) as usize;
+            norm.set_position(u64::from(f.at) + NORM_HEADER as u64);
+            let n = vol.read_exact_or_eof(norm, &mut self.io[..len]).await.unwrap_or(0);
+            if n == 0 {
+                f.state = Found::Nowhere;
+                return;
+            }
+            match look(&self.io[..n], f.words(), f.at + n as u32 >= b.text_len) {
+                Piece::Hit(from, to) => {
+                    let at = f.at + from as u32;
+                    f.state = Found::At(at, f.at + to as u32);
+                    b.pending = Some(Pending::At(at));
+                    return;
+                }
+                Piece::Nothing(n) => f.at += n.max(1) as u32,
+            }
+        }
+    }
+
     /// The reading state waiting in the model (`sh.save`) written: its
     /// bytes into the desk's buffer first (the 460-byte record is not kept
     /// in the step's future), the position file, the library's progress.
     async fn save_state<D: BlockDevice>(&mut self, sh: &mut Shelf, vol: &mut Volume<'_, D>) {
-        let Some((id, rec, row, progress)) = stage_save(sh, &mut self.io) else { return };
-        let data = &self.io[..STATE_BYTES];
+        // The library knows who was read last, whether it is loaded or not.
+        let (state, head) = self.io.split_at_mut(STATE_BYTES);
+        let head = &mut head[..LIB_HEADER + LIB_ORDER];
+        let mut lib = vol.open(LIBRARY_PATH, OpenMode::ReadWrite).await.ok();
+        if let Some(f) = &mut lib
+            && !vol.read_exact_or_eof(f, head).await.is_ok_and(|n| n == LIB_HEADER + LIB_ORDER)
+        {
+            lib = None;
+        }
+        let known = lib.is_some();
+        let Some((id, rec, progress, moved)) = stage_save(sh, state, head, known) else { return };
+        let data = &*state;
         let path = self.path.file(BOOKS_DIR, id, "pos");
         // In place when it exists (one sector, nothing allocated).
         let mut done = false;
@@ -1966,18 +2202,19 @@ impl Desk {
         }
         // The library's progress for this book.
         if rec != LOOSE
-            && let Ok(mut lf) = vol.open(LIBRARY_PATH, OpenMode::ReadWrite).await
+            && let Some(mut lf) = lib
         {
+            if moved {
+                lf.set_position(0);
+                let _ = vol.write(&mut lf, head).await;
+            }
             lf.set_position(files::lib_record_at(rec) + LIB_PROGRESS_AT as u64);
             if vol.write(&mut lf, &progress.to_le_bytes()).await.is_ok() {
                 let _ = vol.flush_file(&mut lf).await;
             }
         }
         self.flush = true;
-        if let Some(k) = row.checked_sub(sh.lib.first)
-            && k < u16::from(sh.lib.loaded)
-            && let Some(row) = sh.lib.rows.get_mut(usize::from(k))
-        {
+        if let Some(row) = sh.lib.row_with(rec) {
             row.progress = progress;
         }
     }
@@ -2330,6 +2567,7 @@ fn begin_scan(w: &mut Work) {
         lib: None,
         count: 0,
         keys: [0; MAX_BOOKS],
+        turns: [0; MAX_BOOKS],
         head: Head::None,
         cand: None,
         rec: LibRecord::default(),
@@ -2457,15 +2695,53 @@ fn take_state(b: &mut Book, raw: &[u8]) -> bool {
     }
 }
 
-/// The reading state waiting in the model, its bytes in `io`: the book's
-/// id, record, row and progress.
+/// The reading state waiting in the model, its bytes in `out`: the book's
+/// id, record and progress. `head` is the beginning of the library's file if
+/// that is `known`; true if the book has moved to its front there.
 #[inline(never)]
-fn stage_save(sh: &mut Shelf, io: &mut [u8; IO]) -> Option<(u32, u16, u16, u16)> {
-    let r = sh.save.as_ref()?;
-    io[..STATE_BYTES].copy_from_slice(&r.state.encode());
-    let out = (r.id, r.rec, r.row, permille(r.state.pos.offset, r.text_len));
+fn stage_save(sh: &mut Shelf, out: &mut [u8], head: &mut [u8], known: bool) -> Option<(u32, u16, u16, bool)> {
+    let r = sh.save.as_mut()?;
+    let progress = permille(r.state.pos.offset, r.text_len);
+    r.state.percent = (progress / 10) as u8;
+    let mut moved = false;
+    if let Some(mut h) = LibHeader::decode(head).filter(|h| known && h.complete)
+        && let Some(recent) = head.get_mut(LIB_HEADER + LIB_RECENT..)
+        && let Some(at) = recent.iter().take(h.count.into()).position(|x| u16::from(*x) == r.rec)
+    {
+        moved = at > 0 || h.turn == 0;
+        if moved {
+            recent[..=at].rotate_right(1);
+            h.turn = h.turn.saturating_add(1);
+            head[..LIB_HEADER].copy_from_slice(&h.encode());
+        }
+        r.state.turn = h.turn;
+    }
+    out.copy_from_slice(&r.state.encode());
+    let done = (r.id, r.rec, progress, moved);
     sh.save = None;
-    Some(out)
+    Some(done)
+}
+
+/// From a state file: the progress, and when the book was read.
+#[inline(never)]
+fn reading_of(raw: &[u8], progress: &mut u16) -> u16 {
+    let Some(s) = BookState::decode(raw) else { return 0 };
+    // One of an earlier version does not know.
+    if s.turn > 0 {
+        *progress = u16::from(s.percent) * 10;
+    }
+    s.turn
+}
+
+/// Sorts at most [`MAX_BOOKS`] records, and leaves equal ones as they are.
+fn sort(order: &mut [u8], after: impl Fn(u8, u8) -> bool) {
+    for i in 1..order.len() {
+        let mut j = i;
+        while j > 0 && after(order[j - 1], order[j]) {
+            order.swap(j - 1, j);
+            j -= 1;
+        }
+    }
 }
 
 /// A library title to rewrite: its bytes in `io`, the record.

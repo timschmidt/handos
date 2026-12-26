@@ -319,6 +319,18 @@ impl Desk {
         }
     }
 
+    /// A text that was changed and changed back is the one that ran.
+    fn compare(&mut self, id: u32) {
+        let same = |a: &Part, b: Part| (a.len, a.hash) == (b.len, b.hash);
+        let (good, text) = (self.shelf.get(id).map(|p| p.good), self.text(id));
+        let ran = self.shelf.of(id, What::Version).find(|v| Some(v.id) == good);
+        if text.is_some_and(|t| ran.is_some_and(|v| same(v, t)))
+            && let Some(p) = self.shelf.get_mut(id).filter(|p| p.head.standing == Standing::Changed)
+        {
+            (p.head.standing, p.dirty) = (Standing::Runs, true);
+        }
+    }
+
     /// Stores what was typed, and heads that have changed. False if that is
     /// not possible now.
     fn save<F: NorFlash>(&mut self, org: &mut Organiser<'_, F>) -> bool {
@@ -329,6 +341,7 @@ impl Desk {
             done = self.shelf.put_text(org, self.open, ed.text().parts(0..ed.text().len()).into_iter());
             if done {
                 self.stored = ed.revision();
+                self.compare(self.open);
             }
         }
         while done {
@@ -1010,6 +1023,7 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
             }
             let now = organiser.utc();
             self.alter(id, |p| (p.changed, p.head.standing) = (now, Standing::Changed));
+            self.rune.compare(id);
         }
     }
     fn access(&self, id: u32, i: usize) -> Option<Access> {

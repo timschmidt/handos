@@ -12,8 +12,8 @@
 //! * `/.handos/cache/books/<id>.toc`: contents entries of [`TOC_ENTRY`]
 //!   bytes (their count is in the text's header).
 //! * `/.handos/books/<id>.pos`: position and bookmarks ([`BookState`]).
-//! * `/.handos/books/library.bin`: the library ([`LibHeader`], the sorted
-//!   order, [`LibRecord`]s).
+//! * `/.handos/books/library.bin`: the library ([`LibHeader`], its order by
+//!   title and by the last reading, [`LibRecord`]s).
 //! * `/.handos/cache/books/epub.man|.spn|.tgt`: the EPUB job's scratch
 //!   tables (manifest, spine, contents targets; [`EPUB_TABLES`]), made
 //!   again by every EPUB conversion.
@@ -295,6 +295,10 @@ pub struct BookState {
     pub pos: Mark,
     pub marks: [Bookmark; MAX_BOOKMARKS],
     pub n: u8,
+    /// Per cent read, for a library that is made again.
+    pub percent: u8,
+    /// The book with the largest number was read last; 0 if nobody knows.
+    pub turn: u16,
 }
 
 /// Size of a state file.
@@ -305,7 +309,7 @@ impl BookState {
     pub fn clear(&mut self) {
         self.pos = Mark::default();
         self.marks.fill(Bookmark::default());
-        self.n = 0;
+        (self.n, self.percent, self.turn) = (0, 0, 0);
     }
 
     #[must_use]
@@ -346,6 +350,8 @@ impl BookState {
         b[4] = self.n.min(MAX_BOOKMARKS as u8);
         wr32(&mut b, 8, self.pos.offset);
         b[12] = self.pos.state();
+        b[13] = self.percent;
+        wr16(&mut b, 14, self.turn);
         for (i, m) in self.bookmarks().iter().enumerate() {
             let o = 16 + i * (6 + SNIPPET);
             wr32(&mut b, o, m.mark.offset);
@@ -369,7 +375,8 @@ impl BookState {
         if sum != rd16(b, 6) {
             return None;
         }
-        let mut s = BookState { n: b[4].min(MAX_BOOKMARKS as u8), ..BookState::default() };
+        let (percent, turn) = (b[13].min(100), rd16(b, 14));
+        let mut s = BookState { n: b[4].min(MAX_BOOKMARKS as u8), percent, turn, ..BookState::default() };
         s.pos = Mark::from_state(rd32(b, 8), b[12]);
         for i in 0..usize::from(s.n) {
             let o = 16 + i * (6 + SNIPPET);
@@ -384,9 +391,12 @@ impl BookState {
 
 /// Books the library holds at most.
 pub const MAX_BOOKS: usize = 200;
-/// Header, then the order table (display row → record).
+/// Header, then the two order tables (row to record): by title, and the last
+/// one read first.
 pub const LIB_HEADER: usize = 16;
-pub const LIB_ORDER: usize = 256;
+pub const LIB_ORDER: usize = 512;
+/// Where the second one begins.
+pub const LIB_RECENT: usize = 256;
 /// Bytes per library record.
 pub const LIB_RECORD: usize = 384;
 /// Longest book path kept (a longer one is not listed).
@@ -423,27 +433,31 @@ pub struct LibHeader {
     /// Where it was searched (0 the books folder, 1 the whole card).
     pub scope: u8,
     pub complete: bool,
+    /// The largest [`BookState::turn`].
+    pub turn: u16,
 }
 
 impl LibHeader {
     #[must_use]
     pub fn encode(&self) -> [u8; LIB_HEADER] {
         let mut b = [0u8; LIB_HEADER];
-        b[..4].copy_from_slice(b"OBL1");
+        b[..4].copy_from_slice(b"OBL2");
         wr16(&mut b, 4, self.count);
         b[6] = self.scope;
         b[7] = u8::from(self.complete);
+        wr16(&mut b, 8, self.turn);
         b
     }
 
     #[must_use]
     pub fn decode(b: &[u8]) -> Option<LibHeader> {
         let b = b.get(..LIB_HEADER)?;
-        if &b[..4] != b"OBL1" {
+        if &b[..4] != b"OBL2" {
             return None;
         }
         let count = rd16(b, 4);
-        (usize::from(count) <= MAX_BOOKS).then_some(LibHeader { count, scope: b[6], complete: b[7] == 1 })
+        let (scope, complete, turn) = (b[6], b[7] == 1, rd16(b, 8));
+        (usize::from(count) <= MAX_BOOKS).then_some(LibHeader { count, scope, complete, turn })
     }
 }
 
@@ -595,7 +609,7 @@ mod tests {
         assert_eq!(NormHeader::decode(&bad), None, "checksum");
         let i = IndexHeader { complete: true, key: 7, text_len: 9, pages: 11 };
         assert_eq!(IndexHeader::decode(&i.encode()), Some(i));
-        let l = LibHeader { count: 12, scope: 1, complete: true };
+        let l = LibHeader { count: 12, scope: 1, complete: true, turn: 700 };
         assert_eq!(LibHeader::decode(&l.encode()), Some(l));
     }
 
@@ -629,6 +643,7 @@ mod tests {
             assert!(s.add(Bookmark { mark: Mark { offset: k, ..Mark::START }, snippet }));
         }
         assert_eq!(s.n, 3, "same offset replaced");
+        (s.percent, s.turn) = (42, 513);
         assert_eq!(s.bookmarks().iter().map(|b| b.mark.offset).collect::<std::vec::Vec<u32>>(), [100, 500, 900]);
         let d = BookState::decode(&s.encode()).unwrap();
         assert_eq!(d, s);

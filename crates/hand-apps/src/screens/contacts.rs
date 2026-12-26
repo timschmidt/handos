@@ -4,6 +4,7 @@ use super::Id;
 use super::calendar::{ask_delete, title_of};
 use super::categories;
 use super::parts::{restore_list, save_list};
+use super::pick::each_year;
 use crate::screen::{Cx, Gone, Message, Nav, Reply, Resume, Screen};
 use crate::services::{Contact, DateTime, Feature, Field, Moment, Record, day_number};
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, UI, UI_BOLD};
@@ -321,6 +322,11 @@ fn change(cx: &mut Cx<'_>, id: u32, m: Message) -> Nav {
                 cx.sys.set_contact(id, &Contact { birthday: Some((t.month, t.day)), ..p });
             }
         }
+        Message::Reply(Reply::NoDay) => {
+            if let Some(p) = cx.sys.contact(id) {
+                cx.sys.set_contact(id, &Contact { birthday: None, ..p });
+            }
+        }
         _ => {}
     }
     Nav::Stay
@@ -359,9 +365,8 @@ impl Screen for ContactEdit {
         let shown = p.birthday.map_or(s.none.into(), |b| birthday(cx, b));
         let mut nav = Nav::Stay;
         if ui.popup(74, y + 9, &shown) {
-            let year = i32::from(DateTime::at(Moment { day: cx.first_day(), minute: 0 }).year);
-            let (m, d) = p.birthday.unwrap_or((1, 1));
-            nav = Nav::Go(Id::PickDay, day_number(year, m, d).cast_unsigned());
+            let day = p.birthday.map_or(cx.first_day(), |(m, d)| day_number(2024, m, d));
+            nav = Nav::Go(Id::PickDay, each_year(day));
         }
         let mut bar = ui.bar();
         if bar.left(s.done) {

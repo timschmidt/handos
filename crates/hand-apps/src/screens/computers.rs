@@ -31,7 +31,18 @@ pub(crate) struct Late {
 
 impl Late {
     pub fn new(now: u64) -> Self {
-        Self { from: now + FIRST_MOMENT, down: false }
+        Self::after(now + FIRST_MOMENT)
+    }
+
+    pub fn after(from: u64) -> Self {
+        Self { from, down: false }
+    }
+
+    /// The same for fingers alone.
+    pub fn hold_back_touch(&mut self, ui: &mut Ui<'_>) {
+        if matches!(ui.input(), Some(Input::Touch(_))) {
+            self.hold_back(ui);
+        }
     }
 
     /// Call it before any widget.

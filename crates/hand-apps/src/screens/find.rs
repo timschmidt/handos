@@ -1,10 +1,11 @@
 //! `07-find`: apps, every app's records and the map, as you type.
 
-use crate::screen::{Cx, Nav, Resume, Screen};
+use crate::screen::{Cx, Message, Nav, Resume, Screen};
 use crate::screens::{Id, launcher};
-use crate::services::{Hit, Kind};
+use crate::services::{Feature, Hit, Kind};
+use crate::strings::Strings;
 use hand_ui::font::UI;
-use hand_ui::{CONTENT, Dir, Edit, Gesture, Ink, Key, Rect, Row, Str, Ui, draw_row, icons};
+use hand_ui::{CONTENT, Dir, Edit, Gesture, Ink, Key, Menu, Rect, Row, Str, Ui, draw_row, icons};
 
 const ROWS: usize = 6;
 /// The most apps, so that there is room for the rest.
@@ -15,19 +16,34 @@ pub struct Find {
     text: Str<48>,
     edit: Edit,
     sel: usize,
+    /// 0 for all apps, else one more than the place in [`KINDS`].
+    only: usize,
+}
+
+const KINDS: [Kind; 7] = [Kind::App, Kind::Contact, Kind::Message, Kind::Event, Kind::Task, Kind::Note, Kind::Place];
+
+/// Its place among the [`names`].
+const MESSAGES: u16 = 3;
+
+fn names(s: &Strings) -> [&'static str; 8] {
+    [s.all_apps, s.apps_word, s.contacts, s.messages, s.calendar, s.tasks, s.notes, s.maps]
 }
 
 impl Find {
     fn hits(&self, cx: &Cx<'_>) -> [Option<Hit>; ROWS] {
         let (mut out, mut n) = ([None; ROWS], 0);
-        let mut hit = |h| {
+        let only = self.only.checked_sub(1).and_then(|i| KINDS.get(i));
+        let mut hit = |h: Hit| {
+            if only.is_some_and(|k| *k != h.kind) {
+                return;
+            }
             if let Some(slot) = out.get_mut(n) {
                 *slot = Some(h);
                 n += 1;
             }
         };
         let what = self.text.trim();
-        launcher::find(cx, what, APPS, &mut |app, title, detail| {
+        launcher::find(cx, what, if only.is_some() { ROWS } else { APPS }, &mut |app, title, detail| {
             hit(Hit { kind: Kind::App, id: app as u32, title: (&*title).into(), detail: detail.into() });
         });
         cx.sys.find(what, &mut hit);
@@ -84,8 +100,15 @@ impl Screen for Find {
         }
         let mut bar = ui.bar();
         open |= bar.left(s.open) && count > 0;
-        if cx.planned() {
-            _ = bar.pop(s.all_apps);
+        if bar.pop(names(s).get(self.only).copied().unwrap_or(s.all_apps)) {
+            let mut m = Menu::new();
+            for ((i, name), on) in (0..).zip(names(s)).zip(0..) {
+                // The app may not be there at all.
+                if i != MESSAGES || cx.sys.built(Feature::App(Id::Messages)) {
+                    m.choice(name, i, on == self.only);
+                }
+            }
+            cx.choose(m);
         }
         // A finger moving down puts the results back: nothing to scroll yet.
         if let Some(Gesture::Drop { swipe: Some(Dir::Right), .. }) = ui.gesture(CONTENT) {
@@ -110,11 +133,18 @@ impl Screen for Find {
         }
     }
 
+    fn message(&mut self, _: &mut Cx<'_>, m: Message) -> Nav {
+        if let Message::Chosen(i) = m {
+            (self.only, self.sel) = (i.into(), 0);
+        }
+        Nav::Stay
+    }
+
     // The words are looked for again; only the choice is worth keeping. The
     // text itself fits as well, as long as it is short.
     fn save(&self) -> Resume {
         let mut r = Resume::default();
-        r.0[0] = self.sel as u32;
+        r.0[0] = (self.sel | self.only << 8) as u32;
         for (slot, b) in r.0[1..].iter_mut().zip(self.text.as_bytes().chunks(4)) {
             *slot = b.iter().rev().fold(0, |v, b| v << 8 | u32::from(*b));
         }
@@ -130,6 +160,6 @@ impl Screen for Find {
         let text = bytes[..end].utf8_chunks().next().map_or("", |c| c.valid());
         self.text = text.into();
         self.edit = Edit::at_end(&self.text);
-        self.sel = r.0[0] as usize;
+        (self.sel, self.only) = (r.0[0] as usize & 0xff, r.0[0] as usize >> 8);
     }
 }

@@ -1,9 +1,11 @@
 //! The screens. Only the top one and at most one sheet are alive, so the
 //! largest variant of [`AppScreen`] is what they cost in memory.
 
+mod about;
 mod alarm;
 mod books;
 pub(crate) mod boot;
+mod calc_pages;
 mod calculator;
 mod calendar;
 mod categories;
@@ -43,6 +45,7 @@ mod terminal;
 mod trash;
 mod usb;
 mod vault;
+mod walks;
 pub(crate) mod zone;
 
 pub use maps::ForRune as MapForRune;
@@ -104,6 +107,10 @@ screens! {
     Settings: settings::Settings,
     /// Argument: the page, as its place in `Strings::pages`.
     SettingsPage: settings::SettingsPage,
+    /// What the firmware is made of.
+    Licences: about::Licences,
+    /// Argument: the part's place in `hand_about::PARTS`.
+    Licence: about::Licence,
     /// Argument: 1 if it asks by itself.
     Zone: zone::Zone,
     /// Those that may sync.
@@ -116,6 +123,7 @@ screens! {
     /// Sheet: the password. Argument: the network's index.
     WifiJoin: radios::WifiJoin,
     Power: power::Power,
+    PowerUse: power::PowerUse,
     /// Sheet: what the USB port does.
     Usb: usb::Usb,
     Alarm: alarm::Alarm,
@@ -186,6 +194,10 @@ screens! {
     MapSave: maps::MapSave,
     MapServer: maps::MapServer,
     MapAreas: maps::MapAreas,
+    /// Argument: 0 for the owner's places, 1 for the tracks.
+    MapPlaces: walks::MapPlaces,
+    /// Argument: its place in the list.
+    TrackShow: walks::TrackShow,
     Track: maps::Track,
     Gps: maps::Gps,
     Terminal: terminal::Terminal,

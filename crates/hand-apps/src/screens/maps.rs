@@ -4,28 +4,31 @@ use super::Id;
 use super::mesh::compass;
 use super::mesh::distance;
 use super::parts::choose;
+use super::rename::{NEW_PLACE, What};
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
 use crate::services::MapPainter;
 use crate::services::{
-    AreaWish, Feature, Fix, LatLon, MapArea, MapView, Part, Pin, Pref, Radio, Satellite, TripKey, World,
+    AreaWish, Feature, Fix, LatLon, MapArea, MapView, Part, Pin, Pref, Radio, Satellite, Trip, TripKey, World,
 };
 use crate::strings::size;
 use hand_map::geo::{distance_mm, scale_bar};
 use hand_ui::font::{NUM26, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
 use hand_ui::{
-    BAR_TOP, Button, CONTENT, Canvas, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui,
+    BAR_TOP, Button, CONTENT, Canvas, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Point, Rect, Row, Str, Ui,
     draw_progress, draw_row, icons, text,
 };
 
 /// Zoom levels that a map can be drawn at; stored tiles are enlarged beyond
 /// their own.
 const ZOOMS: core::ops::RangeInclusive<u8> = 2..=18;
+/// Further out, the owner's places have no names on the map.
+const NAMES_FROM: u8 = 11;
 /// Pixels that an arrow key moves the map by.
 const STEP: i32 = 48;
 
 /// A map's window on the world, and how fingers and keys move it.
 #[derive(Clone, Copy, Debug, Default)]
-struct Window {
+pub(super) struct Window {
     at: World,
     zoom: u8,
     /// The zoom when two fingers came down.
@@ -36,6 +39,16 @@ impl Window {
     fn open(cx: &Cx<'_>) -> Self {
         let (at, zoom) = cx.sys.map_place();
         Self { at, zoom, pinch: None }
+    }
+
+    /// As near as shows all between two corners.
+    pub(super) fn around(a: World, b: World, area: Rect) -> Self {
+        let middle = World { x: a.x / 2 + b.x / 2, y: a.y / 2 + b.y / 2 };
+        let fits = |z: &u8| {
+            (b.x.saturating_sub(a.x) >> (24 - z)) < area.w as u32 - 24
+                && (b.y.saturating_sub(a.y) >> (24 - z)) < area.h as u32 - 24
+        };
+        Self { at: middle, zoom: ZOOMS.rev().find(fits).unwrap_or(2), pinch: None }
     }
 
     fn view(&self, area: Rect) -> MapView {
@@ -53,7 +66,7 @@ impl Window {
     }
 
     /// Fingers and keys. True if the owner moved the map.
-    fn input(&mut self, ui: &mut Ui<'_>, area: Rect) -> bool {
+    pub(super) fn input(&mut self, ui: &mut Ui<'_>, area: Rect) -> bool {
         let mut moved = true;
         match ui.gesture(area) {
             Some(Gesture::Drag { dx, dy, .. }) => {
@@ -97,7 +110,7 @@ impl Window {
         (area.x + dx, area.y + y - v.y)
     }
 
-    fn draw(&self, ui: &mut Ui<'_>, cx: &Cx<'_>, area: Rect) {
+    pub(super) fn draw(&self, ui: &mut Ui<'_>, cx: &Cx<'_>, area: Rect) {
         if !ui.drawing() {
             return;
         }
@@ -107,8 +120,8 @@ impl Window {
         });
     }
 
-    /// The track, and where we are.
-    fn draw_us(&self, ui: &mut Ui<'_>, cx: &Cx<'_>, area: Rect) {
+    /// A line through these points.
+    pub(super) fn draw_way(&self, ui: &mut Ui<'_>, area: Rect, point: impl Fn(usize) -> Option<World>) {
         if !ui.drawing() {
             return;
         }
@@ -116,7 +129,7 @@ impl Window {
         ui.clipped(area, |ui| {
             for (t, ink) in [(5, Ink::White), (3, Ink::Black)] {
                 let mut last: Option<(i32, i32)> = None;
-                for p in (0..).map_while(|i| cx.sys.trip_point(i)) {
+                for p in (0..).map_while(&point) {
                     let p = self.point(area, p);
                     let Some(q) = last else {
                         last = Some(p);
@@ -133,6 +146,16 @@ impl Window {
                     last = Some(p);
                 }
             }
+        });
+    }
+
+    /// The track, and where we are.
+    fn draw_us(&self, ui: &mut Ui<'_>, cx: &Cx<'_>, area: Rect) {
+        self.draw_way(ui, area, |i| cx.sys.trip_point(i));
+        if !ui.drawing() {
+            return;
+        }
+        ui.clipped(area, |ui| {
             if let Some(f) = cx.sys.fix() {
                 let (x, y) = self.point(area, World::new(f.at));
                 draw_me(&mut ui.c, x, y, f.course);
@@ -231,7 +254,7 @@ fn speed(cx: &Cx<'_>, tenths: u16) -> (Str<8>, usize) {
 }
 
 /// "51.00412, -0.99127"
-fn position(at: LatLon) -> Str<32> {
+pub(super) fn position(at: LatLon) -> Str<32> {
     let one = |v: i32| -> Str<16> {
         // A metre is enough.
         let v = (i64::from(v) + if v < 0 { -50 } else { 50 }) / 100;
@@ -325,6 +348,14 @@ impl Screen for Maps {
             return Self::nothing(ui, cx);
         }
         let area = CONTENT;
+        if let Some(Gesture::Hold(p)) = ui.gesture(area) {
+            // The place under the finger goes to the middle, and gets a name.
+            ui.take();
+            self.w.shift(area.x + area.w / 2 - p.x, area.y + area.h / 2 - p.y);
+            self.follow = false;
+            cx.sys.set_map_place(self.w.at, self.w.zoom);
+            return What::Place(NEW_PLACE).ask();
+        }
         if self.w.input(ui, area) {
             self.follow = false;
         }
@@ -338,6 +369,16 @@ impl Screen for Maps {
                 for p in (0..).map_while(|i| cx.sys.pin(i)).chain(self.found) {
                     let (x, y) = self.w.point(area, p.at);
                     draw_pin(&mut ui.c, x, y, &p.name);
+                }
+                let seen = Rect::new(area.x - 60, area.y - 16, area.w + 120, area.h + 32);
+                for p in (0..).map_while(|i| cx.sys.my_place(i)) {
+                    let (x, y) = self.w.point(area, p.at);
+                    if !seen.contains(Point::new(x, y)) {
+                    } else if self.w.zoom >= NAMES_FROM {
+                        draw_pin(&mut ui.c, x, y, &p.name);
+                    } else {
+                        ui.c.image(x - 8, y - 16, &icons::PIN, Ink::Black);
+                    }
                 }
             });
             draw_scale(&mut ui.c, &self.w);
@@ -380,10 +421,11 @@ impl Screen for Maps {
             if cx.sys.has(Part::Card) {
                 m.item(s.saved_areas, 'A', 2);
             }
-            m.item(s.gps, 'G', 4);
+            m.item(s.my_places, 'L', 5).item(s.gps, 'G', 4);
             return;
         }
         m.item(s.position, 'P', 0).item(s.track, 'T', 1).group();
+        m.item(s.save_place, 'N', 6).item(s.my_places, 'L', 5).group();
         m.item(s.saved_areas, 'A', 2).item(s.save_area, 'S', 3).item(s.gps, 'G', 4);
     }
 
@@ -394,6 +436,8 @@ impl Screen for Maps {
             Message::Command(2) => return Nav::Go(Id::MapAreas, 0),
             Message::Command(3) => return Nav::Go(Id::MapSave, 0),
             Message::Command(4) => return Nav::Go(Id::Gps, 0),
+            Message::Command(5) => return Nav::Go(Id::MapPlaces, 0),
+            Message::Command(6) => return What::Place(NEW_PLACE).ask(),
             _ => {}
         }
         Nav::Stay
@@ -401,7 +445,7 @@ impl Screen for Maps {
 
     fn save(&self) -> Resume {
         let mut r = Resume::default();
-        r.0[0] = self.follow.into();
+        (r.0[0], r.0[1], r.0[2]) = (self.follow.into(), self.w.at.x, self.w.at.y);
         r
     }
 
@@ -409,7 +453,38 @@ impl Screen for Maps {
         // A place that was found is still named, but the map stays where it
         // was moved to.
         self.w = Window::open(cx);
-        self.follow = r.0[0] != 0;
+        // Unless another page has shown it something.
+        self.follow = r.0[0] != 0 && (self.w.at.x, self.w.at.y) == (r.0[1], r.0[2]);
+    }
+}
+
+/// The four numbers of a track, below its map. `now` is in tenths of a
+/// kilometre per hour, and `word` says which speed that is.
+pub(super) fn draw_numbers(ui: &mut Ui<'_>, cx: &Cx<'_>, t: &Trip, now: u16, word: &str) {
+    let s = cx.s;
+    let c = &mut ui.c;
+    c.fill(Rect::new(0, 168, 240, BAR_TOP - 168), Ink::White);
+    c.fill(Rect::new(0, 168, 240, 2), Ink::Black);
+    c.fill(Rect::new(120, 170, 1, 116), Ink::Black);
+    c.hline(0, 228, 240);
+    let miles = cx.sys.pref(Pref::Units) != 0;
+    let far = if miles { u64::from(t.metres) * 100_000 / 160_934 } else { u64::from(t.metres / 10) };
+    let far: Str<16> =
+        if far < 10_000 { text!("{}.{:02}", far / 100, far % 100) } else { text!("{}.{}", far / 100, far / 10 % 10) };
+    let minutes = t.seconds / 60;
+    let (fast, unit) = speed(cx, now);
+    let climb: Str<16> = text!("{}", if miles { t.climb * 3281 / 1000 } else { t.climb });
+    let all: [(Str<16>, &str); 4] = [
+        (far, if miles { "mi" } else { "km" }),
+        (text!("{}:{:02}", minutes / 60, minutes % 60), "h"),
+        (fast.as_str().into(), s.speeds[unit]),
+        (climb, if miles { "ft" } else { "m" }),
+    ];
+    for (i, ((value, unit), name)) in all.iter().zip([s.trip[0], s.trip[1], word, s.trip[3]]).enumerate() {
+        let (x, y) = ((i as i32 % 2) * 121 + 10, 176 + (i as i32 / 2) * 58);
+        c.text(x, y, name, &SMALL_BOLD, Ink::Black);
+        let end = c.text(x, y + 18, value, &NUM26, Ink::Black);
+        c.text(end + 4, y + 29, unit, &SMALL, Ink::Black);
     }
 }
 
@@ -436,33 +511,7 @@ impl Screen for Track {
         }
         self.0.draw(ui, cx, map);
         self.0.draw_us(ui, cx, map);
-        let c = &mut ui.c;
-        c.fill(Rect::new(0, 168, 240, BAR_TOP - 168), Ink::White);
-        c.fill(Rect::new(0, 168, 240, 2), Ink::Black);
-        c.fill(Rect::new(120, 170, 1, 116), Ink::Black);
-        c.hline(0, 228, 240);
-        let miles = cx.sys.pref(Pref::Units) != 0;
-        let far = if miles { u64::from(t.metres) * 100_000 / 160_934 } else { u64::from(t.metres / 10) };
-        let far: Str<16> = if far < 10_000 {
-            text!("{}.{:02}", far / 100, far % 100)
-        } else {
-            text!("{}.{}", far / 100, far / 10 % 10)
-        };
-        let minutes = t.seconds / 60;
-        let (fast, unit) = speed(cx, fix.map_or(0, |f| f.speed));
-        let climb: Str<16> = text!("{}", if miles { t.climb * 3281 / 1000 } else { t.climb });
-        let all: [(Str<16>, &str); 4] = [
-            (far, if miles { "mi" } else { "km" }),
-            (text!("{}:{:02}", minutes / 60, minutes % 60), "h"),
-            (fast.as_str().into(), s.speeds[unit]),
-            (climb, if miles { "ft" } else { "m" }),
-        ];
-        for (i, ((value, unit), name)) in all.iter().zip(s.trip).enumerate() {
-            let (x, y) = ((i as i32 % 2) * 121 + 10, 176 + (i as i32 / 2) * 58);
-            c.text(x, y, name, &SMALL_BOLD, Ink::Black);
-            let end = c.text(x, y + 18, value, &NUM26, Ink::Black);
-            c.text(end + 4, y + 29, unit, &SMALL, Ink::Black);
-        }
+        draw_numbers(ui, cx, &t, fix.map_or(0, |f| f.speed), s.trip[2]);
         let mut bar = ui.bar();
         let (word, icon, key) =
             if t.paused { (s.go_on, &icons::PLAY, TripKey::GoOn) } else { (s.pause, &icons::PAUSE, TripKey::Pause) };
@@ -478,7 +527,8 @@ impl Screen for Track {
             }
         }
         if bar.right(s.finish) {
-            cx.ask(Question { id: FINISH, head: s.finish_head, body: s.finish_ask.into(), icon: None, yes: s.finish });
+            let body = if cx.sys.has(Part::Card) { s.finish_ask } else { s.finish_no_card };
+            cx.ask(Question { id: FINISH, head: s.finish_head, body: body.into(), icon: None, yes: s.finish });
         }
         Nav::Stay
     }
@@ -486,8 +536,8 @@ impl Screen for Track {
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         if m == Message::Confirmed(FINISH) {
             cx.sys.trip_key(TripKey::Finish);
-            cx.toast(cx.s.track_saved);
-            return Nav::Back;
+            // The list says when it is written.
+            return Nav::Replace(Id::MapPlaces, 1);
         }
         Nav::Stay
     }

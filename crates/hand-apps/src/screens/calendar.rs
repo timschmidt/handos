@@ -1,11 +1,11 @@
 //! The calendar: `20` a day, `21b` a week, `21` a month, `28` the agenda,
 //! `22` editing.
 
-use super::Id;
 use super::categories;
 use super::parts::{choose, pop_row};
 use super::pick::{lead, month_away, month_start, time_range, walk, week_letters};
-use crate::screen::{Cx, Gone, Message, Nav, Question, Reply, Resume, Screen};
+use super::{Id, TIME_PAGE};
+use crate::screen::{Cx, Gone, Message, Nav, Question, Reply, Resume, SOME_DAY, Screen};
 use crate::services::{DateTime, Day, Event, Field, Leads, Moment, Record, Repeat, Times, weekday};
 use crate::strings::Strings;
 use hand_ui::font::{SMALL, SMALL_BOLD, UI, UI_BOLD};
@@ -65,6 +65,9 @@ pub struct Calendar {
     skip: usize,
     /// In the month the arrows are for the events of the day.
     below: bool,
+    /// The owner has chosen the day. Without a time a calendar begins at a
+    /// day that means nothing.
+    picked: bool,
     /// The repeating event that is asked about, and its day.
     asked: (u32, Day),
 }
@@ -89,13 +92,29 @@ impl Calendar {
     fn go_to(&mut self, day: Day) {
         self.day = day.clamp(0, 200_000);
         (self.hour, self.line, self.skip, self.below) = (None, 0, 0, false);
+        self.picked = true;
     }
 
-    fn go_to_today(&mut self, cx: &mut Cx<'_>) {
-        if !cx.sys.knows_time() {
+    /// Without a time, to the page where it is set.
+    fn go_to_today(&mut self, cx: &mut Cx<'_>) -> Nav {
+        let Some(today) = cx.today() else {
             cx.toast(cx.s.no_time_why);
+            return Nav::Go(Id::SettingsPage, TIME_PAGE);
+        };
+        self.go_to(today);
+        Nav::Stay
+    }
+
+    /// The mark of the chosen day. While nobody knows the day of today it is
+    /// a frame, or it would look like that.
+    fn mark(ui: &mut Ui<'_>, cx: &Cx<'_>, r: Rect) -> Ink {
+        if cx.sys.knows_time() {
+            ui.c.round(r, 4, Ink::Black);
+            Ink::White
+        } else {
+            ui.c.round_frame(r, 4, 1, Ink::Black);
+            Ink::Black
         }
-        self.go_to(cx.first_day());
     }
 
     /// Another view of the day of the chosen event.
@@ -111,9 +130,11 @@ impl Calendar {
     }
 
     fn new_event(&self, cx: &mut Cx<'_>) -> Nav {
+        if !self.picked && !cx.sys.knows_time() {
+            return Nav::Go(Id::PickDay, self.day.cast_unsigned());
+        }
         // The next full hour today, else the morning.
-        let now = cx.sys.now();
-        let hour = if self.day == now.moment().day { (u16::from(now.hour) + 1).min(23) } else { 9 };
+        let hour = if Some(self.day) == cx.today() { (u16::from(cx.sys.now().hour) + 1).min(23) } else { 9 };
         Nav::Go(Id::EventEdit, cx.sys.add(Record::Event, Moment { day: self.day, minute: 60 * hour }))
     }
 
@@ -178,10 +199,7 @@ impl Calendar {
             if ui.touched(Rect::new(x, y, w, 34)).clicked {
                 touched = Some(d);
             }
-            let ink = if d == self.day { Ink::White } else { Ink::Black };
-            if d == self.day {
-                ui.c.round(Rect::new(x, y + 4, w, 26), 4, Ink::Black);
-            }
+            let ink = if d == self.day { Self::mark(ui, cx, Rect::new(x, y + 4, w, 26)) } else { Ink::Black };
             ui.c.text_centre(x + w / 2, y + 7, letter, &SMALL, ink);
             let number: Str<4> = text!("{}", DateTime::at(Moment { day: d, minute: 0 }).day);
             ui.c.text_centre(x + w / 2, y + 18, &number, &SMALL_BOLD, ink);
@@ -193,8 +211,7 @@ impl Calendar {
     }
 
     fn day_view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
-        let now = cx.sys.now();
-        let (today, day) = (now.moment().day, self.day);
+        let (now, day) = (cx.sys.now(), self.day);
         if let Some(d) = self.week_days(ui, cx, 8, 32, true) {
             self.go_to(d);
         }
@@ -238,7 +255,7 @@ impl Calendar {
                     to = Some((i32::from(e.from) / 60).clamp(0, 24 - HOURS));
                 }
             }
-            if day == today {
+            if Some(day) == cx.today() {
                 let y = at(now.minutes());
                 ui.c.fill(Rect::new(36, y, 204, 2), Ink::Black);
                 ui.c.disc(Rect::new(32, y - 3, 8, 8), Ink::Black);
@@ -387,9 +404,10 @@ impl Calendar {
                 ui.c.pattern(r.inset(1), Fill::P50);
             }
         }
-        let now = cx.sys.now();
-        let (today, minute) = (now.moment().day - week, now.minutes());
-        if (0..7).contains(&today) && (60 * first..60 * last).contains(&minute) {
+        let minute = cx.sys.now().minutes();
+        if let Some(today) = cx.today().map(|d| d - week).filter(|d| (0..7).contains(d))
+            && (60 * first..60 * last).contains(&minute)
+        {
             ui.c.fill(Rect::new(LEFT + today * COLUMN, at(minute), COLUMN, 2), Ink::Black);
         }
         ui.c.hline(0, CONTENT.y + 35, CONTENT.w);
@@ -464,8 +482,14 @@ impl Calendar {
                 self.go_to(d);
             }
             let on = d == self.day;
-            ui.c.fill(Rect::new(x + 2, y + 2, 17, 12), if on { Ink::Black } else { Ink::White });
-            let (font, ink) = if on { (&SMALL_BOLD, Ink::White) } else { (&SMALL, Ink::Black) };
+            // As in [`Calendar::mark`].
+            let (full, number) = (on && cx.sys.knows_time(), Rect::new(x + 2, y + 2, 17, 12));
+            ui.c.fill(number, if full { Ink::Black } else { Ink::White });
+            if on && !full {
+                ui.c.frame(number, 1, Ink::Black);
+            }
+            let font = if on { &SMALL_BOLD } else { &SMALL };
+            let ink = if full { Ink::White } else { Ink::Black };
             ui.c.text(x + 4, y + 4, &text!("{}", d - first + 1) as &Str<4>, font, ink);
             let parts = cx.sys.parts(d);
             for b in 0..3 {
@@ -521,7 +545,7 @@ impl Calendar {
     /// Days with something in them, from `self.day` on.
     fn agenda_view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let wide = cx.wide();
-        let (s, today) = (cx.s, cx.sys.now().moment().day);
+        let (s, today) = (cx.s, cx.today());
         if ui.key(Key::Down) {
             self.line += 1;
         } else if ui.key(Key::Up) {
@@ -551,7 +575,7 @@ impl Calendar {
                 break;
             }
             let name = s.day(d);
-            let head: Str<32> = if d == today { text!("{}, {name}", s.today) } else { name.as_str().into() };
+            let head: Str<32> = if Some(d) == today { text!("{}, {name}", s.today) } else { name.as_str().into() };
             y = ui.section(y, &head);
             let skip = if d == self.day { self.skip } else { 0 };
             for e in (skip..).map_while(|i| cx.sys.event(d, i)) {
@@ -651,11 +675,15 @@ fn draw_event(ui: &mut Ui<'_>, r: Rect, e: &Event, on: bool) {
 
 impl Screen for Calendar {
     fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
-        self.day = if arg == 0 { cx.first_day() } else { arg.cast_signed() };
+        (self.day, self.picked) = if arg == 0 { (cx.first_day(), false) } else { (arg.cast_signed(), true) };
     }
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
+        // The time is known by now: from the day that stood for it to today.
+        if !self.picked && self.day == SOME_DAY {
+            self.day = cx.first_day();
+        }
         ui.title(&self.title(cx));
         let mut nav = match self.view {
             DAY => self.day_view(ui, cx),
@@ -668,7 +696,7 @@ impl Screen for Calendar {
             nav = self.new_event(cx);
         }
         if bar.left(s.today) {
-            self.go_to_today(cx);
+            nav = self.go_to_today(cx);
         }
         let view = self.view as usize;
         if bar.pop(s.views.get(view).copied().unwrap_or("")) {
@@ -691,7 +719,12 @@ impl Screen for Calendar {
         let (id, day) = self.asked;
         match m {
             Message::Command(command::NEW) => return self.new_event(cx),
-            Message::Command(command::TODAY) => self.go_to_today(cx),
+            Message::Command(command::TODAY) => return self.go_to_today(cx),
+            // For a new event while nobody knows the day of today.
+            Message::Reply(Reply::Day(day)) => {
+                self.go_to(day);
+                return self.new_event(cx);
+            }
             Message::Command(command::DELETE) => self.delete(cx),
             Message::Command(command::CATEGORY) => {
                 let shown = cx.sys.shown_category(Record::Event);
@@ -728,13 +761,21 @@ impl Screen for Calendar {
     fn save(&self) -> Resume {
         let hour = self.hour.map_or(0, |h| h as u32 + 1);
         let (line, skip) = (self.line as u32, self.skip as u32);
-        Resume([self.view, self.day.cast_unsigned(), hour, line, skip, self.below.into()])
+        Resume([
+            self.view,
+            self.day.cast_unsigned(),
+            hour,
+            line,
+            skip,
+            u32::from(self.below) | u32::from(self.picked) << 1,
+        ])
     }
 
     fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
         let [view, day, hour, line, skip, below] = r.0;
         (self.view, self.day, self.line, self.skip) = (view, day.cast_signed(), line as usize, skip as usize);
-        (self.hour, self.below) = (hour.checked_sub(1).map(|h| h as i32), below != 0);
+        (self.hour, self.below) = (hour.checked_sub(1).map(|h| h as i32), below & 1 != 0);
+        self.picked = below & 2 != 0;
     }
 }
 

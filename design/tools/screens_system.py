@@ -231,6 +231,19 @@ def battery(c):
     ui.bar(c, "Use by app")
 
 
+@screen("12b-use-by-app", "Use by app, the hungriest first. Nobody can measure one app alone, so the page says how it counts.")
+def battery_use(c):
+    ui.title(c, "Use by app", back=True)
+    y = ui.section(c, TOP, "1 day 22 h without USB")
+    day = (("Maps", 48, 62), ("Messages", 95, 31), ("Locked", 41 * 60, 2), ("Reader", 160, 14), ("HandOS", 22, 24), ("Calendar", 17, 22), ("Habits", 6, 38))
+    whole = sum(m * a for _, m, a in day)
+    for i, (name, m, a) in enumerate(sorted(day, key=lambda d: -d[1] * d[2])):
+        time = {2460: "1 day 17 h", 95: "1 h 35 min", 160: "2 h 40 min"}.get(m, f"{m} min")
+        ui.row(c, y + i * ROW, name, f"{time} · {m * a // 60} mAh", corner=f"{(200 * m * a + whole) // (2 * whole)} %", bold=True, sel=i == 0)
+    c.rect(0, BOT, W, 1)
+    c.text(8, BOT + 13, "Radios and music count with the app in front.", "small")
+
+
 @screen("13-usb", "USB connected. Charging is the default; the card is only handed to the computer on request.")
 def usb(c):
     launcher(c, None, icons=("message", "usb", "mesh", "wifi"), charging=True)

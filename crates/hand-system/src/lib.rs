@@ -7,7 +7,7 @@
 //! | Part | Large, for PSRAM | Small |
 //! |---|---|---|
 //! | [`organiser`] | `Full` 1316 KB | |
-//! | [`map`] | `Shelf` 232 KB, `Painter` 67 KB | `Map` 13 KB |
+//! | [`map`] | `Shelf` 273 KB, `Painter` 67 KB | `Map` 13 KB |
 //! | [`remote`] | `Paper` 147 KB | `Remote` 11 KB |
 //! | [`fetch`] | `Line` 73 KB, and 1.7 MB while an area is cut out | `Downloads` 7 KB |
 //! | [`ssh`] | `Buffers` 29 KB | `Line` 13 KB |
@@ -15,13 +15,13 @@
 //! | [`dictaphone`] | `Takes` 77 KB, `Tape` 76 KB | `Dictaphone` 1 KB |
 //! | [`folder`] | `Rows` 171 KB | `Folder` 4 KB |
 //! | [`gallery`] | `Roll` 152 KB, `Darkroom` 395 KB | `Gallery` 1 KB |
-//! | [`reader`] | `Desk` 56 KB | `Reader` 1 KB |
+//! | [`reader`] | `Desk` 57 KB | `Reader` 1 KB |
 //! | [`rune`] | `Memory` 506 KB, `Desk` 213 KB | |
 //! | [`nets`] | `Line` 3 KB | `Nets` 4 KB |
 //! | [`games`] | `hand_games::Shelf` 5 KB | |
 //! | [`sync`] | `Memory` 35 KB | `Shared` 1 KB |
 //! | [`talk`] | `Letters` 231 KB, `Bag` 144 KB | `Talk` 19 KB |
-//! | [`bare`] | | `Bare` 2 KB |
+//! | [`bare`] | | `Bare` 3 KB |
 //!
 //! [`Bare`] is for what no part does yet: it has nothing and says so. The
 //! invented data of `hand_apps::fake` never belongs on a device.
@@ -57,6 +57,7 @@ mod stock;
 pub mod sync;
 pub mod talk;
 mod trip;
+mod walks;
 pub mod waste;
 
 pub use bare::Bare;

@@ -3,10 +3,12 @@
 
 use hand_apps::Id;
 use hand_apps::services::{
-    Agenda, Clocks, Device as _, Flag, Lock, LockStyle, Maps, Permission, Programs, RunState, Trash, Vault, Wake, Waste,
+    Agenda, Clocks, Device as _, Flag, Lock, LockStyle, Maps, Permission, Programs, RunState, Tape as _, Trash, Vault,
+    Wake, Waste,
 };
 use hand_sim::machine::{Disk, Real, Sim, start};
 use hand_sim::rune::built;
+use hand_sim::script;
 use hand_system::rune::{Arrival, Order};
 use hand_ui::Key;
 
@@ -387,4 +389,31 @@ fn c(s) {
         s.stage.sys.close_program();
         until(&mut s, "the end", |s| s.stage.sys.progress().1 == RunState::Ended);
     }
+}
+
+/// The line that was half typed, the tape and the memory, on every page.
+#[test]
+fn the_calculator_is_as_it_was_left() {
+    let disk = Disk::new();
+    let mut s = boot(&disk);
+    let play = |s: &mut Sim<Real>, what: &str| script::run(s, what, 1).unwrap();
+    play(&mut s, "open calculator; type 6*7=; type 1/3=; wait 100; tap 214 228");
+    let long = "123456789+".repeat(4);
+    for _ in 0..9 {
+        play(&mut s, &format!("type {long}1="));
+    }
+    play(&mut s, "type 5*");
+    let tape = |s: &Sim<Real>| (0..).map_while(|i| s.stage.sys.tape(i)).collect::<Vec<_>>();
+    let (before, state) = (tape(&s), s.stage.sys.calc());
+    assert_eq!((before.len(), state.memory > 0.0), (8, true));
+    s.switch_off().unwrap();
+    let mut s = boot(&disk);
+    assert_eq!((s.stage.sys.calc(), s.stage.sys.calc_line(0).as_str()), (state, "5 × "));
+    // As much of the tape as one value of the store holds.
+    let after = tape(&s);
+    assert!((5..=8).contains(&after.len()) && before.starts_with(&after), "{}", after.len());
+    // Cleared is cleared.
+    play(&mut s, "open calculator; wait 100; tap 100 303");
+    s.switch_off().unwrap();
+    assert_eq!(tape(&boot(&disk)), []);
 }

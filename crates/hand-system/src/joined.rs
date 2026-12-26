@@ -201,6 +201,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             self.reader.look_again();
             self.gallery.look_again();
             self.dictaphone.look_again();
+            self.map.walks.read_again();
         }
         self.card_failed = self.folder.take_failed().or(self.card_failed);
         if done == Work::Idle {
@@ -211,6 +212,13 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         }
         if done == Work::Idle {
             done = self.dictaphone.step(card).await;
+        }
+        if done == Work::Idle {
+            let Map { walks, recorder, .. } = &mut self.map;
+            done = walks.step(card, recorder, self.ms).await.unwrap_or_else(|full| {
+                self.card_failed = Some(full);
+                Work::Changed
+            });
         }
         if done == Work::Idle {
             done = self.folder.copy_step(card).await;
@@ -257,6 +265,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.talk.set_name(&self.rest.mesh_name());
         self.console.hosts = self.kept.hosts.load();
         self.reader.set_whole_card(self.rest.pref(Pref::BooksAnywhere) != 0);
+        self.reader.set_by_title(self.rest.pref(Pref::BooksByTitle) != 0);
         self.rune.load(&mut self.organiser);
         self.open_mail();
     }
@@ -642,6 +651,7 @@ forward!(organiser: Notes {
 forward!(organiser: Finder {
     = fn find(&self, what: &str, hit: &mut dyn FnMut(Hit)) {
         self.organiser.find(what, hit);
+        self.talk.find(what, hit);
         self.map.find(what, hit);
     }
 });
@@ -695,6 +705,8 @@ forward!(talk: Messages {
     send(chat: u32);
     send_position(chat: u32);
     mark_read(chat: u32);
+    delete_chat(chat: u32);
+    restore_chat() -> bool;
     = fn message(&self, chat: u32, back: usize) -> Option<Line> {
         self.talk.message(chat, back).or_else(|| {
             let (stored, back) = self.talk.in_store(chat, back)?;
@@ -1098,10 +1110,28 @@ forward!(rest: Sensors {
 });
 forward!(rest: Tape {
     &calc() -> CalcState;
-    set_calc(c: CalcState);
+    &calc_line(page: u8) -> Str<64>;
     &tape(back: usize) -> Option<(Str<64>, f64)>;
-    add_tape(what: &str, result: f64);
-    clear_tape();
+    = fn set_calc(&mut self, c: CalcState) {
+        self.rest.set_calc(c);
+        self.setting_changed();
+    }
+    fn set_calc_line(&mut self, page: u8, line: &str) {
+        self.rest.set_calc_line(page, line);
+        self.setting_changed();
+    }
+    fn add_tape(&mut self, what: &str, result: f64) {
+        self.rest.add_tape(what, result);
+        self.setting_changed();
+    }
+    fn clear_tape(&mut self) {
+        self.rest.clear_tape();
+        self.setting_changed();
+    }
+    fn restore_tape(&mut self) {
+        self.rest.restore_tape();
+        self.setting_changed();
+    }
 });
 forward!(music: Player {
     &track() -> Option<Track>;
@@ -1165,7 +1195,9 @@ forward!(reader: Books {
     &books_by_title() -> bool;
     &books() -> usize;
     &book(i: usize) -> Option<Book>;
-    open_book(i: usize);
+    open_book(key: u32);
+    find_in_book(words: &str);
+    &hunt() -> Hunt;
     reopen_book_file();
     &book_title() -> Str<64>;
     close_book();
@@ -1182,7 +1214,12 @@ forward!(reader: Books {
     &book_place() -> BookPlace;
     &book_line(i: usize) -> Option<BookLine>;
     turn(by: i32) -> bool;
-    = fn open_book_file(&mut self, i: usize) -> bool {
+    = fn sort_books(&mut self, by_title: bool) {
+        self.rest.set_pref(Pref::BooksByTitle, by_title.into());
+        self.setting_changed();
+        self.reader.sort_books(by_title);
+    }
+    fn open_book_file(&mut self, i: usize) -> bool {
         let Some(row) = self.folder.file(i).filter(|r| !r.folder) else { return false };
         let Some((folder, index)) = self.folder.place(i) else { return false };
         self.reader.open_file(folder, index, &row.name);
@@ -1239,6 +1276,29 @@ forward!(map: Maps {
     &plan_area(w: &AreaWish) -> AreaPlan;
     fetch_area(w: &AreaWish);
     &trip() -> Option<Trip>;
-    trip_key(k: TripKey);
     &trip_point(i: usize) -> Option<World>;
+    &my_place(i: usize) -> Option<Pin>;
+    keep_place(i: Option<usize>, p: &Pin) -> Result<(), PlaceFault>;
+    trash_place(i: usize) -> bool;
+    restore_place() -> bool;
+    look_for_tracks();
+    &track_list() -> Listing;
+    &track_file(i: usize) -> Option<TrackFile>;
+    &track_saving() -> Saving;
+    open_track(i: usize);
+    &track_shown() -> Option<TrackShown>;
+    &shown_point(i: usize) -> Option<World>;
+    = fn trip_key(&mut self, k: TripKey) {
+        if k == TripKey::Start && self.map.trip().is_none() {
+            // Its file is named after the time.
+            self.map.walks.begun = self.rest.knows_time().then(|| self.rest.now().moment());
+        }
+        self.map.trip_key(k);
+    }
+    fn trash_track(&mut self, i: usize) -> Option<u32> {
+        let (folder, index, name) = self.map.walks.place(i)?;
+        let id = self.folder.trash_in(folder, index, &name)?;
+        self.map.walks.drop_track(i);
+        Some(id)
+    }
 });

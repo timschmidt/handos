@@ -1,9 +1,13 @@
 //! `12-battery`: what the gauge says, and what the estimate assumes.
 
-use crate::screen::{Cx, Message, Nav, Question, Screen};
+use super::parts::{restore_list, save_list};
+use super::{Id, launcher};
+use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
 use crate::services::{Action, Feature, Flag};
+use crate::usage::{Front, Use};
 use hand_ui::font::{NUM56, SMALL, SMALL_BOLD, UI_BOLD};
-use hand_ui::{Canvas, Fill, Ink, Rect, Row, Str, Ui, icons, text};
+use hand_ui::tokens::layout::ROW;
+use hand_ui::{BAR_TOP, CONTENT, Canvas, Fill, Ink, ListState, Rect, Row, Str, Ui, draw_row, icons, text};
 
 #[derive(Default)]
 pub struct Power;
@@ -86,11 +90,7 @@ impl Screen for Power {
                 yes: s.storage_yes,
             });
         }
-        let mut bar = ui.bar();
-        if cx.planned() {
-            _ = bar.left(s.use_by_app);
-        }
-        Nav::Stay
+        if ui.bar().left(s.use_by_app) { Nav::Go(Id::PowerUse, 0) } else { Nav::Stay }
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
@@ -98,5 +98,57 @@ impl Screen for Power {
             cx.sys.act(Action::StorageMode);
         }
         Nav::Stay
+    }
+}
+
+/// `12b-use-by-app`: the hungriest first.
+#[derive(Default)]
+pub struct PowerUse {
+    list: ListState,
+}
+
+impl Screen for PowerUse {
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let (s, all) = (cx.s, cx.usage);
+        ui.title_back(s.use_by_app);
+        // Shorter visits say nothing.
+        let shown = all.iter().filter(|u| u.ms >= 60_000).count();
+        if shown == 0 {
+            ui.empty(&icons::APP_SETTINGS, s.no_use, s.no_use_why, None);
+            return Nav::Stay;
+        }
+        let sum = |of: fn(&Use) -> u64| all.iter().map(of).sum::<u64>();
+        let (ms, ma_ms) = (sum(|u| u.ms), sum(|u| u.ma_ms));
+        let minutes = |ms: u64| s.duration((ms / 60_000).min(u32::MAX.into()) as u32);
+        let y = ui.section(CONTENT.y, &text!("{} {}", minutes(ms), s.without_usb) as &Str<48>);
+        let area = Rect::new(0, y, CONTENT.w, 7 * ROW);
+        ui.autofocus().list(area, ROW, shown, &mut self.list, |c, r, i, on| {
+            let Some(u) = all.iter().filter(|u| u.ms >= 60_000).nth(i) else { return };
+            let name = match u.who {
+                Front::App(app) => launcher::name(cx, app),
+                Front::Home => s.home.into(),
+                Front::Locked => s.locked_word.into(),
+                Front::Others => Str::new(),
+            };
+            // A program may be deleted by now.
+            let name = if name.is_empty() { s.others } else { &name };
+            // Without a gauge only the time is known.
+            let (second, share): (Str<48>, Str<8>) = match (u.ma_ms * 100 + ma_ms / 2).checked_div(ma_ms) {
+                None => (minutes(u.ms).as_str().into(), Str::new()),
+                Some(share) => (text!("{} · {} mAh", minutes(u.ms), u.mah()), text!("{share} %")),
+            };
+            draw_row(c, r, &Row::new(name).second(&second).corner(&share).bold(), on);
+        });
+        ui.c.hline(0, BAR_TOP, CONTENT.w);
+        ui.c.text(8, BAR_TOP + 13, s.use_note, &SMALL, Ink::Black);
+        Nav::Stay
+    }
+
+    fn save(&self) -> Resume {
+        save_list(&self.list, 0, 0)
+    }
+
+    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+        self.list = restore_list(r);
     }
 }

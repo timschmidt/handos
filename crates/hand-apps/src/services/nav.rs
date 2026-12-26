@@ -1,7 +1,7 @@
 //! Position, maps and tracks. Places are positions in the square of
 //! [`hand_map::geo`], whose whole numbers are cheap to draw with.
 
-use super::Day;
+use super::{Day, Listing, Moment};
 pub use hand_map::format::LatLon;
 pub use hand_map::geo::World;
 use hand_ui::Str;
@@ -119,6 +119,49 @@ pub struct Trip {
     pub climb: u32,
 }
 
+/// A finished track on the card.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TrackFile {
+    pub name: Str<48>,
+    pub at: Moment,
+    pub bytes: u64,
+}
+
+/// The finished track that is shown.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TrackShown {
+    pub name: Str<48>,
+    /// `None` while it is read; false if that is not possible.
+    pub ready: Option<bool>,
+    pub trip: Trip,
+    /// The corners of what it covers.
+    pub from: World,
+    pub to: World,
+}
+
+/// Whether a track that was finished is in its file.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Saving {
+    /// Or there is none.
+    #[default]
+    Done,
+    Writing,
+    /// It waits for one.
+    NoCard,
+    /// It is tried again.
+    Failed,
+}
+
+/// Why a place is not kept.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PlaceFault {
+    NoCard,
+    Full,
+    Busy,
+    /// Its file has more in it than HandOS knows, which would be lost.
+    Foreign,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TripKey {
     Start,
@@ -170,4 +213,22 @@ pub trait Maps {
     fn trip_key(&mut self, k: TripKey);
     /// Its points from the start, thinned out.
     fn trip_point(&self, i: usize) -> Option<World>;
+    /// The owner's places, the newest first.
+    fn my_place(&self, i: usize) -> Option<Pin>;
+    /// Changes place `i`, or keeps a new one.
+    fn keep_place(&mut self, i: Option<usize>, p: &Pin) -> Result<(), PlaceFault>;
+    /// False if that is not possible now, as for the next.
+    fn trash_place(&mut self, i: usize) -> bool;
+    /// The one deleted last.
+    fn restore_place(&mut self) -> bool;
+    /// Reads the list of finished tracks, if that was not done yet.
+    fn look_for_tracks(&mut self);
+    fn track_list(&self) -> Listing;
+    fn track_file(&self, i: usize) -> Option<TrackFile>;
+    /// The id by which it comes back.
+    fn trash_track(&mut self, i: usize) -> Option<u32>;
+    fn track_saving(&self) -> Saving;
+    fn open_track(&mut self, i: usize);
+    fn track_shown(&self) -> Option<TrackShown>;
+    fn shown_point(&self, i: usize) -> Option<World>;
 }
