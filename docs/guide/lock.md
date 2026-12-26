@@ -1,0 +1,49 @@
+# The lock and the recovery code
+
+The key at the side locks the device at once. By itself it locks after five minutes without a key or a touch. The space bar brings up the page for the PIN.
+
+![Locked](../../design/screens/03-lock.png)
+
+## What is locked, and what is not
+
+| Encrypted with your PIN or passphrase | Never encrypted |
+|---|---|
+| the vault | calendar, contacts, tasks |
+| notes and other records that you made private | all other notes |
+| SSH keys | settings and saved maps |
+| messages and the keys of the mesh | your own apps and their data |
+| passwords of Wi-Fi networks | every file on the card |
+
+What stands at the right cannot be seen on the screen of a locked device. But whoever takes the card out can read it, and whoever copies the memory of the device with a cable can read all of the right side.
+
+## PIN or passphrase
+
+Open **Settings**, **Security**, **PIN**.
+
+![Lock](../../design/screens/81-pin.png)
+
+- **PIN** stops whoever finds the device. After three wrong tries it waits 30 seconds, then longer each time, up to an hour. That makes 24 tries a day.
+- A PIN does not stop somebody who copies the memory and tries on a computer. Four digits last less than a minute there, six digits an hour, eight digits some days.
+- **Passphrase** is six words that HandOS makes for you. It withstands that too. The price is more typing. One that you make up yourself is worth far less than its length suggests.
+- **Nothing** leaves all of it open, private notes and the vault as well.
+
+Nothing helps while the device is unlocked in somebody else's hand.
+
+## The recovery code
+
+28 letters, shown once, to be written on paper. It opens the device at once if you forgot the PIN. It does the same for anybody who has both the paper and the device, so keep them apart.
+
+To use it: type any wrong PIN. The line below the circles then says **use recovery code** as well. Tap that line, or press `sym` and then `R`. Type the 28 letters, and choose a new PIN.
+
+Without a code there is no way back. What is encrypted stays closed for good, and nobody can open it for you. What is not encrypted is still there.
+
+## Two settings to know
+
+**Security** has:
+
+- **Lock after**: how soon the device locks by itself. **Never** is there too, and is not a good idea.
+- **Erase after 10 wrong**: ten wrong PINs delete the vault and private notes. Think of children, and of your own fingers, before you switch it on.
+
+## If the device was out of your hands
+
+Somebody with a cable and a few minutes may have copied its memory, or put in another firmware that writes down your PIN. HandOS cannot prevent or show that. If you have a reason to fear it: write the firmware anew by USB, set up a new lock, and change the passwords themselves, the ones on the web pages. A new PIN alone does not help against a copy that exists already.

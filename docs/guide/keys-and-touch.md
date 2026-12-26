@@ -1,0 +1,100 @@
+# Keys and touch
+
+Everything can be done with keys alone, and everything with a finger alone. Mix them as you like.
+
+![The keyboard](../../design/sheets/keyboard.png)
+
+## The six keys to know
+
+| Key | What it does |
+|---|---|
+| `⏎` | Does the thing with the double border, or opens the chosen line. |
+| `⌫` | One step back. Held: Home. In a text it deletes instead. |
+| `alt` twice | `E` `S` `D` `F` become arrows: up, left, down, right. `alt` once ends it. |
+| `sym` | Opens the menu. |
+| `sym`, then a letter | A command of the menu, without opening it. |
+| the key at the side | Locks the device. Held for two seconds: the power menu. |
+
+No key has to be held together with another one. `⇧`, `alt` and `sym` wait for the next key.
+
+## Going through lists
+
+Press `alt` twice. The title bar now shows arrows, and `E` and `D` go up and down. Hold `alt` with `E` or `D` to go by a page. `⏎` opens a line, `⌫` comes back.
+
+In many lists you need no arrows: type the first letters of a name. This works in Home, contacts, notes and Rune projects.
+
+In a form the arrows go from field to field. If the caret is in a text, `alt` twice would type signs: press `mic` twice there, and `E` `S` `D` `F` are arrows all the same. `⏎` opens a choice, and in most forms it also means **Done**.
+
+## The menu
+
+Tap the black tab with the name of the page, or press `sym` and wait a moment.
+
+![A menu](../../design/screens/05-menu.png)
+
+Each line shows its letter. After some days you will press `sym` and the letter without looking. These mean the same in most apps:
+
+| Keys | Command |
+|---|---|
+| `sym` `N` | **New note**, or another new thing |
+| `sym` `T` | **Delete note…**, or whatever is chosen |
+| `sym` `E` | **Edit**, or **Rename…** |
+| `sym` `K` | **Category…** |
+| `sym` `L` | **Show category…** in a list |
+
+## Writing
+
+Capital letters: `⇧`, then the letter. The small sign on a key: `alt`, then the key. In a field for numbers the digits need no `alt`.
+
+A sign that is not on the keyboard: press `sym` twice, and a sheet shows where each one is.
+
+![The sheet of signs](../../design/screens/08-symbols.png)
+
+To move in a text, press `mic` twice. `E` `S` `D` `F` are arrows then, `W` and `R` go to the start and the end of the line. Press `⇧` first to select. Any other key ends it and does its own work.
+
+| Keys | In a text |
+|---|---|
+| `sym` `C` | **Copy** |
+| `sym` `X` | **Cut** |
+| `sym` `V` | **Paste** |
+| `sym` `A` | **Select all** |
+| `sym` `Z` | **Undo** |
+
+By touch: tap to place the caret, hold a word to select it, drag to select more. A small menu offers the same five.
+
+`⌫` deletes in a text, so it is not the way out. Tap **Done**. By keys: `mic` twice, then `D` down to the bar at the bottom, and `⏎`. If the text is empty, wait a second and press `⌫`. You cannot lose a note by leaving its page: it is kept as you type.
+
+## By finger
+
+| Gesture | What it does |
+|---|---|
+| Tap | Opens, presses, chooses. |
+| Hold for half a second | Opens the menu of that line. |
+| Drag up or down | Scrolls. |
+| Swipe sideways | Next day, page, picture or tab. |
+| Swipe down from the title bar | Opens the quick panel. |
+| Tap the name in the title bar | Opens the menu, or goes back if there is an arrow. |
+| Hold the name in the title bar | Shows the last apps, to go back to one. |
+
+![Going through HandOS](../../design/sheets/navigation.png)
+
+## The quick panel
+
+![The quick panel](../../design/screens/04-quick-panel.png)
+
+Hold `sym`, or swipe down from the title bar. It has the radios, **Night** for white on black, **Silent**, the volume, and **Lock**. The picture also has a slider for the light of the screen; it is only there on a device that has such a light, and this one has none. Use **Clean** if shadows of old pages stay on the display: it flashes once and they are gone.
+
+`$` held switches the sounds off or on. Alarms ring all the same.
+
+## In the dark
+
+The screen has no light of its own; read it by a lamp like paper. The keys can shine. **Settings**, **Keys & touch**, **Keyboard light** has three choices: **Never**, **Always**, and **With screen**, which means with the first key or finger, and off again after a while. **Settings**, **Display**, **Light stays on** says how long.
+
+## The power menu
+
+![The power menu](../../design/screens/82-power-menu.png)
+
+Hold the key at the side for two seconds. In this version it offers **Lock**, **Restart**, and **Restart for installing**, which is for new firmware. There is no way to switch the device off yet.
+
+## If you cannot see the screen well
+
+**Settings**, **Access** has **Speak the screen**. It reads out what is chosen, through the headphones of the audio model. `sym` and the space bar say it again; twice, and it is spelled letter by letter. A password or a code is only spoken if you ask for it like that. **Less movement** stops the pages from sliding. **Hold time** makes a hold shorter or longer.

@@ -1,0 +1,75 @@
+# Music, reader, pictures, recorder, games
+
+All but the games need a [memory card](first-start.md#a-memory-card).
+
+## Music
+
+Plays MP3, FLAC, WAV, Ogg Vorbis and Opus from the card, through the headphones of the audio model.
+
+![Music](../../design/screens/70-music.png)
+
+The first time, choose **Library** and let it look for your music. Then it is sorted into **Albums**, **Artists**, **Songs** and **Playlists**. Music goes on while you use other apps.
+
+| Keys | What they do |
+|---|---|
+| space | Pause, and on again |
+| `sym` `S` | **Shuffle** |
+| `sym` `O` | **Songs** |
+| `sym` `R` | **Look for music again**, in the library |
+
+The player has not been tried on the device yet, only in the simulator.
+
+## Reader
+
+Reads EPUB, FB2, text and Markdown from the folder `Books`. It remembers the page of each book.
+
+![A book](../../design/screens/72-reader.png)
+
+A new book is made ready once, which takes a moment. The space bar turns the page, and so do a tap at the right and a swipe. A book with copy protection cannot be read.
+
+| Keys | What they do |
+|---|---|
+| space | Next page |
+| `sym` `C` | **Contents** |
+| `sym` `M` | **Bookmark this page** |
+| `sym` `B` | **Bookmarks** |
+| `sym` `F` | **Find in this book** |
+| `sym` `R` | **Look for books again**, in the list of books |
+| `sym` `W` | **Look on the whole card** |
+
+A search begins at the open page. `⏎` goes to the next place.
+
+## Pictures
+
+Shows what lies in the folders `Pictures` and `DCIM`, in black and white dots.
+
+![Pictures](../../design/screens/73-pictures.png)
+
+| Keys | What they do |
+|---|---|
+| `⏎` | Shows the picture |
+| space | Next picture |
+| `sym` `T` | **Delete**: it goes to the trash |
+
+## Recorder
+
+For talks and thoughts, with marks for the places that matter. The device does not show it yet, because nothing records there so far. It can be tried in the simulator.
+
+![The recorder](../../design/screens/71-recorder.png)
+
+Recordings will lie in the folder `Recordings` of the card. The marks lie beside each in a small text file, and go along when you move, copy, rename or delete the recording in Files.
+
+## Games
+
+**4096**, **Solitaire**, **Blocks**, **Bricks** and **Salvo**. Each is kept where you left it.
+
+![Solitaire](../../design/screens/74b-solitaire.png)
+
+`E` `S` `D` `F` are arrows here without `alt`, and for the other hand `I` `J` `K` `L`. `P` pauses. Everything can be done by finger too; **Help** explains each game.
+
+| Keys | What they do |
+|---|---|
+| `sym` `N` | **New game** |
+| `sym` `H` | **Help** |
+| `sym` `S` | **Settings**, such as how hard it is |
+| `sym` `R` | **Scores** |

@@ -1,0 +1,102 @@
+# Calculator, clock, files, vault, sensors, terminal
+
+## Calculator
+
+For sums as you would write them: `12 × (3 + 4)`. The tape above keeps the last ones. The choice at the lower right leads to two more pages.
+
+![The calculator](../../design/screens/60-calculator.png)
+
+Digits need no `alt` here, and `⏎` gives the result.
+
+| Keys | What they do |
+|---|---|
+| `⏎` | The result |
+| `⌫` | Deletes the last sign |
+| `sym` `D` | **Degrees** |
+| `sym` `R` | **Radians** |
+| `sym` `P` | **Digits…**: two or four places, or all digits |
+| `sym` `M` | **Clear memory** |
+
+**Hex** counts with whole numbers and shows each in four bases at once, for those who program.
+
+**Units** shows one value in every unit of its kind: length, mass, temperature and nine more. The arrows left and right change the kind, up and down the unit that you type in.
+
+![One length in all units](../../design/screens/60c-calculator-units.png)
+
+## Clock
+
+Four pages: **World**, **Alarm**, **Timer** and **Watch**. Swipe sideways to change, or go up to the row of names with the arrows and then left or right.
+
+![Alarms](../../design/screens/61b-alarms.png)
+
+Alarms and the timer ring while the device is locked. Up to eight alarms can have a name and a choice of days each; the space bar switches the chosen one on or off. They ring on the audio model through the headphones only, because the board has no speaker. The motor buzzes on both.
+
+| Keys | What they do |
+|---|---|
+| space | Switches an alarm on or off |
+| `sym` `N` | **New alarm**, on the page **Alarm** |
+| `sym` `T` | **Delete alarm** |
+| `sym` `N` | **Add a city**, on the page **World** |
+| `sym` `U` | **Move up**, for a city |
+| `sym` `D` | **Move down** |
+| `sym` `T` | **Delete city** |
+
+For a timer of any length choose **Other…** and type minutes, or hours and minutes like `1:30`.
+
+## Files
+
+For everything on the card: open, copy, move, rename, delete.
+
+![Files](../../design/screens/62-files.png)
+
+To copy a file: go to it, press `sym` `C` for **Copy**, open the folder where it should go, and press `sym` `V` for **Put here**. To move it, start with `sym` `X` for **Move**. If the name is taken, the copy gets a number. Copying goes on while you do something else.
+
+| Keys | What they do |
+|---|---|
+| `⏎` | Opens the file or the folder |
+| `sym` `C` | **Copy** |
+| `sym` `X` | **Move** |
+| `sym` `V` | **Put here** |
+| `sym` `N` | **New folder** |
+| `sym` `E` | **Rename…** |
+| `sym` `T` | **Delete**: it goes to the trash |
+
+The choice at the lower right changes between **Card** and **Inside**. What lies inside belongs to HandOS and can only be looked at.
+
+Files were copied, renamed and deleted on the device, but not many yet. Keep the originals of what matters.
+
+## Vault
+
+For passwords, one-time codes and SSH keys. Everything in it is encrypted, if there is a PIN or a passphrase.
+
+![The vault](../../design/screens/63-vault.png)
+
+**Codes** are the six digits that change every 30 seconds. To add one, choose **New** and type the secret that the web page shows, or its whole line that begins with `otpauth:`. **Logins** hold a name and a password, and the button beside the password makes a new one. **Keys** are for SSH.
+
+`⏎` on a code copies it for one minute.
+
+| Keys | What they do |
+|---|---|
+| `⏎` | Copies a code, opens a login |
+| `sym` `N` | **New** |
+| `sym` `O` | **New secret note** |
+| `sym` `E` | **Edit** |
+| `sym` `T` | **Delete entry** |
+
+A deleted entry does not go to the trash. You can take it back for a moment only. The vault locks itself after a minute without a key; **Settings**, **Security**, **Lock vault** changes that. What the lock is worth stands in [its own chapter](lock.md).
+
+One-time codes need the right time. If a page refuses them, look at the clock.
+
+## Sensors
+
+Shows what the device feels: **Motion**, **Steps**, **Light** and **Radio**. **Hold** stops the picture. A sensor that your board does not have, or that is not read yet, says so.
+
+![Sensors](../../design/screens/65-sensors.png)
+
+## Terminal
+
+For work on another computer by SSH. The device does not show it yet: it runs in the simulator only.
+
+![Hosts](../../design/screens/52-ssh-hosts.png)
+
+It keeps a list of hosts, logs in with a key from the vault or with a password, and stops if a host shows another key than before. Compare the key the first time.

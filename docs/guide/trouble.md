@@ -1,0 +1,67 @@
+# When something goes wrong
+
+## The screen shows shadows of old pages
+
+That is e-paper. Open the quick panel, hold `sym` for it, and press **Clean**.
+
+## The device does not answer
+
+Wait half a minute: if HandOS hangs, it restarts by itself. What you typed before is kept.
+
+If that does not help, hold the key at the side for two seconds and choose **Restart**. If even that does nothing, ask before you try anything that writes to the device: what is on it may still be saved.
+
+## An app was closed
+
+![An app has stopped](../../design/screens/14-crash.png)
+
+**Reopen** starts it again. The page lists some numbers for a report; it holds no messages, contacts or positions. For one of your own apps, the page says in which line it was. If it happens every time, its data may be the cause: open the menu of the app, **Clear data…**.
+
+## The clock shows no time, or a wrong one
+
+- **--:--** means that nothing has told the time yet. Go to a window or outside, and wait some minutes for GPS.
+- Wrong by whole hours: look at **Settings**, **Date & time**, **Time zone**.
+- To set it by hand: on the same page, **Set by**, then **Hand**.
+
+## The card is not found
+
+- **No card**: this version sees only a card that was there at the start. Leave it in and choose **Restart** in the power menu.
+- **The card cannot be read**: take it out, put it in again, and restart. If it stays like that, copy its files with a computer.
+- Nothing can be written: some adapters for cards have a small switch that locks them.
+
+## No sound
+
+- Only the audio model has sound, and only through headphones: the board has no speaker.
+- **Settings**, **Sound & haptics**, **Model** must be **Audio**.
+- **Silent** may be on. Hold `$` to change it.
+
+## The battery is empty too soon
+
+**Settings**, **Power**, **Use by app** shows which app took how much while no cable was in. GPS and Wi-Fi take the most: switch off what you do not need in the quick panel.
+
+## I forgot the PIN
+
+Type any PIN. After a wrong one, tap the line that says **use recovery code**. Without a recovery code what is encrypted is lost. See [The lock and the recovery code](lock.md#the-recovery-code).
+
+## I deleted something
+
+**Undo** at the bottom of the screen, right away. Later it is in the [trash](backup.md#trash).
+
+## Everything reacts to the wrong keys
+
+The title bar shows if arrows or signs are switched on. `alt` once ends it.
+
+## The store
+
+**Not saved: the store is full**: delete some old notes or events, and empty the trash.
+
+**Store error** means that HandOS cannot read its own memory. What you enter then is lost at the next restart. Do not enter anything new, and ask for help before you install or erase something: what is there may still be saved.
+
+## A new firmware
+
+There is no release yet, and HandOS does not look for updates by itself. A new version is built from the source and written by USB; [the notes for developers](../WORKING.md) say how. A new firmware is on trial: if it does not start well three times, the older one is back.
+
+Never send a USB reset to the device from a tool that offers it. Use **Restart** in the power menu.
+
+## Telling us
+
+Say what you did, what you expected and what came instead. The version stands in **Settings**, **About**. Leave out names, addresses and codes.

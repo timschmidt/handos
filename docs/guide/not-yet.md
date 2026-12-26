@@ -1,0 +1,49 @@
+# What is not there yet
+
+HandOS is in development. This page is about the present version, on the device. The [status](../STATUS.md) for developers has every detail.
+
+## What the device does not show yet
+
+HandOS hides what it cannot do, so you will not find these. The pictures in this guide show some of them.
+
+| Not there | What it means for you |
+|---|---|
+| **Messages** | No messages by mesh. The radio does not transmit. |
+| **Recorder** | No recordings. |
+| **Terminal** | No SSH. |
+| **Switch off** and **Sleep** | The device stays on. Lock it instead. |
+| **Storage mode…** | Nothing to prepare the device for months in a drawer. |
+| **Battery saver** | Nothing is switched off by itself when the battery gets low. |
+| **Card reader** | A computer cannot see the card by USB. Take it out. |
+| **Eject** and **Format…** | Do both with a computer. Do not take the card out while it is written to. |
+| **Updates** | No updates by themselves. |
+| **Save to card** | The report of a crash can be read, not stored. |
+| **Send by mesh…** | Nothing can be sent from Files or Notes. |
+| **Hardware test** | A button on the page about the device. |
+| **Movement** | The speed of moving pictures is fixed. |
+| **Large text** | There is one size of text. |
+| **Vibrate** | The motor cannot be switched off by itself. |
+
+## There, but hardly tried
+
+These are in the firmware and work in the simulator. On the device they have not run at all, or only for a moment:
+
+- joining a Wi-Fi network, and the time from the network
+- the music player
+- a card that is put in after the start: it is not noticed
+- fetching a map by Wi-Fi
+- recording a track: the position does not reach it yet, so it stays empty
+
+## Not on this device
+
+- A light for the screen. The display is paper: read it by daylight or a lamp. Only the keys can shine.
+
+## Not in the firmware
+
+- Charging the battery. It stays off until the reading of the battery's temperature has been confirmed.
+- The sync with a computer, see [Backup](backup.md). There is no other backup of what is in the device.
+- Bluetooth and the phone.
+
+## What nobody promises
+
+The lock was looked at closely, and its limits are written down in [Lock](lock.md). Nobody outside of the project has examined it. Do not trust it with something that would harm you if it came out.
