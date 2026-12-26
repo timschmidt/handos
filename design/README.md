@@ -32,7 +32,7 @@ All names, places, numbers, keys and codes in the screens are invented. `tools/s
 
 From top to bottom:
 
-- **Title bar, 22 px.** A black tab with the app or record name, a 2 px rule, status at the right. Tap the tab for the menu, hold it for the app switcher. In a detail view the tab starts with a back arrow, which has its own 34 px target. The status area is one target and opens the quick panel.
+- **Title bar, 22 px.** A black tab with the app or record name, a 2 px rule, status at the right. Tap the tab for the menu, hold it for the app switcher. In a detail view, and in any app that was opened from another one, the tab starts with a back arrow, which has its own 34 px target; the name beside it goes back too where there is no menu. The status area is one target and opens the quick panel.
 - **Content, 264 px.** This number divides evenly into 8 rows of 33, 11 compact rows of 24, or 4 launcher rows of 66, so lists never show a cut row.
 - **Command bar, 34 px.** At most three actions at the left, a view or category choice at the right. Always at the bottom, next to the thumbs and the keyboard.
 
@@ -130,7 +130,7 @@ Home, app, record: three levels, rarely four. Back always goes up one, and Home 
 
 The launcher shows four rows of four. Further apps follow on more rows: arrows walk there, a swipe up shows them. A swipe to the side changes the category.
 
-The app switcher (hold the title tab) lists the last six apps without the present one, so that Hold, Enter goes back and forth between two.
+The app switcher (hold the title tab) lists the last six apps without the present one, so that Hold, Enter goes back and forth between two. Its last row is Home: with it every page can be left by finger alone.
 
 ## Rune: the IDE
 

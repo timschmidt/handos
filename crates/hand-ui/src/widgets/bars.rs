@@ -21,6 +21,9 @@ pub struct Status {
     pub icons: [Option<&'static Image>; 8],
     /// A keyboard modifier that is on, as a word or sign.
     pub sign: Option<&'static str>,
+    /// The page was opened from another one: its title has the arrow back,
+    /// whichever page it is.
+    pub came_from: bool,
 }
 
 /// The battery, 18 × 10 pixels.
@@ -75,7 +78,8 @@ pub fn draw_status(c: &mut Canvas<'_>, right: i32, y: i32, s: &Status, ink: Ink)
 
 impl<'a> Ui<'a> {
     /// The title bar of an app's first screen: a tap on the tab opens the
-    /// menu, a hold the app switcher; the status opens the quick panel.
+    /// menu, a hold the app switcher; the status opens the quick panel. If it
+    /// was opened from another app, it has the arrow back too.
     pub fn title(&mut self, name: &str) {
         self.title_bar(name, false);
     }
@@ -86,6 +90,7 @@ impl<'a> Ui<'a> {
     }
 
     fn title_bar(&mut self, name: &str, back: bool) {
+        let back = back || self.status.came_from;
         let h = layout::TITLE_BAR;
         let bar = Rect::new(0, 0, screen::WIDTH, h);
         self.c.fill(bar, Ink::White);
@@ -115,13 +120,15 @@ impl<'a> Ui<'a> {
             self.take();
             self.request(Request::QuickPanel);
         }
-        if back && self.touched(Rect::new(0, 0, touch::TARGET_MIN, reach)).clicked {
+        let arrow = Rect::new(0, 0, if back { touch::TARGET_MIN } else { 0 }, reach);
+        let arrow = self.touched(arrow);
+        if arrow.clicked {
             self.request(Request::Back);
         }
         let tab = self.touched(Rect::new(0, 0, w.max(touch::TARGET_MIN), reach));
         if tab.clicked {
             self.request(Request::Menu);
-        } else if tab.held {
+        } else if tab.held || arrow.held {
             self.request(Request::Switcher);
         }
         if self.touched(Rect::new(w, 0, screen::WIDTH - w, reach)).clicked {

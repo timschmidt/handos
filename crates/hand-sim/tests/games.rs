@@ -215,8 +215,10 @@ fn all_five_by_touch() {
     assert_eq!(s.stage.shell.screen(), Id::Games);
 
     by_touch(&mut s, Game::Solitaire);
+    let stock = game!(s, Solitaire).board().len(0);
     s.stage.tap(16, 40);
-    assert_eq!(game!(s, Solitaire).board().len(1), 1);
+    // The card lies open now; an ace has gone up by itself.
+    assert_eq!(game!(s, Solitaire).board().len(0), stock - 1);
     // A card that is tapped goes where it fits, or stays: try all of them.
     for x in 0..7 {
         let (g, up) = (game!(s, Solitaire), 6 + x);

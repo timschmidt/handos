@@ -25,11 +25,11 @@ def setup_name(c):
     ui.bar(c, "Back", right=("Skip", ("Next", {"default": True, "w": 64})))
 
 
-@screen("80-switcher", "App switcher. Hold the title tab. The last six apps and where each was left; Enter goes to the one before this.")
+@screen("80-switcher", "App switcher. Hold the title tab. The last six apps and where each was left; Enter goes to the one before this. Home is the last row, for a finger.")
 def switcher(c):
     calendar_below(c)
     ui.scrim(c)
-    c.rect(0, TOP, W, 6 * 40, Wh)
+    c.rect(0, TOP, W, 7 * 40, Wh)
     rows = [("messages", "Messages", "Sam Bright"), ("notes", "Notes", "Antenna lengths"), ("reader", "Reader", "The Glass Ferry"),
             ("settings", "Settings", "Radios"), ("files", "Files", "Card / Maps"), ("terminal", "Terminal", "pi@attic")]
     for i, (ic, a, b) in enumerate(rows):
@@ -42,7 +42,9 @@ def switcher(c):
         c.text(50, y + 24, b, "small", ink, w=182)
         if i:
             c.dots(8, y + 39, 224)
-    c.rect(0, TOP + 240, W, 2)
+    c.icon(ui.app_icon("apps"), 8, TOP + 244)
+    c.text(50, TOP + 255, "Home", "uib")
+    c.rect(0, TOP + 280, W, 2)
 
 
 @screen("81-pin", "The PIN, for the lock screen, the vault and private notes. Number keys type without alt. After a wrong one it says so; with \"Erase after 10 wrong\" it also counts what is left.")

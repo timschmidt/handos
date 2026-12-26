@@ -940,6 +940,10 @@ impl<S: System> Stage<S> {
     /// Opens a screen as if from the launcher.
     pub fn open(&mut self, id: Id, arg: u32) {
         self.home();
+        if !self.shell.is_alone() {
+            // It takes no time, as games are dealt by the clock.
+            self.shell.press(&mut self.sys, Key::Home.into(), self.now);
+        }
         self.shell.go(&mut self.sys, id, arg, self.now);
         self.settle();
     }

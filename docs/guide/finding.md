@@ -48,6 +48,6 @@ These are the pages that people look for:
 
 ## What you had open before
 
-Hold the name in the title bar. The last six apps are listed. The first one is where you were before, so holding and `⏎` go back and forth between two.
+Hold the name in the title bar. The last six apps are listed. The first one is where you were before, so holding and `⏎` go back and forth between two. The last line is **Home**.
 
 ![The last apps](../../design/screens/80-switcher.png)

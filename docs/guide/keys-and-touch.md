@@ -73,7 +73,7 @@ By touch: tap to place the caret, hold a word to select it, drag to select more.
 | Swipe sideways | Next day, page, picture or tab. |
 | Swipe down from the title bar | Opens the quick panel. |
 | Tap the name in the title bar | Opens the menu, or goes back if there is an arrow. |
-| Hold the name in the title bar | Shows the last apps, to go back to one. |
+| Hold the name in the title bar | Shows the last apps, to go back to one, and **Home**. |
 
 ![Going through HandOS](../../design/sheets/navigation.png)
 

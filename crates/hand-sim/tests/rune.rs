@@ -8,6 +8,7 @@ use hand_apps::services::{Agenda, Permission, Programs, RunState, Standing, Task
 use hand_rune_abi::host::CANNOT;
 use hand_rune_abi::msg::Trouble;
 use hand_sim::machine::{Disk, Real, Sim, start};
+use hand_sim::pixels;
 use hand_sim::rune::{built, install};
 use hand_system::rune::Arrival;
 use hand_ui::Key;
@@ -95,7 +96,9 @@ fn an_app_keeps_its_state_and_comes_back() {
     s.stage.open(Id::RuneApp, id);
     until(&mut s, "the app again", state(RunState::Open));
     s.wait(300);
-    assert!(*s.stage.frame() == one);
+    // But for the title: the first time the editor had opened it, so it had the
+    // arrow back.
+    assert!(pixels(s.stage.frame()).skip(240 * 22).eq(pixels(&one).skip(240 * 22)));
 }
 
 #[test]

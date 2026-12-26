@@ -447,7 +447,8 @@ fn an_event_that_a_computer_deletes_closes_its_page() {
     let (_, tail) = rest.split_once("END:VEVENT").unwrap();
     d.write("Calendar.ics", &format!("{head}{}", tail.trim_start()));
     d.s.stage.open(Id::Calendar, 0);
-    d.s.stage.open(Id::EventEdit, id);
+    let stage = &mut d.s.stage;
+    stage.shell.go(&mut stage.sys, Id::EventEdit, id, stage.now);
     d.sync(YES);
     d.s.wait(300);
     assert_eq!(d.s.stage.shell.screen(), Id::Calendar);

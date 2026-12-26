@@ -18,6 +18,8 @@ pub struct Find {
     sel: usize,
     /// 0 for all apps, else one more than the place in [`KINDS`].
     only: usize,
+    /// Back from a hit, and nothing typed since.
+    came_back: bool,
 }
 
 const KINDS: [Kind; 7] = [Kind::App, Kind::Contact, Kind::Message, Kind::Event, Kind::Task, Kind::Note, Kind::Place];
@@ -55,9 +57,13 @@ impl Screen for Find {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         ui.title(s.find);
+        // The words were read already: `⌫` does not take them letter by letter.
+        if self.came_back && ui.key(Key::Backspace) {
+            return Nav::Back;
+        }
         let r = Rect::new(8, CONTENT.y + 7, 224, 26);
         if ui.autofocus().field(r, &mut self.edit, &mut self.text, s.find_hint) {
-            self.sel = 0;
+            (self.sel, self.came_back) = (0, false);
         }
         let hits = self.hits(cx);
         let count = hits.iter().flatten().count();
@@ -160,6 +166,7 @@ impl Screen for Find {
         let text = bytes[..end].utf8_chunks().next().map_or("", |c| c.valid());
         self.text = text.into();
         self.edit = Edit::at_end(&self.text);
+        self.came_back = true;
         (self.sel, self.only) = (r.0[0] as usize & 0xff, r.0[0] as usize >> 8);
     }
 }

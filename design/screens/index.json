@@ -954,8 +954,8 @@
  {
   "id": "80-switcher",
   "group": "System",
-  "note": "App switcher. Hold the title tab. The last six apps and where each was left; Enter goes to the one before this.",
-  "black": 0.209,
+  "note": "App switcher. Hold the title tab. The last six apps and where each was left; Enter goes to the one before this. Home is the last row, for a finger.",
+  "black": 0.212,
   "grey": false
  },
  {

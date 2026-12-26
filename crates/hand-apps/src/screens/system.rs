@@ -19,7 +19,8 @@ impl Screen for Switcher {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         const ROW: i32 = 40;
         let shown = || cx.recent.iter().enumerate().filter(|(_, r)| Some(r.app) != cx.app);
-        let h = shown().count() as i32 * ROW;
+        let last = shown().count() as i32 * ROW;
+        let h = last + ROW;
         let page = Rect::new(0, TITLE_BAR, SCREEN.w, SCREEN.h - TITLE_BAR);
         ui.c.fade(page);
         ui.c.fill(Rect::new(0, TITLE_BAR, SCREEN.w, h), Ink::White);
@@ -46,8 +47,23 @@ impl Screen for Switcher {
                 nav = Nav::Switch(i);
             }
         }
+        // The way out by finger: the key for it is `⌫`, held.
+        let home = Rect::new(0, TITLE_BAR + last, SCREEN.w, ROW);
+        if last == 0 {
+            ui.autofocus();
+        }
+        let hit = ui.target_in(home, home);
+        let ink = if hit.lit { Ink::White } else { Ink::Black };
+        if hit.lit {
+            ui.c.fill(home, Ink::Black);
+        }
+        ui.c.image(8, home.y + 4, &icons::APP_APPS, ink);
+        ui.c.text(50, home.y + 15, cx.s.home_word, &UI_BOLD, ink);
+        if hit.clicked {
+            return Nav::Home;
+        }
         ui.c.fill(Rect::new(0, TITLE_BAR + h, SCREEN.w, 2), Ink::Black);
-        if nav == Nav::Stay && (h == 0 || ui.key(Key::Backspace) || ui.touched(SCREEN).clicked) {
+        if nav == Nav::Stay && (ui.key(Key::Backspace) || ui.touched(SCREEN).clicked) {
             return Nav::Back;
         }
         nav

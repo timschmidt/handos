@@ -889,6 +889,13 @@ impl Shell {
         }
         match done.request {
             Some(Request::Back) => self.back(sys, now),
+            // The name beside the arrow does what the arrow does, if it has no
+            // menu.
+            Some(Request::Menu) if self.came_from() => {
+                if !self.show_menu(sys, now) {
+                    self.back(sys, now);
+                }
+            }
             Some(Request::Menu) => self.open_menu(sys, now),
             Some(Request::RowMenu) => _ = self.show_menu(sys, now),
             Some(Request::QuickPanel) => self.toggle_panel(sys, now),
@@ -1289,6 +1296,16 @@ impl Shell {
 
     // -- drawing --------------------------------------------------------------
 
+    /// Whether the page is one that no key and no title leads away from.
+    pub(crate) fn is_alone(&self) -> bool {
+        self.active().screen.get().is_alone()
+    }
+
+    /// Whether another page than the launcher has opened the present one.
+    fn came_from(&self) -> bool {
+        self.stack.last().is_some_and(|e| !matches!(e.id, Id::Launcher | Id::Lock))
+    }
+
     fn status(&self, sys: &dyn System) -> Status {
         use hand_ui::keys::Sticky::{Locked, Off, Once};
         let b = sys.battery();
@@ -1301,6 +1318,7 @@ impl Shell {
             },
             percent: b.percent,
             charging: b.charging,
+            came_from: self.came_from(),
             ..Status::default()
         };
         let all = [

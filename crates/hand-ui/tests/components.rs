@@ -156,6 +156,7 @@ fn title_with_everything_on() {
             None,
         ],
         sign: None,
+        ..Status::default()
     };
     let mut st = UiState::default();
     let mut ui = Ui::draw(&mut st, &status, &mut got, 0);

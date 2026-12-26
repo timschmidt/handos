@@ -654,7 +654,7 @@ def stopped(c):
 
 
 def stop_page(c, lines, n, column, length, words, way=None):
-    ui.title(c, "Habits stopped")
+    ui.title(c, "Habits stopped", back=True)
     c.icon(SPROUT, 10, 34)
     c.para(52, 36, f"Line {n} asked for something that is not there. What it had saved is kept.", 180)
     c.rect(0, 96, W, 1)
