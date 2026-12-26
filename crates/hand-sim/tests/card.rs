@@ -241,6 +241,58 @@ fn books_are_found_on_the_whole_card_if_wanted() {
     assert_eq!(s.stage.sys.books(), 1);
 }
 
+/// A book is opened where it lies, also outside the folder for books; the list
+/// of books knows how far it was read.
+#[test]
+fn a_book_opens_from_the_files() {
+    let mut card = Card::empty();
+    let text = |w: &str| (0..3000).map(|i| format!("{w}{i} ")).collect::<String>();
+    put(&mut card, "/Books/One.txt", text("a").as_bytes()).unwrap();
+    let long = format!("/Else/{}.txt", "Two ".repeat(30));
+    put(&mut card, &long, text("b").as_bytes()).unwrap();
+    let mut s = boot(card);
+    play(&mut s, "open files; wait 300; key down; key enter; wait 300");
+    assert!(names(&s)[0].ends_with("….txt"));
+    play(&mut s, "key enter; wait 3000");
+    assert_eq!((s.stage.shell.screen(), s.stage.sys.book_state()), (Id::Page, BookState::Ready));
+    assert!(page(&s).starts_with("b0 ") && s.stage.sys.book_title().starts_with("Two Two"), "{}", page(&s));
+    play(&mut s, "key right; key right; wait 300");
+    let here = page(&s);
+    // Away and back again.
+    play(&mut s, "key home; wait 500; open files; wait 300; key enter; wait 2000");
+    assert_eq!(page(&s), here);
+    play(&mut s, "key back; wait 300; key back; wait 300; key up; key enter; wait 300; key enter; wait 3000");
+    assert!(page(&s).starts_with("a0 "), "{}", page(&s));
+    play(&mut s, "open books; wait 1000; open files; wait 300; key enter; wait 1000; key right; key right; wait 300");
+    let here = page(&s);
+    play(&mut s, "open books; wait 1000");
+    assert_eq!(s.stage.sys.books(), 1);
+    assert!(s.stage.sys.book(0).unwrap().read.is_some());
+    play(&mut s, "key enter; wait 1000");
+    assert_eq!(page(&s), here);
+}
+
+/// A large file is copied while its owner does something else, and is whole.
+#[test]
+fn a_copy_goes_on_in_other_apps() {
+    let mut card = Card::empty();
+    let big: Vec<u8> = (0..6 << 20).map(|i: u32| (i / 7) as u8).collect();
+    put(&mut card, "/A/big.bin", &big).unwrap();
+    put(&mut card, "/B/small.txt", b"small").unwrap();
+    let mut s = boot(card);
+    play(&mut s, "open files; wait 300; key enter; wait 300");
+    s.stage.keys(&[Key::Command('C')]);
+    play(&mut s, "key back; wait 300; key down; key enter; wait 300");
+    s.stage.keys(&[Key::Command('V')]);
+    s.wait(20);
+    assert!(s.stage.sys.carried().is_some_and(|c| c.done.is_some()));
+    assert_eq!(names(&s), ["small.txt"], "a half file is not shown");
+    play(&mut s, "open calendar; wait 30000; open files; wait 500");
+    assert_eq!((s.stage.sys.carried(), names(&s)), (None, vec!["big.bin".into(), "small.txt".into()]));
+    let card = eject(&mut s);
+    assert!(read(card, "/B/big.bin").unwrap() == big);
+}
+
 /// Switched off in the middle of a page and of a recording, both are there
 /// at the next start.
 #[test]

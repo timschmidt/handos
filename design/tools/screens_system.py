@@ -166,13 +166,13 @@ def settings(c):
     ui.bar(c, "icon:find|Find", right=("pop:Device",))
 
 
-@screen("10-radios", "Radios. Every transmitter in one place, with what it is doing and what it costs.")
+@screen("10-radios", "Radios. Every transmitter in one place, with what it is doing and what it costs. A row opens its page; only the switch switches.")
 def radios(c):
     ui.title(c, "Radios", back=True)
     rows = [("Wi-Fi", "Attic · 192.168.4.23", 1), ("Bluetooth", "Off", 0), ("LoRa mesh", "MeshCore · 869.6 MHz · 14 nodes", 1),
             ("Cellular", "Not fitted (audio model)", None), ("GPS", "Off · last fix 09:12", 0)]
     for i, (a, b, on) in enumerate(rows):
-        ui.row(c, TOP + 35 + i * ROW, a, b, toggle=on, sel=False)
+        ui.row(c, TOP + 35 + i * ROW, a, b, toggle=on, sel=False, chev=on is not None and a != "Bluetooth")
     ui.row(c, TOP, "Aeroplane mode", toggle=False, bold=True)
     c.rect(0, TOP + 33, W, 2)
     y = TOP + 35 + 5 * ROW + 8
@@ -288,6 +288,28 @@ def wifi(c):
             c.icon(I.status("lock"), 203, y + 10)
     x, y, w = ui.dialog(c, "Join ridge-hut", "Password", [("Cancel", {}), ("Join", {"default": True})], extra=30, y=150)
     ui.field(c, x + 12, y - 2, w - 24, "cold-boots-7", True, 26)
+
+
+def no_wifi(c, on, head, why, icons=ui.STATE):
+    ui.title(c, "Wi-Fi", icons, back=True)
+    ui.row(c, TOP, "Wi-Fi", toggle=on, bold=True)
+    c.rect(0, TOP + 32, W, 2)
+    ui.empty(c, "satellite", head, why)
+
+
+@screen("17b-wifi-off", "Wi-Fi switched off, and what switching it on does: nothing is sent before a network is joined.")
+def wifi_off(c):
+    no_wifi(c, False, "Wi-Fi is off", "Switched on, it only listens\nuntil a network is joined.", ("message", "mesh"))
+
+
+@screen("17c-wifi-looking", "The first look takes two seconds.")
+def wifi_looking(c):
+    no_wifi(c, True, "Looking for networks…", "")
+
+
+@screen("17d-wifi-none", "Nothing is around. It goes on looking while the page is open.")
+def wifi_none(c):
+    no_wifi(c, True, "No networks found", "It goes on looking\nwhile this page is open.")
 
 
 @screen("18-alarm", "An alarm. It wakes the device from standby, vibrates and, on the audio model, sounds. Any key snoozes; Stop needs a tap or S.")

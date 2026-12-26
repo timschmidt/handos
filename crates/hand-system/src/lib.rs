@@ -13,7 +13,7 @@
 //! | [`ssh`] | `Buffers` 29 KB | `Line` 13 KB |
 //! | [`keeper`] | `Safe` 177 KB, and 2 MB while a code is checked | `Keeper` 2 KB |
 //! | [`dictaphone`] | `Takes` 77 KB, `Tape` 76 KB | `Dictaphone` 1 KB |
-//! | [`folder`] | `Rows` 154 KB | `Folder` 4 KB |
+//! | [`folder`] | `Rows` 171 KB | `Folder` 4 KB |
 //! | [`gallery`] | `Roll` 152 KB, `Darkroom` 395 KB | `Gallery` 1 KB |
 //! | [`reader`] | `Desk` 56 KB | `Reader` 1 KB |
 //! | [`rune`] | `Memory` 506 KB, `Desk` 213 KB | |
@@ -34,6 +34,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bare;
+mod carry;
 mod clocks;
 pub mod dictaphone;
 pub mod fetch;

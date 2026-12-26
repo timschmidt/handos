@@ -277,6 +277,20 @@ def pick_time(c):
     c.text(x + w - 14, y + 7, "1 h 30 min", "small", align="r")
 
 
+@screen("22d-next-day", "An end before the start is on the next day, and the sheet says so. So does the event then: 15:00 – 14:00 Fri.", PIM)
+def next_day(c):
+    import screens_apps as A
+    A.event_edit(c)
+    x, y, w = ui.dialog(c, "Time", "", [("Cancel", {}), ("Use", {"default": True})], extra=84)
+    for i, (a, v) in enumerate((("From", "1500"), ("To", "1400"))):
+        c.text(x + 14, y + 6 + i * 32, a, "uib")
+        ui.field(c, x + 70, y - 2 + i * 32, 72, v, i == 1, 26)
+    ui.checkbox(c, x + 14, y + 64, False)
+    c.text(x + 36, y + 66, "All day")
+    c.text(x + w - 14, y + 7, "23 h", "small", align="r")
+    c.text(x + w - 14, y + 39, "next day", "small", align="r")
+
+
 @screen("24b-contact-edit", "Editing a contact. Arrows go from field to field; empty ones cost nothing.", PIM)
 def contact_edit(c):
     ui.title(c, "Edit contact", back=True)
@@ -353,6 +367,31 @@ def recent(c):
 
 
 # -- Tools ---------------------------------------------------------------------
+@screen("28b-nothing-planned", "An agenda with nothing in it.", PIM)
+def nothing_planned(c):
+    ui.title(c, "Agenda")
+    ui.empty(c, "calendar", "Nothing planned", "What lies ahead is listed here, day by day.")
+    ui.bar(c, "New", "Today", right=("pop:Agenda",))
+
+
+CATEGORIES = ("Home", "Workshop", "Ideas", "Hut")
+
+
+@screen("29-categories", "Categories, from the last line of each list of them. Enter takes one, as the list would; the menu renames and deletes. What was in a deleted one stays and has none.", PIM)
+def categories(c):
+    ui.title(c, "Categories", back=True)
+    for i, name in enumerate(CATEGORIES):
+        ui.row(c, TOP + i * ROW, name, sel=i == 2)
+    ui.bar(c, "New", "icon:menu")
+
+
+@screen("29b-category-name", "One sheet names all there is to name: categories, files, places.", PIM)
+def category_name(c):
+    categories(c)
+    x, y, w = ui.dialog(c, "Rename", "", [("Cancel", {}), ("Done", {"default": True})], extra=30)
+    ui.field(c, x + 12, y - 2, w - 24, "Ideas", True, 26)
+
+
 @screen("61b-alarms", "Alarms. The switch keeps an alarm for later; events ring by themselves and are not listed.", TOOL)
 def alarms(c):
     ui.title(c, "Clock")

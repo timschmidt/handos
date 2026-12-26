@@ -334,6 +334,15 @@ impl Books for Fake {
     fn open_book(&mut self, i: usize) {
         self.media.book = i;
     }
+    fn open_book_file(&mut self, i: usize) -> bool {
+        let name = self.file(i).map(|f| f.name).unwrap_or_default();
+        self.media.book = usize::from(name.starts_with("knots"));
+        self.on_card()
+    }
+    fn reopen_book_file(&mut self) {}
+    fn book_title(&self) -> Str<64> {
+        BOOKS.get(self.media.book).map_or("", |b| b.0).into()
+    }
     fn book_place(&self) -> BookPlace {
         BookPlace { page: self.media.page.unsigned_abs(), pages: 201, minutes: Some(12) }
     }

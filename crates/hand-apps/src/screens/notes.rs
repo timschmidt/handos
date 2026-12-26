@@ -1,7 +1,7 @@
 //! `26-notes` and `27-note-edit`.
 
 use super::Id;
-use super::contacts::{category_name, choose_category};
+use super::categories;
 use super::launcher::LookUp;
 use super::pin::what;
 use crate::screen::{Cx, Gone, Message, Nav, Question, Resume, Screen};
@@ -27,11 +27,6 @@ mod command {
 /// Answers of the two lists of categories start here.
 const FILTER: u16 = 32;
 const CATEGORY: u16 = 64;
-
-fn category_of(cx: &Cx<'_>, id: u32) -> Option<u8> {
-    let name = cx.sys.note_head(id)?.category;
-    (0..).map_while(|i| cx.sys.category(Record::Note, i)).position(|c| c == name).map(|i| i as u8)
-}
 
 fn menu(cx: &Cx<'_>, m: &mut Menu) {
     let s = cx.s;
@@ -82,11 +77,12 @@ fn act(cx: &mut Cx<'_>, id: Option<u32>, title: &str, m: Message) -> Nav {
             cx.copy(&text);
         }
         (Message::Command(command::CATEGORY), Some(id)) => {
-            choose_category(cx, Record::Note, CATEGORY, s.none, category_of(cx, id));
+            categories::choose(cx, Record::Note, CATEGORY, s.none, cx.sys.category_of(Record::Note, id));
         }
-        (Message::Chosen(i), Some(id)) if i >= CATEGORY => {
-            cx.sys.set_note_category(id, (i - CATEGORY).checked_sub(1).map(|i| i as u8));
-        }
+        (Message::Chosen(c), Some(id)) if c >= CATEGORY => match categories::chosen(Record::Note, CATEGORY, c) {
+            Ok(i) => cx.sys.set_note_category(id, i),
+            Err(nav) => return nav,
+        },
         (Message::Command(command::PRIVATE), Some(id)) => {
             let on = !cx.sys.note_head(id).is_some_and(|n| n.private);
             if cx.sys.set_private(id, on) {
@@ -148,8 +144,8 @@ impl Screen for Notes {
             nav = Nav::Go(Id::NoteEdit, cx.sys.add_note());
         }
         let shown = cx.sys.shown_category(Record::Note);
-        if bar.pop(&category_name(cx, Record::Note, shown, s.all)) {
-            choose_category(cx, Record::Note, FILTER, s.all, shown);
+        if bar.pop(&categories::name(cx, Record::Note, shown, s.all)) {
+            categories::choose(cx, Record::Note, FILTER, s.all, shown);
         }
         nav
     }
@@ -159,8 +155,11 @@ impl Screen for Notes {
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
-        if let Message::Chosen(i @ FILTER..CATEGORY) = m {
-            cx.sys.show_category(Record::Note, (i - FILTER).checked_sub(1).map(|i| i as u8));
+        if let Message::Chosen(c @ FILTER..CATEGORY) = m {
+            match categories::chosen(Record::Note, FILTER, c) {
+                Ok(i) => cx.sys.show_category(Record::Note, i),
+                Err(nav) => return nav,
+            }
             self.list = ListState::new();
             return Nav::Stay;
         }
@@ -206,7 +205,7 @@ impl Screen for NoteEdit {
         if let Some(t) = cx.sys.note_text(self.id) {
             ui.autofocus().page(CONTENT, &mut self.edit, t, &LOOK);
         }
-        let category = category_of(cx, self.id);
+        let category = cx.sys.category_of(Record::Note, self.id);
         let mut bar = ui.bar();
         if bar.left(cx.s.done) {
             return Nav::Back;
@@ -214,8 +213,8 @@ impl Screen for NoteEdit {
         if cx.planned() {
             _ = bar.left(Button::only(&icons::FIND));
         }
-        if bar.pop(&category_name(cx, Record::Note, category, cx.s.none)) {
-            choose_category(cx, Record::Note, CATEGORY, cx.s.none, category);
+        if bar.pop(&categories::name(cx, Record::Note, category, cx.s.none)) {
+            categories::choose(cx, Record::Note, CATEGORY, cx.s.none, category);
         }
         Nav::Stay
     }

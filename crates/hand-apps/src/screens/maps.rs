@@ -6,7 +6,9 @@ use super::mesh::distance;
 use super::parts::choose;
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
 use crate::services::MapPainter;
-use crate::services::{AreaWish, Fix, LatLon, MapArea, MapView, Part, Pin, Pref, Radio, Satellite, TripKey, World};
+use crate::services::{
+    AreaWish, Feature, Fix, LatLon, MapArea, MapView, Part, Pin, Pref, Radio, Satellite, TripKey, World,
+};
 use crate::strings::size;
 use hand_map::geo::{distance_mm, scale_bar};
 use hand_ui::font::{NUM26, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
@@ -834,8 +836,9 @@ fn draw_sky(c: &mut Canvas<'_>, cx: &Cx<'_>, all: &[Option<Satellite>; SHOWN]) {
 
 fn draw_fix(c: &mut Canvas<'_>, cx: &Cx<'_>, f: Option<Fix>) {
     let s = cx.s;
+    let off = cx.sys.radio(Radio::Gps).on == Some(false);
     let values: [Str<24>; 5] = match f {
-        None => [s.no_fix.into(), "–".into(), "–".into(), "–".into(), "–".into()],
+        None => [if off { s.off } else { s.no_fix }.into(), "–".into(), "–".into(), "–".into(), "–".into()],
         Some(f) => {
             let (fast, unit) = speed(cx, f.speed);
             [
@@ -884,8 +887,13 @@ impl Screen for Gps {
             }
         }
         let mut bar = ui.bar();
-        let (copy, send) = (bar.left(s.copy), bar.left(s.send));
-        if bar.right(s.restart) {
+        let copy = bar.left(s.copy);
+        let send = cx.sys.built(Feature::App(Id::Messages)) && bar.left(s.send);
+        if cx.sys.radio(Radio::Gps).on == Some(false) {
+            if bar.right(s.switch_on) {
+                cx.sys.set_radio(Radio::Gps, true);
+            }
+        } else if bar.right(s.restart) {
             cx.sys.restart_gps();
             cx.toast(s.restart_gps);
         }

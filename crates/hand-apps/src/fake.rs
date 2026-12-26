@@ -21,7 +21,7 @@ use hand_ui::{Canvas, Ink, Key, Rect, Str, TextBuf, text};
 struct Note {
     text: Str<512>,
     changed: Moment,
-    category: Str<24>,
+    category: Option<u8>,
     private: bool,
     trashed: Option<Moment>,
 }
@@ -43,6 +43,8 @@ pub struct Fake {
     /// Only what is built, as on a device; the pictures show all of it.
     pub bare: bool,
     pub wifi: bool,
+    /// Networks around, and whether the first list is in.
+    pub around: (usize, bool),
     pub bluetooth: bool,
     pub mesh: bool,
     pub gps: bool,
@@ -209,7 +211,8 @@ impl Fake {
         let mut notes = [None; NOTES];
         for (slot, (text, changed, category, private)) in notes.iter_mut().zip(TEXTS) {
             let changed = Moment { day: 20_811 - 24 + changed.0, minute: changed.1 };
-            let category = category.into();
+            // Its place among those of `pim`.
+            let category = (category == "Workshop").then_some(1);
             *slot = Some(Note { text: text.into(), changed, category, private, trashed: None });
         }
         // At the end, as in the lists of `pim`.
@@ -217,7 +220,7 @@ impl Fake {
             notes.iter_mut().rev().zip([("Old shopping list\nTape, eggs", 23, false), ("Draft of the letter", 9, true)])
         {
             let changed = Moment { day: 20_811 - 24 + day, minute: 1100 };
-            let (text, category, trashed) = (text.into(), Str::new(), Some(changed));
+            let (text, category, trashed) = (text.into(), None, Some(changed));
             *slot = Some(Note { text, changed, category, private, trashed });
         }
         Self {
@@ -230,6 +233,7 @@ impl Fake {
             card: true,
             bare: false,
             wifi: true,
+            around: (NETWORKS.len(), true),
             bluetooth: false,
             mesh: true,
             gps: false,
@@ -271,9 +275,9 @@ impl Fake {
     }
 
     fn shown(&self) -> impl Iterator<Item = (usize, &Note)> {
-        let shown = self.shown_category(Record::Note).and_then(|i| self.category(Record::Note, i.into()));
+        let shown = self.shown_category(Record::Note);
         let all = self.notes.iter().enumerate().filter_map(|(i, n)| Some((i, n.as_ref()?)));
-        all.filter(move |(_, n)| n.trashed.is_none() && shown.is_none_or(|c| c == n.category))
+        all.filter(move |(_, n)| n.trashed.is_none() && shown.is_none_or(|c| n.category == Some(c)))
     }
 
     fn note_mut(&mut self, id: u32) -> Option<&mut Note> {
@@ -396,7 +400,10 @@ impl Radios for Fake {
         }
     }
     fn networks(&self) -> usize {
-        NETWORKS.len()
+        self.around.0
+    }
+    fn networks_known(&self) -> bool {
+        self.around.1
     }
     fn network(&self, i: usize) -> Option<Network> {
         let (name, state, bars, locked) = *NETWORKS.get(i)?;
@@ -443,7 +450,7 @@ impl Notes for Fake {
             preview: if hidden { Str::new() } else { preview },
             changed: n.changed,
             private: n.private,
-            category: n.category,
+            category: n.category.and_then(|i| self.category(Record::Note, i.into())).unwrap_or_default(),
         })
     }
     fn set_private(&mut self, id: u32, on: bool) -> bool {
@@ -454,16 +461,15 @@ impl Notes for Fake {
         may
     }
     fn set_note_category(&mut self, id: u32, i: Option<u8>) {
-        let name = i.and_then(|i| self.category(Record::Note, i.into())).unwrap_or_default();
         if let Some(n) = self.note_mut(id) {
-            n.category = name;
+            n.category = i;
         }
     }
     fn note_text(&mut self, id: u32) -> Option<&mut dyn TextBuf> {
         self.note_mut(id).map(|n| &mut n.text as &mut dyn TextBuf)
     }
     fn add_note(&mut self) -> u32 {
-        let (text, category) = (Str::new(), Str::new());
+        let (text, category) = (Str::new(), self.shown_category(Record::Note));
         self.put(Note { text, changed: self.now.moment(), category, private: false, trashed: None })
     }
     fn copy_note(&mut self, id: u32) -> Option<u32> {

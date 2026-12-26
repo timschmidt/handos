@@ -120,9 +120,9 @@ pub fn a_length(minutes: u16) -> u32 {
     ONE | LENGTH | u32::from(minutes)
 }
 
-/// The same for a start and an end.
+/// The same for a start and an end, which may be on a later day.
 pub fn time_range(from: u16, to: u16, all_day: bool) -> u32 {
-    u32::from(from) | u32::from(to) << 11 | if all_day { ALL_DAY } else { 0 }
+    u32::from(from % 1440) | u32::from(to % 1440) << 11 | if all_day { ALL_DAY } else { 0 }
 }
 
 /// Reads "9", "930", "9:30", "21.05" as minutes since midnight.
@@ -242,6 +242,9 @@ impl Screen for PickTime {
             if let [Some(_), Some(_)] = times {
                 let long = length(times);
                 ui.c.text_right(r.right() - 14, r.y + 7, &s.duration(long.into()), &SMALL, Ink::Black);
+                if times[1] < times[0] {
+                    ui.c.text_right(r.right() - 14, r.y + 39, s.on_next_day, &SMALL, Ink::Black);
+                }
             }
             let hit = ui.target(Rect::new(r.x + 12, r.y + 60, 100, 21));
             draw_check(&mut ui.c, r.x + 14, r.y + 64, self.all_day, Ink::Black);

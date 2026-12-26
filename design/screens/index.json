@@ -65,7 +65,7 @@
  {
   "id": "10-radios",
   "group": "System",
-  "note": "Radios. Every transmitter in one place, with what it is doing and what it costs.",
+  "note": "Radios. Every transmitter in one place, with what it is doing and what it costs. A row opens its page; only the switch switches.",
   "black": 0.121,
   "grey": false
  },
@@ -126,6 +126,27 @@
   "grey": false
  },
  {
+  "id": "17b-wifi-off",
+  "group": "System",
+  "note": "Wi-Fi switched off, and what switching it on does: nothing is sent before a network is joined.",
+  "black": 0.053,
+  "grey": false
+ },
+ {
+  "id": "17c-wifi-looking",
+  "group": "System",
+  "note": "The first look takes two seconds.",
+  "black": 0.052,
+  "grey": false
+ },
+ {
+  "id": "17d-wifi-none",
+  "group": "System",
+  "note": "Nothing is around. It goes on looking while the page is open.",
+  "black": 0.059,
+  "grey": false
+ },
+ {
   "id": "18-alarm",
   "group": "System",
   "note": "An alarm. It wakes the device from standby, vibrates and, on the audio model, sounds. Any key snoozes; Stop needs a tap or S.",
@@ -154,6 +175,27 @@
   "grey": false
  },
  {
+  "id": "21b-calendar-week",
+  "group": "Organiser",
+  "note": "Week. All hours that are taken fit; the picked event is black, and named below with what else the day holds.",
+  "black": 0.203,
+  "grey": false
+ },
+ {
+  "id": "21c-month-list",
+  "group": "Organiser",
+  "note": "Enter goes from the month to the picked day's events: up and down choose there, Enter opens, back returns.",
+  "black": 0.201,
+  "grey": false
+ },
+ {
+  "id": "21d-repeating",
+  "group": "Organiser",
+  "note": "Deleting an event that repeats asks how much of it. Undo brings either back.",
+  "black": 0.182,
+  "grey": false
+ },
+ {
   "id": "22-event-edit",
   "group": "Organiser",
   "note": "Editing an event. No Save button: closing keeps it. Undo is sym Z, or in the menu of a held word.",
@@ -171,6 +213,13 @@
   "id": "22c-pick-time",
   "group": "Organiser",
   "note": "Choosing a time. Number keys type without alt; 930 is enough for 09:30.",
+  "black": 0.139,
+  "grey": false
+ },
+ {
+  "id": "22d-next-day",
+  "group": "Organiser",
+  "note": "An end before the start is on the next day, and the sheet says so. So does the event then: 15:00 \u2013 14:00 Fri.",
   "black": 0.139,
   "grey": false
  },
@@ -228,6 +277,27 @@
   "group": "Organiser",
   "note": "Agenda. Days with something in them, one after the other; empty days are skipped.",
   "black": 0.149,
+  "grey": false
+ },
+ {
+  "id": "28b-nothing-planned",
+  "group": "Organiser",
+  "note": "An agenda with nothing in it.",
+  "black": 0.061,
+  "grey": false
+ },
+ {
+  "id": "29-categories",
+  "group": "Organiser",
+  "note": "Categories, from the last line of each list of them. Enter takes one, as the list would; the menu renames and deletes. What was in a deleted one stays and has none.",
+  "black": 0.153,
+  "grey": false
+ },
+ {
+  "id": "29b-category-name",
+  "group": "Organiser",
+  "note": "One sheet names all there is to name: categories, files, places.",
+  "black": 0.162,
   "grey": false
  },
  {
@@ -452,6 +522,27 @@
   "group": "Tools",
   "note": "Files. Card and internal store side by side; opening a file picks the right app.",
   "black": 0.16,
+  "grey": false
+ },
+ {
+  "id": "62b-files-move",
+  "group": "Tools",
+  "note": "What was picked up waits at the foot of the list until it is put down in another folder.",
+  "black": 0.154,
+  "grey": false
+ },
+ {
+  "id": "62c-files-copying",
+  "group": "Tools",
+  "note": "A long copy goes on while one does other things, also in other apps. Stop leaves nothing half done.",
+  "black": 0.155,
+  "grey": false
+ },
+ {
+  "id": "62d-files-rename",
+  "group": "Tools",
+  "note": "A new name. The caret stands before the ending, which mostly stays.",
+  "black": 0.132,
   "grey": false
  },
  {

@@ -224,3 +224,31 @@ fn what_is_missing_cannot_be_switched_on() {
     assert_eq!(u.stage.sys.battery().percent, 0);
     assert!(!u.stage.sys.battery().is_known());
 }
+
+/// Without a radio that sends there is nobody to write to: neither the app
+/// nor the ways to it are there. With one they are.
+#[test]
+fn messages_need_a_radio() {
+    for there in [false, true] {
+        let mut u = Unit::start(&Parts::new(), None);
+        u.stage.sys.rest.radios[Radio::Mesh as usize] = there.then_some(false);
+        assert_eq!(u.stage.sys.built(Feature::App(Id::Messages)), there);
+        u.stage.home();
+        u.stage.type_text("mes");
+        u.stage.keys(&[Key::Enter]);
+        assert_eq!(u.stage.shell.screen() == Id::Messages, there);
+    }
+}
+
+/// The clock may use the receiver although its owner has switched it off.
+#[test]
+fn the_receiver_says_that_it_looks_for_the_time() {
+    let mut u = Unit::start(&Parts::new(), None);
+    u.stage.sys.rest.radios[Radio::Gps as usize] = Some(false);
+    let says = |u: &Unit| (u.stage.sys.radio(Radio::Gps).on, u.stage.sys.radio(Radio::Gps).detail.to_string());
+    assert_eq!(says(&u), (Some(false), "Off".into()));
+    u.stage.sys.rest.clock.looking = true;
+    assert_eq!(says(&u), (Some(false), "Looks for the time".into()));
+    u.stage.sys.rest.radios[Radio::Gps as usize] = Some(true);
+    assert_eq!(says(&u), (Some(true), "On".into()));
+}

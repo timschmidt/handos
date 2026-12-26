@@ -48,6 +48,10 @@ pub const SCAN_DEPTH: usize = 8;
 const SCAN_ENTRIES: u8 = 16;
 /// The books folder ("Find books in" › Books folder).
 pub const BOOKS_FOLDER: &str = "/Books";
+/// The row and the record of a book that the library does not have.
+const LOOSE: u16 = u16::MAX;
+/// Library records that one step compares with a path.
+const FIND_AT_ONCE: u16 = 8;
 /// Reading-position changes before the state is written anyway (a power
 /// cut loses at most this many page turns).
 const SAVE_EVERY: u8 = 16;
@@ -217,6 +221,8 @@ enum Pending {
 /// the contents file (cached) or the book itself (to convert).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Opening {
+    /// For a book opened by its path: its library record, this one or later.
+    Find(u16),
     Stat,
     State,
     Cache,
@@ -859,6 +865,21 @@ impl Shelf {
 
     /// A screen's request. Cheap, and only the model: the card work
     /// happens in [`Desk::step_with`].
+    /// Opens the book at `path`, whether the library has it or not. Its
+    /// position and bookmarks are the same either way. False if that is no
+    /// book, or the path is too long.
+    pub fn open_path(&mut self, path: &str) -> bool {
+        let name = path.rsplit_once('/').map_or(path, |p| p.1);
+        let Some(format) = Format::from_name(name).filter(|_| path.len() <= files::PATH_MAX) else { return false };
+        self.request(Req::Open(LOOSE));
+        let b = &mut self.book;
+        b.src.clear();
+        b.src.push(path);
+        (b.id, b.format, b.rec) = (files::book_id(path), format, LOOSE);
+        b.title.push_str(name.rsplit_once('.').map_or(name, |n| n.0));
+        true
+    }
+
     pub fn request(&mut self, r: Req) {
         let b = &mut self.book;
         match r {
@@ -1547,6 +1568,10 @@ impl Desk {
     /// format). The rest follows in steps of one file operation each
     /// ([`Desk::open_more`]).
     async fn open_book<D: BlockDevice>(&mut self, sh: &mut Shelf, vol: &mut Volume<'_, D>, row: u16) {
+        if row == LOOSE {
+            self.opening = Some(Opening::Find(0));
+            return;
+        }
         let b = &mut sh.book;
         let fail = |b: &mut Book| b.phase = Phase::Failed;
         let Some(rec_i) = sh.lib.record_of(row) else { return fail(b) };
@@ -1568,6 +1593,19 @@ impl Desk {
         let b = &mut sh.book;
         self.opening = None;
         match at {
+            Opening::Find(from) => {
+                self.opening = Some(match self.find_record(b, vol, from).await {
+                    None => Opening::Stat,
+                    Some(LOOSE) => Opening::Find(from + FIND_AT_ONCE),
+                    Some(rec) => {
+                        b.rec = rec;
+                        let n = usize::from(sh.lib.count).min(MAX_BOOKS);
+                        let row = sh.lib.order[..n].iter().position(|r| u16::from(*r) == rec);
+                        b.row = row.map_or(LOOSE, |r| r as u16);
+                        Opening::Stat
+                    }
+                });
+            }
             // The book as it is now.
             Opening::Stat => {
                 if vol.stat(b.src.as_str(), &mut self.entry).await.is_err() {
@@ -1625,6 +1663,31 @@ impl Desk {
                 begin_convert(&mut self.work, src);
             }
         }
+    }
+
+    /// The library record from `from` on that has the book's path: `None` if
+    /// none has, [`LOOSE`] if there are more to look at.
+    async fn find_record<D: BlockDevice>(&mut self, b: &Book, vol: &mut Volume<'_, D>, from: u16) -> Option<u16> {
+        let mut f = vol.open(LIBRARY_PATH, OpenMode::Read).await.ok()?;
+        if from == 0 {
+            let head = &mut self.io[..LIB_HEADER];
+            let whole = vol.read_exact_or_eof(&mut f, head).await.is_ok_and(|n| n == LIB_HEADER);
+            LibHeader::decode(head).filter(|h| whole && h.complete)?;
+        }
+        let path = b.src.as_str().as_bytes();
+        // The length and the path are the first of a record.
+        let rec = &mut self.io[..=files::PATH_MAX];
+        for i in from..from + FIND_AT_ONCE {
+            f.set_position(files::lib_record_at(i));
+            let n = vol.read_exact_or_eof(&mut f, rec).await.ok()?;
+            if n < rec.len() || usize::from(i) >= MAX_BOOKS {
+                return None;
+            }
+            if usize::from(rec[0]) == path.len() && rec[1..=path.len()].eq_ignore_ascii_case(path) {
+                return Some(i);
+            }
+        }
+        Some(LOOSE)
     }
 
     /// The text is there: the view at the saved position.
@@ -1840,7 +1903,7 @@ impl Desk {
                 // The package's title and author in the library (the
                 // search may have had only the file name), next step.
                 if !meta.title.is_empty() {
-                    self.retitle = Some((b.rec, meta.title, meta.author));
+                    self.retitle = (b.rec != LOOSE).then_some((b.rec, meta.title, meta.author));
                     b.title = meta.title;
                     if let Some(k) = b.row.checked_sub(sh.lib.first)
                         && k < u16::from(sh.lib.loaded)
@@ -1899,7 +1962,9 @@ impl Desk {
             let _ = vol.flush_file(&mut f).await;
         }
         // The library's progress for this book.
-        if let Ok(mut lf) = vol.open(LIBRARY_PATH, OpenMode::ReadWrite).await {
+        if rec != LOOSE
+            && let Ok(mut lf) = vol.open(LIBRARY_PATH, OpenMode::ReadWrite).await
+        {
             lf.set_position(files::lib_record_at(rec) + LIB_PROGRESS_AT as u64);
             if vol.write(&mut lf, &progress.to_le_bytes()).await.is_ok() {
                 let _ = vol.flush_file(&mut lf).await;

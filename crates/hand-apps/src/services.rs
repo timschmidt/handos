@@ -288,6 +288,10 @@ pub trait Radios {
     fn set_radio(&mut self, r: Radio, on: bool);
     fn networks(&self) -> usize;
     fn network(&self, i: usize) -> Option<Network>;
+    /// Somebody has looked for them since the list was opened.
+    fn networks_known(&self) -> bool {
+        true
+    }
     fn join(&mut self, i: usize, password: &str);
     /// Leaves this network and deletes its password.
     fn forget(&mut self, _i: usize) {}

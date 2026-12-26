@@ -632,3 +632,49 @@ fn without_a_card_maps_leads_to_the_position() {
     s.keys(&[Key::Enter]);
     assert_eq!((s.shell.screen(), s.sys.gps), (Id::Gps, true));
 }
+
+/// A tap on the words opens the radio's page, whether it is on or off; only
+/// the switch switches. By keys it is Enter and the space bar.
+#[test]
+fn a_radio_has_a_page_and_a_switch() {
+    let y = |r: usize| 22 + 35 + 33 * r as i32 + 16;
+    for (i, r, page) in [(0, Radio::Wifi, Id::Wifi), (2, Radio::Mesh, Id::Nodes), (4, Radio::Gps, Id::Gps)] {
+        for on in [true, false] {
+            let mut s = Stage::new();
+            s.sys.set_radio(r, on);
+            s.open(Id::Radios, 0);
+            s.tap(60, y(i));
+            assert_eq!((s.shell.screen(), s.sys.radio(r).on), (page, Some(on)));
+            s.keys(&[Key::Backspace]);
+            s.tap(218, y(i));
+            assert_eq!((s.shell.screen(), s.sys.radio(r).on), (Id::Radios, Some(!on)));
+
+            let mut s = Stage::new();
+            s.sys.set_radio(r, on);
+            s.open(Id::Radios, 0);
+            s.keys(&vec![Key::Down; i + 1]);
+            s.keys(&[Key::Char(' ')]);
+            assert_eq!((s.shell.screen(), s.sys.radio(r).on), (Id::Radios, Some(!on)));
+            s.keys(&[Key::Enter]);
+            assert_eq!((s.shell.screen(), s.sys.radio(r).on), (page, Some(!on)));
+        }
+    }
+    // One without a page is switched by the whole row; what is not there does
+    // nothing.
+    let mut s = Stage::new();
+    s.open(Id::Radios, 0);
+    let on = s.sys.radio(Radio::Bluetooth).on.unwrap();
+    s.tap(60, y(1));
+    s.tap(60, y(3));
+    assert_eq!((s.shell.screen(), s.sys.radio(Radio::Bluetooth).on), (Id::Radios, Some(!on)));
+}
+
+/// The page of a receiver that is off can switch it on.
+#[test]
+fn the_gps_page_switches_it_on() {
+    let mut s = Stage::new();
+    s.sys.gps = false;
+    s.open(Id::Gps, 0);
+    s.tap(200, 303);
+    assert_eq!(s.sys.radio(Radio::Gps).on, Some(true));
+}

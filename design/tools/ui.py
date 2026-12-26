@@ -210,11 +210,14 @@ def dots_v(self, x, y, h):
 Canvas.dots_v = dots_v
 
 
-def field(c, x, y, w, text, focus=False, h=24, ph=None, sel=None):
+def field(c, x, y, w, text, focus=False, h=24, ph=None, sel=None, caret=None):
     c.frame(x, y, w, h, 2 if focus else 1, r=3, fill=Wh)
     ty = y + (h - 9) // 2
     if text:
         ex = c.text(x + 7, ty, text, "ui", w=w - 14)
+        if caret:
+            # Closer than after the last one: on the edge of the letter.
+            ex = x + 5 + F["ui"].width(caret)
         if sel:
             c.invert(x + 7, ty - 3, ex - x - 7, 15)
     else:
@@ -337,6 +340,14 @@ def section(c, y, s):
     x = 14 + F["smallb"].width(s)
     c.rect(x, y + 9, W - 8 - x, 1)
     return y + 20
+
+
+def empty(c, icon, head, body):
+    """A page with nothing on it: a picture, what is missing, and a sentence."""
+    c.icon(app_icon(icon), 104, 62)
+    c.text(120, 142, head, "head", align="c")
+    for i, ln in enumerate(wrap(body, "ui", W - 16)):
+        c.text(120, 168 + 18 * i, ln, "ui", align="c")
 
 
 def key_strip(c, on=None):

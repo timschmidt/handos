@@ -207,6 +207,8 @@ impl Device for Bare {
                     | Pref::LookForUpdates
                     | Pref::EarlyVersions
             ),
+            // Until a radio sends, by mesh or as text messages.
+            Feature::App(Id::Messages) => self.modem || self.radios[Radio::Mesh as usize].is_some(),
             // Nothing records yet, and nothing carries a connection.
             Feature::App(first) => !matches!(first, Id::Recorder | Id::Hosts),
             Feature::Flag(_) => true,
@@ -284,7 +286,10 @@ impl Radios for Bare {
             Some(false) => self.words.off,
             None => self.words.not_there,
         };
-        RadioState { on, short: word.into(), detail: word.into(), share: 0 }
+        // Switched off, it still helps the clock.
+        let for_time = r == Radio::Gps && on == Some(false) && self.clock.looking;
+        let detail = if for_time { self.words.gps_for_time } else { word };
+        RadioState { on, short: word.into(), detail: detail.into(), share: 0 }
     }
     fn set_radio(&mut self, r: Radio, on: bool) {
         if let Some(r) = &mut self.radios[r as usize] {

@@ -421,6 +421,27 @@ pub enum FolderState {
     Failed,
 }
 
+/// What was picked up in one folder, to be put down in another.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Carried {
+    pub name: Str<48>,
+    /// The first one stays where it is.
+    pub copy: bool,
+    /// Bytes copied until now, if that is going on.
+    pub done: Option<u64>,
+}
+
+/// Why a file cannot have a name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NameFault {
+    /// Another file has it.
+    Taken,
+    /// With letters that no file name has.
+    Bad,
+    /// Not now.
+    Busy,
+}
+
 /// One folder at a time is open.
 pub trait Files {
     /// Somebody looks at it: it may have changed.
@@ -447,6 +468,18 @@ pub trait Files {
     /// Out of the trash, also a picture or a recording. False if that is not
     /// possible now.
     fn restore_file(&mut self, id: u32) -> bool;
+    /// Remembers a file or folder, to be copied or moved. False while
+    /// something is being copied.
+    fn pick_up(&mut self, i: usize, copy: bool) -> bool;
+    fn carried(&self) -> Option<Carried>;
+    /// Not a folder into itself, nor anything into the store inside.
+    fn fits_here(&self) -> bool;
+    /// Puts it into this folder; with a number if the name is taken.
+    fn put_down(&mut self) -> bool;
+    /// Forgets it, and stops a copy.
+    fn let_go(&mut self);
+    fn rename_file(&mut self, i: usize, name: &str) -> Result<(), NameFault>;
+    fn make_folder(&mut self, name: &str) -> Result<(), NameFault>;
 }
 
 /// What the sensors page shows.

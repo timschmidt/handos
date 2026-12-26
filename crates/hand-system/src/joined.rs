@@ -212,6 +212,9 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         if done == Work::Idle {
             done = self.dictaphone.step(card).await;
         }
+        if done == Work::Idle {
+            done = self.folder.copy_step(card).await;
+        }
         if done == Work::Idle { self.folder.count_step(card).await } else { done }
     }
 
@@ -537,6 +540,10 @@ forward!(organiser: Records {
     restore(what: Record, id: u32);
     text(f: Field, id: u32) -> Option<&mut dyn TextBuf>;
     &category(what: Record, i: usize) -> Option<Str<24>>;
+    make_category(what: Record, name: &str) -> Option<u8>;
+    name_category(what: Record, i: u8, name: &str) -> bool;
+    &category_of(what: Record, id: u32) -> Option<u8>;
+    set_category(what: Record, id: u32, i: Option<u8>);
     show_category(what: Record, i: Option<u8>);
     &shown_category(what: Record) -> Option<u8>;
 });
@@ -776,6 +783,9 @@ forward!(rest: Radios {
     }
     fn network(&self, i: usize) -> Option<Network> {
         if self.nets.is_open() { self.nets.network(i, self.words) } else { self.rest.network(i) }
+    }
+    fn networks_known(&self) -> bool {
+        self.nets.is_open() && self.nets.are_known()
     }
     fn join(&mut self, i: usize, password: &str) {
         if !self.nets.is_open() {
@@ -1050,18 +1060,34 @@ forward!(folder: Files {
     enter_folder(i: usize);
     leave_folder() -> bool;
     restore_file(id: u32) -> bool;
-    = fn trash_file(&mut self, i: usize) -> Option<u32> {
-        // Not the folder that a recording is being written into, nor what is in
-        // it.
-        let own = hand_recorder::name::FOLDER.trim_start_matches('/');
-        let (folder, name) = (self.folder.folder(), self.folder.file(i)?.name);
-        let at = if folder.is_empty() { name.as_str() } else { &folder };
-        if self.dictaphone.recording().is_some() && at.eq_ignore_ascii_case(own) {
-            return None;
+    &carried() -> Option<Carried>;
+    &fits_here() -> bool;
+    put_down() -> bool;
+    let_go();
+    make_folder(name: &str) -> Result<(), NameFault>;
+    = fn pick_up(&mut self, i: usize, copy: bool) -> bool {
+        !self.is_being_written(i) && self.folder.pick_up(i, copy)
+    }
+    fn rename_file(&mut self, i: usize, name: &str) -> Result<(), NameFault> {
+        if self.is_being_written(i) {
+            return Err(NameFault::Busy);
         }
-        self.folder.trash_file(i)
+        self.folder.rename_file(i, name)
+    }
+    fn trash_file(&mut self, i: usize) -> Option<u32> {
+        if self.is_being_written(i) { None } else { self.folder.trash_file(i) }
     }
 });
+impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
+    /// The folder that a recording is being written into, and what is in it.
+    fn is_being_written(&self, i: usize) -> bool {
+        let own = hand_recorder::name::FOLDER.trim_start_matches('/');
+        let folder = self.folder.folder();
+        let name = self.folder.file(i).map(|f| f.name).unwrap_or_default();
+        let at = if folder.is_empty() { name.as_str() } else { &folder };
+        self.dictaphone.recording().is_some() && at.eq_ignore_ascii_case(own)
+    }
+}
 forward!(rest: Sensors {
     &reading(s: Sense) -> [Option<i32>; 3];
     &chart(s: Sense, k: usize, out: &mut [i8; CHART]) -> bool;
@@ -1138,6 +1164,8 @@ forward!(reader: Books {
     &books() -> usize;
     &book(i: usize) -> Option<Book>;
     open_book(i: usize);
+    reopen_book_file();
+    &book_title() -> Str<64>;
     close_book();
     stay_in_book();
     &book_state() -> BookState;
@@ -1151,7 +1179,13 @@ forward!(reader: Books {
     &book_place() -> BookPlace;
     &book_line(i: usize) -> Option<BookLine>;
     turn(by: i32) -> bool;
-    = fn find_books(&mut self, whole_card: Option<bool>) {
+    = fn open_book_file(&mut self, i: usize) -> bool {
+        let Some(row) = self.folder.file(i).filter(|r| !r.folder) else { return false };
+        let Some((folder, index)) = self.folder.place(i) else { return false };
+        self.reader.open_file(folder, index, &row.name);
+        true
+    }
+    fn find_books(&mut self, whole_card: Option<bool>) {
         if let Some(w) = whole_card {
             self.rest.set_pref(Pref::BooksAnywhere, w.into());
             self.setting_changed();

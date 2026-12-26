@@ -3,14 +3,17 @@
 //! The screens see one folder that was read before. What they want is done by
 //! [`Folder::step`], a short piece at a time, by whoever has the card.
 //!
-//! What is deleted goes into the [trash](crate::waste) of the card.
+//! What is deleted goes into the [trash](crate::waste) of the card. Copies are
+//! made while nothing else is to be done on it.
 
 use crate::Work;
+use crate::carry::Carrier;
 use crate::waste::{Bin, Order};
 use core::cell::Cell;
-use hand_apps::services::{FileRow, Files, FolderState, Moment, Space};
+use hand_apps::services::{Carried, FileRow, Files, FolderState, Moment, NameFault, Space};
+use hand_fs::unicode::eq_ignore_case;
 use hand_fs::{BlockDevice, DirCursor, DirEntry, Error, Volume};
-use hand_ui::Str;
+use hand_ui::{Str, TextBuf};
 
 /// Files that the list has room for. Of a larger folder these are the first
 /// that the card has, in order.
@@ -29,15 +32,15 @@ struct Row {
     index: u32,
 }
 
-/// Two lists: the one that is shown, and the next one; and the trash. For
-/// PSRAM, 162 KB.
-pub struct Rows([[Row; ROWS]; 2], Bin);
+/// Two lists: the one that is shown, and the next one; the trash; and what is
+/// carried from folder to folder. For PSRAM, 171 KB.
+pub struct Rows([[Row; ROWS]; 2], Bin, Carrier);
 
 impl Rows {
     #[must_use]
     pub const fn new() -> Self {
         let shown = FileRow { name: Str::new(), folder: false, bytes: 0 };
-        Self([[Row { shown, index: 0 }; ROWS]; 2], Bin::new())
+        Self([[Row { shown, index: 0 }; ROWS]; 2], Bin::new(), Carrier::new())
     }
 }
 
@@ -125,6 +128,7 @@ impl<'m> Folder<'m> {
         (self.len, self.more, self.path, self.next) = (0, false, Path::new(), Path::new());
         (self.reading, self.space) = (None, None);
         self.rows.1.set_card(there);
+        self.rows.2.set_card(there);
         self.opened = (self.opened.0.wrapping_add(2), 0);
         self.wish = there.then_some(Wish::Read);
     }
@@ -188,6 +192,17 @@ impl<'m> Folder<'m> {
         free
     }
 
+    /// Whether a name can be given to row `own`, or to something new.
+    fn check(&self, name: &str, own: Option<usize>) -> Result<(), NameFault> {
+        // One that begins with a dot would be hidden.
+        let bad = name.starts_with('.') || name.ends_with(['.', ' ']) || name.trim().is_empty();
+        if bad || name.contains(|c: char| c.is_control() || "\"*/:<>?\\|".contains(c)) {
+            return Err(NameFault::Bad);
+        }
+        let same = |k: &usize| Some(*k) != own && self.shown(*k).is_some_and(|r| eq_ignore_case(&r.shown.name, name));
+        if (0..self.len).any(|k| same(&k)) { Err(NameFault::Taken) } else { Ok(()) }
+    }
+
     fn shown(&self, i: usize) -> Option<&Row> {
         self.rows.0[self.side][..self.len].get(i)
     }
@@ -204,11 +219,16 @@ impl<'m> Folder<'m> {
             Ok(w) => return w,
             Err(_) => return self.fail(),
         }
-        let done = if self.rows.1.order().is_some() {
+        // What is deleted for good may be what is being copied.
+        let copying = self.rows.2.is_copying();
+        let waits = |o: &Order| copying && matches!(o, Order::Drop(_) | Order::Empty);
+        let done = if self.rows.1.order().is_some_and(|o| !waits(o)) {
             self.reading = None;
             self.obey(card, now).await.map(|()| false)
         } else if self.reading.is_some() {
             self.read_on(card).await
+        } else if self.rows.2.has_quick() {
+            self.act(card).await.map(|()| false)
         } else if let Some(w) = self.wish.take() {
             self.start(card, w).await.map(|()| false)
         } else if self.want_space.take() {
@@ -231,6 +251,54 @@ impl<'m> Folder<'m> {
             }
             Err(_) => self.fail(),
         }
+    }
+
+    /// One short piece of a copy. For the time when nothing else waits.
+    pub async fn copy_step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Work {
+        if !self.has_card() {
+            return Work::Idle;
+        }
+        match self.rows.2.step(card, &mut self.entry).await {
+            Ok((w, false)) => w,
+            Ok((_, true)) => {
+                let new = *self.rows.2.copied();
+                self.show(&new);
+                Work::Changed
+            }
+            Err(e) => {
+                self.rows.2.give_up();
+                self.failed = Some(is_full(&e));
+                Work::Changed
+            }
+        }
+    }
+
+    /// Something new is at `path`: if that is in the folder shown, the list
+    /// begins there.
+    fn show(&mut self, path: &str) {
+        (self.changed, self.space) = (true, None);
+        if let Some((folder, name)) = path.rsplit_once('/')
+            && self.path == *folder
+        {
+            self.from = name.into();
+        }
+        self.wish(Wish::Read);
+    }
+
+    /// Moves, renames, or makes a folder.
+    async fn act<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Result<(), Error<D::Error>> {
+        match self.rows.2.act(card, &mut self.entry).await {
+            Ok(new) => {
+                let new = new.copied().unwrap_or_default();
+                self.show(&new);
+            }
+            Err(Error::Io(e)) => return Err(Error::Io(e)),
+            Err(e) => {
+                self.failed = Some(is_full(&e));
+                self.wish(Wish::Read);
+            }
+        }
+        Ok(())
     }
 
     /// Adds up what is in the trash. For the time when nothing else waits.
@@ -284,7 +352,7 @@ impl<'m> Folder<'m> {
         };
         if let Err(e) = done {
             self.rows.1.undone();
-            self.failed = Some(matches!(e, Error::NoSpace | Error::DirectoryFull));
+            self.failed = Some(is_full(&e));
         }
         if more {
             return Ok(());
@@ -299,6 +367,7 @@ impl<'m> Folder<'m> {
         self.row = 0;
         match w {
             // The same folder again: the list stays where it is.
+            Wish::Read if self.from.is_empty() => self.row = usize::MAX,
             Wish::Read => {}
             Wish::Enter(index) => {
                 let name = self.name_at(index);
@@ -310,9 +379,6 @@ impl<'m> Folder<'m> {
                 let (up, name) = self.path.rsplit_once('/').unwrap_or(("", ""));
                 (self.next, self.from) = (up.into(), name.into());
             }
-        }
-        if matches!(w, Wish::Read) && self.path == self.next {
-            self.row = usize::MAX;
         }
         self.open(card).await
     }
@@ -349,7 +415,8 @@ impl<'m> Folder<'m> {
                 break;
             };
             let bytes = if e.is_dir() { 0 } else { e.size() };
-            let shown = FileRow { name: e.name().into(), folder: e.is_dir(), bytes };
+            let shown =
+                FileRow { name: if e.is_dir() { e.name().into() } else { short(e.name()) }, folder: e.is_dir(), bytes };
             *slot = Row { shown, index: e.index() };
             r.len += 1;
         }
@@ -374,8 +441,9 @@ impl<'m> Folder<'m> {
 }
 
 /// Reads the entry of a file again, with the whole of its name. `name` is how
-/// it was or begins: another device may have changed the card since.
-async fn find<D: BlockDevice>(
+/// it was or begins, or [`short`]: another device may have changed the card
+/// since.
+pub(crate) async fn find<D: BlockDevice>(
     card: &mut Volume<'_, D>,
     folder: &str,
     index: u32,
@@ -385,7 +453,27 @@ async fn find<D: BlockDevice>(
     let mut at = card.open_dir(if folder.is_empty() { "/" } else { folder }).await?;
     card.seek_dir(&mut at, index).await?;
     let there = card.read_dir(&mut at, e).await? && e.index() == index;
-    if there && !name.is_empty() && e.name().starts_with(name) { Ok(()) } else { Err(Error::NotFound) }
+    let same = || e.name().starts_with(name) || (name.len() > ROOM - 4 && *short(e.name()) == *name);
+    if there && !name.is_empty() && same() { Ok(()) } else { Err(Error::NotFound) }
+}
+
+/// Bytes of a name in the list.
+const ROOM: usize = 64;
+
+/// A name as long as the list has room for. If something is left out it is in
+/// the middle: the ending says what opens the file.
+fn short(name: &str) -> Str<ROOM> {
+    let dot = name.rfind('.').filter(|d| name.len() > ROOM && name.len() - d <= 8);
+    let Some((start, end)) = dot.and_then(|d| name.split_at_checked(d)) else { return name.into() };
+    let mut s = Str::<ROOM>::from(start);
+    let room = s.floor_char_boundary(ROOM - end.len() - "…".len());
+    _ = s.splice(room..s.len(), "…");
+    s.push_str(end);
+    s
+}
+
+fn is_full<E>(e: &Error<E>) -> bool {
+    matches!(e, Error::NoSpace | Error::DirectoryFull)
 }
 
 pub(crate) fn below(folder: &str, name: &str) -> Option<Path> {
@@ -482,6 +570,37 @@ impl Files for Folder<'_> {
     fn restore_file(&mut self, id: u32) -> bool {
         self.rows.1.bring_back(id)
     }
+    fn pick_up(&mut self, i: usize, copy: bool) -> bool {
+        let Some(Row { shown, index }) = self.shown(i).filter(|_| self.on_card).copied() else { return false };
+        self.rows.2.pick_up(&self.path, index, &shown.name, copy)
+    }
+    fn carried(&self) -> Option<Carried> {
+        self.rows.2.carried()
+    }
+    fn fits_here(&self) -> bool {
+        self.on_card && self.has_card() && !self.rows.2.is_into_itself(&self.path)
+    }
+    fn put_down(&mut self) -> bool {
+        self.fits_here() && self.rows.2.put_down(&self.path)
+    }
+    fn let_go(&mut self) {
+        self.rows.2.let_go();
+    }
+    fn rename_file(&mut self, i: usize, name: &str) -> Result<(), NameFault> {
+        let Some(Row { shown, index }) = self.shown(i).filter(|_| self.on_card).copied() else {
+            return Err(NameFault::Busy);
+        };
+        self.check(name, Some(i))?;
+        let done = self.rows.2.rename(&self.path, index, &shown.name, name);
+        if done { Ok(()) } else { Err(NameFault::Busy) }
+    }
+    fn make_folder(&mut self, name: &str) -> Result<(), NameFault> {
+        if !self.on_card || !self.has_card() {
+            return Err(NameFault::Busy);
+        }
+        self.check(name, None)?;
+        if self.rows.2.make(&self.path, name) { Ok(()) } else { Err(NameFault::Busy) }
+    }
 }
 
 #[cfg(test)]
@@ -505,5 +624,17 @@ mod tests {
         assert_eq!(below("", "Books").unwrap(), "/Books");
         assert_eq!(below(&"/x".repeat(200), &"y".repeat(111)).unwrap().len(), 512);
         assert_eq!(below(&"/x".repeat(200), &"y".repeat(112)), None);
+    }
+
+    #[test]
+    fn a_long_name_keeps_its_ending() {
+        assert_eq!(short("notes.txt"), "notes.txt");
+        let full = |c: &str, end: &str| c.repeat(120 / c.len()) + end;
+        for c in ["a", "ä", "日", "🦀"] {
+            let s = short(&full(c, ".epub"));
+            assert!(s.starts_with(c) && s.ends_with("….epub") && s.len() > 58, "{s}");
+        }
+        assert_eq!(short(&full("a", ".no ending at all")), "a".repeat(64).as_str());
+        assert_eq!(short(&full("a", "")), "a".repeat(64).as_str());
     }
 }

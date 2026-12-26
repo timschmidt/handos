@@ -188,6 +188,25 @@ fn another(name: &str, k: u32) -> Path {
     }
 }
 
+/// A free path for `name` in `folder`: with a number if it is taken.
+pub(crate) async fn place_for<D: BlockDevice>(
+    card: &mut Volume<'_, D>,
+    folder: &str,
+    name: &str,
+    to: &mut Path,
+) -> Result<(), Error<D::Error>> {
+    *to = below(folder, name).ok_or(Error::NameTooLong)?;
+    let mut k = 1;
+    while card.exists(to).await? {
+        k += 1;
+        if k > 999 {
+            return Err(Error::AlreadyExists);
+        }
+        *to = below(folder, &another(name, k)).ok_or(Error::NameTooLong)?;
+    }
+    Ok(())
+}
+
 impl Bin {
     #[must_use]
     pub const fn new() -> Self {
@@ -591,15 +610,7 @@ impl Bin {
         if !folder.is_empty() && card.open_dir(folder).await.is_err() {
             folder.clear();
         }
-        *to = below(folder, e.name()).ok_or(Error::NameTooLong)?;
-        let mut k = 1;
-        while card.exists(to).await? {
-            k += 1;
-            if k > 999 {
-                return Err(Error::AlreadyExists);
-            }
-            *to = below(folder, &another(e.name(), k)).ok_or(Error::NameTooLong)?;
-        }
+        place_for(card, folder, e.name(), to).await?;
         card.rename(from, to).await?;
         match card.remove(&home(n)).await {
             Ok(()) => _ = card.remove(&note(n)).await,

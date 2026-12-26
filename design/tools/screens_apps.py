@@ -53,7 +53,7 @@ def calendar_day(c):
 
 
 @screen("21-calendar-month", "Month. Bars under a date show morning, midday and evening; the picked day is listed below.", PIM)
-def calendar_month(c):
+def calendar_month(c, sel=None):
     ui.title(c, "December 2026")
     for i, d in enumerate(("M", "T", "W", "T", "F", "S", "S")):
         c.text(9 + i * 32 + 15, TOP + 5, d, "smallb", align="c")
@@ -71,12 +71,70 @@ def calendar_month(c):
             for b in range(3):
                 if story.parts(d) >> b & 1:
                     c.rect(x + 4 + b * 9, y + 20, 7, 6)
-    y = y0 + 5 * ch + 6
-    for i, (_, t, _, s, *_) in enumerate(story.events(story.DAY)):
-        c.text(8, y + 5 + i * 24, story.hm(t), "smallb")
-        c.text(48, y + 4 + i * 24, s)
-        c.dots(8, y + 22 + i * 24, 224)
+    day_rows(c, y0 + 5 * ch + 3, sel)
     ui.bar(c, "New", "Today", right=("pop:Month",))
+
+
+def day_rows(c, y, sel=None):
+    """What the picked day holds, below a week or a month."""
+    for i, (_, t, _, s, *_) in enumerate(story.events(story.DAY)):
+        if y + ROWC > BOT + 6:
+            break
+        if i == sel:
+            c.rect(0, y, W, ROWC)
+        ink = Wh if i == sel else B
+        c.text(8, y + 8, story.hm(t), "smallb", ink)
+        c.text(48, y + 7, s, "ui", ink)
+        if i != sel:
+            c.dots(8, y + ROWC - 1, 224)
+        y += ROWC
+
+
+@screen("21b-calendar-week", "Week. All hours that are taken fit; the picked event is black, and named below with what else the day holds.", PIM)
+def calendar_week(c):
+    ui.title(c, "21 – 27 Dec")
+    y0, h, first, last = TOP + 36, 168, 8, 18
+    for i, d in enumerate("MTWTFSS"):
+        x, on = 30 + i * 30, i == 3
+        if on:
+            c.rrect(x, TOP + 4, 30, 26, 4)
+        c.text(x + 15, TOP + 7, d, "small", Wh if on else B, "c")
+        c.text(x + 15, TOP + 18, str(21 + i), "smallb", Wh if on else B, "c")
+        if i > 4:
+            c.pat(x, y0, 30, h, "p12")
+
+    def at(m):
+        return y0 + ui.share(h, m - 60 * first, 60 * (last - first))
+    for hour in range(first, last, 2):
+        c.text(1, at(60 * hour) + 3, f"{hour:02d}:00", "small")
+        c.dots(30, at(60 * hour), 210)
+    for i in range(7):
+        c.dots_v(30 + i * 30, y0, h)
+        picked = i == 3
+        for k, (_, a, b, *_) in enumerate(story.events(21 + i)):
+            y, end = at(a), max(at(b), at(a) + 6)
+            c.rect(32 + i * 30, y, 28, end - y + 1, Wh)
+            c.frame(33 + i * 30, y + 1, 26, end - y - 1)
+            c.pat(34 + i * 30, y + 2, 24, end - y - 3, "p50")
+            if picked and k == 0:
+                c.rect(33 + i * 30, y + 1, 26, end - y - 1)
+    c.rect(120, at(641), 30, 2)
+    c.rect(0, y0 - 1, W, 1)
+    c.rect(0, y0 + h, W, 1)
+    day_rows(c, y0 + h + 6, 0)
+    ui.scrollbar(c, 0, 2, 3, y=y0 + h + 6, h=2 * ROWC)
+    ui.bar(c, "New", "Today", right=("pop:Week",))
+
+
+@screen("21c-month-list", "Enter goes from the month to the picked day's events: up and down choose there, Enter opens, back returns.", PIM)
+def month_list(c):
+    calendar_month(c, 1)
+
+
+@screen("21d-repeating", "Deleting an event that repeats asks how much of it. Undo brings either back.", PIM)
+def repeating(c):
+    calendar_week(c)
+    ui.menu(c, [[("Leave out Thu 24 Dec", None), ("Delete all of them", None)]], sel=0, corner=True)
 
 
 @screen("22-event-edit", "Editing an event. No Save button: closing keeps it. Undo is sym Z, or in the menu of a held word.", PIM)
@@ -640,14 +698,53 @@ def clock(c, sel=None):
 
 @screen("62-files", "Files. Card and internal store side by side; opening a file picks the right app.", TOOL)
 def files(c):
-    ui.title(c, "Files")
-    c.text(8, TOP + 8, "Card / Maps", "smallb")
-    c.text(232, TOP + 8, "7 items", "small", align="r")
-    c.rect(0, TOP + 23, W, 1)
-    rows = [("areas", "folder", ""), ("tracks", "folder", ""), ("ferrow.hmap", "file", "8.4 MB"), ("north-coast.hmap", "file", "61 MB"), ("ridge walk.gpx", "file", "212 kB"), ("places.csv", "file", "4 kB"), ("style.toml", "file", "2 kB")]
-    for i, (a, ic, s) in enumerate(rows):
-        ui.row(c, TOP + 24 + i * 30, a, icon=ic, value=s or None, chev=ic == "folder", h=30, sel=i == 2)
+    folder(c)
     ui.bar(c, "Open", "icon:menu", right=("pop:Card",))
+
+
+MAPS = [("areas", "folder", ""), ("tracks", "folder", ""), ("ferrow.hmap", "file", "8.4 MB"), ("north-coast.hmap", "file", "61 MB"), ("ridge walk.gpx", "file", "212 kB"), ("places.csv", "file", "4 kB"), ("style.toml", "file", "2 kB")]
+ROOT = [("Books", "folder", ""), ("Maps", "folder", ""), ("Music", "folder", ""), ("Pictures", "folder", ""), ("readme.txt", "file", "512 B")]
+
+
+def folder(c, path="Card / Maps", rows=MAPS, sel=2):
+    ui.title(c, "Files")
+    c.text(8, TOP + 8, path, "smallb")
+    c.text(232, TOP + 8, f"{len(rows)} items", "small", align="r")
+    c.rect(0, TOP + 23, W, 1)
+    for i, (a, ic, s) in enumerate(rows):
+        ui.row(c, TOP + 24 + i * 30, a, icon=ic, value=s or None, chev=ic == "folder", h=30, sel=i == sel)
+
+
+def carried(c, what, name, done=None):
+    y = BOT - 23
+    c.rect(0, y, W, 23, Wh)
+    c.rect(0, y, W, 1)
+    x = c.text(8, y + 8, what, "small") + 5
+    c.text(x, y + 8, name, "smallb")
+    if done:
+        c.text(232, y + 8, done, "small", align="r")
+
+
+@screen("62b-files-move", "What was picked up waits at the foot of the list until it is put down in another folder.", TOOL)
+def files_move(c):
+    folder(c, "Card", ROOT, 0)
+    carried(c, "To move:", "ferrow.hmap")
+    ui.bar(c, "Put here", "icon:menu", right=("pop:Card",))
+
+
+@screen("62c-files-copying", "A long copy goes on while one does other things, also in other apps. Stop leaves nothing half done.", TOOL)
+def files_copying(c):
+    folder(c, "Card", ROOT, 0)
+    carried(c, "Copying", "north-coast.hmap", "24 MB")
+    ui.bar(c, "Stop", "icon:menu", right=("pop:Card",))
+
+
+@screen("62d-files-rename", "A new name. The caret stands before the ending, which mostly stays.", TOOL)
+def files_rename(c):
+    folder(c)
+    ui.bar(c, "Open", "icon:menu", right=("pop:Card",))
+    x, y, w = ui.dialog(c, "Rename", "", [("Cancel", {}), ("Done", {"default": True})], extra=30)
+    ui.field(c, x + 12, y - 2, w - 24, "ferrow north.hmap", True, 26, caret="ferrow north")
 
 
 @screen("63-vault", "Vault. Passwords, SSH keys and one-time codes behind the PIN. The bar runs down with the code.", TOOL)

@@ -21,7 +21,7 @@ pub enum Nav<Id = crate::Id> {
     Back,
     /// To the launcher, forgetting the way.
     Home,
-    /// Closes the sheet and answers the screen below it.
+    /// Closes the sheet, or leaves the page, and answers the screen below it.
     Reply(Reply),
     /// To the app at this place in [`Cx::recent`], where it was left.
     Switch(usize),
@@ -39,6 +39,9 @@ pub enum Reply {
     },
     /// There is news where the sheet was opened.
     Done,
+    /// The answer that a list of choices would have given: it arrives as
+    /// [`Message::Chosen`].
+    Chosen(u16),
 }
 
 /// An app and the place where it was left.
@@ -107,6 +110,8 @@ pub enum Gone {
     /// Also the day that was left out of an event.
     Record(Record, u32),
     Program(u32),
+    /// The name that it had; its records still have its number.
+    Category(Record, u8, Str<24>),
     /// Something on the card.
     File(u32),
     Secret(u32),
@@ -121,6 +126,7 @@ impl Gone {
     pub(crate) fn bring_back(self, sys: &mut dyn System) -> bool {
         match self {
             Self::Record(what, id) => sys.restore(what, id),
+            Self::Category(what, i, name) => _ = sys.name_category(what, i, &name),
             Self::Program(id) => return sys.bring_back(Waste::Program, id),
             Self::File(id) => return sys.restore_file(id),
             Self::Secret(id) => sys.restore_secret(id),

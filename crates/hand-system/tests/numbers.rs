@@ -52,7 +52,7 @@ fn memory_is_as_stated() {
         ("SSH", size_of::<Buffers>(), 30),
         ("Line", size_of::<Line<NoopRawMutex>>(), 14),
         ("Keeper", size_of::<Keeper<'_, Flash>>(), 3),
-        ("files", size_of::<Rows>(), 162),
+        ("files", size_of::<Rows>(), 171),
         ("books", size_of::<Desk>(), 56),
         ("pictures", size_of::<Roll>(), 150),
         ("Darkroom", size_of::<Darkroom>(), 390),

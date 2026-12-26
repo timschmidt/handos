@@ -492,7 +492,7 @@ impl Screen for SettingsPage {
                         Moment { day: day.unwrap_or(now.day), minute: from }
                     }
                     Reply::Day(day) => Moment { day, ..now },
-                    Reply::Done => return Nav::Stay,
+                    Reply::Done | Reply::Chosen(_) => return Nav::Stay,
                 };
                 cx.sys.set_clock(DateTime::at(new));
                 cx.sys.set_pref(Pref::TimeFrom, 2);

@@ -1,0 +1,151 @@
+//! `29b`: a sheet with one field, for the name of anything.
+
+use super::Id;
+use crate::screen::{Cx, Nav, Reply, Screen};
+use crate::services::{CATEGORIES, NameFault, Record};
+use hand_ui::{Button, Dialog, Edit, Key, Rect, Str, Ui};
+
+/// For something that is not there yet.
+pub const NEW: u8 = u8::MAX;
+
+/// What gets a name.
+#[derive(Clone, Copy)]
+pub enum What {
+    /// Its number, or [`NEW`].
+    Category(Record, u8),
+    /// A file or folder: its row.
+    File(usize),
+    /// A new folder in the one that is open.
+    Folder,
+}
+
+/// What the argument begins with for the others than categories.
+const FILE: u32 = 1 << 24;
+const FOLDER: u32 = 2 << 24;
+
+impl What {
+    const KINDS: [Record; 4] = [Record::Event, Record::Contact, Record::Task, Record::Note];
+
+    /// Opens the sheet; [`Reply::Done`] says that the name is stored.
+    pub fn ask(self) -> Nav {
+        let arg = match self {
+            Self::Category(what, i) => (what as u32) << 8 | u32::from(i),
+            Self::File(i) => FILE | i as u32,
+            Self::Folder => FOLDER,
+        };
+        Nav::Go(Id::Rename, arg)
+    }
+
+    fn from(arg: u32) -> Self {
+        match arg {
+            FOLDER.. => Self::Folder,
+            FILE.. => Self::File((arg - FILE) as usize),
+            _ => Self::Category(*Self::KINDS.get(arg as usize >> 8).unwrap_or(&Record::Event), arg as u8),
+        }
+    }
+
+    fn head(self, cx: &Cx<'_>) -> &'static str {
+        match self {
+            Self::Category(_, NEW) => cx.s.new_category,
+            Self::Folder => cx.s.new_folder,
+            Self::Category(..) | Self::File(_) => cx.s.rename_head,
+        }
+    }
+
+    fn name(self, cx: &Cx<'_>) -> Str<64> {
+        match self {
+            Self::Category(what, i) => cx.sys.category(what, i.into()).unwrap_or_default().as_str().into(),
+            Self::File(i) => cx.sys.file(i).map(|f| f.name).unwrap_or_default(),
+            Self::Folder => Str::new(),
+        }
+    }
+
+    /// Stores it, or says why not. `was` is the name of before.
+    fn store(self, cx: &mut Cx<'_>, was: &str, name: &str) -> Result<(), &'static str> {
+        match self {
+            Self::Category(what, i) => {
+                let same =
+                    |a: &str| a.chars().flat_map(char::to_lowercase).eq(name.chars().flat_map(char::to_lowercase));
+                let other = |k: &usize| *k != usize::from(i) && cx.sys.category(what, *k).is_some_and(|n| same(&n));
+                if (0..CATEGORIES).any(|k| other(&k)) {
+                    return Err(cx.s.name_taken);
+                }
+                let name: Str<24> = name.into();
+                let done = match i {
+                    NEW => cx.sys.make_category(what, &name).is_some(),
+                    i => cx.sys.name_category(what, i, &name),
+                };
+                if done { Ok(()) } else { Err(cx.s.not_stored) }
+            }
+            Self::File(_) | Self::Folder => {
+                let done = match self {
+                    // The list may have been read again since.
+                    Self::File(i) => (i..cx.sys.files())
+                        .chain(0..i)
+                        .find(|k| cx.sys.file(*k).is_some_and(|f| f.name == *was))
+                        .map_or(Err(NameFault::Busy), |k| cx.sys.rename_file(k, name)),
+                    _ => cx.sys.make_folder(name),
+                };
+                done.map_err(|e| match e {
+                    NameFault::Taken => cx.s.name_taken,
+                    NameFault::Bad => cx.s.bad_name,
+                    NameFault::Busy => cx.s.card_busy,
+                })
+            }
+        }
+    }
+}
+
+/// Argument: from [`What::ask`].
+pub struct Rename {
+    what: What,
+    was: Str<64>,
+    name: Str<64>,
+    edit: Edit,
+}
+
+impl Default for Rename {
+    fn default() -> Self {
+        Self { what: What::Category(Record::Event, NEW), was: Str::new(), name: Str::new(), edit: Edit::default() }
+    }
+}
+
+impl Screen for Rename {
+    fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
+        self.what = What::from(arg);
+        self.name = self.what.name(cx);
+        self.was = self.name;
+        // Before the ending of a file, which mostly stays.
+        let is_file = matches!(self.what, What::File(i) if cx.sys.file(i).is_some_and(|f| !f.folder));
+        let end = self.name.rfind('.').filter(|n| is_file && *n > 0).unwrap_or(self.name.len());
+        self.edit = Edit::at(end);
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        let done = Button::new(s.done).enter();
+        let done = if self.name.trim().is_empty() { done.disabled(s.no_name) } else { done };
+        let d = Dialog { head: self.what.head(cx), room: 30, ..Dialog::default() };
+        let used = ui.dialog(&d, &[Button::new(s.cancel), done], |ui, r| {
+            let field = Rect::new(r.x + 12, r.y - 2, r.w - 24, 26);
+            ui.autofocus().field(field, &mut self.edit, &mut self.name, s.name);
+        });
+        match used {
+            Some(1) => {
+                let name = self.name;
+                match self.what.store(cx, &self.was, name.trim()) {
+                    Ok(()) => return Nav::Reply(Reply::Done),
+                    Err(why) => cx.toast(why),
+                }
+                Nav::Stay
+            }
+            Some(_) => Nav::Back,
+            None if ui.key(Key::Backspace) => Nav::Back,
+            None => Nav::Stay,
+        }
+    }
+
+    fn is_sheet(&self) -> bool {
+        true
+    }
+}

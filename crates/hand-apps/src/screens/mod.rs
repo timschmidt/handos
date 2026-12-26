@@ -6,6 +6,7 @@ mod books;
 mod boot;
 mod calculator;
 mod calendar;
+mod categories;
 mod clock;
 mod code;
 pub(crate) mod computers;
@@ -30,6 +31,7 @@ mod quick;
 mod radios;
 mod recorder;
 mod reference;
+mod rename;
 mod rune;
 mod rune_app;
 mod sensors;
@@ -126,6 +128,10 @@ screens! {
     /// Sheets that answer with [`Message::Reply`](crate::Message::Reply).
     PickDay: pick::PickDay,
     PickTime: pick::PickTime,
+    /// Argument: the kind of record and the base of the answer.
+    Categories: categories::Categories,
+    /// Sheet: a name for something.
+    Rename: rename::Rename,
     Contacts: contacts::Contacts,
     /// Argument: the contact's id, also for its editor.
     ContactCard: contacts::ContactCard,

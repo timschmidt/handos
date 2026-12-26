@@ -245,6 +245,13 @@ pub trait Books {
     fn book(&self, i: usize) -> Option<Book>;
     /// Opens it where it was left. The page size is the reader's own.
     fn open_book(&mut self, i: usize);
+    /// Opens file `i` of the [folder](super::Files) that is shown as a book.
+    /// False if it cannot be read there.
+    fn open_book_file(&mut self, i: usize) -> bool;
+    /// That file again, unless it is still open.
+    fn reopen_book_file(&mut self);
+    /// What the open book is called.
+    fn book_title(&self) -> Str<64>;
     /// A screen of the open book goes. Unless another one of them follows at
     /// once, nobody reads any more, and the place is written down.
     fn close_book(&mut self);

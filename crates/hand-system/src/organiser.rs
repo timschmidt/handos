@@ -20,8 +20,8 @@ use core::cell::RefCell;
 use core::ops::DerefMut;
 use embedded_storage_async::nor_flash::NorFlash;
 use hand_apps::services::{
-    Agenda, Alarm, Computer, Contact, ContactRow, Contacts, DateTime, Day, Event, Field, Finder, Hit, Kind as HitKind,
-    Moment, NoteHead, Notes, Record, Records, Repeat, Task, Tasks, Thrown, Times, Trash, Waste,
+    Agenda, Alarm, CATEGORIES, Computer, Contact, ContactRow, Contacts, DateTime, Day, Event, Field, Finder, Hit,
+    Kind as HitKind, Moment, NoteHead, Notes, Record, Records, Repeat, Task, Tasks, Thrown, Times, Trash, Waste,
 };
 use hand_apps::strings::{Strings, clock};
 use hand_pim::calendar::{Scratch, change_occurrence, remove_occurrence, restore_event, trash_event};
@@ -63,8 +63,6 @@ const REACHES: usize = 48;
 const HITS: usize = 24;
 /// Sectors that a search looks through before the first answer: 128 KB.
 const EAGER: usize = 32;
-/// Categories that the screens offer.
-const CATEGORIES: usize = 15;
 
 /// What the organiser needs besides the store's own memory.
 struct Desk {
@@ -859,16 +857,6 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         self.0.borrow().store.is_locked()
     }
 
-    /// Names category `i` of one kind of records.
-    ///
-    /// # Errors
-    /// Those of the store.
-    pub fn name_category(&mut self, what: Record, i: usize, name: &str) -> Result<(), Error> {
-        let s = self.0.get_mut();
-        let number = u8::try_from(i.min(CATEGORIES - 1) + 1).unwrap_or(1);
-        s.store.set_category_name_of(kind_of(what), number, name, &mut s.writer)
-    }
-
     /// Kilobytes left and in all, for the storage page.
     #[must_use]
     pub fn space(&self) -> (u32, u32) {
@@ -1220,6 +1208,44 @@ impl<F: NorFlash> Inner<'_, F> {
         self.read_names();
         let i = usize::from(number).checked_sub(1);
         i.and_then(|i| self.names[what as usize].get(i)).copied().unwrap_or_default()
+    }
+
+    fn name_category(&mut self, what: Record, i: u8, name: &str) -> bool {
+        if usize::from(i) >= CATEGORIES {
+            return false;
+        }
+        let done = self.store.set_category_name_of(kind_of(what), i + 1, name, &mut self.writer);
+        self.note(done).is_some()
+    }
+
+    /// A number for a new category. One whose name was deleted still stands
+    /// in the records it had, which must not turn up in the new one: it is
+    /// used only if there is no other, and taken off them first.
+    fn free_category(&mut self, what: Record) -> Option<u8> {
+        self.settle();
+        let kind = kind_of(what);
+        let nameless = |s: &mut Self, i: &u8| s.category(what, i + 1).is_empty();
+        let all = 0..CATEGORIES as u8;
+        for i in all.clone() {
+            let of = Filter { category: Some(i + 1), ..Filter::all(kind) };
+            if nameless(self, &i) && self.first(of).is_none() && self.first(Filter { trash: true, ..of }).is_none() {
+                return Some(i);
+            }
+        }
+        let i = all.into_iter().find(|i| nameless(self, i))?;
+        while let Some(id) = self.first(Filter { category: Some(i + 1), ..Filter::all(kind) }) {
+            let done = self.store.set_category(id, 0, &mut self.writer);
+            self.note(done)?;
+        }
+        Some(i)
+    }
+
+    /// Any record that a filter lets through.
+    fn first(&self, filter: Filter) -> Option<u32> {
+        let mut id = [0];
+        let mut list = List::new(&mut id, filter, Order::Newest);
+        while !matches!(list.step(&self.store.look()), Step::Done) {}
+        list.ids().first().copied()
     }
 
     fn filter(&self, what: Record) -> Filter {
@@ -1675,6 +1701,22 @@ impl<F: NorFlash> Records for Organiser<'_, F> {
     fn category(&self, what: Record, i: usize) -> Option<Str<24>> {
         let number = u8::try_from(i.checked_add(1)?).ok()?;
         Some(self.0.borrow_mut().category(what, number)).filter(|n| !n.is_empty())
+    }
+    fn make_category(&mut self, what: Record, name: &str) -> Option<u8> {
+        let s = self.0.get_mut();
+        let i = s.free_category(what)?;
+        s.name_category(what, i, name).then_some(i)
+    }
+    fn name_category(&mut self, what: Record, i: u8, name: &str) -> bool {
+        self.0.get_mut().name_category(what, i, name)
+    }
+    fn category_of(&self, what: Record, id: u32) -> Option<u8> {
+        let s = &mut *self.0.borrow_mut();
+        let number = s.store.meta(id).ok()?.category;
+        number.checked_sub(1).filter(|_| !s.category(what, number).is_empty())
+    }
+    fn set_category(&mut self, _: Record, id: u32, i: Option<u8>) {
+        self.0.get_mut().set_category(id, i);
     }
     fn show_category(&mut self, what: Record, i: Option<u8>) {
         let s = self.0.get_mut();

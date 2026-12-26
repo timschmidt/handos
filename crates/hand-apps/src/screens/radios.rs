@@ -2,7 +2,7 @@
 
 use super::Id;
 use crate::screen::{Cx, Message, Nav, Question, Screen};
-use crate::services::{Flag, Network, Radio, System};
+use crate::services::{Feature, Flag, Network, Radio, System};
 use hand_ui::font::{SMALL, SMALL_BOLD};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
@@ -12,6 +12,20 @@ use hand_ui::{
 
 /// Where the region is chosen: `Strings::pages` has it under the language.
 const REGION_PAGE: u32 = super::settings::LANGUAGE;
+
+/// Of a row, where its switch is.
+const SWITCH_X: i32 = 190;
+
+/// What a radio's row opens: its own page, if it has one.
+fn page_of(cx: &Cx<'_>, r: Radio) -> Option<Id> {
+    match r {
+        Radio::Wifi => Some(Id::Wifi),
+        Radio::Gps => Some(Id::Gps),
+        Radio::Mesh => cx.sys.built(Feature::App(Id::Messages)).then_some(Id::Nodes),
+        Radio::Cellular => cx.sys.built(Feature::App(Id::Phone)).then_some(Id::Phone),
+        Radio::Bluetooth => None,
+    }
+}
 
 #[derive(Default)]
 pub struct Radios;
@@ -41,17 +55,24 @@ impl Screen for Radios {
                 Radio::Gps => s.gps,
             };
             let mut row = Row::new(name).second(&st.detail);
+            let page = page_of(cx, r).filter(|_| st.on.is_some());
             if let Some(on) = st.on {
                 row = row.toggle(on);
             }
-            let hit = ui.row(area.take_top(ROW), &row);
-            // A hold opens the radio's own page; so does Details.
-            if hit.held && r == Radio::Wifi {
-                nav = Nav::Go(Id::Wifi, 0);
-            } else if hit.clicked
-                && let Some(on) = st.on
-            {
-                cx.sys.set_radio(r, !on);
+            if page.is_some() {
+                row = row.chevron();
+            }
+            let at = area.take_top(ROW);
+            // Only the switch switches, or the space bar; the rest of the row
+            // opens the page.
+            let space = matches!(ui.press(), Some(p) if p.key == Key::Char(' '));
+            let switch = st.on.is_some() && ui.touched(Rect::new(SWITCH_X, at.y, at.w - SWITCH_X, at.h)).clicked;
+            let hit = ui.row(at, &row);
+            match (st.on, page) {
+                (Some(on), _) if switch || (hit.clicked && space) => cx.sys.set_radio(r, !on),
+                (_, Some(page)) if hit.clicked || hit.held => nav = Nav::Go(page, 0),
+                (Some(on), None) if hit.clicked => cx.sys.set_radio(r, !on),
+                _ => {}
             }
         }
         let y = area.y + 8;
@@ -116,6 +137,16 @@ impl Screen for Wifi {
         ui.c.fill(Rect::new(0, area.y - 1, area.w, 2), Ink::Black);
         area.take_top(1);
         let count = if on { cx.sys.networks() } else { 0 };
+        if count == 0 && st.on.is_some() {
+            let s = cx.s;
+            let (head, why) = match on {
+                false if cx.sys.flag(Flag::Aeroplane) => (s.wifi_off, s.wifi_off_plane),
+                false => (s.wifi_off, s.wifi_off_why),
+                true if cx.sys.networks_known() => (s.no_networks, s.no_networks_why),
+                true => (s.looking_for_networks, ""),
+            };
+            ui.empty(&icons::APP_SATELLITE, head, why, None);
+        }
         let opened = ui.autofocus().list(area, ROW, count, &mut self.list, |c, r, i, sel| {
             let Some(n) = cx.sys.network(i) else { return };
             let mut row = Row::new(&n.name).second(&n.state);

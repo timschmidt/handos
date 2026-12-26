@@ -117,6 +117,11 @@ fn nothing_happens_before_somebody_wants_it() {
     assert_eq!((a.wait(100_000), a.sys.nets_due()), (None, None), "no network is known, and nobody looks");
     a.watched = true;
     assert_eq!(a.wait(1), Some(Wants::Look));
+    assert!(!a.sys.networks_known());
+    assert_eq!(a.hear(&[]), None);
+    assert!(a.sys.networks_known() && a.sys.networks() == 0);
+    assert_eq!(a.wait(10_000), Some(Wants::Look));
+    assert!(a.sys.networks_known(), "it was looked for once");
     assert_eq!(a.hear(&[seen("cafe", Offers::Open, -40)]), None, "never by itself");
     a.watched = false;
     assert_eq!(a.wait(1), Some(Wants::Off));

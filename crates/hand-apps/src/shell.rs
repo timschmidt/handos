@@ -15,7 +15,7 @@
 //! }
 //! ```
 
-use crate::screen::{Cx, Entry, Gone, Message, Nav, Notice, Question, Recent, Resume, Stack, Wishes};
+use crate::screen::{Cx, Entry, Gone, Message, Nav, Notice, Question, Recent, Reply, Resume, Stack, Wishes};
 use crate::screens::computers::Late;
 use crate::screens::pin::what;
 use crate::screens::zone::FIRST_TIME;
@@ -993,8 +993,11 @@ impl Shell {
             Nav::Back => self.back(sys, now),
             Nav::Home => self.home(sys, now),
             Nav::Reply(r) => {
-                self.sheet = None;
-                self.message(sys, Message::Reply(r), now);
+                if self.sheet.take().is_none() {
+                    self.back(sys, now);
+                }
+                let m = if let Reply::Chosen(i) = r { Message::Chosen(i) } else { Message::Reply(r) };
+                self.message(sys, m, now);
             }
             Nav::Switch(i) => {
                 let Some(e) = self.recent.get(..self.recents).and_then(|r| r.get(i)).map(|r| r.entry) else { return };

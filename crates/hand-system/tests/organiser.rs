@@ -404,9 +404,9 @@ fn private_notes_are_shut_without_the_key() {
 #[test]
 fn categories_have_names_and_filter() {
     let (flash, mut o) = new();
-    o.name_category(Record::Note, 0, "Workshop").unwrap();
-    o.name_category(Record::Note, 1, "Hut").unwrap();
-    o.name_category(Record::Contact, 0, "Neighbours").unwrap();
+    assert!(o.name_category(Record::Note, 0, "Workshop"));
+    assert!(o.name_category(Record::Note, 1, "Hut"));
+    assert!(o.name_category(Record::Contact, 0, "Neighbours"));
     let (a, b) = (o.add_note(), o.add_note());
     o.set_note_category(a, Some(0));
     write_note(&mut o, b, "Other");
@@ -422,6 +422,32 @@ fn categories_have_names_and_filter() {
     // Each kind has its own.
     assert_eq!(o.category(Record::Contact, 0).unwrap(), "Neighbours");
     assert_eq!(o.category(Record::Contact, 1), None);
+}
+
+#[test]
+fn a_new_category_has_none_of_the_records_of_one_that_was_deleted() {
+    let (flash, mut o) = new();
+    let hut = o.make_category(Record::Task, "Hut").unwrap();
+    let home = o.make_category(Record::Task, "Home").unwrap();
+    let id = o.add(Record::Task, Moment::default());
+    o.set_category(Record::Task, id, Some(hut));
+    // Without its name it is none, and with it it is as before.
+    assert!(o.name_category(Record::Task, hut, ""));
+    assert_eq!((o.category(Record::Task, hut.into()), o.category_of(Record::Task, id)), (None, None));
+    assert!(o.name_category(Record::Task, hut, "Hut"));
+    assert_eq!(o.category_of(Record::Task, id), Some(hut));
+    assert!(o.name_category(Record::Task, hut, ""));
+    // The others get numbers that nobody has, as long as there are any.
+    let new: Vec<u8> = (2..CATEGORIES).map(|i| o.make_category(Record::Task, &format!("C{i}")).unwrap()).collect();
+    assert!(!new.contains(&hut) && !new.contains(&home));
+    assert_eq!(o.category_of(Record::Task, id), None);
+    // Then its own, which it loses.
+    assert_eq!(o.make_category(Record::Task, "Last"), Some(hut));
+    assert_eq!(o.make_category(Record::Task, "One more"), None);
+    drop(o);
+    let o = mount(&flash);
+    assert_eq!((0..).map_while(|i| o.category(Record::Task, i)).count(), CATEGORIES);
+    assert_eq!((o.category_of(Record::Task, id), o.category(Record::Note, 0)), (None, None));
 }
 
 #[test]

@@ -512,8 +512,76 @@ fn files_go_down_and_up_and_come_back_from_the_trash() {
     assert_eq!((s.shell.screen(), s.sys.folder().is_empty()), (Id::Files, true));
     s.keys(&[Key::Enter]);
     assert_eq!(s.sys.folder(), "Books");
+    // The second book in it, not a list of books; and back to the files.
+    s.keys(&[Key::Down, Key::Enter]);
+    assert_eq!((s.shell.screen(), s.sys.book_title().as_str()), (Id::Page, "Knots for Cold Hands"));
+    s.keys(&[Key::Command('C'), Key::Enter]);
+    assert_eq!((s.shell.screen(), s.sys.book_title().as_str()), (Id::Page, "Knots for Cold Hands"));
+    s.keys(&[Key::Backspace]);
+    assert_eq!((s.shell.screen(), &*s.sys.folder()), (Id::Files, "Books"));
+}
+
+#[test]
+fn files_are_copied_moved_and_renamed() {
+    let names = |s: &Stage| (0..).map_while(|i| s.sys.file(i)).map(|f| f.name.to_string()).collect::<Vec<_>>();
+    let mut s = Stage::new();
+    s.open(Id::Files, 0);
+    // A copy, by keys, to the folder above.
+    s.keys(&[Key::Down, Key::Down, Key::Command('C'), Key::Backspace, Key::Command('V')]);
+    assert!(names(&s).contains(&"ferrow.hmap".into()) && s.sys.carried().is_none());
+    // A move, by touch: the menu of a row, a folder, the button.
+    let last = names(&s).len() as i32 - 1;
+    s.hold(100, 60 + 30 * last);
+    s.tap(100, 60 + 30 * last);
+    s.settle();
+    s.keys(&[Key::Command('X')]);
+    assert!(s.sys.carried().is_some_and(|c| !c.copy));
+    s.tap(100, 60);
+    assert_eq!(&*s.sys.folder(), "Books");
+    s.tap(40, 303);
+    assert_eq!((names(&s).len(), s.sys.carried()), (3, None));
+    // Thought better of it.
+    s.keys(&[Key::Command('X'), Key::Command('X')]);
+    assert_eq!((s.sys.carried(), names(&s).len()), (None, 3));
+
+    // A folder does not go into itself.
+    s.keys(&[Key::Backspace, Key::Command('X'), Key::Enter, Key::Command('V')]);
+    assert!(s.sys.carried().is_some());
+    s.keys(&[Key::Command('X')]);
+
+    // Names: one that is taken, one with a stroke, a good one.
+    s.keys(&[Key::Down, Key::Command('E')]);
+    assert_eq!(s.shell.sheet(), Some(Id::Rename));
+    s.keys(&[Key::Backspace; 5]);
+    s.type_text("a/b");
     s.keys(&[Key::Enter]);
-    assert_eq!(s.shell.screen(), Id::Books);
+    assert_eq!(s.shell.sheet(), Some(Id::Rename));
+    s.keys(&[Key::Backspace; 3]);
+    s.type_text("ferrow.hmap");
+    s.keys(&[Key::Enter]);
+    assert!(names(&s).contains(&"ferrow.hmap.txt".into()), "{:?}", names(&s));
+    s.keys(&[Key::Command('N')]);
+    s.type_text("ferrow.hmap");
+    s.keys(&[Key::Enter]);
+    assert_eq!((s.shell.sheet(), names(&s).len()), (Some(Id::Rename), 3));
+    s.type_text("s");
+    s.keys(&[Key::Enter]);
+    assert_eq!((s.shell.sheet(), names(&s).len()), (None, 4));
+}
+
+/// Into the store inside goes nothing, and nothing there is changed.
+#[test]
+fn the_store_inside_stays_as_it_is() {
+    let mut s = Stage::new();
+    s.open(Id::Files, 0);
+    s.keys(&[Key::Command('X')]);
+    s.sys.use_card(false);
+    let before = (0..).map_while(|i| s.sys.file(i)).count();
+    s.keys(&[Key::Command('V')]);
+    for c in ['C', 'X', 'E', 'T', 'N', 'V'] {
+        s.keys(&[Key::Command(c)]);
+        assert_eq!((s.shell.sheet(), (0..).map_while(|i| s.sys.file(i)).count()), (None, before), "{c}");
+    }
 }
 
 #[test]
@@ -1158,4 +1226,192 @@ fn the_trash_gives_back_and_forgets_only_when_told() {
     assert_eq!((s.shell.screen(), s.sys.notes(), s.sys.contacts()), (Id::Trash, notes + 1, people + 1));
     s.keys(&[Key::Backspace]);
     assert_eq!(s.shell.screen(), Id::SettingsPage);
+}
+
+fn titles_on(s: &Stage, day: Day) -> Vec<String> {
+    (0..).map_while(|i| s.sys.event(day, i)).map(|e| e.title.to_string()).collect()
+}
+
+/// Chooses line `i` of the list at the right of the command bar.
+fn pick(s: &mut Stage, i: usize) {
+    s.tap(205, 303);
+    s.keys(&[Key::Up; 9]);
+    s.keys(&vec![Key::Down; i]);
+    s.keys(&[Key::Enter]);
+    s.settle();
+}
+
+/// Delete works in each view, on the event that is chosen there.
+#[test]
+fn an_event_is_deleted_from_every_view() {
+    let lunch = |s: &Stage| titles_on(s, TODAY).iter().any(|t| t == "Lunch with Priya");
+    let ways: [(&str, usize, &[Key]); 4] = [
+        ("day", 0, &[Key::Down, Key::Down]),
+        ("week", 1, &[Key::Down]),
+        ("month", 2, &[Key::Enter, Key::Down]),
+        ("agenda", 3, &[Key::Down]),
+    ];
+    for (name, view, keys) in ways {
+        let mut s = Stage::new();
+        s.open(Id::Calendar, 0);
+        pick(&mut s, view);
+        s.keys(keys);
+        s.keys(&[Key::Command('T')]);
+        assert!(lunch(&s), "{name}: it asks first");
+        s.keys(&[Key::Right, Key::Enter]);
+        assert!(!lunch(&s), "{name}");
+        assert_eq!((titles_on(&s, TODAY).len(), s.shell.screen()), (2, Id::Calendar), "{name}");
+        s.keys(&[Key::Command('Z')]);
+        assert!(lunch(&s), "{name}: Undo");
+    }
+    // By touch: a hold on the row opens the menu, whose second line it is.
+    let mut s = Stage::new();
+    s.open(Id::Calendar, 0);
+    pick(&mut s, 2);
+    s.hold(120, 232);
+    s.keys(&[Key::Down, Key::Enter, Key::Right, Key::Enter]);
+    assert!(!lunch(&s));
+}
+
+#[test]
+fn a_series_is_deleted_as_a_whole_or_for_a_day() {
+    let mut s = Stage::new();
+    let day = TODAY + 7;
+    s.open(Id::Calendar, day.cast_unsigned());
+    let last = |s: &mut Stage| s.keys(&[Key::Down, Key::Down, Key::Down, Key::Enter]);
+    // From the list that opening it shows.
+    s.tap(130, 90);
+    last(&mut s);
+    s.keys(&[Key::Right, Key::Enter]);
+    assert!(titles_on(&s, day).is_empty() && titles_on(&s, day + 7).is_empty());
+    s.keys(&[Key::Command('Z')]);
+    assert_eq!(titles_on(&s, day + 7), ["Stand-up call"]);
+    // From the menu: only this day comes first.
+    s.keys(&[Key::Command('T'), Key::Enter]);
+    assert!(titles_on(&s, day).is_empty() && !titles_on(&s, day + 7).is_empty());
+    s.keys(&[Key::Command('Z')]);
+    assert_eq!(titles_on(&s, day).len(), 1);
+}
+
+/// It used to say 38:00, and a second look at the time made it all-day.
+#[test]
+fn an_end_before_the_start_is_on_the_next_day() {
+    let mut s = Stage::new();
+    let id = s.sys.add(Record::Event, Moment { day: TODAY, minute: 600 });
+    s.open(Id::EventEdit, id);
+    let times = |s: &mut Stage, from: &str, to: &str| {
+        s.tap(100, 104);
+        s.type_text(from);
+        s.keys(&[Key::Down]);
+        s.type_text(to);
+        s.keys(&[Key::Enter]);
+        let t = s.sys.times(id).unwrap();
+        (t.from, t.to, t.all_day)
+    };
+    assert_eq!(times(&mut s, "1500", "1400"), (900, 1440 + 840, false));
+    // Looked at again, it stays.
+    s.tap(100, 104);
+    assert_eq!(s.shell.sheet(), Some(Id::PickTime));
+    s.keys(&[Key::Enter]);
+    let t = s.sys.times(id).unwrap();
+    assert_eq!((t.from, t.to, t.all_day), (900, 1440 + 840, false));
+    assert_eq!(times(&mut s, "1300", "1400"), (780, 840, false));
+    // Three days from elsewhere keep their length.
+    s.sys.set_times(id, Times { from: 600, to: 600 + 3 * 1440, ..t });
+    assert_eq!(times(&mut s, "0900", "0900"), (540, 540 + 3 * 1440, false));
+}
+
+/// Down and Up go through every line, however many a day has, and stop at
+/// the last one.
+#[test]
+fn the_agenda_reaches_every_event() {
+    let mut s = Stage::new();
+    for (i, minute) in (0..6).map(|i| (i, 1000 + 10 * i)) {
+        let id = s.sys.add(Record::Event, Moment { day: TODAY + 1, minute });
+        s.sys.text(Field::EventTitle, id).unwrap().splice(0..0, &format!("Friday {i}"));
+    }
+    s.open(Id::Calendar, 0);
+    pick(&mut s, 3);
+    let marked = |s: &Stage| (0..5).flat_map(|d| titles_on(s, TODAY + d)).filter(|t| t.ends_with('#')).count();
+    for n in 1..=10 {
+        s.keys(&[Key::Enter]);
+        if s.shell.screen() == Id::Calendar {
+            // One that repeats asks; the first answer is all of them.
+            s.keys(&[Key::Enter]);
+        }
+        assert_eq!(s.shell.screen(), Id::EventEdit);
+        s.type_text("#");
+        s.tap(30, 303);
+        assert_eq!((s.shell.screen(), marked(&s)), (Id::Calendar, n));
+        s.keys(&[Key::Down]);
+    }
+    s.keys(&[Key::Up; 9]);
+    // Back at the top it looks as before, but for the marks.
+    assert_eq!(marked(&s), 10);
+}
+
+#[test]
+fn a_category_is_made_named_used_and_deleted() {
+    let mut s = Stage::new();
+    s.open(Id::Contacts, 0);
+    // The last line of the list leads to the page.
+    pick(&mut s, 4);
+    assert_eq!(s.shell.screen(), Id::Categories);
+    s.keys(&[Key::Command('N')]);
+    assert_eq!(s.shell.sheet(), Some(Id::Rename));
+    // An empty name and one that is there are none.
+    s.keys(&[Key::Enter]);
+    s.type_text("family");
+    s.keys(&[Key::Enter]);
+    assert_eq!((s.shell.sheet(), s.sys.category(Record::Contact, 3)), (Some(Id::Rename), None));
+    s.keys(&[Key::Backspace; 6]);
+    s.type_text("Club");
+    s.keys(&[Key::Enter]);
+    assert_eq!((s.shell.sheet(), &*s.sys.category(Record::Contact, 3).unwrap()), (None, "Club"));
+    // Enter takes it, as the list would have.
+    s.keys(&[Key::Down, Key::Down, Key::Down, Key::Enter]);
+    assert_eq!((s.shell.screen(), s.sys.shown_category(Record::Contact)), (Id::Contacts, Some(3)));
+    assert_eq!(s.sys.contacts(), 0);
+    pick(&mut s, 0);
+    // For the contact in focus, from the menu.
+    s.keys(&[Key::Command('K'), Key::Down, Key::Down, Key::Down, Key::Down, Key::Enter]);
+    let first = s.sys.contact_row(0).unwrap().id;
+    assert_eq!(s.sys.category_of(Record::Contact, first), Some(3));
+    // Another name, then away with it, and back.
+    pick(&mut s, 5);
+    s.keys(&[Key::Down, Key::Down, Key::Down, Key::Command('E')]);
+    s.type_text("s");
+    s.keys(&[Key::Enter]);
+    assert_eq!(&*s.sys.category(Record::Contact, 3).unwrap(), "Clubs");
+    s.keys(&[Key::Command('T')]);
+    assert_eq!((s.sys.category(Record::Contact, 3), s.sys.category_of(Record::Contact, first)), (None, None));
+    s.keys(&[Key::Command('Z')]);
+    assert_eq!(s.sys.category_of(Record::Contact, first), Some(3));
+    // Of a deleted one nothing turns up in the next.
+    s.keys(&[Key::Down, Key::Command('T'), Key::Command('N')]);
+    s.type_text("Choir");
+    s.keys(&[Key::Enter]);
+    assert_eq!(&*s.sys.category(Record::Contact, 3).unwrap(), "Choir");
+    assert_eq!(s.sys.category_of(Record::Contact, first), None);
+}
+
+/// A category in the middle that is gone does not shift the others.
+#[test]
+fn a_gap_among_the_categories_is_no_trouble() {
+    let mut s = Stage::new();
+    s.sys.name_category(Record::Contact, 0, "");
+    s.open(Id::Contacts, 0);
+    pick(&mut s, 2);
+    assert_eq!(s.sys.shown_category(Record::Contact), Some(2));
+}
+
+#[test]
+fn events_have_categories_too() {
+    let mut s = Stage::new();
+    s.open(Id::EventEdit, 9);
+    s.keys(&[Key::Command('K'), Key::Down, Key::Enter]);
+    assert_eq!(s.sys.category_of(Record::Event, 9), Some(0));
+    s.open(Id::Calendar, 0);
+    s.keys(&[Key::Command('L'), Key::Down, Key::Enter]);
+    assert_eq!(titles_on(&s, TODAY), ["Lunch with Priya"]);
 }

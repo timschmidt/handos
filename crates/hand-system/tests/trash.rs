@@ -1,125 +1,16 @@
 //! What is deleted on the card: into the trash and out of it, with the power
 //! cut at every write, on full cards and on those of a stranger.
 
-use hand_apps::services::{Day, Files, FolderState, Moment, Waste};
-use hand_fs::host::{FaultyDisk, SparseDisk, blank, block_on};
-use hand_fs::{CacheSlot, DirEntry, FsKind, MountOptions, OpenMode, Volume};
-use hand_system::Work;
+mod disk;
+
+use disk::*;
+use hand_apps::services::{Files, FolderState, Waste};
+use hand_fs::host::{FaultyDisk, SparseDisk, block_on};
+use hand_fs::{CacheSlot, MountOptions, OpenMode, Volume};
 use hand_system::folder::{Folder, Rows};
-use std::collections::BTreeMap;
-
-type Vol<'c> = Volume<'c, FaultyDisk<SparseDisk>>;
-/// Files with their contents, folders with nothing.
-type State = BTreeMap<String, Option<Vec<u8>>>;
-
-const KINDS: [(FsKind, u32, u32); 3] = [(FsKind::Fat16, 2, 8), (FsKind::Fat32, 1, 34), (FsKind::ExFat, 8, 32)];
-const TODAY: Day = 20_811;
-
-fn at(day: Day) -> Option<Moment> {
-    Some(Moment { day, minute: 641 })
-}
-
-/// Does something on a volume; `None` if the power failed on the way.
-fn on<R>(
-    disk: &SparseDisk,
-    writes: Option<u64>,
-    what: impl AsyncFnOnce(&mut Vol<'_>) -> R,
-) -> (R, FaultyDisk<SparseDisk>) {
-    let mut cache = [CacheSlot::EMPTY; 8];
-    block_on(async {
-        let disk = FaultyDisk::new(disk.clone(), writes);
-        let mut v = Volume::mount(disk, &mut cache, MountOptions::default()).await.unwrap();
-        let r = what(&mut v).await;
-        _ = v.flush().await;
-        (r, v.into_device())
-    })
-}
-
-async fn settle(f: &mut Folder<'_>, v: &mut Vol<'_>, now: Option<Moment>) {
-    for _ in 0..20_000 {
-        if f.step(v, now).await == Work::Idle && f.count_step(v).await == Work::Idle {
-            return;
-        }
-    }
-    panic!("it never comes to rest");
-}
-
-/// The folder and its trash on a card, as after a start.
-fn with<R>(
-    disk: &SparseDisk,
-    writes: Option<u64>,
-    now: Option<Moment>,
-    what: impl AsyncFnOnce(&mut Folder<'_>, &mut Vol<'_>) -> R,
-) -> (R, FaultyDisk<SparseDisk>) {
-    let mut rows = Box::new(Rows::new());
-    let mut f = Folder::new(&mut rows, &[]);
-    f.set_card(true);
-    on(disk, writes, async |v| {
-        settle(&mut f, v, now).await;
-        what(&mut f, v).await
-    })
-}
-
-async fn put(v: &mut Vol<'_>, path: &str, data: &[u8]) {
-    let mut f = v.open(path, OpenMode::CreateNew).await.unwrap();
-    let mut done = 0;
-    while done < data.len() {
-        done += v.write(&mut f, &data[done..]).await.unwrap();
-    }
-    v.close(f).await.unwrap();
-}
-
-fn state(disk: &SparseDisk) -> State {
-    on(disk, None, async |v| {
-        let (mut all, mut e) = (State::new(), DirEntry::new());
-        let mut open = vec![(String::new(), v.root())];
-        while let Some((path, mut at)) = open.pop() {
-            while v.read_dir(&mut at, &mut e).await.unwrap() {
-                let name = format!("{path}/{}", e.name());
-                if name == "/.handos/rename.jnl" {
-                    continue;
-                }
-                let mut data = None;
-                if e.is_dir() {
-                    open.push((name.clone(), v.dir_cursor(&e).unwrap()));
-                } else {
-                    let mut f = v.open_entry(&e).unwrap();
-                    let mut b = vec![0; f.size() as usize];
-                    v.read_exact_or_eof(&mut f, &mut b).await.unwrap();
-                    data = Some(b);
-                }
-                assert!(all.insert(name.clone(), data).is_none(), "{name} twice");
-            }
-        }
-        all
-    })
-    .0
-}
-
-/// Without what the system keeps for itself.
-fn owners(s: &State) -> State {
-    s.iter().filter(|(k, _)| !k.starts_with("/.handos")).map(|(k, v)| (k.clone(), v.clone())).collect()
-}
-
-fn index_of(f: &Folder<'_>, name: &str) -> usize {
-    (0..f.files()).find(|i| f.file(*i).unwrap().name == *name).unwrap_or_else(|| panic!("{name}"))
-}
 
 fn thrown(f: &Folder<'_>) -> Vec<(Waste, String)> {
     (0..f.trash().things()).map(|i| f.trash().get(i).unwrap()).map(|t| (t.what, t.title.as_str().into())).collect()
-}
-
-fn card((kind, cluster, mib): (FsKind, u32, u32)) -> SparseDisk {
-    let disk = blank(kind, cluster, mib << 11);
-    let ((), d) = on(&disk, None, async |v| {
-        v.create_dir("/Walks").await.unwrap();
-        v.create_dir("/Walks/Old").await.unwrap();
-        put(v, "/Walks/Old/a.txt", &[7; 3000]).await;
-        put(v, "/Walks/b.txt", b"b").await;
-        put(v, "/Pier with a long name.bmp", &[9; 5000]).await;
-        put(v, "/keep.txt", b"keep").await;
-    });
-    d.inner.freeze()
 }
 
 #[test]

@@ -5,6 +5,7 @@
 //! [`Reader::step`] does the card work, a short piece at a time.
 
 use crate::Work;
+use crate::folder::{Path, below, find};
 use core::cell::Cell;
 use hand_apps::services::{Book, BookLine, BookPlace, BookState, Books, Listing};
 use hand_books::files::PROGRESS_NEW;
@@ -12,7 +13,7 @@ use hand_books::inflate::SCRATCH;
 use hand_books::layout::{Align, Line, Mark, Metrics, PageInfo, Params, Skip, draw_style, page};
 use hand_books::norm::{BOLD, Item, Kind, item_at};
 use hand_books::shelf::{Books as Shelf, LibPhase, Phase, Req, Scope};
-use hand_fs::{BlockDevice, Volume};
+use hand_fs::{BlockDevice, DirEntry, Volume};
 use hand_ui::Str;
 use hand_ui::font::{Font, READ, READ_BOLD};
 
@@ -44,12 +45,31 @@ pub struct Desk {
     /// For unpacking EPUB.
     scratch: [u8; SCRATCH],
     pieces: [BookLine; PIECES],
+    /// The one that was opened as a file last.
+    file: Option<BookFile>,
+    entry: DirEntry,
 }
+
+/// Its folder, its place there and the beginning of its name.
+struct BookFile {
+    folder: Path,
+    index: u32,
+    name: Str<64>,
+}
+
+/// In [`Reader::open`] for that one, which has no row.
+const AS_FILE: usize = usize::MAX;
 
 impl Desk {
     #[must_use]
     pub fn new() -> Self {
-        Self { shelf: Shelf::new(), scratch: [0; SCRATCH], pieces: [BookLine::default(); PIECES] }
+        Self {
+            shelf: Shelf::new(),
+            scratch: [0; SCRATCH],
+            pieces: [BookLine::default(); PIECES],
+            file: None,
+            entry: DirEntry::new(),
+        }
     }
 }
 
@@ -70,6 +90,10 @@ pub struct Reader<'m> {
     open: Option<usize>,
     /// Nobody looks at it any more.
     leaving: bool,
+    /// The file has still to be opened.
+    due: bool,
+    /// It is not there any more.
+    lost: bool,
     has_card: bool,
     scope: Scope,
     /// Rows of the lists that somebody asked for in vain.
@@ -87,6 +111,8 @@ impl<'m> Reader<'m> {
             page: PageInfo::default(),
             open: None,
             leaving: false,
+            due: false,
+            lost: false,
             has_card: false,
             scope: Scope::BooksFolder,
             want: Cell::new(None),
@@ -100,12 +126,21 @@ impl<'m> Reader<'m> {
         renew_desk(&mut self.desk.shelf);
         self.desk.shelf.request(Req::Params(PAGE));
         (self.has_card, self.open, self.shown, self.len) = (there, None, None, 0);
+        (self.desk.file, self.due) = (None, false);
     }
 
     /// Whether books are looked for on the whole card from now on, or only in
     /// its folder for books.
     pub fn set_whole_card(&mut self, whole: bool) {
         self.scope = if whole { Scope::WholeCard } else { Scope::BooksFolder };
+    }
+
+    /// Opens a file as a book: its folder, its place there and the beginning of
+    /// its name.
+    pub fn open_file(&mut self, folder: &str, index: u32, name: &str) {
+        self.desk.file = Some(BookFile { folder: folder.into(), index, name: name.into() });
+        self.open = None;
+        self.reopen_book_file();
     }
 
     /// Files have changed. If books were listed before, they are looked for
@@ -122,10 +157,19 @@ impl<'m> Reader<'m> {
         if !self.has_card {
             return Work::Idle;
         }
-        let Desk { shelf, scratch, .. } = &mut *self.desk;
+        let Desk { shelf, scratch, file, entry, .. } = &mut *self.desk;
         if core::mem::take(&mut self.leaving) {
             shelf.request(Req::Close);
-            (self.open, self.shown, self.len) = (None, None, 0);
+            (self.open, self.shown, self.len, self.due) = (None, None, 0, false);
+        }
+        if core::mem::take(&mut self.due)
+            && let Some(f) = file
+        {
+            // Its whole name is on the card alone.
+            let found = find(card, &f.folder, f.index, &f.name, entry).await;
+            let path = found.map_err(|_| ()).and_then(|()| below(&f.folder, entry.name()).ok_or(()));
+            self.lost = !path.is_ok_and(|p| shelf.open_path(&p));
+            return Work::Changed;
         }
         if let Some(i) = self.want.take() {
             shelf.request(Req::Rows(i));
@@ -286,7 +330,7 @@ impl Books for Reader<'_> {
         Some(Book { title: r.title.as_str().into(), author: r.author.as_str().into(), read })
     }
     fn open_book(&mut self, i: usize) {
-        self.leaving = false;
+        (self.leaving, self.due, self.lost) = (false, false, false);
         if self.open == Some(i) && self.desk.shelf.book.phase != Phase::Closed {
             return;
         }
@@ -295,6 +339,26 @@ impl Books for Reader<'_> {
         {
             (self.open, self.shown, self.len) = (Some(i), None, 0);
             self.desk.shelf.request(Req::Open(row));
+        }
+    }
+    /// Which file that is only the [folder](crate::folder) knows.
+    fn open_book_file(&mut self, _: usize) -> bool {
+        false
+    }
+    fn reopen_book_file(&mut self) {
+        self.leaving = false;
+        if self.open != Some(AS_FILE) && self.desk.file.is_some() {
+            (self.open, self.shown, self.len) = (Some(AS_FILE), None, 0);
+            (self.due, self.lost) = (true, false);
+        }
+    }
+    fn book_title(&self) -> Str<64> {
+        match &self.desk.file {
+            Some(f) if self.open == Some(AS_FILE) && (self.due || self.lost) => {
+                f.name.rsplit_once('.').map_or(f.name.as_str(), |n| n.0).into()
+            }
+            _ if self.open.is_none() => Str::new(),
+            _ => self.desk.shelf.book.title.as_str().into(),
         }
     }
     fn close_book(&mut self) {
@@ -306,6 +370,8 @@ impl Books for Reader<'_> {
     fn book_state(&self) -> BookState {
         let b = &self.desk.shelf.book;
         match b.phase {
+            _ if self.due => BookState::Opening(0),
+            _ if self.lost => BookState::Failed,
             Phase::Ready if self.shown.is_some() => BookState::Ready,
             Phase::Converting => BookState::Opening(percent(b.permille)),
             Phase::Opening | Phase::Ready => BookState::Opening(0),

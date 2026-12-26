@@ -2,7 +2,7 @@
 
 use super::Id;
 use super::calendar::{NOTES, ask_delete, notes_area, title_of};
-use super::contacts::{category_name, choose_category};
+use super::categories;
 use super::parts::{choose, pop_row, restore_list, save_list};
 use super::pick::one_time;
 use crate::screen::{Cx, Gone, Message, Nav, Reply, Resume, Screen};
@@ -107,21 +107,33 @@ impl Screen for Tasks {
             let done = cx.sys.shows_done();
             choose(cx, 0, [s.show_done, s.hide_done], Some(usize::from(!done)));
         }
-        if bar.pop(&category_name(cx, Record::Task, shown, s.all)) {
-            choose_category(cx, Record::Task, 16, s.all, shown);
+        if bar.pop(&categories::name(cx, Record::Task, shown, s.all)) {
+            categories::choose(cx, Record::Task, 16, s.all, shown);
         }
         nav
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
-        m.item(cx.s.new_task, 'N', 0).item(cx.s.delete_task, 'T', 1);
+        let s = cx.s;
+        m.item(s.new_task, 'N', 0).item(s.delete_task, 'T', 1);
+        m.group().item(s.category, 'K', 2).item(s.show_category, 'L', 3);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        let row = cx.sys.task_row(self.list.sel());
         match m {
             Message::Command(0) => return add(cx),
+            Message::Command(2) => {
+                if let Some(t) = row {
+                    categories::choose(cx, Record::Task, CATEGORY, cx.s.none, t.category);
+                }
+            }
+            Message::Command(3) => {
+                let shown = cx.sys.shown_category(Record::Task);
+                categories::choose(cx, Record::Task, 16, cx.s.all, shown);
+            }
             Message::Command(_) => {
-                if let Some(t) = cx.sys.task_row(self.list.sel()) {
+                if let Some(t) = row {
                     ask_delete(cx, t.id, cx.s.delete_task, t.title.get(..40).unwrap_or(&t.title));
                 }
             }
@@ -129,9 +141,18 @@ impl Screen for Tasks {
                 cx.sys.trash(Record::Task, id);
                 cx.toast_undo(cx.s.task_deleted, Gone::Record(Record::Task, id));
             }
-            Message::Chosen(i) if i >= 16 => {
-                cx.sys.show_category(Record::Task, (i - 16).checked_sub(1).map(|i| i as u8));
-            }
+            Message::Chosen(c) if c >= CATEGORY => match categories::chosen(Record::Task, CATEGORY, c) {
+                Ok(i) => {
+                    if let Some(t) = row {
+                        cx.sys.set_category(Record::Task, t.id, i);
+                    }
+                }
+                Err(nav) => return nav,
+            },
+            Message::Chosen(c) if c >= 16 => match categories::chosen(Record::Task, 16, c) {
+                Ok(i) => cx.sys.show_category(Record::Task, i),
+                Err(nav) => return nav,
+            },
             Message::Chosen(i) => cx.sys.show_done(i == 0),
             _ => {}
         }
@@ -220,20 +241,24 @@ impl Screen for TaskEdit {
         if bar.left(Button::only(&icons::TRASH)) {
             self.ask_delete(cx);
         }
-        if bar.pop(&category_name(cx, Record::Task, t.category, s.none)) {
-            choose_category(cx, Record::Task, CATEGORY, s.none, t.category);
+        if bar.pop(&categories::name(cx, Record::Task, t.category, s.none)) {
+            categories::choose(cx, Record::Task, CATEGORY, s.none, t.category);
         }
         nav
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
-        m.item(cx.s.new_task, 'N', 0).item(cx.s.delete_task, 'T', 1);
+        m.item(cx.s.new_task, 'N', 0).item(cx.s.delete_task, 'T', 1).item(cx.s.category, 'K', 2);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         let today = cx.sys.now().moment().day;
         match m {
             Message::Command(0) => return add(cx),
+            Message::Command(2) => {
+                let on = cx.sys.category_of(Record::Task, self.id);
+                categories::choose(cx, Record::Task, CATEGORY, cx.s.none, on);
+            }
             Message::Command(_) => self.ask_delete(cx),
             Message::Confirmed(id) if id == self.id => {
                 cx.sys.trash(Record::Task, id);
@@ -249,9 +274,10 @@ impl Screen for TaskEdit {
                 }
                 self.change(cx, |t| (t.remind, t.due) = (Some(from), t.due.or(Some(today))));
             }
-            Message::Chosen(c) if c >= CATEGORY => {
-                self.change(cx, |t| t.category = (c - CATEGORY).checked_sub(1).map(|i| i as u8));
-            }
+            Message::Chosen(c) if c >= CATEGORY => match categories::chosen(Record::Task, CATEGORY, c) {
+                Ok(i) => cx.sys.set_category(Record::Task, self.id, i),
+                Err(nav) => return nav,
+            },
             Message::Chosen(c) if c >= REPEAT => {
                 if let Some(r) = Repeat::ALL.get(usize::from(c - REPEAT)) {
                     self.change(cx, |t| t.repeat = *r);

@@ -3,8 +3,9 @@
 use super::Id;
 use super::parts::{choose, restore_list, save_list};
 use super::pictures::ASKED;
+use super::rename::What;
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
-use crate::services::{FolderState, Part};
+use crate::services::{Carried, FolderState, Part};
 use crate::strings::size;
 use hand_ui::font::{SMALL, SMALL_BOLD};
 use hand_ui::{Button, CONTENT, Ink, Key, ListEvent, ListState, Rect, Row, Str, Ui, draw_row, icons, text};
@@ -38,7 +39,13 @@ impl Files {
         let is = |any: &[&str]| any.iter().any(|k| kind.eq_ignore_ascii_case(k));
         match () {
             () if is(&["hmap", "gpx"]) => Nav::Go(Id::Maps, 0),
-            () if is(&["epub", "fb2", "txt", "md"]) => Nav::Go(Id::Books, 0),
+            () if is(&["epub", "fb2", "txt", "md"]) => {
+                if cx.sys.open_book_file(i) {
+                    return Nav::Go(Id::Page, ASKED);
+                }
+                cx.toast(cx.s.book_from_inside);
+                Nav::Stay
+            }
             () if is(&["jpg", "jpeg", "png", "bmp", "gif", "qoi"]) => {
                 cx.sys.picture_of_file(i);
                 Nav::Go(Id::Picture, ASKED)
@@ -60,6 +67,47 @@ impl Files {
             }
         }
     }
+}
+
+mod command {
+    pub const OPEN: u16 = 0;
+    pub const SEND: u16 = 1;
+    pub const DELETE: u16 = 2;
+    pub const COPY: u16 = 3;
+    pub const MOVE: u16 = 4;
+    pub const PUT: u16 = 5;
+    pub const LET_GO: u16 = 6;
+    pub const RENAME: u16 = 7;
+    pub const FOLDER: u16 = 8;
+}
+
+/// Of the line that says what is carried.
+const STRIP: i32 = 23;
+
+fn put_down(cx: &mut Cx<'_>) {
+    if !cx.sys.on_card() {
+        cx.toast(cx.s.into_inside);
+    } else if !cx.sys.fits_here() {
+        cx.toast(cx.s.into_itself);
+    } else if !cx.sys.put_down() {
+        cx.toast(cx.s.card_busy);
+    }
+}
+
+fn draw_carried(ui: &mut Ui<'_>, cx: &Cx<'_>, c: &Carried) {
+    let (s, y) = (cx.s, CONTENT.bottom() - STRIP);
+    let mut end = 232;
+    let what = match (c.done, c.copy) {
+        (Some(done), _) => {
+            end = ui.c.text_right(end, y + 8, &size(done), &SMALL, Ink::Black) - 8;
+            s.copying
+        }
+        (None, true) => s.to_copy,
+        (None, false) => s.to_move,
+    };
+    ui.c.hline(0, y, CONTENT.w);
+    let x = ui.c.text(8, y + 8, what, &SMALL, Ink::Black) + 5;
+    ui.c.text_fit(x, y + 8, end - x, &c.name, &SMALL_BOLD, Ink::Black);
 }
 
 impl Screen for Files {
@@ -88,7 +136,14 @@ impl Screen for Files {
         if ui.touched(head).clicked || (!at_root && ui.key(Key::Backspace)) {
             cx.sys.leave_folder();
         }
-        let area = Rect::new(0, CONTENT.y + 24, CONTENT.w, CONTENT.h - 24);
+        let carried = cx.sys.carried();
+        let strip = if let Some(c) = &carried {
+            draw_carried(ui, cx, c);
+            STRIP
+        } else {
+            0
+        };
+        let area = Rect::new(0, CONTENT.y + 24, CONTENT.w, CONTENT.h - 24 - strip);
         let event = ui.autofocus().list(area, 30, count, &mut self.list, |c, r, i, on| {
             let Some(f) = cx.sys.file(i) else { return };
             let bytes = size(f.bytes);
@@ -113,8 +168,11 @@ impl Screen for Files {
             None => None,
         };
         let mut bar = ui.bar();
-        if bar.left(s.open) {
-            open = Some(self.list.sel());
+        match carried {
+            None if bar.left(s.open) => open = Some(self.list.sel()),
+            Some(Carried { done: None, .. }) if bar.left(s.put_here) => put_down(cx),
+            Some(Carried { done: Some(_), .. }) if bar.left(s.stop) => cx.sys.let_go(),
+            _ => {}
         }
         let menu = bar.left(Button::only(&icons::MENU));
         if bar.pop(if cx.sys.on_card() { s.card } else { s.inside }) {
@@ -128,25 +186,47 @@ impl Screen for Files {
 
     fn menu(&self, cx: &Cx<'_>, m: &mut hand_ui::Menu) {
         let s = cx.s;
-        m.item(s.open, 'O', 0);
-        if cx.planned() {
-            m.item(s.send_by_mesh, 'S', 1);
+        let any = cx.sys.file(self.list.sel()).is_some();
+        if any {
+            m.item(s.open, 'O', command::OPEN);
         }
-        // Files outside the system's own store only.
-        m.item(s.delete, 'T', 2);
+        if cx.planned() {
+            m.item(s.send_by_mesh, 'S', command::SEND);
+        }
         if !cx.sys.on_card() {
-            m.off(s.system_file);
+            // Files of the system's own store stay as they are.
+            m.item(s.delete, 'T', command::DELETE).off(s.system_file);
+            return;
+        }
+        match cx.sys.carried() {
+            None if any => _ = m.item(s.copy, 'C', command::COPY).item(s.move_it, 'X', command::MOVE),
+            None => {}
+            Some(Carried { done: Some(_), .. }) => _ = m.item(s.stop_copy, 'X', command::LET_GO),
+            Some(_) => _ = m.item(s.put_here, 'V', command::PUT).item(s.cancel, 'X', command::LET_GO),
+        }
+        m.item(s.new_folder, 'N', command::FOLDER);
+        if any {
+            m.item(s.rename, 'E', command::RENAME).item(s.delete, 'T', command::DELETE);
         }
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         let i = self.list.sel();
         match m {
-            Message::Command(0) => return self.open_file(cx, i),
-            Message::Command(2) if let Some(f) = cx.sys.file(i) => {
+            Message::Command(command::OPEN) => return self.open_file(cx, i),
+            Message::Command(command::DELETE) if let Some(f) = cx.sys.file(i) => {
                 let id = cx.sys.trash_file(i);
                 cx.toast_file(if f.folder { cx.s.folder_deleted } else { cx.s.file_deleted }, id);
             }
+            Message::Command(c @ (command::COPY | command::MOVE)) => {
+                if !cx.sys.pick_up(i, c == command::COPY) {
+                    cx.toast(cx.s.card_busy);
+                }
+            }
+            Message::Command(command::PUT) => put_down(cx),
+            Message::Command(command::LET_GO) => cx.sys.let_go(),
+            Message::Command(command::RENAME) if cx.sys.file(i).is_some() => return What::File(i).ask(),
+            Message::Command(command::FOLDER) => return What::Folder.ask(),
             Message::Chosen(i) => {
                 cx.sys.use_card(i == 0);
             }

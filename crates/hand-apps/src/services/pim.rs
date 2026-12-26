@@ -34,6 +34,9 @@ pub enum Field {
     ContactNotes,
 }
 
+/// Most categories for one kind of record.
+pub const CATEGORIES: usize = 15;
+
 pub trait Records {
     /// Makes an empty record; an event lies on `at`.
     fn add(&mut self, what: Record, at: Moment) -> u32;
@@ -41,8 +44,17 @@ pub trait Records {
     fn trash(&mut self, what: Record, id: u32);
     fn restore(&mut self, what: Record, id: u32);
     fn text(&mut self, f: Field, id: u32) -> Option<&mut dyn TextBuf>;
-    /// Category `i` of this kind of record.
+    /// Category `i` of this kind of record, below [`CATEGORIES`]. There may
+    /// be gaps where one was deleted.
     fn category(&self, what: Record, i: usize) -> Option<Str<24>>;
+    /// A new one. `None` if there is no room.
+    fn make_category(&mut self, what: Record, name: &str) -> Option<u8>;
+    /// Another name. An empty one deletes the category; its records stay and
+    /// have none then, until the name is back. False if that was not stored.
+    fn name_category(&mut self, what: Record, i: u8, name: &str) -> bool;
+    /// What a record belongs to, if that still has a name.
+    fn category_of(&self, what: Record, id: u32) -> Option<u8>;
+    fn set_category(&mut self, what: Record, id: u32, i: Option<u8>);
     /// Lists only this category from now on.
     fn show_category(&mut self, what: Record, i: Option<u8>);
     fn shown_category(&self, what: Record) -> Option<u8>;

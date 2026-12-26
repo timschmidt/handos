@@ -16,6 +16,7 @@ struct EventRecord {
     place: Str<48>,
     notes: Str<256>,
     times: Times,
+    category: Option<u8>,
     trashed: Option<Moment>,
     /// Days without it, and how many.
     except: [Day; 4],
@@ -82,6 +83,7 @@ pub struct Pim {
     contacts: [Option<ContactRecord>; CONTACTS],
     tasks: [Option<TaskRecord>; TASKS],
     look_up: Str<32>,
+    names: [[Str<24>; CATEGORIES]; 4],
     shown: [Option<u8>; 4],
     show_done: bool,
 }
@@ -153,7 +155,7 @@ const TO_DO: [(&str, i32, u8, bool); 8] = [
     ("Back up the card", 23, 3, true),
 ];
 
-const CATEGORIES: [&[&str]; 4] =
+const FIRST: [&[&str]; 4] =
     [&["Home", "Work"], &["Friends", "Family", "Work"], &["Home", "Workshop"], &["Home", "Workshop"]];
 
 impl Pim {
@@ -163,6 +165,7 @@ impl Pim {
             contacts: [None; CONTACTS],
             tasks: [None; TASKS],
             look_up: Str::new(),
+            names: FIRST.map(|n| core::array::from_fn(|i| n.get(i).copied().unwrap_or("").into())),
             shown: [None; 4],
             show_done: true,
         };
@@ -229,7 +232,9 @@ impl Pim {
 
     fn on(&self, day: Day) -> impl Iterator<Item = (usize, &EventRecord)> {
         let all = self.events.iter().enumerate().filter_map(|(i, e)| Some((i, e.as_ref()?)));
-        all.filter(move |(_, e)| e.trashed.is_none() && e.is_on(day))
+        let shown = self.shown[Record::Event as usize];
+        let fits = move |e: &EventRecord| shown.is_none_or(|k| e.category == Some(k));
+        all.filter(move |(_, e)| e.trashed.is_none() && e.is_on(day) && fits(e))
     }
 
     /// The `i`th by name of those that fit the look-up.
@@ -277,7 +282,8 @@ impl Records for Fake {
         match what {
             Record::Event => {
                 let times = Times { day: at.day, from: at.minute, to: at.minute + 60, ..Times::default() };
-                free(&mut p.events, EventRecord { times, ..EventRecord::default() })
+                let category = p.shown[what as usize];
+                free(&mut p.events, EventRecord { times, category, ..EventRecord::default() })
             }
             Record::Contact => free(&mut p.contacts, ContactRecord::default()),
             Record::Task => free(&mut p.tasks, TaskRecord::default()),
@@ -314,7 +320,34 @@ impl Records for Fake {
         })
     }
     fn category(&self, what: Record, i: usize) -> Option<Str<24>> {
-        CATEGORIES[what as usize].get(i).map(|c| (*c).into())
+        self.pim.names[what as usize].get(i).copied().filter(|n| !n.is_empty())
+    }
+    fn make_category(&mut self, what: Record, name: &str) -> Option<u8> {
+        let i = (0..CATEGORIES).find(|i| self.category(what, *i).is_none())? as u8;
+        for id in 0..32 {
+            if self.stored_category(what, id) == Some(i) {
+                self.set_category(what, id, None);
+            }
+        }
+        self.name_category(what, i, name).then_some(i)
+    }
+    fn name_category(&mut self, what: Record, i: u8, name: &str) -> bool {
+        self.pim.names[what as usize].get_mut(usize::from(i)).map(|n| *n = name.into()).is_some()
+    }
+    fn category_of(&self, what: Record, id: u32) -> Option<u8> {
+        self.stored_category(what, id).filter(|i| self.category(what, (*i).into()).is_some())
+    }
+    fn set_category(&mut self, what: Record, id: u32, i: Option<u8>) {
+        let p = &mut self.pim;
+        let to = match what {
+            Record::Event => p.event_mut(id).map(|e| &mut e.category),
+            Record::Contact => p.contact_mut(id).map(|c| &mut c.more.category),
+            Record::Task => p.task_mut(id).map(|t| &mut t.task.category),
+            Record::Note => return self.set_note_category(id, i),
+        };
+        if let Some(to) = to {
+            *to = i;
+        }
     }
     fn show_category(&mut self, what: Record, i: Option<u8>) {
         self.pim.shown[what as usize] = i;
@@ -325,6 +358,16 @@ impl Records for Fake {
 }
 
 impl Fake {
+    fn stored_category(&self, what: Record, id: u32) -> Option<u8> {
+        let (p, i) = (&self.pim, id as usize);
+        match what {
+            Record::Event => p.events.get(i)?.as_ref()?.category,
+            Record::Contact => p.contacts.get(i)?.as_ref()?.more.category,
+            Record::Task => p.tasks.get(i)?.as_ref()?.task.category,
+            Record::Note => self.notes.get(i)?.as_ref()?.category,
+        }
+    }
+
     fn all_thrown(&self) -> impl Iterator<Item = (Moment, Thrown)> {
         let p = &self.pim;
         fn ids<T>(all: &[Option<T>]) -> impl Iterator<Item = (u32, &T)> {

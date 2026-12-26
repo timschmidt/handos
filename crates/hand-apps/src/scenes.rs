@@ -8,7 +8,8 @@
 use crate::fake::Fake;
 use crate::screen::Notice;
 use crate::services::{
-    Change, Changes, Collection, Delivery, Maps, Moment, Pairing, Pref, SentTime, SyncNews, System, Trip,
+    Change, Changes, Collection, Delivery, Maps, Moment, Pairing, Pref, Record, Records, SentTime, SyncNews, System,
+    Trip,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, Switch, WORDS};
@@ -27,7 +28,7 @@ const LUNCH: u32 = 9;
 type Scene = fn(&mut Stage);
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 150] = [
+pub static SCENES: [(&str, Scene); 163] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -101,6 +102,18 @@ pub static SCENES: [(&str, Scene); 150] = [
         s.tap(80, 205);
         s.type_text("cold-boots-7");
     }),
+    ("17b-wifi-off", |s| {
+        s.sys.wifi = false;
+        s.open(Id::Wifi, 0);
+    }),
+    ("17c-wifi-looking", |s| {
+        s.sys.around = (0, false);
+        s.open(Id::Wifi, 0);
+    }),
+    ("17d-wifi-none", |s| {
+        s.sys.around = (0, true);
+        s.open(Id::Wifi, 0);
+    }),
     ("18-alarm", |s| {
         s.home();
         // Two days later.
@@ -116,7 +129,21 @@ pub static SCENES: [(&str, Scene); 150] = [
     }),
     ("21-calendar-month", |s| {
         s.open(Id::Calendar, 0);
+        s.pick(2);
+    }),
+    ("21b-calendar-week", |s| {
+        s.open(Id::Calendar, 0);
         s.pick(1);
+    }),
+    ("21c-month-list", |s| {
+        s.open(Id::Calendar, 0);
+        s.pick(2);
+        s.keys(&[Key::Enter, Key::Down]);
+    }),
+    ("21d-repeating", |s| {
+        s.open(Id::Calendar, 0);
+        s.pick(1);
+        s.keys(&[Key::Command('T')]);
     }),
     ("22-event-edit", |s| s.open(Id::EventEdit, LUNCH)),
     ("22b-pick-day", |s| {
@@ -128,6 +155,13 @@ pub static SCENES: [(&str, Scene); 150] = [
         s.open(Id::EventEdit, LUNCH);
         s.tap(100, 104);
         s.keys(&[Key::Right]);
+    }),
+    ("22d-next-day", |s| {
+        s.open(Id::EventEdit, LUNCH);
+        s.tap(100, 104);
+        s.type_text("1500");
+        s.keys(&[Key::Down]);
+        s.type_text("1400");
     }),
     ("23-contacts", |s| {
         s.open(Id::Contacts, 0);
@@ -147,7 +181,17 @@ pub static SCENES: [(&str, Scene); 150] = [
     }),
     ("28-agenda", |s| {
         s.open(Id::Calendar, 0);
-        s.pick(2);
+        s.pick(3);
+    }),
+    ("28b-nothing-planned", |s| {
+        (0..20).for_each(|id| s.sys.trash(Record::Event, id));
+        s.open(Id::Calendar, 0);
+        s.pick(3);
+    }),
+    ("29-categories", |s| s.categories()),
+    ("29b-category-name", |s| {
+        s.categories();
+        s.keys(&[Key::Command('E')]);
     }),
     ("26-notes", |s| {
         s.open(Id::Notes, 0);
@@ -283,6 +327,20 @@ pub static SCENES: [(&str, Scene); 150] = [
     ("62-files", |s| {
         s.open(Id::Files, 0);
         s.keys(&[Key::Down, Key::Down]);
+    }),
+    ("62b-files-move", |s| {
+        s.open(Id::Files, 0);
+        s.keys(&[Key::Down, Key::Down, Key::Command('X'), Key::Backspace]);
+    }),
+    ("62c-files-copying", |s| {
+        s.sys.copy_slowly("north-coast.hmap", 24_000_000);
+        s.open(Id::Files, 0);
+        s.keys(&[Key::Backspace]);
+    }),
+    ("62d-files-rename", |s| {
+        s.open(Id::Files, 0);
+        s.keys(&[Key::Down, Key::Down, Key::Command('E')]);
+        s.type_text(" north");
     }),
     ("63-vault", |s| s.vault(0)),
     ("63b-logins", |s| s.vault(1)),
@@ -635,6 +693,20 @@ impl Stage {
         self.keys(&[Key::Down; 3][..i]);
         self.keys(&[Key::Enter]);
         self.settle();
+    }
+
+    /// The page for those of notes, with two more, the first of them chosen.
+    fn categories(&mut self) {
+        self.open(Id::Notes, 0);
+        self.tap(205, 303);
+        self.keys(&[Key::Down, Key::Down, Key::Down, Key::Enter]);
+        self.settle();
+        for name in ["Ideas", "Hut"] {
+            self.keys(&[Key::Command('N')]);
+            self.type_text(name);
+            self.keys(&[Key::Enter]);
+        }
+        self.keys(&[Key::Down, Key::Down]);
     }
 
     fn vault(&mut self, tab: u32) {

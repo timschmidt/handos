@@ -519,6 +519,11 @@ impl<F: NorFlash> Nets<F> {
         self.rows.iter().flatten().count()
     }
 
+    /// A list came in since somebody opened the page.
+    pub(crate) fn are_known(&self) -> bool {
+        self.watched && !self.unsorted
+    }
+
     fn row(&self, i: usize) -> Option<Near> {
         self.rows.iter().flatten().nth(i).copied()
     }

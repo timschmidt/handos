@@ -2,6 +2,7 @@
 
 use super::Id;
 use super::parts::{choose, restore_list, save_list};
+use super::pictures::ASKED;
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
 use crate::services::{BookState, Listing};
 use hand_ui::font::{READ, READ_BOLD, SMALL, UI, UI_BOLD};
@@ -83,7 +84,8 @@ impl Screen for Books {
     }
 }
 
-/// A page is a page: no scrolling. Argument: the book's place in the list.
+/// A page is a page: no scrolling. Argument: the book's place in the list, or
+/// [`ASKED`] for one that was opened as a file.
 #[derive(Default)]
 pub struct Page {
     title: Str<64>,
@@ -91,12 +93,22 @@ pub struct Page {
 
 impl Screen for Page {
     fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
+        if arg == ASKED {
+            cx.sys.reopen_book_file();
+            self.title = cx.sys.book_title();
+            return;
+        }
         self.title = cx.sys.book(arg as usize).map_or(Str::new(), |b| b.title);
         cx.sys.open_book(arg as usize);
     }
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
+        // An EPUB says its title only when it is open.
+        let title = cx.sys.book_title();
+        if !title.is_empty() {
+            self.title = title;
+        }
         ui.title(&self.title);
         match cx.sys.book_state() {
             BookState::Ready => {}

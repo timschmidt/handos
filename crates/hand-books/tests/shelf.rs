@@ -951,3 +951,54 @@ fn regress_open_after_loaded_rows_never_ran() {
         work(&mut sh, &mut desk, &mut vol);
     }
 }
+
+/// A book opened by its path, as from a list of files: also one outside the
+/// library. Position and bookmarks are the ones that it has in the library,
+/// whose list then says how much is read.
+#[test]
+fn a_book_is_opened_by_its_path() {
+    for exfat in [false, true] {
+        let mut cache = vec![CacheSlot::EMPTY; 8];
+        let dev = Counting { disk: image(exfat), reads: 0, writes: 0 };
+        let mut vol: Vol<'_> = block_on(Volume::mount(dev, &mut cache, MountOptions::default())).unwrap();
+        fill(&mut vol);
+        let mut shelf = Books::new();
+        shelf.request(Req::Params(P));
+        for bad in ["/Books/cover.jpg", "/Books", "", &format!("/{}.txt", "x".repeat(255))] {
+            assert!(!shelf.shelf.open_path(bad), "{bad}");
+        }
+        // Without a library, and one that no library has.
+        assert!(shelf.shelf.open_path("/README.TXT"));
+        let (reads, ..) = run(&mut shelf, &mut vol, |s| s.book.phase == Phase::Ready && s.book.complete);
+        assert!(reads <= 24, "{reads}");
+        assert_eq!(shelf.book.title.as_str(), "README");
+        assert!(view_lines(&shelf.shelf).0.join(" ").contains("A card."));
+        shelf.request(Req::Library(Scope::BooksFolder));
+        shelf.request(Req::Close);
+        idle(&mut shelf, &mut vol);
+        assert_eq!(shelf.lib.count, 4);
+        // One of the library, with its letters in another case.
+        assert!(shelf.shelf.open_path("/books/TALE.txt"));
+        run(&mut shelf, &mut vol, |s| s.book.phase == Phase::Ready && s.book.complete);
+        shelf.request(Req::Permille(500));
+        idle(&mut shelf, &mut vol);
+        let top = shelf.book.top;
+        assert!(top.offset > 0);
+        shelf.request(Req::Seen(top));
+        shelf.request(Req::Close);
+        idle(&mut shelf, &mut vol);
+        titles(&mut shelf, &mut vol);
+        let read = (0..4).filter(|i| shelf.lib.row(*i).unwrap().progress != PROGRESS_NEW).collect::<Vec<_>>();
+        assert_eq!(read.len(), 1);
+        shelf.request(Req::Open(read[0]));
+        run(&mut shelf, &mut vol, |s| s.book.phase == Phase::Ready);
+        assert_eq!(shelf.book.top, top);
+        // One that is gone fails, and says so.
+        assert!(shelf.shelf.open_path("/Books/gone.txt"));
+        run(&mut shelf, &mut vol, |s| s.book.phase == Phase::Failed);
+        idle(&mut shelf, &mut vol);
+        let (dev, done) = block_on(vol.unmount());
+        done.unwrap();
+        fsck(&dev.disk, exfat);
+    }
+}

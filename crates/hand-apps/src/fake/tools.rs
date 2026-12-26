@@ -21,8 +21,9 @@ pub struct Tools {
     /// The folder as an index into [`FOLDERS`].
     folder: usize,
     on_card: bool,
-    trashed: Option<(usize, usize)>,
-    held: bool,
+    filed: [Filed; 24],
+    held: Option<(usize, Carried)>,
+    still: bool,
     calc: CalcState,
     /// The last line first.
     tape: [Option<(Str<64>, f64)>; 8],
@@ -49,6 +50,24 @@ const FOLDERS: [Folder; 5] = [
     ("Books", &[("the-glass-ferry.epub", 1_200_000), ("knots.txt", 88_000)]),
     ("Music", &[("Lowlands", 0)]),
 ];
+/// A file in one of the folders. Without a name it is a free place.
+#[derive(Clone, Copy, Default)]
+struct Filed {
+    folder: usize,
+    name: Str<64>,
+    bytes: u64,
+    gone: bool,
+}
+
+fn filed() -> [Filed; 24] {
+    let mut all = [Filed::default(); 24];
+    let files = FOLDERS.iter().enumerate().flat_map(|(folder, f)| f.1.iter().map(move |f| (folder, f)));
+    for (slot, (folder, (name, bytes))) in all.iter_mut().zip(files) {
+        *slot = Filed { folder, name: (*name).into(), bytes: *bytes, gone: false };
+    }
+    all
+}
+
 /// The store inside.
 const INNER: [(&str, u64); 3] = [("organiser.db", 1_400_000), ("vault.db", 64_000), ("notes.db", 210_000)];
 
@@ -86,8 +105,9 @@ impl Tools {
             laps,
             folder: 1,
             on_card: true,
-            trashed: None,
-            held: false,
+            filed: filed(),
+            held: None,
+            still: false,
             calc: CalcState { memory: 0.0, radians: false, places: 1 },
             tape: [None; 8],
         }
@@ -218,17 +238,30 @@ impl Clocks for Fake {
 }
 
 impl Fake {
-    fn listing(&self) -> &'static [(&'static str, u64)] {
-        if self.tools.on_card { FOLDERS[self.tools.folder].1 } else { &INNER }
+    /// Where file `i` of the list lies in the table.
+    fn file_place(&self, i: usize) -> Option<usize> {
+        let t = &self.tools;
+        let here = |f: &Filed| f.folder == t.folder && !f.gone && !f.name.is_empty();
+        t.filed.iter().enumerate().filter(|(_, f)| here(f)).nth(i).map(|(k, _)| k)
     }
 
-    /// Where file `i` of the list lies in the folder: the deleted one is not
-    /// listed.
-    fn file_place(&self, i: usize) -> usize {
-        match self.tools.trashed {
-            Some((folder, k)) if folder == self.tools.folder && i >= k => i + 1,
-            _ => i,
+    fn name_fits(&self, name: &str) -> Result<(), NameFault> {
+        match () {
+            () if name.contains('/') => Err(NameFault::Bad),
+            () if (0..).map_while(|i| self.file(i)).any(|f| f.name.eq_ignore_ascii_case(name)) => Err(NameFault::Taken),
+            () => Ok(()),
         }
+    }
+
+    fn put_file(&mut self, new: Filed) -> bool {
+        let free = self.tools.filed.iter_mut().find(|f| f.name.is_empty());
+        free.map(|f| *f = new).is_some()
+    }
+
+    /// A copy that takes a while, for a picture of it.
+    #[doc(hidden)]
+    pub fn copy_slowly(&mut self, name: &str, done: u64) {
+        self.tools.held = Some((0, Carried { name: name.into(), copy: true, done: Some(done) }));
     }
 }
 
@@ -250,19 +283,23 @@ impl Files for Fake {
         self.tools.on_card
     }
     fn use_card(&mut self, card: bool) {
-        (self.tools.on_card, self.tools.folder, self.tools.trashed) = (card, 0, None);
+        (self.tools.on_card, self.tools.folder) = (card, 0);
     }
     fn files(&self) -> usize {
         (0..).take_while(|i| self.file(*i).is_some()).count()
     }
     fn file(&self, i: usize) -> Option<FileRow> {
-        let (name, bytes) = *self.listing().get(self.file_place(i))?;
-        Some(FileRow { name: name.into(), folder: bytes == 0, bytes })
+        if !self.tools.on_card {
+            let (name, bytes) = *INNER.get(i)?;
+            return Some(FileRow { name: name.into(), folder: false, bytes });
+        }
+        let f = &self.tools.filed[self.file_place(i)?];
+        Some(FileRow { name: f.name, folder: f.bytes == 0, bytes: f.bytes })
     }
     fn enter_folder(&mut self, i: usize) {
         let name = self.file(i).map(|f| f.name).unwrap_or_default();
         if let Some(k) = FOLDERS.iter().position(|f| f.0 == name.as_str()) {
-            (self.tools.folder, self.tools.trashed) = (k, None);
+            self.tools.folder = k;
         }
     }
     fn leave_folder(&mut self) -> bool {
@@ -271,13 +308,55 @@ impl Files for Fake {
         below
     }
     fn trash_file(&mut self, i: usize) -> Option<u32> {
-        self.tools.trashed = Some((self.tools.folder, i));
-        Some(0)
+        let k = self.file_place(i).filter(|_| self.tools.on_card)?;
+        self.tools.filed[k].gone = true;
+        Some(k as u32)
     }
-    fn restore_file(&mut self, _: u32) -> bool {
-        self.tools.trashed = None;
+    fn restore_file(&mut self, id: u32) -> bool {
+        if let Some(f) = self.tools.filed.get_mut(id as usize) {
+            f.gone = false;
+        }
         self.restore_media();
         true
+    }
+    fn pick_up(&mut self, i: usize, copy: bool) -> bool {
+        let Some(k) = self.file_place(i).filter(|_| self.tools.on_card) else { return false };
+        let name = self.tools.filed[k].name.as_str().into();
+        self.tools.held = Some((k, Carried { name, copy, done: None }));
+        true
+    }
+    fn carried(&self) -> Option<Carried> {
+        self.tools.held.map(|h| h.1)
+    }
+    fn fits_here(&self) -> bool {
+        let into = FOLDERS[self.tools.folder].0;
+        self.tools.on_card && self.tools.held.is_some_and(|h| h.1.copy || into.is_empty() || h.1.name != into)
+    }
+    fn put_down(&mut self) -> bool {
+        let Some((k, h)) = self.tools.held.filter(|h| h.1.done.is_none()) else { return false };
+        self.tools.held = None;
+        let file = Filed { folder: self.tools.folder, ..self.tools.filed[k] };
+        if h.copy {
+            return self.put_file(file);
+        }
+        self.tools.filed[k] = file;
+        true
+    }
+    fn let_go(&mut self) {
+        self.tools.held = None;
+    }
+    fn rename_file(&mut self, i: usize, name: &str) -> Result<(), NameFault> {
+        let k = self.file_place(i).ok_or(NameFault::Busy)?;
+        if !self.tools.filed[k].name.eq_ignore_ascii_case(name) {
+            self.name_fits(name)?;
+        }
+        self.tools.filed[k].name = name.into();
+        Ok(())
+    }
+    fn make_folder(&mut self, name: &str) -> Result<(), NameFault> {
+        self.name_fits(name)?;
+        let new = Filed { folder: self.tools.folder, name: name.into(), ..Filed::default() };
+        if self.put_file(new) { Ok(()) } else { Err(NameFault::Busy) }
     }
 }
 
@@ -314,10 +393,10 @@ impl Sensors for Fake {
         line(0) != i32::MIN
     }
     fn hold_sensors(&mut self, on: bool) {
-        self.tools.held = on;
+        self.tools.still = on;
     }
     fn sensors_held(&self) -> bool {
-        self.tools.held
+        self.tools.still
     }
 }
 

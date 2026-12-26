@@ -2,25 +2,30 @@
 
 use super::Id;
 use super::calendar::{ask_delete, title_of};
-use super::parts::{choose, restore_list, save_list};
+use super::categories;
+use super::parts::{restore_list, save_list};
 use crate::screen::{Cx, Gone, Message, Nav, Reply, Resume, Screen};
-use crate::services::{Contact, DateTime, Field, Moment, Record, day_number};
+use crate::services::{Contact, DateTime, Feature, Field, Moment, Record, day_number};
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::tokens::layout::ROW_COMPACT;
 use hand_ui::{BAR_TOP, Button, CONTENT, Edit, Ink, Key, ListEvent, ListState, Menu, Rect, Str, Ui, icons, text};
 
-/// Opens the filter of a kind of record.
-pub(super) fn choose_category(cx: &mut Cx<'_>, what: Record, base: u16, first: &str, on: Option<u8>) {
-    let names: [Option<Str<24>>; 7] = core::array::from_fn(|i| cx.sys.category(what, i));
-    let on = Some(on.map_or(0, |c| usize::from(c) + 1));
-    choose(cx, base, core::iter::once(first.into()).chain(names.into_iter().flatten()), on);
-}
-
-pub(super) fn category_name(cx: &Cx<'_>, what: Record, i: Option<u8>, none: &str) -> Str<24> {
-    i.and_then(|i| cx.sys.category(what, i.into())).unwrap_or(none.into())
-}
-
 const ROWS: i32 = 9;
+/// Where the answers begin for the category of the contact in focus.
+const THEIRS: u16 = 32;
+
+fn choose_category(cx: &mut Cx<'_>, id: u32, base: u16) {
+    let on = cx.sys.category_of(Record::Contact, id);
+    categories::choose(cx, Record::Contact, base, cx.s.none, on);
+}
+
+fn set_category(cx: &mut Cx<'_>, id: u32, base: u16, c: u16) -> Nav {
+    match categories::chosen(Record::Contact, base, c) {
+        Ok(i) => cx.sys.set_category(Record::Contact, id, i),
+        Err(nav) => return nav,
+    }
+    Nav::Stay
+}
 
 /// Typing filters at once: the look-up line always has the focus.
 #[derive(Default)]
@@ -99,20 +104,31 @@ impl Screen for Contacts {
         if bar.left(s.new) {
             nav = Self::add(cx);
         }
-        if bar.pop(&category_name(cx, Record::Contact, shown, s.all)) {
-            choose_category(cx, Record::Contact, 0, s.all, shown);
+        if bar.pop(&categories::name(cx, Record::Contact, shown, s.all)) {
+            categories::choose(cx, Record::Contact, 0, s.all, shown);
         }
         nav
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
-        m.item(cx.s.new_contact, 'N', 0).item(cx.s.delete_contact, 'T', 1);
+        let s = cx.s;
+        m.item(s.new_contact, 'N', 0).item(s.delete_contact, 'T', 1);
+        m.group().item(s.category, 'K', 2).item(s.show_category, 'L', 3);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         let row = cx.sys.contact_row(self.list.sel());
         match m {
             Message::Command(0) => return Self::add(cx),
+            Message::Command(2) => {
+                if let Some(p) = row {
+                    choose_category(cx, p.id, THEIRS);
+                }
+            }
+            Message::Command(3) => {
+                let shown = cx.sys.shown_category(Record::Contact);
+                categories::choose(cx, Record::Contact, 0, cx.s.all, shown);
+            }
             Message::Command(_) => {
                 if let Some(p) = row {
                     ask_delete(cx, p.id, cx.s.delete_contact, p.name.get(..40).unwrap_or(&p.name));
@@ -122,10 +138,16 @@ impl Screen for Contacts {
                 cx.sys.trash(Record::Contact, id);
                 cx.toast_undo(cx.s.contact_deleted, Gone::Record(Record::Contact, id));
             }
-            Message::Chosen(i) => {
-                cx.sys.show_category(Record::Contact, i.checked_sub(1).map(|i| i as u8));
-                self.list = ListState::new();
+            Message::Chosen(c) if c >= THEIRS => {
+                return row.map_or(Nav::Stay, |p| set_category(cx, p.id, THEIRS, c));
             }
+            Message::Chosen(c) => match categories::chosen(Record::Contact, 0, c) {
+                Ok(i) => {
+                    cx.sys.show_category(Record::Contact, i);
+                    self.list = ListState::new();
+                }
+                Err(nav) => return nav,
+            },
             _ => {}
         }
         Nav::Stay
@@ -165,6 +187,32 @@ pub struct ContactCard {
     id: u32,
 }
 
+impl ContactCard {
+    /// The buttons for the ways to reach them.
+    fn reach(&self, ui: &mut Ui<'_>, cx: &mut Cx<'_>, p: &Contact) -> Nav {
+        let (s, mut nav) = (cx.s, Nav::Stay);
+        let place = |i: i32| Rect::new(8 + i * 76, 94, 72, 28);
+        let message = Button::new(s.message);
+        let message = if p.chat.is_some() { message.enter() } else { message.disabled(s.not_on_mesh) };
+        if ui.autofocus().button(place(0), message) {
+            nav = Nav::Go(Id::Conversation, p.chat.unwrap_or(0));
+        }
+        // Only who tells us where they are can be found.
+        let at = p.chat.and_then(|chat| cx.sys.whereabouts(chat));
+        let find = Button::new(s.find_them);
+        if ui.button(place(1), if at.is_some() { find } else { find.disabled(s.no_position_told) })
+            && let Some(at) = at
+        {
+            cx.sys.set_map_place(at, 15);
+            nav = Nav::Go(Id::Maps, 0);
+        }
+        if cx.planned() {
+            _ = ui.button(place(2), s.share);
+        }
+        nav
+    }
+}
+
 impl Screen for ContactCard {
     fn open(&mut self, _: &mut Cx<'_>, arg: u32) {
         self.id = arg;
@@ -184,25 +232,12 @@ impl Screen for ContactCard {
             ui.c.text_fit(70, 73, 164, &line, &SMALL, Ink::Black);
         }
         let mut nav = Nav::Stay;
-        let place = |i: i32| Rect::new(8 + i * 76, 94, 72, 28);
-        let message = Button::new(s.message);
-        let message = if p.chat.is_some() { message.enter() } else { message.disabled(s.not_on_mesh) };
-        if ui.autofocus().button(place(0), message) {
-            nav = Nav::Go(Id::Conversation, p.chat.unwrap_or(0));
+        let mut y = 94;
+        // Both need the mesh, or text messages.
+        if cx.sys.built(Feature::App(Id::Messages)) {
+            nav = self.reach(ui, cx, &p);
+            y = 130;
         }
-        // Only who tells us where they are can be found.
-        let at = p.chat.and_then(|chat| cx.sys.whereabouts(chat));
-        let find = Button::new(s.find_them);
-        if ui.button(place(1), if at.is_some() { find } else { find.disabled(s.no_position_told) })
-            && let Some(at) = at
-        {
-            cx.sys.set_map_place(at, 15);
-            nav = Nav::Go(Id::Maps, 0);
-        }
-        if cx.planned() {
-            _ = ui.button(place(2), s.share);
-        }
-        let mut y = 130;
         let mut line = |ui: &mut Ui<'_>, label: &str, value: &str| {
             if value.is_empty() || y + 28 > BAR_TOP {
                 return false;
@@ -234,7 +269,7 @@ impl Screen for ContactCard {
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
-        m.item(cx.s.edit_contact, 'E', 0).item(cx.s.delete_contact, 'T', 1);
+        m.item(cx.s.edit_contact, 'E', 0).item(cx.s.delete_contact, 'T', 1).item(cx.s.category, 'K', 2);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
@@ -258,8 +293,8 @@ pub(super) fn hops_text(s: &crate::strings::Strings, hops: u8) -> Str<16> {
 }
 
 fn category_and_star(bar: &mut hand_ui::Bar<'_, '_>, cx: &mut Cx<'_>, id: u32, p: &Contact) {
-    if bar.pop(&category_name(cx, Record::Contact, p.category, cx.s.none)) {
-        choose_category(cx, Record::Contact, 0, cx.s.none, p.category);
+    if bar.pop(&categories::name(cx, Record::Contact, p.category, cx.s.none)) {
+        choose_category(cx, id, 0);
     }
     if bar.right(Button::only(&icons::STAR).on(p.star)) {
         cx.sys.set_contact(id, &Contact { star: !p.star, ..*p });
@@ -269,6 +304,7 @@ fn category_and_star(bar: &mut hand_ui::Bar<'_, '_>, cx: &mut Cx<'_>, id: u32, p
 /// What the card and its editor have in common.
 fn change(cx: &mut Cx<'_>, id: u32, m: Message) -> Nav {
     match m {
+        Message::Command(2) => choose_category(cx, id, 0),
         Message::Command(_) => {
             let name = cx.sys.contact(id).unwrap_or_default().name;
             ask_delete(cx, id, cx.s.delete_contact, name.get(..40).unwrap_or(&name));
@@ -278,11 +314,7 @@ fn change(cx: &mut Cx<'_>, id: u32, m: Message) -> Nav {
             cx.toast_undo(cx.s.contact_deleted, Gone::Record(Record::Contact, id));
             return Nav::Back;
         }
-        Message::Chosen(i) => {
-            if let Some(p) = cx.sys.contact(id) {
-                cx.sys.set_contact(id, &Contact { category: i.checked_sub(1).map(|i| i as u8), ..p });
-            }
-        }
+        Message::Chosen(c) => return set_category(cx, id, 0, c),
         Message::Reply(Reply::Day(day)) => {
             let t = DateTime::at(Moment { day, minute: 0 });
             if let Some(p) = cx.sys.contact(id) {
@@ -343,7 +375,7 @@ impl Screen for ContactEdit {
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
-        m.item(cx.s.delete_contact, 'T', 1);
+        m.item(cx.s.delete_contact, 'T', 1).item(cx.s.category, 'K', 2);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
