@@ -16,7 +16,7 @@ use crate::{
 };
 use core::{
     cell::Cell,
-    sync::atomic::{AtomicBool, AtomicU32, Ordering},
+    sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
 };
 use embassy_futures::{
     join::join,
@@ -29,11 +29,11 @@ use embassy_sync::{
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use hand_apps::{
     Id, Narrator, Notice, Shell,
-    services::{Action, Device as _, Level, Lock, Pref, Radio, Request, Settings as _, Vault as _},
+    services::{Action, Device as _, Flag, Level, Lock, Pref, Radio, Request, Settings as _, Vault as _},
 };
 use hand_board::light::{Keys, Wish};
 use hand_pim::{store::Error, zone::Zone};
-use hand_system::{Work, rune::Order};
+use hand_system::{Work, rune::Order, saver::Charge};
 use hand_ui::{Panel, Point};
 use static_cell::ConstStaticCell;
 use uc8253::Frame;
@@ -289,6 +289,9 @@ pub async fn run() {
         dog::interface(true);
         let mut laps = Laps::new();
         if shell.take_dirty() {
+            if sys.flag(Flag::Saver) {
+                Timer::at(last + SLOW_PICTURE).await;
+            }
             let start = Instant::now();
             DRAWING.store(true, Ordering::Relaxed);
             apart(|| draw(shell, sys, narrator, &mut Panel(canvas.words_mut()), start.as_millis()));
@@ -494,6 +497,7 @@ fn draw(shell: &mut Shell, sys: &mut System, narrator: &mut Narrator, panel: &mu
 /// and what the owner wants.
 fn light_up(shell: &Shell, sys: &System, pressed: bool) {
     let keys = match sys.pref(Pref::KeyLight) {
+        _ if sys.flag(Flag::Saver) => Keys::Never,
         0 => Keys::Never,
         2 => Keys::Always,
         _ => Keys::WithScreen,
@@ -510,6 +514,9 @@ fn light_up(shell: &Shell, sys: &System, pressed: bool) {
 
 /// Per cent for the keys where the screen has no light.
 const KEYS_ALONE: u8 = 35;
+
+/// From picture to picture while the battery is saved: 15 a second at most.
+const SLOW_PICTURE: Duration = Duration::from_millis(66);
 
 /// The choices of "Light stays on".
 const LIGHT_MS: [u32; 5] = [5_000, 15_000, 30_000, 60_000, 300_000];
@@ -625,7 +632,14 @@ async fn serve(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, rings: &
     let raise = sys.rest.pref(Pref::RaiseToWake) != 0;
     motion::trade(&mut sys.rest, raise);
     live::wish_gps(sys.rest.is_on(Radio::Gps));
-    live::wish_clock(sys.rest.pref(Pref::TimeFrom));
+    let saves = sys.rest.flag(Flag::Saver);
+    live::wish_clock(match sys.rest.pref(Pref::TimeFrom) {
+        // The receiver takes more than all else then.
+        0 if saves => 1,
+        3 if saves => 2,
+        from => from,
+    });
+    weigh(shell, sys).await;
     live::watch_clock(shell.shows_clock());
     // The page of the alarm is open until somebody answers.
     let rings_now = shell.screen() == Id::Alarm || shell.sheet() == Some(Id::Alarm);
@@ -714,17 +728,38 @@ async fn switch_off(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, wak
     join(end, nobody).await;
 }
 
-/// Stores what is open and wipes the keys.
-async fn put_away(sys: &mut System) {
+/// What the battery allows, and what the owner has to hear about it.
+async fn weigh(shell: &mut Shell, sys: &mut System) {
+    let (charge, percent) = live::charge();
+    if let Some(n) = sys.rest.set_charge(charge) {
+        shell.notify(sys, n, Instant::now().as_millis());
+    }
+    // Each percent may be the last. It does not switch itself off: nobody has
+    // tried yet whether it comes back.
+    static STORED: AtomicU8 = AtomicU8::new(u8::MAX);
+    let now = if charge == Charge::Empty { percent } else { u8::MAX };
+    if STORED.swap(now, Ordering::Relaxed) != now && charge == Charge::Empty {
+        store(sys).await;
+        println!("hand_battery stored percent={percent}");
+    }
+}
+
+/// Writes down what is only in memory yet.
+async fn store(sys: &mut System) {
     apart(|| {
         sys.keep();
         if let Err(e) = sys.organiser.save() {
             println!("hand_error records {e:?}");
         }
     });
+    music::keep().await;
+}
+
+/// Stores what is open and wipes the keys.
+async fn put_away(sys: &mut System) {
+    store(sys).await;
     // Memory outlives a restart, so the keys must not. If the charger is
     // found unsafe a moment from now, the device stays on, and locked.
-    music::keep().await;
     memory::wipe(STACK, |bottom| sys.wipe_secrets(bottom, true));
     memory::LOCKED.iter().for_each(|l| l.signal(()));
     // Erasing needs no keys.

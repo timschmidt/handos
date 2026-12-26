@@ -766,6 +766,9 @@ forward!(rest: Device {
             p => self.rest.has(p),
         }
     }
+    fn is_chosen(&self, f: Flag) -> bool {
+        self.rest.is_chosen(f)
+    }
     fn set_flag(&mut self, f: Flag, on: bool) {
         self.rest.set_flag(f, on);
         self.setting_changed();

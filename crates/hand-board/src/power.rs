@@ -94,6 +94,20 @@ pub enum Budget {
 }
 
 impl Budget {
+    /// What the gauge says, but not more than the voltage allows: the gauge may believe in a larger cell, and an empty
+    /// one goes out at once. *Guess*: a lithium cell that gives some 100 mA has 3.55 V when 15 % are left, and 3.3 V at
+    /// 3 %. Between 3.55 and 3.6 V nothing changes, or a radio that goes off would bring itself back.
+    #[must_use]
+    pub const fn trusted(percent: u8, battery_mv: u16) -> u8 {
+        let most = match battery_mv {
+            0..=3300 => 3,
+            3301..=3550 => 15,
+            3551..=3600 => 17,
+            _ => 100,
+        };
+        if percent < most { percent } else { most }
+    }
+
     /// The next budget. It goes back up only 3 % higher, or it would flicker; and `Empty` ends only with USB.
     #[must_use]
     pub const fn next(self, percent: u8, usb: bool) -> Self {
@@ -399,6 +413,7 @@ pub const DRAWS: [Draw; 33] = {
         draw(Part::Haptics, Off, 2, DataSheet("DRV2605 DS 6.5: shutdown")),
         draw(Part::Haptics, On, 80_000, Guess("a small motor")),
         draw(Part::KeyLight, On, 50_000, Guess("at full brightness, by the resistor and the limit in `light`")),
+        // Some boards of V1.1 have none. It stays off there and counts for nothing.
         draw(Part::ScreenLight, On, 50_000, Guess("the same; more cannot flow")),
         draw(Part::Wifi, Sleep, 5_000, Guess("connected, asleep between beacons")),
         draw(Part::Wifi, On, 90_000, DataSheet("ESP32-S3 DS 5.6: receiving 88 to 91 mA; sending takes up to 340")),

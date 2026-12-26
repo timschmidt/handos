@@ -9,7 +9,7 @@ use core::{
     sync::atomic::{AtomicBool, AtomicU8, Ordering},
 };
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
-use embassy_futures::select::{Either3, select3};
+use embassy_futures::select::{Either3, select, select3};
 use embassy_sync::{
     blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
     signal::Signal,
@@ -27,13 +27,18 @@ use hand_board::{
     charger::Phase,
     gauge::{DEADBAND_MA, Gauge},
     gps::{Clock, ClockSample, Gps, Message, Utc, assist, config},
+    power::Budget,
 };
 use hand_net::sntp::Time;
-use hand_system::bare::{Bare, ClockNews, Source};
+use hand_system::{
+    bare::{Bare, ClockNews, Source},
+    saver::Charge,
+};
 
 #[derive(Clone, Copy, Default)]
 struct Live {
     battery: Option<Battery>,
+    budget: Budget,
     charging: bool,
     usb: bool,
     clock: Option<ClockSample>,
@@ -47,6 +52,7 @@ struct Live {
 
 static LIVE: Mutex<Cs, Cell<Live>> = Mutex::new(Cell::new(Live {
     battery: None,
+    budget: Budget::Normal,
     charging: false,
     usb: false,
     clock: None,
@@ -287,16 +293,40 @@ pub async fn minutes() {
     }
 }
 
+/// The battery as the saver sees it, and its percent.
+pub fn charge() -> (Charge, u8) {
+    let l = LIVE.lock(Cell::get);
+    let charge = match l.budget {
+        Budget::Normal => Charge::Good,
+        Budget::Saving => Charge::Low,
+        Budget::Empty => Charge::Empty,
+    };
+    (charge, l.battery.map_or(0, |b| b.percent))
+}
+
+/// From the bench: a battery that is not on USB and so full. None there is.
+static PLAYED: AtomicU8 = AtomicU8::new(REAL);
+const REAL: u8 = u8::MAX;
+static LOOK: Signal<Cs, ()> = Signal::new();
+
+/// `None`: the real one again.
+pub fn play_battery(percent: Option<u8>) {
+    PLAYED.store(percent.map_or(REAL, |p| p.min(100)), Ordering::Relaxed);
+    LOOK.signal(());
+}
+
 #[embassy_executor::task]
 pub async fn battery(bus: &'static Bus) {
     let mut gauge = Gauge::new(I2cDevice::new(bus), Delay);
     let mut last = Battery::default();
+    let mut budget = Budget::default();
     loop {
+        let played = Some(PLAYED.load(Ordering::Relaxed)).filter(|p| *p != REAL);
         match gauge.read().await {
             Ok(r) => {
                 let empty_in = |ma: u16| r.remaining_mah.checked_div(ma).unwrap_or(0);
                 let now = Battery {
-                    percent: r.percent,
+                    percent: played.unwrap_or(r.percent),
                     charging: false,
                     millivolts: r.battery_mv,
                     milliamps: r.current_ma,
@@ -308,15 +338,25 @@ pub async fn battery(bus: &'static Bus) {
                         0
                     },
                 };
-                change(|l| l.battery = Some(now));
-                if now.percent != last.percent || now.millivolts.abs_diff(last.millivolts) > 20 {
+                let before = budget;
+                budget = match played {
+                    Some(p) => budget.next(p, false),
+                    None => budget.next(Budget::trusted(r.percent, r.battery_mv), on_usb()),
+                };
+                change(|l| (l.battery, l.budget) = (Some(now), budget));
+                if budget != before {
+                    println!("hand_battery {before:?} -> {budget:?} percent={} mv={}", now.percent, now.millivolts);
+                }
+                if budget != before || now.percent != last.percent || now.millivolts.abs_diff(last.millivolts) > 20 {
                     last = now;
                     send(What::Live).await;
                 }
             }
             Err(e) => println!("hand_gauge {e:?}"),
         }
-        Timer::after_secs(10).await;
+        select(Timer::after_secs(10), LOOK.wait()).await;
+        // The gauge does not like to be asked too often.
+        Timer::after_secs(1).await;
     }
 }
 

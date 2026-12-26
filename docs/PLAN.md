@@ -169,7 +169,7 @@ Budgets, checked by the build and measured on the device:
 - **Standby:** lock screen drawn, panel unpowered, LoRa may listen, alarms armed.
 - **Off:** deep sleep, side key wakes. **Storage:** battery disconnected.
 - Every radio and sensor has a lease: the last user to let go switches it off. The radios page shows who holds what.
-- Battery saver at 15 %: Wi-Fi, BLE, GPS off, 15 fps, mesh receive in windows. At 3 %: save and switch off.
+- Battery saver at 15 %: Wi-Fi, BLE, GPS off, 15 fps, mesh receive in windows. At 3 %: save and switch off; until Switch off was tried on the unit it saves, says so and stays on.
 - Development builds stay awake while USB is attached, because light sleep drops the debug link.
 
 ### Time

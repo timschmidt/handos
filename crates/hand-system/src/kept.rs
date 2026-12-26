@@ -150,14 +150,15 @@ impl<F: NorFlash> Settings<F> {
                 sys.set_level(l, i32::from(v.min(100)));
             }
         }
-        for f in FLAGS {
-            if let Some(&[v]) = d.get(FLAG + f as u16, &mut buf) {
-                sys.set_flag(f, v != 0);
-            }
-        }
         for r in Radio::ALL {
             if let Some(&[v]) = d.get(RADIO + r as u16, &mut buf) {
                 sys.set_radio(r, v != 0);
+            }
+        }
+        // After the radios: whoever switches one on takes it out of the saver.
+        for f in FLAGS {
+            if let Some(&[v]) = d.get(FLAG + f as u16, &mut buf) {
+                sys.set_flag(f, v != 0);
             }
         }
         if let Some(Ok(name)) = d.get(MESH_NAME, &mut buf).map(core::str::from_utf8) {
@@ -271,13 +272,14 @@ fn value<'b>(sys: &impl Rest, mut i: usize, out: &'b mut [u8; LONG]) -> Option<(
     }
     i -= LEVELS.len();
     if let Some(f) = FLAGS.get(i) {
-        return Some((FLAG + *f as u16, one(sys.flag(*f).into(), out)));
+        return Some((FLAG + *f as u16, one((sys.flag(*f) && sys.is_chosen(*f)).into(), out)));
     }
     i -= FLAGS.len();
     if let Some(r) = Radio::ALL.get(i) {
-        // None: nothing works it. In aeroplane mode nobody can see which ones
-        // are to come back.
-        let on = sys.radio(*r).on.filter(|_| !sys.flag(Flag::Aeroplane))?;
+        // None: nothing works it. In aeroplane mode, or while the battery is
+        // saved, nobody can see which ones are to come back.
+        let hidden = sys.flag(Flag::Aeroplane) || sys.flag(Flag::Saver);
+        let on = sys.radio(*r).on.filter(|_| !hidden)?;
         return Some((RADIO + *r as u16, one(on.into(), out)));
     }
     i -= Radio::ALL.len();

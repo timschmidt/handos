@@ -57,6 +57,7 @@ pub mod put;
 pub mod reader;
 pub mod remote;
 pub mod rune;
+pub mod saver;
 mod sheet;
 pub mod ssh;
 mod stock;

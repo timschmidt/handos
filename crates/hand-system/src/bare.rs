@@ -7,6 +7,7 @@
 //! [`Bare`] is for the device, and has nowhere to keep any.
 
 use crate::motion::Motion;
+use crate::saver::Saver;
 use hand_apps::Id;
 use hand_apps::services::*;
 use hand_apps::strings::Strings;
@@ -93,7 +94,8 @@ pub struct Bare {
     tested: Tested,
     version: &'static str,
     words: &'static Strings,
-    flags: [bool; 4],
+    pub(crate) flags: [bool; 4],
+    pub(crate) saver: Saver,
     light: i32,
     volume: i32,
     prefs: [i32; Pref::COUNT],
@@ -134,7 +136,8 @@ impl Bare {
             crash: None,
             version,
             words,
-            flags: [false, false, false, true],
+            flags: [false; 4],
+            saver: Saver::default(),
             light: 35,
             volume: 60,
             prefs: Pref::FIRST,
@@ -157,7 +160,9 @@ impl Bare {
     #[must_use]
     pub fn is_on(&self, r: Radio) -> bool {
         // A receiver may stay on in an aeroplane.
-        self.radios[r as usize] == Some(true) && (r == Radio::Gps || !self.flag(Flag::Aeroplane))
+        self.radios[r as usize] == Some(true)
+            && !self.saver.hushed[r as usize]
+            && (r == Radio::Gps || !self.flag(Flag::Aeroplane))
     }
 
     /// The rule of the owner's time zone.
@@ -228,7 +233,7 @@ impl Device for Bare {
             Feature::Pref(Pref::LightTime | Pref::KeyLight) => self.lights,
             Feature::Pref(Pref::RaiseToWake) => self.lights && self.motion.works,
             Feature::Pref(Pref::Region) => self.radios[Radio::Mesh as usize].is_some(),
-            Feature::Planned | Feature::Request(_) | Feature::Usb | Feature::Flag(Flag::Saver) => false,
+            Feature::Planned | Feature::Request(_) | Feature::Usb => false,
             Feature::Act(a) => matches!(a, Action::Clean | Action::Restart | Action::Install),
             Feature::Pref(p) => !matches!(
                 p,
@@ -244,8 +249,14 @@ impl Device for Bare {
     fn flag(&self, f: Flag) -> bool {
         self.flags[f as usize]
     }
+    fn is_chosen(&self, f: Flag) -> bool {
+        f != Flag::Saver || !self.saver.by_itself
+    }
     fn set_flag(&mut self, f: Flag, on: bool) {
-        self.flags[f as usize] = on;
+        match f {
+            Flag::Saver => self.switch_saver(on),
+            _ => self.flags[f as usize] = on,
+        }
     }
     fn level(&self, l: Level) -> i32 {
         match l {
@@ -315,13 +326,20 @@ impl Radios for Bare {
         };
         // Switched off, it still helps the clock.
         let for_time = r == Radio::Gps && on == Some(false) && self.clock.looking;
-        let detail = if for_time { self.words.gps_for_time } else { word };
+        let saved = self.saver.hushed[r as usize] && self.radios[r as usize] == Some(true);
+        let detail = match (for_time, saved) {
+            (true, _) => self.words.gps_for_time,
+            (_, true) => self.words.off_to_save,
+            _ => word,
+        };
         RadioState { on, short: word.into(), detail: detail.into(), share: 0 }
     }
     fn set_radio(&mut self, r: Radio, on: bool) {
         if let Some(r) = &mut self.radios[r as usize] {
             *r = on;
         }
+        // The owner's word about one radio counts more than the saver.
+        self.saver.hushed[r as usize] = false;
     }
     fn networks(&self) -> usize {
         0

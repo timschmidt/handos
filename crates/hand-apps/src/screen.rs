@@ -59,6 +59,8 @@ pub struct Recent {
 /// Something that happened outside the screen.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Notice {
+    /// The battery is low. It is said once, and until somebody has seen it.
+    Battery(Low),
     /// The wall clock moved on by a minute.
     Minute,
     /// Start-up is complete.
@@ -90,6 +92,15 @@ pub enum Notice {
         text: Str<64>,
         chat: u32,
     },
+}
+
+/// How low. The numbers are places in `Strings::battery_low`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Low {
+    /// The battery saver has come on.
+    Saver,
+    /// It may go out at any time.
+    Empty,
 }
 
 /// An answer or a command for a screen.

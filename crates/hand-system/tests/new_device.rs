@@ -9,6 +9,7 @@ use hand_apps::Id;
 use hand_apps::services::*;
 use hand_settings::{Nor, Store};
 use hand_sim::flash::Failed;
+use hand_system::saver::Charge;
 use hand_ui::{Key, Point};
 
 /// 18 Nov 2030, 02:56.
@@ -134,6 +135,37 @@ fn aeroplane_mode_forgets_no_radio() {
     let mut u = start();
     assert_eq!(u.stage.sys.radio(Radio::Wifi).on, Some(false));
     u.stage.sys.set_flag(Flag::Aeroplane, false);
+    assert_eq!(u.stage.sys.radio(Radio::Wifi).on, Some(true));
+}
+
+/// A device that ran empty has a full battery after a night at the charger.
+#[test]
+fn a_saver_that_came_by_itself_is_not_kept() {
+    let p = Parts::new();
+    let start = || {
+        let mut u = Unit::start(&p, None);
+        u.stage.sys.rest.radios[Radio::Wifi as usize] = Some(false);
+        u.stage.sys.load();
+        u
+    };
+    let mut u = start();
+    u.stage.sys.set_radio(Radio::Wifi, true);
+    u.wait(4000);
+    u.stage.sys.rest.set_charge(Charge::Low);
+    assert_eq!(u.stage.sys.radio(Radio::Wifi).on, Some(false));
+    // Anything that stores the settings.
+    u.stage.sys.set_mesh_name("Otter");
+    u.wait(4000);
+    let mut u = start();
+    assert_eq!(u.stage.sys.mesh_name(), "Otter");
+    assert!(!u.stage.sys.flag(Flag::Saver));
+    assert_eq!(u.stage.sys.radio(Radio::Wifi).on, Some(true));
+    // The owner's own is.
+    u.stage.sys.set_flag(Flag::Saver, true);
+    u.wait(4000);
+    let mut u = start();
+    assert!(u.stage.sys.flag(Flag::Saver));
+    u.stage.sys.set_flag(Flag::Saver, false);
     assert_eq!(u.stage.sys.radio(Radio::Wifi).on, Some(true));
 }
 

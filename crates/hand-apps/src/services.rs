@@ -214,6 +214,11 @@ pub trait Device {
     }
     fn flag(&self, f: Flag) -> bool;
     fn set_flag(&mut self, f: Flag, on: bool);
+    /// Whether the owner wants the flag as it is. What came by itself also goes
+    /// by itself, and is not to be kept.
+    fn is_chosen(&self, _: Flag) -> bool {
+        true
+    }
     fn level(&self, l: Level) -> i32;
     fn set_level(&mut self, l: Level, v: i32);
     /// The present value of a settings page, as its row shows it.

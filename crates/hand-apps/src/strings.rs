@@ -169,6 +169,11 @@ strings! {
     on_usb: &'static str = "On USB",
     not_charging: &'static str = "not charging",
     last_48_hours: &'static str = "Last 48 hours",
+    battery_low: [[&'static str; 2]; 2] = [
+        ["Battery low", "Wi-Fi, Bluetooth and GPS are off now. Tap to change that."],
+        ["Charge it now", "Everything is stored. It stays on until the battery is empty."],
+    ],
+    off_to_save: &'static str = "Off to save battery",
     saver: &'static str = "Battery saver",
     saver_note: &'static str = "At 15 %: radios off, 15 fps",
     storage_mode: &'static str = "Storage mode…",

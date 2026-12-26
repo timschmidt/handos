@@ -14,7 +14,6 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 | **Terminal** | No SSH. |
 | **Switch off** and **Sleep** | The device stays on. Lock it instead. |
 | **Storage mode…** | Nothing to prepare the device for months in a drawer. |
-| **Battery saver** | Nothing is switched off by itself when the battery gets low. |
 | **Card reader** | A computer cannot see the card by USB. Take it out. |
 | **Eject** and **Format…** | Do both with a computer. Do not take the card out while it is written to. |
 | **Updates** | No updates by themselves. |
@@ -35,6 +34,7 @@ These are in the firmware and work in the simulator. On the device they have not
 - a card that is put in after the start: it is not noticed
 - fetching a map by Wi-Fi
 - the sync with a computer: it worked with a few entries made for the trial, see [Backup](backup.md). There is no other backup of what is in the device
+- **Battery saver**: whether it comes in time shows only when a battery runs low
 - recording a track: the position does not reach it yet, so it stays empty
 
 ## Not on this device

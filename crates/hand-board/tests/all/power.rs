@@ -253,3 +253,17 @@ fn audio_rules() {
     assert!(at(&STOP, Action::Clocks(false)) < at(&STOP, Action::Power(false)));
     assert_eq!(power::PARTS.len(), 14);
 }
+
+#[test]
+fn a_low_voltage_counts_more_than_a_hopeful_gauge() {
+    assert_eq!(Budget::trusted(62, 3_900), 62);
+    assert_eq!(Budget::trusted(62, 3_540), 15);
+    assert_eq!(Budget::trusted(62, 3_290), 3);
+    assert_eq!(Budget::trusted(2, 4_100), 2);
+    // The radios go off, and the voltage recovers a little.
+    let mut b = Budget::Normal.next(Budget::trusted(62, 3_545), false);
+    assert_eq!(b, Budget::Saving);
+    b = b.next(Budget::trusted(62, 3_590), false);
+    assert_eq!(b, Budget::Saving);
+    assert_eq!(b.next(Budget::trusted(62, 3_650), false), Budget::Normal);
+}

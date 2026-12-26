@@ -653,6 +653,14 @@ impl Shell {
             }
             Notice::Refused(why) => self.show_toast(why, None, now),
             Notice::CardNotWritten { full } => self.tell_card_fault(sys, full, now),
+            Notice::Battery(low) => {
+                let s = self.strings;
+                let [head, text] = s.battery_low[low as usize];
+                let banner = Banner { icon: &icons::ALERT, head: head.into(), when: s.now.into(), text: text.into() };
+                let news = News { banner, to: (Id::Power, 0), opened: now, since: now, waits: true };
+                // Behind a lock or a sheet it waits its turn.
+                *if self.is_clear() { &mut self.banner } else { &mut self.held_banner } = Some(news);
+            }
             Notice::Message { from, text, chat } if !alone && !sys.flag(Flag::Silent) => {
                 let banner = Banner { icon: &icons::STATUS_MESSAGE, head: from, when: self.strings.now.into(), text };
                 let b = News { banner, to: (Id::Messages, chat), opened: now, since: now, waits: false };
