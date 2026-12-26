@@ -1,11 +1,19 @@
 //! Keys and fingers, from the hardware or from the bench, as one stream of
 //! events for the interface.
-use crate::{charge::Bus, panel, restart::How};
+use crate::{charge::Bus, off, panel, restart::How};
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
-use embassy_futures::select::select;
-use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
+use embassy_futures::select::{Either, select};
+use embassy_sync::{
+    blocking_mutex::raw::{CriticalSectionRawMutex, NoopRawMutex},
+    channel::Channel,
+    signal::Signal,
+};
 use embassy_time::{Delay, Instant, Timer};
-use esp_hal::gpio::{Input, Output};
+use esp_hal::{
+    Async,
+    gpio::{Input, Output},
+    i2c::master::I2c,
+};
 use hand_apps::Notice;
 use hand_board::{
     keyboard::{Keyboard, SIDE_KEY_REST_MS, SideKey},
@@ -27,6 +35,9 @@ pub enum What {
     Services,
     /// Store everything, then restart.
     Restart(How),
+    /// The same, then switch off.
+    #[cfg(feature = "off-timer")]
+    Off(off::Wake),
 }
 
 #[derive(Clone, Copy)]
@@ -81,20 +92,45 @@ pub async fn side_key(mut pin: Input<'static>) {
         if let Some(down) = key.sample(pin.is_low(), now.as_millis()) {
             put(now, What::Key(Switch::Side, down)).await;
         }
-        if key.unsettled() {
-            Timer::after_millis(SIDE_KEY_REST_MS).await;
-        } else if pin.is_low() {
-            // Level, not edge: a bounce between two looks must not be lost.
-            select(pin.wait_for_high(), Timer::after_millis(SIDE_KEY_REST_MS)).await;
-        } else {
-            pin.wait_for_low().await;
+        let change = async {
+            if key.unsettled() {
+                Timer::after_millis(SIDE_KEY_REST_MS).await;
+            } else if pin.is_low() {
+                // Level, not edge: a bounce between two looks must not be lost.
+                select(pin.wait_for_high(), Timer::after_millis(SIDE_KEY_REST_MS)).await;
+            } else {
+                pin.wait_for_low().await;
+            }
+        };
+        if let Either::Second(wake) = select(change, off::GO.wait()).await {
+            off::now(&mut pin, wake).await;
         }
     }
 }
 
+/// The glass is wanted no more until the next start.
+pub static BLIND: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+/// It sleeps, or does not answer.
+pub static BLINDED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+type Glass = Touch<I2cDevice<'static, NoopRawMutex, I2c<'static, Async>>, Delay, Output<'static>>;
+
 #[embassy_executor::task]
-pub async fn touch(bus: &'static Bus, reset: Output<'static>, mut interrupt: Input<'static>) {
+pub async fn touch(bus: &'static Bus, reset: Output<'static>, interrupt: Input<'static>) {
     let mut touch = Touch::new(I2cDevice::new(bus), Delay, reset);
+    select(feel(&mut touch, interrupt), BLIND.wait()).await;
+    for _ in 0..3 {
+        let done = touch.sleep().await;
+        println!("hand_touch asleep {done:?}");
+        if done.is_ok() {
+            break;
+        }
+        Timer::after_millis(20).await;
+    }
+    BLINDED.signal(());
+}
+
+async fn feel(touch: &mut Glass, mut interrupt: Input<'static>) {
     let mut failures = 0;
     loop {
         match touch.start().await {

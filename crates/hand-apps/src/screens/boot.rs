@@ -1,13 +1,23 @@
-//! `01-boot`: shown during the panel's one factory refresh.
+//! `01-boot`: shown during the panel's one factory refresh. And the page of a
+//! device that is off.
 
 use super::Id;
 use crate::screen::{Cx, Message, Nav, Notice, Screen};
 use crate::services::Lock;
-use hand_ui::font::{NUM26, SMALL};
-use hand_ui::{Ink, Rect, Ui, draw_progress, icons};
+use crate::strings::Strings;
+use hand_ui::font::{HEAD, NUM26, SMALL};
+use hand_ui::{Canvas, Ink, Rect, Ui, draw_progress, icons};
 
 #[derive(Default)]
 pub struct Boot;
+
+/// What stays on the panel while the device is off. Everybody can read it, so
+/// it is the same for everybody.
+pub fn draw_off(c: &mut Canvas<'_>, s: &Strings) {
+    c.image(52, 66, &icons::HAND_128, Ink::Black);
+    c.text_centre(120, 214, s.is_off, &HEAD, Ink::Black);
+    c.text_centre(120, 246, s.how_on, &SMALL, Ink::Black);
+}
 
 impl Screen for Boot {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {

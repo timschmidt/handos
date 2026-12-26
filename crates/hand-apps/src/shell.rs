@@ -1188,6 +1188,14 @@ impl Shell {
         s
     }
 
+    /// Draws what stays on the panel while the device is off, in place of
+    /// everything else.
+    pub fn draw_off(&self, surface: &mut dyn Surface) {
+        let mut c = Canvas::new(surface);
+        c.fill(SCREEN, hand_ui::Ink::White);
+        crate::screens::boot::draw_off(&mut c, self.strings);
+    }
+
     /// Draws everything.
     pub fn draw(&mut self, sys: &mut dyn System, surface: &mut dyn Surface, now: u64) {
         let status = self.status(sys);

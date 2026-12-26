@@ -288,6 +288,14 @@ strings! {
         ("Switch off", "No alarms, no messages"),
         ("Restart for installing", "Waits for the computer"),
     ],
+    unplug_first: &'static str = "Unplug USB first",
+    ask_off: &'static str = "Switch off?",
+    // Once charging is allowed this must say too that it does not charge
+    // while it is off.
+    off_note: &'static str = "Alarms do not ring until you switch it on again with the side key.",
+    switch_off: &'static str = "Switch off",
+    is_off: &'static str = "Switched off",
+    how_on: &'static str = "The side key switches it on",
     only_lock: (&'static str, &'static str) = ("Lock", "Alarms and mesh go on"),
 
     // Setup

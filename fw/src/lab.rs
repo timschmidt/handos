@@ -109,6 +109,11 @@ impl Lab {
                     println!("hand_shake ok={}", display.fast_clean(frame, n).await.is_ok());
                     continue;
                 }
+                // The interface's loop knows how.
+                Ok(crate::panel::Order::Off) => {
+                    _ = crate::panel::ORDERS.try_send(crate::panel::Order::Off);
+                    return;
+                }
                 Err(_) => continue,
             };
             if line.text() == "end" {

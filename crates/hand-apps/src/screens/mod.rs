@@ -3,7 +3,7 @@
 
 mod alarm;
 mod books;
-mod boot;
+pub(crate) mod boot;
 mod calculator;
 mod calendar;
 mod categories;

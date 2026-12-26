@@ -2,7 +2,7 @@
 
 use super::Id;
 use super::launcher;
-use crate::screen::{Cx, Nav, Resume, Screen};
+use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
 use crate::services::{Action, Damage, Feature, LockStyle, Pref, Request};
 use crate::strings::Strings;
 use crate::zones::Place;
@@ -66,10 +66,11 @@ pub struct PowerMenu;
 impl Screen for PowerMenu {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
+        let on_usb = cx.sys.on_usb();
         let mut picked = None;
         // Without a deeper sleep the first one only locks.
         let first = if cx.sys.built(Feature::Act(Action::Sleep)) { s.power_choices[0] } else { s.only_lock };
-        let there = [true, true, cx.sys.built(Feature::Act(Action::SwitchOff)), cx.sys.on_usb()];
+        let there = [true, true, cx.sys.built(Feature::Act(Action::SwitchOff)), on_usb];
         let last = there.iter().rposition(|t| *t).unwrap_or(0);
         let rows = there.iter().filter(|t| **t).count() as i32;
         let d = Dialog { head: s.power, room: rows * 36, ..Dialog::default() };
@@ -77,7 +78,12 @@ impl Screen for PowerMenu {
             let pictures = [&icons::LOCK, &icons::REPEAT, &icons::CLOSE, &icons::REPEAT];
             let choices = s.power_choices.iter().zip(pictures).enumerate().filter(|(i, _)| there[*i]);
             for ((i, ((a, b), im)), row) in choices.zip(0..) {
-                let (a, b) = if i == 0 { first } else { (*a, *b) };
+                let (a, b) = match i {
+                    0 => first,
+                    // It could not notice the plug being pulled.
+                    2 if on_usb => (*a, s.unplug_first),
+                    _ => (*a, *b),
+                };
                 let y = r.y - 5 + row * 36;
                 let row = Rect::new(r.x + 3, y - 1, r.w - 6, 36);
                 let hit = ui.target_in(row, row);
@@ -104,12 +110,28 @@ impl Screen for PowerMenu {
                 cx.lock();
             }
             Some(1) => cx.sys.act(Action::Restart),
-            Some(2) => cx.sys.act(Action::SwitchOff),
+            Some(2) => {
+                if !on_usb {
+                    let (head, body) = (s.ask_off, s.off_note.into());
+                    cx.ask(Question { head, body, yes: s.switch_off, ..Question::default() });
+                }
+                return Nav::Stay;
+            }
             Some(_) => cx.sys.act(Action::Install),
             None if cancel.is_some() || ui.key(Key::Backspace) => {}
             None => return Nav::Stay,
         }
         Nav::Back
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        match m {
+            Message::Confirmed(_) => {
+                cx.sys.act(Action::SwitchOff);
+                Nav::Back
+            }
+            _ => Nav::Stay,
+        }
     }
 
     fn is_sheet(&self) -> bool {

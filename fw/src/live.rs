@@ -76,6 +76,11 @@ pub fn set_charger(phase: Phase, usb: bool) {
     _ = EVENTS.try_send(Event { at: Instant::now(), what: What::Live });
 }
 
+/// The charger sees USB.
+pub fn on_usb() -> bool {
+    LIVE.lock(Cell::get).usb
+}
+
 /// Seconds since 1970, UTC. `None` until a source has told.
 pub fn unix() -> Option<i64> {
     LIVE.lock(Cell::get).clock.map(|c| unix_us(c).div_euclid(1_000_000))

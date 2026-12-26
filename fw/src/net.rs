@@ -78,6 +78,24 @@ pub static LINE: OnceLock<&'static Line> = OnceLock::new();
 pub type Nets = nets::Line<CriticalSectionRawMutex>;
 pub static NETS: OnceLock<&'static Nets> = OnceLock::new();
 
+/// The radio runs, for whatever.
+static RADIO: AtomicBool = AtomicBool::new(false);
+
+/// Switches the radio off and waits until it is, but not for ever.
+pub async fn hush() {
+    let done = async {
+        while let (true, Some(line)) = (RADIO.load(Ordering::Relaxed), NETS.try_get()) {
+            // Nobody reads the answers any more, and there must be room.
+            line.reports.clear();
+            _ = line.orders.try_send(Order { id: 0, what: Do::Off });
+            Timer::after_millis(100).await;
+        }
+    };
+    if with_timeout(Duration::from_secs(5), done).await.is_err() {
+        println!("hand_error the radio does not end");
+    }
+}
+
 static ONLINE: AtomicBool = AtomicBool::new(false);
 
 /// The owner's network is there, and has given us an address.
@@ -139,6 +157,7 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>, bt: BT<'static>) {
                 continue;
             }
         };
+        RADIO.store(true, Ordering::Relaxed);
         println!("hand_radio wifi started_ms={}", start.elapsed().as_millis());
         let stack = *stack.get_or_insert_with(|| {
             let seed = u64::from(Rng::new().random()) << 32 | u64::from(Rng::new().random());
@@ -267,6 +286,7 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>, bt: BT<'static>) {
         }
         drop(bluetooth);
         drop(radio);
+        RADIO.store(false, Ordering::Relaxed);
         println!("hand_radio off");
         println!("hand_done");
         if joined == Joined::Settings {

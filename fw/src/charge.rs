@@ -51,6 +51,9 @@ pub fn state() -> Result<(), &'static str> {
     if age > 3 * CHECK_MS / 1000 { Err("Charger not checked lately") } else { Ok(()) }
 }
 
+/// To allow charging, change `state` too: while the device is off or in the
+/// loader nobody watches. And let the question before switching off say that it
+/// does not charge then (`off_note`).
 const SETTINGS: Settings =
     Settings { charge: false, current: Current::Slow, voltage: Voltage::LongLife, input: Input::Usb };
 

@@ -71,6 +71,9 @@ pub static WAKE: Signal<Cs, ()> = Signal::new();
 /// The factory refresh at the start is over.
 pub static STARTED: Signal<Cs, ()> = Signal::new();
 
+/// [`Order::Off`] is done: whether the panel's supply is off.
+pub static OFF: Signal<Cs, bool> = Signal::new();
+
 pub enum Order {
     /// The factory waveform, which flashes.
     Clean,
@@ -83,6 +86,9 @@ pub enum Order {
     Even,
     /// So many balanced shakes of white, against shadows. Does not flash.
     Shake(u8),
+    /// The newest picture stays, and the supply goes: [`OFF`] tells when. Only
+    /// a restart brings the panel back.
+    Off,
     /// Experiments and measurements of the panel alone.
     #[cfg(feature = "lab")]
     Lab(crate::console::Line),
@@ -291,6 +297,15 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
             Either4::Second(Order::Shake(n)) => {
                 let done = display.fast_clean(frame, n).await;
                 println!("hand_shake ok={}", done.is_ok());
+            }
+            Either4::Second(Order::Off) => {
+                take(frame);
+                let done = display.sleep(frame).await;
+                OFF.signal(done.is_ok());
+                if let Err(e) = done {
+                    failed(e);
+                }
+                core::future::pending().await
             }
             #[cfg(feature = "lab")]
             Either4::Second(Order::Lab(line)) => lab.run(&mut display, frame, line.text()).await,

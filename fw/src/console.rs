@@ -76,6 +76,8 @@ async fn again(how: How) {
 /// `boot` tells how this start came about and how far the last one came.
 /// `start [PART...]` restarts with those parts only, see [`crate::parts`];
 /// `start all` with everything. `install` restarts into the chip's own loader.
+/// `off SECONDS`, only with the feature `off-timer`, switches the device off for so long: it
+/// leaves USB meanwhile, and the side key wakes it too.
 /// `update FILE [BUILD]` installs a signed file from the card, with BUILD also
 /// if it is not newer; `start all` runs it.
 #[embassy_executor::task]
@@ -106,6 +108,14 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Blocking>) {
             "start" if parts::ask(&mut words) => again(How::Again).await,
             "start" => println!("hand_error no such part"),
             "install" => again(How::Install).await,
+            #[cfg(feature = "off-timer")]
+            "off" => match number(words.next()) {
+                secs @ 5..=3600 => {
+                    println!("hand_ok");
+                    input::send(input::What::Off(crate::off::Wake::Secs(secs))).await;
+                }
+                _ => println!("hand_error off SECONDS, 5 to 3600"),
+            },
             "update" => {
                 let Some(path) = words.next().and_then(|w| w.parse().ok()) else {
                     println!("hand_error update FILE [BUILD]");

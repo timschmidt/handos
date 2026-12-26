@@ -67,7 +67,7 @@ def pin_wait(c):
     pin(c, True)
 
 
-@screen("82-power-menu", "Power menu, from holding the side key for two seconds. A list, so that a slip does nothing; switching off asks nothing because nothing is lost.")
+@screen("82-power-menu", "Power menu, from holding the side key for two seconds. A list, so that a slip does nothing. Switching off asks first, because alarms do not ring then, and is refused while USB is plugged in.")
 def power_menu(c):
     launcher(c, None)
     x, y, w = ui.dialog(c, "Power", "", [("Cancel", {"default": True})], extra=108)

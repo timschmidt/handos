@@ -24,9 +24,12 @@ tls = ["hand-net/tls", "hand-system/tls"]
 release = []
 # For the bench: on trial it starts with the least, and the port adds the rest.
 steps = []
+# The console's `off SECONDS`, to try switching off where nobody can press the
+# side key. The device leaves USB for that time.
+off-timer = []
 # Panel experiments, the design packet's screens as pictures, and one-shot
 # measurements.
-lab = ["uc8253/selftest", "dep:hand-map", "dep:hand-term", "dep:ml-kem", "dep:x25519-dalek"]
+lab = ["off-timer", "uc8253/selftest", "dep:hand-map", "dep:hand-term", "dep:ml-kem", "dep:x25519-dalek"]
 
 [dependencies]
 uc8253 = { path = "../crates/uc8253", features = ["iram"] }

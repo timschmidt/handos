@@ -8,8 +8,8 @@ use crate::{
     charge::Guarded,
     dog, flash,
     hardware::{MOTOR, Motor},
-    input::{EVENTS, Event, What},
-    live, memory, net, panel,
+    input::{self, EVENTS, Event, What},
+    live, memory, net, off, panel,
     restart::{self, How},
     rune, sound,
     system::{self, System},
@@ -18,12 +18,15 @@ use core::{
     cell::Cell,
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
-use embassy_futures::select::{Either4, select4};
+use embassy_futures::{
+    join::join,
+    select::{Either4, select4},
+};
 use embassy_sync::{
     blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
     signal::Signal,
 };
-use embassy_time::{Duration, Instant, Timer};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 use hand_apps::{
     Id, Narrator, Notice, Shell,
     services::{Action, Pref, Radio, Request, Settings as _},
@@ -365,6 +368,11 @@ pub async fn run() {
                 restart(shell, sys, how, ms()).await;
                 continue;
             }
+            #[cfg(feature = "off-timer")]
+            if let What::Off(wake) = e.what {
+                switch_off(shell, sys, canvas, wake).await;
+                continue;
+            }
             handle(shell, sys, e, &mut since);
         }
         laps.end(Part::Input);
@@ -406,7 +414,7 @@ pub async fn run() {
         laps.end(Part::News);
         work = serve_stores(shell, sys, &mut desk, touched);
         laps.end(Part::Stores);
-        serve(shell, sys, &mut rings).await;
+        serve(shell, sys, canvas, &mut rings).await;
         // Up here nothing of the screens is on the stack any more. A finger on
         // its way locks nothing.
         if ask && memory::wipe(STACK, |bottom| sys.wipe_secrets(bottom, false)) {
@@ -542,6 +550,8 @@ fn handle(shell: &mut Shell, sys: &mut System, e: Event, since: &mut Option<Inst
             return;
         }
         What::Services | What::Restart(_) => return,
+        #[cfg(feature = "off-timer")]
+        What::Off(_) => return,
     }
     if sys.rest.now != time {
         live::set_clock(sys.rest.now);
@@ -550,7 +560,7 @@ fn handle(shell: &mut Shell, sys: &mut System, e: Event, since: &mut Option<Inst
 
 /// Does what the screens have asked the system for, as far as this firmware
 /// can.
-async fn serve(shell: &mut Shell, sys: &mut System, rings: &mut bool) {
+async fn serve(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, rings: &mut bool) {
     if core::mem::replace(&mut sys.rest.audio, sound::works()) != sound::works() {
         shell.notify(sys, Notice::Changed, Instant::now().as_millis());
     }
@@ -576,6 +586,7 @@ async fn serve(shell: &mut Shell, sys: &mut System, rings: &mut bool) {
         Some(Action::Clean) => panel::ORDERS.send(panel::Order::Clean).await,
         Some(Action::Restart) => restart(shell, sys, How::Again, Instant::now().as_millis()).await,
         Some(Action::Install) => restart(shell, sys, How::Install, Instant::now().as_millis()).await,
+        Some(Action::SwitchOff) => switch_off(shell, sys, canvas, off::Wake::Key).await,
         Some(other) => println!("hand_todo {other:?}"),
         None => {}
     }
@@ -591,6 +602,55 @@ async fn restart(shell: &mut Shell, sys: &mut System, how: How, now: u64) {
     if let Err(why) = restart::can(how) {
         return refuse(shell, sys, why, now);
     }
+    put_away(sys).await;
+    refuse(shell, sys, restart::go(how).await, now);
+}
+
+/// Stores everything, wipes the keys, draws the last page and sleeps, or tells
+/// the owner why not.
+async fn switch_off(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, wake: off::Wake) {
+    if let Err(why) = off::can(wake) {
+        return refuse(shell, sys, why, Instant::now().as_millis());
+    }
+    put_away(sys).await;
+    sound::hush();
+    MOTOR.signal(Motor::Off);
+    // From here on there is no way back but a restart. Nothing of the owner's
+    // is on this page.
+    shell.draw_off(&mut Panel(canvas.words_mut()));
+    panel::publish(canvas, None);
+    // Waiting is not work, and the guard goes on until the end.
+    dog::interface(false);
+    let end = async {
+        panel::ORDERS.send(panel::Order::Off).await;
+        input::BLIND.signal(());
+        net::hush().await;
+        // The panel must not lie there for days with its voltages on. The next
+        // start puts it right.
+        if with_timeout(Duration::from_secs(10), panel::OFF.wait()).await != Ok(true) {
+            println!("hand_error the panel does not switch off");
+            restart::now();
+        }
+        if with_timeout(Duration::from_secs(2), input::BLINDED.wait()).await.is_err() {
+            println!("hand_error the glass does not sleep");
+        }
+        off::GO.signal(wake);
+        // It waits for the key to be let go, for ten seconds at most.
+        Timer::after_secs(30).await;
+        println!("hand_error the device does not sleep");
+        restart::now()
+    };
+    // With a full queue the task of the side key would wait for us.
+    let nobody = async {
+        loop {
+            EVENTS.receive().await;
+        }
+    };
+    join(end, nobody).await;
+}
+
+/// Stores what is open and wipes the keys.
+async fn put_away(sys: &mut System) {
     apart(|| {
         sys.keep();
         if let Err(e) = sys.organiser.save() {
@@ -611,7 +671,6 @@ async fn restart(shell: &mut Shell, sys: &mut System, how: How, now: u64) {
     }
     // For the other threads to wipe their stacks.
     Timer::after_millis(20).await;
-    refuse(shell, sys, restart::go(how).await, now);
 }
 
 fn refuse(shell: &mut Shell, sys: &mut System, why: &'static str, now: u64) {

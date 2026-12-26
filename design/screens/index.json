@@ -849,7 +849,7 @@
  {
   "id": "82-power-menu",
   "group": "System",
-  "note": "Power menu, from holding the side key for two seconds. A list, so that a slip does nothing; switching off asks nothing because nothing is lost.",
+  "note": "Power menu, from holding the side key for two seconds. A list, so that a slip does nothing. Switching off asks first, because alarms do not ring then, and is refused while USB is plugged in.",
   "black": 0.15,
   "grey": false
  },

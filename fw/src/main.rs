@@ -36,6 +36,7 @@ mod live;
 mod measure;
 mod memory;
 mod net;
+mod off;
 mod panel;
 mod parts;
 mod probe;

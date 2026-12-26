@@ -225,8 +225,59 @@ fn installing_is_offered_only_with_a_computer() {
         all.dedup();
         all
     };
-    assert_eq!(picked(false), [Action::Sleep, Action::Restart, Action::SwitchOff]);
-    assert_eq!(picked(true), [Action::Sleep, Action::Restart, Action::SwitchOff, Action::Install]);
+    // Switching off asks first.
+    assert_eq!(picked(false), [Action::Sleep, Action::Restart]);
+    assert_eq!(picked(true), [Action::Sleep, Action::Restart, Action::Install]);
+}
+
+#[test]
+fn switching_off_asks_first_and_not_on_usb() {
+    let asked = |plugged: bool, locked: bool| {
+        let mut s = Stage::new();
+        s.home();
+        if locked {
+            s.keys(&[Key::Lock]);
+        }
+        (s.sys.plugged, s.sys.battery.charging) = (plugged, false);
+        s.keys(&[Key::PowerMenu]);
+        s.settle();
+        let menu = *s.frame();
+        // Cancel has the focus; the third line is above it.
+        s.keys(&[Key::Up; 2][..if plugged { 2 } else { 1 }]);
+        s.keys(&[Key::Enter]);
+        s.settle();
+        (s, menu)
+    };
+    let (mut s, menu) = asked(false, false);
+    assert!(*s.frame() != menu && s.sys.action.is_none());
+    // The safe answer has the focus, and the menu is there again.
+    s.keys(&[Key::Enter]);
+    assert_eq!((s.shell.sheet(), s.sys.action), (Some(Id::PowerMenu), None));
+
+    // Whoever may restart it may switch it off, so without the PIN too.
+    for locked in [false, true] {
+        let (mut s, _) = asked(false, locked);
+        s.keys(&[Key::Right, Key::Enter]);
+        assert_eq!((s.shell.sheet(), s.sys.action), (None, Some(Action::SwitchOff)));
+    }
+
+    // Its line does nothing then.
+    let (s, _) = asked(true, false);
+    assert_eq!((s.shell.sheet(), s.sys.action), (Some(Id::PowerMenu), None));
+}
+
+/// Everybody can read it.
+#[test]
+fn the_page_of_a_device_that_is_off_is_always_the_same() {
+    let page = |open: Id| {
+        let mut s = Stage::new();
+        s.home();
+        s.open(open, 0);
+        let mut words = *s.frame();
+        s.shell.draw_off(&mut hand_ui::Panel(&mut words));
+        words
+    };
+    assert!(page(Id::Notes) == page(Id::Calendar) && page(Id::Notes).iter().any(|w| *w != u32::MAX));
 }
 
 /// Nothing happens, and the owner reads why.
