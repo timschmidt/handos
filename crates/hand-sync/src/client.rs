@@ -98,7 +98,7 @@ impl<'m, S: Read + Write> Client<'m, S> {
         let mut c = Self::handshake(Link::new(stream), key, random, memory).await?;
         c.ask(&start(me, Want::Unpair)).await?;
         match c.reply().await? {
-            Reply::Finished { .. } => Ok(()),
+            Reply::Finished => Ok(()),
             _ => Err(Error::Broken),
         }
     }
@@ -152,12 +152,20 @@ impl<'m, S: Read + Write> Client<'m, S> {
     }
 
     /// All records that the device shows, in no order. An id may come twice
-    /// if the owner is working on it; the later one counts.
+    /// if the owner is working on it; the later one counts. A device that
+    /// does not come to an end is none of ours: after [`Client::MOST`] it is
+    /// [`Error::Broken`].
     pub async fn list(&mut self, mut each: impl FnMut(Entry)) -> Result<Listed, Error> {
         self.ask(&Request::List).await?;
+        let mut left = Self::MOST;
         loop {
             match self.reply().await? {
-                Reply::Entries(e) => e.as_chunks::<ENTRY>().0.iter().filter_map(Entry::read).for_each(&mut each),
+                Reply::Entries(e) => {
+                    let lines = e.as_chunks::<ENTRY>().0;
+                    // An empty message would be one that never counts.
+                    left = left.checked_sub(lines.len().max(1)).ok_or(Error::Broken)?;
+                    lines.iter().filter_map(Entry::read).for_each(&mut each);
+                }
                 Reply::Listed { left_out, change } => return Ok(Listed { left_out, change }),
                 _ => return Err(Error::Broken),
             }
@@ -233,14 +241,17 @@ impl<'m, S: Read + Write> Client<'m, S> {
 
     pub const TOGETHER: usize = DELETED;
 
+    /// No device has more records: it counts them with 16 bits. Twice as many,
+    /// for those that come twice.
+    pub const MOST: usize = 2 << 16;
+
     /// The end. With the counter from [`Listed`], the device takes everything
     /// up to it as safe here, and may drop its marks of deleted records; with
-    /// 0 nothing is noted. Returns how many records had to leave the trash
-    /// for good to make room.
-    pub async fn finish(mut self, seen: u32) -> Result<u32, Error> {
+    /// 0 nothing is noted.
+    pub async fn finish(mut self, seen: u32) -> Result<(), Error> {
         self.ask(&Request::Finish { seen }).await?;
         match self.reply().await? {
-            Reply::Finished { dropped } => Ok(dropped),
+            Reply::Finished => Ok(()),
             _ => Err(Error::Broken),
         }
     }

@@ -15,6 +15,9 @@ pub struct ReadContact<'a> {
     pub contact: Contact<'a>,
     pub category: &'a str,
     pub private: bool,
+    /// The file says in so many words that it is not private. If it says
+    /// nothing, that may be another program that has dropped the line.
+    pub public: bool,
     /// When it was last changed, in seconds since 1970, if the file says.
     pub modified: Option<u32>,
 }
@@ -64,7 +67,7 @@ fn preferred(l: &Line) -> bool {
 fn read<'a>(text: &str, texts: &'a mut [u8], changed: &mut bool) -> Option<ReadContact<'a>> {
     let mut texts = Texts::new(texts);
     let mut c = Contact::default();
-    let mut r = ReadContact { contact: c, category: "", private: false, modified: None };
+    let mut r = ReadContact { contact: c, category: "", private: false, public: false, modified: None };
     let mut full = "";
     for l in lines(text) {
         if l.is("N") {
@@ -104,8 +107,10 @@ fn read<'a>(text: &str, texts: &'a mut [u8], changed: &mut bool) -> Option<ReadC
         } else if l.is("CATEGORIES") {
             r.category = texts.plain(parts(l.value, ',').next().unwrap_or("").trim());
         } else if l.is("CLASS") {
-            r.private = !l.value.trim().eq_ignore_ascii_case("PUBLIC");
+            r.public = l.value.trim().eq_ignore_ascii_case("PUBLIC");
+            r.private |= !r.public;
         } else if l.is("X-HANDOS-PRIVATE") {
+            r.public |= l.value.trim() == "0";
             r.private |= l.value.trim() == "1";
         } else if l.is("X-HANDOS-STAR") {
             c.star = l.value.trim() == "1";

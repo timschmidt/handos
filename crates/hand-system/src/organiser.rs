@@ -750,13 +750,17 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         self.0.get_mut().restore(id);
     }
 
-    /// Deletes the vault and all private records, also those in the trash.
+    /// Deletes the vault and all private records, also those in the trash,
+    /// and the keys of the paired computers, which would get what is left.
     /// They need no key for that. The bytes themselves are gone once
     /// [`Organiser::has_remains`] says so.
     pub(crate) fn erase_locked(&mut self) {
         let s = self.0.get_mut();
         s.gone = None;
         s.last.zeroize();
+        // Not in the list below: it is none of the owner's records.
+        let done = finish(s.store.delete(store::PARTNERS_ID, &mut s.writer));
+        s.note(done);
         // Deleting one moves others to another place in the list, so that one
         // pass may miss some.
         let mut found = true;

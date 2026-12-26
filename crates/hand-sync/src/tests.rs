@@ -8,6 +8,7 @@ use crate::*;
 use hand_pim::record::{Kind, Note};
 use hand_pim::store::{Class, MAX_CONTENT, PARTNERS_ID, category_id};
 use hand_pim::sync::Digest;
+use std::future::Future;
 
 const ME: New = New { computer: [5; COMPUTER], name: Name { bytes: [b'w'; 32], len: 9 }, replica: 0 };
 
@@ -80,7 +81,7 @@ fn pairs_lists_and_reads() {
         for t in ["first", "second", "long long", "wwwwwwwww"] {
             assert!(!heard.windows(t.len()).any(|w| w == t.as_bytes()));
         }
-        assert!(m.0.iter().all(|b| *b == 0));
+        assert!(m.bytes.iter().all(|b| *b == 0));
     }
 }
 
@@ -105,33 +106,48 @@ fn private_records_only_with_leave() {
         let (listed, entries, contents) = r.unwrap();
         assert_eq!((listed.left_out, entries.len(), entries[0].id, contents.len()), (true, 1, open, 1));
 
-        // Asked for by number, changed or deleted: as if it had never been there.
+        // Asked for by number, changed or deleted: as if it had never been
+        // there. The same is asked for a number that nothing has.
         let id = hidden[0];
         let change = run(d.store.meta(id)).unwrap().change;
-        let (r, _) = session(&mut d, async |end| {
-            let mut m = Box::new(Memory::NEW);
-            let (mut c, _) = Client::open(end, &key, &ME, false, &bytes(&mut x), &mut m).await?;
-            c.get(&[id, 77 << 24], |_, r| assert!(r.is_none())).await?;
-            let mut all = Changes::default();
-            all.kinds[4] = Count { put: 9, delete: 9, get: 0 };
-            c.propose(&all).await?;
-            let mut answers = Vec::new();
-            for change in [change, 0, u32::MAX] {
-                c.delete(&[(id, change)], |_, r| answers.push(r)).await?;
+        for restore in [false, true] {
+            for over in [change, 0, u32::MAX] {
+                let [a, b] = [id, 0x01ab_cdef].map(|id| probe(&mut d, &key, &mut x, id, over, restore));
+                assert_eq!(a, b, "{restore} {over}");
+                assert!(matches!(a.0[..], [None, None, None] | [None, None]), "{a:?}");
             }
-            for change in [change, 0] {
-                let text = note("mine");
-                c.put(&Record { id, change, modified: 0, class: class(false), content: &text }).await?;
-                answers.push(c.stored(id).await?);
-            }
-            c.finish(0).await?;
-            Ok::<_, Error>(answers)
-        });
-        assert_eq!(r, Ok(vec![None; 5]));
+        }
         assert_eq!(run(d.store.read(id, &mut [0; 100])).unwrap().1, note("hidden"));
         heard.push(listed.left_out);
     }
     assert_eq!(heard, [true; 2]);
+}
+
+/// Everything that can be asked about one number: what came back, and how the
+/// session ended.
+fn probe(
+    d: &mut Device,
+    key: &Key,
+    x: &mut Random,
+    id: u32,
+    over: u32,
+    restore: bool,
+) -> (Vec<Option<u32>>, Option<Error>, Result<Done, Error>) {
+    let mut answers = Vec::new();
+    let (r, done) = session(d, async |end| {
+        let mut m = Box::new(Memory::NEW);
+        let (mut c, _) = Client::open(end, key, &ME, restore, &bytes(x), &mut m).await?;
+        c.get(&[id], |_, r| answers.push(r.map(|r| r.change))).await?;
+        let mut all = Changes::default();
+        all.kinds[4] = Count { new: 9, changed: 9, open: 9, delete: 9, get: 0 };
+        c.propose(&all).await?;
+        c.delete(&[(id, over)], |_, r| answers.push(r)).await?;
+        let text = note("mine");
+        c.put(&Record { id, change: over, modified: 0, class: class(false), content: &text }).await?;
+        answers.push(c.stored(id).await?);
+        c.finish(0).await
+    });
+    (answers, r.err(), done)
 }
 
 #[test]
@@ -281,7 +297,7 @@ fn not_more_than_agreed() {
     let gone = two([ids[0], ids[1]], &mut d);
     let secret = two([program, vault], &mut d);
     let mut agreed = Changes::default();
-    agreed.kinds[4] = Count { put: 1, delete: 1, get: 0 };
+    agreed.kinds[4] = Count { new: 1, delete: 1, ..Count::default() };
     let new = 2 << 24 | 1;
     let bad: [&[Request]; 12] = [
         // Before the owner has agreed.
@@ -386,7 +402,8 @@ fn hostile_messages() {
     let id = run(d.store.add(class(false), &note("mine"), &mut d.env)).unwrap();
     let vault = run(d.store.add(Class::new(Kind(5)), b"password", &mut d.env)).unwrap();
     let key = paired(&mut d, &mut x).key;
-    let agreed = Changes { kinds: [Count { put: 5, delete: 5, get: 0 }; KINDS], ..Changes::default() };
+    let agreed =
+        Changes { kinds: [Count { new: 5, changed: 5, open: 1, delete: 5, get: 0 }; KINDS], ..Changes::default() };
     let text = note("theirs");
     let r = Record { id, change: 1, modified: 5, class: class(false), content: &text };
     let two = [id.to_le_bytes(), 1u32.to_le_bytes()].concat();
@@ -494,7 +511,7 @@ fn little_stack() {
                 let end = c.list(|e| ids.push(e)).await?;
                 c.get(&[ids[0].id, ids[199].id], |_, _| ()).await?;
                 let mut all = Changes::default();
-                all.kinds[4] = Count { put: 1, delete: 9, get: 0 };
+                all.kinds[4] = Count { new: 1, delete: 9, ..Count::default() };
                 assert_eq!(c.propose(&all).await?, 0x1f);
                 let text = vec![1; 30_000];
                 let r = Record { id: 2 << 24 | 1, change: 0, modified: 0, class: class(true), content: &text };
@@ -507,7 +524,7 @@ fn little_stack() {
             let device = serve(them, &mut d, &mut theirs);
             println!("the future of `serve`: {} bytes", size_of_val(&device));
             let (r, done) = both(&cable, pc, device);
-            assert_eq!((r, done), (Ok(0), Ok(Done::Synced { written: 1, deleted: 9, dropped: 0 })));
+            assert_eq!((r, done), (Ok(()), Ok(Done::Synced { written: 1, deleted: 9 })));
         })
         .unwrap()
         .join()
@@ -516,3 +533,359 @@ fn little_stack() {
 
 /// On a PC, where frames are larger than on the device.
 const STACK: usize = 96 << 10;
+
+/// Pairs one more computer.
+fn join(d: &mut Device, x: &mut Random, n: u8, name: &str) -> Key {
+    let code = d.show_code();
+    let me = New { computer: [n; 16], name: Name::new(name), replica: 0 };
+    let (r, _) = session(d, async |end| pair(end, &code, &me, &bytes(x), &mut Box::new(Memory::NEW)).await);
+    d.pairing = None;
+    r.unwrap_or_else(|e| panic!("{e:?}")).key
+}
+
+/// Sends these after one yes to `agreed`, and returns the new counters.
+fn send(
+    d: &mut Device,
+    key: &Key,
+    x: &mut Random,
+    restore: bool,
+    agreed: Count,
+    all: &[(u32, u32, Class, &str)],
+) -> Result<Vec<Option<u32>>, Error> {
+    let changes = Changes { kinds: [agreed; KINDS], ..Changes::default() };
+    let (r, _) = session(d, async |end| {
+        let mut m = Box::new(Memory::NEW);
+        let (mut c, _) = Client::open(end, key, &ME, restore, &bytes(x), &mut m).await?;
+        c.propose(&changes).await?;
+        let mut answers = Vec::new();
+        for (id, change, class, text) in all {
+            let text = if class.kind == Kind::SYSTEM { text.as_bytes().to_vec() } else { note(text) };
+            c.put(&Record { id: *id, change: *change, modified: 0, class: *class, content: &text }).await?;
+            answers.push(c.stored(*id).await?);
+        }
+        c.finish(0).await?;
+        Ok(answers)
+    });
+    r
+}
+
+/// New records only under numbers of the partner's own, none at the end of
+/// a range, and afterwards the device still finds numbers for its own.
+#[test]
+fn numbers_of_new_records() {
+    let (mut arena, mut x) = (small(), Random(1));
+    let mut d = Device::start(formatted(32), arena.memory(), TestEnv::new());
+    let key = paired(&mut d, &mut x).key;
+    let one = Count { new: 1, ..Count::default() };
+    let refused = Err(Error::Ended(Reason::NotAllowed));
+    let mut put = |d: &mut Device, id, restore| send(d, &key, &mut x, restore, one, &[(id, 0, class(false), "new")]);
+    for id in [0x01ff_fffe, 0x01ff_ffff, 0x0100_0005, 0x0300_0001, 0xff00_0001, 0x02ff_ffff, 0x02ff_0000, 0x00ff_ffff] {
+        assert_eq!(put(&mut d, id, false), refused, "{id:x}");
+    }
+    for id in [0x01ff_fffe, 0x01ff_ffff, 0x02ff_ffff, 0xffff_ffff] {
+        assert_eq!(put(&mut d, id, true), refused, "{id:x}");
+    }
+    for (id, restore) in [(0x0200_0001, false), (0x02fe_ffff, false), (0x0100_0105, true), (0x0700_0001, true)] {
+        assert!(matches!(put(&mut d, id, restore), Ok(a) if a[0].is_some()), "{id:x}");
+    }
+    let id = run(d.store.add(class(false), &note("own"), &mut d.env)).unwrap();
+    assert_eq!(id, 0x0100_0106);
+}
+
+/// It may call itself what it likes, the owner reads the name from the
+/// pairing; and no two have one name.
+#[test]
+fn nobody_takes_the_name_of_another() {
+    let (mut arena, mut x) = (small(), Random(1));
+    let mut d = Device::start(formatted(32), arena.memory(), TestEnv::new());
+    let first = join(&mut d, &mut x, 1, "Desk");
+    let second = join(&mut d, &mut x, 2, "de\u{3164}s k");
+    join(&mut d, &mut x, 3, &"desk".repeat(8));
+    join(&mut d, &mut x, 4, &"desk".repeat(8));
+    let names = |d: &mut Device| -> Vec<String> {
+        run(Partners::load(&mut d.store)).unwrap().iter().map(|p| p.name.as_str().to_owned()).collect()
+    };
+    let want = ["Desk", "des k 2", &"desk".repeat(8), &format!("{} 2", &"desk".repeat(8)[..30])];
+    assert_eq!(names(&mut d), want);
+    let all = Changes { kinds: [Count { new: 1, ..Count::default() }; KINDS], ..Changes::default() };
+    for (n, key, calls_itself) in [(2, &second, "Desk"), (1, &first, "Other")] {
+        let me = New { computer: [n; 16], name: Name::new(calls_itself), replica: 0 };
+        let (r, _) = session(&mut d, async |end| {
+            let mut m = Box::new(Memory::NEW);
+            let (mut c, _) = Client::open(end, key, &me, false, &bytes(&mut x), &mut m).await?;
+            c.propose(&all).await?;
+            c.finish(1).await
+        });
+        assert_eq!(r, Ok(()));
+    }
+    let asked: Vec<&str> = d.asked.iter().map(|a| &a.0[..]).collect();
+    assert_eq!(asked, ["des k 2", "Desk"]);
+    assert_eq!(names(&mut d), want);
+}
+
+/// New, changed, made public: none passes for another. And what is replaced
+/// lies in the trash.
+#[test]
+fn each_sort_of_change_by_itself() {
+    let (mut arena, mut x) = (small(), Random(1));
+    let mut d = Device::start(formatted(32), arena.memory(), TestEnv::new());
+    let ids = ["one", "two"].map(|t| run(d.store.add(class(t == "two"), &note(t), &mut d.env)).unwrap());
+    run(d.store.set_category_name(1, "Work", &mut d.env)).unwrap();
+    let key = paired(&mut d, &mut x).key;
+    let refused = Err(Error::Ended(Reason::NotAllowed));
+    let [new, changed, open] = [
+        Count { new: 2, ..Count::default() },
+        Count { changed: 2, ..Count::default() },
+        Count { open: 2, changed: 2, ..Count::default() },
+    ];
+    let at = |d: &mut Device, id| run(d.store.meta(id)).unwrap().change;
+    let (one, two) = (at(&mut d, ids[0]), at(&mut d, ids[1]));
+    let mut put = |d: &mut Device, c, what: (u32, u32, Class, &str)| send(d, &key, &mut x, false, c, &[what]);
+    // To empty a record is a change.
+    assert_eq!(put(&mut d, new, (ids[0], one, class(false), "")), refused);
+    assert_eq!(put(&mut d, changed, (2 << 24 | 1, 0, class(false), "new")), refused);
+    assert_eq!(put(&mut d, changed, (ids[1], two, class(false), "two")), refused);
+    assert_eq!(d.store.trash_size().records, 0);
+    assert!(put(&mut d, changed, (ids[0], one, class(false), "")).unwrap()[0].is_some());
+    assert!(put(&mut d, open, (ids[1], two, class(false), "two!")).unwrap()[0].is_some());
+    assert!(d.asked.iter().all(|a| a.1));
+    let mut kept = Vec::new();
+    for l in (0..).map_while(|i| d.store.nth(i)).filter(|l| l.trashed).collect::<Vec<_>>() {
+        kept.push((l.private, run(d.store.read_trash(l.id, &mut [0; 100])).unwrap().1.to_vec()));
+    }
+    kept.sort();
+    assert_eq!(kept, [(false, note("one")), (true, note("two"))]);
+    // A name of a category has no place in the trash.
+    let name = category_id(Kind::NOTE, 1);
+    let system = Class::new(Kind::SYSTEM);
+    assert!(put(&mut d, new, (name, 0, system, "Home")).unwrap()[0].is_some());
+    assert_eq!(d.store.trash_size().records, 2);
+
+    // No room for old versions: the owner is told, and nothing leaves the trash.
+    while d.store.fits(Room { bytes: 3000, ..Room::default() }).is_ok() {
+        run(d.store.add(class(false), &note(&"x".repeat(900)), &mut d.env)).unwrap();
+    }
+    let changes =
+        Changes { kinds: [changed; KINDS], old: Room { bytes: 9000, ..Room::default() }, ..Changes::default() };
+    let over = at(&mut d, ids[0]);
+    let (r, _) = session(&mut d, async |end| {
+        let mut m = Box::new(Memory::NEW);
+        let (mut c, _) = Client::open(end, &key, &ME, false, &[1; 32], &mut m).await?;
+        c.propose(&changes).await?;
+        let text = note("short");
+        c.put(&Record { id: ids[0], change: over, modified: 0, class: class(false), content: &text }).await?;
+        c.stored(ids[0]).await
+    });
+    assert!(matches!(r, Ok(Some(_))) && !d.asked.last().unwrap().1);
+    assert_eq!((d.store.trash_size().records, d.store.dropped()), (2, 0));
+}
+
+/// Numbers from outside at the ends of their range.
+#[test]
+fn extreme_numbers() {
+    let (mut arena, mut x) = (small(), Random(1));
+    let mut d = Device::start(formatted(32), arena.memory(), TestEnv::new());
+    let id = run(d.store.add(class(false), &note("mine"), &mut d.env)).unwrap();
+    let key = paired(&mut d, &mut x).key;
+    const M: u32 = u32::MAX;
+    let most = Room { bytes: M, records: M, names: M };
+    for room in [most, Room::default()] {
+        let changes =
+            Changes { kinds: [Count { new: M, changed: M, open: M, delete: M, get: M }; KINDS], room, old: most };
+        let over = run(d.store.meta(id)).unwrap().change;
+        let (r, done) = session(&mut d, async |end| {
+            let mut m = Box::new(Memory::NEW);
+            let (mut c, _) = Client::open(end, &key, &ME, false, &bytes(&mut x), &mut m).await?;
+            if room == most {
+                return c.propose(&changes).await.map(|_| ());
+            }
+            c.propose(&changes).await?;
+            for id in [0, 1, M, M - 1] {
+                c.delete(&[(id, M)], |_, r| assert_eq!(r, None)).await?;
+                c.get(&[id], |_, r| assert!(r.is_none())).await?;
+            }
+            let text = note("theirs");
+            c.put(&Record { id, change: over, modified: M, class: class(false), content: &text }).await?;
+            assert!(c.stored(id).await?.is_some());
+            c.finish(M).await
+        });
+        if room == most {
+            assert!(matches!(r, Err(Error::Full(_))), "{r:?}");
+        } else {
+            assert_eq!((r, done), (Ok(()), Ok(Done::Synced { written: 1, deleted: 0 })));
+        }
+    }
+    let p = run(Partners::load(&mut d.store)).unwrap().iter().next().unwrap().seen;
+    assert!(p <= d.store.change());
+}
+
+/// The owner removes a computer on the device while its session is open, or
+/// while another one is being paired.
+#[test]
+fn removed_means_removed() {
+    let (mut arena, mut x) = (small(), Random(1));
+    let mut d = Device::start(formatted(32), arena.memory(), TestEnv::new());
+    for i in 0..5 {
+        run(d.store.add(class(false), &note(&i.to_string()), &mut d.env)).unwrap();
+    }
+    let count = |d: &mut Device| run(Partners::load(&mut d.store)).unwrap().iter().count();
+    let key = paired(&mut d, &mut x).key;
+    d.meanwhile = Some((2, |s, env| assert!(run(Partners::remove(s, &ME.computer, env)).unwrap())));
+    let (r, done) = session(&mut d, async |end| look(end, &key, &mut x).await);
+    assert_eq!((r, done), (Err(Error::Ended(Reason::Unknown)), Err(Error::Ended(Reason::Unknown))));
+
+    join(&mut d, &mut x, 1, "one");
+    join(&mut d, &mut x, 3, "three");
+    d.meanwhile = Some((0, |s, env| assert!(run(Partners::remove(s, &[1; 16], env)).unwrap())));
+    join(&mut d, &mut x, 2, "two");
+    assert_eq!(count(&mut d), 2);
+}
+
+/// Deleting only names of categories is a change too.
+#[test]
+fn deleted_names_are_counted() {
+    let (mut arena, mut x) = (small(), Random(1));
+    let mut d = Device::start(formatted(32), arena.memory(), TestEnv::new());
+    run(d.store.set_category_name_of(Kind::NOTE, 3, "Home", &mut d.env)).unwrap();
+    let id = category_id(Kind::NOTE, 3);
+    let over = run(d.store.meta(id)).unwrap().change;
+    let key = paired(&mut d, &mut x).key;
+    let all = Changes { kinds: [Count { delete: 1, ..Count::default() }; KINDS], ..Changes::default() };
+    let (r, done) = session(&mut d, async |end| {
+        let mut m = Box::new(Memory::NEW);
+        let (mut c, _) = Client::open(end, &key, &ME, false, &bytes(&mut x), &mut m).await?;
+        c.propose(&all).await?;
+        c.delete(&[(id, over)], |_, r| assert!(r.is_some())).await?;
+        c.finish(0).await
+    });
+    assert_eq!((r, done), (Ok(()), Ok(Done::Synced { written: 0, deleted: 1 })));
+}
+
+/// The owner's yes does not hold for ever, nor for any number of questions.
+#[test]
+fn a_session_has_an_end() {
+    let (mut arena, mut x) = (small(), Random(1));
+    let mut d = Device::start(formatted(32), arena.memory(), TestEnv::new());
+    run(d.store.add(class(false), &note("mine"), &mut d.env)).unwrap();
+    let key = paired(&mut d, &mut x).key;
+    let too_long = Err(Error::Ended(Reason::TooLong));
+    let mut long = |d: &mut Device, what: u32| {
+        let (r, done) = session(d, async |end| {
+            let mut m = Box::new(Memory::NEW);
+            let (mut c, _) = Client::open(end, &key, &ME, false, &bytes(&mut x), &mut m).await?;
+            let all = Changes { kinds: [Count { new: 1, ..Count::default() }; KINDS], ..Changes::default() };
+            for _ in 0..3000 {
+                match what {
+                    0 => _ = c.list(|_| ()).await?,
+                    1 => _ = c.propose(&all).await?,
+                    _ => c.get(&[1; 64], |_, _| ()).await?,
+                }
+            }
+            c.finish(0).await
+        });
+        assert_eq!(r.map_err(|_| ()), done.map(|_| ()).map_err(|_| ()));
+        done.map(|_| ())
+    };
+    for what in 0..3 {
+        assert_eq!(long(&mut d, what), too_long, "{what}");
+    }
+    assert!(d.shown.len() <= 8);
+    // Three requests a minute.
+    d.tick = 20;
+    assert_eq!(long(&mut d, 2), too_long);
+    assert!(d.clock < 2 * 60 * 60, "{}", d.clock);
+}
+
+/// A device that never ends its list, with messages that hold nothing.
+#[test]
+fn a_list_without_an_end() {
+    let (key, mut x) = (Key::new([3; 32]), Random(1));
+    for lines in [0, 200] {
+        let cable = Cable::new(1 << 16);
+        let (us, them) = cable.ends();
+        let mut n = 0u32;
+        let pc = async {
+            let mut m = Box::new(Memory::NEW);
+            let (mut c, _) = Client::open(us, &key, &ME, false, &bytes(&mut x), &mut m).await?;
+            c.list(|_| n += 1).await
+        };
+        let device = async {
+            let (mut link, mut m) = (Link::new(them), Box::new(Memory::NEW));
+            let first: [u8; noise::HELLO] = link.receive_plain(&mut m).await.unwrap().1[1..].try_into().unwrap();
+            let (back, send, receive) = noise::answer(&key, VERSION_NAME, &first, &[7; 32]).unwrap();
+            link.plain(link::Kind::Answer, &back).await.unwrap();
+            link.encrypt(send, receive);
+            link.receive(&mut m).await.unwrap();
+            let zone = hand_pim::zone::ZoneRule::UTC;
+            let started = Reply::Started(Started { private: true, replica: 2, zone }).write(m.text()).unwrap();
+            link.send(&mut m, started).await.unwrap();
+            link.receive(&mut m).await.unwrap();
+            let entries = vec![1; lines * message::ENTRY];
+            for _ in 0..1_000_000 {
+                let len = Reply::Entries(&entries).write(m.text()).unwrap();
+                if link.send(&mut m, len).await.is_err() {
+                    return;
+                }
+            }
+            panic!("the computer has read all of it");
+        };
+        assert_eq!(both(&cable, pc, device).0, Err(Error::Broken));
+        assert!(n as usize <= Client::<End>::MOST);
+    }
+}
+
+/// Nothing stays in the buffer: not while the device waits for the next
+/// request, and not when the session is dropped.
+#[test]
+fn nothing_stays_in_memory() {
+    let (mut arena, mut x) = (small(), Random(1));
+    let mut d = Device::start(formatted(32), arena.memory(), TestEnv::new());
+    let id = run(d.store.add(class(false), &note(&"secret ".repeat(3000)), &mut d.env)).unwrap();
+    let key = paired(&mut d, &mut x).key;
+    let cable = Cable::new(1 << 16);
+    let (us, them) = cable.ends();
+    let (mut ours, mut theirs) = (Box::new(Memory::NEW), Box::new(Memory::NEW));
+    {
+        let mut pc = core::pin::pin!(async {
+            let (mut c, _) = Client::open(us, &key, &ME, false, &[1; 32], &mut ours).await.unwrap();
+            c.get(&[id], |_, r| assert!(r.is_some())).await.unwrap();
+            core::future::pending::<()>().await
+        });
+        let mut device = core::pin::pin!(serve(them, &mut d, &mut theirs));
+        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+        for _ in 0..1000 {
+            assert!(pc.as_mut().poll(&mut cx).is_pending() && device.as_mut().poll(&mut cx).is_pending());
+        }
+    }
+    assert!(theirs.bytes.iter().all(|b| *b == 0));
+    // Dropped at any point, also in the middle of an answer.
+    let mut dropped = 0;
+    for steps in (0..3000).step_by(50) {
+        let cable = Cable::new(20);
+        let (us, them) = cable.ends();
+        let mut pc = Box::pin(async {
+            let (mut c, _) = Client::open(us, &key, &ME, false, &[1; 32], &mut ours).await?;
+            c.get(&[id], |_, _| {}).await
+        });
+        let mut device = Box::pin(serve(them, &mut d, &mut theirs));
+        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+        let mut goes_on = || pc.as_mut().poll(&mut cx).is_pending() && device.as_mut().poll(&mut cx).is_pending();
+        dropped += usize::from((0..steps).all(|_| goes_on()));
+        drop(device);
+        assert!(theirs.bytes.iter().all(|b| *b == 0), "{steps}");
+    }
+    assert!(dropped > 10, "{dropped}");
+
+    let cable = Cable::new(1 << 16);
+    let (us, _them) = cable.ends();
+    let (mut link, mut m) = (Link::new(us), Box::new(Memory::NEW));
+    link.encrypt(noise::Cipher::test(1), noise::Cipher::test(2));
+    m.text()[..500].fill(7);
+    run(link.send(&mut m, 500)).unwrap();
+    m.text()[..300].fill(9);
+    {
+        let mut wait = core::pin::pin!(link.receive(&mut m));
+        assert!(wait.as_mut().poll(&mut core::task::Context::from_waker(core::task::Waker::noop())).is_pending());
+    }
+    assert!(m.bytes.iter().all(|b| *b == 0));
+}

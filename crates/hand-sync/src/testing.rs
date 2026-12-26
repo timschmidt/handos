@@ -2,7 +2,7 @@
 //! file for its tests too.
 
 use crate::flash::{Flash, Random, TestEnv};
-use crate::{Changes, Consent, Host, Job, Pairing, Partner};
+use crate::{Changes, Consent, Host, Job, Pairing, Partner, Question};
 use core::future::{Future, poll_fn};
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
@@ -182,6 +182,11 @@ pub struct Device<'m> {
     pub kinds: u8,
     /// What the owner was shown.
     pub shown: Vec<Changes>,
+    /// The name it was asked with, and whether old versions are kept, for each.
+    pub asked: Vec<(String, bool)>,
+    /// Goes on by `tick` each time that it is looked at.
+    pub clock: u32,
+    pub tick: u32,
     /// Does something to the store after so many jobs, as an owner might.
     pub meanwhile: Option<(u32, Act<'m>)>,
     /// So long may the other side keep it waiting.
@@ -211,6 +216,9 @@ impl<'m> Device<'m> {
             consent: Consent::WithPrivate,
             kinds: 0xff,
             shown: Vec::new(),
+            asked: Vec::new(),
+            clock: u32::MAX - 5,
+            tick: 0,
             meanwhile: None,
             patience: u32::MAX,
             zone: "Europe/Berlin",
@@ -256,8 +264,14 @@ impl Host for Device<'_> {
         self.consent
     }
 
-    async fn agree(&mut self, _: &Partner, changes: &Changes, _: bool) -> u8 {
-        self.shown.push(*changes);
+    fn uptime(&mut self) -> u32 {
+        self.clock = self.clock.wrapping_add(self.tick);
+        self.clock
+    }
+
+    async fn agree(&mut self, who: &Partner, what: &Question<'_>) -> u8 {
+        self.shown.push(*what.changes);
+        self.asked.push((who.name.as_str().to_owned(), what.keeps_old));
         self.kinds
     }
 

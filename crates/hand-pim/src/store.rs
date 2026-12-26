@@ -96,6 +96,10 @@ pub const PARTNERS_ID: u32 = 260;
 const KEY_CHECK: &[u8] = b"HandOS private records";
 /// Ids below this are not the owner's records.
 pub const FIRST_ID: u32 = 1 << 24;
+/// Each maker of records has a range of 2^24 ids. Those from here on in it
+/// are never given out, and one that comes from elsewhere does not move the
+/// counter: else a single such record would use up all numbers.
+pub const LAST_IN_RANGE: u32 = 0xff_0000;
 /// Names of categories: 1 to 255 for all kinds, as earlier versions had them,
 /// and from here on 256 for each kind.
 const CATEGORIES: u32 = 1 << 16;
@@ -189,6 +193,12 @@ impl Room {
         };
         if missing == Room::default() { Ok(()) } else { Err(Error::Full(missing)) }
     }
+}
+
+/// The room that [`Store::replace`] takes to keep what is replaced.
+pub fn room_for_copy(class: Class, content: &[u8]) -> Room {
+    let r = Room::of(class, content);
+    Room { bytes: r.bytes.saturating_add(TRASH as u32), names: 0, ..r }
 }
 
 /// How many parts a text is cut into.
@@ -673,6 +683,8 @@ pub struct Store<'m, F> {
     next_seq: u32,
     /// The change counter: the value of the latest change.
     change: u32,
+    /// The range of the ids made here, and the next one, if it is free.
+    replica: u8,
     next_id: u32,
     saved: Saved,
     purging: bool,
@@ -748,6 +760,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
             open: None,
             next_seq: 1,
             change: 0,
+            replica,
             next_id: u32::from(replica) << 24,
             saved: Saved::default(),
             purging: false,
@@ -831,9 +844,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
             self.read_whole(i).await?;
             let (mut offset, mut bad) = (SECTOR_HEAD, false);
             while let Some(f) = Frame::next(&self.work.sector, &mut offset, seq, &mut bad) {
-                if f.id >> 24 == self.next_id >> 24 {
-                    self.next_id = self.next_id.max(f.id.saturating_add(1));
-                }
+                self.count_id(f.id);
                 if !f.is_head() {
                     self.sectors[i].has_parts = true;
                     continue;
@@ -846,9 +857,6 @@ impl<'m, F: NorFlash> Store<'m, F> {
                     let word = |i: usize| u32_at(content, 4 * i);
                     self.saved = Saved { next_id: word(0), change: word(1), purge: word(2) };
                     self.change = self.change.max(self.saved.change);
-                    if self.saved.next_id >> 24 == self.next_id >> 24 {
-                        self.next_id = self.next_id.max(self.saved.next_id);
-                    }
                 }
                 let at = At::new(i, f.offset, f.len);
                 let mut slot = slot_of(&f, at);
@@ -866,6 +874,8 @@ impl<'m, F: NorFlash> Store<'m, F> {
             }
             report.damaged_sectors += u32::from(bad);
         }
+        // Saved is the id after the last one.
+        self.count_id(self.saved.next_id.saturating_sub(1));
         Ok(())
     }
 
@@ -1059,15 +1069,31 @@ impl<'m, F: NorFlash> Store<'m, F> {
     /// shows in [`Store::dropped`]; the owner should be told.
     pub async fn add(&mut self, class: Class, content: &[u8], env: &mut impl Env) -> Result<u32, Error> {
         loop {
-            let id = self.next_id;
-            if (id + 1) >> 24 != id >> 24 {
-                return Err(Error::Full(Room { records: 1, ..Room::default() }));
-            }
+            let id = self.free_id()?;
             match self.write(id, class, false, content, env.now(), env).await {
                 Err(Error::Full(missing)) => self.drop_trash(missing, id, env).await?,
                 r => return r.map(|()| id),
             }
         }
+    }
+
+    /// Note that an id is in use, if it is from the range of this store.
+    fn count_id(&mut self, id: u32) {
+        if id >> 24 == u32::from(self.replica) && id % FIRST_ID < LAST_IN_RANGE {
+            self.next_id = self.next_id.max(id + 1);
+        }
+    }
+
+    /// The number for a new record: the next one, or if that is taken or the
+    /// range is through, one that was left out or is free again.
+    fn free_id(&mut self) -> Result<u32, Error> {
+        let first = u32::from(self.replica) << 24;
+        let end = first + LAST_IN_RANGE;
+        // Neither takes more steps than there are records.
+        let free = |id: &u32| self.index.head(*id).is_none();
+        let id = (self.next_id..end).find(free).or_else(|| (first..end).find(free));
+        self.next_id = id.ok_or(Error::Full(Room { records: 1, ..Room::default() }))?;
+        Ok(self.next_id)
     }
 
     /// Replace a record, or create it under an id from elsewhere (sync,
@@ -1080,6 +1106,113 @@ impl<'m, F: NorFlash> Store<'m, F> {
                 r => return r,
             }
         }
+    }
+
+    /// The same for changes that come from elsewhere: what is there goes to the
+    /// trash first, as a copy under a number of its own, if `keep` says so and
+    /// the new contents are others. Nothing leaves the trash to make room; if
+    /// there is none, nothing is changed. A power cut in between leaves one
+    /// copy too many in the trash, never one too few.
+    pub async fn replace(
+        &mut self,
+        id: u32,
+        class: Class,
+        content: &[u8],
+        keep: bool,
+        env: &mut impl Env,
+    ) -> Result<(), Error> {
+        let there = self.index.head(id).copied().filter(|s| keep && !s.is_mark());
+        if let Some(old) = there
+            && !self.has_contents(&old, content).await?
+        {
+            let copy = self.copy_to_trash(&old, env).await?;
+            let done = self.write(id, class, false, content, env.now(), env).await;
+            if done.is_err()
+                && let Some(copy) = copy
+            {
+                _ = self.delete_one(copy, env).await;
+            }
+            return done;
+        }
+        self.write(id, class, false, content, env.now(), env).await
+    }
+
+    /// Whether a record, in the trash or not, has these contents.
+    async fn has_contents(&mut self, slot: &Slot, content: &[u8]) -> Result<bool, Error> {
+        let l = match self.load(slot, true).await {
+            // Of what cannot be read there is nothing to keep.
+            Err(Error::Damaged) => return Ok(true),
+            l => l?,
+        };
+        let (names, count) = self.names(&l);
+        let mut rest = content.strip_prefix(&self.work.sector[l.body]);
+        for name in &names[..count] {
+            let Some(r) = rest else { return Ok(false) };
+            match self.load_part(slot.id, *name).await? {
+                Some(part) => rest = r.strip_prefix(&self.work.sector[part]),
+                None => return Ok(true),
+            }
+        }
+        Ok(rest.is_some_and(<[u8]>::is_empty))
+    }
+
+    /// Returns the number of the copy, or `None` if the record cannot be read.
+    async fn copy_to_trash(&mut self, old: &Slot, env: &mut dyn Env) -> Result<Option<u32>, Error> {
+        let (_, mut needed) = self.taken(old).await?;
+        needed.bytes = needed.bytes.saturating_add(TRASH as u32);
+        needed.beyond(self.room())?;
+        self.make_room(needed.bytes as usize, RESERVE).await?;
+        // It may lie in another place now.
+        let old = self.index.head(old.id).copied().ok_or(Error::NotFound)?;
+        let id = self.free_id()?;
+        let (private, sealed) = (old.kind & PRIVATE, old.is(PRIVATE));
+        let mut nonce = [0; NONCE];
+        if sealed {
+            env.random(&mut nonce);
+        }
+        let mut text = zeroize::Zeroizing::new([0; BODY]);
+        let l = self.load(&old, true).await?;
+        let (names, count) = self.names(&l);
+        let mut places = [At::NONE; MAX_PARTS];
+        for (name, place) in names[..count].iter().zip(&mut places) {
+            let Some(part) = self.load_part(old.id, *name).await? else { return Ok(None) };
+            let n = part.len();
+            text.get_mut(..n).ok_or(Error::Damaged)?.copy_from_slice(&self.work.sector[part]);
+            let len = self.compose(id, *name, PART_TAG | private, &[], &text[..n], &nonce, sealed)?;
+            frame_head(&mut self.work.frame, PART_TAG | private, 0, len, id, u32::from(*name), 0);
+            *place = self.append(len).await?;
+        }
+        let l = self.load(&old, true).await?;
+        let mut table = [0; 1 + 2 * MAX_PARTS];
+        let t = l.table.len();
+        table.get_mut(..t).ok_or(Error::Damaged)?.copy_from_slice(&self.work.sector[l.table]);
+        let n = l.body.len();
+        text.get_mut(..n).ok_or(Error::Damaged)?.copy_from_slice(&self.work.sector[l.body]);
+        let tag = l.frame.tag & !FORM | TRASH_TAG;
+        let len = self.compose(id, 0, tag, &table[..t], &text[..n], &nonce, sealed)?;
+        // The time comes in between; it is not part of what is sealed.
+        let (time, start) = (env.now(), FRAME_HEAD + TRASH);
+        self.work.frame.copy_within(FRAME_HEAD..len, start);
+        self.work.frame[FRAME_HEAD..FRAME_HEAD + 4].copy_from_slice(&time.to_le_bytes());
+        self.work.frame[FRAME_HEAD + 4..start].fill(0);
+        let len = len + TRASH;
+        self.change += 1;
+        let (category, modified, change) = (old.category, l.frame.modified, self.change);
+        frame_head(&mut self.work.frame, tag, category, len, id, change, modified);
+        let at = self.append(len).await?;
+
+        // It counts from here on.
+        let f = Frame { offset: 0, len, tag, category, id, change, modified, trashed: Some((time, 0)) };
+        self.index.insert(slot_of(&f, at)).map_err(|_| Error::Memory)?;
+        self.count(at, At::NONE);
+        for (name, at) in names[..count].iter().zip(places) {
+            self.index.insert(Slot::of_part(id, *name, at)).map_err(|_| Error::Memory)?;
+            self.count(at, At::NONE);
+        }
+        self.count_id(id);
+        self.touch(old.kind());
+        self.touch_trash();
+        Ok(Some(id))
     }
 
     /// Delete a record for good, also one in the trash, with those that went
@@ -1506,9 +1639,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
             let old = self.index.insert(Slot::of_part(id, part, *at)).map_err(|_| Error::Memory)?;
             self.count(*at, old.map_or(At::NONE, |o| o.at));
         }
-        if id >> 24 == self.next_id >> 24 {
-            self.next_id = self.next_id.max(id.saturating_add(1));
-        }
+        self.count_id(id);
         self.touch(class.kind);
         if let Some(o) = old {
             self.touch(o.kind());
@@ -2099,7 +2230,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
         let slot = self.slot(id)?;
         let last = match self.load(&slot, false).await {
             Ok(l) if self.wiping.1 == 0 && secret(Some(&slot)) => {
-                id + 1 >= self.next_id || l.frame.change == self.change
+                id.saturating_add(1) >= self.next_id || l.frame.change == self.change
             }
             Err(e @ Error::Flash(_)) => return Err(e),
             _ => return self.delete(id, env).await,
@@ -2136,7 +2267,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
         if self.wiping.1 > 0 || !secret(Some(&slot)) {
             return Ok(false);
         }
-        if id + 1 >= self.next_id || slot.key == self.change {
+        if id.saturating_add(1) >= self.next_id || slot.key == self.change {
             // The counters must not fall back.
             self.make_room(FRAME_HEAD + 12, 1).await?;
             self.save_state().await?;
@@ -2240,7 +2371,7 @@ impl<'m, F: NorFlash> Store<'m, F> {
         while let Err(Error::Full(missing)) = needed.beyond(self.room().and(there)) {
             self.drop_trash(missing, other, env).await?;
         }
-        let id = self.next_id;
+        let id = self.free_id()?;
         // Written first: if this is still there at the next start, and the
         // other record has not changed, the new one is taken back.
         let mut intent = [0; 12];

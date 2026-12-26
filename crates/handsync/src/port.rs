@@ -10,6 +10,9 @@ const FIRST: Duration = Duration::from_secs(20);
 /// Later it may be waiting for its owner.
 const LATER: Duration = Duration::from_secs(180);
 const STEP: Duration = Duration::from_millis(200);
+/// For all of it. The device ends a session after an hour by itself; what
+/// goes on sending after that is something else.
+const LONGEST: Duration = Duration::from_secs(70 * 60);
 
 enum Way {
     Serial(serial2::SerialPort),
@@ -19,6 +22,7 @@ enum Way {
 pub struct Port {
     way: Way,
     heard: bool,
+    end: Instant,
     /// Called once when an answer takes long.
     waiting: Option<fn()>,
 }
@@ -50,7 +54,7 @@ impl Port {
             s.set_write_timeout(FIRST)?;
             s.discard_input_buffer()?;
         }
-        let mut p = Port { way, heard: false, waiting: Some(waiting) };
+        let mut p = Port { way, heard: false, end: Instant::now() + LONGEST, waiting: Some(waiting) };
         if matches!(p.way, Way::Serial(_)) {
             // The console hands the port over at this word. What it says is
             // no frame, and is passed over.
@@ -68,7 +72,12 @@ impl Port {
     #[cfg(test)]
     pub fn quiet(mut s: serial2::SerialPort) -> io::Result<Self> {
         s.set_read_timeout(STEP)?;
-        Ok(Port { way: Way::Serial(s), heard: false, waiting: None })
+        Ok(Port { way: Way::Serial(s), heard: false, end: Instant::now() + LONGEST, waiting: None })
+    }
+
+    #[cfg(test)]
+    pub fn ends_after(self, time: Duration) -> Self {
+        Port { end: Instant::now() + time, ..self }
     }
 
     fn send(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -99,6 +108,9 @@ impl Read for Port {
     async fn read(&mut self, to: &mut [u8]) -> Result<usize, ErrorKind> {
         let begun = Instant::now();
         loop {
+            if Instant::now() > self.end {
+                return Err(ErrorKind::TimedOut);
+            }
             match self.receive(to) {
                 Ok(n) => {
                     self.heard |= n > 0;

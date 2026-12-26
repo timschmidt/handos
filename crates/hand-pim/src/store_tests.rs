@@ -1607,3 +1607,134 @@ fn emptying_the_trash_goes_on_and_spares_what_comes_later() {
     drop(s);
     assert!(!open(&mut flash, &mut arena, &mut env).0.is_emptying());
 }
+
+/// A record from elsewhere with the last number of our range, or one behind
+/// it, does not use up all numbers; nor does a store that has one already.
+#[test]
+fn a_high_number_does_not_end_the_counting() {
+    const LAST: [u32; 4] = [0x01ff_fffe, 0x01ff_ffff, 0x01ff_0000, 0x01fe_ffff];
+    let class = Class::new(Kind::NOTE);
+    for high in LAST {
+        let (mut flash, mut arena, mut env) = (formatted(16), small(), TestEnv::new());
+        let mut ids = Vec::new();
+        for round in 0..3 {
+            let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+            if round == 0 {
+                ids.push(run(s.add(class, b"\x01first", &mut env)).unwrap());
+                run(s.put(high, class, b"\x01high", &mut env)).unwrap();
+            }
+            for _ in 0..3 {
+                ids.push(run(s.add(class, b"\x01new", &mut env)).unwrap());
+            }
+            let other = ids[0];
+            ids.push(run(s.add_linked(class, b"\x01linked", other, b"\x01to it", &mut env)).unwrap());
+            if round == 1 {
+                run(s.delete(high, &mut env)).unwrap();
+                run(s.purge(s.change())).unwrap();
+            }
+            while run(s.tidy()).unwrap() {}
+        }
+        assert!(ids.iter().all(|id| id >> 24 == 1 && id & 0xff_ffff < LAST_IN_RANGE && *id != high), "{ids:x?}");
+        assert_eq!(ids.iter().collect::<BTreeSet<_>>().len(), ids.len(), "{high:x}: {ids:x?}");
+    }
+}
+
+/// The range is through: numbers that are free again are given out, and one
+/// that is in use never.
+#[test]
+fn a_range_that_is_used_up() {
+    let class = Class::new(Kind::NOTE);
+    let (mut flash, mut arena, mut env) = (formatted(16), small(), TestEnv::new());
+    let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+    let last = FIRST_ID + LAST_IN_RANGE - 1;
+    for id in [FIRST_ID, FIRST_ID + 2, last] {
+        run(s.put(id, class, b"\x01", &mut env)).unwrap();
+    }
+    let ids = [0; 3].map(|_| run(s.add(class, b"\x01new", &mut env)).unwrap());
+    assert_eq!(ids, [FIRST_ID + 1, FIRST_ID + 3, FIRST_ID + 4]);
+}
+
+/// All that a store shows of its records: contents, where, private or not.
+fn all_of(s: &mut S) -> Vec<(u32, bool, bool, Vec<u8>)> {
+    let ids: Vec<Listed> = (0..).map_while(|i| s.nth(i)).filter(|l| l.record && (!l.deleted || l.trashed)).collect();
+    let mut b = vec![0; MAX_CONTENT];
+    let mut all: Vec<_> = ids
+        .iter()
+        .map(|l| {
+            let r = if l.trashed { run(s.read_trash(l.id, &mut b)) } else { run(s.read(l.id, &mut b)) };
+            (l.id, l.trashed, l.private, r.unwrap().1.to_vec())
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+/// What another version replaces lies in the trash, whole and as private as
+/// it was, whenever the power goes.
+#[test]
+fn what_is_replaced_goes_to_the_trash() {
+    let text = |c: u8, n: usize| (0..n).map(|i| if i == 0 { 1 } else { c + (i / 97 % 20) as u8 }).collect::<Vec<u8>>();
+    for (len, private) in [(30, false), (30, true), (950, true), (957, false), (20_000, true), (MAX_CONTENT, false)] {
+        let class = Class { private, ..Class::new(Kind::NOTE) };
+        let (old, new) = (text(b'a', len), text(b'A', len / 2 + 3));
+        let (mut flash, mut arena, mut env) = (formatted(40), small(), TestEnv::new());
+        let id = {
+            let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+            run(s.add(class, &old, &mut env)).unwrap()
+        };
+        let mut cuts = 0;
+        for cut in 1.. {
+            let mut f = flash.clone();
+            f.cut = Some((f.steps + cut, Tear::Scattered));
+            let done = {
+                let (mut s, _) = open(&mut f, &mut arena, &mut env);
+                run(s.replace(id, Class::new(Kind::NOTE), &new, true, &mut env)).is_ok()
+            };
+            f.power_on();
+            let (mut s, _) = open(&mut f, &mut arena, &mut env);
+            let all = all_of(&mut s);
+            let there = all.iter().find(|r| r.0 == id).unwrap();
+            let kept: Vec<_> = all.iter().filter(|r| r.0 != id).collect();
+            if there.3 == new {
+                assert_eq!((kept.len(), kept[0].1, kept[0].2, &kept[0].3), (1, true, private, &old), "{len} {cut}");
+            } else {
+                assert!(there.3 == old && !done && kept.len() <= 1, "{len} {cut}");
+            }
+            if done {
+                // It comes back as a record of its own, and can be deleted for good.
+                let copy = kept[0].0;
+                run(s.restore(copy, &mut env)).unwrap();
+                assert_eq!(run(s.read(copy, &mut vec![0; MAX_CONTENT])).unwrap().1, old);
+                run(s.trash(copy, &[], &mut env)).unwrap();
+                while run(s.empty_trash(u32::MAX, &mut env)).unwrap() {}
+                assert_eq!(all_of(&mut s).len(), 1);
+                break;
+            }
+            cuts += 1;
+        }
+        assert!(cuts > 1, "{cuts}");
+    }
+}
+
+#[test]
+fn replacing_takes_nothing_out_of_the_trash() {
+    let class = Class::new(Kind::NOTE);
+    let (mut flash, mut arena, mut env) = (formatted(16), small(), TestEnv::new());
+    let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+    let id = run(s.add(class, &[1; 900], &mut env)).unwrap();
+    let gone = run(s.add(class, &[2; 900], &mut env)).unwrap();
+    run(s.trash(gone, &[], &mut env)).unwrap();
+    // The same contents, or not wanted: no copy.
+    run(s.replace(id, Class { category: 3, ..class }, &[1; 900], true, &mut env)).unwrap();
+    run(s.replace(id, class, &[3; 900], false, &mut env)).unwrap();
+    assert_eq!(s.trash_size().records, 1);
+    // One in the trash that is brought back with other contents is kept too.
+    run(s.replace(gone, class, &[4; 900], true, &mut env)).unwrap();
+    assert_eq!((s.trash_size().records, all_of(&mut s).len()), (1, 3));
+    while s.fits(Room::of(class, &[5; 900])).is_ok() {
+        run(s.add(class, &[5; 900], &mut env)).unwrap();
+    }
+    let before = all_of(&mut s);
+    assert!(matches!(run(s.replace(id, class, &[6; 900], true, &mut env)), Err(Error::Full(_))));
+    assert_eq!((all_of(&mut s), s.dropped_so_far()), (before, 0));
+}

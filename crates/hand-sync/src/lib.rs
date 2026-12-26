@@ -7,10 +7,14 @@
 //!
 //! **Pairing.** The owner opens a page on the device, which shows six digits
 //! ([`Pairing`]), and types them on the computer. Both sides turn them into a
-//! strong key with CPace ([`cpace`]). Each code is good for one try, three
-//! tries for one opening of the page: guessing succeeds in 3 of a million.
+//! strong key with CPace (`cpace`). Each code is good for one try, three
+//! tries for one opening of the page: a stranger who poses as the computer
+//! gets in with a chance of 3 in a million. One who poses as the device, on
+//! the line in between, gets one guess each time the owner types a code; so
+//! after a wrong code the owner should close the page and open it again, and
+//! not go on typing if it happens twice.
 //!
-//! **Each session** begins with a Noise handshake with that key ([`noise`]):
+//! **Each session** begins with a Noise handshake with that key (`noise`):
 //! both sides are certain of each other, everything after it is encrypted,
 //! and a key that is stolen later does not open what was recorded before.
 //!
@@ -19,7 +23,11 @@
 //! if the owner lets them go this time; otherwise only "something was left
 //! out". Never: the vault, messages, programs, keys. Changes on the device
 //! need a second yes, and not more is changed than what was shown for it.
-//! What is deleted goes to the device's trash.
+//! What is deleted goes to the device's trash, and so does a copy of what is
+//! replaced; if there is no room for that, the question says so
+//! ([`Question`]). A computer makes new records only under numbers of its own
+//! range, so none of the answers tells it that a private one is there: a
+//! private record in its own range is one that it has made itself.
 //!
 //! **What it does not protect against.** A partner is a computer the owner
 //! trusts: it keeps what it was given, in ordinary files. Whoever copies its
@@ -42,7 +50,7 @@ mod noise;
 mod partners;
 
 pub use client::{Client, Listed, New, Paired, RANDOM, pair};
-pub use device::{Consent, Done, Host, Job, serve};
+pub use device::{Consent, Done, Host, Job, Question, serve};
 pub use link::Memory;
 pub use message::{COMPUTER, Changes, Count, Entry, KINDS, Record, Started, Want};
 pub use noise::Key;
@@ -90,6 +98,8 @@ pub enum Reason {
     NotAllowed = 10,
     /// Its store is full, though it did not look so before.
     Full = 11,
+    /// The session went on for too long, or asked for too much.
+    TooLong = 12,
     /// Something this version does not know.
     Other = 255,
 }
@@ -97,8 +107,8 @@ pub enum Reason {
 impl Reason {
     fn of(b: u8) -> Self {
         use Reason::*;
-        let all = [Locked, Unknown, NotPairing, WrongCode, Refused, Busy, TooMany, Version, Store, NotAllowed, Full];
-        all.into_iter().find(|r| *r as u8 == b).unwrap_or(Other)
+        let all = [Locked, Unknown, NotPairing, WrongCode, Refused, Busy, TooMany, Version, Store, NotAllowed];
+        all.into_iter().chain([Full, TooLong]).find(|r| *r as u8 == b).unwrap_or(Other)
     }
 }
 
@@ -116,6 +126,14 @@ pub enum Error {
     Full(Room),
 }
 
+/// Characters that take no room or turn others around.
+fn is_hidden(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+        | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+        | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
+        | '\u{e0000}'..='\u{e0fff}')
+}
+
 /// The name of a computer, as its owner sees it.
 #[derive(Clone, Copy)]
 pub struct Name {
@@ -129,17 +147,36 @@ impl Name {
     /// Shortened, and without what could make a line look like another.
     pub fn new(name: &str) -> Self {
         let mut n = Name { bytes: [0; Name::MAX], len: 0 };
-        let hidden = |c: char| {
-            let ranges = ['\u{200b}'..='\u{200f}', '\u{2028}'..='\u{202e}', '\u{2060}'..='\u{206f}'];
-            c == '\u{feff}' || ranges.iter().any(|r| r.contains(&c))
-        };
-        for c in name.trim().chars().filter(|c| !c.is_control() && !hidden(*c)) {
-            let at = usize::from(n.len);
-            let Some(to) = n.bytes.get_mut(at..at + c.len_utf8()) else { break };
-            c.encode_utf8(to);
-            n.len += c.len_utf8() as u8;
-        }
+        n.push(name.trim(), Name::MAX);
         if n.len == 0 { Name::new("Computer") } else { n }
+    }
+
+    /// As much as fits into `most` bytes.
+    fn push(&mut self, text: &str, most: usize) {
+        for c in text.chars().filter(|c| !c.is_control() && !is_hidden(*c)) {
+            let at = usize::from(self.len);
+            let Some(to) = self.bytes[..most].get_mut(at..at + c.len_utf8()) else { break };
+            c.encode_utf8(to);
+            self.len += c.len_utf8() as u8;
+        }
+    }
+
+    /// The same with a number behind it, for the second one of a name.
+    pub(crate) fn numbered(&self, number: u8) -> Self {
+        let mut n = Name { bytes: [0; Name::MAX], len: 0 };
+        n.push(self.as_str(), Name::MAX - 2);
+        n.push(" ", Name::MAX);
+        let digit = [b'0' + number % 10];
+        n.push(hand_pim::wire::text(&digit), Name::MAX);
+        n
+    }
+
+    /// Whether a person could take one for the other: case and spaces do not count.
+    pub(crate) fn is_like(&self, other: &Self) -> bool {
+        fn plain(n: &Name) -> impl Iterator<Item = char> + '_ {
+            n.as_str().chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase)
+        }
+        plain(self).eq(plain(other))
     }
 
     pub fn as_str(&self) -> &str {

@@ -556,3 +556,76 @@ fn one_name_for_everything() {
     let again = read(&mut s, &alike);
     assert_eq!((again.added, again.same), (0, c.added));
 }
+
+/// A program that drops the CLASS line does not make a private entry public;
+/// a file that says so does.
+#[test]
+fn a_lost_line_makes_nothing_public() {
+    let file = |class: &str, title: &str, time: u32| {
+        format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:p@x\r\nDTSTART:20261224T100000Z\r\nSUMMARY:{title}\r\n\
+             LAST-MODIFIED:20270{time}01T000000Z\r\n{class}END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+    };
+    let (mut flash, mut arena) = (formatted(16), small());
+    let mut s = open(&mut flash, &mut arena).unwrap();
+    let private = |s: &mut S| {
+        let id = events(s)[0].0;
+        run(s.meta(id)).unwrap().private
+    };
+    assert_eq!(
+        import(&mut s, &file("CLASS:PRIVATE\r\n", "One", 1), Doubt::TakeTheirs, 1_810_000_000).unwrap().0.added,
+        1
+    );
+    let r = import(&mut s, &file("", "Two", 2), Doubt::TakeTheirs, 1_820_000_000).unwrap().0;
+    assert_eq!((r.updated, private(&mut s)), (1, true));
+    assert_eq!(import(&mut s, &file("", "Two", 3), Doubt::TakeTheirs, 1_820_000_000).unwrap().0.same, 1);
+    let r = import(&mut s, &file("CLASS:PUBLIC\r\n", "Two", 4), Doubt::TakeTheirs, 1_830_000_000).unwrap().0;
+    assert_eq!((r.updated, private(&mut s)), (1, false));
+}
+
+/// Names from outside cannot write lines into the owner's files.
+#[test]
+fn names_stay_on_their_line() {
+    const EVIL: &str = "a\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nX;y,z\\\"\u{b}\u{85}\nuid: q";
+    let meta = |kind| Meta {
+        id: 0x0100_0001,
+        kind,
+        category: 0,
+        private: false,
+        deleted: false,
+        trashed: None,
+        change: 1,
+        modified: 1_800_000_000,
+    };
+    let mut ics = String::new();
+    let mut w = IcsWriter::begin(&mut ics, here()).unwrap();
+    let e = Event { uid: EVIL, title: "t", start: Local::new(20_800, 1, 0), ..Event::default() };
+    w.event(&mut ics, &meta(Kind::EVENT), &e, EVIL, None).unwrap();
+    w.task(&mut ics, &meta(Kind::TASK), &Task { uid: EVIL, title: "t", ..Task::default() }, EVIL).unwrap();
+    w.end(&mut ics).unwrap();
+    let mut vcf = String::new();
+    let c = Contact { uid: EVIL, family: "f", ..Contact::default() };
+    crate::vcard::write(&mut vcf, crate::vcard::Version::V3, &meta(Kind::CONTACT), &c, EVIL).unwrap();
+    let mut md = String::new();
+    crate::notes::write(&mut md, &meta(Kind::NOTE), "text", EVIL, EVIL).unwrap();
+    let mut table = String::new();
+    csv::write(&mut table, &meta(Kind::TASK), &Task { uid: "a\",b\r\"", title: "t", ..Task::default() }, "").unwrap();
+
+    let begins = |t: &str| t.split(['\n', '\r', '\u{b}', '\u{85}']).filter(|l| l.starts_with("BEGIN:VEVENT")).count();
+    assert_eq!((begins(&ics), begins(&vcf)), (1, 0), "{ics}{vcf}");
+    assert_eq!(md, "---\ncategory: a\nuid: a\nmodified: 20270115T080000Z\n---\ntext");
+    assert!(table.contains(",\"a\"\",b\"\"\",") && table.matches('\r').count() == 1, "{table}");
+    // And they come back as they were, but for what no line can hold.
+    let mut uids = Vec::new();
+    items(&ics, |i| {
+        uids.push(match i {
+            Item::Event(e) => e.event.uid.to_owned(),
+            Item::Task(t) => t.task.uid.to_owned(),
+        });
+        Ok(())
+    })
+    .unwrap();
+    let kept: String = EVIL.chars().filter(|c| !c.is_control() || *c == '\n').collect();
+    assert_eq!(uids, [kept.clone(), kept]);
+}

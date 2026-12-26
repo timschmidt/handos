@@ -193,6 +193,8 @@ struct Incoming<'u> {
     /// Its name in the file.
     uid: &'u str,
     modified: Option<u32>,
+    /// The file says that it is not private.
+    public: bool,
 }
 
 impl<'b> Importer<'b> {
@@ -325,19 +327,22 @@ impl<'b> Importer<'b> {
         env: &mut impl Env,
         encode: impl Fn(&str, &mut [u8]) -> Result<usize, NoSpace>,
     ) -> Result<Outcome, Error> {
-        let Incoming { class, uid, modified } = item;
+        let Incoming { class, uid, modified, public } = item;
+        // A private record is made public only if the file says so.
+        let class_for = |m: &Meta| Class { private: class.private || (m.private && !public), ..class };
         let Ok(len) = encode(uid, write) else { return Ok(self.done(Outcome::Skipped)) };
         let mut first = None;
         let (ids, n) = self.find_all(store, class.kind, uid, &write[..len]).await?;
         for id in &ids[..n] {
             let id = *id;
             let (m, content) = store.read(id, read).await?;
-            if class_of(&m) == class && same(class.kind, content, &write[..len]) {
+            if class_of(&m) == class_for(&m) && same(class.kind, content, &write[..len]) {
                 return Ok(self.done(Outcome::Same(id)));
             }
             first = first.or(Some(m));
         }
         let env = &mut Dated(env, modified);
+        let class = first.as_ref().map_or(class, class_for);
         let outcome = match first.map(|m| (m.id, self.choose(&m, modified))) {
             Some((id, Choice::Ask)) => Outcome::Ask(id),
             Some((id, Choice::Keep)) => Outcome::Kept(id),
@@ -404,7 +409,7 @@ impl<'b> Importer<'b> {
             }
             None => item.event,
         };
-        let item = Incoming { class, uid, modified: item.modified };
+        let item = Incoming { class, uid, modified: item.modified, public: item.public };
         self.settle(store, item, read, write, env, |uid, b| Event { uid, ..event }.encode(b).map(<[u8]>::len)).await
     }
 
@@ -496,7 +501,7 @@ impl<'b> Importer<'b> {
     ) -> Result<Outcome, Error> {
         let c = item.contact;
         let class = Class { kind: Kind::CONTACT, category, private: item.private };
-        let item = Incoming { class, uid: c.uid, modified: item.modified };
+        let item = Incoming { class, uid: c.uid, modified: item.modified, public: item.public };
         let Scratch { read, write, .. } = scratch;
         self.settle(store, item, read, write, env, |uid, b| Contact { uid, ..c }.encode(b).map(<[u8]>::len)).await
     }
@@ -511,7 +516,7 @@ impl<'b> Importer<'b> {
     ) -> Result<Outcome, Error> {
         let t = item.task;
         let class = Class { kind: Kind::TASK, category, private: item.private };
-        let item = Incoming { class, uid: t.uid, modified: item.modified };
+        let item = Incoming { class, uid: t.uid, modified: item.modified, public: item.public };
         let Scratch { read, write, .. } = scratch;
         self.settle(store, item, read, write, env, |uid, b| Task { uid, ..t }.encode(b).map(<[u8]>::len)).await
     }
@@ -526,7 +531,7 @@ impl<'b> Importer<'b> {
     ) -> Result<Outcome, Error> {
         let text = item.text;
         let class = Class { kind: Kind::NOTE, category, private: item.private };
-        let item = Incoming { class, uid: item.uid, modified: item.modified };
+        let item = Incoming { class, uid: item.uid, modified: item.modified, public: item.public };
         let Scratch { read, write, .. } = scratch;
         self.settle(store, item, read, write, env, |uid, b| Note { text, uid }.encode(b).map(<[u8]>::len)).await
     }

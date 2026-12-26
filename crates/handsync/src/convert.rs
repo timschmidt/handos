@@ -74,6 +74,8 @@ pub struct Read {
     pub replaces: Option<Replaces>,
     pub category: String,
     pub private: bool,
+    /// The file says that it is not private; saying nothing is not enough.
+    pub public: bool,
     pub cancelled: bool,
     /// 0 if the file does not say.
     pub modified: u32,
@@ -137,14 +139,16 @@ pub fn origin(content: &[u8]) -> Option<Origin> {
     Event::decode(content).ok()?.origin
 }
 
-/// The record's own name from another program.
+/// The record's own name from another program. Empty too if a file could not
+/// give it back as it is: then the entry is named after its number.
 pub fn uid(kind: Kind, content: &[u8]) -> String {
-    match kind {
+    let uid = match kind {
         Kind::EVENT => Event::decode(content).map(|e| e.uid.to_owned()).unwrap_or_default(),
         Kind::CONTACT => Contact::decode(content).map(|c| c.uid.to_owned()).unwrap_or_default(),
         Kind::TASK => Task::decode(content).map(|t| t.uid.to_owned()).unwrap_or_default(),
         _ => String::new(),
-    }
+    };
+    if uid.chars().any(char::is_control) || uid.trim() != uid { String::new() } else { uid }
 }
 
 /// The contents with this name and place in a repeating event.
@@ -217,6 +221,7 @@ impl Converter {
                 replaces: e.replaces,
                 category: e.category.into(),
                 private: e.private,
+                public: e.public,
                 cancelled: e.cancelled,
                 modified: e.modified.unwrap_or(0),
                 content: encoded(|b| Event { uid: "", ..e.event }.encode(b).ok().map(<[u8]>::len))?,
@@ -228,6 +233,7 @@ impl Converter {
                 replaces: None,
                 category: t.category.into(),
                 private: t.private,
+                public: t.public,
                 cancelled: false,
                 modified: t.modified.unwrap_or(0),
                 content: encoded(|b| Task { uid: "", ..t.task }.encode(b).ok().map(<[u8]>::len))?,
@@ -249,6 +255,7 @@ impl Converter {
             replaces: None,
             category: c.category.into(),
             private: c.private,
+            public: c.public,
             cancelled: false,
             modified: c.modified.unwrap_or(0),
             content: encoded(|b| Contact { uid: "", ..c.contact }.encode(b).ok().map(<[u8]>::len))?,
@@ -272,6 +279,7 @@ impl Converter {
             replaces: None,
             category: n.category.into(),
             private: n.private,
+            public: n.public,
             cancelled: false,
             modified: 0,
             content: encoded(|b| Note { text: n.text, uid: "" }.encode(b).ok().map(<[u8]>::len))?,

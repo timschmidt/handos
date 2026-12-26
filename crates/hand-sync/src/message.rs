@@ -31,8 +31,12 @@ pub enum Want {
 /// How many records of one kind a sync is about to change.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Count {
-    /// New or changed on the device.
-    pub put: u32,
+    /// New on the device, or back from being deleted there.
+    pub new: u32,
+    /// In place of something that is on the device.
+    pub changed: u32,
+    /// How many of those are private on the device and will not be any more.
+    pub open: u32,
     /// Deleted on the device; events, contacts, tasks and notes go to its trash.
     pub delete: u32,
     /// New, changed or deleted on the computer.
@@ -45,6 +49,9 @@ pub struct Changes {
     pub kinds: [Count; KINDS],
     /// Most room that is needed at once on the way.
     pub room: Room,
+    /// And for copies of what is replaced; see
+    /// [`room_for_copy`](hand_pim::store::room_for_copy).
+    pub old: Room,
 }
 
 /// A record on its way.
@@ -127,10 +134,7 @@ pub(crate) enum Reply<'a> {
     },
     /// The same for each that was to be deleted.
     Deleted(Ids<'a>),
-    /// Records that have left the trash for good, to make room.
-    Finished {
-        dropped: u32,
-    },
+    Finished,
     End(Reason),
 }
 
@@ -192,9 +196,10 @@ impl<'a> Request<'a> {
             Request::Propose(c) => {
                 o.byte(4)?;
                 for k in &c.kinds {
-                    [k.put, k.delete, k.get].into_iter().try_for_each(|n| o.uint(n))?;
+                    [k.new, k.changed, k.open, k.delete, k.get].into_iter().try_for_each(|n| o.uint(n))?;
                 }
                 put_room(&mut o, &c.room)?;
+                put_room(&mut o, &c.old)?;
             }
             Request::Put(r) => {
                 o.byte(5)?;
@@ -227,9 +232,10 @@ impl<'a> Request<'a> {
             4 => {
                 let mut c = Changes::default();
                 for k in &mut c.kinds {
-                    *k = Count { put: i.uint()?, delete: i.uint()?, get: i.uint()? };
+                    let mut n = || i.uint();
+                    *k = Count { new: n()?, changed: n()?, open: n()?, delete: n()?, get: n()? };
                 }
-                c.room = get_room(&mut i)?;
+                (c.room, c.old) = (get_room(&mut i)?, get_room(&mut i)?);
                 Request::Propose(c)
             }
             5 => Request::Put(get_record(&mut i)?),
@@ -278,10 +284,7 @@ impl<'a> Reply<'a> {
                 o.byte(9)?;
                 o.bytes(ids.0)?;
             }
-            Reply::Finished { dropped } => {
-                o.byte(10)?;
-                o.uint(*dropped)?;
-            }
+            Reply::Finished => o.byte(10)?,
             Reply::End(why) => o.bytes(&[11, *why as u8])?,
         }
         Ok(o.len())
@@ -299,7 +302,7 @@ impl<'a> Reply<'a> {
             7 => Reply::Full(get_room(&mut i)?),
             8 => Reply::Stored { id: number(&mut i)?, change: number(&mut i)? },
             9 => Reply::Deleted(Ids(i.0)),
-            10 => Reply::Finished { dropped: i.uint()? },
+            10 => Reply::Finished,
             11 => Reply::End(Reason::of(i.byte()?)),
             _ => return None,
         })

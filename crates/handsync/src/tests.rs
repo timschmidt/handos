@@ -790,8 +790,12 @@ fn nothing_is_lost_between_cuts() {
             let [d, f] = g.both_sides();
             assert_eq!(d, f, "{seed} {round}");
             let titles: BTreeSet<String> = d.iter().map(|t| t.1.clone()).collect();
-            // One title in two categories can be a conflict.
-            assert_eq!(d.iter().collect::<BTreeSet<_>>().len(), d.len(), "twice: {seed} {round} {d:?} {}", g.story());
+            // One title in two categories can be a conflict, and an edit
+            // after it may give both the same category.
+            let both = |t: &str| [format!("Both {t}\""), format!("Both Ada {t}\""), format!("Both {t} (")];
+            let split = |t: &Thing| both(&t.1).iter().any(|b| g.log.iter().any(|l| l.contains(b)));
+            let once: Vec<_> = d.iter().filter(|t| !split(t)).collect();
+            assert_eq!(once.iter().collect::<BTreeSet<_>>().len(), once.len(), "twice: {seed} {round} {}", g.story());
             assert!(must.is_subset(&titles), "{seed} {round} {:?} {}", must.difference(&titles), g.story());
         }
     }
@@ -1239,8 +1243,13 @@ fn a_large_store() {
     std::fs::remove_file(p.state_file()).unwrap();
     assert_eq!(timed("all to an empty device", &mut d, &key, &p), 30_000);
     assert_eq!(timed("nothing", &mut d, &key, &p), 0);
-    let class = |r: &BTreeMap<u32, (Class, Vec<u8>)>| r.keys().copied().collect::<Vec<_>>();
-    assert_eq!(class(&records(&mut d)), class(&all));
+    // Under other numbers, which this computer gives.
+    let titles_of = |all: BTreeMap<u32, (Class, Vec<u8>)>| {
+        let mut t: Vec<String> = all.into_values().map(|(c, content)| title(c.kind, &content)).collect();
+        t.sort();
+        t
+    };
+    assert_eq!(titles_of(records(&mut d)), titles_of(all));
 }
 
 /// For a check with other people's libraries: `tools/check.py`.
@@ -1255,4 +1264,317 @@ fn export_for_check() {
     go(&mut b.d, &b.key, &b.p);
     check_edited(&mut b, &ids);
     copy_tree(&b.p.folder, Path::new(&out));
+}
+
+fn ics(entries: &[(&str, &str)]) -> String {
+    let one = |(uid, title): &(&str, &str)| {
+        format!("BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART:20270105T090000\r\nSUMMARY:{title}\r\nEND:VEVENT\r\n")
+    };
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\n{}END:VCALENDAR\r\n",
+        entries.iter().map(one).collect::<String>()
+    )
+}
+
+/// Anybody can write a name like ours into a file. It gives nobody a number:
+/// not the last one of the device, nor one of another computer.
+#[test]
+fn a_name_like_ours_gives_no_number() {
+    let (mut arena, dir) = (small(), Scratch::new("numbers"));
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    let first = add(&mut d, Kind::NOTE, 0, &note("First"));
+    let key = paired(&mut d, &mut Random(3));
+    let p = place(&dir);
+    let names = ["01fffffe@handos", "01ffffff@handos", "01000001@handos", "02ffffff@handos", "ff000001@handos"];
+    let all: Vec<(&str, &str)> = names.iter().map(|n| (*n, &n[..8])).collect();
+    std::fs::write(p.folder.join("Calendar.ics"), ics(&all)).unwrap();
+    assert_eq!(go(&mut d, &key, &p).lines.len(), 6);
+    let events = |d: &mut Device| -> Vec<u32> {
+        records(d).into_iter().filter(|(_, (c, _))| c.kind == Kind::EVENT).map(|(id, _)| id).collect()
+    };
+    let ids = events(&mut d);
+    assert!(ids.len() == 5 && ids.iter().all(|id| (0x0200_0001..0x0200_0100).contains(id)), "{ids:x?}");
+    // The device goes on counting where it was.
+    assert_eq!(add(&mut d, Kind::NOTE, 0, &note("Second")), first + 1);
+    // The names stay as they are in the file, and are found again by them,
+    // also if this computer has forgotten everything.
+    go(&mut d, &key, &p);
+    quiet(&mut d, &key, &p);
+    names.iter().for_each(|n| assert!(file(&p, "Calendar.ics").contains(n)));
+    std::fs::remove_file(p.state_file()).unwrap();
+    assert!(go(&mut d, &key, &p).lines.is_empty());
+    alter(&p, "Calendar.ics", "SUMMARY:01fffffe", "SUMMARY:Changed");
+    assert_eq!(go(&mut d, &key, &p).lines.len(), 1);
+    assert_eq!(events(&mut d), ids);
+    quiet(&mut d, &key, &p);
+}
+
+/// What was changed in the folder while the device was erased is new to it,
+/// under numbers that it takes.
+#[test]
+fn an_erased_device_gets_changed_entries_too() {
+    let (mut arena, dir) = (small(), Scratch::new("erased"));
+    let (mut b, _) = bench(&mut arena, &dir);
+    go(&mut b.d, &b.key, &b.p);
+    alter(&b.p, "Calendar.ics", "SUMMARY:Lunch", "SUMMARY:Sushi");
+    let mut arena = small();
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    let key = paired(&mut d, &mut Random(8));
+    let mut state = State::load(&b.p.state_file()).unwrap();
+    state.paired_anew();
+    state.save(&b.p.state_file()).unwrap();
+    go(&mut d, &key, &b.p);
+    quiet(&mut d, &key, &b.p);
+    let all = titles(&mut d);
+    assert!(all.len() == 14 && all.contains(&"Sushi (2026-12-31)".to_owned()), "{all:?}");
+}
+
+/// A program that writes a file anew drops what it does not know.
+#[test]
+fn a_lost_line_opens_nothing() {
+    let (mut arena, dir) = (small(), Scratch::new("class"));
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    let mut ids = Vec::new();
+    for (kind, c) in [
+        (Kind::EVENT, event("Doctor", 20_820, None)),
+        (Kind::TASK, task("Pills")),
+        (Kind::CONTACT, contact("Secretary")),
+        (Kind::NOTE, note("Diary\nx")),
+    ] {
+        ids.push(run(d.store.add(Class { private: true, ..Class::new(kind) }, &c, &mut d.env)).unwrap());
+    }
+    let key = paired(&mut d, &mut Random(3));
+    let p = place(&dir);
+    go(&mut d, &key, &p);
+    let before = tree(&p.folder);
+    let all = records(&mut d);
+    for f in ["Calendar.ics", "Tasks.ics", "Contacts.vcf"] {
+        alter(&p, f, "CLASS:PRIVATE\r\n", "");
+    }
+    alter(&p, "Notes/Diary.md", "---\nprivate: true\n---\n", "");
+    let r = go(&mut d, &key, &p);
+    assert!(r.lines.len() == 4 && r.lines.iter().all(|l| l.what == What::StaysPrivate), "{:?}", r.lines);
+    assert_eq!((records(&mut d), tree(&p.folder)), (all, before));
+    quiet(&mut d, &key, &p);
+    // Together with a change, the change goes and the entry stays private.
+    alter(&p, "Calendar.ics", "CLASS:PRIVATE\r\n", "");
+    alter(&p, "Calendar.ics", "SUMMARY:Doctor", "SUMMARY:Dentist");
+    go(&mut d, &key, &p);
+    let (class, content) = records(&mut d).remove(&ids[0]).unwrap();
+    assert!(class.private && title(Kind::EVENT, &content).starts_with("Dentist"));
+    assert!(file(&p, "Calendar.ics").contains("CLASS:PRIVATE"));
+    assert_eq!(d.shown.last().unwrap().kinds[usize::from(Kind::EVENT.0)].open, 0);
+    quiet(&mut d, &key, &p);
+    // In so many words, and the owner is told.
+    alter(&p, "Calendar.ics", "CLASS:PRIVATE", "CLASS:PUBLIC");
+    alter(&p, "Notes/Diary.md", "private: true", "private: false");
+    let r = go(&mut d, &key, &p);
+    assert!(r.lines.iter().all(|l| l.what == What::OpenThere), "{:?}", r.lines);
+    let shown = d.shown.last().unwrap().kinds;
+    assert_eq!([Kind::EVENT, Kind::TASK, Kind::NOTE].map(|k| shown[usize::from(k.0)].open), [1, 0, 1]);
+    let open: Vec<bool> = ids.iter().map(|id| !records(&mut d)[id].0.private).collect();
+    assert_eq!(open, [true, false, false, true]);
+    quiet(&mut d, &key, &p);
+}
+
+/// To empty a record is not the same as to make one, and the owner sees which
+/// it is. What was there is in the trash then.
+#[test]
+fn the_owner_sees_what_is_replaced() {
+    let (mut arena, dir) = (small(), Scratch::new("counts"));
+    let (mut b, _) = bench(&mut arena, &dir);
+    go(&mut b.d, &b.key, &b.p);
+    let trash = |d: &Device| (0..).map_while(|i| d.store.nth(i)).filter(|e| e.record && e.deleted).count();
+    let before = trash(&b.d);
+    std::fs::write(b.p.folder.join("Notes/new.md"), "New one").unwrap();
+    alter(&b.p, "Calendar.ics", "SUMMARY:Lunch", "SUMMARY:");
+    alter(&b.p, "Tasks.ics", "SUMMARY:Buy milk", "SUMMARY:-");
+    go(&mut b.d, &b.key, &b.p);
+    let c = *b.d.shown.last().unwrap();
+    let of = |k: Kind| (c.kinds[usize::from(k.0)].new, c.kinds[usize::from(k.0)].changed);
+    assert_eq!([Kind::EVENT, Kind::TASK, Kind::NOTE].map(of), [(0, 1), (0, 1), (1, 0)]);
+    assert!(c.old.bytes > 0 && c.old.records == 2, "{:?}", c.old);
+    assert!(b.d.asked.last().unwrap().1, "there is room for copies");
+    assert_eq!(trash(&b.d), before + 2);
+}
+
+/// When the owner lets private entries go no more, handsync forgets them.
+#[test]
+fn private_texts_do_not_stay_behind() {
+    let (mut arena, dir) = (small(), Scratch::new("forget"));
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    add(&mut d, Kind::NOTE, 0, &note("Open\nx"));
+    let private = Class { private: true, ..Class::new(Kind::NOTE) };
+    let id = run(d.store.add(private, &note("Diary\nXYZZY"), &mut d.env)).unwrap();
+    let key = paired(&mut d, &mut Random(3));
+    let p = place(&dir);
+    let told = |p: &Place| tree(&p.state).into_iter().filter(|(_, t)| t.contains("XYZZY")).map(|f| f.0).collect();
+    go(&mut d, &key, &p);
+    let all: Vec<String> = told(&p);
+    assert!(all.contains(&"state".to_owned()));
+    std::fs::write(p.folder.join("Notes/more.md"), "More").unwrap();
+    go(&mut d, &key, &p);
+
+    d.consent = hand_sync::Consent::WithoutPrivate;
+    let dry = Options { dry: true, delete: false };
+    let r = over(&Cable::new(1 << 16), &mut d, &key, &p, dry, 1).0.unwrap_or_else(|e| panic!("{e}"));
+    assert!(!told(&p).contains(&"state".to_owned()), "at once, whatever comes next");
+    assert_eq!(r.private_backups, 2, "{:?}", tree(&p.state).keys());
+    // A backup made from now on has the folder's file, and says so.
+    std::fs::write(p.folder.join("Notes/again.md"), "Again").unwrap();
+    assert_eq!(go(&mut d, &key, &p).private_backups, 3);
+    assert_eq!(backup::remove_private(&p).unwrap(), 3);
+    assert_eq!(told(&p), Vec::<String>::new());
+    assert_eq!(backup::remove_private(&p).unwrap(), 0);
+    assert_eq!(go(&mut d, &key, &p).private_backups, 0);
+    // The entry is the same one still, and both changes are kept.
+    assert_eq!(file(&p, "Notes/Diary.md"), "---\nprivate: true\n---\nDiary\nXYZZY");
+    d.consent = hand_sync::Consent::WithPrivate;
+    assert!(go(&mut d, &key, &p).lines.is_empty());
+    d.consent = hand_sync::Consent::WithoutPrivate;
+    go(&mut d, &key, &p);
+    alter(&p, "Notes/Diary.md", "XYZZY", "from here");
+    run(d.store.put(id, private, &note("Diary\nfrom there"), &mut d.env)).unwrap();
+    d.consent = hand_sync::Consent::WithPrivate;
+    go(&mut d, &key, &p);
+    let notes = tree(&p.folder).into_values().collect::<String>();
+    assert!(notes.contains("from here") && notes.contains("from there"), "{notes}");
+    quiet(&mut d, &key, &p);
+}
+
+/// A file that others can read is closed before something private gets in.
+#[test]
+fn private_entries_close_a_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let (mut arena, dir) = (small(), Scratch::new("mode"));
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    add(&mut d, Kind::TASK, 0, &task("Open"));
+    let private = Class { private: true, ..Class::new(Kind::EVENT) };
+    run(d.store.add(private, &event("Doctor", 20_820, None), &mut d.env)).unwrap();
+    let key = paired(&mut d, &mut Random(3));
+    let p = place(&dir);
+    for f in ["Calendar.ics", "Tasks.ics"] {
+        std::fs::write(p.folder.join(f), "").unwrap();
+        std::fs::set_permissions(p.folder.join(f), std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    let r = go(&mut d, &key, &p);
+    let mode = |f: &str| std::fs::metadata(p.folder.join(f)).unwrap().permissions().mode() & 0o777;
+    assert_eq!((mode("Calendar.ics"), mode("Tasks.ics")), (0o600, 0o644));
+    assert_eq!(r.closed, [p.folder.join("Calendar.ics")]);
+}
+
+/// Nothing is read through a link and nothing written.
+#[test]
+fn links_are_refused() {
+    use std::os::unix::fs::symlink;
+    let (mut arena, dir) = (small(), Scratch::new("links"));
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    add(&mut d, Kind::NOTE, 0, &note("Mine"));
+    let key = paired(&mut d, &mut Random(3));
+    let p = place(&dir);
+    let other = dir.join("other");
+    std::fs::create_dir_all(other.join("deep")).unwrap();
+    std::fs::write(other.join("secret.md"), "Not for the device").unwrap();
+    std::fs::write(other.join("c.ics"), ics(&[("x", "Not for it")])).unwrap();
+    let mut refused = |p: &Place, link: &Path| {
+        let before = tree(&other);
+        let e = over(&Cable::new(1 << 16), &mut d, &key, p, Options::default(), 1).0.unwrap_err().to_string();
+        assert!(e.contains("is a link") && e.contains(link.to_str().unwrap()), "{e}");
+        assert_eq!((tree(&other), titles(&mut d)), (before, vec!["Mine".to_owned()]));
+        std::fs::remove_file(link).unwrap();
+    };
+    for (link, to) in [("Notes", ""), ("Calendar.ics", "c.ics"), ("Contacts.vcf", "nothing")] {
+        symlink(other.join(to), p.folder.join(link)).unwrap();
+        refused(&p, &p.folder.join(link));
+    }
+    std::fs::create_dir(p.folder.join("Notes")).unwrap();
+    for (link, to) in [("Notes/deep", "deep"), ("Notes/a.md", "secret.md")] {
+        symlink(other.join(to), p.folder.join(link)).unwrap();
+        refused(&p, &p.folder.join(link));
+    }
+    let whole = Place { folder: dir.join("whole"), state: p.state.clone() };
+    symlink(&other, &whole.folder).unwrap();
+    refused(&whole, &whole.folder);
+    // One that appears between reading and writing.
+    symlink(&other, p.folder.join("Notes/x")).unwrap();
+    assert!(disk::within(&p.folder, "Notes/x/new.md").is_err());
+    symlink(other.join("secret.md"), p.folder.join("Notes/y.md")).unwrap();
+    assert!(disk::replace(&p.folder.join("Notes/y.md"), b"x", false).is_err());
+    assert_eq!(tree(&other)["secret.md"], "Not for the device");
+}
+
+/// Names of entries with everything in them, from the device into the file
+/// and back, also of one that the device cannot read.
+#[test]
+fn names_stay_names() {
+    let (mut arena, dir) = (small(), Scratch::new("names"));
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    for uid in ["x\r\nEND:VCARD\r\nBEGIN:VCARD\r\nFN:Evil", "a\u{0}b", " outside ", "a,b;c\\d\"e", "\u{85}"] {
+        let c = Contact { family: uid.trim(), uid, ..Contact::default() };
+        add(&mut d, Kind::CONTACT, 0, &encoded(|b| c.encode(b).unwrap().len()));
+    }
+    let key = paired(&mut d, &mut Random(3));
+    let p = place(&dir);
+    go(&mut d, &key, &p);
+    let count = |w: &str| file(&p, "Contacts.vcf").lines().filter(|l| *l == w).count();
+    assert_eq!((count("BEGIN:VCARD"), count("END:VCARD"), count("FN:Evil")), (5, 5, 0));
+    quiet(&mut d, &key, &p);
+    let all = records(&mut d);
+    std::fs::remove_file(p.state_file()).unwrap();
+    assert!(go(&mut d, &key, &p).lines.is_empty());
+
+    let cal = ics(&[("a\\,b\\;c\\\\d", "Fine")]);
+    std::fs::write(p.folder.join("Calendar.ics"), cal).unwrap();
+    go(&mut d, &key, &p);
+    assert_eq!(records(&mut d).len(), all.len() + 1);
+    // Not readable any more is not deleted.
+    alter(&p, "Calendar.ics", "DTSTART:20270105T090000", "DTSTART:nonsense");
+    let r = go(&mut d, &key, &p);
+    assert!(matches!(r.lines[..], [crate::plan::Line { what: What::Held(_), .. }]), "{:?}", r.lines);
+    assert_eq!(records(&mut d).len(), all.len() + 1);
+}
+
+/// A backup with numbers that nobody gives, and one with something that the
+/// device hides now.
+#[test]
+fn a_backup_with_odd_numbers() {
+    let (mut arena, dir) = (small(), Scratch::new("odd"));
+    let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+    let id = add(&mut d, Kind::NOTE, 0, &note("Was open"));
+    let key = paired(&mut d, &mut Random(3));
+    let p = place(&dir);
+    let class = Class::new(Kind::NOTE);
+    let rec = |id, text: &str| crate::convert::Rec { id, class, change: 0, modified: 9, content: note(text) };
+    let kept = Backup {
+        here: hand_pim::zone::ZoneRule::UTC,
+        left_out: false,
+        records: vec![rec(id, "Was open"), rec(0x01ff_fffe, "Odd"), rec(0x0300_0001, "Fine")],
+    };
+    let secret = Class { private: true, ..class };
+    run(d.store.put(id, secret, &note("Now private"), &mut d.env)).unwrap();
+    d.consent = hand_sync::Consent::WithoutPrivate;
+    let cable = Cable::new(1 << 16);
+    let (us, them) = cable.ends();
+    let ours = async {
+        let mut m = Box::new(Memory::NEW);
+        let (c, started) = Client::open(us, &key, &me(), true, &[7; 32], &mut m).await?;
+        backup::restore(c, started, &p, &kept, false, NOW).await
+    };
+    let r = both(&cable, ours, serve(them, &mut d, &mut Box::new(Memory::NEW))).0.unwrap_or_else(|e| panic!("{e}"));
+    let held = |t: &str| r.lines.iter().any(|l| matches!(l.what, What::Held(_)) && l.title == t);
+    assert!(held("Odd") && held("Was open"), "{:?}", r.lines);
+    assert_eq!(records(&mut d)[&id], (secret, note("Now private")));
+    assert!(!records(&mut d).contains_key(&0x01ff_fffe));
+    assert_eq!(add(&mut d, Kind::NOTE, 0, &note("Next")), id + 1);
+}
+
+/// Something that goes on talking for ever.
+#[test]
+fn a_connection_has_an_end() {
+    let (ours, theirs) = serial2::SerialPort::pair().unwrap();
+    let mut port = Port::quiet(ours).unwrap().ends_after(std::time::Duration::ZERO);
+    theirs.write_all(b"still here").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    let r = embassy_futures::block_on(embedded_io_async::Read::read(&mut port, &mut [0; 4]));
+    assert_eq!(r, Err(embedded_io_async::ErrorKind::TimedOut));
 }

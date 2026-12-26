@@ -32,7 +32,8 @@ fn generator(code: &[u8], channel: &[u8], run: &[u8; RUN]) -> RistrettoPoint {
     let mut h = Sha512::new();
     let zeros = (BLOCK - 1).saturating_sub(1 + code.len() + 1 + NAME.len());
     add(&mut h, &[NAME, code, &[0; BLOCK][..zeros], channel, run]);
-    let wide: Zeroizing<[u8; 64]> = Zeroizing::new(h.finalize().into());
+    let mut wide = Zeroizing::new([0; 64]);
+    h.finalize_into((&mut *wide).into());
     RistrettoPoint::from_uniform_bytes(&wide)
 }
 
@@ -64,7 +65,7 @@ impl Half {
     }
 
     fn shared(&self, theirs: &[u8; POINT]) -> Option<Zeroizing<[u8; POINT]>> {
-        let p = CompressedRistretto(*theirs).decompress()? * self.secret;
+        let p = Zeroizing::new(CompressedRistretto(*theirs).decompress()? * self.secret);
         (!p.is_identity()).then(|| Zeroizing::new(p.compress().to_bytes()))
     }
 
@@ -83,7 +84,9 @@ fn key(run: &[u8; RUN], k: &[u8; POINT], a: [&[u8]; 2], b: [&[u8]; 2]) -> Zeroiz
     add(&mut h, &[b"CPaceRistretto255_ISK", run, k]);
     add(&mut h, &a);
     add(&mut h, &b);
-    Zeroizing::new(h.finalize().into())
+    let mut out = Zeroizing::new([0; 64]);
+    h.finalize_into((&mut *out).into());
+    out
 }
 
 #[cfg(test)]

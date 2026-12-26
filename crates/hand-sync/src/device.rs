@@ -14,7 +14,7 @@ use embassy_futures::select::{Either, select};
 use embedded_io_async::{Read, Write};
 use embedded_storage_async::nor_flash::NorFlash;
 use hand_pim::record::{Contact, Event, Kind, Note, Task as ToDo};
-use hand_pim::store::{self, Class, Env, Room, Store, is_category};
+use hand_pim::store::{self, Class, Env, FIRST_ID, LAST_IN_RANGE, Room, Store, is_category};
 use hand_pim::sync::{Digest, travels};
 use hand_pim::wire::Out;
 use hand_pim::zone::ZoneRule;
@@ -26,6 +26,13 @@ const LINES: usize = 32;
 pub(crate) const ASKED: usize = 64;
 /// Deleted at once.
 pub(crate) const DELETED: usize = 64;
+/// What one session may ask for. A computer that behaves lists once and asks
+/// once, and there are not more records than the store can count.
+const LISTS: u32 = 4;
+const QUESTIONS: u32 = 8;
+const RECORDS: u32 = 1 << 17;
+/// So many seconds: the owner's yes is not for ever.
+const LONGEST: u32 = 60 * 60;
 /// Longest name of a category.
 const CATEGORY_NAME: usize = 100;
 
@@ -50,22 +57,41 @@ pub trait Host {
     /// The owner's time zone.
     fn zone(&mut self) -> ZoneRule;
 
-    /// The page that shows a code, while it is open.
+    /// Seconds since any moment, such as the start; must never go back. A
+    /// session ends after an hour.
+    fn uptime(&mut self) -> u32;
+
+    /// The page that shows a code, while it is open. After a session that
+    /// ended with [`Reason::WrongCode`], advise the owner to close it: see
+    /// the head of this crate.
     fn pairing(&mut self) -> Option<&mut Pairing>;
 
     /// Ask the owner whether this computer may read the records now, and
     /// whether the private ones too. If the owner has opened the page for it,
-    /// that is an answer already. The name comes from the computer.
+    /// that is an answer already. The name is the one from the pairing.
     async fn connect(&mut self, who: &Partner, restore: bool) -> Consent;
 
     /// Show what is about to change and ask. Returns the kinds agreed to, bit
     /// `i` for `changes.kinds[i]`; 0 for none. The names of categories (bit 0)
     /// go along with the others.
-    async fn agree(&mut self, who: &Partner, changes: &Changes, restore: bool) -> u8;
+    async fn agree(&mut self, who: &Partner, what: &Question<'_>) -> u8;
 
     /// Returns when the other side has kept the session waiting too long; 60
     /// seconds are good.
     async fn patience(&mut self);
+}
+
+/// What the owner is asked before anything is changed. New, changed, made
+/// public and deleted must all be on the screen, each by itself: a computer in
+/// the wrong hands could empty every record and call it changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Question<'a> {
+    pub changes: &'a Changes,
+    /// A backup is put back.
+    pub restore: bool,
+    /// What is replaced goes to the trash. `false`: there is no room for
+    /// that, and the old versions are lost; say so if anything is changed.
+    pub keeps_old: bool,
 }
 
 /// The owner's answer to [`Host::connect`].
@@ -87,16 +113,26 @@ pub enum Done {
     Looked,
     Synced {
         written: u32,
+        /// Names of categories too.
         deleted: u32,
-        /// Records that have left the trash for good to make room.
-        dropped: u32,
     },
+}
+
+/// Clears the buffer whatever becomes of the session, also when it is dropped.
+struct Clean<'m>(&'m mut Memory);
+
+impl Drop for Clean<'_> {
+    fn drop(&mut self) {
+        self.0.wipe();
+    }
 }
 
 /// Serve one computer. Returns when it is done or something has gone wrong;
 /// call it again for the next one. It may be dropped at any time, which is
 /// the same as pulling the cable.
 pub async fn serve<S: Read + Write, H: Host>(stream: S, host: &mut H, memory: &mut Memory) -> Result<Done, Error> {
+    let clean = Clean(memory);
+    let memory = &mut *clean.0;
     let mut link = Link::new(stream);
     let end = talk(&mut link, host, memory).await;
     if let Err(Error::Ended(why)) = end {
@@ -111,7 +147,6 @@ pub async fn serve<S: Read + Write, H: Host>(stream: S, host: &mut H, memory: &m
         };
         _ = within(host, tell).await;
     }
-    memory.wipe();
     end
 }
 
@@ -122,23 +157,31 @@ async fn within<T>(host: &mut impl Host, f: impl Future<Output = Result<T, Error
     }
 }
 
-async fn job(host: &mut impl Host, memory: &mut Memory, task: Task<'_>, private: bool) -> Result<Outcome, Error> {
-    let mut job = Job { task, memory, private, done: None };
-    host.run(&mut job).await;
-    match job.done {
-        None => Err(Error::Ended(Reason::Busy)),
-        Some(Ok(o)) => Ok(o),
-        Some(Err(store::Error::Locked)) => Err(Error::Ended(Reason::Locked)),
-        Some(Err(store::Error::Malformed)) => Err(Error::Ended(Reason::NotAllowed)),
-        Some(Err(store::Error::Full(_))) => Err(Error::Ended(Reason::Full)),
-        Some(Err(_)) => Err(Error::Ended(Reason::Store)),
-    }
+/// Do a job for somebody who is no partner yet, or for the session itself.
+async fn job(host: &mut impl Host, memory: &mut Memory, task: Task<'_>) -> Result<Outcome, Error> {
+    job_for(host, memory, task, None).await
 }
 
-fn random<const N: usize>(host: &mut impl Host) -> Zeroizing<[u8; N]> {
-    let mut b = Zeroizing::new([0; N]);
-    host.random(&mut *b);
-    b
+async fn job_for(
+    host: &mut impl Host,
+    memory: &mut Memory,
+    task: Task<'_>,
+    rights: Option<&mut Rights>,
+) -> Result<Outcome, Error> {
+    let mut job = Job { task, memory, rights, done: None };
+    host.run(&mut job).await;
+    job.done.unwrap_or(Err(Reason::Busy)).map_err(Error::Ended)
+}
+
+impl From<store::Error> for Reason {
+    fn from(e: store::Error) -> Self {
+        match e {
+            store::Error::Locked => Reason::Locked,
+            store::Error::Malformed => Reason::NotAllowed,
+            store::Error::Full(_) => Reason::Full,
+            _ => Reason::Store,
+        }
+    }
 }
 
 async fn talk<S: Read + Write, H: Host>(link: &mut Link<S>, host: &mut H, memory: &mut Memory) -> Result<Done, Error> {
@@ -149,7 +192,7 @@ async fn talk<S: Read + Write, H: Host>(link: &mut Link<S>, host: &mut H, memory
         return Err(Error::Ended(Reason::Version));
     }
     let mut partners = Partners::default();
-    job(host, memory, Task::Load(&mut partners), false).await?;
+    job(host, memory, Task::Load(&mut partners)).await?;
     let mut new = None;
     if frame == Frame::Pair {
         new = Some(exchange(link, host, &body).await?);
@@ -160,7 +203,8 @@ async fn talk<S: Read + Write, H: Host>(link: &mut Link<S>, host: &mut H, memory
         return Err(Error::Broken);
     }
     let first: [u8; HELLO] = core::array::from_fn(|i| body[1 + i]);
-    let secret = random(host);
+    let mut secret = Zeroizing::new([0; 32]);
+    host.random(&mut *secret);
     let try_key = |key: &Key| noise::answer(key, VERSION_NAME, &first, &secret);
     let (who, (back, send, receive)) = match &new {
         Some(key) => (None, try_key(key).ok_or(Error::Ended(Reason::WrongCode))?),
@@ -169,6 +213,7 @@ async fn talk<S: Read + Write, H: Host>(link: &mut Link<S>, host: &mut H, memory
             .find_map(|p| Some((Some(p.clone()), try_key(p.key())?)))
             .ok_or(Error::Ended(Reason::Unknown))?,
     };
+    drop((partners, secret));
     within(host, link.plain(Frame::Answer, &back)).await?;
     link.encrypt(send, receive);
 
@@ -176,25 +221,24 @@ async fn talk<S: Read + Write, H: Host>(link: &mut Link<S>, host: &mut H, memory
     let len = within(host, link.receive(memory)).await?;
     let start = Request::read(&memory.text()[..len]).ok_or(Error::Broken)?;
     let Request::Start { want, computer, replica, name } = start else { return Err(Error::Broken) };
-    let mut who = match (new, who, want) {
+    let who = match (new, who, want) {
         (Some(key), _, Want::Pair) => {
-            let new = Partner::new(computer, key, name);
-            job(host, memory, Task::Add(&mut partners, new, replica), false).await?;
-            let me = partners.iter().find(|p| p.computer == computer).cloned();
+            let mut me = Some(Partner::new(computer, key, name));
+            job(host, memory, Task::Add(&mut me, replica)).await?;
             let me = me.ok_or(Error::Ended(Reason::TooMany))?;
             answer(link, host, memory, |z| Reply::Started(Started { private: false, replica: me.replica, zone: z }))
                 .await?;
-            return Ok(Done::Paired(name));
+            return Ok(Done::Paired(me.name));
         }
         (None, Some(who), Want::Sync | Want::Restore | Want::Unpair) if who.computer == computer => who,
         _ => return Err(Error::Broken),
     };
     if want == Want::Unpair {
-        job(host, memory, Task::Remove(who.computer), false).await?;
-        answer(link, host, memory, |_| Reply::Finished { dropped: 0 }).await?;
+        job(host, memory, Task::Remove(who.computer)).await?;
+        answer(link, host, memory, |_| Reply::Finished).await?;
         return Ok(Done::Unpaired(who.name));
     }
-    who.name = name;
+    // What it calls itself now does not count: it could take another's name.
     let restore = want == Want::Restore;
     let consent = match select(host.connect(&who, restore), link.interrupted()).await {
         Either::First(c) => c,
@@ -206,9 +250,19 @@ async fn talk<S: Read + Write, H: Host>(link: &mut Link<S>, host: &mut H, memory
     let private = consent == Consent::WithPrivate;
     let replica = who.replica;
     answer(link, host, memory, |zone| Reply::Started(Started { private, replica, zone })).await?;
-    Session { link, host, memory, who, private, restore, allowed: [Count::default(); KINDS], written: 0, deleted: 0 }
-        .serve()
-        .await
+    let begun = host.uptime();
+    let rights = Rights {
+        who,
+        checked: None,
+        private,
+        restore,
+        hides: true,
+        keeps_old: false,
+        allowed: [Count::default(); KINDS],
+        written: 0,
+        deleted: 0,
+    };
+    Session { link, host, memory, rights, begun, lists: 0, questions: 0, records: 0 }.serve().await
 }
 
 /// A message of the handshake, out of the buffer that is needed again.
@@ -227,7 +281,9 @@ async fn exchange<S: Read + Write>(
 ) -> Result<Key, Error> {
     let run: [u8; RUN] = core::array::from_fn(|i| body[1 + i]);
     let theirs: [u8; POINT] = core::array::from_fn(|i| body[1 + RUN + i]);
-    let (secret, fresh) = (random(host), random::<8>(host));
+    let (mut secret, mut fresh) = (Zeroizing::new([0; 64]), Zeroizing::new([0; 8]));
+    host.random(&mut *secret);
+    host.random(&mut *fresh);
     let page = host.pairing().ok_or(Error::Ended(Reason::NotPairing))?;
     let code = page.take(|b| b.copy_from_slice(&fresh[..b.len()])).ok_or(Error::Ended(Reason::NotPairing))?;
     let ours = half(&*code, &run, &secret);
@@ -246,17 +302,31 @@ async fn answer<'a, S: Read + Write>(
     within(host, link.send(memory, len)).await
 }
 
-struct Session<'a, S, H> {
-    link: &'a mut Link<S>,
-    host: &'a mut H,
-    memory: &'a mut Memory,
+/// What a partner may do in this session, and what it has done.
+struct Rights {
     who: Partner,
+    /// The state of the store's own records when `who` was last found there.
+    checked: Option<u32>,
     private: bool,
     restore: bool,
+    /// Something private is there that it does not see.
+    hides: bool,
+    keeps_old: bool,
     /// What is left of what the owner has agreed to.
     allowed: [Count; KINDS],
     written: u32,
     deleted: u32,
+}
+
+struct Session<'a, S, H> {
+    link: &'a mut Link<S>,
+    host: &'a mut H,
+    memory: &'a mut Memory,
+    rights: Rights,
+    begun: u32,
+    lists: u32,
+    questions: u32,
+    records: u32,
 }
 
 impl<S: Read + Write, H: Host> Session<'_, S, H> {
@@ -264,6 +334,16 @@ impl<S: Read + Write, H: Host> Session<'_, S, H> {
         loop {
             let len = within(self.host, self.link.receive(self.memory)).await?;
             let request = Request::read(&self.memory.text()[..len]).ok_or(Error::Broken)?;
+            let (count, by, most) = match request {
+                Request::List => (&mut self.lists, 1, LISTS),
+                Request::Propose(_) => (&mut self.questions, 1, QUESTIONS),
+                Request::Get(ids) | Request::Delete(ids) => (&mut self.records, ids.iter().count().max(1), RECORDS),
+                _ => (&mut self.records, 1, RECORDS),
+            };
+            *count = count.saturating_add(by as u32);
+            if *count > most {
+                return Err(Error::Ended(Reason::TooLong));
+            }
             match request {
                 Request::List => self.list().await?,
                 Request::Get(ids) => {
@@ -274,60 +354,56 @@ impl<S: Read + Write, H: Host> Session<'_, S, H> {
                         self.job(Task::Get(id)).await?;
                     }
                 }
-                Request::Propose(changes) => {
-                    if self.job(Task::Room(changes.room)).await?.stop {
-                        continue;
-                    }
-                    let ask = self.host.agree(&self.who, &changes, self.restore);
-                    let mut kinds = match select(ask, self.link.interrupted()).await {
-                        Either::First(k) => k & 0x1f,
-                        Either::Second(e) => return Err(e),
-                    };
-                    if kinds & !1 == 0 {
-                        return Err(Error::Ended(Reason::Refused));
-                    }
-                    kinds |= 1;
-                    for (i, (to, k)) in self.allowed.iter_mut().zip(changes.kinds).enumerate() {
-                        *to = if kinds & 1 << i != 0 { k } else { Count::default() };
-                    }
-                    answer(self.link, self.host, self.memory, |_| Reply::Agreed(kinds)).await?;
-                }
-                Request::Put(_) => {
-                    let allowed = self.allowed;
-                    let kind = self.job(Task::Put(len, &allowed)).await?.count;
-                    if let Some(c) = self.allowed.get_mut(kind as usize) {
-                        c.put = c.put.saturating_sub(1);
-                        self.written += 1;
-                    }
-                }
+                Request::Propose(changes) => self.propose(changes).await?,
+                Request::Put(_) => self.job(Task::Put(len)).await?,
                 Request::Delete(ids) => {
                     let mut asked = [0; 8 * DELETED];
                     let n = ids.0.len();
                     asked.get_mut(..n).ok_or(Error::Broken)?.copy_from_slice(ids.0);
-                    let mut allowed = self.allowed;
-                    self.deleted += self.job(Task::Delete(&asked[..n], &mut allowed)).await?.count;
-                    self.allowed = allowed;
+                    self.job(Task::Delete(&asked[..n])).await?;
                 }
                 Request::Finish { seen } => {
-                    let end = Task::Finish { who: &self.who, seen };
-                    let dropped = job(self.host, self.memory, end, self.private).await?.count;
-                    answer(self.link, self.host, self.memory, |_| Reply::Finished { dropped }).await?;
-                    let (written, deleted) = (self.written, self.deleted);
-                    let nothing = written + deleted + seen == 0;
-                    return Ok(if nothing { Done::Looked } else { Done::Synced { written, deleted, dropped } });
+                    self.job(Task::Finish(seen)).await?;
+                    let Rights { written, deleted, .. } = self.rights;
+                    let nothing = written == 0 && deleted == 0 && seen == 0;
+                    return Ok(if nothing { Done::Looked } else { Done::Synced { written, deleted } });
                 }
                 Request::Start { .. } => return Err(Error::Broken),
             }
         }
     }
 
-    /// Do a job and send what it has written.
-    async fn job(&mut self, task: Task<'_>) -> Result<Outcome, Error> {
-        let done = job(self.host, self.memory, task, self.private).await?;
-        if done.len > 0 {
-            within(self.host, self.link.send(self.memory, done.len)).await?;
+    async fn propose(&mut self, changes: Changes) -> Result<(), Error> {
+        // Whatever was agreed to before is over.
+        self.rights.allowed = [Count::default(); KINDS];
+        let room = job_for(self.host, self.memory, Task::Room(changes.room, changes.old), Some(&mut self.rights));
+        let room = room.await?;
+        if room.stop {
+            return within(self.host, self.link.send(self.memory, room.len)).await;
         }
-        Ok(done)
+        let what = Question { changes: &changes, restore: self.rights.restore, keeps_old: self.rights.keeps_old };
+        let ask = self.host.agree(&self.rights.who, &what);
+        let mut kinds = match select(ask, self.link.interrupted()).await {
+            Either::First(k) => k & 0x1f,
+            Either::Second(e) => return Err(e),
+        };
+        if kinds & !1 == 0 {
+            return Err(Error::Ended(Reason::Refused));
+        }
+        kinds |= 1;
+        for (i, (to, k)) in self.rights.allowed.iter_mut().zip(changes.kinds).enumerate() {
+            *to = if kinds & 1 << i != 0 { k } else { Count::default() };
+        }
+        answer(self.link, self.host, self.memory, |_| Reply::Agreed(kinds)).await
+    }
+
+    /// Do a job and send what it has written.
+    async fn job(&mut self, task: Task<'_>) -> Result<(), Error> {
+        if self.host.uptime().wrapping_sub(self.begun) > LONGEST {
+            return Err(Error::Ended(Reason::TooLong));
+        }
+        let done = job_for(self.host, self.memory, task, Some(&mut self.rights)).await?;
+        within(self.host, self.link.send(self.memory, done.len)).await
     }
 
     async fn list(&mut self) -> Result<(), Error> {
@@ -351,18 +427,18 @@ struct Listing {
 
 enum Task<'a> {
     Load(&'a mut Partners),
-    Add(&'a mut Partners, Partner, u8),
+    /// Leaves nothing there if there are too many.
+    Add(&'a mut Option<Partner>, u8),
     Remove([u8; crate::message::COMPUTER]),
     List(&'a mut Listing),
     Get(u32),
-    Room(Room),
+    /// For what comes, and for copies of what it replaces.
+    Room(Room, Room),
     /// The request lies in the buffer and is so long.
-    Put(usize, &'a [Count; KINDS]),
-    Delete(&'a [u8], &'a mut [Count; KINDS]),
-    Finish {
-        who: &'a Partner,
-        seen: u32,
-    },
+    Put(usize),
+    Delete(&'a [u8]),
+    /// Seen up to here.
+    Finish(u32),
 }
 
 /// What a job has done.
@@ -370,7 +446,7 @@ enum Task<'a> {
 struct Outcome {
     /// Length of the answer in the buffer.
     len: usize,
-    count: u32,
+    /// It is a refusal.
     stop: bool,
 }
 
@@ -378,8 +454,9 @@ struct Outcome {
 pub struct Job<'a> {
     task: Task<'a>,
     memory: &'a mut Memory,
-    private: bool,
-    done: Option<Result<Outcome, store::Error>>,
+    /// Those of the partner that it is done for.
+    rights: Option<&'a mut Rights>,
+    done: Option<Result<Outcome, Reason>>,
 }
 
 /// Gives a record the time of its last change, unless that is in the future.
@@ -396,87 +473,64 @@ impl<E: Env> Env for Dated<'_, E> {
     }
 }
 
-fn place(kind: Kind) -> usize {
-    usize::from(kind.0)
-}
-
 /// What is there now under an id.
+#[derive(Default)]
 struct Present {
     change: u32,
     alive: bool,
+    private: bool,
     kind: Option<Kind>,
+    /// Private, and not to be shown. All else here is as if there were
+    /// nothing, and so must be every answer.
+    hidden: bool,
 }
 
 impl Job<'_> {
     /// Do it. Uses the store for a few milliseconds.
     pub async fn run<F: NorFlash, E: Env>(&mut self, store: &mut Store<'_, F>, env: &mut E) {
-        self.done = Some(if store.is_locked() { Err(store::Error::Locked) } else { self.go(store, env).await });
+        self.done = Some(if store.is_locked() { Err(Reason::Locked) } else { self.go(store, env).await });
     }
 
-    fn reply(&mut self, reply: Reply) -> Result<Outcome, store::Error> {
-        let len = reply.write(self.memory.text()).map_err(|_| store::Error::TooLong)?;
-        Ok(Outcome { len, ..Outcome::default() })
-    }
-
-    async fn go<F: NorFlash, E: Env>(
-        &mut self,
-        store: &mut Store<'_, F>,
-        env: &mut E,
-    ) -> Result<Outcome, store::Error> {
-        let private = self.private;
-        match &mut self.task {
-            Task::Load(to) => {
-                **to = Partners::load(store).await?;
-                Ok(Outcome::default())
-            }
-            Task::Add(all, new, wished) => {
-                if all.add(new.clone(), *wished, store).is_some() {
-                    all.save(store, env).await?;
-                }
-                Ok(Outcome::default())
-            }
-            Task::Remove(computer) => {
-                Partners::remove(store, computer, env).await?;
-                Ok(Outcome::default())
-            }
-            Task::List(state) => list(store, state, private, self.memory).await,
-            Task::Get(id) => {
-                let id = *id;
-                let there = present(store, id, private).await?;
-                // The text goes behind the head of the answer: what comes
-                // before it is as long for any record.
-                const BEFORE: usize = 1 + 12 + 3;
-                if there.alive && there.kind.is_some_and(|k| travels(id, k)) {
-                    match store.read(id, &mut self.memory.text()[BEFORE..]).await {
-                        Ok((m, content)) => {
-                            let (len, class) =
-                                (content.len(), Class { kind: m.kind, category: m.category, private: m.private });
-                            let head = Record { id, change: m.change, modified: m.modified, class, content: &[] };
-                            let out = self.reply(Reply::Record(head))?;
-                            return Ok(Outcome { len: out.len + len, ..out });
-                        }
-                        Err(e @ store::Error::Flash(_)) => return Err(e),
-                        Err(_) => {}
+    async fn go<F: NorFlash, E: Env>(&mut self, store: &mut Store<'_, F>, env: &mut E) -> Result<Outcome, Reason> {
+        let memory = &mut *self.memory;
+        let Some(rights) = &mut self.rights else {
+            match &mut self.task {
+                Task::Load(to) => **to = Partners::load(store).await?,
+                Task::Add(new, wished) => {
+                    // As they are now: the owner may have removed one meanwhile.
+                    let mut all = Partners::load(store).await?;
+                    **new = new.take().and_then(|n| all.add(n, *wished, store));
+                    if new.is_some() {
+                        all.save(store, env).await?;
                     }
                 }
-                self.reply(Reply::Gone(id))
+                Task::Remove(computer) => _ = Partners::remove(store, computer, env).await?,
+                _ => return Err(Reason::NotAllowed),
             }
-            Task::Room(room) => match store.fits(*room) {
-                Err(store::Error::Full(missing)) => Ok(Outcome { stop: true, ..self.reply(Reply::Full(missing))? }),
-                r => r.map(|()| Outcome::default()),
-            },
-            Task::Put(len, allowed) => {
-                let (len, allowed) = (*len, **allowed);
-                self.put(store, env, len, &allowed).await
+            return Ok(Outcome::default());
+        };
+        rights.check(store).await?;
+        match &mut self.task {
+            Task::List(state) => list(store, state, rights.private, memory).await,
+            Task::Get(id) => get(store, *id, rights.private, memory).await,
+            Task::Room(room, old) => {
+                let hidden = |e: store::Listed| e.record && e.private && travels(e.id, e.kind);
+                rights.hides = !rights.private && (0..).map_while(|i| store.nth(i)).any(hidden);
+                rights.keeps_old = store.fits(room.and(*old)).is_ok();
+                match store.fits(*room) {
+                    Err(store::Error::Full(missing)) => {
+                        Ok(Outcome { stop: true, ..reply(memory, &Reply::Full(missing))? })
+                    }
+                    r => Ok(r.map(|()| Outcome::default())?),
+                }
             }
-            Task::Delete(ids, allowed) => delete(store, env, ids, allowed, private, self.memory).await,
-            Task::Finish { who, seen } => {
+            Task::Put(len) => put(store, env, *len, rights, memory).await,
+            Task::Delete(ids) => delete(store, env, ids, rights, memory).await,
+            Task::Finish(seen) => {
                 let mut all = Partners::load(store).await?;
-                // The owner may have removed it a moment ago.
-                if let Some(p) = all.0.iter_mut().flatten().find(|p| p.computer == who.computer)
+                if let Some(p) = all.0.iter_mut().flatten().find(|p| p.computer == rights.who.computer)
                     && *seen != 0
                 {
-                    p.name = who.name;
                     p.seen = p.seen.max((*seen).min(store.change()));
                     p.last = env.now();
                     all.save(store, env).await?;
@@ -485,46 +539,117 @@ impl Job<'_> {
                 if everybody > store.purged() {
                     store.purge(everybody).await?;
                 }
-                Ok(Outcome { count: store.dropped(), ..Outcome::default() })
+                reply(memory, &Reply::Finished)
             }
+            _ => Err(Reason::NotAllowed),
         }
+    }
+}
+
+impl Rights {
+    /// Whether it is still a partner: the owner may have removed it a moment
+    /// ago, on the device.
+    async fn check<F: NorFlash>(&mut self, store: &mut Store<'_, F>) -> Result<(), Reason> {
+        let now = Some(store.epoch_of(Kind::SYSTEM));
+        if self.checked != now {
+            let all = Partners::load(store).await?;
+            let same = |p: &Partner| p.computer == self.who.computer && p.key() == self.who.key();
+            if !all.iter().any(same) {
+                return Err(Reason::Unknown);
+            }
+            self.checked = now;
+        }
+        Ok(())
     }
 
-    async fn put<F: NorFlash, E: Env>(
-        &mut self,
-        store: &mut Store<'_, F>,
-        env: &mut E,
-        len: usize,
-        allowed: &[Count; KINDS],
-    ) -> Result<Outcome, store::Error> {
-        let Some(Request::Put(r)) = Request::read(&self.memory.text()[..len]) else {
-            return Err(store::Error::Malformed);
-        };
-        let name = r.class.kind == Kind::SYSTEM;
-        let fine = travels(r.id, r.class.kind)
-            && !(name && r.class.private)
-            && allowed[place(r.class.kind)].put > 0
-            && readable(r.class, r.content);
-        if !fine {
-            return Err(store::Error::Malformed);
-        }
-        let (id, over, class) = (r.id, r.change, r.class);
-        let there = present(store, id, self.private).await?;
-        let new = if there.change == over && there.kind.is_none_or(|k| k == class.kind) {
-            store.put(id, class, r.content, &mut Dated(env, r.modified)).await?;
-            store.meta(id).await?.change
-        } else if there.alive
-            && there.kind == Some(class.kind)
-            && store.digest(id).await? == Digest::of(class, r.content)
-        {
-            // Sent before, only the answer was lost.
-            there.change
-        } else {
-            0
-        };
-        let out = self.reply(Reply::Stored { id, change: new })?;
-        Ok(Outcome { count: place(class.kind) as u32, ..out })
+    /// Whether a record may be made under this number. The rule asks only for
+    /// the number: the answer for one that is hidden is the same.
+    fn may_make(&self, id: u32) -> bool {
+        let last = id % FIRST_ID >= LAST_IN_RANGE;
+        is_category(id) || (id >= FIRST_ID && !last && (self.restore || id >> 24 == u32::from(self.who.replica)))
     }
+}
+
+fn reply(memory: &mut Memory, reply: &Reply) -> Result<Outcome, Reason> {
+    let len = reply.write(memory.text()).map_err(|_| Reason::Store)?;
+    Ok(Outcome { len, stop: false })
+}
+
+async fn get<F: NorFlash>(
+    store: &mut Store<'_, F>,
+    id: u32,
+    private: bool,
+    memory: &mut Memory,
+) -> Result<Outcome, Reason> {
+    let there = present(store, id, private).await?;
+    // The text goes behind the head of the answer: what comes before it is as
+    // long for any record.
+    const BEFORE: usize = 1 + 12 + 3;
+    if there.alive && there.kind.is_some_and(|k| travels(id, k)) {
+        // Also if it is not sent in the end.
+        memory.uses_all();
+        match store.read(id, &mut memory.text()[BEFORE..]).await {
+            Ok((m, content)) => {
+                let (len, class) = (content.len(), Class { kind: m.kind, category: m.category, private: m.private });
+                let head = Record { id, change: m.change, modified: m.modified, class, content: &[] };
+                let out = reply(memory, &Reply::Record(head))?;
+                return Ok(Outcome { len: out.len + len, ..out });
+            }
+            Err(e @ store::Error::Flash(_)) => return Err(e.into()),
+            Err(_) => {}
+        }
+    }
+    reply(memory, &Reply::Gone(id))
+}
+
+async fn put<F: NorFlash, E: Env>(
+    store: &mut Store<'_, F>,
+    env: &mut E,
+    len: usize,
+    rights: &mut Rights,
+    memory: &mut Memory,
+) -> Result<Outcome, Reason> {
+    let Some(Request::Put(r)) = Request::read(&memory.text()[..len]) else { return Err(Reason::NotAllowed) };
+    let (id, class) = (r.id, r.class);
+    let name = class.kind == Kind::SYSTEM;
+    let left = rights.allowed.get(usize::from(class.kind.0)).copied().unwrap_or_default();
+    let fine = travels(id, class.kind)
+        && !(name && class.private)
+        && (left.new > 0 || left.changed > 0)
+        && readable(class, r.content);
+    if !fine {
+        return Err(Reason::NotAllowed);
+    }
+    let there = present(store, id, rights.private).await?;
+    // Another number of the same record, or none: it is not what it was.
+    let mut same = there.change == r.change && there.kind.is_none_or(|k| k == class.kind);
+    if same && there.kind.is_none() {
+        if !rights.may_make(id) {
+            return Err(Reason::NotAllowed);
+        }
+        // With a backup come numbers of all ranges. As long as something is
+        // hidden, none of them is taken, so that the answers do not tell which.
+        let own = is_category(id) || id >> 24 == u32::from(rights.who.replica);
+        same = !there.hidden && (own || !rights.hides);
+    }
+    let new = if same {
+        let c = &mut rights.allowed[usize::from(class.kind.0)];
+        let one = |n: &mut u32| n.checked_sub(1).map(|left| *n = left).ok_or(Reason::NotAllowed);
+        one(if there.alive { &mut c.changed } else { &mut c.new })?;
+        if there.alive && there.private && !class.private {
+            one(&mut c.open)?;
+        }
+        let keep = rights.keeps_old && !name;
+        store.replace(id, class, r.content, keep, &mut Dated(env, r.modified)).await?;
+        rights.written = rights.written.saturating_add(1);
+        store.meta(id).await?.change
+    } else if there.alive && there.kind == Some(class.kind) && store.digest(id).await? == Digest::of(class, r.content) {
+        // Sent before, only the answer was lost.
+        there.change
+    } else {
+        0
+    };
+    reply(memory, &Reply::Stored { id, change: new })
 }
 
 /// Contents that the organiser can read.
@@ -539,13 +664,17 @@ fn readable(class: Class, content: &[u8]) -> bool {
     }
 }
 
-/// Private records that must not be shown are not there, but their place is
-/// taken: with a counter that nobody can name.
 async fn present<F: NorFlash>(store: &mut Store<'_, F>, id: u32, private: bool) -> Result<Present, store::Error> {
     match store.meta(id).await {
-        Ok(m) if m.private && !private => Ok(Present { change: u32::MAX, alive: false, kind: None }),
-        Ok(m) => Ok(Present { change: m.change, alive: !m.deleted && m.trashed.is_none(), kind: Some(m.kind) }),
-        Err(store::Error::NotFound) => Ok(Present { change: 0, alive: false, kind: None }),
+        Ok(m) if m.private && !private => Ok(Present { hidden: true, ..Present::default() }),
+        Ok(m) => Ok(Present {
+            change: m.change,
+            alive: !m.deleted && m.trashed.is_none(),
+            private: m.private,
+            kind: Some(m.kind),
+            hidden: false,
+        }),
+        Err(store::Error::NotFound) => Ok(Present::default()),
         Err(e) => Err(e),
     }
 }
@@ -555,7 +684,7 @@ async fn list<F: NorFlash>(
     state: &mut Listing,
     private: bool,
     memory: &mut Memory,
-) -> Result<Outcome, store::Error> {
+) -> Result<Outcome, Reason> {
     let change = *state.change.get_or_insert(store.change());
     let mut lines = [0; LINES * ENTRY];
     let mut n = 0;
@@ -580,7 +709,7 @@ async fn list<F: NorFlash>(
         };
         let (change, digest) = match line {
             Ok(l) => l,
-            Err(e @ store::Error::Flash(_)) => return Err(e),
+            Err(e @ store::Error::Flash(_)) => return Err(e.into()),
             // Damaged. The computer must not take it for deleted.
             Err(_) => {
                 state.left_out = true;
@@ -589,64 +718,60 @@ async fn list<F: NorFlash>(
         };
         let mut o = Out::new(&mut lines[n..n + ENTRY]);
         let line = Entry { id: e.id, change, kind: e.kind, deleted: e.deleted, digest };
-        line.write(&mut o).map_err(|_| store::Error::TooLong)?;
+        line.write(&mut o).map_err(|_| Reason::Store)?;
         n += ENTRY;
     }
-    let reply = if n > 0 {
+    let lines = if n > 0 {
         // The end needs a message of its own.
         state.over = false;
         Reply::Entries(&lines[..n])
     } else {
         Reply::Listed { left_out: state.left_out, change }
     };
-    let len = reply.write(memory.text()).map_err(|_| store::Error::TooLong)?;
-    Ok(Outcome { len, ..Outcome::default() })
+    reply(memory, &lines)
 }
 
 async fn delete<F: NorFlash>(
     store: &mut Store<'_, F>,
     env: &mut impl Env,
     ids: &[u8],
-    allowed: &mut [Count; KINDS],
-    private: bool,
+    rights: &mut Rights,
     memory: &mut Memory,
-) -> Result<Outcome, store::Error> {
+) -> Result<Outcome, Reason> {
     let mut group = [0; DELETED];
     let (mut n, mut main) = (0, true);
     for (i, (id, over)) in Ids(ids).iter().enumerate() {
-        let there = present(store, id, private).await?;
+        let there = present(store, id, rights.private).await?;
         let Some(kind) = there.kind.filter(|k| there.alive && there.change == over && travels(id, *k)) else {
             main &= i > 0;
             continue;
         };
-        let left = &mut allowed[place(kind)].delete;
-        *left = left.checked_sub(1).ok_or(store::Error::Malformed)?;
+        let left = &mut rights.allowed.get_mut(usize::from(kind.0)).ok_or(Reason::NotAllowed)?.delete;
+        *left = left.checked_sub(1).ok_or(Reason::NotAllowed)?;
         if is_category(id) {
             // The trash shows no names.
             store.delete(id, env).await?;
+            rights.deleted = rights.deleted.saturating_add(1);
         } else {
             group[n] = id;
             n += 1;
         }
     }
-    let mut count = 0;
     if main {
         // Together: brought back, they come together too.
         if let Some((first, others)) = group[..n].split_first() {
             store.trash(*first, others, env).await?;
-            count = n as u32;
+            rights.deleted = rights.deleted.saturating_add(n as u32);
         }
     }
     let mut out = [0; 8 * DELETED];
     for ((id, _), to) in Ids(ids).iter().zip(out.as_chunks_mut::<8>().0) {
-        let there = present(store, id, private).await?;
-        let gone = !there.alive && there.change != u32::MAX;
+        let there = present(store, id, rights.private).await?;
         let (a, b) = to.split_at_mut(4);
         a.copy_from_slice(&id.to_le_bytes());
-        b.copy_from_slice(&if gone { there.change } else { 0 }.to_le_bytes());
+        b.copy_from_slice(&if there.alive { 0 } else { there.change }.to_le_bytes());
     }
-    let len = Reply::Deleted(Ids(&out[..ids.len() / 8 * 8])).write(memory.text()).map_err(|_| store::Error::TooLong)?;
-    Ok(Outcome { len, count, stop: false })
+    reply(memory, &Reply::Deleted(Ids(&out[..ids.len() / 8 * 8])))
 }
 
 const _: () = assert!(FRAME < 1 << 16);

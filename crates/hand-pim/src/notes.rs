@@ -12,6 +12,9 @@ pub struct ReadNote<'a> {
     pub text: &'a str,
     pub category: &'a str,
     pub private: bool,
+    /// The file says in so many words that it is not private. If it says
+    /// nothing, that may be another program that has dropped the line.
+    pub public: bool,
     pub uid: &'a str,
     /// When it was last changed, in seconds since 1970, if the file says.
     pub modified: Option<u32>,
@@ -122,7 +125,10 @@ fn head(text: &str) -> Option<ReadNote<'_>> {
         let value = value.trim();
         match key {
             "category" => n.category = value,
-            "private" => n.private = value == "true",
+            "private" => {
+                n.public = ["false", "no", "0"].iter().any(|v| value.eq_ignore_ascii_case(v));
+                n.private = !n.public;
+            }
             "uid" => n.uid = value,
             // Written in another way, it is another program's header.
             "modified" => n.modified = Some(utc_stamp(value)?),
@@ -133,7 +139,8 @@ fn head(text: &str) -> Option<ReadNote<'_>> {
 }
 
 pub fn write<W: Write>(out: &mut W, meta: &Meta, text: &str, category: &str, uid: &str) -> fmt::Result {
-    let line = |s: &'_ str| s.lines().next().unwrap_or("").len();
+    // Up to the first control character: only the header's own lines may be in it.
+    let line = |s: &'_ str| s.find(|c: char| c.is_control() && c != '\t').unwrap_or(s.len());
     let (category, uid) = (&category[..line(category)], &uid[..line(uid)]);
     if !category.is_empty() || !uid.is_empty() || meta.private || text.starts_with("---") {
         out.write_str("---\n")?;

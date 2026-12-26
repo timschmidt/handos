@@ -221,7 +221,8 @@ fn read<'a>(
             }
             7 => {
                 r.private = is(&["1", "x", "yes", "true"]);
-                true
+                r.public = is(&["0", "no", "false"]);
+                r.private || r.public || v.is_empty()
             }
             8 => {
                 t.notes = v;
@@ -297,7 +298,13 @@ pub fn write<W: Write>(out: &mut W, meta: &Meta, t: &Task, category: &str) -> fm
     quote(out, category)?;
     write!(out, ",{},", if meta.private { "yes" } else { "" })?;
     quote(out, t.notes)?;
-    write!(out, ",\"{}\",{}\r\n", Uid(t.uid, meta.id), UtcStamp(meta.modified.into()))
+    out.write_char(',')?;
+    if t.uid.is_empty() {
+        write!(out, "\"{}\"", Uid("", meta.id))?;
+    } else {
+        quote(out, t.uid)?;
+    }
+    write!(out, ",{}\r\n", UtcStamp(meta.modified.into()))
 }
 
 fn quote<W: Write>(out: &mut W, s: &str) -> fmt::Result {
@@ -309,7 +316,8 @@ fn quote<W: Write>(out: &mut W, s: &str) -> fmt::Result {
         if i > 0 {
             out.write_str("\"\"")?;
         }
-        out.write_str(part)?;
+        // A line of a table may go on in the next one; nothing else may be in it.
+        part.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).try_for_each(|c| out.write_char(c))?;
     }
     out.write_char('"')
 }

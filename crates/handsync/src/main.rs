@@ -10,6 +10,7 @@ use lexopt::prelude::*;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+use zeroize::Zeroizing;
 
 const HELP: &str = "\
 Keeps the calendar, contacts, tasks and notes of a HandOS device in step with a
@@ -20,6 +21,7 @@ folder of ordinary files: Calendar.ics, Tasks.ics, Contacts.vcf, Notes/*.md.
       --dry-run                 Only show what would be done
       --delete                  Go on even if much would be deleted
   handsync backups              List the backups; each sync makes one first
+      --remove-private          Delete those with private entries in them
   handsync restore BACKUP       Put back what the device lacks or has changed
       --dry-run                 Only show what would be put back
   handsync export BACKUP FOLDER Write a backup as ordinary files
@@ -30,9 +32,16 @@ Everywhere:
   --state DIR    Where the key, notes and backups are; one for each device.
                  Usually ~/.local/share/handsync
 
-Nothing is sent before you agree on the device. Private entries come along only
-if you allow it there; they are then readable in the folder and in the backups.
-If an entry was changed on both sides, both versions are kept.
+Nothing is sent before you agree on the device. If an entry was changed on both
+sides, both versions are kept. What a sync replaces or deletes on the device
+goes to its trash.
+
+Private entries come along only if you allow it there. They are then readable in
+the folder, in the backups for some weeks, and in the state. At the next sync
+without them they are taken out of the state; the folder and the backups keep
+them until you delete them there. A deleted file can sometimes be brought back
+from a disk; use an encrypted one. An entry is private until its file says
+CLASS:PUBLIC (a note: private: false); a missing line is put back.
 ";
 
 #[derive(Default)]
@@ -42,6 +51,7 @@ struct Args {
     state: Option<PathBuf>,
     dry: bool,
     delete: bool,
+    remove_private: bool,
 }
 
 fn args() -> Result<Args, lexopt::Error> {
@@ -57,6 +67,7 @@ fn args() -> Result<Args, lexopt::Error> {
             Long("state") => a.state = Some(p.value()?.into()),
             Long("dry-run") => a.dry = true,
             Long("delete") => a.delete = true,
+            Long("remove-private") => a.remove_private = true,
             Value(v) => a.words.push(v.string()?),
             _ => return Err(arg.unexpected()),
         }
@@ -68,9 +79,9 @@ fn other(what: impl Into<String>) -> Trouble {
     Trouble::Other(what.into())
 }
 
-fn random<const N: usize>() -> Result<[u8; N], Trouble> {
-    let mut b = [0; N];
-    getrandom::fill(&mut b).map_err(|e| other(format!("No random numbers from the system: {e}")))?;
+fn random<const N: usize>() -> Result<Zeroizing<[u8; N]>, Trouble> {
+    let mut b = Zeroizing::new([0; N]);
+    getrandom::fill(&mut *b).map_err(|e| other(format!("No random numbers from the system: {e}")))?;
     Ok(b)
 }
 
@@ -121,6 +132,14 @@ fn run(args: &Args) -> Result<bool, Trouble> {
     if let ["pair", port, folder] = words[..] {
         return pair_with(&place, port, Path::new(folder)).map(|()| true);
     }
+    if args.remove_private && words != ["backups"] {
+        return Err(other("--remove-private goes with: handsync backups"));
+    }
+    if args.remove_private {
+        let n = backup::remove_private(&place)?;
+        println!("{n} backups with private entries deleted.");
+        return Ok(true);
+    }
     if let ["backups"] = words[..] {
         for b in backup::list(&place).map_err(|e| Trouble::file(&place.backups(), &e))? {
             println!("{}", place.backups().join(b).display());
@@ -145,15 +164,24 @@ fn run(args: &Args) -> Result<bool, Trouble> {
     let mut memory = Box::new(Memory::NEW);
     let secret = random::<RANDOM>()?;
     if words == ["unpair"] {
-        match block_on(Client::unpair(port, &paired.key, &me, &secret, &mut memory)) {
-            // It has forgotten us already.
-            Ok(()) | Err(hand_sync::Error::Ended(Reason::Unknown)) => {}
+        let sure = match block_on(Client::unpair(port, &paired.key, &me, &secret, &mut memory)) {
+            Ok(()) => true,
+            // This word is not encrypted: anybody on the line can say it.
+            Err(hand_sync::Error::Ended(Reason::Unknown)) => false,
             Err(e) => return Err(e.into()),
-        }
+        };
         let file = place.pairing_file();
         handsync::disk::remove(&file).map_err(|e| Trouble::file(&file, &e))?;
-        println!("The device has forgotten this computer. The folder and the backups stay.");
-        return Ok(true);
+        if sure {
+            println!("The device has forgotten this computer. The folder and the backups stay.");
+        } else {
+            println!(
+                "The key is deleted here. The device says that it does not know this computer, but there is no proof \
+                 that it was the device. Look there under Settings, Computers, and remove this one if it is still \
+                 listed. The folder and the backups stay."
+            );
+        }
+        return Ok(sure);
     }
     let report = block_on(async {
         let (device, started) = Client::open(port, &paired.key, &me, backup.is_some(), &secret, &mut memory).await?;
@@ -195,11 +223,11 @@ fn pair_with(place: &Place, port: &str, folder: &Path) -> Result<(), Trouble> {
     std::io::stdin().lock().read_line(&mut code).map_err(|e| other(e.to_string()))?;
     code.retain(|c| c.is_ascii_digit());
     let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
-    let computer = old.as_ref().map_or_else(random, |o| Ok(o.computer))?;
+    let computer = old.as_ref().map_or_else(|| random().map(|r| *r), |o| Ok(o.computer))?;
     let replica = old.as_ref().map_or(0, |o| o.replica);
     let me = New { computer, name: Name::new(&name), replica };
     let mut memory = Box::new(Memory::NEW);
-    let paired = block_on(pair(connect(port)?, &code, &me, &random()?, &mut memory))?;
+    let paired = block_on(pair(connect(port)?, &code, &me, &*random()?, &mut memory))?;
     let mut state = handsync::state::State::load(&place.state_file())?;
     state.paired_anew();
     state.save(&place.state_file())?;
@@ -225,6 +253,7 @@ fn show(r: &Report, dry: bool) {
     let sorts = |l: &Line| match l.what {
         What::NewThere => "New on the device",
         What::ChangedThere => "Changed on the device",
+        What::OpenThere => "Changed on the device, AND NOT PRIVATE THERE ANY MORE",
         What::DeletedThere => "Deleted on the device (in its trash)",
         What::NewHere => "New in the folder",
         What::ChangedHere => "Changed in the folder",
@@ -232,6 +261,7 @@ fn show(r: &Report, dry: bool) {
         What::Merged => "Changed on both sides, put together",
         What::Both => "Changed on both sides: BOTH VERSIONS KEPT, please look",
         What::Back => "Deleted on one side but changed on the other: kept",
+        What::StaysPrivate => "Still private; the file did not say so any more, and does again",
         What::Held(why) => why,
     };
     if dry {
@@ -256,8 +286,14 @@ fn show(r: &Report, dry: bool) {
     for k in &r.refused {
         println!("Not agreed to on the device: {}s.", kind(*k));
     }
-    if r.dropped > 0 {
-        println!("The device was full; {} entries left its trash for good.", r.dropped);
+    for f in &r.closed {
+        println!("{} holds private entries now; from here on only you can read it.", f.display());
+    }
+    if r.private_backups > 0 {
+        println!(
+            "{} backups still hold private entries. To delete these backups: handsync backups --remove-private",
+            r.private_backups
+        );
     }
     if let Some(b) = &r.backup {
         println!("Backup from before: {}", b.display());

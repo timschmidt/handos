@@ -23,7 +23,7 @@ pub mod world;
 #[cfg(test)]
 use hand_pim::store;
 #[cfg(test)]
-use hand_sync::{Changes, Consent, Host, Job, Pairing, Partner};
+use hand_sync::{Changes, Consent, Host, Job, Pairing, Partner, Question};
 #[cfg(test)]
 #[allow(dead_code, reason = "shared with hand-pim")]
 #[path = "../../hand-pim/src/testing.rs"]

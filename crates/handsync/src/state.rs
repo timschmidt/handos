@@ -11,7 +11,7 @@ use hand_pim::zone::ZoneRule;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// How an entry is found again in the folder.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -27,7 +27,11 @@ pub struct Key {
 /// A record that was the same on both sides.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version {
+    /// Without contents if it is private and the owner does not let private
+    /// ones go any more: see [`State::forget_private`].
     pub rec: Rec,
+    /// [`Rec::digest`] of the whole record.
+    pub digest: u64,
     /// The name of its category.
     pub category: String,
     /// The digest of the entry in the folder.
@@ -111,6 +115,7 @@ impl Put {
 
     fn version(&mut self, v: &Version) {
         self.rec(&v.rec);
+        self.0.extend(v.digest.to_le_bytes());
         self.bytes(v.category.as_bytes());
         self.0.extend(v.seen.to_le_bytes());
     }
@@ -133,6 +138,10 @@ impl<'a> Get<'a> {
         self.take(4)?.try_into().ok().map(u32::from_le_bytes)
     }
 
+    fn long(&mut self) -> Option<u64> {
+        self.take(8)?.try_into().ok().map(u64::from_le_bytes)
+    }
+
     fn bytes(&mut self) -> Option<&'a [u8]> {
         let n = self.number()?;
         self.take(n as usize)
@@ -153,8 +162,8 @@ impl<'a> Get<'a> {
     }
 
     fn version(&mut self) -> Option<Version> {
-        let (rec, category) = (self.rec()?, self.text()?);
-        Some(Version { rec, category, seen: self.take(8)?.try_into().ok().map(u64::from_le_bytes)? })
+        let (rec, digest, category, seen) = (self.rec()?, self.long()?, self.text()?, self.long()?);
+        Some(Version { rec, digest, category, seen })
     }
 }
 
@@ -163,7 +172,7 @@ fn save(path: &Path, head: &str, body: Put) -> Result<(), Trouble> {
     all.extend(&*Zeroizing::new(body.0));
     let sum = Sha256::digest(&all[..]);
     all.extend(&sum[..]);
-    disk::replace(path, &all).map_err(|e| Trouble::file(path, &e))
+    disk::replace(path, &all, false).map(|_| ()).map_err(|e| Trouble::file(path, &e))
 }
 
 /// Give `read` what [`save`] has written. `None` if there is no such file.
@@ -178,11 +187,40 @@ fn load<T>(path: &Path, head: &str, read: impl FnOnce(&mut Get) -> Option<T>) ->
     read.map(Some).ok_or_else(damaged)
 }
 
-const STATE: &str = "handsync state 1\n";
+const STATE: &str = "handsync state 2\n";
 const PAIRING: &str = "handsync pairing 1\n";
 const BACKUP: &str = "HandOS backup 1\n";
 
+impl Version {
+    /// Real contents have one byte at least.
+    pub fn is_whole(&self) -> bool {
+        !self.rec.content.is_empty()
+    }
+
+    pub fn title(&self) -> String {
+        if self.is_whole() { self.rec.title() } else { "a private entry".into() }
+    }
+}
+
 impl State {
+    /// Take the contents out of everything private, and of what `hidden`
+    /// names: what is left is enough to see whether it has changed. If both
+    /// sides have, both versions are kept then. Returns whether there was any.
+    pub fn forget_private(&mut self, hidden: impl Fn(u32) -> bool) -> bool {
+        let mut any = false;
+        for (id, b) in &mut self.records {
+            let next = b.next.iter_mut().map(|n| match n {
+                Next::Up(v) | Next::Down(v) => v,
+            });
+            for v in b.base.iter_mut().chain(next).filter(|v| v.is_whole() && (v.rec.class.private || hidden(*id))) {
+                v.rec.content.zeroize();
+                v.rec.content = Vec::new();
+                any = true;
+            }
+        }
+        any
+    }
+
     pub fn load(path: &Path) -> Result<Self, Trouble> {
         let state = load(path, STATE, |g| {
             let here = if g.byte()? != 0 { Some(g.zone()?) } else { None };

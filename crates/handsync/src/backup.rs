@@ -5,17 +5,19 @@ use crate::disk;
 use crate::folder::Files;
 use crate::plan::{Line, What, sorted};
 use crate::state::{Backup, State};
-use crate::sync::{Place, Report, files_of, room, send};
+use crate::sync::{Place, Report, count_one, files_of, forget_private, private_backups, room, room_for_old, send};
 use crate::trouble::Trouble;
 use crate::world::World;
 use embedded_io_async::{Read, Write};
-use hand_pim::store::is_category;
+use hand_pim::store::{FIRST_ID, LAST_IN_RANGE, is_category};
 use hand_pim::time::Date;
 use hand_pim::zone::ZoneRule;
 use hand_sync::{Changes, Client, Started};
 use std::path::{Path, PathBuf};
 
 pub const DEVICE: &str = "device.hsb";
+/// Lies in a backup whose copies of files have something private in them.
+const PRIVATE: &str = "private";
 const DAILY: usize = 7;
 const WEEKLY: usize = 4;
 
@@ -33,8 +35,16 @@ fn day(name: &str) -> Option<i32> {
     Date::new(n(0..4)?.into(), n(4..6)? as u8, n(6..8)? as u8).filter(|_| good).map(|d| d.number())
 }
 
-/// Copies of the folder's files and of the device's records.
-pub fn make(place: &Place, w: &World, here: ZoneRule, files: &Files, now: u64) -> Result<PathBuf, Trouble> {
+/// Copies of the folder's files and of the device's records. `private` says
+/// that there is something private in the files.
+pub fn make(
+    place: &Place,
+    w: &World,
+    here: ZoneRule,
+    files: &Files,
+    private: bool,
+    now: u64,
+) -> Result<PathBuf, Trouble> {
     let all = place.backups();
     // It has this name only when it is complete.
     let part = all.join(".part");
@@ -45,9 +55,12 @@ pub fn make(place: &Place, w: &World, here: ZoneRule, files: &Files, now: u64) -
     for (file, raw) in &files.raw {
         let path = part.join("files").join(file);
         path.parent().map_or(Ok(()), disk::make_dir).map_err(trouble)?;
-        disk::replace(&path, raw).map_err(trouble)?;
+        disk::replace(&path, raw, false).map_err(trouble)?;
     }
     disk::make_dir(&part).map_err(trouble)?;
+    if private {
+        disk::replace(&part.join(PRIVATE), b"", false).map_err(trouble)?;
+    }
     let records: Vec<&Rec> = w.records.values().collect();
     Backup::save(&part.join(DEVICE), &here, w.left_out, records.into_iter())?;
     let mut to = all.join(stamp(now));
@@ -71,6 +84,41 @@ pub fn list(place: &Place) -> std::io::Result<Vec<String>> {
     all.retain(|n| day(n).is_some());
     all.sort();
     Ok(all)
+}
+
+/// The backups that have something private in them, or what is private or
+/// hidden now.
+pub fn with_private(place: &Place, state: &State) -> Result<Vec<String>, Trouble> {
+    let now = |id: &u32| {
+        let version = state.records.get(id).and_then(|b| b.base.as_ref());
+        version.is_some_and(|v| v.rec.class.private || !v.is_whole())
+    };
+    let all = list(place).map_err(|e| Trouble::file(&place.backups(), &e))?;
+    let has = |name: &String| {
+        let dir = place.backups().join(name);
+        dir.join(PRIVATE).exists()
+            || Backup::load(&dir.join(DEVICE))
+                .ok()
+                .flatten()
+                .is_some_and(|b| b.records.iter().any(|r| r.class.private || now(&r.id)))
+    };
+    Ok(all.into_iter().filter(has).collect())
+}
+
+/// Delete those. Returns how many there were.
+pub fn remove_private(place: &Place) -> Result<usize, Trouble> {
+    let names = with_private(place, &State::load(&place.state_file())?)?;
+    let part = place.backups().join(".part");
+    for n in &names {
+        let trouble = |e| Trouble::file(&place.backups().join(n), &e);
+        if part.exists() {
+            std::fs::remove_dir_all(&part).map_err(trouble)?;
+        }
+        // If this breaks off, half a backup is none, and the next one clears it away.
+        std::fs::rename(place.backups().join(n), &part).map_err(trouble)?;
+        std::fs::remove_dir_all(&part).map_err(trouble)?;
+    }
+    Ok(names.len())
 }
 
 /// Of each of the last days the first backup, which is from before that day's
@@ -111,8 +159,9 @@ pub async fn restore<S: Read + Write>(
     dry: bool,
     now: u64,
 ) -> Result<Report, Trouble> {
-    let state = State::load(&place.state_file())?;
+    let mut state = State::load(&place.state_file())?;
     let w = World::load(&mut device, &state).await?;
+    forget_private(&mut state, &w, started, place)?;
     let mut all: Vec<(&Rec, u32)> = Vec::new();
     let mut report = Report { left_out: w.left_out, ..Report::default() };
     for r in &backup.records {
@@ -121,30 +170,41 @@ pub async fn restore<S: Read + Write>(
             continue;
         }
         let over = there.map(|t| t.change).or(w.deleted.get(&r.id).copied()).unwrap_or(0);
+        let numbered = is_category(r.id) || (r.id >= FIRST_ID && r.id % FIRST_ID < LAST_IN_RANGE);
+        if over == 0 && !numbered {
+            let why = "has a number that no device gives";
+            report.lines.push(Line { what: What::Held(why), kind: r.class.kind, title: r.title() });
+            continue;
+        }
         all.push((r, over));
         if !is_category(r.id) {
-            let what = if there.is_some() { What::ChangedThere } else { What::NewThere };
+            let what = match there {
+                Some(t) if t.class.private && !r.class.private => What::OpenThere,
+                Some(_) => What::ChangedThere,
+                None => What::NewThere,
+            };
             report.lines.push(Line { what, kind: r.class.kind, title: r.title() });
         }
     }
     all.sort_by_key(|(r, _)| (!is_category(r.id), r.id));
     if !dry && !all.is_empty() {
         let files = Files::read(&place.folder)?;
-        report.backup = Some(make(place, &w, started.zone, &files, now)?);
+        let private = files.scan(started.zone).found.iter().any(|f| f.read.private);
+        report.backup = Some(make(place, &w, started.zone, &files, private, now)?);
         let mut c = Changes::default();
         for (r, _) in &all {
-            if let Some(count) = c.kinds.get_mut(usize::from(r.class.kind.0)) {
-                count.put += 1;
-            }
+            count_one(&mut c, r, w.records.get(&r.id));
         }
         c.room = room(all.iter().map(|(r, _)| (*r, w.records.get(&r.id))));
+        c.old = room_for_old(all.iter().map(|(r, over)| (*r, w.records.get(&r.id), *over)));
         let agreed = device.propose(&c).await?;
         report.refused = (1..5).map(hand_pim::record::Kind).filter(|k| agreed & 1 << k.0 == 0).collect();
         all.retain(|(r, _)| agreed & 1 << r.class.kind.0 != 0);
         let mut held = Vec::new();
         send(&mut device, &all, |r, change| {
             if change.is_none() {
-                let why = "the device has something else there that it does not show";
+                let why = "not put back, because the device keeps something from this computer. Allow private entries \
+                           there, and restore again";
                 held.push(Line { what: What::Held(why), kind: r.class.kind, title: r.title() });
             }
         })
@@ -152,7 +212,8 @@ pub async fn restore<S: Read + Write>(
         report.lines.extend(held);
     }
     report.lines = sorted(report.lines);
-    report.dropped = device.finish(0).await.unwrap_or(0);
+    report.private_backups = private_backups(&state, started, place)?;
+    _ = device.finish(0).await;
     Ok(report)
 }
 

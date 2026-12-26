@@ -370,6 +370,8 @@ impl Days {
     /// Skip periods that end before `day`. With COUNT the occurrences in them
     /// are counted, month by month at worst.
     pub fn seek(&mut self, day: i32) {
+        // Nothing happens after the last day of the calendar.
+        let day = day.min(MAX_DAY + 1);
         if day <= self.start.day || self.loaded {
             return;
         }

@@ -6,19 +6,21 @@
 //! change wins over a deletion.
 
 use crate::convert::{Bad, Converter, Rec, exceptions, id_of, with_exceptions};
-use crate::folder::{Files, Found, NOTES, Scan};
-use crate::state::{Key, Next, State, Version};
+use crate::folder::{Files, Found, NAMELESS, NOTES, Scan};
+use crate::state::{Based, Key, Next, State, Version};
 use crate::trouble::Trouble;
-use crate::world::{Maker, Numbers, World};
+use crate::world::{Maker, Numbers, World, is_private};
 use hand_pim::record::Kind;
-use hand_pim::store::{Class, category_id};
-use hand_pim::sync::{Digest, travels};
+use hand_pim::store::{Class, FIRST_ID, LAST_IN_RANGE, category_id};
+use hand_pim::sync::Digest;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum What {
     NewThere,
     ChangedThere,
+    /// Changed there, and not private any more.
+    OpenThere,
     DeletedThere,
     NewHere,
     ChangedHere,
@@ -29,6 +31,9 @@ pub enum What {
     Both,
     /// Deleted on one side but changed on the other, so it stays.
     Back,
+    /// The file does not say any more that it is private. It is, so the
+    /// file gets that line back.
+    StaysPrivate,
     /// Left alone.
     Held(&'static str),
 }
@@ -132,9 +137,14 @@ pub struct Input<'a> {
 pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
     let Input { world: w, files, scan, before, state, replica, now, delete } = i;
     // Under the numbers of an erased device there may be something else now.
+    let mut others = HashSet::new();
     state.records.retain(|id, b| {
-        let same = |v: &Version| w.records.get(id).is_none_or(|r| r.digest() == v.rec.digest());
-        b.agreed || b.base.as_ref().is_none_or(same)
+        let same = |v: &Version| w.records.get(id).is_none_or(|r| r.digest() == v.digest);
+        let stays = b.agreed || b.base.as_ref().is_none_or(same);
+        if !stays {
+            others.insert(*id);
+        }
+        stays
     });
     let found = &scan.found;
     let old = |f: &Found| before.get(&(f.file.clone(), f.at)).cloned().unwrap_or((f.key.clone(), f.seen));
@@ -144,7 +154,12 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
     for f in found.iter().filter(|f| f.kind() != Kind::NOTE) {
         p.maker.reserve(f.kind(), &f.key.uid);
     }
-    let ids = names(&mut p, w, found, &olds, state, replica);
+    if p.last == 0 && w.left_out {
+        // Some of the device's records may have been made here, and nobody
+        // knows any more under which numbers.
+        p.last = now.wrapping_mul(0x9e37_79b9) % COPIES;
+    }
+    let ids = names(&mut p, w, found, &olds, state, replica, &others)?;
 
     // What the last sync had begun and done.
     for (id, b) in &mut state.records {
@@ -152,7 +167,7 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
             let done = match &n {
                 // The number was a new one, so whatever is there came from here.
                 Next::Up(_) if b.base.is_none() => w.records.contains_key(id),
-                Next::Up(v) => w.records.get(id).is_some_and(|r| r.digest() == v.rec.digest()),
+                Next::Up(v) => w.records.get(id).is_some_and(|r| r.digest() == v.digest),
                 Next::Down(v) => p.place.get(id).is_some_and(|i| olds[*i].1 == v.seen),
             };
             let (Next::Up(v) | Next::Down(v)) = n;
@@ -190,9 +205,7 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
         let old_seen = p.place.get(&id).map(|i| olds[*i].1);
         let f_changed = b.is_none_or(|b| Some(b.seen) != old_seen);
         let d_changed = match (b, d) {
-            (Some(b), Some(d)) => {
-                d.digest() != b.rec.digest() || w.category(d.class.kind, d.class.category) != b.category
-            }
+            (Some(b), Some(d)) => d.digest() != b.digest || w.category(d.class.kind, d.class.category) != b.category,
             _ => true,
         };
         let kind = f.map(Found::kind).or(d.map(|d| d.class.kind)).unwrap_or(Kind::NOTE);
@@ -203,15 +216,19 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
             p.held.insert(id);
             if f_changed || f.is_none() {
                 let why = "the device does not show it now; perhaps it is private";
-                let title = f.map(Found::title).or(b.map(|b| b.rec.title())).unwrap_or_default();
+                let title = f.map(Found::title).or(b.map(Version::title)).unwrap_or_default();
                 p.lines.push(Line { what: What::Held(why), kind, title });
             }
             continue;
         }
         let mut step = Step { found: p.place.get(&id).copied(), ..Step::default() };
+        let like = d.or(b.map(|b| &b.rec));
+        // What the file does not say any more is said again. The entry then
+        // differs from what it was, so it counts only when it is written.
+        let unsaid = f.is_some_and(|f| !f.read.private && is_private(f, like));
+        (step.down, step.merged) = (unsaid, unsaid);
         let over = d.map(|d| d.change).or(w.deleted.get(&id).copied()).unwrap_or(0);
         let series = f.and_then(|f| f.series).and_then(|s| ids[s]);
-        let like = d.or(b.map(|b| &b.rec));
         let mut added = None;
         // The folder's version as a record.
         let mut record = |p: &mut Plan, f: &Found, id: u32, like: Option<&Rec>| -> Result<Rec, Bad> {
@@ -235,13 +252,13 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
         let what = match (f, d) {
             (None, None) => continue,
             (Some(f), None) if agreed && !f_changed => {
-                step.delete_here = true;
+                (step.down, step.delete_here) = (false, true);
                 Some((What::DeletedHere, f.title()))
             }
             (Some(f), None) => match record(&mut p, f, id, like) {
                 Ok(r) => {
                     step.up = Some((r, over));
-                    step.down = needs_name(f);
+                    step.down |= needs_name(f);
                     Some((if agreed { What::Back } else { What::NewThere }, f.title()))
                 }
                 Err(why) => {
@@ -278,18 +295,21 @@ pub fn plan(i: Input<'_>, convert: Converter) -> Result<Plan, Trouble> {
                             p.hold(id, kind, f.title(), why);
                             continue;
                         }
+                        // Only the line is missing.
+                        Ok(r) if unsaid && r.digest() == d.digest() => Some((What::StaysPrivate, d.title())),
                         Ok(r) if !d_changed => {
+                            let opens = d.class.private && !r.class.private;
                             step.up = Some((r, over));
-                            Some((What::ChangedThere, f.title()))
+                            Some((if opens { What::OpenThere } else { What::ChangedThere }, f.title()))
                         }
-                        Ok(r) => match b.and_then(|b| merged(&b.rec, &r, d)) {
+                        Ok(r) => match b.filter(|b| b.is_whole()).and_then(|b| merged(&b.rec, &r, d)) {
                             Some(m) => {
                                 step.up = Some((m, over));
                                 (step.down, step.merged) = (true, true);
                                 Some((What::Merged, d.title()))
                             }
                             None => {
-                                let copy = match copy(w, state, &p.place, r) {
+                                let copy = match copy(w, state, &p.place, r, replica) {
                                     Ok(c) => c,
                                     Err(why) => {
                                         p.hold(id, kind, f.title(), why);
@@ -393,24 +413,47 @@ fn state_notes(s: &State) -> usize {
     s.records.values().filter(|b| b.key.kind == Kind::NOTE.0).count()
 }
 
-/// Find out which record each entry is. Those that are none yet get a number.
+/// Of the numbers of this computer, those below are counted through, and
+/// those from here on are for second versions.
+const COPIES: u32 = 0x80_0000;
+
+/// Find out which record each entry is. Those that are none yet get a number
+/// of ours; the device takes no other. `others` are numbers under which the
+/// device has something else than an earlier one had.
 fn names(
     p: &mut Plan,
     w: &World,
     found: &[Found],
     olds: &[(Key, u64)],
-    state: &State,
+    state: &mut State,
     replica: u8,
-) -> Vec<Option<u32>> {
+    others: &HashSet<u32>,
+) -> Result<Vec<Option<u32>>, Trouble> {
+    let top = u32::from(replica);
     let mut ids: Vec<Option<u32>> = vec![None; found.len()];
     let mut taken = HashSet::new();
-    let known: HashMap<&Key, u32> = state.records.iter().map(|(id, b)| (&b.key, *id)).collect();
-    for (i, (key, _)) in olds.iter().enumerate() {
-        ids[i] = known.get(key).copied();
-        taken.extend(ids[i]);
+    let known: HashMap<Key, u32> = state.records.iter().map(|(id, b)| (b.key.clone(), *id)).collect();
+    // Known from an erased device, or deleted so long ago that the device has
+    // forgotten the number, and changed here since: such an entry is a new one.
+    let mut again: HashMap<usize, Based> = HashMap::new();
+    let is_there =
+        |id: &u32| w.records.contains_key(id) || w.deleted.contains_key(id) || w.odd.contains(id) || w.left_out;
+    for (i, (key, seen)) in olds.iter().enumerate() {
+        let Some(id) = known.get(key).copied() else { continue };
+        let was_done = |b: &Based| {
+            let down = |n: &Next| matches!(n, Next::Down(v) if v.seen == *seen);
+            (b.agreed && b.base.as_ref().is_some_and(|v| v.seen == *seen)) || b.next.iter().any(down)
+        };
+        if !is_there(&id) && id >> 24 != top && !state.records.get(&id).is_some_and(was_done) {
+            again.extend(state.records.remove(&id).map(|b| (i, b)));
+            continue;
+        }
+        ids[i] = Some(id);
+        taken.insert(id);
     }
     // A note's file with another name.
     let lost = state.records.iter().filter(|(id, b)| b.key.kind == Kind::NOTE.0 && !taken.contains(*id));
+    let lost = lost.filter(|(id, b)| b.agreed || **id >> 24 == top || is_there(id));
     let mut lost: HashMap<u64, u32> = lost.filter_map(|(id, b)| Some((b.base.as_ref()?.seen, *id))).collect();
     // Names from other programs.
     let mut foreign = HashMap::new();
@@ -420,17 +463,25 @@ fn names(
             foreign.entry((r.class.kind.0, uid)).or_insert(r.id);
         }
     }
+    let in_folder: HashSet<(u8, &str)> = found.iter().map(|f| (f.key.kind, &f.read.uid[..])).collect();
     let same_kind = |id: &u32, f: &Found| w.records.get(id).is_some_and(|r| r.class.kind == f.kind());
     for (i, f) in found.iter().enumerate().filter(|(_, f)| f.key.day.is_none()) {
         if ids[i].is_some() {
             continue;
         }
-        let own = id_of(&f.read.uid);
+        // A name of ours counts only if the device has that very record, and
+        // no better name for it. Anybody can write one into a file.
+        let nameless = |id: &u32| {
+            let name = w.records.get(id).map(|r| crate::convert::uid(r.class.kind, &r.content)).unwrap_or_default();
+            name.is_empty() || in_folder.contains(&(f.key.kind, &name[..]))
+        };
+        let own = || id_of(&f.read.uid).filter(|id| same_kind(id, f) && nameless(id) && !others.contains(id));
         ids[i] = match f.kind() {
             Kind::NOTE => lost.remove(&olds[i].1),
-            _ => own
-                .filter(|id| same_kind(id, f) && !taken.contains(id))
-                .or_else(|| foreign.get(&(f.key.kind, f.read.uid.clone())).copied().filter(|id| !taken.contains(id))),
+            _ => {
+                let theirs = foreign.get(&(f.key.kind, f.read.uid.clone())).copied();
+                theirs.filter(|id| !taken.contains(id)).or_else(|| own().filter(|id| !taken.contains(id)))
+            }
         };
         taken.extend(ids[i]);
     }
@@ -438,8 +489,11 @@ fn names(
     if ids.iter().zip(found).any(|(id, f)| id.is_none() && f.key.day.is_none()) {
         let mut same: HashMap<(u8, u64), Vec<u32>> = HashMap::new();
         // Also a note whose file is gone: it may have got another name, and
-        // the same change here as there.
-        let open = |r: &&Rec| r.class.kind == Kind::NOTE || !state.records.contains_key(&r.id);
+        // the same change here as there. And one whose entry has got no name,
+        // because the last sync broke off before that.
+        let open = |r: &&Rec| {
+            r.class.kind == Kind::NOTE || state.records.get(&r.id).is_none_or(|b| b.key.uid.starts_with(NAMELESS))
+        };
         for r in w.entries().filter(|r| !taken.contains(&r.id)).filter(open) {
             // Asked for without a name, so that it does not get one yet.
             if let Some(seen) = p.maker.seen(w, r) {
@@ -454,9 +508,9 @@ fn names(
             }
         }
     }
-    let top = replica as u32;
-    let used = w.records.keys().chain(w.deleted.keys()).chain(state.records.keys()).chain(&w.odd);
-    p.last = used.filter(|id| **id >> 24 == top).map(|id| id & 0xff_ffff).max().unwrap_or(0).max(p.last);
+    let used = w.records.keys().chain(w.deleted.keys()).chain(state.records.keys()).chain(&w.odd).chain(&taken);
+    let used: HashSet<u32> = used.copied().filter(|id| id >> 24 == top).collect();
+    p.last = used.iter().map(|id| id % FIRST_ID).filter(|n| *n < COPIES).max().unwrap_or(0).max(p.last);
     for day in [false, true] {
         for (i, f) in found.iter().enumerate().filter(|(_, f)| f.key.day.is_some() == day) {
             if ids[i].is_none()
@@ -466,15 +520,15 @@ fn names(
                 ids[i] = there.filter(|id| !taken.contains(id));
             }
             if ids[i].is_none() {
-                // An entry with a name of ours keeps it, if it is free.
-                let own = id_of(&f.read.uid).filter(|id| {
-                    let free = !w.records.contains_key(id) && !state.records.contains_key(id) && !taken.contains(id);
-                    f.key.day.is_none() && free && travels(*id, f.kind()) && !w.left_out && !w.odd.contains(id)
-                });
-                ids[i] = own.or_else(|| {
-                    p.last += 1;
-                    Some(top << 24 | p.last & 0xff_ffff)
-                });
+                // From the last one on, and at the end from the start.
+                let next = (0..COPIES).map(|n| (p.last % COPIES + 1 + n) % COPIES).filter(|n| *n > 0);
+                let id = next.map(|n| top << 24 | n).find(|id| !used.contains(id) && !taken.contains(id));
+                let id = id.ok_or_else(|| Trouble::Other("This computer has used up all its numbers.".into()))?;
+                p.last = id % FIRST_ID;
+                ids[i] = Some(id);
+                if let Some(b) = again.remove(&i) {
+                    state.records.insert(id, Based { agreed: false, next: Vec::new(), ..b });
+                }
             }
             taken.extend(ids[i]);
         }
@@ -486,7 +540,7 @@ fn names(
             p.maker.is_named(*id, &f.read.uid);
         }
     }
-    ids
+    Ok(ids)
 }
 
 /// Put two changes of `b` together, if they do not touch the same things.
@@ -524,7 +578,7 @@ fn merged(b: &Rec, f: &Rec, d: &Rec) -> Option<Rec> {
 
 /// The folder's version as a record of its own. Its id depends only on what
 /// it is, so that a sync that broke off does not make a second one.
-fn copy(w: &World, state: &State, place: &HashMap<u32, usize>, r: Rec) -> Result<Rec, Bad> {
+fn copy(w: &World, state: &State, place: &HashMap<u32, usize>, r: Rec, replica: u8) -> Result<Rec, Bad> {
     let mut content = r.content;
     if r.class.kind == Kind::EVENT {
         // The changed days belong to the other one.
@@ -542,9 +596,10 @@ fn copy(w: &World, state: &State, place: &HashMap<u32, usize>, r: Rec) -> Result
     }
     let digest = Digest::of(r.class, &content);
     let h = digest ^ u64::from(r.id).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    let mut n = (h ^ h >> 24 ^ h >> 48) as u32 & 0xff_ffff;
+    const PLACES: u32 = LAST_IN_RANGE - COPIES;
+    let mut n = (h ^ h >> 24 ^ h >> 48) as u32 % PLACES;
     loop {
-        let id = 0xff00_0000 | n;
+        let id = u32::from(replica) << 24 | (COPIES + n);
         let other = match w.records.get(&id) {
             Some(there) => there.digest() != digest,
             None => w.deleted.contains_key(&id) || state.records.contains_key(&id) || w.odd.contains(&id),
@@ -552,7 +607,7 @@ fn copy(w: &World, state: &State, place: &HashMap<u32, usize>, r: Rec) -> Result
         if !other {
             return Ok(Rec { id, content, ..r });
         }
-        n = (n + 1) & 0xff_ffff;
+        n = (n + 1) % PLACES;
     }
 }
 
@@ -564,5 +619,6 @@ pub fn sorted(mut lines: Vec<Line>) -> Vec<Line> {
 
 /// What the state notes of a record that is the same on both sides now.
 pub fn version(w: &World, rec: &Rec, seen: u64) -> Version {
-    Version { category: w.category(rec.class.kind, rec.class.category).to_owned(), rec: rec.clone(), seen }
+    let category = w.category(rec.class.kind, rec.class.category).to_owned();
+    Version { category, rec: rec.clone(), digest: rec.digest(), seen }
 }

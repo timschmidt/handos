@@ -9,11 +9,13 @@ use embedded_io_async::{Read, Write};
 use hand_pim::record::{Contact, Event, Kind, Note, Origin, Task};
 use hand_pim::store::{Class, category_id, is_category};
 use hand_pim::sync::travels;
-use hand_sync::Client;
+use hand_sync::{Client, Record};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// No device holds as many.
-const MOST: usize = 500_000;
+/// Bytes of all records together. No device holds as much.
+const MOST: usize = 64 << 20;
+/// Records asked for before their size is looked at.
+const AT_ONCE: usize = 256;
 
 #[derive(Default)]
 pub struct World {
@@ -46,18 +48,13 @@ impl World {
     pub async fn load<S: Read + Write>(device: &mut Client<'_, S>, known: &State) -> Result<Self, Trouble> {
         let mut w = World::default();
         let mut list = BTreeMap::new();
-        let mut n = 0;
         let end = device
             .list(|e| {
-                n += 1;
-                if n <= MOST && travels(e.id, e.kind) {
+                if travels(e.id, e.kind) {
                     list.insert(e.id, e);
                 }
             })
             .await?;
-        if n > MOST {
-            return Err(hand_sync::Error::Broken.into());
-        }
         (w.left_out, w.change) = (end.left_out, end.change);
         let mut ask = Vec::new();
         for e in list.values() {
@@ -71,8 +68,10 @@ impl World {
                 None => ask.push(e.id),
             }
         }
-        device
-            .get(&ask, |id, r| {
+        let mut bytes = 0;
+        for ask in ask.chunks(AT_ONCE) {
+            let one = |id, r: Option<Record>| {
+                bytes += r.map_or(0, |r| r.content.len());
                 let fine = r.filter(|r| r.class.kind == list[&id].kind && readable(r.class.kind, r.content));
                 let Some(r) = fine else {
                     w.odd.insert(id);
@@ -80,8 +79,12 @@ impl World {
                 };
                 let (class, change, modified) = (r.class, r.change, r.modified);
                 w.records.insert(id, Rec { id, class, change, modified, content: r.content.to_vec() });
-            })
-            .await?;
+            };
+            device.get(ask, one).await?;
+            if bytes > MOST {
+                return Err(hand_sync::Error::Broken.into());
+            }
+        }
         w.link();
         Ok(w)
     }
@@ -127,6 +130,13 @@ impl World {
     }
 }
 
+/// A program that writes the file anew may drop the line that says so. A
+/// private record stays private until the file says in so many words that it
+/// is not.
+pub fn is_private(f: &Found, like: Option<&Rec>) -> bool {
+    f.read.private || (!f.read.public && like.is_some_and(|l| l.class.private))
+}
+
 /// Where a record belongs on the device.
 pub struct Numbers {
     pub id: u32,
@@ -166,7 +176,13 @@ impl Maker {
         }
         let foreign = uid(r.class.kind, &r.content);
         let free = !foreign.is_empty() && self.used.insert((r.class.kind.0, foreign.clone()));
-        let name = if free { foreign } else { own_uid(r.id) };
+        let mut name = if free { foreign } else { own_uid(r.id) };
+        let mut n = 1;
+        // Another device's record of that number may be in the same folder.
+        while !free && !self.used.insert((r.class.kind.0, name.clone())) {
+            n += 1;
+            name = format!("{:08x}-{n}@handos", r.id);
+        }
         self.names.insert(r.id, name.clone());
         name
     }
@@ -223,11 +239,12 @@ impl Maker {
     pub fn record(&self, w: &World, f: &Found, like: Option<&Rec>, n: Numbers, now: u32) -> Result<Rec, Bad> {
         let Numbers { id, series, category } = n;
         let kind = f.kind();
-        let name = match like {
-            Some(l) => uid(kind, &l.content),
-            None if f.read.uid == own_uid(id) || series.is_some() => String::new(),
-            None => f.read.uid.clone(),
-        };
+        let mut name = like.map(|l| uid(kind, &l.content)).unwrap_or_default();
+        if name.is_empty() && f.read.uid != own_uid(id) && series.is_none() {
+            // Also a name of ours that belongs to another number: under this
+            // one it is to be found again.
+            name.clone_from(&f.read.uid);
+        }
         let origin = match (series, f.key.day) {
             (Some(event), Some(day)) => Some(Origin { event, day }),
             _ => like.and_then(|l| origin(&l.content)).filter(|o| !w.is_series(o.event)),
@@ -247,7 +264,7 @@ impl Maker {
         if !name.is_empty() || origin.is_some() {
             content = named(kind, &content, &name, origin)?;
         }
-        let class = Class { kind, category, private: f.read.private };
+        let class = Class { kind, category, private: is_private(f, like) };
         let modified = if f.read.modified == 0 { now } else { f.read.modified };
         Ok(Rec { id, class, change: 0, modified, content })
     }

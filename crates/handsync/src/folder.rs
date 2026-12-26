@@ -1,5 +1,5 @@
 //! The owner's folder: `*.ics` and `*.vcf` in it, and `Notes/**/*.md`.
-//! Hidden files and links to other folders are not looked at.
+//! Hidden files are not looked at. Links are refused, wherever they point.
 
 use crate::convert::{Bad, Converter, Read, clean, origin, title};
 use crate::disk;
@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 pub const NOTES: &str = "Notes";
+/// Before the mark that stands in a [`Key`] for a name.
+pub const NAMELESS: char = '\u{1}';
 
 /// The files as they are, or as they are to become.
 #[derive(Clone, Default)]
@@ -90,7 +92,9 @@ impl Files {
             }
             Ok(all)
         };
+        let look = |path: &Path| disk::look(path).map_err(|e| Trouble::file(path, &e));
         let read = |path: &Path| disk::read(path).map_err(|e| Trouble::file(path, &e));
+        look(root)?;
         for (name, e) in list(root)? {
             let Some(form) = form(&name) else { continue };
             let Some(raw) = read(&e.path())? else { continue };
@@ -101,12 +105,12 @@ impl Files {
         }
         let mut dirs = vec![NOTES.to_owned()];
         while let Some(dir) = dirs.pop() {
-            if !root.join(&dir).is_dir() {
+            if !look(&root.join(&dir))?.is_some_and(|m| m.is_dir()) {
                 continue;
             }
             for (name, e) in list(&root.join(&dir))? {
                 let path = format!("{dir}/{name}");
-                let kind = e.file_type().map_err(|err| Trouble::file(&e.path(), &err))?;
+                let Some(kind) = look(&e.path())? else { continue };
                 if kind.is_dir() {
                     dirs.push(path);
                 } else if kind.is_file()
@@ -139,7 +143,7 @@ impl Files {
                     _ => Kind::TASK,
                 };
                 let held = |why| {
-                    let uid = String::from_utf8_lossy(property(entry, "UID").unwrap_or(&[])).into_owned();
+                    let uid = plain(&String::from_utf8_lossy(property(entry, "UID").unwrap_or(&[])));
                     Held { kind, uid, file: file.clone(), why }
                 };
                 let read = match c.read(doc.form(), &zones, entry) {
@@ -188,6 +192,22 @@ impl Files {
     }
 }
 
+/// A name without the backslashes and line breaks that it has in a file.
+fn plain(text: &str) -> String {
+    let text = text.replace('\r', "").replace("\n ", "").replace("\n\t", "");
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match (c, if c == '\\' { chars.next() } else { None }) {
+            (_, Some('n' | 'N')) => out.push('\n'),
+            (_, Some(c)) => out.push(c),
+            ('\\', None) => {}
+            (c, None) => out.push(c),
+        }
+    }
+    out
+}
+
 impl Scan {
     /// Bring repeating events and their changed days together.
     fn link(&mut self, here: &ZoneRule, keys: &mut HashSet<Key>) {
@@ -209,7 +229,7 @@ impl Scan {
         for f in &mut self.found {
             f.seen = f.read.digest();
             if f.key.uid.is_empty() {
-                f.key.uid = format!("\u{1}{:016x}", f.seen);
+                f.key.uid = format!("{NAMELESS}{:016x}", f.seen);
             }
             stays.push(keys.insert(f.key.clone()));
         }

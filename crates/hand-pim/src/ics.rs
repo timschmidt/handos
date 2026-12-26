@@ -30,6 +30,9 @@ pub struct ReadEvent<'a> {
     pub event: Event<'a>,
     pub category: &'a str,
     pub private: bool,
+    /// The file says in so many words that it is not private. If it says
+    /// nothing, that may be another program that has dropped the line.
+    pub public: bool,
     pub cancelled: bool,
     /// This entry stands for one occurrence of the event with the same UID.
     pub replaces: Option<Replaces>,
@@ -60,6 +63,9 @@ pub struct ReadTask<'a> {
     pub task: Task<'a>,
     pub category: &'a str,
     pub private: bool,
+    /// The file says in so many words that it is not private. If it says
+    /// nothing, that may be another program that has dropped the line.
+    pub public: bool,
     /// When it was last changed, in seconds since 1970, if the file says.
     pub modified: Option<u32>,
 }
@@ -191,7 +197,15 @@ fn read_event<'a>(text: &str, texts: &'a mut [u8], zones: &Zones, changed: &mut 
     e.start = start.local();
     e.all_day = start.secs == ALL_DAY;
     e.zone = start.zone;
-    let mut r = ReadEvent { event: e, category: "", private: false, cancelled: false, replaces: None, modified: None };
+    let mut r = ReadEvent {
+        event: e,
+        category: "",
+        private: false,
+        public: false,
+        cancelled: false,
+        replaces: None,
+        modified: None,
+    };
     let mut length = None;
     let mut inner = 0;
     for l in lines(text) {
@@ -211,7 +225,8 @@ fn read_event<'a>(text: &str, texts: &'a mut [u8], zones: &Zones, changed: &mut 
             let first = crate::lines::parts(l.value, ',').next().unwrap_or("");
             r.category = texts.plain(first.trim());
         } else if l.is("CLASS") {
-            r.private = !l.value.trim().eq_ignore_ascii_case("PUBLIC");
+            r.public = l.value.trim().eq_ignore_ascii_case("PUBLIC");
+            r.private = !r.public;
         } else if l.is("STATUS") {
             r.cancelled = l.value.trim().eq_ignore_ascii_case("CANCELLED");
         } else if l.is("TRANSP") {
@@ -357,7 +372,8 @@ fn read_task<'a>(text: &str, texts: &'a mut [u8], zones: &Zones, changed: &mut b
         } else if l.is("CATEGORIES") {
             r.category = texts.plain(crate::lines::parts(l.value, ',').next().unwrap_or("").trim());
         } else if l.is("CLASS") {
-            r.private = !value.eq_ignore_ascii_case("PUBLIC");
+            r.public = value.eq_ignore_ascii_case("PUBLIC");
+            r.private = !r.public;
         } else if l.is("LAST-MODIFIED") {
             r.modified = utc_stamp(value);
         } else if l.is("PRIORITY") {

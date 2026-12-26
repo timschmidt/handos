@@ -32,6 +32,11 @@ impl Cipher {
         Cipher { cipher: ChaCha20Poly1305::new(key.into()), count: 0 }
     }
 
+    #[cfg(test)]
+    pub fn test(key: u8) -> Self {
+        Cipher::new(&[key; KEY])
+    }
+
     fn nonce(&mut self) -> Option<Nonce> {
         let mut n = [0; 12];
         n[4..].copy_from_slice(&self.count.to_le_bytes());

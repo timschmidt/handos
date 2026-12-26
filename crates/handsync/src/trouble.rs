@@ -52,7 +52,11 @@ impl fmt::Display for Trouble {
                 Error::Ended(Reason::NotPairing) => {
                     "The device shows no code, or there were too many tries. Open Settings, Computers, Pair there."
                 }
-                Error::Ended(Reason::WrongCode) => "Wrong code. The device shows a new one now.",
+                // Somebody on the line between the two gets one guess for each code that is typed.
+                Error::Ended(Reason::WrongCode) => {
+                    "Wrong code. Close the page on the device, open it again and take the new code. If a code that you \
+                     typed right is wrong again, somebody may be between the two: use a cable."
+                }
                 Error::Ended(Reason::Refused) => "Refused on the device. Nothing was changed.",
                 Error::Ended(Reason::Busy) => "The device is busy. Try again in a moment.",
                 Error::Ended(Reason::TooMany) => "The device has four computers already. Remove one there first.",
@@ -60,6 +64,7 @@ impl fmt::Display for Trouble {
                 Error::Ended(Reason::Store) => "The device reports an error of its memory.",
                 Error::Ended(Reason::NotAllowed) => "The device refused a change that was not agreed to.",
                 Error::Ended(Reason::Full) => "The device is full. What was not sent is still here.",
+                Error::Ended(Reason::TooLong) => "That took too long for one sync. Run handsync again to go on.",
                 Error::Ended(Reason::Other) => "The device has ended it for an unknown reason.",
                 Error::Broken | Error::Full(_) => "What the device sent makes no sense. Is it the right one?",
             }),

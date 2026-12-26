@@ -25,7 +25,7 @@ pub struct Partner {
     key: Key,
     pub name: Name,
     /// The number in front of the ids of records made there; never 0, 1 (the
-    /// device) or 255 (second versions).
+    /// device) or 255.
     pub replica: u8,
     /// It knows everything up to this change of the store.
     pub seen: u32,
@@ -99,13 +99,19 @@ impl Partners {
     /// Take a computer in, in place of an earlier entry for the same one.
     /// `wished` is the number that it had before, or 0. `None` if there are
     /// too many.
-    pub(crate) fn add<F>(&mut self, mut new: Partner, wished: u8, store: &Store<'_, F>) -> Option<u8>
+    pub(crate) fn add<F>(&mut self, mut new: Partner, wished: u8, store: &Store<'_, F>) -> Option<Partner>
     where
         F: NorFlash,
     {
         let same = |p: &Option<Partner>| p.as_ref().is_some_and(|p| p.computer == new.computer);
         let place = self.0.iter().position(same).or(self.0.iter().position(Option::is_none))?;
         self.0[place] = None;
+        // Two of one name could not be told apart when the device asks.
+        let taken = |n: &Name| self.iter().any(|p| p.name.is_like(n));
+        let numbered = (2..=MOST as u8 + 1).map(|i| new.name.numbered(i)).find(|n| !taken(n));
+        if taken(&new.name) {
+            new.name = numbered?;
+        }
         let free = |n: u8| (2..255).contains(&n) && self.iter().all(|p| p.replica != n);
         let mut used = [false; 256];
         for r in (0..).map_while(|i| store.nth(i)) {
@@ -113,9 +119,8 @@ impl Partners {
         }
         let unused = (2..255).find(|n| free(*n) && !used[usize::from(*n)]);
         new.replica = Some(wished).filter(|n| free(*n)).or(unused).or((2..255).find(|n| free(*n)))?;
-        let replica = new.replica;
-        self.0[place] = Some(new);
-        Some(replica)
+        self.0[place] = Some(new.clone());
+        Some(new)
     }
 
     fn encode(&self, o: &mut Out) -> Result<(), NoSpace> {

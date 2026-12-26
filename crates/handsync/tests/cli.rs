@@ -2,7 +2,7 @@
 
 use hand_pim::record::{Kind, Note};
 use hand_pim::store::{self, Class};
-use hand_sync::{Changes, Consent, Done, Error, Host, Job, Memory, Pairing, Partner, serve};
+use hand_sync::{Changes, Consent, Done, Error, Host, Job, Memory, Pairing, Partner, Question, serve};
 use hand_testkit::Scratch;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -89,7 +89,7 @@ fn from_pairing_to_unpairing() {
         let real = code.recv().unwrap();
         let wrong = if real == "000000" { "000001" } else { "000000" };
         let (exit, text) = go(&["pair", &port, path], wrong);
-        assert!(exit == 1 && text.contains("Wrong code"), "{text}");
+        assert!(exit == 1 && text.contains("Wrong code. Close the page"), "{text}");
         code.recv().unwrap()
     };
     // As people type it.
@@ -118,13 +118,31 @@ fn from_pairing_to_unpairing() {
     assert_eq!(go(&["export", backup, out.to_str().unwrap()], ""), (0, "1 entries written.\n".into()));
     assert!(out.join("Notes/From the device.md").exists());
 
-    assert_eq!(go(&["unpair"], "").0, 0);
+    assert_eq!(go(&["backups", "--remove-private"], ""), (0, "0 backups with private entries deleted.\n".into()));
+    assert_eq!(go(&["sync", "--remove-private"], "").0, 1);
+
+    let key = std::fs::read(state.join("pairing")).unwrap();
+    let (exit, text) = go(&["unpair"], "");
+    assert!(exit == 0 && text.starts_with("The device has forgotten this computer."), "{text}");
+    assert!(go(&[], "").1.contains("No device yet"));
+    // Whoever says "unknown" need not be the device.
+    std::fs::write(state.join("pairing"), key).unwrap();
+    let (exit, text) = go(&["unpair"], "");
+    assert!(exit == 3 && text.contains("no proof") && text.contains("Settings, Computers"), "{text}");
     assert!(go(&[], "").1.contains("No device yet"));
     let ends: Vec<Result<Done, Error>> = ends.try_iter().collect();
     assert!(
         matches!(
             ends[..],
-            [Err(_), Ok(Done::Paired(_)), Ok(Done::Looked), Ok(Done::Synced { .. }), .., Ok(Done::Unpaired(_))]
+            [
+                Err(_),
+                Ok(Done::Paired(_)),
+                Ok(Done::Looked),
+                Ok(Done::Synced { .. }),
+                ..,
+                Ok(Done::Unpaired(_)),
+                Err(Error::Ended(hand_sync::Reason::Unknown))
+            ]
         ),
         "{ends:?}"
     );

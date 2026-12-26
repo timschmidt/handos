@@ -5,12 +5,25 @@ mod device;
 use device::{Parts, System, Unit};
 use hand_apps::Id;
 use hand_apps::services::*;
+use hand_pim::record::Kind;
+use hand_pim::store::{Class, Env, PARTNERS_ID};
+use hand_system::finish;
 use hand_ui::Key;
 use hand_vault::Block;
 
 const PIN: &str = "2468";
 /// The argument of the PIN page before the security settings.
 const SECURITY: u32 = 4;
+
+struct Now;
+impl Env for Now {
+    fn now(&mut self) -> u32 {
+        1
+    }
+    fn random(&mut self, out: &mut [u8]) {
+        out.fill(4);
+    }
+}
 
 fn check(sys: &mut System) {
     let blocks = sys.keeper.blocks();
@@ -74,6 +87,9 @@ fn a_power_cut_does_not_save_what_ten_wrong_tries_erase() {
     for erases in [false, true] {
         let p = Parts::new();
         let mut u = locked_device(&p);
+        // A computer is paired.
+        let class = Class { private: true, ..Class::new(Kind::SYSTEM) };
+        finish(u.stage.sys.organiser.store().put(PARTNERS_ID, class, b"a key", &mut Now)).unwrap();
         u.stage.sys.close(Lock::Device);
         u.stage.sys.close(Lock::Vault);
         for _ in 0..ERASE_AFTER {
@@ -84,9 +100,11 @@ fn a_power_cut_does_not_save_what_ten_wrong_tries_erase() {
         u.stage.sys.rest.set_pref(Pref::EraseVault, erases.into());
         u.stage.sys.set_level(Level::Volume, 10);
         u.stage.sys.keep();
-        let u = Unit::start(&p, None);
+        let mut u = Unit::start(&p, None);
         assert_eq!(u.stage.sys.pref(Pref::EraseVault), erases.into());
         assert_eq!(u.stage.sys.notes(), usize::from(!erases));
+        let left = finish(u.stage.sys.organiser.store().meta(PARTNERS_ID)).unwrap();
+        assert_eq!((left.deleted, left.trashed), (erases, None), "the keys of computers");
     }
 }
 

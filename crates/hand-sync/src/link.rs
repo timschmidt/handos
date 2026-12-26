@@ -44,18 +44,38 @@ impl Kind {
 }
 
 /// Room for one frame, 34.9 KB. Meant for PSRAM.
-pub struct Memory(pub(crate) [u8; FRAME]);
+pub struct Memory {
+    pub(crate) bytes: [u8; FRAME],
+    /// So much of it may hold something of the last messages.
+    used: usize,
+}
 
 impl Memory {
-    pub const NEW: Memory = Memory([0; FRAME]);
+    pub const NEW: Memory = Memory { bytes: [0; FRAME], used: 0 };
 
     /// Where a message is written before it is sent.
     pub(crate) fn text(&mut self) -> &mut [u8] {
-        &mut self.0[HEAD..HEAD + MESSAGE]
+        &mut self.bytes[HEAD..HEAD + MESSAGE]
     }
 
     pub(crate) fn wipe(&mut self) {
-        self.0.zeroize();
+        self.bytes.zeroize();
+        self.used = 0;
+    }
+
+    fn uses(&mut self, len: usize) {
+        self.used = self.used.max(HEAD + len + TAG);
+    }
+
+    /// Something was written there that will not be sent.
+    pub(crate) fn uses_all(&mut self) {
+        self.used = FRAME;
+    }
+
+    /// The same as [`Memory::wipe`], without going over what is clean.
+    fn wipe_used(&mut self) {
+        self.bytes[..self.used.min(FRAME)].zeroize();
+        self.used = 0;
     }
 }
 
@@ -103,12 +123,13 @@ impl<S: Read + Write> Link<S> {
         if len > MESSAGE {
             return Err(Error::Broken);
         }
+        memory.uses(len);
         let head = head(Kind::Data, len + TAG);
-        let (start, rest) = memory.0.split_at_mut(HEAD);
+        let (start, rest) = memory.bytes.split_at_mut(HEAD);
         start.copy_from_slice(&head);
         let tag = cipher.seal(&head, &mut rest[..len]).ok_or(Error::Broken)?;
         rest[len..len + TAG].copy_from_slice(&tag);
-        self.write(&memory.0[..HEAD + len + TAG]).await
+        self.write(&memory.bytes[..HEAD + len + TAG]).await
     }
 
     async fn bytes(&mut self, to: &mut [u8]) -> Result<(), Error> {
@@ -125,6 +146,8 @@ impl<S: Read + Write> Link<S> {
     }
 
     async fn frame(&mut self, memory: &mut Memory, limit: usize) -> Result<(Kind, usize), Error> {
+        // It may be long until the next one comes: nothing of the last stays.
+        memory.wipe_used();
         let mut h = [0; HEAD];
         self.bytes(&mut h).await?;
         for _ in 0..NOISE {
@@ -137,8 +160,9 @@ impl<S: Read + Write> Link<S> {
                 if len > limit {
                     return Err(Error::Broken);
                 }
-                memory.0[..HEAD].copy_from_slice(&h);
-                self.bytes(&mut memory.0[HEAD..HEAD + len]).await?;
+                memory.uses(len);
+                memory.bytes[..HEAD].copy_from_slice(&h);
+                self.bytes(&mut memory.bytes[HEAD..HEAD + len]).await?;
                 return Ok((kind, len));
             }
             h.copy_within(1.., 0);
@@ -150,7 +174,7 @@ impl<S: Read + Write> Link<S> {
     /// A message of the handshake: what kind, and its text.
     pub async fn receive_plain<'m>(&mut self, memory: &'m mut Memory) -> Result<(Kind, &'m [u8]), Error> {
         let (kind, len) = self.frame(memory, PLAIN).await?;
-        let body = &memory.0[HEAD..HEAD + len];
+        let body = &memory.bytes[HEAD..HEAD + len];
         match (kind, body) {
             (Kind::No, [why, ..]) => Err(Error::Ended(Reason::of(*why))),
             _ => Ok((kind, body)),
@@ -161,7 +185,7 @@ impl<S: Read + Write> Link<S> {
     pub async fn receive(&mut self, memory: &mut Memory) -> Result<usize, Error> {
         let (kind, len) = self.frame(memory, MESSAGE + TAG).await?;
         let (_, cipher) = self.ciphers.as_mut().ok_or(Error::Broken)?;
-        let (head, rest) = memory.0.split_at_mut(HEAD);
+        let (head, rest) = memory.bytes.split_at_mut(HEAD);
         let (text, tag) = rest[..len].split_last_chunk_mut::<TAG>().ok_or(Error::Broken)?;
         if kind != Kind::Data {
             return Err(Error::Broken);

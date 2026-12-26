@@ -695,3 +695,114 @@ fn a_walk_misses_nothing() {
     while l.step(&s) != Step::Done {}
     assert_eq!(l.ids().len(), 800);
 }
+
+/// Records from a computer that means harm: numbers at the ends of their
+/// range in every place. Whatever can be decoded can be listed, rung,
+/// written to a file and changed.
+#[test]
+fn extreme_numbers_in_records() {
+    const ENDS: [i32; 12] =
+        [i32::MIN, i32::MIN + 1, i32::MAX, i32::MAX - 1, -135_140, 2_932_896, 0, -1, 1, 719_162, 20_800, -719_528];
+    let (mut arena, mut env, mut x) = (Box::new(Arena::<200, 256, 32, 4000>::new()), TestEnv::new(), Random(5));
+    let mut f = Flash::new(32);
+    run(S::format(&mut f, &mut Box::new(Work::NEW))).unwrap();
+    let mut s = run(Store::mount(f, arena.memory(), 1)).unwrap().0;
+    run(s.unlock(&KEY, &mut env)).unwrap();
+    let rules =
+        ["FREQ=DAILY", "FREQ=YEARLY;INTERVAL=2", "FREQ=WEEKLY;COUNT=5", "FREQ=MONTHLY;BYMONTHDAY=-1", "FREQ=DAILY"];
+    let (mut b, mut scratch) = (vec![0; MAX_CONTENT], Box::new(Scratch::NEW));
+    let mut read = 0;
+    for _ in 0..6000 {
+        let mut end = || ENDS[x.below(ENDS.len())];
+        let (day, length, list) = (end(), end() as u32, [end(), end(), end()]);
+        let (lead, more, origin, moment) = (end(), end(), end(), end());
+        let rule = rules[x.below(rules.len())];
+        let mut days = [0; 64];
+        let mut o = crate::wire::Out::new(&mut days);
+        for d in list {
+            o.int(d).unwrap();
+        }
+        let days = o.finish().to_vec();
+        let mut rule = Rule::parse(rule);
+        if let Some(r) = &mut rule {
+            r.interval = [1, 2, 255, u16::MAX][x.below(4)];
+            r.end = match x.below(4) {
+                0 => crate::rule::End::Day(origin),
+                1 => crate::rule::End::Moment(i64::from(moment)),
+                _ => r.end,
+            };
+        }
+        let mut alarms = Alarms::default();
+        [lead, more].into_iter().for_each(|a| _ = alarms.add(a));
+        let e = Event {
+            title: "t",
+            start: Local { day, secs: [0, 86_399, u32::MAX][x.below(3)] },
+            length,
+            all_day: x.below(2) == 0,
+            zone: Zone::by_name(["UTC", "Pacific/Auckland"][x.below(2)]).unwrap(),
+            rule: rule.filter(|_| x.below(3) > 0),
+            except: exceptions_from(&days),
+            extra: if x.below(2) == 0 { exceptions_from(&days) } else { Exceptions::default() },
+            origin: (x.below(4) == 0).then_some(Origin { event: u32::MAX, day: origin }),
+            alarms,
+            ..Event::default()
+        };
+        let t = Task {
+            due: Some(day),
+            done: (x.below(2) == 0).then_some(length),
+            remind: Some(Local { day: lead, secs: length }),
+            rule,
+            ..Task::default()
+        };
+        let events = e.encode(&mut b).map(<[u8]>::to_vec);
+        let tasks = t.encode(&mut b).map(<[u8]>::to_vec);
+        let mut ids = Vec::new();
+        for (kind, c) in [(Kind::EVENT, events), (Kind::TASK, tasks)] {
+            let Ok(c) = c else { continue };
+            let good = if kind == Kind::EVENT { Event::decode(&c).is_ok() } else { Task::decode(&c).is_ok() };
+            if good {
+                ids.push((kind, run(s.add(Class::new(kind), &c, &mut env)).unwrap(), c));
+                read += 1;
+            }
+        }
+        for first in [day, i32::MIN, i32::MAX, 20_800, moment] {
+            let mut q = Agenda::days(first, 7, here(), None);
+            for _ in 0..12 {
+                _ = run(q.step(&mut s, &mut b)).unwrap();
+            }
+            let at = i64::from(first) * DAY;
+            // Beyond any day that a record can name.
+            const FAR: i64 = 1 << 50;
+            for (after, until) in [(at, at + 7 * DAY), (-FAR, FAR), (FAR, FAR), (-FAR, -FAR)] {
+                let mut q = Ringing::new(after, until, here());
+                for _ in 0..12 {
+                    _ = run(q.step(&mut s, &mut b)).unwrap();
+                }
+            }
+        }
+        for (kind, id, c) in &ids {
+            let meta = run(s.meta(*id)).unwrap();
+            let mut out = String::new();
+            let mut w = crate::ics::IcsWriter::begin(&mut out, here()).unwrap();
+            if *kind == Kind::EVENT {
+                let e = Event::decode(c).unwrap();
+                w.event(&mut out, &meta, &e, "", None).unwrap();
+                let one = Event { rule: None, extra: Exceptions::default(), ..e };
+                _ = run(remove_occurrence(&mut s, *id, day, &mut scratch, &mut env));
+                _ = run(change_occurrence(&mut s, *id, origin, &one, &mut scratch, &mut env));
+                run(crate::calendar::trash_event(&mut s, *id, &mut scratch, &mut env)).unwrap();
+                run(crate::calendar::restore_event(&mut s, *id, &mut scratch, &mut env)).unwrap();
+            } else {
+                let t = Task::decode(c).unwrap();
+                w.task(&mut out, &meta, &t, "").unwrap();
+                crate::csv::write(&mut out, &meta, &t, "").unwrap();
+                _ = [i32::MIN, moment, i32::MAX].map(|today| t.ticked(length, today).encode(&mut b).map(<[u8]>::len));
+            }
+        }
+        let all: Vec<u32> = (0..).map_while(|i| s.nth(i)).filter(|l| l.record && !l.deleted).map(|l| l.id).collect();
+        run(s.delete_all(&all, &mut env)).unwrap();
+        run(s.purge(s.change())).unwrap();
+        while run(s.tidy()).unwrap() {}
+    }
+    assert!(read > 3000, "{read}");
+}

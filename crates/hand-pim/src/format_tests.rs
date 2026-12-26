@@ -574,3 +574,59 @@ fn export_for_interop() {
         std::fs::write(format!("{dir}/out{name}.txt"), want).unwrap();
     }
 }
+
+/// Dates and lengths at the ends of what can be written, in every place.
+#[test]
+fn extreme_numbers_in_files() {
+    let days = ["00010101", "99991231", "19000101", "21001231", "20270105", "00000101", "99999999"];
+    let times = ["", "T000000", "T235959", "T235960Z", "T235959Z", "T000000Z", "T999999Z"];
+    let spans =
+        ["PT0S", "P999999999W", "-P999999999W", "P999999999DT999999999H", "-PT999999999S", "P36500D", "PT1S", "-P1D"];
+    let rules = [
+        "FREQ=DAILY;INTERVAL=65535",
+        "FREQ=YEARLY;INTERVAL=65535;COUNT=4294967295",
+        "FREQ=WEEKLY;UNTIL=99991231T235959Z",
+        "FREQ=MONTHLY;BYDAY=-5SU;UNTIL=00010101",
+        "FREQ=DAILY;BYSETPOS=-366;BYMONTHDAY=-31",
+    ];
+    let mut x = Random(77);
+    let (mut a, mut b, mut out) = (vec![0; 9000], vec![0; 9000], vec![0; 20_000]);
+    let mut read = 0;
+    for _ in 0..4000 {
+        let mut when = || format!("{}{}", days[x.below(days.len())], times[x.below(times.len())]);
+        let (start, end, day, extra, stamp) = (when(), when(), when(), when(), when());
+        let (span, lead) = (spans[x.below(spans.len())], spans[x.below(spans.len())]);
+        let (rule, offset) = (rules[x.below(rules.len())], ["+2359", "-2359", "+0100", "+9999"][x.below(4)]);
+        let last = if x.below(2) == 0 { format!("DTEND:{end}") } else { format!("DURATION:{span}") };
+        let zone = if x.below(3) == 0 { ";TZID=odd" } else { "" };
+        let alarm = format!("BEGIN:VALARM\r\nTRIGGER:{lead}\r\nEND:VALARM\r\nLAST-MODIFIED:{stamp}\r\n");
+        let f = format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:odd\r\nBEGIN:STANDARD\r\nDTSTART:{day}\r\n\
+             TZOFFSETFROM:{offset}\r\nTZOFFSETTO:{offset}\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n\
+             BEGIN:VEVENT\r\nDTSTART{zone}:{start}\r\n{last}\r\nRRULE:{rule}\r\nEXDATE:{day}\r\nRDATE:{extra}\r\n\
+             RECURRENCE-ID:{day}\r\n{alarm}END:VEVENT\r\n\
+             BEGIN:VTODO\r\nSUMMARY:t\r\nDTSTART:{start}\r\nDUE{zone}:{end}\r\nCOMPLETED:{stamp}\r\nRRULE:{rule}\r\n\
+             {alarm}END:VTODO\r\nEND:VCALENDAR\r\n"
+        );
+        let mut r = ics::Reader::new(&mut a, &mut b, here());
+        feed!(r, f.as_bytes(), x, |i| match i {
+            Item::Event(e) => {
+                read += 1;
+                _ = e.replaces.as_ref().map(|r| r.day_of(&e.event, &here()));
+                let Ok(content) = e.event.encode(&mut out) else { return };
+                let e = Event::decode(content).unwrap();
+                e.days(e.start.day, e.start.day.saturating_add(400), &here()).take(50).for_each(drop);
+                let mut text = String::new();
+                IcsWriter::begin(&mut text, here()).unwrap().event(&mut text, &meta(1, false), &e, "", None).unwrap();
+            }
+            Item::Task(t) => {
+                read += 1;
+                let Ok(content) = t.task.encode(&mut out) else { return };
+                let t = Task::decode(content).unwrap();
+                let mut text = String::new();
+                IcsWriter::begin(&mut text, here()).unwrap().task(&mut text, &meta(1, false), &t, "").unwrap();
+            }
+        });
+    }
+    assert!(read > 3000, "{read}");
+}

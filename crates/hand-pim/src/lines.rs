@@ -435,8 +435,9 @@ impl<'w, W: Write> Folder<'w, W> {
 }
 
 impl<W: Write> Write for Folder<'_, W> {
+    /// Whatever is written, it stays one line: control characters are left out.
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        for c in s.chars() {
+        for c in s.chars().filter(|c| !c.is_control() || *c == '\t') {
             if self.column + c.len_utf8() > 75 {
                 self.out.write_str("\r\n ")?;
                 self.column = 1;
@@ -473,7 +474,7 @@ pub(crate) struct Uid<'a>(pub &'a str, pub u32);
 
 impl fmt::Display for Uid<'_> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        if self.0.is_empty() { write!(f, "{:08x}@handos", self.1) } else { f.write_str(self.0) }
+        if self.0.is_empty() { write!(f, "{:08x}@handos", self.1) } else { write!(f, "{}", Escaped(self.0)) }
     }
 }
 
