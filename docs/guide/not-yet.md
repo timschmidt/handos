@@ -32,6 +32,7 @@ These are in the firmware and work in the simulator. On the device they have not
 - the music player
 - a card that is put in after the start: it is not noticed
 - fetching a map by Wi-Fi
+- the sync with a computer: it worked with a few entries made for the trial, see [Backup](backup.md). There is no other backup of what is in the device
 - recording a track: the position does not reach it yet, so it stays empty
 
 ## Not on this device
@@ -41,7 +42,6 @@ These are in the firmware and work in the simulator. On the device they have not
 ## Not in the firmware
 
 - Charging the battery. It stays off until the reading of the battery's temperature has been confirmed.
-- The sync with a computer, see [Backup](backup.md). There is no other backup of what is in the device.
 - Bluetooth and the phone.
 
 ## What nobody promises

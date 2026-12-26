@@ -2,13 +2,13 @@
 
 ## What there is today
 
-The device cannot make a backup of itself yet. The sync with a computer is written and runs between a computer and the simulator, but has not run on the device. Until then:
+The device cannot make a backup of itself yet. The sync with a computer has worked on the device with a few entries made for the trial, but not yet with those of somebody who uses it. Until then:
 
 - Do not keep the only copy of anything important on the device.
 - Copy the card with a computer now and then. Take it out for that. Maps, music, books, pictures and tracks are ordinary files on it.
 - Write the few things that must not be lost on paper too, above all the recovery code.
 
-The rest of this part tells how the sync works in the simulator, so that you know what is coming.
+The rest of this part tells how the sync works.
 
 ## The sync
 
