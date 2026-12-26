@@ -3,7 +3,7 @@
 //!
 //! No position reaches them so far, and the mesh stays silent. The card's
 //! part is in [`crate::card`], the network's in [`crate::net`].
-use crate::{apps, card, dice, flash, memory, music, net, parts, rune};
+use crate::{apps, card, dice, flash, memory, music, net, parts, port, rune};
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use embassy_futures::block_on;
 use embedded_storage_async::nor_flash::{ErrorType, MultiwriteNorFlash, NorFlash, ReadNorFlash};
@@ -234,7 +234,12 @@ pub fn start() -> System {
         unsafe { memory::back_to(mark) };
     }
     let stores = stores.or_else(|| self::stores([SPARE, keeper::LOCK, SPARE].map(Place::memory)));
-    let (organiser, keeper, mail) = stores.unwrap_or_else(|| panic!("no store"));
+    let (mut organiser, keeper, mail) = stores.unwrap_or_else(|| panic!("no store"));
+    if parts::has(parts::SYNC) {
+        let (shared, session) = organiser.share(memory::place(|| None));
+        port::SESSION.signal(session);
+        organiser = shared;
+    }
     if damaged || rune::fell() {
         let damage = if damaged { Damage::NoStore } else { Damage::Restarted };
         let mut lines = [Str::new(); 6];

@@ -9,7 +9,7 @@ use crate::{
     dog, flash,
     hardware::{MOTOR, Motor},
     input::{self, EVENTS, Event, What},
-    light, live, memory, music, net, off, panel,
+    light, live, memory, music, net, off, panel, port,
     restart::{self, How},
     rune, sound,
     system::{self, System},
@@ -20,7 +20,7 @@ use core::{
 };
 use embassy_futures::{
     join::join,
-    select::{Either4, select4},
+    select::{Either, Either4, select, select4},
 };
 use embassy_sync::{
     blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
@@ -29,7 +29,7 @@ use embassy_sync::{
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use hand_apps::{
     Id, Narrator, Notice, Shell,
-    services::{Action, Device as _, Level, Pref, Radio, Request, Settings as _},
+    services::{Action, Device as _, Level, Lock, Pref, Radio, Request, Settings as _, Vault as _},
 };
 use hand_board::light::{Keys, Wish};
 use hand_pim::{store::Error, zone::Zone};
@@ -346,17 +346,33 @@ pub async fn run() {
                 None => core::future::pending().await,
             }
         };
+        let computers = port::SHARED.try_get();
+        let news_of_sync = async {
+            match computers {
+                Some(c) => c.news().await,
+                None => core::future::pending().await,
+            }
+        };
+        let told = select(news_of_net, news_of_sync);
+        port::listen(shell, sys.is_open(Lock::Device));
         dog::interface(false);
-        let (event, called) = match select4(EVENTS.receive(), Timer::at(due), rune::FROM_RUNE.wait(), news_of_net).await
-        {
+        let mut synced = false;
+        let (event, called) = match select4(EVENTS.receive(), Timer::at(due), rune::FROM_RUNE.wait(), told).await {
             Either4::First(e) => (Some(e), false),
-            Either4::Second(()) | Either4::Fourth(()) => (None, false),
+            Either4::Fourth(Either::Second(())) => {
+                synced = true;
+                (None, false)
+            }
+            Either4::Second(()) | Either4::Fourth(_) => (None, false),
             Either4::Third(()) => (None, true),
         };
         dog::interface(true);
         laps.end(Part::Wait);
         let start = Instant::now();
         tell_time(sys, start);
+        if synced || computers.is_some_and(|c| c.take_news()) {
+            shell.notify(sys, Notice::Changed, ms());
+        }
         if event.is_some() {
             touched = start;
         }

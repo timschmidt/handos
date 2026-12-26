@@ -126,17 +126,20 @@ pub fn place<T>(make: impl FnOnce() -> T) -> &'static mut T {
     psram().write(make())
 }
 
+/// What [`far`] runs.
+pub type Far = Pin<&'static mut dyn Future<Output = ()>>;
+
 /// What a task keeps between two steps, in PSRAM. For slow tasks: a task's own
 /// place is in internal memory, which is short.
-pub fn far_away(work: impl Future<Output = ()> + 'static) -> Pin<&'static mut dyn Future<Output = ()>> {
+pub fn far_away(work: impl Future<Output = ()> + 'static) -> Far {
     Pin::static_mut(place(|| work))
 }
 
-/// The task for one of those: network, its time, card, fetching, speech, and two
-/// for music. One place too few shows itself only on the device, so there is one
-/// to spare.
-#[embassy_executor::task(pool_size = 8)]
-pub async fn far(work: Pin<&'static mut dyn Future<Output = ()>>) {
+/// The task for one of those: network, its time, card, fetching, speech, two for
+/// music, two for the USB port, and the console. One place too few shows itself
+/// only on the device, so there is one to spare.
+#[embassy_executor::task(pool_size = 11)]
+pub async fn far(work: Far) {
     work.await;
 }
 

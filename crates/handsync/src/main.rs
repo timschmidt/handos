@@ -16,7 +16,7 @@ const HELP: &str = "\
 Keeps the calendar, contacts, tasks and notes of a HandOS device in step with a
 folder of ordinary files: Calendar.ics, Tasks.ics, Contacts.vcf, Notes/*.md.
 
-  handsync pair PORT FOLDER     Pair with the device; it shows a code
+  handsync pair [PORT] FOLDER   Pair with the device; it shows a code
   handsync [sync]               Sync; both sides may have changed
       --dry-run                 Only show what would be done
       --delete                  Go on even if much would be deleted
@@ -28,7 +28,8 @@ folder of ordinary files: Calendar.ics, Tasks.ics, Contacts.vcf, Notes/*.md.
   handsync unpair               The device forgets this computer
 
 Everywhere:
-  --port PORT    /dev/tty... or HOST:PORT, if it is another one today
+  --port PORT    /dev/tty... or HOST:PORT, if it is another one today. Without
+                 a port the only device on USB is taken
   --state DIR    Where the key, notes and backups are; one for each device.
                  Usually ~/.local/share/handsync
 
@@ -129,7 +130,13 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+/// An empty name means: the only device there is.
 fn connect(name: &str) -> Result<Port, Trouble> {
+    let found = match name {
+        "" => handsync::port::only_one().map_err(|e| other(e.to_string()))?,
+        name => name.to_owned(),
+    };
+    let name = &*found;
     let waiting = || eprintln!("Look at the device: it may be asking you something.");
     Port::open(name, waiting).map_err(|e| Trouble::File(name.into(), e.to_string()))
 }
@@ -146,6 +153,10 @@ fn run(args: &Args) -> Result<bool, Trouble> {
     lock.try_lock().map_err(|_| other("Another handsync is running."))?;
 
     if let ["pair", port, folder] = words[..] {
+        return pair_with(&place, port, Path::new(folder)).map(|()| true);
+    }
+    if let ["pair", folder] = words[..] {
+        let port = args.port.as_deref().unwrap_or("");
         return pair_with(&place, port, Path::new(folder)).map(|()| true);
     }
     if args.remove_private && words != ["backups"] {
@@ -172,7 +183,7 @@ fn run(args: &Args) -> Result<bool, Trouble> {
         ["restore", from] => Some(open_backup(&place, from)?),
         _ => return Err(other("That is no command. See handsync --help.")),
     };
-    let none = || other("No device yet. Open Settings, Computers, Pair on it, and run: handsync pair PORT FOLDER");
+    let none = || other("No device yet. Open Settings, Computers, Pair on it, and run: handsync pair FOLDER");
     let paired = Pairing::load(&place.pairing_file())?.ok_or_else(none)?;
     place.folder = paired.folder.clone().into();
     let port = connect(args.port.as_ref().unwrap_or(&paired.port))?;

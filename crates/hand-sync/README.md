@@ -5,6 +5,10 @@ the device's side (`serve`) and the computer's (`Client`). How it works, and wha
 it protects against, is at the head of `src/lib.rs`. The tool for the computer is
 `crates/handsync`.
 
+On the USB port the sync shares the line with the console. How the two are told
+apart is at the head of `src/port.rs`; the task that has the port is
+`hand_system::port`, and `fw/src/port.rs` puts it on the hardware.
+
 ## For whoever writes a `Host`
 
 This crate decides who may do what. It cannot see the screen, the lock or the
@@ -82,7 +86,10 @@ one is possible.
 - [ ] One session at a time, with one `Memory`, in PSRAM.
 - [ ] Nothing of it is logged: no contents, names, codes, keys, nor how many
       private records there are.
-- [ ] The device listens only while the owner wants it to.
-- [ ] Nothing here resets or reconnects USB.
+- [ ] The device listens only while the owner wants it to. A build for the bench
+      listens always, and asks. A release has its USB port off the bus except
+      while the page Computers or Pair is open.
+- [ ] Nothing here resets USB. On the computer nothing may set DTR or RTS either:
+      the chip restarts when RTS is on while DTR is off.
 - [ ] The stack and the watchdog are tested on the device with a record of 32 KB
       and a full store.

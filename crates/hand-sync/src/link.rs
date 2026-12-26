@@ -10,7 +10,7 @@ use embedded_io_async::{Read, Write};
 use hand_pim::store::MAX_CONTENT;
 use zeroize::Zeroize;
 
-const MARK: u8 = 0xf5;
+pub(crate) const MARK: u8 = 0xf5;
 pub(crate) const HEAD: usize = 5;
 /// The longest message: a record with what belongs to it.
 pub(crate) const MESSAGE: usize = MAX_CONTENT + 32;

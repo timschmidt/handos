@@ -1,4 +1,5 @@
-//! The USB port of a release: closed, but for installing.
+//! The USB port of a release: closed, but for installing, and for the sync
+//! while its owner has the page about computers open.
 //!
 //! The chip's USB unit is also a debugger's way to the processor: a cable and
 //! a program are enough to read and change the memory of the running device
@@ -24,6 +25,19 @@ pub fn close() {
         w.dp_pulldown().clear_bit();
         w.dm_pulldown().clear_bit();
         w.usb_pad_enable().clear_bit()
+    });
+}
+
+/// For the sync: a computer sees a serial port, and no debugger behind it.
+/// But it can restart the device into the loader, with the memory as it was.
+/// So this is only for as long as the owner wants a computer there.
+#[cfg(feature = "release")]
+pub fn listen() {
+    USB_DEVICE::regs().conf0().modify(|_, w| {
+        w.usb_jtag_bridge_en().set_bit();
+        w.pad_pull_override().set_bit();
+        w.dp_pullup().set_bit();
+        w.usb_pad_enable().set_bit()
     });
 }
 

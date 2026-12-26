@@ -1161,9 +1161,36 @@ fn hostile_contents() {
     assert_eq!(records(&mut d), before);
 }
 
-/// Over a real serial line, with a console that chats in between.
+/// The device's end of a serial port, from the first byte of a session on.
+struct Opened(Option<u8>, Port);
+
+impl embedded_io_async::ErrorType for Opened {
+    type Error = embedded_io_async::ErrorKind;
+}
+
+impl embedded_io_async::Read for Opened {
+    async fn read(&mut self, to: &mut [u8]) -> Result<usize, Self::Error> {
+        if let (Some(b), Some(to)) = (self.0.take(), to.first_mut()) {
+            *to = b;
+            return Ok(1);
+        }
+        self.1.read(to).await
+    }
+}
+
+impl embedded_io_async::Write for Opened {
+    async fn write(&mut self, bytes: &[u8]) -> Result<usize, Self::Error> {
+        self.1.write(bytes).await
+    }
+    async fn flush(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+/// Over a real serial line, with a console that chats before and after.
 #[test]
 fn over_a_serial_port() {
+    use hand_sync::port::{Gate, Heard, Word, word};
     let (ours, theirs) = serial2::SerialPort::pair().unwrap();
     let (tell, told) = std::sync::mpsc::channel();
     let dir = Scratch::new("serial");
@@ -1171,12 +1198,31 @@ fn over_a_serial_port() {
         let mut arena = small();
         let (mut b, _) = bench(&mut arena, &dir);
         tell.send((b.key.clone(), b.p.clone())).unwrap();
-        let mut line = [0; 6];
-        theirs.read_exact(&mut line).unwrap();
-        assert_eq!(&line, b"\nsync\n");
-        theirs.write_all("sync\r\nlog: \u{1f4c5}\r\n".as_bytes()).unwrap();
-        let port = Port::quiet(theirs).unwrap();
+        theirs.write_all("log: \u{1f4c5}\r\n".as_bytes()).unwrap();
+        let (mut gate, mut first, mut number) = (Gate::new(), [0], None);
+        let mut answers = 0;
+        loop {
+            theirs.read_exact(&mut first).unwrap();
+            match gate.hear(first[0], 0) {
+                Heard::Asks(n) => {
+                    // The first call finds nobody, so there is another one.
+                    answers += 1;
+                    if answers > 1 {
+                        theirs.write_all(&word(Word::Ready, &n)).unwrap();
+                        theirs.write_all(b"\n").unwrap();
+                    }
+                    number = Some(n);
+                }
+                Heard::Begins(n) => break assert_eq!(number, Some(n)),
+                _ => {}
+            }
+        }
+        let after = theirs.try_clone().unwrap();
+        let port = Opened(Some(first[0]), Port::quiet(theirs).unwrap());
         let done = embassy_futures::block_on(serve(port, &mut b.d, &mut Box::new(Memory::NEW)));
+        // The computer may have closed its end by now, as it has all it wants.
+        _ = after.write_all(&word(Word::End, &number.unwrap()));
+        _ = after.write_all(b"\nhand_ok\n");
         // The folder is deleted when the other side is done with it.
         (done, titles(&mut b.d).len(), dir)
     });
@@ -1187,9 +1233,64 @@ fn over_a_serial_port() {
         let (c, started) = Client::open(port, &key, &me(), false, &[9; 32], &mut m).await?;
         sync(c, started, &p, Options::default(), NOW).await
     });
+    let r = r.unwrap_or_else(|e| panic!("{e}"));
     let (done, titles, _dir) = device.join().unwrap();
     assert!(matches!(done, Ok(Done::Synced { .. })), "{done:?}");
-    assert_eq!((r.unwrap_or_else(|e| panic!("{e}")).lines.len(), titles), (14, 14));
+    assert_eq!((r.lines.len(), titles), (14, 14));
+}
+
+/// The device breaks off, for example because it was locked: the computer does
+/// not wait for an answer any more. And it says when it goes itself.
+#[test]
+fn the_end_on_a_serial_port() {
+    use embedded_io_async::{Read as _, Write as _};
+    use hand_sync::port::{LEN, Word, number, word};
+    let (ours, theirs) = serial2::SerialPort::pair().unwrap();
+    let n = number([1, 2, 3, 4]);
+    let device = std::thread::spawn(move || {
+        let mut b = [0; LEN];
+        theirs.read_exact(&mut b).unwrap();
+        theirs.write_all(&word(Word::Ready, &n)).unwrap();
+        theirs.write_all(b"\n").unwrap();
+        // Nothing else comes before the computer has said something.
+        theirs.read_exact(&mut b[..1]).unwrap();
+        theirs.write_all(&[&b"answer"[..], &word(Word::End, &number([9; 4])), b"last"].concat()).unwrap();
+        theirs.write_all(&word(Word::End, &n)).unwrap();
+        theirs.write_all(b"\nhand_ok\n").unwrap();
+        theirs
+    });
+    let mut port = Port::of(ours).unwrap();
+    embassy_futures::block_on(port.write_all(b"x")).unwrap();
+    let mut theirs = device.join().unwrap();
+    let (mut all, mut b) = (Vec::new(), [0; 64]);
+    let start = std::time::Instant::now();
+    let end = loop {
+        match embassy_futures::block_on(port.read(&mut b)) {
+            Ok(n) => all.extend(&b[..n]),
+            Err(e) => break e,
+        }
+    };
+    assert_eq!(end, embedded_io_async::ErrorKind::ConnectionReset);
+    assert!(start.elapsed().as_secs() < 5);
+    let all = String::from_utf8_lossy(&all).into_owned();
+    // That of another session does not count.
+    assert!(all.trim_start().starts_with("answer") && all.contains("last"), "{all:?}");
+    drop(port);
+    theirs.set_read_timeout(std::time::Duration::from_millis(300)).unwrap();
+    assert!(theirs.read_exact(&mut b[..1]).is_err(), "it is over already");
+
+    let (ours, theirs) = serial2::SerialPort::pair().unwrap();
+    // Else what is on its way would be lost with the last one of this end.
+    let _open = ours.try_clone().unwrap();
+    let device = std::thread::spawn(move || {
+        let mut b = [0; 2 * LEN];
+        theirs.read_exact(&mut b[..LEN]).unwrap();
+        theirs.write_all(&word(Word::Ready, &n)).unwrap();
+        theirs.read_exact(&mut b[LEN..]).unwrap();
+        b
+    });
+    drop(Port::of(ours).unwrap());
+    assert_eq!(device.join().unwrap()[..], [word(Word::Asks, &n), word(Word::End, &n)].concat());
 }
 
 fn peak() -> u64 {

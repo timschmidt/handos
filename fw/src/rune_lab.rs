@@ -2,8 +2,8 @@
 //! interface and prints what comes back. `work N` looks for N stamps, one
 //! after the other. Both beside the console, so that it can scroll meanwhile.
 use crate::{
-    console::Line,
     measure::Dice,
+    port::Line,
     rune,
     stamp::{self, Outcome},
 };

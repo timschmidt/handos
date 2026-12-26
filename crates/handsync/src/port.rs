@@ -1,18 +1,28 @@
 //! The way to the device: a serial port, or a network address.
 
 use embedded_io_async::{ErrorKind, ErrorType, Read, Write};
+use hand_sync::port::{Ear, LEN, Number, Word, number, word};
 use std::io;
 use std::net::TcpStream;
+use std::path::Path;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 /// Until the device says anything at all.
 const FIRST: Duration = Duration::from_secs(20);
 /// Later it may be waiting for its owner.
 const LATER: Duration = Duration::from_secs(180);
+/// The device may be starting, or have missed it.
+const AGAIN: Duration = Duration::from_secs(1);
 const STEP: Duration = Duration::from_millis(200);
 /// For all of it. The device ends a session after an hour by itself; what
 /// goes on sending after that is something else.
 const LONGEST: Duration = Duration::from_secs(70 * 60);
+
+/// Where Linux names the serial ports by what is plugged in, and the beginning
+/// of what it calls the USB unit in the chip of the device.
+const BY_ID: &str = "/dev/serial/by-id";
+const DEVICE: &str = "usb-Espressif_USB_JTAG_serial_debug_unit";
 
 enum Way {
     Serial(serial2::SerialPort),
@@ -25,59 +35,151 @@ pub struct Port {
     end: Instant,
     /// Called once when an answer takes long.
     waiting: Option<fn()>,
+    /// The session's number on a serial port, which the device shares with its
+    /// console, and an ear for its words.
+    number: Option<(Number, Ear)>,
+    /// The device has said that it is over.
+    over: bool,
 }
 
 fn is_net(name: &str) -> bool {
     !name.contains('/') && name.contains(':')
 }
 
+/// The ports of devices that are plugged in, as far as the system names them
+/// by what they are. Only looks: no port is opened for it.
+fn devices(by_id: &Path) -> Vec<String> {
+    let Ok(dir) = std::fs::read_dir(by_id) else { return Vec::new() };
+    let ours = dir.flatten().filter(|e| e.file_name().to_string_lossy().starts_with(DEVICE));
+    // The name behind the link, as the other one has the device's number in it.
+    let names = ours.filter_map(|e| std::fs::canonicalize(e.path()).ok()?.to_str().map(str::to_owned));
+    let mut names: Vec<_> = names.collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The port of the only device there is.
+///
+/// # Errors
+/// If there is none, or more than one: which are there.
+pub fn only_one() -> io::Result<String> {
+    only_of(devices(Path::new(BY_ID)))
+}
+
+fn only_of(mut all: Vec<String>) -> io::Result<String> {
+    match all.len() {
+        1 => Ok(all.remove(0)),
+        0 => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "No device found on USB. Is it switched on, and Settings, Computers open on it? Else name its port.",
+        )),
+        _ => Err(io::Error::other(format!("There are several devices: name the port of one. {}", all.join(" ")))),
+    }
+}
+
 impl Port {
     /// `/dev/tty...`, or `host:port`. `waiting` is called once if the device
     /// seems to wait for its owner.
+    ///
+    /// Opening and closing a serial port must not restart the device: its chip
+    /// does so when RTS is on while DTR is off. Linux sets both at once when a
+    /// port is opened, and takes both back at once when it is closed. So
+    /// nothing here may ever set one of them, and nothing resets USB.
+    ///
+    /// # Errors
+    /// If the port cannot be opened, or if no device answers.
     pub fn open(name: &str, waiting: fn()) -> io::Result<Self> {
-        let way = if is_net(name) {
+        if is_net(name) {
             let s = TcpStream::connect(name)?;
             s.set_nodelay(true)?;
             s.set_read_timeout(Some(STEP))?;
             s.set_write_timeout(Some(FIRST))?;
-            Way::Net(s)
-        } else {
-            // The speed means nothing over USB.
-            Way::Serial(serial2::SerialPort::open(name, 115_200)?)
-        };
-        Port::with(way, waiting)
+            return Ok(Port::with(Way::Net(s), Some(waiting)));
+        }
+        // The system can take for ever, for example if an earlier program has
+        // left something in the port that no device takes.
+        let (tell, told) = mpsc::channel();
+        let path = name.to_owned();
+        // The speed means nothing over USB.
+        std::thread::spawn(move || tell.send(serial2::SerialPort::open(path, 115_200)));
+        let late = || io::Error::new(io::ErrorKind::TimedOut, "the port does not open; unplug the device once");
+        let port = told.recv_timeout(FIRST).map_err(|_| late())??;
+        let mut random = [0; 4];
+        getrandom::fill(&mut random).map_err(io::Error::other)?;
+        Port::call(port, Some(waiting), random, FIRST)
     }
 
-    fn with(mut way: Way, waiting: fn()) -> io::Result<Self> {
-        if let Way::Serial(s) = &mut way {
-            s.set_read_timeout(STEP)?;
-            s.set_write_timeout(FIRST)?;
-            s.discard_input_buffer()?;
+    fn with(way: Way, waiting: Option<fn()>) -> Self {
+        Port { way, heard: false, end: Instant::now() + LONGEST, waiting, number: None, over: false }
+    }
+
+    /// Has the console hand over the port: `hand_sync::port`.
+    fn call(mut s: serial2::SerialPort, waiting: Option<fn()>, random: [u8; 4], most: Duration) -> io::Result<Self> {
+        s.set_read_timeout(STEP)?;
+        s.set_write_timeout(FIRST)?;
+        s.discard_input_buffer()?;
+        let mut p = Port::with(Way::Serial(s), waiting);
+        let ours = number(random);
+        let (start, mut asked) = (Instant::now(), None::<Instant>);
+        let mut ear = Ear::default();
+        let mut b = [0; 256];
+        while start.elapsed() < most {
+            if asked.is_none_or(|t| t.elapsed() >= AGAIN) {
+                p.send_all(&word(Word::Asks, &ours))?;
+                asked = Some(Instant::now());
+            }
+            let n = match p.receive(&mut b) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(n) => n,
+                Err(e) if is_slow(&e) => continue,
+                Err(e) => return Err(e),
+            };
+            // After the right word nothing but a new line comes before we say
+            // something.
+            match b[..n].iter().filter_map(|b| ear.hear(*b)).find(|h| h.1 == ours) {
+                Some((Word::Ready, _)) => {
+                    p.number = Some((ours, Ear::default()));
+                    return Ok(p);
+                }
+                Some((Word::No, _)) => {
+                    let why = "the device does not sync now; try again in a moment, or restart it";
+                    return Err(io::Error::new(io::ErrorKind::ConnectionRefused, why));
+                }
+                _ => {}
+            }
         }
-        let mut p = Port { way, heard: false, end: Instant::now() + LONGEST, waiting: Some(waiting) };
-        if matches!(p.way, Way::Serial(_)) {
-            // The console hands the port over at this word. What it says is
-            // no frame, and is passed over.
-            p.send(b"\nsync\n")?;
-        }
-        Ok(p)
+        Err(io::Error::new(io::ErrorKind::TimedOut, "no HandOS device with the sync answers there"))
     }
 
     #[cfg(test)]
     pub fn of(s: serial2::SerialPort) -> io::Result<Self> {
-        Port::with(Way::Serial(s), || ())
+        Port::call(s, None, [1, 2, 3, 4], Duration::from_secs(3))
     }
 
     /// The device's end, which says nothing by itself.
     #[cfg(test)]
     pub fn quiet(mut s: serial2::SerialPort) -> io::Result<Self> {
         s.set_read_timeout(STEP)?;
-        Ok(Port { way: Way::Serial(s), heard: false, end: Instant::now() + LONGEST, waiting: None })
+        Ok(Port::with(Way::Serial(s), None))
     }
 
     #[cfg(test)]
-    pub fn ends_after(self, time: Duration) -> Self {
-        Port { end: Instant::now() + time, ..self }
+    pub fn ends_after(mut self, time: Duration) -> Self {
+        self.end = Instant::now() + time;
+        self
+    }
+
+    fn send_all(&mut self, mut bytes: &[u8]) -> io::Result<()> {
+        while !bytes.is_empty() {
+            match self.send(bytes) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(n) => bytes = &bytes[n..],
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
     }
 
     fn send(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -95,6 +197,18 @@ impl Port {
     }
 }
 
+impl Drop for Port {
+    /// The device need not find out by itself that nobody is there any more.
+    fn drop(&mut self) {
+        if let (Some((number, _)), false) = (self.number.take(), self.over) {
+            if let Way::Serial(s) = &mut self.way {
+                _ = s.set_write_timeout(STEP);
+            }
+            _ = self.send_all(&word(Word::End, &number));
+        }
+    }
+}
+
 fn is_slow(e: &io::Error) -> bool {
     matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted)
 }
@@ -108,13 +222,24 @@ impl Read for Port {
     async fn read(&mut self, to: &mut [u8]) -> Result<usize, ErrorKind> {
         let begun = Instant::now();
         loop {
+            if self.over {
+                return Err(ErrorKind::ConnectionReset);
+            }
             if Instant::now() > self.end {
                 return Err(ErrorKind::TimedOut);
             }
             match self.receive(to) {
                 Ok(n) => {
                     self.heard |= n > 0;
-                    return Ok(n);
+                    let Some((ours, ear)) = &mut self.number else { return Ok(n) };
+                    let end = to[..n].iter().position(|b| ear.hear(*b) == Some((Word::End, *ours)));
+                    let Some(end) = end else { return Ok(n) };
+                    self.over = true;
+                    // The last answer still counts, if it lies before the word.
+                    let before = (end + 1).saturating_sub(LEN);
+                    if before > 0 {
+                        return Ok(before);
+                    }
                 }
                 Err(e) if !is_slow(&e) => return Err(ErrorKind::Other),
                 Err(_) if begun.elapsed() > if self.heard { LATER } else { FIRST } => return Err(ErrorKind::TimedOut),
@@ -143,5 +268,73 @@ impl Write for Port {
 
     async fn flush(&mut self) -> Result<(), ErrorKind> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hand_testkit::Scratch;
+
+    #[test]
+    fn the_only_device() {
+        let dir = Scratch::new("by-id");
+        let by_id = dir.join("by-id");
+        assert!(devices(&by_id).is_empty());
+        std::fs::create_dir(&by_id).unwrap();
+        let plug = |tty: &str, name: &str| {
+            let tty = dir.join(tty);
+            std::fs::write(&tty, "").unwrap();
+            std::os::unix::fs::symlink(&tty, by_id.join(name)).unwrap();
+            std::fs::canonicalize(tty).unwrap().to_str().unwrap().to_owned()
+        };
+        plug("ttyUSB0", "usb-Somebody_Else_1234-if00");
+        // One whose device has just gone.
+        std::os::unix::fs::symlink(dir.join("ttyACM7"), by_id.join(format!("{DEVICE}_07-if00"))).unwrap();
+        assert_eq!(only_of(devices(&by_id)).unwrap_err().kind(), io::ErrorKind::NotFound);
+        let one = plug("ttyACM0", &format!("{DEVICE}_01-if00"));
+        assert_eq!(only_of(devices(&by_id)).unwrap(), one);
+        let two = plug("ttyACM1", &format!("{DEVICE}_02-if00"));
+        let e = only_of(devices(&by_id)).unwrap_err().to_string();
+        assert!(e.ends_with(&format!("{one} {two}")), "{e}");
+    }
+
+    /// What the other end says to the first call, and what comes of it.
+    fn answered(with: impl FnOnce(&[u8], &serial2::SerialPort) + Send + 'static) -> (io::Result<Port>, Vec<u8>) {
+        let (ours, theirs) = serial2::SerialPort::pair().unwrap();
+        let device = std::thread::spawn(move || {
+            let mut b = [0; LEN];
+            theirs.read_exact(&mut b).unwrap();
+            with(&b, &theirs);
+            // What else comes, until nothing does.
+            let mut theirs = theirs;
+            theirs.set_read_timeout(AGAIN * 2).unwrap();
+            let mut rest = Vec::new();
+            while theirs.read_exact(&mut b[..1]).is_ok() {
+                rest.push(b[0]);
+            }
+            rest
+        });
+        (Port::of(ours), device.join().unwrap())
+    }
+
+    #[test]
+    fn a_device_that_says_no() {
+        let ours = number([1, 2, 3, 4]);
+        let (port, _) = answered(move |asked, s| {
+            assert_eq!(asked, word(Word::Asks, &ours));
+            // Of an earlier session, and text around.
+            let all = [&word(Word::Ready, b"00000000")[..], b"hand_ok\n", &word(Word::No, &ours), b"\n"].concat();
+            s.write_all(&all).unwrap();
+        });
+        assert_eq!(port.err().unwrap().kind(), io::ErrorKind::ConnectionRefused);
+    }
+
+    /// It asks again, and gives up some time.
+    #[test]
+    fn a_device_that_knows_no_sync() {
+        let (port, rest) = answered(|_, s| s.write_all(b"hand_error unknown command\n").unwrap());
+        assert_eq!(port.err().unwrap().kind(), io::ErrorKind::TimedOut);
+        assert!(rest.len() >= LEN && rest.chunks(LEN).all(|w| w == word(Word::Asks, &number([1, 2, 3, 4]))));
     }
 }

@@ -18,16 +18,20 @@ pub const RUNE: u32 = 8;
 /// The thread of the network, which also keeps the card's file system. The
 /// radio does nothing before somebody asks.
 pub const NET: u32 = 16;
-pub const ALL: u32 = 31;
+/// The sync with a computer over the USB port. Without `stores` it has the
+/// empty ones in memory, and the owner's stay out of it.
+pub const SYNC: u32 = 32;
+pub const ALL: u32 = 63;
 
 /// And what each cannot do without. Keys made from poor numbers must never
 /// reach the flash.
-const NAMES: [(&str, u32); 6] = [
+const NAMES: [(&str, u32); 7] = [
     ("dice", DICE),
     ("services", SERVICES),
     ("stores", STORES | DICE | SERVICES),
     ("rune", RUNE | SERVICES),
     ("net", NET | SERVICES),
+    ("sync", SYNC | DICE | SERVICES),
     ("all", ALL),
 ];
 
@@ -60,7 +64,7 @@ pub fn choose(on_trial: bool) {
         _ => ALL,
     };
     ON.store(on, Ordering::Relaxed);
-    println!("hand_boot parts={on:#07b}");
+    println!("hand_boot parts={on:#08b}");
 }
 
 /// For the next start only. No word: none of them. False for a word that is

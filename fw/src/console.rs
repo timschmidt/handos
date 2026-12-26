@@ -1,46 +1,12 @@
-//! Commands from the USB serial port, for the bench: see [`run`].
+//! Commands from the USB serial port, for the bench: see [`run`]. They come
+//! through [`crate::port`].
 use crate::{
-    card, hardware, input, last, light, memory, net, panel, parts,
+    card, hardware, input, last, light, memory, net, panel, parts, port,
     restart::{self, How},
     sound, trial, ui,
 };
 use embassy_time::{Instant, Timer};
-use esp_hal::{Blocking, usb::usb_serial_jtag::UsbSerialJtagRx};
 use uc8253::Frame;
-
-pub struct Line {
-    bytes: [u8; 128],
-    len: usize,
-}
-
-impl Line {
-    const EMPTY: Self = Self { bytes: [0; 128], len: 0 };
-
-    pub fn text(&self) -> &str {
-        core::str::from_utf8(&self.bytes[..self.len]).unwrap_or("")
-    }
-
-    async fn read(rx: &mut UsbSerialJtagRx<'static, Blocking>) -> Self {
-        let mut line = Self::EMPTY;
-        loop {
-            let mut b = [0];
-            while rx.read_buffered(&mut b).is_ok_and(|n| n > 0) {
-                match b[0] {
-                    b'\n' | b'\r' if line.len > 0 => return line,
-                    b'\n' | b'\r' => {}
-                    b if line.len < line.bytes.len() => {
-                        line.bytes[line.len] = b;
-                        line.len += 1;
-                    }
-                    _ => {}
-                }
-            }
-            // Nobody can type without USB, and each look wakes the processor.
-            let asleep = cfg!(feature = "doze") && !crate::live::on_usb();
-            Timer::after_millis(if asleep { 1000 } else { 5 }).await;
-        }
-    }
-}
 
 fn number(word: Option<&str>) -> u32 {
     word.and_then(|w| w.parse().ok()).unwrap_or(0)
@@ -87,11 +53,10 @@ async fn again(how: How) {
 /// leaves USB meanwhile, and the side key wakes it too.
 /// `update FILE [BUILD]` installs a signed file from the card, with BUILD also
 /// if it is not newer; `start all` runs it.
-#[embassy_executor::task]
-pub async fn run(mut rx: UsbSerialJtagRx<'static, Blocking>) {
+pub async fn run() {
     let shot = memory::psram().write(Frame::white());
     loop {
-        let line = Line::read(&mut rx).await;
+        let line = port::LINES.receive().await;
         let mut words = line.text().split_whitespace();
         let Some(command) = words.next() else { continue };
         if input::act(command, words.clone()).await {
@@ -104,12 +69,13 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Blocking>) {
                 let rate = ui.rate();
                 // Sum and maximum of each part, in microseconds.
                 println!("hand_parts rounds={}{:?}", ui.rounds, ui.spent);
+                port::report();
                 println!("hand_stats pictures_per_s={}.{} {:?} {ui:?}", rate / 10, rate % 10, panel::take_stats());
             }
             "memory" => memory::report(),
             "boot" => {
                 last::story();
-                println!("hand_boot on_trial={} parts={:#07b}", trial::is_on(), parts::on());
+                println!("hand_boot on_trial={} parts={:#08b}", trial::is_on(), parts::on());
                 println!("hand_ok");
             }
             "start" if parts::ask(&mut words) => again(How::Again).await,

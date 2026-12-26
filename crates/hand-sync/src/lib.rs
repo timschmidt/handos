@@ -49,6 +49,7 @@ mod link;
 mod message;
 mod noise;
 mod partners;
+pub mod port;
 
 pub use client::{Client, Listed, New, Paired, RANDOM, pair};
 pub use device::{Consent, Done, Host, Job, Question, serve};

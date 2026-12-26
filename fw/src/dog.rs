@@ -109,6 +109,16 @@ pub fn interface(works: bool) {
     BUSY.store(if works { secs() + 1 } else { 0 }, Ordering::Relaxed);
 }
 
+/// A task beside the interface, on the same thread, works on something: the dog
+/// watches it as well. Afterwards all is as before, as the interface may be in
+/// the middle of its own work, or of waiting for the panel.
+pub fn beside_interface<T>(f: impl FnOnce() -> T) -> T {
+    let before = BUSY.swap(secs() + 1, Ordering::Relaxed);
+    let done = f();
+    BUSY.store(before, Ordering::Relaxed);
+    done
+}
+
 /// Erasing goes on. A whole store takes longer than [`INTERFACE_SECS`], and
 /// each sector is honest work.
 pub fn interface_goes_on() {

@@ -26,16 +26,16 @@ LARGE = 8 * 1024
 TASK = r"<embassy_executor::raw::TaskStorage<handos::"
 # (thread, its stack in KB as in fw/src/main.rs and memory.rs, the largest frame
 # in KB, where it begins). `far` polls futures through a table, so those of the
-# network and of speech are named too.
+# network, of speech and of the sync are named too.
 THREADS = (
     ("start", 3584, 3072, r"esp_rtos::thread::thread_entry::<handos::ui::build"),
     ("hardware", 8, 2, TASK + r"(hardware|charge|panel|input|card::__run|live::__battery|sound::__run)|handos::hardware::run$"),
-    ("main", 24, 8, TASK + r"(__main|dog|apps|flash|console|stamp|live::__(gps|minutes))"),
+    ("main", 24, 8, TASK + r"(__main|dog|apps|flash|port|stamp|live::__(gps|minutes))|handos::(port|console)::run\b"),
     ("network", 96, 24, TASK + r"net|handos::(net::run|card::desk)\b|hand_system::fetch::run\b"),
     ("sound", 24, 10, r"handos::sound::speak\b|<hand_sound::voice::Voice>"),
     ("music", 28, 8, r"handos::music::read\b|<hand_music::reader::Reader<"),
     ("decoder", 10, 5, r"<hand_music::engine::Engine<"),
-    ("interface", 36, 18, TASK + r"ui"),
+    ("interface", 36, 18, TASK + r"ui|handos::port::serve\b"),
 )
 # So much of a stack one path may take, for the rest is not seen.
 MOST = 0.75
@@ -64,8 +64,11 @@ def read(objdump, firmware):
             size[at] += literal
         if line < 14 and re.search(r"\badd(\.n)?\s+a1, a1, a\d", x):
             aligns.append(names[at])
-        if m := re.search(r"\tcall\d+\s+([0-9a-f]+) <", x):
-            calls[at].add(m[1])
+        if m := re.search(r"\tcall(\d+)\s+([0-9a-f]+) <", x):
+            # In flash the compilers only ever use `call8`. Others there are
+            # constants between two functions that look like a call.
+            if m[1] == "8" or not at.startswith("42"):
+                calls[at].add(m[2])
         elif m := re.search(r"\tcallx\d+\s+(a\d+)", x):
             calls[at].add(values.get(m[1]))
     if dump.wait():

@@ -43,6 +43,7 @@ mod net;
 mod off;
 mod panel;
 mod parts;
+mod port;
 mod probe;
 mod restart;
 mod rune;
@@ -66,6 +67,7 @@ use esp_hal::{
     system::{Cpu, Stack},
     timer::timg::TimerGroup,
     uart::{Config as UartConfig, Uart},
+    usb::usb_serial_jtag::UsbSerialJtag,
 };
 use esp_rtos::{CurrentThreadHandle, embassy::Executor, thread};
 use hand_update::Stamp;
@@ -91,6 +93,7 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     }
     last::keep(info);
     dog::hurry();
+    port::give_back();
     println!("hand_panic {info}");
     rune::note_fall();
     // Start again soon: nobody watches the charger until then.
@@ -191,22 +194,34 @@ async fn main(spawner: Spawner) {
             .with_pinned_to(Cpu::AppCpu)
             .spawn(move || hardware::run(parts))
             .detach();
-        UI_TASKS.init(Executor::new()).run(|s| s.spawn(ui::run().unwrap()));
+        UI_TASKS.init(Executor::new()).run(|s| {
+            s.spawn(ui::run().unwrap());
+            s.spawn(port::sessions(s).unwrap());
+        });
     });
 
     // The battery comes before all that is large.
     let guarded = hardware::READY.wait().await;
     last::reached(Step::Guarded);
     panel::start();
-    #[cfg(not(feature = "release"))]
+    // The only one: it lives as long as the port's owner, for ever.
+    let usb = UsbSerialJtag::new(p.USB_DEVICE, p.GPIO20, p.GPIO19, Default::default()).unwrap();
+    #[cfg(feature = "release")]
     {
-        use esp_hal::usb::usb_serial_jtag::UsbSerialJtag;
-        let (rx, _tx) = UsbSerialJtag::new(p.USB_DEVICE, p.GPIO20, p.GPIO19, Default::default()).unwrap().split();
-        // `doze` watches USB. This one would keep us awake for ever.
-        #[cfg(feature = "doze")]
-        esp_hal::rtc_cntl::WakeLock::release();
-        spawner.spawn(console::run(rx).unwrap());
+        // It has just opened the port.
+        cable::close();
+        spawner.spawn(port::doorkeeper().unwrap());
     }
+    let (rx, tx) = usb.into_async().split();
+    // `doze` watches USB. Each of the two would keep us awake for ever.
+    #[cfg(feature = "doze")]
+    {
+        esp_hal::rtc_cntl::WakeLock::release();
+        esp_hal::rtc_cntl::WakeLock::release();
+    }
+    spawner.spawn(memory::far(port::run(rx, tx)).unwrap());
+    #[cfg(not(feature = "release"))]
+    spawner.spawn(memory::far(memory::far_away(console::run())).unwrap());
     spawner.spawn(dog::beat().unwrap());
     spawner.spawn(flash::hands().unwrap());
     if parts::has(parts::SERVICES) {

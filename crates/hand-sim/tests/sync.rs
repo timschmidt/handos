@@ -32,13 +32,13 @@ struct Desk {
     port: String,
 }
 
-/// The program while it runs.
-struct Run(Child);
+/// The program while it runs, and the file with what it says.
+struct Run(Child, PathBuf);
 
 impl Run {
-    fn end(self) -> (i32, String) {
-        let o = self.0.wait_with_output().unwrap();
-        (o.status.code().unwrap_or(-1), String::from_utf8([o.stdout, o.stderr].concat()).unwrap())
+    fn end(mut self) -> (i32, String) {
+        let exit = self.0.wait().unwrap();
+        (exit.code().unwrap_or(-1), std::fs::read_to_string(self.1).unwrap())
     }
 }
 
@@ -61,17 +61,22 @@ impl Desk {
     fn run(&self, args: &[&str], input: &str) -> Run {
         let mut c = Command::new(handsync());
         c.arg("--state").arg(self.dir.join("state")).args(args);
-        let mut c = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let said = self.dir.join("said");
+        // Another file each time: the last one may still be read.
+        _ = std::fs::remove_file(&said);
+        let file = std::fs::File::create(&said).unwrap();
+        let mut c = c.stdin(Stdio::piped()).stdout(file.try_clone().unwrap()).stderr(file).spawn().unwrap();
         // It may end without reading.
         _ = c.stdin.take().unwrap().write_all(input.as_bytes());
-        Run(c)
+        Run(c, said)
     }
 
     /// Lets both go on until `done`.
     fn until(&mut self, what: &str, mut done: impl FnMut(&mut Sim<Real>) -> bool) {
-        // Long, because the PC may have much else to do.
+        // Long, because the PC may have much else to do, above all with its
+        // disk: the tool waits for that at each file.
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(150) {
+        while start.elapsed() < Duration::from_secs(600) {
             if done(&mut self.s) {
                 return;
             }
@@ -79,7 +84,8 @@ impl Desk {
             std::thread::sleep(Duration::from_millis(1));
             self.s.wait(2);
         }
-        panic!("{what}: {:?} {:?}", self.s.stage.shell.screen(), self.s.stage.shell.sheet());
+        let said = std::fs::read_to_string(self.dir.join("said"));
+        panic!("{what}: {:?} {:?}, the tool: {said:?}", self.s.stage.shell.screen(), self.s.stage.shell.sheet());
     }
 
     fn until_over(&mut self, mut r: Run) -> (i32, String) {
@@ -442,4 +448,141 @@ fn an_event_that_a_computer_deletes_closes_its_page() {
     d.sync(YES);
     d.s.wait(300);
     assert_eq!(d.s.stage.shell.screen(), Id::Calendar);
+}
+
+/// A serial port as the firmware has it, console and all, in front of the
+/// simulator's device. What the console was told to do.
+mod usb {
+    use embassy_futures::select::{select, select3};
+    use embassy_time::Timer;
+    use embedded_io_async::{ErrorKind, ErrorType, Read, Write};
+    use hand_system::port::{Outside, Port};
+    use std::os::fd::AsRawFd;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    /// Anything that says "not now" instead of waiting.
+    struct Way<T>(T);
+
+    impl<T> ErrorType for Way<T> {
+        type Error = ErrorKind;
+    }
+
+    async fn when_ready(mut f: impl FnMut() -> std::io::Result<usize>) -> Result<usize, ErrorKind> {
+        use std::io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
+        loop {
+            match f() {
+                Err(e) if matches!(e.kind(), WouldBlock | TimedOut | Interrupted) => Timer::after_millis(1).await,
+                r => return r.map_err(|_| ErrorKind::Other),
+            }
+        }
+    }
+
+    impl<T: std::io::Read> Read for Way<T> {
+        async fn read(&mut self, to: &mut [u8]) -> Result<usize, ErrorKind> {
+            when_ready(|| self.0.read(to)).await
+        }
+    }
+
+    impl<T: std::io::Write> Write for Way<T> {
+        async fn write(&mut self, bytes: &[u8]) -> Result<usize, ErrorKind> {
+            when_ready(|| self.0.write(bytes)).await
+        }
+        async fn flush(&mut self) -> Result<(), ErrorKind> {
+            Ok(())
+        }
+    }
+
+    struct Console(Arc<Mutex<Vec<String>>>);
+
+    impl Outside for Console {
+        async fn command(&mut self, line: &str) {
+            self.0.lock().unwrap().push(line.into());
+        }
+        fn speak(&mut self, _: bool) {}
+        fn serves(&self) -> bool {
+            true
+        }
+        fn is_connected(&mut self) -> bool {
+            true
+        }
+    }
+
+    pub struct Plug {
+        /// `/dev/pts/…`
+        pub name: String,
+        pub commands: Arc<Mutex<Vec<String>>>,
+        /// The computer's end, for what is not the tool.
+        pub typed: serial2::SerialPort,
+        pub port: &'static Port,
+    }
+
+    /// It ends with the test.
+    pub fn plug(device: String) -> Plug {
+        let (mut ours, theirs) = serial2::SerialPort::pair().unwrap();
+        let mut raw = theirs.get_configuration().unwrap();
+        raw.set_raw();
+        theirs.set_configuration(&raw).unwrap();
+        ours.set_read_timeout(Duration::ZERO).unwrap();
+        ours.set_write_timeout(Duration::ZERO).unwrap();
+        let name = std::fs::read_link(format!("/proc/self/fd/{}", theirs.as_raw_fd())).unwrap();
+        let (port, commands): (&'static Port, _) = (Box::leak(Box::new(Port::new())), Arc::default());
+        let mut console = Console(Arc::clone(&commands));
+        std::thread::spawn(move || {
+            let tx = Way(ours.try_clone().unwrap());
+            let sessions = async {
+                loop {
+                    let mut line = port.computer(|| false).await;
+                    let net = std::net::TcpStream::connect(&device).unwrap();
+                    net.set_nonblocking(true).unwrap();
+                    let (mut to, mut from) = (Way(net.try_clone().unwrap()), Way(net));
+                    let (mut a, mut b) = ([0; 700], [0; 700]);
+                    // Both ways, until one of the ends is gone.
+                    loop {
+                        use embassy_futures::select::Either;
+                        let ok = match select(line.read(&mut a), from.read(&mut b)).await {
+                            Either::First(Ok(n)) if n > 0 => to.write_all(&a[..n]).await.is_ok(),
+                            Either::Second(Ok(n)) if n > 0 => line.write_all(&b[..n]).await.is_ok(),
+                            _ => false,
+                        };
+                        if !ok {
+                            break;
+                        }
+                    }
+                }
+            };
+            let nothing = std::future::pending::<()>();
+            embassy_futures::block_on(select3(port.keep(Way(ours), tx, &mut console), sessions, nothing));
+        });
+        Plug { name: name.to_str().unwrap().into(), commands, typed: theirs, port }
+    }
+}
+
+/// The real tool on a port that it shares with a console.
+#[test]
+fn over_a_port_with_a_console() {
+    let mut d = Desk::new("sync-console");
+    let plug = usb::plug(d.port.clone());
+    plug.typed.write_all(b"state\nhalf a li").unwrap();
+    d.port = plug.name.clone();
+    d.pair();
+    d.note("From the device\nwith some words");
+    d.write("Notes/From the folder.md", &"A long one\n".repeat(2900));
+    let text = d.sync(YES);
+    assert!(d.file("Notes/From the device.md").exists(), "{text}");
+    assert_eq!(d.titles(), ["A long one", "From the device"]);
+    // A lock in the middle: the tool hears of it at once.
+    let r = d.run(&[], "");
+    d.until_asked();
+    d.s.stage.keys(&[Key::Lock]);
+    let start = Instant::now();
+    let (exit, _) = d.until_over(r);
+    assert!(exit == 1 && start.elapsed().as_secs() < 60);
+    // The console has what was typed before and after, and no more.
+    std::thread::sleep(Duration::from_millis(500));
+    plug.typed.write_all(b"stats\n").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(*plug.commands.lock().unwrap(), ["state", "stats"]);
+    let c = plug.port.counts();
+    assert_eq!((c.sessions, c.refused, c.pulled, c.stuck, c.anew), (3, 0, 0, 0, 0));
 }

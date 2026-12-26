@@ -20,6 +20,7 @@
 //! | [`nets`] | `Line` 3 KB | `Nets` 4 KB |
 //! | [`games`] | `hand_games::Shelf` 5 KB | |
 //! | [`sync`] | `Memory` 35 KB | `Shared` 1 KB |
+//! | [`port`] | `Port` 2 KB | |
 //! | [`talk`] | `Letters` 231 KB, `Bag` 144 KB | `Talk` 19 KB |
 //! | [`bare`] | | `Bare` 3 KB |
 //!
@@ -48,6 +49,7 @@ pub mod kept;
 pub mod map;
 pub mod nets;
 pub mod organiser;
+pub mod port;
 pub mod reader;
 pub mod remote;
 pub mod rune;

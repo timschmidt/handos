@@ -15,7 +15,7 @@ The rest of this part tells how the sync works in the simulator, so that you kno
 A program for the computer, `handsync`, keeps calendar, contacts, tasks and notes in a folder of ordinary files that other programs can read as well. Both sides may change something in between. If both changed the same entry, both versions are kept. Each sync makes a backup first.
 
 1. On the device: **Settings**, **Computers**, **Pair…**. It shows a code of six digits.
-2. On the computer: `handsync pair PORT FOLDER`, and type the code there. The code is good for one try.
+2. On the computer: `handsync pair FOLDER`, and type the code there. If it finds more than one device, name the port before the folder. The code is good for one try.
 3. From then on: `handsync`.
 
 ![The code](../../design/screens/64c-pair.png)

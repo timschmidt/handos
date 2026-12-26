@@ -94,7 +94,7 @@ pub enum Order {
     Off,
     /// Experiments and measurements of the panel alone.
     #[cfg(feature = "lab")]
-    Lab(crate::console::Line),
+    Lab(crate::port::Line),
 }
 pub static ORDERS: Channel<Cs, Order, 4> = Channel::new();
 

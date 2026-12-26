@@ -37,6 +37,7 @@ python3 tools/install.py $B/handos --rune rune.bin
 
 - `install.py` connects once, to the running unit. If that fails, do not run it again: ask the owner. It puts the firmware into the second slot, on trial: after three starts that did not get well, the one in the first slot is back. `--old` writes the first slot, `--fresh` erases all data, `--save` copies it first. A unit whose USB hangs is reached with `--at-next-start`, while somebody restarts it from the power menu with the cable plugged in.
 - A firmware built with `--features steps` starts with the charger's guard and the port only while it is on trial. `start services`, `start stores` and so on restart it with those parts, `start all` with everything; the parts are in `fw/src/parts.rs`. `boot` tells how the last start came about.
+- **Sync on a unit in use:** `start sync` leaves the stores in the flash alone. The organiser is then empty and in memory, until the next start, so nothing of the owner's can reach the PC. `stats` says how the sessions went. While a computer syncs, the console prints nothing and hears nothing. Close every other program that reads the port: it would take part of the answers away.
 
 - Every firmware for this board must set the charger's limits first (`fw/src/charge.rs`): the charger's own are too high for the battery.
 - `python3 tools/bench.py do state probe` asks the device; `shot FILE` fetches its screen.
