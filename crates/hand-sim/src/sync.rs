@@ -1,15 +1,40 @@
 //! The sync with a computer, over a port of this PC in place of the cable, for
 //! the real `handsync`.
 
+use crate::card::Card;
 use crate::flash::Flash;
+use embassy_futures::join::join;
 use embedded_io_adapters::tokio_1::FromTokio;
+use hand_fs::Volume;
+use hand_system::incoming::Desk;
+use hand_system::put::{Cards, Failed, Memory as Room};
 use hand_system::sync::{Memory, Session, Shared};
+use std::cell::RefCell;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::pin::Pin;
+use std::rc::Rc;
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::runtime::{Builder, Runtime};
+
+/// The card, while the dock works, and how many there were before it.
+type Slot = Rc<RefCell<(Option<Volume<'static, Card>>, u32)>>;
+
+struct Lent(Slot, Option<u32>);
+
+impl Cards for Lent {
+    type Device = Card;
+
+    #[allow(clippy::await_holding_refcell_ref, reason = "this card is always ready, so nothing happens in between")]
+    async fn with<T>(&mut self, f: impl AsyncFnOnce(&mut Volume<'_, Card>) -> Result<T, Failed>) -> Result<T, Failed> {
+        let (card, now) = &mut *self.0.borrow_mut();
+        if self.1.get_or_insert(*now) != now {
+            return Err(Failed::NoCard);
+        }
+        f(card.as_mut().ok_or(Failed::NoCard)?).await
+    }
+}
 
 /// The task that is one of its own on the device. Here it goes on whenever
 /// the simulator has nothing else to do.
@@ -17,6 +42,7 @@ pub struct Dock {
     at: SocketAddr,
     shared: &'static Shared<'static, Flash>,
     runtime: Runtime,
+    slot: Slot,
     task: Pin<Box<dyn Future<Output = ()>>>,
 }
 
@@ -30,7 +56,11 @@ impl Dock {
         let runtime = Builder::new_current_thread().enable_all().build()?;
         let net = runtime.block_on(TcpListener::bind((Ipv4Addr::LOCALHOST, port)))?;
         let (at, shared) = (net.local_addr()?, session.shared());
-        let task = Box::pin(async move {
+        let slot = Slot::default();
+        let to = slot.clone();
+        let desk: &Desk = Box::leak(Box::new(Desk::new()));
+        session.files = Some(desk);
+        let sessions = async move {
             let mut memory = Box::new(Memory::NEW);
             // Whoever comes meanwhile waits for the end of this one.
             loop {
@@ -38,8 +68,12 @@ impl Dock {
                 _ = line.set_nodelay(true);
                 _ = session.serve(FromTokio::new(line), &mut memory).await;
             }
+        };
+        let task = Box::pin(async move {
+            let mut room = Box::new(Room::new());
+            join(sessions, desk.keep(|| Lent(to.clone(), None), &mut room)).await;
         });
-        Ok(Self { at, shared, runtime, task })
+        Ok(Self { at, shared, runtime, slot, task })
     }
 
     /// What `handsync pair` wants to know.
@@ -48,10 +82,18 @@ impl Dock {
         self.at
     }
 
-    /// Lets the task work. True if there is something new to see.
-    pub fn carry(&mut self) -> bool {
+    /// There is another card in the slot, or none.
+    pub fn new_card(&mut self) {
+        self.slot.borrow_mut().1 += 1;
+    }
+
+    /// Lets the task work, and gives it the card for that long. True if there
+    /// is something new to see.
+    pub fn carry(&mut self, card: &mut Option<Volume<'static, Card>>) -> bool {
+        self.slot.borrow_mut().0 = card.take();
         let task = &mut self.task;
         self.runtime.block_on(async { _ = tokio::time::timeout(Duration::from_millis(1), task).await });
+        *card = self.slot.borrow_mut().0.take();
         self.shared.take_news()
     }
 }

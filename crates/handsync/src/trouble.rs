@@ -84,6 +84,13 @@ impl fmt::Display for Trouble {
                      handsync again."
                 }
                 Error::Ended(Reason::TooLong) => "That took too long for one sync. Run handsync again to go on.",
+                Error::Ended(Reason::NoCard) => "The device has no card, or it was taken out.",
+                Error::Ended(Reason::Card) => "The card can only be read, or it does not work.",
+                Error::Ended(Reason::CardFull) => "The card has not enough room.",
+                Error::Ended(Reason::Exists) => "There is something of this name on the card already.",
+                Error::Ended(Reason::Path) => "The card cannot have such a folder or name.",
+                Error::Ended(Reason::Damaged) => "It did not come whole.",
+                Error::Ended(Reason::Stopped) => "Stopped on the device. What had come whole is on the card.",
                 Error::Ended(Reason::Other) => "The device has ended it for an unknown reason.",
                 Error::Broken | Error::Full { .. } => "What the device sent makes no sense. Is it the right one?",
             }),

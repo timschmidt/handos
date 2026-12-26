@@ -1,13 +1,14 @@
 use embassy_futures::block_on;
-use hand_sync::{Client, Memory, Name, New, RANDOM, Reason, pair};
+use hand_sync::{Client, Files, Memory, Name, New, RANDOM, Reason, pair};
 use handsync::backup;
 use handsync::plan::{Line, What};
 use handsync::port::Port;
+use handsync::put;
 use handsync::state::{Backup, Pairing};
 use handsync::sync::{Options, Place, Report, sync};
 use handsync::trouble::Trouble;
 use lexopt::prelude::*;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
@@ -25,6 +26,8 @@ folder of ordinary files: Calendar.ics, Tasks.ics, Contacts.vcf, Notes/*.md.
   handsync restore BACKUP       Put back what the device lacks or has changed
       --dry-run                 Only show what would be put back
   handsync export BACKUP FOLDER Write a backup as ordinary files
+  handsync put FILE...          Copy files onto the card of the device
+      --to FOLDER               Into this folder of the card, such as /Music
   handsync unpair               The device forgets this computer
 
 Everywhere:
@@ -36,6 +39,10 @@ Everywhere:
 Nothing is sent before you agree on the device. If an entry was changed on both
 sides, both versions are kept. What a sync replaces or deletes on the device
 goes to its trash.
+
+Files for the card are copied only after you agree on the device, and nothing
+there is ever replaced. They come also while it is locked. You can stop them
+there in Settings, Computers.
 
 Private entries come along only if you allow it there. They are then readable in
 the folder, in the backups for some weeks, and in the state. At the next sync
@@ -69,6 +76,7 @@ struct Args {
     dry: bool,
     delete: bool,
     remove_private: bool,
+    to: Option<String>,
 }
 
 fn args() -> Result<Args, lexopt::Error> {
@@ -84,6 +92,7 @@ fn args() -> Result<Args, lexopt::Error> {
             Long("state") => a.state = Some(p.value()?.into()),
             Long("dry-run") => a.dry = true,
             Long("delete") => a.delete = true,
+            Long("to") => a.to = Some(p.value()?.string()?),
             Long("remove-private") => a.remove_private = true,
             Value(v) => a.words.push(v.string()?),
             _ => return Err(arg.unexpected()),
@@ -178,7 +187,16 @@ fn run(args: &Args) -> Result<bool, Trouble> {
         println!("{n} entries written.");
         return Ok(true);
     }
+    if args.to.is_some() && words.first() != Some(&"put") {
+        return Err(other("--to goes with: handsync put FILE..."));
+    }
+    let files = match &words[..] {
+        ["put"] => return Err(other("Say which files: handsync put FILE...")),
+        ["put", files @ ..] => Some(put::read(&files.iter().map(Path::new).collect::<Vec<_>>())?),
+        _ => None,
+    };
     let backup = match words[..] {
+        _ if files.is_some() => None,
         [] | ["sync"] | ["unpair"] => None,
         ["restore", from] => Some(open_backup(&place, from)?),
         _ => return Err(other("That is no command. See handsync --help.")),
@@ -190,6 +208,21 @@ fn run(args: &Args) -> Result<bool, Trouble> {
     let me = New { computer: paired.computer, name: Name::new(&paired.name), replica: paired.replica };
     let mut memory = Box::new(Memory::NEW);
     let secret = random::<RANDOM>()?;
+    if let Some(files) = files {
+        let to = args.to.as_deref().unwrap_or("/");
+        let folder = if to.starts_with('/') { to.into() } else { format!("/{to}") };
+        let sent = block_on(async {
+            let device = Files::open(port, &paired.key, &me, &secret, &mut memory).await?;
+            put::put(device, &files, &folder, say_file).await
+        });
+        let kept = sent.map_err(|e| match e {
+            Trouble::Device(hand_sync::Error::Ended(Reason::Other)) => {
+                other("This device cannot take files. HandOS on it may be older than this tool.")
+            }
+            e => e,
+        })?;
+        return Ok(kept == files.len());
+    }
     if words == ["unpair"] {
         let sure = match block_on(Client::unpair(port, &paired.key, &me, &secret, &mut memory)) {
             Ok(()) => true,
@@ -219,6 +252,32 @@ fn run(args: &Args) -> Result<bool, Trouble> {
     })?;
     show(&report, args.dry);
     Ok(!report.again)
+}
+
+fn size(bytes: u64) -> String {
+    match bytes {
+        0..1000 => format!("{bytes} B"),
+        1000..1_000_000 => format!("{} kB", bytes / 1000),
+        _ => format!("{}.{} MB", bytes / 1_000_000, bytes / 100_000 % 10),
+    }
+}
+
+/// How far a file is, or what has become of it.
+fn say_file(name: &str, done: u64, all: u64, end: Option<Result<(), Reason>>) {
+    let shows = std::io::stderr().is_terminal();
+    match end {
+        None if shows => eprint!("\r{name}: {} of {}   ", size(done), size(all)),
+        None => {}
+        Some(end) => {
+            if shows {
+                eprint!("\r\x1b[K");
+            }
+            match end {
+                Ok(()) => println!("{name}: {} on the card", size(all)),
+                Err(why) => println!("{name}: left out. {}", Trouble::Device(hand_sync::Error::Ended(why))),
+            }
+        }
+    }
 }
 
 fn open_backup(place: &Place, name: &str) -> Result<Backup, Trouble> {

@@ -11,6 +11,9 @@ use hand_pim::wire::{In, NoSpace, Out};
 use hand_pim::zone::ZoneRule;
 
 pub const COMPUTER: usize = 16;
+pub(crate) const SUM: usize = 32;
+/// The longest piece of a file.
+pub const PIECE: usize = 4096;
 /// Kinds of records in lists and counts: names of categories, events,
 /// contacts, tasks, notes.
 pub const KINDS: usize = 5;
@@ -26,6 +29,20 @@ pub enum Want {
     Restore = 3,
     /// To be forgotten.
     Unpair = 4,
+    /// To put files onto the card.
+    Files = 5,
+    /// Something this version does not know.
+    Other = 0,
+}
+
+/// The files that a computer wants to put onto the card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Offer<'a> {
+    pub count: u32,
+    /// All together.
+    pub bytes: u64,
+    /// Where to, from the root of the card.
+    pub folder: &'a str,
 }
 
 /// How many records of one kind a sync is about to change.
@@ -85,6 +102,17 @@ pub(crate) enum Request<'a> {
     Finish {
         seen: u32,
     },
+    Offer(Offer<'a>),
+    /// The next one of them. Pieces follow, at least one, until all is there.
+    File {
+        size: u64,
+        /// SHA-256 of the whole.
+        sum: [u8; SUM],
+        name: &'a str,
+    },
+    Piece(&'a [u8]),
+    /// No more files.
+    Enough,
 }
 
 /// The device's data that a computer needs to know from the start.
@@ -143,6 +171,14 @@ pub(crate) enum Reply<'a> {
     End(Reason),
     /// The list begins from the start once more.
     Anew,
+    /// To [`Want::Files`]: this device can do that.
+    Ready,
+    /// So much of the file is there; to be continued from this place.
+    At(u64),
+    /// The file is in its place.
+    Kept,
+    /// There is no such file, but the next one may come.
+    Left(Reason),
 }
 
 /// Pairs of an id and a counter, eight bytes each.
@@ -161,6 +197,15 @@ impl Ids<'_> {
 
 fn number(i: &mut In) -> Option<u32> {
     i.bytes(4)?.try_into().ok().map(u32::from_le_bytes)
+}
+
+fn long(i: &mut In) -> Option<u64> {
+    i.bytes(8)?.try_into().ok().map(u64::from_le_bytes)
+}
+
+/// All the rest. A name that is not whole would be another one.
+fn words<'a>(i: &In<'a>) -> Option<&'a str> {
+    core::str::from_utf8(i.0).ok()
 }
 
 fn put_record(o: &mut Out, r: &Record) -> Result<(), NoSpace> {
@@ -220,6 +265,23 @@ impl<'a> Request<'a> {
                 o.byte(7)?;
                 o.bytes(&seen.to_le_bytes())?;
             }
+            Request::Offer(f) => {
+                o.byte(8)?;
+                o.bytes(&f.count.to_le_bytes())?;
+                o.bytes(&f.bytes.to_le_bytes())?;
+                o.bytes(f.folder.as_bytes())?;
+            }
+            Request::File { size, sum, name } => {
+                o.byte(9)?;
+                o.bytes(&size.to_le_bytes())?;
+                o.bytes(sum)?;
+                o.bytes(name.as_bytes())?;
+            }
+            Request::Piece(b) => {
+                o.byte(10)?;
+                o.bytes(b)?;
+            }
+            Request::Enough => o.byte(11)?,
         }
         Ok(o.len())
     }
@@ -229,10 +291,11 @@ impl<'a> Request<'a> {
         Some(match i.byte()? {
             1 => {
                 let want = i.byte()?;
-                let want = [Want::Pair, Want::Sync, Want::Restore, Want::Unpair].into_iter().find(|w| *w as u8 == want);
+                let all = [Want::Pair, Want::Sync, Want::Restore, Want::Unpair, Want::Files];
+                let want = all.into_iter().find(|w| *w as u8 == want).unwrap_or(Want::Other);
                 let replica = i.byte()?;
                 let computer = i.bytes(COMPUTER)?.try_into().ok()?;
-                Request::Start { want: want?, computer, replica, name: Name::new(hand_pim::wire::text(i.0)) }
+                Request::Start { want, computer, replica, name: Name::new(hand_pim::wire::text(i.0)) }
             }
             2 => Request::List,
             3 => Request::Get(Ids(i.0)),
@@ -248,6 +311,10 @@ impl<'a> Request<'a> {
             5 => Request::Put(get_record(&mut i)?),
             6 => Request::Delete(Ids(i.0)),
             7 => Request::Finish { seen: number(&mut i)? },
+            8 => Request::Offer(Offer { count: number(&mut i)?, bytes: long(&mut i)?, folder: words(&i)? }),
+            9 => Request::File { size: long(&mut i)?, sum: i.bytes(SUM)?.try_into().ok()?, name: words(&i)? },
+            10 => Request::Piece(i.0),
+            11 => Request::Enough,
             _ => return None,
         })
     }
@@ -295,6 +362,13 @@ impl<'a> Reply<'a> {
             Reply::Finished => o.byte(10)?,
             Reply::End(why) => o.bytes(&[11, *why as u8])?,
             Reply::Anew => o.byte(12)?,
+            Reply::Ready => o.byte(13)?,
+            Reply::At(place) => {
+                o.byte(14)?;
+                o.bytes(&place.to_le_bytes())?;
+            }
+            Reply::Kept => o.byte(15)?,
+            Reply::Left(why) => o.bytes(&[16, *why as u8])?,
         }
         Ok(o.len())
     }
@@ -314,6 +388,10 @@ impl<'a> Reply<'a> {
             10 => Reply::Finished,
             11 => Reply::End(Reason::of(i.byte()?)),
             12 => Reply::Anew,
+            13 => Reply::Ready,
+            14 => Reply::At(long(&mut i)?),
+            15 => Reply::Kept,
+            16 => Reply::Left(Reason::of(i.byte()?)),
             _ => return None,
         })
     }

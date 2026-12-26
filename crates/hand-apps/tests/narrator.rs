@@ -2,7 +2,7 @@
 
 use hand_apps::scenes::Stage;
 use hand_apps::services::{
-    Computers as _, Device, Flag, Lock, Pairing, Pref, Programs as _, SecretKind, Settings, Vault as _,
+    Computers as _, Device, Flag, Lock, Pairing, Pref, Programs as _, SecretKind, Settings, Vault as _, Wants,
 };
 use hand_apps::strings::EN;
 use hand_apps::{Id, Narrator, Notice, Slot};
@@ -368,7 +368,7 @@ fn a_code_for_pairing_is_not_said() {
     assert_eq!(l.speak(1), spelled(&code), "but its owner may ask");
     l.s.home();
     l.hear();
-    l.s.sys.sync.ask(false, None);
+    l.s.sys.sync.ask(Wants::ToSync);
     l.s.shell.notify(&mut l.s.sys, Notice::Changed, l.s.now);
     let asks = l.hear();
     assert!(asks.contains("workbench") && asks.contains("Private entries too"), "{asks}");

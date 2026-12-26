@@ -11,13 +11,13 @@ mod testing;
 
 // What both find in their own crates.
 use hand_pim::store;
-use hand_sync::{Changes, Consent, Host, Job, Pairing, Partner, Question};
+use hand_sync::{Changes, Consent, Host, Job, Offer, Pairing, Partner, Question, Reason};
 
 use device::{Parts, Session, Unit};
 use embassy_time::Duration;
 use hand_apps::Id;
 use hand_apps::services::{self, Computers as _};
-use hand_sync::{Client, Done, Error, Key as Secret, Memory, Name, New, Reason, pair};
+use hand_sync::{Client, Done, Error, Key as Secret, Memory, Name, New, pair};
 use hand_system::Work;
 use hand_ui::Key;
 use std::pin::{Pin, pin};

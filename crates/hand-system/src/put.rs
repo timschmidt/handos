@@ -15,7 +15,7 @@
 //!
 //! Numbers have their lowest byte first. The file is made in [`FOLDER`], and
 //! moved to its place when all of it is there and its check sum is right.
-//! Nothing is ever replaced.
+//! Nothing is ever replaced. [`Put`] does that for [`crate::incoming`] too.
 
 use crate::folder::{Path, below};
 use embassy_time::{Duration, with_timeout};
@@ -102,11 +102,10 @@ pub struct Put {
     size: u64,
     file: Option<File>,
     done: u64,
-    sum: u32,
 }
 
 /// Whether this may be the path of a file of the owner's.
-fn split(path: &str) -> Option<(&str, &str)> {
+pub(crate) fn split(path: &str) -> Option<(&str, &str)> {
     let (folder, name) = path.strip_prefix('/').and_then(|_| path.rsplit_once('/'))?;
     let good = path.split('/').skip(1).all(|p| !p.is_empty() && !p.starts_with('.'));
     good.then_some((folder, name))
@@ -119,9 +118,21 @@ impl Put {
     /// # Errors
     /// If there cannot be such a file.
     pub async fn begin(cards: &mut impl Cards, path: &str, size: u64, m: &mut Memory) -> Result<Self, Failed> {
+        Self::begin_in(FOLDER, cards, path, size, m).await
+    }
+
+    /// `makes` is the folder where it is made, of which nobody else has
+    /// anything open: it is emptied.
+    pub(crate) async fn begin_in(
+        makes: &str,
+        cards: &mut impl Cards,
+        path: &str,
+        size: u64,
+        m: &mut Memory,
+    ) -> Result<Self, Failed> {
         let (folder, name) = split(path).ok_or(Failed::Path)?;
         let to: Path = path.into();
-        let at = below(FOLDER, name).filter(|_| to.len() == path.len()).ok_or(Failed::Path)?;
+        let at = below(makes, name).filter(|_| to.len() == path.len()).ok_or(Failed::Path)?;
         let Memory { path: room, entry, .. } = m;
         let file = cards
             .with(async |card| {
@@ -131,10 +142,10 @@ impl Put {
                 if card.exists(&to).await? {
                     return Err(Failed::Exists);
                 }
-                if card.exists(FOLDER).await? {
-                    card.remove_tree(FOLDER, room, entry).await?;
+                if card.exists(makes).await? {
+                    card.remove_tree(makes, room, entry).await?;
                 }
-                for d in ["/.handos", FOLDER] {
+                for d in ["/.handos", makes] {
                     make(card, d).await?;
                 }
                 for (i, _) in folder.match_indices('/').skip(1) {
@@ -151,7 +162,7 @@ impl Put {
                 Ok(card.open(&at, OpenMode::CreateNew).await?)
             })
             .await?;
-        Ok(Self { to, at, size, file: Some(file), done: 0, sum: 0 })
+        Ok(Self { to, at, size, file: Some(file), done: 0 })
     }
 
     /// Takes the file from `line`, which belongs to this session alone.
@@ -186,7 +197,7 @@ impl Put {
         line: &mut S,
         m: &mut Memory,
     ) -> Result<(), Failed> {
-        let mut bad = 0;
+        let (mut bad, mut whole) = (0, 0);
         loop {
             let mut h = [0; HEAD];
             hear(line, &mut h).await?;
@@ -201,7 +212,7 @@ impl Put {
             let piece = &mut m.piece[..len];
             hear(line, piece).await?;
             if h[1] == b'E' && len == 0 {
-                if (place, self.done) != (self.size, self.size) || sum != self.sum {
+                if (place, self.done) != (self.size, self.size) || sum != whole {
                     return Err(Failed::Sum);
                 }
                 return self.finish(cards).await;
@@ -218,29 +229,35 @@ impl Put {
                 continue;
             }
             bad = 0;
-            if self.size - self.done < len as u64 {
-                return Err(Failed::Sum);
-            }
-            let file = self.file.as_mut().ok_or(Failed::Card)?;
-            cards
-                .with(async |card| {
-                    let mut rest = &piece[..];
-                    while !rest.is_empty() {
-                        match card.write(file, rest).await? {
-                            0 => return Err(Failed::Full),
-                            n => rest = &rest[n..],
-                        }
-                    }
-                    Ok(())
-                })
-                .await?;
-            self.sum = crc32(self.sum, piece);
-            self.done += len as u64;
+            self.piece(cards, piece).await?;
+            whole = crc32(whole, piece);
             answer(line, b'K', 0, self.done).await?;
         }
     }
 
-    async fn finish(&mut self, cards: &mut impl Cards) -> Result<(), Failed> {
+    pub(crate) async fn piece(&mut self, cards: &mut impl Cards, piece: &[u8]) -> Result<(), Failed> {
+        if self.size - self.done < piece.len() as u64 {
+            return Err(Failed::Sum);
+        }
+        let file = self.file.as_mut().ok_or(Failed::Card)?;
+        cards
+            .with(async |card| {
+                let mut rest = piece;
+                while !rest.is_empty() {
+                    match card.write(file, rest).await? {
+                        0 => return Err(Failed::Full),
+                        n => rest = &rest[n..],
+                    }
+                }
+                Ok(())
+            })
+            .await?;
+        self.done += piece.len() as u64;
+        Ok(())
+    }
+
+    /// All of it is there: moves it to its place.
+    pub(crate) async fn finish(&mut self, cards: &mut impl Cards) -> Result<(), Failed> {
         let file = self.file.take().ok_or(Failed::Card)?;
         let (at, to) = (&self.at, &self.to);
         cards

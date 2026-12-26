@@ -74,6 +74,39 @@ impl Changes {
     }
 }
 
+/// Files that a computer wants to put onto the card.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Incoming {
+    pub files: u32,
+    /// All together.
+    pub bytes: u64,
+    /// Without the slash in front; empty for the root of the card.
+    pub folder: Str<48>,
+}
+
+/// Files on their way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Receiving {
+    pub name: ComputerName,
+    /// Bytes of all together.
+    pub done: u64,
+    pub all: u64,
+}
+
+/// What a computer asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wants {
+    /// To read, for a sync or to put a backup back.
+    ToSync,
+    ToRestore,
+    /// It has read, and this is what it is about to do.
+    ToChange {
+        restore: bool,
+        changes: Changes,
+    },
+    ToSend(Incoming),
+}
+
 /// A computer waits for the owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Asked {
@@ -83,10 +116,7 @@ pub struct Asked {
     /// As in [`Computer`]. Shown with the name: another computer can take one
     /// that looks the same, but not the day.
     pub paired: Moment,
-    /// It wants to put a backup back.
-    pub restore: bool,
-    /// What it is about to do; before it may read anything, nothing.
-    pub changes: Option<Changes>,
+    pub wants: Wants,
 }
 
 /// What became of a session, for the owner.
@@ -99,6 +129,12 @@ pub enum SyncNews {
         name: ComputerName,
         written: u32,
         deleted: u32,
+    },
+    /// So many of the files that the owner agreed to are on the card.
+    Files {
+        name: ComputerName,
+        came: u32,
+        all: u32,
     },
     /// It ended in the middle, and some of the changes were made.
     BrokeOff(ComputerName),
@@ -125,6 +161,10 @@ pub trait Computers {
     fn asked(&self) -> Option<Asked>;
     /// `private` counts only for whether it may read.
     fn answer_computer(&mut self, number: u32, yes: bool, private: bool);
+    /// Files that the owner has agreed to, until they are there.
+    fn receiving(&self) -> Option<Receiving>;
+    /// What has come whole stays.
+    fn stop_files(&mut self);
     /// Once for each.
     fn sync_news(&mut self) -> Option<SyncNews>;
 }

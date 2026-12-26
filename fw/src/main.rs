@@ -46,7 +46,6 @@ mod panel;
 mod parts;
 mod port;
 mod probe;
-#[cfg(not(feature = "release"))]
 mod put;
 mod restart;
 mod rune;

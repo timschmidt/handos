@@ -30,6 +30,12 @@
 //! range, so none of the answers tells it that a private one is there: a
 //! private record in its own range is one that it has made itself.
 //!
+//! **Files for the card** come in sessions of their own ([`Files`]). The owner
+//! is told how many, how large and where to, and agrees to just that. The
+//! computer learns nothing about the card but whether a name is taken, and
+//! nothing there is replaced. A file counts only when all of it has come and
+//! its SHA-256 is right.
+//!
 //! **What it does not protect against.** A partner is a computer the owner
 //! trusts: it keeps what it was given, in ordinary files. Whoever copies its
 //! disk has the key and can pose as that computer, but still needs the open
@@ -51,10 +57,10 @@ mod noise;
 mod partners;
 pub mod port;
 
-pub use client::{Client, Listed, New, Paired, RANDOM, pair};
+pub use client::{Client, Files, Listed, New, Paired, RANDOM, Way, pair};
 pub use device::{Consent, Done, Host, Job, Question, serve};
 pub use link::Memory;
-pub use message::{COMPUTER, Changes, Count, Entry, KINDS, Record, Started, Want};
+pub use message::{COMPUTER, Changes, Count, Entry, KINDS, Offer, PIECE, Record, Started, Want};
 pub use noise::Key;
 pub use partners::{CODE, MOST, Pairing, Partner, Partners};
 
@@ -105,6 +111,19 @@ pub enum Reason {
     Full = 11,
     /// The session went on for too long, or asked for too much.
     TooLong = 12,
+    /// There is no card with files, or another one than before.
+    NoCard = 13,
+    /// The card can only be read, or it failed.
+    Card = 14,
+    CardFull = 15,
+    /// Something of this name is on the card already.
+    Exists = 16,
+    /// No file can have this name or lie there.
+    Path = 17,
+    /// All of the file came, and it is not what the computer had.
+    Damaged = 18,
+    /// The owner has had enough.
+    Stopped = 19,
     /// Something this version does not know.
     Other = 255,
 }
@@ -113,7 +132,13 @@ impl Reason {
     fn of(b: u8) -> Self {
         use Reason::*;
         let all = [Locked, Unknown, NotPairing, WrongCode, Refused, Busy, TooMany, Version, Store, NotAllowed];
-        all.into_iter().chain([Full, TooLong]).find(|r| *r as u8 == b).unwrap_or(Other)
+        let more = [Full, TooLong, NoCard, Card, CardFull, Exists, Path, Damaged, Stopped];
+        all.into_iter().chain(more).find(|r| *r as u8 == b).unwrap_or(Other)
+    }
+
+    /// It is about one file, and says nothing against the next.
+    fn is_of_one(self) -> bool {
+        matches!(self, Reason::Exists | Reason::Path | Reason::Damaged)
     }
 }
 

@@ -2,7 +2,7 @@
 //! file for its tests too.
 
 use crate::flash::{Flash, Random, TestEnv};
-use crate::{Changes, Consent, Host, Job, Pairing, Partner, Question};
+use crate::{Changes, Consent, Host, Job, Offer, Pairing, Partner, Question, Reason};
 use core::future::{Future, poll_fn};
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
@@ -194,6 +194,21 @@ pub struct Device<'m> {
     pub zone: &'static str,
     /// What was written and deleted in the last session that did.
     pub changed: (u32, u32),
+    pub card: Card,
+}
+
+/// Files that came, and what the owner and the card say.
+#[derive(Default)]
+pub struct Card {
+    pub files: Vec<(String, Vec<u8>)>,
+    /// Begun, and not at its end.
+    pub open: Option<(String, u64, Vec<u8>)>,
+    /// What was offered.
+    pub asked: Vec<(u32, u64, String)>,
+    /// The answer to that, if it is not yes.
+    pub no: Option<Reason>,
+    /// After so many bytes together, something is wrong.
+    pub fails: Option<(u64, Reason)>,
 }
 
 pub const RECORDS_KEY: [u8; 32] = [9; 32];
@@ -225,6 +240,7 @@ impl<'m> Device<'m> {
             patience: u32::MAX,
             zone: "Europe/Berlin",
             changed: (0, 0),
+            card: Card::default(),
         };
         run(d.store.unlock(&RECORDS_KEY, &mut d.env)).unwrap();
         d
@@ -280,6 +296,40 @@ impl Host for Device<'_> {
         self.shown.push(*what.changes);
         self.asked.push((who.name.as_str().to_owned(), what.keeps_old));
         self.kinds
+    }
+
+    async fn offered(&mut self, _: &Partner, f: &Offer<'_>) -> Result<(), Reason> {
+        self.card.asked.push((f.count, f.bytes, f.folder.to_owned()));
+        self.card.no.map_or(Ok(()), Err)
+    }
+
+    async fn begin(&mut self, name: &str, size: u64) -> Result<(), Reason> {
+        assert!(self.card.open.is_none());
+        if name.is_empty() || name.contains('/') {
+            return Err(Reason::Path);
+        }
+        if self.card.files.iter().any(|f| f.0 == name) {
+            return Err(Reason::Exists);
+        }
+        self.card.open = Some((name.to_owned(), size, Vec::new()));
+        Ok(())
+    }
+
+    async fn piece(&mut self, bytes: &[u8]) -> Result<(), Reason> {
+        if let Some((left, why)) = &mut self.card.fails {
+            *left = left.checked_sub(bytes.len() as u64).ok_or(*why)?;
+        }
+        self.card.open.as_mut().unwrap().2.extend(bytes);
+        Ok(())
+    }
+
+    async fn end(&mut self, good: bool) -> Result<(), Reason> {
+        let (name, size, all) = self.card.open.take().unwrap();
+        assert_eq!(size, all.len() as u64);
+        if good {
+            self.card.files.push((name, all));
+        }
+        Ok(())
     }
 
     async fn patience(&mut self) {

@@ -126,7 +126,8 @@ pub fn wants_open() -> bool {
 /// The interface says what the owner looks at.
 pub fn listen(shell: &Shell, open: bool) {
     let page = matches!(shell.screen(), Id::Computers | Id::Pair);
-    let wanted = open && (page || PORT.try_get().is_some_and(|p| p.is_busy()));
+    // A lock ends a session by itself, unless it only brings files.
+    let wanted = open && page || PORT.try_get().is_some_and(|p| p.is_busy());
     if WANTED.swap(wanted, Ordering::Relaxed) != wanted {
         #[cfg(feature = "release")]
         WANTS.signal(());
@@ -201,7 +202,8 @@ pub async fn doorkeeper() {
 /// was given out may be taken back.
 #[embassy_executor::task]
 pub async fn sessions(spawner: Spawner) {
-    let session = SESSION.wait().await;
+    let mut session = SESSION.wait().await;
+    session.files = Some(crate::put::desk());
     spawner.spawn(memory::far(memory::far_away(serve(session))).unwrap());
 }
 

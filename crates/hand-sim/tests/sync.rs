@@ -5,8 +5,9 @@ mod usb;
 
 use hand_apps::Id;
 use hand_apps::services::{
-    Agenda, Computers as _, Field, LockStyle, Moment, Notes as _, Pairing, Record, Records as _, Vault as _,
+    Agenda, Computers as _, Field, LockStyle, Moment, Notes as _, Pairing, Record, Records as _, Vault as _, Wants,
 };
+use hand_sim::card::Card;
 use hand_sim::machine::{Disk, Real, Sim, start_with_sync};
 use hand_testkit::Scratch;
 use hand_ui::Key;
@@ -479,4 +480,161 @@ fn over_a_port_with_a_console() {
     assert_eq!(*plug.commands.lock().unwrap(), ["state", "stats"]);
     let c = plug.port.counts();
     assert_eq!((c.sessions, c.refused, c.pulled, c.stuck, c.anew), (3, 0, 0, 0, 0));
+}
+
+/// No two pieces of it are alike.
+fn sound(len: u32) -> Vec<u8> {
+    (0..len).map(|i| (i.wrapping_mul(0x9E37_79B1) >> 24) as u8).collect()
+}
+
+impl Desk {
+    /// Files beside the folder, and `handsync put` for them.
+    fn put(&self, files: &[&str]) -> Run {
+        let files: Vec<String> = files.iter().map(|f| self.dir.join(f).to_str().unwrap().to_owned()).collect();
+        let mut args = vec!["put", "--to", "/Music"];
+        args.extend(files.iter().map(String::as_str));
+        self.run(&args, "")
+    }
+
+    fn is_coming(&mut self) {
+        self.until("the middle", |s| s.stage.sys.receiving().is_some_and(|r| r.done > 1_000_000));
+    }
+
+    /// What the card has of the owner's, and that nothing half is left.
+    fn music(&mut self) -> Vec<String> {
+        self.until("rest", |s| s.stage.sys.syncing().is_none());
+        self.s.wait(300);
+        assert_eq!(self.s.helpers.names("/.handos/incoming"), [""; 0]);
+        self.s.helpers.names("/Music")
+    }
+}
+
+#[test]
+fn files_come_onto_the_card() {
+    let mut d = Desk::new("sync-put");
+    d.pair();
+    let before = d.music();
+    let song = sound(3_000_001);
+    std::fs::write(d.dir.join("Ein Lied für Dich.mp3"), &song).unwrap();
+    std::fs::write(d.dir.join("empty.txt"), "").unwrap();
+    let files = ["Ein Lied für Dich.mp3", "empty.txt"];
+    let r = d.put(&files);
+    d.until_asked();
+    let Wants::ToSend(f) = d.s.stage.sys.asked().unwrap().wants else { panic!() };
+    assert_eq!((f.files, f.bytes, f.folder.as_str()), (2, 3_000_001, "Music"));
+    d.answer(YES);
+    let (exit, text) = d.until_over(r);
+    assert!(exit == 0 && text.contains("empty.txt: 0 B on the card"), "{text}");
+    assert_eq!(d.music().len(), before.len() + 2);
+    assert!(d.s.helpers.contents("/Music/Ein Lied für Dich.mp3").unwrap() == song);
+    assert_eq!(d.s.helpers.contents("/Music/empty.txt").unwrap(), b"");
+
+    // Nothing is replaced, and what is new comes all the same.
+    std::fs::write(d.dir.join("empty.txt"), "not any more").unwrap();
+    std::fs::write(d.dir.join("new"), "words").unwrap();
+    let r = d.put(&["empty.txt", "new"]);
+    d.answer(YES);
+    let (exit, text) = d.until_over(r);
+    assert!(exit == 3 && text.contains("empty.txt: left out. There is something of this name"), "{text}");
+    assert_eq!(d.s.helpers.contents("/Music/empty.txt").unwrap(), b"");
+    assert_eq!(d.s.helpers.contents("/Music/new").unwrap(), b"words");
+}
+
+#[test]
+fn files_need_a_yes_a_card_and_room() {
+    let mut d = Desk::new("sync-put-no");
+    d.pair();
+    let before = d.music();
+    std::fs::write(d.dir.join("a"), "words").unwrap();
+    let r = d.put(&["a"]);
+    d.answer(&[Key::Enter]);
+    let (exit, text) = d.until_over(r);
+    assert!(exit == 1 && text.contains("Refused"), "{text}");
+    // A lock while it asks is a no as well.
+    let r = d.put(&["a"]);
+    d.until_asked();
+    d.s.stage.keys(&[Key::Lock]);
+    assert_eq!(d.until_over(r).0, 1);
+    d.s.stage.keys(&[Key::Char(' ')]);
+    d.until("open", |s| s.stage.shell.screen() == Id::Launcher);
+    // No question that has no use.
+    std::fs::File::create(d.dir.join("large")).unwrap().set_len(80 << 20).unwrap();
+    let (r, asked) = (d.put(&["large"]), d.s.stage.sys.asked());
+    let (exit, text) = d.until_over(r);
+    assert!(exit == 1 && asked.is_none() && text.contains("not enough room"), "{text}");
+    for to in ["/.handos/apps", "/Music/../x", "/Mu\u{202e}sic"] {
+        let r = d.run(&["put", d.dir.join("a").to_str().unwrap(), "--to", to], "");
+        let (exit, text) = d.until_over(r);
+        assert!(exit == 1 && text.contains("cannot have such a folder"), "{to}: {text}");
+    }
+    assert_eq!(d.music(), before);
+    d.s.helpers.insert(&mut d.s.stage.sys, None).unwrap();
+    let r = d.put(&["a"]);
+    let (exit, text) = d.until_over(r);
+    assert!(exit == 1 && text.contains("no card"), "{text}");
+}
+
+/// Files that were agreed to come also while the device is locked. The owner
+/// can stop them.
+#[test]
+fn files_come_through_a_lock_until_somebody_stops_them() {
+    let mut d = Desk::new("sync-put-lock");
+    d.pair();
+    let before = d.music().len();
+    let song = sound(8_000_000);
+    std::fs::write(d.dir.join("long"), &song).unwrap();
+    std::fs::write(d.dir.join("other"), &song).unwrap();
+    d.s.stage.sys.set_code("", LockStyle::Pin, "2468", false);
+    let r = d.put(&["long"]);
+    d.answer(YES);
+    d.is_coming();
+    d.s.stage.keys(&[Key::Lock]);
+    let (exit, text) = d.until_over(r);
+    assert_eq!((exit, d.s.stage.shell.screen()), (0, Id::Lock), "{text}");
+    assert!(d.s.helpers.contents("/Music/long").unwrap() == song);
+    d.s.stage.type_text(" 2468");
+    d.s.stage.keys(&[Key::Enter]);
+    d.until("open", |s| s.stage.shell.screen() == Id::Launcher);
+
+    let r = d.put(&["other"]);
+    d.answer(YES);
+    d.is_coming();
+    d.s.stage.open(Id::Computers, 0);
+    d.s.stage.tap(30, 303);
+    assert_eq!(d.s.stage.sys.receiving(), None);
+    let (exit, text) = d.until_over(r);
+    assert!(exit == 1 && text.contains("Stopped on the device"), "{text}");
+    assert_eq!(d.music().len(), before + 1);
+}
+
+#[test]
+fn half_a_file_is_none() {
+    let mut d = Desk::new("sync-put-cut");
+    d.pair();
+    let before = d.music();
+    let song = sound(8_000_000);
+    std::fs::write(d.dir.join("long"), &song).unwrap();
+    let mut r = d.put(&["long"]);
+    d.answer(YES);
+    d.is_coming();
+    r.0.kill().unwrap();
+    r.0.wait().unwrap();
+    assert_eq!(d.music(), before);
+    // Another card, though a good one, is not the one that was agreed to.
+    let r = d.put(&["long"]);
+    d.answer(YES);
+    d.is_coming();
+    d.s.helpers.insert(&mut d.s.stage.sys, Some(Card::sample())).unwrap();
+    let (exit, text) = d.until_over(r);
+    assert!(exit == 1 && text.contains("no card, or it was taken out"), "{text}");
+    assert_eq!(d.music(), before);
+    // The computer is removed.
+    let r = d.put(&["long"]);
+    d.answer(YES);
+    d.is_coming();
+    let id = d.s.stage.sys.computer(0).unwrap().id;
+    assert!(d.s.stage.sys.remove_computer(&id));
+    let (exit, text) = d.until_over(r);
+    assert!(exit == 1 && text.contains("Stopped"), "{text}");
+    assert_eq!(d.music(), before);
 }

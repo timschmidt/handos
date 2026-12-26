@@ -23,7 +23,7 @@ use hand_apps::services::{
 };
 use hand_apps::{Id, Notice, zones};
 use hand_fs::host::{HostError, block_on};
-use hand_fs::{DirEntry, Volume};
+use hand_fs::{DirEntry, OpenMode, Volume};
 use hand_pim::store::{Error, Work as StoreWork};
 use hand_pim::zone::{Zone, ZoneRule};
 use hand_recorder::fake::{FakeAdc, Signal};
@@ -211,6 +211,7 @@ impl Helpers {
     pub fn insert(&mut self, sys: &mut Real, card: Option<Card>) -> Result<(), hand_fs::Error<HostError>> {
         self.card = None;
         self.net.iter_mut().for_each(Fetcher::new_card);
+        self.dock.iter_mut().for_each(Dock::new_card);
         sys.set_card(false);
         self.jukebox.reader.set_card(false);
         if let Some(c) = card {
@@ -232,6 +233,14 @@ impl Helpers {
         all
     }
 
+    /// What is in a file of the card.
+    pub fn contents(&mut self, path: &str) -> Option<Vec<u8>> {
+        let c = self.card.as_mut()?;
+        let mut f = block_on(c.open(path, OpenMode::Read)).ok()?;
+        let mut b = vec![0; f.size() as usize];
+        (block_on(c.read_exact_or_eof(&mut f, &mut b)).ok()? == b.len()).then_some(b)
+    }
+
     /// Takes the card out, after what is still to be written.
     pub fn eject(&mut self, sys: &mut Real) -> Option<Card> {
         let mut v = self.card.take()?;
@@ -248,6 +257,7 @@ impl Helpers {
         }
         sys.set_card(false);
         self.net.iter_mut().for_each(Fetcher::new_card);
+        self.dock.iter_mut().for_each(Dock::new_card);
         Some(block_on(v.unmount()).0)
     }
 
@@ -572,7 +582,7 @@ impl Machine for Real {
         if h.net.as_mut().is_some_and(|n| n.carry(self, h.card.as_mut())) {
             return Work::Changed;
         }
-        if h.dock.as_mut().is_some_and(Dock::carry) {
+        if h.dock.as_mut().is_some_and(|d| d.carry(&mut h.card)) {
             return Work::Changed;
         }
         if let Some(job) = self.map.next_job() {

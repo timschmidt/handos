@@ -10,6 +10,8 @@ use hand_pim::store::{Class, MAX_CONTENT, PARTNERS_ID, category_id};
 use hand_pim::sync::Digest;
 use std::future::Future;
 
+mod files;
+
 const ME: New = New { computer: [5; COMPUTER], name: Name { bytes: [b'w'; 32], len: 9 }, replica: 0 };
 
 fn note(text: &str) -> Vec<u8> {
@@ -268,6 +270,14 @@ fn partners() {
 
 /// Opens a session and returns the raw link, for a partner that does as it likes.
 async fn raw(end: End, key: &Key, m: &mut Memory, x: &mut Random) -> Link<End> {
+    let mut link = nobody_yet(end, key, m, x).await;
+    ask(&mut link, m, &Request::Start { want: Want::Sync, computer: ME.computer, replica: 0, name: ME.name }).await;
+    link.receive(m).await.unwrap();
+    link
+}
+
+/// The same before it has said what it wants.
+async fn nobody_yet(end: End, key: &Key, m: &mut Memory, x: &mut Random) -> Link<End> {
     let mut link = Link::new(end);
     let (begun, first) = noise::begin(key, VERSION_NAME, &bytes(x)).unwrap();
     let mut body = vec![VERSION];
@@ -276,8 +286,6 @@ async fn raw(end: End, key: &Key, m: &mut Memory, x: &mut Random) -> Link<End> {
     let (_, answer) = link.receive_plain(m).await.unwrap();
     let (send, receive) = begun.finish(answer.try_into().unwrap()).unwrap();
     link.encrypt(send, receive);
-    ask(&mut link, m, &Request::Start { want: Want::Sync, computer: ME.computer, replica: 0, name: ME.name }).await;
-    link.receive(m).await.unwrap();
     link
 }
 

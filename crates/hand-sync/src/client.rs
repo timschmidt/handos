@@ -3,9 +3,9 @@
 //! out the last ones changes nothing on the device.
 
 use crate::cpace::{POINT, RUN};
-use crate::device::{ANEW, ASKED, DELETED};
+use crate::device::{AHEAD, ANEW, ASKED, DELETED};
 use crate::link::{Kind as Frame, Link, Memory};
-use crate::message::{COMPUTER, Changes, ENTRY, Entry, Ids, Record, Reply, Request, Started, Want};
+use crate::message::{COMPUTER, Changes, ENTRY, Entry, Ids, Offer, PIECE, Record, Reply, Request, Started, Want};
 use crate::noise::{self, HELLO, Key};
 use crate::partners::{agree, half};
 use crate::{Error, Name, Reason, VERSION, VERSION_NAME};
@@ -260,6 +260,98 @@ impl<'m, S: Read + Write> Client<'m, S> {
     pub async fn finish(mut self, seen: u32) -> Result<(), Error> {
         self.ask(&Request::Finish { seen }).await?;
         match self.reply().await? {
+            Reply::Finished => Ok(()),
+            _ => Err(Error::Broken),
+        }
+    }
+}
+
+/// Where a file is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// So much of it is on the device; go on from there.
+    At(u64),
+    /// All of it, and in its place.
+    Kept,
+    /// It is not there, but the next one may come.
+    Left(Reason),
+}
+
+/// The computer's side of a session that puts files onto the card: `offer`,
+/// then for each file `file`, and `piece` and `way` until it is there, then
+/// `finish`.
+pub struct Files<'m, S>(Client<'m, S>);
+
+impl<'m, S: Read + Write> Files<'m, S> {
+    /// Pieces that may be sent before [`Files::way`] is called for the first.
+    pub const AHEAD: usize = AHEAD;
+
+    /// [`Reason::Other`] if the device is too old for this.
+    pub async fn open(
+        stream: S,
+        key: &Key,
+        me: &New,
+        random: &[u8; RANDOM],
+        memory: &'m mut Memory,
+    ) -> Result<Self, Error> {
+        let mut c = Client::handshake(Link::new(stream), key, random, memory).await?;
+        c.ask(&start(me, Want::Files)).await?;
+        match c.reply().await {
+            Ok(Reply::Ready) => Ok(Files(c)),
+            Ok(_) => Err(Error::Broken),
+            // The first ones only hang up.
+            Err(Error::Cut) => Err(Error::Ended(Reason::Other)),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Returns when the owner has agreed, which may take a while.
+    pub async fn offer(&mut self, files: &Offer<'_>) -> Result<(), Error> {
+        self.0.ask(&Request::Offer(*files)).await?;
+        match self.0.reply().await? {
+            Reply::Ready => Ok(()),
+            _ => Err(Error::Broken),
+        }
+    }
+
+    /// The next file, with the SHA-256 of all of it. At least one piece must
+    /// follow, also of an empty file, unless it is [`Way::Left`].
+    pub async fn file(&mut self, name: &str, size: u64, sum: &[u8; 32]) -> Result<Way, Error> {
+        self.0.ask(&Request::File { size, sum: *sum, name }).await?;
+        match self.way().await? {
+            Way::At(place) if place > size => Err(Error::Broken),
+            Way::Kept => Err(Error::Broken),
+            way => Ok(way),
+        }
+    }
+
+    /// At most [`PIECE`] bytes. [`Files::way`] must follow once for each.
+    pub async fn piece(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        if bytes.len() > PIECE {
+            return Err(Error::Broken);
+        }
+        match self.0.ask(&Request::Piece(bytes)).await {
+            // The device may have said why before it hung up.
+            Err(Error::Cut) => loop {
+                self.way().await?;
+            },
+            r => r,
+        }
+    }
+
+    /// The answer to a piece.
+    pub async fn way(&mut self) -> Result<Way, Error> {
+        match self.0.reply().await? {
+            Reply::At(place) => Ok(Way::At(place)),
+            Reply::Kept => Ok(Way::Kept),
+            Reply::Left(why) => Ok(Way::Left(why)),
+            _ => Err(Error::Broken),
+        }
+    }
+
+    pub async fn finish(mut self) -> Result<(), Error> {
+        self.0.ask(&Request::Enough).await?;
+        match self.0.reply().await? {
             Reply::Finished => Ok(()),
             _ => Err(Error::Broken),
         }

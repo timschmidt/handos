@@ -13,6 +13,7 @@ pub struct Sync {
     /// The last answer: yes, and with private entries.
     pub answer: Option<(bool, bool)>,
     pub guest: Option<ComputerName>,
+    pub receiving: Option<Receiving>,
     pub news: Option<SyncNews>,
 }
 
@@ -29,14 +30,23 @@ impl Sync {
             None,
             None,
         ];
-        Self { list, page: Pairing::Off, code: 482_913, asked: None, answer: None, guest: None, news: None }
+        Self {
+            list,
+            page: Pairing::Off,
+            code: 482_913,
+            asked: None,
+            answer: None,
+            guest: None,
+            receiving: None,
+            news: None,
+        }
     }
 
     /// The first computer wants something.
-    pub fn ask(&mut self, restore: bool, changes: Option<Changes>) {
+    pub fn ask(&mut self, wants: Wants) {
         let number = self.asked.map_or(0, |a| a.number) + 1;
         let paired = Moment { day: day_number(2026, 12, 12), minute: 720 };
-        self.asked = Some(Asked { number, name: "workbench".into(), paired, restore, changes });
+        self.asked = Some(Asked { number, name: "workbench".into(), paired, wants });
     }
 
     fn next_code(&mut self) {
@@ -79,6 +89,12 @@ impl Computers for Fake {
         if self.sync.asked.take_if(|a| a.number == number).is_some() {
             self.sync.answer = Some((yes, private));
         }
+    }
+    fn receiving(&self) -> Option<Receiving> {
+        self.sync.receiving
+    }
+    fn stop_files(&mut self) {
+        self.sync.receiving = None;
     }
     fn sync_news(&mut self) -> Option<SyncNews> {
         self.sync.news.take()

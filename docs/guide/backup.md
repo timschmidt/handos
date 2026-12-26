@@ -30,8 +30,21 @@ The device asks each time: first whether the computer may read, then, with the n
 | `handsync backups` | Lists the backups |
 | `handsync restore BACKUP` | Puts back what the device lacks |
 | `handsync export BACKUP FOLDER` | Writes a backup as ordinary files |
+| `handsync put FILE... --to /Music` | Copies files onto the card |
 
 Private notes come along only if you allow it, and they can then be read on the computer by anybody who uses it. The vault, messages, settings and your own apps are not in the sync.
+
+## Files for the card
+
+`handsync put` copies files from a paired computer onto the card, so that it can stay in the device. The device says how many they are, how large and into which folder, and copies nothing before you allow it.
+
+![The question](../../design/screens/64i-files.png)
+
+- A file shows up only when all of it is there. If the line breaks off, it has to be sent again from its beginning.
+- Nothing on the card is replaced. A file whose name is taken is left out, and `handsync` says so.
+- Files that you have allowed go on coming while the device is locked. **Settings**, **Computers** shows how far they are, and **Stop** ends it.
+
+This has not been tried on the device yet, only in the simulator.
 
 ## Trash
 

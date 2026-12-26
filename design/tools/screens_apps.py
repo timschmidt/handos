@@ -1154,6 +1154,24 @@ def broke_off(c):
     ui.dialog(c, "Sync not finished", "“workbench” had changed some entries when it broke off. Sync again: it goes on from there. What was replaced is in the trash.", [("OK", {"default": True})], "alert")
 
 
+@screen("64i-files", "A paired computer wants to copy files onto the card. The owner sees how many, how large and where to, and agrees to just that.", TOOL)
+def files(c):
+    desk(c)
+    ui.dialog(c, "Files for the card", "“workbench”, paired 12 Dec, wants to put 12 files (48 MB) into “Music” on the card.", [NO, ("Allow", {})])
+
+
+@screen("64j-receiving", "Files on their way. They come also while the device is locked; Stop ends it, and what has come whole stays.", SETTINGS)
+def receiving(c):
+    ui.title(c, "Computers", back=True)
+    ui.row(c, TOP, "workbench", "Last sync: Wed", corner="Paired 12 Dec", sel=True)
+    ui.row(c, TOP + ROW, "attic-pc", "No sync yet", corner="Paired 20 Dec")
+    c.hline(0, 236, 240)
+    c.text(8, 244, "Files from “workbench”", "smallb")
+    c.text(232, 244, "24 MB of 48 MB", "small", align="r")
+    ui.progress(c, 8, 260, 224, 24 / 48)
+    ui.bar(c, "Stop", "Pair…", "icon:trash")
+
+
 @screen("74-game", "Games carry over from Orpheus: 4096, Solitaire, Blocks, Bricks and Salvo, re-laid for this screen.", MED)
 def game(c):
     ui.title(c, "4096", back=True)

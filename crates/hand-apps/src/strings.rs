@@ -429,6 +429,14 @@ strings! {
         "“",
         "” had changed some entries when it broke off. Sync again: it goes on from there. What was replaced is in the trash.",
     ],
+    send_files: &'static str = "Files for the card",
+    file_count: [&'static str; 2] = ["1 file", "files"],
+    send_wants: [&'static str; 3] = [" wants to put ", " into “", "” on the card."],
+    send_to_root: &'static str = " onto the card.",
+    files_begin: &'static str = "You can stop it in Settings, Computers",
+    receiving: [&'static str; 2] = ["Files from “", "”"],
+    of_word: &'static str = "of",
+    files_came: [&'static str; 2] = [" from “", "”"],
     kept_both: &'static str = "A computer changed this too. Its version is in the trash.",
     ok: &'static str = "OK",
 
@@ -1709,11 +1717,11 @@ pub fn size(bytes: u64) -> Str<12> {
             break;
         }
         // Tenths while they matter.
-        let tenths = (n + 50) / 100;
+        let tenths = n.saturating_add(50) / 100;
         if tenths < 100 && next != "kB" {
             return hand_ui::text!("{}.{} {next}", tenths / 10, tenths % 10);
         }
-        (n, unit) = ((n + 500) / 1000, next);
+        (n, unit) = (n.saturating_add(500) / 1000, next);
     }
     hand_ui::text!("{n} {unit}")
 }

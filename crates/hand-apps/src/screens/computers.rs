@@ -1,16 +1,16 @@
-//! `64` and `64b` to `64h`: the computers that sync, pairing one, and what one
+//! `64` and `64b` to `64j`: the computers that sync, pairing one, and what one
 //! asks for. See the section on the sync in the packet's README.
 
 use super::Id;
 use super::pin::what;
 use crate::screen::{Cx, Message, Nav, Notice, Question, Screen};
-use crate::services::{Asked, Change, Changes, Computer, Lock, Pairing};
-use crate::strings::Strings;
+use crate::services::{Asked, Change, Changes, Computer, Incoming, Lock, Pairing, Receiving, Wants};
+use crate::strings::{Strings, size};
 use hand_ui::font::{NUM56, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
 use hand_ui::tokens::layout::{ROW, RULE};
 use hand_ui::{
-    Button, CONTENT, Dialog, Gesture, Ink, Input, Key, ListEvent, ListState, Rect, Row, Str, Ui, draw_check, draw_row,
-    icons, text,
+    Button, CONTENT, Dialog, Gesture, Ink, Input, Key, ListEvent, ListState, Rect, Row, Str, Ui, draw_check,
+    draw_progress, draw_row, icons, text,
 };
 
 /// As many as a device takes.
@@ -72,6 +72,18 @@ fn locked(ui: &mut Ui<'_>, cx: &Cx<'_>) -> Nav {
     Nav::Stay
 }
 
+/// Files that are coming, and how far they are.
+fn draw_receiving(ui: &mut Ui<'_>, s: &Strings, r: &Receiving, y: i32) {
+    ui.c.hline(0, y, CONTENT.w);
+    let far: Str<32> = text!("{} {} {}", size(r.done), s.of_word, size(r.all));
+    let end = ui.c.text_right(232, y + 8, &far, &SMALL, Ink::Black) - 8;
+    let [a, b] = s.receiving;
+    let what: Str<64> = text!("{a}{}{b}", r.name);
+    ui.c.text_fit(8, y + 8, end - 8, &what, &SMALL_BOLD, Ink::Black);
+    let part = r.done.saturating_mul(1000).checked_div(r.all).unwrap_or(1000);
+    draw_progress(&mut ui.c, Rect::new(8, y + 24, 224, 8), part.min(1000) as i32, 1000);
+}
+
 #[derive(Default)]
 pub struct Computers {
     list: ListState,
@@ -93,9 +105,17 @@ impl Screen for Computers {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         ui.title_back(s.computers);
+        let receiving = cx.sys.receiving();
         if !cx.sys.is_open(Lock::Notes) {
-            _ = ui.bar();
-            return locked(ui, cx);
+            // It can be stopped all the same.
+            if let Some(r) = &receiving {
+                draw_receiving(ui, s, r, CONTENT.y);
+            }
+            let mut bar = ui.bar();
+            if receiving.is_some() && bar.left(s.stop) {
+                cx.sys.stop_files();
+            }
+            return if receiving.is_some() { Nav::Stay } else { locked(ui, cx) };
         }
         let mut all = [None; MOST];
         all.iter_mut().zip(0..).for_each(|(c, i)| *c = cx.sys.computer(i));
@@ -119,9 +139,16 @@ impl Screen for Computers {
                     if paired.is_known() { text!("{} {}", s.paired_on, s.day_month(paired.day)) } else { Str::new() };
                 draw_row(c, r, &Row::new(name).second(&second).corner(&since), on);
             });
-            ui.c.paragraph(8, 238, 224, 13, s.sync_begins, &SMALL, Ink::Black);
+            if let Some(r) = &receiving {
+                draw_receiving(ui, s, r, 236);
+            } else {
+                ui.c.paragraph(8, 238, 224, 13, s.sync_begins, &SMALL, Ink::Black);
+            }
         }
         let mut bar = ui.bar();
+        if receiving.is_some() && bar.left(s.stop) {
+            cx.sys.stop_files();
+        }
         let mut pair = Button::new(s.pair_dots);
         if count == 0 {
             pair = pair.enter();
@@ -250,6 +277,16 @@ fn lines_of(why: &str) -> i32 {
     SMALL.lines(why, WHY).count() as i32
 }
 
+/// " wants to put 3 files (12 MB) into “Music” on the card."
+fn files_for(f: &Incoming, s: &Strings) -> Str<128> {
+    let [wants, into, there] = s.send_wants;
+    let what: Str<64> = text!("{wants}{} ({})", s.count(f.files as usize, s.file_count), size(f.bytes));
+    match f.folder.as_str() {
+        "" => text!("{what}{}", s.send_to_root),
+        folder => text!("{what}{into}{folder}{there}"),
+    }
+}
+
 fn changes_there(c: &Changes) -> impl Iterator<Item = (usize, &Change)> {
     c.kinds.iter().enumerate().filter(|(_, k)| k.new | k.changed | k.deleted != 0)
 }
@@ -311,10 +348,13 @@ impl Screen for ComputerAsks {
             }
         };
         let no = Button::new(s.no).enter();
-        let used = if let Some(c) = &a.changes {
-            let head = if a.restore { s.restore_backup } else { s.change_entries };
+        let used = if let Wants::ToSend(f) = &a.wants {
+            let d = Dialog { head: s.send_files, body: &of(&files_for(f, s)), ..Dialog::default() };
+            ui.dialog(&d, &[no, Button::new(s.allow_it)], |_, _| {})
+        } else if let Wants::ToChange { restore, changes: c } = &a.wants {
+            let head = if *restore { s.restore_backup } else { s.change_entries };
             let body = of(if c.any_here() { s.sync_changes } else { s.sync_changes_nothing });
-            let yes = match (c.any_here(), a.restore) {
+            let yes = match (c.any_here(), *restore) {
                 (false, _) => s.go_on,
                 (_, true) => s.restore_it,
                 (_, false) => s.change_it,
@@ -322,12 +362,12 @@ impl Screen for ComputerAsks {
             let d = Dialog { head, body: &body, room: room_for(c, s), ..Dialog::default() };
             ui.dialog(&d, &[no, Button::new(yes)], |ui, r| draw_changes(ui, s, c, r.x, r.y))
         } else {
-            let (head, body, yes) = match a.restore {
+            let restore = a.wants == Wants::ToRestore;
+            let (head, body, yes) = match restore {
                 true => (s.restore_backup, of(s.restore_reads), s.go_on),
                 false => (s.sync, of(s.sync_reads), s.allow_it),
             };
-            let d =
-                Dialog { head, body: &body, icon: a.restore.then_some(&icons::ALERT), room: 40, ..Dialog::default() };
+            let d = Dialog { head, body: &body, icon: restore.then_some(&icons::ALERT), room: 40, ..Dialog::default() };
             ui.dialog(&d, &[no, Button::new(yes)], |ui, r| {
                 let row = Rect::new(r.x + 4, r.y, r.w - 8, 36);
                 let hit = ui.target(row);
@@ -348,6 +388,9 @@ impl Screen for ComputerAsks {
             None => return Nav::Stay,
         };
         cx.sys.answer_computer(a.number, yes, self.private);
+        if yes && matches!(a.wants, Wants::ToSend(_)) {
+            cx.toast(s.files_begin);
+        }
         Nav::Back
     }
 

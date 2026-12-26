@@ -11,7 +11,7 @@ All names, places, numbers, keys and codes in the screens are invented. `tools/s
 ## What is here
 
 - `tokens.toml`: sizes, fills and timings. The generator and the firmware's `hand-ui` crate both read it.
-- `screens/`: 185 screens at native size, plus `index.json` with their notes. Those that begin with `r` belong to Rune: the IDE, its reference, and Rune apps in the system. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
+- `screens/`: 187 screens at native size, plus `index.json` with their notes. Those that begin with `r` belong to Rune: the IDE, its reference, and Rune apps in the system. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
 - `sheets/`: overview, components, type and fills, icons, keyboard, navigation, device view.
 - `icons/`: 27 app icons (32 px), 35 action icons (16 px), 15 status icons (12 px). App and action icons are SVG and 1-bit PNG.
 - `logo/`: the mark as SVG, a simplified small mark, and PNGs from 16 to 512 px.
@@ -226,8 +226,9 @@ The computer begins, with `handsync`; the device decides. It asks each time, fir
 - **Writing** (`64`): new, changed and deleted for each kind. Entries that would no longer be private, and old versions that the trash has no room for, stand on lines of their own (`64g`).
 - **Restoring a backup** (`64f`) has another heading and another button, and says what can be lost.
 - **Pairing** (`64c`): a code of six digits, only while its page is in front. One try uses it up; after a wrong one (`64d`) Close has the focus.
+- **Files for the card** (`64i`), with `handsync put`: how many, how large and into which folder. Nothing on the card is replaced. Once agreed to they come also while the device is locked, because nothing is read for them; Computers shows how far they are, with Stop (`64j`).
 - **Computers** (`64b`) in Settings: name, day of pairing, last sync. Removing one works at once.
-- **A lock ends the sync.** If some of the changes were made, the owner is told at the next unlocking (`64h`). Until a sync has ended the device locks by itself only after 15 minutes.
+- **A lock ends the sync,** but not files that are on their way. If some of the changes were made, the owner is told at the next unlocking (`64h`). Until a sync has ended the device locks by itself only after 15 minutes.
 
 ## Movement on e-paper
 

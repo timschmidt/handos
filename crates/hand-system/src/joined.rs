@@ -974,6 +974,9 @@ impl<F: NorFlash, R: Rest> Computers for Joined<'_, F, R> {
         self.organiser.partner(i)
     }
     fn remove_computer(&mut self, id: &[u8; 16]) -> bool {
+        if let Some(shared) = self.organiser.shared() {
+            shared.stop_files(Some(id));
+        }
         self.organiser.remove_partner(id)
     }
     fn show_pairing(&mut self, on: bool) {
@@ -991,6 +994,14 @@ impl<F: NorFlash, R: Rest> Computers for Joined<'_, F, R> {
     }
     fn syncing(&self) -> Option<ComputerName> {
         self.organiser.shared()?.guest()
+    }
+    fn receiving(&self) -> Option<Receiving> {
+        self.organiser.shared()?.receiving()
+    }
+    fn stop_files(&mut self) {
+        if let Some(shared) = self.organiser.shared() {
+            shared.stop_files(None);
+        }
     }
     fn asked(&self) -> Option<Asked> {
         self.organiser.shared()?.asked()

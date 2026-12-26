@@ -5,10 +5,10 @@
 
 use crate::cpace::{POINT, RUN};
 use crate::link::{FRAME, Kind as Frame, Link, Memory};
-use crate::message::{Changes, Count, ENTRY, Entry, Ids, KINDS, Record, Reply, Request, Started, Want};
+use crate::message::{Changes, Count, ENTRY, Entry, Ids, KINDS, Offer, PIECE, Record, Reply, Request, Started, Want};
 use crate::noise::{self, HELLO, Key};
 use crate::partners::{Pairing, Partner, Partners, agree, half};
-use crate::{Error, Name, Reason, VERSION, VERSION_NAME};
+use crate::{Error, Name, Reason, VERSION, VERSION_NAME, is_hidden};
 use core::future::Future;
 use embassy_futures::select::{Either, select};
 use embedded_io_async::{Read, Write};
@@ -18,6 +18,7 @@ use hand_pim::store::{self, Class, Env, FIRST_ID, LAST_IN_RANGE, Room, Store, is
 use hand_pim::sync::{Digest, travels};
 use hand_pim::wire::Out;
 use hand_pim::zone::ZoneRule;
+use sha2::{Digest as _, Sha256};
 use zeroize::Zeroizing;
 
 /// Entries of the list that one job reads.
@@ -26,6 +27,8 @@ const LINES: usize = 32;
 pub(crate) const ASKED: usize = 64;
 /// Deleted at once.
 pub(crate) const DELETED: usize = 64;
+/// Pieces of a file that may be sent before the answer to the first is read.
+pub(crate) const AHEAD: usize = 8;
 /// What one session may ask for. A computer that behaves lists once and asks
 /// once, and there are not more records than the store can count.
 const LISTS: u32 = 4;
@@ -87,6 +90,31 @@ pub trait Host {
     /// If the session then does not end with [`Ok`], or is dropped, tell the
     /// owner that only part of what was agreed to was done.
     fn changed(&mut self, _written: u32, _deleted: u32) {}
+
+    /// Ask the owner whether these files may come onto the card. What cannot
+    /// be anyway, for want of a card or of room, needs no question. A device
+    /// without a card has none of these four.
+    async fn offered(&mut self, _who: &Partner, _files: &Offer<'_>) -> Result<(), Reason> {
+        Err(Reason::Other)
+    }
+
+    /// A file with this name begins, in the folder that was agreed to. Nothing
+    /// of an earlier one that did not come to its end may be in the way.
+    async fn begin(&mut self, _name: &str, _size: u64) -> Result<(), Reason> {
+        Err(Reason::Other)
+    }
+
+    /// The next piece of it, which is on the card or fails before this
+    /// returns. Not more come than was said.
+    async fn piece(&mut self, _bytes: &[u8]) -> Result<(), Reason> {
+        Err(Reason::Other)
+    }
+
+    /// All of it came, and it is what the computer has (`good`), or not. Only
+    /// now may it show up among the owner's files.
+    async fn end(&mut self, _good: bool) -> Result<(), Reason> {
+        Err(Reason::Other)
+    }
 }
 
 /// What the owner is asked before anything is changed. New, changed, made
@@ -124,6 +152,11 @@ pub enum Done {
         /// Names of categories too.
         deleted: u32,
     },
+    /// Files came onto the card.
+    Took {
+        files: u32,
+        bytes: u64,
+    },
 }
 
 /// Clears the buffer whatever becomes of the session, also when it is dropped.
@@ -154,6 +187,9 @@ pub async fn serve<S: Read + Write, H: Host>(stream: S, host: &mut H, memory: &m
             }
         };
         _ = within(host, tell).await;
+        // If pieces that nobody reads were still on their way, some networks
+        // would throw away what we have just said.
+        _ = within(host, link.pass_over()).await;
     }
     end
 }
@@ -244,13 +280,17 @@ async fn talk<S: Read + Write, H: Host>(link: &mut Link<S>, host: &mut H, memory
                 .await?;
             return Ok(Done::Paired(me.name));
         }
-        (None, Some(who), Want::Sync | Want::Restore | Want::Unpair) if who.computer == computer => who,
+        (None, Some(_), Want::Other) => return Err(Error::Ended(Reason::Other)),
+        (None, Some(who), Want::Sync | Want::Restore | Want::Unpair | Want::Files) if who.computer == computer => who,
         _ => return Err(Error::Broken),
     };
     if want == Want::Unpair {
         job(host, memory, Task::Remove(who.computer)).await?;
         answer(link, host, memory, |_| Reply::Finished).await?;
         return Ok(Done::Unpaired(who.name));
+    }
+    if want == Want::Files {
+        return files(link, host, memory, who).await;
     }
     // What it calls itself now does not count: it could take another's name.
     let restore = want == Want::Restore;
@@ -276,6 +316,93 @@ async fn talk<S: Read + Write, H: Host>(link: &mut Link<S>, host: &mut H, memory
         deleted: 0,
     };
     Session { link, host, memory, rights, begun, lists: 0, questions: 0, records: 0 }.serve().await
+}
+
+/// A file on its way.
+struct Coming {
+    left: u64,
+    done: u64,
+    sum: [u8; 32],
+    so_far: Sha256,
+}
+
+/// Takes files for the card. This has nothing to do with the store.
+async fn files<S: Read + Write, H: Host>(
+    link: &mut Link<S>,
+    host: &mut H,
+    memory: &mut Memory,
+    who: Partner,
+) -> Result<Done, Error> {
+    answer(link, host, memory, |_| Reply::Ready).await?;
+    let len = within(host, link.receive(memory)).await?;
+    let Some(Request::Offer(all)) = Request::read(&memory.text()[..len]) else { return Err(Error::Broken) };
+    // The owner reads this and must be able to trust it.
+    if all.folder.chars().any(|c| c.is_control() || is_hidden(c)) {
+        return Err(Error::Ended(Reason::Path));
+    }
+    let (mut count, mut bytes) = (all.count, all.bytes);
+    match select(host.offered(&who, &all), link.interrupted()).await {
+        Either::First(r) => r.map_err(Error::Ended)?,
+        Either::Second(e) => return Err(e),
+    }
+    // It may take long, and nobody needs the key for it.
+    drop(who);
+    link.expect(AHEAD * (PIECE + 64));
+    answer(link, host, memory, |_| Reply::Ready).await?;
+    let (mut coming, mut took) = (None::<Coming>, (0, 0));
+    loop {
+        let len = within(host, link.receive(memory)).await?;
+        let reply = match (Request::read(&memory.text()[..len]).ok_or(Error::Broken)?, &mut coming) {
+            (Request::File { size, sum, name }, None) => {
+                // Not more than the owner has agreed to.
+                let left = (count.checked_sub(1), bytes.checked_sub(size));
+                let (Some(c), Some(b)) = left else { return Err(Error::Ended(Reason::NotAllowed)) };
+                (count, bytes) = (c, b);
+                match host.begin(name, size).await {
+                    Ok(()) => {
+                        coming = Some(Coming { left: size, done: 0, sum, so_far: Sha256::new() });
+                        Reply::At(0)
+                    }
+                    Err(why) if why.is_of_one() => Reply::Left(why),
+                    Err(why) => return Err(Error::Ended(why)),
+                }
+            }
+            (Request::Piece(b), Some(f)) => {
+                // An empty one is good only for the end of a file.
+                let left = f.left.checked_sub(b.len() as u64).ok_or(Error::Broken)?;
+                if b.len() > PIECE || b.is_empty() && left > 0 {
+                    return Err(Error::Broken);
+                }
+                f.so_far.update(b);
+                if !b.is_empty() {
+                    host.piece(b).await.map_err(Error::Ended)?;
+                }
+                (f.left, f.done) = (left, f.done + b.len() as u64);
+                if left > 0 {
+                    Reply::At(f.done)
+                } else {
+                    let good = f.so_far.finalize_reset()[..] == f.sum;
+                    let (size, end) = (f.done, host.end(good).await);
+                    coming = None;
+                    match end {
+                        _ if !good => Reply::Left(Reason::Damaged),
+                        Ok(()) => {
+                            took = (took.0 + 1, took.1 + size);
+                            Reply::Kept
+                        }
+                        Err(why) if why.is_of_one() => Reply::Left(why),
+                        Err(why) => return Err(Error::Ended(why)),
+                    }
+                }
+            }
+            (Request::Enough, None) => {
+                answer(link, host, memory, |_| Reply::Finished).await?;
+                return Ok(Done::Took { files: took.0, bytes: took.1 });
+            }
+            _ => return Err(Error::Broken),
+        };
+        answer(link, host, memory, |_| reply).await?;
+    }
 }
 
 /// A message of the handshake, out of the buffer that is needed again.
@@ -379,7 +506,11 @@ impl<S: Read + Write, H: Host> Session<'_, S, H> {
                     let nothing = written == 0 && deleted == 0 && seen == 0;
                     return Ok(if nothing { Done::Looked } else { Done::Synced { written, deleted } });
                 }
-                Request::Start { .. } => return Err(Error::Broken),
+                Request::Start { .. }
+                | Request::Offer(_)
+                | Request::File { .. }
+                | Request::Piece(_)
+                | Request::Enough => return Err(Error::Broken),
             }
         }
     }

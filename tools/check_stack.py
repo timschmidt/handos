@@ -33,7 +33,7 @@ THREADS = (
     ("hardware", 8, 2, TASK + r"(hardware|charge|panel|input|card::__run|live::__battery|sound::__run)|handos::hardware::run$"),
     ("main", None, 8, TASK + r"(__main|dog|flash|port|stamp)"
      r"|handos::(port::run|console::run|apps::care|live::gps|live::minutes)\b"),
-    ("network", 96, 24, TASK + r"net|handos::(net::run|net::watch|card::desk|put::serve)\b|hand_system::fetch::run\b"),
+    ("network", 96, 24, TASK + r"net|handos::(net::run|net::watch|card::desk|put::run)\b|hand_system::fetch::run\b"),
     ("sound", 24, 10, r"handos::sound::speak\b|<hand_sound::voice::Voice>"),
     ("music", 28, 8, r"handos::music::read\b|<hand_music::reader::Reader<"),
     ("decoder", 10, 5, r"<hand_music::engine::Engine<"),

@@ -728,6 +728,20 @@
   "grey": false
  },
  {
+  "id": "64i-files",
+  "group": "Tools",
+  "note": "A paired computer wants to copy files onto the card. The owner sees how many, how large and where to, and agrees to just that.",
+  "black": 0.144,
+  "grey": false
+ },
+ {
+  "id": "64j-receiving",
+  "group": "Settings pages",
+  "note": "Files on their way. They come also while the device is locked; Stop ends it, and what has come whole stays.",
+  "black": 0.171,
+  "grey": false
+ },
+ {
   "id": "65-sensors",
   "group": "Tools",
   "note": "Sensors. Numbers above, the last 30 s below. Thick is X, thin is Y, dotted is Z.",

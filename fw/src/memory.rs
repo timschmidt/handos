@@ -138,7 +138,7 @@ pub fn far_away(work: impl Future<Output = ()> + 'static) -> Far {
     Pin::static_mut(place(|| work))
 }
 
-/// The task for one of those: network, its time, card, fetching, speech, two for
+/// The task for one of those: network, its time, card, files for it, fetching, speech, two for
 /// music, three for the USB port, the console, the motion sensor, the minutes,
 /// the receiver, Rune's caretaker and who watches the network. One place too few
 /// shows itself only on the device, so there is one to spare.

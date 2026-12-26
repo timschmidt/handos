@@ -11,7 +11,6 @@ repository.workspace = true
 hand-books = { path = "../hand-books" }
 hand-audio = { path = "../hand-audio" }
 hand-testkit = { path = "../hand-testkit" }
-embassy-futures = "0.1.2"
 embedded-io-async = "0.7"
 # Two ports that are connected, in place of a USB cable.
 serial2 = { version = "0.2.41", features = ["unix"] }
@@ -46,6 +45,7 @@ hand-recorder = { path = "../hand-recorder" }
 hand-ssh = { path = "../hand-ssh" }
 hand-vault = { path = "../hand-vault" }
 embedded-storage-async = "0.4.1"
+embassy-futures = "0.1.2"
 embassy-sync = "0.8"
 # The player is shared as on the device, between tasks of several threads.
 critical-section = { version = "1.2", features = ["std"] }

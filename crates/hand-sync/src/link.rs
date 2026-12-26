@@ -88,11 +88,13 @@ pub(crate) struct Link<S> {
     stream: S,
     /// What is sent, and what is received.
     ciphers: Option<(Cipher, Cipher)>,
+    /// So many bytes may still come after the end was said.
+    ahead: usize,
 }
 
 impl<S: Read + Write> Link<S> {
     pub fn new(stream: S) -> Self {
-        Link { stream, ciphers: None }
+        Link { stream, ciphers: None, ahead: 0 }
     }
 
     pub fn encrypt(&mut self, send: Cipher, receive: Cipher) {
@@ -101,6 +103,22 @@ impl<S: Read + Write> Link<S> {
 
     pub fn is_encrypted(&self) -> bool {
         self.ciphers.is_some()
+    }
+
+    pub fn expect(&mut self, ahead: usize) {
+        self.ahead = ahead;
+    }
+
+    /// Reads what was on its way, until the other side has hung up.
+    pub async fn pass_over(&mut self) -> Result<(), Error> {
+        let mut b = [0; 64];
+        while self.ahead > 0 {
+            match self.stream.read(&mut b).await {
+                Ok(n @ 1..) => self.ahead = self.ahead.saturating_sub(n),
+                _ => break,
+            }
+        }
+        Ok(())
     }
 
     async fn write(&mut self, bytes: &[u8]) -> Result<(), Error> {

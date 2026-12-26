@@ -44,6 +44,7 @@ pub mod folder;
 pub mod gallery;
 pub mod games;
 pub mod hosts;
+pub mod incoming;
 pub mod joined;
 pub mod keeper;
 pub mod kept;

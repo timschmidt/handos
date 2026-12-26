@@ -5,7 +5,8 @@
 //!   pieces, and entries as records. * [`folder`] and [`world`]: what there is
 //!   on both sides. * [`plan`]: what is to be done. * [`sync`]: doing it.
 //! * [`backup`]: made first, put back on demand. * [`state`]: what is
-//!   remembered.
+//!   remembered. * [`put`]: files for the card, which have nothing to do with
+//!   the rest.
 #![forbid(unsafe_code)]
 
 pub mod backup;
@@ -15,6 +16,7 @@ pub mod doc;
 pub mod folder;
 pub mod plan;
 pub mod port;
+pub mod put;
 pub mod state;
 pub mod sync;
 pub mod trouble;
@@ -23,7 +25,7 @@ pub mod world;
 #[cfg(test)]
 use hand_pim::store;
 #[cfg(test)]
-use hand_sync::{Changes, Consent, Host, Job, Pairing, Partner, Question};
+use hand_sync::{Changes, Consent, Host, Job, Offer, Pairing, Partner, Question, Reason};
 #[cfg(test)]
 #[allow(dead_code, reason = "shared with hand-pim")]
 #[path = "../../hand-pim/src/testing.rs"]
