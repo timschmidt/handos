@@ -26,7 +26,7 @@ use esp_radio::{
     ble::controller::BleConnector,
     wifi::{
         AuthenticationMethod, AuthenticationMethodConfig, Config as WifiConfig, ConnectionError, ControllerConfig,
-        DisconnectReason, Interface, WifiController,
+        DisconnectReason, Interface, PowerSaveMode, WifiController,
         scan::{ScanConfig, ScanTypeConfig},
         sta::StationConfig,
     },
@@ -158,6 +158,12 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>, bt: BT<'static>) {
             }
         };
         RADIO.store(true, Ordering::Relaxed);
+        // In a network it sleeps between the beacons, of which there are some
+        // ten a second. Reckoned, the device then takes 66 mA instead of 151.
+        // What the network sends us may come some beacons later.
+        if let Err(e) = radio.set_power_saving(PowerSaveMode::Minimum) {
+            println!("hand_radio does not save power: {e:?}");
+        }
         println!("hand_radio wifi started_ms={}", start.elapsed().as_millis());
         let stack = *stack.get_or_insert_with(|| {
             let seed = u64::from(Rng::new().random()) << 32 | u64::from(Rng::new().random());
