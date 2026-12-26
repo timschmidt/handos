@@ -4,7 +4,7 @@ use super::Id;
 use super::contacts::hops_text;
 use super::parts::{choose, restore_list, save_list};
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
-use crate::services::{Chat, Delivery, Line, Net, Pref};
+use crate::services::{Chat, Delivery, Line, Moment, Net, Pref, SentTime};
 use crate::strings::Strings;
 use hand_ui::font::{SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::{
@@ -107,7 +107,23 @@ const FIELD_LINES: i32 = 5;
 const TEXT: i32 = 160;
 
 fn height(m: &Line) -> i32 {
-    15 * UI.lines(&m.text, TEXT).count().max(1) as i32 + 28
+    15 * UI.lines(&m.text, TEXT).count().max(1) as i32 + 28 + if m.sent.is_some() { 13 } else { 0 }
+}
+
+/// "09:12", or with the day if it is not today.
+fn day_and_time(cx: &Cx<'_>, today: i32, at: Moment) -> Str<32> {
+    let clock = cx.clock(at.minute);
+    if at.day == today { clock.as_str().into() } else { text!("{}, {clock}", cx.s.day_month(at.day)) }
+}
+
+/// What the time by the sender's clock says: "Sent 3 Dec, 09:12".
+fn sent(cx: &Cx<'_>, today: i32, m: &Line) -> Option<Str<64>> {
+    let (what, at) = match m.sent? {
+        SentTime::Earlier(at) => (cx.s.sent_earlier, at),
+        SentTime::Ahead(at) => (cx.s.sent_ahead, at),
+        SentTime::At(at) => (cx.s.sent_at, at),
+    };
+    Some(text!("{what} {}", day_and_time(cx, today, at)))
 }
 
 /// "10:02 · 2 hops · −97 dBm", "10:00 · Delivered"
@@ -120,11 +136,7 @@ fn note(cx: &Cx<'_>, today: i32, m: &Line) -> Str<96> {
     let sep = |n: &mut Str<96>| n.push_str(if n.is_empty() { "" } else { " · " });
     if m.at.is_known() {
         sep(&mut n);
-        if m.at.day != today {
-            n.push_str(&s.day_month(m.at.day));
-            n.push_str(", ");
-        }
-        n.push_str(&cx.clock(m.at.minute));
+        n.push_str(&day_and_time(cx, today, m.at));
     }
     if let Some(d) = m.delivery {
         sep(&mut n);
@@ -153,11 +165,11 @@ fn note(cx: &Cx<'_>, today: i32, m: &Line) -> Str<96> {
     n
 }
 
-fn draw_bubble(c: &mut Canvas<'_>, y: i32, m: &Line, note: &str) {
+fn draw_bubble(c: &mut Canvas<'_>, y: i32, m: &Line, note: &str, sent: Option<&str>) {
     let mine = m.delivery.is_some();
     let lines = || UI.lines(&m.text, TEXT);
     let w = lines().map(|l| UI.width(l)).max().unwrap_or(0) + 16;
-    let h = height(m) - 19;
+    let h = height(m) - 19 - if m.sent.is_some() { 13 } else { 0 };
     let x = if mine { 232 - w } else { 8 };
     let (ink, paper) = if mine { (Ink::White, Ink::Black) } else { (Ink::Black, Ink::White) };
     c.card(Rect::new(x, y, w, h), 6, 1, Ink::Black, paper);
@@ -168,6 +180,9 @@ fn draw_bubble(c: &mut Canvas<'_>, y: i32, m: &Line, note: &str) {
         c.text_right(232, y + h + 4, note, &SMALL, Ink::Black);
     } else {
         c.text_fit(8, y + h + 4, 224, note, &SMALL, Ink::Black);
+    }
+    if let Some(t) = sent {
+        c.text_fit(8, y + h + 17, 224, t, &SMALL_BOLD, Ink::Black);
     }
 }
 
@@ -212,7 +227,7 @@ impl Conversation {
                 let Some(m) = cx.sys.message(self.id, back) else { break };
                 y -= height(&m);
                 if y < end {
-                    draw_bubble(&mut ui.c, y, &m, &note(cx, today, &m));
+                    draw_bubble(&mut ui.c, y, &m, &note(cx, today, &m), sent(cx, today, &m).as_deref());
                 }
             }
         });
@@ -241,8 +256,9 @@ impl Screen for Conversation {
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
-        let name = cx.sys.chat(self.id).map_or(Str::new(), |c| c.name);
-        ui.title_back(&name);
+        // Gone, with whoever it was: strangers make room for others.
+        let Some(chat) = cx.sys.chat(self.id) else { return Nav::Back };
+        ui.title_back(&chat.name);
         // What is sent cannot be taken back, so that Enter alone makes a new
         // line, unless its owner wants it the other way round.
         let mut send = matches!(ui.press(), Some(Press { key: Key::Enter, shift, .. })
@@ -312,6 +328,8 @@ impl Screen for Conversation {
                     self.edit.insert(d, t);
                 }
             }
+            // Gone with whoever it was; nobody has touched anything.
+            Message::Notice(_) if cx.sys.chat(self.id).is_none() => return Nav::Back,
             Message::Notice(crate::Notice::Message { chat, .. }) if chat == self.id => cx.sys.mark_read(chat),
             _ => {}
         }

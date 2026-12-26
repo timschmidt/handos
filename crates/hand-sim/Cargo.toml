@@ -26,6 +26,7 @@ window = ["dep:minifb"]
 hand-ui = { path = "../hand-ui" }
 hand-apps = { path = "../hand-apps" }
 hand-rune-abi = { path = "../hand-rune-abi" }
+hand-music = { path = "../hand-music" }
 hand-meshcore = { path = "../hand-meshcore" }
 hand-term = { path = "../hand-term" }
 pty-process = "0.5.4"

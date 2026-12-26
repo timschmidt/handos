@@ -62,7 +62,7 @@ const PAST: [(&str, &str, CallKind, u16, Moment); 4] = [
 ];
 
 fn line(text: &str, at: Moment, hops: Option<u8>, dbm: Option<i16>, delivery: Option<Delivery>) -> Option<Line> {
-    Some(Line { author: Str::new(), text: text.into(), at, hops, dbm, delivery })
+    Some(Line { author: Str::new(), text: text.into(), at, sent: None, hops, dbm, delivery })
 }
 
 impl Comms {
@@ -184,7 +184,7 @@ impl MeshNet for Fake {
     fn node(&self, i: usize) -> Option<Node> {
         let (name, kind, metres, bearing, heard, bars, chat) = *NODES.get(i)?;
         let away = if metres > 0 { Away::At(metres, bearing) } else { Away::Untold };
-        Some(Node { name: name.into(), kind, away, heard, bars, chat })
+        Some(Node { id: i as u32, stranger: false, name: name.into(), kind, away, heard, bars, chat })
     }
     fn channels(&self) -> usize {
         self.comms.channels.iter().flatten().count()
@@ -210,9 +210,13 @@ impl MeshNet for Fake {
             *c = None;
         }
     }
-    fn trace(&mut self, i: usize) {
+    fn trace(&mut self, i: usize) -> Traced {
         self.comms.traced = Some(i);
+        Traced::Sent
     }
+    // The people of the packet stay.
+    fn keep_node(&mut self, _: u32) {}
+    fn delete_node(&mut self, _: u32) {}
 }
 
 impl Phone for Fake {

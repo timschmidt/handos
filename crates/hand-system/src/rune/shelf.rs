@@ -120,6 +120,8 @@ pub(super) struct Bell {
 
 /// Whom an app is from, how it came, and when.
 pub(super) type Sender = (Str<32>, Str<16>, u32);
+/// The public key of a sender.
+pub type Author = [u8; 32];
 
 #[derive(Clone, Copy)]
 pub(super) struct Project {
@@ -128,12 +130,17 @@ pub(super) struct Project {
     pub changed: u32,
     pub uses: Permissions,
     pub rows: [Option<Access>; ROWS],
-    /// Bytes that it takes while it runs.
+    /// Bytes that it takes when it starts.
     pub memory: u32,
     /// The version that the launcher starts; 0 while none has run.
     pub good: u32,
     /// It waits for the owner's decision.
     pub sender: Option<Sender>,
+    /// What its file calls it, by which a newer one is known; empty for what
+    /// was made here.
+    pub package: Str<24>,
+    /// The key with which its author has proven to be the sender.
+    pub author: Option<Author>,
     pub bells: [Option<Bell>; BELLS],
     /// It differs from what is in flash.
     pub dirty: bool,
@@ -149,6 +156,8 @@ impl Project {
             memory: 0,
             good: 0,
             sender: None,
+            package: Str::new(),
+            author: None,
             bells: [None; BELLS],
             dirty: false,
         }
@@ -175,14 +184,24 @@ impl Project {
         self.rows.iter().position(|a| a.is_some_and(|a| a.what == what && a.host == host))
     }
 
-    pub fn allow(&mut self, what: Permission, host: &str, yes: bool) {
+    /// Notes an answer; `None` is one for this time only. Gives the row.
+    pub fn allow(&mut self, what: Permission, host: &str, yes: Option<bool>) -> Option<usize> {
         let unknown = || self.row(what, "");
         let free = || self.rows.iter().position(Option::is_none);
         // Of many hosts the last ones are remembered.
         let old = || self.rows.iter().position(|a| a.is_some_and(|a| a.what == what));
-        let Some(i) = self.row(what, host).or_else(unknown).or_else(free).or_else(old) else { return };
+        let i = self.row(what, host).or_else(unknown).or_else(free).or_else(old)?;
         let used = self.rows[i].filter(|a| a.host == host).and_then(|a| a.used);
-        self.rows[i] = Some(Access { what, host: host.into(), allowed: Some(yes), used });
+        self.rows[i] = Some(Access { what, host: host.into(), allowed: yes, used });
+        Some(i)
+    }
+
+    /// Takes over what a newer file says it may ask for. Answers that were
+    /// given stay if `keep`; what is new is asked.
+    pub fn renew_uses(&mut self, uses: Permissions, keep: bool) {
+        self.uses = uses;
+        self.rows.iter_mut().for_each(|r| _ = r.take_if(|r| !keep || !uses.has(r.what)));
+        self.list_uses();
     }
 
     /// Notes one more time. False if there is no room.
@@ -231,6 +250,10 @@ impl Project {
         for b in self.bells.iter().flatten() {
             w.u32(b.at).bool(b.wake).text(&b.text);
         }
+        w.text(&self.package).bool(self.author.is_some());
+        if let Some(a) = &self.author {
+            w.raw(a);
+        }
     }
 
     fn read(part: &Part, r: &mut Reader<'_>) -> Option<Self> {
@@ -273,6 +296,11 @@ impl Project {
             if let Some(to) = p.bells.get_mut(usize::from(i)) {
                 *to = Some(b);
             }
+        }
+        // Those before 0.3 end here.
+        p.package = r.text().unwrap_or("").into();
+        if r.bool().unwrap_or(false) {
+            p.author = Some(r.raw(size_of::<Author>())?.try_into().ok()?);
         }
         Some(p)
     }
@@ -586,6 +614,44 @@ impl Shelf {
         true
     }
 
+    /// The program that this one is a newer edition of, and whether the author
+    /// is known to be the same. What was made here belongs to nobody else, and
+    /// one whose author is known makes place for nobody else.
+    pub fn former(&self, new: &Project) -> Option<(u32, bool)> {
+        if new.package.is_empty() {
+            return None;
+        }
+        let same = |p: &&Project| {
+            p.head.id != new.head.id
+                && p.sender.is_none()
+                && p.package == new.package
+                && p.head.foreign == new.head.foreign
+                && p.author == new.author
+        };
+        let last = self.all().filter(same).max_by_key(|p| (p.changed, p.head.id))?;
+        Some((last.head.id, !new.head.foreign || new.author.is_some()))
+    }
+
+    /// The present text of a program becomes a version, unless it is one.
+    /// Version `keep` does not go for it.
+    pub fn set_aside<F: NorFlash>(&mut self, org: &mut Organiser<'_, F>, id: u32, keep: u32) -> bool {
+        let Some(text) = self.of(id, What::Text).next().copied() else { return false };
+        self.of(id, What::Version).any(|v| v.hash == text.hash)
+            || self.make_place(org, id, keep) && self.copy(org, &text, What::Version, id)
+    }
+
+    /// Everything that an app has saved goes, and what it has set to ring.
+    pub fn clear_data<F: NorFlash>(&mut self, org: &mut Organiser<'_, F>, id: u32) {
+        let kept = |p: &&Part| p.owner == id && matches!(p.what, What::State | What::File);
+        while let Some(part) = self.parts().iter().find(kept).map(|p| p.id) {
+            self.delete(org, part);
+        }
+        if let Some(p) = self.get_mut(id) {
+            (p.bells, p.head.badge) = (Default::default(), 0);
+            self.keep(org, id);
+        }
+    }
+
     /// Deletes a program for good.
     pub fn remove<F: NorFlash>(&mut self, org: &mut Organiser<'_, F>, id: u32) {
         while let Some(part) = self.parts().iter().find(|p| p.owner == id).map(|p| p.id) {
@@ -629,8 +695,9 @@ impl Shelf {
             uses = Permissions(c.uses);
             uses.set(Private, [CalendarRead, ContactsRead, NotesRead, TasksRead].iter().any(|r| uses.has(*r)));
         }
-        if (uses, c.peak, c.script) != (p.uses, p.memory, p.head.script) {
-            (p.uses, p.memory, p.head.script, p.dirty) = (uses, c.peak, c.script, true);
+        // What the compiler took is free again, and not part of the limit.
+        if (uses, c.kept, c.script) != (p.uses, p.memory, p.head.script) {
+            (p.uses, p.memory, p.head.script, p.dirty) = (uses, c.kept, c.script, true);
             p.list_uses();
         }
     }

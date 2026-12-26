@@ -14,6 +14,7 @@
 use hand_audio::probe::id3v2_len;
 use hand_audio::{ByteSource, Format, SeekSource, SourceError, View};
 
+use crate::ogg::PAGE_MIN;
 use crate::{MetaStep, Opts, TagReader, Tags};
 
 const SECTOR: u64 = 512;
@@ -21,6 +22,10 @@ const SECTOR: u64 = 512;
 const LENGTH_HEAD: usize = 2048;
 /// Bytes fetched at once when the parser first reads near the end.
 const TAIL: usize = 1024;
+/// The largest page of an Ogg file: its last one is looked for in as much of
+/// the file's end, a window at a time. This is not part of the budget: pages
+/// are small as a rule, and without it the playing time is unknown.
+const OGG_PAGE: u64 = 27 + 255 + 255 * 255;
 
 /// A file that can be read at any offset.
 pub trait ReadAt {
@@ -149,8 +154,9 @@ impl Win<'_> {
                 return match r.read(from, &mut self.buf[..k])? {
                     Some(got) => {
                         self.start = from;
-                        self.lo = (pos - from) as usize;
                         self.hi = got;
+                        // The file may end even before the read position.
+                        self.lo = ((pos - from) as usize).min(got);
                         if got < k {
                             self.len = from + got as u64;
                         }
@@ -201,7 +207,7 @@ pub fn read_budgeted<R: ReadAt>(
     let mut r = Reader { file, budget, info: ReadInfo::default() };
     let mut w = Win { buf: window, start: 0, lo: 0, hi: 0, len, cut: false };
     let first = (budget.first as usize).min(w.buf.len());
-    if !w.fill(&mut r, 1.min(len as usize), first)? && len > 0 {
+    if !w.fill(&mut r, len.min(1) as usize, first)? && len > 0 {
         w.cut = true;
     }
     // Leading tags and the stream length from the first read, if it holds
@@ -218,6 +224,10 @@ pub fn read_budgeted<R: ReadAt>(
     if lead < first_hi {
         duration = crate::length::duration_ms(format, &w.buf[lead as usize..w.hi], lead, len);
     }
+    let clock = match format {
+        Format::Ogg(_) => crate::ogg::Clock::new(&w.buf[..w.hi]),
+        _ => None,
+    };
     let mut reader = TagReader::new(format, opts);
     for _ in 0..4096 {
         match reader.step(&mut w, tags) {
@@ -237,13 +247,31 @@ pub fn read_budgeted<R: ReadAt>(
         && first_hi < len
         && first_hi.saturating_sub(lead) < LENGTH_HEAD as u64
     {
-        let n = LENGTH_HEAD.min(w.buf.len()).min((len - lead) as usize);
+        let n = (LENGTH_HEAD.min(w.buf.len()) as u64).min(len - lead) as usize;
         if let Some(got) = r.read(lead, &mut w.buf[..n])? {
             duration = crate::length::duration_ms(format, &w.buf[..got], lead, len);
         }
     }
+    let cut = w.cut && w.start + (w.hi as u64) < w.len;
+    if let Some(clock) = clock {
+        // Backwards, each part with the first bytes of the one behind it.
+        let step = w.buf.len().saturating_sub(PAGE_MIN) as u64 / SECTOR * SECTOR;
+        let (mut to, mut more) = (len, 0);
+        while duration.is_none() && to > 0 && step > 0 && len - to < OGG_PAGE {
+            let from = (to - 1) / step * step;
+            let n = (to - from) as usize;
+            w.buf.copy_within(..more, n);
+            if r.file.read_at(from, &mut w.buf[..n])? < n {
+                break;
+            }
+            r.info.reads += 1;
+            r.info.bytes += n as u32;
+            duration = clock.end_ms(&w.buf[..n + more]);
+            (to, more) = (from, PAGE_MIN - 1);
+        }
+    }
     let mut info = r.info;
-    info.truncated |= w.cut && !(w.start + w.hi as u64 >= w.len);
+    info.truncated |= cut;
     info.duration_ms = duration;
     Ok(info)
 }
@@ -251,13 +279,32 @@ pub fn read_budgeted<R: ReadAt>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hand_audio::OggCodec;
     use std::vec::Vec;
+
+    /// A file that ends before the place where its length says that tags lie.
+    #[test]
+    fn a_file_much_shorter_than_it_said() {
+        for have in [0, 1, 100, 511, 512, 600, 5000] {
+            let data: Vec<u8> = b"fLaC\x84\0\x10\0".iter().copied().chain((0..).map(|i| i as u8)).take(have).collect();
+            for len in [have as u64 + 1, 1000, 4096, 4300, 9000, u64::from(u32::MAX), (1 << 32) + 5000] {
+                for format in [Format::Mpeg, Format::Flac, Format::Wav, Format::Aiff, Format::Ogg(OggCodec::Opus)] {
+                    for window in [512, 1500, 4608] {
+                        let mut w = std::vec![0; window];
+                        let mut t = Tags::default();
+                        let b = Budget::default();
+                        let _ = read_budgeted(&mut Mem(&data), len, format, Opts::default(), &mut w, b, &mut t);
+                    }
+                }
+            }
+        }
+    }
 
     struct Mem<'a>(&'a [u8]);
     impl ReadAt for Mem<'_> {
         type Error = ();
         fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize, ()> {
-            let o = (offset as usize).min(self.0.len());
+            let o = usize::try_from(offset).unwrap_or(usize::MAX).min(self.0.len());
             let n = buf.len().min(self.0.len() - o);
             buf[..n].copy_from_slice(&self.0[o..o + n]);
             Ok(n)

@@ -46,7 +46,7 @@ fn memory_is_as_stated() {
         ("map pictures and track", size_of::<Shelf>(), 236),
         ("map painter", size_of::<Painter>(), 68),
         ("terminal", size_of::<Paper>(), 150),
-        ("messages", size_of::<Letters>(), 226),
+        ("messages", size_of::<Letters>(), 231),
         ("their store", size_of::<Bag>(), 146),
         ("vault", size_of::<Safe>(), 185),
         ("SSH", size_of::<Buffers>(), 30),

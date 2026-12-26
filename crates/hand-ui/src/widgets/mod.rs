@@ -16,4 +16,6 @@ pub use controls::{
 };
 pub use field::Page;
 pub use list::{ListEvent, ListState, Row, draw_row, draw_scrollbar};
-pub use sheets::{BANNER_H, Banner, Dialog, Menu, MenuEvent, Place, Sign, Signs, Symbol, Symbols, draw_toast};
+pub use sheets::{
+    BANNER_H, Banner, Dialog, Menu, MenuEvent, Place, Sign, Signs, Symbol, Symbols, draw_toast, toast_lines,
+};

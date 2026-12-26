@@ -219,6 +219,32 @@ fn wav_chunk_lengths_at_their_edges() {
     }
 }
 
+/// Chunks that nobody knows, with sizes near 2^32, before and behind the
+/// format: their ends once did not fit the 32 bits of the device. Run this for
+/// such a target too.
+#[test]
+fn chunks_as_long_as_can_be() {
+    let sizes = (0..40).map(|k| u32::MAX - k).chain([1 << 31, (1 << 31) - 1, 1 << 30]);
+    for size in sizes {
+        for behind in [false, true] {
+            let mut wav = b"RIFF\0\0\0\0WAVE".to_vec();
+            let mut aiff = b"FORM\0\0\0\0AIFF".to_vec();
+            if behind {
+                wav.extend(b"fmt \x10\0\0\0\x01\0\x02\0\x44\xac\0\0\x10\xb1\x02\0\x04\0\x10\0");
+                aiff.extend(b"COMM\0\0\0\x12\0\x02\0\0\0\x09\0\x10\x40\x0e\xac\x44\0\0\0\0\0\0");
+            }
+            wav.extend(b"junk");
+            wav.extend(size.to_le_bytes());
+            aiff.extend(b"junk");
+            aiff.extend(size.to_be_bytes());
+            for f in [&mut wav, &mut aiff] {
+                f.extend([7; 200]);
+                decode_both(f, 2, Format::Wav);
+            }
+        }
+    }
+}
+
 #[test]
 fn flac_metadata_lengths_at_their_edges() {
     for (_, seed) in seeds("flac") {

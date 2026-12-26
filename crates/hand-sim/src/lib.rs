@@ -5,6 +5,7 @@
 
 pub mod card;
 pub mod flash;
+pub mod jukebox;
 pub mod machine;
 pub mod neighbours;
 pub mod net;

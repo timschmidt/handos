@@ -190,11 +190,11 @@ impl FileFormat {
     }
 
     /// The tag parser's format, `None` where `hand-tags` reads nothing
-    /// useful (Ogg and MP4 carry their tags inside the container): such
+    /// useful (MP4 carries its tags inside the container): such
     /// files are listed under their file and folder names without a read.
     #[must_use]
     pub fn tag_format(self) -> Option<hand_tags::Format> {
-        use hand_tags::Format as F;
+        use hand_tags::{Format as F, OggCodec};
         Some(match self {
             FileFormat::Mp3 | FileFormat::Mp2 => F::Mpeg,
             FileFormat::Flac => F::Flac,
@@ -202,6 +202,9 @@ impl FileFormat {
             FileFormat::Aiff => F::Aiff,
             FileFormat::Ape => F::Ape,
             FileFormat::WavPack => F::WavPack,
+            // The file itself says which of the two it is.
+            FileFormat::Ogg => F::Ogg(OggCodec::Vorbis),
+            FileFormat::Opus => F::Ogg(OggCodec::Opus),
             _ => return None,
         })
     }

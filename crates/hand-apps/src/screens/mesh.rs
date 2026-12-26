@@ -3,9 +3,11 @@
 use super::Id;
 use super::parts::{choose, restore_list, save_list};
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
-use crate::services::{Away, NodeKind, Pref};
+use crate::services::{Away, NodeKind, Pref, Traced};
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, UI};
-use hand_ui::{Button, CONTENT, Ink, ListEvent, ListState, Rect, Row, Str, Ui, draw_row, icons, signal_bars, text};
+use hand_ui::{
+    Button, CONTENT, Ink, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_row, icons, signal_bars, text,
+};
 
 /// "800 m", "4.2 km", "12 km"; miles where they are chosen.
 pub(super) fn distance(cx: &Cx<'_>, metres: u32) -> Str<16> {
@@ -23,6 +25,10 @@ pub(super) fn compass(degrees: u16) -> usize {
 }
 
 const ROW: i32 = 34;
+
+// Of the menu.
+const KEEP: u16 = 0;
+const DELETE: u16 = 1;
 
 #[derive(Default)]
 pub struct Nodes {
@@ -42,10 +48,11 @@ impl Nodes {
             let end = c.text_right(232, r.y + 7, &when, &SMALL, ink);
             c.text_fit(28, r.y + 6, end - 36, &n.name, &UI, ink);
             let kind = s.node_kinds.get(n.kind as usize).copied().unwrap_or("");
-            let line: Str<64> = match n.away {
-                Away::At(m, deg) => text!("{kind} · {} {}", distance(cx, m), s.compass[compass(deg)]),
-                Away::Somewhere => text!("{kind} · {}", s.unknown_distance),
-                Away::Untold => text!("{kind} · {}", s.no_position),
+            let sort: Str<48> = if n.stranger { text!("{kind}, {}", s.stranger) } else { kind.into() };
+            let line: Str<96> = match n.away {
+                Away::At(m, deg) => text!("{sort} · {} {}", distance(cx, m), s.compass[compass(deg)]),
+                Away::Somewhere => text!("{sort} · {}", s.unknown_distance),
+                Away::Untold => text!("{sort} · {}", s.no_position),
             };
             c.text_fit(28, r.y + 20, 204, &line, &SMALL, ink);
             if !on {
@@ -57,8 +64,12 @@ impl Nodes {
         let mut bar = ui.bar();
         let message = bar.left(s.message) || matches!(open, Some(ListEvent::Open(_)));
         if bar.left(s.trace) && node.is_some() {
-            cx.sys.trace(sel);
-            cx.toast(s.trace_sent);
+            let done = match cx.sys.trace(sel) {
+                Traced::Sent => s.trace_sent,
+                Traced::TooFar => s.trace_too_far,
+                Traced::No => s.not_now_sent,
+            };
+            cx.toast(done);
         }
         _ = bar.pop(s.nets[0]);
         match node.filter(|_| message) {
@@ -115,6 +126,35 @@ impl Screen for Nodes {
             0 => self.heard(ui, cx, area),
             _ => self.channels(ui, cx, area),
         }
+    }
+
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        let Some(n) = cx.sys.node(self.lists[0].sel()).filter(|_| self.tab == 0) else { return };
+        if n.stranger {
+            m.item(cx.s.keep_node, 'K', KEEP);
+        }
+        m.item(cx.s.delete_node, 'D', DELETE);
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        let s = cx.s;
+        // The list may have moved while the menu was open, so the name is
+        // said; the number stays with the node.
+        let node = cx.sys.node(self.lists[0].sel());
+        match (m, node) {
+            (Message::Command(KEEP), Some(n)) => {
+                cx.sys.keep_node(n.id);
+                cx.toast(&text!("{} {}", n.name, s.node_kept) as &Str<64>);
+            }
+            (Message::Command(_), Some(n)) => {
+                let body = text!("{} {}", n.name, s.delete_node_why);
+                let icon = Some(&icons::ALERT);
+                cx.ask(Question { id: n.id, head: s.delete_node_head, body, icon, yes: s.delete });
+            }
+            (Message::Confirmed(id), _) => cx.sys.delete_node(id),
+            _ => {}
+        }
+        Nav::Stay
     }
 
     fn save(&self) -> Resume {

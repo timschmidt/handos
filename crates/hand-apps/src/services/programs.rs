@@ -55,6 +55,15 @@ pub struct Access {
     pub used: Option<Day>,
 }
 
+impl Access {
+    /// The network, before the app has named a host. There is nothing to
+    /// allow yet: that is asked host by host.
+    #[must_use]
+    pub fn is_any_host(&self) -> bool {
+        self.what == Permission::Http && self.host.is_empty()
+    }
+}
+
 /// What a program takes up.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Takes {
@@ -73,6 +82,17 @@ pub struct Parcel {
     pub from: Str<32>,
     pub way: Str<16>,
     pub at: Moment,
+    /// The program whose place it takes if it is kept.
+    pub former: Option<Former>,
+}
+
+/// An older edition of an app that arrived.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Former {
+    pub id: u32,
+    /// Both are certainly from the same author. If not, the owner decides, and
+    /// is asked for every permission again.
+    pub proven: bool,
 }
 
 /// What the last start came to.
@@ -125,8 +145,12 @@ pub trait Programs {
     fn needs(&self, id: u32) -> Takes;
     /// The app that arrived last and was not decided on.
     fn parcel(&self) -> Option<Parcel>;
-    /// Keeps it, or throws it away.
-    fn keep_parcel(&mut self, keep: bool);
+    /// Keeps it, or throws it away. A newer edition takes the place of the
+    /// older one, with its data. False if there is no room.
+    fn keep_parcel(&mut self, keep: bool) -> bool;
+    /// Deletes all that an app has saved or set to ring. The app stays, with
+    /// its versions and permissions; if it runs, it ends.
+    fn clear_data(&mut self, id: u32);
 
     /// Opens a program in the editor. Nothing happens to one that is open
     /// already. False if there is none, or no desk.

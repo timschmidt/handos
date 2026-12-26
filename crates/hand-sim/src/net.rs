@@ -82,6 +82,42 @@ pub struct Fetcher {
     task: Pin<Box<dyn Future<Output = ()>>>,
 }
 
+/// The certificates (DER) in a file of either kind: DER itself, or PEM with one
+/// or more.
+///
+/// # Errors
+/// There is none in it.
+pub fn certificates(file: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+    const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
+    const END: &str = "-----END CERTIFICATE-----";
+    let none = || "there is no certificate in it".to_string();
+    let Some(text) = std::str::from_utf8(file).ok().filter(|t| t.contains(BEGIN)) else {
+        // Every certificate is a sequence.
+        return if file.first() == Some(&0x30) { Ok(vec![file.to_vec()]) } else { Err(none()) };
+    };
+    let one = |part: &str| {
+        let (body, _) = part.split_once(END)?;
+        let (mut out, mut bits, mut n) = (Vec::new(), 0_u32, 0);
+        for c in body.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=') {
+            let v = match c {
+                b'A'..=b'Z' => c - b'A',
+                b'a'..=b'z' => c - b'a' + 26,
+                b'0'..=b'9' => c - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                _ => return None,
+            };
+            (bits, n) = (bits << 6 | u32::from(v), n + 6);
+            if n >= 8 {
+                n -= 8;
+                out.push((bits >> n) as u8);
+            }
+        }
+        Some(out)
+    };
+    text.split(BEGIN).skip(1).map(|p| one(p).ok_or_else(|| "a certificate in it is damaged".to_string())).collect()
+}
+
 impl Fetcher {
     /// `roots` are certificates (DER) that count like the usual ones.
     ///

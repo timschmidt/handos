@@ -31,6 +31,8 @@ Options: --night, --scale N (window 2, pictures 1)
                    samples, whose changes are forgotten.
   --put FILE=PATH  with --store: first copies this file to the card, such as
                    book.epub=/Books/book.epub; may be given several times
+  --sound          with --store: the music on the card is heard, through the
+                   program aplay. Without it, it plays without a sound.
   --shell          with --store: the terminal has a host, This PC, with your
                    own shell. What is typed there, also by a script, happens.
   --ssh            with --store: the terminal connects to the hosts in its list
@@ -38,6 +40,9 @@ Options: --night, --scale N (window 2, pictures 1)
   --net            with --store: maps can be downloaded from the server that is
                    set in Maps, and programs can use http, over the network of
                    this PC. The downloads go to the card.
+  --root CERT      with --net: also trust servers with a certificate signed by
+                   this one (PEM or DER), such as a server of your own for
+                   trying an app; may be given several times
   --rune           programs run in the real Rune, target/rune/hand-rune, which
                    cargo build --profile rune in crates/hand-rune makes.
                    Without it, only the packet's own programs seem to run.
@@ -67,9 +72,11 @@ struct Options {
     maps: Vec<PathBuf>,
     card: Option<PathBuf>,
     put: Vec<String>,
+    sound: bool,
     shell: bool,
     ssh: bool,
     net: bool,
+    roots: Vec<PathBuf>,
     rune: bool,
     /// With whether it is from someone else.
     apps: Vec<(PathBuf, bool)>,
@@ -90,9 +97,11 @@ fn parse() -> Result<Options, String> {
         maps: Vec::new(),
         card: None,
         put: Vec::new(),
+        sound: false,
         shell: false,
         ssh: false,
         net: false,
+        roots: Vec::new(),
         rune: false,
         apps: Vec::new(),
         pc_clock: false,
@@ -113,9 +122,11 @@ fn parse() -> Result<Options, String> {
             "--map" => o.maps.push(value()?.into()),
             "--card" => o.card = Some(value()?.into()),
             "--put" => o.put.push(value()?),
+            "--sound" => o.sound = true,
             "--shell" => o.shell = true,
             "--ssh" => o.ssh = true,
             "--net" => o.net = true,
+            "--root" => o.roots.push(value()?.into()),
             "--rune" => o.rune = true,
             "--app" => o.apps.push((value()?.into(), false)),
             "--app-from" => o.apps.push((value()?.into(), true)),
@@ -130,6 +141,9 @@ fn parse() -> Result<Options, String> {
 
 fn run() -> Result<(), String> {
     let o = parse()?;
+    if !o.roots.is_empty() && !(o.net && o.store.is_some()) {
+        return Err("--root needs --net and --store".into());
+    }
     let picture = |name: &str, path: PathBuf| {
         let mut s = Stage::new();
         s.sys.rune.desk = rune::invented();
@@ -166,6 +180,9 @@ fn run() -> Result<(), String> {
             }
             all.1.insert(&mut all.0, Some(c)).map_err(|e| format!("the card cannot be used: {e:?}"))?;
         }
+        if o.sound {
+            all.1.jukebox.listen();
+        }
         if o.shell {
             let program = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
             all.1.allow_shell(&mut all.0, program);
@@ -174,7 +191,12 @@ fn run() -> Result<(), String> {
             all.1.allow_ssh().map_err(|e| format!("no network: {e}"))?;
         }
         if o.net {
-            all.1.allow_net(&[])?;
+            let mut roots = Vec::new();
+            for p in &o.roots {
+                let file = read(p)?;
+                roots.extend(hand_sim::net::certificates(&file).map_err(|e| format!("{}: {e}", p.display()))?);
+            }
+            all.1.allow_net(&roots.iter().map(Vec::as_slice).collect::<Vec<_>>())?;
         }
         play(Sim::new(all), &o)?;
     } else {

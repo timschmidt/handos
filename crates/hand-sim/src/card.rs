@@ -52,15 +52,19 @@ impl Card {
         Self::Memory(blank(FsKind::ExFat, 8, 64 << 11))
     }
 
-    /// The same with a book and a few other files.
+    /// The same with a book, two tunes and a few other files.
     #[must_use]
     pub fn sample() -> Self {
         let mut card = Self::empty();
         let pier = bitmap(360, 270, pier);
         let ball = bitmap(200, 300, ball);
+        let bell = tune("Fog Bell", 1, &[0, 7, 12, 7, 3, 10, 15, 10], 700);
+        let tide = tune("Low Tide", 2, &[12, 10, 7, 5, 3, 5, 0, -5], 450);
         for (path, bytes) in [
             ("/Books/The Fog Bell.md", STORY.as_bytes()),
             ("/Read me.txt", HELLO.as_bytes()),
+            ("/Music/Pier/01 Fog Bell.wav", &bell),
+            ("/Music/Pier/02 Low Tide.wav", &tide),
             ("/Pictures/Pier.bmp", &pier),
             ("/Pictures/Shapes/Ball.bmp", &ball),
         ] {
@@ -111,6 +115,38 @@ pub fn bitmap(width: i32, height: i32, at: fn(i32, i32) -> i32) -> Vec<u8> {
         b.resize(start + row as usize, 0);
     }
     b
+}
+
+/// A tune of plucked notes, twice, as a WAV file with names in it. The notes are
+/// in semitones above a low A, each so many milliseconds long.
+fn tune(title: &str, number: u8, notes: &[i32], ms: usize) -> Vec<u8> {
+    const RATE: usize = 16_000;
+    let long = RATE * ms / 1000;
+    let mut sound = Vec::new();
+    for n in notes.iter().chain(notes) {
+        let hz = 220. * 2f64.powf(f64::from(*n) / 12.);
+        sound.extend((0..long).flat_map(|i| {
+            let t = i as f64 / RATE as f64;
+            let wave = (t * hz * std::f64::consts::TAU).sin() + 0.4 * (t * hz * 2. * std::f64::consts::TAU).sin();
+            // Struck at once, and at its end silent.
+            let loud = (t * 200.).min(1.) * (-3. * t).exp() * ((long - i) as f64 / 400.).min(1.);
+            ((wave * loud * 9000.) as i16).to_le_bytes()
+        }));
+    }
+    let chunk = |id: &[u8], data: &[u8]| {
+        let mut c = [id, &(data.len() as u32).to_le_bytes(), data].concat();
+        c.resize(c.len().next_multiple_of(2), 0);
+        c
+    };
+    let mut format = vec![1, 0, 1, 0];
+    format.extend((RATE as u32).to_le_bytes());
+    format.extend((RATE as u32 * 2).to_le_bytes());
+    format.extend([2, 0, 16, 0]);
+    let names = [("INAM", title), ("IART", "The Simulator"), ("IPRD", "Pier"), ("ITRK", &number.to_string())];
+    let mut list = b"INFO".to_vec();
+    names.iter().for_each(|(id, text)| list.extend(chunk(id.as_bytes(), text.as_bytes())));
+    let all = [b"WAVE".to_vec(), chunk(b"fmt ", &format), chunk(b"LIST", &list), chunk(b"data", &sound)].concat();
+    chunk(b"RIFF", &all)
 }
 
 /// A pier with a lamp at night.

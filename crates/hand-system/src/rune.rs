@@ -7,9 +7,11 @@
 //! once it rests, and both before anything else starts; a power cut loses no
 //! more than that.
 //!
-//! **What the launcher starts.** Each text that ran to a good end is kept as
-//! a version. The launcher starts the last of these, and the editor the text
-//! as it is now, so that an app that one works on stays usable.
+//! **What the launcher starts.** A text is kept as a version once it ran to a
+//! good end, had a page for five seconds, or was left for another screen. The
+//! launcher starts the last of these, and the editor the text as it is now, so
+//! that an app that one works on stays usable. If it stops with an error or
+//! hangs later in the same run, the version before is the launcher's again.
 //!
 //! **Programs from someone else.** Before one starts, the vault and the
 //! private notes are closed and the clipboard is wiped; until it has ended,
@@ -52,6 +54,7 @@ use hand_rune_abi::host::{Origin, Phase};
 use hand_rune_abi::msg::{SOURCE_MAX, STATE_MAX, Trouble};
 use hand_ui::tools::TEXT_ROOM;
 use hand_ui::{Str, text};
+pub use shelf::Author;
 pub(crate) use shelf::name_in;
 use shelf::{Bell, LONGEST, Part, Project, Shelf, What, hash};
 
@@ -59,6 +62,8 @@ use shelf::{Bell, LONGEST, Part, Project, Shelf, What, hash};
 const SAVE_AFTER_MS: u64 = 1000;
 /// If that fails, the next try is so much later.
 const RETRY_AFTER_MS: u64 = 10_000;
+/// An app that has had a page for so long without an error is good.
+const RUNS_WELL_MS: u64 = 5000;
 /// A state is stored once it has not changed for so long, or after the
 /// second time at the latest: a game changes its own all the time.
 const STATE_RESTS_MS: u64 = 1500;
@@ -125,6 +130,10 @@ struct Side {
     clip_news: Option<ClipNews>,
     /// Rows of the program's list that were used since the last look.
     used: Cell<u32>,
+    /// Rows to which the owner said "Not now": no more until the next start.
+    not_now: u32,
+    /// What runs has lost its data and saves nothing more.
+    cleared: bool,
     /// Messages for the owner, the oldest first, and of whom.
     banners: [Option<(u32, Str<64>)>; BANNERS],
     /// The screen that the running program wants to open.
@@ -201,7 +210,7 @@ impl Side {
     }
 }
 
-/// See the [module's](self) description. Some 210 KB, for PSRAM as well.
+/// See the [module's](self) description. Some 213 KB, for PSRAM as well.
 pub struct Desk {
     bench: Bench,
     ring: &'static [AtomicU32],
@@ -219,6 +228,15 @@ pub struct Desk {
     /// The text that was started last, and whether it had a page.
     ran: u64,
     opened: bool,
+    /// Since when it has a page, until its text is what the launcher starts.
+    fresh: Option<u64>,
+    /// What the launcher started before this run, once that has changed.
+    before: Option<u32>,
+    /// It did not answer the last time that somebody looked.
+    hung: bool,
+    /// A newer edition has taken its place meanwhile: how this run ends says
+    /// nothing about that.
+    outdated: bool,
     /// The program that Undo brings back.
     trashed: u32,
     /// The program whose `wake` runs, and since when.
@@ -251,6 +269,8 @@ impl Desk {
                 clip: Str::new(),
                 clip_news: None,
                 used: Cell::new(0),
+                not_now: 0,
+                cleared: false,
                 banners: [None; BANNERS],
                 way: None,
                 orders: [None; BANNERS],
@@ -264,6 +284,10 @@ impl Desk {
             reads: 0,
             ran: 0,
             opened: false,
+            fresh: None,
+            before: None,
+            hung: false,
+            outdated: false,
             trashed: 0,
             waking: None,
             hurry: false,
@@ -403,10 +427,18 @@ impl Desk {
                 }
             }
         }
+        match self.bench.session.phase() {
+            Phase::Slow => self.hung = true,
+            Phase::Open => self.hung = false,
+            _ => {}
+        }
         let now = self.bench.progress();
         if was != now {
             self.judge(a.organiser, now);
             seen = true;
+        }
+        if self.fresh.is_some_and(|t| self.ms.saturating_sub(t) >= RUNS_WELL_MS) {
+            self.prove(a.organiser);
         }
         self.watch_wake(&mut a);
         self.news |= seen | core::mem::take(&mut self.side.told);
@@ -524,23 +556,58 @@ impl Desk {
             RunState::Ended if r.compiled.is_some_and(|c| c.script) => Some(Standing::Runs),
             _ => None,
         };
-        self.opened |= state == RunState::Open;
+        if state == RunState::Open && !self.opened && self.waking.is_none() {
+            (self.opened, self.fresh) = (true, Some(self.ms));
+        }
         if let (Some(s), Some(p)) = (standing.filter(|_| present), self.shelf.get_mut(id))
             && p.head.standing != s
         {
             (p.head.standing, p.dirty) = (s, true);
         }
         let ended = matches!(state, RunState::Ended | RunState::Failed);
-        if state == RunState::Ended && (self.opened || standing.is_some()) {
-            let good = self.shelf.keep_version(org, id, self.bench.source());
-            if let (Some(good), Some(p)) = (good, self.shelf.get_mut(id))
-                && p.good != good
-            {
-                (p.good, p.dirty) = (good, true);
-            }
+        if ended && (state == RunState::Failed || self.hung) {
+            self.doubt(id);
+        } else if ended && (self.opened || standing.is_some()) {
+            self.make_good(org, id);
         }
         if ended {
+            (self.fresh, self.before) = (None, None);
             self.keep(org);
+        }
+    }
+
+    /// What runs has done so for long enough, or its owner turns to something
+    /// else: from now on the launcher starts this text, also if the power goes
+    /// before the program ends.
+    pub(crate) fn prove<F: NorFlash>(&mut self, org: &mut Organiser<'_, F>) {
+        let (id, state) = self.bench.progress();
+        if self.fresh.is_none() || state != RunState::Open || self.hung || self.shelf.get(id).is_none() {
+            return;
+        }
+        self.fresh = None;
+        self.make_good(org, id);
+        self.keep(org);
+    }
+
+    /// The text that was started last is what the launcher starts.
+    fn make_good<F: NorFlash>(&mut self, org: &mut Organiser<'_, F>, id: u32) {
+        if self.outdated {
+            return;
+        }
+        let good = self.shelf.keep_version(org, id, self.bench.source());
+        if let (Some(good), Some(p)) = (good, self.shelf.get_mut(id))
+            && p.good != good
+        {
+            self.before = self.before.or(Some(p.good));
+            (p.good, p.dirty) = (good, true);
+        }
+    }
+
+    /// It went wrong after all, in the same run: what was used before comes
+    /// back.
+    fn doubt(&mut self, id: u32) {
+        if let (Some(before), Some(p)) = (self.before.take(), self.shelf.get_mut(id)) {
+            (p.good, p.dirty) = (before, true);
         }
     }
 
@@ -585,6 +652,8 @@ impl Desk {
             Permission::ALL.into_iter().for_each(|w| uses.set(w, true));
         }
         (self.ran, self.opened, self.reads) = (hash([self.bench.source()]), false, id);
+        (self.fresh, self.before, self.hung, self.outdated) = (None, None, false, false);
+        (self.side.not_now, self.side.cleared) = (0, false);
         // Lent out for the start; nothing is saved during it.
         let state = core::mem::take(&mut self.side.state);
         let start = Start {
@@ -623,6 +692,13 @@ pub struct Arrival<'a> {
     /// Whom it says it is from, and how it came. The owner is asked whether
     /// to keep it, and it is foreign. Without, it is the owner's own.
     pub from: Option<(&'a str, &'a str)>,
+    /// What its file calls it. One of the same name, from the same author,
+    /// makes place for it and leaves it what it has saved.
+    pub package: &'a str,
+    /// The public key with which the sender has proven who it is, if the way
+    /// does that, as a direct message by mesh. Nothing in a file proves
+    /// anything.
+    pub author: Option<Author>,
 }
 
 impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
@@ -738,7 +814,9 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     }
 
     /// Takes an app in. `None` if there is no room for it, or if it
-    /// [has a wrong name](Self::refuses).
+    /// [has a wrong name](Self::refuses). One of the owner's own replaces the
+    /// one before at once, and has its number; one from somebody else waits for
+    /// [`Programs::keep_parcel`].
     pub fn receive_program(&mut self, new: &Arrival<'_>) -> Option<u32> {
         if self.refuses(new).is_some() {
             return None;
@@ -747,8 +825,48 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         (p.head.icon, p.head.category, p.uses) = (new.icon, new.category, new.uses);
         p.head.foreign = new.from.is_some();
         p.sender = new.from.map(|(from, way)| (from.into(), way.into(), self.organiser.utc()));
+        (p.package, p.author) = (new.package.into(), new.author);
         p.list_uses();
+        if new.from.is_none()
+            && let Some((id, _)) = self.rune.shelf.former(&p)
+        {
+            return self.renew(id, &p, true, None, new.source).then_some(id);
+        }
         self.rune.shelf.add(&mut self.organiser, p, [new.source].into_iter())
+    }
+
+    /// Program `id` gets the text, the picture and the permissions of `new`;
+    /// name, category, place and data stay as the owner has them, and the text
+    /// that it had becomes a version. The new text is that of `from`, or
+    /// `source`.
+    fn renew(&mut self, id: u32, new: &Project, keep: bool, from: Option<&Part>, source: &str) -> bool {
+        let Self { rune, organiser, .. } = self;
+        if !rune.keep(organiser) || !rune.shelf.set_aside(organiser, id, 0) {
+            return false;
+        }
+        let done = match from {
+            Some(from) => rune.shelf.copy(organiser, from, What::Text, id),
+            None => source.len() <= LONGEST && rune.shelf.put_text(organiser, id, [source].into_iter()),
+        };
+        if !done {
+            return false;
+        }
+        if rune.open == id {
+            rune.open = 0;
+        }
+        let now = organiser.utc();
+        self.alter(id, |p| {
+            p.head.icon = new.head.icon.or(p.head.icon);
+            // The launcher starts the new text, which has not run yet.
+            (p.changed, p.head.standing, p.good) = (now, Standing::New, 0);
+            p.renew_uses(new.uses, keep);
+        });
+        if self.rune.running().0 == id && !self.rune.bench.is_free() {
+            // It may still save something, which is for the new one too.
+            (self.rune.outdated, self.rune.before) = (true, None);
+            self.close_program();
+        }
+        true
     }
 
     /// As the lists show it.
@@ -852,10 +970,14 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
         self.alter(id, |p| (p.head.name, p.head.icon, p.head.category) = (name.into(), icon, category));
     }
     fn set_in_launcher(&mut self, id: u32, on: bool) {
+        if on && self.rune.bench.progress().0 == id {
+            self.rune.prove(&mut self.organiser);
+        }
         self.alter(id, |p| p.head.in_launcher = on);
     }
     fn adopt_program(&mut self, id: u32) {
-        self.alter(id, |p| p.head.foreign = false);
+        // From now on it is nobody else's, and no newer one takes its place.
+        self.alter(id, |p| (p.head.foreign, p.package, p.author) = (false, Str::new(), None));
     }
 
     fn version_of(&self, id: u32, i: usize) -> Option<(Moment, u32)> {
@@ -865,12 +987,7 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
         let Self { rune, organiser, .. } = self;
         let Some(version) = rune.shelf.version(id, i).copied() else { return };
         // The text that goes becomes a version, or it would be lost.
-        let Some(text) = rune.save(organiser).then(|| rune.text(id)).flatten() else { return };
-        let known = rune.shelf.of(id, What::Version).any(|v| v.hash == text.hash);
-        if !known
-            && (!rune.shelf.make_place(organiser, id, version.id)
-                || !rune.shelf.copy(organiser, &text, What::Version, id))
-        {
+        if !rune.save(organiser) || !rune.shelf.set_aside(organiser, id, version.id) {
             return;
         }
         if rune.shelf.copy(organiser, &version, What::Text, id) {
@@ -885,12 +1002,29 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
         self.rune.shelf.get(id)?.shown().nth(i).map(|a| *a.1)
     }
     fn set_access(&mut self, id: u32, i: usize, on: bool) {
+        let mut changed = 0;
         self.alter(id, |p| {
             let place = p.shown().nth(i).map(|a| a.0);
-            if let Some(a) = place.and_then(|i| p.rows.get_mut(i)?.as_mut()) {
+            if let Some(a) = place.and_then(|i| p.rows.get_mut(i)?.as_mut()).filter(|a| !a.is_any_host()) {
                 a.allowed = Some(on);
+                changed = place.map_or(0, |i| 1 << i);
             }
         });
+        if self.rune.reads == id {
+            self.rune.side.not_now &= !changed;
+        }
+    }
+    fn clear_data(&mut self, id: u32) {
+        let Self { rune, organiser, .. } = self;
+        if rune.side.state_of == id {
+            (rune.side.state_len, rune.side.state_since) = (0, None);
+        }
+        rune.shelf.clear_data(organiser, id);
+        if self.rune.running().0 == id && !self.rune.bench.is_free() {
+            // It still has the old data, and would save it again.
+            self.rune.side.cleared = true;
+            self.close_program();
+        }
     }
     fn needs(&self, id: u32) -> Takes {
         self.rune.shelf.takes(id)
@@ -898,15 +1032,27 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
     fn parcel(&self) -> Option<Parcel> {
         let last = self.rune.shelf.all().filter(|p| p.sender.is_some()).max_by_key(|p| p.head.id)?;
         let (from, way, at) = last.sender?;
-        Some(Parcel { id: last.head.id, from, way, at: self.organiser.moment_at(at) })
+        let former = self.rune.shelf.former(last).map(|(id, proven)| Former { id, proven });
+        Some(Parcel { id: last.head.id, from, way, at: self.organiser.moment_at(at), former })
     }
-    fn keep_parcel(&mut self, keep: bool) {
-        let Some(id) = self.parcel().map(|p| p.id) else { return };
+    fn keep_parcel(&mut self, keep: bool) -> bool {
+        let Some(parcel) = self.parcel() else { return false };
+        let id = parcel.id;
+        if keep && let Some(f) = parcel.former {
+            // If the power goes in between, the owner is asked once more.
+            let (Some(new), Some(text)) = (self.rune.shelf.get(id).copied(), self.rune.text(id)) else { return false };
+            if !self.renew(f.id, &new, f.proven, Some(&text), "") {
+                return false;
+            }
+            self.rune.shelf.remove(&mut self.organiser, id);
+            return true;
+        }
         // One that comes back out of the trash was decided on.
         self.alter(id, |p| p.sender = None);
         if !keep {
             self.trash_program(id);
         }
+        true
     }
 
     fn edit_program(&mut self, id: u32) -> bool {
@@ -985,6 +1131,9 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
         }
     }
     fn cover_program(&mut self, covered: bool) {
+        if covered {
+            self.rune.prove(&mut self.organiser);
+        }
         self.rune.covered = covered;
     }
     fn banner_news(&mut self) -> Option<(u32, Str<64>)> {
@@ -1004,6 +1153,6 @@ mod tests {
     fn the_sizes_in_the_table_are_right() {
         // The device's pointers are shorter.
         let kb = [size_of::<Memory>(), size_of::<Desk>()].map(|b| b.div_ceil(1024));
-        assert!(kb[0] <= 494 && kb[1] <= 210, "{kb:?}");
+        assert!(kb[0] <= 494 && kb[1] <= 213, "{kb:?}");
     }
 }

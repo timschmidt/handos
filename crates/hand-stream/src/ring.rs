@@ -68,6 +68,16 @@ pub struct Space<'r> {
     pub buf: &'r mut [u8],
 }
 
+/// What a reader with a buffer of its own reads next ([`StreamRing::want`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Want {
+    pub target: Target,
+    /// The offset in that file.
+    pub at: u64,
+    /// Bytes there is room for.
+    pub room: usize,
+}
+
 pub struct StreamRing<'a> {
     buf: &'a mut [u8],
     mask: u64,
@@ -253,6 +263,43 @@ impl<'a> StreamRing<'a> {
         Some(Space { target, seek, buf: self.buf.get_mut(start..start + n)? })
     }
 
+    /// What to read next, for a reader that must not hold the ring while it
+    /// waits for the card: it reads into a buffer of its own and hands that
+    /// over with [`StreamRing::put`]. `None`: nothing to read, or no room.
+    #[must_use]
+    pub fn want(&self) -> Option<Want> {
+        let room = (self.buf.len() as u64).saturating_sub(self.used()) as usize;
+        let (target, at) = if self.cur.eof {
+            (Target::Next, self.next.filter(|n| !n.eof)?.wr)
+        } else {
+            (Target::Current, self.cur.wr)
+        };
+        (room > 0).then_some(Want { target, at, room })
+    }
+
+    /// Takes bytes of `t`'s file, read from offset `at`. False, and nothing
+    /// changes, if they are not the next ones any more, because the decoder
+    /// went elsewhere meanwhile, or if there is no room for all of them.
+    pub fn put(&mut self, t: Target, at: u64, data: &[u8]) -> bool {
+        if self.want().is_none_or(|w| w.target != t || w.at != at || w.room < data.len()) {
+            return false;
+        }
+        let counter = match t {
+            Target::Current => self.base.wrapping_add(at),
+            Target::Next => self.next.map_or(0, |n| self.next_counter(&n, at)),
+        };
+        let start = (counter & self.mask) as usize;
+        let (a, b) = data.split_at(data.len().min(self.buf.len() - start));
+        self.buf[start..start + a.len()].copy_from_slice(a);
+        self.buf[..b.len()].copy_from_slice(b);
+        match t {
+            Target::Current => self.cur.reseek = false,
+            Target::Next => _ = self.next.as_mut().map(|n| n.reseek = false),
+        }
+        self.wrote(t, data.len());
+        true
+    }
+
     /// `n` bytes were read into the space [`StreamRing::space`] gave for
     /// `t`.
     pub fn wrote(&mut self, t: Target, n: usize) {
@@ -410,6 +457,48 @@ mod tests {
 
     fn data(n: usize, salt: u8) -> Vec<u8> {
         (0..n).map(|i| (i as u8).wrapping_mul(31).wrapping_add(salt ^ (i >> 8) as u8)).collect()
+    }
+
+    /// A reader with its own buffer gives the same bytes as one that reads
+    /// into the ring, and what comes too late is refused.
+    #[test]
+    fn a_reader_with_its_own_buffer() {
+        let (a, b) = (data(5000, 1), data(3000, 9));
+        let mut mem = [0u8; 1024];
+        let mut r = StreamRing::new(&mut mem);
+        assert_eq!(r.want(), None);
+        r.reset(Some(5000));
+        r.begin_next(Some(3000));
+        let (mut out, mut turn) = (Vec::new(), 0usize);
+        let mut second = false;
+        loop {
+            turn += 1;
+            if let Some(w) = r.want() {
+                let file = if second || w.target == Target::Next { &b } else { &a };
+                let n = w.room.min(37 + turn % 300).min(file.len() - w.at as usize);
+                let part = &file[w.at as usize..][..n];
+                assert!(!r.put(w.target, w.at + 1, part) && !r.put(w.target, w.at, &[0; 1025]));
+                if n == 0 { r.end(w.target) } else { assert!(r.put(w.target, w.at, part)) }
+            }
+            let n = r.available().min(29 + turn % 200);
+            let (x, y) = r.peek(n).unwrap();
+            out.extend_from_slice(x);
+            out.extend_from_slice(y);
+            r.consume(n);
+            if r.is_empty() && !r.hand_over() {
+                break;
+            } else if r.position() == 0 {
+                second = true;
+            }
+        }
+        assert!(out == [a.clone(), b].concat());
+        // A seek between reading and handing over.
+        r.reset(Some(5000));
+        let w = r.want().unwrap();
+        r.seek(700).unwrap();
+        assert!(!r.put(w.target, w.at, &a[..100]));
+        assert!(r.reseek_pending() && r.put(Target::Current, 700, &a[700..800]) && !r.reseek_pending());
+        assert_eq!(r.peek(100).unwrap().0, &a[700..800]);
     }
 
     /// Consume everything of the current stream in `step`-byte reads.

@@ -10,7 +10,8 @@ use crate::shuffle::Shuffle;
 use crate::store::TrackRef;
 
 /// File extensions the built codecs play (case-insensitive).
-pub const AUDIO_EXTENSIONS: [&str; 9] = ["mp3", "mp2", "flac", "wav", "aif", "aiff", "aifc", "au", "snd"];
+pub const AUDIO_EXTENSIONS: [&str; 12] =
+    ["mp3", "mp2", "flac", "ogg", "oga", "opus", "wav", "aif", "aiff", "aifc", "au", "snd"];
 
 /// Whether a file name looks playable.
 #[must_use]
@@ -42,8 +43,9 @@ pub async fn queue_dir<D: BlockDevice>(
     Ok(n)
 }
 
-/// The longest queue [`edit`] works on (the firmware's RAM queue).
-pub const EDIT_MAX: usize = 256;
+/// The longest queue [`edit`] works on (the queue in memory). It takes a bit
+/// for each on the stack: half a kilobyte.
+pub const EDIT_MAX: usize = 4096;
 
 /// A change to the queue from Up next or a file's menu. Positions are play
 /// positions (the order Up next shows).
@@ -255,7 +257,7 @@ mod tests {
 
     #[test]
     fn unshuffle_writes_the_play_order() {
-        for n in [1u32, 2, 3, 17, 100, 256] {
+        for n in [1u32, 2, 3, 17, 100, 256, 4096] {
             for seed in [1u32, 99, 0xBEEF] {
                 let s = Shuffle::new(n, seed);
                 let mut q: Vec<u32> = (0..n).map(|i| i * 10).collect();
@@ -292,9 +294,9 @@ mod tests {
         q = [7; 8];
         assert_eq!(edit(&mut q, 8, 0, None, Edit::Add(1)), None);
         assert_eq!(edit(&mut q, 8, 0, None, Edit::PlayNext(1)), None);
-        let mut big = std::vec![0u32; 300];
-        assert_eq!(edit(&mut big, 256, 0, None, Edit::Add(1)), None);
-        assert_eq!(edit(&mut big, 255, 0, None, Edit::Add(1)), Some(256));
+        let mut big = std::vec![0u32; EDIT_MAX + 50];
+        assert_eq!(edit(&mut big, EDIT_MAX, 0, None, Edit::Add(1)), None);
+        assert_eq!(edit(&mut big, EDIT_MAX - 1, 0, None, Edit::Add(1)), Some(EDIT_MAX));
     }
 
     #[test]

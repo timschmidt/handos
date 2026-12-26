@@ -161,7 +161,7 @@ pub enum Carrier {
     Flac { art: u32 },
     /// No tags at all (MP3 frames only).
     None,
-    /// An Ogg file: not read.
+    /// Ogg Vorbis with its comments on the second page.
     Ogg,
 }
 
@@ -216,6 +216,46 @@ fn mpeg_frames(n: usize) -> Vec<u8> {
 }
 
 pub const ID3V1_GENRES: &[(&str, u8)] = &[("Blues", 0), ("Rock", 17), ("Jazz", 8), ("Pop", 13)];
+
+fn vorbis_comments(t: &Tags) -> Vec<u8> {
+    let mut c = Vec::new();
+    c.extend_from_slice(&4u32.to_le_bytes());
+    c.extend_from_slice(b"test");
+    let items: Vec<String> = [
+        ("TITLE", t.title.clone()),
+        ("ARTIST", t.artist.clone()),
+        ("ALBUM", t.album.clone()),
+        ("ALBUMARTIST", t.album_artist.clone()),
+        ("GENRE", t.genre.clone()),
+        ("DATE", if t.year != 0 { t.year.to_string() } else { String::new() }),
+        ("TRACKNUMBER", if t.track != 0 { t.track.to_string() } else { String::new() }),
+        ("DISCNUMBER", if t.disc != 0 { t.disc.to_string() } else { String::new() }),
+    ]
+    .into_iter()
+    .filter(|(_, v)| !v.is_empty())
+    .map(|(k, v)| format!("{k}={v}"))
+    .collect();
+    c.extend_from_slice(&(items.len() as u32).to_le_bytes());
+    for i in &items {
+        c.extend_from_slice(&(i.len() as u32).to_le_bytes());
+        c.extend_from_slice(i.as_bytes());
+    }
+    c
+}
+
+/// A page of the Ogg stream 7 with one packet.
+fn ogg_page(flags: u8, samples: u64, packet: &[u8]) -> Vec<u8> {
+    let mut p = b"OggS\0".to_vec();
+    p.push(flags);
+    p.extend(samples.to_le_bytes());
+    p.extend(7u32.to_le_bytes());
+    p.extend([0; 8]);
+    p.push((packet.len() / 255 + 1) as u8);
+    p.extend(vec![255; packet.len() / 255]);
+    p.push((packet.len() % 255) as u8);
+    p.extend_from_slice(packet);
+    p
+}
 
 pub fn make_file(c: Carrier, t: &Tags, size: u64) -> VFile {
     let mut segs = Vec::new();
@@ -311,28 +351,7 @@ pub fn make_file(c: Carrier, t: &Tags, size: u64) -> VFile {
                 segs.push((0, h));
                 h = Vec::new();
             }
-            let mut c = Vec::new();
-            c.extend_from_slice(&4u32.to_le_bytes());
-            c.extend_from_slice(b"test");
-            let items: Vec<String> = [
-                ("TITLE", t.title.clone()),
-                ("ARTIST", t.artist.clone()),
-                ("ALBUM", t.album.clone()),
-                ("ALBUMARTIST", t.album_artist.clone()),
-                ("GENRE", t.genre.clone()),
-                ("DATE", if t.year != 0 { t.year.to_string() } else { String::new() }),
-                ("TRACKNUMBER", if t.track != 0 { t.track.to_string() } else { String::new() }),
-                ("DISCNUMBER", if t.disc != 0 { t.disc.to_string() } else { String::new() }),
-            ]
-            .into_iter()
-            .filter(|(_, v)| !v.is_empty())
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect();
-            c.extend_from_slice(&(items.len() as u32).to_le_bytes());
-            for i in &items {
-                c.extend_from_slice(&(i.len() as u32).to_le_bytes());
-                c.extend_from_slice(i.as_bytes());
-            }
+            let c = vorbis_comments(t);
             h.push(0x84);
             h.extend_from_slice(&(c.len() as u32).to_be_bytes()[1..]);
             h.extend_from_slice(&c);
@@ -343,7 +362,19 @@ pub fn make_file(c: Carrier, t: &Tags, size: u64) -> VFile {
                 segs.push((0, h));
             }
         }
-        Carrier::Ogg => segs.push((0, b"OggS".to_vec())),
+        Carrier::Ogg => {
+            let mut first = b"\x01vorbis\0\0\0\0\x02".to_vec();
+            first.extend(44_100u32.to_le_bytes());
+            first.resize(30, 1);
+            let mut second = b"\x03vorbis".to_vec();
+            second.extend(vorbis_comments(t));
+            second.push(1);
+            let mut h = ogg_page(2, 0, &first);
+            h.extend(ogg_page(0, 0, &second));
+            segs.push((0, h));
+            let last = ogg_page(4, size / 4, &[0; 9000]);
+            segs.push((size - last.len() as u64, last));
+        }
     }
     VFile { size, segs }
 }
@@ -771,7 +802,7 @@ pub fn model(c: &Card, serial: u32, depth_max: u8) -> Vec<MTrack> {
                 let d: String = e.name.chars().take_while(char::is_ascii_digit).collect();
                 d.parse().ok().filter(|n| (1..=999).contains(n) && d.len() <= 3).unwrap_or(0)
             };
-            let t = if carrier == Carrier::Ogg || carrier == Carrier::None { empty_tags() } else { t };
+            let t = if carrier == Carrier::None { empty_tags() } else { t };
             let r = TrackRef::new(serial, Locator { dir: dir.id, index: e.index }, &e.name);
             out.push(MTrack {
                 r,

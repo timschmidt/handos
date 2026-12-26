@@ -9,6 +9,8 @@ use hand_ui::Key;
 use hand_vault::Block;
 
 const PIN: &str = "2468";
+/// The argument of the PIN page before the security settings.
+const SECURITY: u32 = 4;
 
 fn check(sys: &mut System) {
     let blocks = sys.keeper.blocks();
@@ -129,4 +131,59 @@ fn secrets_are_wiped_after_the_lock() {
     check(&mut u.stage.sys);
     assert!(u.stage.sys.is_open(Lock::Notes));
     assert_eq!(u.stage.sys.note(0).unwrap().title, "Where the key is");
+}
+
+fn right(u: &mut Unit) {
+    check(&mut u.stage.sys);
+    u.stage.shell.notify(&mut u.stage.sys, hand_apps::Notice::Changed, u.stage.now);
+    u.stage.settle();
+}
+
+/// Whoever has just typed the code to come to the page of the lock need not
+/// type it again there; a little later, or after the lock, they must.
+#[test]
+fn the_code_is_asked_once_to_change_the_lock() {
+    for (wait, locks, asked) in [(5_000, false, false), (61_000, false, true), (5_000, true, true)] {
+        let p = Parts::new();
+        let mut u = locked_device(&p);
+        u.stage.open(Id::Settings, 0);
+        u.stage.open(Id::Pin, SECURITY);
+        u.stage.type_text(PIN);
+        u.stage.keys(&[Key::Enter]);
+        right(&mut u);
+        assert_eq!(u.stage.shell.screen(), Id::SettingsPage);
+        // The first row is the lock.
+        u.stage.keys(&[Key::Enter]);
+        assert_eq!(u.stage.shell.screen(), Id::LockSetup);
+        if locks {
+            u.stage.sys.close(Lock::Vault);
+        }
+        u.wait(wait);
+        // "Nothing" is the last of three, and the PIN has the focus.
+        u.stage.keys(&[Key::Down, Key::Down, Key::Enter]);
+        assert_eq!(u.stage.sys.code_waits(), !asked, "{wait} {locks}");
+        if asked {
+            assert_eq!(u.stage.sys.lock_style(), LockStyle::Pin);
+            u.stage.type_text(PIN);
+            u.stage.keys(&[Key::Enter]);
+        }
+        right(&mut u);
+        assert_eq!(u.stage.sys.lock_style(), LockStyle::Off);
+    }
+}
+
+/// A wrong code opens no page and is held for nothing.
+#[test]
+fn a_wrong_code_changes_no_lock() {
+    let p = Parts::new();
+    let mut u = locked_device(&p);
+    u.stage.open(Id::Pin, SECURITY);
+    u.stage.type_text("1111");
+    u.stage.keys(&[Key::Enter]);
+    right(&mut u);
+    assert!(!u.stage.sys.holds_code());
+    let sys = &mut u.stage.sys;
+    sys.set_code("", LockStyle::Off, "", false);
+    check(sys);
+    assert_eq!((sys.check(), sys.lock_style()), (Check::Wrong, LockStyle::Pin));
 }

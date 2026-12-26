@@ -21,7 +21,7 @@ pub mod ring;
 pub mod source;
 
 pub use arena::{Arena, ArenaFull};
-pub use ring::StreamRing;
+pub use ring::{StreamRing, Want};
 pub use source::{ByteSource, SeekSource, SliceSource, SourceError, View, WindowSource};
 
 /// The most bytes a decoder may ask its source to hold at once. A ring must

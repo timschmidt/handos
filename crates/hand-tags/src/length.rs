@@ -76,14 +76,21 @@ fn mpeg(h: &[u8], stream_len: u64) -> Option<u32> {
     Some((bytes.saturating_mul(8) / u64::from(hdr.bitrate)).min(u64::from(u32::MAX)) as u32)
 }
 
+/// Where the chunk behind the one at `off` begins; `None` if that is not in
+/// `h`. A size may be so near 2^32 that the sum does not fit the device's
+/// `usize`.
+fn after(h: &[u8], off: usize, size: u32) -> Option<usize> {
+    let size = usize::try_from(size).ok()?;
+    off.checked_add(8)?.checked_add(size)?.checked_add(size & 1).filter(|o| *o < h.len())
+}
+
 fn wav(h: &[u8]) -> Option<u32> {
     if h.get(..4)? != b"RIFF" || h.get(8..12)? != b"WAVE" {
         return None;
     }
     let mut off = 12;
     let mut byte_rate = None;
-    while off + 8 <= h.len() {
-        let id = &h[off..off + 4];
+    while let Some(id) = h.get(off..off + 4) {
         let size = le32(h, off + 4)?;
         if id == b"fmt " {
             byte_rate = le32(h, off + 16);
@@ -91,7 +98,7 @@ fn wav(h: &[u8]) -> Option<u32> {
             let br = byte_rate?;
             return (br != 0).then(|| (u64::from(size) * 1000 / u64::from(br)).min(u64::from(u32::MAX)) as u32);
         }
-        off += 8 + size as usize + (size as usize & 1);
+        off = after(h, off, size)?;
     }
     None
 }
@@ -111,15 +118,14 @@ fn aiff(h: &[u8]) -> Option<u32> {
         return None;
     }
     let mut off = 12;
-    while off + 8 <= h.len() {
-        let id = &h[off..off + 4];
+    while let Some(id) = h.get(off..off + 4) {
         let size = be32(h, off + 4)?;
         if id == b"COMM" {
             let c = h.get(off + 8..off + 8 + 18)?;
             let frames = be32(c, 2)?;
             return ms(u64::from(frames), ext80(&c[8..18])?);
         }
-        off += 8 + size as usize + (size as usize & 1);
+        off = after(h, off, size)?;
     }
     None
 }
@@ -128,6 +134,27 @@ fn aiff(h: &[u8]) -> Option<u32> {
 mod tests {
     use super::*;
     use std::vec::Vec;
+
+    /// Sizes near 2^32 once overflowed the device's 32 bits; run this for
+    /// such a target too.
+    #[test]
+    fn chunks_as_long_as_can_be() {
+        for size in (0..40).map(|k| u32::MAX - k).chain([1 << 31, (1 << 31) - 1, 1 << 30]) {
+            for (format, magic, kind) in [(Format::Wav, b"RIFF", b"WAVE"), (Format::Aiff, b"FORM", b"AIFF")] {
+                let mut h = Vec::from(*magic);
+                h.extend_from_slice(&[0; 4]);
+                h.extend_from_slice(kind);
+                h.extend_from_slice(b"junk\x02\0\0\0ab");
+                if format == Format::Aiff {
+                    h[16..20].copy_from_slice(&[0, 0, 0, 2]);
+                }
+                h.extend_from_slice(b"junk");
+                h.extend_from_slice(&if format == Format::Wav { size.to_le_bytes() } else { size.to_be_bytes() });
+                h.extend_from_slice(&[7; 100]);
+                assert_eq!(duration_ms(format, &h, 0, 1 << 20), None);
+            }
+        }
+    }
 
     #[test]
     fn flac_streaminfo() {

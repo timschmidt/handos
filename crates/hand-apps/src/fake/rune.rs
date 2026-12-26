@@ -22,7 +22,7 @@ use hand_ui::{Canvas, Ink, Rect, Str, text};
 const PROGRAMS: usize = 16;
 const ACCESS: usize = 4;
 /// The longest program that the fake can change.
-const TEXT: usize = 8192;
+const TEXT: usize = 12 << 10;
 
 const HABITS: &str = include_str!("../../../../design/rune/habits.rn");
 const TIP: &str = include_str!("../../../../design/rune/tip.rn");
@@ -211,7 +211,13 @@ impl Rune {
         let Some(p) = self.coming.take() else { return };
         (self.list[6], self.parcel) = (
             Some(p),
-            Some(Parcel { id: p.head.id, from: "Sam Bright".into(), way: "by mesh".into(), at: p.head.changed }),
+            Some(Parcel {
+                id: p.head.id,
+                from: "Sam Bright".into(),
+                way: "by mesh".into(),
+                at: p.head.changed,
+                former: None,
+            }),
         );
     }
 
@@ -538,9 +544,24 @@ impl Programs for Fake {
     fn parcel(&self) -> Option<Parcel> {
         self.rune.parcel
     }
-    fn keep_parcel(&mut self, keep: bool) {
-        if let Some(p) = self.rune.parcel.take().filter(|_| !keep) {
+    fn keep_parcel(&mut self, keep: bool) -> bool {
+        let parcel = self.rune.parcel.take();
+        if let Some(p) = parcel.filter(|_| !keep) {
             self.trash_program(p.id);
+        }
+        parcel.is_some()
+    }
+    fn clear_data(&mut self, id: u32) {
+        if self.rune.desk.as_ref().is_some_and(|d| d.bench.progress().0 == id) {
+            self.close_program();
+        }
+        let Some(i) = self.rune.place(id) else { return };
+        if let Some(p) = &mut self.rune.list[i] {
+            p.takes.saved = 0;
+        }
+        if let Some(d) = self.rune.desk.as_deref_mut() {
+            d.pocket.kept[i].len = 0;
+            d.pocket.files.iter_mut().filter(|f| f.id == id).for_each(|f| f.id = 0);
         }
     }
 

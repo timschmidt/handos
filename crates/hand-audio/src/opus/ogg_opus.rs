@@ -11,8 +11,8 @@ use crate::arena::{self, Arena};
 use crate::ogg::assembled::{Next, PacketReader};
 use crate::ogg::{Bisect, HEADER_MIN, PageHeader, Parse};
 use crate::{
-    ByteSource, CodecId, ContainerInfo, DecodeError, Decoder, OpenError, PcmBlock, Plan, SampleKind, SeekSource,
-    SeekStep, Step, StreamInfo, Unsupported, View,
+    ByteSource, CodecId, ContainerInfo, DecodeError, Decoder, MAX_PEEK, OpenError, PcmBlock, Plan, SampleKind,
+    SeekSource, SeekStep, Step, StreamInfo, Unsupported, View,
 };
 
 use crate::opus::celt::{CeltState, MEM_PER_CH};
@@ -72,6 +72,10 @@ fn parse_head(src: &dyn ByteSource) -> Result<OpusHead, OpenError> {
         }
         Parse::NotPage => return Err(Unsupported::NotThisFormat.into()),
     };
+    // The first page holds the header alone. One that no ring has to hold would be waited for without end.
+    if h.total() > MAX_PEEK {
+        return Err(Unsupported::BadHeader.into());
+    }
     if v.len() < h.total() {
         return Err(if src.at_end() { Unsupported::BadHeader.into() } else { OpenError::NeedData(h.total()) });
     }
@@ -386,4 +390,14 @@ fn info_of(h: &OpusHead) -> StreamInfo {
         bitrate: 0,
         codec: CodecId::Opus,
     }
+}
+
+/// A first page that claims more bytes than a ring must hold was asked for whole, so a small ring waited without end.
+#[test]
+fn regress_first_page_larger_than_the_ring() {
+    let mut file = [0; 70_000];
+    file[..6].copy_from_slice(b"OggS\0\x02");
+    file[26..282].fill(255);
+    let src = crate::SliceSource::ring(&file, 32 << 10);
+    assert_eq!(parse_head(&src).err(), Some(Unsupported::BadHeader.into()));
 }

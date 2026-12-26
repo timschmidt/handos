@@ -102,6 +102,9 @@ impl Draft {
     }
 }
 
+/// So long the present code need not be typed again to change the lock.
+const HOLD_MS: u64 = 60_000;
+
 /// Something typed; wiped when it goes.
 struct Typed(Str<LONGEST_CODE>);
 
@@ -156,6 +159,8 @@ pub struct Keeper<'m, F> {
     job: Option<Job>,
     check: Check,
     recovery: Str<34>,
+    /// The present code, typed before the pages of the lock, and since when.
+    held: Option<(Typed, u64)>,
     /// The device was unlocked.
     device: bool,
     /// See [`Keeper::take_unwiped`].
@@ -245,6 +250,7 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
             job: None,
             check: Check::None,
             recovery: Str::new(),
+            held: None,
             device: false,
             unwiped: false,
             ms: 0,
@@ -262,6 +268,9 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
 
     pub fn set_time(&mut self, utc: i64, ms: u64) {
         (self.unix, self.ms) = (u64::try_from(utc).unwrap_or(0), ms);
+        if self.held.as_ref().is_some_and(|h| ms.saturating_sub(h.1) >= HOLD_MS) {
+            self.held = None;
+        }
     }
 
     /// Whether [`Joined::check_code`](crate::Joined::check_code) has to be
@@ -385,6 +394,7 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
     pub(crate) fn close(&mut self, what: What) {
         // A code that was typed before opens nothing after it.
         self.job = None;
+        self.held = None;
         self.check = Check::None;
         if self.lock.style() == Style::Off {
             return;
@@ -420,7 +430,7 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
     /// Wipes every key, also that of the messages. Only a restart brings them
     /// back.
     pub(crate) fn forget(&mut self) {
-        (self.job, self.check, self.device) = (None, Check::None, false);
+        (self.job, self.held, self.check, self.device) = (None, None, Check::None, false);
         self.lock_keys();
         self.keys.forget();
     }
@@ -460,7 +470,18 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
     }
 
     pub(crate) fn set_code(&mut self, old: &str, style: LockStyle, new: &str, recovery: bool) {
-        self.start(Job::Change { old: old.into(), style: style_of(style), new: new.into(), recovery });
+        // The held one is used once, and compared like any other.
+        let held = self.held.take().filter(|_| old.is_empty());
+        let old = held.map_or_else(|| old.into(), |h| h.0);
+        self.start(Job::Change { old, style: style_of(style), new: new.into(), recovery });
+    }
+
+    pub(crate) fn hold_code(&mut self, code: &str) {
+        self.held = Some((code.into(), self.ms));
+    }
+
+    pub(crate) fn holds_code(&self) -> bool {
+        self.held.is_some()
     }
 
     pub(crate) fn has_recovery(&self) -> bool {

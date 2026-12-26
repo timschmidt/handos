@@ -1,0 +1,41 @@
+[package]
+name = "hand-music"
+description = "Music for HandOS: library, queue, playlists and gapless playback, without the hardware"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+# The codecs beside WAV: each takes room in the firmware. Without one, its
+# files are "This kind of file cannot be played."
+default = ["mp3", "flac", "vorbis", "opus"]
+mp3 = ["hand-audio/mp3"]
+flac = ["hand-audio/flac"]
+vorbis = ["hand-audio/vorbis"]
+opus = ["hand-audio/opus"]
+# Tests that need ffmpeg; see hand-testkit.
+tools = []
+
+[dependencies]
+hand-ui = { path = "../hand-ui" }
+hand-apps = { path = "../hand-apps" }
+hand-fs = { path = "../hand-fs" }
+hand-index = { path = "../hand-index" }
+hand-library = { path = "../hand-library" }
+hand-player = { path = "../hand-player" }
+hand-stream = { path = "../hand-stream" }
+hand-audio = { path = "../hand-audio", default-features = false, features = ["wav"] }
+hand-dsp = { path = "../hand-dsp" }
+hand-tags = { path = "../hand-tags" }
+embassy-futures = "0.1.2"
+embassy-sync = "0.8"
+
+[dev-dependencies]
+hand-fs = { path = "../hand-fs", features = ["std"] }
+hand-testkit = { path = "../hand-testkit" }
+
+[lints]
+workspace = true

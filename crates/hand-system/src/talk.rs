@@ -16,10 +16,10 @@ pub use mail::{Bag, Mail, SIZE};
 use hand_apps::Notice;
 use hand_apps::services::*;
 use hand_map::geo::{bearing, distance_mm};
-use hand_meshcore::model::{self, Address, Name, Place, Position, Signal};
+use hand_meshcore::model::{self, Address, Freshness, Name, Place, Position, Signal};
 use hand_meshcore::{
     ChannelId, Config, Contact as Peer, ContactId, Event as News, Identity, MAX_PACKET, MAX_TEXT, MessageId,
-    Node as Mc, Now, PublicKey, Reach, Timing,
+    Node as Mc, Now, PublicKey, Reach, SendError, Timing,
 };
 use hand_pim::zone::{Zone, ZoneRule};
 use hand_ui::{Str, TextBuf, text};
@@ -43,6 +43,9 @@ pub(crate) struct Kept {
     text: Str<240>,
     /// Seconds since 1970, by our clock.
     at: u32,
+    /// The same by the sender's clock.
+    sent: u32,
+    fresh: Freshness,
     hops: Option<u8>,
     dbm: Option<i16>,
     delivery: Option<Delivery>,
@@ -60,6 +63,8 @@ impl Kept {
         author: Str::new(),
         text: Str::new(),
         at: 0,
+        sent: 0,
+        fresh: Freshness::New,
         hops: None,
         dbm: None,
         delivery: None,
@@ -78,6 +83,11 @@ const LATER_MS: u64 = 60_000;
 /// Messages that still wait after a restart are sent if they are not older
 /// than this, in seconds.
 const TOO_OLD: u32 = 86_400;
+/// A text for a channel that was sent so much before or after it came shows
+/// when, in seconds: nothing else tells that somebody sent it again.
+const FAR: u32 = 600;
+/// So far ahead is a clock that nobody set right, in seconds.
+const AHEAD: u32 = 86_400;
 
 #[derive(Clone, Copy)]
 struct Room {
@@ -98,6 +108,11 @@ struct Room {
     /// An index into `Strings::notify`.
     notify: u8,
     share_position: bool,
+    /// Somebody has this place, and so many had it before: strangers make
+    /// room for others, and what a screen still has open must not become the
+    /// conversation with somebody else.
+    taken: bool,
+    before: u16,
 }
 
 impl Room {
@@ -113,10 +128,12 @@ impl Room {
         due: NONE,
         notify: 0,
         share_position: false,
+        taken: false,
+        before: 0,
     };
 }
 
-/// The history and the drafts, 226 KB. For PSRAM.
+/// The history and the drafts, 231 KB. For PSRAM.
 pub struct Letters {
     lines: [Option<Kept>; LINES],
     rooms: [Room; CHATS],
@@ -143,8 +160,10 @@ pub struct Talk<'m> {
     next: usize,
     /// Counts messages, for [`Room::turn`].
     turn: u32,
-    /// Conversations that the store is still to delete.
-    gone: [u32; 16],
+    /// Conversations that the store is still to delete. None is ever lost:
+    /// they were stored, and nothing is stored before these are deleted, so
+    /// that they and those in [`Letters`] are never more than places.
+    gone: [u32; CHATS],
     /// There is an identity.
     open: bool,
     now: Now,
@@ -189,7 +208,7 @@ impl<'m> Talk<'m> {
         let node = Mc::new(nobody, Config::new(name, timing), random);
         let now = Now { ms: 0, unix: 0 };
         let zone = Zone::Floating;
-        Self { node, kept, next: 0, turn: 0, gone: [0; 16], open: false, now, zone, here: None, spreading, random }
+        Self { node, kept, next: 0, turn: 0, gone: [0; CHATS], open: false, now, zone, here: None, spreading, random }
     }
 
     /// This is who we are. Contacts, channels and messages come after it.
@@ -207,7 +226,7 @@ impl<'m> Talk<'m> {
             r.draft.wipe();
             *r = Room::NEW;
         }
-        (self.next, self.turn, self.gone, self.open) = (0, 0, [0; 16], true);
+        (self.next, self.turn, self.gone, self.open) = (0, 0, [0; CHATS], true);
     }
 
     /// Who we are, for others to add.
@@ -249,8 +268,7 @@ impl<'m> Talk<'m> {
     pub fn add_peer(&mut self, p: Peer) -> bool {
         let id = self.node.add_contact(p);
         if let Some(id) = id {
-            self.forget(id.0.into());
-            self.touch(id.0.into(), SOON_MS);
+            self.settle(id.0.into());
         }
         id.is_some()
     }
@@ -258,8 +276,7 @@ impl<'m> Talk<'m> {
     pub fn add_channel(&mut self, c: hand_meshcore::Channel) -> bool {
         let id = self.node.add_channel(c);
         if let Some(id) = id {
-            self.forget(PEERS + usize::from(id.0));
-            self.touch(PEERS + usize::from(id.0), SOON_MS);
+            self.settle(PEERS + usize::from(id.0));
         }
         id.is_some()
     }
@@ -271,7 +288,7 @@ impl<'m> Talk<'m> {
         let id = self.node.find(key)?;
         let p = self.node.contact(id)?;
         let heard = (p.heard != 0).then(|| (self.minutes_since(p.heard), p.hops.unwrap_or(0)));
-        Some((id.0.into(), heard))
+        Some((self.id_of(id.0.into()), heard))
     }
 
     /// Everybody who told where they are.
@@ -368,15 +385,40 @@ impl<'m> Talk<'m> {
 
     // ---- What is kept ----
 
+    /// The number of a conversation outside of here. It is of one place, and
+    /// of whoever has it now.
+    fn id_of(&self, chat: usize) -> u32 {
+        chat as u32 | self.kept.rooms.get(chat).map_or(0, |r| u32::from(r.before)) << 8
+    }
+
+    /// The place with this number, unless somebody else has it by now.
+    fn seat(&self, id: u32) -> Option<usize> {
+        let chat = id as usize & 0xff;
+        (chat < CHATS && self.id_of(chat) == id).then_some(chat)
+    }
+
+    /// Somebody new has this place.
+    fn settle(&mut self, chat: usize) {
+        self.forget(chat);
+        self.touch(chat, SOON_MS);
+        if let Some(r) = self.kept.rooms.get_mut(chat) {
+            r.taken = true;
+        }
+    }
+
     /// An empty conversation for whoever has this place now.
     fn forget(&mut self, chat: usize) {
         self.kept.lines.iter_mut().filter(|l| l.is_some_and(|l| usize::from(l.chat) == chat)).for_each(|l| *l = None);
         if let Some(r) = self.kept.rooms.get_mut(chat) {
-            let stored = core::mem::replace(r, Room::NEW).stored;
-            if stored != 0
-                && let Some(free) = self.gone.iter_mut().find(|g| **g == 0)
-            {
-                *free = stored;
+            r.draft.wipe();
+            let was = core::mem::replace(r, Room::NEW);
+            r.before = was.before.wrapping_add(was.taken.into());
+            if was.stored != 0 {
+                let free = self.gone.iter_mut().find(|g| **g == 0);
+                debug_assert!(free.is_some(), "more were stored than there are places");
+                if let Some(free) = free {
+                    *free = was.stored;
+                }
             }
         }
     }
@@ -393,10 +435,6 @@ impl<'m> Talk<'m> {
         self.turn += 1;
         let chat = usize::from(k.chat);
         if let Some(r) = self.kept.rooms.get_mut(chat) {
-            // From now on another contact does not get this one's place.
-            if r.last.is_none() && chat < PEERS {
-                self.node.set_favourite(ContactId(chat as u16), true);
-            }
             (r.last, r.turn) = (Some(k), self.turn);
         }
         self.kept.lines[self.next] = Some(k);
@@ -420,16 +458,26 @@ impl<'m> Talk<'m> {
     /// are here and not there; for message `back`, unless that is here.
     pub(crate) fn in_store(&self, chat: u32, back: usize) -> Option<(u32, usize)> {
         let (mut here, mut new) = (0, 0);
-        for k in self.lines(chat as usize) {
+        let chat = self.seat(chat)?;
+        for k in self.lines(chat) {
             (here, new) = (here + 1, new + usize::from(k.stored == 0));
         }
-        let stored = self.kept.rooms.get(chat as usize)?.stored;
+        let stored = self.kept.rooms[chat].stored;
         (stored != 0 && back >= here).then(|| (stored, back - new))
     }
 
     pub(crate) fn line(&self, k: &Kept) -> Line {
         let (author, text, at) = (k.author, k.text, self.local(k.at));
-        Line { author, text, at, hops: k.hops, dbm: k.dbm, delivery: k.delivery }
+        let when = || self.local(k.sent);
+        let far = k.sent.abs_diff(k.at) > FAR;
+        let sent = match k.fresh {
+            _ if k.delivery.is_some() => None,
+            Freshness::Old => Some(SentTime::Earlier(when())),
+            Freshness::Ahead => Some(SentTime::Ahead(when())),
+            Freshness::New if usize::from(k.chat) >= PEERS && far => Some(SentTime::At(when())),
+            Freshness::New => None,
+        };
+        Line { author, text, at, sent, hops: k.hops, dbm: k.dbm, delivery: k.delivery }
     }
 
     /// The messages of a conversation, the last one first.
@@ -470,12 +518,21 @@ impl<'m> Talk<'m> {
     fn note(&mut self, seen: Seen) -> Notice {
         match seen {
             Seen::Advert { new: Some(id) } => {
-                self.forget(id.0.into());
-                self.touch(id.0.into(), SOON_MS);
+                self.settle(id.0.into());
             }
             Seen::Advert { new: None } => {}
-            Seen::Text { chat, author, text, hops, dbm } => {
-                let chat = if chat & 0x100 != 0 { PEERS + usize::from(chat & 0xff) } else { usize::from(chat) };
+            Seen::Text { chat, author, text, sent, fresh, hops, dbm } => {
+                let channel = chat & 0x100 != 0;
+                let chat = if channel { PEERS + usize::from(chat & 0xff) } else { usize::from(chat) };
+                // Whoever records a packet can send it again. In a channel
+                // nothing else keeps the same words from coming twice.
+                let same = |k: &Kept| k.delivery.is_none() && k.sent == sent && k.author == author && k.text == text;
+                if self.lines(chat).any(same) {
+                    return Notice::Changed;
+                }
+                // A person's time is judged by the node.
+                let ahead = channel && self.now.unix != 0 && sent > self.now.unix.saturating_add(AHEAD);
+                let fresh = if ahead { Freshness::Ahead } else { fresh };
                 let Some(r) = self.kept.rooms.get_mut(chat) else { return Notice::Changed };
                 r.unread += 1;
                 if r.unread == 1 {
@@ -489,14 +546,14 @@ impl<'m> Talk<'m> {
                 // "Show only" and "Nothing" leave it to the inbox.
                 let quiet = r.notify >= 2;
                 let at = self.now.unix;
-                let k = Kept { chat: chat as u8, author, text, at, hops, dbm: Some(dbm), ..Kept::NEW };
+                let k = Kept { chat: chat as u8, author, text, at, sent, fresh, hops, dbm: Some(dbm), ..Kept::NEW };
                 self.keep(k);
                 self.touch(chat, SOON_MS);
                 if !quiet {
                     let from = self.name(chat);
                     let text: Str<64> =
                         if author.is_empty() { text.as_str().into() } else { text!("{author}: {text}") };
-                    return Notice::Message { from, text, chat: chat as u32 };
+                    return Notice::Message { from, text, chat: self.id_of(chat) };
                 }
             }
             Seen::Moved(id, to) => {
@@ -538,7 +595,8 @@ impl<'m> Talk<'m> {
     fn say(&mut self, chat: usize, text: &str) {
         let id = self.hand_over(chat, text);
         let delivery = Some(if id.is_some() { Delivery::Waiting } else { Delivery::Failed });
-        self.keep(Kept { chat: chat as u8, text: text.into(), at: self.now.unix, delivery, id, ..Kept::NEW });
+        let at = self.now.unix;
+        self.keep(Kept { chat: chat as u8, text: text.into(), at, sent: at, delivery, id, ..Kept::NEW });
         self.touch(chat, SOON_MS);
     }
 
@@ -584,7 +642,7 @@ impl<'m> Talk<'m> {
             heard: self.lines(chat).find(|k| k.delivery.is_none()).map(|k| self.local(k.at)),
             notify: r.notify,
             share_position: r.share_position,
-            chat: chat as u32,
+            chat: self.id_of(chat),
         })
     }
 }
@@ -600,6 +658,8 @@ enum Seen {
         chat: u16,
         author: Str<32>,
         text: Str<240>,
+        sent: u32,
+        fresh: Freshness,
         hops: Option<u8>,
         dbm: i16,
     },
@@ -616,25 +676,32 @@ impl Seen {
     fn of(e: News<'_>) -> Option<Self> {
         Some(match e {
             News::Advert { contact, new, .. } => Self::Advert { new: contact.filter(|_| new) },
-            News::Text { from, text, hops, direct, signal, .. } => Self::Text {
+            News::Text { from, text, sent_at, freshness, hops, direct, signal } => Self::Text {
                 chat: from.0,
                 author: Str::new(),
                 text: text.into(),
+                sent: sent_at,
+                fresh: freshness,
                 // Along a known way the packet does not count: see `note`.
                 hops: (!direct).then_some(hops),
                 dbm: signal.rssi_dbm,
             },
-            News::Post { room, author, text, signal, .. } => Self::Text {
+            News::Post { room, author, text, sent_at, freshness, signal } => Self::Text {
                 chat: room.0,
                 author: text!("{:02x}{:02x}", author[0], author[1]),
                 text: text.into(),
+                sent: sent_at,
+                fresh: freshness,
                 hops: None,
                 dbm: signal.rssi_dbm,
             },
-            News::ChannelText { channel, sender, text, hops, signal, .. } => Self::Text {
+            News::ChannelText { channel, sender, text, sent_at, hops, signal } => Self::Text {
                 chat: 0x100 | u16::from(channel.0),
                 author: sender.into(),
                 text: text.into(),
+                sent: sent_at,
+                // The node knows no order in channels: see `note`.
+                fresh: Freshness::New,
                 hops: Some(hops),
                 dbm: signal.rssi_dbm,
             },
@@ -671,10 +738,10 @@ impl Messages for Talk<'_> {
     }
     fn chat_row(&self, i: usize) -> Option<Chat> {
         let (order, n) = self.inbox();
-        self.chat((*order[..n].get(i)?).into())
+        self.chat(self.id_of((*order[..n].get(i)?).into()))
     }
     fn chat(&self, id: u32) -> Option<Chat> {
-        let c = usize::try_from(id).ok()?;
+        let c = self.seat(id)?;
         self.place(c)?;
         // What became of a message of ours is known only there.
         let last = self.lines(c).next().or(self.kept.rooms[c].last.as_ref());
@@ -691,42 +758,49 @@ impl Messages for Talk<'_> {
         })
     }
     fn message(&self, chat: u32, back: usize) -> Option<Line> {
-        let k = self.lines(chat as usize).nth(back)?;
+        let k = self.lines(self.seat(chat)?).nth(back)?;
         Some(self.line(k))
     }
     fn draft(&mut self, chat: u32) -> Option<&mut dyn TextBuf> {
-        self.place(chat as usize)?;
+        let chat = self.seat(chat)?;
+        self.place(chat)?;
         // It may be changed now.
-        self.touch(chat as usize, SOON_MS);
-        self.kept.rooms.get_mut(chat as usize).map(|r| &mut r.draft as &mut dyn TextBuf)
+        self.touch(chat, SOON_MS);
+        // Whoever somebody is writing to does not make room for others.
+        let id = ContactId(chat as u16);
+        if !self.kept.rooms[chat].draft.is_empty() && self.node.contact(id).is_some_and(|c| !c.lasting) {
+            self.node.set_lasting(id, true);
+        }
+        self.kept.rooms.get_mut(chat).map(|r| &mut r.draft as &mut dyn TextBuf)
     }
     fn limit(&self, chat: u32) -> usize {
-        if chat as usize >= PEERS { self.node.channel_text_limit() } else { MAX_TEXT }
+        if chat as usize & 0xff >= PEERS { self.node.channel_text_limit() } else { MAX_TEXT }
     }
     fn send(&mut self, chat: u32) {
         let limit = self.limit(chat);
-        let Some(r) = self.kept.rooms.get_mut(chat as usize) else { return };
+        let Some(chat) = self.seat(chat) else { return };
+        let r = &mut self.kept.rooms[chat];
         // Too long a text stays to be shortened.
         if (1..=limit).contains(&r.draft.trim().len()) {
             let text = core::mem::take(&mut r.draft);
-            self.say(chat as usize, text.trim());
+            self.say(chat, text.trim());
         }
     }
     fn send_position(&mut self, chat: u32) {
-        if let Some(p) = self.here {
+        if let (Some(p), Some(chat)) = (self.here, self.seat(chat)) {
             let part = |v: i32| -> Str<16> {
                 let v10 = v.unsigned_abs() / 100;
                 text!("{}{}.{:05}", if v < 0 { "-" } else { "" }, v10 / 100_000, v10 % 100_000)
             };
             let at: Str<40> = text!("geo:{},{}", part(p.lat), part(p.lon));
-            self.say(chat as usize, &at);
+            self.say(chat, &at);
         }
     }
     fn mark_read(&mut self, chat: u32) {
-        if let Some(r) = self.kept.rooms.get_mut(chat as usize)
-            && core::mem::take(&mut r.unread) > 0
+        if let Some(chat) = self.seat(chat)
+            && core::mem::take(&mut self.kept.rooms[chat].unread) > 0
         {
-            self.touch(chat as usize, SOON_MS);
+            self.touch(chat, SOON_MS);
         }
     }
 }
@@ -747,12 +821,14 @@ impl MeshNet for Talk<'_> {
             }
         };
         Some(Node {
+            id: self.id_of(id.into()),
+            stranger: !c.lasting && !c.favourite,
             name: c.name.as_str().into(),
             kind: kind(c.kind),
             away,
             heard: self.minutes_since(c.heard),
             bars: c.signal.map_or(1, |s| s.bars(self.spreading)),
-            chat: matches!(c.kind, model::Kind::Person | model::Kind::Room).then_some(id.into()),
+            chat: matches!(c.kind, model::Kind::Person | model::Kind::Room).then_some(self.id_of(id.into())),
         })
     }
     fn channels(&self) -> usize {
@@ -788,7 +864,9 @@ impl MeshNet for Talk<'_> {
                 .flatten()
                 .filter(|k| usize::from(k.chat) == from)
                 .for_each(|k| k.chat = to as u8);
-            self.kept.rooms[to] = core::mem::replace(&mut self.kept.rooms[from], Room::NEW);
+            let was = core::mem::replace(&mut self.kept.rooms[from], Room::NEW);
+            self.kept.rooms[from].before = was.before.wrapping_add(1);
+            self.kept.rooms[to] = Room { before: self.kept.rooms[to].before, ..was };
         }
         if let Some(new) = new {
             self.touch(PEERS + usize::from(new.0), 0);
@@ -800,11 +878,26 @@ impl MeshNet for Talk<'_> {
             self.forget(PEERS + usize::from(id));
         }
     }
-    fn trace(&mut self, i: usize) {
+    fn trace(&mut self, i: usize) -> Traced {
         let (order, n) = self.nearest_in_time();
-        if let Some(id) = order[..n].get(i) {
-            // The answer is not shown yet.
-            _ = self.node.trace(self.now, ContactId((*id).into()));
+        let Some(id) = order[..n].get(i) else { return Traced::No };
+        // The answer is not shown yet.
+        match self.node.trace(self.now, ContactId((*id).into())) {
+            Ok(_) => Traced::Sent,
+            Err(SendError::TooLong) => Traced::TooFar,
+            Err(_) => Traced::No,
+        }
+    }
+    fn keep_node(&mut self, id: u32) {
+        if let Some(chat) = self.seat(id).filter(|c| *c < PEERS) {
+            self.node.set_lasting(ContactId(chat as u16), true);
+            self.touch(chat, SOON_MS);
+        }
+    }
+    fn delete_node(&mut self, id: u32) {
+        if let Some(chat) = self.seat(id).filter(|c| *c < PEERS) {
+            self.node.remove_contact(ContactId(chat as u16));
+            self.forget(chat);
         }
     }
 }
@@ -829,7 +922,7 @@ pub fn parse_key(s: &str) -> Option<PublicKey> {
 impl Talk<'_> {
     #[must_use]
     pub fn address(&self, chat: u32) -> Option<Address> {
-        match self.place(chat as usize)? {
+        match self.place(self.seat(chat)?)? {
             Place::Direct(a) => Some(a),
             Place::Channel { .. } => None,
         }

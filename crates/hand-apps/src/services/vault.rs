@@ -145,9 +145,14 @@ pub trait Vault {
     /// The answer was seen.
     fn end_check(&mut self);
     fn tries(&self) -> Tries;
-    /// Sets another code if `old` is the present one. With `recovery` there
-    /// is then a new [`Vault::recovery`] code too.
+    /// Sets another code if `old` is the present one; if it is empty, the
+    /// [held](Vault::hold_code) one counts. With `recovery` there is then a
+    /// new [`Vault::recovery`] code too.
     fn set_code(&mut self, old: &str, style: LockStyle, new: &str, recovery: bool);
+    /// Keeps a code that was just right for the next [`Vault::set_code`]: for
+    /// a minute at most, and not over the next lock.
+    fn hold_code(&mut self, code: &str);
+    fn holds_code(&self) -> bool;
     fn has_recovery(&self) -> bool;
     /// A new recovery code; the one before stops working.
     fn make_recovery(&mut self, code: &str);

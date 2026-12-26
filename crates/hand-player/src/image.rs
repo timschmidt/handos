@@ -272,9 +272,145 @@ pub fn decode_queue(b: &[u8], out: &mut [Locator]) -> Option<QueueHeader> {
     (h.id == queue_id(h.serial, &out[..n])).then_some(h)
 }
 
+/// A queue file written in pieces, for a queue that is too long to be
+/// encoded at once.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct QueueWriter {
+    /// Items written so far, with one more for the head and one for the end.
+    at: usize,
+    crc: u32,
+}
+
+impl QueueWriter {
+    /// The next bytes of the file, as many as `out` takes (at least 16);
+    /// their number, 0 after the last. `locs` and `id` ([`queue_id`]) must be
+    /// the same each time.
+    pub fn piece(&mut self, serial: u32, id: u32, locs: &[Locator], out: &mut [u8]) -> usize {
+        let mut n = 0;
+        while let Some(free) = out.get_mut(n..).filter(|_| self.at < locs.len() + 2) {
+            let mut b = [0; QUEUE_HEAD];
+            let len = match self.at.checked_sub(1).map(|i| locs.get(i)) {
+                None => {
+                    b[..4].copy_from_slice(&QUEUE_MAGIC);
+                    b[4..8].copy_from_slice(&(locs.len() as u32).to_le_bytes());
+                    b[8..12].copy_from_slice(&id.to_le_bytes());
+                    b[12..].copy_from_slice(&serial.to_le_bytes());
+                    QUEUE_HEAD
+                }
+                Some(Some(l)) => {
+                    b[..8].copy_from_slice(&loc_bytes(*l));
+                    8
+                }
+                Some(None) => {
+                    b[..4].copy_from_slice(&self.crc.to_le_bytes());
+                    4
+                }
+            };
+            let Some(to) = free.get_mut(..len) else { break };
+            to.copy_from_slice(&b[..len]);
+            self.crc = crc32_update(self.crc, &b[..len]);
+            (self.at, n) = (self.at + 1, n + len);
+        }
+        n
+    }
+}
+
+/// A queue file is damaged, or longer than there is room for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BadQueue;
+
+/// A queue file read in pieces.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct QueueReader {
+    head: Option<QueueHeader>,
+    items: usize,
+    crc: u32,
+    id: u32,
+}
+
+impl QueueReader {
+    /// The next bytes of the file into `out`; every piece but the last is a
+    /// multiple of 16 bytes. `Ok(Some(_))` when the queue is complete and
+    /// sound, `Err` if it is damaged or longer than `out`.
+    pub fn piece(&mut self, mut b: &[u8], out: &mut [Locator]) -> Result<Option<QueueHeader>, BadQueue> {
+        let w = |b: &[u8], o: usize| Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?));
+        let head = match self.head {
+            Some(h) => h,
+            None => {
+                let (h, rest) = b.split_first_chunk::<QUEUE_HEAD>().ok_or(BadQueue)?;
+                let (Some(len), Some(id), Some(serial)) = (w(h, 4), w(h, 8), w(h, 12)) else { return Err(BadQueue) };
+                if h[..4] != QUEUE_MAGIC || len as usize > out.len() {
+                    return Err(BadQueue);
+                }
+                self.crc = crc32_update(0, h);
+                self.id = crc32_update(0, &h[12..]);
+                b = rest;
+                *self.head.insert(QueueHeader { len, id, serial })
+            }
+        };
+        while self.items < head.len as usize {
+            let Some((item, rest)) = b.split_first_chunk::<8>() else {
+                return if b.is_empty() { Ok(None) } else { Err(BadQueue) };
+            };
+            let (Some(dir), Some(index), Some(to)) = (w(item, 0), w(item, 4), out.get_mut(self.items)) else {
+                return Err(BadQueue);
+            };
+            *to = Locator { dir, index };
+            (self.crc, self.id) = (crc32_update(self.crc, item), crc32_update(self.id, item));
+            (self.items, b) = (self.items + 1, rest);
+        }
+        match w(b, 0) {
+            None if b.is_empty() => Ok(None),
+            Some(crc) if crc == self.crc && head.id == self.id.max(1) => Ok(Some(head)),
+            _ => Err(BadQueue),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::vec;
+    use std::vec::Vec;
+
+    /// In pieces, the same file and the same queue as at once.
+    #[test]
+    fn a_queue_file_in_pieces() {
+        for n in [0usize, 1, 7, 100, 700] {
+            let locs: Vec<Locator> = (0..n as u32).map(|i| Locator { dir: i / 9, index: i * 77 }).collect();
+            let mut want = vec![0; queue_file_len(n)];
+            assert_eq!(encode_queue(5, &locs, &mut want), Some(want.len()));
+            for size in [16, 48, 4096] {
+                let (mut w, mut file) = (QueueWriter::default(), Vec::new());
+                let mut b = vec![0; size];
+                loop {
+                    let k = w.piece(5, queue_id(5, &locs), &locs, &mut b);
+                    if k == 0 {
+                        break;
+                    }
+                    file.extend_from_slice(&b[..k]);
+                }
+                assert!(file == want);
+                let load = |file: &[u8]| {
+                    let (mut r, mut out) = (QueueReader::default(), vec![Locator { dir: 0, index: 0 }; 700]);
+                    for part in file.chunks(size) {
+                        if let Some(h) = r.piece(part, &mut out)? {
+                            return Ok(Some((h, out[..h.len as usize].to_vec())));
+                        }
+                    }
+                    Ok(None)
+                };
+                let (h, got) = load(&file).unwrap().unwrap();
+                assert!(got == locs && h.serial == 5 && h.id == queue_id(5, &locs));
+                assert!(matches!(load(&file[..file.len() - 1]), Err(BadQueue) | Ok(None)));
+                for at in (0..file.len()).step_by(1 + n / 20) {
+                    let mut bad = file.clone();
+                    bad[at] ^= 0x10;
+                    assert!(matches!(load(&bad), Err(BadQueue) | Ok(None)), "{n} {at}");
+                }
+            }
+        }
+    }
     use crate::store::{ResumeRecord, TrackRef, load_resume};
     use crate::{Actions, Command, Config, Event, Player};
 

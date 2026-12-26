@@ -232,7 +232,7 @@ impl WavDecoder<'_> {
             }
             let mut want = avail.min(cap);
             if let Some(r) = rem {
-                want = want.min(r as usize);
+                want = r.min(want as u64) as usize;
             }
             let Some((a, b)) = src.peek(want * fb) else { return Fill::Need(want * fb) };
             let mut tmp = [0u8; 64];

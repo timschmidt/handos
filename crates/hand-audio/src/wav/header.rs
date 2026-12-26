@@ -104,19 +104,30 @@ fn finish(mut l: Layout) -> Result<Layout, OpenError> {
     Ok(l)
 }
 
+/// Where the chunk at `at` begins in `v`, if its head is all there.
+fn inside(v: &View<'_>, at: u64) -> Option<usize> {
+    usize::try_from(at).ok().filter(|at| at.checked_add(8).is_some_and(|e| e <= v.len()))
+}
+
+/// More bytes than can be had are too many, whatever their number.
+fn need_to(n: u64) -> OpenError {
+    need(usize::try_from(n).unwrap_or(usize::MAX))
+}
+
 fn wav(v: &View<'_>, end: bool) -> Result<Layout, OpenError> {
-    let mut off = 12usize;
+    // A chunk may be as long as 4 GB: more than a `usize` of the device holds.
+    let mut at = 12u64;
     let mut fmt: Option<Layout> = None;
     let mut fact: Option<u64> = None;
     loop {
-        if off + 8 > v.len() {
+        let Some(off) = inside(v, at) else {
             if let Some(l) = fmt
-                && (end || off + 8 > MAX_PEEK)
+                && (end || at + 8 > MAX_PEEK as u64)
             {
-                return finish(Layout { resume: off as u64, frames: fact.or(l.frames), ..l });
+                return finish(Layout { resume: at, frames: fact.or(l.frames), ..l });
             }
-            return Err(if end { bad() } else { need(off + 8) });
-        }
+            return Err(if end { bad() } else { need_to(at + 8) });
+        };
         let id: [u8; 4] = v.array(off).ok_or_else(bad)?;
         let size = v.u32_le(off + 4).ok_or_else(bad)?;
         let body = off + 8;
@@ -145,7 +156,7 @@ fn wav(v: &View<'_>, end: bool) -> Result<Layout, OpenError> {
             }
             _ => {}
         }
-        off = body + size as usize + (size as usize & 1);
+        at = body as u64 + u64::from(size) + u64::from(size & 1);
     }
 }
 
@@ -203,18 +214,19 @@ fn ext80(b: [u8; 10]) -> u32 {
 }
 
 fn aiff(v: &View<'_>, end: bool, aifc: bool) -> Result<Layout, OpenError> {
-    let mut off = 12usize;
+    // A chunk may be as long as 4 GB: more than a `usize` of the device holds.
+    let mut at = 12u64;
     let mut comm: Option<Layout> = None;
     let mut ssnd: Option<(u64, Option<u64>)> = None;
     loop {
-        if off + 8 > v.len() {
+        let Some(off) = inside(v, at) else {
             if let Some(l) = comm
-                && (end || off + 8 > MAX_PEEK)
+                && (end || at + 8 > MAX_PEEK as u64)
             {
-                return finish(Layout { resume: off as u64, ..l });
+                return finish(Layout { resume: at, ..l });
             }
-            return Err(if end { bad() } else { need(off + 8) });
-        }
+            return Err(if end { bad() } else { need_to(at + 8) });
+        };
         let id: [u8; 4] = v.array(off).ok_or_else(bad)?;
         let size = v.u32_be(off + 4).ok_or_else(bad)?;
         let body = off + 8;
@@ -243,7 +255,7 @@ fn aiff(v: &View<'_>, end: bool, aifc: bool) -> Result<Layout, OpenError> {
             return finish(Layout { data: Some(d), resume: d.0, ..l });
         }
         // COMM after the sound data (rare): walk on to find it.
-        off = body + size as usize + (size as usize & 1);
+        at = body as u64 + u64::from(size) + u64::from(size & 1);
     }
 }
 

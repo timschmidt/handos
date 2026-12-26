@@ -434,3 +434,30 @@ fn nothing_is_run_where_nothing_is() {
     u.stage.sys.create_program("Beep", "pub fn main() {}").unwrap();
     assert!(look(&mut u.stage, &READER).contains(EN.run));
 }
+
+/// A sentence of a program is longer than a line.
+#[test]
+fn a_long_sentence_is_shown_to_its_end() {
+    let mut u = unit(None);
+    u.stage.open(Id::Projects, 0);
+    let why = "The server did not answer in time, so the forecast is still the one from this morning. Try again.";
+    let why = why.split_at(96).0;
+    u.stage.shell.notify(&mut u.stage.sys, Notice::Refused(why), u.stage.now);
+    let seen = look(&mut u.stage, &READER).into_iter().collect::<Vec<_>>().join("\n");
+    for w in why.split(' ') {
+        assert!(seen.contains(w), "{w:?} is not in\n{seen}");
+    }
+}
+
+/// The network is allowed host by host, never as a whole.
+#[test]
+fn no_switch_allows_every_host() {
+    let mut u = unit(None);
+    let id = u.stage.sys.receive_program(&arrival("Tides", &[Permission::Http])).unwrap();
+    assert!(u.stage.sys.keep_parcel(true));
+    u.stage.open(Id::AppPage, id);
+    assert!(look(&mut u.stage, &READER).iter().any(|t| t.contains(EN.each_host_asks)));
+    u.stage.keys(&[Key::Enter]);
+    u.stage.sys.set_access(id, 0, true);
+    assert_eq!(u.stage.sys.access(id, 0).unwrap().allowed, None);
+}

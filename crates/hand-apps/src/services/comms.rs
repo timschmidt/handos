@@ -40,12 +40,26 @@ pub enum Delivery {
     Failed,
 }
 
+/// The time by the sender's clock, where it says something.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SentTime {
+    /// Before another message from there. Somebody may have sent an old one
+    /// again.
+    Earlier(Moment),
+    /// Far in the future: the clock there is wrong.
+    Ahead(Moment),
+    /// Just another time than the one at which it came.
+    At(Moment),
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Line {
     /// Empty in a chat between two.
     pub author: Str<32>,
     pub text: Str<240>,
+    /// When it came, or was written here.
     pub at: Moment,
+    pub sent: Option<SentTime>,
     pub hops: Option<u8>,
     /// Signal in dBm, if heard without a repeater or measured by the last one.
     pub dbm: Option<i16>,
@@ -95,6 +109,11 @@ pub enum Away {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Node {
+    /// It stays the same as long as this node is in the list, and nobody else
+    /// gets it.
+    pub id: u32,
+    /// Only heard: it goes when others need its place.
+    pub stranger: bool,
     pub name: Str<32>,
     pub kind: NodeKind,
     pub away: Away,
@@ -122,6 +141,16 @@ pub struct Channel {
     pub chat: u32,
 }
 
+/// What became of the wish to know the way to a node.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Traced {
+    Sent,
+    /// No question gets there and back.
+    TooFar,
+    /// It cannot be sent now.
+    No,
+}
+
 pub trait MeshNet {
     fn nodes(&self) -> usize;
     /// By the time they were last heard.
@@ -133,7 +162,11 @@ pub trait MeshNet {
     fn new_key(&mut self, id: u32);
     fn leave(&mut self, id: u32);
     /// Asks which way messages go to this node.
-    fn trace(&mut self, i: usize);
+    fn trace(&mut self, i: usize) -> Traced;
+    /// It is no stranger any more, and stays.
+    fn keep_node(&mut self, id: u32);
+    /// Deletes a node and what was written with it.
+    fn delete_node(&mut self, id: u32);
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

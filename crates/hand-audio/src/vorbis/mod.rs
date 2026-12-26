@@ -275,9 +275,9 @@ impl VorbisDecoder<'_> {
         };
         let (mut lo, mut hi) = (count, count);
         if let Some(p0) = p0 {
-            lo = (self.discard.saturating_sub(p0) as usize).min(count);
+            lo = self.discard.saturating_sub(p0).min(count as u64) as usize;
             if p.eos && p.granule != NO_GRANULE {
-                hi = (p.granule.saturating_sub(p0) as usize).min(count);
+                hi = p.granule.saturating_sub(p0).min(count as u64) as usize;
             }
             self.pos = Some(p0 + count as u64);
         }

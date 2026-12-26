@@ -3,7 +3,8 @@
 //! The usual rates up to 48 kHz go out as they are. 88.2 and 96 kHz do too if
 //! the DAC takes them (`direct_high`; the PCM5102A does), 176.4 and 192 kHz
 //! are divided by four: nobody hears the difference, and every later stage
-//! costs a quarter. Anything else is refused; there is no general resampler.
+//! costs a quarter. Anything else is refused here; [`crate::resample`] can turn it
+//! into one of the others.
 
 /// The DAC's native rates (Hz), ascending.
 pub const NATIVE_RATES: [u32; 9] = [8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000];

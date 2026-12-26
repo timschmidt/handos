@@ -34,7 +34,7 @@
 //! between two CRC-checked slots so a power loss mid-write keeps the
 //! previous record.
 //!
-//! `no_std`, no `alloc`, no `unsafe`, no floating point. `Player` is 752
+//! `no_std`, no `alloc`, no `unsafe`, no floating point. `Player` is 760
 //! bytes (bookmarks packed to 28 B pay for the automatic ones).
 
 #![no_std]
@@ -281,8 +281,10 @@ pub struct Player {
     sleep_after_track: bool,
     since_save: u32,
     seq: u32,
-    /// Entropy for new shuffle seeds (time played).
+    /// Entropy for new shuffle seeds: time played, and what
+    /// [`Player::stir`] was given.
     ticks: u32,
+    stirred: u32,
     bookmarks: Bookmarks,
     loaded: Option<ResumeRecord>,
     /// Settings › Playback › Gapless and Auto-bookmark long files.
@@ -333,12 +335,19 @@ impl Player {
             since_save: 0,
             seq: loaded.map_or(0, |(_, s)| s),
             ticks: 0,
+            stirred: 0,
             bookmarks,
             loaded: loaded.map(|(r, _)| r),
             gapless: true,
             auto_bm: true,
             auto,
         }
+    }
+
+    /// Chance for the shuffled orders to come, such as the time of a key
+    /// press. Without it the first order after a start is always the same.
+    pub fn stir(&mut self, chance: u32) {
+        self.stirred = (self.stirred.rotate_left(7) ^ chance).wrapping_mul(0x9E37_79B1);
     }
 
     /// The automatic bookmarks of long files.
@@ -739,7 +748,7 @@ impl Player {
                 }
                 let start = start.min(len - 1);
                 if self.shuffle.is_some() {
-                    self.seed = seed_starting_with(len, self.seed, start);
+                    self.seed = seed_starting_with(len, self.seed ^ self.stirred, start);
                 }
                 self.shuffle = self.shuffle.map(|_| Shuffle::new(len, self.seed));
                 self.failures = 0;
@@ -842,7 +851,7 @@ impl Player {
                 self.cancel_prefetch(out);
                 if on {
                     // A new order each time it is switched on.
-                    self.seed = self.seed.wrapping_mul(0x0100_0193).wrapping_add(self.ticks | 1);
+                    self.seed = self.seed.wrapping_mul(0x0100_0193).wrapping_add(self.ticks | 1) ^ self.stirred;
                     self.shuffle = Some(Shuffle::new(self.len, self.seed));
                 } else {
                     self.shuffle = None;

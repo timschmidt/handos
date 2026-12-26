@@ -6,6 +6,7 @@
 
 use crate::card::Card;
 use crate::flash::Flash;
+use crate::jukebox::{Invented, Jukebox};
 use crate::neighbours::{Neighbours, TIMING};
 use crate::net::Fetcher;
 use crate::pty::Shell;
@@ -48,7 +49,7 @@ use std::sync::atomic::AtomicU32;
 
 /// The services of `hand-system`, and invented data for what they do not
 /// cover yet.
-pub type Real = Joined<'static, Flash, Fake>;
+pub type Real = Joined<'static, Flash, Invented>;
 
 /// The size of the organiser's partition on the device.
 pub const STORE: usize = 5 << 20;
@@ -178,6 +179,8 @@ pub struct Helpers {
     /// The track as it goes to the card.
     pub gpx: String,
     second: i64,
+    /// The player.
+    pub jukebox: Jukebox,
     air: Neighbours,
     /// When we last told the others that we are here.
     introduced: Option<i64>,
@@ -204,9 +207,11 @@ impl Helpers {
         self.card = None;
         self.net.iter_mut().for_each(Fetcher::new_card);
         sys.set_card(false);
+        self.jukebox.reader.set_card(false);
         if let Some(c) = card {
             self.card = Some(c.mount()?);
             sys.set_card(true);
+            self.jukebox.reader.set_card(true);
         }
         Ok(())
     }
@@ -225,7 +230,9 @@ impl Helpers {
     /// Takes the card out, after what is still to be written.
     pub fn eject(&mut self, sys: &mut Real) -> Option<Card> {
         let mut v = self.card.take()?;
-        // The place in an open book is written down.
+        // The place in an open book is written down, and that in a song.
+        block_on(self.jukebox.reader.keep(&mut v));
+        self.jukebox.reader.set_card(false);
         sys.reader.close_book();
         while block_on(sys.card_step(&mut v)) != Work::Idle {}
         if self.tape.progress().is_some() {
@@ -458,11 +465,14 @@ impl Machine for Fake {
 impl Machine for Real {
     type Helpers = Helpers;
     fn fake(&mut self) -> &mut Fake {
-        &mut self.rest
+        &mut self.rest.fake
     }
     fn set_time(&mut self, h: &mut Helpers, utc: i64, zone: Zone, ms: u64) -> Option<Notice> {
         Joined::set_time(self, utc, zone, ms);
         let mut news = h.record(self, ms).then_some(Notice::Changed);
+        if h.jukebox.run(&mut self.rest, h.card.as_mut(), ms) {
+            news = Some(Notice::Changed);
+        }
         // The receiver tells once a second.
         if utc != h.second {
             h.second = utc;
@@ -522,10 +532,13 @@ impl Machine for Real {
         Joined::bury_rune(self);
     }
     fn install(&mut self, a: &Arrival<'_>) -> Option<u32> {
-        let id = self.receive_program(a)?;
+        let mut id = self.receive_program(a)?;
         // Whoever starts the simulator has decided already.
-        if a.from.is_some() {
-            self.keep_parcel(true);
+        if let Some(p) = self.parcel().filter(|p| p.id == id) {
+            id = p.former.map_or(id, |f| f.id);
+            if !self.keep_parcel(true) {
+                return None;
+            }
         }
         self.set_in_launcher(id, true);
         Some(id)
@@ -634,6 +647,7 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
     let talk = Talk::new(keep(Letters::new)?, &rest.mesh_name(), TIMING, 7, random);
     let mail = Mail::mount(disk.messages, keep(Bag::new)?, random);
     let mail = mail.map_err(|e| format!("the messages cannot be used: {e:?}"))?;
+    let (rest, jukebox) = Jukebox::new(rest);
     let ring = rune.ring();
     let invented = keep(|| Far::new(ring))?;
     let mut helpers = Helpers {
@@ -646,6 +660,7 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
         heard: 0,
         gpx: String::new(),
         second: 0,
+        jukebox,
         air: Neighbours::new(),
         introduced: None,
         program: None,
@@ -794,9 +809,10 @@ impl<S: Machine> Sim<S> {
             let next = (s.now / 100 + 1) * 100;
             let before = s.now;
             s.now = s.shell.due().unwrap_or(next).clamp(s.now + 1, next.min(end));
-            if self.engine.is_some() {
-                // Rune lives in the PC's time.
-                std::thread::sleep(std::time::Duration::from_millis(s.now - before));
+            if let Some(e) = &mut self.engine {
+                // Rune lives in the PC's time. A program that asks something
+                // waits for the answer, so it wakes this side, as on the device.
+                s.now = before + e.rest(s.now - before);
             }
             s.shell.tick(&mut s.sys, s.now);
             s.frame();

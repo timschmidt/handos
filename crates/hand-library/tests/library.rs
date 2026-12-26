@@ -391,9 +391,8 @@ fn mutate(card: &mut Card, r: &mut Rng) -> (u32, u32) {
     for d in 0..card.dirs.len() {
         for e in &mut card.dirs[d].entries {
             if let Some((c, t, _)) = e.file.as_mut()
-                && *c != Carrier::Ogg
                 && *c != Carrier::None
-                && e.name.ends_with("mp3") | e.name.ends_with("flac")
+                && ["mp3", "flac", "ogg"].iter().any(|x| e.name.ends_with(x))
                 && r.chance(3)
             {
                 if *c == Carrier::Id3v1 {

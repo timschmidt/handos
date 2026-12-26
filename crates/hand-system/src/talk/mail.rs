@@ -16,7 +16,7 @@ use super::{CHATS, Delivery, Kept, LINES, NONE, PEERS, Room, Str, Talk};
 use crate::{blank, finish};
 use core::cell::RefCell;
 use embedded_storage_async::nor_flash::{NorFlash, NorFlashError as _};
-use hand_meshcore::model::Kind as Node;
+use hand_meshcore::model::{Freshness, Kind as Node};
 use hand_meshcore::{CONTACT_RECORD, Channel, ChannelId, Contact, ContactId, Identity};
 use hand_pim::messages::{Author, Chat, Delivery as Stored, Form, Keep, Line, Message, Messages};
 use hand_pim::query::{Filter, List, Order, Sorted, Step};
@@ -292,6 +292,7 @@ impl<F: NorFlash> Inner<'_, F> {
                     last,
                     // The numbers of messages grow with time.
                     turn: l.last,
+                    taken: true,
                     ..Room::NEW
                 };
             }
@@ -307,6 +308,7 @@ impl<F: NorFlash> Inner<'_, F> {
         if !talk.node.channels().any(|c| public(c.1)) {
             let id = talk.node.add_channel(Channel::new("Public", &Channel::PUBLIC_KEY));
             if let Some(id) = id {
+                talk.kept.rooms[PEERS + usize::from(id.0)].taken = true;
                 self.write_chat(talk, PEERS + usize::from(id.0))?;
             }
         }
@@ -360,7 +362,11 @@ impl<F: NorFlash> Inner<'_, F> {
             let Some(k) = talk.kept.lines[i] else { return Ok(false) };
             let c = usize::from(k.chat);
             if talk.kept.rooms[c].stored == 0 {
+                // Again when it is due: up to where it is read is only known
+                // once its messages are there.
+                let due = talk.kept.rooms[c].due;
                 self.write_chat(talk, c)?;
+                talk.kept.rooms[c].due = due;
             }
             let chat = talk.kept.rooms[c].stored;
             if chat != 0 {
@@ -404,7 +410,8 @@ impl<F: NorFlash> Inner<'_, F> {
             author,
             text: &k.text,
             at: k.at,
-            sent_at: k.at,
+            sent_at: k.sent,
+            data: mark(k.fresh),
             hops: k.hops,
             rssi_dbm: k.dbm,
             delivery,
@@ -419,8 +426,9 @@ impl<F: NorFlash> Inner<'_, F> {
         if r.unread == 0 {
             r.read = r.last_stored;
         }
-        // Whoever we have talked with stays when room is needed.
-        let star = c < PEERS && r.last.is_some();
+        // Whoever the owner wants or has written to stays when room is needed.
+        let stays = |p: &Contact| p.lasting || p.favourite;
+        let star = c < PEERS && talk.node.contact(ContactId(c as u16)).is_some_and(stays);
         let mut chat = Chat {
             network: MESHCORE,
             star,
@@ -470,6 +478,19 @@ impl<F: NorFlash> Inner<'_, F> {
     }
 }
 
+/// What the node thought of the sender's time, as it is stored: later nobody
+/// can tell.
+const OLD: &[u8] = &[1];
+const AHEAD: &[u8] = &[2];
+
+fn mark(f: Freshness) -> &'static [u8] {
+    match f {
+        Freshness::New => &[],
+        Freshness::Old => OLD,
+        Freshness::Ahead => AHEAD,
+    }
+}
+
 /// What was dropped to make room meanwhile needs no change.
 fn unless_gone(r: Result<(), Error>) -> Result<(), Error> {
     if matches!(r, Err(Error::NotFound)) { Ok(()) } else { r }
@@ -496,6 +517,12 @@ fn kept(id: u32, m: &Message<'_>) -> Kept {
         author: author.into(),
         text: m.text.into(),
         at: m.at,
+        sent: m.sent_at,
+        fresh: match m.data {
+            OLD => Freshness::Old,
+            AHEAD => Freshness::Ahead,
+            _ => Freshness::New,
+        },
         hops: m.hops,
         dbm: m.rssi_dbm,
         delivery: m.delivery.map(|d| match d {

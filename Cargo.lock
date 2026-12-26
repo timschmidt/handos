@@ -1127,6 +1127,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-music"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "embassy-sync",
+ "hand-apps",
+ "hand-audio",
+ "hand-dsp",
+ "hand-fs",
+ "hand-index",
+ "hand-library",
+ "hand-player",
+ "hand-stream",
+ "hand-tags",
+ "hand-testkit",
+ "hand-ui",
+]
+
+[[package]]
 name = "hand-net"
 version = "0.1.0"
 dependencies = [
@@ -1258,6 +1277,7 @@ dependencies = [
  "hand-fs",
  "hand-map",
  "hand-meshcore",
+ "hand-music",
  "hand-net",
  "hand-pim",
  "hand-recorder",

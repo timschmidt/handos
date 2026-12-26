@@ -37,6 +37,8 @@ pub struct Safe {
     pub open: [bool; 3],
     pub tries: Tries,
     pub check: Check,
+    /// Until something locks.
+    held: Str<LONGEST_CODE>,
     /// The next check stays [`Check::Busy`], as on the device.
     pub slow: bool,
     /// Too many wrong tries have erased the vault.
@@ -65,6 +67,7 @@ impl Safe {
             open: [true, false, false],
             tries: Tries::default(),
             check: Check::None,
+            held: Str::new(),
             slow: false,
             erased: false,
             recovery: Str::new(),
@@ -98,6 +101,7 @@ impl Vault for Fake {
     }
     fn close(&mut self, l: Lock) {
         self.vault.open[l as usize] = false;
+        self.vault.held.wipe();
     }
     fn lock_style(&self) -> LockStyle {
         self.vault.style
@@ -134,7 +138,8 @@ impl Vault for Fake {
     }
     fn set_code(&mut self, old: &str, style: LockStyle, new: &str, recovery: bool) {
         let v = &mut self.vault;
-        let right = v.style == LockStyle::Off || v.pin == old;
+        let held = core::mem::take(&mut v.held);
+        let right = v.style == LockStyle::Off || v.pin == if old.is_empty() { held.as_str() } else { old };
         if right {
             (v.style, v.pin) = (style, new.into());
             if recovery {
@@ -142,6 +147,12 @@ impl Vault for Fake {
             }
         }
         self.vault.end(right);
+    }
+    fn hold_code(&mut self, code: &str) {
+        self.vault.held = code.into();
+    }
+    fn holds_code(&self) -> bool {
+        !self.vault.held.is_empty()
     }
     fn has_recovery(&self) -> bool {
         self.vault.has_recovery

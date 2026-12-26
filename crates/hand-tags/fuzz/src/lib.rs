@@ -3,7 +3,7 @@
 
 #![allow(clippy::missing_panics_doc)]
 
-use hand_audio::Format;
+use hand_audio::{Format, OggCodec};
 
 /// Ring refill sizes; 0: as much as fits.
 const CHUNKS: [usize; 5] = [0, 1, 7, 509, 4096];
@@ -21,6 +21,7 @@ pub fn meta(data: &[u8]) {
     use hand_tags::{MetaStep, Opts, TagReader, Tags};
     let Some((&sel, file)) = data.split_first() else { return };
     let format = [Format::Mpeg, Format::Flac, Format::Wav, Format::Aiff][usize::from(sel & 3)];
+    let format = if file.starts_with(b"OggS") { Format::Ogg(OggCodec::Vorbis) } else { format };
     let chunk = CHUNKS[usize::from(sel >> 2) % CHUNKS.len()];
     let mut src = SliceSource::ring(file, 32 * 1024);
     let mut r = TagReader::new(format, Opts::default());

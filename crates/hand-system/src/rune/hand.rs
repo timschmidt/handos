@@ -129,6 +129,12 @@ impl Side {
         self.later.iter().flatten().find(|l| matches!(l.1, Wish::Web(n) if n == serial)).map(|l| l.0)
     }
 
+    /// The program has its answer.
+    fn finished(&mut self, number: u32, serial: u32) {
+        self.web.free(serial);
+        self.later.iter_mut().filter(|l| l.is_some_and(|l| l.0 == number)).for_each(|l| *l = None);
+    }
+
     /// Brings requests to the network, and an answer back to `session`.
     pub fn browse<M: RawMutex>(&mut self, line: &Line<M>, online: bool, session: &mut Session<'_>, words: &Strings) {
         self.web.online = online;
@@ -157,16 +163,22 @@ impl Side {
             };
             let taken = session.answer(number, answer);
             if taken {
-                self.web.free(serial);
-                self.later.iter_mut().filter(|l| l.is_some_and(|l| l.0 == number)).for_each(|l| *l = None);
+                self.finished(number, serial);
             }
             taken
         });
         let next = self.web.asks.iter_mut().filter(|a| a.serial != 0 && !a.sent).min_by_key(|a| a.serial);
-        if let Some(a) = next.filter(|_| online)
-            && line.ask(a.serial, &a.url, a.post.then_some(&a.body))
-        {
-            a.sent = true;
+        let Some(a) = next.filter(|_| online) else { return };
+        match line.ask(a.serial, &a.url, a.post.then_some(&a.body)) {
+            Ok(sent) => a.sent = sent,
+            Err(why) => {
+                let serial = a.serial;
+                if let Some(number) = self.waits_for(serial)
+                    && session.answer(number, Answer::Failed(why))
+                {
+                    self.finished(number, serial);
+                }
+            }
         }
     }
 }
@@ -214,13 +226,25 @@ impl<F: NorFlash, R: Rest> Hand<'_, '_, F, R> {
         self.allowed(Permission::Private) == Some(true)
     }
 
+    /// What the owner has said about a row, also only for this time.
+    fn answer(&self, row: usize) -> Option<bool> {
+        if self.side.not_now >> row & 1 != 0 {
+            return Some(false);
+        }
+        self.shelf.get(self.reads)?.rows.get(row)?.as_ref()?.allowed
+    }
+
     fn allowed(&self, p: Permission) -> Option<bool> {
         let program = self.shelf.get(self.reads)?;
         // Whatever the table says: never for someone else's.
         if p == Permission::Private && program.head.foreign {
             return Some(false);
         }
-        program.rows.get(program.row(p, "")?)?.as_ref()?.allowed
+        // Nor the network as a whole: only host by host.
+        if p == Permission::Http {
+            return None;
+        }
+        self.answer(program.row(p, "")?)
     }
 }
 
@@ -276,7 +300,7 @@ impl<F: NorFlash, R: Rest> Services for Hand<'_, '_, F, R> {
         }
         let program = self.shelf.get(self.reads)?;
         let i = program.row(p, what)?;
-        let yes = program.rows.get(i)?.as_ref()?.allowed;
+        let yes = self.answer(i);
         if yes == Some(true) {
             self.side.note_use(Some(i));
         }
@@ -288,9 +312,12 @@ impl<F: NorFlash, R: Rest> Services for Hand<'_, '_, F, R> {
             return;
         }
         // What the owner decides is stored at once. A console has no
-        // questions.
+        // questions. "Not now" is no answer for ever: that is the switch on
+        // the app's page.
         if let Some(program) = self.shelf.get_mut(self.id) {
-            program.allow(p, what, yes);
+            if let Some(row) = program.allow(p, what, yes.then_some(true)) {
+                self.side.not_now = self.side.not_now & !(1 << row) | u32::from(!yes) << row;
+            }
             self.shelf.keep(self.around.organiser, self.id);
         }
     }
@@ -325,6 +352,9 @@ impl<F: NorFlash, R: Rest> Services for Hand<'_, '_, F, R> {
         }
     }
     fn store(&mut self, name: &str, data: &[u8]) -> Result<(), Sentence> {
+        if self.side.cleared {
+            return Err("The data of this app was cleared".into());
+        }
         if data.len() > LONGEST {
             return Err("A file can have 33 KB".into());
         }
@@ -349,7 +379,7 @@ impl<F: NorFlash, R: Rest> Services for Hand<'_, '_, F, R> {
         self.shelf.of(self.reads, What::File).for_each(|p| put(&p.name));
     }
     fn keep(&mut self, state: &[u8]) {
-        if self.shelf.get(self.id).is_some() {
+        if self.shelf.get(self.id).is_some() && !self.side.cleared {
             self.side.set_state(self.id, state, self.ms);
         }
     }

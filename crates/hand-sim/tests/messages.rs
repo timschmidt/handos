@@ -85,6 +85,8 @@ fn a_conversation_goes_on_after_a_restart() {
     let g = (0..).map_while(|i| sys.channel(i)).find(|c| c.name == "Ridge group").unwrap();
     assert_eq!((g.notify, g.share_position), (2, true));
     sys.mark_read(id);
+    // Sam says the same as before, but not at the same second.
+    s.forward(10);
     // Sam still knows us, and we know Sam: the way there is stored too.
     s.wait(8000);
     say(&mut s, id, "Again");

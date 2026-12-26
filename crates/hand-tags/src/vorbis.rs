@@ -1,5 +1,5 @@
 //! Vorbis comments (`vendor`, then `KEY=value` items, little-endian
-//! lengths) as found in FLAC (and, with the Ogg layer, Vorbis/Opus).
+//! lengths) as found in FLAC; [`crate::ogg`] reads those in Ogg files.
 
 use hand_audio::SeekSource;
 

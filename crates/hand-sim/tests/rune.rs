@@ -135,8 +135,8 @@ fn mistakes_and_endless_loops_end_well() {
 #[test]
 fn the_apps_of_the_repository_open() {
     let Some(mut s) = sim() else { return };
-    let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hand-rune/apps");
-    for name in ["habits", "tip", "snake", "track", "weather"] {
+    let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
+    for name in ["habits", "tip", "mines", "track", "weather"] {
         let id = install(&mut s.stage.sys, &apps.join(name), true).unwrap();
         s.stage.open(Id::RuneApp, id);
         until(&mut s, name, state(RunState::Open));
@@ -144,6 +144,22 @@ fn the_apps_of_the_repository_open() {
         // They are from someone else, and do not stay behind other screens.
         until(&mut s, name, state(RunState::Ended));
     }
+}
+
+/// A question of the program is answered at once, not at the next step of the
+/// simulator, which was 50 ms for each and so 15 s for all.
+#[test]
+fn questions_are_answered_at_once() {
+    let Some(mut s) = sim() else { return };
+    let source = "pub fn main() {\n    for _ in 0..300 {\n        clock::date(clock::now());\n    }\n}\n";
+    let id = new(&mut s, "Dates", source);
+    s.stage.open(Id::Code, id);
+    let start = std::time::Instant::now();
+    s.stage.keys(&[Key::Command('R')]);
+    until(&mut s, "the end", state(RunState::Ended));
+    let took = start.elapsed().as_millis();
+    assert!(took < 10_000, "{took} ms");
+    println!("300 questions took {took} ms");
 }
 
 /// The same with the services that keep everything.

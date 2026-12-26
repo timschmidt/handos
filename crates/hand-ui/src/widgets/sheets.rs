@@ -268,9 +268,32 @@ impl Ui<'_> {
     }
 }
 
-/// One line above the command bar, or where that would be.
+/// Lines of the longest toast.
+const TOAST_LINES: usize = 4;
+
+/// How many lines a toast has on a screen of this width.
+#[must_use]
+pub fn toast_lines(s: &str, width: i32) -> i32 {
+    if UI_BOLD.width(s) <= width - 24 { 1 } else { UI_BOLD.lines(s, width - 32).take(TOAST_LINES).count() as i32 }
+}
+
+/// Words above the command bar, or where that would be: one line, or a few if
+/// they need more.
 pub fn draw_toast(c: &mut Canvas<'_>, s: &str) {
     let (width, height) = c.size();
+    let count = toast_lines(s, width);
+    if count > 1 {
+        let lines = || UI_BOLD.lines(s, width - 32).take(TOAST_LINES);
+        let widest = lines().map(|l| UI_BOLD.width(l)).max().unwrap_or(0);
+        let (w, h) = (widest + 24, 9 + 15 * count);
+        let r = Rect::new((width - w) / 2, height - layout::COMMAND_BAR - 8 - h, w, h);
+        c.round(r.inset(-2), 8, Ink::White);
+        c.round(r, 6, Ink::Black);
+        for (i, line) in lines().enumerate() {
+            c.text_centre(width / 2, r.y + 8 + 15 * i as i32, line, &UI_BOLD, Ink::White);
+        }
+        return;
+    }
     let w = (UI_BOLD.width(s) + 24).min(width - 8);
     let r = Rect::new((width - w) / 2, height - layout::COMMAND_BAR - 32, w, 24);
     c.round(r.inset(-2), 8, Ink::White);

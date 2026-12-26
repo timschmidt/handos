@@ -190,3 +190,28 @@ fn a_slider_can_be_as_long_as_a_number() {
     (0..12).for_each(|_| press(Key::Left, &mut value));
     assert_eq!(value, 0);
 }
+
+/// Held or pressed quickly, Backspace empties a field and stays there. After a
+/// moment it leads back.
+#[test]
+fn one_backspace_too_many_does_not_lead_back() {
+    let (mut st, status) = (UiState::default(), Status::default());
+    let mut press = |edit: &mut Edit, text: &mut Str<16>, now: u64, repeat: bool| {
+        let p = Press { repeat, ..Key::Backspace.into() };
+        let mut ui = Ui::event(&mut st, &status, Input::Key(p), now);
+        let changed = ui.autofocus().field(Rect::new(10, 40, 100, 26), edit, text, "");
+        (changed, ui.finish().unused.is_none())
+    };
+    let mut text: Str<16> = "ab".into();
+    let mut edit = Edit::at_end(&text);
+    let mut now = 1000;
+    let mut all = Vec::new();
+    for (wait, repeat) in [(0, false), (150, false), (150, false), (700, true), (150, false), (900, false)] {
+        now += wait;
+        all.push(press(&mut edit, &mut text, now, repeat));
+    }
+    // A held key counts as used in any case.
+    assert_eq!(all, [(true, true), (true, true), (false, true), (true, true), (false, true), (false, false)]);
+    // Nothing was ever there.
+    assert_eq!(press(&mut edit, &mut text, now + 100, false), (false, false));
+}

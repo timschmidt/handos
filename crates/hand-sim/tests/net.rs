@@ -430,6 +430,7 @@ fn page(s: impl std::io::Read + Write, log: &Mutex<Vec<String>>) -> Option<()> {
         let (status, more, text) = match path.as_str() {
             "/tree" => (200, "", r#"{"name":"Ash"}"#.to_owned()),
             "/away" => (302, "Location: https://other.localhost/x\r\n", String::new()),
+            "/odd" => (302, "Location: ftp://other.localhost/x\r\n", String::new()),
             "/long" => (200, "", "x".repeat(60 << 10)),
             "/most" => (200, "", "x".repeat(56 << 10)),
             // Nobody waits so long.
@@ -495,6 +496,7 @@ pub async fn main() {
     let a = http::post(`${web}/note`, "Bread & \u{e4}pples").await?;
     println!("{} {}", a.status, a.text);
     tell(http::get(`${web}/away`).await);
+    tell(http::get(`${web}/odd`).await);
     tell(http::get(`${web}/most`).await);
     tell(http::get(`${web}/long`).await);
     tell(http::get("https://wrong.localhost:PORT/tree").await);
@@ -509,6 +511,7 @@ pub async fn main() {
             "Ash",
             "404 no Bread & äpples",
             "The server leads on to other.localhost",
+            "Not an address",
             "200 57344",
             "The answer is longer than 56 KB",
             "Not the right certificate",
@@ -518,7 +521,10 @@ pub async fn main() {
     // Once for each host, whatever is asked there.
     assert_eq!(asked, ["web.localhost", "wrong.localhost"]);
     let seen = log.lock().unwrap().clone();
-    assert_eq!(seen, ["GET /tree ", "POST /note Bread & äpples", "GET /away ", "GET /most ", "GET /long "]);
+    assert_eq!(
+        seen,
+        ["GET /tree ", "POST /note Bread & äpples", "GET /away ", "GET /odd ", "GET /most ", "GET /long "]
+    );
 
     // One that was closed leaves the way free for the next.
     let slow = format!("pub async fn main() {{ http::get(\"https://web.localhost:{port}/slow\").await; }}\n");
@@ -538,6 +544,62 @@ pub async fn main() {
     }
     let began = std::time::Instant::now();
     let (printed, _) = run(&mut s, &program);
-    assert_eq!(printed.len(), 7);
+    assert_eq!(printed.len(), 8);
     assert!(began.elapsed() < Duration::from_secs(4), "{:?}", began.elapsed());
+}
+
+/// A server for maps that takes the question and says nothing holds up nobody
+/// else for long.
+#[test]
+fn a_slow_list_of_maps_lets_programs_go_first() {
+    let Some(engine) = hand_sim::rune::built() else { return };
+    let (port, root) = https(Arc::default());
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("127.0.0.1:{}/", silent.local_addr().unwrap().port());
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        let mut all = Vec::new();
+        for s in silent.incoming().flatten() {
+            count.fetch_add(1, SeqCst);
+            all.push(s);
+        }
+    });
+    let mut all = start(Disk::new(), Vec::new()).unwrap();
+    all.1.allow_net(&[&root]).unwrap();
+    let mut s = Sim::new(all);
+    s.use_rune(&engine).unwrap();
+    s.started();
+    set_server(&mut s, &address);
+    until(&mut s, "the question", |_| asked.load(SeqCst) > 0);
+    let program = format!(
+        "pub async fn main() {{ println!(\"{{}}\", http::json(\"https://web.localhost:{port}/tree\").await?.name); }}\n"
+    );
+    let began = std::time::Instant::now();
+    assert_eq!(run(&mut s, &program).0, ["Ash"]);
+    assert!(began.elapsed() < Duration::from_secs(15), "{:?}", began.elapsed());
+    // Afterwards the list is asked for again.
+    until(&mut s, "the question again", |_| asked.load(SeqCst) > 1);
+}
+
+/// What `--root` reads: both kinds of files, and several in one.
+#[test]
+fn certificates_are_read_from_both_kinds_of_files() {
+    use hand_sim::net::certificates;
+    let made = |name: &str| {
+        let key = rcgen::KeyPair::generate().unwrap();
+        rcgen::CertificateParams::new([name.to_owned()]).unwrap().self_signed(&key).unwrap()
+    };
+    let (a, b) = (made("a.localhost"), made("web.localhost"));
+    assert_eq!(certificates(a.der()).unwrap(), [a.der().to_vec()]);
+    let both = format!("Two of them\n{}\n{}", a.pem(), b.pem());
+    assert_eq!(certificates(both.as_bytes()).unwrap(), [a.der().to_vec(), b.der().to_vec()]);
+    for bad in [
+        "",
+        "hello",
+        "-----BEGIN CERTIFICATE-----\nMII",
+        "-----BEGIN CERTIFICATE-----\nM*I=\n-----END CERTIFICATE-----",
+    ] {
+        assert!(certificates(bad.as_bytes()).is_err(), "{bad:?}");
+    }
 }

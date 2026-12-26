@@ -128,7 +128,7 @@ struct News {
 }
 
 struct Toast {
-    text: Str<48>,
+    text: Str<112>,
     undo: Option<u32>,
     until: u64,
 }
@@ -602,9 +602,11 @@ impl Shell {
             && t.undo.is_some()
         {
             // The toast lies just above the command bar, whichever way up.
-            let (y, height) = if self.is_turned() { (p.x, SCREEN.w) } else { (p.y, SCREEN.h) };
+            let (y, height, width) =
+                if self.is_turned() { (p.x, SCREEN.w, SCREEN.h) } else { (p.y, SCREEN.h, SCREEN.w) };
             let bar = height - (SCREEN.h - hand_ui::BAR_TOP);
-            if (bar - 38..bar - 4).contains(&y) {
+            let more = 15 * (hand_ui::toast_lines(&t.text, width) - 1);
+            if (bar - 38 - more..bar - 4).contains(&y) {
                 return self.undo(sys, now);
             }
         }

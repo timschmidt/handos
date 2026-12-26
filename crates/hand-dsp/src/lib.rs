@@ -74,6 +74,7 @@ pub mod math;
 pub mod matrix;
 pub mod meter;
 pub mod rate;
+pub mod resample;
 
 pub use biquad::{BiquadCascade, Coeffs, Shape, SoftCascade};
 pub use chain::{CHUNK, Chain, EqPreamp, Format, OutWidth, PAUSE_FADE_MS, StageId};
@@ -83,3 +84,4 @@ pub use eq::{Band, MAX_BANDS, Preset};
 pub use gain::{RgMode, RgSettings, RgTags};
 pub use matrix::ChannelMode;
 pub use meter::{Levels, MeterMode};
+pub use resample::Resampler;

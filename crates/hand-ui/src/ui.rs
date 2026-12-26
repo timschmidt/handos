@@ -86,6 +86,8 @@ pub struct UiState {
     pub calm: bool,
     /// Last time the caret moved: it blinks from then on, for a while.
     pub(crate) caret_since: u64,
+    /// Backspace took something out of a field at this time.
+    pub(crate) erased: Option<u64>,
 }
 
 impl UiState {
@@ -168,7 +170,7 @@ pub struct Ui<'a> {
     pub now: u64,
     pub status: &'a Status,
     pub(crate) tools: Option<&'a mut TextTools>,
-    st: &'a mut UiState,
+    pub(crate) st: &'a mut UiState,
     input: Option<Input>,
     done: Done,
     count: u16,

@@ -180,6 +180,7 @@ fn state_files_and_answers_are_kept() {
         v.forget("old");
         v.allow(Permission::Http, "wx.example.org", true);
         v.allow(Permission::Http, "tides.example.org", false);
+        assert_eq!(v.allowed(Permission::Http, "tides.example.org"), Some(false));
     });
     s.wait(2000);
     assert_eq!(s.stage.sys.needs(id).saved, 6 + 3);
@@ -194,7 +195,8 @@ fn state_files_and_answers_are_kept() {
         v.load("log.txt", &mut |b| log = b.to_vec());
         assert_eq!((names, log), (vec!["log.txt".to_string()], b"Two".to_vec()));
         assert_eq!(v.allowed(Permission::Http, "wx.example.org"), Some(true));
-        assert_eq!(v.allowed(Permission::Http, "tides.example.org"), Some(false));
+        // "Not now" was for that time only.
+        assert_eq!(v.allowed(Permission::Http, "tides.example.org"), None);
         assert_eq!(v.allowed(Permission::Http, "else.example.org"), None);
         // Its folder has an end.
         let big = [b'x'; 30_000];
@@ -265,6 +267,8 @@ const TIDES: Arrival<'_> = Arrival {
     category: 3,
     uses: Permissions(1 << Permission::NotesRead as u32 | 1 << Permission::NotesChange as u32),
     from: Some(("Sam Bright", "by mesh")),
+    package: "",
+    author: None,
 };
 
 #[test]

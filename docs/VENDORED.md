@@ -11,18 +11,18 @@ What changed everywhere: files live under `/.handos` instead of `/.orpheus`, ref
 | `hand-settings` | `orpheus-settings` | Another format on flash; a store of the old one is erased. The checksum covers key, length and value and is checked by every `get`, which falls back to the previous value. A failed write followed by another no longer loses a value, nor a read error during compaction a key. |
 | `hand-otp` | `orpheus-otp` | Only codes, `otpauth://` links, Base32 and key entry. The vault, its key derivation and the clock-drift search are out: secrets get a store of their own here. |
 | `hand-books` | `orpheus-books` | Larger page and read window. |
-| `hand-stream` | `orpheus-audio` | The part that pictures and sound share: byte sources, ring, arena, bit reader, checksums. |
-| `hand-audio` | `orpheus-audio`, `crates/codecs/*` | One crate, one feature per codec: WAV, MP3, FLAC, Ogg Vorbis, Ogg Opus. Without Speex, the scheduler and the memory ledger. New tests against `ffmpeg`'s output. |
+| `hand-stream` | `orpheus-audio` | The part that pictures and sound share: byte sources, ring, arena, bit reader, checksums. The ring also takes bytes from a buffer of the reader's own (`want`, `put`), so that nobody holds it while the card works. |
+| `hand-audio` | `orpheus-audio`, `crates/codecs/*` | One crate, one feature per codec: WAV, MP3, FLAC, Ogg Vorbis, Ogg Opus. Without Speex, the scheduler and the memory ledger. New tests against `ffmpeg`'s output. A chunk of nearly 4 GB in a WAV or AIFF file no longer overflows on a 32-bit processor. |
 | `hand-image` | `orpheus-img` | Scales to 8-bit grey instead of RGB565; dithering for e-paper is new; thumbnail files are grey, read asynchronously, and in sizes for this screen. |
 | `hand-games` | `orpheus-games` | All five games always built in. Bricks and Salvo have new worlds for 240×320 and can be played by touch; `view` draws them and turns keys and touches into moves. Saved games of these two in the old format are refused. |
 | `hand-update` | `orpheus-update` | Rewritten: a signed header, a writer for the free slot, a check before the slot may be chosen, and the boot loader's record of which slot to start (`boot`). `cargo xtask sign` makes the files. |
 | `hand-recorder` | `orpheus-rec` | FM source and its level control removed. Writes WAV (PCM or ADPCM) and FLAC, as before. |
 | `hand-speech` | `orpheus-tts`, parts of `orpheus-synth` and `orpheus-dsp` | The dictionary is one piece instead of 16 KiB pages. The tool that builds it stays in Orpheus. |
-| `hand-dsp` | `orpheus-dsp`, `rate` from `orpheus-audio` | The cycle estimates for the old processor are gone. |
-| `hand-tags` | `orpheus-meta` | None but the dependencies. |
+| `hand-dsp` | `orpheus-dsp`, `rate` from `orpheus-audio` | The cycle estimates for the old processor are gone. `resample` is new: any rate to one that the converter can run at. |
+| `hand-tags` | `orpheus-meta` | Reads the names in Ogg Vorbis and Opus files, and their length from the last page. A chunk of nearly 4 GB no longer overflows on a 32-bit processor, and a file that ends before the place where its tags should lie is no fault any more. |
 | `hand-index` | `orpheus-index`, names from `orpheus-apps` | What a file is and how names sort now live here (`names`), so nothing depends on the applications. |
-| `hand-library` | `orpheus-library` | No longer depends on the applications. |
-| `hand-player` | `orpheus-player` | Uses `hand-index`'s checksum. |
+| `hand-library` | `orpheus-library` | No longer depends on the applications. Takes the names in Ogg files. |
+| `hand-player` | `orpheus-player` | Uses `hand-index`'s checksum. A queue that is edited may have 4096 songs instead of 256, its file is read and written in pieces, and the order of a shuffle can be left to chance (`stir`). |
 
 ## Work of others inside these crates
 
@@ -51,6 +51,11 @@ Found here and present in the copied revision. All are fixed in the HandOS crate
 - `rename` removes the old name before it writes the new one. A power cut in between leaves the file under no name.
 - `grow_dir` can link a folder to a cluster that is not yet marked as used or not yet cleared. After a cut the folder shows old data or shares the cluster with a later file.
 - On exFAT, an entry whose first two slots lie in two sectors can be torn by a cut.
+
+**`orpheus-audio`, `orpheus-meta`**
+
+- The size of a chunk in a WAV or AIFF file is added to its place in 32 bits: a size near 2^32 stops the firmware, or, without overflow checks, leads back into the file.
+- `orpheus-meta` reads beyond its window (and stops) when a file is shorter than its length says, near the end.
 
 **`orpheus-otp`**
 

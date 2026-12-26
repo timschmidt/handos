@@ -117,7 +117,7 @@ pub struct Question {
 /// What a screen asked for during a call. The shell acts on it afterwards.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Wishes {
-    pub toast: Option<(Str<48>, Option<u32>)>,
+    pub toast: Option<(Str<96>, Option<u32>)>,
     pub question: Option<Question>,
     pub choice: Option<Menu>,
     pub ctrl: bool,
@@ -148,7 +148,7 @@ pub struct Cx<'a> {
 }
 
 impl Cx<'_> {
-    /// One line above the command bar, for 2.5 seconds.
+    /// Words above the command bar, for 2.5 seconds.
     pub fn toast(&mut self, s: &str) {
         self.wishes.toast = Some((s.into(), None));
     }

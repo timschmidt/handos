@@ -208,6 +208,18 @@ impl Ui<'_> {
         self.field_for(Mode::Number, r, st, buf, hint)
     }
 
+    /// Whoever empties a field presses Backspace once more than needed. Shortly
+    /// after the last letter that does not lead back.
+    fn one_too_many(&mut self, p: Press, used: bool) {
+        const SOON_MS: u64 = 800;
+        if p.key != Key::Backspace {
+            self.st.erased = None;
+        } else if used || self.st.erased.is_some_and(|t| self.now.saturating_sub(t) < SOON_MS) {
+            self.st.erased = Some(self.now);
+            self.take();
+        }
+    }
+
     fn field_for(&mut self, mode: Mode, r: Rect, st: &mut Edit, buf: &mut dyn TextBuf, hint: &str) -> bool {
         let mut focused = self.focusable(r);
         let (x, y, w) = (r.x + 7, r.y + (r.h - 9) / 2, r.w - 14);
@@ -215,12 +227,13 @@ impl Ui<'_> {
         let mut changed = false;
         if focused {
             self.set_mode(mode);
-            if let Some(p) = self.press()
-                && self.edit_key(st, buf, p, mode)
-            {
-                self.take();
-                self.caret_moved();
-                changed = matches!(p.key, Key::Char(_) | Key::Backspace | Key::Command(_));
+            if let Some(p) = self.press() {
+                if self.edit_key(st, buf, p, mode) {
+                    self.take();
+                    self.caret_moved();
+                    changed = matches!(p.key, Key::Char(_) | Key::Backspace | Key::Command(_));
+                }
+                self.one_too_many(p, changed);
             }
         }
         let under = |st: &Edit, p: Point| {
@@ -349,6 +362,7 @@ impl Ui<'_> {
                     self.caret_moved();
                     changed = matches!(p.key, Key::Char(_) | Key::Enter | Key::Backspace | Key::Command(_));
                 }
+                self.one_too_many(p, changed);
             }
         }
         let text = buf.text();

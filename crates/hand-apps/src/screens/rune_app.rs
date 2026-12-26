@@ -5,7 +5,7 @@
 use super::Id;
 use super::launcher;
 use super::rune::run;
-use crate::screen::{Cx, Message, Nav, Screen};
+use crate::screen::{Cx, Message, Nav, Question, Screen};
 use crate::services::{Access, AppView, Icon, Permission, RunState};
 use crate::workshop::{draw_icon, draw_line, draw_zigzag};
 use hand_rune_abi::host::Phase;
@@ -26,6 +26,9 @@ fn asks(cx: &Cx<'_>, id: u32) -> usize {
 /// The words of a permission: what it is, and its limits.
 fn words(cx: &Cx<'_>, a: &Access) -> (&'static str, Str<64>) {
     let (what, limit) = cx.s.may.get(a.what as usize).copied().unwrap_or_default();
+    if a.is_any_host() {
+        return (what, cx.s.each_host_asks.into());
+    }
     (what, if a.host.is_empty() { limit.into() } else { text!("{limit} {}", a.host) })
 }
 
@@ -367,6 +370,33 @@ impl Screen for IconEdit {
     }
 }
 
+const CLEAR: u16 = 1;
+
+/// Adds "Clear data" to the menu, if there is some.
+fn offer_clearing(cx: &Cx<'_>, m: &mut Menu, id: u32) {
+    if cx.sys.needs(id).saved > 0 {
+        m.item(cx.s.clear_data, 'D', CLEAR);
+    }
+}
+
+/// Asks before the data goes, and lets it go.
+fn clearing(cx: &mut Cx<'_>, m: Message, id: u32) {
+    let s = cx.s;
+    match m {
+        Message::Command(CLEAR) => {
+            let size = crate::strings::size(cx.sys.needs(id).saved.into());
+            let [lost, then] = s.clear_data_why;
+            let body = text!("{lost} {size}. {then}");
+            cx.ask(Question { id, head: s.clear_data_head, body, icon: Some(&icons::ALERT), yes: s.clear_word });
+        }
+        Message::Confirmed(which) if which == id => {
+            cx.sys.clear_data(id);
+            cx.toast(s.data_cleared);
+        }
+        _ => {}
+    }
+}
+
 /// Switches that fit on the page of an app.
 const SWITCHES: usize = 2;
 
@@ -421,7 +451,9 @@ impl Screen for AppPage {
         ui.c.text(8, y + 5, s.memory, &UI, Ink::Black);
         draw_progress(&mut ui.c, Rect::new(84, y + 6, 76, 8), n.memory as i32, n.limit.max(1) as i32);
         let tenth = |kb: u32| (kb * 10 + 512) / 1024;
-        let of: Str<24> = text!("{}.{} {} {} MB", tenth(n.memory) / 10, tenth(n.memory) % 10, s.of, n.limit / 1024);
+        let half = if tenth(n.limit) % 10 == 0 { Str::<4>::new() } else { text!(".{}", tenth(n.limit) % 10) };
+        let (used, limit) = (tenth(n.memory), tenth(n.limit) / 10);
+        let of: Str<24> = text!("{}.{} {} {limit}{half} MB", used / 10, used % 10, s.of);
         ui.c.text_right(232, y + 6, &of, &SMALL, Ink::Black);
         ui.c.text(8, y + 23, s.saved_data, &UI, Ink::Black);
         let saved = if n.saved == 0 { s.nothing_word.into() } else { crate::strings::size(n.saved.into()) };
@@ -457,10 +489,15 @@ impl Screen for AppPage {
         nav
     }
 
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        offer_clearing(cx, m, self.id);
+    }
+
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         if let Message::Undo(_) = m {
             cx.sys.restore_program();
         }
+        clearing(cx, m, self.id);
         Nav::Stay
     }
 
@@ -473,6 +510,10 @@ impl Screen for AppPage {
 fn access_row(ui: &mut Ui<'_>, cx: &mut Cx<'_>, id: u32, i: usize, r: Rect, today: i32) {
     let Some(a) = cx.sys.access(id, i) else { return };
     let (what, limit) = words(cx, &a);
+    if a.is_any_host() {
+        ui.autofocus().row(r, &Row::new(what).second(&limit));
+        return;
+    }
     let on = a.allowed == Some(true);
     let used = a.used.map(|day| crate::services::Moment { day, minute: 0 }).filter(crate::services::Moment::is_known);
     let sub: Str<96> = match used {
@@ -576,10 +617,15 @@ impl Screen for Received {
         ui.c.paragraph(8, y + 53, 224, 13, &text!("{a} {lines} {b}") as &Str<256>, &SMALL, Ink::Black);
         let mut bar = ui.bar();
         let read = bar.left(Button::new(s.read_it).enter());
-        let keep = bar.left(s.keep);
+        let keep = bar.left(if from.former.is_some() { s.update } else { s.keep });
         let delete = bar.right(s.delete);
         match () {
             () if read => Nav::Go(Id::Code, p.id),
+            () if keep && let Some(f) = from.former => {
+                let body = if f.proven { s.update_known } else { s.update_unknown }.into();
+                cx.ask(Question { id: p.id, head: s.update_head, body, icon: Some(&icons::ALERT), yes: s.update });
+                Nav::Stay
+            }
             () if keep || delete => {
                 cx.sys.keep_parcel(keep);
                 if delete {
@@ -591,6 +637,17 @@ impl Screen for Received {
             }
             () => Nav::Stay,
         }
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        // Another one may have come while the question was open.
+        let asked = cx.sys.parcel().map(|p| p.id);
+        if matches!(m, Message::Confirmed(id) if asked == Some(id)) {
+            let done = cx.sys.keep_parcel(true);
+            cx.toast(if done { cx.s.updated } else { cx.s.no_room_for_it });
+            return if done { Nav::Back } else { Nav::Stay };
+        }
+        Nav::Stay
     }
 }
 
@@ -845,6 +902,12 @@ impl Screen for Stopped {
         if !f.trace.is_empty() && y + 20 < BAR_TOP {
             ui.c.text_fit(8, y + 8, 224, f.trace.lines().next().unwrap_or(""), &SMALL, Ink::Black);
         }
+        // Without ever a page, a new program may not know its old data.
+        let mut paged = false;
+        cx.sys.stage(&mut |session, _, _, _| paged = session.page().is_some());
+        if !paged && !absent && cx.sys.needs(self.id).saved > 0 {
+            ui.c.text_fit(8, BAR_TOP - 16, 224, s.maybe_its_data, &SMALL, Ink::Black);
+        }
         let mut bar = ui.bar();
         let edit = bar.left(Button::new(s.edit).enter());
         let again = bar.left(s.reopen);
@@ -861,11 +924,23 @@ impl Screen for Stopped {
             return Nav::Replace(Id::Code, self.id);
         }
         if again {
-            return match run(cx, self.id, false) {
-                Nav::Go(id, arg) => Nav::Replace(id, arg),
-                nav => nav,
-            };
+            let script = cx.sys.report().and_then(|r| r.compiled).is_some_and(|c| c.script);
+            if !cx.sys.run_program(self.id, false) {
+                cx.toast(s.cannot_run);
+                return Nav::Stay;
+            }
+            // Both can wait until it has started.
+            return Nav::Replace(if script { Id::Output } else { Id::RuneApp }, self.id);
         }
+        Nav::Stay
+    }
+
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        offer_clearing(cx, m, self.id);
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        clearing(cx, m, self.id);
         Nav::Stay
     }
 }

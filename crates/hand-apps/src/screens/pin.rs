@@ -142,6 +142,8 @@ fn long_enough(cx: &mut Cx<'_>, style: LockStyle, code: &str) -> bool {
 pub struct Pin {
     what: u32,
     typed: Typed,
+    /// What is being compared, before the security page only.
+    tried: Typed,
     /// An answer is still to come.
     asked: bool,
 }
@@ -158,6 +160,10 @@ impl Pin {
             return Nav::Stay;
         }
         cx.sys.try_code(lock, &self.typed.text);
+        if self.what == what::SECURITY {
+            // It is needed again if it is right: see `answer`.
+            self.tried.text = self.typed.text;
+        }
         self.typed.clear();
         self.asked = true;
         self.answer(cx)
@@ -170,6 +176,11 @@ impl Pin {
         }
         cx.sys.end_check();
         self.asked = false;
+        if check == Check::Right && self.what == what::SECURITY {
+            // Whoever is about to change the lock has just typed it.
+            cx.sys.hold_code(&self.tried.text);
+        }
+        self.tried.clear();
         match check {
             Check::Right if self.what == what::SECURITY => Nav::Replace(Id::SettingsPage, super::settings::SECURITY),
             Check::Right => Nav::Back,
@@ -194,6 +205,9 @@ impl Screen for Pin {
         let style = cx.sys.lock_style();
         // Something was locked meanwhile, and with it goes what was typed.
         self.asked &= cx.sys.check() != Check::None;
+        if !self.asked {
+            self.tried.clear();
+        }
         let Tries { wrong, wait } = cx.sys.tries();
         let mut line: Str<64> = Str::new();
         if self.asked {
@@ -292,6 +306,8 @@ pub struct LockSetup {
     old: Typed,
     new: Typed,
     again: Typed,
+    /// Only the present code is missing.
+    ready: bool,
 }
 
 /// Words of a passphrase that withstands whoever has a copy of the flash.
@@ -307,9 +323,12 @@ impl LockSetup {
     }
 
     fn picked(&mut self, cx: &mut Cx<'_>, style: LockStyle) -> Nav {
-        self.style = style;
+        (self.style, self.ready) = (style, false);
         if cx.sys.lock_style() == LockStyle::Off {
             return if style == LockStyle::Off { Nav::Back } else { self.ask_new(cx) };
+        }
+        if cx.sys.holds_code() {
+            return self.ask_new(cx);
         }
         self.step = Step::Old;
         Nav::Stay
@@ -327,6 +346,12 @@ impl LockSetup {
     }
 
     fn set(&mut self, cx: &mut Cx<'_>) -> Nav {
+        self.ready = true;
+        if self.old.text.is_empty() && cx.sys.lock_style() != LockStyle::Off && !cx.sys.holds_code() {
+            // Too long ago after all, or something was locked meanwhile.
+            self.step = Step::Old;
+            return Nav::Stay;
+        }
         self.step = Step::Work;
         cx.sys.set_code(&self.old.text, self.style, &self.new.text, false);
         self.answer(cx)
@@ -495,6 +520,7 @@ impl Screen for LockSetup {
                 *self = Self { drawn: self.drawn, ..Self::default() };
                 Nav::Stay
             }
+            (_, Step::Old) if self.ready => self.set(cx),
             (_, Step::Old) => self.ask_new(cx),
             (_, Step::New) => {
                 if long_enough(cx, self.style, &self.new.text) {

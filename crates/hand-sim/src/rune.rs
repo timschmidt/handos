@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::AtomicU32;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Frames that are words of the link, not messages.
 const STOP: u16 = 0xFFF0;
@@ -129,6 +129,20 @@ impl Engine {
         }
     }
 
+    /// Sleeps for `ms`, or until the engine says something. Gives how long that
+    /// was, at least 1.
+    pub fn rest(&mut self, ms: u64) -> u64 {
+        let (start, most) = (Instant::now(), Duration::from_millis(ms));
+        // While the ring is full, only this side can make room.
+        if self.waiting.is_none() {
+            self.waiting = self.from.recv_timeout(most).ok();
+        }
+        if self.waiting.is_none() {
+            std::thread::sleep(most.saturating_sub(start.elapsed()));
+        }
+        (start.elapsed().as_millis() as u64).clamp(1, ms.max(1))
+    }
+
     /// Brings everything both ways. `local` is the time in the owner's zone.
     /// False if the engine is gone.
     pub fn carry(&mut self, local: i64) -> bool {
@@ -217,6 +231,15 @@ pub fn install(sys: &mut impl Machine, path: &Path, foreign: bool) -> Result<u32
     let Package { manifest: m, icon, source } = p;
     let category = EN.categories.iter().position(|c| *c == m.category.as_str()).unwrap_or(3) as u8;
     let from = foreign.then_some(("a file", "by hand-sim"));
-    let app = Arrival { name: m.name.as_str(), source, icon, category, uses: m.uses, from };
+    let app = Arrival {
+        name: m.name.as_str(),
+        source,
+        icon,
+        category,
+        uses: m.uses,
+        from,
+        package: m.id.as_str(),
+        author: None,
+    };
     sys.install(&app).ok_or_else(|| format!("{}: too long, or too many programs", path.display()))
 }

@@ -728,19 +728,24 @@ impl<M: RawMutex> Line<M> {
 
     /// Hands a program's request to the task. False while another one is
     /// there.
-    pub(crate) fn ask(&self, serial: u32, url: &str, body: Option<&str>) -> bool {
+    ///
+    /// # Errors
+    /// It can never be sent, for this reason.
+    pub(crate) fn ask(&self, serial: u32, url: &str, body: Option<&str>) -> Result<bool, &'static str> {
+        if body.is_some_and(|b| b.len() > LONGEST) {
+            return Err("The text to send is longer than 56 KB");
+        }
+        let url = Text::of(url).ok_or("The address is too long")?;
         let free = self.with(|s| s.web == Web::Free);
-        let Some(mut t) = self.text.try_lock().ok().filter(|_| free) else { return false };
-        let Some(url) = Text::of(url) else { return false };
+        let Some(mut t) = self.text.try_lock().ok().filter(|_| free) else { return Ok(false) };
         t.url = url;
         t.body = body.map(|b| {
-            let n = b.len().min(LONGEST);
-            t.buf[..n].copy_from_slice(&b.as_bytes()[..n]);
-            n
+            t.buf[..b.len()].copy_from_slice(b.as_bytes());
+            b.len()
         });
         self.with(|s| s.web = Web::Asked(serial));
         self.poke.signal(());
-        true
+        Ok(true)
     }
 
     /// Hands over the answer, if there is one. `take` says whether it could
@@ -1061,8 +1066,11 @@ async fn browse<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns>(line: &Line<M>, cli
     let mut text = line.text.lock().await;
     let WebText { url, body, buf } = &mut *text;
     let get = match body {
-        // It came in as a text.
-        Some(n) => Get::post(url.as_str(), core::str::from_utf8(&buf[..*n]).unwrap_or(""), Keep),
+        // It came in as a text. An empty one in its place would be a lie.
+        Some(n) => match core::str::from_utf8(&buf[..*n]) {
+            Ok(body) => Get::post(url.as_str(), body, Keep),
+            Err(_) => return Got::Failed(Error::Damaged),
+        },
         None => Get::new(url.as_str(), Keep),
     };
     // The owner has allowed this server and no other.
@@ -1071,7 +1079,11 @@ async fn browse<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns>(line: &Line<M>, cli
         Err(e) => return Got::Failed(e),
     };
     if let Some(to) = reply.answer.leads_to() {
-        let host = Url::parse(to).map_or("", |u| u.host).as_bytes();
+        // Without a host there is nothing that the owner could allow.
+        let host = match Url::parse(to) {
+            Ok(u) => u.host.as_bytes(),
+            Err(e) => return Got::Failed(e),
+        };
         buf[..host.len()].copy_from_slice(host);
         return Got::LeadsAway { len: host.len() };
     }
@@ -1097,11 +1109,14 @@ enum Next {
     Map(Order),
 }
 
-/// Why a download stops before its end.
-enum Stop {
-    Left,
-    /// A program wants something.
-    Turn,
+/// Waits until something should go before a download or the list. What goes on
+/// for long gets its turn too, or a program that asks again and again would
+/// stop it for good.
+async fn stopped<M: RawMutex>(line: &Line<M>) {
+    let left = |s: &mut State| s.leave.then_some(());
+    if let Either::Second(()) = select(line.wait(left), Timer::after(TURN)).await {
+        line.wait(|s| left(s).or(is_asked(s))).await;
+    }
 }
 
 /// Fetches whatever the screens and programs want. It never ends; run it in a
@@ -1171,28 +1186,49 @@ pub async fn run<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns, B: DerefMut<Target
                     n += 1;
                     n < SOURCES
                 };
-                let done = maps::list(client, &server, each).await;
-                line.with(|s| s.listed = Some((found, done)));
-                line.news.signal(());
+                // A slow server would hold up everything else for minutes.
+                match select(maps::list(client, &server, each), stopped(line)).await {
+                    Either::First(done) => {
+                        line.with(|s| s.listed = Some((found, done)));
+                        line.news.signal(());
+                    }
+                    // From the start again afterwards, unless another server
+                    // was chosen meanwhile.
+                    Either::Second(()) => line.with(|s| {
+                        if !s.list {
+                            (s.list, s.list_of) = (true, server);
+                        }
+                    }),
+                }
             }
             Next::Map(o) => {
-                let stop = async {
-                    let left = |s: &mut State| s.leave.then_some(Stop::Left);
-                    if let Either::First(stop) = select(line.wait(left), Timer::after(TURN)).await {
-                        return stop;
-                    }
-                    line.wait(|s| left(s).or(is_asked(s).map(|()| Stop::Turn))).await
-                };
-                match select(fetch(line, client, &mut memory, &o), stop).await {
+                match select(fetch(line, client, &mut memory, &o), stopped(line)).await {
                     Either::First(done) => {
                         held = None;
                         line.with(|s| (s.at_work, s.ended) = (false, Some((o.serial, done))));
                         line.news.signal(());
                     }
                     // What was fetched is on the card, and it goes on there.
-                    Either::Second(Stop::Turn | Stop::Left) => {}
+                    Either::Second(()) => {}
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+
+    /// Not cut, and not left waiting for ever.
+    #[test]
+    fn what_can_never_be_sent_is_refused() {
+        let line = Box::new(Line::<NoopRawMutex>::new());
+        let text = "x".repeat(LONGEST - 1);
+        assert!(line.ask(1, "https://a.org/", Some(&format!("{text}ä"))).is_err());
+        assert!(line.ask(1, &format!("https://a.org/{}", "a".repeat(MAX)), None).is_err());
+        assert_eq!(line.ask(1, "https://a.org/", Some(&format!("{text}x"))), Ok(true));
+        assert_eq!(line.ask(2, "https://a.org/", None), Ok(false));
     }
 }

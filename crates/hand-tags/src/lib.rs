@@ -4,8 +4,8 @@
 //! UTF-16, UTF-8; tag- and frame-level unsynchronisation; extended
 //! headers; compressed and encrypted frames skipped), ID3v1/1.1, APEv2,
 //! FLAC metadata (Vorbis comments, PICTURE), RIFF `LIST/INFO` and `id3 `
-//! chunks, AIFF `ID3 ` chunks; LRC lyric files, ID3 `SYLT`/`USLT` lyric
-//! frames. Not read: MP4 `ilst`, and the comment header of Ogg files.
+//! chunks, AIFF `ID3 ` chunks; the comments of Ogg Vorbis and Opus; LRC lyric
+//! files, ID3 `SYLT`/`USLT` lyric frames. Not read: MP4 `ilst`.
 //!
 //! Bounded memory: every text field is at most 127 bytes of UTF-8;
 //! pictures and lyrics are recorded as locations (offset, length), never
@@ -25,13 +25,14 @@ mod id3;
 mod io;
 pub mod length;
 pub mod lrc;
+mod ogg;
 mod riff;
 pub mod sylt;
 pub mod text;
 mod vorbis;
 pub mod window;
 
-pub use hand_audio::{ByteSource, Format, Gapless, SeekSource, SourceError};
+pub use hand_audio::{ByteSource, Format, Gapless, OggCodec, SeekSource, SourceError};
 pub use text::{CodePage, Encoding, Text};
 
 /// Bytes of a unit's content examined (text fields, picture and lyric
@@ -286,6 +287,7 @@ enum Phase {
     Leading(Option<id3::Id3>),
     Flac(flac::Flac),
     Riff(riff::Riff),
+    Ogg(ogg::Ogg),
     /// ID3v1 and APEv2 at the end of the file.
     Trailing(ape::Tail),
     Done,
@@ -338,6 +340,7 @@ impl TagReader {
                 }
                 Phase::Flac(f) => f.step(src, tags, &self.opts, &mut self.scratch)?,
                 Phase::Riff(r) => r.step(src, tags, &self.opts, &mut self.scratch)?,
+                Phase::Ogg(o) => o.step(src, tags, &mut self.scratch)?,
                 Phase::Trailing(t) => t.step(src, tags, &self.opts, &mut self.scratch)?,
                 Phase::Done => return Ok(MetaStep::Done),
             };
@@ -358,6 +361,7 @@ impl TagReader {
         match self.format {
             Format::Flac => Phase::Flac(flac::Flac::new()),
             Format::Wav | Format::Aiff => Phase::Riff(riff::Riff::new(self.format == Format::Aiff)),
+            Format::Ogg(_) => Phase::Ogg(ogg::Ogg::new()),
             _ => Phase::Trailing(ape::Tail::new(self.format)),
         }
     }

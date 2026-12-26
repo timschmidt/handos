@@ -242,6 +242,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// [`Organiser::save`](crate::organiser::Organiser::save), before the
     /// device sleeps or switches off.
     pub fn keep(&mut self) {
+        self.rune.prove(&mut self.organiser);
         self.rune.keep(&mut self.organiser);
         self.mail.save(&mut self.talk);
         while self.keep_some() {}
@@ -552,7 +553,9 @@ forward!(talk: MeshNet {
     set_channel(id: u32, notify: u8, share_position: bool);
     new_key(id: u32);
     leave(id: u32);
-    trace(i: usize);
+    trace(i: usize) -> Traced;
+    keep_node(id: u32);
+    delete_node(id: u32);
 });
 
 forward!(rest: Device {
@@ -685,6 +688,12 @@ forward!(keeper: Vault {
             self.keeper.set_code(old, style, new, recovery);
             self.hurry_wake();
         }
+    }
+    fn hold_code(&mut self, code: &str) {
+        self.keeper.hold_code(code);
+    }
+    fn holds_code(&self) -> bool {
+        self.keeper.holds_code()
     }
     fn make_recovery(&mut self, code: &str) {
         if !self.stranger_runs() {
