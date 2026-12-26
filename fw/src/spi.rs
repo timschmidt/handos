@@ -23,6 +23,12 @@ pub fn config(khz: u32) -> Config {
     Config::default().with_frequency(Rate::from_khz(khz)).with_mode(Mode::_0)
 }
 
+/// The same for the card, which is asked again and again with some bytes: they
+/// are over before the hardware for long transfers were set up.
+pub fn config_for_card(khz: u32) -> Config {
+    config(khz).with_min_async_transfer_size(32)
+}
+
 /// The display's share. The panel answers on the data line it listens on, so
 /// reads are half duplex, and slower.
 pub struct EpdSpi {

@@ -182,13 +182,15 @@ async fn start(spawner: Spawner, p: Parts) {
         println!("hand_error this firmware is for V1.1 only");
         return;
     }
+    // These buffers are only for data that lies in the flash, such as commands
+    // for the panel, and longer data goes in parts. All else goes directly.
     let bus = Spi::new(p.spi, spi::config(spi::FAST_KHZ))
         .unwrap()
         .with_sck(p.sck)
         .with_sio0(p.mosi)
         .with_miso(p.miso)
         .with_dma(p.dma)
-        .with_buffers(dma_rx_buffer!(512).unwrap(), dma_tx_buffer!(1024).unwrap())
+        .with_buffers(dma_rx_buffer!(64).unwrap(), dma_tx_buffer!(256).unwrap())
         .into_async();
     let bus: &'static spi::Bus = SPI.init(spi::Bus::new(bus));
     let reader = card::Reader::new(bus, p.card_cs).await;

@@ -1,7 +1,7 @@
 //! An SD card on the shared SPI bus.
 //!
-//! One sector at a time, so that the display never waits long for the bus. A written sector is stored by the card
-//! itself, for up to half a second; the bus is free meanwhile: see [`Card::write`].
+//! Several sectors go in one transfer, which ends when the caller says that others wait for the bus. What is written the
+//! card stores by itself, for up to half a second; the bus is free meanwhile: see [`Card::write_many`].
 //!
 //! From the SD Association's "Physical Layer Simplified Specification", version 6.00, chapter 7 (*SD*).
 //!
@@ -75,9 +75,14 @@ const GO_IDLE: u8 = 0;
 const SEND_IF_COND: u8 = 8;
 const SEND_CSD: u8 = 9;
 const SEND_CID: u8 = 10;
+const STOP: u8 = 12;
 const SEND_STATUS: u8 = 13;
 const READ_SECTOR: u8 = 17;
+const READ_SECTORS: u8 = 18;
+/// After [`APP`]: so many sectors will be written, and what they hold is not needed any more.
+const WILL_WRITE: u8 = 23;
 const WRITE_SECTOR: u8 = 24;
+const WRITE_SECTORS: u8 = 25;
 const APP_SEND_OP_COND: u8 = 41;
 const APP: u8 = 55;
 const READ_OCR: u8 = 58;
@@ -85,23 +90,48 @@ const CHECK_SUMS: u8 = 59;
 
 const IDLE: u8 = 1;
 
+/// The signs that a block begins, or that no more comes (*SD* 7.3.3.2).
+const BLOCK: u8 = 0xFE;
+const ONE_OF_MANY: u8 = 0xFC;
+const NO_MORE: u8 = 0xFD;
+
+/// A busy card is asked so often, 8 bytes each time, before the bus is given back: 0.1 ms or more.
+const PATIENCE: usize = 32;
+
 /// One card. Every call gets the bus for as long as it runs; its clock is the caller's to set.
 pub struct Card<C> {
     select: C,
     info: Option<Info>,
+    /// It waits for this sector, or for the sign that no more come, and understands nothing else.
+    open: Option<u32>,
 }
 
 impl<C: OutputPin> Card<C> {
     pub fn new(select: C) -> Self {
-        Self { select, info: None }
+        Self { select, info: None, open: None }
     }
 
     pub fn info(&self) -> Option<Info> {
         self.info
     }
 
-    /// Puts a card, if there is one, into the mode where it obeys the select line. At [`START_KHZ`].
+    /// Puts a card, if there is one, into the mode where it obeys the select line. At [`START_KHZ`], 12 ms.
+    ///
+    /// It may still be in the middle of a transfer: this processor can start anew at any time, and the card does not
+    /// notice.
     pub async fn quiet<B: SpiBus>(&mut self, bus: &mut B) -> Result<(), Error<B::Error>> {
+        bus.write(&[0xFF; 10]).await.map_err(Error::Spi)?;
+        let _ = self.select.set_low();
+        // The rest of a block, whose sum is wrong then, so that it is not stored.
+        for _ in 0..(SECTOR + 8) / 8 {
+            bus.write(&[0xFF; 8]).await.map_err(Error::Spi)?;
+        }
+        _ = self.stop(bus, || false).await;
+        self.release(bus).await?;
+        self.greet(bus).await
+    }
+
+    async fn greet<B: SpiBus>(&mut self, bus: &mut B) -> Result<(), Error<B::Error>> {
         // At least 74 clocks without being selected.
         bus.write(&[0xFF; 10]).await.map_err(Error::Spi)?;
         let mut answer = Err(Error::Missing);
@@ -118,7 +148,11 @@ impl<C: OutputPin> Card<C> {
     /// and [`Card::describe`] want to know. At [`START_KHZ`]. Others may use the bus between all steps.
     pub async fn begin<B: SpiBus>(&mut self, bus: &mut B) -> Result<bool, Error<B::Error>> {
         self.info = None;
-        self.quiet(bus).await?;
+        if self.open.take().is_some() {
+            self.quiet(bus).await?;
+        } else {
+            self.greet(bus).await?;
+        }
         // 2.7 to 3.6 V, and a pattern that must come back. Cards from before version 2 do not know the command.
         let mut echo = [0; 4];
         let modern = self.command(bus, SEND_IF_COND, 0x1AA, &mut echo).await? == IDLE;
@@ -186,6 +220,151 @@ impl<C: OutputPin> Card<C> {
         self.data(bus, READ_SECTOR, at, out, late).await
     }
 
+    /// Reads sectors one after another, until all are there or `enough` says that others want the bus. How many there
+    /// are now: at least one. 0.2 ms for each at [`READ_KHZ`], and before the first one what [`Card::read`] says.
+    pub async fn read_many<B: SpiBus>(
+        &mut self,
+        bus: &mut B,
+        first: u32,
+        out: &mut [[u8; SECTOR]],
+        late: impl Fn() -> bool,
+        enough: impl Fn() -> bool,
+    ) -> Result<usize, Error<B::Error>> {
+        let at = self.info.ok_or(Error::Missing)?.place(first);
+        self.is_closed(READ_SECTORS)?;
+        // The select line has to stay low until the end (*SD* 7.1).
+        let _ = self.select.set_low();
+        let mut result = self.exchange(bus, READ_SECTORS, at, &mut []).await;
+        if let Ok(answer) = result {
+            result = Err(Error::Refused(READ_SECTORS, answer));
+            if answer == 0 {
+                let (mut n, mut ahead) = (0, Ahead::default());
+                let mut good = Ok(());
+                while good.is_ok() && n < out.len() && (n == 0 || !enough()) {
+                    // The caller's memory may be slow; this one the hardware reaches by itself.
+                    let mut one = [0; SECTOR];
+                    good = ahead.block(bus, READ_SECTORS, &mut one, &late).await;
+                    if good.is_ok() {
+                        out[n] = one;
+                        n += 1;
+                    }
+                }
+                let stopped = self.stop(bus, &late).await;
+                self.release(bus).await?;
+                return good.and(stopped).map(|()| n);
+            }
+        }
+        self.release(bus).await?;
+        result.map(usize::from)
+    }
+
+    /// Ends a transfer of several sectors, when the card sends, or when it did not like what it got.
+    async fn stop<B: SpiBus>(&mut self, bus: &mut B, late: impl Fn() -> bool) -> Result<(), Error<B::Error>> {
+        self.open = None;
+        bus.write(&[0xFF]).await.map_err(Error::Spi)?;
+        bus.write(&frame(STOP, 0)).await.map_err(Error::Spi)?;
+        // The first byte is still of the block that was on its way (*SD* 7.5.1.3).
+        get(bus, &mut [0]).await?;
+        self.answer(bus, &mut []).await?;
+        for _ in 0..WAIT_BYTES {
+            let mut line = [0];
+            get(bus, &mut line).await?;
+            if line[0] == 0xFF {
+                return Ok(());
+            }
+            if late() {
+                break;
+            }
+        }
+        Err(Error::Timeout)
+    }
+
+    /// Sends the sectors of `data` that belong to `first` and after it, from number `sent` on, until all are sent,
+    /// `enough` says that others want the bus, or the card needs time to store. Then others may use the bus. How many
+    /// are sent now; call it again with that, and after the last one [`Card::finish`] and [`Card::stored`].
+    ///
+    /// After an error, or to give up, wait for [`Card::stored`], whatever it says, and begin anew. After
+    /// [`Error::Damaged`] a sector was spoiled on its way and not stored; those before it may be stored.
+    pub async fn write_many<B: SpiBus>(
+        &mut self,
+        bus: &mut B,
+        first: u32,
+        data: &[[u8; SECTOR]],
+        sent: usize,
+        enough: impl Fn() -> bool,
+    ) -> Result<usize, Error<B::Error>> {
+        let info = self.info.ok_or(Error::Missing)?;
+        // A wrong place would hit what belongs to something else.
+        let count = data.len() as u32;
+        if !info.writable || count == 0 || first.checked_add(count).is_none_or(|end| end > info.sectors) {
+            return Err(Error::Refused(WRITE_SECTORS, 0));
+        }
+        if self.open.is_none() && sent == 0 {
+            // It is a help for the card, and one that does not know it writes as well.
+            self.command(bus, APP, 0, &mut []).await?;
+            self.command(bus, WILL_WRITE, count, &mut []).await?;
+        } else if self.open != Some(first + sent as u32) {
+            // What is open belongs to another call, and this would get into its place.
+            return Err(Error::Refused(WRITE_SECTORS, 0));
+        }
+        let _ = self.select.set_low();
+        let result = self.send_many(bus, info, first, data, sent, enough).await;
+        self.release(bus).await?;
+        result
+    }
+
+    async fn send_many<B: SpiBus>(
+        &mut self,
+        bus: &mut B,
+        info: Info,
+        first: u32,
+        data: &[[u8; SECTOR]],
+        mut sent: usize,
+        enough: impl Fn() -> bool,
+    ) -> Result<usize, Error<B::Error>> {
+        if self.open.is_none() {
+            match self.exchange(bus, WRITE_SECTORS, info.place(first), &mut []).await? {
+                0 => self.open = Some(first),
+                answer => return Err(Error::Refused(WRITE_SECTORS, answer)),
+            }
+        }
+        while let Some(next) = data.get(sent) {
+            if !idle(bus).await? {
+                break;
+            }
+            // As above.
+            let one = *next;
+            if let Err(e) = self.send(bus, ONE_OF_MANY, WRITE_SECTORS, &one).await {
+                // The caller waits until it is done, and hears of the first error.
+                _ = self.stop(bus, || true).await;
+                return Err(e);
+            }
+            sent += 1;
+            self.open = Some(first + sent as u32);
+            if enough() {
+                break;
+            }
+        }
+        Ok(sent)
+    }
+
+    /// Says that no more sectors come. False if the card is busy: ask again, for [`STORE_MS`] and some more. Then
+    /// [`Card::stored`] says when all are stored.
+    pub async fn finish<B: SpiBus>(&mut self, bus: &mut B) -> Result<bool, Error<B::Error>> {
+        if self.open.is_none() {
+            return Ok(true);
+        }
+        let _ = self.select.set_low();
+        let mut result = idle(bus).await;
+        if matches!(result, Ok(true)) {
+            self.open = None;
+            // The card needs a byte before it says that it is busy (*SD* 7.5.2.2).
+            result = bus.write(&[NO_MORE, 0xFF]).await.map(|()| true).map_err(Error::Spi);
+        }
+        self.release(bus).await?;
+        result
+    }
+
     /// Sends one sector to the card: 0.3 ms. It is not stored before [`Card::stored`] says so, and until then the card
     /// understands nothing else. The bus may be used for others in between.
     ///
@@ -202,8 +381,13 @@ impl<C: OutputPin> Card<C> {
         if !info.writable || sector >= info.sectors {
             return Err(Error::Refused(WRITE_SECTOR, 0));
         }
+        self.is_closed(WRITE_SECTOR)?;
         let _ = self.select.set_low();
-        let result = self.send(bus, info.place(sector), data).await;
+        let result = match self.exchange(bus, WRITE_SECTOR, info.place(sector), &mut []).await {
+            Ok(0) => self.send(bus, BLOCK, WRITE_SECTOR, data).await,
+            Ok(answer) => Err(Error::Refused(WRITE_SECTOR, answer)),
+            Err(e) => Err(e),
+        };
         self.release(bus).await?;
         result
     }
@@ -213,11 +397,20 @@ impl<C: OutputPin> Card<C> {
     pub async fn stored<B: SpiBus>(&mut self, bus: &mut B) -> Result<bool, Error<B::Error>> {
         let _ = self.select.set_low();
         let mut line = [0; 2];
-        let result = get(bus, &mut line).await;
+        let mut result = get(bus, &mut line).await;
+        // It holds the line low as long as it works.
+        let is_idle = line[1] == 0xFF;
+        let was_open = is_idle && self.open.is_some();
+        if was_open {
+            // Given up in the middle. What it does with this is asked the next time.
+            result = match self.stop(bus, || true).await {
+                Err(Error::Timeout) => Ok(()),
+                other => other,
+            };
+        }
         self.release(bus).await?;
         result?;
-        // It holds the line low as long as it works.
-        if line[1] != 0xFF {
+        if !is_idle || was_open {
             return Ok(false);
         }
         let mut more = [0];
@@ -227,13 +420,15 @@ impl<C: OutputPin> Card<C> {
         }
     }
 
-    async fn send<B: SpiBus>(&mut self, bus: &mut B, at: u32, data: &[u8; SECTOR]) -> Result<(), Error<B::Error>> {
-        match self.exchange(bus, WRITE_SECTOR, at, &mut []).await? {
-            0 => {}
-            answer => return Err(Error::Refused(WRITE_SECTOR, answer)),
-        }
+    async fn send<B: SpiBus>(
+        &mut self,
+        bus: &mut B,
+        sign: u8,
+        command: u8,
+        data: &[u8; SECTOR],
+    ) -> Result<(), Error<B::Error>> {
         // A byte to breathe, and the sign that the data begins (*SD* 7.3.3.2 and 7.5.2).
-        bus.write(&[0xFF, 0xFE]).await.map_err(Error::Spi)?;
+        bus.write(&[0xFF, sign]).await.map_err(Error::Spi)?;
         bus.write(data).await.map_err(Error::Spi)?;
         bus.write(&crc16(data).to_be_bytes()).await.map_err(Error::Spi)?;
         let mut answer = [0xFF];
@@ -247,7 +442,7 @@ impl<C: OutputPin> Card<C> {
         match answer[0] & 0x1F {
             0b0_0101 => Ok(()),
             0b0_1011 => Err(Error::Damaged),
-            _ => Err(Error::Refused(WRITE_SECTOR, answer[0])),
+            _ => Err(Error::Refused(command, answer[0])),
         }
     }
 
@@ -302,26 +497,11 @@ impl<C: OutputPin> Card<C> {
         out: &mut [u8],
         late: impl Fn() -> bool,
     ) -> Result<(), Error<B::Error>> {
+        self.is_closed(command)?;
         match self.exchange(bus, command, argument, &mut []).await? {
-            0 => {}
-            answer => return Err(Error::Refused(command, answer)),
+            0 => Ahead::default().block(bus, command, out, &late).await,
+            answer => Err(Error::Refused(command, answer)),
         }
-        let mut first = [0xFF; 1];
-        for _ in 0..WAIT_BYTES {
-            get(bus, &mut first).await?;
-            match first[0] {
-                0xFF if late() => break,
-                0xFF => {}
-                0xFE => {
-                    get(bus, out).await?;
-                    let mut sum = [0; 2];
-                    get(bus, &mut sum).await?;
-                    return if u16::from_be_bytes(sum) == crc16(out) { Ok(()) } else { Err(Error::Damaged) };
-                }
-                error => return Err(Error::Refused(command, error)),
-            }
-        }
-        Err(Error::Timeout)
     }
 
     async fn exchange<B: SpiBus>(
@@ -331,10 +511,12 @@ impl<C: OutputPin> Card<C> {
         argument: u32,
         rest: &mut [u8],
     ) -> Result<u8, Error<B::Error>> {
-        let mut frame = [0xFF, 0x40 | command, 0, 0, 0, 0, 0];
-        frame[2..6].copy_from_slice(&argument.to_be_bytes());
-        frame[6] = crc7(&frame[1..6]) << 1 | 1;
-        bus.write(&frame).await.map_err(Error::Spi)?;
+        bus.write(&[0xFF]).await.map_err(Error::Spi)?;
+        bus.write(&frame(command, argument)).await.map_err(Error::Spi)?;
+        self.answer(bus, rest).await
+    }
+
+    async fn answer<B: SpiBus>(&mut self, bus: &mut B, rest: &mut [u8]) -> Result<u8, Error<B::Error>> {
         // The answer comes within 8 bytes (*SD* 7.5.4.1); its top bit is 0.
         let mut answer = [0xFF];
         for _ in 0..9 {
@@ -349,12 +531,85 @@ impl<C: OutputPin> Card<C> {
         Err(Error::Missing)
     }
 
+    /// In an open transfer the bytes of `command` would be taken for data.
+    fn is_closed<E>(&self, command: u8) -> Result<(), Error<E>> {
+        if self.open.is_none() { Ok(()) } else { Err(Error::Refused(command, 0)) }
+    }
+
     /// The card lets go of the data line only with the clock (*SD* 7.5.1.1).
     async fn release<B: SpiBus>(&mut self, bus: &mut B) -> Result<(), Error<B::Error>> {
         bus.flush().await.map_err(Error::Spi)?;
         let _ = self.select.set_high();
         bus.write(&[0xFF]).await.map_err(Error::Spi)?;
         bus.flush().await.map_err(Error::Spi)
+    }
+}
+
+/// The bytes of a command.
+fn frame(command: u8, argument: u32) -> [u8; 6] {
+    let mut frame = [0x40 | command, 0, 0, 0, 0, 0];
+    frame[1..5].copy_from_slice(&argument.to_be_bytes());
+    frame[5] = crc7(&frame[..5]) << 1 | 1;
+    frame
+}
+
+/// Whether the card lets the line go: it holds it low as long as it works.
+async fn idle<B: SpiBus>(bus: &mut B) -> Result<bool, Error<B::Error>> {
+    for _ in 0..PATIENCE {
+        let mut line = [0; 8];
+        get(bus, &mut line).await?;
+        if line[7] == 0xFF {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Bytes that were read before anybody knew what they are: one by one they would take ten times as long.
+#[derive(Default)]
+struct Ahead {
+    bytes: [u8; 8],
+    /// So many at the end were not used yet.
+    left: usize,
+}
+
+impl Ahead {
+    async fn next<B: SpiBus>(&mut self, bus: &mut B) -> Result<u8, Error<B::Error>> {
+        if self.left == 0 {
+            get(bus, &mut self.bytes).await?;
+            self.left = self.bytes.len();
+        }
+        self.left -= 1;
+        Ok(self.bytes[self.bytes.len() - 1 - self.left])
+    }
+
+    /// Waits for a block, which answers `command`, and reads it.
+    async fn block<B: SpiBus>(
+        &mut self,
+        bus: &mut B,
+        command: u8,
+        out: &mut [u8],
+        late: &impl Fn() -> bool,
+    ) -> Result<(), Error<B::Error>> {
+        for _ in 0..WAIT_BYTES {
+            match self.next(bus).await? {
+                0xFF if self.left == 0 && late() => break,
+                0xFF => {}
+                BLOCK => {
+                    let n = self.left.min(out.len());
+                    for to in &mut out[..n] {
+                        *to = self.next(bus).await?;
+                    }
+                    if n < out.len() {
+                        get(bus, &mut out[n..]).await?;
+                    }
+                    let sum = [self.next(bus).await?, self.next(bus).await?];
+                    return if u16::from_be_bytes(sum) == crc16(out) { Ok(()) } else { Err(Error::Damaged) };
+                }
+                error => return Err(Error::Refused(command, error)),
+            }
+        }
+        Err(Error::Timeout)
     }
 }
 

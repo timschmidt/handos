@@ -42,6 +42,16 @@ struct State {
     deaf: bool,
     /// So many blocks are spoiled on their way, counted down.
     noise: u32,
+    /// Blocks follow from here until it is told to stop.
+    reads_on: Option<u32>,
+    /// The same for blocks that it gets, and how many were announced.
+    writes_on: Option<u32>,
+    announced: u32,
+    /// It does not know how to do several at once.
+    single: bool,
+    /// While it was selected: so many sectors, and the most of all times.
+    held: u32,
+    held_most: u32,
 }
 
 #[derive(Clone, Default)]
@@ -124,6 +134,29 @@ impl State {
                 id[15] = self.name;
                 self.block(&id);
             }
+            12 => {
+                let was_busy = self.reads_on.take().is_some() || self.writes_on.take().is_some();
+                if !was_busy {
+                    self.answer.push_back(4);
+                    return;
+                }
+                // A byte of what was on its way, which looks like an answer; then the answer; then it is busy.
+                self.answer.clear();
+                self.answer.extend([0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF]);
+            }
+            18 | 25 if self.single => self.answer.push_back(4),
+            18 => {
+                self.answer.push_back(0);
+                self.reads_on = Some(self.number(argument));
+            }
+            23 if app => {
+                self.answer.push_back(0);
+                self.announced = argument;
+            }
+            25 => {
+                self.answer.push_back(0);
+                self.writes_on = Some(self.number(argument));
+            }
             13 => {
                 let error = core::mem::take(&mut self.error);
                 self.answer.extend([0, error]);
@@ -161,7 +194,8 @@ impl State {
             self.block = Some((at, data));
             return;
         }
-        assert!(!data.is_empty() || sent == 0xFE, "{sent:x}");
+        let sign = if self.writes_on.is_some() { 0xFC } else { 0xFE };
+        assert!(!data.is_empty() || sent == sign, "{sent:x}");
         data.push(sent);
         if data.len() < 1 + SECTOR + 2 {
             self.block = Some((at, data));
@@ -178,11 +212,15 @@ impl State {
         }
         self.answer.push_back(0xE5);
         self.busy = self.takes;
+        self.held += 1;
+        self.held_most = self.held_most.max(self.held);
         if self.worn {
             self.error = 0x04;
         } else {
-            self.sectors.insert(self.number(at), data[1..=SECTOR].try_into().unwrap());
+            let n = self.writes_on.unwrap_or_else(|| self.number(at));
+            self.sectors.insert(n, data[1..=SECTOR].try_into().unwrap());
         }
+        self.writes_on = self.writes_on.map(|n| n + 1);
     }
 
     fn byte(&mut self, sent: u8) -> u8 {
@@ -194,6 +232,46 @@ impl State {
         if busy {
             assert!(self.deaf || sent == 0xFF, "it understands nothing now");
             return 0;
+        }
+        if self.reads_on.is_some() {
+            // It listens while it sends.
+            if !self.frame.is_empty() || sent & 0xC0 == 0x40 {
+                self.frame.push(sent);
+                if self.frame.len() == 6 {
+                    self.obey();
+                    return 0xFF;
+                }
+            }
+            if self.answer.is_empty()
+                && let Some(n) = self.reads_on
+            {
+                let mut data = self.sectors.get(&n).copied().unwrap_or_else(|| content(n));
+                let sum = crc16(&data).to_be_bytes();
+                if self.noise > 0 {
+                    self.noise -= 1;
+                    data[99] ^= 1;
+                }
+                self.answer.extend(std::iter::repeat_n(0xFF, 3 + n as usize % 11));
+                self.answer.push_back(0xFE);
+                self.answer.extend(data);
+                self.answer.extend(sum);
+                self.reads_on = Some(n + 1);
+                self.held += 1;
+                self.held_most = self.held_most.max(self.held);
+            }
+            return self.answer.pop_front().unwrap();
+        }
+        if self.writes_on.is_some() && self.block.is_none() && self.answer.is_empty() && self.frame.is_empty() {
+            match sent {
+                0xFC => self.block = Some((0, vec![])),
+                0xFD => {
+                    (self.writes_on, self.busy) = (None, self.takes);
+                    return 0xFF;
+                }
+                0xFF => return 0xFF,
+                // Only one command is allowed now.
+                other => assert_eq!(other, 0x4C),
+            }
         }
         if self.block.is_some() && self.answer.is_empty() {
             self.arrives(sent);
@@ -250,7 +328,9 @@ impl embedded_hal::digital::OutputPin for Select {
     }
     fn set_high(&mut self) -> Result<(), Infallible> {
         let mut s = self.0.0.borrow_mut();
-        s.selected = false;
+        // *SD* 7.1: never within a transfer, but for a card that is storing.
+        assert!(s.reads_on.is_none() && s.block.as_ref().is_none_or(|b| b.1.is_empty()), "let go too early");
+        (s.selected, s.held) = (false, 0);
         s.answer.clear();
         s.frame.clear();
         s.block = None;
@@ -409,6 +489,7 @@ fn a_busy_card_takes_nothing_for_an_answer() {
 fn swap(bus: &Sim, name: u8) {
     let mut s = bus.0.borrow_mut();
     (s.spi_mode, s.awake, s.name, s.checks) = (false, false, name, false);
+    (s.reads_on, s.writes_on, s.busy) = (None, None, 0);
 }
 
 /// A card that was away, if only for a moment, and another one in its place: neither may get what belongs to the files
@@ -450,6 +531,163 @@ fn the_name_is_not_printed() {
     let (_, card) = ready(State { name: 0x77, ..State::default() });
     let said = format!("{:?}", card.info().unwrap());
     assert!(said.contains("id: Id }") && !said.contains("90"), "{said}");
+}
+
+/// Reads as the firmware does: `most` sectors, then others have the bus.
+fn read_all(
+    bus: &mut Sim,
+    card: &mut Card<Select>,
+    first: u32,
+    n: usize,
+    most: u32,
+) -> Result<Vec<[u8; 512]>, Error<Infallible>> {
+    let mut out = vec![[0; SECTOR]; n];
+    let mut done = 0;
+    while done < n {
+        let state = bus.0.clone();
+        let enough = || state.borrow().held > most;
+        let got = wait(card.read_many(bus, first + done as u32, &mut out[done..], || false, enough))?;
+        assert!(got > 0);
+        done += got;
+        wait(bus.write(&[0x52, 0, 0, 0, 0, 0x55])).unwrap();
+    }
+    Ok(out)
+}
+
+/// Writes as the firmware does, and waits also after an error.
+fn write_all(
+    bus: &mut Sim,
+    card: &mut Card<Select>,
+    first: u32,
+    data: &[[u8; SECTOR]],
+    most: u32,
+) -> Result<(), Error<Infallible>> {
+    let (mut sent, mut rounds) = (0, 0);
+    let result = loop {
+        rounds += 1;
+        assert!(rounds < 10_000);
+        let state = bus.0.clone();
+        if sent < data.len() {
+            match wait(card.write_many(bus, first, data, sent, || state.borrow().held >= most)) {
+                Ok(n) => sent = n,
+                Err(e) => break Err(e),
+            }
+        } else if wait(card.finish(bus))? {
+            break Ok(());
+        }
+        // Others use the bus meanwhile.
+        wait(bus.write(&[0x59, 0, 0, 0, 0, 0x55])).unwrap();
+    };
+    while !wait(card.stored(bus))? {}
+    result
+}
+
+#[test]
+fn several_sectors_go_in_one_transfer() {
+    for (by_sector, takes, n, most) in
+        [(true, 0, 1, 1), (true, 0, 16, 5), (false, 3, 16, 5), (true, 2000, 9, 100), (false, 300, 40, 1)]
+    {
+        let (mut bus, mut card) = ready(State { by_sector, takes, ..State::default() });
+        let data: Vec<[u8; SECTOR]> = (0..n).map(|k| core::array::from_fn(|i| (i * 13 + k * 7 + 1) as u8)).collect();
+        write_all(&mut bus, &mut card, 1000, &data, most).unwrap();
+        assert_eq!((bus.0.borrow().sectors.len(), bus.0.borrow().announced as usize), (n, n));
+        bus.0.borrow_mut().held_most = 0;
+        let back = read_all(&mut bus, &mut card, 999, n + 2, most).unwrap();
+        assert!(back[0] == content(999) && back[n + 1] == content(1000 + n as u32) && back[1..=n] == data);
+        // The card is one block ahead when it is told to stop.
+        assert!(bus.0.borrow().held_most <= most + 2);
+        // And it obeys as before.
+        assert_eq!(wait(card.is_same(&mut bus, || false)), Ok(true));
+        put(&mut bus, &mut card, 5, &data[0]).unwrap();
+    }
+}
+
+/// What was spoiled on its way ends the transfer, and the next one is whole. Nothing wrong is ever stored.
+#[test]
+fn a_transfer_with_a_spoiled_block_can_be_repeated() {
+    let (mut bus, mut card) = ready(State { by_sector: true, takes: 40, ..State::default() });
+    let data = [[1; SECTOR], [2; SECTOR], [3; SECTOR], [4; SECTOR]];
+    write_all(&mut bus, &mut card, 50, &data[..2], 9).unwrap();
+    bus.0.borrow_mut().noise = 1;
+    assert_eq!(write_all(&mut bus, &mut card, 52, &data, 9), Err(Error::Damaged));
+    assert_eq!(bus.0.borrow().sectors.len(), 2);
+    write_all(&mut bus, &mut card, 52, &data, 9).unwrap();
+    bus.0.borrow_mut().noise = 1;
+    assert_eq!(read_all(&mut bus, &mut card, 52, 4, 9), Err(Error::Damaged));
+    assert!(read_all(&mut bus, &mut card, 52, 4, 9).unwrap() == data);
+}
+
+#[test]
+fn a_transfer_ends_for_every_reason() {
+    // One that cannot do it says so, and does one after the other.
+    let (mut bus, mut card) = ready(State { by_sector: true, single: true, ..State::default() });
+    assert_eq!(write_all(&mut bus, &mut card, 5, &[[1; SECTOR]; 3], 9), Err(Error::Refused(25, 4)));
+    assert_eq!(read_all(&mut bus, &mut card, 5, 3, 9), Err(Error::Refused(18, 4)));
+    put(&mut bus, &mut card, 5, &[1; SECTOR]).unwrap();
+    // It cannot store.
+    let (mut bus, mut card) = ready(State { by_sector: true, worn: true, takes: 9, ..State::default() });
+    assert_eq!(write_all(&mut bus, &mut card, 5, &[[1; SECTOR]; 3], 9), Err(Error::Refused(13, 4)));
+    // Over its end, or locked: not one of them.
+    let (mut bus, mut card) = ready(State::default());
+    assert!(write_all(&mut bus, &mut card, (4 << 20) - 2, &[[1; SECTOR]; 3], 9).is_err());
+    write_all(&mut bus, &mut card, (4 << 20) - 3, &[[1; SECTOR]; 3], 9).unwrap();
+    let (mut bus, mut card) = ready(State { locked: true, ..State::default() });
+    assert!(write_all(&mut bus, &mut card, 5, &[[1; SECTOR]; 3], 9).is_err());
+    assert!(bus.0.borrow().sectors.is_empty());
+    // Pulled out in the middle, and another one put in.
+    let (mut bus, mut card) = ready(State { by_sector: true, ..State::default() });
+    assert_eq!(wait(card.write_many(&mut bus, 5, &[[1; SECTOR]; 3], 0, || true)), Ok(1));
+    swap(&bus, 1);
+    let next = wait(card.write_many(&mut bus, 5, &[[1; SECTOR]; 3], 1, || true));
+    assert!(next.is_err(), "{next:?}");
+    assert_eq!(wait(card.is_same(&mut bus, || false)), Ok(false));
+    assert_eq!(bus.0.borrow().sectors.len(), 1);
+}
+
+/// Whoever loses patience with a busy card must not continue the old transfer with other sectors: they would get into
+/// the wrong place.
+#[test]
+fn what_was_given_up_is_not_continued() {
+    let (mut bus, mut card) = ready(State { by_sector: true, takes: 5000, ..State::default() });
+    let (old, new) = ([[1; SECTOR]; 4], [[2; SECTOR]; 4]);
+    assert_eq!(wait(card.write_many(&mut bus, 100, &old, 0, || true)), Ok(1));
+    for (first, sent) in [(200, 0), (100, 0), (100, 2), (200, 1)] {
+        assert!(wait(card.write_many(&mut bus, first, &new, sent, || true)).is_err());
+    }
+    assert!(wait(card.write(&mut bus, 200, &new[0])).is_err());
+    assert!(wait(card.read(&mut bus, 200, &mut [0; SECTOR], || false)).is_err());
+    assert!(wait(card.read_many(&mut bus, 200, &mut [[0; SECTOR]], || false, || false)).is_err());
+    let mut rounds = 0;
+    while !wait(card.stored(&mut bus)).unwrap() {
+        rounds += 1;
+    }
+    assert!(rounds > 1);
+    write_all(&mut bus, &mut card, 200, &new, 9).unwrap();
+    let state = bus.0.borrow();
+    assert!(state.sectors.len() == 5 && state.sectors[&100] == old[0]);
+    assert!((200..204).all(|n| state.sectors[&n] == new[0]));
+}
+
+/// The processor starts anew in the middle of a transfer, and the card had power all the time.
+#[test]
+fn a_card_in_the_middle_of_something_is_found() {
+    for (reads_on, writes_on, half) in
+        [(Some(7), None, None), (None, Some(7), None), (None, Some(7), Some(200)), (None, None, Some(200))]
+    {
+        let (mut bus, _) = ready(State { by_sector: true, ..State::default() });
+        {
+            let mut s = bus.0.borrow_mut();
+            (s.reads_on, s.writes_on) = (reads_on, writes_on);
+            s.block = half.map(|n| (7, vec![0x11; n]));
+        }
+        let mut card = Card::new(Select(bus.clone()));
+        wait(card.quiet(&mut bus)).unwrap();
+        start(&mut bus, &mut card).unwrap();
+        assert!(bus.0.borrow().sectors.is_empty());
+        let mut data = [0; SECTOR];
+        wait(card.read(&mut bus, 9, &mut data, || false)).unwrap();
+        assert!(data == content(9));
+    }
 }
 
 /// The file system above the driver: what it wrote is there after a new start, and blocks that are spoiled on their way

@@ -34,12 +34,21 @@ use hand_update::Ask;
 
 type Spi = esp_hal::spi::Error;
 
-/// The card and the bus it hangs on, which it holds for one sector at a time,
-/// 0.5 ms, so that the display never waits long.
+/// The card and the bus it hangs on, which it holds for 2 ms at most as long as
+/// the card answers in time, so that the display never waits long.
 pub struct Reader {
     bus: &'static spi::Bus,
     card: Card<Output<'static>>,
+    /// This card does not like several sectors in one transfer.
+    single: bool,
 }
+
+/// After so long nothing more begins on the bus: one more sector takes 0.25 ms.
+const HOLD: Duration = Duration::from_micros(1500);
+/// Twice what a card may take to find a sector.
+const LATE: Duration = Duration::from_millis(200);
+/// How often to ask whether something is stored.
+const ASK: Duration = Duration::from_micros(200);
 
 impl Reader {
     /// Call it before the display uses the bus.
@@ -49,12 +58,13 @@ impl Reader {
         let _ = b.apply_config(&spi::config(START_KHZ));
         let _ = card.quiet(b).await;
         let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
-        Self { bus, card }
+        Self { bus, card, single: false }
     }
 
     /// Without a card this takes the bus for 2 ms; with one it is free most of
     /// the time.
     async fn start(&mut self) -> Result<Info, Error<Spi>> {
+        self.single = false;
         let modern = {
             let b = &mut *self.bus.lock().await;
             let _ = b.apply_config(&spi::config(START_KHZ));
@@ -70,7 +80,7 @@ impl Reader {
                 let result = match self.card.ready(b, modern).await {
                     Ok(false) => None,
                     Ok(true) => {
-                        let _ = b.apply_config(&spi::config(READ_KHZ));
+                        let _ = b.apply_config(&spi::config_for_card(READ_KHZ));
                         Some(self.card.describe(b, modern).await)
                     }
                     Err(e) => Some(Err(e)),
@@ -92,9 +102,9 @@ impl Reader {
     async fn is_same(&mut self) -> bool {
         for _ in 0..TRIES {
             let b = &mut *self.bus.lock().await;
-            let _ = b.apply_config(&spi::config(READ_KHZ));
+            let _ = b.apply_config(&spi::config_for_card(READ_KHZ));
             let start = Instant::now();
-            let result = self.card.is_same(b, || start.elapsed() > Duration::from_millis(200)).await;
+            let result = self.card.is_same(b, || start.elapsed() > LATE).await;
             let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
             match result {
                 Ok(same) => return same,
@@ -106,31 +116,103 @@ impl Reader {
         false
     }
 
-    async fn read(&mut self, sector: u32, out: &mut Sector) -> Result<(), Error<Spi>> {
-        let b = &mut *self.bus.lock().await;
-        let _ = b.apply_config(&spi::config(READ_KHZ));
-        let start = Instant::now();
-        // Twice what a card may take. The display waits for the bus.
-        let result = self.card.read(b, sector, out, || start.elapsed() > Duration::from_millis(200)).await;
-        let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
-        result
-    }
-
-    async fn write(&mut self, sector: u32, data: &Sector) -> Result<(), Error<Spi>> {
-        let mut result = Err(Error::Missing);
-        for _ in 0..TRIES {
-            result = self.send(sector, data).await;
-            // It was spoiled on its way, and the card has not stored it.
-            if result != Err(Error::Damaged) {
-                break;
+    async fn read(&mut self, first: u32, out: &mut [Sector]) -> Result<(), Error<Spi>> {
+        let (mut done, mut tries) = (0, 0);
+        while done < out.len() {
+            let result = {
+                let b = &mut *self.bus.lock().await;
+                let _ = b.apply_config(&spi::config_for_card(READ_KHZ));
+                let start = Instant::now();
+                let late = || start.elapsed() > LATE;
+                let (at, rest) = (first + done as u32, &mut out[done..]);
+                let result = if self.single {
+                    self.card.read(b, at, &mut rest[0], late).await.map(|()| 1)
+                } else {
+                    self.card.read_many(b, at, rest, late, || start.elapsed() > HOLD).await
+                };
+                let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
+                result
+            };
+            match result {
+                Ok(n) => (done, tries) = (done + n, 0),
+                Err(e) => self.may_go_on(e, &mut tries)?,
             }
         }
-        result?;
+        Ok(())
+    }
+
+    /// After this error the same is tried again, or it is passed on.
+    fn may_go_on(&mut self, e: Error<Spi>, tries: &mut u32) -> Result<(), Error<Spi>> {
+        *tries += 1;
+        match e {
+            Error::Missing => Err(e),
+            // It was spoiled on its way.
+            Error::Damaged if *tries < TRIES => Ok(()),
+            Error::Refused(..) | Error::Damaged if !self.single => {
+                println!("hand_card {e:?}: from now on sector by sector");
+                (self.single, *tries) = (true, 0);
+                Ok(())
+            }
+            _ => Err(e),
+        }
+    }
+
+    async fn write(&mut self, first: u32, data: &[Sector]) -> Result<(), Error<Spi>> {
+        let (mut done, mut tries) = (0, 0);
+        while done < data.len() {
+            let n = if self.single { 1 } else { data.len() };
+            let sent = self.send(first + done as u32, &data[done..done + n]).await;
+            // Also after an error the card may be busy, and what it says then
+            // is about sectors before.
+            let stored = self.stored().await;
+            match sent.and(stored) {
+                Ok(()) => (done, tries) = (done + n, 0),
+                // A transfer counts only as a whole, so all of it goes again.
+                Err(e) => self.may_go_on(e, &mut tries)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Sends sectors; they are not stored before [`Reader::stored`].
+    async fn send(&mut self, first: u32, data: &[Sector]) -> Result<(), Error<Spi>> {
+        let mut sent = 0;
+        // Since the card took something.
+        let mut start = Instant::now();
+        loop {
+            let (more, is_over) = {
+                let b = &mut *self.bus.lock().await;
+                let _ = b.apply_config(&spi::config_for_card(READ_KHZ));
+                let hold = Instant::now();
+                let result = if self.single {
+                    self.card.write(b, first, &data[0]).await.map(|()| (1, true))
+                } else if sent < data.len() {
+                    self.card.write_many(b, first, data, sent, || hold.elapsed() > HOLD).await.map(|n| (n, false))
+                } else {
+                    self.card.finish(b).await.map(|done| (sent, done))
+                };
+                let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
+                result?
+            };
+            if is_over {
+                return Ok(());
+            }
+            if more > sent {
+                (sent, start) = (more, Instant::now());
+            } else {
+                // Meanwhile the display has the bus.
+                patience(start).await?;
+            }
+        }
+    }
+
+    /// Waits until the card has stored what it got.
+    async fn stored(&mut self) -> Result<(), Error<Spi>> {
         let start = Instant::now();
         loop {
             let stored = {
                 let b = &mut *self.bus.lock().await;
-                let _ = b.apply_config(&spi::config(READ_KHZ));
+                let _ = b.apply_config(&spi::config_for_card(READ_KHZ));
                 let stored = self.card.stored(b).await;
                 let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
                 stored?
@@ -138,21 +220,19 @@ impl Reader {
             if stored {
                 return Ok(());
             }
-            // Twice what a card may take. Meanwhile the display has the bus.
-            if start.elapsed() > Duration::from_millis(2 * STORE_MS as u64) {
-                return Err(Error::Timeout);
-            }
-            Timer::after_micros(500).await;
+            patience(start).await?;
         }
     }
+}
 
-    async fn send(&mut self, sector: u32, data: &Sector) -> Result<(), Error<Spi>> {
-        let b = &mut *self.bus.lock().await;
-        let _ = b.apply_config(&spi::config(READ_KHZ));
-        let result = self.card.write(b, sector, data).await;
-        let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
-        result
+/// Waits a little for a card that has been busy since `start`, but not longer
+/// than twice what it may take.
+async fn patience(start: Instant) -> Result<(), Error<Spi>> {
+    if start.elapsed() > Duration::from_millis(2 * STORE_MS as u64) {
+        return Err(Error::Timeout);
     }
+    Timer::after(ASK).await;
+    Ok(())
 }
 
 /// So often a sector is sent, if it does not arrive whole.
@@ -174,7 +254,7 @@ const REST: Duration = Duration::from_secs(30);
 const TRUSTED: Duration = Duration::from_millis(100);
 
 /// So many sectors are brought or taken in one go.
-const PIECE: usize = 8;
+const PIECE: usize = 16;
 
 /// One wish for sectors, to read or to write them, and its answer. Whoever gives up waiting must not
 /// take an old answer for a new one, so each has a number.
@@ -186,7 +266,8 @@ struct Slip {
     /// The number of the start that it means: see [`Found`].
     card: u32,
     result: Option<Result<(), Failed>>,
-    /// In PSRAM.
+    /// In PSRAM. Whoever fills it, empties it or works with it takes it out
+    /// for so long: nothing may be copied while the lock keeps out interrupts.
     data: Option<&'static mut [Sector; PIECE]>,
 }
 static SLIP: Mutex<Cs, RefCell<Slip>> =
@@ -303,36 +384,20 @@ async fn carry(reader: &mut Reader, card: Option<u32>, look: bool) -> Option<boo
         (s.serial, s.first, s.count, s.write, s.card)
     });
     let is_ours = card == Some(means);
-    let mut result = if is_ours && (!write || !look || reader.is_same().await) { Ok(()) } else { Err(Failed) };
-    for i in 0..if result.is_ok() { count } else { 0 } {
-        let mut sector = [0; SECTOR];
-        let at = first + i as u32;
-        let done = if write {
-            let is_there = SLIP.lock(|s| {
-                let s = s.borrow();
-                let from = s.data.as_ref().filter(|_| s.serial == serial).and_then(|d| d.get(i));
-                from.inspect(|from| sector = **from).is_some()
-            });
-            if !is_there {
-                break;
-            }
-            reader.write(at, &sector).await
+    let mut result = Err(Failed);
+    if is_ours && let Some(data) = SLIP.lock(|s| s.borrow_mut().data.take()) {
+        let part = &mut data[..count];
+        let done = if !write {
+            reader.read(first, part).await
+        } else if look && !reader.is_same().await {
+            Err(Error::Missing)
         } else {
-            reader.read(at, &mut sector).await
+            reader.write(first, part).await
         };
-        if let Err(e) = done {
+        SLIP.lock(|s| s.borrow_mut().data = Some(data));
+        result = done.map_err(|e| {
             println!("hand_error card write={write} {e:?}");
-            result = Err(Failed);
-            break;
-        }
-        if write {
-            continue;
-        }
-        SLIP.lock(|s| {
-            let s = &mut *s.borrow_mut();
-            if let Some(to) = s.data.as_mut().filter(|_| s.serial == serial).and_then(|d| d.get_mut(i)) {
-                *to = sector;
-            }
+            Failed
         });
     }
     SLIP.lock(|s| {
@@ -345,21 +410,34 @@ async fn carry(reader: &mut Reader, card: Option<u32>, look: bool) -> Option<boo
     is_ours.then_some(result.is_ok())
 }
 
+/// Reads this many sectors in pieces and prints how long that takes.
 async fn speed(reader: &mut Reader, sectors: u32) {
     if sectors == 0 {
         return;
     }
-    let (start, mut worst) = (Instant::now(), 0);
-    for s in 0..sectors {
+    let data = SLIP.lock(|s| {
+        let s = &mut *s.borrow_mut();
+        // Whoever has not fetched the last answer must not find these sectors.
+        s.result = s.result.map(|_| Err(Failed));
+        s.data.take()
+    });
+    let Some(data) = data else { return };
+    let (start, mut worst, mut at) = (Instant::now(), 0, 0);
+    while at < sectors {
+        let n = (sectors - at).min(PIECE as u32);
         let one = Instant::now();
-        if let Err(e) = reader.read(s, &mut [0; SECTOR]).await {
-            println!("hand_card sector {s}: {e:?}");
-            return;
+        if let Err(e) = reader.read(at, &mut data[..n as usize]).await {
+            println!("hand_card sector {at}: {e:?}");
+            break;
         }
         worst = worst.max(one.elapsed().as_micros());
+        at += n;
     }
+    SLIP.lock(|s| s.borrow_mut().data = Some(data));
+    BROUGHT.signal(());
     let us = start.elapsed().as_micros().max(1);
-    println!("hand_card read_kB_s={} worst_sector_us={worst}", u64::from(sectors) * 512_000 / us);
+    let single = reader.single;
+    println!("hand_card read_kB_s={} worst_{PIECE}_us={worst} single={single}", u64::from(at) * 512_000 / us);
 }
 
 /// The card could not do it, or may not.
@@ -381,13 +459,22 @@ impl Far {
             println!("hand_error card too slow");
             return Err(Failed);
         }
+        // It is away while the last wish is worked at, which nobody waits for
+        // any more.
+        let to = loop {
+            match SLIP.lock(|s| s.borrow_mut().data.take()) {
+                Some(to) => break to,
+                None => BROUGHT.wait().await,
+            }
+        };
+        if let Some(from) = data {
+            to[..count].copy_from_slice(from);
+        }
         let serial = SLIP.lock(|s| {
             let s = &mut *s.borrow_mut();
             s.serial = s.serial.wrapping_add(1);
             (s.first, s.count, s.write, s.card, s.result) = (first, count, data.is_some(), self.card, None);
-            if let (Some(to), Some(from)) = (&mut s.data, data) {
-                to[..count].copy_from_slice(from);
-            }
+            s.data = Some(to);
             s.serial
         });
         ASKED.signal(());
@@ -403,7 +490,8 @@ impl Far {
 /// A step of the interface ends with an error when it has taken so long: a
 /// slow or dying card must not look like an interface that hangs, for which
 /// the whole device would be started anew ([`crate::dog`]). What has begun
-/// then still takes 8 s at most, a second for each sector of a [`PIECE`].
+/// then still takes some seconds at most: a card that is silent for one gets no
+/// more sectors.
 const STEP: Duration = Duration::from_secs(5);
 /// When the present step ends. Whoever has [`FILES`] sets it.
 static STEP_ENDS: Mutex<Cs, Cell<Instant>> = Mutex::new(Cell::new(Instant::MAX));
@@ -422,12 +510,14 @@ impl BlockDevice for Far {
     async fn read(&mut self, lba: u32, buf: &mut [Sector]) -> Result<(), Failed> {
         for (i, part) in buf.chunks_mut(PIECE).enumerate() {
             self.ask(lba + (i * PIECE) as u32, part.len(), None).await?;
-            // Nobody else asks before we do so again.
-            SLIP.lock(|s| {
-                if let Some(from) = &s.borrow().data {
-                    part.copy_from_slice(&from[..part.len()]);
-                }
+            // Nobody else asks before we do so again, but see `speed`.
+            let from = SLIP.lock(|s| {
+                let s = &mut *s.borrow_mut();
+                s.result.and_then(|r| r.ok()).and_then(|()| s.data.take())
             });
+            let from = from.ok_or(Failed)?;
+            part.copy_from_slice(&from[..part.len()]);
+            SLIP.lock(|s| s.borrow_mut().data = Some(from));
         }
         Ok(())
     }
