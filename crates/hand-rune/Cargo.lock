@@ -272,6 +272,7 @@ dependencies = [
  "hand-reference",
  "hand-rune-abi",
  "hand-ui",
+ "libc",
  "libm",
  "minifb",
  "png",

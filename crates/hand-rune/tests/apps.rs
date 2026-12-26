@@ -171,7 +171,7 @@ fn habits() {
             if day < 3 {
                 s.pass(86_400);
                 // The page is about the new day at once.
-                assert!(s.until_within(3000, |s| s.text().contains("= Habits 0/3")), "{}", s.text());
+                assert!(s.until_worked(3000, |s| s.text().contains("= Habits 0/3")), "{}", s.text());
             }
         }
         // The first day was a Thursday.

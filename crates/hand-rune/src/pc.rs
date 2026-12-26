@@ -16,7 +16,7 @@ use std::format;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::string::String;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::vec;
@@ -47,6 +47,10 @@ impl Bell {
 struct Wire {
     words: Vec<AtomicU32>,
     start: Instant,
+    /// What [`Port::worked`] said last.
+    worked: AtomicU64,
+    /// How often Rune had nothing to do and began to wait.
+    rests: AtomicU32,
     /// The time that programs see.
     clock: AtomicI64,
     /// It is the time at `start` and runs on; otherwise it stands still.
@@ -63,6 +67,8 @@ impl Wire {
         Self {
             words: (0..words(RING_WORDS)).map(|_| AtomicU32::new(0)).collect(),
             start: Instant::now(),
+            worked: AtomicU64::new(0),
+            rests: AtomicU32::new(0),
             clock: AtomicI64::new(clock),
             runs: AtomicBool::new(runs),
             to_rune: Bell::default(),
@@ -82,12 +88,25 @@ impl Port for Wire {
         self.start.elapsed().as_millis() as u64
     }
 
+    /// A PC with a lot to do may give this thread only now and then a moment.
+    fn worked(&self) -> u64 {
+        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: it only writes the time into `t`.
+        let ms = match unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) } {
+            0 => t.tv_sec as u64 * 1000 + t.tv_nsec as u64 / 1_000_000,
+            _ => self.now(),
+        };
+        self.worked.store(ms, Ordering::Relaxed);
+        ms
+    }
+
     fn clock(&self) -> i64 {
         let gone = if self.runs.load(Ordering::Relaxed) { self.now() as i64 / 1000 } else { 0 };
         self.clock.load(Ordering::Relaxed).saturating_add(gone)
     }
 
     fn wait(&self, ms: u32) {
+        self.rests.fetch_add(1, Ordering::Release);
         self.to_rune.wait(ms);
     }
 
@@ -191,6 +210,12 @@ impl Stage<'_> {
         self.wire.now()
     }
 
+    /// Milliseconds that Rune's thread has had the processor, as of its last look.
+    #[must_use]
+    pub fn worked(&self) -> u64 {
+        self.wire.worked.load(Ordering::Relaxed)
+    }
+
     /// Whether Rune has to wait at the next chance, for something more urgent.
     pub fn urgent(&self, on: bool) {
         self.wire.urgent.store(on, Ordering::Relaxed);
@@ -259,9 +284,24 @@ impl Stage<'_> {
         self.drawn = true;
     }
 
-    /// Works until `done`, at most ten seconds. Gives whether it is done.
-    pub fn until(&mut self, mut done: impl FnMut(&Self) -> bool) -> bool {
-        self.until_within(10_000, &mut done)
+    /// Works until `done`, at most ten seconds of Rune's own time. Gives
+    /// whether it is done.
+    pub fn until(&mut self, done: impl FnMut(&Self) -> bool) -> bool {
+        self.until_worked(10_000, done)
+    }
+
+    /// Works until `done`, or until Rune's thread has had the processor for `ms`
+    /// more: on a PC with a lot to do that takes much longer than `ms`. If it does
+    /// not work at all, this gives up after some minutes.
+    pub fn until_worked(&mut self, ms: u64, mut done: impl FnMut(&Self) -> bool) -> bool {
+        let (now, worked) = (self.now(), self.worked());
+        while !self.until_within(ms.min(100), &mut done) {
+            let gone = self.now() - now;
+            if gone > ms && (self.worked() > worked + ms || gone > ms + 120_000) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Works until `done`, at most `ms`.
@@ -280,12 +320,24 @@ impl Stage<'_> {
     }
 
     /// Works until the program has nothing to do any more: no news for a
-    /// while, and the page shows the last event.
+    /// while, and the page shows the last event. A pause alone does not say
+    /// that: on a PC with a lot to do, Rune may not even have begun. A loop without
+    /// end is left after a second of its own time.
     pub fn settle(&mut self) {
-        let mut quiet = self.now();
-        while self.now() - quiet < 60 {
+        let rests = |s: &Self| s.wire.rests.load(Ordering::Acquire);
+        let mut quiet = (self.now(), self.worked(), rests(self));
+        loop {
+            // Asked before the messages are taken: what Rune sent before it
+            // rested is then among them.
+            let (now, worked, rested) = (self.now(), self.worked(), rests(self));
             if self.work() || self.session.phase() == Phase::Starting {
-                quiet = self.now();
+                quiet = (now, worked, rested);
+            }
+            // The first time it may have looked for messages before the last one
+            // was sent.
+            let rested = rested.wrapping_sub(quiet.2) >= 2 || worked > quiet.1 + 1000 || now > quiet.0 + 120_000;
+            if rested && now >= quiet.0 + 60 {
+                return;
             }
             self.wire.to_hand.wait(5);
         }

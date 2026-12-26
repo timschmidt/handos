@@ -13,7 +13,7 @@ description = "Runs Rune apps for HandOS"
 [features]
 default = ["pc"]
 # Threads, an invented HandOS, and the program for a window.
-pc = ["std", "full", "dep:minifb", "dep:png", "hand-rune-abi/view", "dep:hand-ui"]
+pc = ["std", "full", "dep:minifb", "dep:png", "dep:libc", "hand-rune-abi/view", "dep:hand-ui"]
 std = []
 # `Set::Full`. Without it an image does not hold the code of those modules.
 full = []
@@ -30,6 +30,8 @@ libm = "0.2"
 rune = { git = "https://github.com/rune-rs/rune", rev = "01004d6ca9dbb28ad59eca137efab3318b0910bd", default-features = false, features = ["alloc"] }
 minifb = { version = "0.29", default-features = false, features = ["x11"], optional = true }
 png = { version = "0.18", optional = true }
+# The processor time of one thread, which `std` does not tell.
+libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
 hand-reference = { path = "../hand-reference" }

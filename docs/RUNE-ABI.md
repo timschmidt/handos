@@ -171,7 +171,7 @@ Everything else is dropped, and the next page shows how it is.
 
 If ENDED does not come within three seconds after CLOSE, `Session` stops the run; if that does not help within another three, Rune is dead.
 
-**Limits.** The time that one handler works is measured with `now`: 5 seconds until SLOW and 40 until the end, on every machine. Waiting for HandOS counts almost nothing, `give_way` nothing. Compiling has the same limits. When a limit is reached, for time, memory or depth, the program is condemned: Rune refuses every further instruction. Some of Rune's own functions go on after an error, such as `sort_by`; without that rule a program that nests them would hardly end.
+**Limits.** The time that one handler works is measured with `now`: 5 seconds until SLOW and 40 until the end, on every machine. Waiting for HandOS counts almost nothing, `give_way` nothing. On a PC only the time counts in which Rune's thread has the processor; the device does not measure that, so there the time of more urgent threads counts too, but at most one second between two looks. Compiling has the same limits. When a limit is reached, for time, memory or depth, the program is condemned: Rune refuses every further instruction. Some of Rune's own functions go on after an error, such as `sort_by`; without that rule a program that nests them would hardly end.
 
 **The console** starts a run with purpose 3: the app's source and kept state, and an expression as line, where `s` is the state. The result comes as one PRINT, errors in the expression as PROBLEM with the file name `>`. Nothing is kept, and both sides refuse every function that changes or shows something.
 

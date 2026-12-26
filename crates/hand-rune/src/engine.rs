@@ -17,6 +17,7 @@ use core::cell::{Cell, RefCell};
 use core::fmt::Write as _;
 use core::future::Future;
 use core::mem::ManuallyDrop;
+use core::ops::Bound::{Excluded, Unbounded};
 use core::pin::Pin;
 use core::task::{Context as Cx, Poll, Waker};
 use hand_rune_abi::bytes::{Reader, Writer, cut};
@@ -41,6 +42,11 @@ pub trait Port {
     fn link(&self) -> Link<'_>;
     /// Milliseconds since some start.
     fn now(&self) -> u64;
+    /// Milliseconds since some start that this thread had the processor. Only they count as the
+    /// time of a program. Where nobody measures that, all time counts.
+    fn worked(&self) -> u64 {
+        self.now()
+    }
     /// Seconds since 1970 in the owner's time zone.
     fn clock(&self) -> i64;
     /// Sleeps until [`Port::wake`] of the other side, at most `ms`.
@@ -79,8 +85,8 @@ impl Default for Setup {
     }
 }
 
-/// Milliseconds that one look can count: a device that slept, or a PC with too
-/// much to do, is not the program's fault.
+/// Milliseconds that one look can count: a device that slept is not the
+/// program's fault.
 const LOOK_MAX: u64 = 1000;
 /// Bytes that Rune may take beyond the limit for tidying up after an error.
 const RESERVE: usize = 64 * 1024;
@@ -167,7 +173,7 @@ impl<'a> Shared<'a> {
             slow_after: run.slow_after,
             stop_after: run.stop_after,
             worked: Cell::new(0),
-            looked: Cell::new(port.now()),
+            looked: Cell::new(port.worked()),
             patience: Cell::new(port.link().patience()),
             slow: Cell::new(false),
             preparing: Cell::new(false),
@@ -185,8 +191,13 @@ impl<'a> Shared<'a> {
         let link = self.port.link();
         link.beat();
         let took = self.count_time(LOOK_MAX);
+        let begin = self.port.now();
         self.port.give_way();
-        self.looked.set(self.port.now());
+        // Only if it waited: otherwise what this look itself takes would never
+        // count.
+        if self.port.now() > begin {
+            self.looked.set(self.port.worked());
+        }
         if self.halted.get().is_some() {
             return None;
         }
@@ -216,7 +227,7 @@ impl<'a> Shared<'a> {
 
     /// Counts the time since the last look, or `most` of it.
     fn count_time(&self, most: u64) -> u64 {
-        let now = self.port.now();
+        let now = self.port.worked();
         let took = now.saturating_sub(self.looked.replace(now));
         self.worked.set(self.worked.get() + took.min(most));
         took
@@ -226,14 +237,17 @@ impl<'a> Shared<'a> {
     /// something meanwhile, so the time counts only a little.
     fn wait(&self, ms: u32) {
         self.count_time(LOOK_MAX);
+        let begin = self.port.now();
         self.port.wait(ms);
-        self.count_time(10);
+        // Waiting is no work, but a program that does nothing else has to end too.
+        self.worked.set(self.worked.get() + self.port.now().saturating_sub(begin).min(10));
+        self.looked.set(self.port.worked());
     }
 
     /// Something of the program is about to run.
     fn fresh_watch(&self) {
         self.worked.set(0);
-        self.looked.set(self.port.now());
+        self.looked.set(self.port.worked());
         self.slow.set(false);
         if self.halted.get().is_none() {
             env::pardon();
@@ -491,9 +505,9 @@ impl Program {
         // of a function has none; the neighbours in the same function know
         // more.
         let begin = info.functions_rev.range(..=at).next_back().map_or(0, |(ip, _)| *ip);
-        let end = info.functions_rev.range(at + 1..).next().map_or(usize::MAX, |(ip, _)| *ip);
+        let end = info.functions_rev.range((Excluded(at), Unbounded)).next().map_or(usize::MAX, |(ip, _)| *ip);
         let before = info.instructions.range(begin..=at).rev();
-        let near = before.chain(info.instructions.range(at + 1..end)).map(|(_, i)| i);
+        let near = before.chain(info.instructions.range(at.saturating_add(1).min(end)..end)).map(|(_, i)| i);
         let inst = near.clone().take(16).find(|i| i.span.start.into_usize() > 0).or(near.clone().next())?;
         Spot::new([&self.texts[0], &self.texts[1]], inst.source_id, inst.span)
     }
@@ -532,7 +546,7 @@ pub fn last_words(what: &str) {
         // The message buffer may be in use at this very moment.
         let mut buf = [0; 600];
         let mut w = Writer::new(&mut buf);
-        let place = s.where_now();
+        let place = s.where_now(false);
         let place = place.as_ref();
         let spot = place.map_or(Spot::default(), |p| p.0);
         let p = Problem { run: s.run, ..spot.problem(Trouble::Defect, "", cut(what, 300)) };
@@ -546,7 +560,11 @@ pub fn last_words(what: &str) {
 
 impl Shared<'_> {
     /// The place in the program at this moment.
-    fn where_now(&self) -> Option<(Spot, String)> {
+    /// `between`: it stopped before an instruction, not in the middle of one.
+    /// Then only the next one says where it is: after a jump, what lies before
+    /// that in the code is not what ran last, but whatever stands before a loop
+    /// or before a function.
+    fn where_now(&self, between: bool) -> Option<(Spot, String)> {
         let at = self.at_work.get();
         if at.is_null() {
             return None;
@@ -557,7 +575,8 @@ impl Shared<'_> {
         // a panic, so nothing changes under this look.
         let vm = unsafe { &*at }.vm();
         let frames = vm.call_frames().iter().rev().map(|f| (f.ip, true));
-        Some(program.as_ref()?.trace(core::iter::once((vm.last_ip(), false)).chain(frames)))
+        let at = if between { vm.ip() } else { vm.last_ip() };
+        Some(program.as_ref()?.trace(core::iter::once((at, false)).chain(frames)))
     }
 }
 
@@ -1120,7 +1139,7 @@ impl Engine<'_> {
         }
         // Out of instructions. The machine still stands there.
         self.s.at_work.set(t.exec);
-        let place = self.s.where_now();
+        let place = self.s.where_now(true);
         self.s.at_work.set(core::ptr::null());
         if self.s.halted.get() == Some(Trouble::Stopped) {
             return Err(Failed);
@@ -1157,7 +1176,7 @@ impl Engine<'_> {
         catch_unwind(AssertUnwindSafe(|| t.go(self.s))).map_err(|what| {
             let text = what.downcast_ref::<String>().cloned();
             let text = text.or_else(|| what.downcast_ref::<&str>().map(|s| (*s).into())).unwrap_or_default();
-            let place = self.s.where_now();
+            let place = self.s.where_now(false);
             self.s.at_work.set(core::ptr::null());
             self.tell(Trouble::Defect, &text, place)
         })

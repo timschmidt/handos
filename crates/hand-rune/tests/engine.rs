@@ -14,6 +14,7 @@ use rune::{ContextError, Module};
 fn faulty() -> Result<Module, ContextError> {
     let mut m = Module::with_crate("faulty")?;
     m.function("panics", || -> i64 { panic!("a defect in HandOS") }).build()?;
+    m.function("has_no_processor", || std::thread::sleep(std::time::Duration::from_millis(100))).build()?;
     Ok(m)
 }
 
@@ -23,12 +24,18 @@ fn with<T>(hand: Hand, f: impl FnOnce(&mut Stage<'_>) -> T) -> T {
 
 /// Runs a source until it ends by itself.
 fn ended(source: &str) -> (Vec<Report>, String) {
+    let (problems, printed, _) = ended_after(source);
+    (problems, printed)
+}
+
+/// Also with the milliseconds that Rune's thread worked for it.
+fn ended_after(source: &str) -> (Vec<Report>, String, u64) {
     with(Hand::trusting(), |s| {
         let mut limits = usual(Purpose::Open);
         (limits.slow_after, limits.stop_after) = (300, 1500);
         s.start_as(&limits, source, Hand::all(), Origin::Own).unwrap();
-        assert!(s.until_within(60_000, |s| s.is_over()), "{:?} {}", s.session.phase(), s.text());
-        (s.hand.problems.clone(), s.hand.printed.clone())
+        assert!(s.until_worked(60_000, |s| s.is_over()), "{:?} {}", s.session.phase(), s.text());
+        (s.hand.problems.clone(), s.hand.printed.clone(), s.worked())
     })
 }
 
@@ -111,6 +118,14 @@ fn an_app_counts_and_remembers() {
     });
 }
 
+/// Its limit is 1500 ms. Here 3000 ms go by, but the program hardly has the
+/// processor meanwhile, as on a PC or a device with too much to do.
+#[test]
+fn time_without_the_processor_does_not_count() {
+    let (p, out) = ended("pub fn main() { for _ in 0..30 { faulty::has_no_processor(); } println!(\"done\"); }");
+    assert_eq!((p, out.as_str()), (vec![], "done\n"));
+}
+
 #[test]
 fn endless_loops_end() {
     let p = problem("pub fn main() {\n    let n = 0;\n    loop { n += 1; if n > 5 { n = 0; } }\n}");
@@ -148,7 +163,7 @@ fn a_loop_can_be_stopped_or_waited_for() {
         assert!(s.until(|s| s.session.phase() == Phase::Slow));
         let now = s.now();
         s.session.stop(now);
-        assert!(s.until_within(2000, |s| s.session.phase() == Phase::Ended), "{:?}", s.session.phase());
+        assert!(s.until_worked(2000, |s| s.session.phase() == Phase::Ended), "{:?}", s.session.phase());
         // Not an error, and what the loop did to the state is lost.
         assert_eq!(s.hand.problems, []);
         assert_eq!(s.hand.state, kept);
@@ -166,7 +181,7 @@ fn a_full_memory_ends_only_the_app() {
     ] {
         with(Hand::default(), |s| {
             s.start(source).unwrap();
-            assert!(s.until_within(60_000, |s| s.is_over()));
+            assert!(s.until_worked(60_000, |s| s.is_over()));
             let p = &s.hand.problems[0];
             assert_eq!((p.trouble, p.line), (Trouble::Memory, 3), "{p:?}");
             // The next one runs as if nothing had been.
@@ -307,7 +322,7 @@ fn a_condemned_program_does_not_run_on() {
             s.start(&through(body, "")).unwrap();
             assert!(s.until(|s| s.text().contains("Go")), "{body} {:?}", s.hand.problems);
             s.session.event(Act::Button(0));
-            assert!(s.until_within(3000, |s| s.is_over()), "{body} runs on");
+            assert!(s.until_worked(3000, |s| s.is_over()), "{body} runs on");
             let p = no_warnings(s);
             assert!(matches!(p[..], [p] if p.trouble == Trouble::Deep && p.line == 4), "{body} {p:?}");
         }
@@ -341,7 +356,7 @@ fn other_ends_in_the_depth() {
                     s.session.close(now);
                     s.session.stop(now);
                 }
-                assert!(s.until_within(4000, |s| s.is_over()), "{body} {last} runs on");
+                assert!(s.until_worked(4000, |s| s.is_over()), "{body} {last} runs on");
                 assert_ne!(s.session.phase(), Phase::Dead);
                 let got: Vec<_> = no_warnings(s).iter().map(|p| (p.trouble, p.line)).collect();
                 assert_eq!(
@@ -373,7 +388,7 @@ fn errors_that_multiply() {
                 s.session.close(now);
             }
             // Closing waits three seconds for the state.
-            assert!(s.until_within(4500, |s| s.is_over()));
+            assert!(s.until_worked(4500, |s| s.is_over()));
             assert_eq!(s.session.phase(), want, "{:?}", s.hand.problems);
         }
     });
@@ -402,11 +417,10 @@ fn long_work_without_instructions() {
         "let a = []; for i in 0..20000 { a.push(i); } let b = a.clone(); loop { a == b; }",
     ] {
         let source = format!("pub fn main() {{\n{body}\n}}");
-        let start = std::time::Instant::now();
-        let (p, _) = ended(&source);
+        let (p, _, worked) = ended_after(&source);
         let p = p.iter().find(|p| p.trouble != Trouble::Warning).expect("a problem");
         assert_eq!(p.trouble, Trouble::Endless, "{body} {p:?}");
-        assert!(start.elapsed().as_secs() < 8, "{body}");
+        assert!(worked < 8000, "{body} {worked}");
     }
 }
 
@@ -422,7 +436,7 @@ fn compiling_can_be_ended() {
     (limits.slow_after, limits.stop_after) = (100, 300);
     with(Hand::trusting(), |s| {
         s.start_as(&limits, &source, Hand::all(), Origin::Own).unwrap();
-        assert!(s.until_within(3000, |s| s.is_over()));
+        assert!(s.until_worked(3000, |s| s.is_over()));
         assert!(no_warnings(s).iter().any(|p| p.trouble == Trouble::Endless), "{:?}", s.hand.problems);
         // And by the owner, with room for more.
         limits.stop_after = u32::MAX;
@@ -434,7 +448,7 @@ fn compiling_can_be_ended() {
         assert_eq!(s.session.phase(), Phase::Starting);
         let now = s.now();
         s.session.stop(now);
-        assert!(s.until_within(1000, |s| s.is_over()));
+        assert!(s.until_worked(1000, |s| s.is_over()));
         assert_eq!((s.session.phase(), no_warnings(s).len()), (Phase::Ended, 0), "{:?}", s.hand.problems);
     });
 }
@@ -1072,8 +1086,26 @@ fn closing_while_a_question_is_open() {
         assert!(s.until(|s| asked(s).is_some()));
         let now = s.now();
         s.session.close(now);
-        assert!(s.until_within(2000, |s| s.session.phase() == Phase::Ended), "{:?}", s.session.phase());
+        assert!(s.until_worked(2000, |s| s.session.phase() == Phase::Ended), "{:?}", s.session.phase());
         assert_eq!(s.hand.problems, []);
+    });
+}
+
+/// The tests themselves: a handler that does not get on is not one that has
+/// nothing to do.
+#[test]
+fn settling_waits_for_a_program_without_the_processor() {
+    let source = r#"
+pub fn start() { #{ n: 0 } }
+pub fn view(s) { ui::page("Slow", [ui::text(s.n)]).button("Go", go) }
+fn go(s) { faulty::has_no_processor(); faulty::has_no_processor(); s.n += 1; }
+"#;
+    with(Hand::default(), |s| {
+        s.start(source).unwrap();
+        assert!(s.until(|s| s.text().contains("Slow")));
+        s.session.event(Act::Button(0));
+        s.settle();
+        assert!(s.text().contains("\n1\n"), "{}", s.text());
     });
 }
 
@@ -1236,15 +1268,15 @@ pub fn view(s) { ui::page("Now", [ui::text(clock::today()), ui::text(clock::hm(c
         s.wait(1500);
         assert!(s.text().contains("10:41"), "{}", s.text());
         s.session.cover(false);
-        assert!(s.until_within(3000, |s| s.text().contains("10:42")), "{}", s.text());
+        assert!(s.until_worked(3000, |s| s.text().contains("10:42")), "{}", s.text());
         // Another day.
         s.pass(14 * 3600);
-        assert!(s.until_within(3000, |s| s.text().contains("20812\n00:42")), "{}", s.text());
+        assert!(s.until_worked(3000, |s| s.text().contains("20812\n00:42")), "{}", s.text());
         // The clock is set, on the same day.
         s.pass(3600);
-        assert!(s.until_within(3000, |s| s.text().contains("20812\n01:42")), "{}", s.text());
+        assert!(s.until_worked(3000, |s| s.text().contains("20812\n01:42")), "{}", s.text());
         s.pass(-600);
-        assert!(s.until_within(3000, |s| s.text().contains("20812\n01:32")), "{}", s.text());
+        assert!(s.until_worked(3000, |s| s.text().contains("20812\n01:32")), "{}", s.text());
         // Behind another screen it waits.
         s.session.cover(true);
         s.settle();
@@ -1252,7 +1284,7 @@ pub fn view(s) { ui::page("Now", [ui::text(clock::today()), ui::text(clock::hm(c
         s.wait(1500);
         assert!(s.text().contains("20812"), "{}", s.text());
         s.session.cover(false);
-        assert!(s.until_within(3000, |s| s.text().contains("20813")), "{}", s.text());
+        assert!(s.until_worked(3000, |s| s.text().contains("20813")), "{}", s.text());
         assert_eq!(s.hand.problems, []);
     });
 }

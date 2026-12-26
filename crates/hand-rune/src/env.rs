@@ -31,6 +31,11 @@ const LONG: u64 = 20;
 /// Pieces of memory between two times to give way.
 const TAKES: u32 = 64;
 
+/// What a piece of a tree is larger by if it has others below it: see [`must_have`].
+const BRANCHES: usize = 12 * size_of::<usize>();
+/// Bytes of a piece that is given beyond the limit, at most.
+const PIECE: usize = 16 * 1024;
+
 /// Everything, in one place.
 pub(crate) struct Env {
     used: Cell<usize>,
@@ -46,6 +51,11 @@ pub(crate) struct Env {
     /// Counts what was taken, to give way while there are no permits: the
     /// compiler takes none.
     takes: Cell<u32>,
+    /// The size of the last piece, and which one of a chain it was: see [`must_have`].
+    last: Cell<usize>,
+    chain: Cell<u8>,
+    /// A piece was given that should have been refused, so the next one is.
+    owed: Cell<bool>,
     raw: Cell<RawEnv>,
     /// The address that the stack should not grow below, or 0.
     floor: Cell<usize>,
@@ -67,6 +77,9 @@ impl Env {
             step: Cell::new(1),
             condemned: Cell::new(false),
             takes: Cell::new(0),
+            last: Cell::new(0),
+            chain: Cell::new(0),
+            owed: Cell::new(false),
             raw: Cell::new(RawEnv::null()),
             floor: Cell::new(0),
             deep: Cell::new(false),
@@ -97,20 +110,42 @@ fn with<T>(f: impl FnOnce(&Env) -> T) -> T {
 extern "C" fn __rune_alloc_memory_take(amount: usize) -> bool {
     with(|e| {
         let used = e.used.get().saturating_add(amount);
+        let must = must_have(e, amount);
+        let mut no = e.owed.get();
         if used > e.limit.get() {
             e.refused.set(true);
             e.condemned.set(true);
-            return false;
+            no = true;
+        } else {
+            let takes = e.takes.get().wrapping_add(1);
+            e.takes.set(takes);
+            no |= takes % TAKES == 0 && !e.condemned.get() && look(e).is_none();
         }
-        let takes = e.takes.get().wrapping_add(1);
-        e.takes.set(takes);
-        if takes % TAKES == 0 && !e.condemned.get() && look(e).is_none() {
+        e.owed.set(no && must);
+        if no && !must {
             return false;
         }
         e.used.set(used);
         e.peak.set(e.peak.get().max(used));
         true
     })
+}
+
+/// Whether Rune ends everything, [`__rune_alloc_abort`], if it does not get this
+/// piece: with it one of its trees gets another level, in the middle of an
+/// exchange that cannot fail. Just before that it takes a leaf, and for each level
+/// that there is already a piece like this one, with branches. Something
+/// else can have these sizes too; then it is only refused a little later.
+fn must_have(e: &Env, amount: usize) -> bool {
+    let last = e.last.replace(amount);
+    let chain = match e.chain.get() {
+        _ if amount > PIECE => 0,
+        _ if last > 0 && amount == last + BRANCHES => 1,
+        n @ 1..8 if amount == last => n + 1,
+        _ => 0,
+    };
+    e.chain.set(chain);
+    chain > 0
 }
 
 #[unsafe(no_mangle)]
@@ -155,7 +190,10 @@ pub(crate) fn reset_peak() {
 
 /// Lets Rune have `more` bytes than now, or any number.
 pub(crate) fn limit(more: Option<usize>) {
-    with(|e| e.limit.set(more.map_or(usize::MAX, |m| e.used.get().saturating_add(m))));
+    with(|e| {
+        e.owed.set(false);
+        e.limit.set(more.map_or(usize::MAX, |m| e.used.get().saturating_add(m)));
+    });
 }
 
 /// Whether the limit was hit since the last call.
@@ -297,5 +335,27 @@ impl Drop for Working<'_> {
             e.deep.set(false);
             e.condemned.set(false);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::alloc::BTreeMap;
+
+    /// Wherever the memory ends, a tree that grows gives an error. It ended the
+    /// whole process where it would have got another level.
+    #[test]
+    fn a_tree_can_run_out_of_memory_anywhere() {
+        for bytes in (0..40_000).step_by(50) {
+            limit(Some(bytes));
+            let mut tree = BTreeMap::<usize, [u8; 40]>::new();
+            let got = (0..1000).take_while(|i| tree.try_insert(*i, [0; 40]).is_ok()).count();
+            assert!(was_refused() && got < 1000, "{bytes}");
+            assert!(memory().0 <= bytes + 2 * 1024, "{bytes} {}", memory().0);
+            drop(tree);
+            assert_eq!(memory().0, 0);
+        }
+        limit(None);
     }
 }
