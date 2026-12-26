@@ -20,7 +20,7 @@ use hand_system::{
     joined::Kept,
     keeper::{self, Keeper},
     kept, map,
-    organiser::{Full, Organiser},
+    organiser::{Memories, Organiser},
     reader, remote,
     rune::{Desk, Memory},
     talk,
@@ -127,10 +127,14 @@ fn is_foreign(records: &mut Place) -> Option<bool> {
     Some(true)
 }
 
+/// For the partition of 2.25 MB: 10,000 events, 2,000 contacts and 1,000 tasks
+/// leave room for 740 KB of notes then. Takes 0.5 MB.
+type Records = Memories<20_000, 26_700, 576, 165_000>;
+
 /// Opens records, lock and messages. Those of a new device become empty
 /// stores; if one is damaged nothing is touched.
 fn stores([mut records, lock, messages]: [Place; 3]) -> Option<Stores> {
-    let full = memory::place(Full::new);
+    let full = memory::place(Records::new);
     if is_foreign(&mut records)? {
         println!("hand_store records are new");
         let mut work = Work::NEW;
@@ -246,4 +250,4 @@ pub static HAS_NEWS: AtomicBool = AtomicBool::new(false);
 const RUNE_APP: usize = 19;
 
 /// What the memory inside holds, for Files.
-const INSIDE: [(&str, u64); 3] = [("Organiser", 0x3c_0000), ("Messages", 0x10_0000), ("Settings", 0x2_0000)];
+const INSIDE: [(&str, u64); 3] = [("Organiser", 0x24_0000), ("Messages", 0x10_0000), ("Settings", 0x2_0000)];

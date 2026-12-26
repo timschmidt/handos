@@ -6,22 +6,23 @@
 //! single sectors: [`run`]. The network's keeps the file system, looks for
 //! maps and draws them: [`desk`]. The interface lets the services have the
 //! file system for one short step at a time: [`Desk`].
-use crate::{input, memory, net, spi, system::System};
-use core::cell::RefCell;
+use crate::{input, memory, net, spi, system::System, update};
+use core::cell::{Cell, RefCell};
 use embassy_futures::{
     block_on,
-    select::{Either, select},
+    select::{Either, Either3, select, select3},
 };
 use embassy_sync::{
     blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
     mutex::Mutex as Shared,
     signal::Signal,
 };
-use embassy_time::{Delay, Instant};
+use embassy_time::{Delay, Duration, Instant};
 use esp_hal::gpio::Output;
 use hand_board::card::{Card, Error, READ_KHZ, SECTOR, START_KHZ};
 use hand_fs::{BlockDevice, CacheSlot, DirEntry, MountOptions, Sector, Volume};
 use hand_system::{Work, dictaphone::Ended, fetch, map};
+use hand_update::Ask;
 
 type Spi = esp_hal::spi::Error;
 
@@ -54,7 +55,9 @@ impl Reader {
     async fn read(&mut self, sector: u32, out: &mut Sector) -> Result<(), Error<Spi>> {
         let b = &mut *self.bus.lock().await;
         let _ = b.apply_config(&spi::config(READ_KHZ));
-        let result = self.card.read(b, sector, out).await;
+        let start = Instant::now();
+        // Twice what a card may take. The display waits for the bus.
+        let result = self.card.read(b, sector, out, || start.elapsed() > Duration::from_millis(200)).await;
         let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
         result
     }
@@ -84,6 +87,10 @@ static BROUGHT: Signal<Cs, ()> = Signal::new();
 /// How many sectors the card has that was just started; 0 without one.
 static STARTED: Signal<Cs, u32> = Signal::new();
 
+/// After so many failures without a success in between there is no card any
+/// more, until somebody looks again. Each may have taken 0.2 s.
+const GIVE_UP: u32 = 8;
+
 /// The part of the hardware's thread.
 #[embassy_executor::task]
 pub async fn run(mut reader: Reader) {
@@ -100,20 +107,27 @@ pub async fn run(mut reader: Reader) {
         let info = reader.card.info();
         STARTED.signal(info.map_or(0, |i| i.sectors));
         println!("hand_card done");
+        let mut failed = 0;
         loop {
             match select(LOOK.wait(), ASKED.wait()).await {
                 Either::First(n) => {
                     wanted = n;
                     break;
                 }
-                Either::Second(()) => bring(&mut reader).await,
+                Either::Second(()) => {
+                    failed = if bring(&mut reader).await { 0 } else { failed + 1 };
+                    if failed == GIVE_UP {
+                        println!("hand_error card given up");
+                        STARTED.signal(0);
+                    }
+                }
             }
         }
     }
 }
 
-/// Brings what the slip asks for.
-async fn bring(reader: &mut Reader) {
+/// Brings what the slip asks for. False if the card failed.
+async fn bring(reader: &mut Reader) -> bool {
     let (serial, first, count) = SLIP.lock(|s| {
         let s = s.borrow();
         (s.serial, s.first, s.count)
@@ -140,6 +154,7 @@ async fn bring(reader: &mut Reader) {
         }
     });
     BROUGHT.signal(());
+    result.is_ok()
 }
 
 async fn speed(reader: &mut Reader, sectors: u32) {
@@ -168,11 +183,30 @@ pub struct Far {
     sectors: u32,
 }
 
+/// A step of the interface ends with an error when it has taken so long: a
+/// slow or dying card must not look like an interface that hangs, for which
+/// the whole device would be started anew ([`crate::dog`]).
+const STEP: Duration = Duration::from_secs(5);
+/// When the present step ends. Whoever has [`FILES`] sets it.
+static STEP_ENDS: Mutex<Cs, Cell<Instant>> = Mutex::new(Cell::new(Instant::MAX));
+
+/// Sets the end for as long as `f` runs.
+fn in_time<T>(f: impl FnOnce() -> T) -> T {
+    STEP_ENDS.lock(|e| e.set(Instant::now() + STEP));
+    let done = f();
+    STEP_ENDS.lock(|e| e.set(Instant::MAX));
+    done
+}
+
 impl BlockDevice for Far {
     type Error = Failed;
 
     async fn read(&mut self, lba: u32, buf: &mut [Sector]) -> Result<(), Failed> {
         for (i, part) in buf.chunks_mut(PIECE).enumerate() {
+            if Instant::now() > STEP_ENDS.lock(Cell::get) {
+                println!("hand_error card too slow");
+                return Err(Failed);
+            }
             let serial = SLIP.lock(|s| {
                 let s = &mut *s.borrow_mut();
                 s.serial = s.serial.wrapping_add(1);
@@ -228,6 +262,10 @@ enum Outcome {
 // until the interface says `SEEN`.
 unsafe impl Send for Outcome {}
 
+/// An update file on the card, and the build that the owner agreed to although
+/// it is not newer.
+pub static UPDATE: Signal<Cs, (heapless::String<96>, Option<u32>)> = Signal::new();
+
 static ERRAND: Signal<Cs, Errand> = Signal::new();
 static RESULT: Signal<Cs, Outcome> = Signal::new();
 static SEEN: Signal<Cs, ()> = Signal::new();
@@ -251,9 +289,19 @@ pub async fn desk() {
     let painter = memory::place(map::Painter::new);
     let maps = memory::place(map::Files::new);
     let entry = memory::place(DirEntry::new);
+    let room = memory::place(|| update::Room::NEW);
     loop {
-        match select(STARTED.wait(), ERRAND.wait()).await {
-            Either::First(sectors) => {
+        match select3(STARTED.wait(), ERRAND.wait(), UPDATE.wait()).await {
+            Either3::Third((path, agreed)) => {
+                let mut files = FILES.lock().await;
+                let ask = agreed.map_or(Ask::Newer, Ask::OwnerAgreed);
+                let done = match &mut *files {
+                    Some(card) => update::install(card, &path, ask, room).await,
+                    None => Err(update::Failed::Card),
+                };
+                println!("hand_update done {done:?}");
+            }
+            Either3::First(sectors) => {
                 let mut files = FILES.lock().await;
                 // Its cache is free again after this.
                 *files = None;
@@ -274,7 +322,7 @@ pub async fn desk() {
                 drop(files);
                 tell(Outcome::Card(there)).await;
             }
-            Either::Second(Errand::Look(delete)) => {
+            Either3::Second(Errand::Look(delete)) => {
                 let mut files = FILES.lock().await;
                 let mut found = map::Catalog::default();
                 if let Some(card) = &mut *files {
@@ -288,7 +336,7 @@ pub async fn desk() {
                 // SAFETY: `found` stays where it is until `tell` is over.
                 tell(Outcome::Maps(unsafe { &*core::ptr::from_ref(&found) })).await;
             }
-            Either::Second(Errand::Map(job)) => {
+            Either3::Second(Errand::Map(job)) => {
                 let mut files = FILES.lock().await;
                 let done = match &mut *files {
                     Some(card) => Some(painter.run(&mut maps.on(card), job).await),
@@ -356,11 +404,11 @@ impl Desk {
         let Some(card) = &mut *files else { return Some(Work::Idle) };
         // The hardware's thread has the higher priority on this core, so it
         // goes on while we wait.
-        let done = block_on(sys.card_step(card));
+        let done = in_time(|| block_on(sys.card_step(card)));
         if done != Work::Idle {
             return Some(done);
         }
         let Some(line) = net::LINE.try_get() else { return Some(Work::Idle) };
-        Some(block_on(sys.serve_net(line, &mut self.downloads, card)))
+        Some(in_time(|| block_on(sys.serve_net(line, &mut self.downloads, card))))
     }
 }

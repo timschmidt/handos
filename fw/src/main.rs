@@ -50,6 +50,7 @@ mod stamp;
 mod system;
 mod trial;
 mod ui;
+mod update;
 
 use core::sync::atomic::{AtomicBool, Ordering};
 use embassy_executor::Spawner;
@@ -69,7 +70,8 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 /// `cargo xtask sign` looks for it in the image. A build of 0 is no release.
 #[used]
-static STAMP: [u8; Stamp::LEN] = Stamp { build: 0, interface: hand_rune_abi::VERSION }.to_bytes();
+static STAMP: [u8; Stamp::LEN] = THIS.to_bytes();
+const THIS: Stamp = Stamp { build: update::BUILD, interface: hand_rune_abi::VERSION };
 
 // Without fw/vendor/argon2 unlocking would crash: see there.
 const _: () = assert!(align_of::<argon2::Block>() <= 16);
@@ -180,6 +182,7 @@ async fn main(spawner: Spawner) {
         spawner.spawn(console::run(rx).unwrap());
     }
     spawner.spawn(dog::beat().unwrap());
+    spawner.spawn(flash::hands().unwrap());
     if parts::has(parts::SERVICES) {
         // Everything else on this thread waits meanwhile, also the console.
         dog::mark();

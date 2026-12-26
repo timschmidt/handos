@@ -75,80 +75,61 @@ static_cell = "2.1"
 png = "0.18"
 
 [profile.release]
-opt-level = 3
+# All of HandOS must fit into a slot of 4.75 MB, and almost all of it waits: for
+# the owner, the card or the network.
+opt-level = "s"
 lto = "fat"
 codegen-units = 1
 debug = 2
 overflow-checks = true
+# Paths of the PC that built it are of no use on the device, and private.
+trim-paths = "all"
 
-# The screens: called once per picture, so size counts, not speed. So it does
-# for what waits for the network, the card or the owner. All of HandOS must fit
-# into a slot of 4 MB.
-[profile.release.package.hand-apps]
-opt-level = "s"
+# Once per picture over all of it, 30 times a second.
+[profile.release.package.uc8253]
+opt-level = 3
+overflow-checks = false
 
-[profile.release.package.hand-books]
-opt-level = "s"
+# Loops over pixels.
+[profile.release.package.hand-ui]
+opt-level = 3
 
-[profile.release.package.hand-edit]
-opt-level = "s"
+[profile.release.package.hand-map]
+opt-level = 3
 
-[profile.release.package.hand-fs]
-opt-level = "s"
+# The code of the lock, and each record that is read.
+[profile.release.package.argon2]
+opt-level = 3
+overflow-checks = false
 
-[profile.release.package.hand-net]
-opt-level = "s"
+[profile.release.package.chacha20]
+opt-level = 3
+overflow-checks = false
 
-[profile.release.package.hand-pim]
-opt-level = "s"
+[profile.release.package.poly1305]
+opt-level = 3
+overflow-checks = false
 
-[profile.release.package.hand-rune-abi]
-opt-level = "s"
-
-[profile.release.package.hand-ssh]
-opt-level = "s"
-
-[profile.release.package.hand-system]
-opt-level = "s"
-
-[profile.release.package.hand-term]
-opt-level = "s"
-
+# They reckon with numbers that may run over, and check that themselves.
 [profile.release.package.rustls]
-opt-level = "s"
 overflow-checks = false
 
 [profile.release.package.rustls-webpki]
-opt-level = "s"
 overflow-checks = false
 
 [profile.release.package.rsa]
-opt-level = "s"
 overflow-checks = false
 
 [profile.release.package.p256]
-opt-level = "s"
 overflow-checks = false
 
 [profile.release.package.p384]
-opt-level = "s"
 overflow-checks = false
 
 [profile.release.package.primeorder]
-opt-level = "s"
 overflow-checks = false
 
 [profile.release.package.crypto-bigint]
-opt-level = "s"
-overflow-checks = false
-
-[profile.release.package.sunset]
-opt-level = "s"
-
-[profile.release.package.smoltcp]
-opt-level = "s"
-
-[profile.release.package.uc8253]
 overflow-checks = false
 
 # The original of 0.6.0 with one line changed: see vendor/argon2/src/block.rs.

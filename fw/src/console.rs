@@ -74,6 +74,8 @@ async fn again(how: How) {
 /// `boot` tells how this start came about and how far the last one came.
 /// `start [PART...]` restarts with those parts only, see [`crate::parts`];
 /// `start all` with everything. `install` restarts into the chip's own loader.
+/// `update FILE [BUILD]` installs a signed file from the card, with BUILD also
+/// if it is not newer; `start all` runs it.
 #[embassy_executor::task]
 pub async fn run(mut rx: UsbSerialJtagRx<'static, Blocking>) {
     let shot = memory::psram().write(Frame::white());
@@ -102,6 +104,14 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Blocking>) {
             "start" if parts::ask(&mut words) => again(How::Again).await,
             "start" => println!("hand_error no such part"),
             "install" => again(How::Install).await,
+            "update" => {
+                let Some(path) = words.next().and_then(|w| w.parse().ok()) else {
+                    println!("hand_error update FILE [BUILD]");
+                    continue;
+                };
+                card::UPDATE.signal((path, words.next().and_then(|n| n.parse().ok())));
+                println!("hand_ok");
+            }
             "motion" => {
                 panel::ORDERS.send(panel::Order::Motion(number(words.next()).min(255) as u8)).await;
                 println!("hand_ok");

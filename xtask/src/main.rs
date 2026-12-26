@@ -1,4 +1,5 @@
 //! `cargo xtask <command>`: everything a developer runs.
+mod flash;
 mod gate;
 mod licences;
 mod maps;
@@ -7,6 +8,11 @@ mod sign;
 
 const HELP: &str = "\
 cargo xtask gate                      every check a change must pass
+cargo xtask flash records OLD.bin NEW.bin
+                                      carry the organiser's records over to the smaller
+                                      partition; see tools/relayout.py
+cargo xtask flash compare BEFORE.bin AFTER.bin
+                                      whether two copies of a whole flash hold the same
 cargo xtask maps build IN OUT.hmap [--bbox W,S,E,N] [--title TEXT]
                                       make a map file from an OpenStreetMap extract
                                       (.osm.pbf), or from a .pmtiles file or address
@@ -46,6 +52,7 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.split_first() {
+        Some((&"flash", rest)) => flash::run(rest),
         Some((&"gate", [])) => gate::run(),
         Some((&"maps", rest)) => maps::run(rest),
         Some((&"licences", rest)) => licences::run(rest),

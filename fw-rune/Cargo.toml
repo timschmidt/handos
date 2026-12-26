@@ -1,4 +1,6 @@
 # The second flash image: see src/main.rs.
+cargo-features = ["trim-paths"]
+
 [workspace]
 
 [package]
@@ -27,3 +29,5 @@ lto = "fat"
 codegen-units = 1
 debug = "line-tables-only"
 panic = "abort"
+# No folder of the PC that built it, and so no name of a person.
+trim-paths = "all"

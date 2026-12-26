@@ -59,7 +59,7 @@ enum Parser {
 }
 
 impl Parser {
-    fn char(&mut self, c: char, ev: &mut impl Events) {
+    fn char(&mut self, c: char, ev: &mut dyn Events) {
         match self {
             Parser::Txt(p) => p.char(c, ev),
             Parser::Md(p) => p.char(c, ev),
@@ -68,7 +68,7 @@ impl Parser {
         }
     }
 
-    fn finish(&mut self, ev: &mut impl Events) {
+    fn finish(&mut self, ev: &mut dyn Events) {
         match self {
             Parser::Txt(p) => p.finish(ev),
             Parser::Md(p) => p.finish(ev),

@@ -95,6 +95,13 @@ pub fn apply(sys: &mut Bare) -> bool {
     core::mem::replace(&mut sys.now, now) != now
 }
 
+/// How full the battery is, once the gauge has answered.
+pub fn percent() -> Option<u8> {
+    let mut p = None;
+    change(|l| p = l.battery.map(|b| b.percent));
+    p
+}
+
 /// Wakes the interface at each full minute.
 #[embassy_executor::task]
 pub async fn minutes() {

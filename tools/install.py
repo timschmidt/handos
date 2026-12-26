@@ -37,11 +37,14 @@ import time
 import zlib
 from pathlib import Path
 
+import check_paths
+
 ROOT = Path(__file__).resolve().parent.parent
 # fw/build.rs compares these with fw/partitions.csv.
-OTADATA, SLOT_0, SLOT_1, SLOT_SIZE, RUNE = 0x9000, 0x10000, 0x410000, 0x400000, 0x810000
+TABLE, OTADATA, SLOT_0, SLOT_1, SLOT_SIZE = 0x8000, 0x9000, 0x10000, 0x4D0000, 0x4C0000
+RUNE, RUNE_SIZE, RECORDS = 0x990000, 0x300000, 0xC90000
 # (start, length): lock, and records to settings.
-STORES = ((0xB000, 0x4000), (0xB10000, 0x4E0000))
+STORES = ((0xB000, 0x4000), (RECORDS, 0x360000))
 # What the guard of the charger says: nothing without it may be installed.
 GUARD = b"hand_charge limits set"
 TRIAL = b"hand_trial slot="
@@ -114,6 +117,15 @@ def image(elf, out, trial):
     size = out.stat().st_size
     if size > SLOT_SIZE or out.read_bytes()[:1] != b"\xe9":
         sys.exit(f"{elf} makes no image that fits into a slot. Nothing was done.")
+    if check_paths.paths(out.read_bytes()):
+        print(f"{elf} names folders of this PC. Do not give it to anybody (tools/check_paths.py).")
+    return out
+
+
+def table(out):
+    """The partition table as it lies in the flash."""
+    subprocess.run(["espflash", "partition-table", "--to-binary", "-o", str(out), str(ROOT / "fw/partitions.csv")],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return out
 
 
@@ -176,12 +188,15 @@ def next_start(seconds, quiet, sys_dir="/sys", now=time.monotonic, sleep=time.sl
     return None
 
 
-def transfer(tool, port, all_, save):
+def transfer(tool, port, partitions, all_, save):
     """One connection: copy the stores, write everything, start the unit."""
     chip = tool.connect_esp(port=port, chip="esp32s3", connect_attempts=1, open_port_attempts=1)
     try:
         chip = tool.run_stub(chip)
         tool.attach_flash(chip)
+        want = Path(partitions).read_bytes()
+        if (tool.read_flash(chip, TABLE, 4096, None) or b"")[:len(want)] != want:
+            raise RuntimeError("The unit has other partitions: see tools/relayout.py. Nothing was written.")
         if save:
             for at, length in STORES:
                 data = tool.read_flash(chip, at, length, None)
@@ -199,7 +214,7 @@ def transfer(tool, port, all_, save):
         chip._port.close()
 
 
-def child(seconds, port, save, *arguments):
+def child(seconds, port, partitions, save, *arguments):
     """Runs esptool in this process, loaded beforehand: starting it takes longer
     than the unit may live."""
     import esptool.cmds
@@ -210,7 +225,7 @@ def child(seconds, port, save, *arguments):
             sys.exit("It did not start again while the disks were quiet, so nothing was sent.")
         print("It started. Connecting.", flush=True)
     all_ = [(int(at, 16), f) for at, f in zip(arguments[::2], arguments[1::2], strict=True)]
-    transfer(esptool.cmds, port, all_, save)
+    transfer(esptool.cmds, port, partitions, all_, save)
 
 
 def python_with_esptool():
@@ -220,11 +235,45 @@ def python_with_esptool():
     return str(own) if own.exists() else None
 
 
-def command(python, port, all_, wait=0, save=""):
-    c = [python, "-B", __file__, CHILD, str(wait), port, str(save)]
+def command(port, partitions, all_, wait=0, save=""):
+    c = [__file__, CHILD, str(wait), port, str(partitions), str(save)]
     for at, f in all_:
         c += [hex(at), str(f)]
     return c
+
+
+def common_options(p):
+    p.add_argument("--at-next-start", type=int, default=0, metavar="S")
+    p.add_argument("--port", default=os.environ.get("HAND_PORT", "/dev/ttyACM0"))
+    p.add_argument("--watch", type=int, default=35, metavar="S", help="watch the disks so long (35 s)")
+    p.add_argument("--owner-allows-busy-disk", action="store_true")
+
+
+def on_the_unit(args, c, after="Do not try again and do not reset USB: ask the owner."):
+    """Runs `c`, a script that opens the port, when nobody else uses the unit
+    and no disk beside it is written."""
+    python = python_with_esptool()
+    if not python:
+        sys.exit("esptool is missing, see install.py --help. Nothing was done.")
+    held = open("/tmp/handos-bench.lock", "w")  # shared with bench.py
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("Somebody else is using the unit. Nothing was done.")
+    disks = [] if args.at_next_start else disks_beside(args.port)
+    if disks:
+        print(f"On the same USB controller: {', '.join(d.name for d in disks)}. Watching for {args.watch} s.")
+    busy = busy_disks(disks, args.watch)
+    if busy and not args.owner_allows_busy_disk:
+        sys.exit(f"{', '.join(busy)} is being written. Nothing was done.")
+    with subprocess.Popen([python, "-B", *c], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                          errors="replace") as run:
+        for line in run.stdout:
+            # The unit's address belongs into no log.
+            if "MAC" not in line:
+                print(line, end="", flush=True)
+    if run.returncode:
+        sys.exit(f"It failed. {after}")
 
 
 def main():
@@ -235,43 +284,20 @@ def main():
     p.add_argument("--fresh", action="store_true")
     p.add_argument("--save", default="", metavar="NAME")
     p.add_argument("--dry-run", action="store_true", help="make the files and show the command; touch no port")
-    p.add_argument("--at-next-start", type=int, default=0, metavar="S")
-    p.add_argument("--port", default=os.environ.get("HAND_PORT", "/dev/ttyACM0"))
-    p.add_argument("--watch", type=int, default=35, metavar="S", help="watch the disks so long (35 s)")
-    p.add_argument("--owner-allows-busy-disk", action="store_true")
+    common_options(p)
     args = p.parse_args()
 
     for at, _ in STORES if args.save else ():
         if os.path.exists(f"{args.save}-{at:#x}.bin"):
             sys.exit(f"{args.save}-{at:#x}.bin exists already. Nothing was done.")
-    python = python_with_esptool()
-    if not python:
-        sys.exit("esptool is missing, see --help. Nothing was done.")
     with tempfile.TemporaryDirectory(prefix="handos-install-") as d:
         all_ = pieces(args, Path(d))
         for at, f in all_:
             print(f"{at:#010x} {f.stat().st_size:9} bytes  {f.name}")
-        c = command(python, args.port, all_, args.at_next_start, args.save)
+        c = command(args.port, table(Path(d) / "table.bin"), all_, args.at_next_start, args.save)
         if args.dry_run:
             return print(" ".join(c))
-        held = open("/tmp/handos-bench.lock", "w")  # shared with bench.py
-        try:
-            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            sys.exit("Somebody else is using the unit. Nothing was done.")
-        disks = [] if args.at_next_start else disks_beside(args.port)
-        if disks:
-            print(f"On the same USB controller: {', '.join(d.name for d in disks)}. Watching for {args.watch} s.")
-        busy = busy_disks(disks, args.watch)
-        if busy and not args.owner_allows_busy_disk:
-            sys.exit(f"{', '.join(busy)} is being written. Nothing was done.")
-        with subprocess.Popen(c, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as run:
-            for line in run.stdout:
-                # The unit's address belongs into no log.
-                if "MAC" not in line:
-                    print(line, end="", flush=True)
-        if run.returncode:
-            sys.exit("It failed. Do not try again and do not reset USB: ask the owner.")
+        on_the_unit(args, c)
 
 
 if __name__ == "__main__":

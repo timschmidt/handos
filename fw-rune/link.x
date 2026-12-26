@@ -2,8 +2,8 @@
    the processor: fw/src/rune.rs has the same three addresses. One page table
    serves both buses, so a byte at offset N of the partition is data at
    DATA + N and code at CODE + N. */
-DATA = 0x3d810000;
-CODE = 0x43810000;
+DATA = 0x3d990000;
+CODE = 0x43990000;
 RAM = 0x3d400000;
 
 ENTRY(entry)

@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 /// First line of a key file; the key follows as 64 hexadecimal digits.
 const KEY_HEAD: &str = "HandOS private signing key, Ed25519. Keep it secret and make a copy.\n";
 /// A firmware slot of the partition table.
-const SLOT: usize = 4 << 20;
+const SLOT: usize = 0x4c_0000;
 /// What the partition `rune` has for the image.
 const RUNE: usize = (3 << 20) - RUNE_KEPT as usize;
 const USAGE: &str = "cargo xtask sign new-key FILE | public-key FILE | \
@@ -175,6 +175,18 @@ fn is_whole_image(data: &[u8]) -> bool {
     data.len() == end + 32 && data[end - 1] == sum && Sha256::digest(&data[..end])[..] == data[end..]
 }
 
+/// An update goes to anybody, and folders of the PC that built it say who that
+/// was. tools/check_paths.py shows them.
+fn no_paths(name: &impl std::fmt::Display, data: &[u8]) -> anyhow::Result<()> {
+    let own = std::env::var("HOME").ok().filter(|h| h.len() > 5);
+    let names = ["/home/", "/Users/", ":\\Users\\"].into_iter().chain(own.as_deref());
+    for n in names {
+        let found = data.windows(n.len()).any(|w| w == n.as_bytes());
+        ensure!(!found, "{name} names folders of the PC that built it: see tools/check_paths.py");
+    }
+    Ok(())
+}
+
 fn read_firmware(file: &Path, build: u32) -> anyhow::Result<Content> {
     let name = file.display();
     let data = fs::read(file).with_context(|| format!("cannot read {name}"))?;
@@ -184,6 +196,7 @@ fn read_firmware(file: &Path, build: u32) -> anyhow::Result<Content> {
     );
     ensure!(is_whole_image(&data), "{name} is not a whole firmware image for the ESP32-S3");
     ensure!(data.len() <= SLOT, "{} bytes do not fit a firmware slot of {SLOT}", data.len());
+    no_paths(&name, &data)?;
     // Without it the device could not refuse an older firmware.
     let stamp = Stamp::find(&data)
         .with_context(|| format!("{name} does not hold the number of its build (hand_update::Stamp), or two"))?;
@@ -205,6 +218,7 @@ fn read_rune(file: &Path) -> anyhow::Result<Content> {
         "{name} is damaged, or not made by tools/rune_image.py"
     );
     ensure!(data.len() <= RUNE, "{} bytes do not fit the {RUNE} for the Rune image", data.len());
+    no_paths(&name, &data)?;
     Ok((data, version))
 }
 
@@ -503,6 +517,7 @@ mod tests {
             (b"\x7fELF and more, for a while longer".to_vec(), "ELF"),
             (vec![], "not a whole firmware image"),
             (changed(12), "not a whole firmware image"),
+            (image_with(&format!("{:32}", "/home/somebody/src/main.rs").into_bytes()), "folders of the PC"),
             (changed(5000), "not a whole firmware image"),
             (good[..good.len() - 1].to_vec(), "not a whole firmware image"),
             (large, "not a whole firmware image"),

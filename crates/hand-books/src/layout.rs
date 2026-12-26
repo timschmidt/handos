@@ -284,7 +284,7 @@ impl Liner {
         self.pos
     }
 
-    fn emit(&mut self, end: u32, last: bool, width: u16, out: &mut impl FnMut(&Line) -> bool) {
+    fn emit(&mut self, end: u32, last: bool, width: u16, out: &mut dyn FnMut(&Line) -> bool) {
         // Refused once: no more lines (one item can end two: a paragraph's
         // last line and a break).
         if self.stop {
@@ -318,7 +318,7 @@ impl Liner {
         self.after_space = false;
     }
 
-    fn item(&mut self, it: Item, o: u32, len: u32, m: &dyn Metrics, out: &mut impl FnMut(&Line) -> bool) {
+    fn item(&mut self, it: Item, o: u32, len: u32, m: &dyn Metrics, out: &mut dyn FnMut(&Line) -> bool) {
         match it {
             Item::Para(k) => {
                 if self.n > 0 {
@@ -341,7 +341,7 @@ impl Liner {
         }
     }
 
-    fn char(&mut self, c: char, o: u32, len: u32, m: &dyn Metrics, out: &mut impl FnMut(&Line) -> bool) {
+    fn char(&mut self, c: char, o: u32, len: u32, m: &dyn Metrics, out: &mut dyn FnMut(&Line) -> bool) {
         let st = draw_style(self.kind, self.style);
         if c == ' ' {
             if self.n == 0 {
@@ -432,7 +432,7 @@ impl Liner {
     /// Lay out `bytes`, which start at [`Liner::pos`]. `out` gets every
     /// finished line; returning `false` stops (the rest is not taken).
     /// Returns the bytes taken.
-    pub fn feed(&mut self, bytes: &[u8], m: &dyn Metrics, out: &mut impl FnMut(&Line) -> bool) -> usize {
+    pub fn feed(&mut self, bytes: &[u8], m: &dyn Metrics, out: &mut dyn FnMut(&Line) -> bool) -> usize {
         let mut i = 0usize;
         // Bytes held from the last piece (a character cut at its end):
         // taken item by item, with bytes of this piece added as needed.
@@ -482,7 +482,7 @@ impl Liner {
     }
 
     /// The end of the stream: the last line.
-    pub fn finish(&mut self, m: &dyn Metrics, out: &mut impl FnMut(&Line) -> bool) {
+    pub fn finish(&mut self, m: &dyn Metrics, out: &mut dyn FnMut(&Line) -> bool) {
         if self.pend_n > 0 {
             let start = self.pos;
             self.pos += u32::from(self.pend_n);
@@ -559,7 +559,7 @@ impl Paginator {
 
     /// Lay out the next `bytes`; `page` gets the mark of each page after
     /// the first. Takes all of `bytes`.
-    pub fn feed(&mut self, bytes: &[u8], m: &dyn Metrics, page: &mut impl FnMut(Mark)) {
+    pub fn feed(&mut self, bytes: &[u8], m: &dyn Metrics, page: &mut dyn FnMut(Mark)) {
         let pager = &mut self.pager;
         let pages = &mut self.pages;
         self.liner.feed(bytes, m, &mut |l: &Line| {
@@ -571,7 +571,7 @@ impl Paginator {
         });
     }
 
-    pub fn finish(&mut self, m: &dyn Metrics, page: &mut impl FnMut(Mark)) {
+    pub fn finish(&mut self, m: &dyn Metrics, page: &mut dyn FnMut(Mark)) {
         let pager = &mut self.pager;
         let pages = &mut self.pages;
         self.liner.finish(m, &mut |l: &Line| {
@@ -638,7 +638,7 @@ pub fn page(
     skip: Skip,
     p: Params,
     m: &dyn Metrics,
-    f: &mut impl FnMut(&Line, u16),
+    f: &mut dyn FnMut(&Line, u16),
 ) -> PageInfo {
     let mut info = PageInfo::default();
     let Some(bytes) = mark.offset.checked_sub(base).and_then(|d| usize::try_from(d).ok()).and_then(|d| window.get(d..))

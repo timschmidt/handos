@@ -33,8 +33,8 @@ fn check_addresses() {
     assert_eq!(address("DATA"), 0x3d00_0000 + rune, "fw-rune/link.x and partitions.csv");
     assert_eq!(address("CODE"), 0x4300_0000 + rune, "fw-rune/link.x and partitions.csv");
     // src/flash.rs, src/trial.rs and tools/install.py rely on these.
-    assert_eq!((rune, part("otadata")), (0x81_0000, (0x9000, 0x2000)));
-    assert_eq!((part("ota_0"), part("ota_1")), ((0x1_0000, 0x40_0000), (0x41_0000, 0x40_0000)));
+    assert_eq!((rune, part("otadata")), (0x99_0000, (0x9000, 0x2000)));
+    assert_eq!((part("ota_0"), part("ota_1")), ((0x1_0000, 0x4c_0000), (0x4d_0000, 0x4c_0000)));
     println!("cargo:rustc-env=RUNE_RAM={:x}", address("RAM"));
 }
 

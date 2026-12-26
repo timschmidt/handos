@@ -265,14 +265,14 @@ impl Decoder {
     }
 
     /// Decode `input`; `f` gets every complete character.
-    pub fn feed(&mut self, input: &[u8], f: &mut impl FnMut(char)) {
+    pub fn feed(&mut self, input: &[u8], f: &mut dyn FnMut(char)) {
         for &b in input {
             self.byte(b, f);
         }
     }
 
     /// End of input: an unfinished sequence becomes U+FFFD.
-    pub fn finish(&mut self, f: &mut impl FnMut(char)) {
+    pub fn finish(&mut self, f: &mut dyn FnMut(char)) {
         if self.n > 0 || self.high != 0 {
             f(REPLACEMENT);
         }
@@ -281,7 +281,7 @@ impl Decoder {
         self.high = 0;
     }
 
-    fn byte(&mut self, b: u8, f: &mut impl FnMut(char)) {
+    fn byte(&mut self, b: u8, f: &mut dyn FnMut(char)) {
         match self.enc {
             Encoding::Utf8 => self.utf8(b, f),
             Encoding::Utf16Le | Encoding::Utf16Be => {
@@ -315,7 +315,7 @@ impl Decoder {
         }
     }
 
-    fn unit16(&mut self, u: u16, f: &mut impl FnMut(char)) {
+    fn unit16(&mut self, u: u16, f: &mut dyn FnMut(char)) {
         match u {
             0xD800..=0xDBFF => {
                 if self.high != 0 {
@@ -342,7 +342,7 @@ impl Decoder {
         }
     }
 
-    fn utf8(&mut self, b: u8, f: &mut impl FnMut(char)) {
+    fn utf8(&mut self, b: u8, f: &mut dyn FnMut(char)) {
         if self.n > 0 {
             let first = self.pend[0];
             let ok = match (first, self.n) {

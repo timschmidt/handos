@@ -165,12 +165,12 @@ impl Default for Fb2 {
 }
 
 /// The tokenizer's events with the parser's state and the output.
-struct On<'a, E: Events> {
+struct On<'a> {
     p: &'a mut Parse,
-    ev: &'a mut E,
+    ev: &'a mut dyn Events,
 }
 
-impl<E: Events> Handler for On<'_, E> {
+impl Handler for On<'_> {
     fn start(&mut self, name: &[u8]) {
         self.p.cur = element(name);
         self.p.notes_attr = false;
@@ -228,11 +228,11 @@ impl Fb2 {
         (self.p.title, self.p.author)
     }
 
-    pub fn char(&mut self, c: char, ev: &mut impl Events) {
+    pub fn char(&mut self, c: char, ev: &mut dyn Events) {
         self.xml.char(c, &mut On { p: &mut self.p, ev });
     }
 
-    pub fn finish(&mut self, ev: &mut impl Events) {
+    pub fn finish(&mut self, ev: &mut dyn Events) {
         self.xml.finish(&mut On { p: &mut self.p, ev });
         let p = &mut self.p;
         while p.depth > 0 {
@@ -276,7 +276,7 @@ impl Parse {
         }
     }
 
-    fn open(&mut self, el: El, self_closing: bool, ev: &mut impl Events) {
+    fn open(&mut self, el: El, self_closing: bool, ev: &mut dyn Events) {
         let showing = self.body > 0;
         match el {
             El::Body => {
@@ -292,7 +292,7 @@ impl Parse {
                 if !notes_section {
                     ev.title(true);
                 }
-                self.titles += 1;
+                self.titles = self.titles.saturating_add(1);
                 ev.para(self.para_kind(El::P));
             }
             El::P | El::V | El::Subtitle | El::TextAuthor | El::Td if showing => {
@@ -328,7 +328,7 @@ impl Parse {
         }
     }
 
-    fn close(&mut self, el: El, ev: &mut impl Events) {
+    fn close(&mut self, el: El, ev: &mut dyn Events) {
         let showing = self.body > 0;
         match el {
             El::Body => {
@@ -381,7 +381,7 @@ impl Parse {
 
     /// The end tag `el`: pop to its open tag (tolerating unclosed tags
     /// inside it, ignoring a stray end tag).
-    fn end_tag(&mut self, el: El, ev: &mut impl Events) {
+    fn end_tag(&mut self, el: El, ev: &mut dyn Events) {
         let d = usize::from(self.depth).min(DEPTH);
         let Some(at) = self.stack[..d].iter().rposition(|&e| e == el) else {
             if usize::from(self.depth) > DEPTH {
@@ -396,7 +396,7 @@ impl Parse {
         }
     }
 
-    fn text(&mut self, c: char, ev: &mut impl Events) {
+    fn text(&mut self, c: char, ev: &mut dyn Events) {
         if self.body > 0 {
             ev.text(c);
             return;
@@ -507,6 +507,13 @@ pub(crate) mod tests {
         );
         assert_eq!((s.as_str(), toc[0].level), ("¶3Deep", 3));
         assert_eq!(convert("<body><p>a < b && c > d</p>").0, "¶0a < b && c > d");
+    }
+
+    /// The count of open titles overflowed at 256 of them.
+    #[test]
+    fn regress_fb2_endless_titles() {
+        let (s, _, _) = convert(&std::format!("<body><section>{}Text", "<title>".repeat(300)));
+        assert!(s.contains("Text"), "{s}");
     }
 
     /// `<body name="footnotes">` was not taken for a

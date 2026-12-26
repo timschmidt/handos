@@ -74,7 +74,7 @@ impl Txt {
         }
     }
 
-    fn flush_head(&mut self, ev: &mut impl Events, kind: Kind) {
+    fn flush_head(&mut self, ev: &mut dyn Events, kind: Kind) {
         if !self.buffering {
             return;
         }
@@ -88,7 +88,7 @@ impl Txt {
         self.head_n = 0;
     }
 
-    fn end_para(&mut self, ev: &mut impl Events) {
+    fn end_para(&mut self, ev: &mut dyn Events) {
         if !self.in_para {
             return;
         }
@@ -102,7 +102,7 @@ impl Txt {
         self.lines = 0;
     }
 
-    fn newline(&mut self, ev: &mut impl Events) {
+    fn newline(&mut self, ev: &mut dyn Events) {
         if self.line_len == 0 {
             // A blank line ends the paragraph.
             self.end_para(ev);
@@ -116,7 +116,7 @@ impl Txt {
         self.indent = 0;
     }
 
-    pub fn char(&mut self, c: char, ev: &mut impl Events) {
+    pub fn char(&mut self, c: char, ev: &mut dyn Events) {
         if c == '\n' && core::mem::take(&mut self.after_cr) {
             return;
         }
@@ -163,7 +163,7 @@ impl Txt {
         ev.text(c);
     }
 
-    pub fn finish(&mut self, ev: &mut impl Events) {
+    pub fn finish(&mut self, ev: &mut dyn Events) {
         self.end_para(ev);
     }
 }

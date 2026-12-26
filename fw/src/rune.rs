@@ -9,9 +9,9 @@
 //!
 //! Without a sound image HandOS runs as before, and [`state`] says why.
 use crate::{
-    flash, live, memory,
+    flash, input, live, memory, parts,
     sha::{self, Long},
-    ui,
+    ui, update,
 };
 use core::{
     cell::Cell,
@@ -25,7 +25,7 @@ use embassy_sync::{
     once_lock::OnceLock,
     signal::Signal,
 };
-use embassy_time::{Instant, Timer};
+use embassy_time::{Instant, Timer, with_timeout};
 use esp_hal::{system::Cpu, time::Duration};
 use esp_radio_rtos_driver::{
     self as threads,
@@ -36,6 +36,7 @@ use hand_rune_abi::{
     image::{Header, Start},
     link::Link,
 };
+use hand_update::Error;
 
 /// The window, at the end of the PSRAM. The address is that of fw-rune/link.x.
 pub const RAM: usize = match usize::from_str_radix(env!("RUNE_RAM"), 16) {
@@ -84,6 +85,10 @@ pub enum State {
     Damaged,
     /// Made for another HandOS.
     Version,
+    /// This is a release, and nobody it trusts has signed the image.
+    Unsigned,
+    /// A new image is being installed: see [`rest`].
+    Resting,
     /// It wants more memory than there is.
     Size,
     On,
@@ -147,9 +152,24 @@ async fn check() -> Result<&'static File, State> {
     if CHECKED.lock(Cell::get) {
         return Ok(file);
     }
-    // SAFETY: inside the mapped partition.
+    let device = update::device().ok_or(State::Missing)?;
+    // The signature takes some KB of stack. Core 0's main one has them.
+    let signed = device.rune_start(&mut flash::Whole).await.map_err(|e| match e {
+        Error::Signature => State::Unsigned,
+        Error::Interface => State::Version,
+        _ => State::Missing,
+    })?;
+    if signed.is_some_and(|p| p.len as usize != len + HASH) {
+        return Err(State::Damaged);
+    }
+    // SAFETY: inside the mapped partition: `len` was compared above.
     let bytes = unsafe { slice::from_raw_parts(area.address() as *const u8, len + HASH) };
-    let (image, expected) = bytes.split_at(len);
+    // Of an image that is not signed only its own hash can be asked. It says
+    // nothing about who made it.
+    let (image, expected) = match &signed {
+        Some(part) => (bytes, &part.sha256[..]),
+        None => bytes.split_at(len),
+    };
     let mut hash = Long::new();
     let (blocks, rest) = image.as_chunks::<64>();
     for part in blocks.chunks(256) {
@@ -160,7 +180,13 @@ async fn check() -> Result<&'static File, State> {
         yield_now().await;
     }
     let mut unit = sha::UNIT.lock().await;
-    if hash.end(unit.as_mut().ok_or(State::Damaged)?, rest)[..] != *expected {
+    let hash = hash.end(unit.as_mut().ok_or(State::Damaged)?, rest);
+    drop(unit);
+    if hash[..] != *expected {
+        if signed.is_some() {
+            // So that the same file can be installed again.
+            println!("hand_rune damaged {:?}", device.rune_is_damaged(&mut flash::Whole).await);
+        }
         return Err(State::Damaged);
     }
     CHECKED.lock(|c| c.set(true));
@@ -173,6 +199,9 @@ async fn check() -> Result<&'static File, State> {
 /// already reaches this one.
 pub async fn start(ring: &'static [AtomicU32], new: bool) -> State {
     end().await;
+    if should_rest() {
+        return State::Resting;
+    }
     let state = match check().await {
         Ok(file) => {
             let link = if new { Link::create(ring) } else { Link::join(ring).ok() };
@@ -220,6 +249,40 @@ fn launch(file: &'static File, ring: &'static [AtomicU32]) {
             entry(unsafe { &*(TOP as *const Start) })
         })
         .detach();
+}
+
+static RESTING: AtomicBool = AtomicBool::new(false);
+/// The interface has ended Rune for [`rest`].
+pub static RESTS: Signal<Cs, ()> = Signal::new();
+
+/// Somebody changes the image.
+pub fn should_rest() -> bool {
+    RESTING.load(Ordering::Acquire)
+}
+
+/// While it is kept, nobody reads or runs the image.
+pub struct Rest(());
+
+impl Drop for Rest {
+    fn drop(&mut self) {
+        CHECKED.lock(|c| c.set(false));
+        RESTING.store(false, Ordering::Release);
+        // Rune is made ready again.
+        _ = input::EVENTS.try_send(input::Event { at: Instant::now(), what: input::What::Services });
+    }
+}
+
+/// Asks the interface to end Rune, for a new image. `None` if an app is open,
+/// or if nobody answers. One at a time.
+pub async fn rest() -> Option<Rest> {
+    RESTS.reset();
+    RESTING.store(true, Ordering::Release);
+    let rest = Rest(());
+    if parts::has(parts::RUNE) {
+        input::send(input::What::Services).await;
+        with_timeout(embassy_time::Duration::from_secs(5), RESTS.wait()).await.ok()?;
+    }
+    Some(rest)
 }
 
 /// Ends Rune wherever it is, and leaves nothing of what it knew.

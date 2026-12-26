@@ -104,7 +104,7 @@ impl Md {
         self.link = Link::None;
     }
 
-    fn end_para(&mut self, ev: &mut impl Events) {
+    fn end_para(&mut self, ev: &mut dyn Events) {
         self.flush_run('\0', ev);
         if self.bang {
             self.bang = false;
@@ -116,14 +116,14 @@ impl Md {
         self.reset_inline();
     }
 
-    fn start(&mut self, kind: Kind, ev: &mut impl Events) {
+    fn start(&mut self, kind: Kind, ev: &mut dyn Events) {
         self.end_para(ev);
         self.para = Some(kind);
         ev.para(kind);
     }
 
     /// Resolve a pending run of `*` or `_` now that `next` follows it.
-    fn flush_run(&mut self, next: char, ev: &mut impl Events) {
+    fn flush_run(&mut self, next: char, ev: &mut dyn Events) {
         let n = core::mem::take(&mut self.run_n);
         if n == 0 {
             return;
@@ -156,7 +156,7 @@ impl Md {
         self.prev = d;
     }
 
-    fn inline(&mut self, c: char, ev: &mut impl Events) {
+    fn inline(&mut self, c: char, ev: &mut dyn Events) {
         if self.code {
             if c == '`' {
                 self.code = false;
@@ -222,7 +222,7 @@ impl Md {
 
     /// The collected start of a line is complete enough (or the line
     /// ended): decide what the line is, then hand on its characters.
-    fn decide(&mut self, eol: bool, ev: &mut impl Events) {
+    fn decide(&mut self, eol: bool, ev: &mut dyn Events) {
         self.deciding = false;
         let n = usize::from(self.pre_n);
         let mut line = [' '; PREFIX];
@@ -327,19 +327,19 @@ impl Md {
     }
 
     /// A line that continues the paragraph: a space between the lines.
-    fn continuation(&mut self, ev: &mut impl Events) {
+    fn continuation(&mut self, ev: &mut dyn Events) {
         self.flush_run(' ', ev);
         ev.text(' ');
         self.prev = ' ';
     }
 
-    fn rest(&mut self, chars: &[char], ev: &mut impl Events) {
+    fn rest(&mut self, chars: &[char], ev: &mut dyn Events) {
         for &c in chars {
             self.inline(c, ev);
         }
     }
 
-    pub fn char(&mut self, c: char, ev: &mut impl Events) {
+    pub fn char(&mut self, c: char, ev: &mut dyn Events) {
         if c == '\n' && core::mem::take(&mut self.after_cr) {
             return;
         }
@@ -381,7 +381,7 @@ impl Md {
         self.inline(c, ev);
     }
 
-    pub fn finish(&mut self, ev: &mut impl Events) {
+    pub fn finish(&mut self, ev: &mut dyn Events) {
         if self.deciding && self.pre_n > 0 {
             self.decide(true, ev);
         }

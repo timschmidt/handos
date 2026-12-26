@@ -19,6 +19,8 @@ struct State {
     old: bool,
     by_sector: bool,
     damage: bool,
+    /// Takes a command, but never brings the data.
+    silent: bool,
     commands: Vec<(u8, u32)>,
 }
 
@@ -37,6 +39,10 @@ fn content(sector: u32) -> [u8; SECTOR] {
 
 impl State {
     fn block(&mut self, data: &[u8]) {
+        if self.silent {
+            self.answer.push_back(0);
+            return;
+        }
         // It needs a while to find the data.
         self.answer.extend([0, 0xFF, 0xFF, 0xFF, 0xFE]);
         self.answer.extend(data);
@@ -167,10 +173,10 @@ fn reads_large_and_old_cards() {
     for (old, by_sector, sectors) in [(false, true, 15_160 * 1024), (false, false, 4 << 20), (true, false, 4 << 20)] {
         let (mut bus, mut card) = sim(State { slow: 7, old, by_sector, ..State::default() });
         let mut out = [0; SECTOR];
-        assert_eq!(wait(card.read(&mut bus, 0, &mut out)), Err(Error::Missing), "not started");
+        assert_eq!(wait(card.read(&mut bus, 0, &mut out, || false)), Err(Error::Missing), "not started");
         assert_eq!(wait(card.start(&mut bus, &mut NoDelay)), Ok(Info { sectors, by_sector }));
         for sector in [0, 1, 77_777] {
-            wait(card.read(&mut bus, sector, &mut out)).unwrap();
+            wait(card.read(&mut bus, sector, &mut out, || false)).unwrap();
             assert!(out == content(sector));
         }
     }
@@ -181,7 +187,7 @@ fn reads_large_and_old_cards() {
 fn never_writes() {
     let (mut bus, mut card) = sim(State { slow: 2, by_sector: true, ..State::default() });
     wait(card.start(&mut bus, &mut NoDelay)).unwrap();
-    wait(card.read(&mut bus, 9, &mut [0; SECTOR])).unwrap();
+    wait(card.read(&mut bus, 9, &mut [0; SECTOR], || false)).unwrap();
     let state = bus.0.borrow();
     assert!(state.commands.iter().all(|c| [0, 8, 9, 17, 41, 55, 58].contains(&c.0)), "{:?}", state.commands);
 }
@@ -196,4 +202,21 @@ fn reports_what_is_wrong() {
     assert_eq!(wait(card.start(&mut bus, &mut NoDelay)), Err(Error::Timeout));
     let (mut bus, mut card) = sim(State { damage: true, ..State::default() });
     assert_eq!(wait(card.start(&mut bus, &mut NoDelay)), Err(Error::Damaged));
+}
+
+/// A dying card must not hold the bus for longer than the caller allows.
+#[test]
+fn gives_up_when_it_is_late() {
+    let (mut bus, mut card) = sim(State::default());
+    wait(card.start(&mut bus, &mut NoDelay)).unwrap();
+    bus.0.borrow_mut().silent = true;
+    let asked = core::cell::Cell::new(0);
+    let late = || {
+        asked.set(asked.get() + 1);
+        asked.get() == 10
+    };
+    assert_eq!(wait(card.read(&mut bus, 9, &mut [0; SECTOR], late)), Err(Error::Timeout));
+    assert_eq!(asked.get(), 10);
+    bus.0.borrow_mut().silent = false;
+    wait(card.read(&mut bus, 9, &mut [0; SECTOR], || false)).unwrap();
 }

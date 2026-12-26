@@ -1,7 +1,7 @@
 //! Rune apps in the interface: the desk with the editor and the app that
 //! runs, on this side of the link; and a caretaker on core 0 that starts Rune
 //! and puts a new one in the place of a dead one.
-use crate::{rune, system::System};
+use crate::{input, rune, system::System};
 use core::sync::atomic::{AtomicU32, Ordering};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex as Cs, once_lock::OnceLock, signal::Signal};
 use hand_apps::services::{Programs as _, RunState};
@@ -38,6 +38,8 @@ pub async fn care() {
                 Done::Ended
             }
         });
+        // The interface may be waiting for nothing else.
+        input::send(input::What::Services).await;
     }
 }
 
@@ -46,6 +48,8 @@ fn why(s: rune::State) -> &'static str {
     match s {
         rune::State::Missing => "Rune is not installed",
         rune::State::Damaged => "Rune is damaged. Install it again",
+        rune::State::Unsigned => "Rune is not from the maker of this HandOS",
+        rune::State::Resting => "Rune is being updated. Try again soon",
         rune::State::Version => "Rune and HandOS are not of the same version",
         _ => "Rune does not fit into the memory",
     }
@@ -56,6 +60,8 @@ fn why(s: rune::State) -> &'static str {
 pub struct Apps {
     asked: bool,
     active: bool,
+    /// Rune was ended for an update.
+    rests: bool,
 }
 
 impl Apps {
@@ -86,11 +92,16 @@ impl Apps {
             Some(Done::Started(s)) => sys.refuse_rune(why(s)),
             Some(Done::Ended) => {
                 // This makes the link anew, so there must be no Rune now.
-                if sys.rune_is_dead() {
+                self.rests = rune::should_rest();
+                if sys.rune_is_dead() || self.rests {
                     sys.bury_rune();
                 }
                 seen = true;
-                self.ask(Want::Start);
+                if self.rests {
+                    rune::RESTS.signal(());
+                } else {
+                    self.ask(Want::Start);
+                }
             }
         }
         let run = sys.progress().1;
@@ -98,6 +109,14 @@ impl Apps {
             self.ask(Want::End);
         } else if (run == RunState::Starting || sys.is_waking()) && rune::state() != rune::State::On {
             self.ask(Want::Start);
+        }
+        if !rune::should_rest() {
+            if core::mem::take(&mut self.rests) {
+                self.ask(Want::Start);
+            }
+        } else if !self.rests && !self.active {
+            // A person's app is not cut off: then there is no update now.
+            self.ask(Want::End);
         }
         // Also one that works without a screen, because its time has come.
         let active = matches!(run, RunState::Starting | RunState::Open) || sys.is_waking();

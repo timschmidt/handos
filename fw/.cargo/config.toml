@@ -3,11 +3,13 @@ target = "xtensa-esp32s3-none-elf"
 
 [unstable]
 build-std = ["core", "alloc"]
+build-std-features = ["optimize_for_size"]
+trim-paths = true
 
 [target.xtensa-esp32s3-none-elf]
 # Four data lines (qio) do not start on this board. Without -f the flash runs at half the speed.
 runner = "espflash flash --monitor --chip esp32s3 -s 16mb -m dio -f 80mhz --partition-table partitions.csv"
-rustflags = ["-C", "link-arg=-nostartfiles"]
+rustflags = ["--cfg", "sha2_backend_soft=\"compact\"", "-C", "link-arg=-nostartfiles"]
 
 [env]
 # Internal memory is what is short: the radio's own code would take 40 KB of it.

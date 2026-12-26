@@ -78,6 +78,10 @@ pub fn with_huge_stack<T: Send + 'static>(_: Guarded, f: impl FnOnce() -> T + Se
     let first = thread::ThreadSpawner::from_static(stack).with_name("first").with_pinned_to(Cpu::ProCpu).spawn(f);
     flash::help(|| first.is_finished());
     let (made, _) = first.join();
+    // While no code is set the keys were there, and one that is set later
+    // does not change them. Rune's window is emptied before Rune starts.
+    // SAFETY: the thread has ended, and nobody else has got this memory yet.
+    unsafe { core::ptr::write_bytes(HUGE as *mut u8, 0, rune::RAM - HUGE) };
     set_end(rune::RAM);
     made
 }

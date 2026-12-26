@@ -48,7 +48,8 @@ pub fn poor() {
     STATE.lock(|s| s.set(Some(seed)));
 }
 
-/// Fills `out`, or stops the device if there never was a seed. The services call this for keys and nonces.
+/// Fills `out`, or stops the device if there never was a seed. The services
+/// call this for keys and nonces.
 pub fn fill(out: &mut [u8]) {
     for part in out.chunks_mut(32) {
         let mut fresh = [0; 32];

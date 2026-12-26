@@ -37,7 +37,8 @@ pub struct Info {
     pub by_sector: bool,
 }
 
-/// How often to ask for the first byte of a block. One byte takes 2 us or more with all that surrounds it.
+/// How often to ask for the first byte of a block, if nobody says before that it is late. One byte takes 2 us or more
+/// with all that surrounds it.
 const WAIT_BYTES: u32 = 50_000;
 
 const GO_IDLE: u8 = 0;
@@ -106,22 +107,24 @@ impl<C: OutputPin> Card<C> {
         self.expect(bus, READ_OCR, 0, &mut ocr).await?;
         let by_sector = modern && ocr[0] & 0x40 != 0;
         let mut csd = [0; 16];
-        self.data(bus, SEND_CSD, 0, &mut csd).await?;
+        self.data(bus, SEND_CSD, 0, &mut csd, || false).await?;
         let info = Info { sectors: sectors(&csd).ok_or(Error::Unknown)?, by_sector };
         self.info = Some(info);
         Ok(info)
     }
 
-    /// Reads one sector: 0.3 ms at [`READ_KHZ`], and what the card takes to find it.
+    /// Reads one sector: 0.3 ms at [`READ_KHZ`], and what the card takes to find it. That is 100 ms at most
+    /// (*SD* 4.6.2.1), but a dying one takes for ever, so `late` says when to give up. This module has no clock.
     pub async fn read<B: SpiBus>(
         &mut self,
         bus: &mut B,
         sector: u32,
         out: &mut [u8; SECTOR],
+        late: impl Fn() -> bool,
     ) -> Result<(), Error<B::Error>> {
         let info = self.info.ok_or(Error::Missing)?;
         let at = if info.by_sector { sector } else { sector.wrapping_mul(SECTOR as u32) };
-        self.data(bus, READ_SECTOR, at, out).await
+        self.data(bus, READ_SECTOR, at, out, late).await
     }
 
     async fn expect<B: SpiBus>(
@@ -159,9 +162,10 @@ impl<C: OutputPin> Card<C> {
         command: u8,
         argument: u32,
         out: &mut [u8],
+        late: impl Fn() -> bool,
     ) -> Result<(), Error<B::Error>> {
         let _ = self.select.set_low();
-        let result = self.block(bus, command, argument, out).await;
+        let result = self.block(bus, command, argument, out, late).await;
         self.release(bus).await?;
         result
     }
@@ -172,16 +176,17 @@ impl<C: OutputPin> Card<C> {
         command: u8,
         argument: u32,
         out: &mut [u8],
+        late: impl Fn() -> bool,
     ) -> Result<(), Error<B::Error>> {
         match self.exchange(bus, command, argument, &mut []).await? {
             0 => {}
             answer => return Err(Error::Refused(command, answer)),
         }
-        // 100 ms at most (*SD* 4.6.2.1).
         let mut first = [0xFF; 1];
         for _ in 0..WAIT_BYTES {
             get(bus, &mut first).await?;
             match first[0] {
+                0xFF if late() => break,
                 0xFF => {}
                 0xFE => {
                     get(bus, out).await?;

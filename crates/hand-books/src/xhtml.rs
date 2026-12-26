@@ -181,12 +181,12 @@ impl Default for Xhtml {
     }
 }
 
-struct On<'a, E: Events> {
+struct On<'a> {
     p: &'a mut Parse,
-    ev: &'a mut E,
+    ev: &'a mut dyn Events,
 }
 
-impl<E: Events> Handler for On<'_, E> {
+impl Handler for On<'_> {
     fn start(&mut self, name: &[u8]) {
         let p = &mut *self.p;
         p.cur = element(name);
@@ -273,7 +273,7 @@ impl Xhtml {
         }
     }
 
-    pub fn char(&mut self, c: char, ev: &mut impl Events) {
+    pub fn char(&mut self, c: char, ev: &mut dyn Events) {
         self.xml.char(c, &mut On { p: &mut self.p, ev });
     }
 
@@ -282,7 +282,7 @@ impl Xhtml {
         self.p.charset.take()
     }
 
-    pub fn finish(&mut self, ev: &mut impl Events) {
+    pub fn finish(&mut self, ev: &mut dyn Events) {
         self.xml.finish(&mut On { p: &mut self.p, ev });
         let p = &mut self.p;
         while p.depth > 0 {
@@ -307,7 +307,7 @@ impl Parse {
     }
 
     /// A paragraph of the kind here starts (empty ones are dropped).
-    fn reopen(&self, ev: &mut impl Events) {
+    fn reopen(&self, ev: &mut dyn Events) {
         ev.para(self.para_kind());
         ev.style(self.flags());
     }
@@ -319,7 +319,7 @@ impl Parse {
         self.depth = self.depth.saturating_add(1);
     }
 
-    fn open(&mut self, el: El, void: bool, ev: &mut impl Events) {
+    fn open(&mut self, el: El, void: bool, ev: &mut dyn Events) {
         match el {
             El::Body => {
                 // The head ends here even if it was not closed.
@@ -378,7 +378,7 @@ impl Parse {
         self.skip > 0 || self.head > 0
     }
 
-    fn bullet(&mut self, ev: &mut impl Events) {
+    fn bullet(&mut self, ev: &mut dyn Events) {
         let k = usize::from(self.list_n).min(LISTS).checked_sub(1);
         let n = k.map_or(0, |k| self.lists[k]);
         if n == 0 {
@@ -404,7 +404,7 @@ impl Parse {
     }
 
     /// The top element closes.
-    fn pop(&mut self, ev: &mut impl Events) {
+    fn pop(&mut self, ev: &mut dyn Events) {
         let d = usize::from(self.depth);
         self.depth -= 1;
         let Some(&el) = self.stack.get(d - 1) else { return };
@@ -433,7 +433,7 @@ impl Parse {
 
     /// The end tag `el`: pop to its open tag (tolerating unclosed tags
     /// inside it, ignoring a stray end tag).
-    fn end_tag(&mut self, el: El, ev: &mut impl Events) {
+    fn end_tag(&mut self, el: El, ev: &mut dyn Events) {
         let Some(at) = self.tracked().iter().rposition(|&e| e == el) else {
             if usize::from(self.depth) > DEPTH {
                 // An end tag of an untracked element (no telling which).

@@ -14,10 +14,13 @@ workspace = true
 [dependencies]
 anyhow = "1"
 ed25519-dalek = "3"
+embedded-storage-async = "0.4.1"
 flate2 = "1"
 getrandom = "0.4"
 hand-map = { path = "../crates/hand-map" }
+hand-pim = { path = "../crates/hand-pim" }
 hand-reference = { path = "../crates/hand-reference" }
+hand-settings = { path = "../crates/hand-settings" }
 hand-rune-abi = { path = "../crates/hand-rune-abi" }
 hand-ui = { path = "../crates/hand-ui" }
 hand-update = { path = "../crates/hand-update" }

@@ -5,6 +5,8 @@ target-dir = "../fw/target"
 
 [unstable]
 build-std = ["core", "alloc"]
+build-std-features = ["optimize_for_size"]
+trim-paths = true
 
 [target.xtensa-esp32s3-none-elf]
 # All memory of this image is PSRAM, where the chip's compare-and-swap is not

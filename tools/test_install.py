@@ -32,6 +32,9 @@ class FakeTool:
 
     def read_flash(self, _, at, length, __):
         self.done.append("read")
+        if at == install.TABLE:
+            with tempfile.TemporaryDirectory() as d:
+                return install.table(Path(d, "table")).read_bytes().ljust(length, b"\xff")
         return bytes([at >> 12 & 255]) * (length - self.short)
 
     def write_flash(self, _, all_, **__):
@@ -117,15 +120,17 @@ class Install(unittest.TestCase):
                 install.image(elf, Path(d, "x.bin"), True)
 
     def test_the_boot_data_come_last(self):
-        c = install.command("py", "/dev/ttyX", [(0x410000, Path("n")), (0x9000, Path("b"))], save="s")
-        self.assertEqual(c[3:], [install.CHILD, "0", "/dev/ttyX", "s", "0x410000", "n", "0x9000", "b"])
+        c = install.command("/dev/ttyX", "t", [(0x4d0000, Path("n")), (0x9000, Path("b"))], save="s")
+        self.assertEqual(c[1:], [install.CHILD, "0", "/dev/ttyX", "t", "s", "0x4d0000", "n", "0x9000", "b"])
 
     def test_one_connection_copies_then_writes_then_starts(self):
         with tempfile.TemporaryDirectory() as d:
-            name, all_ = f"{d}/old", [(0x410000, "n"), (0x9000, "b")]
+            name, all_ = f"{d}/old", [(0x4d0000, "n"), (0x9000, "b")]
+            table = install.table(Path(d, "table"))
             tool = FakeTool()
-            install.transfer(tool, "/dev/ttyX", all_, name)
-            self.assertEqual(tool.done, ["connect", "stub", "attach", "read", "read", "write", "start", "close"])
+            install.transfer(tool, "/dev/ttyX", table, all_, name)
+            # The first of the three is the partition table.
+            self.assertEqual(" ".join(tool.done), "connect stub attach read read read write start close")
             self.assertEqual(tool.wrote, all_)
             for at, length in install.STORES:
                 copy = Path(f"{name}-{at:#x}.bin")
@@ -134,15 +139,23 @@ class Install(unittest.TestCase):
             # A copy is never written over, and a copy that failed stops all.
             for tool in FakeTool(), FakeTool(short=True):
                 with self.assertRaises((FileExistsError, RuntimeError)):
-                    install.transfer(tool, "/dev/ttyX", all_, name)
+                    install.transfer(tool, "/dev/ttyX", table, all_, name)
                 self.assertNotIn("write", tool.done)
                 self.assertEqual(tool.done.count("connect"), 1)
                 self.assertEqual(tool.done[-2:], ["start", "close"])
 
+    def test_other_partitions_are_left_alone(self):
+        tool = FakeTool()
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "t").write_bytes(b"another table")
+            with self.assertRaises(RuntimeError):
+                install.transfer(tool, "/dev/ttyX", Path(d, "t"), [(0x9000, "b")], "")
+        self.assertNotIn("write", tool.done)
+
     def test_a_failed_connection_is_not_repeated(self):
         tool = FakeTool(deaf=True)
         with self.assertRaises(OSError):
-            install.transfer(tool, "/dev/ttyX", [], "")
+            install.transfer(tool, "/dev/ttyX", "", [], "")
         self.assertEqual(tool.done, ["connect"])
 
     def test_the_real_esptool_takes_these_calls(self):

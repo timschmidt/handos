@@ -233,7 +233,7 @@ impl<const V: usize> Xml<V> {
     }
 
     /// The attribute read so far is complete.
-    fn attr_done(&mut self, h: &mut impl Handler) {
+    fn attr_done(&mut self, h: &mut dyn Handler) {
         if self.attr_n > 0 {
             let n = usize::from(self.val_n).min(V);
             h.attr(&self.attr[..usize::from(self.attr_n)], &self.val[..n], self.hash);
@@ -253,14 +253,14 @@ impl<const V: usize> Xml<V> {
     }
 
     /// The name ends: a start tag is told at once (its attributes follow).
-    fn name_done(&mut self, h: &mut impl Handler) {
+    fn name_done(&mut self, h: &mut dyn Handler) {
         if !self.close {
             let n = usize::from(self.name_n);
             h.start(&self.name[..n]);
         }
     }
 
-    fn tag_done(&mut self, h: &mut impl Handler) {
+    fn tag_done(&mut self, h: &mut dyn Handler) {
         if self.close {
             h.end(self.name());
         } else {
@@ -270,11 +270,11 @@ impl<const V: usize> Xml<V> {
         self.st = St::Text;
     }
 
-    fn put(&mut self, c: char, h: &mut impl Handler) {
+    fn put(&mut self, c: char, h: &mut dyn Handler) {
         if self.ent_value { self.push_val(c) } else { h.text(c) }
     }
 
-    fn entity_done(&mut self, semi: bool, h: &mut impl Handler) {
+    fn entity_done(&mut self, semi: bool, h: &mut dyn Handler) {
         let n = usize::from(self.ent_n);
         self.ent_n = 0;
         let ent = self.ent;
@@ -293,7 +293,7 @@ impl<const V: usize> Xml<V> {
         }
     }
 
-    pub fn char(&mut self, c: char, h: &mut impl Handler) {
+    pub fn char(&mut self, c: char, h: &mut dyn Handler) {
         match self.st {
             St::Text => match c {
                 '<' => self.st = St::Open,
@@ -511,7 +511,7 @@ impl<const V: usize> Xml<V> {
     }
 
     /// End of the document: an unfinished reference is told as text.
-    pub fn finish(&mut self, h: &mut impl Handler) {
+    pub fn finish(&mut self, h: &mut dyn Handler) {
         if self.st == St::Entity && !self.ent_value {
             self.st = St::Text;
             self.entity_done(false, h);
