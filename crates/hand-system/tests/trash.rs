@@ -78,7 +78,12 @@ fn the_power_may_fail_at_any_write() {
 /// back with it, under its new name if it gets one.
 #[test]
 fn the_marks_go_with_their_recording() {
-    let folder = hand_recorder::name::FOLDER;
+    go_with_marks(hand_recorder::name::FOLDER);
+    // Its owner has moved it.
+    go_with_marks("/Away");
+}
+
+fn go_with_marks(folder: &str) {
     let (sound, marks) = (format!("{folder}/Talk.wav"), format!("{folder}/Talk.marks.txt"));
     let ((), d) = on(&card(KINDS[1]), None, async |v| {
         v.create_dir(folder).await.unwrap();
@@ -117,6 +122,13 @@ fn the_marks_go_with_their_recording() {
         let cut = back(&gone.inner, Some(n));
         assert_eq!(owners(&state(&back(&cut.inner, None).inner)), first, "back, cut after {n}");
     }
+
+    // Marks that belong to nothing any more are not replaced.
+    let ((), other) = on(&gone.inner, None, async |v| put(v, &marks, b"other").await);
+    let now = state(&back(&other.inner, None).inner);
+    let there = |name: &str| now.get(&format!("{folder}/{name}")).cloned().flatten().unwrap_or_default();
+    assert_eq!((there("Talk.marks.txt"), there("Talk (2).marks.txt")), (b"other".to_vec(), b"0:07\n".to_vec()));
+    assert_eq!(there("Talk (2).wav"), [1; 2000]);
 
     // Its place is taken, by one with marks of its own.
     let ((), other) = on(&gone.inner, None, async |v| {

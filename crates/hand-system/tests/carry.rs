@@ -231,3 +231,105 @@ fn a_full_card_says_so_and_has_no_half_file() {
         assert!(free - after <= 3 * (32 << 10), "{kind:?}: {free} {after}");
     }
 }
+
+/// The marks of a recording lie beside it. Wherever it goes, they go along;
+/// after a cut the next start sees to that.
+#[test]
+fn a_recording_takes_its_marks_along() {
+    for kind in KINDS {
+        let ((), disk) = on(&card(kind), None, async |v| {
+            v.create_dir("/Recordings").await.unwrap();
+            put(v, "/Recordings/Talk.wav", &[1; 2000]).await;
+            put(v, "/Recordings/Talk.marks.txt", b"0:07\n").await;
+        });
+        let disk = disk.inner.freeze();
+        let first = owners(&state(&disk));
+        let both = |s: &State, to: &str, copy: bool| {
+            let s = brought(s, "/Recordings/Talk.wav", &format!("{to}.wav"), copy);
+            brought(&s, "/Recordings/Talk.marks.txt", &format!("{to}.marks.txt"), copy)
+        };
+        let rename = |disk: &SparseDisk, writes, new: &str| {
+            with(disk, writes, at(TODAY), async |f, v| {
+                go(f, v, &["Recordings"]).await;
+                assert_eq!(f.rename_file(index_of(f, "Talk.wav"), new), Ok(()));
+                settle(f, v, at(TODAY)).await;
+            })
+            .1
+        };
+        type Way<'a> = (&'a str, State, &'a dyn Fn(&SparseDisk, Option<u64>) -> FaultyDisk<SparseDisk>);
+        let ways: [Way<'_>; 3] = [
+            ("move", both(&first, "/Walks/Talk", false), &|d, n| {
+                bring(d, n, &["Recordings"], "Talk.wav", &["Walks"], false)
+            }),
+            ("copy", both(&first, "/Walks/Talk", true), &|d, n| {
+                bring(d, n, &["Recordings"], "Talk.wav", &["Walks"], true)
+            }),
+            ("rename", both(&first, "/Recordings/Ida", false), &|d, n| rename(d, n, "Ida.wav")),
+        ];
+        for (what, there, act) in ways {
+            let whole = act(&disk, None);
+            assert_eq!(owners(&state(&whole.inner)), there, "{kind:?} {what}");
+            let (mut before, mut after) = (0, 0);
+            for n in 0..whole.writes_done {
+                let cut = act(&disk, Some(n));
+                let ((), d) = with(&cut.inner, None, at(TODAY), async |_, _| ());
+                let now = state(&d.inner);
+                if owners(&now) == first {
+                    before += 1;
+                } else {
+                    after += 1;
+                    assert_eq!(owners(&now), there, "{kind:?} {what}: cut after {n}");
+                }
+                let left = |k: &String| k.starts_with("/.handos/copy") || k.starts_with("/.handos/marks");
+                assert!(!now.keys().any(left), "{kind:?} {what}: cut after {n}: {:?}", now.keys());
+            }
+            assert!(before > 2 && after > 1, "{kind:?} {what}: {before} {after}");
+        }
+        // Only the ending, or only the size of a letter.
+        let now = owners(&state(&rename(&disk, None, "Talk.ogg").inner));
+        assert_eq!(now, brought(&first, "/Recordings/Talk.wav", "/Recordings/Talk.ogg", false));
+        assert_eq!(owners(&state(&rename(&disk, None, "talk.wav").inner)), both(&first, "/Recordings/talk", false));
+
+        // Marks that belong to nothing any more are not replaced.
+        let ((), other) = on(&disk, None, async |v| {
+            put(v, "/Walks/Talk.marks.txt", b"other").await;
+            put(v, "/Recordings/Ida.marks.txt", b"other").await;
+        });
+        let other = other.inner.freeze();
+        let first = owners(&state(&other));
+        for copy in [false, true] {
+            let now = bring(&other, None, &["Recordings"], "Talk.wav", &["Walks"], copy);
+            assert_eq!(owners(&state(&now.inner)), both(&first, "/Walks/Talk (2)", copy));
+        }
+        assert_eq!(owners(&state(&rename(&other, None, "Ida.wav").inner)), first);
+    }
+}
+
+/// Whoever writes on the card may write that note too.
+#[test]
+fn a_strange_note_about_marks_moves_nothing() {
+    let ((), disk) = on(&card(KINDS[1]), None, async |v| {
+        put(v, "/Talk.wav", b"new").await;
+        put(v, "/Walks/Old.marks.txt", b"0:07\n").await;
+    });
+    let first = owners(&state(&disk.inner));
+    let (old, new) = ("/Walks/Old.wav", "/Talk.wav");
+    let head = "HandOS marks 1";
+    for text in [
+        format!("{head}\n{old}\n{new}\n"),
+        format!("{head}\n{old}\n{new}\nen"),
+        format!("{head}\n/Walks/../Walks/Old.wav\n{new}\nend\n"),
+        format!("{head}\n{old}\n/.handos/x.wav\nend\n"),
+        format!("{head}\n{old}\n/Gone.wav\nend\n"),
+        "x".repeat(5000),
+    ] {
+        let ((), d) = on(&disk.inner, None, async |v| {
+            v.create_dir("/.handos").await.unwrap();
+            put(v, "/.handos/marks.was", text.as_bytes()).await;
+        });
+        let ((), d) = with(&d.inner, None, at(TODAY), async |_, _| ());
+        let now = state(&d.inner);
+        assert_eq!(owners(&now), first, "{text:.60}");
+        assert!(!now.contains_key("/.handos/marks.was"));
+    }
+}

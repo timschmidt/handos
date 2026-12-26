@@ -145,8 +145,13 @@ fn marks(n: u32) -> Short {
     text!("{FOLDER}/{n}.marks")
 }
 
+/// Whether marks can lie beside it. The owner may keep a recording anywhere.
+pub(crate) fn may_have_marks(what: Waste) -> bool {
+    matches!(what, Waste::Recording | Waste::Song)
+}
+
 /// Where they lie beside the recording.
-fn beside(recording: &str) -> Path {
+pub(crate) fn beside(recording: &str) -> Path {
     let stem = recording.rsplit_once('.').map_or(recording, |p| p.0);
     text!("{stem}{MARKS_FILE}")
 }
@@ -165,7 +170,7 @@ pub(crate) fn kind(folder: &str, name: &str, is_folder: bool) -> Waste {
 }
 
 /// Whether a path out of a text may be used: whole, and nowhere that is ours.
-fn is_sound(path: &str) -> bool {
+pub(crate) fn is_sound(path: &str) -> bool {
     let mut parts = path.split('/');
     parts.next() == Some("")
         && parts.clone().next().is_some_and(|p| !p.eq_ignore_ascii_case(".handos"))
@@ -201,23 +206,32 @@ fn another(name: &str, k: u32) -> Path {
     }
 }
 
-/// A free path for `name` in `folder`: with a number if it is taken.
+/// A free path for `name` in `folder`: with a number if it is taken. With
+/// `marks`, the place beside it for the marks of a recording is free too.
 pub(crate) async fn place_for<D: BlockDevice>(
     card: &mut Volume<'_, D>,
     folder: &str,
     name: &str,
     to: &mut Path,
+    marks: bool,
 ) -> Result<(), Error<D::Error>> {
     *to = below(folder, name).ok_or(Error::NameTooLong)?;
     let mut k = 1;
-    while card.exists(to).await? {
-        k += 1;
+    loop {
+        let mut taken = card.exists(to).await?;
+        if marks && !taken {
+            *to = beside(to);
+            taken = card.exists(to).await?;
+        }
+        k += u32::from(taken);
         if k > 999 {
             return Err(Error::AlreadyExists);
         }
-        *to = below(folder, &another(name, k)).ok_or(Error::NameTooLong)?;
+        *to = if k == 1 { below(folder, name) } else { below(folder, &another(name, k)) }.ok_or(Error::NameTooLong)?;
+        if !taken {
+            return Ok(());
+        }
     }
-    Ok(())
 }
 
 /// Moves what belongs to a thing after it. Most things have nothing such, and
@@ -558,7 +572,7 @@ impl Bin {
         let folder = self.paths[0].rsplit_once('/').map_or("", |p| p.0);
         let is_folder = e.is_dir();
         let what = kind(folder, e.name(), is_folder);
-        if what == Waste::Recording {
+        if may_have_marks(what) {
             // Only now: whenever the power fails, they lie with it or where
             // they were.
             self.paths[2] = beside(&self.paths[0]);
@@ -639,9 +653,12 @@ impl Bin {
         if !folder.is_empty() && card.open_dir(folder).await.is_err() {
             folder.clear();
         }
-        place_for(card, folder, e.name(), to).await?;
-        *folder = beside(to);
-        follow(card, &marks(n), folder).await?;
+        let marked = card.exists(&marks(n)).await?;
+        place_for(card, folder, e.name(), to, marked).await?;
+        if marked {
+            *folder = beside(to);
+            follow(card, &marks(n), folder).await?;
+        }
         card.rename(from, to).await?;
         match card.remove(&home(n)).await {
             Ok(()) => _ = card.remove(&note(n)).await,

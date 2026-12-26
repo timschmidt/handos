@@ -422,7 +422,7 @@ impl<'m> Walks<'m> {
             None => {
                 make_folder(card, FOLDER).await?;
                 let mut path = Path::new();
-                place_for(card, FOLDER, &text!("{name}.gpx") as &Str<64>, &mut path).await?;
+                place_for(card, FOLDER, &text!("{name}.gpx") as &Str<64>, &mut path, false).await?;
                 (path, 0)
             }
         };

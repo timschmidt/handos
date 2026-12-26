@@ -6,10 +6,15 @@
 //! is deleted when the card is there again.
 //!
 //! Nothing is ever replaced: a second "Pier.bmp" becomes "Pier (2).bmp".
+//!
+//! The marks of a recording lie in a file beside it and go along. For these two
+//! moves there is a note on the card, with both paths of the recording: if the
+//! power fails between them, the second one is made at the next start.
 
 use crate::Work;
+use crate::dictaphone::MARKS_FILE;
 use crate::folder::{Path, below, find};
-use crate::waste::place_for;
+use crate::waste::{beside, is_sound, kind, may_have_marks, place_for};
 use hand_apps::services::Carried;
 use hand_fs::unicode::eq_ignore_case;
 use hand_fs::{BlockDevice, DirCursor, DirEntry, Error, File, OpenMode, Volume};
@@ -17,6 +22,11 @@ use hand_ui::Str;
 
 /// Where copies are made.
 pub const FOLDER: &str = "/.handos/copy";
+/// The note about a recording whose marks are to follow it.
+const PAIR: &str = "/.handos/marks.was";
+/// The first line of it, and the last: one that is cut off means nothing.
+const HEAD: &str = "HandOS marks 1";
+const END: &str = "end";
 /// Folders inside each other that are copied. A damaged card may lead in
 /// circles.
 const DEEP: usize = 12;
@@ -52,6 +62,8 @@ enum Stage {
     Walk,
     /// The contents of a file.
     Pour,
+    /// The marks beside the recording that was copied.
+    Marks,
     Finish,
 }
 
@@ -65,6 +77,7 @@ pub(crate) struct Carrier {
     name: Path,
     /// What is being written now.
     at: Path,
+    /// From and to; for the marks too, when their turn comes.
     paths: [Path; 2],
     ways: [Option<DirCursor>; DEEP],
     depth: usize,
@@ -76,7 +89,51 @@ pub(crate) struct Carrier {
     told: u64,
     /// The folder of copies may have something in it.
     litter: bool,
-    path: [u8; 1024],
+    /// The note about marks may be there.
+    pair: bool,
+    /// What is copied has marks, and they are not copied yet.
+    marked: bool,
+    path: [u8; 1100],
+}
+
+/// Whether there are marks beside the recording `from`. `marks` is overwritten.
+async fn has_marks<D: BlockDevice>(
+    card: &mut Volume<'_, D>,
+    e: &DirEntry,
+    from: &str,
+    marks: &mut Path,
+) -> Result<bool, Error<D::Error>> {
+    let folder = from.rsplit_once('/').map_or("", |p| p.0);
+    *marks = beside(from);
+    Ok(may_have_marks(kind(folder, e.name(), e.is_dir())) && card.exists(marks).await?)
+}
+
+/// Notes that the marks of `from` are to follow it to `to`.
+async fn note<D: BlockDevice>(card: &mut Volume<'_, D>, from: &str, to: &str) -> Result<(), Error<D::Error>> {
+    match card.create_dir("/.handos").await {
+        Ok(()) | Err(Error::AlreadyExists) => {}
+        Err(e) => return Err(e),
+    }
+    let mut f = card.open(PAIR, OpenMode::Truncate).await?;
+    for part in [HEAD, "\n", from, "\n", to, "\n", END, "\n"] {
+        let mut rest = part.as_bytes();
+        while !rest.is_empty() {
+            match card.write(&mut f, rest).await? {
+                0 => return Err(Error::NoSpace),
+                n => rest = &rest[n..],
+            }
+        }
+    }
+    card.close(f).await?;
+    card.flush().await
+}
+
+/// The two paths out of a note. It may have been written by anybody.
+fn read_note(b: &[u8]) -> Option<(&str, &str)> {
+    let mut lines = core::str::from_utf8(b).ok()?.lines();
+    let (head, from, to, end) = (lines.next()?, lines.next()?, lines.next()?, lines.next()?);
+    let ours = is_sound(from) || from.strip_prefix(FOLDER).is_some_and(is_sound);
+    (head == HEAD && end == END && ours && is_sound(to)).then_some((from, to))
 }
 
 impl Carrier {
@@ -97,14 +154,16 @@ impl Carrier {
             bytes: 0,
             told: 0,
             litter: false,
-            path: [0; 1024],
+            pair: false,
+            marked: false,
+            path: [0; 1100],
         }
     }
 
     /// Another card, or none.
     pub(crate) fn set_card(&mut self, there: bool) {
         (self.held, self.quick, self.stage, self.files) = (None, None, Stage::Rest, None);
-        self.litter = there;
+        (self.litter, self.pair) = (there, there);
     }
 
     // -- for the screens ------------------------------------------------------
@@ -197,7 +256,11 @@ impl Carrier {
         card: &mut Volume<'_, D>,
         e: &mut DirEntry,
     ) -> Result<bool, Error<D::Error>> {
+        if self.pair {
+            self.follow(card).await?;
+        }
         let [from, to] = &mut self.paths;
+        let mut marked = false;
         match (&mut self.quick, &self.held) {
             (Some(Quick::Move(folder)), Some((p, _))) => {
                 if eq_ignore_case(&p.folder, folder) {
@@ -205,16 +268,31 @@ impl Carrier {
                 }
                 find(card, &p.folder, p.index, &p.name, e).await?;
                 *from = below(&p.folder, e.name()).ok_or(Error::NameTooLong)?;
-                place_for(card, folder, e.name(), to).await?;
+                marked = has_marks(card, e, from, to).await?;
+                place_for(card, folder, e.name(), to, marked).await?;
+                if marked {
+                    self.pair = true;
+                    note(card, from, to).await?;
+                }
                 card.rename(from, to).await?;
             }
             (Some(Quick::Rename(p, new)), _) => {
                 find(card, &p.folder, p.index, &p.name, e).await?;
                 *from = below(&p.folder, e.name()).ok_or(Error::NameTooLong)?;
+                marked = has_marks(card, e, from, to).await?;
                 *to = below(&p.folder, new).ok_or(Error::NameTooLong)?;
                 // The volume would replace the other one.
                 if !eq_ignore_case(e.name(), new) && card.exists(to).await? {
                     return Err(Error::AlreadyExists);
+                }
+                if marked {
+                    *to = beside(to);
+                    if !eq_ignore_case(&beside(from), to) && card.exists(to).await? {
+                        return Err(Error::AlreadyExists);
+                    }
+                    *to = below(&p.folder, new).ok_or(Error::NameTooLong)?;
+                    self.pair = true;
+                    note(card, from, to).await?;
                 }
                 card.rename(from, to).await?;
             }
@@ -225,7 +303,42 @@ impl Carrier {
             _ => return Ok(false),
         }
         card.flush().await?;
+        if marked {
+            self.follow(card).await?;
+        }
         Ok(true)
+    }
+
+    /// Moves the marks after the recording that the note is about, if it was
+    /// moved, and takes the note away.
+    async fn follow<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Result<(), Error<D::Error>> {
+        self.pair = false;
+        let mut f = match card.open(PAIR, OpenMode::Read).await {
+            Err(Error::NotFound) => return Ok(()),
+            f => f?,
+        };
+        let len = card.read_exact_or_eof(&mut f, &mut self.path).await?;
+        if card.is_read_only() {
+            return Ok(());
+        }
+        if let Some((from, to)) = read_note(&self.path[..len]) {
+            let [old, new] = &mut self.paths;
+            (*old, *new) = (beside(from), beside(to));
+            let moved = eq_ignore_case(from, to) || !card.exists(from).await?;
+            let free = eq_ignore_case(old, new) || !card.exists(new).await?;
+            // The end is missing where a path has no room for it.
+            let free = free && new.ends_with(MARKS_FILE);
+            if **old != **new && moved && free && card.exists(to).await? && card.exists(old).await? {
+                match card.rename(old, new).await {
+                    // Better there than nowhere.
+                    Err(Error::NameTooLong) => {}
+                    r => r?,
+                }
+                card.flush().await?;
+            }
+        }
+        card.remove(PAIR).await?;
+        card.flush().await
     }
 
     /// One short piece of a copy. `Ok(true)` when it is done and in its place,
@@ -235,6 +348,11 @@ impl Carrier {
         card: &mut Volume<'_, D>,
         e: &mut DirEntry,
     ) -> Result<(Work, bool), Error<D::Error>> {
+        if self.pair {
+            // Before the copies are cleared away: marks may be among them.
+            self.follow(card).await?;
+            return Ok((Work::More, false));
+        }
         if self.litter {
             self.litter = false;
             if let Some((_, f)) = self.files.take() {
@@ -255,10 +373,21 @@ impl Carrier {
             }
             Stage::Walk => self.walk(card, e).await?,
             Stage::Pour => self.pour(card).await?,
+            Stage::Marks => self.take_marks(card).await?,
             Stage::Finish => {
-                place_for(card, &self.to, &self.name, &mut self.paths[1]).await?;
-                card.rename(&self.at, &self.paths[1]).await?;
+                let to = &mut self.paths[1];
+                *to = beside(&self.at);
+                let marked = card.exists(to).await?;
+                place_for(card, &self.to, &self.name, to, marked).await?;
+                if marked {
+                    self.pair = true;
+                    note(card, &self.at, to).await?;
+                }
+                card.rename(&self.at, to).await?;
                 card.flush().await?;
+                if marked {
+                    self.follow(card).await?;
+                }
                 (self.held, self.stage) = (None, Stage::Rest);
                 return Ok((Work::Changed, true));
             }
@@ -295,6 +424,9 @@ impl Carrier {
                 Err(e) => return Err(e),
             }
         }
+        self.paths[0] = below(&p.folder, e.name()).ok_or(Error::NameTooLong)?;
+        let [from, marks] = &mut self.paths;
+        self.marked = has_marks(card, e, from, marks).await?;
         (self.name, self.at) = (e.name().into(), FOLDER.into());
         self.enter(card, e).await
     }
@@ -319,11 +451,31 @@ impl Carrier {
     /// Back to the folder above; at the top all is done.
     fn leave(&mut self) {
         if self.depth == 0 {
-            self.stage = Stage::Finish;
+            self.stage = if self.marked { Stage::Marks } else { Stage::Finish };
         } else {
             self.at = self.at.rsplit_once('/').map_or("", |p| p.0).into();
             self.stage = Stage::Walk;
         }
+    }
+
+    /// Copies the marks too, beside the copy.
+    async fn take_marks<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Result<(), Error<D::Error>> {
+        (self.marked, self.stage) = (false, Stage::Finish);
+        let Some((p, _)) = &self.held else { return Err(Error::NotFound) };
+        self.paths[0] = below(&p.folder, &self.name).ok_or(Error::NameTooLong)?;
+        let [recording, marks] = &mut self.paths;
+        *marks = beside(recording);
+        match card.open(marks, OpenMode::Read).await {
+            Ok(from) => {
+                *marks = beside(&self.at);
+                self.files = Some((from, card.open(marks, OpenMode::CreateNew).await?));
+                self.stage = Stage::Pour;
+            }
+            // Deleted meanwhile.
+            Err(Error::NotFound) => {}
+            Err(e) => return Err(e),
+        }
+        Ok(())
     }
 
     async fn walk<D: BlockDevice>(
