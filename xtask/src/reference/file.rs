@@ -78,7 +78,7 @@ fn string(out: &mut Vec<u8>, t: &str) -> anyhow::Result<()> {
 
 /// DEFLATE as small as it gets. A window of 8 KB is enough by the size of a
 /// block, whatever the packer uses.
-fn pack(data: &[u8]) -> anyhow::Result<Vec<u8>> {
+pub(crate) fn pack(data: &[u8]) -> anyhow::Result<Vec<u8>> {
     let mut out = Vec::with_capacity(data.len() + 1024);
     let state = Compress::new(Compression::best(), false).compress_vec(data, &mut out, FlushCompress::Finish)?;
     ensure!(state == flate2::Status::StreamEnd, "a block was not packed");

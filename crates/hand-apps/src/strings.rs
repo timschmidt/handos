@@ -107,6 +107,7 @@ strings! {
     silent: &'static str = "Silent",
     on: &'static str = "On",
     screen_light: &'static str = "Screen light",
+    key_light: &'static str = "Keyboard light",
     volume: &'static str = "Volume",
     lock: &'static str = "Lock",
     clean: &'static str = "Clean",

@@ -994,6 +994,7 @@ dependencies = [
 name = "hand-about"
 version = "0.1.0"
 dependencies = [
+ "hand-books",
  "hand-ui",
 ]
 
@@ -1422,6 +1423,7 @@ dependencies = [
  "embedded-io-async",
  "embedded-nal-async",
  "embedded-storage-async",
+ "hand-about",
  "hand-apps",
  "hand-audio",
  "hand-books",

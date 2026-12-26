@@ -253,6 +253,10 @@ pub trait Books {
     /// whole card or in its folder for books.
     fn find_books(&mut self, whole_card: Option<bool>);
     fn book_list(&self) -> Listing;
+    /// Shows `f` the licence text of a part of the firmware, by its place in
+    /// [`hand_about::PARTS`]. It is unpacked in the memory that unpacks books:
+    /// false, and `f` is not called, while that is in use.
+    fn licence(&mut self, part: usize, f: &mut dyn FnMut(&str)) -> bool;
     /// The list goes by title, not by when they were read.
     fn books_by_title(&self) -> bool;
     fn sort_books(&mut self, by_title: bool);

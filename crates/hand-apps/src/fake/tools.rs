@@ -149,7 +149,7 @@ impl Settings for Fake {
         self.tools.mesh_name = name.into();
     }
     fn card_space(&self) -> Option<Space> {
-        self.card.then_some(Space { free: 21_000_000, all: 32_000_000 })
+        self.card.then_some(self.card_space)
     }
     fn inner_space(&self) -> Space {
         Space { free: 3_400, all: 5_000 }

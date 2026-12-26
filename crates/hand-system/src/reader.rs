@@ -7,9 +7,9 @@
 use crate::Work;
 use crate::folder::{Path, below, find};
 use core::cell::Cell;
+use hand_about::Room;
 use hand_apps::services::{Book, BookLine, BookPlace, BookState, Books, Hunt, Listing};
 use hand_books::files::{Bookmark, PROGRESS_NEW};
-use hand_books::inflate::SCRATCH;
 use hand_books::layout::{Align, Line, Mark, Metrics, PageInfo, Params, Skip, draw_style, page};
 use hand_books::norm::{BOLD, Item, Kind, item_at};
 use hand_books::shelf::{Books as Shelf, Found, LibPhase, Phase, Req, Scope};
@@ -42,8 +42,8 @@ impl Metrics for Fonts {
 /// The large part, for PSRAM: 57 KB.
 pub struct Desk {
     shelf: Shelf,
-    /// For unpacking EPUB.
-    scratch: [u8; SCRATCH],
+    /// For unpacking EPUB, and licence texts while nobody does that.
+    room: Room,
     pieces: [BookLine; PIECES],
     /// The one that was opened as a file last.
     file: Option<BookFile>,
@@ -68,7 +68,7 @@ impl Desk {
     pub fn new() -> Self {
         Self {
             shelf: Shelf::new(),
-            scratch: [0; SCRATCH],
+            room: Room::new(),
             pieces: [BookLine::default(); PIECES],
             file: None,
             entry: DirEntry::new(),
@@ -167,7 +167,7 @@ impl<'m> Reader<'m> {
         if !self.has_card {
             return Work::Idle;
         }
-        let Desk { shelf, scratch, file, entry, .. } = &mut *self.desk;
+        let Desk { shelf, room, file, entry, .. } = &mut *self.desk;
         if core::mem::take(&mut self.leaving) {
             shelf.request(Req::Close);
             (self.open, self.shown, self.len, self.due) = (None, None, 0, false);
@@ -188,7 +188,13 @@ impl<'m> Reader<'m> {
             shelf.request(Req::TocRows(i));
         }
         let before = look(shelf);
-        if !shelf.step_with(card, &Fonts, Some(scratch)).await {
+        // What it unpacks lies over a licence text.
+        let lent = shelf.needs_scratch();
+        let worked = shelf.step_with(card, &Fonts, Some(room.bytes())).await;
+        if lent || worked {
+            room.forget();
+        }
+        if !worked {
             return Work::Idle;
         }
         let news = before != look(shelf);
@@ -324,6 +330,16 @@ impl Books for Reader<'_> {
         } else {
             self.desk.shelf.request(Req::Library(self.scope));
         }
+    }
+    fn licence(&mut self, part: usize, f: &mut dyn FnMut(&str)) -> bool {
+        let Desk { shelf, room, .. } = &mut *self.desk;
+        if shelf.needs_scratch() {
+            return false;
+        }
+        let Some(p) = hand_about::PARTS.get(part) else { return false };
+        // Damaged flash has worse to say than an empty page.
+        f(room.text(p).unwrap_or(""));
+        true
     }
     fn book_list(&self) -> Listing {
         let l = &self.desk.shelf.lib;

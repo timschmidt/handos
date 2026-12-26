@@ -2,7 +2,7 @@
 //! pages, `84` to `93`, are tables of rows and three pages of their own.
 
 use super::Id;
-use super::parts::{choose, restore_list, save_list};
+use super::parts::{choose, light_name, restore_list, save_list, set_level};
 use super::pin::what;
 use crate::screen::{Cx, Message, Nav, Question, Reply, Resume, Screen};
 use crate::services::{
@@ -243,7 +243,7 @@ impl SettingsPage {
             }
             y += ROW;
             match *what {
-                What::Slider(Level::ScreenLight) if !cx.sys.has(Part::ScreenLight) => {
+                What::Slider(Level::ScreenLight) if light_name(cx).is_none() => {
                     draw_row(&mut ui.c, r, &base.value(cx.s.not_there), false);
                 }
                 What::Slider(Level::Volume) if !cx.sys.has(Part::Audio) => {
@@ -251,8 +251,9 @@ impl SettingsPage {
                 }
                 What::Slider(l) => {
                     let mut v = cx.sys.level(l);
-                    if slider(ui, r, &base, &mut v) {
-                        cx.sys.set_level(l, v);
+                    let light = light_name(cx).filter(|_| l == Level::ScreenLight);
+                    if slider(ui, r, &Row::new(light.unwrap_or(item.name)).second(item.note), &mut v) {
+                        set_level(cx, l, v);
                     }
                 }
                 What::Percent(p) => {

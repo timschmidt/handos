@@ -28,6 +28,13 @@
   "grey": false
  },
  {
+  "id": "04b-quick-panel-keys",
+  "group": "System",
+  "note": "Quick panel where the screen has no light. The slider is that of the keys then; with neither light the row is gone.",
+  "black": 0.191,
+  "grey": false
+ },
+ {
   "id": "05-menu",
   "group": "System",
   "note": "Menu. Tap the title tab or press sym. Every item has a letter: sym then the letter does it without opening the menu.",
@@ -417,6 +424,13 @@
   "group": "Maps",
   "note": "The owner's own server for maps; none is built in. It is asked only after this, and the line below the field says how it answers.",
   "black": 0.1,
+  "grey": false
+ },
+ {
+  "id": "41c-map-large",
+  "group": "Maps",
+  "note": "A large area. Where the lines would touch, the free room goes without its \u201ccard:\u201d first, and then the area without its detail: the slider below shows that too.",
+  "black": 0.146,
   "grey": false
  },
  {

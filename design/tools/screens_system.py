@@ -71,7 +71,7 @@ def lock(c):
 
 
 @screen("04-quick-panel", "Quick panel. Swipe down from the title bar or hold sym. Radios are switched here, never buried.")
-def quick(c):
+def quick(c, light="Screen light"):
     launcher(c, None)
     ui.scrim(c, TITLE)
     ui.title(c, "HandOS")
@@ -86,7 +86,7 @@ def quick(c):
         c.text(x + 8, y + 24, a, "ui", ink, w=64)
         c.text(x + 8, y + 38, b, "small", ink)
     y = TOP + 130
-    c.text(8, y, "Screen light", "ui")
+    c.text(8, y, light, "ui")
     ui.slider(c, 100, y - 3, 130, .35)
     y += 26
     c.text(8, y, "Volume", "ui")
@@ -97,6 +97,11 @@ def quick(c):
     ui.button(c, 83, y + 7, 74, "Clean")
     ui.button(c, 162, y + 7, 72, "Sleep")
     c.rect(0, TOP + 215, W, 2)
+
+
+@screen("04b-quick-panel-keys", "Quick panel where the screen has no light. The slider is that of the keys then; with neither light the row is gone.")
+def quick_keys(c):
+    quick(c, "Keyboard light")
 
 
 @screen("05-menu", "Menu. Tap the title tab or press sym. Every item has a letter: sym then the letter does it without opening the menu.")

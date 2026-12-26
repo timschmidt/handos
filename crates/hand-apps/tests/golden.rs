@@ -27,6 +27,7 @@ const MAPS: &[(&str, [usize; 4])] = &[
     ("40-map", [206, 62, 28, 2]),
     ("40-map", [206, 88, 28, 2]),
     ("41-map-download", [0, 22, 240, 140]),
+    ("41c-map-large", [0, 22, 240, 140]),
     ("43-track", [0, 22, 240, 146]),
     // Around the question.
     ("r17-permission", [0, 22, 240, 68]),

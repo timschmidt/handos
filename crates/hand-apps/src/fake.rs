@@ -40,6 +40,7 @@ pub struct Fake {
     pub plugged: bool,
     pub modem: bool,
     pub card: bool,
+    pub card_space: Space,
     /// Only what is built, as on a device; the pictures show all of it.
     pub bare: bool,
     pub wifi: bool,
@@ -49,6 +50,8 @@ pub struct Fake {
     pub mesh: bool,
     pub gps: bool,
     pub flags: [bool; 4],
+    /// Not on every model; the keys shine alone then.
+    pub screen_light: bool,
     pub light: i32,
     pub volume: i32,
     pub usb: UsbUse,
@@ -231,6 +234,7 @@ impl Fake {
             plugged: false,
             modem: false,
             card: true,
+            card_space: Space { free: 21_000_000, all: 32_000_000 },
             bare: false,
             wifi: true,
             around: (NETWORKS.len(), true),
@@ -238,6 +242,7 @@ impl Fake {
             mesh: true,
             gps: false,
             flags: [false, false, false, true],
+            screen_light: true,
             light: 35,
             volume: 60,
             usb: UsbUse::default(),
@@ -313,7 +318,8 @@ impl Device for Fake {
             Part::Modem => self.modem,
             Part::Audio => !self.modem,
             Part::Music => !self.modem && self.card,
-            Part::ScreenLight | Part::Motion => true,
+            Part::ScreenLight => self.screen_light,
+            Part::KeyLight | Part::Motion => true,
             Part::Card => self.card,
         }
     }

@@ -185,7 +185,7 @@ fn name(ssid: &Ssid) -> Str<32> {
 /// See the [module's](self) description.
 pub struct Nets<F: NorFlash> {
     /// `None`: nothing outlives a restart.
-    store: Option<Drawer<F, 32>>,
+    store: Option<Drawer<F>>,
     /// Somebody has a radio. Without one the rest of the system answers.
     open: bool,
     saved: Saved,

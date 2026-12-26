@@ -101,6 +101,7 @@ impl Calculator {
         match calculate(&self.line, self.values(cx)) {
             Ok(v) => {
                 cx.sys.add_tape(self.line.trim(), v);
+                calc_pages::take_over(cx, v);
                 self.line.clear();
             }
             Err(e) => cx.toast(error_text(cx.s, e)),
@@ -118,12 +119,12 @@ impl Calculator {
     }
 
     fn key(&mut self, cx: &mut Cx<'_>, i: usize) {
-        let c = cx.sys.calc();
         match KEYS.get(i).copied().unwrap_or_default() {
             ("AC", _) => self.line.clear(),
             ("=", _) => self.equals(cx),
             ("M+", _) => {
                 self.equals(cx);
+                let c = cx.sys.calc();
                 let memory = c.memory + self.ans(cx).unwrap_or(0.0);
                 cx.sys.set_calc(CalcState { memory, ..c });
             }

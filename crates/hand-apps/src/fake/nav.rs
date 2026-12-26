@@ -18,6 +18,8 @@ pub struct Nav {
     tracks: [Option<TrackFile>; 3],
     shown: Option<TrackShown>,
     pub saving: Saving,
+    /// What the area would be that is framed.
+    pub plan: AreaPlan,
 }
 
 /// Number, degrees up, degrees from north, signal.
@@ -75,6 +77,7 @@ impl Nav {
             ],
             shown: None,
             saving: Saving::Done,
+            plan: AreaPlan { name: "Ferrow and the lake".into(), bytes: 8_400_000, ..AreaPlan::default() },
         }
     }
 }
@@ -140,7 +143,7 @@ impl Maps for Fake {
         here.then(|| MapSource { name: "Home map server".into(), offline: true, whole: false })
     }
     fn plan_area(&self, _: &AreaWish) -> AreaPlan {
-        AreaPlan { name: "Ferrow and the lake".into(), bytes: 8_400_000, ..AreaPlan::default() }
+        self.nav.plan
     }
     fn fetch_area(&mut self, w: &AreaWish) {
         self.nav.wish = Some(*w);

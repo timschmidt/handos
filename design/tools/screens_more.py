@@ -250,14 +250,14 @@ def licence_parts():
     """The first ones of the list that the firmware shows."""
     import re
     here = Path(__file__).resolve().parents[2] / "crates/hand-about"
-    rows = re.findall(r'name: "([^"]*)", version: "([^"]*)", licence: "([^"]*)", text: include_str!\("../([^"]*)"', (here / "src/list.rs").read_text())
+    rows = re.findall(r'name: "([^"]*)", version: "([^"]*)", licence: "([^"]*)"', (here / "src/list.rs").read_text())
     return here, rows
 
 
 @screen("93b-licences", "Licences. Everything that the firmware is made of, HandOS first.", SET)
 def set_licences(c):
     ui.title(c, "Licences", back=True)
-    for i, (name, version, licence, _) in enumerate(licence_parts()[1][:9]):
+    for i, (name, version, licence) in enumerate(licence_parts()[1][:9]):
         ui.row(c, TOP + i * ROW, name, licence, corner=version or None, bold=True, sel=i == 0)
     ui.scrollbar(c, 0, 9, len(licence_parts()[1]), h=9 * ROW)
 
@@ -266,9 +266,9 @@ def set_licences(c):
 def set_licence(c):
     from px import F, wrap
     here, rows = licence_parts()
-    name, _, licence, path = rows[0]
+    name, _, licence = rows[0]
     ui.title(c, name, back=True)
-    lines = [ln for p in (here / path).read_text().split("\n") for ln in (wrap(p, "ui", 224) or [""])]
+    lines = [ln for p in (here / "texts/handos.txt").read_text().split("\n") for ln in (wrap(p, "ui", 224) or [""])]
     n = (BOT - TOP - 8) // 16
     for i, ln in enumerate(lines[:n]):
         c.text(8, TOP + 8 + i * 16, ln)

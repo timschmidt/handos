@@ -197,6 +197,7 @@ impl Device for Bare {
             Part::Audio => self.audio,
             Part::ScreenLight => self.screen_light,
             Part::Motion => !self.motion.lacks,
+            Part::KeyLight => self.lights,
             Part::Card => false,
         }
     }

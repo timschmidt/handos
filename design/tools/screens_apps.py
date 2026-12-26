@@ -539,7 +539,7 @@ def map_(c):
 
 
 @screen("41-map-download", "Save an area. The size, and the source's own permission for offline use, are stated before anything is fetched.", NAV)
-def map_dl(c):
+def map_dl(c, sub="17 × 10 km, with paths", size="8.4 MB", free="card: 21 GB free", name="Ferrow and the lake"):
     town(c, z=.7)
     ui.title(c, "Save area", back=True)
     x, y, w, h = 34, 42, 172, 104
@@ -554,10 +554,10 @@ def map_dl(c):
         c.rect(i - 2, j - 2, 5, 5, Wh)
     c.rect(0, 162, W, BOT - 162, Wh)
     c.rect(0, 162, W, 2)
-    c.text(8, 172, "Ferrow and the lake", "uib")
-    c.text(8, 189, "17 × 10 km, with paths", "small")
-    c.text(232, 172, "8.4 MB", "uib", align="r")
-    c.text(232, 189, "card: 21 GB free", "small", align="r")
+    c.text(8, 172, name, "uib")
+    c.text(8, 189, sub, "small")
+    c.text(232, 172, size, "uib", align="r")
+    c.text(232, 189, free, "small", align="r")
     c.dots(8, 204, 224)
     c.text(8, 213, "Detail", "ui")
     ui.slider(c, 70, 210, 162, .75)
@@ -579,6 +579,11 @@ def map_server(c):
     y = c.para(8, 98, "The address of a list of map files on a server of your own. On a computer in this network, “cargo xtask maps serve” offers a folder. HandOS has no server of its own.", 224, "small", 13)
     c.para(8, y + 9, "tile.openstreetmap.org does not allow offline copies, so it cannot be used here.", 224, "small", 13)
     ui.bar(c, ("Done", {"default": True}), "Cancel")
+
+
+@screen("41c-map-large", "A large area. Where the lines would touch, the free room goes without its “card:” first, and then the area without its detail: the slider below shows that too.", NAV)
+def map_large(c):
+    map_dl(c, "4156 × 2587 km, with paths", "about 96 GB", "126 GB free", "Lake region")
 
 
 @screen("42-gps", "Satellites. For when a fix is slow: shows what is heard, so “go outside” is a fact and not a guess.", NAV)

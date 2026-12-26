@@ -11,14 +11,26 @@
 //! whose text many packages can share. All others keep the text that came with
 //! them, with its copyright line.
 //!
-//! For the screen, [`PARTS`] is a list with one row each, and [`page`] cuts a
-//! text into pages. The texts have no line breaks within a paragraph, so any
-//! font and width will do.
+//! The texts lie in flash packed with DEFLATE, all in a few blocks, since many
+//! of them say the same: 16 KB instead of 91. The folder `texts` has them for
+//! people who read this repository.
+//!
+//! For the screen, [`PARTS`] is a list with one row each, [`Room::text`]
+//! unpacks a text into lent memory, and [`page`] cuts it into pages. The texts
+//! have no line breaks within a paragraph, so any font and width will do.
 
 #![no_std]
 #![forbid(unsafe_code)]
 
 mod list;
+
+use hand_books::inflate::{Inflate, SCRATCH, Scratch, WINDOW};
+
+/// What one block of packed texts holds: all of it lies in the window of the
+/// unpacker, so that needs no memory besides.
+pub const BLOCK: usize = WINDOW;
+
+static PACKED: &[u8] = include_bytes!("texts.bin");
 
 /// Something that the firmware contains.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,7 +41,65 @@ pub struct Part {
     /// The licence it is used under, by its SPDX name.
     pub licence: &'static str,
     /// The licence's text, with notices that must be passed on.
-    pub text: &'static str,
+    text: Place,
+}
+
+/// Block, first byte in it, and length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Place(u16, u16, u16);
+
+impl Part {
+    /// Whether both have one text.
+    #[must_use]
+    pub fn same_text(&self, other: &Self) -> bool {
+        self.text == other.text
+    }
+}
+
+/// Memory for the texts. Somebody else may use it between two calls: it is as
+/// large as the unpacker of books needs it.
+pub struct Room {
+    bytes: [u8; SCRATCH],
+    /// The block that lies in it.
+    block: Option<u16>,
+}
+
+impl Default for Room {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Room {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { bytes: [0; SCRATCH], block: None }
+    }
+
+    /// For another use. Whoever writes something calls [`Room::forget`].
+    pub fn bytes(&mut self) -> &mut [u8] {
+        &mut self.bytes
+    }
+
+    /// It no longer has a text.
+    pub fn forget(&mut self) {
+        self.block = None;
+    }
+
+    /// The text of a licence, unpacked if it is not there yet. `None` only if
+    /// the flash is damaged.
+    pub fn text(&mut self, p: &Part) -> Option<&str> {
+        let Place(block, start, len) = p.text;
+        if self.block != Some(block) {
+            self.block = None;
+            let end = |i: u16| list::ENDS.get(usize::from(i)).map(|e| usize::from(*e));
+            let from = block.checked_sub(1).map_or(Some(0), end)?;
+            let packed = PACKED.get(from..end(block)?)?;
+            Inflate::new().run(&mut Scratch::new(&mut self.bytes)?, packed, true, BLOCK).ok()?;
+            self.block = Some(block);
+        }
+        core::str::from_utf8(self.bytes.get(usize::from(start)..)?.get(..usize::from(len))?).ok()
+    }
 }
 
 /// HandOS first, then everything else by name.

@@ -129,6 +129,8 @@ pub enum Part {
     Modem,
     Audio,
     ScreenLight,
+    /// The light of the keys. Where the screen has one, it follows that.
+    KeyLight,
     Card,
     /// The player: sound, and a card with the music.
     Music,
@@ -164,6 +166,8 @@ pub enum Flag {
 /// A level from 0 to 100.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Level {
+    /// The light: the screen's, which that of the keys follows, or that of the
+    /// keys alone where the screen has none.
     ScreenLight,
     Volume,
 }

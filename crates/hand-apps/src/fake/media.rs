@@ -23,6 +23,8 @@ pub struct Media {
     pub collection: Collection,
     pub trouble: Option<(MusicFault, &'static str)>,
     shuffled: bool,
+    /// For a licence text.
+    room: hand_about::Room,
 }
 
 const ALBUMS: [(&str, &str, u16); 5] = [
@@ -109,6 +111,7 @@ impl Media {
             collection: Collection::Ready,
             trouble: None,
             shuffled: false,
+            room: hand_about::Room::new(),
         }
     }
 
@@ -293,6 +296,10 @@ const CHAPTERS: [&str; 5] = ["The Ferry", "Fog", "Two Clocks", "The Tide Table",
 
 impl Books for Fake {
     fn find_books(&mut self, _: Option<bool>) {}
+    fn licence(&mut self, part: usize, f: &mut dyn FnMut(&str)) -> bool {
+        let text = hand_about::PARTS.get(part).and_then(|p| self.media.room.text(p));
+        text.map(f).is_some()
+    }
     fn book_list(&self) -> Listing {
         Listing::Ready
     }

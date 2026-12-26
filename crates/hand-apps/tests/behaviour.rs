@@ -4,7 +4,7 @@
 use hand_apps::fake::Fake;
 use hand_apps::scenes::Stage;
 use hand_apps::services::{
-    Action, Change, Changes, Device, Link, LockStyle, Notes, Power, Radio, Radios, Settings, SyncNews, UsbUse,
+    Action, Change, Changes, Device, Link, LockStyle, Notes, Power, Pref, Radio, Radios, Settings, SyncNews, UsbUse,
 };
 use hand_apps::{Id, Notice, Shell};
 use hand_ui::{Key, Panel, Point, Str, Switch, WORDS};
@@ -677,4 +677,52 @@ fn the_gps_page_switches_it_on() {
     s.open(Id::Gps, 0);
     s.tap(200, 303);
     assert_eq!(s.sys.radio(Radio::Gps).on, Some(true));
+}
+
+/// `sym` with a letter is that of a menu, on every screen. There is no letter
+/// for Home: that is `⌫`, held where nothing is typed.
+#[test]
+fn home_is_a_held_key_and_not_a_letter() {
+    let press = |s: &mut Stage, k, down| {
+        s.now += 40;
+        s.shell.switch(&mut s.sys, k, down, s.now);
+    };
+    for (id, wait) in [(Id::Calculator, 0), (Id::Calculator, 400), (Id::Maps, 0), (Id::Files, 0)] {
+        let mut s = Stage::new();
+        s.open(id, 0);
+        for (k, down) in [(Switch::Sym, true), (Switch::Letter(b'h'), true), (Switch::Letter(b'h'), false)] {
+            press(&mut s, k, down);
+        }
+        press(&mut s, Switch::Sym, false);
+        s.settle();
+        assert_eq!((s.shell.screen(), s.shell.sheet()), (id, None));
+        press(&mut s, Switch::Backspace, true);
+        s.now += 100 + wait;
+        s.settle();
+        s.now += 1000;
+        s.settle();
+        press(&mut s, Switch::Backspace, false);
+        s.settle();
+        assert_eq!(s.shell.screen(), Id::Launcher, "{id:?}");
+    }
+}
+
+/// Where the screen has no light, the slider is that of the keys: it makes
+/// them shine even if they never did, and there is none if nothing shines.
+#[test]
+fn the_light_of_the_keys_has_the_slider_alone() {
+    let mut s = Stage::new();
+    s.sys.set_pref(Pref::KeyLight, 0);
+    let slide = |s: &mut Stage| {
+        s.home();
+        s.swipe(Point::new(100, 10), Point::new(100, 150));
+        s.tap(210, 160);
+        (s.sys.light, s.sys.pref(Pref::KeyLight))
+    };
+    let (light, keys) = slide(&mut s);
+    assert!(light > 70 && keys == 0, "{light} {keys}: the screen's");
+    s.sys.light = 0;
+    s.sys.screen_light = false;
+    let (light, keys) = slide(&mut s);
+    assert!(light > 70 && keys == 1, "{light} {keys}: that of the keys");
 }

@@ -1,6 +1,7 @@
 //! Small pieces that several screens share.
 
 use crate::screen::{Cx, Resume};
+use crate::services::{Level, Part, Pref};
 use crate::strings::Strings;
 use hand_ui::font::{NUM26, SMALL_BOLD};
 use hand_ui::{BAR_TOP, Button, Edit, Image, Ink, Key, ListState, Menu, Rect, Str, Ui, icons};
@@ -121,6 +122,22 @@ pub fn save_list(list: &ListState, a: u32, b: u32) -> Resume {
 
 pub fn restore_list(r: &Resume) -> ListState {
     ListState::restore((r.0[0], r.0[1]))
+}
+
+/// What the level of the light is of; `None` if nothing shines.
+pub fn light_name(cx: &Cx<'_>) -> Option<&'static str> {
+    if cx.sys.has(Part::ScreenLight) {
+        return Some(cx.s.screen_light);
+    }
+    cx.sys.has(Part::KeyLight).then_some(cx.s.key_light)
+}
+
+pub fn set_level(cx: &mut Cx<'_>, l: Level, v: i32) {
+    cx.sys.set_level(l, v);
+    // Whoever wants the keys brighter wants them to shine at all.
+    if l == Level::ScreenLight && v > 0 && !cx.sys.has(Part::ScreenLight) && cx.sys.pref(Pref::KeyLight) == 0 {
+        cx.sys.set_pref(Pref::KeyLight, 1);
+    }
 }
 
 #[cfg(test)]

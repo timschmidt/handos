@@ -396,20 +396,14 @@ impl Shelf {
     }
 }
 
-/// Paper with a dot every 16 pixels: no map covers this.
-static OUTSIDE: [u32; MAP_WORDS] = {
-    let mut p = [0; MAP_WORDS];
-    let mut y = 8;
-    while y < 256 {
-        let mut x = 0;
-        while x < 8 {
-            p[y * 8 + x] = 0x0080_0080;
-            x += 1;
-        }
-        y += 16;
+/// Paper with a dot every 16 pixels: no map covers this. Drawn each time, as
+/// the finished picture would take 8 KB of flash.
+fn outside(p: &mut [u32; MAP_WORDS]) {
+    p.fill(0);
+    for row in p.as_chunks_mut::<8>().0.iter_mut().skip(8).step_by(16) {
+        *row = [0x0080_0080; 8];
     }
-    p
-};
+}
 
 #[derive(Clone, Copy)]
 struct Slot {
@@ -745,7 +739,8 @@ impl Maps for Map<'_> {
                     }
                     put(dx, dy, &c.pictures[i]);
                 } else if self.maps.tile(p).is_none() {
-                    put(dx, dy, &OUTSIDE);
+                    outside(c.spare);
+                    put(dx, dy, c.spare);
                 } else if c.stand_in(p) {
                     put(dx, dy, c.spare);
                 }

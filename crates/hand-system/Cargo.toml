@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 hand-ui = { path = "../hand-ui" }
 hand-apps = { path = "../hand-apps" }
+hand-about = { path = "../hand-about" }
 hand-fs = { path = "../hand-fs" }
 hand-books = { path = "../hand-books" }
 hand-image = { path = "../hand-image" }

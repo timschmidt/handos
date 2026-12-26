@@ -1958,3 +1958,34 @@ fn find_can_look_in_one_app_alone() {
     s.keys(&[Key::Enter]);
     assert_eq!(s.shell.screen(), Id::EventEdit);
 }
+
+/// What the first page calculated is there on the page of the bits, and
+/// nothing is named there that is not.
+#[test]
+fn the_page_of_the_bits_goes_on_with_a_whole_result() {
+    let mut s = Stage::new();
+    s.sys.set_calc(CalcState { page: 1, ..CalcState::START });
+    s.open(Id::Calculator, 0);
+    // Whether the line has anything in it.
+    let line = |s: &mut Stage| {
+        let words = s.frame();
+        let black = |i: usize| words[i / 32] >> (8 * (i / 8 % 4) + 7 - i % 8) & 1 == 0;
+        (120..146).any(|y| (150..232).any(|x| black(y * 240 + x)))
+    };
+    assert!(!line(&mut s), "no result yet, and no name for it");
+    let page = |s: &mut Stage, page| s.sys.set_calc(CalcState { page, ..s.sys.calc() });
+    page(&mut s, 0);
+    s.type_text("12*(3+4)=");
+    page(&mut s, 1);
+    assert!(line(&mut s));
+    assert_eq!(s.sys.calc().bits, 84);
+    s.type_text("+1");
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.sys.calc().bits, 85);
+    // Half a number has no bits: the last ones stay. M+ keeps them too.
+    page(&mut s, 0);
+    s.type_text("1/2=6*7");
+    assert_eq!(s.sys.calc().bits, 85);
+    s.tap(214, 228);
+    assert_eq!((s.sys.calc().bits, s.sys.calc().memory), (42, 42.0));
+}

@@ -30,6 +30,14 @@ impl Word {
         let v = self.cut(v);
         if self.signed && v >> (self.bits - 1) & 1 == 1 { i128::from(v) - (1 << self.bits) } else { v.into() }
     }
+
+    /// The bits of a number, if it is whole and there is room for it.
+    #[must_use]
+    pub fn whole(self, v: f64) -> Option<u64> {
+        let i = v as i128;
+        let bits = self.cut(i as u64);
+        (i as f64 == v && self.value(bits) == i).then_some(bits)
+    }
 }
 
 /// Brackets and signs inside each other. Each costs stack.
@@ -258,6 +266,28 @@ pub fn show(v: u64, base: u32, word: Word) -> Str<72> {
 #[cfg(test)]
 mod tests {
     extern crate std;
+
+    #[test]
+    fn only_a_whole_number_with_room_is_taken_over() {
+        let word = |bits, signed| Word { bits, signed };
+        for (v, w, want) in [
+            (84.0, word(32, true), Some(84)),
+            (-1.0, word(8, true), Some(0xff)),
+            (-1.0, word(8, false), None),
+            (255.0, word(8, false), Some(255)),
+            (255.0, word(8, true), None),
+            (-128.0, word(8, true), Some(0x80)),
+            (0.5, word(64, true), None),
+            (1e30, word(64, false), None),
+            (18_446_744_073_709_551_616.0, word(64, false), None),
+            (f64::MAX, word(64, true), None),
+            (f64::NAN, word(64, true), None),
+            (f64::INFINITY, word(64, true), None),
+        ] {
+            assert_eq!(w.whole(v), want, "{v} {w:?}");
+        }
+    }
+
     use super::*;
     use proptest::prelude::*;
     use std::format;

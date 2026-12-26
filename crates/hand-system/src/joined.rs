@@ -1192,6 +1192,7 @@ forward!(dictaphone: Recorder {
 });
 forward!(reader: Books {
     &book_list() -> Listing;
+    licence(part: usize, f: &mut dyn FnMut(&str)) -> bool;
     &books_by_title() -> bool;
     &books() -> usize;
     &book(i: usize) -> Option<Book>;

@@ -44,10 +44,11 @@ impl<F: NorFlash> Nor for Chip<F> {
 /// Why something was not kept, or not found again.
 pub type Error<F> = hand_settings::Error<<F as embedded_storage_async::nor_flash::ErrorType>::Error>;
 
-/// A store of small values, with room for `K` of them.
-pub(crate) struct Drawer<F: NorFlash, const K: usize>(Store<Chip<F>, 3, K>);
+/// A store of small values. All have room for as many, since each other size
+/// would bring all of its code again: 8 KB.
+pub(crate) struct Drawer<F: NorFlash>(Store<Chip<F>, 3, 96>);
 
-impl<F: NorFlash, const K: usize> Drawer<F, K> {
+impl<F: NorFlash> Drawer<F> {
     /// An erased partition becomes an empty store.
     pub(crate) fn mount(flash: F) -> Result<Self, Error<F>> {
         const { assert!(F::WRITE_SIZE <= 4 && F::ERASE_SIZE <= hand_settings::SECTOR as usize) };
@@ -116,7 +117,7 @@ pub const AT_ONCE: usize = 6;
 /// The settings in flash. They are used from wherever the system has them;
 /// this compares, and stores what has changed.
 pub struct Settings<F: NorFlash> {
-    drawer: Drawer<F, 96>,
+    drawer: Drawer<F>,
     /// The value that the next step of [`Settings::save_some`] begins with.
     next: usize,
 }
@@ -385,7 +386,7 @@ fn read_wake(b: &[u8]) -> Option<Wake> {
 
 /// The hosts in flash.
 pub struct HostStore<F: NorFlash> {
-    drawer: Drawer<F, 32>,
+    drawer: Drawer<F>,
 }
 
 impl<F: NorFlash> HostStore<F> {

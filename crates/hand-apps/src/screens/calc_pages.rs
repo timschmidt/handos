@@ -59,6 +59,15 @@ fn word(c: &CalcState) -> Word {
     Word { bits: WIDTHS[usize::from(c.width) % WIDTHS.len()], signed: c.signed }
 }
 
+/// A result of the first page is the last one of this page too, if a word can
+/// hold it.
+pub fn take_over(cx: &mut Cx<'_>, v: f64) {
+    let c = cx.sys.calc();
+    if let Some(bits) = word(&c).whole(v) {
+        cx.sys.set_calc(CalcState { bits, ..c });
+    }
+}
+
 fn write(line: &mut Str<64>, s: &str) {
     // A sign after a result goes on with it.
     if line.is_empty() && s.trim_start().starts_with(['+', '−', '×', '÷', '&', '|', '^', '<', '>', '%']) {
@@ -172,7 +181,9 @@ pub fn hex(ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
     }
     ui.c.dots(8, 114, 224, Ink::Black);
     ui.c.text(8, 128, if state.signed { s.signed } else { s.unsigned }, &SMALL, Ink::Black);
-    draw_line(ui, if line.is_empty() { "ANS" } else { &line }, 122, 170);
+    // Zeros beside the name of a result look like a fault.
+    let idle = if state.bits == 0 { "" } else { "ANS" };
+    draw_line(ui, if line.is_empty() { idle } else { &line }, 122, 170);
     ui.c.fill(Rect::new(0, 146, CONTENT.w, 2), Ink::Black);
     if line != was {
         cx.sys.set_calc_line(LINE, &line);

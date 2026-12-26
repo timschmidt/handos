@@ -8,8 +8,8 @@
 use crate::fake::Fake;
 use crate::screen::Notice;
 use crate::services::{
-    CalcState, Change, Changes, Collection, Delivery, Maps, Moment, Pairing, Pref, Record, Records, Saving, SentTime,
-    SyncNews, System, Tape, Trip,
+    AreaPlan, CalcState, Change, Changes, Collection, Delivery, Maps, Moment, Pairing, Pref, Record, Records, Saving,
+    SentTime, Space, SyncNews, System, Tape, Trip,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, Switch, WORDS};
@@ -28,7 +28,7 @@ const LUNCH: u32 = 9;
 type Scene = fn(&mut Stage);
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 175] = [
+pub static SCENES: [(&str, Scene); 177] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -39,6 +39,11 @@ pub static SCENES: [(&str, Scene); 175] = [
         s.keys(&[Key::Lock]);
     }),
     ("04-quick-panel", |s| {
+        s.home();
+        s.swipe(Point::new(100, 10), Point::new(100, 150));
+    }),
+    ("04b-quick-panel-keys", |s| {
+        s.sys.screen_light = false;
         s.home();
         s.swipe(Point::new(100, 10), Point::new(100, 150));
     }),
@@ -292,6 +297,14 @@ pub static SCENES: [(&str, Scene); 175] = [
         s.open(Id::MapSave, 0);
     }),
     ("41b-map-server", |s| s.open(Id::MapServer, 0)),
+    ("41c-map-large", |s| {
+        s.sys.set_map_place(s.sys.map_place().0, 2);
+        s.sys.nav.plan =
+            AreaPlan { name: "Lake region".into(), rough: true, bytes: 96_000_000_000, ..s.sys.nav.plan };
+        s.sys.card_space = Space { free: 126_000_000, all: 128_000_000 };
+        s.touch_mode();
+        s.open(Id::MapSave, 0);
+    }),
     ("42-gps", |s| {
         s.sys.gps = true;
         s.open(Id::Gps, 0);

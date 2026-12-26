@@ -1,5 +1,6 @@
 //! `04-quick-panel`: radios, light and volume, one gesture from anywhere.
 
+use super::parts::{light_name, set_level};
 use crate::screen::{Cx, Nav, Screen};
 use crate::services::{Action, Feature, Flag, Level, Part, Radio};
 use hand_ui::font::{SMALL, UI};
@@ -34,7 +35,7 @@ fn level(ui: &mut Ui<'_>, cx: &mut Cx<'_>, y: &mut i32, name: &str, l: Level) {
     ui.c.text(8, *y, name, &UI, Ink::Black);
     let mut v = cx.sys.level(l);
     if ui.slider(100, *y - 3, 130, &mut v, 100) {
-        cx.sys.set_level(l, v);
+        set_level(cx, l, v);
     }
     *y += 26;
 }
@@ -77,8 +78,8 @@ impl QuickPanel {
         }
         let mut y = CONTENT.y + 130;
         // A control whose hardware is missing is left out.
-        if cx.sys.has(Part::ScreenLight) {
-            level(ui, cx, &mut y, s.screen_light, Level::ScreenLight);
+        if let Some(name) = light_name(cx) {
+            level(ui, cx, &mut y, name, Level::ScreenLight);
         }
         if cx.sys.has(Part::Audio) {
             level(ui, cx, &mut y, s.volume, Level::Volume);
@@ -104,8 +105,8 @@ impl QuickPanel {
 
 impl Screen for QuickPanel {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
-        let missing = [Part::ScreenLight, Part::Audio].iter().filter(|p| !cx.sys.has(**p)).count();
-        let h = FULL - 26 * missing as i32;
+        let missing = i32::from(light_name(cx).is_none()) + i32::from(!cx.sys.has(Part::Audio));
+        let h = FULL - 26 * missing;
         ui.c.fade(Rect::new(0, CONTENT.y, SCREEN.w, SCREEN.h - CONTENT.y));
         let lag = cx.slide(ui, h);
         let below_title = Rect::new(0, CONTENT.y, SCREEN.w, SCREEN.h);

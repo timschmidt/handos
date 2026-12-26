@@ -58,8 +58,6 @@ impl Screen for Licence {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let Some(part) = PARTS.get(self.part as usize) else { return Nav::Back };
         ui.title_back(part.name);
-        let find = |n| page(part.text, n, LINES, |s| UI.break_line(s, 224));
-        let mut p = *self.page.get_or_insert_with(|| find(self.at));
         // As in a book.
         let mut by = match ui.press().map(|p| p.key) {
             Some(Key::Char(' ') | Key::Right | Key::Down | Key::PageDown | Key::Enter) => 1,
@@ -74,17 +72,32 @@ impl Screen for Licence {
         }
         if by != 0 {
             ui.take();
+        }
+        let mut end = false;
+        let there = cx.sys.licence(self.part as usize, &mut |t| {
+            let find = |n| page(t, n, LINES, |s| UI.break_line(s, 224));
+            let mut p = *self.page.get_or_insert_with(|| find(self.at));
             match self.at.checked_add_signed(by).filter(|n| *n < p.count) {
+                _ if by == 0 => {}
                 Some(n) => {
                     p = find(n);
                     (self.at, self.page) = (n, Some(p));
                 }
-                None => cx.toast(if by < 0 { cx.s.first_page } else { cx.s.last_page }),
+                None => end = true,
             }
-        }
-        let shown = part.text.get(p.start..p.end).unwrap_or("");
-        for (line, y) in UI.lines(shown, 224).take(LINES).zip((CONTENT.y + 8..).step_by(LEAD as usize)) {
-            ui.c.text(8, y, line, &UI, Ink::Black);
+            let shown = t.get(p.start..p.end).unwrap_or("");
+            for (line, y) in UI.lines(shown, 224).take(LINES).zip((CONTENT.y + 8..).step_by(LEAD as usize)) {
+                ui.c.text(8, y, line, &UI, Ink::Black);
+            }
+        });
+        let Some(p) = self.page.filter(|_| there) else {
+            // A book is being unpacked in the same memory.
+            ui.c.text(8, CONTENT.y + 8, cx.s.one_moment, &UI, Ink::Black);
+            ui.wake_at(ui.now + 1000);
+            return Nav::Stay;
+        };
+        if end {
+            cx.toast(if by < 0 { cx.s.first_page } else { cx.s.last_page });
         }
         ui.c.hline(0, BAR_TOP, CONTENT.w);
         draw_progress(&mut ui.c, Rect::new(8, BAR_TOP + 9, 224, 6), self.at as i32 + 1, p.count as i32);

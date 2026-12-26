@@ -61,40 +61,72 @@ pub fn run(args: &[&str]) -> anyhow::Result<()> {
     };
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().context("no workspace")?;
     let parts = collect(root)?;
-    let files = files(&parts);
+    let files = files(&parts)?;
     let out = root.join(OUT);
     let old: BTreeSet<PathBuf> =
         fs::read_dir(out.join("texts")).into_iter().flatten().flatten().map(|e| e.path()).collect();
     let new: BTreeSet<PathBuf> = files.keys().map(|f| out.join(f)).collect();
     let stale: Vec<_> = old.difference(&new).collect();
     let changed: Vec<_> =
-        files.iter().filter(|(f, text)| fs::read_to_string(out.join(f)).ok().as_ref() != Some(text)).collect();
+        files.iter().filter(|(f, bytes)| fs::read(out.join(f)).ok().as_ref() != Some(bytes)).collect();
     if check {
         ensure!(stale.is_empty() && changed.is_empty(), "the licence list is out of date: run `cargo xtask licences`");
     } else {
         fs::create_dir_all(out.join("texts"))?;
-        for (f, text) in &changed {
-            fs::write(out.join(f), text).with_context(|| (*f).clone())?;
+        for (f, bytes) in &changed {
+            fs::write(out.join(f), bytes).with_context(|| (*f).clone())?;
         }
         for f in stale {
             fs::remove_file(f)?;
         }
     }
-    let bytes: usize = files.iter().filter(|(f, _)| f.starts_with("texts")).map(|(_, t)| t.len()).sum();
-    println!("{} parts, {} texts, {bytes} bytes", parts.len(), files.len() - 1);
+    let texts = files.iter().filter(|(f, _)| f.starts_with("texts/"));
+    let (count, bytes) = texts.fold((0, 0), |(n, sum), (_, t)| (n + 1, sum + t.len()));
+    println!("{} parts, {count} texts, {bytes} bytes, {} packed", parts.len(), files[PACKED].len());
     Ok(())
 }
 
-/// The files of `hand-about`: each text once, and the list.
-fn files(parts: &[Part]) -> BTreeMap<String, String> {
+/// All texts, as the firmware has them. The single files are for people who
+/// read this repository.
+const PACKED: &str = "src/texts.bin";
+/// A packed block holds so much, as `hand_about::BLOCK`: as far as DEFLATE
+/// looks back.
+const BLOCK: usize = 32 * 1024;
+
+/// The files of `hand-about`: each text once, all of them packed, and the
+/// list.
+fn files(parts: &[Part]) -> anyhow::Result<BTreeMap<String, Vec<u8>>> {
     let mut names: HashMap<&str, String> = HashMap::new();
-    let mut files = BTreeMap::new();
+    let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    // The largest first, each where there is still room.
+    let mut texts: Vec<&str> = parts.iter().map(|p| p.text.as_str()).collect();
+    texts.sort_by_key(|t| (std::cmp::Reverse(t.len()), *t));
+    texts.dedup();
+    let mut blocks: Vec<String> = Vec::new();
+    let mut places: HashMap<&str, (usize, usize)> = HashMap::new();
+    for t in texts {
+        ensure!(t.len() <= BLOCK, "a text of {} bytes is too long", t.len());
+        let i = blocks.iter().position(|b| b.len() + t.len() <= BLOCK).unwrap_or(blocks.len());
+        if i == blocks.len() {
+            blocks.push(String::new());
+        }
+        places.insert(t, (i, blocks[i].len()));
+        blocks[i] += t;
+    }
+    let mut packed = Vec::new();
+    let mut ends = Vec::new();
+    for b in &blocks {
+        packed.extend(crate::reference::pack(b.as_bytes())?);
+        ends.push(packed.len());
+    }
     let mut list = String::from(
-        "// Made by `cargo xtask licences`. Do not edit.\nuse crate::Part;\n\n\
-         #[rustfmt::skip]\npub(crate) static PARTS: &[Part] = &[\n",
+        "// Made by `cargo xtask licences`. Do not edit.\nuse crate::{Part, Place};\n\n\
+         /// Where each block of `texts.bin` ends.\n",
     );
+    list += &format!("pub(crate) static ENDS: [u16; {}] = {ends:?};\n\n", ends.len());
+    list += "#[rustfmt::skip]\npub(crate) static PARTS: &[Part] = &[\n";
     for p in parts {
-        let file = names.entry(&p.text).or_insert_with(|| {
+        names.entry(&p.text).or_insert_with(|| {
             let base = if p.licence == APACHE && !p.text.contains("\n\nNotice\n") { APACHE } else { &p.name };
             let base: String = base
                 .chars()
@@ -106,17 +138,22 @@ fn files(parts: &[Part]) -> BTreeMap<String, String> {
                 file = format!("texts/{base}-{n}.txt");
                 n += 1;
             }
-            files.insert(file.clone(), p.text.clone());
+            files.insert(file.clone(), p.text.clone().into_bytes());
             file
         });
+        let (block, start) = places[p.text.as_str()];
         list += &format!(
-            "    Part {{ name: {:?}, version: {:?}, licence: {:?}, text: include_str!(\"../{file}\") }},\n",
-            p.name, p.version, p.licence
+            "    Part {{ name: {:?}, version: {:?}, licence: {:?}, text: Place({block}, {start}, {}) }},\n",
+            p.name,
+            p.version,
+            p.licence,
+            p.text.len()
         );
     }
     list += "];\n";
-    files.insert("src/list.rs".into(), list);
-    files
+    files.insert("src/list.rs".into(), list.into_bytes());
+    files.insert(PACKED.into(), packed);
+    Ok(files)
 }
 
 /// Runs a program in `fw`, which has its own compiler: this command's own must

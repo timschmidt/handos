@@ -9,6 +9,8 @@ mod file;
 mod markdown;
 mod sources;
 
+pub(crate) use file::pack;
+
 use anyhow::{Context, bail, ensure};
 use std::fs;
 use std::path::Path;

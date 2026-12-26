@@ -622,8 +622,7 @@ impl Screen for MapSave {
         let (wide, high) = (km(mid, World { x: z.x, ..mid }), km(a, World { x: a.x, ..z }));
         let c = &mut ui.c;
         let detail = s.map_details[self.detail.clamp(0, 4) as usize];
-        let sub: Str<48> = if whole { s.map_whole.into() } else { text!("{wide} × {high} km, {detail}") };
-        c.text(8, 189, &sub, &SMALL, Ink::Black);
+        let mut sub: Str<48> = if whole { s.map_whole.into() } else { text!("{wide} × {high} km, {detail}") };
         let mut left = 232;
         if source.is_some() && !plan.too_large {
             let about = if plan.rough { s.map_about } else { "" };
@@ -633,8 +632,18 @@ impl Screen for MapSave {
         c.text_fit(8, 172, left - 16, &plan.name, &UI_BOLD, Ink::Black);
         if let Some(card) = cx.sys.card_space() {
             let free: Str<32> = text!("{} {} {}", s.card_free[0], size(u64::from(card.free) * 1000), s.card_free[1]);
-            c.text_right(232, 189, &free, &SMALL, Ink::Black);
+            let mut free = free.as_str();
+            // Of a large area the numbers matter most.
+            let fits = |sub: &str, free: &str| SMALL.width(sub) + SMALL.width(free) <= 224 - 12;
+            if !fits(&sub, free) {
+                free = free.trim_start_matches(s.card_free[0]).trim_start();
+                if !fits(&sub, free) && !whole {
+                    sub = text!("{wide} × {high} km");
+                }
+            }
+            c.text_right(232, 189, free, &SMALL, Ink::Black);
         }
+        c.text(8, 189, &sub, &SMALL, Ink::Black);
         c.dots(8, 204, 224, Ink::Black);
         c.text(8, 213, s.detail, &UI, Ink::Black);
         if whole {
