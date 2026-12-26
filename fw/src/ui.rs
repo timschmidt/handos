@@ -29,7 +29,9 @@ use embassy_sync::{
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use hand_apps::{
     Id, Narrator, Notice, Shell,
-    services::{Action, Device as _, Flag, Level, Lock, Maps as _, Pref, Radio, Request, Settings as _, Vault as _},
+    services::{
+        Action, Device as _, Flag, Level, Lock, Maps as _, Pref, Radio, Request, Settings as _, Test, Vault as _,
+    },
 };
 use hand_board::light::{Keys, Wish};
 use hand_pim::{store::Error, zone::Zone};
@@ -507,17 +509,19 @@ fn light_up(shell: &Shell, sys: &System, pressed: bool) {
         _ => Keys::WithScreen,
     };
     let stay = usize::try_from(sys.pref(Pref::LightTime)).ok().and_then(|i| LIGHT_MS.get(i));
-    // Without a screen light nobody can set its level, which the keys follow.
-    let screen = match sys.has(hand_apps::services::Part::ScreenLight) {
-        true => sys.level(Level::ScreenLight).clamp(0, 100) as u8,
-        false => KEYS_ALONE,
-    };
+    // Where the screen has no light, this is the level of the keys.
+    let screen = sys.level(Level::ScreenLight).clamp(0, 100) as u8;
+    let has_screen = sys.has(hand_apps::services::Part::ScreenLight);
+    let keys = if screen == 0 && !has_screen { Keys::Never } else { keys };
+    // In the hardware test each shines as brightly as it may.
+    static TESTED: AtomicBool = AtomicBool::new(false);
+    let tested = sys.rest.testing == Some(Test::Lights);
+    if TESTED.swap(tested, Ordering::Relaxed) != tested {
+        light::fix(tested.then_some([if has_screen { 100 } else { 0 }, 100]));
+    }
     let wish = Wish { screen, keys, stay_ms: stay.copied().unwrap_or(LIGHT_MS[1]) };
     light::follow(wish, pressed, shell.is_locked(sys));
 }
-
-/// Per cent for the keys where the screen has no light.
-const KEYS_ALONE: u8 = 35;
 
 /// From picture to picture while the battery is saved: 15 a second at most.
 const SLOW_PICTURE: Duration = Duration::from_millis(66);
