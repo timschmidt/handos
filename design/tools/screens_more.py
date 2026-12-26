@@ -126,7 +126,7 @@ def set_sound(c):
 @screen("86-keys", "Keys and touch. For slow or heavy fingers, the two times come first.", SET)
 def set_keys(c):
     page(c, "Keys & touch", [("Hold time", "Until a press counts as a hold", "0.5 s"), ("Repeat after", "Arrows and delete", "0.4 s"), ("Enter sends", "And shift-Enter makes a new line", False),
-                             ("Keyboard light", None, "In the dark")])
+                             ("Keyboard light", None, "With screen")])
 
 
 @screen("87-security", "Security. Everything here asks for the PIN first.", SET)

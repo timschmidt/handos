@@ -33,6 +33,7 @@ mod input;
 #[cfg(feature = "lab")]
 mod lab;
 mod last;
+mod light;
 mod live;
 #[cfg(feature = "lab")]
 mod measure;
@@ -169,6 +170,7 @@ async fn main(spawner: Spawner) {
         touch: hardware::input(p.GPIO12.into(), Pull::Up),
         touch_reset: p.GPIO38.into(),
         motor: hardware::low(p.GPIO2.into()),
+        light: light::Parts { ledc: p.LEDC, screen: p.GPIO45, keys: p.GPIO42 },
         sound: sound::Parts {
             i2s: p.I2S0,
             dma: p.DMA_CH1,

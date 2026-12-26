@@ -178,8 +178,9 @@ pub fn start() -> System {
     rest.started = 40;
     // On every other board this firmware stops before there is a picture.
     rest.model = "T-Deck Pro V1.1";
-    // Of the radios Bluetooth and LoRa have no use yet. Nobody has looked for
-    // a light, and `sound` says when it works.
+    rest.lights = true;
+    // Of the radios Bluetooth and LoRa have no use yet. `sound` says when it
+    // works.
     rest.radios[Radio::Gps as usize] = Some(false);
     if parts::has(parts::NET) {
         rest.radios[Radio::Wifi as usize] = Some(false);

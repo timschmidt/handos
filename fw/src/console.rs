@@ -1,6 +1,6 @@
 //! Commands from the USB serial port, for the bench: see [`run`].
 use crate::{
-    card, hardware, input, last, memory, net, panel, parts,
+    card, hardware, input, last, light, memory, net, panel, parts,
     restart::{self, How},
     sound, trial, ui,
 };
@@ -76,6 +76,9 @@ async fn again(how: How) {
 /// networks, `bluetooth` starts its controller, `ssh A.B.C.D` tries a host,
 /// `join NAME|PASSWORD` joins one, `leave` leaves and forgets it, `radio off`
 /// ends all that.
+///
+/// `light SCREEN KEYS` lights both with so many percent, `light` alone gives
+/// them back to the settings.
 ///
 /// `boot` tells how this start came about and how far the last one came.
 /// `start [PART...]` restarts with those parts only, see [`crate::parts`];
@@ -168,6 +171,11 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Blocking>) {
                 println!("hand_shot_end");
             }
             "sound" => sound::command(words).await,
+            "light" => {
+                let fixed = words.next().map(|w| [number(Some(w)).min(100) as u8, number(words.next()).min(100) as u8]);
+                light::fix(fixed);
+                println!("hand_ok");
+            }
             "buzz" => hardware::ASK.send(hardware::Ask::Buzz).await,
             "card" => match words.next() {
                 Some("try") => card::TRY.signal(()),

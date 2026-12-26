@@ -332,7 +332,8 @@ impl Shell {
 
     /// Whether somebody has to unlock the device before anything else, also
     /// if that takes no code.
-    fn is_locked(&self, sys: &dyn System) -> bool {
+    #[must_use]
+    pub fn is_locked(&self, sys: &dyn System) -> bool {
         // Behind an alarm there can be a lock too.
         let behind = self.top.id == Id::Alarm && self.stack.last().is_some_and(|e| e.id == Id::Lock);
         // Nothing is there yet that a lock would guard.

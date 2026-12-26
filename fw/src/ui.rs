@@ -9,7 +9,7 @@ use crate::{
     dog, flash,
     hardware::{MOTOR, Motor},
     input::{self, EVENTS, Event, What},
-    live, memory, music, net, off, panel,
+    light, live, memory, music, net, off, panel,
     restart::{self, How},
     rune, sound,
     system::{self, System},
@@ -29,8 +29,9 @@ use embassy_sync::{
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use hand_apps::{
     Id, Narrator, Notice, Shell,
-    services::{Action, Pref, Radio, Request, Settings as _},
+    services::{Action, Device as _, Level, Pref, Radio, Request, Settings as _},
 };
+use hand_board::light::{Keys, Wish};
 use hand_pim::{store::Error, zone::Zone};
 use hand_system::{Work, rune::Order};
 use hand_ui::{Panel, Point};
@@ -310,6 +311,7 @@ pub async fn run() {
             });
             let now = (shell.screen(), shell.sheet());
             OPEN.lock(|o| o.set(now));
+            light_up(shell, sys, false);
             laps.end(Part::Draw);
             // One picture ahead of the panel is enough.
             // Experiments keep the panel for longer than the dog would wait.
@@ -363,6 +365,7 @@ pub async fn run() {
         let mut glides = event.is_some_and(|e| moves(e.what)) && is_moving();
         laps.end(Part::Clock);
         let mut waiting = event;
+        let mut pressed = false;
         while let Some(e) = waiting {
             // What came while we were drawing belongs into the same picture.
             waiting = EVENTS.try_receive().ok();
@@ -373,6 +376,7 @@ pub async fn run() {
                 continue;
             }
             glides &= moves(e.what);
+            pressed |= matches!(e.what, What::Key(_, true) | What::Touch([Some(_), _]));
             if let What::Restart(how) = e.what {
                 restart(shell, sys, how, ms()).await;
                 continue;
@@ -388,6 +392,7 @@ pub async fn run() {
         if shell.due().is_some_and(|d| d <= ms()) {
             apart(|| shell.tick(sys, ms()));
         }
+        light_up(shell, sys, pressed);
         apart(|| sound::say(sys, narrator, ms()));
         laps.end(Part::Tick);
         let ask = !glides || asked.elapsed() >= BEAT;
@@ -468,6 +473,23 @@ fn draw(shell: &mut Shell, sys: &mut System, narrator: &mut Narrator, panel: &mu
         sound::hush();
     }
 }
+
+/// Tells the lights what they have to know: whether a key or a finger came,
+/// and what the owner wants.
+fn light_up(shell: &Shell, sys: &System, pressed: bool) {
+    let keys = match sys.pref(Pref::KeyLight) {
+        0 => Keys::Never,
+        2 => Keys::Always,
+        _ => Keys::WithScreen,
+    };
+    let stay = usize::try_from(sys.pref(Pref::LightTime)).ok().and_then(|i| LIGHT_MS.get(i));
+    let screen = sys.level(Level::ScreenLight).clamp(0, 100) as u8;
+    let wish = Wish { screen, keys, stay_ms: stay.copied().unwrap_or(LIGHT_MS[1]) };
+    light::follow(wish, pressed, shell.is_locked(sys));
+}
+
+/// The choices of "Light stays on".
+const LIGHT_MS: [u32; 5] = [5_000, 15_000, 30_000, 60_000, 300_000];
 
 /// What the services have to say.
 #[inline(never)]
@@ -632,6 +654,7 @@ async fn switch_off(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, wak
     let _nobody_writes = with_timeout(Duration::from_secs(2), card::FILES.lock()).await;
     sound::hush();
     MOTOR.signal(Motor::Off);
+    light::end();
     // From here on there is no way back but a restart. Nothing of the owner's
     // is on this page.
     shell.draw_off(&mut Panel(canvas.words_mut()));

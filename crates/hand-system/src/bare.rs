@@ -60,7 +60,8 @@ pub struct Bare {
     pub audio: bool,
     /// Something plays files too, not only the sounds of the device.
     pub music: bool,
-    pub screen_light: bool,
+    /// Both lights: the screen's and that of the keys.
+    pub lights: bool,
     /// Whether each is on, in the order of [`Radio`]. `None`: nothing works
     /// it, and its switch does nothing.
     pub radios: [Option<bool>; Radio::ALL.len()],
@@ -104,7 +105,7 @@ impl Bare {
             modem: false,
             audio: false,
             music: false,
-            screen_light: false,
+            lights: false,
             radios: [None; Radio::ALL.len()],
             model: "T-Deck Pro",
             parts: [None; PARTS],
@@ -184,7 +185,7 @@ impl Device for Bare {
             // For music there must be a card too, which `Joined` knows.
             Part::Music => self.audio && self.music,
             Part::Audio => self.audio,
-            Part::ScreenLight => self.screen_light,
+            Part::ScreenLight => self.lights,
             Part::Card => false,
         }
     }
@@ -197,17 +198,12 @@ impl Device for Bare {
             | Feature::Pref(
                 Pref::MessageSound | Pref::AlarmSound | Pref::Speech | Pref::SpeechVolume | Pref::SpeechRate,
             ) => self.audio,
+            Feature::Pref(Pref::LightTime | Pref::KeyLight) => self.lights,
             Feature::Planned | Feature::Request(_) | Feature::Usb | Feature::Flag(Flag::Saver) => false,
             Feature::Act(a) => matches!(a, Action::Clean | Action::Restart | Action::Install),
             Feature::Pref(p) => !matches!(
                 p,
-                Pref::LightTime
-                    | Pref::Movement
-                    | Pref::RowSize
-                    | Pref::Vibrate
-                    | Pref::KeyLight
-                    | Pref::LookForUpdates
-                    | Pref::EarlyVersions
+                Pref::Movement | Pref::RowSize | Pref::Vibrate | Pref::LookForUpdates | Pref::EarlyVersions
             ),
             // Until a radio sends, by mesh or as text messages.
             Feature::App(Id::Messages) => self.modem || self.radios[Radio::Mesh as usize].is_some(),

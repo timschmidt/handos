@@ -225,6 +225,19 @@ fn what_is_missing_cannot_be_switched_on() {
     assert!(!u.stage.sys.battery().is_known());
 }
 
+/// How long they shine, and the keys, can be chosen only where they shine.
+#[test]
+fn the_lights_come_with_their_settings() {
+    for there in [false, true] {
+        let mut u = Unit::start(&Parts::new(), None);
+        u.stage.sys.rest.lights = there;
+        assert_eq!(u.stage.sys.has(Part::ScreenLight), there);
+        for p in [Pref::LightTime, Pref::KeyLight] {
+            assert_eq!(u.stage.sys.built(Feature::Pref(p)), there);
+        }
+    }
+}
+
 /// Without a radio that sends there is nobody to write to: neither the app
 /// nor the ways to it are there. With one they are.
 #[test]

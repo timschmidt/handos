@@ -38,13 +38,17 @@ pub fn can(wake: Wake) -> Result<(), &'static str> {
     charge::state()
 }
 
-/// Low in the end, whatever their drivers were doing: motor, GPS, sound, LoRa.
+/// Low in the end, whatever their drivers were doing: motor, GPS, sound, LoRa,
+/// and the lights of keys and screen.
 ///
-/// Not among them are the two lights, pins 42 and 45. This firmware never
-/// drives them, so they are inputs all the time, and 100 kOhm to ground keep
-/// their transistors shut (V1.1 schematic, R77 and R39). Whoever writes a
-/// driver for a light adds its pin here.
-const LOW: [u8; 4] = [2, 39, 41, 46];
+/// Pin 45 also chooses the voltage of the flash, but only at a reset of the
+/// whole chip. That ends every hold, and 100 kOhm to ground and the chip's own
+/// resistor pull it down, which is what the flash wants (data sheet 2.2, 3.3).
+const LOW: [u8; 6] = [2, 39, 41, 42, 45, 46];
+/// Of these the pulses of [`crate::light`] have the pins until now.
+const PULSED: [usize; 2] = [42, 45];
+/// In the choice of a pin's source: the plain output register.
+const PLAIN: u16 = 256;
 /// These stay as they are: the chips that nobody may select (display and
 /// card), the display's data line, and the reset of the touch controller,
 /// which would otherwise end its sleep.
@@ -71,6 +75,9 @@ fn hold_pins() {
     unsafe {
         GPIO::regs().out_w1tc().write(|w| w.bits(1 << LOW[0]));
         GPIO::regs().out1_w1tc().write(|w| w.bits(low));
+        for pin in PULSED {
+            GPIO::regs().func_out_sel_cfg(pin).modify(|_, w| w.out_sel().bits(PLAIN));
+        }
         LPWR::regs().dig_pad_hold().modify(|r, w| w.bits(r.bits() | bits(&LOW, 21) | bits(&KEPT, 21)));
     }
     // Pin 2 belongs to the low-power pins, which have a register of their own.

@@ -5,6 +5,7 @@ mod gauge;
 mod gps;
 mod haptics;
 mod keyboard;
+mod light;
 mod motion;
 mod power;
 mod sim;

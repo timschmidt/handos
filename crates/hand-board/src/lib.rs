@@ -14,6 +14,7 @@
 //! | [`gps`] | MIA-M10Q | UART, 38,400 baud |
 //! | [`card`] | an SD card, read only | SPI |
 //! | [`audio`] | PCM5102A | I2S only: rules, no driver |
+//! | [`light`] | the two lights | pins only: logic |
 //! | [`power`] | which part is on when | none: logic only |
 //!
 //! **Where the numbers come from.** Every number that matters has its source beside it, in these short forms:
@@ -42,6 +43,7 @@ pub mod gauge;
 pub mod gps;
 pub mod haptics;
 pub mod keyboard;
+pub mod light;
 pub mod motion;
 pub mod pins;
 pub mod power;

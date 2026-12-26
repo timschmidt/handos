@@ -451,7 +451,7 @@ strings! {
         item("Hold time", "Until a press counts as a hold", &["0.3 s", "0.5 s", "0.8 s", "1.2 s"]),
         item("Repeat after", "Arrows and delete", &["0.3 s", "0.4 s", "0.7 s", "Never"]),
         item("Enter sends", "And shift-Enter makes a new line", &[]),
-        item("Keyboard light", "", &["Never", "In the dark", "Always"]),
+        item("Keyboard light", "", &["Never", "With screen", "Always"]),
     ],
     security: [Item; 5] = [
         item("PIN", "Six digits", &[]),

@@ -243,7 +243,7 @@ The rules below use figures measured on the UC8253 driver. New content is visibl
 
 ## Light, sound, touch feedback
 
-Hardware differs by board revision, and the interface asks instead of assuming. The first board revision has a light sensor and no screen light; the later one has a screen light and no light sensor. Both have a keyboard light. A missing part removes its control; it is never shown greyed out. Its app is absent from the launcher. Settings is the exception: it names the missing part ("Not fitted"), so that people can find out why.
+Hardware differs by board revision, and the interface asks instead of assuming. The first board revision has a light sensor and no screen light; the later one has a screen light and no light sensor. Both have a keyboard light. Without a sensor nobody knows whether it is dark, so the keys shine together with the screen: "With screen". With the screen light at 0 both stay dark. A missing part removes its control; it is never shown greyed out. Its app is absent from the launcher. Settings is the exception: it names the missing part ("Not fitted"), so that people can find out why.
 
 Key presses are silent. Haptics: one short tick for a completed hold, two for a message, a pattern for alarms. Sound exists only on the audio model, and through the modem on the 4G model.
 
