@@ -182,6 +182,15 @@ pub fn has_drawn() -> bool {
     DRAWN.load(Ordering::Relaxed)
 }
 
+/// When the last finger or key came.
+#[cfg(feature = "doze")]
+pub fn last_input() -> Option<Instant> {
+    let (input, now) = (INPUT.load(Ordering::Relaxed), Instant::now());
+    // It counts to 49 days and begins anew.
+    let ago = (now.as_millis() as u32).wrapping_sub(input);
+    (input != 0).then(|| now - Duration::from_millis(ago.into()))
+}
+
 /// Somebody moves something, so the next picture is due soon.
 pub fn is_moving() -> bool {
     let input = INPUT.load(Ordering::Relaxed);

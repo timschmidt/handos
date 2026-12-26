@@ -35,7 +35,9 @@ impl Line {
                     _ => {}
                 }
             }
-            Timer::after_millis(5).await;
+            // Nobody can type without USB, and each look wakes the processor.
+            let asleep = cfg!(feature = "doze") && !crate::live::on_usb();
+            Timer::after_millis(if asleep { 1000 } else { 5 }).await;
         }
     }
 }

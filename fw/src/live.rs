@@ -19,6 +19,7 @@ use esp_hal::{
     Async,
     gpio::{Input, Output},
     peripherals::{LPWR, RTC_TIMER},
+    rtc_cntl::WakeLock,
     uart::Uart,
 };
 use hand_apps::services::{Battery, DateTime, Moment};
@@ -71,6 +72,8 @@ pub fn set_charger(phase: Phase, usb: bool) {
         if core::mem::replace(&mut l.usb, usb) != usb {
             // The receiver may look more often now.
             GPS_CLOCK.signal(());
+            #[cfg(feature = "doze")]
+            crate::doze::STIR.signal(());
         }
     });
     _ = EVENTS.try_send(Event { at: Instant::now(), what: What::Live });
@@ -405,6 +408,7 @@ pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pu
             change(|l| l.looking = true);
             send(What::Live).await;
         }
+        let _awake = WakeLock::new();
         supply.set_high();
         Timer::after_millis(500).await;
         let settings = config::Settings { tracking: config::Tracking::default(), satellites_every: 0 };

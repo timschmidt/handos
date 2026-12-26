@@ -27,6 +27,9 @@ steps = []
 # The console's `off SECONDS`, to try switching off where nobody can press the
 # side key. The device leaves USB for that time.
 off-timer = []
+# The processor sleeps while nobody does anything and USB is not plugged in.
+# Not tried on the device yet.
+doze = []
 # Panel experiments, the design packet's screens as pictures, and one-shot
 # measurements.
 lab = ["off-timer", "uc8253/selftest", "dep:hand-map", "dep:hand-term", "dep:ml-kem", "dep:x25519-dalek"]

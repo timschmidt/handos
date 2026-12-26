@@ -405,6 +405,12 @@ async fn speak() {
 
 // -------------------------------------------------------------- the interface
 
+/// Something sounds now.
+#[cfg(feature = "doze")]
+pub fn is_playing() -> bool {
+    SOUNDS.load(Ordering::Relaxed)
+}
+
 /// Sound comes out of this device, as far as it can tell.
 pub fn works() -> bool {
     WORKS.load(Ordering::Relaxed)

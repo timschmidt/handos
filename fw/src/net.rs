@@ -81,6 +81,11 @@ pub static NETS: OnceLock<&'static Nets> = OnceLock::new();
 /// The radio runs, for whatever.
 static RADIO: AtomicBool = AtomicBool::new(false);
 
+#[cfg(feature = "doze")]
+pub fn has_radio() -> bool {
+    RADIO.load(Ordering::Relaxed)
+}
+
 /// Switches the radio off and waits until it is, but not for ever.
 pub async fn hush() {
     let done = async {

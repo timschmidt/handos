@@ -55,6 +55,8 @@ pub async fn send(what: What) {
 async fn put(at: Instant, what: What) {
     if matches!(what, What::Key(_, true) | What::Touch([Some(_), _])) {
         panel::WAKE.signal(());
+        #[cfg(feature = "doze")]
+        crate::doze::STIR.signal(());
     }
     EVENTS.send(Event { at, what }).await;
 }

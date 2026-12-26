@@ -15,7 +15,7 @@ compile_error!("a release has nothing of the bench");
 mod say;
 
 mod apps;
-#[cfg(feature = "release")]
+#[cfg(any(feature = "release", feature = "doze"))]
 mod cable;
 mod card;
 mod charge;
@@ -23,6 +23,8 @@ mod charge;
 mod console;
 mod dice;
 mod dog;
+#[cfg(feature = "doze")]
+mod doze;
 mod flash;
 #[cfg(feature = "lab")]
 mod flash_lab;
@@ -116,7 +118,14 @@ async fn main(spawner: Spawner) {
     let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
     #[cfg(feature = "release")]
     cable::close();
+    #[cfg(not(feature = "doze"))]
     esp_rtos::start(TimerGroup::new(p.TIMG0).timer0);
+    #[cfg(feature = "doze")]
+    {
+        doze::start();
+        let sleep = esp_rtos::sleep::configure(p.LPWR);
+        esp_rtos::start_with_idle_hook(TimerGroup::new(p.TIMG0).timer0, sleep.light_sleep_hook);
+    }
     println!("hand_boot version={} stamp={:?}", env!("CARGO_PKG_VERSION"), Stamp::find(core::hint::black_box(&STAMP)));
     dog::start();
     restart::forget_download();
@@ -190,6 +199,9 @@ async fn main(spawner: Spawner) {
     {
         use esp_hal::usb::usb_serial_jtag::UsbSerialJtag;
         let (rx, _tx) = UsbSerialJtag::new(p.USB_DEVICE, p.GPIO20, p.GPIO19, Default::default()).unwrap().split();
+        // `doze` watches USB. This one would keep us awake for ever.
+        #[cfg(feature = "doze")]
+        esp_hal::rtc_cntl::WakeLock::release();
         spawner.spawn(console::run(rx).unwrap());
     }
     spawner.spawn(dog::beat().unwrap());
@@ -226,6 +238,9 @@ async fn main(spawner: Spawner) {
         .with_rx(p.GPIO44)
         .with_tx(p.GPIO43)
         .into_async();
+    // The line needs the clocks only while the receiver is on, and then
+    // `live::gps` sees to it.
+    esp_hal::rtc_cntl::WakeLock::release();
     let (supply, pulse) = (hardware::low(p.GPIO39.into()), hardware::input(p.GPIO1.into(), Pull::None));
     spawner.spawn(live::gps(uart, supply, pulse).unwrap());
 
@@ -233,6 +248,8 @@ async fn main(spawner: Spawner) {
         spawner.spawn(apps::care().unwrap());
     }
     stamp::start();
+    #[cfg(feature = "doze")]
+    spawner.spawn(doze::watch().unwrap());
     #[cfg(feature = "lab")]
     spawner.spawn(rune_lab::task().unwrap());
     last::reached(Step::Running);
