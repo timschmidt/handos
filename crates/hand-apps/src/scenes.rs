@@ -8,8 +8,8 @@
 use crate::fake::Fake;
 use crate::screen::Notice;
 use crate::services::{
-    AreaPlan, CalcState, CardFault, Change, Changes, Collection, Delivery, Files, Maps, Moment, Pairing, Pref, Record,
-    Records, Saving, SentTime, Space, SyncNews, System, Tape, Trip,
+    Agenda, AreaPlan, CalcState, CardFault, Change, Changes, Collection, Delivery, Errand, Field, Maps, Moment,
+    Pairing, Pref, Record, Records, Saving, SentTime, Space, SyncNews, System, Tape, Times, Trip, Trouble,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, Switch, WORDS};
@@ -28,7 +28,7 @@ const LUNCH: u32 = 9;
 type Scene = fn(&mut Stage);
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 178] = [
+pub static SCENES: [(&str, Scene); 181] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -156,6 +156,17 @@ pub static SCENES: [(&str, Scene); 178] = [
     }),
     ("20b-calendar-no-time", |s| {
         s.sys.knows_time = false;
+        s.open(Id::Calendar, 0);
+    }),
+    ("20c-calendar-overlap", |s| {
+        for (from, to, title) in [(720, 750, "Call Sam"), (735, 780, "Oven")] {
+            let id = s.sys.add(Record::Event, Moment { day: s.sys.now.moment().day, minute: from });
+            let t = s.sys.times(id).unwrap_or_default();
+            s.sys.set_times(id, Times { from, to, ..t });
+            if let Some(words) = s.sys.text(Field::EventTitle, id) {
+                words.splice(0..words.text().len(), title);
+            }
+        }
         s.open(Id::Calendar, 0);
     }),
     ("21-calendar-month", |s| {
@@ -416,6 +427,17 @@ pub static SCENES: [(&str, Scene); 178] = [
         s.keys(&[Key::Down, Key::Down]);
         // It was away for a moment, and is there again.
         s.sys.tools.fault = Some(CardFault::NoTrash("ferrow.hmap".into()));
+        s.shell.notify(&mut s.sys, Notice::CardNotWritten { full: true }, s.now);
+        s.settle();
+    }),
+    ("62f-files-open-with", |s| {
+        s.open(Id::Files, 0);
+        s.keys(&[Key::Down, Key::Down, Key::Down, Key::Down, Key::Command('W')]);
+    }),
+    ("62g-files-not-copied", |s| {
+        s.open(Id::Files, 0);
+        s.keys(&[Key::Down, Key::Down]);
+        s.sys.tools.fault = Some(CardFault::NotDone(Errand::Copy, "north-coast.hmap".into(), Trouble::Full));
         s.shell.notify(&mut s.sys, Notice::CardNotWritten { full: true }, s.now);
         s.settle();
     }),

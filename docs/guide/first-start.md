@@ -1,15 +1,15 @@
 # The first start
 
-HandOS asks six things. Each can be skipped with **Skip** and changed later in **Settings**. **Back** goes one step back.
+HandOS asks four things. Each can be skipped with **Skip** and changed later in **Settings**. **Back** goes one step back.
 
 | Step | What it decides |
 |---|---|
 | **Clock and units** | 12 or 24 hours, km or miles, °C or °F, and the first day of the week. |
 | **Time zone** | Type a city or a country. Summer time then comes by itself. |
-| **Radio region** | The rules for the LoRa radio differ by country. HandOS does not transmit until you choose, and in this version not even then. |
-| **Name on the mesh** | The name that others will see beside your messages, once there are messages. It is sent in the open, so take a nickname. |
 | **Model** | **Audio** or **4G**. They look alike to HandOS. Look at the device: the first has a socket for headphones, the second a place for a SIM card. |
 | **PIN** | Four to eight digits. More about it below. |
+
+A later version will also ask for the region and the name of the LoRa radio. This one does not use that radio, so it does not ask.
 
 ![A step of the first start](../../design/screens/11-setup.png)
 

@@ -3,7 +3,7 @@
 use super::Id;
 use super::launcher;
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
-use crate::services::{Action, Damage, Feature, LockStyle, MODEL_4G, MODEL_AUDIO, Pref, Request};
+use crate::services::{Action, Damage, Feature, LockStyle, MODEL_4G, MODEL_AUDIO, Pref, Radio, Request};
 use crate::strings::Strings;
 use crate::zones::Place;
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
@@ -145,7 +145,7 @@ const NAME: usize = 3;
 const MODEL: usize = 4;
 pub(super) const PIN: usize = 5;
 
-/// Six steps, all of which can be skipped but the radio region: without it
+/// Six steps, or four without a radio that sends. All of them can be skipped but the radio region: without it
 /// LoRa stays silent.
 #[derive(Default)]
 pub struct Setup {
@@ -176,6 +176,12 @@ impl Setup {
             MODEL => Some((2, &s.setup_models)),
             _ => None,
         }
+    }
+
+    /// The region and the name are for a radio that sends: without one nobody
+    /// is asked for them.
+    fn is_asked(step: usize, cx: &Cx<'_>) -> bool {
+        !matches!(step, REGION | NAME) || cx.sys.radio(Radio::Mesh).on.is_some()
     }
 
     fn picked(&self, s: &'static Strings) -> Option<Option<usize>> {
@@ -225,7 +231,9 @@ impl Screen for Setup {
         let (head, body) = s.setup.get(self.step).copied().unwrap_or_default();
         ui.c.image(8, 10, &icons::HAND_32, Ink::Black);
         ui.c.text(48, 14, head, &HEAD, Ink::Black);
-        ui.c.text(48, 34, &text!("{} {} {}", s.step[0], self.step + 1, s.step[1]) as &Str<24>, &SMALL, Ink::Black);
+        let count = |to: usize| (0..=to).filter(|i| Self::is_asked(*i, cx)).count();
+        let place: Str<24> = text!("{} {} {} {}", s.step, count(self.step), s.of, count(PIN));
+        ui.c.text(48, 34, &place, &SMALL, Ink::Black);
         ui.c.fill(Rect::new(0, 50, SCREEN.w, 2), Ink::Black);
         let y = ui.c.paragraph(8, 62, 224, 16, body, &UI, Ink::Black);
         let mut nav = Nav::Stay;
@@ -280,7 +288,7 @@ impl Screen for Setup {
             self.store(cx);
         }
         if back {
-            self.step -= 1;
+            self.step = (0..self.step).rev().find(|i| Self::is_asked(*i, cx)).unwrap_or(0);
         } else if next || skip {
             if self.step == PIN {
                 if next && self.pin.len() >= 4 {
@@ -288,7 +296,7 @@ impl Screen for Setup {
                 }
                 return Nav::Replace(Id::Launcher, 0);
             }
-            self.step += 1;
+            self.step = (self.step + 1..PIN).find(|i| Self::is_asked(*i, cx)).unwrap_or(PIN);
         } else {
             return nav;
         }

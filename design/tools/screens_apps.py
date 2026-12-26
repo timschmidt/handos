@@ -15,7 +15,7 @@ SETTINGS = "Settings pages"
 
 # -- Organiser -----------------------------------------------------------------
 @screen("20-calendar-day", "Day view. Hours scroll by whole rows. Free hours collapse when a day would not fit.", PIM)
-def calendar_day(c):
+def calendar_day(c, more=()):
     ui.title(c, "Thu 24 Dec")
     days = "M T W T F S S".split()
     for i, d in enumerate(days):
@@ -34,18 +34,22 @@ def calendar_day(c):
         c.text(6, y + 4, f"{9 + i:02d}:00", "small")
         c.dots(40, y, 196)
 
-    def ev(h0, h1, a, b=None, busy=False):
+    def ev(h0, h1, a, b=None, busy=False, x=40, w=196):
         y = y0 + round((h0 - 9) * 28)
         h = round((h1 - h0) * 28)
-        c.rect(40, y, 196, h, Wh)
-        c.frame(40, y + 1, 196, h - 1, 1, r=3)
-        c.pat(41, y + 2, 5, h - 3, "p50" if not busy else "hatch")
-        c.rect(46, y + 1, 1, h - 1)
-        c.text(52, y + 6, a, "uib", w=178)
+        c.rect(x, y, w, h, Wh)
+        c.frame(x, y + 1, w, h - 1, 1, r=3)
+        c.pat(x + 1, y + 2, 5, h - 3, "p50" if not busy else "hatch")
+        c.rect(x + 6, y + 1, 1, h - 1)
+        c.text(x + 12, y + ((h - 8) // 2 if h < 20 else 6), a, "uib", w=w - 18)
         if b:
-            c.text(52, y + 20, b, "small", w=178)
+            c.text(x + 12, y + 20, b, "small", w=w - 18)
     for _, a, b, what, place, note, _ in story.events(story.DAY):
-        ev(a / 60, b / 60, what, " · ".join(filter(None, (place, note))))
+        beside = [e for e in more if e[0] < b and e[1] > a]
+        w = 198 // (len(beside) + 1)
+        ev(a / 60, b / 60, what, " · ".join(filter(None, (place, note))), x=40, w=w - 2)
+        for i, (a, b, what) in enumerate(beside):
+            ev(a / 60, b / 60, what, x=40 + (i + 1) * w, w=w - 2)
     y = y0 + round((10.68 - 9) * 28)
     c.rect(36, y, 204, 2)
     c.d.ellipse((32, y - 3, 39, y + 4), fill=B)
@@ -70,6 +74,11 @@ def calendar_no_time(c):
         c.text(6, y + 4, f"{9 + i:02d}:00", "small")
         c.dots(40, y, 196)
     ui.bar(c, "New", "Today", right=("pop:Day",))
+
+
+@screen("20c-calendar-overlap", "Events at one time stand beside each other, three at most. The others of the day keep the whole width.", PIM)
+def calendar_overlap(c):
+    calendar_day(c, ((720, 750, "Call Sam"), (735, 780, "Oven")))
 
 
 @screen("21-calendar-month", "Month. Bars under a date show morning, midday and evening; the picked day is listed below.", PIM)
@@ -847,6 +856,20 @@ def files_full(c):
     ui.bar(c, "Open", "icon:menu", right=("pop:Card",))
     ui.dialog(c, "The card is full", "“ferrow.hmap” does not fit into the trash. Delete it for good? It cannot be brought back.",
               [("Cancel", {"default": True}), ("Delete", {})], "alert")
+
+
+@screen("62f-files-open-with", "Open with. The app that the name stands for, if there is one, and any file as text. An unknown file asks this by itself.", TOOL)
+def files_open_with(c):
+    folder(c, sel=4)
+    ui.bar(c, "Open", "icon:menu", right=("pop:Card",))
+    ui.menu(c, [[("Maps", None), ("Books, as text", None)]], sel=0, corner=True)
+
+
+@screen("62g-files-not-copied", "What failed, with which file, and why. In another app the same comes as a line above the bar.", TOOL)
+def files_not_copied(c):
+    folder(c)
+    ui.bar(c, "Open", "icon:menu", right=("pop:Card",))
+    ui.dialog(c, "Not copied", "“north-coast.hmap”: The card is full.", [("OK", {"default": True})], "alert")
 
 
 @screen("63-vault", "Vault. Passwords, SSH keys and one-time codes behind the PIN. The bar runs down with the code.", TOOL)

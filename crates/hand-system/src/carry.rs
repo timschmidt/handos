@@ -15,7 +15,7 @@ use crate::Work;
 use crate::dictaphone::MARKS_FILE;
 use crate::folder::{Path, below, find};
 use crate::waste::{beside, is_sound, kind, may_have_marks, place_for};
-use hand_apps::services::Carried;
+use hand_apps::services::{Carried, Errand, Trouble};
 use hand_fs::unicode::eq_ignore_case;
 use hand_fs::{BlockDevice, DirCursor, DirEntry, Error, File, OpenMode, Volume};
 use hand_ui::Str;
@@ -136,6 +136,20 @@ fn read_note(b: &[u8]) -> Option<(&str, &str)> {
     (head == HEAD && end == END && ours && is_sound(to)).then_some((from, to))
 }
 
+/// What the owner reads of an error.
+pub(crate) fn trouble<E>(e: &Error<E>) -> Trouble {
+    match e {
+        Error::NoSpace | Error::DirectoryFull => Trouble::Full,
+        Error::NotFound | Error::NotADirectory | Error::IsADirectory => Trouble::Gone,
+        Error::NameTooLong | Error::InvalidName => Trouble::TooLong,
+        Error::FileTooLarge => Trouble::TooLarge,
+        Error::AlreadyExists => Trouble::Taken,
+        Error::ReadOnly => Trouble::Protected,
+        Error::Corrupt => Trouble::Damaged,
+        _ => Trouble::Broken,
+    }
+}
+
 impl Carrier {
     pub(crate) const fn new() -> Self {
         Self {
@@ -228,6 +242,18 @@ impl Carrier {
             self.quick = Some(q);
         }
         free
+    }
+
+    /// What is done next or now, and the name that the owner knows it by.
+    pub(crate) fn errand(&self) -> Option<(Errand, Str<48>)> {
+        let held = || self.held.as_ref().map(|h| h.0.name.as_str().into()).unwrap_or_default();
+        Some(match &self.quick {
+            Some(Quick::Move(_)) => (Errand::Move, held()),
+            Some(Quick::Rename(p, _)) => (Errand::Rename, p.name.as_str().into()),
+            Some(Quick::Make(_, name)) => (Errand::MakeFolder, name.as_str().into()),
+            None if self.is_copying() => (Errand::Copy, held()),
+            None => return None,
+        })
     }
 
     pub(crate) fn has_quick(&self) -> bool {

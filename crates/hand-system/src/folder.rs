@@ -7,7 +7,7 @@
 //! made while nothing else is to be done on it.
 
 use crate::Work;
-use crate::carry::Carrier;
+use crate::carry::{Carrier, trouble};
 use crate::waste::{Bin, Order};
 use core::cell::Cell;
 use hand_apps::services::{CardFault, Carried, FileRow, Files, FolderState, Moment, NameFault, Space};
@@ -261,6 +261,7 @@ impl<'m> Folder<'m> {
         if !self.has_card() {
             return Work::Idle;
         }
+        let errand = self.rows.2.errand();
         match self.rows.2.step(card, &mut self.entry).await {
             Ok((w, false)) => w,
             Ok((_, true)) => {
@@ -271,6 +272,7 @@ impl<'m> Folder<'m> {
             Err(e) => {
                 self.rows.2.give_up();
                 self.failed = Some(is_full(&e));
+                self.fault = errand.map(|(what, name)| CardFault::NotDone(what, name, trouble(&e)));
                 Work::Changed
             }
         }
@@ -290,6 +292,7 @@ impl<'m> Folder<'m> {
 
     /// Moves, renames, or makes a folder.
     async fn act<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Result<(), Error<D::Error>> {
+        let errand = self.rows.2.errand();
         match self.rows.2.act(card, &mut self.entry).await {
             Ok(new) => {
                 let new = new.copied().unwrap_or_default();
@@ -298,6 +301,7 @@ impl<'m> Folder<'m> {
             Err(Error::Io(e)) => return Err(Error::Io(e)),
             Err(e) => {
                 self.failed = Some(is_full(&e));
+                self.fault = errand.map(|(what, name)| CardFault::NotDone(what, name, trouble(&e)));
                 self.wish(Wish::Read);
             }
         }

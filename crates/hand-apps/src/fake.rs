@@ -48,6 +48,8 @@ pub struct Fake {
     pub around: (usize, bool),
     pub bluetooth: bool,
     pub mesh: bool,
+    /// Nothing works that radio yet.
+    pub no_mesh: bool,
     pub gps: bool,
     pub flags: [bool; 4],
     /// Not on every model; the keys shine alone then.
@@ -240,6 +242,7 @@ impl Fake {
             around: (NETWORKS.len(), true),
             bluetooth: false,
             mesh: true,
+            no_mesh: false,
             gps: false,
             flags: [false, false, false, true],
             screen_light: true,
@@ -379,6 +382,7 @@ impl Radios for Fake {
     fn radio(&self, r: Radio) -> RadioState {
         let (name, on) = (NETWORKS.get(self.joined.0).map_or("On", |n| n.0), !self.flag(Flag::Aeroplane));
         let (on, short, detail, share) = match r {
+            Radio::Mesh if self.no_mesh => return RadioState::default(),
             Radio::Wifi => (on && self.wifi, name, text!("{name} · 192.168.4.23"), 31),
             Radio::Bluetooth => (on && self.bluetooth, "On", "On".into(), 0),
             Radio::Mesh => (on && self.mesh, "14 near", "MeshCore · 869.6 MHz · 14 nodes".into(), 52),

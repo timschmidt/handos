@@ -9,6 +9,7 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 | Not there | What it means for you |
 |---|---|
 | **Messages** | No messages by mesh. The radio does not transmit. |
+| **Radio region** | Neither this setting nor the name on the mesh, as that radio is not used. |
 | **Recorder** | No recordings. |
 | **Terminal** | No SSH. |
 | **Switch off** and **Sleep** | The device stays on. Lock it instead. |

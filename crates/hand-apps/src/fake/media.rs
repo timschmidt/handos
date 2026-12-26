@@ -370,6 +370,9 @@ impl Books for Fake {
     fn open_book(&mut self, key: u32) {
         self.media.book = key as usize;
     }
+    fn open_as_text(&mut self, i: usize) -> bool {
+        self.on_card() && self.file(i).is_some_and(|f| !f.folder)
+    }
     fn open_book_file(&mut self, i: usize) -> bool {
         let name = self.file(i).map(|f| f.name).unwrap_or_default();
         self.media.book = usize::from(name.starts_with("knots"));

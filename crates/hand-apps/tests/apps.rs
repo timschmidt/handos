@@ -636,9 +636,7 @@ fn files_are_copied_moved_and_renamed() {
     // A move, by touch: the menu of a row, a folder, the button.
     let last = names(&s).len() as i32 - 1;
     s.hold(100, 60 + 30 * last);
-    s.tap(100, 60 + 30 * last);
-    s.settle();
-    s.keys(&[Key::Command('X')]);
+    s.keys(&[Key::Backspace, Key::Command('X')]);
     assert!(s.sys.carried().is_some_and(|c| !c.copy));
     s.tap(100, 60);
     assert_eq!(&*s.sys.folder(), "Books");
@@ -1988,4 +1986,99 @@ fn the_page_of_the_bits_goes_on_with_a_whole_result() {
     assert_eq!(s.sys.calc().bits, 85);
     s.tap(214, 228);
     assert_eq!((s.sys.calc().bits, s.sys.calc().memory), (42, 42.0));
+}
+
+/// A file whose name tells nothing opens as text, and so does any other if
+/// one wants it.
+#[test]
+fn a_file_opens_with_what_the_owner_chooses() {
+    let mut s = Stage::new();
+    s.open(Id::Files, 0);
+    // "places.csv": Enter asks, and the first answer is the only one.
+    s.keys(&[Key::Down; 5]);
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::Files);
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::Page);
+    // A map: with Maps, or as text.
+    for (downs, to) in [(0, Id::Maps), (1, Id::Page)] {
+        s.open(Id::Files, 0);
+        s.keys(&[Key::Down, Key::Down, Key::Command('W')]);
+        s.keys(&[Key::Down; 1][..downs]);
+        s.keys(&[Key::Enter]);
+        assert_eq!(s.shell.screen(), to);
+    }
+    // A folder has no such choice.
+    s.open(Id::Files, 0);
+    s.keys(&[Key::Command('W'), Key::Enter]);
+    assert_eq!((s.shell.screen(), s.shell.sheet()), (Id::Files, None));
+}
+
+/// Without a radio that sends, nobody is asked for a region or a name, and
+/// the count of the steps knows that.
+#[test]
+fn setup_leaves_out_what_is_for_a_radio() {
+    for (there, enters) in [(false, 3), (true, 5)] {
+        let mut s = Stage::new();
+        s.sys.no_mesh = !there;
+        s.sys.vault.style = LockStyle::Off;
+        s.sys.set_pref(Pref::Region, -1);
+        s.open(Id::Setup, 0);
+        s.keys(&[Key::Enter]);
+        s.keys(&[Key::Enter]);
+        if there {
+            s.keys(&[Key::Down, Key::Enter, Key::Enter, Key::Enter]);
+        }
+        // The model, and then the PIN, which goes back the same way.
+        s.keys(&[Key::Enter; 2]);
+        s.type_text("4711");
+        for _ in 0..enters {
+            assert_eq!(s.shell.screen(), Id::Setup);
+            s.tap(20, 303);
+        }
+        let first = *s.frame();
+        s.open(Id::Setup, 0);
+        assert!(*s.frame() == first, "back at the first step");
+        assert_eq!(s.sys.pref(Pref::Region), if there { 1 } else { -1 });
+    }
+}
+
+/// The calendar comes back to the event that was just made or moved, so that
+/// Delete means that one.
+#[test]
+fn a_saved_event_is_the_chosen_one() {
+    for (view, repeat) in [('D', false), ('W', false), ('M', false), ('G', false), ('D', true)] {
+        let mut s = Stage::new();
+        s.open(Id::Calendar, 0);
+        s.keys(&[Key::Command(view), Key::Command('N')]);
+        s.type_text("Choir");
+        assert_eq!(s.shell.screen(), Id::EventEdit);
+        let new = (0..64).find(|id| s.sys.text(Field::EventTitle, *id).is_some_and(|t| t.text() == "Choir"));
+        let new = new.expect("it has its title");
+        let t = s.sys.times(new).unwrap();
+        // In the evening of the next day; one that repeats began a week ago.
+        let day = TODAY + i32::from(!repeat);
+        let (from, to) = (1140, 1200);
+        let series = Times { day: TODAY - 7, from, to, repeat: Repeat::Weekly, ..t };
+        s.sys.set_times(new, if repeat { series } else { Times { day, from, to, ..t } });
+        let before = (0..).map_while(|i| s.sys.event(day, i)).count();
+        s.tap(10, 10);
+        assert_eq!(s.shell.screen(), Id::Calendar, "{view}");
+        s.settle();
+        s.keys(&[Key::Command('T')]);
+        // Of a series only this day, the first answer; else the question.
+        s.keys(if repeat { &[Key::Enter] } else { &[Key::Right, Key::Enter] });
+        assert_eq!((0..).map_while(|i| s.sys.event(day, i)).count(), before - 1, "{view}");
+        assert!((0..).map_while(|i| s.sys.event(day, i)).all(|e| e.id != new), "{view}: another one is gone");
+    }
+}
+
+/// Letters look for a file, as in every list with names.
+#[test]
+fn letters_find_a_file() {
+    let mut s = Stage::new();
+    s.open(Id::Files, 0);
+    s.type_text("no");
+    s.keys(&[Key::Command('C')]);
+    assert_eq!(s.sys.carried().unwrap().name, *"north-coast.hmap");
 }

@@ -468,6 +468,36 @@ pub enum NameFault {
 pub enum CardFault {
     /// This was not deleted: the card is too full to keep it in the trash.
     NoTrash(Str<48>),
+    /// What was to be done, with what, and why it was not.
+    NotDone(Errand, Str<48>, Trouble),
+}
+
+/// An index into `Strings::errands`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Errand {
+    Copy,
+    Move,
+    Rename,
+    MakeFolder,
+}
+
+/// Why something was not done. An index into `Strings::card_troubles`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Trouble {
+    Full,
+    /// It is not there any more.
+    Gone,
+    /// The path is too long, or has too many folders in it.
+    TooLong,
+    /// More than a file on this card can hold.
+    TooLarge,
+    /// The name is in use.
+    Taken,
+    /// The card or the file is protected.
+    Protected,
+    Damaged,
+    /// The card did not answer as it should.
+    Broken,
 }
 
 pub trait Files {

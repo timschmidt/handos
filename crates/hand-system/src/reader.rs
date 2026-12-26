@@ -55,6 +55,8 @@ struct BookFile {
     folder: Path,
     index: u32,
     name: Str<64>,
+    /// Whatever its name says.
+    as_text: bool,
 }
 
 /// What the pieces are of: a book, a place in it, and what was found there.
@@ -146,9 +148,9 @@ impl<'m> Reader<'m> {
     }
 
     /// Opens a file as a book: its folder, its place there and the beginning of
-    /// its name.
-    pub fn open_file(&mut self, folder: &str, index: u32, name: &str) {
-        self.desk.file = Some(BookFile { folder: folder.into(), index, name: name.into() });
+    /// its name. Or as plain text, whatever it is called.
+    pub fn open_file(&mut self, folder: &str, index: u32, name: &str, as_text: bool) {
+        self.desk.file = Some(BookFile { folder: folder.into(), index, name: name.into(), as_text });
         self.open = None;
         self.reopen_book_file();
     }
@@ -178,7 +180,7 @@ impl<'m> Reader<'m> {
             // Its whole name is on the card alone.
             let found = find(card, &f.folder, f.index, &f.name, entry).await;
             let path = found.map_err(|_| ()).and_then(|()| below(&f.folder, entry.name()).ok_or(()));
-            self.lost = !path.is_ok_and(|p| shelf.open_path(&p));
+            self.lost = !path.is_ok_and(|p| if f.as_text { shelf.open_as_text(&p) } else { shelf.open_path(&p) });
             return Work::Changed;
         }
         if let Some(i) = self.want.take() {
@@ -387,6 +389,9 @@ impl Books for Reader<'_> {
     }
     /// Which file that is only the [folder](crate::folder) knows.
     fn open_book_file(&mut self, _: usize) -> bool {
+        false
+    }
+    fn open_as_text(&mut self, _: usize) -> bool {
         false
     }
     fn reopen_book_file(&mut self) {

@@ -331,6 +331,8 @@ fn what_is_not_built_is_in_the_list() {
         (Feature::Pref(Pref::Movement), EN.display[3].name),
         (Feature::Pref(Pref::RowSize), EN.access[0].name),
         (Feature::Pref(Pref::Vibrate), EN.sound[2].name),
+        // Until something works the radio of the mesh.
+        (Feature::Pref(Pref::Region), EN.region_head),
         // On the page of the updates, which is not there either.
         (Feature::Pref(Pref::LookForUpdates), EN.pages[10]),
         (Feature::Pref(Pref::EarlyVersions), EN.pages[10]),

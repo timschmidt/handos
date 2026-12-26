@@ -4,7 +4,7 @@
 mod disk;
 
 use disk::*;
-use hand_apps::services::{Files, FolderState, NameFault};
+use hand_apps::services::{CardFault, Errand, Files, FolderState, NameFault, Trouble};
 use hand_fs::OpenMode;
 use hand_fs::host::{FaultyDisk, SparseDisk};
 use hand_system::Work;
@@ -224,6 +224,7 @@ fn a_full_card_says_so_and_has_no_half_file() {
             f.put_down();
             settle(f, v, at(TODAY)).await;
             assert_eq!((f.take_failed(), f.carried()), (Some(true), None));
+            assert_eq!(f.card_fault(), Some(CardFault::NotDone(Errand::Copy, "big".into(), Trouble::Full)));
             v.free_bytes().await.unwrap()
         });
         assert_eq!(owners(&state(&d.inner)), first);
@@ -331,5 +332,34 @@ fn a_strange_note_about_marks_moves_nothing() {
         let now = state(&d.inner);
         assert_eq!(owners(&now), first, "{text:.60}");
         assert!(!now.contains_key("/.handos/marks.was"));
+    }
+}
+
+/// What fails is said with its name and the reason.
+#[test]
+fn what_was_not_done_is_told() {
+    for kind in KINDS {
+        let (_, _) = with(&card(kind), None, at(TODAY), async |f, v| {
+            // Somebody else was quicker.
+            f.pick_up(index_of(f, "keep.txt"), false);
+            f.enter_folder(index_of(f, "Walks"));
+            settle(f, v, at(TODAY)).await;
+            v.remove("/keep.txt").await.unwrap();
+            assert!(f.put_down());
+            settle(f, v, at(TODAY)).await;
+            let gone = CardFault::NotDone(Errand::Move, "keep.txt".into(), Trouble::Gone);
+            assert_eq!((f.take_failed(), f.card_fault()), (Some(false), Some(gone)));
+            // A name that the list did not know yet.
+            put(v, "/Walks/new.txt", b"n").await;
+            f.rename_file(index_of(f, "b.txt"), "new.txt").unwrap();
+            settle(f, v, at(TODAY)).await;
+            let taken = CardFault::NotDone(Errand::Rename, "b.txt".into(), Trouble::Taken);
+            assert_eq!((f.take_failed(), f.card_fault()), (Some(false), Some(taken)));
+            put(v, "/Walks/More", b"m").await;
+            f.make_folder("More").unwrap();
+            settle(f, v, at(TODAY)).await;
+            let taken = CardFault::NotDone(Errand::MakeFolder, "More".into(), Trouble::Taken);
+            assert_eq!((f.take_failed(), f.card_fault(), f.card_fault()), (Some(false), Some(taken), None));
+        });
     }
 }

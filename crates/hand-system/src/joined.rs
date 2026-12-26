@@ -1225,7 +1225,13 @@ forward!(reader: Books {
     fn open_book_file(&mut self, i: usize) -> bool {
         let Some(row) = self.folder.file(i).filter(|r| !r.folder) else { return false };
         let Some((folder, index)) = self.folder.place(i) else { return false };
-        self.reader.open_file(folder, index, &row.name);
+        self.reader.open_file(folder, index, &row.name, false);
+        true
+    }
+    fn open_as_text(&mut self, i: usize) -> bool {
+        let Some(row) = self.folder.file(i).filter(|r| !r.folder) else { return false };
+        let Some((folder, index)) = self.folder.place(i) else { return false };
+        self.reader.open_file(folder, index, &row.name, true);
         true
     }
     fn find_books(&mut self, whole_card: Option<bool>) {

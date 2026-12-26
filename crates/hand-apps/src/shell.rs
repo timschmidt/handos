@@ -689,6 +689,17 @@ impl Shell {
             let q = Question { id: FOR_GOOD, head: s.card_full, body, icon: Some(&icons::ALERT), yes: s.delete };
             return self.open_over(Modal::Question(q, None), now);
         }
+        if let Some(CardFault::NotDone(what, name, why)) = fault {
+            let (head, why) = (s.errands[what as usize], s.card_troubles[why as usize]);
+            // A copy may have run for minutes: elsewhere it does not stand in
+            // the way.
+            if self.top.id == Id::Files && self.is_clear() {
+                let body = text!("“{name}”: {why}");
+                return self.open_over(Modal::Told(head, body, Late::new(now)), now);
+            }
+            let words: Str<96> = text!("{head}: {why}");
+            return self.show_toast(&words, None, now);
+        }
         self.show_toast(if full { s.card_full } else { s.card_unwritten }, None, now);
     }
 

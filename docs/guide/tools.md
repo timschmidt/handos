@@ -54,12 +54,15 @@ To copy a file: go to it, press `sym` `C` for **Copy**, open the folder where it
 | Keys | What they do |
 |---|---|
 | `⏎` | Opens the file or the folder |
+| `sym` `W` | **Open with…**: another app, or any file as text |
 | `sym` `C` | **Copy** |
 | `sym` `X` | **Move** |
 | `sym` `V` | **Put here** |
 | `sym` `N` | **New folder** |
 | `sym` `E` | **Rename…** |
 | `sym` `T` | **Delete**: it goes to the trash |
+
+Letters look for a name. If something could not be copied or moved, HandOS says which file and why.
 
 On a full card there is no room to note what was deleted, so the trash cannot take it. HandOS asks then whether it may delete for good, without a way back.
 

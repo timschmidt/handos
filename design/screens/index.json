@@ -189,6 +189,13 @@
   "grey": false
  },
  {
+  "id": "20c-calendar-overlap",
+  "group": "Organiser",
+  "note": "Events at one time stand beside each other, three at most. The others of the day keep the whole width.",
+  "black": 0.121,
+  "grey": false
+ },
+ {
   "id": "21-calendar-month",
   "group": "Organiser",
   "note": "Month. Bars under a date show morning, midday and evening; the picked day is listed below.",
@@ -627,6 +634,20 @@
   "group": "Tools",
   "note": "On a full card the trash has no room for the note that it keeps with each thing. So nothing was deleted, and the owner may do it for good.",
   "black": 0.134,
+  "grey": false
+ },
+ {
+  "id": "62f-files-open-with",
+  "group": "Tools",
+  "note": "Open with. The app that the name stands for, if there is one, and any file as text. An unknown file asks this by itself.",
+  "black": 0.153,
+  "grey": false
+ },
+ {
+  "id": "62g-files-not-copied",
+  "group": "Tools",
+  "note": "What failed, with which file, and why. In another app the same comes as a line above the bar.",
+  "black": 0.119,
   "grey": false
  },
  {

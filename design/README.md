@@ -11,7 +11,7 @@ All names, places, numbers, keys and codes in the screens are invented. `tools/s
 ## What is here
 
 - `tokens.toml`: sizes, fills and timings. The generator and the firmware's `hand-ui` crate both read it.
-- `screens/`: 178 screens at native size, plus `index.json` with their notes. Those that begin with `r` belong to Rune: the IDE, its reference, and Rune apps in the system. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
+- `screens/`: 181 screens at native size, plus `index.json` with their notes. Those that begin with `r` belong to Rune: the IDE, its reference, and Rune apps in the system. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
 - `sheets/`: overview, components, type and fills, icons, keyboard, navigation, device view.
 - `icons/`: 27 app icons (32 px), 35 action icons (16 px), 15 status icons (12 px). App and action icons are SVG and 1-bit PNG.
 - `logo/`: the mark as SVG, a simplified small mark, and PNGs from 16 to 512 px.
@@ -277,6 +277,6 @@ They use the parts above and get drawn when their app is built.
 - **Mesh network**: a radio list of the installed networks, the frequency and one line on what each can reach. Changing it shows that the other network stops being heard.
 - **Shortcuts**: the menu letters of the current app over its scrim, from holding `sym` and pressing `?`.
 - **Sources of maps**: each source with address, licence line and whether it allows offline copies. The last is off until the owner turns it on.
-- **Licences** and **Hardware test**: opened from `93-about`.
+- **Hardware test**: opened from `93-about`.
 - **Level**: a bubble level, opened from `65-sensors`.
 - **Find and replace, Go to function, Versions, Choose an icon**: the Rune app's lists. The first is a field above the command bar with Next, Replace and All; the others are ordinary lists with look-up by letters.

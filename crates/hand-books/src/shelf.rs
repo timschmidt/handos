@@ -987,8 +987,19 @@ impl Shelf {
     /// position and bookmarks are the same either way. False if that is no
     /// book, or the path is too long.
     pub fn open_path(&mut self, path: &str) -> bool {
+        Format::from_name(path).is_some_and(|f| self.open_as(path, f))
+    }
+
+    /// Opens any file as plain text. False if the path is too long.
+    pub fn open_as_text(&mut self, path: &str) -> bool {
+        self.open_as(path, Format::Txt)
+    }
+
+    fn open_as(&mut self, path: &str, format: Format) -> bool {
+        if path.len() > files::PATH_MAX {
+            return false;
+        }
         let name = path.rsplit_once('/').map_or(path, |p| p.1);
-        let Some(format) = Format::from_name(name).filter(|_| path.len() <= files::PATH_MAX) else { return false };
         self.request(Req::Open(LOOSE));
         let b = &mut self.book;
         b.src.clear();
@@ -1183,8 +1194,8 @@ impl Shelf {
             Phase::Closed => {}
             // Its row may have changed, its path has not.
             _ if !self.book.src.is_empty() => {
-                let path = self.book.src;
-                self.open_path(path.as_str());
+                let (path, format) = (self.book.src, self.book.format);
+                self.open_as(path.as_str(), format);
             }
             _ => {
                 let row = self.book.row;

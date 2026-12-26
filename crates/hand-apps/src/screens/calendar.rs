@@ -32,8 +32,11 @@ const COLUMN: i32 = 30;
 const WEEK_H: i32 = 168;
 /// Events that a week has boxes for. Further ones are in its list only.
 const BOXES: usize = 64;
-/// How many stand beside each other in a day of the week.
+/// How many stand beside each other in a day.
 const LANES: usize = 3;
+/// Events that the day view sets beside each other. Further ones are as wide
+/// as the day.
+const BESIDE: usize = 32;
 
 mod command {
     pub const NEW: u16 = 0;
@@ -70,6 +73,11 @@ pub struct Calendar {
     picked: bool,
     /// The repeating event that is asked about, and its day.
     asked: (u32, Day),
+    /// The event being edited: on the way back it is the chosen one, wherever
+    /// it is by then.
+    edited: Option<u32>,
+    /// The event that gets the focus of the keys in the day view.
+    focus: Option<u32>,
 }
 
 /// An event in a week.
@@ -82,6 +90,34 @@ struct Box7 {
     to: u16,
     all_day: bool,
     lane: u8,
+}
+
+/// Where an event stands in the day view: in which lane, of how many. As wide
+/// as the day where nothing else is.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct Lane {
+    n: u8,
+    of: u8,
+}
+
+/// Lanes for events, each from and to, in the order of their beginning. Those
+/// that hang together through others have lanes of one width.
+fn side_by_side(events: impl Iterator<Item = (i32, i32)>) -> [Lane; BESIDE] {
+    let mut out = [Lane::default(); BESIDE];
+    // Since when all lanes are of this group, and when each is free again.
+    let (mut begin, mut most, mut free) = (0, 0, [i32::MIN; LANES]);
+    for (i, (from, to)) in events.take(BESIDE).enumerate() {
+        if free.iter().all(|t| *t <= from) {
+            (begin, most, free) = (i, 0, [i32::MIN; LANES]);
+        }
+        // With all of them taken, over the last one.
+        let n = free.iter().position(|t| *t <= from).unwrap_or(LANES - 1);
+        free[n] = free[n].max(to);
+        most = most.max(n as u8 + 1);
+        out[i].n = n as u8;
+        out[begin..=i].iter_mut().for_each(|l| l.of = most);
+    }
+    out
 }
 
 fn events_on(cx: &Cx<'_>, day: Day) -> usize {
@@ -129,13 +165,49 @@ impl Calendar {
         (self.view, self.skip, self.below) = (view, 0, false);
     }
 
-    fn new_event(&self, cx: &mut Cx<'_>) -> Nav {
+    fn edit(&mut self, id: u32) -> Nav {
+        self.edited = Some(id);
+        Nav::Go(Id::EventEdit, id)
+    }
+
+    /// Chooses an event and shows where it is. Nothing changes if it is gone,
+    /// or of a category that is not shown.
+    fn show(&mut self, cx: &Cx<'_>, id: u32) {
+        let on = |day| (0..).map_while(|i| cx.sys.event(day, i)).position(|e| e.id == id);
+        if self.chosen(cx).is_none_or(|(e, _)| e.id != id) {
+            // Of one that repeats, the day that was open if it is on it.
+            let here = on(self.day).map(|line| (self.day, line));
+            let Some((day, line)) = here.or_else(|| {
+                let day = cx.sys.times(id)?.day;
+                Some((day, on(day)?))
+            }) else {
+                return;
+            };
+            if day != self.day {
+                self.go_to(day);
+            }
+            self.below = self.view == MONTH;
+            (self.line, self.skip) = if self.view == AGENDA { (0, line) } else { (line, 0) };
+        }
+        if self.view == DAY
+            && let Some((e, day)) = self.chosen(cx)
+        {
+            self.focus = Some(id);
+            let (at, first) = (i32::from(e.from) / 60, self.hour.unwrap_or_else(|| first_hour(cx, day)));
+            if !e.all_day && !(first..first + HOURS).contains(&at) {
+                self.hour = Some((at - 1).clamp(0, 24 - HOURS));
+            }
+        }
+    }
+
+    fn new_event(&mut self, cx: &mut Cx<'_>) -> Nav {
         if !self.picked && !cx.sys.knows_time() {
             return Nav::Go(Id::PickDay, self.day.cast_unsigned());
         }
         // The next full hour today, else the morning.
         let hour = if Some(self.day) == cx.today() { (u16::from(cx.sys.now().hour) + 1).min(23) } else { 9 };
-        Nav::Go(Id::EventEdit, cx.sys.add(Record::Event, Moment { day: self.day, minute: 60 * hour }))
+        let id = cx.sys.add(Record::Event, Moment { day: self.day, minute: 60 * hour });
+        self.edit(id)
     }
 
     /// The day and the place in it of a line of the agenda.
@@ -162,7 +234,7 @@ impl Calendar {
     fn open_event(&mut self, cx: &mut Cx<'_>, e: Option<(Event, Day)>) -> Nav {
         let Some((e, day)) = e else { return Nav::Stay };
         if !e.repeats {
-            return Nav::Go(Id::EventEdit, e.id);
+            return self.edit(e.id);
         }
         self.asked = (e.id, day);
         let s = cx.s;
@@ -231,8 +303,8 @@ impl Calendar {
         }
         ui.c.hline(0, y0 - 1, CONTENT.w);
         let events = || all().filter(|e| !e.1.all_day);
-        let own = events().map(|e| i32::from(e.1.from) / 60).min().unwrap_or(9).min(9);
-        let first = self.hour.unwrap_or(own);
+        let first = self.hour.unwrap_or_else(|| first_hour(cx, day));
+        let wanted = self.focus.take();
         let at = |minutes: i32| y0 + ((minutes - 60 * first) * HOUR + 30).div_euclid(60);
         for i in 0..HOURS {
             let y = y0 + i * HOUR;
@@ -241,13 +313,24 @@ impl Calendar {
         }
         let hours = Rect::new(0, y0, CONTENT.w, CONTENT.bottom() - y0);
         let mut to = None;
+        // A short one still has room for its title.
+        let span = |e: &Event| (i32::from(e.from), i32::from(e.to).max(i32::from(e.from) + 30));
+        let lanes = side_by_side(events().map(|e| span(&e.1)));
         ui.clipped(hours, |ui| {
-            for (i, e) in events() {
-                let (y, end) = (at(e.from.into()), at(i32::from(e.to).max(i32::from(e.from) + 30)));
-                let r = Rect::new(40, y, 196, end - y);
+            for (k, (i, e)) in events().enumerate() {
+                let (top, till) = span(&e);
+                let (y, end) = (at(top), at(till));
+                let lane = lanes.get(k).copied().unwrap_or_default();
+                let w = 198 / i32::from(lane.of.max(1));
+                let r = Rect::new(40 + i32::from(lane.n) * w, y, w - 2, end - y);
                 let hit = ui.target_in(r, r.intersect(&hours));
-                draw_event(ui, r, &e, hit.focused && ui.focus_shown());
-                if hit.focused || hit.clicked || hit.held {
+                let mut focused = hit.focused;
+                if wanted == Some(e.id) {
+                    (self.line, focused) = (i, true);
+                    ui.focus_here();
+                }
+                draw_event(ui, r, &e, focused && ui.focus_shown());
+                if hit.focused && wanted.is_none() || hit.clicked || hit.held {
                     self.line = i;
                 }
                 (open, held) = (open | hit.clicked, held | hit.held);
@@ -629,6 +712,13 @@ impl Calendar {
     }
 }
 
+/// Where the day view begins by itself: with the first event, at nine at the
+/// latest.
+fn first_hour(cx: &Cx<'_>, day: Day) -> i32 {
+    let events = (0..).map_while(|i| cx.sys.event(day, i)).filter(|e| !e.all_day);
+    events.map(|e| i32::from(e.from) / 60).min().unwrap_or(9).min(9)
+}
+
 /// The events of the week from `week` on, and how many.
 fn in_boxes(cx: &Cx<'_>, week: Day, boxes: &mut [Box7; BOXES]) -> usize {
     let mut n = 0;
@@ -660,16 +750,18 @@ fn start(cx: &Cx<'_>, e: &Event) -> Str<8> {
 }
 
 fn draw_event(ui: &mut Ui<'_>, r: Rect, e: &Event, on: bool) {
-    let Rect { y, h, .. } = r;
+    let Rect { x, y, w, h } = r;
     ui.c.fill(r, Ink::White);
-    ui.c.round_frame(Rect::new(40, y + 1, 196, h - 1), 3, if on { 3 } else { 1 }, Ink::Black);
-    ui.c.pattern(Rect::new(41, y + 2, 5, h - 3), Fill::P50);
-    ui.c.fill(Rect::new(46, y + 1, 1, h - 1), Ink::Black);
-    ui.c.text_fit(52, y + 6, 178, &e.title, &UI_BOLD, Ink::Black);
+    ui.c.round_frame(Rect::new(x, y + 1, w, h - 1), 3, if on { 3 } else { 1 }, Ink::Black);
+    ui.c.pattern(Rect::new(x + 1, y + 2, 5, h - 3), Fill::P50);
+    ui.c.fill(Rect::new(x + 6, y + 1, 1, h - 1), Ink::Black);
+    // Half an hour is a low box.
+    let top = if h < 20 { y + (h - 8) / 2 } else { y + 6 };
+    ui.c.text_fit(x + 12, top, w - 18, &e.title, &UI_BOLD, Ink::Black);
     if h > 28 {
         let sep = if e.place.is_empty() || e.note.is_empty() { "" } else { " · " };
         let second: Str<112> = text!("{}{sep}{}", e.place, e.note);
-        ui.c.text_fit(52, y + 20, 178, &second, &SMALL, Ink::Black);
+        ui.c.text_fit(x + 12, y + 20, w - 18, &second, &SMALL, Ink::Black);
     }
 }
 
@@ -730,10 +822,10 @@ impl Screen for Calendar {
                 let shown = cx.sys.shown_category(Record::Event);
                 categories::choose(cx, Record::Event, command::FILTER, cx.s.all, shown);
             }
-            Message::Chosen(command::SERIES) => return Nav::Go(Id::EventEdit, id),
+            Message::Chosen(command::SERIES) => return self.edit(id),
             Message::Chosen(command::ONE) => {
                 if let Some(id) = cx.sys.take_out(id, day) {
-                    return Nav::Go(Id::EventEdit, id);
+                    return self.edit(id);
                 }
             }
             Message::Chosen(command::LEAVE_OUT) => {
@@ -762,20 +854,23 @@ impl Screen for Calendar {
         let hour = self.hour.map_or(0, |h| h as u32 + 1);
         let (line, skip) = (self.line as u32, self.skip as u32);
         Resume([
-            self.view,
+            self.view | u32::from(self.below) << 8 | u32::from(self.picked) << 9,
             self.day.cast_unsigned(),
             hour,
             line,
             skip,
-            u32::from(self.below) | u32::from(self.picked) << 1,
+            self.edited.map_or(0, |id| id.wrapping_add(1)),
         ])
     }
 
-    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
-        let [view, day, hour, line, skip, below] = r.0;
-        (self.view, self.day, self.line, self.skip) = (view, day.cast_signed(), line as usize, skip as usize);
-        (self.hour, self.below) = (hour.checked_sub(1).map(|h| h as i32), below & 1 != 0);
-        self.picked = below & 2 != 0;
+    fn restore(&mut self, cx: &mut Cx<'_>, r: &Resume) {
+        let [view, day, hour, line, skip, edited] = r.0;
+        (self.view, self.day, self.line, self.skip) = (view & 0xff, day.cast_signed(), line as usize, skip as usize);
+        (self.hour, self.below) = (hour.checked_sub(1).map(|h| h as i32), view >> 8 & 1 != 0);
+        self.picked = view >> 9 & 1 != 0;
+        if let Some(id) = edited.checked_sub(1) {
+            self.show(cx, id);
+        }
     }
 }
 
@@ -974,5 +1069,24 @@ impl Screen for EventEdit {
 
     fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
         title_of(cx, Field::EventTitle, self.id, cx.s.new_event).as_str().into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_at_one_time_stand_beside_each_other() {
+        let lanes = |e: &[(i32, i32)]| side_by_side(e.iter().copied()).map(|l| (l.n, l.of));
+        // One after the other: each has the whole width.
+        assert_eq!(lanes(&[(0, 60), (60, 90), (100, 130)])[..4], [(0, 1), (0, 1), (0, 1), (0, 0)]);
+        // The third touches only the second, but its place depends on the first.
+        let l = lanes(&[(0, 60), (30, 120), (60, 90), (120, 150)]);
+        assert_eq!(l[..4], [(0, 2), (1, 2), (0, 2), (0, 1)]);
+        // More than there are lanes, and one that lasts longer than those over it.
+        let l = lanes(&[(0, 600), (0, 600), (0, 600), (10, 40), (50, 80), (590, 700), (650, 660), (700, 710)]);
+        assert_eq!(l[..8], [(0, 3), (1, 3), (2, 3), (2, 3), (2, 3), (2, 3), (0, 3), (0, 1)]);
+        assert_eq!(lanes(&[(0, 60); 100])[BESIDE - 1], (2, 3));
     }
 }

@@ -212,6 +212,7 @@ impl Device for Bare {
             ) => self.audio,
             Feature::Pref(Pref::LightTime | Pref::KeyLight) => self.lights,
             Feature::Pref(Pref::RaiseToWake) => self.lights && self.motion.works,
+            Feature::Pref(Pref::Region) => self.radios[Radio::Mesh as usize].is_some(),
             Feature::Planned | Feature::Request(_) | Feature::Usb | Feature::Flag(Flag::Saver) => false,
             Feature::Act(a) => matches!(a, Action::Clean | Action::Restart | Action::Install),
             Feature::Pref(p) => !matches!(

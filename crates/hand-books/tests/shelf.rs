@@ -993,6 +993,14 @@ fn a_book_is_opened_by_its_path() {
         shelf.request(Req::Open(read[0]));
         run(&mut shelf, &mut vol, |s| s.book.phase == Phase::Ready);
         assert_eq!(shelf.book.top, top);
+        // One whose name says nothing, also when the card was away meanwhile.
+        put(&mut vol, "/settings.ini", b"light = 35");
+        assert!(!shelf.shelf.open_path("/settings.ini") && shelf.shelf.open_as_text("/settings.ini"));
+        for _ in 0..2 {
+            run(&mut shelf, &mut vol, |s| s.book.phase == Phase::Ready && s.book.complete);
+            assert!(view_lines(&shelf.shelf).0.join(" ").contains("light = 35"));
+            shelf.card_back();
+        }
         // One that is gone fails, and says so.
         assert!(shelf.shelf.open_path("/Books/gone.txt"));
         run(&mut shelf, &mut vol, |s| s.book.phase == Phase::Failed);

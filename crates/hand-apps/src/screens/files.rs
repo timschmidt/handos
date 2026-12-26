@@ -1,9 +1,10 @@
 //! `62-files`: one folder at a time.
 
-use super::Id;
+use super::launcher::LookUp;
 use super::parts::{choose, restore_list, save_list};
 use super::pictures::ASKED;
 use super::rename::What;
+use super::{Id, launcher};
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
 use crate::services::{Carried, FolderState, Part};
 use crate::strings::size;
@@ -15,6 +16,7 @@ pub struct Files {
     list: ListState,
     /// The folder that the list belongs to.
     seen: u32,
+    look_up: LookUp,
 }
 
 impl Files {
@@ -35,22 +37,20 @@ impl Files {
             cx.sys.enter_folder(i);
             return Nav::Stay;
         }
-        let kind = f.name.rsplit_once('.').map_or("", |n| n.1);
-        let is = |any: &[&str]| any.iter().any(|k| kind.eq_ignore_ascii_case(k));
-        match () {
-            () if is(&["hmap", "gpx"]) => Nav::Go(Id::Maps, 0),
-            () if is(&["epub", "fb2", "txt", "md"]) => {
+        match app_for(&f.name) {
+            Some(Id::Maps) => Nav::Go(Id::Maps, 0),
+            Some(Id::Books) => {
                 if cx.sys.open_book_file(i) {
                     return Nav::Go(Id::Page, ASKED);
                 }
                 cx.toast(cx.s.book_from_inside);
                 Nav::Stay
             }
-            () if is(&["jpg", "jpeg", "png", "bmp", "gif", "qoi"]) => {
+            Some(Id::Pictures) => {
                 cx.sys.picture_of_file(i);
                 Nav::Go(Id::Picture, ASKED)
             }
-            () if is(&["mp3", "flac", "wav", "opus", "ogg", "m4a"]) => {
+            Some(_) => {
                 if cx.sys.has(Part::Music) && cx.sys.play_file(i) {
                     return Nav::Go(Id::Music, 0);
                 }
@@ -61,15 +61,45 @@ impl Files {
                 });
                 Nav::Stay
             }
-            () => {
-                cx.toast(cx.s.no_app_for_it);
+            // Its name tells nothing.
+            None => {
+                self.ask_app(cx, i);
                 Nav::Stay
             }
         }
     }
+
+    /// Offers the apps that can do something with file `i`.
+    fn ask_app(&self, cx: &mut Cx<'_>, i: usize) {
+        let Some(f) = cx.sys.file(i).filter(|f| !f.folder) else { return };
+        let app: Str<24> =
+            app_for(&f.name).and_then(|id| launcher::app_of(id, 0)).map_or(Str::new(), |a| launcher::name(cx, a));
+        // Text is what any file can be shown as.
+        let own = usize::from(app.is_empty());
+        let names = [&*app, cx.s.as_text];
+        choose(cx, WITH + own as u16, names[own..].iter().copied(), None);
+    }
 }
 
+/// The app that opens files with such an ending.
+fn app_for(name: &str) -> Option<Id> {
+    let kind = name.rsplit_once('.').map_or("", |n| n.1);
+    let is = |any: &[&str]| any.iter().any(|k| kind.eq_ignore_ascii_case(k));
+    Some(match () {
+        () if is(&["hmap", "gpx"]) => Id::Maps,
+        () if is(&["epub", "fb2", "txt", "md"]) => Id::Books,
+        () if is(&["jpg", "jpeg", "png", "bmp", "gif", "qoi"]) => Id::Pictures,
+        () if is(&["mp3", "flac", "wav", "opus", "ogg", "m4a"]) => Id::Music,
+        () => return None,
+    })
+}
+
+/// The answers to "Open with": its app, and as text.
+const WITH: u16 = 10;
+const AS_TEXT: u16 = WITH + 1;
+
 mod command {
+    pub const WITH: u16 = 9;
     pub const OPEN: u16 = 0;
     pub const SEND: u16 = 1;
     pub const DELETE: u16 = 2;
@@ -150,6 +180,12 @@ impl Screen for Files {
             let row = Row::new(&f.name).icon(if f.folder { &icons::FOLDER } else { &icons::FILE });
             draw_row(c, r, &if f.folder { row.chevron() } else { row.value(&bytes) }, on);
         });
+        if let Some(c) = ui.typed() {
+            let name = |i| cx.sys.file(i).map_or(Str::new(), |f| f.name);
+            if let Some(i) = self.look_up.letter(c, ui.now, count, name) {
+                self.list.select(i);
+            }
+        }
         if count == 0 {
             let (icon, head, lines) = match cx.sys.folder_state() {
                 FolderState::Ready => (&icons::APP_FILES, s.empty_folder, ""),
@@ -189,6 +225,9 @@ impl Screen for Files {
         let any = cx.sys.file(self.list.sel()).is_some();
         if any {
             m.item(s.open, 'O', command::OPEN);
+            if cx.sys.on_card() && cx.sys.file(self.list.sel()).is_some_and(|f| !f.folder) {
+                m.item(s.open_with, 'W', command::WITH);
+            }
         }
         if cx.planned() {
             m.item(s.send_by_mesh, 'S', command::SEND);
@@ -213,7 +252,9 @@ impl Screen for Files {
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         let i = self.list.sel();
         match m {
-            Message::Command(command::OPEN) => return self.open_file(cx, i),
+            Message::Command(command::OPEN) | Message::Chosen(WITH) => return self.open_file(cx, i),
+            Message::Command(command::WITH) => self.ask_app(cx, i),
+            Message::Chosen(AS_TEXT) if cx.sys.open_as_text(i) => return Nav::Go(Id::Page, ASKED),
             Message::Command(command::DELETE) if let Some(f) = cx.sys.file(i) => {
                 let id = cx.sys.trash_file(i);
                 cx.toast_file(if f.folder { cx.s.folder_deleted } else { cx.s.file_deleted }, id);
@@ -227,7 +268,7 @@ impl Screen for Files {
             Message::Command(command::LET_GO) => cx.sys.let_go(),
             Message::Command(command::RENAME) if cx.sys.file(i).is_some() => return What::File(i).ask(),
             Message::Command(command::FOLDER) => return What::Folder.ask(),
-            Message::Chosen(i) => {
+            Message::Chosen(i @ 0..2) => {
                 cx.sys.use_card(i == 0);
             }
             _ => {}

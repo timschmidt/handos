@@ -266,6 +266,9 @@ pub trait Books {
     /// Opens the one with this [key](Book::key) where it was left. The page
     /// size is the reader's own.
     fn open_book(&mut self, key: u32);
+    /// Opens file `i` of the folder that is shown, whatever it is called, as
+    /// plain text. False inside the device.
+    fn open_as_text(&mut self, i: usize) -> bool;
     /// Opens file `i` of the [folder](super::Files) that is shown as a book.
     /// False if it cannot be read there.
     fn open_book_file(&mut self, i: usize) -> bool;
