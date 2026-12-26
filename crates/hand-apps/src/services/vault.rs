@@ -48,6 +48,8 @@ pub enum Check {
     Wrong,
     /// Not compared, for example because the flash fails.
     Failed,
+    /// Not compared for want of memory: no try was taken, nothing was stored.
+    NoRoom,
 }
 
 /// Room for a passphrase.

@@ -188,6 +188,10 @@ impl Pin {
                 cx.toast(cx.s.store_bad);
                 Nav::Stay
             }
+            Check::NoRoom => {
+                cx.toast(cx.s.no_room_for_code);
+                Nav::Stay
+            }
             _ => Nav::Stay,
         }
     }
@@ -371,8 +375,8 @@ impl LockSetup {
                 }
                 self.step = Step::Offer;
             }
-            Check::Failed => {
-                cx.toast(cx.s.store_bad);
+            Check::Failed | Check::NoRoom => {
+                cx.toast(if check == Check::Failed { cx.s.store_bad } else { cx.s.no_room_for_code });
                 self.step = Step::Choose;
             }
             _ => {
@@ -677,7 +681,11 @@ impl Recover {
             // The page that asked for the PIN is not needed any more.
             return if self.what == what::DEVICE { Nav::Home } else { Nav::Back };
         }
-        cx.toast(if check == Check::Failed { cx.s.store_bad } else { cx.s.wrong_recovery });
+        cx.toast(match check {
+            Check::Failed => cx.s.store_bad,
+            Check::NoRoom => cx.s.no_room_for_code,
+            _ => cx.s.wrong_recovery,
+        });
         self.step = Step::Choose;
         Nav::Stay
     }

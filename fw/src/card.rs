@@ -721,10 +721,24 @@ pub async fn desk() {
                     Some(p) => p,
                     none => none.insert(PAINTER.wait().await),
                 };
-                let mut files = FILES.lock().await;
-                let done = match &mut *files {
-                    Some(card) => Some(painter.run(&mut maps.on(card), job).await),
-                    None => None,
+                // Whoever waits for one of the two holds the other up for nobody.
+                let (mut files, mut easel) = loop {
+                    let files = FILES.lock().await;
+                    match (job, memory::easel()) {
+                        (map::Job::Names { .. }, _) => break (files, None),
+                        (map::Job::Picture(_), Some(e)) => break (files, Some(e)),
+                        (map::Job::Picture(_), None) => drop(files),
+                    }
+                    Timer::after_millis(20).await;
+                };
+                let done = match (&mut *files, job, &mut easel) {
+                    (Some(card), map::Job::Picture(p), Some(easel)) => {
+                        Some(painter.paint(easel, &mut maps.on(card), p).await)
+                    }
+                    (Some(card), map::Job::Names { what, near }, _) => {
+                        Some(painter.look_up(&mut maps.on(card), what, near).await)
+                    }
+                    _ => None,
                 };
                 drop(files);
                 match &done {
@@ -778,7 +792,8 @@ impl Desk {
             self.busy &= matches!(r, Outcome::Card(Slot::Ready | Slot::Locked, _));
             SEEN.signal(());
         }
-        if !self.busy && net::LINE.try_get().is_some() {
+        // The room where maps are drawn is wanted for comparing a code.
+        if !self.busy && !sys.code_waits() && net::LINE.try_get().is_some() {
             let w = sys.map.take_wishes();
             if w.restart_gps {
                 crate::live::restart_gps();

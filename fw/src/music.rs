@@ -25,7 +25,7 @@ pub static CARD: Signal<Cs, ()> = Signal::new();
 static KEEP: Signal<Cs, ()> = Signal::new();
 static KEPT: Signal<Cs, ()> = Signal::new();
 
-/// Everything it needs, 480 KB in PSRAM. On the large stack of the start.
+/// Everything it needs, 410 KB in PSRAM. On the large stack of the start.
 pub fn make() -> Music<'static, Cs> {
     let deck: &'static Deck<'static, Cs> = memory::place(|| {
         let stream = memory::psram::<[u8; STREAM]>();

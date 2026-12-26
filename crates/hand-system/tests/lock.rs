@@ -26,8 +26,10 @@ impl Env for Now {
 }
 
 fn check(sys: &mut System) {
-    let blocks = sys.keeper.blocks();
-    sys.check_code(&mut vec![Block::new(); blocks]);
+    let mut blocks = vec![Block::new(); sys.keeper.blocks()];
+    sys.check_code(&mut blocks);
+    // The painter of maps gets this memory next.
+    assert!(blocks.iter().all(|b| b.as_ref().iter().all(|w| *w == 0)), "{:?}", sys.check());
 }
 
 /// A device with a PIN, open, and a private note in it.
@@ -106,6 +108,48 @@ fn a_power_cut_does_not_save_what_ten_wrong_tries_erase() {
         let left = finish(u.stage.sys.organiser.store().meta(PARTNERS_ID)).unwrap();
         assert_eq!((left.deleted, left.trashed), (erases, None), "the keys of computers");
     }
+}
+
+/// A firmware whose memory was full counted every right code as a wrong one,
+/// and the tenth would have erased what is locked.
+#[test]
+fn without_memory_no_code_is_compared_counted_or_set() {
+    let p = Parts::new();
+    let mut u = Unit::start(&p, None);
+    let sys = &mut u.stage.sys;
+    let few = &mut vec![Block::new(); sys.keeper.blocks() - 1];
+    for recovery in [false, true] {
+        sys.set_code("", LockStyle::Pin, PIN, recovery);
+        sys.check_code(few);
+        assert_eq!((sys.check(), sys.lock_style()), (Check::NoRoom, LockStyle::Off));
+        assert!(!sys.confirm_recovery());
+        sys.end_check();
+    }
+
+    let p = Parts::new();
+    let mut u = locked_device(&p);
+    u.stage.sys.set_pref(Pref::EraseVault, 1);
+    u.stage.sys.close(Lock::Device);
+    u.stage.sys.close(Lock::Vault);
+    for _ in 0..=ERASE_AFTER {
+        u.stage.sys.try_code(Lock::Device, PIN);
+        u.stage.sys.check_code(few);
+        assert_eq!(u.stage.sys.check(), Check::NoRoom);
+        u.stage.sys.end_check();
+        u.stage.sys.set_code(PIN, LockStyle::Pin, "1357", false);
+        u.stage.sys.check_code(few);
+        assert_eq!(u.stage.sys.check(), Check::NoRoom);
+        u.stage.sys.end_check();
+    }
+    let t = u.stage.sys.tries();
+    assert_eq!((t.wrong, t.wait, u.stage.sys.notes()), (0, 0, 1));
+    assert!(!u.stage.sys.is_open(Lock::Device));
+
+    // With memory again the old code opens it, also after a restart.
+    let mut u = Unit::start(&p, None);
+    u.stage.sys.try_code(Lock::Device, PIN);
+    check(&mut u.stage.sys);
+    assert_eq!((u.stage.sys.check(), u.stage.sys.notes()), (Check::Right, 1));
 }
 
 /// Whoever switches it on with the count already full would lose everything

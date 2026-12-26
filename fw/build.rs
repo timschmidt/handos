@@ -40,6 +40,12 @@ fn check_addresses() {
 
 fn main() {
     println!("cargo:rustc-link-arg=-Tlinkall.x");
+    // A lab build goes to nobody, and its experiments may ask for more.
+    println!("cargo:rerun-if-env-changed=HAND_PSRAM");
+    println!("cargo:rerun-if-changed=psram.x");
+    if env::var_os("CARGO_FEATURE_LAB").is_none() && env::var_os("HAND_PSRAM").is_none() {
+        println!("cargo:rustc-link-arg=-T{}/psram.x", env::var("CARGO_MANIFEST_DIR").unwrap());
+    }
     println!("cargo:rerun-if-changed=build.rs");
     check_addresses();
     if env::var_os("CARGO_FEATURE_LAB").is_none() {

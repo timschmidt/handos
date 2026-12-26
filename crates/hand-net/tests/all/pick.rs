@@ -160,11 +160,13 @@ static MEMORY: Mutex<Memory> = Mutex::new(Memory::new());
 async fn fetch(c: &mut Client<'_, Net, Net>, w: &Wish<'_>, card: &mut Sd) -> Result<Picked, Error> {
     let mut last = (0, 0);
     let mut memory = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
-    pick(c, w, card, &mut memory, |n, all| {
+    let progress = |n, all| {
         assert!(n >= last.0 && n <= all);
         last = (n, all);
-    })
-    .await
+    };
+    // A tile that was stopped is made again.
+    let asked = AtomicUsize::new(0);
+    pick(c, w, card, &mut memory, progress, || asked.fetch_add(1, Relaxed) < 20).await
 }
 
 fn with<R>(f: impl AsyncFnOnce(&mut Client<'_, Net, Net>) -> R) -> R {

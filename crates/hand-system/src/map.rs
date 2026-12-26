@@ -233,11 +233,20 @@ pub enum Done<'p> {
     Names(Str<48>, [Option<Named>; FOUND]),
 }
 
-/// The half that reads and draws, 67 KB. For PSRAM.
-pub struct Painter {
+/// What a picture is made in, 64 KB. For PSRAM, and only while the [`Painter`]
+/// works: it leaves nothing there that it needs again.
+pub struct Easel {
     tile: [u8; MAX_TILE],
     picture: Bitmap,
     mask: Bitmap,
+}
+
+impl Easel {
+    pub const NEW: Self = Self { tile: [0; MAX_TILE], picture: Bitmap::WHITE, mask: Bitmap::WHITE };
+}
+
+/// The half that reads and draws.
+pub struct Painter {
     maps: Catalog,
 }
 
@@ -250,8 +259,7 @@ impl Default for Painter {
 impl Painter {
     #[must_use]
     pub const fn new() -> Self {
-        let maps = Catalog([const { None }; MAPS]);
-        Self { tile: [0; MAX_TILE], picture: Bitmap::WHITE, mask: Bitmap::WHITE, maps }
+        Self { maps: Catalog([const { None }; MAPS]) }
     }
 
     /// Reads what the files say about themselves. Files that are not maps are
@@ -279,36 +287,35 @@ impl Painter {
         self.maps
     }
 
-    pub async fn run(&mut self, files: &mut impl Source, job: Job) -> Done<'_> {
-        match job {
-            Job::Picture(p) => {
-                if self.paint(files, p).await.is_none() {
-                    self.picture.0.fill(0);
-                }
-                Done::Picture(p, &self.picture)
-            }
-            Job::Names { what, near } => {
-                let mut found = [None; FOUND];
-                for i in 0..MAPS {
-                    // A card that fails has nothing to find.
-                    _ = self.names(files, i, &what, near, &mut found).await;
-                }
-                Done::Names(what, found.map(|f: Option<(u64, Named)>| f.map(|f| f.1)))
-            }
+    /// For [`Job::Picture`].
+    pub async fn paint<'p>(&self, on: &'p mut Easel, files: &mut impl Source, p: Place) -> Done<'p> {
+        if self.try_paint(on, files, p).await.is_none() {
+            on.picture.0.fill(0);
         }
+        Done::Picture(p, &on.picture)
     }
 
-    async fn paint(&mut self, files: &mut impl Source, p: Place) -> Option<()> {
+    /// For [`Job::Names`]. It needs no easel.
+    pub async fn look_up(&self, files: &mut impl Source, what: Str<48>, near: World) -> Done<'static> {
+        let mut found = [None; FOUND];
+        for i in 0..MAPS {
+            // A card that fails has nothing to find.
+            _ = self.names(files, i, &what, near, &mut found).await;
+        }
+        Done::Names(what, found.map(|f: Option<(u64, Named)>| f.map(|f| f.1)))
+    }
+
+    async fn try_paint(&self, on: &mut Easel, files: &mut impl Source, p: Place) -> Option<()> {
         let (map, entry, part) = self.maps.tile(p)?;
         let mut ends = [0; 8];
         files.read(map, entry, &mut ends).await.ok().filter(|n| *n == 8)?;
         let (at, len) = self.maps.0[map]?.header.tile(&ends).ok()?;
-        let buf = self.tile.get_mut(..len)?;
+        let buf = on.tile.get_mut(..len)?;
         let got = files.read(map, at, buf).await.ok()?;
         // Damaged tiles end early and never more than that.
-        let tile = self.tile.get(..got)?;
-        draw(tile, p.zoom, part, &mut self.picture, &mut self.mask);
-        labels(tile, p.zoom, part, &MapFont).paint_on(&MapFont, &mut self.picture);
+        let tile = on.tile.get(..got)?;
+        draw(tile, p.zoom, part, &mut on.picture, &mut on.mask);
+        labels(tile, p.zoom, part, &MapFont).paint_on(&MapFont, &mut on.picture);
         Some(())
     }
 
@@ -375,9 +382,6 @@ impl Painter {
 /// Ready pictures, the points of the track, and the lists of tracks and
 /// places, 273 KB. For PSRAM.
 pub struct Shelf {
-    pictures: [[u32; MAP_WORDS]; PICTURES],
-    /// A stand-in for one that is missing.
-    spare: [u32; MAP_WORDS],
     points: [World; POINTS],
     sheets: Sheets,
 }
@@ -392,8 +396,20 @@ impl Shelf {
     #[must_use]
     pub const fn new() -> Self {
         let points = [World { x: 0, y: 0 }; POINTS];
-        Self { pictures: [[0; MAP_WORDS]; PICTURES], spare: [0; MAP_WORDS], points, sheets: Sheets::new() }
+        Self { points, sheets: Sheets::new() }
     }
+}
+
+/// Ready pictures, 200 KB. For PSRAM, and for some that somebody else needs
+/// now and then: see [`Map::take_pictures`].
+pub struct Pictures {
+    ready: [[u32; MAP_WORDS]; PICTURES],
+    /// A stand-in for one that is missing.
+    spare: [u32; MAP_WORDS],
+}
+
+impl Pictures {
+    pub const NEW: Self = Self { ready: [[0; MAP_WORDS]; PICTURES], spare: [0; MAP_WORDS] };
 }
 
 /// Paper with a dot every 16 pixels: no map covers this. Drawn each time, as
@@ -421,8 +437,8 @@ struct Wanted {
 }
 
 struct Cache<'m> {
-    pictures: &'m mut [[u32; MAP_WORDS]; PICTURES],
-    spare: &'m mut [u32; MAP_WORDS],
+    /// Without them no slot is taken.
+    pictures: Option<&'m mut Pictures>,
     slots: [Option<Slot>; PICTURES],
     /// Counts the views.
     now: u32,
@@ -437,10 +453,14 @@ impl Cache<'_> {
     /// Fills `spare` from the zoom level above or below. False if that is
     /// not there either.
     fn stand_in(&mut self, p: Place) -> bool {
+        let quarter = |i: u32| Place { zoom: p.zoom + 1, x: 2 * p.x + i % 2, y: 2 * p.y + i / 2 };
+        let from = [0, 1, 2, 3].map(|i| self.find(quarter(i)));
         let up = Place { zoom: p.zoom.saturating_sub(1), x: p.x / 2, y: p.y / 2 };
-        if let Some(i) = self.find(up).filter(|_| p.zoom > 0) {
-            let (from, x0, y0) = (&self.pictures[i], (p.x % 2) as usize * 4, (p.y % 2) as usize * 128);
-            for (y, row) in self.spare.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+        let up = self.find(up).filter(|_| p.zoom > 0);
+        let Some(Pictures { ready, spare }) = self.pictures.as_deref_mut() else { return false };
+        if let Some(i) = up {
+            let (from, x0, y0) = (&ready[i], (p.x % 2) as usize * 4, (p.y % 2) as usize * 128);
+            for (y, row) in spare.as_chunks_mut::<8>().0.iter_mut().enumerate() {
                 let line = &from[(y0 + y / 2) * 8 + x0..][..4];
                 for (x, w) in row.iter_mut().enumerate() {
                     *w = widen((line[x / 2] >> if x % 2 == 0 { 16 } else { 0 }) as u16);
@@ -448,15 +468,13 @@ impl Cache<'_> {
             }
             return true;
         }
-        let quarter = |i: u32| Place { zoom: p.zoom + 1, x: 2 * p.x + i % 2, y: 2 * p.y + i / 2 };
-        let from = [0, 1, 2, 3].map(|i| self.find(quarter(i)));
         for (q, from) in from.iter().enumerate() {
             let (x0, y0) = (q % 2 * 4, q / 2 * 128);
             for y in 0..128 {
                 for x in 0..4 {
                     // Of each two rows the darker one, so that lines stay whole.
-                    self.spare[(y0 + y) * 8 + x0 + x] = from.map_or(0, |i| {
-                        let at = |dx| self.pictures[i][y * 16 + 2 * x + dx] | self.pictures[i][y * 16 + 8 + 2 * x + dx];
+                    spare[(y0 + y) * 8 + x0 + x] = from.map_or(0, |i| {
+                        let at = |dx| ready[i][y * 16 + 2 * x + dx] | ready[i][y * 16 + 8 + 2 * x + dx];
                         u32::from(narrow(at(0))) << 16 | u32::from(narrow(at(1)))
                     });
                 }
@@ -531,13 +549,7 @@ pub struct Map<'m> {
 impl<'m> Map<'m> {
     #[must_use]
     pub fn new(shelf: &'m mut Shelf) -> Self {
-        let cache = Cache {
-            pictures: &mut shelf.pictures,
-            spare: &mut shelf.spare,
-            slots: [None; PICTURES],
-            now: 0,
-            wanted: None,
-        };
+        let cache = Cache { pictures: None, slots: [None; PICTURES], now: 0, wanted: None };
         Self {
             cache: RefCell::new(cache),
             maps: Catalog::default(),
@@ -552,6 +564,19 @@ impl<'m> Map<'m> {
             wishes: Wishes::default(),
             downloads: Downloads::new(),
         }
+    }
+
+    /// The map is blank until it gets them, and draws again what is seen.
+    pub fn set_pictures(&mut self, pictures: &'m mut Pictures) {
+        self.cache.get_mut().pictures = Some(pictures);
+    }
+
+    /// Gives up the pictures, for somebody who needs the memory more. Whatever
+    /// is in it when it comes back does no harm.
+    pub fn take_pictures(&mut self) -> Option<&'m mut Pictures> {
+        let c = self.cache.get_mut();
+        c.slots = [None; PICTURES];
+        c.pictures.take()
     }
 
     /// Takes the maps that [`Painter::open`] has found.
@@ -577,6 +602,7 @@ impl<'m> Map<'m> {
             return Some(Job::Names { what: s.what, near });
         }
         let c = self.cache.get_mut();
+        c.pictures.as_ref()?;
         let w = c.wanted?;
         let n = 1i32 << w.zoom;
         // Twice the distance from the middle of the view; the ring around it
@@ -599,7 +625,8 @@ impl<'m> Map<'m> {
             Done::Picture(p, picture) => {
                 let c = self.cache.get_mut();
                 let i = c.find(*p).unwrap_or_else(|| c.oldest());
-                c.pictures[i] = picture.0;
+                let Some(pictures) = &mut c.pictures else { return false };
+                pictures.ready[i] = picture.0;
                 c.slots[i] = Some(Slot { place: *p, used: c.now });
                 let n = 1i32 << p.zoom.min(MAX_ZOOM);
                 c.wanted.is_some_and(|w| {
@@ -737,13 +764,20 @@ impl Maps for Map<'_> {
                     if let Some(s) = &mut c.slots[i] {
                         s.used = c.now;
                     }
-                    put(dx, dy, &c.pictures[i]);
-                } else if self.maps.tile(p).is_none() {
-                    outside(c.spare);
-                    put(dx, dy, c.spare);
-                } else if c.stand_in(p) {
-                    put(dx, dy, c.spare);
+                    if let Some(all) = &c.pictures {
+                        put(dx, dy, &all.ready[i]);
+                    }
+                    continue;
                 }
+                let stands_in = self.maps.tile(p).is_some();
+                if stands_in && !c.stand_in(p) {
+                    continue;
+                }
+                let Some(all) = &mut c.pictures else { continue };
+                if !stands_in {
+                    outside(&mut all.spare);
+                }
+                put(dx, dy, &all.spare);
             }
         }
     }
@@ -895,14 +929,47 @@ mod tests {
     use super::*;
     use hand_map::format::Level;
 
-    /// Zooms come from the screens, from programs and from the other half; none may be too deep to compute with.
-    #[test]
-    fn a_zoom_from_outside_is_limited() {
-        let mut shelf = Box::<Shelf>::default();
-        let mut map = Map::new(&mut shelf);
+    fn with_a_map(map: &mut Map<'_>) {
         let level = Level { zoom: 6, x0: 0, y0: 0, w: 64, h: 64, directory: 500 };
         let header = Header { levels: [Some(level), None, None, None, None, None], ..Header::default() };
         map.maps.0[0] = Some(Info { header, ..Info::default() });
+    }
+
+    /// The memory for them is that in which a code is compared.
+    #[test]
+    fn the_pictures_go_and_come_back() {
+        let (mut shelf, mut pictures) = (Box::<Shelf>::default(), Box::new(Pictures::NEW));
+        let mut map = Map::new(&mut shelf);
+        with_a_map(&mut map);
+        let v = MapView { zoom: 6, x: 256, y: 256, w: 256, h: 256 };
+        let place = Place { zoom: 6, x: 1, y: 1 };
+        let done = Done::Picture(place, &Bitmap([7; MAP_WORDS]));
+        let blacks = |map: &Map<'_>| {
+            let mut n = 0;
+            map.draw_map(&v, &mut |_, _, p| n += usize::from(p[0] == 7));
+            n
+        };
+        assert_eq!((blacks(&map), map.next_job(), map.deliver(&done)), (0, None, false));
+        map.set_pictures(&mut pictures);
+        for _ in 0..2 {
+            assert_eq!((blacks(&map), map.next_job()), (0, Some(Job::Picture(place))));
+            assert!(map.deliver(&done));
+            assert_eq!(blacks(&map), 1);
+            let pictures = map.take_pictures().unwrap();
+            assert_eq!((blacks(&map), map.next_job(), map.deliver(&done)), (0, None, false));
+            assert!(map.take_pictures().is_none());
+            pictures.ready.fill([7; MAP_WORDS]);
+            map.set_pictures(pictures);
+        }
+    }
+
+    /// Zooms come from the screens, from programs and from the other half; none may be too deep to compute with.
+    #[test]
+    fn a_zoom_from_outside_is_limited() {
+        let (mut shelf, mut pictures) = (Box::<Shelf>::default(), Box::new(Pictures::NEW));
+        let mut map = Map::new(&mut shelf);
+        map.set_pictures(&mut pictures);
+        with_a_map(&mut map);
         let corner = World { x: u32::MAX, y: u32::MAX };
         for zoom in [0, 6, 9, 21, 22, 23, 24, 31, 32, 38, 255] {
             map.set_map_place(corner, zoom);

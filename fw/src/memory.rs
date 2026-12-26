@@ -2,14 +2,19 @@
 //!
 //! All of the PSRAM lies in one piece at [`START`], and no page of it ever
 //! moves. Its end is Rune's window, whose address the Rune image was linked
-//! for. Before Rune runs for the first time, the end is lent to one very large
-//! stack: [`with_huge_stack`].
+//! for. In front of that lies the large room, see [`lend`]: without it no code
+//! can be compared, so it has its place before anybody else gets one. Before
+//! either is used for the first time, the end is lent to one very large stack:
+//! [`with_huge_stack`].
+//!
+//! What is given out for ever has the rest. The linker adds that up, see
+//! `fw/psram.x`, so that too much is seen before it runs.
 use crate::{charge::Guarded, flash, rune};
 use core::{
     cell::Cell,
     mem::{MaybeUninit, size_of, size_of_val},
     pin::Pin,
-    sync::atomic::AtomicU8,
+    sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
 };
 use embassy_sync::{
     blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
@@ -22,6 +27,10 @@ use esp_hal::{
 };
 use esp_rtos::thread;
 use hand_net::pick;
+use hand_system::{
+    map::{Easel, Map, Pictures},
+    part::Part,
+};
 use hand_vault::{Block, kdf::Cost, secret};
 
 /// What this board has.
@@ -29,8 +38,22 @@ const SIZE: usize = 8 * 1024 * 1024;
 const END: usize = rune::RAM + rune::RAM_BYTES;
 pub const START: usize = END - SIZE;
 
-/// Next free byte and end of what is given out, once and for ever: all but
-/// Rune's window.
+/// What comparing a code needs. The rest of the time its back holds the map's
+/// pictures, and its front is for whoever has [`Lent`] it.
+const LARGE_ROOM: usize = Cost::UNLOCK.kib as usize * 1024;
+struct Back {
+    pictures: Pictures,
+    easel: Easel,
+}
+const BACK: usize = rune::RAM - size_of::<Back>().next_multiple_of(64);
+const FRONT_ROOM: usize = BACK - ROOM;
+const _: () = assert!(size_of::<pick::Memory>() <= FRONT_ROOM && align_of::<Back>() <= 64);
+const ROOM: usize = rune::RAM - LARGE_ROOM;
+const _: () = assert!(ROOM.is_multiple_of(64));
+const _: () = assert!(ROOM - START == 3840 * 1024, "psram.x and tools/check_psram.py count with this too");
+
+/// Next free byte and end of what is given out, once and for ever: all in
+/// front of the large room.
 static FREE: Mutex<Cs, Cell<(usize, usize)>> = Mutex::new(Cell::new((0, 0)));
 
 /// After [`flash::start`] and before core 1 runs, whose accesses it would
@@ -48,7 +71,7 @@ pub fn start(psram: PSRAM<'static>, _alone: &CPU_CTRL<'static>) {
     // use, and `flash::start` has put one just below `START`.
     let (start, size) = psram.raw_parts();
     if (start as usize, size) == (START, SIZE) {
-        FREE.lock(|f| f.set((START, rune::RAM)));
+        FREE.lock(|f| f.set((START, ROOM)));
     } else {
         // Whoever wants some will panic, but the guard comes before them.
         println!("hand_error psram at={start:?} size={size}");
@@ -57,24 +80,23 @@ pub fn start(psram: PSRAM<'static>, _alone: &CPU_CTRL<'static>) {
 
 /// A stack for things that are built on it and then moved to their places.
 type Huge = thread::Stack<{ 3 * 1024 * 1024 + 512 * 1024 }>;
-/// At the very end. It covers Rune's window and some of what is free.
+/// At the very end. It covers Rune's window and some of the large room.
 const HUGE: usize = (END - size_of::<Huge>()) / 64 * 64;
-const _: () = assert!(HUGE < rune::RAM);
+const _: () = assert!(ROOM <= HUGE && HUGE < rune::RAM);
 
 /// Runs `f` on a very large stack at the end of the PSRAM, which is free again
 /// afterwards, and waits for it. Meanwhile this thread, whose stack is in
 /// internal memory, writes the flash for `f`. Once, and before Rune.
 pub fn with_huge_stack<T: Send + 'static>(_: Guarded, f: impl FnOnce() -> T + Send + 'static) -> T {
-    let set_end = |end| {
-        FREE.lock(|f| {
-            assert!(f.get().0 <= end, "PSRAM is full");
-            f.set((f.get().0, end));
-        });
-    };
-    set_end(HUGE);
-    // SAFETY: inside the PSRAM, and nobody else gets this memory before the
-    // thread has ended; a stack's bytes need no value.
+    let room = Whole::take().expect("a code is compared before the start");
+    // SAFETY: inside the PSRAM. Rune does not run yet and the large room is
+    // ours, so nobody else gets this memory before the thread has ended; a
+    // stack's bytes need no value.
     let stack = unsafe { &mut *(HUGE as *mut Huge) };
+    // If the last start ended while a code was compared, that is still there.
+    // The rest of the room is wiped with the stack.
+    // SAFETY: as above.
+    unsafe { core::ptr::write_bytes(ROOM as *mut u8, 0, HUGE - ROOM) };
     let first = thread::ThreadSpawner::from_static(stack).with_name("first").with_pinned_to(Cpu::ProCpu).spawn(f);
     flash::help(|| first.is_finished());
     let (made, _) = first.join();
@@ -82,18 +104,38 @@ pub fn with_huge_stack<T: Send + 'static>(_: Guarded, f: impl FnOnce() -> T + Se
     // does not change them. Rune's window is emptied before Rune starts.
     // SAFETY: the thread has ended, and nobody else has got this memory yet.
     unsafe { core::ptr::write_bytes(HUGE as *mut u8, 0, rune::RAM - HUGE) };
-    set_end(rune::RAM);
+    drop(room);
     made
 }
 
 /// Room for a `T` until the next reset. PSRAM is slower than internal
 /// memory, and cannot be reached while the flash is written.
+#[inline(always)]
 pub fn psram<T>() -> &'static mut MaybeUninit<T> {
-    try_psram().expect("PSRAM is full")
+    // `psram.x` has seen to it that this fits.
+    try_psram().unwrap_or_else(|| panic!("no {} bytes of PSRAM", size_of::<T>()))
 }
 
 /// The same, for somebody who can do without.
+#[inline(always)]
 pub fn try_psram<T>() -> Option<&'static mut MaybeUninit<T>> {
+    // Two marks in sections that never get to the device: `psram.x` lets no
+    // firmware be linked that asks for too much, and `tools/check_psram.py`
+    // says who asks. Inlined, or two who want the same type would count once.
+    // SAFETY: no instruction.
+    unsafe {
+        core::arch::asm!(
+            "77:",
+            ".pushsection .hand_psram, \"\", @nobits",
+            ".space {size}",
+            ".popsection",
+            ".pushsection .debug_hand_psram, \"\"",
+            ".long 77b, {size}",
+            ".popsection",
+            size = const size_of::<T>().next_multiple_of(16),
+            options(nomem, nostack, preserves_flags),
+        );
+    }
     let at = take(size_of::<T>(), align_of::<T>())?;
     // SAFETY: inside the PSRAM, aligned, and never given out twice.
     Some(unsafe { &mut *(at as *mut MaybeUninit<T>) })
@@ -160,91 +202,150 @@ pub unsafe fn back_to(mark: usize) {
     FREE.lock(|f| f.set((mark, f.get().1)));
 }
 
-/// What comparing a code needs, and more than cutting out a map needs.
-const LARGE_ROOM: usize = Cost::UNLOCK.kib as usize * 1024;
-const _: () = assert!(size_of::<pick::Memory>() <= LARGE_ROOM);
-/// Where that is, once somebody has wanted it, and whether it is lent.
-static ROOM: Mutex<Cs, Cell<(usize, bool)>> = Mutex::new(Cell::new((0, false)));
+/// So much of the large room was given away for ever, from its front on.
+static LOST: AtomicUsize = AtomicUsize::new(0);
 
-/// Two megabytes for one user at a time: PSRAM has no room for two of them.
-/// Given back when it is dropped.
-pub struct Lent {
-    at: usize,
+/// As [`erased`], but it takes the large room for it. For stores in place of
+/// broken ones, while the services are built. The huge stack does not reach there.
+pub fn erased_room(len: usize) -> &'static [AtomicU8] {
+    let at = ROOM + LOST.fetch_add(len.next_multiple_of(16), Ordering::Relaxed);
+    assert!(at + len <= HUGE.min(BACK), "no room for stores in memory");
+    // SAFETY: nobody gets the front of the room any more, see `is_room_lost`,
+    // and this piece of it is given out once. Written before it is lent.
+    unsafe {
+        core::ptr::write_bytes(at as *mut u8, 0xff, len);
+        core::slice::from_raw_parts(at as *const AtomicU8, len)
+    }
 }
+
+/// No code can be compared, and no map be cut out, until the next start.
+pub fn is_room_lost() -> bool {
+    LOST.load(Ordering::Relaxed) > 0
+}
+
+/// Who has something of the large room.
+struct Taken {
+    front: AtomicBool,
+    easel: AtomicBool,
+    pictures: AtomicBool,
+}
+static TAKEN: Taken =
+    Taken { front: AtomicBool::new(false), easel: AtomicBool::new(false), pictures: AtomicBool::new(false) };
+
+/// All of the large room, two megabytes, for comparing a code: PSRAM has no
+/// room for them beside everything else.
+pub struct Whole(#[expect(dead_code, reason = "gives it back when it is dropped")] [Part; 3]);
+
+impl Whole {
+    /// `None` while anybody has something of it.
+    fn take() -> Option<Self> {
+        Some(Self([Part::take(&TAKEN.front)?, Part::take(&TAKEN.easel)?, Part::take(&TAKEN.pictures)?]))
+    }
+
+    pub fn blocks(&mut self) -> &mut [Block] {
+        // SAFETY: nobody else has any of it, and a block is made of numbers.
+        unsafe { core::slice::from_raw_parts_mut(ROOM as *mut Block, LARGE_ROOM / size_of::<Block>()) }
+    }
+}
+
+/// The map gives up its pictures for it, and gets them back with
+/// [`set_pictures`]. `None` while somebody else has the rest; then it keeps
+/// them.
+pub fn lend_all(map: &mut Map<'static>) -> Option<Whole> {
+    let (front, easel) = (lend()?.0, Part::take(&TAKEN.easel)?);
+    // There is no other reference to them from here on.
+    if map.take_pictures().is_some() {
+        TAKEN.pictures.store(false, Ordering::Release);
+    }
+    Some(Whole([front, easel, Part::take(&TAKEN.pictures)?]))
+}
+
+/// Gives the map memory for its pictures, unless somebody has it.
+pub fn set_pictures(map: &mut Map<'static>) {
+    // Experiments want the room for themselves.
+    if cfg!(feature = "lab") {
+        return;
+    }
+    if let Some(p) = Part::take(&TAKEN.pictures) {
+        core::mem::forget(p);
+        // SAFETY: in the back of the room, aligned, and nobody else has them;
+        // they are made of numbers, whatever is there.
+        map.set_pictures(unsafe { &mut (*(BACK as *mut Back)).pictures });
+    }
+}
+
+/// What the painter of maps works in.
+pub struct LentEasel(#[expect(dead_code, reason = "gives it back when it is dropped")] Part);
+
+/// `None` while a code is compared.
+pub fn easel() -> Option<LentEasel> {
+    Part::take(&TAKEN.easel).map(LentEasel)
+}
+
+impl core::ops::Deref for LentEasel {
+    type Target = Easel;
+    fn deref(&self) -> &Easel {
+        // SAFETY: as for the pictures; this is the only one.
+        unsafe { &(*(BACK as *const Back)).easel }
+    }
+}
+
+impl core::ops::DerefMut for LentEasel {
+    fn deref_mut(&mut self) -> &mut Easel {
+        // SAFETY: as above.
+        unsafe { &mut (*(BACK as *mut Back)).easel }
+    }
+}
+
+/// The front of the large room, for one user at a time.
+pub struct Lent(Part);
 
 /// `None` while somebody else has it.
 pub fn lend() -> Option<Lent> {
-    let (at, lent) = ROOM.lock(|r| r.replace((r.get().0, true)));
-    if lent {
+    if is_room_lost() {
         return None;
     }
-    let at = if at == 0 { take(LARGE_ROOM, 16).unwrap_or(0) } else { at };
-    ROOM.lock(|r| r.set((at, true)));
-    if at == 0 {
-        println!("hand_error no large room");
-    }
-    Some(Lent { at })
+    Part::take(&TAKEN.front).map(Lent)
 }
 
 impl Lent {
-    /// For comparing a code. Empty if there never was room.
-    pub fn blocks(&mut self) -> &mut [Block] {
-        if self.at == 0 {
-            return &mut [];
-        }
-        // SAFETY: this is the only `Lent`, and a block is made of numbers.
-        unsafe { core::slice::from_raw_parts_mut(self.at as *mut Block, LARGE_ROOM / size_of::<Block>()) }
-    }
-
     /// For cutting out a map.
-    pub fn maps(self) -> Option<LentToMaps> {
-        if self.at == 0 {
-            return None;
-        }
+    pub fn maps(self) -> LentToMaps {
         // SAFETY: large enough and aligned, see above. `pick::Memory::new`
         // makes nothing but zeros, on a stack that would have to be as large.
-        unsafe { core::ptr::write_bytes(self.at as *mut u8, 0, size_of::<pick::Memory>()) };
-        Some(LentToMaps(self))
+        unsafe { core::ptr::write_bytes(ROOM as *mut u8, 0, size_of::<pick::Memory>()) };
+        LentToMaps(self)
     }
 }
 
-impl Drop for Lent {
-    fn drop(&mut self) {
-        ROOM.lock(|r| r.set((self.at, false)));
-    }
-}
-
-pub struct LentToMaps(Lent);
+pub struct LentToMaps(#[expect(dead_code, reason = "gives it back when it is dropped")] Lent);
 
 impl core::ops::Deref for LentToMaps {
     type Target = pick::Memory;
     fn deref(&self) -> &pick::Memory {
         // SAFETY: made in `Lent::maps`, and nobody else has it.
-        unsafe { &*(self.0.at as *const pick::Memory) }
+        unsafe { &*(ROOM as *const pick::Memory) }
     }
 }
 
 impl core::ops::DerefMut for LentToMaps {
     fn deref_mut(&mut self) -> &mut pick::Memory {
         // SAFETY: as above.
-        unsafe { &mut *(self.0.at as *mut pick::Memory) }
+        unsafe { &mut *(ROOM as *mut pick::Memory) }
     }
 }
 
-/// The same place for every call: only for one user at a time, and only until
-/// the next call.
+/// The large room for experiments, the same for every call: only for one user
+/// at a time, and only until the next call. No code can be compared from then on.
 #[cfg(feature = "lab")]
 pub fn scratch<T>() -> &'static mut MaybeUninit<T> {
-    const SIZE: usize = 2 * 1024 * 1024 + 4096;
-    static PLACE: Mutex<Cs, Cell<usize>> = Mutex::new(Cell::new(0));
-    const { assert!(size_of::<T>() + 64 <= SIZE && align_of::<T>() <= 64) };
-    let mut at = PLACE.lock(Cell::get);
-    if at == 0 {
-        at = psram::<[u8; SIZE]>().as_mut_ptr() as usize;
-        PLACE.lock(|p| p.set(at));
+    const { assert!(size_of::<T>() <= LARGE_ROOM && align_of::<T>() <= 64) };
+    static OURS: AtomicBool = AtomicBool::new(false);
+    if !OURS.swap(true, Ordering::Relaxed) {
+        core::mem::forget(Whole::take().expect("the large room is in use"));
     }
-    // SAFETY: inside the place, aligned; the callers take turns.
-    unsafe { &mut *(at.next_multiple_of(64) as *mut MaybeUninit<T>) }
+    // SAFETY: the room is aligned and ours for ever; the callers take turns.
+    unsafe { &mut *(ROOM as *mut MaybeUninit<T>) }
 }
 
 /// The stack for [`with_large_stack`], when nobody uses it.
@@ -397,5 +498,7 @@ pub fn report() {
     let (free, end) = FREE.lock(Cell::get);
     let heap = esp_alloc::HEAP.stats();
     println!("hand_heap size={} used={} most={}", heap.size, heap.current_usage, heap.max_usage);
-    println!("hand_psram free={}", end - free);
+    // Without the large room. That it is there was settled when this was built.
+    let lent = TAKEN.front.load(Ordering::Relaxed);
+    println!("hand_psram free={} room={LARGE_ROOM} lent={lent}", end - free);
 }

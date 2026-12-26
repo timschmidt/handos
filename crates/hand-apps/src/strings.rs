@@ -72,6 +72,7 @@ strings! {
     text_full: &'static str = "No room for more text",
     store_full: &'static str = "Not saved: the store is full",
     store_bad: &'static str = "Not saved: the store fails",
+    no_room_for_code: &'static str = "No memory to compare a code",
     too_long: &'static str = "Too long at once",
 
     // Launcher; the order is that of `launcher::APPS`.

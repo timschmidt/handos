@@ -5,6 +5,8 @@
 //! [`hardware`] has a thread of its own above the interface.
 #![no_std]
 #![no_main]
+// For a mark in the file, see `memory::try_psram`.
+#![feature(asm_experimental_arch)]
 // Some things are there for the console alone.
 #![cfg_attr(feature = "release", allow(dead_code, unused_imports, unused_variables))]
 

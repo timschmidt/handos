@@ -73,7 +73,7 @@ fn layer(tile: &mut Vec<u8>, name: &str, shapes: &[Shape<'_>]) {
 fn make_with(list: usize, source: &[u8], zoom: u8, part: Part) -> (Vec<u8>, bool) {
     let (mut list, mut points) = (vec![0; list], vec![Point::default(); 1024]);
     let mut out = vec![0; MAX_TILE];
-    let made = tile(source, zoom, part, &mut Work { list: &mut list, points: &mut points }, &mut out);
+    let made = tile(source, zoom, part, &mut Work { list: &mut list, points: &mut points, stop: &|| false }, &mut out);
     out.truncate(made.len);
     (out, made.thinned)
 }
@@ -249,7 +249,7 @@ fn damaged_sources_never_panic() {
         let part = Part { deeper: (i % 5) as u8, x: 0, y: (i % 2) as u32 };
         let (mut list, mut points) = ([0; 40], [Point::default(); 16]);
         let mut out = [0; 4096];
-        let work = &mut Work { list: &mut list, points: &mut points };
+        let work = &mut Work { list: &mut list, points: &mut points, stop: &|| false };
         // The buffer is shorter than it should be; then the result is cut.
         let n = tile(&t, [6, 9, 13, 15][i % 4], part, work, &mut out).len;
         read(&out[..n]);
@@ -281,6 +281,56 @@ fn names() {
     assert_eq!((all[0].name, all[1].name), ("Café  «Ümit»", &long[..64]));
     let first = lower_bound(words.len() as u32, |i| Ok::<_, ()>(all[i as usize].key < "ridge")).unwrap();
     assert_eq!((all[first as usize].kind, all[first as usize].at), (Kind::Town, at(5, 5)));
+}
+
+/// Whoever needs the memory does not wait for the rest of the tile.
+#[test]
+fn a_tile_is_stopped_between_two_features() {
+    let roads: Vec<_> = (0..500).map(|i| line("minor_road", "residential", "", &[(0, i * 8), (4096, i * 8)])).collect();
+    let mut t = Vec::new();
+    layer(&mut t, "roads", &roads);
+    let (mut list, mut points, mut out) = (vec![0; 2000], vec![Point::default(); 1024], vec![0; MAX_TILE]);
+    let mut asked = |most: usize| {
+        let n = std::cell::Cell::new(0);
+        let stop = || n.replace(n.get() + 1) == most;
+        let work = &mut Work { list: &mut list, points: &mut points, stop: &stop };
+        (tile(&t, 15, Part::default(), work, &mut out), n.get())
+    };
+    let (whole, n) = asked(usize::MAX);
+    assert!(whole.len > 0 && !whole.stopped && n >= 1000, "{whole:?} {n}");
+    for most in [0, 1, 250, 499, 500, 700, n - 1] {
+        let (made, n) = asked(most);
+        assert_eq!((made.len, made.stopped, n), (0, true, most + 1));
+    }
+}
+
+#[test]
+fn names_are_sorted_piece_by_piece() {
+    let mut s = 5;
+    for count in [0, 1, 2, 3, 7, 40, 1000] {
+        let (mut records, mut words, mut seen) = (vec![0; 60_000], vec![0; 4000], vec![0; 4000]);
+        let mut n = Names::new(&mut records, &mut words, &mut seen);
+        for _ in 0..count {
+            let kind = [Kind::Town, Kind::Street, Kind::Place][random(&mut s, 3) as usize];
+            let at = LatLon { lat: random(&mut s, 9) * 1_000_000, lon: 5 };
+            n.add(kind, at, &format!("Way {}", random(&mut s, 60)));
+        }
+        let mut steps = 0;
+        while n.sort_some() {
+            steps += 1;
+        }
+        let (records, words) = n.finish();
+        assert!(steps >= words.len() / 32 && steps <= words.len() / 16, "{steps} {}", words.len());
+        let key = |w: &u32| {
+            let r = Record::decode(&records[*w as usize..]).unwrap();
+            (r.key, r.kind < Kind::City, r.kind, r.name, r.at)
+        };
+        assert!(words.is_sorted_by_key(key), "{count}");
+        let mut each = words.to_vec();
+        each.sort_unstable();
+        each.dedup();
+        assert_eq!(each.len(), words.len());
+    }
 }
 
 #[test]

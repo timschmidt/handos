@@ -41,8 +41,15 @@ pub enum Place {
 }
 
 impl Place {
+    /// For a small one.
     fn memory(len: usize) -> Self {
         Self::Memory(memory::erased(len))
+    }
+
+    /// For the stores that stand or fall with the lock. From then on no code
+    /// can be compared or set: it would be forgotten at the next start anyway.
+    fn large_memory(len: usize) -> Self {
+        Self::Memory(memory::erased_room(len))
     }
 }
 
@@ -236,7 +243,7 @@ pub fn start() -> System {
         // HandOS waits for us.
         unsafe { memory::back_to(mark) };
     }
-    let stores = stores.or_else(|| self::stores([SPARE, keeper::LOCK, SPARE].map(Place::memory)));
+    let stores = stores.or_else(|| self::stores([SPARE, keeper::LOCK, SPARE].map(Place::large_memory)));
     let (mut organiser, keeper, mail) = stores.unwrap_or_else(|| panic!("no store"));
     if parts::has(parts::SYNC) {
         let (shared, session) = organiser.share(memory::place(|| None));

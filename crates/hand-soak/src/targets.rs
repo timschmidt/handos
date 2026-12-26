@@ -259,7 +259,14 @@ fn sources() -> Vec<Vec<u8>> {
 fn made(source: &[u8], zoom: u8, part: make::Part, list: usize, room: usize) -> Vec<u8> {
     let (mut list, mut points) = (vec![0; list], [make::Point::default(); 64]);
     let mut out = vec![0; room];
-    let n = make::tile(source, zoom, part, &mut make::Work { list: &mut list, points: &mut points }, &mut out).len;
+    let n = make::tile(
+        source,
+        zoom,
+        part,
+        &mut make::Work { list: &mut list, points: &mut points, stop: &|| false },
+        &mut out,
+    )
+    .len;
     out.truncate(n);
     out
 }

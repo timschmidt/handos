@@ -654,7 +654,7 @@ fn fetch_things(spawner: Spawner, stack: Stack<'static>) {
     #[cfg(not(feature = "tls"))]
     let client = memory::place(|| http::Client::plain(tcp, dns, buffers));
     let work = async {
-        fetch::run(line, client, || memory::lend()?.maps()).await;
+        fetch::run(line, client, || Some(memory::lend()?.maps())).await;
     };
     println!("hand_net fetching takes {} bytes", size_of_val(&work));
     spawner.spawn(memory::far(memory::far_away(work)).unwrap());

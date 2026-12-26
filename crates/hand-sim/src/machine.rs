@@ -34,7 +34,7 @@ use hand_system::games::{self, Saves};
 use hand_system::joined::Kept;
 use hand_system::keeper::{self, Keeper, Safe};
 use hand_system::kept;
-use hand_system::map::{Files, Map, OnCard, Painter, ReadFailed, Shelf, Source};
+use hand_system::map::{Easel, Files, Job, Map, OnCard, Painter, Pictures, ReadFailed, Shelf, Source};
 use hand_system::organiser::{Full, Organiser};
 use hand_system::reader::{Desk, Reader};
 use hand_system::remote::{Paper, Remote, Wish};
@@ -173,6 +173,7 @@ impl Source for Shown<'_> {
 /// What works beside the screens of [`Real`].
 pub struct Helpers {
     painter: Box<Painter>,
+    easel: Box<Easel>,
     maps: Maps,
     card: Option<Volume<'static, Card>>,
     darkroom: &'static mut Darkroom,
@@ -586,7 +587,11 @@ impl Machine for Real {
             return Work::Changed;
         }
         if let Some(job) = self.map.next_job() {
-            let done = block_on(h.painter.run(&mut h.maps.with(h.card.as_mut()), job));
+            let files = &mut h.maps.with(h.card.as_mut());
+            let done = match job {
+                Job::Picture(p) => block_on(h.painter.paint(&mut h.easel, files, p)),
+                Job::Names { what, near } => block_on(h.painter.look_up(files, what, near)),
+            };
             return if self.map.deliver(&done) { Work::Changed } else { Work::More };
         }
         if let Some(c) = &mut h.card {
@@ -683,6 +688,7 @@ fn build(disk: Disk, maps: Vec<Vec<u8>>, port: Option<u16>) -> Result<(Real, Hel
     let games = Saves::mount(disk.games, keep(hand_games::Shelf::new)?);
     let games = games.map_err(|e| format!("the games cannot be used: {e:?}"))?;
     let mut map = Map::new(keep(Shelf::new)?);
+    map.set_pictures(keep(|| Pictures::NEW)?);
     let talk = Talk::new(keep(Letters::new)?, &rest.mesh_name(), TIMING, 7, random);
     let mail = Mail::mount(disk.messages, keep(Bag::new)?, random);
     let mail = mail.map_err(|e| format!("the messages cannot be used: {e:?}"))?;
@@ -691,6 +697,7 @@ fn build(disk: Disk, maps: Vec<Vec<u8>>, port: Option<u16>) -> Result<(Real, Hel
     let invented = keep(|| Far::new(ring))?;
     let mut helpers = Helpers {
         painter: Box::default(),
+        easel: Box::new(Easel::NEW),
         maps: Maps { own: maps, files: Files::new() },
         card: None,
         darkroom: keep(Darkroom::new)?,

@@ -269,6 +269,8 @@ pub fn build(guarded: Guarded) {
 #[embassy_executor::task]
 pub async fn run() {
     let (sys, shell, narrator) = PARTS.wait().await;
+    // Now, as the stack that these were built on lay there too.
+    memory::set_pictures(&mut sys.map);
     let canvas = CANVAS.take();
     let ms = || Instant::now().as_millis();
     let mut apps = Apps::default();
@@ -327,10 +329,17 @@ pub async fn run() {
         // Somebody else may use the memory for it: a download, which leaves
         // when it hears below that there is no network.
         let code_waits = sys.code_waits();
-        if code_waits && let Some(mut room) = memory::lend() {
+        if code_waits && memory::is_room_lost() {
+            sys.check_code(&mut []);
+            shell.notify(sys, Notice::Changed, ms());
+            continue;
+        }
+        if code_waits && let Some(mut room) = memory::lend_all(&mut sys.map) {
             // The picture that says "One moment" is on its way.
             let start = Instant::now();
             apart(|| sys.check_code(room.blocks()));
+            drop(room);
+            memory::set_pictures(&mut sys.map);
             println!("hand_code ms={}", start.elapsed().as_millis());
             shell.notify(sys, Notice::Changed, ms());
             continue;

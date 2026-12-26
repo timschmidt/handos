@@ -329,10 +329,29 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
         self.cost.kib.max(self.lock.cost().kib) as usize
     }
 
+    /// The same for one job. The way in with the recovery code does not depend
+    /// on what the present code takes.
+    fn needs(&self, job: &Job) -> usize {
+        let present = if self.lock.style() == Style::Off { 0 } else { self.lock.cost().kib };
+        let new = |style: Style| if style == Style::Off { 0 } else { self.cost.kib };
+        let kib = match job {
+            Job::Unlock { .. } | Job::Recovery { .. } => present,
+            Job::Change { style, .. } => present.max(new(*style)),
+            Job::Recover { style, .. } => new(*style),
+        };
+        kib as usize
+    }
+
     /// Does what waits. `erase` is the owner's wish that too many wrong tries
     /// erase what is locked.
     pub(crate) fn work(&mut self, organiser: &mut Organiser<'_, F>, erase: bool, memory: &mut [Block]) {
         let Some(job) = self.job.take() else { return };
+        if memory.len() < self.needs(&job) {
+            // Before anything is counted: tries that nobody could get right
+            // would make the owner wait, and in the end erase what is locked.
+            self.check = Check::NoRoom;
+            return;
+        }
         let done = self.try_to(job, memory);
         self.wait_on();
         self.check = match done {

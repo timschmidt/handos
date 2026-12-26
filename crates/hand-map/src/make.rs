@@ -82,11 +82,16 @@ pub struct Work<'w> {
     /// At least 16. The time grows with its square, for hostile shapes only;
     /// 4096 are enough.
     pub points: &'w mut [Point],
+    /// Asked before each feature: true ends the work at once. A dense tile may
+    /// take a small processor long, and somebody may need the memory.
+    pub stop: &'w dyn Fn() -> bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Made {
+    /// 0 also if it was stopped.
     pub len: usize,
+    pub stopped: bool,
     /// Something had to be left out because of a limit.
     pub thinned: bool,
 }
@@ -120,10 +125,14 @@ pub fn tile(source: &[u8], zoom: u8, part: Part, work: &mut Work<'_>, out: &mut 
         let (layer, from, to) = all.get((entry >> PLACE_BITS) as usize & (LAYERS - 1)).copied().flatten()?;
         layer.feature_at(entry & ((1 << PLACE_BITS) - 1), values.get(from..to)?)
     };
+    let stopped = Made { stopped: true, ..Made::default() };
     let mut n = 0;
     for (i, slot) in all.iter().enumerate() {
         let Some((layer, ..)) = slot else { continue };
         for place in layer.places() {
+            if (work.stop)() {
+                return stopped;
+            }
             let entry = (i as u32) << PLACE_BITS | place;
             let Some(f) = (place >> PLACE_BITS == 0).then_some(entry).and_then(feature) else { continue };
             if zoom < from_zoom(f.kind).max(f.from.min(ZOOMS[4])) {
@@ -150,11 +159,20 @@ pub fn tile(source: &[u8], zoom: u8, part: Part, work: &mut Work<'_>, out: &mut 
     for level in 0..TRIES {
         let mut w = Writer { out: &mut *out, len: 0, open: None };
         let pen = Pen { zoom, part, level };
-        let full = list.iter().filter_map(|&e| feature(e)).any(|f| pen.draw(&f, work.points, &mut w).is_none());
+        let mut full = false;
+        for f in list.iter().filter_map(|&e| feature(e)) {
+            if (work.stop)() {
+                return stopped;
+            }
+            full = pen.draw(&f, work.points, &mut w).is_none();
+            if full {
+                break;
+            }
+        }
         // Coarser does not help any more: keep what there is.
         if !full || level + 1 == TRIES {
             w.finish();
-            return Made { len: w.len, thinned: thinned || full || level > 0 };
+            return Made { len: w.len, thinned: thinned || full || level > 0, stopped: false };
         }
     }
     Made::default()
@@ -603,6 +621,8 @@ pub struct Names<'n> {
     seen: &'n mut [u32],
     taken: usize,
     pub left_out: u32,
+    /// How far [`Names::sort_some`] is.
+    sorted: usize,
 }
 
 impl<'n> Names<'n> {
@@ -610,7 +630,7 @@ impl<'n> Names<'n> {
     /// not get full.
     pub fn new(records: &'n mut [u8], words: &'n mut [u32], seen: &'n mut [u32]) -> Self {
         seen.fill(0);
-        Self { records, used: 0, words, count: 0, seen, taken: 0, left_out: 0 }
+        Self { records, used: 0, words, count: 0, seen, taken: 0, left_out: 0, sorted: 0 }
     }
 
     /// Take the names of the kinds that `want` accepts from tile `x`, `y` of
@@ -639,6 +659,7 @@ impl<'n> Names<'n> {
 
     /// The same street is many features; it is kept once per 2 km or so.
     pub fn add(&mut self, kind: Kind, at: LatLon, name: &str) {
+        self.sorted = 0;
         let step = if kind.shape() == Shape::Line { 200_000 } else { 1000 };
         let cell = |at: LatLon| (at.lat / step, at.lon / step);
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
@@ -711,17 +732,56 @@ impl<'n> Names<'n> {
         self.put(&Record { key: "", name: "", at, kind }.tail())
     }
 
-    /// The records, and the offset of each entry of the table in them, in
-    /// the order of the table.
-    pub fn finish(&mut self) -> (&[u8], &[u32]) {
+    /// A short piece of the work of [`Names::finish`], which takes seconds for a
+    /// large area on a small processor. False if nothing is left to do.
+    pub fn sort_some(&mut self) -> bool {
         let records = &self.records[..self.used];
         let words = &mut self.words[..self.count];
-        words.sort_unstable_by_key(|&at| {
+        let key = |at: u32| {
             let r = records.get(at as usize..).and_then(Record::decode);
             // Among equal keys the more important kind first: towns before streets.
             r.map(|r| (r.key, r.kind < Kind::City, r.kind, r.name, r.at))
-        });
-        (records, words)
+        };
+        // Heapsort, which can stop anywhere and needs no more memory: first
+        // each parent goes below its larger children, then the largest of all
+        // goes to the end, again and again.
+        let parents = words.len() / 2;
+        for _ in 0..32 {
+            let (mut at, len) = if self.sorted < parents {
+                (parents - 1 - self.sorted, words.len())
+            } else {
+                let last = (words.len() + parents).saturating_sub(self.sorted + 1);
+                if last == 0 {
+                    return false;
+                }
+                words.swap(0, last);
+                (0, last)
+            };
+            self.sorted += 1;
+            let new = key(words[at]);
+            loop {
+                let left = 2 * at + 1;
+                let Some(two) = words[..len].get(left..) else { break };
+                let Some(mut large) = two.first().map(|w| key(*w)) else { break };
+                let mut child = left;
+                if let Some(right) = two.get(1).map(|w| key(*w)).filter(|r| *r > large) {
+                    (large, child) = (right, left + 1);
+                }
+                if new >= large {
+                    break;
+                }
+                words.swap(at, child);
+                at = child;
+            }
+        }
+        true
+    }
+
+    /// The records, and the offset of each entry of the table in them, in
+    /// the order of the table.
+    pub fn finish(&mut self) -> (&[u8], &[u32]) {
+        while self.sort_some() {}
+        (&self.records[..self.used], &self.words[..self.count])
     }
 }
 

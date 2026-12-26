@@ -161,10 +161,10 @@ fn the_card_falls_silent() {
     }
     std::fs::write(dir.join("in.wav"), wav(44_100, &song)).unwrap();
     for (name, args, least) in [
-        ("a.flac", &["-c:a", "flac"][..], 2200),
-        ("a.mp3", &["-c:a", "libmp3lame", "-b:a", "320k"], 4000),
-        ("a.ogg", &["-c:a", "libvorbis", "-q:a", "6"], 5000),
-        ("a.opus", &["-c:a", "libopus", "-b:a", "128k"], 7000),
+        ("a.flac", &["-c:a", "flac"][..], 1650),
+        ("a.mp3", &["-c:a", "libmp3lame", "-b:a", "320k"], 3800),
+        ("a.ogg", &["-c:a", "libvorbis", "-q:a", "6"], 5600),
+        ("a.opus", &["-c:a", "libopus", "-b:a", "128k"], 8000),
     ] {
         ffmpeg(&dir, &[&["-i", "in.wav"][..], args, &[name]].concat());
         let file = std::fs::read(dir.join(name)).unwrap();

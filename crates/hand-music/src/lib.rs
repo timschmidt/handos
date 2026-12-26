@@ -20,9 +20,9 @@
 //!   fades, so that these act at once.
 //!
 //! How long the card may be silent is what lies in the two rings: with
-//! [`STREAM`] and [`FRAMES`] 1.4 s of finished sound and the bytes of what
-//! follows: the card may be silent for 1.8 s with WAV, 2.2 s with FLAC and
-//! 4.6 s with the best MP3 (`tests/playback.rs`, `tests/codecs.rs`).
+//! [`STREAM`] and [`FRAMES`] 0.7 s of finished sound and the bytes of what
+//! follows: the card may be silent for 1.2 s with WAV, 1.6 s with FLAC and
+//! 3.8 s with the best MP3 (`tests/playback.rs`, `tests/codecs.rs`).
 //!
 //! The memory is lent by the caller, all of it for PSRAM: see [`Memory`]. No
 //! allocation, no `unsafe`, no floating point but in the decoders and for the
@@ -37,7 +37,7 @@
 //! **Build.** Features `mp3` and `flac`, `opt-level = "s"`: about 261 KB; with
 //! `vorbis` and `opus` too 420 KB. `M` is `CriticalSectionRawMutex`.
 //!
-//! **Memory**, all of it PSRAM, 570 KB: [`STREAM`] bytes, [`FRAMES`] words,
+//! **Memory**, all of it PSRAM, 440 KB: [`STREAM`] bytes, [`FRAMES`] words,
 //! [`ARENA`] bytes (40 KB do for MP3 and FLAC), one [`Shelf`], [`Bench`],
 //! [`Deck`] and [`Reader`]. Only the converter's buffer, below, is internal.
 //!
@@ -71,8 +71,8 @@
 //! ```
 //!
 //! A step takes 50 ms at most by the model of the tests (1 ms for an access,
-//! 0.5 ms for a sector). Nobody may hold the card for more than a second and a
-//! half while music plays: installing an update pauses it.
+//! 0.5 ms for a sector). Nobody may hold the card for more than a second while
+//! music plays: installing an update pauses it.
 //!
 //! **Before the power goes and before the card is let go**: ask for `keep` and
 //! wait for the answer, a second at most. It writes the place in the song; the
@@ -107,7 +107,7 @@
 //! on the other core and goes on at once. So the flash driver has to wait
 //! after each erase, and after each 4 KB written, until the task says that its
 //! buffer is full: 20 ms at most, and only while sound goes out. Then every
-//! erase finds 64 ms. Meanwhile little is decoded: [`FRAMES`] last for some 25
+//! erase finds 64 ms. Meanwhile little is decoded: [`FRAMES`] last for some 12
 //! erases. Before more than that (an update, erasing everything): pause.
 //!
 //! If the buffer runs dry all the same, the DMA stops at the end of its list
@@ -148,8 +148,8 @@ pub use sound::{Out, Speaker};
 
 /// Bytes of files that are read ahead.
 pub const STREAM: usize = 128 * 1024;
-/// Frames that are decoded ahead: 1.5 s at 44.1 kHz.
-pub const FRAMES: usize = 64 * 1024;
+/// Frames that are decoded ahead: 0.7 s at 44.1 kHz.
+pub const FRAMES: usize = 32 * 1024;
 /// The most memory that a decoder asks for: Vorbis with the largest blocks.
 pub const ARENA: usize = 72 * 1024;
 /// Songs in the queue at most. Of a longer list, a part is played.

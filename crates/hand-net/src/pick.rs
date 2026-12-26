@@ -11,6 +11,7 @@
 //!
 //! After a break it goes on with the tile it was at.
 
+use embassy_time::Timer;
 use embedded_nal_async::{Dns, TcpConnect};
 use hand_books::inflate::{Inflate, Scratch, Status};
 use hand_map::format::{HEADER_LEN, Header, Kind, LatLon, Level, MAX_TILE};
@@ -447,15 +448,24 @@ impl Growing {
     }
 }
 
+/// Lets others go on, and whoever wants to drop us.
+async fn breathe() {
+    Timer::after_ticks(0).await;
+}
+
 /// Make the map. After an error for which [`Error::passes`] says yes, call
 /// again, even after a restart: it goes on where it was. `progress` gets the
 /// tiles done and all.
+///
+/// Whoever needs `memory` drops the future. That can take as long as one tile
+/// takes to make, so `stop` is asked meanwhile: while it says true, this waits.
 pub async fn pick<'a, T: TcpConnect + 'a, D: Dns>(
     client: &mut Client<'a, T, D>,
     wish: &Wish<'_>,
     card: &mut impl Card,
     memory: &mut Memory,
     mut progress: impl FnMut(usize, usize),
+    stop: impl Fn() -> bool,
 ) -> Result<Picked, Error> {
     let m = memory;
     let mut source = Source { url: wish.url, tag: Text::new() };
@@ -571,8 +581,14 @@ pub async fn pick<'a, T: TcpConnect + 'a, D: Dns>(
             }
         }
         if span != 0 && span == loaded.0 {
-            let work = &mut Work { list: &mut m.list, points: &mut m.points };
-            len = tile(&m.source[..loaded.1.len], l.zoom, part, work, &mut m.tile).len;
+            let work = &mut Work { list: &mut m.list, points: &mut m.points, stop: &stop };
+            len = loop {
+                let made = tile(&m.source[..loaded.1.len], l.zoom, part, work, &mut m.tile);
+                if !made.stopped {
+                    break made.len;
+                }
+                breathe().await;
+            };
         }
         // From here on the place in our file.
         m.plan[n] = g.end.into();
@@ -622,6 +638,9 @@ pub async fn pick<'a, T: TcpConnect + 'a, D: Dns>(
         }
     }
     let unsearchable = names.left_out;
+    while names.sort_some() {
+        breathe().await;
+    }
     let (records, words) = names.finish();
     let base = layout.header.tiles + g.end;
     card.write(base.into(), records).await?;

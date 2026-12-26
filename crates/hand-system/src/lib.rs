@@ -7,7 +7,7 @@
 //! | Part | Large, for PSRAM | Small |
 //! |---|---|---|
 //! | [`organiser`] | `Full` 1316 KB | |
-//! | [`map`] | `Shelf` 273 KB, `Painter` 67 KB | `Map` 13 KB |
+//! | [`map`] | `Shelf` 81 KB, `Pictures` 200 KB, `Easel` 64 KB, `Painter` 3 KB | `Map` 13 KB |
 //! | [`remote`] | `Paper` 147 KB | `Remote` 11 KB |
 //! | [`fetch`] | `Line` 73 KB, and 1.7 MB while an area is cut out | `Downloads` 7 KB |
 //! | [`ssh`] | `Buffers` 29 KB | `Line` 13 KB |
@@ -22,7 +22,7 @@
 //! | [`sync`] | `Memory` 35 KB | `Shared` 1 KB |
 //! | [`port`] | `Port` 2 KB | |
 //! | [`put`] | `Memory` 7 KB | |
-//! | [`talk`] | `Letters` 231 KB, `Bag` 144 KB | `Talk` 19 KB |
+//! | [`talk`] | `Letters` 144 KB, `Bag` 144 KB | `Talk` 19 KB |
 //! | [`bare`], [`motion`] | | `Bare` 4 KB |
 //!
 //! [`Bare`] is for what no part does yet: it has nothing and says so. The
@@ -52,6 +52,7 @@ pub mod map;
 pub mod motion;
 pub mod nets;
 pub mod organiser;
+pub mod part;
 pub mod port;
 mod proof;
 pub mod put;

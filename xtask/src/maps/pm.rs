@@ -410,7 +410,7 @@ mod tests {
         let (mut list, mut points) = (vec![0; 1000], vec![make::Point::default(); 100]);
         for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
             let mut out = vec![0; hand_map::format::MAX_TILE];
-            let work = &mut make::Work { list: &mut list, points: &mut points };
+            let work = &mut make::Work { list: &mut list, points: &mut points, stop: &|| false };
             let part = make::Part { deeper: 1, x: dx, y: dy };
             let n = make::tile(&source, 15, part, work, &mut out).len;
             let read = |t: &[u8]| -> Vec<_> {

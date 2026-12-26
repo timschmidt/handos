@@ -28,8 +28,9 @@ use hand_ui::{Str, TextBuf, text};
 /// People, repeaters, rooms and sensors that are remembered.
 pub const PEERS: usize = 64;
 pub const CHANNELS: usize = 8;
-/// Messages of all conversations together; then the oldest go.
-pub const LINES: usize = 512;
+/// Messages of all conversations together that are in memory, and that a search
+/// looks through. The store has the older ones.
+pub const LINES: usize = 256;
 const CHATS: usize = PEERS + CHANNELS;
 
 /// True randomness.
@@ -151,7 +152,7 @@ impl Room {
     };
 }
 
-/// The history and the drafts, 231 KB. For PSRAM.
+/// The history and the drafts, 144 KB. For PSRAM.
 pub struct Letters {
     lines: [Option<Kept>; LINES],
     rooms: [Room; CHATS],

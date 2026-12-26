@@ -108,8 +108,9 @@ pub fn fw_clippy(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
 const PROFILE: &str = "--config profile.gate.inherits=\"release\" --profile gate";
 
 /// What is built for a device: a folder, a program, a name, and the features.
-const IMAGES: [(&str, &str, &str, &str); 4] = [
+const IMAGES: [(&str, &str, &str, &str); 5] = [
     ("fw", "handos", "plain", ""),
+    ("fw", "handos", "release", "release"),
     ("fw", "handos", "steps", "steps"),
     ("fw", "handos", "lab", "lab"),
     ("fw-rune", "handos-rune", "rune", ""),
@@ -140,7 +141,7 @@ pub fn fw_images(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
             "rune" => vec![("check_stack.py", Some("aligned")), ("check_atomics.py", Some("none"))],
             // Its measurements run on a large stack of their own, which the script does not know.
             "lab" => vec![("check_stack.py", Some("aligned"))],
-            _ => vec![("check_stack.py", None)],
+            _ => vec![("check_stack.py", None), ("check_psram.py", None)],
         };
         // The folders of the PC that built it say who that was.
         for (tool, more) in checks.into_iter().chain([("check_paths.py", None)]) {

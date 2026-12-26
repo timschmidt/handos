@@ -142,11 +142,11 @@ fn the_card_falls_silent() {
     let song = noise(6, 44_100 * 45);
     let ms = survives(44_100, &wav(44_100, &song), "/a.wav");
     println!("WAV: the card may be silent for {ms} ms");
-    assert!(ms >= 1750, "{ms}");
+    assert!(ms >= 1350, "{ms}");
     let song = noise(6, 48_000 * 45);
     let ms = survives(48_000, &wav(48_000, &song), "/a.wav");
     println!("WAV at 48 kHz: the card may be silent for {ms} ms");
-    assert!(ms >= 1600, "{ms}");
+    assert!(ms >= 1200, "{ms}");
 }
 
 #[test]

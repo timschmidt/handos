@@ -30,6 +30,7 @@ It needs the Xtensa toolchain 1.100 (`espup`), with its `LIBCLANG_PATH` and `PAT
 (cd fw-rune && cargo build --release)          # lands in fw/target too
 B=fw/target/xtensa-esp32s3-none-elf/release
 python3 tools/check_stack.py xtensa-esp32s3-elf-objdump $B/handos
+python3 tools/check_psram.py xtensa-esp32s3-elf-objdump $B/handos
 python3 tools/check_atomics.py xtensa-esp32s3-elf-objdump $B/handos-rune none
 python3 tools/rune_image.py xtensa-esp32s3-elf-objcopy $B/handos-rune rune.bin
 python3 tools/install.py $B/handos --rune rune.bin
@@ -39,6 +40,7 @@ python3 tools/install.py $B/handos --rune rune.bin
 - A firmware built with `--features steps` starts with the charger's guard and the port only while it is on trial. `start services`, `start stores` and so on restart it with those parts, `start all` with everything; the parts are in `fw/src/parts.rs`. `boot` tells how the last start came about.
 - **Sync on a unit in use:** `start sync` leaves the stores in the flash alone. The organiser is then empty and in memory, until the next start, so nothing of the owner's can reach the PC. `stats` says how the sessions went. While a computer syncs, the console prints nothing and hears nothing. Close every other program that reads the port: it would take part of the answers away.
 
+- **PSRAM is full.** Of 8 MB, Rune's window has 2.25 MB and the room for comparing a code 2 MB; everything else shares 3.75 MB. The linker adds up what a firmware can ask for (`fw/psram.x`) and makes none if less than 64 KB would be left; built with `HAND_PSRAM=any` it is made all the same, not for a unit, and `check_psram.py … all` then names everybody. Whoever adds something large and needs it only now and then borrows the front of the large room (`memory::lend`), and gives it back at once when a code waits.
 - Every firmware for this board must set the charger's limits first (`fw/src/charge.rs`): the charger's own are too high for the battery.
 - `python3 tools/bench.py do state probe` asks the device; `shot FILE` fetches its screen.
 - `python3 tools/bench.py put FILE /Music/Song.mp3` writes a file to the card in the unit, whole or not at all, and replaces nothing. The path is ASCII, 100 characters at most.

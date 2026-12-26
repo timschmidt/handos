@@ -1057,7 +1057,8 @@ async fn fetch<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns, B: DerefMut<Target =
             let mut m = memory().ok_or(Error::Connect)?;
             let url = o.region.url(&o.server)?;
             let wish = Wish { url: url.as_str(), title: &o.job.title, min: *min, max: *max, zooms: *zooms };
-            pick::pick(client, &wish, &mut card, &mut m, |n, all| tell(n as u64, all as u64)).await.map(|_| ())
+            let leaves = || line.with(|s| s.leave);
+            pick::pick(client, &wish, &mut card, &mut m, |n, all| tell(n as u64, all as u64), leaves).await.map(|_| ())
         }
     }
 }
