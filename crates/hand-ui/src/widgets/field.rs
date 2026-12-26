@@ -1,5 +1,6 @@
 //! Text that is being edited: one line, or a page.
 
+use crate::Told;
 use crate::edit::{self, Edit, Move, column};
 use crate::font::{Font, UI};
 use crate::geom::{Point, Rect};
@@ -263,13 +264,22 @@ impl Ui<'_> {
         }
 
         self.c.card(r, 3, if focused { 2 } else { 1 }, Ink::Black, Ink::White);
+        if focused {
+            self.c.tell(r, Told::Field);
+        }
         if text.is_empty() {
             // The caret stands before it, not on it.
             self.c.text_fit(x + 4, y, w - 4, hint, &UI, Ink::Black);
             self.c.fade(Rect::new(x, y - 2, r.right() - 3 - x, 15));
         } else if focused {
             let shown = text.get(st.top..).unwrap_or("");
-            self.c.clipped(Rect::new(x - 1, r.y, w + 4, r.h), |c| c.text(x, y, shown, &UI, Ink::Black));
+            let secret = st.secret;
+            self.c.clipped(Rect::new(x - 1, r.y, w + 4, r.h), |c| {
+                // Whoever stands beside the owner hears a screen reader too.
+                if secret { c.quiet_text(x, y, shown, &UI, Ink::Black) } else { c.text(x, y, shown, &UI, Ink::Black) }
+            });
+        } else if st.secret {
+            self.c.quiet_fit(x, y, w, text, &UI, Ink::Black);
         } else {
             self.c.text_fit(x, y, w, text, &UI, Ink::Black);
         }
@@ -415,6 +425,9 @@ impl Ui<'_> {
             return changed;
         }
 
+        if focused {
+            self.c.tell(area, Told::Field);
+        }
         let caret = focused && self.caret_shown();
         let mut start = Some(st.top);
         for i in 0..lines {
@@ -425,7 +438,9 @@ impl Ui<'_> {
             let Some(s) = start else { continue };
             let font = look.font(text, s);
             let line = text.get(edit::line_of(text, font, w, s)).unwrap_or("");
-            self.c.text(x, y, line, font, Ink::Black);
+            // A line that begins in the middle of a paragraph goes on with it.
+            let goes_on = i > 0 && !text.get(..s).unwrap_or("").ends_with('\n');
+            self.c.one_line(x, y, line, font, Ink::Black, goes_on);
             if focused {
                 draw_marks(&mut self.c, line, s, st, font, x, y, caret);
             }

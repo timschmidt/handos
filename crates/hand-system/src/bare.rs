@@ -33,9 +33,11 @@ pub struct Bare {
     pub battery: Battery,
     /// Something is in the USB port, also if the battery is not charging.
     pub plugged: bool,
-    /// For these three: it is there, and something works it.
+    /// For these: it is there, and something works it.
     pub modem: bool,
     pub audio: bool,
+    /// Something plays files too, not only the sounds of the device.
+    pub music: bool,
     pub screen_light: bool,
     /// Whether each is on, in the order of [`Radio`]. `None`: nothing works
     /// it, and its switch does nothing.
@@ -77,6 +79,7 @@ impl Bare {
             plugged: false,
             modem: false,
             audio: false,
+            music: false,
             screen_light: false,
             radios: [None; Radio::ALL.len()],
             model: "T-Deck Pro",
@@ -137,7 +140,8 @@ impl Device for Bare {
         match p {
             Part::Modem => self.modem,
             // For music there must be a card too, which `Joined` knows.
-            Part::Audio | Part::Music => self.audio,
+            Part::Music => self.audio && self.music,
+            Part::Audio => self.audio,
             Part::ScreenLight => self.screen_light,
             Part::Card => false,
         }

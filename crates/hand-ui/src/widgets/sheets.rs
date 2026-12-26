@@ -68,8 +68,8 @@ impl Ui<'_> {
             self.c.image(r.x + 12, r.y + 32, im, Ink::Black);
         }
         let mut y = r.y + 33;
-        for line in body() {
-            self.c.text(r.x + 12 + indent, y, line, &UI, Ink::Black);
+        for (i, line) in body().enumerate() {
+            self.c.one_line(r.x + 12 + indent, y, line, &UI, Ink::Black, i > 0);
             y += 16;
         }
         content(self, Rect::new(r.x, y, wide, d.room));
@@ -295,7 +295,8 @@ pub fn draw_toast(c: &mut Canvas<'_>, s: &str) {
         c.round(r.inset(-2), 8, Ink::White);
         c.round(r, 6, Ink::Black);
         for (i, line) in lines().enumerate() {
-            c.text_centre(width / 2, r.y + 8 + 15 * i as i32, line, &UI_BOLD, Ink::White);
+            let x = width / 2 - UI_BOLD.width(line) / 2;
+            c.one_line(x, r.y + 8 + 15 * i as i32, line, &UI_BOLD, Ink::White, i > 0);
         }
         return;
     }

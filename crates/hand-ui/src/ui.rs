@@ -20,7 +20,7 @@ use crate::tokens::{layout, motion, screen, touch};
 use crate::tools::{Refused, TextTools};
 use crate::touch::{Dir, Gesture};
 use crate::widgets::Status;
-use crate::{Surface, keys};
+use crate::{Surface, Told, keys};
 
 /// The whole screen.
 pub const SCREEN: Rect = Rect::new(0, 0, screen::WIDTH, screen::HEIGHT);
@@ -461,6 +461,9 @@ impl<'a> Ui<'a> {
             self.st.settled = true;
             self.st.at = at;
             self.seen = true;
+            if self.focus_shown() {
+                self.c.tell(at, Told::Focus);
+            }
             return true;
         }
         if let Some(d) = self.arrow_input()

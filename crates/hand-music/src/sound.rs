@@ -119,13 +119,8 @@ fn pack([l, r]: [i16; 2]) -> u32 {
     u32::from(l as u16) << 16 | u32::from(r as u16)
 }
 
-/// The factor for a volume from 0 to 100: silence, then 50 dB in even steps.
 fn gain(volume: u8) -> u32 {
-    if volume == 0 {
-        return 0;
-    }
-    let db = (f32::from(volume.min(100)) - 100.) * 0.5;
-    (hand_dsp::math::db_to_lin(db) * FULL as f32 + 0.5) as u32
+    (hand_dsp::gain::volume(volume) * FULL as f32 + 0.5) as u32
 }
 
 impl<'d, M: RawMutex> Sound<'d, M> {

@@ -146,7 +146,7 @@ impl Screen for WifiJoin {
         let buttons = [Button::new(cx.s.cancel), Button::new(cx.s.join).enter()];
         let used = ui.dialog(&d, &buttons, |ui, r| {
             let field = Rect::new(r.x + 12, r.y - 2, r.w - 24, 26);
-            ui.autofocus().field(field, &mut self.edit, &mut self.password, "");
+            ui.autofocus().secret_field(field, &mut self.edit, &mut self.password, "");
         });
         match used {
             Some(1) => {

@@ -14,6 +14,7 @@
 pub mod bench;
 mod calc;
 pub mod fake;
+pub mod narrator;
 pub mod scenes;
 pub mod screen;
 mod screens;
@@ -23,6 +24,7 @@ pub mod strings;
 pub mod workshop;
 pub mod zones;
 
+pub use narrator::Narrator;
 pub use screen::{Cx, Message, Nav, Notice, Question, Resume, Screen};
 pub use screens::launcher::{by_name as app_by_name, is_our_name};
 pub use screens::{Id, MapForRune};

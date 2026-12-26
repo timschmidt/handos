@@ -1841,6 +1841,21 @@ name = "hand-settings"
 version = "0.1.0"
 
 [[package]]
+name = "hand-sound"
+version = "0.1.0"
+dependencies = [
+ "embassy-sync 0.8.0",
+ "hand-audio",
+ "hand-dsp",
+ "hand-speech",
+ "hand-stream",
+]
+
+[[package]]
+name = "hand-speech"
+version = "0.1.0"
+
+[[package]]
 name = "hand-ssh"
 version = "0.1.0"
 dependencies = [
@@ -1980,6 +1995,7 @@ dependencies = [
  "esp-rtos",
  "hand-apps",
  "hand-board",
+ "hand-dsp",
  "hand-fs",
  "hand-map",
  "hand-meshcore",
@@ -1988,6 +2004,7 @@ dependencies = [
  "hand-pim",
  "hand-rns",
  "hand-rune-abi",
+ "hand-sound",
  "hand-ssh",
  "hand-system",
  "hand-term",

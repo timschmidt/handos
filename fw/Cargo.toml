@@ -34,6 +34,7 @@ hand-apps = { path = "../crates/hand-apps" }
 hand-board = { path = "../crates/hand-board" }
 hand-fs = { path = "../crates/hand-fs" }
 argon2 = { version = "0.6", default-features = false }
+hand-dsp = { path = "../crates/hand-dsp" }
 hand-map = { path = "../crates/hand-map", optional = true }
 hand-music = { path = "../crates/hand-music", default-features = false }
 hand-net = { path = "../crates/hand-net", default-features = false }
@@ -41,6 +42,7 @@ hand-meshcore = { path = "../crates/hand-meshcore" }
 hand-pim = { path = "../crates/hand-pim" }
 hand-rns = { path = "../crates/hand-rns" }
 hand-rune-abi = { path = "../crates/hand-rune-abi" }
+hand-sound = { path = "../crates/hand-sound" }
 hand-ssh = { path = "../crates/hand-ssh", default-features = false }
 hand-system = { path = "../crates/hand-system" }
 hand-term = { path = "../crates/hand-term", optional = true }

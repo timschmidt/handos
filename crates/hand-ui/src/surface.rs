@@ -1,5 +1,6 @@
 //! Where pixels go: the [`Surface`] trait and the panel's own pixel order.
 
+use crate::geom::Rect;
 use crate::tokens::screen::{HEIGHT, WIDTH};
 
 /// 32-pixel words in one screen.
@@ -18,6 +19,28 @@ pub trait Surface {
     fn write(&mut self, x: i32, y: i32, mask: u32, black: u32);
     /// Pixels `x..x + 32` of row `y`; those outside read as white.
     fn read(&self, x: i32, y: i32) -> u32;
+    /// What the pixels mean. Only a screen reader listens.
+    fn tell(&mut self, _: Told<'_>) {}
+}
+
+/// What was drawn, in words. Places are those of the screen as the owner holds
+/// it, also on one that lies on its [side](Sideways).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Told<'a> {
+    /// A text, or the rest of the paragraph that was told before.
+    Text { at: Rect, text: &'a str, goes_on: bool },
+    /// A switch, a checkbox or a dot of a group.
+    Switch { at: Rect, on: bool },
+    /// A slider, in percent.
+    Level { at: Rect, percent: u8 },
+    /// Keys act on what lies here.
+    Focus(Rect),
+    /// The same, and letters change the text.
+    Field(Rect),
+    /// All that follows lies over what was there. It was opened at this time.
+    Layer(u64),
+    /// All that follows is news and goes away by itself.
+    News,
 }
 
 /// The panel's words as the `uc8253` driver keeps them: rows of 240 pixels
@@ -179,6 +202,10 @@ impl Surface for Sideways<'_> {
             if waits { self.black[row][i] << bit >> 31 } else { self.under.read(y, h - 1 - x) >> 31 }
         };
         (0..32).filter(|i| (0..h).contains(&(x + i))).fold(0, |v, i| v | pixel(x + i) << (31 - i))
+    }
+
+    fn tell(&mut self, what: Told<'_>) {
+        self.under.tell(what);
     }
 }
 

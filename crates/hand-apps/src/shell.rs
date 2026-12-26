@@ -25,8 +25,8 @@ use crate::zones;
 use hand_ui::tokens::{motion, screen};
 use hand_ui::{
     BANNER_H, Banner, Button, Canvas, Dialog, Done, Gesture, Input, Key, Keyboard, Menu, MenuEvent, Point, Press,
-    Refused, Request, SCREEN, Sideways, Status, Str, Surface, Switch, Symbol, Symbols, TextNews, TextTools, Touch, Ui,
-    UiState, icons, text,
+    Refused, Request, SCREEN, Sideways, Status, Str, Surface, Switch, Symbol, Symbols, TextNews, TextTools, Told,
+    Touch, Ui, UiState, icons, text,
 };
 
 /// The commands of a text, in the order of `Strings::text_menu`. They work
@@ -1061,6 +1061,7 @@ impl Shell {
         {
             let Some(layer) = layer else { continue };
             layer.ui.covered = covered;
+            surface.tell(Told::Layer(layer.opened));
             let mut cx = cx!(self, sys, now, layer.opened, ctrl, None);
             let mut wake = None;
             on_side(surface, turned, |s| {
@@ -1075,6 +1076,7 @@ impl Shell {
         self.wishes = Wishes::default();
         if let Some(o) = &mut self.over {
             let mut wake = None;
+            surface.tell(Told::Layer(o.opened));
             on_side(surface, turned, |s| {
                 let ui = Ui::draw(&mut o.ui, &status, s, now);
                 let mut ui = if turned { ui.sideways() } else { ui };
@@ -1084,6 +1086,7 @@ impl Shell {
             self.wake = min(self.wake, wake);
         }
         if let Some(t) = &self.toast {
+            surface.tell(Told::News);
             on_side(surface, turned, |s| hand_ui::draw_toast(&mut Canvas::new(s), &t.text));
         }
         if let Some(News { banner: b, opened, .. }) = self.banner.as_ref().filter(|_| !self.is_locked(sys)) {
@@ -1091,6 +1094,7 @@ impl Shell {
             if lag > 0 {
                 self.wake = min(self.wake, Some(now + motion::FRAME));
             }
+            surface.tell(Told::News);
             b.draw(&mut Canvas::new(surface), lag);
         }
         if sys.flag(Flag::Night) {

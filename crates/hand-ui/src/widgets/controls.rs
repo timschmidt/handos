@@ -7,7 +7,7 @@ use crate::keys::Key;
 use crate::tokens::{layout, screen};
 use crate::touch::{Dir, Gesture};
 use crate::ui::{Response, Ui};
-use crate::{Canvas, Ink};
+use crate::{Canvas, Ink, Told};
 
 /// A key of [`Ui::key_strip`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -141,6 +141,7 @@ pub fn draw_popup(c: &mut Canvas<'_>, x: i32, y: i32, value: &str, ink: Ink) -> 
 
 /// A checkbox, 13 × 13.
 pub fn draw_check(c: &mut Canvas<'_>, x: i32, y: i32, on: bool, ink: Ink) {
+    c.tell(Rect::new(x, y, 13, 13), |at| Told::Switch { at, on });
     c.frame(Rect::new(x, y, 13, 13), 1, ink);
     if on {
         c.image(x + 3, y + 3, &icons::TICK, ink);
@@ -149,6 +150,7 @@ pub fn draw_check(c: &mut Canvas<'_>, x: i32, y: i32, on: bool, ink: Ink) {
 
 /// A radio button, 13 × 13.
 pub fn draw_radio(c: &mut Canvas<'_>, x: i32, y: i32, on: bool, ink: Ink) {
+    c.tell(Rect::new(x, y, 13, 13), |at| Told::Switch { at, on });
     c.ring(Rect::new(x, y, 13, 13), 1, ink);
     if on {
         c.disc(Rect::new(x + 3, y + 3, 7, 7), ink);
@@ -157,6 +159,7 @@ pub fn draw_radio(c: &mut Canvas<'_>, x: i32, y: i32, on: bool, ink: Ink) {
 
 /// A switch, 28 × 14.
 pub fn draw_switch(c: &mut Canvas<'_>, x: i32, y: i32, on: bool, ink: Ink) {
+    c.tell(Rect::new(x, y, 28, 14), |at| Told::Switch { at, on });
     let paper = ink.flip();
     c.card(Rect::new(x, y, 28, 14), 7, 1, ink, if on { ink } else { paper });
     let knob = Rect::new(if on { x + 15 } else { x + 2 }, y + 2, 10, 10);
@@ -184,7 +187,7 @@ pub(super) fn keycap_width(key: &str) -> i32 {
 pub fn draw_keycap(c: &mut Canvas<'_>, x: i32, y: i32, key: &str, ink: Ink) {
     let w = keycap_width(key);
     c.round_frame(Rect::new(x, y, w, 14), 3, 1, ink);
-    c.text_centre(x + (w + 1) / 2, y + 4, key, &SMALL_BOLD, ink);
+    c.quiet_text(x + (w + 1) / 2 - SMALL_BOLD.width(key) / 2, y + 4, key, &SMALL_BOLD, ink);
 }
 
 /// One of a few choices with a line of explanation.
@@ -268,6 +271,8 @@ impl Ui<'_> {
             }
         }
         *value = (*value).clamp(0, max);
+        let percent = share(100, *value, max) as u8;
+        self.c.tell(r, |at| Told::Level { at, percent });
         let knob = x + share(w - 10, *value, max);
         self.c.fill(Rect::new(x, y + 6, w, 2), Ink::Black);
         self.c.fill(Rect::new(x, y + 5, knob - x, 4), Ink::Black);
@@ -399,8 +404,8 @@ impl Ui<'_> {
         self.c.image(mid - im.w / 2, 62, im, Ink::Black);
         self.c.text_centre(mid, 142, head, &crate::font::HEAD, Ink::Black);
         let mut y = 168;
-        for line in UI.lines(lines, screen::WIDTH - 2 * layout::MARGIN) {
-            self.c.text_centre(mid, y, line, &UI, Ink::Black);
+        for (i, line) in UI.lines(lines, screen::WIDTH - 2 * layout::MARGIN).enumerate() {
+            self.c.one_line(mid - UI.width(line) / 2, y, line, &UI, Ink::Black, i > 0);
             y += 18;
         }
         let Some(action) = action else { return false };

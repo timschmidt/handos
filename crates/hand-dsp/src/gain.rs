@@ -8,6 +8,13 @@ use crate::math;
 /// automatic pre-amp tracks the boost it compensates.
 pub const GAIN_RAMP_MS: u32 = crate::eq::EQ_RAMP_MS;
 
+/// The factor for a volume of 0 to 100: silence, then 50 dB in even steps. For
+/// music and all other sounds, so that they keep their proportions.
+#[must_use]
+pub fn volume(percent: u8) -> f32 {
+    if percent == 0 { 0. } else { math::db_to_lin((f32::from(percent.min(100)) - 100.) * 0.5) }
+}
+
 /// Which ReplayGain value to use. "Auto" (album when playing an album in
 /// order, track when shuffling) is resolved by the playback service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

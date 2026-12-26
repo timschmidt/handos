@@ -7,7 +7,7 @@
 use crate::font::Font;
 use crate::geom::Rect;
 use crate::image::Image;
-use crate::surface::{Sideways, Surface};
+use crate::surface::{Sideways, Surface, Told};
 use core::ops::Range;
 
 /// Black or white.
@@ -506,6 +506,19 @@ impl<'a> Canvas<'a> {
     /// Draws one line of text with its capitals' top at `y`; returns where
     /// the pen ends.
     pub fn text(&mut self, x: i32, y: i32, s: &str, font: &Font, ink: Ink) -> i32 {
+        self.one_line(x, y, s, font, ink, false)
+    }
+
+    /// The same for a line of a longer text: all but the first go on with it.
+    pub(crate) fn one_line(&mut self, x: i32, y: i32, s: &str, font: &Font, ink: Ink, goes_on: bool) -> i32 {
+        let end = self.quiet_text(x, y, s, font, ink);
+        self.tell_text(Rect::new(x, y, end - x, font.cap.max(1)), s, goes_on);
+        end
+    }
+
+    /// The same for what a screen reader leaves out: the clock, the letters of
+    /// keys, and secrets.
+    pub fn quiet_text(&mut self, x: i32, y: i32, s: &str, font: &Font, ink: Ink) -> i32 {
         let clip = self.clip();
         let mut pen = x;
         for c in s.chars() {
@@ -522,6 +535,20 @@ impl<'a> Canvas<'a> {
         pen
     }
 
+    /// Tells a screen reader what is drawn at `at`, if any of it can be seen.
+    pub fn tell<'t>(&mut self, at: Rect, what: impl FnOnce(Rect) -> Told<'t>) {
+        let at = at.moved(self.dx, self.dy);
+        if let Some(s) = &mut self.surface
+            && !at.intersect(&self.clip).is_empty()
+        {
+            s.tell(what(at));
+        }
+    }
+
+    fn tell_text(&mut self, at: Rect, text: &str, goes_on: bool) {
+        self.tell(at, |at| Told::Text { at, text, goes_on });
+    }
+
     /// Text that ends at `x`; returns where it starts.
     pub fn text_right(&mut self, x: i32, y: i32, s: &str, font: &Font, ink: Ink) -> i32 {
         let left = x - font.width(s);
@@ -535,19 +562,26 @@ impl<'a> Canvas<'a> {
     }
 
     /// Text in at most `w` pixels, shortened with "…"; returns where the pen
-    /// ends.
+    /// ends. A screen reader hears all of it.
     pub fn text_fit(&mut self, x: i32, y: i32, w: i32, s: &str, font: &Font, ink: Ink) -> i32 {
+        let end = self.quiet_fit(x, y, w, s, font, ink);
+        self.tell_text(Rect::new(x, y, end - x, font.cap.max(1)), s, false);
+        end
+    }
+
+    /// The same for what a screen reader leaves out.
+    pub(crate) fn quiet_fit(&mut self, x: i32, y: i32, w: i32, s: &str, font: &Font, ink: Ink) -> i32 {
         let (head, dots) = font.fit(s, w);
-        let x = self.text(x, y, head, font, ink);
-        if dots { self.text(x, y, "…", font, ink) } else { x }
+        let end = self.quiet_text(x, y, head, font, ink);
+        if dots { self.quiet_text(end, y, "…", font, ink) } else { end }
     }
 
     /// Text broken into lines of at most `w` pixels, `lead` pixels apart;
     /// returns the `y` after the last line.
     #[allow(clippy::too_many_arguments)]
     pub fn paragraph(&mut self, x: i32, mut y: i32, w: i32, lead: i32, s: &str, font: &Font, ink: Ink) -> i32 {
-        for line in font.lines(s, w) {
-            self.text(x, y, line, font, ink);
+        for (i, line) in font.lines(s, w).enumerate() {
+            self.one_line(x, y, line, font, ink, i > 0);
             y += lead;
         }
         y

@@ -132,8 +132,9 @@ pub fn far_away(work: impl Future<Output = ()> + 'static) -> Pin<&'static mut dy
     Pin::static_mut(place(|| work))
 }
 
-/// The task for one of those. Three: network, card and fetching.
-#[embassy_executor::task(pool_size = 3)]
+/// The task for one of those: network, its time, card, fetching and speech. One
+/// place too few shows itself only on the device, so there is one to spare.
+#[embassy_executor::task(pool_size = 6)]
 pub async fn far(work: Pin<&'static mut dyn Future<Output = ()>>) {
     work.await;
 }
@@ -295,7 +296,7 @@ impl Painted {
         (self.size - unused).max(self.before)
     }
 }
-static STACKS: Mutex<Cs, Cell<[Option<Painted>; 7]>> = Mutex::new(Cell::new([None; 7]));
+static STACKS: Mutex<Cs, Cell<[Option<Painted>; 8]>> = Mutex::new(Cell::new([None; 8]));
 
 fn note(p: Painted) {
     STACKS.lock(|s| {
@@ -339,12 +340,12 @@ pub fn paint_main() {
 }
 
 /// The interface has closed all secrets: the threads that saw some of them
-/// wipe their stacks too. Network and hardware.
-pub static LOCKED: [Signal<Cs, ()>; 2] = [Signal::new(), Signal::new()];
+/// wipe their stacks too. Network, hardware and sound.
+pub static LOCKED: [Signal<Cs, ()>; 3] = [const { Signal::new() }; 3];
 
 /// A task of its own on such a thread: between two steps of an executor
 /// nothing but the executor itself is on the stack.
-#[embassy_executor::task(pool_size = 2)]
+#[embassy_executor::task(pool_size = 3)]
 pub async fn wiper(name: &'static str, locked: &'static Signal<Cs, ()>) {
     loop {
         locked.wait().await;

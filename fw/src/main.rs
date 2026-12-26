@@ -44,6 +44,7 @@ mod rune;
 #[cfg(feature = "lab")]
 mod rune_lab;
 mod sha;
+mod sound;
 mod spi;
 #[cfg_attr(not(feature = "lab"), expect(dead_code, reason = "no screen uses all of it yet"))]
 mod stamp;
@@ -156,6 +157,14 @@ async fn main(spawner: Spawner) {
         touch: hardware::input(p.GPIO12.into(), Pull::Up),
         touch_reset: p.GPIO38.into(),
         motor: hardware::low(p.GPIO2.into()),
+        sound: sound::Parts {
+            i2s: p.I2S0,
+            dma: p.DMA_CH1,
+            bit_clock: p.GPIO7,
+            data: p.GPIO8,
+            left_right: p.GPIO9,
+            power: hardware::low(p.GPIO41.into()),
+        },
     };
     let stack = CORE_1.take();
     memory::paint(ui::STACK, stack);
@@ -189,6 +198,7 @@ async fn main(spawner: Spawner) {
         ui::build(guarded);
         last::reached(Step::Built);
         println!("hand_boot built");
+        sound::start();
     }
     spawner.spawn(live::minutes().unwrap());
     if parts::has(parts::NET) {

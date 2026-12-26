@@ -2,7 +2,7 @@
 use crate::{
     card, hardware, input, last, memory, net, panel, parts,
     restart::{self, How},
-    trial, ui,
+    sound, trial, ui,
 };
 use embassy_time::{Instant, Timer};
 use esp_hal::{Blocking, usb::usb_serial_jtag::UsbSerialJtagRx};
@@ -60,7 +60,9 @@ async fn again(how: How) {
 /// pixels, `stats` tells what was measured since the last `stats`, `memory`
 /// how full it is, `motion N` sets how the panel takes boosted black back while
 /// something moves (8 at the start, 0: in long refreshes, as it was), `buzz`
-/// tries the motor once, `probe` lists the chips.
+/// tries the motor once, `probe` lists the chips. `sound` tells what the sound
+/// output counted since the last `sound`, `sound tone HERTZ MS PERCENT` plays a
+/// sine of so much of full scale, `sound off` ends all that sounds.
 /// `stride N [STAY]` drives moving pictures with N = 4, 8, 12, 16 or 20 pulses
 /// at once, each picture for STAY refreshes; `stride 0` in short refreshes
 /// only, `stride` alone as after the start. `shake [N]` evens out white without a
@@ -151,6 +153,7 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Blocking>) {
                 }
                 println!("hand_shot_end");
             }
+            "sound" => sound::command(words),
             "buzz" => hardware::ASK.send(hardware::Ask::Buzz).await,
             "card" => card::LOOK.signal(number(words.next())),
             "scan" => net::ASK.send(net::Ask::Scan(number(words.next()).max(1))).await,

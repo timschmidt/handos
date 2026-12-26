@@ -1299,6 +1299,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-sound"
+version = "0.1.0"
+dependencies = [
+ "embassy-sync",
+ "hand-audio",
+ "hand-dsp",
+ "hand-speech",
+ "hand-stream",
+ "hand-testkit",
+]
+
+[[package]]
 name = "hand-speech"
 version = "0.1.0"
 dependencies = [

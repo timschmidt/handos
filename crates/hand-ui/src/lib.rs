@@ -62,7 +62,7 @@ pub use geom::{Point, Rect};
 pub use image::{Image, icons};
 pub use keys::{Key, Keyboard, Mode, Press, Switch};
 pub use string::{Str, TextBuf, splice};
-pub use surface::{Panel, Sideways, Surface, WORDS};
+pub use surface::{Panel, Sideways, Surface, Told, WORDS};
 pub use tools::{Refused, TEXT_ROOM, TextTools};
 pub use touch::{Dir, Gesture, Touch};
 pub use ui::{BAR_TOP, CONTENT, Done, Input, Request, Response, SCREEN, TextNews, Ui, UiState};

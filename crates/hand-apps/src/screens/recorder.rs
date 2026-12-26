@@ -13,7 +13,7 @@ use hand_ui::{
 
 /// Plays a recording, where it can be paused and wound.
 fn play_take(cx: &mut Cx<'_>, i: usize) -> Nav {
-    if !cx.sys.has(Part::Audio) {
+    if !cx.sys.has(Part::Music) {
         cx.toast(cx.s.not_yet);
         return Nav::Stay;
     }

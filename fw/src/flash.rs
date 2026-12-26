@@ -420,12 +420,13 @@ impl NorFlash for Area {
         let len = to.checked_sub(from).ok_or(Error::Range)?;
         let at = self.place(from, len as usize, SECTOR)?;
         for sector in (at..at + len).step_by(SECTOR as usize) {
-            let mut chip = CHIP.lock().await;
-            let chip = chip.as_mut().ok_or(Error::Chip)?;
+            let mut guard = CHIP.lock().await;
+            let chip = guard.as_mut().ok_or(Error::Chip)?;
             // Inside a partition of ours, which nothing borrows: `read` copies,
             // and rune.rs ends the image before.
             chip.erase_sector(sector).await?;
-            yield_now().await;
+            drop(guard);
+            crate::sound::let_it_fill().await;
         }
         Ok(())
     }
@@ -437,9 +438,10 @@ impl NorFlash for Area {
             let (now, rest) = left.split_at(left.len().min(PIECE - at as usize % PIECE));
             let mut chip = CHIP.lock().await;
             chip.as_mut().ok_or(Error::Chip)?.write_page(at, now).await?;
+            drop(chip);
             at += now.len() as u32;
             left = rest;
-            yield_now().await;
+            crate::sound::let_it_fill().await;
         }
         Ok(())
     }

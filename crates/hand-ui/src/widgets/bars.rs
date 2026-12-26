@@ -60,7 +60,8 @@ pub fn signal_bars(n: u8) -> &'static Image {
 pub fn draw_status(c: &mut Canvas<'_>, right: i32, y: i32, s: &Status, ink: Ink) -> i32 {
     let mut x = right - 18;
     draw_battery(c, x, y, s.percent, s.charging, ink);
-    x = c.text_right(x - 5, y, &s.clock, &UI_BOLD, ink);
+    x -= 5 + UI_BOLD.width(&s.clock);
+    c.quiet_text(x, y, &s.clock, &UI_BOLD, ink);
     for im in s.icons.iter().flatten() {
         x -= 15;
         c.image(x, y - 1, im, ink);

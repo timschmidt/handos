@@ -24,12 +24,13 @@ LARGE = 8 * 1024
 TASK = r"<embassy_executor::raw::TaskStorage<handos::"
 # (thread, its stack in KB as in fw/src/main.rs and memory.rs, the largest frame
 # in KB, where it begins). `far` polls futures through a table, so those of the
-# network are named too.
+# network and of speech are named too.
 THREADS = (
     ("start", 3584, 3072, r"esp_rtos::thread::thread_entry::<handos::ui::build"),
-    ("hardware", 8, 2, TASK + r"(hardware|charge|panel|input|card::__run|live::__battery)|handos::hardware::run$"),
+    ("hardware", 8, 2, TASK + r"(hardware|charge|panel|input|card::__run|live::__battery|sound::__run)|handos::hardware::run$"),
     ("main", 24, 8, TASK + r"(__main|dog|apps|flash|console|stamp|live::__(gps|minutes))"),
     ("network", 96, 24, TASK + r"net|handos::(net::run|card::desk)\b|hand_system::fetch::run\b"),
+    ("sound", 24, 10, r"handos::sound::speak\b|<hand_sound::voice::Voice>"),
     ("interface", 36, 18, TASK + r"ui"),
 )
 # So much of a stack one path may take, for the rest is not seen.

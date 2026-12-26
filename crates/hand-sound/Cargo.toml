@@ -1,0 +1,22 @@
+[package]
+name = "hand-sound"
+description = "What the sound output plays: alarms, short tones, speech and app sounds, mixed for the converter, without the hardware"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+hand-audio = { path = "../hand-audio", default-features = false, features = ["wav"] }
+hand-dsp = { path = "../hand-dsp" }
+hand-speech = { path = "../hand-speech" }
+hand-stream = { path = "../hand-stream" }
+embassy-sync = "0.8"
+
+[dev-dependencies]
+hand-testkit = { path = "../hand-testkit" }

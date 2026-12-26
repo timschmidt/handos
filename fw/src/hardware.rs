@@ -7,7 +7,7 @@
 use crate::{
     card,
     charge::{self, Guarded},
-    dice, input, live, memory, panel, parts, probe, spi,
+    dice, input, live, memory, panel, parts, probe, sound, spi,
 };
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
 use embassy_executor::Spawner;
@@ -63,6 +63,7 @@ pub struct Parts {
     /// Not an output before the board's revision is known.
     pub touch_reset: AnyPin<'static>,
     pub motor: Output<'static>,
+    pub sound: sound::Parts,
 }
 
 /// Small things that other tasks want done here.
@@ -195,6 +196,7 @@ async fn start(spawner: Spawner, p: Parts) {
     spawner.spawn(input::touch(i2c, high(p.touch_reset), p.touch).unwrap());
     spawner.spawn(live::battery(i2c).unwrap());
     spawner.spawn(card::run(reader).unwrap());
+    spawner.spawn(sound::run(p.sound).unwrap());
 
     let mut motor = Haptics::new(I2cDevice::new(i2c), Delay, p.motor);
     // The loader of the touch chip may answer at the motor's address.

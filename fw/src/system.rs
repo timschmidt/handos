@@ -161,8 +161,8 @@ pub fn start() -> System {
     rest.started = 40;
     // On every other board this firmware stops before there is a picture.
     rest.model = "T-Deck Pro V1.1";
-    // Wi-Fi works only from the console so far, and nothing else at all. No
-    // sound comes out yet, and nobody has looked for a light.
+    // Wi-Fi works only from the console so far, and nothing else at all.
+    // Nobody has looked for a light, and `sound` says when it works.
     rest.radios[Radio::Gps as usize] = Some(false);
 
     // Two small stores in one partition. Nothing in there is worth a page: it

@@ -11,7 +11,7 @@ use crate::{
     input::{EVENTS, Event, What},
     live, memory, net, panel,
     restart::{self, How},
-    rune,
+    rune, sound,
     system::{self, System},
 };
 use core::{
@@ -25,8 +25,8 @@ use embassy_sync::{
 };
 use embassy_time::{Duration, Instant, Timer};
 use hand_apps::{
-    Id, Notice, Shell,
-    services::{Action, Radio},
+    Id, Narrator, Notice, Shell,
+    services::{Action, Pref, Radio, Request, Settings as _},
 };
 use hand_pim::{store::Error, zone::Zone};
 use hand_system::{Work, rune::Order};
@@ -35,7 +35,7 @@ use static_cell::ConstStaticCell;
 use uc8253::Frame;
 
 /// The services and the screens, once there is a place for them.
-static PARTS: Signal<Cs, (&'static mut System, &'static mut Shell)> = Signal::new();
+static PARTS: Signal<Cs, (&'static mut System, &'static mut Shell, &'static mut Narrator)> = Signal::new();
 static CANVAS: ConstStaticCell<Frame> = ConstStaticCell::new(Frame::white());
 
 /// Counted since the last [`take_stats`].
@@ -240,13 +240,14 @@ pub fn build(guarded: Guarded) {
         let sys = memory::place(system::start);
         live::apply(&mut sys.rest);
         let shell = memory::place(|| Shell::new(sys, Instant::now().as_millis()));
-        (sys, shell)
+        sound::prepare();
+        (sys, shell, memory::place(Narrator::new))
     }));
 }
 
 #[embassy_executor::task]
 pub async fn run() {
-    let (sys, shell) = PARTS.wait().await;
+    let (sys, shell, narrator) = PARTS.wait().await;
     let canvas = CANVAS.take();
     let ms = || Instant::now().as_millis();
     let mut apps = Apps::default();
@@ -269,7 +270,7 @@ pub async fn run() {
         if shell.take_dirty() {
             let start = Instant::now();
             DRAWING.store(true, Ordering::Relaxed);
-            apart(|| shell.draw(sys, &mut Panel(canvas.words_mut()), start.as_millis()));
+            apart(|| draw(shell, sys, narrator, &mut Panel(canvas.words_mut()), start.as_millis()));
             DRAWING.store(false, Ordering::Relaxed);
             apps.tell();
             let us = start.elapsed().as_micros() as u32;
@@ -307,6 +308,7 @@ pub async fn run() {
             continue;
         }
         let mut due = shell.due().map_or(Instant::MAX, Instant::from_millis).min(work).min(alarm);
+        due = due.min(narrator.due().map_or(Instant::MAX, Instant::from_millis));
         if apps.is_active() {
             // Somebody has to notice when it does not answer.
             due = due.min(Instant::now() + Duration::from_millis(500));
@@ -360,6 +362,7 @@ pub async fn run() {
         if shell.due().is_some_and(|d| d <= ms()) {
             apart(|| shell.tick(sys, ms()));
         }
+        apart(|| sound::say(sys, narrator, ms()));
         laps.end(Part::Tick);
         let ask = !glides || asked.elapsed() >= BEAT;
         if (ask || called || apps.is_active()) && apart(|| apps.step(sys)) {
@@ -392,6 +395,12 @@ pub async fn run() {
         // its way locks nothing.
         if ask && memory::wipe(STACK, |bottom| sys.wipe_secrets(bottom, false)) {
             memory::LOCKED.iter().for_each(|l| l.signal(()));
+            sound::hush();
+            if narrator.has_spoken() {
+                narrator.forget();
+                // What is there now it has to hear anew.
+                shell.notify(sys, Notice::Changed, ms());
+            }
         }
         laps.end(Part::Serve);
         let moving = is_moving();
@@ -413,6 +422,18 @@ pub async fn run() {
 #[inline(never)]
 fn apart<T>(f: impl FnOnce() -> T) -> T {
     f()
+}
+
+/// Draws, and lets the screen reader listen if the owner has one.
+fn draw(shell: &mut Shell, sys: &mut System, narrator: &mut Narrator, panel: &mut Panel<'_>, now: u64) {
+    if sys.pref(Pref::Speech) != 0 {
+        return shell.draw(sys, &mut narrator.listen(panel, now), now);
+    }
+    shell.draw(sys, panel, now);
+    if narrator.has_spoken() {
+        narrator.forget();
+        sound::hush();
+    }
 }
 
 /// What the services have to say.
@@ -493,7 +514,12 @@ fn handle(shell: &mut Shell, sys: &mut System, e: Event, since: &mut Option<Inst
             let n = all.iter_mut().zip(fingers.iter().flatten()).map(|(a, f)| *a = *f).count();
             shell.touch(sys, &all[..n], now);
         }
-        What::Notice(n) => shell.notify(sys, n, now),
+        What::Notice(n) => {
+            if matches!(n, Notice::Message { .. }) {
+                sound::message(sys);
+            }
+            shell.notify(sys, n, now);
+        }
         What::Live => {
             let minute = live::apply(&mut sys.rest);
             shell.notify(sys, if minute { Notice::Minute } else { Notice::Changed }, now);
@@ -509,19 +535,23 @@ fn handle(shell: &mut Shell, sys: &mut System, e: Event, since: &mut Option<Inst
 /// Does what the screens have asked the system for, as far as this firmware
 /// can.
 async fn serve(shell: &mut Shell, sys: &mut System, rings: &mut bool) {
+    if core::mem::replace(&mut sys.rest.audio, sound::works()) != sound::works() {
+        shell.notify(sys, Notice::Changed, Instant::now().as_millis());
+    }
     live::wish_gps(sys.rest.is_on(Radio::Gps));
     // The page of the alarm is open until somebody answers.
     let rings_now = shell.screen() == Id::Alarm || shell.sheet() == Some(Id::Alarm);
     if core::mem::replace(rings, rings_now) != rings_now {
         MOTOR.signal(if rings_now { Motor::Alarm } else { Motor::Off });
+        sound::alarm(sys, rings_now);
     }
     while let Some(order) = sys.take_order() {
         match order {
             // The alarm is more important.
-            Order::Buzz(_) if rings_now => {}
+            _ if rings_now => {}
             Order::Buzz(times) => MOTOR.signal(Motor::Program(times)),
-            // The converter for sound is not in use yet.
-            Order::Beep { .. } | Order::Play { .. } => println!("hand_todo sound"),
+            Order::Beep { hertz, ms } => sound::beep(sys, hertz, ms),
+            Order::Play { program, name } => sound::file(sys, program, &name),
         }
     }
     match sys.rest.action.take() {
@@ -531,8 +561,10 @@ async fn serve(shell: &mut Shell, sys: &mut System, rings: &mut bool) {
         Some(other) => println!("hand_todo {other:?}"),
         None => {}
     }
-    if let Some(r) = sys.rest.request.take() {
-        println!("hand_todo {r:?}");
+    match sys.rest.request.take() {
+        Some(Request::TrySound) => sound::try_both(sys),
+        Some(r) => println!("hand_todo {r:?}"),
+        None => {}
     }
 }
 
