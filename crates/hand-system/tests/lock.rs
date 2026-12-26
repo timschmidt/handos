@@ -214,7 +214,8 @@ fn the_first_pin_waits_for_its_recovery_code() {
     for proven in [false, true] {
         let mut u = Unit::start(&p, None);
         assert_eq!(u.stage.sys.lock_style(), LockStyle::Off);
-        u.stage.open(Id::Setup, 4);
+        // Its last step.
+        u.stage.open(Id::Setup, 5);
         u.stage.type_text(PIN);
         u.stage.keys(&[Key::Enter]);
         right(&mut u);
