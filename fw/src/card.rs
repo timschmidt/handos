@@ -780,6 +780,9 @@ impl Desk {
         }
         if !self.busy && net::LINE.try_get().is_some() {
             let w = sys.map.take_wishes();
+            if w.restart_gps {
+                crate::live::restart_gps();
+            }
             let errand = if w.look { Some(Errand::Look(w.delete)) } else { sys.map.next_job().map(Errand::Map) };
             if let Some(e) = errand {
                 self.busy = true;

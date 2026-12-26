@@ -32,6 +32,8 @@ pub enum What {
     Notice(Notice),
     /// Values of [`crate::live`] have changed.
     Live,
+    /// The position or the satellites have.
+    Place,
     /// The network or the card has something for the services.
     Services,
     /// Store everything, then restart.

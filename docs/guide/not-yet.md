@@ -35,7 +35,7 @@ These are in the firmware and work in the simulator. On the device they have not
 - fetching a map by Wi-Fi
 - the sync with a computer: it worked with a few entries made for the trial, see [Backup](backup.md). There is no other backup of what is in the device
 - **Battery saver**: whether it comes in time shows only when a battery runs low
-- recording a track: the position does not reach it yet, so it stays empty
+- recording a track, and your position on a map
 
 ## Not on this device
 

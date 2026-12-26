@@ -44,7 +44,7 @@ GPS needs a view of the sky. After a long time without use it may take some minu
 
 ![A track](../../design/screens/43-track.png)
 
-GPS uses a good part of the battery while a track runs. On the device the position does not reach the track yet, so today this works in the simulator only.
+GPS uses a good part of the battery while a track runs.
 
 ## Places and tracks
 

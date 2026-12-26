@@ -71,6 +71,9 @@ pub enum Fix {
 pub struct Pvt {
     /// `None` until the receiver is sure of date, time and leap seconds.
     pub utc: Option<Utc>,
+    /// The same before it is sure of the leap seconds, which may take 12 minutes: good enough for a track, but not
+    /// for a clock.
+    pub utc_nearly: Option<Utc>,
     /// One standard deviation of the time.
     pub time_accuracy_ns: u32,
     /// The receiver has checked the time against a second source.
@@ -99,6 +102,19 @@ impl Pvt {
         matches!(self.fix, Fix::Flat | Fix::Full)
     }
 
+    /// Kilometres per hour, times 10.
+    pub fn speed_kmh_e1(&self) -> u16 {
+        u16::try_from(u64::from(self.speed_mm_s.unsigned_abs()) * 36 / 1000).unwrap_or(u16::MAX)
+    }
+
+    /// The direction of movement in whole degrees from north. `None` at rest, at walking pace, and when the speed is
+    /// not much more than its error.
+    pub fn course(&self) -> Option<u16> {
+        let speed = self.speed_mm_s.unsigned_abs();
+        let moves = speed >= 1500 && speed / 2 > self.speed_accuracy_mm_s;
+        moves.then_some(self.course_e5.div_euclid(100_000).rem_euclid(360) as u16)
+    }
+
     fn parse(p: &[u8; 92]) -> Self {
         let u4 = |at: usize| u32::from_le_bytes([p[at], p[at + 1], p[at + 2], p[at + 3]]);
         let i4 = |at: usize| u4(at).cast_signed();
@@ -107,10 +123,12 @@ impl Pvt {
         let on_earth = latitude_e7.unsigned_abs() <= 900_000_000 && longitude_e7.unsigned_abs() <= 1_800_000_000;
         // Bit 0 of `flags`: within the receiver's own limits. Bit 0 of `flags3`: position not valid.
         let good = p[21] & 1 != 0 && u2(78) & 1 == 0 && on_earth;
+        let utc = Utc::new(u2(4), [p[6], p[7], p[8], p[9], p[10]], i4(16));
         Self {
             // Date valid, time valid, no doubt about whole seconds. Without the last bit the time looks right and may
             // be wrong by seconds (MIA manual 3.7.3).
-            utc: (p[11] & 0b111 == 0b111).then(|| Utc::new(u2(4), [p[6], p[7], p[8], p[9], p[10]], i4(16))).flatten(),
+            utc: utc.filter(|_| p[11] & 0b111 == 0b111),
+            utc_nearly: utc.filter(|_| p[11] & 0b11 == 0b11),
             time_accuracy_ns: u4(12),
             // Bit 5, "confirmation is available", is only for older receivers (M10 interface 3.15.11).
             time_confirmed: p[22] & 0b1100_0000 == 0b1100_0000,

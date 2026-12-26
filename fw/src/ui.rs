@@ -29,7 +29,7 @@ use embassy_sync::{
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use hand_apps::{
     Id, Narrator, Notice, Shell,
-    services::{Action, Device as _, Flag, Level, Lock, Pref, Radio, Request, Settings as _, Vault as _},
+    services::{Action, Device as _, Flag, Level, Lock, Maps as _, Pref, Radio, Request, Settings as _, Vault as _},
 };
 use hand_board::light::{Keys, Wish};
 use hand_pim::{store::Error, zone::Zone};
@@ -377,9 +377,6 @@ pub async fn run() {
         if synced || computers.is_some_and(|c| c.take_news()) {
             shell.notify(sys, Notice::Changed, ms());
         }
-        if event.is_some() {
-            touched = start;
-        }
         // A finger on its way changes nothing that the services would have to
         // tell at once.
         let mut glides = event.is_some_and(|e| moves(e.what)) && is_moving();
@@ -389,6 +386,10 @@ pub async fn run() {
         while let Some(e) = waiting {
             // What came while we were drawing belongs into the same picture.
             waiting = input::events().try_receive().ok();
+            // The receiver speaks every second, and nobody has done anything.
+            if !matches!(e.what, What::Place) {
+                touched = start;
+            }
             // Of a finger's way only the last place counts: a screen takes
             // 5 ms to handle each.
             if moves(e.what) && waiting.is_some_and(|w| moves(w.what)) {
@@ -521,6 +522,10 @@ const KEYS_ALONE: u8 = 35;
 /// From picture to picture while the battery is saved: 15 a second at most.
 const SLOW_PICTURE: Duration = Duration::from_millis(66);
 
+/// The card's work comes at least so often while a track grows, which wants to
+/// be written every ten seconds.
+const TRACK: Duration = Duration::from_secs(5);
+
 /// The choices of "Light stays on".
 const LIGHT_MS: [u32; 5] = [5_000, 15_000, 30_000, 60_000, 300_000];
 
@@ -566,7 +571,7 @@ fn serve_stores(shell: &mut Shell, sys: &mut System, desk: &mut card::Desk, touc
             s.work = Piece { max_us, card, sectors_erased, bytes_written, done: Some(done) };
         }
     });
-    match done {
+    let next = match done {
         Work::Idle if touched.elapsed() < BEATS => now + BEAT,
         // Deleted things are not all erased yet, perhaps since before the
         // last start. It goes on when it may.
@@ -578,7 +583,10 @@ fn serve_stores(shell: &mut Shell, sys: &mut System, desk: &mut card::Desk, touc
             shell.notify(sys, Notice::Changed, now.as_millis());
             now
         }
-    }
+    };
+    // A track is written while it grows, also in the dark.
+    let grows = sys.trip().is_some_and(|t| !t.paused);
+    if grows { next.min(now + TRACK) } else { next }
 }
 
 /// One finger on the glass, whether it has just come or moved.
@@ -617,6 +625,13 @@ fn handle(shell: &mut Shell, sys: &mut System, e: Event, since: &mut Option<Inst
         What::Live => {
             let minute = live::apply(&mut sys.rest);
             shell.notify(sys, if minute { Notice::Minute } else { Notice::Changed }, now);
+            return;
+        }
+        What::Place => {
+            live::locate(&mut sys.map);
+            if !shell.is_locked(sys) {
+                shell.notify(sys, Notice::Changed, now);
+            }
             return;
         }
         What::Services | What::Restart(_) => return,

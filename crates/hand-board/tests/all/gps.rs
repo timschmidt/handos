@@ -162,6 +162,29 @@ fn doubt_is_not_hidden() {
         payload[byte] = value;
         let p = fix(&payload);
         assert_eq!((p.has_position(), p.utc.is_some()), (position, time), "byte {byte} = {value}");
+        // Of the three bits only that of the leap seconds may be missing.
+        assert_eq!(p.utc_nearly.is_some(), time || (byte, value) == (11, 0b011), "byte {byte} = {value}");
+    }
+}
+
+/// 36 km/h are 10 m/s.
+#[test]
+fn speed_and_course() {
+    for (speed, error, course, kmh, degrees) in [
+        (10_000, 200, 27_050_000, 360, Some(270)),
+        (10_000, 200, -9_000_000, 360, Some(270)),
+        (10_000, 200, 36_000_000, 360, Some(0)),
+        (10_000, 6_000, 9_000_000, 360, None),
+        (1_000, 100, 9_000_000, 36, None),
+        (-1_000, 100, 9_000_000, 36, None),
+        (i32::MIN, 0, 0, u16::MAX, Some(0)),
+    ] {
+        let mut p = pvt();
+        p[60..64].copy_from_slice(&i32::to_le_bytes(speed));
+        p[64..68].copy_from_slice(&i32::to_le_bytes(course));
+        p[68..72].copy_from_slice(&u32::to_le_bytes(error));
+        let p = fix(&p);
+        assert_eq!((p.speed_kmh_e1(), p.course()), (kmh, degrees), "{speed} {error} {course}");
     }
 }
 

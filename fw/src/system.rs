@@ -179,6 +179,7 @@ pub fn start() -> System {
     // On every other board this firmware stops before there is a picture.
     rest.model = "T-Deck Pro V1.1";
     rest.lights = true;
+    rest.can_locate = true;
     motion::remember(&mut rest);
     // Of the radios Bluetooth and LoRa have no use yet. `sound` says when it
     // works.

@@ -3,15 +3,17 @@
 use crate::{
     charge::Bus,
     input::{What, offer, send},
+    memory,
 };
 use core::{
     cell::Cell,
     sync::atomic::{AtomicBool, AtomicU8, Ordering},
 };
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
-use embassy_futures::select::{Either3, select, select3};
+use embassy_futures::select::{Either3, Either4, select, select3, select4};
 use embassy_sync::{
     blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
+    once_lock::OnceLock,
     signal::Signal,
 };
 use embassy_time::{Delay, Duration, Instant, Timer};
@@ -22,16 +24,17 @@ use esp_hal::{
     rtc_cntl::WakeLock,
     uart::Uart,
 };
-use hand_apps::services::{Battery, DateTime, Moment};
+use hand_apps::services::{Battery, DateTime, Fix, LatLon, Moment, Satellite};
 use hand_board::{
     charger::Phase,
     gauge::{DEADBAND_MA, Gauge},
-    gps::{Clock, ClockSample, Gps, Message, Utc, assist, config},
+    gps::{self, Clock, ClockSample, Gps, Message, Pvt, System, Utc, assist, config},
     power::Budget,
 };
 use hand_net::sntp::Time;
 use hand_system::{
     bare::{Bare, ClockNews, Source},
+    map::Map,
     saver::Charge,
 };
 
@@ -360,6 +363,82 @@ pub async fn battery(bus: &'static Bus) {
 }
 
 static WISH: Signal<Cs, bool> = Signal::new();
+static AFRESH: Signal<Cs, ()> = Signal::new();
+
+pub fn restart_gps() {
+    AFRESH.signal(());
+}
+
+/// As many as the services keep.
+const SKY: usize = 24;
+
+/// What the receiver has found, for an owner who has switched it on. It never
+/// goes to the port or into a file of ours.
+#[derive(Clone, Copy)]
+struct Place {
+    /// With its time in seconds since 1970.
+    fix: Option<(Fix, u32)>,
+    sky: [Satellite; SKY],
+    count: usize,
+}
+
+const NOWHERE: Place =
+    Place { fix: None, sky: [Satellite { number: 0, up: 0, around: 0, signal: 0, used: false }; SKY], count: 0 };
+
+/// In PSRAM.
+static PLACE: OnceLock<&'static Mutex<Cs, Cell<Place>>> = OnceLock::new();
+
+/// Passes it on to the services.
+pub fn locate(map: &mut Map<'_>) {
+    let Some(p) = PLACE.try_get().map(|p| p.lock(Cell::get)) else { return };
+    let (fix, utc) = p.fix.unzip();
+    map.set_fix(fix, utc.unwrap_or(0));
+    map.set_satellites(&p.sky[..p.count]);
+}
+
+/// Metres, km/h and degrees from what the receiver says. `None` without a
+/// position, or without a time for it.
+fn fix_of(p: &Pvt, took: Duration) -> Option<(Fix, u32)> {
+    let utc = p.utc_nearly.filter(|_| p.has_position())?;
+    let fix = Fix {
+        at: LatLon { lat: p.latitude_e7, lon: p.longitude_e7 },
+        accuracy: p.accuracy_mm.div_ceil(1000),
+        height: (p.fix == gps::Fix::Full).then_some(p.height_mm.div_euclid(1000)),
+        speed: p.speed_kmh_e1(),
+        course: p.course(),
+        satellites: p.satellites,
+        took: took.as_secs().min(u64::from(u16::MAX)) as u16,
+    };
+    Some((fix, u32::try_from(utc.unix_ns / 1_000_000_000).ok()?))
+}
+
+/// Those in use first, then the others that are heard, those with a place in
+/// the sky before those without.
+fn sky_of(all: &gps::Satellites<'_>, place: &mut Place) {
+    place.count = 0;
+    for rank in 0..3 {
+        for s in all.iter() {
+            let its = match (s.used, s.elevation.is_some()) {
+                _ if s.signal == 0 => continue,
+                (true, _) => 0,
+                (_, true) => 1,
+                _ => 2,
+            };
+            let Some(to) = place.sky.get_mut(place.count).filter(|_| its == rank) else { continue };
+            // As others number them too, where a byte allows it.
+            let number = match s.system {
+                System::Glonass => s.number.saturating_add(64),
+                System::Qzss => s.number.saturating_add(192),
+                System::Galileo => s.number.saturating_add(200),
+                System::BeiDou => s.number.saturating_add(100),
+                _ => s.number,
+            };
+            let up = s.elevation.map_or(0, |e| e.max(0).unsigned_abs());
+            *to = Satellite { number, up, around: s.azimuth.unwrap_or(0), signal: s.signal, used: s.used };
+            place.count += 1;
+        }
+    }
+}
 
 /// Whether the person has switched the receiver on.
 pub fn wish_gps(on: bool) {
@@ -368,6 +447,11 @@ pub fn wish_gps(on: bool) {
         WISH.signal(on);
     }
 }
+
+/// The satellites change slowly, and their message is long.
+const SKY_SECS: u8 = 3;
+/// It speaks once a second. After this its last position is not true any more.
+const SILENT: Duration = Duration::from_secs(5);
 
 /// So long the receiver looks for the time. With a clear sky it needs half a
 /// minute, less if it was given the time.
@@ -425,9 +509,11 @@ fn needs_receiver() -> bool {
 
 /// Gets the time after a start and then once a day, and switches the receiver
 /// off in between unless somebody wants it. If the network knows the time, the
-/// receiver need not. Positions are not used and never written anywhere.
+/// receiver need not. A position goes to the services only, see [`Place`].
 pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pulse: Input<'static>) {
     let mut gps = Gps::new(uart, Delay);
+    let place = &*memory::place(|| Mutex::new(Cell::new(NOWHERE)));
+    _ = PLACE.init(place);
     let mut wished = false;
     let mut tries = 0;
     loop {
@@ -449,7 +535,7 @@ pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pu
         let _awake = WakeLock::new();
         supply.set_high();
         Timer::after_millis(500).await;
-        let settings = config::Settings { tracking: config::Tracking::default(), satellites_every: 0 };
+        let settings = config::Settings { tracking: config::Tracking::default(), satellites_every: SKY_SECS };
         let mut configured = gps.configure(&settings, |_| {}).await;
         for _ in 0..3 {
             // Mostly: it talked while we were busy, and the buffer ran over.
@@ -467,6 +553,10 @@ pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pu
                 _ = gps.send(m).await;
             }
         }
+        let start = Instant::now();
+        // When it was last heard, as long as its news are with the services.
+        let mut told: Option<Instant> = None;
+        let mut took = None;
         let mut clock = Clock::default();
         let (mut heard, mut satellites) = (0, 0);
         let mut until = Instant::now() + Duration::from_secs(TIME_SECS);
@@ -490,21 +580,44 @@ pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pu
             }
             let mut sample = None;
             let arrived = now.as_micros();
-            let read = gps.receive(|m| {
-                if let Message::Fix(p) = m {
+            let mut news = false;
+            let read = gps.receive(|m| match m {
+                Message::Fix(p) => {
                     heard += 1;
                     satellites = satellites.max(p.satellites);
                     sample = clock.time(&p, arrived);
+                    news = wished;
+                    if p.has_position() {
+                        took.get_or_insert(start.elapsed());
+                    }
+                    let fix = fix_of(&p, took.unwrap_or_default()).filter(|_| wished);
+                    place.lock(|c| c.set(Place { fix, ..c.get() }));
                 }
+                Message::Satellites(all) if wished => place.lock(|c| {
+                    let mut p = c.get();
+                    sky_of(&all, &mut p);
+                    c.set(p);
+                }),
+                _ => {}
             });
             let end = if looks { until } else { Instant::MAX };
-            let changed = select3(WISH.wait(), GPS_CLOCK.wait(), Timer::at(end));
+            let end = end.min(told.map_or(Instant::MAX, |t| t + SILENT));
+            let changed = select4(WISH.wait(), GPS_CLOCK.wait(), Timer::at(end), AFRESH.wait());
             match select3(read, pulse.wait_for_rising_edge(), changed).await {
                 Either3::First(Err(e)) => println!("hand_gps {e:?}"),
                 Either3::First(Ok(())) => {}
                 Either3::Second(()) => clock.pulse(Instant::now().as_micros()),
-                Either3::Third(Either3::First(w)) => wished = w,
+                Either3::Third(Either4::First(w)) => wished = w,
+                Either3::Third(Either4::Fourth(())) => break,
                 Either3::Third(_) => {}
+            }
+            if news {
+                told = Some(now);
+                send(What::Place).await;
+            } else if told.is_some_and(|t| !wished || t.elapsed() >= SILENT) {
+                told = None;
+                place.lock(|c| c.set(NOWHERE));
+                send(What::Place).await;
             }
             if let Some(s) = sample.filter(|_| looks) {
                 println!("hand_gps time known, good to {} us", s.uncertainty_ns / 1000);
@@ -513,5 +626,13 @@ pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pu
         }
         supply.set_low();
         println!("hand_gps off");
+        if told.is_some() {
+            place.lock(|c| c.set(NOWHERE));
+            send(What::Place).await;
+        }
+        if wished {
+            // It was asked to start afresh.
+            Timer::after_secs(1).await;
+        }
     }
 }
