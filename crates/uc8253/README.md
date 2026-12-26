@@ -34,6 +34,13 @@ esp-rtos.
   one more bit per pixel, which may lie in slow memory, it does so within the
   normal refreshes while something moves. Then the old picture fades more
   slowly, by about 0.1 s in a simulation.
+* **Moving text that can be read (new, not yet seen on the panel).** In a
+  short refresh a pixel gets 12.5 ms of drive. Text that moves a pixel or two
+  a picture is gone before it is dark: 12 % of its contrast at rest on film,
+  and never above 45 % however long it stays. `Engine::stride` gives each
+  picture one long refresh instead, 8 to 10 a second. `cargo run --release
+  --example legibility --features graphics` compares such settings with a
+  model of the panel that was fitted to a film.
 * **No heap.** The driver needs 48.5 KiB in total: the scheduler, which
   should go in a `static`, and 440 bytes in the display struct. Planning any 1-bit refresh takes at most 1.41 ms on
   the ESP32-S3 (a full-screen inversion 1.08 ms) and a small change under

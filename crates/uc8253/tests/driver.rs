@@ -2,6 +2,7 @@
 
 use core::cell::RefCell;
 use core::convert::Infallible;
+use core::task::Poll;
 use std::rc::Rc;
 
 use embassy_futures::block_on;
@@ -19,6 +20,10 @@ struct Bus {
     /// (command, data bytes)
     log: Vec<(u8, Vec<u8>)>,
     busy: bool,
+    /// BUSY has fallen since somebody began to watch the pin.
+    fell: bool,
+    /// Whoever sends a refresh is stopped until it is over.
+    late: bool,
     /// The controller hangs: BUSY never rises, delays do complete.
     stuck: bool,
 }
@@ -42,7 +47,8 @@ impl SpiDevice for Shared {
                     b.log.push((cmd, Vec::new()));
                     // Commands that start internal operations assert BUSY.
                     if matches!(cmd, 0x02 | 0x04 | 0x12) {
-                        b.busy = true;
+                        b.busy = !(cmd == 0x12 && b.late);
+                        b.fell = true;
                     }
                 }
             }
@@ -88,12 +94,17 @@ impl Wait for Busy {
         Ok(())
     }
     async fn wait_for_low(&mut self) -> Result<(), Infallible> {
+        if !self.0.0.borrow().busy {
+            core::future::pending::<()>().await
+        }
         Ok(())
     }
     async fn wait_for_rising_edge(&mut self) -> Result<(), Infallible> {
         self.wait_for_high().await
     }
     async fn wait_for_falling_edge(&mut self) -> Result<(), Infallible> {
+        self.0.0.borrow_mut().fell = false;
+        core::future::poll_fn(|_| if self.0.0.borrow().fell { Poll::Ready(()) } else { Poll::Pending }).await;
         Ok(())
     }
     async fn wait_for_any_edge(&mut self) -> Result<(), Infallible> {
@@ -110,7 +121,7 @@ impl DelayNs for NoDelay {
     }
     async fn delay_us(&mut self, us: u32) {
         // Short fixed delays (after reset/power commands) must finish.
-        if us <= 1_000 || self.0.0.borrow().stuck {
+        if us <= 1_000 || self.0.0.borrow().stuck || self.0.0.borrow().late {
             return;
         }
         core::future::pending::<()>().await
@@ -206,7 +217,7 @@ fn fast_display_drives_deepens_flushes_and_sleeps() {
     assert_eq!(commands(&bus), [0x90, 0x12]);
     assert_eq!(bus.0.borrow().log[0].1, [0, (9 << 3) | 7, 0x01, 114, 0x01, 123, 0]);
     block_on(disp.settle(&mut *f)).unwrap();
-    // 21 rungs, then 8 boosted refreshes with the boost LUTs.
+    // 20 rungs, then 8 boosted refreshes with the boost LUTs.
     bus.0.borrow_mut().log.clear();
     let mut deepen = 0;
     while let Some(u) = block_on(disp.show(&mut *f)).unwrap() {
@@ -243,7 +254,7 @@ fn fast_display_drives_deepens_flushes_and_sleeps() {
     while block_on(disp.show(&mut *f)).unwrap().is_some() {
         n += 1;
     }
-    assert_eq!(n, 8 + 21);
+    assert_eq!(n, 8 + 20);
 }
 
 #[test]
@@ -343,5 +354,196 @@ fn every_refresh_kind_balances_in_volts() {
 fn presets_fit_their_frame_slots() {
     for (preset, slot_us) in [(Preset::FPS30, 33_333), (Preset::FPS20, 50_000), (Preset::FPS15, 66_666)] {
         assert!(preset.refresh_us() + 5_000 <= slot_us, "{} us", preset.refresh_us());
+    }
+}
+
+/// A moving picture gets one long refresh over the whole panel, with tables
+/// that fit the drive the engine accounts, also after that was changed.
+#[test]
+fn strides_load_their_own_tables() {
+    let (bus, d) = setup();
+    let mut engine = Box::new(Engine::new(Preset::FPS30.ladder));
+    engine.stride = Some(12);
+    let mut disp = FastDisplay::new(d, &mut engine, Preset::FPS30);
+    block_on(disp.full_refresh(&mut Frame::white())).unwrap();
+    let mut f = Box::new(Frame::white());
+    // 8 frames at twice the voltage, 8 at the normal one, 2 of ground.
+    assert_eq!(disp.stride_us(), 18 * 6250);
+    let mut black = true;
+    for (stride, to) in [(Some(12), 12), (Some(12), 8), (Some(8), 16)] {
+        disp.engine_mut().stride = stride;
+        f.fill_rect(16, 100, 40, 10, black);
+        black = !black;
+        bus.0.borrow_mut().log.clear();
+        let u = block_on(disp.show(&mut *f)).unwrap().unwrap();
+        assert_eq!((u.kind, u.rows, u.cols), (Kind::Stride, (0, 319), (0, 29)));
+        assert_eq!(disp.engine().charge(16, 100), to);
+        // The tables stay as long as the stride does.
+        assert_eq!(count(&bus, 0x20), usize::from(to != 8));
+    }
+    assert_eq!(disp.stride_us(), 14 * 6250);
+}
+
+/// The controller as far as its glass is concerned: it takes the bytes of the
+/// bus and adds up the drive that every pixel really gets.
+struct Glass {
+    /// The two banks of codes as they lie in its memory, 480 rows of 30
+    /// bytes, and which of them it calls old.
+    banks: [Vec<u8>; 2],
+    old: usize,
+    window: [usize; 4],
+    /// Drive in frames at the normal voltage for white, black and held.
+    dose: [i32; 3],
+    tables: [Vec<u8>; 5],
+    fast: bool,
+    power: bool,
+    net: Vec<i32>,
+    refreshes: usize,
+}
+
+impl Glass {
+    fn new() -> Self {
+        Glass {
+            banks: [vec![0; 480 * 30], vec![0; 480 * 30]],
+            old: 0,
+            window: [0; 4],
+            dose: [0; 3],
+            tables: Default::default(),
+            fast: false,
+            power: false,
+            net: vec![0; 240 * 320],
+            refreshes: 0,
+        }
+    }
+
+    fn take(&mut self, bus: &Shared) {
+        for (cmd, data) in bus.0.borrow_mut().log.drain(..) {
+            match cmd {
+                0x00 => (self.fast, self.power) = (data[0] == 0x37, false),
+                0x04 => self.power = true,
+                0x02 => self.power = false,
+                0x90 => {
+                    let row = |i: usize| usize::from(data[i]) << 8 | usize::from(data[i + 1]);
+                    self.window = [usize::from(data[0]) / 8, usize::from(data[1]) / 8, row(2), row(4)];
+                }
+                0x20..=0x24 => self.tables[usize::from(cmd - 0x20)] = data,
+                0x10 | 0x13 if self.fast => {
+                    let [c0, c1, r0, r1] = self.window;
+                    let bank = &mut self.banks[self.old ^ usize::from(cmd == 0x13)];
+                    let mut bytes = data.iter();
+                    for row in r0..=r1 {
+                        for b in &mut bank[row * 30 + c0..=row * 30 + c1] {
+                            *b = *bytes.next().expect("too few codes");
+                        }
+                    }
+                    assert!(bytes.next().is_none(), "too many codes");
+                }
+                0x12 => self.refresh(),
+                _ => {}
+            }
+        }
+    }
+
+    fn refresh(&mut self) {
+        assert!(self.power, "a refresh without supply");
+        if !self.fast {
+            // The factory waveform to white, as far as this test uses it.
+            self.net.fill(0);
+            return;
+        }
+        // Tables: vcom, white (1, 1), held, held, black (0, 0).
+        for (dose, table) in self.dose.iter_mut().zip([1, 4, 2]) {
+            let level = |t: usize, i: usize| [0i32, 1, -1][usize::from(self.tables[t][i] >> 6)];
+            *dose = (1..5).map(|i| i32::from(self.tables[table][i] & 63) * (level(table, i) - level(0, i))).sum();
+        }
+        let [c0, c1, r0, r1] = self.window;
+        let [old, new] = [&self.banks[self.old], &self.banks[self.old ^ 1]];
+        for row in r0.max(160)..=r1 {
+            let y = 479 - row;
+            for x in c0 * 8..(c1 + 1) * 8 {
+                let bit = |b: &[u8]| b[row * 30 + x / 8] & 0x80 >> (x % 8) != 0;
+                self.net[y * 240 + x] += match (bit(old), bit(new)) {
+                    (true, true) => self.dose[0],
+                    (false, false) => self.dose[1],
+                    _ => self.dose[2],
+                };
+            }
+        }
+        self.old ^= 1;
+        self.refreshes += 1;
+    }
+
+    fn check(&self, engine: &Engine, pulse: i32, at: &str) {
+        for (i, net) in self.net.iter().enumerate() {
+            let believed = engine.net_drive(i % 240, i / 240) as i32 * pulse;
+            assert_eq!(*net, believed, "pixel ({}, {}) {at}, refresh {}", i % 240, i / 240, self.refreshes);
+        }
+    }
+}
+
+/// Pages, movements and long rests as the firmware shows them, down to the
+/// bytes on the bus: what the glass gets is what the engine believes, also
+/// after the supply was off and with every way to take boosts back.
+#[test]
+fn the_glass_gets_what_the_engine_believes() {
+    let page = |f: &mut Frame, kind: u32, at: i32| {
+        f.clear(false);
+        match kind {
+            // A solid figure, like the hand of the start picture.
+            0 => (0..5).for_each(|i| f.fill_rect(70 + i * 22, 60 + (i - 2).abs() * 12, 15, 170, true)),
+            // Large digits in frames, like the keypad.
+            1 => (0..12).for_each(|i| f.fill_rect(20 + i % 3 * 70, 90 + i / 3 * 50, 9, 30, true)),
+            // Lines of text.
+            _ => (0..200).for_each(|i| f.fill_rect(12 + i * 37 % 211, 30 + i / 8 * 14 - at, 2 + i % 5, 9, true)),
+        }
+    };
+    for (run, (slots, stride)) in
+        [(0, None), (8, None), (255, None), (8, Some(4)), (8, Some(12))].into_iter().enumerate()
+    {
+        let (bus, d) = setup();
+        let mut engine = Box::new(Engine::new(Preset::FPS30.ladder));
+        engine.undo_in_motion(Box::leak(Box::new([0x1234_5678; uc8253::frame::WORDS])));
+        (engine.motion_slots, engine.stride) = (slots, stride);
+        let mut disp = FastDisplay::new(d, &mut engine, Preset::FPS30);
+        disp.idle_power_off = 300;
+        let mut glass = Glass::new();
+        let mut f = Box::new(Frame::white());
+        page(&mut f, 0, 0);
+        block_on(disp.cleanup(&mut *f)).unwrap();
+        glass.take(&bus);
+        glass.check(disp.engine(), 2, "after the start");
+        let mut off = 0;
+        for (kind, moves, rest) in
+            [(0, 0, 400), (2, 30, 5), (1, 0, 400), (2, 9, 2), (0, 0, 40), (2, 40, 700), (1, 0, 9), (2, 0, 400)]
+        {
+            // The supply may be woken by a key, before there is a picture.
+            if rest == 700 || rest == 5 {
+                block_on(disp.driver().resume()).unwrap();
+            }
+            page(&mut f, kind, 0);
+            for i in 0..=moves + rest {
+                if (1..=moves).contains(&i) {
+                    page(&mut f, kind, i * 3 / 2);
+                }
+                // Now and then both cores stand still for longer than a refresh.
+                bus.0.borrow_mut().late = (i + run as i32) % 5 == 0;
+                // Small changes in between go in short refreshes.
+                disp.engine_mut().stride = stride.filter(|_| i % 4 != 1);
+                block_on(disp.show(&mut *f)).unwrap();
+                block_on(disp.wait()).unwrap();
+                glass.take(&bus);
+                if i % 7 == 0 || i == moves + rest {
+                    glass.check(disp.engine(), 2, "in between");
+                }
+            }
+            off += usize::from(!glass.power);
+        }
+        assert!(off >= 3, "{off}");
+        f.clear(false);
+        for _ in 0..200 {
+            block_on(disp.show(&mut *f)).unwrap();
+        }
+        glass.take(&bus);
+        assert!(glass.net.iter().all(|n| *n == 0));
     }
 }

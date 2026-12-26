@@ -13,7 +13,6 @@ use esp_hal::gpio::{Input, Output};
 use static_cell::ConstStaticCell;
 use uc8253::{Engine, FastDisplay, Frame, Preset, Uc8253, driver::Mode, engine::Kind, frame::WORDS};
 
-#[cfg(feature = "lab")]
 pub type Display = FastDisplay<'static, EpdSpi, Output<'static>, Input<'static>, Delay>;
 
 const SLOT_US: u64 = 33_333;
@@ -21,6 +20,28 @@ const SLOT_US: u64 = 33_333;
 /// change. Switching it on again would add 40 ms to the next answer.
 const POWER_SLOTS: u16 = 30 * 10;
 const WAIT_SLOTS: u8 = 30;
+/// The interface starts the next picture so long before a stride ends. If it
+/// started with the stride, the picture would be old when its turn comes.
+const DRAW_US: u32 = 40_000;
+
+/// A picture with so many changed pixels is a page or a list that moves. A
+/// typed letter, the caret and a stroke of the pen change far fewer.
+const MANY: u32 = 1000;
+/// Black pulses that such a picture gets in one go, with the ordinary voltage.
+const PULSES: u8 = 4;
+/// Up to this many px/s of the finger each picture stays for two refreshes:
+/// that is darker, and at this pace it can be read. Above it the list
+/// should rather follow.
+const READABLE: u32 = 200;
+
+/// How moving pictures are driven.
+#[derive(Clone, Copy)]
+pub enum Strides {
+    /// Large changes in long refreshes, small ones at once in short ones.
+    Auto,
+    /// [`Engine::stride`], and how many refreshes each picture stays.
+    Fixed(Option<u8>, u8),
+}
 
 static ENGINE: ConstStaticCell<Engine> = ConstStaticCell::new(Engine::new(Preset::FPS30.ladder));
 static FRAME: ConstStaticCell<Frame> = ConstStaticCell::new(Frame::white());
@@ -52,6 +73,12 @@ pub enum Order {
     /// [`Engine::motion_slots`]: 0 takes boosted black back as before, in long
     /// refreshes of its own, also while something moves.
     Motion(u8),
+    Stride(Strides),
+    /// The factory waveform, then all black, then the picture: every pixel has
+    /// the same past then, see [`even`].
+    Even,
+    /// So many balanced shakes of white, against shadows. Does not flash.
+    Shake(u8),
     /// Experiments and measurements of the panel alone.
     #[cfg(feature = "lab")]
     Lab(crate::console::Line),
@@ -72,6 +99,10 @@ pub struct Stats {
     /// Those of them that take boosted black back, because something moves
     /// there now. They come between the others until all of it is gone.
     pub undone: u32,
+    /// Long refreshes for moving pictures, see [`Order::Stride`].
+    pub strides: u32,
+    /// Refreshes that the controller did not begin or end.
+    pub errors: u32,
     pub answers: Answers,
 }
 
@@ -86,6 +117,8 @@ static STATS: Mutex<Cs, RefCell<Stats>> = Mutex::new(RefCell::new(Stats {
     cpu_sum_us: 0,
     long: 0,
     undone: 0,
+    strides: 0,
+    errors: 0,
     answers: [(0, 0); 8],
 }));
 
@@ -139,6 +172,7 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
 
     NEWS.wait().await;
     take(frame);
+    TAKEN.signal(());
     if let Err(e) = display.cleanup(frame).await {
         println!("hand_display failed {e:?}");
     }
@@ -148,31 +182,60 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
     let (mut last, mut next) = (None::<Instant>, Instant::now());
     // How long to wait for the picture after waking the supply.
     let mut woken = None::<u8>;
+    let mut strides = Strides::Auto;
+    // Refreshes that this picture still gets before the next one.
+    let mut held = 0u8;
+    // The interface waits to hear that its picture was taken.
+    let mut owed = false;
     loop {
         // First the refresh that still runs, then the newest picture: one with
         // boosted black takes 44 ms, and a picture chosen before that would
         // be old.
-        if display.wait().await.is_err()
-            && let Err(e) = display.recover().await
-        {
-            println!("hand_display error {e:?}");
+        if let Err(e) = display.wait().await {
+            failed(e);
+            if let Err(e) = display.recover().await {
+                failed(e);
+            }
         }
-        let (news, since) = take(frame);
+        held = held.saturating_sub(1);
+        // Only a large picture has to wait for its turn.
+        let blocked = held > 0 && (matches!(strides, Strides::Fixed(..)) || changes(frame) >= MANY);
+        let (news, since) = if blocked { (None, None) } else { take(frame) };
+        if let Some(changed) = news {
+            owed = true;
+            (display.engine_mut().stride, held) = match strides {
+                Strides::Fixed(pulses, stay) => (pulses, stay),
+                Strides::Auto if changed < MANY => (None, 1),
+                Strides::Auto => (Some(PULSES), if ui::pace().is_some_and(|p| p <= READABLE) { 2 } else { 1 }),
+            };
+        }
+        if owed && display.engine().stride.is_none() {
+            owed = false;
+            TAKEN.signal(());
+        }
         // Between two pictures of a movement the driver would think that this
         // is a still one and deepen its black. That takes 44 ms, and the next
         // picture would have to wait.
-        let rest = !news && ui::is_moving() && display.engine().settled();
+        let rest = news.is_none() && ui::is_moving() && display.engine().settled();
         let shown = if rest { Ok(None) } else { display.show(frame).await };
+        let now = Instant::now();
+        if owed && held <= 1 {
+            if matches!(shown, Ok(Some(u)) if u.kind == Kind::Stride) {
+                Timer::after_micros(display.stride_us().saturating_sub(DRAW_US).into()).await;
+            }
+            owed = false;
+            TAKEN.signal(());
+        }
         match shown {
             Ok(Some(u)) => {
                 woken = None;
-                let now = Instant::now();
                 STATS.lock(|s| {
                     let s = &mut *s.borrow_mut();
                     s.refreshes += 1;
                     if u.kind != Kind::Drive {
                         s.long += 1;
                         s.undone += u32::from(u.kind == Kind::Undo);
+                        s.strides += u32::from(u.kind == Kind::Stride);
                     } else if let Some(last) = last {
                         // A refresh may start a little late, but not half a slot.
                         // After four empty slots it is another movement.
@@ -206,7 +269,7 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
                 Some(left) => *left -= 1,
                 None => {}
             },
-            Err(e) => println!("hand_display error {e:?}"),
+            Err(e) => failed(e),
         }
         // Nothing to do now. The driver counts these calls: they earn the
         // deepening of black and end with the supply switched off.
@@ -218,6 +281,12 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
                 println!("hand_clean ok={}", done.is_ok());
             }
             Either4::Second(Order::Motion(slots)) => display.engine_mut().motion_slots = slots,
+            Either4::Second(Order::Stride(s)) => strides = s,
+            Either4::Second(Order::Even) => println!("hand_even ok={}", even(&mut display, frame).await),
+            Either4::Second(Order::Shake(n)) => {
+                let done = display.fast_clean(frame, n).await;
+                println!("hand_shake ok={}", done.is_ok());
+            }
             #[cfg(feature = "lab")]
             Either4::Second(Order::Lab(line)) => lab.run(&mut display, frame, line.text()).await,
             Either4::Fourth(()) if off => match display.driver().resume().await {
@@ -231,18 +300,50 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
     }
 }
 
-/// Takes the newest picture. Returns whether there is one, and when the event
-/// that it answers happened and when it was finished.
-fn take(frame: &mut Frame) -> (bool, Option<(Instant, Instant)>) {
-    let (news, since) = NEXT.lock(|n| {
+/// The factory waveform makes white a little lighter than ours does. A pixel
+/// that is black for the first time after it stays darker than its neighbours
+/// when it is white again, until the next factory refresh. So all of them are
+/// black once, with ordinary balanced refreshes.
+async fn even(display: &mut Display, frame: &mut Frame) -> bool {
+    display.engine_mut().stride = Some(PULSES);
+    frame.clear(true);
+    // This begins with white.
+    let black = display.cleanup(frame).await.is_ok();
+    copy(frame);
+    black && display.settle(frame).await.is_ok()
+}
+
+/// How many pixels the waiting picture changes, if there is one.
+fn changes(frame: &Frame) -> u32 {
+    NEXT.lock(|n| match &*n.borrow() {
+        Next { news: true, frame: Some(f), .. } => differing(frame, f),
+        _ => 0,
+    })
+}
+
+fn differing(a: &Frame, b: &Frame) -> u32 {
+    a.words().iter().zip(b.words()).map(|(a, b)| (a ^ b).count_ones()).sum()
+}
+
+fn failed(e: impl core::fmt::Debug) {
+    STATS.lock(|s| s.borrow_mut().errors += 1);
+    println!("hand_display error {e:?}");
+}
+
+/// Takes the newest picture. Returns how many pixels it changes, if there is
+/// one, and when the event that it answers happened and when it was finished.
+fn take(frame: &mut Frame) -> (Option<u32>, Option<(Instant, Instant)>) {
+    NEXT.lock(|n| {
         let n = &mut *n.borrow_mut();
-        if let (true, Some(f)) = (n.news, &n.frame) {
-            frame.copy_from(f);
-        }
-        (core::mem::take(&mut n.news), n.since.take().map(|s| (s, n.drawn)))
-    });
-    if news {
-        TAKEN.signal(());
-    }
-    (news, since)
+        let news = match &n.frame {
+            Some(f) if n.news => {
+                let changed = differing(frame, f);
+                frame.copy_from(f);
+                Some(changed)
+            }
+            _ => None,
+        };
+        n.news = false;
+        (news, n.since.take().map(|s| (s, n.drawn)))
+    })
 }

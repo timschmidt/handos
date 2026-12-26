@@ -4,7 +4,7 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-25
 
-- **Moving text can be read on the display,** with a build on the bench unit whose source follows: a picture that moves gets one long pulse instead of many short ones, 7 to 14 pictures a second instead of 29. At a slow scroll the camera sees about 40 % of the contrast at rest, before it saw nothing. Letters while typing still go out at once. A better cleaning leaves about 1 % of the old page as a shadow.
+- **Moving text can be read on the display,** seen on the bench unit: a picture that moves gets one long pulse instead of many short ones, 7 to 14 pictures a second instead of 29. At a slow scroll the camera sees about 40 % of the contrast at rest, before it saw nothing. Letters while typing still go out at once. A better cleaning leaves about 1 % of the old page as a shadow.
 - **Rune apps in the launcher:** a restart no longer brings back an older version, one that fails falls back to the last good one, saved data can be cleared, and an update keeps data and place. In the source.
 - **Mesh:** strangers stay only if answered or kept, contacts can be deleted, messages show when they were sent, and no conversation is missing from the list. In the source.
 - **The music player is real in the simulator:** WAV, FLAC, MP3, Ogg Vorbis and Opus without gaps, checked against ffmpeg, with library, queue and resume. It has not run on the device and is not in the firmware yet.

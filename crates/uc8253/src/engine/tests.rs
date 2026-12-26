@@ -89,7 +89,7 @@ impl Panel {
     }
 
     fn refresh(&mut self, e: &mut Engine, img: &impl Image, r: &Refresh) -> u32 {
-        if r.kind == Kind::Deepen {
+        if matches!(r.kind, Kind::Deepen | Kind::Stride) {
             assert_eq!((r.first_row, r.last_row), (0, HEIGHT as u16 - 1));
         }
         let units = i32::from(e.boost_units);
@@ -105,7 +105,8 @@ impl Panel {
                     (true, true, Kind::Drive) => *net -= 1,
                     (false, false, Kind::Drive | Kind::Undo) => *net += 1,
                     (false, false, Kind::Deepen) => *net += units,
-                    (true, true, Kind::Undo) => *net -= units,
+                    (true, true, Kind::Undo | Kind::Stride) => *net -= units,
+                    (false, false, Kind::Stride) => *net += i32::from(e.stride.unwrap()),
                     (false, false, Kind::Clean) => panic!("clean codes black at ({x},{y})"),
                     (true, true, Kind::Clean) => {
                         let (w, bit) = crate::frame::bit(x, y);
@@ -1428,4 +1429,84 @@ fn a_giver_may_change_its_mind() {
             }
         }
     }
+}
+
+/// Strides, short refreshes and boosts in any order, with pictures that
+/// change and strides that are switched while pixels are half way: every
+/// pixel's drive is accounted, black gets no more than its boosts, and
+/// white ends with none.
+#[test]
+fn random_content_with_strides_stays_dc_balanced() {
+    for (seed, up) in [(1, 4), (2, 8), (3, 12), (4, 20), (5, 12)] {
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ seed);
+        let mut e = Box::new(Engine::new(crate::Preset::FPS30.ladder));
+        e.sync(&mut Frame::white());
+        (e.boosts, e.boost_units) = (if seed == 5 { 2 } else { 8 }, 4);
+        in_motion(&mut e, 8);
+        let most = i32::from(e.ladder().black + e.boosts * 4);
+        let mut p = Panel::new();
+        p.reversed = seed % 2 == 0;
+        let mut f = Box::new(Frame::white());
+        let mut strides = 0;
+        for step in 0..150 {
+            if rng.below(12) == 0 {
+                e.stride = if rng.below(3) == 0 { None } else { Some(up) };
+            }
+            if rng.below(3) > 0 {
+                for _ in 0..rng.below(6) {
+                    let (x, y) = (rng.below(240), rng.below(320));
+                    f.fill_rect(x, y, 1 + rng.below(90), 1 + rng.below(60), rng.below(2) == 0);
+                }
+            }
+            for _ in 0..rng.below(if step % 20 == 0 { 60 } else { 3 }) {
+                let Some(r) = e.begin(&mut *f) else { continue };
+                strides += u32::from(r.kind == Kind::Stride);
+                p.run(&mut e, &*f, &r);
+            }
+            p.check(&e);
+        }
+        assert!(strides > 20, "{strides}");
+        assert!(p.peak <= most, "{} above {most}", p.peak);
+        settle(&mut e, &mut p, &mut *f);
+        p.check(&e);
+        f.clear(false);
+        settle(&mut e, &mut p, &mut *f);
+        assert!(p.net.iter().all(|&n| n == 0));
+    }
+}
+
+/// Black that was boosted, left and came back is driven again at once, on
+/// the same grid of charges, and does not wait until it is back at white.
+#[test]
+fn a_stride_blackens_pixels_that_are_still_deep() {
+    let mut e = Box::new(Engine::new(crate::Preset::FPS30.ladder));
+    e.sync(&mut Frame::white());
+    (e.boosts, e.boost_units, e.stride) = (8, 4, Some(12));
+    e.motion_slots = u8::MAX;
+    let mut p = Panel::new();
+    let mut f = Box::new(Frame::white());
+    f.fill_rect(0, 0, 8, 2, true);
+    settle(&mut e, &mut p, &mut *f);
+    assert_eq!(e.boosts_of(0, 0), 8);
+    let mut go = |f: &mut Frame, black: bool, to: u8| {
+        f.fill_rect(0, 0, 8, 2, black);
+        let r = e.begin(f).unwrap();
+        assert_eq!(r.kind, Kind::Stride);
+        p.run(&mut e, &*f, &r);
+        assert_eq!(e.charge(0, 0), to);
+        p.check(&e);
+    };
+    for to in [27, 26, 25] {
+        go(&mut f, false, to);
+    }
+    go(&mut f, true, 28);
+    for to in [27, 26, 25, 24, 23, 22, 21, 20, 16, 12] {
+        go(&mut f, false, to);
+    }
+    go(&mut f, true, 21);
+    for to in [20, 16, 12, 8, 4] {
+        go(&mut f, false, to);
+    }
+    go(&mut f, true, 16);
+    go(&mut f, false, 12);
 }

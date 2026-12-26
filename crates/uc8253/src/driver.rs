@@ -4,6 +4,10 @@
 //! a plain output, BUSY_N is awaited through the async `Wait` trait, and all
 //! delays go through `DelayNs`.
 
+use core::pin::pin;
+use core::task::Poll;
+
+use embassy_futures::poll_once;
 use embassy_futures::select::{Either, select};
 use embedded_hal::digital::{InputPin, OutputPin};
 use embedded_hal_async::{delay::DelayNs, digital::Wait, spi::SpiDevice};
@@ -178,20 +182,26 @@ where
         }
     }
 
-    async fn wait_started(&mut self) -> Result<(), Error<SPI::Error>> {
-        if self.is_busy()? {
-            return Ok(());
-        }
-        match select(self.busy.wait_for_low(), self.delay.delay_us(5_000)).await {
-            Either::First(r) => r.map_err(|_| Error::Pin),
-            Either::Second(()) => {
-                if self.is_busy()? {
-                    Ok(())
-                } else {
-                    Err(Error::RefreshNotStarted)
-                }
+    /// Refresh (R12h), and see that it starts. The pin is watched from
+    /// before the command: where both cores can stand still for tens of ms,
+    /// while the flash erases, a short refresh may be over before anybody
+    /// looks at the level, and would count as one that never ran.
+    async fn refresh(&mut self) -> Result<(), Error<SPI::Error>> {
+        self.dc.set_low().map_err(|_| Error::Pin)?;
+        {
+            let mut started = pin!(self.busy.wait_for_falling_edge());
+            // Only this first look arms the pin.
+            let at_once = poll_once(started.as_mut());
+            self.spi.write(&[0x12]).await.map_err(Error::Spi)?;
+            self.dc.set_high().map_err(|_| Error::Pin)?;
+            if let Poll::Ready(r) = at_once {
+                return r.map_err(|_| Error::Pin);
+            }
+            if let Either::First(r) = select(started, self.delay.delay_us(5_000)).await {
+                return r.map_err(|_| Error::Pin);
             }
         }
+        if self.is_busy()? { Ok(()) } else { Err(Error::RefreshNotStarted) }
     }
 
     /// Soft reset through PSR.RST_N; registers return to defaults and the
@@ -229,8 +239,7 @@ where
         self.command(0x04, &[]).await?;
         self.delay.delay_us(1_000).await;
         self.wait_idle(POWER_TIMEOUT_US).await?;
-        self.command(0x12, &[]).await?;
-        self.wait_started().await?;
+        self.refresh().await?;
         self.wait_idle(FULL_REFRESH_TIMEOUT_US).await?;
         self.power_off().await?;
         self.parked = None;
@@ -398,8 +407,7 @@ where
         if !matches!(self.mode, Mode::Fast(_)) {
             return Err(Error::NotInFastMode);
         }
-        self.command(0x12, &[]).await?;
-        self.wait_started().await
+        self.refresh().await
     }
 
     /// Wait for a fast refresh to finish.

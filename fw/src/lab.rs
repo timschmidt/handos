@@ -96,6 +96,19 @@ impl Lab {
                     display.engine_mut().motion_slots = slots;
                     continue;
                 }
+                // A list of its own draws here, not the interface.
+                Ok(crate::panel::Order::Stride(crate::panel::Strides::Fixed(pulses, _))) => {
+                    display.engine_mut().stride = pulses;
+                    continue;
+                }
+                Ok(crate::panel::Order::Stride(_) | crate::panel::Order::Even) => {
+                    println!("hand_error not here");
+                    continue;
+                }
+                Ok(crate::panel::Order::Shake(n)) => {
+                    println!("hand_shake ok={}", display.fast_clean(frame, n).await.is_ok());
+                    continue;
+                }
                 Err(_) => continue,
             };
             if line.text() == "end" {

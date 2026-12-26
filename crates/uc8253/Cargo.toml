@@ -30,3 +30,7 @@ static_cell = "2.1"
 [[example]]
 name = "selftest"
 required-features = ["selftest"]
+
+[[example]]
+name = "legibility"
+required-features = ["graphics"]

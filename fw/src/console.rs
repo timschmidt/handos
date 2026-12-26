@@ -59,7 +59,13 @@ async fn again(how: How) {
 /// do what a person would; `state` names the open screen, `shot` prints its
 /// pixels, `stats` tells what was measured since the last `stats`, `memory`
 /// how full it is, `motion N` sets how the panel takes boosted black back while
-/// something moves (8 at the start, 0: in long refreshes, as it was), `buzz` tries the motor once, `probe` lists the chips.
+/// something moves (8 at the start, 0: in long refreshes, as it was), `buzz`
+/// tries the motor once, `probe` lists the chips.
+/// `stride N [STAY]` drives moving pictures with N = 4, 8, 12, 16 or 20 pulses
+/// at once, each picture for STAY refreshes; `stride 0` in short refreshes
+/// only, `stride` alone as after the start. `shake [N]` evens out white without a
+/// flash, `clean` does it with the factory's waveform, `even` with all black
+/// after that.
 /// `card [SECTORS]` looks at the card and reads so much; `scan [N]` looks for
 /// networks, `bluetooth` starts its controller, `ssh A.B.C.D` tries a host,
 /// `join NAME|PASSWORD` joins one, `leave` leaves and forgets it, `radio off`
@@ -100,6 +106,27 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Blocking>) {
                 panel::ORDERS.send(panel::Order::Motion(number(words.next()).min(255) as u8)).await;
                 println!("hand_ok");
             }
+            "stride" => {
+                let Some(pulses) = words.next() else {
+                    panel::ORDERS.send(panel::Order::Stride(panel::Strides::Auto)).await;
+                    println!("hand_ok");
+                    continue;
+                };
+                let pulses = number(Some(pulses));
+                let stay = number(words.next()).clamp(1, 9) as u8;
+                if pulses > 20 || !pulses.is_multiple_of(4) {
+                    println!("hand_error 0, 4, 8, 12, 16 or 20");
+                    continue;
+                }
+                let fixed = panel::Strides::Fixed((pulses > 0).then_some(pulses as u8), stay);
+                panel::ORDERS.send(panel::Order::Stride(fixed)).await;
+                println!("hand_ok");
+            }
+            "shake" => {
+                let n = number(words.next()).min(32) as u8;
+                panel::ORDERS.send(panel::Order::Shake(if n == 0 { 8 } else { n })).await;
+            }
+            "even" => panel::ORDERS.send(panel::Order::Even).await,
             "clean" => panel::ORDERS.send(panel::Order::Clean).await,
             "shot" => {
                 panel::copy(shot);

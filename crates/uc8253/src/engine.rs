@@ -128,6 +128,9 @@ pub enum Kind {
     /// [`Engine::begin`] once the image settles after
     /// [`clean_after`](Engine::clean_after) pair-refreshes of motion.
     Clean,
+    /// One long refresh for a picture that will not stay: see
+    /// [`Engine::stride`] (stride LUTs, full scan).
+    Stride,
 }
 
 /// A planned refresh.
@@ -248,6 +251,15 @@ pub struct Engine {
     pub motion_slots: u8,
     /// Calls of `begin` since the last change.
     still: u8,
+    /// While the picture changes, drive it in long refreshes
+    /// ([`Kind::Stride`]) instead of short ones: every pixel that must get
+    /// darker takes this many pulses at once, and every one that must get
+    /// lighter gives [`boost_units`](Self::boost_units) back. A pixel that
+    /// is black for one short refresh only is hardly visible, so moving text
+    /// needs fewer pictures with more drive in each. Must be a multiple of
+    /// `boost_units` (a power of two) and not above the black rung; otherwise, and with gray
+    /// in the image, short refreshes are used. It may change at any time.
+    pub stride: Option<u8>,
 }
 
 #[inline(always)]
@@ -427,6 +439,90 @@ fn step_down(c: &mut [u32; 5], dec: u32) {
     }
 }
 
+/// Which pixels one stride drives, and what it does to their charge.
+struct StrideRule {
+    /// Steps of one boost's drive toward black.
+    steps: u8,
+    /// Bit-planes of the black rung and of one step below it.
+    black: [u32; 5],
+    unit: [u32; 5],
+    /// Highest charge from which all steps stay at or below the black rung.
+    flat: [u32; 5],
+    /// Highest charge from which all steps, as boosts, stay in the limit.
+    deep: [u32; 5],
+    /// The limit leaves room for a whole stride above the black rung.
+    deepens: bool,
+}
+
+impl StrideRule {
+    /// `(black, white)` drive of one word of a 1-bit image.
+    #[inline(always)]
+    fn codes(&self, c: &[u32; 5], hi: u32) -> (u32, u32) {
+        let (below, above) = cmp(c, &self.black);
+        let (_, over_flat) = cmp(c, &self.flat);
+        let (_, over_deep) = cmp(c, &self.deep);
+        // Steps that pass the black rung must hit it exactly. Below it a
+        // charge is on that grid if it lies whole units under the rung.
+        let d = minus(&self.black, c);
+        let mut off = 0;
+        for (d, u) in d.iter().zip(low_bits(&self.unit)) {
+            off |= d & u;
+        }
+        let crosses = !over_deep & if self.deepens { !(below & off) } else { 0 };
+        let up = !hi & (!over_flat | crosses);
+        let (small, _) = cmp(c, &self.unit);
+        (up, hi & (above | !small))
+    }
+
+    /// The charges after the drive that [`codes`](Self::codes) gives.
+    #[inline(always)]
+    fn step(&self, c: &mut [u32; 5], up: u32, down: u32) {
+        let (_, above) = cmp(c, &self.black);
+        step_down(c, down & above);
+        let mut borrow = 0;
+        for (c, u) in c.iter_mut().zip(self.unit) {
+            let u = u & down & !above;
+            let old = *c;
+            *c = old ^ u ^ borrow;
+            borrow = (!old & (u | borrow)) | (u & borrow);
+        }
+        for _ in 0..self.steps {
+            let (below, _) = cmp(c, &self.black);
+            step_up(c, up & !below);
+            let mut carry = 0;
+            for (c, u) in c.iter_mut().zip(self.unit) {
+                let u = u & up & below;
+                let old = *c;
+                *c = old ^ u ^ carry;
+                carry = (old & (u | carry)) | (u & carry);
+            }
+        }
+    }
+}
+
+/// `a - b` per pixel, modulo 32.
+#[inline(always)]
+fn minus(a: &[u32; 5], b: &[u32; 5]) -> [u32; 5] {
+    let mut borrow = 0;
+    core::array::from_fn(|j| {
+        let (x, y) = (a[j], b[j]);
+        let out = x ^ y ^ borrow;
+        borrow = (!x & (y | borrow)) | (y & borrow);
+        out
+    })
+}
+
+/// The planes below the lowest set bit of a uniform number: a remainder on
+/// division by it, if it is a power of two.
+#[inline(always)]
+fn low_bits(unit: &[u32; 5]) -> [u32; 5] {
+    let mut seen = 0;
+    core::array::from_fn(|j| {
+        seen |= unit[j];
+        !seen
+    })
+}
+
 const fn planes_of(v: u8) -> [u32; 5] {
     let mut out = [0u32; 5];
     let mut j = 0;
@@ -489,6 +585,7 @@ impl Engine {
             giver_words: [0; PAIRS],
             motion_slots: 8,
             still: u8::MAX,
+            stride: None,
         }
     }
 
@@ -502,10 +599,93 @@ impl Engine {
         }
     }
 
-    /// The image has changed a moment ago, and boosts can be given back in
-    /// normal refreshes.
+    /// The image has changed a moment ago.
+    fn moves(&self) -> bool {
+        self.still < self.motion_slots || self.motion_slots == u8::MAX
+    }
+
+    /// Boosts can be given back in normal refreshes now.
     fn gives_in_motion(&self) -> bool {
-        self.givers.is_some() && (self.still < self.motion_slots || self.motion_slots == u8::MAX)
+        self.givers.is_some() && self.moves()
+    }
+
+    /// Steps of `boost_units` pulses in the black drive of one
+    /// [`stride`](Self::stride), if strides are on and possible.
+    fn stride_steps(&self) -> Option<u8> {
+        let (up, unit) = (self.stride?, self.boost_units);
+        let fits = unit.is_power_of_two() && up.is_multiple_of(unit) && up > 0 && up <= self.ladder.black;
+        (fits && self.gray.is_empty()).then(|| up / unit)
+    }
+
+    /// Whether a stride would move any pixel.
+    #[inline(never)]
+    fn can_stride(&self, image: &Mono) -> bool {
+        if self.active.is_empty() && self.undoing.is_empty() {
+            return false;
+        }
+        let Some(rule) = self.stride_rule() else { return false };
+        self.c.iter().enumerate().any(|(w, c)| {
+            let (up, down) = rule.codes(c, image.levels(w).0);
+            up | down != 0
+        })
+    }
+
+    fn stride_rule(&self) -> Option<StrideRule> {
+        let steps = self.stride_steps()?;
+        let (black, unit) = (self.ladder.black, self.boost_units);
+        let limit = black + self.boosts.min(self.ladder.max_boosts());
+        Some(StrideRule {
+            steps,
+            black: self.kmask,
+            unit: planes_of(unit),
+            flat: planes_of(black - unit * steps),
+            deep: planes_of(limit.saturating_sub(steps).max(black)),
+            deepens: limit >= black + steps,
+        })
+    }
+
+    /// Codes of pair `p` in a stride, which is only planned for images
+    /// without gray. A few ms for all pairs do not matter before a refresh of
+    /// 0.1 s, so none of this takes room in instruction RAM.
+    #[inline(never)]
+    fn encode_stride<const REV: bool>(&self, image: &Mono, p: usize, old: bool, dst: &mut [u32; PAIR_WORDS]) {
+        let Some(rule) = self.stride_rule() else { return };
+        for i in 0..PAIR_WORDS {
+            let w = p * PAIR_WORDS + i;
+            let (up, down) = rule.codes(&self.c[w], image.levels(w).0);
+            put::<REV>(dst, i, if old { down } else { !up });
+        }
+    }
+
+    /// Account a stride: the pixels that [`encode`](Self::encode) coded.
+    #[inline(never)]
+    fn commit_stride(&mut self, image: &Mono) -> u32 {
+        let Some(rule) = self.stride_rule() else { return 0 };
+        let mut n = 0;
+        for p in 0..PAIRS {
+            let mut any = 0;
+            for w in p * PAIR_WORDS..(p + 1) * PAIR_WORDS {
+                let c = &mut self.c[w];
+                let (up, down) = rule.codes(c, image.levels(w).0);
+                any |= up | down;
+                rule.step(c, up, down);
+            }
+            if any != 0 {
+                n += 1;
+                // The scan looks for boosts only where it is told of some.
+                self.deep.insert(p);
+                let undoing = self.undoing.contains(p);
+                self.refresh_pair_state(image, p);
+                if undoing && !self.undoing.contains(p) {
+                    self.motion = self.motion.saturating_add(UNDO_MOTION);
+                }
+            }
+        }
+        // The next plan needs other codes nearly everywhere.
+        self.rewrite = PairSet::ALL;
+        self.deep_done = false;
+        self.motion = self.motion.saturating_add(n * u32::from(self.boost_units));
+        n
     }
 
     /// Choose the pixels that give a boost back in the next `boost_units`
@@ -914,8 +1094,17 @@ impl Engine {
             resend.union(&moving);
             self.rewrite.union(&resend);
         }
+        let stride = self.stride_steps().is_some();
+        if stride && self.giving.is_empty() && self.moves() && self.can_stride(&Mono(image.planes().0)) {
+            self.clean_left = 0;
+            self.kind = Kind::Stride;
+            // Almost every code differs from the last refresh's.
+            self.rewrite = PairSet::ALL;
+            let rewrite = self.plan_rewrite(Kind::Stride, PairSet::ALL);
+            return Some(Self::full_window(Kind::Stride, rewrite));
+        }
         let moves = self.gives_in_motion();
-        if moves && !self.undoing.is_empty() {
+        if moves && !stride && !self.undoing.is_empty() {
             self.start_giving(&*image);
         }
         // Undo and Drive alternate. After a change, Drive goes first if
@@ -1221,6 +1410,9 @@ impl Engine {
         dst: &mut [u32; PAIR_WORDS],
     ) {
         static NO_RUNGS: [u32; 20] = [0; 20];
+        if self.kind == Kind::Stride {
+            return self.encode_stride::<REV>(&Mono(image.planes().0), p, old, dst);
+        }
         if !GRAY && self.kind == Kind::Drive && !self.deep.contains(p) {
             // Hot path, 1-bit normal drive: unrolled kernels that write
             // straight into `dst`, rows swapped on the way with `REV`.
@@ -1272,7 +1464,7 @@ impl Engine {
                     Kind::Deepen => MODE_HOLD,
                     Kind::Undo if self.deep.contains(p) => MODE_UNDO_DEEP,
                     Kind::Undo => MODE_UNDO_FLAT,
-                    Kind::Clean => MODE_CLEAN,
+                    Kind::Clean | Kind::Stride => MODE_CLEAN,
                 };
                 if GRAY && mode == MODE_DRIVE_DEEP && !old && self.active.contains(p) && !self.stepped.contains(p) {
                     // Normal drive around deep pixels, stepped while its
@@ -1557,6 +1749,7 @@ impl Engine {
             (Kind::Deepen, false) => self.commit_boost::<false, false>(&Mono(image.planes().0)),
             (Kind::Undo, true) => self.commit_boost::<true, true>(image),
             (Kind::Undo, false) => self.commit_boost::<false, true>(&Mono(image.planes().0)),
+            (Kind::Stride, _) => return self.commit_stride(&Mono(image.planes().0)),
             (Kind::Clean, _) => {
                 self.kind = Kind::Drive;
                 return 0;
@@ -1905,7 +2098,7 @@ pub const UNDO_MOTION: u32 = 48;
 /// few times slower, and slower frame rates have the time. With the rung
 /// known at compile time, comparing a charge against black folds to a few
 /// instructions per bit-plane.
-const HOT_BLACK: u8 = 21;
+const HOT_BLACK: u8 = 20;
 
 /// Planes of black, black − 1 and black + 1 for instance `K`.
 #[inline(always)]
@@ -1934,7 +2127,7 @@ use by_black;
 
 /// Boost limit (charge) the 1-bit deepening kernels are compiled for: the
 /// 30 FPS preset's black rung plus its 8 boosts.
-const HOT_LIMIT: u8 = 29;
+const HOT_LIMIT: u8 = 28;
 
 /// Evaluate `$e` with the consts `$k` and `$l` set to the black rung and
 /// the boost limit if they are the 30 FPS preset's (see [`HOT_LIMIT`]) and

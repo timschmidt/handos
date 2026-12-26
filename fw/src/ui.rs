@@ -185,6 +185,30 @@ pub fn is_moving() -> bool {
     input != 0 && (Instant::now().as_millis() as u32).wrapping_sub(input) < 100
 }
 
+/// How fast one finger glides, in px/s. `None` if none does.
+pub fn pace() -> Option<u32> {
+    let pace = PACE.load(Ordering::Relaxed);
+    (pace != 0 && is_moving()).then_some(pace)
+}
+
+/// Where the finger was, and when.
+static WAY: Mutex<Cs, Cell<Option<(Point, Instant)>>> = Mutex::new(Cell::new(None));
+static PACE: AtomicU32 = AtomicU32::new(0);
+
+fn follow(finger: Option<Point>, at: Instant) {
+    let before = WAY.lock(|w| w.replace(finger.map(|p| (p, at))));
+    let pace = match (finger, before) {
+        (Some(p), Some((q, then))) => {
+            let ms = (at - then).as_millis().clamp(1, 1000) as u32;
+            let now = p.x.abs_diff(q.x).max(p.y.abs_diff(q.y)) * 1000 / ms;
+            // One place of the touch panel may be a few pixels off.
+            (PACE.load(Ordering::Relaxed) + now).div_ceil(2)
+        }
+        _ => 0,
+    };
+    PACE.store(pace, Ordering::Relaxed);
+}
+
 pub fn take_stats() -> Stats {
     STATS.lock(Cell::take)
 }
@@ -456,6 +480,7 @@ fn handle(shell: &mut Shell, sys: &mut System, e: Event, since: &mut Option<Inst
             shell.switch(sys, s, down, now);
         }
         What::Touch(fingers) => {
+            follow(fingers[0].filter(|_| fingers[1].is_none()), e.at);
             since.get_or_insert(e.at);
             let mut all = [Point { x: 0, y: 0 }; 2];
             let n = all.iter_mut().zip(fingers.iter().flatten()).map(|(a, f)| *a = *f).count();

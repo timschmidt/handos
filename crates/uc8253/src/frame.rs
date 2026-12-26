@@ -14,6 +14,8 @@
 //! [`Rotation`] for drawing, and implement `embedded-graphics`'
 //! `DrawTarget` with the `graphics` feature.
 
+use crate::engine::{Engine, Plane, Refresh};
+
 /// Native width (source channels).
 pub const WIDTH: usize = 240;
 /// Native height (gate lines).
@@ -302,6 +304,51 @@ pub trait Image {
     /// Byte `k` of a 1-bit rendering in the controller's RAM format, for
     /// factory (OTP) refreshes. Gray levels 2 and 3 count as white.
     fn mono_byte(&self, k: usize) -> u8;
+
+    /// [`Engine::begin`] for this image. The images of this crate override
+    /// this and the next two with the same body: their kernels are then
+    /// compiled here, at this crate's optimisation level, and not at that of
+    /// whoever calls [`FastDisplay::show`](crate::FastDisplay::show).
+    #[doc(hidden)]
+    fn begin_on(&mut self, engine: &mut Engine) -> Option<Refresh>
+    where
+        Self: Sized,
+    {
+        engine.begin(self)
+    }
+
+    /// [`Engine::encode_reversed`] for this image.
+    #[doc(hidden)]
+    fn encode_on(&self, engine: &mut Engine, plane: Plane, first: usize, out: &mut [u32])
+    where
+        Self: Sized,
+    {
+        engine.encode_reversed(self, plane, first, out)
+    }
+
+    /// [`Engine::commit`] for this image.
+    #[doc(hidden)]
+    fn commit_on(&self, engine: &mut Engine) -> u32
+    where
+        Self: Sized,
+    {
+        engine.commit(self)
+    }
+}
+
+/// See [`Image::begin_on`].
+macro_rules! compiled_here {
+    () => {
+        fn begin_on(&mut self, engine: &mut Engine) -> Option<Refresh> {
+            engine.begin(self)
+        }
+        fn encode_on(&self, engine: &mut Engine, plane: Plane, first: usize, out: &mut [u32]) {
+            engine.encode_reversed(self, plane, first, out)
+        }
+        fn commit_on(&self, engine: &mut Engine) -> u32 {
+            engine.commit(self)
+        }
+    };
 }
 
 /// A 1-bit image. Set bits are white.
@@ -411,6 +458,8 @@ impl Frame {
 }
 
 impl Image for Frame {
+    compiled_here!();
+
     #[inline]
     fn levels(&self, w: usize) -> (u32, u32) {
         (self.bits[w], self.bits[w])
@@ -596,6 +645,8 @@ impl GrayFrame {
 }
 
 impl Image for GrayFrame {
+    compiled_here!();
+
     #[inline]
     fn levels(&self, w: usize) -> (u32, u32) {
         (self.hi[w], self.lo[w])

@@ -229,6 +229,23 @@ impl FastWaveform {
         }
     }
 
+    /// Stride waveform, for a picture that will soon be replaced: `extra`
+    /// frames of normal drive for black only, given at twice the voltage in
+    /// half the time (VCOM at the low rail, everything else sees 0 V), then
+    /// `both` frames at VCOM_DC that drive black and white pixels. Black
+    /// receives `extra + both` frames of normal drive and white `both`. The
+    /// old picture is erased last, so there is always one to see. Use only
+    /// with a full-panel scan window.
+    pub const fn stride(pll: u8, extra: u8, both: u8) -> Self {
+        let odd = Phase { frames: extra % 2, vcom: VCOM_DC, black: SRC_VSH, white: SRC_GND, hold: SRC_GND };
+        let phases = if extra == 0 {
+            [Phase::dc(both), Phase::NONE, Phase::NONE, Phase::NONE]
+        } else {
+            [Phase::boost_black(extra / 2), Phase::dc(both), odd, Phase::NONE]
+        };
+        Self { pll, tcon: 0x00, phases, vdcs: Some(0), rail: RAIL, discharge: DISCHARGE }
+    }
+
     /// Boosted (VCOM swing) waveform: `black` frames of 2 × VSH black drive,
     /// then `white` frames of 2 × VSL white drive.
     pub const fn boost(pll: u8, black: u8, white: u8) -> Self {
@@ -342,6 +359,22 @@ mod tests {
         let l = w.luts().unwrap();
         assert_eq!(&l.vcom[..7], &[1, 0x81, 0x41, 0x81, 0x41, 1, 1]);
         assert_eq!(w.nominal_refresh_us(), 30_000);
+    }
+
+    /// The engine accounts a stride by these doses, so they must be exact.
+    #[test]
+    fn stride_gives_the_drive_that_it_is_asked_for() {
+        let volts = |src: u8, vcom: u8| [0i32, 1, -1][usize::from(src)] - [0, 1, -1][usize::from(vcom)];
+        for extra in 0..=32u8 {
+            let w = FastWaveform::stride(PLL, extra, 8);
+            let dose = |src: fn(&Phase) -> u8| -> i32 {
+                w.phases.iter().map(|p| i32::from(p.frames) * volts(src(p), p.vcom)).sum()
+            };
+            assert_eq!((dose(|p| p.black), dose(|p| p.white)), (i32::from(extra) + 8, -8), "{extra}");
+            // Held pixels see nothing at any time, not only in the sum.
+            assert!(w.phases.iter().all(|p| p.frames == 0 || volts(p.hold, p.vcom) == 0));
+            assert!(w.luts().is_ok());
+        }
     }
 
     #[test]

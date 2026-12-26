@@ -66,7 +66,7 @@ impl Preset {
     /// 30 FPS: 2-frame pulses (25 ms refresh).
     pub const FPS30: Preset = Preset {
         pulse: 2,
-        ladder: Ladder { light: 5, dark: 9, black: 21, light_tilt: 60, dark_tilt: 110 },
+        ladder: Ladder { light: 5, dark: 9, black: 20, light_tilt: 60, dark_tilt: 110 },
         boosts: 8,
         boost_units: 4,
         deepen_refill: 30,
@@ -286,6 +286,19 @@ where
         FastWaveform::undo(lut::PLL, self.pulse, (units - 1) * self.pulse)
     }
 
+    /// How long a refresh with [`Engine::stride`] takes, in µs, without the
+    /// upload.
+    pub fn stride_us(&self) -> u32 {
+        self.stride_waveform().nominal_refresh_us()
+    }
+
+    /// Black takes [`Engine::stride`] pulses, white one boost's drive.
+    fn stride_waveform(&self) -> FastWaveform {
+        let units = self.preset.boost_units.max(1);
+        let extra = self.engine.stride.unwrap_or(units).saturating_sub(units);
+        FastWaveform::stride(lut::PLL, extra.saturating_mul(self.pulse), units * self.pulse)
+    }
+
     /// Show `image` with the factory (OTP) waveform: exact, ~3 s, flashes.
     /// Gray levels show as white (2) and black (1) and are then driven to
     /// their fast-mode levels. Resets the drive model; with
@@ -361,7 +374,7 @@ where
     /// Returns `None` (and does no work) if nothing needs to change.
     pub async fn show(&mut self, image: &mut impl Image) -> Result<Option<Update>, Error<SPI::Error>> {
         let t0 = self.now();
-        let mut planned = self.engine.begin(image);
+        let mut planned = image.begin_on(self.engine);
         let mut cpu = self.now() - t0;
         if planned.is_some() && self.driver.mode() == Mode::Off {
             // Wake up: PON if the controller kept its fast-mode setup,
@@ -371,7 +384,7 @@ where
                 self.driver.enter_fast(&self.waveform()).await?;
                 self.engine.ram_lost();
                 let t = self.now();
-                planned = self.engine.begin(image);
+                planned = image.begin_on(self.engine);
                 cpu += self.now() - t;
             }
         }
@@ -400,6 +413,7 @@ where
             Kind::Deepen => self.boost_waveform(),
             Kind::Undo => self.undo_waveform(),
             Kind::Clean => self.clean_wf(),
+            Kind::Stride => self.stride_waveform(),
         };
         match self.driver.mode() {
             Mode::Fast(current) if current == wf => {}
@@ -408,10 +422,17 @@ where
         }
         let (rewritten, encode_us) = self.upload(image, &r.rewrite).await?;
         self.driver.set_scan_window(Rows { first: r.first_row, last: r.last_row }, r.first_col, r.last_col).await?;
-        self.driver.start_refresh().await?;
-        self.in_flight = true;
+        let started = self.driver.start_refresh().await;
+        self.in_flight = started.is_ok();
+        // Half of the pixels were accounted while their codes were written,
+        // so this one belongs to them, whether it ran or not.
         let t1 = self.now();
-        let pairs = self.engine.commit(image);
+        let pairs = image.commit_on(self.engine);
+        if started.is_err() {
+            // What the controller holds now, only it knows.
+            self.recover().await?;
+            started?;
+        }
         let commit_us = self.now() - t1;
         Ok(Some(Update {
             kind: r.kind,
@@ -455,7 +476,7 @@ where
                     q -= n;
                     let out = &mut self.buf[..n * PAIR_WORDS];
                     let t = self.clock.map_or(0, |c| c());
-                    self.engine.encode_reversed(image, plane, q, out);
+                    image.encode_on(self.engine, plane, q, out);
                     cpu += self.clock.map_or(0, |c| c()) - t;
                     self.driver.data(words_as_bytes(out)).await?;
                 }
@@ -522,7 +543,7 @@ where
         }
         .await;
         // The RAM now holds clean codes, whatever happened.
-        self.engine.commit(image);
+        image.commit_on(self.engine);
         self.engine.ram_lost();
         result
     }
