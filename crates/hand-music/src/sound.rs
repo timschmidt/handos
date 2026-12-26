@@ -113,6 +113,8 @@ pub(crate) struct Sound<'d, M: RawMutex> {
     state: Mutex<M, RefCell<State>>,
     /// For the decoder: an order, more bytes, or room.
     pub(crate) wake: Signal<M, ()>,
+    /// For the converter: there is something to play.
+    ready: Signal<M, ()>,
 }
 
 fn pack([l, r]: [i16; 2]) -> u32 {
@@ -150,6 +152,7 @@ impl<'d, M: RawMutex> Sound<'d, M> {
                 starved: 0,
             })),
             wake: Signal::new(),
+            ready: Signal::new(),
         }
     }
 
@@ -174,6 +177,19 @@ impl<'d, M: RawMutex> Sound<'d, M> {
     /// Lets the sound out, or holds it.
     pub(crate) fn set_play(&self, play: bool) {
         self.with(|s| s.play = play);
+        self.call();
+    }
+
+    /// Enough lies ready, and may sound.
+    fn has_sound(&self) -> bool {
+        let start = self.start();
+        self.with(|s| s.play && (s.head - s.tail >= start || (s.whole && s.head > s.tail)))
+    }
+
+    fn call(&self) {
+        if self.has_sound() {
+            self.ready.signal(());
+        }
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -276,7 +292,7 @@ impl<'d, M: RawMutex> Sound<'d, M> {
 
     /// Notes what begins or ends behind the sound so far.
     pub(crate) fn mark(&self, turn: u32, what: What) -> Put {
-        self.with(|s| {
+        let put = self.with(|s| {
             if s.turn != turn {
                 return Put::Late;
             }
@@ -303,7 +319,10 @@ impl<'d, M: RawMutex> Sound<'d, M> {
             }
             s.marks[free] = Some(Mark { at: s.head, what });
             Put::Took(0)
-        })
+        });
+        // The end of a short song makes it ready.
+        self.call();
+        put
     }
 
     /// Adds as many of `frames` as there is room for. After [`Put::Full`] the
@@ -326,13 +345,15 @@ impl<'d, M: RawMutex> Sound<'d, M> {
             }
         }
         // The lock orders these stores before the new head.
-        self.with(|s| {
+        let put = self.with(|s| {
             if s.turn != turn {
                 return Put::Late;
             }
             s.head += n as u64;
             Put::Took(n)
-        })
+        });
+        self.call();
+        put
     }
 }
 
@@ -396,8 +417,12 @@ impl<'d, M: RawMutex> Speaker<'d, M> {
     /// There is something to play: time to start the converter.
     #[must_use]
     pub fn has_sound(&self) -> bool {
-        let start = self.sound.start();
-        self.sound.with(|s| s.play && (s.head - s.tail >= start || (s.whole && s.head > s.tail)))
+        self.sound.has_sound()
+    }
+
+    /// Ready when it is worth asking [`Speaker::has_sound`] again.
+    pub async fn ready(&self) {
+        self.sound.ready.wait().await;
     }
 
     /// Fills `out` with left and right in turn, 32 bits each with the sample at
@@ -593,6 +618,27 @@ mod tests {
         speaker.fill(&mut out, 44_100);
         assert_eq!(sound.heard().map(|(s, f)| (s.song, f)), Some((2, 72)));
         assert_eq!((sound.reached(), sound.reached()), (Some(What::End(1, None)), Some(start(2, 44_100))));
+    }
+
+    /// The converter is off meanwhile, and nobody asks again and again.
+    #[test]
+    fn the_converter_is_called_when_there_is_sound() {
+        let mem = ring(8192);
+        let sound = Sound::<NoopRawMutex>::new(&mem);
+        let speaker = Speaker::new(&sound);
+        let called = || sound.ready.try_take().is_some() && speaker.has_sound();
+        sound.set_play(true);
+        sound.order(Order::Open(0), false);
+        let (_, turn) = sound.take_order().unwrap();
+        sound.mark(turn, start(1, 44_100));
+        sound.put(turn, &frames(0, 100));
+        assert!(!called(), "not enough yet");
+        sound.put(turn, &frames(100, 4000));
+        assert!(called());
+        sound.set_play(false);
+        assert!(!called(), "a pause needs no converter");
+        sound.set_play(true);
+        assert!(called());
     }
 
     fn steepest(x: &[i32]) -> i32 {

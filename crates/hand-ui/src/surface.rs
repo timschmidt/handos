@@ -29,6 +29,10 @@ pub trait Surface {
 pub enum Told<'a> {
     /// A text, or the rest of the paragraph that was told before.
     Text { at: Rect, text: &'a str, goes_on: bool },
+    /// A password, a code, a key: that it is there may be said, but not what it
+    /// is, unless the owner [asks](Told::Speak) for it. `apart`: the focus
+    /// cannot go there.
+    Hidden { at: Rect, text: &'a str, apart: bool },
     /// A switch, a checkbox or a dot of a group.
     Switch { at: Rect, on: bool },
     /// A slider, in percent.
@@ -41,6 +45,9 @@ pub enum Told<'a> {
     Layer(u64),
     /// All that follows is news and goes away by itself.
     News,
+    /// The owner wants to hear again what has the focus: letter by letter, and
+    /// with or without what is hidden.
+    Speak { letters: bool, secrets: bool },
 }
 
 /// The panel's words as the `uc8253` driver keeps them: rows of 240 pixels

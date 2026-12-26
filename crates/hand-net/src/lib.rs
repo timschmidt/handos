@@ -49,6 +49,8 @@ pub enum Error {
     Name,
     /// The server does not answer.
     Connect,
+    /// This device has too little memory for a connection at the moment.
+    Memory,
     /// The connection broke.
     Cut,
     Timeout,
@@ -102,7 +104,7 @@ impl Error {
     /// Whether the same may work a little later.
     pub fn passes(self) -> bool {
         match self {
-            Error::Name | Error::Connect | Error::Cut | Error::Timeout | Error::NoRandom => true,
+            Error::Name | Error::Connect | Error::Memory | Error::Cut | Error::Timeout | Error::NoRandom => true,
             Error::Status(s) => matches!(s, 408 | 425 | 429 | 500 | 502 | 503 | 504),
             _ => false,
         }
@@ -123,6 +125,7 @@ impl embedded_io_async::Error for Error {
         match self {
             Error::Timeout => K::TimedOut,
             Error::Cut => K::ConnectionReset,
+            Error::Memory => K::OutOfMemory,
             Error::Connect | Error::Name => K::NotConnected,
             _ => K::Other,
         }

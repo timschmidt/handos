@@ -84,7 +84,11 @@ fn a_private_note_needs_the_pin_after_locking() {
     let disk = Disk::new();
     let mut s = boot(&disk);
     // The first PIN, with the recovery code that comes with it.
-    play(&mut s, "open setup; key enter; key enter; key enter; key enter; key enter; type 2468; key enter; wait 300");
+    play(
+        &mut s,
+        "open setup; key enter; key enter; key enter; key enter; key enter; key enter; key enter; type 2468; key enter; \
+         wait 300",
+    );
     assert_eq!(s.stage.shell.screen(), Id::Recovery);
     let code = s.stage.sys.recovery();
     assert_eq!(code.len(), 34);

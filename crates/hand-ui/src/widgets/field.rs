@@ -209,6 +209,12 @@ impl Ui<'_> {
         self.field_for(Mode::Number, r, st, buf, hint)
     }
 
+    /// The same for a PIN.
+    pub fn secret_number_field(&mut self, r: Rect, st: &mut Edit, buf: &mut dyn TextBuf, hint: &str) -> bool {
+        st.secret = true;
+        self.field_for(Mode::Number, r, st, buf, hint)
+    }
+
     /// Whoever empties a field presses Backspace once more than needed. Shortly
     /// after the last letter that does not lead back.
     fn one_too_many(&mut self, p: Press, used: bool) {
@@ -274,11 +280,15 @@ impl Ui<'_> {
         } else if focused {
             let shown = text.get(st.top..).unwrap_or("");
             let secret = st.secret;
+            if secret {
+                self.c.tell_hidden(r.inset(2), text, false);
+            }
             self.c.clipped(Rect::new(x - 1, r.y, w + 4, r.h), |c| {
                 // Whoever stands beside the owner hears a screen reader too.
                 if secret { c.quiet_text(x, y, shown, &UI, Ink::Black) } else { c.text(x, y, shown, &UI, Ink::Black) }
             });
         } else if st.secret {
+            self.c.tell_hidden(r.inset(2), text, false);
             self.c.quiet_fit(x, y, w, text, &UI, Ink::Black);
         } else {
             self.c.text_fit(x, y, w, text, &UI, Ink::Black);
@@ -329,6 +339,13 @@ impl Ui<'_> {
         let lines = ((area.h - FIRST - RULE) / look.lead + 1).max(1);
         let focused = self.focusable(area);
         self.text_lines((area, focused), area, lines, st, buf, look)
+    }
+
+    /// The same for a text that a screen reader says only when asked. It can be
+    /// copied like any other.
+    pub fn secret_page(&mut self, area: Rect, st: &mut Edit, buf: &mut dyn TextBuf, look: &Page) -> bool {
+        st.unsaid = true;
+        self.page(area, st, buf, look)
     }
 
     /// The common part: text in `area`, touched in `r`.
@@ -428,6 +445,9 @@ impl Ui<'_> {
         if focused {
             self.c.tell(area, Told::Field);
         }
+        if st.unsaid {
+            self.c.tell_hidden(area.inset(2), text, false);
+        }
         let caret = focused && self.caret_shown();
         let mut start = Some(st.top);
         for i in 0..lines {
@@ -440,7 +460,11 @@ impl Ui<'_> {
             let line = text.get(edit::line_of(text, font, w, s)).unwrap_or("");
             // A line that begins in the middle of a paragraph goes on with it.
             let goes_on = i > 0 && !text.get(..s).unwrap_or("").ends_with('\n');
-            self.c.one_line(x, y, line, font, Ink::Black, goes_on);
+            if st.unsaid {
+                self.c.quiet_text(x, y, line, font, Ink::Black);
+            } else {
+                self.c.one_line(x, y, line, font, Ink::Black, goes_on);
+            }
             if focused {
                 draw_marks(&mut self.c, line, s, st, font, x, y, caret);
             }

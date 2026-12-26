@@ -37,6 +37,7 @@ mod live;
 #[cfg(feature = "lab")]
 mod measure;
 mod memory;
+mod music;
 mod net;
 mod off;
 mod panel;
@@ -213,6 +214,7 @@ async fn main(spawner: Spawner) {
         last::reached(Step::Built);
         println!("hand_boot built");
         sound::start();
+        music::start();
     }
     spawner.spawn(live::minutes().unwrap());
     if parts::has(parts::NET) {

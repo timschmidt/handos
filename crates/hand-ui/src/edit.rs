@@ -25,6 +25,8 @@ pub struct Edit {
     pub(crate) held: bool,
     /// A password: nothing of it goes to the clipboard or the undo steps.
     pub(crate) secret: bool,
+    /// A screen reader does not say it by itself.
+    pub(crate) unsaid: bool,
 }
 
 /// One move of the caret.

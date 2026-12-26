@@ -92,6 +92,7 @@ impl Tools {
         laps[..3].copy_from_slice(&[(694, 694), (712, 1406), (668, 2074)]);
         let mut prefs = Pref::FIRST;
         prefs[Pref::Zone as usize] = crate::zones::by_name("Europe/London").unwrap_or(0);
+        prefs[Pref::Model as usize] = crate::services::MODEL_AUDIO;
         Self {
             prefs,
             mesh_name: "Heron".into(),

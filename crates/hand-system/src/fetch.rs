@@ -84,6 +84,7 @@ pub fn reason(e: Error, s: &Strings) -> &'static str {
         Error::Storage => 11,
         Error::Damaged | Error::Changed => 12,
         Error::Answer | Error::NoRanges | Error::Unusable | Error::Update(_) => 13,
+        Error::Memory => 14,
     }]
 }
 

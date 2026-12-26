@@ -308,10 +308,12 @@ fn setup_never_chooses_a_region_by_itself() {
     assert!(*s.frame() != region);
     s.keys(&[Key::Enter]);
     assert_eq!(s.sys.pref(Pref::Region), 1);
-    // The name, then the PIN.
+    // The name, the model, then the PIN.
     s.type_text("2");
     s.keys(&[Key::Enter]);
     assert_eq!(s.sys.mesh_name(), "Heron2");
+    s.keys(&[Key::Enter; 2]);
+    assert_eq!(s.sys.pref(Pref::Model), 0, "it stays silent unless somebody has read the question");
     s.type_text("4711");
     s.keys(&[Key::Enter]);
     // Its recovery code must be on paper before it counts. No key leads away,
@@ -358,6 +360,22 @@ fn an_unproven_recovery_code_does_not_count() {
         assert_ne!(s.shell.screen(), Id::Recovery);
         assert_eq!((s.sys.has_recovery(), s.sys.recovery().len()), (proven, 0));
     }
+}
+
+#[test]
+fn setup_asks_which_model_it_is() {
+    for (ups, model) in [(2, MODEL_AUDIO), (1, MODEL_4G), (0, 0)] {
+        let mut s = Stage::new();
+        s.open(Id::Setup, 3);
+        s.keys(&[Key::Enter]);
+        s.keys(&[Key::Up; 2][..ups]);
+        s.keys(&[Key::Enter; 2]);
+        assert_eq!(s.sys.pref(Pref::Model), model);
+    }
+    // The settings say the same with the same numbers.
+    let rows = &hand_apps::strings::EN.sound;
+    let of = |i: i32| rows[6].options[i as usize];
+    assert_eq!([0, MODEL_AUDIO, MODEL_4G].map(of), ["Not known", "Audio", "4G"]);
 }
 
 #[test]

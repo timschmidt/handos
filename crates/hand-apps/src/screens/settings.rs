@@ -162,6 +162,7 @@ fn rows(s: &'static Strings, page: u32) -> (&'static [Item], &'static [What]) {
                 Choice(Pref::MessageSound),
                 Choice(Pref::AlarmSound),
                 Choice(Pref::Recordings),
+                Choice(Pref::Model),
             ],
         ),
         KEYS => (
@@ -197,6 +198,7 @@ fn rows(s: &'static Strings, page: u32) -> (&'static [Item], &'static [What]) {
                 Switch(Pref::RowSize),
                 Switch(Pref::LessMovement),
                 Switch(Pref::Speech),
+                Percent(Pref::SpeechVolume),
                 Percent(Pref::SpeechRate),
                 Choice(Pref::HoldTime),
             ],

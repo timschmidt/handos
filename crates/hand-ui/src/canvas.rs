@@ -545,6 +545,21 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Draws a password or a code. A screen reader only says that it is there.
+    pub fn secret(&mut self, x: i32, y: i32, s: &str, font: &Font, ink: Ink) -> i32 {
+        let end = self.quiet_text(x, y, s, font, ink);
+        self.tell_hidden(Rect::new(x, y, end - x, font.cap.max(1)), s, true);
+        end
+    }
+
+    /// The same for what was drawn already, or stands behind dots. `apart`: it
+    /// is in no field and no list, so that the focus cannot go there.
+    pub fn tell_hidden(&mut self, at: Rect, text: &str, apart: bool) {
+        if !text.is_empty() {
+            self.tell(at, |at| Told::Hidden { at, text, apart });
+        }
+    }
+
     fn tell_text(&mut self, at: Rect, text: &str, goes_on: bool) {
         self.tell(at, |at| Told::Text { at, text, goes_on });
     }
@@ -570,7 +585,7 @@ impl<'a> Canvas<'a> {
     }
 
     /// The same for what a screen reader leaves out.
-    pub(crate) fn quiet_fit(&mut self, x: i32, y: i32, w: i32, s: &str, font: &Font, ink: Ink) -> i32 {
+    pub fn quiet_fit(&mut self, x: i32, y: i32, w: i32, s: &str, font: &Font, ink: Ink) -> i32 {
         let (head, dots) = font.fit(s, w);
         let end = self.quiet_text(x, y, head, font, ink);
         if dots { self.quiet_text(end, y, "…", font, ink) } else { end }

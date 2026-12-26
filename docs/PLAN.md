@@ -86,7 +86,7 @@ Order of importance when goals conflict: never lose the owner's data; never tran
 - V1.0 has no reset line to the panel: a stuck panel needs its power removed for about 10 s. V1.1 resets it on GPIO 16.
 - Touch reset is GPIO 45 on V1.0 and 38 on V1.1. GPIO 45 is the screen light on V1.1 and 38 is a sensor supply on V1.0. **So the revision must be known before either pin is driven.**
 - Detection: probe 0x5A first (present means V1.1), then 0x23 (present means V1.0). If neither answers, leave both pins alone and ask the owner in setup.
-- Model detection (4G or audio): enable modem power and look for an answer on its UART, before driving the audio pins. Store the result.
+- Model detection (4G or audio): the owner says it in the setup or under Settings, Sound; a released firmware drives none of the audio pins before. A check would enable modem power and look for an answer on its UART first; it needs a 4G unit to be tried on. See `allow` in `fw/src/sound.rs`.
 
 ### To verify on the bench, in this order
 

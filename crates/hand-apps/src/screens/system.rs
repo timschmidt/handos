@@ -3,7 +3,7 @@
 use super::Id;
 use super::launcher;
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
-use crate::services::{Action, Damage, Feature, LockStyle, Pref, Request};
+use crate::services::{Action, Damage, Feature, LockStyle, MODEL_4G, MODEL_AUDIO, Pref, Request};
 use crate::strings::Strings;
 use crate::zones::Place;
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
@@ -142,16 +142,18 @@ impl Screen for PowerMenu {
 const ZONE: usize = 1;
 const REGION: usize = 2;
 const NAME: usize = 3;
-pub(super) const PIN: usize = 4;
+const MODEL: usize = 4;
+pub(super) const PIN: usize = 5;
 
-/// Five steps, all of which can be skipped but the radio region: without it
+/// Six steps, all of which can be skipped but the radio region: without it
 /// LoRa stays silent.
 #[derive(Default)]
 pub struct Setup {
     step: usize,
-    /// The answers about units and the region. The region starts without one:
-    /// nobody shall transmit by pressing Next too often.
-    picked: [Option<usize>; 2],
+    /// The answers about units, the region and the model. The last two start
+    /// without one: nobody shall transmit, or drive the pins of a modem, by
+    /// pressing Next too often.
+    picked: [Option<usize>; 3],
     /// The framed one of the present step.
     at: usize,
     name: Str<32>,
@@ -167,16 +169,24 @@ impl Drop for Setup {
 
 impl Setup {
     /// Where the answer of a step that shows its choices is, and these.
-    fn choices(step: usize, s: &'static Strings) -> Option<(usize, &'static [(&'static str, &'static str); 4])> {
+    fn choices(step: usize, s: &'static Strings) -> Option<(usize, &'static [(&'static str, &'static str)])> {
         match step {
             0 => Some((0, &s.setup_units)),
             REGION => Some((1, &s.setup_regions)),
+            MODEL => Some((2, &s.setup_models)),
             _ => None,
         }
     }
 
     fn picked(&self, s: &'static Strings) -> Option<Option<usize>> {
         self.picked.get(Self::choices(self.step, s)?.0).copied()
+    }
+
+    /// What is framed when a step begins. Enter twice without reading must not
+    /// say that there is a converter.
+    fn first(&self, s: &'static Strings) -> usize {
+        let last = if self.step == MODEL { s.setup_models.len() - 1 } else { 0 };
+        self.picked(s).flatten().unwrap_or(last)
     }
 
     fn store(&mut self, cx: &mut Cx<'_>) {
@@ -191,6 +201,10 @@ impl Setup {
             ZONE => {}
             REGION => cx.sys.set_pref(Pref::Region, picked),
             NAME => cx.sys.set_mesh_name(&self.name),
+            // In the order of the setting, but for the first there.
+            MODEL => {
+                cx.sys.set_pref(Pref::Model, [MODEL_AUDIO, MODEL_4G, 0].get(picked as usize).copied().unwrap_or(0))
+            }
             _ if self.pin.len() >= 4 => cx.sys.set_code("", LockStyle::Pin, &self.pin, true),
             _ => {}
         }
@@ -200,9 +214,10 @@ impl Setup {
 impl Screen for Setup {
     fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
         self.step = arg as usize;
-        self.picked = [Some(0), None];
+        self.picked = [Some(0), None, None];
         self.name = cx.sys.mesh_name();
         self.edit = Edit::at_end(&self.name);
+        self.at = self.first(cx.s);
     }
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
@@ -248,7 +263,7 @@ impl Screen for Setup {
         } else if self.step == NAME {
             ui.autofocus().field(Rect::new(8, y + 6, 224, 26), &mut self.edit, &mut self.name, "");
         } else {
-            ui.autofocus().number_field(Rect::new(8, y + 6, 224, 26), &mut self.edit, &mut self.pin, "");
+            ui.autofocus().secret_number_field(Rect::new(8, y + 6, 224, 26), &mut self.edit, &mut self.pin, "");
         }
 
         let mut bar = ui.bar();
@@ -257,7 +272,7 @@ impl Screen for Setup {
         if self.picked(s).is_none_or(|p| p.is_some()) {
             next = next.enter();
         } else {
-            next = next.disabled(s.setup[REGION].0);
+            next = next.disabled(head);
         }
         let next = bar.right(next);
         let skip = self.step != REGION && bar.right(s.skip);
@@ -277,7 +292,7 @@ impl Screen for Setup {
         } else {
             return nav;
         }
-        self.at = self.picked(s).flatten().unwrap_or(0);
+        self.at = self.first(s);
         self.edit = Edit::at_end(if self.step == NAME { &self.name } else { &self.pin });
         ui.refocus();
         Nav::Stay
@@ -288,8 +303,9 @@ impl Screen for Setup {
     }
 
     /// Back from the page of the time zone.
-    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+    fn restore(&mut self, cx: &mut Cx<'_>, r: &Resume) {
         self.step = r.0[0] as usize;
+        self.at = self.first(cx.s);
     }
 
     fn is_alone(&self) -> bool {

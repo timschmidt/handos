@@ -1,0 +1,153 @@
+//! The player's threads: one reads the card, one decodes. What is played goes
+//! on to [`crate::sound`], and what is pressed comes from the interface: see
+//! `hand_music`, whose plan this follows.
+use crate::{card, input, memory, ui};
+use core::sync::atomic::{AtomicU32, Ordering};
+use embassy_futures::select::{Either4, select4};
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex as Cs, once_lock::OnceLock, signal::Signal};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
+use esp_hal::system::Cpu;
+use esp_rtos::{embassy::Executor, thread};
+use hand_apps::{Id, Notice};
+use hand_music::{Bench, Deck, Did, Engine, FRAMES, Memory, Music, Reader, STREAM, Shelf, Speaker};
+use static_cell::StaticCell;
+
+/// Enough for MP3 and FLAC.
+const ARENA: usize = 40 * 1024;
+
+static DECK: OnceLock<&'static Deck<'static, Cs>> = OnceLock::new();
+// Both take kilobytes, of which internal memory has none to spare.
+static READER: Signal<Cs, &'static mut Reader<'static, Cs>> = Signal::new();
+static ENGINE: Signal<Cs, &'static mut Engine<'static, Cs>> = Signal::new();
+
+/// There is another card, or none.
+pub static CARD: Signal<Cs, ()> = Signal::new();
+static KEEP: Signal<Cs, ()> = Signal::new();
+static KEPT: Signal<Cs, ()> = Signal::new();
+
+/// Everything it needs, 480 KB in PSRAM. On the large stack of the start.
+pub fn make() -> Music<'static, Cs> {
+    let deck: &'static Deck<'static, Cs> = memory::place(|| {
+        let stream = memory::psram::<[u8; STREAM]>();
+        let frames = memory::psram::<[AtomicU32; FRAMES]>();
+        // SAFETY: PSRAM from `psram`; zeros are valid for both. Made in place,
+        // for they would be a large part of any stack.
+        let (stream, frames) = unsafe {
+            stream.as_mut_ptr().write_bytes(0, 1);
+            frames.as_mut_ptr().write_bytes(0, 1);
+            (stream.assume_init_mut(), frames.assume_init_mut())
+        };
+        Deck::new(Memory { stream, frames })
+    });
+    READER.signal(memory::place(|| deck.reader(memory::place(Shelf::default))));
+    ENGINE.signal(memory::place(|| deck.engine(memory::place(|| [0; ARENA]), memory::place(Bench::new))));
+    _ = DECK.init(deck);
+    deck.music()
+}
+
+/// The end of its way, for the converter. Once.
+pub fn speaker() -> Option<Speaker<'static, Cs>> {
+    DECK.try_get().map(|d| d.speaker())
+}
+
+/// How often the sound ran out in the middle of a song.
+pub fn starved() -> u32 {
+    DECK.try_get().map_or(0, |d| d.starved())
+}
+
+type Work = core::pin::Pin<&'static mut dyn Future<Output = ()>>;
+
+// Functions of their own: a future is made on the stack before it goes to PSRAM,
+// and would take that room as long as the thread runs.
+#[inline(never)]
+fn reading() -> Work {
+    memory::far_away(read())
+}
+
+#[inline(never)]
+fn decoding() -> Work {
+    memory::far_away(async {
+        ENGINE.wait().await.run().await;
+    })
+}
+
+/// Starts both threads. The decoder stands above the network, so that a
+/// handshake does not stop the music; it takes a quarter of the core at most.
+pub fn start() {
+    run::<{ 28 * 1024 }>("music", 1, reading);
+    run::<{ 10 * 1024 }>("decoder", 2, decoding);
+}
+
+fn run<const STACK: usize>(name: &'static str, priority: usize, work: fn() -> Work) {
+    static TASKS: [StaticCell<Executor>; 2] = [const { StaticCell::new() }; 2];
+    // SAFETY: the bytes of a stack need not be initialised.
+    let stack = unsafe { memory::psram::<thread::Stack<STACK>>().assume_init_mut() };
+    memory::paint(name, stack);
+    thread::ThreadSpawner::from_static(stack)
+        .with_name(name)
+        .with_priority(priority)
+        .with_pinned_to(Cpu::ProCpu)
+        .spawn(move || TASKS[priority - 1].init(Executor::new()).run(|s| s.spawn(memory::far(work()).unwrap())))
+        .detach();
+}
+
+/// The part that has to do with the card.
+async fn read() {
+    let reader = READER.wait().await;
+    let (mut mounted, mut second) = (0, 0);
+    loop {
+        card::give_way().await;
+        let did = {
+            let mut files = card::FILES.lock().await;
+            let now = card::MOUNTED.load(Ordering::Relaxed);
+            if now != mounted {
+                mounted = now;
+                reader.set_card(files.is_some());
+            }
+            let keep = KEEP.try_take().is_some();
+            let did = match &mut *files {
+                Some(card) if keep => {
+                    reader.keep(card).await;
+                    Did::default()
+                }
+                Some(card) => reader.step(card, Instant::now().as_millis() as u32).await,
+                None => Did::default(),
+            };
+            if keep {
+                KEPT.signal(());
+            }
+            did
+        };
+        // The time that has passed is on the player's screen only.
+        let now = Instant::now().as_secs();
+        let ticks = reader.plays() && now != second && ui::open().0 == Id::Music;
+        if did.changed || ticks {
+            second = now;
+            input::send(input::What::Notice(Notice::Changed)).await;
+        }
+        if did.urgent {
+            continue;
+        }
+        if did.more {
+            // Or nobody else ever gets the card.
+            Timer::after_millis(1).await;
+            continue;
+        }
+        let rest = Duration::from_millis(if reader.plays() { 100 } else { 10_000 });
+        let woken = select4(reader.wanted(), KEEP.wait(), CARD.wait(), Timer::after(rest)).await;
+        if let Either4::Second(()) = woken {
+            // It was taken out of there, and is wanted above.
+            KEEP.signal(());
+        }
+    }
+}
+
+/// Before the power goes: writes down the place in the song. The sound may go
+/// on.
+pub async fn keep() {
+    if DECK.is_set() {
+        KEPT.reset();
+        KEEP.signal(());
+        _ = with_timeout(Duration::from_secs(1), KEPT.wait()).await;
+    }
+}

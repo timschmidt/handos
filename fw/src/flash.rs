@@ -79,8 +79,8 @@ pub const RUNE: [u8; 2] = [OWN, 1];
 pub const RECORDS: [u8; 2] = [OWN, 2];
 pub const MESSAGES: [u8; 2] = [OWN, 3];
 pub const SETTINGS: [u8; 2] = [OWN, 4];
-/// Nothing keeps anything there yet.
-#[cfg(feature = "lab")]
+/// Nothing keeps anything there yet: the bench tries things in its last sector.
+#[cfg(not(feature = "release"))]
 pub const LOG: [u8; 2] = [OWN, 5];
 
 static TABLE: Mutex<Cs, Cell<[Area; 12]>> = Mutex::new(Cell::new([Area { kind: [0; 2], start: 0, len: 0 }; 12]));

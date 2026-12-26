@@ -105,6 +105,21 @@ impl Output {
         }
     }
 
+    /// The converter runs at another rate from here on. An alarm begins anew,
+    /// and a short tone that has begun is over.
+    pub fn set_rate(&mut self, rate: u32) {
+        if rate == self.rate {
+            return;
+        }
+        self.rate = rate;
+        if self.alarm.sounds() {
+            // Any other turn than the wish has.
+            self.alarm.turn = self.alarm.turn.wrapping_sub(1);
+        }
+        (self.alarm.now, self.short.now) = (None, None);
+        (self.speech, self.fading, self.hold) = (Mixer::new(rate), None, 0);
+    }
+
     /// Something other than music sounds or waits.
     pub fn is_wanted<M: RawMutex>(&mut self, line: &Line<M>) -> bool {
         let (alarm, short) = line.wishes();
@@ -253,6 +268,30 @@ mod tests {
         assert!(most(&hear(&line, &mut o, 50, None)) > 0.2);
         line.quiet();
         assert_eq!(most(&hear(&line, &mut o, 100, None)[12..]), 0.);
+        assert!(!o.is_wanted(&line));
+    }
+
+    #[test]
+    fn another_rate_keeps_the_pitch_and_the_alarm() {
+        let (line, mut o) = start(32_000);
+        let turns = |o: &mut Output, line: &L, rate: usize| {
+            let mut out = vec![[0; 2]; rate / 10];
+            o.fill(line, &mut out, false);
+            out.windows(2).filter(|w| w[0][0] < 0 && w[1][0] >= 0).count()
+        };
+        line.alarm(Some((Tone::Beeps, 1.)));
+        let before = turns(&mut o, &line, 32_000);
+        assert!(before > 50);
+        o.set_rate(48_000);
+        assert!(turns(&mut o, &line, 48_000).abs_diff(before) < 2, "it begins anew, as high as before");
+        // One that rang out does not come back.
+        line.alarm(None);
+        hear(&line, &mut o, 100, None);
+        o.set_rate(44_100);
+        assert!(!o.is_wanted(&line));
+        line.play(Tone::Knock, 1.);
+        hear(&line, &mut o, 10, None);
+        o.set_rate(48_000);
         assert!(!o.is_wanted(&line));
     }
 

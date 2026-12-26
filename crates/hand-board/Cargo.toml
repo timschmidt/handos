@@ -17,6 +17,7 @@ embedded-io-async = "0.7"
 hand-ui = { path = "../hand-ui" }
 
 [dev-dependencies]
+hand-fs = { path = "../hand-fs" }
 hand-testkit = { path = "../hand-testkit" }
 proptest = { version = "1.11", default-features = false, features = ["std"] }
 

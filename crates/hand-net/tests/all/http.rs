@@ -191,6 +191,16 @@ fn unencrypted_only_nearby() {
     assert_eq!(net.connects.load(Relaxed), 1);
 }
 
+/// It must not look like a server that does not answer.
+#[test]
+fn too_little_memory_is_told_apart() {
+    with(&Net { poor: true, ..Net::new() }, async |c| {
+        let e = get(c, &Get::new("http://127.0.0.1:1/", Keep)).await;
+        assert_eq!(e, Err(Error::Memory));
+        assert!(Error::Memory.passes(), "it is worth another try");
+    });
+}
+
 #[test]
 fn silence() {
     let server = Server::http(|r, out| {

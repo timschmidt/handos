@@ -184,11 +184,11 @@ def radios(c):
     ui.bar(c, "Region…", "Details")
 
 
-@screen("11-setup", "First start. Five steps, all skippable except the radio region, without which LoRa stays off.")
+@screen("11-setup", "First start. Six steps, all skippable except the radio region, without which LoRa stays off.")
 def setup(c):
     c.icon(I.png(I.HAND, 32), 8, 10)
     c.text(48, 14, "Radio region", "head")
-    c.text(48, 34, "Step 3 of 5", "small")
+    c.text(48, 34, "Step 3 of 6", "small")
     c.rect(0, 50, W, 2)
     c.para(8, 62, "LoRa rules differ by country. HandOS will not transmit until you choose.", 224)
     for i, (a, b) in enumerate((("Europe 868", "869.4–869.65 MHz, 10 % duty"), ("North America 915", "902–928 MHz"),

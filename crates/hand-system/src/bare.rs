@@ -194,7 +194,9 @@ impl Device for Bare {
         match f {
             // Only a model with sound can make one.
             Feature::Request(Request::TrySound)
-            | Feature::Pref(Pref::MessageSound | Pref::AlarmSound | Pref::Speech | Pref::SpeechRate) => self.audio,
+            | Feature::Pref(
+                Pref::MessageSound | Pref::AlarmSound | Pref::Speech | Pref::SpeechVolume | Pref::SpeechRate,
+            ) => self.audio,
             Feature::Planned | Feature::Request(_) | Feature::Usb | Feature::Flag(Flag::Saver) => false,
             Feature::Act(a) => matches!(a, Action::Clean | Action::Restart | Action::Install),
             Feature::Pref(p) => !matches!(

@@ -182,8 +182,15 @@ pub struct Shell {
     ask_crash: bool,
     /// So does what a computer wants, and how its sync has ended.
     ask_sync: bool,
+    /// For the screen reader with the next picture: see [`Told::Speak`].
+    speak: Option<(bool, bool)>,
+    /// When it was asked for last.
+    spoke: Option<u64>,
     dirty: bool,
 }
+
+/// The screen reader's key within this time again: letter by letter.
+const TWICE: u64 = 600;
 
 /// Not the lock, and not the page for its code.
 fn is_no_lock(e: &Entry) -> bool {
@@ -224,6 +231,8 @@ impl Shell {
             strings: &EN,
             wake: None,
             ask_usb: false,
+            speak: None,
+            spoke: None,
             ask_crash: false,
             ask_sync: false,
             used: now,
@@ -670,6 +679,12 @@ impl Shell {
             // To an alarm it is one key of many.
             Key::Lock if self.top.id == Id::Alarm => self.lock(sys, now),
             Key::Lock if self.top.id != Id::Lock => return self.lock(sys, now),
+            Key::Speak => {
+                // A locked device says no more than anybody may see.
+                let twice = self.spoke.replace(now).is_some_and(|t| now.saturating_sub(t) < TWICE);
+                self.speak = (sys.pref(Pref::Speech) != 0).then_some((twice, !self.is_locked(sys)));
+                return;
+            }
             Key::PowerMenu => {
                 self.close_all();
                 return self.go(sys, Id::PowerMenu, 0, now);
@@ -1249,6 +1264,9 @@ impl Shell {
         let ctrl = self.keyboard.ctrl() != hand_ui::keys::Sticky::Off;
         self.wake = None;
         Canvas::new(surface).fill(SCREEN, hand_ui::Ink::White);
+        if let Some((letters, secrets)) = self.speak.take() {
+            surface.tell(Told::Speak { letters, secrets });
+        }
         let (sheet, over) = (self.sheet.is_some(), self.over.is_some());
         let (wide, turned) = (self.top.screen.get().is_sideways(), self.is_turned());
         for (layer, covered, turned) in

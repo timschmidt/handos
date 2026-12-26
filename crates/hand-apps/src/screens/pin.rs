@@ -432,7 +432,7 @@ impl LockSetup {
             ui.c.frame(r, 1, Ink::Black);
             for (i, word) in self.made.text.split(' ').enumerate() {
                 let (x, y) = (r.x + 12 + i as i32 % 3 * 70, r.y + 14 + i as i32 / 3 * 22);
-                ui.c.text(x, y, word, &UI_BOLD, Ink::Black);
+                ui.c.secret(x, y, word, &UI_BOLD, Ink::Black);
             }
             top += 68;
         }
@@ -604,10 +604,10 @@ impl Screen for Recovery {
         ui.c.frame(r, 1, Ink::Black);
         for (i, group) in code.split('-').enumerate() {
             let (x, y) = (r.x + 16 + i as i32 % 3 * 68, r.y + 12 + i as i32 / 3 * 22);
-            ui.c.text(x, y, group, &HEAD, Ink::Black);
+            ui.c.secret(x, y, group, &HEAD, Ink::Black);
         }
         ui.c.text(8, r.bottom() + 14, s.recovery_proof, &SMALL, Ink::Black);
-        ui.autofocus().field(Rect::new(8, r.bottom() + 28, 80, 26), &mut self.edit, &mut self.proof, "");
+        ui.autofocus().secret_field(Rect::new(8, r.bottom() + 28, 80, 26), &mut self.edit, &mut self.proof, "");
         let end = code.len().checked_sub(4).and_then(|n| code.get(n..)).unwrap_or("");
         let right = end.eq_ignore_ascii_case(self.proof.trim());
         code.wipe();
@@ -747,7 +747,7 @@ impl Screen for Recover {
                     shown.push(c.to_ascii_uppercase());
                 }
                 let full = shown.len() == 34;
-                ui.c.text(8, y + 44, &shown, &TERM6, Ink::Black);
+                ui.c.quiet_text(8, y + 44, &shown, &TERM6, Ink::Black);
                 shown.wipe();
                 let leave = ui.button(Rect::new(8, 170, 106, 26), s.cancel);
                 let mut next = Button::new(s.next).enter();

@@ -9,7 +9,7 @@ use crate::{
     dog, flash,
     hardware::{MOTOR, Motor},
     input::{self, EVENTS, Event, What},
-    live, memory, net, off, panel,
+    live, memory, music, net, off, panel,
     restart::{self, How},
     rune, sound,
     system::{self, System},
@@ -570,6 +570,7 @@ fn handle(shell: &mut Shell, sys: &mut System, e: Event, since: &mut Option<Inst
 /// Does what the screens have asked the system for, as far as this firmware
 /// can.
 async fn serve(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, rings: &mut bool) {
+    sound::allow(sys);
     if core::mem::replace(&mut sys.rest.audio, sound::works()) != sound::works() {
         shell.notify(sys, Notice::Changed, Instant::now().as_millis());
     }
@@ -621,7 +622,11 @@ async fn switch_off(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, wak
     if let Err(why) = off::can(wake) {
         return refuse(shell, sys, why, Instant::now().as_millis());
     }
+    // A song would play on while the panel draws, and the card would be written
+    // for it until the moment of sleep.
+    sys.music.pause();
     put_away(sys).await;
+    let _nobody_writes = with_timeout(Duration::from_secs(2), card::FILES.lock()).await;
     sound::hush();
     MOTOR.signal(Motor::Off);
     // From here on there is no way back but a restart. Nothing of the owner's
@@ -668,6 +673,7 @@ async fn put_away(sys: &mut System) {
     });
     // Memory outlives a restart, so the keys must not. If the charger is
     // found unsafe a moment from now, the device stays on, and locked.
+    music::keep().await;
     memory::wipe(STACK, |bottom| sys.wipe_secrets(bottom, true));
     memory::LOCKED.iter().for_each(|l| l.signal(()));
     // Erasing needs no keys.

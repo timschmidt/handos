@@ -13,13 +13,15 @@ use embedded_nal_async::{AddrType, Dns, TcpConnect};
 pub struct Net {
     pub at: IpAddr,
     pub connects: AtomicUsize,
+    /// It has no memory for a connection.
+    pub poor: bool,
     /// Names that were looked up.
     pub asked: Mutex<Vec<String>>,
 }
 
 impl Net {
     pub fn new() -> Self {
-        Self { at: Ipv4Addr::LOCALHOST.into(), connects: AtomicUsize::new(0), asked: Mutex::default() }
+        Self { at: Ipv4Addr::LOCALHOST.into(), connects: AtomicUsize::new(0), poor: false, asked: Mutex::default() }
     }
 }
 
@@ -29,6 +31,9 @@ impl TcpConnect for Net {
 
     async fn connect<'a>(&'a self, remote: SocketAddr) -> std::io::Result<Self::Connection<'a>> {
         self.connects.fetch_add(1, Relaxed);
+        if self.poor {
+            return Err(std::io::ErrorKind::OutOfMemory.into());
+        }
         let s = tokio::net::TcpStream::connect(remote).await?;
         s.set_nodelay(true)?;
         Ok(FromTokio::new(s))

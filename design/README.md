@@ -116,6 +116,7 @@ What a key does depends on what has the focus:
 - Holding `⌫` repeats while a text has the focus. Anywhere else it goes Home; the press itself goes back one step first. Once a text is empty, more presses do nothing until the key has rested for 0.8 seconds, so that one too many does not leave the page.
 - In code, `mic` and a letter types a sign. See "Typing code".
 - In the terminal, `mic` is Ctrl, `alt` `mic` is Esc, `sym` still opens the menu, and the strip has Esc, Tab, Ctrl and arrows.
+- **`sym` `space` speaks:** with the screen reader on it says again what has the focus, and pressed twice, letter by letter. It is the only way to hear a password, a code or a key; by itself the reader says "hidden".
 - In number fields, the digit keys type digits without `alt`.
 - Enter in a conversation makes a new line and shift-Enter sends. A setting swaps them. The field grows upwards with the text, up to five lines.
 
@@ -249,7 +250,7 @@ Key presses are silent. Haptics: one short tick for a completed hold, two for a 
 ## Access
 
 - Text size: normal, or large (interface at 8 × 16 Spleen and bold headings, 6 rows of 44 px).
-- The screen reader from Orpheus speaks the focused item and the screen's summary on the audio model.
+- The screen reader from Orpheus speaks the focused item and the screen's summary on the audio model. It has a volume of its own and speaks while the device is silent. A locked device speaks only what its lock screen shows.
 - Nothing is told by blink, position or fill alone; there is always a word or a shape.
 - Sticky `shift`, `alt` and `sym` are the normal behaviour, so nothing needs two keys at once. Hold time is adjustable from 0.3 to 1.5 s.
 - Less movement: no slides, 15 fps, and lists turn by a page when the finger lifts instead of following it.

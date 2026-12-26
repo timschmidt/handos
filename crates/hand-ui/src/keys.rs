@@ -80,6 +80,9 @@ pub enum Key {
     /// Lock and sleep, or wake.
     Lock,
     PowerMenu,
+    /// The screen reader says again what has the focus; twice within a moment,
+    /// letter by letter. The only way to hear something hidden.
+    Speak,
 }
 
 /// A key press on its way to the screen.
@@ -418,6 +421,10 @@ impl Keyboard {
             }
             // Where nothing is typed, the hold must not type first.
             Switch::Dollar if !typing(mode) => self.hold = Some((s, now)),
+            Switch::Space if self.sym_held || self.sym_wait.is_some() => {
+                (self.sym_down, self.sym_wait) = (None, None);
+                out.push(Key::Speak.into());
+            }
             Switch::Letter(_) if self.sym_held || self.sym_wait.is_some() => {
                 (self.sym_down, self.sym_wait) = (None, None);
                 if let Switch::Letter(c) = s {
@@ -601,6 +608,22 @@ mod tests {
         k.switch(L('a'), false, 20, Mode::Text);
         k.switch(Switch::Shift, false, 30, Mode::Text);
         assert_eq!(k.shift(), Sticky::Off);
+    }
+
+    /// It can say a password aloud, so nothing but this may lead to it.
+    #[test]
+    fn sym_and_space_speak_everywhere() {
+        use Mode::{Code, List, Number, Terminal, Text};
+        for mode in [Mode::Keys, List, Text, Code, Number, Terminal] {
+            let (mut k, mut t) = (Keyboard::new(), 0);
+            assert_eq!(tap(&mut k, &mut t, mode, &[Switch::Sym, Switch::Space]), [Key::Speak], "{mode:?}");
+            assert_eq!(tap(&mut k, &mut t, mode, &[Switch::Space]), [Key::Char(' ')], "{mode:?}");
+            k.switch(Switch::Sym, true, 5000, mode);
+            assert_eq!(k.switch(Switch::Space, true, 5010, mode).into_iter().next().unwrap().key, Key::Speak);
+            k.switch(Switch::Space, false, 5020, mode);
+            assert_eq!(k.switch(Switch::Sym, false, 5030, mode), Presses::default());
+            assert_eq!(k.due(), None);
+        }
     }
 
     #[test]

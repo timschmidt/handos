@@ -153,6 +153,7 @@ impl Screen for Pair {
                 // For the eyes only: whoever hears it could pair as well.
                 ui.c.quiet_text(113 - NUM56.width(a), 116, a, &NUM56, Ink::Black);
                 ui.c.quiet_text(127, 116, b, &NUM56, Ink::Black);
+                ui.c.tell_hidden(Rect::new(20, 116, 200, 40), &code, true);
                 ui.c.paragraph(8, 200, 224, 13, s.pair_note, &SMALL, Ink::Black);
             }
             Pairing::Trying => _ = ui.c.text(8, 34, s.pair_trying, &UI, Ink::Black),

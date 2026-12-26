@@ -116,7 +116,10 @@ impl Screen for Vault {
                 if code.digits.is_empty() {
                     c.text_right(232, y + 13, s.not_a_code, &SMALL, Ink::Black);
                 }
-                c.text_right(232, y + 7, &code.digits, &NUM26, Ink::Black);
+                let x = 232 - NUM26.width(&code.digits);
+                c.quiet_text(x, y + 7, &code.digits, &NUM26, Ink::Black);
+                // Level with the second line, and so said last.
+                c.tell_hidden(Rect::new(x, y + 24, 232 - x, 9), &code.digits, false);
                 draw_progress(c, Rect::new(140, y + 36, 92, 6), code.left.into(), code.period.into());
                 c.dots(8, y + 52, 224, Ink::Black);
                 if on {
@@ -203,12 +206,18 @@ impl Screen for Secret {
         };
         ui.title_back(&e.title);
         let mut y = CONTENT.y + 6;
-        let row = |ui: &mut Ui<'_>, y: &mut i32, label: &str, value: &str| {
+        // `value` is seen, `secret` only told to a screen reader.
+        let row = |ui: &mut Ui<'_>, y: &mut i32, label: &str, value: &str, secret: Option<&str>| {
             if value.is_empty() {
                 return false;
             }
             ui.c.text(8, *y + 9, label, &SMALL_BOLD, Ink::Black);
-            ui.c.text_fit(74, *y + 9, 158, value, &UI, Ink::Black);
+            if let Some(secret) = secret {
+                ui.c.quiet_fit(74, *y + 9, 158, value, &UI, Ink::Black);
+                ui.c.tell_hidden(Rect::new(74, *y + 9, 158, 9), secret, true);
+            } else {
+                ui.c.text_fit(74, *y + 9, 158, value, &UI, Ink::Black);
+            }
             ui.c.dots(8, *y + 27, 224, Ink::Black);
             *y += 28;
             // A tap copies it: the shortest way into another app.
@@ -216,46 +225,50 @@ impl Screen for Secret {
         };
         let mut nav = Nav::Stay;
         let labels = &s.secret_fields;
-        if e.kind != SecretKind::Key && row(ui, &mut y, labels[Piece::User as usize], &e.sub) {
+        if e.kind != SecretKind::Key && row(ui, &mut y, labels[Piece::User as usize], &e.sub, None) {
             copy_part(cx, self.id, Piece::User);
         }
         let mut password = part(cx, self.id, Piece::Password);
         let secret = !password.is_empty();
         if secret {
             let dots = if self.shown { password.as_str() } else { "••••••••" };
-            if row(ui, &mut y, labels[Piece::Password as usize], dots) {
+            if row(ui, &mut y, labels[Piece::Password as usize], dots, Some(&password)) {
                 copy_part(cx, self.id, Piece::Password);
             }
         }
         password.wipe();
         if let Some(code) = cx.sys.code(self.id) {
             ui.wake_at(ui.now + 1000);
-            if row(ui, &mut y, labels[Piece::Otp as usize], &code.digits) {
+            if row(ui, &mut y, labels[Piece::Otp as usize], &code.digits, Some(&code.digits)) {
                 copy_code(cx, self.id);
             }
             draw_progress(&mut ui.c, Rect::new(150, y - 20, 82, 6), code.left.into(), code.period.into());
         }
         let mut bad = part(cx, self.id, Piece::Otp);
-        if !bad.is_empty() && row(ui, &mut y, labels[Piece::Otp as usize], s.not_a_code) {
+        if !bad.is_empty() && row(ui, &mut y, labels[Piece::Otp as usize], s.not_a_code, None) {
             nav = Nav::Go(Id::SecretEdit, self.id);
         }
         bad.wipe();
         let address = part(cx, self.id, Piece::Address);
-        if row(ui, &mut y, labels[Piece::Address as usize], &address) {
+        if row(ui, &mut y, labels[Piece::Address as usize], &address, None) {
             cx.copy(&address);
         }
         let key = part(cx, self.id, Piece::PublicKey);
         if !key.is_empty() {
             ui.c.text(8, y + 9, s.for_server, &SMALL_BOLD, Ink::Black);
             for (i, line) in TERM6.lines(&key, 224).take(6).enumerate() {
-                ui.c.text(8, y + 26 + 13 * i as i32, line, &TERM6, Ink::Black);
+                ui.c.quiet_text(8, y + 26 + 13 * i as i32, line, &TERM6, Ink::Black);
             }
+            ui.c.tell_hidden(Rect::new(8, y + 26, 224, 74), &key, true);
             y += 110;
         }
         let mut notes = part(cx, self.id, Piece::Notes);
         if !notes.is_empty() {
             let area = Rect::new(8, y + 9, 224, BAR_TOP - y - 12);
-            ui.clipped(area, |ui| ui.c.paragraph(8, y + 9, 224, 16, &notes, &UI, Ink::Black));
+            for (i, line) in UI.lines(&notes, 224).enumerate() {
+                ui.clipped(area, |ui| ui.c.quiet_text(8, y + 9 + 16 * i as i32, line, &UI, Ink::Black));
+            }
+            ui.c.tell_hidden(area, &notes, true);
         }
         notes.wipe();
 
@@ -423,7 +436,7 @@ impl Screen for SecretEdit {
                 Piece::Otp => _ = ui.secret_field(Rect::new(74, y, 158, 26), e, buf, s.otp_hint),
                 Piece::Notes => {
                     let look = hand_ui::Page { font: &UI, title: &UI, lead: 15, ruled: true };
-                    ui.page(Rect::new(66, y, 174, BAR_TOP - y - 4), e, buf, &look);
+                    ui.secret_page(Rect::new(66, y, 174, BAR_TOP - y - 4), e, buf, &look);
                 }
                 _ => _ = ui.field(Rect::new(74, y, 158, 26), e, buf, ""),
             }
@@ -516,8 +529,9 @@ impl Screen for Generate {
             let (x, w) = (at.x + 12, at.w - 24);
             ui.c.frame(Rect::new(x, at.y, w, 46), 1, Ink::Black);
             for (i, line) in TERM6.lines(&made, w - 12).take(3).enumerate() {
-                ui.c.text(x + 6, at.y + 5 + 13 * i as i32, line, &TERM6, Ink::Black);
+                ui.c.quiet_text(x + 6, at.y + 5 + 13 * i as i32, line, &TERM6, Ink::Black);
             }
+            ui.c.tell_hidden(Rect::new(x + 6, at.y + 5, w - 12, 36), &made, true);
             let row = |i: i32| Rect::new(at.x + 3, at.y + 52 + 26 * i, at.w - 6, 26);
             if ui.row(row(0), &Row::new(s.words_word).toggle(r.words)).clicked {
                 r.words = !r.words;

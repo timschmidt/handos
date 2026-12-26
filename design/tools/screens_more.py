@@ -16,7 +16,7 @@ SET = "Settings pages"
 def setup_name(c):
     c.icon(I.png(I.HAND, 32), 8, 10)
     c.text(48, 14, "Name on the mesh", "head")
-    c.text(48, 34, "Step 4 of 5", "small")
+    c.text(48, 34, "Step 4 of 6", "small")
     c.rect(0, 50, W, 2)
     c.para(8, 62, "Others see this name beside your messages. It is sent in the open, so a nickname will do.", 224)
     ui.field(c, 8, 116, 224, "Heron", True, 26)
@@ -119,7 +119,8 @@ def set_display(c):
 @screen("85-sound", "Sound and haptics. Keys are always silent.", SET)
 def set_sound(c):
     page(c, "Sound", [("Volume", None, .6), ("Silent", "Alarms still sound", False), ("Vibrate", "Holds, messages, alarms", True), ("Message sound", None, "Drop"),
-                                ("Alarm sound", None, "Bell"), ("Recordings", "FLAC 16 kHz, about 70 MB an hour", "Speech")], "Try")
+                                ("Alarm sound", None, "Bell"), ("Recordings", "FLAC 16 kHz, about 70 MB an hour", "Speech"),
+                                ("Model", "Only the audio model has sound", "Audio")], "Try")
 
 
 @screen("86-keys", "Keys and touch. For slow or heavy fingers, the two times come first.", SET)
@@ -209,7 +210,7 @@ def set_language(c):
 @screen("91-access", "Access. Each switch works alone.", SET)
 def set_access(c):
     page(c, "Access", [("Large text", "Six rows instead of eight", False), ("Less movement", "No slides, whole pages, 15 fps", False), ("Speak the screen", "The focused item, then the rest", False),
-                       ("Speech rate", None, .4), ("Hold time", None, "0.5 s")])
+                       ("Speech volume", "Also while silent", .5), ("Speech rate", None, .4), ("Hold time", None, "0.5 s")])
 
 
 @screen("92-updates", "Updates. Signed, over Wi-Fi or USB. The old version stays until the new one has started once.", SET)

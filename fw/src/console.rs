@@ -64,13 +64,15 @@ async fn again(how: How) {
 /// something moves (8 at the start, 0: in long refreshes, as it was), `buzz`
 /// tries the motor once, `probe` lists the chips. `sound` tells what the sound
 /// output counted since the last `sound`, `sound tone HERTZ MS PERCENT` plays a
-/// sine of so much of full scale, `sound off` ends all that sounds.
+/// sine of so much of full scale, `sound erase` one of 10 % while a spare sector
+/// is erased, `sound off` ends all that sounds.
 /// `stride N [STAY]` drives moving pictures with N = 4, 8, 12, 16 or 20 pulses
 /// at once, each picture for STAY refreshes; `stride 0` in short refreshes
 /// only, `stride` alone as after the start. `shake [N]` evens out white without a
 /// flash, `clean` does it with the factory's waveform, `even` with all black
 /// after that.
-/// `card [SECTORS]` looks at the card and reads so much; `scan [N]` looks for
+/// `card [SECTORS]` looks at the card and reads so much, `card try` writes a
+/// file of 256 KB, compares and removes it; `scan [N]` looks for
 /// networks, `bluetooth` starts its controller, `ssh A.B.C.D` tries a host,
 /// `join NAME|PASSWORD` joins one, `leave` leaves and forgets it, `radio off`
 /// ends all that.
@@ -165,9 +167,12 @@ pub async fn run(mut rx: UsbSerialJtagRx<'static, Blocking>) {
                 }
                 println!("hand_shot_end");
             }
-            "sound" => sound::command(words),
+            "sound" => sound::command(words).await,
             "buzz" => hardware::ASK.send(hardware::Ask::Buzz).await,
-            "card" => card::LOOK.signal(number(words.next())),
+            "card" => match words.next() {
+                Some("try") => card::TRY.signal(()),
+                n => card::LOOK.signal(number(n)),
+            },
             "scan" => net::ASK.send(net::Ask::Scan(number(words.next()).max(1))).await,
             "bluetooth" => net::ASK.send(net::Ask::Bluetooth).await,
             "ssh" => match words.next().and_then(|a| a.parse().ok()) {

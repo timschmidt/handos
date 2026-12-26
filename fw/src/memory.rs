@@ -132,9 +132,10 @@ pub fn far_away(work: impl Future<Output = ()> + 'static) -> Pin<&'static mut dy
     Pin::static_mut(place(|| work))
 }
 
-/// The task for one of those: network, its time, card, fetching and speech. One
-/// place too few shows itself only on the device, so there is one to spare.
-#[embassy_executor::task(pool_size = 6)]
+/// The task for one of those: network, its time, card, fetching, speech, and two
+/// for music. One place too few shows itself only on the device, so there is one
+/// to spare.
+#[embassy_executor::task(pool_size = 8)]
 pub async fn far(work: Pin<&'static mut dyn Future<Output = ()>>) {
     work.await;
 }
@@ -296,7 +297,7 @@ impl Painted {
         (self.size - unused).max(self.before)
     }
 }
-static STACKS: Mutex<Cs, Cell<[Option<Painted>; 8]>> = Mutex::new(Cell::new([None; 8]));
+static STACKS: Mutex<Cs, Cell<[Option<Painted>; 10]>> = Mutex::new(Cell::new([None; 10]));
 
 fn note(p: Painted) {
     STACKS.lock(|s| {

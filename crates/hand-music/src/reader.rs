@@ -201,6 +201,13 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         self.deck.card_wake.wait().await;
     }
 
+    /// Something plays, or tries to: call [`step`](Self::step) ten times a
+    /// second. Without, only when [`wanted`](Self::wanted) says so.
+    #[must_use]
+    pub fn plays(&self) -> bool {
+        self.deck.sound.is_open()
+    }
+
     /// One piece of work. `now_ms` may wrap around.
     pub async fn step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, now_ms: u32) -> Did {
         let passed = self.ms.map_or(0, |ms| now_ms.wrapping_sub(ms).min(10_000));

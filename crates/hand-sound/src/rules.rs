@@ -20,6 +20,8 @@ pub enum Kind {
 pub struct Rules {
     /// 0 to 100.
     pub volume: u8,
+    /// The same for the screen reader alone.
+    pub speech: u8,
     pub silent: bool,
     pub night: bool,
 }
@@ -27,6 +29,8 @@ pub struct Rules {
 /// An alarm is never set lower than this volume: whoever turns the music down
 /// in the evening wants to wake up.
 pub const ALARM_LEAST: u8 = 50;
+/// Whoever turned the screen reader down to nothing could not find the way back.
+pub const SPEECH_LEAST: u8 = 10;
 /// A message at night, against one by day: a quarter, 12 dB less.
 const NIGHT: f32 = 0.25;
 
@@ -36,9 +40,11 @@ impl Rules {
     pub fn gain(&self, kind: Kind) -> Option<f32> {
         let level = match kind {
             Kind::Alarm => return Some(volume(self.volume.max(ALARM_LEAST))),
+            // It is what its owner sees with, so nothing else makes it quiet.
+            Kind::Speech => return Some(volume(self.speech.max(SPEECH_LEAST))),
             _ if self.silent || self.volume == 0 => return None,
             Kind::Message if self.night => NIGHT,
-            Kind::Message | Kind::App | Kind::Speech => 1.,
+            Kind::Message | Kind::App => 1.,
         };
         Some(level * volume(self.volume))
     }
@@ -48,17 +54,22 @@ impl Rules {
 mod tests {
     use super::*;
 
-    const DAY: Rules = Rules { volume: 60, silent: false, night: false };
+    const DAY: Rules = Rules { volume: 60, speech: 40, silent: false, night: false };
 
     fn db(x: Option<f32>) -> f32 {
         20. * x.unwrap().log10()
     }
 
     #[test]
-    fn silent_leaves_only_alarms() {
-        let silent = Rules { silent: true, ..DAY };
+    fn silent_leaves_only_alarms_and_the_screen_reader() {
+        let silent = Rules { silent: true, night: true, ..DAY };
         assert_eq!(silent.gain(Kind::Alarm), DAY.gain(Kind::Alarm));
-        for kind in [Kind::Message, Kind::App, Kind::Speech] {
+        for volume in [0, 60, 100] {
+            assert_eq!(Rules { volume, ..silent }.gain(Kind::Speech), DAY.gain(Kind::Speech));
+        }
+        assert!(Rules { speech: 0, ..silent }.gain(Kind::Speech).is_some_and(|g| g > 0.));
+        assert!(Rules { speech: 41, ..DAY }.gain(Kind::Speech) > DAY.gain(Kind::Speech));
+        for kind in [Kind::Message, Kind::App] {
             assert!(DAY.gain(kind).is_some(), "{kind:?}");
             assert_eq!(silent.gain(kind), None, "{kind:?}");
             assert_eq!(Rules { volume: 0, ..DAY }.gain(kind), None, "{kind:?}");

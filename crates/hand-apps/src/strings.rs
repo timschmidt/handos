@@ -84,6 +84,11 @@ strings! {
 
     // Lock screen
     unlock: &'static str = "Press space to unlock",
+
+    // Said by the screen reader
+    hidden: &'static str = "hidden",
+    space_word: &'static str = "space",
+    capital: &'static str = "capital",
     new_message: &'static str = "new message",
     new_messages: &'static str = "new messages",
     within: &'static str = "in",
@@ -303,12 +308,13 @@ strings! {
     back: &'static str = "Back",
     next: &'static str = "Next",
     skip: &'static str = "Skip",
-    step: [&'static str; 2] = ["Step", "of 5"],
-    setup: [(&'static str, &'static str); 5] = [
+    step: [&'static str; 2] = ["Step", "of 6"],
+    setup: [(&'static str, &'static str); 6] = [
         ("Clock and units", "How times, distances and temperatures are written. Settings has each of them on its own."),
         ("Time zone", "GPS and the network set the clock. The zone turns it into your time; summer time comes by itself."),
         ("Radio region", "LoRa rules differ by country. HandOS will not transmit until you choose."),
         ("Name on the mesh", "Others see this name beside your messages. It is sent in the open, so a nickname will do."),
+        ("Model", "The two models share pins, and HandOS cannot tell them apart. It stays silent until it knows."),
         ("PIN", "It opens the device, the vault and private notes. Four to eight digits. Nobody can look it up for you."),
     ],
     setup_units: [(&'static str, &'static str); 4] = [
@@ -316,6 +322,11 @@ strings! {
         ("24 hours, miles, °C", "Week starts on Monday"),
         ("12 hours, miles, °F", "Week starts on Sunday"),
         ("12 hours, km, °C", "Week starts on Sunday"),
+    ],
+    setup_models: [(&'static str, &'static str); 3] = [
+        ("Audio", "A socket for headphones, no SIM card"),
+        ("4G", "A place for a SIM card"),
+        ("I am not sure", "Settings asks again under Sound"),
     ],
     setup_regions: [(&'static str, &'static str); 4] = [
         ("Europe 868", "869.4–869.65 MHz, 10 % duty"),
@@ -419,13 +430,14 @@ strings! {
         item("", "", &[]),
     ],
     sound_title: &'static str = "Sound",
-    sound: [Item; 6] = [
+    sound: [Item; 7] = [
         item("Volume", "", &[]),
         item("Silent", "Alarms still sound", &[]),
         item("Vibrate", "Holds, messages, alarms", &[]),
         item("Message sound", "", &["Drop", "Knock", "Chirp", "None"]),
         item("Alarm sound", "", &["Bell", "Birds", "Beeps"]),
         item("Recordings", "", &["Smallest", "Speech", "Music", "Plain"]),
+        item("Model", "Only the audio model has sound", &["Not known", "Audio", "4G"]),
     ],
     // The size of an hour, one microphone, for each choice of "Recordings".
     record_sizes: [&'static str; 4] = [
@@ -518,10 +530,11 @@ strings! {
         item("Decimal sign", "", &["1.5", "1,5"]),
         item("Radio region", "Sets the LoRa rules", &["Europe 868", "N. America 915", "Australia 915", "Receive only"]),
     ],
-    access: [Item; 5] = [
+    access: [Item; 6] = [
         item("Large text", "Six rows instead of eight", &[]),
         item("Less movement", "No slides, whole pages, 15 fps", &[]),
         item("Speak the screen", "The focused item, then the rest", &[]),
+        item("Speech volume", "Also while silent", &[]),
         item("Speech rate", "", &[]),
         item("Hold time", "", &["0.3 s", "0.5 s", "0.8 s", "1.2 s"]),
     ],
@@ -729,7 +742,7 @@ strings! {
     no_network: &'static str = "Waits for a network",
     // What can be wrong with something on the network. hand-system knows
     // which is which.
-    net_troubles: [&'static str; 14] = [
+    net_troubles: [&'static str; 15] = [
         "Not an address",
         "Server not found",
         "No answer",
@@ -744,6 +757,7 @@ strings! {
         "The card failed",
         "Damaged on the way",
         "Not a map",
+        "Too little memory now",
     ],
     card_free: [&'static str; 2] = ["card:", "free"],
     offline_ok: &'static str = "Offline copies allowed",

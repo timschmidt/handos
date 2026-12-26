@@ -17,7 +17,12 @@
 //! * news at the edge: once, before all else.
 //!
 //! What changes by itself elsewhere stays unsaid. So does whatever is drawn
-//! with [`quiet_text`](hand_ui::Canvas::quiet_text): passwords, and the clock.
+//! with [`quiet_text`](hand_ui::Canvas::quiet_text), such as the clock.
+//!
+//! Of a password, a code or a key it says that it is hidden, and does not even
+//! keep it. Only [`Key::Speak`](hand_ui::Key::Speak) says it, once: `sym` and
+//! the space bar. It says again what has the focus. Where something hidden is
+//! out of its reach, as on the page with the recovery code, it says that.
 
 use crate::strings::Strings;
 use hand_ui::tokens::layout;
@@ -38,7 +43,17 @@ const PATIENCE_MS: u64 = 600;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum What {
-    Text { from: u16, to: u16, goes_on: bool },
+    Text {
+        from: u16,
+        to: u16,
+        goes_on: bool,
+    },
+    /// Without a text, unless somebody asked for it.
+    Hidden {
+        from: u16,
+        to: u16,
+        apart: bool,
+    },
     Switch(bool),
     Level(u8),
 }
@@ -67,6 +82,8 @@ struct Scene {
     count: usize,
     layers: [Layer; LAYERS],
     depth: usize,
+    /// The owner asked: letter by letter, and with what is hidden.
+    asked: Option<(bool, bool)>,
 }
 
 /// A text without anything that can be said.
@@ -78,13 +95,40 @@ impl Scene {
     const fn new() -> Self {
         const NONE: Piece = Piece { layer: 0, at: Rect::new(0, 0, 0, 0), what: What::Switch(false) };
         const EMPTY: Layer = Layer { opened: None, focus: None, typing: false };
-        Self { text: [0; TEXT], len: 0, pieces: [NONE; PIECES], count: 0, layers: [EMPTY; LAYERS], depth: 0 }
+        Self {
+            text: [0; TEXT],
+            len: 0,
+            pieces: [NONE; PIECES],
+            count: 0,
+            layers: [EMPTY; LAYERS],
+            depth: 0,
+            asked: None,
+        }
     }
 
     /// Nothing of the old text stays in memory.
     fn clear(&mut self) {
         self.text[..self.len].fill(0);
         (self.len, self.count, self.depth) = (0, 0, 0);
+    }
+
+    /// Neither does what is hidden, once it was said.
+    fn clear_hidden(&mut self) {
+        for p in &mut self.pieces[..self.count] {
+            if let What::Hidden { from, to, .. } = &mut p.what {
+                self.text[usize::from(*from)..usize::from(*to)].fill(0);
+                *to = *from;
+            }
+        }
+    }
+
+    /// Keeps a text, as far as there is room.
+    fn keep(&mut self, text: &str) -> (u16, u16) {
+        let from = self.len;
+        let fits = &text[..text.floor_char_boundary(TEXT - from)];
+        self.len += fits.len();
+        self.text[from..self.len].copy_from_slice(fits.as_bytes());
+        (from as u16, self.len as u16)
     }
 
     fn open(&mut self, opened: Option<u64>) {
@@ -111,20 +155,24 @@ impl Scene {
             Told::Field(at) => top.into_iter().for_each(|l| (l.focus, l.typing) = (Some(at), true)),
             Told::Switch { at, on } => self.add(at, What::Switch(on)),
             Told::Level { at, percent } => self.add(at, What::Level(percent)),
-            Told::Text { at, text, goes_on } => {
-                let from = self.len;
-                let fits = &text[..text.floor_char_boundary(TEXT - from)];
-                if self.count < PIECES && !is_mute(fits) {
-                    self.len += fits.len();
-                    self.text[from..self.len].copy_from_slice(fits.as_bytes());
-                    self.add(at, What::Text { from: from as u16, to: self.len as u16, goes_on });
+            Told::Speak { letters, secrets } => self.asked = Some((letters, secrets)),
+            _ if self.count >= PIECES => {}
+            Told::Hidden { at, text, apart } => {
+                let (from, to) = self.keep(if self.asked.is_some_and(|a| a.1) { text } else { "" });
+                self.add(at, What::Hidden { from, to, apart });
+            }
+            Told::Text { at, text, goes_on } if !is_mute(text) => {
+                let (from, to) = self.keep(text);
+                if from < to {
+                    self.add(at, What::Text { from, to, goes_on });
                 }
             }
+            Told::Text { .. } => {}
         }
     }
 
     fn text(&self, p: &Piece) -> &str {
-        let What::Text { from, to, .. } = p.what else { return "" };
+        let (What::Text { from, to, .. } | What::Hidden { from, to, .. }) = p.what else { return "" };
         self.text.get(from.into()..to.into()).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("")
     }
 
@@ -183,9 +231,16 @@ impl Scene {
     fn is_same(&self, a: &Piece, other: &Self, b: &Piece) -> bool {
         match (a.what, b.what) {
             (What::Text { .. }, What::Text { .. }) => self.text(a) == other.text(b),
+            // Codes change by themselves, and a letter more is no news either.
+            (What::Hidden { .. }, What::Hidden { .. }) => true,
             (a, b) => a == b,
         }
     }
+}
+
+/// Said as a word, it can be understood: a password can not.
+fn is_word(text: &str) -> bool {
+    text.chars().all(|c| c.is_ascii_lowercase() || c == ' ')
 }
 
 /// What will be said.
@@ -217,11 +272,40 @@ impl Words {
     fn piece(&mut self, scene: &Scene, p: &Piece, words: &Strings) {
         match p.what {
             What::Text { goes_on, .. } => self.add(scene.text(p), goes_on),
+            // Six words of a phrase are one secret.
+            What::Hidden { .. } if self.str().ends_with(words.hidden) => {}
+            What::Hidden { .. } => self.add(words.hidden, false),
             What::Switch(on) => self.add(if on { words.on } else { words.off }, false),
             What::Level(percent) => {
                 let mut s = hand_ui::Str::<8>::new();
                 _ = core::fmt::write(&mut s, format_args!("{percent} %"));
                 self.add(&s, false);
+            }
+        }
+    }
+
+    /// On request: letter by letter if somebody wants that, or nobody could
+    /// understand it otherwise.
+    fn slowly(&mut self, scene: &Scene, p: &Piece, letters: bool, words: &Strings) {
+        let text = scene.text(p);
+        let spells = match p.what {
+            What::Text { .. } => letters,
+            What::Hidden { .. } if text.is_empty() => return self.piece(scene, p, words),
+            What::Hidden { .. } => letters || !is_word(text),
+            _ => return self.piece(scene, p, words),
+        };
+        if !spells {
+            return self.add(text, matches!(p.what, What::Text { goes_on: true, .. }));
+        }
+        for c in text.chars() {
+            let mut one = [0; 4];
+            match c {
+                ' ' => self.add(words.space_word, false),
+                c if c.is_uppercase() => {
+                    self.add(words.capital, false);
+                    self.add(c.encode_utf8(&mut one), true);
+                }
+                c => self.add(c.encode_utf8(&mut one), false),
             }
         }
     }
@@ -312,9 +396,16 @@ impl Narrator {
         self.said.clear();
         self.words.clear();
         self.waits = None;
+        (self.now.asked, self.said.asked) = (None, None);
     }
 
-    /// What is to be said now, in place of all that is still being said.
+    /// What it gave out has been passed on: it may have been a secret.
+    pub fn wipe(&mut self) {
+        self.words.clear();
+    }
+
+    /// What is to be said now, in place of all that is still being said. Then
+    /// [`wipe`](Self::wipe) it.
     pub fn say(&mut self, now: u64, words: &Strings) -> Option<&str> {
         if self.due().is_none_or(|t| now < t) {
             return None;
@@ -322,7 +413,11 @@ impl Narrator {
         self.waits = None;
         self.words.clear();
         self.news(words);
-        self.screen(words);
+        match self.now.asked.take() {
+            Some((letters, _)) => self.again(letters, words),
+            None => self.screen(words),
+        }
+        self.now.clear_hidden();
         core::mem::swap(&mut self.now, &mut self.said);
         Some(self.words.str()).filter(|s| !s.is_empty())
     }
@@ -334,6 +429,38 @@ impl Narrator {
         let mut places = [0; PIECES];
         for i in new.read(&mut places, |_, p| is_news(new, p) && !known(p)) {
             self.words.piece(new, &new.pieces[usize::from(*i)], words);
+        }
+    }
+
+    /// What the owner asked for.
+    fn again(&mut self, letters: bool, words: &Strings) {
+        let new = &self.now;
+        let Some((layer, top)) = new.top() else { return };
+        let is_hidden = |p: &Piece| p.layer == layer && matches!(p.what, What::Hidden { .. });
+        let is_apart = |p: &Piece| p.layer == layer && matches!(p.what, What::Hidden { apart: true, .. });
+        let mut places = [0; PIECES];
+        let focused = top.focus.map_or(&[][..], |at| new.focused(layer, at, &mut places));
+        let mut others = [0; PIECES];
+        let chosen = if focused.iter().any(|i| is_hidden(&new.pieces[usize::from(*i)])) {
+            focused
+        } else if new.all().iter().any(is_apart) {
+            // With their names, which stand to the left.
+            let names = |p: &Piece, q: &Piece| {
+                is_apart(q) && p.at.x < q.at.x && (p.at.centre().y - q.at.centre().y).abs() <= LEVEL
+            };
+            let is_name = |p: &Piece| {
+                p.layer == layer && matches!(p.what, What::Text { .. }) && new.all().iter().any(|q| names(p, q))
+            };
+            new.read(&mut others, |_, p| is_apart(p) || is_name(p))
+        } else if focused.is_empty() {
+            new.read(&mut others, |_, p| p.layer == layer)
+        } else {
+            focused
+        };
+        for p in chosen.iter().map(|i| &new.pieces[usize::from(*i)]) {
+            // The name of something hidden is not what is asked for.
+            let name = !is_hidden(p) && chosen.iter().any(|i| is_hidden(&new.pieces[usize::from(*i)]));
+            self.words.slowly(new, p, letters && !name, words);
         }
     }
 

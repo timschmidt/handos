@@ -41,13 +41,24 @@ pub enum Pref {
     EarlyVersions,
     /// Books are looked for on the whole card, not only in its folder.
     BooksAnywhere,
+    /// How loud the screen reader is. The volume of all else, and Silent, do
+    /// not matter to it: it is what its owner sees with.
+    SpeechVolume,
+    /// Which T-Deck Pro this is, as its owner says: nobody else can tell. 0 is
+    /// unknown, see [`MODEL_AUDIO`].
+    Model,
 }
+
+/// The one with a converter for sound. The other has a modem at the same pins,
+/// which must not be driven then.
+pub const MODEL_AUDIO: i32 = 1;
+pub const MODEL_4G: i32 = 2;
 
 impl Pref {
     pub const COUNT: usize = Self::ALL.len();
     /// In their order. A new one goes to the end: the numbers are kept in
     /// flash.
-    pub const ALL: [Self; 28] = {
+    pub const ALL: [Self; 30] = {
         use Pref::*;
         [
             LightTime,
@@ -78,6 +89,8 @@ impl Pref {
             LookForUpdates,
             EarlyVersions,
             BooksAnywhere,
+            SpeechVolume,
+            Model,
         ]
     };
 
@@ -102,6 +115,7 @@ impl Pref {
             i += 1;
         }
         all[Self::SpeechRate as usize] = 40;
+        all[Self::SpeechVolume as usize] = 50;
         all
     };
 }

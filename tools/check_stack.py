@@ -33,6 +33,8 @@ THREADS = (
     ("main", 24, 8, TASK + r"(__main|dog|apps|flash|console|stamp|live::__(gps|minutes))"),
     ("network", 96, 24, TASK + r"net|handos::(net::run|card::desk)\b|hand_system::fetch::run\b"),
     ("sound", 24, 10, r"handos::sound::speak\b|<hand_sound::voice::Voice>"),
+    ("music", 28, 8, r"handos::music::read\b|<hand_music::reader::Reader<"),
+    ("decoder", 10, 5, r"<hand_music::engine::Engine<"),
     ("interface", 36, 18, TASK + r"ui"),
 )
 # So much of a stack one path may take, for the rest is not seen.

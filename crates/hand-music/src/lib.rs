@@ -81,7 +81,7 @@
 //! there already is used, but none is made and no place is kept.
 //!
 //! **The converter's task.** `hand_board::audio::START` when
-//! [`Speaker::has_sound`], `STOP` after some seconds of [`Out::Silence`].
+//! [`Speaker::has_sound`] (wait for [`Speaker::ready`]), `STOP` after some seconds of [`Out::Silence`].
 //! At [`Out::Rate`] play out, stop, set the clocks, go on.
 //!
 //! **Its buffer.** While the flash erases a sector (46 ms, measured on one
@@ -197,6 +197,12 @@ impl<'d, M: RawMutex> Deck<'d, M> {
     /// files are refused.
     pub fn engine(&'d self, arena: &'d mut [u8], bench: &'d mut Bench) -> Engine<'d, M> {
         Engine::new(self, arena, bench)
+    }
+
+    /// How often sound ran out in the middle of a song.
+    #[must_use]
+    pub fn starved(&self) -> u32 {
+        self.sound.starved()
     }
 
     /// There must be only one.

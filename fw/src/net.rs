@@ -574,18 +574,65 @@ const TLS_HEAP: usize = 28 * 1024;
 /// Opens connections only while there is memory for them.
 struct Careful(TcpClient<'static, 1, 2048, 8192>);
 
-impl embedded_nal_async::TcpConnect for Careful {
-    type Error = embassy_net::tcp::Error;
-    type Connection<'a> = embassy_net::tcp::client::TcpConnection<'a, 1, 2048, 8192>;
+/// So that "too little memory" does not look like a fault of the network.
+#[derive(Debug)]
+enum Fault {
+    Memory,
+    Net(embassy_net::tcp::Error),
+}
 
-    async fn connect<'a>(&'a self, to: core::net::SocketAddr) -> Result<Self::Connection<'a>, Self::Error> {
-        let free = esp_alloc::HEAP.free();
-        println!("hand_net connects, heap free={free}");
-        if free < TLS_HEAP {
-            println!("hand_error too little memory for a connection");
-            return Err(embassy_net::tcp::Error::ConnectionReset);
+impl core::fmt::Display for Fault {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl core::error::Error for Fault {}
+
+impl embedded_io_async::Error for Fault {
+    fn kind(&self) -> embedded_io_async::ErrorKind {
+        match self {
+            Self::Memory => embedded_io_async::ErrorKind::OutOfMemory,
+            Self::Net(e) => e.kind(),
         }
-        self.0.connect(to).await
+    }
+}
+
+struct Connection<'a>(embassy_net::tcp::client::TcpConnection<'a, 1, 2048, 8192>);
+
+impl embedded_io_async::ErrorType for Connection<'_> {
+    type Error = Fault;
+}
+
+impl embedded_io_async::Read for Connection<'_> {
+    async fn read(&mut self, buf: &mut [u8]) -> Result<usize, Fault> {
+        self.0.read(buf).await.map_err(Fault::Net)
+    }
+}
+
+impl embedded_io_async::Write for Connection<'_> {
+    async fn write(&mut self, buf: &[u8]) -> Result<usize, Fault> {
+        self.0.write(buf).await.map_err(Fault::Net)
+    }
+
+    async fn flush(&mut self) -> Result<(), Fault> {
+        self.0.flush().await.map_err(Fault::Net)
+    }
+}
+
+impl embedded_nal_async::TcpConnect for Careful {
+    type Error = Fault;
+    type Connection<'a> = Connection<'a>;
+
+    async fn connect<'a>(&'a self, to: core::net::SocketAddr) -> Result<Connection<'a>, Fault> {
+        // A tone or a sentence ends for it; music and alarms do not.
+        let enough = crate::sound::make_room(TLS_HEAP).await;
+        println!("hand_net connects, heap free={}", esp_alloc::HEAP.free());
+        if !enough {
+            println!("hand_error too little memory for a connection");
+            return Err(Fault::Memory);
+        }
+        self.0.connect(to).await.map(Connection).map_err(Fault::Net)
     }
 }
 

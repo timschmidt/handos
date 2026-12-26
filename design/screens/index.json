@@ -72,7 +72,7 @@
  {
   "id": "11-setup",
   "group": "System",
-  "note": "First start. Five steps, all skippable except the radio region, without which LoRa stays off.",
+  "note": "First start. Six steps, all skippable except the radio region, without which LoRa stays off.",
   "black": 0.089,
   "grey": false
  },
@@ -871,7 +871,7 @@
   "id": "85-sound",
   "group": "Settings pages",
   "note": "Sound and haptics. Keys are always silent.",
-  "black": 0.078,
+  "black": 0.087,
   "grey": false
  },
  {
@@ -934,7 +934,7 @@
   "id": "91-access",
   "group": "Settings pages",
   "note": "Access. Each switch works alone.",
-  "black": 0.075,
+  "black": 0.087,
   "grey": false
  },
  {

@@ -1,7 +1,9 @@
 //! What the screen reader says while somebody uses the device.
 
 use hand_apps::scenes::Stage;
-use hand_apps::services::{Computers as _, Device, Flag, Pairing, Programs as _, SecretKind, Vault as _};
+use hand_apps::services::{
+    Computers as _, Device, Flag, Lock, Pairing, Pref, Programs as _, SecretKind, Settings, Vault as _,
+};
 use hand_apps::strings::EN;
 use hand_apps::{Id, Narrator, Notice};
 use hand_ui::{Key, Panel, Surface, Switch, Told, WORDS};
@@ -13,7 +15,9 @@ struct Listener {
 
 impl Listener {
     fn new() -> Self {
-        Self { s: Stage::new(), n: Box::new(Narrator::new()) }
+        let mut s = Stage::new();
+        s.sys.set_pref(Pref::Speech, 1);
+        Self { s, n: Box::new(Narrator::new()) }
     }
 
     /// Draws, lets a moment pass, and listens. A pause is written as " | ".
@@ -35,6 +39,17 @@ impl Listener {
         self.s.keys(keys);
         self.s.settle();
         self.hear()
+    }
+
+    /// `sym` and the space bar, so often. The next picture answers.
+    fn speak(&mut self, times: usize) -> String {
+        for _ in 0..times {
+            self.s.now += 100;
+            self.s.shell.press(&mut self.s.sys, Key::Speak.into(), self.s.now);
+        }
+        let said = self.hear();
+        self.s.now += 1000;
+        said
     }
 
     fn open(&mut self, id: Id, arg: u32) -> String {
@@ -128,6 +143,125 @@ fn a_password_is_never_said() {
     }
 }
 
+/// What nobody but the owner's key may make it say: from `fake/vault.rs`.
+fn has_secret(said: &str) -> bool {
+    let said = said.replace("capital ", "").replace(" | ", "").replace("space", " ").to_lowercase();
+    ["408", "775", "228 4", "330 5", "not-a-real", "aaaa", "k7qm", "2xrb", "a5ge"].iter().any(|s| said.contains(s))
+}
+
+fn spelled(s: &str) -> String {
+    let one = |c: char| match c {
+        ' ' => "space".into(),
+        c if c.is_uppercase() => format!("capital {c}"),
+        c => c.to_string(),
+    };
+    s.chars().map(one).collect::<Vec<_>>().join(" | ")
+}
+
+#[test]
+fn the_vault_says_names_and_that_something_is_hidden() {
+    let mut l = Listener::new();
+    l.s.sys.vault.open = [true; 3];
+    let page = l.open(Id::Vault, 0);
+    assert!(page.contains("Forge | me@example.org | hidden") && !has_secret(&page), "{page}");
+    let row = l.keys(&[Key::Down]);
+    assert_eq!(row, "Mail | me@example.org | hidden");
+    // By the key it is said, once.
+    assert_eq!(l.speak(1), format!("Mail | me@example.org | {}", spelled("775 825")));
+    assert_eq!(l.hear(), "");
+    assert_eq!(l.keys(&[Key::Up]), "Forge | me@example.org | hidden");
+    for tab in [1, 2] {
+        let page = l.open(Id::Vault, tab);
+        assert!(!has_secret(&page), "{page}");
+        let one = l.keys(&[Key::Enter]);
+        assert_eq!(l.s.shell.screen(), Id::Secret);
+        assert!(one.contains("hidden") && !has_secret(&one), "{one}");
+        let said = l.speak(1);
+        assert!(has_secret(&said), "{said}");
+        l.s.keys(&[Key::Command('E')]);
+        l.s.settle();
+        let edit = l.hear();
+        assert_eq!(l.s.shell.screen(), Id::SecretEdit);
+        assert!(!has_secret(&edit), "{edit}");
+    }
+}
+
+#[test]
+fn a_new_password_is_said_on_request_alone() {
+    for name in ["a passphrase", "a recovery code", "a password"] {
+        let mut l = Listener::new();
+        l.s.sys.vault.open = [true; 3];
+        let page = match name {
+            "a password" => l.open(Id::Generate, 0),
+            "a recovery code" => {
+                let pin = l.s.sys.vault.pin;
+                hand_apps::services::Vault::make_recovery(&mut l.s.sys, &pin);
+                l.open(Id::Recovery, 0)
+            }
+            _ => {
+                l.s.open(Id::LockSetup, 0);
+                l.s.keys(&[Key::Down, Key::Enter]);
+                l.s.type_text("270924");
+                l.keys(&[Key::Enter])
+            }
+        };
+        println!("{name}: {page}");
+        assert_eq!(page.matches("hidden").count(), 1, "{name}: {page}");
+        assert!(!has_secret(&page), "{page}");
+        let said = l.speak(1);
+        println!("{said}");
+        assert!(said.len() > 20 && !said.contains("hidden"), "{name}: {said}");
+    }
+}
+
+#[test]
+fn a_locked_device_gives_nothing_away() {
+    for shown in [1, 0] {
+        let mut l = Listener::new();
+        l.s.sys.vault.open = [true; 3];
+        l.open(Id::Vault, 0);
+        l.s.sys.set_pref(Pref::LockNews, shown);
+        let lock = l.keys(&[Key::Lock]);
+        assert_eq!(l.s.shell.screen(), Id::Lock);
+        assert!(!hand_apps::services::Vault::is_open(&l.s.sys, Lock::Device));
+        let from = hand_apps::services::Messages::unread_from(&l.s.sys);
+        assert_eq!(lock.contains(&*from), shown != 0, "{lock}");
+        // A message that comes now is not read out.
+        let news = Notice::Message { from: "Mara".into(), text: "Where are you?".into(), chat: 0 };
+        l.s.shell.notify(&mut l.s.sys, news, l.s.now);
+        l.s.settle();
+        assert!(!l.hear().contains("Where"));
+        let again = l.speak(1);
+        assert!(!again.contains("Where") && !has_secret(&again), "{again}");
+    }
+}
+
+#[test]
+fn a_password_can_be_heard_while_it_is_typed_if_one_asks() {
+    let mut l = Listener::new();
+    l.s.open(Id::Wifi, 0);
+    l.s.tap(80, 205);
+    l.s.type_text("Boot");
+    assert!(!l.hear().contains("oot"));
+    let said = l.speak(1);
+    assert!(said.ends_with(&spelled("Boot")), "{said}");
+    l.s.type_text("s");
+    assert_eq!(l.hear(), "", "asked once is not asked for ever");
+    // Without a screen reader the key does nothing.
+    l.s.sys.set_pref(Pref::Speech, 0);
+    assert!(!l.speak(1).contains("capital"));
+}
+
+#[test]
+fn the_key_says_the_focus_again_and_then_its_letters() {
+    let mut l = Listener::new();
+    l.open(Id::SettingsPage, SOUND);
+    l.keys(&[Key::Down]);
+    assert_eq!(l.speak(1), "Silent | Off | Alarms still sound");
+    let said = l.speak(2);
+    assert!(said.starts_with(&spelled("Silent")), "{said}");
+}
+
 #[test]
 fn a_locked_device_says_the_time_once() {
     let mut l = Listener::new();
@@ -182,6 +316,7 @@ fn it_survives_whatever_is_drawn() {
         assert!(l.s.play(name));
         let said = l.hear();
         assert!(said.len() <= 3 * 1536);
+        assert!(!has_secret(&said), "{name}: {said}");
         println!("{name}: {said}");
     }
     let mut n = Box::new(Narrator::new());
@@ -211,6 +346,8 @@ fn a_code_for_pairing_is_not_said() {
     let Pairing::Code(code) = l.s.sys.pairing() else { panic!("no code") };
     let (a, b) = code.split_at(3);
     assert!(page.contains("type this code") && !page.contains(a) && !page.contains(b), "{page}");
+    assert!(page.contains("hidden"), "{page}");
+    assert_eq!(l.speak(1), spelled(&code), "but its owner may ask");
     l.s.home();
     l.hear();
     l.s.sys.sync.ask(false, None);

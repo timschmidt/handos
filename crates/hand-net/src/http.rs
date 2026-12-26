@@ -15,7 +15,7 @@
 use core::net::{IpAddr, SocketAddr};
 
 use embassy_time::{Duration, Instant, with_timeout};
-use embedded_io_async::{Read, Write};
+use embedded_io_async::{Error as _, ErrorKind, Read, Write};
 use embedded_nal_async::{AddrType, Dns, TcpConnect};
 
 use crate::Error;
@@ -398,7 +398,10 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
         }
         let connected = with_timeout(limit, self.tcp.connect(SocketAddr::new(ip, url.port))).await;
         #[allow(unused_mut)]
-        let mut io = connected.map_err(|_| Error::Timeout)?.map_err(|_| Error::Connect)?;
+        let mut io = connected.map_err(|_| Error::Timeout)?.map_err(|e| match e.kind() {
+            ErrorKind::OutOfMemory => Error::Memory,
+            _ => Error::Connect,
+        })?;
         #[cfg(feature = "tls")]
         let session = match tls {
             Some(tls) => {

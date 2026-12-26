@@ -3,17 +3,15 @@
 //!
 //! No position reaches them so far, and the mesh stays silent. The card's
 //! part is in [`crate::card`], the network's in [`crate::net`].
-use crate::{apps, card, dice, flash, memory, net, parts, rune};
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use crate::{apps, card, dice, flash, memory, music, net, parts, rune};
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use embassy_futures::block_on;
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embedded_storage_async::nor_flash::{ErrorType, MultiwriteNorFlash, NorFlash, ReadNorFlash};
 use hand_apps::{
     services::{Crash, Damage, Radio, Reference, Settings as _},
     strings::EN,
 };
 use hand_meshcore::Timing;
-use hand_music::Deck;
 use hand_pim::store::Work;
 use hand_system::{
     Joined,
@@ -268,14 +266,8 @@ pub fn start() -> System {
         card::PAINTER.signal(memory::place(map::Painter::new));
     }
 
-    // The least that it can do with: nothing plays yet, as the threads for it
-    // and the sound are missing. `Bare` says so, and its icon stays hidden.
-    let deck: &'static Deck<'static, CriticalSectionRawMutex> = memory::place(|| {
-        let stream = memory::place(|| [0; 64 * 1024]);
-        let frames = memory::place(|| [const { AtomicU32::new(0) }; 4096]);
-        Deck::new(hand_music::Memory { stream, frames })
-    });
-
+    // Whether there is a converter is found out later, and a card is seen elsewhere.
+    rest.music = true;
     let mut all = Joined::new(
         organiser,
         map::Map::new(memory::place(map::Shelf::new)),
@@ -289,7 +281,7 @@ pub fn start() -> System {
         reader::Reader::new(memory::place(reader::Desk::new)),
         gallery::Gallery::new(memory::place(gallery::Roll::new)),
         dictaphone::Dictaphone::new(memory::place(dictaphone::Takes::new), words.recording),
-        deck.music(),
+        music::make(),
         desk,
         rest,
         words,

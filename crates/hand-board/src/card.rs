@@ -1,4 +1,7 @@
-//! An SD card on the shared SPI bus, for reading only: this module has no command that writes.
+//! An SD card on the shared SPI bus.
+//!
+//! One sector at a time, so that the display never waits long for the bus. A written sector is stored by the card
+//! itself, for up to half a second; the bus is free meanwhile: see [`Card::write`].
 //!
 //! From the SD Association's "Physical Layer Simplified Specification", version 6.00, chapter 7 (*SD*).
 //!
@@ -14,6 +17,8 @@ pub const START_KHZ: u32 = 400;
 /// The most in the default speed class (*SD* 6.6.6 names 25 MHz).
 pub const READ_KHZ: u32 = 20_000;
 pub const SECTOR: usize = 512;
+/// The longest that a card may take to store what was written (*SD* 4.6.2.2, for SDXC), in ms.
+pub const STORE_MS: u32 = 500;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error<E> {
@@ -24,7 +29,7 @@ pub enum Error<E> {
     Timeout,
     /// The card refused this command and gave these reasons (*SD* 7.3.2.1).
     Refused(u8, u8),
-    /// The check sum of what was read is wrong.
+    /// The check sum of what was read is wrong, or the card says so of what it got, and then nothing was written.
     Damaged,
     /// Not a card this module knows.
     Unknown,
@@ -35,6 +40,14 @@ pub struct Info {
     pub sectors: u32,
     /// The card counts in sectors, not bytes: SDHC and SDXC.
     pub by_sector: bool,
+    /// It is not locked, and it looks at check sums before it stores anything.
+    pub writable: bool,
+}
+
+impl Info {
+    fn place(self, sector: u32) -> u32 {
+        if self.by_sector { sector } else { sector.wrapping_mul(SECTOR as u32) }
+    }
 }
 
 /// How often to ask for the first byte of a block, if nobody says before that it is late. One byte takes 2 us or more
@@ -44,10 +57,13 @@ const WAIT_BYTES: u32 = 50_000;
 const GO_IDLE: u8 = 0;
 const SEND_IF_COND: u8 = 8;
 const SEND_CSD: u8 = 9;
+const SEND_STATUS: u8 = 13;
 const READ_SECTOR: u8 = 17;
+const WRITE_SECTOR: u8 = 24;
 const APP_SEND_OP_COND: u8 = 41;
 const APP: u8 = 55;
 const READ_OCR: u8 = 58;
+const CHECK_SUMS: u8 = 59;
 
 const IDLE: u8 = 1;
 
@@ -106,9 +122,13 @@ impl<C: OutputPin> Card<C> {
         let mut ocr = [0; 4];
         self.expect(bus, READ_OCR, 0, &mut ocr).await?;
         let by_sector = modern && ocr[0] & 0x40 != 0;
+        // In this mode a card believes everything until it is told to look (*SD* 7.2.2).
+        let checks = self.command(bus, CHECK_SUMS, 1, &mut []).await? == 0;
         let mut csd = [0; 16];
         self.data(bus, SEND_CSD, 0, &mut csd, || false).await?;
-        let info = Info { sectors: sectors(&csd).ok_or(Error::Unknown)?, by_sector };
+        // Locked for good, or for now.
+        let writable = checks && csd[14] & 0x30 == 0;
+        let info = Info { sectors: sectors(&csd).ok_or(Error::Unknown)?, by_sector, writable };
         self.info = Some(info);
         Ok(info)
     }
@@ -122,9 +142,73 @@ impl<C: OutputPin> Card<C> {
         out: &mut [u8; SECTOR],
         late: impl Fn() -> bool,
     ) -> Result<(), Error<B::Error>> {
-        let info = self.info.ok_or(Error::Missing)?;
-        let at = if info.by_sector { sector } else { sector.wrapping_mul(SECTOR as u32) };
+        let at = self.info.ok_or(Error::Missing)?.place(sector);
         self.data(bus, READ_SECTOR, at, out, late).await
+    }
+
+    /// Sends one sector to the card: 0.3 ms. It is not stored before [`Card::stored`] says so, and until then the card
+    /// understands nothing else. The bus may be used for others in between.
+    ///
+    /// After [`Error::Damaged`] nothing was written, and it may be sent again. After any other error the sector may
+    /// hold the old bytes, the new ones or neither.
+    pub async fn write<B: SpiBus>(
+        &mut self,
+        bus: &mut B,
+        sector: u32,
+        data: &[u8; SECTOR],
+    ) -> Result<(), Error<B::Error>> {
+        let info = self.info.ok_or(Error::Missing)?;
+        // A wrong place would hit what belongs to something else.
+        if !info.writable || sector >= info.sectors {
+            return Err(Error::Refused(WRITE_SECTOR, 0));
+        }
+        let _ = self.select.set_low();
+        let result = self.send(bus, info.place(sector), data).await;
+        self.release(bus).await?;
+        result
+    }
+
+    /// Whether the card is done with the sector of [`Card::write`]; an error if it could not store it. Ask again and
+    /// again, for [`STORE_MS`] and some more. This takes some microseconds.
+    pub async fn stored<B: SpiBus>(&mut self, bus: &mut B) -> Result<bool, Error<B::Error>> {
+        let _ = self.select.set_low();
+        let mut line = [0; 2];
+        let result = get(bus, &mut line).await;
+        self.release(bus).await?;
+        result?;
+        // It holds the line low as long as it works.
+        if line[1] != 0xFF {
+            return Ok(false);
+        }
+        let mut more = [0];
+        match (self.command(bus, SEND_STATUS, 0, &mut more).await?, more[0]) {
+            (0, 0) => Ok(true),
+            (0, error) | (error, _) => Err(Error::Refused(SEND_STATUS, error)),
+        }
+    }
+
+    async fn send<B: SpiBus>(&mut self, bus: &mut B, at: u32, data: &[u8; SECTOR]) -> Result<(), Error<B::Error>> {
+        match self.exchange(bus, WRITE_SECTOR, at, &mut []).await? {
+            0 => {}
+            answer => return Err(Error::Refused(WRITE_SECTOR, answer)),
+        }
+        // A byte to breathe, and the sign that the data begins (*SD* 7.3.3.2 and 7.5.2).
+        bus.write(&[0xFF, 0xFE]).await.map_err(Error::Spi)?;
+        bus.write(data).await.map_err(Error::Spi)?;
+        bus.write(&crc16(data).to_be_bytes()).await.map_err(Error::Spi)?;
+        let mut answer = [0xFF];
+        for _ in 0..8 {
+            get(bus, &mut answer).await?;
+            if answer[0] != 0xFF {
+                break;
+            }
+        }
+        // *SD* 7.3.3.1: the upper three bits mean nothing.
+        match answer[0] & 0x1F {
+            0b0_0101 => Ok(()),
+            0b0_1011 => Err(Error::Damaged),
+            _ => Err(Error::Refused(WRITE_SECTOR, answer[0])),
+        }
     }
 
     async fn expect<B: SpiBus>(
