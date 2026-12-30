@@ -234,7 +234,9 @@ impl Device for Bare {
             Feature::Pref(Pref::RaiseToWake) => self.lights && self.motion.works,
             Feature::Pref(Pref::Region) => self.radios[Radio::Mesh as usize].is_some(),
             Feature::Planned | Feature::Request(_) | Feature::Usb => false,
-            Feature::Act(a) => matches!(a, Action::Clean | Action::Restart | Action::Install),
+            Feature::Act(a) => {
+                matches!(a, Action::Clean | Action::Restart | Action::Install | Action::SwitchOff)
+            }
             Feature::Pref(p) => !matches!(
                 p,
                 Pref::Movement | Pref::RowSize | Pref::Vibrate | Pref::LookForUpdates | Pref::EarlyVersions

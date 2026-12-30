@@ -12,7 +12,7 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 | **Radio region** | Neither this setting nor the name on the mesh, as that radio is not used. |
 | **Recorder** | No recordings. |
 | **Terminal** | No SSH. |
-| **Switch off** and **Sleep** | The device stays on. Lock it instead. |
+| **Sleep** | The device stays awake. Lock it, or switch it off. |
 | **Storage mode…** | Nothing to prepare the device for months in a drawer. |
 | **Card reader** | A computer cannot see the card by USB. Take it out. |
 | **Eject** and **Format…** | Do both with a computer. Do not take the card out while it is written to. |

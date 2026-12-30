@@ -94,7 +94,7 @@ The screen has no light of its own; read it by a lamp like paper. The keys can s
 
 ![The power menu](../../design/screens/82-power-menu.png)
 
-Hold the key at the side for two seconds. In this version it offers **Lock**, **Restart**, and **Restart for installing**, which is for new firmware. There is no way to switch the device off yet.
+Hold the key at the side for two seconds. It offers **Lock**, **Restart**, **Switch off** and, with a computer on the cable, **Restart for installing**, which is for new firmware. To switch the device off, unplug the cable first. It does not ring while it is off, and the key at the side switches it on again.
 
 ## If you cannot see the screen well
 

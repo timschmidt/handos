@@ -317,7 +317,6 @@ fn what_is_not_built_is_in_the_list() {
         (Feature::App(Id::Hosts), EN.apps[8]),
         (Feature::App(Id::Messages), EN.messages),
         (Feature::Act(Action::Sleep), EN.sleep),
-        (Feature::Act(Action::SwitchOff), EN.switch_off),
         (Feature::Act(Action::StorageMode), EN.storage_mode),
         (Feature::Usb, EN.usb_uses[2].0),
         (Feature::Request(Request::EjectCard), EN.eject),

@@ -4,6 +4,10 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-30
 
+- **Switched off and on again,** on the unit, for 30 s and woken by the chip's timer: the page "Switched off" stays, the unit leaves USB, and starts with the right time, the same reading of the battery and its card. The entry is in the power menu now. Not seen: waking by the side key, which needs a finger and no cable, and the current while it is off. An empty battery still does not switch it off by itself.
+- **The first sync with the owner's own entries,** over USB with `handsync`: three notes came over in 4.4 s; a new, a changed and a deleted note went the other way, each after a second question with the numbers; a repeated sync finds nothing to do.
+- **The list of books** had rows missing on the unit, in turns the first ones and the last one: a screen that was drawn while rows were loading asked for the next one, and that threw away those there were. Mended and tested, not seen on the unit yet.
+- **Turns on the card:** folders, books, pictures, recordings and tracks work there in turns, first for the screen the owner sees; a track that is due goes before all. Files that a computer has sent appear in the lists by themselves. Not tried on the unit.
 - **On the unit,** by console and by its own pictures of the screen:
   - A PIN: set, a wrong one refused, the right one opens, also after a restart; removed again.
   - A program in Rune that works for 5 s without a page is asked about over the editor too; the question names the line, and Stop leads back to the text.
