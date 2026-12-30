@@ -1510,3 +1510,19 @@ fn a_stride_blackens_pixels_that_are_still_deep() {
     go(&mut f, true, 16);
     go(&mut f, false, 12);
 }
+
+/// Everything that is not a set of pairs: those are empty in both.
+#[test]
+fn a_blank_engine_is_a_new_one_after_setting_it_up() {
+    let told = |e: &Engine| {
+        let a = (e.c, e.moving, e.rungs, e.kmask, e.klimit, e.ladder, e.kind, e.ram_kind, e.boosts, e.boost_units);
+        let b = (e.deep_done, e.deepen_refill, e.credit, e.clean_after, e.clean_shakes, e.motion, e.clean_left);
+        let c = (e.given, e.giver_words, e.motion_slots, e.still, e.stride);
+        std::format!("{a:?} {b:?} {c:?}")
+    };
+    let mut e = Box::new(Engine::blank());
+    let new = Box::new(Engine::new(LADDER));
+    assert_ne!(told(&e), told(&new));
+    e.set_up(LADDER);
+    assert_eq!(told(&e), told(&new));
+}

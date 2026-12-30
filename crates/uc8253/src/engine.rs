@@ -549,6 +549,15 @@ struct PairScan {
 impl Engine {
     /// An engine assuming an all-white settled panel.
     pub const fn new(ladder: Ladder) -> Self {
+        let mut engine = Self::blank();
+        engine.set_up(ladder);
+        engine
+    }
+
+    /// All zeros: a `static` of it takes no room in the program's image,
+    /// where [`new`](Self::new) takes all of its 49 KB. Call
+    /// [`set_up`](Self::set_up) before anything else.
+    pub const fn blank() -> Self {
         Self {
             c: [[0; 5]; WORDS],
             moving: [0; PAIRS],
@@ -563,18 +572,18 @@ impl Engine {
             stepped_rewrite: PairSet::EMPTY,
             stepped_old: PairSet::EMPTY,
             half_deep: PairSet::EMPTY,
-            rungs: Self::rung_masks(ladder),
-            kmask: planes_of(ladder.black),
-            klimit: planes_of(ladder.black),
-            ladder,
+            rungs: [[0; 4]; BANDS],
+            kmask: [0; 5],
+            klimit: [0; 5],
+            ladder: Ladder { light: 0, dark: 0, black: 0, light_tilt: 0, dark_tilt: 0 },
             kind: Kind::Drive,
-            boosts: 10,
-            boost_units: 3,
-            deep_done: true,
+            boosts: 0,
+            boost_units: 0,
+            deep_done: false,
             deepen_refill: 0,
-            credit: u32::MAX,
-            clean_after: 48_000,
-            clean_shakes: 8,
+            credit: 0,
+            clean_after: 0,
+            clean_shakes: 0,
             motion: 0,
             clean_left: 0,
             unverified: PairSet::EMPTY,
@@ -583,10 +592,26 @@ impl Engine {
             giving: PairSet::EMPTY,
             given: [0; PAIRS],
             giver_words: [0; PAIRS],
-            motion_slots: 8,
-            still: u8::MAX,
+            motion_slots: 0,
+            still: 0,
             stride: None,
         }
+    }
+
+    /// Makes a [`blank`](Self::blank) engine what [`new`](Self::new) gives.
+    pub const fn set_up(&mut self, ladder: Ladder) {
+        self.rungs = Self::rung_masks(ladder);
+        self.kmask = planes_of(ladder.black);
+        self.klimit = planes_of(ladder.black);
+        self.ladder = ladder;
+        self.boosts = 10;
+        self.boost_units = 3;
+        self.deep_done = true;
+        self.credit = u32::MAX;
+        self.clean_after = 48_000;
+        self.clean_shakes = 8;
+        self.motion_slots = 8;
+        self.still = u8::MAX;
     }
 
     /// Let deep pixels give their boosts back in normal refreshes while the

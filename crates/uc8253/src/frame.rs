@@ -376,6 +376,13 @@ impl Frame {
         Self { bits: [0; WORDS], changes: PairSet::ALL, rotation: Rotation::Deg0 }
     }
 
+    /// All zeros: a `static` of it takes no room in the program's image.
+    /// It is black, but marks nothing as changed: after
+    /// [`clear(false)`](Self::clear) it is what [`white`](Self::white) gives.
+    pub const fn blank() -> Self {
+        Self { bits: [0; WORDS], changes: PairSet::EMPTY, rotation: Rotation::Deg0 }
+    }
+
     /// Drawing orientation.
     pub fn rotation(&self) -> Rotation {
         self.rotation
@@ -766,6 +773,14 @@ mod graphics {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cleared_blank_frame_is_a_white_one() {
+        let (mut f, white) = (Frame::blank(), Frame::white());
+        f.clear(false);
+        assert!(f.words() == white.words() && f.rotation() == white.rotation());
+        assert!((0..PAIRS).all(|p| f.changes().contains(p) && white.changes().contains(p)));
+    }
 
     #[test]
     fn layout_and_bytes() {

@@ -50,8 +50,9 @@ pub enum Strides {
     Fixed(Option<u8>, u8),
 }
 
-static ENGINE: ConstStaticCell<Engine> = ConstStaticCell::new(Engine::new(Preset::FPS30.ladder));
-static FRAME: ConstStaticCell<Frame> = ConstStaticCell::new(Frame::white());
+// All zeros, as everything else would lie in the image, too: 49 KB and 10 KB.
+static ENGINE: ConstStaticCell<Engine> = ConstStaticCell::new(Engine::blank());
+static FRAME: ConstStaticCell<Frame> = ConstStaticCell::new(Frame::blank());
 
 struct Next {
     /// In PSRAM: internal memory is short, and a copy takes 0.2 ms.
@@ -176,6 +177,7 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
     // longer than it may. Without the feature `doze` it never sleeps.
     WakeLock::acquire();
     let engine = ENGINE.take();
+    engine.set_up(Preset::FPS30.ladder);
     // Read and written once in four refreshes, so it can lie in slow memory.
     engine.undo_in_motion(memory::psram().write([0; WORDS]));
     let mut display = FastDisplay::new(Uc8253::new(spi, dc, busy, Delay), engine, Preset::FPS30);
@@ -183,6 +185,7 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
     display.clock = Some(|| Instant::now().as_micros());
     display.idle_power_off = POWER_SLOTS;
     let frame = FRAME.take();
+    frame.clear(false);
     #[cfg(feature = "lab")]
     let mut lab = crate::lab::Lab::new();
 

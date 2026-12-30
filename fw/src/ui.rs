@@ -42,7 +42,7 @@ use uc8253::Frame;
 
 /// The services and the screens, once there is a place for them.
 static PARTS: Signal<Cs, (&'static mut System, &'static mut Shell, &'static mut Narrator)> = Signal::new();
-static CANVAS: ConstStaticCell<Frame> = ConstStaticCell::new(Frame::white());
+static CANVAS: ConstStaticCell<Frame> = ConstStaticCell::new(Frame::blank());
 
 /// Counted since the last [`take_stats`].
 #[derive(Clone, Copy, Debug, Default)]
@@ -272,6 +272,7 @@ pub async fn run() {
     // Now, as the stack that these were built on lay there too.
     memory::set_pictures(&mut sys.map);
     let canvas = CANVAS.take();
+    canvas.clear(false);
     let ms = || Instant::now().as_millis();
     let mut apps = Apps::default();
     apps.prepare();
