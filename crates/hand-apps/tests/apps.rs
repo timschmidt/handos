@@ -2329,9 +2329,14 @@ fn arrows_turn_the_tabs_of_the_clock() {
 #[test]
 fn one_key_leaves_any_text() {
     let mut s = Stage::new();
-    s.open(Id::Notes, 0);
-    s.open(Id::NoteEdit, s.sys.note(0).unwrap().id);
     let id = s.sys.note(0).unwrap().id;
+    // From the list, which is where the way back leads.
+    let from_notes = |s: &mut Stage, page, arg| {
+        s.open(Id::Notes, 0);
+        s.shell.go(&mut s.sys, page, arg, s.now);
+        s.settle();
+    };
+    from_notes(&mut s, Id::NoteEdit, id);
     s.type_text("Quince");
     s.keys(&[Key::Backspace]);
     s.switch(Switch::Sym);
@@ -2339,7 +2344,7 @@ fn one_key_leaves_any_text() {
     assert_eq!(s.shell.screen(), Id::Notes);
     assert!(s.sys.note_text(id).unwrap().text().contains("Quinc"));
     // Out of the search in a note, which is still the note.
-    s.open(Id::NoteEdit, id);
+    from_notes(&mut s, Id::NoteEdit, id);
     s.keys(&[Key::Command('F')]);
     s.type_text("Qui");
     s.keys(&[Key::Leave]);
@@ -2349,8 +2354,7 @@ fn one_key_leaves_any_text() {
     for (page, arg) in
         [(Id::ContactEdit, 1), (Id::Find, 0), (Id::Zone, 0), (Id::Code, 1), (Id::Terminal, 0), (Id::Calculator, 0)]
     {
-        s.open(Id::Notes, 0);
-        s.open(page, arg);
+        from_notes(&mut s, page, arg);
         assert_eq!(s.shell.screen(), page);
         s.type_text("12");
         s.keys(&[Key::Leave]);
