@@ -217,7 +217,9 @@ async fn serve(mut session: Session<'static, Place>) {
         let end = in_pieces(session.serve(line, memory)).await;
         change(|e| match end {
             Ok(_) => e.good += 1,
-            Err(Error::Ended(Reason::Locked | Reason::Refused | Reason::WrongCode)) => e.turned_away += 1,
+            Err(Error::Ended(Reason::Locked | Reason::Refused | Reason::NoAnswer | Reason::WrongCode)) => {
+                e.turned_away += 1
+            }
             Err(Error::Full { .. } | Error::Ended(Reason::Store | Reason::Full | Reason::Busy)) => e.store += 1,
             Err(_) => e.broken += 1,
         });

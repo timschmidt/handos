@@ -58,8 +58,14 @@ impl fmt::Display for Trouble {
                 Ok(())
             }
             Trouble::Device(e) => f.write_str(match e {
-                Error::Cut => "The connection was lost. Nothing is lost by that; run handsync again.",
-                Error::Late => "The device does not answer.",
+                Error::Cut => {
+                    "The connection was lost: at the cable, or because the device was locked or restarted. Nothing is \
+                     lost by that. Unlock it and run handsync again."
+                }
+                Error::Late => {
+                    "The device does not answer. Look at it: is it switched on, awake and unlocked? If its screen \
+                     does not react either, restart it. Is it another port, or does another program use this one?"
+                }
                 Error::Ended(Reason::Locked) => "The device is locked. Unlock it and run handsync again.",
                 Error::Ended(Reason::Unknown) => "The device does not know this computer. Pair them again.",
                 Error::Ended(Reason::NotPairing) => {
@@ -71,6 +77,10 @@ impl fmt::Display for Trouble {
                      typed right is wrong again, somebody may be between the two: use a cable."
                 }
                 Error::Ended(Reason::Refused) => "Refused on the device. Nothing was changed.",
+                Error::Ended(Reason::NoAnswer) => {
+                    "Nobody has answered on the device, and after two minutes that is a No. Nothing was changed. Run \
+                     handsync again and look at the screen of the device: the question comes there once it is unlocked."
+                }
                 Error::Ended(Reason::Busy) => "The device is busy. Try again in a moment.",
                 Error::Ended(Reason::TooMany) => "The device has four computers already. Remove one there first.",
                 Error::Ended(Reason::Version) => {
@@ -87,10 +97,15 @@ impl fmt::Display for Trouble {
                 Error::Ended(Reason::NoCard) => "The device has no card, or it was taken out.",
                 Error::Ended(Reason::Card) => "The card can only be read, or it does not work.",
                 Error::Ended(Reason::CardFull) => "The card has not enough room.",
-                Error::Ended(Reason::Exists) => "There is something of this name on the card already.",
+                Error::Ended(Reason::Exists) => {
+                    "There is something of this name on the card already. With --replace a file there goes to the \
+                     trash; folders, recordings and tracks always stay."
+                }
+                Error::Ended(Reason::Missing) => "There is no such file or folder on the card.",
+                Error::Ended(Reason::Changed) => "It was changed or deleted on the device just now.",
                 Error::Ended(Reason::Path) => "The card cannot have such a folder or name.",
                 Error::Ended(Reason::Damaged) => "It did not come whole.",
-                Error::Ended(Reason::Stopped) => "Stopped on the device. What had come whole is on the card.",
+                Error::Ended(Reason::Stopped) => "Stopped on the device. What had come whole stays.",
                 Error::Ended(Reason::Other) => "The device has ended it for an unknown reason.",
                 Error::Broken | Error::Full { .. } => "What the device sent makes no sense. Is it the right one?",
             }),

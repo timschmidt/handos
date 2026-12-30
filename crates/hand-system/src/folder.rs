@@ -22,7 +22,7 @@ pub const ROWS: usize = 800;
 /// Entries that one step reads.
 const AT_ONCE: usize = 24;
 /// The marks of hidden files and those of another system.
-const HIDDEN: u8 = 0x02 | 0x04;
+pub(crate) const HIDDEN: u8 = 0x02 | 0x04;
 
 pub(crate) type Path = Str<512>;
 
@@ -172,6 +172,16 @@ impl<'m> Folder<'m> {
     /// full.
     pub fn take_failed(&mut self) -> Option<bool> {
         self.failed.take()
+    }
+
+    /// Somebody else has put files onto the card, and perhaps old ones into the
+    /// trash.
+    pub(crate) fn look_again(&mut self) {
+        if self.has_card() {
+            self.space = None;
+            self.rows.1.look_again();
+            self.wish(Wish::Read);
+        }
     }
 
     /// The folder that is shown, and where in it row `i` is.

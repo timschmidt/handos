@@ -27,7 +27,8 @@
 //! - Files for the card ([`crate::incoming`]) are the exception to the first
 //!   rule: once the owner has said yes, they come also while the device is
 //!   locked. Nothing is read for that, and it may take longer than the device
-//!   stays open. The owner can stop it.
+//!   stays open. The owner can stop it. Files that go to the computer
+//!   ([`crate::outgoing`]) are none: a lock ends them.
 
 use crate::finish;
 use crate::incoming;
@@ -42,10 +43,10 @@ use embassy_sync::waitqueue::WakerRegistration;
 use embassy_time::{Duration, Instant, Timer};
 use embedded_io_async::{Read, Write};
 use embedded_storage_async::nor_flash::NorFlash;
-use hand_apps::services::{self, Asked, Change, ComputerName, Incoming, Moment, Receiving, SyncNews, Wants};
+use hand_apps::services::{self, Asked, Change, ComputerName, Incoming, Moment, Outgoing, Receiving, SyncNews, Wants};
 use hand_pim::store::{Env, Store};
 use hand_pim::zone::ZoneRule;
-use hand_sync::{Consent, Host, Job, Name, Offer, Pairing, Partner, Question};
+use hand_sync::{Consent, Host, Job, Name, Names, Offer, Pairing, Partner, Question};
 use hand_ui::Str;
 
 pub use hand_sync::{Done, Error, Memory, Reason};
@@ -89,8 +90,9 @@ struct Desk {
     waker: WakerRegistration,
 }
 
-/// Files on their way onto the card.
+/// Files on their way onto the card, or to the computer.
 struct Coming {
+    out: bool,
     from: [u8; 16],
     all: u64,
     done: u64,
@@ -223,7 +225,7 @@ impl<'m, F: NorFlash> Shared<'m, F> {
     pub(crate) fn receiving(&self) -> Option<Receiving> {
         self.desk(|d| {
             let c = d.coming.as_ref().filter(|c| !c.stopped)?;
-            Some(Receiving { name: d.guest.unwrap_or_default(), done: c.done, all: c.all })
+            Some(Receiving { name: d.guest.unwrap_or_default(), done: c.done, all: c.all, out: c.out })
         })
     }
 
@@ -318,7 +320,11 @@ impl<'m, F: NorFlash> Session<'m, F> {
         let locked = poll_fn(|cx| {
             shared.desk(|d| {
                 d.waker.register(cx.waker());
-                if d.locks == locks || d.coming.is_some() { Poll::Pending } else { Poll::Ready(()) }
+                if d.locks == locks || d.coming.as_ref().is_some_and(|c| !c.out) {
+                    Poll::Pending
+                } else {
+                    Poll::Ready(())
+                }
             })
         });
         // The lock comes first: nothing is done any more once it is there.
@@ -343,8 +349,20 @@ struct Visit<'a, 'm, F: NorFlash> {
     name: Option<Name>,
     /// Something was changed, and the session is not over.
     made: bool,
-    /// The owner has agreed to so many files, and so many have come.
-    files: Option<(u32, u32)>,
+    /// Those that the owner has agreed to.
+    files: Option<Agreed>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Agreed {
+    out: bool,
+    all: u32,
+    /// So many are where they were to go.
+    done: u32,
+    /// So many more may take the place of others.
+    replace: u32,
+    /// What is still to be read of the present one.
+    left: u64,
 }
 
 /// When something was, on the owner's clock.
@@ -386,7 +404,7 @@ impl<F: NorFlash> Visit<'_, '_, F> {
             Done::Synced { written, deleted } => SyncNews::Synced { name, written: *written, deleted: *deleted },
             Done::Looked => SyncNews::Synced { name, written: 0, deleted: 0 },
             // It is told when this goes, as after a broken line.
-            Done::Took { .. } => return,
+            Done::Took { .. } | Done::Gave { .. } => return,
         };
         self.made = false;
         self.session.shared.desk(|d| {
@@ -397,9 +415,9 @@ impl<F: NorFlash> Visit<'_, '_, F> {
         });
     }
 
-    /// Asks the owner: whether with private entries, or `None` for a "no".
+    /// Asks the owner: whether with private entries, or why not.
     /// The question goes when nobody waits for the answer any more.
-    async fn ask(&self, who: &Partner, wants: Wants) -> Option<bool> {
+    async fn ask(&self, who: &Partner, wants: Wants) -> Result<bool, Reason> {
         struct Gone<'a, 'm, F: NorFlash>(&'a Shared<'m, F>);
         impl<F: NorFlash> Drop for Gone<'_, '_, F> {
             fn drop(&mut self) {
@@ -422,8 +440,8 @@ impl<F: NorFlash> Visit<'_, '_, F> {
             })
         });
         match select(answered, Timer::after(self.session.question)).await {
-            Either::First((yes, private)) => yes.then_some(private),
-            Either::Second(()) => None,
+            Either::First((yes, private)) => yes.then_some(private).ok_or(Reason::Refused),
+            Either::Second(()) => Err(Reason::NoAnswer),
         }
     }
 }
@@ -436,8 +454,8 @@ impl<F: NorFlash> Drop for Visit<'_, '_, F> {
         }
         self.session.shared.tell(|d| {
             (d.busy, d.guest, d.coming, d.unwiped) = (false, None, None, true);
-            if let (Some((all, came)), Some(n)) = (self.files, &self.name) {
-                d.say(SyncNews::Files { name: name_of(n), came, all });
+            if let (Some(f), Some(n)) = (self.files, &self.name) {
+                d.say(SyncNews::Files { name: name_of(n), came: f.done, all: f.all, out: f.out });
             }
             if matches!(d.page, Page::Trying) {
                 d.page = Page::Used;
@@ -466,6 +484,17 @@ impl<F: NorFlash> Visit<'_, '_, F> {
             self.session.shared.news.signal(());
         }
         if going { Ok(()) } else { Err(Reason::Stopped) }
+    }
+}
+
+impl<F: NorFlash> Visit<'_, '_, F> {
+    /// The owner has agreed, and the screens can show how far it is.
+    fn begins(&self, who: &Partner, all: u64, out: bool) {
+        self.session.shared.tell(|d| {
+            d.guest = Some(name_of(&who.name));
+            let told = (0, Instant::now());
+            d.coming = Some(Coming { out, from: who.computer, all, done: 0, told, stopped: false });
+        });
     }
 }
 
@@ -543,40 +572,47 @@ impl<F: NorFlash> Host for Visit<'_, '_, F> {
     async fn connect(&mut self, who: &Partner, restore: bool) -> Consent {
         self.name = Some(who.name);
         let answer = self.ask(who, if restore { Wants::ToRestore } else { Wants::ToSync }).await;
-        if answer.is_some() {
+        if answer.is_ok() {
             self.session.shared.tell(|d| d.guest = Some(name_of(&who.name)));
         }
         match answer {
-            None => Consent::No,
-            Some(false) => Consent::WithoutPrivate,
-            Some(true) => Consent::WithPrivate,
+            Err(Reason::NoAnswer) => Consent::NoAnswer,
+            Err(_) => Consent::No,
+            Ok(false) => Consent::WithoutPrivate,
+            Ok(true) => Consent::WithPrivate,
         }
     }
 
-    async fn agree(&mut self, who: &Partner, what: &Question<'_>) -> u8 {
+    async fn agree(&mut self, who: &Partner, what: &Question<'_>) -> Result<u8, Reason> {
         let wants = Wants::ToChange { restore: what.restore, changes: counts(what) };
-        if self.ask(who, wants).await.is_some() { 0xff } else { 0 }
+        self.ask(who, wants).await.map(|_| 0xff)
     }
 
     async fn offered(&mut self, who: &Partner, all: &Offer<'_>) -> Result<(), Reason> {
         let desk = self.session.files.ok_or(Reason::Other)?;
-        desk.look(all.folder, all.bytes).await?;
+        let folder = desk.look(all.folder, all.bytes).await?;
+        let mut replaces = 0;
+        for name in all.replace.into_iter().flat_map(|n| n.split('\0')) {
+            replaces += u32::from(desk.is_taken(name).await?);
+        }
         self.name = Some(who.name);
-        let files = Incoming { files: all.count, bytes: all.bytes, folder: shown(all.folder) };
-        self.ask(who, Wants::ToSend(files)).await.ok_or(Reason::Refused)?;
-        self.files = Some((all.count, 0));
-        self.session.shared.tell(|d| {
-            // The store has nothing to do with it and may tidy up.
-            (d.busy, d.guest) = (false, Some(name_of(&who.name)));
-            let told = (0, Instant::now());
-            d.coming = Some(Coming { from: who.computer, all: all.bytes, done: 0, told, stopped: false });
-        });
+        let files = Incoming { files: all.count, bytes: all.bytes, folder: shown(&folder), replaces };
+        self.ask(who, Wants::ToSend(files)).await?;
+        self.files = Some(Agreed { all: all.count, replace: replaces, ..Agreed::default() });
+        // The store has nothing to do with it and may tidy up.
+        self.session.shared.desk(|d| d.busy = false);
+        self.begins(who, all.bytes, false);
         Ok(())
     }
 
     async fn begin(&mut self, name: &str, size: u64) -> Result<(), Reason> {
         self.goes_on(0)?;
-        self.session.files.ok_or(Reason::Other)?.begin(name, size).await
+        let desk = self.session.files.ok_or(Reason::Other)?;
+        let files = self.files.as_mut().ok_or(Reason::Other)?;
+        let now = self.session.shared.desk(|d| day_of(d.now, d.here));
+        let replaces = desk.begin(name, size, (files.replace > 0).then_some(now)).await?;
+        files.replace -= u32::from(replaces);
+        Ok(())
     }
 
     async fn piece(&mut self, bytes: &[u8]) -> Result<(), Reason> {
@@ -592,8 +628,56 @@ impl<F: NorFlash> Host for Visit<'_, '_, F> {
             return Ok(());
         }
         desk.finish().await?;
-        self.files.iter_mut().for_each(|f| f.1 += 1);
+        self.files.iter_mut().for_each(|f| f.done += 1);
         Ok(())
+    }
+
+    async fn look(&mut self, who: &Partner, folder: &str) -> Result<(), Reason> {
+        let desk = self.session.files.ok_or(Reason::Other)?;
+        let (folder, drawer) = desk.find(folder).await?;
+        self.ask(who, Wants::ToList { folder: shown(&folder), drawer }).await?;
+        self.session.shared.tell(|d| d.guest = Some(name_of(&who.name)));
+        Ok(())
+    }
+
+    async fn items(&mut self, to: &mut [u8]) -> Result<usize, Reason> {
+        self.session.files.ok_or(Reason::Other)?.list(to).await
+    }
+
+    async fn wanted(&mut self, who: &Partner, files: &Names<'_>) -> Result<u64, Reason> {
+        let desk = self.session.files.ok_or(Reason::Other)?;
+        let (folder, drawer) = desk.find(files.folder).await?;
+        let (mut count, mut bytes) = (0u32, 0u64);
+        for name in files.iter() {
+            (count, bytes) = (count + 1, bytes.saturating_add(desk.size(name).await?));
+        }
+        self.name = Some(who.name);
+        self.ask(who, Wants::ToFetch(Outgoing { files: count, bytes, folder: shown(&folder), drawer })).await?;
+        let before = self.files.unwrap_or_default();
+        self.files = Some(Agreed { out: true, all: before.all + count, ..before });
+        self.begins(who, bytes, true);
+        Ok(bytes)
+    }
+
+    async fn open(&mut self, name: &str) -> Result<u64, Reason> {
+        self.goes_on(0)?;
+        let size = self.session.files.ok_or(Reason::Other)?.open(name).await?;
+        if let Some(f) = &mut self.files {
+            f.left = size;
+            f.done += u32::from(size == 0);
+        }
+        Ok(size)
+    }
+
+    async fn read(&mut self, to: &mut [u8]) -> Result<usize, Reason> {
+        self.goes_on(0)?;
+        let n = self.session.files.ok_or(Reason::Other)?.read(to).await?;
+        if let Some(f) = self.files.as_mut().filter(|f| f.left > 0) {
+            f.left = f.left.saturating_sub(n as u64);
+            f.done += u32::from(f.left == 0);
+        }
+        self.goes_on(n)?;
+        Ok(n)
     }
 
     async fn patience(&mut self) {

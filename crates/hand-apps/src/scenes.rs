@@ -8,9 +8,9 @@
 use crate::fake::Fake;
 use crate::screen::Notice;
 use crate::services::{
-    Agenda, AreaPlan, Bench, CalcState, CardFault, Change, Changes, Collection, Delivery, Errand, Field, Finding,
-    Incoming, Maps, Moment, Pairing, Pref, Receiving, Record, Records, Saving, SentTime, Space, SyncNews, System, Tape,
-    Test, Tested, Times, Trip, Trouble, Verdict, Wants,
+    Agenda, AreaPlan, Bench, CalcState, CardFault, Change, Changes, Collection, Delivery, Drawer, Errand, Field,
+    Finding, Incoming, Maps, Moment, Outgoing, Pairing, Pref, Receiving, Record, Records, Saving, SentTime, Space,
+    SyncNews, System, Tape, Test, Tested, Times, Trip, Trouble, Verdict, Wants,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, Switch, WORDS};
@@ -29,7 +29,7 @@ const LUNCH: u32 = 9;
 type Scene = fn(&mut Stage);
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 187] = [
+pub static SCENES: [(&str, Scene); 189] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -467,12 +467,18 @@ pub static SCENES: [(&str, Scene); 187] = [
         s.shell.notify(&mut s.sys, Notice::Changed, s.now);
     }),
     ("64i-files", |s| {
-        s.computer_comes();
-        let files = Incoming { files: 12, bytes: 48_000_000, folder: "Music".into() };
-        s.sys.sync.ask(Wants::ToSend(files));
-        s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+        let files = Incoming { files: 12, bytes: 48_000_000, folder: "Music".into(), replaces: 0 };
+        s.computer_wants(Wants::ToSend(files));
     }),
     ("64j-receiving", Stage::files_come),
+    ("64k-replace", |s| {
+        let files = Incoming { files: 12, bytes: 48_000_000, folder: "Music".into(), replaces: 3 };
+        s.computer_wants(Wants::ToSend(files));
+    }),
+    ("64l-recordings", |s| {
+        let folder = "Recordings".into();
+        s.computer_wants(Wants::ToFetch(Outgoing { files: 2, bytes: 3_400_000, folder, drawer: Drawer::Recordings }));
+    }),
     ("65-sensors", |s| {
         s.touch_mode();
         s.open(Id::Sensors, 0);
@@ -807,11 +813,17 @@ impl Stage {
         self.open(Id::Pair, 0);
     }
 
+    fn computer_wants(&mut self, wants: Wants) {
+        self.computer_comes();
+        self.sys.sync.ask(wants);
+        self.shell.notify(&mut self.sys, Notice::Changed, self.now);
+    }
+
     /// Files from the first computer: some of them are there.
     fn files_come(&mut self) {
         self.sys.vault.open = [true; 3];
         let name = "workbench".into();
-        self.sys.sync.receiving = Some(Receiving { name, done: 24_000_000, all: 48_000_000 });
+        self.sys.sync.receiving = Some(Receiving { name, done: 24_000_000, all: 48_000_000, out: false });
         self.open(Id::Computers, 0);
     }
 

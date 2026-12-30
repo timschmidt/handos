@@ -5,7 +5,9 @@
 
 use crate::cpace::{POINT, RUN};
 use crate::link::{FRAME, Kind as Frame, Link, Memory};
-use crate::message::{Changes, Count, ENTRY, Entry, Ids, KINDS, Offer, PIECE, Record, Reply, Request, Started, Want};
+use crate::message::{
+    Changes, Count, ENTRY, Entry, Ids, KINDS, Names, Offer, PIECE, Record, Reply, Request, Started, Want,
+};
 use crate::noise::{self, HELLO, Key};
 use crate::partners::{Pairing, Partner, Partners, agree, half};
 use crate::{Error, Name, Reason, VERSION, VERSION_NAME, is_hidden};
@@ -79,7 +81,7 @@ pub trait Host {
     /// Show what is about to change and ask. Returns the kinds agreed to, bit
     /// `i` for `changes.kinds[i]`; 0 for none. The names of categories (bit 0)
     /// go along with the others.
-    async fn agree(&mut self, who: &Partner, what: &Question<'_>) -> u8;
+    async fn agree(&mut self, who: &Partner, what: &Question<'_>) -> Result<u8, Reason>;
 
     /// Returns when the other side has kept the session waiting too long; 60
     /// seconds are good.
@@ -91,9 +93,10 @@ pub trait Host {
     /// owner that only part of what was agreed to was done.
     fn changed(&mut self, _written: u32, _deleted: u32) {}
 
-    /// Ask the owner whether these files may come onto the card. What cannot
-    /// be anyway, for want of a card or of room, needs no question. A device
-    /// without a card has none of these four.
+    /// Ask the owner whether these files may come onto the card, and how many
+    /// others would be replaced. What cannot be anyway, for want of a card or of
+    /// room, needs no question. A device without a card has none of what
+    /// follows.
     async fn offered(&mut self, _who: &Partner, _files: &Offer<'_>) -> Result<(), Reason> {
         Err(Reason::Other)
     }
@@ -115,6 +118,36 @@ pub trait Host {
     async fn end(&mut self, _good: bool) -> Result<(), Reason> {
         Err(Reason::Other)
     }
+
+    /// Ask the owner whether this computer may see what is in a folder.
+    /// [`Host::items`] follows.
+    async fn look(&mut self, _who: &Partner, _folder: &str) -> Result<(), Reason> {
+        Err(Reason::Other)
+    }
+
+    /// The next [`Item`](crate::Item)s of it, as many as there is room for;
+    /// 0 bytes at its end.
+    async fn items(&mut self, _to: &mut [u8]) -> Result<usize, Reason> {
+        Err(Reason::Other)
+    }
+
+    /// Ask the owner whether this computer may read these files, and return how
+    /// many bytes the question has named. That some of them are not there is not
+    /// said before the owner has agreed.
+    async fn wanted(&mut self, _who: &Partner, _files: &Names<'_>) -> Result<u64, Reason> {
+        Err(Reason::Other)
+    }
+
+    /// A file of the folder that was agreed to, and its size. No other one is
+    /// being read any more.
+    async fn open(&mut self, _name: &str) -> Result<u64, Reason> {
+        Err(Reason::Other)
+    }
+
+    /// The next piece of it, not longer than `to`; 0 bytes at its end.
+    async fn read(&mut self, _to: &mut [u8]) -> Result<usize, Reason> {
+        Err(Reason::Other)
+    }
 }
 
 /// What the owner is asked before anything is changed. New, changed, made
@@ -134,6 +167,8 @@ pub struct Question<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Consent {
     No,
+    /// Nobody has answered.
+    NoAnswer,
     /// The computer learns only that something was left out.
     WithoutPrivate,
     WithPrivate,
@@ -154,6 +189,11 @@ pub enum Done {
     },
     /// Files came onto the card.
     Took {
+        files: u32,
+        bytes: u64,
+    },
+    /// Files, or the names of some, went to the computer.
+    Gave {
         files: u32,
         bytes: u64,
     },
@@ -281,7 +321,11 @@ async fn talk<S: Read + Write, H: Host>(link: &mut Link<S>, host: &mut H, memory
             return Ok(Done::Paired(me.name));
         }
         (None, Some(_), Want::Other) => return Err(Error::Ended(Reason::Other)),
-        (None, Some(who), Want::Sync | Want::Restore | Want::Unpair | Want::Files) if who.computer == computer => who,
+        (None, Some(who), Want::Sync | Want::Restore | Want::Unpair | Want::Files | Want::Fetch)
+            if who.computer == computer =>
+        {
+            who
+        }
         _ => return Err(Error::Broken),
     };
     if want == Want::Unpair {
@@ -292,14 +336,19 @@ async fn talk<S: Read + Write, H: Host>(link: &mut Link<S>, host: &mut H, memory
     if want == Want::Files {
         return files(link, host, memory, who).await;
     }
+    if want == Want::Fetch {
+        return fetch(link, host, memory, &who).await;
+    }
     // What it calls itself now does not count: it could take another's name.
     let restore = want == Want::Restore;
     let consent = match select(host.connect(&who, restore), link.interrupted()).await {
         Either::First(c) => c,
         Either::Second(e) => return Err(e),
     };
-    if consent == Consent::No {
-        return Err(Error::Ended(Reason::Refused));
+    match consent {
+        Consent::No => return Err(Error::Ended(Reason::Refused)),
+        Consent::NoAnswer => return Err(Error::Ended(Reason::NoAnswer)),
+        Consent::WithoutPrivate | Consent::WithPrivate => {}
     }
     let private = consent == Consent::WithPrivate;
     let replica = who.replica;
@@ -326,6 +375,12 @@ struct Coming {
     so_far: Sha256,
 }
 
+/// The owner reads this and must be able to trust it.
+fn can_be_shown(folder: &str) -> Result<(), Error> {
+    let bad = folder.chars().any(|c| c.is_control() || is_hidden(c));
+    if bad { Err(Error::Ended(Reason::Path)) } else { Ok(()) }
+}
+
 /// Takes files for the card. This has nothing to do with the store.
 async fn files<S: Read + Write, H: Host>(
     link: &mut Link<S>,
@@ -336,9 +391,9 @@ async fn files<S: Read + Write, H: Host>(
     answer(link, host, memory, |_| Reply::Ready).await?;
     let len = within(host, link.receive(memory)).await?;
     let Some(Request::Offer(all)) = Request::read(&memory.text()[..len]) else { return Err(Error::Broken) };
-    // The owner reads this and must be able to trust it.
-    if all.folder.chars().any(|c| c.is_control() || is_hidden(c)) {
-        return Err(Error::Ended(Reason::Path));
+    can_be_shown(all.folder)?;
+    if all.replace.is_some_and(|names| names.split('\0').count() != all.count as usize) {
+        return Err(Error::Broken);
     }
     let (mut count, mut bytes) = (all.count, all.bytes);
     match select(host.offered(&who, &all), link.interrupted()).await {
@@ -403,6 +458,121 @@ async fn files<S: Read + Write, H: Host>(
         };
         answer(link, host, memory, |_| reply).await?;
     }
+}
+
+/// Gives files of the card away, or shows what is there. Whoever is locked out
+/// drops this, wherever it is.
+async fn fetch<S: Read + Write, H: Host>(
+    link: &mut Link<S>,
+    host: &mut H,
+    memory: &mut Memory,
+    who: &Partner,
+) -> Result<Done, Error> {
+    answer(link, host, memory, |_| Reply::Ready).await?;
+    let (mut questions, mut gave) = (0, (0u32, 0u64));
+    // What is left of what the owner has agreed to.
+    let mut allowed = (0u32, 0u64);
+    loop {
+        let len = within(host, link.receive(memory)).await?;
+        let request = Request::read(&memory.text()[..len]).ok_or(Error::Broken)?;
+        if matches!(request, Request::Look(_) | Request::Fetch(_)) {
+            questions += 1;
+            if questions > QUESTIONS {
+                return Err(Error::Ended(Reason::TooLong));
+            }
+        }
+        match request {
+            Request::Look(folder) => {
+                can_be_shown(folder)?;
+                match select(host.look(who, folder), link.interrupted()).await {
+                    Either::First(r) => r.map_err(Error::Ended)?,
+                    Either::Second(e) => return Err(e),
+                }
+                loop {
+                    // Also if it is not sent in the end.
+                    memory.uses_all();
+                    let n = host.items(&mut memory.text()[1..=PIECE]).await.map_err(Error::Ended)?;
+                    if n == 0 {
+                        break;
+                    }
+                    send_with(link, host, memory, &Reply::Items(&[]), n).await?;
+                }
+                answer(link, host, memory, |_| Reply::Finished).await?;
+            }
+            Request::Fetch(names) => {
+                can_be_shown(names.folder)?;
+                let bytes = match select(host.wanted(who, &names), link.interrupted()).await {
+                    Either::First(r) => r.map_err(Error::Ended)?,
+                    Either::Second(e) => return Err(e),
+                };
+                allowed = (names.iter().count() as u32, bytes);
+                answer(link, host, memory, |_| Reply::Ready).await?;
+            }
+            Request::Open(name) => {
+                allowed.0 = allowed.0.checked_sub(1).ok_or(Error::Ended(Reason::NotAllowed))?;
+                let name = name.len();
+                match give(link, host, memory, len, name, &mut allowed.1).await? {
+                    Ok(size) => gave = (gave.0 + 1, gave.1 + size),
+                    Err(why) if why.is_of_one() => answer(link, host, memory, |_| Reply::Left(why)).await?,
+                    Err(why) => return Err(Error::Ended(why)),
+                }
+            }
+            Request::Enough => {
+                answer(link, host, memory, |_| Reply::Finished).await?;
+                return Ok(Done::Gave { files: gave.0, bytes: gave.1 });
+            }
+            _ => return Err(Error::Broken),
+        }
+    }
+}
+
+/// Sends one file, whose name is the end of the request in the buffer.
+async fn give<S: Read + Write, H: Host>(
+    link: &mut Link<S>,
+    host: &mut H,
+    memory: &mut Memory,
+    len: usize,
+    name: usize,
+    allowed: &mut u64,
+) -> Result<Result<u64, Reason>, Error> {
+    let name = hand_pim::wire::text(&memory.text()[len - name..len]);
+    let size = match host.open(name).await {
+        Ok(size) => size,
+        Err(why) => return Ok(Err(why)),
+    };
+    // It has grown since the owner was asked.
+    let Some(left) = allowed.checked_sub(size) else { return Ok(Err(Reason::Changed)) };
+    *allowed = left;
+    answer(link, host, memory, |_| Reply::Size(size)).await?;
+    let (mut left, mut sum) = (size, Sha256::new());
+    while left > 0 {
+        memory.uses_all();
+        let most = left.min(PIECE as u64) as usize;
+        let n = match host.read(&mut memory.text()[1..=most]).await {
+            Ok(0) => return Ok(Err(Reason::Changed)),
+            Ok(n) => n.min(most),
+            Err(why) => return Ok(Err(why)),
+        };
+        sum.update(&memory.text()[1..=n]);
+        left -= n as u64;
+        send_with(link, host, memory, &Reply::Piece(&[]), n).await?;
+    }
+    let sum = sum.finalize().into();
+    answer(link, host, memory, |_| Reply::Sum(sum)).await?;
+    Ok(Ok(size))
+}
+
+/// Sends `head`, which is one byte long, with the `len` bytes that lie behind
+/// its place in the buffer already.
+async fn send_with<S: Read + Write>(
+    link: &mut Link<S>,
+    host: &mut impl Host,
+    memory: &mut Memory,
+    head: &Reply<'_>,
+    len: usize,
+) -> Result<(), Error> {
+    let head = head.write(memory.text()).map_err(|_| Error::Broken)?;
+    within(host, link.send(memory, head + len)).await
 }
 
 /// A message of the handshake, out of the buffer that is needed again.
@@ -510,7 +680,10 @@ impl<S: Read + Write, H: Host> Session<'_, S, H> {
                 | Request::Offer(_)
                 | Request::File { .. }
                 | Request::Piece(_)
-                | Request::Enough => return Err(Error::Broken),
+                | Request::Enough
+                | Request::Look(_)
+                | Request::Fetch(_)
+                | Request::Open(_) => return Err(Error::Broken),
             }
         }
     }
@@ -526,7 +699,7 @@ impl<S: Read + Write, H: Host> Session<'_, S, H> {
         let what = Question { changes: &changes, restore: self.rights.restore, keeps_old: self.rights.keeps_old };
         let ask = self.host.agree(&self.rights.who, &what);
         let mut kinds = match select(ask, self.link.interrupted()).await {
-            Either::First(k) => k & 0x1f,
+            Either::First(k) => k.map_err(Error::Ended)? & 0x1f,
             Either::Second(e) => return Err(e),
         };
         if kinds & !1 == 0 {

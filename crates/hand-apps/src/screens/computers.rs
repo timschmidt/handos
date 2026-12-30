@@ -4,7 +4,7 @@
 use super::Id;
 use super::pin::what;
 use crate::screen::{Cx, Message, Nav, Notice, Question, Screen};
-use crate::services::{Asked, Change, Changes, Computer, Incoming, Lock, Pairing, Receiving, Wants};
+use crate::services::{Asked, Change, Changes, Computer, Drawer, Incoming, Lock, Outgoing, Pairing, Receiving, Wants};
 use crate::strings::{Strings, size};
 use hand_ui::font::{NUM56, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
 use hand_ui::tokens::layout::{ROW, RULE};
@@ -77,7 +77,7 @@ fn draw_receiving(ui: &mut Ui<'_>, s: &Strings, r: &Receiving, y: i32) {
     ui.c.hline(0, y, CONTENT.w);
     let far: Str<32> = text!("{} {} {}", size(r.done), s.of_word, size(r.all));
     let end = ui.c.text_right(232, y + 8, &far, &SMALL, Ink::Black) - 8;
-    let [a, b] = s.receiving;
+    let [a, b] = if r.out { s.giving } else { s.receiving };
     let what: Str<64> = text!("{a}{}{b}", r.name);
     ui.c.text_fit(8, y + 8, end - 8, &what, &SMALL_BOLD, Ink::Black);
     let part = r.done.saturating_mul(1000).checked_div(r.all).unwrap_or(1000);
@@ -287,6 +287,51 @@ fn files_for(f: &Incoming, s: &Strings) -> Str<128> {
     }
 }
 
+/// " wants to read 3 files (12 MB) in “Music” on the card."
+fn files_out(f: &Outgoing, s: &Strings) -> Str<128> {
+    let [wants, from, there] = s.fetch_wants;
+    let what: Str<64> = text!("{wants}{} ({})", s.count(f.files as usize, s.file_count), size(f.bytes));
+    match f.folder.as_str() {
+        "" => text!("{what}{}", s.fetch_from_root),
+        folder => text!("{what}{from}{folder}{there}"),
+    }
+}
+
+/// A question about files, and what stands below it on a line of its own.
+struct AboutFiles<'s> {
+    head: &'static str,
+    wants: Str<128>,
+    warning: Option<(Str<24>, &'s str)>,
+}
+
+fn about_files<'s>(wants: &Wants, s: &'s Strings) -> Option<AboutFiles<'s>> {
+    let own = |drawer: Drawer, names: bool| match (drawer, names) {
+        (Drawer::Other, _) => None,
+        (Drawer::Recordings, false) => Some((s.own_recordings.into(), s.own_recordings_why)),
+        (Drawer::Recordings, true) => Some((s.own_recordings.into(), s.own_recordings_names)),
+        (Drawer::Tracks, false) => Some((s.own_tracks.into(), s.own_tracks_why)),
+        (Drawer::Tracks, true) => Some((s.own_tracks.into(), s.own_tracks_names)),
+    };
+    Some(match wants {
+        Wants::ToSend(f) => {
+            let [one, many] = s.replaces;
+            let count = match f.replaces {
+                0 => None,
+                1 => Some(one.into()),
+                n => Some(text!("{many} {}", s.count(n.min(9_999) as usize, s.file_count))),
+            };
+            AboutFiles { head: s.send_files, wants: files_for(f, s), warning: count.map(|c| (c, s.replaces_why)) }
+        }
+        Wants::ToFetch(f) => AboutFiles { head: s.fetch_files, wants: files_out(f, s), warning: own(f.drawer, false) },
+        Wants::ToList { folder, drawer } => {
+            let [a, b] = s.list_wants;
+            let wants = if folder.is_empty() { s.list_root.into() } else { text!("{a}{folder}{b}") };
+            AboutFiles { head: s.list_files, wants, warning: own(*drawer, true) }
+        }
+        _ => return None,
+    })
+}
+
 fn changes_there(c: &Changes) -> impl Iterator<Item = (usize, &Change)> {
     c.kinds.iter().enumerate().filter(|(_, k)| k.new | k.changed | k.deleted != 0)
 }
@@ -348,9 +393,14 @@ impl Screen for ComputerAsks {
             }
         };
         let no = Button::new(s.no).enter();
-        let used = if let Wants::ToSend(f) = &a.wants {
-            let d = Dialog { head: s.send_files, body: &of(&files_for(f, s)), ..Dialog::default() };
-            ui.dialog(&d, &[no, Button::new(s.allow_it)], |_, _| {})
+        let used = if let Some(f) = about_files(&a.wants, s) {
+            let room = f.warning.as_ref().map_or(0, |w| 19 + 13 * lines_of(w.1));
+            let d = Dialog { head: f.head, body: &of(&f.wants), room, ..Dialog::default() };
+            ui.dialog(&d, &[no, Button::new(s.allow_it)], |ui, r| {
+                if let Some((head, why)) = &f.warning {
+                    warn(ui, r.x, r.y, head, why);
+                }
+            })
         } else if let Wants::ToChange { restore, changes: c } = &a.wants {
             let head = if *restore { s.restore_backup } else { s.change_entries };
             let body = of(if c.any_here() { s.sync_changes } else { s.sync_changes_nothing });
@@ -388,7 +438,7 @@ impl Screen for ComputerAsks {
             None => return Nav::Stay,
         };
         cx.sys.answer_computer(a.number, yes, self.private);
-        if yes && matches!(a.wants, Wants::ToSend(_)) {
+        if yes && matches!(a.wants, Wants::ToSend(_) | Wants::ToFetch(_)) {
             cx.toast(s.files_begin);
         }
         Nav::Back

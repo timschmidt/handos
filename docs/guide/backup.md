@@ -31,6 +31,8 @@ The device asks each time: first whether the computer may read, then, with the n
 | `handsync restore BACKUP` | Puts back what the device lacks |
 | `handsync export BACKUP FOLDER` | Writes a backup as ordinary files |
 | `handsync put FILE... --to /Music` | Copies files onto the card |
+| `handsync get --list /Music` | Shows what is in a folder of the card |
+| `handsync get /Music/Song.mp3 --to DIR` | Copies files of the card to the computer |
 
 Private notes come along only if you allow it, and they can then be read on the computer by anybody who uses it. The vault, messages, settings and your own apps are not in the sync.
 
@@ -41,10 +43,23 @@ Private notes come along only if you allow it, and they can then be read on the 
 ![The question](../../design/screens/64i-files.png)
 
 - A file shows up only when all of it is there. If the line breaks off, it has to be sent again from its beginning.
-- Nothing on the card is replaced. A file whose name is taken is left out, and `handsync` says so.
+- A file whose name is taken is left out, and `handsync` says so. With `--replace` the old one goes to the trash of the card instead, and the question says how many will. Folders, recordings and tracks are never replaced.
 - Files that you have allowed go on coming while the device is locked. **Settings**, **Computers** shows how far they are, and **Stop** ends it.
 
-This has not been tried on the device yet, only in the simulator.
+## Files from the card
+
+`handsync get` copies files the other way, one by one or several. `handsync get --list` shows the names in a folder first. The device asks before each of them.
+
+![The question](../../design/screens/64l-recordings.png)
+
+- Each folder has a question of its own, so nobody gets recordings or tracks with a yes that was meant for music.
+- Locking the device ends it, also when it locks by itself after 15 minutes. What had come whole stays on the computer.
+- A file that is there already on the computer is replaced only with `--replace`.
+- The device's own folder, `/.handos`, cannot be read or written this way.
+
+If the device does not answer, unlock it and open **Settings**, **Computers**. A question that nobody answers within two minutes counts as a No.
+
+Copying whole files has not been tried on the device yet, only in the simulator.
 
 ## Trash
 

@@ -554,11 +554,11 @@ impl Shell {
                 }
                 out
             }
-            SyncNews::Files { name, came, all } => {
+            SyncNews::Files { name, came, all, out } => {
                 let files = s.count(all as usize, s.file_count);
                 let what: Str<48> =
                     if came == all { files.as_str().into() } else { text!("{came} {} {files}", s.of_word) };
-                let [a, b] = s.files_came;
+                let [a, b] = if out { s.files_went } else { s.files_came };
                 text!("{what}{a}{name}{b}")
             }
             SyncNews::KeptBoth => s.kept_both.into(),

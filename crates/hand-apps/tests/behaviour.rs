@@ -4,8 +4,8 @@
 use hand_apps::fake::Fake;
 use hand_apps::scenes::Stage;
 use hand_apps::services::{
-    Action, CardFault, Change, Changes, Device, Incoming, Link, LockStyle, Notes, Power, Pref, Radio, Radios,
-    Receiving, Settings, SyncNews, UsbUse, Wants,
+    Action, CardFault, Change, Changes, Device, Drawer, Incoming, Link, LockStyle, Notes, Outgoing, Power, Pref, Radio,
+    Radios, Receiving, Settings, SyncNews, UsbUse, Wants,
 };
 use hand_apps::{Id, Notice, Shell};
 use hand_ui::{Key, Panel, Point, Str, Switch, WORDS};
@@ -763,7 +763,12 @@ fn files_from_a_computer() {
     s.sys.vault.open = [true; 3];
     s.home();
     for folder in ["", "W".repeat(48).as_str()] {
-        s.sys.sync.ask(Wants::ToSend(Incoming { files: u32::MAX, bytes: u64::MAX, folder: folder.into() }));
+        s.sys.sync.ask(Wants::ToSend(Incoming {
+            files: u32::MAX,
+            bytes: u64::MAX,
+            folder: folder.into(),
+            replaces: u32::MAX,
+        }));
         s.sys.sync.asked.as_mut().unwrap().name = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW".into();
         s.shell.notify(&mut s.sys, Notice::Changed, s.now);
         s.frame();
@@ -771,18 +776,34 @@ fn files_from_a_computer() {
         s.keys(&[Key::Enter]);
         assert_eq!(s.sys.sync.answer.take(), Some((false, false)));
     }
-    s.sys.sync.ask(Wants::ToSend(Incoming { files: 1, bytes: 1, folder: "Music".into() }));
+    s.sys.sync.ask(Wants::ToSend(Incoming { files: 1, bytes: 1, folder: "Music".into(), replaces: 0 }));
     s.shell.notify(&mut s.sys, Notice::Changed, s.now);
     s.frame();
     s.now += 1500;
     s.keys(&[Key::Right, Key::Enter]);
     assert_eq!(s.sys.sync.answer.take(), Some((true, false)));
 
+    // The same for the way back, with the longest words for each sort.
+    for drawer in [Drawer::Other, Drawer::Recordings, Drawer::Tracks] {
+        for folder in ["", "W".repeat(48).as_str()] {
+            let all = Outgoing { files: u32::MAX, bytes: u64::MAX, folder: folder.into(), drawer };
+            for wants in [Wants::ToFetch(all), Wants::ToList { folder: folder.into(), drawer }] {
+                s.sys.sync.ask(wants);
+                s.sys.sync.asked.as_mut().unwrap().name = "W".repeat(32).as_str().into();
+                s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+                s.frame();
+                s.now += 1500;
+                s.keys(&[Key::Enter]);
+                assert_eq!(s.sys.sync.answer.take(), Some((false, false)));
+            }
+        }
+    }
+
     for (open, done, all) in
         [(true, 1, 2), (false, 1, 2), (true, 0, 0), (true, u64::MAX, 1), (true, u64::MAX, u64::MAX)]
     {
         s.sys.vault.open = [true, open, open];
-        s.sys.sync.receiving = Some(Receiving { name: "W".repeat(32).as_str().into(), done, all });
+        s.sys.sync.receiving = Some(Receiving { name: "W".repeat(32).as_str().into(), done, all, out: open });
         s.open(Id::Computers, 0);
         s.frame();
         s.tap(30, 303);

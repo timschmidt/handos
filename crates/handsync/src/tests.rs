@@ -4,6 +4,7 @@ use crate::backup;
 use crate::convert::title;
 use crate::disk;
 use crate::flash::{Random, TEARS, TestEnv};
+use crate::get;
 use crate::plan::What;
 use crate::port::Port;
 use crate::state::{Backup, State};
@@ -16,7 +17,7 @@ use hand_pim::rule::Rule;
 use hand_pim::store::{Arena, Class, MAX_CONTENT};
 use hand_pim::time::Local;
 use hand_pim::zone::Zone;
-use hand_sync::{Client, Done, Error, Key, Memory, Name, New, pair, serve};
+use hand_sync::{Client, Done, Error, Fetch, Key, Memory, Name, New, pair, serve};
 use hand_testkit::Scratch;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -2424,4 +2425,92 @@ fn begun_twice() {
         }
         assert_eq!(all.len(), 2, "{all:?}");
     });
+}
+
+/// Files of the card: wherever the line is cut, what is here is whole, and
+/// nothing half is left.
+#[test]
+fn a_file_comes_whole_or_not_at_all() {
+    let mut arena = small();
+    let mut d = Device::start(formatted(32), arena.memory(), TestEnv::new());
+    let mut x = Random(3);
+    let key = paired(&mut d, &mut x);
+    let r = [7; hand_sync::RANDOM];
+    let long = vec![7; 10_000];
+    d.card.files = vec![("a".into(), b"words".to_vec()), ("long".into(), long.clone()), ("none".into(), Vec::new())];
+    let dir = Scratch::new("get");
+    let wanted = ["/Music/a", "Music/long", "/Music/none"];
+    let all = tree_of(&[("a", b"words"), ("long", &long), ("none", b"")]);
+    let mut whole = false;
+    for frame in 1.. {
+        let here = dir.join(format!("{frame}"));
+        std::fs::create_dir(&here).unwrap();
+        let files = get::plan(&wanted, &here, false).unwrap();
+        let cable = Cable::new(1 << 20).cut_at(frame, Last::Half);
+        let (us, them) = cable.ends();
+        let mut m = Box::new(Memory::NEW);
+        let (r, _) = both(
+            &cable,
+            async { get::get(Fetch::open(us, &key, &me(), &r, &mut m).await?, &files, false, |_, _, _, _| {}).await },
+            serve(them, &mut d, &mut Box::new(Memory::NEW)),
+        );
+        let there = tree(&here);
+        assert!(there.iter().all(|(name, b)| all[name] == *b), "{frame}");
+        assert_eq!(r.is_ok(), there == all && cable.frames() < frame, "{frame}");
+        if r.is_ok() {
+            whole = true;
+            break;
+        }
+    }
+    assert!(whole);
+
+    // Something comes into the place while the owner is asked.
+    let here = dir.join("late");
+    std::fs::create_dir(&here).unwrap();
+    for replace in [false, true] {
+        let files = get::plan(&["/Music/a"], &here, replace).unwrap();
+        std::fs::write(here.join("a"), "mine").unwrap();
+        let cable = Cable::new(1 << 20);
+        let (us, them) = cable.ends();
+        let mut m = Box::new(Memory::NEW);
+        let (r, _) = both(
+            &cable,
+            async { get::get(Fetch::open(us, &key, &me(), &r, &mut m).await?, &files, replace, |_, _, _, _| {}).await },
+            serve(them, &mut d, &mut Box::new(Memory::NEW)),
+        );
+        assert_eq!(r.is_ok(), replace);
+        assert_eq!(tree(&here), tree_of(&[("a", if replace { b"words" } else { b"mine" })]));
+    }
+}
+
+fn tree_of(all: &[(&str, &[u8])]) -> BTreeMap<String, String> {
+    all.iter().map(|(n, b)| ((*n).to_owned(), String::from_utf8_lossy(b).into_owned())).collect()
+}
+
+/// What cannot be is said before the device is asked.
+#[test]
+fn what_to_get_and_where_to() {
+    let dir = Scratch::new("get-plan");
+    let here = dir.join("here");
+    std::fs::create_dir_all(here.join("folder")).unwrap();
+    std::fs::write(here.join("old"), "").unwrap();
+    std::os::unix::fs::symlink("/dev/null", here.join("link")).unwrap();
+    let wrong = |paths: &[&str], replace| get::plan(paths, &here, replace).unwrap_err().to_string();
+    for (path, replace, why) in [
+        ("/Music/", false, "name a file"),
+        ("/Music/..", false, "name a file"),
+        ("", false, "name a file"),
+        ("/Music/old", false, "--replace writes over it"),
+        ("/Music/folder", true, "it is no file"),
+        ("/Music/link", true, "is a link"),
+    ] {
+        let said = wrong(&[path], replace);
+        assert!(said.contains(why), "{path}: {said}");
+    }
+    assert!(wrong(&["/a/x", "/b/x"], false).contains("called x"));
+    assert!(get::plan(&["/a/x"], &dir.join("nowhere"), false).is_err());
+    let many: Vec<String> = (0..300).map(|i| format!("/Music/{i}{}", "x".repeat(200))).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    assert!(wrong(&many, false).contains("too many"));
+    assert_eq!(get::plan(&["/Music/old"], &here, true).unwrap().len(), 1);
 }

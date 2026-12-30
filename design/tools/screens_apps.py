@@ -1172,6 +1172,20 @@ def receiving(c):
     ui.bar(c, "Stop", "Pair…", "icon:trash")
 
 
+@screen("64k-replace", "The same with --replace: the device has counted how many files would be replaced. They go to the trash of the card.", TOOL)
+def files_replace(c):
+    desk(c)
+    x, y, _ = ui.dialog(c, "Files for the card", "“workbench”, paired 12 Dec, wants to put 12 files (48 MB) into “Music” on the card.", [NO, ("Allow", {})], extra=32)
+    warn(c, x, y, "Replaces 3 files", "What is there goes to the trash")
+
+
+@screen("64l-recordings", "A paired computer wants to read files of the card. Recordings and tracks have a question of their own, with a warning. Locking the device ends it.", TOOL)
+def files_out(c):
+    desk(c)
+    x, y, _ = ui.dialog(c, "Files from the card", "“workbench”, paired 12 Dec, wants to read 2 files (3.4 MB) in “Recordings” on the card.", [NO, ("Allow", {})], extra=32)
+    warn(c, x, y, "Your recordings", "Anybody there can hear them")
+
+
 @screen("74-game", "Games carry over from Orpheus: 4096, Solitaire, Blocks, Bricks and Salvo, re-laid for this screen.", MED)
 def game(c):
     ui.title(c, "4096", back=True)

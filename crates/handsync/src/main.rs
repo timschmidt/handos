@@ -1,6 +1,7 @@
 use embassy_futures::block_on;
-use hand_sync::{Client, Files, Memory, Name, New, RANDOM, Reason, pair};
+use hand_sync::{Client, Fetch, Files, Memory, Name, New, RANDOM, Reason, pair};
 use handsync::backup;
+use handsync::get;
 use handsync::plan::{Line, What};
 use handsync::port::Port;
 use handsync::put;
@@ -28,6 +29,11 @@ folder of ordinary files: Calendar.ics, Tasks.ics, Contacts.vcf, Notes/*.md.
   handsync export BACKUP FOLDER Write a backup as ordinary files
   handsync put FILE...          Copy files onto the card of the device
       --to FOLDER               Into this folder of the card, such as /Music
+      --replace                 Files of the same name go to the trash there
+  handsync get --list [FOLDER]  Show what is in a folder of the card
+  handsync get FILE... --to DIR Copy files of the card, such as /Music/Song.mp3,
+                                into a folder here
+      --replace                 Write over files of the same name here
   handsync unpair               The device forgets this computer
 
 Everywhere:
@@ -40,9 +46,13 @@ Nothing is sent before you agree on the device. If an entry was changed on both
 sides, both versions are kept. What a sync replaces or deletes on the device
 goes to its trash.
 
-Files for the card are copied only after you agree on the device, and nothing
-there is ever replaced. They come also while it is locked. You can stop them
-there in Settings, Computers.
+Files for the card are copied only after you agree on the device. With --replace
+the question there says how many files would be replaced. They come also while it
+is locked. You can stop them there in Settings, Computers.
+
+Files from the card: the device asks once for each folder, so recordings and
+tracks always have a question of their own. Locking the device ends it. A file
+that did not come whole is not kept. Only you can read the new files here.
 
 Private entries come along only if you allow it there. They are then readable in
 the folder, in the backups for some weeks, and in the state. At the next sync
@@ -77,6 +87,8 @@ struct Args {
     delete: bool,
     remove_private: bool,
     to: Option<String>,
+    replace: bool,
+    list: bool,
 }
 
 fn args() -> Result<Args, lexopt::Error> {
@@ -92,6 +104,8 @@ fn args() -> Result<Args, lexopt::Error> {
             Long("state") => a.state = Some(p.value()?.into()),
             Long("dry-run") => a.dry = true,
             Long("delete") => a.delete = true,
+            Long("replace") => a.replace = true,
+            Long("list") => a.list = true,
             Long("to") => a.to = Some(p.value()?.string()?),
             Long("remove-private") => a.remove_private = true,
             Value(v) => a.words.push(v.string()?),
@@ -187,16 +201,27 @@ fn run(args: &Args) -> Result<bool, Trouble> {
         println!("{n} entries written.");
         return Ok(true);
     }
-    if args.to.is_some() && words.first() != Some(&"put") {
-        return Err(other("--to goes with: handsync put FILE..."));
+    let command = words.first().copied().unwrap_or("");
+    if (args.to.is_some() || args.replace) && !matches!(command, "put" | "get") {
+        return Err(other("--to and --replace go with: handsync put, or handsync get"));
     }
+    if args.list && (command != "get" || words.len() > 2 || args.to.is_some() || args.replace) {
+        return Err(other("That is: handsync get --list [FOLDER]"));
+    }
+    // What is wrong here is said before the device is asked.
+    let wanted = match (&words[..], &args.to) {
+        (["get", ..], _) if args.list => Some(Vec::new()),
+        (["get", files @ ..], Some(to)) if !files.is_empty() => Some(get::plan(files, Path::new(to), args.replace)?),
+        (["get", ..], _) => return Err(other("Say which files, and where to: handsync get /Music/Song.mp3 --to DIR")),
+        _ => None,
+    };
     let files = match &words[..] {
         ["put"] => return Err(other("Say which files: handsync put FILE...")),
         ["put", files @ ..] => Some(put::read(&files.iter().map(Path::new).collect::<Vec<_>>())?),
         _ => None,
     };
     let backup = match words[..] {
-        _ if files.is_some() => None,
+        _ if files.is_some() || wanted.is_some() => None,
         [] | ["sync"] | ["unpair"] => None,
         ["restore", from] => Some(open_backup(&place, from)?),
         _ => return Err(other("That is no command. See handsync --help.")),
@@ -213,15 +238,20 @@ fn run(args: &Args) -> Result<bool, Trouble> {
         let folder = if to.starts_with('/') { to.into() } else { format!("/{to}") };
         let sent = block_on(async {
             let device = Files::open(port, &paired.key, &me, &secret, &mut memory).await?;
-            put::put(device, &files, &folder, say_file).await
+            put::put(device, &files, &folder, args.replace, |n, d, a, e| say_file(n, d, a, e, "on the card")).await
         });
-        let kept = sent.map_err(|e| match e {
-            Trouble::Device(hand_sync::Error::Ended(Reason::Other)) => {
-                other("This device cannot take files. HandOS on it may be older than this tool.")
+        return Ok(sent.map_err(too_old)? == files.len());
+    }
+    if let Some(wanted) = wanted {
+        let came = block_on(async {
+            let device = Fetch::open(port, &paired.key, &me, &secret, &mut memory).await?;
+            if args.list {
+                show_list(&get::list(device, words.get(1).unwrap_or(&"/")).await?);
+                return Ok(0);
             }
-            e => e,
-        })?;
-        return Ok(kept == files.len());
+            get::get(device, &wanted, args.replace, |n, d, a, e| say_file(n, d, a, e, "copied")).await
+        });
+        return Ok(came.map_err(too_old)? == wanted.len());
     }
     if words == ["unpair"] {
         let sure = match block_on(Client::unpair(port, &paired.key, &me, &secret, &mut memory)) {
@@ -254,6 +284,25 @@ fn run(args: &Args) -> Result<bool, Trouble> {
     Ok(!report.again)
 }
 
+fn too_old(e: Trouble) -> Trouble {
+    match e {
+        Trouble::Device(hand_sync::Error::Ended(Reason::Other)) => {
+            other("This device cannot do that with files. HandOS on it may be older than this tool.")
+        }
+        e => e,
+    }
+}
+
+fn show_list(all: &[get::Row]) {
+    for r in all {
+        let (size, end) = if r.folder { (String::new(), "/") } else { (size(r.size), "") };
+        println!("{size:>10}  {}{end}", r.name);
+    }
+    if all.is_empty() {
+        println!("Nothing is in there.");
+    }
+}
+
 fn size(bytes: u64) -> String {
     match bytes {
         0..1000 => format!("{bytes} B"),
@@ -263,7 +312,7 @@ fn size(bytes: u64) -> String {
 }
 
 /// How far a file is, or what has become of it.
-fn say_file(name: &str, done: u64, all: u64, end: Option<Result<(), Reason>>) {
+fn say_file(name: &str, done: u64, all: u64, end: Option<Result<(), Reason>>, there: &str) {
     let shows = std::io::stderr().is_terminal();
     match end {
         None if shows => eprint!("\r{name}: {} of {}   ", size(done), size(all)),
@@ -273,7 +322,7 @@ fn say_file(name: &str, done: u64, all: u64, end: Option<Result<(), Reason>>) {
                 eprint!("\r\x1b[K");
             }
             match end {
-                Ok(()) => println!("{name}: {} on the card", size(all)),
+                Ok(()) => println!("{name}: {} {there}", size(all)),
                 Err(why) => println!("{name}: left out. {}", Trouble::Device(hand_sync::Error::Ended(why))),
             }
         }

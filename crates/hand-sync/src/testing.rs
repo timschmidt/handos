@@ -2,7 +2,7 @@
 //! file for its tests too.
 
 use crate::flash::{Flash, Random, TestEnv};
-use crate::{Changes, Consent, Host, Job, Offer, Pairing, Partner, Question, Reason};
+use crate::{Changes, Consent, Host, Item, Job, Names, Offer, Pairing, Partner, Question, Reason};
 use core::future::{Future, poll_fn};
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
@@ -180,6 +180,8 @@ pub struct Device<'m> {
     pub consent: Consent,
     /// The kinds that the owner agrees to.
     pub kinds: u8,
+    /// The owner is not there when it is about changes.
+    pub no_answer: Option<Reason>,
     /// What the owner was shown.
     pub shown: Vec<Changes>,
     /// The name it was asked with, and whether old versions are kept, for each.
@@ -209,6 +211,10 @@ pub struct Card {
     pub no: Option<Reason>,
     /// After so many bytes together, something is wrong.
     pub fails: Option<(u64, Reason)>,
+    /// What is being read, and how much of it was.
+    pub reads: Option<(usize, usize)>,
+    /// So many names of the list were given.
+    pub listed: usize,
 }
 
 pub const RECORDS_KEY: [u8; 32] = [9; 32];
@@ -232,6 +238,7 @@ impl<'m> Device<'m> {
             pairing: None,
             consent: Consent::WithPrivate,
             kinds: 0xff,
+            no_answer: None,
             shown: Vec::new(),
             asked: Vec::new(),
             clock: u32::MAX - 5,
@@ -292,10 +299,10 @@ impl Host for Device<'_> {
         self.clock
     }
 
-    async fn agree(&mut self, who: &Partner, what: &Question<'_>) -> u8 {
+    async fn agree(&mut self, who: &Partner, what: &Question<'_>) -> Result<u8, Reason> {
         self.shown.push(*what.changes);
         self.asked.push((who.name.as_str().to_owned(), what.keeps_old));
-        self.kinds
+        self.no_answer.map_or(Ok(self.kinds), Err)
     }
 
     async fn offered(&mut self, _: &Partner, f: &Offer<'_>) -> Result<(), Reason> {
@@ -330,6 +337,54 @@ impl Host for Device<'_> {
             self.card.files.push((name, all));
         }
         Ok(())
+    }
+
+    async fn look(&mut self, _: &Partner, folder: &str) -> Result<(), Reason> {
+        self.card.asked.push((0, 0, folder.to_owned()));
+        self.card.listed = 0;
+        self.card.no.map_or(Ok(()), Err)
+    }
+
+    async fn items(&mut self, to: &mut [u8]) -> Result<usize, Reason> {
+        let mut at = 0;
+        while let Some((name, all)) = self.card.files.get(self.card.listed)
+            && let Some(end) = (Item { folder: false, size: all.len() as u64, name }).write(to, at)
+        {
+            (at, self.card.listed) = (end, self.card.listed + 1);
+        }
+        Ok(at)
+    }
+
+    async fn wanted(&mut self, _: &Partner, all: &Names<'_>) -> Result<u64, Reason> {
+        let size = |n: &str| self.card.files.iter().find(|f| f.0 == n).map_or(0, |f| f.1.len() as u64);
+        let bytes = all.iter().map(size).sum();
+        self.card.asked.push((all.iter().count() as u32, bytes, all.folder.to_owned()));
+        self.card.no.map_or(Ok(bytes), Err)
+    }
+
+    async fn open(&mut self, name: &str) -> Result<u64, Reason> {
+        let i = self.card.files.iter().position(|f| f.0 == name).ok_or(Reason::Missing)?;
+        self.card.reads = Some((i, 0));
+        Ok(self.card.files[i].1.len() as u64)
+    }
+
+    async fn read(&mut self, to: &mut [u8]) -> Result<usize, Reason> {
+        let (i, at) = self.card.reads.as_mut().unwrap();
+        let rest = &self.card.files[*i].1[*at..];
+        let n = rest.len().min(to.len());
+        if let Some((left, why)) = &mut self.card.fails {
+            let why = *why;
+            match left.checked_sub(n as u64) {
+                Some(rest) => *left = rest,
+                None => {
+                    self.card.fails = None;
+                    return Err(why);
+                }
+            }
+        }
+        to[..n].copy_from_slice(&rest[..n]);
+        *at += n;
+        Ok(n)
     }
 
     async fn patience(&mut self) {

@@ -6,7 +6,7 @@
 
 use crate::noise::{Cipher, TAG};
 use crate::{Error, Reason};
-use embedded_io_async::{Read, Write};
+use embedded_io_async::{ErrorKind, Read, ReadExactError, Write};
 use hand_pim::store::MAX_CONTENT;
 use zeroize::Zeroize;
 
@@ -77,6 +77,11 @@ impl Memory {
         self.bytes[..self.used.min(FRAME)].zeroize();
         self.used = 0;
     }
+}
+
+/// The line may say that it has waited long enough.
+fn gone(e: &impl embedded_io_async::Error) -> Error {
+    if e.kind() == ErrorKind::TimedOut { Error::Late } else { Error::Cut }
 }
 
 fn head(kind: Kind, len: usize) -> [u8; HEAD] {
@@ -151,7 +156,10 @@ impl<S: Read + Write> Link<S> {
     }
 
     async fn bytes(&mut self, to: &mut [u8]) -> Result<(), Error> {
-        self.stream.read_exact(to).await.map_err(|_| Error::Cut)
+        self.stream.read_exact(to).await.map_err(|e| match e {
+            ReadExactError::UnexpectedEof => Error::Cut,
+            ReadExactError::Other(e) => gone(&e),
+        })
     }
 
     /// One byte that nobody asked for, or the end of the stream: ends the

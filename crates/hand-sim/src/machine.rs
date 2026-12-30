@@ -235,6 +235,22 @@ impl Helpers {
         all
     }
 
+    /// Puts a file onto the card, with the folders on the way. False if that
+    /// fails.
+    pub fn lay(&mut self, path: &str, bytes: &[u8]) -> bool {
+        let Some(c) = &mut self.card else { return false };
+        for (i, _) in path.match_indices('/').skip(1) {
+            _ = block_on(c.create_dir(&path[..i]));
+        }
+        let Ok(mut f) = block_on(c.open(path, OpenMode::Truncate)) else { return false };
+        for piece in bytes.chunks(4096) {
+            if block_on(c.write(&mut f, piece)).ok() != Some(piece.len()) {
+                return false;
+            }
+        }
+        block_on(c.close(f)).is_ok() && block_on(c.flush()).is_ok()
+    }
+
     /// What is in a file of the card.
     pub fn contents(&mut self, path: &str) -> Option<Vec<u8>> {
         let c = self.card.as_mut()?;

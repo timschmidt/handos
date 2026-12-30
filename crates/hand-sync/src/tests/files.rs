@@ -9,7 +9,7 @@ fn sum(b: &[u8]) -> [u8; 32] {
 
 fn offer(files: &[(&str, &[u8])]) -> Offer<'static> {
     let bytes = files.iter().map(|f| f.1.len() as u64).sum();
-    Offer { count: files.len() as u32, bytes, folder: "/Music" }
+    Offer { count: files.len() as u32, bytes, folder: "/Music", replace: None }
 }
 
 /// One file, as `handsync` sends it.
@@ -136,7 +136,7 @@ fn one_is_left_and_the_next_comes() {
     let (r, done) = session(&mut d, async |end| {
         let mut m = Box::new(Memory::NEW);
         let mut c = Files::open(end, &key, &ME, &bytes(&mut x), &mut m).await?;
-        c.offer(&Offer { count: 4, bytes: 20, folder: "/" }).await?;
+        c.offer(&Offer { count: 4, bytes: 20, folder: "/", replace: None }).await?;
         assert_eq!(c.file("old", 3, &sum(b"new")).await?, Way::Left(Reason::Exists));
         assert_eq!(c.file("a/b", 3, &sum(b"new")).await?, Way::Left(Reason::Path));
         assert_eq!(c.file("changed", 3, &sum(b"new")).await?, Way::At(0));
@@ -155,7 +155,7 @@ fn not_more_files_than_agreed() {
     let mut arena = small();
     let (mut d, mut x, key) = device(&mut arena);
     let me = Request::Start { want: Want::Files, computer: ME.computer, replica: 0, name: ME.name };
-    let all = Request::Offer(Offer { count: 2, bytes: 10, folder: "/" });
+    let all = Request::Offer(Offer { count: 2, bytes: 10, folder: "/", replace: None });
     let file = |size| Request::File { size, sum: [0; 32], name: "a" };
     let (long, note) = (vec![0; PIECE + 1], Request::Get(Ids(&[0; 8])));
     let no = |why| Err(Error::Ended(why));
@@ -189,6 +189,17 @@ fn not_more_files_than_agreed() {
         assert_eq!(done, end, "{requests:?}");
         assert!(d.card.files.is_empty());
     }
+    // The names of those that may take a place are as many as the files.
+    d.card = Card::default();
+    let ((), done) = session(&mut d, async |us| {
+        let mut m = Box::new(Memory::NEW);
+        let mut link = nobody_yet(us, &key, &mut m, &mut x).await;
+        for r in [me, Request::Offer(Offer { count: 1, bytes: 10, folder: "/", replace: Some("a\0b") })] {
+            ask(&mut link, &mut m, &r).await;
+            _ = link.receive(&mut m).await;
+        }
+    });
+    assert_eq!((done, d.card.asked.len()), (Err(Error::Broken), 0));
     // And a sync takes no files.
     let me = Request::Start { want: Want::Sync, computer: ME.computer, replica: 0, name: ME.name };
     for r in [all, file(1), Request::Piece(b"1"), Request::Enough] {
@@ -227,4 +238,166 @@ fn unknown_wishes() {
     let (us, them) = cable.ends();
     let (r, _) = both(&cable, put(us, &key, &mut x, &[]), serve(them, &mut d, &mut Box::new(Memory::NEW)));
     assert_eq!(r, Err(Error::Ended(Reason::Other)));
+}
+
+/// Takes these files, and reads each until its end.
+async fn take(end: End, key: &Key, x: &mut Random, names: &[&str]) -> Result<Vec<Result<Vec<u8>, Reason>>, Error> {
+    let mut m = Box::new(Memory::NEW);
+    let mut c = Fetch::open(end, key, &ME, &bytes(x), &mut m).await?;
+    c.want(&Names { folder: "/Music", names: &names.join("\0") }).await?;
+    let mut all = Vec::new();
+    for name in names {
+        all.push(take_one(&mut c, name).await?);
+    }
+    c.finish().await?;
+    Ok(all)
+}
+
+async fn take_one(c: &mut Fetch<'_, End>, name: &str) -> Result<Result<Vec<u8>, Reason>, Error> {
+    let size = match c.file(name).await? {
+        Ok(size) => size,
+        Err(why) => return Ok(Err(why)),
+    };
+    let mut all = Vec::new();
+    loop {
+        match c.next().await? {
+            Next::Piece(b) => all.extend(b),
+            Next::Left(why) => return Ok(Err(why)),
+            Next::End(s) => {
+                assert_eq!((s, size), (sum(&all), all.len() as u64));
+                return Ok(Ok(all));
+            }
+        }
+    }
+}
+
+fn shelf() -> Vec<(String, Vec<u8>)> {
+    let long: Vec<u8> = (0..100_000u32).map(|i| (i.wrapping_mul(i) >> 7) as u8).collect();
+    let even = long[..2 * PIECE].to_vec();
+    [("a", b"some words".to_vec()), ("empty", Vec::new()), ("long", long), ("even", even)]
+        .map(|(n, b)| (n.to_owned(), b))
+        .into()
+}
+
+#[test]
+fn files_go_whole() {
+    let mut arena = small();
+    let (mut d, mut x, key) = device(&mut arena);
+    let names = ["a", "empty", "long", "even"];
+    for room in [300, 1 << 20] {
+        d.card = Card { files: shelf(), ..Card::default() };
+        let cable = Cable::new(room).listen();
+        let (us, them) = cable.ends();
+        let mut m = Box::new(Memory::NEW);
+        let (r, done) = both(&cable, take(us, &key, &mut x, &names), serve(them, &mut d, &mut m));
+        assert_eq!(r.unwrap(), shelf().into_iter().map(|f| Ok(f.1)).collect::<Vec<_>>());
+        let bytes = 10 + 100_000 + 2 * PIECE as u64;
+        assert_eq!(done, Ok(Done::Gave { files: 4, bytes }));
+        assert_eq!(d.card.asked, [(4, bytes, "/Music".to_owned())]);
+        assert!(!cable.heard().windows(10).any(|w| w == b"some words"));
+        assert!(m.bytes.iter().all(|b| *b == 0));
+    }
+}
+
+#[test]
+fn a_list_of_any_length() {
+    let mut arena = small();
+    let (mut d, mut x, key) = device(&mut arena);
+    for count in [0, 1, 1000] {
+        d.card = Card { files: (0..count).map(|i| (format!("file {i}"), vec![0; i])).collect(), ..Card::default() };
+        let (r, done) = session(&mut d, async |end| {
+            let mut m = Box::new(Memory::NEW);
+            let mut c = Fetch::open(end, &key, &ME, &bytes(&mut x), &mut m).await?;
+            let mut all = Vec::new();
+            c.list("/Music", |i| all.push((i.name.to_owned(), vec![0; i.size as usize]))).await?;
+            c.finish().await.map(|()| all)
+        });
+        assert!(r.unwrap() == d.card.files);
+        assert_eq!(done, Ok(Done::Gave { files: 0, bytes: 0 }));
+        assert_eq!(d.card.asked, [(0, 0, "/Music".to_owned())]);
+    }
+}
+
+/// Without a yes the computer hears why, and nothing else: also not that there
+/// is no such file.
+#[test]
+fn nothing_goes_before_the_owner_agrees() {
+    let mut arena = small();
+    let (mut d, mut x, key) = device(&mut arena);
+    for why in [Reason::Refused, Reason::NoAnswer, Reason::NoCard] {
+        for name in ["a", "nowhere"] {
+            d.card = Card { files: shelf(), no: Some(why), ..Card::default() };
+            let (r, done) = session(&mut d, async |end| take(end, &key, &mut x, &[name]).await);
+            assert_eq!((r, done), (Err(Error::Ended(why)), Err(Error::Ended(why))));
+        }
+        let (r, _) = session(&mut d, async |end| {
+            let mut m = Box::new(Memory::NEW);
+            let mut c = Fetch::open(end, &key, &ME, &bytes(&mut x), &mut m).await?;
+            c.list("/Music", |i| panic!("{i:?}")).await
+        });
+        assert_eq!(r, Err(Error::Ended(why)));
+    }
+    d.card.no = None;
+    let (r, _) = session(&mut d, async |end| take(end, &key, &mut x, &["nowhere", "a"]).await);
+    assert_eq!(r, Ok(vec![Err(Reason::Missing), Ok(b"some words".to_vec())]));
+}
+
+/// One that cannot be read to its end does not keep the next one away, unless
+/// the card has failed.
+#[test]
+fn a_file_that_changes_meanwhile() {
+    let mut arena = small();
+    let (mut d, mut x, key) = device(&mut arena);
+    for (why, goes_on) in [(Reason::Changed, true), (Reason::Card, false), (Reason::Stopped, false)] {
+        d.card = Card { files: shelf(), fails: Some((3 * PIECE as u64, why)), ..Card::default() };
+        let (r, _) = session(&mut d, async |end| take(end, &key, &mut x, &["long", "a"]).await);
+        let want = if goes_on { Ok(vec![Err(why), Ok(b"some words".to_vec())]) } else { Err(Error::Ended(why)) };
+        assert_eq!(r, want);
+    }
+}
+
+#[test]
+fn not_more_goes_than_agreed() {
+    let mut arena = small();
+    let (mut d, mut x, key) = device(&mut arena);
+    let me = Request::Start { want: Want::Fetch, computer: ME.computer, replica: 0, name: ME.name };
+    let all = Request::Fetch(Names { folder: "/", names: "a" });
+    let no = |why| Err(Error::Ended(why));
+    let cases: [(&[Request], _, usize); 11] = [
+        (&[Request::Open("a")], no(Reason::NotAllowed), 0),
+        (&[Request::Look("/"), Request::Open("a")], no(Reason::NotAllowed), 1),
+        (&[all, Request::Open("a"), Request::Open("a")], no(Reason::NotAllowed), 1),
+        // A larger one than was asked for.
+        (&[all, Request::Open("long"), Request::Open("a")], no(Reason::NotAllowed), 1),
+        (&[Request::Look("/Mu\u{202e}sic")], no(Reason::Path), 0),
+        (&[Request::Fetch(Names { folder: "/a\nb", names: "a" })], no(Reason::Path), 0),
+        (&[Request::List], Err(Error::Broken), 0),
+        (&[Request::Get(Ids(&[0; 8]))], Err(Error::Broken), 0),
+        (&[Request::File { size: 1, sum: [0; 32], name: "a" }], Err(Error::Broken), 0),
+        (&[all, Request::Piece(b"1")], Err(Error::Broken), 1),
+        (&[Request::Look("/"); 9], no(Reason::TooLong), 8),
+    ];
+    for (requests, end, asked) in cases {
+        d.card = Card { files: shelf(), ..Card::default() };
+        let (longest, done) = session(&mut d, async |us| {
+            let mut m = Box::new(Memory::NEW);
+            let mut link = nobody_yet(us, &key, &mut m, &mut x).await;
+            let mut longest = 0;
+            for r in [me].iter().chain(requests) {
+                ask(&mut link, &mut m, r).await;
+                // All answers to it: a file has three, a list two.
+                let answers = match r {
+                    Request::Open("a") => 3,
+                    Request::Look(_) => 2,
+                    _ => 1,
+                };
+                for _ in 0..answers {
+                    longest = longest.max(link.receive(&mut m).await.unwrap_or(0));
+                }
+            }
+            longest
+        });
+        assert_eq!((done, d.card.asked.len()), (end, asked), "{requests:?}");
+        assert!(longest < 200, "{requests:?}");
+    }
 }

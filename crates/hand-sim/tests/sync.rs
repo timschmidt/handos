@@ -5,8 +5,8 @@ mod usb;
 
 use hand_apps::Id;
 use hand_apps::services::{
-    Agenda, Computers as _, Field, LockStyle, Moment, Notes as _, Pairing, Pictures as _, Record, Records as _,
-    Vault as _, Wants,
+    Agenda, Computers as _, Drawer, Field, LockStyle, Moment, Notes as _, Pairing, Pictures as _, Record, Records as _,
+    Trash as _, Vault as _, Wants,
 };
 use hand_sim::card::Card;
 use hand_sim::machine::{Disk, Real, Sim, start_with_sync};
@@ -650,4 +650,131 @@ fn half_a_file_is_none() {
     let (exit, text) = d.until_over(r);
     assert!(exit == 1 && text.contains("Stopped"), "{text}");
     assert_eq!(d.music(), before);
+}
+
+impl Desk {
+    /// `handsync get`, into a folder beside the other one.
+    fn get(&self, args: &[&str]) -> Run {
+        std::fs::create_dir_all(self.dir.join("here")).unwrap();
+        let to = self.dir.join("here").to_str().unwrap().to_owned();
+        self.run(&[&["get", "--to", &to], args].concat(), "")
+    }
+
+    /// What is there, hidden files too.
+    fn here(&self) -> Vec<String> {
+        let mut all: Vec<_> = std::fs::read_dir(self.dir.join("here"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_str().unwrap().to_owned())
+            .collect();
+        all.sort();
+        all
+    }
+
+    /// Puts files there without a computer.
+    fn lay(&mut self, path: &str, bytes: &[u8]) {
+        assert!(self.s.helpers.lay(path, bytes), "{path}");
+    }
+}
+
+#[test]
+fn files_go_to_the_computer() {
+    let mut d = Desk::new("sync-get");
+    d.pair();
+    let song = sound(3_000_001);
+    d.lay("/Music/Ein Lied für Dich.mp3", &song);
+    d.lay("/Recordings/REC-1.wav", b"voice");
+    let r = d.run(&["get", "--list", "/music"], "");
+    d.until_asked();
+    let wants = d.s.stage.sys.asked().unwrap().wants;
+    assert_eq!(wants, Wants::ToList { folder: "Music".into(), drawer: Drawer::Other });
+    d.answer(YES);
+    let (exit, text) = d.until_over(r);
+    assert!(exit == 0 && text.contains("3.0 MB  Ein Lied für Dich.mp3\n"), "{text}");
+
+    // The recording has a question of its own, though it was named first.
+    let r = d.get(&["/Recordings/REC-1.wav", "/Music/Ein Lied für Dich.mp3", "/Music/nowhere"]);
+    let mut asked = Vec::new();
+    for _ in 0..2 {
+        d.until_asked();
+        let Wants::ToFetch(f) = d.s.stage.sys.asked().unwrap().wants else { panic!() };
+        asked.push((f.files, f.bytes, f.folder.to_string(), f.drawer));
+        d.answer(YES);
+    }
+    let (exit, text) = d.until_over(r);
+    assert!(exit == 3 && text.contains("nowhere: left out. There is no such file"), "{text}");
+    let music = (2, 3_000_001, "Music".to_owned(), Drawer::Other);
+    assert_eq!(asked, [music, (1, 5, "Recordings".to_owned(), Drawer::Recordings)]);
+    assert_eq!(d.here(), ["Ein Lied für Dich.mp3", "REC-1.wav"]);
+    assert!(std::fs::read(d.dir.join("here/Ein Lied für Dich.mp3")).unwrap() == song);
+    assert_eq!(std::fs::read(d.dir.join("here/REC-1.wav")).unwrap(), b"voice");
+
+    // Not in the place of another one, and nobody is asked for nothing.
+    let r = d.get(&["/Recordings/REC-1.wav"]);
+    let (exit, text) = d.until_over(r);
+    assert!(exit == 1 && text.contains("there already"), "{text}");
+    std::fs::write(d.dir.join("here/REC-1.wav"), "mine").unwrap();
+    let r = d.get(&["--replace", "/Recordings/REC-1.wav"]);
+    d.answer(YES);
+    assert_eq!(d.until_over(r).0, 0);
+    assert_eq!(std::fs::read(d.dir.join("here/REC-1.wav")).unwrap(), b"voice");
+}
+
+/// Nothing without a yes, nothing of the system, and nothing any more when the
+/// device is locked.
+#[test]
+fn a_lock_ends_what_goes_to_the_computer() {
+    let mut d = Desk::new("sync-get-lock");
+    d.pair();
+    d.lay("/Music/long", &sound(20_000_000));
+    d.lay("/.handos/apps/one", b"secret");
+    let r = d.get(&["/Music/long"]);
+    d.answer(&[Key::Enter]);
+    let (exit, text) = d.until_over(r);
+    assert!(exit == 1 && text.contains("Refused"), "{text}");
+    for args in [&["/.handos/apps/one"][..], &["/Music/../.handos/apps/one"]] {
+        let r = d.get(args);
+        let (exit, text) = d.until_over(r);
+        assert!(exit == 1 && text.contains("cannot have such a folder"), "{text}");
+    }
+    for how in ["lock", "stop"] {
+        let r = d.get(&["/Music/long"]);
+        d.answer(YES);
+        d.until("the middle", |s| s.stage.sys.receiving().is_some_and(|r| r.out && r.done > 1_000_000));
+        if how == "lock" {
+            d.s.stage.keys(&[Key::Lock]);
+            assert!(d.s.stage.sys.receiving().is_none_or(|r| r.done < r.all));
+        } else {
+            d.s.stage.open(Id::Computers, 0);
+            d.s.stage.tap(30, 303);
+        }
+        let (exit, text) = d.until_over(r);
+        let why = if how == "lock" { "device was locked" } else { "Stopped on the device" };
+        assert!(exit == 1 && text.contains(why), "{text}");
+        assert_eq!(d.here(), [""; 0]);
+        d.s.stage.keys(&[Key::Char(' ')]);
+        d.until("open", |s| s.stage.shell.screen() == Id::Launcher || how == "stop");
+    }
+}
+
+#[test]
+fn a_file_takes_the_place_of_another() {
+    let mut d = Desk::new("sync-put-replace");
+    d.pair();
+    d.lay("/Music/a.mp3", b"old");
+    std::fs::write(d.dir.join("a.mp3"), "newer").unwrap();
+    std::fs::write(d.dir.join("b.mp3"), "words").unwrap();
+    let files = [d.dir.join("a.mp3"), d.dir.join("b.mp3")].map(|f| f.to_str().unwrap().to_owned());
+    let r = d.run(&["put", "--replace", "--to", "/Music", &files[0], &files[1]], "");
+    d.until_asked();
+    let Wants::ToSend(f) = d.s.stage.sys.asked().unwrap().wants else { panic!() };
+    assert_eq!((f.files, f.bytes, f.replaces), (2, 10, 1));
+    d.answer(YES);
+    let (exit, text) = d.until_over(r);
+    assert_eq!(exit, 0, "{text}");
+    assert_eq!(d.s.helpers.contents("/Music/a.mp3").unwrap(), b"newer");
+    // It is in the trash like any other, and comes back beside the new one.
+    d.until("the trash", |s| (0..s.stage.sys.thrown()).any(|i| s.stage.sys.thrown_at(i).unwrap().title == "a.mp3"));
+    let id = d.s.stage.sys.thrown_at(0).unwrap();
+    assert!(d.s.stage.sys.bring_back(id.what, id.id));
+    d.until("both", |s| s.helpers.contents("/Music/a (2).mp3").is_some_and(|b| b == b"old"));
 }

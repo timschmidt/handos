@@ -11,7 +11,7 @@ mod testing;
 
 // What both find in their own crates.
 use hand_pim::store;
-use hand_sync::{Changes, Consent, Host, Job, Offer, Pairing, Partner, Question, Reason};
+use hand_sync::{Changes, Consent, Host, Item, Job, Names, Offer, Pairing, Partner, Question, Reason};
 
 use device::{Parts, Session, Unit};
 use embassy_time::Duration;
@@ -97,7 +97,7 @@ fn no_answer_is_a_no() {
     let (there, here) = cable.ends();
     let (mut memory, mut own) = (Box::new(Memory::NEW), Box::new(Memory::NEW));
     let end = finish(pin!(session.serve(here, &mut memory)), pin!(open(there, &key, &mut own)));
-    assert_eq!(end, Err(Error::Ended(Reason::Refused)));
+    assert_eq!(end, Err(Error::Ended(Reason::NoAnswer)));
     assert_eq!((u.stage.sys.asked(), u.stage.sys.sync_news()), (None, None));
 }
 

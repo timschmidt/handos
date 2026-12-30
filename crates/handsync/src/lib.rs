@@ -14,6 +14,7 @@ pub mod convert;
 pub mod disk;
 pub mod doc;
 pub mod folder;
+pub mod get;
 pub mod plan;
 pub mod port;
 pub mod put;
@@ -25,7 +26,7 @@ pub mod world;
 #[cfg(test)]
 use hand_pim::store;
 #[cfg(test)]
-use hand_sync::{Changes, Consent, Host, Job, Offer, Pairing, Partner, Question, Reason};
+use hand_sync::{Changes, Consent, Host, Item, Job, Names, Offer, Pairing, Partner, Question, Reason};
 #[cfg(test)]
 #[allow(dead_code, reason = "shared with hand-pim")]
 #[path = "../../hand-pim/src/testing.rs"]

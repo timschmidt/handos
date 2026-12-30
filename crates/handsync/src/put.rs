@@ -8,6 +8,9 @@ use std::fs::File;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
+/// The names of all have to fit into one message.
+const MOST: usize = 32 * 1024;
+
 /// A file that was read once already.
 pub struct Local {
     path: PathBuf,
@@ -62,17 +65,24 @@ pub fn read(paths: &[&Path]) -> Result<Vec<Local>, Trouble> {
     Ok(all)
 }
 
-/// Sends them into `folder` of the card. `tell` gets each file with the bytes
+/// Sends them into `folder` of the card, with `replace` also in the place of
+/// others. `tell` gets each file with the bytes
 /// that are there, and at its end why it is not there, if so. Returns how
 /// many are on the card.
 pub async fn put<S: Read + Write>(
     mut device: Files<'_, S>,
     files: &[Local],
     folder: &str,
+    replace: bool,
     mut tell: impl FnMut(&str, u64, u64, Option<Result<(), Reason>>),
 ) -> Result<usize, Trouble> {
     let bytes = files.iter().map(|f| f.size).sum();
-    device.offer(&Offer { count: files.len() as u32, bytes, folder }).await?;
+    let names = files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join("\0");
+    if replace && names.len() + folder.len() > MOST {
+        return Err(Trouble::Other("These are too many files for one time with --replace.".into()));
+    }
+    let replace = replace.then_some(names.as_str());
+    device.offer(&Offer { count: files.len() as u32, bytes, folder, replace }).await?;
     let mut kept = 0;
     for f in files {
         let end = send(&mut device, f, |done| tell(&f.name, done, f.size, None)).await?;

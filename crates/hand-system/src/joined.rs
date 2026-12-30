@@ -278,15 +278,20 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             User::Count => self.folder.count_step(card).await,
         };
         if self.folder.take_changed() {
-            self.files_changed();
+            self.lists_changed();
         }
         self.card_failed = self.folder.take_failed().or(self.card_failed);
         done
     }
 
-    /// Something else than these services has made or removed files: the lists
-    /// that were made before are made again.
+    /// Something else than these services has made or removed files, or put
+    /// some into the trash: the lists that were made before are made again.
     pub fn files_changed(&mut self) {
+        self.folder.look_again();
+        self.lists_changed();
+    }
+
+    fn lists_changed(&mut self) {
         self.reader.look_again();
         self.gallery.look_again();
         self.dictaphone.look_again();

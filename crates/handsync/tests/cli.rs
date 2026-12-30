@@ -2,7 +2,9 @@
 
 use hand_pim::record::{Kind, Note};
 use hand_pim::store::{self, Class};
-use hand_sync::{Changes, Consent, Done, Error, Host, Job, Memory, Offer, Pairing, Partner, Question, Reason, serve};
+use hand_sync::{
+    Changes, Consent, Done, Error, Host, Item, Job, Memory, Names, Offer, Pairing, Partner, Question, Reason, serve,
+};
 use hand_testkit::Scratch;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

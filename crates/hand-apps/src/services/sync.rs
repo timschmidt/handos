@@ -82,6 +82,27 @@ pub struct Incoming {
     pub bytes: u64,
     /// Without the slash in front; empty for the root of the card.
     pub folder: Str<48>,
+    /// So many files that are there now go to the trash of the card.
+    pub replaces: u32,
+}
+
+/// What the owner keeps in a folder of the card.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Drawer {
+    #[default]
+    Other,
+    Recordings,
+    Tracks,
+}
+
+/// Files of one folder of the card that a computer wants to read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Outgoing {
+    pub files: u32,
+    pub bytes: u64,
+    /// As in [`Incoming`].
+    pub folder: Str<48>,
+    pub drawer: Drawer,
 }
 
 /// Files on their way.
@@ -91,6 +112,8 @@ pub struct Receiving {
     /// Bytes of all together.
     pub done: u64,
     pub all: u64,
+    /// They go to the computer.
+    pub out: bool,
 }
 
 /// What a computer asks for.
@@ -105,6 +128,12 @@ pub enum Wants {
         changes: Changes,
     },
     ToSend(Incoming),
+    /// To see what is in a folder of the card.
+    ToList {
+        folder: Str<48>,
+        drawer: Drawer,
+    },
+    ToFetch(Outgoing),
 }
 
 /// A computer waits for the owner.
@@ -130,11 +159,13 @@ pub enum SyncNews {
         written: u32,
         deleted: u32,
     },
-    /// So many of the files that the owner agreed to are on the card.
+    /// So many of the files that the owner agreed to are on the card, or on the
+    /// computer.
     Files {
         name: ComputerName,
         came: u32,
         all: u32,
+        out: bool,
     },
     /// It ended in the middle, and some of the changes were made.
     BrokeOff(ComputerName),

@@ -31,6 +31,8 @@ pub enum Want {
     Unpair = 4,
     /// To put files onto the card.
     Files = 5,
+    /// To take files from the card.
+    Fetch = 6,
     /// Something this version does not know.
     Other = 0,
 }
@@ -43,6 +45,58 @@ pub struct Offer<'a> {
     pub bytes: u64,
     /// Where to, from the root of the card.
     pub folder: &'a str,
+    /// Their names, if they may take the place of others; as in [`Names`].
+    pub replace: Option<&'a str>,
+}
+
+/// Some files of one folder of the card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Names<'a> {
+    pub folder: &'a str,
+    /// With a zero byte between two: none can have that in it.
+    pub names: &'a str,
+}
+
+impl<'a> Names<'a> {
+    pub fn iter(&self) -> impl Iterator<Item = &'a str> + use<'a> {
+        self.names.split('\0')
+    }
+}
+
+/// Something in a folder of the card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Item<'a> {
+    pub folder: bool,
+    /// 0 for a folder.
+    pub size: u64,
+    pub name: &'a str,
+}
+
+/// Names are not longer on any card.
+const LONGEST_NAME: usize = 255 * 3;
+/// Bytes that every [`Item`] fits into.
+pub const ITEM: usize = 1 + 8 + 2 + LONGEST_NAME;
+
+impl<'a> Item<'a> {
+    /// Writes it behind `at` others, and returns where the next one goes.
+    /// `None` if there is no room for it.
+    pub fn write(&self, to: &mut [u8], at: usize) -> Option<usize> {
+        let mut o = Out::new(to.get_mut(at..)?);
+        let len = u16::try_from(self.name.len()).ok()?;
+        o.byte(self.folder.into()).ok()?;
+        o.bytes(&self.size.to_le_bytes()).ok()?;
+        o.bytes(&len.to_le_bytes()).ok()?;
+        o.bytes(self.name.as_bytes()).ok()?;
+        Some(at + o.len())
+    }
+
+    /// The first of several, which goes out of `from`.
+    pub(crate) fn read(from: &mut In<'a>) -> Option<Self> {
+        let (folder, size) = (from.byte()? != 0, long(from)?);
+        let len = from.bytes(2)?.try_into().map(u16::from_le_bytes).ok()?;
+        let name = core::str::from_utf8(from.bytes(len.into())?).ok()?;
+        Some(Item { folder, size, name })
+    }
 }
 
 /// How many records of one kind a sync is about to change.
@@ -113,6 +167,12 @@ pub(crate) enum Request<'a> {
     Piece(&'a [u8]),
     /// No more files.
     Enough,
+    /// What is in this folder?
+    Look(&'a str),
+    /// The owner is asked for all of these, and [`Request::Open`] follows.
+    Fetch(Names<'a>),
+    /// One of them; all of it comes.
+    Open(&'a str),
 }
 
 /// The device's data that a computer needs to know from the start.
@@ -179,6 +239,14 @@ pub(crate) enum Reply<'a> {
     Kept,
     /// There is no such file, but the next one may come.
     Left(Reason),
+    /// Several [`Item`]s. [`Reply::Finished`] says that these were all.
+    Items(&'a [u8]),
+    /// So long is the file. Pieces follow, and [`Reply::Sum`] or
+    /// [`Reply::Left`] ends them.
+    Size(u64),
+    Piece(&'a [u8]),
+    /// SHA-256 of all that was read.
+    Sum([u8; SUM]),
 }
 
 /// Pairs of an id and a counter, eight bytes each.
@@ -206,6 +274,17 @@ fn long(i: &mut In) -> Option<u64> {
 /// All the rest. A name that is not whole would be another one.
 fn words<'a>(i: &In<'a>) -> Option<&'a str> {
     core::str::from_utf8(i.0).ok()
+}
+
+fn put_names(o: &mut Out, n: &Names) -> Result<(), NoSpace> {
+    o.bytes(n.folder.as_bytes())?;
+    o.byte(0)?;
+    o.bytes(n.names.as_bytes())
+}
+
+fn get_names<'a>(i: &In<'a>) -> Option<Names<'a>> {
+    let (folder, names) = words(i)?.split_once('\0')?;
+    Some(Names { folder, names })
 }
 
 fn put_record(o: &mut Out, r: &Record) -> Result<(), NoSpace> {
@@ -265,11 +344,14 @@ impl<'a> Request<'a> {
                 o.byte(7)?;
                 o.bytes(&seen.to_le_bytes())?;
             }
-            Request::Offer(f) => {
-                o.byte(8)?;
-                o.bytes(&f.count.to_le_bytes())?;
-                o.bytes(&f.bytes.to_le_bytes())?;
-                o.bytes(f.folder.as_bytes())?;
+            Request::Offer(Offer { count, bytes, folder, replace }) => {
+                o.byte(if replace.is_some() { 12 } else { 8 })?;
+                o.bytes(&count.to_le_bytes())?;
+                o.bytes(&bytes.to_le_bytes())?;
+                match replace {
+                    Some(names) => put_names(&mut o, &Names { folder, names })?,
+                    None => o.bytes(folder.as_bytes())?,
+                }
             }
             Request::File { size, sum, name } => {
                 o.byte(9)?;
@@ -282,6 +364,18 @@ impl<'a> Request<'a> {
                 o.bytes(b)?;
             }
             Request::Enough => o.byte(11)?,
+            Request::Look(folder) => {
+                o.byte(13)?;
+                o.bytes(folder.as_bytes())?;
+            }
+            Request::Fetch(names) => {
+                o.byte(14)?;
+                put_names(&mut o, names)?;
+            }
+            Request::Open(name) => {
+                o.byte(15)?;
+                o.bytes(name.as_bytes())?;
+            }
         }
         Ok(o.len())
     }
@@ -291,7 +385,7 @@ impl<'a> Request<'a> {
         Some(match i.byte()? {
             1 => {
                 let want = i.byte()?;
-                let all = [Want::Pair, Want::Sync, Want::Restore, Want::Unpair, Want::Files];
+                let all = [Want::Pair, Want::Sync, Want::Restore, Want::Unpair, Want::Files, Want::Fetch];
                 let want = all.into_iter().find(|w| *w as u8 == want).unwrap_or(Want::Other);
                 let replica = i.byte()?;
                 let computer = i.bytes(COMPUTER)?.try_into().ok()?;
@@ -311,10 +405,20 @@ impl<'a> Request<'a> {
             5 => Request::Put(get_record(&mut i)?),
             6 => Request::Delete(Ids(i.0)),
             7 => Request::Finish { seen: number(&mut i)? },
-            8 => Request::Offer(Offer { count: number(&mut i)?, bytes: long(&mut i)?, folder: words(&i)? }),
+            8 => {
+                let (count, bytes) = (number(&mut i)?, long(&mut i)?);
+                Request::Offer(Offer { count, bytes, folder: words(&i)?, replace: None })
+            }
             9 => Request::File { size: long(&mut i)?, sum: i.bytes(SUM)?.try_into().ok()?, name: words(&i)? },
             10 => Request::Piece(i.0),
             11 => Request::Enough,
+            12 => {
+                let (count, bytes, names) = (number(&mut i)?, long(&mut i)?, get_names(&i)?);
+                Request::Offer(Offer { count, bytes, folder: names.folder, replace: Some(names.names) })
+            }
+            13 => Request::Look(words(&i)?),
+            14 => Request::Fetch(get_names(&i)?),
+            15 => Request::Open(words(&i)?),
             _ => return None,
         })
     }
@@ -369,6 +473,22 @@ impl<'a> Reply<'a> {
             }
             Reply::Kept => o.byte(15)?,
             Reply::Left(why) => o.bytes(&[16, *why as u8])?,
+            Reply::Items(b) => {
+                o.byte(17)?;
+                o.bytes(b)?;
+            }
+            Reply::Size(size) => {
+                o.byte(18)?;
+                o.bytes(&size.to_le_bytes())?;
+            }
+            Reply::Piece(b) => {
+                o.byte(19)?;
+                o.bytes(b)?;
+            }
+            Reply::Sum(sum) => {
+                o.byte(20)?;
+                o.bytes(sum)?;
+            }
         }
         Ok(o.len())
     }
@@ -392,6 +512,10 @@ impl<'a> Reply<'a> {
             14 => Reply::At(long(&mut i)?),
             15 => Reply::Kept,
             16 => Reply::Left(Reason::of(i.byte()?)),
+            17 => Reply::Items(i.0),
+            18 => Reply::Size(long(&mut i)?),
+            19 => Reply::Piece(i.0),
+            20 => Reply::Sum(i.bytes(SUM)?.try_into().ok()?),
             _ => return None,
         })
     }

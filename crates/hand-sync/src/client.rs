@@ -5,11 +5,14 @@
 use crate::cpace::{POINT, RUN};
 use crate::device::{AHEAD, ANEW, ASKED, DELETED};
 use crate::link::{Kind as Frame, Link, Memory};
-use crate::message::{COMPUTER, Changes, ENTRY, Entry, Ids, Offer, PIECE, Record, Reply, Request, Started, Want};
+use crate::message::{
+    COMPUTER, Changes, ENTRY, Entry, Ids, Item, Names, Offer, PIECE, Record, Reply, Request, Started, Want,
+};
 use crate::noise::{self, HELLO, Key};
 use crate::partners::{agree, half};
 use crate::{Error, Name, Reason, VERSION, VERSION_NAME};
 use embedded_io_async::{Read, Write};
+use hand_pim::wire::In;
 
 /// Random bytes that a session needs, from the system's generator.
 pub const RANDOM: usize = 32;
@@ -133,6 +136,34 @@ impl<'m, S: Read + Write> Client<'m, S> {
         c.ask(&start(me, want)).await?;
         match c.reply().await? {
             Reply::Started(s) => Ok((c, s)),
+            _ => Err(Error::Broken),
+        }
+    }
+
+    /// A session about files, which has nothing to do with the store.
+    async fn enter(
+        stream: S,
+        key: &Key,
+        me: &New,
+        want: Want,
+        random: &[u8; RANDOM],
+        memory: &'m mut Memory,
+    ) -> Result<Self, Error> {
+        let mut c = Self::handshake(Link::new(stream), key, random, memory).await?;
+        c.ask(&start(me, want)).await?;
+        match c.reply().await {
+            Ok(Reply::Ready) => Ok(c),
+            Ok(_) => Err(Error::Broken),
+            // The first ones only hang up.
+            Err(Error::Cut) => Err(Error::Ended(Reason::Other)),
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn enough(mut self) -> Result<(), Error> {
+        self.ask(&Request::Enough).await?;
+        match self.reply().await? {
+            Reply::Finished => Ok(()),
             _ => Err(Error::Broken),
         }
     }
@@ -294,15 +325,7 @@ impl<'m, S: Read + Write> Files<'m, S> {
         random: &[u8; RANDOM],
         memory: &'m mut Memory,
     ) -> Result<Self, Error> {
-        let mut c = Client::handshake(Link::new(stream), key, random, memory).await?;
-        c.ask(&start(me, Want::Files)).await?;
-        match c.reply().await {
-            Ok(Reply::Ready) => Ok(Files(c)),
-            Ok(_) => Err(Error::Broken),
-            // The first ones only hang up.
-            Err(Error::Cut) => Err(Error::Ended(Reason::Other)),
-            Err(e) => Err(e),
-        }
+        Client::enter(stream, key, me, Want::Files, random, memory).await.map(Files)
     }
 
     /// Returns when the owner has agreed, which may take a while.
@@ -349,12 +372,93 @@ impl<'m, S: Read + Write> Files<'m, S> {
         }
     }
 
-    pub async fn finish(mut self) -> Result<(), Error> {
-        self.0.ask(&Request::Enough).await?;
+    pub async fn finish(self) -> Result<(), Error> {
+        self.0.enough().await
+    }
+}
+
+/// What comes of a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next<'a> {
+    Piece(&'a [u8]),
+    /// That was all, and this is its SHA-256.
+    End([u8; 32]),
+    /// The rest cannot be had, but another file may.
+    Left(Reason),
+}
+
+/// The computer's side of a session that takes files from the card: `list`,
+/// or `want` and then for each file `file`, and `next` until its end.
+pub struct Fetch<'m, S>(Client<'m, S>);
+
+impl<'m, S: Read + Write> Fetch<'m, S> {
+    /// [`Reason::Other`] if the device is too old for this.
+    pub async fn open(
+        stream: S,
+        key: &Key,
+        me: &New,
+        random: &[u8; RANDOM],
+        memory: &'m mut Memory,
+    ) -> Result<Self, Error> {
+        Client::enter(stream, key, me, Want::Fetch, random, memory).await.map(Fetch)
+    }
+
+    /// What is in this folder of the card, in no order, once the owner has
+    /// agreed. A device that goes on for ever is none of ours: more than
+    /// [`Client::MOST`] things are [`Error::Broken`].
+    pub async fn list(&mut self, folder: &str, mut each: impl FnMut(Item<'_>)) -> Result<(), Error> {
+        self.0.ask(&Request::Look(folder)).await?;
+        let mut left = Client::<S>::MOST;
+        loop {
+            match self.0.reply().await? {
+                Reply::Items(b) if !b.is_empty() => {
+                    let mut i = In(b);
+                    while !i.0.is_empty() {
+                        left = left.checked_sub(1).ok_or(Error::Broken)?;
+                        each(Item::read(&mut i).ok_or(Error::Broken)?);
+                    }
+                }
+                Reply::Finished => return Ok(()),
+                _ => return Err(Error::Broken),
+            }
+        }
+    }
+
+    /// Returns when the owner has agreed to these. Not more of them can be had,
+    /// and not more bytes than the owner has read in the question. What was
+    /// asked for before cannot be had any more.
+    pub async fn want(&mut self, names: &Names<'_>) -> Result<(), Error> {
+        self.0.ask(&Request::Fetch(*names)).await?;
         match self.0.reply().await? {
-            Reply::Finished => Ok(()),
+            Reply::Ready => Ok(()),
             _ => Err(Error::Broken),
         }
+    }
+
+    /// One of them: its size, or why it cannot be had.
+    pub async fn file(&mut self, name: &str) -> Result<Result<u64, Reason>, Error> {
+        self.0.ask(&Request::Open(name)).await?;
+        match self.0.reply().await? {
+            Reply::Size(size) => Ok(Ok(size)),
+            Reply::Left(why) => Ok(Err(why)),
+            _ => Err(Error::Broken),
+        }
+    }
+
+    /// Whether the pieces add up to the size, and to the sum, is for the
+    /// caller to see.
+    pub async fn next(&mut self) -> Result<Next<'_>, Error> {
+        match self.0.reply().await? {
+            // Else it might never come to an end.
+            Reply::Piece(b) if !b.is_empty() => Ok(Next::Piece(b)),
+            Reply::Sum(sum) => Ok(Next::End(sum)),
+            Reply::Left(why) => Ok(Next::Left(why)),
+            _ => Err(Error::Broken),
+        }
+    }
+
+    pub async fn finish(self) -> Result<(), Error> {
+        self.0.enough().await
     }
 }
 

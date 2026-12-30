@@ -149,7 +149,9 @@ impl Port {
                 _ => {}
             }
         }
-        Err(io::Error::new(io::ErrorKind::TimedOut, "no HandOS device with the sync answers there"))
+        let why = "the device did not answer. Is it switched on, and is this its port? Close other programs that use \
+                   the port. Unlock the device and open Settings, Computers there: some versions listen only then";
+        Err(io::Error::new(io::ErrorKind::TimedOut, why))
     }
 
     #[cfg(test)]

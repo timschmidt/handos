@@ -742,6 +742,20 @@
   "grey": false
  },
  {
+  "id": "64k-replace",
+  "group": "Tools",
+  "note": "The same with --replace: the device has counted how many files would be replaced. They go to the trash of the card.",
+  "black": 0.154,
+  "grey": false
+ },
+ {
+  "id": "64l-recordings",
+  "group": "Tools",
+  "note": "A paired computer wants to read files of the card. Recordings and tracks have a question of their own, with a warning. Locking the device ends it.",
+  "black": 0.154,
+  "grey": false
+ },
+ {
   "id": "65-sensors",
   "group": "Tools",
   "note": "Sensors. Numbers above, the last 30 s below. Thick is X, thin is Y, dotted is Z.",

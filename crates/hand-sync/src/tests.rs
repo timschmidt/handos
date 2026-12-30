@@ -169,6 +169,8 @@ fn nothing_without_the_owner() {
         let (r, done) = session(d, async |end| look(end, key, &mut x).await);
         assert_eq!((r, done), (Err(Error::Ended(why)), Err(Error::Ended(why))));
     };
+    d.consent = Consent::NoAnswer;
+    refused(&mut d, &key, Reason::NoAnswer);
     d.consent = Consent::No;
     refused(&mut d, &key, Reason::Refused);
     refused(&mut d, &Key::new([1; 32]), Reason::Unknown);

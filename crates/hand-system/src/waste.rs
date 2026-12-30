@@ -248,6 +248,117 @@ async fn follow<D: BlockDevice>(card: &mut Volume<'_, D>, from: &str, to: &str) 
     }
 }
 
+/// Moves what is at `from` to `to`, which is in folder `n`, and writes its text.
+async fn stow<D: BlockDevice>(
+    card: &mut Volume<'_, D>,
+    from: &str,
+    to: &str,
+    n: u32,
+    now: Option<Moment>,
+    text: &mut [u8],
+) -> Result<(), Error<D::Error>> {
+    for d in OWN {
+        match card.create_dir(d).await {
+            Ok(()) | Err(Error::AlreadyExists) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    // If it is there, somebody else made it.
+    card.create_dir(&home(n)).await?;
+    let mut done = write_note(card, from, n, now, text).await;
+    if done.is_ok() {
+        done = card.rename(from, to).await;
+    }
+    if done.is_err() {
+        // Fails if the thing is in there after all.
+        if card.remove(&home(n)).await.is_ok() {
+            _ = card.remove(&note(n)).await;
+        }
+        _ = card.flush().await;
+        return done;
+    }
+    card.flush().await
+}
+
+/// Writes the text of `n` for a thing that was at `path`.
+async fn write_note<D: BlockDevice>(
+    card: &mut Volume<'_, D>,
+    path: &str,
+    n: u32,
+    now: Option<Moment>,
+    text: &mut [u8],
+) -> Result<(), Error<D::Error>> {
+    let mut time: Str<20> = "-".into();
+    if let Some(m) = now {
+        let DateTime { year, month, day, hour, minute, .. } = DateTime::at(m);
+        time = text!("{year}-{month:02}-{day:02} {hour:02}:{minute:02}");
+    }
+    let mut f = card.open(&note(n), OpenMode::CreateNew).await?;
+    let mut out = Filled { buf: text, len: 0 };
+    _ = write!(out, "{HEAD}\n{path}\n{time}\n");
+    let len = out.len;
+    let mut done = 0;
+    while done < len {
+        match card.write(&mut f, &text[done..len]).await? {
+            0 => return Err(Error::NoSpace),
+            k => done += k,
+        }
+    }
+    // This is on the card before the thing moves.
+    card.close(f).await
+}
+
+/// Exchanges the file `old` for the one at `new`, and puts the old one into the
+/// trash, all while nobody else has the card. If that cannot be done, both are
+/// where they were. `next` is the number for the trash, 0 at first; what the
+/// owner deletes gets numbers of its own, so that neither side need ask the
+/// other.
+pub(crate) async fn exchange<D: BlockDevice>(
+    card: &mut Volume<'_, D>,
+    old: &str,
+    new: &str,
+    next: &mut u32,
+    now: Option<Moment>,
+    text: &mut [u8],
+    e: &mut DirEntry,
+) -> Result<(), Error<D::Error>> {
+    if *next == 0 {
+        *next = free_number(card, e).await?;
+    }
+    let n = *next;
+    if n >= LIMIT {
+        return Err(Error::DirectoryFull);
+    }
+    let name = old.rsplit_once('/').map_or("", |p| p.1);
+    let to = below(&home(n), name).ok_or(Error::NameTooLong)?;
+    stow(card, old, &to, n, now, text).await?;
+    *next += 1;
+    if let Err(e) = card.rename(new, old).await {
+        if card.rename(&to, old).await.is_ok() && card.remove(&home(n)).await.is_ok() {
+            _ = card.remove(&note(n)).await;
+        }
+        _ = card.flush().await;
+        return Err(e);
+    }
+    card.flush().await
+}
+
+/// The first one of the upper half that no thing has. [`Bin`] counts in the
+/// lower one.
+async fn free_number<D: BlockDevice>(card: &mut Volume<'_, D>, e: &mut DirEntry) -> Result<u32, Error<D::Error>> {
+    let mut free = LIMIT / 2;
+    let mut at = match card.open_dir(FOLDER).await {
+        Err(Error::NotFound) => return Ok(free),
+        at => at?,
+    };
+    while card.read_dir(&mut at, e).await? {
+        if let Some(n) = e.name().split('.').next().and_then(number) {
+            free = free.max(n + 1);
+        }
+    }
+    Ok(free)
+}
+
 impl Bin {
     #[must_use]
     pub const fn new() -> Self {
@@ -273,6 +384,11 @@ impl Bin {
             path: [0; 1024],
             paths: [Path::new(); 3],
         }
+    }
+
+    /// Somebody else has put something in.
+    pub(crate) fn look_again(&mut self) {
+        self.due = true;
     }
 
     /// Another card, or none.
@@ -576,27 +692,7 @@ impl Bin {
         let Some(Order::Throw { folder, .. }) = &self.orders[0] else { return Ok(()) };
         self.paths[0] = below(folder, e.name()).ok_or(Error::NameTooLong)?;
         self.paths[1] = below(&home(n), e.name()).ok_or(Error::NameTooLong)?;
-        for d in OWN {
-            match card.create_dir(d).await {
-                Ok(()) | Err(Error::AlreadyExists) => {}
-                Err(e) => return Err(e),
-            }
-        }
-        // If it is there, somebody else made it.
-        card.create_dir(&home(n)).await?;
-        let mut done = self.write(card, n, now).await;
-        if done.is_ok() {
-            done = card.rename(&self.paths[0], &self.paths[1]).await;
-        }
-        if let Err(e) = done {
-            // Fails if the thing is in there after all.
-            if card.remove(&home(n)).await.is_ok() {
-                _ = card.remove(&note(n)).await;
-            }
-            _ = card.flush().await;
-            return Err(e);
-        }
-        card.flush().await?;
+        stow(card, &self.paths[0], &self.paths[1], n, now, &mut self.text).await?;
         let folder = self.paths[0].rsplit_once('/').map_or("", |p| p.0);
         let is_folder = e.is_dir();
         let what = kind(folder, e.name(), is_folder);
@@ -636,33 +732,6 @@ impl Bin {
             }
         }
         card.flush().await
-    }
-
-    /// Writes the text of `n` for the first of the paths.
-    async fn write<D: BlockDevice>(
-        &mut self,
-        card: &mut Volume<'_, D>,
-        n: u32,
-        now: Option<Moment>,
-    ) -> Result<(), Error<D::Error>> {
-        let mut time: Str<20> = "-".into();
-        if let Some(m) = now {
-            let DateTime { year, month, day, hour, minute, .. } = DateTime::at(m);
-            time = text!("{year}-{month:02}-{day:02} {hour:02}:{minute:02}");
-        }
-        let mut f = card.open(&note(n), OpenMode::CreateNew).await?;
-        let mut out = Filled { buf: &mut self.text, len: 0 };
-        _ = write!(out, "{HEAD}\n{}\n{time}\n", self.paths[0]);
-        let len = out.len;
-        let mut done = 0;
-        while done < len {
-            match card.write(&mut f, &self.text[done..len]).await? {
-                0 => return Err(Error::NoSpace),
-                k => done += k,
-            }
-        }
-        // This is on the card before the thing moves.
-        card.close(f).await
     }
 
     /// Moves what is in folder `n` back. Its path now.

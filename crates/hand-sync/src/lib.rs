@@ -34,7 +34,13 @@
 //! is told how many, how large and where to, and agrees to just that. The
 //! computer learns nothing about the card but whether a name is taken, and
 //! nothing there is replaced. A file counts only when all of it has come and
-//! its SHA-256 is right.
+//! its SHA-256 is right. If files may be replaced, the question says how many
+//! would be, as the device has counted them.
+//!
+//! **Files from the card** go the other way ([`Fetch`]). The owner is asked for
+//! each folder by itself, with the number and size that the device has found.
+//! Before the yes the computer does not even hear whether there is such a
+//! file. Reading ends when the device is locked.
 //!
 //! **What it does not protect against.** A partner is a computer the owner
 //! trusts: it keeps what it was given, in ordinary files. Whoever copies its
@@ -57,10 +63,10 @@ mod noise;
 mod partners;
 pub mod port;
 
-pub use client::{Client, Files, Listed, New, Paired, RANDOM, Way, pair};
+pub use client::{Client, Fetch, Files, Listed, New, Next, Paired, RANDOM, Way, pair};
 pub use device::{Consent, Done, Host, Job, Question, serve};
 pub use link::Memory;
-pub use message::{COMPUTER, Changes, Count, Entry, KINDS, Offer, PIECE, Record, Started, Want};
+pub use message::{COMPUTER, Changes, Count, Entry, ITEM, Item, KINDS, Names, Offer, PIECE, Record, Started, Want};
 pub use noise::Key;
 pub use partners::{CODE, MOST, Pairing, Partner, Partners};
 
@@ -124,6 +130,12 @@ pub enum Reason {
     Damaged = 18,
     /// The owner has had enough.
     Stopped = 19,
+    /// There is no such file or folder on the card.
+    Missing = 20,
+    /// The owner was asked and did not answer.
+    NoAnswer = 21,
+    /// The file is not any more what it was a moment ago.
+    Changed = 22,
     /// Something this version does not know.
     Other = 255,
 }
@@ -132,13 +144,13 @@ impl Reason {
     fn of(b: u8) -> Self {
         use Reason::*;
         let all = [Locked, Unknown, NotPairing, WrongCode, Refused, Busy, TooMany, Version, Store, NotAllowed];
-        let more = [Full, TooLong, NoCard, Card, CardFull, Exists, Path, Damaged, Stopped];
+        let more = [Full, TooLong, NoCard, Card, CardFull, Exists, Path, Damaged, Stopped, Missing, NoAnswer, Changed];
         all.into_iter().chain(more).find(|r| *r as u8 == b).unwrap_or(Other)
     }
 
     /// It is about one file, and says nothing against the next.
     fn is_of_one(self) -> bool {
-        matches!(self, Reason::Exists | Reason::Path | Reason::Damaged)
+        matches!(self, Reason::Exists | Reason::Path | Reason::Damaged | Reason::Missing | Reason::Changed)
     }
 }
 
@@ -161,7 +173,8 @@ pub enum Error {
 }
 
 /// Characters that take no room or turn others around.
-fn is_hidden(c: char) -> bool {
+#[must_use]
+pub fn is_hidden(c: char) -> bool {
     matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
         | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
         | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'

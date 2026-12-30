@@ -15,12 +15,17 @@
 //!
 //! Numbers have their lowest byte first. The file is made in [`FOLDER`], and
 //! moved to its place when all of it is there and its check sum is right.
-//! Nothing is ever replaced. [`Put`] does that for [`crate::incoming`] too.
+//! Nothing is replaced. [`Put`] does that for [`crate::incoming`] too, where
+//! the owner can agree to more.
 
 use crate::folder::{Path, below};
+use crate::real::{drawer, real};
+use crate::waste;
 use embassy_time::{Duration, with_timeout};
 use embedded_io_async::{Read, Write};
+use hand_apps::services::{Drawer, Moment};
 use hand_books::zip::crc32;
+use hand_fs::unicode::eq_ignore_case;
 use hand_fs::{BlockDevice, DirEntry, Error, File, OpenMode, Volume};
 
 /// Not that of [`crate::carry`], which is emptied while this one is in use if
@@ -52,6 +57,10 @@ pub enum Failed {
     Line = 6,
     /// All came, and it is not what the computer has.
     Sum = 7,
+    /// Not there.
+    Missing = 8,
+    /// Not any more what it was a moment ago.
+    Changed = 9,
 }
 
 impl<E> From<Error<E>> for Failed {
@@ -89,7 +98,7 @@ impl<D: BlockDevice> Cards for Held<'_, '_, D> {
 pub struct Memory {
     piece: [u8; PIECE],
     path: [u8; 1024],
-    entry: DirEntry,
+    pub(crate) entry: DirEntry,
 }
 
 impl Memory {
@@ -112,6 +121,15 @@ pub struct Put {
     size: u64,
     file: Option<File>,
     done: u64,
+    /// Takes the place of another file, with the time for the trash.
+    pub(crate) replaces: Option<Option<Moment>>,
+}
+
+/// Whether something that has the wished name may go to the trash.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Old {
+    Stays,
+    Goes(Option<Moment>),
 }
 
 /// Whether this may be the path of a file of the owner's.
@@ -128,7 +146,7 @@ impl Put {
     /// # Errors
     /// If there cannot be such a file.
     pub async fn begin(cards: &mut impl Cards, path: &str, size: u64, m: &mut Memory) -> Result<Self, Failed> {
-        Self::begin_in(FOLDER, cards, path, size, m).await
+        Self::begin_in(FOLDER, cards, path, size, Old::Stays, m).await
     }
 
     /// `makes` is the folder where it is made, of which nobody else has
@@ -138,25 +156,37 @@ impl Put {
         cards: &mut impl Cards,
         path: &str,
         size: u64,
+        old: Old,
         m: &mut Memory,
     ) -> Result<Self, Failed> {
         let (folder, name) = split(path).ok_or(Failed::Path)?;
         let to: Path = path.into();
         let at = below(makes, name).filter(|_| to.len() == path.len()).ok_or(Failed::Path)?;
         let Memory { path: room, entry, .. } = m;
+        let mut replaces = None;
         let file = cards
             .with(async |card| {
                 if card.is_read_only() {
                     return Err(Failed::Card);
                 }
                 if card.exists(&to).await? {
-                    return Err(Failed::Exists);
+                    let Old::Goes(now) = old else { return Err(Failed::Exists) };
+                    if !can_go(card, &to, entry).await? {
+                        return Err(Failed::Exists);
+                    }
+                    replaces = Some(now);
                 }
                 if card.exists(makes).await? {
                     card.remove_tree(makes, room, entry).await?;
                 }
                 for d in ["/.handos", makes] {
                     make(card, d).await?;
+                }
+                // Only now: the short name of our own folder exists since then.
+                let mut found = Path::new();
+                real(card, folder, entry, &mut found).await?;
+                if !eq_ignore_case(&found, folder) {
+                    return Err(Failed::Path);
                 }
                 for (i, _) in folder.match_indices('/').skip(1) {
                     make(card, &folder[..i]).await?;
@@ -172,7 +202,7 @@ impl Put {
                 Ok(card.open(&at, OpenMode::CreateNew).await?)
             })
             .await?;
-        Ok(Self { to, at, size, file: Some(file), done: 0 })
+        Ok(Self { to, at, size, file: Some(file), done: 0, replaces })
     }
 
     /// Takes the file from `line`, which belongs to this session alone.
@@ -225,7 +255,7 @@ impl Put {
                 if (place, self.done) != (self.size, self.size) || sum != whole {
                     return Err(Failed::Sum);
                 }
-                return self.finish(cards).await;
+                return self.finish(cards, &mut 0, m).await;
             }
             if h[1] != b'P' || len == 0 {
                 return Err(Failed::Line);
@@ -266,16 +296,26 @@ impl Put {
         Ok(())
     }
 
-    /// All of it is there: moves it to its place.
-    pub(crate) async fn finish(&mut self, cards: &mut impl Cards) -> Result<(), Failed> {
+    /// All of it is there: moves it to its place. `next` is that of
+    /// [`waste::exchange`].
+    pub(crate) async fn finish(
+        &mut self,
+        cards: &mut impl Cards,
+        next: &mut u32,
+        m: &mut Memory,
+    ) -> Result<(), Failed> {
         let file = self.file.take().ok_or(Failed::Card)?;
-        let (at, to) = (&self.at, &self.to);
+        let (at, to, replaces) = (&self.at, &self.to, self.replaces);
         cards
             .with(async |card| {
                 card.close(file).await?;
                 // The volume would replace one that came meanwhile.
                 if card.exists(to).await? {
-                    return Err(Failed::Exists);
+                    let Some(now) = replaces else { return Err(Failed::Exists) };
+                    if !can_go(card, to, &mut m.entry).await? {
+                        return Err(Failed::Exists);
+                    }
+                    return Ok(waste::exchange(card, to, at, next, now, &mut m.piece, &mut m.entry).await?);
                 }
                 card.rename(at, to).await?;
                 Ok(card.flush().await?)
@@ -297,6 +337,19 @@ impl Put {
             })
             .await;
     }
+}
+
+/// Whether what is at `path` is a file that another one may take the place of.
+/// The device itself writes recordings and tracks, perhaps just now.
+pub(crate) async fn can_go<D: BlockDevice>(
+    card: &mut Volume<'_, D>,
+    path: &str,
+    e: &mut DirEntry,
+) -> Result<bool, Failed> {
+    let mut found = Path::new();
+    let there = real(card, path, e, &mut found).await?;
+    // By its short name it would be a file that the owner does not expect.
+    Ok(there && !e.is_dir() && eq_ignore_case(&found, path) && drawer(&found) == Drawer::Other)
 }
 
 async fn make<D: BlockDevice>(card: &mut Volume<'_, D>, folder: &str) -> Result<(), Failed> {
