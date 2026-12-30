@@ -49,8 +49,19 @@ MOST = 0.75
 FLOOR = 16
 
 
+def ends(objdump, firmware):
+    """Where each function ends, as far as the firmware says it. Tables may
+    follow, and some of their bytes look like a call of anything."""
+    symbols = subprocess.run([objdump, "-t", firmware], capture_output=True, text=True, errors="replace", check=True)
+    found = re.findall(r"^([0-9a-f]+) .{6}F \S+\t([0-9a-f]+)", symbols.stdout, re.M)
+    if not found:
+        sys.exit("the firmware names no functions: nothing was checked")
+    return {at: int(at, 16) + int(size, 16) for at, size in found if int(size, 16)}
+
+
 def read(objdump, firmware):
     """Of each function: its name, its frame, what it calls, whether it aligns."""
+    end_of, end = ends(objdump, firmware), None
     dump = subprocess.Popen([objdump, "-d", "-C", firmware], stdout=subprocess.PIPE, text=True, errors="replace")
     names, size, calls, aligns = {}, {}, {}, []
     at, line, literal, values = "", 0, 0, {}
@@ -58,6 +69,9 @@ def read(objdump, firmware):
         if m := re.match(r"([0-9a-f]+) <(.*)>:$", x):
             at, line, values = m[1], 0, {}
             names[at], size[at], calls[at] = m[2], 0, set()
+            end = end_of.get(at)
+        elif end and (m := re.match(r"\s*([0-9a-f]+):", x)) and int(m[1], 16) >= end:
+            continue
         line += 1
         # Always the first instruction. Further on it is a constant between the
         # functions, which objdump takes for one, or a nameless one of the radio.
