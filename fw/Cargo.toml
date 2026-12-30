@@ -96,17 +96,133 @@ overflow-checks = true
 # Paths of the PC that built it are of no use on the device, and private.
 trim-paths = "all"
 
-# Once per picture over all of it, 30 times a second.
-[profile.release.package.uc8253]
-opt-level = 3
+# Crates of others are built the way their authors release them: sums are not
+# checked, places in memory still are. With checks they took 55 KB more.
+[profile.release.package."*"]
 overflow-checks = false
+
+# Ours reckon with sizes and with data from outside, and stop when a sum runs
+# over. Each has to be named, as "*" means them, too: a test in xtask sees to it.
+[profile.release.package.hand-about]
+overflow-checks = true
+
+[profile.release.package.hand-audio]
+overflow-checks = true
+
+[profile.release.package.hand-board]
+overflow-checks = true
+
+[profile.release.package.hand-books]
+overflow-checks = true
+
+[profile.release.package.hand-dsp]
+overflow-checks = true
+
+[profile.release.package.hand-edit]
+overflow-checks = true
+
+[profile.release.package.hand-fs]
+overflow-checks = true
+
+[profile.release.package.hand-image]
+overflow-checks = true
+
+[profile.release.package.hand-index]
+overflow-checks = true
+
+[profile.release.package.hand-library]
+overflow-checks = true
+
+[profile.release.package.hand-meshcore]
+overflow-checks = true
+
+[profile.release.package.hand-music]
+overflow-checks = true
+
+[profile.release.package.hand-net]
+overflow-checks = true
+
+[profile.release.package.hand-otp]
+overflow-checks = true
+
+[profile.release.package.hand-pim]
+overflow-checks = true
+
+[profile.release.package.hand-player]
+overflow-checks = true
+
+[profile.release.package.hand-recorder]
+overflow-checks = true
+
+[profile.release.package.hand-reference]
+overflow-checks = true
+
+[profile.release.package.hand-rns]
+overflow-checks = true
+
+[profile.release.package.hand-rune-abi]
+overflow-checks = true
+
+[profile.release.package.hand-settings]
+overflow-checks = true
+
+[profile.release.package.hand-sound]
+overflow-checks = true
+
+[profile.release.package.hand-speech]
+overflow-checks = true
+
+[profile.release.package.hand-ssh]
+overflow-checks = true
+
+[profile.release.package.hand-stream]
+overflow-checks = true
+
+[profile.release.package.hand-sync]
+overflow-checks = true
+
+[profile.release.package.hand-system]
+overflow-checks = true
+
+[profile.release.package.hand-tags]
+overflow-checks = true
+
+[profile.release.package.hand-term]
+overflow-checks = true
+
+[profile.release.package.hand-trial]
+overflow-checks = true
+
+[profile.release.package.hand-update]
+overflow-checks = true
+
+[profile.release.package.hand-vault]
+overflow-checks = true
+
+[profile.release.package.sunset]
+overflow-checks = true
+
+[profile.release.package.hand-apps]
+overflow-checks = true
 
 # Loops over pixels.
 [profile.release.package.hand-ui]
 opt-level = 3
+overflow-checks = true
 
+# Its tests run with these checks; here they would cost flash.
+[profile.release.package.hand-games]
+overflow-checks = false
+
+# Loops over pixels, and data from outside.
 [profile.release.package.hand-map]
 opt-level = 3
+overflow-checks = true
+
+# Once per picture over all of it, 30 times a second.
+[profile.release.package.uc8253]
+opt-level = 3
+overflow-checks = false
 
 # The code of the lock, and each record that is read.
 [profile.release.package.argon2]
@@ -119,32 +235,6 @@ overflow-checks = false
 
 [profile.release.package.poly1305]
 opt-level = 3
-overflow-checks = false
-
-# They reckon with numbers that may run over, and check that themselves.
-[profile.release.package.rustls]
-overflow-checks = false
-
-[profile.release.package.rustls-webpki]
-overflow-checks = false
-
-[profile.release.package.rsa]
-overflow-checks = false
-
-[profile.release.package.p256]
-overflow-checks = false
-
-[profile.release.package.p384]
-overflow-checks = false
-
-[profile.release.package.primeorder]
-overflow-checks = false
-
-[profile.release.package.crypto-bigint]
-overflow-checks = false
-
-# Its tests run with these checks; here they would cost flash.
-[profile.release.package.hand-games]
 overflow-checks = false
 
 # The original of 0.6.0 with one line changed: see vendor/argon2/src/block.rs.
