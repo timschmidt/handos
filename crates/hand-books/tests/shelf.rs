@@ -952,6 +952,42 @@ fn regress_open_after_loaded_rows_never_ran() {
     }
 }
 
+/// Regression: a list on the device that was drawn between two steps never
+/// had all its rows at once, as each request for the missing one threw away
+/// those that were there.
+#[test]
+fn regress_a_list_that_is_drawn_while_it_loads() {
+    use hand_books::shelf::Desk;
+    let disk = image(true);
+    let mut cache = vec![CacheSlot::EMPTY; 8];
+    let mut vol: Vol<'_> =
+        block_on(Volume::mount(Counting { disk, reads: 0, writes: 0 }, &mut cache, MountOptions::default())).unwrap();
+    block_on(vol.create_dir("/Books")).unwrap();
+    for i in 0..20 {
+        put(&mut vol, &format!("/Books/{i:02}.txt"), b"Text\n");
+    }
+    let (mut sh, mut desk) = (Shelf::new(), Desk::new());
+    sh.request(Req::Library(Scope::BooksFolder));
+    let mut n = 0;
+    while block_on(desk.step_with(&mut sh, &mut vol, &Mono, None)) {
+        n += 1;
+        assert!(n < 100_000);
+    }
+    assert_eq!(sh.lib.count, 20);
+    // Down in steps of one and of a page, back up, and to the end.
+    for top in [0u16, 1, 2, 9, 5, 4, 13, 0] {
+        for step in 0.. {
+            let Some(missing) = (top..(top + 7).min(20)).find(|i| sh.lib.row(*i).is_none()) else { break };
+            sh.request(Req::Rows(missing));
+            block_on(desk.step_with(&mut sh, &mut vol, &Mono, None));
+            assert!(step < 12, "the rows from {top} on never come");
+        }
+        for i in top..top + 7 {
+            assert_eq!(sh.lib.row(i).unwrap().title.as_str(), format!("{i:02}"));
+        }
+    }
+}
+
 /// A book opened by its path, as from a list of files: also one outside the
 /// library. Position and bookmarks are the ones that it has in the library,
 /// whose list then says how much is read.

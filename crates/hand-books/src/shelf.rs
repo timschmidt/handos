@@ -1538,10 +1538,14 @@ impl Desk {
     async fn rows_step<D: BlockDevice>(&mut self, sh: &mut Shelf, vol: &mut Volume<'_, D>, first: u16) -> bool {
         let lib = &mut sh.lib;
         let first = first.min(lib.count.saturating_sub(1));
-        if lib.first != first {
+        // A screen that is drawn meanwhile asks for the first row that it
+        // misses. If that is about to come, nothing begins anew.
+        let coming = first.checked_sub(lib.first).is_some_and(|k| usize::from(k) < LIB_ROWS);
+        if !coming {
             lib.first = first;
             lib.loaded = 0;
         }
+        let first = lib.first;
         let end = (u32::from(first) + LIB_ROWS as u32).min(u32::from(lib.count));
         let have = u32::from(first) + u32::from(lib.loaded);
         if have >= end {
