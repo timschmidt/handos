@@ -36,6 +36,7 @@ use hand_system::keeper::{self, Keeper, Safe};
 use hand_system::kept;
 use hand_system::map::{Easel, Files, Job, Map, OnCard, Painter, Pictures, ReadFailed, Shelf, Source};
 use hand_system::organiser::{Full, Organiser};
+use hand_system::put::Held;
 use hand_system::reader::{Desk, Reader};
 use hand_system::remote::{Paper, Remote, Wish};
 use hand_system::rune::{self, Arrival};
@@ -605,8 +606,8 @@ impl Machine for Real {
                 }
             }
             if let Some(job) = self.gallery.want() {
-                let ok = block_on(h.darkroom.develop(c, &job, || false));
-                self.gallery.done(&job, ok, h.darkroom);
+                let ok = block_on(h.darkroom.develop(&mut Held(c), &job, async || false));
+                self.gallery.done(&job, ok.then_some(&*h.darkroom));
                 return Work::Changed;
             }
         }

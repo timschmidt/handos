@@ -3,20 +3,21 @@
 //!
 //! Four threads share the work. That of the hardware owns the bus, brings
 //! single sectors and takes them: [`run`]. The network's keeps the file system, looks for
-//! maps and draws them: [`desk`]. The interface lets the services have the
-//! file system for one short step at a time: [`Desk`]. The player's reads ahead:
-//! [`crate::music`].
+//! maps and draws them ([`desk`]), and makes pictures ([`darkroom`]). The
+//! interface lets the services have the file system for one short step at a
+//! time: [`Desk`]. The player's reads ahead: [`crate::music`].
 //!
 //! No pin tells whether there is a card: the socket's contact goes to the modem only (schematic of V1.1, page 6). So
 //! [`run`] asks, as long as somebody uses the device. Each start of a card has a number, and whoever wants sectors says
 //! which start it means: what was read from one card cannot get onto the next.
-use crate::{input, memory, music, net, spi, system::System, update};
+use crate::{input, memory, music, net, spi, system::System, ui, update};
 use core::{
     cell::{Cell, RefCell},
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
 use embassy_futures::{
     block_on,
+    join::join,
     select::{Either4, select4},
 };
 use embassy_sync::{
@@ -29,7 +30,12 @@ use esp_hal::gpio::Output;
 use hand_apps::{Notice, Slot};
 use hand_board::card::{Card, Error, Info, READ_KHZ, SECTOR, START_KHZ, STORE_MS, WAKE_MS, Waits};
 use hand_fs::{BlockDevice, CacheSlot, DirEntry, MountOptions, OpenMode, Sector, Volume};
-use hand_system::{Work, dictaphone::Ended, fetch, map};
+use hand_system::{
+    Work,
+    dictaphone::Ended,
+    fetch, gallery, map,
+    put::{self, Cards},
+};
 use hand_update::Ask;
 
 type Spi = esp_hal::spi::Error;
@@ -674,6 +680,89 @@ pub async fn give_way() {
     ASKS.store(false, Ordering::Relaxed);
 }
 
+/// The card for somebody who comes again and again, as long as it is the one of
+/// the first time, or the one with this number: what is open on it means
+/// nothing on another one.
+#[derive(Default)]
+pub struct Lent(Option<u32>);
+
+impl Cards for Lent {
+    type Device = Far;
+
+    async fn with<T>(
+        &mut self,
+        f: impl AsyncFnOnce(&mut Volume<'_, Far>) -> Result<T, put::Failed>,
+    ) -> Result<T, put::Failed> {
+        give_way().await;
+        let mut files = FILES.lock().await;
+        let now = MOUNTED.load(Ordering::Relaxed);
+        if *self.0.get_or_insert(now) != now {
+            return Err(put::Failed::NoCard);
+        }
+        f(files.as_mut().ok_or(put::Failed::NoCard)?).await
+    }
+}
+
+/// A picture to make, from the card with this number: see [`MOUNTED`].
+static DEVELOP: Signal<Cs, (gallery::Job, u32)> = Signal::new();
+static DEVELOPED: Signal<Cs, Print> = Signal::new();
+static TAKEN: Signal<Cs, ()> = Signal::new();
+/// Nobody wants the picture any more that is being made, or the room for it is
+/// wanted for comparing a code.
+static DROPPED: AtomicBool = AtomicBool::new(false);
+
+/// What became of a picture; `None` if it cannot be shown.
+struct Print(Option<&'static gallery::Darkroom>);
+
+/// Makes pictures, in the network's thread as [`desk`]: a photograph takes
+/// seconds. The card is free between two pieces of at most 16 KB, and the work
+/// between them is short.
+async fn darkroom() {
+    loop {
+        let (job, card) = DEVELOP.wait().await;
+        let start = Instant::now();
+        // An area of a map that is being fetched makes room first.
+        let mut room = loop {
+            match memory::lend() {
+                Some(r) => break Some(r.darkroom()),
+                None if memory::is_room_lost() || DROPPED.load(Ordering::Relaxed) => break None,
+                None => Timer::after_millis(10).await,
+            }
+        };
+        let last = Cell::new(start);
+        let pause = async || {
+            // Both would fight for the PSRAM, and the screen has to win.
+            while ui::wants_all() {
+                Timer::after_millis(1).await;
+            }
+            // Rune has a lower priority, and would get no time at all. A step
+            // may be a single row, which is too little for a pause of its own.
+            if last.get().elapsed() >= Duration::from_millis(10) {
+                Timer::after_millis(1).await;
+                last.set(Instant::now());
+            }
+            DROPPED.load(Ordering::Relaxed)
+        };
+        let ok = match &mut room {
+            Some(r) => r.develop(&mut Lent(Some(card)), &job, pause).await,
+            None => false,
+        };
+        println!("hand_picture ok={ok} ms={}", start.elapsed().as_millis());
+        TAKEN.reset();
+        // SAFETY: the interface only reads it, and nothing changes it, or gives
+        // the room back, before the interface says that it is done.
+        let print = room.as_deref().filter(|_| ok).map(|r| unsafe { &*core::ptr::from_ref(r) });
+        DEVELOPED.signal(Print(print));
+        input::send(input::What::Services).await;
+        TAKEN.wait().await;
+    }
+}
+
+/// [`desk`] and [`darkroom`], for one place among the tasks.
+pub async fn both() {
+    join(desk(), darkroom()).await;
+}
+
 /// Work for [`desk`].
 enum Errand {
     /// Look for maps, after this one was deleted.
@@ -759,7 +848,7 @@ const CACHE: usize = 16;
 
 /// The part of the network's thread, whose stack is large. A map takes some
 /// 30 ms to draw, more than a picture of the interface may wait.
-pub async fn desk() {
+async fn desk() {
     let data = memory::place(|| [[0; SECTOR]; PIECE]);
     SLIP.lock(|s| s.borrow_mut().data = Some(data));
     let cache: *mut [CacheSlot; CACHE] = memory::place(|| [CacheSlot::EMPTY; CACHE]);
@@ -882,6 +971,8 @@ pub struct Desk {
     /// another card, what they have open belongs to the last one.
     knows: u32,
     slot: Option<Slot>,
+    /// [`darkroom`] makes this picture for us.
+    develops: Option<gallery::Job>,
 }
 
 impl Desk {
@@ -925,7 +1016,40 @@ impl Desk {
                 ERRAND.signal(e);
             }
         }
+        if self.trade_pictures(sys) {
+            // What there is to say about a card says more.
+            news = news.or(Some(Notice::Changed));
+        }
         news
+    }
+
+    /// The same for [`darkroom`]. True if there is a new picture.
+    fn trade_pictures(&mut self, sys: &mut System) -> bool {
+        let want = sys.gallery.want();
+        let mut new = false;
+        if let Some(Print(made)) = DEVELOPED.try_take() {
+            // One that was given up is not one that cannot be read.
+            let dropped = DROPPED.load(Ordering::Relaxed);
+            if let Some(job) = self.develops.take().filter(|_| !dropped)
+                && want == Some(job)
+            {
+                sys.gallery.done(&job, made);
+                new = true;
+            }
+            TAKEN.signal(());
+        }
+        // The room is wanted for comparing a code. It is made afterwards.
+        let want = sys.gallery.want().filter(|_| !sys.code_waits());
+        match (self.develops, want) {
+            (None, Some(job)) => {
+                DROPPED.store(false, Ordering::Relaxed);
+                DEVELOP.signal((job, self.knows));
+                self.develops = want;
+            }
+            (Some(_), _) if want != self.develops => DROPPED.store(true, Ordering::Relaxed),
+            _ => {}
+        }
+        new
     }
 
     /// One short step of the services on the card. `None` while the file

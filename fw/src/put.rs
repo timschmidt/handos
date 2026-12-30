@@ -5,14 +5,9 @@
 //! SIZE` on the bench, before there is a pairing, and not in a release:
 //! [`hand_system::put`] says what goes over the port, and `tools/bench.py put`
 //! is the other end.
-use crate::{card, memory};
-use core::sync::atomic::Ordering;
+use crate::{card::Lent, memory};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex as Cs, once_lock::OnceLock};
-use hand_fs::Volume;
-use hand_system::{
-    incoming::Desk,
-    put::{Cards, Failed, Memory},
-};
+use hand_system::{incoming::Desk, put::Memory};
 
 #[cfg(not(feature = "release"))]
 pub use bench::ask;
@@ -30,7 +25,7 @@ pub fn desk() -> &'static Desk {
 pub async fn run() {
     let sessions = async {
         let desk = *DESK.get().await;
-        desk.keep(|| Lent(None), memory::place(Memory::new)).await
+        desk.keep(Lent::default, memory::place(Memory::new)).await
     };
     #[cfg(not(feature = "release"))]
     embassy_futures::join::join(sessions, bench::serve()).await;
@@ -38,30 +33,10 @@ pub async fn run() {
     sessions.await
 }
 
-/// The card, as long as it is the same one: its number.
-struct Lent(Option<u32>);
-
-impl Cards for Lent {
-    type Device = card::Far;
-
-    async fn with<T>(
-        &mut self,
-        f: impl AsyncFnOnce(&mut Volume<'_, card::Far>) -> Result<T, Failed>,
-    ) -> Result<T, Failed> {
-        card::give_way().await;
-        let mut files = card::FILES.lock().await;
-        let now = card::MOUNTED.load(Ordering::Relaxed);
-        if *self.0.get_or_insert(now) != now {
-            return Err(Failed::NoCard);
-        }
-        f(files.as_mut().ok_or(Failed::NoCard)?).await
-    }
-}
-
 #[cfg(not(feature = "release"))]
 mod bench {
-    use super::{Cs, Lent};
-    use crate::{memory, port};
+    use super::Cs;
+    use crate::{card::Lent, memory, port};
     use embassy_sync::signal::Signal;
     use embassy_time::{Duration, Instant};
     use hand_system::put::{Failed, Memory, Put};
@@ -84,7 +59,7 @@ mod bench {
         let memory = memory::place(Memory::new);
         loop {
             let (path, size) = ASKED.wait().await;
-            let mut cards = Lent(None);
+            let mut cards = Lent::default();
             let put = match Put::begin(&mut cards, &path, size, memory).await {
                 Ok(p) => p,
                 Err(e) => {

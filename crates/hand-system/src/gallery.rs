@@ -3,12 +3,13 @@
 //! Two halves. [`Gallery`] is what the screens see: the list, the small
 //! pictures and the large one. It says what it lacks ([`Gallery::want`]).
 //! [`Darkroom`] makes that from the file, which takes from a tenth of a second
-//! to several seconds, so on the device it belongs into a task of its own.
+//! to several seconds, so on the device it belongs into a task of its own. It
+//! has the card only while it reads or writes a piece.
 //! Small pictures are kept on the card.
 
 use crate::Work;
+use crate::put::{Cards, Failed};
 use core::cell::Cell;
-use embassy_futures::yield_now;
 use hand_apps::services::{DateTime, Listing, PICTURE, Picture, Pictures, THUMB};
 use hand_fs::{BlockDevice, DirCursor, DirEntry, Error, File, Locator, OpenMode, Volume};
 use hand_image::dither::{self, diffuse};
@@ -255,12 +256,16 @@ impl<'m> Gallery<'m> {
         job(&self.want_large, true).or_else(|| job(&self.want_small, false))
     }
 
-    /// Takes over what the darkroom made.
-    pub fn done(&mut self, job: &Job, ok: bool, from: &Darkroom) {
+    /// Takes over what the darkroom made; `None` if it cannot be shown.
+    pub fn done(&mut self, job: &Job, made: Option<&Darkroom>) {
+        let ok = made.is_some();
         if job.large {
             self.large = (job.shot, ok);
             self.want_large.set(None);
-            pack(&from.work[..W * H], W, &mut self.roll.large);
+            match made {
+                Some(from) => pack(&from.work[..W * H], W, &mut self.roll.large),
+                None => self.roll.large = [[0; _]; H],
+            }
             return;
         }
         let i = self.want_small.take().unwrap_or(0);
@@ -272,7 +277,10 @@ impl<'m> Gallery<'m> {
         };
         let Some(to) = self.roll.small.iter_mut().max_by_key(|s| far(s)) else { return };
         to.of = job.shot;
-        pack(&from.work[..SIDE * SIDE], SIDE, &mut to.bits);
+        match made {
+            Some(from) => pack(&from.work[..SIDE * SIDE], SIDE, &mut to.bits),
+            None => to.bits = [[0; 3]; SIDE],
+        }
         for (y, row) in to.bits.iter_mut().enumerate() {
             for x in 0..SIDE {
                 let cross = !ok && (x == y || x + y == SIDE - 1);
@@ -422,7 +430,8 @@ impl Pictures for Gallery<'_> {
 const ARENA: usize = 256 * 1024;
 const RING: usize = 16 * 1024;
 
-/// What a picture is made in, for PSRAM: 395 KB.
+/// What a picture is made in, for PSRAM: 394 KB. Only numbers, so it can lie
+/// where something else was before.
 pub struct Darkroom {
     arena: [u8; ARENA],
     ring: [u8; RING],
@@ -432,7 +441,6 @@ pub struct Darkroom {
     work: [u8; W * H],
     lines: [u32; Scaler::need_words(if W > H { W } else { H })],
     errors: [i16; dither::need_words(W)],
-    entry: DirEntry,
 }
 
 impl Darkroom {
@@ -445,7 +453,6 @@ impl Darkroom {
             work: [255; W * H],
             lines: [0; _],
             errors: [0; _],
-            entry: DirEntry::new(),
         }
     }
 
@@ -456,70 +463,79 @@ impl Darkroom {
         &self.grey
     }
 
-    /// Makes what the [`Gallery`] wants. False if it cannot be shown, or if
-    /// `stop` said that nobody wants it any more. It gives way to other tasks
-    /// between pieces of work.
-    pub async fn develop<D: BlockDevice>(
-        &mut self,
-        card: &mut Volume<'_, D>,
-        job: &Job,
-        stop: impl Fn() -> bool,
-    ) -> bool {
-        let ok = self.try_develop(card, job, stop).await.unwrap_or(false);
+    /// Makes what the [`Gallery`] wants. False if it cannot be shown, if there
+    /// is another card, or if `pause` said that nobody wants it any more. That
+    /// one is asked between two pieces of work, each of some milliseconds, and
+    /// lets others go on there.
+    pub async fn develop(&mut self, cards: &mut impl Cards, job: &Job, pause: impl AsyncFn() -> bool) -> bool {
+        let ok = self.try_develop(cards, job, pause).await.unwrap_or(false);
         let (width, from) = if job.large { (W, &self.grey[..]) } else { (SIDE, &self.arena[..SIDE * SIDE]) };
-        let work = &mut self.work[..from.len()];
         if ok {
+            let work = &mut self.work[..from.len()];
             work.copy_from_slice(from);
             diffuse(work, width, 2, &mut self.errors);
-        } else {
-            work.fill(255);
         }
         ok
     }
 
-    async fn try_develop<D: BlockDevice>(
+    async fn try_develop(
         &mut self,
-        card: &mut Volume<'_, D>,
+        cards: &mut impl Cards,
         job: &Job,
-        stop: impl Fn() -> bool,
-    ) -> Result<bool, Error<D::Error>> {
-        card.open_locator(job.shot.at, &mut self.entry).await?;
-        if shot_of(&self.entry) != job.shot {
-            // Another file has this place now. A new list is on its way.
-            return Ok(false);
-        }
-        if job.large {
-            return Ok(self.decode(card, true, stop).await?.is_some());
-        }
-        let key = key(card.serial(), &self.entry);
+        pause: impl AsyncFn() -> bool,
+    ) -> Result<bool, Failed> {
+        let entry = &mut DirEntry::new();
         let small = &mut self.arena[..SIDE * SIDE];
-        if let Ok(f) = open_bucket(card, &key, false).await
-            && let Ok(Some(m)) = CACHE.lookup(&mut Bucket(card, f), &key, small).await
-        {
-            return Ok(m.orig_w != 0);
+        // What is kept already takes one look.
+        let (key, kept) = cards
+            .with(async |card| {
+                card.open_locator(job.shot.at, entry).await?;
+                if shot_of(entry) != job.shot {
+                    // Another file has this place now. A new list is on its way.
+                    return Err(Failed::Path);
+                }
+                let key = key(card.serial(), entry);
+                if !job.large
+                    && let Ok(f) = open_bucket(card, &key, false).await
+                    && let Ok(Some(m)) = CACHE.lookup(&mut Bucket(card, f), &key, small).await
+                {
+                    return Ok((key, Some(m.orig_w != 0)));
+                }
+                Ok((key, None))
+            })
+            .await?;
+        if let Some(ok) = kept {
+            return Ok(ok);
         }
-        let made = self.decode(card, false, stop).await?;
+        let made = self.decode(cards, entry, job.large, pause).await?;
         // A card that is full or write-protected keeps no small pictures.
-        if let Some(meta) = made
-            && let Ok(f) = open_bucket(card, &key, true).await
-        {
-            let mut b = Bucket(card, f);
-            _ = CACHE.store(&mut b, &key, &meta, &self.arena[..SIDE * SIDE]).await;
-            let Bucket(card, f) = b;
-            _ = card.close(f).await;
+        if let Some(meta) = made.filter(|_| !job.large) {
+            let small = &self.arena[..SIDE * SIDE];
+            cards
+                .with(async |card| {
+                    let f = open_bucket(card, &key, true).await?;
+                    let mut b = Bucket(card, f);
+                    _ = CACHE.store(&mut b, &key, &meta, small).await;
+                    let Bucket(card, f) = b;
+                    _ = card.close(f).await;
+                    Ok(())
+                })
+                .await
+                .or_else(|e| if e == Failed::NoCard { Err(e) } else { Ok(()) })?;
         }
         Ok(made.is_some())
     }
 
-    /// Reads the picture of `entry` into `grey`, or a small one to the
+    /// Reads the picture of this entry into `grey`, or a small one to the
     /// beginning of `arena`.
-    async fn decode<D: BlockDevice>(
+    async fn decode(
         &mut self,
-        card: &mut Volume<'_, D>,
+        cards: &mut impl Cards,
+        entry: &DirEntry,
         large: bool,
-        stop: impl Fn() -> bool,
-    ) -> Result<Option<ThumbMeta>, Error<D::Error>> {
-        let mut f = card.open_entry(&self.entry)?;
+        pause: impl AsyncFn() -> bool,
+    ) -> Result<Option<ThumbMeta>, Failed> {
+        let mut f = cards.with(async |card| Ok(card.open_entry(entry)?)).await?;
         let (small, arena) = self.arena.split_at_mut(SIDE * SIDE);
         let (buf, w, h, fit) =
             if large { (&mut self.grey[..], W, H, Fit::Contain) } else { (small, SIDE, SIDE, Fit::Cover) };
@@ -541,7 +557,7 @@ impl Darkroom {
                         if let Some(p) = s.seek {
                             f.set_position(p);
                         }
-                        match card.read(&mut f, s.buf).await? {
+                        match cards.with(async |card| Ok(card.read(&mut f, s.buf).await?)).await? {
                             0 => from.end(t),
                             n => from.wrote(t, n),
                         }
@@ -549,10 +565,9 @@ impl Darkroom {
                 }
                 Err(_) => break false,
             }
-            if stop() {
+            if pause().await {
                 return Ok(None);
             }
-            yield_now().await;
         };
         // Of a file that is cut off, the upper part is better than nothing.
         if !whole && to.layout().ow == 0 {

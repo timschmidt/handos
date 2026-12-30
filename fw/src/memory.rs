@@ -28,6 +28,7 @@ use esp_hal::{
 use esp_rtos::thread;
 use hand_net::pick;
 use hand_system::{
+    gallery::Darkroom,
     map::{Easel, Map, Pictures},
     part::Part,
 };
@@ -48,6 +49,7 @@ struct Back {
 const BACK: usize = rune::RAM - size_of::<Back>().next_multiple_of(64);
 const FRONT_ROOM: usize = BACK - ROOM;
 const _: () = assert!(size_of::<pick::Memory>() <= FRONT_ROOM && align_of::<Back>() <= 64);
+const _: () = assert!(size_of::<Darkroom>() <= FRONT_ROOM && align_of::<Darkroom>() <= 64);
 const ROOM: usize = rune::RAM - LARGE_ROOM;
 const _: () = assert!(ROOM.is_multiple_of(64));
 const _: () = assert!(ROOM - START == 3840 * 1024, "psram.x and tools/check_psram.py count with this too");
@@ -315,6 +317,29 @@ impl Lent {
         // makes nothing but zeros, on a stack that would have to be as large.
         unsafe { core::ptr::write_bytes(ROOM as *mut u8, 0, size_of::<pick::Memory>()) };
         LentToMaps(self)
+    }
+
+    /// For making pictures.
+    pub fn darkroom(self) -> LentDarkroom {
+        LentDarkroom(self)
+    }
+}
+
+pub struct LentDarkroom(#[expect(dead_code, reason = "gives it back when it is dropped")] Lent);
+
+impl core::ops::Deref for LentDarkroom {
+    type Target = Darkroom;
+    fn deref(&self) -> &Darkroom {
+        // SAFETY: inside the front of the room, aligned, and nobody else has
+        // it; it is made of numbers, whatever is there.
+        unsafe { &*(ROOM as *const Darkroom) }
+    }
+}
+
+impl core::ops::DerefMut for LentDarkroom {
+    fn deref_mut(&mut self) -> &mut Darkroom {
+        // SAFETY: as above.
+        unsafe { &mut *(ROOM as *mut Darkroom) }
     }
 }
 

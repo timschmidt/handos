@@ -53,6 +53,9 @@ const OLD_MS: u64 = 10 * 60_000;
 /// The first pause after something did not work; each one is twice as long.
 const PAUSE_MS: u64 = 5_000;
 const PAUSE_MAX_MS: u64 = 5 * 60_000;
+/// So long after somebody else wanted the memory for it, an area goes on: after
+/// one picture the next one is often wanted.
+const ROOM_MS: u64 = 3_000;
 /// After a program's request the download has at least so long, or one that asks
 /// all the time would stop it.
 const TURN: Duration = Duration::from_secs(10);
@@ -113,6 +116,10 @@ pub(crate) struct Job {
 
 impl Job {
     pub(crate) const MAX: usize = 2 + 96 + 48 + 96 + 17;
+
+    fn is_part(&self) -> bool {
+        matches!(self.what, What::Part { .. })
+    }
 
     fn encode(&self, out: &mut [u8; Self::MAX]) -> usize {
         let mut n = 0;
@@ -185,6 +192,8 @@ pub struct Downloads {
     again: (u64, u32),
     /// The half-made files of this one can go.
     leftover: Option<Name>,
+    /// Until then no area is cut out.
+    rests: u64,
     online: bool,
     card: bool,
     ms: u64,
@@ -213,6 +222,7 @@ impl Downloads {
             serial: 0,
             again: (0, 0),
             leftover: None,
+            rests: 0,
             online: false,
             card: false,
             ms: 0,
@@ -475,6 +485,9 @@ impl Downloads {
                 self.ended(done);
                 news = true;
             }
+            if ms < self.rests && self.next().is_some_and(Job::is_part) {
+                self.running = None;
+            }
             if self.running.is_none() && s.map.take().is_some() | s.at_work {
                 s.leave = true;
             }
@@ -484,6 +497,17 @@ impl Downloads {
         }
         line.poke.signal(());
         news
+    }
+
+    /// Somebody else wants the memory in which areas are cut out. An area that
+    /// is in work leaves, and goes on later where it was.
+    pub(crate) fn make_room(&mut self, ms: u64) {
+        self.rests = ms + ROOM_MS;
+    }
+
+    /// The job that is in work, or will be next.
+    fn next(&self) -> Option<&Job> {
+        self.jobs.iter().flatten().find(|j| j.failed.is_none())
     }
 
     fn ended(&mut self, done: Result<(), Error>) {
@@ -513,7 +537,7 @@ impl Downloads {
 
     /// Asks for the list, or begins the next job.
     fn order<M: RawMutex>(&mut self, line: &Line<M>) -> bool {
-        let next = self.jobs.iter().flatten().find(|j| j.failed.is_none()).copied().filter(|_| self.card);
+        let next = self.next().copied().filter(|_| self.card);
         let wanted = self.wanted.take() || next.is_some();
         if self.server.is_empty() || self.running.is_some() {
             return false;
@@ -535,7 +559,8 @@ impl Downloads {
             return wanted;
         }
         let (Some(j), Listed::Yes(_)) = (next, self.listed) else { return false };
-        if self.ms < self.again.0 || line.with(|s| s.at_work) {
+        let rests = self.ms < self.rests && j.is_part();
+        if rests || self.ms < self.again.0 || line.with(|s| s.at_work) {
             return false;
         }
         let from = match &j.what {
@@ -1222,6 +1247,37 @@ pub async fn run<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns, B: DerefMut<Target
 mod tests {
     use super::*;
     use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+
+    /// The memory for an area is wanted for a code or a picture.
+    #[test]
+    fn an_area_leaves_and_comes_back_and_a_whole_map_stays() {
+        for part in [true, false] {
+            let line = Box::new(Line::<NoopRawMutex>::new());
+            let mut d = Box::new(Downloads::new());
+            (d.server, d.card, d.listed) = ("http://10.0.0.1".into(), true, Listed::Yes(0));
+            d.sources[0] = Region::parse("5000 - planet.pmtiles");
+            let from: Name = d.sources[0].unwrap().name.as_str().into();
+            let (min, max) = (LatLon { lat: 0, lon: 0 }, LatLon { lat: 9, lon: 9 });
+            let what = if part { What::Part { from, min, max, zooms: 5 } } else { What::Whole };
+            let file = if part { "a.hmap".into() } else { from };
+            d.jobs[0] = Some(Job { file, title: "A".into(), what, percent: 0, failed: None });
+            // What the task does with it.
+            let begins = |line: &Line<_>| line.with(|s| s.map.take().inspect(|_| s.at_work = true).is_some());
+            let leaves =
+                |line: &Line<_>| line.with(|s| core::mem::take(&mut s.leave).then(|| s.at_work = false).is_some());
+            d.exchange(&line, true, 1000);
+            assert!(begins(&line) && !leaves(&line));
+            d.make_room(2000);
+            d.exchange(&line, true, 2000);
+            assert_eq!(leaves(&line), part);
+            // Not a moment later, and not as something that failed.
+            d.exchange(&line, true, 2000 + ROOM_MS - 1);
+            assert!(!begins(&line));
+            assert!(d.jobs[0].is_some_and(|j| j.failed.is_none()));
+            d.exchange(&line, true, 2000 + ROOM_MS);
+            assert_eq!(begins(&line), part);
+        }
+    }
 
     /// Not cut, and not left waiting for ever.
     #[test]

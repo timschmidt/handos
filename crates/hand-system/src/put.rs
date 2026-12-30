@@ -75,6 +75,16 @@ pub trait Cards {
     ) -> impl Future<Output = Result<T, Failed>>;
 }
 
+/// A card that nobody else uses.
+pub struct Held<'a, 'v, D: BlockDevice>(pub &'a mut Volume<'v, D>);
+
+impl<D: BlockDevice> Cards for Held<'_, '_, D> {
+    type Device = D;
+    async fn with<T>(&mut self, f: impl AsyncFnOnce(&mut Volume<'_, D>) -> Result<T, Failed>) -> Result<T, Failed> {
+        f(self.0).await
+    }
+}
+
 /// What one file needs. For PSRAM.
 pub struct Memory {
     piece: [u8; PIECE],

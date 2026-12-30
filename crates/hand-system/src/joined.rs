@@ -455,6 +455,13 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.map.downloads.exchange(line, online, self.ms)
     }
 
+    /// Call it while somebody waits for the memory that cutting out an area
+    /// has borrowed: an area that is in work leaves with the next
+    /// [`Joined::exchange_net`], and goes on some seconds after the last call.
+    pub fn make_room(&mut self) {
+        self.map.downloads.make_room(self.ms);
+    }
+
     /// One short piece of the downloads' work on the card. Call it with
     /// [`Joined::card_step`].
     pub async fn serve_net<M: RawMutex, D: BlockDevice>(

@@ -326,8 +326,8 @@ pub async fn run() {
             panel::TAKEN.wait().await;
             DRAWN.store(true, Ordering::Relaxed);
         }
-        // Somebody else may use the memory for it: a download, which leaves
-        // when it hears below that there is no network.
+        // Somebody else may use the memory for it, and hears of it below: an
+        // area of a map, or a picture that is being made.
         let code_waits = sys.code_waits();
         if code_waits && memory::is_room_lost() {
             sys.check_code(&mut []);
@@ -447,8 +447,11 @@ pub async fn run() {
                 }
                 nets_due = sys.nets_due().map_or(Instant::MAX, Instant::from_millis);
             }
+            if sys.code_waits() || sys.gallery.want().is_some() {
+                sys.make_room();
+            }
             if let Some(l) = line
-                && apart(|| sys.exchange_net(l, net::is_online() && !sys.code_waits()))
+                && apart(|| sys.exchange_net(l, net::is_online()))
             {
                 shell.notify(sys, Notice::Changed, ms());
             }
