@@ -16,6 +16,7 @@ use std::task::{Context, Waker};
 
 /// The parts of the player that are tasks of their own on the device.
 pub struct Jukebox {
+    pub deck: &'static Deck<'static, Raw>,
     pub reader: Reader<'static, Raw>,
     engine: Pin<Box<dyn Future<Output = ()>>>,
     speaker: Speaker<'static, Raw>,
@@ -42,6 +43,7 @@ impl Jukebox {
         let deck: &'static Deck<'static, Raw> = Box::leak(Box::new(Deck::new(Memory { stream, frames })));
         let mut engine = deck.engine(vec![0; ARENA].leak(), Box::leak(Box::default()));
         let own = Self {
+            deck,
             reader: deck.reader(Box::leak(Box::<Shelf>::default())),
             engine: Box::pin(async move {
                 engine.run().await;

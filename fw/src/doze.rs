@@ -13,7 +13,7 @@
 //! charger sees USB again: a computer never meets a device that is silent.
 //!
 //! Compiled only. The bench unit cannot leave USB, so nobody has seen it sleep.
-use crate::{cable, charge, live, net, sound, ui};
+use crate::{cable, charge, live, mic, net, sound, ui};
 use core::cell::RefCell;
 use embassy_futures::select::select;
 use embassy_sync::{
@@ -69,7 +69,12 @@ fn awake_until() -> Instant {
 /// Whether nothing speaks against sleeping.
 fn may() -> bool {
     // The radio could sleep too. That is a step of its own.
-    !live::on_usb() && charge::state().is_ok() && !net::has_radio() && !sound::is_playing() && !ui::is_playing()
+    !live::on_usb()
+        && charge::state().is_ok()
+        && !net::has_radio()
+        && !sound::is_playing()
+        && !mic::is_recording()
+        && !ui::is_playing()
 }
 
 /// How many cycles are compared: 8 ms, good to some 5 millionths.

@@ -10,7 +10,6 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 |---|---|
 | **Messages** | No messages by mesh. The radio does not transmit. |
 | **Radio region** | Neither this setting nor the name on the mesh, as that radio is not used. |
-| **Recorder** | No recordings. |
 | **Terminal** | No SSH. |
 | **Sleep** | The device stays awake. Lock it, or switch it off. |
 | **Storage mode…** | Nothing to prepare the device for months in a drawer. |
@@ -32,6 +31,7 @@ These are in the firmware and work in the simulator. On the device they have not
 - the reader: a very large text takes minutes until it opens
 - Pictures: it finds them, but does not open them yet
 - a card that is put in or taken out while the device runs: it looks for it every few seconds while you use it, and tells you
+- the recorder
 - fetching a map by Wi-Fi
 - the sync with a computer: it worked with a few entries made for the trial, see [Backup](backup.md). There is no other backup of what is in the device
 - **Battery saver**: whether it comes in time shows only when a battery runs low

@@ -26,7 +26,8 @@
 //!
 //! The memory is lent by the caller, all of it for PSRAM: see [`Memory`]. No
 //! allocation, no `unsafe`, no floating point but in the decoders and for the
-//! filters.
+//! filters. A recorder can have [`STREAM`] bytes of it for as long as nothing
+//! plays: see [`Loan`].
 //!
 //! # In the firmware
 //!
@@ -123,6 +124,7 @@ mod engine;
 mod front;
 mod keep;
 mod lists;
+mod loan;
 mod music;
 mod reader;
 mod shelf;
@@ -142,6 +144,7 @@ pub use front::{LISTS, Line, ROWS, Scan, Trouble};
 pub use hand_apps::services::MusicFault as Complaint;
 pub use hand_library::List;
 pub use hand_player::Repeat;
+pub use loan::Loan;
 pub use music::Music;
 pub use reader::{Did, Reader, Shelf};
 pub use sound::{Out, Speaker};
@@ -158,7 +161,10 @@ pub const QUEUE: usize = hand_player::queue::EDIT_MAX;
 /// What the four pieces share.
 pub struct Deck<'d, M: RawMutex> {
     pub(crate) sound: sound::Sound<'d, M>,
-    pub(crate) stream: Mutex<M, engine::Stream<'d>>,
+    /// `None` while somebody else has the memory: see [`Loan`].
+    pub(crate) stream: Mutex<M, Option<engine::Stream<'d>>>,
+    turn: Lock<M, RefCell<loan::Turn<'d>>>,
+    lent: Signal<M, ()>,
     pub(crate) front: Lock<M, RefCell<front::Front>>,
     /// The reader has something to do.
     pub(crate) card_wake: Signal<M, ()>,
@@ -177,7 +183,9 @@ impl<'d, M: RawMutex> Deck<'d, M> {
     pub fn new(memory: Memory<'d>) -> Self {
         Self {
             sound: sound::Sound::new(memory.frames),
-            stream: Mutex::new(engine::Stream { ring: StreamRing::new(memory.stream), now: None, next: None }),
+            stream: Mutex::new(Some(engine::Stream { ring: StreamRing::new(memory.stream), now: None, next: None })),
+            turn: Lock::new(RefCell::new(loan::Turn::Player)),
+            lent: Signal::new(),
             front: Lock::new(RefCell::new(front::Front::new())),
             card_wake: Signal::new(),
         }

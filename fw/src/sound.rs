@@ -29,7 +29,7 @@ use esp_hal::{
     dma::{DmaDescriptor, DmaTxStreamBuf, aligned::DmaAlignedMut},
     gpio::Output,
     i2s::master::{Channels, DataFormat, I2s, TdmConfig},
-    peripherals::{DMA_CH1, GPIO7, GPIO8, GPIO9, I2S0},
+    peripherals::{DMA_CH1, GPIO7, GPIO8, GPIO9, I2S1},
     system::Cpu,
     time::Rate,
 };
@@ -48,7 +48,7 @@ use static_cell::StaticCell;
 type Line = hand_sound::Line<Cs>;
 
 pub struct Parts {
-    pub i2s: I2S0<'static>,
+    pub i2s: I2S1<'static>,
     pub dma: DMA_CH1<'static>,
     pub bit_clock: GPIO7<'static>,
     pub data: GPIO8<'static>,

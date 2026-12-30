@@ -1,7 +1,7 @@
 //! The music on the simulator's card, through the screens and the real player.
 
 use hand_apps::Id;
-use hand_apps::services::{Collection, Device, Files, Level, Part, Player, PlayerKey, Recorder, Shelf};
+use hand_apps::services::{Collection, Device, Files, Level, MusicFault, Part, Player, PlayerKey, Recorder, Shelf};
 use hand_sim::card::Card;
 use hand_sim::machine::{Disk, Real, Sim, start};
 use hand_sim::script;
@@ -110,7 +110,16 @@ fn files_and_recordings_play_from_their_screens() {
     // A recording plays alone, and is not taken for music.
     s.stage.sys.record();
     s.wait(3000);
+    // The music waits meanwhile, and whoever wants it hears why.
+    assert!(title(&s) == "Low Tide" && s.stage.sys.track().unwrap().paused);
+    s.stage.sys.player_key(PlayerKey::Toggle);
+    assert_eq!(s.stage.sys.music_trouble().map(|t| t.0), Some(MusicFault::Records));
     s.stage.sys.stop_recording();
+    s.wait(300);
+    s.stage.sys.player_key(PlayerKey::Toggle);
+    let at = s.stage.sys.track().unwrap().at;
+    until(&mut s, "the same song to go on", |s| s.stage.sys.track().is_some_and(|t| t.at > at));
+    assert_eq!(title(&s), "Low Tide");
     s.wait(300);
     play(&mut s, "open recorder; wait 300; key enter");
     assert_eq!(s.stage.shell.screen(), Id::Music);

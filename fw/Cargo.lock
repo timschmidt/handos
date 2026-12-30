@@ -1917,6 +1917,7 @@ dependencies = [
 name = "hand-system"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "embassy-futures",
  "embassy-sync 0.8.0",
  "embassy-time",
@@ -2037,6 +2038,7 @@ dependencies = [
  "hand-music",
  "hand-net",
  "hand-pim",
+ "hand-recorder",
  "hand-rns",
  "hand-rune-abi",
  "hand-sound",

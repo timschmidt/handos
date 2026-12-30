@@ -93,6 +93,8 @@ pub enum MusicFault {
     Empty,
     /// More folders than are looked into.
     TooMany,
+    /// A recording runs, and has the player's memory.
+    Records,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

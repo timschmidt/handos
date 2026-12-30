@@ -12,7 +12,7 @@
 //! | [`fetch`] | `Line` 73 KB, and 1.7 MB while an area is cut out | `Downloads` 7 KB |
 //! | [`ssh`] | `Buffers` 29 KB | `Line` 13 KB |
 //! | [`keeper`] | `Safe` 177 KB, and 2 MB while a code is checked | `Keeper` 2 KB |
-//! | [`dictaphone`] | `Takes` 77 KB, `Tape` 76 KB | `Dictaphone` 1 KB |
+//! | [`dictaphone`] | `Takes` 77 KB, `Tape` 2 KB and 70 KB of the player's | `Dictaphone` 1 KB |
 //! | [`folder`] | `Rows` 171 KB | `Folder` 4 KB |
 //! | [`gallery`] | `Roll` 152 KB, and 394 KB while a picture is made | `Gallery` 1 KB |
 //! | [`reader`] | `Desk` 57 KB | `Reader` 1 KB |

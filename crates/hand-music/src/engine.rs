@@ -149,7 +149,9 @@ impl<'d, M: RawMutex> Engine<'d, M> {
                     Order::Open(at) => self.song(at).await,
                     Order::Seek(at) => {
                         // The song had just come to its end.
-                        self.deck.stream.lock().await.ring.skip_to(0);
+                        if let Some(s) = &mut *self.deck.stream.lock().await {
+                            s.ring.skip_to(0);
+                        }
                         self.song(at).await
                     }
                     Order::Next => true,
@@ -168,6 +170,7 @@ impl<'d, M: RawMutex> Engine<'d, M> {
     /// The next file becomes the present one, if there is one.
     async fn hand_over(&mut self) -> bool {
         let mut s = self.deck.stream.lock().await;
+        let Some(s) = &mut *s else { return false };
         if self.deck.sound.is_late(self.turn) || s.next.is_none() || !s.ring.hand_over() {
             return false;
         }
@@ -177,7 +180,7 @@ impl<'d, M: RawMutex> Engine<'d, M> {
 
     /// Plays the present file. True if it came to its natural end.
     async fn song(&mut self, from: u64) -> bool {
-        let Some(tape) = self.deck.stream.lock().await.now else { return false };
+        let Some(tape) = self.deck.stream.lock().await.as_ref().and_then(|s| s.now) else { return false };
         let done = self.play(tape, from).await;
         let end = match done {
             Ok(()) => What::End(tape.song, None),
@@ -195,6 +198,7 @@ impl<'d, M: RawMutex> Engine<'d, M> {
         let plan = loop {
             let need = {
                 let s = deck.stream.lock().await;
+                let s = s.as_ref().ok_or(Break::Late)?;
                 match any::inspect(format, &s.ring, &hint) {
                     Err(OpenError::NeedData(n)) if !s.ring.at_end() => n,
                     r => break r?,
@@ -210,9 +214,7 @@ impl<'d, M: RawMutex> Engine<'d, M> {
         let arena = self.arena.get_mut(..plan.arena).ok_or(Complaint::Unknown)?;
         let (mut decoder, info) = {
             let mut s = deck.stream.lock().await;
-            if deck.sound.is_late(turn) {
-                return Err(Break::Late);
-            }
+            let s = s.as_mut().filter(|_| !deck.sound.is_late(turn)).ok_or(Break::Late)?;
             any::open(format, &mut s.ring, arena, &hint)?
         };
         self.bench.halves.set_factor(if way.resample { 1 } else { (info.rate / way.out) as u8 });
@@ -226,7 +228,7 @@ impl<'d, M: RawMutex> Engine<'d, M> {
         begin(deck, turn, tape.song, frame, &info, way.out).await?;
         // After a jump nothing need be left.
         let mut heard = from > 0;
-        let mut since = deck.stream.lock().await.ring.position();
+        let mut since = position(deck).await;
         loop {
             if deck.sound.is_late(turn) {
                 // Only a jump keeps this decoder.
@@ -236,13 +238,14 @@ impl<'d, M: RawMutex> Engine<'d, M> {
                 self.bench.resampler.reset();
                 let frame = seek(deck, turn, &mut decoder, to).await?;
                 begin(deck, turn, tape.song, frame, &info, way.out).await?;
-                since = deck.stream.lock().await.ring.position();
+                since = position(deck).await;
             }
             let (step, at, end) = {
                 let mut s = deck.stream.lock().await;
                 if deck.sound.is_late(turn) {
                     continue;
                 }
+                let s = s.as_mut().ok_or(Break::Late)?;
                 let step = decoder.decode(&mut s.ring);
                 if s.ring.available() < s.ring.capacity() / 4 * 3 {
                     deck.card_wake.signal(());
@@ -277,6 +280,10 @@ impl<'d, M: RawMutex> Engine<'d, M> {
     }
 }
 
+async fn position<M: RawMutex>(deck: &Deck<'_, M>) -> u64 {
+    deck.stream.lock().await.as_ref().map_or(0, |s| s.ring.position())
+}
+
 /// Waits for bytes, room or an order; which it was, the caller finds out.
 async fn more<M: RawMutex>(deck: &Deck<'_, M>, turn: u32, need: usize) -> Result<(), Break> {
     deck.card_wake.signal(());
@@ -286,6 +293,7 @@ async fn more<M: RawMutex>(deck: &Deck<'_, M>, turn: u32, need: usize) -> Result
         }
         {
             let s = deck.stream.lock().await;
+            let s = s.as_ref().ok_or(Break::Late)?;
             if s.ring.available() >= need || s.ring.at_end() {
                 return Ok(());
             }
@@ -325,9 +333,7 @@ async fn find_format<M: RawMutex>(deck: &Deck<'_, M>, turn: u32, kind: Option<&[
     loop {
         let need = {
             let mut s = deck.stream.lock().await;
-            if deck.sound.is_late(turn) {
-                return Err(Break::Late);
-            }
+            let s = s.as_mut().filter(|_| !deck.sound.is_late(turn)).ok_or(Break::Late)?;
             match probe(&s.ring, kind) {
                 Probe::Found(f) => return Ok(f),
                 Probe::Skip(n) => {
@@ -357,9 +363,7 @@ async fn seek<M: RawMutex>(deck: &Deck<'_, M>, turn: u32, decoder: &mut AnyDecod
     loop {
         let need = {
             let mut s = deck.stream.lock().await;
-            if deck.sound.is_late(turn) {
-                return Err(Break::Late);
-            }
+            let s = s.as_mut().filter(|_| !deck.sound.is_late(turn)).ok_or(Break::Late)?;
             match decoder.seek(&mut s.ring, to) {
                 Ok(SeekStep::Done(f)) => return Ok(f),
                 Ok(SeekStep::NeedData(n)) => n,

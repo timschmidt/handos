@@ -7,7 +7,7 @@
 use crate::{
     card,
     charge::{self, Guarded},
-    dice, input, light, live, memory, motion, panel, parts, probe, sound, spi,
+    dice, input, light, live, memory, mic, motion, panel, parts, probe, sound, spi,
 };
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
 use embassy_executor::Spawner;
@@ -67,6 +67,7 @@ pub struct Parts {
     /// Not outputs either before the revision is known.
     pub light: light::Parts,
     pub sound: sound::Parts,
+    pub microphone: mic::Parts,
 }
 
 /// Small things that other tasks want done here.
@@ -205,6 +206,7 @@ async fn start(spawner: Spawner, p: Parts) {
         spawner.spawn(memory::far(memory::far_away(motion::run(i2c, p.motion))).unwrap());
     }
     spawner.spawn(card::run(reader).unwrap());
+    mic::PARTS.signal(p.microphone);
     spawner.spawn(sound::run(p.sound).unwrap());
 
     let mut motor = Haptics::new(I2cDevice::new(i2c), Delay, p.motor);

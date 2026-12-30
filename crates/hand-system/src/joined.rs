@@ -1316,6 +1316,10 @@ forward!(dictaphone: Recorder {
         place.is_some_and(|(folder, index, name)| self.music.play_entry(folder, index, &name, true))
     }
     fn record(&mut self) {
+        // It would be heard in the recording, which also takes its memory. Its place is kept.
+        if self.music.track().is_some_and(|t| !t.paused) {
+            self.music.pause();
+        }
         self.dictaphone.set_choice(self.rest.pref(Pref::Recordings));
         self.dictaphone.record();
     }

@@ -14,7 +14,8 @@ use hand_apps::services::{DateTime, LEVELS, Moment, Recorder, Recording, Take};
 use hand_audio::Format as Sound;
 use hand_fs::{BlockDevice, DirCursor, DirEntry, Error, File, OpenMode, Volume};
 use hand_recorder::chain::ChainConfig;
-use hand_recorder::encoder::{BUF_SAMPLES, Format, MAX_BLOCK_BYTES, MAX_HEADER, Params};
+use hand_recorder::encoder::{BUF_SAMPLES, Format, MAX_HEADER, Params};
+use hand_recorder::flac::max_frame_bytes;
 use hand_recorder::meter::db;
 use hand_recorder::name::{self, FOLDER, Stamp};
 use hand_recorder::session::{Config, MAX_CUES, Session, State, StopReason};
@@ -23,7 +24,8 @@ use hand_ui::Str;
 
 /// Recordings that the list has room for: the newest.
 pub const ROWS: usize = 200;
-const RING: usize = 64 * 1024;
+/// Bytes that wait for the card: what a [`Tape`] borrows.
+pub const RING: usize = 64 * 1024;
 /// The preferred size of a write, and how long sound may wait for it.
 const CHUNK: usize = 8 * 1024;
 const WAIT_MS: u32 = 2000;
@@ -359,8 +361,15 @@ pub enum Ended {
     CardFailed,
 }
 
-struct Running {
-    session: Session<[i16; BUF_SAMPLES], [u8; MAX_BLOCK_BYTES]>,
+/// Samples until they make a block, and the block.
+type Buffers<'m> = (&'m mut [i16], &'m mut [u8]);
+/// For one channel.
+const BLOCK: (usize, usize) = (BUF_SAMPLES / 2, max_frame_bytes(1));
+/// Bytes for a [`Tape`]. Samples begin at an even place, so one may be lost.
+pub const ROOM: usize = RING + BLOCK.1 + 1 + 2 * BLOCK.0;
+
+struct Running<'m> {
+    session: Session<&'m mut [i16], &'m mut [u8]>,
     file: File,
     stem: Str<48>,
     progress: Progress,
@@ -368,16 +377,35 @@ struct Running {
     peak: (u32, u32),
 }
 
-/// Records. For RAM that the card can write from: 76 KB.
-pub struct Tape {
-    ring: [u8; RING],
-    running: Option<Running>,
+/// Records, one recording after another. 2 KB, and [`ROOM`] bytes elsewhere, most of them for what waits for the
+/// card.
+pub struct Tape<'m> {
+    ring: &'m mut [u8],
+    /// While nothing is recorded.
+    buffers: Option<Buffers<'m>>,
+    running: Option<Running<'m>>,
 }
 
-impl Tape {
+impl<'m> Tape<'m> {
+    /// `None` if `room` has not [`ROOM`] bytes.
     #[must_use]
-    pub const fn new() -> Self {
-        Self { ring: [0; RING], running: None }
+    pub fn new(room: &'m mut [u8]) -> Option<Self> {
+        let (ring, rest) = room.split_at_mut_checked(RING)?;
+        let (block, rest) = rest.split_at_mut_checked(BLOCK.1)?;
+        let samples = bytemuck::pod_align_to_mut::<u8, i16>(rest).1.get_mut(..BLOCK.0)?;
+        Some(Self { ring, buffers: Some((samples, block)), running: None })
+    }
+
+    /// Ends it, and has the buffers again.
+    fn end(&mut self) -> Option<(File, Str<48>, Progress)> {
+        let r = self.running.take()?;
+        self.buffers = Some(r.session.into_buffers());
+        Some((r.file, r.stem, r.progress))
+    }
+
+    /// The card is gone, and with it the recording. The file is whole up to the last header that was written.
+    pub fn forget(&mut self) {
+        self.end();
     }
 
     /// The sound that it needs now: 16 bits, one channel, at this rate.
@@ -404,7 +432,7 @@ impl Tape {
         begun: Option<Stamp>,
         ms: u64,
     ) -> Result<(), Ended> {
-        let Self { ring, running } = self;
+        let Self { ring, buffers, running } = self;
         let Some(r) = running else {
             let Order::Start(p) = o else { return Ok(()) };
             let begun = begun.filter(|b| b.year >= 1980);
@@ -425,7 +453,9 @@ impl Tape {
                 chunk: CHUNK,
                 max_wait_ms: WAIT_MS,
             };
-            let mut session = Session::new(config, free, ms, [0; BUF_SAMPLES], [0; MAX_BLOCK_BYTES]);
+            // They are there whenever nothing runs.
+            let Some((samples, block)) = buffers.take() else { return Err(Ended::CardFailed) };
+            let mut session = Session::new(config, free, ms, samples, block);
             session.begin(ms, &mut |at, b| put(ring, at, b));
             let name = self::begun(&stem).map_or(stem, |m| hand_ui::text!("{:02}:{:02}", m.minute / 60, m.minute % 60));
             let progress = Progress::new(&name, p);
@@ -452,7 +482,7 @@ impl Tape {
 
     /// The next sound, which this changes in place.
     pub fn feed(&mut self, sound: &mut [i16], ms: u64) {
-        let Self { ring, running: Some(r) } = self else { return };
+        let Self { ring, running: Some(r), .. } = self else { return };
         r.session.feed(sound, ms, &mut |at, b| put(ring, at, b));
         if let Some(why) = r.session.due_stop() {
             r.session.finish(why, ms, &mut |at, b| put(ring, at, b));
@@ -488,13 +518,13 @@ impl Tape {
         begun: Option<Stamp>,
         ms: u64,
     ) -> Result<Work, Ended> {
-        let Self { ring, running: Some(r) } = self else { return Ok(Work::Idle) };
+        let Self { ring, running: Some(r), .. } = self else { return Ok(Work::Idle) };
         if let Some(w) = r.session.next_write(ms) {
             r.file.set_position(w.file_at);
             let ok = card.write(&mut r.file, &ring[w.at..w.at + w.len]).await.is_ok();
             r.session.written(ok, ms);
             if r.session.state() == State::Done {
-                self.running = None;
+                self.end();
                 return Err(Ended::CardFailed);
             }
             return Ok(Work::More);
@@ -516,11 +546,11 @@ impl Tape {
         let n = r.session.final_header(&mut head);
         let why = r.session.status().stop;
         let params = r.session.params();
-        let Some(mut r) = self.running.take() else { return Ok(Work::Idle) };
-        r.file.set_position(0);
-        let head = card.write(&mut r.file, &head[..n]).await;
-        let closed = card.close(r.file).await;
-        let marks = write_marks(card, &r.stem, &r.progress).await;
+        let Some((mut file, stem, progress)) = self.end() else { return Ok(Work::Idle) };
+        file.set_position(0);
+        let head = card.write(&mut file, &head[..n]).await;
+        let closed = card.close(file).await;
+        let marks = write_marks(card, &stem, &progress).await;
         if head.is_err() || closed.is_err() || marks.is_err() {
             return Err(Ended::CardFailed);
         }
@@ -533,13 +563,7 @@ impl Tape {
     }
 }
 
-impl Default for Tape {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-fn put(ring: &mut [u8; RING], at: usize, bytes: &[u8]) {
+fn put(ring: &mut [u8], at: usize, bytes: &[u8]) {
     if let Some(to) = ring.get_mut(at..at + bytes.len()) {
         to.copy_from_slice(bytes);
     }

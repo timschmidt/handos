@@ -58,7 +58,7 @@ fn memory_is_as_stated() {
         ("pictures", size_of::<Roll>(), 150),
         ("Darkroom", size_of::<Darkroom>(), 390),
         ("recordings", size_of::<Takes>(), 76),
-        ("Tape", size_of::<Tape>(), 76),
+        ("Tape", size_of::<Tape<'_>>(), 3),
         ("Gallery", size_of::<Gallery<'_>>(), 2),
         ("Dictaphone", size_of::<Dictaphone<'_>>(), 2),
         ("Folder", size_of::<Folder<'_>>(), 5),

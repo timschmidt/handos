@@ -14,6 +14,7 @@ use crate::rune::Engine;
 use crate::ssh::Carrier;
 use crate::sync::Dock;
 use crate::village::HERE;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex as Raw;
 use hand_apps::fake::Fake;
 use hand_apps::fake::rune::Far;
 use hand_apps::scenes::Stage;
@@ -24,10 +25,11 @@ use hand_apps::services::{
 use hand_apps::{Id, Notice, zones};
 use hand_fs::host::{HostError, block_on};
 use hand_fs::{DirEntry, OpenMode, Volume};
+use hand_music::Loan;
 use hand_pim::store::{Error, Work as StoreWork};
 use hand_pim::zone::{Zone, ZoneRule};
 use hand_recorder::fake::{FakeAdc, Signal};
-use hand_system::dictaphone::{Dictaphone, Ended, Order, Takes, Tape};
+use hand_system::dictaphone::{Dictaphone, Ended, Order, ROOM, Takes, Tape};
 use hand_system::folder::{Folder, Rows};
 use hand_system::gallery::{Darkroom, Gallery, Roll};
 use hand_system::games::{self, Saves};
@@ -178,7 +180,9 @@ pub struct Helpers {
     maps: Maps,
     card: Option<Volume<'static, Card>>,
     darkroom: &'static mut Darkroom,
-    tape: &'static mut Tape,
+    tape: Tape<'static>,
+    /// On the device the recorder works in memory of the player's. Here it only takes its turn.
+    loan: Option<Loan<'static, Raw>>,
     /// Somebody who talks with pauses.
     microphone: FakeAdc,
     /// Until when it was heard, in milliseconds.
@@ -272,6 +276,7 @@ impl Helpers {
             _ = block_on(self.tape.order(&mut v, Order::Stop, None, ms));
             while matches!(block_on(self.tape.step(&mut v, None, ms)), Ok(Work::More)) {}
             sys.set_recording(None, None);
+            self.loan = None;
         }
         sys.set_card(false);
         self.net.iter_mut().for_each(Fetcher::new_card);
@@ -287,7 +292,8 @@ impl Helpers {
             // The card is gone, and with it the recording.
             let gone = self.tape.progress().is_some();
             if gone {
-                *self.tape = Tape::new();
+                self.tape.forget();
+                self.loan = None;
                 sys.set_recording(None, Some(Ended::CardFailed));
             }
             return gone;
@@ -295,6 +301,9 @@ impl Helpers {
         let stamp = Some(sys.stamp());
         let (before, mut ended) = (self.tape.progress(), None);
         while let Some(o) = sys.dictaphone.take_order() {
+            if self.loan.is_none() {
+                self.loan = self.jukebox.deck.lend();
+            }
             ended = block_on(self.tape.order(card, o, stamp, ms)).err().or(ended);
         }
         if let Some(rate) = self.tape.rate() {
@@ -313,6 +322,9 @@ impl Helpers {
             }
         }
         let now = self.tape.progress();
+        if now.is_none() {
+            self.loan = None;
+        }
         let news = now != before || ended.is_some();
         if news {
             sys.set_recording(now, ended);
@@ -726,7 +738,8 @@ fn build(disk: Disk, maps: Vec<Vec<u8>>, port: Option<u16>) -> Result<(Real, Hel
         maps: Maps { own: maps, files: Files::new() },
         card: None,
         darkroom: keep(Darkroom::new)?,
-        tape: keep(Tape::new)?,
+        tape: Tape::new(vec![0; ROOM].leak()).ok_or("no room for the recorder")?,
+        loan: None,
         microphone: FakeAdc::new(16_000, 1, TALK, 1),
         heard: 0,
         second: 0,

@@ -40,6 +40,7 @@ mod live;
 #[cfg(feature = "lab")]
 mod measure;
 mod memory;
+mod mic;
 mod motion;
 mod music;
 mod net;
@@ -181,13 +182,15 @@ async fn main(spawner: Spawner) {
         motion: hardware::input(p.GPIO21.into(), Pull::Down),
         light: light::Parts { ledc: p.LEDC, screen: p.GPIO45, keys: p.GPIO42 },
         sound: sound::Parts {
-            i2s: p.I2S0,
+            // The other one is the only one that can filter what a microphone sends.
+            i2s: p.I2S1,
             dma: p.DMA_CH1,
             bit_clock: p.GPIO7,
             data: p.GPIO8,
             left_right: p.GPIO9,
             power: hardware::low(p.GPIO41.into()),
         },
+        microphone: mic::Parts { i2s: p.I2S0, dma: p.DMA_CH2, clock: p.GPIO18, data: p.GPIO17 },
     };
     let stack = CORE_1.take();
     memory::paint(ui::STACK, stack);

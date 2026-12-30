@@ -53,11 +53,11 @@ Shows what lies in the folders `Pictures` and `DCIM`, in black and white dots.
 
 ## Recorder
 
-For talks and thoughts, with marks for the places that matter. The device does not show it yet, because nothing records there so far. It can be tried in the simulator.
+For talks and thoughts, with marks for the places that matter. It pauses music that plays, and nothing plays until you stop it. After that, press Play, and the music goes on where it was. A recording goes on while you use other apps. Taking the card out ends the recording; what was written before is kept, but for the last ten seconds.
 
 ![The recorder](../../design/screens/71-recorder.png)
 
-Recordings will lie in the folder `Recordings` of the card. The marks lie beside each in a small text file, and go along when you move, copy, rename or delete the recording in Files.
+Recordings lie in the folder `Recordings` of the card. The marks lie beside each in a small text file, and go along when you move, copy, rename or delete the recording in Files.
 
 ## Games
 

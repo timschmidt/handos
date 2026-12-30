@@ -1,15 +1,18 @@
 //! The player's threads: one reads the card, one decodes. What is played goes
 //! on to [`crate::sound`], and what is pressed comes from the interface: see
 //! `hand_music`, whose plan this follows.
-use crate::{card, input, memory, ui};
+use crate::{card, input, memory, mic, ui};
 use core::sync::atomic::{AtomicU32, Ordering};
-use embassy_futures::select::{Either4, select4};
+use embassy_futures::{
+    join::join,
+    select::{Either4, select4},
+};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex as Cs, once_lock::OnceLock, signal::Signal};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use esp_hal::system::Cpu;
 use esp_rtos::{embassy::Executor, thread};
 use hand_apps::{Id, Notice};
-use hand_music::{Bench, Deck, Did, Engine, FRAMES, Memory, Music, Reader, STREAM, Shelf, Speaker};
+use hand_music::{Bench, Deck, Did, Engine, FRAMES, Loan, Memory, Music, Reader, STREAM, Shelf, Speaker};
 use static_cell::StaticCell;
 
 /// Enough for MP3 and FLAC.
@@ -58,6 +61,11 @@ pub fn pause() {
     }
 }
 
+/// The memory for the bytes of songs, for the recorder. Nothing plays until it is dropped.
+pub fn lend() -> Option<Loan<'static, Cs>> {
+    DECK.try_get().and_then(|d| d.lend())
+}
+
 /// How often the sound ran out in the middle of a song.
 pub fn starved() -> u32 {
     DECK.try_get().map_or(0, |d| d.starved())
@@ -69,7 +77,11 @@ type Work = core::pin::Pin<&'static mut dyn Future<Output = ()>>;
 // and would take that room as long as the thread runs.
 #[inline(never)]
 fn reading() -> Work {
-    memory::far_away(read())
+    // The recorder is here because it needs the card in the same way, and one
+    // more thread or task would cost internal memory.
+    memory::far_away(async {
+        join(read(), mic::record()).await;
+    })
 }
 
 #[inline(never)]
@@ -119,7 +131,10 @@ async fn read() {
                     Did::default()
                 }
                 Some(card) => reader.step(card, Instant::now().as_millis() as u32).await,
-                None => Did::default(),
+                None => {
+                    reader.share().await;
+                    Did::default()
+                }
             };
             if keep {
                 KEPT.signal(());

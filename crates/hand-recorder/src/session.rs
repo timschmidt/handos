@@ -171,6 +171,12 @@ impl<B: AsRef<[i16]> + AsMut<[i16]>, S: AsRef<[u8]> + AsMut<[u8]>> Session<B, S>
         }
     }
 
+    /// The two buffers back, for the next recording.
+    #[must_use]
+    pub fn into_buffers(self) -> (B, S) {
+        (self.enc.into_buf(), self.scratch)
+    }
+
     #[must_use]
     pub fn config(&self) -> &Config {
         &self.cfg

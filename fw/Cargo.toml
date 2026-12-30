@@ -43,6 +43,7 @@ hand-fs = { path = "../crates/hand-fs" }
 argon2 = { version = "0.6", default-features = false }
 hand-dsp = { path = "../crates/hand-dsp" }
 hand-map = { path = "../crates/hand-map", optional = true }
+hand-recorder = { path = "../crates/hand-recorder" }
 hand-music = { path = "../crates/hand-music", default-features = false, features = ["mp3", "flac"] }
 hand-net = { path = "../crates/hand-net", default-features = false }
 hand-meshcore = { path = "../crates/hand-meshcore" }

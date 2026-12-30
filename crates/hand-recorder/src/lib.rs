@@ -20,6 +20,7 @@
 //! * [`session`]: the recorder's state machine (start, pause, marks,
 //!   automatic split, the time limit, card full at 1 MiB free, header
 //!   rewrites).
+//! * [`probe`]: whether a slot of the microphone's line carries sound at all.
 //! * [`name`]: `/Recordings/REC-YYYYMMDD-HHMMSS.ext`, or a counter when the
 //!   clock is not set.
 //! * [`fake`]: a fake ADC (tones, noise, speech-like bursts) for tests.
@@ -41,6 +42,7 @@ pub mod fake;
 pub mod flac;
 pub mod meter;
 pub mod name;
+pub mod probe;
 pub mod ring;
 pub mod session;
 pub mod vox;

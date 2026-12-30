@@ -10,7 +10,7 @@
 //! No pin tells whether there is a card: the socket's contact goes to the modem only (schematic of V1.1, page 6). So
 //! [`run`] asks, as long as somebody uses the device. Each start of a card has a number, and whoever wants sectors says
 //! which start it means: what was read from one card cannot get onto the next.
-use crate::{input, memory, music, net, spi, system::System, ui, update};
+use crate::{input, memory, mic, music, net, spi, system::System, ui, update};
 use core::{
     cell::{Cell, RefCell},
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
@@ -31,9 +31,7 @@ use hand_apps::{Notice, Slot};
 use hand_board::card::{Card, Error, Info, READ_KHZ, SECTOR, START_KHZ, STORE_MS, WAKE_MS, Waits};
 use hand_fs::{BlockDevice, CacheSlot, DirEntry, MountOptions, OpenMode, Sector, Volume};
 use hand_system::{
-    Work,
-    dictaphone::Ended,
-    fetch, gallery, map,
+    Work, fetch, gallery, map,
     put::{self, Cards},
 };
 use hand_update::Ask;
@@ -987,7 +985,7 @@ impl Desk {
     /// Gives out the next piece of work for a map, and takes the last one. As
     /// often as something happened. What there is to say about it.
     pub fn trade(&mut self, sys: &mut System) -> Option<Notice> {
-        let mut news = None;
+        let mut news = mic::trade(sys).then_some(Notice::Changed);
         if let Some(r) = RESULT.try_take() {
             match r {
                 Outcome::Card(slot, count) => {
@@ -1005,7 +1003,7 @@ impl Desk {
                     sys.map.set_catalog(*m);
                     news = Some(Notice::Changed);
                 }
-                Outcome::Map(done) => news = sys.map.deliver(done).then_some(Notice::Changed),
+                Outcome::Map(done) => news = sys.map.deliver(done).then_some(Notice::Changed).or(news),
                 Outcome::NoMap => {}
             }
             // A new card stops nothing that waits for its turn.
@@ -1066,10 +1064,6 @@ impl Desk {
     /// One short step of the services on the card. `None` while the file
     /// system is in use: come again soon.
     pub fn work(&mut self, sys: &mut System) -> Option<Work> {
-        while sys.dictaphone.take_order().is_some() {
-            // Nothing listens to the microphone yet.
-            sys.set_recording(None, Some(Ended::CardFailed));
-        }
         let files = FILES.try_lock();
         ASKS.store(files.is_err(), Ordering::Relaxed);
         let mut files = files.ok()?;

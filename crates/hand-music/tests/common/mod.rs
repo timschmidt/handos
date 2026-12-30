@@ -123,6 +123,7 @@ impl Wake for Flag {
 
 /// Everything, put together and running.
 pub struct Rig<'d> {
+    pub deck: &'d Deck<'d, Raw>,
     pub music: Music<'d, Raw>,
     pub reader: Reader<'d, Raw>,
     pub speaker: Speaker<'d, Raw>,
@@ -169,6 +170,7 @@ pub fn with_opts<R>(
     let deck = Deck::<Raw>::new(Memory { stream: &mut stream, frames: &frames });
     let mut engine = deck.engine(&mut arena, &mut bench);
     let mut rig = Rig {
+        deck: &deck,
         music: deck.music(),
         reader: deck.reader(&mut shelf),
         speaker: deck.speaker(),

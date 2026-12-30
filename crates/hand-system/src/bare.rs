@@ -243,8 +243,8 @@ impl Device for Bare {
             ),
             // Until a radio sends, by mesh or as text messages.
             Feature::App(Id::Messages) => self.modem || self.radios[Radio::Mesh as usize].is_some(),
-            // Nothing records yet, and nothing carries a connection.
-            Feature::App(first) => !matches!(first, Id::Recorder | Id::Hosts),
+            // Nothing carries a connection yet.
+            Feature::App(first) => first != Id::Hosts,
             Feature::Flag(_) => true,
         }
     }

@@ -1142,7 +1142,7 @@ strings! {
     into_inside: &'static str = "The store inside is for HandOS alone",
     not_from_inside: &'static str = "Music plays from the card only",
     // In the order of `MusicFault`.
-    music_faults: [&'static str; 9] = [
+    music_faults: [&'static str; 10] = [
         "This file is damaged",
         "This kind of file cannot be played",
         "Only mono and stereo can be played",
@@ -1152,10 +1152,12 @@ strings! {
         "Nothing can be saved on the card",
         "There is nothing to play here",
         "Too many folders: not all were searched",
+        "Stop the recording first",
     ],
     recorder: &'static str = "Recorder",
     left_on_card: &'static str = "Left on card:",
     record: &'static str = "Record",
+    music_paused: &'static str = "The music is paused",
     recording: &'static str = "Recording",
     no_takes: &'static str = "No recordings",
     take_deleted: &'static str = "Recording deleted",

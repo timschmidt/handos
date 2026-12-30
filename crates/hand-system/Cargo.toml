@@ -32,6 +32,7 @@ hand-settings = { path = "../hand-settings" }
 hand-ssh = { path = "../hand-ssh", default-features = false }
 hand-vault = { path = "../hand-vault" }
 hand-net = { path = "../hand-net", default-features = false }
+bytemuck = { version = "1.25", default-features = false }
 embassy-futures = "0.1.2"
 embassy-sync = "0.8"
 embassy-time = "0.5"

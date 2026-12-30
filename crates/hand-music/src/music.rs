@@ -30,6 +30,10 @@ impl<'d, M: RawMutex> Music<'d, M> {
 
     /// Plays what is pressed next, though it was paused.
     fn press_and_play(&self, p: Press) {
+        if self.deck.is_lent() {
+            self.deck.with(|f| f.trouble = Some(Trouble { what: MusicFault::Records, name: Str::new() }));
+            return;
+        }
         self.deck.sound.set_play(true);
         self.press(p);
     }
@@ -40,7 +44,9 @@ impl<'d, M: RawMutex> Music<'d, M> {
     }
 
     pub fn play(&mut self) {
-        self.deck.with(|f| f.shown.as_mut().map(|s| s.track.paused = false));
+        if !self.deck.is_lent() {
+            self.deck.with(|f| f.shown.as_mut().map(|s| s.track.paused = false));
+        }
         self.press_and_play(Press::Play);
     }
 

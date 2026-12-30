@@ -33,6 +33,7 @@ use crate::engine::Tape;
 use crate::front::{Front, Press, Shown, Trouble};
 use crate::keep::{Keep, Load};
 use crate::lists::Fill;
+use crate::loan::Turn;
 use crate::sound::{Order, What};
 use crate::{Complaint, Deck, QUEUE, Scan};
 
@@ -136,6 +137,8 @@ pub struct Reader<'d, M: RawMutex> {
     rows_of: (u32, Option<hand_player::Shuffle>),
     there: bool,
     ms: Option<u32>,
+    /// Where the song goes on when the memory comes back.
+    rested: Option<u64>,
 }
 
 impl<'d, M: RawMutex> Reader<'d, M> {
@@ -172,6 +175,7 @@ impl<'d, M: RawMutex> Reader<'d, M> {
             rows_of: (0, None),
             there: false,
             ms: None,
+            rested: None,
         }
     }
 
@@ -190,7 +194,7 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         (self.scan, self.scanned, self.ending) = (None, false, false);
         (self.handles, self.scan_handles, self.scan_tags) = (Handles::new(), Handles::new(), TagState::new());
         self.lists = crate::lists::Lists::new();
-        (self.there, self.ms) = (there, None);
+        (self.there, self.ms, self.rested) = (there, None, None);
         // Who looks at the library now, asks again.
         self.deck.with(|f| f.clear(there));
         self.deck.card_wake.signal(());
@@ -213,6 +217,7 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         let passed = self.ms.map_or(0, |ms| now_ms.wrapping_sub(ms).min(10_000));
         self.ms = Some(now_ms);
         if !self.there {
+            self.share().await;
             return Did::default();
         }
         if self.keep.load != Load::Done {
@@ -227,6 +232,13 @@ impl<'d, M: RawMutex> Reader<'d, M> {
             self.show();
             return Did { more: true, changed: true, urgent: false };
         }
+        if self.deck.turn(|t| matches!(t, Turn::Asked)) {
+            self.tell(card, Event::Command(Command::Pause)).await;
+            self.deck.sound.set_play(false);
+            self.show();
+            did.changed = true;
+        }
+        self.share().await;
         did.more = self.feed(card, true).await || self.follow(card).await;
         if !did.more && (self.name(card).await || self.fill(card).await || self.title(card).await) {
             (did.more, did.changed) = (true, true);
@@ -241,6 +253,46 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         }
         did.urgent = self.is_urgent().await;
         did
+    }
+
+    /// Gives the memory for bytes away if it is wanted, or takes it back: see
+    /// [`Loan`](crate::Loan). [`step`](Self::step) does it too; without a card
+    /// call this in its place.
+    pub async fn share(&mut self) {
+        if self.deck.turn(|t| matches!(t, Turn::Asked)) {
+            let heard = self.deck.sound.heard();
+            let Some(stream) = self.deck.stream.lock().await.take() else { return };
+            if let (Some(now), Some(_)) = (&self.now, stream.now) {
+                let heard = heard.filter(|h| h.0.song == now.id).map(|h| h.1);
+                self.rested = heard.or(self.player.current().map(|c| c.frame));
+            }
+            self.ahead = None;
+            self.deck.sound.order(Order::Stop, false);
+            self.deck.turn(|t| {
+                *t = match core::mem::replace(t, Turn::Player) {
+                    Turn::Asked => Turn::Ready(stream),
+                    // They have thought better of it.
+                    _ => Turn::Back(stream),
+                }
+            });
+            self.deck.lent.signal(());
+        }
+        let back = self.deck.turn(|t| match core::mem::replace(t, Turn::Player) {
+            Turn::Back(s) => Some(s),
+            other => {
+                *t = other;
+                None
+            }
+        });
+        let Some(mut stream) = back else { return };
+        stream.ring.lend();
+        (stream.now, stream.next) = (None, None);
+        *self.deck.stream.lock().await = Some(stream);
+        if let Some(frame) = self.rested.take()
+            && let Some(song) = self.now.take()
+        {
+            self.begin(song, frame).await;
+        }
     }
 
     /// Writes down where the music is, before the power goes or the card is
@@ -369,9 +421,13 @@ impl<'d, M: RawMutex> Reader<'d, M> {
     async fn begin(&mut self, song: Song, frame: u64) {
         {
             let mut s = self.deck.stream.lock().await;
-            s.ring.reset(Some(song.file.size()));
-            (s.now, s.next) = (Some(Tape { song: song.id, kind: song.kind }), None);
-            self.deck.sound.order(Order::Open(frame), frame > 0);
+            if let Some(s) = &mut *s {
+                s.ring.reset(Some(song.file.size()));
+                (s.now, s.next) = (Some(Tape { song: song.id, kind: song.kind }), None);
+                self.deck.sound.order(Order::Open(frame), frame > 0);
+            } else {
+                self.rested = Some(frame);
+            }
         }
         (self.now, self.ahead, self.asked, self.lost) = (Some(song), None, false, false);
     }
@@ -379,10 +435,12 @@ impl<'d, M: RawMutex> Reader<'d, M> {
     /// Empties the ring of bytes and orders what does not need them.
     async fn silence(&mut self, order: Order) {
         let mut s = self.deck.stream.lock().await;
-        s.ring.reset(Some(0));
-        s.ring.end(Target::Current);
-        (s.now, s.next) = (None, None);
-        self.ahead = None;
+        if let Some(s) = &mut *s {
+            s.ring.reset(Some(0));
+            s.ring.end(Target::Current);
+            (s.now, s.next) = (None, None);
+        }
+        (self.ahead, self.rested) = (None, None);
         self.deck.sound.order(order, false);
     }
 
@@ -390,6 +448,7 @@ impl<'d, M: RawMutex> Reader<'d, M> {
     async fn drop_ahead(&mut self) {
         let Some(ahead) = self.ahead.take() else { return };
         let mut s = self.deck.stream.lock().await;
+        let Some(s) = &mut *s else { return };
         if s.next.is_some_and(|t| t.song == ahead.id) {
             s.ring.cancel_next();
             s.next = None;
@@ -591,6 +650,7 @@ impl<'d, M: RawMutex> Reader<'d, M> {
     async fn feed<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, low: bool) -> bool {
         let (want, id) = {
             let s = self.deck.stream.lock().await;
+            let Some(s) = &*s else { return false };
             let Some(w) = s.ring.want() else { return false };
             let tape = if w.target == Target::Current { s.now } else { s.next };
             if w.room < if low { s.ring.capacity() / 2 } else { CHUNK } {
@@ -624,7 +684,8 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         if let Some(name) = name {
             self.complain(Complaint::Card, &name);
         }
-        let mut s = self.deck.stream.lock().await;
+        let mut guard = self.deck.stream.lock().await;
+        let Some(s) = &mut *guard else { return false };
         let tape = if want.target == Target::Current { s.now } else { s.next };
         // The decoder may have moved on: then the bytes are no use any more.
         if tape.is_some_and(|t| t.song == id) {
@@ -634,14 +695,14 @@ impl<'d, M: RawMutex> Reader<'d, M> {
                 s.ring.end(want.target);
             }
         }
-        drop(s);
+        drop(guard);
         self.deck.sound.wake.signal(());
         true
     }
 
     async fn is_urgent(&self) -> bool {
         let s = self.deck.stream.lock().await;
-        s.now.is_some() && !s.ring.eof() && s.ring.available() < s.ring.capacity() / 4
+        s.as_ref().is_some_and(|s| s.now.is_some() && !s.ring.eof() && s.ring.available() < s.ring.capacity() / 4)
     }
 
     /// Begins to read the file that follows once the present one is read.
@@ -652,10 +713,7 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         }
         let read = {
             let s = self.deck.stream.lock().await;
-            match s.now {
-                Some(t) => t.song == now && s.ring.eof(),
-                None => true,
-            }
+            s.as_ref().is_some_and(|s| s.now.is_none_or(|t| t.song == now && s.ring.eof()))
         };
         if !read {
             return false;
@@ -673,10 +731,10 @@ impl<'d, M: RawMutex> Reader<'d, M> {
             self.lost = true;
             return true;
         };
-        let mut s = self.deck.stream.lock().await;
-        s.ring.begin_next(Some(song.file.size()));
-        s.next = Some(Tape { song: song.id, kind: song.kind });
-        drop(s);
+        if let Some(s) = &mut *self.deck.stream.lock().await {
+            s.ring.begin_next(Some(song.file.size()));
+            s.next = Some(Tape { song: song.id, kind: song.kind });
+        }
         self.ahead = Some(song);
         self.deck.sound.wake.signal(());
         true
@@ -685,6 +743,6 @@ impl<'d, M: RawMutex> Reader<'d, M> {
     /// The bytes are ample: there is time for work that nobody waits for.
     async fn has_time(&self) -> bool {
         let s = self.deck.stream.lock().await;
-        s.now.is_none() || s.ring.eof() || s.ring.available() >= s.ring.capacity() / 2
+        s.as_ref().is_none_or(|s| s.now.is_none() || s.ring.eof() || s.ring.available() >= s.ring.capacity() / 2)
     }
 }

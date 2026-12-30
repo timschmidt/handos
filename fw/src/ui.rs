@@ -9,7 +9,7 @@ use crate::{
     dog, flash,
     hardware::{MOTOR, Motor},
     input::{self, Event, What},
-    light, live, memory, motion, music, net, off, panel, port,
+    light, live, memory, mic, motion, music, net, off, panel, port,
     restart::{self, How},
     rune, sound,
     system::{self, System},
@@ -797,6 +797,7 @@ async fn store(sys: &mut System) {
 
 /// Stores what is open and wipes the keys.
 async fn put_away(sys: &mut System) {
+    mic::finish(sys).await;
     store(sys).await;
     // Memory outlives a restart, so the keys must not. If the charger is
     // found unsafe a moment from now, the device stays on, and locked.

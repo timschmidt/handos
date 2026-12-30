@@ -3,7 +3,7 @@
 //!
 //! No position reaches them so far, and the mesh stays silent. The card's
 //! part is in [`crate::card`], the network's in [`crate::net`].
-use crate::{apps, card, dice, flash, memory, motion, music, net, parts, port, rune};
+use crate::{apps, card, dice, flash, memory, mic, motion, music, net, parts, port, rune};
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use embassy_futures::block_on;
 use embedded_storage_async::nor_flash::{ErrorType, MultiwriteNorFlash, NorFlash, ReadNorFlash};
@@ -284,6 +284,7 @@ pub fn start() -> System {
 
     // Whether there is a converter is found out later, and a card is seen elsewhere.
     rest.music = true;
+    mic::make();
     let mut all = Joined::new(
         organiser,
         map::Map::new(memory::place(map::Shelf::new)),

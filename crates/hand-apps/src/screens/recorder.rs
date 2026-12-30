@@ -26,6 +26,9 @@ fn play_take(cx: &mut Cx<'_>, i: usize) -> Nav {
 
 fn record(cx: &mut Cx<'_>) {
     if cx.sys.has(Part::Card) {
+        if cx.sys.track().is_some_and(|t| !t.paused) {
+            cx.toast(cx.s.music_paused);
+        }
         cx.sys.record();
     } else {
         cx.toast(cx.s.no_card);
