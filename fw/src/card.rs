@@ -47,6 +47,10 @@ pub struct Reader {
 const HOLD: Duration = Duration::from_micros(1500);
 /// Twice what a card may take to find a sector.
 const LATE: Duration = Duration::from_millis(200);
+/// Whether several sectors are written in one transfer. After one that broke off
+/// on the unit, a card stayed busy until it lost its power; until that is
+/// understood, each sector goes by itself.
+const WHOLE_WRITES: bool = false;
 /// How often to ask whether something is stored.
 const ASK: Duration = Duration::from_micros(200);
 
@@ -160,7 +164,7 @@ impl Reader {
     async fn write(&mut self, first: u32, data: &[Sector]) -> Result<(), Error<Spi>> {
         let (mut done, mut tries) = (0, 0);
         while done < data.len() {
-            let n = if self.single { 1 } else { data.len() };
+            let n = if self.writes_single() { 1 } else { data.len() };
             let sent = self.send(first + done as u32, &data[done..done + n]).await;
             // Also after an error the card may be busy, and what it says then
             // is about sectors before.
@@ -174,6 +178,10 @@ impl Reader {
         Ok(())
     }
 
+    fn writes_single(&self) -> bool {
+        self.single || !WHOLE_WRITES
+    }
+
     /// Sends sectors; they are not stored before [`Reader::stored`].
     async fn send(&mut self, first: u32, data: &[Sector]) -> Result<(), Error<Spi>> {
         let mut sent = 0;
@@ -184,7 +192,7 @@ impl Reader {
                 let b = &mut *self.bus.lock().await;
                 let _ = b.apply_config(&spi::config_for_card(READ_KHZ));
                 let hold = Instant::now();
-                let result = if self.single {
+                let result = if self.writes_single() {
                     self.card.write(b, first, &data[0]).await.map(|()| (1, true))
                 } else if sent < data.len() {
                     self.card.write_many(b, first, data, sent, || hold.elapsed() > HOLD).await.map(|n| (n, false))
