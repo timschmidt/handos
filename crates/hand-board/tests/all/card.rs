@@ -45,9 +45,8 @@ struct State {
     noise: u32,
     /// Blocks follow from here until it is told to stop.
     reads_on: Option<u32>,
-    /// The same for blocks that it gets, and how many were announced.
+    /// The same for blocks that it gets. The driver begins no such transfer.
     writes_on: Option<u32>,
-    announced: u32,
     /// It found an error in what it got: now it waits for the command that stops, and for nothing else.
     upset: bool,
     /// So many bytes pass after it was selected, or told that no more comes, before it shows that it is busy.
@@ -156,22 +155,10 @@ impl State {
                 self.answer.clear();
                 self.answer.extend([0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF]);
             }
-            18 | 25 if self.single => self.answer.push_back(4),
+            18 if self.single => self.answer.push_back(4),
             18 => {
                 self.answer.push_back(0);
                 self.reads_on = Some(self.number(argument));
-            }
-            23 if app => {
-                self.answer.push_back(0);
-                self.announced = argument;
-            }
-            25 => {
-                if core::mem::take(&mut self.mute_command) {
-                    self.answer.clear();
-                } else {
-                    self.answer.push_back(0);
-                }
-                self.writes_on = Some(self.number(argument));
             }
             13 => {
                 let error = core::mem::take(&mut self.error);
@@ -182,7 +169,11 @@ impl State {
                 self.block(&data);
             }
             24 => {
-                self.answer.push_back(0);
+                if core::mem::take(&mut self.mute_command) {
+                    self.answer.clear();
+                } else {
+                    self.answer.push_back(0);
+                }
                 self.block = Some((argument, vec![]));
             }
             59 => {
@@ -595,43 +586,14 @@ fn read_all(
     Ok(out)
 }
 
-/// Writes as the firmware does, and waits also after an error.
-fn write_all(
-    bus: &mut Sim,
-    card: &mut Card<Select>,
-    first: u32,
-    data: &[[u8; SECTOR]],
-    most: u32,
-) -> Result<(), Error<Infallible>> {
-    let (mut sent, mut rounds) = (0, 0);
-    let result = loop {
-        rounds += 1;
-        assert!(rounds < 10_000);
-        let state = bus.0.clone();
-        if sent < data.len() {
-            match wait(card.write_many(bus, first, data, sent, || state.borrow().held >= most)) {
-                Ok(n) => sent = n,
-                Err(e) => break Err(e),
-            }
-        } else if wait(card.finish(bus))? {
-            break Ok(());
-        }
-        // Others use the bus meanwhile.
-        wait(bus.write(&[0x59, 0, 0, 0, 0, 0x55])).unwrap();
-    };
-    while !wait(card.stored(bus))? {}
-    result
-}
-
 #[test]
-fn several_sectors_go_in_one_transfer() {
-    for (by_sector, takes, n, most) in
-        [(true, 0, 1, 1), (true, 0, 16, 5), (false, 3, 16, 5), (true, 2000, 9, 100), (false, 300, 40, 1)]
-    {
-        let (mut bus, mut card) = ready(State { by_sector, takes, ..State::default() });
+fn several_sectors_are_read_in_one_transfer() {
+    for (by_sector, n, most) in [(true, 1, 1), (true, 16, 5), (false, 16, 5), (true, 9, 100), (false, 40, 1)] {
+        let (mut bus, mut card) = ready(State { by_sector, ..State::default() });
         let data: Vec<[u8; SECTOR]> = (0..n).map(|k| core::array::from_fn(|i| (i * 13 + k * 7 + 1) as u8)).collect();
-        write_all(&mut bus, &mut card, 1000, &data, most).unwrap();
-        assert_eq!((bus.0.borrow().sectors.len(), bus.0.borrow().announced as usize), (n, n));
+        for (sector, one) in (1000..).zip(&data) {
+            put(&mut bus, &mut card, sector, one).unwrap();
+        }
         bus.0.borrow_mut().held_most = 0;
         let back = read_all(&mut bus, &mut card, 999, n + 2, most).unwrap();
         assert!(back[0] == content(999) && back[n + 1] == content(1000 + n as u32) && back[1..=n] == data);
@@ -640,73 +602,14 @@ fn several_sectors_go_in_one_transfer() {
         // And it obeys as before.
         assert_eq!(wait(card.is_same(&mut bus, || false)), Ok(true));
         put(&mut bus, &mut card, 5, &data[0]).unwrap();
+        bus.0.borrow_mut().noise = 1;
+        assert_eq!(read_all(&mut bus, &mut card, 1000, n, 9), Err(Error::Damaged));
+        assert!(read_all(&mut bus, &mut card, 1000, n, 9).unwrap() == data);
     }
-}
-
-/// What was spoiled on its way ends the transfer, and the next one is whole. Nothing wrong is ever stored.
-#[test]
-fn a_transfer_with_a_spoiled_block_can_be_repeated() {
-    let (mut bus, mut card) = ready(State { by_sector: true, takes: 40, ..State::default() });
-    let data = [[1; SECTOR], [2; SECTOR], [3; SECTOR], [4; SECTOR]];
-    write_all(&mut bus, &mut card, 50, &data[..2], 9).unwrap();
-    bus.0.borrow_mut().noise = 1;
-    assert_eq!(write_all(&mut bus, &mut card, 52, &data, 9), Err(Error::Damaged));
-    assert_eq!(bus.0.borrow().sectors.len(), 2);
-    write_all(&mut bus, &mut card, 52, &data, 9).unwrap();
-    bus.0.borrow_mut().noise = 1;
-    assert_eq!(read_all(&mut bus, &mut card, 52, 4, 9), Err(Error::Damaged));
-    assert!(read_all(&mut bus, &mut card, 52, 4, 9).unwrap() == data);
-}
-
-#[test]
-fn a_transfer_ends_for_every_reason() {
     // One that cannot do it says so, and does one after the other.
     let (mut bus, mut card) = ready(State { by_sector: true, single: true, ..State::default() });
-    assert_eq!(write_all(&mut bus, &mut card, 5, &[[1; SECTOR]; 3], 9), Err(Error::Refused(25, 4)));
     assert_eq!(read_all(&mut bus, &mut card, 5, 3, 9), Err(Error::Refused(18, 4)));
     put(&mut bus, &mut card, 5, &[1; SECTOR]).unwrap();
-    // It cannot store.
-    let (mut bus, mut card) = ready(State { by_sector: true, worn: true, takes: 9, ..State::default() });
-    assert_eq!(write_all(&mut bus, &mut card, 5, &[[1; SECTOR]; 3], 9), Err(Error::Refused(13, 4)));
-    // Over its end, or locked: not one of them.
-    let (mut bus, mut card) = ready(State::default());
-    assert!(write_all(&mut bus, &mut card, (4 << 20) - 2, &[[1; SECTOR]; 3], 9).is_err());
-    write_all(&mut bus, &mut card, (4 << 20) - 3, &[[1; SECTOR]; 3], 9).unwrap();
-    let (mut bus, mut card) = ready(State { locked: true, ..State::default() });
-    assert!(write_all(&mut bus, &mut card, 5, &[[1; SECTOR]; 3], 9).is_err());
-    assert!(bus.0.borrow().sectors.is_empty());
-    // Pulled out in the middle, and another one put in.
-    let (mut bus, mut card) = ready(State { by_sector: true, ..State::default() });
-    assert_eq!(wait(card.write_many(&mut bus, 5, &[[1; SECTOR]; 3], 0, || true)), Ok(1));
-    swap(&bus, 1);
-    let next = wait(card.write_many(&mut bus, 5, &[[1; SECTOR]; 3], 1, || true));
-    assert!(next.is_err(), "{next:?}");
-    assert_eq!(wait(card.is_same(&mut bus, || false)), Ok(false));
-    assert_eq!(bus.0.borrow().sectors.len(), 1);
-}
-
-/// Whoever loses patience with a busy card must not continue the old transfer with other sectors: they would get into
-/// the wrong place.
-#[test]
-fn what_was_given_up_is_not_continued() {
-    let (mut bus, mut card) = ready(State { by_sector: true, takes: 5000, ..State::default() });
-    let (old, new) = ([[1; SECTOR]; 4], [[2; SECTOR]; 4]);
-    assert_eq!(wait(card.write_many(&mut bus, 100, &old, 0, || true)), Ok(1));
-    for (first, sent) in [(200, 0), (100, 0), (100, 2), (200, 1)] {
-        assert!(wait(card.write_many(&mut bus, first, &new, sent, || true)).is_err());
-    }
-    assert!(wait(card.write(&mut bus, 200, &new[0])).is_err());
-    assert!(wait(card.read(&mut bus, 200, &mut [0; SECTOR], || false)).is_err());
-    assert!(wait(card.read_many(&mut bus, 200, &mut [[0; SECTOR]], || false, || false)).is_err());
-    let mut rounds = 0;
-    while !wait(card.stored(&mut bus)).unwrap() {
-        rounds += 1;
-    }
-    assert!(rounds > 1);
-    write_all(&mut bus, &mut card, 200, &new, 9).unwrap();
-    let state = bus.0.borrow();
-    assert!(state.sectors.len() == 5 && state.sectors[&100] == old[0]);
-    assert!((200..204).all(|n| state.sectors[&n] == new[0]));
 }
 
 /// A card shows a few bytes late that it is busy. Who believes it to be done asks too early, and hears nothing.
@@ -714,9 +617,10 @@ fn what_was_given_up_is_not_continued() {
 fn a_card_may_be_busy_a_little_later() {
     for lags in [0, 1, 3, 6] {
         let (mut bus, mut card) = ready(State { by_sector: true, takes: 700, lags, ..State::default() });
-        write_all(&mut bus, &mut card, 50, &[[1; SECTOR]; 6], 2).unwrap();
-        assert!(put(&mut bus, &mut card, 60, &[2; SECTOR]).unwrap() > 1);
-        assert_eq!(bus.0.borrow().sectors.len(), 7);
+        for sector in 50..56 {
+            assert!(put(&mut bus, &mut card, sector, &[2; SECTOR]).unwrap() > 1);
+        }
+        assert_eq!(bus.0.borrow().sectors.len(), 6);
     }
 }
 
@@ -725,13 +629,15 @@ fn a_card_may_be_busy_a_little_later() {
 fn a_lost_answer_does_not_leave_the_card_waiting() {
     for (mute, mute_command, takes) in [(1, false, 0), (1, false, 900), (0, true, 0), (0, true, 900)] {
         let (mut bus, mut card) = ready(State { by_sector: true, takes, ..State::default() });
-        let data = [[1; SECTOR], [2; SECTOR], [3; SECTOR]];
         (bus.0.borrow_mut().mute, bus.0.borrow_mut().mute_command) = (mute, mute_command);
-        assert!(write_all(&mut bus, &mut card, 50, &data, 9).is_err());
+        assert!(put(&mut bus, &mut card, 50, &[1; SECTOR]).is_err());
+        // As the firmware does.
+        while !wait(card.stored(&mut bus)).unwrap() {}
+        assert_eq!(bus.0.borrow().sectors.len(), mute as usize);
         assert_eq!(wait(card.is_same(&mut bus, || false)), Ok(true));
-        write_all(&mut bus, &mut card, 50, &data, 9).unwrap();
-        assert!(read_all(&mut bus, &mut card, 50, 3, 9).unwrap() == data);
-        assert_eq!(bus.0.borrow().sectors.len(), 3);
+        put(&mut bus, &mut card, 50, &[1; SECTOR]).unwrap();
+        assert!(read_all(&mut bus, &mut card, 50, 1, 9).unwrap() == [[1; SECTOR]]);
+        assert_eq!(bus.0.borrow().sectors.len(), 1);
     }
 }
 
@@ -760,7 +666,7 @@ fn a_start_wakes_a_card_that_waits_for_more() {
 #[test]
 fn a_card_that_is_busy_for_ever_is_told_from_none() {
     let (mut bus, mut card) = ready(State { by_sector: true, ..State::default() });
-    assert_eq!(wait(card.write_many(&mut bus, 5, &[[1; SECTOR]; 3], 0, || true)), Ok(1));
+    wait(card.write(&mut bus, 5, &[1; SECTOR])).unwrap();
     (bus.0.borrow_mut().hung, bus.0.borrow_mut().clocks) = (true, 0);
     for _ in 0..3 {
         assert_eq!(start(&mut bus, &mut card), Err(Error::Busy));
@@ -770,15 +676,16 @@ fn a_card_that_is_busy_for_ever_is_told_from_none() {
     // Out and in again.
     swap(&bus, 0);
     start(&mut bus, &mut card).unwrap();
-    write_all(&mut bus, &mut card, 5, &[[1; SECTOR]; 3], 9).unwrap();
+    put(&mut bus, &mut card, 5, &[1; SECTOR]).unwrap();
 }
 
 /// An empty socket is looked at every few seconds, and the display waits so long: 4 ms at 20 us for a byte.
 #[test]
 fn an_empty_socket_is_soon_seen() {
     let (mut bus, mut card) = ready(State { by_sector: true, ..State::default() });
-    assert_eq!(wait(card.write_many(&mut bus, 5, &[[1; SECTOR]; 3], 0, || true)), Ok(1));
-    // Pulled out in the middle.
+    // Pulled out in the middle: its answer to a block did not come.
+    bus.0.borrow_mut().mute = 1;
+    assert!(wait(card.write(&mut bus, 5, &[1; SECTOR])).is_err());
     let mut empty = Sim::default();
     let mut looks = vec![];
     for _ in 0..3 {

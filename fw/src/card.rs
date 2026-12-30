@@ -45,7 +45,7 @@ pub struct Reader {
     card: Card<Output<'static>>,
     /// This card does not like several sectors in one transfer.
     single: bool,
-    /// So many of the sectors in work are sent, and the card is busy since then.
+    /// So many of the sectors in work are there, and nothing more came since then.
     sent: usize,
     since: Instant,
     /// The longest that a card was busy.
@@ -76,11 +76,6 @@ struct Fault {
 const HOLD: Duration = Duration::from_micros(1500);
 /// Twice what a card may take to find a sector.
 const LATE: Duration = Duration::from_millis(200);
-/// Whether several sectors are written in one transfer. After one that broke off
-/// on the unit, a card stayed busy until it lost its power. The driver sent
-/// commands to a busy card and in an open transfer then, which it does not any
-/// more. Until a card on the unit has shown that this was it, each sector goes by itself.
-const WHOLE_WRITES: bool = false;
 /// How often to ask whether something is stored.
 const ASK: Duration = Duration::from_micros(200);
 
@@ -230,90 +225,50 @@ impl Reader {
                 Err(Error::Busy) if patience(self.since).await.is_ok() => {}
                 Err(e) => {
                     self.note("read", first, out.len(), Some(e));
-                    self.may_go_on(e, &mut tries)?;
+                    match may_go_on(e, &mut tries) {
+                        Err(Error::Refused(..) | Error::Damaged) if !self.single => {
+                            println!("hand_card {e:?}: from now on sector by sector");
+                            (self.single, tries) = (true, 0);
+                        }
+                        other => other?,
+                    }
                 }
             }
         }
         Ok(())
     }
 
-    /// After this error the same is tried again, or it is passed on.
-    fn may_go_on(&mut self, e: Error<Spi>, tries: &mut u32) -> Result<(), Error<Spi>> {
-        *tries += 1;
-        match e {
-            Error::Missing => Err(e),
-            // It was spoiled on its way, or its answer was.
-            Error::Damaged | Error::Refused(_, LOST) if *tries < TRIES => Ok(()),
-            Error::Refused(..) | Error::Damaged if !self.single => {
-                println!("hand_card {e:?}: from now on sector by sector");
-                (self.single, *tries) = (true, 0);
-                Ok(())
-            }
-            _ => Err(e),
-        }
-    }
-
     async fn write(&mut self, first: u32, data: &[Sector]) -> Result<(), Error<Spi>> {
-        let (mut done, mut tries) = (0, 0);
-        while done < data.len() {
-            let n = if self.writes_single() { 1 } else { data.len() };
-            let at = first + done as u32;
-            let mut sent = self.send(at, &data[done..done + n]).await;
-            if let Err(e) = sent {
-                self.note("send", at, n, Some(e));
-            }
-            // Also after an error the card may be busy, and what it says then
-            // is about sectors before.
-            let stored = self.stored().await;
-            if let Err(e) = stored {
-                self.note("store", at, n, Some(e));
-            } else if matches!(sent, Err(Error::Missing | Error::Busy)) {
-                // It is there and done now, or only an answer got lost.
-                sent = Err(Error::Refused(0, LOST));
-            }
-            match sent.and(stored) {
-                Ok(()) => (done, tries) = (done + n, 0),
-                // A transfer counts only as a whole, so all of it goes again.
-                Err(e) => self.may_go_on(e, &mut tries)?,
+        for (at, sector) in (first..).zip(data) {
+            let mut tries = 0;
+            loop {
+                (self.sent, self.since) = (0, Instant::now());
+                let mut sent = {
+                    let b = &mut *self.bus.lock().await;
+                    let _ = b.apply_config(&spi::config_for_card(READ_KHZ));
+                    let sent = self.card.write(b, at, sector).await;
+                    let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
+                    sent
+                };
+                if let Err(e) = sent {
+                    self.note("send", at, 1, Some(e));
+                }
+                // Also after an error the card may be busy, and what it says
+                // then is about the sector before.
+                let stored = self.stored().await;
+                if let Err(e) = stored {
+                    self.note("store", at, 1, Some(e));
+                } else if matches!(sent, Err(Error::Missing | Error::Busy)) {
+                    // It is there and done now, or only an answer got lost.
+                    sent = Err(Error::Refused(0, LOST));
+                }
+                match sent.and(stored) {
+                    Ok(()) => break,
+                    Err(e) => may_go_on(e, &mut tries)?,
+                }
             }
         }
         Ok(())
-    }
-
-    fn writes_single(&self) -> bool {
-        self.single || !WHOLE_WRITES
-    }
-
-    /// Sends sectors; they are not stored before [`Reader::stored`].
-    async fn send(&mut self, first: u32, data: &[Sector]) -> Result<(), Error<Spi>> {
-        (self.sent, self.since) = (0, Instant::now());
-        loop {
-            let (more, is_over) = {
-                let b = &mut *self.bus.lock().await;
-                let _ = b.apply_config(&spi::config_for_card(READ_KHZ));
-                let hold = Instant::now();
-                let result = if self.writes_single() {
-                    self.card.write(b, first, &data[0]).await.map(|()| (1, true))
-                } else if self.sent < data.len() {
-                    self.card.write_many(b, first, data, self.sent, || hold.elapsed() > HOLD).await.map(|n| (n, false))
-                } else {
-                    self.card.finish(b).await.map(|done| (self.sent, done))
-                };
-                let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
-                result?
-            };
-            if is_over {
-                self.longest = self.longest.max(self.since.elapsed());
-                return Ok(());
-            }
-            if more > self.sent {
-                self.longest = self.longest.max(self.since.elapsed());
-                (self.sent, self.since) = (more, Instant::now());
-            } else {
-                // Meanwhile the display has the bus.
-                patience(self.since).await?;
-            }
-        }
     }
 
     /// Waits until the card has stored what it got.
@@ -345,6 +300,16 @@ async fn patience(start: Instant) -> Result<(), Error<Spi>> {
     }
     Timer::after(ASK).await;
     Ok(())
+}
+
+/// After this error the same is tried again, or it is passed on.
+fn may_go_on(e: Error<Spi>, tries: &mut u32) -> Result<(), Error<Spi>> {
+    *tries += 1;
+    match e {
+        // It was spoiled on its way, or its answer was.
+        Error::Damaged | Error::Refused(_, LOST) if *tries < TRIES => Ok(()),
+        _ => Err(e),
+    }
 }
 
 /// So often a sector is sent, if it does not arrive whole.
