@@ -88,6 +88,28 @@ impl Md {
         }
     }
 
+    /// Between two paragraphs, at the start of a line: [`Md::later`] goes on in
+    /// the same way.
+    #[must_use]
+    pub fn at_rest(&self) -> bool {
+        self.lines > 0
+            && self.para.is_none()
+            && self.fence.is_none()
+            && self.front != 1
+            && self.deciding
+            && self.pre_n == 0
+            && self.prev == '\0'
+            && self.run_n == 0
+            && self.link == Link::None
+            && !(self.bold || self.italic || self.code || self.escape || self.bang || self.tag)
+    }
+
+    /// For a file that is not read from its start: no front matter follows.
+    #[must_use]
+    pub const fn later() -> Md {
+        Md { lines: 1, ..Md::new() }
+    }
+
     fn flags(&self) -> u8 {
         (if self.bold { BOLD } else { 0 }) | (if self.italic { ITALIC } else { 0 })
     }

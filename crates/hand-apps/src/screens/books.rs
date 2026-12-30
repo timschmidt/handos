@@ -29,8 +29,15 @@ impl Screen for Books {
         ui.title(s.reader);
         let count = cx.sys.books();
         let event = ui.autofocus().list(CONTENT, 40, count, &mut self.list, |c, r, i, on| {
-            let Some(b) = cx.sys.book(i) else { return };
             c.fill(r, Ink::White);
+            let Some(b) = cx.sys.book(i) else {
+                // Still being read: a row all the same.
+                c.text(8, r.y + 10, "…", &UI_BOLD, Ink::Black);
+                if !on {
+                    c.dots(8, r.bottom() - 1, 224, Ink::Black);
+                }
+                return;
+            };
             c.text_fit(8, r.y + 10, 150, &b.title, &UI_BOLD, Ink::Black);
             c.text_fit(8, r.y + 25, 150, &b.author, &SMALL, Ink::Black);
             let read: Str<8> = b.read.map_or(s.new_book.into(), |p| text!("{p} %"));

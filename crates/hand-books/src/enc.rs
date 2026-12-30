@@ -264,6 +264,12 @@ impl Decoder {
         self.enc
     }
 
+    /// Nothing is held of a character that is not complete.
+    #[must_use]
+    pub fn at_rest(&self) -> bool {
+        self.n == 0 && self.high == 0
+    }
+
     /// Decode `input`; `f` gets every complete character.
     pub fn feed(&mut self, input: &[u8], f: &mut dyn FnMut(char)) {
         for &b in input {

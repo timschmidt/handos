@@ -144,7 +144,8 @@ pub const NORM_HEADER: usize = 32;
 pub struct NormHeader {
     pub format: u8,
     pub encoding: u8,
-    /// Written last: the conversion ran to the end.
+    /// The conversion ran to the end. Until then the header says how far it
+    /// has got, and `lang` where it can go on: [`NormHeader::go_on`].
     pub complete: bool,
     /// The book file it was made from (size and modification time).
     pub src_size: u32,
@@ -175,7 +176,16 @@ impl NormHeader {
         b
     }
 
-    /// `None` unless a complete header of this version with a good sum.
+    /// With [`NormHeader::complete`] unset: where the conversion goes on.
+    /// Plain formats: the place in the book file, 0 for one that has to be read
+    /// from its start again. EPUB: the spine item, and the first of the contents'
+    /// targets for it in the upper 16 bits.
+    #[must_use]
+    pub fn go_on(&self) -> u32 {
+        u32::from_le_bytes(self.lang)
+    }
+
+    /// `None` unless a whole header of this version with a good sum.
     #[must_use]
     pub fn decode(b: &[u8]) -> Option<NormHeader> {
         let b = b.get(..NORM_HEADER)?;
@@ -435,6 +445,9 @@ pub struct LibHeader {
     pub complete: bool,
     /// The largest [`BookState::turn`].
     pub turn: u16,
+    /// Of all books' paths, sizes and times ([`LibRecord::sum`]): whether the
+    /// list is still that of the card.
+    pub sum: u32,
 }
 
 impl LibHeader {
@@ -446,6 +459,7 @@ impl LibHeader {
         b[6] = self.scope;
         b[7] = u8::from(self.complete);
         wr16(&mut b, 8, self.turn);
+        wr32(&mut b, 12, self.sum);
         b
     }
 
@@ -457,7 +471,8 @@ impl LibHeader {
         }
         let count = rd16(b, 4);
         let (scope, complete, turn) = (b[6], b[7] == 1, rd16(b, 8));
-        (usize::from(count) <= MAX_BOOKS).then_some(LibHeader { count, scope, complete, turn })
+        let sum = rd32(b, 12);
+        (usize::from(count) <= MAX_BOOKS).then_some(LibHeader { count, scope, complete, turn, sum })
     }
 }
 
@@ -494,6 +509,13 @@ impl Default for LibRecord {
 }
 
 impl LibRecord {
+    /// A number for what it is and in which state, for [`LibHeader::sum`].
+    #[must_use]
+    pub fn sum(&self) -> u32 {
+        let of = |h: u32, v: u32| (h ^ v).wrapping_mul(0x9E37_79B1).rotate_left(15);
+        of(of(book_id(self.path()), self.size), self.stamp)
+    }
+
     /// As `LibRecord::default()`, in place (no 384-byte temporary).
     pub fn clear(&mut self) {
         self.path.fill(0);
@@ -609,7 +631,7 @@ mod tests {
         assert_eq!(NormHeader::decode(&bad), None, "checksum");
         let i = IndexHeader { complete: true, key: 7, text_len: 9, pages: 11 };
         assert_eq!(IndexHeader::decode(&i.encode()), Some(i));
-        let l = LibHeader { count: 12, scope: 1, complete: true, turn: 700 };
+        let l = LibHeader { count: 12, scope: 1, complete: true, turn: 700, sum: 0xfedc_ba98 };
         assert_eq!(LibHeader::decode(&l.encode()), Some(l));
     }
 

@@ -74,6 +74,13 @@ impl Txt {
         }
     }
 
+    /// Between two paragraphs: a new parser goes on in the same way. (The
+    /// line feed of a CR LF is one more blank line to it, which does nothing.)
+    #[must_use]
+    pub fn at_rest(&self) -> bool {
+        !self.in_para && self.line_len == 0 && self.indent == 0
+    }
+
     fn flush_head(&mut self, ev: &mut dyn Events, kind: Kind) {
         if !self.buffering {
             return;

@@ -629,7 +629,9 @@ fn a_long_job_holds_up_nobody() {
     }
     let mut s = boot(card);
     play(&mut s, "open books; wait 500; key enter; wait 300");
-    assert_ne!(s.stage.sys.book_state(), BookState::Ready);
+    // The first page is there although most of the book is not.
+    assert_eq!(s.stage.sys.book_state(), BookState::Ready);
+    assert!(page(&s).contains("the best of times"));
     play(&mut s, "open pictures; wait 400");
     assert_eq!((s.stage.sys.picture_list(), picture_names(&s).len()), (Listing::Ready, 5));
     let far = s.stage.now + 3000;
@@ -641,6 +643,10 @@ fn a_long_job_holds_up_nobody() {
     };
     soon(&mut s, "small ones", &|p| (0..5).all(|i| p.thumb_row(i, 35) != [0; 3]));
     soon(&mut s, "a large one", &|p| p.picture_shown(4) == Some(true));
+    // It has gone on meanwhile, and what was ready is there at once.
+    play(&mut s, "open books; wait 500; key enter; wait 200");
+    assert_eq!(s.stage.sys.book_state(), BookState::Ready);
+    assert!(page(&s).contains("the best of times"));
 }
 
 /// Somebody else writes files, and every list is read again: the row that was

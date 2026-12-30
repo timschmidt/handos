@@ -39,7 +39,7 @@ impl Metrics for Fonts {
     }
 }
 
-/// The large part, for PSRAM: 57 KB.
+/// The large part, for PSRAM: 61 KB.
 pub struct Desk {
     shelf: Shelf,
     /// For unpacking EPUB, and licence texts while nobody does that.
@@ -155,15 +155,13 @@ impl<'m> Reader<'m> {
         self.reopen_book_file();
     }
 
-    /// Files have changed. If books were listed before, they are looked for
+    /// Files have changed. If there are other books now, they are looked for
     /// again when nobody reads.
     pub fn look_again(&mut self) {
-        if self.desk.shelf.lib.phase != LibPhase::Unknown && self.open.is_none() {
-            self.desk.shelf.request(Req::Rescan(self.scope));
-        }
+        self.desk.shelf.request(Req::Check);
     }
 
-    /// One short piece of card work: at most 16 sectors read or 12 written,
+    /// One short piece of card work: at most 16 sectors read or written,
     /// or one new folder.
     pub async fn step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Work {
         if !self.has_card {
@@ -258,12 +256,9 @@ fn look(s: &Shelf) -> impl PartialEq + use<> {
     // A number that counts up need not be shown at each step.
     let pages = if b.complete { b.pages } else { b.pages / 50 };
     let found = s.shelf.find.state;
-    (
-        (l.phase, l.count, l.found, row, rows),
-        found,
-        (b.phase, b.permille / 50, b.toc_count, chapter),
-        (b.page_no, pages),
-    )
+    // Of one that goes on being made ready behind other screens nothing is shown.
+    let made = if b.phase == Phase::Closed { 0 } else { b.permille / 50 };
+    ((l.phase, l.count, l.found, row, rows), found, (b.phase, made, b.toc_count, chapter), (b.page_no, pages))
 }
 
 /// Cuts a line where bold or the words that were `found` begin or end. The number of pieces.
@@ -447,7 +442,7 @@ impl Books for Reader<'_> {
     fn bookmark(&self, i: usize) -> Option<(Str<32>, u8)> {
         let b = &self.desk.shelf.book;
         let m = b.state.bookmarks().get(i)?;
-        let at = u64::from(m.mark.offset) * 100 / u64::from(b.text_len.max(1));
+        let at = u64::from(m.mark.offset) * 100 / u64::from(b.length().max(1));
         Some((m.snippet.as_str().into(), at.min(100) as u8))
     }
     fn add_bookmark(&mut self) -> bool {
@@ -480,9 +475,9 @@ impl Books for Reader<'_> {
         let all = if b.complete || b.laid == 0 {
             b.pages
         } else {
-            (u64::from(b.pages) * u64::from(b.text_len) / u64::from(b.laid)) as u32
+            (u64::from(b.pages) * u64::from(b.length()) / u64::from(b.laid)) as u32
         };
-        let guess = (u64::from(all) * u64::from(b.top.offset) / u64::from(b.text_len.max(1))) as u32;
+        let guess = (u64::from(all) * u64::from(b.top.offset) / u64::from(b.length().max(1))) as u32;
         let page = b.page_no.unwrap_or(guess) + 1;
         BookPlace { page, pages: all.max(page), minutes: None }
     }

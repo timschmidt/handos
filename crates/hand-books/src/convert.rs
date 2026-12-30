@@ -301,6 +301,31 @@ impl Converter {
         self.w.offset
     }
 
+    /// Whether [`Converter::go_on`] can take over here. Always false for the
+    /// formats whose elements nest.
+    #[must_use]
+    pub fn at_rest(&self) -> bool {
+        let parser = match &self.parser {
+            Parser::Txt(p) => p.at_rest(),
+            Parser::Md(p) => p.at_rest(),
+            Parser::Fb2(_) | Parser::Xhtml(_) => false,
+        };
+        parser && self.skip == 0 && self.dec.at_rest() && self.w.at_rest()
+    }
+
+    /// The text up to `offset` is there already: what is fed next is the file
+    /// from the place on where the converter was [`Converter::at_rest`] with
+    /// that offset (EPUB: a part's start). For a new one made of the same head.
+    pub fn go_on(&mut self, offset: u32) {
+        self.skip = 0;
+        let collect = self.w.collect;
+        self.w = Writer::at(offset);
+        self.w.collect = collect;
+        if let Parser::Md(p) = &mut self.parser {
+            *p = Md::later();
+        }
+    }
+
     /// Feed `input`. Stops early (returning the bytes taken) when `out`
     /// has less than [`ROOM`] bytes free or a contents entry waits for
     /// [`Converter::take_toc`].

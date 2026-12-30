@@ -15,7 +15,7 @@
 //! | [`dictaphone`] | `Takes` 77 KB, `Tape` 2 KB and 70 KB of the player's | `Dictaphone` 1 KB |
 //! | [`folder`] | `Rows` 171 KB | `Folder` 4 KB |
 //! | [`gallery`] | `Roll` 152 KB, and 394 KB while a picture is made | `Gallery` 1 KB |
-//! | [`reader`] | `Desk` 57 KB | `Reader` 1 KB |
+//! | [`reader`] | `Desk` 61 KB | `Reader` 1 KB |
 //! | [`rune`] | `Memory` 506 KB, `Desk` 213 KB | |
 //! | [`nets`] | `Line` 3 KB | `Nets` 4 KB |
 //! | [`games`] | `hand_games::Shelf` 5 KB | |

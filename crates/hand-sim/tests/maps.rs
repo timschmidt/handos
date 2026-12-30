@@ -1,7 +1,7 @@
 //! Maps, position and tracks through the real services, on a made-up village.
 
 use hand_apps::Id;
-use hand_apps::services::{BookState, Books, Files, Finder, LatLon, Listing, Maps, PlaceFault, Saving, Trash, Trip};
+use hand_apps::services::{Files, Finder, LatLon, Listing, Maps, PlaceFault, Saving, Trash, Trip};
 use hand_fs::FsKind;
 use hand_fs::host::{blank, block_on};
 use hand_fs::{CacheSlot, DirEntry, MountOptions, Volume};
@@ -226,9 +226,11 @@ fn a_track_does_not_wait_for_a_book() {
     // The beginning is written at once. This comes after it.
     play(&mut s, "open track; tap 110 303; open books; key enter");
     s.wait(12_000);
-    let state = s.stage.sys.book_state();
-    assert!(matches!(state, BookState::Opening(_)), "{state:?}");
     let name = s.helpers.names("/Tracks").pop().unwrap();
+    // It is still being made: the last of its files has no header yet.
+    let book = s.helpers.names("/.handos/cache/books").into_iter().find(|n| n.ends_with(".txt")).unwrap();
+    let book = s.helpers.contents(&format!("/.handos/cache/books/{book}")).unwrap();
+    assert!(book.len() < text.len(), "{}", book.len());
     let track = s.helpers.contents(&format!("/Tracks/{name}")).unwrap();
     assert_eq!(read(core::str::from_utf8(&track).unwrap()).marks.len(), 1);
 }

@@ -258,6 +258,20 @@ pub struct Epub {
     text_len: u32,
     /// Parts that could not be read (or not wholly).
     pub damaged: u16,
+    /// The parts before this one are converted already.
+    rest: Option<Rest>,
+}
+
+/// How far a conversion has got, between two parts: [`Epub::rest`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Rest {
+    /// The next spine item, and where the scan of the contents' targets
+    /// starts for it.
+    pub item: u32,
+    pub target: u32,
+    /// Bytes of the text, entries of the contents file.
+    pub offset: u32,
+    pub toc_n: u32,
 }
 
 fn rd32(b: &[u8], o: usize) -> u32 {
@@ -318,7 +332,27 @@ impl Epub {
             writes: 0,
             text_len: 0,
             damaged: 0,
+            rest: None,
         }
+    }
+
+    /// Goes on where another conversion of the same book was, with its text
+    /// and its contents file. The package is read again.
+    pub fn go_on(&mut self, rest: Rest) {
+        self.rest = Some(rest);
+    }
+
+    /// Between two parts: what [`Epub::go_on`] needs, once the sink's bytes
+    /// are written.
+    #[must_use]
+    pub fn rest(&self) -> Option<Rest> {
+        let Stage::Text(c) = &self.stage else { return None };
+        (matches!(self.st, St::Spine) && self.k > 0).then(|| Rest {
+            item: self.k,
+            target: self.tgt_at,
+            offset: c.offset(),
+            toc_n: self.toc_n,
+        })
     }
 
     /// Read only the title, author and language (the library search).
@@ -800,8 +834,9 @@ impl Epub {
                 r[8..12].copy_from_slice(&target.frag.unwrap_or(0).to_le_bytes());
                 r[12] = u8::from(target.frag.is_some());
                 let i = self.toc_n;
+                // Those of an earlier conversion have their offsets already.
                 if s.put(Table::Targets, i * TGT_REC as u32, &r).await
-                    && s.put(Table::Toc, i * TOC_ENTRY as u32, &encode_toc(&entry)).await
+                    && (self.rest.is_some() || s.put(Table::Toc, i * TOC_ENTRY as u32, &encode_toc(&entry)).await)
                 {
                     self.toc_n += 1;
                 }
@@ -878,9 +913,13 @@ impl Epub {
         self.nav_toc = self.toc_n > 0;
         let mut c = Converter::new(Format::Epub, &[], false);
         c.headings(!self.nav_toc);
+        (self.k, self.tgt_at) = (0, 0);
+        if let Some(r) = self.rest {
+            c.go_on(r.offset);
+            (self.k, self.tgt_at, self.toc_n) = (r.item, r.target, r.toc_n);
+            self.total = r.offset.into();
+        }
         self.stage = Stage::Text(c);
-        self.k = 0;
-        self.tgt_at = 0;
         self.st = St::Spine;
     }
 

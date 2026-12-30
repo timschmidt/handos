@@ -56,7 +56,7 @@ fn memory_is_as_stated() {
         ("Keeper", size_of::<Keeper<'_, Flash>>(), 3),
         ("files", size_of::<Rows>(), 96),
         ("the next list", size_of::<[Slot; SLOTS]>(), 80),
-        ("books", size_of::<Desk>(), 57),
+        ("books", size_of::<Desk>(), 61),
         ("pictures", size_of::<Roll>(), 95),
         ("Darkroom", size_of::<Darkroom>(), 390),
         ("recordings", size_of::<Takes>(), 38),

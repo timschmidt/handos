@@ -277,7 +277,7 @@ fn book(exfat: bool) {
     let war_row = row_of(&shelf, "Война и мир");
     shelf.request(Req::Open(war_row));
     let (r, w, n) = run(&mut shelf, &mut vol, |s| s.book.phase == Phase::Ready && s.book.complete);
-    assert!(r <= 16 && w <= 12, "open step: {r} read, {w} written ({n} steps)");
+    assert!(r <= 16 && w <= 16, "open step: {r} read, {w} written ({n} steps)");
     let b = &shelf.book;
     assert_eq!(b.toc_count, 6, "the book's title and five chapters");
     assert!(b.pages > 10, "{} pages", b.pages);
@@ -558,7 +558,9 @@ fn epub_books(exfat: bool) {
     assert!(shelf.book.waiting && shelf.needs_scratch());
     let (r, w, n) =
         run_lent(&mut shelf, &mut vol, Some(&mut scratch), |s| s.book.phase == Phase::Ready && s.book.complete);
-    assert!(r <= 16 && w <= 12, "EPUB open step: {r} read, {w} written ({n} steps)");
+    // A piece of the text is 8 sectors, and at its first write clusters are
+    // found and noted too.
+    assert!(r <= 16 && w <= 16, "EPUB open step: {r} read, {w} written ({n} steps)");
     assert!(!shelf.needs_scratch());
     let b = &shelf.book;
     assert_eq!(b.toc_count, 7);
@@ -677,7 +679,7 @@ fn regress_abandoned_job_loses_no_clusters() {
     let dev = Counting { disk, reads: 0, writes: 0 };
     let mut vol: Vol<'_> = block_on(Volume::mount(dev, &mut cache, MountOptions::default())).unwrap();
     block_on(vol.create_dir("/Books")).unwrap();
-    put(&mut vol, "/Books/a.txt", &tale());
+    put(&mut vol, "/Books/a.txt", &tale().repeat(8));
     put(&mut vol, "/Books/b.txt", &tale());
     put(&mut vol, "/Books/c.epub", &kit::epub3());
     let mut scratch = vec![0u8; hand_books::inflate::SCRATCH];
@@ -687,16 +689,11 @@ fn regress_abandoned_job_loses_no_clusters() {
     idle(&mut shelf, &mut vol);
     // A conversion given up half way.
     shelf.request(Req::Open(0));
-    for _ in 0..30 {
-        block_on(shelf.step(&mut vol, &Mono));
-    }
-    assert_eq!(shelf.book.phase, Phase::Converting);
+    run(&mut shelf, &mut vol, |s| s.book.phase == Phase::Ready && s.book.pages > 3);
+    assert!(shelf.book.length() > shelf.book.text_len, "it is not over");
     // An EPUB's conversion given up half way.
     shelf.request(Req::Open(2));
-    for _ in 0..60 {
-        block_on(shelf.step_with(&mut vol, &Mono, Some(&mut scratch)));
-    }
-    assert_eq!(shelf.book.phase, Phase::Converting);
+    run_lent(&mut shelf, &mut vol, Some(&mut scratch), |s| s.book.phase == Phase::Converting && s.book.permille > 0);
     // A layout given up half way, by another layout.
     shelf.request(Req::Open(1));
     run(&mut shelf, &mut vol, |s| s.book.phase == Phase::Ready && s.book.pages > 3);
@@ -894,12 +891,14 @@ fn regress_book_open_was_one_long_step() {
     // contents' cache files made in steps of their own.
     let mut most_io = 0;
     sh.request(Req::Open(2));
+    let mut was_converting = false;
     for _ in 0..12 {
         let (r0, w0) = (vol.device().reads, vol.device().writes);
         block_on(desk.step_with(&mut sh, &mut vol, &Mono, None));
         most_io = most_io.max(vol.device().reads - r0 + vol.device().writes - w0);
+        was_converting |= sh.book.phase == Phase::Converting;
     }
-    assert_eq!(sh.book.phase, Phase::Converting);
+    assert!(was_converting);
     // Each a search of the cache folder (here 120 files beside the books':
     // 24–33 sectors each); in one step they were 59.
     assert!(most_io <= 40, "a step of a conversion's start did {most_io} sector reads and writes");

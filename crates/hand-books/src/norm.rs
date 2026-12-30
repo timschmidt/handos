@@ -257,6 +257,19 @@ impl Writer {
         }
     }
 
+    /// Between two paragraphs, with nothing to be written any more: one that
+    /// begins here at this offset ([`Writer::at`]) goes on in the same way.
+    #[must_use]
+    pub fn at_rest(&self) -> bool {
+        !self.open && !self.in_para && !self.collecting && !self.in_title && self.done.is_none()
+    }
+
+    /// A writer that goes on at `offset`.
+    #[must_use]
+    pub const fn at(offset: u32) -> Writer {
+        Writer { offset, ..Writer::new() }
+    }
+
     /// The offset an anchor here points at: the open paragraph's byte, or
     /// the next paragraph's (none open yet).
     #[must_use]
