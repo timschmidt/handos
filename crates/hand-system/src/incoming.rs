@@ -20,7 +20,7 @@ use embassy_sync::blocking_mutex::{Mutex as Blocking, raw::CriticalSectionRawMut
 use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
 use hand_apps::services::{Drawer, Moment};
-use hand_fs::DirEntry;
+use hand_fs::{BlockDevice, DirEntry, Volume};
 use hand_sync::Reason;
 use zeroize::Zeroize;
 
@@ -214,7 +214,8 @@ impl Desk {
         loop {
             let (number, wish) = self.wish.wait().await;
             let given = &mut *self.given.lock().await;
-            let bytes = &given.bytes[..given.len];
+            let len = given.len;
+            let bytes = &given.bytes[..len];
             // One that is no text is no name on any card.
             let text = core::str::from_utf8(bytes).unwrap_or("");
             if matches!(wish, Wish::Look(_) | Wish::Find | Wish::Begin(..) | Wish::Forget) {
@@ -249,28 +250,19 @@ impl Desk {
                     put = None;
                     done.map(|()| 0)
                 }
-                (Wish::Find, ..) => {
-                    card = cards();
-                    Source::find(&mut card, text, &mut m.entry).await.map(|s| {
-                        let s = source.insert(s);
-                        back = give(&mut given.bytes, &s.folder);
-                        match s.drawer {
-                            Drawer::Other => 0,
-                            Drawer::Recordings => RECORDINGS,
-                            Drawer::Tracks => TRACKS,
+                (Wish::Find | Wish::Size | Wish::Open | Wish::Read | Wish::List, _, s) => {
+                    if matches!(wish, Wish::Find) {
+                        card = cards();
+                    }
+                    // Nothing but hidden files so far: others have their turn.
+                    loop {
+                        let to = &mut given.bytes;
+                        let done = card.with(async |c| reads(c, wish, s, to, len, &mut back, &mut m.entry).await).await;
+                        if !matches!(done, Ok(None)) {
+                            break done.map(Option::unwrap_or_default);
                         }
-                    })
+                    }
                 }
-                (Wish::Size, _, Some(s)) => s.size(&mut card, text, &mut m.entry).await,
-                (Wish::Open, _, Some(s)) => s.open(&mut card, text, &mut m.entry).await,
-                (Wish::Read, _, Some(s)) => s.read(&mut card, &mut given.bytes).await.map(|n| {
-                    back = n;
-                    0
-                }),
-                (Wish::List, _, Some(s)) => s.list(&mut card, &mut given.bytes, &mut m.entry).await.map(|n| {
-                    back = n;
-                    0
-                }),
                 (Wish::Forget, ..) => {
                     given.bytes.zeroize();
                     Ok(0)
@@ -281,6 +273,38 @@ impl Desk {
             self.done.signal((number, done));
         }
     }
+}
+
+/// All that only reads, with one loan of the card: each kind of loan is a copy
+/// of the way to the card in the firmware. The name is in `bytes`, and `back`
+/// bytes are given back there. None: ask again.
+async fn reads<D: BlockDevice>(
+    card: &mut Volume<'_, D>,
+    wish: Wish,
+    source: &mut Option<Source>,
+    bytes: &mut [u8; PIECE],
+    len: usize,
+    back: &mut usize,
+    e: &mut DirEntry,
+) -> Result<Option<u64>, Failed> {
+    let text = core::str::from_utf8(&bytes[..len]).unwrap_or("");
+    if matches!(wish, Wish::Find) {
+        let s = source.insert(Source::find(card, text, e).await?);
+        *back = give(bytes, &s.folder);
+        return Ok(Some(match s.drawer {
+            Drawer::Other => 0,
+            Drawer::Recordings => RECORDINGS,
+            Drawer::Tracks => TRACKS,
+        }));
+    }
+    let s = source.as_mut().ok_or(Failed::Line)?;
+    let n = match wish {
+        Wish::Read => Some(s.read(card, bytes).await?),
+        Wish::List => s.list(card, bytes, e).await?,
+        _ => return s.size(card, text, matches!(wish, Wish::Open), e).await.map(Some),
+    };
+    *back = n.unwrap_or(0);
+    Ok(n.map(|_| 0))
 }
 
 /// What [`Wish::Find`] says of a folder.

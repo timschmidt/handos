@@ -308,7 +308,7 @@ async fn talk<S: Read + Write, H: Host>(link: &mut Link<S>, host: &mut H, memory
     link.encrypt(send, receive);
 
     // Only now is it certain that somebody is there who has the key.
-    let len = within(host, link.receive(memory)).await?;
+    let len = hear(link, host, memory).await?;
     let start = Request::read(&memory.text()[..len]).ok_or(Error::Broken)?;
     let Request::Start { want, computer, replica, name } = start else { return Err(Error::Broken) };
     let who = match (new, who, want) {
@@ -316,8 +316,8 @@ async fn talk<S: Read + Write, H: Host>(link: &mut Link<S>, host: &mut H, memory
             let mut me = Some(Partner::new(computer, key, name));
             job(host, memory, Task::Add(&mut me, replica)).await?;
             let me = me.ok_or(Error::Ended(Reason::TooMany))?;
-            answer(link, host, memory, |z| Reply::Started(Started { private: false, replica: me.replica, zone: z }))
-                .await?;
+            let start = Started { private: false, replica: me.replica, zone: host.zone() };
+            answer(link, host, memory, &Reply::Started(start)).await?;
             return Ok(Done::Paired(me.name));
         }
         (None, Some(_), Want::Other) => return Err(Error::Ended(Reason::Other)),
@@ -330,7 +330,7 @@ async fn talk<S: Read + Write, H: Host>(link: &mut Link<S>, host: &mut H, memory
     };
     if want == Want::Unpair {
         job(host, memory, Task::Remove(who.computer)).await?;
-        answer(link, host, memory, |_| Reply::Finished).await?;
+        answer(link, host, memory, &Reply::Finished).await?;
         return Ok(Done::Unpaired(who.name));
     }
     if want == Want::Files {
@@ -352,7 +352,8 @@ async fn talk<S: Read + Write, H: Host>(link: &mut Link<S>, host: &mut H, memory
     }
     let private = consent == Consent::WithPrivate;
     let replica = who.replica;
-    answer(link, host, memory, |zone| Reply::Started(Started { private, replica, zone })).await?;
+    let zone = host.zone();
+    answer(link, host, memory, &Reply::Started(Started { private, replica, zone })).await?;
     let begun = host.uptime();
     let rights = Rights {
         who,
@@ -388,8 +389,8 @@ async fn files<S: Read + Write, H: Host>(
     memory: &mut Memory,
     who: Partner,
 ) -> Result<Done, Error> {
-    answer(link, host, memory, |_| Reply::Ready).await?;
-    let len = within(host, link.receive(memory)).await?;
+    answer(link, host, memory, &Reply::Ready).await?;
+    let len = hear(link, host, memory).await?;
     let Some(Request::Offer(all)) = Request::read(&memory.text()[..len]) else { return Err(Error::Broken) };
     can_be_shown(all.folder)?;
     if all.replace.is_some_and(|names| names.split('\0').count() != all.count as usize) {
@@ -403,10 +404,10 @@ async fn files<S: Read + Write, H: Host>(
     // It may take long, and nobody needs the key for it.
     drop(who);
     link.expect(AHEAD * (PIECE + 64));
-    answer(link, host, memory, |_| Reply::Ready).await?;
+    answer(link, host, memory, &Reply::Ready).await?;
     let (mut coming, mut took) = (None::<Coming>, (0, 0));
     loop {
-        let len = within(host, link.receive(memory)).await?;
+        let len = hear(link, host, memory).await?;
         let reply = match (Request::read(&memory.text()[..len]).ok_or(Error::Broken)?, &mut coming) {
             (Request::File { size, sum, name }, None) => {
                 // Not more than the owner has agreed to.
@@ -451,12 +452,12 @@ async fn files<S: Read + Write, H: Host>(
                 }
             }
             (Request::Enough, None) => {
-                answer(link, host, memory, |_| Reply::Finished).await?;
+                answer(link, host, memory, &Reply::Finished).await?;
                 return Ok(Done::Took { files: took.0, bytes: took.1 });
             }
             _ => return Err(Error::Broken),
         };
-        answer(link, host, memory, |_| reply).await?;
+        answer(link, host, memory, &reply).await?;
     }
 }
 
@@ -468,12 +469,12 @@ async fn fetch<S: Read + Write, H: Host>(
     memory: &mut Memory,
     who: &Partner,
 ) -> Result<Done, Error> {
-    answer(link, host, memory, |_| Reply::Ready).await?;
+    answer(link, host, memory, &Reply::Ready).await?;
     let (mut questions, mut gave) = (0, (0u32, 0u64));
     // What is left of what the owner has agreed to.
     let mut allowed = (0u32, 0u64);
     loop {
-        let len = within(host, link.receive(memory)).await?;
+        let len = hear(link, host, memory).await?;
         let request = Request::read(&memory.text()[..len]).ok_or(Error::Broken)?;
         if matches!(request, Request::Look(_) | Request::Fetch(_)) {
             questions += 1;
@@ -497,7 +498,7 @@ async fn fetch<S: Read + Write, H: Host>(
                     }
                     send_with(link, host, memory, &Reply::Items(&[]), n).await?;
                 }
-                answer(link, host, memory, |_| Reply::Finished).await?;
+                answer(link, host, memory, &Reply::Finished).await?;
             }
             Request::Fetch(names) => {
                 can_be_shown(names.folder)?;
@@ -506,19 +507,19 @@ async fn fetch<S: Read + Write, H: Host>(
                     Either::Second(e) => return Err(e),
                 };
                 allowed = (names.iter().count() as u32, bytes);
-                answer(link, host, memory, |_| Reply::Ready).await?;
+                answer(link, host, memory, &Reply::Ready).await?;
             }
             Request::Open(name) => {
                 allowed.0 = allowed.0.checked_sub(1).ok_or(Error::Ended(Reason::NotAllowed))?;
                 let name = name.len();
                 match give(link, host, memory, len, name, &mut allowed.1).await? {
                     Ok(size) => gave = (gave.0 + 1, gave.1 + size),
-                    Err(why) if why.is_of_one() => answer(link, host, memory, |_| Reply::Left(why)).await?,
+                    Err(why) if why.is_of_one() => answer(link, host, memory, &Reply::Left(why)).await?,
                     Err(why) => return Err(Error::Ended(why)),
                 }
             }
             Request::Enough => {
-                answer(link, host, memory, |_| Reply::Finished).await?;
+                answer(link, host, memory, &Reply::Finished).await?;
                 return Ok(Done::Gave { files: gave.0, bytes: gave.1 });
             }
             _ => return Err(Error::Broken),
@@ -543,7 +544,7 @@ async fn give<S: Read + Write, H: Host>(
     // It has grown since the owner was asked.
     let Some(left) = allowed.checked_sub(size) else { return Ok(Err(Reason::Changed)) };
     *allowed = left;
-    answer(link, host, memory, |_| Reply::Size(size)).await?;
+    answer(link, host, memory, &Reply::Size(size)).await?;
     let (mut left, mut sum) = (size, Sha256::new());
     while left > 0 {
         memory.uses_all();
@@ -558,7 +559,7 @@ async fn give<S: Read + Write, H: Host>(
         send_with(link, host, memory, &Reply::Piece(&[]), n).await?;
     }
     let sum = sum.finalize().into();
-    answer(link, host, memory, |_| Reply::Sum(sum)).await?;
+    answer(link, host, memory, &Reply::Sum(sum)).await?;
     Ok(Ok(size))
 }
 
@@ -572,7 +573,7 @@ async fn send_with<S: Read + Write>(
     len: usize,
 ) -> Result<(), Error> {
     let head = head.write(memory.text()).map_err(|_| Error::Broken)?;
-    within(host, link.send(memory, head + len)).await
+    send(link, host, memory, head + len).await
 }
 
 /// A message of the handshake, out of the buffer that is needed again.
@@ -602,14 +603,32 @@ async fn exchange<S: Read + Write>(
     Ok(key)
 }
 
-async fn answer<'a, S: Read + Write>(
+// These three are what most of a session does. Nothing in them depends on who
+// calls, as each kind of caller would be a copy of its own in the firmware.
+
+/// The next message, decrypted, if it comes in time: its length.
+async fn hear<S: Read + Write>(link: &mut Link<S>, host: &mut impl Host, memory: &mut Memory) -> Result<usize, Error> {
+    within(host, link.receive(memory)).await
+}
+
+/// Sends the `len` bytes that lie in the buffer.
+async fn send<S: Read + Write>(
     link: &mut Link<S>,
     host: &mut impl Host,
     memory: &mut Memory,
-    reply: impl FnOnce(ZoneRule) -> Reply<'a>,
+    len: usize,
 ) -> Result<(), Error> {
-    let len = reply(host.zone()).write(memory.text()).map_err(|_| Error::Broken)?;
     within(host, link.send(memory, len)).await
+}
+
+async fn answer<S: Read + Write>(
+    link: &mut Link<S>,
+    host: &mut impl Host,
+    memory: &mut Memory,
+    reply: &Reply<'_>,
+) -> Result<(), Error> {
+    let len = reply.write(memory.text()).map_err(|_| Error::Broken)?;
+    send(link, host, memory, len).await
 }
 
 /// What a partner may do in this session, and what it has done.
@@ -640,7 +659,7 @@ struct Session<'a, S, H> {
 impl<S: Read + Write, H: Host> Session<'_, S, H> {
     async fn serve(mut self) -> Result<Done, Error> {
         loop {
-            let len = within(self.host, self.link.receive(self.memory)).await?;
+            let len = hear(self.link, self.host, self.memory).await?;
             let request = Request::read(&self.memory.text()[..len]).ok_or(Error::Broken)?;
             let (count, by, most) = match request {
                 Request::List => (&mut self.lists, 1, LISTS),
@@ -694,7 +713,7 @@ impl<S: Read + Write, H: Host> Session<'_, S, H> {
         let room = job_for(self.host, self.memory, Task::Room(changes.room, changes.old), Some(&mut self.rights));
         let room = room.await?;
         if room.stop {
-            return within(self.host, self.link.send(self.memory, room.len)).await;
+            return send(self.link, self.host, self.memory, room.len).await;
         }
         let what = Question { changes: &changes, restore: self.rights.restore, keeps_old: self.rights.keeps_old };
         let ask = self.host.agree(&self.rights.who, &what);
@@ -709,7 +728,7 @@ impl<S: Read + Write, H: Host> Session<'_, S, H> {
         for (i, (to, k)) in self.rights.allowed.iter_mut().zip(changes.kinds).enumerate() {
             *to = if kinds & 1 << i != 0 { k } else { Count::default() };
         }
-        answer(self.link, self.host, self.memory, |_| Reply::Agreed(kinds)).await
+        answer(self.link, self.host, self.memory, &Reply::Agreed(kinds)).await
     }
 
     /// Do a job and send what it has written.
@@ -718,7 +737,7 @@ impl<S: Read + Write, H: Host> Session<'_, S, H> {
             return Err(Error::Ended(Reason::TooLong));
         }
         let done = job_for(self.host, self.memory, task, Some(&mut self.rights)).await?;
-        within(self.host, self.link.send(self.memory, done.len)).await
+        send(self.link, self.host, self.memory, done.len).await
     }
 
     async fn list(&mut self) -> Result<(), Error> {
