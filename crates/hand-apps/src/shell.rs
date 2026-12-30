@@ -901,6 +901,7 @@ impl Shell {
             Some(Request::QuickPanel) => self.toggle_panel(sys, now),
             Some(Request::Switcher) => {
                 self.remember(sys, now);
+                self.forget_gone(sys);
                 self.go(sys, Id::Switcher, 0, now);
             }
             None => {}
@@ -1176,6 +1177,19 @@ impl Shell {
             None => Front::Home,
         };
         self.usage.count(now, who, &sys.battery(), sys.on_usb());
+    }
+
+    /// A program that was deleted since has no name in the switcher.
+    fn forget_gone(&mut self, sys: &dyn System) {
+        let mut kept = 0;
+        for i in 0..self.recents {
+            let r = self.recent[i];
+            if launcher::program(r.app).is_none_or(|id| sys.program_by(id).is_some()) {
+                self.recent[kept] = r;
+                kept += 1;
+            }
+        }
+        self.recents = kept;
     }
 
     /// Puts the app that is open at the front of the switcher.

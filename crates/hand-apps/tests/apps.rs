@@ -198,6 +198,24 @@ fn the_switcher_returns_to_where_an_app_was() {
 }
 
 #[test]
+fn the_switcher_forgets_a_program_that_is_deleted() {
+    let mut s = Stage::new();
+    let id = s.sys.program(0).unwrap().id;
+    s.open(Id::Calculator, 0);
+    s.open(Id::RuneApp, id);
+    s.open(Id::Clock, 2);
+    let last_two = |s: &mut Stage| {
+        s.hold(30, 10);
+        s.keys(&[Key::Enter]);
+        s.shell.screen()
+    };
+    assert_eq!(last_two(&mut s), Id::RuneApp);
+    s.open(Id::Clock, 2);
+    s.sys.trash_program(id);
+    assert_eq!(last_two(&mut s), Id::Calculator);
+}
+
+#[test]
 fn the_power_menu_restarts_and_a_slip_does_nothing() {
     let mut s = Stage::new();
     s.home();

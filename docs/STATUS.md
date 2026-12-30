@@ -2,6 +2,16 @@
 
 Newest first. Each entry says what was done, how it was checked, and what is still open.
 
+## 2026-12-30
+
+- **On the unit,** by console and by its own pictures of the screen:
+  - A PIN: set, a wrong one refused, the right one opens, also after a restart; removed again.
+  - A program in Rune that works for 5 s without a page is asked about over the editor too; the question names the line, and Stop leads back to the text.
+  - Out of an app by finger: hold its name, then **Home**. On a page inside an app the name leads back, as the arrow does.
+- **The card's driver sends nothing to a card that is busy** and ends an open transfer by its own sign. Before, a card that took longer than a second to store something got commands meanwhile; that may be why the one in the unit stayed busy for ever. It is told apart from none now, and `card` prints the first and the last fault. Tested against a card in the simulator that hangs in the same way. Not seen on the unit, which finds no card at present.
+- **A deleted program** leaves the list of the last apps, where it stood without a name.
+- **Not mended yet:** started with `start rune net`, for the bench, no program gets past "Working…"; with all parts it runs. And once a program has run, a change of its `start` is not run, as what it saved is kept.
+
 ## 2026-12-26
 
 - **Codes can be checked again.** The 2 MB for that have a fixed place now; without them nothing is compared, counted or stored, and a firmware that asks for too much PSRAM cannot be linked. On the unit: a PIN was set in 1.2 s, a wrong one refused, the right one opened it in 1.0 s, also after a restart, and it was removed again. In the versions from the music player on (f3cc74e to cd53366) a set code could not have been checked, and right ones would have counted as wrong. Not tried on the unit: the recovery code, a passphrase, and a code while a map is fetched.
