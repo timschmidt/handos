@@ -4,6 +4,9 @@ use std::path::Path;
 
 /// From this share of its place on, a warning.
 const TIGHT: f64 = 95.0;
+/// What an image for a device leaves free in its slot. The slots cannot grow after the first release, and what comes
+/// later has to fit, too. Less needs a decision, and a line in docs/STATUS.md that says what took it.
+const KEPT: u64 = 200 * 1024;
 /// `crates/hand-update` keeps two sectors at the end of the Rune partition for itself.
 const RUNE_KEPT: u64 = 2 * 4096;
 
@@ -49,6 +52,12 @@ fn bytes(s: &str) -> Option<u64> {
     digits.parse::<u64>().ok()?.checked_mul(unit)
 }
 
+/// Why an image for a device is too large, though it may fit.
+pub fn too_large(size: u64, slot: u64) -> Option<String> {
+    let free = slot.saturating_sub(size);
+    (free < KEPT).then(|| format!("leaves {} KB free, not {} (see docs/WORKING.md)", free / 1024, KEPT / 1024))
+}
+
 /// One line about an image, and whether it fits.
 pub fn line(name: &str, size: u64, room: u64) -> (String, bool) {
     let share = size as f64 * 100.0 / room as f64;
@@ -58,6 +67,32 @@ pub fn line(name: &str, size: u64, room: u64) -> (String, bool) {
         _ => "",
     };
     (format!("{name} {size} of {room} bytes ({share:.1} %{more})"), size <= room)
+}
+
+/// The firmware's crates have their sums checked, or a reason beside them in fw/Cargo.toml why not. Those of others
+/// are built the way their authors release them.
+#[test]
+fn each_own_crate_says_if_its_sums_are_checked() {
+    let fw = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fw");
+    let read = |name: &str| std::fs::read_to_string(fw.join(name)).unwrap();
+    let (profile, lock) = (read("Cargo.toml"), read("Cargo.lock"));
+    let own = lock.split("[[package]]").skip(1).filter(|p| !p.contains("\nsource = "));
+    let names: Vec<_> = own.map(|p| p.split('"').nth(1).unwrap()).filter(|n| *n != "handos-fw").collect();
+    assert!(names.contains(&"hand-fs") && names.contains(&"uc8253"), "{names:?}");
+    for name in names {
+        let of = profile.split(&format!("\n[profile.release.package.{name}]\n")).nth(1).map(|p| p.split("\n[").next());
+        let said =
+            of.flatten().is_some_and(|p| p.contains("\noverflow-checks = ") || p.starts_with("overflow-checks = "));
+        assert!(said, "fw/Cargo.toml: no overflow-checks for {name}, so they are off");
+    }
+}
+
+#[test]
+fn an_image_leaves_room() {
+    let slot = 4_980_736;
+    assert!(too_large(slot - KEPT, slot).is_none());
+    assert!(too_large(slot - 40_000, slot).unwrap().contains("39 KB"));
+    assert!(too_large(slot + 1, slot).unwrap().contains(" 0 KB"));
 }
 
 #[test]
