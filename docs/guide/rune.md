@@ -61,7 +61,7 @@ The editor writes the closing brackets and some of the semicolons for you, so lo
 | `sym` `F` | **Find, replace…** |
 | `sym` `P` | **Add to launcher…** |
 
-`start` runs only the first time: after that the app goes on with what it has saved. If you have changed `start`, press `sym` `O` for the output and there `sym` `D` for **Clear data…**, and run it again.
+`start` runs only the first time: after that the app goes on with what it has saved. If you have changed `start`, press `sym` `O` for **Output**, there `sym` `D` for **Clear data…**, and run it again.
 
 `mic` and then a letter types signs such as `{` and `=>`. The editor closes brackets by itself.
 

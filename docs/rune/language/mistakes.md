@@ -22,7 +22,7 @@ When there is no message:
 - *Both lists changed*: they are the same list, see [Variables](variables). It is the same with texts.
 - *The condition never fits*: only `true` counts, not `1` or a full list.
 - *The button does nothing*: `view` works with a value that is not in the state. Keep it in `s`.
-- *A change of `start` does nothing*: it runs only while nothing is saved, see [When the state changes](app-state).
+- *A change of the start function does nothing*: it runs only while nothing is saved, see [When the state changes](app-state).
 - *The app stops after a change*: the saved state is from the old version, see [When the state changes](app-state).
 
 ## Find a mistake

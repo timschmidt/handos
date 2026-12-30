@@ -153,7 +153,7 @@ fn files(heading: &str) -> &'static [&'static str] {
         "Trash" => &["trash"],
         "Games" => &["games/play"],
         "Projects" => &["rune"],
-        "The editor" => &["code"],
+        "The editor" => &["code", "rune_app"],
         "Your app in the launcher" => &["rune_app"],
         _ => &[],
     }
