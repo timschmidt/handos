@@ -133,9 +133,6 @@ overflow-checks = true
 [profile.release.package.hand-music]
 overflow-checks = true
 
-[profile.release.package.hand-net]
-overflow-checks = true
-
 [profile.release.package.hand-player]
 overflow-checks = true
 
@@ -146,9 +143,6 @@ overflow-checks = true
 overflow-checks = true
 
 [profile.release.package.hand-speech]
-overflow-checks = true
-
-[profile.release.package.hand-ssh]
 overflow-checks = true
 
 [profile.release.package.hand-stream]
@@ -163,15 +157,16 @@ overflow-checks = true
 [profile.release.package.hand-vault]
 overflow-checks = true
 
-[profile.release.package.sunset]
-overflow-checks = true
-
 # These wait for the owner, the network or a computer: as small as they can be.
 [profile.release.package.hand-about]
 opt-level = "z"
 overflow-checks = true
 
 [profile.release.package.hand-meshcore]
+opt-level = "z"
+overflow-checks = true
+
+[profile.release.package.hand-net]
 opt-level = "z"
 overflow-checks = true
 
@@ -199,6 +194,10 @@ overflow-checks = true
 opt-level = "z"
 overflow-checks = true
 
+[profile.release.package.hand-ssh]
+opt-level = "z"
+overflow-checks = true
+
 [profile.release.package.hand-sync]
 opt-level = "z"
 overflow-checks = true
@@ -214,6 +213,18 @@ overflow-checks = true
 [profile.release.package.hand-update]
 opt-level = "z"
 overflow-checks = true
+
+[profile.release.package.sunset]
+opt-level = "z"
+overflow-checks = true
+
+[profile.release.package.rustls]
+opt-level = "z"
+overflow-checks = false
+
+[profile.release.package.rustls-webpki]
+opt-level = "z"
+overflow-checks = false
 
 # Screens: they place things on 240 x 320 pixels, and nothing they reckon with
 # can reach memory, as they have no `unsafe`. Their tests and the simulator run
