@@ -103,6 +103,8 @@ pub enum RunState {
     Nothing,
     /// The compiler works, or the first page is not there yet.
     Starting,
+    /// It has worked for so long before its first page that the owner is asked.
+    Slow,
     Open,
     /// It did not start: the errors are in the report.
     Refused,

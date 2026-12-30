@@ -398,7 +398,9 @@ impl Bench {
         let p = match self.session.phase() {
             Phase::Idle => RunState::Nothing,
             Phase::Starting => RunState::Starting,
-            Phase::Slow if self.session.page().is_none() => RunState::Starting,
+            Phase::Slow if self.session.page().is_none() => RunState::Slow,
+            // Stopped before there was anything to see: it never opened.
+            Phase::Closing if self.session.page().is_none() => RunState::Starting,
             Phase::Open | Phase::Slow | Phase::Closing => RunState::Open,
             Phase::Ended => RunState::Ended,
             Phase::Failed if self.report.failure.is_none() && !self.report.flaws().is_empty() => RunState::Refused,

@@ -336,6 +336,101 @@ fn panics(ring: &'static [AtomicU32]) {
     }
 }
 
+/// Plays a Rune whose program works long before it has a page.
+struct Played {
+    link: Link<'static>,
+    inbox: Vec<u8>,
+    run: u32,
+}
+
+impl Played {
+    fn new(s: &mut Stage) -> Self {
+        let (desk, ring) = Desk::for_rune(Box::leak(Box::new(Memory::new()))).unwrap();
+        s.sys.rune.desk = Some(Box::leak(Box::new(desk)));
+        Self { link: Link::join(ring).unwrap(), inbox: vec![0; 200_000], run: 0 }
+    }
+
+    /// The run that was asked for, and whether it shall end.
+    fn hear(&mut self) -> bool {
+        let mut close = false;
+        while let Some((kind, len)) = self.link.receive(&mut self.inbox).unwrap() {
+            match kind {
+                to_rune::RUN => self.run = Run::read(&self.inbox[..len]).unwrap().run,
+                to_rune::CLOSE => close = true,
+                _ => {}
+            }
+        }
+        close
+    }
+
+    fn tell(&self, s: &mut Stage, kind: u16, rest: &[u8]) {
+        self.link.send(kind, &[&self.run.to_le_bytes(), rest]).unwrap();
+        self.told(s);
+    }
+
+    fn told(&self, s: &mut Stage) {
+        s.sys.poll_rune(s.now);
+        s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+        s.settle();
+    }
+
+    fn is_slow(&self, s: &mut Stage) {
+        self.tell(s, from_rune::SLOW, &3u32.to_le_bytes());
+        assert_eq!((s.shell.sheet(), s.sys.progress().1), (Some(Id::Busy), RunState::Slow));
+    }
+}
+
+#[test]
+fn what_takes_long_to_start_can_be_stopped_from_where_it_was_started() {
+    for from in [Id::Code, Id::Output, Id::Projects] {
+        let mut s = stage();
+        let mut rune = Played::new(&mut s);
+        s.open(from, 2);
+        if from == Id::Projects {
+            s.keys(&[Key::Down]);
+        }
+        let before = *s.frame();
+        s.keys(&[Key::Command('R')]);
+        assert!(!rune.hear());
+        assert_eq!((s.shell.screen(), s.sys.progress().1), (from, RunState::Starting));
+        rune.is_slow(&mut s);
+        // Wait has the focus. After that it asks again.
+        s.keys(&[Key::Enter]);
+        assert_eq!((s.shell.sheet(), s.shell.screen()), (None, from));
+        assert_eq!(s.sys.progress().1, RunState::Starting);
+        rune.is_slow(&mut s);
+        // Stop, left of it. The program never opens, not even while it ends.
+        s.tap(130, 233);
+        assert!(rune.hear(), "{from:?}");
+        rune.told(&mut s);
+        assert_eq!((s.shell.sheet(), s.shell.screen()), (None, from));
+        rune.tell(&mut s, from_rune::ENDED, &[1]);
+        assert_eq!((s.shell.screen(), s.sys.progress().1), (from, RunState::Ended));
+        if from == Id::Code {
+            assert!(*s.frame() == before, "nothing works any more");
+        }
+    }
+}
+
+/// The question is not the last thing that is seen of a program which ends or
+/// opens while it stands there.
+#[test]
+fn the_question_goes_when_the_program_ends() {
+    let mut s = stage();
+    let mut rune = Played::new(&mut s);
+    s.open(Id::Code, 2);
+    s.keys(&[Key::Command('R')]);
+    rune.hear();
+    rune.is_slow(&mut s);
+    let mut buf = [0; 200];
+    let mut w = Writer::new(&mut buf);
+    let p = Problem { run: rune.run, trouble: Trouble::Endless, line: 3, text: "too long", ..Problem::default() };
+    p.write(&mut w);
+    rune.link.send(from_rune::PROBLEM, &[w.done().unwrap()]).unwrap();
+    rune.tell(&mut s, from_rune::ENDED, &[0]);
+    assert_eq!((s.shell.sheet(), s.shell.screen()), (None, Id::Stopped));
+}
+
 #[test]
 fn a_defect_of_rune_does_not_block_the_next_start() {
     let mut s = Stage::new();

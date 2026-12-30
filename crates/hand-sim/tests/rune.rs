@@ -135,6 +135,28 @@ fn mistakes_and_endless_loops_end_well() {
     assert_eq!(&*f.code[1], "    s.n = a[2];");
 }
 
+/// Before it has a page, too: from the editor nobody was asked for 40 s.
+#[test]
+fn a_start_without_end_can_be_stopped_in_the_editor() {
+    let Some(mut s) = sim() else { return };
+    let id =
+        new(&mut s, "Forever", "pub fn start() {\n    let n = 0;\n    loop { n += 1; }\n}\npub fn view(s) { () }\n");
+    s.stage.open(Id::Code, id);
+    s.stage.keys(&[Key::Command('R')]);
+    until(&mut s, "the question", |s| s.stage.shell.sheet() == Some(Id::Busy));
+    s.stage.tap(130, 233);
+    until(&mut s, "the end", state(RunState::Ended));
+    s.wait(100);
+    assert_eq!((s.stage.shell.sheet(), s.stage.shell.screen()), (None, Id::Code));
+    // It can be mended and started again at once.
+    s.stage.sys.workshop(&mut |w| {
+        w.ed.clear();
+        w.ed.load("pub fn view(s) {\n    ui::page(\"Now\", [])\n}\n").unwrap();
+    });
+    s.stage.keys(&[Key::Command('R')]);
+    until(&mut s, "the page", |s| s.stage.shell.screen() == Id::RuneApp);
+}
+
 #[test]
 fn the_apps_of_the_repository_open() {
     let Some(mut s) = sim() else { return };

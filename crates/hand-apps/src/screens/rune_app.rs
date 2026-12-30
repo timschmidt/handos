@@ -5,7 +5,7 @@
 use super::Id;
 use super::launcher;
 use super::rune::run;
-use crate::screen::{Cx, Gone, Message, Nav, Question, Screen};
+use crate::screen::{Cx, Gone, Message, Nav, Question, Reply, Screen};
 use crate::services::{Access, AppView, Icon, Permission, RunState};
 use crate::workshop::{draw_icon, draw_line, draw_zigzag};
 use core::cell::Cell;
@@ -681,14 +681,15 @@ impl RuneApp {
         if id != self.id {
             return Nav::Back;
         }
-        if self.phase == Phase::Slow {
+        // While this one still waits for its start, another one is slow.
+        if self.phase == Phase::Slow && state != RunState::Starting {
             return Nav::Go(Id::Busy, self.id);
         }
         match state {
             RunState::Refused => Nav::Replace(Id::Code, self.id),
             RunState::Failed => Nav::Replace(Id::Stopped, self.id),
             RunState::Ended | RunState::Nothing => Nav::Back,
-            RunState::Starting | RunState::Open => Nav::Stay,
+            RunState::Starting | RunState::Slow | RunState::Open => Nav::Stay,
         }
     }
 
@@ -710,7 +711,7 @@ impl Screen for RuneApp {
     fn open(&mut self, cx: &mut Cx<'_>, id: u32) {
         self.id = id;
         let (runs, state) = cx.sys.progress();
-        if runs != id || !matches!(state, RunState::Starting | RunState::Open) {
+        if runs != id || !matches!(state, RunState::Starting | RunState::Slow | RunState::Open) {
             // From the app switcher, or after it was closed for another one.
             run(cx, id, false);
         }
@@ -821,11 +822,17 @@ impl Screen for RuneApp {
 #[derive(Default)]
 pub struct Busy {
     id: u32,
+    /// It lies over the editor or the list of programs, not over the app.
+    not_open: bool,
 }
 
+/// With the number of a program: it was started from the editor or the list,
+/// and has no page yet.
+pub const NOT_OPEN: u32 = 1 << 31;
+
 impl Screen for Busy {
-    fn open(&mut self, _: &mut Cx<'_>, id: u32) {
-        self.id = id;
+    fn open(&mut self, _: &mut Cx<'_>, arg: u32) {
+        (self.id, self.not_open) = (arg & !NOT_OPEN, arg & NOT_OPEN != 0);
     }
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
@@ -838,12 +845,19 @@ impl Screen for Busy {
         let body: Str<160> = text!("{who} {long} {NO_ANSWER} {} {}", s.seconds, s.saved_is_kept);
         let head: Str<48> = text!("{name} {}", s.no_answer);
         let d = Dialog { head: &head, body: &body, icon: Some(&icons::ALERT), y: Some(134), ..Dialog::default() };
-        let used = ui.dialog(&d, &[s.edit.into(), s.stop.into(), Button::new(s.wait).enter()], |_, _| {});
-        match used {
+        let all = [s.edit.into(), s.stop.into(), Button::new(s.wait).enter()];
+        // From the editor, Stop leads back to it.
+        let first = usize::from(self.not_open);
+        let used = ui.dialog(&d, &all[first..], |_, _| {});
+        match used.map(|i| i + first) {
             Some(2) => cx.sys.stage(&mut |session, _, _, _| session.go_on()),
             Some(i) => {
                 cx.sys.close_program();
-                return if i == 0 { Nav::Replace(Id::Code, self.id) } else { Nav::Home };
+                return match i {
+                    0 => Nav::Replace(Id::Code, self.id),
+                    _ if self.not_open => Nav::Back,
+                    _ => Nav::Home,
+                };
             }
             None if ui.key(Key::Backspace) => cx.sys.stage(&mut |session, _, _, _| session.go_on()),
             None => return Nav::Stay,
@@ -852,12 +866,13 @@ impl Screen for Busy {
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
-        // It answers again, or has ended: the question goes away.
+        // It answers again, or has ended: the question goes away, and what lies
+        // below hears of it.
         let mut slow = true;
         if matches!(m, Message::Notice(_)) {
             cx.sys.stage(&mut |session, _, _, _| slow = session.phase() == Phase::Slow);
         }
-        if slow { Nav::Stay } else { Nav::Back }
+        if slow { Nav::Stay } else { Nav::Reply(Reply::Done) }
     }
 
     fn is_sheet(&self) -> bool {

@@ -4,7 +4,7 @@
 use super::Id;
 use super::launcher::LookUp;
 use super::rune::{follow, run};
-use crate::screen::{Cx, Message, Nav, Notice, Resume, Screen};
+use crate::screen::{Cx, Message, Nav, Notice, Reply, Resume, Screen};
 use crate::services::{RunState, Standing};
 use crate::workshop::{Flaw, Keyed, Look, Workshop, draw_line, draw_zigzag};
 use hand_edit::{Find, symbol};
@@ -151,7 +151,8 @@ impl Code {
 
     /// Errors are shown here, all else on its own screen.
     fn arrive(&mut self, cx: &mut Cx<'_>, nav: Nav) -> Nav {
-        self.started = false;
+        // The question lies over this screen, which goes on waiting.
+        self.started = matches!(nav, Nav::Go(Id::Busy, _));
         if let Nav::Go(Id::Code, _) = nav {
             take_flaws(cx);
             return Nav::Stay;
@@ -539,7 +540,7 @@ impl Screen for Code {
                 self.foreign = false;
                 cx.toast(s.is_mine_now);
             }
-            Message::Notice(Notice::Changed) => return self.outcome(cx),
+            Message::Notice(Notice::Changed) | Message::Reply(Reply::Done) => return self.outcome(cx),
             _ => {}
         }
         Nav::Stay
@@ -670,7 +671,7 @@ impl Output {
         match nav {
             Nav::Go(Id::Output, _) => (self.started, self.tab) = (false, OUTPUT),
             Nav::Go(Id::Code, _) => (self.started, self.tab) = (false, ERRORS),
-            Nav::Stay => return Nav::Stay,
+            Nav::Stay | Nav::Go(Id::Busy, _) => return nav,
             nav => {
                 self.started = false;
                 return nav;
@@ -984,7 +985,7 @@ impl Screen for Output {
             Message::Command(0) => return self.start(cx),
             Message::Command(1) => (self.tab, self.list) = (CONSOLE, ListState::default()),
             Message::Command(2) => cx.sys.clear_output(),
-            Message::Notice(Notice::Changed) if self.started => {
+            Message::Notice(Notice::Changed) | Message::Reply(Reply::Done) if self.started => {
                 if let Some(nav) = follow(cx, self.id) {
                     return self.arrive(nav);
                 }

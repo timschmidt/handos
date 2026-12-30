@@ -123,9 +123,10 @@ impl Apps {
             self.ask(Want::End);
         }
         // Also one that works without a screen, because its time has come.
-        let active = matches!(run, RunState::Starting | RunState::Open) || sys.is_waking();
+        let starts = matches!(run, RunState::Starting | RunState::Slow);
+        let active = starts || run == RunState::Open || sys.is_waking();
         if core::mem::replace(&mut self.active, active) || active {
-            rune::COMPILING.store(run == RunState::Starting, Ordering::Relaxed);
+            rune::COMPILING.store(starts, Ordering::Relaxed);
         }
         self.tell();
         seen

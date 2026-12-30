@@ -4,7 +4,8 @@
 use super::Id;
 use super::launcher::LookUp;
 use super::parts::{restore_list, save_list};
-use crate::screen::{Cx, Gone, Message, Nav, Notice, Resume, Screen};
+use super::rune_app::NOT_OPEN;
+use crate::screen::{Cx, Gone, Message, Nav, Notice, Reply, Resume, Screen};
 use crate::services::{Moment, RunState, Standing};
 use hand_ui::font::{SMALL, SMALL_BOLD, UI_BOLD};
 use hand_ui::tokens::layout::ROW;
@@ -44,7 +45,8 @@ pub fn run(cx: &mut Cx<'_>, id: u32, edited: bool) -> Nav {
     follow(cx, id).unwrap_or(Nav::Stay)
 }
 
-/// Where a start of `id` led to; `None` while the compiler works.
+/// Where a start of `id` led to, or that it takes long; `None` while the
+/// compiler works.
 pub fn follow(cx: &mut Cx<'_>, id: u32) -> Option<Nav> {
     let (started, state) = cx.sys.progress();
     if started != id {
@@ -53,6 +55,7 @@ pub fn follow(cx: &mut Cx<'_>, id: u32) -> Option<Nav> {
     let script = cx.sys.report().and_then(|r| r.compiled).is_some_and(|c| c.script);
     Some(match state {
         RunState::Nothing | RunState::Starting => return None,
+        RunState::Slow => Nav::Go(Id::Busy, id | NOT_OPEN),
         _ if script => Nav::Go(Id::Output, id),
         RunState::Refused => Nav::Go(Id::Code, id),
         RunState::Open => Nav::Go(Id::RuneApp, id),
@@ -189,9 +192,12 @@ impl Screen for Projects {
                 cx.sys.trash_program(id);
                 cx.toast_undo(cx.s.program_deleted, Gone::Program(id));
             }
-            Message::Notice(Notice::Changed) if self.started != 0 => {
+            Message::Notice(Notice::Changed) | Message::Reply(Reply::Done) if self.started != 0 => {
                 if let Some(nav) = follow(cx, self.started) {
-                    self.started = 0;
+                    // After the question it goes on.
+                    if !matches!(nav, Nav::Go(Id::Busy, _)) {
+                        self.started = 0;
+                    }
                     return nav;
                 }
             }
