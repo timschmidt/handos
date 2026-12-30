@@ -7,11 +7,18 @@ use device::{Parts, Session, Traffic, Unit};
 use embedded_io_async::{ErrorKind, ErrorType, Read, Write};
 use hand_apps::Id;
 use hand_apps::services::{self, Computers as _, Notes as _};
+use hand_fs::host::{SparseDisk, blank};
+use hand_fs::{CacheSlot, FsKind, MountOptions, OpenMode};
 use hand_pim::record::{Kind, Note};
 use hand_pim::store::{Class, room_for_copy};
 use hand_sync::port::{LEN, Word, number, word};
-use hand_sync::{Changes, Client, Count, Done, Error, Key as Secret, Memory, Name, New, Record, pair};
+use hand_sync::{
+    Changes, Client, Count, Done, Error, Files, Key as Secret, Memory, Name, New, Offer, PIECE, Record, Way, pair,
+};
+use hand_system::incoming;
 use hand_system::port::{Outside, Port};
+use hand_system::put::{Cards, Failed};
+use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::pin::{Pin, pin};
@@ -263,13 +270,49 @@ impl Desk {
     }
 }
 
+type Disk = hand_fs::Volume<'static, SparseDisk>;
+
+struct Slot(Rc<RefCell<Disk>>);
+
+impl Cards for Slot {
+    type Device = SparseDisk;
+    #[expect(clippy::await_holding_refcell_ref, reason = "a disk in memory never waits")]
+    async fn with<T>(
+        &mut self,
+        f: impl AsyncFnOnce(&mut hand_fs::Volume<'_, SparseDisk>) -> Result<T, Failed>,
+    ) -> Result<T, Failed> {
+        f(&mut self.0.borrow_mut()).await
+    }
+}
+
+/// As [`paired`], with a card for files.
+fn with_card() -> (Desk, Secret, Rc<RefCell<Disk>>) {
+    let cache = Box::leak(Box::new([CacheSlot::EMPTY; 8]));
+    let disk = blank(FsKind::ExFat, 8, 64 << 11);
+    let card = embassy_futures::block_on(hand_fs::Volume::mount(disk, cache, MountOptions::default())).unwrap();
+    let card = Rc::new(RefCell::new(card));
+    let files: &'static incoming::Desk = Box::leak(Box::new(incoming::Desk::new()));
+    let (mut d, key) = paired_with(Some(files));
+    let (task, slot) = (std::mem::replace(&mut d.task, Box::pin(async {})), card.clone());
+    d.task = Box::pin(async move {
+        let mut m = Box::new(hand_system::put::Memory::new());
+        embassy_futures::join::join(task, files.keep(|| Slot(slot.clone()), &mut m, || ())).await;
+    });
+    (d, key, card)
+}
+
 /// A device that knows this computer, by the same port.
 fn paired() -> (Desk, Secret) {
-    let (mut unit, session) = Unit::with_sync(&Parts::new(), Some(NOW));
+    paired_with(None)
+}
+
+fn paired_with(files: Option<&'static incoming::Desk>) -> (Desk, Secret) {
+    let (mut unit, mut session) = Unit::with_sync(&Parts::new(), Some(NOW));
     let id = unit.stage.sys.add_note();
     assert!(unit.stage.sys.note_text(id).unwrap().splice(0..0, "From the device"));
     unit.stage.open(Id::Pair, 0);
     unit.wait(3000);
+    session.files = files;
     let services::Pairing::Code(code) = unit.stage.sys.pairing() else { panic!("no code") };
     let mut d = Desk::new(unit, session);
     // The rest of a line that nobody has finished must not become a command.
@@ -458,6 +501,64 @@ fn a_program_that_begins_anew() {
     assert_eq!(d.run(sync(&wire, &key, 7), 5.0), Some(Ok(1)));
     assert_eq!((d.port.counts().anew, d.port.counts().sessions), (1, 3));
     assert_eq!(d.ends.borrow()[1], Err(Error::Cut));
+}
+
+/// Sends the first `pieces` of a file, and all of it if there are no more.
+/// Then it is as if the program had been killed.
+async fn send(wire: &Wire, key: &Secret, x: u32, bytes: &[u8], pieces: usize) -> Result<(), Error> {
+    let mut memory = Box::new(Memory::NEW);
+    let line = hail(wire, x).await;
+    let mut c = Files::open(line, key, &me(), &[x as u8; 32], &mut memory).await?;
+    c.offer(&Offer { count: 1, bytes: bytes.len() as u64, folder: "/Music", replace: None }).await?;
+    assert_eq!(c.file("a", bytes.len() as u64, &Sha256::digest(bytes).into()).await?, Way::At(0));
+    for b in bytes.chunks(PIECE).take(pieces) {
+        c.piece(b).await?;
+        c.way().await?;
+    }
+    if pieces * PIECE >= bytes.len() { c.finish().await } else { Ok(()) }
+}
+
+/// Killed in the middle of a file, with half a frame on its way: the next one
+/// is served at once, and nothing of the first counts.
+#[test]
+fn files_that_begin_anew() {
+    let (mut d, key, card) = with_card();
+    let (wire, bytes) = (d.wire.clone(), vec![7; 5 * PIECE]);
+    for reads in [true, false] {
+        assert_eq!(d.run(send(&wire, &key, 7, &bytes, 2), 10.0), Some(Ok(())));
+        // Nobody takes what the device says any more, or it still goes somewhere.
+        wire.0.borrow_mut().reads = reads;
+        wire.send(&[&[0xf5, 6, 0, 16, !(6 ^ 16)][..], &[1; 1500]].concat());
+        d.wait(0.05);
+        assert_eq!(card.try_borrow_mut().map(|mut c| there(&mut c, "/Music/a")).unwrap(), None);
+        wire.0.borrow_mut().reads = true;
+        let start = Instant::now();
+        assert_eq!(d.run(send(&wire, &key, 8, &bytes, 5), 10.0), Some(Ok(())));
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+        let ends = d.ends.borrow().clone();
+        assert!(matches!(ends[ends.len() - 2..], [Err(Error::Cut), Ok(Done::Took { files: 1, .. })]), "{ends:?}");
+        let mut c = card.borrow_mut();
+        assert_eq!(there(&mut c, "/Music/a"), Some(bytes.len() as u64));
+        embassy_futures::block_on(c.remove("/Music/a")).unwrap();
+    }
+    assert_eq!(d.port.counts().anew, 2);
+}
+
+fn there(card: &mut Disk, path: &str) -> Option<u64> {
+    embassy_futures::block_on(async { Some(card.open(path, OpenMode::Read).await.ok()?.size()) })
+}
+
+/// And if nobody comes after it, the console has the port again soon, without
+/// the patience that a sync needs.
+#[test]
+fn files_that_stop_coming() {
+    let (mut d, key, card) = with_card();
+    let (wire, bytes) = (d.wire.clone(), vec![7; 5 * PIECE]);
+    assert_eq!(d.run(send(&wire, &key, 7, &bytes, 2), 10.0), Some(Ok(())));
+    let took = d.wait_for_console(30.0);
+    assert!((8.0..20.0).contains(&took), "{took}");
+    assert_eq!(d.last(), Err(Error::Late));
+    assert_eq!(there(&mut card.borrow_mut(), "/Music/a"), None);
 }
 
 /// The console works all the same, and the next computer hears a no.

@@ -53,6 +53,10 @@ pub use hand_sync::{Done, Error, Memory, Reason};
 
 /// So long may the computer keep the session waiting, anew each time.
 pub const PATIENCE: Duration = Duration::from_secs(60);
+/// The same while files come in: the computer has nothing to do then but to
+/// send. One that was killed says nothing, and until the session is over the
+/// port is not the console's again.
+pub const COMING: Duration = Duration::from_secs(10);
 /// After that long an unanswered question counts as a "no".
 pub const QUESTION: Duration = Duration::from_secs(120);
 
@@ -288,14 +292,15 @@ pub struct Session<'m, F> {
     random: fn(&mut [u8]),
     /// The way to the card, if computers may put files there.
     pub files: Option<&'m incoming::Desk>,
-    /// [`PATIENCE`] and [`QUESTION`], unless a test has less time.
+    /// [`PATIENCE`], [`COMING`] and [`QUESTION`], unless a test has less time.
     pub patience: Duration,
+    pub coming: Duration,
     pub question: Duration,
 }
 
 impl<'m, F: NorFlash> Session<'m, F> {
     pub(crate) fn new(shared: &'m Shared<'m, F>, random: fn(&mut [u8])) -> Self {
-        Self { shared, random, files: None, patience: PATIENCE, question: QUESTION }
+        Self { shared, random, files: None, patience: PATIENCE, coming: COMING, question: QUESTION }
     }
 
     #[must_use]
@@ -681,6 +686,8 @@ impl<F: NorFlash> Host for Visit<'_, '_, F> {
     }
 
     async fn patience(&mut self) {
-        Timer::after(self.session.patience).await;
+        let s = self.session;
+        let comes = s.shared.desk(|d| d.coming.as_ref().is_some_and(|c| !c.out));
+        Timer::after(if comes { s.coming } else { s.patience }).await;
     }
 }

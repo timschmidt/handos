@@ -10,6 +10,13 @@ use std::time::{Duration, Instant};
 
 /// Until the device says anything at all.
 const FIRST: Duration = Duration::from_secs(20);
+/// Until a serial port is ours. A device can wait up to a minute for a program
+/// that was killed.
+const READY: Duration = Duration::from_secs(70);
+/// After that long without a word the person hears why.
+const QUIET: Duration = Duration::from_secs(3);
+const NO_ANSWER: &str = "No answer from the device yet. If a transfer broke off, it may still be waiting for that one: \
+                         up to a minute. Else look whether it is switched on.";
 /// Later it may be waiting for its owner.
 const LATER: Duration = Duration::from_secs(180);
 /// The device may be starting, or have missed it.
@@ -104,10 +111,19 @@ impl Port {
         // The speed means nothing over USB.
         std::thread::spawn(move || tell.send(serial2::SerialPort::open(path, 115_200)));
         let late = || io::Error::new(io::ErrorKind::TimedOut, "the port does not open; unplug the device once");
-        let port = told.recv_timeout(FIRST).map_err(|_| late())??;
+        let start = Instant::now();
+        let port = match told.recv_timeout(QUIET) {
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                eprintln!("{NO_ANSWER}");
+                told.recv_timeout(READY - QUIET)
+            }
+            r => r,
+        };
+        let port = port.map_err(|_| late())??;
+        let said = start.elapsed() >= QUIET;
         let mut random = [0; 4];
         getrandom::fill(&mut random).map_err(io::Error::other)?;
-        Port::call(port, Some(waiting), random, FIRST)
+        Port::call(port, Some(waiting), random, READY, (!said).then_some(|| eprintln!("{NO_ANSWER}")))
     }
 
     fn with(way: Way, waiting: Option<fn()>) -> Self {
@@ -115,9 +131,17 @@ impl Port {
     }
 
     /// Has the console hand over the port: `hand_sync::port`.
-    fn call(mut s: serial2::SerialPort, waiting: Option<fn()>, random: [u8; 4], most: Duration) -> io::Result<Self> {
+    /// `quiet` is called once if that takes long.
+    fn call(
+        mut s: serial2::SerialPort,
+        waiting: Option<fn()>,
+        random: [u8; 4],
+        most: Duration,
+        mut quiet: Option<fn()>,
+    ) -> io::Result<Self> {
         s.set_read_timeout(STEP)?;
-        s.set_write_timeout(FIRST)?;
+        // The device may take nothing for a while.
+        s.set_write_timeout(STEP)?;
         s.discard_input_buffer()?;
         let mut p = Port::with(Way::Serial(s), waiting);
         let ours = number(random);
@@ -125,9 +149,17 @@ impl Port {
         let mut ear = Ear::default();
         let mut b = [0; 256];
         while start.elapsed() < most {
+            if start.elapsed() >= QUIET
+                && let Some(tell) = quiet.take()
+            {
+                tell();
+            }
             if asked.is_none_or(|t| t.elapsed() >= AGAIN) {
-                p.send_all(&word(Word::Asks, &ours))?;
-                asked = Some(Instant::now());
+                match p.send_all(&word(Word::Asks, &ours)) {
+                    // Half a word means nothing, and the next one is whole.
+                    Err(e) if !is_slow(&e) => return Err(e),
+                    _ => asked = Some(Instant::now()),
+                }
             }
             let n = match p.receive(&mut b) {
                 Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
@@ -139,6 +171,9 @@ impl Port {
             // something.
             match b[..n].iter().filter_map(|b| ear.hear(*b)).find(|h| h.1 == ours) {
                 Some((Word::Ready, _)) => {
+                    if let Way::Serial(s) = &mut p.way {
+                        s.set_write_timeout(FIRST)?;
+                    }
                     p.number = Some((ours, Ear::default()));
                     return Ok(p);
                 }
@@ -156,7 +191,7 @@ impl Port {
 
     #[cfg(test)]
     pub fn of(s: serial2::SerialPort) -> io::Result<Self> {
-        Port::call(s, None, [1, 2, 3, 4], Duration::from_secs(3))
+        Port::call(s, None, [1, 2, 3, 4], Duration::from_secs(3), None)
     }
 
     /// The device's end, which says nothing by itself.
@@ -277,6 +312,7 @@ impl Write for Port {
 mod tests {
     use super::*;
     use hand_testkit::Scratch;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     #[test]
     fn the_only_device() {
@@ -330,6 +366,32 @@ mod tests {
             s.write_all(&all).unwrap();
         });
         assert_eq!(port.err().unwrap().kind(), io::ErrorKind::ConnectionRefused);
+    }
+
+    /// It takes nothing for a while and says nothing, as after a program that
+    /// was killed: the person hears of it, and it goes on by itself.
+    #[test]
+    fn a_device_that_still_waits() {
+        static TOLD: AtomicU32 = AtomicU32::new(0);
+        let (ours, theirs) = serial2::SerialPort::pair().unwrap();
+        let n = number([1, 2, 3, 4]);
+        let device = std::thread::spawn(move || {
+            std::thread::sleep(QUIET + Duration::from_secs(2));
+            let told = TOLD.load(Ordering::SeqCst);
+            // Whatever has gathered; then the next one is answered.
+            let (mut ear, mut b) = (Ear::default(), [0; 1]);
+            loop {
+                theirs.read_exact(&mut b).unwrap();
+                if ear.hear(b[0]) == Some((Word::Asks, n)) {
+                    break theirs.write_all(&word(Word::Ready, &n)).unwrap();
+                }
+            }
+            (told, theirs)
+        });
+        let tell = || _ = TOLD.fetch_add(1, Ordering::SeqCst);
+        let port = Port::call(ours, None, [1, 2, 3, 4], Duration::from_secs(60), Some(tell));
+        let (told, _theirs) = device.join().unwrap();
+        assert!(port.is_ok() && told == 1 && TOLD.load(Ordering::SeqCst) == 1);
     }
 
     /// It asks again, and gives up some time.

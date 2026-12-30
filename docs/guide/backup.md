@@ -57,9 +57,9 @@ Private notes come along only if you allow it, and they can then be read on the 
 - A file that is there already on the computer is replaced only with `--replace`.
 - The device's own folder, `/.handos`, cannot be read or written this way.
 
-If the device does not answer, unlock it and open **Settings**, **Computers**. A question that nobody answers within two minutes counts as a No.
+If the device does not answer, unlock it and open **Settings**, **Computers**. A question that nobody answers within two minutes counts as a No. After a transfer that broke off, the device can take up to a minute before it answers again; `handsync` waits for that and says so.
 
-Copying whole files has not been tried on the device yet, only in the simulator.
+`put` works on the device: 4 MB take some 20 seconds. `get` and `--replace` have only been tried in the simulator.
 
 ## Trash
 

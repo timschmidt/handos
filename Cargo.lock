@@ -1448,6 +1448,7 @@ dependencies = [
  "hand-ui",
  "hand-vault",
  "log",
+ "sha2",
  "zeroize",
 ]
 
