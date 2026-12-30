@@ -408,21 +408,27 @@ impl<'a> Png<'a> {
                     cur[i] = cur[i].wrapping_add(((a + b) / 2) as u8);
                 }
             }
+            // Without a line above, the byte to the left is always nearest.
+            4 if first => {
+                for i in bpp..n {
+                    cur[i] = cur[i].wrapping_add(cur[i - bpp]);
+                }
+            }
             4 => {
-                for i in 0..n {
-                    let a = if i >= bpp { i16::from(cur[i - bpp]) } else { 0 };
-                    let b = if first { 0 } else { i16::from(prev[i]) };
-                    let c = if i >= bpp && !first { i16::from(prev[i - bpp]) } else { 0 };
-                    let p = a + b - c;
-                    let (pa, pb, pc) = ((p - a).abs(), (p - b).abs(), (p - c).abs());
-                    let pr = if pa <= pb && pa <= pc {
+                for i in 0..bpp.min(n) {
+                    cur[i] = cur[i].wrapping_add(prev[i]);
+                }
+                for i in bpp..n {
+                    let [a, b, c] = [cur[i - bpp], prev[i], prev[i - bpp]].map(i32::from);
+                    let (pa, pb, pc) = ((b - c).abs(), (a - c).abs(), (a + b - 2 * c).abs());
+                    let near = if pa <= pb && pa <= pc {
                         a
                     } else if pb <= pc {
                         b
                     } else {
                         c
                     };
-                    cur[i] = cur[i].wrapping_add(pr as u8);
+                    cur[i] = cur[i].wrapping_add(near as u8);
                 }
             }
             _ => return Err(Error::Corrupt),
@@ -436,6 +442,16 @@ impl<'a> Png<'a> {
         let bg = self.opts.background;
         let line = &self.cur[1..];
         let d = u32::from(hdr.depth);
+        // The usual kinds, for which nothing has to be asked for each pixel.
+        if hdr.depth == 8 && self.key.is_none() && matches!(hdr.ct, 0 | 2) {
+            let out = &mut self.rgb[..w as usize];
+            if hdr.ct == 0 {
+                out.iter_mut().zip(line).for_each(|(to, g)| *to = [*g; 3]);
+            } else {
+                out.iter_mut().zip(line.as_chunks().0).for_each(|(to, c)| *to = *c);
+            }
+            return;
+        }
         let sample = |i: usize| -> u16 {
             match d {
                 16 => u16::from_be_bytes([line[2 * i], line[2 * i + 1]]),
