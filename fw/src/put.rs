@@ -6,25 +6,26 @@
 //! [`hand_system::put`] says what goes over the port, and `tools/bench.py put`
 //! is the other end.
 use crate::{card::Lent, memory};
-use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex as Cs, once_lock::OnceLock};
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex as Cs, signal::Signal};
 use hand_system::{incoming::Desk, put::Memory};
 
 #[cfg(not(feature = "release"))]
 pub use bench::ask;
 
-static DESK: OnceLock<&'static Desk> = OnceLock::new();
+/// Perhaps never: not every start has sessions.
+static DESK: Signal<Cs, &'static Desk> = Signal::new();
 
 /// For the session. Once, when there are services.
 pub fn desk() -> &'static Desk {
     let desk: &'static Desk = memory::place(Desk::new);
-    _ = DESK.init(desk);
+    DESK.signal(desk);
     desk
 }
 
 /// Nobody may drop this in the middle of a write: it is a task.
 pub async fn run() {
     let sessions = async {
-        let desk = *DESK.get().await;
+        let desk = DESK.wait().await;
         desk.keep(Lent::default, memory::place(Memory::new)).await
     };
     #[cfg(not(feature = "release"))]

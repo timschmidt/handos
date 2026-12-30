@@ -169,9 +169,10 @@ fn count(f: impl FnOnce(&mut Counts)) {
 /// The large things, 110 KB. Made on the large stack of the start, before
 /// anybody can want a sound.
 pub fn prepare() {
+    // Whoever waits for one of the others takes this too.
+    _ = LINE.init(memory::place(Line::new));
     VOICE.signal(memory::place(Voice::new));
     SUM.signal(memory::place(|| Sum::new(RATE)));
-    _ = LINE.init(memory::place(Line::new));
 }
 
 // ------------------------------------------------------------ the converter
@@ -372,8 +373,8 @@ async fn until_allowed() {
 /// On the thread of the hardware.
 #[embassy_executor::task]
 pub async fn run(mut p: Parts) {
-    let line = *LINE.get().await;
     let sum = SUM.wait().await;
+    let Some(line) = LINE.try_get().copied() else { return };
     let mut speaker = music::speaker();
     // In silence and without the amplifier's supply, only to know whether it
     // works. The interface shows no volume before.
@@ -561,7 +562,8 @@ pub fn start() {
 }
 
 async fn speak() {
-    let (line, voice) = (*LINE.get().await, VOICE.wait().await);
+    let voice = VOICE.wait().await;
+    let Some(line) = LINE.try_get().copied() else { return };
     voice.run(line, async || Timer::after_millis(20).await).await;
 }
 

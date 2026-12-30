@@ -269,7 +269,7 @@ async fn main(spawner: Spawner) {
     let (supply, pulse) = (hardware::low(p.GPIO39.into()), hardware::input(p.GPIO1.into(), Pull::None));
     spawner.spawn(memory::far(memory::far_away(live::gps(uart, supply, pulse))).unwrap());
 
-    if parts::has(parts::RUNE) {
+    if parts::has(parts::SERVICES) {
         spawner.spawn(memory::far(memory::far_away(apps::care())).unwrap());
     }
     stamp::start();

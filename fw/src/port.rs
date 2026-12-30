@@ -137,7 +137,7 @@ pub fn listen(shell: &Shell, open: bool) {
 /// The next computer is for the bench, not for the sync.
 #[cfg(not(feature = "release"))]
 pub async fn other(most: Duration) -> Option<hand_system::port::Line<'static>> {
-    PORT.get().await.other(most).await
+    PORT.try_get()?.other(most).await
 }
 
 /// Until the console has the port again.
@@ -211,7 +211,7 @@ pub async fn sessions(spawner: Spawner) {
 async fn serve(mut session: Session<'static, Place>) {
     _ = SHARED.init(session.shared());
     let memory = memory::place(|| Memory::NEW);
-    let port = *PORT.get().await;
+    let Some(port) = PORT.try_get().copied() else { return };
     loop {
         let line = port.computer(ui::is_moving).await;
         let end = in_pieces(session.serve(line, memory)).await;

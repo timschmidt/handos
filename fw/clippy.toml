@@ -1,0 +1,3 @@
+[[disallowed-methods]]
+path = "embassy_sync::once_lock::OnceLock::get"
+reason = "it asks without a pause until there is a value, and Rune, below everybody else, never gets the processor"

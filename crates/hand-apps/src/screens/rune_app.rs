@@ -371,17 +371,18 @@ impl Screen for IconEdit {
     }
 }
 
-const CLEAR: u16 = 1;
+/// Not a number that a screen with this in its menu uses for itself.
+const CLEAR: u16 = 900;
 
 /// Adds "Clear data" to the menu, if there is some.
-fn offer_clearing(cx: &Cx<'_>, m: &mut Menu, id: u32) {
+pub(super) fn offer_clearing(cx: &Cx<'_>, m: &mut Menu, id: u32) {
     if cx.sys.needs(id).saved > 0 {
         m.item(cx.s.clear_data, 'D', CLEAR);
     }
 }
 
 /// Asks before the data goes, and lets it go.
-fn clearing(cx: &mut Cx<'_>, m: Message, id: u32) {
+pub(super) fn clearing(cx: &mut Cx<'_>, m: Message, id: u32) {
     let s = cx.s;
     match m {
         Message::Command(CLEAR) => {

@@ -21,9 +21,10 @@ enum Done {
 static WANT: Signal<Cs, Want> = Signal::new();
 static DONE: Signal<Cs, Done> = Signal::new();
 
-/// On core 0, where Rune's thread is.
+/// On core 0, where Rune's thread is. Once there are services: also without
+/// Rune somebody has to say so.
 pub async fn care() {
-    let ring = *RING.get().await;
+    let Some(ring) = RING.try_get().copied() else { return };
     loop {
         DONE.signal(match WANT.wait().await {
             // The interface has made the link, and may have used it already.
@@ -48,6 +49,7 @@ fn why(s: rune::State) -> &'static str {
         rune::State::Missing => "Rune is not installed",
         rune::State::Damaged => "Rune is damaged. Install it again",
         rune::State::Unsigned => "Rune is not from the maker of this HandOS",
+        rune::State::LeftOut => "Rune was left out of this start",
         rune::State::Resting => "Rune is being updated. Try again soon",
         rune::State::Version => "Rune and HandOS are not of the same version",
         _ => "Rune does not fit into the memory",

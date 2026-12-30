@@ -4,6 +4,7 @@
 use super::Id;
 use super::launcher::LookUp;
 use super::rune::{follow, run};
+use super::rune_app::{clearing, offer_clearing};
 use crate::screen::{Cx, Message, Nav, Notice, Reply, Resume, Screen};
 use crate::services::{RunState, Standing};
 use crate::workshop::{Flaw, Keyed, Look, Workshop, draw_line, draw_zigzag};
@@ -975,12 +976,15 @@ impl Screen for Output {
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
         m.item(cx.s.run, 'R', 0).item(cx.s.console, 'K', 1).item(cx.s.clear, 'L', 2);
+        // Without what it has saved, `start` runs again.
+        offer_clearing(cx, m, self.id);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         if matches!(m, Message::Notice(Notice::Changed)) {
             self.hear(cx);
         }
+        clearing(cx, m, self.id);
         match m {
             Message::Command(0) => return self.start(cx),
             Message::Command(1) => (self.tab, self.list) = (CONSOLE, ListState::default()),

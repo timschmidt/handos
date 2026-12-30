@@ -157,6 +157,43 @@ fn a_start_without_end_can_be_stopped_in_the_editor() {
     until(&mut s, "the page", |s| s.stage.shell.screen() == Id::RuneApp);
 }
 
+/// `start` does not run while something is saved. Whoever has changed it finds
+/// the way out beside what the program printed.
+#[test]
+fn a_changed_start_runs_when_the_data_is_cleared() {
+    let Some(mut s) = sim() else { return };
+    let source = |n| {
+        format!(
+            "pub fn start() {{ #{{ n: {n} }} }}\npub fn view(s) {{\n    println!(\"n {{}}\", s.n);\n    ui::page(\"N\", [])\n}}\n"
+        )
+    };
+    let id = new(&mut s, "N", &source(1));
+    let run = |s: &mut Sim<Fake>, from: Id, n: &str| {
+        s.stage.open(from, id);
+        s.stage.keys(&[Key::Command('R')]);
+        until(s, "the page", |s| s.stage.shell.screen() == Id::RuneApp);
+        until(s, "what it prints", |s| s.stage.sys.report().unwrap().lines() > 0);
+        assert_eq!(&*s.stage.sys.report().unwrap().line(0).unwrap().text, n);
+        s.stage.keys(&[Key::Backspace]);
+        until(s, "the end", state(RunState::Ended));
+        s.wait(100);
+    };
+    run(&mut s, Id::Code, "n 1");
+    s.stage.open(Id::Code, id);
+    s.stage.sys.workshop(&mut |w| {
+        w.ed.clear();
+        w.ed.load(&source(2)).unwrap();
+    });
+    run(&mut s, Id::Code, "n 1");
+    s.stage.open(Id::Output, id);
+    // It asks first.
+    s.stage.keys(&[Key::Command('D')]);
+    assert!(s.stage.sys.needs(id).saved > 0);
+    s.stage.keys(&[Key::Right, Key::Enter]);
+    assert_eq!(s.stage.sys.needs(id).saved, 0);
+    run(&mut s, Id::Output, "n 2");
+}
+
 #[test]
 fn the_apps_of_the_repository_open() {
     let Some(mut s) = sim() else { return };

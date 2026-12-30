@@ -92,6 +92,8 @@ pub enum State {
     Resting,
     /// It wants more memory than there is.
     Size,
+    /// This start is one without Rune.
+    LeftOut,
     On,
 }
 
@@ -248,6 +250,9 @@ async fn check() -> Result<&'static File, State> {
 /// `new`, it has to hold a link that no Rune has used, and what lies in there
 /// already reaches this one.
 pub async fn start(ring: &'static [AtomicU32], new: bool) -> State {
+    if !parts::has(parts::RUNE) {
+        return State::LeftOut;
+    }
     end().await;
     if should_rest() {
         return State::Resting;
