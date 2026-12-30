@@ -251,7 +251,7 @@ impl Screen for TaskEdit {
         if bar.left(s.done) {
             return Nav::Back;
         }
-        if bar.left(Button::only(&icons::TRASH)) {
+        if bar.left(Button::only(&icons::TRASH, s.delete)) {
             self.ask_delete(cx);
         }
         if bar.pop(&categories::name(cx, Record::Task, t.category, s.none)) {

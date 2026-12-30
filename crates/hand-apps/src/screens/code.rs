@@ -14,7 +14,7 @@ use hand_ui::tokens::code as size;
 use hand_ui::tokens::layout::ROW_COMPACT;
 use hand_ui::{
     BAR_TOP, Button, CONTENT, CodeKey, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Mode, Rect, Row, Sign,
-    Signs, Str, TEXT_ROOM, Ui, draw_keycap, draw_row, icons, text,
+    Signs, Str, TEXT_ROOM, Told, Ui, draw_keycap, draw_row, icons, text,
 };
 
 /// Where the first letter of the text is.
@@ -241,6 +241,7 @@ impl Code {
             let line = Rect::new(r.x + 3, r.y + 3 + k * LINE, W - 6, LINE);
             let ink = if marked == Some(i) {
                 ui.c.fill(line, Ink::Black);
+                ui.c.tell(line, Told::Focus);
                 help = c.entry();
                 Ink::White
             } else {
@@ -251,7 +252,7 @@ impl Code {
             let name = c.name(&w.ed, table, &mut buf);
             let args = c.entry().and_then(|e| table.get(e)).map_or("", |e| e.args);
             let end = ui.c.text(r.x + 8, line.y + 3, name, &TERM6, ink);
-            ui.c.text(r.x + 9, line.y + 3, name, &TERM6, ink);
+            ui.c.quiet_text(r.x + 9, line.y + 3, name, &TERM6, ink);
             ui.c.text_fit(end + 1, line.y + 3, r.x + W - 6 - end, args, &TERM6, ink);
         }
         let y = r.y + shown * LINE + 4;
@@ -292,6 +293,7 @@ impl Code {
             self.point(ui, w, Rect::new(0, 14, 320, 226), WIDE_AT, WIDE);
             if ui.drawing() {
                 w.draw(&mut ui.c, WIDE_AT, WIDE);
+                w.tell(&mut ui.c, Rect::new(0, 14, 320, 226));
                 ui.c.fill(Rect::new(0, 0, 320, 14), Ink::Black);
                 let end = ui.c.text(4, 3, &name, &SMALL_BOLD, Ink::White);
                 let (line, col) = w.place();
@@ -307,7 +309,8 @@ impl Code {
                     let line = w.ed.text().line_of(b.start);
                     if w.ed.text().start(line) == b.start {
                         let n: Str<8> = text!("{}", line + 1);
-                        ui.c.text_right(15, WIDE_AT.1 + row as i32 * 10, &n, &TERM5, Ink::Black);
+                        let x = 15 - TERM5.width(&n);
+                        ui.c.quiet_text(x, WIDE_AT.1 + row as i32 * 10, &n, &TERM5, Ink::Black);
                     }
                 }
                 ui.c.dots_down(17, 15, 225, Ink::Black);
@@ -331,7 +334,7 @@ impl Code {
         let next = bar.left(Button::new(s.next).enter());
         let replace = bar.left(s.replace);
         let all = bar.left(s.all);
-        let close = bar.right(Button::only(&icons::CLOSE)) || ui.key(Key::Menu);
+        let close = bar.right(Button::only(&icons::CLOSE, s.close)) || ui.key(Key::Menu);
         if next || replace || all {
             let (what, new) = (f.what, f.with);
             let found = with(cx, |w| {
@@ -407,7 +410,7 @@ impl Screen for Code {
         if self.finder.is_some() {
             self.find_bar(ui, cx);
         } else {
-            match ui.code_strip(&icons::PLAY) {
+            match ui.code_strip(&icons::PLAY, s.run) {
                 Some(CodeKey::Last) => nav = self.start(cx),
                 Some(CodeKey::Pair(k) | CodeKey::Close(k)) => {
                     self.signs = None;
@@ -444,8 +447,9 @@ impl Screen for Code {
             }
             if ui.drawing() {
                 let caret = w.draw(&mut ui.c, AT, NORMAL);
+                w.tell(&mut ui.c, Rect::new(0, CONTENT.y, CONTENT.w, bottom - CONTENT.y));
                 if let Some((i, f)) = &flaw {
-                    draw_flaw(ui, bottom, f, *i, w.flaws().len(), [s.line, s.of]);
+                    draw_flaw(ui, bottom, f, *i, w.flaws().len(), [s.line, s.of, s.next_error]);
                 } else if !finding {
                     ui.c.fill(Rect::new(0, bottom, CONTENT.w, 20), Ink::White);
                     ui.c.hline(0, bottom, CONTENT.w);
@@ -573,14 +577,14 @@ fn plain(s: &str) -> Str<96> {
     out
 }
 
-fn draw_flaw(ui: &mut Ui<'_>, y: i32, f: &Flaw, i: usize, all: usize, [line, of]: [&str; 2]) {
+fn draw_flaw(ui: &mut Ui<'_>, y: i32, f: &Flaw, i: usize, all: usize, [line, of, next]: [&str; 3]) {
     ui.c.fill(Rect::new(0, y, CONTENT.w, 36), Ink::White);
     ui.c.fill(Rect::new(0, y, CONTENT.w, 2), Ink::Black);
     ui.c.image(6, y + 11, &icons::ALERT, Ink::Black);
     let head: Str<32> = text!("{line} {}, {} {of} {all}", f.line + 1, i + 1);
     ui.c.text(28, y + 8, &head, &SMALL_BOLD, Ink::Black);
     ui.c.text_fit(28, y + 21, 166, &plain(&f.text), &UI, Ink::Black);
-    ui.button(Rect::new(200, y + 6, 37, 26), Button::only(&icons::DOWN));
+    ui.button(Rect::new(200, y + 6, 37, 26), Button::only(&icons::DOWN, next));
 }
 
 /// Functions and other names of the program that is open.
@@ -827,7 +831,7 @@ impl Output {
         let s = cx.s;
         ui.set_mode(Mode::Code);
         let mut enter = false;
-        match ui.code_strip(&icons::PLAY) {
+        match ui.code_strip(&icons::PLAY, s.run) {
             Some(CodeKey::Last) => enter = true,
             Some(CodeKey::Pair(k)) => {
                 self.edit.insert(&mut self.line, k);

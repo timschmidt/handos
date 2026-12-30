@@ -21,6 +21,10 @@ pub trait Surface {
     fn read(&self, x: i32, y: i32) -> u32;
     /// What the pixels mean. Only a screen reader listens.
     fn tell(&mut self, _: Told<'_>) {}
+    /// Somebody listens: what takes time to say is worth it.
+    fn is_heard(&self) -> bool {
+        false
+    }
 }
 
 /// What was drawn, in words. Places are those of the screen as the owner holds
@@ -29,6 +33,10 @@ pub trait Surface {
 pub enum Told<'a> {
     /// A text, or the rest of the paragraph that was told before.
     Text { at: Rect, text: &'a str, goes_on: bool },
+    /// A line of a program or of a terminal. It keeps its number when others
+    /// push it elsewhere. `here`: the caret is in it. One line alone is all
+    /// that is told of its text; with several, new ones are news.
+    Line { at: Rect, text: &'a str, number: u64, here: bool },
     /// A password, a code, a key: that it is there may be said, but not what it
     /// is, unless the owner [asks](Told::Speak) for it. `apart`: the focus
     /// cannot go there.
@@ -213,6 +221,10 @@ impl Surface for Sideways<'_> {
 
     fn tell(&mut self, what: Told<'_>) {
         self.under.tell(what);
+    }
+
+    fn is_heard(&self) -> bool {
+        self.under.is_heard()
     }
 }
 

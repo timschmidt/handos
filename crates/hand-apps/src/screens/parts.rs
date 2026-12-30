@@ -39,9 +39,10 @@ impl Finder {
         }
         let mut close = false;
         let mut bar = ui.bar();
-        close |= bar.right(Button::only(&icons::CLOSE));
+        let shut = Button::only(&icons::CLOSE, s.close);
+        close |= bar.right(shut);
         let next = bar.right(Button::new(s.next).enter());
-        let w = 224 - 5 - Button::only(&icons::CLOSE).bar_width() - 5 - Button::new(s.next).bar_width();
+        let w = 224 - 5 - shut.bar_width() - 5 - Button::new(s.next).bar_width();
         ui.autofocus().field(Rect::new(8, BAR_TOP + 5, w, 26), &mut self.edit, &mut self.what, s.find_what);
         // Backspace in the empty line leaves it.
         close |= (self.what.is_empty() && ui.key(Key::Backspace)) || ui.key(Key::Leave);

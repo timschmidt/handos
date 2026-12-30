@@ -86,7 +86,7 @@ fn buttons() {
         ui.button(Rect::new(384, Y, 70, 26), Button::new("Icon").icon(&icons::ADD));
     });
     check("only an icon", Rect::new(464, Y - 4, 40, 34), |ui| {
-        ui.button(Rect::new(468, Y, 32, 26), Button::only(&icons::FIND));
+        ui.button(Rect::new(468, Y, 32, 26), Button::only(&icons::FIND, "Find"));
     });
 }
 

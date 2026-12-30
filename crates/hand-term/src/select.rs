@@ -127,6 +127,11 @@ impl Terminal<'_> {
         self.first_row() + (self.s.history.rows() + self.s.rows) as u64 - 1
     }
 
+    /// The number of row `y` of the view. It keeps that when it scrolls away.
+    pub fn row_number(&self, y: usize) -> u64 {
+        self.point(y, 0).row
+    }
+
     fn point(&self, y: usize, col: usize) -> Point {
         let row = self.s.history.rows() + y.min(self.s.rows - 1) - self.s.back;
         Point { row: self.first_row() + row as u64, col: col.min(self.s.cols - 1) }

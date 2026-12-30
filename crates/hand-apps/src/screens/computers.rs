@@ -158,7 +158,7 @@ impl Screen for Computers {
         if bar.left(pair) {
             return Nav::Go(Id::Pair, 0);
         }
-        if count > 0 && bar.left(Button::only(&icons::TRASH)) || matches!(open, Some(ListEvent::Open(_))) {
+        if count > 0 && bar.left(Button::only(&icons::TRASH, cx.s.delete)) || matches!(open, Some(ListEvent::Open(_))) {
             self.ask(cx);
         }
         Nav::Stay

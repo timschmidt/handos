@@ -98,14 +98,15 @@ impl Screen for Music {
             let to = i64::from(t.length) * i64::from((p.x - 8).clamp(0, 224)) / 224;
             cx.sys.player_key(PlayerKey::Seek(to as u32));
         }
-        let play = if t.paused { &icons::PLAY } else { &icons::PAUSE };
+        let play = if t.paused { (&icons::PLAY, cx.s.play) } else { (&icons::PAUSE, cx.s.pause) };
         let keys = [PlayerKey::Previous, PlayerKey::Toggle, PlayerKey::Next];
-        for (i, (k, im)) in keys.into_iter().zip([&icons::PREV, play, &icons::NEXT]).enumerate() {
+        let looks = [(&icons::PREV, cx.s.previous), play, (&icons::NEXT, cx.s.next)];
+        for (i, (k, (im, name))) in keys.into_iter().zip(looks).enumerate() {
             let r = Rect::new(38 + i as i32 * 56, 250, 52, 30);
             if i == 1 {
                 ui.autofocus();
             }
-            if ui.button(r, Button::only(im).on(i == 1)) || (i == 1 && ui.key(Key::Char(' '))) {
+            if ui.button(r, Button::only(im, name).on(i == 1)) || (i == 1 && ui.key(Key::Char(' '))) {
                 cx.sys.player_key(k);
             }
         }
@@ -116,7 +117,7 @@ impl Screen for Music {
         if bar.left(s.queue) {
             return Nav::Go(Id::Queue, 0);
         }
-        if bar.right(Button::only(&icons::REPEAT).on(t.again != Again::Off)) {
+        if bar.right(Button::only(&icons::REPEAT, cx.s.songs_again[t.again as usize]).on(t.again != Again::Off)) {
             repeat(cx);
         }
         Nav::Stay
@@ -382,7 +383,8 @@ impl Screen for Queue {
         if bar.left(s.library) {
             return Nav::Replace(Id::Library, 0);
         }
-        if bar.right(Button::only(&icons::REPEAT).on(track.again != Again::Off)) {
+        if bar.right(Button::only(&icons::REPEAT, cx.s.songs_again[track.again as usize]).on(track.again != Again::Off))
+        {
             repeat(cx);
         }
         Nav::Stay

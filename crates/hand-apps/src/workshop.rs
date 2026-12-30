@@ -24,6 +24,8 @@ pub const ENTRIES: usize = 640;
 /// reference at the start, and for one that an update brings. After more than
 /// one, the hints of the editor are not as short.
 pub const WORDS: usize = 12 * 1024;
+/// Bytes of a line that a screen reader says.
+const LINE_SAID: usize = 320;
 /// Bytes of text that are gone over at once while nobody waits.
 const BUDGET: usize = 4096;
 
@@ -556,9 +558,9 @@ impl<'m> Workshop<'m> {
                     let mut utf8 = [0; 4];
                     let s: &str = ch.encode_utf8(&mut utf8);
                     let s = if look.font.has(ch) { s } else { "□" };
-                    c.text(at, top, s, look.font, Ink::Black);
+                    c.quiet_text(at, top, s, look.font, Ink::Black);
                     if style.has(Style::BOLD) && bold {
-                        c.text(at + 1, top, s, look.font, Ink::Black);
+                        c.quiet_text(at + 1, top, s, look.font, Ink::Black);
                     }
                 }
                 if style.has(Style::UNDERLINE) {
@@ -579,6 +581,18 @@ impl<'m> Workshop<'m> {
             c.fill(Rect::new(caret.0, caret.1 - 1, 2, look.lead + i32::from(look.lead == size::LINE)), Ink::Black);
         }
         caret
+    }
+
+    /// Tells a screen reader the line of the caret, whole, however many rows it
+    /// has. `r`: where the text is.
+    pub fn tell(&self, c: &mut Canvas<'_>, r: Rect) {
+        if !c.is_heard() {
+            return;
+        }
+        let (text, line) = (self.ed.text(), self.ed.place().0);
+        let mut s: Str<LINE_SAID> = Str::new();
+        text.parts(text.start(line)..text.end(line)).into_iter().for_each(|p| s.push_str(p));
+        c.tell_line(r, &s, line as u64, true);
     }
 
     /// Line and column of the caret as the editor shows them, from 1.
@@ -610,7 +624,7 @@ impl<'m> Workshop<'m> {
         for (i, a) in e.args.trim_matches(['(', ')']).split(", ").enumerate() {
             let n = a.chars().count() as i32;
             if i == k.arg {
-                c.text(x + at * w + 1, y, a, font, Ink::Black);
+                c.quiet_text(x + at * w + 1, y, a, font, Ink::Black);
                 c.fill(Rect::new(x + at * w, y + 13, n * w, 1), Ink::Black);
             }
             at += n + 2;
@@ -665,7 +679,7 @@ pub fn draw_line(c: &mut Canvas<'_>, x: i32, y: i32, s: &str, font: &Font, ink: 
             let n = rest.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(rest.len());
             let word = rest.get(..n).unwrap_or("");
             if KEYWORDS.binary_search(&word).is_ok() && !s.get(..at).unwrap_or("").ends_with('.') {
-                c.text(x + column * w + 1, y, word, font, ink);
+                c.quiet_text(x + column * w + 1, y, word, font, ink);
             }
             column += word.chars().count() as i32;
             at += n;

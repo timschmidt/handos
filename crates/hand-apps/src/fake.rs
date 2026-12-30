@@ -671,9 +671,12 @@ impl Console for Fake {
             return draw_htop(c, y + 2);
         }
         for (i, line) in CONSOLE.iter().enumerate() {
-            let end = c.text(0, y + 12 * i as i32, line, &TERM6, Ink::Black);
-            if i + 1 == CONSOLE.len() {
-                let end = c.text(end, y + 12 * i as i32, &self.typed, &TERM6, Ink::Black);
+            let end = c.quiet_text(0, y + 12 * i as i32, line, &TERM6, Ink::Black);
+            let last = i + 1 == CONSOLE.len();
+            let text: Str<160> = hand_ui::text!("{line}{}", if last { self.typed.as_str() } else { "" });
+            c.tell_line(Rect::new(0, y + 12 * i as i32, 240, 12), &text, i as u64, last);
+            if last {
+                let end = c.quiet_text(end, y + 12 * i as i32, &self.typed, &TERM6, Ink::Black);
                 c.fill(Rect::new(end, y + 12 * i as i32, 6, 12), Ink::Black);
             }
         }

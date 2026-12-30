@@ -16,6 +16,9 @@
 //!   deleted;
 //! * news at the edge: once, before all else.
 //!
+//! Of a program it says the line of the caret, and of a terminal what is new:
+//! line by line, or if much comes at once, how much and the last line.
+//!
 //! What changes by itself elsewhere stays unsaid. So does whatever is drawn
 //! with [`quiet_text`](hand_ui::Canvas::quiet_text), such as the clock.
 //!
@@ -36,6 +39,8 @@ const PIECES: usize = 112;
 const LAYERS: usize = 5;
 /// Pieces no further apart in height stand in one line.
 const LEVEL: i32 = 5;
+/// So many new lines of a terminal are said one by one.
+const FEW: usize = 4;
 /// So long nothing new may be drawn.
 const CALM_MS: u64 = 150;
 /// But this is the longest: a caret may blink, a clock may run.
@@ -56,6 +61,13 @@ enum What {
     },
     Switch(bool),
     Level(u8),
+    /// The last bits of its number are enough to tell what is newer.
+    Line {
+        from: u16,
+        to: u16,
+        number: u16,
+        here: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -168,11 +180,19 @@ impl Scene {
                 }
             }
             Told::Text { .. } => {}
+            // Half a line would look like another one.
+            Told::Line { text, .. } if self.len + text.len() > TEXT => {}
+            Told::Line { at, text, number, here } => {
+                let (from, to) = self.keep(text);
+                self.add(at, What::Line { from, to, number: number as u16, here });
+            }
         }
     }
 
     fn text(&self, p: &Piece) -> &str {
-        let (What::Text { from, to, .. } | What::Hidden { from, to, .. }) = p.what else { return "" };
+        let (What::Text { from, to, .. } | What::Hidden { from, to, .. } | What::Line { from, to, .. }) = p.what else {
+            return "";
+        };
         self.text.get(from.into()..to.into()).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("")
     }
 
@@ -183,6 +203,15 @@ impl Scene {
     /// The layer that keys act on.
     fn top(&self) -> Option<(u8, &Layer)> {
         self.layers[..self.depth].iter().enumerate().rev().find(|l| l.1.opened.is_some()).map(|(i, l)| (i as u8, l))
+    }
+
+    /// The lines of a program or a terminal: number, text, and whether the caret
+    /// is there.
+    fn lines(&self, layer: u8) -> impl Iterator<Item = (u16, &str, bool)> {
+        self.all().iter().filter(move |p| p.layer == layer).filter_map(|p| match p.what {
+            What::Line { number, here, .. } => Some((number, self.text(p), here)),
+            _ => None,
+        })
     }
 
     /// The text in the title bar, if this layer has one.
@@ -275,6 +304,7 @@ impl Words {
             // Six words of a phrase are one secret.
             What::Hidden { .. } if self.str().ends_with(words.hidden) => {}
             What::Hidden { .. } => self.add(words.hidden, false),
+            What::Line { .. } => self.line(scene.text(p)),
             What::Switch(on) => self.add(if on { words.on } else { words.off }, false),
             What::Level(percent) => {
                 let mut s = hand_ui::Str::<8>::new();
@@ -284,12 +314,19 @@ impl Words {
         }
     }
 
+    fn line(&mut self, text: &str) {
+        if !text.trim().is_empty() {
+            self.add(text.trim(), false);
+        }
+    }
+
     /// On request: letter by letter if somebody wants that, or nobody could
     /// understand it otherwise.
     fn slowly(&mut self, scene: &Scene, p: &Piece, letters: bool, words: &Strings) {
         let text = scene.text(p);
         let spells = match p.what {
-            What::Text { .. } => letters,
+            What::Line { .. } if text.trim().is_empty() => return self.add(words.empty_line, false),
+            What::Text { .. } | What::Line { .. } => letters,
             What::Hidden { .. } if text.is_empty() => return self.piece(scene, p, words),
             What::Hidden { .. } => letters || !is_word(text),
             _ => return self.piece(scene, p, words),
@@ -315,16 +352,26 @@ impl Words {
     }
 }
 
+/// `a` came after `b`. The numbers begin anew after the highest.
+fn is_after(a: u16, b: u16) -> bool {
+    a.wrapping_sub(b).cast_signed() > 0
+}
+
 /// The part of `new` that `old` had not, or if there is none, what is gone.
 fn difference<'a>(old: &'a str, new: &'a str) -> &'a str {
+    let (old, new) = parts_that_differ(old, new);
+    if new.is_empty() { old } else { new }
+}
+
+/// What is gone, and what stands in its place.
+fn parts_that_differ<'a>(old: &'a str, new: &'a str) -> (&'a str, &'a str) {
     let same = |a: &mut dyn Iterator<Item = (char, char)>| -> usize {
         a.take_while(|(x, y)| x == y).map(|(x, _)| x.len_utf8()).sum()
     };
     let start = same(&mut old.chars().zip(new.chars()));
     let (old, new) = (&old[start..], &new[start..]);
     let end = same(&mut old.chars().rev().zip(new.chars().rev()));
-    let (old, new) = (&old[..old.len() - end], &new[..new.len() - end]);
-    if new.is_empty() { old } else { new }
+    (&old[..old.len() - end], &new[..new.len() - end])
 }
 
 /// See the [module's](self) description. 13 KB.
@@ -361,6 +408,9 @@ impl Surface for Heard<'_> {
     }
     fn tell(&mut self, what: Told<'_>) {
         self.scene.hear(what);
+    }
+    fn is_heard(&self) -> bool {
+        true
     }
 }
 
@@ -415,7 +465,11 @@ impl Narrator {
         self.news(words);
         match self.now.asked.take() {
             Some((letters, _)) => self.again(letters, words),
-            None => self.screen(words),
+            None => {
+                if self.screen(words) {
+                    self.lines(words);
+                }
+            }
         }
         self.now.clear_hidden();
         core::mem::swap(&mut self.now, &mut self.said);
@@ -453,7 +507,9 @@ impl Narrator {
             };
             new.read(&mut others, |_, p| is_apart(p) || is_name(p))
         } else if focused.is_empty() {
-            new.read(&mut others, |_, p| p.layer == layer)
+            let is_here = |p: &Piece| p.layer == layer && matches!(p.what, What::Line { here: true, .. });
+            let has_caret = new.all().iter().any(is_here);
+            new.read(&mut others, |_, p| if has_caret { is_here(p) } else { p.layer == layer })
         } else {
             focused
         };
@@ -464,9 +520,58 @@ impl Narrator {
         }
     }
 
-    fn screen(&mut self, words: &Strings) {
+    /// The lines of the same screen as before.
+    fn lines(&mut self, words: &Strings) {
         let (new, old) = (&self.now, &self.said);
-        let Some((layer, top)) = new.top() else { return };
+        let (Some((layer, _)), Some((was, _))) = (new.top(), old.top()) else { return };
+        let [alone, was_alone] = [new.lines(layer).count(), old.lines(was).count()].map(|n| n == 1);
+        // Another program, or back from what has gone by: nothing to compare.
+        let known = alone == was_alone && old.lines(was).next().is_some();
+        let newest = old.lines(was).filter(|l| !l.1.trim().is_empty()).map(|l| l.0);
+        let newest = newest.reduce(|a, b| if is_after(a, b) { a } else { b });
+        // With several, the cursor often waits in an empty one.
+        let counts = |l: &(u16, &str, bool)| alone || !l.1.trim().is_empty();
+        let is_new = |l: &(u16, &str, bool)| {
+            let before = old.lines(was).find(|o| known && o.0 == l.0);
+            match before {
+                Some(o) => o.1.trim_end() != l.1.trim_end() || l.2 && !o.2,
+                None => l.2 || known && newest.is_none_or(|n| is_after(l.0, n)),
+            }
+        };
+        let changed = || new.lines(layer).filter(|l| counts(l) && is_new(l));
+        let count = changed().count();
+        // They were told from the last one up, but for the one with the caret.
+        let next = |after: Option<u16>| {
+            let rest = changed().filter(|l| after.is_none_or(|a| is_after(l.0, a)));
+            rest.reduce(|a, b| if is_after(a.0, b.0) { b } else { a })
+        };
+        if count > FEW {
+            let last = changed().reduce(|a, b| if is_after(a.0, b.0) { a } else { b });
+            let Some(last) = last else { return };
+            // Some have gone by unseen.
+            let passed = newest.map_or(0, |n| usize::from(last.0.wrapping_sub(n)));
+            let passed = if newest.is_some_and(|n| is_after(last.0, n)) { passed.max(count) } else { count };
+            self.words.add(&hand_ui::text!("{passed} {}", words.lines[1]) as &hand_ui::Str<24>, false);
+            return self.words.line(last.1);
+        }
+        let mut line = next(None);
+        while let Some(l) = line {
+            let before = old.lines(was).find(|o| known && o.0 == l.0).map_or("", |o| o.1);
+            let (gone, came) = parts_that_differ(before, l.1);
+            match () {
+                () if l.1.trim().is_empty() && before.trim().is_empty() => self.words.add(words.empty_line, false),
+                // Typed or deleted; else it is another line, or the caret came.
+                () if came.is_empty() != gone.is_empty() => self.words.line(if came.is_empty() { gone } else { came }),
+                () => self.words.line(l.1),
+            }
+            line = next(Some(l.0));
+        }
+    }
+
+    /// True if it is the same one as before.
+    fn screen(&mut self, words: &Strings) -> bool {
+        let (new, old) = (&self.now, &self.said);
+        let Some((layer, top)) = new.top() else { return false };
         let was = old.top();
         let title = new.title(layer);
         let same_title = was.is_some_and(|(l, _)| match (title, old.title(l)) {
@@ -475,7 +580,11 @@ impl Narrator {
         });
         // A note has its first line for a title.
         let types = top.typing && was.is_some_and(|(_, w)| w.typing && w.opened == top.opened);
-        let same_title = same_title || types;
+        // A terminal names what runs in it.
+        let has_lines = was.is_some_and(|(l, w)| {
+            w.opened == top.opened && (new.lines(layer).next().is_some() || old.lines(l).next().is_some())
+        });
+        let same_title = same_title || types || has_lines;
         let since = |l: &Layer| l.opened.unwrap_or(0);
         let mut places = [0; PIECES];
         let focused = top.focus.map_or(&[][..], |at| new.focused(layer, at, &mut places));
@@ -492,11 +601,14 @@ impl Narrator {
                 p.layer == layer && Some(i) != title && !focused.iter().any(|f| usize::from(*f) == i)
             };
             new.read(&mut rest, is_rest).iter().for_each(|i| say(usize::from(*i)));
-            return;
+            return false;
         }
         if is_old {
             let title = title.filter(|_| focused.is_empty());
-            return focused.iter().map(|i| usize::from(*i)).chain(title).for_each(say);
+            let is_here = |p: &Piece| p.layer == layer && matches!(p.what, What::Line { here: true, .. });
+            let here = new.all().iter().position(is_here).filter(|_| focused.is_empty());
+            focused.iter().map(|i| usize::from(*i)).chain(title).chain(here).for_each(say);
+            return false;
         }
         // The same screen as before.
         let mut before = [0; PIECES];
@@ -524,5 +636,6 @@ impl Narrator {
         } else if !stayed || focused.len() != before.len() || (0..focused.len()).any(|k| !same(k)) {
             focused.iter().for_each(|i| say((*i).into()));
         }
+        true
     }
 }

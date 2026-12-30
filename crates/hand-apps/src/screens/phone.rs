@@ -39,7 +39,7 @@ impl Phone {
         if cx.planned() {
             _ = bar.left(s.sms);
         }
-        let erase = bar.right(Button::only(&icons::ERASE));
+        let erase = bar.right(Button::only(&icons::ERASE, cx.s.erase));
         if (erase || (!self.number.is_empty() && ui.press().is_some_and(|p| p.key == Key::Backspace)))
             && !self.number.is_empty()
         {

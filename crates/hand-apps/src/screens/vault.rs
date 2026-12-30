@@ -429,7 +429,7 @@ impl Screen for SecretEdit {
             match p {
                 Piece::Password => {
                     ui.secret_field(Rect::new(74, y, 126, 26), e, buf, "");
-                    if ui.button(Rect::new(206, y, 26, 26), Button::only(&icons::REPEAT)) {
+                    if ui.button(Rect::new(206, y, 26, 26), Button::only(&icons::REPEAT, s.new_password)) {
                         nav = Nav::Go(Id::Generate, 0);
                     }
                 }
@@ -523,7 +523,7 @@ impl Screen for Generate {
         let mut r = self.recipe.unwrap_or(USUAL);
         let bits = cx.sys.strength(&r);
         let d = Dialog { head: s.new_password, room: 186, ..Dialog::default() };
-        let buttons = [Button::new(s.cancel), Button::only(&icons::REPEAT), Button::new(s.use_it).enter()];
+        let buttons = [Button::new(s.cancel), Button::only(&icons::REPEAT, s.another), Button::new(s.use_it).enter()];
         let made = self.made;
         let used = ui.dialog(&d, &buttons, |ui, at| {
             let (x, w) = (at.x + 12, at.w - 24);

@@ -111,7 +111,7 @@ impl Screen for Categories {
         if bar.left(s.new) {
             nav = self.add(cx);
         }
-        if count > 0 && bar.left(Button::only(&icons::MENU)) {
+        if count > 0 && bar.left(Button::only(&icons::MENU, s.menu_word)) {
             ui.request(Request::Menu);
         }
         nav

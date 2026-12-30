@@ -263,7 +263,7 @@ impl Screen for NoteEdit {
         if bar.left(cx.s.done) {
             return Nav::Back;
         }
-        let find = bar.left(Button::only(&icons::FIND));
+        let find = bar.left(Button::only(&icons::FIND, cx.s.find));
         if bar.pop(&categories::name(cx, Record::Note, category, cx.s.none)) {
             categories::choose(cx, Record::Note, CATEGORY, cx.s.none, category);
         }

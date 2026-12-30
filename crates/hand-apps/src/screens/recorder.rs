@@ -84,7 +84,8 @@ fn running(ui: &mut Ui<'_>, cx: &mut Cx<'_>, r: &Recording) {
     if bar.left(Button::new(s.stop).icon(&icons::STOP).on(true)) {
         cx.sys.stop_recording();
     }
-    if bar.left(Button::only(if r.paused { &icons::RECORD } else { &icons::PAUSE })) {
+    let (icon, name) = if r.paused { (&icons::RECORD, s.go_on) } else { (&icons::PAUSE, s.pause) };
+    if bar.left(Button::only(icon, name)) {
         cx.sys.pause_recording(!r.paused);
     }
     if bar.right(Button::new(s.mark).icon(&icons::STAR)) || mark {
@@ -124,7 +125,8 @@ impl Screen for Recorder {
         if bar.left(Button::new(s.record).icon(&icons::RECORD)) {
             record(cx);
         }
-        let play = (bar.left(Button::only(&icons::PLAY)) && count > 0) || matches!(event, Some(ListEvent::Open(_)));
+        let play =
+            (bar.left(Button::only(&icons::PLAY, s.play)) && count > 0) || matches!(event, Some(ListEvent::Open(_)));
         if cx.planned() {
             _ = bar.right(Button::new(s.send).icon(&icons::SHARE));
         }

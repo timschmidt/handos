@@ -443,8 +443,8 @@ impl Screen for RefPage {
         let mut bar = ui.bar();
         let attempt = bar.left(Button::new(s.attempt).enter());
         let copy = bar.left(s.copy);
-        let forward = bar.right(Button::only(&icons::FORWARD));
-        let back = bar.right(Button::only(&icons::BACK));
+        let forward = bar.right(Button::only(&icons::FORWARD, s.next));
+        let back = bar.right(Button::only(&icons::BACK, s.previous));
         if attempt || copy {
             return self.take(cx, name, attempt);
         }

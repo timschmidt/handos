@@ -14,7 +14,7 @@ use hand_apps::services::{Console, Host, HostForm, HostState, Link};
 use hand_term::{
     Cell, CursorLook, F4X8, F6X12, Key as TermKey, Look, Marked, Memory, Mods, Rows, Surface, Terminal, Unit, cells_for,
 };
-use hand_ui::{Canvas, Key, Str, text};
+use hand_ui::{Canvas, Key, Rect, Str, Told, text};
 use zeroize::{Zeroize, Zeroizing};
 
 /// Upright, 6 by 12 pixels each.
@@ -237,6 +237,30 @@ impl<'m> Remote<'m> {
         s
     }
 
+    /// What the rows say, for a screen reader. In a program that fills the
+    /// screen only the line of the cursor is news, and in what has gone by
+    /// nothing is.
+    fn tell_rows(&self, c: &mut Canvas<'_>, y: i32) {
+        let ((columns, rows), look) = (self.console_size(), self.look(y));
+        let here = self.term.cursor().map(|k| k.row);
+        let news = !self.term.on_alternate() && self.term.view().0 == 0;
+        // If there is too much for it, it misses the oldest.
+        for row in here.into_iter().chain((0..rows).rev().filter(|r| Some(*r) != here)) {
+            let text = self.row_text(row);
+            let (w, h) = (look.face.width as i32, look.face.height as i32);
+            let at = Rect::new(0, y + row as i32 * h, columns as i32 * w, h);
+            if news || Some(row) == here {
+                c.tell_line(at, text.trim_end(), self.term.row_number(row), Some(row) == here);
+            } else {
+                c.tell(at, |at| Told::Text { at, text: text.trim_end(), goes_on: false });
+            }
+        }
+    }
+
+    fn look(&self, y: i32) -> Look {
+        Look::new(if self.wide { &F4X8 } else { &F6X12 }, 0, y)
+    }
+
     /// Goes to `self.host`.
     fn start(&mut self) {
         self.sent(usize::MAX);
@@ -407,9 +431,12 @@ impl Console for Remote<'_> {
         if self.wide { WIDE } else { UPRIGHT }
     }
     fn draw_console(&self, c: &mut Canvas<'_>, y: i32) {
-        let mut look = Look::new(if self.wide { &F4X8 } else { &F6X12 }, 0, y);
+        let mut look = self.look(y);
         look.cursor = if self.link == Link::Open { CursorLook::Active } else { CursorLook::Off };
         self.term.draw(Rows::ALL, &look, &mut Ink(c));
+        if c.is_heard() {
+            self.tell_rows(c, y);
+        }
     }
     fn type_key(&mut self, k: Key) {
         self.term.view_end();

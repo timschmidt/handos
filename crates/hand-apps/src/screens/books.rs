@@ -299,7 +299,7 @@ impl Screen for Contents {
         }
         let mut bar = ui.bar();
         let go = bar.left(s.open) || matches!(event, Some(ListEvent::Open(_)));
-        if marks && bar.left(Button::only(&icons::TRASH)) {
+        if marks && bar.left(Button::only(&icons::TRASH, cx.s.delete)) {
             self.delete(cx);
         }
         let tabs = [s.contents, s.bookmarks];

@@ -32,6 +32,8 @@ pub enum CodeKey {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Button<'b> {
     label: &'b str,
+    /// For whoever hears it, if there is no label.
+    name: &'b str,
     icon: Option<&'static Image>,
     default: bool,
     disabled: Option<&'b str>,
@@ -52,10 +54,11 @@ impl<'b> Button<'b> {
     }
 
     /// A button without a word. Only for the icons that need none: find,
-    /// locate, layers, trash, back, forward, plus, minus, transport.
+    /// locate, layers, trash, back, forward, plus, minus, transport. A screen
+    /// reader says its `name`, which nobody sees.
     #[must_use]
-    pub fn only(icon: &'static Image) -> Self {
-        Self::new("").icon(icon)
+    pub fn only(icon: &'static Image, name: &'b str) -> Self {
+        Self { name, ..Self::new("").icon(icon) }
     }
 
     #[must_use]
@@ -127,6 +130,10 @@ impl<'b> Button<'b> {
             x += icon + gap;
         }
         c.text(x, r.y + (r.h - 9) / 2, self.label, &UI, ink);
+        if self.label.is_empty() {
+            // Also without a name, so that a test finds it.
+            c.tell(r, |at| Told::Text { at, text: self.name, goes_on: false });
+        }
         if self.disabled.is_some() {
             c.fade(r.inset(1));
         }
@@ -357,7 +364,11 @@ impl Ui<'_> {
             let r = Rect::new(x, bar + 5, w, 26);
             // Not part of the focus: arrows belong to the terminal.
             let hit = self.touched(Ui::reach(r));
-            Button::new(word).draw(&mut self.c, r, false, (ctrl && key == Ctrl) || hit.lit);
+            let (ink, paper) =
+                if (ctrl && key == Ctrl) || hit.lit { (Ink::White, Ink::Black) } else { (Ink::Black, Ink::White) };
+            self.c.card(r, layout::RADIUS, 1, Ink::Black, paper);
+            // Whoever listens has these on the keyboard.
+            self.c.quiet_text(x + (w - UI.width(word)) / 2, bar + 13, word, &UI, ink);
             if hit.clicked {
                 used = Some(key);
             }
@@ -367,8 +378,8 @@ impl Ui<'_> {
     }
 
     /// The signs that code is full of, by touch, and one more key with a
-    /// picture, in place of the command bar.
-    pub fn code_strip(&mut self, last: &'static Image) -> Option<CodeKey> {
+    /// picture and a name, in place of the command bar.
+    pub fn code_strip(&mut self, last: &'static Image, name: &str) -> Option<CodeKey> {
         const KEYS: [&str; 7] = ["{}", "()", "[]", "||", "\"\"", ";", ":"];
         const STEP: i32 = crate::tokens::code::STRIP_KEY;
         let (w, bar) = (self.screen().w, self.bar_top());
@@ -385,7 +396,7 @@ impl Ui<'_> {
             let (step, shift) = if key == "\"\"" { (12, 2) } else { (8, 0) };
             for j in 0..key.len() {
                 let at = x + 14 - 4 * key.len() as i32 + step * j as i32 - shift;
-                self.c.text(at, bar + 10, &key[j..=j], &TERM8, ink);
+                self.c.quiet_text(at, bar + 10, &key[j..=j], &TERM8, ink);
             }
             if hit.clicked {
                 used = Some(CodeKey::Pair(key));
@@ -396,7 +407,7 @@ impl Ui<'_> {
         }
         let r = Rect::new(x + 1, bar + 5, 37, 26);
         let hit = self.touched(Ui::reach(r));
-        Button::only(last).draw(&mut self.c, r, false, hit.lit);
+        Button::only(last, name).draw(&mut self.c, r, false, hit.lit);
         if hit.clicked { Some(CodeKey::Last) } else { used }
     }
 

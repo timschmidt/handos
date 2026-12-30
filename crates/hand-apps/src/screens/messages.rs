@@ -305,7 +305,7 @@ impl Screen for Conversation {
         }
         self.lines(ui, cx, top - 7);
         ui.c.hline(0, top - 7, CONTENT.w);
-        send |= ui.button(Rect::new(203, 255, 31, 26), Button::only(&icons::SEND).on(true));
+        send |= ui.button(Rect::new(203, 255, 31, 26), Button::only(&icons::SEND, cx.s.send).on(true));
         if send {
             self.send(cx);
         }

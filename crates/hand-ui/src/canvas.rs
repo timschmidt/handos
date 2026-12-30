@@ -545,6 +545,17 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// A screen reader listens.
+    #[must_use]
+    pub fn is_heard(&self) -> bool {
+        self.surface.as_ref().is_some_and(|s| s.is_heard())
+    }
+
+    /// Tells it a line that was drawn letter by letter: see [`Told::Line`].
+    pub fn tell_line(&mut self, at: Rect, text: &str, number: u64, here: bool) {
+        self.tell(at, |at| Told::Line { at, text, number, here });
+    }
+
     /// Draws a password or a code. A screen reader only says that it is there.
     pub fn secret(&mut self, x: i32, y: i32, s: &str, font: &Font, ink: Ink) -> i32 {
         let end = self.quiet_text(x, y, s, font, ink);

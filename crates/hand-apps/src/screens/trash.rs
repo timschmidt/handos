@@ -104,7 +104,7 @@ impl Screen for Trash {
         {
             cx.bring_back(t.what, t.id);
         }
-        if bar.left(Button::only(&icons::TRASH)) {
+        if bar.left(Button::only(&icons::TRASH, s.delete)) {
             self.act(cx, command::DROP);
         }
         if bar.right(s.empty_dots) {

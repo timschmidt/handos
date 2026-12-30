@@ -345,7 +345,7 @@ impl Maps {
             ui.c.text_centre(120, 262, &position(f.at), &TERM6, Ink::Black);
         }
         let mut bar = ui.bar();
-        if card && bar.left(Button::only(&icons::LAYERS)) {
+        if card && bar.left(Button::only(&icons::LAYERS, cx.s.saved_areas)) {
             nav = Nav::Go(Id::MapAreas, 0);
         }
         if bar.right(s.storage) { Nav::Go(Id::SettingsPage, 6) } else { nav }
@@ -420,20 +420,21 @@ impl Screen for Maps {
             // Licence and address are on the page of saved areas.
             draw_credit(&mut ui.c, CONTENT, &cx.sys.map_credit());
         }
-        for (i, (im, by)) in [(&icons::ADD, 1), (&icons::REMOVE, -1)].into_iter().enumerate() {
-            if ui.button(Rect::new(206, CONTENT.y + 8 + 32 * i as i32, 28, 28), Button::only(im)) {
+        let zoom = [(&icons::ADD, cx.s.zoom_in, 1), (&icons::REMOVE, cx.s.zoom_out, -1)];
+        for (i, (im, name, by)) in zoom.into_iter().enumerate() {
+            if ui.button(Rect::new(206, CONTENT.y + 8 + 32 * i as i32, 28, 28), Button::only(im, name)) {
                 self.w.set_zoom(i32::from(self.w.zoom) + by);
             }
         }
         let mut bar = ui.bar();
-        if bar.left(Button::only(&icons::LOCATE)) {
+        if bar.left(Button::only(&icons::LOCATE, cx.s.my_position)) {
             self.locate(cx);
         }
         let mut nav = Nav::Stay;
-        if bar.left(Button::only(&icons::FIND)) {
+        if bar.left(Button::only(&icons::FIND, cx.s.find)) {
             nav = Nav::Go(Id::Find, 0);
         }
-        if bar.left(Button::only(&icons::LAYERS)) {
+        if bar.left(Button::only(&icons::LAYERS, cx.s.saved_areas)) {
             nav = Nav::Go(Id::MapAreas, 0);
         }
         // While one is recorded, the button says so and leads back to it.
@@ -863,7 +864,7 @@ impl Screen for MapAreas {
                 cx.toast(if why.is_empty() { s.map_not_there } else { why });
             }
         }
-        if bar.left(Button::only(&icons::TRASH))
+        if bar.left(Button::only(&icons::TRASH, cx.s.delete))
             && let Some(a) = chosen
         {
             if a.built_in.is_some() {

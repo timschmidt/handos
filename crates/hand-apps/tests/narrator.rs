@@ -1,12 +1,14 @@
 //! What the screen reader says while somebody uses the device.
 
+use hand_apps::bench::Memory;
+use hand_apps::fake::rune::Desk;
 use hand_apps::scenes::Stage;
 use hand_apps::services::{
     Computers as _, Device, Flag, Lock, Pairing, Pref, Programs as _, SecretKind, Settings, Vault as _, Wants,
 };
 use hand_apps::strings::EN;
 use hand_apps::{Id, Narrator, Notice, Slot};
-use hand_ui::{Key, Panel, Surface, Switch, Told, WORDS};
+use hand_ui::{Key, Panel, Rect, Surface, Switch, Told, WORDS};
 
 struct Listener {
     s: Stage,
@@ -463,4 +465,135 @@ fn the_recovery_code_is_offered_by_a_button() {
         }
         assert_eq!(l.s.shell.screen(), Id::Recover, "{touch}");
     }
+}
+
+fn desk() -> Option<&'static mut Desk> {
+    Desk::new(Box::leak(Box::new(Memory::new()))).map(|d| Box::leak(Box::new(d)))
+}
+
+/// Hears where the focus is, and where something is said.
+#[derive(Default)]
+struct Places {
+    /// Of the uppermost layer that keys act on.
+    focus: Option<Rect>,
+    said: Vec<Rect>,
+    typing: bool,
+    is_news: bool,
+    /// Buttons with neither a word nor a name.
+    nameless: Vec<Rect>,
+}
+
+impl Surface for Places {
+    fn size(&self) -> (i32, i32) {
+        (240, 320)
+    }
+    fn write(&mut self, _: i32, _: i32, _: u32, _: u32) {}
+    fn read(&self, _: i32, _: i32) -> u32 {
+        0
+    }
+    fn tell(&mut self, what: Told<'_>) {
+        match what {
+            Told::Layer(_) => *self = Self::default(),
+            Told::News => self.is_news = true,
+            _ if self.is_news => {}
+            Told::Focus(at) => (self.focus, self.typing) = (Some(at), false),
+            Told::Field(at) => (self.focus, self.typing) = (Some(at), true),
+            Told::Text { at, text: "", .. } => self.nameless.push(at),
+            Told::Text { text, .. } if text.trim().is_empty() => {}
+            Told::Text { at, .. }
+            | Told::Line { at, .. }
+            | Told::Hidden { at, .. }
+            | Told::Switch { at, .. }
+            | Told::Level { at, .. } => self.said.push(at),
+            Told::Speak { .. } => {}
+        }
+    }
+}
+
+/// A button with only a picture has a name, and so has whatever else the focus
+/// can stand on. A text that is typed may be empty.
+#[test]
+fn nothing_with_the_focus_is_without_a_name() {
+    let (mut silent, mut stops) = (std::collections::BTreeSet::new(), 0);
+    // Pages with such a button that are in no scene.
+    let more = [("a new password", Id::Generate, 0), ("an entry", Id::SecretEdit, 0), ("a host", Id::HostEdit, 1)];
+    let scenes = hand_apps::scenes::SCENES.iter().map(|s| (s.0, None));
+    for (name, page) in scenes.chain(more.map(|m| (m.0, Some((m.1, m.2))))) {
+        for way in [Key::Down, Key::Right] {
+            let mut s = Stage::new();
+            s.sys.rune.desk = desk();
+            if let Some((id, arg)) = page {
+                s.sys.vault.open = [true; 3];
+                s.open(id, arg);
+            } else {
+                assert!(s.play(name));
+            }
+            let mut last = None;
+            for _ in 0..20 {
+                let mut p = Places::default();
+                s.shell.draw(&mut s.sys, &mut p, s.now);
+                if let Some(at) = p.focus.filter(|at| !p.typing && last != Some(*at)) {
+                    stops += 1;
+                    if !p.said.iter().any(|q| at.contains(q.centre())) {
+                        silent.insert(format!("{name}: {:?} {at:?}", s.shell.screen()));
+                    }
+                }
+                silent.extend(p.nameless.iter().map(|at| format!("{name}: {:?} {at:?}", s.shell.screen())));
+                last = p.focus;
+                s.keys(&[way]);
+                s.now += 300;
+                s.shell.tick(&mut s.sys, s.now);
+            }
+        }
+    }
+    assert!(silent.is_empty(), "{silent:#?}");
+    assert!(stops > 500, "{stops}");
+}
+
+#[test]
+fn buttons_with_a_picture_are_said_by_name() {
+    let mut l = Listener::new();
+    l.s.sys.media.play();
+    l.open(Id::Music, 0);
+    assert_eq!(l.speak(1), "Pause");
+    assert_eq!(l.keys(&[Key::Right]), "Next");
+    assert_eq!(l.keys(&[Key::Left, Key::Left]), "Previous");
+}
+
+/// Of a program, the line with the caret is said, not the others; and of what
+/// is typed only that.
+#[test]
+fn a_program_is_said_line_by_line() {
+    let mut l = Listener::new();
+    l.s.sys.rune.desk = desk();
+    let page = l.open(Id::Code, 3);
+    println!("{page}");
+    let mut buf = String::new();
+    l.s.sys.workshop(&mut |w| {
+        w.ed.clear();
+        w.ed.load("fn one() {\n    let two = 2;\n\n}\n").unwrap();
+        w.opened();
+    });
+    l.hear();
+    assert_eq!(l.keys(&[Key::Down]), "let two = 2;");
+    assert_eq!(l.keys(&[Key::Down]), "empty line");
+    assert_eq!(l.speak(1), "empty line");
+    assert_eq!(l.keys(&[Key::Up]), "let two = 2;");
+    assert_eq!(l.speak(1), "    let two = 2;");
+    assert!(l.speak(2).ends_with("t | w | o | space | = | space | 2 | ;"));
+    l.keys(&[Key::Down]);
+    assert_eq!(l.keys(&[Key::Char('9')]), "9");
+    assert_eq!(l.keys(&[Key::Char('8')]), "8");
+    assert_eq!(l.keys(&[Key::Backspace]), "8");
+    // The same place on the screen, but another line.
+    l.s.sys.workshop(&mut |w| buf = w.ed.text().parts(0..999).concat());
+    assert!(buf.contains("2;\n9\n}"), "{buf}");
+    let long: String = (0..60).map(|i| format!("let a{i} = {i};\n")).collect();
+    l.s.sys.workshop(&mut |w| {
+        w.ed.clear();
+        w.ed.load(&long).unwrap();
+        w.opened();
+    });
+    l.keys(&[Key::Down; 40]);
+    assert_eq!(l.keys(&[Key::Down]), "let a41 = 41;");
 }

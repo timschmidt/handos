@@ -91,7 +91,7 @@ impl Screen for Pictures {
         }
         let mut bar = ui.bar();
         open |= bar.left(s.open);
-        if bar.left(Button::only(&icons::TRASH)) {
+        if bar.left(Button::only(&icons::TRASH, cx.s.delete)) {
             delete(cx, self.sel);
         }
         if cx.planned() {
@@ -185,13 +185,13 @@ impl Screen for Picture {
             by = -1;
         }
         let mut bar = ui.bar();
-        if bar.left(Button::only(&icons::BACK)) {
+        if bar.left(Button::only(&icons::BACK, cx.s.previous)) {
             by = -1;
         }
-        if bar.left(Button::only(&icons::FORWARD)) {
+        if bar.left(Button::only(&icons::FORWARD, cx.s.next)) {
             by = 1;
         }
-        if bar.left(Button::only(&icons::TRASH)) {
+        if bar.left(Button::only(&icons::TRASH, cx.s.delete)) {
             return self.message(cx, Message::Command(0));
         }
         if cx.planned() {

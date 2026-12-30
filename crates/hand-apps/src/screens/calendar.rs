@@ -1007,7 +1007,7 @@ impl Screen for EventEdit {
         if bar.left(s.done) {
             return Nav::Back;
         }
-        if bar.left(Button::only(&icons::TRASH)) {
+        if bar.left(Button::only(&icons::TRASH, s.delete)) {
             self.ask_delete(cx);
         }
         if cx.planned() {

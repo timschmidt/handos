@@ -505,7 +505,7 @@ impl Screen for WakeEdit {
         if bar.left(s.done) {
             return Nav::Back;
         }
-        if bar.left(Button::only(&icons::TRASH)) {
+        if bar.left(Button::only(&icons::TRASH, s.delete)) {
             drop_wake(cx, i);
             return Nav::Back;
         }

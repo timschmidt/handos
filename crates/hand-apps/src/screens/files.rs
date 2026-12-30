@@ -210,7 +210,7 @@ impl Screen for Files {
             Some(Carried { done: Some(_), .. }) if bar.left(s.stop) => cx.sys.let_go(),
             _ => {}
         }
-        let menu = bar.left(Button::only(&icons::MENU));
+        let menu = bar.left(Button::only(&icons::MENU, s.menu_word));
         if bar.pop(if cx.sys.on_card() { s.card } else { s.inside }) {
             choose(cx, 0, [s.card, s.inside], Some(usize::from(!cx.sys.on_card())));
         }

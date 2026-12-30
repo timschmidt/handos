@@ -297,7 +297,7 @@ fn category_and_star(bar: &mut hand_ui::Bar<'_, '_>, cx: &mut Cx<'_>, id: u32, p
     if bar.pop(&categories::name(cx, Record::Contact, p.category, cx.s.none)) {
         choose_category(cx, id, 0);
     }
-    if bar.right(Button::only(&icons::STAR).on(p.star)) {
+    if bar.right(Button::only(&icons::STAR, cx.s.starred[usize::from(p.star)]).on(p.star)) {
         cx.sys.set_contact(id, &Contact { star: !p.star, ..*p });
     }
 }
@@ -372,7 +372,7 @@ impl Screen for ContactEdit {
         if bar.left(s.done) {
             return Nav::Back;
         }
-        if bar.left(Button::only(&icons::TRASH)) {
+        if bar.left(Button::only(&icons::TRASH, s.delete)) {
             return change(cx, self.id, Message::Command(1));
         }
         category_and_star(&mut bar, cx, self.id, &p);

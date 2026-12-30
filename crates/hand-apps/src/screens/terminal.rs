@@ -533,7 +533,7 @@ impl Screen for HostEdit {
         if bar.left(s.done) {
             return Nav::Back;
         }
-        if self.at.is_some() && bar.left(Button::only(&icons::TRASH)) {
+        if self.at.is_some() && bar.left(Button::only(&icons::TRASH, s.delete)) {
             return self.message(cx, Message::Command(0));
         }
         Nav::Stay

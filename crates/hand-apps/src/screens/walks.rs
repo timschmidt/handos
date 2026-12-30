@@ -124,7 +124,7 @@ impl Screen for MapPlaces {
         if self.tab == 0 && bar.left(s.new) {
             return Self::new_place(cx);
         }
-        if bar.left(Button::only(&icons::TRASH)) {
+        if bar.left(Button::only(&icons::TRASH, cx.s.delete)) {
             self.delete(cx);
         }
         match event {
@@ -221,7 +221,7 @@ impl Screen for TrackShow {
                 ui.c.text_centre(120, 140, why, &UI, Ink::Black);
             }
         }
-        if ui.bar().left(Button::only(&icons::TRASH)) { self.delete(cx) } else { Nav::Stay }
+        if ui.bar().left(Button::only(&icons::TRASH, cx.s.delete)) { self.delete(cx) } else { Nav::Stay }
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
