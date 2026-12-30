@@ -202,13 +202,16 @@ overflow-checks = true
 [profile.release.package.sunset]
 overflow-checks = true
 
+# Screens: they place things on 240 x 320 pixels, and nothing they reckon with
+# can reach memory, as they have no `unsafe`. Their tests and the simulator run
+# with the checks, which took 90 KB here.
 [profile.release.package.hand-apps]
-overflow-checks = true
+overflow-checks = false
 
 # Loops over pixels.
 [profile.release.package.hand-ui]
 opt-level = 3
-overflow-checks = true
+overflow-checks = false
 
 # Its tests run with these checks; here they would cost flash.
 [profile.release.package.hand-games]
