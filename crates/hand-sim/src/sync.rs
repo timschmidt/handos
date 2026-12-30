@@ -9,7 +9,7 @@ use hand_fs::Volume;
 use hand_system::incoming::Desk;
 use hand_system::put::{Cards, Failed, Memory as Room};
 use hand_system::sync::{Memory, Session, Shared};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::pin::Pin;
@@ -43,6 +43,8 @@ pub struct Dock {
     shared: &'static Shared<'static, Flash>,
     runtime: Runtime,
     slot: Slot,
+    /// There is a new file on the card.
+    arrived: Rc<Cell<bool>>,
     task: Pin<Box<dyn Future<Output = ()>>>,
 }
 
@@ -58,6 +60,8 @@ impl Dock {
         let (at, shared) = (net.local_addr()?, session.shared());
         let slot = Slot::default();
         let to = slot.clone();
+        let arrived = Rc::new(Cell::new(false));
+        let tells = arrived.clone();
         let desk: &Desk = Box::leak(Box::new(Desk::new()));
         session.files = Some(desk);
         let sessions = async move {
@@ -71,9 +75,9 @@ impl Dock {
         };
         let task = Box::pin(async move {
             let mut room = Box::new(Room::new());
-            join(sessions, desk.keep(|| Lent(to.clone(), None), &mut room)).await;
+            join(sessions, desk.keep(|| Lent(to.clone(), None), &mut room, || tells.set(true))).await;
         });
-        Ok(Self { at, shared, runtime, slot, task })
+        Ok(Self { at, shared, runtime, slot, arrived, task })
     }
 
     /// What `handsync pair` wants to know.
@@ -85,6 +89,11 @@ impl Dock {
     /// There is another card in the slot, or none.
     pub fn new_card(&mut self) {
         self.slot.borrow_mut().1 += 1;
+    }
+
+    /// Whether there is a new file since the last call.
+    pub fn take_arrived(&mut self) -> bool {
+        self.arrived.take()
     }
 
     /// Lets the task work, and gives it the card for that long. True if there

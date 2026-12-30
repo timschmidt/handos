@@ -416,6 +416,8 @@ pub trait Machine: System + Sized {
     fn work(&mut self, _: &mut Self::Helpers) -> Work {
         Work::Idle
     }
+    /// The owner sees this screen.
+    fn look_at(&mut self, _: Id) {}
     /// The device is switched off, in good order.
     ///
     /// # Errors
@@ -557,6 +559,9 @@ impl Machine for Real {
         self.set_in_launcher(id, true);
         Some(id)
     }
+    fn look_at(&mut self, screen: Id) {
+        Joined::look_at(self, screen);
+    }
     fn work(&mut self, h: &mut Helpers) -> Work {
         if let Some(f) = &mut h.invented {
             f.step();
@@ -583,6 +588,9 @@ impl Machine for Real {
         }
         if h.net.as_mut().is_some_and(|n| n.carry(self, h.card.as_mut())) {
             return Work::Changed;
+        }
+        if h.dock.as_mut().is_some_and(Dock::take_arrived) {
+            self.files_changed();
         }
         if h.dock.as_mut().is_some_and(|d| d.carry(&mut h.card)) {
             return Work::Changed;
@@ -797,6 +805,7 @@ impl<S: Machine> Sim<S> {
     /// Tells the system what time it is now, and lets it do what waits.
     pub fn beat(&mut self) {
         let s = &mut self.stage;
+        s.sys.look_at(s.shell.screen());
         let utc = self.start + (s.now / 1000) as i64;
         let local = zones::zone(s.sys.pref(Pref::Zone)).rule(&ZoneRule::UTC).to_local(utc);
         let fake = s.sys.fake();

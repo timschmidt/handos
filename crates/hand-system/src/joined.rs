@@ -69,6 +69,7 @@ pub struct Joined<'m, F: NorFlash, R> {
     dated: bool,
     testing: Option<Test>,
     card_failed: Option<bool>,
+    turns: Turns,
     mail_problem: Option<hand_pim::store::Error>,
     mixed: RefCell<Mixed>,
 }
@@ -95,6 +96,35 @@ impl<F: NorFlash> Kept<F> {
         let (settings, hosts) = (kept::Settings::mount(settings)?, HostStore::mount(hosts)?);
         Ok(Self { settings, hosts, settings_since: None, hosts_since: None, saving: false, failed: false })
     }
+}
+
+/// Who works on the card, in the order of their turns.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum User {
+    /// Lists folders, and does what the owner asked for in one.
+    Folder,
+    Reader,
+    Gallery,
+    Recordings,
+    Walks,
+    Copy,
+    /// Counts what is in the trash.
+    Count,
+}
+
+const USERS: [User; 7] =
+    [User::Folder, User::Reader, User::Gallery, User::Recordings, User::Walks, User::Copy, User::Count];
+
+/// Whose turn it is. A long job of one of them, such as a book of 10 MB, holds
+/// up nobody else: a track is written every ten seconds.
+#[derive(Clone, Copy, Debug, Default)]
+struct Turns {
+    /// The first of [`USERS`] to be asked.
+    next: usize,
+    /// The one that the owner looks at. It has every second turn.
+    front: Option<User>,
+    /// It had the last one.
+    was_front: bool,
 }
 
 /// A slider or a name being typed is written once, when it rests.
@@ -145,6 +175,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             dated: false,
             testing: None,
             card_failed: None,
+            turns: Turns::default(),
             mail_problem: None,
             mixed: RefCell::new(Mixed::NEW),
         }
@@ -197,35 +228,83 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             card.set_time(t);
             self.music.set_time(t);
         }
-        let now = self.rest.knows_time().then(|| self.rest.now().moment());
-        let mut done = self.folder.step(card, now).await;
+        // With the screen dark somebody comes here only every ten seconds, so
+        // a track does not wait for its turn.
+        if self.map.walks.is_due(&self.map.recorder, self.ms) {
+            let done = self.card_turn(User::Walks, card).await;
+            if done != Work::Idle {
+                return done;
+            }
+        }
+        let Turns { next, front, was_front } = self.turns;
+        let first = front.filter(|_| !was_front);
+        for i in 0..=USERS.len() {
+            let (user, at) = match (i, first) {
+                (0, None) => continue,
+                (0, Some(f)) => (f, next),
+                _ => {
+                    let at = (next + i - 1) % USERS.len();
+                    (USERS[at], at + 1)
+                }
+            };
+            let done = self.card_turn(user, card).await;
+            if done != Work::Idle {
+                self.turns = Turns { next: at, front, was_front: i == 0 };
+                return done;
+            }
+        }
+        self.turns.was_front = false;
+        Work::Idle
+    }
+
+    /// One short piece of work of one of them.
+    async fn card_turn<D: BlockDevice>(&mut self, user: User, card: &mut Volume<'_, D>) -> Work {
+        let done = match user {
+            User::Folder => {
+                let now = self.rest.knows_time().then(|| self.rest.now().moment());
+                self.folder.step(card, now).await
+            }
+            User::Reader => self.reader.step(card).await,
+            User::Gallery => self.gallery.step(card).await,
+            User::Recordings => self.dictaphone.step(card).await,
+            User::Walks => {
+                let Map { walks, recorder, .. } = &mut self.map;
+                walks.step(card, recorder, self.ms).await.unwrap_or_else(|full| {
+                    self.card_failed = Some(full);
+                    Work::Changed
+                })
+            }
+            User::Copy => self.folder.copy_step(card).await,
+            User::Count => self.folder.count_step(card).await,
+        };
         if self.folder.take_changed() {
-            self.reader.look_again();
-            self.gallery.look_again();
-            self.dictaphone.look_again();
-            self.map.walks.read_again();
+            self.files_changed();
         }
         self.card_failed = self.folder.take_failed().or(self.card_failed);
-        if done == Work::Idle {
-            done = self.reader.step(card).await;
-        }
-        if done == Work::Idle {
-            done = self.gallery.step(card).await;
-        }
-        if done == Work::Idle {
-            done = self.dictaphone.step(card).await;
-        }
-        if done == Work::Idle {
-            let Map { walks, recorder, .. } = &mut self.map;
-            done = walks.step(card, recorder, self.ms).await.unwrap_or_else(|full| {
-                self.card_failed = Some(full);
-                Work::Changed
-            });
-        }
-        if done == Work::Idle {
-            done = self.folder.copy_step(card).await;
-        }
-        if done == Work::Idle { self.folder.count_step(card).await } else { done }
+        done
+    }
+
+    /// Something else than these services has made or removed files: the lists
+    /// that were made before are made again.
+    pub fn files_changed(&mut self) {
+        self.reader.look_again();
+        self.gallery.look_again();
+        self.dictaphone.look_again();
+        self.map.walks.read_again();
+    }
+
+    /// The screen that the owner sees, whenever it may be another one. Its work
+    /// on the card goes first.
+    pub fn look_at(&mut self, screen: hand_apps::Id) {
+        use hand_apps::Id;
+        self.turns.front = match screen {
+            Id::Books | Id::Page | Id::Contents => Some(User::Reader),
+            Id::Pictures | Id::Picture => Some(User::Gallery),
+            Id::Recorder => Some(User::Recordings),
+            Id::Maps | Id::Track | Id::TrackShow => Some(User::Walks),
+            Id::Files | Id::Trash => Some(User::Folder),
+            _ => None,
+        };
     }
 
     /// Once after something could not be written to the card: true if it is

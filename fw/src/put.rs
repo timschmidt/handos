@@ -5,7 +5,10 @@
 //! SIZE` on the bench, before there is a pairing, and not in a release:
 //! [`hand_system::put`] says what goes over the port, and `tools/bench.py put`
 //! is the other end.
-use crate::{card::Lent, memory};
+use crate::{
+    card::{self, Lent},
+    memory,
+};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex as Cs, signal::Signal};
 use hand_system::{incoming::Desk, put::Memory};
 
@@ -26,7 +29,7 @@ pub fn desk() -> &'static Desk {
 pub async fn run() {
     let sessions = async {
         let desk = DESK.wait().await;
-        desk.keep(Lent::default, memory::place(Memory::new)).await
+        desk.keep(Lent::default, memory::place(Memory::new), card::has_changed).await
     };
     #[cfg(not(feature = "release"))]
     embassy_futures::join::join(sessions, bench::serve()).await;
@@ -37,7 +40,10 @@ pub async fn run() {
 #[cfg(not(feature = "release"))]
 mod bench {
     use super::Cs;
-    use crate::{card::Lent, memory, port};
+    use crate::{
+        card::{self, Lent},
+        memory, port,
+    };
     use embassy_sync::signal::Signal;
     use embassy_time::{Duration, Instant};
     use hand_system::put::{Failed, Memory, Put};
@@ -77,6 +83,9 @@ mod bench {
             let start = Instant::now();
             let done = put.run(&mut cards, &mut line, memory).await;
             drop(line);
+            if done.is_ok() {
+                card::has_changed();
+            }
             let ms = start.elapsed().as_millis();
             // The port is the console's again.
             port::quiet().await;

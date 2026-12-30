@@ -5,7 +5,8 @@ mod usb;
 
 use hand_apps::Id;
 use hand_apps::services::{
-    Agenda, Computers as _, Field, LockStyle, Moment, Notes as _, Pairing, Record, Records as _, Vault as _, Wants,
+    Agenda, Computers as _, Field, LockStyle, Moment, Notes as _, Pairing, Pictures as _, Record, Records as _,
+    Vault as _, Wants,
 };
 use hand_sim::card::Card;
 use hand_sim::machine::{Disk, Real, Sim, start_with_sync};
@@ -539,6 +540,17 @@ fn files_come_onto_the_card() {
     assert!(exit == 3 && text.contains("empty.txt: left out. There is something of this name"), "{text}");
     assert_eq!(d.s.helpers.contents("/Music/empty.txt").unwrap(), b"");
     assert_eq!(d.s.helpers.contents("/Music/new").unwrap(), b"words");
+
+    // A list that was made before gets what has come.
+    d.s.stage.open(Id::Pictures, 0);
+    d.s.wait(500);
+    let before = d.s.stage.sys.pictures();
+    let file = d.dir.join("sea.bmp");
+    std::fs::write(&file, hand_sim::card::bitmap(60, 40, |x, _| x * 4)).unwrap();
+    let r = d.run(&["put", file.to_str().unwrap(), "--to", "/Pictures"], "");
+    d.answer(YES);
+    assert_eq!(d.until_over(r).0, 0);
+    d.until("the new picture", |s| s.stage.sys.pictures() == before + 1);
 }
 
 #[test]

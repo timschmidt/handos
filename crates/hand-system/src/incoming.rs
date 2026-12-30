@@ -124,7 +124,8 @@ impl Desk {
     }
 
     /// Does the work, for ever. `cards` lends the card for one session.
-    pub async fn keep<C: Cards>(&self, mut cards: impl FnMut() -> C, m: &mut Memory) -> ! {
+    /// `arrived` is called when there is a new file.
+    pub async fn keep<C: Cards>(&self, mut cards: impl FnMut() -> C, m: &mut Memory, arrived: impl Fn()) -> ! {
         let (mut card, mut folder, mut put) = (cards(), Path::new(), None::<Put>);
         loop {
             let (number, wish) = self.wish.wait().await;
@@ -148,6 +149,9 @@ impl Desk {
                     let done = p.finish(&mut card).await;
                     if let Some(p) = put.take_if(|_| done.is_err()) {
                         p.stop(&mut card).await;
+                    }
+                    if done.is_ok() {
+                        arrived();
                     }
                     put = None;
                     done
@@ -235,7 +239,10 @@ mod tests {
             desk.piece(b"ok").await.unwrap();
             desk.finish().await.unwrap();
         };
-        assert!(matches!(block_on(select(session, desk.keep(|| Slot(&card), &mut m))), Either::First(())));
+        let arrived = Cell::new(0);
+        let keep = desk.keep(|| Slot(&card), &mut m, || arrived.set(arrived.get() + 1));
+        assert!(matches!(block_on(select(session, keep)), Either::First(())));
+        assert_eq!(arrived.get(), 2);
         let mut card = card.into_inner();
         for (path, there) in [("/a", false), ("/b", true), ("/c", false), ("/New/d", true)] {
             assert_eq!(block_on(card.open(path, OpenMode::Read)).is_ok(), there, "{path}");

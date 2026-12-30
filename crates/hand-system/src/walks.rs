@@ -334,6 +334,13 @@ impl<'m> Walks<'m> {
 
     // -- on the card --------------------------------------------------------------
 
+    /// Points of the track that is being recorded have to be written now.
+    pub(crate) fn is_due(&self, track: &Recorder<'_>, ms: u64) -> bool {
+        self.has_card
+            && track.is_waiting()
+            && self.written.is_none_or(|t| ms >= t + EVERY_MS || (track.has_finished() && !self.failed))
+    }
+
     /// One short piece of work. `Err` once if something could not be written:
     /// true if the card is full.
     pub(crate) async fn step<D: BlockDevice>(
@@ -345,9 +352,7 @@ impl<'m> Walks<'m> {
         if !self.has_card {
             return Ok(Work::Idle);
         }
-        if track.is_waiting()
-            && self.written.is_none_or(|t| ms >= t + EVERY_MS || (track.has_finished() && !self.failed))
-        {
+        if self.is_due(track, ms) {
             self.written = Some(ms);
             return match self.write_track(card, track).await {
                 Ok(done) => {

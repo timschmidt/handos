@@ -1,7 +1,7 @@
 //! Maps, position and tracks through the real services, on a made-up village.
 
 use hand_apps::Id;
-use hand_apps::services::{Files, Finder, LatLon, Listing, Maps, PlaceFault, Saving, Trash, Trip};
+use hand_apps::services::{BookState, Books, Files, Finder, LatLon, Listing, Maps, PlaceFault, Saving, Trash, Trip};
 use hand_fs::FsKind;
 use hand_fs::host::{blank, block_on};
 use hand_fs::{CacheSlot, DirEntry, MountOptions, Volume};
@@ -210,6 +210,27 @@ fn a_walk_is_counted_and_becomes_a_file() {
     for (at, time) in r.points {
         assert!(hand_map::geo::distance_mm(at, walk(time.into()).at) < 100);
     }
+}
+
+/// A long book is being made ready to read. The track goes to the card all the
+/// same, or a flat battery would cost more of it than ten seconds.
+#[test]
+fn a_track_does_not_wait_for_a_book() {
+    let mut s = boot(vec![village::build()]);
+    let mut card = Card::empty();
+    let text = "It was the best of times, it was the worst of times.\n\n".repeat(400_000);
+    put(&mut card, "/Books/Long.txt", text.as_bytes()).unwrap();
+    insert(&mut s, card);
+    s.stage.sys.rest.gps = true;
+    play(&mut s, "open books; wait 500; open maps; tap 210 303; wait 500");
+    // The beginning is written at once. This comes after it.
+    play(&mut s, "open track; tap 110 303; open books; key enter");
+    s.wait(12_000);
+    let state = s.stage.sys.book_state();
+    assert!(matches!(state, BookState::Opening(_)), "{state:?}");
+    let name = s.helpers.names("/Tracks").pop().unwrap();
+    let track = s.helpers.contents(&format!("/Tracks/{name}")).unwrap();
+    assert_eq!(read(core::str::from_utf8(&track).unwrap()).marks.len(), 1);
 }
 
 /// The card leaves in the middle of a track: its file is complete as far as it

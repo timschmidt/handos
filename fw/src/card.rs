@@ -703,6 +703,14 @@ impl Cards for Lent {
     }
 }
 
+static CHANGED: AtomicBool = AtomicBool::new(false);
+
+/// There are new files that the services do not know of.
+pub fn has_changed() {
+    CHANGED.store(true, Ordering::Relaxed);
+    input::offer(input::What::Services);
+}
+
 /// A picture to make, from the card with this number: see [`MOUNTED`].
 static DEVELOP: Signal<Cs, (gallery::Job, u32)> = Signal::new();
 static DEVELOPED: Signal<Cs, Print> = Signal::new();
@@ -1015,6 +1023,9 @@ impl Desk {
                 self.busy = true;
                 ERRAND.signal(e);
             }
+        }
+        if CHANGED.swap(false, Ordering::Relaxed) {
+            sys.files_changed();
         }
         if self.trade_pictures(sys) {
             // What there is to say about a card says more.

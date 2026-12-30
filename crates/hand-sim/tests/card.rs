@@ -616,3 +616,29 @@ fn words_are_found_in_a_book_and_books_are_sorted() {
     play(&mut s, "key down; key enter; wait 3000");
     assert_eq!((s.stage.sys.book_title().as_str(), s.stage.sys.book_place().page), ("Bears", place));
 }
+
+/// A book of some megabytes is made ready to read for a long time. Nobody waits
+/// for it: not the pictures that the owner looks at, nor a track.
+#[test]
+fn a_long_job_holds_up_nobody() {
+    let mut card = Card::empty();
+    let text = "It was the best of times, it was the worst of times.\n\n".repeat(80_000);
+    put(&mut card, "/Books/Long.txt", text.as_bytes()).unwrap();
+    for i in 0..5 {
+        put(&mut card, &format!("/Pictures/{i}.bmp"), &bitmap(300, 200, |x, _| x % 256)).unwrap();
+    }
+    let mut s = boot(card);
+    play(&mut s, "open books; wait 500; key enter; wait 300");
+    assert_ne!(s.stage.sys.book_state(), BookState::Ready);
+    play(&mut s, "open pictures; wait 400");
+    assert_eq!((s.stage.sys.picture_list(), picture_names(&s).len()), (Listing::Ready, 5));
+    let far = s.stage.now + 3000;
+    let soon = |s: &mut Sim<Real>, what: &str, done: &dyn Fn(&Real) -> bool| {
+        while !done(&s.stage.sys) {
+            assert!(s.stage.now < far, "{what}");
+            s.wait(100);
+        }
+    };
+    soon(&mut s, "small ones", &|p| (0..5).all(|i| p.thumb_row(i, 35) != [0; 3]));
+    soon(&mut s, "a large one", &|p| p.picture_shown(4) == Some(true));
+}
