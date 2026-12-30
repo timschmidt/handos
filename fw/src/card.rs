@@ -27,7 +27,7 @@ use embassy_sync::{
 use embassy_time::{Duration, Instant, Timer};
 use esp_hal::gpio::Output;
 use hand_apps::{Notice, Slot};
-use hand_board::card::{Card, Error, Info, READ_KHZ, SECTOR, START_KHZ, STORE_MS, WAKE_MS};
+use hand_board::card::{Card, Error, Info, READ_KHZ, SECTOR, START_KHZ, STORE_MS, WAKE_MS, Waits};
 use hand_fs::{BlockDevice, CacheSlot, DirEntry, MountOptions, OpenMode, Sector, Volume};
 use hand_system::{Work, dictaphone::Ended, fetch, map};
 use hand_update::Ask;
@@ -41,6 +41,31 @@ pub struct Reader {
     card: Card<Output<'static>>,
     /// This card does not like several sectors in one transfer.
     single: bool,
+    /// So many of the sectors in work are sent, and the card is busy since then.
+    sent: usize,
+    since: Instant,
+    /// The longest that a card was busy.
+    longest: Duration,
+    /// The first and the last of so many. Nobody hears what is printed while a session with a computer has the port,
+    /// so `card` tells them afterwards.
+    faults: [Option<Fault>; 2],
+    count: u32,
+}
+
+/// What went wrong with the card.
+#[derive(Clone, Copy)]
+struct Fault {
+    when: Instant,
+    /// Reading, sending, storing, or the look whether it is there.
+    what: &'static str,
+    first: u32,
+    count: usize,
+    sent: usize,
+    busy: Duration,
+    /// `None`: it is not the same any more.
+    error: Option<Error<Spi>>,
+    /// See [`Card::trace`].
+    trace: (u8, u8, Waits),
 }
 
 /// After so long nothing more begins on the bus: one more sector takes 0.25 ms.
@@ -48,8 +73,9 @@ const HOLD: Duration = Duration::from_micros(1500);
 /// Twice what a card may take to find a sector.
 const LATE: Duration = Duration::from_millis(200);
 /// Whether several sectors are written in one transfer. After one that broke off
-/// on the unit, a card stayed busy until it lost its power; until that is
-/// understood, each sector goes by itself.
+/// on the unit, a card stayed busy until it lost its power. The driver sent
+/// commands to a busy card and in an open transfer then, which it does not any
+/// more. Until a card on the unit has shown that this was it, each sector goes by itself.
 const WHOLE_WRITES: bool = false;
 /// How often to ask whether something is stored.
 const ASK: Duration = Duration::from_micros(200);
@@ -62,21 +88,63 @@ impl Reader {
         let _ = b.apply_config(&spi::config(START_KHZ));
         let _ = card.quiet(b).await;
         let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
-        Self { bus, card, single: false }
+        Self {
+            bus,
+            card,
+            single: false,
+            sent: 0,
+            since: Instant::now(),
+            longest: Duration::MIN,
+            faults: [None; 2],
+            count: 0,
+        }
     }
 
-    /// Without a card this takes the bus for 2 ms; with one it is free most of
+    /// Before anything else is done with the card.
+    fn note(&mut self, what: &'static str, first: u32, count: usize, error: Option<Error<Spi>>) {
+        let (sent, busy, trace) = (self.sent, self.since.elapsed(), self.card.trace());
+        let fault = Some(Fault { when: Instant::now(), what, first, count, sent, busy, error, trace });
+        self.count += 1;
+        self.faults[usize::from(self.faults[0].is_some())] = fault;
+    }
+
+    /// For the console.
+    fn tell(&self) {
+        println!("hand_card faults={} longest_busy_ms={}", self.count, self.longest.as_millis());
+        for f in self.faults.iter().flatten() {
+            let Fault { what, first, count, sent, error, .. } = f;
+            let (command, answer, waits) = f.trace;
+            println!(
+                "hand_card fault at_ms={} {what} sector={first} count={count} sent={sent} {error:?} \
+                 command={command} answer={answer:#04x} card_waits={waits:?} since_ms={}",
+                f.when.as_millis(),
+                f.busy.as_millis()
+            );
+        }
+    }
+
+    /// Without a card this takes the bus for 3 ms; with one it is free most of
     /// the time.
     async fn start(&mut self) -> Result<Info, Error<Spi>> {
         self.single = false;
-        let modern = {
-            let b = &mut *self.bus.lock().await;
-            let _ = b.apply_config(&spi::config(START_KHZ));
-            let result = self.card.begin(b).await;
-            let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
-            result?
+        let mut start = Instant::now();
+        let modern = loop {
+            let result = {
+                let b = &mut *self.bus.lock().await;
+                let _ = b.apply_config(&spi::config(START_KHZ));
+                let result = self.card.begin(b).await;
+                let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
+                result
+            };
+            match result {
+                // It may still store something of before a restart.
+                Err(Error::Busy) if start.elapsed() < Duration::from_millis(WAKE_MS as u64) => {
+                    Timer::after_millis(10).await;
+                }
+                other => break other?,
+            }
         };
-        let start = Instant::now();
+        start = Instant::now();
         loop {
             {
                 let b = &mut *self.bus.lock().await;
@@ -104,12 +172,24 @@ impl Reader {
     /// Whether the card is there as it was started. The bus is taken for
     /// 0.2 ms.
     async fn is_same(&mut self) -> bool {
-        for _ in 0..TRIES {
-            let b = &mut *self.bus.lock().await;
-            let _ = b.apply_config(&spi::config_for_card(READ_KHZ));
+        let (begin, mut tries) = (Instant::now(), 0);
+        while tries < TRIES {
             let start = Instant::now();
-            let result = self.card.is_same(b, || start.elapsed() > LATE).await;
-            let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
+            let result = {
+                let b = &mut *self.bus.lock().await;
+                let _ = b.apply_config(&spi::config_for_card(READ_KHZ));
+                let result = self.card.is_same(b, || start.elapsed() > LATE).await;
+                let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
+                result
+            };
+            if result == Err(Error::Busy) && patience(begin).await.is_ok() {
+                continue;
+            }
+            tries += 1;
+            if result != Ok(true) {
+                self.since = start;
+                self.note("look", 0, 0, result.err());
+            }
             match result {
                 Ok(same) => return same,
                 // It was spoiled on its way.
@@ -122,7 +202,11 @@ impl Reader {
 
     async fn read(&mut self, first: u32, out: &mut [Sector]) -> Result<(), Error<Spi>> {
         let (mut done, mut tries) = (0, 0);
+        (self.sent, self.since) = (0, Instant::now());
         while done < out.len() {
+            if self.sent != done {
+                (self.sent, self.since) = (done, Instant::now());
+            }
             let result = {
                 let b = &mut *self.bus.lock().await;
                 let _ = b.apply_config(&spi::config_for_card(READ_KHZ));
@@ -139,7 +223,11 @@ impl Reader {
             };
             match result {
                 Ok(n) => (done, tries) = (done + n, 0),
-                Err(e) => self.may_go_on(e, &mut tries)?,
+                Err(Error::Busy) if patience(self.since).await.is_ok() => {}
+                Err(e) => {
+                    self.note("read", first, out.len(), Some(e));
+                    self.may_go_on(e, &mut tries)?;
+                }
             }
         }
         Ok(())
@@ -150,8 +238,8 @@ impl Reader {
         *tries += 1;
         match e {
             Error::Missing => Err(e),
-            // It was spoiled on its way.
-            Error::Damaged if *tries < TRIES => Ok(()),
+            // It was spoiled on its way, or its answer was.
+            Error::Damaged | Error::Refused(_, LOST) if *tries < TRIES => Ok(()),
             Error::Refused(..) | Error::Damaged if !self.single => {
                 println!("hand_card {e:?}: from now on sector by sector");
                 (self.single, *tries) = (true, 0);
@@ -165,10 +253,20 @@ impl Reader {
         let (mut done, mut tries) = (0, 0);
         while done < data.len() {
             let n = if self.writes_single() { 1 } else { data.len() };
-            let sent = self.send(first + done as u32, &data[done..done + n]).await;
+            let at = first + done as u32;
+            let mut sent = self.send(at, &data[done..done + n]).await;
+            if let Err(e) = sent {
+                self.note("send", at, n, Some(e));
+            }
             // Also after an error the card may be busy, and what it says then
             // is about sectors before.
             let stored = self.stored().await;
+            if let Err(e) = stored {
+                self.note("store", at, n, Some(e));
+            } else if matches!(sent, Err(Error::Missing | Error::Busy)) {
+                // It is there and done now, or only an answer got lost.
+                sent = Err(Error::Refused(0, LOST));
+            }
             match sent.and(stored) {
                 Ok(()) => (done, tries) = (done + n, 0),
                 // A transfer counts only as a whole, so all of it goes again.
@@ -184,9 +282,7 @@ impl Reader {
 
     /// Sends sectors; they are not stored before [`Reader::stored`].
     async fn send(&mut self, first: u32, data: &[Sector]) -> Result<(), Error<Spi>> {
-        let mut sent = 0;
-        // Since the card took something.
-        let mut start = Instant::now();
+        (self.sent, self.since) = (0, Instant::now());
         loop {
             let (more, is_over) = {
                 let b = &mut *self.bus.lock().await;
@@ -194,29 +290,31 @@ impl Reader {
                 let hold = Instant::now();
                 let result = if self.writes_single() {
                     self.card.write(b, first, &data[0]).await.map(|()| (1, true))
-                } else if sent < data.len() {
-                    self.card.write_many(b, first, data, sent, || hold.elapsed() > HOLD).await.map(|n| (n, false))
+                } else if self.sent < data.len() {
+                    self.card.write_many(b, first, data, self.sent, || hold.elapsed() > HOLD).await.map(|n| (n, false))
                 } else {
-                    self.card.finish(b).await.map(|done| (sent, done))
+                    self.card.finish(b).await.map(|done| (self.sent, done))
                 };
                 let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
                 result?
             };
             if is_over {
+                self.longest = self.longest.max(self.since.elapsed());
                 return Ok(());
             }
-            if more > sent {
-                (sent, start) = (more, Instant::now());
+            if more > self.sent {
+                self.longest = self.longest.max(self.since.elapsed());
+                (self.sent, self.since) = (more, Instant::now());
             } else {
                 // Meanwhile the display has the bus.
-                patience(start).await?;
+                patience(self.since).await?;
             }
         }
     }
 
     /// Waits until the card has stored what it got.
     async fn stored(&mut self) -> Result<(), Error<Spi>> {
-        let start = Instant::now();
+        self.since = Instant::now();
         loop {
             let stored = {
                 let b = &mut *self.bus.lock().await;
@@ -225,18 +323,20 @@ impl Reader {
                 let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
                 stored?
             };
+            self.longest = self.longest.max(self.since.elapsed());
             if stored {
                 return Ok(());
             }
-            patience(start).await?;
+            patience(self.since).await?;
         }
     }
 }
 
-/// Waits a little for a card that has been busy since `start`, but not longer
-/// than twice what it may take.
+/// Waits a little for a card that has been busy since `start`, but not for
+/// ever: 3 s. A card may take [`STORE_MS`], but some take longer when they
+/// tidy up, and one that is given up has lost what it was to store.
 async fn patience(start: Instant) -> Result<(), Error<Spi>> {
-    if start.elapsed() > Duration::from_millis(2 * STORE_MS as u64) {
+    if start.elapsed() > Duration::from_millis(6 * STORE_MS as u64) {
         return Err(Error::Timeout);
     }
     Timer::after(ASK).await;
@@ -245,6 +345,8 @@ async fn patience(start: Instant) -> Result<(), Error<Spi>> {
 
 /// So often a sector is sent, if it does not arrive whole.
 const TRIES: u32 = 3;
+/// Instead of an answer: the line as it is when nobody speaks.
+const LOST: u8 = 0xFF;
 
 /// Start the card anew and, for a number above 0, measure the time to read so
 /// many sectors.
@@ -288,13 +390,15 @@ enum Found {
     Nothing,
     /// It answers, but does not work.
     Broken,
+    /// It is busy for ever, and nothing but a loss of power helps.
+    Stuck,
     /// It was started; each start has another number.
     Card(u32, Info),
 }
 static FOUND: Signal<Cs, Found> = Signal::new();
 
 /// After so many failures without a success in between a card that is still
-/// there is given up for [`REST`]. Each may have taken 0.2 s, or 1 s to write.
+/// there is given up for [`REST`]. Each may have taken 0.2 s, or some seconds to write.
 const GIVE_UP: u32 = 8;
 
 /// The part of the hardware's thread.
@@ -329,7 +433,11 @@ pub async fn run(mut reader: Reader) {
                         println!("hand_card {e:?} after_ms={}", start.elapsed().as_millis());
                     }
                     if asked || broken != before {
-                        FOUND.signal(if broken { Found::Broken } else { Found::Nothing });
+                        FOUND.signal(match e {
+                            Error::Missing => Found::Nothing,
+                            Error::Busy => Found::Stuck,
+                            _ => Found::Broken,
+                        });
                     }
                     if broken {
                         again = seen + REST;
@@ -337,6 +445,7 @@ pub async fn run(mut reader: Reader) {
                 }
             }
             if asked {
+                reader.tell();
                 println!("hand_card done");
             }
             (asked, wanted) = (false, 0);
@@ -498,8 +607,8 @@ impl Far {
 /// A step of the interface ends with an error when it has taken so long: a
 /// slow or dying card must not look like an interface that hangs, for which
 /// the whole device would be started anew ([`crate::dog`]). What has begun
-/// then still takes some seconds at most: a card that is silent for one gets no
-/// more sectors.
+/// then still takes some seconds at most: a card that is silent for 3 s
+/// gets no more sectors.
 const STEP: Duration = Duration::from_secs(5);
 /// When the present step ends. Whoever has [`FILES`] sets it.
 static STEP_ENDS: Mutex<Cs, Cell<Instant>> = Mutex::new(Cell::new(Instant::MAX));
@@ -681,7 +790,11 @@ pub async fn desk() {
                 // Its cache is free again after this.
                 *files = None;
                 *maps = map::Files::new();
-                let mut slot = if matches!(found, Found::Nothing) { Slot::Gone } else { Slot::Unreadable };
+                let mut slot = match found {
+                    Found::Nothing => Slot::Gone,
+                    Found::Stuck => Slot::Stuck,
+                    Found::Broken | Found::Card(..) => Slot::Unreadable,
+                };
                 if let Found::Card(number, info) = found {
                     let options = MountOptions { read_only: !info.writable, ..MountOptions::default() };
                     let sectors = info.sectors;

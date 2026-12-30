@@ -38,8 +38,9 @@ struct State {
     /// It cannot store, and says so when it is asked.
     worn: bool,
     error: u8,
-    /// It is asked although it is busy.
-    deaf: bool,
+    /// It got something while it was busy, or a command to stop in a transfer in which all was well. The one on the
+    /// unit held its line low after such a transfer until it lost its power.
+    hung: bool,
     /// So many blocks are spoiled on their way, counted down.
     noise: u32,
     /// Blocks follow from here until it is told to stop.
@@ -47,6 +48,16 @@ struct State {
     /// The same for blocks that it gets, and how many were announced.
     writes_on: Option<u32>,
     announced: u32,
+    /// It found an error in what it got: now it waits for the command that stops, and for nothing else.
+    upset: bool,
+    /// So many bytes pass after it was selected, or told that no more comes, before it shows that it is busy.
+    lags: u32,
+    lag: u32,
+    /// So many blocks, counted down, are taken without an answer, and so is a command to write several.
+    mute: u32,
+    mute_command: bool,
+    /// All bytes that were on the bus.
+    clocks: u32,
     /// It does not know how to do several at once.
     single: bool,
     /// While it was selected: so many sectors, and the most of all times.
@@ -136,6 +147,7 @@ impl State {
             }
             12 => {
                 let was_busy = self.reads_on.take().is_some() || self.writes_on.take().is_some();
+                self.upset = false;
                 if !was_busy {
                     self.answer.push_back(4);
                     return;
@@ -154,7 +166,11 @@ impl State {
                 self.announced = argument;
             }
             25 => {
-                self.answer.push_back(0);
+                if core::mem::take(&mut self.mute_command) {
+                    self.answer.clear();
+                } else {
+                    self.answer.push_back(0);
+                }
                 self.writes_on = Some(self.number(argument));
             }
             13 => {
@@ -208,9 +224,14 @@ impl State {
         let sum = u16::from_be_bytes([data[513], data[514]]);
         if self.checks && sum != crc16(&data[1..=SECTOR]) {
             self.answer.push_back(0xEB);
+            self.upset = self.writes_on.is_some();
             return;
         }
-        self.answer.push_back(0xE5);
+        if self.mute > 0 {
+            self.mute -= 1;
+        } else {
+            self.answer.push_back(0xE5);
+        }
         self.busy = self.takes;
         self.held += 1;
         self.held_most = self.held_most.max(self.held);
@@ -224,13 +245,21 @@ impl State {
     }
 
     fn byte(&mut self, sent: u8) -> u8 {
+        self.clocks += 1;
         let busy = self.answer.is_empty() && self.busy > 0;
         self.busy -= u32::from(busy);
         if !self.selected {
             return 0xFF;
         }
+        if self.hung {
+            return 0;
+        }
         if busy {
-            assert!(self.deaf || sent == 0xFF, "it understands nothing now");
+            self.hung |= sent != 0xFF;
+            if self.lag > 0 {
+                self.lag -= 1;
+                return 0xFF;
+            }
             return 0;
         }
         if self.reads_on.is_some() {
@@ -263,14 +292,19 @@ impl State {
         }
         if self.writes_on.is_some() && self.block.is_none() && self.answer.is_empty() && self.frame.is_empty() {
             match sent {
-                0xFC => self.block = Some((0, vec![])),
-                0xFD => {
-                    (self.writes_on, self.busy) = (None, self.takes);
+                // Only one command is allowed now.
+                0x4C if self.upset => {}
+                0xFC if !self.upset => self.block = Some((0, vec![])),
+                0xFD if !self.upset => {
+                    (self.writes_on, self.busy, self.lag) = (None, self.takes, self.lags);
                     return 0xFF;
                 }
                 0xFF => return 0xFF,
-                // Only one command is allowed now.
-                other => assert_eq!(other, 0x4C),
+                // Real cards hear no command here, not even the one that stops, nor the one that makes them idle.
+                _ => {
+                    self.hung = !self.upset;
+                    return 0xFF;
+                }
             }
         }
         if self.block.is_some() && self.answer.is_empty() {
@@ -323,7 +357,8 @@ impl embedded_hal::digital::ErrorType for Select {
 
 impl embedded_hal::digital::OutputPin for Select {
     fn set_low(&mut self) -> Result<(), Infallible> {
-        self.0.0.borrow_mut().selected = true;
+        let mut s = self.0.0.borrow_mut();
+        (s.selected, s.lag) = (true, s.lags);
         Ok(())
     }
     fn set_high(&mut self) -> Result<(), Infallible> {
@@ -383,7 +418,11 @@ fn reading_never_writes() {
     start(&mut bus, &mut card).unwrap();
     wait(card.read(&mut bus, 9, &mut [0; SECTOR], || false)).unwrap();
     let state = bus.0.borrow();
-    assert!(state.commands.iter().all(|c| [0, 8, 9, 10, 17, 41, 55, 58, 59].contains(&c.0)), "{:?}", state.commands);
+    assert!(
+        state.commands.iter().all(|c| [0, 8, 9, 10, 12, 17, 41, 55, 58, 59].contains(&c.0)),
+        "{:?}",
+        state.commands
+    );
 }
 
 #[test]
@@ -479,17 +518,19 @@ fn a_busy_card_takes_nothing_for_an_answer() {
     let (mut bus, mut card) = ready(State { by_sector: true, takes: 4000, ..State::default() });
     wait(card.write(&mut bus, 5, &[1; SECTOR])).unwrap();
     assert_eq!(wait(card.stored(&mut bus)), Ok(false));
-    bus.0.borrow_mut().deaf = true;
-    assert!(wait(card.read(&mut bus, 5, &mut [0; SECTOR], || false)).is_err());
-    assert!(wait(card.write(&mut bus, 6, &[2; SECTOR])).is_err());
-    assert_eq!(bus.0.borrow().sectors.len(), 1);
+    assert_eq!(wait(card.read(&mut bus, 5, &mut [0; SECTOR], || false)), Err(Error::Busy));
+    assert_eq!(wait(card.write(&mut bus, 6, &[2; SECTOR])), Err(Error::Busy));
+    assert_eq!(wait(card.is_same(&mut bus, || false)), Err(Error::Busy));
+    assert_eq!(wait(card.begin(&mut bus)), Err(Error::Busy));
+    let state = bus.0.borrow();
+    assert!(state.sectors.len() == 1 && !state.hung);
 }
 
 /// Pulls the card out and puts in one with this name.
 fn swap(bus: &Sim, name: u8) {
     let mut s = bus.0.borrow_mut();
     (s.spi_mode, s.awake, s.name, s.checks) = (false, false, name, false);
-    (s.reads_on, s.writes_on, s.busy) = (None, None, 0);
+    (s.reads_on, s.writes_on, s.busy, s.upset, s.hung) = (None, None, 0, false, false);
 }
 
 /// A card that was away, if only for a moment, and another one in its place: neither may get what belongs to the files
@@ -666,6 +707,86 @@ fn what_was_given_up_is_not_continued() {
     let state = bus.0.borrow();
     assert!(state.sectors.len() == 5 && state.sectors[&100] == old[0]);
     assert!((200..204).all(|n| state.sectors[&n] == new[0]));
+}
+
+/// A card shows a few bytes late that it is busy. Who believes it to be done asks too early, and hears nothing.
+#[test]
+fn a_card_may_be_busy_a_little_later() {
+    for lags in [0, 1, 3, 6] {
+        let (mut bus, mut card) = ready(State { by_sector: true, takes: 700, lags, ..State::default() });
+        write_all(&mut bus, &mut card, 50, &[[1; SECTOR]; 6], 2).unwrap();
+        assert!(put(&mut bus, &mut card, 60, &[2; SECTOR]).unwrap() > 1);
+        assert_eq!(bus.0.borrow().sectors.len(), 7);
+    }
+}
+
+/// What the card answers gets lost, once: it took the block, or waits for one, and the driver does not know.
+#[test]
+fn a_lost_answer_does_not_leave_the_card_waiting() {
+    for (mute, mute_command, takes) in [(1, false, 0), (1, false, 900), (0, true, 0), (0, true, 900)] {
+        let (mut bus, mut card) = ready(State { by_sector: true, takes, ..State::default() });
+        let data = [[1; SECTOR], [2; SECTOR], [3; SECTOR]];
+        (bus.0.borrow_mut().mute, bus.0.borrow_mut().mute_command) = (mute, mute_command);
+        assert!(write_all(&mut bus, &mut card, 50, &data, 9).is_err());
+        assert_eq!(wait(card.is_same(&mut bus, || false)), Ok(true));
+        write_all(&mut bus, &mut card, 50, &data, 9).unwrap();
+        assert!(read_all(&mut bus, &mut card, 50, 3, 9).unwrap() == data);
+        assert_eq!(bus.0.borrow().sectors.len(), 3);
+    }
+}
+
+/// The driver believes all to be over, and the card waits for more. The next start finds out, also when the card is
+/// busy before.
+#[test]
+fn a_start_wakes_a_card_that_waits_for_more() {
+    for (busy, upset) in [(0, false), (0, true), (3000, false)] {
+        let (mut bus, mut card) = ready(State { by_sector: true, ..State::default() });
+        {
+            let mut s = bus.0.borrow_mut();
+            (s.writes_on, s.busy, s.upset) = (Some(7), busy, upset);
+        }
+        let mut tries = 0;
+        while let Err(e) = start(&mut bus, &mut card) {
+            assert_eq!(e, Error::Busy);
+            tries += 1;
+            assert!(tries < 200);
+        }
+        assert!(bus.0.borrow().sectors.is_empty());
+        put(&mut bus, &mut card, 5, &[1; SECTOR]).unwrap();
+    }
+}
+
+/// Told apart from an empty socket, and left alone soon: 0.7 ms at 20 us for a byte.
+#[test]
+fn a_card_that_is_busy_for_ever_is_told_from_none() {
+    let (mut bus, mut card) = ready(State { by_sector: true, ..State::default() });
+    assert_eq!(wait(card.write_many(&mut bus, 5, &[[1; SECTOR]; 3], 0, || true)), Ok(1));
+    (bus.0.borrow_mut().hung, bus.0.borrow_mut().clocks) = (true, 0);
+    for _ in 0..3 {
+        assert_eq!(start(&mut bus, &mut card), Err(Error::Busy));
+        assert!(core::mem::take(&mut bus.0.borrow_mut().clocks) < 35);
+    }
+    assert_eq!(wait(Card::new(Select(bus.clone())).quiet(&mut bus)), Err(Error::Busy));
+    // Out and in again.
+    swap(&bus, 0);
+    start(&mut bus, &mut card).unwrap();
+    write_all(&mut bus, &mut card, 5, &[[1; SECTOR]; 3], 9).unwrap();
+}
+
+/// An empty socket is looked at every few seconds, and the display waits so long: 4 ms at 20 us for a byte.
+#[test]
+fn an_empty_socket_is_soon_seen() {
+    let (mut bus, mut card) = ready(State { by_sector: true, ..State::default() });
+    assert_eq!(wait(card.write_many(&mut bus, 5, &[[1; SECTOR]; 3], 0, || true)), Ok(1));
+    // Pulled out in the middle.
+    let mut empty = Sim::default();
+    let mut looks = vec![];
+    for _ in 0..3 {
+        assert_eq!(wait(card.begin(&mut empty)), Err(Error::Missing));
+        looks.push(core::mem::take(&mut empty.0.borrow_mut().clocks));
+    }
+    // Once with the rest of a block.
+    assert!(looks[0] < 800 && looks[1] < 200 && looks[2] == looks[1], "{looks:?}");
 }
 
 /// The processor starts anew in the middle of a transfer, and the card had power all the time.

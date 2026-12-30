@@ -345,6 +345,7 @@ fn a_card_that_comes_or_goes_is_told() {
         (Slot::Ready, "Card ready"),
         (Slot::Locked, "read only"),
         (Slot::Unreadable, "cannot be read"),
+        (Slot::Stuck, "Take it out"),
     ] {
         l.s.home();
         l.hear();

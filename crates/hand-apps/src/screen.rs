@@ -115,6 +115,8 @@ pub enum Slot {
     Locked,
     /// No file system that this device knows.
     Unreadable,
+    /// It answers nothing until it loses its power.
+    Stuck,
 }
 
 /// An answer or a command for a screen.

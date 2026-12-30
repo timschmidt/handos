@@ -26,6 +26,7 @@ If that does not help, hold the key at the side for two seconds and choose **Res
 
 - **No card**: this version sees only a card that was there at the start. Leave it in and choose **Restart** in the power menu.
 - **The card cannot be read**: take it out, put it in again, and restart. If it stays like that, copy its files with a computer.
+- **The card is stuck**: it stays busy until it loses its power. Take it out and put it in again.
 - Nothing can be written: some adapters for cards have a small switch that locks them.
 
 ## No sound

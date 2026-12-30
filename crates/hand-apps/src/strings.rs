@@ -1159,11 +1159,12 @@ strings! {
         ["“", "” does not fit into the trash. Delete it for good? It cannot be brought back."],
     card_unwritten: &'static str = "The card cannot be written",
     // By `Slot`.
-    card_news: [&'static str; 4] = [
+    card_news: [&'static str; 5] = [
         "Card removed",
         "Card ready",
         "Card ready, read only",
         "The card cannot be read",
+        "The card is stuck. Take it out and put it in again.",
     ],
     mark: &'static str = "Mark",
     marks: [&'static str; 2] = ["1 mark", "marks"],
