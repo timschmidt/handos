@@ -11,7 +11,7 @@ use crate::{
     input::{self, Event, What},
     light, live, memory, mic, motion, music, net, off, panel, port,
     restart::{self, How},
-    rune, sound,
+    rune, sound, ssh,
     system::{self, System},
 };
 use core::{
@@ -20,7 +20,7 @@ use core::{
 };
 use embassy_futures::{
     join::join,
-    select::{Either, Either4, select, select4},
+    select::{Either3, Either4, select3, select4},
 };
 use embassy_sync::{
     blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
@@ -30,7 +30,8 @@ use embassy_time::{Duration, Instant, Timer, with_timeout};
 use hand_apps::{
     Id, Narrator, Notice, Shell,
     services::{
-        Action, Device as _, Flag, Level, Lock, Maps as _, Pref, Radio, Request, Settings as _, Test, Vault as _,
+        Action, Console, Device as _, Flag, Level, Lock, Maps as _, Pref, Radio, Request, Settings as _, Test,
+        Vault as _,
     },
 };
 use hand_board::light::{Keys, Wish};
@@ -289,6 +290,8 @@ pub async fn run() {
     // The line to the network, if there is one.
     let line = net::LINE.try_get().copied();
     let nets = net::NETS.try_get().copied();
+    // And the terminal's.
+    let shell_line = ssh::LINE.try_get().copied();
     let mut nets_due = Instant::MAX;
     loop {
         dog::interface(true);
@@ -369,14 +372,20 @@ pub async fn run() {
                 None => core::future::pending().await,
             }
         };
-        let told = select(news_of_net, news_of_sync);
+        let news_of_ssh = async {
+            match shell_line {
+                Some(l) => l.news().await,
+                None => core::future::pending().await,
+            }
+        };
+        let told = select3(news_of_net, news_of_sync, news_of_ssh);
         port::listen(shell, sys.is_open(Lock::Device));
         dog::interface(false);
         let mut synced = false;
         let (event, called) =
             match select4(input::events().receive(), Timer::at(due), rune::FROM_RUNE.wait(), told).await {
                 Either4::First(e) => (Some(e), false),
-                Either4::Fourth(Either::Second(())) => {
+                Either4::Fourth(Either3::Second(())) => {
                     synced = true;
                     (None, false)
                 }
@@ -456,6 +465,15 @@ pub async fn run() {
                 && apart(|| sys.exchange_net(l, net::is_online()))
             {
                 shell.notify(sys, Notice::Changed, ms());
+            }
+            // What a host says behind the lock is no reason to draw that anew.
+            if let Some(l) = shell_line
+                && apart(|| sys.exchange(l, net::is_online()))
+            {
+                ssh::tell(&Console::link(sys));
+                if !shell.is_locked(sys) {
+                    shell.notify(sys, Notice::Changed, ms());
+                }
             }
         }
         // A map that is being moved wants its next piece soon.
@@ -799,6 +817,7 @@ async fn store(sys: &mut System) {
 async fn put_away(sys: &mut System) {
     mic::finish(sys).await;
     store(sys).await;
+    ssh::end().await;
     // Memory outlives a restart, so the keys must not. If the charger is
     // found unsafe a moment from now, the device stays on, and locked.
     memory::wipe(STACK, |bottom| sys.wipe_secrets(bottom, true));

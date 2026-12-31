@@ -3,7 +3,7 @@
 use crate::{
     card, hardware, input, last, light, memory, motion, net, panel, parts, port, put,
     restart::{self, How},
-    sound, trial, ui,
+    sound, ssh, trial, ui,
 };
 use embassy_time::Timer;
 use uc8253::Frame;
@@ -41,7 +41,7 @@ async fn again(how: How) {
 /// `card [SECTORS]` looks at the card and reads so much, `card try` writes a
 /// file of 256 KB, compares and removes it; `put PATH SIZE` takes a file from
 /// `tools/bench.py put`; `scan [N]` looks for
-/// networks, `bluetooth` starts its controller, `ssh A.B.C.D` tries a host,
+/// networks, `bluetooth` starts its controller, `ssh` says how it goes,
 /// `join NAME|PASSWORD` joins one, `leave` leaves and forgets it, `radio off`
 /// ends all that.
 ///
@@ -179,10 +179,7 @@ pub async fn run() {
             },
             "scan" => net::ASK.send(net::Ask::Scan(number(words.next()).max(1))).await,
             "bluetooth" => net::ASK.send(net::Ask::Bluetooth).await,
-            "ssh" => match words.next().and_then(|a| a.parse().ok()) {
-                Some(host) => net::ASK.send(net::Ask::Ssh(host)).await,
-                None => println!("hand_error no address"),
-            },
+            "ssh" => ssh::report(),
             "join" => {
                 let all = line.text().split_once(' ').map_or("", |l| l.1.trim_start());
                 let (name, password) = all.split_once('|').unwrap_or((all, ""));

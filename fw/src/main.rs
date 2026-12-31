@@ -57,6 +57,7 @@ mod rune_lab;
 mod sha;
 mod sound;
 mod spi;
+mod ssh;
 #[cfg_attr(not(feature = "lab"), expect(dead_code, reason = "no screen uses all of it yet"))]
 mod stamp;
 mod system;
@@ -260,6 +261,7 @@ async fn main(spawner: Spawner) {
                 })
             })
             .detach();
+        ssh::start();
     }
     let uart = Uart::new(p.UART1, UartConfig::default().with_baudrate(hand_board::gps::BAUD))
         .unwrap()

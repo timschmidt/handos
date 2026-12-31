@@ -1,18 +1,17 @@
-//! Radio, network, network time, SSH, and what the interface and Rune apps
+//! Radio, network, network time, and what the interface and Rune apps
 //! fetch.
 //!
 //! The radio is off, and nothing is sent, until somebody asks. It joins only
 //! the network that the owner has named: in the settings (`hand_system::nets`
 //! keeps those, and decides) or on the console, which forgets name and
 //! password with the next start.
-use crate::{card, dice, live, memory, parts};
+use crate::{card, dice, live, memory, parts, ssh};
 use core::sync::atomic::{AtomicBool, Ordering};
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_net::{
-    Ipv4Address, Stack, StackResources,
+    Stack, StackResources,
     dns::DnsSocket,
-    tcp::TcpSocket,
     tcp::client::{TcpClient, TcpClientState},
     udp::{PacketMetadata, UdpSocket},
 };
@@ -20,7 +19,7 @@ use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channe
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use esp_hal::{
     peripherals::{BT, WIFI},
-    rng::{Rng, Trng},
+    rng::Rng,
 };
 use esp_radio::{
     ble::controller::BleConnector,
@@ -38,13 +37,11 @@ use hand_net::{
     sntp,
     wifi::{Offers, Seen, Ssid},
 };
-use hand_ssh::{Client, Config, Memory};
 use hand_system::{
     fetch,
     nets::{self, Do, News, Order, Report, Trouble, Wanted},
     online::Online,
 };
-use static_cell::StaticCell;
 
 /// The name of a network is at most 32 bytes long, a password 64.
 pub struct Network {
@@ -61,13 +58,12 @@ pub enum Ask {
     Scan(u32),
     /// Start the Bluetooth controller. It stays silent: nobody advertises.
     Bluetooth,
-    /// Speak SSH with this host as far as its key.
-    Ssh(Ipv4Address),
     Off,
 }
 pub static ASK: Channel<CriticalSectionRawMutex, Ask, 2> = Channel::new();
 
-/// Address, names, one connection for what is fetched, SSH, and the time.
+/// Address, names, one connection for what is fetched, one for the terminal,
+/// and the time.
 /// 4 KB, in PSRAM: it is not asked for much, and internal memory is short.
 const SOCKETS: usize = 5;
 
@@ -103,7 +99,7 @@ pub async fn hush() {
 }
 
 /// Whoever wants to wait for the network waits here, and not on the stack.
-static ONLINE: Online<CriticalSectionRawMutex> = Online::new();
+pub static ONLINE: Online<CriticalSectionRawMutex> = Online::new();
 
 /// The owner's network is there, and has given us an address.
 pub fn is_online() -> bool {
@@ -181,6 +177,7 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>, bt: BT<'static>) {
             spawner.spawn(carry(runner).unwrap());
             spawner.spawn(memory::far(memory::far_away(watch(stack))).unwrap());
             spawner.spawn(memory::far(memory::far_away(keep_time(stack))).unwrap());
+            spawner.spawn(memory::far(memory::far_away(ssh::carry(stack))).unwrap());
             stack
         });
         let mut bluetooth = None;
@@ -293,7 +290,6 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>, bt: BT<'static>) {
                     }
                 }
                 Ask::Bluetooth => {}
-                Ask::Ssh(host) => ssh(stack, host).await,
                 Ask::Off => break,
             }
             println!("hand_done");
@@ -670,52 +666,5 @@ async fn scan(radio: &mut WifiController<'_>, times: u32) {
             Err(e) => println!("hand_scan {e:?}"),
         }
         println!("hand_heap used={} free={}", esp_alloc::HEAP.used(), esp_alloc::HEAP.free());
-    }
-}
-
-struct Now;
-
-impl hand_ssh::Time for Now {
-    fn now(&self) -> u64 {
-        Instant::now().as_millis()
-    }
-    async fn sleep(&self, ms: u64) {
-        Timer::after_millis(ms).await;
-    }
-}
-
-/// The generator gives true random numbers only while the radio runs.
-struct Dice;
-
-impl hand_ssh::Random for Dice {
-    fn fill(&mut self, buf: &mut [u8]) -> Result<(), hand_ssh::RandomError> {
-        Trng::try_new().map_err(|_| hand_ssh::random_failed())?.read(buf);
-        Ok(())
-    }
-}
-
-async fn ssh(stack: Stack<'static>, host: Ipv4Address) {
-    static BUFFERS: StaticCell<&'static mut [[u8; 8192]; 5]> = StaticCell::new();
-    if !stack.is_link_up() {
-        println!("hand_ssh no network");
-        return;
-    }
-    // Once per start is enough for a proof.
-    let Some(all) = BUFFERS.try_init_with(|| memory::psram().write([[0; 8192]; 5])) else { return };
-    let [rx, tx, input, output, window] = &mut **all;
-    let mut socket = TcpSocket::new(stack, rx, tx);
-    socket.set_timeout(Some(Duration::from_secs(10)));
-    if let Err(e) = socket.connect((host, 22)).await {
-        println!("hand_ssh {e:?}");
-        return;
-    }
-    let mut dice = Dice;
-    let memory = Memory { input, output, window };
-    match Client::new(socket.split(), Now, &mut dice, memory, Config::new("host", 22, "nobody")) {
-        Ok(mut client) => match select(client.next(), Timer::after_secs(20)).await {
-            Either::First(e) => println!("hand_ssh {e:?}"),
-            Either::Second(()) => println!("hand_ssh silent"),
-        },
-        Err(e) => println!("hand_ssh {e:?}"),
     }
 }

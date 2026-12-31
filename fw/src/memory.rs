@@ -187,9 +187,10 @@ pub fn far_away(work: impl Future<Output = ()> + 'static) -> Far {
 
 /// The task for one of those: network, its time, card, files for it, fetching, speech, two for
 /// music, three for the USB port, the console, the motion sensor, the minutes,
-/// the receiver, Rune's caretaker and who watches the network. One place too few
-/// shows itself only on the device, so there is one to spare.
-#[embassy_executor::task(pool_size = 17)]
+/// the receiver, Rune's caretaker, who watches the network, and SSH with its
+/// socket. One place too few shows itself only on the device, so there is one to
+/// spare.
+#[embassy_executor::task(pool_size = 20)]
 pub async fn far(work: Far) {
     work.await;
 }
@@ -514,12 +515,12 @@ pub fn paint_main() {
 }
 
 /// The interface has closed all secrets: the threads that saw some of them
-/// wipe their stacks too. Network, hardware and sound.
-pub static LOCKED: [Signal<Cs, ()>; 3] = [const { Signal::new() }; 3];
+/// wipe their stacks too. Network, hardware, sound and SSH.
+pub static LOCKED: [Signal<Cs, ()>; 4] = [const { Signal::new() }; 4];
 
 /// A task of its own on such a thread: between two steps of an executor
 /// nothing but the executor itself is on the stack.
-#[embassy_executor::task(pool_size = 3)]
+#[embassy_executor::task(pool_size = 4)]
 pub async fn wiper(name: &'static str, locked: &'static Signal<Cs, ()>) {
     loop {
         locked.wait().await;
