@@ -70,7 +70,7 @@ def lock(c):
     c.text(120, 300, "Press space to unlock", "small", align="c")
 
 
-@screen("04-quick-panel", "Quick panel. Swipe down from the title bar or hold sym. Radios are switched here, never buried.")
+@screen("04-quick-panel", "Quick panel. Swipe down from the title bar or hold sym. Radios are switched here, never buried; one that the device cannot work has no tile.")
 def quick(c, light="Screen light"):
     launcher(c, None)
     ui.scrim(c, TITLE)
@@ -186,7 +186,7 @@ def radios(c):
         c.text(8, y + 15 + i * 13, n, "small")
         ui.progress(c, 60, y + 15 + i * 13, 140, v)
         c.text(232, y + 15 + i * 13, f"{round(v * 100)}%", "small", align="r")
-    ui.bar(c, "Region…", "Details", right=("Reticulum",))
+    ui.bar(c, "Region…", right=("Reticulum",))
 
 
 @screen("11-setup", "First start. Six steps, all skippable except the radio region, without which LoRa stays off.")

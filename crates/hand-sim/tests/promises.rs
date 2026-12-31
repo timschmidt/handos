@@ -314,3 +314,29 @@ fn apps_keep_their_places_without_a_card_and_say_that_it_is_missing() {
         assert!(s.stage.says("No card"), "{page}");
     }
 }
+
+/// It showed Bluetooth with a dash, and said "Not available" to a finger.
+#[test]
+fn the_quick_panel_has_only_what_works() {
+    let mut s = boot(&Disk::new());
+    play(&mut s, "key panel; wait 500");
+    for there in ["Wi-Fi", "Mesh", "GPS", "Night", "Silent"] {
+        assert!(s.stage.says(there), "{there}");
+    }
+    assert!(!s.stage.says("Bluetooth") && !s.stage.says("Cellular") && !s.stage.says("–"));
+    // The third one is GPS now, and the fifth Silent.
+    play(&mut s, "tap 200 60; wait 300; tap 120 115; wait 300");
+    assert!(s.stage.sys.radio(Radio::Gps).on == Some(true) && s.stage.sys.flag(Flag::Silent));
+}
+
+/// "Details" went to Wi-Fi, whatever was chosen.
+#[test]
+fn each_radio_opens_its_own_page() {
+    let mut s = boot(&Disk::new());
+    play(&mut s, "open radios; wait 300");
+    assert!(!s.stage.says("Details"));
+    for (down, page) in [(1, Id::Wifi), (3, Id::Nodes), (5, Id::Gps)] {
+        play(&mut s, &format!("open radios; wait 300; {}key enter; wait 300", "key down; ".repeat(down)));
+        assert_eq!(s.stage.shell.screen(), page);
+    }
+}

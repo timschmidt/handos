@@ -40,12 +40,23 @@ fn level(ui: &mut Ui<'_>, cx: &mut Cx<'_>, y: &mut i32, name: &str, l: Level) {
     *y += 26;
 }
 
+fn works(cx: &Cx<'_>, r: Radio) -> bool {
+    cx.sys.radio(r).on.is_some()
+}
+
+/// The height of a row of tiles that is not there: with less than two radios
+/// all of them are in one.
+fn missing_row(cx: &Cx<'_>) -> i32 {
+    let radios = [Radio::Wifi, Radio::Bluetooth, Radio::Mesh, Radio::Gps].iter().filter(|r| works(cx, **r)).count();
+    if radios < 2 { 58 } else { 0 }
+}
+
 impl QuickPanel {
     fn sheet(ui: &mut Ui<'_>, cx: &mut Cx<'_>, h: i32) -> Nav {
         let s = cx.s;
         ui.c.fill(Rect::new(0, CONTENT.y, SCREEN.w, h), Ink::White);
-        // The phone's tile takes the place of Bluetooth's neighbour only
-        // where there is a modem.
+        // One that nothing works has no tile. The telephone has none anywhere:
+        // switching it on is a question of its own.
         let radio = [
             (Radio::Wifi, &icons::STATUS_WIFI, s.wifi),
             (Radio::Bluetooth, &icons::STATUS_BLUETOOTH, s.bluetooth),
@@ -53,30 +64,31 @@ impl QuickPanel {
             (Radio::Gps, &icons::STATUS_GPS, s.gps),
         ];
         let flag = [(Flag::Night, &icons::STATUS_NIGHT, s.night), (Flag::Silent, &icons::STATUS_MUTE, s.silent)];
-        let tiles = radio.map(|(r, i, n)| (Tile::Radio(r), i, n)).into_iter();
+        let there = radio.map(|r| works(cx, r.0));
+        let radio = radio.into_iter().zip(there).filter(|r| r.1).map(|r| r.0);
+        let tiles = radio.map(|(r, i, n)| (Tile::Radio(r), i, n));
         let tiles = tiles.chain(flag.map(|(f, i, n)| (Tile::Flag(f), i, n)));
         for (i, (what, im, name)) in tiles.enumerate() {
             let i = i as i32;
             let r = Rect::new(6 + i % 3 * 77, CONTENT.y + 8 + i / 3 * 58, 74, 52);
-            let (on, state): (Option<bool>, Str<16>) = match what {
+            let (on, state): (bool, Str<16>) = match what {
                 Tile::Radio(r) => {
                     let st = cx.sys.radio(r);
-                    (st.on, if st.on.is_some() { st.short } else { "–".into() })
+                    (st.on == Some(true), st.short)
                 }
                 Tile::Flag(f) => {
                     let on = cx.sys.flag(f);
-                    (Some(on), if on { s.on } else { s.off }.into())
+                    (on, if on { s.on } else { s.off }.into())
                 }
             };
-            if tile(ui, r, im, name, &state, on == Some(true)) {
-                match (what, on) {
-                    (_, None) => cx.toast(s.not_there),
-                    (Tile::Radio(r), Some(on)) => super::radios::set_radio(cx, r, !on),
-                    (Tile::Flag(f), Some(on)) => cx.sys.set_flag(f, !on),
+            if tile(ui, r, im, name, &state, on) {
+                match what {
+                    Tile::Radio(r) => super::radios::set_radio(cx, r, !on),
+                    Tile::Flag(f) => cx.sys.set_flag(f, !on),
                 }
             }
         }
-        let mut y = CONTENT.y + 130;
+        let mut y = CONTENT.y + 130 - missing_row(cx);
         // A control whose hardware is missing is left out.
         if let Some(name) = light_name(cx) {
             level(ui, cx, &mut y, name, Level::ScreenLight);
@@ -106,7 +118,7 @@ impl QuickPanel {
 impl Screen for QuickPanel {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let missing = i32::from(light_name(cx).is_none()) + i32::from(!cx.sys.has(Part::Audio));
-        let h = FULL - 26 * missing;
+        let h = FULL - 26 * missing - missing_row(cx);
         ui.c.fade(Rect::new(0, CONTENT.y, SCREEN.w, SCREEN.h - CONTENT.y));
         let lag = cx.slide(ui, h);
         let below_title = Rect::new(0, CONTENT.y, SCREEN.w, SCREEN.h);

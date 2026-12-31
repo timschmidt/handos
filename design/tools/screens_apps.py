@@ -505,7 +505,7 @@ def cellular_ask(c):
         c.text(8, y + 15 + i * 13, n, "small")
         ui.progress(c, 60, y + 15 + i * 13, 140, v)
         c.text(232, y + 15 + i * 13, f"{round(v * 100)}%", "small", align="r")
-    ui.bar(c, "Region…", "Details", right=("Reticulum",))
+    ui.bar(c, "Region…", right=("Reticulum",))
     ui.dialog(c, "Cellular", "The modem looks for a network and says which SIM card it has. Calls and texts can cost money.",
               [("Cancel", {"default": True}), ("Switch on", {})], "alert")
 

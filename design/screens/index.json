@@ -23,7 +23,7 @@
  {
   "id": "04-quick-panel",
   "group": "System",
-  "note": "Quick panel. Swipe down from the title bar or hold sym. Radios are switched here, never buried.",
+  "note": "Quick panel. Swipe down from the title bar or hold sym. Radios are switched here, never buried; one that the device cannot work has no tile.",
   "black": 0.191,
   "grey": false
  },
@@ -73,7 +73,7 @@
   "id": "10-radios",
   "group": "System",
   "note": "Radios. Every transmitter in one place, with what it is doing and what it costs. A row opens its page; only the switch switches.",
-  "black": 0.126,
+  "black": 0.122,
   "grey": false
  },
  {
@@ -458,7 +458,7 @@
   "id": "33f-cellular-ask",
   "group": "Communication",
   "note": "Switching on Cellular (4G model). A modem that looks for a network sends, so the owner hears that first.",
-  "black": 0.161,
+  "black": 0.159,
   "grey": false
  },
  {

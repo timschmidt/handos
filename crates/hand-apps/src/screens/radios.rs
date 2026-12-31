@@ -111,9 +111,6 @@ impl Screen for Radios {
         if cx.sys.built(Feature::Pref(Pref::Region)) && bar.left(s.region) {
             nav = Nav::Go(Id::SettingsPage, REGION_PAGE);
         }
-        if bar.left(s.details) {
-            nav = Nav::Go(Id::Wifi, 0);
-        }
         if cx.sys.built(Feature::App(Id::Post)) && bar.right(s.nets[1]) {
             nav = Nav::Go(Id::Post, 0);
         }
