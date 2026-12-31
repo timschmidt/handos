@@ -690,6 +690,8 @@ fn a_copy_that_is_brought_back_and_cut() {
         // Before the first change it is still the old one.
         let at = starts(&sim.flash);
         let old = sim.flash[0x1_0000..].starts_with(&firmware(4, "0.8"));
+        // What starts of the new contents finds all the rest of it.
+        assert!(at.is_none() || old || sim.flash[0x1_0000..] == copy[0x1_0000..FLASH as usize]);
         assert!(at.is_none() || old || sim.flash[0x1_0000..].starts_with(&image("factory_test", "1.1", &[], 200_000)));
     };
     cut_everywhere(&make(), make, task, check, |b| {
@@ -727,6 +729,19 @@ fn a_bad_cable() {
         }
     }
     assert!(good >= 2, "{good}");
+}
+
+/// A block that was good when it was written and is not any more: the last look before the switch finds it.
+#[test]
+fn what_is_lost_later_is_noticed() {
+    let mut b = Bench::new(with_handos(4));
+    b.page.set_release(release(5)).unwrap();
+    b.look();
+    b.sim.faults.spoils = Some((150, SLOTS[1].at as usize + 100));
+    assert_eq!(b.run(Way::Same, update()), Err(Stop::Memory));
+    assert!(b.sim.changes >= 150);
+    assert!(b.sim.log.iter().all(|at| !(OTADATA.at..OTADATA.at + OTADATA.len).contains(&(*at as u32))));
+    assert_eq!(starts(&b.sim.flash), Some(SLOTS[0].at as usize));
 }
 
 /// A flash that is worn or lies: the boot record is not touched, so the old version starts.

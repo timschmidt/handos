@@ -29,6 +29,8 @@ pub struct Faults {
     pub refuse_every: Option<u32>,
     /// Never keeps what is written to this sector.
     pub worn: Option<usize>,
+    /// With this change, something elsewhere is lost that was good before.
+    pub spoils: Option<(u64, usize)>,
     /// Says that all went well and does nothing.
     pub lies: bool,
     /// Never answers.
@@ -425,6 +427,11 @@ impl Sim {
                 let n = if is_cut { d.len() / 3 } else { d.len() };
                 self.flash[at..at + n].iter_mut().zip(d).for_each(|(f, d)| *f &= d);
             }
+        }
+        if let Some((n, at)) = self.faults.spoils
+            && self.changes == n
+        {
+            self.flash[at] ^= 0x10;
         }
         if self.faults.worn.is_some_and(|w| at / SECTOR == w / SECTOR) {
             self.flash[self.faults.worn.unwrap()] = 0;
