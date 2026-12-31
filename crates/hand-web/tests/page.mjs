@@ -16,13 +16,14 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../../..');
+const TARGET = resolve(ROOT, process.env.CARGO_TARGET_DIR ?? 'target');
 const GOLDEN = join(HERE, '../golden');
 const args = process.argv.slice(2);
 const isUpdate = args.includes('--update');
 const pictures = args.includes('--pictures') ? resolve(args[args.indexOf('--pictures') + 1]) : null;
 const browser = args.find((a) => a === 'chromium' || a === 'firefox') ?? 'chromium';
 
-if (!existsSync(join(ROOT, 'target/site/try/pkg/hand_web_bg.wasm'))) {
+if (!existsSync(join(TARGET, 'site/try/pkg/hand_web_bg.wasm'))) {
   console.error('target/site/try/pkg is missing: run `cargo xtask web` first');
   process.exit(2);
 }
@@ -34,7 +35,7 @@ const RULES = "default-src 'none'; img-src 'self' data: blob:; media-src 'self' 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png',
   '.wasm': 'application/wasm' };
 const PLACES = [
-  ['/try/pkg/', join(ROOT, 'target/site/try/pkg')], ['/try/', join(ROOT, 'site/try')], ['/golden/', GOLDEN],
+  ['/try/pkg/', join(TARGET, 'site/try/pkg')], ['/try/', join(ROOT, 'site/try')], ['/golden/', GOLDEN],
   ['/', join(ROOT, 'site')],
 ];
 const frame = () => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Try it</title>

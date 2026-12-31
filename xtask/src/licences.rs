@@ -5,7 +5,11 @@
 //! into the firmware counts: no build scripts, macros or test tools. Their
 //! licence files are read where cargo keeps the sources. What only the feature
 //! `bluetooth` brings in is in the list of a firmware with that alone; the texts
-//! are in each.
+//! are in each. The image with Rune, which is no part of the firmware's file
+//! but goes onto each device, is in the same list.
+//!
+//! The programs on the website have theirs in a file `licences.txt` beside
+//! their page.
 use anyhow::{Context, bail, ensure};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -16,6 +20,14 @@ use std::process::Command;
 const TARGET: &str = "xtensa-esp32s3-none-elf";
 const OUT: &str = "crates/hand-about";
 const APACHE: &str = "Apache-2.0";
+
+/// The programs of a page: its file, and of each the folder of its workspace
+/// and the package.
+const PAGES: &[(&str, &[(&str, &str)])] = &[
+    ("site/try/licences.txt", &[(".", "hand-web"), ("crates/hand-web/rune", "hand-web-rune")]),
+    ("site/install/licences.txt", &[(".", "hand-install")]),
+];
+const WASM: &str = "wasm32-unknown-unknown";
 
 /// What is inside a package but not by its authors, or not under its licence.
 /// (Package that contains it, name, licence, text.)
@@ -80,8 +92,18 @@ pub fn run(args: &[&str]) -> anyhow::Result<()> {
     let stale: Vec<_> = old.difference(&new).collect();
     let changed: Vec<_> =
         files.iter().filter(|(f, bytes)| fs::read(out.join(f)).ok().as_ref() != Some(bytes)).collect();
+    let mut pages = Vec::new();
+    for (file, programs) in PAGES {
+        let text = page(&of_page(root, programs)?);
+        if fs::read_to_string(root.join(file)).ok().as_ref() != Some(&text) {
+            pages.push((file, text));
+        }
+    }
     if check {
-        ensure!(stale.is_empty() && changed.is_empty(), "the licence list is out of date: run `cargo xtask licences`");
+        ensure!(
+            stale.is_empty() && changed.is_empty() && pages.is_empty(),
+            "the licence list is out of date: run `cargo xtask licences`"
+        );
     } else {
         fs::create_dir_all(out.join("texts"))?;
         for (f, bytes) in &changed {
@@ -89,6 +111,9 @@ pub fn run(args: &[&str]) -> anyhow::Result<()> {
         }
         for f in stale {
             fs::remove_file(f)?;
+        }
+        for (file, text) in pages {
+            fs::write(root.join(file), text).with_context(|| (*file).to_owned())?;
         }
     }
     let texts = files.iter().filter(|(f, _)| f.starts_with("texts/"));
@@ -168,6 +193,45 @@ fn files(parts: &[Part]) -> anyhow::Result<BTreeMap<String, Vec<u8>>> {
     Ok(files)
 }
 
+/// The parts of the programs of a page, each once.
+fn of_page(root: &Path, programs: &[(&str, &str)]) -> anyhow::Result<Vec<Part>> {
+    let mut parts = Vec::new();
+    for (folder, package) in programs {
+        parts.extend(of_program(root, folder, package, WASM)?);
+    }
+    parts.extend(core_library(root)?);
+    in_order(root, parts)
+}
+
+/// The parts of one program in another workspace than the firmware's.
+fn of_program(root: &Path, folder: &str, package: &str, target: &str) -> anyhow::Result<Vec<Part>> {
+    let manifest = root.join(folder).join("Cargo.toml");
+    let place = ["--locked", "--manifest-path", manifest.to_str().context("a strange path")?];
+    let which = ["-p", package, "--target", target, "-e", "normal,no-proc-macro", "--prefix", "none", "-f", "{p}"];
+    let tree = output(root, "cargo", &[&["tree"][..], &place, &which].concat())?;
+    let used = packages_of(&tree);
+    let meta = output(root, "cargo", &[&["metadata", "--format-version", "1"][..], &place].concat())?;
+    packages(root, &used, &used, &serde_json::from_str(&meta)?)
+}
+
+/// A list, and each text once below it.
+fn page(parts: &[Part]) -> String {
+    let mut out = String::from("The programs of this page contain:\n\n");
+    let mut texts: Vec<(&str, Vec<String>)> = Vec::new();
+    for p in parts {
+        let name = format!("{} {}", p.name, p.version).trim_end().to_owned();
+        out += &format!("{name}: {}\n", p.licence);
+        match texts.iter_mut().find(|t| t.0 == p.text) {
+            Some(t) => t.1.push(name),
+            None => texts.push((&p.text, vec![name])),
+        }
+    }
+    for (text, names) in texts {
+        out += &format!("\n\n==== {} ====\n\n{text}\n", names.join(", "));
+    }
+    out
+}
+
 /// Runs a program in `fw`, which has its own compiler: this command's own must
 /// not be inherited.
 fn output(root: &Path, program: &str, args: &[&str]) -> anyhow::Result<String> {
@@ -185,24 +249,46 @@ fn output(root: &Path, program: &str, args: &[&str]) -> anyhow::Result<String> {
 fn collect(root: &Path) -> anyhow::Result<Vec<Part>> {
     const TREE: [&str; 10] =
         ["tree", "--locked", "-e", "normal,no-proc-macro", "--target", TARGET, "--prefix", "none", "-f", "{p}"];
-    fn packages_of(tree: &str) -> BTreeSet<(&str, &str)> {
-        let pair = |l| {
-            let mut w = str::split_whitespace(l);
-            Some((w.next()?, w.next()?.strip_prefix('v')?))
-        };
-        tree.lines().filter_map(pair).collect()
-    }
     let plain = output(root, "cargo", &TREE)?;
     let more = output(root, "cargo", &[&TREE[..], &["--features", EXTRA]].concat())?;
     let (plain, used) = (packages_of(&plain), packages_of(&more));
     let meta = output(root, "cargo", &["metadata", "--locked", "--format-version", "1", "--features", EXTRA])?;
-    let meta: Value = serde_json::from_str(&meta)?;
+    let mut parts = packages(root, &plain, &used, &serde_json::from_str(&meta)?)?;
+    parts.extend(of_program(root, "fw-rune", "handos-rune", TARGET)?);
+    parts.extend(core_library(root)?);
+    parts.push(Part {
+        name: "ESP-IDF boot loader".into(),
+        version: String::new(),
+        licence: APACHE.into(),
+        text: tidy(&fs::read_to_string(root.join("LICENSE-APACHE"))?),
+        only: None,
+    });
+    in_order(root, parts)
+}
+
+/// Names and versions out of what `cargo tree` prints.
+fn packages_of(tree: &str) -> BTreeSet<(&str, &str)> {
+    let pair = |l| {
+        let mut w = str::split_whitespace(l);
+        Some((w.next()?, w.next()?.strip_prefix('v')?))
+    };
+    tree.lines().filter_map(pair).collect()
+}
+
+/// The packages in `used` that are not ours, and what is inside of ours. Those
+/// that are not in `plain` come with [`EXTRA`].
+fn packages(
+    root: &Path,
+    plain: &BTreeSet<(&str, &str)>,
+    used: &BTreeSet<(&str, &str)>,
+    meta: &Value,
+) -> anyhow::Result<Vec<Part>> {
     let packages = meta["packages"].as_array().context("cargo metadata: no packages")?;
     let apache = tidy(&fs::read_to_string(root.join("LICENSE-APACHE"))?);
     let mit = fs::read_to_string(root.join("LICENSE-MIT"))?;
 
     let mut parts = Vec::new();
-    for (name, version) in &used {
+    for (name, version) in used {
         let only = (!plain.contains(&(*name, *version))).then_some(EXTRA);
         let p = packages.iter().find(|p| p["name"] == *name && p["version"] == *version);
         let p = p.with_context(|| format!("{name} {version} is not in cargo's metadata"))?;
@@ -212,7 +298,7 @@ fn collect(root: &Path) -> anyhow::Result<Vec<Part>> {
             let text = tidy(&fs::read_to_string(root.join(text)).with_context(|| (*text).to_owned())?);
             parts.push(Part { name: (*what).into(), version: String::new(), licence: (*licence).into(), text, only });
         }
-        let is_ours = folder.starts_with(root.join("fw")) || folder.starts_with(root.join("crates"));
+        let is_ours = ["fw", "fw-rune", "crates"].iter().any(|f| folder.starts_with(root.join(f)));
         if is_ours && !THEIRS.iter().any(|f| folder.starts_with(root.join(f))) {
             // A licence file in our own package stands for somebody's work.
             let known = |f: &Path| INSIDE.iter().any(|i| root.join(i.3) == f);
@@ -228,36 +314,35 @@ fn collect(root: &Path) -> anyhow::Result<Vec<Part>> {
             text_of(p, folder, licence, &apache, &mit).with_context(|| format!("{name} {version}"))?;
         parts.push(Part { name: (*name).into(), version: (*version).into(), licence, text, only });
     }
+    Ok(parts)
+}
 
-    // Not packages of the lock file, but part of every image.
+/// Not packages of a lock file, but part of every program.
+fn core_library(root: &Path) -> anyhow::Result<[Part; 2]> {
     let sysroot = output(root, "rustc", &["--print", "sysroot"])?;
     let library = Path::new(sysroot.trim()).join("lib/rustlib/src/rust/library");
     let libm = library.join("compiler-builtins/libm/LICENSE.txt");
     let libm = fs::read_to_string(&libm)
         .with_context(|| format!("{}: the compiler's component rust-src is missing", libm.display()))?;
-    parts.push(Part {
-        name: "Rust core library".into(),
+    let apache = tidy(&fs::read_to_string(root.join("LICENSE-APACHE"))?);
+    let part = |name: &str, licence: &str, text| Part {
+        name: name.into(),
         version: String::new(),
-        licence: APACHE.into(),
-        text: apache.clone(),
+        licence: licence.into(),
+        text,
         only: None,
-    });
-    parts.push(Part {
-        name: "Rust libm".into(),
-        version: String::new(),
-        licence: "MIT".into(),
-        text: tidy(&libm),
-        only: None,
-    });
-    parts.push(Part {
-        name: "ESP-IDF boot loader".into(),
-        version: String::new(),
-        licence: APACHE.into(),
-        text: apache.clone(),
-        only: None,
-    });
+    };
+    Ok([part("Rust core library", APACHE, apache), part("Rust libm", "MIT", tidy(&libm))])
+}
+
+/// By name and each once, with HandOS itself at the top.
+fn in_order(root: &Path, mut parts: Vec<Part>) -> anyhow::Result<Vec<Part>> {
+    let apache = tidy(&fs::read_to_string(root.join("LICENSE-APACHE"))?);
+    let mit = fs::read_to_string(root.join("LICENSE-MIT"))?;
     // What only some firmware has comes last, so that the rest looks alike in each.
     parts.sort_by_key(|p| (p.only, p.name.to_lowercase(), p.version.clone()));
+    let mut seen = BTreeSet::new();
+    parts.retain(|p| seen.insert((p.name.clone(), p.version.clone())));
     parts.insert(
         0,
         Part {

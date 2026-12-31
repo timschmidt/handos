@@ -15,7 +15,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::gate::root;
+use crate::gate::{root, target};
 
 /// The crate `wasm-bindgen` in `Cargo.lock` has to have the same version.
 const BINDGEN: &str = "0.2.130";
@@ -188,8 +188,7 @@ pub fn run_command(args: &[&str]) -> anyhow::Result<()> {
         ["--without-rune"] => false,
         _ => bail!("see cargo xtask help"),
     };
-    let cargo_target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root().join("target"), PathBuf::from);
-    let target = std::path::absolute(cargo_target)?;
+    let target = std::path::absolute(target())?;
     let lock = std::fs::read_to_string(root().join("Cargo.lock"))?;
     ensure!(
         lock.contains(&format!("name = \"wasm-bindgen\"\nversion = \"{BINDGEN}\"")),
@@ -206,8 +205,8 @@ pub fn run_command(args: &[&str]) -> anyhow::Result<()> {
         .current_dir(root())
         .env("CARGO_ENCODED_RUSTFLAGS", flags(STACK, &sysroot)))?;
 
-    // Always where the page looks for it, wherever cargo keeps its own files.
-    let out = root().join("target/site/try/pkg");
+    // Beside the page, as `cargo xtask site` puts it.
+    let out = target.join("site/try/pkg");
     if out.exists() {
         std::fs::remove_dir_all(&out)?;
     }
@@ -230,7 +229,7 @@ pub fn run_command(args: &[&str]) -> anyhow::Result<()> {
         let bytes = std::fs::read(&file)?;
         let gz = packed(&bytes)?.len();
         sum += gz;
-        println!("{:>10} {gz:>10}  {}", bytes.len(), file.strip_prefix(root())?.display());
+        println!("{:>10} {gz:>10}  {}", bytes.len(), file.strip_prefix(root()).unwrap_or(&file).display());
     }
     let card = pack(&root().join("crates/hand-web/card"))?;
     println!("{:>21}  packed without the card, of {MOST}\n{:>21}  the card", sum, card.len());
