@@ -76,6 +76,9 @@ pub enum Ask {
     Buzz,
     /// List the chips on the bus.
     Probe,
+    /// See [`crate::wanted`].
+    #[cfg(not(feature = "release"))]
+    Panic,
 }
 pub static ASK: Channel<CriticalSectionRawMutex, Ask, 2> = Channel::new();
 
@@ -243,6 +246,8 @@ async fn start(spawner: Spawner, p: Parts) {
                 Timer::after_millis(Effect::Key.longest_ms().into()).await;
                 motor.sleep();
             }
+            #[cfg(not(feature = "release"))]
+            Ask::Panic => crate::wanted::here(),
             Ask::Probe => {
                 let mut bus = i2c.lock().await;
                 probe::scan(&mut *bus);

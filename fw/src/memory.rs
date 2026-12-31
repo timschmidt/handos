@@ -113,6 +113,16 @@ pub fn with_huge_stack<T: Send + 'static>(_: Guarded, f: impl FnOnce() -> T + Se
     made
 }
 
+/// A word of a stack, for whoever follows one that may be damaged. All stacks
+/// lie in the internal memory below the cache or in the PSRAM, and reading
+/// there never fails.
+pub fn word(at: u32) -> Option<u32> {
+    let at = at as usize;
+    let there = (0x3fc8_8000..0x3fcf_0000).contains(&at) || (START..END).contains(&at);
+    // SAFETY: there is memory, and any bytes are a number.
+    (there && at.is_multiple_of(4)).then(|| unsafe { (at as *const u32).read_volatile() })
+}
+
 /// Room for a `T` until the next reset. PSRAM is slower than internal
 /// memory, and cannot be reached while the flash is written.
 #[inline(always)]

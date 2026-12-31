@@ -16,6 +16,8 @@ If that does not help, hold the key at the side for two seconds and choose **Res
 
 **Reopen** starts it again. The page lists some numbers for a report; it holds no messages, contacts or positions. For one of your own apps, the page says in which line it was. **Save to card** writes the same lines into the folder `HandOS` of the card, as `crash-01.txt` and so on, for you to send to somebody or not: the version of HandOS, what kind of error it was, and the place in the program, and nothing of yours. HandOS itself sends it nowhere.
 
+The place is written as numbers. Only the file `handos` from which that very build was made turns them into names: the report says which build and which image it was. If you have built HandOS yourself, keep `fw/target/xtensa-esp32s3-none-elf/release/handos` for as long as you use that build.
+
 If it happens every time, its data may be the cause: open the menu of the app, **Clear data…**.
 
 ## The clock shows no time, or a wrong one

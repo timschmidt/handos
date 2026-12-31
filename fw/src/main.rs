@@ -66,6 +66,8 @@ mod system;
 mod trial;
 mod ui;
 mod update;
+#[cfg(not(feature = "release"))]
+mod wanted;
 
 use core::sync::atomic::{AtomicBool, Ordering};
 use embassy_executor::Spawner;
@@ -99,10 +101,11 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     if AGAIN.swap(true, Ordering::Relaxed) {
         esp_hal::system::software_reset();
     }
-    last::keep(info);
+    last::keep();
     dog::hurry();
     port::give_back();
-    println!("hand_panic {info}");
+    println!("hand_panic {}", info.message());
+    last::tell();
     rune::note_fall();
     // Start again soon: nobody watches the charger until then.
     esp_hal::delay::Delay::new().delay_millis(500);

@@ -4,6 +4,10 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **A crash keeps addresses instead of a file and a line:** up to twelve, from the panic back through its callers, with the build and a name of the image. The console, the page of a crash and its report show them, and `tools/where.py` makes functions, files and lines of them with the ELF file of that build, which has to be kept. The names had taken 198 KB: 4,443,840 bytes instead of 4,641,456, 537 KB of the slot are free.
+  - Reckoned on 8,583 panics whose place the firmware itself still named: for 94.5 % the address gives that very line, for 1.6 % the function without a line, for the others another line, mostly in the core library. The text of a panic is on the console as before, and never kept.
+  - The walk along the stack is tested on the PC with made-up and damaged stacks, the tool with a made-up firmware. **Not tried on the unit:** whether the addresses are right there, on both cores and out of an interrupt. `panic here`, `core1`, `interrupt`, `fault` and `deep` on the console are there for that, not in a release.
+  - It did not help to leave the texts of the log out (0.2 KB), nor to build `hand-system` alone for size (3 KB).
 - **A card that is damaged or made to do harm:** a chain of clusters that leads back to itself was followed for as long as the volume is large, in the thread of the screen as well, and a new card is looked at by itself. A circle is found now after a few times its length, for files, folders and removal, and the file is reported as damaged. The volume remembers four places on long chains, so that a jump to the end of a long file is not the whole way each time.
   - Any clusters that are freed make it forget them all. The first version forgot too little: a file that was still open after it had been removed could leave a place that sent the next file to a wrong cluster. A random test found it before it was published; with the cure 600 runs on each file system passed.
   - Sound cards take no more sector reads, and on the unit lists, a long book and the measured speeds are as before.

@@ -15,8 +15,15 @@
 //!
 //! What this cannot help against: a firmware that stops before it asks.
 //! [`begin`] therefore comes as early as the flash can be used.
+//!
+//! [`fall`] is about how a firmware came to end itself.
 #![no_std]
 #![forbid(unsafe_code)]
+
+#[cfg(test)]
+extern crate std;
+
+pub mod fall;
 
 use embedded_storage_async::nor_flash::{MultiwriteNorFlash, NorFlash};
 use hand_update::boot::{BootData, RECORD_LEN};

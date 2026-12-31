@@ -233,6 +233,7 @@ pub async fn run() {
                 println!("hand_ok");
                 crate::rune_lab::ASK.send(line).await;
             }
+            "panic" => crate::wanted::command(words.next()).await,
             // Core 0 stands still: the watchdog has to notice.
             #[cfg(feature = "lab")]
             "hang" => {

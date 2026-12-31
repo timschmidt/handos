@@ -26,6 +26,7 @@ use hand_system::{
     rune::{Desk, Memory},
     talk,
 };
+use hand_trial::fall::Way;
 use hand_ui::Str;
 use hand_vault::kdf::Cost;
 
@@ -261,8 +262,11 @@ pub fn start() -> System {
             false => "Rune took the processor down",
         }
         .into();
-        // A file of the source and a line.
+        // For `tools/where.py`: which firmware, and the addresses in it.
         lines[2] = last::words().as_str().into();
+        for (line, four) in lines[3..].iter_mut().zip(last::way().chunks(4)) {
+            *line = hand_ui::text!("{}", Way(four));
+        }
         HAS_NEWS.store(true, Ordering::Relaxed);
         rest.crash = Some(Crash { damage, app: RUNE_APP, lines, ..Crash::default() });
     }
