@@ -90,6 +90,11 @@ impl<'a> History<'a> {
         self.hint.set((0, 0));
     }
 
+    /// Overwrites what lies in the memory, once it is cleared.
+    pub fn wipe(&mut self) {
+        self.buf.fill(0);
+    }
+
     /// Position `by` bytes after `at`; both at most the ring's size.
     fn after(&self, at: usize, by: usize) -> usize {
         let p = at + by;

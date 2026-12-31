@@ -6,6 +6,26 @@ mod common;
 use common::{Rng, Store, all_lines, all_text, screen, wild};
 use hand_term::*;
 
+/// Not only out of sight: a memory that is read later has nothing of it.
+#[test]
+fn a_wipe_leaves_no_trace() {
+    let mut store = Store::new(60, 30, 4000);
+    let mut term = store.term(40, 10);
+    for i in 0..100 {
+        term.feed(format!("line {i} \u{1b}[1me\u{301}\u{1b}[m\r\n").as_bytes());
+    }
+    term.feed(b"\x1b]2;title\x07\x1b[?1049hhalf of a sequence\x1b[?1000h\x1b[c\x1b[3");
+    term.wipe();
+    assert_eq!((term.view(), term.title(), term.replies().len(), term.on_alternate()), ((0, 0), "", 0, false));
+    term.feed(b"4mx");
+    assert_eq!(screen(&term)[0], "4mx", "the sequence is forgotten too");
+    term.wipe();
+    drop(term);
+    assert!(store.cells.iter().all(|c| *c == Cell::BLANK));
+    assert!(store.marks.iter().all(|m| *m == Marked::FREE));
+    assert!(store.history.iter().all(|b| *b == 0));
+}
+
 // -- Wrapping anew
 
 /// Rows that a list of lines takes at a width, and the cursor behind them.

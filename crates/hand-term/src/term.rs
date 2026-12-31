@@ -419,6 +419,20 @@ impl<'a> Terminal<'a> {
     pub fn clear_history(&mut self) {
         self.s.clear_history();
     }
+
+    /// Forget everything, as if nothing had ever come from the other side.
+    /// Nothing of it is left in the memory either.
+    pub fn wipe(&mut self) {
+        (self.parser, self.cut, self.cut_len) = (Parser::new_with_size(), [0; 4], 0);
+        let s = &mut self.s;
+        s.full_reset();
+        s.cells.fill(Cell::BLANK);
+        s.table.fill(Marked::FREE);
+        s.clear_history();
+        s.history.wipe();
+        (s.title, s.saved_title, s.replies, s.request) = (Text::EMPTY, Text::EMPTY, Text::EMPTY, None);
+        s.events = Events::default();
+    }
 }
 
 /// Bytes of a character by its first byte.
