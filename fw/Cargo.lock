@@ -1683,6 +1683,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-cell"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "embedded-io-async 0.7.0",
+ "heapless",
+]
+
+[[package]]
 name = "hand-dsp"
 version = "0.1.0"
 dependencies = [
@@ -2042,6 +2051,7 @@ dependencies = [
  "esp-rtos",
  "hand-apps",
  "hand-board",
+ "hand-cell",
  "hand-dsp",
  "hand-fs",
  "hand-games",

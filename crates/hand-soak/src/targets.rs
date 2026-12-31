@@ -1,5 +1,5 @@
 //! All targets. Those with a body in a crate's `fuzz` folder share it with cargo-fuzz and with the crate's tests.
-use crate::samples::{corpus, folder};
+use crate::samples::{corpus, folder, unhex};
 use crate::{Target, mesh, net, records};
 use hand_map::format::HEADER_LEN;
 use hand_map::label::{Face, Font};
@@ -9,6 +9,8 @@ use hand_map::{draw, format, gpx, label, make, mvt, pmtiles};
 mod audio;
 #[path = "../../hand-books/fuzz/src/lib.rs"]
 mod books;
+#[path = "../../hand-cell/tests/damage/mod.rs"]
+mod cell;
 #[path = "../../hand-games/fuzz/src/lib.rs"]
 mod games;
 #[path = "../../hand-image/fuzz/src/lib.rs"]
@@ -169,11 +171,30 @@ pub fn all() -> Vec<Target> {
             words: &[b"\xb5\x62\x01\x07", b"$GNRMC,", b"$GNGGA,", b"*", b"\r\n"],
             run: gps,
         },
+        Target { name: "cell-message", samples: texts, most: 192, words: &[], run: cell::message },
+        Target {
+            name: "cell-modem",
+            samples: || vec![cell::TALK.into()],
+            most: 4 << 10,
+            words: &[b"\r\nOK\r\n", b"+CMGL: ", b"+CLCC: ", b"+CDS: 25\r\n", b"> ", b"\"", b",", b"RING\r\n"],
+            run: cell::modem,
+        },
     ];
     all.extend(net::targets());
     all.extend(mesh::targets());
     all.extend(records::targets());
     all
+}
+
+/// Text messages: one from a published example, one part of a longer one, and a report.
+fn texts() -> Vec<Vec<u8>> {
+    [
+        "0891180978563412F0040B809010325476F80008022031611463630A30533093306B3061306F",
+        "0044048121430000622113210000401205000 3CC0201906536FB0DBABFE56C32",
+        "0006290181016221132100004062211321000040 00",
+    ]
+    .map(|s| unhex(&s.replace(' ', "")))
+    .into()
 }
 
 /// A chain that ends, and one in a circle, for each volume.
