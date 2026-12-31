@@ -192,7 +192,7 @@ impl Screen for Terminal {
             // that somewhere else.
             match p.key {
                 Key::Enter if closed => return self.connect_again(cx),
-                Key::Backspace if closed => return Nav::Back,
+                Key::Backspace | Key::Escape if closed => return Nav::Back,
                 _ if link != Link::Open => {}
                 k => {
                     cx.sys.unmark_console();

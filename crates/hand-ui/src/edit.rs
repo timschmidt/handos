@@ -123,6 +123,16 @@ impl Edit {
         !self.selection().is_empty() && self.insert(buf, "")
     }
 
+    /// Deletes the selection, or the character behind the caret. False if
+    /// there is nothing to delete.
+    pub fn delete(&mut self, buf: &mut dyn TextBuf) -> bool {
+        self.settle(buf.text());
+        if self.selection().is_empty() {
+            self.caret = moved(buf.text(), self.caret, Move::Right);
+        }
+        !self.selection().is_empty() && self.insert(buf, "")
+    }
+
     /// Moves the caret. Without `select`, a selection first collapses to the
     /// side of the move.
     pub fn go(&mut self, text: &str, m: Move, select: bool) {
@@ -252,6 +262,16 @@ mod tests {
         assert_eq!(t, "cold ");
         e.go(&t, Move::Start, false);
         assert!(!e.backspace(&mut t));
+        assert!(e.delete(&mut t));
+        assert_eq!((t.as_str(), e.caret()), ("old ", 0));
+        e.go(&t, Move::End, true);
+        assert!(e.delete(&mut t), "the selection goes as with Backspace");
+        assert_eq!(t, "");
+        assert!(!e.delete(&mut t));
+        let mut t = Str::<8>::from("aéb");
+        let mut e = Edit::at(1);
+        assert!(e.delete(&mut t));
+        assert_eq!((t.as_str(), e.caret()), ("ab", 1));
     }
 
     #[test]

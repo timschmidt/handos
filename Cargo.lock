@@ -1115,6 +1115,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-hid"
+version = "0.1.0"
+dependencies = [
+ "hand-ui",
+]
+
+[[package]]
 name = "hand-image"
 version = "0.1.0"
 dependencies = [
@@ -1362,6 +1369,7 @@ dependencies = [
  "hand-cell",
  "hand-fs",
  "hand-games",
+ "hand-hid",
  "hand-image",
  "hand-index",
  "hand-library",
@@ -1379,6 +1387,7 @@ dependencies = [
  "hand-ssh",
  "hand-tags",
  "hand-term",
+ "hand-ui",
  "hand-update",
  "hand-vault",
  "sunset",

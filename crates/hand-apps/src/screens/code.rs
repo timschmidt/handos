@@ -887,6 +887,7 @@ impl Output {
                 Key::Char(c) => _ = self.edit.insert(&mut self.line, c.encode_utf8(&mut [0; 4])),
                 Key::Sign(c) => _ = symbol(c).filter(|s| *s != "\n").map(|s| self.edit.insert(&mut self.line, s)),
                 Key::Backspace if !self.line.is_empty() => _ = self.edit.backspace(&mut self.line),
+                Key::Delete => _ = self.edit.delete(&mut self.line),
                 Key::Left => self.edit.go(&line, To::Left, p.shift),
                 Key::Right => self.edit.go(&line, To::Right, p.shift),
                 Key::LineStart => self.edit.set(0, p.shift),

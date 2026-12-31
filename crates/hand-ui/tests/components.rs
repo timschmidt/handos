@@ -216,3 +216,19 @@ fn one_backspace_too_many_does_not_lead_back() {
     // Nothing was ever there.
     assert_eq!(press(&mut edit, &mut text, now + 100, false), (false, false));
 }
+
+/// Delete takes what stands behind the caret. At the end of the text there is
+/// nothing, and it leads nowhere.
+#[test]
+fn delete_in_a_field() {
+    let (mut st, status) = (UiState::default(), Status::default());
+    let mut text: Str<16> = "abc".into();
+    let mut edit = Edit::at(1);
+    let mut all = Vec::new();
+    for now in [1000, 1100, 1200] {
+        let mut ui = Ui::event(&mut st, &status, Input::Key(Key::Delete.into()), now);
+        let changed = ui.autofocus().field(Rect::new(10, 40, 100, 26), &mut edit, &mut text, "");
+        all.push((changed, ui.finish().unused.is_none(), text.to_string()));
+    }
+    assert_eq!(all, [(true, true, "ac".into()), (true, true, "a".into()), (true, true, "a".into())]);
+}

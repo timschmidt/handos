@@ -156,6 +156,17 @@ impl Ui<'_> {
                     true
                 }
             }
+            // At the end of the text it does nothing, and leads nowhere.
+            Key::Delete => {
+                st.settle(buf.text());
+                if st.selection().is_empty() {
+                    st.go(buf.text(), Move::Right, true);
+                }
+                if !st.selection().is_empty() {
+                    news = replace(tools, st, buf, "");
+                }
+                true
+            }
             Key::Left | Key::Right => {
                 let before = (st.caret(), st.selection());
                 st.go(buf.text(), if p.key == Key::Left { Move::Left } else { Move::Right }, p.shift);
@@ -254,7 +265,7 @@ impl Ui<'_> {
                 if self.edit_key(st, buf, p, mode) {
                     self.take();
                     self.caret_moved();
-                    changed = matches!(p.key, Key::Char(_) | Key::Backspace | Key::Command(_));
+                    changed = matches!(p.key, Key::Char(_) | Key::Backspace | Key::Delete | Key::Command(_));
                 }
                 self.one_too_many(p, changed);
             }
@@ -415,7 +426,8 @@ impl Ui<'_> {
                 if used {
                     self.take();
                     self.caret_moved();
-                    changed = matches!(p.key, Key::Char(_) | Key::Enter | Key::Backspace | Key::Command(_));
+                    changed =
+                        matches!(p.key, Key::Char(_) | Key::Enter | Key::Backspace | Key::Delete | Key::Command(_));
                 }
                 self.one_too_many(p, changed);
             }

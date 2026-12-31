@@ -339,6 +339,10 @@ impl<'m> Workshop<'m> {
                 self.ed.backspace();
                 Ok(())
             }
+            Key::Delete => {
+                self.ed.delete();
+                Ok(())
+            }
             Key::Up | Key::Down if self.offers() && !p.shift => {
                 let n = self.names.choices().len();
                 let at = self.marked().unwrap_or(0);

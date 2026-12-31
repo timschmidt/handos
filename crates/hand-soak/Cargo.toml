@@ -15,6 +15,7 @@ hand-books = { path = "../hand-books" }
 hand-cell = { path = "../hand-cell" }
 hand-fs = { path = "../hand-fs", features = ["std"] }
 hand-games = { path = "../hand-games" }
+hand-hid = { path = "../hand-hid" }
 hand-image = { path = "../hand-image" }
 hand-index = { path = "../hand-index" }
 hand-library = { path = "../hand-library" }
@@ -32,6 +33,7 @@ hand-speech = { path = "../hand-speech" }
 hand-ssh = { path = "../hand-ssh" }
 hand-tags = { path = "../hand-tags" }
 hand-term = { path = "../hand-term" }
+hand-ui = { path = "../hand-ui" }
 hand-update = { path = "../hand-update" }
 hand-vault = { path = "../hand-vault" }
 sunset = { path = "../hand-ssh/sunset", default-features = false, features = ["larger"] }

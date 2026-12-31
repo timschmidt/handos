@@ -16,6 +16,8 @@ mod books;
 mod cell;
 #[path = "../../hand-games/fuzz/src/lib.rs"]
 mod games;
+#[path = "../../hand-hid/tests/damage/mod.rs"]
+mod hid;
 #[path = "../../hand-image/fuzz/src/lib.rs"]
 mod image;
 #[path = "../../hand-index/fuzz/src/lib.rs"]
@@ -199,6 +201,13 @@ pub fn all() -> Vec<Target> {
             run: cell::modem,
         },
     ];
+    all.push(Target {
+        name: "hid",
+        samples: hid::samples,
+        most: 2 << 10,
+        words: &[b"\xa1\x01", b"\x05\x07"],
+        run: hid::keyboard,
+    });
     all.extend(net::targets());
     all.extend(mesh::targets());
     all.extend(records::targets());

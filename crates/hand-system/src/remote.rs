@@ -525,6 +525,11 @@ impl Console for Remote<'_> {
         let (key, mods) = match k {
             Key::Char(c) => (TermKey::Char(c), Mods::NONE),
             Key::Ctrl(c) => (TermKey::Char(c), Mods::CTRL),
+            Key::Alt(c) => (TermKey::Char(c), Mods::ALT),
+            Key::Function(n) => (TermKey::F(n), Mods::NONE),
+            Key::Delete => (TermKey::Delete, Mods::NONE),
+            Key::LineStart => (TermKey::Home, Mods::NONE),
+            Key::LineEnd => (TermKey::End, Mods::NONE),
             Key::Enter => (TermKey::Enter, Mods::NONE),
             Key::Backspace => (TermKey::Backspace, Mods::NONE),
             Key::Escape => (TermKey::Escape, Mods::NONE),

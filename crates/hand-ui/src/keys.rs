@@ -49,6 +49,13 @@ pub enum Key {
     Char(char),
     /// Ctrl with a letter, in the terminal.
     Ctrl(char),
+    /// Alt with a character, in the terminal. As the next two, only an external
+    /// keyboard has it.
+    Alt(char),
+    /// F1 to F12, in the terminal.
+    Function(u8),
+    /// Deletes what stands behind the caret.
+    Delete,
     /// In code: the sign that belongs to this letter, see `r07-signs`.
     Sign(char),
     Enter,
