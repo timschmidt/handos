@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{csp}}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{about}}">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f3f2ee" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151515" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="{{address}}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="HandOS">
+<meta property="og:title" content="{{title}}">
+<meta property="og:description" content="{{about}}">
+<meta property="og:url" content="{{address}}">
+<meta property="og:image" content="{{card}}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="HandOS, a pocket organiser for the T-Deck Pro, with its Home screen: sixteen apps in four rows">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="{{icon}}" type="image/svg+xml">
+<link rel="icon" href="{{icon-png}}" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="{{icon-large}}">
+<link rel="stylesheet" href="{{style}}">
+{{head}}</head>
+<body class="{{class}}">
+<a class="skip" href="#content">To the content</a>
+<header>
+<a class="tab" href="{{home}}">{{mark}}HandOS</a>
+<nav aria-label="Pages">
+<ul>
+{{nav}}</ul>
+</nav>
+</header>
+<main id="content">
+{{body}}
+</main>
+<footer>
+<p>HandOS is an independent project. It is not by LilyGO, and it has nothing to do with Palm OS beyond liking it: Palm programs do not run on it.</p>
+<p>Free software, MIT or Apache-2.0. <a href="{{repo}}">Source on GitHub</a>. <a href="{{source}}">Source of this page</a>.</p>
+<p>This site loads nothing from others, counts nobody and sets no cookies.</p>
+</footer>
+</body>
+</html>

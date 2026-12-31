@@ -7,9 +7,10 @@
 mod examples;
 mod file;
 mod markdown;
-mod sources;
+pub(crate) mod sources;
 
-pub(crate) use file::pack;
+pub(crate) use file::{Names, pack};
+pub(crate) use markdown::{NOT_INSTALLED, highlight};
 
 use anyhow::{Context, bail, ensure};
 use std::fs;
