@@ -9,7 +9,7 @@ use crate::{
     dog, flash,
     hardware::{self, MOTOR, Motor},
     input::{self, Event, What},
-    light, live, lora, memory, mic, motion, music, net, off, panel, port,
+    light, live, lora, memory, mic, motion, music, net, off, panel, port, post,
     restart::{self, How},
     rune, sound, ssh,
     system::{self, System},
@@ -20,7 +20,7 @@ use core::{
 };
 use embassy_futures::{
     join::join,
-    select::{Either3, Either4, select3, select4},
+    select::{Either3, Either4, select, select3, select4},
 };
 use embassy_sync::{
     blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
@@ -292,6 +292,7 @@ pub async fn run() {
     let nets = net::NETS.try_get().copied();
     // And the terminal's.
     let shell_line = ssh::LINE.try_get().copied();
+    let letters = post::LINE.try_get().copied();
     let mut nets_due = Instant::MAX;
     loop {
         dog::interface(true);
@@ -377,7 +378,13 @@ pub async fn run() {
                 None => core::future::pending().await,
             }
         };
-        let told = select3(news_of_net, news_of_sync, news_of_ssh);
+        let news_of_post = async {
+            match letters {
+                Some(l) => l.news().await,
+                None => core::future::pending().await,
+            }
+        };
+        let told = select3(news_of_net, news_of_sync, select(news_of_ssh, news_of_post));
         port::listen(shell, sys.is_open(Lock::Device));
         dog::interface(false);
         let mut synced = false;
@@ -459,6 +466,14 @@ pub async fn run() {
             }
             if let Some(n) = lora::trade(sys) {
                 shell.notify(sys, n, ms());
+            }
+            if let Some(l) = letters
+                && let Some(n) = apart(|| sys.exchange_post(l, net::is_online()))
+            {
+                // As above: only a message is a reason behind the lock.
+                if n != Notice::Changed || !shell.is_locked(sys) {
+                    shell.notify(sys, n, ms());
+                }
             }
             if sys.code_waits() || sys.gallery.want().is_some() {
                 sys.make_room();
