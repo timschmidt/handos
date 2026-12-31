@@ -518,7 +518,7 @@ fn what_opens_over_a_page_leaves_no_grey_on_the_title() {
         u.wait(2000);
         u.key("backspace");
     };
-    let ways: [(&str, &dyn Fn(&mut Unit)); 3] = [("menu", &menu), ("quick panel", &quick), ("banner", &banner)];
+    let ways = [("menu", menu as fn(&mut Unit)), ("quick panel", quick), ("banner", banner)];
     for (name, open) in ways {
         for seed in 1..=4 {
             let mut u = Unit::new(seed);
