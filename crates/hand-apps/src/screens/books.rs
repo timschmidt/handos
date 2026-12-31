@@ -204,6 +204,9 @@ impl Screen for Page {
         }
         let p = cx.sys.book_place();
         ui.c.hline(0, BAR_TOP, CONTENT.w);
+        if p.pages == 0 {
+            return Nav::Stay;
+        }
         draw_progress(&mut ui.c, Rect::new(8, BAR_TOP + 9, 224, 6), p.page as i32, p.pages as i32);
         let at: Str<32> = text!("{} {} {} {}", s.page, p.page, s.of, p.pages);
         ui.c.text(8, BAR_TOP + 21, &at, &SMALL, Ink::Black);

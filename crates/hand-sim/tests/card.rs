@@ -9,7 +9,7 @@ use hand_fs::FsKind;
 use hand_fs::host::{SparseDisk, blank, block_on};
 use hand_fs::{CacheSlot, MountOptions, OpenMode, Volume};
 use hand_sim::card::{Card, bitmap, put};
-use hand_sim::machine::{Disk, Real, Sim, start};
+use hand_sim::machine::{Disk, Machine, Real, Sim, start};
 use hand_sim::script;
 use hand_ui::Key;
 
@@ -628,7 +628,17 @@ fn a_long_job_holds_up_nobody() {
         put(&mut card, &format!("/Pictures/{i}.bmp"), &bitmap(300, 200, |x, _| x % 256)).unwrap();
     }
     let mut s = boot(card);
-    play(&mut s, "open books; wait 500; key enter; wait 300");
+    play(&mut s, "open books; wait 500; key enter; wait 300; key back; wait 300");
+    s.stage.keys(&[Key::Enter]);
+    // It never says that it is a short one, also when it is opened again.
+    for _ in 0..300 {
+        _ = Machine::work(&mut s.stage.sys, &mut s.helpers);
+        let p = s.stage.sys.book_place();
+        if s.stage.sys.book_state() == BookState::Ready {
+            assert!(p.pages == 0 || p.pages > 1000, "{p:?}");
+        }
+    }
+    s.wait(100);
     // The first page is there although most of the book is not.
     assert_eq!(s.stage.sys.book_state(), BookState::Ready);
     assert!(page(&s).contains("the best of times"));

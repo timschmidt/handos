@@ -223,6 +223,7 @@ pub enum Hunt {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct BookPlace {
     pub page: u32,
+    /// 0 as long as nobody knows it.
     pub pages: u32,
     /// Minutes left in the chapter, if the reading speed is known.
     pub minutes: Option<u16>,

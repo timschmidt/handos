@@ -254,7 +254,11 @@ fn look(s: &Shelf) -> impl PartialEq + use<> {
     let row = (0..l.count).find(|i| l.row(*i).is_some());
     let rows = row.map_or(0, |r| (r..l.count).take_while(|i| l.row(*i).is_some()).count());
     // A number that counts up need not be shown at each step.
-    let pages = if b.complete { b.pages } else { b.pages / 50 };
+    let pages = match (b.complete, b.laid) {
+        (true, _) => b.pages,
+        (false, 0) => u32::MAX,
+        (false, _) => b.pages / 50,
+    };
     let found = s.shelf.find.state;
     // Of one that goes on being made ready behind other screens nothing is shown.
     let made = if b.phase == Phase::Closed { 0 } else { b.permille / 50 };
@@ -471,12 +475,13 @@ impl Books for Reader<'_> {
     }
     fn book_place(&self) -> BookPlace {
         let b = &self.desk.shelf.book;
-        // Until the last page is found, their number is a guess.
-        let all = if b.complete || b.laid == 0 {
-            b.pages
-        } else {
-            (u64::from(b.pages) * u64::from(b.length()) / u64::from(b.laid)) as u32
-        };
+        // Until the last page is found, their number is a guess, and before the
+        // first one there is nothing to guess from.
+        if !b.complete && b.laid == 0 {
+            return BookPlace::default();
+        }
+        let all =
+            if b.complete { b.pages } else { (u64::from(b.pages) * u64::from(b.length()) / u64::from(b.laid)) as u32 };
         let guess = (u64::from(all) * u64::from(b.top.offset) / u64::from(b.length().max(1))) as u32;
         let page = b.page_no.unwrap_or(guess) + 1;
         BookPlace { page, pages: all.max(page), minutes: None }
