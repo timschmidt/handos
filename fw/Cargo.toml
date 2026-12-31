@@ -176,9 +176,6 @@ overflow-checks = true
 [profile.release.package.hand-term]
 overflow-checks = true
 
-[profile.release.package.hand-update]
-overflow-checks = true
-
 [profile.release.package.hand-vault]
 overflow-checks = true
 
@@ -186,7 +183,7 @@ overflow-checks = true
 overflow-checks = true
 
 # These wait for the owner or the network: as small as they can be. Not for a
-# crate that names a cipher or a curve: generic crypto is built with the settings
+# crate that works with a cipher or a curve: generic crypto is built with the settings
 # of the crate that uses it, and would get slower.
 [profile.release.package.hand-about]
 opt-level = "z"
@@ -220,6 +217,10 @@ overflow-checks = true
 opt-level = "z"
 overflow-checks = true
 
+[profile.release.package.hand-update]
+opt-level = "z"
+overflow-checks = true
+
 [profile.release.package.rustls]
 opt-level = "z"
 overflow-checks = false
@@ -227,6 +228,14 @@ overflow-checks = false
 [profile.release.package.rustls-webpki]
 opt-level = "z"
 overflow-checks = false
+
+# The firmware itself, and with it all that is generic over its card, its network
+# and its flash: a third of the code. No cipher and no curve is among that, they
+# are behind functions of their crates; the hash that it names does its work in
+# `sha2`. What draws, decodes and drives the panel is in crates of its own, too.
+[profile.release.package.handos-fw]
+opt-level = "z"
+overflow-checks = true
 
 # Screens: they place things on 240 x 320 pixels, and nothing they reckon with
 # can reach memory, as they have no `unsafe`. Their tests and the simulator run
