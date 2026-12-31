@@ -15,11 +15,11 @@ use core::{fmt, marker::PhantomData};
 use digest::Digest;
 #[cfg(feature = "mlkem")]
 use ml_kem::{
-    B32, Ciphertext, DecapsulationKey, Key, KeyExport, MlKem768, Seed,
+    B32, Ciphertext, DecapsulationKey, Key, KeyExport, MlKem768, Seed, SharedKey,
     kem::{Decapsulate, EncapsulationKey},
 };
-use sha2::Sha256;
-use zeroize::ZeroizeOnDrop;
+use sha2::{Sha256, Sha512};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::*;
 use encrypt::{Cipher, Integ, KeysRecv, KeysSend};
@@ -31,18 +31,23 @@ use random::Rand;
 use sign::SigType;
 use sshnames::*;
 use sshwire::{
-    BinString, Blob, SSHWireDigestUpdate, hash_mpint, hash_ser, hash_ser_length,
+    BinString, Blob, SSHEncode, SSHWireDigestUpdate, hash_mpint, hash_ser,
+    hash_ser_length,
 };
 use traffic::TrafSend;
 
-// at present we only have curve25519 with sha256
-const MAX_SESSID: usize = 32;
+// sntrup761 uses sha512
+const MAX_SESSID: usize = 64;
 pub type SessId = heapless::Vec<u8, MAX_SESSID>;
 
 // TODO this will be configurable.
 const fixed_options_kex: &[&str] = &[
     #[cfg(feature = "mlkem")]
     SSH_NAME_MLKEM_X25519,
+    #[cfg(feature = "sntrup761")]
+    SSH_NAME_SNTRUP_X25519,
+    #[cfg(feature = "sntrup761")]
+    SSH_NAME_SNTRUP_X25519_OPENSSH,
     SSH_NAME_CURVE25519,
     SSH_NAME_CURVE25519_LIBSSH,
 ];
@@ -153,15 +158,73 @@ pub(crate) enum Kex<CS: CliServ> {
     Taken,
 }
 
+/// The hash function that belongs to the key exchange method
+#[derive(Debug, Clone)]
+enum Hash {
+    Sha256(Sha256),
+    // Used by sntrup761
+    #[allow(dead_code)]
+    Sha512(Sha512),
+}
+
+impl Hash {
+    /// Output size of the largest
+    const MAX: usize = MAX_SESSID;
+
+    /// A fresh one of the same function
+    fn fresh(&self) -> Self {
+        match self {
+            Self::Sha256(_) => Self::Sha256(Sha256::new()),
+            Self::Sha512(_) => Self::Sha512(Sha512::new()),
+        }
+    }
+
+    fn size(&self) -> usize {
+        match self {
+            Self::Sha256(_) => Sha256::output_size(),
+            Self::Sha512(_) => Sha512::output_size(),
+        }
+    }
+
+    /// Writes the result to the start of `out`, and returns that part
+    fn finish(self, out: &mut [u8; Self::MAX]) -> &mut [u8] {
+        let out = &mut out[..self.size()];
+        // OK unwrap, the size is right
+        match self {
+            Self::Sha256(h) => h.finalize_into((&mut *out).try_into().unwrap()),
+            Self::Sha512(h) => h.finalize_into((&mut *out).try_into().unwrap()),
+        }
+        out
+    }
+}
+
+impl SSHWireDigestUpdate for Hash {
+    fn digest_update(&mut self, data: &[u8]) {
+        match self {
+            Self::Sha256(h) => h.update(data),
+            Self::Sha512(h) => h.update(data),
+        }
+    }
+}
+
+/// The exchange hash H, as it is signed: without a length
+struct SignedHash<'a>(&'a [u8]);
+
+impl SSHEncode for SignedHash<'_> {
+    fn enc(&self, s: &mut dyn sshwire::SSHSink) -> sshwire::WireResult<()> {
+        s.push(self.0)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct KexHash {
-    // Could be made generic if we add other kex methods
-    hash_ctx: Sha256,
+    hash_ctx: Hash,
 }
 
 // kexhash state. progessively include version idents, kexinit payloads, hostsig, e/f, secret
 impl KexHash {
     fn new<CS: CliServ>(
+        hash_ctx: Hash,
         algo_conf: &AlgoConfig,
         our_cookie: &KexCookie,
         remote_version: &RemoteVersion,
@@ -181,7 +244,7 @@ impl KexHash {
         //    mpint     f, exchange value sent by the server (aka q_s)
         //    mpint     K, the shared secret
 
-        let mut kh = KexHash { hash_ctx: Sha256::new() };
+        let mut kh = KexHash { hash_ctx };
         let remote_version = remote_version.version().trap()?;
         // Recreate our own kexinit packet to hash.
         let own_kexinit = make_kexinit(our_cookie, algo_conf);
@@ -216,11 +279,14 @@ impl KexHash {
         Ok(())
     }
 
-    /// Compute the remainder of the hash, consuming KexHash
-    fn finish(mut self, k: &KexKey) -> SessId {
+    /// Compute the remainder of the hash. KexHash is of no use afterwards
+    fn finish(&mut self, k: &KexKey) -> SessId {
         k.hash(&mut self.hash_ctx);
+        let fresh = self.hash_ctx.fresh();
+        let mut h = [0u8; Hash::MAX];
+        let h = core::mem::replace(&mut self.hash_ctx, fresh).finish(&mut h);
         // OK unwrap, hash sized
-        SessId::from_slice(&self.hash_ctx.finalize()).unwrap()
+        SessId::from_slice(h).unwrap()
     }
 
     // Hashes a slice, with added u32 length prefix.
@@ -384,16 +450,8 @@ impl<CS: CliServ> Kex<CS> {
             Kex::StartKexDH { .. } => {
                 if s.is_drained() {
                     s.set_drain_output(false);
-                    let Kex::StartKexDH { our_cookie, mut algos, kex_hash } =
-                        self.take()
-                    else {
-                        unreachable!();
-                    };
-                    s.send(make_kexinit(&our_cookie, conf))?;
-                    if CS::is_client() {
-                        algos.kex.send_kexdhinit(s)?;
-                    }
-                    *self = Kex::KexDH { algos, kex_hash };
+                    self.start_kexdh(conf, s)?;
+                    self.send_kexdhinit(s)?;
                 }
             }
             Kex::KexInit { .. } | Kex::KexDH { .. } | Kex::NewKeys { .. } => {
@@ -404,7 +462,54 @@ impl<CS: CliServ> Kex<CS> {
         Ok(())
     }
 
+    #[inline(never)]
+    fn start_kexdh(&mut self, conf: &AlgoConfig, s: &mut TrafSend) -> Result<()> {
+        let Kex::StartKexDH { our_cookie, algos, kex_hash } = self.take() else {
+            return Error::bug();
+        };
+        s.send(make_kexinit(&our_cookie, conf))?;
+        *self = Kex::KexDH { algos, kex_hash };
+        Ok(())
+    }
+
+    /// A client's first message in state KexDH
+    ///
+    /// Apart from what leads to that state: this needs much stack, and the
+    /// large frames of the others must be gone by then.
+    fn send_kexdhinit(&mut self, s: &mut TrafSend) -> Result<()> {
+        match self {
+            Kex::KexDH { algos, .. } if CS::is_client() => {
+                algos.kex.send_kexdhinit(s)
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub fn handle_kexinit(
+        &mut self,
+        remote_kexinit: packets::KexInit,
+        algo_conf: &AlgoConfig,
+        remote_version: &RemoteVersion,
+        first_kex: bool,
+        s: &mut TrafSend,
+    ) -> Result<()> {
+        self.agree(remote_kexinit, algo_conf, remote_version, first_kex, s)?;
+        // Later if our own KexInit wasn't sent yet, see progress()
+        self.send_kexdhinit(s)
+    }
+
+    /// The key exchange method that was agreed on, while the exchange runs
+    pub fn method(&self) -> Option<&'static str> {
+        match self {
+            Kex::StartKexDH { algos, .. }
+            | Kex::KexDH { algos, .. }
+            | Kex::NewKeys { algos, .. } => Some(algos.kex.name()),
+            _ => None,
+        }
+    }
+
+    #[inline(never)]
+    fn agree(
         &mut self,
         remote_kexinit: packets::KexInit,
         algo_conf: &AlgoConfig,
@@ -424,7 +529,7 @@ impl<CS: CliServ> Kex<CS> {
         // start is set when a KexInit hasn't yet been sent.
         let start = matches!(self, Kex::Idle | Kex::StartKexInit);
 
-        let mut algos = Self::algo_negotiation(&remote_kexinit, algo_conf, s.rng())?;
+        let algos = Self::algo_negotiation(&remote_kexinit, algo_conf, s.rng())?;
         debug!("{algos}");
 
         if first_kex && algos.strict_kex && s.recv_seq() != 1 {
@@ -437,6 +542,7 @@ impl<CS: CliServ> Kex<CS> {
         }
 
         let kex_hash = KexHash::new::<CS>(
+            algos.kex.hash(),
             algo_conf,
             &our_cookie,
             remote_version,
@@ -450,14 +556,12 @@ impl<CS: CliServ> Kex<CS> {
             // client kexdhinit will be sent after KexInit is sent.
             Kex::StartKexDH { our_cookie, algos, kex_hash }
         } else {
-            if CS::is_client() {
-                algos.kex.send_kexdhinit(s)?;
-            }
             Kex::KexDH { algos, kex_hash }
         };
         Ok(())
     }
 
+    #[inline(never)]
     pub fn handle_newkeys(
         &mut self,
         sess_id: &mut Option<SessId>,
@@ -673,12 +777,30 @@ impl Kex<Client> {
             }
         }
 
-        if let Kex::KexDH { mut algos, kex_hash } = self.take() {
-            let output = SharedSecret::handle_kexdhreply(&mut algos, kex_hash, p)?;
-            self.send_newkeys(output, algos, sess_id, s)
+        // The large steps run on the state where it is: moved to the stack it
+        // would stay there below them.
+        let output = match self {
+            Kex::KexDH { algos, kex_hash } => {
+                SharedSecret::handle_kexdhreply(algos, kex_hash, p)
+            }
+            // Already checked in handle_kexdhreply
+            _ => return Error::bug(),
+        };
+        self.finish_kexdhreply(output, sess_id, s)
+    }
+
+    #[inline(never)]
+    fn finish_kexdhreply(
+        &mut self,
+        output: Result<KexOutput>,
+        sess_id: &mut Option<SessId>,
+        s: &mut TrafSend,
+    ) -> Result<()> {
+        // Taken in any case: no reply is tried twice
+        if let Kex::KexDH { algos, .. } = self.take() {
+            self.send_newkeys(output?, algos, sess_id, s)
             // TODO could send ext_info here on first_kex
         } else {
-            // Already checked in handle_kexdhreply
             Error::bug()
         }
     }
@@ -693,11 +815,16 @@ impl Kex<Server> {
         sess_id: &mut Option<SessId>,
         s: &mut TrafSend,
     ) -> Result<()> {
-        if let Kex::KexDH { mut algos, kex_hash } = self.take() {
+        if let Kex::KexDH { mut algos, mut kex_hash } = self.take() {
             let ext_info = algos.send_ext_info;
 
-            let output =
-                SharedSecret::handle_kexdhinit(&mut algos, kex_hash, keys, p, s)?;
+            let output = SharedSecret::handle_kexdhinit(
+                &mut algos,
+                &mut kex_hash,
+                keys,
+                p,
+                s,
+            )?;
             self.send_newkeys(output, algos, sess_id, s)?;
 
             if first_kex && ext_info {
@@ -736,21 +863,29 @@ impl Kex<Server> {
 pub(crate) enum SharedSecret {
     KexCurve25519(KexCurve25519),
     #[cfg(feature = "mlkem")]
-    KexMlkemX25519(KexMlkemX25519),
+    KexMlkemX25519(Hybrid<mlkem::MlKem>),
+    #[cfg(feature = "sntrup761")]
+    KexSntrupX25519(Hybrid<sntrup::Sntrup>),
 }
 
 impl fmt::Display for SharedSecret {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let n = match self {
-            Self::KexCurve25519(_) => SSH_NAME_CURVE25519,
-            #[cfg(feature = "mlkem")]
-            Self::KexMlkemX25519(_) => SSH_NAME_MLKEM_X25519,
-        };
-        write!(f, "{n}")
+        f.write_str(self.name())
     }
 }
 
 impl SharedSecret {
+    /// The method's main name, not an alias
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::KexCurve25519(_) => SSH_NAME_CURVE25519,
+            #[cfg(feature = "mlkem")]
+            Self::KexMlkemX25519(_) => SSH_NAME_MLKEM_X25519,
+            #[cfg(feature = "sntrup761")]
+            Self::KexSntrupX25519(_) => SSH_NAME_SNTRUP_X25519,
+        }
+    }
+
     pub fn from_name(name: &'static str, rng: &mut Rand) -> Result<Self> {
         match name {
             SSH_NAME_CURVE25519 | SSH_NAME_CURVE25519_LIBSSH => {
@@ -758,23 +893,43 @@ impl SharedSecret {
             }
             #[cfg(feature = "mlkem")]
             SSH_NAME_MLKEM_X25519 => {
-                Ok(SharedSecret::KexMlkemX25519(KexMlkemX25519::new(rng)?))
+                Ok(SharedSecret::KexMlkemX25519(Hybrid::new(rng)?))
+            }
+            #[cfg(feature = "sntrup761")]
+            SSH_NAME_SNTRUP_X25519 | SSH_NAME_SNTRUP_X25519_OPENSSH => {
+                Ok(SharedSecret::KexSntrupX25519(Hybrid::new(rng)?))
             }
             _ => Error::bug(),
         }
     }
 
+    fn hash(&self) -> Hash {
+        match self {
+            Self::KexCurve25519(_) => Hash::Sha256(Sha256::new()),
+            #[cfg(feature = "mlkem")]
+            Self::KexMlkemX25519(_) => Hash::Sha256(Sha256::new()),
+            #[cfg(feature = "sntrup761")]
+            Self::KexSntrupX25519(_) => Hash::Sha512(Sha512::new()),
+        }
+    }
+
+    // Not inlined, since the making of an ML-KEM key below needs much stack
+    #[inline(never)]
     fn send_kexdhinit(&mut self, s: &mut TrafSend) -> Result<()> {
-        #[cfg(feature = "mlkem")]
-        let mlkem_bytes;
+        #[allow(unused_mut, unused_variables)]
+        let mut buf = [0u8; HYBRID_MAX];
         let q_c = match self {
             Self::KexCurve25519(k) => k.pubkey(),
             #[cfg(feature = "mlkem")]
-            Self::KexMlkemX25519(k) => {
-                mlkem_bytes = k.init_pubkey_arr_client(s.rng())?;
-                &mlkem_bytes
-            }
+            Self::KexMlkemX25519(k) => k.init_client(s.rng(), &mut buf)?,
+            #[cfg(feature = "sntrup761")]
+            Self::KexSntrupX25519(k) => k.init_client(s.rng(), &mut buf)?,
         };
+        Self::send_public(q_c, s)
+    }
+
+    #[inline(never)]
+    fn send_public(q_c: &[u8], s: &mut TrafSend) -> Result<()> {
         let q_c = BinString(q_c);
         let p: Packet = packets::KexDHInit { q_c }.into();
         s.send(p)
@@ -783,7 +938,7 @@ impl SharedSecret {
     // client only
     fn handle_kexdhreply(
         algos: &mut Algos<Client>,
-        mut kex_hash: KexHash,
+        kex_hash: &mut KexHash,
         p: &packets::KexDHReply,
     ) -> Result<KexOutput> {
         kex_hash.hash_hostkey(&p.k_s.0)?;
@@ -794,24 +949,36 @@ impl SharedSecret {
             SharedSecret::KexMlkemX25519(k) => {
                 k.secret_decap_client(p.q_s.0, kex_hash)
             }
+            #[cfg(feature = "sntrup761")]
+            SharedSecret::KexSntrupX25519(k) => {
+                k.secret_decap_client(p.q_s.0, kex_hash)
+            }
         }?;
 
-        // OK unwrap, hash is always sha256. Pending output_size() being const.
-        let h: &[u8; 32] = kex_out.h.as_slice().try_into().unwrap();
-        trace!("verify  h {h:02x?}");
+        Self::check_signature(algos.hostsig, &kex_out, p)?;
+        Ok(kex_out)
+    }
+
+    #[inline(never)]
+    fn check_signature(
+        hostsig: SigType,
+        kex_out: &KexOutput,
+        p: &packets::KexDHReply,
+    ) -> Result<()> {
+        let h = SignedHash(&kex_out.h);
+        trace!("verify  h {:02x?}", h.0);
         // TODO: error message on signature failure.
-        algos
-            .hostsig
+        hostsig
             .verify(&p.k_s.0, &h, &p.sig.0)
             .inspect_err(|_| warn!("Bad host signature"))?;
         debug!("Hostkey signature is valid");
-        Ok(kex_out)
+        Ok(())
     }
 
     // server only. consumes algos and kex_hash
     fn handle_kexdhinit(
         algos: &mut Algos<Server>,
-        mut kex_hash: KexHash,
+        kex_hash: &mut KexHash,
         keys: &[&SignKey],
         p: &packets::KexDHInit,
         s: &mut TrafSend,
@@ -832,18 +999,19 @@ impl SharedSecret {
 
         kex_hash.hash_hostkey(&hostkey.pubkey())?;
 
-        #[cfg(feature = "mlkem")]
-        let mlkem_bytes;
+        #[allow(unused_mut, unused_variables)]
+        let mut buf = [0u8; HYBRID_MAX];
         let (kex_out, pubkey) = match &mut algos.kex {
             SharedSecret::KexCurve25519(k) => {
                 (k.secret(p.q_c.0, kex_hash, false)?, k.pubkey())
             }
             #[cfg(feature = "mlkem")]
             SharedSecret::KexMlkemX25519(k) => {
-                let ko;
-                (ko, mlkem_bytes) =
-                    k.secret_encap_server(p.q_c.0, kex_hash, s.rng())?;
-                (ko, mlkem_bytes.as_slice())
+                k.secret_encap_server(p.q_c.0, kex_hash, s.rng(), &mut buf)?
+            }
+            #[cfg(feature = "sntrup761")]
+            SharedSecret::KexSntrupX25519(k) => {
+                k.secret_encap_server(p.q_c.0, kex_hash, s.rng(), &mut buf)?
             }
         };
 
@@ -862,9 +1030,7 @@ impl SharedSecret {
 
         let k_s = Blob(hostkey.pubkey());
         trace!("sign kexreply h {:02x?}", ko.h.as_slice());
-        // OK unwrap, hash is always sha256.
-        let h: &[u8; 32] = ko.h.as_slice().try_into().unwrap();
-        let sig = hostkey.sign(h)?;
+        let sig = hostkey.sign(&SignedHash(&ko.h))?;
         let sig: Signature = (&sig).into();
         let sig = Blob(sig);
         s.send(packets::KexDHReply { k_s, q_s, sig })
@@ -896,8 +1062,7 @@ pub(crate) struct KexOutput {
     /// `H` for this exchange, conn takes the first as sess_id
     h: SessId,
     /// An digest instance that has already hashed `HASH(K || H` (see rfc4253).
-    /// Always Sha256 for the time being.
-    partial_hash: Sha256,
+    partial_hash: Hash,
 }
 
 impl fmt::Debug for KexOutput {
@@ -909,14 +1074,13 @@ impl fmt::Debug for KexOutput {
 impl KexOutput {
     /// Older algorithms define K shared secret to be a mpint.
     /// mlkem and sntrup define it as a string.
-    fn new(k: KexKey, kex_hash: KexHash) -> Self {
+    fn new(k: KexKey, kex_hash: &mut KexHash) -> Self {
         let h = kex_hash.finish(&k);
 
-        // current kex all use sha256
-        let mut partial_hash = Sha256::new();
+        let mut partial_hash = kex_hash.hash_ctx.fresh();
 
         k.hash(&mut partial_hash);
-        partial_hash.update(&h);
+        partial_hash.digest_update(&h);
 
         KexOutput { h, partial_hash }
     }
@@ -924,9 +1088,9 @@ impl KexOutput {
     /// Constructor from a direct SessId
     #[cfg(test)]
     pub fn new_test(k: &[u8], h: &SessId) -> Self {
-        let mut partial_hash = Sha256::new();
+        let mut partial_hash = Hash::Sha256(Sha256::new());
         hash_mpint(&mut partial_hash, k);
-        partial_hash.update(h);
+        partial_hash.digest_update(h);
 
         KexOutput { h: h.clone(), partial_hash }
     }
@@ -940,10 +1104,8 @@ impl KexOutput {
         sess_id: &SessId,
     ) -> &'a [u8] {
         debug_assert!(len <= out.len());
-        // TODO: will Sha256::output_size() become const?
-        let hsz = Sha256::output_size();
-        let w = &mut [0u8; 32];
-        debug_assert!(w.len() >= hsz);
+        let hsz = self.partial_hash.size();
+        let mut w = Zeroizing::new([0u8; Hash::MAX]);
         // two rounds is sufficient with sha256 and current max key
         debug_assert!(2 * hsz >= out.len());
 
@@ -955,9 +1117,9 @@ impl KexOutput {
 
         let mut hash_ctx = self.partial_hash.clone();
         // K || H is already included
-        hash_ctx.update([letter as u8]);
-        hash_ctx.update(sess_id);
-        hash_ctx.finalize_into(w.into());
+        hash_ctx.digest_update(&[letter as u8]);
+        hash_ctx.digest_update(sess_id);
+        hash_ctx.finish(&mut w);
 
         // fill first part
         k1.copy_from_slice(&w[..k1.len()]);
@@ -966,8 +1128,8 @@ impl KexOutput {
             // generate next block K2 = HASH(K || H || K1)
             let mut hash_ctx = self.partial_hash.clone();
             // K || H is already included
-            hash_ctx.update(k1);
-            hash_ctx.finalize_into(w.into());
+            hash_ctx.digest_update(k1);
+            hash_ctx.finish(&mut w);
             k2.copy_from_slice(&w[..k2.len()]);
         }
         &out[..len]
@@ -1019,7 +1181,7 @@ impl KexCurve25519 {
     fn secret(
         &mut self,
         theirs: &[u8],
-        mut kex_hash: KexHash,
+        kex_hash: &mut KexHash,
         is_client: bool,
     ) -> Result<KexOutput> {
         if is_client {
@@ -1032,133 +1194,142 @@ impl KexCurve25519 {
     }
 }
 
-#[derive(ZeroizeOnDrop)]
-#[cfg(feature = "mlkem")]
-pub(crate) struct KexMlkemX25519 {
-    ecdh: KexCurve25519,
-    // 64-byte seed for deterministic mlkem key regeneration.
-    mlkem_seed: Option<Seed>,
+/// Room for the largest `C_INIT` or `S_REPLY` of a hybrid method, ML-KEM's
+#[allow(dead_code)]
+const HYBRID_MAX: usize = 1184 + X25519_SIZE;
+const X25519_SIZE: usize = 32;
+
+/// A post-quantum key encapsulation method that is combined with X25519
+///
+/// The functions need a lot of stack: 32 kB on a 32-bit microcontroller, all
+/// callers' frames not counted. Implementations put the large steps into
+/// functions that are never inlined, so that their frames don't add up.
+#[allow(dead_code)]
+pub(crate) trait Kem {
+    const PUBLIC_SIZE: usize;
+    const CIPHERTEXT_SIZE: usize;
+    /// What is kept between a client's C_INIT and the server's S_REPLY
+    type Secret: ZeroizeOnDrop;
+
+    /// Makes a key and writes its public part, `PUBLIC_SIZE` bytes
+    fn make(
+        rng: &mut Rand,
+        secret: &mut Option<Self::Secret>,
+        public: &mut [u8],
+    ) -> Result<()>;
+
+    /// Decapsulates `CIPHERTEXT_SIZE` bytes, and writes the public key again
+    ///
+    /// A ciphertext that wasn't made for this key gives a secret that nobody
+    /// else has (implicit rejection). The host's signature then fails.
+    fn open(
+        secret: &Self::Secret,
+        ct: &[u8],
+        public: &mut [u8],
+        shared: &mut [u8; 32],
+    ) -> Result<()>;
+
+    /// Checks a client's key of `PUBLIC_SIZE` bytes, encapsulates a secret to
+    /// it, and writes the ciphertext
+    fn encapsulate(
+        rng: &mut Rand,
+        public: &[u8],
+        ct: &mut [u8],
+        shared: &mut [u8; 32],
+    ) -> Result<()>;
 }
 
-#[cfg(feature = "mlkem")]
-impl core::fmt::Debug for KexMlkemX25519 {
+/// Post-quantum key encapsulation together with X25519, RFC10042 and RFC9941
+#[allow(dead_code)]
+pub(crate) struct Hybrid<K: Kem> {
+    ecdh: KexCurve25519,
+    secret: Option<K::Secret>,
+}
+
+// Both fields do it on drop
+impl<K: Kem> ZeroizeOnDrop for Hybrid<K> {}
+
+impl<K: Kem> core::fmt::Debug for Hybrid<K> {
     fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
-        f.debug_struct("KexMlkemX25519")
-            .field("seed", &if self.mlkem_seed.is_some() { "Some" } else { "None" })
+        f.debug_struct("Hybrid")
+            .field("secret", &if self.secret.is_some() { "Some" } else { "None" })
             .field("ecdh", &self.ecdh)
             .finish()
     }
 }
 
-#[cfg(feature = "mlkem")]
-impl KexMlkemX25519 {
-    // Literals for readability, checked below.
-    const MLKEM768_CIPHERTEXT_SIZE: usize = 1088;
-    const MLKEM768_PUBKEY_SIZE: usize = 1184;
-    const X25519_PUBKEY_SIZE: usize = 32;
-    const PUBLICKEY_SIZE: usize =
-        Self::MLKEM768_PUBKEY_SIZE + Self::X25519_PUBKEY_SIZE;
-    const CIPHERTEXT_SIZE: usize =
-        Self::MLKEM768_CIPHERTEXT_SIZE + Self::X25519_PUBKEY_SIZE;
-
-    const _CHECK0: () = assert!(
-        Self::MLKEM768_PUBKEY_SIZE == size_of::<Key<EncapsulationKey<MlKem768>>>()
-    );
-    const _CHECK1: () =
-        assert!(Self::MLKEM768_CIPHERTEXT_SIZE == size_of::<Ciphertext<MlKem768>>());
-
+#[allow(dead_code)]
+impl<K: Kem> Hybrid<K> {
     fn new(rng: &mut Rand) -> Result<Self> {
-        Ok(Self { ecdh: KexCurve25519::new(rng)?, mlkem_seed: None })
+        Ok(Self { ecdh: KexCurve25519::new(rng)?, secret: None })
     }
 
-    /// Generates the publickey for a sent kexdhinit.The key is re-derived from the seed during
-    /// decapsulation to avoid storing it in memory.
-    fn init_pubkey_arr_client(
+    /// Splits C_INIT or S_REPLY of the other side, after its length was checked
+    fn split(b: &[u8], pq_size: usize) -> Result<(&[u8], &[u8])> {
+        if b.len() != pq_size + X25519_SIZE {
+            return error::BadKex.fail();
+        }
+        Ok(b.split_at(pq_size))
+    }
+
+    /// Makes the post-quantum key and writes C_INIT
+    fn init_client<'b>(
         &mut self,
         rng: &mut Rand,
-    ) -> Result<[u8; Self::PUBLICKEY_SIZE]> {
-        debug_assert!(self.mlkem_seed.is_none());
-
-        let mut seed = Seed::default();
-        rng.fill(&mut seed)?;
-
-        let dk = DecapsulationKey::from_seed(seed);
-        let pubkey = self.pubkey_client(dk.encapsulation_key());
-
-        self.mlkem_seed = Some(seed);
-        Ok(pubkey)
-    }
-
-    fn pubkey_client(
-        &mut self,
-        ek: &EncapsulationKey<MlKem768>,
-    ) -> [u8; Self::PUBLICKEY_SIZE] {
-        let mut out = [0u8; Self::PUBLICKEY_SIZE];
-        // Concatenate pq and ecdh.
+        out: &'b mut [u8; HYBRID_MAX],
+    ) -> Result<&'b [u8]> {
+        debug_assert!(self.secret.is_none());
         // C_INIT = C_PK2 || C_PK1.  C_PK2 pq kem, C_PK1 ecdh
-        let (pq, ec) = out.split_at_mut(Self::MLKEM768_PUBKEY_SIZE);
-        let pq: &mut [u8; Self::MLKEM768_PUBKEY_SIZE] = pq.try_into().unwrap();
-        *pq = ek.to_bytes().into();
+        let out = &mut out[..K::PUBLIC_SIZE + X25519_SIZE];
+        let (pq, ec) = out.split_at_mut(K::PUBLIC_SIZE);
+        K::make(rng, &mut self.secret, pq)?;
         ec.copy_from_slice(self.ecdh.pubkey());
-        out
+        Ok(out)
     }
 
-    /// Generates the encapsulated ciphertext for a sent kexdhreply, and
+    /// Encapsulates a secret for a sent kexdhreply, writes S_REPLY and
     /// derives the shared secret KexOutput.
-    fn secret_encap_server(
+    fn secret_encap_server<'b>(
         &mut self,
-        c_pk: &[u8],
-        mut kex_hash: KexHash,
+        c_init: &[u8],
+        kex_hash: &mut KexHash,
         rng: &mut Rand,
-    ) -> Result<(KexOutput, [u8; Self::CIPHERTEXT_SIZE])> {
-        let mut ct_out = [0u8; Self::CIPHERTEXT_SIZE];
-
-        // C_INIT = C_PK2 || C_PK1.  C_PK2 pq kem, C_PK1 ecdh
-        let (pq_in, ec_in) = c_pk
-            .split_at_checked(Self::MLKEM768_PUBKEY_SIZE)
-            .ok_or_else(|| error::BadKex.build())?;
-
-        let ek = pq_in.try_into().map_err(|_| error::BadKex.build())?;
-        let ek = EncapsulationKey::<MlKem768>::new(ek)
-            .map_err(|_| error::BadKex.build())?;
+        out: &'b mut [u8; HYBRID_MAX],
+    ) -> Result<(KexOutput, &'b [u8])> {
+        let (pq_in, ec_in) = Self::split(c_init, K::PUBLIC_SIZE)?;
 
         // S_REPLY = S_CT2 || S_PK1.  S_CT2 pq kem, S_PK1 ecdh
-        let (pq, ec) = ct_out.split_at_mut(Self::MLKEM768_CIPHERTEXT_SIZE);
-        let pq: &mut [u8; Self::MLKEM768_CIPHERTEXT_SIZE] = pq.try_into().unwrap();
-
-        let mut m = B32::default();
-        rng.fill(&mut m)?;
-        let (ct, pq_secret) = ek.encapsulate_deterministic(&m);
-
-        *pq = ct.into();
+        let out = &mut out[..K::CIPHERTEXT_SIZE + X25519_SIZE];
+        let (pq, ec) = out.split_at_mut(K::CIPHERTEXT_SIZE);
+        let mut pq_secret = Zeroizing::new([0u8; 32]);
+        K::encapsulate(rng, pq_in, pq, &mut pq_secret)?;
         ec.copy_from_slice(self.ecdh.pubkey());
 
-        kex_hash.hash_pubkeys(c_pk, &ct_out)?;
-        Ok((self.derive_secret(&pq_secret, ec_in, kex_hash)?, ct_out))
+        kex_hash.hash_pubkeys(c_init, out)?;
+        Ok((self.derive_secret(&pq_secret, ec_in, kex_hash)?, out))
     }
 
     fn secret_decap_client(
         &mut self,
-        s_pk: &[u8],
-        mut kex_hash: KexHash,
+        s_reply: &[u8],
+        kex_hash: &mut KexHash,
     ) -> Result<KexOutput> {
         // S_REPLY = S_CT2 || S_PK1.  S_CT2 pq kem, S_PK1 ecdh
-        let (pq_in, ec_in) = s_pk
-            .split_at_checked(Self::MLKEM768_CIPHERTEXT_SIZE)
-            .ok_or_else(|| error::BadKex.build())?;
+        let (pq_in, ec_in) = Self::split(s_reply, K::CIPHERTEXT_SIZE)?;
 
-        let ct: &Ciphertext<MlKem768> =
-            pq_in.try_into().map_err(|_| error::BadKex.build())?;
+        // Used where it is, since some are large
+        let secret = self.secret.as_ref().trap()?;
+        let mut pq_secret = Zeroizing::new([0u8; 32]);
+        let mut c_init = [0u8; HYBRID_MAX];
+        let c_init = &mut c_init[..K::PUBLIC_SIZE + X25519_SIZE];
+        let (pq, ec) = c_init.split_at_mut(K::PUBLIC_SIZE);
+        let r = K::open(secret, pq_in, pq, &mut pq_secret);
+        // Only once, and wiped
+        self.secret = None;
+        r?;
+        ec.copy_from_slice(self.ecdh.pubkey());
 
-        // Re-derive the DecapsulationKey from the seed
-        let seed = self.mlkem_seed.take().trap()?;
-        let dk = DecapsulationKey::from_seed(seed);
-        let pq_secret = dk.decapsulate(ct);
-
-        let ek = dk.encapsulation_key();
-        let c_pk = self.pubkey_client(ek);
-
-        kex_hash.hash_pubkeys(&c_pk, s_pk)?;
+        kex_hash.hash_pubkeys(c_init, s_reply)?;
         self.derive_secret(&pq_secret, ec_in, kex_hash)
     }
 
@@ -1166,18 +1337,216 @@ impl KexMlkemX25519 {
     // this derives the ecdh shared secret and combines them.
     fn derive_secret(
         &mut self,
-        pq_secret: &[u8],
+        pq_secret: &[u8; 32],
         ecdh_theirs: &[u8],
-        kex_hash: KexHash,
+        kex_hash: &mut KexHash,
     ) -> Result<KexOutput> {
         let ec_secret = self.ecdh.raw_secret(ecdh_theirs)?;
         // K = HASH(K_PQ || K_CL)
-        let mut combiner = sha2::Sha256::new();
-        combiner.update(pq_secret);
-        combiner.update(&ec_secret);
-        // TODO zeroize
-        let comb_sec = combiner.finalize();
-        Ok(KexOutput::new(KexKey::String(&comb_sec), kex_hash))
+        let mut combiner = kex_hash.hash_ctx.fresh();
+        combiner.digest_update(pq_secret);
+        combiner.digest_update(ec_secret.as_bytes());
+        let mut k = Zeroizing::new([0u8; Hash::MAX]);
+        let k = combiner.finish(&mut k);
+        Ok(KexOutput::new(KexKey::String(k), kex_hash))
+    }
+}
+
+/// Overwrites what the large functions of a [`Kem`] left on the stack
+///
+/// Call it from the same function as those. `N` is a little less than they
+/// need themselves, so that it costs no stack.
+#[allow(dead_code)]
+#[inline(never)]
+fn scrub<const N: usize>() {
+    let mut stack = [0u32; N];
+    stack.zeroize();
+    core::hint::black_box(&stack);
+}
+
+#[cfg(feature = "mlkem")]
+mod mlkem {
+    use super::*;
+
+    type Dk = DecapsulationKey<MlKem768>;
+
+    /// Words that are wiped, see [`scrub()`]
+    const STACK: usize = 31 * 1024 / 4;
+
+    pub struct MlKem;
+
+    const _CHECK0: () =
+        assert!(MlKem::PUBLIC_SIZE == size_of::<Key<EncapsulationKey<MlKem768>>>());
+    const _CHECK1: () =
+        assert!(MlKem::CIPHERTEXT_SIZE == size_of::<Ciphertext<MlKem768>>());
+
+    /// 64 bytes from which the key is made again when the reply is there: that
+    /// is quicker than it is large
+    #[derive(ZeroizeOnDrop)]
+    pub struct Secret(Seed);
+
+    impl Kem for MlKem {
+        // Literals for readability, checked above.
+        const PUBLIC_SIZE: usize = 1184;
+        const CIPHERTEXT_SIZE: usize = 1088;
+        type Secret = Secret;
+
+        fn make(
+            rng: &mut Rand,
+            secret: &mut Option<Secret>,
+            public: &mut [u8],
+        ) -> Result<()> {
+            let secret = secret.insert(Secret(Seed::default()));
+            rng.fill(&mut secret.0)?;
+            write_public(&secret.0, public);
+            scrub::<STACK>();
+            Ok(())
+        }
+
+        fn open(
+            secret: &Secret,
+            ct: &[u8],
+            public: &mut [u8],
+            shared: &mut [u8; 32],
+        ) -> Result<()> {
+            let ct = ct.try_into().map_err(|_| error::BadKex.build())?;
+            decapsulate(&secret.0, ct, public, shared);
+            scrub::<STACK>();
+            Ok(())
+        }
+
+        fn encapsulate(
+            rng: &mut Rand,
+            public: &[u8],
+            ct: &mut [u8],
+            shared: &mut [u8; 32],
+        ) -> Result<()> {
+            // The check of FIPS 203 section 7.2 that RFC10042 demands
+            let ek = public.try_into().map_err(|_| error::BadKex.build())?;
+            let ek = EncapsulationKey::<MlKem768>::new(ek)
+                .map_err(|_| error::BadKex.build())?;
+            let mut m = B32::default();
+            rng.fill(&mut m)?;
+            let (c, mut k) = ek.encapsulate_deterministic(&m);
+            ct.copy_from_slice(&c);
+            shared.copy_from_slice(&k);
+            k.zeroize();
+            m.zeroize();
+            Ok(())
+        }
+    }
+
+    #[inline(never)]
+    fn expand(seed: &Seed) -> Dk {
+        Dk::from_seed(*seed)
+    }
+
+    #[inline(never)]
+    fn write(dk: &Dk, out: &mut [u8]) {
+        out.copy_from_slice(&dk.encapsulation_key().to_bytes());
+    }
+
+    #[inline(never)]
+    fn reveal(dk: &Dk, ct: &Ciphertext<MlKem768>, shared: &mut [u8; 32]) {
+        let mut k: SharedKey = dk.decapsulate(ct);
+        shared.copy_from_slice(&k);
+        k.zeroize();
+    }
+
+    #[inline(never)]
+    fn write_public(seed: &Seed, out: &mut [u8]) {
+        write(&expand(seed), out)
+    }
+
+    #[inline(never)]
+    fn decapsulate(
+        seed: &Seed,
+        ct: &Ciphertext<MlKem768>,
+        public: &mut [u8],
+        shared: &mut [u8; 32],
+    ) {
+        let dk = expand(seed);
+        write(&dk, public);
+        reveal(&dk, ct, shared);
+    }
+}
+
+#[cfg(feature = "sntrup761")]
+mod sntrup {
+    use super::*;
+    use ::sntrup761::{
+        CIPHERTEXT_SIZE, Ciphertext, DecapsulationKey, EncapsulationKey,
+        PUBLIC_KEY_SIZE, generate_key_from_seed,
+    };
+
+    /// Words that are wiped, see [`scrub()`]
+    const STACK: usize = 19 * 1024 / 4;
+
+    pub struct Sntrup;
+
+    impl Kem for Sntrup {
+        const PUBLIC_SIZE: usize = PUBLIC_KEY_SIZE;
+        const CIPHERTEXT_SIZE: usize = CIPHERTEXT_SIZE;
+        /// Not only a seed: to make this key takes a hundred times as long as
+        /// to use it
+        type Secret = DecapsulationKey;
+
+        fn make(
+            rng: &mut Rand,
+            secret: &mut Option<DecapsulationKey>,
+            public: &mut [u8],
+        ) -> Result<()> {
+            let mut seed = Zeroizing::new([0u8; 32]);
+            rng.fill(seed.as_mut())?;
+            generate(&seed, secret, public);
+            scrub::<STACK>();
+            Ok(())
+        }
+
+        fn open(
+            secret: &DecapsulationKey,
+            ct: &[u8],
+            public: &mut [u8],
+            shared: &mut [u8; 32],
+        ) -> Result<()> {
+            let ct = Ciphertext::try_from(ct).map_err(|_| error::BadKex.build())?;
+            decapsulate(secret, &ct, shared);
+            scrub::<STACK>();
+            public.copy_from_slice(EncapsulationKey::from(secret).as_ref());
+            Ok(())
+        }
+
+        fn encapsulate(
+            rng: &mut Rand,
+            public: &[u8],
+            ct: &mut [u8],
+            shared: &mut [u8; 32],
+        ) -> Result<()> {
+            let ek = EncapsulationKey::try_from(public)
+                .map_err(|_| error::BadKex.build())?;
+            let mut seed = Zeroizing::new([0u8; 32]);
+            rng.fill(seed.as_mut())?;
+            let (c, k) = ek.encapsulate_deterministic(*seed);
+            ct.copy_from_slice(c.as_ref());
+            shared.copy_from_slice(k.as_ref());
+            Ok(())
+        }
+    }
+
+    #[inline(never)]
+    fn generate(
+        seed: &[u8; 32],
+        secret: &mut Option<DecapsulationKey>,
+        public: &mut [u8],
+    ) {
+        let (ek, dk) = generate_key_from_seed(*seed);
+        public.copy_from_slice(ek.as_ref());
+        *secret = Some(dk);
+    }
+
+    #[inline(never)]
+    fn decapsulate(dk: &DecapsulationKey, ct: &Ciphertext, shared: &mut [u8; 32]) {
+        shared.copy_from_slice(dk.decapsulate(ct).as_ref());
     }
 }
 
@@ -1210,6 +1579,76 @@ mod tests {
         for k in kex::fixed_options_mac.iter() {
             encrypt::Integ::from_name(k).unwrap();
         }
+    }
+
+    #[cfg(any(feature = "mlkem", feature = "sntrup761"))]
+    fn hybrid_wrong_input<K: Kem>() {
+        let rng = &mut Rand::default();
+        let hash = || KexHash { hash_ctx: Hash::Sha256(Sha256::new()) };
+        let mut c_init = [0u8; HYBRID_MAX];
+        let mut reply = [0u8; HYBRID_MAX];
+        let mut cli = Hybrid::<K>::new(rng).unwrap();
+        let c_init = cli.init_client(rng, &mut c_init).unwrap();
+        let encap = |c_init: &[u8], out: &mut [u8; HYBRID_MAX]| {
+            let rng = &mut Rand::default();
+            let mut serv = Hybrid::<K>::new(rng).unwrap();
+            let r = serv.secret_encap_server(c_init, &mut hash(), rng, out);
+            r.map(|(o, b)| (o, b.len()))
+        };
+
+        // Wrong lengths of C_INIT
+        let long = [c_init, &[0]].concat();
+        for l in [0, 31, 32, c_init.len() - 32, c_init.len() - 1, long.len()] {
+            let r = encap(&long[..l], &mut reply);
+            assert!(matches!(r, Err(Error::BadKex)), "{l}");
+        }
+        let (serv_out, l) = encap(c_init, &mut reply).unwrap();
+        let good = reply[..l].to_vec();
+
+        // Wrong lengths of S_REPLY, and an X25519 key of small order. Each
+        // needs a new client, a secret is only used once.
+        let mut zero = good.clone();
+        zero[l - 32..].fill(0);
+        let long = [&good[..], &[0]].concat();
+        let short = [0, 31, 32, l - 32, l - 1].map(|n| &good[..n]);
+        for b in short.into_iter().chain([&long[..], &zero[..]]) {
+            let mut cli = Hybrid::<K>::new(rng).unwrap();
+            cli.init_client(rng, &mut [0u8; HYBRID_MAX]).unwrap();
+            let r = cli.secret_decap_client(b, &mut hash());
+            assert!(matches!(r, Err(Error::BadKex)), "{}", b.len());
+        }
+
+        // A damaged ciphertext gives a hash that the host has not signed
+        let again = |c: &mut Hybrid<K>, b: &[u8]| {
+            c.secret_decap_client(b, &mut hash()).unwrap().h
+        };
+        assert_eq!(again(&mut cli, &good), serv_out.h);
+        assert!(cli.secret.is_none());
+        let mut cli = Hybrid::<K>::new(rng).unwrap();
+        let mut c_init = [0u8; HYBRID_MAX];
+        let c_init = cli.init_client(rng, &mut c_init).unwrap();
+        let (serv_out, l) = encap(c_init, &mut reply).unwrap();
+        reply[100] ^= 1;
+        assert_ne!(again(&mut cli, &reply[..l]), serv_out.h);
+    }
+
+    #[test]
+    #[cfg(feature = "mlkem")]
+    fn mlkem_wrong_input() {
+        hybrid_wrong_input::<mlkem::MlKem>();
+
+        // Coefficients of the public key that are too large, FIPS 203 section
+        // 7.2
+        let rng = &mut Rand::default();
+        let (mut ct, mut k) = ([0u8; 1088], [0u8; 32]);
+        let r = mlkem::MlKem::encapsulate(rng, &[0xff; 1184], &mut ct, &mut k);
+        assert!(matches!(r, Err(Error::BadKex)));
+    }
+
+    #[test]
+    #[cfg(feature = "sntrup761")]
+    fn sntrup_wrong_input() {
+        hybrid_wrong_input::<sntrup::Sntrup>();
     }
 
     // Unknown names fail. This is easy to hit if the names of from_name()

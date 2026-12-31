@@ -651,7 +651,7 @@ const HOSTS: [Option<Known>; 8] = [
 fn form((name, user, address, port, _): Known) -> HostForm {
     let key = (name == "attic").then_some(vault::FIRST_KEY);
     let command = Str::new();
-    HostForm { name: name.into(), address: address.into(), port, user: user.into(), key, command }
+    HostForm { name: name.into(), address: address.into(), port, user: user.into(), key, command, old_is_fine: false }
 }
 
 impl Fake {
@@ -678,6 +678,14 @@ impl Console for Fake {
     }
     fn host_form(&self, i: usize) -> Option<HostForm> {
         self.hosts.get(self.host_place(i)).copied().flatten()
+    }
+    fn host_exchange(&self, i: usize) -> Option<Exchange> {
+        match self.host_form(i)?.name.as_str() {
+            "attic" => Some(Exchange::MlKem),
+            "build" => Some(Exchange::X25519),
+            "nas" => Some(Exchange::Sntrup),
+            _ => None,
+        }
     }
     fn set_host(&mut self, i: usize, h: &HostForm) -> bool {
         let at = self.host_place(i);
@@ -712,6 +720,7 @@ impl Console for Fake {
             HostState::New => {
                 Link::NewKey { kind: "ED25519".into(), print: "q7Yw2mXc0PZ5tB9dLkVhR1sGf8uNa3JeTi6WoQx4EbK".into() }
             }
+            _ if h.name == "build" && !self.host_form(i).is_some_and(|f| f.old_is_fine) => Link::OldExchange,
             _ if h.name == "nas" => Link::Password { again: false },
             _ => Link::Open,
         };
@@ -728,6 +737,12 @@ impl Console for Fake {
             self.link = Link::Open;
         }
         same
+    }
+    fn connect_anyway(&mut self, always: bool) {
+        if always && let Some((i, h)) = self.host_in_use().and_then(|i| Some((i, self.host_form(i)?))) {
+            self.set_host(i, &HostForm { old_is_fine: true, ..h });
+        }
+        self.link = Link::Open;
     }
     fn answer_host(&mut self, _: &str) {
         self.link = Link::Open;

@@ -48,10 +48,10 @@ pub fn prepare() {
 /// Starts the thread. It sleeps until somebody opens a host.
 pub fn start() {
     static TASKS: StaticCell<Executor> = StaticCell::new();
-    // The first long message took 28.8 KB on the unit, 8 more than the checker
-    // sees: interrupts, and calls through tables.
+    // The checker sees 40 KB, for ML-KEM. The first long message took 8 KB more
+    // on the unit than it had seen then: interrupts, and calls through tables.
     // SAFETY: the bytes of a stack need not be initialised.
-    let stack = unsafe { memory::psram::<thread::Stack<{ 48 * 1024 }>>().assume_init_mut() };
+    let stack = unsafe { memory::psram::<thread::Stack<{ 56 * 1024 }>>().assume_init_mut() };
     memory::paint("ssh", stack);
     thread::ThreadSpawner::from_static(stack)
         .with_name("ssh")
@@ -114,6 +114,7 @@ pub fn tell(link: &Link) {
         Link::Password { .. } => (4, "password"),
         Link::Question { .. } => (5, "question"),
         Link::Open => (6, "open"),
+        Link::OldExchange => (7, "old_exchange"),
     };
     if LAST.swap(nr, Ordering::Relaxed) != nr {
         println!("hand_ssh {name}");

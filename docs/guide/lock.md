@@ -55,7 +55,7 @@ Whoever can listen on a line can keep what they hear, though they cannot read it
 | What somebody could have recorded | Closed to a quantum computer too? |
 |---|---|
 | the sync with your computer, and the pairing | yes |
-| the terminal (SSH) | not yet |
+| the terminal (SSH) | yes, if the server can do it too; the device asks you when it cannot |
 | https: maps, and what your apps fetch | yes, if the server can do it too |
 | messages by Reticulum, and what MeshCore sends | no. Others have laid down how these work, and we cannot change it alone |
 | Wi-Fi itself, between the device and the router | hardly a question of such computers: whoever learns the password of the network can read much of it today |

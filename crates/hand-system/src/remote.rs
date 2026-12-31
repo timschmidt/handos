@@ -10,7 +10,7 @@ use crate::hosts::{Hosts, Saved};
 use crate::ssh::{Answer, Line, Target};
 use core::fmt;
 use embassy_sync::blocking_mutex::raw::RawMutex;
-use hand_apps::services::{Console, Host, HostForm, HostState, Link};
+use hand_apps::services::{Console, Exchange, Host, HostForm, HostState, Link};
 use hand_term::{
     Cell, CursorLook, F4X8, F6X12, Key as TermKey, Look, Marked, Memory, Mods, Rows, Surface, Terminal, Unit, cells_for,
 };
@@ -74,6 +74,8 @@ pub enum Wish {
     Trust,
     /// The key of [`Link::ChangedKey`] was typed off the screen.
     Replace,
+    /// [`Link::OldExchange`] was read, and the connection is wanted.
+    Anyway,
     /// [`Remote::answer`] has the answer to [`Link::Password`] or
     /// [`Link::Question`].
     Answer,
@@ -171,10 +173,11 @@ impl<'m> Remote<'m> {
                     self.set_link(Link::Closed(Str::new()));
                     return true;
                 };
-                let HostForm { address, port, user, key, command, .. } = h.form;
+                let HostForm { address, port, user, key, command, old_is_fine, .. } = h.form;
                 let known = self.hosts.known(&address, port);
                 let seed = key.and_then(seed);
-                let t = Target { address, port, user, command, known, size: self.console_size() };
+                let size = self.console_size();
+                let t = Target { address, port, user, command, known, old_is_fine, size };
                 line.open(t, seed.as_deref());
             }
             Some(Wish::Answer) => self.answer(|a| line.answer(a)),
@@ -194,6 +197,9 @@ impl<'m> Remote<'m> {
         let mut news = self.has_picture(fresh, ms);
         if let Some((address, port, key)) = line.learned() {
             self.hosts.learn(&address, port, key);
+        }
+        if let Some((address, port, exchange)) = line.agreed_by() {
+            self.hosts.used(&address, port, exchange);
         }
         if let Some(l) = line.link() {
             self.set_link(l);
@@ -377,6 +383,9 @@ impl Console for Remote<'_> {
     fn host_form(&self, i: usize) -> Option<HostForm> {
         self.hosts.get(i).map(|h| h.form)
     }
+    fn host_exchange(&self, i: usize) -> Option<Exchange> {
+        self.hosts.get(i)?.exchange
+    }
     fn set_host(&mut self, i: usize, h: &HostForm) -> bool {
         // A plain host moves on by one when another comes before it.
         let new = i >= self.hosts.len();
@@ -476,6 +485,17 @@ impl Console for Remote<'_> {
             (self.wish, self.link) = (Some(Wish::Replace), Link::Connecting);
         }
         same
+    }
+    fn connect_anyway(&mut self, always: bool) {
+        if self.link != Link::OldExchange {
+            return;
+        }
+        if always && let Some(h) = self.hosts.get(self.host) {
+            let form = HostForm { old_is_fine: true, ..h.form };
+            // The host is there, so there is room.
+            self.hosts.set(self.host, &form);
+        }
+        (self.wish, self.link) = (Some(Wish::Anyway), Link::Connecting);
     }
     fn answer_host(&mut self, answer: &str) {
         if matches!(self.link, Link::Password { .. } | Link::Question { .. }) {

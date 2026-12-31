@@ -1002,6 +1002,7 @@ forward!(organiser: Finder {
 
 forward!(console: Console {
     &host_form(i: usize) -> Option<HostForm>;
+    &host_exchange(i: usize) -> Option<Exchange>;
     set_host(i: usize, h: &HostForm) -> bool;
     trash_host(i: usize);
     restore_host();
@@ -1014,6 +1015,7 @@ forward!(console: Console {
     &link() -> Link;
     trust_key();
     replace_key(typed: &str) -> bool;
+    connect_anyway(always: bool);
     answer_host(answer: &str);
     disconnect();
     &name() -> Str<32>;

@@ -6,6 +6,7 @@ use super::pin::what;
 use crate::screen::{Cx, Gone, Message, Nav, Notice, Question, Reply, Resume, Screen};
 use crate::services::{HostForm, HostState, Link, Lock};
 use hand_ui::font::{SMALL, SMALL_BOLD, TERM6};
+use hand_ui::tokens::layout::ROW;
 use hand_ui::{
     Button, CONTENT, Dialog, Dir, Edit, Gesture, Ink, Input, Key, ListEvent, ListState, Menu, Mode, Rect, Row, SCREEN,
     Str, StripKey, TEXT_ROOM, Ui, draw_row, icons, text,
@@ -460,6 +461,8 @@ impl HostEdit {
         let at = self.at.unwrap_or_else(new);
         if cx.sys.set_host(at, &self.form) {
             self.at = Some(at);
+            // With another address that is open again.
+            self.form.old_is_fine = cx.sys.host_form(at).is_some_and(|f| f.old_is_fine);
         } else {
             cx.toast(cx.s.too_many_hosts);
         }
@@ -519,9 +522,17 @@ impl Screen for HostEdit {
         };
         let choose = ui.popup(78, row(4).y + 9, &login);
         changed |= ui.field(row(5), command, &mut f.command, s.command_hint);
-        let mut y = row(6).y + 4;
-        y = ui.c.paragraph(8, y, 224, 13, s.login_note, &SMALL, Ink::Black);
-        _ = y;
+        ui.c.paragraph(8, row(6).y, 224, 13, s.login_note, &SMALL, Ink::Black);
+        // Which exchange it was, and whether the next one may be as old.
+        let last: Str<48> = match self.at.and_then(|i| cx.sys.host_exchange(i)) {
+            Some(x) => text!("{}{}", s.last_exchange[usize::from(x.is_quantum_safe())], x.name()),
+            None => s.no_exchange.into(),
+        };
+        let warns = Row::new(s.warn_of_old).second(&last).toggle(!f.old_is_fine).last();
+        if ui.row(Rect::new(0, CONTENT.bottom() - ROW, CONTENT.w, ROW), &warns).clicked {
+            f.old_is_fine = !f.old_is_fine;
+            changed = true;
+        }
         if changed {
             self.store(cx);
         }
@@ -577,6 +588,8 @@ pub struct HostAsks {
     asked: Option<Link>,
     answer: Str<128>,
     edit: Edit,
+    /// Not to be asked about again.
+    never: bool,
 }
 
 impl Drop for HostAsks {
@@ -648,6 +661,18 @@ impl Screen for HostAsks {
                 if used == Some(1) && !cx.sys.replace_key(&self.answer) {
                     cx.toast(s.other_key);
                     return Nav::Stay;
+                }
+                used
+            }
+            Link::OldExchange => {
+                let body: Str<160> = text!("{name}{}", s.old_exchange_why);
+                let d = Dialog { head: s.old_exchange, body: &body, room: ROW + 6, ..Dialog::default() };
+                let used = ui.dialog(&d, &[cancel.enter(), Button::new(s.connect)], |ui, r| {
+                    let row = Row::new(s.old_exchange_fine).check(self.never).last();
+                    self.never ^= ui.row(Rect::new(r.x + 4, r.y + 2, r.w - 8, ROW), &row).clicked;
+                });
+                if used == Some(1) {
+                    cx.sys.connect_anyway(self.never);
                 }
                 used
             }

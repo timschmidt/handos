@@ -27,7 +27,7 @@ pub mod sftp;
 #[cfg(test)]
 mod testing;
 
-pub use client::{Client, Config, Error, Event, Exit, Memory, Open, Questions, Refused, Terminal};
+pub use client::{Client, Config, Error, Event, Exchange, Exit, Memory, Open, Questions, Refused, Terminal};
 pub use public::{Fingerprint, PublicKey};
 pub use ring::Stream;
 

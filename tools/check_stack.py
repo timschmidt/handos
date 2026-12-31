@@ -37,13 +37,16 @@ THREADS = (
      r"|hand_net::tls::crypto::kem_\w+$"),
     # Before Rune starts, where Rune's stack is then: the update's signatures.
     ("check", 64, 22, r"esp_rtos::thread::thread_entry::<handos::rune::known\b"),
-    ("ssh", 48, 12, r"handos::(ssh|post)::run\b|hand_system::ssh::(run|connect|session|login|talk)\b"
+    ("ssh", 56, 12, r"handos::(ssh|post)::run\b|hand_system::ssh::(run|connect|session|login|talk)\b"
      r"|hand_system::post::(connected|changed)\b"),
     ("sound", 24, 10, r"handos::sound::speak\b|<hand_sound::voice::Voice>"),
     ("music", 28, 8, r"handos::music::read\b|handos::mic::(record|write|hear)\b|<hand_music::reader::Reader<"),
     ("decoder", 10, 5, r"<hand_music::engine::Engine<"),
     ("interface", 36, 18, TASK + r"ui|handos::port::serve\b"),
 )
+# Frames that may be larger than their thread's limit: ML-KEM's matrices, and
+# what wipes them. They still count in the path.
+LATTICE = r"sunset::kex::(mlkem|sntrup|scrub)\b"
 # So much of a stack one path may take, for the rest is not seen.
 MOST = 0.75
 # The least that must be left for `main`, in KB. Its deepest path is some 6.7 KB.
@@ -148,7 +151,7 @@ def main(objdump, firmware, only=None):
         mine = reached(roots, calls)
         rest -= mine
         for a in mine:
-            if size[a] > frame * 1024:
+            if size[a] > frame * 1024 and not re.match(LATTICE, names[a]):
                 print(f"{size[a]} bytes are too much for `{thread}` with {kb:.0f} KB: {names[a][:140]}")
                 wrong += 1
         total, path = max((deepest(a, size, calls, known) for a in roots), key=lambda t: t[0])

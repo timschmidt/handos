@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HandOS <handos@invalid>
+Date: Thu, 31 Dec 2026 14:57:31 -0500
+Subject: [PATCH 09/11] Send a disconnect message during a key exchange
+
+It was refused as BusySend between KexInit and NewKeys. That is when
+RFC10042 and RFC9941 demand it: after a reply of the wrong length.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/traffic.rs | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/src/traffic.rs b/src/traffic.rs
+index b1b67b7..8bb8c9c 100644
+--- a/src/traffic.rs
++++ b/src/traffic.rs
+@@ -461,7 +461,14 @@ impl<'a> TrafOut<'a> {
+     ) -> Result<()> {
+         let is_kex = matches!(p.category(), packets::Category::Kex);
+ 
+-        if is_kex || (self.deferred_packets.is_empty() && !self.sending_kex) {
++        // Ends everything, and is allowed at any time (RFC4253 7.1). It is most
++        // needed when a key exchange has failed.
++        let is_end = matches!(p, packets::Packet::Disconnect(_));
++
++        if is_kex
++            || is_end
++            || (self.deferred_packets.is_empty() && !self.sending_kex)
++        {
+             // Send the packet normally if it fits.
+             // KEX packets can be sent even if other packets are deferred
+             // (KEX packets don't get deferred themselves).

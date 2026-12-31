@@ -3,7 +3,7 @@
 //! The screens and the connection live in different tasks. Between them is a
 //! [`Line`]: the UI task calls [`Remote::exchange`](crate::remote::Remote)
 //! whenever something was typed and whenever [`Line::news`] says so, and a
-//! task with a large stack (55 KB if the feature `pq` is on) runs [`run`].
+//! task with a large stack (56 KB if the feature `pq` is on) runs [`run`].
 //!
 //! Passwords and keys pass through the line in places of their own, which are
 //! wiped as soon as they were read. What is typed and shown is wiped as well.
@@ -17,7 +17,7 @@ use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::{Mutex, raw::RawMutex};
 use embassy_sync::signal::Signal;
 use embedded_io_async::{Read, Write};
-use hand_apps::services::Link;
+use hand_apps::services::{Exchange, Link};
 use hand_apps::strings::Strings;
 use hand_ssh::key::PrivateKey;
 use hand_ssh::known::{KnownHost, Verdict};
@@ -111,6 +111,8 @@ pub struct Target {
     pub command: Str<64>,
     /// The host's key, if it is known.
     pub known: Option<[u8; 32]>,
+    /// The owner wants no question if it protects against no quantum computer.
+    pub old_is_fine: bool,
     pub size: (usize, usize),
 }
 
@@ -132,7 +134,7 @@ struct State {
     key_waits: bool,
     /// It has a key of the vault, or waits for its turn with one.
     has_key: bool,
-    /// A host key was confirmed.
+    /// What was asked about the host was confirmed.
     agreed: bool,
     size: Option<(usize, usize)>,
     /// Wiped when it is read.
@@ -142,6 +144,7 @@ struct State {
     /// With the address that it belongs to: the screens may have gone on to
     /// another host.
     learned: Option<Learned>,
+    exchange: Option<(Str<64>, u16, Exchange)>,
 }
 
 impl State {
@@ -190,6 +193,7 @@ impl<M: RawMutex> Line<M> {
             answered: false,
             link: None,
             learned: None,
+            exchange: None,
         };
         Self { state: Mutex::new(RefCell::new(state)), poke: Signal::new(), news: Signal::new() }
     }
@@ -209,7 +213,7 @@ impl<M: RawMutex> Line<M> {
     /// [`Wish::Answer`] for [`Line::answer`].
     pub fn wish(&self, w: Wish) {
         self.with(|s| match w {
-            Wish::Trust | Wish::Replace => s.agreed = true,
+            Wish::Trust | Wish::Replace | Wish::Anyway => s.agreed = true,
             Wish::Resize(columns, rows) => s.size = Some((columns, rows)),
             Wish::Close => {
                 (s.leave, s.target) = (true, None);
@@ -235,7 +239,7 @@ impl<M: RawMutex> Line<M> {
             }
             (s.key_waits, s.has_key) = (seed.is_some(), seed.is_some());
             (s.target, s.leave, s.agreed, s.answered) = (Some(t), true, false, false);
-            (s.size, s.link, s.learned) = (None, None, None);
+            (s.size, s.link, s.learned, s.exchange) = (None, None, None, None);
         });
         self.poke.signal(());
     }
@@ -318,11 +322,22 @@ impl<M: RawMutex> Line<M> {
         self.with(|s| s.learned.take())
     }
 
+    /// The way in which a host, at its address and port, has agreed on keys.
+    pub fn agreed_by(&self) -> Option<(Str<64>, u16, Exchange)> {
+        self.with(|s| s.exchange.take())
+    }
+
     // -- the side of the connection -------------------------------------------
 
     /// This key belongs to the host that the connection was opened to.
     fn learn(&self, t: &Target, key: [u8; 32]) {
         self.with(|s| s.learned = Some((t.address, t.port, key)));
+        self.news.signal(());
+    }
+
+    /// `t` has proven who it is, and agreed on keys in this way.
+    fn used(&self, t: &Target, exchange: Exchange) {
+        self.with(|s| s.exchange = Some((t.address, t.port, exchange)));
         self.news.signal(());
     }
 
@@ -468,8 +483,10 @@ async fn connect<M: RawMutex, D: Dial, T: Time>(
     };
     let memory = Memory { input: &mut buffers.input, output: &mut buffers.output, window: &mut buffers.window };
     let cfg = Config::new(&t.address, t.port, &t.user);
-    let Ok(mut c) = Client::new(socket, time, random, memory, cfg) else { return Some(words.ssh_bad_host.into()) };
-    let end = session(line, &mut c, &t).await;
+    let mut client = None;
+    begin(&mut client, socket, time, random, memory, cfg);
+    let Some(c) = &mut client else { return Some(words.ssh_bad_host.into()) };
+    let end = session(line, c, &t).await;
     let why = match end {
         End::Left => None,
         End::Done => Some(Str::new()),
@@ -483,6 +500,20 @@ async fn connect<M: RawMutex, D: Dial, T: Time>(
     };
     c.close().await;
     why
+}
+
+/// Not in the future: what is made there and then moved lies on the stack below
+/// everything that the connection does later.
+#[inline(never)]
+fn begin<'a, R: Read, W: Write, T: Time>(
+    to: &mut Option<Client<'a, R, W, T>>,
+    socket: (R, W),
+    time: T,
+    random: &'a mut (dyn Random + Send),
+    memory: Memory<'a>,
+    cfg: Config<'a>,
+) {
+    *to = Client::new(socket, time, random, memory, cfg).ok();
 }
 
 /// What to tell about the end of a connection. The server's own words stand
@@ -506,6 +537,7 @@ fn why(e: Error, last_words: &str, s: &Strings) -> Str<48> {
         Error::NoCommon(_) | Error::NotSsh => 5,
         Error::Refused(_) => 6,
         Error::Random => 7,
+        Error::KeyExchange => 9,
         Error::Protocol | Error::TooLarge(_) | Error::Usage => 8,
     }]
     .into()
@@ -544,7 +576,7 @@ async fn login<R: Read, W: Write, T: Time, M: RawMutex>(
     c: &mut Client<'_, R, W, T>,
     t: &Target,
 ) -> Result<(), End> {
-    let (mut asked, mut signed) = (false, false);
+    let (mut asked, mut signed, mut warned) = (false, false, false);
     loop {
         let event = match select(c.next(), line.wait(|s| s.leave.then_some(()))).await {
             Either::First(e) => e?,
@@ -553,6 +585,12 @@ async fn login<R: Read, W: Write, T: Time, M: RawMutex>(
         if core::mem::take(&mut signed) {
             // The server has answered to the key, and nothing of it is left.
             line.with(|s| s.has_key &= s.target.is_some());
+        }
+        // Before anything is sent that nobody else should ever read. A new key
+        // of the host is kept by then.
+        let secret = matches!(event, Event::Key | Event::Password | Event::Questions | Event::LoggedIn);
+        if secret && !core::mem::replace(&mut warned, true) {
+            check_exchange(line, c.exchange(), t).await?;
         }
         match event {
             Event::HostKey => {
@@ -563,15 +601,12 @@ async fn login<R: Read, W: Write, T: Time, M: RawMutex>(
                 // Without "SHA256:", which says nothing to a person.
                 let print = print.rsplit(':').next().unwrap_or("").into();
                 let kind = "ED25519".into();
-                line.with(|s| s.agreed = false);
                 match verdict {
                     Verdict::Known => continue,
                     Verdict::Revoked => return Err(Error::HostKey.into()),
-                    Verdict::New { .. } => line.tell(Link::NewKey { kind, print }),
-                    Verdict::Changed { .. } => line.tell(Link::ChangedKey { kind, print }),
+                    Verdict::New { .. } => confirm(line, Link::NewKey { kind, print }).await?,
+                    Verdict::Changed { .. } => confirm(line, Link::ChangedKey { kind, print }).await?,
                 }
-                let agreed = |s: &mut State| core::mem::take(&mut s.agreed).then_some(());
-                line.unless_left(agreed).await.ok_or(End::Left)?;
                 if matches!(verdict, Verdict::New { .. }) {
                     c.trust_new_host()?;
                 } else {
@@ -618,6 +653,30 @@ async fn login<R: Read, W: Write, T: Time, M: RawMutex>(
             _ => {}
         }
     }
+}
+
+/// Asks about a host whose keys are agreed on without protection against
+/// quantum computers, unless the owner has said that this one is fine.
+async fn check_exchange<M: RawMutex>(line: &Line<M>, x: Option<hand_ssh::Exchange>, t: &Target) -> Result<(), End> {
+    let x = match x {
+        Some(hand_ssh::Exchange::MlKem) => Exchange::MlKem,
+        Some(hand_ssh::Exchange::Sntrup) => Exchange::Sntrup,
+        _ => Exchange::X25519,
+    };
+    line.used(t, x);
+    // Without the feature it would be the device that is behind.
+    if !cfg!(feature = "pq") || x.is_quantum_safe() || t.old_is_fine {
+        return Ok(());
+    }
+    confirm(line, Link::OldExchange).await
+}
+
+/// Shows `l`, and waits until a person has agreed to it.
+async fn confirm<M: RawMutex>(line: &Line<M>, l: Link) -> Result<(), End> {
+    line.with(|s| s.agreed = false);
+    line.tell(l);
+    let agreed = |s: &mut State| core::mem::take(&mut s.agreed).then_some(());
+    line.unless_left(agreed).await.ok_or(End::Left)
 }
 
 /// Hands over the key, if there is one. Not in a future, so that no copy gets

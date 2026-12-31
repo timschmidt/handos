@@ -25,7 +25,7 @@ use sshwire::{SSHDecode, SSHEncode, SSHSink, SSHSource, WireResult};
 /// Max count of LocalNames entries
 ///
 /// Current max is for kex: (mlkem, curve25519, curve25519@libssh, ext-info, strictkex, kexguess2)
-pub const MAX_LOCAL_NAMES: usize = 6;
+pub const MAX_LOCAL_NAMES: usize = 8;
 static EMPTY_LOCALNAMES: LocalNames = LocalNames::new();
 
 /// A comma separated string, can be decoded or encoded.

@@ -513,6 +513,14 @@ impl<'a, CS: CliServ> Runner<'a, CS> {
         self.closed_input = true;
     }
 
+    /// The name of the key exchange method that the latest keys come from
+    ///
+    /// Known from the time when a client's `Hostkey` event arrives. It is the
+    /// main name, even if an alias was negotiated.
+    pub fn kex_method(&self) -> Option<&'static str> {
+        self.conn.kex_method()
+    }
+
     /// Send `SSH_MSG_DISCONNECT`, telling the peer why the connection is ending
     ///
     /// `desc` is human-readable and may be shown to the user. The packet is

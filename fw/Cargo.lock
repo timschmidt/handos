@@ -333,6 +333,7 @@ dependencies = [
  "cfg-if",
  "cipher 0.5.3",
  "cpufeatures 0.3.2",
+ "rand_core 0.10.1",
  "zeroize",
 ]
 
@@ -2935,6 +2936,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rand"
+version = "0.10.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
+dependencies = [
+ "rand_core 0.10.1",
+]
+
+[[package]]
 name = "rand_chacha"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3394,6 +3404,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sntrup761"
+version = "0.4.0"
+dependencies = [
+ "chacha20",
+ "rand 0.10.5",
+ "sha2",
+ "subtle",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
 name = "somni-expr"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3497,10 +3519,12 @@ dependencies = [
  "heapless",
  "hmac 0.13.0",
  "log",
+ "ml-kem",
  "poly1305",
  "rand_core 0.10.1",
  "sha2",
  "snafu",
+ "sntrup761",
  "subtle",
  "sunset-sshwire-derive",
  "x25519-dalek",
@@ -3682,7 +3706,7 @@ dependencies = [
  "futures",
  "heapless",
  "p256 0.13.2",
- "rand",
+ "rand 0.8.8",
  "rand_chacha",
  "rand_core 0.6.4",
  "static_cell",
