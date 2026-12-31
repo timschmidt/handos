@@ -179,7 +179,7 @@ pub fn fw_images(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
         };
         // The folders of the PC that built it say who that was.
         let cell = ("check_cell.py", (name == "cellular").then_some("with"));
-        let cell = Some(cell).filter(|_| name != "rune");
+        let cell = (name != "rune").then_some(cell);
         for (tool, more) in checks.into_iter().chain(cell).chain([("check_paths.py", None)]) {
             let mut c = gate.program("python3", "");
             c.arg("-B").arg(Path::new("tools").join(tool));
