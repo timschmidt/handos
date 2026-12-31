@@ -56,6 +56,8 @@ export class Store {
     for (let at = 0; at < all.length; at += HEAD + PIECE) {
       to.put(all.slice(at + HEAD, at + HEAD + PIECE), view.getUint32(at, true) * PLACE + view.getUint32(at + 4, true));
     }
+    // The page may be gone before it could hear that all of them are done.
+    t.commit?.();
     return finished(t);
   }
 

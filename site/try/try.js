@@ -105,6 +105,7 @@ function listenToPointers() {
   });
   screen.addEventListener('pointermove', (e) => {
     if (!fingers.has(e.pointerId)) return;
+    isUsed = true;
     fingers.set(e.pointerId, point(e));
     sendFingers();
   });
@@ -204,7 +205,10 @@ class Sound {
     s.connect(c.destination);
     if (this.next < c.currentTime + 0.02) this.next = c.currentTime + 0.15;
     // The two clocks do not run alike.
-    if (this.next > c.currentTime + 0.8) return;
+    if (this.next > c.currentTime + 0.8) {
+      page.dataset.dropped = Number(page.dataset.dropped ?? 0) + 1;
+      return;
+    }
     s.start(this.next);
     this.next += n / c.sampleRate;
     this.played += n / c.sampleRate;
@@ -212,8 +216,10 @@ class Sound {
   }
 }
 
-let wasTouched = false;
+// Ever, and since the last time that everything was written.
+let wasTouched = false, isUsed = false;
 function touched() {
+  isUsed = true;
   wasTouched = true;
   if (page.dataset.state === 'off') location.reload();
   if (sound?.context.state === 'suspended') sound.context.resume();
@@ -264,7 +270,12 @@ function step() {
   if (rune?.isReady) {
     for (let f; (f = os.rune_frame());) rune.worker.postMessage(f, [f.buffer]);
   }
-  if (!saving && performance.now() - saved > SAVE_EVERY) save();
+  if (!saving && performance.now() - saved > SAVE_EVERY) {
+    // The device waits longer, to spare its flash. Here a page can be closed at any moment.
+    if (isUsed) os.hurry();
+    isUsed = false;
+    save();
+  }
 }
 
 function loop() {
