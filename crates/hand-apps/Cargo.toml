@@ -33,5 +33,7 @@ hand-rune-abi = { path = "../hand-rune-abi", features = ["view"] }
 libm = "0.2"
 
 [dev-dependencies]
+# The pictures show the whole list, whichever features the tests are built with.
+hand-about = { path = "../hand-about", features = ["bluetooth"] }
 png = "0.18"
 proptest = { version = "1.11", default-features = false, features = ["std"] }

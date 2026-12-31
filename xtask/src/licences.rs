@@ -253,7 +253,8 @@ fn collect(root: &Path) -> anyhow::Result<Vec<Part>> {
         text: apache.clone(),
         only: None,
     });
-    parts.sort_by_key(|p| (p.name.to_lowercase(), p.version.clone()));
+    // What only some firmware has comes last, so that the rest looks alike in each.
+    parts.sort_by_key(|p| (p.only, p.name.to_lowercase(), p.version.clone()));
     parts.insert(
         0,
         Part {

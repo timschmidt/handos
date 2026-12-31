@@ -31,8 +31,11 @@ fn every_part_has_a_text_that_the_fonts_can_show() {
             assert!(text.to_lowercase().contains("copyright") || text.contains("(c)"), "{}: whose?", p.name);
         }
     }
-    let names = PARTS[1..].iter().map(|p| (p.name.to_lowercase(), p.version));
-    assert!(names.is_sorted(), "by name");
+    // By name, and once more from the start for what comes with a feature.
+    let names: Vec<_> = PARTS[1..].iter().map(|p| (p.name.to_lowercase(), p.version)).collect();
+    let runs = names.windows(2).filter(|w| w[0] > w[1]).count() + 1;
+    assert_eq!(runs, if cfg!(feature = "bluetooth") { 2 } else { 1 });
+    assert_eq!(names.iter().any(|n| n.0 == "trouble-host"), cfg!(feature = "bluetooth"));
 }
 
 /// What is packed is what lies in the folder for people to read, and all of it.
