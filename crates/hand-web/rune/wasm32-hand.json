@@ -1,0 +1,33 @@
+{
+ "arch": "wasm32",
+ "crt-objects-fallback": "true",
+ "binary-format": "wasm",
+ "data-layout": "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20",
+ "dll-prefix": "",
+ "dll-suffix": ".wasm",
+ "dynamic-linking": true,
+ "eh-frame-header": false,
+ "emit-debug-gdb-scripts": false,
+ "exe-suffix": ".wasm",
+ "generate-arange-section": false,
+ "is-like-wasm": true,
+ "linker": "rust-lld",
+ "linker-flavor": "wasm-lld",
+ "linker-is-gnu": false,
+ "lld-flavor": "wasm",
+ "llvm-target": "wasm32-unknown-unknown",
+ "main-needs-argc-argv": false,
+ "max-atomic-width": 64,
+ "only-cdylib": true,
+ "os": "wasi",
+ "panic-strategy": "abort",
+ "pre-link-args": {
+  "wasm-lld": ["-z", "stack-size=1048576", "--stack-first", "--no-demangle", "--no-entry"]
+ },
+ "relocation-model": "static",
+ "singlethread": true,
+ "target-family": ["wasm"],
+ "target-pointer-width": 32,
+ "tls-model": "local-exec",
+ "metadata": {"description": "wasm32 without std, see xtask/src/web.rs", "host_tools": false, "std": false, "tier": 3}
+}
