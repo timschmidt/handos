@@ -51,7 +51,7 @@ hand-music = { path = "../crates/hand-music", default-features = false, features
 hand-net = { path = "../crates/hand-net", default-features = false }
 hand-meshcore = { path = "../crates/hand-meshcore" }
 hand-pim = { path = "../crates/hand-pim" }
-hand-rns = { path = "../crates/hand-rns" }
+hand-rns = { path = "../crates/hand-rns", default-features = false }
 hand-rune-abi = { path = "../crates/hand-rune-abi" }
 hand-sound = { path = "../crates/hand-sound" }
 hand-ssh = { path = "../crates/hand-ssh", default-features = false }

@@ -26,7 +26,7 @@ hand-map = { path = "../hand-map" }
 hand-games = { path = "../hand-games" }
 hand-term = { path = "../hand-term" }
 hand-meshcore = { path = "../hand-meshcore" }
-hand-rns = { path = "../hand-rns" }
+hand-rns = { path = "../hand-rns", default-features = false }
 hand-rune-abi = { path = "../hand-rune-abi" }
 hand-otp = { path = "../hand-otp" }
 hand-settings = { path = "../hand-settings" }
