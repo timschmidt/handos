@@ -56,7 +56,7 @@ Whoever can listen on a line can keep what they hear, though they cannot read it
 |---|---|
 | the sync with your computer, and the pairing | yes |
 | the terminal (SSH) | not yet |
-| https: maps, and what your apps fetch | not yet |
+| https: maps, and what your apps fetch | yes, if the server can do it too |
 | messages by Reticulum, and what MeshCore sends | no. Others have laid down how these work, and we cannot change it alone |
 | Wi-Fi itself, between the device and the router | hardly a question of such computers: whoever learns the password of the network can read much of it today |
 
