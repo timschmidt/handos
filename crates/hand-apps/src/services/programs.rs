@@ -194,6 +194,10 @@ pub trait Programs {
     /// The next message that a program has for the owner: the program and the
     /// text. It is shown once nothing else lies over the screen.
     fn banner_news(&mut self) -> Option<(u32, Str<64>)>;
+    /// True once after a program has set an alarm.
+    fn alarm_news(&mut self) -> bool {
+        false
+    }
     /// The screen and its argument that the running program wants to open.
     fn way_news(&mut self) -> Option<(crate::Id, u32)>;
 }

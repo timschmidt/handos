@@ -1048,13 +1048,19 @@ impl Screen for EventEdit {
             },
             Message::Chosen(c) if c >= ALARM => {
                 // One more, or one less.
-                let mut room = true;
-                self.change(cx, |t| match (c - ALARM).checked_sub(1) {
-                    Some(i) => room = leads(s, t).get(usize::from(i)).is_none_or(|m| t.alarms.toggle(*m)),
-                    None => t.alarms = Leads::default(),
+                let (mut room, mut more) = (true, false);
+                self.change(cx, |t| {
+                    let before = t.alarms.as_slice().len();
+                    match (c - ALARM).checked_sub(1) {
+                        Some(i) => room = leads(s, t).get(usize::from(i)).is_none_or(|m| t.alarms.toggle(*m)),
+                        None => t.alarms = Leads::default(),
+                    }
+                    more = t.alarms.as_slice().len() > before;
                 });
                 if !room {
                     cx.toast(s.many_alarms);
+                } else if more {
+                    cx.alarm_is_set();
                 }
             }
             Message::Chosen(c) => {

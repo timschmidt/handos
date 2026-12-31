@@ -13,7 +13,7 @@ use crate::services::{
     SyncNews, System, Tape, Test, Tested, Times, Trip, Trouble, Verdict, Wants,
 };
 use crate::{Id, Shell};
-use hand_ui::{Key, Panel, Point, Switch, WORDS};
+use hand_ui::{Key, Panel, Point, SCREEN, Str, Surface, Switch, Told, WORDS};
 
 /// A shell, its system and a clock that the scene advances.
 pub struct Stage<S = Fake> {
@@ -920,6 +920,28 @@ impl Stage {
     }
 }
 
+/// Collects the texts of a picture, one after the other.
+struct Texts(Str<8192>);
+
+impl Surface for Texts {
+    fn size(&self) -> (i32, i32) {
+        (SCREEN.w, SCREEN.h)
+    }
+
+    fn write(&mut self, _: i32, _: i32, _: u32, _: u32) {}
+
+    fn read(&self, _: i32, _: i32) -> u32 {
+        0
+    }
+
+    fn tell(&mut self, what: Told<'_>) {
+        if let Told::Text { text, .. } = what {
+            self.0.push_str(" ");
+            self.0.push_str(text);
+        }
+    }
+}
+
 impl<S: System> Stage<S> {
     #[must_use]
     pub fn with(mut sys: S) -> Self {
@@ -933,6 +955,20 @@ impl<S: System> Stage<S> {
     pub fn frame(&mut self) -> &[u32; WORDS] {
         self.shell.draw(&mut self.sys, &mut Panel(&mut self.frame), self.now);
         &self.frame
+    }
+
+    /// Whether these words are on the screen, over one line or more.
+    pub fn says(&mut self, words: &str) -> bool {
+        let mut all = Texts(Str::new());
+        self.shell.draw(&mut self.sys, &mut all, self.now);
+        let (mut said, mut wanted) = (all.0.split_whitespace(), words.split_whitespace());
+        let Some(first) = wanted.next() else { return true };
+        while said.any(|w| w == first) {
+            if said.clone().zip(wanted.clone()).filter(|(a, b)| a == b).count() == wanted.clone().count() {
+                return true;
+            }
+        }
+        false
     }
 
     /// Lets every movement end.

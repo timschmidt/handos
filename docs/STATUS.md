@@ -5,6 +5,7 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 ## 2026-12-31
 
 - **The report of a crash goes to the card:** **Save to card** on its page writes the lines into `HandOS/crash-01.txt` and so on, never over an older one, and says so once they are there. They hold the version, one of three fixed sentences, and the place in the program; the text of a panic, which could quote something of the owner's, is left out. Tested on both file systems and with the card cut off at every write. Not tried on the unit.
+- **Vibrate** can be switched off (Sound & haptics). The motor then rests for alarms and for Rune apps; keys and touches never moved it. As no model has a speaker, an alarm is then heard in headphones at best, and the board cannot tell whether they are plugged in. So the switch says that, and so does each way to set an alarm: the clock, a timer, an event, a task and a Rune app. An alarm that rings already stops shaking at once. Tested in the simulator; on the unit the motor was not tried.
 
 ## 2026-12-30
 

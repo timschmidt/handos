@@ -128,6 +128,8 @@ struct Side {
     clip: Str<TEXT_ROOM>,
     /// The shell has to take over what a program copied, or to wipe its own.
     clip_news: Option<ClipNews>,
+    /// A program has set an alarm, and the shell has not asked yet.
+    alarm_news: bool,
     /// Rows of the program's list that were used since the last look.
     used: Cell<u32>,
     /// Rows to which the owner said "Not now": no more until the next start.
@@ -210,7 +212,7 @@ impl Side {
     }
 }
 
-/// See the [module's](self) description. Some 213 KB, for PSRAM as well.
+/// See the [module's](self) description. Some 214 KB, for PSRAM as well.
 pub struct Desk {
     bench: Bench,
     ring: &'static [AtomicU32],
@@ -267,6 +269,7 @@ impl Desk {
                 web: Web::new(),
                 clip: Str::new(),
                 clip_news: None,
+                alarm_news: false,
                 used: Cell::new(0),
                 not_now: 0,
                 cleared: false,
@@ -1171,6 +1174,9 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
         let (id, text) = take_first(&mut self.rune.side.banners)?;
         self.rune.shelf.get(id).map(|_| (id, text))
     }
+    fn alarm_news(&mut self) -> bool {
+        core::mem::take(&mut self.rune.side.alarm_news)
+    }
     fn way_news(&mut self) -> Option<(Id, u32)> {
         self.rune.side.way.take()
     }
@@ -1184,6 +1190,6 @@ mod tests {
     fn the_sizes_in_the_table_are_right() {
         // The device's pointers are shorter.
         let kb = [size_of::<Memory>(), size_of::<Desk>()].map(|b| b.div_ceil(1024));
-        assert!(kb[0] <= 506 && kb[1] <= 213, "{kb:?}");
+        assert!(kb[0] <= 506 && kb[1] <= 214, "{kb:?}");
     }
 }

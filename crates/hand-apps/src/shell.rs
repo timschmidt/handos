@@ -21,7 +21,7 @@ use crate::screens::pin::what;
 use crate::screens::zone::FIRST_TIME;
 use crate::screens::{AppScreen, Id, launcher};
 use crate::services::{
-    CardFault, Feature, Flag, Lock, LockStyle, Pairing, Part, Pref, Radio, SyncNews, System, unread,
+    CardFault, Feature, Flag, Lock, LockStyle, Pairing, Part, Pref, Radio, SyncNews, System, is_missed, unread,
 };
 use crate::strings::{EN, Strings, figures};
 use crate::usage::{Front, Usage};
@@ -408,7 +408,7 @@ impl Shell {
 
     /// The clipboard goes both ways between the screens and the programs in
     /// Rune, but never a password.
-    fn trade(&mut self, sys: &mut dyn System) {
+    fn trade(&mut self, sys: &mut dyn System, now: u64) {
         let tools = &mut self.tools;
         // First what they left: it may be the order to wipe it.
         sys.clip_news(&mut |text| match text {
@@ -420,6 +420,9 @@ impl Shell {
             let secret = self.forget_clip.is_some_and(|f| f.1 == self.shared);
             sys.share_clip((!secret).then_some(&*tools.clip));
         }
+        if sys.alarm_news() && is_missed(sys) {
+            self.show_toast(self.strings.missed_set, None, now);
+        }
     }
 
     // -- events ---------------------------------------------------------------
@@ -430,7 +433,7 @@ impl Shell {
         self.dirty = true;
         self.somebody(now);
         self.obey(sys);
-        self.trade(sys);
+        self.trade(sys, now);
         self.play(sys, Some((s, down)), now);
         for p in self.keyboard.switch(s, down, now, self.mode()) {
             self.press(sys, p, now);
@@ -444,7 +447,7 @@ impl Shell {
             self.somebody(now);
         }
         self.obey(sys);
-        self.trade(sys);
+        self.trade(sys, now);
         for g in self.touch.report(now, fingers) {
             self.gesture(sys, g, now);
         }
@@ -454,7 +457,7 @@ impl Shell {
     /// The time named by [`Shell::due`] has come.
     pub fn tick(&mut self, sys: &mut dyn System, now: u64) {
         self.obey(sys);
-        self.trade(sys);
+        self.trade(sys, now);
         // The current changes also while the same app stays in front.
         if self.usage.is_due(now) {
             self.measure(sys, now);
@@ -637,7 +640,7 @@ impl Shell {
     /// Something happened outside.
     pub fn notify(&mut self, sys: &mut dyn System, n: Notice, now: u64) {
         self.dirty = true;
-        self.trade(sys);
+        self.trade(sys, now);
         let alone = self.top.screen.get().is_alone();
         match n {
             Notice::Alarm => {
@@ -736,7 +739,7 @@ impl Shell {
     pub fn press(&mut self, sys: &mut dyn System, p: Press, now: u64) {
         self.dirty = true;
         self.somebody(now);
-        self.trade(sys);
+        self.trade(sys, now);
         let alone = self.active().screen.get().is_alone() || !sys.is_open(Lock::Device);
         match p.key {
             // To an alarm it is one key of many.

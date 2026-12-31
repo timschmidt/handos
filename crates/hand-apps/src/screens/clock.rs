@@ -80,7 +80,18 @@ fn new_wake(cx: &mut Cx<'_>) -> Nav {
 fn add_wake(cx: &mut Cx<'_>, minute: u16) -> Option<u32> {
     let mut w = Wake { on: true, ..Wake::default() };
     set_minute(cx, &mut w, minute);
-    cx.sys.add_wake(&w)
+    let id = cx.sys.add_wake(&w);
+    if id.is_some() {
+        cx.alarm_is_set();
+    }
+    id
+}
+
+fn start_timer(cx: &mut Cx<'_>, seconds: u32) {
+    cx.sys.start_timer(seconds);
+    if seconds > 0 {
+        cx.alarm_is_set();
+    }
 }
 
 fn drop_wake(cx: &mut Cx<'_>, i: usize) {
@@ -185,6 +196,9 @@ impl Clock {
         }
         if let Some((i, w)) = turn.and_then(|i| Some((i, cx.sys.wake(i)?))) {
             cx.sys.set_wake(i, &Wake { on: !w.waits(), again: None, ..w });
+            if !w.waits() {
+                cx.alarm_is_set();
+            }
         }
         let event = ui.autofocus().list(area, H, count, &mut self.alarms, |c, r, i, on| {
             let Some(w) = cx.sys.wake(i) else { return };
@@ -232,7 +246,7 @@ impl Clock {
             let k = i as i32;
             let r = Rect::new(8 + k % 3 * 76, 188 + k / 3 * 42, 72, 34);
             if ui.button(r, Button::new(&text!("{n} {}", s.minutes) as &Str<12>)) {
-                cx.sys.start_timer(n * 60);
+                start_timer(cx, n * 60);
             }
         }
         let mut bar = ui.bar();
@@ -246,9 +260,12 @@ impl Clock {
         let go = Button::new(word).icon(icon);
         if bar.left(if t.all == 0 { go.disabled(s.choose_length) } else { go }) {
             if over {
-                cx.sys.start_timer(t.all);
+                start_timer(cx, t.all);
             } else {
                 cx.sys.pause_timer(t.running);
+                if !t.running {
+                    cx.alarm_is_set();
+                }
             }
         }
         if bar.left(s.reset) {
@@ -389,7 +406,7 @@ impl Screen for Clock {
                 cx.toast_undo(cx.s.city_deleted, Gone::City);
             }
             Message::Command(OTHER) => return other_length(cx),
-            Message::Reply(Reply::Time { from, .. }) if self.tab == 2 => cx.sys.start_timer(u32::from(from) * 60),
+            Message::Reply(Reply::Time { from, .. }) if self.tab == 2 => start_timer(cx, u32::from(from) * 60),
             Message::Reply(Reply::Time { from, .. }) => {
                 let made = add_wake(cx, from);
                 self.alarms.select(count(cx).saturating_sub(1));
@@ -454,6 +471,9 @@ impl WakeEdit {
         if !w.on {
             return Str::new();
         }
+        if crate::services::is_missed(cx.sys) {
+            return cx.s.missed.into();
+        }
         let Some(at) = cx.sys.rings_at(i) else { return cx.s.no_time_why.into() };
         let now = cx.sys.now().moment();
         let left = (at.day - now.day) * 1440 + i32::from(at.minute) - i32::from(now.minute);
@@ -500,6 +520,9 @@ impl Screen for WakeEdit {
         let note = Self::note(cx, i, &w);
         if ui.row(Rect::new(0, 183, CONTENT.w, ROW), &Row::new(s.on).second(&note).toggle(w.waits())).clicked {
             cx.sys.set_wake(i, &Wake { on: !w.waits(), again: None, ..w });
+            if !w.waits() {
+                cx.alarm_is_set();
+            }
         }
         let mut bar = ui.bar();
         if bar.left(s.done) {

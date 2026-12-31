@@ -9,6 +9,7 @@ use crate::{
     charge::{self, Guarded},
     dice, input, light, live, lora, memory, mic, motion, panel, parts, probe, sound, spi,
 };
+use core::sync::atomic::{AtomicBool, Ordering};
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, select};
@@ -88,6 +89,18 @@ pub enum Motor {
 }
 pub static MOTOR: Signal<CriticalSectionRawMutex, Motor> = Signal::new();
 
+/// The owner lets the motor run: "Vibrate" in the settings. It counts for
+/// whatever wants to shake, also in the middle of it.
+static MAY: AtomicBool = AtomicBool::new(true);
+
+pub fn let_shake(may: bool) {
+    MAY.store(may, Ordering::Relaxed);
+}
+
+fn may_shake() -> bool {
+    MAY.load(Ordering::Relaxed)
+}
+
 /// An alarm that nobody answers stops shaking the table after this. Its page
 /// stays open.
 const ALARM_SECS: u64 = 5 * 60;
@@ -105,7 +118,7 @@ async fn shake<I: embedded_hal_async::i2c::I2c, E: OutputPin>(motor: &mut Haptic
             Motor::Off => {}
             Motor::Alarm => {
                 let end = Instant::now() + Duration::from_secs(ALARM_SECS);
-                while next.is_none() && Instant::now() < end {
+                while next.is_none() && may_shake() && Instant::now() < end {
                     if let Err(e) = motor.play(Effect::Alarm).await {
                         println!("hand_error motor {e:?}");
                     }
@@ -119,6 +132,9 @@ async fn shake<I: embedded_hal_async::i2c::I2c, E: OutputPin>(motor: &mut Haptic
                 'all: for (i, t) in times[..used].iter().enumerate() {
                     let mut left = *t;
                     while left > 0 {
+                        if !may_shake() {
+                            break 'all;
+                        }
                         let part = left.min(STEADY_MS);
                         if i % 2 == 0 && motor.play(Effect::Alarm).await.is_err() {
                             break 'all;
@@ -221,6 +237,7 @@ async fn start(spawner: Spawner, p: Parts) {
             }
         };
         match ask {
+            Ask::Buzz if !may_shake() => println!("hand_buzz Vibrate is off"),
             Ask::Buzz => {
                 println!("hand_buzz {:?}", motor.play(Effect::Key).await);
                 Timer::after_millis(Effect::Key.longest_ms().into()).await;

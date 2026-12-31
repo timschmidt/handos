@@ -7,7 +7,7 @@ use crate::{
     card,
     charge::Guarded,
     dog, flash,
-    hardware::{MOTOR, Motor},
+    hardware::{self, MOTOR, Motor},
     input::{self, Event, What},
     light, live, lora, memory, mic, motion, music, net, off, panel, port,
     restart::{self, How},
@@ -693,6 +693,7 @@ async fn serve(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, rings: &
     if core::mem::replace(&mut sys.rest.audio, sound::works()) != sound::works() {
         shell.notify(sys, Notice::Changed, Instant::now().as_millis());
     }
+    hardware::let_shake(sys.rest.pref(Pref::Vibrate) != 0);
     let raise = sys.rest.pref(Pref::RaiseToWake) != 0;
     motion::trade(&mut sys.rest, raise);
     live::wish_gps(sys.rest.is_on(Radio::Gps));

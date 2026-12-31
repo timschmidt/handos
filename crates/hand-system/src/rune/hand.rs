@@ -10,7 +10,7 @@ use crate::organiser::Organiser;
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use embedded_storage_async::nor_flash::NorFlash;
 use hand_apps::services::{
-    self, DateTime, Flag, LatLon, Lock, Maps as _, Moment, Permission, Pin, Radio, Report, Sense, Services, World,
+    self, DateTime, Flag, LatLon, Lock, Maps as _, Moment, Permission, Pin, Pref, Radio, Report, Sense, Services, World,
 };
 use hand_apps::strings::Strings;
 use hand_apps::{Id, app_by_name};
@@ -389,7 +389,9 @@ impl<F: NorFlash, R: Rest> Services for Hand<'_, '_, F, R> {
         self.around.words.short_date(&DateTime::at(Moment { day, minute: 0 })).as_str().into()
     }
     fn alarm(&mut self, time: i64, text: &str) -> Result<(), Sentence> {
-        self.set_bell(time, false, text)
+        self.set_bell(time, false, text)?;
+        self.side.alarm_news = true;
+        Ok(())
     }
     fn cancel_alarms(&mut self) {
         if let Some(p) = self.shelf.get_mut(self.id).filter(|p| p.bells.iter().any(Option::is_some)) {
@@ -430,6 +432,9 @@ impl<F: NorFlash, R: Rest> Services for Hand<'_, '_, F, R> {
         })
     }
     fn buzz(&mut self, times: &[u16]) {
+        if self.around.rest.pref(Pref::Vibrate) == 0 {
+            return;
+        }
         let mut all = [0; 16];
         all.iter_mut().zip(times).for_each(|(to, t)| *to = *t);
         self.side.order(Order::Buzz(all));

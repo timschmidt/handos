@@ -330,7 +330,6 @@ fn what_is_not_built_is_in_the_list() {
         (Feature::Planned, EN.send_by_mesh),
         (Feature::Pref(Pref::Movement), EN.display[3].name),
         (Feature::Pref(Pref::RowSize), EN.access[0].name),
-        (Feature::Pref(Pref::Vibrate), EN.sound[2].name),
         // Until the radio of the mesh sends.
         (Feature::Pref(Pref::Region), EN.region_head),
         // On the page of the updates, which is not there either.

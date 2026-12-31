@@ -42,6 +42,7 @@ These are the pages that people look for:
 | join a network | **Radios**, then **Wi-Fi** |
 | see what fills the card, or open the trash | **Storage** |
 | change the sound of messages and alarms | **Sound & haptics** |
+| switch the motor off | **Sound & haptics**, **Vibrate**. An alarm is then heard in headphones at best, and says so when you set it |
 | see the version | **About** |
 
 ![Settings](../../design/screens/09-settings.png)

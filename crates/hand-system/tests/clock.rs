@@ -7,6 +7,7 @@ use device::{Metered, Parts, Unit};
 use embedded_storage_async::nor_flash::{NorFlash as _, ReadNorFlash as _};
 use hand_apps::Id;
 use hand_apps::services::*;
+use hand_apps::strings::EN;
 use hand_settings::{Nor, Store};
 use hand_sim::flash::Failed;
 use hand_ui::Key;
@@ -369,4 +370,69 @@ fn a_timer_takes_any_length_and_begins_again() {
     assert_eq!((u.stage.shell.screen(), u.stage.sys.timer().left), (Id::Clock, 0));
     u.stage.tap(40, 303);
     assert_eq!((u.stage.sys.timer().left, u.stage.sys.timer().running), (60, true));
+}
+
+/// With the motor off an alarm is heard in headphones at best. Each way to set
+/// one says so, and so does the switch.
+#[test]
+fn an_alarm_that_is_easily_missed_says_so() {
+    for (audio, shakes) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mute = !shakes;
+        let mut u = Unit::start(&Parts::new(), Some(NOW));
+        u.stage.sys.rest.audio = audio;
+        // The switch itself: the row is there, and the motor was on.
+        assert_eq!(u.stage.sys.pref(Pref::Vibrate), 1);
+        assert!(u.stage.sys.built(Feature::Pref(Pref::Vibrate)));
+        if !shakes {
+            u.stage.open(Id::SettingsPage, 2);
+            assert!(u.stage.says(EN.vibrate_note));
+            let row = if audio { 2 } else { 1 };
+            u.stage.keys(&vec![Key::Down; row]);
+            u.stage.keys(&[Key::Enter]);
+            assert_eq!((u.stage.sys.pref(Pref::Vibrate), u.stage.says(EN.missed_all)), (0, mute));
+        }
+        let warns = |u: &mut Unit| {
+            let yes = u.stage.says(EN.missed_set);
+            u.wait(3000);
+            assert!(!u.stage.says(EN.missed_set));
+            yes
+        };
+
+        make(&mut u, "7", "");
+        assert_eq!((warns(&mut u), u.stage.says(EN.missed)), (mute, mute));
+        // Off is quiet, on again is not. Silence is not about alarms.
+        u.stage.sys.set_flag(Flag::Silent, true);
+        u.stage.tap(214, 200);
+        assert_eq!((alarms(&u)[0].on, warns(&mut u), u.stage.says(EN.missed)), (false, false, false));
+        u.stage.tap(214, 200);
+        assert_eq!((alarms(&u)[0].on, warns(&mut u)), (true, mute));
+        // The switch in the list.
+        u.stage.open(Id::Clock, 1);
+        u.stage.keys(&[Key::Char(' ')]);
+        assert!(!warns(&mut u));
+        u.stage.keys(&[Key::Char(' ')]);
+        assert_eq!(warns(&mut u), mute);
+
+        // A timer: its buttons, and going on after a pause.
+        u.stage.open(Id::Clock, 2);
+        u.stage.tap(40, 205);
+        assert_eq!((u.stage.sys.timer().running, warns(&mut u)), (true, mute));
+        u.stage.tap(40, 303);
+        assert_eq!((u.stage.sys.timer().running, warns(&mut u)), (false, false));
+        u.stage.tap(40, 303);
+        assert_eq!((u.stage.sys.timer().running, warns(&mut u)), (true, mute));
+
+        // An event and a task.
+        let id = u.stage.sys.add(Record::Event, u.stage.sys.now().moment());
+        u.stage.open(Id::EventEdit, id);
+        u.stage.tap(100, 160);
+        u.stage.keys(&[Key::Down, Key::Down, Key::Enter]);
+        assert_eq!((u.stage.sys.times(id).unwrap().alarms.as_slice().len(), warns(&mut u)), (1, mute));
+        let id = u.stage.sys.add(Record::Task, u.stage.sys.now().moment());
+        u.stage.open(Id::TaskEdit, id);
+        u.stage.tap(100, 160);
+        u.stage.type_text("9");
+        u.stage.keys(&[Key::Enter]);
+        assert_eq!((u.stage.sys.task(id).unwrap().remind, warns(&mut u)), (Some(540), mute));
+    }
 }

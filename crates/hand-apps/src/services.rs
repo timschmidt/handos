@@ -488,6 +488,14 @@ pub trait Console {
     fn copy_console(&self, out: &mut dyn fmt::Write);
 }
 
+/// An alarm is easily missed: the motor is switched off, and the board has no
+/// speaker. The audio model rings in headphones, which nobody wears at night,
+/// and cannot tell whether they are plugged in; the other one has no sound.
+#[must_use]
+pub fn is_missed<S: Settings + ?Sized>(sys: &S) -> bool {
+    sys.pref(Pref::Vibrate) == 0
+}
+
 /// All services together.
 pub trait System:
     Device

@@ -286,6 +286,7 @@ impl Screen for TaskEdit {
                     return Nav::Stay;
                 }
                 self.change(cx, |t| (t.remind, t.due) = (Some(from), t.due.or(Some(today))));
+                cx.alarm_is_set();
             }
             Message::Chosen(c) if c >= CATEGORY => match categories::chosen(Record::Task, CATEGORY, c) {
                 Ok(i) => cx.sys.set_category(Record::Task, self.id, i),

@@ -189,6 +189,14 @@ strings! {
     saver_note: &'static str = "Radios off. By itself at 15 %",
     storage_mode: &'static str = "Storage mode…",
     storage_note: &'static str = "Cuts the battery; USB wakes it",
+    // In place of the row's own note, where nothing else shakes the motor.
+    vibrate_note: &'static str = "Alarms and Rune apps",
+    // With the motor off an alarm is only heard in headphones, if the model
+    // has a socket for them, and else only seen. Below the switch of an alarm,
+    // when any is set, and when the motor is switched off.
+    missed: &'static str = "Vibrate is off: easily missed",
+    missed_set: &'static str = "Vibrate is off: without headphones you only see this alarm",
+    missed_all: &'static str = "Without headphones you only see alarms now",
     storage_ask: &'static str = "HandOS switches off completely. Alarms will not ring. Connect USB to start again.",
     storage_yes: &'static str = "Switch off",
     use_by_app: &'static str = "Use by app",

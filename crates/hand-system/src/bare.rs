@@ -250,10 +250,9 @@ impl Device for Bare {
             Feature::Act(a) => {
                 matches!(a, Action::Clean | Action::Restart | Action::Install | Action::SwitchOff)
             }
-            Feature::Pref(p) => !matches!(
-                p,
-                Pref::Movement | Pref::RowSize | Pref::Vibrate | Pref::LookForUpdates | Pref::EarlyVersions
-            ),
+            Feature::Pref(p) => {
+                !matches!(p, Pref::Movement | Pref::RowSize | Pref::LookForUpdates | Pref::EarlyVersions)
+            }
             // Until a radio sends, by mesh or as text messages.
             Feature::App(Id::Messages) => self.modem || self.can_mesh(),
             // To hear who is near is enough for these.

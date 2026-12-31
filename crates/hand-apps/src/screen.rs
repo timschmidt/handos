@@ -273,6 +273,13 @@ impl Cx<'_> {
         self.wishes.toast = Some((s.into(), None));
     }
 
+    /// An alarm was set. Says so if it is easily missed.
+    pub(crate) fn alarm_is_set(&mut self) {
+        if crate::services::is_missed(self.sys) {
+            self.toast(self.s.missed_set);
+        }
+    }
+
     /// The same with Undo, which brings `gone` back.
     pub fn toast_undo(&mut self, s: &str, gone: Gone) {
         self.wishes.toast = Some((s.into(), Some(gone)));

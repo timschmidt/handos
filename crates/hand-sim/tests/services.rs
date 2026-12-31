@@ -3,8 +3,8 @@
 
 use hand_apps::Id;
 use hand_apps::services::{
-    Agenda, Bench as _, Clocks, Device as _, Flag, Lock, LockStyle, Maps, Permission, Programs, RunState, Tape as _,
-    Test, Tested, Trash, Vault, Verdict, Wake, Waste,
+    Agenda, Bench as _, Clocks, Device as _, Flag, Lock, LockStyle, Maps, Permission, Pref, Programs, RunState,
+    Settings as _, Tape as _, Test, Tested, Trash, Vault, Verdict, Wake, Waste,
 };
 use hand_sim::machine::{Disk, Real, Sim, start};
 use hand_sim::rune::built;
@@ -165,6 +165,25 @@ const TEA: &str = r#"pub fn main() {
     clock::alarm(now + 9000, "One more");
 }
 "#;
+
+/// Its alarm rings no louder than the owner's own ones.
+#[test]
+fn a_program_that_sets_an_alarm_without_the_motor_says_so() {
+    let disk = Disk::new();
+    let Some(mut s) = real(&disk) else { return };
+    let missed = hand_apps::strings::EN.missed_set;
+    let id = s.stage.sys.create_program("Kettle", "pub fn main() { clock::alarm(clock::now() + 300, \"Tea\"); }\n");
+    for shakes in [true, false] {
+        s.stage.sys.set_pref(Pref::Vibrate, shakes.into());
+        assert!(run(&mut s, id.unwrap()).is_empty());
+        let mut told = false;
+        for _ in 0..10 {
+            told |= s.stage.says(missed);
+            s.wait(50);
+        }
+        assert_eq!(told, !shakes);
+    }
+}
 
 #[test]
 fn an_alarm_of_a_program_outlives_a_power_cut() {
@@ -389,6 +408,14 @@ fn c(s) {
         s.stage.sys.close_program();
         until(&mut s, "the end", |s| s.stage.sys.progress().1 == RunState::Ended);
     }
+
+    // With Vibrate off a program does not get at the motor either.
+    s.stage.home();
+    s.stage.sys.set_pref(Pref::Vibrate, 0);
+    open(&mut s);
+    s.stage.tap(80, 303);
+    until(&mut s, "the output", |s| s.stage.sys.report().unwrap().lines() == 1);
+    assert!(!std::iter::from_fn(|| s.stage.sys.take_order()).any(|o| matches!(o, Order::Buzz(_))));
 }
 
 /// The line that was half typed, the tape and the memory, on every page.

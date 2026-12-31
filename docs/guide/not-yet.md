@@ -18,7 +18,6 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 | **Send by mesh…** | Nothing can be sent from Files or Notes. |
 | **Movement** | The speed of moving pictures is fixed. |
 | **Large text** | There is one size of text. |
-| **Vibrate** | The motor cannot be switched off by itself. |
 
 ## There, but hardly tried
 

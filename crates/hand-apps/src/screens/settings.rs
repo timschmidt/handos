@@ -6,7 +6,7 @@ use super::parts::{choose, light_name, restore_list, save_list, set_level};
 use super::pin::what;
 use crate::screen::{Cx, Message, Nav, Question, Reply, Resume, Screen};
 use crate::services::{
-    Action, DateTime, Day, ERASE_AFTER, Feature, Flag, Info, Level, Moment, Part, Pref, Request, Space,
+    Action, DateTime, Day, ERASE_AFTER, Feature, Flag, Info, Level, Moment, Part, Pref, Request, Space, is_missed,
 };
 use crate::strings::{Item, Strings, size};
 use crate::zones;
@@ -264,6 +264,8 @@ impl SettingsPage {
                 }
                 What::Switch(p) => {
                     let on = cx.sys.pref(p) != 0;
+                    let few = p == Pref::Vibrate && !cx.planned();
+                    let base = if few { base.second(cx.s.vibrate_note) } else { base };
                     if ui.row(r, &base.toggle(on)).clicked {
                         // With the count full already the next slip, or a
                         // restart, would erase everything.
@@ -271,6 +273,9 @@ impl SettingsPage {
                             return Nav::Go(Id::Pin, super::pin::what::SECURITY);
                         }
                         cx.sys.set_pref(p, i32::from(!on));
+                        if p == Pref::Vibrate && is_missed(cx.sys) {
+                            cx.toast(cx.s.missed_all);
+                        }
                     }
                 }
                 What::Flag(f) => {
