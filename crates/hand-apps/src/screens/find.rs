@@ -4,7 +4,7 @@ use crate::screen::{Cx, Message, Nav, Resume, Screen};
 use crate::screens::{Id, launcher};
 use crate::services::{Feature, Hit, Kind};
 use crate::strings::Strings;
-use hand_ui::font::UI;
+use hand_ui::font::{SMALL, UI};
 use hand_ui::{CONTENT, Dir, Edit, Gesture, Ink, Key, Menu, Rect, Row, Str, Ui, draw_row, icons};
 
 const ROWS: usize = 6;
@@ -29,6 +29,30 @@ const MESSAGES: u16 = 3;
 
 fn names(s: &Strings) -> [&'static str; 8] {
     [s.all_apps, s.apps_word, s.contacts, s.messages, s.calendar, s.tasks, s.notes, s.maps]
+}
+
+/// Where the hits begin.
+const TOP: i32 = CONTENT.y + 40;
+/// The line that says that there are more.
+const MORE: i32 = 14;
+
+/// The height of a hit, with the head of its group if it is the first one.
+fn height(group: Option<Kind>, h: &Hit) -> i32 {
+    if group == Some(h.kind) { 36 } else { 56 }
+}
+
+/// How many are seen: all, or as many as leave room to say that there are more.
+fn fitting(hits: &[Option<Hit>; ROWS]) -> usize {
+    let count = hits.iter().flatten().count();
+    let (mut y, mut group) = (TOP, None);
+    for (i, h) in hits.iter().flatten().enumerate() {
+        y += height(group, h);
+        group = Some(h.kind);
+        if y + if i + 1 < count { MORE } else { 0 } > CONTENT.bottom() {
+            return i;
+        }
+    }
+    count
 }
 
 impl Find {
@@ -67,15 +91,17 @@ impl Screen for Find {
         }
         let hits = self.hits(cx);
         let count = hits.iter().flatten().count();
+        let seen = fitting(&hits);
         // The field keeps the focus; arrows and Enter are for the results.
         if ui.key(Key::Down) {
-            self.sel = (self.sel + 1).min(count.saturating_sub(1));
+            self.sel += 1;
         } else if ui.key(Key::Up) {
             self.sel = self.sel.saturating_sub(1);
         }
+        self.sel = self.sel.min(seen.saturating_sub(1));
         let mut open = count > 0 && ui.key(Key::Enter);
-        let (mut y, mut group) = (CONTENT.y + 40, None);
-        for (i, h) in hits.iter().flatten().enumerate() {
+        let (mut y, mut group) = (TOP, None);
+        for (i, h) in hits.iter().flatten().take(seen).enumerate() {
             let (head, icon) = match h.kind {
                 Kind::App => (s.apps_word, &icons::PLAY),
                 Kind::Contact => (s.contacts, &icons::PERSON),
@@ -85,9 +111,6 @@ impl Screen for Find {
                 Kind::Note => (s.notes, &icons::FILE),
                 Kind::Place => (s.maps, &icons::PIN),
             };
-            if y + if group == Some(h.kind) { 36 } else { 56 } > CONTENT.bottom() {
-                break;
-            }
             if group != Some(h.kind) {
                 y = ui.section(y, head);
                 group = Some(h.kind);
@@ -100,6 +123,9 @@ impl Screen for Find {
             }
             draw_row(&mut ui.c, r, &Row::new(&h.title).second(&h.detail).icon(icon).last(), i == self.sel);
             y += 36;
+        }
+        if seen < count {
+            ui.c.label(8, y + 2, 224, s.more_hits, &SMALL, Ink::Black);
         }
         if count == 0 && !self.text.is_empty() {
             ui.c.text_centre(120, 140, s.nothing_found, &UI, Ink::Black);

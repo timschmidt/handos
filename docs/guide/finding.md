@@ -21,7 +21,7 @@ At the lower right you can choose what Home shows: **All**, **Organiser**, **Com
 ![Find](../../design/screens/07-find.png)
 
 1. In Home press `sym` `F` for **Find…**, or tap the magnifier.
-2. Type a part of a name or of a word. The list follows while you type.
+2. Type a part of a name or of a word. The list follows while you type; if there are more than fit, it says so.
 3. `⏎` opens the first line. For another one tap it, or press `mic` twice and go down with `D`.
 
 The choice at the lower right, **All apps** at first, keeps the search to one kind of thing. Private notes are found only while they are open. **Find** does not look into settings, books, or files on the card.

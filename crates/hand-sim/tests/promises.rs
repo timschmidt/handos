@@ -190,3 +190,20 @@ fn a_pin_that_is_too_short_does_not_look_set() {
     play(&mut s, "type 34; key enter; wait 3000");
     assert!(!s.stage.says("Step 4 of 4") && !s.stage.sys.recovery().is_empty());
 }
+
+/// The bar went on to a hit that was not on the page, and Enter opened it.
+#[test]
+fn find_opens_what_is_seen_and_says_that_there_is_more() {
+    let mut s = boot(&Disk::new());
+    for i in 1..=8 {
+        play(&mut s, &format!("open notes; press sym n; type Boat {i}; tap 30 303"));
+    }
+    play(&mut s, "open find; type boat; wait 1000");
+    assert!(s.stage.says("There are more: type more letters"));
+    let seen: Vec<_> = (1..=8).filter(|i| s.stage.says(&format!("Boat {i}"))).collect();
+    play(&mut s, "key down; key down; key down; key down; key down; key down; key down; key enter; wait 500");
+    let last = format!("Boat {}", seen.last().unwrap());
+    assert!(s.stage.says(&last) && !s.stage.says("All apps"), "{last} {seen:?}");
+    play(&mut s, "open find; type boat 7; wait 1000");
+    assert!(s.stage.says("Boat 7") && !s.stage.says("There are more: type more letters"));
+}
