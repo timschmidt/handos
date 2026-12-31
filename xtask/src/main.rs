@@ -1,6 +1,7 @@
 //! `cargo xtask <command>`: everything a developer runs.
 mod flash;
 mod gate;
+mod install_page;
 mod licences;
 mod maps;
 mod reference;
@@ -41,6 +42,10 @@ cargo xtask reference [--check]       make the reference for the device from doc
 cargo xtask reference examples [PAGE] run its examples with the real Rune (needs Rust 1.100)
 cargo xtask reference rune            take the documentation of the standard functions
                                       out of Rune again (needs Rust 1.100)
+cargo xtask install-page [--release FILE.hup]
+                                      build the program of the page Install into target/site,
+                                      with a release that is signed by the key in HANDOS_KEY
+cargo xtask install-page --test       try that page in Chromium against a simulated chip
 cargo xtask site [--check [--whole]]  build the website into target/site; look for dead links
                                       and other mistakes, and for the programs of Try and Install
 cargo xtask zones [--check]           make the list of places for the time zone page from
@@ -64,6 +69,7 @@ fn main() -> anyhow::Result<()> {
     match args.split_first() {
         Some((&"flash", rest)) => flash::run(rest),
         Some((&"gate", rest)) => gate::run(rest),
+        Some((&"install-page", rest)) => install_page::run(rest),
         Some((&"site", rest)) => site::run(rest),
         Some((&"soak", rest)) => soak::run(rest),
         Some((&"maps", rest)) => maps::run(rest),

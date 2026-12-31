@@ -1,0 +1,31 @@
+/* The page Install. Colours are those of the site; the fallbacks are for looking at it alone. */
+
+.inst-page { max-width: 48rem; margin: 0 auto; }
+.inst-page [hidden] { display: none !important; }
+.inst-state { border-width: 2px; }
+.inst-state p { margin: 0; }
+.inst-small { color: var(--muted, #55534d); font-size: 0.9rem; }
+
+.inst-choice { margin: 0 0 1.1rem; padding: 0; border: 0; }
+.inst-choice legend { padding: 0; font-weight: bold; }
+.inst-choice label {
+  display: flex; align-items: center; gap: 0.8rem; min-height: 44px; padding: 0.4rem 0; line-height: 1.4;
+  border-bottom: 1px dotted var(--ink, #151515);
+}
+.inst-choice input { flex: 0 0 auto; width: 20px; height: 20px; margin: 0; accent-color: var(--accent, #151515); }
+.inst-page summary { padding: 0.65rem 0; line-height: 1.5; }
+.inst-file { display: block; margin: 0 0 1.1rem; }
+.inst-file input { display: block; min-height: 44px; margin-top: 0.4rem; padding: 8px 0; max-width: 100%; color: inherit; font: inherit; }
+
+.inst-page .button:disabled { border-style: dashed; color: var(--muted, #55534d); background: none; box-shadow: none; cursor: not-allowed; }
+
+.inst-bar {
+  position: sticky; bottom: 0; z-index: 1; margin: 2rem 0 0; padding: 0.8rem 1rem;
+  border: 2px solid var(--ink, #151515); background: var(--paper, #f3f2ee);
+}
+.inst-bar p { margin: 0; }
+.inst-bar progress { display: block; width: 100%; height: 14px; margin: 0.4rem 0; accent-color: var(--accent, #151515); }
+.inst-stop { border-width: 2px; margin-top: 1.5rem; }
+.inst-stop p { margin: 0; }
+/* For those who hear the page. */
+.inst-heard { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

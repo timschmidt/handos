@@ -3780,6 +3780,7 @@ dependencies = [
  "embedded-storage-async",
  "flate2",
  "getrandom 0.4.4",
+ "hand-install",
  "hand-map",
  "hand-pim",
  "hand-reference",
