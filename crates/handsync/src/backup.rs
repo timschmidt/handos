@@ -57,8 +57,9 @@ pub async fn make<S: Read + Write>(
     let records: Vec<&Rec> = w.records.values().collect();
     let device = Backup::bytes(&here, w.left_out, records.into_iter());
     let last = list(place).map_err(|e| Trouble::file(&all, &e))?.pop().map(|n| all.join(n));
+    // One that cannot be read will not do.
     if let Some(last) = last
-        && is_the_same(&last, &device, files, private, work).await.map_err(|e| Trouble::file(&last, &e))?
+        && is_the_same(&last, &device, files, private, work).await.unwrap_or(false)
     {
         // The other sync may have come to its end before this.
         disk::sync_dir(&all).map_err(|e| Trouble::file(&all, &e))?;

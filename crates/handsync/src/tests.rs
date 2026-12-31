@@ -2765,8 +2765,13 @@ fn a_backup_is_made_once() {
     add(&mut b.d, Kind::NOTE, 0, &note("new there"));
     assert_eq!(broken(&mut b, 6).1, 5);
     assert_eq!(broken(&mut b, 7), (1, 5));
-    let last = b.p.backups().join(backup::list(&b.p).unwrap().pop().unwrap());
-    assert_eq!(tree(&last.join("files")), tree(&b.p.folder));
+    let last = || b.p.backups().join(backup::list(&b.p).unwrap().pop().unwrap());
+    assert_eq!(tree(&last().join("files")), tree(&b.p.folder));
+    // Nor does one do in which somebody has changed something.
+    let file = last().join("files/Notes/new.md");
+    std::fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink("/dev/null", file).unwrap();
+    assert_eq!(broken(&mut b, 8).1, 6);
 }
 
 /// The disk does nothing at all before the device is done: it never waits for
