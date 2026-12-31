@@ -17,7 +17,13 @@ use esp_hal::{
 pub type Bus = Mutex<NoopRawMutex, SpiDma<'static, Async>>;
 
 /// The speed for the display, which everyone restores after use.
-pub const FAST_KHZ: u32 = 40_000;
+///
+/// Not more: at 40 MHz the panel of the bench unit lost single bytes, and the
+/// rest of the picture stood 8 dots further left for each. That began after
+/// days in which nobody had seen it, and nothing here notices it: the chip had
+/// sent everything, and the panel does not answer. At 26.7 MHz, 20 and 10 it
+/// lost none. Look at the glass itself after a change here, not at a `shot`.
+pub const FAST_KHZ: u32 = 20_000;
 
 pub fn config(khz: u32) -> Config {
     Config::default().with_frequency(Rate::from_khz(khz)).with_mode(Mode::_0)

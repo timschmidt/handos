@@ -63,8 +63,9 @@ Older measurements, taken at ±15 V, are in the driver's original repository
 | DC | 35 |
 | BUSY (active low) | 37 |
 
-The panel has no reset line. Use SPI mode 0 at 40 MHz (80 MHz does not
-work). Keep the SD (48) and LoRa (3) chip selects high.
+The panel has no reset line. Use SPI mode 0 at 20 MHz. At 40 MHz it seems to
+work, but one panel began to lose single bytes after days: from there on the
+picture stands 8 dots further left, and nothing on the bus tells it. Keep the SD (48) and LoRa (3) chip selects high.
 
 ## 1-bit animation
 
