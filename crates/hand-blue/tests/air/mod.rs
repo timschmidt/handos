@@ -93,6 +93,7 @@ struct State {
     /// The peer is heard at this address, whatever its host says.
     poses: Option<[u8; 6]>,
     dice: u64,
+    hang_ups: usize,
 }
 
 pub struct Air(RefCell<State>);
@@ -158,6 +159,7 @@ impl Air {
             links: 0,
             poses: None,
             dice: seed | 1,
+            hang_ups: 0,
         };
         Self(RefCell::new(state))
     }
@@ -252,6 +254,11 @@ impl Air {
         p.extend_from_slice(&(data.len() as u16).to_le_bytes());
         p.extend_from_slice(data);
         self.pass(Who::Peer, &p);
+    }
+
+    /// So often the peer ends the connection when it is to be encrypted.
+    pub fn hang_up(&self, times: usize) {
+        self.0.borrow_mut().hang_ups = times;
     }
 
     /// Any packet for the host of the central, with its kind in front.
@@ -378,6 +385,12 @@ impl Air {
                 s.dice = s.dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
                 let d = s.dice.to_le_bytes();
                 s.sides[me].done(op, &d);
+            }
+            0x2019 if s.hang_ups > 0 => {
+                s.hang_ups -= 1;
+                s.sides[me].begun(op);
+                s.sides[me].event(0x08, &[0x13, HANDLE as u8, 0, 0]);
+                s.end(0x13);
             }
             0x2019 => {
                 s.sides[me].begun(op);

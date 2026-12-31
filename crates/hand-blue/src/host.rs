@@ -38,7 +38,8 @@ use trouble_host::{Identity, Stack};
 #[derive(Clone, Copy, Debug)]
 pub struct Times {
     pub look: Duration,
-    /// Until an address that was just heard answers.
+    /// Until an address that was just heard answers. Some tell only every 1.3 s
+    /// that they are there, and 5 s were too short for a PC that played one.
     pub connect: Duration,
     /// Until a paired one is encrypted.
     pub secure: Duration,
@@ -52,7 +53,7 @@ pub struct Times {
     /// Until a connection has ended that we end.
     pub end: Duration,
     /// After a paired one could not be used, twice as long each time, up to 16
-    /// times this.
+    /// times this. If it was only gone, always this.
     pub again: Duration,
 }
 
@@ -60,7 +61,7 @@ impl Default for Times {
     fn default() -> Self {
         Self {
             look: Duration::from_secs(60),
-            connect: Duration::from_secs(5),
+            connect: Duration::from_secs(12),
             secure: Duration::from_secs(5),
             pair: Duration::from_secs(90),
             answer: Duration::from_secs(60),
@@ -481,7 +482,8 @@ impl<M: RawMutex> Desk<'_, M> {
                         self.tell(News::Unusable(b.address, why)).await;
                     }
                     rest = Instant::now() + self.times.again * (1 << vain);
-                    vain = (vain + 1).min(4);
+                    // It may be here in a moment, and then somebody waits for it.
+                    vain = if why == Trouble::Gone { 0 } else { (vain + 1).min(4) };
                 }
                 (Either::Second(()), _) => {}
             }
@@ -734,7 +736,11 @@ impl<M: RawMutex> Desk<'_, M> {
             match event {
                 ConnectionEvent::Encrypted { .. } if guard.is_encrypted() => return Ok(()),
                 ConnectionEvent::PairingComplete { .. } => {}
-                ConnectionEvent::BondLost | ConnectionEvent::PairingFailed(_) => return Err(Trouble::Forgotten),
+                // The host stack says so too if the connection ended meanwhile,
+                // and then nothing is wrong with the key.
+                ConnectionEvent::BondLost | ConnectionEvent::PairingFailed(_) => {
+                    return Err(if guard.is_unknown() { Trouble::Forgotten } else { Trouble::Gone });
+                }
                 e => {
                     if ends(stack, conn, e).await {
                         return Err(Trouble::Gone);

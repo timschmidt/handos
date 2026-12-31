@@ -358,6 +358,24 @@ Written from SIMCom's manuals (A76XX AT Command Manual V1.12, A7682E Hardware De
 - **Power.** The modem draws up to 2 A for moments, straight from the battery. What that does to a battery that is almost empty, and how long one lasts with it on, has to be measured. The device does not sleep while it is on. Later: the modem's sleep by its DTR line, and waking by its ring line.
 - **Data, not built.** PPP over the same UART: `AT+CGDCONT` for the access point, `ATD*99#`, then the frames of RFC 1661 and 1662 with IPCP and PAP or CHAP. It fits into `hand-net` as one more device for the network stack beside Wi-Fi, so that all that uses sockets stays as it is. While frames go over the line no command does: either calls and texts wait, or `AT+CMUX` makes several lines of one, which costs a second layer. At 115,200 baud it is 11 KB/s at best; faster needs `AT+IPR`, and a UART that loses nothing while the flash is erased. Guess: 15 to 25 KB of flash, 6 to 8 KB of RAM, 2 KB more with `CMUX`. It also needs a counter of what was used, an access point to type, and a question before anything large.
 
+## Website
+Asked for by the owner on 2026-12-31, after the model of timschmidt.github.io/orpheus: static pages built from this repository, the firmware to try in the browser, and an installer in the browser. Nothing is loaded from other sites, nobody is counted, no cookies.
+
+- **W.1 The site.** `cargo xtask site` builds it from `site/`, the guide, the design packet and the pictures that the tests make, so no picture is older than the code. Pages: Home (what it is, real screens, what works and what does not, as in STATUS), Try it, Install, Guide, Developers, Hardware, Changes. For phones and desktops, light and dark, readable by screen readers and without JavaScript, except for Try and Install. A check for dead links in the gate.
+- **W.2 HandOS in the browser.** The same crates as in the firmware (interface, apps, stores, vault, maps, terminal, games, Rune), built for `wasm32`, with the simulator's stand-ins below them. Not an emulated chip: drivers and radios are not in it, and the page says so. The picture shows the panel as it behaves, with its ghosts and its two shades. Pointer and touch, and the device's keyboard also drawn, for phones. A made-up card with a map, books and music that may be passed on, with their credits. Own files can be dropped in. Everything stays in the browser, with one button that erases it.
+  - Rune apps written there can be saved as a file and opened on a device.
+  - What a browser cannot do is hidden or explained: SSH, mail and other plain connections, LoRa, GPS other than a made-up track.
+  - *Done when* the first screen comes within 3 s on an ordinary laptop, the download without the card's contents is below 6 MB packed, and a test in a browser without a window compares pages with the golden pictures.
+- **W.3 Installing from the browser,** over Web Serial (Chrome, Edge and others built on Chromium; for Firefox, Safari and phones the page names the command line and offers the files). The rules are those of `tools/install.py`, not looser:
+  - The first installation saves all 16 MB of the device to a file first, reads it twice, and goes on only after that file is saved. That file brings the maker's firmware back, by the same page.
+  - An update writes only the other slot and switches to it, so what the owner wrote stays, and a version that does not start falls back.
+  - Only releases, with both signatures checked on the page before a byte is written. A file of one's own only behind a warning.
+  - The page asks for the model and says which ones were tried. Until others are, that is the V1.1 audio model alone.
+  - It says how to begin the loader by hand (BOOT and reset), what to do after a broken cable, and that the battery should be charged.
+  - *Done when* first installation, update, broken cable, going back to the maker's firmware and a refused wrong file have been seen on a unit, and all of it runs against a simulated loader in the tests.
+- **W.4 Publishing.** GitHub Actions builds the site on each push to `main`; Pages takes it only after the owner has switched that on. The files of a release lie on the site itself, as a page may not fetch them from GitHub's release list. The page Install offers nothing before the first release, and says that.
+- **Order:** W.1 and W.2 at once; W.3 against the simulated loader at once, on the unit when the owner allows overwriting it; the installer goes live with the first release, after PQ.5.
+
 ## How it is tested
 
 - **Simulator first.** The same apps run on the PC and in a browser, with keyboard, touch, and scripted GPS, mesh and network.
@@ -423,13 +441,16 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 - **R.3 (L)** Mostly done: Rune is a second image with its own place in flash, checked by hash and version at each start, and replaced when it hangs. Scrolling holds 29 pictures a second while Rune compiles. Tried and dropped: the chip's permission controller, as it would need our own exception handling throughout the system. So a crash inside Rune's own machine code can still restart the device. Open: a signature checked when the image is installed, and its update.
 - **R.4 (L)** Bindings with permissions and limits. **R.5 (L)** Editor and Run. **R.6 (M)** Reference, made by `xtask`. **R.7 (M)** Launcher, Find, alarms, sharing, removal. **R.8 (S)** Five sample apps that are also the test: tip calculator, habit list, weather, track statistics, a small game.
 - *Exit:* the "done when" above, done by you by hand on the unit.
-- R.4 to R.6 are built in the simulator first. R.3 must come before the first release, because the flash layout cannot change later without erasing the device.
+- R.4 to R.6 are built in the simulator first. R.3 must come before the first release, because the flash layout cannot change later without erasing the device. The sizes have to be looked at once more then: with Bluetooth, the protection against quantum computers and WireGuard a release comes close to the 200 KB that must stay free, while Rune's place is filled to 76 %. Moving 384 KB from there to the slots gives each 192 KB.
 
 ### M9 Refinement
 - **9.1 (M)** Power tuning against measurements. **9.2 (M)** Speed tuning. **9.3 (M)** Large text, screen reader, reduced motion. **9.4 (S)** German and French as a test of translation. **9.5 (M)** A second week of daily use, then fixes.
 
 ### M10 Release 1.0
 - **10.1 (L)** Coverage, long fuzzing, 72 h soak. **10.2 (M)** Security review by someone who did not write the code. **10.3 (M)** User guide, site with the simulator, browser installer. **10.4 (S)** Licence and attribution check. **10.5 (S)** Signed release after your approval.
+
+### MW Website (at once; the installer goes live with the first release)
+- **W.1 (M)** Site and its generator. **W.2 (L)** HandOS in the browser. **W.3 (L)** Installer. **W.4 (S)** Publishing.
 
 ### After 1.0
 - Meshtastic (D-2), Mail, CalDAV and CardDAV, USB HID and MIDI, route planning.

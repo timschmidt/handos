@@ -32,6 +32,14 @@ class Keys(unittest.TestCase):
         self.assertRaises(ValueError, pk.strokes, ".ctrl+nothing")
         self.assertEqual((len(pk.PLAIN), len(pk.SHIFTED)), (53, 53))
 
+    def test_never_guesses_between_two_adapters(self):
+        able = {"org.bluez.Adapter1": {}, "org.bluez.LEAdvertisingManager1": {}, "org.bluez.GattManager1": {}}
+        one, two = {"/org/bluez/hci1": able}, {"/org/bluez/hci0": able, "/org/bluez/hci1": able}
+        self.assertEqual(pk.choose(one, None)[0], "/org/bluez/hci1")
+        self.assertEqual(pk.choose(two, "hci1")[0], "/org/bluez/hci1")
+        for objects, wanted in [(two, None), (two, "hci7"), (one, "hci0"), ({}, None)]:
+            self.assertRaises(SystemExit, pk.choose, objects, wanted)
+
     def test_nothing_happens_without_go(self):
         out = subprocess.run([sys.executable, "-B", pk.__file__], capture_output=True, text=True, check=True).stdout
         self.assertIn("HOW IT IS UNDONE", out)
@@ -68,7 +76,9 @@ def inside():
     theirs, ours = dbus.SessionBus(private=True), dbus.SessionBus(private=True)
     name = dbus.service.BusName(pk.BLUEZ, theirs)
     log, state = [], {"Powered": True, "Pairable": False}
-    devices = {"/org/bluez/hci0/dev_old"}
+    # What belongs to the other adapter must never be touched.
+    foreign = "/org/bluez/hci1/dev_foreign"
+    devices = {"/org/bluez/hci0/dev_old", foreign}
 
     class Root(dbus.service.Object):
         @dbus.service.method(pk.OBJECTS, out_signature="a{oa{sa{sv}}}")
@@ -77,7 +87,7 @@ def inside():
             for i in ("LEAdvertisingManager1", "GattManager1"):
                 adapter[f"org.bluez.{i}"] = dbus.Dictionary({}, signature="sv")
             device = {"org.bluez.Device1": dbus.Dictionary({}, signature="sv")}
-            return {"/org/bluez/hci0": adapter, **{d: device for d in devices}}
+            return {"/org/bluez/hci1": adapter, "/org/bluez/hci0": adapter, **{d: device for d in devices}}
 
     class Manager(dbus.service.Object):
         @dbus.service.method("org.bluez.AgentManager1", in_signature="os")
@@ -136,7 +146,7 @@ def inside():
 
     def trial():
         try:
-            t = pk.Trial(ours, say=said.append, passkey=lambda: "012345")
+            t = pk.Trial(ours, say=said.append, passkey=lambda: "012345", adapter="hci0")
             t.start()
             wait(lambda: "advert" in log and "service" in log)
             hid = f"{pk.ROOT}/app/hid"
@@ -152,11 +162,18 @@ def inside():
             advert = call(f"{pk.ROOT}/advert", pk.PROPERTIES, "GetAll", "org.bluez.LEAdvertisement1")
             assert advert["LocalName"] == pk.NAME and advert["Appearance"] == pk.KEYBOARD
             assert call(f"{pk.ROOT}/agent", "org.bluez.Agent1", "RequestPasskey", "/org/bluez/hci0/dev_new") == 12345
+            try:
+                call(f"{pk.ROOT}/agent", "org.bluez.Agent1", "RequestPasskey", foreign)
+                raise AssertionError("answered for another adapter")
+            except dbus.DBusException as e:
+                assert e.get_dbus_name() == "org.bluez.Error.Rejected", e
             # Somebody new comes, and somebody who was known before.
             devices.add("/org/bluez/hci0/dev_new")
             for d in sorted(devices):
-                Device(theirs, d).PropertiesChanged("org.bluez.Device1", {"Connected": True}, [])
+                told = {"Paired" if d.endswith("new") else "Connected": True}
+                Device(theirs, d).PropertiesChanged("org.bluez.Device1", told, [])
             wait(lambda: len(t.met) == 2)
+            assert foreign not in t.met and t.devices() == devices - {foreign}, t.met
             t.type("a")
             assert not t.queue, "nobody listens yet"
             theirs.add_signal_receiver(
@@ -171,7 +188,7 @@ def inside():
             t.stop()
             assert log[-5:] == ["no advert", "no service", "forgets /org/bluez/hci0/dev_new", "Pairable False",
                                 "no agent"], log
-            assert devices == {"/org/bluez/hci0/dev_old"} and state == {"Powered": True, "Pairable": False}
+            assert devices == {"/org/bluez/hci0/dev_old", foreign} and state == {"Powered": True, "Pairable": False}
         except BaseException as e:  # noqa: BLE001
             failed.append(repr(e))
             raise

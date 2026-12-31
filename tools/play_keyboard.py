@@ -2,7 +2,10 @@
 """Let this PC play a Bluetooth LE keyboard, to try HandOS without one.
 
   play_keyboard.py                  says what it would do, and does nothing
-  play_keyboard.py --go             does it, until Ctrl-D or Ctrl-C
+  play_keyboard.py --go [hci1]      does it, until Ctrl-D or Ctrl-C
+
+The name of the adapter is needed if the PC has more than one. The others, and
+the devices that belong to them, are left alone.
 
 It needs Linux with BlueZ, an adapter that is switched on and can do Bluetooth
 4.2, and Python with `dbus` and `gi`. No root. Ask the owner of the PC first:
@@ -30,7 +33,9 @@ and no cable, and stops no program.
 While it runs, a line is typed on the keyboard, with Enter behind it. A line that
 begins with a point is keys with names, each pressed and let go, those with a +
 together: `.ctrl+c up esc f5`. `.hold a` keeps a down until the next line, `.gone`
-ends the connection with it held. The layout is the American one.
+ends the connection with it held. The layout is the American one. After `.gone`
+bluetoothd 5.88 was seen to end every later connection at once: then start anew
+and pair again. To try coming back, switch Bluetooth off and on at the device.
 """
 import re
 import sys
@@ -101,17 +106,34 @@ def strokes(line):
     return out, False
 
 
+def choose(objects, wanted):
+    """The path and the state of the adapter to use. Never guesses between two."""
+    able = {
+        path.rsplit("/", 1)[-1]: (path, i["org.bluez.Adapter1"])
+        for path, i in objects.items()
+        if "org.bluez.LEAdvertisingManager1" in i and "org.bluez.GattManager1" in i
+    }
+    names = ", ".join(sorted(able))
+    if not able:
+        raise SystemExit("There is no Bluetooth adapter that can play a keyboard.")
+    if wanted is None and len(able) > 1:
+        raise SystemExit(f"Say which adapter: {names}")
+    if wanted is not None and wanted not in able:
+        raise SystemExit(f"No adapter {wanted} that can play a keyboard, only: {names}")
+    return able[wanted or names]
+
+
 class Trial:
     """Everything that is asked of bluetoothd, and taken back. `bus` is another one in the test."""
 
-    def __init__(self, bus, say=print, passkey=None):
+    def __init__(self, bus, say=print, passkey=None, adapter=None):
         import dbus
         import dbus.service
 
         self.dbus, self.bus, self.say, self.passkey = dbus, bus, say, passkey
         self.undo, self.listens, self.queue = [], False, []
         self.known, self.met = set(), set()
-        self.adapter = None
+        self.wanted, self.adapter = adapter, None
         self.make_objects(dbus.service)
 
     def make_objects(self, service):
@@ -167,6 +189,8 @@ class Trial:
         class Agent(service.Object):
             @service.method("org.bluez.Agent1", in_signature="o", out_signature="u")
             def RequestPasskey(self, device):
+                if not trial.is_ours(device):
+                    raise dbus.DBusException("not this adapter", name="org.bluez.Error.Rejected")
                 trial.say("The device shows a number of six digits.")
                 try:
                     return dbus.UInt32(int(trial.passkey()))
@@ -226,17 +250,15 @@ class Trial:
     def objects(self):
         return self.at("/", OBJECTS).GetManagedObjects()
 
+    def is_ours(self, path):
+        return self.adapter is not None and str(path).startswith(f"{self.adapter}/")
+
     def devices(self):
-        return {p for p, i in self.objects().items() if "org.bluez.Device1" in i}
+        return {p for p, i in self.objects().items() if "org.bluez.Device1" in i and self.is_ours(p)}
 
     def start(self):
         dbus = self.dbus
-        for path, i in self.objects().items():
-            if "org.bluez.LEAdvertisingManager1" in i and "org.bluez.GattManager1" in i:
-                self.adapter, state = path, i["org.bluez.Adapter1"]
-                break
-        else:
-            raise SystemExit("There is no Bluetooth adapter that can play a keyboard.")
+        self.adapter, state = choose(self.objects(), self.wanted)
         if not state["Powered"]:
             raise SystemExit("Bluetooth is off on this PC. This program does not switch it on.")
         self.known = self.devices()
@@ -266,11 +288,13 @@ class Trial:
             )
 
     def changed(self, interface, values, _gone, path=None):
-        if interface != "org.bluez.Device1":
+        if interface != "org.bluez.Device1" or not self.is_ours(path):
             return
-        if values.get("Connected"):
+        # bluetoothd does not always tell of a connection that others began, but of what follows.
+        if values.get("Connected") or values.get("Paired"):
             self.met.add(path)
-            self.say(f"{path.rsplit('/', 1)[-1]} is connected")
+        if values.get("Connected"):
+            self.say("A device is connected.")
         elif "Connected" in values and path in self.met:
             self.say("The connection has ended.")
             self.listens = False
@@ -321,8 +345,8 @@ def main(args):
     if "--go" not in args:
         print(__doc__)
         return 0
-    if set(args) - {"--go"}:
-        print("play_keyboard.py [--go]")
+    if args[0] != "--go" or len(args) > 2:
+        print("play_keyboard.py [--go [ADAPTER]]")
         return 2
     import dbus.mainloop.glib
     from gi.repository import GLib
@@ -333,7 +357,7 @@ def main(args):
     def passkey():
         return re.sub(r"\D", "", input("Type it here: "))
 
-    trial = Trial(dbus.SystemBus(), passkey=passkey)
+    trial = Trial(dbus.SystemBus(), passkey=passkey, adapter=args[1] if len(args) > 1 else None)
 
     def line(source, _):
         text = source.readline()

@@ -20,6 +20,7 @@
 //! before the host counts, and there are always [`OURS`] places kept for them.
 
 use crate::advert::Advert;
+use crate::trace::note;
 use bt_hci_transport::{PacketKind, PacketToController, PacketToHost, ReadHciError, Transport};
 use core::cell::RefCell;
 use core::convert::Infallible;
@@ -222,6 +223,14 @@ impl Gate {
         let all = p.len();
         let Some((&mut [code, _], data)) = p.split_first_chunk_mut::<2>() else { return came };
         let mut pass = false;
+        match (code, &*data) {
+            (0x3e, [sub @ (1 | 10), status, ..]) => note(code, *sub, *status),
+            (0x05, [status, _, _, why]) => note(code, *status, *why),
+            (0x08, [status, _, _, on]) | (0x59, [status, _, _, on, _]) => note(code, *status, *on),
+            // Orders that take a while: which, by the lower half of its number.
+            (0x0f, [status, _, which, _]) => note(code, *status, *which),
+            _ => {}
+        }
         match (code, &mut *data) {
             // Adverts.
             (0x3e, [2, ..]) => came.adverts = true,
@@ -382,6 +391,7 @@ impl Gate {
             // A keyboard that wants to be asked first, or to begin by itself, is
             // not listened to: the owner begins.
             PAIRING => {
+                note(0xf0, data[0], data.get(1).copied().unwrap_or(0) * u8::from(data[0] == 5));
                 let right = match data[0] {
                     0x02 => 7,
                     0x03 | 0x04 | 0x06 | 0x08 | 0x0a | 0x0d => 17,
@@ -537,6 +547,11 @@ impl<T: Transport> Guard<T> {
         while !self.gate.borrow().unknown {
             self.ended.wait().await;
         }
+    }
+
+    /// The same, as far as it is known now.
+    pub fn is_unknown(&self) -> bool {
+        self.gate.borrow().unknown
     }
 
     /// Waits until there is no connection.

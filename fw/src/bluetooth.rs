@@ -167,4 +167,7 @@ pub fn trade(shell: &mut Shell, sys: &mut System, now: u64) -> Option<u64> {
 #[cfg(not(feature = "release"))]
 pub fn report() {
     println!("hand_bluetooth runs={} heap free={}", REST.is_running(), esp_alloc::HEAP.free());
+    for (ms, event, a, b) in hand_blue::trace::last() {
+        println!("hand_bluetooth at={ms} event={event:#04x} {a:#04x} {b:#04x}");
+    }
 }

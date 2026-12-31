@@ -186,6 +186,28 @@ fn a_paired_one_with_another_key_types_nothing() {
     }
 }
 
+/// Seen on the device: the other side ended the connection while it was being
+/// encrypted. That says nothing about the key, and nobody has to pair again.
+#[test]
+fn a_connection_that_ends_too_early_is_no_wrong_key() {
+    let made = Made::new(IoCapabilities::KeyboardOnly);
+    let bond = play(&made, Bonds::default(), async |o| o.pair().await);
+    play(&made, bonds(bond), async |o| {
+        o.air.hang_up(6);
+        let bad = o
+            .until(|n| match n {
+                News::Back(PEER) => Some(None),
+                News::Unusable(_, why) => Some(Some(*why)),
+                _ => None,
+            })
+            .await;
+        assert_eq!(bad, None);
+        assert_eq!(o.air.links(), 7);
+        made.press(0, &[A]);
+        assert_eq!(o.change().await, (A, true));
+    });
+}
+
 /// The connection breaks after each number of packets once. It always ends in a
 /// word, nothing stays held, and the next try works.
 #[test]
