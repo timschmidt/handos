@@ -4,6 +4,7 @@
 //! console prints between frames is passed over. Everything after the
 //! handshake is encrypted; the head of the frame is part of what is checked.
 
+use crate::message::Names;
 use crate::noise::{Cipher, TAG};
 use crate::{Error, Reason};
 use embedded_io_async::{ErrorKind, Read, ReadExactError, Write};
@@ -67,7 +68,8 @@ impl Memory {
 
     pub(crate) fn wipe(&mut self) {
         self.bytes.zeroize();
-        self.named.start([0; 16]);
+        self.named.salt = [0; 16];
+        self.named.marks.fill(0);
         self.used = 0;
     }
 
@@ -97,24 +99,34 @@ pub(crate) struct Named {
 }
 
 impl Named {
-    pub fn start(&mut self, salt: [u8; 16]) {
-        (self.salt, self.marks) = (salt, [0; 512]);
+    /// Forgets all names but these.
+    #[inline(never)]
+    pub fn start(&mut self, salt: [u8; 16], names: &Names<'_>) {
+        self.salt = salt;
+        self.marks.fill(0);
+        names.iter().for_each(|n| _ = self.find(n, true));
     }
 
-    fn places(&self, name: &str) -> impl Iterator<Item = (usize, u32)> + use<> {
-        let hash = Sha256::new().chain_update(self.salt).chain_update(name).finalize();
-        (0..8).map(move |i| {
-            let at = usize::from(u16::from_le_bytes([hash[2 * i], hash[2 * i + 1]]));
-            (at / 32 % 512, 1 << (at % 32))
-        })
+    /// Whether it is among them.
+    pub fn has(&mut self, name: &str) -> bool {
+        self.find(name, false)
     }
 
-    pub fn add(&mut self, name: &str) {
-        self.places(name).for_each(|(i, bit)| self.marks[i] |= bit);
-    }
-
-    pub fn has(&self, name: &str) -> bool {
-        self.places(name).all(|(i, bit)| self.marks[i] & bit != 0)
+    #[inline(never)]
+    fn find(&mut self, name: &str, add: bool) -> bool {
+        let mut hash = Sha256::new();
+        hash.update(self.salt);
+        hash.update(name);
+        let mut all = true;
+        for at in hash.finalize()[..16].as_chunks::<2>().0 {
+            let at = usize::from(u16::from_le_bytes(*at));
+            let (word, bit) = (&mut self.marks[at / 32 % 512], 1 << (at % 32));
+            all &= *word & bit != 0;
+            if add {
+                *word |= bit;
+            }
+        }
+        all
     }
 }
 

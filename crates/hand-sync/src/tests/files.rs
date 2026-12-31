@@ -411,8 +411,8 @@ fn names_are_known_again() {
     let named = m.text_and_named().1;
     let name = |i: u32| format!("{i:02} Of the album.flac");
     for (count, most) in [(1, 0), (100, 0), (600, 10), (1700, 1500)] {
-        named.start([count as u8; 16]);
-        (0..count).for_each(|i| named.add(&name(i)));
+        let names = (0..count).map(name).collect::<Vec<_>>().join("\0");
+        named.start([count as u8; 16], &Names { folder: "/", names: &names });
         assert!((0..count).all(|i| named.has(&name(i))), "{count}");
         let wrong = (count..count + 100_000).filter(|i| named.has(&name(*i))).count();
         assert!(wrong <= most, "{wrong} beside {count}");

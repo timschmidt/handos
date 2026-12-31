@@ -514,8 +514,7 @@ async fn fetch<S: Read + Write, H: Host>(
                 // They lie where the next message comes.
                 let mut salt = [0; 16];
                 host.random(&mut salt);
-                named.start(salt);
-                names.iter().for_each(|n| named.add(n));
+                named.start(salt, &names);
                 answer(link, host, memory, &Reply::Ready).await?;
             }
             Request::Open(name) => {
