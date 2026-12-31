@@ -7,7 +7,8 @@
 //!
 //! **Pairing.** The owner opens a page on the device, which shows six digits
 //! ([`Pairing`]), and types them on the computer. Both sides turn them into a
-//! strong key with CPace (`cpace`). Each code is good for one try, three
+//! strong key with CPace (`cpace`), run the handshake of a session with it, and
+//! keep another key that comes out of that. Each code is good for one try, three
 //! tries for one opening of the page: a stranger who poses as the computer
 //! gets in with a chance of 3 in a million. One who poses as the device, on
 //! the line in between, gets one guess each time the owner types a code; so
@@ -17,6 +18,29 @@
 //! **Each session** begins with a Noise handshake with that key (`noise`):
 //! both sides are certain of each other, everything after it is encrypted,
 //! and a key that is stolen later does not open what was recorded before.
+//!
+//! **Quantum computers.** Somebody may record all of this today, by the cable or
+//! one day by Wi-Fi, and have a quantum computer in twenty years. It finds the
+//! discrete logarithms behind CPace and X25519; it does not break ML-KEM-768,
+//! SHA-256 or a key of 256 bits, as far as anybody knows. So
+//!
+//! * from the recorded pairing they get the six digits and what CPace made of
+//!   them, neither of which is worth anything by then, but not the key that the
+//!   partners keep: ML-KEM's secret went into it as well;
+//! * from the recorded sessions they get nothing, not even if they have got hold
+//!   of the kept key too: each session has an ML-KEM exchange of its own.
+//!
+//! Before version 3 there was none, and then the recorded pairing would have
+//! opened everything after it: the kept key came from CPace alone, and the keys
+//! of a session from that one and X25519. The sessions without the pairing would
+//! have stayed closed, as long as nobody stole the kept key.
+//!
+//! ML-KEM's messages are encrypted with the key from the code and go into the
+//! hash that the tags prove. So whoever is in the middle can change none of them
+//! without a guess of the digits, and gets that one guess and nothing to try
+//! others on. With a quantum computer that is fast enough to be in the middle
+//! *while* the owner pairs they could guess as often as they like; against that
+//! there is only the cable.
 //!
 //! **What a computer gets.** Nothing while the device is locked, except the
 //! word "locked". Nothing before the owner has agreed. Private records only
@@ -58,17 +82,19 @@
 mod client;
 mod cpace;
 mod device;
+mod kem;
 mod link;
 mod message;
 mod noise;
 mod partners;
 pub mod port;
 
-pub use client::{Client, Fetch, Files, Listed, New, Next, Paired, RANDOM, Way, pair};
+pub use client::{Client, Fetch, Files, Listed, New, Next, Paired, Way, pair};
 pub use device::{Consent, Done, Host, Job, Question, serve};
+pub use kem::{PUBLIC, SEALED, encapsulate};
 pub use link::Memory;
 pub use message::{COMPUTER, Changes, Count, Entry, ITEM, Item, KINDS, Names, Offer, PIECE, Record, Started, Want};
-pub use noise::Key;
+pub use noise::{Key, RANDOM};
 pub use partners::{CODE, MOST, Pairing, Partner, Partners};
 
 use hand_pim::store::Room;
@@ -87,9 +113,9 @@ mod tests;
 
 /// Goes up with each change after which one side would misunderstand the other.
 /// The device tells a computer with another one [`Reason::Version`].
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
 /// Bound into both handshakes: another version gets other keys.
-const VERSION_NAME: &[u8] = b"HandOS sync 2";
+const VERSION_NAME: &[u8] = b"HandOS sync 3";
 const _: () = assert!(VERSION_NAME[VERSION_NAME.len() - 1] == b'0' + VERSION);
 
 /// Why the device ended a session.

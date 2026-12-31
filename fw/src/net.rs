@@ -140,6 +140,7 @@ enum Joined {
 pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>) {
     spawner.spawn(memory::far(memory::far_away(card::both())).unwrap());
     spawner.spawn(memory::far(memory::far_away(crate::put::run())).unwrap());
+    spawner.spawn(memory::far(memory::far_away(crate::port::seal())).unwrap());
     let mut stack = None;
     loop {
         // Nothing runs, and nothing costs current, until somebody asks.

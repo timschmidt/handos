@@ -75,6 +75,7 @@ mod real;
 pub mod remote;
 pub mod rune;
 pub mod saver;
+pub mod sealing;
 mod sheet;
 #[cfg(feature = "stack")]
 pub mod sockets;

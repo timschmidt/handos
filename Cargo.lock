@@ -1446,6 +1446,7 @@ dependencies = [
  "hand-pim",
  "hkdf",
  "hmac",
+ "ml-kem",
  "sha2",
  "snow",
  "x25519-dalek",
