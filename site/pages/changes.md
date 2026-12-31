@@ -17,7 +17,8 @@ This is the short form. The [log for developers](../../docs/STATUS.md) has every
 - **SSH keys can be made in the vault.** The form for it did nothing before.
 - **Eject and Format** for the card. Formatting was only tried in the simulator.
 - **Updates from a file on the card,** in the simulator. They need a release, and there is none.
-- **Bluetooth keyboards,** and **calls and text messages** for the 4G model, in special builds. No device has run either.
+- **Bluetooth keyboards,** in a special build. Tried on the device with a computer that played a keyboard.
+- **Calls and text messages** for the 4G model, in a special build. No device has run it.
 
 ## 2026-12-30
 

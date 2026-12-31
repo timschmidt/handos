@@ -28,7 +28,7 @@ HandOS runs on one device so far: **a V1.1 board of the audio model.** Nothing e
 | **Light of the keys** | On while you use it, in the dark | Yes |
 | **Light of the screen** | None was found on this device. Read by daylight or a lamp | There is none |
 | **Wi-Fi** | Time, messages, terminal, maps, the web for your own apps | Yes, in one network. Not with WPA3 alone |
-| **Bluetooth LE** | Keyboards, in a special build only | Not yet |
+| **Bluetooth LE** | Keyboards, in a special build only | With a computer that played one |
 | **LoRa** (SX1262) | Listens to MeshCore. It cannot send: that code is in no firmware | It has heard one packet |
 | **GPS** (MIA-M10Q) | Position, tracks, time | Satellites heard. No track recorded yet |
 | **Memory card** | Maps, music, books, pictures, files; FAT32 and exFAT | Yes. Formatting one was not |
