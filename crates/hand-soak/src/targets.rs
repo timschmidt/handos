@@ -10,6 +10,8 @@ use hand_rune_abi::package::{self, Manifest, Package};
 
 #[path = "../../hand-audio/fuzz/src/lib.rs"]
 mod audio;
+#[path = "../../hand-blue/tests/damage/mod.rs"]
+mod blue;
 #[path = "../../hand-books/fuzz/src/lib.rs"]
 mod books;
 #[path = "../../hand-cell/tests/damage/mod.rs"]
@@ -207,6 +209,13 @@ pub fn all() -> Vec<Target> {
         most: 2 << 10,
         words: &[b"\xa1\x01", b"\x05\x07"],
         run: hid::keyboard,
+    });
+    all.push(Target {
+        name: "bluetooth",
+        samples: blue::samples,
+        most: 2 << 10,
+        words: &[b"\x01\x3e\x13\x01\x00\x01\x00\x00", b"\x01\x08\x04\x00\x01\x00\x01", b"\x04\x00\x1b\x10\x00"],
+        run: |data| _ = blue::radio(data),
     });
     all.extend(net::targets());
     all.extend(mesh::targets());

@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 hand-audio = { path = "../hand-audio" }
 hand-board = { path = "../hand-board" }
+hand-blue = { path = "../hand-blue", features = ["host"] }
 hand-books = { path = "../hand-books" }
 hand-cell = { path = "../hand-cell" }
 hand-fs = { path = "../hand-fs", features = ["std"] }
@@ -38,8 +39,10 @@ hand-update = { path = "../hand-update" }
 hand-vault = { path = "../hand-vault" }
 sunset = { path = "../hand-ssh/sunset", default-features = false, features = ["larger"] }
 
+bt-hci-transport = "0.1"
 embassy-futures = "0.1.2"
 embassy-time = { version = "0.5", features = ["generic-queue-64", "std"] }
+embedded-io = "0.7"
 embedded-io-async = "0.7"
 embedded-nal-async = "0.9"
 embedded-storage-async = "0.4.1"

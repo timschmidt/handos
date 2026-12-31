@@ -1,0 +1,79 @@
+[package]
+name = "hand-blue"
+description = "Bluetooth LE keyboards for HandOS: a filter before the host stack, pairing, sealed bonds, and one session with a keyboard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+hand-hid = { path = "../hand-hid" }
+hand-ui = { path = "../hand-ui" }
+
+embassy-sync = "0.8"
+
+# For `host`. No `legacy-pairing`: only LE Secure Connections. No `gatt`: the
+# attribute protocol does not get that far.
+bt-hci = { version = "0.10", default-features = false, optional = true }
+bt-hci-transport = { version = "0.1", optional = true }
+embassy-futures = { version = "0.1.2", optional = true }
+embassy-time = { version = "0.5", optional = true }
+embedded-io = { version = "0.7", optional = true }
+embedded-io-async = { version = "0.7", optional = true }
+heapless = { version = "0.9", default-features = false, optional = true }
+trouble-host = { version = "=0.8.0", default-features = false, optional = true, features = [
+    "central",
+    "connection-event-queue-size-8",
+    "l2cap-tx-queue-size-4",
+    "scan",
+    "security",
+] }
+
+[features]
+# The host stack, for whoever has a controller.
+host = [
+    "dep:bt-hci",
+    "dep:bt-hci-transport",
+    "dep:embassy-futures",
+    "dep:embassy-time",
+    "dep:embedded-io",
+    "dep:embedded-io-async",
+    "dep:heapless",
+    "dep:trouble-host",
+]
+
+[dev-dependencies]
+bt-hci = { version = "0.10", default-features = false }
+bt-hci-transport = "0.1"
+critical-section = { version = "1", features = ["std"] }
+embassy-futures = "0.1.2"
+embassy-time = { version = "0.5", features = ["generic-queue-64", "std"] }
+embedded-io = "0.7"
+embedded-io-async = "0.7"
+rand_chacha = { version = "0.3", default-features = false }
+# The keyboard of the tests is the same stack in its other role.
+trouble-host = { version = "=0.8.0", default-features = false, features = [
+    "default-packet-pool",
+    "gatt",
+    "peripheral",
+] }
+
+[[test]]
+name = "damage"
+required-features = ["host"]
+
+[[test]]
+name = "keyboard"
+required-features = ["host"]
+
+[[test]]
+name = "hostile"
+required-features = ["host"]
+
+[[test]]
+name = "plain"
+required-features = ["host"]
+
+[lints]
+workspace = true
