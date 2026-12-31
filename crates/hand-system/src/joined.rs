@@ -538,6 +538,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         let known = self.organiser.utc() != 0;
         // The time by itself says nothing if it counts from the start.
         self.clocks.set_time(if known { utc } else { 0 }, ms);
+        self.talk.set_time(if known { utc } else { 0 }, zone, ms);
         if known && !core::mem::replace(&mut self.dated, true) {
             self.date_wakes();
         } else if known && before != here {

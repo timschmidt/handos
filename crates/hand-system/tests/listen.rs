@@ -108,6 +108,28 @@ fn a_message_is_kept_without_an_answer() {
     assert_eq!(unread(&u.stage.sys), 0);
 }
 
+/// The mesh has no clock of its own: the system's is told to it.
+#[test]
+fn what_was_heard_has_a_time_and_what_was_deleted_goes() {
+    let parts = Parts::new();
+    let mut u = unit(&parts, false);
+    let mut p = peer("Ridge");
+    let advert = packet(&mut p, 5, |p, now| p.advertise(now, Reach::Everyone, None).unwrap());
+    u.wait(120_000);
+    hear(&mut u, &advert);
+    p.add_contact(Contact::new(u.stage.sys.talk.key().unwrap(), "Us", Kind::Person));
+    hear(&mut u, &packet(&mut p, 10, |p, now| _ = p.send_text(now, ContactId(0), "Are you there?").unwrap()));
+    let id = u.stage.sys.node(0).unwrap().chat.unwrap();
+    let today = (NOW / 86_400) as i32;
+    assert_eq!(u.stage.sys.message(id, 0).unwrap().at, Moment { day: today, minute: (NOW % 86_400 / 60) as u16 + 2 });
+    u.wait(300_000);
+    assert_eq!(u.stage.sys.node(0).unwrap().heard, 5);
+    u.stage.sys.delete_chat(id);
+    u.wait(20_000);
+    while u.stage.sys.talk.tick().is_some() {}
+    assert!(!u.stage.sys.restore_chat(), "it is too late for that");
+}
+
 /// What is about sending needs a radio that does, not only one that is there.
 #[test]
 fn a_radio_that_only_listens_offers_nothing_to_send() {
