@@ -158,3 +158,22 @@ fn an_announce_that_goes_nowhere_says_so() {
     play(&mut s, "open messages; press sym r; wait 500; tap 210 163; wait 3000; tap 45 303; wait 300");
     assert!(s.stage.says("Connect over Wi-Fi is off"));
 }
+
+/// Its marks are renamed and moved with it. The bar went to them, and Delete
+/// took them instead.
+#[test]
+fn the_bar_stays_on_a_recording_with_marks() {
+    let mut s = boot(&Disk::new());
+    let files = |s: &Sim<Unit>| (0..s.stage.sys.files()).map(|i| s.stage.sys.file(i).unwrap().name).collect::<Vec<_>>();
+    let is_there = |s: &Sim<Unit>, name: &str| files(s).iter().any(|f| f.as_str() == name);
+    for then in ["", "press sym x; wait 300; key back; wait 1500; press sym v; wait 2000"] {
+        play(&mut s, "open recorder; wait 500; tap 30 303; wait 2500; tap 210 303; wait 1500; tap 30 303; wait 1500");
+        play(&mut s, "open files; wait 2000; type r; wait 500; key enter; wait 1500; key up; key up");
+        play(&mut s, "press sym e; wait 300; press sym a; key back; type Talk.flac; key enter; wait 2000");
+        play(&mut s, then);
+        assert!(is_there(&s, "Talk.flac") && is_there(&s, "Talk.marks.txt"), "{then} {:?}", files(&s));
+        play(&mut s, "press sym t; wait 2000");
+        assert!(!is_there(&s, "Talk.flac"), "{then} {:?}", files(&s));
+        play(&mut s, "key back; wait 1500");
+    }
+}

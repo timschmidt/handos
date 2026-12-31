@@ -4,7 +4,7 @@
 use super::Id;
 use super::maps::{Window, draw_numbers, position};
 use super::mesh::{compass, distance};
-use super::parts::Chosen;
+use super::parts::{Chosen, over};
 use super::rename::{self, What};
 use crate::screen::{Cx, Gone, Message, Nav, Resume, Screen};
 use crate::services::{DateTime, Fix, Listing, Moment, Pin, Saving, World};
@@ -138,7 +138,7 @@ impl Screen for MapPlaces {
         if self.tab == 0 && bar.left(s.new) {
             return Self::new_place(cx);
         }
-        if bar.left(Button::only(&icons::TRASH, cx.s.delete)) {
+        if bar.left(over(s, count, Button::only(&icons::TRASH, s.delete))) {
             self.delete(cx);
         }
         match event {

@@ -17,7 +17,7 @@ The first time, choose **Library** and let it look for your music. Then it is so
 | `sym` `O` | **Songs** |
 | `sym` `R` | **Look for music again**, in the library |
 
-The player has not been tried on the device yet, only in the simulator.
+On the device the player ran, but nobody has listened to it yet.
 
 ## Reader
 

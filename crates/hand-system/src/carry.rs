@@ -362,6 +362,8 @@ impl Carrier {
                 }
                 card.flush().await?;
             }
+            // What was moved is the recording: its row is the one to show.
+            *new = to.into();
         }
         card.remove(PAIR).await?;
         card.flush().await
