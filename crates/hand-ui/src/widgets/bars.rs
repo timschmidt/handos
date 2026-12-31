@@ -180,7 +180,7 @@ impl Bar<'_, '_> {
     pub fn pop(&mut self, value: &str) -> bool {
         let w = UI.width(value) + 14;
         self.right -= w;
-        let used = self.ui.popup(self.right, BAR_TOP + 14, value);
+        let used = self.ui.bar_popup(self.right, BAR_TOP + 14, value);
         self.right -= 5;
         used
     }

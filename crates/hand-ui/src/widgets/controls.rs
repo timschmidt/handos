@@ -252,22 +252,28 @@ impl Ui<'_> {
     /// stands in a row of its own behind a label, and the whole row is touched:
     /// it looks like one thing.
     pub fn popup(&mut self, x: i32, y: i32, value: &str) -> bool {
-        self.popup_in(x, y, value, &UI)
+        self.popup_in(x, y, value, &UI, true)
     }
 
     /// The same in large text, if the owner wants that and `w` pixels are
     /// enough.
     pub fn wide_popup(&mut self, x: i32, y: i32, w: i32, value: &str) -> bool {
-        self.popup_in(x, y, value, self.c.face_for(&UI, value, w - 11))
+        self.popup_in(x, y, value, self.c.face_for(&UI, value, w - 11), true)
     }
 
-    fn popup_in(&mut self, x: i32, y: i32, value: &str, font: &'static Font) -> bool {
+    /// The same in the command bar, where others stand beside it.
+    pub(super) fn bar_popup(&mut self, x: i32, y: i32, value: &str) -> bool {
+        self.popup_in(x, y, value, &UI, false)
+    }
+
+    /// `alone`: the whole row is its target.
+    fn popup_in(&mut self, x: i32, y: i32, value: &str, font: &'static Font, alone: bool) -> bool {
         let w = font.width(value) + 11;
         let r = Rect::new(x, y, w, 9);
         // The word is small, so the target is as wide as the thumb needs.
         let grow = ((34 - w + 1) / 2).max(4);
         let hit = self.target_in(r, Rect::new(x - grow, y - 13, w + 2 * grow, 34));
-        let row = self.touched(Rect::new(0, y - 8, screen::WIDTH, 28));
+        let row = if alone { self.touched(Rect::new(0, y - 8, screen::WIDTH, 28)) } else { Response::default() };
         let on = hit.lit || row.lit;
         if on {
             self.c.round(Rect::new(x - 5, y - 5, w + 9, 19), layout::RADIUS, Ink::Black);

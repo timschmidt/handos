@@ -32,6 +32,20 @@ fn a_row_opens_its_choice_wherever_it_is_touched() {
     }
 }
 
+/// In the command bar others stand beside a choice, or nothing does.
+#[test]
+fn a_choice_in_the_bar_leaves_its_neighbours_alone() {
+    let mut s = boot(&Disk::new());
+    play(&mut s, "open contacts; tap 30 303; type Zoe; tap 30 303; tap 100 37; wait 300; tap 100 303; wait 300");
+    assert!(!s.stage.says("Categories…"));
+    let id = s.stage.sys.contact_row(0).unwrap().id;
+    assert!(!s.stage.sys.contact(id).unwrap().star);
+    play(&mut s, "tap 167 303; wait 300");
+    assert!(s.stage.sys.contact(id).unwrap().star);
+    play(&mut s, "tap 215 303; wait 300");
+    assert!(s.stage.says("Categories…"));
+}
+
 /// The pictures of the design show a count, a chart and shares that nothing on
 /// the device finds out.
 #[test]
