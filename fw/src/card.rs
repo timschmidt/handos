@@ -10,7 +10,7 @@
 //! No pin tells whether there is a card: the socket's contact goes to the modem only (schematic of V1.1, page 6). So
 //! [`run`] asks, as long as somebody uses the device. Each start of a card has a number, and whoever wants sectors says
 //! which start it means: what was read from one card cannot get onto the next.
-use crate::{dice, input, memory, mic, music, net, panel, put as sent, spi, system::System, trial, ui, update};
+use crate::{dice, input, memory, mic, music, nap, net, panel, put as sent, spi, system::System, trial, ui, update};
 use core::{
     cell::{Cell, RefCell},
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
@@ -89,7 +89,7 @@ impl Reader {
     /// Call it before the display uses the bus.
     pub async fn new(bus: &'static spi::Bus, select: Output<'static>) -> Self {
         let mut card = Card::new(select);
-        let b = &mut *bus.lock().await;
+        let b = &mut *spi::take(bus).await;
         let _ = b.apply_config(&spi::config(START_KHZ));
         let _ = card.quiet(b).await;
         let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
@@ -110,6 +110,7 @@ impl Reader {
         let (sent, busy, trace) = (self.sent, self.since.elapsed(), self.card.trace());
         let fault = Some(Fault { when: Instant::now(), what, first, count, sent, busy, error, trace });
         self.count += 1;
+        nap::note(nap::Fault::Card);
         self.faults[usize::from(self.faults[0].is_some())] = fault;
     }
 
@@ -135,7 +136,7 @@ impl Reader {
         let mut start = Instant::now();
         let modern = loop {
             let result = {
-                let b = &mut *self.bus.lock().await;
+                let b = &mut *spi::take(self.bus).await;
                 let _ = b.apply_config(&spi::config(START_KHZ));
                 let result = self.card.begin(b).await;
                 let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
@@ -152,7 +153,7 @@ impl Reader {
         start = Instant::now();
         loop {
             {
-                let b = &mut *self.bus.lock().await;
+                let b = &mut *spi::take(self.bus).await;
                 let _ = b.apply_config(&spi::config(START_KHZ));
                 let result = match self.card.ready(b, modern).await {
                     Ok(false) => None,
@@ -181,7 +182,7 @@ impl Reader {
         while tries < TRIES {
             let start = Instant::now();
             let result = {
-                let b = &mut *self.bus.lock().await;
+                let b = &mut *spi::take(self.bus).await;
                 let _ = b.apply_config(&spi::config_for_card(READ_KHZ));
                 let result = self.card.is_same(b, || start.elapsed() > LATE).await;
                 let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
@@ -208,7 +209,7 @@ impl Reader {
     /// Whether the card that was let go of was taken out. The bus is taken for
     /// 0.2 ms, and for [`BRIEF`] and one ms more at most, whatever it answers.
     async fn is_out(&mut self) -> Result<bool, Error<Spi>> {
-        let b = &mut *self.bus.lock().await;
+        let b = &mut *spi::take(self.bus).await;
         let start = Instant::now();
         let _ = b.apply_config(&spi::config_for_card(READ_KHZ));
         let result = self.card.is_out(b, || start.elapsed() > BRIEF).await;
@@ -224,7 +225,7 @@ impl Reader {
                 (self.sent, self.since) = (done, Instant::now());
             }
             let result = {
-                let b = &mut *self.bus.lock().await;
+                let b = &mut *spi::take(self.bus).await;
                 let _ = b.apply_config(&spi::config_for_card(READ_KHZ));
                 let start = Instant::now();
                 let late = || start.elapsed() > LATE;
@@ -261,7 +262,7 @@ impl Reader {
             loop {
                 (self.sent, self.since) = (0, Instant::now());
                 let mut sent = {
-                    let b = &mut *self.bus.lock().await;
+                    let b = &mut *spi::take(self.bus).await;
                     let _ = b.apply_config(&spi::config_for_card(READ_KHZ));
                     let sent = self.card.write(b, at, sector).await;
                     let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
@@ -293,7 +294,7 @@ impl Reader {
         self.since = Instant::now();
         loop {
             let stored = {
-                let b = &mut *self.bus.lock().await;
+                let b = &mut *spi::take(self.bus).await;
                 let _ = b.apply_config(&spi::config_for_card(READ_KHZ));
                 let stored = self.card.stored(b).await;
                 let _ = b.apply_config(&spi::config(spi::FAST_KHZ));

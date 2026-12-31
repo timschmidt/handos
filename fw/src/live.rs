@@ -1,9 +1,11 @@
 //! What is known about the real device: battery, charger and time. The tasks
 //! that find out write here; the interface copies it into its services.
+#[cfg(feature = "doze")]
+use crate::doze;
 use crate::{
     charge::Bus,
     input::{What, offer, send},
-    memory,
+    memory, nap,
 };
 use core::{
     cell::Cell,
@@ -77,6 +79,7 @@ fn change(f: impl FnOnce(&mut Live)) {
 
 /// From the guard of the charger, who must never wait.
 pub fn set_charger(phase: Phase, usb: bool) {
+    nap::charger_changed();
     change(|l| {
         // Until charging is allowed this is never true, also on a full battery.
         l.charging = matches!(phase, Phase::Precharge | Phase::Charging);
@@ -84,14 +87,19 @@ pub fn set_charger(phase: Phase, usb: bool) {
             // The receiver may look more often now.
             GPS_CLOCK.signal(());
             #[cfg(feature = "doze")]
-            crate::doze::STIR.signal(());
+            doze::STIR.signal(());
         }
     });
     offer(What::Live);
 }
 
-/// The charger sees USB.
+/// The charger sees USB. A trial of sleeping plays that it does not.
 pub fn on_usb() -> bool {
+    has_supply() && !nap::plays_unplugged()
+}
+
+/// The same, whatever is played: nothing is taken from the battery.
+fn has_supply() -> bool {
     LIVE.lock(Cell::get).usb
 }
 
@@ -139,7 +147,7 @@ const CARRIED: u32 = 0x636c_6f63;
 static mut OVER: [u32; 9] = [0; 9];
 
 /// The counter of the RTC. It runs through every restart, at some 136 kHz.
-fn ticks() -> u64 {
+pub fn ticks() -> u64 {
     critical_section::with(|_| {
         let r = RTC_TIMER::regs();
         // As esp-hal does it. Its own function gives microseconds since the
@@ -290,7 +298,7 @@ pub fn apply(sys: &mut Bare) -> bool {
     let live = LIVE.lock(Cell::get);
     // Nothing invented: without a reading the battery is empty, not 72 %.
     sys.battery = Battery { charging: live.charging, ..live.battery.unwrap_or_default() };
-    sys.plugged = live.usb;
+    sys.plugged = on_usb();
     sys.knows_time = live.clock.is_some();
     // In UTC. The services add the owner's time zone.
     let minutes = unix().unwrap_or(0).div_euclid(60);
@@ -308,6 +316,11 @@ pub fn apply(sys: &mut Bare) -> bool {
     core::mem::replace(&mut sys.clock, news) != news || !same
 }
 
+/// How long ago the last full minute was, in microseconds.
+pub fn into_minute() -> Option<u64> {
+    LIVE.lock(Cell::get).clock.map(|c| unix_us(c).rem_euclid(60_000_000).unsigned_abs())
+}
+
 /// How full the battery is, once the gauge has answered.
 pub fn percent() -> Option<u8> {
     let mut p = None;
@@ -323,6 +336,8 @@ pub async fn minutes() {
             Some(s) => Timer::after_secs(60 - s.rem_euclid(60) as u64).await,
             None => {
                 Timer::after_secs(5).await;
+                #[cfg(feature = "doze")]
+                doze::came(doze::Round::Minute);
                 // How long ago the receiver has tried is on a page.
                 if unix().is_none() && told.elapsed() < Duration::from_secs(60) {
                     continue;
@@ -330,6 +345,8 @@ pub async fn minutes() {
             }
         }
         told = Instant::now();
+        #[cfg(feature = "doze")]
+        doze::came(doze::Round::Minute);
         carry();
         send(What::Live).await;
     }
@@ -452,7 +469,7 @@ pub async fn battery(bus: &'static Bus) {
                 let before = budget;
                 budget = match played {
                     Some(p) => budget.next(p, false),
-                    None => budget.next(Budget::trusted(r.percent, r.battery_mv), on_usb()),
+                    None => budget.next(Budget::trusted(r.percent, r.battery_mv), has_supply()),
                 };
                 change(|l| (l.battery, l.budget) = (Some(now), budget));
                 if budget != before {
@@ -463,7 +480,10 @@ pub async fn battery(bus: &'static Bus) {
                     send(What::Live).await;
                 }
             }
-            Err(e) => println!("hand_gauge {e:?}"),
+            Err(e) => {
+                nap::note(nap::Fault::I2c);
+                println!("hand_gauge {e:?}");
+            }
         }
         if let Either::Second(()) = select(Timer::after_secs(10), LOOK.wait()).await {
             Timer::after_secs(1).await;

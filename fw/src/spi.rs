@@ -1,12 +1,17 @@
 //! The SPI bus that display, SD card and LoRa share. Whoever needs it locks it
 //! for one short piece of work; the display's pieces are 2 KB, or 0.5 ms. All
 //! users run in the thread of [`crate::hardware`].
-use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex};
+use core::ops::{Deref, DerefMut};
+use embassy_sync::{
+    blocking_mutex::raw::NoopRawMutex,
+    mutex::{Mutex, MutexGuard},
+};
 use embassy_time::Delay;
 use embedded_hal_async::spi::{ErrorType, Operation, SpiBus, SpiDevice};
 use esp_hal::{
     Async,
     gpio::Output,
+    rtc_cntl::WakeLock,
     spi::{
         Mode,
         master::{Address, Command, Config, DataMode, SpiDma},
@@ -15,6 +20,32 @@ use esp_hal::{
 };
 
 pub type Bus = Mutex<NoopRawMutex, SpiDma<'static, Async>>;
+
+/// The bus while somebody has it. The processor stays awake meanwhile: the
+/// driver of `esp-hal` does not see to that itself, and a sleep would stop the
+/// clock in the middle of a byte.
+pub struct Taken {
+    // The bus first, then sleep is allowed.
+    bus: MutexGuard<'static, NoopRawMutex, SpiDma<'static, Async>>,
+    _awake: WakeLock,
+}
+
+pub async fn take(bus: &'static Bus) -> Taken {
+    Taken { bus: bus.lock().await, _awake: WakeLock::new() }
+}
+
+impl Deref for Taken {
+    type Target = SpiDma<'static, Async>;
+    fn deref(&self) -> &Self::Target {
+        &self.bus
+    }
+}
+
+impl DerefMut for Taken {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.bus
+    }
+}
 
 /// The speed for the display, which everyone restores after use.
 ///
@@ -48,7 +79,7 @@ impl ErrorType for EpdSpi {
 
 impl SpiDevice for EpdSpi {
     async fn transaction(&mut self, operations: &mut [Operation<'_, u8>]) -> Result<(), Self::Error> {
-        let bus = &mut *self.bus.lock().await;
+        let bus = &mut *take(self.bus).await;
         self.cs.set_low();
         let mut result = Ok(());
         for op in operations.iter_mut() {

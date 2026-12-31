@@ -13,6 +13,9 @@
 #[cfg(all(feature = "release", any(feature = "measure", feature = "steps")))]
 compile_error!("a release has nothing of the bench");
 
+#[cfg(all(feature = "release", feature = "doze-trial"))]
+compile_error!("a release has no console for the trial of sleeping");
+
 #[macro_use]
 mod say;
 
@@ -44,6 +47,11 @@ mod memory;
 mod mic;
 mod motion;
 mod music;
+#[cfg(feature = "doze-trial")]
+mod nap;
+#[cfg(not(feature = "doze-trial"))]
+#[path = "nap_off.rs"]
+mod nap;
 mod net;
 mod off;
 mod panel;
@@ -295,6 +303,8 @@ async fn main(spawner: Spawner) {
     stamp::start();
     #[cfg(feature = "doze")]
     spawner.spawn(doze::watch().unwrap());
+    #[cfg(feature = "doze-trial")]
+    spawner.spawn(memory::far(memory::far_away(nap::run())).unwrap());
     #[cfg(feature = "lab")]
     spawner.spawn(rune_lab::task().unwrap());
     last::reached(Step::Running);

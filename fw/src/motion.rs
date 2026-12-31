@@ -119,6 +119,13 @@ pub async fn show() {
     );
 }
 
+/// For a trial of sleeping: it speaks all the time, for some seconds.
+#[cfg(feature = "doze-trial")]
+pub fn watch() {
+    change(|s| s.asked = Some(Instant::now()));
+    NEWS.signal(());
+}
+
 /// Trades news with the services. Only the interface calls it.
 pub fn trade(rest: &mut Bare, raise: bool) {
     let asked = rest.motion.take_asked();

@@ -12,26 +12,21 @@
 //! settings were read, whatever this start came from. One that does not answer
 //! or stays busy is left alone after a few tries, and the bus is never held
 //! while we wait for it.
-use crate::{input, live, memory, spi, system::System};
+use crate::{input, live, memory, nap, spi, system::System};
 use core::{
     cell::Cell,
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
 use embassy_futures::select::{Either4, select4};
 use embassy_sync::{
-    blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs, raw::NoopRawMutex},
+    blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
     channel::Channel,
-    mutex::MutexGuard,
     once_lock::OnceLock,
     signal::Signal,
 };
 use embassy_time::{Delay, Duration, Instant, Timer, block_for};
 use embedded_hal_async::spi::{ErrorType, Operation, SpiBus, SpiDevice};
-use esp_hal::{
-    Async,
-    gpio::{Input, Output},
-    spi::master::SpiDma,
-};
+use esp_hal::gpio::{Input, Output};
 use hand_apps::Notice;
 use hand_meshcore::{model::Signal as Heard, presets::USA};
 use hand_radio::{
@@ -82,7 +77,7 @@ struct Wire {
 /// The chip is selected, and is not any more when this goes, also if somebody
 /// stops waiting in the middle.
 struct Turn<'a> {
-    bus: MutexGuard<'static, NoopRawMutex, SpiDma<'static, Async>>,
+    bus: spi::Taken,
     cs: &'a mut Output<'static>,
 }
 
@@ -99,7 +94,7 @@ impl ErrorType for Wire {
 
 impl SpiDevice for Wire {
     async fn transaction(&mut self, operations: &mut [Operation<'_, u8>]) -> Result<(), Self::Error> {
-        let mut bus = self.bus.lock().await;
+        let mut bus = spi::take(self.bus).await;
         // Its commands have some bytes, like the card's.
         _ = bus.apply_config(&spi::config_for_card(KHZ));
         self.cs.set_low();
@@ -237,7 +232,10 @@ pub async fn run(bus: &'static spi::Bus, p: Parts) {
             match was {
                 State::Off => println!("hand_lora off"),
                 State::Listening => println!("hand_lora listens"),
-                State::GivenUp(e) => println!("hand_error lora given up {e:?}"),
+                State::GivenUp(e) => {
+                    nap::note(nap::Fault::Lora);
+                    println!("hand_error lora given up {e:?}");
+                }
             }
             FAILS.store(matches!(was, State::GivenUp(_)), Ordering::Relaxed);
             input::offer(input::What::Services);
@@ -260,6 +258,7 @@ pub async fn run(bus: &'static spi::Bus, p: Parts) {
             Either4::Second(()) => {}
             Either4::Third(()) => {
                 let Some(r) = ears.take(&mut buf).await else { continue };
+                nap::note(nap::Fault::Packet);
                 // What it says is nobody's business here, only how it came.
                 println!("hand_lora packet len={} rssi={} snr_quarters={}", r.len, r.rssi_dbm, r.snr_quarter_db);
                 let signal = Heard { rssi_dbm: r.rssi_dbm, snr_quarter_db: r.snr_quarter_db };

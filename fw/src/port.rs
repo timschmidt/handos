@@ -106,6 +106,18 @@ pub fn print(line: core::fmt::Arguments<'_>) {
     });
 }
 
+/// Nobody hears anything while the device is off the bus.
+#[cfg(feature = "doze-trial")]
+pub fn hush(on: bool) {
+    critical_section::with(|_| TEXT.store(!on, Ordering::Relaxed));
+}
+
+/// A computer has the port, for a session.
+#[cfg(feature = "doze")]
+pub fn is_busy() -> bool {
+    PORT.try_get().is_some_and(|p| p.is_busy())
+}
+
 /// For the last words before a restart.
 pub fn give_back() {
     TEXT.store(true, Ordering::Relaxed);

@@ -9,7 +9,7 @@ use crate::{
     dog, flash,
     hardware::{self, MOTOR, Motor},
     input::{self, Event, What},
-    light, live, lora, memory, mic, motion, music, net, off, panel, port, post,
+    light, live, lora, memory, mic, motion, music, nap, net, off, panel, port, post,
     restart::{self, How},
     rune, sound, ssh,
     system::{self, System},
@@ -455,9 +455,14 @@ pub async fn run() {
             if let Some(n) = news(sys) {
                 // The motor begins anew, also if the last alarm's page is open.
                 rings &= !matches!(n, Notice::Alarm);
+                if matches!(n, Notice::Alarm) && alarm <= Instant::now() {
+                    nap::rang(alarm);
+                }
                 shell.notify(sys, n, ms());
             }
             alarm = sys.next_alarm().map_or(Instant::MAX, live::until);
+            #[cfg(feature = "doze")]
+            crate::doze::plan(alarm);
             if let Some(l) = nets {
                 let watched = shell.screen() == Id::Wifi || shell.sheet() == Some(Id::WifiJoin);
                 if apart(|| sys.exchange_nets(l, watched)) {
@@ -681,6 +686,11 @@ fn handle(shell: &mut Shell, sys: &mut System, e: Event, since: &mut Option<Inst
         }
         What::Live => {
             let minute = live::apply(&mut sys.rest);
+            #[cfg(feature = "doze")]
+            crate::doze::came(crate::doze::Round::Interface);
+            if minute && let Some(late) = live::into_minute() {
+                nap::minute(late);
+            }
             shell.notify(sys, if minute { Notice::Minute } else { Notice::Changed }, now);
             return;
         }
@@ -728,7 +738,8 @@ async fn serve(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, rings: &
     let rings_now = shell.screen() == Id::Alarm || shell.sheet() == Some(Id::Alarm);
     if core::mem::replace(rings, rings_now) != rings_now {
         MOTOR.signal(if rings_now { Motor::Alarm } else { Motor::Off });
-        sound::alarm(sys, rings_now);
+        // A trial of sleeping goes on in an empty room: the motor is enough.
+        sound::alarm(sys, rings_now && !nap::runs());
     }
     while let Some(order) = sys.take_order() {
         match order {

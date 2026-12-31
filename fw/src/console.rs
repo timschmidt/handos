@@ -66,6 +66,8 @@ async fn again(how: How) {
 /// `start all` with everything. `install` restarts into the chip's own loader.
 /// `off SECONDS`, only with the feature `off-timer`, switches the device off for so long: it
 /// leaves USB meanwhile, and the side key wakes it too.
+/// `doze SECONDS [motion]`, only with the feature `doze-trial`, plays that USB is unplugged, so that the device
+/// sleeps, `doze stuck` has the watchdog end a sleep, and `doze` tells how the last trial went: see `nap.rs`.
 /// `update FILE [BUILD]` installs a signed file from the card, with BUILD also
 /// if it is not newer; `start all` runs it.
 pub async fn run() {
@@ -115,6 +117,8 @@ pub async fn run() {
                 }
                 _ => println!("hand_error off SECONDS, 5 to 3600"),
             },
+            #[cfg(feature = "doze-trial")]
+            "doze" => crate::nap::command(words),
             "put" => {
                 if !put::ask(&line.text().trim_start()[command.len()..]) {
                     println!("hand_error put PATH SIZE");

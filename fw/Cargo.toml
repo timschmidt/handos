@@ -31,6 +31,9 @@ off-timer = []
 # The processor sleeps while nobody does anything and USB is not plugged in.
 # Not tried on the device yet.
 doze = []
+# To try that on a unit that never leaves USB: the console's `doze SECONDS`, and
+# no sleep without it. Not in a release.
+doze-trial = ["doze"]
 # One-shot measurements: `measure WHAT` on the console. They need more PSRAM than
 # a full start leaves, so `start` alone comes first.
 measure = ["dep:hand-map", "dep:hand-term", "dep:ml-kem", "dep:x25519-dalek"]

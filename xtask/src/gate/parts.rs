@@ -103,6 +103,7 @@ pub fn fw_clippy(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
         ("fw", "clippy --locked --features steps,lab -- -D warnings"),
         ("fw", "clippy --locked --features release -- -D warnings"),
         ("fw", "clippy --locked --features doze -- -D warnings"),
+        ("fw", "clippy --locked --features doze-trial -- -D warnings"),
         ("fw", "clippy --locked --features doze,release -- -D warnings"),
         ("fw-rune", "clippy --locked -- -D warnings"),
     ];
@@ -115,7 +116,13 @@ pub fn fw_clippy(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
     if log.run(esp.set(&mut c))? {
         return Ok(End::Failed("fw: a release can be built without key and number".into()));
     }
-    cargo(gate, log, Some(&esp), &all, "plain, steps, lab, both, release, doze, doze in a release, and the Rune image")
+    cargo(
+        gate,
+        log,
+        Some(&esp),
+        &all,
+        "plain, steps, lab, both, release, doze, its trial, doze in a release, and the Rune image",
+    )
 }
 
 /// A profile like `release` but with a folder of its own: what lies in `release` may be on its way to a device, and

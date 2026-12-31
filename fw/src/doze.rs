@@ -4,50 +4,128 @@
 //! do and nobody holds a [`WakeLock`]. Drivers hold one while they need the
 //! clocks: for a transfer, for the receiver's line, for USB. The panel's task
 //! holds one during each refresh: a sleep in the middle of it would drive the
-//! pixels longer than they may be. We hold one too, until all
-//! of [`may`] is true. The picture stays, memory stays, and a key, a
-//! finger, the side key or the next timer wakes it.
+//! pixels longer than they may. We hold one too, until [`Rules`] allows a
+//! sleep. The picture stays, memory stays, and a key, a finger, the side key,
+//! the motion sensor, a packet of the mesh or the next timer wakes it.
+//!
+//! The charger's guard goes on: it looks every 5 s, as always, and its timer
+//! wakes the chip for that. It also feeds the watchdog, which counts on in
+//! sleep ([`crate::dog`]): a sleep that never ends ends in a restart.
 //!
 //! Only without USB. In light sleep the chip does not answer the computer, so
 //! it is taken off the bus before the first sleep, and comes back when the
 //! charger sees USB again: a computer never meets a device that is silent.
-//!
-//! Compiled only. The bench unit cannot leave USB, so nobody has seen it sleep.
-use crate::{cable, card, charge, live, mic, net, sound, ui, update};
-use core::cell::RefCell;
+//! [`crate::nap`] tries all this on a unit that cannot leave USB.
+use crate::{cable, card, charge, input, live, mic, nap, net, panel, port, sound, ui, update};
+use core::{
+    cell::{Cell, RefCell},
+    sync::atomic::{AtomicBool, Ordering},
+};
 use embassy_futures::select::select;
 use embassy_sync::{
     blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
     signal::Signal,
 };
-use embassy_time::{Duration, Instant, Timer};
+use embassy_time::{Instant, Timer};
+#[cfg(not(feature = "release"))]
+use esp_hal::peripherals::USB_DEVICE;
 use esp_hal::{
-    peripherals::{LPWR, TIMG0},
-    rtc_cntl::WakeLock,
+    peripherals::{GPIO, LPWR, TIMG0},
+    rtc_cntl::{WakeLock, WakeupSource, sleep::WrappedSleepConfig},
+};
+use hand_board::pins;
+use hand_system::doze::{Next, Reasons, Rounds, Rules, Why};
+
+const RULES: Rules = Rules {
+    quiet: 3_000,
+    // The trial of a new firmware ends meanwhile, and the charger has been
+    // asked about USB several times.
+    young: 90_000,
+    look: 1_000,
+    // While it sleeps, time is counted by an oscillator that changes with the
+    // temperature. So often it is compared with the crystal.
+    longest: 60_000,
+    shortest: 20,
 };
 
-/// After the last key or finger.
-const QUIET: Duration = Duration::from_secs(3);
-/// After a start nothing sleeps for so long: the trial of a new firmware ends
-/// meanwhile, and the charger has been asked about USB several times.
-const YOUNG: Duration = Duration::from_secs(90);
-/// While it sleeps, time is counted by an oscillator that changes with the
-/// temperature. So often it is compared with the crystal.
-const COMPARE: Duration = Duration::from_secs(60);
-/// While something else keeps it awake.
-const LOOK: Duration = Duration::from_secs(1);
+/// A time, for more than one task and both cores. The processor has no atomic
+/// numbers of 64 bits.
+pub struct Time(Mutex<Cs, Cell<u64>>);
+
+impl Time {
+    pub const fn new(t: u64) -> Self {
+        Self(Mutex::new(Cell::new(t)))
+    }
+    pub fn get(&self) -> u64 {
+        self.0.lock(Cell::get)
+    }
+    /// Returns the last one.
+    pub fn set(&self, t: u64) -> u64 {
+        self.0.lock(|l| l.replace(t))
+    }
+}
 
 /// A release keeps its port closed anyway.
 const HAS_PORT: bool = cfg!(not(feature = "release"));
 
 static LOCK: Mutex<Cs, RefCell<Option<WakeLock>>> = Mutex::new(RefCell::new(None));
 
-/// Something has happened: stay awake for a while.
+/// Something has happened: look again.
 pub static STIR: Signal<Cs, ()> = Signal::new();
+
+/// The device is on the bus. A computer sees it come and go once each time
+/// that somebody unplugs it, however often it sleeps.
+static ON_BUS: AtomicBool = AtomicBool::new(HAS_PORT);
+
+/// Who has to come round while the device sleeps.
+#[derive(Clone, Copy)]
+pub enum Round {
+    /// [`live::minutes`], on core 0.
+    Minute,
+    /// The interface, which hears of each minute.
+    Interface,
+}
+/// Each comes once a minute.
+const LATE: u64 = 75_000;
+static ROUNDS: Mutex<Cs, Cell<Option<Rounds<2>>>> = Mutex::new(Cell::new(None));
+
+/// When the next alarm rings, in milliseconds since the start.
+static ALARM: Time = Time::new(u64::MAX);
+
+pub fn came(r: Round) {
+    ROUNDS.lock(|all| {
+        if let Some(mut now) = all.get() {
+            now.came(r as usize, ms());
+            all.set(Some(now));
+        }
+    });
+}
+
+/// The interface knows the next alarm.
+pub fn plan(alarm: Instant) {
+    let to = alarm.as_millis();
+    if ALARM.set(to) > to {
+        STIR.signal(());
+    }
+}
 
 /// Before the scheduler starts.
 pub fn start() {
+    // The unit for USB keeps its state over a restart of the rest. A device
+    // that fell while it was off the bus could not be reached otherwise.
+    #[cfg(not(feature = "release"))]
+    if USB_DEVICE::regs().conf0().read().usb_pad_enable().bit_is_clear() {
+        cable::open();
+    }
     hold(true);
+    // A source of the chip's second processor, which never runs here. It is
+    // the only way to be called before and after each sleep.
+    WakeupSource::UlpRiscv.enable_with_hooks(Some(before), Some(after));
+}
+
+/// Before the deep sleep of a device that is switched off.
+pub fn over() {
+    WakeupSource::UlpRiscv.disable();
 }
 
 fn hold(on: bool) {
@@ -61,22 +139,108 @@ fn hold(on: bool) {
     });
 }
 
-/// Until when it has to stay awake at least.
-fn awake_until() -> Instant {
-    ui::last_input().map_or(Instant::MIN, |t| t + QUIET).max(Instant::MIN + YOUNG)
+/// Leaves the bus.
+pub fn leave() {
+    if HAS_PORT && ON_BUS.swap(false, Ordering::Relaxed) {
+        cable::close();
+        nap::bus(false);
+    }
 }
 
-/// Whether nothing speaks against sleeping.
-fn may() -> bool {
-    // The radio could sleep too. That is a step of its own.
-    !live::on_usb()
-        && charge::state().is_ok()
-        && !net::has_radio()
-        && !sound::is_playing()
-        && !mic::is_recording()
-        && !update::is_at_work()
-        && !card::is_formatting()
-        && !ui::is_playing()
+fn come_back() {
+    if HAS_PORT && !ON_BUS.swap(true, Ordering::Relaxed) {
+        cable::open();
+        nap::bus(true);
+    }
+}
+
+fn ms() -> u64 {
+    Instant::now().as_millis()
+}
+
+const GLASS: u32 = 1 << pins::TOUCH_INT;
+
+/// The panel drives its pixels, so says its own line. Without its supply the
+/// line says nothing.
+fn panel_works() -> bool {
+    /// Pin 37, among those from 32 on. Low: busy.
+    const BUSY: u32 = 1 << (37 - 32);
+    panel::has_supply() && GPIO::regs().in1().read().bits() & BUSY == 0
+}
+
+/// Between [`before`] and [`after`], unless something spoke against the sleep.
+static ASLEEP: AtomicBool = AtomicBool::new(false);
+
+/// The pin of the glass moves to the low-power part for a sleep, and back after
+/// it, which looks like an edge. A true one that goes with it is not missed: as
+/// long as there is a finger, the glass pulses every few milliseconds.
+fn forget_edge() {
+    // SAFETY: each bit stands for one pin, and 0 changes nothing.
+    GPIO::regs().status_w1tc().write(|w| unsafe { w.bits(GLASS) });
+}
+
+/// Before each sleep, with interrupts off and the other core parked.
+fn before(config: &mut WrappedSleepConfig<'_>) {
+    if config.is_deep_sleep() {
+        return;
+    }
+    // The panel's task holds a lock then, so this never happens. If it does
+    // all the same, nothing is harmed: the chip stays awake.
+    if panel_works() {
+        nap::panel_was_busy();
+        return config.reject_sleep();
+    }
+    forget_edge();
+    ASLEEP.store(true, Ordering::Relaxed);
+    nap::sleeps();
+}
+
+/// After each sleep, also after one that did not come about.
+fn after() {
+    if !ASLEEP.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    let sources = LPWR::regs().slp_wakeup_cause().read().wakeup_cause().bits();
+    let low_power = LPWR::regs().ext_wakeup1_status().read().ext_wakeup1_status().bits();
+    // With the pins that wake by the ordinary way: their interrupt waits.
+    let mut called =
+        u64::from(GPIO::regs().status().read().bits() & !GLASS) | u64::from(GPIO::regs().status1().read().bits()) << 32;
+    forget_edge();
+    /// See table 10.4-3 of the manual.
+    const EXT1: u32 = 1 << 1;
+    if sources & EXT1 != 0 {
+        called |= u64::from(low_power);
+        if low_power & GLASS != 0 {
+            input::TOUCHED.signal(());
+        }
+    }
+    nap::wakes(sources, called);
+}
+
+/// What speaks against sleeping.
+fn reasons() -> Reasons {
+    let stopped = ROUNDS.lock(|r| r.get().is_some_and(|r| r.missing(ms()).is_some()));
+    Reasons::NONE
+        .with(Why::Usb, live::on_usb() || nap::keeps_awake())
+        .with(Why::Charger, charge::state().is_err())
+        .with(Why::Radio, net::has_radio())
+        .with(Why::Sound, sound::is_playing())
+        .with(Why::Microphone, mic::is_recording())
+        .with(Why::Update, update::is_at_work())
+        .with(Why::Format, card::is_formatting())
+        .with(Why::Game, ui::is_playing())
+        .with(Why::Sync, port::is_busy())
+        .with(Why::Stopped, stopped)
+    // The lights, the receiver and the panel hold locks of their own. A modem
+    // would say here that somebody talks or that an answer is due.
+}
+
+fn next() -> Next {
+    let r = reasons();
+    let due = ROUNDS.lock(|r| r.get().map_or(u64::MAX, |r| r.due()));
+    let next = RULES.next(ms(), ui::last_input().map(|t| t.as_millis()), r, &[ALARM.get(), due]);
+    nap::reasons(r);
+    next
 }
 
 /// How many cycles are compared: 8 ms, good to some 5 millionths.
@@ -108,6 +272,7 @@ async fn compare() -> bool {
             }
             // SAFETY: a plain word, that `esp-hal` keeps for this.
             LPWR::regs().store1().write(|w| unsafe { w.bits(period as u32) });
+            nap::compared(period as u32);
             return true;
         }
     }
@@ -117,32 +282,35 @@ async fn compare() -> bool {
 
 #[embassy_executor::task]
 pub async fn watch() {
-    let mut on_bus = HAS_PORT;
+    ROUNDS.lock(|r| r.set(Some(Rounds::new(ms(), [LATE; 2]))));
     loop {
         hold(true);
         // Before anything is said to a computer that waits.
-        if HAS_PORT && live::on_usb() && !on_bus {
-            cable::open();
-            on_bus = true;
+        if live::on_usb() || nap::keeps_awake() {
+            come_back();
         }
-        let until = awake_until();
-        if Instant::now() < until {
-            select(STIR.wait(), Timer::at(until)).await;
-            continue;
-        }
-        if !may() || !compare().await {
-            select(STIR.wait(), Timer::after(LOOK)).await;
-            continue;
-        }
-        if on_bus {
-            cable::close();
-            on_bus = false;
-        }
-        STIR.reset();
-        if Instant::now() < awake_until() || !may() {
-            continue;
-        }
-        hold(false);
-        select(STIR.wait(), Timer::after(COMPARE)).await;
+        let until = match next() {
+            Next::Stay { until } => until,
+            Next::Sleep { .. } if !compare().await => ms() + RULES.look,
+            Next::Sleep { .. } => {
+                leave();
+                STIR.reset();
+                // Something may have come meanwhile.
+                let Next::Sleep { until } = next() else { continue };
+                hold(false);
+                until
+            }
+        };
+        select(STIR.wait(), Timer::at(Instant::from_millis(until))).await;
     }
 }
+
+const _: () = {
+    // The bit clock of the sound on the audio model, the ring of the modem on
+    // the other: nobody arms it before a driver knows the model.
+    let mut i = 0;
+    while i < hand_trial::nap::PINS.len() {
+        assert!(hand_trial::nap::PINS[i].0 != pins::I2S_BCLK);
+        i += 1;
+    }
+};

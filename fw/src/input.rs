@@ -1,6 +1,6 @@
 //! Keys and fingers, from the hardware or from the bench, as one stream of
 //! events for the interface.
-use crate::{charge::Bus, memory, off, panel, restart::How};
+use crate::{charge::Bus, memory, nap, off, panel, restart::How};
 use core::cell::Cell;
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
 use embassy_futures::select::{Either, select};
@@ -14,6 +14,8 @@ use embassy_sync::{
     signal::Signal,
 };
 use embassy_time::{Delay, Duration, Instant, Timer};
+#[cfg(feature = "doze")]
+use esp_hal::gpio::WakeupConfig;
 use esp_hal::{
     Async,
     gpio::{Input, Output},
@@ -123,6 +125,7 @@ pub async fn keyboard(bus: &'static Bus, mut interrupt: Input<'static>) {
             println!("hand_keyboard {health:?}");
         }
         if let Err(e) = done {
+            nap::note(nap::Fault::I2c);
             println!("hand_keyboard {e:?}");
             Timer::after_millis(500).await;
         }
@@ -160,6 +163,19 @@ pub static BLIND: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 /// It sleeps, or does not answer.
 pub static BLINDED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
+/// The glass has woken the device. It gives a short pulse, and the interrupt
+/// for its edge does not come: the pin belonged to the low-power part then.
+#[cfg(feature = "doze")]
+pub static TOUCHED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+/// A finger comes, moves or goes.
+async fn felt(line: &mut Input<'static>) {
+    #[cfg(feature = "doze")]
+    select(line.wait_for_falling_edge(), TOUCHED.wait()).await;
+    #[cfg(not(feature = "doze"))]
+    line.wait_for_falling_edge().await;
+}
+
 type Glass = Touch<I2cDevice<'static, NoopRawMutex, I2c<'static, Async>>, Delay, Output<'static>>;
 
 #[embassy_executor::task]
@@ -178,6 +194,12 @@ pub async fn touch(bus: &'static Bus, reset: Output<'static>, interrupt: Input<'
 }
 
 async fn feel(touch: &mut Glass, mut interrupt: Input<'static>) {
+    // The ordinary way out of a sleep sees levels only, and this line is low
+    // for a moment. The low-power part takes the end of the edge for one.
+    #[cfg(feature = "doze")]
+    if interrupt.apply_wakeup_config(&WakeupConfig::default().with_low_power_path(true)).is_err() {
+        println!("hand_error the glass cannot wake the device");
+    }
     let mut failures = 0;
     loop {
         match touch.start().await {
@@ -192,9 +214,9 @@ async fn feel(touch: &mut Glass, mut interrupt: Input<'static>) {
         let mut last: Fingers = [None; 2];
         while failures < 5 {
             if last[0].is_some() {
-                select(interrupt.wait_for_falling_edge(), Timer::after_millis(CHECK_WITH_FINGER_MS.into())).await;
+                select(felt(&mut interrupt), Timer::after_millis(CHECK_WITH_FINGER_MS.into())).await;
             } else {
-                interrupt.wait_for_falling_edge().await;
+                felt(&mut interrupt).await;
             }
             let at = Instant::now();
             let now = match touch.read().await {
@@ -206,6 +228,7 @@ async fn feel(touch: &mut Glass, mut interrupt: Input<'static>) {
                 Ok(None) => continue,
                 Err(e) => {
                     failures += 1;
+                    nap::note(nap::Fault::I2c);
                     println!("hand_touch {e:?}");
                     [None; 2]
                 }

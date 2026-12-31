@@ -4,6 +4,13 @@
 //! device whose guard has stopped, or never came to work, restarts and sets
 //! the limits again. That task runs on core 1; it feeds only while core 0
 //! beats too, and while the interface does not work on one thing for ever.
+//!
+//! It is the watchdog of the low-power part: its clock, the slow oscillator,
+//! runs in light sleep too. After a reset, and after `Rwdt::enable` of
+//! `esp-hal`, it stands still in sleep all the same (Technical Reference Manual
+//! 1.8, `RTC_CNTL_WDT_PAUSE_IN_SLP`), so a sleep without an end would never be
+//! noticed. [`within`] takes that back. The guard wakes the device often enough
+//! to feed it.
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use embassy_time::{Instant, Timer};
 use esp_hal::{
@@ -44,10 +51,24 @@ fn secs() -> u32 {
     Instant::now().as_secs() as u32
 }
 
+/// From now on a sleep does not stop it. `esp-hal` has no function for this.
+fn count_in_sleep() {
+    /// Lifts the protection of these registers.
+    const KEY: u32 = 0x50D8_3AA1;
+    let r = LPWR::regs();
+    // SAFETY: the key and 0 are what the manual wants here.
+    unsafe {
+        r.wdtwprotect().write(|w| w.bits(KEY));
+        r.wdtconfig0().modify(|_, w| w.wdt_pause_in_slp().clear_bit());
+        r.wdtwprotect().write(|w| w.bits(0));
+    }
+}
+
 fn within(time: Duration) {
     let mut dog = dog();
     dog.set_timeout(RwdtStage::Stage0, time);
     dog.enable();
+    count_in_sleep();
     dog.feed();
 }
 
@@ -69,6 +90,9 @@ pub fn start() {
 pub fn feed() {
     if !RUNS.load(Ordering::Relaxed) {
         return start();
+    }
+    if crate::nap::is_overdue() {
+        return crate::last::keep_reason("a trial of sleeping had no end");
     }
     let beats = secs().saturating_sub(BEAT.load(Ordering::Relaxed)) < CORE_0_SECS;
     let busy = BUSY.load(Ordering::Relaxed);

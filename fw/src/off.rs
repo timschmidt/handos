@@ -115,6 +115,8 @@ pub async fn now(key: &mut Input<'static>, wake: Wake) -> ! {
             restart::now();
         }
         hold_pins();
+        #[cfg(feature = "doze")]
+        crate::doze::over();
         live::carry();
         let mut how = RtcSleepConfig::deep();
         // The clock and the traces of the last start lie there.

@@ -191,6 +191,8 @@ async fn start(spawner: Spawner, p: Parts) {
     }
     println!("hand_boot dice");
     READY.signal(guarded);
+    #[cfg(feature = "doze-trial")]
+    spawner.spawn(memory::far(memory::far_away(crate::nap::watch_charger(i2c))).unwrap());
     // The code to unlock comes in here, key by key.
     spawner.spawn(memory::wiper("hardware", &memory::LOCKED[1]).unwrap());
 

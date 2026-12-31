@@ -145,9 +145,32 @@ pub fn is_resting() -> bool {
 }
 static RESTS: AtomicBool = AtomicBool::new(false);
 
+/// The panel can drive its pixels.
+#[cfg(feature = "doze")]
+pub fn has_supply() -> bool {
+    !RESTS.load(Ordering::Relaxed)
+}
+
 pub fn take_stats() -> Stats {
     STATS.lock(|s| s.take())
 }
+
+/// Refreshes, missed ones and faults since the start, whoever has taken the
+/// others: for a trial of sleeping.
+#[cfg(feature = "doze-trial")]
+pub fn counts() -> [u32; 3] {
+    ALL.each_ref().map(|n| n.load(Ordering::Relaxed))
+}
+#[cfg(feature = "doze-trial")]
+use core::sync::atomic::AtomicU32;
+#[cfg(feature = "doze-trial")]
+static ALL: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+#[cfg(feature = "doze-trial")]
+fn count(which: usize, n: u32) {
+    ALL[which].fetch_add(n, Ordering::Relaxed);
+}
+#[cfg(not(feature = "doze-trial"))]
+fn count(_: usize, _: u32) {}
 
 /// Needs the PSRAM, and comes before everything else here.
 pub fn start() {
@@ -261,6 +284,7 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
                 STATS.lock(|s| {
                     let s = &mut *s.borrow_mut();
                     s.refreshes += 1;
+                    count(0, 1);
                     if u.kind != Kind::Drive {
                         s.long += 1;
                         s.undone += u32::from(u.kind == Kind::Undo);
@@ -269,7 +293,9 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
                         // A refresh may start a little late, but not half a slot.
                         // After four empty slots it is another movement.
                         let slots = ((now - last).as_micros() + SLOT_US / 2) / SLOT_US;
-                        s.missed += if slots <= 4 { slots.saturating_sub(1) as u32 } else { 0 };
+                        let missed = if slots <= 4 { slots.saturating_sub(1) as u32 } else { 0 };
+                        s.missed += missed;
+                        count(1, missed);
                     }
                     s.cpu_max_us = s.cpu_max_us.max(u.cpu_us);
                     s.cpu_sum_us += u.cpu_us;
@@ -372,6 +398,7 @@ fn differing(a: &Frame, b: &Frame) -> u32 {
 
 fn failed(e: impl core::fmt::Debug) {
     STATS.lock(|s| s.borrow_mut().errors += 1);
+    count(2, 1);
     println!("hand_display error {e:?}");
 }
 
