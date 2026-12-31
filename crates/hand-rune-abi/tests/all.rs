@@ -361,6 +361,211 @@ fn the_link_between_threads() {
     });
 }
 
+/// The words of a ring from the counter `at` on, as they lie there.
+fn raw(words: &[AtomicU32], at: u32, n: usize) -> Vec<u32> {
+    (0..n as u32).map(|i| words[16 + (at.wrapping_add(i) & 63) as usize].load(Ordering::Relaxed)).collect()
+}
+
+/// A message that is written into the ring is, word for word, the one that
+/// [`Link::send`] makes of a buffer, wherever in the ring it begins. So the
+/// other side cannot tell them apart, whatever its version.
+#[test]
+fn a_composed_message_is_the_same() {
+    let (one, two) = (block(64), block(64));
+    let (mut hand, other) = (Link::create(&one).unwrap(), Link::create(&two).unwrap());
+    let (rune, twin) = (Link::join(&one).unwrap(), Link::join(&two).unwrap());
+    for w in [&one, &two] {
+        // Just before the counters go round.
+        w[4].store(u32::MAX - 1000, Ordering::Relaxed);
+        w[5].store(u32::MAX - 1000, Ordering::Relaxed);
+    }
+    let mut c = Chance(5);
+    let (mut buf, mut buf2) = ([0; 256], [0; 256]);
+    // Sent, full, too long, exactly full, round the end of the ring.
+    let mut seen = [0; 5];
+    for _ in 0..200_000 {
+        if c.below(3) == 0 {
+            let got = rune.receive(&mut buf).unwrap();
+            assert_eq!(got, twin.receive(&mut buf2).unwrap());
+            assert!(got.is_none_or(|(_, n)| buf[..n] == buf2[..n]));
+            continue;
+        }
+        let kind = c.next() as u16;
+        let written = one[4].load(Ordering::Relaxed);
+        let left = 64 - written.wrapping_sub(one[5].load(Ordering::Relaxed)) as usize;
+        let mut m: Vec<u8> = vec![];
+        let mut message = hand.compose(248);
+        let w = &mut message.writer;
+        let len = if c.below(4) == 0 { left.saturating_sub(2) * 4 } else { c.below(300) };
+        while m.len() < len {
+            let piece: Vec<u8> = (0..(1 + c.below(9)).min(len - m.len())).map(|_| c.next() as u8).collect();
+            w.raw(&piece);
+            m.extend(&piece);
+            // Sometimes there is more, which is taken back.
+            if c.below(8) == 0 && !w.is_full() {
+                let at = w.at();
+                w.raw(&vec![0xee; c.below(200)]);
+                w.back_to(at);
+            }
+            if c.below(8) == 0 && m.len() >= 2 && !w.is_full() {
+                let (at, v) = (c.below(m.len() - 1), c.next() as u16);
+                w.set_u16(at, v);
+                m[at..at + 2].copy_from_slice(&v.to_le_bytes());
+            }
+            // Nothing can be seen of it.
+            assert_eq!(one[4].load(Ordering::Relaxed), written);
+        }
+        let sent = message.send(kind);
+        let need = 2 + m.len().div_ceil(4);
+        if m.len() > 248 {
+            assert_eq!(sent, Err(LinkError::TooLong));
+            seen[2] += 1;
+            continue;
+        }
+        assert_eq!(sent, other.send(kind, &[&m]));
+        assert_eq!(one[4].load(Ordering::Relaxed), two[4].load(Ordering::Relaxed));
+        if sent.is_ok() {
+            assert_eq!(raw(&one, written, need), raw(&two, written, need));
+            seen[0] += 1;
+            seen[3] += usize::from(need == left);
+            seen[4] += usize::from(written as usize % 64 + need > 64);
+        } else {
+            assert_eq!((sent, need > left), (Err(LinkError::Full), true));
+            seen[1] += 1;
+        }
+    }
+    assert!(seen.iter().all(|n| *n > 1000), "{seen:?}");
+}
+
+#[test]
+fn a_message_as_large_as_the_room() {
+    let words = block(64);
+    let (mut hand, rune) = (Link::create(&words).unwrap(), Link::join(&words).unwrap());
+    let mut buf = [0; 256];
+    hand.send(1, &[&[1; 40]]).unwrap();
+    // 64 words, 12 are taken, and two are for the kind and the length.
+    for (len, good) in [(201, false), (200, true)] {
+        let mut m = hand.compose(256);
+        m.writer.raw(&vec![7; len]);
+        assert!(!m.writer.is_full());
+        assert_eq!(m.send(2), if good { Ok(()) } else { Err(LinkError::Full) });
+    }
+    assert_eq!(rune.receive(&mut buf), Ok(Some((1, 40))));
+    assert_eq!(rune.receive(&mut buf), Ok(Some((2, 200))));
+    assert_eq!((rune.receive(&mut buf), &buf[..200]), (Ok(None), &[7; 200][..]));
+    // The other side reads on while the message is written.
+    hand.send(1, &[&[1; 40]]).unwrap();
+    let mut m = hand.compose(256);
+    m.writer.raw(&[7; 100]);
+    assert_eq!(rune.receive(&mut buf), Ok(Some((1, 40))));
+    m.writer.raw(&[8; 148]);
+    assert_eq!(m.send(3), Ok(()));
+    assert_eq!(rune.receive(&mut buf), Ok(Some((3, 248))));
+    assert_eq!((&buf[..100], &buf[100..248]), (&[7; 100][..], &[8; 148][..]));
+    // Larger than the ring, whatever is free.
+    let mut m = hand.compose(1000);
+    m.writer.raw(&[7; 249]);
+    assert_eq!(m.send(3), Err(LinkError::TooLong));
+}
+
+/// What is not sent leaves nothing, neither for the other side nor in the ring.
+#[test]
+fn what_is_not_sent_is_wiped() {
+    let words = block(64);
+    let (mut hand, rune) = (Link::create(&words).unwrap(), Link::join(&words).unwrap());
+    words[16..80].iter().for_each(|w| w.store(0, Ordering::Relaxed));
+    let is_clean = || words[16..80].iter().all(|w| w.load(Ordering::Relaxed) == 0);
+    hand.compose(256).writer.raw(b"a private note");
+    assert!(!rune.has_news() && is_clean());
+    // Not even the part that fitted.
+    let mut m = hand.compose(4000);
+    m.writer.raw(&[9; 200]).raw(&[9; 200]);
+    assert_eq!(m.send(1), Err(LinkError::TooLong));
+    assert!(!rune.has_news() && is_clean());
+    // Taken back, and something shorter is sent in its place.
+    let mut m = hand.compose(100);
+    m.writer.u8(1).raw(&[9; 90]).raw(&[9; 90]);
+    assert!(m.writer.is_full());
+    m.writer.back_to(1);
+    m.writer.u8(2);
+    m.send(5).unwrap();
+    let mut buf = [0; 8];
+    assert_eq!((rune.receive(&mut buf), &buf[..2]), (Ok(Some((5, 2))), &[1, 2][..]));
+    assert_eq!(raw(&words, 0, 64), [&[5, 2, 0x201][..], &[0; 61]].concat());
+}
+
+/// The other side ends while a message is written, or its counters are
+/// nonsense: the message is refused or stays unread, and a new link in the same
+/// words begins with nothing.
+#[test]
+fn the_other_side_ends_meanwhile() {
+    let words = block(64);
+    let mut buf = [0; 256];
+    let mut hand = Link::create(&words).unwrap();
+    let mut m = hand.compose(248);
+    m.writer.raw(&[3; 50]);
+    // Nobody reads any more.
+    m.writer.raw(&[3; 50]);
+    m.send(1).unwrap();
+    let mut m = hand.compose(248);
+    m.writer.raw(&[4; 200]);
+    assert_eq!(m.send(1), Err(LinkError::Full));
+    // Between the start of a message and its end it writes rubbish.
+    let before = raw(&words, 0, 27);
+    for bad in [1, 5000, u32::MAX - 64] {
+        let mut m = hand.compose(248);
+        m.writer.raw(&[5; 60]);
+        words[5].store(words[4].load(Ordering::Relaxed).wrapping_add(bad), Ordering::Relaxed);
+        m.writer.raw(&[5; 180]);
+        assert!(m.send(1).is_err(), "{bad}");
+        assert_eq!(hand.compose(248).send(1), Err(LinkError::Broken), "{bad}");
+        words[5].store(0, Ordering::Relaxed);
+    }
+    // What was sent before is as it was.
+    assert_eq!(raw(&words, 0, 27), before);
+    let mut hand = Link::create(&words).unwrap();
+    let rune = Link::join(&words).unwrap();
+    assert_eq!(rune.receive(&mut buf), Ok(None));
+    let mut m = hand.compose(248);
+    m.writer.raw(&[6; 248]);
+    m.send(9).unwrap();
+    assert_eq!((rune.receive(&mut buf), &buf[..248]), (Ok(Some((9, 248))), &[6; 248][..]));
+}
+
+#[test]
+fn composing_between_threads() {
+    let words = block(64);
+    let mut hand = Link::create(&words).unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let rune = Link::join(&words).unwrap();
+            let mut buf = [0; 256];
+            let mut n = 0u32;
+            while n < 50_000 {
+                let Some((kind, len)) = rune.receive(&mut buf).unwrap() else {
+                    std::thread::yield_now();
+                    continue;
+                };
+                assert_eq!((kind, len), (n as u16, n as usize % 249));
+                assert!(buf[..len].iter().enumerate().all(|(i, b)| *b == (n as usize + i) as u8));
+                n += 1;
+            }
+        });
+        let mut n = 0u32;
+        while n < 50_000 {
+            let mut m = hand.compose(248);
+            for i in 0..n as usize % 249 {
+                m.writer.u8((n as usize + i) as u8);
+            }
+            match m.send(n as u16) {
+                Ok(()) => n += 1,
+                Err(LinkError::Full) => std::thread::yield_now(),
+                Err(e) => panic!("{e:?}"),
+            }
+        }
+    });
+}
+
 #[test]
 fn a_broken_partner_does_no_harm() {
     let words = block(64);

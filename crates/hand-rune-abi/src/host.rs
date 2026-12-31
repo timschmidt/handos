@@ -316,12 +316,12 @@ pub enum Phase {
 const PATIENCE: u64 = 3000;
 const QUESTIONS: usize = 4;
 
-/// One app in front. The buffers are [`MESSAGE_MAX`] long.
+/// One app in front. The buffers are [`MESSAGE_MAX`] long. What it sends is
+/// written straight into the ring, see [`Link::compose`].
 #[derive(Debug)]
 pub struct Session<'b> {
     link: Link<'b>,
     inbox: &'b mut [u8],
-    outbox: &'b mut [u8],
     page: &'b mut [u8],
     page_len: usize,
     /// Counts pages, to see when there is a new one.
@@ -346,11 +346,10 @@ pub struct Session<'b> {
 
 impl<'b> Session<'b> {
     #[must_use]
-    pub fn new(link: Link<'b>, inbox: &'b mut [u8], outbox: &'b mut [u8], page: &'b mut [u8]) -> Self {
+    pub fn new(link: Link<'b>, inbox: &'b mut [u8], page: &'b mut [u8]) -> Self {
         Self {
             link,
             inbox,
-            outbox,
             page,
             page_len: 0,
             pages: 0,
@@ -388,12 +387,14 @@ impl<'b> Session<'b> {
             return Err(LinkError::Full);
         }
         let number = self.run.wrapping_add(1).max(1);
-        let mut w = Writer::new(self.outbox);
-        Run { run: number, ..*run }.write(&mut w);
-        let message = w.done().ok_or(LinkError::TooLong)?;
+        let mut message = self.link.compose(MESSAGE_MAX);
+        Run { run: number, ..*run }.write(&mut message.writer);
+        if message.writer.is_full() {
+            return Err(LinkError::TooLong);
+        }
         // First everything is locked, then the program is handed over.
         s.begins(origin);
-        if let Err(e) = self.link.send(to_rune::RUN, &[message]) {
+        if let Err(e) = message.send(to_rune::RUN) {
             s.ended(origin);
             return Err(e);
         }
@@ -499,9 +500,9 @@ impl<'b> Session<'b> {
         }
         let shape = self.page()?.0.head.shape;
         let number = self.event.wrapping_add(1);
-        let mut w = Writer::new(self.outbox);
-        Event { run: self.run, shape, number, act }.write(&mut w);
-        self.link.send(to_rune::EVENT, &[w.done()?]).ok()?;
+        let mut message = self.link.compose(MESSAGE_MAX);
+        Event { run: self.run, shape, number, act }.write(&mut message.writer);
+        message.send(to_rune::EVENT).ok()?;
         self.event = number;
         Some(number)
     }
@@ -564,15 +565,16 @@ impl<'b> Session<'b> {
         if number == 0 {
             return true;
         }
-        let mut w = Writer::new(self.outbox);
+        let mut message = self.link.compose(MESSAGE_MAX);
+        let w = &mut message.writer;
         w.u32(self.run).u32(number);
         let start = w.at();
-        f(&mut w);
+        f(w);
         if w.is_full() {
             w.back_to(start);
             w.refusal("The answer is too long for the device");
         }
-        w.done().is_none_or(|b| self.link.send(to_rune::REPLY, &[b]).is_ok())
+        w.is_full() || message.send(to_rune::REPLY).is_ok()
     }
 
     fn tell(&self, kind: u16, pieces: &[&[u8]]) {
@@ -1238,9 +1240,9 @@ mod tests {
     #[test]
     fn a_refused_address_is_not_asked_about() {
         let words: Vec<AtomicU32> = (0..crate::link::words(4096)).map(|_| AtomicU32::new(0)).collect();
-        let mut b = [std::vec![0; BUFFER], std::vec![0; BUFFER], std::vec![0; BUFFER], std::vec![0; BUFFER]];
-        let [inbox, outbox, page, rune_buf] = &mut b;
-        let mut s = Session::new(Link::create(&words).unwrap(), inbox, outbox, page);
+        let mut b = [std::vec![0; BUFFER], std::vec![0; BUFFER], std::vec![0; BUFFER]];
+        let [inbox, page, rune_buf] = &mut b;
+        let mut s = Session::new(Link::create(&words).unwrap(), inbox, page);
         let rune = Link::join(&words).unwrap();
         let mut yes = Yes::default();
         let uses = Permissions::default().with(Permission::Http);
@@ -1285,5 +1287,52 @@ mod tests {
         let asked = yes.looked_up.borrow();
         assert!(asked.len() == 3 && asked.iter().all(|a| *a == (Permission::Http, "example.org".into())), "{asked:?}");
         assert_eq!(yes.begun, [good, good]);
+    }
+
+    /// An answer waits while Rune has not read enough, and then goes as a whole;
+    /// one that could never go becomes a refusal, also while there is no room.
+    #[test]
+    fn answers_wait_for_room() {
+        let words: Vec<AtomicU32> =
+            (0..crate::link::words(crate::msg::RING_WORDS)).map(|_| AtomicU32::new(0)).collect();
+        let mut b = [std::vec![0; BUFFER], std::vec![0; BUFFER], std::vec![0; BUFFER]];
+        let [inbox, page, rune_buf] = &mut b;
+        let mut s = Session::new(Link::create(&words).unwrap(), inbox, page);
+        let rune = Link::join(&words).unwrap();
+        let run = usual(Purpose::Open);
+        s.start(&run, Permissions::default(), Origin::Own, &mut Yes::default()).unwrap();
+        let text = "0123456789".repeat(4000);
+        let file = Answer::File { name: "a", text: &text };
+        assert!(s.answer(1, file));
+        assert!(!s.answer(2, file));
+        let mut next = || rune.receive(rune_buf).unwrap().map(|(kind, n)| (kind, rune_buf[..n].to_vec()));
+        assert_eq!(next().unwrap().0, to_rune::RUN);
+        let is_file = |m: Option<(u16, Vec<u8>)>, number| {
+            let (kind, b) = m.unwrap();
+            let r = &mut Reader::new(&b);
+            assert_eq!((kind, r.u32(), r.u32(), r.item()), (to_rune::REPLY, Some(1), Some(number), Some(Item::Ok)));
+            assert_eq!((r.item(), r.item()), (Some(Item::Some), Some(Item::Record(2))));
+            assert_eq!(
+                (r.text(), r.string(), r.text(), r.string()),
+                (Some("name"), Some("a"), Some("text"), Some(&*text))
+            );
+        };
+        is_file(next(), 1);
+        // Nothing came of the second. Now it goes, round the end of the ring.
+        assert!(next().is_none());
+        assert!(s.answer(2, file));
+        let long = "x".repeat(BUFFER);
+        assert!(s.answer(3, Answer::File { name: "a", text: &long }));
+        is_file(next(), 2);
+        let (_, b) = next().unwrap();
+        let r = &mut Reader::new(&b);
+        assert_eq!((r.u32(), r.u32(), r.item()), (Some(1), Some(3), Some(Item::Err)));
+        assert!(b.len() < 100 && next().is_none());
+
+        // A program that is too large is not even announced.
+        let mut s = Session::new(Link::create(&words).unwrap(), &mut [], &mut []);
+        let run = Run { source: &long, ..run };
+        assert_eq!(s.start(&run, Permissions::default(), Origin::Own, &mut Yes::default()), Err(LinkError::TooLong));
+        assert_eq!((s.phase(), s.origin(), rune.has_news()), (Phase::Idle, None, false));
     }
 }

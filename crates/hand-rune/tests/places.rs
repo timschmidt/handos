@@ -46,9 +46,9 @@ impl Port for Counted<'_> {
 /// Runs a script that may take so many instructions.
 fn after(source: &str, instructions: u32) -> Vec<Report> {
     let words: Vec<_> = (0..words(RING_WORDS)).map(|_| AtomicU32::new(0)).collect();
-    let mut b = vec![vec![0; BUFFER]; 3];
-    let [b0, b1, b2] = &mut b[..] else { unreachable!() };
-    let mut session = Session::new(Link::create(&words).unwrap(), b0, b1, b2);
+    let mut b = vec![vec![0; BUFFER]; 2];
+    let [b0, b1] = &mut b[..] else { unreachable!() };
+    let mut session = Session::new(Link::create(&words).unwrap(), b0, b1);
     let mut hand = Hand::trusting();
     let stop_after = instructions * TICK as u32;
     let run = Run { source, slow_after: u32::MAX, stop_after, ..usual(Purpose::Open) };

@@ -27,7 +27,7 @@ const PRINTED: usize = 128;
 const TALKS: usize = 6;
 const NO_RUNE: &str = "Rune itself does not answer any more";
 
-/// Some 480 KB.
+/// Some 390 KB.
 pub struct Memory {
     text: [u8; SOURCE_MAX],
     ran: [u8; SOURCE_MAX],
@@ -37,7 +37,7 @@ pub struct Memory {
     entries: [Entry<'static>; ENTRIES],
     words: [u8; WORDS],
     ring: [AtomicU32; RING],
-    buffers: [[u8; BUFFER]; 3],
+    buffers: [[u8; BUFFER]; 2],
 }
 
 impl Memory {
@@ -53,7 +53,7 @@ impl Memory {
             entries: [NO_ENTRY; ENTRIES],
             words: [0; WORDS],
             ring: [const { AtomicU32::new(0) }; RING],
-            buffers: [[0; BUFFER]; 3],
+            buffers: [[0; BUFFER]; 2],
         }
     }
 }
@@ -275,8 +275,8 @@ impl Bench {
         let editor = hand_edit::Memory { text: &mut m.text, lines: &mut m.lines, undo: &mut m.undo, log: &mut m.log };
         let shop = Workshop::new(Room { editor, entries: &mut m.entries, words: &mut m.words }, book)?;
         let ring: &'static [AtomicU32] = &m.ring;
-        let [inbox, outbox, page] = &mut m.buffers;
-        let session = Session::new(Link::create(ring)?, inbox, outbox, page);
+        let [inbox, page] = &mut m.buffers;
+        let session = Session::new(Link::create(ring)?, inbox, page);
         let (view, report) = (AppView::default(), Report::default());
         Some((
             Self { shop, session, view, report, ring, broken: false, quiet: false, ran: &mut m.ran, ran_len: 0, id: 0 },

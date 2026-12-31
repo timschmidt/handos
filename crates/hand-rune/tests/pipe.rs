@@ -111,9 +111,9 @@ fn usual_run() -> Run<'static> {
 #[test]
 fn another_process() {
     let block = block();
-    let mut b = vec![vec![0; BUFFER]; 3];
-    let [b0, b1, b2] = &mut b[..] else { unreachable!() };
-    let mut s = Session::new(Link::create(&block).unwrap(), b0, b1, b2);
+    let mut b = vec![vec![0; BUFFER]; 2];
+    let [b0, b1] = &mut b[..] else { unreachable!() };
+    let mut s = Session::new(Link::create(&block).unwrap(), b0, b1);
     let (mut rune, mut hand) = (Rune::new(&block), Hand::default());
     s.start(&usual_run(), Hand::all(), Origin::Own, &mut hand).unwrap();
     rune.until(&mut s, &mut hand, |s| text(s) == "Year 2027: 0");
@@ -138,9 +138,9 @@ fn another_process() {
 #[test]
 fn a_new_rune() {
     let block = block();
-    let mut b = vec![vec![0; BUFFER]; 3];
-    let [b0, b1, b2] = &mut b[..] else { unreachable!() };
-    let mut s = Session::new(Link::create(&block).unwrap(), b0, b1, b2);
+    let mut b = vec![vec![0; BUFFER]; 2];
+    let [b0, b1] = &mut b[..] else { unreachable!() };
+    let mut s = Session::new(Link::create(&block).unwrap(), b0, b1);
     let (mut rune, mut hand) = (Rune::new(&block), Hand::default());
     s.start(&usual_run(), Hand::all(), Origin::Foreign, &mut hand).unwrap();
     rune.until(&mut s, &mut hand, |s| text(s) == "Year 2027: 0");

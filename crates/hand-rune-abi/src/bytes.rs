@@ -5,10 +5,19 @@
 //! end has to be checked; the reader gives `None` for anything that does not
 //! fit, and never panics.
 
-/// Puts fields into a buffer.
+use crate::link::Free;
+
+/// Where the bytes go.
+#[derive(Debug)]
+enum Target<'a> {
+    Buffer(&'a mut [u8]),
+    Ring(Free<'a>),
+}
+
+/// Puts fields into a buffer, or into a ring: [`Link::compose`](crate::link::Link::compose).
 #[derive(Debug)]
 pub struct Writer<'a> {
-    buf: &'a mut [u8],
+    to: Target<'a>,
     len: usize,
     full: bool,
 }
@@ -23,19 +32,46 @@ macro_rules! numbers {
 
 impl<'a> Writer<'a> {
     pub fn new(buf: &'a mut [u8]) -> Self {
-        Self { buf, len: 0, full: false }
+        Self { to: Target::Buffer(buf), len: 0, full: false }
+    }
+
+    pub(crate) fn in_ring(free: Free<'a>) -> Self {
+        Self { to: Target::Ring(free), len: 0, full: false }
+    }
+
+    pub(crate) fn ring(&mut self) -> Option<&mut Free<'a>> {
+        if let Target::Ring(free) = &mut self.to { Some(free) } else { None }
+    }
+
+    /// Bytes that it has room for in all.
+    fn most(&self) -> usize {
+        match &self.to {
+            Target::Buffer(buf) => buf.len(),
+            Target::Ring(free) => free.most(),
+        }
+    }
+
+    /// Writes where there is room, as was looked at before.
+    fn put(&mut self, at: usize, b: &[u8]) {
+        match &mut self.to {
+            Target::Buffer(buf) => {
+                if let Some(to) = buf.get_mut(at..at + b.len()) {
+                    to.copy_from_slice(b);
+                }
+            }
+            Target::Ring(free) => free.put(at, b),
+        }
     }
 
     numbers!(u8: u8, u16: u16, u32: u32, u64: u64, i16: i16, i32: i32, i64: i64, f64: f64);
 
     /// Bytes as they are, without a length.
     pub fn raw(&mut self, b: &[u8]) -> &mut Self {
-        match self.buf.get_mut(self.len..self.len + b.len()) {
-            Some(room) if !self.full => {
-                room.copy_from_slice(b);
-                self.len += b.len();
-            }
-            _ => self.full = true,
+        if self.full || b.len() > self.room() {
+            self.full = true;
+        } else {
+            self.put(self.len, b);
+            self.len += b.len();
         }
         self
     }
@@ -77,15 +113,13 @@ impl<'a> Writer<'a> {
     /// Undoes [`Writer::back_to`], after a field of the same size was written
     /// in the middle.
     pub fn forward_to(&mut self, at: usize) {
-        self.len = at.clamp(self.len, self.buf.len());
+        self.len = at.clamp(self.len, self.most());
     }
 
     /// Changes a number written before with [`Writer::u16`].
     pub fn set_u16(&mut self, at: usize, v: u16) {
-        if let Some(b) = self.buf.get_mut(at..at + 2)
-            && at + 2 <= self.len
-        {
-            b.copy_from_slice(&v.to_le_bytes());
+        if at + 2 <= self.len {
+            self.put(at, &v.to_le_bytes());
         }
     }
 
@@ -109,13 +143,16 @@ impl<'a> Writer<'a> {
     /// Bytes left.
     #[must_use]
     pub fn room(&self) -> usize {
-        self.buf.len() - self.len
+        self.most() - self.len
     }
 
-    /// What was written, unless it did not fit.
+    /// What was written, unless it did not fit. A ring gives nothing back.
     #[must_use]
     pub fn done(&self) -> Option<&[u8]> {
-        if self.full { None } else { self.buf.get(..self.len) }
+        match &self.to {
+            Target::Buffer(buf) if !self.full => buf.get(..self.len),
+            _ => None,
+        }
     }
 }
 

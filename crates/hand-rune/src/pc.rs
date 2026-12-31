@@ -167,8 +167,8 @@ pub fn run<T>(setup: Setup, hand: Hand, f: impl FnOnce(&mut Stage<'_>) -> T) -> 
 pub fn run_with_stack<T>(setup: Setup, hand: Hand, stack: usize, f: impl FnOnce(&mut Stage<'_>) -> T) -> T {
     let wire = Wire::new(NOW, false);
     let link = Link::create(&wire.words).expect("the block is large enough");
-    let mut buffers = [vec![0; BUFFER], vec![0; BUFFER], vec![0; BUFFER]];
-    let [a, b, c] = &mut buffers;
+    let mut buffers = [vec![0; BUFFER], vec![0; BUFFER]];
+    let [a, b] = &mut buffers;
     /// Ends the thread also when `f` fails.
     struct End<'a>(&'a Wire);
     impl Drop for End<'_> {
@@ -183,7 +183,7 @@ pub fn run_with_stack<T>(setup: Setup, hand: Hand, stack: usize, f: impl FnOnce(
         rune.spawn_scoped(s, || serve(&wire, Setup { stack: stack.min(LIKE_THE_DEVICE), ..setup })).expect("a thread");
         let end = End(&wire);
         let mut stage = Stage {
-            session: Session::new(link, a, b, c),
+            session: Session::new(link, a, b),
             hand,
             view: AppView::new("App"),
             name: "App".into(),

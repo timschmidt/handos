@@ -66,7 +66,7 @@ An array of 32-bit words in PSRAM, only read and written whole, without compare-
 | 10 | Rune | counts up while a program runs |
 | 11 to 15 | | 0 |
 
-The counters run on and go round at 2^32. The writer stores the message first and then its counter with release order; the reader loads the counter with acquire order.
+The counters run on and go round at 2^32. The writer stores the message first and then its counter with release order; the reader loads the counter with acquire order. HandOS puts its messages together in the ring itself (`Link::compose`), in the words that Rune has read: they are no message before the counter says so, and what is not sent in the end is wiped.
 
 A message: one word with its kind in the lower half, one word with its length in bytes, then the bytes, filled up to a whole word. The longest is 62 KB, and the rings have 16 384 words each, so the block is 131 136 bytes.
 

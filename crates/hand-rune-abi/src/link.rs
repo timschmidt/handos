@@ -25,6 +25,7 @@
 //! Then the two rings. A message is a word with its kind in the lower half, a
 //! word with its length in bytes, and the bytes, filled up to a whole word.
 
+use crate::bytes::Writer;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 pub const MAGIC: u32 = u32::from_le_bytes(*b"HRun");
@@ -166,6 +167,20 @@ impl<'a> Link<'a> {
         Ok(())
     }
 
+    /// Begins a message of at most `most` bytes that is written straight into
+    /// the ring, so that no buffer is needed for it. The other side sees
+    /// nothing of it before [`Message::send`], and nothing at all without.
+    /// Meanwhile this link can send nothing else.
+    pub fn compose(&mut self, most: usize) -> Message<'_> {
+        let (count, start, size) = self.ring(true);
+        let words = self.words;
+        let begin = words[count].load(Ordering::Relaxed);
+        let ring = &words[start..start + size as usize];
+        let mut free = Free { ring, read: &words[count + 1], begin, room: 0, lost: false, top: 0, most };
+        free.look();
+        Message { written: &words[count], writer: Writer::in_ring(free) }
+    }
+
     /// Takes the next message into `buf`: its kind and its length.
     ///
     /// # Errors
@@ -244,5 +259,134 @@ impl<'a> Link<'a> {
     #[must_use]
     pub fn pulse(&self) -> u32 {
         self.words[PULSE].load(Ordering::Relaxed)
+    }
+}
+
+/// A message that is being written, see [`Link::compose`].
+#[derive(Debug)]
+pub struct Message<'l> {
+    /// This side's counter.
+    written: &'l AtomicU32,
+    /// It writes into a [`Free`].
+    pub writer: Writer<'l>,
+}
+
+impl Message<'_> {
+    /// Sends what was written.
+    ///
+    /// # Errors
+    ///
+    /// Nothing is sent then, as with [`Link::send`]. [`LinkError::TooLong`]
+    /// also if it did not fit into what [`Link::compose`] was told.
+    pub fn send(mut self, kind: u16) -> Result<(), LinkError> {
+        let len = self.writer.at();
+        let full = self.writer.is_full();
+        let Some(free) = self.writer.ring() else { return Err(LinkError::Unknown) };
+        let size = free.ring.len() as u32;
+        let need = u32::try_from(len.div_ceil(4) + 2).map_err(|_| LinkError::TooLong)?;
+        if full || need > size {
+            return Err(LinkError::TooLong);
+        }
+        // Only one writes into a ring. If there were two, this would be damaged.
+        if free.room > size || self.written.load(Ordering::Relaxed) != free.begin {
+            return Err(LinkError::Broken);
+        }
+        if need > free.room {
+            return Err(LinkError::Full);
+        }
+        // The last word is filled up, and what was taken back is gone.
+        free.wipe(len);
+        free.top = 0;
+        free.word(0).store(kind.into(), Ordering::Relaxed);
+        free.word(1).store(len as u32, Ordering::Relaxed);
+        self.written.store(free.begin.wrapping_add(need), Ordering::Release);
+        Ok(())
+    }
+}
+
+/// The part of a ring that the other side has read, for the bytes of one
+/// message.
+///
+/// What does not fit there is dropped, but counted by the [`Writer`]: so a
+/// message that is too long at any time is told from one that is so only now.
+#[derive(Debug)]
+pub(crate) struct Free<'l> {
+    ring: &'l [AtomicU32],
+    /// The other side's counter.
+    read: &'l AtomicU32,
+    /// This side's counter, where the message begins.
+    begin: u32,
+    /// Free words; more than the ring has if the counters make no sense.
+    room: u32,
+    /// Something was dropped.
+    lost: bool,
+    /// Bytes from here on were not written. Never beyond what there is a place
+    /// for.
+    top: usize,
+    most: usize,
+}
+
+impl Free<'_> {
+    pub(crate) fn most(&self) -> usize {
+        self.most
+    }
+
+    /// How far the other side has read by now.
+    fn look(&mut self) {
+        let used = self.begin.wrapping_sub(self.read.load(Ordering::Acquire));
+        self.room = (self.ring.len() as u32).checked_sub(used).unwrap_or(u32::MAX);
+    }
+
+    /// Bytes that there is a place for, behind kind and length.
+    fn places(&self) -> usize {
+        if self.room > self.ring.len() as u32 { 0 } else { self.room.saturating_sub(2) as usize * 4 }
+    }
+
+    fn word(&self, i: usize) -> &AtomicU32 {
+        &self.ring[self.begin.wrapping_add(i as u32) as usize & (self.ring.len() - 1)]
+    }
+
+    /// Writes `b` as the bytes from `at` on.
+    pub(crate) fn put(&mut self, at: usize, b: &[u8]) {
+        if at + b.len() > self.places() && !self.lost {
+            self.look();
+            self.lost = at + b.len() > self.places();
+        }
+        let b = b.get(..self.places().saturating_sub(at)).unwrap_or(b);
+        if b.is_empty() {
+            return;
+        }
+        let (mut at, mut b) = (at, b);
+        self.top = self.top.max(at + b.len());
+        while !b.is_empty() {
+            let (word, from) = (self.word(2 + at / 4), at % 4);
+            let (now, rest) = b.split_at(b.len().min(4 - from));
+            // Nobody else writes here, so this needs no exchange.
+            let mut bytes = if now.len() == 4 { [0; 4] } else { word.load(Ordering::Relaxed).to_le_bytes() };
+            bytes[from..from + now.len()].copy_from_slice(now);
+            word.store(u32::from_le_bytes(bytes), Ordering::Relaxed);
+            (at, b) = (at + now.len(), rest);
+        }
+    }
+
+    /// Puts zeros from the byte `from` on, over all that was written.
+    fn wipe(&mut self, from: usize) {
+        let end = self.top.max(from).next_multiple_of(4);
+        for at in from..from.next_multiple_of(4) {
+            self.put(at, &[0]);
+        }
+        for i in from.div_ceil(4)..end / 4 {
+            self.word(2 + i).store(0, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for Message<'_> {
+    /// What is not sent does not stay either: there may be private records in
+    /// it.
+    fn drop(&mut self) {
+        if let Some(free) = self.writer.ring() {
+            free.wipe(0);
+        }
     }
 }
