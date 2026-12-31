@@ -203,9 +203,14 @@ impl TaskEdit {
         }
     }
 
-    /// Gives it another day, or none: then nothing can ring either.
+    /// Gives it another day, or none: then nothing can ring or repeat either.
     fn set_due(&self, cx: &mut Cx<'_>, due: Option<Day>) {
-        self.change(cx, |t| (t.due, t.remind) = (due, t.remind.filter(|_| due.is_some())));
+        self.change(cx, |t| {
+            t.due = due;
+            if due.is_none() {
+                (t.remind, t.repeat) = (None, Repeat::Never);
+            }
+        });
         self.is_set(cx);
     }
 
@@ -319,7 +324,9 @@ impl Screen for TaskEdit {
             }
             Message::Chosen(c) if c >= REPEAT => {
                 if let Some(r) = Repeat::ALL.get(usize::from(c - REPEAT)) {
-                    self.change(cx, |t| t.repeat = *r);
+                    // Without a day there is no next one: it would be done for good.
+                    let first = cx.today().filter(|_| *r != Repeat::Never);
+                    self.change(cx, |t| (t.repeat, t.due) = (*r, t.due.or(first)));
                 }
             }
             Message::Chosen(c) if c >= PRIORITY => self.change(cx, |t| t.priority = (c - PRIORITY) as u8),

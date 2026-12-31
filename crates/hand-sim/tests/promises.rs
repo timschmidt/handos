@@ -216,3 +216,18 @@ fn a_position_without_anybody_to_send_it_to() {
     play(&mut s, "tap 86 303; wait 300");
     assert!(s.stage.says("There is no conversation to send it to"));
 }
+
+/// Without a day there was no next one, and the first tick ended it.
+#[test]
+fn a_task_that_repeats_comes_back() {
+    let mut s = boot(&Disk::new());
+    play(&mut s, "open tasks; press sym n; type Water; tap 60 134; wait 300; key down; key enter; wait 300");
+    let id = s.stage.sys.task_row(0).unwrap().id;
+    let of = |s: &Sim<Unit>| s.stage.sys.task(id).map(|t| (t.due, t.repeat, t.done)).unwrap();
+    assert_eq!(of(&s), (Some(TODAY), Repeat::Daily, false));
+    play(&mut s, "tap 30 303; wait 300; press space; wait 500");
+    assert_eq!(of(&s), (Some(TODAY + 1), Repeat::Daily, false));
+    // Due, "No day".
+    play(&mut s, "key enter; wait 500; tap 60 78; wait 300; tap 120 195; wait 300");
+    assert_eq!(of(&s), (None, Repeat::Never, false));
+}
