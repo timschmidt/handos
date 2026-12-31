@@ -93,13 +93,13 @@ HandOS never says that an app is safe. An app from somebody else has what you al
 
 1. Read it. The text is always there. Or run it only if it comes from somebody to whom you would lend the unlocked device.
 2. Refuse what it does not need, above all the network together with anything personal.
-3. Type your PIN only where the line at the top is **black from edge to edge**, with a hand and "HandOS". An app can draw everything below that line, also a page that looks like the lock, but never the line.
+3. Type your PIN only where the line at the top is black from edge to edge, with a hand and "HandOS". An app can draw everything below that line, also a page that looks like the lock, but never the line.
 
 | At the top | Who speaks |
 |---|---|
 | Black from edge to edge, with a hand | HandOS asks you something |
 | A black name | A page of HandOS; with a diamond, an app of yours |
-| **A white name with a person** | **An app from somebody else** |
+| A white name with a person | An app from somebody else |
 
 ![An app from somebody else asks something](../../design/screens/r17b-app-asks.png)
 

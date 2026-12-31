@@ -4,6 +4,13 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **What is not HandOS says so, and cannot say otherwise.** An app in Rune draws its page below the title line. Hostile ones were written first, as tests with the real Rune (`crates/hand-sim/tests/strangers.rs`), to see what the owner sees. Tried in the simulator only, not on the unit.
+  - Before: a page like that of the PIN differed from the real one by a small person and the app's name in a black tab like those of HandOS. A question of the app looked like one of HandOS, a toast named nobody, a banner looked like a message from a person. "Settings 2", "PIN", "Vault" with a letter of another alphabet and a name written backwards by a direction mark were all taken. An app with a field in focus or with questions without end could be left by the side key only, and stood there again after unlocking.
+  - Now the line at the top has four shapes: black from edge to edge with a hand where HandOS asks (lock, codes, alarms, questions, permissions), a black tab for its pages, one with a diamond for the owner's own apps, a white tab with a person for apps from others. The tests compare the pixels, by day, at night and in large letters. The launcher, banners, alarms and toasts say it too.
+  - Holding `sym` `⌫` or the title leads away from six apps that try to prevent it, one of them in an endless loop.
+  - Names that look like ours are refused when an app arrives, not when the owner chooses them. Where an app came from, and whether it was changed here, stays on its page. "Make it mine" asks. A newer edition from an author who is not proven begins without permissions and wakes by nothing before it was started once, and an alarm that was put off goes with its app.
+  - What was right already: permissions are asked for at the first use, an update that wants more asks again, and a removed app leaves no alarm and no permission.
+  - What an app can still do is in `crates/hand-vault/THREATS.md`: above all it can draw anything below that line, and a name that is only similar passes with its person.
 - **The unit is in a Wi-Fi network for the first time,** joined by its owner on the page for it. Seen since, on the firmware without the Bluetooth controller:
   - The time came from the network by itself. After a new firmware and its restart the unit was back in the network without being asked.
   - **Maps:** the list of `cargo xtask maps serve` came by http, and a map of 1.3 MB was on the card within 21 s.

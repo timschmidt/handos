@@ -296,7 +296,7 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
 ### Rune apps as real apps
 
 - "Add to launcher" asks for name, icon and category. The launcher keeps the last version that ran without an error, so a half-finished edit never breaks an app in use. Icons come from the HandOS set or from a small 1-bit editor.
-- From then on the app is like any other: launcher, categories, Find, app switcher, badges, notifications, alarms that wake it, its page in Settings, backup, removal. The only visible difference is "Edit" in its menu.
+- From then on the app is like any other: launcher, categories, Find, app switcher, badges, notifications, alarms that wake it, its page in Settings, backup, removal. What differs is "Edit" in its menu and a diamond in its title. One from somebody else has a white title with a person, which no app can draw, hide or imitate.
 - An app is a folder with source, icon and permissions. It can be shared as one file by card, USB or mesh.
 - **Done when**, on the device and without a PC: a small list app is written from a template, run, corrected after an error, added to the launcher, found by Find, opened after a restart, and removed. An installed app of 200 lines opens within 1 s, or 150 ms when already compiled. An endless loop and a full memory stop only the app. The interface keeps 30 fps meanwhile.
 
