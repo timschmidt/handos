@@ -305,7 +305,7 @@ async fn main(spawner: Spawner) {
     }
     stamp::start();
     #[cfg(feature = "doze")]
-    spawner.spawn(doze::watch().unwrap());
+    spawner.spawn(memory::far(memory::far_away(doze::watch())).unwrap());
     #[cfg(feature = "lab")]
     spawner.spawn(rune_lab::task().unwrap());
     last::reached(Step::Running);

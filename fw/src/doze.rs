@@ -360,7 +360,6 @@ pub fn others() -> Option<u32> {
     })
 }
 
-#[embassy_executor::task]
 pub async fn watch() {
     ROUNDS.lock(|r| r.set(Some(Rounds::new(ms(), [LATE; 2]))));
     let (mut pace, mut goes) = (Pace::new(), false);
