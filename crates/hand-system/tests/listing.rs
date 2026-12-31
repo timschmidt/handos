@@ -159,3 +159,35 @@ fn whoever_is_looked_at_does_not_wait_for_the_others() {
     rest(&mut sys, &mut v);
     assert_eq!(lists(&sys), [(); 4].map(|()| (0..90).collect::<Vec<_>>()));
 }
+
+/// Regression: a file that came while Files was reading its folder stayed away
+/// from the list until something else changed there. Here it takes the place of
+/// one that has gone, which the reading may have come by already.
+#[test]
+fn a_file_that_comes_while_the_lists_are_read() {
+    const ENDS: [&str; 4] = ["txt", "bmp", "wav", "gpx"];
+    let mut cache = vec![CacheSlot::EMPTY; 16];
+    let mut v = card(100, &mut cache);
+    let mut sys = ready(&mut v);
+    let mut there: Vec<usize> = (0..100).collect();
+    let mut late = Vec::new();
+    for old in 0..60 {
+        let (steps, new) = (4 * old, 100 + old);
+        for (folder, end) in FOLDERS.iter().zip(ENDS) {
+            block_on(v.remove(&format!("{folder}/{old:03}.{end}"))).unwrap();
+        }
+        there.retain(|i| *i != old);
+        read_again(&mut sys);
+        for _ in 0..steps {
+            step(&mut sys, &mut v);
+        }
+        for k in 0..4 {
+            block_on(add(&mut v, k, new));
+        }
+        there.push(new);
+        sys.files_changed();
+        rest(&mut sys, &mut v);
+        late.extend(lists(&sys).iter().zip(FOLDERS).filter(|(l, _)| **l != there).map(|(_, f)| (steps, f)));
+    }
+    assert_eq!(late, []);
+}

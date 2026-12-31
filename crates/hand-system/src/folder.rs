@@ -85,6 +85,8 @@ pub struct Folder<'m> {
     opened: (u32, usize),
     wish: Option<Wish>,
     reading: Option<Reading>,
+    /// The folder has changed since that began, so it is read once more.
+    again: bool,
     entry: DirEntry,
     /// Files of the store inside, which the owner sees but cannot change.
     inside: &'static [(&'static str, u64)],
@@ -115,6 +117,7 @@ impl<'m> Folder<'m> {
             opened: (2, 0),
             wish: None,
             reading: None,
+            again: false,
             entry: DirEntry::new(),
             inside,
             on_card: true,
@@ -131,7 +134,7 @@ impl<'m> Folder<'m> {
     pub fn set_card(&mut self, there: bool) {
         self.state = if there { FolderState::Ready } else { FolderState::NoCard };
         (self.len, self.more, self.path, self.next) = (0, false, Path::new(), Path::new());
-        (self.reading, self.space, self.fault) = (None, None, None);
+        (self.reading, self.space, self.fault, self.again) = (None, None, None, false);
         self.proof = Proof::Rest;
         self.rows.1.set_card(there);
         self.rows.2.set_card(there);
@@ -180,7 +183,7 @@ impl<'m> Folder<'m> {
         if self.has_card() {
             self.space = None;
             self.rows.1.look_again();
-            self.wish(Wish::Read);
+            self.read_again();
         }
     }
 
@@ -217,6 +220,12 @@ impl<'m> Folder<'m> {
             }
         }
         free
+    }
+
+    /// For what has changed on the card, also while the folder is being read.
+    fn read_again(&mut self) {
+        self.again = self.reading.is_some();
+        self.wish(Wish::Read);
     }
 
     /// Whether a name can be given to row `own`, or to something new.
@@ -290,6 +299,9 @@ impl<'m> Folder<'m> {
         } else {
             return Work::Idle;
         };
+        if self.reading.is_none() && core::mem::take(&mut self.again) {
+            self.wish(Wish::Read);
+        }
         match done {
             Ok(true) => Work::Changed,
             Ok(false) => Work::More,
@@ -333,7 +345,7 @@ impl<'m> Folder<'m> {
         {
             self.from = name.into();
         }
-        self.wish(Wish::Read);
+        self.read_again();
     }
 
     /// Moves, renames, or makes a folder.
