@@ -428,6 +428,7 @@ fn page(s: impl std::io::Read + Write, log: &Mutex<Vec<String>>) -> Option<()> {
         let path = first.split(' ').nth(1)?.to_owned();
         log.lock().unwrap().push(format!("{} {path} {body}", first.split(' ').next()?));
         let (status, more, text) = match path.as_str() {
+            "/list" => (200, "", "5000 - planet.pmtiles\n".to_owned()),
             "/tree" => (200, "", r#"{"name":"Ash"}"#.to_owned()),
             "/away" => (302, "Location: https://other.localhost/x\r\n", String::new()),
             "/odd" => (302, "Location: ftp://other.localhost/x\r\n", String::new()),
@@ -443,6 +444,93 @@ fn page(s: impl std::io::Read + Write, log: &Mutex<Vec<String>>) -> Option<()> {
         write!(s.get_mut(), "HTTP/1.1 {status} X\r\n{more}Content-Length: {}\r\n\r\n{text}", text.len()).ok()?;
         s.get_mut().flush().ok()?;
     }
+}
+
+/// OpenSSL as a server with a list of maps at `/list`, its port and the
+/// certificate behind it. It has the key exchange against quantum computers.
+fn openssl(dir: &hand_testkit::Scratch) -> (std::process::Child, u16, Vec<u8>) {
+    use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
+    let mut ca = CertificateParams::new([]).unwrap();
+    ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let root = CertifiedIssuer::self_signed(ca, KeyPair::generate().unwrap()).unwrap();
+    let key = KeyPair::generate().unwrap();
+    let leaf = CertificateParams::new(["web.localhost".to_owned()]).unwrap().signed_by(&key, &root).unwrap();
+    std::fs::write(dir.join("cert"), leaf.pem()).unwrap();
+    std::fs::write(dir.join("key"), key.serialize_pem()).unwrap();
+    let list = "5000 - planet.pmtiles\n";
+    let page = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{list}", list.len());
+    std::fs::write(dir.join("list"), page).unwrap();
+    let mut child = hand_testkit::tool("openssl")
+        .args(["s_server", "-accept", "127.0.0.1:0", "-HTTP", "-cert", "cert", "-key", "key"])
+        .current_dir(dir.join("."))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let port = loop {
+        let mut line = String::new();
+        assert!(out.read_line(&mut line).unwrap() > 0, "openssl does not start");
+        if let Some(to) = line.strip_prefix("ACCEPT ") {
+            break to.trim().rsplit(':').next().unwrap().parse().unwrap();
+        }
+    };
+    std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+    (child, port, root.der().to_vec())
+}
+
+/// Black dots in the line that tells how the list came.
+fn dots(s: &mut Sim<Real>) -> usize {
+    let black =
+        hand_sim::pixels(s.stage.frame()).enumerate().filter(|(i, white)| !white && (84..96).contains(&(i / 240)));
+    black.count()
+}
+
+/// The page of the map server says how its list came.
+#[test]
+#[cfg_attr(not(feature = "tools"), ignore = "needs the program openssl, 3.5 or later")]
+fn the_page_of_the_server_tells_what_protects_it() {
+    let dir = hand_testkit::Scratch::new("openssl");
+    let (mut child, port, root) = openssl(&dir);
+    let (old, old_root) = https(Arc::default());
+    let near = Server::new(vec![("planet.pmtiles", world())]);
+    let mut all = start(Disk::new(), Vec::new()).unwrap();
+    all.1.allow_net(&[&root, &old_root]).unwrap();
+    let mut s = Sim::new(all);
+    s.started();
+    let mut seen = Vec::new();
+    for (address, quantum) in [
+        (format!("https://web.localhost:{port}/list"), Some(true)),
+        (format!("https://web.localhost:{old}/list"), Some(false)),
+        // Not encrypted at all, which only a computer nearby may be.
+        (format!("127.0.0.1:{}", near.port), None),
+    ] {
+        set_server(&mut s, &address);
+        s.stage.open(Id::MapServer, 0);
+        until(&mut s, "list", |s| s.stage.sys.map_source(0).is_some());
+        s.wait(500);
+        assert_eq!(s.stage.sys.map_server().quantum, quantum, "{address}");
+        if let Some(to) = std::env::var_os("HAND_PICTURES") {
+            let to = PathBuf::from(to).join(format!("quantum-{quantum:?}.png"));
+            hand_sim::save_png(s.stage.frame(), 2, &to).unwrap();
+        }
+        seen.push(dots(&mut s));
+    }
+    // Whatever the server says, it said it over such a connection.
+    set_server(&mut s, &format!("https://web.localhost:{old}/nothing"));
+    s.stage.open(Id::MapServer, 0);
+    until(&mut s, "answer", |s| s.stage.sys.map_server().trouble == "Not on the server");
+    assert_eq!(s.stage.sys.map_server().quantum, Some(false));
+    // Without a connection there is nothing to tell.
+    set_server(&mut s, "https://web.localhost:1/list");
+    until(&mut s, "no answer", |s| s.stage.sys.map_server().trouble == "No answer");
+    assert_eq!(s.stage.sys.map_server().quantum, None);
+    _ = child.kill();
+    _ = child.wait();
+    assert!(seen[0] > 100 && seen[1] > 100 && seen[0] != seen[1], "{seen:?}");
+    // The dotted line lies there otherwise.
+    assert!(seen[2] < seen[0].min(seen[1]), "{seen:?}");
 }
 
 /// Runs a program to its end and allows what it asks for. What it printed, and

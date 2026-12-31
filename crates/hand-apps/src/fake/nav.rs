@@ -141,7 +141,7 @@ impl Maps for Fake {
         }
     }
     fn map_server(&self) -> MapServer {
-        MapServer { address: self.nav.server, trouble: "" }
+        MapServer { address: self.nav.server, trouble: "", quantum: None }
     }
     fn set_map_server(&mut self, address: &str) -> Result<(), &'static str> {
         self.nav.server = address.into();

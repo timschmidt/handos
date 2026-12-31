@@ -1013,6 +1013,7 @@ strings! {
     map_server_note: &'static str = "The address of a list of map files on a server of your own. On a computer in this network, “cargo xtask maps serve” offers a folder. HandOS has no server of its own.",
     map_server_osm: &'static str = "tile.openstreetmap.org does not allow offline copies, so it cannot be used here.",
     map_server_files: [&'static str; 2] = ["map file", "map files"],
+    map_server_quantum: [&'static str; 2] = ["Encrypted, not against quantum computers", "Encrypted, also against quantum computers"],
     map_not_there: &'static str = "Not on the map server",
     asking: &'static str = "Asking…",
     no_network: &'static str = "Waits for a network",
