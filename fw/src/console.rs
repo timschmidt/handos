@@ -3,7 +3,7 @@
 use crate::{
     card, hardware, input, last, light, lora, memory, motion, net, panel, parts, port, post, put,
     restart::{self, How},
-    sound, ssh, trial, ui,
+    sound, ssh, trial, tunnel, ui,
 };
 use embassy_time::Timer;
 use uc8253::Frame;
@@ -220,6 +220,7 @@ pub async fn run() {
             #[cfg(feature = "bluetooth")]
             "bluetooth" => crate::bluetooth::report(),
             "ssh" => ssh::report(),
+            "vpn" => tunnel::report(),
             "post" => post::report(),
             "join" => {
                 let all = line.text().split_once(' ').map_or("", |l| l.1.trim_start());

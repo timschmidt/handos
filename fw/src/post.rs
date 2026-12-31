@@ -2,19 +2,18 @@
 //! connections: it reckons as they do, and the two take turns at each packet.
 //! Its socket stays with the network's thread. Nothing is printed here that
 //! says where the owner goes, who they are there or whom they write to.
-use crate::{dice, memory, net, stamp};
+use crate::tunnel::Ways;
+use crate::{dice, memory, stamp};
 use core::cell::Cell;
 use core::future::poll_fn;
 use core::pin::pin;
 use core::sync::atomic::{AtomicU32, Ordering};
-use embassy_net::Stack;
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex as Cs, once_lock::OnceLock, signal::Signal};
 use embassy_time::{Instant, Timer};
 use hand_rns::stamp::{Job, STAMP, Work};
 use hand_system::{
     post::{self, Buffers, Told, Way, Worker},
-    sockets::{self, Sockets},
-    wire,
+    sockets, wire,
 };
 
 /// Between the interface and the connection. 16 KB, in PSRAM.
@@ -51,10 +50,10 @@ pub async fn run() {
 }
 
 /// The part with the socket, for a task of the network's thread.
-pub async fn carry(stack: Stack<'static>) {
+pub async fn carry(ways: Ways) {
     let Some(wire) = WIRE.try_get() else { return };
     let buffers = memory::place(sockets::Buffers::new);
-    wire::carry(wire, &mut Sockets::new(stack, &net::ONLINE, buffers)).await;
+    sockets::serve(wire, ways, buffers, sockets::PATIENCE).await;
 }
 
 pub fn report() {

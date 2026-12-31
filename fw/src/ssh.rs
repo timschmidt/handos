@@ -5,11 +5,11 @@
 //! 10 ms. The socket stays with the network's thread, see
 //! `hand_system::wire`. Nothing is printed here that says where the owner goes
 //! or who they are there.
+use crate::tunnel::Ways;
 use crate::{dice, memory, net, parts, post};
 use core::future::poll_fn;
 use core::pin::pin;
 use core::sync::atomic::{AtomicU32, Ordering};
-use embassy_net::Stack;
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex as Cs, once_lock::OnceLock, signal::Signal};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use esp_hal::system::Cpu;
@@ -17,7 +17,7 @@ use esp_rtos::{embassy::Executor, thread};
 use hand_apps::{services::Link, strings::EN};
 use hand_system::{
     remote::Wish,
-    sockets::{self, Sockets},
+    sockets,
     ssh::{self, Buffers, Dial},
     wire::{self, Far, Half},
 };
@@ -82,10 +82,10 @@ async fn run() {
 }
 
 /// The part with the socket, for a task of the network's thread.
-pub async fn carry(stack: Stack<'static>) {
+pub async fn carry(ways: Ways) {
     let Some(wire) = WIRE.try_get() else { return };
     let buffers = memory::place(sockets::Buffers::new);
-    wire::carry(wire, &mut Sockets::new(stack, &net::ONLINE, buffers)).await;
+    sockets::serve(wire, ways, buffers, sockets::PATIENCE).await;
 }
 
 /// Before the device goes off or starts anew: ends what is open, so that the
