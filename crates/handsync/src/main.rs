@@ -249,6 +249,21 @@ fn run(args: &Args) -> Result<bool, Trouble> {
     };
     let none = || other("No device yet. Open Settings, Computers, Pair on it, and run: handsync pair FOLDER");
     let paired = Pairing::load(&place.pairing_file())?.ok_or_else(none)?;
+    if paired.is_old {
+        if words == ["unpair"] {
+            // The device has lost it by itself.
+            let file = place.pairing_file();
+            handsync::disk::remove(&file).map_err(|e| Trouble::file(&file, &e))?;
+            println!("Unpaired. The folder and the backups stay.");
+            return Ok(true);
+        }
+        return Err(other(format!(
+            "This pairing is from an older version and is not used any more: the new one also holds against a quantum \
+             computer. Pair once more: open Settings, Computers, Pair on the device, and run: handsync pair {}\nNo \
+             entry is lost by that.",
+            paired.folder
+        )));
+    }
     place.folder = paired.folder.clone().into();
     let names = files.as_ref().map(put::Ready::count).or(wanted.as_ref().map(Vec::len)).unwrap_or(0);
     let port = connect(args.port.as_ref().unwrap_or(&paired.port))?.for_names(names);
@@ -409,6 +424,7 @@ fn pair_with(place: &Place, port: &str, folder: &Path) -> Result<(), Trouble> {
         name: me.name.as_str().into(),
         port: port.into(),
         folder: path.into(),
+        is_old: false,
     };
     new.save(&place.pairing_file())?;
     println!("Paired. Now run: handsync --dry-run, and then: handsync");

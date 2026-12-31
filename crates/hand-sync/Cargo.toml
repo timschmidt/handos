@@ -19,10 +19,11 @@ embedded-io-async = "0.7"
 embedded-storage-async = "0.4.1"
 hkdf = { version = "0.13", default-features = false }
 hmac = { version = "0.13", default-features = false, features = ["zeroize"] }
+ml-kem = { version = "0.3.2", default-features = false, features = ["zeroize"] }
 sha2 = { version = "0.11", default-features = false, features = ["zeroize"] }
 x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize"] }
 zeroize = { version = "1.8", default-features = false }
 
 [dev-dependencies]
 # Another implementation of Noise, to check ours against.
-snow = { version = "0.10.3", default-features = false, features = ["use-chacha20poly1305", "use-curve25519", "use-sha2", "use-getrandom"] }
+snow = { version = "0.10.3", default-features = false, features = ["hfs", "use-chacha20poly1305", "use-curve25519", "use-sha2", "use-getrandom"] }

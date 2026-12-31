@@ -3,11 +3,12 @@
 
 use crate::card::Card;
 use crate::flash::Flash;
-use embassy_futures::join::join;
+use embassy_futures::join::join3;
 use embedded_io_adapters::tokio_1::FromTokio;
 use hand_fs::Volume;
 use hand_system::incoming::Desk;
 use hand_system::put::{Cards, Failed, Memory as Room};
+use hand_system::sealing;
 use hand_system::sync::{Memory, Session, Shared};
 use std::cell::{Cell, RefCell};
 use std::io;
@@ -69,6 +70,8 @@ impl Dock {
         let new = patience.clone();
         let desk: &'static Desk = Box::leak(Box::new(Desk::new()));
         session.files = Some(desk);
+        let sealer: &'static sealing::Desk = Box::leak(Box::new(sealing::Desk::new()));
+        session.sealer = Some(sealer);
         let sessions = async move {
             let mut memory = Box::new(Memory::NEW);
             // Whoever comes meanwhile waits for the end of this one.
@@ -83,7 +86,8 @@ impl Dock {
         };
         let task = Box::pin(async move {
             let mut room = Box::new(Room::new());
-            join(sessions, desk.keep(|| Lent(to.clone(), None), &mut room, || tells.set(true))).await;
+            let files = desk.keep(|| Lent(to.clone(), None), &mut room, || tells.set(true));
+            join3(sessions, files, sealer.keep(|| ())).await;
         });
         Ok(Self { at, shared, runtime, slot, desk, arrived, patience, task })
     }

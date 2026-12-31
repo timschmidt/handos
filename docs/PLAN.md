@@ -151,7 +151,7 @@ Budgets, checked by the build and measured on the device:
 ### Flash (16 MB)
 
 - Two firmware slots of 4.75 MB (D-14), so an update can fall back.
-- One Rune image of up to 3 MB less 8 KB, which hold its signature: compiler, bindings and reference. It exists once. If its update breaks, HandOS runs on and only Rune apps wait until it is written again. An update writes it only after the new firmware has passed its trial, so that a firmware that fails comes back to its own Rune image. Firmware and Rune come in one signed file; a release starts only a signed Rune image, and one whose interface version matches.
+- One Rune image of up to 3 MB less 16 KB, which hold its signatures: compiler, bindings and reference. It exists once. If its update breaks, HandOS runs on and only Rune apps wait until it is written again. An update writes it only after the new firmware has passed its trial, so that a firmware that fails comes back to its own Rune image. Firmware and Rune come in one signed file; a release starts only a signed Rune image, and one whose interface version matches.
 - Record store 2.25 MB (D-14), messages 1 MB, settings and crash log 0.19 MB, boot data 0.06 MB. The world overview map moves to the card.
 - Fonts and icons are part of the firmware: measured, they need about 0.1 MB, not the 2 MB first planned.
 - The organiser works completely without an SD card.
@@ -254,8 +254,8 @@ Asked for by the owner on 2026-12-31, after openssh.org/pq.html. Whoever records
 - **PQ.2 Say so.** Where a server offers no such exchange, the terminal warns before the password is typed, as OpenSSH does since 10.1; a host can be exempted by the owner. The host's page names the exchange that was used.
 - **PQ.3 Older servers.** OpenSSH 9.0 to 9.8 has only `sntrup761x25519-sha512`. Add it if a library exists that fits in licence, size and quality; otherwise the warning says that the server is to be updated.
 - **PQ.4 TLS.** `X25519MLKEM768` for maps, updates, feeds and apps, as the first choice, with the older ones for servers without it. Beware of the larger first message, which some old servers do not take.
-- **PQ.5 Updates, before the first release.** The key that signs releases is built into every device and cannot be changed easily later. Sign with Ed25519 and with a post-quantum scheme (ML-DSA or SLH-DSA, whichever fits the boot path), both needed. The owner makes both keys.
-- **PQ.6 Sync.** Sessions are bound to a secret from the pairing, which a recording of the pairing itself would give away one day. We control both sides: add ML-KEM to the pairing.
+- **PQ.5 Updates, before the first release.** Built, not tried on the unit. Each update has two signatures, Ed25519 and SLH-DSA-SHA2-128s, both needed; `crates/hand-update/src/signature.rs` says why this one and not ML-DSA. One file holds both secret keys, and a release can bring a new pair. Open: the owner makes the keys.
+- **PQ.6 Sync.** Built, not tried on the unit. The pairing and each session have ML-KEM-768 beside X25519, so that neither a recording nor a key stolen later opens them. What a recording from before would have given away is at the head of `crates/hand-sync/src/lib.rs`.
 - **PQ.7 SSH host and user keys.** `ssh-mldsa44-ed25519`, which OpenSSH has on since 10.6. After the others: nobody can forge a login in the past.
 - **PQ.8 WireGuard.** The protocol has no such exchange. The preshared key of its `.conf` file is supported from the start and explained, as it is the protection that exists.
 - **Not in our hands:** Reticulum, MeshCore, Meshtastic, Bluetooth and WPA2 have fixed protocols without it. The guide says so where people write messages. What lies on the device and the card is encrypted with 256-bit keys, which are not concerned.

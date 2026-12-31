@@ -3,9 +3,11 @@
 use hand_pim::record::{Kind, Note};
 use hand_pim::store::{self, Class};
 use hand_sync::{
-    Changes, Consent, Done, Error, Host, Item, Job, Memory, Names, Offer, Pairing, Partner, Question, Reason, serve,
+    Changes, Consent, Done, Error, Host, Item, Job, Key, Memory, Names, Offer, PUBLIC, Pairing, Partner, Question,
+    Reason, SEALED, encapsulate, serve,
 };
 use hand_testkit::Scratch;
+use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::fd::OwnedFd;
@@ -157,6 +159,15 @@ fn from_pairing_to_unpairing() {
     assert_eq!(go(&["sync", "--remove-private"], "").0, 1);
 
     let key = std::fs::read(state.join("pairing")).unwrap();
+    // A pairing that an earlier version has written: nothing is asked of the
+    // device, and the owner hears what to do.
+    let old = [&b"handsync pairing 1\n"[..], &key[19..key.len() - 32]].concat();
+    std::fs::write(state.join("pairing"), [&old[..], &Sha256::digest(&old)].concat()).unwrap();
+    let (exit, text) = go(&[], "");
+    assert!(exit == 1 && text.contains("Pair once more: open Settings, Computers, Pair"), "{text}");
+    assert!(text.contains(&format!("run: handsync pair {path}\n")), "{text}");
+    assert_eq!(go(&["unpair"], ""), (0, "Unpaired. The folder and the backups stay.\n".into()));
+    std::fs::write(state.join("pairing"), &key).unwrap();
     let (exit, text) = go(&["unpair"], "");
     assert!(exit == 0 && text.starts_with("The device has forgotten this computer."), "{text}");
     assert!(go(&[], "").1.contains("No device yet"));

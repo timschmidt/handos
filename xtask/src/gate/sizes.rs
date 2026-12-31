@@ -10,8 +10,8 @@ const KEPT: u64 = 200 * 1024;
 /// The same for a build with Bluetooth that is none for a release: the 200 count for that. This one is replaced by
 /// the next trial, so it only has to fit, and to show early when it will not.
 const KEPT_ON_THE_BENCH: u64 = 32 * 1024;
-/// `crates/hand-update` keeps two sectors at the end of the Rune partition for itself.
-const RUNE_KEPT: u64 = 2 * 4096;
+/// `crates/hand-update` keeps four sectors at the end of the Rune partition for itself.
+const RUNE_KEPT: u64 = 4 * 4096;
 
 /// The bytes that an image may have at most.
 pub struct Room {
@@ -133,7 +133,7 @@ fn places_and_shares() {
     let table = "# name, type, subtype, offset, size\notadata, data, ota, 0x9000, 0x2000\n\
         ota_0, app, ota_0, 0x10000, 0x400000\nota_1, app, ota_1, 0x410000, 4M\nrune, 0x40, 0x01, 0x810000, 3072K\n";
     let r = Room::parse(table).unwrap();
-    assert_eq!((r.slot, r.rune), (4_194_304, 3_137_536));
+    assert_eq!((r.slot, r.rune), (4_194_304, 3_129_344));
     assert!(Room::parse("ota_0, app, ota_0, 0x10000, much\n").is_err() && Room::parse("").is_err());
     assert_eq!(line("plain", 3_712_768, r.slot), ("plain 3712768 of 4194304 bytes (88.5 %)".into(), true));
     assert!(line("x", 96, 100).0.contains("WARNING") && line("x", 100, 100).1);

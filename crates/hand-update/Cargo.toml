@@ -7,14 +7,20 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+# Signing, for `cargo xtask sign` and for tests. No firmware has it.
+sign = []
+
 [dependencies]
 ed25519-dalek = { version = "3", default-features = false }
 embedded-storage-async = "0.4.1"
 sha2 = { version = "0.11", default-features = false }
+slh-dsa = { version = "0.2", default-features = false }
 
 [dev-dependencies]
 embassy-futures = "0.1"
 hand-rune-abi = { path = "../hand-rune-abi" }
+# It asks for the feature `sign`.
 hand-testkit = { path = "../hand-testkit" }
 hand-trial = { path = "../hand-trial" }
 proptest = { version = "1.11", default-features = false, features = ["std"] }

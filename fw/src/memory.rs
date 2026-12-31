@@ -508,6 +508,11 @@ pub fn paint<T>(name: &'static str, stack: &mut T) {
     note(Painted { name, start: core::ptr::from_mut(stack) as usize, size: size_of::<T>(), before: 0 });
 }
 
+/// How much of the stack that was painted with this name was used so far.
+pub fn used(name: &str) -> usize {
+    STACKS.lock(|s| s.get().into_iter().flatten().find(|s| s.name == name)).map_or(0, |p| p.used())
+}
+
 /// Paints the rest of the stack that we are on, which is the main stack of
 /// core 0: all internal memory that nothing else was given.
 ///

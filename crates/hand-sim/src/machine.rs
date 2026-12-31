@@ -258,17 +258,18 @@ impl Helpers {
     fn update(&mut self, sys: &mut Real<impl Outside>, errand: updates::Errand) -> Option<Notice> {
         let Chip { flash, device, rune_stays } = self.chip.as_mut()?;
         let none = updates::Failed::Card;
+        let mut room = Box::new(updates::Room::NEW);
         match errand {
             updates::Errand::Waits => {
-                return sys.updates.waits(block_on(updates::waiting(flash, device)), sys.words);
+                return sys.updates.waits(block_on(updates::waiting(flash, device, &mut room)), sys.words);
             }
             updates::Errand::Look => {
-                let look = |c| block_on(updates::look(c, flash, device, &mut DirEntry::new()));
+                let look = |c| block_on(updates::look(c, flash, device, &mut DirEntry::new(), &mut room));
                 sys.updates.found(self.card.as_mut().map_or(Err(none), look), sys.words);
             }
             updates::Errand::Install(path, ask, build) => {
                 let wish = updates::Wish { path: &path, ask, only: Some(build) };
-                let (mut room, mut last) = (Box::new(updates::Room::NEW), None);
+                let mut last = None;
                 let rest = async || (!*rune_stays).then_some(());
                 let put = |c| block_on(updates::install(c, flash, device, wish, &mut room, rest, |s| last = Some(s)));
                 let done = self.card.as_mut().map_or(Err((none, false)), put);

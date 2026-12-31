@@ -1,5 +1,10 @@
-//! `cargo xtask sign`: the key that signs updates, and the update files
+//! `cargo xtask sign`: the keys that sign updates, and the update files
 //! themselves, which hold a firmware, a Rune image or both.
+//!
+//! There are two keys, for two signatures that are both needed: Ed25519, and
+//! SLH-DSA, which a quantum computer does not break (`hand_update`, module
+//! `signature`). They are made together, lie in one file and are used together,
+//! so below they are called "the key".
 //!
 //! What the header says about a part is read from the part, never typed in: the
 //! device decides by it what fits together.
@@ -8,15 +13,22 @@
 //! this command makes and reads it only outside every git work tree. It is not
 //! printed, also not in an error message.
 use anyhow::{Context, bail, ensure};
-use ed25519_dalek::{Signer, SigningKey};
-use hand_update::{BOARD_T_DECK_PRO, Check, HEADER_LEN, Header, Kind, Part, RUNE_KEPT, Stamp, alike, placed};
+use hand_update::{
+    BOARD_T_DECK_PRO, Check, HEADER_LEN, Header, KEY_LEN, Kind, Part, PublicKey, RUNE_KEPT, Secret, Stamp, alike,
+    placed,
+};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-/// First line of a key file; the key follows as 64 hexadecimal digits.
-const KEY_HEAD: &str = "HandOS private signing key, Ed25519. Keep it secret and make a copy.\n";
+/// First line of a key file. The secret bytes follow, and in a third line the
+/// public key: a digit that was damaged makes another key, and nobody would
+/// notice before a device refuses the update.
+const KEY_HEAD: &str = "HandOS private signing keys, Ed25519 and SLH-DSA. Keep this secret and make a copy.\n";
+/// The one line of a file from before there were two keys. No release was ever
+/// signed with such a key.
+const OLD_HEAD: &str = "HandOS private signing key, Ed25519.";
 /// A firmware slot of the partition table.
 const SLOT: usize = 0x4c_0000;
 /// What the partition `rune` has for the image.
@@ -30,7 +42,7 @@ pub fn run(args: &[&str]) -> anyhow::Result<()> {
     match args {
         ["new-key", file] => new_key(Path::new(file)),
         ["public-key", file] => {
-            print_public(&read_key(Path::new(file))?);
+            print_public(&read_key(Path::new(file))?.public());
             Ok(())
         }
         ["update", out, rest @ ..] => {
@@ -57,7 +69,7 @@ pub fn run(args: &[&str]) -> anyhow::Result<()> {
         }
         ["show", file, public] => {
             describe(Path::new(file), &open_file(Path::new(file), public)?.0);
-            println!("whole, and signed with that key");
+            println!("whole, and signed twice with that key");
             Ok(())
         }
         ["rune-place", file, public, out] => rune_place(Path::new(file), public, Path::new(out)),
@@ -95,25 +107,26 @@ fn folder(file: &Path) -> &Path {
 
 fn new_key(file: &Path) -> anyhow::Result<()> {
     outside_git(folder(file))?;
-    let mut seed = [0; 32];
+    let mut seed = [0; Secret::SEED];
     getrandom::fill(&mut seed).map_err(|e| anyhow::anyhow!("no random numbers from the system: {e}"))?;
-    let key = SigningKey::from_bytes(&seed);
+    let public = Secret::from_seed(&seed).public();
     let mut open = OpenOptions::new();
     // Never over an existing file: it could be the only copy of a key.
     open.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
     let mut f = open.open(file).with_context(|| format!("cannot create {}", file.display()))?;
-    f.write_all(format!("{KEY_HEAD}{}\n", hex(&seed)).as_bytes())?;
+    f.write_all(format!("{KEY_HEAD}{}\n{}\n", hex(&seed), hex(&public)).as_bytes())?;
     f.sync_all()?;
-    println!("The private key is in {}.", file.display());
-    println!("Whoever has this file can sign firmware for your devices. Without it, no update can be signed:");
-    println!("keep a copy on another medium.\n");
-    print_public(&key);
+    println!("Both private keys are in {}.", file.display());
+    println!("Whoever has this file can sign firmware for your devices. Without it, no update can be signed.");
+    println!("Keep a copy on another medium, one that you will still find and can read in ten years: two memory");
+    println!("sticks in two places, or the lines printed on paper.\n");
+    print_public(&public);
     Ok(())
 }
 
-fn read_key(file: &Path) -> anyhow::Result<SigningKey> {
+fn read_key(file: &Path) -> anyhow::Result<Secret> {
     let full = file.canonicalize().with_context(|| format!("cannot find {}", file.display()))?;
     outside_git(folder(&full))?;
     let f = File::open(&full).with_context(|| format!("cannot open {}", file.display()))?;
@@ -125,27 +138,32 @@ fn read_key(file: &Path) -> anyhow::Result<SigningKey> {
     let mut text = String::new();
     // Limited, in case it is another file; the contents never go into a message.
     f.take(1024).read_to_string(&mut text).ok().context("not a HandOS key file")?;
-    let digits = text.strip_prefix(KEY_HEAD).context("not a HandOS key file")?.trim_end().as_bytes();
-    Ok(SigningKey::from_bytes(&unhex(digits).context("the key file is damaged")?))
+    if text.starts_with(OLD_HEAD) {
+        bail!("this file has one key, and updates are signed with two now: make a new file with `new-key`");
+    }
+    let mut lines = text.strip_prefix(KEY_HEAD).context("not a HandOS key file")?.lines();
+    let mut next = || lines.next().unwrap_or_default().trim_end().as_bytes();
+    let (secret, public) = (unhex(next()), unhex::<KEY_LEN>(next()));
+    let key = secret.map(|seed| Secret::from_seed(&seed)).filter(|key| Some(key.public()) == public);
+    key.context("the key file is damaged: take your copy")
 }
 
-fn unhex(digits: &[u8]) -> Option<[u8; 32]> {
+fn unhex<const N: usize>(digits: &[u8]) -> Option<[u8; N]> {
     let digit = |c: u8| char::from(c).to_digit(16).map(|d| d as u8);
-    let mut out = [0; 32];
+    let mut out = [0; N];
     for (b, d) in out.iter_mut().zip(digits.chunks(2)) {
         *b = digit(d[0])? << 4 | digit(*d.get(1)?)?;
     }
-    (digits.len() == 64).then_some(out)
+    (digits.len() == 2 * N).then_some(out)
 }
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn print_public(key: &SigningKey) {
-    let public = key.verifying_key().to_bytes();
+fn print_public(public: &PublicKey) {
     println!("The public key goes into the firmware:");
-    println!("{}", hex(&public));
+    println!("{}", hex(public));
 }
 
 /// The bytes of a part, and the interface version that it speaks.
@@ -224,7 +242,7 @@ fn read_rune(file: &Path) -> anyhow::Result<Content> {
 
 fn sign(
     out: &Path,
-    key: &SigningKey,
+    key: &Secret,
     build: u32,
     version: &str,
     firmware: Option<Content>,
@@ -246,18 +264,17 @@ fn sign(
     };
     let header = Header::of(BOARD_T_DECK_PRO, build, version, part(&firmware), part(&rune))
         .context("--version: at most 48 bytes")?;
-    let header = header.signed(key.sign(&header.to_signed_bytes()).to_bytes());
-    let mut file = header.to_bytes().to_vec();
+    let mut file = key.seal(&header.to_signed_bytes()).to_vec();
     for (data, _) in [firmware, rune].into_iter().flatten() {
         file.extend(data);
     }
     // As the device will read it.
-    let public = key.verifying_key().to_bytes();
-    ensure!(open(&file, &public)? == header, "the signature does not verify");
+    let public = key.public();
+    ensure!(open(&file, &public)?.to_signed_bytes() == header.to_signed_bytes(), "the signatures do not verify");
 
     write_whole(out, &file)?;
     describe(out, &header);
-    println!("signed by {}", hex(&public));
+    println!("signed twice, by {}", hex(&public));
     Ok(())
 }
 
@@ -288,7 +305,7 @@ fn describe(file: &Path, h: &Header) {
 }
 
 /// The checks of the device on a whole file.
-fn open(file: &[u8], public: &[u8; 32]) -> anyhow::Result<Header> {
+fn open(file: &[u8], public: &PublicKey) -> anyhow::Result<Header> {
     let failed = |e| anyhow::anyhow!("the device would refuse this file: {e:?}");
     let header = Header::open(file, &[*public], BOARD_T_DECK_PRO).map_err(failed)?;
     let mut check = Check::new(header);
@@ -297,7 +314,7 @@ fn open(file: &[u8], public: &[u8; 32]) -> anyhow::Result<Header> {
 }
 
 fn open_file(file: &Path, public: &str) -> anyhow::Result<(Header, Vec<u8>)> {
-    let public = unhex(public.as_bytes()).context("the public key: 64 hexadecimal digits")?;
+    let public = unhex(public.as_bytes()).context("the public key: 128 hexadecimal digits")?;
     let data = fs::read(file).with_context(|| format!("cannot read {}", file.display()))?;
     Ok((open(&data, &public)?, data))
 }
@@ -307,7 +324,7 @@ fn open_file(file: &Path, public: &str) -> anyhow::Result<(Header, Vec<u8>)> {
 fn rune_place(file: &Path, public: &str, out: &Path) -> anyhow::Result<()> {
     let (header, data) = open_file(file, public)?;
     let image = &data[HEADER_LEN + header.start(Kind::Rune) as usize..];
-    let record = placed(&header, image).context("there is no Rune image in this file")?;
+    let record = placed(&data, &header, image).context("there is no Rune image in this file")?;
     let mut place = image.to_vec();
     place.resize(RUNE, 0xFF);
     place.extend(record);
@@ -396,7 +413,7 @@ mod tests {
         let (f, r) = (image(BUILT), rune(3 << 16, 5000));
         fs::write(&bin, &f).unwrap();
         fs::write(&rim, &r).unwrap();
-        let public = read_key(Path::new(&key)).unwrap().verifying_key().to_bytes();
+        let public = read_key(Path::new(&key)).unwrap().public();
         let part = |data: &[u8], interface| {
             Some(Part { len: data.len() as u32, interface, sha256: Sha256::digest(data).into() })
         };
@@ -415,7 +432,7 @@ mod tests {
             let parts = [if with_f { &f[..] } else { &[] }, if with_r { &r[..] } else { &[] }].concat();
             assert_eq!(file[HEADER_LEN..], parts);
             call(&["show", &hup, &hex(&public)]).unwrap();
-            assert!(call(&["show", &hup, &hex(&[3; 32])]).unwrap_err().contains("Signature"));
+            assert!(call(&["show", &hup, &hex(&[3; KEY_LEN])]).unwrap_err().contains("Signature"));
             let place = path("place.bin");
             let made = call(&["rune-place", &hup, &hex(&public), &place]);
             assert_eq!(made.is_ok(), with_r, "{made:?}");
@@ -489,10 +506,15 @@ mod tests {
             fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
         }
         let good = fs::read_to_string(&key).unwrap();
-        let secret = good.lines().nth(1).unwrap().to_owned();
-        let cut = format!("{KEY_HEAD}{}", &secret[..60]);
-        let wrong = format!("{KEY_HEAD}{}", secret.replacen(&secret[..1], "x", 1));
-        for bad in [cut.as_str(), wrong.as_str(), "", &secret, KEY_HEAD] {
+        let (secret, public) = (good.lines().nth(1).unwrap().to_owned(), good.lines().nth(2).unwrap());
+        let cut = format!("{KEY_HEAD}{}\n{public}\n", &secret[..60]);
+        let wrong = format!("{KEY_HEAD}x{}\n{public}\n", &secret[1..]);
+        let without = format!("{KEY_HEAD}{secret}\n");
+        // One digit became another one.
+        let other = if secret.ends_with('1') { '2' } else { '1' };
+        let damaged = format!("{KEY_HEAD}{}{other}\n{public}\n", &secret[..159]);
+        let old = format!("{OLD_HEAD} Keep it secret and make a copy.\n{}\n", &secret[..64]);
+        for bad in [&cut, &wrong, &without, &damaged, &old, "", &secret, KEY_HEAD] {
             fs::write(&key, bad).unwrap();
             let e = call(&["public-key", k]).unwrap_err();
             assert!(!e.contains(&secret[1..20]), "the key is in the message");

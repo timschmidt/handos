@@ -4,6 +4,7 @@
 mod device;
 
 use device::{Parts, Session, Traffic, Unit};
+use embassy_futures::join::join;
 use embedded_io_async::{ErrorKind, ErrorType, Read, Write};
 use hand_apps::Id;
 use hand_apps::services::{self, Computers as _, Notes as _};
@@ -13,11 +14,13 @@ use hand_pim::record::{Kind, Note};
 use hand_pim::store::{Class, room_for_copy};
 use hand_sync::port::{LEN, Word, number, word};
 use hand_sync::{
-    Changes, Client, Count, Done, Error, Files, Key as Secret, Memory, Name, New, Offer, PIECE, Record, Way, pair,
+    Changes, Client, Count, Done, Error, Files, Key as Secret, Memory, Name, New, Offer, PIECE, RANDOM, Record, Way,
+    pair,
 };
 use hand_system::incoming;
 use hand_system::port::{Outside, Port};
 use hand_system::put::{Cards, Failed};
+use hand_system::sealing;
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -194,14 +197,17 @@ impl Desk {
         let ((rx, tx), mut outside) = (wire.device(), Bench(seen.clone(), wire.clone()));
         let keep = Box::pin(async move { port.keep(rx, tx, &mut outside).await });
         let told = ends.clone();
-        let task = Box::pin(async move {
+        let sealer: &'static sealing::Desk = Box::leak(Box::new(sealing::Desk::new()));
+        session.sealer = Some(sealer);
+        let sessions = async move {
             let mut memory = Box::new(Memory::NEW);
             loop {
                 let line = port.computer(|| false).await;
                 let end = session.serve(line, &mut memory).await;
                 told.borrow_mut().push(end);
             }
-        });
+        };
+        let task = Box::pin(async move { join(sessions, sealer.keep(|| ())).await.1 });
         Self { unit, wire, seen, port, ends, keep, task, runs: true, agrees: true, longest: Default::default() }
     }
 
@@ -321,7 +327,7 @@ fn paired_with(files: Option<&'static incoming::Desk>) -> (Desk, Secret) {
     let key = d.run(
         async {
             let line = hail(&wire, 1).await;
-            pair(line, &code, &me, &[3; 112], &mut Box::new(Memory::NEW)).await.map(|p| p.key)
+            pair(line, &code, &me, &[3; 80 + RANDOM], &mut Box::new(Memory::NEW)).await.map(|p| p.key)
         },
         10.0,
     );
@@ -341,7 +347,7 @@ fn paired_with(files: Option<&'static incoming::Desk>) -> (Desk, Secret) {
 async fn sync(wire: &Wire, key: &Secret, x: u32) -> Result<usize, Error> {
     let line = hail(wire, x).await;
     let mut memory = Box::new(Memory::NEW);
-    let (mut c, _) = Client::open(line, key, &me(), false, &[x as u8; 32], &mut memory).await?;
+    let (mut c, _) = Client::open(line, key, &me(), false, &[x as u8; RANDOM], &mut memory).await?;
     let (mut ids, mut got) = (Vec::new(), 0);
     let listed = c.list(|e| ids.extend(e.filter(|e| !e.deleted).map(|e| e.id))).await?;
     c.get(&ids, |_, r| got += usize::from(r.is_some())).await?;
@@ -375,7 +381,7 @@ fn a_pulled_cable() {
     // The owner has not answered yet.
     let mut memory = Box::new(Memory::NEW);
     let opened = d.run(
-        async { Client::open(hail(&wire, 9).await, &key, &me(), false, &[1; 32], &mut memory).await.is_ok() },
+        async { Client::open(hail(&wire, 9).await, &key, &me(), false, &[1; RANDOM], &mut memory).await.is_ok() },
         5.0,
     );
     assert_eq!(opened, Some(true));
@@ -396,7 +402,8 @@ fn nobody_takes_what_is_sent() {
     let (mut d, key) = paired();
     let wire = d.wire.clone();
     let mut memory = Box::new(Memory::NEW);
-    let c = d.run(async { Client::open(hail(&wire, 9).await, &key, &me(), false, &[1; 32], &mut memory).await }, 5.0);
+    let c =
+        d.run(async { Client::open(hail(&wire, 9).await, &key, &me(), false, &[1; RANDOM], &mut memory).await }, 5.0);
     let Some(Ok((mut c, _))) = c else { panic!("not open") };
     wire.0.borrow_mut().reads = false;
     // The device's answer fits into the hardware and stays there.
@@ -493,7 +500,8 @@ fn a_program_that_begins_anew() {
     let (mut d, key) = paired();
     let wire = d.wire.clone();
     let mut memory = Box::new(Memory::NEW);
-    let c = d.run(async { Client::open(hail(&wire, 9).await, &key, &me(), false, &[1; 32], &mut memory).await }, 5.0);
+    let c =
+        d.run(async { Client::open(hail(&wire, 9).await, &key, &me(), false, &[1; RANDOM], &mut memory).await }, 5.0);
     let Some(Ok((c, _))) = c else { panic!("not open") };
     // In the middle of a frame.
     wire.send(&[0xf5, 6, 200, 0, 0, 1, 2, 3]);
@@ -508,7 +516,7 @@ fn a_program_that_begins_anew() {
 async fn send(wire: &Wire, key: &Secret, x: u32, bytes: &[u8], pieces: usize) -> Result<(), Error> {
     let mut memory = Box::new(Memory::NEW);
     let line = hail(wire, x).await;
-    let mut c = Files::open(line, key, &me(), &[x as u8; 32], &mut memory).await?;
+    let mut c = Files::open(line, key, &me(), &[x as u8; RANDOM], &mut memory).await?;
     c.offer(&Offer { count: 1, bytes: bytes.len() as u64, folder: "/Music", replace: None }).await?;
     assert_eq!(c.file("a", bytes.len() as u64, &Sha256::digest(bytes).into()).await?, Way::At(0));
     for b in bytes.chunks(PIECE).take(pieces) {
@@ -591,7 +599,8 @@ fn a_lock_ends_it_and_says_so() {
     let (mut d, key) = paired();
     let wire = d.wire.clone();
     let mut memory = Box::new(Memory::NEW);
-    let c = d.run(async { Client::open(hail(&wire, 9).await, &key, &me(), false, &[1; 32], &mut memory).await }, 5.0);
+    let c =
+        d.run(async { Client::open(hail(&wire, 9).await, &key, &me(), false, &[1; RANDOM], &mut memory).await }, 5.0);
     assert!(matches!(c, Some(Ok(_))));
     wire.heard();
     d.unit.stage.keys(&[hand_ui::Key::Lock]);
@@ -634,7 +643,7 @@ fn damaged_on_the_way() {
 async fn put(wire: &Wire, key: &Secret, x: u32, notes: &[(u32, u32, usize)]) -> Result<Vec<u32>, Error> {
     let line = hail(wire, x).await;
     let mut memory = Box::new(Memory::NEW);
-    let (mut c, started) = Client::open(line, key, &me(), false, &[x as u8; 32], &mut memory).await?;
+    let (mut c, started) = Client::open(line, key, &me(), false, &[x as u8; RANDOM], &mut memory).await?;
     // The numbers of this computer.
     let id = |n: u32| u32::from(started.replica) << 24 | n;
     let new = notes.iter().filter(|n| n.1 == 0).count() as u32;

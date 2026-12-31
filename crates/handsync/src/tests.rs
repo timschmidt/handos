@@ -1106,7 +1106,7 @@ fn a_backup_goes_onto_an_empty_device() {
         let (us, them) = cable.ends();
         let ours = async {
             let mut m = Box::new(Memory::NEW);
-            let (c, started) = Client::open(us, key, &me(), true, &[7; 32], &mut m).await?;
+            let (c, started) = Client::open(us, key, &me(), true, &[7; hand_sync::RANDOM], &mut m).await?;
             backup::restore(c, started, p, &kept, Options { dry, ..Options::default() }, NOW).await
         };
         both(&cable, ours, serve(them, d, &mut Box::new(Memory::NEW))).0.unwrap_or_else(|e| panic!("{e}"))
@@ -1279,7 +1279,7 @@ fn over_a_serial_port() {
     let port = Port::of(ours).unwrap();
     let r = embassy_futures::block_on(async {
         let mut m = Box::new(Memory::NEW);
-        let (c, started) = Client::open(port, &key, &me(), false, &[9; 32], &mut m).await?;
+        let (c, started) = Client::open(port, &key, &me(), false, &[9; hand_sync::RANDOM], &mut m).await?;
         sync(c, started, &p, Options::default(), NOW).await
     });
     let r = r.unwrap_or_else(|e| panic!("{e}"));
@@ -1708,7 +1708,7 @@ fn a_backup_with_odd_numbers() {
     let (us, them) = cable.ends();
     let ours = async {
         let mut m = Box::new(Memory::NEW);
-        let (c, started) = Client::open(us, &key, &me(), true, &[7; 32], &mut m).await?;
+        let (c, started) = Client::open(us, &key, &me(), true, &[7; hand_sync::RANDOM], &mut m).await?;
         backup::restore(c, started, &p, &kept, Options::default(), NOW).await
     };
     let r = both(&cable, ours, serve(them, &mut d, &mut Box::new(Memory::NEW))).0.unwrap_or_else(|e| panic!("{e}"));
@@ -2698,7 +2698,7 @@ fn a_slow_disk_ends_no_sync() {
     let (us, them) = strict(&cable);
     let ours = async {
         let mut m = Box::new(Memory::NEW);
-        let (c, started) = Client::open(us, &b.key, &me(), true, &[7; 32], &mut m).await?;
+        let (c, started) = Client::open(us, &b.key, &me(), true, &[7; hand_sync::RANDOM], &mut m).await?;
         backup::restore(c, started, &b.p, &kept, Options::default(), NOW).await
     };
     let (r, done) = both(&cable, ours, serve(them, &mut b.d, &mut Box::new(Memory::NEW)));
@@ -2797,7 +2797,10 @@ fn a_slow_disk_ends_no_get() {
     };
     let (r, done) = both(
         &cable,
-        async { get::get(Fetch::open(us, &key, &me(), &[7; 32], &mut m).await?, &files, false, tell, None).await },
+        async {
+            get::get(Fetch::open(us, &key, &me(), &[7; hand_sync::RANDOM], &mut m).await?, &files, false, tell, None)
+                .await
+        },
         async {
             let done = serve(them, &mut d, &mut Box::new(Memory::NEW)).await;
             gate.open();
@@ -2827,7 +2830,7 @@ fn files_are_read_ahead() {
         let (us, them) = cable.ends();
         let mut m = Box::new(Memory::NEW);
         let ours = async {
-            let device = hand_sync::Files::open(us, &key, &me(), &[7; 32], &mut m).await?;
+            let device = hand_sync::Files::open(us, &key, &me(), &[7; hand_sync::RANDOM], &mut m).await?;
             put::put(device, ready, "/", false, |_, _, _, _| {}).await
         };
         both(&cable, ours, serve(them, d, &mut Box::new(Memory::NEW)))
@@ -2861,4 +2864,24 @@ fn files_are_read_ahead() {
     std::fs::File::options().write(true).open(&long).unwrap().set_len(17 << 20).unwrap();
     let e = send(&mut d, &ready).0.unwrap_err().to_string();
     assert!(e.contains("shorter just now"), "{e}");
+}
+
+/// What an earlier version has kept of a pairing: the key is old, and the rest
+/// is what the computer needs to pair again as the same one.
+#[test]
+fn an_old_pairing_is_known() {
+    use crate::state::Pairing;
+    use sha2::{Digest, Sha256};
+    let dir = Scratch::new("old");
+    let file = dir.join("pairing");
+    let texts = ["desk", "port", "/folder"].map(|t| [&(t.len() as u32).to_le_bytes()[..], t.as_bytes()].concat());
+    for (number, is_old) in [(1, true), (2, false)] {
+        let head = format!("handsync pairing {number}\n");
+        let all = [head.as_bytes(), &[7; 16], &[8; 32], &[9], &texts.concat()].concat();
+        std::fs::write(&file, [&all[..], &Sha256::digest(&all)].concat()).unwrap();
+        let p = Pairing::load(&file).unwrap().unwrap();
+        assert_eq!((p.computer, p.replica, &*p.folder, p.is_old), ([7; 16], 9, "/folder", is_old));
+        std::fs::write(&file, &all).unwrap();
+        assert!(Pairing::load(&file).is_err());
+    }
 }

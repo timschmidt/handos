@@ -20,6 +20,7 @@ use hand_rune_abi::package;
 use hand_rune_abi::page::{Page, Part};
 use hand_rune_abi::value::is_value;
 use hand_update::boot::{BootData, RECORD_LEN};
+use hand_update::{Header, KEY_LEN, PublicKey, Secret};
 use hand_vault::Block;
 use hand_vault::csv::{Csv, Step};
 use hand_vault::export::{HEADER, Import, MAX_PIECE};
@@ -140,7 +141,7 @@ pub fn targets() -> Vec<Target> {
         Target {
             name: "update",
             samples: images,
-            most: 1 << 10,
+            most: 9 << 10,
             words: &[b"\xff\xff\xff\xff", b"\x02\0\0\0", b"\x03\0\0\0", b"\x04\0\0\0"],
             run: image,
         },
@@ -560,8 +561,14 @@ fn program(data: &[u8]) {
     _ = package::read_folder(app, data.get(..package::ICON_BYTES), source).is_ok();
 }
 
+/// The start of an update file as its maker signs it, and the maker's public key.
+static SIGNED: LazyLock<(Vec<u8>, PublicKey)> = LazyLock::new(|| {
+    let header = Header::new(3, 7, "0.1.0", 1000, [5; 32]).expect("a short version");
+    let key = Secret::from_seed(&[6; Secret::SEED]);
+    (key.seal(&header.to_signed_bytes()).into(), key.public())
+});
+
 fn images() -> Vec<Vec<u8>> {
-    let header = hand_update::Header::new(3, 7, "0.1.0", 1000, [5; 32]).expect("a short version");
     // The records of the boot loader: a number, a label, a state and a sum over the number.
     let record = |seq: u32, state: u32| {
         let mut b = vec![0xff; RECORD_LEN];
@@ -573,16 +580,14 @@ fn images() -> Vec<Vec<u8>> {
         b[28..32].copy_from_slice(&(!sum).to_le_bytes());
         b
     };
-    vec![
-        [&b"HUP1"[..], &header.to_signed_bytes(), &[9; 64]].concat(),
-        [record(1, 2), record(2, 0)].concat(),
-        [record(u32::MAX - 1, 2), record(5, 3)].concat(),
-    ]
+    vec![SIGNED.0.clone(), [record(1, 2), record(2, 0)].concat(), [record(u32::MAX - 1, 2), record(5, 3)].concat()]
 }
 
 fn image(data: &[u8]) {
-    // Nobody can sign without the key.
-    assert!(hand_update::Header::open(data, &[[9; 32], [0; 32]], 3).is_err());
+    // Nobody can sign without the key: only what the maker has signed opens, whatever comes after it.
+    let (good, key) = &*SIGNED;
+    let opened = Header::open(data, &[[9; KEY_LEN], [0; KEY_LEN], *key], 3).is_ok();
+    assert_eq!(opened, data.starts_with(good));
     let (a, b) = data.split_at(data.len().min(RECORD_LEN));
     if let (Some(a), Some(b)) = (a.first_chunk(), b.first_chunk()) {
         let d = BootData::parse(a, b);

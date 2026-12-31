@@ -37,7 +37,7 @@ use hand_rune_abi::{
     image::{Header, Start},
     link::Link,
 };
-use hand_update::Error;
+use hand_update::{Device, Error, Known, ROOM};
 
 /// The window, at the end of the PSRAM. The address is that of fw-rune/link.x.
 pub const RAM: usize = match usize::from_str_radix(env!("RUNE_RAM"), 16) {
@@ -183,6 +183,37 @@ impl embedded_io_async::Read for Sensor {
     }
 }
 
+/// For [`known`], where Rune's own stack is before Rune runs.
+#[repr(C, align(64))]
+struct Checking {
+    record: [u8; ROOM],
+    stack: thread::Stack<{ 64 * 1024 }>,
+}
+const _: () = assert!(size_of::<Checking>() <= size_of::<Top>());
+
+/// What the record of the image says, if both its signatures are right. One of
+/// them takes 24 KB of stack, which core 0's main one does not have to spare.
+/// But nothing of Rune runs yet, so there is a large one in its window: only
+/// [`start`] calls this, after [`end`], and the image runs only after all of
+/// [`check`]. Meanwhile, some 100 ms, nothing else runs on this executor.
+async fn known(device: Device<'static>) -> Result<Option<Known>, State> {
+    // `end` empties the window again if Rune does not start now. If it does, it
+    // finds zeros everywhere but in its stack, and `launch` paints that anew.
+    CLEAN.store(false, Ordering::Relaxed);
+    // SAFETY: inside the window, aligned, and nobody else uses it: see above.
+    // It consists of bytes that need no value.
+    let place = unsafe { &mut *(TOP as *mut Checking) };
+    device.read_known(&mut flash::Whole, &mut place.record).await.map_err(|_| State::Missing)?;
+    let start = Instant::now();
+    memory::paint("rune", &mut place.stack);
+    let record: &'static [u8; ROOM] = &place.record;
+    let thread = thread::ThreadSpawner::from_static(&mut place.stack).with_name("check").with_pinned_to(Cpu::ProCpu);
+    let (known, _) = thread.spawn(move || device.known(record)).join();
+    let used = memory::used("rune");
+    println!("hand_rune known={} ms={} stack={used}", known.is_some(), start.elapsed().as_millis());
+    Ok(known)
+}
+
 /// Looks at the whole image, 2.5 MB: once after each start of the device,
 /// when Rune is wanted for the first time.
 async fn check() -> Result<&'static File, State> {
@@ -205,8 +236,8 @@ async fn check() -> Result<&'static File, State> {
         return Ok(file);
     }
     let device = update::device().ok_or(State::Missing)?;
-    // The signature takes some KB of stack. Core 0's main one has them.
-    let signed = device.rune_start(&mut flash::Whole).await.map_err(|e| match e {
+    let known = known(device).await?;
+    let signed = device.rune_start(&mut flash::Whole, known).await.map_err(|e| match e {
         Error::Signature => State::Unsigned,
         Error::Interface => State::Version,
         _ => State::Missing,

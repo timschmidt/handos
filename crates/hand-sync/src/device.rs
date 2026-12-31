@@ -4,11 +4,12 @@
 //! the store is open, what the owner has agreed to, and how much that was.
 
 use crate::cpace::{POINT, RUN};
-use crate::link::{FRAME, Kind as Frame, Link, Memory};
+use crate::kem::{self, PUBLIC, SEALED};
+use crate::link::{FRAME, Kind as Frame, Link, Memory, PLAIN};
 use crate::message::{
     Changes, Count, ENTRY, Entry, Ids, KINDS, Names, Offer, PIECE, Record, Reply, Request, Started, Want,
 };
-use crate::noise::{self, HELLO, Key};
+use crate::noise::{self, ANSWER, HELLO, Key};
 use crate::partners::{Pairing, Partner, Partners, agree, half};
 use crate::{Error, Name, Reason, VERSION, VERSION_NAME, is_hidden};
 use core::future::Future;
@@ -29,6 +30,9 @@ const LINES: usize = 32;
 pub(crate) const ASKED: usize = 64;
 /// Deleted at once.
 pub(crate) const DELETED: usize = 64;
+/// So much of the handshake's first message comes with the version. The message
+/// for pairing has the same length.
+pub(crate) const FIRST: usize = RUN + POINT;
 /// Pieces of a file that may be sent before the answer to the first is read.
 pub(crate) const AHEAD: usize = 8;
 /// What one session may ask for. A computer that behaves lists once and asks
@@ -60,6 +64,19 @@ pub trait Host {
 
     /// From the hardware generator.
     fn random(&mut self, out: &mut [u8]);
+
+    /// [`encapsulate`](crate::encapsulate), once at the beginning of a session.
+    /// It wants 27 KB of stack and, by a guess, a few hundredths of a second: a
+    /// device lets another thread do it, and wipes what that leaves. `None` if
+    /// nobody can now, or if this is no key.
+    async fn encapsulate(
+        &mut self,
+        public: &[u8; PUBLIC],
+        random: &[u8; 32],
+        sealed: &mut [u8; SEALED],
+    ) -> Option<Key> {
+        kem::encapsulate(public, random, sealed)
+    }
 
     /// The owner's time zone.
     fn zone(&mut self) -> ZoneRule;
@@ -276,7 +293,7 @@ impl From<store::Error> for Reason {
 
 async fn talk<S: Read + Write, H: Host>(link: &mut Link<S>, host: &mut H, memory: &mut Memory) -> Result<Done, Error> {
     // Who is it?
-    let (mut frame, body) = within(host, link.receive_plain(memory)).await?;
+    let (mut frame, body) = within(host, link.receive_plain(memory, PLAIN)).await?;
     let mut body = copy(body)?;
     if body[0] != VERSION {
         return Err(Error::Ended(Reason::Version));
@@ -286,42 +303,50 @@ async fn talk<S: Read + Write, H: Host>(link: &mut Link<S>, host: &mut H, memory
     let mut new = None;
     if frame == Frame::Pair {
         new = Some(exchange(link, host, &body).await?);
-        let (kind, b) = within(host, link.receive_plain(memory)).await?;
+        let (kind, b) = within(host, link.receive_plain(memory, PLAIN)).await?;
         (frame, body) = (kind, copy(b)?);
     }
     if frame != Frame::Hello || body[0] != VERSION {
         return Err(Error::Broken);
     }
-    let first: [u8; HELLO] = core::array::from_fn(|i| body[1 + i]);
-    let mut secret = Zeroizing::new([0; 32]);
-    host.random(&mut *secret);
-    let try_key = |key: &Key| noise::answer(key, VERSION_NAME, &first, &secret);
-    let (who, (back, send, receive)) = match &new {
+    within(host, link.plain(Frame::More, &[])).await?;
+    let (kind, rest) = within(host, link.receive_plain(memory, HELLO - FIRST)).await?;
+    if kind != Frame::Rest || rest.len() != HELLO - FIRST {
+        return Err(Error::Broken);
+    }
+    memory.text().copy_within(..HELLO - FIRST, FIRST);
+    memory.text()[..FIRST].copy_from_slice(&body[1..]);
+    // What came, and beside it a copy to open: each key spoils one.
+    let (first, copy) = memory.two().ok_or(Error::Broken)?;
+    let mut try_key = |key: &Key| {
+        copy.copy_from_slice(first);
+        noise::hear(key, VERSION_NAME, copy)
+    };
+    let (who, heard) = match &new {
         Some(key) => (None, try_key(key).ok_or(Error::Ended(Reason::WrongCode))?),
         None => partners
             .iter()
             .find_map(|p| Some((Some(p.clone()), try_key(p.key())?)))
             .ok_or(Error::Ended(Reason::Unknown))?,
     };
-    drop((partners, secret));
-    within(host, link.plain(Frame::Answer, &back)).await?;
-    link.encrypt(send, receive);
+    drop((partners, new));
+    let lasting = respond(link, host, memory, heard).await?;
 
     // Only now is it certain that somebody is there who has the key.
     let len = hear(link, host, memory).await?;
     let start = Request::read(&memory.text()[..len]).ok_or(Error::Broken)?;
     let Request::Start { want, computer, replica, name } = start else { return Err(Error::Broken) };
-    let who = match (new, who, want) {
-        (Some(key), _, Want::Pair) => {
-            let mut me = Some(Partner::new(computer, key, name));
+    let who = match (who, want) {
+        (None, Want::Pair) => {
+            let mut me = Some(Partner::new(computer, lasting, name));
             job(host, memory, Task::Add(&mut me, replica)).await?;
             let me = me.ok_or(Error::Ended(Reason::TooMany))?;
             let start = Started { private: false, replica: me.replica, zone: host.zone() };
             answer(link, host, memory, &Reply::Started(start)).await?;
             return Ok(Done::Paired(me.name));
         }
-        (None, Some(_), Want::Other) => return Err(Error::Ended(Reason::Other)),
-        (None, Some(who), Want::Sync | Want::Restore | Want::Unpair | Want::Files | Want::Fetch)
+        (Some(_), Want::Other) => return Err(Error::Ended(Reason::Other)),
+        (Some(who), Want::Sync | Want::Restore | Want::Unpair | Want::Files | Want::Fetch)
             if who.computer == computer =>
         {
             who
@@ -588,10 +613,29 @@ async fn send_with<S: Read + Write>(
 }
 
 /// A message of the handshake, out of the buffer that is needed again.
-fn copy(body: &[u8]) -> Result<[u8; 1 + HELLO], Error> {
-    // Both kinds have this length.
-    const { assert!(RUN + POINT == HELLO) };
+fn copy(body: &[u8]) -> Result<[u8; 1 + FIRST], Error> {
     body.try_into().map_err(|_| Error::Broken)
+}
+
+/// The second message of the handshake, for the first one that lies open in the
+/// buffer. Returns the key that new partners keep.
+async fn respond<S: Read + Write>(
+    link: &mut Link<S>,
+    host: &mut impl Host,
+    memory: &mut Memory,
+    heard: noise::Heard,
+) -> Result<Key, Error> {
+    let mut random = Zeroizing::new([[0; 32]; 2]);
+    host.random(random.as_flattened_mut());
+    let (answer, first) = memory.two().ok_or(Error::Broken)?;
+    let answer = answer.first_chunk_mut::<ANSWER>().ok_or(Error::Broken)?;
+    let (public, sealed) = noise::public(first).zip(noise::sealed(answer)).ok_or(Error::Broken)?;
+    let shared = host.encapsulate(public, &random[0], sealed).await.ok_or(Error::Ended(Reason::Busy))?;
+    let keys = heard.answer(&random[1], &shared, answer).ok_or(Error::Broken)?;
+    drop((shared, random));
+    within(host, link.plain_text(memory, Frame::Answer, ANSWER)).await?;
+    link.encrypt(keys.send, keys.receive);
+    Ok(keys.lasting)
 }
 
 /// The exchange with the code. Whether the other side knew it shows in the
@@ -599,7 +643,7 @@ fn copy(body: &[u8]) -> Result<[u8; 1 + HELLO], Error> {
 async fn exchange<S: Read + Write>(
     link: &mut Link<S>,
     host: &mut impl Host,
-    body: &[u8; 1 + HELLO],
+    body: &[u8; 1 + FIRST],
 ) -> Result<Key, Error> {
     let run: [u8; RUN] = core::array::from_fn(|i| body[1 + i]);
     let theirs: [u8; POINT] = core::array::from_fn(|i| body[1 + RUN + i]);

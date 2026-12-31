@@ -229,7 +229,7 @@ fn codes() {
     let cable = Cable::new(1 << 16).cut_at(3, Last::Lost);
     let (us, them) = cable.ends();
     let (mut a, mut b) = (Box::new(Memory::NEW), Box::new(Memory::NEW));
-    let (r, _) = both(&cable, pair(us, &code, &ME, &[7; 112], &mut a), serve(them, &mut d, &mut b));
+    let (r, _) = both(&cable, pair(us, &code, &ME, &[7; 176], &mut a), serve(them, &mut d, &mut b));
     assert!(r.is_err() && d.pairing.as_ref().unwrap().code().unwrap() != code);
     // While locked there is no pairing.
     let code = d.show_code();
@@ -281,13 +281,16 @@ async fn raw(end: End, key: &Key, m: &mut Memory, x: &mut Random) -> Link<End> {
 /// The same before it has said what it wants.
 async fn nobody_yet(end: End, key: &Key, m: &mut Memory, x: &mut Random) -> Link<End> {
     let mut link = Link::new(end);
-    let (begun, first) = noise::begin(key, VERSION_NAME, &bytes(x)).unwrap();
-    let mut body = vec![VERSION];
-    body.extend(first);
-    link.plain(link::Kind::Hello, &body).await.unwrap();
-    let (_, answer) = link.receive_plain(m).await.unwrap();
-    let (send, receive) = begun.finish(answer.try_into().unwrap()).unwrap();
-    link.encrypt(send, receive);
+    let mut first = [0; noise::HELLO];
+    let begun = noise::begin(key, VERSION_NAME, &bytes(x), &mut first).unwrap();
+    let (start, rest) = first.split_at(48);
+    link.plain(link::Kind::Hello, &[&[VERSION], start].concat()).await.unwrap();
+    assert_eq!(link.receive_plain(m, 0).await.unwrap().0, link::Kind::More);
+    m.text()[..rest.len()].copy_from_slice(rest);
+    link.plain_text(m, link::Kind::Rest, rest.len()).await.unwrap();
+    let (_, answer) = link.receive_plain(m, noise::ANSWER).await.unwrap();
+    let keys = begun.finish(&mut answer.try_into().unwrap()).unwrap();
+    link.encrypt(keys.send, keys.receive);
     link
 }
 
@@ -545,7 +548,7 @@ fn console_text_between_frames() {
         async {
             let mut link = Link::new(them);
             let mut m = Box::new(Memory::NEW);
-            assert_eq!(link.receive_plain(&mut m).await.err(), Some(Error::Ended(Reason::NotPairing)));
+            assert_eq!(link.receive_plain(&mut m, 64).await.err(), Some(Error::Ended(Reason::NotPairing)));
         },
     );
     assert_eq!(r, Ok(()));
@@ -574,7 +577,7 @@ fn little_stack() {
             let cable = Cable::new(1 << 16);
             let (us, them) = cable.ends();
             let pc = async {
-                let (mut c, _) = Client::open(us, &key, &ME, false, &[8; 32], &mut memory).await?;
+                let (mut c, _) = Client::open(us, &key, &ME, false, &[8; RANDOM], &mut memory).await?;
                 let mut ids = Vec::new();
                 let end = c.list(|e| keep(&mut ids, e)).await?;
                 c.get(&[ids[0].id, ids[199].id], |_, _| ()).await?;
@@ -599,8 +602,9 @@ fn little_stack() {
         .unwrap();
 }
 
-/// On a PC, where frames are larger than on the device.
-const STACK: usize = 96 << 10;
+/// On a PC, where frames are larger than on the device. The computer's side is
+/// on it too, and its half of ML-KEM.
+const STACK: usize = 112 << 10;
 
 /// Pairs one more computer.
 fn join(d: &mut Device, x: &mut Random, n: u8, name: &str) -> Key {
@@ -743,7 +747,7 @@ fn each_sort_of_change_by_itself() {
     let over = at(&mut d, ids[0]);
     let (r, _) = session(&mut d, async |end| {
         let mut m = Box::new(Memory::NEW);
-        let (mut c, _) = Client::open(end, &key, &ME, false, &[1; 32], &mut m).await?;
+        let (mut c, _) = Client::open(end, &key, &ME, false, &[1; RANDOM], &mut m).await?;
         c.propose(&changes).await?;
         let text = note("short");
         c.put(&Record { id: ids[0], change: over, modified: 0, class: class(false), content: &text }).await?;
@@ -896,10 +900,17 @@ fn a_list_without_an_end() {
         };
         let device = async {
             let (mut link, mut m) = (Link::new(them), Box::new(Memory::NEW));
-            let first: [u8; noise::HELLO] = link.receive_plain(&mut m).await.unwrap().1[1..].try_into().unwrap();
-            let (back, send, receive) = noise::answer(&key, VERSION_NAME, &first, &[7; 32]).unwrap();
-            link.plain(link::Kind::Answer, &back).await.unwrap();
-            link.encrypt(send, receive);
+            let mut first = link.receive_plain(&mut m, 64).await.unwrap().1[1..].to_vec();
+            link.plain(link::Kind::More, &[]).await.unwrap();
+            first.extend(link.receive_plain(&mut m, noise::HELLO).await.unwrap().1);
+            let (mut first, mut back) = (first.try_into().unwrap(), [0; noise::ANSWER]);
+            let heard = noise::hear(&key, VERSION_NAME, &mut first).unwrap();
+            let sealed = noise::sealed(&mut back).unwrap();
+            let shared = encapsulate(noise::public(&first).unwrap(), &[7; 32], sealed).unwrap();
+            let keys = heard.answer(&[7; 32], &shared, &mut back).unwrap();
+            m.text()[..back.len()].copy_from_slice(&back);
+            link.plain_text(&mut m, link::Kind::Answer, back.len()).await.unwrap();
+            link.encrypt(keys.send, keys.receive);
             link.receive(&mut m).await.unwrap();
             let zone = hand_pim::zone::ZoneRule::UTC;
             let started = Reply::Started(Started { private: true, replica: 2, zone }).write(m.text()).unwrap();
@@ -948,7 +959,7 @@ fn nothing_stays_in_memory() {
     let (mut ours, mut theirs) = (Box::new(Memory::NEW), Box::new(Memory::NEW));
     {
         let mut pc = core::pin::pin!(async {
-            let (mut c, _) = Client::open(us, &key, &ME, false, &[1; 32], &mut ours).await.unwrap();
+            let (mut c, _) = Client::open(us, &key, &ME, false, &[1; RANDOM], &mut ours).await.unwrap();
             c.get(&[id], |_, r| assert!(r.is_some())).await.unwrap();
             core::future::pending::<()>().await
         });
@@ -965,7 +976,7 @@ fn nothing_stays_in_memory() {
         let cable = Cable::new(20);
         let (us, them) = cable.ends();
         let mut pc = Box::pin(async {
-            let (mut c, _) = Client::open(us, &key, &ME, false, &[1; 32], &mut ours).await?;
+            let (mut c, _) = Client::open(us, &key, &ME, false, &[1; RANDOM], &mut ours).await?;
             c.get(&[id], |_, _| {}).await
         });
         let mut device = Box::pin(serve(them, &mut d, &mut theirs));
@@ -1137,12 +1148,130 @@ fn another_version_is_told() {
             _ = d.show_code();
             let (r, done) = session(&mut d, async |end| {
                 let (mut link, mut m) = (Link::new(end), Box::new(Memory::NEW));
-                let body = [version; 1 + noise::HELLO];
-                let body = if kind == link::Kind::Pair { vec![version; 49] } else { body.to_vec() };
-                link.plain(kind, &body).await?;
-                link.receive_plain(&mut m).await.map(|_| ())
+                link.plain(kind, &[version; 49]).await?;
+                link.receive_plain(&mut m, 64).await.map(|_| ())
             });
             assert_eq!((r, done), (Err(Error::Ended(Reason::Version)), Err(Error::Ended(Reason::Version))));
         }
     }
+}
+
+/// A device from before version 3, which took no first message but one of 49
+/// bytes, and otherwise fell silent.
+#[test]
+fn an_older_device_is_told_apart() {
+    let old = async |end: End| {
+        let (mut link, mut m) = (Link::new(end), Box::new(Memory::NEW));
+        let (_, body) = link.receive_plain(&mut m, 64).await?;
+        assert_eq!((body.len(), body[0]), (49, 3));
+        link.plain(link::Kind::No, &[Reason::Version as u8]).await
+    };
+    for pairs in [true, false] {
+        let cable = Cable::new(1 << 16);
+        let (us, them) = cable.ends();
+        let mut m = Box::new(Memory::NEW);
+        let pc = async {
+            if pairs {
+                pair(us, "123456", &ME, &[7; 176], &mut m).await.err()
+            } else {
+                Client::open(us, &Key::new([1; 32]), &ME, false, &[7; RANDOM], &mut m).await.err()
+            }
+        };
+        assert_eq!(both(&cable, pc, old(them)), (Some(Error::Ended(Reason::Version)), Ok(())));
+    }
+}
+
+/// Partners from before version 3 are none any more, and in nobody's way.
+#[test]
+fn partners_of_the_version_before() {
+    let (mut arena, mut x) = (small(), Random(1));
+    let mut d = Device::start(formatted(32), arena.memory(), TestEnv::new());
+    let mine = run(d.store.add(class(false), &note("mine"), &mut d.env)).unwrap();
+    // As version 2 wrote one: form, computer, key, number, three times, name.
+    let old = [&[2][..], &ME.computer, &[5; 32], &[2], &[0; 12], &[4], b"desk"].concat();
+    let private = Class { private: true, ..Class::new(Kind::SYSTEM) };
+    run(d.store.put(PARTNERS_ID, private, &old, &mut d.env)).unwrap();
+    assert_eq!(run(Partners::load(&mut d.store)).unwrap().iter().count(), 0);
+    let (r, _) = session(&mut d, async |end| look(end, &Key::new([5; 32]), &mut x).await);
+    assert_eq!(r, Err(Error::Ended(Reason::Unknown)));
+    // The same computer pairs again and gets its number back.
+    let me = New { replica: 2, ..ME };
+    let code = d.show_code();
+    let (new, _) = session(&mut d, async |end| pair(end, &code, &me, &bytes(&mut x), &mut Box::new(Memory::NEW)).await);
+    let new = new.unwrap();
+    assert_eq!(new.replica, 2);
+    let (r, _) = session(&mut d, async |end| look(end, &new.key, &mut x).await);
+    assert_eq!(r.unwrap().1.len(), 1);
+    assert_eq!(run(d.store.read(mine, &mut [0; 100])).unwrap().1, note("mine"));
+}
+
+/// Somebody between the two changes one bit, at any place of the messages of
+/// ML-KEM or elsewhere: nobody becomes a partner.
+#[test]
+fn nobody_changes_the_pairing_on_its_way() {
+    let mut arena = small();
+    let mut d = Device::start(formatted(60), arena.memory(), TestEnv::new());
+    d.patience = 50;
+    let attempt = |d: &mut Device, cable: Cable| {
+        let code = d.show_code();
+        let (us, them) = cable.ends();
+        let (mut a, mut b) = (Box::new(Memory::NEW), Box::new(Memory::NEW));
+        let pc = pair(us, &code, &ME, &[7; 176], &mut a);
+        let (r, done) = both(&cable, pc, serve(them, d, &mut b));
+        (r.map(|p| p.key), done, cable.sent())
+    };
+    let (r, done, [to, from]) = attempt(&mut d, Cable::new(1 << 16));
+    assert!(r.is_ok() && done.is_ok());
+    // What the partners keep is not what the digits gave: that was of use once.
+    let kept = run(Partners::load(&mut d.store)).unwrap().iter().next().unwrap().key().clone();
+    assert_eq!(kept, r.unwrap());
+    run(Partners::remove(&mut d.store, &ME.computer, &mut d.env)).unwrap();
+    assert!(to > noise::HELLO && from > noise::ANSWER);
+    // The very last message, that it is done, comes when it is.
+    let last = from - 5 - 16 - 10;
+    for (way, at) in (0..to).step_by(7).map(|i| (0, i)).chain((0..last).step_by(7).map(|i| (1, i))) {
+        let (r, _, _) = attempt(&mut d, Cable::new(1 << 16).spoil(way, at));
+        assert!(r.is_err(), "{way} {at}");
+        let all = run(Partners::load(&mut d.store)).unwrap();
+        if all.iter().count() > 0 {
+            // Only what the device said at the end was spoiled.
+            assert!(way == 1 && at > noise::ANSWER, "{way} {at}");
+            run(Partners::remove(&mut d.store, &ME.computer, &mut d.env)).unwrap();
+        }
+    }
+}
+
+/// Without the thread that seals the secret there is no session, and both sides
+/// hear so.
+#[test]
+fn nobody_seals_the_secret() {
+    let (mut arena, mut x) = (small(), Random(1));
+    let mut d = Device::start(formatted(32), arena.memory(), TestEnv::new());
+    let key = paired(&mut d, &mut x).key;
+    d.no_thread = true;
+    let (r, done) = session(&mut d, async |end| look(end, &key, &mut x).await);
+    assert_eq!((r, done), (Err(Error::Ended(Reason::Busy)), Err(Error::Ended(Reason::Busy))));
+    d.no_thread = false;
+    assert!(session(&mut d, async |end| look(end, &key, &mut x).await).0.is_ok());
+}
+
+/// Two sessions with the same key say nothing twice, and neither does the key
+/// that was kept appear anywhere.
+#[test]
+fn each_session_has_keys_of_its_own() {
+    let (mut arena, mut x) = (small(), Random(1));
+    let mut d = Device::start(formatted(32), arena.memory(), TestEnv::new());
+    let key = paired(&mut d, &mut x).key;
+    let mut heard = [(); 2].map(|()| {
+        let cable = Cable::new(1 << 16).listen();
+        let (us, them) = cable.ends();
+        let mut m = Box::new(Memory::NEW);
+        both(&cable, look(us, &key, &mut x), serve(them, &mut d, &mut m)).0.unwrap();
+        cable.heard()
+    });
+    let [a, b] = &mut heard;
+    assert!(a.windows(16).all(|w| !key.windows(16).any(|k| k == w)));
+    let seen: std::collections::HashSet<_> = a.windows(12).collect();
+    // The fixed text around them is shorter.
+    assert!(b.windows(12).all(|w| !seen.contains(w)));
 }
