@@ -47,7 +47,10 @@ impl Unit {
     fn boot(disk: &Disk, modem: &Bench) -> Self {
         let mut s = Box::new(Sim::new(start(disk.clone(), Vec::new()).unwrap()));
         s.stage.sys.rest.modem = true;
-        s.stage.sys.rest.comms.modem = Modem::Off;
+        if modem.now() == 0 {
+            // The invented one is on. Later the device knows what the owner has chosen.
+            s.stage.sys.rest.comms.modem = Modem::Off;
+        }
         s.started();
         modem.fake().set_supply(false);
         let line: &'static Wire<Cs> = Box::leak(Box::new(Wire::new()));
@@ -232,7 +235,6 @@ fn nothing_is_lost_or_doubled_when_the_power_goes() {
         u.wait(ms);
         let modem = u.die();
         let mut u = Unit::boot(&disk, &modem);
-        u.switch_on();
         u.until(60_000, "the message", |u| u.texts("Priya Devi").len() == 1);
         u.until(20_000, "the modem's store is empty", |u| u.modem.fake().store.is_empty());
         u.wait(400_000);
@@ -259,7 +261,6 @@ fn a_message_waits_for_a_network_and_over_a_restart() {
     let mut u = Unit::boot(&disk, &modem);
     assert_eq!(u.texts("Priya Devi")[0].1, Some(Delivery::Waiting));
     assert!(modem.fake().sent.is_empty());
-    u.switch_on();
     u.until(90_000, "it is sent", |u| u.texts("Priya Devi")[0].1 == Some(Delivery::Sent));
     u.wait(120_000);
     assert_eq!(modem.fake().sent.len(), 1);
@@ -278,7 +279,6 @@ fn a_message_is_never_sent_twice_by_itself() {
         let modem = u.die();
         let before = modem.fake().sent.len();
         let mut u = Unit::boot(&disk, &modem);
-        u.switch_on();
         u.wait(80_000);
         let sent = modem.fake().sent.len();
         // In the first moment it may not have been stored at all.
@@ -307,6 +307,62 @@ fn a_message_is_never_sent_twice_by_itself() {
         assert_eq!(sent, 1, "{ms}");
     }
     assert!(perhaps > 0 && later > 0, "{perhaps} {later}: the test meets both");
+}
+
+/// On the device the screens, the store and the modem take their turns in any order. Here chance says which one is
+/// next, and when the power goes.
+#[test]
+fn nothing_is_lost_or_doubled_in_any_order() {
+    let (mut perhaps, mut later, mut early) = (0, 0, 0);
+    for seed in 0..60_u32 {
+        let mut dice = seed.wrapping_mul(0x9E37_79B9) | 1;
+        let mut roll = |n: u32| {
+            dice ^= dice << 13;
+            dice ^= dice >> 17;
+            dice ^= dice << 5;
+            dice % n
+        };
+        let disk = disk();
+        let mut u = Unit::on_air(&disk, Radio4G::default());
+        u.write_to_priya("On my way");
+        u.modem.fake().text_in("+445550163", "Snow above the trees", air::NOON);
+        for _ in 0..roll(40) {
+            match roll(4) {
+                0 | 1 => u.carry(),
+                2 => u.s.wait(1),
+                _ => {
+                    let to = u.modem.now() + u64::from(roll(300));
+                    u.modem.go(u.driver.as_mut(), to);
+                }
+            }
+        }
+        let modem = u.die();
+        let before = modem.fake().sent.len();
+        let mut u = Unit::boot(&disk, &modem);
+        u.wait(80_000);
+        let sent = modem.fake().sent.len();
+        let texts = u.texts("Priya Devi");
+        let of = |own: bool| texts.iter().filter(move |t| t.1.is_some() == own);
+        assert_eq!(of(false).count(), 1, "{seed}: what came is there once: {texts:?}");
+        assert!(modem.fake().store.is_empty(), "{seed}");
+        match of(true).next().map(|t| t.1) {
+            // The power went before the screens had told anybody.
+            None => {
+                assert_eq!(sent, 0, "{seed}: what was sent is in the list");
+                early += 1;
+            }
+            Some(Some(Delivery::Sent)) => {
+                assert_eq!(sent, 1, "{seed}");
+                later += 1 - before;
+            }
+            Some(Some(Delivery::Perhaps)) => {
+                assert_eq!(sent, before, "{seed}");
+                perhaps += 1;
+            }
+            t => panic!("{seed}: {t:?}"),
+        }
+    }
+    assert!(perhaps > 5 && later > 5 && early > 0, "{perhaps} {later} {early}: the test meets them all");
 }
 
 #[test]
@@ -426,7 +482,6 @@ fn messages_wait_until_the_store_is_open() {
     u.wait(5_000);
     let modem = u.die();
     let mut u = Unit::boot(&disk, &modem);
-    u.s.stage.sys.set_radio(Radio::Cellular, true);
     u.until(60_000, "a network", |u| u.sys().modem() == Modem::Ready);
     modem.fake().text_in("+445550163", "Are you up?", air::NOON);
     u.wait(30_000);
