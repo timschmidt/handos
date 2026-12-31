@@ -243,8 +243,9 @@ impl Device for Bare {
             ),
             // Until a radio sends, by mesh or as text messages.
             Feature::App(Id::Messages) => self.modem || self.radios[Radio::Mesh as usize].is_some(),
-            // Nothing carries a connection yet.
-            Feature::App(first) => first != Id::Hosts,
+            // Without Wi-Fi there is no way to a host.
+            Feature::App(Id::Hosts) => self.radios[Radio::Wifi as usize].is_some(),
+            Feature::App(_) => true,
             Feature::Flag(_) => true,
         }
     }

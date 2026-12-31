@@ -100,8 +100,29 @@ Shows what the device feels: **Motion**, **Steps**, **Light** and **Radio**. **H
 
 ## Terminal
 
-For work on another computer by SSH. The device does not show it yet: it runs in the simulator only.
+For work on another computer by SSH. It needs a Wi-Fi network: join one in Settings first.
 
 ![Hosts](../../design/screens/52-ssh-hosts.png)
 
-It keeps a list of hosts, logs in with a key from the vault or with a password, and stops if a host shows another key than before. Compare the key the first time.
+**Hosts** lists the computers that you reach. **New host** asks for the address, the user, and how to log in:
+
+- with a password, which is asked for each time and never kept;
+- with a key from the vault. Make one there, and put its public half on the other computer, into `~/.ssh/authorized_keys`.
+
+The first time the device shows the key of the host. Compare it: on the other computer, `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints it. If the host shows another key one day, the device stops. That happens after a new installation, and also if somebody is in between.
+
+In the terminal the menu has:
+
+| Key | What it does |
+|---|---|
+| `sym` `W` | **On its side**: 80 columns instead of 40 |
+| `sym` `C` | **Copy** what is marked, or what is to be seen. Hold a word to mark it. |
+| `sym` `V` | **Paste** |
+| `sym` `H` | **Hosts** |
+| `sym` `D` | **Disconnect**. The text goes with it. |
+
+Slide a finger down to read what has gone by.
+
+There is one connection at a time. It goes on while the device is locked, and nothing of it is to be seen until you unlock. If the Wi-Fi goes, the connection ends and says so, also if your last typing may not have arrived; `Enter` connects again. What runs on the other computer usually ends with it, unless you started it in `tmux` or `screen` there.
+
+What does not work: computers that have no host key of the kind Ed25519, names that end in `.local`, and addresses of IPv6.

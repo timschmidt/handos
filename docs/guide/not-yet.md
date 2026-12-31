@@ -10,7 +10,6 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 |---|---|
 | **Messages** | No messages by mesh. The radio does not transmit. |
 | **Radio region** | Neither this setting nor the name on the mesh, as that radio is not used. |
-| **Terminal** | No SSH. |
 | **Sleep** | The device stays awake. Lock it, or switch it off. |
 | **Storage mode…** | Nothing to prepare the device for months in a drawer. |
 | **Card reader** | A computer cannot see the card by USB. Take it out. |
@@ -27,6 +26,7 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 These are in the firmware and work in the simulator. On the device they have not run at all, or only for a moment:
 
 - joining a Wi-Fi network, and the time from the network
+- the terminal: it was tried with SSH servers in the simulator, and not on the device
 - the music player: it ran, but nobody has listened to it yet
 - a card that is put in or taken out while the device runs: it looks for it every few seconds while you use it, and tells you
 - the recorder: it is there, but nothing has been recorded on the device yet

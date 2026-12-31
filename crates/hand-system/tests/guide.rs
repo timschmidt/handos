@@ -6,7 +6,7 @@
 //! `` `sym` `N` `` has the words of the menu behind it.
 
 use hand_apps::Id;
-use hand_apps::services::{Action, Device, Feature, Pref, Request};
+use hand_apps::services::{Action, Device, Feature, Pref, Radio, Request};
 use hand_apps::strings::EN;
 use hand_system::Bare;
 use std::collections::{BTreeMap, BTreeSet};
@@ -312,9 +312,10 @@ fn what_is_not_built_is_in_the_list() {
     device.lights = true;
     // It has its program, which comes with the Rune image.
     device.motion.works = true;
+    // The firmware has this one, and without it there would be no terminal.
+    device.radios[Radio::Wifi as usize] = Some(false);
     let mut names = vec![
         (Feature::App(Id::Recorder), EN.recorder),
-        (Feature::App(Id::Hosts), EN.apps[8]),
         (Feature::App(Id::Messages), EN.messages),
         (Feature::Act(Action::Sleep), EN.sleep),
         (Feature::Act(Action::StorageMode), EN.storage_mode),
