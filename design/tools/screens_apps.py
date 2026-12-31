@@ -1021,12 +1021,15 @@ def recorder(c):
     ui.bar(c, ("icon:stop|Stop", {"on": True}), "icon:pause", right=("icon:star|Mark",))
 
 
+TIDE_TABLE = "Nobody in Orrin owned a clock that agreed with another, so the town kept time by the ferry. When its bell came over the water the bakers opened and the school shut, and if there was fog, the day simply waited. Ida had the only tide table. She had ruled it herself, in pencil, on the back of a chart of some other sea."
+
+
 @screen("72-reader", "Reader. A page is a page: no scrolling. Space turns it; the panel then settles to full black.", MED)
 def reader(c):
     ui.title(c, "The Glass Ferry")
     c.text(120, TOP + 14, "4", "readb", align="c")
     c.text(120, TOP + 36, "The Tide Table", "readb", align="c")
-    c.para(12, TOP + 64, "    Nobody in Orrin owned a clock that agreed with another, so the town kept time by the ferry. When its bell came over the water the bakers opened and the school shut, and if there was fog, the day simply waited. Ida had the only tide table. She had ruled it herself, in pencil, on the back of a chart of some other sea.", 218, "read", 19, maxl=11)
+    c.para(12, TOP + 64, "    " + TIDE_TABLE, 218, "read", 19, maxl=11)
     c.rect(0, BOT, W, 1)
     ui.progress(c, 8, BOT + 9, 224, .31, 6)
     c.text(8, BOT + 21, "Page 62 of 201", "small")

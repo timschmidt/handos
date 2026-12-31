@@ -507,6 +507,12 @@ pub fn movement<S: Settings + ?Sized>(sys: &S) -> Movement {
     }
 }
 
+/// Text is large where there is room for it.
+#[must_use]
+pub fn large<S: Settings + ?Sized>(sys: &S) -> bool {
+    sys.pref(Pref::RowSize) != 0
+}
+
 /// All services together.
 pub trait System:
     Device

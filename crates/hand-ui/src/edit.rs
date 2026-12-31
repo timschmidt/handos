@@ -27,6 +27,8 @@ pub struct Edit {
     pub(crate) secret: bool,
     /// A screen reader does not say it by itself.
     pub(crate) unsaid: bool,
+    /// `top` belongs to lines of large text.
+    pub(crate) large: bool,
 }
 
 /// One move of the caret.

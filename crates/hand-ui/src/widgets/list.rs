@@ -108,6 +108,7 @@ pub fn draw_row(c: &mut Canvas<'_>, r: Rect, row: &Row<'_>, sel: bool) {
     let ink = if sel { Ink::White } else { Ink::Black };
     let (mut x, mut end) = (r.x + layout::MARGIN, r.right() - layout::MARGIN);
     let mid = r.y + (r.h - 9) / 2;
+    let font = if row.bold { &UI_BOLD } else { &UI };
     if let Some(on) = row.check {
         draw_check(c, x, r.y + (r.h - 13) / 2, on, ink);
         x += 21;
@@ -124,14 +125,20 @@ pub fn draw_row(c: &mut Canvas<'_>, r: Rect, row: &Row<'_>, sel: bool) {
         c.image(end - 5, mid, &icons::CHEVRON, ink);
         end -= 12;
     }
-    if !row.value.is_empty() {
-        end = c.text_right(end, mid, row.value, &UI, ink) - 8;
-    }
     let two = !row.sub.is_empty();
+    // What a large name leaves for the text beside it, from `x` to `end`. With
+    // normal text nobody asks, and measuring takes time.
+    let name = if c.is_large() { c.face(font).width(row.text) } else { 0 };
+    if !row.value.is_empty() {
+        // Beside all of the second line, too.
+        let left = if c.is_large() { name.max(SMALL.width(row.sub)) } else { 0 };
+        end = c.label_right(end, mid, (end - x - 8 - left).max(0), row.value, &UI, ink) - 8;
+    }
+    let (first, second) = c.two_lines(r, (6, 20));
     // With a corner note, the mark goes below it, beside the second line.
     let mut sub_end = end;
     if let Some(im) = row.mark {
-        let middle = if row.corner.is_empty() { mid + 5 } else { r.y + 23 };
+        let middle = if row.corner.is_empty() { mid + 5 } else { second + 3 };
         c.image(end - im.w, middle - im.h / 2, im, ink);
         sub_end -= im.w + 4;
         if row.corner.is_empty() {
@@ -139,12 +146,11 @@ pub fn draw_row(c: &mut Canvas<'_>, r: Rect, row: &Row<'_>, sel: bool) {
         }
     }
     if !row.corner.is_empty() {
-        end = c.text_right(end, r.y + 6, row.corner, &SMALL, ink) - 8;
+        end = c.label_right(end, first, (end - x - 8 - name).max(0), row.corner, &SMALL, ink) - 8;
     }
-    let font = if row.bold { &UI_BOLD } else { &UI };
-    c.text_fit(x, if two { r.y + 6 } else { mid }, end - x, row.text, font, ink);
+    c.label(x, if two { first } else { mid }, end - x, row.text, font, ink);
     if two {
-        c.text_fit(x, r.y + 20, sub_end - x, row.sub, &SMALL, ink);
+        c.label(x, second, sub_end - x, row.sub, &SMALL, ink);
     }
     if !row.last && !sel {
         c.dots(r.x + 8, r.bottom() - 1, r.w - 16, Ink::Black);
@@ -163,11 +169,14 @@ pub fn draw_scrollbar(c: &mut Canvas<'_>, r: Rect, first: i32, shown: i32, all: 
 }
 
 /// The place in a list: the selected row and how far it is scrolled.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct ListState {
     sel: usize,
     /// Pixels above the first visible one.
     top: i32,
+    /// The height of a row that `top` was counted with. Until the list is drawn
+    /// that is 1, and `top` counts rows.
+    row: i32,
     /// A finger moves the list now.
     moving: bool,
     /// It was moved by touch, so the selection may be out of sight.
@@ -185,6 +194,12 @@ pub enum ListEvent {
     Hold(usize),
 }
 
+impl Default for ListState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ListState {
     #[must_use]
     pub const fn new() -> Self {
@@ -194,7 +209,7 @@ impl ListState {
     /// With row `sel` selected; it scrolls into view when drawn.
     #[must_use]
     pub const fn at(sel: usize) -> Self {
-        Self { sel, top: 0, moving: false, loose: false, slide: None }
+        Self { sel, top: 0, row: 1, moving: false, loose: false, slide: None }
     }
 
     #[must_use]
@@ -210,9 +225,9 @@ impl ListState {
     }
 
     /// The selected row is number `sel` now, since others have come or gone.
-    /// It stays where it is on the screen. `h` is the height of a row.
-    pub fn follow(&mut self, sel: usize, h: i32) {
-        let by = (sel as i32 - self.sel as i32) * h;
+    /// It stays where it is on the screen.
+    pub fn follow(&mut self, sel: usize) {
+        let by = (sel as i32 - self.sel as i32) * self.row;
         self.sel = sel;
         self.top += by;
         if let Some((from, _)) = &mut self.slide {
@@ -220,10 +235,24 @@ impl ListState {
         }
     }
 
-    /// Two numbers that restore this place: see [`ListState::restore`].
+    /// The row that lies `y` pixels below the upper edge. There may be none.
+    #[must_use]
+    pub fn under(&self, y: i32) -> Option<usize> {
+        usize::try_from((y + self.top).div_euclid(self.row)).ok()
+    }
+
+    /// The place stays the same rows when their height changes.
+    fn size(&mut self, row: i32) {
+        if self.row != row {
+            (self.top, self.row, self.slide) = ((self.top / self.row).saturating_mul(row), row, None);
+        }
+    }
+
+    /// Two numbers that restore this place, the chosen row and the first one in
+    /// sight: see [`ListState::restore`].
     #[must_use]
     pub fn save(&self) -> (u32, u32) {
-        (u32::try_from(self.sel).unwrap_or(0), self.top.unsigned_abs())
+        (u32::try_from(self.sel).unwrap_or(0), (self.top / self.row).unsigned_abs())
     }
 
     #[must_use]
@@ -258,7 +287,7 @@ impl Ui<'_> {
         hit
     }
 
-    /// A list of `count` rows, each `row_h` high, in `area`. `draw` draws one
+    /// A list of `count` rows, each `row_h` high with normal text, in `area`. `draw` draws one
     /// row, given whether it is selected; only visible rows are drawn.
     ///
     /// Arrows move by a row, page keys by a page, a finger by pixels, or by a
@@ -273,7 +302,8 @@ impl Ui<'_> {
         st: &mut ListState,
         mut draw: impl FnMut(&mut Canvas<'_>, Rect, usize, bool),
     ) -> Option<ListEvent> {
-        let row_h = row_h.max(1);
+        let row_h = self.c.row_height(row_h.max(1), area.h);
+        st.size(row_h);
         let n = i32::try_from(count).unwrap_or(i32::MAX / row_h).min(i32::MAX / row_h);
         let page = (area.h / row_h).max(1);
         let most = (n - page).max(0) * row_h;

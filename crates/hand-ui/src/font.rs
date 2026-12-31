@@ -126,6 +126,22 @@ impl Font {
         if self.cell.0 != 0 { self.cell.0 } else { self.glyph(c).advance }
     }
 
+    /// The face that takes its place with large text. Books get the one of the
+    /// interface: another with serifs would take 14 KB. Those for figures and
+    /// code stay.
+    #[must_use]
+    pub fn larger(&'static self) -> &'static Font {
+        let steps = [
+            (&UI, &LARGE),
+            (&UI_BOLD, &HEAD),
+            (&SMALL, &UI),
+            (&SMALL_BOLD, &UI_BOLD),
+            (&READ, &LARGE),
+            (&READ_BOLD, &HEAD),
+        ];
+        steps.into_iter().find(|s| core::ptr::eq(s.0, self)).map_or(self, |s| s.1)
+    }
+
     /// Width of one line of text.
     #[must_use]
     pub fn width(&self, s: &str) -> i32 {
@@ -205,6 +221,9 @@ face!(
     /// DejaVu Sans Condensed Bold 17: headings inside a page.
     HEAD, "head");
 face!(
+    /// DejaVu Sans Condensed 17: the interface with large text.
+    LARGE, "large");
+face!(
     /// DejaVu Serif Condensed 14: the reader.
     READ, "read");
 face!(
@@ -233,13 +252,27 @@ face!(
 mod tests {
     use super::*;
 
-    static ALL: [&Font; 13] =
-        [&UI, &UI_BOLD, &SMALL, &SMALL_BOLD, &HEAD, &READ, &READ_BOLD, &NUM26, &NUM56, &NUM84, &TERM5, &TERM6, &TERM8];
+    static ALL: [&Font; 14] = [
+        &UI,
+        &UI_BOLD,
+        &SMALL,
+        &SMALL_BOLD,
+        &HEAD,
+        &LARGE,
+        &READ,
+        &READ_BOLD,
+        &NUM26,
+        &NUM56,
+        &NUM84,
+        &TERM5,
+        &TERM6,
+        &TERM8,
+    ];
 
     #[test]
     fn interface_faces_cover_the_promised_scripts() {
         let text = "Ærøskøbing Łódź Őrség Çeşme Țară ẞ Ελλάδα Ώ Привіт Ґанок Ўзбек Ѝ Қазақ “–—…” ← → ↑ ↓ − × ÷ € ₽ ₴ ° • ⌫ ⏎ ⇧";
-        for f in &ALL[..5] {
+        for f in &ALL[..6] {
             for c in text.chars() {
                 assert!(f.has(c), "{c} {:04x}", c as u32);
             }

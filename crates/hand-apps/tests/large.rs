@@ -1,0 +1,450 @@
+//! Large text on every screen of the packet: nothing is cut, covered or lost
+//! that is whole with normal text.
+
+use hand_apps::fake::rune::Desk;
+use hand_apps::scenes::{SCENES, Stage};
+use hand_apps::services::*;
+use hand_apps::{Id, Notice};
+use hand_ui::{Font, Key, Point, Rect, Surface, Told, font};
+use std::collections::{BTreeSet, HashMap};
+
+static FACES: [&Font; 14] = [
+    &font::UI,
+    &font::UI_BOLD,
+    &font::SMALL,
+    &font::SMALL_BOLD,
+    &font::HEAD,
+    &font::LARGE,
+    &font::READ,
+    &font::READ_BOLD,
+    &font::NUM26,
+    &font::NUM56,
+    &font::NUM84,
+    &font::TERM5,
+    &font::TERM6,
+    &font::TERM8,
+];
+
+/// The pixels of a text that ends in "…" if it was cut.
+struct Drawn {
+    text: String,
+    at: Rect,
+    cut: bool,
+    ink: Vec<Point>,
+    black: bool,
+    /// Pixels that had the text's colour before.
+    lost: usize,
+}
+
+/// A screen that knows which text drew which pixel.
+struct Paper {
+    size: (i32, i32),
+    px: Vec<bool>,
+    /// What each pixel was before the last change, since the last text.
+    before: HashMap<(i32, i32), bool>,
+    texts: Vec<Drawn>,
+    controls: Vec<Rect>,
+    /// Look for the pixels of texts, which takes time.
+    looks: bool,
+}
+
+impl Paper {
+    fn of(s: &mut Stage) -> Self {
+        Self::draw(s, true)
+    }
+
+    fn draw(s: &mut Stage, looks: bool) -> Self {
+        let (px, before) = (vec![false; 240 * 320], HashMap::new());
+        let mut p = Self { size: (240, 320), px, before, texts: vec![], controls: vec![], looks };
+        s.shell.draw(&mut s.sys, &mut p, s.now);
+        p
+    }
+
+    fn get(&self, p: Point) -> bool {
+        self.px.get((p.y * 240 + p.x) as usize).copied().unwrap_or(false)
+    }
+
+    /// The pixels of `text` in the face that has just drawn it at `at`.
+    fn find(&self, at: Rect, text: &str) -> Option<(Vec<Point>, bool, bool)> {
+        let drawn = |line: &str| {
+            FACES.iter().filter(|f| f.cap == at.h && f.width(line) == at.w).find_map(|f| {
+                let mut ink = pixels(f, at.x, at.y, line);
+                // Where two letters touch, the second one is on ink.
+                let mut times = HashMap::new();
+                ink.iter().for_each(|p| *times.entry((p.x, p.y)).or_insert(0) += 1);
+                ink.retain(|p| times[&(p.x, p.y)] == 1);
+                ink.retain(|p| self.before.contains_key(&(p.x, p.y)));
+                let black = ink.iter().filter(|p| self.get(**p)).count();
+                (!ink.is_empty() && (black == ink.len() || black == 0)).then_some((ink, black > 0))
+            })
+        };
+        if let Some((ink, black)) = drawn(text) {
+            return Some((ink, false, black));
+        }
+        let ends = text.char_indices().rev().map(|(i, _)| format!("{}…", text[..i].trim_end()));
+        ends.into_iter().find_map(|line| drawn(&line)).map(|(ink, black)| (ink, true, black))
+    }
+}
+
+fn pixels(f: &Font, mut x: i32, y: i32, s: &str) -> Vec<Point> {
+    let mut all = vec![];
+    for c in s.chars() {
+        let g = f.glyph(c);
+        for j in 0..g.h {
+            for i in 0..g.w {
+                if g.row(i, j) >> 31 != 0 {
+                    all.push(Point::new(x + g.dx + i, y + g.dy + j));
+                }
+            }
+        }
+        x += g.advance;
+    }
+    all
+}
+
+impl Surface for Paper {
+    fn size(&self) -> (i32, i32) {
+        self.size
+    }
+
+    fn write(&mut self, x: i32, y: i32, mask: u32, black: u32) {
+        for i in 0..32 {
+            if self.looks && mask << i >> 31 != 0 {
+                let at = (y * 240 + x + i) as usize;
+                self.before.insert((x + i, y), self.px[at]);
+                self.px[at] = black << i >> 31 != 0;
+            }
+        }
+    }
+
+    fn read(&self, x: i32, y: i32) -> u32 {
+        (0..32).filter(|i| x + i < 240).fold(0, |v, i| v | u32::from(self.get(Point::new(x + i, y))) << (31 - i))
+    }
+
+    fn tell(&mut self, what: Told<'_>) {
+        match what {
+            Told::Text { at, text, .. } => {
+                let found = if text.is_empty() || !self.looks { None } else { self.find(at, text) };
+                let (ink, cut, black) = found.unwrap_or_default();
+                let lost = ink.iter().filter(|p| self.before[&(p.x, p.y)] == black).count();
+                self.texts.push(Drawn { text: text.into(), at, cut, ink, black, lost });
+            }
+            Told::Switch { at, .. } | Told::Level { at, .. } => self.controls.push(at),
+            // What lies below is grey now.
+            Told::Layer(_) | Told::News => {
+                self.texts.clear();
+                self.controls.clear();
+            }
+            _ => return,
+        }
+        self.before.clear();
+    }
+}
+
+fn overlap(a: Rect, b: Rect) -> bool {
+    !a.intersect(&b).is_empty()
+}
+
+/// What is wrong with a picture, in words that name the text.
+fn faults(p: &Paper, wide: bool) -> BTreeSet<String> {
+    let mut all = BTreeSet::new();
+    let (w, h) = if wide { (320, 240) } else { (240, 320) };
+    for (i, t) in p.texts.iter().enumerate() {
+        let name = &t.text;
+        if t.cut {
+            all.insert(format!("cut: {name}"));
+        }
+        if t.at.x < 0 || t.at.right() > w || t.at.y < 0 || t.at.bottom() > h {
+            all.insert(format!("outside: {name}"));
+        }
+        for o in &p.texts[..i] {
+            if overlap(o.at, t.at) {
+                all.insert(format!("over another: {name} / {}", o.text));
+            }
+        }
+        if p.controls.iter().any(|c| overlap(*c, t.at)) {
+            all.insert(format!("over a control: {name}"));
+        }
+        if t.lost > 0 {
+            all.insert(format!("on ink: {name} {:?}", t.at));
+        }
+        // What came later has drawn over it.
+        let same = t.ink.iter().filter(|q| p.get(**q) == t.black).count();
+        if !wide && same != 0 && same != t.ink.len() {
+            all.insert(format!("covered: {name}"));
+        }
+    }
+    all
+}
+
+/// What can be read. Lines break elsewhere, so these are single words.
+fn words(p: &Paper) -> BTreeSet<String> {
+    p.texts.iter().flat_map(|t| t.text.split_whitespace()).map(String::from).collect()
+}
+
+/// Programs need a desk to run on.
+fn stage(name: &str) -> Stage {
+    let mut s = Stage::new();
+    if name.starts_with('r') {
+        let memory = Box::leak(Box::new(hand_apps::bench::Memory::new()));
+        s.sys.rune.desk = Desk::new(memory).map(|d| Box::leak(Box::new(d)));
+    }
+    s
+}
+
+fn sized(s: &mut Stage, size: i32) {
+    s.sys.set_pref(Pref::RowSize, size);
+    s.settle();
+}
+
+#[test]
+fn large_text_hides_nothing() {
+    let mut bad = vec![];
+    for (name, scene) in SCENES.into_iter().filter(|s| !s.0.starts_with('l')) {
+        let mut s = stage(name);
+        scene(&mut s);
+        let wide = name.contains("wide") || name.contains("sideways");
+        let normal = Paper::of(&mut s);
+        sized(&mut s, 1);
+        let large = Paper::of(&mut s);
+        let old = faults(&normal, wide);
+        for f in faults(&large, wide).difference(&old) {
+            bad.push(format!("{name}: {f}"));
+        }
+        // What does not fit any more is on the next pages.
+        let (wanted, mut found) = (words(&normal), words(&large));
+        for k in [[Key::PageUp; 12], [Key::Up; 12], [Key::PageDown; 12], [Key::Down; 12]].concat() {
+            if wanted.is_subset(&found) {
+                break;
+            }
+            s.keys(&[k]);
+            found.extend(words(&Paper::of(&mut s)));
+        }
+        for t in wanted.difference(&found) {
+            // The rest of the page of a book is on its next one, and the setting
+            // itself says something else now.
+            if !matches!((name, t.as_str()), ("72-reader" | "72c-find-in-book", _) | ("84-display", "Normal")) {
+                bad.push(format!("{name}: gone: {t}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} faults\n{}", bad.len(), bad.join("\n"));
+}
+
+/// What one sees after `act`, always with normal text, and what the bars say,
+/// or a dialog that lies over them.
+fn after(name: &str, scene: fn(&mut Stage), size: i32, act: impl Fn(&mut Stage)) -> (Vec<u32>, Vec<String>) {
+    let mut s = stage(name);
+    scene(&mut s);
+    sized(&mut s, size);
+    act(&mut s);
+    sized(&mut s, 0);
+    let texts = Paper::draw(&mut s, false).texts;
+    let in_bar = |t: &Drawn| !(22..282).contains(&t.at.y);
+    let any = texts.iter().any(in_bar);
+    let bars = texts.into_iter().filter(|t| in_bar(t) || !any).map(|t| t.text).collect();
+    (s.frame().to_vec(), bars)
+}
+
+/// Every word can be touched where it is now, and keys lead to the same place.
+#[test]
+fn a_touch_and_a_key_do_the_same_with_large_text() {
+    let (mut bad, mut n) = (vec![], 0);
+    let mut try_it = |name: &str, scene, what: String, normal: &dyn Fn(&mut Stage), large: &dyn Fn(&mut Stage)| {
+        let (a, b) = (after(name, scene, 0, normal), after(name, scene, 1, large));
+        n += 1;
+        // A caret between larger letters and the place in a list or a note that
+        // was opened may differ, but not what is open. The switch for the size
+        // undoes what this test did.
+        if a.0 != b.0 && a.1 != b.1 && what != "Rows" && what != "Large text" {
+            bad.push(format!("{name}: {what}"));
+        }
+    };
+    for (name, scene) in SCENES.into_iter().filter(|s| !s.0.starts_with('l')) {
+        let [normal, large] = [0, 1].map(|size| {
+            let mut s = stage(name);
+            scene(&mut s);
+            sized(&mut s, size);
+            Paper::draw(&mut s, false).texts
+        });
+        for (i, t) in normal.iter().enumerate() {
+            let nth = normal[..i].iter().filter(|o| o.text == t.text).count();
+            let Some(l) = large.iter().filter(|o| o.text == t.text).nth(nth) else { continue };
+            // What lies above the edge of a page cannot be touched.
+            if l.at != t.at && t.at.y > 22 && l.at.y > 22 {
+                let tap = |r: Rect| move |s: &mut Stage| s.tap(r.x + r.w / 2, r.y + r.h / 2);
+                try_it(name, scene, t.text.clone(), &tap(t.at), &tap(l.at));
+            }
+        }
+        for keys in [&[Key::Enter][..], &[Key::Down, Key::Enter], &[Key::Down, Key::Down, Key::Down, Key::Enter]] {
+            let press = |s: &mut Stage| s.keys(keys);
+            try_it(name, scene, format!("{keys:?}"), &press, &press);
+        }
+    }
+    assert!(bad.is_empty(), "{} of {n} differ\n{}", bad.len(), bad.join("\n"));
+}
+
+/// The first text at the left edge below the title that `is` one.
+fn first(s: &mut Stage, is: impl Fn(&Drawn) -> bool) -> String {
+    let p = Paper::of(s);
+    let mut all: Vec<&Drawn> = p.texts.iter().filter(|t| t.at.y >= 22 && t.at.x == 8 && is(t)).collect();
+    all.sort_by_key(|t| t.at.y);
+    all.first().unwrap().text.clone()
+}
+
+#[test]
+fn an_open_list_changes_at_once_and_keeps_its_place() {
+    let mut s = Stage::new();
+    s.open(Id::Licences, 0);
+    s.keys(&[Key::PageDown, Key::PageDown, Key::PageDown, Key::Up, Key::Up, Key::Up]);
+    s.settle();
+    let chosen = |s: &mut Stage| first(s, |t| !t.black);
+    let (top, on) = (first(&mut s, |_| true), chosen(&mut s));
+    let before = s.frame().to_vec();
+    let rows = |s: &mut Stage| Paper::of(s).texts.iter().filter(|t| t.at.x == 8 && t.at.y >= 22).count();
+    let count = rows(&mut s);
+    s.sys.set_pref(Pref::RowSize, 1);
+    // The very next picture.
+    assert!(rows(&mut s) < count);
+    assert_eq!((first(&mut s, |_| true), chosen(&mut s)), (top, on.clone()));
+    sized(&mut s, 0);
+    assert!(s.frame()[..] == before[..]);
+    // The last row in sight is chosen: it stays in sight.
+    s.keys(&[Key::PageDown, Key::PageDown, Key::PageDown]);
+    s.settle();
+    let on = chosen(&mut s);
+    sized(&mut s, 1);
+    assert_eq!(chosen(&mut s), on);
+}
+
+#[test]
+fn a_conversation_and_a_note_keep_their_place() {
+    let mut s = Stage::new();
+    let at = s.sys.now.moment();
+    for i in 0..40 {
+        let text = format!("Number {i} {}", "and some more words ".repeat(i % 4));
+        s.sys.comms.say(1, &text, at, Delivery::Delivered);
+    }
+    s.open(Id::Conversation, 1);
+    s.keys(&[Key::PageUp; 5]);
+    s.settle();
+    // The newest one that is in sight.
+    let newest = |s: &mut Stage| {
+        let p = Paper::of(s);
+        let all = p.texts.iter().filter(|t| t.text.starts_with("Number") && t.at.y < 230);
+        all.max_by_key(|t| t.at.y).unwrap().text.split(' ').nth(1).unwrap().to_string()
+    };
+    let was = newest(&mut s);
+    assert_ne!(was, "39");
+    sized(&mut s, 1);
+    assert_eq!(newest(&mut s), was);
+    sized(&mut s, 0);
+    assert_eq!(newest(&mut s), was);
+
+    let mut s = Stage::new();
+    s.open(Id::NoteEdit, 0);
+    s.keys(&[Key::Enter]);
+    for i in 0..8 {
+        s.type_text(&format!("Line {i}"));
+        s.keys(&[Key::Enter]);
+    }
+    s.keys(&[Key::Up; 11]);
+    s.settle();
+    let top = first(&mut s, |_| true);
+    sized(&mut s, 1);
+    let now = first(&mut s, |_| true);
+    // The line that has the same beginning, or ends behind it.
+    let mut words = String::new();
+    s.sys.note_text(0).unwrap().text().clone_into(&mut words);
+    let (a, b) = (words.find(top.trim()).unwrap(), words.find(now.trim()).unwrap());
+    assert!(a > 0 && b <= a && a < b + now.len(), "{top} / {now}");
+}
+
+/// A program does not choose the size, so its page follows it.
+#[test]
+fn a_page_of_a_program_follows_the_size() {
+    use hand_rune_abi::link::Link;
+    use hand_rune_abi::msg::{Run, from_rune, to_rune};
+    use hand_rune_abi::page::{Head, Part, Row, Style, Texts, write_list};
+    let mut s = Stage::new();
+    let (desk, ring) = Desk::for_rune(Box::leak(Box::new(hand_apps::bench::Memory::new()))).unwrap();
+    s.sys.rune.desk = Some(Box::leak(Box::new(desk)));
+    let link = Link::join(ring).unwrap();
+    s.open(Id::RuneApp, 1);
+    let (mut inbox, mut run) = (vec![0; 200_000], 0);
+    while let Some((kind, len)) = link.receive(&mut inbox).unwrap() {
+        if kind == to_rune::RUN {
+            run = Run::read(&inbox[..len]).unwrap().run;
+        }
+    }
+    for list in [true, false] {
+        let mut buf = [0; 2000];
+        let mut w = hand_rune_abi::bytes::Writer::new(&mut buf);
+        Head { run, shape: u32::from(list) + 1, place: 1, seen: 0, flags: 0, title: "Parts" }.write(&mut w);
+        w.u8(0).u16(0).u8(1).text("Add").u8(0).u16(if list { 2 } else { 10 });
+        let long = "A sentence that is long enough for two lines of it, or for three.";
+        let text = |w: &mut hand_rune_abi::bytes::Writer<'_>, style, text| {
+            _ = w.sized(|w| Part::Text { style, text }.write(w))
+        };
+        text(&mut w, Style::Plain, long);
+        if list {
+            w.sized(|w| {
+                write_list(w, (true, true), (0, |_| {}), "None", |w| {
+                    for text in ["Walk", "Read", "Sleep", "Eat"] {
+                        Row { text, sub: "3 days", ticked: Some(true), value: "7", ..Row::default() }.write(w);
+                    }
+                    4
+                });
+            });
+        } else {
+            text(&mut w, Style::Bold, long);
+            text(&mut w, Style::Small, long);
+            text(&mut w, Style::Big, "Not a figure");
+            text(&mut w, Style::Big, "12:45");
+            w.sized(|w| Part::Slider { label: "Tip in per cent", from: 0, to: 30, value: 10 }.write(w));
+            w.sized(|w| Part::Field { label: "Name", text: "Something" }.write(w));
+            w.sized(|w| Part::Number { label: "Persons", text: "42", decimals: false }.write(w));
+            w.sized(|w| Part::Switch { label: "Rounded up", on: true }.write(w));
+            w.sized(|w| {
+                Part::Pick { label: "Size", chosen: Some(1), values: Texts::default() }.write(w);
+                w.u16(2).text("Small").text("Medium");
+            });
+        }
+        link.send(from_rune::PAGE, &[w.done().unwrap()]).unwrap();
+        s.sys.poll_rune(s.now);
+        s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+        let seen = [0, 1].map(|size| {
+            sized(&mut s, size);
+            let (mut all, mut bad, mut highest) = (BTreeSet::new(), BTreeSet::new(), 0);
+            for _ in 0..12 {
+                let p = Paper::of(&mut s);
+                highest = highest.max(p.texts.iter().filter(|t| t.at.y > 22).map(|t| t.at.h).max().unwrap());
+                all.extend(words(&p));
+                // What is half in sight at the edge of a page that moves.
+                bad.extend(faults(&p, false).into_iter().filter(|f| f.starts_with("cut") || f.starts_with("over")));
+                s.keys(&[Key::Down]);
+            }
+            assert!(bad.is_empty(), "{size} {bad:?}");
+            s.keys(&[Key::Up; 11]);
+            (all, highest)
+        });
+        assert_eq!(seen[0].0, seen[1].0);
+        assert!(!list || (seen[0].1, seen[1].1) == (9, 13));
+    }
+}
+
+/// Two sentences that need two lines each make one paragraph, but what goes on
+/// from the heading stays by itself.
+#[test]
+fn an_empty_page_reads_well() {
+    let lines = |name: &str| {
+        let mut s = Stage::new();
+        s.play(name);
+        sized(&mut s, 1);
+        let below = |t: &Drawn| (168..282).contains(&t.at.y);
+        Paper::of(&mut s).texts.into_iter().filter(below).map(|t| t.text).collect::<Vec<_>>()
+    };
+    assert_eq!(lines("32d-nobody")[0].trim_end(), "since the last start");
+    let alarms = lines("61g-no-alarms");
+    assert!(alarms.len() == 3 && alarms.iter().all(|l| l.contains(' ')), "{alarms:?}");
+}

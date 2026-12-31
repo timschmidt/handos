@@ -451,6 +451,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         }
         self.talk.set_name(&self.rest.mesh_name());
         self.console.hosts = self.kept.hosts.load();
+        self.reader.set_large(large(&self.rest));
         self.reader.set_whole_card(self.rest.pref(Pref::BooksAnywhere) != 0);
         self.reader.set_by_title(self.rest.pref(Pref::BooksByTitle) != 0);
         self.rune.load(&mut self.organiser);
@@ -1106,6 +1107,9 @@ forward!(rest: Settings {
         }
         self.rest.set_pref(p, v);
         self.setting_changed();
+        if p == Pref::RowSize {
+            self.reader.set_large(v != 0);
+        }
         if p == Pref::Zone && self.dated {
             self.set_time(self.organiser.utc().into(), Zone::Floating, self.ms);
         }

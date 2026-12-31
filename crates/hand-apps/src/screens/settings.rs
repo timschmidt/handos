@@ -476,7 +476,13 @@ fn kb(n: u32) -> Str<12> {
 }
 
 fn slider(ui: &mut Ui<'_>, r: Rect, row: &Row<'_>, v: &mut i32) -> bool {
-    draw_row(&mut ui.c, r, row, false);
+    if ui.c.is_large() {
+        // Large words end before the slider.
+        draw_row(&mut ui.c, Rect { w: 112, ..r }, &row.last(), false);
+        ui.c.dots(8, r.bottom() - 1, 224, Ink::Black);
+    } else {
+        draw_row(&mut ui.c, r, row, false);
+    }
     ui.slider(108, r.y + 9, 124, v, 100)
 }
 

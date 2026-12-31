@@ -4,7 +4,7 @@
 //! is drawn first and receives no events.
 
 use super::controls::{Button, StripKey};
-use crate::font::{HEAD, SMALL, TERM6, TERM8, UI, UI_BOLD};
+use crate::font::{Font, HEAD, LARGE, SMALL, TERM6, TERM8, UI, UI_BOLD};
 use crate::geom::{Point, Rect};
 use crate::image::{Image, icons};
 use crate::keys::{Key, Mode, Press};
@@ -16,6 +16,8 @@ use crate::ui::Ui;
 use crate::{Canvas, Ink};
 
 const TITLE: i32 = layout::TITLE_BAR;
+/// From line to line of large text.
+const LEAD_LARGE: i32 = 21;
 
 /// A question or a small form.
 #[derive(Clone, Copy, Debug, Default)]
@@ -55,9 +57,14 @@ impl Ui<'_> {
         // Lines are longer sideways, where there is less height.
         let wide = if screen.w > screen.h { 288 } else { 216 };
         let indent = if d.icon.is_some() { 24 } else { 0 };
-        let body = || UI.lines(d.body, wide - 24 - indent).filter(|_| !d.body.is_empty());
-        let text_h = 16 * body().count() as i32;
-        let h = TITLE + 10 + text_h + d.room + 42;
+        let count =
+            |font: &'static Font| if d.body.is_empty() { 0 } else { font.lines(d.body, wide - 24 - indent).count() };
+        let height = |font, lead| TITLE + 10 + lead * count(font) as i32 + d.room + 42;
+        // Large text as long as all of it has room.
+        let large = self.c.is_large() && height(&LARGE, LEAD_LARGE) <= screen.h - 4;
+        let (font, lead) = if large { (&LARGE, LEAD_LARGE) } else { (&UI, 16) };
+        let body = || font.lines(d.body, wide - 24 - indent).filter(|_| !d.body.is_empty());
+        let h = height(font, lead);
         // Never lower than the screen has room for.
         let y = d.y.unwrap_or((screen.h - h) / 2).min(screen.h - h - 2).max(0);
         let r = Rect::new((screen.w - wide) / 2, y, wide, h);
@@ -67,7 +74,7 @@ impl Ui<'_> {
         self.c.card(r, 5, layout::RULE, Ink::Black, Ink::White);
         self.c.round(Rect::new(r.x, r.y, wide, TITLE), 5, Ink::Black);
         self.c.fill(Rect::new(r.x, r.y + 12, wide, 10), Ink::Black);
-        self.c.text_centre(r.x + wide / 2, r.y + 6, d.head, &UI_BOLD, Ink::White);
+        self.c.label_centre(r.x + wide / 2, r.y + 6, wide - 16, d.head, &UI_BOLD, Ink::White);
         if let Some(im) = d.icon {
             self.c.image(r.x + 12, r.y + 32, im, Ink::Black);
         }
@@ -75,26 +82,29 @@ impl Ui<'_> {
         for (i, line) in body().enumerate() {
             let x = r.x + 12 + indent;
             match d.said {
-                None => _ = self.c.one_line(x, y, line, &UI, Ink::Black, i > 0),
+                None => _ = self.c.one_line(x, y, line, font, Ink::Black, i > 0),
                 Some(said) => {
-                    self.c.quiet_text(x, y, line, &UI, Ink::Black);
+                    self.c.quiet_text(x, y, line, font, Ink::Black);
                     if i == 0 {
                         self.c.tell(Rect::new(x, y, 1, 9), |at| Told::Text { at, text: said, goes_on: false });
                     }
                 }
             }
-            y += 16;
+            y += lead;
         }
         content(self, Rect::new(r.x, y, wide, d.room));
 
+        let width = |b: &Button<'_>, large| (b.large(large).label_width() + 20).max(56);
+        let all = buttons.iter().map(|b| width(b, true) + 10).sum::<i32>();
+        let large = self.c.is_large() && all <= wide - 14;
         let (mut x, mut used) = (r.right() - 12, None);
-        for (i, b) in buttons.iter().enumerate().rev() {
-            let w = (b.label_width() + 20).max(56);
+        for (i, b) in buttons.iter().map(|b| b.large(large)).enumerate().rev() {
+            let w = width(&b, large);
             x -= w;
             if b.is_default() {
                 self.autofocus();
             }
-            if self.button(Rect::new(x, r.bottom() - 36, w, 26), *b) {
+            if self.button(Rect::new(x, r.bottom() - 36, w, 26), b) {
                 used = Some(i);
             }
             x -= 10;
@@ -204,19 +214,31 @@ impl Menu {
         self.items().iter().map(|i| (i.id, &*i.label))
     }
 
-    /// Height of the sheet, for sliding it in.
-    #[must_use]
-    pub fn height(&self) -> i32 {
-        24 * self.count as i32 + 5 * self.items().iter().filter(|i| i.group).count() as i32 + 8
+    /// Height of the sheet with items of `h` pixels.
+    fn height(&self, h: i32) -> i32 {
+        h * self.count as i32 + 5 * self.items().iter().filter(|i| i.group).count() as i32 + 8
     }
 }
 
 impl Ui<'_> {
+    /// The height of an item. Large ones share what there is between the bars.
+    fn item_height(&self, m: &Menu) -> i32 {
+        let room = self.bar_top() - TITLE - m.height(0);
+        if self.c.is_large() { (room / m.count.max(1) as i32).clamp(24, 32) } else { 24 }
+    }
+
+    /// Height of an open menu, for sliding it in.
+    #[must_use]
+    pub fn menu_height(&self, m: &Menu) -> i32 {
+        m.height(self.item_height(m))
+    }
+
     /// An open menu, `lag` pixels before its final place.
     pub fn menu(&mut self, m: &Menu, lag: i32) -> Option<MenuEvent> {
         let (screen, bar) = (self.screen(), self.bar_top());
-        let widest = m.items().iter().map(|i| UI.width(&i.label)).max().unwrap_or(0);
-        let (w, h) = ((widest + 44).clamp(164, screen.w - 12), m.height());
+        let face = self.c.face(&UI);
+        let widest = m.items().iter().map(|i| face.width(&i.label)).max().unwrap_or(0);
+        let (w, h) = ((widest + 44).clamp(164, screen.w - 12), self.menu_height(m));
         let r = match m.place {
             Place::Title => Rect::new(6, TITLE - 2, w, h),
             Place::Corner => Rect::new(screen.w - 6 - w, bar - h - 2, w, h),
@@ -247,12 +269,15 @@ impl Ui<'_> {
         self.c.fill(r.moved(2, 2), Ink::Black);
         self.c.card(r, 4, layout::RULE, Ink::Black, Ink::White);
         let (mut y, mut out) = (r.y + 4, None);
+        let h = self.item_height(m);
+        // Where something `cap` pixels high lies in the middle of an item.
+        let middle = |cap: i32| (h - cap + 1) / 2;
         for i in m.items() {
             if i.group {
                 self.c.dots(r.x + 6, y + 2, r.w - 12, Ink::Black);
                 y += 5;
             }
-            let row = Rect::new(r.x + 3, y, r.w - 6, 24);
+            let row = Rect::new(r.x + 3, y, r.w - 6, h);
             if i.marked || m.items().iter().all(|i| !i.marked) {
                 self.autofocus();
             }
@@ -262,12 +287,13 @@ impl Ui<'_> {
             if on {
                 self.c.fill(row, Ink::Black);
             }
-            self.c.text(r.x + 10, y + 8, &i.label, &UI, ink);
+            let face = self.c.face_for(&UI, &i.label, r.w - 40);
+            self.c.text(r.x + 10, y + middle(face.cap), &i.label, face, ink);
             if let Some(l) = i.letter {
-                super::draw_keycap(&mut self.c, r.right() - 24, y + 5, l.encode_utf8(&mut [0; 4]), ink);
+                super::draw_keycap(&mut self.c, r.right() - 24, y + middle(14), l.encode_utf8(&mut [0; 4]), ink);
             }
             if i.marked {
-                self.c.image(r.right() - 20, y + 8, &icons::TICK, ink);
+                self.c.image(r.right() - 20, y + middle(9), &icons::TICK, ink);
             }
             if i.off.is_some() {
                 self.c.fade(row);
@@ -278,7 +304,7 @@ impl Ui<'_> {
                     None => out = Some(MenuEvent::Pick(i.id)),
                 }
             }
-            y += 24;
+            y += h;
         }
         // The frame of the sheet is not outside.
         self.touched(r);
@@ -289,10 +315,22 @@ impl Ui<'_> {
 /// Lines of the longest toast.
 const TOAST_LINES: usize = 4;
 
-/// How many lines a toast has on a screen of this width.
+/// The face of a toast, its lines and how far they are apart: large if that
+/// needs no more lines than there may be.
+fn toast_look(s: &str, width: i32, large: bool) -> (&'static Font, i32, i32) {
+    let lines = |f: &'static Font| if f.width(s) <= width - 24 { 1 } else { f.lines(s, width - 32).count() };
+    if large && lines(&HEAD) <= TOAST_LINES {
+        (&HEAD, lines(&HEAD) as i32, 20)
+    } else {
+        (&UI_BOLD, lines(&UI_BOLD).min(TOAST_LINES) as i32, 15)
+    }
+}
+
+/// The height of a toast on a screen of this width.
 #[must_use]
-pub fn toast_lines(s: &str, width: i32) -> i32 {
-    if UI_BOLD.width(s) <= width - 24 { 1 } else { UI_BOLD.lines(s, width - 32).take(TOAST_LINES).count() as i32 }
+pub fn toast_height(s: &str, width: i32, large: bool) -> i32 {
+    let (font, count, lead) = toast_look(s, width, large);
+    15 + font.cap + lead * (count - 1)
 }
 
 /// Words above the command bar, or where that would be: one line, or a few if
@@ -301,21 +339,22 @@ pub fn toast_lines(s: &str, width: i32) -> i32 {
 /// A screen reader hears `said` in its place, if there is one.
 pub fn draw_toast(c: &mut Canvas<'_>, s: &str, said: Option<&str>) {
     let (width, height) = c.size();
-    let count = toast_lines(s, width);
+    let (font, count, lead) = toast_look(s, width, c.is_large());
+    let h = toast_height(s, width, c.is_large());
     if count > 1 {
-        let lines = || UI_BOLD.lines(s, width - 32).take(TOAST_LINES);
-        let widest = lines().map(|l| UI_BOLD.width(l)).max().unwrap_or(0);
-        let (w, h) = (widest + 24, 9 + 15 * count);
+        let lines = || font.lines(s, width - 32).take(TOAST_LINES);
+        let widest = lines().map(|l| font.width(l)).max().unwrap_or(0);
+        let w = widest + 24;
         let r = Rect::new((width - w) / 2, height - layout::COMMAND_BAR - 8 - h, w, h);
         c.round(r.inset(-2), 8, Ink::White);
         c.round(r, 6, Ink::Black);
         for (i, line) in lines().enumerate() {
-            let x = width / 2 - UI_BOLD.width(line) / 2;
-            let y = r.y + 8 + 15 * i as i32;
+            let x = width / 2 - font.width(line) / 2;
+            let y = r.y + 8 + lead * i as i32;
             if said.is_some() {
-                c.quiet_text(x, y, line, &UI_BOLD, Ink::White);
+                c.quiet_text(x, y, line, font, Ink::White);
             } else {
-                c.one_line(x, y, line, &UI_BOLD, Ink::White, i > 0);
+                c.one_line(x, y, line, font, Ink::White, i > 0);
             }
         }
         if let Some(text) = said {
@@ -323,17 +362,17 @@ pub fn draw_toast(c: &mut Canvas<'_>, s: &str, said: Option<&str>) {
         }
         return;
     }
-    let w = (UI_BOLD.width(s) + 24).min(width - 8);
-    let r = Rect::new((width - w) / 2, height - layout::COMMAND_BAR - 32, w, 24);
+    let w = (font.width(s) + 24).min(width - 8);
+    let r = Rect::new((width - w) / 2, height - layout::COMMAND_BAR - 8 - h, w, h);
     c.round(r.inset(-2), 8, Ink::White);
     c.round(r, 6, Ink::Black);
-    let (head, dots) = UI_BOLD.fit(s, w - 16);
-    let x = width / 2 - (UI_BOLD.width(head) + if dots { UI_BOLD.advance('…') } else { 0 }) / 2;
+    let (head, dots) = font.fit(s, w - 16);
+    let x = width / 2 - (font.width(head) + if dots { font.advance('…') } else { 0 }) / 2;
     if let Some(text) = said {
-        c.quiet_fit(x, r.y + 8, w - 16, s, &UI_BOLD, Ink::White);
+        c.quiet_fit(x, r.y + 8, w - 16, s, font, Ink::White);
         c.tell(r, |at| Told::Text { at, text, goes_on: false });
     } else {
-        c.text_fit(x, r.y + 8, w - 16, s, &UI_BOLD, Ink::White);
+        c.text_fit(x, r.y + 8, w - 16, s, font, Ink::White);
     }
 }
 
@@ -356,8 +395,8 @@ impl Banner {
         c.fill(Rect::new(0, y, w, 44), Ink::Black);
         c.image(8, y + 9, self.icon, Ink::White);
         let end = c.text_right(w - 8, y + 9, &self.when, &SMALL, Ink::White) - 8;
-        c.text_fit(28, y + 8, end - 28, &self.head, &UI_BOLD, Ink::White);
-        c.text_fit(28, y + 26, w - 36, &self.text, &UI, Ink::White);
+        c.label(28, y + 8, end - 28, &self.head, &UI_BOLD, Ink::White);
+        c.label(28, y + 26, w - 36, &self.text, &UI, Ink::White);
         c.fill(Rect::new(0, y + 44, w, 2), Ink::White);
     }
 }

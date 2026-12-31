@@ -1197,6 +1197,62 @@
   "grey": false
  },
  {
+  "id": "l01-settings",
+  "group": "Large text",
+  "note": "Large text: six rows a page. The second line has the size of a normal first one.",
+  "black": 0.215,
+  "grey": false
+ },
+ {
+  "id": "l02-menu",
+  "group": "Large text",
+  "note": "Large text: a menu. Its items share the room between the bars, 32 px at most.",
+  "black": 0.163,
+  "grey": false
+ },
+ {
+  "id": "l03-dialog",
+  "group": "Large text",
+  "note": "Large text: a question. The dialog grows with its words; one that is too long for the screen keeps the normal size.",
+  "black": 0.199,
+  "grey": false
+ },
+ {
+  "id": "l04-notes",
+  "group": "Large text",
+  "note": "Large text: a list whose names are bold. The day in the corner grows where there is room beside the name.",
+  "black": 0.218,
+  "grey": false
+ },
+ {
+  "id": "l05-note-edit",
+  "group": "Large text",
+  "note": "Large text: a note. Lines are 26 px apart instead of 21.",
+  "black": 0.114,
+  "grey": false
+ },
+ {
+  "id": "l06-conversation",
+  "group": "Large text",
+  "note": "Large text: a conversation. The newest message stands above the field, the oldest go out at the top.",
+  "black": 0.276,
+  "grey": false
+ },
+ {
+  "id": "l07-sound",
+  "group": "Large text",
+  "note": "Large text: a page with a fixed number of rows. They keep their height; a value or a line that has no room for larger letters keeps its size.",
+  "black": 0.103,
+  "grey": false
+ },
+ {
+  "id": "l08-reader",
+  "group": "Large text",
+  "note": "Large text: a book. The larger letters are those of the interface; the place in the book stays the same.",
+  "black": 0.133,
+  "grey": false
+ },
+ {
   "id": "r01-projects",
   "group": "Rune",
   "note": "The Rune app: your projects. The second line says in words how each one stands. Enter opens the code, sym R runs it. Its menu also has Duplicate, Rename, Versions, Add to launcher, Console, Send and Delete.",

@@ -216,7 +216,7 @@ impl<'a> Ui<'a> {
     fn new(c: Canvas<'a>, st: &'a mut UiState, status: &'a Status, input: Option<Input>, now: u64) -> Self {
         let drawing = input.is_none();
         Self {
-            c,
+            c: c.sized(status.large),
             now,
             status,
             tools: None,

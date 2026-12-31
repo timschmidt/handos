@@ -46,12 +46,13 @@ struct Reader(Vec<(HashMap<u32, Vec<Letter>>, i32)>);
 
 impl Reader {
     fn new() -> Self {
-        let faces: [&Font; 13] = [
+        let faces: [&Font; 14] = [
             &font::UI,
             &font::UI_BOLD,
             &font::SMALL,
             &font::SMALL_BOLD,
             &font::HEAD,
+            &font::LARGE,
             &font::READ,
             &font::READ_BOLD,
             &font::NUM26,
@@ -384,8 +385,16 @@ fn no_time_is_shown_as_none() {
 fn texts_can_be_read() {
     const LINE: &str = "Speed 07:00, Company Il1|";
     let reader = Reader::new();
-    let faces =
-        [&font::UI, &font::UI_BOLD, &font::SMALL, &font::SMALL_BOLD, &font::HEAD, &font::READ, &font::READ_BOLD];
+    let faces = [
+        &font::UI,
+        &font::UI_BOLD,
+        &font::SMALL,
+        &font::SMALL_BOLD,
+        &font::HEAD,
+        &font::LARGE,
+        &font::READ,
+        &font::READ_BOLD,
+    ];
     for (i, f) in faces.iter().enumerate() {
         let mut paper = Paper(Vec::new());
         hand_ui::Canvas::new(&mut paper).text(3, 40, LINE, f, hand_ui::Ink::Black);

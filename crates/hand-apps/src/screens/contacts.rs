@@ -77,15 +77,19 @@ impl Screen for Contacts {
             let on = i == sel;
             let ink = if on { Ink::White } else { Ink::Black };
             c.fill(r, if on { Ink::Black } else { Ink::White });
-            c.text_fit(8, r.y + 8, 130, &p.name, if on { &UI_BOLD } else { &UI }, ink);
-            if p.reach.is_empty() {
-                c.image(180, r.y + 6, &icons::STATUS_MESH, ink);
-                c.text_right(222, r.y + 8, s.by_mesh, &SMALL, ink);
+            let y = r.y + (r.h - ROW_COMPACT) / 2;
+            let left = if p.reach.is_empty() {
+                let x = c.label_right(222, y + 8, 34, s.by_mesh, &SMALL, ink);
+                let x = 180.min(x - 14);
+                c.image(x, y + 6, &icons::STATUS_MESH, ink);
+                x
             } else {
-                c.text_right(222, r.y + 8, &p.reach, &SMALL, ink);
-            }
+                c.label_right(222, y + 8, 80, &p.reach, &SMALL, ink)
+            };
+            let room = if c.is_large() { left - 16 } else { 130 };
+            c.label(8, y + 8, room, &p.name, if on { &UI_BOLD } else { &UI }, ink);
             if !on {
-                c.dots(8, r.y + ROW_COMPACT - 1, 220, Ink::Black);
+                c.dots(8, r.bottom() - 1, 220, Ink::Black);
             }
         });
         if let Some(ListEvent::Open(i)) = event {
@@ -238,10 +242,10 @@ impl Screen for ContactCard {
         ui.c.text_centre(34, 48, &initials(&p.name), &HEAD, Ink::Black);
         ui.c.text_fit(70, 36, 164, &p.name, &HEAD, Ink::Black);
         let company = title_of(cx, Field::Company, self.id, "");
-        ui.c.text_fit(70, 58, 164, &company, &SMALL, Ink::Black);
+        ui.c.label(70, 58, 164, &company, &SMALL, Ink::Black);
         if let Some((minutes, hops)) = p.heard {
             let line: Str<64> = text!("{}: {} {} {}, {}", s.mesh, s.heard, s.age(minutes), s.ago, hops_text(s, hops));
-            ui.c.text_fit(70, 73, 164, &line, &SMALL, Ink::Black);
+            ui.c.label(70, 73, 164, &line, &SMALL, Ink::Black);
         }
         let mut nav = Nav::Stay;
         let mut y = 94;
@@ -255,8 +259,8 @@ impl Screen for ContactCard {
                 return false;
             }
             ui.c.dots(8, y, 224, Ink::Black);
-            ui.c.text(8, y + 10, label, &SMALL_BOLD, Ink::Black);
-            ui.c.text_fit(70, y + 10, 162, value, &UI, Ink::Black);
+            ui.c.label(8, y + 10, 58, label, &SMALL_BOLD, Ink::Black);
+            ui.c.label(70, y + 10, 162, value, &UI, Ink::Black);
             y += 28;
             // A tap copies it: the shortest way into another app.
             ui.touched(Rect::new(0, y - 28, 240, 28)).clicked
@@ -363,7 +367,7 @@ impl Screen for ContactEdit {
         let Some(p) = cx.sys.contact(self.id) else { return Nav::Stay };
         for (i, (f, e)) in FIELDS.iter().zip(&mut self.edits).enumerate() {
             let y = CONTENT.y + 6 + i as i32 * 32;
-            ui.c.text(8, y + 9, s.contact_fields[i], &SMALL_BOLD, Ink::Black);
+            ui.c.label(8, y + 9, 58, s.contact_fields[i], &SMALL_BOLD, Ink::Black);
             if i == 0 {
                 ui.autofocus();
             }
@@ -372,10 +376,10 @@ impl Screen for ContactEdit {
             }
         }
         let y = CONTENT.y + 6 + FIELDS.len() as i32 * 32;
-        ui.c.text(8, y + 9, s.birthday, &SMALL_BOLD, Ink::Black);
+        ui.c.label(8, y + 9, 58, s.birthday, &SMALL_BOLD, Ink::Black);
         let shown = p.birthday.map_or(s.none.into(), |b| birthday(cx, b));
         let mut nav = Nav::Stay;
-        if ui.popup(74, y + 9, &shown) {
+        if ui.wide_popup(74, y + 9, 158, &shown) {
             let day = p.birthday.map_or(cx.first_day(), |(m, d)| day_number(2024, m, d));
             nav = Nav::Go(Id::PickDay, each_year(day));
         }

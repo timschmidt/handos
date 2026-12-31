@@ -3,9 +3,9 @@
 use super::Id;
 use crate::screen::{Cx, Message, Nav, Question, Screen};
 use crate::services::{PostSaid, PostState, PostWay};
-use hand_ui::font::{SMALL, SMALL_BOLD, UI, UI_BOLD};
+use hand_ui::font::{Font, SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::tokens::layout::ROW;
-use hand_ui::{Button, CONTENT, Edit, Ink, Key, Menu, Rect, Row, Str, Ui, icons, text};
+use hand_ui::{Button, CONTENT, Canvas, Edit, Ink, Key, Menu, Rect, Row, Str, Ui, icons, text};
 
 /// Digits of an address.
 const DIGITS: usize = 32;
@@ -24,6 +24,15 @@ fn in_fours(digits: &str) -> Str<24> {
         s.push(c);
     }
     s
+}
+
+/// Digits below each other, half an address in a line.
+fn draw_digits(c: &mut Canvas<'_>, y: i32, digits: &str, font: &'static Font) {
+    let lead = if c.is_large() { 17 } else { 15 };
+    for (i, half) in digits.as_bytes().chunks(DIGITS / 2).take(3).enumerate() {
+        let half = core::str::from_utf8(half).unwrap_or("");
+        c.label(8, y + lead * i as i32, 224, &in_fours(half), font, Ink::Black);
+    }
 }
 
 /// What the connection is doing, or what it lacks.
@@ -67,7 +76,7 @@ impl Post {
 
     fn address(ui: &mut Ui<'_>, cx: &mut Cx<'_>, y: i32, p: &PostState) {
         let s = cx.s;
-        ui.c.text(8, y, s.post_address, &SMALL_BOLD, Ink::Black);
+        ui.c.label(8, y, 100, s.post_address, &SMALL_BOLD, Ink::Black);
         if p.address.is_empty() {
             ui.c.paragraph(8, y + 14, 130, 12, s.post_no_address, &SMALL, Ink::Black);
             if ui.button(Rect::new(146, y + 14, 86, 26), s.make_address) {
@@ -80,11 +89,8 @@ impl Post {
             PostSaid::Soon => s.post_said[1].into(),
             PostSaid::Ago(m) => text!("{} {} {}", s.post_said[2], s.age(m), s.ago),
         };
-        ui.c.text_right(232, y, &said, &SMALL, Ink::Black);
-        let (a, b) = p.address.split_at_checked(DIGITS / 2).unwrap_or((&p.address, ""));
-        for (i, half) in [a, b].into_iter().enumerate() {
-            ui.c.text(8, y + 15 + 15 * i as i32, &in_fours(half), &UI_BOLD, Ink::Black);
-        }
+        ui.c.label_right(232, y, 110, &said, &SMALL, Ink::Black);
+        draw_digits(&mut ui.c, y + 15, &p.address, &UI_BOLD);
         // A tap copies it, as in a contact.
         if ui.touched(Rect::new(0, y, 240, 44)).clicked {
             ui.copy(&p.address);
@@ -128,13 +134,13 @@ impl Screen for Post {
         }
         let [server, port, name] = &mut self.edits;
         let y = area.y + 5;
-        ui.c.text(8, y + 9, s.post_server, &SMALL_BOLD, Ink::Black);
+        ui.c.label(8, y + 9, 42, s.post_server, &SMALL_BOLD, Ink::Black);
         if self.server.is_empty() {
             ui.autofocus();
         }
         let mut typed = ui.field(Rect::new(56, y, 112, 26), server, &mut self.server, s.post_server_hint);
         typed |= ui.number_field(Rect::new(172, y, 60, 26), port, &mut self.port, "4242");
-        ui.c.text(8, y + 40, s.post_name, &SMALL_BOLD, Ink::Black);
+        ui.c.label(8, y + 40, 42, s.post_name, &SMALL_BOLD, Ink::Black);
         typed |= ui.field(Rect::new(56, y + 31, 176, 26), name, &mut self.name, s.post_name_hint);
         self.typed |= typed;
         ui.c.dots(8, y + 64, 224, Ink::Black);
@@ -201,19 +207,16 @@ impl Screen for WriteTo {
         let s = cx.s;
         ui.title_back(s.post_write);
         let [address, name] = &mut self.edits;
-        ui.c.text(8, 32, s.post_their_address, &SMALL_BOLD, Ink::Black);
+        ui.c.label(8, 32, 224, s.post_their_address, &SMALL_BOLD, Ink::Black);
         ui.autofocus().field(Rect::new(8, 46, 224, 26), address, &mut self.address, "");
         // The digits again in fours, to compare them with what was read out.
         let digits = self.address.chars().filter(char::is_ascii_hexdigit).count();
         let count: Str<24> = text!("{digits} {} {DIGITS}", s.of);
-        ui.c.text_right(232, 78, &count, &SMALL, Ink::Black);
+        ui.c.label_right(232, 78, 60, &count, &SMALL, Ink::Black);
         let mut plain: Str<48> = Str::new();
         self.address.chars().filter(char::is_ascii_hexdigit).for_each(|c| plain.push(c));
-        for (i, half) in plain.as_bytes().chunks(DIGITS / 2).take(3).enumerate() {
-            let half = core::str::from_utf8(half).unwrap_or("");
-            ui.c.text(8, 78 + 15 * i as i32, &in_fours(half), &UI, Ink::Black);
-        }
-        ui.c.text(8, 130, s.post_their_name, &SMALL_BOLD, Ink::Black);
+        draw_digits(&mut ui.c, 78, &plain, &UI);
+        ui.c.label(8, 130, 224, s.post_their_name, &SMALL_BOLD, Ink::Black);
         ui.field(Rect::new(8, 144, 224, 26), name, &mut self.name, "");
         ui.c.paragraph(8, 180, 224, 13, s.post_write_note, &SMALL, Ink::Black);
         let write = Button::new(s.post_begin).enter();

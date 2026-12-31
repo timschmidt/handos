@@ -84,6 +84,7 @@ F = {
     "small": TTF(DJ + ".ttf", 10),
     "smallb": TTF(DJ + "-Bold.ttf", 10),
     "head": TTF(DJ + "Condensed-Bold.ttf", 17),
+    "large": TTF(DJ + "Condensed.ttf", 17),
     "read": TTF("dejavu-serif-fonts/DejaVuSerifCondensed.ttf", 14),
     "readb": TTF("dejavu-serif-fonts/DejaVuSerifCondensed-Bold.ttf", 16),
     "num24": TTF(FI + "-Medium.otf", 26),

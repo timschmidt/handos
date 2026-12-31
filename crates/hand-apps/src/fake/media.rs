@@ -4,7 +4,7 @@ use super::Fake;
 use super::tools::wave;
 use crate::services::*;
 use hand_ui::Str;
-use hand_ui::font::READ;
+use hand_ui::font::{LARGE, READ};
 
 const TODAY: Day = 20_811;
 
@@ -81,7 +81,7 @@ const PICTURES: [&str; 14] = [
     "lamp.png",
 ];
 /// A page as the layout would break it.
-const PAGE: [&str; 11] = [
+const PAGE: [&str; 10] = [
     "Nobody in Orrin owned a clock",
     "that agreed with another, so the",
     "town kept time by the ferry. When",
@@ -92,7 +92,6 @@ const PAGE: [&str; 11] = [
     "tide table. She had ruled it",
     "herself, in pencil, on the back of a",
     "chart of some other sea.",
-    "",
 ];
 
 impl Media {
@@ -391,9 +390,20 @@ impl Books for Fake {
             0 => Some(head(14, "4")),
             1 => Some(head(36, "The Tide Table")),
             _ => {
+                // With large text the lines are broken again.
+                let mut whole: Str<400> = Str::new();
+                for l in PAGE {
+                    whole.push_str(l);
+                    whole.push(' ');
+                }
+                let line = |l: usize| {
+                    if large(self) { LARGE.lines(&whole, 216).nth(l) } else { PAGE.get(l).copied() }
+                };
+                let (font, lead, most) = if large(self) { (&LARGE, 23, 8) } else { (&READ, 19, 10) };
                 // The line with what was found comes in three pieces.
                 let mut left = i - 2;
-                for (y, text) in (0..).map(|l| 64 + 19 * l).zip(PAGE).take_while(|l| !l.1.is_empty()) {
+                for (l, text) in (0..most).map_while(|l| Some((l, line(l)?))) {
+                    let y = 64 + lead * l as i16;
                     let words = &*self.media.words;
                     let at = Some(words).filter(|w| !w.is_empty()).and_then(|w| text.find(w));
                     let cut = at.map_or([0..text.len(), 0..0, 0..0], |a| {
@@ -401,7 +411,7 @@ impl Books for Fake {
                     });
                     for (k, r) in cut.into_iter().enumerate().filter(|c| !c.1.is_empty()) {
                         if left == 0 {
-                            let x = 12 + READ.width(&text[..r.start]) as i16;
+                            let x = 12 + font.width(&text[..r.start]) as i16;
                             return Some(BookLine { x, y, text: text[r].into(), found: k == 1, ..BookLine::default() });
                         }
                         left -= 1;

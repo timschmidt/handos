@@ -21,8 +21,8 @@ use crate::screens::pin::what;
 use crate::screens::zone::FIRST_TIME;
 use crate::screens::{AppScreen, Id, launcher};
 use crate::services::{
-    CardFault, Feature, Flag, Lock, LockStyle, Pairing, Part, Pref, Radio, SyncNews, System, is_missed, movement,
-    unread,
+    CardFault, Feature, Flag, Lock, LockStyle, Pairing, Part, Pref, Radio, SyncNews, System, is_missed, large,
+    movement, unread,
 };
 use crate::strings::{EN, Strings, figures};
 use crate::usage::{Front, Usage};
@@ -829,8 +829,8 @@ impl Shell {
             let (y, height, width) =
                 if self.is_turned() { (p.x, SCREEN.w, SCREEN.h) } else { (p.y, SCREEN.h, SCREEN.w) };
             let bar = height - (SCREEN.h - hand_ui::BAR_TOP);
-            let more = 15 * (hand_ui::toast_lines(&t.text, width) - 1);
-            if (bar - 38 - more..bar - 4).contains(&y) {
+            let high = hand_ui::toast_height(&t.text, width, large(sys));
+            if (bar - 14 - high..bar - 4).contains(&y) {
                 return self.undo(sys, now);
             }
         }
@@ -1057,7 +1057,7 @@ impl Shell {
     fn over_view(ui: &mut Ui<'_>, over: &mut Modal, opened: u64, s: &Strings) -> Option<Answer> {
         match over {
             Modal::Menu(m) | Modal::Choice(m) | Modal::Text(m) => {
-                let lag = slide(ui, opened, m.height());
+                let lag = slide(ui, opened, ui.menu_height(m));
                 ui.menu(m, lag).map(Answer::Menu)
             }
             Modal::Question(q, said) => {
@@ -1352,6 +1352,7 @@ impl Shell {
             charging: b.charging,
             came_from: self.came_from(),
             movement: movement(sys),
+            large: large(sys),
             ..Status::default()
         };
         let all = [
@@ -1434,7 +1435,7 @@ impl Shell {
         }
         if let Some(t) = &self.toast {
             surface.tell(Told::News);
-            on_side(surface, turned, |s| hand_ui::draw_toast(&mut Canvas::new(s), &t.text, t.said));
+            on_side(surface, turned, |s| hand_ui::draw_toast(&mut Canvas::new(s).sized(status.large), &t.text, t.said));
         }
         if let Some(News { banner: b, opened, .. }) = self.banner.as_ref().filter(|_| !self.is_locked(sys)) {
             let lag = if status.movement == Movement::Full { lag(now, *opened, BANNER_H) } else { 0 };
@@ -1442,7 +1443,7 @@ impl Shell {
                 self.wake = min(self.wake, Some(now + motion::FRAME));
             }
             surface.tell(Told::News);
-            b.draw(&mut Canvas::new(surface), lag);
+            b.draw(&mut Canvas::new(surface).sized(status.large), lag);
         }
         if sys.flag(Flag::Night) {
             Canvas::new(surface).invert(hand_ui::Rect::new(0, 0, screen::WIDTH, screen::HEIGHT));

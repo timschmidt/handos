@@ -11,7 +11,7 @@ All names, places, numbers, keys and codes in the screens are invented. `tools/s
 ## What is here
 
 - `tokens.toml`: sizes, fills and timings. The generator and the firmware's `hand-ui` crate both read it.
-- `screens/`: 189 screens at native size, plus `index.json` with their notes. Those that begin with `r` belong to Rune: the IDE, its reference, and Rune apps in the system. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
+- `screens/`: 206 screens at native size, plus `index.json` with their notes. Those that begin with `l` show large text, and those with `r` belong to Rune: the IDE, its reference, and Rune apps in the system. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
 - `sheets/`: overview, components, type and fills, icons, keyboard, navigation, device view.
 - `icons/`: 27 app icons (32 px), 35 action icons (16 px), 15 status icons (12 px). App and action icons are SVG and 1-bit PNG.
 - `logo/`: the mark as SVG, a simplified small mark, and PNGs from 16 to 512 px.
@@ -54,7 +54,7 @@ Free-standing controls have touch targets of at least 34 px (6.7 mm) both ways. 
 ![Type and fills](sheets/type-and-fills.png)
 
 - **DejaVu Sans 12** for the interface, bold for titles, unread items and the primary line. **DejaVu Sans 10** for second lines.
-- **DejaVu Sans Condensed Bold 17** for names and headings inside a page.
+- **DejaVu Sans Condensed Bold 17** for names and headings inside a page, and **DejaVu Sans Condensed 17** for large text.
 - **Fira Sans Medium** at 26, 56 and 84 for figures: time, battery, calculator, codes.
 - **DejaVu Serif Condensed** for the reader only.
 - **Spleen** 5 × 8, 6 × 12 and 8 × 16 for the terminal, coordinates, keys and logs. A 4 × 8 face for 80 columns still has to be drawn. Keywords in code are bold: the same glyph struck twice, one pixel apart.
@@ -253,7 +253,11 @@ Key presses are silent. Haptics: one short tick for a completed hold, two for a 
 
 ## Access
 
-- Text size: normal, or large (interface at 8 × 16 Spleen and bold headings, 6 rows of 44 px).
+- Text size: normal, or large, with "Large text" here or "Rows" on the page Display. Large is DejaVu Sans Condensed 17: its small letters are 10 px high, against 7 px in the normal size and also in Spleen 8 × 16, which was planned here first. Bold becomes the face of the headings, second lines become DejaVu Sans 12, and books get the same faces, without serifs.
+  - Lists have 6 rows of 44 px, short menus items of 32 px, a dialog as much as its words need. Screens with a fixed number of rows keep their places, and only the letters grow.
+  - Nothing is lost by it: what would not be whole any more stays in the normal size, one line at a time. A test compares all screens for that, and touches every word that has moved.
+  - Title bar, command bar, launcher, calendar grid, calculator, maps, games, terminal and code stay. A page of a Rune app follows; what it draws itself does not.
+  - The change shows at once, and a list, a note, a conversation and a book stay at their place. `l01` to `l08` show it.
 - The screen reader from Orpheus speaks the focused item and the screen's summary on the audio model. It has a volume of its own and speaks while the device is silent. A locked device speaks only what its lock screen shows.
 - Nothing is told by blink, position or fill alone; there is always a word or a shape.
 - Sticky `shift`, `alt` and `sym` are the normal behaviour, so nothing needs two keys at once. Hold time is adjustable from 0.3 to 1.5 s.

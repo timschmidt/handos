@@ -38,12 +38,13 @@ impl Screen for Books {
                 }
                 return;
             };
-            c.text_fit(8, r.y + 10, 150, &b.title, &UI_BOLD, Ink::Black);
-            c.text_fit(8, r.y + 25, 150, &b.author, &SMALL, Ink::Black);
+            let (first, second) = c.two_lines(r, (10, 25));
+            c.label(8, first, 150, &b.title, &UI_BOLD, Ink::Black);
+            c.label(8, second, 150, &b.author, &SMALL, Ink::Black);
             let read: Str<8> = b.read.map_or(s.new_book.into(), |p| text!("{p} %"));
-            c.text_right(232, r.y + 10, &read, &SMALL, Ink::Black);
+            c.label_right(232, first, 64, &read, &SMALL, Ink::Black);
             if let Some(p) = b.read {
-                draw_progress(c, Rect::new(168, r.y + 25, 64, 6), p.into(), 100);
+                draw_progress(c, Rect::new(168, second, 64, 6), p.into(), 100);
             }
             if on {
                 c.invert(r);
@@ -189,12 +190,12 @@ impl Screen for Page {
             }
         }
         for l in (0..).map_while(|i| cx.sys.book_line(i)) {
-            let font = if l.bold { &READ_BOLD } else { &READ };
+            let font = ui.c.face(if l.bold { &READ_BOLD } else { &READ });
             let (x, y) = (i32::from(l.x), CONTENT.y + i32::from(l.y));
             let x = if l.centred { 120 - font.width(&l.text) / 2 } else { x };
             let ink = if l.found { Ink::White } else { Ink::Black };
             if l.found {
-                ui.c.fill(Rect::new(x - 1, y - 3, font.width(&l.text) + 2, 18), Ink::Black);
+                ui.c.fill(Rect::new(x - 1, y - 3, font.width(&l.text) + 2, ui.c.face(&READ).cap + 7), Ink::Black);
             }
             ui.c.text(x, y, &l.text, font, ink);
         }
@@ -300,7 +301,7 @@ impl Screen for Contents {
                 draw_row(c, r, &Row::new(""), on);
                 let x = 8 + 12 * i32::from(deep.min(4));
                 let (font, ink) = (if deep == 0 { &UI_BOLD } else { &UI }, if on { Ink::White } else { Ink::Black });
-                c.text_fit(x, r.y + 11, 232 - x, &name, font, ink);
+                c.label(x, r.y + (r.h - 9) / 2 - 1, 232 - x, &name, font, ink);
             }
         });
         if count == 0 {

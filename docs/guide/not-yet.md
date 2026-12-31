@@ -17,7 +17,6 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 | **Format…** | Do that with a computer. |
 | **Updates** | No updates by themselves. |
 | **Send by mesh…** | Nothing can be sent from Files or Notes. |
-| **Large text** | There is one size of text. |
 
 ## There, but hardly tried
 

@@ -178,24 +178,110 @@ pub struct Canvas<'a> {
     clip: Rect,
     dx: i32,
     dy: i32,
+    large: bool,
 }
 
 impl<'a> Canvas<'a> {
     pub fn new(surface: &'a mut dyn Surface) -> Self {
         let (w, h) = surface.size();
-        Self { surface: Some(surface), clip: Rect::new(0, 0, w, h), dx: 0, dy: 0 }
+        Self { surface: Some(surface), clip: Rect::new(0, 0, w, h), dx: 0, dy: 0, large: false }
     }
 
     /// A canvas that measures but draws nothing.
     #[must_use]
     pub const fn blank() -> Self {
-        Self { surface: None, clip: Rect::new(0, 0, 0, 0), dx: 0, dy: 0 }
+        Self { surface: None, clip: Rect::new(0, 0, 0, 0), dx: 0, dy: 0, large: false }
     }
 
     /// The same canvas for a while.
     pub fn lend(&mut self) -> Canvas<'_> {
         let surface = self.surface.as_deref_mut().map(|s| s as &mut dyn Surface);
-        Canvas { surface, clip: self.clip, dx: self.dx, dy: self.dy }
+        Canvas { surface, clip: self.clip, dx: self.dx, dy: self.dy, large: self.large }
+    }
+
+    /// The same canvas for large text or for normal one.
+    #[must_use]
+    pub fn sized(mut self, large: bool) -> Self {
+        self.large = large;
+        self
+    }
+
+    /// Text is to be large where there is room for it.
+    #[must_use]
+    pub fn is_large(&self) -> bool {
+        self.large
+    }
+
+    /// `font`, or the one in its place with large text.
+    #[must_use]
+    pub fn face(&self, font: &'static Font) -> &'static Font {
+        if self.large { font.larger() } else { font }
+    }
+
+    /// The same for a text that has `w` pixels. One that is whole only in the
+    /// normal size stays normal: large text must not hide anything.
+    #[must_use]
+    pub fn face_for(&self, font: &'static Font, s: &str, w: i32) -> &'static Font {
+        let face = self.face(font);
+        if self.large && face.width(s) > w && font.width(s) <= w { font } else { face }
+    }
+
+    fn whole_face(&self, font: &'static Font, s: &str, w: i32) -> &'static Font {
+        let face = self.face(font);
+        if self.large && face.width(s) <= w { face } else { font }
+    }
+
+    /// The height of rows that are `h` high with normal text, in a list that is
+    /// `area` high. Large ones fill it as well as they can.
+    #[must_use]
+    pub fn row_height(&self, h: i32, area: i32) -> i32 {
+        use crate::tokens::layout::{ROW_LARGE, ROW_LARGE_COMPACT};
+        let (least, usual) = match h {
+            24..30 => (ROW_LARGE_COMPACT - 3, ROW_LARGE_COMPACT),
+            30..ROW_LARGE => (ROW_LARGE - 4, ROW_LARGE),
+            _ => return h,
+        };
+        if !self.large { h } else { (area / (area / least).max(1)).clamp(least, usual) }
+    }
+
+    /// Where the two lines of a row lie, for [`Canvas::label`]: `normal` from
+    /// its top, or with large text spread over the row.
+    #[must_use]
+    pub fn two_lines(&self, r: Rect, normal: (i32, i32)) -> (i32, i32) {
+        use crate::font::{LARGE, SMALL, UI};
+        if !self.large {
+            return (r.y + normal.0, r.y + normal.1);
+        }
+        // More room below than above, for what hangs down from the letters.
+        let free = (r.h - LARGE.cap - UI.cap).max(11);
+        let first = r.y + free / 4;
+        let second = first + LARGE.cap + free * 4 / 11;
+        (first + (LARGE.cap - UI.cap) / 2, second + (UI.cap - SMALL.cap) / 2)
+    }
+
+    /// Draws text in at most `w` pixels, in the size that the owner wants, or
+    /// in the normal one if it is whole only then. `y` is the top of the
+    /// capitals in `font`; larger ones have the same middle. Returns where the
+    /// pen ends.
+    #[allow(clippy::too_many_arguments)]
+    pub fn label(&mut self, x: i32, y: i32, w: i32, s: &str, font: &'static Font, ink: Ink) -> i32 {
+        let face = self.face_for(font, s, w);
+        self.text_fit(x, y - (face.cap - font.cap) / 2, w, s, face, ink)
+    }
+
+    /// The same for a text that ends at `x` and is never shortened: large only
+    /// within `w` pixels. Returns where it starts.
+    #[allow(clippy::too_many_arguments)]
+    pub fn label_right(&mut self, x: i32, y: i32, w: i32, s: &str, font: &'static Font, ink: Ink) -> i32 {
+        let face = self.whole_face(font, s, w);
+        self.text_right(x, y - (face.cap - font.cap) / 2, s, face, ink)
+    }
+
+    /// The same for one that is centred on `x`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn label_centre(&mut self, x: i32, y: i32, w: i32, s: &str, font: &'static Font, ink: Ink) {
+        let face = self.whole_face(font, s, w);
+        self.text_centre(x, y - (face.cap - font.cap) / 2, s, face, ink);
     }
 
     /// The area that can be drawn on, in this canvas's coordinates.
@@ -490,7 +576,7 @@ impl<'a> Canvas<'a> {
     /// this canvas's clip.
     pub fn sideways(&mut self, draw: impl FnOnce(&mut Canvas<'_>)) {
         if let Some(s) = self.surface.as_deref_mut() {
-            draw(&mut Canvas::new(&mut Sideways::new(s)));
+            draw(&mut Canvas::new(&mut Sideways::new(s)).sized(self.large));
         }
     }
 

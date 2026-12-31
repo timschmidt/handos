@@ -821,7 +821,10 @@ fn draw_area(c: &mut Canvas<'_>, r: Rect, cx: &Cx<'_>, a: &MapArea, on: bool) {
     let ink = if on { Ink::White } else { Ink::Black };
     match a.loading {
         // A longer reason needs the room.
-        Some(p) if !on && a.trouble.is_empty() => draw_progress(c, Rect::new(142, r.y + 20, 88, 8), p.into(), 100),
+        Some(p) if !on && a.trouble.is_empty() => {
+            let y = c.two_lines(r, (6, 20)).1;
+            draw_progress(c, Rect::new(142, y, 88, 8), p.into(), 100);
+        }
         Some(_) => {}
         None => {
             let im = if a.built_in.is_some() { &icons::LOCK } else { &icons::CHECK };

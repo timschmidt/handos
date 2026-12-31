@@ -12,10 +12,11 @@ mod sheets;
 
 pub use bars::{Bar, Status, draw_battery, draw_status, signal_bars};
 pub use controls::{
-    Button, CodeKey, StripKey, draw_check, draw_keycap, draw_option, draw_popup, draw_progress, draw_radio, draw_switch,
+    Button, CodeKey, StripKey, draw_check, draw_keycap, draw_option, draw_popup, draw_progress, draw_radio,
+    draw_switch, popup_in,
 };
 pub use field::Page;
 pub use list::{ListEvent, ListState, Row, draw_row, draw_scrollbar};
 pub use sheets::{
-    BANNER_H, Banner, Dialog, MENU_MAX, Menu, MenuEvent, Place, Sign, Signs, Symbol, Symbols, draw_toast, toast_lines,
+    BANNER_H, Banner, Dialog, MENU_MAX, Menu, MenuEvent, Place, Sign, Signs, Symbol, Symbols, draw_toast, toast_height,
 };

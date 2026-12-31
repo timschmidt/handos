@@ -24,6 +24,20 @@ pub struct Page {
 }
 
 impl Page {
+    /// The same in large text, unless its face has a size of its own.
+    #[must_use]
+    pub fn larger(&self) -> Self {
+        let font = self.font.larger();
+        let more = if core::ptr::eq(font, self.font) { 0 } else { 5 };
+        Self { font, title: self.title.larger(), lead: self.lead + more, ..*self }
+    }
+
+    /// From the top of the capitals to the ruled line below them.
+    fn rule(&self) -> i32 {
+        // Below what hangs down from the letters.
+        self.font.cap + if self.font.cap > UI.cap { 4 } else { 3 }
+    }
+
     fn font(&self, text: &str, at: usize) -> &'static Font {
         if text.get(..at).unwrap_or("").contains('\n') { self.font } else { self.title }
     }
@@ -37,14 +51,11 @@ impl Page {
     }
 }
 
-/// From the top of a page to the first capitals, and from the capitals to
-/// the ruled line below them.
+/// From the top of a page to the first capitals.
 const FIRST: i32 = 10;
-const RULE: i32 = 12;
 
 /// The caret's room above and below the capitals.
 const CARET_UP: i32 = 3;
-const CARET_H: i32 = 15;
 
 /// Replaces the selection by `s`, with a way back if there are tools.
 fn replace(tools: Option<&mut TextTools>, st: &mut Edit, buf: &mut dyn TextBuf, s: &str) -> Option<TextNews> {
@@ -91,14 +102,15 @@ fn draw_marks(c: &mut Canvas<'_>, line: &str, start: usize, st: &Edit, font: &Fo
     let at = |byte: usize| x + font.width(line.get(..byte.saturating_sub(start).min(line.len())).unwrap_or(line));
     let sel = st.selection();
     let end = start + line.len();
+    let high = font.cap + 2 * CARET_UP;
     if sel.start < sel.end && sel.start <= end && sel.end >= start {
         let (l, r) = (at(sel.start), at(sel.end));
-        c.invert(Rect::new(l, y - CARET_UP, r - l, CARET_H));
+        c.invert(Rect::new(l, y - CARET_UP, r - l, high));
     } else if caret && (start..=end).contains(&st.caret()) {
         // Behind the last letter there is a pixel to spare; between two
         // letters the caret stands on the gap.
         let x = at(st.caret()) + if st.caret() == end { 1 } else { -1 };
-        c.fill(Rect::new(x, y - CARET_UP, 2, CARET_H), Ink::Black);
+        c.fill(Rect::new(x, y - CARET_UP, 2, high), Ink::Black);
     }
 }
 
@@ -229,8 +241,12 @@ impl Ui<'_> {
 
     fn field_for(&mut self, mode: Mode, r: Rect, st: &mut Edit, buf: &mut dyn TextBuf, hint: &str) -> bool {
         let mut focused = self.focusable(r);
-        let (x, y, w) = (r.x + 7, r.y + (r.h - 9) / 2, r.w - 14);
+        let font = self.c.face(&UI);
+        let (x, y, w) = (r.x + 7, r.y + (r.h - font.cap) / 2, r.w - 14);
         st.settle(buf.text());
+        if core::mem::replace(&mut st.large, self.c.is_large()) != self.c.is_large() {
+            st.follow = true;
+        }
         let mut changed = false;
         if focused {
             self.set_mode(mode);
@@ -245,7 +261,7 @@ impl Ui<'_> {
         }
         let under = |st: &Edit, p: Point| {
             let shown = buf.text().get(st.top..).unwrap_or("");
-            st.top + column(shown, &UI, p.x - x)
+            st.top + column(shown, font, p.x - x)
         };
         if let Some(g) = self.gesture(Ui::reach(r)) {
             self.edit_touch(st, buf.text(), g, under);
@@ -261,10 +277,10 @@ impl Ui<'_> {
             st.top = 0;
         } else if core::mem::take(&mut st.follow) {
             st.top = st.top.min(st.caret());
-            while UI.width(text.get(st.top..st.caret()).unwrap_or("")) > w {
+            while font.width(text.get(st.top..st.caret()).unwrap_or("")) > w {
                 st.top += text.get(st.top..).and_then(|t| t.chars().next()).map_or(1, char::len_utf8);
             }
-            if UI.width(text) <= w {
+            if font.width(text) <= w {
                 st.top = 0;
             }
         }
@@ -275,8 +291,7 @@ impl Ui<'_> {
         }
         if text.is_empty() {
             // The caret stands before it, not on it.
-            self.c.text_fit(x + 4, y, w - 4, hint, &UI, Ink::Black);
-            self.c.fade(Rect::new(x, y - 2, r.right() - 3 - x, 15));
+            self.hint(x, y, r.right() - 3 - x, w - 4, hint);
         } else if focused {
             let shown = text.get(st.top..).unwrap_or("");
             let secret = st.secret;
@@ -285,21 +300,29 @@ impl Ui<'_> {
             }
             self.c.clipped(Rect::new(x - 1, r.y, w + 4, r.h), |c| {
                 // Whoever stands beside the owner hears a screen reader too.
-                if secret { c.quiet_text(x, y, shown, &UI, Ink::Black) } else { c.text(x, y, shown, &UI, Ink::Black) }
+                if secret { c.quiet_text(x, y, shown, font, Ink::Black) } else { c.text(x, y, shown, font, Ink::Black) }
             });
         } else if st.secret {
             self.c.tell_hidden(r.inset(2), text, false);
-            self.c.quiet_fit(x, y, w, text, &UI, Ink::Black);
+            self.c.quiet_fit(x, y, w, text, font, Ink::Black);
         } else {
-            self.c.text_fit(x, y, w, text, &UI, Ink::Black);
+            self.c.label(x, r.y + (r.h - UI.cap) / 2, w, text, &UI, Ink::Black);
         }
         if focused {
             let caret = self.caret_shown();
             let shown = text.get(st.top..).unwrap_or("");
             let clip = Rect::new(x - 3, r.y, w + 6, r.h);
-            self.c.clipped(clip, |c| draw_marks(c, shown, st.top, st, &UI, x, y, caret));
+            self.c.clipped(clip, |c| draw_marks(c, shown, st.top, st, font, x, y, caret));
         }
         changed
+    }
+
+    /// What an empty field is for, in grey, behind the caret. `y` is that of
+    /// what will be typed.
+    fn hint(&mut self, x: i32, y: i32, wide: i32, w: i32, hint: &str) {
+        let cap = self.c.face(&UI).cap;
+        self.c.label(x + 4, y + (cap - UI.cap) / 2, w, hint, &UI, Ink::Black);
+        self.c.fade(Rect::new(x, y - 2, wide, cap + 6));
     }
 
     /// A field in which Enter makes a new line. `r` is its place with one line
@@ -307,16 +330,17 @@ impl Ui<'_> {
     /// row where its frame begins.
     pub fn tall_field(&mut self, r: Rect, most: i32, st: &mut Edit, buf: &mut dyn TextBuf, hint: &str) -> i32 {
         static LOOK: Page = Page { font: &UI, title: &UI, lead: 15, ruled: false };
-        let w = r.w - 14;
-        let rows = |text: &str| UI.lines(text, w).take(most.max(1) as usize).count().max(1) as i32;
+        let look = if self.c.is_large() { LOOK.larger() } else { LOOK };
+        let (font, w) = (look.font, r.w - 14);
+        let rows = |text: &str| font.lines(text, w).take(most.max(1) as usize).count().max(1) as i32;
         let place = |rows: i32| {
-            let up = (rows - 1) * LOOK.lead;
+            let up = (rows - 1) * look.lead;
             Rect::new(r.x, r.y - up, r.w, r.h + up)
         };
         // Where the text begins: 7 pixels in, and in the middle of one line.
-        let inside = |f: Rect| Rect::new(f.x - 1, f.y + (r.h - 9) / 2 - FIRST, w + 16, f.h);
+        let inside = |f: Rect| Rect::new(f.x - 1, f.y + (r.h - font.cap) / 2 - FIRST, w + 16, f.h);
         let lines = rows(buf.text());
-        if UI.lines(buf.text(), w).nth(most.max(1) as usize).is_none() {
+        if font.lines(buf.text(), w).nth(most.max(1) as usize).is_none() {
             // The field has grown with the text, so that all of it is seen,
             // also after a key for which it was still too small.
             st.top = 0;
@@ -325,20 +349,20 @@ impl Ui<'_> {
         let focused = self.focusable(frame);
         self.c.card(frame, 3, if focused { 2 } else { 1 }, Ink::Black, Ink::White);
         if buf.text().is_empty() {
-            let (x, y) = (r.x + 7, r.y + (r.h - 9) / 2);
-            self.c.text_fit(x + 4, y, w - 4, hint, &UI, Ink::Black);
-            self.c.fade(Rect::new(x, y - 2, r.right() - 3 - x, 15));
+            let (x, y) = (r.x + 7, r.y + (r.h - font.cap) / 2);
+            self.hint(x, y, r.right() - 3 - x, w - 4, hint);
         }
-        self.text_lines((frame, focused), inside(frame), lines, st, buf, &LOOK);
+        self.text_lines((frame, focused), inside(frame), lines, st, buf, &look);
         place(rows(buf.text())).y
     }
 
     /// A page of text that is written on directly. True when the text
     /// changed.
     pub fn page(&mut self, area: Rect, st: &mut Edit, buf: &mut dyn TextBuf, look: &Page) -> bool {
-        let lines = ((area.h - FIRST - RULE) / look.lead + 1).max(1);
+        let look = if self.c.is_large() { look.larger() } else { *look };
+        let lines = ((area.h - FIRST - look.rule()) / look.lead + 1).max(1);
         let focused = self.focusable(area);
-        self.text_lines((area, focused), area, lines, st, buf, look)
+        self.text_lines((area, focused), area, lines, st, buf, &look)
     }
 
     /// The same for a text that a screen reader says only when asked. It can be
@@ -360,6 +384,10 @@ impl Ui<'_> {
     ) -> bool {
         let (x, w) = (area.x + 8, area.w - 16);
         st.settle(buf.text());
+        if core::mem::replace(&mut st.large, self.c.is_large()) != self.c.is_large() {
+            // Other lines: the one that begins with, or before, what was first.
+            st.top = edit::line_of(buf.text(), look.font(buf.text(), st.top), w, st.top).start;
+        }
         let mut changed = false;
         if focused {
             self.set_mode(Mode::Text);
@@ -463,7 +491,7 @@ impl Ui<'_> {
         for i in 0..lines {
             let y = area.y + FIRST + i * look.lead;
             if look.ruled {
-                self.c.dots(x, y + RULE, w, Ink::Black);
+                self.c.dots(x, y + look.rule(), w, Ink::Black);
             }
             let Some(s) = start else { continue };
             let font = look.font(text, s);

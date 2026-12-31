@@ -6,7 +6,7 @@ use super::parts::{choose, restore_list, save_list};
 use crate::screen::{Cx, Gone, Message, Nav, Question, Resume, Screen};
 use crate::services::{Chat, Delivery, Feature, Line, Moment, Net, Pref, SentTime};
 use crate::strings::Strings;
-use hand_ui::font::{SMALL, SMALL_BOLD, UI, UI_BOLD};
+use hand_ui::font::{Font, LARGE, SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::{
     BAR_TOP, Button, CONTENT, Canvas, Edit, Ink, Key, ListEvent, ListState, Menu, Press, Rect, Str, Ui, icons, text,
 };
@@ -56,24 +56,24 @@ fn delete_item(cx: &Cx<'_>, m: &mut Menu, chat: &Chat, id: u16) {
 }
 
 fn draw_chat(c: &mut Canvas<'_>, r: Rect, s: &Strings, chat: &Chat, when: &str, on: bool) {
-    let y = r.y;
+    let (first, second) = c.two_lines(r, (8, 23));
     let ink = if on { Ink::White } else { Ink::Black };
     c.fill(r, if on { Ink::Black } else { Ink::White });
     let sms = chat.net == Net::Sms;
-    c.image(8, y + 7, if sms { &icons::STATUS_MESSAGE } else { &icons::STATUS_MESH }, ink);
+    c.image(8, first - 1, if sms { &icons::STATUS_MESSAGE } else { &icons::STATUS_MESH }, ink);
     let new = chat.unread > 0;
-    c.text_fit(26, y + 8, 150, &chat.name, if new { &UI_BOLD } else { &UI }, ink);
-    c.text_right(232, y + 9, when, &SMALL, ink);
+    c.label(26, first, 150, &chat.name, if new { &UI_BOLD } else { &UI }, ink);
+    c.label_right(232, first + 1, 50, when, &SMALL, ink);
     let author = if chat.mine { s.you } else { &chat.author };
     let sep = if author.is_empty() { "" } else { ": " };
     // First, where no name or text can push it out of sight.
     let mark = if chat.stranger { text!("{} · ", s.stranger) } else { Str::<24>::new() };
     let line: Str<144> = text!("{mark}{author}{sep}{}", chat.text);
-    c.text_fit(26, y + 23, if new { 184 } else { 206 }, &line, &SMALL, ink);
+    c.label(26, second, if new { 184 } else { 206 }, &line, &SMALL, ink);
     if new {
-        c.round(Rect::new(216, y + 21, 16, 13), 6, ink);
+        c.round(Rect::new(216, second - 2, 16, 13), 6, ink);
         let n: Str<4> = if chat.unread > 9 { "9+".into() } else { text!("{}", chat.unread) };
-        c.text_centre(224, y + 24, &n, &SMALL_BOLD, ink.flip());
+        c.text_centre(224, second + 1, &n, &SMALL_BOLD, ink.flip());
     }
     if !on {
         c.dots(8, r.bottom() - 1, 224, Ink::Black);
@@ -156,11 +156,34 @@ impl Screen for Messages {
 /// The field for one line of text; it grows upwards.
 const FIELD: Rect = Rect::new(6, 255, 192, 26);
 const FIELD_LINES: i32 = 5;
-/// Width of the text in a bubble.
-const TEXT: i32 = 160;
 
-fn height(m: &Line) -> i32 {
-    15 * UI.lines(&m.text, TEXT).count().max(1) as i32 + 28 + if m.sent.is_some() { 13 } else { 0 }
+/// How a message is drawn: its face, how far lines are apart, their width, and
+/// the height of a line of notes below it.
+struct Look {
+    font: &'static Font,
+    lead: i32,
+    text: i32,
+    note: i32,
+}
+
+impl Look {
+    fn of(large: bool) -> Self {
+        if large {
+            Self { font: &LARGE, lead: 20, text: 184, note: 16 }
+        } else {
+            Self { font: &UI, lead: 15, text: 160, note: 13 }
+        }
+    }
+
+    /// The bubble alone.
+    fn bubble(&self, m: &Line) -> i32 {
+        self.lead * (self.font.lines(&m.text, self.text).count().max(1) as i32 - 1) + self.font.cap + 15
+    }
+
+    /// With its notes and the space to the next one.
+    fn height(&self, m: &Line) -> i32 {
+        self.bubble(m) + 6 + self.note * if m.sent.is_some() { 2 } else { 1 }
+    }
 }
 
 /// "09:12", or with the day if it is not today.
@@ -226,24 +249,24 @@ fn note(cx: &Cx<'_>, today: i32, m: &Line) -> Str<96> {
     n
 }
 
-fn draw_bubble(c: &mut Canvas<'_>, y: i32, m: &Line, note: &str, sent: Option<&str>) {
+fn draw_bubble(c: &mut Canvas<'_>, look: &Look, y: i32, m: &Line, note: &str, sent: Option<&str>) {
     let mine = m.delivery.is_some();
-    let lines = || UI.lines(&m.text, TEXT);
-    let w = lines().map(|l| UI.width(l)).max().unwrap_or(0) + 16;
-    let h = height(m) - 19 - if m.sent.is_some() { 13 } else { 0 };
+    let lines = || look.font.lines(&m.text, look.text);
+    let w = lines().map(|l| look.font.width(l)).max().unwrap_or(0) + 16;
+    let h = look.bubble(m);
     let x = if mine { 232 - w } else { 8 };
     let (ink, paper) = if mine { (Ink::White, Ink::Black) } else { (Ink::Black, Ink::White) };
     c.card(Rect::new(x, y, w, h), 6, 1, Ink::Black, paper);
     for (i, l) in lines().enumerate() {
-        c.text(x + 8, y + 8 + i as i32 * 15, l, &UI, ink);
+        c.text(x + 8, y + 8 + i as i32 * look.lead, l, look.font, ink);
     }
     if mine {
-        c.text_right(232, y + h + 4, note, &SMALL, Ink::Black);
+        c.label_right(232, y + h + 4, 224, note, &SMALL, Ink::Black);
     } else {
-        c.text_fit(8, y + h + 4, 224, note, &SMALL, Ink::Black);
+        c.label(8, y + h + 4, 224, note, &SMALL, Ink::Black);
     }
     if let Some(t) = sent {
-        c.text_fit(8, y + h + 17, 224, t, &SMALL_BOLD, Ink::Black);
+        c.label(8, y + h + 4 + look.note, 224, t, &SMALL_BOLD, Ink::Black);
     }
 }
 
@@ -254,9 +277,24 @@ pub struct Conversation {
     edit: Edit,
     /// Pixels between the newest message and the bottom.
     up: i32,
+    /// They belong to large text.
+    large: bool,
 }
 
 impl Conversation {
+    /// `up` for the same message at the bottom when it is drawn otherwise.
+    fn moved(&self, cx: &Cx<'_>, old: &Look, new: &Look) -> i32 {
+        let (mut was, mut up) = (0, 0);
+        for m in (0..).map_while(|i| cx.sys.message(self.id, i)) {
+            let (a, b) = (old.height(&m), new.height(&m));
+            if was + a > self.up {
+                return up + (self.up - was) * b / a;
+            }
+            (was, up) = (was + a, up + b);
+        }
+        up
+    }
+
     /// The messages, from the row `top` down to the row `end`.
     fn lines(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>, top: i32, end: i32) {
         let area = Rect::new(0, top, CONTENT.w, end - top);
@@ -270,11 +308,15 @@ impl Conversation {
             }
         }
         self.up = self.up.max(0);
+        let look = Look::of(ui.c.is_large());
+        if core::mem::replace(&mut self.large, ui.c.is_large()) != self.large {
+            self.up = self.moved(cx, &Look::of(!self.large), &look);
+        }
         // Only as many messages are asked for as the scroll position needs.
         let (mut all, mut count) = (0, 0);
         while all < room + self.up {
             let Some(m) = cx.sys.message(self.id, count) else { break };
-            (all, count) = (all + height(&m), count + 1);
+            (all, count) = (all + look.height(&m), count + 1);
         }
         self.up = self.up.min((all - room).max(0));
         if !ui.drawing() {
@@ -285,9 +327,9 @@ impl Conversation {
         ui.clipped(area, |ui| {
             for back in 0..count {
                 let Some(m) = cx.sys.message(self.id, back) else { break };
-                y -= height(&m);
+                y -= look.height(&m);
                 if y < end {
-                    draw_bubble(&mut ui.c, y, &m, &note(cx, today, &m), sent(cx, today, &m).as_deref());
+                    draw_bubble(&mut ui.c, &look, y, &m, &note(cx, today, &m), sent(cx, today, &m).as_deref());
                 }
             }
         });
@@ -345,9 +387,9 @@ impl Screen for Conversation {
         if chat.stranger || key.is_some() {
             let note = if chat.stranger { s.stranger_note } else { s.namesake_note };
             let key = key.unwrap_or("");
-            let w = SMALL.width(key);
-            ui.c.text_right(232, from + 5, key, &SMALL, Ink::Black);
-            ui.c.text_fit(8, from + 5, 218 - w, note, &SMALL_BOLD, Ink::Black);
+            // The larger key only where the note stays whole beside it.
+            let x = ui.c.label_right(232, from + 5, 218 - SMALL_BOLD.width(note), key, &SMALL, Ink::Black);
+            ui.c.label(8, from + 5, x - 14, note, &SMALL_BOLD, Ink::Black);
             from += 19;
             ui.c.hline(0, from - 1, CONTENT.w);
         }
@@ -355,8 +397,8 @@ impl Screen for Conversation {
             // Nothing to write in, so that nobody waits for an answer to it.
             self.lines(ui, cx, from, BAR_TOP - 36);
             ui.c.hline(0, BAR_TOP - 36, CONTENT.w);
-            ui.c.text(8, BAR_TOP - 29, s.mesh_listens, &SMALL_BOLD, Ink::Black);
-            ui.c.text(8, BAR_TOP - 15, s.mesh_listens_why, &SMALL, Ink::Black);
+            ui.c.label(8, BAR_TOP - 29, 224, s.mesh_listens, &SMALL_BOLD, Ink::Black);
+            ui.c.label(8, BAR_TOP - 15, 224, s.mesh_listens_why, &SMALL, Ink::Black);
             _ = ui.bar();
             return Nav::Stay;
         }

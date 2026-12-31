@@ -213,6 +213,30 @@ fn a_book_is_read_to_the_end_and_back() {
             let font = if l.bold { &hand_ui::font::READ_BOLD } else { &hand_ui::font::READ };
             assert!(l.x >= 12 && i32::from(l.x) + font.width(l.text.trim_end()) <= 229, "{l:?}");
         }
+        // Large text: the page begins with the same word, and has fewer.
+        let count = |page: &str| page.replace('|', " ").split_whitespace().count();
+        s.stage.sys.set_pref(Pref::RowSize, 1);
+        s.wait(300);
+        let large = page(&s);
+        assert_eq!(large.split(' ').next(), here.split(' ').next());
+        assert!(count(&large) < count(&here), "{large} {here}");
+        for l in (0..).map_while(|i| s.stage.sys.book_line(i)) {
+            let font = if l.bold { &hand_ui::font::HEAD } else { &hand_ui::font::LARGE };
+            assert!(l.x >= 12 && i32::from(l.x) + font.width(l.text.trim_end()) <= 229, "{l:?}");
+        }
+        // It is still so after a restart, and the bookmark is where it was.
+        s.wait(3000);
+        let card = eject(&mut s);
+        let mut s = boot_on(&store, card);
+        play(&mut s, "open books; wait 1000; key enter; wait 1000");
+        s.stage.keys(&[Key::Command('B')]);
+        s.wait(100);
+        s.stage.keys(&[Key::Enter]);
+        s.wait(300);
+        assert_eq!(page(&s), large);
+        s.stage.sys.set_pref(Pref::RowSize, 0);
+        s.wait(300);
+        assert_eq!(page(&s), here);
     }
 }
 

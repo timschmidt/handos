@@ -27,15 +27,26 @@ const TOP: i16 = 9;
 const PAGE: Params =
     Params { width: 216, height: 252, line: 19, gap: 6, indent: 14, inset: 14, justify: false, font: 1 };
 
-struct Fonts;
+/// The same with large text.
+const LARGE_PAGE: Params = Params { line: 23, gap: 7, font: 2, ..PAGE };
 
-fn font(style: u8) -> &'static Font {
-    if style & BOLD != 0 { &READ_BOLD } else { &READ }
+/// The faces of a page, large or not.
+struct Fonts(bool);
+
+impl Fonts {
+    fn of(&self, style: u8) -> &'static Font {
+        let font = if style & BOLD != 0 { &READ_BOLD } else { &READ };
+        if self.0 { font.larger() } else { font }
+    }
+
+    fn page(&self) -> Params {
+        if self.0 { LARGE_PAGE } else { PAGE }
+    }
 }
 
 impl Metrics for Fonts {
     fn advance(&self, c: char, style: u8) -> u16 {
-        u16::try_from(font(style).advance(c)).unwrap_or(0)
+        u16::try_from(self.of(style).advance(c)).unwrap_or(0)
     }
 }
 
@@ -100,6 +111,7 @@ pub struct Reader<'m> {
     due: bool,
     /// It is not there any more.
     lost: bool,
+    fonts: Fonts,
     has_card: bool,
     scope: Scope,
     /// Rows of the lists that somebody asked for in vain.
@@ -120,6 +132,7 @@ impl<'m> Reader<'m> {
             leaving: false,
             due: false,
             lost: false,
+            fonts: Fonts(false),
             has_card: false,
             scope: Scope::BooksFolder,
             want: Cell::new(None),
@@ -131,7 +144,7 @@ impl<'m> Reader<'m> {
     pub fn set_card(&mut self, there: bool) {
         renew_shelf(&mut self.desk.shelf);
         renew_desk(&mut self.desk.shelf);
-        self.desk.shelf.request(Req::Params(PAGE));
+        self.desk.shelf.request(Req::Params(self.fonts.page()));
         (self.has_card, self.open, self.shown, self.len) = (there, None, None, 0);
         (self.desk.file, self.due) = (None, false);
     }
@@ -147,6 +160,15 @@ impl<'m> Reader<'m> {
         let Shelf { shelf, desk } = &mut self.desk.shelf;
         desk.leave(shelf);
         (self.open, self.shown, self.len, self.due) = (None, None, 0, false);
+    }
+
+    /// Large text or not. An open book stays at its place.
+    pub fn set_large(&mut self, large: bool) {
+        if self.fonts.0 != large {
+            self.fonts = Fonts(large);
+            self.shown = None;
+            self.ask(Req::Params(self.fonts.page()));
+        }
     }
 
     /// Whether books are looked for on the whole card from now on, or only in
@@ -203,7 +225,7 @@ impl<'m> Reader<'m> {
         let before = look(shelf);
         // What it unpacks lies over a licence text.
         let lent = shelf.needs_scratch();
-        let worked = shelf.step_with(card, &Fonts, Some(room.bytes())).await;
+        let worked = shelf.step_with(card, &self.fonts, Some(room.bytes())).await;
         if lent || worked {
             room.forget();
         }
@@ -218,7 +240,7 @@ impl<'m> Reader<'m> {
     /// Breaks the page into lines if it is another one. True if it was.
     fn lay_out(&mut self) -> bool {
         let Desk { shelf, pieces, .. } = &mut *self.desk;
-        let b = &shelf.shelf.book;
+        let (b, fonts) = (&shelf.shelf.book, &self.fonts);
         let found = match shelf.shelf.find.state {
             Found::At(from, to) => Some((from, to)),
             _ => None,
@@ -229,8 +251,8 @@ impl<'m> Reader<'m> {
         }
         let Some((base, text, at_end)) = b.window() else { return false };
         let mut len = 0;
-        let info = page(text, base, at_end, b.top, b.skip, PAGE, &Fonts, &mut |l: &Line, y| {
-            len += cut(l, (text, base), y, found, pieces.get_mut(len..).unwrap_or(&mut []));
+        let info = page(text, base, at_end, b.top, b.skip, fonts.page(), fonts, &mut |l: &Line, y| {
+            len += cut(fonts, l, (text, base), y, found, pieces.get_mut(len..).unwrap_or(&mut []));
         });
         (self.len, self.page, self.shown) = (len, info, now);
         if let Some(first) = info.first {
@@ -279,12 +301,19 @@ fn look(s: &Shelf) -> impl PartialEq + use<> {
 }
 
 /// Cuts a line where bold or the words that were `found` begin or end. The number of pieces.
-fn cut(l: &Line, (text, base): (&[u8], u32), y: u16, found: Option<(u32, u32)>, out: &mut [BookLine]) -> usize {
-    let kind = l.mark.kind;
-    let left = PAGE.left(kind, l.mark.first);
-    let room = PAGE.width.saturating_sub(l.width);
+fn cut(
+    fonts: &Fonts,
+    l: &Line,
+    (text, base): (&[u8], u32),
+    y: u16,
+    found: Option<(u32, u32)>,
+    out: &mut [BookLine],
+) -> usize {
+    let (kind, page) = (l.mark.kind, fonts.page());
+    let left = page.left(kind, l.mark.first);
+    let room = page.width.saturating_sub(l.width);
     let mut x = LEFT
-        + match PAGE.align(kind, l.last) {
+        + match page.align(kind, l.last) {
             Align::Center => room / 2,
             Align::Right => room,
             _ => left,
@@ -320,7 +349,7 @@ fn cut(l: &Line, (text, base): (&[u8], u32), y: u16, found: Option<(u32, u32)>, 
                 }
                 let p = piece.get_or_insert(BookLine { x, y, bold, found: hit, ..BookLine::default() });
                 p.text.push_str(c8);
-                x += font(drawn).advance(c) as i16;
+                x += fonts.of(drawn).advance(c) as i16;
             }
             Item::Para(_) => {}
         }

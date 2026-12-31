@@ -33,7 +33,7 @@ FIGURES = [ord(c) for c in " %+,-./0123456789:°−"]
 # file: (face of design/tools/px.py, characters)
 FACES = {
     "ui": ("ui", FULL), "ui-bold": ("uib", FULL), "small": ("small", FULL), "small-bold": ("smallb", FULL),
-    "head": ("head", FULL), "read": ("read", READ), "read-bold": ("readb", READ),
+    "head": ("head", FULL), "large": ("large", FULL), "read": ("read", READ), "read-bold": ("readb", READ),
     "num26": ("num24", [*ASCII, *(ord(c) for c in "°×÷−π€£")]), "num56": ("num48", FIGURES), "num84": ("num72", FIGURES),
     "term5": ("term5", None), "term6": ("term", None), "term8": ("term8", None),
 }

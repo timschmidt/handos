@@ -111,8 +111,8 @@ impl Screen for Vault {
                 let code = cx.sys.code(e.id).unwrap_or_default();
                 let y = r.y + 2;
                 c.fill(r, Ink::White);
-                c.text_fit(8, y + 6, 120, &e.title, &UI_BOLD, Ink::Black);
-                c.text_fit(8, y + 24, 126, &e.sub, &SMALL, Ink::Black);
+                c.label(8, y + 6, 120, &e.title, &UI_BOLD, Ink::Black);
+                c.label(8, y + 24, 126, &e.sub, &SMALL, Ink::Black);
                 if code.digits.is_empty() {
                     c.text_right(232, y + 13, s.not_a_code, &SMALL, Ink::Black);
                 }

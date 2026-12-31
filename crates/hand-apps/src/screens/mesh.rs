@@ -69,10 +69,11 @@ impl Nodes {
             let ink = if on { Ink::White } else { Ink::Black };
             c.fill(r, if on { Ink::Black } else { Ink::White });
             let by_radio = n.net == Net::MeshCore;
-            c.image(9, r.y + 11, if by_radio { signal_bars(n.bars) } else { &icons::STATUS_WIFI }, ink);
+            c.image(9, r.y + (r.h - 12) / 2, if by_radio { signal_bars(n.bars) } else { &icons::STATUS_WIFI }, ink);
             let when = n.heard.map_or(Str::new(), |h| s.age(h));
-            let end = c.text_right(232, r.y + 7, &when, &SMALL, ink);
-            c.text_fit(28, r.y + 6, end - 36, &n.name, &UI, ink);
+            let (first, second) = c.two_lines(r, (6, 20));
+            let end = c.label_right(232, first + 1, 50, &when, &SMALL, ink);
+            c.label(28, first, end - 36, &n.name, &UI, ink);
             let kind = if by_radio { s.node_kinds.get(n.kind as usize) } else { s.nets.get(n.net as usize) };
             let kind = kind.copied().unwrap_or("");
             let sort: Str<48> = if n.stranger { text!("{kind}, {}", s.stranger) } else { kind.into() };
@@ -85,7 +86,7 @@ impl Nodes {
                 Away::Somewhere => text!("{sort} · {}", s.unknown_distance),
                 Away::Untold => text!("{sort} · {}", s.no_position),
             };
-            c.text_fit(28, r.y + 20, 204, &line, &SMALL, ink);
+            c.label(28, second, 204, &line, &SMALL, ink);
             if !on {
                 c.dots(8, r.bottom() - 1, 224, Ink::Black);
             }

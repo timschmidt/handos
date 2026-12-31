@@ -141,7 +141,8 @@ impl Clock {
             if !on {
                 c.dots(8, r.y, 224, Ink::Black);
             }
-            c.text_fit(8, r.y + 13, 80, &city.name, &UI, ink);
+            let mid = r.y + (r.h - ROW) / 2;
+            c.label(8, mid + 13, 80, &city.name, &UI, ink);
             let (sign, ahead) = (if city.ahead < 0 { "−" } else { "+" }, city.ahead.unsigned_abs());
             let ahead: Str<16> = match ahead % 60 {
                 0 => text!("{sign}{} {}", ahead / 60, s.hours),
@@ -154,10 +155,10 @@ impl Clock {
                 1.. => s.next_day,
                 _ => s.yesterday,
             };
-            c.text_centre(110, r.y + if day.is_empty() { 14 } else { 7 }, &ahead, &SMALL, ink);
-            c.text_centre(110, r.y + 20, day, &SMALL, ink);
+            c.label_centre(110, mid + if day.is_empty() { 14 } else { 7 }, 56, &ahead, &SMALL, ink);
+            c.label_centre(110, mid + 20, 56, day, &SMALL, ink);
             let there = if known { cx.clock(there.rem_euclid(1440) as u16) } else { s.no_time.into() };
-            c.text_right(232, r.y + 8, &there, &NUM26, ink);
+            c.text_right(232, mid + 8, &there, &NUM26, ink);
         });
         if count == 0 {
             ui.c.dots(8, 152, 224, Ink::Black);
@@ -184,9 +185,8 @@ impl Clock {
         let area = Rect::new(0, TOP, CONTENT.w, BAR_TOP - TOP);
         let count = count(cx);
         // The switch is a target of its own, and Space works it.
-        let (_, top) = self.alarms.save();
         let mut turn = match ui.gesture(Rect::new(192, TOP, 48, area.h)) {
-            Some(Gesture::Tap(p)) => usize::try_from((p.y - TOP + top as i32) / H).ok(),
+            Some(Gesture::Tap(p)) => self.alarms.under(p.y - TOP),
             _ => None,
         };
         if turn.is_some() {
@@ -206,8 +206,9 @@ impl Clock {
             c.fill(r, if on { Ink::Black } else { Ink::White });
             c.text(8, r.y + 12, &cx.clock(w.minute), &NUM26, ink);
             let name = if w.name.trim().is_empty() { s.alarm_word } else { &w.name };
-            c.text_fit(84, r.y + 11, 112, name, if w.waits() { &UI_BOLD } else { &UI }, ink);
-            c.text_fit(84, r.y + 26, 112, &again(cx, &w).unwrap_or_else(|| days(s, &w)), &SMALL, ink);
+            let (first, second) = c.two_lines(r, (11, 26));
+            c.label(84, first, 112, name, if w.waits() { &UI_BOLD } else { &UI }, ink);
+            c.label(84, second, 112, &again(cx, &w).unwrap_or_else(|| days(s, &w)), &SMALL, ink);
             draw_switch(c, 204, r.y + 15, w.waits(), ink);
             if !on {
                 c.dots(8, r.bottom() - 1, 224, Ink::Black);

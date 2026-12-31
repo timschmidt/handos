@@ -151,9 +151,9 @@ impl Screen for Games {
             let (game, ink) = (Game::at(i), if on { Ink::White } else { Ink::Black });
             c.fill(r, ink.flip());
             picture(c, 10, r.y + 10, game, ink);
-            c.text(54, r.y + 9, name(s, game), &UI_BOLD, ink);
-            c.text_fit(54, r.y + 24, 180, &saved(s, shelf.progress(game)), &SMALL, ink);
-            c.text_fit(54, r.y + 37, 180, &best(s, shelf, game), &SMALL, ink);
+            c.label(54, r.y + 9, 180, name(s, game), &UI_BOLD, ink);
+            c.label(54, r.y + 24, 180, &saved(s, shelf.progress(game)), &SMALL, ink);
+            c.label(54, r.y + 37, 180, &best(s, shelf, game), &SMALL, ink);
             if !on {
                 c.dots(8, r.bottom() - 1, 224, Ink::Black);
             }

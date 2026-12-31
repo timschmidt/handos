@@ -13,6 +13,8 @@ command_bar = 34
 content = 264        # = 8 rows = 11 compact rows = 4 launcher rows
 row = 33             # touch and keys
 row_compact = 24     # keys first; Settings > Display > Density
+row_large = 44       # the same two with large text
+row_large_compact = 33
 launcher_cell_w = 60
 launcher_cell_h = 66
 margin = 8

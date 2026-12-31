@@ -26,6 +26,8 @@ pub struct Status {
     pub came_from: bool,
     /// How much moves, also in what lies over the screen.
     pub movement: Movement,
+    /// Text is large where there is room for it.
+    pub large: bool,
 }
 
 /// The battery, 18 × 10 pixels.

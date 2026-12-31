@@ -250,7 +250,7 @@ impl Device for Bare {
             Feature::Act(a) => {
                 matches!(a, Action::Clean | Action::Restart | Action::Install | Action::SwitchOff)
             }
-            Feature::Pref(p) => !matches!(p, Pref::RowSize | Pref::LookForUpdates | Pref::EarlyVersions),
+            Feature::Pref(p) => !matches!(p, Pref::LookForUpdates | Pref::EarlyVersions),
             // Until something sends, by mesh, over the Wi-Fi or as text messages.
             Feature::App(Id::Messages) => self.modem || self.can_mesh() || self.radios[Radio::Wifi as usize].is_some(),
             Feature::App(Id::Post | Id::WriteTo) => self.radios[Radio::Wifi as usize].is_some(),

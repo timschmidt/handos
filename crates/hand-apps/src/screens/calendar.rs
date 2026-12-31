@@ -369,7 +369,7 @@ impl Calendar {
     /// Below a week or a month: the events of the day in `rows` rows. True
     /// if the chosen one is to be opened.
     fn day_list(&mut self, ui: &mut Ui<'_>, cx: &Cx<'_>, y: i32, rows: usize, active: bool) -> bool {
-        let (wide, all) = (cx.wide(), events_on(cx, self.day));
+        let (wide, all) = (time_width(ui, cx), events_on(cx, self.day));
         if active {
             let last = all.saturating_sub(1);
             if ui.key(Key::Down) {
@@ -396,8 +396,8 @@ impl Calendar {
             if on {
                 ui.c.fill(r, Ink::Black);
             }
-            ui.c.text(8, r.y + 8, &start(cx, &e), &SMALL_BOLD, ink);
-            ui.c.text_fit(48 + wide, r.y + 7, 180 - wide, &e.title, &UI, ink);
+            ui.c.label(8, r.y + 8, 37 + wide, &start(cx, &e), &SMALL_BOLD, ink);
+            ui.c.label(48 + wide, r.y + 7, 180 - wide, &e.title, &UI, ink);
             if !on {
                 ui.c.dots(8, r.bottom() - 1, 224, Ink::Black);
             }
@@ -627,7 +627,7 @@ impl Calendar {
 
     /// Days with something in them, from `self.day` on.
     fn agenda_view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
-        let wide = cx.wide();
+        let wide = time_width(ui, cx);
         let (s, today) = (cx.s, cx.today());
         if ui.key(Key::Down) {
             self.line += 1;
@@ -681,8 +681,8 @@ impl Calendar {
                         opened = Some((e, d));
                     }
                 }
-                ui.c.text(8, y + 8, &start(cx, &e), &SMALL_BOLD, ink);
-                ui.c.text_fit(48 + wide, y + 7, 184 - wide, &e.title, &UI, ink);
+                ui.c.label(8, y + 8, 37 + wide, &start(cx, &e), &SMALL_BOLD, ink);
+                ui.c.label(48 + wide, y + 7, 184 - wide, &e.title, &UI, ink);
                 (y, line) = (y + ROW_COMPACT, line + 1);
             }
             day = d.saturating_add(1);
@@ -875,6 +875,11 @@ impl Screen for Calendar {
 }
 
 pub(super) static NOTES: Page = Page { font: &UI, title: &UI, lead: 15, ruled: false };
+
+/// How much wider than usual the times before events are.
+fn time_width(ui: &Ui<'_>, cx: &Cx<'_>) -> i32 {
+    cx.wide() + if ui.c.is_large() { 5 } else { 0 }
+}
 
 /// The area for a [`Ui::page`] whose text starts at `(70, y + 8)`, beside
 /// a label.

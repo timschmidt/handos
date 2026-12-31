@@ -11,8 +11,8 @@ use crate::strings::clock;
 use hand_ui::font::{SMALL, SMALL_BOLD, UI};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
-    Button, CONTENT, Canvas, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Point, Rect, Str, Ui, draw_check,
-    icons, text,
+    Button, CONTENT, Canvas, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Rect, Str, Ui, draw_check, icons,
+    text,
 };
 
 /// "Today", "28 Dec", "Late, 21 Dec"; empty without a day.
@@ -31,18 +31,21 @@ fn due_text(cx: &Cx<'_>, t: &Task, today: Option<Day>) -> Str<32> {
 fn draw_task(c: &mut Canvas<'_>, r: Rect, t: &Task, due: &str, late: bool, on: bool) {
     let ink = if on { Ink::White } else { Ink::Black };
     c.fill(r, if on { Ink::Black } else { Ink::White });
-    draw_check(c, 9, r.y + 10, t.done, ink);
+    // The middle, in pixels of a row with normal text.
+    let mid = r.y + (r.h - ROW) / 2;
+    draw_check(c, 9, mid + 10, t.done, ink);
     if t.priority > 0 {
-        c.text(32, r.y + 12, &text!("{}", t.priority) as &Str<4>, &SMALL_BOLD, ink);
+        c.label(32, mid + 12, 13, &text!("{}", t.priority) as &Str<4>, &SMALL_BOLD, ink);
     }
-    let y = r.y + if due.is_empty() { 12 } else { 6 };
-    let end = c.text_fit(46, y, 184, &t.title, &UI, ink);
+    let (first, second) = c.two_lines(r, (6, 20));
+    let y = if due.is_empty() { mid + 12 } else { first };
+    let end = c.label(46, y, 184, &t.title, &UI, ink);
     if t.done {
-        c.fill(Rect::new(46, r.y + 11, end - 46, 1), ink);
+        c.fill(Rect::new(46, y + 5, end - 46, 1), ink);
     }
-    c.text(46, r.y + 20, due, if late { &SMALL_BOLD } else { &SMALL }, ink);
+    c.label(46, second, 176, due, if late { &SMALL_BOLD } else { &SMALL }, ink);
     if late {
-        c.disc(Rect::new(224, r.y + 13, 7, 7), ink);
+        c.disc(Rect::new(224, mid + 13, 7, 7), ink);
     }
     if !on {
         c.dots(8, r.bottom() - 1, 224, Ink::Black);
@@ -82,10 +85,8 @@ impl Screen for Tasks {
         let count = cx.sys.tasks();
         // Space and the box itself tick; the rest of the row opens.
         let boxes = Rect::new(0, CONTENT.y, 34, CONTENT.h);
-        let (_, top) = self.list.save();
-        let row = |p: Point| (p.y - CONTENT.y + top as i32) / ROW;
         let mut boxed = match ui.gesture(boxes) {
-            Some(Gesture::Tap(p)) => usize::try_from(row(p)).ok().filter(|i| *i < count),
+            Some(Gesture::Tap(p)) => self.list.under(p.y - CONTENT.y).filter(|i| *i < count),
             _ => None,
         };
         if boxed.is_some() || ui.key(Key::Char(' ')) {

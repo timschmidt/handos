@@ -4,6 +4,8 @@ Words: screen, widget, button, form, page
 
 An app says what its page looks like, and HandOS draws it. `view(s)` gives a [page](ui::page) back; it is called again after each handler. A *handler* is a function of yours that a part calls. It is given by its name, without brackets: `.button("Add", add)`.
 
+The owner may have chosen large text. The letters of texts, rows and labels are larger then, and fewer rows fit, without a change in your app. Only what a [canvas](ui::canvas) draws keeps its size.
+
 Fields name their place in the state: `ui::number("Bill", "bill")` shows and changes `s.bill`. See [How an app works](app).
 
 ## ui::page(title: String, parts: Vec) -> Page

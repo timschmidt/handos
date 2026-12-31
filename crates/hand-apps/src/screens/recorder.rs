@@ -117,7 +117,7 @@ impl Screen for Recorder {
             ui.empty(&icons::APP_RECORDER, s.no_takes, "", None);
         }
         if let Some(i) = self.chosen.find(self.list.sel(), count, |i| name(cx, i)) {
-            self.list.follow(i, ROW);
+            self.list.follow(i);
         }
         let event = ui.autofocus().list(area, ROW, count, &mut self.list, |c, r, i, on| {
             let Some(t) = cx.sys.take(i) else { return };

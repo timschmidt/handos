@@ -156,7 +156,7 @@ impl Screen for Files {
         }
         let count = cx.sys.files();
         if let Some(i) = self.chosen.find(self.list.sel(), count, |i| cx.sys.file(i).map(|f| f.name)) {
-            self.list.follow(i, ROW);
+            self.list.follow(i);
         }
         let head = Rect::new(0, CONTENT.y, CONTENT.w, 23);
         let mut items: Str<40> = s.count(count, s.items).as_str().into();

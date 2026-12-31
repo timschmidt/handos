@@ -10,7 +10,7 @@ use crate::screen::Notice;
 use crate::services::{
     Agenda, AreaPlan, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection, Delivery, Drawer, Errand,
     Field, Finding, Incoming, Maps, Moment, Outgoing, Pairing, Pref, Receiving, Record, Records, Saving, SentTime,
-    Space, SyncNews, System, Tape, Test, Tested, Times, Trip, Trouble, Verdict, Wants,
+    Settings, Space, SyncNews, System, Tape, Test, Tested, Times, Trip, Trouble, Verdict, Wants,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, SCREEN, Str, Surface, Switch, Told, WORDS};
@@ -29,7 +29,7 @@ const LUNCH: u32 = 9;
 type Scene = fn(&mut Stage);
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 198] = [
+pub static SCENES: [(&str, Scene); 206] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -701,6 +701,14 @@ pub static SCENES: [(&str, Scene); 198] = [
         s.now += 1000;
         s.shell.tick(&mut s.sys, s.now);
     }),
+    ("l01-settings", |s| s.large("09-settings")),
+    ("l02-menu", |s| s.large("05-menu")),
+    ("l03-dialog", |s| s.large("06-dialog")),
+    ("l04-notes", |s| s.large("26-notes")),
+    ("l05-note-edit", |s| s.large("27-note-edit")),
+    ("l06-conversation", |s| s.large("31-conversation")),
+    ("l07-sound", |s| s.large("85-sound")),
+    ("l08-reader", |s| s.large("72-reader")),
     // The programs of the fake, by their ids: 1 Habits, 2 Tip, 3 Weather,
     // 4 Places, 6 Week, 7 the app from someone else.
     ("r01-projects", |s| s.open(Id::Projects, 0)),
@@ -840,6 +848,12 @@ impl Stage {
         scene(self);
         self.settle();
         true
+    }
+
+    /// Another scene with large text.
+    fn large(&mut self, name: &str) {
+        self.play(name);
+        self.sys.set_pref(Pref::RowSize, 1);
     }
 
     fn pairs(&mut self) {

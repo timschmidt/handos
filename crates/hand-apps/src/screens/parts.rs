@@ -9,8 +9,8 @@ use hand_ui::{BAR_TOP, Button, Edit, Image, Ink, Key, ListState, Menu, Rect, Str
 /// A label at the left and a pop-up trigger with the present value; 28
 /// pixels high. True when it is used.
 pub fn pop_row(ui: &mut Ui<'_>, y: i32, label: &str, value: &str) -> bool {
-    ui.c.text(8, y + 8, label, &SMALL_BOLD, Ink::Black);
-    let used = ui.popup(70, y + 8, value);
+    ui.c.label(8, y + 8, 58, label, &SMALL_BOLD, Ink::Black);
+    let used = ui.wide_popup(70, y + 8, 162, value);
     ui.c.dots(8, y + 26, 224, Ink::Black);
     used
 }

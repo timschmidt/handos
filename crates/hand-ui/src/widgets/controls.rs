@@ -1,13 +1,13 @@
 //! Buttons, switches, sliders and other small controls.
 
-use crate::font::{SMALL_BOLD, TERM8, UI, UI_BOLD};
+use crate::font::{Font, LARGE, SMALL, SMALL_BOLD, TERM8, UI, UI_BOLD};
 use crate::geom::Rect;
 use crate::image::{Image, icons};
 use crate::keys::Key;
 use crate::tokens::{layout, screen};
 use crate::touch::{Dir, Gesture};
 use crate::ui::{Response, Ui};
-use crate::{Canvas, Ink, Told};
+use crate::{Canvas, Ink, Str, Told};
 
 /// A key of [`Ui::key_strip`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,6 +39,7 @@ pub struct Button<'b> {
     disabled: Option<&'b str>,
     width: i32,
     on: bool,
+    large: bool,
 }
 
 impl<'b> From<&'b str> for Button<'b> {
@@ -107,8 +108,18 @@ impl<'b> Button<'b> {
         }
     }
 
+    /// Its word in large text. For whoever has made room for it.
+    pub(super) fn large(mut self, large: bool) -> Self {
+        self.large = large;
+        self
+    }
+
+    fn face(&self) -> &'static Font {
+        if self.large { &LARGE } else { &UI }
+    }
+
     pub(super) fn label_width(&self) -> i32 {
-        UI.width(self.label)
+        self.face().width(self.label)
     }
 
     pub(super) fn is_default(&self) -> bool {
@@ -121,7 +132,8 @@ impl<'b> Button<'b> {
             c.card(r.inset(-2), 6, 1, Ink::Black, Ink::White);
         }
         c.card(r, layout::RADIUS, 1, Ink::Black, paper);
-        let text = UI.width(self.label);
+        let font = self.face();
+        let text = font.width(self.label);
         let icon = if self.icon.is_some() { 16 } else { 0 };
         let gap = if icon > 0 && text > 0 { layout::GAP } else { 0 };
         let mut x = r.x + (r.w - icon - text - gap) / 2;
@@ -129,7 +141,7 @@ impl<'b> Button<'b> {
             c.image(x, r.y + (r.h - 16) / 2, im, ink);
             x += icon + gap;
         }
-        c.text(x, r.y + (r.h - 9) / 2, self.label, &UI, ink);
+        c.text(x, r.y + (r.h - font.cap) / 2, self.label, font, ink);
         if self.label.is_empty() {
             // Also without a name, so that a test finds it.
             c.tell(r, |at| Told::Text { at, text: self.name, goes_on: false });
@@ -142,10 +154,16 @@ impl<'b> Button<'b> {
 
 /// A triangle and the present value; returns where the text ends.
 pub fn draw_popup(c: &mut Canvas<'_>, x: i32, y: i32, value: &str, ink: Ink) -> i32 {
+    popup_in(c, x, y, value, &UI, ink)
+}
+
+/// The same in another face; `y` is that of the normal one, and the middle
+/// stays.
+pub fn popup_in(c: &mut Canvas<'_>, x: i32, y: i32, value: &str, font: &Font, ink: Ink) -> i32 {
     for i in 0..4 {
         c.fill(Rect::new(x + i, y + 3 + i, 7 - 2 * i, 1), ink);
     }
-    c.text(x + 11, y, value, &UI, ink)
+    c.text(x + 11, y - (font.cap - UI.cap) / 2, value, font, ink)
 }
 
 /// A checkbox, 13 × 13.
@@ -205,8 +223,9 @@ pub fn draw_option(c: &mut Canvas<'_>, r: Rect, text: &str, sub: &str, on: bool,
         c.round_frame(r, 5, layout::RULE, Ink::Black);
     }
     draw_radio(c, r.x + 8, r.y + 11, on, Ink::Black);
-    c.text_fit(r.x + 30, r.y + 7, r.w - 34, text, &UI_BOLD, Ink::Black);
-    c.text_fit(r.x + 30, r.y + 22, r.w - 34, sub, &crate::font::SMALL, Ink::Black);
+    let down = if c.is_large() { 1 } else { 0 };
+    c.label(r.x + 30, r.y + 7, r.w - 34, text, &UI_BOLD, Ink::Black);
+    c.label(r.x + 30, r.y + 22 + down, r.w - 34, sub, &SMALL, Ink::Black);
 }
 
 impl Ui<'_> {
@@ -231,7 +250,17 @@ impl Ui<'_> {
 
     /// A pop-up trigger with its text at `(x, y)`; true when it is used.
     pub fn popup(&mut self, x: i32, y: i32, value: &str) -> bool {
-        let w = UI.width(value) + 11;
+        self.popup_in(x, y, value, &UI)
+    }
+
+    /// The same in large text, if the owner wants that and `w` pixels are
+    /// enough.
+    pub fn wide_popup(&mut self, x: i32, y: i32, w: i32, value: &str) -> bool {
+        self.popup_in(x, y, value, self.c.face_for(&UI, value, w - 11))
+    }
+
+    fn popup_in(&mut self, x: i32, y: i32, value: &str, font: &'static Font) -> bool {
+        let w = font.width(value) + 11;
         let r = Rect::new(x, y, w, 9);
         // The word is small, so the target is as wide as the thumb needs.
         let grow = ((34 - w + 1) / 2).max(4);
@@ -240,7 +269,7 @@ impl Ui<'_> {
         if on {
             self.c.round(Rect::new(x - 5, y - 5, w + 9, 19), layout::RADIUS, Ink::Black);
         }
-        draw_popup(&mut self.c, x, y, value, if on { Ink::White } else { Ink::Black });
+        popup_in(&mut self.c, x, y, value, font, if on { Ink::White } else { Ink::Black });
         hit.clicked
     }
 
@@ -336,7 +365,7 @@ impl Ui<'_> {
 
     /// A section head with its line; returns the `y` below it.
     pub fn section(&mut self, y: i32, name: &str) -> i32 {
-        let end = self.c.text(8, y + 5, name, &SMALL_BOLD, Ink::Black);
+        let end = self.c.label(8, y + 5, 200, name, &SMALL_BOLD, Ink::Black);
         self.c.hline(end + 6, y + 9, screen::WIDTH - 14 - end);
         y + 20
     }
@@ -418,9 +447,28 @@ impl Ui<'_> {
         self.c.image(mid - im.w / 2, 62, im, Ink::Black);
         self.c.text_centre(mid, 142, head, &crate::font::HEAD, Ink::Black);
         let mut y = 168;
-        for (i, line) in UI.lines(lines, screen::WIDTH - 2 * layout::MARGIN).enumerate() {
-            self.c.one_line(mid - UI.width(line) / 2, y, line, &UI, Ink::Black, i > 0);
-            y += 18;
+        let wide = screen::WIDTH - 2 * layout::MARGIN;
+        let room = self.bar_top() - y - if action.is_some() { 48 } else { 4 };
+        // Sentences that need two lines each read better as one paragraph.
+        let mut joined: Str<160> = Str::new();
+        let fits = lines.lines().all(|l| LARGE.width(l) <= wide);
+        if self.c.is_large() && !fits && lines.len() <= 160 {
+            for l in lines.lines() {
+                // A new sentence after one without a full stop: that one goes
+                // on from the heading, and stays by itself.
+                let alone = !joined.ends_with('.') && l.starts_with(char::is_uppercase);
+                if !joined.is_empty() {
+                    joined.push(if alone { '\n' } else { ' ' });
+                }
+                joined.push_str(l);
+            }
+        }
+        let whole = if joined.is_empty() { lines } else { &joined };
+        let large = self.c.is_large() && 23 * LARGE.lines(whole, wide).count() as i32 <= room;
+        let (font, lead, lines) = if large { (&LARGE, 23, whole) } else { (&UI, 18, lines) };
+        for (i, line) in font.lines(lines, wide).enumerate() {
+            self.c.one_line(mid - font.width(line) / 2, y, line, font, Ink::Black, i > 0);
+            y += lead;
         }
         let Some(action) = action else { return false };
         let w = (UI.width(action) + 34).max(90);

@@ -13,12 +13,12 @@ use crate::host::{Asked, Origin, Phase, Services, Session};
 use crate::icons;
 use crate::msg::Act;
 use crate::page::{HAS_BACK, List, MENU_MAX, Map, PARTS_MAX, Page, Part, Stroke, Strokes, Style, Texts, WANTS_KEYS};
-use hand_ui::font::{HEAD, NUM26, SMALL, SMALL_BOLD, UI, UI_BOLD};
+use hand_ui::font::{Font, HEAD, NUM26, SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::tokens::layout::{MARGIN, ROW, ROW_COMPACT};
 use hand_ui::{
     Button, CONTENT, Canvas, Dialog, Dir, Done, Edit, Fill, Gesture, Image, Ink, Input, Key, ListEvent, ListState,
     Menu, MenuEvent, Mode, Place as MenuPlace, Point, Rect, Request, Row, Status, Str, Surface, TextTools, Ui, UiState,
-    draw_popup, draw_progress, draw_row, icons as pictures, text,
+    draw_progress, draw_row, icons as pictures, popup_in, text,
 };
 
 /// The picture of an icon number, in the order of [`icons::NAMES`].
@@ -188,17 +188,31 @@ fn is_figure(s: &str) -> bool {
     s.chars().all(|c| NUM26.has(c)) && NUM26.width(s) <= WIDE
 }
 
+/// The face of a text, how far its lines are apart, and the room around it.
+fn look(style: Style, text: &str, large: bool) -> (&'static Font, i32, i32) {
+    let more = if large { 4 } else { 0 };
+    let (font, lead, around) = match style {
+        Style::Big if is_figure(text) => return (&NUM26, 32, 8),
+        // It is large already.
+        Style::Big => return (&HEAD, 22, 8),
+        Style::Bold => (&UI_BOLD, LEAD + more, 8),
+        Style::Small => (&SMALL, 14 + more / 2, 6),
+        Style::Plain => (&UI, LEAD + more, 8),
+    };
+    (if large { font.larger() } else { font }, lead, around)
+}
+
 /// The height of a part, or `None` if it takes what is left.
-fn height(p: &Part<'_>) -> Option<i32> {
-    let lines = |font: &'static hand_ui::Font, s: &str, lead: i32| lead * font.lines(s, WIDE).count().max(1) as i32;
+fn height(p: &Part<'_>, large: bool) -> Option<i32> {
     Some(match p {
-        Part::Text { style: Style::Big, text } if is_figure(text) => 40,
-        Part::Text { style: Style::Big, text } => lines(&HEAD, text, 22) + 8,
-        Part::Text { style: Style::Bold, text } => lines(&UI_BOLD, text, LEAD) + 8,
-        Part::Text { style: Style::Small, text } => lines(&SMALL, text, 14) + 6,
-        Part::Text { text, .. } => lines(&UI, text, LEAD) + 8,
+        Part::Text { style, text } => {
+            let (font, lead, around) = look(*style, text, large);
+            let lines = if core::ptr::eq(font, &NUM26) { 1 } else { font.lines(text, WIDE).count().max(1) };
+            lead * lines as i32 + around
+        }
         Part::Line => 9,
         Part::Progress(_) => 24,
+        // One line high also with large text: more of them stay in sight.
         Part::Field { .. } | Part::Number { .. } | Part::Switch { .. } | Part::Pick { .. } => ROW,
         Part::Slider { .. } => 44,
         Part::Canvas { .. } => CONTENT.h,
@@ -227,13 +241,14 @@ const FLEX_MIN: i32 = 3 * ROW;
 struct Layout {
     flex: i32,
     all: i32,
+    large: bool,
 }
 
 impl Layout {
-    fn new(page: &Page<'_>, room: i32) -> Self {
+    fn new(page: &Page<'_>, room: i32, large: bool) -> Self {
         let (mut fixed, mut flexible) = (0, 0);
         for p in page.parts {
-            match height(&p) {
+            match height(&p, large) {
                 Some(h) => fixed += h,
                 None => flexible += 1,
             }
@@ -241,11 +256,11 @@ impl Layout {
         // Space above the first part, unless it reaches the edges itself.
         fixed += top_gap(page);
         let flex = if flexible == 0 { 0 } else { ((room - fixed) / flexible).max(FLEX_MIN) };
-        Self { flex, all: fixed + flexible * flex }
+        Self { flex, all: fixed + flexible * flex, large }
     }
 
     fn height(&self, p: &Part<'_>) -> i32 {
-        height(p).unwrap_or(self.flex)
+        height(p, self.large).unwrap_or(self.flex)
     }
 }
 
@@ -679,7 +694,7 @@ impl AppView {
             first = 1;
         }
 
-        let layout = Layout::new(page, area.h);
+        let layout = Layout::new(page, area.h, ui.c.is_large());
         let most = (layout.all - area.h).max(0);
         self.memory().scroll = self.memory().scroll.clamp(0, most);
         // A finger outside of the body is not for a part that is hidden there.
@@ -791,16 +806,10 @@ impl AppView {
     }
 
     fn part(&mut self, ui: &mut Ui<'_>, r: Rect, i: u16, p: &Part<'_>, map: &mut dyn MapPainter) -> Option<Did> {
-        let label = |ui: &mut Ui<'_>, label: &str| ui.c.text_fit(MARGIN, r.y + 12, 84, label, &SMALL_BOLD, Ink::Black);
+        let label = |ui: &mut Ui<'_>, label: &str| ui.c.label(MARGIN, r.y + 12, 84, label, &SMALL_BOLD, Ink::Black);
         match *p {
             Part::Text { style, text } => {
-                let (font, lead) = match style {
-                    Style::Big if is_figure(text) => (&NUM26, 32),
-                    Style::Big => (&HEAD, 22),
-                    Style::Bold => (&UI_BOLD, LEAD),
-                    Style::Small => (&SMALL, 14),
-                    Style::Plain => (&UI, LEAD),
-                };
+                let (font, lead, _) = look(style, text, ui.c.is_large());
                 ui.c.paragraph(MARGIN, r.y + 5, WIDE, lead, text, font, Ink::Black);
             }
             Part::Line => ui.c.hline(MARGIN, r.y + 4, WIDE),
@@ -820,8 +829,8 @@ impl AppView {
             }
             Part::Slider { label, from, to, value } => {
                 let value = self.slider.filter(|s| s.0 == i).map_or(value, |s| s.1);
-                ui.c.text_fit(MARGIN, r.y + 6, 180, label, &SMALL_BOLD, Ink::Black);
-                ui.c.text_right(CONTENT.w - MARGIN, r.y + 6, &text!("{value}") as &Str<12>, &UI, Ink::Black);
+                ui.c.label(MARGIN, r.y + 6, 140, label, &SMALL_BOLD, Ink::Black);
+                ui.c.label_right(CONTENT.w - MARGIN, r.y + 6, 80, &text!("{value}") as &Str<12>, &UI, Ink::Black);
                 let mut v = value.saturating_sub(from);
                 if ui.slider(MARGIN, r.y + 22, WIDE, &mut v, to.saturating_sub(from)) {
                     return Some(Did::Act(Act::Slider(i, from.saturating_add(v))));
@@ -831,10 +840,11 @@ impl AppView {
                 label(ui, l);
                 let shown = chosen.and_then(|c| values.get(c.into())).unwrap_or("Choose");
                 let hit = ui.target_in(Rect::new(92, r.y + 4, 140, 25), r);
+                let font = ui.c.face_for(&UI, shown, 124);
                 if hit.lit {
-                    ui.c.round(Rect::new(92, r.y + 5, UI.width(shown).min(124) + 20, 23), 4, Ink::Black);
+                    ui.c.round(Rect::new(92, r.y + 5, font.width(shown).min(124) + 20, 23), 4, Ink::Black);
                 }
-                draw_popup(&mut ui.c, 97, r.y + 12, shown, if hit.lit { Ink::White } else { Ink::Black });
+                popup_in(&mut ui.c, 97, r.y + 12, shown, font, if hit.lit { Ink::White } else { Ink::Black });
                 ui.c.dots(MARGIN, r.bottom() - 1, WIDE, Ink::Black);
                 if hit.clicked {
                     return Some(Did::Over(Over::Values(Some(i), ListState::at(chosen.unwrap_or(0).into()))));
@@ -894,9 +904,10 @@ impl AppView {
     fn list(&mut self, ui: &mut Ui<'_>, r: Rect, i: u16, list: &List<'_>) -> Option<Did> {
         if list.rows.is_empty() {
             let mut y = r.y + (r.h / 2 - 24).max(8);
-            for line in UI.lines(list.empty, WIDE) {
-                ui.c.text_centre(CONTENT.w / 2, y, line, &UI, Ink::Black);
-                y += 18;
+            let (font, lead, _) = look(Style::Plain, "", ui.c.is_large());
+            for line in font.lines(list.empty, WIDE) {
+                ui.c.text_centre(CONTENT.w / 2, y, line, font, Ink::Black);
+                y += lead + 2;
             }
             return None;
         }
@@ -905,14 +916,13 @@ impl AppView {
         if list.ticks {
             // The box itself ticks; the rest of the row opens it.
             let boxes = Rect::new(r.x, r.y, 34, r.h);
-            if let Some(Gesture::Tap(p)) = ui.gesture(boxes) {
-                let row = (p.y - r.y + state.save().1 as i32) / ROW;
-                if let Some(row) = usize::try_from(row).ok().filter(|n| *n < list.rows.len()) {
-                    ui.take();
-                    state.select(row);
-                    _ = ui.focusable(r);
-                    return tick(i, row);
-                }
+            if let Some(Gesture::Tap(p)) = ui.gesture(boxes)
+                && let Some(row) = state.under(p.y - r.y).filter(|n| *n < list.rows.len())
+            {
+                ui.take();
+                state.select(row);
+                _ = ui.focusable(r);
+                return tick(i, row);
             }
             if matches!(ui.press(), Some(p) if p.key == Key::Char(' ')) {
                 ui.take();
@@ -1224,9 +1234,10 @@ fn question_text(p: Permission, what: &str, uses: Permissions, foreign: bool) ->
 /// A list of values in the lower right corner; the present one is ticked, as in
 /// the menus of HandOS. `Some(None)` closes it.
 fn pick(ui: &mut Ui<'_>, values: Texts<'_>, present: Option<usize>, st: &mut ListState) -> Option<Option<u16>> {
-    let rows = (values.len() as i32).clamp(1, 9);
-    let widest = values.map(|v| UI.width(v)).max().unwrap_or(0);
-    let (w, h) = ((widest + 40).clamp(120, 220), rows * ROW_COMPACT);
+    let high = ui.c.row_height(ROW_COMPACT, CONTENT.h);
+    let rows = (values.len() as i32).clamp(1, 9 * ROW_COMPACT / high);
+    let widest = values.map(|v| ui.c.face(&UI).width(v)).max().unwrap_or(0);
+    let (w, h) = ((widest + 40).clamp(120, 220), rows * high);
     let r = Rect::new(CONTENT.right() - w - 8, hand_ui::BAR_TOP - h - 6, w, h);
     ui.c.fade(CONTENT);
     ui.c.round(r.inset(-4), 6, Ink::White);

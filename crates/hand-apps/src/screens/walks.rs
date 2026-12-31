@@ -112,7 +112,7 @@ impl Screen for MapPlaces {
             if tab == 1
                 && let Some(i) = self.chosen.find(self.lists[1].sel(), count, |i| name(cx, i))
             {
-                self.lists[1].follow(i, ROW);
+                self.lists[1].follow(i);
             }
             event = ui.autofocus().list(area, ROW, count, &mut self.lists[tab], |c, r, i, on| {
                 if tab == 0 {
