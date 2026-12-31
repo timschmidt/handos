@@ -57,7 +57,7 @@ Private notes come along only if you allow it, and they can then be read on the 
 - Each folder has a question of its own, so nobody gets recordings or tracks with a yes that was meant for music.
 - Locking the device ends it, also when it locks by itself after 15 minutes. What had come whole stays on the computer.
 - A file that is there already on the computer is replaced only with `--replace`.
-- With a slow disk `handsync` can still be busy when the device is done. Wait until it says **copied** for each file.
+- With a slow disk `handsync` can still be busy when the device is done. Wait until it says `copied` for each file.
 - The device's own folder, `/.handos`, cannot be read or written this way.
 
 If the device does not answer, unlock it and open **Settings**, **Computers**. A question that nobody answers within two minutes counts as a No. After a transfer that broke off, the device can take up to a minute before it answers again; `handsync` waits for that and says so.
