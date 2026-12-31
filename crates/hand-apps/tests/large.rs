@@ -415,10 +415,10 @@ fn a_page_of_a_program_follows_the_size() {
         s.shell.notify(&mut s.sys, Notice::Changed, s.now);
         let seen = [0, 1].map(|size| {
             sized(&mut s, size);
-            let (mut all, mut bad, mut highest) = (BTreeSet::new(), BTreeSet::new(), 0);
+            let (mut all, mut bad) = (BTreeSet::new(), BTreeSet::new());
+            let top = Paper::of(&mut s).texts.iter().find(|t| long.starts_with(&t.text)).unwrap().at.h;
             for _ in 0..12 {
                 let p = Paper::of(&mut s);
-                highest = highest.max(p.texts.iter().filter(|t| t.at.y > 22).map(|t| t.at.h).max().unwrap());
                 all.extend(words(&p));
                 // What is half in sight at the edge of a page that moves.
                 bad.extend(faults(&p, false).into_iter().filter(|f| f.starts_with("cut") || f.starts_with("over")));
@@ -426,10 +426,10 @@ fn a_page_of_a_program_follows_the_size() {
             }
             assert!(bad.is_empty(), "{size} {bad:?}");
             s.keys(&[Key::Up; 11]);
-            (all, highest)
+            (all, top)
         });
         assert_eq!(seen[0].0, seen[1].0);
-        assert!(!list || (seen[0].1, seen[1].1) == (9, 13));
+        assert_eq!((seen[0].1, seen[1].1), (9, 13));
     }
 }
 

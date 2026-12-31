@@ -451,8 +451,8 @@ impl Ui<'_> {
         let room = self.bar_top() - y - if action.is_some() { 48 } else { 4 };
         // Sentences that need two lines each read better as one paragraph.
         let mut joined: Str<160> = Str::new();
-        let fits = lines.lines().all(|l| LARGE.width(l) <= wide);
-        if self.c.is_large() && !fits && lines.len() <= 160 {
+        let fits = || LARGE.lines(lines, wide).count() == UI.lines(lines, wide).count();
+        if self.c.is_large() && lines.len() <= 160 && !fits() {
             for l in lines.lines() {
                 // A new sentence after one without a full stop: that one goes
                 // on from the heading, and stays by itself.

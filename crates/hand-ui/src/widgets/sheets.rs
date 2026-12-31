@@ -53,6 +53,15 @@ impl Ui<'_> {
         buttons: &[Button<'_>],
         content: impl FnOnce(&mut Self, Rect),
     ) -> Option<usize> {
+        // Two functions for all dialogs: this one is made anew for each.
+        let room = self.dialog_sheet(d);
+        content(self, room);
+        self.dialog_buttons(room, buttons)
+    }
+
+    /// The sheet with its head and its words. Returns the place that is left
+    /// for more, above the buttons.
+    fn dialog_sheet(&mut self, d: &Dialog<'_>) -> Rect {
         let screen = self.screen();
         // Lines are longer sideways, where there is less height.
         let wide = if screen.w > screen.h { 288 } else { 216 };
@@ -92,19 +101,22 @@ impl Ui<'_> {
             }
             y += lead;
         }
-        content(self, Rect::new(r.x, y, wide, d.room));
+        Rect::new(r.x, y, wide, d.room)
+    }
 
+    /// The buttons below `room`, and the one that is used.
+    fn dialog_buttons(&mut self, room: Rect, buttons: &[Button<'_>]) -> Option<usize> {
         let width = |b: &Button<'_>, large| (b.large(large).label_width() + 20).max(56);
         let all = buttons.iter().map(|b| width(b, true) + 10).sum::<i32>();
-        let large = self.c.is_large() && all <= wide - 14;
-        let (mut x, mut used) = (r.right() - 12, None);
+        let large = self.c.is_large() && all <= room.w - 14;
+        let (mut x, mut used) = (room.right() - 12, None);
         for (i, b) in buttons.iter().map(|b| b.large(large)).enumerate().rev() {
             let w = width(&b, large);
             x -= w;
             if b.is_default() {
                 self.autofocus();
             }
-            if self.button(Rect::new(x, r.bottom() - 36, w, 26), b) {
+            if self.button(Rect::new(x, room.bottom() + 5, w, 26), b) {
                 used = Some(i);
             }
             x -= 10;
