@@ -4,6 +4,8 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **SSH keys were never made on the device:** the form **New key** in the vault kept its title as an entry and nothing else, since it was written. The tests made their keys without the form, and the one that used it looked at the title only. Mended: Done makes the key, the page shows its public half, and Copy takes it. An entry from before with nothing but a title can be deleted. Every other function of the services that a screen should call was looked for, and has its caller.
+  - Seen on the unit while trying the memory that the vault borrows; the tests go through the form now and fail without the cure.
 - **164 KB of PSRAM are free** beside the reserve of 64 KB; it was 2 KB. Four buffers went whose work another one does that rests meanwhile. Nothing holds less than before.
   - The organiser has one write buffer less (34 KB). The vault opens its entries in the organiser's buffers (66 KB): they are lent for one call, the compiler refuses a second user, and a guard wipes them behind it, also after an error. Before, they were wiped as a whole only at the lock.
   - Messages to Rune are written straight into the ring (62 KB), and count only once they are whole. Word for word they are the same as before, in 200,000 random ones, so an installed Rune image need not be replaced.

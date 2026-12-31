@@ -354,6 +354,18 @@ fn bad_otp(cx: &mut Cx<'_>) {
     }
 }
 
+/// Makes the key whose name was typed. Kept as it stands, the form would be an
+/// entry with a title and no key in it.
+fn make_key(cx: &mut Cx<'_>) -> Result<u32, NotKept> {
+    let name: Str<96> = cx.sys.secret_draft(Piece::Title).map_or_else(Str::new, |t| t.text().trim().into());
+    if name.is_empty() {
+        return Err(NotKept::NoTitle);
+    }
+    let id = cx.sys.make_key(&name).ok_or(NotKept::Failed)?;
+    cx.sys.drop_draft();
+    Ok(id)
+}
+
 impl SecretEdit {
     fn begin(&mut self, cx: &mut Cx<'_>) {
         self.begun = true;
@@ -373,7 +385,8 @@ impl SecretEdit {
 
     /// Stores what is typed. False if something is still wrong with it.
     fn keep(&mut self, cx: &mut Cx<'_>, as_it_is: bool) -> bool {
-        match cx.sys.keep_draft(as_it_is) {
+        let kept = if self.new && self.kind == SecretKind::Key { make_key(cx) } else { cx.sys.keep_draft(as_it_is) };
+        match kept {
             Ok(id) => (self.id, self.settled) = (id, true),
             Err(NotKept::BadOtp) => bad_otp(cx),
             Err(NotKept::NoTitle) => cx.toast(cx.s.needs_title),

@@ -228,7 +228,40 @@ fn the_form_of_the_vault_goes_on_after_an_alarm_and_the_lock() {
         play(&mut s, "key enter; type 2468; key enter; wait 300");
     }
     play(&mut s, "wait 100; key enter; wait 200");
-    assert_eq!((s.stage.sys.secrets(2), &*s.stage.sys.secret(2, 0).unwrap().title), (1, "shed"));
+    let e = s.stage.sys.secret(2, 0).unwrap();
+    assert_eq!((s.stage.sys.secrets(2), &*e.title, &*e.sub), (1, "shed", "ED25519"));
+    assert_eq!(s.stage.shell.screen(), Id::Secret);
+}
+
+/// Through the form, as its owner does it: there is a key behind the name, each
+/// time another one, and its public half is on the page and in Copy.
+#[test]
+fn the_form_for_a_key_makes_one() {
+    let mut s = vault();
+    // Without a name it stays, and makes nothing.
+    play(&mut s, "open vault 2; tap 95 303; key enter; wait 100");
+    assert_eq!((s.stage.shell.screen(), s.stage.sys.secrets(2)), (Id::SecretEdit, 0));
+    play(&mut s, "type shed; key enter; wait 200");
+    assert_eq!((s.stage.shell.screen(), s.stage.sys.secrets(2)), (Id::Secret, 1));
+    let first = s.stage.sys.secret(2, 0).unwrap();
+    let line = part(&s, first.id, Piece::PublicKey);
+    assert!(line.starts_with("ssh-ed25519 AAAA") && line.ends_with(" shed"), "{line}");
+    // There is something to copy, and that is the line.
+    play(&mut s, "key enter; open vault 1; tap 95 303");
+    s.stage.keys(&[Key::Command('V')]);
+    assert_eq!(s.stage.sys.secret_draft(Piece::Title).unwrap().text(), line);
+    play(&mut s, "tap 205 303; wait 100");
+    play(&mut s, "open vault 2; tap 95 303; type barn; key enter; wait 200");
+    assert_eq!(s.stage.sys.secrets(2), 2);
+    let second = (0..2).map(|i| s.stage.sys.secret(2, i).unwrap()).find(|e| e.id != first.id).unwrap();
+    assert_ne!(line.split(' ').nth(1), part(&s, second.id, Piece::PublicKey).split(' ').nth(1));
+    // A new name leaves the key as it is, and Cancel makes none.
+    s.stage.open(Id::SecretEdit, first.id);
+    play(&mut s, "type er; key enter; wait 200");
+    assert_eq!(s.stage.sys.secret_by_id(first.id).unwrap().title, "sheder");
+    assert_eq!(part(&s, first.id, Piece::PublicKey), line);
+    play(&mut s, "open vault 2; tap 95 303; type attic; tap 205 303; wait 200");
+    assert_eq!(s.stage.sys.secrets(2), 2);
 }
 
 #[test]
