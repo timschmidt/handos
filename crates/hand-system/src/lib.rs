@@ -79,6 +79,7 @@ mod stock;
 pub mod sync;
 pub mod talk;
 mod trip;
+pub mod updates;
 mod walks;
 pub mod waste;
 pub mod wire;

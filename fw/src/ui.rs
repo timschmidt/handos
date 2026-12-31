@@ -755,9 +755,14 @@ async fn serve(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, rings: &
     }
 }
 
+/// Nothing would break, but an update would have to begin anew.
+fn settled(sys: &System) -> Result<(), &'static str> {
+    if sys.updates.is_at_work() { Err(sys.words.eject_held[4]) } else { Ok(()) }
+}
+
 /// Stores what is open and restarts, or tells the owner why not.
 async fn restart(shell: &mut Shell, sys: &mut System, how: How, now: u64) {
-    if let Err(why) = restart::can(how) {
+    if let Err(why) = restart::can(how).and_then(|()| settled(sys)) {
         return refuse(shell, sys, why, now);
     }
     put_away(sys).await;
@@ -767,7 +772,7 @@ async fn restart(shell: &mut Shell, sys: &mut System, how: How, now: u64) {
 /// Stores everything, wipes the keys, draws the last page and sleeps, or tells
 /// the owner why not.
 async fn switch_off(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, wake: off::Wake) {
-    if let Err(why) = off::can(wake) {
+    if let Err(why) = off::can(wake).and_then(|()| settled(sys)) {
         return refuse(shell, sys, why, Instant::now().as_millis());
     }
     // A song would play on while the panel draws, and the card would be written

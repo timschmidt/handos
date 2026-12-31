@@ -229,6 +229,8 @@ pub struct SettingsPage {
     /// The day that was chosen while nobody knew the time: the hour comes
     /// next, and only both set the clock.
     day: Option<Day>,
+    /// The update that the owner is asked about.
+    build: u32,
 }
 
 impl SettingsPage {
@@ -422,31 +424,9 @@ impl SettingsPage {
         if bar.right(s.trash) { Nav::Go(Id::Trash, 0) } else { Nav::Stay }
     }
 
-    fn updates(ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
-        let s = cx.s;
-        head(ui, cx, Info::UpdateState);
-        let r = |i: i32| Rect::new(0, 77 + i * ROW, SCREEN.w, ROW);
-        for (i, p) in [Pref::LookForUpdates, Pref::EarlyVersions].into_iter().enumerate() {
-            let on = cx.sys.pref(p) != 0;
-            if ui.row(r(i as i32), &Row::new(s.updates[i].name).second(s.updates[i].note).toggle(on)).clicked {
-                cx.sys.set_pref(p, i32::from(!on));
-            }
-        }
-        let old = cx.sys.info(Info::OldVersion);
-        if !old.is_empty() {
-            let name: Str<48> = text!("{} {old}", s.updates[2].name);
-            if ui.row(r(2), &Row::new(&name).second(s.updates[2].note).chevron()).clicked {
-                cx.sys.request(Request::OldVersion);
-            }
-        }
-        if ui.bar().left(Button::new(s.look_now).enter()) {
-            cx.sys.request(Request::LookForUpdate);
-        }
-    }
-
     fn about(ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
-        head(ui, cx, Info::Model);
+        head(ui, cx, &cx.sys.info(Info::Model));
         for (i, name) in s.parts.iter().enumerate() {
             let Some(p) = cx.sys.part(i) else { continue };
             let y = 77 + i as i32 * ROW_COMPACT;
@@ -487,10 +467,10 @@ fn slider(ui: &mut Ui<'_>, r: Rect, row: &Row<'_>, v: &mut i32) -> bool {
 }
 
 /// The system's name and one line below it.
-fn head(ui: &mut Ui<'_>, cx: &Cx<'_>, info: Info) {
+pub(super) fn head(ui: &mut Ui<'_>, cx: &Cx<'_>, info: &str) {
     ui.c.image(8, 32, &icons::HAND_32, Ink::Black);
     ui.c.text(50, 34, &text!("{} {}", cx.s.home, cx.sys.version()) as &Str<32>, &HEAD, Ink::Black);
-    ui.c.text(50, 54, &cx.sys.info(info), &SMALL, Ink::Black);
+    ui.c.text(50, 54, info, &SMALL, Ink::Black);
     ui.c.hline(0, 76, SCREEN.w);
 }
 
@@ -508,7 +488,7 @@ impl Screen for SettingsPage {
         });
         match self.page {
             STORAGE => return Self::storage(ui, cx),
-            UPDATES => Self::updates(ui, cx),
+            UPDATES => super::update::view(ui, cx, &mut self.build),
             i if i > UPDATES => return Self::about(ui, cx),
             _ => return self.table(ui, cx),
         }
@@ -540,6 +520,7 @@ impl Screen for SettingsPage {
             },
             Message::Confirmed(FORMAT) => cx.sys.request(Request::FormatCard),
             Message::Confirmed(EJECT) => cx.sys.request(Request::EjectCard),
+            Message::Confirmed(super::update::INSTALL) => cx.sys.request(Request::InstallUpdate(self.build)),
             Message::Confirmed(id) => cx.sys.set_pref(Pref::Region, id.saturating_sub(REGION) as i32),
             Message::Reply(r) => {
                 let now = cx.sys.now().moment();

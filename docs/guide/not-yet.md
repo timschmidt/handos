@@ -15,7 +15,7 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 | **Storage mode…** | Nothing to prepare the device for months in a drawer. |
 | **Card reader** | A computer cannot see the card by USB. Take it out. |
 | **Format…** | Do that with a computer. |
-| **Updates** | No updates by themselves. |
+| **Look by itself** and **Early versions** | No updates over Wi-Fi, and none without a key: see [A new firmware](trouble.md#a-new-firmware). |
 | **Send by mesh…** | Nothing can be sent from Files or Notes. |
 
 ## There, but hardly tried
@@ -28,6 +28,7 @@ These are in the firmware and work in the simulator. On the device they have not
 - the music player: it ran, but nobody has listened to it yet
 - a card that is put in or taken out while the device runs: it looks for it every few seconds while you use it, and tells you
 - **Eject** on the page **Storage**
+- **Updates** from a file on the card. There is no release with a key yet, so nobody could try it on a device
 - the recorder: it is there, but nothing has been recorded on the device yet
 - fetching a map by Wi-Fi
 - the LoRa radio: it listens for others nearby while **LoRa mesh** is on in **Radios**. Nobody has seen it hear one yet

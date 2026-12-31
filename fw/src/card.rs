@@ -10,7 +10,7 @@
 //! No pin tells whether there is a card: the socket's contact goes to the modem only (schematic of V1.1, page 6). So
 //! [`run`] asks, as long as somebody uses the device. Each start of a card has a number, and whoever wants sectors says
 //! which start it means: what was read from one card cannot get onto the next.
-use crate::{input, memory, mic, music, net, panel, put as sent, spi, system::System, ui, update};
+use crate::{input, memory, mic, music, net, panel, put as sent, spi, system::System, trial, ui, update};
 use core::{
     cell::{Cell, RefCell},
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
@@ -33,8 +33,10 @@ use hand_fs::{BlockDevice, CacheSlot, DirEntry, MountOptions, OpenMode, Sector, 
 use hand_system::{
     Work, fetch, gallery, map,
     put::{self, Cards},
+    updates,
 };
-use hand_update::Ask;
+use hand_ui::Str;
+use hand_update::{Ask, Done};
 
 type Spi = esp_hal::spi::Error;
 
@@ -790,6 +792,7 @@ enum Errand {
     /// The services have let go of the card: everybody else does, and then it
     /// can be taken out.
     Eject,
+    Update(updates::Errand),
 }
 /// What became of it.
 enum Outcome {
@@ -799,6 +802,10 @@ enum Outcome {
     Out(u32),
     /// It stays in use; true if not everything could be written.
     Stays(bool),
+    /// There is a part of an update still to come: of this version.
+    Waits(Option<Str<48>>),
+    Found(Result<updates::Found, updates::Failed>),
+    Installed(Result<Done, updates::Broken>),
     /// There was no card for the map.
     NoMap,
     Maps(&'static map::Catalog),
@@ -818,6 +825,8 @@ pub static PAINTER: Signal<Cs, &'static mut map::Painter> = Signal::new();
 /// Write a file, compare it, remove it and tell the times.
 pub static TRY: Signal<Cs, ()> = Signal::new();
 
+/// How far an update has come.
+static PROGRESS: Signal<Cs, updates::Step> = Signal::new();
 static ERRAND: Signal<Cs, Errand> = Signal::new();
 static RESULT: Signal<Cs, Outcome> = Signal::new();
 static SEEN: Signal<Cs, ()> = Signal::new();
@@ -881,15 +890,17 @@ async fn desk() {
     let mut painter = None;
     let maps = memory::place(map::Files::new);
     let entry = memory::place(DirEntry::new);
-    let room = memory::place(|| update::Room::NEW);
+    let room = memory::place(|| updates::Room::NEW);
     loop {
         match select4(FOUND.wait(), ERRAND.wait(), UPDATE.wait(), TRY.wait()).await {
             Either4::Third((path, agreed)) => {
                 let mut files = FILES.lock().await;
                 let ask = agreed.map_or(Ask::Newer, Ask::OwnerAgreed);
                 let done = match &mut *files {
-                    Some(card) => update::install(card, &path, ask, room).await,
-                    None => Err(update::Failed::Card),
+                    Some(card) => {
+                        update::install(card, updates::Wish { path: &path, ask, only: None }, room, |_| {}).await
+                    }
+                    None => Err((updates::Failed::Card, false)),
                 };
                 println!("hand_update done {done:?}");
             }
@@ -963,6 +974,32 @@ async fn desk() {
                 drop(files);
                 tell(outcome).await;
             }
+            Either4::Second(Errand::Update(updates::Errand::Waits)) => {
+                tell(Outcome::Waits(update::waiting().await)).await;
+            }
+            Either4::Second(Errand::Update(updates::Errand::Look)) => {
+                let found = match &mut *FILES.lock().await {
+                    Some(card) => update::look(card, entry).await,
+                    None => Err(updates::Failed::Card),
+                };
+                tell(Outcome::Found(found)).await;
+            }
+            // Nobody else has the card until this is over.
+            Either4::Second(Errand::Update(updates::Errand::Install(path, ask, build))) => {
+                let done = match &mut *FILES.lock().await {
+                    Some(card) => {
+                        let shows = |step| {
+                            PROGRESS.signal(step);
+                            input::offer(input::What::Services);
+                        };
+                        let wish = updates::Wish { path: &path, ask, only: Some(build) };
+                        update::install(card, wish, room, shows).await
+                    }
+                    None => Err((updates::Failed::Card, false)),
+                };
+                println!("hand_update done {done:?}");
+                tell(Outcome::Installed(done)).await;
+            }
             Either4::Second(Errand::Look(delete)) => {
                 let painter = match &mut painter {
                     Some(p) => p,
@@ -1028,6 +1065,8 @@ pub struct Desk {
     slot: Option<Slot>,
     /// The services have let go of the card, and [`desk`] is to hear of it.
     leaves: bool,
+    /// Whether an update still has a part to come was asked, once.
+    asked: bool,
     /// [`darkroom`] makes this picture for us.
     develops: Option<gallery::Job>,
 }
@@ -1060,6 +1099,15 @@ impl Desk {
                     self.leaves = false;
                     news = Some(Notice::Changed);
                 }
+                Outcome::Waits(version) => news = sys.updates.waits(version, sys.words).or(news),
+                Outcome::Found(f) => {
+                    sys.updates.found(f, sys.words);
+                    news = Some(Notice::Changed);
+                }
+                Outcome::Installed(done) => {
+                    sys.updates.ended(done, sys.words);
+                    news = Some(Notice::Changed);
+                }
                 Outcome::Maps(m) => {
                     sys.map.set_catalog(*m);
                     news = Some(Notice::Changed);
@@ -1075,6 +1123,21 @@ impl Desk {
         if self.leaves && !self.busy {
             self.busy = true;
             ERRAND.signal(Errand::Eject);
+        }
+        if let Some(step) = PROGRESS.try_take()
+            && sys.updates.goes_on(step)
+        {
+            news = news.or(Some(Notice::Changed));
+        }
+        if !self.asked && !trial::is_on() {
+            self.asked = true;
+            sys.updates.begin();
+        }
+        if !self.busy
+            && let Some(e) = sys.updates.take_errand()
+        {
+            self.busy = true;
+            ERRAND.signal(Errand::Update(e));
         }
         // The room where maps are drawn is wanted for comparing a code.
         if !self.busy && !sys.code_waits() && net::LINE.try_get().is_some() {

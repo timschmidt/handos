@@ -257,6 +257,8 @@ impl Device for Bare {
             Feature::Pref(Pref::Region) => self.can_mesh(),
             // Those are the matter of `care`.
             Feature::Request(Request::SaveCrash | Request::EjectCard | Request::UseCard) => true,
+            // The page says itself if this build has no key.
+            Feature::Request(Request::LookForUpdate | Request::InstallUpdate(_)) => true,
             Feature::Planned | Feature::Request(_) | Feature::Usb => false,
             Feature::Act(a) => {
                 matches!(a, Action::Clean | Action::Restart | Action::Install | Action::SwitchOff)
@@ -413,9 +415,8 @@ impl Settings for Bare {
         match i {
             Info::ClockSet => self.clock_says(),
             Info::ClockFrom => self.words.from_clock[self.clock.by as usize].into(),
-            Info::UpdateState => self.words.not_there.into(),
             Info::Model => self.model.into(),
-            Info::OldVersion | Info::Lock => Str::new(),
+            Info::UpdateState | Info::OldVersion | Info::Lock => Str::new(),
         }
     }
     fn set_clock(&mut self, t: DateTime) {

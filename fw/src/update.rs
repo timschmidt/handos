@@ -6,10 +6,11 @@
 //! That stack is in PSRAM, so [`flash::hands`] on core 0's main stack does the
 //! erasing and writing for it.
 use crate::{THIS, flash, live, rune};
-use hand_fs::{BlockDevice, OpenMode, Volume};
-use hand_update::{
-    Ask, BOARD_T_DECK_PRO, Check, Device, Done, Error, HEADER_LEN, Installer, Kind, Layout, SECTOR, Slot,
-};
+use core::sync::atomic::{AtomicBool, Ordering};
+use hand_fs::{BlockDevice, DirEntry, Volume};
+use hand_system::updates::{self, Broken, Failed, Found, Room, Step, Wish};
+use hand_ui::Str;
+use hand_update::{BOARD_T_DECK_PRO, Device, Done, Error, Layout, Slot};
 
 /// The key that releases are signed with: `HANDOS_KEY=... cargo build`, as
 /// `cargo xtask sign public-key` prints it. Without one nothing can be
@@ -83,93 +84,65 @@ pub fn device() -> Option<Device<'static>> {
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Failed {
-    /// No such file, or the card failed.
-    Card,
-    /// The battery is low, or nobody knows how full it is.
-    Battery,
-    /// Rune is at work.
-    Rune,
-    Update(Error),
-}
-
-impl From<Error> for Failed {
-    fn from(e: Error) -> Self {
-        Self::Update(e)
-    }
-}
-
 /// Percent. Less may not last for two minutes of erasing.
 const BATTERY: u8 = 20;
-/// So much of a file is read at a time.
-const PIECE: usize = SECTOR;
 
-/// What an installation needs in memory. In PSRAM.
-pub struct Room {
-    piece: [u8; PIECE],
-    sector: [u8; SECTOR],
+/// Whether this build could install anything at all. If not, the functions here
+/// end at once. No file would pass the check of its signature anyway.
+pub const fn has_key() -> bool {
+    !KEYS.is_empty()
 }
 
-impl Room {
-    pub const NEW: Self = Self { piece: [0; PIECE], sector: [0; SECTOR] };
+/// The newest file on the card, and what the owner may do with it.
+pub async fn look<D: BlockDevice>(card: &mut Volume<'_, D>, entry: &mut DirEntry) -> Result<Found, Failed> {
+    if !has_key() {
+        return Err(Error::Signature.into());
+    }
+    updates::look(card, &mut flash::Whole, &device().ok_or(Error::Setup)?, entry).await
 }
 
-/// Installs the part of the file that is next. Nothing is erased before the
-/// signature was checked and the whole file read once. About two minutes for a
-/// firmware; until the end a power cut leaves the device as it was.
+/// The version that waits for its part for apps.
+pub async fn waiting() -> Option<Str<48>> {
+    if !has_key() {
+        return None;
+    }
+    updates::waiting(&mut flash::Whole, &device()?).await
+}
+
+static AT_WORK: AtomicBool = AtomicBool::new(false);
+
+/// The flash is being erased and written, so nobody sleeps.
+#[cfg(feature = "doze")]
+pub fn is_at_work() -> bool {
+    AT_WORK.load(Ordering::Relaxed)
+}
+
+/// Installs the part of the file that is next: see [`updates::install`].
 pub async fn install<D: BlockDevice>(
     card: &mut Volume<'_, D>,
-    path: &str,
-    ask: Ask,
+    wish: Wish<'_>,
     room: &mut Room,
-) -> Result<Done, Failed> {
-    let device = device().ok_or(Error::Setup)?;
+    mut tell: impl FnMut(Step),
+) -> Result<Done, Broken> {
+    if !has_key() {
+        return Err((Error::Signature.into(), false));
+    }
+    let device = device().ok_or((Error::Setup.into(), false))?;
     if live::percent().is_none_or(|p| p < BATTERY) {
-        return Err(Failed::Battery);
+        return Err((Failed::Battery, waiting().await.is_some()));
     }
-    let mut file = card.open(path, OpenMode::Read).await.map_err(|_| Failed::Card)?;
-    let mut head = [0; HEADER_LEN];
-    let n = card.read_exact_or_eof(&mut file, &mut head).await.map_err(|_| Failed::Card)?;
-    let plan = device.plan(&mut flash::Whole, &head[..n], Some(file.size()), ask).await?;
-    println!("hand_update {:?} build={} {:?}", plan.header().version(), plan.header().build, plan.next());
-
-    let mut check = Check::new(*plan.header());
-    loop {
-        let n = card.read_exact_or_eof(&mut file, &mut room.piece).await.map_err(|_| Failed::Card)?;
-        if n == 0 {
-            break;
+    let mut told = u16::MAX;
+    let tell = |step| {
+        if let Step::Writes(n) = step
+            && n / 100 != told
+        {
+            told = n / 100;
+            println!("hand_update {} %", told * 10);
         }
-        check.add(&room.piece[..n])?;
-    }
-    check.end()?;
-
-    // From here to the end no Rune can start.
-    let _rest = if plan.next() == Kind::Rune { Some(rune::rest().await.ok_or(Failed::Rune)?) } else { None };
-    let mut installer = device.installer(&mut flash::Whole, &plan, &mut room.sector).await?;
-    let mut told = 0;
-    while installer.received() < plan.header().image_len {
-        let at = installer.received();
-        file.set_position(HEADER_LEN as u64 + u64::from(at));
-        let n = card.read_exact_or_eof(&mut file, &mut room.piece).await.map_err(|_| Failed::Card)?;
-        if n == 0 {
-            return Err(Error::Short.into());
-        }
-        installer.write(&mut flash::Whole, at, &room.piece[..n]).await?;
-        tell(&installer, &mut told);
-    }
-    let part = loop {
-        if let Some(part) = installer.verify(&mut flash::Whole).await? {
-            break part;
-        }
-        tell(&installer, &mut told);
+        tell(step);
     };
-    Ok(device.finish(&mut flash::Whole, &part).await?)
-}
-
-fn tell(i: &Installer<'_>, told: &mut u16) {
-    if i.permille() / 100 > *told {
-        *told = i.permille() / 100;
-        println!("hand_update {} %", *told * 10);
-    }
+    AT_WORK.store(true, Ordering::Relaxed);
+    let done = updates::install(card, &mut flash::Whole, &device, wish, room, rune::rest, tell).await;
+    AT_WORK.store(false, Ordering::Relaxed);
+    done
 }

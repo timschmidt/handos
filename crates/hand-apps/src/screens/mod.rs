@@ -45,6 +45,7 @@ mod system;
 mod tasks;
 mod terminal;
 mod trash;
+mod update;
 mod usb;
 mod vault;
 mod walks;

@@ -13,6 +13,7 @@ pub struct Tools {
     /// The last request of a settings page.
     pub request: Option<Request>,
     pub card_use: CardUse,
+    pub update: UpdateState,
     pub beat: u32,
     wakes: Wakes,
     cities: Cities,
@@ -110,6 +111,7 @@ impl Tools {
             crash: None,
             request: None,
             card_use: CardUse::Rest,
+            update: UpdateState::Rest,
             beat: 0,
             wakes,
             cities,
@@ -165,6 +167,9 @@ impl Settings for Fake {
     }
     fn card_space(&self) -> Option<Space> {
         self.card.then_some(self.card_space)
+    }
+    fn update_state(&self) -> UpdateState {
+        self.tools.update
     }
     fn card_use(&self) -> CardUse {
         self.tools.card_use

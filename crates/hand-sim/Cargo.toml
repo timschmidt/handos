@@ -15,6 +15,8 @@ embedded-io-async = "0.7"
 # Two ports that are connected, in place of a USB cable.
 serial2 = { version = "0.2.41", features = ["unix"] }
 sha2 = "0.11"
+ed25519-dalek = { version = "3", default-features = false }
+hand-trial = { path = "../hand-trial" }
 # A server with its own certificates.
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
@@ -41,6 +43,7 @@ hand-map = { path = "../hand-map" }
 hand-games = { path = "../hand-games" }
 hand-net = { path = "../hand-net" }
 hand-pim = { path = "../hand-pim" }
+hand-update = { path = "../hand-update" }
 hand-system = { path = "../hand-system", features = ["pq", "tls"] }
 hand-fs = { path = "../hand-fs", features = ["std"] }
 hand-recorder = { path = "../hand-recorder" }

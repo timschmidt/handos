@@ -1144,7 +1144,49 @@
   "id": "92-updates",
   "group": "Settings pages",
   "note": "Updates. Signed, over Wi-Fi or USB. The old version stays until the new one has started once.",
+  "black": 0.101,
+  "grey": false
+ },
+ {
+  "id": "92b-update-found",
+  "group": "Settings pages",
+  "note": "An update in the folder Updates of the card. It is signed for this device, or it would not be offered. Two parts come one after the other, because the old version has to find its own part for apps if it comes back.",
+  "black": 0.107,
+  "grey": false
+ },
+ {
+  "id": "92c-update-installing",
+  "group": "Settings pages",
+  "note": "The file was read once and checked before anything was erased. The version that runs is never written over.",
   "black": 0.085,
+  "grey": false
+ },
+ {
+  "id": "92d-update-restart",
+  "group": "Settings pages",
+  "note": "In place. The owner says when to restart, because something may be open.",
+  "black": 0.093,
+  "grey": false
+ },
+ {
+  "id": "92e-update-older",
+  "group": "Settings pages",
+  "note": "An older version, or one that takes something away, is never put in place without saying so, and is asked about once more.",
+  "black": 0.116,
+  "grey": false
+ },
+ {
+  "id": "92f-update-apps-wait",
+  "group": "Settings pages",
+  "note": "The first part of an update runs, and the second is missing: the card was taken out, or the power went. Everything but the owner's own apps works.",
+  "black": 0.098,
+  "grey": false
+ },
+ {
+  "id": "92g-update-no-key",
+  "group": "Settings pages",
+  "note": "A build without a key, as everyone makes who builds HandOS. It cannot tell who signed a file, so it offers nothing.",
+  "black": 0.079,
   "grey": false
  },
  {

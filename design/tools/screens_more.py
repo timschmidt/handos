@@ -243,7 +243,73 @@ def set_updates(c):
     ui.row(c, 77, "Look by itself", "Once a day, on Wi-Fi", toggle=True)
     ui.row(c, 77 + ROW, "Early versions", "Newer, less tested", toggle=False)
     ui.row(c, 77 + 2 * ROW, "Go back to 0.0.9", "Keeps your data", chev=True)
+    c.para(8, 86 + 3 * ROW, "Put the file of the update into the folder Updates of the card. Its name ends in .hup.", 224, "ui", 16)
     ui.bar(c, ("Look now", {"default": True}))
+
+
+def update(c, state, version=None):
+    """The head of the page, with what is said about updates."""
+    ui.title(c, "Updates", back=True)
+    c.icon(I.png(I.HAND, 32), 8, 32)
+    c.text(50, 34, "HandOS 0.1.0", "head")
+    c.text(50, 54, state, "small")
+    c.rect(0, 76, W, 1)
+    if version:
+        c.text(8, 84, f"HandOS {version}", "head")
+
+
+TRIED = "It takes some two minutes and a restart. If the new version does not start well, this one comes back."
+
+
+@screen("92b-update-found", "An update in the folder Updates of the card. It is signed for this device, or it would not be offered. Two parts come one after the other, because the old version has to find its own part for apps if it comes back.", SET)
+def update_found(c):
+    update(c, "There is an update on the card", "0.2.0")
+    c.text(8, 105, "Newer than this one · 4.7 MB", "small")
+    c.para(8, 122, TRIED + " The part for your own apps follows from the same file, so leave it on the card.", 224, "ui", 16)
+    ui.bar(c, ("Install", {"default": True}), right=("Look now",))
+
+
+@screen("92c-update-installing", "The file was read once and checked before anything was erased. The version that runs is never written over.", SET)
+def update_installing(c):
+    update(c, "Installing…", "0.2.0")
+    ui.progress(c, 8, 110, 180, .42, 11)
+    c.text(232, 109, "42 %", "ui", align="r")
+    c.para(8, 132, "Leave the card in and the device on. If the power goes, this version stays.", 224, "ui", 16)
+    ui.bar(c)
+
+
+@screen("92d-update-restart", "In place. The owner says when to restart, because something may be open.", SET)
+def update_restart(c):
+    update(c, "Restart to use the new version", "0.2.0")
+    c.para(8, 108, "It is in place, and starts with the next restart. It is on trial for a minute then: leave the device on. If it does not start well, this version comes back.", 224, "ui", 16)
+    ui.bar(c, ("Restart", {"default": True}))
+
+
+@screen("92e-update-older", "An older version, or one that takes something away, is never put in place without saying so, and is asked about once more.", SET)
+def update_older(c):
+    update(c, "There is an update on the card", "0.0.9")
+    c.text(8, 105, "Older than this one · 4.7 MB", "small")
+    y = 122
+    for words in ("What was mended since then will be broken again.", "Your own apps will not run with it until their part is there too."):
+        c.icon(act("alert"), 8, y)
+        y = max(c.para(32, y, words, 200, "ui", 16), y + 18) + 6
+    c.para(8, y, TRIED, 224, "ui", 16)
+    ui.bar(c, ("Install", {"default": True}), right=("Look now",))
+
+
+@screen("92f-update-apps-wait", "The first part of an update runs, and the second is missing: the card was taken out, or the power went. Everything but the owner's own apps works.", SET)
+def update_apps_wait(c):
+    update(c, "The part for apps is missing", "0.1.0")
+    c.para(8, 108, "HandOS itself is new and works, and nothing of yours is lost. Your own apps may not run until their part is there: put the file of this version on the card and look again.", 224, "ui", 16)
+    ui.bar(c, ("Look now", {"default": True}))
+
+
+@screen("92g-update-no-key", "A build without a key, as everyone makes who builds HandOS. It cannot tell who signed a file, so it offers nothing.", SET)
+def update_no_key(c):
+    update(c, "Cannot install updates")
+    y = c.para(8, 86, "This build knows no key for updates. It could not tell a real one from a forged one, so it installs none.", 224, "ui", 16) + 8
+    c.para(8, y, "A new version comes from a computer, by USB.", 224, "ui", 16)
+    ui.bar(c)
 
 
 @screen("93-about", "About. The board and every part it found, so that a missing one is no riddle.", SET)

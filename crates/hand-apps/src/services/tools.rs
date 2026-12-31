@@ -165,6 +165,8 @@ pub enum Request {
     UseCard,
     FormatCard,
     LookForUpdate,
+    /// The owner has agreed to the update of this build that is shown.
+    InstallUpdate(u32),
     OldVersion,
     SaveCrash,
 }
@@ -183,6 +185,62 @@ pub enum CardUse {
     Closing,
     /// It can be taken out.
     Out,
+}
+
+/// An update beside the version that runs.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Age {
+    #[default]
+    Newer,
+    Same,
+    Older,
+}
+
+/// Which of its parts would be installed now.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Shows {
+    #[default]
+    System,
+    /// HandOS now, and the part for apps after the restart.
+    Both,
+    /// The part for apps alone.
+    Apps,
+}
+
+/// An update that is signed and may be installed.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Offer {
+    pub version: Str<48>,
+    pub build: u32,
+    /// Kilobytes of what is installed now.
+    pub kb: u32,
+    pub age: Age,
+    pub shows: Shows,
+    /// The owner's apps run now, and will not with it.
+    pub apps_rest: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum UpdateState {
+    /// This build trusts no key, so it can install nothing.
+    NoKey,
+    /// Nobody has looked yet.
+    #[default]
+    Rest,
+    Looking,
+    /// There is no file for an update.
+    Nothing,
+    Found(Offer),
+    /// With what is done, per mille.
+    Installing(Offer, u16),
+    /// For this reason; true if the owner's apps do not run now.
+    Failed(&'static str, bool),
+    /// This version is in place and starts with the next restart.
+    Restart(Str<48>),
+    /// All of this version is in place.
+    Done(Str<48>),
+    /// This version runs, and its part for apps is not there yet.
+    AppsWait(Str<48>),
 }
 
 /// What a [`Crash`] has done.
@@ -225,6 +283,9 @@ pub trait Settings {
     fn mesh_name(&self) -> Str<32>;
     fn set_mesh_name(&mut self, name: &str);
     fn card_space(&self) -> Option<Space>;
+    fn update_state(&self) -> UpdateState {
+        UpdateState::Rest
+    }
     fn card_use(&self) -> CardUse {
         CardUse::Rest
     }

@@ -1957,6 +1957,7 @@ dependencies = [
  "hand-tags",
  "hand-term",
  "hand-ui",
+ "hand-update",
  "hand-vault",
  "log",
  "zeroize",

@@ -13,7 +13,7 @@
 //! charger sees USB again: a computer never meets a device that is silent.
 //!
 //! Compiled only. The bench unit cannot leave USB, so nobody has seen it sleep.
-use crate::{cable, charge, live, mic, net, sound, ui};
+use crate::{cable, charge, live, mic, net, sound, ui, update};
 use core::cell::RefCell;
 use embassy_futures::select::select;
 use embassy_sync::{
@@ -74,6 +74,7 @@ fn may() -> bool {
         && !net::has_radio()
         && !sound::is_playing()
         && !mic::is_recording()
+        && !update::is_at_work()
         && !ui::is_playing()
 }
 

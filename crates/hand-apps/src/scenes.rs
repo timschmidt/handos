@@ -8,9 +8,10 @@
 use crate::fake::Fake;
 use crate::screen::Notice;
 use crate::services::{
-    Agenda, AreaPlan, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection, Delivery, Drawer, Errand,
-    Field, Finding, Incoming, Maps, Moment, Outgoing, Pairing, Pref, Receiving, Record, Records, Saving, SentTime,
-    Settings, Space, SyncNews, System, Tape, Test, Tested, Times, Trip, Trouble, Verdict, Wants,
+    Age, Agenda, AreaPlan, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection, Delivery, Drawer, Errand,
+    Field, Finding, Incoming, Maps, Moment, Offer, Outgoing, Pairing, Pref, Receiving, Record, Records, Saving,
+    SentTime, Settings, Shows, Space, SyncNews, System, Tape, Test, Tested, Times, Trip, Trouble, UpdateState, Verdict,
+    Wants,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, SCREEN, Str, Surface, Switch, Told, WORDS};
@@ -28,8 +29,13 @@ const LUNCH: u32 = 9;
 
 type Scene = fn(&mut Stage);
 
+/// The update of the pictures.
+fn next() -> Offer {
+    Offer { version: "0.2.0".into(), build: 12, kb: 4730, age: Age::Newer, shows: Shows::Both, apps_rest: false }
+}
+
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 206] = [
+pub static SCENES: [(&str, Scene); 212] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -668,6 +674,15 @@ pub static SCENES: [(&str, Scene); 206] = [
     ("90-language", |s| s.settings(8)),
     ("91-access", |s| s.settings(9)),
     ("92-updates", |s| s.settings(10)),
+    ("92b-update-found", |s| s.update(UpdateState::Found(next()))),
+    ("92c-update-installing", |s| s.update(UpdateState::Installing(next(), 420))),
+    ("92d-update-restart", |s| s.update(UpdateState::Restart(next().version))),
+    ("92e-update-older", |s| {
+        let old = Offer { version: "0.0.9".into(), age: Age::Older, apps_rest: true, shows: Shows::System, ..next() };
+        s.update(UpdateState::Found(old));
+    }),
+    ("92f-update-apps-wait", |s| s.update(UpdateState::AppsWait("0.1.0".into()))),
+    ("92g-update-no-key", |s| s.update(UpdateState::NoKey)),
     ("93-about", |s| s.settings(11)),
     ("93b-licences", |s| {
         s.open(Id::Licences, 0);
@@ -956,6 +971,11 @@ impl Stage {
         self.sys.vault.open = [true; 3];
         self.touch_mode();
         self.open(Id::SettingsPage, page);
+    }
+
+    fn update(&mut self, state: UpdateState) {
+        self.sys.tools.update = state;
+        self.settings(10);
     }
 
     /// A touch that does nothing but show that touch is in use.

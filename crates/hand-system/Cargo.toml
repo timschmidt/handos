@@ -33,6 +33,7 @@ hand-settings = { path = "../hand-settings" }
 hand-ssh = { path = "../hand-ssh", default-features = false }
 hand-vault = { path = "../hand-vault" }
 hand-net = { path = "../hand-net", default-features = false }
+hand-update = { path = "../hand-update" }
 bytemuck = { version = "1.25", default-features = false }
 embassy-futures = "0.1.2"
 embassy-net = { version = "0.9", features = ["dhcpv4", "dns", "medium-ethernet", "proto-ipv4", "tcp"], optional = true }

@@ -65,7 +65,17 @@ The title bar shows if arrows or signs are switched on. `alt` once ends it.
 
 ## A new firmware
 
-There is no release yet, and HandOS does not look for updates by itself. A new version is built from the source and written by USB; [the notes for developers](../WORKING.md) say how. A new firmware is on trial: if it does not start well three times, the older one is back.
+There is no release yet. A new version is built from the source and written by USB; [the notes for developers](../WORKING.md) say how. A new firmware is on trial: if it does not start well three times, the older one is back.
+
+**Settings**, **Updates** can take a new version from the card, but only a build that knows the key of who made it. A build that you made yourself knows none. It says **Cannot install updates**, and offers nothing.
+
+With a build that has a key:
+
+1. Put the file of the update, whose name ends in `.hup`, into the folder `Updates` of the card.
+2. **Look now**. The page shows the version, its size, and whether it is newer than yours.
+3. **Install**. Leave the card in and the device on. It takes some two minutes. If the power goes, the version you have stays.
+4. **Restart**. The new version is on trial for a minute then, and the one before comes back if it does not start well.
+5. Your own apps may need a second part from the same file. HandOS reminds you: go to **Updates** again, **Look now** and **Install**. If this one breaks off, all but your own apps works. Install it again.
 
 Never send a USB reset to the device from a tool that offers it. Use **Restart** in the power menu.
 

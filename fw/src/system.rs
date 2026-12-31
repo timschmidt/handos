@@ -3,7 +3,7 @@
 //!
 //! The mesh hears and stays silent: see [`crate::lora`]. The card's part is in
 //! [`crate::card`], the network's in [`crate::net`].
-use crate::{apps, card, dice, flash, last, memory, mic, motion, music, net, parts, port, post, rune, ssh};
+use crate::{apps, card, dice, flash, last, memory, mic, motion, music, net, parts, port, post, rune, ssh, update};
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use embassy_futures::block_on;
 use embedded_storage_async::nor_flash::{ErrorType, MultiwriteNorFlash, NorFlash, ReadNorFlash};
@@ -25,6 +25,7 @@ use hand_system::{
     reader, remote,
     rune::{Desk, Memory},
     talk,
+    updates::Updates,
 };
 use hand_trial::fall::Way;
 use hand_ui::Str;
@@ -312,6 +313,7 @@ pub fn start() -> System {
         rest,
         words,
     );
+    all.updates = Updates::new(update::has_key());
     if parts::has(parts::NET) {
         let place = small(small::NETWORKS).filter(|_| on_flash).unwrap_or_else(|| Place::memory(kept::SIZE));
         if all.open_networks(place).is_err() {

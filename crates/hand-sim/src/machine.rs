@@ -44,8 +44,10 @@ use hand_system::reader::{Desk, Reader};
 use hand_system::remote::{Paper, Remote, Wish};
 use hand_system::rune::{self, Arrival};
 use hand_system::talk::{self, Bag, Letters, Mail, Talk};
+use hand_system::updates::{self, Updates};
 use hand_system::{Joined, Work};
 use hand_ui::Str;
+use hand_update::Device;
 use hand_vault::Block;
 use hand_vault::kdf::Cost;
 use std::ffi::OsString;
@@ -180,6 +182,10 @@ pub struct Helpers {
     easel: Box<Easel>,
     maps: Maps,
     card: Option<Volume<'static, Card>>,
+    /// The flash for updates, if they are wanted.
+    chip: Option<Chip>,
+    /// What there is to say about them.
+    told: Option<Notice>,
     /// In the slot, but the owner has ejected it.
     ejected: Option<Card>,
     darkroom: &'static mut Darkroom,
@@ -211,7 +217,55 @@ pub struct Helpers {
     invented: Option<&'static mut Far>,
 }
 
+/// The flash that holds HandOS and Rune, and the version that runs from it.
+pub struct Chip {
+    pub flash: Flash,
+    /// There is no key but those that a test brings.
+    pub device: Device<'static>,
+    /// Rune does not end.
+    pub rune_stays: bool,
+}
+
 impl Helpers {
+    /// The device can install updates into this from here on, as after a
+    /// start.
+    pub fn use_chip(&mut self, sys: &mut Real, chip: Chip) {
+        sys.updates = Updates::new(!chip.device.keys.is_empty());
+        sys.updates.begin();
+        self.chip = Some(chip);
+    }
+
+    /// What became of it.
+    pub fn take_chip(&mut self) -> Option<Chip> {
+        self.chip.take()
+    }
+
+    fn update(&mut self, sys: &mut Real, errand: updates::Errand) -> Option<Notice> {
+        let Chip { flash, device, rune_stays } = self.chip.as_mut()?;
+        let none = updates::Failed::Card;
+        match errand {
+            updates::Errand::Waits => {
+                return sys.updates.waits(block_on(updates::waiting(flash, device)), sys.words);
+            }
+            updates::Errand::Look => {
+                let look = |c| block_on(updates::look(c, flash, device, &mut DirEntry::new()));
+                sys.updates.found(self.card.as_mut().map_or(Err(none), look), sys.words);
+            }
+            updates::Errand::Install(path, ask, build) => {
+                let wish = updates::Wish { path: &path, ask, only: Some(build) };
+                let (mut room, mut last) = (Box::new(updates::Room::NEW), None);
+                let rest = async || (!*rune_stays).then_some(());
+                let put = |c| block_on(updates::install(c, flash, device, wish, &mut room, rest, |s| last = Some(s)));
+                let done = self.card.as_mut().map_or(Err((none, false)), put);
+                if let Some(step) = last {
+                    sys.updates.goes_on(step);
+                }
+                sys.updates.ended(done, sys.words);
+            }
+        }
+        None
+    }
+
     /// Puts another card into the slot, or takes it out.
     ///
     /// # Errors
@@ -554,7 +608,7 @@ impl Machine for Real {
     }
     fn set_time(&mut self, h: &mut Helpers, utc: i64, zone: Zone, ms: u64) -> Option<Notice> {
         Joined::set_time(self, utc, zone, ms);
-        let mut news = h.record(self, ms).then_some(Notice::Changed);
+        let mut news = h.told.take().or(h.record(self, ms).then_some(Notice::Changed));
         if h.jukebox.run(&self.music, h.card.as_mut(), ms) {
             news = Some(Notice::Changed);
         }
@@ -671,6 +725,15 @@ impl Machine for Real {
                 Job::Names { what, near } => block_on(h.painter.look_up(files, what, near)),
             };
             return if self.map.deliver(&done) { Work::Changed } else { Work::More };
+        }
+        // The page says first what is being done.
+        if self.updates.wants() && !core::mem::replace(&mut h.moment, true) {
+            return Work::Changed;
+        }
+        if let Some(e) = self.updates.take_errand() {
+            h.moment = false;
+            h.told = h.update(self, e);
+            return Work::Changed;
         }
         if let Some(d) = &h.dock {
             self.care.takes_a_file = d.takes_a_file();
@@ -791,6 +854,8 @@ fn build(disk: Disk, maps: Vec<Vec<u8>>, port: Option<u16>) -> Result<(Real, Hel
         easel: Box::new(Easel::NEW),
         maps: Maps { own: maps, files: Files::new() },
         card: None,
+        chip: None,
+        told: None,
         ejected: None,
         darkroom: keep(Darkroom::new)?,
         tape: Tape::new(vec![0; ROOM].leak()).ok_or("no room for the recorder")?,

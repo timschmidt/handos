@@ -330,9 +330,8 @@ fn what_is_not_built_is_in_the_list() {
         (Feature::Planned, EN.send_by_mesh),
         // Until the radio of the mesh sends.
         (Feature::Pref(Pref::Region), EN.region_head),
-        // On the page of the updates, which is not there either.
-        (Feature::Pref(Pref::LookForUpdates), EN.pages[10]),
-        (Feature::Pref(Pref::EarlyVersions), EN.pages[10]),
+        (Feature::Pref(Pref::LookForUpdates), EN.updates[0].name),
+        (Feature::Pref(Pref::EarlyVersions), EN.updates[1].name),
     ];
     for id in Id::ALL {
         let known = names.iter().any(|n| n.0 == Feature::App(*id));

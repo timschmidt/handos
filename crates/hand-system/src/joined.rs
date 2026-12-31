@@ -23,6 +23,7 @@ use crate::rune::Desk;
 use crate::ssh;
 use crate::sync::Shared;
 use crate::talk::{Mail, Talk, parse_address, parse_key};
+use crate::updates::Updates;
 use crate::waste;
 use core::cell::RefCell;
 use core::fmt::{self, Write as _};
@@ -65,6 +66,9 @@ pub struct Joined<'m, F: NorFlash, R> {
     pub next_list: NextList<'m>,
     pub music: Music<'m>,
     pub care: Care,
+    /// It installs nothing before whoever has the flash replaces it: only they
+    /// know whether there is a key.
+    pub updates: Updates,
     pub rune: &'static mut Desk,
     pub rest: R,
     pub words: &'static Strings,
@@ -176,6 +180,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             next_list: NextList::new(),
             music,
             care: Care::default(),
+            updates: Updates::new(false),
             rune,
             rest,
             words,
@@ -223,6 +228,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     pub fn set_card(&mut self, there: bool) {
         self.next_list.clear();
         self.care.set_card(there);
+        self.updates.set_card();
         self.folder.set_card(there);
         self.reader.set_card(there);
         self.gallery.set_card(there);
@@ -280,7 +286,9 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
 
     /// What the owner would lose if the card went now.
     fn card_held(&self) -> Option<Held> {
-        if self.dictaphone.is_busy() {
+        if self.updates.is_at_work() {
+            Some(Held::Update)
+        } else if self.dictaphone.is_busy() {
             Some(Held::Recording)
         } else if self.map.trip().is_some() {
             Some(Held::Track)
@@ -300,6 +308,18 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             self.gallery.set_card(false);
             self.dictaphone.set_card(false);
             self.reader.leave();
+        }
+    }
+
+    /// The owner has agreed to this build. The device restarts for it, and has
+    /// no time for the card meanwhile, so what they would lose comes first.
+    fn install_update(&mut self, build: u32) {
+        match self.card_held() {
+            Some(why) => self.care.refuse(self.words.eject_held[why as usize]),
+            None => {
+                self.music.pause();
+                self.updates.install(build);
+            }
         }
     }
 
@@ -336,7 +356,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             None => self.words.eject_busy,
         };
         self.set_card(true);
-        self.care.stays(why);
+        self.care.refuse(why);
     }
 
     /// One short piece of work of one of them.
@@ -1085,6 +1105,9 @@ forward!(rest: Settings {
     = fn card_space(&self) -> Option<Space> {
         self.folder.space()
     }
+    fn update_state(&self) -> UpdateState {
+        self.updates.state()
+    }
     fn card_use(&self) -> CardUse {
         let is_open = || self.music.track().is_some_and(|t| !t.paused) || self.reader.is_reading();
         self.care.state().unwrap_or_else(|| match self.card_held() {
@@ -1097,6 +1120,8 @@ forward!(rest: Settings {
         match r {
             Request::SaveCrash => self.care.save_report(self.rest.crash()),
             Request::EjectCard => self.eject(),
+            Request::LookForUpdate => self.updates.look(),
+            Request::InstallUpdate(build) => self.install_update(build),
             r => self.rest.request(r),
         }
     }

@@ -1,7 +1,9 @@
 //! Flash that behaves like the chip's: sectors are erased whole, writing only
 //! clears bits, and the power can go in the middle of it.
 
-use embedded_storage_async::nor_flash::{ErrorType, NorFlash, NorFlashError, NorFlashErrorKind, ReadNorFlash};
+use embedded_storage_async::nor_flash::{
+    ErrorType, MultiwriteNorFlash, NorFlash, NorFlashError, NorFlashErrorKind, ReadNorFlash,
+};
 use std::cell::{Cell, RefCell};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -131,6 +133,8 @@ impl ReadNorFlash for Flash {
         self.0.bytes.borrow().len()
     }
 }
+
+impl MultiwriteNorFlash for Flash {}
 
 impl NorFlash for Flash {
     const WRITE_SIZE: usize = 4;

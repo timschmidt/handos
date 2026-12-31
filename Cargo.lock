@@ -1296,6 +1296,7 @@ name = "hand-sim"
 version = "0.1.0"
 dependencies = [
  "critical-section",
+ "ed25519-dalek",
  "embassy-futures",
  "embassy-sync",
  "embassy-time",
@@ -1319,7 +1320,9 @@ dependencies = [
  "hand-system",
  "hand-term",
  "hand-testkit",
+ "hand-trial",
  "hand-ui",
+ "hand-update",
  "hand-vault",
  "minifb",
  "png",
@@ -1473,6 +1476,7 @@ dependencies = [
  "hand-tags",
  "hand-term",
  "hand-ui",
+ "hand-update",
  "hand-vault",
  "log",
  "sha2",

@@ -42,6 +42,7 @@ pub(crate) enum Held {
     Track,
     Copy,
     Computer,
+    Update,
 }
 
 /// See the [module's](self) description.
@@ -111,7 +112,7 @@ impl Care {
         (self.leaving, self.news) = (Leaving::Out, Some(Notice::Told(words.eject_done)));
     }
 
-    pub(crate) fn stays(&mut self, why: &'static str) {
+    pub(crate) fn refuse(&mut self, why: &'static str) {
         self.news = Some(Notice::Refused(why));
     }
 
