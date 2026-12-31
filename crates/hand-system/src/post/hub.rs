@@ -1,8 +1,9 @@
 //! What the connection does with each packet and with time, without the
 //! connection itself: see [`super`].
 
-use super::line::{Became, FRIENDS, Heard, Line, OUT, Out, Piece, Rng, Told};
-use super::{LONGEST, RAW, Room, Worker};
+use super::line::{Became, FRIENDS, Heard, LETTERS, Letter, Line, OUT, Out, Rng, Told, TooLarge};
+use super::long::Outbox;
+use super::{RAW, Room, Worker};
 use crate::ssh::Ring;
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use hand_meshcore::model::Name;
@@ -15,30 +16,39 @@ use hand_rns::node::{Event, Least, Node};
 use hand_rns::packet::{Kind, Packet, PacketBuf, To, context};
 use hand_rns::path::PathRequest;
 use hand_rns::resource::{Incoming, Offer, Progress, Purpose, Space};
-use hand_rns::stamp::{Job, STAMP, Work};
+use hand_rns::stamp::{Job, LinkSearch, STAMP, Work};
 use hand_rns::{Address, MTU, Random};
-use hand_ui::Str;
 use zeroize::Zeroizing;
 
 /// Pauses before a message is sent again that nobody has confirmed, in ms. The
 /// last one counts for all that follow.
-const AGAIN: [u64; 5] = [30_000, 120_000, 600_000, 3_600_000, 10_800_000];
+pub(super) const AGAIN: [u64; 5] = [30_000, 120_000, 600_000, 3_600_000, 10_800_000];
 /// The same for the question where somebody is.
 const ASK: [u64; 5] = [15_000, 60_000, 300_000, 900_000, 3_600_000];
 /// Who is heard gets what waits for them, but not more often than this.
 const SOON: u64 = 10_000;
-/// Seconds after which a message is given up. The screens say so.
-pub const TOO_OLD: u32 = 86_400;
 /// More work than this for one message would take the device many minutes.
 const MOST: Work = Work::whole(24);
+/// The same for a link: eight times as much as usual, half a minute.
+const MOST_FOR_LINK: Work = Work(Work::LINK.0 + 3 * 256);
 /// A message from somebody whose key we do not have waits so long for it.
 const HOLD: u64 = 8_000;
 /// Between two answers to those who look for us.
 const ANSWER: u64 = 2_000;
 /// Between two announces that nobody asked for.
 const BY_ITSELF: u64 = 300_000;
-/// A part of a long message that does not come is asked for again.
-const PART: u64 = 5_000;
+/// A part of a long message that does not come is asked for again after this
+/// time and [`ROUNDS`] of the way there and back, which a slow link needs.
+pub(super) const PART: u64 = 5_000;
+pub(super) const ROUNDS: u64 = 4;
+/// A long message must be here after this time, or whoever sends it gives the
+/// place to others. By the slowest LoRa it takes four minutes.
+const WHOLE: u64 = 600_000;
+/// Bytes of long messages that strangers may have us take at once, and in an
+/// hour. Until they have written once nobody knows that friends are friends.
+const STRANGE: u64 = 32_768;
+/// Links at the same time, ours among them.
+pub(super) const LINKS: usize = 4;
 /// Bytes that are read at most in a second, over some time.
 pub const FLOW: u64 = 16_384;
 /// Two keys that are no secret: for a node that is nobody's.
@@ -85,20 +95,28 @@ impl Purse {
 
 /// How far one message of [`Out`] is, by its place there.
 #[derive(Clone, Copy)]
-struct Going {
-    number: u32,
-    to: Address,
-    tries: usize,
-    /// The next try, and the last one.
-    next: u64,
-    sent: u64,
+pub(super) struct Going {
+    pub number: u32,
+    pub to: Address,
+    /// It goes over a link: see [`super::long`].
+    pub long: bool,
+    pub tries: usize,
+    /// The next try, and the last one. [`UNDER_WAY`] while a long one goes.
+    pub next: u64,
+    pub sent: u64,
     /// It has left when so many bytes have.
-    mark: Option<u64>,
+    pub mark: Option<u64>,
+    /// All of a long one has left once, so that it may be there.
+    pub whole: bool,
+    /// Of a long one, whose text is not always here.
+    pub id: Option<lxmf::Id>,
     /// Any of the last ones may still be confirmed.
     receipts: [Option<Receipt>; 3],
-    stamp: Option<(Work, [u8; STAMP])>,
+    pub stamp: Option<(Work, [u8; STAMP])>,
     asks: Asks,
 }
+
+pub(super) const UNDER_WAY: u64 = u64::MAX;
 
 /// Questions where somebody is.
 #[derive(Clone, Copy, Default)]
@@ -123,6 +141,24 @@ struct Held {
 impl Held {
     fn waits(&self) -> Option<&Self> {
         Some(self).filter(|h| h.len != 0)
+    }
+}
+
+/// A confirmation that waits until its message is in the store.
+#[derive(Clone, Copy)]
+struct Owed {
+    ticket: u32,
+    id: u64,
+    /// The packet.
+    proof: [u8; 128],
+    len: usize,
+}
+
+impl Owed {
+    fn new(ticket: u32, id: u64, proof: &PacketBuf) -> Option<Self> {
+        let (mut b, raw) = ([0; 128], proof.as_bytes());
+        b.get_mut(..raw.len())?.copy_from_slice(raw);
+        Some(Self { ticket, id, proof: b, len: raw.len() })
     }
 }
 
@@ -157,7 +193,17 @@ impl Task {
 /// The place for one long message.
 pub struct Slot<'b> {
     free: Option<&'b mut [u8]>,
-    incoming: Option<(usize, Incoming<'b, PARTS>, u64)>,
+    incoming: Option<Coming<'b>>,
+}
+
+struct Coming<'b> {
+    link: usize,
+    what: Incoming<'b, PARTS>,
+    /// One of the owner's people sends it.
+    dear: bool,
+    /// When something of it came last, and when it began.
+    since: u64,
+    began: u64,
 }
 
 impl<'b> Slot<'b> {
@@ -170,28 +216,41 @@ impl<'b> Slot<'b> {
         self.free.is_none() && self.incoming.is_none()
     }
 
-    fn drop_link(&mut self, link: usize) {
-        if self.incoming.as_ref().is_some_and(|(l, ..)| *l == link) {
+    pub(super) fn drop_link(&mut self, link: usize) {
+        if self.is_on(link) {
             self.incoming = None;
         }
+    }
+
+    pub(super) fn is_on(&self, link: usize) -> bool {
+        self.incoming.as_ref().is_some_and(|c| c.link == link)
     }
 }
 
 pub struct Core {
-    node: Node<PATHS, 4, 1, 64>,
+    pub(super) node: Node<PATHS, LINKS, 1, 64>,
     /// The node has an identity of the owner's.
     somebody: bool,
     /// Whole frames on their way out.
-    out: Ring<4096>,
+    pub(super) out: Ring<4096>,
     /// Bytes that went in there, and that have left.
-    put: u64,
+    pub(super) put: u64,
     left: u64,
-    going: [Option<Going>; OUT],
+    pub(super) going: [Option<Going>; OUT],
+    /// For the link of a long message.
+    pub(super) search: Option<LinkSearch>,
     unread: [Option<Unread>; 4],
     held: Held,
     /// Messages that the owner has.
     seen: [u64; 64],
     seen_at: usize,
+    /// Messages that are being stored.
+    owed: [Option<Owed>; LETTERS],
+    ticket: u32,
+    /// Who is at the other end of each link, once a signature has shown it.
+    pub(super) whose: [Option<Address>; LINKS],
+    /// What is left of [`STRANGE`], and since when.
+    strange: (u64, u64),
     purse: Purse,
     /// Bytes that may still be read, and since when.
     flow: (u64, u64),
@@ -210,8 +269,11 @@ fn first8(id: &[u8; 32]) -> u64 {
     u64::from_le_bytes(core::array::from_fn(|i| id[i]))
 }
 
+// What works with whole packets has a stack frame of its own, `inline(never)`:
+// in one large frame all of it would lie below the check of a signature, which
+// takes 7 KB, in a thread that has 48. `tools/check_stack.py` counts it.
 impl Core {
-    /// Of nobody. 13 KB, which pass over the stack here and not later.
+    /// Of nobody. 19 KB, which pass over the stack here and not later.
     pub fn new() -> Self {
         let mut node = Node::new(Identity::from_bytes(&NOBODY));
         // The server has asked for its own measure already.
@@ -223,6 +285,7 @@ impl Core {
             put: 0,
             left: 0,
             going: [None; OUT],
+            search: None,
             unread: [const { None }; 4],
             held: Held {
                 raw: [0; RAW],
@@ -235,6 +298,10 @@ impl Core {
             },
             seen: [0; 64],
             seen_at: 0,
+            owed: [None; LETTERS],
+            ticket: 0,
+            whose: [None; LINKS],
+            strange: (STRANGE, 0),
             purse: Purse { left: Purse::MOST, at: 0 },
             flow: (4 * FLOW, 0),
             task: None,
@@ -262,6 +329,9 @@ impl Core {
         self.held.len = 0;
         self.held.raw.fill(0);
         self.seen.fill(0);
+        self.owed.fill(None);
+        self.whose.fill(None);
+        self.search = None;
         (self.task, self.told, self.announced, self.announced_as) = (None, None, None, 0);
         (self.answered, self.asked_for) = (None, false);
     }
@@ -282,7 +352,18 @@ impl Core {
             if g.mark.take().is_some() {
                 (g.next, g.tries) = (now, g.tries.saturating_sub(1));
             }
+            if g.next == UNDER_WAY {
+                (g.next, g.tries) = (now, g.tries.saturating_sub(1));
+            }
             g.asks = Asks::default();
+        }
+        // The server knows nothing of the links that we had in the old one.
+        self.search = None;
+        for i in 0..LINKS {
+            if self.node.link(i).is_some_and(|l| l.asked()) {
+                self.node.forget_link(i);
+                self.whose[i] = None;
+            }
         }
         self.unread = [const { None }; 4];
         let again = self.told.take().is_some();
@@ -327,7 +408,8 @@ impl Core {
     }
 
     /// False if there is no room: whoever wanted to send it tries again.
-    fn send(&mut self, p: &PacketBuf) -> bool {
+    #[inline(never)]
+    pub(super) fn send(&mut self, p: &PacketBuf) -> bool {
         let mut b = [0; 2 * MTU + 2];
         let Ok(n) = Framing::Hdlc.write(p.as_bytes(), &mut b) else { return false };
         if n > self.out.room() {
@@ -341,11 +423,13 @@ impl Core {
     // -- what comes -----------------------------------------------------------
 
     /// Takes in one packet of the server.
+    #[expect(clippy::too_many_arguments, reason = "all of `run`")]
     pub fn packet<M: RawMutex>(
         &mut self,
         line: &Line<M>,
         raw: &[u8],
         slot: &mut Slot<'_>,
+        outbox: &mut Outbox<'_>,
         room: &mut Room,
         now: u64,
         rng: &mut Rng,
@@ -356,14 +440,14 @@ impl Core {
         let price = match (h.kind, h.to) {
             (Kind::Announce, _) => return self.put_unread(line, &p, raw, now),
             (Kind::Data | Kind::LinkRequest, To::Single) if self.node.is_local(&h.address) => 2,
-            (Kind::Proof, To::Link) if h.context != context::RESOURCE_PROOF => 1,
+            (Kind::Proof, To::Link) => u64::from(h.context != context::RESOURCE_PROOF),
             (Kind::Data, To::Link) => u64::from(h.context == context::IDENTIFY),
             (Kind::Data, To::Plain) => 0,
             (Kind::Proof, To::Single) if self.going_with(&h.address).is_some() => 1,
             _ => return,
         };
         if price == 0 || self.purse.pay(price, now) {
-            self.take(line, raw, slot, room, now, rng);
+            self.take(line, raw, slot, outbox, room, now, rng);
         }
     }
 
@@ -375,6 +459,7 @@ impl Core {
 
     /// Keeps an announce until there is time for it. If there are too many, the
     /// oldest one of a stranger goes.
+    #[inline(never)]
     fn put_unread<M: RawMutex>(&mut self, line: &Line<M>, p: &Packet<'_>, raw: &[u8], now: u64) {
         let Ok(a) = Announce::read(p) else { return };
         if a.name != lxmf::name() || self.node.is_local(&a.address) || !self.node.paths.is_news(&a.address, a.time) {
@@ -396,11 +481,13 @@ impl Core {
         self.going.iter().flatten().any(|g| g.to == *a) || self.held.waits().is_some_and(|h| h.from == *a)
     }
 
+    #[expect(clippy::too_many_arguments, reason = "all of `packet`")]
     fn take<M: RawMutex>(
         &mut self,
         line: &Line<M>,
         raw: &[u8],
         slot: &mut Slot<'_>,
+        outbox: &mut Outbox<'_>,
         room: &mut Room,
         now: u64,
         rng: &mut Rng,
@@ -422,7 +509,7 @@ impl Core {
                 let Some(ours) = self.node.local(0).map(|l| l.address) else { return };
                 whole[..16].copy_from_slice(&ours);
                 whole[16..16 + data.len()].copy_from_slice(data);
-                self.message(line, &whole[..16 + data.len()], proof, hops, &mut room.scratch, now);
+                self.message(line, &whole[..16 + data.len()], proof, None, hops, &mut room.scratch, now);
             }
             Event::Proof(p) => {
                 let Some(i) = self.going_with(&p.header.address) else { return };
@@ -433,13 +520,17 @@ impl Core {
                 }
             }
             // It may have taken the place of another.
-            Event::Asked { link } => slot.drop_link(link),
+            Event::Asked { link } => {
+                slot.drop_link(link);
+                self.whose[link] = None;
+            }
             Event::Link { link, event, packet } => {
-                self.on_link(line, link, event, &packet, slot, room, now, rng);
+                self.on_link(line, link, event, &packet, slot, outbox, room, now, rng);
             }
         }
     }
 
+    #[inline(never)]
     fn heard<M: RawMutex>(&mut self, line: &Line<M>, a: &Announce<'_>, now: u64) {
         let profile = Profile::parse(a.app_data);
         let known = line.who(&a.address).is_some_and(|k| k.mine);
@@ -448,6 +539,9 @@ impl Core {
         }
         for g in self.going.iter_mut().flatten().filter(|g| g.to == a.address) {
             g.asks = Asks::default();
+            if g.next == UNDER_WAY {
+                continue;
+            }
             if g.tries == 0 || now.saturating_sub(g.sent) >= SOON {
                 g.next = now;
             }
@@ -458,6 +552,7 @@ impl Core {
     }
 
     #[expect(clippy::too_many_arguments, reason = "all of `take`")]
+    #[inline(never)]
     fn on_link<M: RawMutex>(
         &mut self,
         line: &Line<M>,
@@ -465,6 +560,7 @@ impl Core {
         event: link::Event<'_>,
         packet: &Packet<'_>,
         slot: &mut Slot<'_>,
+        outbox: &mut Outbox<'_>,
         room: &mut Room,
         now: u64,
         rng: &mut Rng,
@@ -479,73 +575,125 @@ impl Core {
                     return;
                 }
                 let Ok(proof) = l.prove(packet) else { return };
-                return self.message(line, data, proof, hops, &mut room.scratch, now);
+                return self.message(line, data, proof, Some(i), hops, &mut room.scratch, now);
             }
             link::Event::Content { context: context::RESOURCE_OFFER, data } => {
                 let Ok(offer) = Offer::parse(data) else { return };
-                let same = |(at, r, _): &(usize, Incoming<'_, PARTS>, u64)| *at == i && *r.hash() == offer.hash;
-                if slot.incoming.as_ref().is_some_and(same) {
+                if !self.accepts(line, i, &offer, slot, now, rng) {
                     return;
                 }
-                let fits = offer.purpose == Purpose::Data
-                    && offer.segment.count == 1
-                    && offer.size as usize <= RAW
-                    && offer.transfer as usize <= RAW + 64;
-                let accepted = match slot.free.take_if(|_| fits) {
-                    Some(b) => Incoming::accept(&offer, l, b),
-                    None => {
-                        if let Ok(p) = offer.refuse(l, rng) {
-                            self.send(&p);
-                        }
-                        return;
-                    }
-                };
-                let Ok(r) = accepted else { return };
-                slot.incoming = Some((i, r, now));
                 Progress::Ask
             }
             link::Event::Content { context: context::RESOURCE_MAP, data } => match &mut slot.incoming {
-                Some((at, r, _)) if *at == i => r.more_map(data).unwrap_or(Progress::Waiting),
+                Some(c) if c.link == i => c.what.more_map(data).unwrap_or(Progress::Waiting),
                 _ => return,
             },
             link::Event::Content { context: context::RESOURCE_CANCEL, data } => {
-                if slot.incoming.as_ref().is_some_and(|(at, r, _)| *at == i && r.hash()[..] == *data) {
+                if slot.incoming.as_ref().is_some_and(|c| c.link == i && c.what.hash()[..] == *data) {
                     slot.incoming = None;
                 }
                 return;
             }
             link::Event::Part(data) => match &mut slot.incoming {
-                Some((at, r, since)) if *at == i => {
-                    *since = now;
-                    r.part(data)
+                Some(c) if c.link == i => {
+                    let before = c.what.progress();
+                    let progress = c.what.part(data);
+                    // Rubbish does not keep the place.
+                    if c.what.progress() != before {
+                        c.since = now;
+                    }
+                    progress
                 }
                 _ => return,
             },
-            link::Event::Closed => return slot.drop_link(i),
-            _ => return,
+            link::Event::Identified => {
+                self.whose[i] = l.peer().map(lxmf::delivery_address);
+                return;
+            }
+            link::Event::Closed => {
+                slot.drop_link(i);
+                return self.lost(line, outbox, i, now, rng);
+            }
+            other => return self.on_ours(line, i, other, slot, outbox, room, now, rng),
         };
         match progress {
             Progress::Waiting => {}
             Progress::Ask => self.ask_part(slot, now, rng),
             Progress::Complete => {
-                let Some((_, r, _)) = slot.incoming.take() else { return };
+                let Some(c) = slot.incoming.take() else { return };
                 let Some(l) = self.node.link(i) else { return };
                 let space = Space { work: &mut room.work, out: &mut room.out };
-                if let Ok((data, proof)) = r.finish(l, space) {
+                if let Ok((data, proof)) = c.what.finish(l, space) {
+                    // Nobody hears that it is here before it is in the store.
+                    l.withhold();
                     // The proof cannot be forged for others, so it costs no signature.
                     if self.purse.pay(1, now) {
-                        self.message(line, data, proof, hops, &mut room.scratch, now);
+                        self.message(line, data, proof, Some(i), hops, &mut room.scratch, now);
                     }
                 }
             }
         }
     }
 
+    /// Whether a long message may come now. If so it has the place.
+    #[inline(never)]
+    fn accepts<M: RawMutex>(
+        &mut self,
+        line: &Line<M>,
+        i: usize,
+        offer: &Offer<'_>,
+        slot: &mut Slot<'_>,
+        now: u64,
+        rng: &mut Rng,
+    ) -> bool {
+        let who = self.whose[i];
+        let dear = who.is_some_and(|a| line.who(&a).is_some_and(|k| k.mine));
+        let fits = offer.purpose == Purpose::Data
+            && offer.segment.count == 1
+            && offer.size as usize <= RAW
+            && offer.transfer as usize <= RAW + 64;
+        if fits && let Some(c) = &slot.incoming {
+            // Whoever hears nothing offers it again in a moment. A friend finds
+            // the place empty then, whatever a stranger was doing there.
+            if dear && !c.dear && !(c.link == i && *c.what.hash() == offer.hash) {
+                slot.incoming = None;
+            }
+            return false;
+        }
+        let Some(l) = self.node.link(i) else { return false };
+        let strange = |s: &mut Self| {
+            let (left, at) = s.strange;
+            s.strange = ((left + now.saturating_sub(at) * STRANGE / 3_600_000).min(STRANGE), now);
+            let enough = s.strange.0 >= u64::from(offer.size);
+            s.strange.0 -= if enough { offer.size.into() } else { 0 };
+            enough
+        };
+        if !fits {
+            let no = offer.refuse(l, rng);
+            if let (true, Purpose::Data, Some(from)) = (dear, offer.purpose, who) {
+                line.tell_large(TooLarge { from, bytes: offer.size });
+            }
+            no.iter().for_each(|p| _ = self.send(p));
+            return false;
+        }
+        if !dear && !strange(self) {
+            let no = self.node.link(i).and_then(|l| offer.refuse(l, rng).ok());
+            no.iter().for_each(|p| _ = self.send(p));
+            return false;
+        }
+        let (Some(l), Some(b)) = (self.node.link(i), slot.free.take()) else { return false };
+        // One that contradicts itself leaves the place spent, and there is a new one.
+        let Ok(what) = Incoming::accept(offer, l, b) else { return false };
+        slot.incoming = Some(Coming { link: i, what, dear, since: now, began: now });
+        true
+    }
+
+    #[inline(never)]
     fn ask_part(&mut self, slot: &mut Slot<'_>, now: u64, rng: &mut Rng) {
-        let Some((i, r, since)) = &mut slot.incoming else { return };
-        *since = now;
-        let ask = self.node.link(*i).and_then(|l| r.request(l, rng).ok());
-        match ask {
+        let Some(c) = &mut slot.incoming else { return };
+        c.since = now;
+        let ask = self.node.link(c.link).and_then(|l| c.what.request(l, rng).ok());
+        match ask.filter(|_| now.saturating_sub(c.began) < WHOLE) {
             Some(p) => _ = self.send(&p),
             None => slot.incoming = None,
         }
@@ -560,23 +708,29 @@ impl Core {
 
     /// Hands a message to the owner and then confirms it, or has it wait for
     /// the key of its sender. Whatever is not taken is not confirmed either.
+    #[expect(clippy::too_many_arguments, reason = "all of `take`")]
     fn message<M: RawMutex>(
         &mut self,
         line: &Line<M>,
         raw: &[u8],
         proof: PacketBuf,
+        link: Option<usize>,
         hops: u8,
         scratch: &mut [u8],
         now: u64,
     ) {
         let Ok(m) = Message::parse(raw) else { return };
-        if !self.node.is_local(&m.to) || self.node.is_local(&m.from) || m.title.len() + m.content.len() > LONGEST {
+        if !self.node.is_local(&m.to) || self.node.is_local(&m.from) {
             return;
         }
         let id = first8(&m.id);
         if self.seen.contains(&id) {
             // Our confirmation was lost.
-            self.send(&proof);
+            return self.confirm(&proof);
+        }
+        if let Some(o) = self.owed.iter_mut().flatten().find(|o| o.id == id) {
+            // It is just being stored: the way it came last is the best one back.
+            *o = Owed::new(o.ticket, id, &proof).unwrap_or(*o);
             return;
         }
         let (allowed, full) = line.with(|s| {
@@ -588,7 +742,7 @@ impl Core {
             return;
         }
         if self.key(line, &m.from).is_some() {
-            return self.hand_over(line, raw, &proof, hops, scratch);
+            return self.hand_over(line, raw, &proof, link, hops, scratch);
         }
         // If another one waits, or this one already, the sender sends it again.
         if self.held.len != 0 || raw.len() > RAW {
@@ -600,27 +754,74 @@ impl Core {
         (h.until, h.asked) = (now + HOLD, false);
     }
 
-    fn hand_over<M: RawMutex>(&mut self, line: &Line<M>, raw: &[u8], proof: &PacketBuf, hops: u8, scratch: &mut [u8]) {
+    #[inline(never)]
+    fn hand_over<M: RawMutex>(
+        &mut self,
+        line: &Line<M>,
+        raw: &[u8],
+        proof: &PacketBuf,
+        link: Option<usize>,
+        hops: u8,
+        scratch: &mut [u8],
+    ) {
         let Ok(m) = Message::parse(raw) else { return };
         let public = self.key(line, &m.from);
         // Somebody has changed it, or was never the one that it names.
         if public.is_some_and(|k| m.check(&k, scratch).is_err()) {
             return;
         }
-        // The cast saturates.
-        let time = m.time as u32;
-        let head = Piece { from: m.from, public, time, hops, proven: public.is_some(), part: 0, text: Str::new() };
-        if line.tell_message(&head, m.title, m.content) {
-            self.seen[self.seen_at] = first8(&m.id);
-            self.seen_at = (self.seen_at + 1) % self.seen.len();
-            self.send(proof);
+        if public.is_some()
+            && let Some(i) = link
+        {
+            self.whose[i] = Some(m.from);
         }
+        if raw.len() > MTU && line.who(&m.from).is_some_and(|k| k.mine) {
+            // It was no stranger's.
+            self.strange.0 = (self.strange.0 + raw.len() as u64).min(STRANGE);
+        }
+        let ticket = self.ticket.wrapping_add(1);
+        let Some(place) = self.owed.iter_mut().find(|o| o.is_none()) else { return };
+        let Some(owed) = Owed::new(ticket, first8(&m.id), proof) else { return };
+        // The cast saturates.
+        let (from, time, proven) = (m.from, m.time as u32, public.is_some());
+        let head = Letter { ticket, from, public, time, hops, proven, id: first8(&m.id).to_le_bytes() };
+        if line.tell_letter(head, m.title, m.content) {
+            (self.ticket, *place) = (ticket, Some(owed));
+        }
+    }
+
+    /// Tells the senders of what is in the store now.
+    #[inline(never)]
+    fn settle<M: RawMutex>(&mut self, line: &Line<M>) {
+        while let Some((ticket, stored)) = line.took_one() {
+            let owed = self.owed.iter_mut().find(|o| o.is_some_and(|o| o.ticket == ticket));
+            // Otherwise it is sent again, and tried again.
+            let Some(o) = owed.and_then(Option::take).filter(|_| stored) else { continue };
+            self.seen[self.seen_at] = o.id;
+            self.seen_at = (self.seen_at + 1) % self.seen.len();
+            let mut proof = PacketBuf::EMPTY;
+            if proof.push(&o.proof[..o.len]).is_ok() {
+                self.confirm(&proof);
+            }
+        }
+    }
+
+    fn confirm(&mut self, proof: &PacketBuf) {
+        let p = proof.packet();
+        if p.header.context == context::RESOURCE_PROOF {
+            (0..LINKS).for_each(|i| self.node.link(i).into_iter().for_each(|l| l.confirm(&p)));
+        }
+        self.send(proof);
     }
 
     // -- time -----------------------------------------------------------------
 
     /// How long there is nothing to do, if nothing comes.
     pub fn pause(&self, now: u64) -> u64 {
+        if self.search.is_some() {
+            // A breath for others.
+            return 1;
+        }
         if self.unread.iter().any(Option::is_some) || self.held.len != 0 || self.flow.0 < 256 {
             return 200;
         }
@@ -631,12 +832,14 @@ impl Core {
 
     /// Whatever time brings.
     #[expect(clippy::too_many_arguments, reason = "all of `run`")]
+    #[inline(never)]
     pub fn step<M: RawMutex, W: Worker>(
         &mut self,
         line: &Line<M>,
         worker: &W,
         effort: Work,
         slot: &mut Slot<'_>,
+        outbox: &mut Outbox<'_>,
         room: &mut Room,
         now: u64,
         rng: &mut Rng,
@@ -644,7 +847,8 @@ impl Core {
         if line.with(|s| core::mem::take(&mut s.known_changed)) {
             self.node.paths.keep_only(|a| line.who(a).is_some_and(|k| k.mine));
         }
-        self.read_one(line, slot, room, now, rng);
+        self.settle(line);
+        self.read_one(line, slot, outbox, room, now, rng);
         while let Some((i, _, packet)) = self.node.due(now) {
             match packet {
                 Some(p) => {
@@ -653,23 +857,39 @@ impl Core {
                         l.sent(now);
                     }
                 }
-                None => slot.drop_link(i),
+                None => {
+                    slot.drop_link(i);
+                    self.lost(line, outbox, i, now, rng);
+                }
             }
         }
-        if slot.incoming.as_ref().is_some_and(|(_, _, since)| now.saturating_sub(*since) >= PART) {
-            self.ask_part(slot, now, rng);
+        if let Some(c) = &slot.incoming {
+            let way = self.node.link(c.link).map_or(0, |l| u64::from(l.round_trip()));
+            if now.saturating_sub(c.since) >= PART + ROUNDS * way {
+                self.ask_part(slot, now, rng);
+            }
         }
         self.release(line, room, now);
         for i in 0..OUT {
             self.go(line, i, now, rng);
         }
+        self.go_long(line, slot, outbox, room, now, rng);
         self.announce(line, now, rng);
         self.employ(line, worker, effort, now, rng);
     }
 
     /// Checks one of the announces that wait, those we need first and then the
     /// newest.
-    fn read_one<M: RawMutex>(&mut self, line: &Line<M>, slot: &mut Slot<'_>, room: &mut Room, now: u64, rng: &mut Rng) {
+    #[inline(never)]
+    fn read_one<M: RawMutex>(
+        &mut self,
+        line: &Line<M>,
+        slot: &mut Slot<'_>,
+        outbox: &mut Outbox<'_>,
+        room: &mut Room,
+        now: u64,
+        rng: &mut Rng,
+    ) {
         let some = self.unread.iter_mut().filter(|u| u.is_some());
         let best = some.max_by_key(|u| u.as_ref().map(|u| (u.dear, u.since)));
         let rest =
@@ -678,7 +898,7 @@ impl Core {
             && self.purse.pay_above(rest, 1, now)
             && let Some(u) = best.take()
         {
-            self.take(line, u.packet.as_bytes(), slot, room, now, rng);
+            self.take(line, u.packet.as_bytes(), slot, outbox, room, now, rng);
         }
     }
 
@@ -693,23 +913,26 @@ impl Core {
         let Room { out, scratch, .. } = room;
         out[..len].copy_from_slice(&self.held.raw[..len]);
         let (proof, hops) = (self.held.proof, self.held.hops);
-        self.hand_over(line, &out[..len], &proof, hops, scratch);
+        self.hand_over(line, &out[..len], &proof, None, hops, scratch);
     }
 
     /// Brings one message of the owner on its way, as far as it goes now.
     fn go<M: RawMutex>(&mut self, line: &Line<M>, i: usize, now: u64, rng: &mut Rng) {
         let out = line.with(|s| s.out[i].map(|o| (o, s.unix(now))));
-        let Some((o, unix)) = out.filter(|(o, _)| matches!(o.became, Became::Waiting | Became::Sent)) else {
+        let Some((o, unix)) = out.filter(|(o, _)| !o.became.is_final()) else {
             self.going[i] = None;
             return;
         };
         let new = Going {
             number: o.number,
             to: o.to,
+            long: o.is_long(),
             tries: 0,
             next: now,
             sent: 0,
             mark: None,
+            whole: false,
+            id: None,
             receipts: [None; 3],
             stamp: None,
             asks: Asks::default(),
@@ -717,9 +940,11 @@ impl Core {
         let mut g = self.going[i].filter(|g| g.number == o.number).unwrap_or(new);
         g.asks.wanted = false;
         let path = self.node.paths.get(&o.to).map(|p| (p.note, p.heard));
-        let old = unix.is_some_and(|u| u > o.time.saturating_add(TOO_OLD));
-        if old || path.is_some_and(|(cost, _)| cost > MOST) {
-            line.tell_became(o.number, Became::Failed);
+        let link = self.node.paths.get(&o.to).map_or(Work::NONE, |p| p.link_cost);
+        let old = unix.is_some_and(|u| u > o.until);
+        let demands = path.is_some_and(|(cost, _)| cost > MOST) || g.long && link > MOST_FOR_LINK;
+        if old || demands {
+            line.tell_became(o.number, if old { Became::Failed } else { Became::Demanding });
             self.going[i] = None;
             return;
         }
@@ -728,6 +953,7 @@ impl Core {
         g.asks.wanted = (path.is_none() || lost) && now >= g.asks.next;
         if let Some((cost, _)) = path
             && now >= g.next
+            && !g.long
             && g.mark.is_none()
             && (cost == Work::NONE || g.stamp.is_some_and(|(c, _)| c >= cost))
         {
@@ -736,6 +962,7 @@ impl Core {
         self.going[i] = Some(g);
     }
 
+    #[inline(never)]
     fn write(&mut self, o: &Out, g: &mut Going, now: u64, rng: &mut Rng) {
         // Address, time and text only: the id is the same each time.
         let draft = Draft { to: o.to, time: o.time.into(), title: b"", content: o.text.as_bytes(), fields: &[] };
@@ -755,6 +982,7 @@ impl Core {
     }
 
     /// Our own announce: when the owner wants it, and for those who ask.
+    #[inline(never)]
     fn announce<M: RawMutex>(&mut self, line: &Line<M>, now: u64, rng: &mut Rng) {
         let all = line.with(|s| {
             let a = s.account.as_ref()?;
@@ -802,7 +1030,9 @@ impl Core {
         self.task = before;
         for g in self.going.iter().flatten() {
             let cost = self.node.paths.get(&g.to).map_or(Work::NONE, |p| p.note);
-            if cost != Work::NONE && g.stamp.is_none_or(|(c, _)| c < cost) {
+            // Of a long one the id is not known before its text is here.
+            let known = !g.long || g.id.is_some();
+            if known && cost != Work::NONE && g.stamp.is_none_or(|(c, _)| c < cost) {
                 best = Some(Task::Message { number: g.number, cost });
             }
         }
@@ -832,8 +1062,12 @@ impl Core {
         self.task = Some((best, job));
     }
 
+    #[inline(never)]
     fn id_of<M: RawMutex>(&self, line: &Line<M>, number: u32) -> Option<lxmf::Id> {
         let o = line.with(|s| s.out.iter().flatten().find(|o| o.number == number).copied())?;
+        if o.is_long() {
+            return self.going.iter().flatten().find(|g| g.number == number)?.id;
+        }
         let draft = Draft { to: o.to, time: o.time.into(), title: b"", content: o.text.as_bytes(), fields: &[] };
         Some(draft.write(self.node.identity(), &mut [0; MTU]).ok()?.1)
     }

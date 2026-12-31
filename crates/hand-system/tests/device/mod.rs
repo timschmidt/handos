@@ -149,6 +149,21 @@ impl Parts {
         self.keyboards.clone()
     }
 
+    /// A device whose lock and messages an earlier version has written: for each
+    /// sector that is not blank its partition, number, length and bytes.
+    pub fn written(mut dump: &[u8]) -> Self {
+        let parts = Self::new();
+        while let Some((&[partition, s0, s1, l0, l1], rest)) = dump.split_first_chunk() {
+            let (bytes, rest) = rest.split_at(u16::from_le_bytes([l0, l1]).into());
+            let mut p = [&parts.lock, &parts.messages][usize::from(partition)].0.clone();
+            let mut b = bytes.to_vec();
+            b.resize(bytes.len().next_multiple_of(Flash::WRITE_SIZE), 0xff);
+            hand_system::finish(p.write(u32::from(u16::from_le_bytes([s0, s1])) * 4096, &b)).unwrap();
+            dump = rest;
+        }
+        parts
+    }
+
     /// The settings alone, to put something in there.
     pub fn settings(&self) -> Metered {
         self.settings.clone()

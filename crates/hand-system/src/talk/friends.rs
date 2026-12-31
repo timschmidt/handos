@@ -7,11 +7,12 @@
 //! strangers who write push out each other, and nobody pushes out the owner's
 //! own people.
 
-use super::{Delivery, Dice, Kept, Notice, POST, SOON_MS, STRANGERS, Str, TEXTS, TOO_OLD, Talk, text};
-use crate::post::{Account, Became, FRIENDS, Heard, Known, Line, Piece, Told, Way};
+use super::{Delivery, Dice, Kept, Notice, POST, SOON_MS, STRANGERS, Str, TEXTS, TOO_OLD, Talk, beginning, text};
+use crate::post::{Account, Became, Errand, FRIENDS, Heard, Known, LONGEST, Letter, Line, Told, TooLarge, Way};
 use core::fmt::Write as _;
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use hand_apps::services::{Post, PostSaid, PostState, PostWay};
+use hand_apps::strings::{Strings, size};
 use hand_meshcore::model::{Freshness, Name};
 use hand_rns::Address;
 use hand_rns::identity::{Identity, Public};
@@ -228,7 +229,7 @@ impl Talk<'_> {
     /// What was only heard is not stored: a crowd of announces must not wear
     /// out the flash.
     fn has_written(&self, chat: usize) -> bool {
-        self.kept.rooms.get(chat).is_some_and(|r| r.last.is_some() || !r.draft.is_empty())
+        self.kept.rooms.get(chat).is_some_and(|r| r.last.is_some()) || !self.written(chat).is_empty()
     }
 
     /// Gives them a place, if there is one for them. Whoever `writes`, or is
@@ -299,7 +300,8 @@ impl Talk<'_> {
     }
 
     /// Passes on between the screens and the connection what is new. Call it
-    /// after [`set_time`](Self::set_time) whenever either has something. The
+    /// after [`set_time`](Self::set_time) whenever either has something, and
+    /// then [`Mail::exchange`](super::Mail::exchange) for the messages. The
     /// screens should hear of the notice.
     pub fn exchange<M: RawMutex>(&mut self, line: &Line<M>, online: bool) -> Option<Notice> {
         line.set_world(online, self.now.unix, self.now.ms);
@@ -328,12 +330,21 @@ impl Talk<'_> {
         while let Some((number, became)) = line.became() {
             let to = match became {
                 Became::Waiting => Delivery::Waiting,
+                Became::Going(n) => Delivery::Going(n),
                 Became::Sent => Delivery::Sent,
                 Became::Delivered => Delivery::Delivered,
-                Became::Failed => Delivery::Failed,
+                Became::Failed => Delivery::Unanswered,
+                Became::Refused => Delivery::Refused,
+                Became::Demanding => Delivery::Demanding,
             };
             if let Some(i) = self.oldest(|k| k.stored == number && is_friend(k.chat)) {
-                self.change(i, |k| k.delivery = Some(to));
+                // How far it is is not worth a place in flash, and with it a
+                // message is stored as one that waits.
+                let going = |d: Option<Delivery>| matches!(d, Some(Delivery::Going(_)));
+                match self.kept.lines[i].as_mut() {
+                    Some(k) if going(Some(to)) || going(k.delivery) && to == Delivery::Waiting => k.delivery = Some(to),
+                    _ => self.change(i, |k| k.delivery = Some(to)),
+                }
                 news = Some(Notice::Changed);
             }
         }
@@ -344,12 +355,6 @@ impl Talk<'_> {
             if self.now.ms >= self.heard_ms {
                 self.heard_ms = self.now.ms + HEARD_MS;
                 news = news.or(Some(Notice::Changed));
-            }
-        }
-        while let Some(p) = line.piece() {
-            let n = self.friend_writes(&p);
-            if matches!(n, Notice::Message { .. }) || news.is_none() {
-                news = Some(n);
             }
         }
         self.give_on(line);
@@ -380,15 +385,17 @@ impl Talk<'_> {
         }
     }
 
-    fn friend_writes(&mut self, p: &Piece) -> Notice {
-        let chat = match self.whose_address(&p.from) {
+    /// Finds the conversation for a message that came. `None` if there is no
+    /// place for its sender. An error: it was here before, or its sender was
+    /// deleted, and nobody is to hear of it.
+    pub(super) fn seat_letter(&mut self, l: &Letter, text: &str) -> Result<Option<usize>, ()> {
+        let chat = match self.whose_address(&l.from) {
             Some(c) => c,
             None => {
-                let (address, public, hops) = (p.from, p.public, Some(p.hops));
+                let (address, public, hops) = (l.from, l.public, Some(l.hops));
                 let name = Name::new("");
                 let f = Friend { address, public, name, given: false, heard: self.now.unix, hops, lasting: false };
-                let Some(c) = self.seat_friend(f, true) else { return Notice::Changed };
-                c
+                return Ok(self.seat_friend(f, true));
             }
         };
         if self.is_hidden(chat) {
@@ -396,20 +403,41 @@ impl Talk<'_> {
             let gone = self.node_leaves(chat);
             self.let_go();
             if gone {
-                self.repeated = true;
-                return Notice::Changed;
+                return Err(());
             }
         }
         // It comes again if our confirmation was lost and we have started anew
-        // since. Two equal parts of one message are no repetition.
-        if p.part == 0 {
-            let same = |k: &Kept| k.delivery.is_none() && k.sent == p.time && k.text == p.text;
-            let repeated = self.lines(chat).any(same);
-            self.repeated = repeated;
-        }
-        if self.repeated {
-            return Notice::Changed;
-        }
+        // since. What was stored before messages had a mark is known by its time.
+        let mark = u64::from_le_bytes(l.id);
+        let (start, long) = beginning(text);
+        let old = |k: &Kept| k.mark == 0 && k.sent == l.time && k.text == start && k.long == long;
+        let same = |k: &Kept| k.delivery.is_none() && !k.aside && (k.mark == mark || old(k));
+        if self.lines(chat).any(same) { Err(()) } else { Ok(Some(chat)) }
+    }
+
+    /// Whether the same message may be further back in the store than what is in
+    /// memory: only if it was sent a while ago.
+    pub(super) fn may_be_older(&self, chat: usize, l: &Letter) -> Option<usize> {
+        let old = self.now.unix.saturating_sub(l.time) > super::FAR;
+        old.then(|| self.lines(chat).filter(|k| k.stored != 0).count())
+    }
+
+    /// How this message is kept. Its text goes into the store.
+    pub(super) fn line_of_letter(&self, chat: usize, l: &Letter, text: &str) -> Kept {
+        let at = self.now.unix;
+        let fresh = match () {
+            () if at != 0 && l.time > at.saturating_add(super::AHEAD) => Freshness::Ahead,
+            () if at.saturating_sub(l.time) > super::FAR => Freshness::Old,
+            () => Freshness::New,
+        };
+        let (hops, unproven, mark) = (Some(l.hops), !l.proven, u64::from_le_bytes(l.id));
+        let (text, long) = beginning(text);
+        Kept { chat: chat as u8, text, long, mark, at, sent: l.time, fresh, hops, unproven, ..Kept::NEW }
+    }
+
+    /// Shows it to the owner.
+    pub(super) fn friend_writes(&mut self, k: Kept) -> Notice {
+        let chat = usize::from(k.chat);
         // One stranger at a time: whoever makes themselves a hundred must not
         // have the device show a hundred banners.
         let stranger = self.is_stranger(chat);
@@ -420,28 +448,35 @@ impl Talk<'_> {
         if r.unread == 1 {
             r.read = r.read.max(r.last_stored);
         }
-        let quiet = r.notify >= 2 || p.part > 0 || one_more;
-        let at = self.now.unix;
-        let fresh = match () {
-            () if at != 0 && p.time > at.saturating_add(super::AHEAD) => Freshness::Ahead,
-            () if at.saturating_sub(p.time) > super::FAR => Freshness::Old,
-            () => Freshness::New,
-        };
-        let hops = Some(p.hops);
-        let unproven = !p.proven;
-        self.keep(Kept { chat: chat as u8, text: p.text, at, sent: p.time, fresh, hops, unproven, ..Kept::NEW });
+        r.last_stored = r.last_stored.max(k.stored);
+        let quiet = r.notify >= 2 || one_more;
+        self.keep(k);
         self.touch(chat, SOON_MS);
         self.thin_out_friends(chat);
         if quiet {
             return Notice::Changed;
         }
-        Notice::Message { from: self.name(chat), text: p.text.as_str().into(), chat: self.id_of(chat), stranger }
+        Notice::Message { from: self.name(chat), text: k.text.as_str().into(), chat: self.id_of(chat), stranger }
+    }
+
+    /// One of the owner's people wanted to send more than fits. They hear that
+    /// it was refused; the owner hears it here, once for each.
+    pub(super) fn too_large(&mut self, t: &TooLarge, words: &Strings) -> Option<Notice> {
+        let chat = self.whose_address(&t.from).filter(|c| !self.is_stranger(*c) && !self.is_hidden(*c))?;
+        let [much, most] = [u64::from(t.bytes), LONGEST as u64].map(size);
+        let text = text!("{} {much}. {} {most}.", words.too_large[0], words.too_large[1]);
+        let at = self.now.unix;
+        let again = |k: &Kept| k.aside && k.text == text && at.saturating_sub(k.at) < TOO_OLD;
+        if self.lines(chat).any(again) {
+            return None;
+        }
+        Some(self.friend_writes(Kept { chat: chat as u8, text, aside: true, at, sent: at, ..Kept::NEW }))
     }
 
     /// Gives the connection what waits, the oldest first. Only what is in the
     /// store: after a restart the same message must be known as the same.
     fn give_on<M: RawMutex>(&mut self, line: &Line<M>) {
-        let waits = |k: &Kept| is_friend(k.chat) && matches!(k.delivery, Some(Delivery::Waiting | Delivery::Sent));
+        let waits = |k: &Kept| is_friend(k.chat) && k.waits();
         line.keep_out(|n| {
             self.kept.lines.iter().flatten().any(|k| k.stored == n && waits(k) && !self.is_hidden(k.chat.into()))
         });
@@ -456,11 +491,13 @@ impl Talk<'_> {
                 continue;
             }
             if self.now.unix.saturating_sub(k.at) > TOO_OLD {
-                self.change(i, |k| k.delivery = Some(Delivery::Failed));
+                self.change(i, |k| k.delivery = Some(Delivery::Unanswered));
                 continue;
             }
             let Some(to) = self.friend(chat).map(|f| f.address) else { continue };
-            if !line.send(number, to, k.at, &k.text) {
+            let len = if k.long != 0 { usize::from(k.long) } else { k.text.len() };
+            let until = k.at.saturating_add(TOO_OLD);
+            if !line.send(&Errand { number, to, time: k.sent, until, text: &k.text, len }) {
                 return;
             }
         }
@@ -469,20 +506,41 @@ impl Talk<'_> {
     /// A text of the owner for one of these. False if nobody knows what time
     /// it is, which each message has to carry.
     pub(crate) fn say_to_friend(&mut self, chat: usize, text: &str) -> bool {
-        if self.now.unix == 0 || self.friend(chat).is_none() {
-            return false;
-        }
+        let Some(k) = self.to_friend(chat, text) else { return false };
         if self.is_hidden(chat) {
             self.let_go();
         }
+        self.said_to_friend(k);
+        true
+    }
+
+    /// How a text of the owner for one of these is kept.
+    pub(super) fn to_friend(&self, chat: usize, text: &str) -> Option<Kept> {
+        if self.now.unix == 0 || self.friend(chat).is_none() {
+            return None;
+        }
         // The time makes two messages with the same words two.
-        let last = self.lines(chat).filter(|k| k.delivery.is_some()).map(|k| k.at).max().unwrap_or(0);
+        let last = self.lines(chat).filter(|k| k.delivery.is_some()).map(|k| k.sent).max().unwrap_or(0);
         let at = self.now.unix.max(last + 1);
         let delivery = Some(Delivery::Waiting);
-        self.keep(Kept { chat: chat as u8, text: text.into(), at, sent: at, delivery, ..Kept::NEW });
+        let (text, long) = beginning(text);
+        Some(Kept { chat: chat as u8, text, long, at, sent: at, delivery, ..Kept::NEW })
+    }
+
+    pub(super) fn said_to_friend(&mut self, k: Kept) {
+        let chat = usize::from(k.chat);
+        self.keep(k);
         self.keep_friend(chat);
         self.touch(chat, 0);
-        true
+    }
+
+    /// The last message of ours there, if it did not arrive.
+    pub(super) fn unsent(&self, chat: usize) -> Option<usize> {
+        let last = (1..=super::LINES).map(|i| (self.next + super::LINES - i) % super::LINES).find(|i| {
+            self.kept.lines[*i].as_ref().is_some_and(|k| usize::from(k.chat) == chat && k.delivery.is_some())
+        })?;
+        let failed = |k: &Kept| is_friend(k.chat) && k.stored != 0 && k.delivery.is_some_and(Delivery::has_failed);
+        self.kept.lines[last].as_ref().is_some_and(failed).then_some(last).filter(|_| !self.is_hidden(chat))
     }
 
     /// The owner wants this one.
@@ -495,7 +553,7 @@ impl Talk<'_> {
 
     /// Nothing that waits can be sent by somebody else.
     fn give_up(&mut self) {
-        let waits = |k: &Kept| is_friend(k.chat) && matches!(k.delivery, Some(Delivery::Waiting | Delivery::Sent));
+        let waits = |k: &Kept| is_friend(k.chat) && k.waits();
         while let Some(i) = self.oldest(waits) {
             self.change(i, |k| k.delivery = Some(Delivery::Failed));
         }

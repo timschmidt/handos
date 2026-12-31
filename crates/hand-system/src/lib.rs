@@ -11,7 +11,7 @@
 //! | [`remote`] | `Paper` 147 KB | `Remote` 11 KB |
 //! | [`fetch`] | `Line` 73 KB, and 1.7 MB while an area is cut out | `Downloads` 7 KB |
 //! | [`ssh`] | `Buffers` 29 KB | `Line` 13 KB |
-//! | [`post`] | `Buffers` 40 KB, `Line` 9 KB | |
+//! | [`post`] | `Buffers` 63 KB, `Line` 16 KB | |
 //! | [`wire`] | `Wire` 6 KB, `sockets::Buffers` 6 KB | |
 //! | [`keeper`] | `Safe` 177 KB, and 2 MB while a code is checked | `Keeper` 2 KB |
 //! | [`dictaphone`] | `Takes` 77 KB, `Tape` 2 KB and 70 KB of the player's | `Dictaphone` 1 KB |
@@ -25,7 +25,7 @@
 //! | [`sync`] | `Memory` 35 KB | `Shared` 1 KB |
 //! | [`port`] | `Port` 2 KB | |
 //! | [`put`] | `Memory` 7 KB | |
-//! | [`talk`] | `Letters` 157 KB, 193 KB with `cellular`, `Bag` 144 KB | `Talk` 19 KB |
+//! | [`talk`] | `Letters` 169 KB, 204 KB with `cellular`, `Bag` 156 KB | `Talk` 20 KB |
 //! | `cell` | `Work` 7 KB, `Line` 9 KB | `Handset` 1 KB |
 //! | [`bare`], [`motion`] | | `Bare` 4 KB |
 //!

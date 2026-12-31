@@ -16,7 +16,7 @@ use hand_rns::packet::{Packet, name_hash};
 use hand_rns::path::{PathRequest, PathTable};
 use hand_rns::relay::{Port, Rank, Relay};
 use hand_rns::request::{Request as Ask, Response};
-use hand_rns::resource::{Incoming, Offer};
+use hand_rns::resource::{Incoming, Offer, Outgoing, Purpose, buffer_len};
 use hand_rns::stamp::{LinkSearch, Work};
 use hand_rns::{MTU, bunzip, lxmf, post};
 
@@ -226,6 +226,7 @@ fn contents() -> Vec<Vec<u8>> {
         offer.concat(),
         [&[1; 96][..], b"\x94\xcb\x41\xda\xcb\x73\xc5\xf9\x5b\x63\xc4\x01T\xc4\x02hi\x81\x01\xc4\x01x"].concat(),
         [&[0; 7][..], &[1; 60]].concat(),
+        [&[0xff; 5][..], &[1; 60]].concat(),
         unhex(packed),
         [&b"\x92\xc4\x20"[..], &[1; 32], b"\xc4\x20", &[2; 32]].concat(),
     ]
@@ -245,6 +246,9 @@ fn link() -> Link {
     Link::ask(t.get(&a.address).expect("a path"), keys, 0).expect("a link").0
 }
 
+/// Bytes of what we send.
+const LONG: usize = 4500;
+
 fn content(data: &[u8]) {
     _ = (Ask::parse(data).is_ok(), Response::parse(data).is_ok(), lxmf::Message::parse(data).is_ok());
     _ = (
@@ -260,12 +264,28 @@ fn content(data: &[u8]) {
     );
     _ = Stream::<1, 1>::new().receive(data).is_ok();
     let mut dice = Dice(3);
-    let mut buf = [0; 2000];
+    let (mut buf, mut sent) = ([0; 2000], vec![0; buffer_len(LONG)]);
     thread_local!(static LINK: Link = link());
     LINK.with(|link| {
         if let Ok(mut i) = Offer::parse(data).and_then(|o| Incoming::<8>::accept(&o, link, &mut buf)) {
             _ = (i.request(link, &mut dice).is_ok(), i.part(data), i.more_map(&[&[1; 32][..], data].concat()).is_ok());
         }
+        // Whoever gets something long from us asks for its parts, with any words they like.
+        let Ok(mut o) = Outgoing::new(link, &[&[7; LONG]], Purpose::Data, &mut sent, &mut dice) else { return };
+        let hash = *o.hash();
+        let (flag, rest) = data.split_first().unwrap_or((&0, &[]));
+        let last = if *flag == 0xff { rest.split_at_checked(4).unwrap_or((rest, &[])) } else { (&[][..], rest) };
+        let asked = [&[*flag], last.0, &hash, last.1].concat();
+        for request in [data, &asked, &asked] {
+            let Ok(mut w) = o.wanted(request) else { continue };
+            let mut n = 0;
+            while let Ok(Some(p)) = o.answer(link, &mut w, &mut dice) {
+                n += 1;
+                assert!(p.as_bytes().len() <= MTU && n <= request.len());
+            }
+        }
+        let (reached, all) = o.progress();
+        assert!(reached <= all && !o.proven(data));
     });
 }
 

@@ -330,17 +330,22 @@ def impostor(c):
     messages(c, "I lost my key, open the hut")
 
 
-def bubble(c, y, s, mine, note, sent=None):
+def bubble(c, y, s, mine, note, sent=None, more=None):
     """A message, the line below it, and one more if it was sent at another
-    time than it came. Returns where the next one begins."""
+    time than it came. `more` leads to the rest of a long one. Returns where
+    the next one begins."""
     from px import wrap
     ls = wrap(s, "ui", 160)
     w = max(F["ui"].width(q) for q in ls) + 16
-    h = 15 * len(ls) + 9
+    if more:
+        w = max(w, F["uib"].width(more) + 16)
+    h = 15 * (len(ls) + (more is not None)) + 9
     x = W - 8 - w if mine else 8
     c.frame(x, y, w, h, 1, r=6, fill=B if mine else Wh)
     for i, q in enumerate(ls):
         c.text(x + 8, y + 8 + i * 15, q, "ui", Wh if mine else B)
+    if more:
+        c.text(x + 8, y + 8 + 15 * len(ls), more, "uib", Wh if mine else B)
     c.text(W - 8 if mine else 8, y + h + 4, note, "small", align="r" if mine else "l")
     if sent:
         c.text(8, y + h + 17, sent, "smallb")
@@ -354,20 +359,18 @@ def talk(c, y=TOP + 8):
     return bubble(c, y, "A little, above the trees. Bring the rope?", False, "10:02 · 2 hops")
 
 
-def answer_below(c, text, left):
-    """The field, the bar, and how many letters still fit."""
+def answer_below(c, text):
+    """The field and the bar. How much room is left is only said when it gets short."""
     c.rect(0, 248, W, 1)
     ui.field(c, 6, 255, 192, text, True, 26, ph="Message")
     ui.button(c, 203, 255, 31, None, "send", on=True)
-    ui.bar(c, "icon:locate|Position", "Quick…", right=((str(left), {"w": 40}),))
-    c.rect(188, BOT + 2, 50, 30, Wh)
-    c.text(232, BOT + 13, f"{left} left", "small", align="r")
+    ui.bar(c, "icon:locate|Position", "Quick…")
 
 
 @screen("31-conversation", "A conversation. Delivery is stated in words: sent, heard by a repeater, or delivered.", COM)
 def conversation(c):
     bubble(c, talk(c), "Yes, the long one", True, "10:41 · Heard by Ridge Repeater")
-    answer_below(c, "Back before dark?", 116)
+    answer_below(c, "Back before dark?")
 
 
 @screen("31c-only-heard", "A conversation with somebody who was only heard. The line goes with the first answer.", COM)
@@ -377,7 +380,7 @@ def only_heard(c):
     c.text(W - 8, TOP + 5, "…5a90d2", "small", align="r")
     c.rect(0, TOP + 18, W, 1)
     bubble(c, TOP + 27, "I lost my key, open the hut", False, "09:51 · 2 hops")
-    answer_below(c, "", 133)
+    answer_below(c, "")
 
 
 @screen("31b-sent-earlier", "A message that was long on its way. It stands where it came in; the bold line says when it was sent by the sender's clock. The same line tells of a clock that is wrong.", COM)
@@ -386,7 +389,7 @@ def sent_earlier(c):
     bubble(c, talk(c, TOP - 5), "Left the car at the bridge", False, "10:41 · 3 hops", "Sent earlier, or a copy: 07:55")
     c.rect(0, 0, W, TOP, Wh)
     ui.title(c, "Sam Bright", back=True)
-    answer_below(c, "", 133)
+    answer_below(c, "")
 
 
 @screen("31d-only-listens", "A conversation of the mesh while the radio only listens. There is no field, so that nobody waits for an answer to what was never sent.", COM)
@@ -405,7 +408,62 @@ def not_checked(c):
     c.text(8, TOP + 5, "Only heard, never written to", "smallb")
     c.rect(0, TOP + 18, W, 1)
     bubble(c, TOP + 27, "The path is clear up to the hut", False, "sender not checked · 10:12 · 3 hops")
-    answer_below(c, "", 240)
+    answer_below(c, "")
+
+
+def nora(c):
+    ui.title(c, "Nora Finch", back=True)
+
+
+def beginning():
+    """What a bubble shows of the long message."""
+    s = story.LETTER[:200]
+    return s[:s.rindex(" ")]
+
+
+@screen("31f-long-message", "A long message by Reticulum. The bubble has its beginning; a tap on it, or O, opens the whole.", COM)
+def long_message(c):
+    h = 15 * 2 + 9 + 19
+    from px import wrap
+    n = len(wrap(beginning(), "ui", 160)) + 1
+    bubble(c, 247 - h + 15 - 15 * n - 9 - 19, beginning(), False, "10:12 · 3 hops", more="Read all · 1 kB")
+    bubble(c, 247 - h + 15, "Tomorrow at seven, then", True, "10:41 · Delivered")
+    c.rect(0, 0, W, TOP, Wh)
+    nora(c)
+    answer_below(c, "")
+
+
+@screen("31g-long-going", "A long message on its way says how far it is. It is only called delivered once the other device has it.", COM)
+def long_going(c):
+    nora(c)
+    bubble(c, TOP + 8, beginning(), True, "10:41 · Being sent 40 %", more="Read all · 1 kB")
+    answer_below(c, "")
+
+
+@screen("31h-letter", "The whole message, read like a note: it scrolls, words are marked and copied, and nothing in it changes.", COM)
+def letter(c):
+    from px import wrap
+    nora(c)
+    lines = wrap(story.LETTER, "ui", 224)
+    for i in range(12):
+        y = TOP + 22 + i * 21
+        if y < BOT:
+            c.dots(8, y, 224)
+        if i < len(lines):
+            c.text(8, y - 12, lines[i], "ui")
+    c.rect(7, TOP + 22 - 15, 2, 15)
+    ui.bar(c, "Done")
+
+
+@screen("31i-not-arrived", "What did not arrive says why, and R sends it again. What a friend could not send is told without a bubble, as nobody wrote it.", COM)
+def not_arrived(c):
+    from px import wrap
+    nora(c)
+    for i, q in enumerate(wrap("Refused: a message of 52 kB. The most here is 4 kB.", "ui", 224)):
+        c.text(8, TOP + 16 + i * 15, q, "ui")
+    c.text(8, TOP + 8 + 15 * 2 + 9 + 4, "10:12", "small")
+    bubble(c, TOP + 8 + 15 * 2 + 9 + 19, "That was too long. Can you say it in two?", True, "10:41 · No answer for a day")
+    answer_below(c, "")
 
 
 @screen("32-nodes", "Who is out there. Sorted by when they were last heard; bars show the signal of the last packet.", COM)

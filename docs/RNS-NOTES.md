@@ -205,6 +205,14 @@ A resource is one token over `4 random bytes | data` (data perhaps bzip2-compres
 - The reference sends without stamp until its message layer has seen the receiver's announce, up to half a second after the announce arrives. [C]
 - A message from an unknown source is delivered marked as unverified. [C]
 
+**A long message**, sent by the reference with the method "direct": [C, all of it]
+
+- It opens a link and offers the resource at once. It says "delivered" when our proof of the resource is there. Some 3.5 s after the first delivery it identifies itself on the link (context `fb`), keeps the link alive every 5 s and uses it again for the next message.
+- It takes a message as a resource also when it would fit in one packet, and our identification before the first offer. After we had identified ourselves, its own next message came over the link that *we* had opened. So a program must take messages on links of either direction.
+- A refused offer (`07`) ends as "undelivered" after about 1.5 s, without another try.
+- An offer that nobody answers is repeated about each second, four times; then come a cancel and the end of the link after some 5 s. It tries again about 15 s later, five times in all, and gives up after some 91 s.
+- The same message, with the same id, is shown to its reader once however often it comes.
+
 **Propagation nodes**, seen from a client:
 
 - They belong to the name `lxmf.propagation`. Announce data: msgpack `[false, time, open, largest message in kB, largest exchange between nodes in kB, [cost, flexibility, peering cost], {254: "lxmd", 0: version, 1: name}, [the three costs as floats]]`. [C; the meaning of the numbers from LXMF-D] A client ignored a copy of this without entry 254 and with 13.5 as the first float, and took an exact one; which of the two mattered was not looked into. [C]
@@ -222,8 +230,11 @@ A resource is one token over `4 random bytes | data` (data perhaps bzip2-compres
 
 **As HandOS does it over Wi-Fi** (our own choices, tried against the reference as a TCP server):
 
-- Messages that fit go as one packet to the destination, and all that we send do. The confirmation is the usual proof.
-- Without a confirmation the same message is sent again after 30 s, 2 and 10 minutes, 1 h and then every 3 h, for a day at most. Address, time and text stay the same, and so does the id. A stamp that the receiver asks for is searched once.
+- A text of up to 240 bytes goes as one packet to the destination. A longer one, up to 4,096 bytes, goes over a link as a resource without compression, whatever its size; we identify ourselves on the link before the offer, so that its receiver knows whose it is before taking it. One goes at a time.
+- A text that comes may have some 4,500 bytes with its title and all around it. What is offered larger is refused with `07`, before any part of it. So is what a stranger offers beyond 32 KB in an hour, all strangers together. While the only place for a long one is taken there is no answer, and its sender tries again.
+- The proof of what came is sent once the message is in the store, and again when it comes once more. So "delivered" at the sender means stored.
+- A transfer that breaks begins anew, as nothing in the protocol lets it go on in the middle; the id stays the same.
+- Without a confirmation the same message, short or long, is sent again after 30 s, 2 and 10 minutes, 1 h and then every 3 h, for a day at most. Address, time and text stay the same, and so does the id. A stamp that the receiver asks for is searched once.
 - We ask for the path to the receiver, and for that to a sender whose key we do not have. Whoever asks for ours gets it at most every two seconds. The reference as a TCP server answers such a question for its own address without having announced it, so a first message to an address that was only read out arrives. [C]
 
 ## 15. Not known

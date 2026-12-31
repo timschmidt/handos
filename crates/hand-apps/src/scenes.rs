@@ -9,7 +9,7 @@ use crate::fake::Fake;
 use crate::screen::Notice;
 use crate::services::{
     Age, Agenda, AreaPlan, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection, Delivery, Drawer, Errand,
-    Field, Finding, Incoming, KeyboardStep, KeyboardTrouble, Maps, Modem, Moment, Offer, Outgoing, Pairing, Pref,
+    Field, Finding, Incoming, KeyboardStep, KeyboardTrouble, Maps, Modem, Moment, Offer, Outgoing, Pairing, Post, Pref,
     Receiving, Record, Records, Saving, Search, SentTime, Settings, Shows, Space, SyncNews, System, Tape, Test, Tested,
     Times, Trip, Trouble, UpdateState, Verdict, Wants,
 };
@@ -34,8 +34,19 @@ fn next() -> Offer {
     Offer { version: "0.2.0".into(), build: 12, kb: 4730, age: Age::Newer, shows: Shows::Both, apps_rest: false }
 }
 
+/// A long message, the same as in `design/tools/story.py`.
+const LETTER: &str = "\
+We are back from the ridge, and it was worth every step.\n\n\
+Start before eight. The first hour is in the shade, and the bridge is slippery until the sun is there. Take the left path at the cairn: the right one ends at the old quarry.\n\n\
+The hut is open. The key hangs where it always did, there is gas for three days, and somebody has left a pack of candles. Water only from the upper spring.\n\n\
+The repeater answers from the saddle on, and from the hut itself if you stand at the west window. I left my old whip there for you.\n\n\
+The door sticks. Lift it by the handle and push low, and it opens without a sound.\n\n\
+Two warnings. The cable at the second pylon hangs low, so keep to the wall side. And the dog at the last farm is loud, but it only wants to be talked to.\n\n\
+If the wind turns to the west, do not wait for the evening: the ladder ices over within the hour, and the way round by the road takes three.\n\n\
+Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
+
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 229] = [
+pub static SCENES: [(&str, Scene); 233] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -314,6 +325,30 @@ pub static SCENES: [(&str, Scene); 229] = [
     ("31e-not-checked", |s| {
         s.sys.comms.doubt();
         s.open(Id::Conversation, 6);
+    }),
+    ("31f-long-message", |s| {
+        let chat = s.friend();
+        let at = s.sys.now.moment();
+        s.sys.comms.write_long(chat, LETTER, Moment { minute: 612, ..at }, None);
+        s.sys.comms.say(chat, "Tomorrow at seven, then", at, Delivery::Delivered);
+        s.open(Id::Conversation, chat);
+    }),
+    ("31g-long-going", |s| {
+        let chat = s.friend();
+        let at = s.sys.now.moment();
+        s.sys.comms.write_long(chat, LETTER, at, Some(Delivery::Going(40)));
+        s.open(Id::Conversation, chat);
+    }),
+    ("31h-letter", |s| {
+        s.play("31f-long-message");
+        s.keys(&[Key::Command('O')]);
+    }),
+    ("31i-not-arrived", |s| {
+        let chat = s.friend();
+        let at = s.sys.now.moment();
+        s.sys.comms.note(chat, "Refused: a message of 52 kB. The most here is 4 kB.", Moment { minute: 612, ..at });
+        s.sys.comms.say(chat, "That was too long. Can you say it in two?", at, Delivery::Unanswered);
+        s.open(Id::Conversation, chat);
     }),
     ("32-nodes", |s| {
         s.open(Id::Nodes, 0);
@@ -953,6 +988,11 @@ impl Stage {
     fn large(&mut self, name: &str) {
         self.play(name);
         self.sys.set_pref(Pref::RowSize, 1);
+    }
+
+    /// Somebody whom the owner writes to by Reticulum.
+    fn friend(&mut self) -> u32 {
+        self.sys.write_to("", "Nora Finch").unwrap_or(0)
     }
 
     fn pairs(&mut self) {

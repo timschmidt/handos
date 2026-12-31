@@ -11,7 +11,7 @@ const LINES: usize = 12;
 struct Thread {
     chat: Chat,
     lines: [Option<Line>; LINES],
-    draft: Str<240>,
+    draft: Str<4096>,
 }
 
 pub struct Comms {
@@ -31,6 +31,20 @@ pub struct Comms {
     pub listens: bool,
     /// No node was heard.
     pub nobody: bool,
+    /// The one long message, and its conversation.
+    letter: Letter,
+    letter_chat: u32,
+}
+
+struct Letter(Str<4096>);
+
+impl TextBuf for Letter {
+    fn text(&self) -> &str {
+        &self.0
+    }
+    fn splice(&mut self, _: core::ops::Range<usize>, _: &str) -> bool {
+        false
+    }
 }
 
 const fn at(day: i32, h: u16, m: u16) -> Moment {
@@ -74,7 +88,7 @@ const PAST: [(&str, &str, CallKind, u16, Moment); 4] = [
 ];
 
 fn line(text: &str, at: Moment, hops: Option<u8>, dbm: Option<i16>, delivery: Option<Delivery>) -> Option<Line> {
-    Some(Line { author: Str::new(), text: text.into(), at, sent: None, hops, dbm, unproven: false, delivery })
+    Some(Line { text: text.into(), at, hops, dbm, delivery, ..Line::default() })
 }
 
 impl Comms {
@@ -138,6 +152,8 @@ impl Comms {
             post: PostState { open: true, port: 4242, strangers: true, name: "Alex".into(), ..PostState::default() },
             listens: false,
             nobody: false,
+            letter: Letter(Str::new()),
+            letter_chat: 0,
         }
     }
 
@@ -189,6 +205,19 @@ impl Comms {
     /// The same with one from the other side that was long on its way.
     pub fn hear(&mut self, chat: u32, text: &str, at: Moment, sent: SentTime) {
         self.add(chat, line(text, at, Some(3), None, None).map(|l| Line { sent: Some(sent), ..l }));
+    }
+
+    /// One that is longer than a bubble, from the other side or with what became of ours.
+    pub fn write_long(&mut self, chat: u32, text: &str, at: Moment, delivery: Option<Delivery>) {
+        let start = text[..text.floor_char_boundary(200)].rfind(' ').unwrap_or(0);
+        (self.letter, self.letter_chat) = (Letter(text.into()), chat);
+        let l = line(&text[..start], at, delivery.is_none().then_some(3), None, delivery);
+        self.add(chat, l.map(|l| Line { whole: Some((text.len() as u16, 1)), ..l }));
+    }
+
+    /// What this device says of itself in a conversation.
+    pub fn note(&mut self, chat: u32, text: &str, at: Moment) {
+        self.add(chat, line(text, at, None, None, None).map(|l| Line { aside: true, ..l }));
     }
 
     fn add(&mut self, chat: u32, new: Option<Line>) {
@@ -247,7 +276,7 @@ impl Messages for Fake {
     fn limit(&self, chat: u32) -> usize {
         match self.chat(chat).map(|c| c.net) {
             Some(Net::Sms) => 160,
-            Some(Net::Reticulum) => 240,
+            Some(Net::Reticulum) => 4096,
             _ => 133,
         }
     }
@@ -255,7 +284,27 @@ impl Messages for Fake {
         let now = self.now.moment();
         let Some(t) = self.comms.threads.get_mut(chat as usize) else { return };
         let text = core::mem::take(&mut t.draft);
+        if text.len() > 240 {
+            return self.comms.write_long(chat, &text, now, Some(Delivery::Waiting));
+        }
         self.comms.say(chat, &text, now, Delivery::Waiting);
+    }
+    fn letter(&mut self, number: u32) -> Option<&mut dyn TextBuf> {
+        if number == 1 { Some(&mut self.comms.letter) } else { None }
+    }
+    fn letter_chat(&self, number: u32) -> Option<u32> {
+        Some(self.comms.letter_chat).filter(|c| number == 1 && self.comms.gone_chat != Some(*c))
+    }
+    fn has_unsent(&self, chat: u32) -> bool {
+        let post = self.chat(chat).is_some_and(|c| c.net == Net::Reticulum);
+        let last = (0..LINES).filter_map(|i| self.message(chat, i)).find_map(|l| l.delivery);
+        post && last.is_some_and(Delivery::has_failed)
+    }
+    fn send_again(&mut self, chat: u32) -> bool {
+        let unsent = self.has_unsent(chat);
+        let lines = self.comms.threads.get_mut(chat as usize).into_iter().flat_map(|t| t.lines.iter_mut().rev());
+        let last = lines.flatten().find(|l| l.delivery.is_some()).filter(|_| unsent);
+        last.map(|l| l.delivery = Some(Delivery::Waiting)).is_some()
     }
     fn send_position(&mut self, chat: u32) {
         let now = self.now.moment();

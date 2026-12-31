@@ -537,6 +537,8 @@ fn random_input_does_no_harm() {
         }
         shell.press(&mut sys, Key::Char(' ').into(), now);
     }
+    // The page of the start may lie behind it.
+    shell.notify(&mut sys, Notice::Started, now);
     shell.press(&mut sys, Key::Home.into(), now);
     assert_eq!(shell.screen(), Id::Launcher);
 }

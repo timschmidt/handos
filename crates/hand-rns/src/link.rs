@@ -355,6 +355,17 @@ impl Link {
         self.plain(Kind::Proof, context::RESOURCE_PROOF, &[both])
     }
 
+    /// Whoever got the last resource has not kept it yet: no question brings its proof
+    /// before [`Self::confirm`].
+    pub fn withhold(&mut self) {
+        self.received = None;
+    }
+
+    /// Now it is kept. `proof` came from [`crate::resource::Incoming::finish`].
+    pub fn confirm(&mut self, proof: &Packet) {
+        self.received = proof.data.try_into().ok().filter(|_| proof.header.address == self.id);
+    }
+
     pub fn keep_alive(&self) -> Result<PacketBuf, Error> {
         self.plain(Kind::Data, context::KEEP_ALIVE, &[&[0xff]])
     }

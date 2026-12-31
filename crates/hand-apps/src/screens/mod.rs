@@ -160,6 +160,8 @@ screens! {
     Messages: messages::Messages,
     /// Argument: the conversation.
     Conversation: messages::Conversation,
+    /// Argument: the number of a long message.
+    Letter: messages::Letter,
     /// Argument: the tab.
     Nodes: mesh::Nodes,
     /// Argument: the channel's id.

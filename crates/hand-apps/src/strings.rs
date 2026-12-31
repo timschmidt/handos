@@ -938,8 +938,12 @@ strings! {
     quick_texts: [&'static str; 6] = ["On my way", "Yes", "No", "Arrived", "Call me", "Where are you?"],
     left: &'static str = "left",
     message_hint: &'static str = "Message",
-    deliveries: [&'static str; 7] =
-        ["Waiting", "Sent", "Passed on", "Delivered", "Not delivered", "Being sent", "Perhaps sent"],
+    deliveries: [&'static str; 10] = [
+        "Waiting", "Sent", "Passed on", "Delivered", "Not delivered", "Being sent", "Perhaps sent", "Not accepted there",
+        "They ask for too much work", "No answer for a day",
+    ],
+    read_all: &'static str = "Read all",
+    too_large: [&'static str; 2] = ["Refused: a message of", "The most here is"],
     send_again: &'static str = "Send again",
     heard_by: &'static str = "Heard by",
     sent_earlier: &'static str = "Sent earlier, or a copy:",

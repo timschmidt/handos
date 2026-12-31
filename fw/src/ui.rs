@@ -679,7 +679,6 @@ fn moves(what: What) -> bool {
     matches!(what, What::Touch([Some(_), None]))
 }
 
-#[inline(never)]
 /// Somebody is there.
 fn used() {
     let now = Instant::now().as_millis() as u32;
@@ -688,6 +687,7 @@ fn used() {
     }
 }
 
+#[inline(never)]
 fn handle(shell: &mut Shell, sys: &mut System, e: Event, since: &mut Option<Instant>) {
     let now = e.at.as_millis();
     if matches!(e.what, What::Key(..) | What::Touch(_)) {

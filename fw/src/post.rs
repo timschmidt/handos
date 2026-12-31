@@ -17,7 +17,7 @@ use hand_system::{
     wire,
 };
 
-/// Between the interface and the connection. 9 KB, in PSRAM.
+/// Between the interface and the connection. 16 KB, in PSRAM.
 pub type Line = post::Line<Cs>;
 pub static LINE: OnceLock<&'static Line> = OnceLock::new();
 

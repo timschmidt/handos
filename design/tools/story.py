@@ -50,6 +50,19 @@ NOTES = [
 ]
 
 
+# A long message from Nora, by Reticulum.
+LETTER = (
+    "We are back from the ridge, and it was worth every step.\n\n"
+    "Start before eight. The first hour is in the shade, and the bridge is slippery until the sun is there. Take the left path at the cairn: the right one ends at the old quarry.\n\n"
+    "The hut is open. The key hangs where it always did, there is gas for three days, and somebody has left a pack of candles. Water only from the upper spring.\n\n"
+    "The repeater answers from the saddle on, and from the hut itself if you stand at the west window. I left my old whip there for you.\n\n"
+    "The door sticks. Lift it by the handle and push low, and it opens without a sound.\n\n"
+    "Two warnings. The cable at the second pylon hangs low, so keep to the wall side. And the dog at the last farm is loud, but it only wants to be talked to.\n\n"
+    "If the wind turns to the west, do not wait for the evening: the ladder ices over within the hour, and the way round by the road takes three.\n\n"
+    "Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is."
+)
+
+
 def preview(text):
     """What follows the title, on one line."""
     return " ".join(" ".join(text.split("\n")[1:]).split())

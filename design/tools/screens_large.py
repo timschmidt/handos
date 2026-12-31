@@ -175,7 +175,7 @@ def conversation(c):
         (label_right if mine else label)(c, W - 8 if mine else 8, y + h + 4, 224, note, "small")
     c.rect(0, 0, W, TOP, Wh)
     ui.title(c, "Sam Bright", back=True)
-    A.answer_below(c, "", 116)
+    A.answer_below(c, "")
     ui.field(c, 6, 255, 192, "", True, 26)
     c.rect(12, 257, 6, 21, Wh)
     end = c.text(13, 255 + (26 - 13) // 2, "Back before dark?", "large")

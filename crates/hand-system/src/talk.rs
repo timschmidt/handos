@@ -19,7 +19,7 @@ pub use numbers::NUMBERS;
 #[cfg(feature = "cellular")]
 pub(crate) use numbers::{Past, plain};
 
-use crate::post::FRIENDS;
+use crate::post::{FRIENDS, LONGEST};
 use core::fmt::Write as _;
 use friends::{Friend, Own};
 use hand_apps::Notice;
@@ -59,7 +59,15 @@ pub(crate) struct Kept {
     /// The place in the table of chats.
     chat: u8,
     author: Str<32>,
+    /// The beginning, if `long` is not 0: the store has the rest.
     text: Str<240>,
+    /// Bytes of a text that is longer than that. Such a message is here only
+    /// once it is stored.
+    long: u16,
+    /// By what the other network knows it; 0 if it does not.
+    mark: u64,
+    /// Nobody has written it: it tells what happened here.
+    aside: bool,
     /// Seconds since 1970, by our clock.
     at: u32,
     /// The same by the sender's clock.
@@ -83,6 +91,9 @@ impl Kept {
         chat: 0,
         author: Str::new(),
         text: Str::new(),
+        long: 0,
+        mark: 0,
+        aside: false,
         at: 0,
         sent: 0,
         fresh: Freshness::New,
@@ -94,7 +105,25 @@ impl Kept {
         stored: 0,
         unsaved: true,
     };
+
+    /// It will be sent, or is being sent, without the owner.
+    fn waits(&self) -> bool {
+        matches!(self.delivery, Some(Delivery::Waiting | Delivery::Sent | Delivery::Going(_)))
+    }
 }
+
+/// The text of [`Kept`], and how long it is if that is only the beginning.
+fn beginning(text: &str) -> (Str<240>, u16) {
+    if text.len() <= 240 {
+        return (text.into(), 0);
+    }
+    let end = text.floor_char_boundary(BEGINNING);
+    let word = text[..end].rfind([' ', '\n']).filter(|i| *i > BEGINNING - 40);
+    (text[..word.unwrap_or(end)].trim_end().into(), text.len().min(u16::MAX.into()) as u16)
+}
+
+/// Of a long message, in bytes: six lines of a bubble.
+const BEGINNING: usize = 200;
 
 /// Never, in milliseconds.
 const NONE: u64 = u64::MAX;
@@ -102,6 +131,7 @@ const NONE: u64 = u64::MAX;
 /// of itself.
 const SOON_MS: u64 = 1_000;
 const LATER_MS: u64 = 60_000;
+const REST_MS: u64 = 5_000;
 /// Messages that still wait after a restart are sent if they are not older
 /// than this, in seconds.
 const TOO_OLD: u32 = 86_400;
@@ -111,12 +141,20 @@ const FAR: u32 = 600;
 /// What was deleted can come back for so long, in ms: longer than its toast
 /// shows.
 const UNDO_MS: u64 = 15_000;
+/// Long messages that a search reads whole at most: each takes a millisecond
+/// or two.
+const MOST_READ: u32 = 48;
 /// So far ahead is a clock that nobody set right, in seconds.
 const AHEAD: u32 = 86_400;
+
+/// Calls its second argument with the whole text of the message with this
+/// number.
+type Whole<'a> = dyn Fn(u32, &mut dyn FnMut(&str)) + 'a;
 
 #[derive(Clone, Copy)]
 struct Room {
     unread: u32,
+    /// What is being written there, unless a [`Desk`] has it.
     draft: Str<240>,
     /// The last message, and when it came compared with others: the inbox
     /// must not lose a person because a channel is busy.
@@ -172,9 +210,20 @@ impl Room {
     };
 }
 
-/// The history, the drafts and the people of the other network, 157 KB. For
+/// Room for a long text to one of the people of the other network. There are
+/// fewer than people: whoever has begun as many long ones writes a short one.
+struct Desk {
+    /// The place in the table of chats.
+    chat: Option<u8>,
+    text: Str<LONGEST>,
+}
+
+const DESKS: usize = 2;
+
+/// The history, the drafts and the people of the other network, 172 KB. For
 /// PSRAM.
 pub struct Letters {
+    desks: [Desk; DESKS],
     lines: [Option<Kept>; LINES],
     rooms: [Room; CHATS],
     friends: [Option<Friend>; FRIENDS],
@@ -193,6 +242,7 @@ impl Letters {
     #[must_use]
     pub const fn new() -> Self {
         Self {
+            desks: [const { Desk { chat: None, text: Str::new() } }; DESKS],
             lines: [const { None }; LINES],
             rooms: [Room::NEW; CHATS],
             friends: [None; FRIENDS],
@@ -222,7 +272,7 @@ fn word_at(text: &str, key: &str) -> Option<usize> {
     })
 }
 
-/// Bytes of a message to the other network: as much as a bubble holds.
+/// Bytes of a text message.
 const LONGEST_TEXT: usize = 240;
 
 const fn is_channel(chat: usize) -> bool {
@@ -246,7 +296,8 @@ pub struct Talk<'m> {
     open: bool,
     /// A bit for each friend of whom the connection does not know the latest.
     unknown: u32,
-    /// The message that is just coming in parts was here before.
+    /// The text message that is just coming in parts was here before.
+    #[cfg(feature = "cellular")]
     repeated: bool,
     /// The radio of the mesh listens since then, in ms of the running time.
     listens: Option<u64>,
@@ -321,6 +372,7 @@ impl<'m> Talk<'m> {
             leaving: None,
             open: false,
             unknown: 0,
+            #[cfg(feature = "cellular")]
             repeated: false,
             listens: None,
             heard_ms: 0,
@@ -343,6 +395,10 @@ impl<'m> Talk<'m> {
             l.text.wipe();
         }
         self.kept.lines.fill(None);
+        for d in &mut self.kept.desks {
+            d.chat = None;
+            d.text.wipe();
+        }
         for r in &mut self.kept.rooms {
             r.draft.wipe();
             *r = Room::NEW;
@@ -637,6 +693,7 @@ impl<'m> Talk<'m> {
             self.leaving = None;
         }
         self.kept.lines.iter_mut().filter(|l| l.is_some_and(|l| usize::from(l.chat) == chat)).for_each(|l| *l = None);
+        self.clear_draft(chat);
         if let Some(r) = self.kept.rooms.get_mut(chat) {
             r.draft.wipe();
             let was = core::mem::replace(r, Room::NEW);
@@ -648,6 +705,50 @@ impl<'m> Talk<'m> {
                     *free = was.stored;
                 }
             }
+        }
+    }
+
+    fn desk(&self, chat: usize) -> Option<usize> {
+        self.kept.desks.iter().position(|d| d.chat.is_some_and(|c| usize::from(c) == chat))
+    }
+
+    /// One that this conversation has, or can have: short texts lie elsewhere as well.
+    fn desk_for(&self, chat: usize) -> Option<usize> {
+        let free = |d: &Desk| d.chat.is_none() || d.text.len() <= 240;
+        self.desk(chat).or_else(|| self.kept.desks.iter().position(free)).filter(|_| (POST..TEXTS).contains(&chat))
+    }
+
+    /// Gives it one, with what is written there.
+    fn take_desk(&mut self, chat: usize) -> Option<usize> {
+        let i = self.desk_for(chat)?;
+        let Letters { desks, rooms, .. } = &mut *self.kept;
+        let d = &mut desks[i];
+        if d.chat != Some(chat as u8) {
+            if let Some(old) = d.chat.and_then(|c| rooms.get_mut(usize::from(c))) {
+                old.draft = d.text.as_str().into();
+            }
+            d.text.wipe();
+            d.text.push_str(&rooms.get(chat)?.draft);
+            d.chat = Some(chat as u8);
+        }
+        Some(i)
+    }
+
+    /// What is being written there.
+    fn written(&self, chat: usize) -> &str {
+        match self.desk(chat) {
+            Some(i) => &self.kept.desks[i].text,
+            None => self.kept.rooms.get(chat).map_or("", |r| &r.draft),
+        }
+    }
+
+    fn clear_draft(&mut self, chat: usize) {
+        if let Some(i) = self.desk(chat) {
+            self.kept.desks[i].chat = None;
+            self.kept.desks[i].text.wipe();
+        }
+        if let Some(r) = self.kept.rooms.get_mut(chat) {
+            r.draft.wipe();
         }
     }
 
@@ -707,7 +808,9 @@ impl<'m> Talk<'m> {
             }
             Freshness::New => None,
         };
-        Line { author, text, at, sent, hops: k.hops, dbm: k.dbm, unproven: k.unproven, delivery: k.delivery }
+        let (hops, dbm, unproven, delivery, aside) = (k.hops, k.dbm, k.unproven, k.delivery, k.aside);
+        let whole = (k.long != 0).then_some((k.long, k.stored));
+        Line { author, text, whole, aside, at, sent, hops, dbm, unproven, delivery }
     }
 
     /// The messages of a conversation, the last one first.
@@ -719,27 +822,41 @@ impl<'m> Talk<'m> {
 
     /// The conversations, the latest first, whose name or messages have a word
     /// that begins with `what`. Each comes once, with its newest message that
-    /// has it.
-    pub(crate) fn find(&self, what: &str, hit: &mut dyn FnMut(Hit)) {
+    /// has it. Only the newest long ones are read whole.
+    pub(crate) fn find(&self, what: &str, whole: &Whole<'_>, hit: &mut dyn FnMut(Hit)) {
         let mut key = Str::<48>::new();
         what.trim().chars().for_each(|c| fold(c, |c| key.push_str(c.encode_utf8(&mut [0; 4]))));
         if key.is_empty() {
             return;
         }
+        // What was found must be seen in a short line.
+        let part = |text: &str| -> Option<Str<64>> {
+            let at = word_at(text, &key)?;
+            let (dots, from) = if at > 20 { ("…", at) } else { ("", 0) };
+            Some(text!("{dots}{}", text.get(from..).unwrap_or("")))
+        };
+        let mut reads = MOST_READ;
+        let mut in_message = |k: &Kept| {
+            let mut found = part(&k.text);
+            if found.is_none() && k.long != 0 && reads > 0 {
+                reads -= 1;
+                whole(k.stored, &mut |text| found = part(text));
+            }
+            found
+        };
         let (order, n) = self.inbox();
         for c in order.iter().take(n).map(|c| usize::from(*c)) {
-            let found = self.lines(c).find_map(|k| Some((k, word_at(&k.text, &key)?)));
+            let found = self.lines(c).find_map(|k| Some((k, in_message(k)?)));
             let name = self.name(c);
             if found.is_none() && word_at(&name, &key).is_none() {
                 continue;
             }
-            let Some((k, at)) = found.or_else(|| Some((self.lines(c).next()?, 0))) else { continue };
-            // What was found must be seen in a short line.
-            let (dots, from) = if at > 20 { ("…", at) } else { ("", 0) };
-            let text = k.text.get(from..).unwrap_or("");
+            let Some((k, text)) = found.or_else(|| self.lines(c).next().map(|k| (k, k.text.as_str().into()))) else {
+                continue;
+            };
             let detail = match k.author.is_empty() {
-                true => text!("{dots}{text}"),
-                false => text!("{}: {dots}{text}", k.author),
+                true => text.as_str().into(),
+                false => text!("{}: {text}", k.author),
             };
             hit(Hit { kind: Kind::Message, id: self.id_of(c), title: name.as_str().into(), detail });
         }
@@ -916,7 +1033,7 @@ impl<'m> Talk<'m> {
         for (c, r) in self.kept.rooms.iter().enumerate() {
             // What was begun must be found again, and channels are places to
             // go even while nobody speaks.
-            let any = !self.is_hidden(c) && (r.last.is_some() || !r.draft.is_empty());
+            let any = !self.is_hidden(c) && (r.last.is_some() || !self.written(c).is_empty());
             if any || is_channel(c) && self.place(c).is_some() {
                 (order[n], n) = (c as u8, n + 1);
             }
@@ -1092,17 +1209,20 @@ impl Messages for Talk<'_> {
     fn draft(&mut self, chat: u32) -> Option<&mut dyn TextBuf> {
         let chat = self.seat(chat)?;
         self.place(chat)?;
-        // It may be changed now.
-        self.touch(chat, SOON_MS);
+        // It may be changed now. All of it is written each time.
+        self.touch(chat, if self.written(chat).len() > 240 { REST_MS } else { SOON_MS });
         // Whoever somebody is writing to does not make room for others.
         let id = ContactId(chat as u16);
         if chat >= POST {
-            if !self.kept.rooms[chat].draft.is_empty() {
+            if !self.written(chat).is_empty() {
                 self.keep_friend(chat);
                 self.keep_number(chat);
             }
         } else if !self.kept.rooms[chat].draft.is_empty() && self.node.contact(id).is_some_and(|c| !c.lasting) {
             self.node.set_lasting(id, true);
+        }
+        if let Some(i) = self.take_desk(chat) {
+            return Some(&mut self.kept.desks[i].text);
         }
         self.kept.rooms.get_mut(chat).map(|r| &mut r.draft as &mut dyn TextBuf)
     }
@@ -1114,21 +1234,42 @@ impl Messages for Talk<'_> {
         match chat as usize & 0xff {
             0..PEERS => MAX_TEXT,
             PEERS..POST => self.node.channel_text_limit(),
+            chat if (POST..TEXTS).contains(&chat) && self.desk_for(chat).is_some() => LONGEST,
             _ => LONGEST_TEXT,
         }
     }
     fn send(&mut self, chat: u32) {
         let limit = self.limit(chat);
         let Some(chat) = self.seat(chat) else { return };
-        let r = &mut self.kept.rooms[chat];
-        // Too long a text stays to be shortened.
-        if (1..=limit).contains(&r.draft.trim().len()) {
-            let text = r.draft;
+        // Too long a text stays to be shortened. One that has more than a
+        // bubble goes to the store first: see `Mail::send`.
+        let text = self.written(chat).trim();
+        if (1..=limit.min(240)).contains(&text.len()) {
+            let text: Str<240> = text.into();
             // What cannot be sent stays.
-            if self.say(chat, text.trim()) {
-                self.kept.rooms[chat].draft = Str::new();
+            if self.say(chat, &text) {
+                self.clear_draft(chat);
             }
         }
+    }
+    /// The store has it, not we: see [`Mail`].
+    fn letter(&mut self, _: u32) -> Option<&mut dyn TextBuf> {
+        None
+    }
+    fn letter_chat(&self, stored: u32) -> Option<u32> {
+        let c = self.kept.rooms.iter().position(|r| r.stored == stored && stored != 0)?;
+        (!self.is_hidden(c)).then(|| self.id_of(c))
+    }
+    fn has_unsent(&self, chat: u32) -> bool {
+        self.seat(chat).is_some_and(|c| self.unsent(c).is_some())
+    }
+    fn send_again(&mut self, chat: u32) -> bool {
+        let Some(i) = self.seat(chat).and_then(|c| self.unsent(c)).filter(|_| self.now.unix != 0) else { return false };
+        // It is still the same message for its receiver, whom it may have
+        // reached. Only the day in which it is tried begins anew.
+        let now = self.now.unix;
+        self.change(i, |k| (k.at, k.delivery) = (now, Some(Delivery::Waiting)));
+        true
     }
     fn send_position(&mut self, chat: u32) {
         if let (Some(p), Some(chat)) = (self.here, self.seat(chat)) {

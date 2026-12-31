@@ -5,6 +5,9 @@
 //! [`Mail::work`] writes one of these at a time, so that a packet never waits
 //! for the flash. A power cut loses what came in the last moment.
 //!
+//! Messages of the other network, and all long ones, are stored at once: what
+//! their senders hear has to be true.
+//!
 //! **Before the first unlocking** after a start nothing here can be read, not
 //! even who we are: the mesh is closed until then. Afterwards the key stays
 //! while the device is locked, and messages go on arriving.
@@ -14,16 +17,23 @@
 
 use super::friends::{Friend, Own};
 use super::numbers::{CELLULAR, Calls, RECORD, is_text};
-use super::{CHATS, Delivery, Kept, LINES, NONE, PEERS, POST, Room, Str, Talk};
+use super::{CHATS, Delivery, Kept, LINES, NONE, PEERS, POST, Room, Str, Talk, beginning};
+use crate::post::{self, LARGEST, Letter};
 use crate::{blank, finish};
 use core::cell::RefCell;
+use core::ops::Range;
+use embassy_sync::blocking_mutex::raw::RawMutex;
 use embedded_storage_async::nor_flash::{NorFlash, NorFlashError as _};
+use hand_apps::Notice;
+use hand_apps::services::Messages as _;
+use hand_apps::strings::Strings;
 use hand_meshcore::model::{Freshness, Kind as Node, Name};
 use hand_meshcore::{CONTACT_RECORD, Channel, ChannelId, Contact, ContactId, Identity};
 use hand_pim::messages::{Author, Chat, Delivery as Stored, Form, Keep, Line, Message, Messages};
 use hand_pim::query::{Filter, List, Order, Sorted, Step};
 use hand_pim::record::Kind;
 use hand_pim::store::{Arena, Env, Error, Store};
+use hand_ui::TextBuf;
 use zeroize::Zeroizing;
 
 /// Bytes of flash for the store.
@@ -40,9 +50,16 @@ const MOST_OF_A_STRANGER: u32 = 100;
 const SHARE: u32 = MOST as u32 / 8;
 /// So many are read into memory at the start.
 const FIRST: usize = 128;
-/// The longest record of a conversation or a message on this network is less
-/// than half of it.
-const PAGE: usize = 2048;
+/// Bytes of flash for one conversation, for one stranger, and for all of them:
+/// a long message takes five kilobytes, and strangers may write many.
+const BYTES_OF_ONE: usize = SIZE / 2;
+const BYTES_OF_A_STRANGER: usize = SIZE / 64;
+const BYTES_OF_STRANGERS: usize = SIZE / 16;
+/// Messages of a conversation that are looked at in the store when an old one
+/// comes, to see whether it was here.
+const LOOK_BACK: usize = 64;
+/// The longest record of a conversation or a message is less than half of it.
+const PAGE: usize = 2 * (LARGEST + 200);
 /// The number of MeshCore in the store.
 const MESHCORE: u8 = 1;
 const RETICULUM: u8 = 2;
@@ -52,19 +69,43 @@ const RETRY_MS: u64 = 10_000;
 /// Tidying waits until nothing was written for so long.
 const TIDY_MS: u64 = 3_000;
 
-/// The memory of the store, 144 KB. For PSRAM.
+/// The memory of the store, 155 KB. For PSRAM.
 pub struct Bag {
     arena: Arena<7_000, 9_400, 256, 0>,
     /// The conversation that was scrolled last.
     ids: [u32; MOST],
     page: [u8; PAGE],
+    letter: Shown,
+}
+
+/// A long text: the one that somebody reads, or one that has just come.
+struct Shown {
+    /// The store's number; 0 for one that is not to be shown.
+    number: u32,
+    len: usize,
+    text: [u8; LARGEST],
+}
+
+/// Nobody changes what was written.
+impl TextBuf for Shown {
+    fn text(&self) -> &str {
+        self.text.get(..self.len).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("")
+    }
+    fn splice(&mut self, _: Range<usize>, _: &str) -> bool {
+        false
+    }
 }
 
 impl Bag {
     #[allow(clippy::new_without_default, reason = "too large to build on a stack")]
     #[must_use]
     pub const fn new() -> Self {
-        Self { arena: Arena::new(), ids: [0; MOST], page: [0; PAGE] }
+        Self {
+            arena: Arena::new(),
+            ids: [0; MOST],
+            page: [0; PAGE],
+            letter: Shown { number: 0, len: 0, text: [0; LARGEST] },
+        }
     }
 }
 
@@ -89,6 +130,7 @@ struct Inner<'m, F> {
     /// The conversation in `ids`, the store's state then, and how many.
     listed: Option<(u32, u32, usize)>,
     page: &'m mut [u8; PAGE],
+    letter: &'m mut Shown,
 }
 
 /// The message store, and what of it is in memory. See above for when it opens.
@@ -108,7 +150,7 @@ impl<'m, F: NorFlash> Mail<'m, F> {
     /// # Errors
     /// Those of the store. The flash is not touched then.
     pub fn mount(mut flash: F, bag: &'m mut Bag, random: fn(&mut [u8])) -> Result<Self, Error> {
-        let Bag { arena, ids, page } = bag;
+        let Bag { arena, ids, page, letter } = bag;
         let memory = arena.memory();
         if blank(&mut flash, page).map_err(|e| Error::Flash(e.kind()))? {
             finish(Store::<F>::format(&mut flash, memory.work))?;
@@ -118,11 +160,14 @@ impl<'m, F: NorFlash> Mail<'m, F> {
             in_one_chat: MOST_OF_ONE,
             of_a_stranger: MOST_OF_A_STRANGER,
             share: SHARE,
+            bytes_in_one_chat: BYTES_OF_ONE,
+            bytes_of_a_stranger: BYTES_OF_A_STRANGER,
+            bytes_of_strangers: BYTES_OF_STRANGERS,
             ..Keep::default()
         };
         let (all, _) = finish(Messages::mount(flash, memory, keep))?;
         let writer = Writer { unix: 0, random };
-        let inner = RefCell::new(Inner { all, writer, ids, listed: None, page });
+        let inner = RefCell::new(Inner { all, writer, ids, listed: None, page, letter });
         Ok(Self { inner, problem: false, retry: 0, tidy: Some(0) })
     }
 
@@ -212,6 +257,101 @@ impl<'m, F: NorFlash> Mail<'m, F> {
         core::mem::take(&mut self.problem)
     }
 
+    /// Passes on messages between the store and the connection, after
+    /// [`Talk::exchange`]. One that came is stored at once, and only then its
+    /// sender hears that it is here. The screens should hear of the notice.
+    pub fn exchange<M: RawMutex>(
+        &mut self,
+        talk: &mut Talk<'_>,
+        line: &post::Line<M>,
+        words: &Strings,
+    ) -> Option<Notice> {
+        let mut news = None;
+        let mut tell = |n: Notice| {
+            if matches!(n, Notice::Message { .. }) || news.is_none() {
+                news = Some(n);
+            }
+        };
+        let open = self.is_open();
+        let s = self.inner.get_mut();
+        s.writer.unix = talk.now.unix;
+        loop {
+            s.letter.number = 0;
+            let Some((letter, text)) = line.letter(&mut s.letter.text) else { break };
+            s.letter.len = text.len();
+            let done = if open { s.take_in(talk, &letter) } else { Err(Error::Locked) };
+            line.took(letter.ticket, matches!(done, Ok((true, _))));
+            match done {
+                Ok((_, n)) => n.into_iter().for_each(&mut tell),
+                // Its sender tries again.
+                Err(_) => self.problem = true,
+            }
+            self.tidy = Some(talk.now.ms + TIDY_MS);
+        }
+        while let Some(t) = line.too_large() {
+            talk.too_large(&t, words).into_iter().for_each(&mut tell);
+        }
+        if let Some(n) = line.wanted().filter(|_| open) {
+            match finish(s.all.message(n, s.page)) {
+                Ok(m) => line.give(n, m.text),
+                // The connection hears of it with the next exchange.
+                Err(_) => {
+                    if let Some(i) = talk.oldest(|k| k.stored == n && k.waits()) {
+                        talk.change(i, |k| k.delivery = Some(Delivery::Failed));
+                        tell(Notice::Changed);
+                    }
+                }
+            }
+        }
+        news
+    }
+
+    /// Sends what the owner has written in a conversation: a long text is
+    /// stored first. What cannot be stored stays where it was written.
+    pub(crate) fn send(&mut self, talk: &mut Talk<'_>, chat: u32) {
+        let limit = talk.limit(chat);
+        let Some(c) = talk.seat(chat) else { return };
+        let len = talk.written(c).trim().len();
+        if len <= 240 {
+            return talk.send(chat);
+        }
+        if len > limit || !self.is_open() {
+            return;
+        }
+        let s = self.inner.get_mut();
+        s.writer.unix = talk.now.unix;
+        match s.send(talk, c) {
+            Ok(()) => self.tidy = Some(talk.now.ms + TIDY_MS),
+            Err(_) => self.problem = true,
+        }
+    }
+
+    /// The whole text of a message, for whoever reads it.
+    pub(crate) fn letter(&mut self, number: u32) -> Option<&mut dyn TextBuf> {
+        let s = self.inner.get_mut();
+        if s.letter.number != number || number == 0 {
+            s.letter.number = 0;
+            let m = finish(s.all.message(number, s.page)).ok()?;
+            s.letter.len = m.text.len().min(LARGEST);
+            s.letter.text[..s.letter.len].copy_from_slice(&m.text.as_bytes()[..s.letter.len]);
+            s.letter.number = number;
+        }
+        Some(&mut *s.letter)
+    }
+
+    /// The store's number for the conversation of a message.
+    pub(crate) fn chat_of(&self, number: u32) -> Option<u32> {
+        self.inner.borrow().all.chat_of(number)
+    }
+
+    /// Calls `f` with the whole text of a message.
+    pub(crate) fn with_text(&self, number: u32, f: &mut dyn FnMut(&str)) {
+        let s = &mut *self.inner.borrow_mut();
+        if let Ok(m) = finish(s.all.message(number, s.page)) {
+            f(m.text);
+        }
+    }
+
     /// Message `back` before the last stored one of a conversation, by the
     /// store's number for it.
     pub(crate) fn older(&self, chat: u32, back: usize) -> Option<Kept> {
@@ -244,6 +384,72 @@ impl<F: NorFlash> Inner<'_, F> {
     fn read(&mut self, id: u32) -> Option<(u32, Kept)> {
         let m = finish(self.all.message(id, self.page)).ok()?;
         Some((m.chat, kept(id, &m)))
+    }
+
+    /// Stores the message in `letter` and shows it. True if its sender may hear
+    /// that it is here, also if it was before; false if there is no place for
+    /// one more person.
+    #[inline(never)]
+    fn take_in(&mut self, talk: &mut Talk<'_>, l: &Letter) -> Result<(bool, Option<Notice>), Error> {
+        let Ok(chat) = talk.seat_letter(l, self.letter.text()) else { return Ok((true, None)) };
+        let Some(c) = chat else { return Ok((false, None)) };
+        self.settle(talk, c)?;
+        let stored = talk.kept.rooms[c].stored;
+        if let Some(here) = talk.may_be_older(c, l)
+            && self.was_here(stored, here, l)
+        {
+            return Ok((true, None));
+        }
+        let mut k = talk.line_of_letter(c, l, self.letter.text());
+        k.stored = self.post(stored, &k, true)?;
+        k.unsaved = false;
+        Ok((true, Some(talk.friend_writes(k))))
+    }
+
+    /// Whether a message is among the last ones of a conversation, before the
+    /// `here` that are in memory.
+    fn was_here(&mut self, stored: u32, here: usize, l: &Letter) -> bool {
+        let n = self.thread(stored).len();
+        (here..n.min(here + LOOK_BACK)).any(|back| {
+            let Some(id) = self.thread(stored).iter().rev().nth(back).copied() else { return false };
+            let m = finish(self.all.message(id, self.page));
+            m.is_ok_and(|m| m.delivery.is_none() && m.data.get(1..) == Some(&l.id))
+        })
+    }
+
+    /// The conversation has a place in the store, and whatever was deleted
+    /// before is out of the way.
+    #[inline(never)]
+    fn settle(&mut self, talk: &mut Talk<'_>, c: usize) -> Result<(), Error> {
+        while self.clear_up(talk)? {}
+        if talk.kept.rooms[c].stored == 0 {
+            // Again when it is due: up to where it is read is only known once
+            // its messages are there.
+            let due = talk.kept.rooms[c].due;
+            self.write_chat(talk, c)?;
+            talk.kept.rooms[c].due = due;
+        }
+        if talk.kept.rooms[c].stored == 0 { Err(Error::NotFound) } else { Ok(()) }
+    }
+
+    #[inline(never)]
+    fn send(&mut self, talk: &mut Talk<'_>, c: usize) -> Result<(), Error> {
+        if talk.is_hidden(c) {
+            talk.let_go();
+        }
+        // Without a clock it stays, and the screen says why.
+        let Some(mut k) = talk.to_friend(c, talk.written(c).trim()) else { return Ok(()) };
+        self.settle(talk, c)?;
+        let text = talk.written(c).trim().as_bytes();
+        (self.letter.number, self.letter.len) = (0, text.len());
+        self.letter.text.get_mut(..text.len()).ok_or(Error::TooLong)?.copy_from_slice(text);
+        k.stored = self.post(talk.kept.rooms[c].stored, &k, true)?;
+        k.unsaved = false;
+        let r = &mut talk.kept.rooms[c];
+        r.last_stored = r.last_stored.max(k.stored);
+        talk.clear_draft(c);
+        talk.said_to_friend(k);
+        Ok(())
     }
 
     fn fill(&mut self, talk: &mut Talk<'_>) -> Result<(), Error> {
@@ -355,6 +561,7 @@ impl<F: NorFlash> Inner<'_, F> {
                 {
                     *free = r.stored;
                 }
+                let long = c.draft.len() > 240;
                 *r = Room {
                     unread: l.unread,
                     draft: c.draft.into(),
@@ -369,6 +576,10 @@ impl<F: NorFlash> Inner<'_, F> {
                     taken: true,
                     ..Room::NEW
                 };
+                if long && let Some(i) = place.and_then(|p| talk.take_desk(p)) {
+                    talk.kept.desks[i].text = Str::new();
+                    talk.kept.desks[i].text.push_str(c.draft);
+                }
             }
         }
     }
@@ -425,12 +636,8 @@ impl<F: NorFlash> Inner<'_, F> {
         unless_gone(finish(self.all.start_delete(chat, &mut self.writer)))
     }
 
-    /// True if something was written. What needs much stack is in functions of
-    /// its own, so that it does not lie below `write_chat`.
-    fn write_one(&mut self, talk: &mut Talk<'_>, ms: u64) -> Result<bool, Error> {
-        while let Some(ContactId(id)) = talk.node.take_changed() {
-            talk.touch(id.into(), super::LATER_MS);
-        }
+    /// Deletes one conversation that is to go. True if there was one.
+    fn clear_up(&mut self, talk: &mut Talk<'_>) -> Result<bool, Error> {
         // In this order: whoever has a new place in the table is a new
         // conversation, and a message belongs to one that is stored.
         if talk.gone.iter().any(|g| *g != 0) {
@@ -442,6 +649,18 @@ impl<F: NorFlash> Inner<'_, F> {
         if let Some(g) = talk.gone.iter_mut().find(|g| **g != 0) {
             self.delete(*g)?;
             *g = 0;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// True if something was written. What needs much stack is in functions of
+    /// its own, so that it does not lie below `write_chat`.
+    fn write_one(&mut self, talk: &mut Talk<'_>, ms: u64) -> Result<bool, Error> {
+        while let Some(ContactId(id)) = talk.node.take_changed() {
+            talk.touch(id.into(), super::LATER_MS);
+        }
+        if self.clear_up(talk)? {
             return Ok(true);
         }
         if talk.kept.own.unsaved {
@@ -457,15 +676,11 @@ impl<F: NorFlash> Inner<'_, F> {
         let line = line.into_iter().find(|i| talk.kept.lines[*i].as_ref().is_some_and(|k| k.unsaved));
         if let Some(i) = line {
             let Some(c) = talk.kept.lines[i].as_ref().map(|k| usize::from(k.chat)) else { return Ok(false) };
-            if talk.kept.rooms[c].stored == 0 {
-                // Again when it is due: up to where it is read is only known
-                // once its messages are there.
-                let due = talk.kept.rooms[c].due;
-                self.write_chat(talk, c)?;
-                talk.kept.rooms[c].due = due;
-            }
+            // One that has no partner any more has no place there.
+            let placed = self.settle(talk, c);
             let chat = talk.kept.rooms[c].stored;
-            if chat != 0 {
+            if !matches!(placed, Err(Error::NotFound)) {
+                placed?;
                 let Some(k) = &mut talk.kept.lines[i] else { return Ok(false) };
                 k.stored = self.write_line(chat, k)?;
                 let id = k.stored;
@@ -485,31 +700,34 @@ impl<F: NorFlash> Inner<'_, F> {
     /// Gives the number of the message.
     #[inline(never)]
     fn write_line(&mut self, chat: u32, k: &Kept) -> Result<u32, Error> {
-        let delivery = k.delivery.as_ref().map(|d| match d {
-            Delivery::Waiting => Stored::Waiting,
-            Delivery::Sent => Stored::Sent,
-            Delivery::Relayed(who) => Stored::Relayed(who),
-            Delivery::Delivered => Stored::Delivered,
-            Delivery::Failed => Stored::Failed,
-            // Nobody can say it any better after a restart.
-            Delivery::Sending | Delivery::Perhaps => Stored::Trying,
-        });
-        if let (Some(d), true) = (delivery, k.stored != 0) {
-            unless_gone(finish(self.all.set_delivery(k.stored, d, self.page, &mut self.writer)))?;
-            return Ok(k.stored);
+        if k.stored == 0 {
+            return self.post(chat, k, false);
         }
+        let done = match k.delivery.as_ref().map(delivery) {
+            None => Ok(()),
+            // With the time: it may have been sent again.
+            Some(Stored::Waiting) => finish(self.all.send_again(k.stored, k.at, self.page, &mut self.writer)),
+            Some(d) => finish(self.all.set_delivery(k.stored, d, self.page, &mut self.writer)),
+        };
+        unless_gone(done).map(|()| k.stored)
+    }
+
+    /// Stores a new one. The text is in `letter` if it is `there`.
+    fn post(&mut self, chat: u32, k: &Kept, there: bool) -> Result<u32, Error> {
+        let delivery = k.delivery.as_ref().map(delivery);
         let author = match &k.author {
             _ if delivery.is_some() => Author::Me,
             a if a.is_empty() => Author::Partner,
             a => Author::Claimed(a),
         };
+        let mut room = [0; 9];
         let m = Message {
             chat,
             author,
-            text: &k.text,
+            text: if there { self.letter.text() } else { &k.text },
             at: k.at,
             sent_at: k.sent,
-            data: mark(k),
+            data: mark(k, &mut room),
             hops: k.hops,
             rssi_dbm: k.dbm,
             delivery,
@@ -527,7 +745,9 @@ impl<F: NorFlash> Inner<'_, F> {
         };
         let number = talk.number(c).map(|n| n.number);
         let friend = talk.friend(c).copied();
-        let r = &mut talk.kept.rooms[c];
+        let desk = talk.desk(c);
+        let super::Letters { rooms, desks, .. } = &mut *talk.kept;
+        let r = &mut rooms[c];
         r.due = NONE;
         if r.unread == 0 {
             r.read = r.last_stored;
@@ -538,7 +758,7 @@ impl<F: NorFlash> Inner<'_, F> {
             read: r.read,
             notify: r.notify,
             share_position: r.share_position,
-            draft: &r.draft,
+            draft: desk.map_or(&r.draft, |i| &desks[i].text),
             ..Chat::default()
         };
         let (record, key, name);
@@ -596,17 +816,44 @@ impl<F: NorFlash> Inner<'_, F> {
 
 /// What the node thought of the sender's time, as it is stored: later nobody
 /// can tell.
-const OLD: &[u8] = &[1];
-const AHEAD: &[u8] = &[2];
+const OLD: u8 = 1;
+const AHEAD: u8 = 2;
 /// Nobody could check who has written it, which matters more than the time.
-const UNPROVEN: &[u8] = &[3];
+const UNPROVEN: u8 = 3;
+/// Nobody has written it at all: it is a word of this device.
+const ASIDE: u8 = 4;
 
-fn mark(k: &Kept) -> &'static [u8] {
-    match k.fresh {
+/// One of these, and then the message's mark if it has one. Without both there
+/// is nothing.
+fn mark<'b>(k: &Kept, out: &'b mut [u8; 9]) -> &'b [u8] {
+    out[0] = match k.fresh {
+        _ if k.aside => ASIDE,
         _ if k.unproven => UNPROVEN,
-        Freshness::New => &[],
+        Freshness::New => 0,
         Freshness::Old => OLD,
         Freshness::Ahead => AHEAD,
+    };
+    out[1..].copy_from_slice(&k.mark.to_le_bytes());
+    let len = match (k.mark, out[0]) {
+        (0, 0) => 0,
+        (0, _) => 1,
+        _ => 9,
+    };
+    &out[..len]
+}
+
+fn delivery(d: &Delivery) -> Stored<'_> {
+    match d {
+        Delivery::Waiting | Delivery::Going(_) => Stored::Waiting,
+        Delivery::Sent => Stored::Sent,
+        Delivery::Relayed(who) => Stored::Relayed(who),
+        Delivery::Delivered => Stored::Delivered,
+        Delivery::Failed => Stored::Failed,
+        Delivery::Refused => Stored::Refused,
+        Delivery::Demanding => Stored::Demanding,
+        Delivery::Unanswered => Stored::Unanswered,
+        // Nobody can say it any better after a restart.
+        Delivery::Sending | Delivery::Perhaps => Stored::Trying,
     }
 }
 
@@ -631,20 +878,25 @@ fn kept(id: u32, m: &Message<'_>) -> Kept {
             &hex
         }
     };
+    let what = m.data.first().copied().unwrap_or(0);
+    let (text, long) = beginning(m.text);
     Kept {
         chat: 0,
         author: author.into(),
-        text: m.text.into(),
+        text,
+        long,
+        mark: m.data.get(1..).and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes),
+        aside: what == ASIDE,
         at: m.at,
         sent: m.sent_at,
-        fresh: match m.data {
+        fresh: match what {
             OLD => Freshness::Old,
             AHEAD => Freshness::Ahead,
             _ => Freshness::New,
         },
         hops: m.hops,
         dbm: m.rssi_dbm,
-        unproven: m.data == UNPROVEN,
+        unproven: what == UNPROVEN,
         delivery: m.delivery.map(|d| match d {
             Stored::Waiting => Delivery::Waiting,
             Stored::Sent => Delivery::Sent,
@@ -652,6 +904,9 @@ fn kept(id: u32, m: &Message<'_>) -> Kept {
             Stored::Delivered => Delivery::Delivered,
             Stored::Failed => Delivery::Failed,
             Stored::Trying => Delivery::Perhaps,
+            Stored::Refused => Delivery::Refused,
+            Stored::Demanding => Delivery::Demanding,
+            Stored::Unanswered => Delivery::Unanswered,
         }),
         id: None,
         stored: id,

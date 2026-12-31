@@ -1,6 +1,6 @@
 //! What lies between the screens and the connection: see [`super`].
 
-use super::{Dice, LONGEST};
+use super::{Dice, LARGEST, LONGEST};
 use core::cell::RefCell;
 use embassy_sync::blocking_mutex::{Mutex, raw::RawMutex};
 use embassy_sync::signal::Signal;
@@ -15,14 +15,16 @@ use zeroize::Zeroize;
 pub const FRIENDS: usize = 24;
 /// Messages that are under way at the same time. The others wait in the store.
 pub const OUT: usize = 6;
-/// Of a message from outside: as much as a bubble holds.
-const PIECE: usize = 240;
-/// One that is cut begins anew after a space, if there is one in the last of
-/// so many bytes.
-const CUT: usize = 60;
-/// The longest message always has room if nothing else waits.
-const PIECES: usize = 13;
-const _: () = assert!((LONGEST + 1).div_ceil(PIECE - CUT) < PIECES);
+/// A text of up to so many bytes goes in one packet and is handed over at
+/// once. Of a longer one only its number and size lie here: the text is fetched
+/// from the store when it is its turn, one at a time.
+pub const SHORT: usize = 240;
+/// Messages from outside that wait to be stored, and the bytes of all of them:
+/// the longest one always has room if little else waits.
+pub(super) const LETTERS: usize = 8;
+const TRAY: usize = LARGEST + 1024;
+/// So many bytes are copied while the other side has to wait.
+const CHUNK: usize = 512;
 /// Strangers that were heard and are not yet in the list.
 const HEARD: usize = 6;
 
@@ -74,12 +76,26 @@ pub enum Told {
 pub enum Became {
     /// Not sent yet.
     Waiting,
+    /// So many hundredths of a long one have left.
+    Going(u8),
     /// It has left at least once, and nobody has confirmed it.
     Sent,
     /// Its receiver has signed that it is there.
     Delivered,
     /// Nobody will try again.
     Failed,
+    /// The same, as its receiver does not take it: too long, or not wanted.
+    Refused,
+    /// The same, as its receiver asks for more work than we do.
+    Demanding,
+}
+
+impl Became {
+    /// Nothing more comes of it.
+    #[must_use]
+    pub fn is_final(self) -> bool {
+        matches!(self, Self::Delivered | Self::Failed | Self::Refused | Self::Demanding)
+    }
 }
 
 /// A message on its way out. Address, time and text make its id: the same
@@ -89,10 +105,45 @@ pub(super) struct Out {
     pub number: u32,
     pub to: Address,
     pub time: u32,
-    pub text: Str<240>,
+    pub until: u32,
+    /// All of it if it is short, else nothing.
+    pub text: Str<SHORT>,
+    /// Bytes of the whole text.
+    pub len: usize,
     pub became: Became,
     /// The screens do not know yet.
     news: bool,
+}
+
+impl Out {
+    pub fn is_long(&self) -> bool {
+        self.len > SHORT
+    }
+}
+
+/// What [`Line::send`] is to bring to somebody.
+#[derive(Clone, Copy)]
+pub struct Errand<'a> {
+    /// By which one hears what becomes of it. Not 0.
+    pub number: u32,
+    pub to: Address,
+    /// In the message, and so a part of its id: the same each time.
+    pub time: u32,
+    /// When it is given up. Both in seconds since 1970.
+    pub until: u32,
+    /// The text, and how long it is. If that is more than [`SHORT`], only the
+    /// length counts: see [`Line::wanted`].
+    pub text: &'a str,
+    pub len: usize,
+}
+
+/// The text of the one long message whose turn it is.
+struct Page {
+    /// Whose text this is, and whose is wanted; 0 for none.
+    number: u32,
+    wanted: u32,
+    len: usize,
+    text: [u8; LONGEST],
 }
 
 /// Somebody who has a place in the list.
@@ -115,9 +166,11 @@ pub struct Heard {
     pub hops: u8,
 }
 
-/// A message, or a part of a longer one.
-#[derive(Clone, Copy)]
-pub struct Piece {
+/// A message, without its text.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Letter {
+    /// For [`Line::took`].
+    pub ticket: u32,
     pub from: Address,
     pub public: Option<Public>,
     /// By the sender's clock.
@@ -126,9 +179,54 @@ pub struct Piece {
     /// Its signature was checked with the sender's key. Without, anybody can
     /// have written it.
     pub proven: bool,
-    /// Which part of the message, from 0.
-    pub part: u8,
-    pub text: Str<PIECE>,
+    /// The beginning of the message's id: the same message has the same one
+    /// however often it comes.
+    pub id: [u8; 8],
+}
+
+/// Something that one of the owner's people wanted to send and that is larger
+/// than a message may be here.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TooLarge {
+    pub from: Address,
+    pub bytes: u32,
+}
+
+/// Letters that wait to be stored: their texts one after the other in a ring.
+struct Tray {
+    heads: Queue<(Letter, usize), LETTERS>,
+    text: [u8; TRAY],
+    at: usize,
+    used: usize,
+    /// Another number when it was emptied: what was half in is gone.
+    turn: u32,
+}
+
+impl Tray {
+    const NEW: Self = Self { heads: Queue::NEW, text: [0; TRAY], at: 0, used: 0, turn: 0 };
+
+    /// Writes `b` behind what is there, `skip` bytes further.
+    fn put(&mut self, skip: usize, b: &[u8]) {
+        let from = (self.at + self.used + skip) % TRAY;
+        let n = b.len().min(TRAY - from);
+        self.text[from..from + n].copy_from_slice(&b[..n]);
+        self.text[..b.len() - n].copy_from_slice(&b[n..]);
+    }
+
+    /// Copies out the bytes from `skip` on of what came first.
+    fn copy(&self, skip: usize, out: &mut [u8]) {
+        let from = (self.at + skip) % TRAY;
+        let n = out.len().min(TRAY - from);
+        let (a, b) = out.split_at_mut(n);
+        a.copy_from_slice(&self.text[from..from + n]);
+        b.copy_from_slice(&self.text[..b.len()]);
+    }
+
+    fn clear(&mut self) {
+        self.heads.clear();
+        self.text.fill(0);
+        (self.at, self.used, self.turn) = (0, 0, self.turn.wrapping_add(1));
+    }
 }
 
 /// A queue of fixed size.
@@ -181,7 +279,11 @@ pub(super) struct State {
     told: Told,
     made: Option<[u8; STAMP]>,
     heard: Queue<Heard, HEARD>,
-    pieces: Queue<Piece, PIECES>,
+    tray: Tray,
+    page: Page,
+    /// Tickets of letters, and whether they are stored.
+    took: Queue<(u32, bool), LETTERS>,
+    large: Queue<TooLarge, 4>,
 }
 
 impl State {
@@ -195,7 +297,7 @@ impl State {
     }
 }
 
-/// What passes between the screens and the connection, 9 KB. For PSRAM.
+/// What passes between the screens and the connection, 16 KB. For PSRAM.
 pub struct Line<M: RawMutex> {
     state: Mutex<M, RefCell<State>>,
     pub(super) poke: Signal<M, ()>,
@@ -224,7 +326,10 @@ impl<M: RawMutex> Line<M> {
             told: Told::Nothing,
             made: None,
             heard: Queue::NEW,
-            pieces: Queue::NEW,
+            tray: Tray::NEW,
+            page: Page { number: 0, wanted: 0, len: 0, text: [0; LONGEST] },
+            took: Queue::NEW,
+            large: Queue::NEW,
         };
         Self { state: Mutex::new(RefCell::new(state)), poke: Signal::new(), news: Signal::new() }
     }
@@ -269,7 +374,11 @@ impl<M: RawMutex> Line<M> {
                 (s.announce, s.told, s.made) = (false, Told::Nothing, None);
                 s.out = [None; OUT];
                 s.heard.clear();
-                s.pieces.clear();
+                s.tray.clear();
+                s.took.clear();
+                s.large.clear();
+                (s.page.number, s.page.wanted) = (0, 0);
+                s.page.text.fill(0);
             }
             if let Some(old) = &mut s.account {
                 old.secret.zeroize();
@@ -306,9 +415,10 @@ impl<M: RawMutex> Line<M> {
     }
 
     /// Sends this until its receiver has it. False if there is no room now.
-    /// The same `number` tells what becomes of it.
-    pub fn send(&self, number: u32, to: Address, time: u32, text: &str) -> bool {
-        let out = Out { number, to, time, text: text.into(), became: Became::Waiting, news: false };
+    pub fn send(&self, e: &Errand<'_>) -> bool {
+        let Errand { number, to, time, until, len, .. } = *e;
+        let text = if len > SHORT { "" } else { e.text }.into();
+        let out = Out { number, to, time, until, text, len, became: Became::Waiting, news: false };
         let done = self.with(|s| s.out.iter_mut().find(|o| o.is_none()).map(|o| *o = Some(out)).is_some());
         if done {
             self.poke.signal(());
@@ -327,15 +437,32 @@ impl<M: RawMutex> Line<M> {
         self.with(|s| s.out.iter_mut().filter(|o| o.is_some_and(|o| !wanted(o.number))).for_each(|o| *o = None));
     }
 
-    /// What became of a message, one after the other. After the last two of
-    /// [`Became`] nothing more comes about it.
+    /// The long message whose turn it is. Its text is to be given now.
+    #[must_use]
+    pub fn wanted(&self) -> Option<u32> {
+        self.with(|s| Some(s.page.wanted).filter(|n| *n != 0 && *n != s.page.number))
+    }
+
+    /// The whole text of a message, the same each time.
+    pub fn give(&self, number: u32, text: &str) {
+        let text = &text.as_bytes()[..text.len().min(LONGEST)];
+        self.with(|s| s.page.number = 0);
+        for (i, part) in text.chunks(CHUNK).enumerate() {
+            self.with(|s| s.page.text[i * CHUNK..][..part.len()].copy_from_slice(part));
+        }
+        self.with(|s| (s.page.number, s.page.len) = (number, text.len()));
+        self.poke.signal(());
+    }
+
+    /// What became of a message, one after the other. After one that
+    /// [is final](Became::is_final) nothing more comes about it.
     pub fn became(&self) -> Option<(u32, Became)> {
         let news = self.with(|s| {
             let o = s.out.iter_mut().find(|o| o.is_some_and(|o| o.news))?;
             let out = o.as_mut()?;
             out.news = false;
             let news = (out.number, out.became);
-            if matches!(out.became, Became::Delivered | Became::Failed) {
+            if out.became.is_final() {
                 *o = None;
             }
             Some(news)
@@ -351,8 +478,32 @@ impl<M: RawMutex> Line<M> {
         self.with(|s| s.heard.take())
     }
 
-    pub fn piece(&self) -> Option<Piece> {
-        self.with(|s| s.pieces.take())
+    /// The next message for the owner and its text, which goes into `out`.
+    /// Answer with [`took`](Self::took).
+    pub fn letter<'o>(&self, out: &'o mut [u8; LARGEST]) -> Option<(Letter, &'o str)> {
+        let (letter, len) = self.with(|s| s.tray.heads.all[s.tray.heads.at])?;
+        let text = &mut out[..len.min(LARGEST)];
+        for (i, part) in text.chunks_mut(CHUNK).enumerate() {
+            self.with(|s| s.tray.copy(i * CHUNK, part));
+        }
+        self.with(|s| {
+            s.tray.heads.take();
+            (s.tray.at, s.tray.used) = ((s.tray.at + len) % TRAY, s.tray.used - len);
+        });
+        // It was a text when it went in.
+        Some((letter, core::str::from_utf8(text).unwrap_or("")))
+    }
+
+    /// Whether a letter is in the store now, or was before. Only then its
+    /// sender hears that it has arrived.
+    pub fn took(&self, ticket: u32, stored: bool) {
+        self.with(|s| s.took.put((ticket, stored)));
+        self.poke.signal(());
+    }
+
+    /// Something of the owner's people that could not be taken.
+    pub fn too_large(&self) -> Option<TooLarge> {
+        self.with(|s| s.large.take())
     }
 
     /// The work for our announces, once: keep it, it is good for ever.
@@ -394,7 +545,7 @@ impl<M: RawMutex> Line<M> {
         self.with(|s| {
             let Some(o) = s.out.iter_mut().flatten().find(|o| o.number == number) else { return };
             // A late proof counts, and nothing takes one back.
-            if o.became != became && o.became != Became::Delivered {
+            if o.became != became && !o.became.is_final() || became == Became::Delivered {
                 (o.became, o.news) = (became, true);
             }
         });
@@ -415,53 +566,85 @@ impl<M: RawMutex> Line<M> {
         }
     }
 
-    /// Hands over a message in pieces, all of it or nothing.
-    pub(super) fn tell_message(&self, head: &Piece, title: &[u8], content: &[u8]) -> bool {
-        let done = self.with(|s| {
-            let mut n = 0;
-            pieces(title, content, |_| n += 1);
-            if n > s.pieces.room() {
-                return false;
+    /// Hands over a message, all of it or nothing. The title stands in front,
+    /// in a line of its own.
+    pub(super) fn tell_letter(&self, head: Letter, title: &[u8], content: &[u8]) -> bool {
+        let gap = (!title.is_empty() && !content.is_empty()).then_some('\n');
+        // Whoever cleans it makes nothing longer.
+        let most = title.len() + usize::from(gap.is_some()) + content.len();
+        let turn = self.with(|s| {
+            let room = s.tray.heads.room() > 0 && TRAY - s.tray.used >= most && most <= LARGEST;
+            room.then_some(s.tray.turn)
+        });
+        let Some(turn) = turn else { return false };
+        // Nobody else puts anything in, and what is taken out makes only room.
+        let (mut now, mut len): (Str<CHUNK>, usize) = (Str::new(), 0);
+        let mut put = |now: &mut Str<CHUNK>| {
+            self.with(|s| s.tray.put(len, now.as_bytes()));
+            len += now.len();
+            now.clear();
+        };
+        for c in clean(title).chain(gap).chain(clean(content)) {
+            if now.len() + c.len_utf8() > CHUNK {
+                put(&mut now);
             }
-            let mut part = 0;
-            pieces(title, content, |t| {
-                s.pieces.put(Piece { part, text: t.into(), ..*head });
-                part += 1;
-            });
-            true
+            now.push(c);
+        }
+        put(&mut now);
+        let done = self.with(|s| {
+            let same = s.tray.turn == turn;
+            if same {
+                s.tray.heads.put((head, len));
+                s.tray.used += len;
+            }
+            same
         });
         if done {
             self.news.signal(());
         }
         done
     }
+
+    /// What the owner's side says of the letters.
+    pub(super) fn took_one(&self) -> Option<(u32, bool)> {
+        self.with(|s| s.took.take())
+    }
+
+    pub(super) fn tell_large(&self, t: TooLarge) {
+        self.with(|s| s.large.put(t));
+        self.news.signal(());
+    }
+
+    /// The text of a long message, if it is here. Otherwise it is asked for.
+    pub(super) fn text<'o>(&self, number: u32, out: &'o mut [u8]) -> Option<&'o [u8]> {
+        let len = self.with(|s| {
+            let here = s.page.number == number;
+            s.page.wanted = number;
+            here.then_some(s.page.len)
+        });
+        let Some(len) = len else {
+            self.news.signal(());
+            return None;
+        };
+        let out = out.get_mut(..len)?;
+        for (i, part) in out.chunks_mut(CHUNK).enumerate() {
+            let same = self.with(|s| {
+                part.copy_from_slice(&s.page.text[i * CHUNK..][..part.len()]);
+                s.page.number == number
+            });
+            if !same {
+                return None;
+            }
+        }
+        Some(out)
+    }
 }
 
-/// Fills `out` with characters of a text that anybody may have written.
+/// The characters of a text that anybody may have written.
 fn clean<'a>(b: &'a [u8]) -> impl Iterator<Item = char> + 'a {
     let bad = |c: &core::str::Utf8Chunk<'a>| (!c.invalid().is_empty()).then_some('?');
     let all = b.utf8_chunks().flat_map(move |c| c.valid().chars().chain(bad(&c)));
     all.filter(|c| *c == '\n' || !c.is_control())
-}
-
-/// Cuts a message into bubbles, at a space if there is one near the end. The
-/// title stands in front, in a line of its own.
-pub(super) fn pieces(title: &[u8], content: &[u8], mut f: impl FnMut(&str)) {
-    let (mut now, mut any): (Str<PIECE>, bool) = (Str::new(), false);
-    let gap = (!title.is_empty() && !content.is_empty()).then_some('\n');
-    for c in clean(title).chain(gap).chain(clean(content)) {
-        if now.len() + c.len_utf8() > PIECE {
-            let cut = now.rfind([' ', '\n']).map(|i| i + 1).filter(|i| *i >= PIECE - CUT);
-            let cut = cut.unwrap_or(now.len());
-            f(now[..cut].trim_end());
-            now = Str::from(&now[cut..]);
-            any = true;
-        }
-        now.push(c);
-    }
-    if !now.trim().is_empty() || !any {
-        f(now.trim());
-    }
 }
 
 /// For the traits of `hand-rns`.
@@ -478,57 +661,73 @@ mod tests {
     use super::*;
     use embassy_sync::blocking_mutex::raw::NoopRawMutex;
     use std::string::String;
-    use std::vec::Vec;
 
-    fn cut(title: &str, content: &[u8]) -> Vec<String> {
-        let mut all = Vec::new();
-        pieces(title.as_bytes(), content, |t| all.push(t.into()));
-        all
+    fn errand(number: u32, text: &str) -> Errand<'_> {
+        Errand { number, to: [1; 16], time: 5, until: 9, text, len: text.len() }
+    }
+
+    const HEAD: Letter = Letter { ticket: 1, from: [1; 16], public: None, time: 5, hops: 1, proven: false, id: [0; 8] };
+
+    fn through(line: &Line<NoopRawMutex>, title: &str, content: &[u8]) -> String {
+        assert!(line.tell_letter(HEAD, title.as_bytes(), content));
+        let mut out = [0; LARGEST];
+        let (head, text) = line.letter(&mut out).unwrap();
+        assert_eq!(head, HEAD);
+        text.into()
     }
 
     #[test]
     fn a_long_message_loses_nothing() {
-        assert_eq!(cut("", b"Hello"), ["Hello"]);
-        assert_eq!(cut("News", b"Hello\r\n you"), ["News\nHello\n you"]);
-        assert_eq!(cut("", b""), [""], "what has no text is there all the same");
-        assert_eq!(cut("", b"a\xffb\x07c"), ["a?bc"]);
-        let words: String = (0..400).map(|i| std::format!("w{i} ")).collect();
-        let all = cut("", words.as_bytes());
-        assert!(all.len() > 5 && all.iter().all(|p| p.len() <= PIECE));
-        assert_eq!(all.join(" "), words.trim_end());
-        // One word without an end, of letters with two bytes.
-        let long = "é".repeat(500);
-        assert_eq!(cut("", long.as_bytes()).concat(), long);
-        // Whatever comes fits, if nothing else waits.
-        for b in [&b"\xff"[..], b" x", "é ".as_bytes(), b"abcdefgh"] {
-            let all = b.repeat(LONGEST / b.len());
-            assert!(cut("", &all).len() <= PIECES);
+        let line = Line::new();
+        assert_eq!(through(&line, "", b"Hello"), "Hello");
+        assert_eq!(through(&line, "News", b"Hello\r\n you"), "News\nHello\n you");
+        assert_eq!(through(&line, "", b""), "", "what has no text is there all the same");
+        assert_eq!(through(&line, "", b"a\xffb\x07c"), "a?bc");
+        // Whatever comes fits, wherever the ring stands, and no letter is cut in two.
+        for b in ["\u{e9}", "abcdefg ", "€", "x"] {
+            let all = b.repeat(LARGEST / b.len());
+            assert_eq!(through(&line, "", all.as_bytes()), all);
         }
+        assert_eq!(through(&line, "", &[0xff; LARGEST]).len(), LARGEST);
+        assert!(!line.tell_letter(HEAD, b"", &[b'x'; LARGEST + 1]));
+        assert!(!line.tell_letter(HEAD, b"x", &[b'x'; LARGEST - 1]), "the line of the title counts");
     }
 
     #[test]
     fn a_message_comes_whole_or_not_at_all() {
         let line = Line::<NoopRawMutex>::new();
-        let head = Piece { from: [1; 16], public: None, time: 5, hops: 1, proven: false, part: 0, text: Str::new() };
-        let long = [b'x'; 1400];
-        assert!(line.tell_message(&head, b"", &long));
-        assert!(line.tell_message(&head, b"", &long));
-        assert!(!line.tell_message(&head, b"", &long), "there is no room, so its sender hears nothing");
-        assert_eq!(core::iter::from_fn(|| line.piece()).count(), 12);
-        assert!(line.tell_message(&head, b"", &long));
+        let long = [b'x'; 2500];
+        assert!(line.tell_letter(HEAD, b"", &long) && line.tell_letter(HEAD, b"", &long));
+        assert!(!line.tell_letter(HEAD, b"", &long), "there is no room, so its sender hears nothing");
+        let mut out = [0; LARGEST];
+        assert_eq!(core::iter::from_fn(|| line.letter(&mut out).map(|l| l.1.len())).count(), 2);
+        assert!((0..LETTERS).all(|_| line.tell_letter(HEAD, b"", b"short")));
+        assert!(!line.tell_letter(HEAD, b"", b"short"));
+    }
+
+    #[test]
+    fn a_long_text_is_fetched_when_it_is_wanted() {
+        let line = Line::<NoopRawMutex>::new();
+        let (long, mut out) = ("0123456789".repeat(300), [0; LONGEST]);
+        assert!(line.send(&errand(7, &long)));
+        assert_eq!((line.with(|s| s.out[0].unwrap().text), line.wanted()), (Str::new(), None));
+        assert_eq!((line.text(7, &mut out), line.wanted()), (None, Some(7)));
+        line.give(7, &long);
+        assert_eq!((line.text(7, &mut out), line.wanted()), (Some(long.as_bytes()), None));
+        assert_eq!((line.text(8, &mut out), line.wanted()), (None, Some(8)));
     }
 
     #[test]
     fn a_proof_is_never_taken_back() {
         let line = Line::<NoopRawMutex>::new();
-        assert!(line.send(7, [1; 16], 5, "a"));
+        assert!(line.send(&errand(7, "a")));
         line.tell_became(7, Became::Sent);
         assert_eq!((line.became(), line.became()), (Some((7, Became::Sent)), None));
         line.tell_became(7, Became::Delivered);
         line.tell_became(7, Became::Failed);
         assert_eq!((line.became(), line.became()), (Some((7, Became::Delivered)), None));
         // Its place is free again.
-        assert!((0..OUT as u32).all(|i| line.send(i, [1; 16], 5, "a")) && !line.has_room());
+        assert!((0..OUT as u32).all(|i| line.send(&errand(i, "a"))) && !line.has_room());
     }
 
     #[test]
@@ -545,7 +744,7 @@ mod tests {
             strangers: true,
         };
         line.set_account(Some(&a));
-        line.send(7, [1; 16], 5, "a");
+        line.send(&errand(7, "a"));
         line.announce();
         line.set_account(Some(&Account { name: "We".into(), ..a }));
         assert!(!line.with(|s| s.out[0].is_none()), "another name is no other identity");

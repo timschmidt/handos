@@ -9,7 +9,7 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 | Not there | What it means for you |
 |---|---|
 | Messages to the mesh | The LoRa radio listens and never transmits. What it hears for you is in **Messages**, and its sender gets no answer. You can write by [Reticulum](messages.md), over Wi-Fi. |
-| Long messages | One message by Reticulum holds 240 bytes, without pictures or files. Longer ones that come are shown in parts. |
+| Pictures and files in messages | A message by Reticulum is text, up to 4,096 bytes. What comes with a small picture or file shows its text only, or nothing if it has none; what is larger is refused. |
 | **Radio region** | Neither this setting nor the name on the mesh, as that radio does not transmit. It listens where MeshCore is in the United States, on 910.525 MHz; elsewhere it hears nothing. |
 | Calls and text messages | Nothing of them is in this version, also on the 4G model: nobody has tried them on a device. See [Phone](messages.md#phone). |
 | **Sleep** | No button for it. On battery the device [sleeps by itself](first-start.md#the-battery). |
@@ -23,7 +23,7 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 
 These are in the firmware and work in the simulator. On the device they have not run at all, or only for a moment:
 
-- messages by Reticulum: its pages were opened on the device, but only without a network
+- messages by Reticulum: short and long ones went both ways on the device, with one other program in the same network
 - the terminal: on the device it was tried with one server that was made for the trial, by password. Logging in by a key was tried in the simulator only
 - the music player: it ran, but nobody has listened to it yet
 - a card that is put in or taken out while the device runs: it looks for it every few seconds while you use it, and tells you

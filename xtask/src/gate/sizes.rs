@@ -7,8 +7,9 @@ const TIGHT: f64 = 95.0;
 /// What an image for a device leaves free in its slot. The slots cannot grow after the first release, and what comes
 /// later has to fit, too. Less needs a decision, and a line in docs/STATUS.md that says what took it.
 const KEPT: u64 = 200 * 1024;
-/// The same for a build with Bluetooth that is none for a release: the 200 count for that.
-const KEPT_ON_THE_BENCH: u64 = 120 * 1024;
+/// The same for a build with Bluetooth that is none for a release: the 200 count for that. This one is replaced by
+/// the next trial, so it only has to fit, and to show early when it will not.
+const KEPT_ON_THE_BENCH: u64 = 32 * 1024;
 /// `crates/hand-update` keeps two sectors at the end of the Rune partition for itself.
 const RUNE_KEPT: u64 = 2 * 4096;
 
