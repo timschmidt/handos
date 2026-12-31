@@ -149,6 +149,12 @@ impl State {
         self.key.zeroize();
         self.key_waits = false;
     }
+
+    /// Nobody will read it any more. Often it is a password.
+    fn forget_answer(&mut self) {
+        self.answer.wipe();
+        self.answered = false;
+    }
 }
 
 /// What passes between the screens and the connection, 13 KB.
@@ -208,6 +214,7 @@ impl<M: RawMutex> Line<M> {
             Wish::Close => {
                 (s.leave, s.target) = (true, None);
                 s.forget_key();
+                s.forget_answer();
                 s.shown.clear();
             }
             Wish::Open(_) | Wish::Answer => {}
@@ -249,6 +256,7 @@ impl<M: RawMutex> Line<M> {
             let had = core::mem::take(&mut s.has_key);
             if had {
                 s.forget_key();
+                s.forget_answer();
                 (s.leave, s.target, s.link) = (true, None, Some(Link::Closed(why.into())));
             }
             had
@@ -419,6 +427,9 @@ pub async fn run<M: RawMutex, D: Dial, T: Time>(
                 s.forget_key();
             }
             s.busy = false;
+            // The host may have gone while it was typed. The next one has not
+            // asked yet.
+            s.forget_answer();
             // For the next one this is empty already, and may be in use.
             if s.leave && s.target.is_none() {
                 s.typed.clear();
@@ -637,10 +648,7 @@ fn question(head: &str, prompt: &str) -> Str<96> {
 }
 
 async fn ask<M: RawMutex>(line: &Line<M>, l: Link) -> Result<Wiped, End> {
-    line.with(|s| {
-        s.answer.wipe();
-        s.answered = false;
-    });
+    line.with(State::forget_answer);
     line.tell(l);
     let answer = |s: &mut State| {
         core::mem::take(&mut s.answered).then(|| {
@@ -806,6 +814,37 @@ mod tests {
         assert_eq!(line.link(), Some(Link::Closed("why".into())));
         line.lock("why");
         assert_eq!(line.link(), None, "once is enough");
+    }
+
+    /// The owner leaves, or the device is locked, before the connection has
+    /// read what was typed.
+    #[test]
+    fn no_password_waits_for_nobody() {
+        for go in [|l: &Line<_>| l.wish(Wish::Close), |l: &Line<_>| l.lock("why")] {
+            let line = Line::<embassy_sync::blocking_mutex::raw::NoopRawMutex>::new();
+            line.open(target(), Some(&[7; 32]));
+            line.answer("correct horse");
+            assert!(line.with(|s| s.answered && s.answer == "correct horse"));
+            go(&line);
+            assert!(line.with(|s| !s.answered && s.answer.is_empty()));
+        }
+    }
+
+    /// The same while the terminal still has it.
+    #[test]
+    fn no_password_waits_in_the_terminal() {
+        use crate::remote::{Paper, Remote};
+        use hand_apps::services::{Console as _, HostForm};
+        for go in [|r: &mut Remote<'_>| r.disconnect(), |r: &mut Remote<'_>| r.connect(0)] {
+            let mut paper = Box::new(Paper::new());
+            let mut remote = Remote::new(&mut paper);
+            assert!(remote.hosts.set(0, &HostForm { address: "a.example.org".into(), ..HostForm::default() }));
+            remote.connect(0);
+            remote.set_link(Link::Password { again: false });
+            remote.answer_host("correct horse");
+            go(&mut remote);
+            remote.answer(|a| assert_eq!(a, ""));
+        }
     }
 
     #[test]

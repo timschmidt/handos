@@ -281,6 +281,7 @@ impl<'m> Remote<'m> {
     /// Goes to `self.host`.
     fn start(&mut self) {
         self.sent(usize::MAX);
+        self.answer.wipe();
         self.link = Link::Connecting;
         (self.wish, self.resized) = (Some(Wish::Open(self.host)), false);
     }
@@ -428,6 +429,8 @@ impl Console for Remote<'_> {
             // Nobody comes back to it: the next connection begins empty.
             self.term.wipe();
         }
+        // It may not have been read yet, and now nobody will.
+        self.answer.wipe();
         (self.wish, self.link) = (Some(Wish::Close), Link::Closed(Str::new()));
     }
     fn name(&self) -> Str<32> {
