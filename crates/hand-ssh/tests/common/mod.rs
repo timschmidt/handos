@@ -127,7 +127,10 @@ impl Server {
     /// Dropbear, if `HAND_SSH_TEST_DROPBEAR` names the folder with its programs.
     pub fn dropbear(folder: &Path) -> Option<Self> {
         let programs = PathBuf::from(std::env::var_os("HAND_SSH_TEST_DROPBEAR")?);
-        let (dir, key, user) = Self::prepare(folder);
+        // It takes no keys from below a folder that others may write to. The user's own one for running programs is
+        // never such a folder.
+        let own = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+        let (dir, key, user) = Self::prepare(own.as_deref().unwrap_or(folder));
         let port = free_port();
         let host = dir.join("dropbear-host");
         let convert = programs.join("dropbearconvert");

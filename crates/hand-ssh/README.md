@@ -90,7 +90,7 @@ Reading or writing a key file with a passphrase takes about 10 kB of stack.
 HAND_SSH_TEST_DIR=/tmp/ssh cargo test -p hand-ssh --test servers
 ```
 
-They need `sshd` and `ssh-keygen`, and Python with `paramiko` for password logins, which `sshd` only offers when run by root. `HAND_SSH_TEST_DROPBEAR` can name a folder with `dropbear` and `dropbearconvert`.
+They need `sshd` and `ssh-keygen`, and Python with `paramiko` for password logins, which `sshd` only offers when run by root. `HAND_SSH_TEST_DROPBEAR` can name a folder with `dropbear` and `dropbearconvert`. That server refuses keys below a folder that others may write to, so its files go to `XDG_RUNTIME_DIR` if there is one.
 
 ## Not done
 
