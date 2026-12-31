@@ -31,6 +31,11 @@ const MOST: usize = 5_000;
 /// So many of them at most of one conversation: a busy channel must not push
 /// out everybody else.
 const MOST_OF_ONE: u32 = 2_000;
+/// So many of somebody whom the owner has not answered.
+const MOST_OF_A_STRANGER: u32 = 100;
+/// Whoever has more than this pays for what comes with its own oldest
+/// messages once the store is full, so that a flood pushes out only itself.
+const SHARE: u32 = MOST as u32 / 8;
 /// So many are read into memory at the start.
 const FIRST: usize = 128;
 /// The longest record of a conversation or a message on this network is less
@@ -104,7 +109,13 @@ impl<'m, F: NorFlash> Mail<'m, F> {
         if blank(&mut flash, page).map_err(|e| Error::Flash(e.kind()))? {
             finish(Store::<F>::format(&mut flash, memory.work))?;
         }
-        let keep = Keep { messages: MOST as u32, in_one_chat: MOST_OF_ONE, ..Keep::default() };
+        let keep = Keep {
+            messages: MOST as u32,
+            in_one_chat: MOST_OF_ONE,
+            of_a_stranger: MOST_OF_A_STRANGER,
+            share: SHARE,
+            ..Keep::default()
+        };
         let (all, _) = finish(Messages::mount(flash, memory, keep))?;
         let writer = Writer { unix: 0, random };
         let inner = RefCell::new(Inner { all, writer, ids, listed: None, page });
@@ -282,7 +293,10 @@ impl<F: NorFlash> Inner<'_, F> {
                 }
                 _ => {
                     let peer = c.data.first_chunk::<CONTACT_RECORD>().and_then(Contact::from_bytes);
-                    peer.and_then(|p| talk.node.add_contact(p)).map(|id| id.0.into())
+                    peer.and_then(|p| talk.node.add_contact(p)).map(|id| {
+                        talk.node.set_written(id, l.last != 0);
+                        id.0.into()
+                    })
                 }
             };
             if let Some(r) = place.and_then(|p| talk.kept.rooms.get_mut(p)) {
@@ -343,6 +357,8 @@ impl<F: NorFlash> Inner<'_, F> {
             }
         }
         talk.turn = newest.as_slice().first().map_or(0, |id| id.0);
+        // More of them may come from a time without this limit.
+        talk.thin_out(CHATS);
         // What still waits further back has waited for too long.
         let mut waiting = [0; 32];
         for id in self.all.waiting(&mut waiting) {
@@ -444,14 +460,13 @@ impl<F: NorFlash> Inner<'_, F> {
 
     #[inline(never)]
     fn write_chat(&mut self, talk: &mut Talk<'_>, c: usize) -> Result<(), Error> {
+        // Whoever the owner wants or has written to stays when room is needed.
+        let star = c < PEERS && !talk.is_stranger(c);
         let r = &mut talk.kept.rooms[c];
         r.due = NONE;
         if r.unread == 0 {
             r.read = r.last_stored;
         }
-        // Whoever the owner wants or has written to stays when room is needed.
-        let stays = |p: &Contact| p.lasting || p.favourite;
-        let star = c < PEERS && talk.node.contact(ContactId(c as u16)).is_some_and(stays);
         let mut chat = Chat {
             network: MESHCORE,
             star,

@@ -146,6 +146,17 @@ fn strangers_give_way_and_none_comes_back_from_the_store() {
         hear(&mut s, &Peer::new(seed).advert(START));
     }
     assert_eq!(s.stage.sys.nodes(), PEERS);
+    assert_eq!(lines(&s, stale)[0].text, "Hello", "no advert costs a message");
+    // The first one was read and has no answer. So it makes room for others
+    // who write, and is one of those who only told that they are there.
+    for seed in 300..316 {
+        let (mut p, _) = met(&mut s, seed);
+        hear(&mut s, &p.text("Buy now", START));
+    }
+    assert!(node(&s, "P1").is_some() && s.stage.sys.message(stale, 0).is_none());
+    for seed in 200..300 {
+        hear(&mut s, &Peer::new(seed).advert(START));
+    }
     s.wait(3000);
     assert_eq!(node(&s, "P1"), None);
     // Nobody else gets the conversation that was open, nor what is written.
@@ -180,6 +191,60 @@ fn strangers_give_way_and_none_comes_back_from_the_store() {
     let s = boot(&disk);
     assert_eq!((s.stage.sys.nodes(), node(&s, "P2")), (PEERS - 1, None));
     assert!((0..s.stage.sys.chats()).all(|i| s.stage.sys.chat_row(i).unwrap().text != "It is me"));
+}
+
+/// Somebody with a radio can be as many people as they like, and each of them
+/// writes. They push out each other and nobody else.
+#[test]
+fn strangers_who_write_have_few_places() {
+    let disk = Disk::new();
+    let mut s = boot(&disk);
+    let (mut friend, chat) = met(&mut s, 1);
+    hear(&mut s, &friend.text("From a friend", START));
+    s.stage.sys.keep_node(chat);
+    let channel = public(&s);
+    hear(&mut s, &Peer::new(2).post("On the channel", START));
+    let mut known = Vec::new();
+    for seed in 100..140 {
+        let (mut p, id) = met(&mut s, seed);
+        hear(&mut s, &p.text(&format!("Buy {seed}"), START));
+        known.push((seed, id));
+        // This one was read.
+        if seed == 130 {
+            s.stage.sys.mark_read(id);
+        }
+        // Work off and on, so that some are in the store and some are not.
+        if seed % 7 == 0 {
+            s.wait(2000);
+        }
+    }
+    let names = |s: &Sim<Real>| {
+        let all = (0..s.stage.sys.chats()).filter_map(|i| s.stage.sys.chat_row(i));
+        let mut all: Vec<_> = all.map(|c| c.text.to_string()).filter(|t| t.starts_with("Buy")).collect();
+        all.sort();
+        all
+    };
+    let expected: Vec<_> = (123..140).filter(|n| *n != 130).map(|n| format!("Buy {n}")).collect();
+    assert_eq!(names(&s), expected, "the newest 16, and not the one that was read");
+    let theirs = |s: &Sim<Real>, name: &str| lines(s, node(s, name).unwrap().chat.unwrap())[0].text;
+    assert_eq!(theirs(&s, "P1"), "From a friend");
+    assert_eq!(lines(&s, channel)[0].text, "On the channel");
+    // Somebody real shows up now, among many more adverts, and is heard of.
+    for seed in 400..500 {
+        hear(&mut s, &Peer::new(seed).advert(START));
+        assert!(node(&s, &format!("P{seed}")).is_some());
+    }
+    assert_eq!(names(&s), expected);
+    // Whoever lost the place can write again.
+    let (mut again, _) = met(&mut s, 1000);
+    hear(&mut s, &again.text("Buy 999", START));
+    assert_eq!(names(&s).len(), 16);
+    let before = names(&s);
+    s.switch_off().unwrap();
+    drop(s);
+    let s = boot(&disk);
+    assert_eq!(names(&s), before);
+    assert_eq!(theirs(&s, "P1"), "From a friend");
 }
 
 /// Whoever records a packet can send it again after a restart, when nobody

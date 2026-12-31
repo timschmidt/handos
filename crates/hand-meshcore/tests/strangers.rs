@@ -257,6 +257,13 @@ fn introduction(me: Identity, now: Now) -> Vec<u8> {
     out[..len].to_vec()
 }
 
+/// What was written by the one with this key is not kept any more.
+fn read_and_deleted(ann: &mut Ours, key: &PublicKey) {
+    let id = ann.find(key).unwrap();
+    assert!(ann.contact(id).unwrap().written);
+    ann.set_written(id, false);
+}
+
 /// Somebody who shows up and writes one message.
 fn visit(ann: &mut Ours, seed: u32, ms: u64) -> (PublicKey, bool, Option<String>) {
     let me = stranger(seed);
@@ -281,6 +288,7 @@ fn strangers_give_way_and_friends_stay() {
     let (ignored, ..) = visit(&mut ann, 2, ms);
     let scanned = Contact::new(identity(12).public(), "Bob", Kind::Person);
     ann.add_contact(scanned).unwrap();
+    read_and_deleted(&mut ann, &ignored);
     let id = ann.find(&answered).unwrap();
     assert!(!ann.contact(id).unwrap().lasting, "writing to us alone is not enough");
     ann.send_text(now(ms), id, "Hello").unwrap();
@@ -294,6 +302,7 @@ fn strangers_give_way_and_friends_stay() {
         }
         let (key, new, text) = visit(&mut ann, 100 + i, ms);
         assert!(new && text.as_deref() == Some("Buy now"), "stranger {i} finds a place");
+        read_and_deleted(&mut ann, &key);
         keys.push(key);
     }
     assert!(ann.find(&answered).is_some() && ann.find(&identity(12).public()).is_some());
@@ -307,6 +316,33 @@ fn strangers_give_way_and_friends_stay() {
     }
     assert_eq!(visit(&mut ann, 7, ms), (visit(&mut Mine::new("x", 99).node, 7, ms).0, false, None));
     assert_eq!(ann.contacts().count(), 16);
+}
+
+/// Adverts with new names cost nothing, so they must not cost anybody a message.
+#[test]
+fn whoever_has_written_does_not_give_way_to_adverts() {
+    let mut ann = Mine::new("Ann", 11).node;
+    let writers: Vec<_> = (0..15).map(|i| visit(&mut ann, i, 1000).0).collect();
+    let hear = |ann: &mut Ours, seed| {
+        let raw = introduction(stranger(seed), now(9000));
+        match ann.receive(now(9000), &raw, SIGNAL) {
+            Some(Event::Advert { contact, .. }) => contact.is_some(),
+            _ => panic!("it is heard all the same"),
+        }
+    };
+    for i in 100..200 {
+        assert!(hear(&mut ann, i), "there is a place for the next one");
+    }
+    assert!(writers.iter().all(|k| ann.find(k).is_some()));
+    // With all places taken it is the advert that is dropped.
+    let last = visit(&mut ann, 15, 9000).0;
+    assert!(!hear(&mut ann, 201) && ann.contacts().all(|(_, c)| c.written));
+    // The owner's own wish comes first, and then the oldest goes.
+    ann.add_contact(Contact::new(identity(12).public(), "Bob", Kind::Person)).unwrap();
+    ann.import(now(9000), &introduction(stranger(202), now(9000))).unwrap();
+    let left: Vec<_> = writers.iter().map(|k| ann.find(k).is_some()).collect();
+    assert_eq!(left, [vec![false; 2], vec![true; 13]].concat());
+    assert!(ann.find(&last).is_some());
 }
 
 /// While our clock is not set, all are heard at the same time by it.

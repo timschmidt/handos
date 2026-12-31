@@ -120,8 +120,8 @@ fn stored_form_1() {
 
 #[derive(Clone, Default, Debug, PartialEq)]
 struct Model {
-    /// Read up to, star.
-    chats: BTreeMap<u32, (u32, bool)>,
+    /// Read up to, star, channel.
+    chats: BTreeMap<u32, (u32, bool, bool)>,
     /// Chat, text, ours, waits.
     messages: BTreeMap<u32, (u32, String, bool, bool)>,
 }
@@ -130,7 +130,9 @@ impl Model {
     fn drop_old(&mut self, new: u32, keep: &Keep) {
         let chat = self.messages[&new].0;
         let of_chat = |m: &Model| m.messages.values().filter(|v| v.0 == chat).count() as u32;
-        while of_chat(self) > keep.in_one_chat {
+        let stranger = self.chats.get(&chat).is_some_and(|c| !c.1 && !c.2);
+        let most = if stranger { keep.of_a_stranger.min(keep.in_one_chat) } else { keep.in_one_chat };
+        while of_chat(self) > most {
             let old = self.messages.iter().find(|(id, v)| v.0 == chat && !v.3 && **id != new).map(|(id, _)| *id);
             let Some(old) = old else { break };
             self.messages.remove(&old);
@@ -138,6 +140,13 @@ impl Model {
         while self.messages.len() as u32 > keep.messages {
             let may = |id: &u32, v: &(u32, String, bool, bool)| !v.3 && *id != new;
             let star = |c: &u32| self.chats.get(c).is_some_and(|c| c.1);
+            if !star(&chat) && of_chat(self) > keep.share {
+                let own = self.messages.iter().find(|(id, v)| may(id, v) && v.0 == chat).map(|(id, _)| *id);
+                if let Some(own) = own {
+                    self.messages.remove(&own);
+                    continue;
+                }
+            }
             let plain = self.messages.iter().find(|(id, v)| may(id, v) && !star(&v.0));
             let Some((&old, _)) = plain.or_else(|| self.messages.iter().find(|(id, v)| may(id, v))) else { break };
             self.messages.remove(&old);
@@ -165,7 +174,7 @@ fn check(m: &mut M, model: &Model) {
     assert_eq!(lines.len(), model.chats.len());
     assert!(lines.is_sorted_by_key(|l| core::cmp::Reverse(l.last)));
     for l in lines {
-        let (read, star) = model.chats[&l.chat];
+        let (read, star, _) = model.chats[&l.chat];
         let of: Vec<u32> = model.messages.iter().filter(|(_, v)| v.0 == l.chat).map(|(id, _)| *id).collect();
         let unread = of.iter().filter(|id| **id > read && !model.messages[id].2).count();
         assert_eq!((l.last, l.unread, l.star), (of.last().copied().unwrap_or(0), unread as u32, star));
@@ -188,12 +197,13 @@ fn act(m: &mut M, model: &mut Model, x: &mut Random, env: &mut TestEnv) -> Resul
             let c = Chat {
                 name: &text,
                 star: x.below(4) == 0,
+                form: [Form::Person, Form::Channel, Form::Room][x.below(3)],
                 network: 1,
                 address: &[chats.len() as u8],
                 ..Chat::default()
             };
             let id = run(m.put_chat(None, &c, &mut b, env))?;
-            next.chats.insert(id, (0, c.star));
+            next.chats.insert(id, (0, c.star, c.form == Form::Channel));
         }
         (1 | 2, Some(chat), _) => {
             let last = model.messages.iter().filter(|(_, v)| v.0 == chat).map(|(id, _)| *id).max().unwrap_or(0);
@@ -242,7 +252,7 @@ fn act(m: &mut M, model: &mut Model, x: &mut Random, env: &mut TestEnv) -> Resul
 #[test]
 fn like_a_list() {
     let (mut flash, mut arena, mut env, mut x) = (formatted(40), small(), TestEnv::new(), Random(3));
-    let keep = Keep { messages: 200, in_one_chat: 60, ..Keep::default() };
+    let keep = Keep { messages: 200, in_one_chat: 60, of_a_stranger: 20, share: 10, ..Keep::default() };
     let mut model = Model::default();
     for _ in 0..40 {
         let mut m = open(&mut flash, &mut arena, keep).unwrap();
@@ -257,10 +267,47 @@ fn like_a_list() {
     assert!(model.messages.len() > 100);
 }
 
+/// Whatever one of them sends, the others keep what they have.
+#[test]
+fn a_flood_pushes_out_only_itself() {
+    let (mut flash, mut arena, mut env) = (formatted(40), small(), TestEnv::new());
+    let keep = Keep { messages: 200, in_one_chat: 100, share: 50, ..Keep::default() };
+    let mut m = open(&mut flash, &mut arena, keep).unwrap();
+    let mut b = vec![0; 2 * MAX_CONTENT];
+    let mut new = |m: &mut M, form, star| {
+        let chat = Chat { form, star, network: 1, ..Chat::default() };
+        run(m.put_chat(None, &chat, &mut b, &mut TestEnv::new())).unwrap()
+    };
+    let quiet = new(&mut m, Form::Channel, false);
+    let loud = new(&mut m, Form::Channel, false);
+    let stranger = new(&mut m, Form::Person, false);
+    let friend = new(&mut m, Form::Person, true);
+    let mut b = vec![0; 2 * MAX_CONTENT];
+    let mut post = |m: &mut M, chat, n| {
+        for _ in 0..n {
+            run(m.post(&Message { chat, text: "text", ..Message::default() }, &mut b, &mut env)).unwrap();
+        }
+    };
+    for (chat, n) in [(quiet, 40), (friend, 40), (stranger, 40), (loud, 500)] {
+        post(&mut m, chat, n);
+    }
+    let count = |m: &mut M| [quiet, friend, stranger, loud].map(|c| thread(m, c).len());
+    assert_eq!(count(&mut m), [40, 40, 40, 80]);
+    // A limit that is new does not take everything at once.
+    m.keep.of_a_stranger = 30;
+    for left in [39, 38, 37] {
+        post(&mut m, stranger, 1);
+        assert_eq!(thread(&mut m, stranger).len(), left);
+    }
+    post(&mut m, stranger, 50);
+    post(&mut m, friend, 1);
+    assert_eq!(count(&mut m), [40, 41, 30, 80]);
+}
+
 #[test]
 fn power_cuts() {
     let (mut flash, mut arena, mut env, mut x) = (formatted(12), small(), TestEnv::new(), Random(4));
-    let keep = Keep { messages: 60, in_one_chat: 30, ..Keep::default() };
+    let keep = Keep { messages: 60, in_one_chat: 30, of_a_stranger: 12, share: 6, ..Keep::default() };
     let mut model = Model::default();
     {
         let mut m = open(&mut flash, &mut arena, keep).unwrap();

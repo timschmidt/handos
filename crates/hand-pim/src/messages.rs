@@ -256,6 +256,12 @@ pub struct Keep {
     /// Most of one conversation, so that a busy channel does not push out
     /// everything else.
     pub in_one_chat: u32,
+    /// The same for a person or a room without a star, whom the owner has not
+    /// asked to write. If there are more already, they go bit by bit.
+    pub of_a_stranger: u32,
+    /// Whoever has more than this, and no star, makes room for a new message
+    /// of its own when there is none.
+    pub share: u32,
     /// Not those that came before this time, see [`Messages::expire`]; 0 for no limit.
     pub since: u32,
     /// Conversations with a star are left alone as long as there are others.
@@ -264,7 +270,8 @@ pub struct Keep {
 
 impl Default for Keep {
     fn default() -> Self {
-        Keep { messages: 5000, in_one_chat: u32::MAX, since: 0, spare_stars: true }
+        let any = u32::MAX;
+        Keep { messages: 5000, in_one_chat: any, of_a_stranger: any, share: any, since: 0, spare_stars: true }
     }
 }
 
@@ -517,17 +524,26 @@ impl<'m, F: NorFlash> Messages<'m, F> {
         let content = m.encode(buf)?;
         let id = loop {
             match self.store.add(class, content, env).await {
-                Err(Error::Full(missing)) => self.make_room(missing, env).await?,
+                Err(Error::Full(missing)) => {
+                    let Some(old) = self.last_wanted_for(m.chat, 0) else { return Err(Error::Full(missing)) };
+                    self.drop_one(old, env).await?;
+                }
                 r => break r?,
             }
         };
         let of_chat = |s: &Slot| is_message(s) && s.key == m.chat;
-        while self.count(of_chat) > self.keep.in_one_chat.max(1) {
+        let chat = self.store.index.head(m.chat).filter(|c| c.alive());
+        let stranger = chat.is_some_and(|c| !c.is(MARK) && c.category != Form::Channel as u8);
+        let mut n = self.count(of_chat);
+        // Each one takes a while, so of many only some go at once.
+        let few = n.saturating_sub(2);
+        while n > self.keep.in_one_chat.max(1) || stranger && n > self.keep.of_a_stranger.max(few).max(1) {
             let Some(old) = self.oldest(|s| s.key == m.chat && s.id != id && !s.is(ALARM)) else { break };
             self.drop_one(old, env).await?;
+            n -= 1;
         }
         while self.count(is_message) > self.keep.messages.max(1) {
-            let Some(old) = self.last_wanted(|s| s.id != id) else { break };
+            let Some(old) = self.last_wanted_for(m.chat, id) else { break };
             self.drop_one(old, env).await?;
         }
         Ok(id)
@@ -613,6 +629,14 @@ impl<'m, F: NorFlash> Messages<'m, F> {
         let starred = |s: &Slot| self.store.index.head(s.key).is_some_and(|c| c.alive() && c.is(MARK));
         let plain = self.keep.spare_stars.then(|| self.oldest(|s| may(s) && !starred(s))).flatten();
         plain.or_else(|| self.oldest(may))
+    }
+
+    /// The one that makes room for message `new` of a conversation.
+    fn last_wanted_for(&self, chat: u32, new: u32) -> Option<u32> {
+        let starred = self.keep.spare_stars && self.store.index.head(chat).is_some_and(|c| c.alive() && c.is(MARK));
+        let many = !starred && self.count(|s| is_message(s) && s.key == chat) > self.keep.share;
+        let own = many.then(|| self.oldest(|s| s.key == chat && s.id != new && !s.is(ALARM))).flatten();
+        own.or_else(|| self.last_wanted(|s| s.id != new))
     }
 
     async fn drop_one(&mut self, id: u32, env: &mut impl Env) -> Result<(), Error> {

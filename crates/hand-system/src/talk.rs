@@ -32,6 +32,10 @@ pub const CHANNELS: usize = 8;
 /// looks through. The store has the older ones.
 pub const LINES: usize = 256;
 const CHATS: usize = PEERS + CHANNELS;
+/// So many people whom the owner has not answered can have a conversation here
+/// at most. Then one of them makes room for the next: anybody with a radio can
+/// be as many people as they like.
+const STRANGERS: usize = 16;
 
 /// True randomness.
 pub type Dice = fn(&mut [u8]);
@@ -477,7 +481,12 @@ impl<'m> Talk<'m> {
             self.forget(l.chat);
             return;
         }
-        let Some(was) = self.kept.rooms.get(l.chat) else { return };
+        self.empty(l.chat);
+    }
+
+    /// Deletes what was written there, and keeps the partner.
+    fn empty(&mut self, chat: usize) {
+        let Some(was) = self.kept.rooms.get(chat) else { return };
         // The same partner has it, so that its number stays as well.
         let room = Room {
             notify: was.notify,
@@ -487,9 +496,47 @@ impl<'m> Talk<'m> {
             emptied: true,
             ..Room::NEW
         };
-        self.forget(l.chat);
-        self.kept.rooms[l.chat] = room;
-        self.touch(l.chat, 0);
+        self.forget(chat);
+        self.kept.rooms[chat] = room;
+        self.touch(chat, 0);
+        if chat < PEERS {
+            self.node.set_written(ContactId(chat as u16), false);
+        }
+    }
+
+    /// Somebody whom the owner has neither written to nor kept nor made a
+    /// favourite. A channel is nobody.
+    pub(crate) fn is_stranger(&self, chat: usize) -> bool {
+        let who = u16::try_from(chat).ok().filter(|_| chat < PEERS);
+        who.and_then(|i| self.node.contact(ContactId(i))).is_some_and(|c| !c.lasting && !c.favourite)
+    }
+
+    /// While too many strangers have written, the conversation of one of them
+    /// goes, but not the one at `new`: first what was read and not answered,
+    /// then the oldest. The owner's own people have nothing to do with it.
+    /// Half of the places that these leave stays for those who only tell that
+    /// they are there, so that everybody can be heard of.
+    fn thin_out(&mut self, new: usize) {
+        loop {
+            let (mut own, mut strangers, mut first) = (0, 0, None);
+            for (id, c) in self.node.contacts() {
+                let chat = usize::from(id.0);
+                if !self.is_stranger(chat) {
+                    own += 1;
+                } else if c.written {
+                    strangers += 1;
+                    let r = &self.kept.rooms[chat];
+                    let rank = (r.unread > 0, r.turn, chat);
+                    if chat != new && first.is_none_or(|f| rank < f) {
+                        first = Some(rank);
+                    }
+                }
+            }
+            match first {
+                Some((_, _, chat)) if strangers > ((PEERS - own) / 2).clamp(1, STRANGERS) => self.empty(chat),
+                _ => return,
+            }
+        }
     }
 
     /// Somebody new has this place.
@@ -685,6 +732,7 @@ impl<'m> Talk<'m> {
                 let k = Kept { chat: chat as u8, author, text, at, sent, fresh, hops, dbm: Some(dbm), ..Kept::NEW };
                 self.keep(k);
                 self.touch(chat, SOON_MS);
+                self.thin_out(chat);
                 if !quiet {
                     let from = self.name(chat);
                     let text: Str<64> =
@@ -981,7 +1029,7 @@ impl MeshNet for Talk<'_> {
         };
         Some(Node {
             id: self.id_of(id.into()),
-            stranger: !c.lasting && !c.favourite,
+            stranger: self.is_stranger(id.into()),
             name: c.name.as_str().into(),
             kind: kind(c.kind),
             away,

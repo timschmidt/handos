@@ -95,8 +95,10 @@ pub struct Config {
     /// Remember everyone whose advert is heard.
     pub add_contacts: bool,
     /// When there is no room for a new contact, forget the one not heard for longest that is neither
-    /// [`lasting`](Contact::lasting) nor a favourite. The new one then has its place, and comes as
-    /// [`Event::Advert`] with `new` set.
+    /// [`lasting`](Contact::lasting) nor a favourite and has not [`written`](Contact::written). The new one then has
+    /// its place, and comes as [`Event::Advert`] with `new` set. Whoever has written goes only for somebody whom the
+    /// owner adds. So the caller must see to it that strangers who write cannot take all places, by
+    /// [`Node::set_written`].
     pub replace_contacts: bool,
 }
 
@@ -132,6 +134,9 @@ pub struct Contact {
     /// The owner has answered or added them. Never forgotten to make room, like a favourite; everybody else is a
     /// stranger who gives way.
     pub lasting: bool,
+    /// Something they wrote is kept, so an advert of somebody else does not take their place. Not part of the record:
+    /// whoever keeps the messages knows it, see [`Node::set_written`].
+    pub written: bool,
     /// The way there, once known. Without one, packets go to everybody.
     pub path: Option<Path>,
     pub position: Option<Position>,
@@ -163,6 +168,7 @@ impl Contact {
             kind,
             favourite: false,
             lasting: true,
+            written: false,
             path: None,
             position: None,
             advert_time: 0,
@@ -719,23 +725,26 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
                 if let Some(old) = self.contact(id) {
                     contact.advert_time = contact.advert_time.max(old.advert_time);
                     contact.synced = contact.synced.max(old.synced);
+                    contact.written |= old.written;
                 }
                 id
             }
-            None => self.free_slot()?,
+            None => self.free_slot(contact.lasting || contact.favourite)?,
         };
         *self.contacts.get_mut(id.0 as usize)? = Some(contact);
         Some(id)
     }
 
-    fn free_slot(&self) -> Option<ContactId> {
+    /// `wanted`: the owner adds this one.
+    fn free_slot(&self, wanted: bool) -> Option<ContactId> {
         let busy = |id: ContactId| {
             self.pending.iter().flatten().any(|p| p.to == Target::Contact(id))
                 || self.question.as_ref().is_some_and(|q| q.contact == id)
         };
         let oldest = || {
             let candidates = self.contacts().filter(|(id, c)| !c.favourite && !c.lasting && !busy(*id));
-            candidates.min_by_key(|(_, c)| (c.turn, c.heard)).map(|(id, _)| id)
+            let candidates = candidates.filter(|(_, c)| wanted || !c.written);
+            candidates.min_by_key(|(_, c)| (c.written, c.turn, c.heard)).map(|(id, _)| id)
         };
         match self.contacts.iter().position(Option::is_none) {
             Some(i) => Some(ContactId(i as u16)),
@@ -782,6 +791,13 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
         if let Some(Some(c)) = self.contacts.get_mut(id.0 as usize) {
             c.lasting = lasting;
             c.changed = true;
+        }
+    }
+
+    /// Whether anything that a contact wrote is kept. A text or post that comes in sets it by itself.
+    pub fn set_written(&mut self, id: ContactId, written: bool) {
+        if let Some(Some(c)) = self.contacts.get_mut(id.0 as usize) {
+            c.written = written;
         }
     }
 
@@ -1530,6 +1546,7 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
                     return None;
                 }
                 let contact = self.contacts.get_mut(from.0 as usize)?.as_mut()?;
+                contact.written = true;
                 let synced = contact.synced;
                 let freshness = contact.judge(now, sent_at);
                 if contact.kind == Kind::Room {
@@ -1549,6 +1566,7 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
                 let freshness = contact.judge(now, sent_at);
                 let shown = self.is_new_text(&key, range.clone());
                 self.acknowledge(now, packet, from, &ack);
+                self.set_written(from, true);
                 shown.then_some(Note::Post { room: from, author, text: range, sent_at, freshness })
             }
             text_kind::REPLY => Some(Note::Reply { from, text: range }),
@@ -1696,7 +1714,8 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
             return None;
         }
         let contact = match known {
-            None if add => self.add_contact(Contact { lasting: false, ..Contact::new(key, "", about.kind) }),
+            // One that did not come by radio is wanted.
+            None if add => self.add_contact(Contact { lasting: signal.is_none(), ..Contact::new(key, "", about.kind) }),
             known => known,
         };
         let hops = packet.path.hops();
