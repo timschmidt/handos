@@ -307,6 +307,9 @@ async function focus() {
 const said = () => b.eval("document.getElementById('try-said').textContent");
 /// Opens an app as an owner does: Home, its first letters, Enter.
 async function open(app) {
+  // This Home overtakes keys that still wait for the panel, which those of a visitor do not. The end of an Enter
+  // would then open the first app in Home.
+  await until('(every key was heard)', () => os('has_heard_all()'));
   await os("script('key home')");
   await sleep(200);
   await type(app);

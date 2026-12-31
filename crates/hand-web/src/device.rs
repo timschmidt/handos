@@ -565,6 +565,12 @@ impl Device {
         self.ui.next.is_none() && self.glass.is_finished()
     }
 
+    /// Every key and finger was dealt with. While the panel is busy they wait.
+    #[must_use]
+    pub fn has_heard_all(&self) -> bool {
+        self.ui.todo.is_empty()
+    }
+
     pub fn sim(&mut self) -> &mut Sim<Unit> {
         &mut self.ui.sim
     }

@@ -251,7 +251,13 @@ pub fn is_calm() -> bool {
     with(|d| d.is_calm())
 }
 
-/// Commands of the simulator's scripts. An empty text, or what is wrong.
+#[wasm_bindgen]
+pub fn has_heard_all() -> bool {
+    with(|d| d.has_heard_all())
+}
+
+/// Commands of the simulator's scripts, at once: they overtake keys that wait.
+/// An empty text, or what is wrong.
 #[wasm_bindgen]
 pub fn script(text: &str) -> String {
     with(|d| hand_sim::script::run(d.sim(), text, 1).err().unwrap_or_default())
