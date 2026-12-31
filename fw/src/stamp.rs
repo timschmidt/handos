@@ -66,7 +66,7 @@ async fn run() {
             let found = {
                 let mut unit = sha::UNIT.lock().await;
                 let Some(unit) = unit.as_mut() else { break };
-                search.step_with(unit, TRIES)
+                search.step_on(unit, TRIES)
             };
             if let Some(stamp) = found {
                 OUTCOME.signal(Outcome::Found(stamp));

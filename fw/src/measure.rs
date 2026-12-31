@@ -74,11 +74,11 @@ fn vault() {
     }
 }
 
-fn rate(name: &str, sha: &mut impl Sha256) {
+fn rate(name: &str, sha: &mut dyn Sha256) {
     // An announce ties the stamp to 90 bytes, a path request to fewer.
     let mut search: Search = Search::new(&[&[7; 90]], Work(255 * 256), &mut Dice);
     const N: u32 = 20_000;
-    let took = us(|| search.step_with(sha, N));
+    let took = us(|| search.step_on(sha, N));
     println!("hand_measure {name} hashes={N} us={took} per_second={}", u64::from(N) * 1_000_000 / took);
 }
 

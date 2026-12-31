@@ -196,7 +196,7 @@ impl<const N: usize> Search<N> {
     }
 
     /// Tries `n` more, hashing with `sha`.
-    pub fn step_with(&mut self, sha: &mut impl Sha256, n: u32) -> Option<[u8; N]> {
+    pub fn step_with(&mut self, sha: &mut (impl Sha256 + ?Sized), n: u32) -> Option<[u8; N]> {
         for _ in 0..n {
             let stamp = self.job.next;
             self.tail[self.at..self.at + N].copy_from_slice(&stamp);
@@ -224,6 +224,14 @@ impl<const N: usize> Search<N> {
                 return s;
             }
         }
+    }
+}
+
+impl Search {
+    /// [`step_with`](Self::step_with) that is built here, with the settings of
+    /// this crate, and not with those of whoever has the hash unit.
+    pub fn step_on(&mut self, sha: &mut dyn Sha256, n: u32) -> Option<[u8; STAMP]> {
+        self.step_with(sha, n)
     }
 }
 
