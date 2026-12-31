@@ -196,6 +196,7 @@ strings! {
     // when any is set, and when the motor is switched off.
     missed: &'static str = "Vibrate is off: easily missed",
     missed_set: &'static str = "Vibrate is off: without headphones you only see this alarm",
+    alarm_over: &'static str = "That time is over: this does not ring",
     missed_all: &'static str = "Without headphones you only see alarms now",
     storage_ask: &'static str = "HandOS switches off completely. Alarms will not ring. Connect USB to start again.",
     storage_yes: &'static str = "Switch off",

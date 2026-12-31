@@ -934,6 +934,12 @@ fn end_of(old: &Times, from: u16, to: u16) -> u16 {
     to.saturating_add(1440 * (days + u16::from(to < from)))
 }
 
+/// So many minutes before it starts.
+fn before_by(t: &Times, lead: u16) -> Moment {
+    let at = i32::from(t.from) - i32::from(lead);
+    Moment { day: t.day + at.div_euclid(1440), minute: at.rem_euclid(1440) as u16 }
+}
+
 impl EventEdit {
     fn change(&self, cx: &mut Cx<'_>, f: impl FnOnce(&mut Times)) {
         if let Some(mut t) = cx.sys.times(self.id) {
@@ -1053,11 +1059,16 @@ impl Screen for EventEdit {
             },
             Message::Chosen(c) if c >= ALARM => {
                 // One more, or one less.
-                let (mut room, mut more) = (true, false);
+                let (mut room, mut more, mut at) = (true, false, None);
                 self.change(cx, |t| {
                     let before = t.alarms.as_slice().len();
                     match (c - ALARM).checked_sub(1) {
-                        Some(i) => room = leads(s, t).get(usize::from(i)).is_none_or(|m| t.alarms.toggle(*m)),
+                        Some(i) => {
+                            if let Some(lead) = leads(s, t).get(usize::from(i)) {
+                                room = t.alarms.toggle(*lead);
+                                at = (!t.all_day && t.repeat == Repeat::Never).then(|| before_by(t, *lead));
+                            }
+                        }
                         None => t.alarms = Leads::default(),
                     }
                     more = t.alarms.as_slice().len() > before;
@@ -1065,7 +1076,10 @@ impl Screen for EventEdit {
                 if !room {
                     cx.toast(s.many_alarms);
                 } else if more {
-                    cx.alarm_is_set();
+                    match at {
+                        Some(at) => cx.alarm_is_set_for(at),
+                        None => cx.alarm_is_set(),
+                    }
                 }
             }
             Message::Chosen(c) => {

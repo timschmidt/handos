@@ -6,7 +6,7 @@ use super::categories;
 use super::parts::{choose, pop_row, restore_list, save_list};
 use super::pick::one_time;
 use crate::screen::{Cx, Gone, Message, Nav, Reply, Resume, Screen};
-use crate::services::{Day, Field, Record, Repeat, Task};
+use crate::services::{Day, Field, Moment, Record, Repeat, Task};
 use crate::strings::clock;
 use hand_ui::font::{SMALL, SMALL_BOLD, UI};
 use hand_ui::tokens::layout::ROW;
@@ -203,6 +203,23 @@ impl TaskEdit {
         }
     }
 
+    /// Gives it another day, or none: then nothing can ring either.
+    fn set_due(&self, cx: &mut Cx<'_>, due: Option<Day>) {
+        self.change(cx, |t| (t.due, t.remind) = (due, t.remind.filter(|_| due.is_some())));
+        self.is_set(cx);
+    }
+
+    /// Says so if its reminder, if it has one, is missed.
+    fn is_set(&self, cx: &mut Cx<'_>) {
+        match cx.sys.task(self.id) {
+            Some(Task { due: Some(day), remind: Some(minute), repeat: Repeat::Never, .. }) => {
+                cx.alarm_is_set_for(Moment { day, minute });
+            }
+            Some(Task { remind: Some(_), .. }) => cx.alarm_is_set(),
+            _ => {}
+        }
+    }
+
     fn ask_delete(&self, cx: &mut Cx<'_>) {
         let title = title_of(cx, Field::TaskTitle, self.id, cx.s.new_task);
         ask_delete(cx, self.id, cx.s.delete_task, &title);
@@ -279,15 +296,17 @@ impl Screen for TaskEdit {
                 cx.toast_undo(cx.s.task_deleted, Gone::Record(Record::Task, id));
                 return Nav::Back;
             }
-            Message::Reply(Reply::Day(d)) => self.change(cx, |t| t.due = Some(d)),
+            Message::Reply(Reply::Day(d)) => self.set_due(cx, Some(d)),
             Message::Reply(Reply::Time { from, .. }) => {
                 // A reminder needs a day.
                 if !cx.sys.knows_time() && cx.sys.task(self.id).is_none_or(|t| t.due.is_none()) {
                     cx.toast(cx.s.no_time_why);
                     return Nav::Stay;
                 }
-                self.change(cx, |t| (t.remind, t.due) = (Some(from), t.due.or(Some(today))));
-                cx.alarm_is_set();
+                // Without one it is the next day on which that time comes.
+                let next = today + Day::from(from <= cx.sys.now().moment().minute);
+                self.change(cx, |t| (t.remind, t.due) = (Some(from), t.due.or(Some(next))));
+                self.is_set(cx);
             }
             Message::Chosen(c) if c >= CATEGORY => match categories::chosen(Record::Task, CATEGORY, c) {
                 Ok(i) => cx.sys.set_category(Record::Task, self.id, i),
@@ -311,7 +330,7 @@ impl Screen for TaskEdit {
             // Nobody knows when today and tomorrow are.
             Message::Chosen(1..) if !cx.sys.knows_time() => cx.toast(cx.s.no_time_why),
             Message::Chosen(c) => {
-                self.change(cx, |t| t.due = c.checked_sub(1).map(|n| today + Day::from(n)));
+                self.set_due(cx, c.checked_sub(1).map(|n| today + Day::from(n)));
             }
             _ => {}
         }

@@ -62,3 +62,30 @@ fn a_radio_that_aeroplane_mode_keeps_off_says_so() {
     play(&mut s, "open radios; tap 215 42");
     assert!(on(&s, Radio::Wifi) && !on(&s, Radio::Mesh));
 }
+
+#[test]
+fn a_reminder_that_cannot_ring_is_not_taken_silently() {
+    let mut s = boot(&Disk::new());
+    let over = "That time is over: this does not ring";
+    let due = |s: &Sim<Unit>| {
+        let id = s.stage.sys.task_row(0).unwrap().id;
+        let t = s.stage.sys.task(id).unwrap();
+        (t.due, t.remind)
+    };
+    // It is 10:41. Nine o'clock, which the page offers, is tomorrow's.
+    play(&mut s, "open tasks; tap 30 303; type Call; tap 100 160; key enter");
+    assert_eq!(due(&s), (Some(TODAY + 1), Some(540)));
+    assert!(!s.stage.says(over));
+    // Today it would not ring, and without a day it has none.
+    play(&mut s, "tap 100 76; key down; key enter");
+    assert_eq!(due(&s), (Some(TODAY), Some(540)));
+    assert!(s.stage.says(over));
+    play(&mut s, "tap 100 76; key enter");
+    assert_eq!(due(&s), (None, None));
+
+    // The event starts at eleven; an hour before that is over, five minutes are not.
+    play(&mut s, "wait 9000; open calendar; tap 30 303; type Lunch; tap 100 163; key down; key down; key enter");
+    assert!(!s.stage.says(over));
+    play(&mut s, "tap 100 163; key down; key down; key down; key down; key enter");
+    assert!(s.stage.says(over));
+}

@@ -282,6 +282,15 @@ impl Cx<'_> {
         }
     }
 
+    /// The same for one that rings once, then.
+    pub(crate) fn alarm_is_set_for(&mut self, at: Moment) {
+        if self.sys.knows_time() && at <= self.sys.now().moment() {
+            self.toast(self.s.alarm_over);
+        } else {
+            self.alarm_is_set();
+        }
+    }
+
     /// The same with Undo, which brings `gone` back.
     pub fn toast_undo(&mut self, s: &str, gone: Gone) {
         self.wishes.toast = Some((s.into(), Some(gone)));
