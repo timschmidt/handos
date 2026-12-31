@@ -3,7 +3,7 @@
 //! The screens and the connection live in different tasks. Between them is a
 //! [`Line`]: the UI task calls [`Remote::exchange`](crate::remote::Remote)
 //! whenever something was typed and whenever [`Line::news`] says so, and a
-//! task with a large stack (55 KB if the feature `pq` is on) runs [`run`].
+//! task with a large stack (56 KB if the feature `pq` is on) runs [`run`].
 //!
 //! Passwords and keys pass through the line in places of their own, which are
 //! wiped as soon as they were read. What is typed and shown is wiped as well.
@@ -468,8 +468,10 @@ async fn connect<M: RawMutex, D: Dial, T: Time>(
     };
     let memory = Memory { input: &mut buffers.input, output: &mut buffers.output, window: &mut buffers.window };
     let cfg = Config::new(&t.address, t.port, &t.user);
-    let Ok(mut c) = Client::new(socket, time, random, memory, cfg) else { return Some(words.ssh_bad_host.into()) };
-    let end = session(line, &mut c, &t).await;
+    let mut client = None;
+    begin(&mut client, socket, time, random, memory, cfg);
+    let Some(c) = &mut client else { return Some(words.ssh_bad_host.into()) };
+    let end = session(line, c, &t).await;
     let why = match end {
         End::Left => None,
         End::Done => Some(Str::new()),
@@ -483,6 +485,20 @@ async fn connect<M: RawMutex, D: Dial, T: Time>(
     };
     c.close().await;
     why
+}
+
+/// Not in the future: what is made there and then moved lies on the stack below
+/// everything that the connection does later.
+#[inline(never)]
+fn begin<'a, R: Read, W: Write, T: Time>(
+    to: &mut Option<Client<'a, R, W, T>>,
+    socket: (R, W),
+    time: T,
+    random: &'a mut (dyn Random + Send),
+    memory: Memory<'a>,
+    cfg: Config<'a>,
+) {
+    *to = Client::new(socket, time, random, memory, cfg).ok();
 }
 
 /// What to tell about the end of a connection. The server's own words stand
@@ -506,7 +522,7 @@ fn why(e: Error, last_words: &str, s: &Strings) -> Str<48> {
         Error::NoCommon(_) | Error::NotSsh => 5,
         Error::Refused(_) => 6,
         Error::Random => 7,
-        Error::Protocol | Error::TooLarge(_) | Error::Usage => 8,
+        Error::KeyExchange | Error::Protocol | Error::TooLarge(_) | Error::Usage => 8,
     }]
     .into()
 }

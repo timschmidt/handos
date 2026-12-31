@@ -38,6 +38,9 @@ pub enum Error {
     NoCommon(&'static str),
     /// The other side doesn't speak SSH 2.
     NotSsh,
+    /// The server's part of the key exchange is of the wrong length, or would give a secret that
+    /// others know.
+    KeyExchange,
     /// What arrived is damaged, or not what the protocol allows.
     Protocol,
     /// A packet is larger than [`Memory::input`]. Often this is damage as well.
@@ -90,6 +93,33 @@ pub enum Event {
     Eof,
     /// The shell, command or tunnel has ended, see [`Client::exit`]. Another can be opened.
     Finished,
+}
+
+/// How the two sides agreed on their keys.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Exchange {
+    /// ML-KEM-768 with X25519, RFC 10042. In OpenSSH since 9.9.
+    MlKem,
+    /// Streamlined NTRU Prime 761 with X25519, RFC 9941. In OpenSSH since 8.5.
+    Sntrup,
+    /// Only X25519: who records the connection can read it once there is a large enough quantum
+    /// computer.
+    X25519,
+}
+
+impl Exchange {
+    /// The name in the protocol.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::MlKem => "mlkem768x25519-sha256",
+            Self::Sntrup => "sntrup761x25519-sha512",
+            Self::X25519 => "curve25519-sha256",
+        }
+    }
+
+    pub fn is_post_quantum(self) -> bool {
+        self != Self::X25519
+    }
 }
 
 /// How a shell or command ended.
@@ -251,6 +281,8 @@ pub struct Client<'a, R, W, T> {
     host_key: Option<PublicKey>,
     /// It wasn't known before.
     host_is_new: bool,
+    /// The server shows the accepted key again, for new keys of a running connection.
+    same_key: bool,
     authed: bool,
     /// The user's password can stand in for the first question.
     asked_questions: bool,
@@ -283,6 +315,7 @@ fn error(e: sunset::Error) -> Error {
         E::BigPacket { size } => Error::TooLarge(size),
         E::Custom { msg: "no random numbers" } => Error::Random,
         E::BadUsage { .. } => Error::Usage,
+        E::BadKex => Error::KeyExchange,
         // Only the host signs anything
         E::BadSig => Error::HostKey,
         E::ChannelEOF | E::SessionEOF => Error::Closed,
@@ -351,6 +384,7 @@ impl<'a, R: Read, W: Write, T: Time> Client<'a, R, W, T> {
             last_words: String::new(),
             host_key: None,
             host_is_new: false,
+            same_key: false,
             authed: false,
             asked_questions: false,
             chan: None,
@@ -433,6 +467,10 @@ impl<'a, R: Read, W: Write, T: Time> Client<'a, R, W, T> {
                     moved = true;
                 }
                 moved |= self.progress(open)?;
+                if core::mem::take(&mut self.same_key) {
+                    // Not in `progress`: its large frame must be gone by then
+                    self.accept_shown()?;
+                }
             }
             // A step without an event may have uncovered data, or made room for input
             moved |= self.take_data()?;
@@ -512,6 +550,7 @@ impl<'a, R: Read, W: Write, T: Time> Client<'a, R, W, T> {
     }
 
     /// Lets the protocol take one step.
+    #[inline(never)]
     fn progress(&mut self, open: Option<&Open<'_>>) -> Result<bool, Error> {
         let event = match self.run.progress().map_err(error)? {
             sunset::Event::None => return Ok(false),
@@ -528,7 +567,7 @@ impl<'a, R: Read, W: Write, T: Time> Client<'a, R, W, T> {
                 match self.host_key {
                     None => ask = Some(Ask::HostKey(key, None)),
                     // New keys for a running connection
-                    Some(k) if k == key => h.accept().map_err(error)?,
+                    Some(k) if k == key => self.same_key = true,
                     Some(_) => return Err(Error::HostKey),
                 }
             }
@@ -709,6 +748,14 @@ impl<'a, R: Read, W: Write, T: Time> Client<'a, R, W, T> {
         }
     }
 
+    /// How the keys of this connection were agreed on. Known since [`Event::HostKey`].
+    pub fn exchange(&self) -> Option<Exchange> {
+        let name = self.run.kex_method()?;
+        // A method that is not known here counts as an old one
+        let new = [Exchange::MlKem, Exchange::Sntrup].into_iter().find(|e| e.name() == name);
+        Some(new.unwrap_or(Exchange::X25519))
+    }
+
     /// The user has compared the key of a host that wasn't known before.
     pub fn trust_new_host(&mut self) -> Result<(), Error> {
         match self.ask {
@@ -728,12 +775,20 @@ impl<'a, R: Read, W: Write, T: Time> Client<'a, R, W, T> {
         }
     }
 
-    fn accept_host_key(&mut self, key: PublicKey, new: bool) -> Result<(), Error> {
+    /// Works out the common secret and checks the host's signature.
+    ///
+    /// With ML-KEM this takes more than 30 kB of stack, so nothing else that is large may be below
+    /// it: neither here nor in the callers, where that is possible.
+    #[inline(never)]
+    fn accept_shown(&mut self) -> Result<(), Error> {
         let Ok(sunset::Event::Cli(CliEvent::Hostkey(h))) = self.run.pending_event() else {
             return Err(Error::Usage);
         };
-        // Checks the signature
-        let r = h.accept().map_err(error);
+        h.accept().map_err(error)
+    }
+
+    fn accept_host_key(&mut self, key: PublicKey, new: bool) -> Result<(), Error> {
+        let r = self.accept_shown();
         self.answered(r)?;
         self.host_is_new = new;
         self.host_key = Some(key);
@@ -1015,11 +1070,18 @@ impl<'a, R: Read, W: Write, T: Time> Client<'a, R, W, T> {
     /// Says goodbye and sends what is left, for two seconds at most. Then drop the client, which
     /// wipes its memory, and close the socket.
     pub async fn close(&mut self) {
-        if self.over.is_none() {
+        let reason = match self.over {
+            None => Some(DisconnectReason::SSH_DISCONNECT_BY_APPLICATION),
+            // RFC 10042, section 2.1, demands it for the hybrid methods, and RFC 4253, section 7.1,
+            // that a server without a common method hears of it too
+            Some(Error::KeyExchange | Error::NoCommon(_)) => Some(DisconnectReason::SSH_DISCONNECT_KEY_EXCHANGE_FAILED),
+            Some(_) => None,
+        };
+        if let Some(reason) = reason {
             if let Some(chan) = &self.chan {
                 let _ = self.run.close_channel(chan);
             }
-            let _ = self.run.disconnect(DisconnectReason::SSH_DISCONNECT_BY_APPLICATION, "");
+            let _ = self.run.disconnect(reason, "");
             let flush = async {
                 while self.run.is_output_pending() {
                     match self.wr.write(self.run.output_buf()).await {
@@ -1029,7 +1091,7 @@ impl<'a, R: Read, W: Write, T: Time> Client<'a, R, W, T> {
                 }
             };
             let _: Either<(), ()> = select(flush, self.time.sleep(2000)).await;
-            self.over = Some(Error::Closed);
+            self.over.get_or_insert(Error::Closed);
         }
         self.ring.wipe();
     }
@@ -1064,6 +1126,7 @@ impl core::fmt::Display for Error {
             Error::Login => "login refused",
             Error::NoCommon(what) => return write!(f, "no {what} method in common"),
             Error::NotSsh => "not an SSH server",
+            Error::KeyExchange => "unusable keys from the server",
             Error::Protocol => "damaged data, or a fault of the server",
             Error::TooLarge(n) => return write!(f, "packet of {n} bytes is too large, or damaged"),
             Error::Random => "no random numbers",

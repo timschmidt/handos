@@ -113,13 +113,35 @@ fn sha256(data: &[u8]) -> String {
     String::from_utf8(p.wait_with_output().unwrap().stdout).unwrap()
 }
 
-/// 30 MB each way at the same time, while the server makes new keys all the time.
+/// The key exchanges that we offer, the best first.
+const KEX: &[&str] = &[
+    #[cfg(feature = "pq")]
+    "mlkem768x25519-sha256",
+    #[cfg(feature = "pq")]
+    "sntrup761x25519-sha512",
+    #[cfg(feature = "pq")]
+    "sntrup761x25519-sha512@openssh.com",
+    "curve25519-sha256",
+    "curve25519-sha256@libssh.org",
+];
+
+/// 10 MB and more each way at the same time, while the server makes new keys all the time.
 #[tokio::test]
 async fn large_transfers_with_new_keys() {
     let Some(dir) = folder() else { return };
-    let s = Server::openssh(&dir, "RekeyLimit 1M");
+    for (i, kex) in KEX.iter().enumerate() {
+        let s = Server::openssh(&dir, &format!("RekeyLimit 1M\nKexAlgorithms {kex}"));
+        transfer(&s, if i == 0 { 30_000_000 } else { 10_000_000 }).await;
+        let log = s.log();
+        let times = log.split("kex: algorithm: ").skip(1).filter(|l| l.split_whitespace().next() == Some(kex)).count();
+        assert_eq!(times, log.matches("SSH2_MSG_NEWKEYS received").count(), "{kex}");
+        assert!(times > if i == 0 { 20 } else { 6 }, "{kex}: {times}");
+    }
+}
+
+async fn transfer(s: &Server, size: usize) {
     let mut c = s.login(32768).await;
-    let data = Rng(1).bytes(30_000_000);
+    let data = Rng(1).bytes(size);
     c.open(Open::Command("cat")).await.unwrap();
     let (mut sent, mut got) = (0, Vec::<u8>::new());
     let mut buf = [0; 7000];
@@ -139,8 +161,6 @@ async fn large_transfers_with_new_keys() {
         }
     }
     assert!(got == data);
-    let keys = s.log().matches("SSH2_MSG_NEWKEYS received").count();
-    assert!(keys > 20, "{keys}");
 }
 
 /// Data waits, and none is lost, however slow the reader is.
@@ -295,33 +315,38 @@ async fn refused_logins() {
 #[tokio::test]
 async fn algorithms() {
     let Some(dir) = folder() else { return };
-    let kex: &[&str] = if cfg!(feature = "pq") {
-        &["mlkem768x25519-sha256", "curve25519-sha256", "curve25519-sha256@libssh.org"]
-    } else {
-        &["curve25519-sha256", "curve25519-sha256@libssh.org"]
-    };
     let one = async |line: String| {
         let s = Server::openssh(&dir, &line);
         let mut c = connect(s.port, &s.user, 4096).await;
         login(&mut c, &mut Answers::key(&s.key)).await?;
         assert_eq!(run(&mut c, "echo x").await.0, "x\n", "{line}");
+        let exchange = c.exchange().unwrap();
         let log = s.log();
+        // It says so only when it tells everything
+        assert!(!line.contains("DEBUG3") || log.contains("will use strict KEX ordering"), "{log}");
         let used = |what| {
             let l = log.lines().find(|l| l.contains(what)).unwrap();
             l.split(what).nth(1).unwrap().split_whitespace().next().unwrap().to_string()
         };
+        // An alias has another name with the same start
+        assert!(used("kex: algorithm:").starts_with(exchange.name()), "{line}: {exchange:?}");
+        assert_eq!(exchange.is_post_quantum(), !used("kex: algorithm:").starts_with("curve25519"));
         Ok::<_, Error>((used("kex: algorithm:"), used("kex: client->server cipher:")))
     };
-    for k in kex {
-        assert_eq!(one(format!("KexAlgorithms {k}")).await.unwrap().0, *k);
+    for k in KEX {
+        assert_eq!(one(format!("KexAlgorithms {k}\nLogLevel DEBUG3")).await.unwrap().0, *k);
     }
     // What a server with its own defaults takes
     let (k, cipher) = one(String::new()).await.unwrap();
     println!("OpenSSH's defaults: {k}, {cipher}");
-    assert_eq!(k, kex[0]);
+    assert_eq!(k, KEX[0]);
     for c in ["chacha20-poly1305@openssh.com", "aes256-ctr"] {
         assert!(one(format!("Ciphers {c}\nMACs hmac-sha2-256")).await.unwrap().1.starts_with(c));
     }
+    // The names of OpenSSH 9.0 to 9.8, in its order: the oldest one that is safe
+    let old = "KexAlgorithms sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org";
+    let safe = if cfg!(feature = "pq") { "sntrup761x25519-sha512@openssh.com" } else { "curve25519-sha256" };
+    assert_eq!(one(old.into()).await.unwrap().0, safe);
     // Nothing old, not even if the server has nothing else
     for (line, what) in [
         ("KexAlgorithms diffie-hellman-group14-sha256", "kex"),
@@ -329,6 +354,104 @@ async fn algorithms() {
         ("Ciphers aes256-ctr\nMACs hmac-sha1", "mac"),
     ] {
         assert_eq!(one(line.into()).await, Err(Error::NoCommon(what)), "{line}");
+    }
+}
+
+/// Stands between client and server and lets `f` change the server's part of the key exchange.
+/// Returns its port, and at the end the last packet of the client without its length and padding.
+async fn forger(to: u16, f: fn(&mut Vec<u8>)) -> (u16, tokio::task::JoinHandle<Vec<u8>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    const REPLY: u8 = 31;
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let work = tokio::spawn(async move {
+        let (a, _) = l.accept().await.unwrap();
+        let b = TcpStream::connect(("127.0.0.1", to)).await.unwrap();
+        let ((mut ar, mut aw), (mut br, mut bw)) = (a.into_split(), b.into_split());
+        let up = async {
+            let (mut all, mut buf) = (vec![], [0; 3000]);
+            while let Ok(n @ 1..) = ar.read(&mut buf).await {
+                all.extend(&buf[..n]);
+                let _ = bw.write_all(&buf[..n]).await;
+            }
+            all
+        };
+        let down = async {
+            let mut line = vec![];
+            while line.last() != Some(&b'\n') {
+                line.push(br.read_u8().await.unwrap());
+            }
+            aw.write_all(&line).await.unwrap();
+            loop {
+                let mut p = vec![0; br.read_u32().await.unwrap() as usize];
+                br.read_exact(&mut p).await.unwrap();
+                let reply = p[1] == REPLY;
+                if reply {
+                    // After the kind: the host key, the server's part, the signature
+                    let at = 6 + u32::from_be_bytes(p[2..6].try_into().unwrap()) as usize;
+                    let len = u32::from_be_bytes(p[at..at + 4].try_into().unwrap()) as usize;
+                    let mut part = p[at + 4..at + 4 + len].to_vec();
+                    f(&mut part);
+                    let mut new = p[1..at].to_vec();
+                    new.extend((part.len() as u32).to_be_bytes());
+                    new.extend(part);
+                    new.extend(&p[at + 4 + len..p.len() - p[0] as usize]);
+                    let padding = 4 + (8 - (5 + new.len() + 4) % 8) % 8;
+                    p = [vec![padding as u8], new, vec![0; padding]].concat();
+                }
+                aw.write_all(&(p.len() as u32).to_be_bytes()).await.unwrap();
+                aw.write_all(&p).await.unwrap();
+                if reply {
+                    return std::future::pending::<()>().await;
+                }
+            }
+        };
+        let all = tokio::select! { all = up => all, _ = down => unreachable!() };
+        let mut at = all.iter().position(|b| *b == b'\n').unwrap() + 1;
+        let mut last = vec![];
+        while at + 5 < all.len() {
+            let len = u32::from_be_bytes(all[at..at + 4].try_into().unwrap()) as usize;
+            last = all[at + 5..at + 4 + len - all[at + 4] as usize].to_vec();
+            at += 4 + len;
+        }
+        last
+    });
+    (port, work)
+}
+
+/// A server's part that is unusable ends the connection before anything is sent, and the server
+/// hears why. RFC 10042, section 2.1, and RFC 8731, section 3.
+#[tokio::test]
+async fn unusable_replies() {
+    let Some(dir) = folder() else { return };
+    type Change = fn(&mut Vec<u8>);
+    let bad: [(&str, Change, Error); 8] = [
+        ("empty", |p| p.clear(), Error::KeyExchange),
+        ("short", |p| _ = p.pop(), Error::KeyExchange),
+        ("long", |p| p.push(0), Error::KeyExchange),
+        ("without X25519", |p| p.truncate(p.len() - 32), Error::KeyExchange),
+        ("only X25519", |p| _ = p.drain(..p.len() - 31), Error::KeyExchange),
+        ("a point of low order", |p| _ = p.splice(p.len() - 32.., [0; 32]), Error::KeyExchange),
+        // Right by its form: the secret is another one, and the signature shows it
+        ("changed at the end", |p| *p.last_mut().unwrap() ^= 1, Error::HostKey),
+        ("changed at the start", |p| p[0] ^= 1, Error::HostKey),
+    ];
+    for kex in KEX.iter().filter(|k| !k.contains('@')) {
+        let s = Server::openssh(&dir, &format!("KexAlgorithms {kex}"));
+        for (name, change, error) in &bad {
+            let (port, sent) = forger(s.port, *change).await;
+            let mut c = connect(port, &s.user, 4096).await;
+            let mut a = Answers::key(&s.key);
+            assert_eq!(login(&mut c, &mut a).await, Err(*error), "{kex}: {name}");
+            assert_eq!(a.story, ["HostKey"]);
+            c.close().await;
+            assert_eq!(c.next().await, Err(*error));
+            drop(c);
+            let last = timeout(Duration::from_secs(5), sent).await.unwrap().unwrap();
+            // SSH_MSG_DISCONNECT with SSH_DISCONNECT_KEY_EXCHANGE_FAILED
+            assert_eq!(last.starts_with(&[1, 0, 0, 0, 3]), *error == Error::KeyExchange, "{kex}: {name}: {last:?}");
+        }
     }
 }
 

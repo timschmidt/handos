@@ -14,6 +14,11 @@ pub const SSH_NAME_CURVE25519: &str = "curve25519-sha256";
 pub const SSH_NAME_CURVE25519_LIBSSH: &str = "curve25519-sha256@libssh.org";
 /// [draft-ietf-sshm-mlkem-hybrid-kex](https://tools.ietf.org/html/rfc10042)
 pub const SSH_NAME_MLKEM_X25519: &str = "mlkem768x25519-sha256";
+/// [RFC9941](https://tools.ietf.org/html/rfc9941)
+pub const SSH_NAME_SNTRUP_X25519: &str = "sntrup761x25519-sha512";
+/// An older alias for `SSH_NAME_SNTRUP_X25519`, the only name in OpenSSH 8.5 to 9.8
+pub const SSH_NAME_SNTRUP_X25519_OPENSSH: &str =
+    "sntrup761x25519-sha512@openssh.com";
 /// [RFC8308](https://tools.ietf.org/html/rfc8308) Extension Negotiation
 pub const SSH_NAME_EXT_INFO_S: &str = "ext-info-s";
 /// [RFC8308](https://tools.ietf.org/html/rfc8308) Extension Negotiation

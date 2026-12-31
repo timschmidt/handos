@@ -14,6 +14,9 @@ The patches are written to be sent upstream, one topic each, with tests, in the 
 | 6 | Larger windows with credit given by the application, keep-alive, and events that wait for a person. |
 | 7 | Random numbers from the caller, and refusal of an all-zero X25519 result as RFC 8731 demands. |
 | 8 | Fixes the loss of a packet that arrives right after an event. |
+| 9 | A key exchange that fails must be answered with a disconnect message, which could not be sent then. |
+| 10 | The key exchange of OpenSSH before 9.9, and less stack for both that withstand quantum computers: 32 kB instead of 55. |
+| 11 | To warn about servers that have neither. |
 
 They have not been sent. If a release contains them, delete this folder and depend on that release.
 

@@ -109,11 +109,12 @@ impl Server {
         let d = dir.display();
         let host_key = if more.contains("HostKey ") { String::new() } else { format!("HostKey {d}/host\n") };
         let sftp = if more.contains("Subsystem ") { "" } else { "Subsystem sftp internal-sftp\n" };
+        let level = if more.contains("LogLevel ") { "" } else { "LogLevel DEBUG1\n" };
         let more = more.replace("DIR", dir.to_str().unwrap());
         let config = format!(
             "ListenAddress 127.0.0.1\nPort {port}\n{host_key}AuthorizedKeysFile {d}/user.pub\nPidFile none\n\
              StrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n\
-             AllowUsers {user}@127.0.0.1\nAllowAgentForwarding no\nX11Forwarding no\nLogLevel DEBUG1\n\
+             AllowUsers {user}@127.0.0.1\nAllowAgentForwarding no\nX11Forwarding no\n{level}\
              {sftp}{more}\n"
         );
         std::fs::write(dir.join("config"), config).unwrap();

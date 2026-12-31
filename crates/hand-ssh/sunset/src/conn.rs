@@ -30,6 +30,9 @@ pub(crate) struct Conn<CS: CliServ> {
 
     sess_id: Option<SessId>,
 
+    /// The latest key exchange method that was agreed on
+    kex_method: Option<&'static str>,
+
     cliserv: CS,
 
     /// Algorithm preferences for KEX
@@ -219,6 +222,7 @@ impl<CS: CliServ> Conn<CS> {
 
         Conn {
             sess_id: None,
+            kex_method: None,
             kex: Kex::new(),
             remote_version: ident::RemoteVersion::new(CS::is_client()),
             state: ConnState::SendIdent,
@@ -403,6 +407,10 @@ impl<CS: CliServ> Conn<CS> {
         r
     }
 
+    pub(crate) fn kex_method(&self) -> Option<&'static str> {
+        self.kex_method
+    }
+
     fn is_first_kex(&self) -> bool {
         self.sess_id.is_none()
     }
@@ -432,6 +440,7 @@ impl<CS: CliServ> Conn<CS> {
                     self.is_first_kex(),
                     s,
                 )?;
+                self.kex_method = self.kex.method();
             }
             Packet::KexDHInit(_p) => {
                 disp.event = self.kex.handle_kexdhinit()?;

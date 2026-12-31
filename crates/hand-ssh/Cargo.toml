@@ -10,8 +10,9 @@ publish = false
 
 [features]
 default = ["pq"]
-# Hybrid post-quantum key exchange, mlkem768x25519-sha256. See the README for what it costs.
-pq = ["sunset/mlkem"]
+# Hybrid post-quantum key exchange: mlkem768x25519-sha256, and sntrup761x25519-sha512 for OpenSSH
+# before 9.9. See the README for what it costs.
+pq = ["sunset/mlkem", "sunset/sntrup761"]
 
 [dependencies]
 # Upstream's main branch with the changes in `patches/`, see `sunset/HANDOS.md`.
@@ -34,6 +35,7 @@ zeroize = { version = "1.8", default-features = false }
 
 [dev-dependencies]
 hand-testkit = { path = "../hand-testkit" }
+sntrup761 = { path = "sntrup761" }
 embedded-io-adapters = { version = "0.7", features = ["tokio-1"] }
 tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "process", "rt", "signal", "time"] }
 

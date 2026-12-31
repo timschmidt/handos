@@ -461,7 +461,14 @@ impl<'a> TrafOut<'a> {
     ) -> Result<()> {
         let is_kex = matches!(p.category(), packets::Category::Kex);
 
-        if is_kex || (self.deferred_packets.is_empty() && !self.sending_kex) {
+        // Ends everything, and is allowed at any time (RFC4253 7.1). It is most
+        // needed when a key exchange has failed.
+        let is_end = matches!(p, packets::Packet::Disconnect(_));
+
+        if is_kex
+            || is_end
+            || (self.deferred_packets.is_empty() && !self.sending_kex)
+        {
             // Send the packet normally if it fits.
             // KEX packets can be sent even if other packets are deferred
             // (KEX packets don't get deferred themselves).

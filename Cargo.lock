@@ -1423,6 +1423,7 @@ dependencies = [
  "hmac",
  "sha1",
  "sha2",
+ "sntrup761",
  "sunset",
  "tokio",
  "zeroize",
@@ -2734,6 +2735,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sntrup761"
+version = "0.4.0"
+dependencies = [
+ "chacha20",
+ "rand",
+ "sha2",
+ "subtle",
+ "thiserror 2.0.24",
+ "zeroize",
+]
+
+[[package]]
 name = "socket2"
 version = "0.6.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2799,6 +2812,7 @@ dependencies = [
  "rand_core",
  "sha2",
  "snafu",
+ "sntrup761",
  "subtle",
  "sunset-sshwire-derive",
  "x25519-dalek",

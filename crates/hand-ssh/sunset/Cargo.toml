@@ -36,9 +36,11 @@ subtle = { version = "2.6", default-features = false }
 ed25519-dalek = { version = "3.0", default-features = false, features = ["zeroize", "rand_core", "hazmat"] }
 x25519-dalek = { version = "3.0", default-features = false, features = ["zeroize", "static_secrets"] }
 ml-kem = { version = "0.3.2", default-features = false, features = ["zeroize"], optional = true }
+sntrup761 = { path = "../sntrup761", optional = true }
 
 [features]
 mlkem = ["dep:ml-kem"]
+sntrup761 = ["dep:sntrup761"]
 larger = []
 
 [lints.rust]
