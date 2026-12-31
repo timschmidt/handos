@@ -31,6 +31,10 @@ release = []
 cellular = ["dep:hand-cell", "hand-system/cellular"]
 # For the bench: on trial it starts with the least, and the port adds the rest.
 steps = []
+# The Bluetooth controller. Until a screen uses it, only the console can start
+# it. It takes 28 KB of internal memory from the main stack even while it is
+# off, and 106 KB of flash, so without the feature nothing of it is linked.
+bluetooth = ["esp-radio/ble", "esp-radio/coex"]
 # The console's `off SECONDS`, to try switching off where nobody can press the
 # side key. The device leaves USB for that time.
 off-timer = []
@@ -85,7 +89,7 @@ x25519-dalek = { version = "3", default-features = false, features = ["static_se
 esp-bootloader-esp-idf = { version = "=0.7.0", features = ["esp32s3"] }
 esp-println = { version = "=0.19.0", default-features = false, features = ["esp32s3", "jtag-serial", "critical-section"] }
 esp-alloc = { version = "=0.12.0", features = ["esp32s3", "internal-heap-stats"] }
-esp-radio = { version = "=1.0.0-rc.0", features = ["esp32s3", "wifi", "ble", "coex", "unstable"] }
+esp-radio = { version = "=1.0.0-rc.0", features = ["esp32s3", "wifi", "unstable"] }
 embassy-net = { version = "0.9", features = ["dhcpv4", "dns", "medium-ethernet", "proto-ipv4", "proto-ipv6", "tcp", "udp"] }
 esp-radio-rtos-driver = "=0.5.0"
 embassy-embedded-hal = "0.6"

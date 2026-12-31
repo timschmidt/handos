@@ -275,14 +275,14 @@ async fn main(spawner: Spawner) {
         // SAFETY: the bytes of a stack need not be initialised.
         let network = unsafe { memory::psram::<thread::Stack<{ 96 * 1024 }>>().assume_init_mut() };
         memory::paint("network", network);
-        let (wifi, bt) = (p.WIFI, p.BT);
+        let wifi = p.WIFI;
         thread::ThreadSpawner::from_static(network)
             .with_name("network")
             .with_priority(1)
             .with_pinned_to(Cpu::ProCpu)
             .spawn(move || {
                 NET_TASKS.init(Executor::new()).run(|s| {
-                    s.spawn(memory::far(memory::far_away(net::run(s, wifi, bt))).unwrap());
+                    s.spawn(memory::far(memory::far_away(net::run(s, wifi))).unwrap());
                     s.spawn(memory::wiper("network", &memory::LOCKED[0]).unwrap());
                 })
             })

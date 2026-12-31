@@ -17,18 +17,16 @@ use embassy_net::{
 };
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel, once_lock::OnceLock};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
-use esp_hal::{
-    peripherals::{BT, WIFI},
-    rng::Rng,
-};
-use esp_radio::{
-    ble::controller::BleConnector,
-    wifi::{
-        AuthenticationMethod, AuthenticationMethodConfig, Config as WifiConfig, ConnectionError, ControllerConfig,
-        DisconnectReason, Interface, PowerSaveMode, WifiController,
-        scan::{ScanConfig, ScanTypeConfig},
-        sta::StationConfig,
-    },
+#[cfg(feature = "bluetooth")]
+use esp_hal::peripherals::BT;
+use esp_hal::{peripherals::WIFI, rng::Rng};
+#[cfg(feature = "bluetooth")]
+use esp_radio::ble::controller::BleConnector;
+use esp_radio::wifi::{
+    AuthenticationMethod, AuthenticationMethodConfig, Config as WifiConfig, ConnectionError, ControllerConfig,
+    DisconnectReason, Interface, PowerSaveMode, WifiController,
+    scan::{ScanConfig, ScanTypeConfig},
+    sta::StationConfig,
 };
 use hand_net::http::{self, Buffers};
 #[cfg(feature = "tls")]
@@ -58,6 +56,7 @@ pub enum Ask {
     /// Look for networks so many times.
     Scan(u32),
     /// Start the Bluetooth controller. It stays silent: nobody advertises.
+    #[cfg(feature = "bluetooth")]
     Bluetooth,
     Off,
 }
@@ -138,7 +137,7 @@ enum Joined {
     Settings,
 }
 
-pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>, bt: BT<'static>) {
+pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>) {
     spawner.spawn(memory::far(memory::far_away(card::both())).unwrap());
     spawner.spawn(memory::far(memory::far_away(crate::put::run())).unwrap());
     let mut stack = None;
@@ -182,6 +181,7 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>, bt: BT<'static>) {
             spawner.spawn(memory::far(memory::far_away(post::carry(stack))).unwrap());
             stack
         });
+        #[cfg(feature = "bluetooth")]
         let mut bluetooth = None;
         let mut joined = Joined::No;
         let mut again = Instant::MAX;
@@ -278,24 +278,13 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>, bt: BT<'static>) {
                     again = Instant::MAX;
                 }
                 Ask::Scan(n) => scan(&mut radio, n).await,
-                Ask::Bluetooth if bluetooth.is_none() => {
-                    let start = Instant::now();
-                    // SAFETY: only one connector exists at a time: `bluetooth`
-                    // is empty here, and it is dropped before the next round.
-                    let device = unsafe { bt.clone_unchecked() };
-                    match BleConnector::new(device, Default::default()) {
-                        Ok(b) => {
-                            bluetooth = Some(b);
-                            println!("hand_radio bluetooth started_ms={}", start.elapsed().as_millis());
-                        }
-                        Err(e) => println!("hand_radio bluetooth {e:?}"),
-                    }
-                }
-                Ask::Bluetooth => {}
+                #[cfg(feature = "bluetooth")]
+                Ask::Bluetooth => bluetooth = bluetooth.or_else(start_bluetooth),
                 Ask::Off => break,
             }
             println!("hand_done");
         }
+        #[cfg(feature = "bluetooth")]
         drop(bluetooth);
         drop(radio);
         RADIO.store(false, Ordering::Relaxed);
@@ -304,6 +293,23 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>, bt: BT<'static>) {
         if joined == Joined::Settings {
             // Switched off from the console, but the settings want it.
             tell(0, News::Lost).await;
+        }
+    }
+}
+
+#[cfg(feature = "bluetooth")]
+fn start_bluetooth() -> Option<BleConnector<'static>> {
+    let start = Instant::now();
+    // SAFETY: nobody else takes it, and only one connector exists at a time:
+    // the last one is gone when this is called.
+    match BleConnector::new(unsafe { BT::steal() }, Default::default()) {
+        Ok(b) => {
+            println!("hand_radio bluetooth started_ms={}", start.elapsed().as_millis());
+            Some(b)
+        }
+        Err(e) => {
+            println!("hand_radio bluetooth {e:?}");
+            None
         }
     }
 }
