@@ -228,9 +228,10 @@ overflow-checks = false
 opt-level = "z"
 overflow-checks = false
 
-# Loops over pixels.
+# Loops over pixels. On the unit level 3 was not faster, neither for screens nor
+# for dragging a map, and took 39 KB more for these two.
 [profile.release.package.hand-ui]
-opt-level = 3
+opt-level = 2
 overflow-checks = false
 
 # Its tests run with these checks; here they would cost flash.
@@ -239,7 +240,7 @@ overflow-checks = false
 
 # Loops over pixels, and data from outside.
 [profile.release.package.hand-map]
-opt-level = 3
+opt-level = 2
 overflow-checks = true
 
 # Once per picture over all of it, 30 times a second.
