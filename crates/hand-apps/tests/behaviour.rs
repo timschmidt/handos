@@ -737,7 +737,12 @@ fn without_a_card_maps_leads_to_the_position() {
 #[test]
 fn a_radio_has_a_page_and_a_switch() {
     let y = |r: usize| 22 + 35 + 33 * r as i32 + 16;
-    for (i, r, page) in [(0, Radio::Wifi, Id::Wifi), (2, Radio::Mesh, Id::Nodes), (4, Radio::Gps, Id::Gps)] {
+    for (i, r, page) in [
+        (0, Radio::Wifi, Id::Wifi),
+        (1, Radio::Bluetooth, Id::Bluetooth),
+        (2, Radio::Mesh, Id::Nodes),
+        (4, Radio::Gps, Id::Gps),
+    ] {
         for on in [true, false] {
             let mut s = Stage::new();
             s.sys.set_radio(r, on);
@@ -758,14 +763,11 @@ fn a_radio_has_a_page_and_a_switch() {
             assert_eq!((s.shell.screen(), s.sys.radio(r).on), (page, Some(!on)));
         }
     }
-    // One without a page is switched by the whole row; what is not there does
-    // nothing.
+    // What is not there does nothing.
     let mut s = Stage::new();
     s.open(Id::Radios, 0);
-    let on = s.sys.radio(Radio::Bluetooth).on.unwrap();
-    s.tap(60, y(1));
     s.tap(60, y(3));
-    assert_eq!((s.shell.screen(), s.sys.radio(Radio::Bluetooth).on), (Id::Radios, Some(!on)));
+    assert_eq!((s.shell.screen(), s.sys.radio(Radio::Cellular).on), (Id::Radios, None));
 }
 
 /// The page of a receiver that is off can switch it on.

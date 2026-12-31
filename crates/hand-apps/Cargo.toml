@@ -17,6 +17,7 @@ workspace = true
 
 [dependencies]
 hand-ui = { path = "../hand-ui" }
+hand-hid = { path = "../hand-hid" }
 # The licence texts that must be shown.
 hand-about = { path = "../hand-about" }
 # Only its geometry: places, distances, the scale.

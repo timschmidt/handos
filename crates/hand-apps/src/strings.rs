@@ -171,6 +171,49 @@ strings! {
     forget_network: &'static str = "Forget network",
     forget_ask: [&'static str; 2] = ["Forget “", "”? Its password is deleted here."],
 
+    // Bluetooth
+    // In the order of `hand_system::keyboards`.
+    keyboard_says: [&'static str; 12] = [
+        "Connected", "Connected, not checked", "Paired", "Not paired", "Keyboard without a name", "Starting…",
+        "Waits for a keyboard", "No keyboard paired", "Looking…", "Waits: others need its memory",
+        "Stopped to save battery", "Does not start",
+    ],
+    // For its row, and for the page about it.
+    keyboard_troubles: [[&'static str; 2]; 7] = [
+        ["Did not answer", "It does not answer. Is it still in pairing mode, and near?"],
+        ["Too old", "It cannot pair in the safe way (LE Secure Connections). HandOS does not use an older one."],
+        ["Wrong number", "The number was wrong, or came too late. Each try has a new one."],
+        ["Pair it again", "It does not know this device any more. Forget it here, and pair it again."],
+        ["Not a keyboard", "It has no keys that HandOS understands."],
+        ["Refused", "It did not go through with it. Try again."],
+        ["No room", "Four keyboards are paired. Forget one of them first."],
+    ],
+    bluetooth_off: &'static str = "Bluetooth is off",
+    bluetooth_off_why: &'static str = "Switched on, it connects\nkeyboards with Bluetooth LE.",
+    look_for_keyboards: &'static str = "Look for keyboards",
+    looking_for_keyboards: &'static str = "Looking for keyboards…",
+    looking_why: &'static str = "Put yours into pairing mode.\nThis takes one minute at most.",
+    no_keyboards: &'static str = "No keyboards found",
+    no_keyboards_why: &'static str = "Is it in pairing mode, and near?\nOlder Bluetooth is not heard.",
+    no_paired: &'static str = "No keyboard yet",
+    no_paired_why: &'static str = "Put yours into pairing mode,\nand look for it here.",
+    bluetooth_note: &'static str =
+        "The device does not sleep while Bluetooth runs. On battery it stops after 5 minutes without a key or a touch.",
+    pair_keyboard: &'static str = "Pair keyboard",
+    pair_it: &'static str = "Pair",
+    calls_keyboard: [&'static str; 2] = ["Connecting to “", "”…"],
+    type_there: [&'static str; 2] = ["Type this on “", "”, then Enter:"],
+    not_checked: &'static str = "Not checked",
+    not_checked_ask: [&'static str; 2] = [
+        "“", "” cannot type a number. So nobody can tell if somebody stands in between and reads or types along. \
+        Pair only if you are sure who is near.",
+    ],
+    now_connected: [&'static str; 2] = ["“", "” is paired and connected."],
+    keyboard_rests: &'static str = "The keyboard waits: others need its memory.",
+    forget_keyboard: &'static str = "Forget keyboard",
+    forget_keyboard_ask: [&'static str; 2] = ["Forget “", "”? To use it again it has to be paired."],
+    key_layouts: [&'static str; 3] = ["US", "UK", "German"],
+
     // Power
     power: &'static str = "Power",
     at_todays_use: &'static str = "at today's use",
@@ -517,12 +560,13 @@ strings! {
         "WAV 48 kHz, 346 MB an hour",
     ],
     try_it: &'static str = "Try",
-    keys: [Item; 5] = [
+    keys: [Item; 6] = [
         item("Hold time", "Until a press counts as a hold", &["0.3 s", "0.5 s", "0.8 s", "1.2 s"]),
         item("Repeat after", "Arrows and delete", &["0.3 s", "0.4 s", "0.7 s", "Never"]),
         item("Enter sends", "And shift-Enter makes a new line", &[]),
         item("Keyboard light", "", &["Never", "With screen", "Always"]),
         item("Light on pick-up", "Uses a little battery", &[]),
+        item("External keyboard", "What is printed on it", &["US", "UK", "German"]),
     ],
     security: [Item; 5] = [
         item("PIN", "Six digits", &[]),

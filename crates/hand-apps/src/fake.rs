@@ -47,6 +47,8 @@ pub struct Fake {
     /// Networks around, and whether the first list is in.
     pub around: (usize, bool),
     pub bluetooth: bool,
+    /// Those of Bluetooth.
+    pub outer: Outer,
     pub mesh: bool,
     /// Nothing works that radio yet.
     pub no_mesh: bool,
@@ -241,6 +243,7 @@ impl Fake {
             wifi: true,
             around: (NETWORKS.len(), true),
             bluetooth: false,
+            outer: Outer::START,
             mesh: true,
             no_mesh: false,
             gps: false,
@@ -384,7 +387,10 @@ impl Radios for Fake {
         let (on, short, detail, share) = match r {
             Radio::Mesh if self.no_mesh => return RadioState::default(),
             Radio::Wifi => (on && self.wifi, name, text!("{name} · 192.168.4.23"), 31),
-            Radio::Bluetooth => (on && self.bluetooth, "On", "On".into(), 0),
+            Radio::Bluetooth => {
+                let with = self.outer.list.iter().flatten().find(|k| k.connected);
+                (on && self.bluetooth, "On", with.map_or("No keyboard paired", |k| &k.name).into(), 0)
+            }
             Radio::Mesh => (on && self.mesh, "14 near", "MeshCore · 869.6 MHz · 14 nodes".into(), 52),
             Radio::Gps => (on && self.gps, "On", "Fix, 9 satellites".into(), 12),
             Radio::Cellular if !self.modem => {
@@ -434,6 +440,73 @@ impl Radios for Fake {
         if self.joined.0 == i {
             self.joined = (usize::MAX, Str::new());
         }
+    }
+    fn keyboards(&self) -> usize {
+        self.outer.list.iter().flatten().count()
+    }
+    fn keyboard(&self, i: usize) -> Option<Keyboard> {
+        self.outer.list.iter().flatten().nth(i).copied()
+    }
+    fn keyboard_search(&self) -> Search {
+        self.outer.search
+    }
+    fn look_for_keyboards(&mut self) {
+        self.outer.search = Search::Looks;
+        self.outer.found();
+    }
+    fn pair_keyboard(&mut self, id: u64) {
+        let k = self.outer.list.iter().flatten().find(|k| k.id == id);
+        self.outer.step = k.map(|k| (k.name, KeyboardStep::Calls));
+        self.outer.search = Search::Done;
+    }
+    fn keyboard_step(&self) -> Option<(Str<32>, KeyboardStep)> {
+        self.outer.step
+    }
+    fn trust_keyboard(&mut self) {
+        self.outer.step.iter_mut().for_each(|s| s.1 = KeyboardStep::Calls);
+        self.outer.trusted = true;
+    }
+    fn end_keyboard_step(&mut self) {
+        self.outer.step = None;
+    }
+    fn forget_keyboard(&mut self, id: u64) {
+        for k in &mut self.outer.list {
+            k.take_if(|k| k.id == id);
+        }
+    }
+}
+
+/// Keyboards of the scenes.
+pub struct Outer {
+    pub list: [Option<Keyboard>; 4],
+    pub search: Search,
+    pub step: Option<(Str<32>, KeyboardStep)>,
+    /// The owner said yes to one that cannot type a number.
+    pub trusted: bool,
+}
+
+impl Outer {
+    const START: Self = Self { list: [None; 4], search: Search::Never, step: None, trusted: false };
+
+    fn add(&mut self, id: u64, name: &str, state: &str, bars: u8) {
+        let paired = bars == 0;
+        let k = Keyboard { id, name: name.into(), state: state.into(), paired, connected: state == "Connected", bars };
+        if let Some(free) = self.list.iter_mut().find(|k| k.is_none()) {
+            *free = Some(k);
+        }
+    }
+
+    /// What is around.
+    pub fn found(&mut self) {
+        self.add(3, "Travel keys", "Not paired", 4);
+        self.add(4, "Keyboard without a name", "Not paired", 2);
+    }
+
+    /// What was paired before.
+    pub fn paired(&mut self) {
+        (self.search, self.trusted) = (Search::Cannot, false);
+        self.add(1, "Desk keyboard", "Connected", 0);
+        self.add(2, "Folding keyboard", "Pair it again", 0);
     }
 }
 

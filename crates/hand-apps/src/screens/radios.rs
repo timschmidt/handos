@@ -23,7 +23,7 @@ fn page_of(cx: &Cx<'_>, r: Radio) -> Option<Id> {
         Radio::Gps => Some(Id::Gps),
         Radio::Mesh => cx.sys.built(Feature::App(Id::Nodes)).then_some(Id::Nodes),
         Radio::Cellular => cx.sys.built(Feature::App(Id::Phone)).then_some(Id::Phone),
-        Radio::Bluetooth => None,
+        Radio::Bluetooth => Some(Id::Bluetooth),
     }
 }
 

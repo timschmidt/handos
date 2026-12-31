@@ -178,7 +178,7 @@ def radios(c):
     rows = [("Wi-Fi", "Attic · 192.168.4.23", 1), ("Bluetooth", "Off", 0), ("LoRa mesh", "MeshCore · 869.6 MHz · 14 nodes", 1),
             ("Cellular", "Not fitted (audio model)", None), ("GPS", "Off · last fix 09:12", 0)]
     for i, (a, b, on) in enumerate(rows):
-        ui.row(c, TOP + 35 + i * ROW, a, b, toggle=on, sel=False, chev=on is not None and a != "Bluetooth")
+        ui.row(c, TOP + 35 + i * ROW, a, b, toggle=on, sel=False, chev=on is not None)
     ui.row(c, TOP, "Aeroplane mode", toggle=False, bold=True)
     c.rect(0, TOP + 33, W, 2)
     y = TOP + 35 + 5 * ROW + 8
@@ -188,6 +188,66 @@ def radios(c):
         ui.progress(c, 60, y + 15 + i * 13, 140, v)
         c.text(232, y + 15 + i * 13, f"{round(v * 100)}%", "small", align="r")
     ui.bar(c, "Region…", right=("Reticulum",))
+
+
+BLUETOOTH_NOTE = "The device does not sleep while Bluetooth runs. On battery it stops after 5 minutes without a key or a touch."
+
+
+def bluetooth(c, detail, rows, *actions, on=True):
+    ui.title(c, "Bluetooth", ui.STATE + (("bluetooth",) if on else ()), back=True)
+    ui.row(c, TOP, "Bluetooth", detail, toggle=on, bold=True)
+    c.rect(0, TOP + 32, W, 2)
+    if on:
+        y = BOT - 46
+        c.rect(0, y, W, 1)
+        c.para(8, y + 5, BLUETOOTH_NOTE, 224, "small", 13)
+    for i, (a, b, bars) in enumerate(rows):
+        y = TOP + 34 + i * ROW
+        ui.row(c, y, a, b, bold=b == "Connected", sel=b == "Connected")
+        if bars:
+            c.icon(I.cells(bars), 220, y + 10)
+    ui.bar(c, *actions, right=("pop:US",) if on else ())
+
+
+FOUND = (("Travel keys", "Not paired", 4), ("Keyboard without a name", "Not paired", 2))
+
+
+@screen("10b-bluetooth-off", "Bluetooth switched off: no controller, no memory and no current are used. It serves external keyboards only.")
+def bluetooth_off(c):
+    bluetooth(c, None, (), on=False)
+    ui.empty(c, "satellite", "Bluetooth is off", "Switched on, it connects\nkeyboards with Bluetooth LE.")
+
+
+@screen("10c-bluetooth", "Keyboards that are paired. One is connected at a time, and comes back by itself. What this costs stands below. At the right: what is printed on the keys.")
+def bluetooth_paired(c):
+    bluetooth(c, "Desk keyboard", (("Desk keyboard", "Connected", 0), ("Folding keyboard", "Pair it again", 0)))
+
+
+@screen("10d-bluetooth-looking", "Looking for keyboards, for a minute at most and only while the page is open.")
+def bluetooth_looking(c):
+    bluetooth(c, "No keyboard paired", FOUND)
+
+
+@screen("10e-keyboard-passkey", "Pairing. The number is typed on the new keyboard, which proves that nobody stands in between. Until then it can type nothing here.")
+def keyboard_passkey(c):
+    bluetooth(c, "No keyboard paired", FOUND, "Look for keyboards")
+    x, y, w = ui.dialog(c, "Pair keyboard", "Type this on “Travel keys”, then Enter:", [("Cancel", {})], extra=62)
+    c.text(x + w // 2 - 6, y + 10, "047", "num48", align="r")
+    c.text(x + w // 2 + 6, y + 10, "110", "num48")
+
+
+@screen("10f-keyboard-unchecked", "A keyboard that cannot type a number is a question of its own, and Cancel has the focus.")
+def keyboard_unchecked(c):
+    bluetooth(c, "No keyboard paired", FOUND, "Look for keyboards")
+    ui.dialog(c, "Not checked", "“Travel keys” cannot type a number. So nobody can tell if somebody stands in between and reads or types along. "
+              "Pair only if you are sure who is near.", [("Cancel", {"default": True}), ("Pair", {})], icon="alert")
+
+
+@screen("10g-keyboard-failed", "What went wrong, and why. A keyboard without LE Secure Connections is not paired in the older way.")
+def keyboard_failed(c):
+    bluetooth(c, "No keyboard paired", FOUND, "Look for keyboards")
+    ui.dialog(c, "Pair keyboard", "It cannot pair in the safe way (LE Secure Connections). HandOS does not use an older one.",
+              [("Close", {"default": True})], icon="alert")
 
 
 @screen("11-setup", "First start. Six steps, all skippable except the radio region, without which LoRa stays off.")

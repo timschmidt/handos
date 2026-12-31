@@ -313,6 +313,83 @@ pub trait Radios {
     fn join(&mut self, i: usize, password: &str);
     /// Leaves this network and deletes its password.
     fn forget(&mut self, _i: usize) {}
+
+    // Keyboards over Bluetooth. Whoever has no such radio leaves them out.
+
+    /// Those that are paired, and behind them those that were found.
+    fn keyboards(&self) -> usize {
+        0
+    }
+    fn keyboard(&self, _i: usize) -> Option<Keyboard> {
+        None
+    }
+    fn keyboard_search(&self) -> Search {
+        Search::Cannot
+    }
+    /// Looks for a limited time.
+    fn look_for_keyboards(&mut self) {}
+    fn pair_keyboard(&mut self, _id: u64) {}
+    /// How far that is, and with whom.
+    fn keyboard_step(&self) -> Option<(Str<32>, KeyboardStep)> {
+        None
+    }
+    /// Yes to [`KeyboardStep::Unchecked`].
+    fn trust_keyboard(&mut self) {}
+    /// Ends the pairing, or forgets how it ended.
+    fn end_keyboard_step(&mut self) {}
+    /// Deletes what it was paired with. One that is connected goes.
+    fn forget_keyboard(&mut self, _id: u64) {}
+}
+
+/// An external keyboard.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Keyboard {
+    /// The list changes while one looks at it; this does not.
+    pub id: u64,
+    pub name: Str<32>,
+    pub state: Str<48>,
+    pub paired: bool,
+    pub connected: bool,
+    /// 0 to 4, of one that is not paired.
+    pub bars: u8,
+}
+
+/// Whether somebody looks for keyboards.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Search {
+    /// Not now: one is connected, or the radio does something else.
+    Cannot,
+    Never,
+    Looks,
+    /// It is over.
+    Done,
+}
+
+/// How far pairing is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KeyboardStep {
+    Calls,
+    /// To be typed there. Six digits.
+    Passkey(u32),
+    /// It has no way to type one: does the owner want it all the same?
+    Unchecked,
+    Done,
+    Failed(KeyboardTrouble),
+}
+
+/// `Strings::keyboard_troubles`, in its order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KeyboardTrouble {
+    Gone,
+    /// It cannot do LE Secure Connections.
+    TooOld,
+    Passkey,
+    /// It knows nothing of us any more.
+    Forgotten,
+    NoKeyboard,
+    Refused,
+    /// There are as many as can be kept.
+    Full,
 }
 
 /// What the list of notes shows.

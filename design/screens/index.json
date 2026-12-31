@@ -73,7 +73,49 @@
   "id": "10-radios",
   "group": "System",
   "note": "Radios. Every transmitter in one place, with what it is doing and what it costs. A row opens its page; only the switch switches.",
-  "black": 0.122,
+  "black": 0.123,
+  "grey": false
+ },
+ {
+  "id": "10b-bluetooth-off",
+  "group": "System",
+  "note": "Bluetooth switched off: no controller, no memory and no current are used. It serves external keyboards only.",
+  "black": 0.07,
+  "grey": false
+ },
+ {
+  "id": "10c-bluetooth",
+  "group": "System",
+  "note": "Keyboards that are paired. One is connected at a time, and comes back by itself. What this costs stands below. At the right: what is printed on the keys.",
+  "black": 0.173,
+  "grey": false
+ },
+ {
+  "id": "10d-bluetooth-looking",
+  "group": "System",
+  "note": "Looking for keyboards, for a minute at most and only while the page is open.",
+  "black": 0.084,
+  "grey": false
+ },
+ {
+  "id": "10e-keyboard-passkey",
+  "group": "System",
+  "note": "Pairing. The number is typed on the new keyboard, which proves that nobody stands in between. Until then it can type nothing here.",
+  "black": 0.197,
+  "grey": false
+ },
+ {
+  "id": "10f-keyboard-unchecked",
+  "group": "System",
+  "note": "A keyboard that cannot type a number is a question of its own, and Cancel has the focus.",
+  "black": 0.191,
+  "grey": false
+ },
+ {
+  "id": "10g-keyboard-failed",
+  "group": "System",
+  "note": "What went wrong, and why. A keyboard without LE Secure Connections is not paired in the older way.",
+  "black": 0.177,
   "grey": false
  },
  {
@@ -1109,7 +1151,7 @@
   "id": "86-keys",
   "group": "Settings pages",
   "note": "Keys and touch. For slow or heavy fingers, the two times come first.",
-  "black": 0.083,
+  "black": 0.092,
   "grey": false
  },
  {

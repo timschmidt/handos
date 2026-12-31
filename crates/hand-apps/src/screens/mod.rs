@@ -17,6 +17,7 @@ mod contacts;
 mod files;
 mod find;
 mod games;
+mod keyboards;
 pub(crate) mod launcher;
 mod lock;
 mod maps;
@@ -129,6 +130,9 @@ screens! {
     Wifi: radios::Wifi,
     /// Sheet: the password. Argument: the network's index.
     WifiJoin: radios::WifiJoin,
+    Bluetooth: keyboards::Bluetooth,
+    /// Sheet: how far pairing is.
+    KeyboardPair: keyboards::KeyboardPair,
     Power: power::Power,
     PowerUse: power::PowerUse,
     /// Sheet: what the USB port does.

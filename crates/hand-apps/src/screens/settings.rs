@@ -175,6 +175,7 @@ fn rows(s: &'static Strings, page: u32) -> (&'static [Item], &'static [What]) {
                 Switch(Pref::EnterSends),
                 Choice(Pref::KeyLight),
                 Switch(Pref::RaiseToWake),
+                Choice(Pref::KeyLayout),
             ],
         ),
         SECURITY => (

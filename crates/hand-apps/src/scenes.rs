@@ -9,9 +9,9 @@ use crate::fake::Fake;
 use crate::screen::Notice;
 use crate::services::{
     Age, Agenda, AreaPlan, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection, Delivery, Drawer, Errand,
-    Field, Finding, Incoming, Maps, Modem, Moment, Offer, Outgoing, Pairing, Pref, Receiving, Record, Records, Saving,
-    SentTime, Settings, Shows, Space, SyncNews, System, Tape, Test, Tested, Times, Trip, Trouble, UpdateState, Verdict,
-    Wants,
+    Field, Finding, Incoming, KeyboardStep, KeyboardTrouble, Maps, Modem, Moment, Offer, Outgoing, Pairing, Pref,
+    Receiving, Record, Records, Saving, Search, SentTime, Settings, Shows, Space, SyncNews, System, Tape, Test, Tested,
+    Times, Trip, Trouble, UpdateState, Verdict, Wants,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, SCREEN, Str, Surface, Switch, Told, WORDS};
@@ -35,7 +35,7 @@ fn next() -> Offer {
 }
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 223] = [
+pub static SCENES: [(&str, Scene); 229] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -79,6 +79,28 @@ pub static SCENES: [(&str, Scene); 223] = [
         s.home();
         s.open(Id::Settings, 0);
         s.tap(100, 40);
+    }),
+    ("10b-bluetooth-off", |s| {
+        s.open(Id::Bluetooth, 0);
+    }),
+    ("10c-bluetooth", |s| {
+        s.sys.bluetooth = true;
+        s.sys.outer.paired();
+        s.open(Id::Bluetooth, 0);
+    }),
+    ("10d-bluetooth-looking", |s| {
+        s.sys.bluetooth = true;
+        s.open(Id::Bluetooth, 0);
+        s.tap(60, 304);
+    }),
+    ("10e-keyboard-passkey", |s| {
+        s.keyboard(KeyboardStep::Passkey(47_110));
+    }),
+    ("10f-keyboard-unchecked", |s| {
+        s.keyboard(KeyboardStep::Unchecked);
+    }),
+    ("10g-keyboard-failed", |s| {
+        s.keyboard(KeyboardStep::Failed(KeyboardTrouble::TooOld));
     }),
     ("11-setup", |s| {
         s.open(Id::Setup, 2);
@@ -1047,6 +1069,17 @@ impl Stage {
 
     fn terminal(&mut self) {
         self.open(Id::Terminal, 0);
+    }
+
+    /// Pairing with the first keyboard that was found has come so far.
+    fn keyboard(&mut self, step: KeyboardStep) {
+        self.sys.bluetooth = true;
+        self.sys.outer.found();
+        self.sys.outer.search = Search::Done;
+        self.open(Id::Bluetooth, 0);
+        self.tap(80, 70);
+        self.sys.outer.step.iter_mut().for_each(|s| s.1 = step);
+        self.shell.notify(&mut self.sys, Notice::Changed, self.now);
     }
 }
 

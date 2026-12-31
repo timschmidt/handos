@@ -499,7 +499,7 @@ def cellular_ask(c):
     rows = [("Wi-Fi", "Attic · 192.168.4.23", 1), ("Bluetooth", "Off", 0), ("LoRa mesh", "MeshCore · 869.6 MHz · 14 nodes", 1),
             ("Cellular", "Off", 0), ("GPS", "Off · last fix 09:12", 0)]
     for i, (a, b, on) in enumerate(rows):
-        ui.row(c, TOP + 35 + i * ROW, a, b, toggle=on, chev=a != "Bluetooth")
+        ui.row(c, TOP + 35 + i * ROW, a, b, toggle=on, chev=True)
     ui.row(c, TOP, "Aeroplane mode", toggle=False, bold=True)
     c.rect(0, TOP + 33, W, 2)
     y = TOP + 35 + 5 * ROW + 8

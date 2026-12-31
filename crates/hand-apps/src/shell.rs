@@ -28,6 +28,7 @@ use crate::services::{
 use crate::strings::{EN, Strings, figures, time};
 use crate::usage::{Front, Usage};
 use crate::zones;
+use hand_hid::{Layout, Typist};
 use hand_rune_abi::host::Asked;
 use hand_ui::tokens::{motion, screen};
 use hand_ui::{
@@ -183,6 +184,8 @@ pub struct Shell {
     /// it closes.
     held_banner: Option<News>,
     keyboard: Keyboard,
+    /// The external one, if there is one.
+    typist: Typist,
     touch: Touch,
     wishes: Wishes,
     tools: TextTools,
@@ -249,6 +252,7 @@ impl Shell {
             banner: None,
             held_banner: None,
             keyboard: Keyboard::new(),
+            typist: Typist::new(),
             touch: Touch::new(),
             wishes: Wishes::default(),
             tools: TextTools::new(),
@@ -332,7 +336,8 @@ impl Shell {
         );
         let after = |ms: Option<u64>| ms.map(|ms| self.used + ms);
         let idle = min(after(self.lock_ms), after(self.vault_ms));
-        min(min(self.wake, timers), min(min(self.keyboard.due(), self.touch.due()), idle))
+        let keys = min(self.keyboard.due(), self.typist.due());
+        min(min(self.wake, timers), min(min(keys, self.touch.due()), idle))
     }
 
     /// Takes over the settings that are the shell's to obey.
@@ -341,6 +346,8 @@ impl Shell {
         let hold = [300, 500, 800, 1200].get(at(Pref::HoldTime)).copied().unwrap_or(500);
         (self.keyboard.hold_ms, self.touch.hold_ms) = (hold, hold);
         self.keyboard.repeat_ms = [300, 400, 700].get(at(Pref::RepeatTime)).copied();
+        self.typist.repeat_ms = self.keyboard.repeat_ms;
+        self.typist.layout = Layout::ALL.get(at(Pref::KeyLayout)).copied().unwrap_or(Layout::Us);
         self.movement = movement(sys);
         const TIMES: [u64; 3] = [MINUTE, 5 * MINUTE, 15 * MINUTE];
         let locks = !self.is_locked(sys) && phone::call(sys).is_none();
@@ -477,6 +484,43 @@ impl Shell {
         self.hear_computers(sys, now);
     }
 
+    /// A key of an external keyboard went down or up; `None`: that keyboard is
+    /// gone, and nothing is held any more. Only for one that the owner has paired.
+    /// It can do no more than the built-in keys, and nothing of what has a key
+    /// there for the owner alone: see [`hand_hid::typist`].
+    pub fn outer_key(&mut self, sys: &mut dyn System, change: Option<hand_hid::Change>, now: u64) {
+        self.obey(sys);
+        self.trade(sys, now);
+        let Some(c) = change else {
+            while let Some(s) = self.typist.release() {
+                self.play_outer(sys, s, false, now);
+            }
+            return;
+        };
+        self.somebody(now);
+        let strokes = self.typist.change(c, now, self.mode());
+        if let Some((s, down)) = strokes.switch {
+            self.play_outer(sys, s, down, now);
+        }
+        for p in strokes.presses.into_iter().flatten() {
+            self.press(sys, p, now);
+        }
+        self.hear_computers(sys, now);
+    }
+
+    /// The test of the keys is about the built-in ones.
+    fn play_outer(&mut self, sys: &mut dyn System, s: Switch, down: bool, now: u64) {
+        if self.top.id != Id::HardwareStep {
+            self.play(sys, Some((s, down)), now);
+        }
+    }
+
+    /// The last key or touch, ms.
+    #[must_use]
+    pub fn used(&self) -> u64 {
+        self.used
+    }
+
     /// The fingers on the screen now; none after the last one left.
     pub fn touch(&mut self, sys: &mut dyn System, fingers: &[Point], now: u64) {
         if !fingers.is_empty() {
@@ -500,6 +544,9 @@ impl Shell {
         }
         self.idle(sys, now);
         for p in self.keyboard.poll(now, self.mode()) {
+            self.press(sys, p, now);
+        }
+        if let Some(p) = self.typist.poll(now, self.mode()) {
             self.press(sys, p, now);
         }
         if let Some(g) = self.touch.poll(now) {

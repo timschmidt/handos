@@ -51,6 +51,8 @@ pub enum Pref {
     BooksByTitle,
     /// The lights come on when somebody picks the device up.
     RaiseToWake,
+    /// What is printed on external keyboards, as `Strings::key_layouts`.
+    KeyLayout,
 }
 
 /// The one with a converter for sound. The other has a modem at the same pins,
@@ -62,7 +64,7 @@ impl Pref {
     pub const COUNT: usize = Self::ALL.len();
     /// In their order. A new one goes to the end: the numbers are kept in
     /// flash.
-    pub const ALL: [Self; 32] = {
+    pub const ALL: [Self; 33] = {
         use Pref::*;
         [
             LightTime,
@@ -97,6 +99,7 @@ impl Pref {
             Model,
             BooksByTitle,
             RaiseToWake,
+            KeyLayout,
         ]
     };
 
