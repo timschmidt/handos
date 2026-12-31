@@ -657,14 +657,19 @@ struct Reference {
     folder: std::path::PathBuf,
     port: u16,
     wire: Option<(std::net::TcpStream, Decoder)>,
+    /// Loses one packet in so many, both ways; 0 for none.
+    loses: u32,
+    passed: u32,
 }
 
 impl Reference {
     fn start() -> Self {
         let python = std::env::var_os("HAND_RNS_PYTHON").expect("a Python that has the packages rns and lxmf");
         // Below those that the system hands out to others.
-        let port = 11_000 + (std::process::id() % 1000) as u16;
-        let folder = std::env::temp_dir().join(format!("hand-post-{}", std::process::id()));
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = std::process::id() * 4 + NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let port = 11_000 + (n % 4000) as u16;
+        let folder = std::env::temp_dir().join(format!("hand-post-{n}"));
         std::fs::create_dir(&folder).unwrap();
         let mut child = std::process::Command::new(python)
             .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../hand-rns/tests/peer.py"))
@@ -677,7 +682,7 @@ impl Reference {
         let (tx, said) = std::sync::mpsc::channel();
         let out = std::io::BufReader::new(child.stdout.take().unwrap());
         std::thread::spawn(move || out.lines().map_while(Result::ok).try_for_each(|l| tx.send(l)));
-        let mut r = Self { input: child.stdin.take().unwrap(), child, said, folder, port, wire: None };
+        let mut r = Self { input: child.stdin.take().unwrap(), child, said, folder, port, wire: None, loses: 0, passed: 0 };
         assert_eq!(r.said.recv_timeout(std::time::Duration::from_secs(60)).unwrap(), "ready True");
         r.tell("lxmf 0");
         r
@@ -716,17 +721,24 @@ impl Reference {
             let mut b = [0; 4096];
             while let Ok(n @ 1..) = s.read(&mut b) {
                 for p in b[..n].iter().filter_map(|b| decoder.push(*b).map(<[u8]>::to_vec)) {
-                    a.net.give(&p);
+                    self.passed += 1;
+                    if self.loses == 0 || self.passed % self.loses != 0 {
+                        a.net.give(&p);
+                    }
                 }
             }
         }
         let mut out = vec![];
         go(clock, &mut [a], 20, |_, p| {
-            out.extend(Framing::Hdlc.encode(p));
+            self.passed += 1;
+            if self.loses == 0 || self.passed % self.loses != 0 {
+                out.extend(Framing::Hdlc.encode(p));
+            }
             false
         });
         if let Some((s, _)) = &mut self.wire {
-            s.write_all(&out).unwrap();
+            // It may just have hung up.
+            _ = s.write_all(&out);
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
@@ -777,8 +789,8 @@ fn both_ways_with_the_reference_program() {
     let lines = a.lines(chat);
     assert!(lines.iter().all(|l| !l.unproven), "{lines:?}");
     let texts: Vec<_> = lines.iter().rev().map(|l| l.text.to_string()).collect();
-    assert_eq!(texts[..2], ["Grüße von hier", "Und zurück"]);
-    assert_eq!(texts[2..].concat().split_whitespace().collect::<String>(), long.split_whitespace().collect::<String>());
+    assert_eq!((texts.len(), &texts[..2]), (3, &["Grüße von hier".to_string(), "Und zurück".into()][..]));
+    assert_eq!(a.read(chat), long);
     // The line breaks. What is written meanwhile goes when it is back, and
     // the signature holds, as they know us by now.
     a.net.cable.shut.set(true);
@@ -792,4 +804,105 @@ fn both_ways_with_the_reference_program() {
     let got = r.hear(&clock, &mut a, "message");
     assert_eq!((&got[2], got[3].as_str()), (&hex("After the cut"), "True"));
     assert_ne!(got[4], first_id);
+}
+
+/// Text that cannot be made smaller by much, another one for each `seed`.
+fn dense(n: usize, seed: u64) -> String {
+    let mut x = seed + 1;
+    let mut next = || {
+        x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        char::from(b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,"[(x >> 58) as usize])
+    };
+    (0..n).map(|_| next()).collect()
+}
+
+/// Long messages both ways: whole, refused, over a line that loses packets,
+/// and with the line cut in the middle.
+#[test]
+#[ignore = "needs the reference program; see HAND_RNS_PYTHON"]
+fn long_messages_with_the_reference_program() {
+    let hex = |s: &str| s.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    let mut r = Reference::start();
+    let (clock, parts) = (Clock::default(), Parts::new());
+    let mut a = Whole::new(&parts, &clock, "Anna");
+    let theirs = r.hear(&clock, &mut a, "dest")[0].clone();
+    let ours = a.address();
+    let chat = a.sys().write_to(&theirs, "Reference").unwrap();
+    a.sys().announce();
+    r.tell("lxannounce");
+    for _ in 0..150 {
+        r.pass(&clock, &mut a);
+    }
+    let settled = |r: &mut Reference, a: &mut Whole| {
+        for _ in 0..3000 {
+            r.pass(&clock, a);
+            if a.lines(chat)[0].delivery == Some(Delivery::Delivered) {
+                return;
+            }
+        }
+        panic!("{:?}", a.lines(chat)[0]);
+    };
+    // Ours, then theirs, then again over the links that are there by now.
+    for (i, n) in [241, 4096, 1000].into_iter().enumerate() {
+        let text = dense(n, i as u64);
+        a.write_long(chat, &text);
+        let got = r.hear(&clock, &mut a, "message");
+        assert_eq!((&got[0], &got[2], got[3].as_str()), (&ours, &hex(&text), "True"), "{n}");
+        settled(&mut r, &mut a);
+        let text = dense(n + 100, 50 + i as u64);
+        r.tell(&format!("lxsend {ours} DIRECT - {}", hex(&text)));
+        r.hear(&clock, &mut a, "delivered");
+        assert_eq!(a.read(chat), text);
+        assert!(!a.lines(chat)[0].unproven);
+    }
+    assert_eq!(a.lines(chat).len(), 6);
+    // Too long for us: they hear it, and so does the owner.
+    r.tell(&format!("lxsend {ours} DIRECT - {}", hex(&dense(20_000, 9))));
+    r.hear(&clock, &mut a, "undelivered");
+    for _ in 0..5 {
+        r.pass(&clock, &mut a);
+    }
+    let l = a.lines(chat)[0];
+    assert!(l.aside && l.text.contains("20 kB"), "{l:?}");
+    // One packet in seven is lost.
+    r.loses = 7;
+    for i in 0..3 {
+        let text = dense(4000, 100 + i);
+        a.write_long(chat, &text);
+        assert_eq!(r.hear(&clock, &mut a, "message")[2], hex(&text));
+        settled(&mut r, &mut a);
+        let text = dense(4000, 150 + i);
+        r.tell(&format!("lxsend {ours} DIRECT - {}", hex(&text)));
+        r.hear(&clock, &mut a, "delivered");
+        assert_eq!(a.read(chat), text);
+    }
+    r.loses = 0;
+    assert_eq!(a.lines(chat).len(), 13);
+    // The line is cut after so many rounds of 20 ms.
+    for (i, rounds) in [1, 3, 5, 8, 12, 20].into_iter().enumerate() {
+        let cut = |r: &mut Reference, a: &mut Whole| {
+            for _ in 0..rounds {
+                r.pass(&clock, a);
+            }
+            r.wire = None;
+            a.net.cut();
+            for _ in 0..20 {
+                r.pass(&clock, a);
+            }
+            // They must learn where we are now.
+            a.sys().announce();
+        };
+        let (mine, other) = (dense(4000, 200 + i as u64), dense(4000, 250 + i as u64));
+        a.write_long(chat, &mine);
+        cut(&mut r, &mut a);
+        settled(&mut r, &mut a);
+        r.tell(&format!("lxsend {ours} DIRECT - {}", hex(&other)));
+        cut(&mut r, &mut a);
+        r.hear(&clock, &mut a, "delivered");
+        assert_eq!((a.read(chat), a.lines(chat).len()), (other, 15 + 2 * i), "{rounds}");
+    }
+    // And they have each of ours once.
+    while let Ok(l) = r.said.try_recv() {
+        assert!(!l.starts_with("message"), "one more: {l:.80}");
+    }
 }

@@ -195,9 +195,15 @@ impl Look {
         }
     }
 
+    /// What the device says of itself is nobody's word: it has no bubble, and
+    /// goes over the whole width.
+    fn lines<'m>(&self, m: &'m Line) -> impl Iterator<Item = &'m str> {
+        self.font.lines(&m.text, if m.aside { 224 } else { self.text })
+    }
+
     /// The bubble alone.
     fn bubble(&self, m: &Line) -> i32 {
-        let rows = self.font.lines(&m.text, self.text).count().max(1) + usize::from(m.whole.is_some());
+        let rows = self.lines(m).count().max(1) + usize::from(m.whole.is_some());
         self.lead * (rows as i32 - 1) + self.font.cap + 15
     }
 
@@ -284,18 +290,16 @@ fn more(s: &Strings, m: &Line) -> Option<Str<48>> {
 fn draw_bubble(c: &mut Canvas<'_>, look: &Look, y: i32, m: &Line, notes: (&str, Option<&str>, Option<&str>)) {
     let (note, sent, more) = notes;
     let mine = m.delivery.is_some();
-    let lines = || look.font.lines(&m.text, look.text);
     let last = more.map_or(0, |t| look.more.width(t));
-    let w = lines().map(|l| look.font.width(l)).max().unwrap_or(0).max(last) + 16;
+    let w = look.lines(m).map(|l| look.font.width(l)).max().unwrap_or(0).max(last) + 16;
     let h = look.bubble(m);
     let x = if mine { 232 - w } else { 8 };
     let (ink, paper) = if mine { (Ink::White, Ink::Black) } else { (Ink::Black, Ink::White) };
-    // What the device says of itself is nobody's word, and has no bubble.
     if !m.aside {
         c.card(Rect::new(x, y, w, h), 6, 1, Ink::Black, paper);
     }
-    for (i, l) in lines().enumerate() {
-        c.text(x + 8, y + 8 + i as i32 * look.lead, l, look.font, ink);
+    for (i, l) in look.lines(m).enumerate() {
+        c.text(if m.aside { 8 } else { x + 8 }, y + 8 + i as i32 * look.lead, l, look.font, ink);
     }
     if let Some(t) = more {
         c.text(x + 8, y + h - 7 - look.more.cap, t, look.more, ink);

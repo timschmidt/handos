@@ -576,6 +576,85 @@ fn a_message_that_is_too_long_waits() {
     assert_eq!(lines_of(&s, 1), before + 1);
 }
 
+#[test]
+fn how_much_room_is_left_is_said_when_it_gets_short() {
+    let mut s = Stage::new();
+    let post = s.sys.write_to("", "Nora Finch").unwrap();
+    // One of the mesh, and one by Reticulum.
+    for (chat, soon) in [(1, 100), (post, 3896)] {
+        s.open(Id::Conversation, chat);
+        let room = s.sys.limit(chat);
+        let d = s.sys.draft(chat).unwrap();
+        d.splice(0..0, &"x".repeat(soon - 1));
+        s.open(Id::Conversation, chat);
+        assert!(!s.says("left"), "{room}");
+        s.type_text("y");
+        assert!(s.says("left"), "{room}");
+    }
+}
+
+#[test]
+fn a_long_message_is_read_like_a_note() {
+    let mut s = Stage::new();
+    let chat = s.sys.write_to("", "Nora Finch").unwrap();
+    let text: String = (0..500).map(|i| format!("word{i} ")).collect();
+    let now = s.sys.now.moment();
+    s.sys.comms.write_long(chat, &text, now, None);
+    s.open(Id::Conversation, chat);
+    s.tap(60, 120);
+    assert_eq!(s.shell.screen(), Id::Letter);
+    let top = *s.frame();
+    s.swipe(Point::new(120, 250), Point::new(120, 60));
+    assert!(*s.frame() != top, "it scrolls");
+    // Nothing that is typed or pasted changes it, and all of it can be marked.
+    for k in [Key::Char('x'), Key::Enter, Key::Command('X'), Key::Command('V'), Key::Command('Z')] {
+        s.keys(&[k]);
+        assert_eq!((s.shell.screen(), s.sys.letter(1).unwrap().text()), (Id::Letter, text.as_str()), "{k:?}");
+    }
+    s.keys(&[Key::Backspace]);
+    assert_eq!(s.shell.screen(), Id::Conversation);
+    // With keys alone. A page of it at once is too much to copy, as in a note.
+    s.keys(&[Key::Command('O'), Key::Command('A'), Key::Command('C')]);
+    assert!(s.shell.screen() == Id::Letter && s.says("Too long at once"));
+    let text = &text[..1500];
+    s.sys.comms.write_long(chat, text, now, None);
+    s.open(Id::Letter, 1);
+    s.keys(&[Key::Command('A'), Key::Command('C')]);
+    s.open(Id::Conversation, chat);
+    s.keys(&[Key::Command('V')]);
+    assert_eq!(s.sys.draft(chat).unwrap().text(), text);
+    // Gone with its conversation, also while somebody reads it.
+    s.open(Id::Letter, 1);
+    assert_eq!(s.shell.screen(), Id::Letter);
+    s.sys.delete_chat(chat);
+    s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+    assert_ne!(s.shell.screen(), Id::Letter);
+}
+
+#[test]
+fn what_did_not_arrive_goes_again_by_the_owners_word() {
+    let mut s = Stage::new();
+    let chat = s.sys.write_to("", "Nora Finch").unwrap();
+    let at = s.sys.now.moment();
+    let words = [
+        (Delivery::Failed, "Not delivered"),
+        (Delivery::Refused, "Not accepted there"),
+        (Delivery::Demanding, "They ask for too much work"),
+        (Delivery::Unanswered, "No answer for a day"),
+    ];
+    for (n, (why, says)) in words.into_iter().enumerate() {
+        s.sys.comms.say(chat, "Is the hut open?", at, why);
+        s.open(Id::Conversation, chat);
+        assert!(s.says(says), "{says}");
+        s.keys(&[Key::Command('R')]);
+        assert_eq!(s.sys.message(chat, 0).unwrap().delivery, Some(Delivery::Waiting));
+        assert_eq!((lines_of(&s, chat), s.sys.draft(chat).unwrap().text()), (n + 1, ""), "the same one, not another");
+        // Nothing more to send.
+        s.keys(&[Key::Command('R')]);
+        assert_eq!(lines_of(&s, chat), n + 1);
+    }
+}
+
 /// The radio only listens, and messages go over the Wi-Fi.
 #[test]
 fn nothing_is_written_to_a_mesh_that_only_listens() {
