@@ -167,9 +167,6 @@ overflow-checks = true
 [profile.release.package.hand-sync]
 overflow-checks = true
 
-[profile.release.package.hand-system]
-overflow-checks = true
-
 [profile.release.package.hand-tags]
 overflow-checks = true
 
@@ -210,6 +207,11 @@ opt-level = "z"
 overflow-checks = true
 
 [profile.release.package.hand-ssh]
+opt-level = "z"
+overflow-checks = true
+
+# The names on the map are placed in here, as they need its font.
+[profile.release.package.hand-system]
 opt-level = "z"
 overflow-checks = true
 
