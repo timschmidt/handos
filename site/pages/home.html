@@ -1,0 +1,82 @@
+<!-- title: HandOS: a pocket organiser for the T-Deck Pro -->
+<!-- about: HandOS turns the LilyGO T-Deck Pro into a pocket organiser with calendar, notes, maps, messages and a terminal on e-paper. Free, in Rust, in development. -->
+<!-- What works and what does not comes from docs/STATUS.md and docs/guide/not-yet.md. Change it with them, and claim
+     nothing that was not seen on a device. -->
+<div class="hero">
+<div>
+<h1>HandOS</h1>
+<p class="lead">HandOS turns the LilyGO T-Deck Pro into a pocket organiser: calendar, contacts, tasks, notes, maps, messages and a terminal, on an e-paper screen with real keys. It needs no account and no phone, and you can write small apps for it on the device itself.</p>
+<p class="state">In development. There is no release yet, so today the browser is the easy way to see it.</p>
+<p class="buttons"><a class="button first" href="try/index.html">Try it in the browser</a> <a class="button" href="install/index.html">Install</a></p>
+</div>
+<div class="device">
+<img class="body" src="art/device.svg" alt="" width="306" height="510">
+<img class="screen" src="pictures/02-launcher.png" alt="Home on the device: sixteen apps in four rows, from Calendar to Settings" width="240" height="320">
+</div>
+</div>
+
+<h2 id="screens">Screens</h2>
+<ul class="strip" role="list" tabindex="0" aria-label="Eight screens">
+<li><img class="screen" src="pictures/20-calendar-day.png" alt="A day in the calendar with three events and a line at the present time" width="240" height="320"><span>Calendar, by day, week and month</span></li>
+<li><img class="screen" src="pictures/25-tasks.png" alt="A list of tasks with boxes to tick, some of them done" width="240" height="320"><span>Tasks, with days and repeats</span></li>
+<li><img class="screen" src="pictures/40-map.png" alt="A map with streets, houses, a wood and a lake in black and white" width="240" height="320"><span>Maps from OpenStreetMap, without a network</span></li>
+<li><img class="screen" src="pictures/50-terminal.png" alt="A terminal with the output of some commands on another computer" width="240" height="320"><span>A terminal for other computers, by SSH</span></li>
+<li><img class="screen" src="pictures/72-reader.png" alt="A page of a novel in a face with serifs" width="240" height="320"><span>Books: EPUB, FB2, text and Markdown</span></li>
+<li><img class="screen" src="pictures/63-vault.png" alt="Four one-time codes of six digits with the time that each has left" width="240" height="320"><span>A vault for passwords and one-time codes</span></li>
+<li><img class="screen" src="pictures/r03-editor.png" alt="An editor with the code of a small app that counts habits" width="240" height="320"><span>Your own apps, written on the device</span></li>
+<li><img class="screen" src="pictures/74b-solitaire.png" alt="A game of Solitaire" width="240" height="320"><span>Solitaire and four other games</span></li>
+</ul>
+<p><small>Drawings from the <a href="dev/design.html">design</a>, not photographs, with invented names. Tests compare them with what the program draws, dot for dot. They show the whole design: some things in them are not on a device yet.</small></p>
+
+<h2 id="state">What works today</h2>
+<p>One device has HandOS so far, a T-Deck Pro V1.1 of the audio model. “Tried” means seen there, often only briefly. The second list works in the simulator on a PC, and on the device not at all or only for a moment. The guide has <a href="guide/not-yet.html">the whole list</a>.</p>
+<div class="columns">
+<section aria-labelledby="tried">
+<h3 id="tried"><span>Tried on the device</span></h3>
+<ul class="rows">
+<li>Keys, touch and scrolling, at 30 pictures a second</li>
+<li>Calendar, contacts, tasks and notes that survive a restart <span>Nobody has lived with them for long yet.</span></li>
+<li>Alarms, by the motor</li>
+<li>PIN and vault</li>
+<li>Maps, books, pictures and files from the card</li>
+<li>Wi-Fi, the time from the network</li>
+<li>Messages by Reticulum over Wi-Fi <span>Both ways, with one other program.</span></li>
+<li>Terminal by SSH <span>With one server made for the trial.</span></li>
+<li>Your own apps in Rune</li>
+<li>Sync with a computer <span>With a few entries.</span></li>
+</ul>
+</section>
+<section aria-labelledby="hardly">
+<h3 id="hardly"><span>Simulator, or hardly tried</span></h3>
+<ul class="rows">
+<li>Music <span>It ran on the device, but nobody has listened yet.</span></li>
+<li>Recording sound, and recording a track</li>
+<li>Sleeping on battery <span>Tried on a cable for some minutes. How long the battery lasts is not measured.</span></li>
+<li>Updates from the card</li>
+<li>SSH with a key</li>
+<li>The games</li>
+<li>Bluetooth keyboards <span>Not in the usual firmware.</span></li>
+<li>Calls and text messages on the 4G model <span>Not in the usual firmware.</span></li>
+</ul>
+</section>
+<section aria-labelledby="notyet">
+<h3 id="notyet"><span>Not yet</span></h3>
+<ul class="rows">
+<li>A release</li>
+<li>Charging the battery <span>It stays off until the reading of its temperature is confirmed.</span></li>
+<li>Sending by LoRa <span>The radio only listens.</span></li>
+<li>A backup that the device makes itself</li>
+<li>The card as a drive on a computer</li>
+<li>Pictures and files in messages</li>
+<li>Mobile data, a VPN, Bluetooth for sound</li>
+</ul>
+</section>
+</div>
+
+<h2 id="more">Go on</h2>
+<ul class="apps">
+<li>{{icon reader}}<div><a href="guide/index.html"><b>Guide</b></a> Every app, the keys, the lock, and what to do when something goes wrong</div></li>
+<li>{{icon rune}}<div><a href="rune/index.html"><b>Write an app</b></a> The language Rune and what HandOS offers to it, with examples</div></li>
+<li>{{icon settings}}<div><a href="hardware.html"><b>Hardware</b></a> What is in a T-Deck Pro, and what HandOS does with it</div></li>
+<li>{{icon terminal}}<div><a href="dev/index.html"><b>Developers</b></a> Build it, run it on a PC, change it</div></li>
+</ul>

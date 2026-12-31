@@ -4,6 +4,12 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **The website can be built,** and is not published: `cargo xtask site` makes 99 pages from the guide, the documents for developers, the reference of Rune and the design. The pages Try and Install have stand-ins until their programs are there.
+  - `--check`, a step of the gate too, finds dead links and anchors, pictures without words, ids that are there twice, anything loaded from elsewhere, scripts and styles that the page's own rules would forbid, colours with too little contrast, and a Home above 500 KB; it has 54.
+  - Looked at in Chromium without a window, at 360, 768 and 1280 px, light and dark, from a folder and below `/handos/`; Home once in Firefox. Not tried: Safari, a real phone, and a screen reader.
+  - `.github/workflows/pages.yml` has never run. It publishes only once the owner has switched that on.
+  - Home, Hardware and Changes are written by hand in `site/pages` and have to follow this file.
+
 - **Reticulum works on the unit,** over Wi-Fi with the reference (rns 1.6.2, lxmf 1.3.2) as a server in the same network. Short messages both ways, confirmed after half a second; the first announce took four minutes of reckoning, during which the unit could be used. A message of 3,009 bytes came in half a second and one of 302 went out, whole, signed and confirmed. One of 20 kB was refused within a second, with a line in the conversation. Wi-Fi switched off while one was on its way: it came once, after Wi-Fi was back.
   - **The first long message ended the firmware.** The connection shares the thread of the terminal, 32 KB, and the check of the signature began below 20 KB of other frames. `check_stack.py` had not known that the connection begins in that thread. Now it does, the large steps have frames of their own, and the thread has 48 KB: 28.8 were used at most, 8 more than the checker adds up.
   - Not tried there: the largest size, scrolling through a long message at length, a bad line for hours, and a server outside of the house.

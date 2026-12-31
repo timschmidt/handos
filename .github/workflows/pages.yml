@@ -1,0 +1,77 @@
+# The website: built by `cargo xtask site` into target/site, with HandOS for
+# the browser (`cargo xtask web`) and the installer (`cargo xtask
+# install-page`) in it. A pull request gets the finished site as a file to
+# look at. A push to main publishes it on GitHub Pages, but only if the owner
+# has set the repository variable PAGES_ENABLED to "true" (Settings, Secrets
+# and variables, Actions, Variables) and has chosen "GitHub Actions" as the
+# source of Pages. The firmware and its compiler are not needed here.
+#
+# After the workflow of Orpheus, with the same actions, each pinned by the
+# hash of its commit.
+name: Site
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Reading the source, and nothing else; the job that publishes asks for more.
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.ref }}
+  # A newer push replaces a build that still runs, but never a publication.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The compiler of rust-toolchain.toml, also for WebAssembly
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+          # Rune is newer than the compiler of the rest.
+          rustup toolchain install 1.100.0 --profile minimal --target wasm32-unknown-unknown
+      - name: HandOS for the browser
+        run: cargo xtask web
+      - name: The installer
+        run: cargo xtask install-page
+      # Last, as it looks at the whole site.
+      - name: The pages, and a look for mistakes
+        run: cargo xtask site --check --whole
+      - name: The site as a file, for a pull request
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: target/site
+          retention-days: 7
+      - name: The site for Pages
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: target/site
+
+  publish:
+    name: Publish
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.PAGES_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
