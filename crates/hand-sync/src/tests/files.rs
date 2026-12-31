@@ -363,14 +363,15 @@ fn not_more_goes_than_agreed() {
     let me = Request::Start { want: Want::Fetch, computer: ME.computer, replica: 0, name: ME.name };
     let all = Request::Fetch(Names { folder: "/", names: "a" });
     let no = |why| Err(Error::Ended(why));
-    let cases: [(&[Request], _, usize); 12] = [
+    let cases: [(&[Request], _, usize); 13] = [
         (&[Request::Open("a")], no(Reason::NotAllowed), 0),
         (&[Request::Look("/"), Request::Open("a")], no(Reason::NotAllowed), 1),
         (&[all, Request::Open("a"), Request::Open("a")], no(Reason::NotAllowed), 1),
         // To see the names of another folder is not to read it.
         (&[all, Request::Look("/Recordings"), Request::Open("a")], no(Reason::NotAllowed), 2),
-        // A larger one than was asked for.
-        (&[all, Request::Open("long"), Request::Open("a")], no(Reason::NotAllowed), 1),
+        // Another one than was named, also if it is smaller.
+        (&[all, Request::Open("long")], no(Reason::NotAllowed), 1),
+        (&[all, Request::Open("empty")], no(Reason::NotAllowed), 1),
         (&[Request::Look("/Mu\u{202e}sic")], no(Reason::Path), 0),
         (&[Request::Fetch(Names { folder: "/a\nb", names: "a" })], no(Reason::Path), 0),
         (&[Request::List], Err(Error::Broken), 0),
@@ -401,5 +402,19 @@ fn not_more_goes_than_agreed() {
         });
         assert_eq!((done, d.card.asked.len()), (end, asked), "{requests:?}");
         assert!(longest < 200, "{requests:?}");
+    }
+}
+
+#[test]
+fn names_are_known_again() {
+    let mut m = Box::new(Memory::NEW);
+    let named = m.text_and_named().1;
+    let name = |i: u32| format!("{i:02} Of the album.flac");
+    for (count, most) in [(1, 0), (100, 0), (600, 10), (1700, 1500)] {
+        named.start([count as u8; 16]);
+        (0..count).for_each(|i| named.add(&name(i)));
+        assert!((0..count).all(|i| named.has(&name(i))), "{count}");
+        let wrong = (count..count + 100_000).filter(|i| named.has(&name(*i))).count();
+        assert!(wrong <= most, "{wrong} beside {count}");
     }
 }

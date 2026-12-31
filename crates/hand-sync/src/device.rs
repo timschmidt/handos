@@ -475,7 +475,8 @@ async fn fetch<S: Read + Write, H: Host>(
     let mut allowed = (0u32, 0u64);
     loop {
         let len = hear(link, host, memory).await?;
-        let request = Request::read(&memory.text()[..len]).ok_or(Error::Broken)?;
+        let (text, named) = memory.text_and_named();
+        let request = Request::read(&text[..len]).ok_or(Error::Broken)?;
         if matches!(request, Request::Look(_) | Request::Fetch(_)) {
             // A yes was for the folder before: names that the owner lets a
             // computer see in the next one are not files that it may read.
@@ -510,10 +511,18 @@ async fn fetch<S: Read + Write, H: Host>(
                     Either::Second(e) => return Err(e),
                 };
                 allowed = (names.iter().count() as u32, bytes);
+                // They lie where the next message comes.
+                let mut salt = [0; 16];
+                host.random(&mut salt);
+                named.start(salt);
+                names.iter().for_each(|n| named.add(n));
                 answer(link, host, memory, &Reply::Ready).await?;
             }
             Request::Open(name) => {
                 allowed.0 = allowed.0.checked_sub(1).ok_or(Error::Ended(Reason::NotAllowed))?;
+                if !named.has(name) {
+                    return Err(Error::Ended(Reason::NotAllowed));
+                }
                 let name = name.len();
                 match give(link, host, memory, len, name, &mut allowed.1).await? {
                     Ok(size) => gave = (gave.0 + 1, gave.1 + size),

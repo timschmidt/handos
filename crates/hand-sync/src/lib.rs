@@ -39,6 +39,7 @@
 //!
 //! **Files from the card** go the other way ([`Fetch`]). The owner is asked for
 //! each folder by itself, with the number and size that the device has found.
+//! No other file can be had than those that the computer named in the question.
 //! Before the yes the computer does not even hear whether there is such a
 //! file. Reading ends when the device is locked.
 //!

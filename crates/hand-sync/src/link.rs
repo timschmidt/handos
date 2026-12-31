@@ -8,6 +8,7 @@ use crate::noise::{Cipher, TAG};
 use crate::{Error, Reason};
 use embedded_io_async::{ErrorKind, Read, ReadExactError, Write};
 use hand_pim::store::MAX_CONTENT;
+use sha2::{Digest as _, Sha256};
 use zeroize::Zeroize;
 
 pub(crate) const MARK: u8 = 0xf5;
@@ -43,23 +44,30 @@ impl Kind {
     }
 }
 
-/// Room for one frame, 34.9 KB. Meant for PSRAM.
+/// Room for one frame, 34.9 KB, and 2 KB more. Meant for PSRAM.
 pub struct Memory {
+    pub(crate) named: Named,
     pub(crate) bytes: [u8; FRAME],
     /// So much of it may hold something of the last messages.
     used: usize,
 }
 
 impl Memory {
-    pub const NEW: Memory = Memory { bytes: [0; FRAME], used: 0 };
+    pub const NEW: Memory = Memory { named: Named { salt: [0; 16], marks: [0; 512] }, bytes: [0; FRAME], used: 0 };
 
     /// Where a message is written before it is sent.
     pub(crate) fn text(&mut self) -> &mut [u8] {
         &mut self.bytes[HEAD..HEAD + MESSAGE]
     }
 
+    /// [`Memory::text`], and beside it the marks.
+    pub(crate) fn text_and_named(&mut self) -> (&mut [u8], &mut Named) {
+        (&mut self.bytes[HEAD..HEAD + MESSAGE], &mut self.named)
+    }
+
     pub(crate) fn wipe(&mut self) {
         self.bytes.zeroize();
+        self.named.start([0; 16]);
         self.used = 0;
     }
 
@@ -76,6 +84,37 @@ impl Memory {
     fn wipe_used(&mut self) {
         self.bytes[..self.used.min(FRAME)].zeroize();
         self.used = 0;
+    }
+}
+
+/// The names of one question, as marks: there may be more names than there is
+/// room for. Each sets eight bits, at places that a computer cannot work out.
+/// So a name that is not among them passes one time in 50,000 if there are 600,
+/// and one time in 100 if there are 1700. Number and bytes are counted besides.
+pub(crate) struct Named {
+    salt: [u8; 16],
+    marks: [u32; 512],
+}
+
+impl Named {
+    pub fn start(&mut self, salt: [u8; 16]) {
+        (self.salt, self.marks) = (salt, [0; 512]);
+    }
+
+    fn places(&self, name: &str) -> impl Iterator<Item = (usize, u32)> + use<> {
+        let hash = Sha256::new().chain_update(self.salt).chain_update(name).finalize();
+        (0..8).map(move |i| {
+            let at = usize::from(u16::from_le_bytes([hash[2 * i], hash[2 * i + 1]]));
+            (at / 32 % 512, 1 << (at % 32))
+        })
+    }
+
+    pub fn add(&mut self, name: &str) {
+        self.places(name).for_each(|(i, bit)| self.marks[i] |= bit);
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.places(name).all(|(i, bit)| self.marks[i] & bit != 0)
     }
 }
 
