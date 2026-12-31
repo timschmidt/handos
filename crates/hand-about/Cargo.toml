@@ -14,5 +14,9 @@ hand-books = { path = "../hand-books" }
 [dev-dependencies]
 hand-ui = { path = "../hand-ui" }
 
+[features]
+# What the firmware has more in it with its feature of this name.
+bluetooth = []
+
 [lints]
 workspace = true

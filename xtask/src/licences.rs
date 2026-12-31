@@ -3,7 +3,9 @@
 //!
 //! The packages come from `cargo tree` for the device, so only what is compiled
 //! into the firmware counts: no build scripts, macros or test tools. Their
-//! licence files are read where cargo keeps the sources.
+//! licence files are read where cargo keeps the sources. What only the feature
+//! `bluetooth` brings in is in the list of a firmware with that alone; the texts
+//! are in each.
 use anyhow::{Context, bail, ensure};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -51,7 +53,12 @@ struct Part {
     version: String,
     licence: String,
     text: String,
+    /// Only with this feature of the firmware.
+    only: Option<&'static str>,
 }
+
+/// It brings packages of others with it.
+const EXTRA: &str = "bluetooth";
 
 pub fn run(args: &[&str]) -> anyhow::Result<()> {
     let check = match args {
@@ -143,7 +150,8 @@ fn files(parts: &[Part]) -> anyhow::Result<BTreeMap<String, Vec<u8>>> {
         });
         let (block, start) = places[p.text.as_str()];
         list += &format!(
-            "    Part {{ name: {:?}, version: {:?}, licence: {:?}, text: Place({block}, {start}, {}) }},\n",
+            "    {}Part {{ name: {:?}, version: {:?}, licence: {:?}, text: Place({block}, {start}, {}) }},\n",
+            p.only.map_or(String::new(), |f| format!("#[cfg(feature = {f:?})] ")),
             p.name,
             p.version,
             p.licence,
@@ -171,33 +179,34 @@ fn output(root: &Path, program: &str, args: &[&str]) -> anyhow::Result<String> {
 }
 
 fn collect(root: &Path) -> anyhow::Result<Vec<Part>> {
-    let tree = output(
-        root,
-        "cargo",
-        &["tree", "--locked", "-e", "normal,no-proc-macro", "--target", TARGET, "--prefix", "none", "-f", "{p}"],
-    )?;
-    let used: BTreeSet<(&str, &str)> = tree
-        .lines()
-        .filter_map(|l| {
-            let mut w = l.split_whitespace();
+    const TREE: [&str; 10] =
+        ["tree", "--locked", "-e", "normal,no-proc-macro", "--target", TARGET, "--prefix", "none", "-f", "{p}"];
+    fn packages_of(tree: &str) -> BTreeSet<(&str, &str)> {
+        let pair = |l| {
+            let mut w = str::split_whitespace(l);
             Some((w.next()?, w.next()?.strip_prefix('v')?))
-        })
-        .collect();
-    let meta: Value =
-        serde_json::from_str(&output(root, "cargo", &["metadata", "--locked", "--format-version", "1"])?)?;
+        };
+        tree.lines().filter_map(pair).collect()
+    }
+    let plain = output(root, "cargo", &TREE)?;
+    let more = output(root, "cargo", &[&TREE[..], &["--features", EXTRA]].concat())?;
+    let (plain, used) = (packages_of(&plain), packages_of(&more));
+    let meta = output(root, "cargo", &["metadata", "--locked", "--format-version", "1", "--features", EXTRA])?;
+    let meta: Value = serde_json::from_str(&meta)?;
     let packages = meta["packages"].as_array().context("cargo metadata: no packages")?;
     let apache = tidy(&fs::read_to_string(root.join("LICENSE-APACHE"))?);
     let mit = fs::read_to_string(root.join("LICENSE-MIT"))?;
 
     let mut parts = Vec::new();
     for (name, version) in &used {
+        let only = (!plain.contains(&(*name, *version))).then_some(EXTRA);
         let p = packages.iter().find(|p| p["name"] == *name && p["version"] == *version);
         let p = p.with_context(|| format!("{name} {version} is not in cargo's metadata"))?;
         let folder = Path::new(p["manifest_path"].as_str().context("no path")?).parent().context("no folder")?;
         let licence = p["license"].as_str().unwrap_or("");
         for (_, what, licence, text) in INSIDE.iter().filter(|i| i.0 == *name) {
             let text = tidy(&fs::read_to_string(root.join(text)).with_context(|| (*text).to_owned())?);
-            parts.push(Part { name: (*what).into(), version: String::new(), licence: (*licence).into(), text });
+            parts.push(Part { name: (*what).into(), version: String::new(), licence: (*licence).into(), text, only });
         }
         // Somebody's package that we had to change a little is still theirs.
         let is_ours = folder.starts_with(root.join("fw")) || folder.starts_with(root.join("crates"));
@@ -214,7 +223,7 @@ fn collect(root: &Path) -> anyhow::Result<Vec<Part>> {
         }
         let (licence, text) =
             text_of(p, folder, licence, &apache, &mit).with_context(|| format!("{name} {version}"))?;
-        parts.push(Part { name: (*name).into(), version: (*version).into(), licence, text });
+        parts.push(Part { name: (*name).into(), version: (*version).into(), licence, text, only });
     }
 
     // Not packages of the lock file, but part of every image.
@@ -228,13 +237,21 @@ fn collect(root: &Path) -> anyhow::Result<Vec<Part>> {
         version: String::new(),
         licence: APACHE.into(),
         text: apache.clone(),
+        only: None,
     });
-    parts.push(Part { name: "Rust libm".into(), version: String::new(), licence: "MIT".into(), text: tidy(&libm) });
+    parts.push(Part {
+        name: "Rust libm".into(),
+        version: String::new(),
+        licence: "MIT".into(),
+        text: tidy(&libm),
+        only: None,
+    });
     parts.push(Part {
         name: "ESP-IDF boot loader".into(),
         version: String::new(),
         licence: APACHE.into(),
         text: apache.clone(),
+        only: None,
     });
     parts.sort_by_key(|p| (p.name.to_lowercase(), p.version.clone()));
     parts.insert(
@@ -244,6 +261,7 @@ fn collect(root: &Path) -> anyhow::Result<Vec<Part>> {
             version: String::new(),
             licence: "MIT OR Apache-2.0".into(),
             text: format!("{}\n\n{apache}", tidy(&mit)),
+            only: None,
         },
     );
     Ok(parts)

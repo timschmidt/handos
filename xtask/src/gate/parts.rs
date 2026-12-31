@@ -131,13 +131,15 @@ pub fn fw_clippy(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
 const PROFILE: &str = "--config profile.gate.inherits=\"release\" --profile gate";
 
 /// What is built for a device: a folder, a program, a name, and the features.
-const IMAGES: [(&str, &str, &str, &str); 6] = [
+const IMAGES: [(&str, &str, &str, &str); 7] = [
     ("fw", "handos", "plain", ""),
     ("fw", "handos", "release", "release"),
     ("fw", "handos", "steps", "steps"),
     ("fw", "handos", "lab", "lab"),
     // Shows also that `check_cell.py` finds a modem where there is one.
     ("fw", "handos", "cellular", "cellular"),
+    // The least internal memory for the main stack. A release with it has some 150 KB more of its slot free.
+    ("fw", "handos", "bluetooth", "bluetooth"),
     ("fw-rune", "handos-rune", "rune", ""),
 ];
 
@@ -215,9 +217,7 @@ pub fn fw_images(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
         // A lab build goes to nobody; it is enough to know.
         if !fits && name != "lab" {
             failed.push(format!("{name} does not fit"));
-        } else if let Some(why) =
-            sizes::too_large(size, most).filter(|_| matches!(name, "plain" | "release" | "cellular"))
-        {
+        } else if let Some(why) = sizes::kept(name).and_then(|kept| sizes::too_large(size, most, kept)) {
             failed.push(format!("{name} {why}"));
         }
         sizes.push(line);

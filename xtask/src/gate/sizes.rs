@@ -7,6 +7,8 @@ const TIGHT: f64 = 95.0;
 /// What an image for a device leaves free in its slot. The slots cannot grow after the first release, and what comes
 /// later has to fit, too. Less needs a decision, and a line in docs/STATUS.md that says what took it.
 const KEPT: u64 = 200 * 1024;
+/// The same for a build with Bluetooth that is none for a release: the 200 count for that.
+const KEPT_ON_THE_BENCH: u64 = 120 * 1024;
 /// `crates/hand-update` keeps two sectors at the end of the Rune partition for itself.
 const RUNE_KEPT: u64 = 2 * 4096;
 
@@ -52,10 +54,19 @@ fn bytes(s: &str) -> Option<u64> {
     digits.parse::<u64>().ok()?.checked_mul(unit)
 }
 
+/// What this image has to leave free, if it is one for a device.
+pub fn kept(name: &str) -> Option<u64> {
+    match name {
+        "plain" | "release" | "cellular" => Some(KEPT),
+        "bluetooth" => Some(KEPT_ON_THE_BENCH),
+        _ => None,
+    }
+}
+
 /// Why an image for a device is too large, though it may fit.
-pub fn too_large(size: u64, slot: u64) -> Option<String> {
+pub fn too_large(size: u64, slot: u64, kept: u64) -> Option<String> {
     let free = slot.saturating_sub(size);
-    (free < KEPT).then(|| format!("leaves {} KB free, not {} (see docs/WORKING.md)", free / 1024, KEPT / 1024))
+    (free < kept).then(|| format!("leaves {} KB free, not {} (see docs/WORKING.md)", free / 1024, kept / 1024))
 }
 
 /// One line about an image, and whether it fits.
@@ -111,9 +122,9 @@ fn no_crate_asks_for_the_code_that_sends() {
 #[test]
 fn an_image_leaves_room() {
     let slot = 4_980_736;
-    assert!(too_large(slot - KEPT, slot).is_none());
-    assert!(too_large(slot - 40_000, slot).unwrap().contains("39 KB"));
-    assert!(too_large(slot + 1, slot).unwrap().contains(" 0 KB"));
+    assert!(too_large(slot - KEPT, slot, KEPT).is_none());
+    assert!(too_large(slot - 40_000, slot, KEPT).unwrap().contains("39 KB"));
+    assert!(too_large(slot + 1, slot, KEPT).unwrap().contains(" 0 KB"));
 }
 
 #[test]

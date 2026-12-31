@@ -56,6 +56,9 @@ tls = ["hand-net/tls"]
 pq = ["hand-ssh/pq"]
 # Calls and text messages over the modem of the 4G model.
 cellular = ["dep:hand-cell", "hand-apps/cellular"]
+# The licences of what the firmware has more in it for Bluetooth keyboards. The
+# keyboards themselves are always known here, and hidden without a radio.
+bluetooth = ["hand-about/bluetooth"]
 # What works on the network stack of the firmware.
 stack = ["dep:embassy-net"]
 

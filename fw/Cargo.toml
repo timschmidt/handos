@@ -32,9 +32,16 @@ cellular = ["dep:hand-cell", "hand-system/cellular"]
 # For the bench: on trial it starts with the least, and the port adds the rest.
 steps = []
 # Bluetooth keyboards. The controller takes 28 KB of internal memory from the main
-# stack even while it is off, and 106 KB of flash, so without the feature nothing
-# of it is linked.
-bluetooth = ["dep:bt-hci-transport", "dep:embedded-io", "dep:hand-blue", "esp-radio/ble", "esp-radio/coex"]
+# stack even while it is off, and all of it 328 KB of flash, so without the feature
+# nothing of it is linked.
+bluetooth = [
+    "dep:bt-hci-transport",
+    "dep:embedded-io",
+    "dep:hand-blue",
+    "esp-radio/ble",
+    "esp-radio/coex",
+    "hand-system/bluetooth",
+]
 # The console's `off SECONDS`, to try switching off where nobody can press the
 # side key. The device leaves USB for that time.
 off-timer = []
