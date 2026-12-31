@@ -73,7 +73,7 @@ hand-rns = { path = "../crates/hand-rns", default-features = false }
 hand-rune-abi = { path = "../crates/hand-rune-abi" }
 hand-sound = { path = "../crates/hand-sound" }
 hand-ssh = { path = "../crates/hand-ssh", default-features = false }
-hand-system = { path = "../crates/hand-system", features = ["stack"] }
+hand-system = { path = "../crates/hand-system", features = ["pq", "stack"] }
 hand-term = { path = "../crates/hand-term", optional = true }
 hand-trial = { path = "../crates/hand-trial" }
 hand-ui = { path = "../crates/hand-ui" }
@@ -196,6 +196,12 @@ overflow-checks = true
 
 [profile.release.package.sunset]
 overflow-checks = true
+
+# To make one key takes a good second, almost all of it in three loops. Its tests
+# run with the checks, also on hostile input.
+[profile.release.package.sntrup761]
+opt-level = 2
+overflow-checks = false
 
 # These wait for the owner or the network: as small as they can be. Not for a
 # crate that works with a cipher or a curve: generic crypto is built with the settings
