@@ -602,8 +602,10 @@ pub fn allow(sys: &System) {
     let may = match sys.pref(Pref::Model) {
         MODEL_AUDIO => true,
         MODEL_4G => false,
-        _ => cfg!(not(feature = "release")),
+        _ => cfg!(not(any(feature = "release", feature = "cellular"))),
     };
+    #[cfg(feature = "cellular")]
+    let may = may && crate::cell::leaves_pins();
     if MAY.swap(may, Ordering::Relaxed) != may {
         ALLOWED.signal(());
     }

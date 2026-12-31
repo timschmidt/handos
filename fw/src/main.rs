@@ -24,6 +24,8 @@ mod awake;
 #[cfg(any(feature = "release", feature = "doze"))]
 mod cable;
 mod card;
+#[cfg(feature = "cellular")]
+mod cell;
 mod charge;
 #[cfg(not(feature = "release"))]
 mod console;
@@ -302,6 +304,11 @@ async fn main(spawner: Spawner) {
         spawner.spawn(memory::far(memory::far_away(apps::care())).unwrap());
         #[cfg(feature = "doze-trial")]
         spawner.spawn(memory::far(memory::far_away(nap::run())).unwrap());
+    }
+    #[cfg(feature = "cellular")]
+    if parts::has(parts::SERVICES) {
+        let parts = cell::Parts { uart: p.UART2, tx: p.GPIO10, rx: p.GPIO11, key: p.GPIO40 };
+        spawner.spawn(cell::task(memory::far_away(cell::run(parts))).unwrap());
     }
     stamp::start();
     #[cfg(feature = "doze")]

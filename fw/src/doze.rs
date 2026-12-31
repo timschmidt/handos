@@ -216,6 +216,11 @@ fn after() {
 /// What speaks against sleeping.
 fn reasons() -> Reasons {
     let stopped = ROUNDS.lock(|r| r.get().is_some_and(|r| r.missing(ms()).is_some()));
+    // Its ring line does not wake the chip yet.
+    #[cfg(feature = "cellular")]
+    let modem = crate::cell::is_on();
+    #[cfg(not(feature = "cellular"))]
+    let modem = false;
     Reasons::NONE
         .with(Why::Usb, live::on_usb() || nap::keeps_awake())
         .with(Why::Charger, charge::state().is_err())
@@ -227,8 +232,8 @@ fn reasons() -> Reasons {
         .with(Why::Game, ui::is_playing())
         .with(Why::Sync, port::is_busy())
         .with(Why::Stopped, stopped)
-    // The lights, the receiver and the panel hold locks of their own. A modem
-    // would say here that somebody talks or that an answer is due.
+        .with(Why::Modem, modem)
+    // The lights, the receiver and the panel hold locks of their own.
 }
 
 fn next() -> Next {

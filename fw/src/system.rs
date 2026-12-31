@@ -195,6 +195,12 @@ pub fn start() -> System {
     // says when it works.
     rest.radios[Radio::Gps as usize] = Some(false);
     rest.radios[Radio::Mesh as usize] = Some(false);
+    // Until the model is known: what the owner had chosen last is read into it.
+    #[cfg(feature = "cellular")]
+    {
+        rest.radios[Radio::Cellular as usize] = Some(false);
+        crate::cell::prepare();
+    }
     if parts::has(parts::NET) {
         rest.radios[Radio::Wifi as usize] = Some(false);
     }

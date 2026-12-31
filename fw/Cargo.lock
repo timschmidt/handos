@@ -1947,6 +1947,7 @@ dependencies = [
  "hand-apps",
  "hand-audio",
  "hand-books",
+ "hand-cell",
  "hand-fs",
  "hand-games",
  "hand-image",

@@ -28,7 +28,7 @@ release = []
 # With it the pins are driven as a modem's only after the owner has said that this
 # is the 4G model, and the modem gets no power before they have switched on
 # Cellular.
-cellular = ["dep:hand-cell"]
+cellular = ["dep:hand-cell", "hand-system/cellular"]
 # For the bench: on trial it starts with the least, and the port adds the rest.
 steps = []
 # The console's `off SECONDS`, to try switching off where nobody can press the
@@ -50,7 +50,7 @@ lab = ["measure", "off-timer", "uc8253/selftest"]
 [dependencies]
 # Only the 30 FPS preset is used, so the loops for the others stay out.
 uc8253 = { path = "../crates/uc8253", default-features = false, features = ["iram"] }
-hand-apps = { path = "../crates/hand-apps" }
+hand-apps = { path = "../crates/hand-apps", default-features = false }
 hand-games = { path = "../crates/hand-games" }
 hand-board = { path = "../crates/hand-board" }
 hand-cell = { path = "../crates/hand-cell", optional = true }

@@ -2,6 +2,8 @@
 //!
 //! What stands behind the screens is [`crate::system`], which works here
 //! too, a short piece at a time, while nobody moves anything.
+#[cfg(feature = "cellular")]
+use crate::cell;
 use crate::{
     apps::Apps,
     awake::{Turn, is_alone, turn},
@@ -389,6 +391,10 @@ pub async fn run() {
                 None => core::future::pending().await,
             }
         };
+        #[cfg(feature = "cellular")]
+        let news_of_post = async {
+            select(news_of_post, cell::news()).await;
+        };
         let told = select3(news_of_net, news_of_sync, select(news_of_ssh, news_of_post));
         port::listen(shell, sys.is_open(Lock::Device));
         dog::interface(false);
@@ -478,6 +484,8 @@ pub async fn run() {
             if let Some(n) = lora::trade(sys) {
                 shell.notify(sys, n, ms());
             }
+            #[cfg(feature = "cellular")]
+            cell::trade(shell, sys, ms());
             if let Some(l) = letters
                 && let Some(n) = apart(|| sys.exchange_post(l, net::is_online()))
             {
@@ -720,6 +728,8 @@ fn handle(shell: &mut Shell, sys: &mut System, e: Event, since: &mut Option<Inst
 /// can.
 async fn serve(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, rings: &mut bool) {
     sound::allow(sys);
+    #[cfg(feature = "cellular")]
+    cell::allow(sys);
     if core::mem::replace(&mut sys.rest.audio, sound::works()) != sound::works() {
         shell.notify(sys, Notice::Changed, Instant::now().as_millis());
     }
@@ -747,6 +757,8 @@ async fn serve(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, rings: &
         // A trial of sleeping goes on in an empty room: the motor is enough.
         sound::alarm(sys, rings_now && !nap::runs());
     }
+    #[cfg(feature = "cellular")]
+    cell::shake(sys, rings_now);
     while let Some(order) = sys.take_order() {
         match order {
             // The alarm is more important.
@@ -869,6 +881,12 @@ async fn store(sys: &mut System) {
 /// Stores what is open and wipes the keys.
 async fn put_away(sys: &mut System) {
     mic::finish(sys).await;
+    #[cfg(feature = "cellular")]
+    {
+        dog::interface(false);
+        cell::end(sys).await;
+        dog::interface(true);
+    }
     store(sys).await;
     ssh::end().await;
     // Memory outlives a restart, so the keys must not. If the charger is
@@ -890,5 +908,7 @@ async fn put_away(sys: &mut System) {
 
 fn refuse(shell: &mut Shell, sys: &mut System, why: &'static str, now: u64) {
     println!("hand_error {why}");
+    #[cfg(feature = "cellular")]
+    cell::stay();
     shell.notify(sys, Notice::Refused(why), now);
 }

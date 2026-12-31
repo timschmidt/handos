@@ -303,6 +303,14 @@ pub fn set_network_time(t: &Time) -> Verdict {
     verdict
 }
 
+/// The mobile network's time, and when it came: only for a clock that knows none, as any transmitter can say anything.
+#[cfg(feature = "cellular")]
+pub fn hint_time(unix: u32, at: Instant) {
+    if wants_network_time() && LIVE.lock(Cell::get).clock.is_none() {
+        _ = set_network_time(&Time { unix_us: u64::from(unix) * 1_000_000, at, doubt_us: 60_000_000 });
+    }
+}
+
 /// Copies what is known into the interface's services. True if the time has
 /// changed, or what the page of the clock says about it.
 pub fn apply(sys: &mut Bare) -> bool {

@@ -105,6 +105,8 @@ pub fn fw_clippy(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
         ("fw", "clippy --locked --features doze -- -D warnings"),
         ("fw", "clippy --locked --features doze-trial -- -D warnings"),
         ("fw", "clippy --locked --features doze,release -- -D warnings"),
+        ("fw", "clippy --locked --features cellular -- -D warnings"),
+        ("fw", "clippy --locked --features cellular,doze -- -D warnings"),
         ("fw-rune", "clippy --locked -- -D warnings"),
     ];
     // One without its key, and not marked, is a mistake that nobody would see before the first update.
@@ -121,7 +123,7 @@ pub fn fw_clippy(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
         log,
         Some(&esp),
         &all,
-        "plain, steps, lab, both, release, doze, its trial, doze in a release, and the Rune image",
+        "plain, steps, lab, both, release, doze, its trial, doze in a release, cellular, both, and the Rune image",
     )
 }
 
@@ -130,11 +132,13 @@ pub fn fw_clippy(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
 const PROFILE: &str = "--config profile.gate.inherits=\"release\" --profile gate";
 
 /// What is built for a device: a folder, a program, a name, and the features.
-const IMAGES: [(&str, &str, &str, &str); 5] = [
+const IMAGES: [(&str, &str, &str, &str); 6] = [
     ("fw", "handos", "plain", ""),
     ("fw", "handos", "release", "release"),
     ("fw", "handos", "steps", "steps"),
     ("fw", "handos", "lab", "lab"),
+    // Shows also that `check_cell.py` finds a modem where there is one.
+    ("fw", "handos", "cellular", "cellular"),
     ("fw-rune", "handos-rune", "rune", ""),
 ];
 
@@ -174,10 +178,12 @@ pub fn fw_images(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
             ],
         };
         // The folders of the PC that built it say who that was.
-        for (tool, more) in checks.into_iter().chain([("check_paths.py", None)]) {
+        let cell = ("check_cell.py", (name == "cellular").then_some("with"));
+        let cell = Some(cell).filter(|_| name != "rune");
+        for (tool, more) in checks.into_iter().chain(cell).chain([("check_paths.py", None)]) {
             let mut c = gate.program("python3", "");
             c.arg("-B").arg(Path::new("tools").join(tool));
-            if tool != "check_paths.py" {
+            if !matches!(tool, "check_paths.py" | "check_cell.py") {
                 c.arg(esp.objdump());
             }
             c.arg(&elf).args(more);
@@ -210,7 +216,9 @@ pub fn fw_images(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
         // A lab build goes to nobody; it is enough to know.
         if !fits && name != "lab" {
             failed.push(format!("{name} does not fit"));
-        } else if let Some(why) = sizes::too_large(size, most).filter(|_| name == "plain" || name == "release") {
+        } else if let Some(why) =
+            sizes::too_large(size, most).filter(|_| matches!(name, "plain" | "release" | "cellular"))
+        {
             failed.push(format!("{name} {why}"));
         }
         sizes.push(line);
