@@ -142,7 +142,7 @@ static NET_TASKS: StaticCell<Executor> = StaticCell::new();
 /// What Bluetooth needs outside of the heap comes from here too, or the stack of
 /// `main` would have less than 28 KB.
 const RADIO_HEAP: usize =
-    if cfg!(feature = "lab") { 12 * 1024 } else { 38 * 1024 } - if cfg!(feature = "bluetooth") { 512 } else { 0 };
+    if cfg!(feature = "lab") { 12 * 1024 } else { 38 * 1024 } - if cfg!(feature = "bluetooth") { 1024 } else { 0 };
 
 /// Above everything else, also above the threads of the radio.
 const HIGHEST: usize = 31;
