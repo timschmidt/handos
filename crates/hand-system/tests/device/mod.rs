@@ -31,9 +31,21 @@ pub struct Traffic {
     pub erases: u32,
 }
 
+/// How often the flash can still be changed before the power goes, for all partitions together.
+type Fuse = Rc<Cell<Option<u32>>>;
+
 /// A partition that counts.
 #[derive(Clone)]
-pub struct Metered(Flash, Rc<Cell<Traffic>>);
+pub struct Metered(Flash, Rc<Cell<Traffic>>, Fuse);
+
+impl Metered {
+    fn burn(&self) {
+        match self.2.get() {
+            Some(0) => self.0.cut_after(Some(0)),
+            left => self.2.set(left.map(|n| n - 1)),
+        }
+    }
+}
 
 impl ErrorType for Metered {
     type Error = Failed;
@@ -55,11 +67,13 @@ impl NorFlash for Metered {
     const WRITE_SIZE: usize = Flash::WRITE_SIZE;
     const ERASE_SIZE: usize = Flash::ERASE_SIZE;
     async fn erase(&mut self, from: u32, to: u32) -> Result<(), Failed> {
+        self.burn();
         let t = self.1.get();
         self.1.set(Traffic { erases: t.erases + (to - from) / Self::ERASE_SIZE as u32, ..t });
         self.0.erase(from, to).await
     }
     async fn write(&mut self, at: u32, bytes: &[u8]) -> Result<(), Failed> {
+        self.burn();
         let t = self.1.get();
         self.1.set(Traffic { writes: t.writes + 1, bytes_written: t.bytes_written + bytes.len() as u32, ..t });
         self.0.write(at, bytes).await
@@ -80,12 +94,13 @@ pub struct Parts {
     networks: Metered,
     games: Metered,
     pub traffic: Rc<Cell<Traffic>>,
+    fuse: Fuse,
 }
 
 impl Parts {
     pub fn new() -> Self {
-        let traffic = Rc::new(Cell::new(Traffic::default()));
-        let make = |size| Metered(Flash::new(size), traffic.clone());
+        let (traffic, fuse) = (Rc::new(Cell::new(Traffic::default())), Fuse::default());
+        let make = |size| Metered(Flash::new(size), traffic.clone(), fuse.clone());
         Self {
             records: make(0x3c_0000),
             lock: make(keeper::LOCK),
@@ -95,7 +110,22 @@ impl Parts {
             networks: make(kept::SIZE),
             games: make(games::SIZE),
             traffic: traffic.clone(),
+            fuse: fuse.clone(),
         }
+    }
+
+    /// The power goes after so many changes, wherever they are; `None` brings
+    /// it back. True if it had gone.
+    pub fn cut_after(&self, changes: Option<u32>) -> bool {
+        let all = [&self.records, &self.lock, &self.messages, &self.settings, &self.hosts, &self.networks, &self.games];
+        all.iter().for_each(|p| p.0.cut_after(None));
+        self.fuse.replace(changes) == Some(0)
+    }
+
+    /// These partitions take no change any more, or do again.
+    pub fn fail(&self, settings: bool, records: bool) {
+        self.settings.0.cut_after(settings.then_some(0));
+        self.records.0.cut_after(records.then_some(0));
     }
 
     /// Where the networks of Wi-Fi are kept.

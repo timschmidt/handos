@@ -44,7 +44,7 @@ Without a code there is no way back. What is encrypted stays closed for good, an
 **Security** has:
 
 - **Lock after**: how soon the device locks by itself. **Never** is there too, and is not a good idea.
-- **Erase after 10 wrong**: ten wrong PINs delete the vault, everything private, and the pairing with computers. Everything else stays: messages, contacts, calendar, other notes and Wi-Fi passwords. Think of children, and of your own fingers, before you switch it on.
+- **Erase after 10 wrong**: ten wrong PINs delete the vault, everything private, and the pairing with computers. Everything else stays: messages, contacts, calendar, other notes and Wi-Fi passwords. Think of children, and of your own fingers, before you switch it on. If it has happened, HandOS tells you after the next right PIN: when, how many entries of the vault, how many private ones, and whether computers have to be paired again. What was in the trash counts too. The message comes again until you press **OK**. The lock screen says nothing of it.
 
 ## If the device was out of your hands
 

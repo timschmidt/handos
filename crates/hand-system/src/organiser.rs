@@ -14,6 +14,7 @@ mod apps;
 #[cfg(test)]
 mod lent_tests;
 
+use crate::kept::Loss;
 use crate::sheet::{Sheet, TEXTS};
 use crate::stock::{Cell, Stock};
 use crate::sync::{Session, Shared, day_of};
@@ -476,6 +477,11 @@ fn rule_for(r: Repeat) -> Option<Rule> {
     Some(Rule { interval, weekdays, ..Rule::every(freq) })
 }
 
+/// What goes after too many wrong tries.
+fn is_locked_away(l: &store::Listed) -> bool {
+    l.record && (l.trashed || !l.deleted) && (l.kind == SEALED || l.private)
+}
+
 /// Which choice says the same as a rule for something that starts on `day`.
 fn repeat_of(rule: Option<&Rule>, day: Day) -> Repeat {
     let Some(rule) = rule else { return Repeat::Never };
@@ -882,6 +888,17 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         self.0.get_mut().restore(id);
     }
 
+    /// How much [`Organiser::erase_locked`] would delete now.
+    pub(crate) fn locked_things(&self) -> Loss {
+        let s = &mut *self.0.borrow_mut();
+        let mut found = Loss { paired: s.store.meta(store::PARTNERS_ID).is_ok_and(|m| !m.deleted), ..Loss::default() };
+        for l in (0..).map_while(|n| s.store.nth(n)).filter(is_locked_away) {
+            let n = if l.kind == SEALED { &mut found.secrets } else { &mut found.private };
+            *n = n.saturating_add(1);
+        }
+        found
+    }
+
     /// Deletes the vault and all private records, also those in the trash,
     /// and the keys of the paired computers, which would get what is left.
     /// They need no key for that. The bytes themselves are gone once
@@ -900,7 +917,7 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
             let mut n = 0;
             while let Some(l) = s.store.nth(n) {
                 n += 1;
-                if l.record && (l.trashed || !l.deleted) && (l.kind == SEALED || l.private) {
+                if is_locked_away(&l) {
                     let done = s.store.delete(l.id, &mut s.writer);
                     found |= s.note(done).is_some();
                 }

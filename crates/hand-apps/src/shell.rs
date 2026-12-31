@@ -22,8 +22,8 @@ use crate::screens::pin::what;
 use crate::screens::zone::FIRST_TIME;
 use crate::screens::{AppScreen, Id, launcher};
 use crate::services::{
-    CardFault, DateTime, Feature, Flag, Lock, LockStyle, Pairing, Pref, Radio, SyncNews, System, is_missed, large,
-    movement, unread,
+    CardFault, DateTime, Erased, Feature, Flag, Lock, LockStyle, Pairing, Pref, Radio, SyncNews, System, is_missed,
+    large, movement, unread,
 };
 use crate::strings::{EN, Strings, figures, time};
 use crate::usage::{Front, Usage};
@@ -123,6 +123,8 @@ enum Modal {
     Symbols(Symbols),
     /// Something that the owner has to know, with one button.
     Told(&'static str, Str<192>, Late),
+    /// What was erased: it comes again until its button was used.
+    Erased(Str<192>, Late),
 }
 
 struct Over {
@@ -524,7 +526,11 @@ impl Shell {
     fn hear_computers(&mut self, sys: &mut dyn System, now: u64) {
         let locked = self.is_locked(sys);
         if !locked && self.is_clear() {
-            if let Some(n) = sys.sync_news() {
+            if let Some(e) = sys.erased() {
+                let body = self.erased_text(sys, &e);
+                self.open_over(Modal::Erased(body, Late::new(now)), now);
+                self.dirty = true;
+            } else if let Some(n) = sys.sync_news() {
                 self.tell_sync(n, now);
             } else if sys.asked().is_some() {
                 self.go(sys, Id::ComputerAsks, 0, now);
@@ -534,6 +540,34 @@ impl Shell {
         let paired = sys.pairing();
         sys.show_pairing(self.top.id == Id::Pair && self.is_clear() && !locked);
         self.dirty |= sys.pairing() != paired;
+    }
+
+    fn erased_text(&self, sys: &dyn System, e: &Erased) -> Str<192> {
+        let s = self.strings;
+        let mut out: Str<192> = match &e.at {
+            Some(t) => text!("{}: ", self.date_and_time(sys, t)),
+            None => Str::new(),
+        };
+        out.push_str(s.erased_why);
+        let counts = [(e.secrets, s.erased_secrets), (e.private, s.erased_private)];
+        let counts = counts.into_iter().filter(|c| c.0 > 0).map(|(n, forms)| s.count(n.into(), forms));
+        let pairing = e.paired.then(|| s.erased_pairing.into());
+        for (i, what) in counts.chain(pairing).enumerate() {
+            out.push_str(if i > 0 { ", " } else { "" });
+            out.push_str(&what);
+        }
+        out.push('.');
+        if e.at.is_none() {
+            out.push(' ');
+            out.push_str(s.erased_no_time);
+        }
+        out
+    }
+
+    /// "Thu 24 Dec 2026, 10:41"
+    fn date_and_time(&self, sys: &dyn System, t: &DateTime) -> Str<40> {
+        let at = time(u16::try_from(t.minutes()).unwrap_or(0), sys.pref(Pref::Hours24) != 0);
+        text!("{} {}, {at}", self.strings.short_date(t), t.year)
     }
 
     /// Closes the page of an entry that a computer has deleted.
@@ -1086,7 +1120,12 @@ impl Shell {
                 }
             }
             Modal::Symbols(st) => ui.symbols(st).map(Answer::Symbol),
-            Modal::Told(head, body, late) => {
+            Modal::Told(..) | Modal::Erased(..) => {
+                let (head, body, late) = match over {
+                    Modal::Told(head, body, late) => (*head, body, late),
+                    Modal::Erased(body, late) => (s.erased_head, body, late),
+                    _ => return None,
+                };
                 late.hold_back(ui);
                 let d = Dialog { head, body, icon: Some(&icons::ALERT), ..Dialog::default() };
                 let used = ui.dialog(&d, &[Button::new(s.ok).enter()], |_, _| {});
@@ -1134,6 +1173,7 @@ impl Shell {
                     (a, Some(Modal::Question(Question { id: OTHER_TIME, .. }, _))) => {
                         sys.choose_time(matches!(a, Answer::Yes));
                     }
+                    (_, Some(Modal::Erased(..))) => sys.confirm_erased(),
                     (Answer::Yes, Some(Modal::Question(q, _))) => self.message(sys, Message::Confirmed(q.id), now),
                     _ => {}
                 }
@@ -1352,12 +1392,8 @@ impl Shell {
             && let Some(other) = sys.other_time()
         {
             let s = self.strings;
-            let long = sys.pref(Pref::Hours24) != 0;
-            let words = |t: &DateTime| -> Str<40> {
-                let at = time(u16::try_from(t.minutes()).unwrap_or(0), long);
-                text!("{} {}, {at}", s.short_date(t), t.year)
-            };
             let [a, b, c] = s.which_time_ask;
+            let words = |t| self.date_and_time(sys, t);
             let body = text!("{a}{}{b}{}{c}", words(&other), words(&sys.now()));
             let q = Question { id: OTHER_TIME, head: s.which_time, body, icon: Some(&icons::ALERT), yes: s.take_time };
             self.open_over(Modal::Question(q, None), now);

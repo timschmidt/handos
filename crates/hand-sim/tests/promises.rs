@@ -231,3 +231,59 @@ fn a_task_that_repeats_comes_back() {
     play(&mut s, "key enter; wait 500; tap 60 78; wait 300; tap 120 195; wait 300");
     assert_eq!(of(&s), (None, Repeat::Never, false));
 }
+
+/// Types this at the lock screen, whatever has to be waited for first.
+fn unlock_with(s: &mut Sim<Unit>, pin: &str) {
+    s.stage.now += u64::from(s.stage.sys.tries().wait) * 1000;
+    s.beat();
+    play(s, &format!("press space; type {pin}; key enter; wait 500"));
+}
+
+/// Ten wrong PINs erase the vault, and the owner found it empty one day.
+#[test]
+fn the_owner_is_told_what_ten_wrong_pins_have_erased() {
+    let disk = Disk::new();
+    let mut s = boot(&disk);
+    set_pin(&mut s);
+    play(&mut s, "open vault 1; tap 95 303; type Shed; key down; type sam; key down; type brick; key enter; wait 500");
+    assert_eq!(s.stage.sys.secrets(1), 1);
+    play(&mut s, "open notes; tap 30 303; type Gate code; press sym p; wait 9000");
+    s.stage.sys.set_pref(Pref::EraseVault, 1);
+    play(&mut s, "wait 3000; press side");
+    for _ in 0..10 {
+        unlock_with(&mut s, "1111");
+        play(&mut s, "key back");
+    }
+    let day = s.stage.sys.now();
+    let told = "This was erased: 1 entry of the vault, 1 private entry.";
+    // Whoever has tried learns nothing, on either page.
+    for page in ["press side; wait 1500", "press space; wait 1500"] {
+        play(&mut s, page);
+        assert!(!s.stage.says("Erased") && !s.stage.says("This was erased:"), "{page}");
+    }
+    // Neither does a restart tell it.
+    let mut s = boot(&disk);
+    play(&mut s, "wait 1500");
+    assert!(!s.stage.says("This was erased:"));
+    unlock_with(&mut s, "2468");
+    assert!(s.stage.says(told) && s.stage.says("There were 10 wrong codes."));
+    let date = format!("{} Dec 2026, {:02}:{:02}:", day.day, day.hour, day.minute);
+    assert!(s.stage.says(&date), "{date}");
+    // It stays: over the lock, and over a restart.
+    play(&mut s, "press side; wait 1500");
+    assert!(!s.stage.says("This was erased:"));
+    unlock_with(&mut s, "2468");
+    assert!(s.stage.says(told));
+    let mut s = boot(&disk);
+    unlock_with(&mut s, "2468");
+    assert!(s.stage.says(told));
+    // A finger or a key of the moment before does not answer it.
+    play(&mut s, "wait 1500; key enter; wait 300");
+    assert!(!s.stage.says("This was erased:"));
+    play(&mut s, "press side");
+    unlock_with(&mut s, "2468");
+    assert!(s.stage.sys.is_open(Lock::Device) && !s.stage.says("This was erased:"));
+    let mut s = boot(&disk);
+    unlock_with(&mut s, "2468");
+    assert!(s.stage.sys.is_open(Lock::Device) && !s.stage.says("This was erased:"));
+}

@@ -11,7 +11,7 @@ use crate::folder::Folder;
 use crate::gallery::Gallery;
 use crate::games::Saves;
 use crate::keeper::{Keeper, strength};
-use crate::kept::{self, HostStore};
+use crate::kept::{self, HostStore, Loss};
 use crate::listing::NextList;
 use crate::map::Map;
 use crate::nets::{self, Nets};
@@ -82,6 +82,8 @@ pub struct Joined<'m, F: NorFlash, R> {
     second: u8,
     /// The time was known once since the start.
     dated: bool,
+    /// What too many wrong tries have erased, until the owner knows.
+    loss: Option<Loss>,
     testing: Option<Test>,
     card_failed: Option<bool>,
     turns: Turns,
@@ -193,6 +195,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             ms: 0,
             second: 0,
             dated: false,
+            loss: None,
             testing: None,
             card_failed: None,
             turns: Turns::default(),
@@ -480,10 +483,13 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         if let Some(t) = self.kept.settings.timer() {
             self.clocks.load_timer(&t);
         }
+        self.loss = self.kept.settings.erased();
         // The last wrong try counts before it is compared. If the power went
         // then, what it should have erased is still there.
         if self.rest.pref(Pref::EraseVault) != 0 && self.keeper.is_spent() {
-            self.organiser.erase_locked();
+            self.erase_locked();
+        } else if self.loss.is_some_and(|l| !l.done) {
+            self.settle_loss();
         }
         self.talk.set_name(&self.rest.mesh_name());
         self.console.hosts = self.kept.hosts.load();
@@ -492,6 +498,46 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.reader.set_by_title(self.rest.pref(Pref::BooksByTitle) != 0);
         self.rune.load(&mut self.organiser);
         self.open_mail();
+    }
+
+    /// Erases what is locked. What is written down for the owner decides
+    /// nothing: if that fails, this goes on.
+    fn erase_locked(&mut self) {
+        let (there, now) = (self.organiser.locked_things(), self.organiser.utc());
+        if there.is_any() {
+            let l = self.loss.unwrap_or_default();
+            // After a power cut it may be the rest of what was counted then.
+            let add = |old: u16, new: u16| if l.done { old.saturating_add(new) } else { old.max(new) };
+            self.loss = Some(Loss {
+                done: false,
+                at: if now == 0 || !l.done && l.at != 0 { l.at } else { now },
+                secrets: add(l.secrets, there.secrets),
+                private: add(l.private, there.private),
+                paired: l.paired || there.paired,
+            });
+            _ = self.kept.settings.set_erased(self.loss.as_ref());
+        }
+        self.organiser.erase_locked();
+        self.keeper.forget_before();
+        if self.loss.is_some_and(|l| !l.done) {
+            self.settle_loss();
+        }
+    }
+
+    /// Takes back what is there still, so that the owner hears of nothing that
+    /// was not erased.
+    fn settle_loss(&mut self) {
+        let Some(l) = self.loss else { return };
+        let left = self.organiser.locked_things();
+        let l = Loss {
+            done: true,
+            secrets: l.secrets.saturating_sub(left.secrets),
+            private: l.private.saturating_sub(left.private),
+            paired: l.paired && !left.paired,
+            ..l
+        };
+        self.loss = Some(l).filter(Loss::is_any);
+        _ = self.kept.settings.set_erased(self.loss.as_ref());
     }
 
     fn set_volume(&mut self) {
@@ -609,8 +655,9 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         if self.has_stranger() {
             return;
         }
-        let erase = self.rest.pref(Pref::EraseVault) != 0;
-        self.keeper.work(&mut self.organiser, erase, memory);
+        if self.keeper.work(&mut self.organiser, memory) && self.rest.pref(Pref::EraseVault) != 0 {
+            self.erase_locked();
+        }
         self.open_mail();
     }
 
@@ -1207,6 +1254,21 @@ forward!(keeper: Vault {
         if !self.stranger_runs() {
             self.keeper.try_code(l, code);
             self.hurry_wake();
+        }
+    }
+    fn erased(&self) -> Option<Erased> {
+        let may_know = self.keeper.is_open(Lock::Device) && !self.keeper.is_spent();
+        let l = self.loss.filter(|l| l.done && may_know)?;
+        let at = (l.at != 0).then(|| {
+            let minutes = self.local(l.at.into()).div_euclid(60);
+            DateTime::at(Moment { day: minutes.div_euclid(1440) as i32, minute: minutes.rem_euclid(1440) as u16 })
+        });
+        Some(Erased { at, secrets: l.secrets, private: l.private, paired: l.paired })
+    }
+    fn confirm_erased(&mut self) {
+        self.loss = None;
+        if self.kept.settings.set_erased(None).is_err() {
+            self.kept.failed = true;
         }
     }
     fn set_code(&mut self, old: &str, style: LockStyle, new: &str, recovery: bool) {

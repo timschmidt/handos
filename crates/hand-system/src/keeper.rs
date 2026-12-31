@@ -340,15 +340,15 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
         kib as usize
     }
 
-    /// Does what waits. `erase` is the owner's wish that too many wrong tries
-    /// erase what is locked.
-    pub(crate) fn work(&mut self, organiser: &mut Organiser<'_, F>, erase: bool, memory: &mut [Block]) {
-        let Some(job) = self.job.take() else { return };
+    /// Does what waits. True if there were too many wrong tries: then what is
+    /// locked goes, if the owner wishes that.
+    pub(crate) fn work(&mut self, organiser: &mut Organiser<'_, F>, memory: &mut [Block]) -> bool {
+        let Some(job) = self.job.take() else { return false };
         if memory.len() < self.needs(&job) {
             // Before anything is counted: tries that nobody could get right
             // would make the owner wait, and in the end erase what is locked.
             self.check = Check::NoRoom;
-            return;
+            return false;
         }
         let done = self.try_to(job, memory);
         self.wait_on();
@@ -359,10 +359,13 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
         };
         if done.is_ok() {
             self.opened(organiser);
-        } else if erase && self.is_spent() {
-            organiser.erase_locked();
-            self.desk.before.id = 0;
         }
+        done.is_err() && self.is_spent()
+    }
+
+    /// The entries are not there any more.
+    pub(crate) fn forget_before(&mut self) {
+        self.desk.before.id = 0;
     }
 
     fn try_to(&mut self, job: Job, memory: &mut [Block]) -> Result<(), Error> {

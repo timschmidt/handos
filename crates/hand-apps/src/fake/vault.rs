@@ -44,6 +44,8 @@ pub struct Safe {
     pub slow: bool,
     /// Too many wrong tries have erased the vault.
     pub erased: bool,
+    /// The owner has not seen yet that they did.
+    pub untold: bool,
     recovery: Str<34>,
     has_recovery: bool,
     /// A code that counts together with its recovery code.
@@ -73,6 +75,7 @@ impl Safe {
             held: Str::new(),
             slow: false,
             erased: false,
+            untold: false,
             recovery: Str::new(),
             has_recovery: false,
             unproven: None,
@@ -127,7 +130,9 @@ impl Vault for Fake {
                 7 => 15 * 60,
                 _ => 60 * 60,
             };
-            v.erased |= erase && v.tries.wrong >= ERASE_AFTER;
+            if erase && v.tries.wrong >= ERASE_AFTER && !v.erased {
+                (v.erased, v.untold) = (true, true);
+            }
         }
         v.end(right);
     }
@@ -139,6 +144,13 @@ impl Vault for Fake {
     }
     fn tries(&self) -> Tries {
         self.vault.tries
+    }
+    fn erased(&self) -> Option<Erased> {
+        let told = Erased { at: Some(self.now()), secrets: ENTRIES as u16, private: 0, paired: false };
+        (self.vault.untold && self.vault.tries.wrong < ERASE_AFTER && self.is_open(Lock::Device)).then_some(told)
+    }
+    fn confirm_erased(&mut self) {
+        self.vault.untold = false;
     }
     fn set_code(&mut self, old: &str, style: LockStyle, new: &str, recovery: bool) {
         let v = &mut self.vault;

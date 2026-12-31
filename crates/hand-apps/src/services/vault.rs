@@ -1,5 +1,6 @@
 //! The lock of the device, and what lies in the vault behind it.
 
+use super::DateTime;
 use core::fmt;
 use hand_ui::{Str, TextBuf};
 
@@ -23,6 +24,19 @@ pub struct Tries {
 /// With [`Pref::EraseVault`](super::Pref::EraseVault), so many wrong tries
 /// erase what is locked.
 pub const ERASE_AFTER: u32 = 10;
+
+/// What too many wrong tries have erased, with what lay in the trash.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Erased {
+    /// `None`: the clock was not set then.
+    pub at: Option<DateTime>,
+    /// Entries of the vault.
+    pub secrets: u16,
+    /// Private notes, and whatever else was private.
+    pub private: u16,
+    /// Computers were paired.
+    pub paired: bool,
+}
 
 /// What opens the device.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -147,6 +161,11 @@ pub trait Vault {
     /// The answer was seen.
     fn end_check(&mut self);
     fn tries(&self) -> Tries;
+    /// What was erased, until the owner has [seen](Vault::confirm_erased) it.
+    /// Nothing while the device is locked, or before a right code came after
+    /// the wrong ones: whoever typed those is not to learn of it.
+    fn erased(&self) -> Option<Erased>;
+    fn confirm_erased(&mut self);
     /// Sets another code if `old` is the present one; if it is empty, the
     /// [held](Vault::hold_code) one counts. With `recovery` a new
     /// [`Vault::recovery`] code comes with it, and neither counts until

@@ -3,6 +3,7 @@
 mod device;
 
 use device::{Parts, System, Unit};
+use embedded_storage_async::nor_flash::NorFlash;
 use hand_apps::Id;
 use hand_apps::services::*;
 use hand_pim::record::Kind;
@@ -107,6 +108,164 @@ fn a_power_cut_does_not_save_what_ten_wrong_tries_erase() {
         assert_eq!(u.stage.sys.notes(), usize::from(!erases));
         let left = finish(u.stage.sys.organiser.store().meta(PARTNERS_ID)).unwrap();
         assert_eq!((left.deleted, left.trashed), (erases, None), "the keys of computers");
+    }
+}
+
+/// With a private note, an SSH key and a paired computer, locked, and one wrong
+/// try before all of that goes.
+fn one_try_left(p: &Parts) -> Unit {
+    let mut u = locked_device(p);
+    let sys = &mut u.stage.sys;
+    sys.make_key("attic").unwrap();
+    let class = Class { private: true, ..Class::new(Kind::SYSTEM) };
+    finish(sys.organiser.store().put(PARTNERS_ID, class, b"a key", &mut Now)).unwrap();
+    sys.set_pref(Pref::EraseVault, 1);
+    sys.keep();
+    sys.close(Lock::Device);
+    sys.close(Lock::Vault);
+    for _ in 1..ERASE_AFTER {
+        try_wrong(&mut u);
+    }
+    u
+}
+
+fn unlock(u: &mut Unit) {
+    u.stage.now += 86_400_000;
+    u.wait(1);
+    assert_eq!(u.stage.sys.erased(), None, "before the right code");
+    u.stage.sys.try_code(Lock::Device, PIN);
+    check(&mut u.stage.sys);
+    assert_eq!(u.stage.sys.check(), Check::Right);
+    u.stage.sys.end_check();
+}
+
+/// Entries of the vault, private notes, and whether a computer is paired.
+fn there(u: &mut Unit) -> (usize, usize, bool) {
+    let sys = &mut u.stage.sys;
+    (sys.secrets(2), sys.notes(), !finish(sys.organiser.store().meta(PARTNERS_ID)).unwrap().deleted)
+}
+
+fn told(u: &Unit) -> Option<(u16, u16, bool)> {
+    u.stage.sys.erased().map(|e| (e.secrets, e.private, e.paired))
+}
+
+/// The try is counted, the notice is written, everything is erased, the notice
+/// is made final: wherever the power goes, the next start ends it, and what the
+/// owner is told is what is gone.
+#[test]
+fn a_power_cut_anywhere_ends_with_all_erased_and_the_truth_told() {
+    let (mut uncounted, mut cuts) = (0, 0);
+    for n in 0.. {
+        let p = Parts::new();
+        let mut u = one_try_left(&p);
+        p.cut_after(Some(n));
+        try_wrong(&mut u);
+        drop(u);
+        let cut = p.cut_after(None);
+        let mut u = Unit::start(&p, None);
+        let counted = u.stage.sys.tries().wrong >= ERASE_AFTER;
+        assert!(u.stage.sys.tries().wrong >= ERASE_AFTER - 1);
+        unlock(&mut u);
+        let all = (1, 1, true);
+        if counted {
+            assert_eq!((there(&mut u), told(&u)), ((0, 0, false), Some(all)), "after {n} changes");
+            // It is told again until it was seen, and never after that.
+            u.stage.sys.close(Lock::Device);
+            let mut u = Unit::start(&p, None);
+            unlock(&mut u);
+            assert_eq!(told(&u), Some(all));
+            u.stage.sys.confirm_erased();
+            let mut u = Unit::start(&p, None);
+            unlock(&mut u);
+            assert_eq!(told(&u), None);
+        } else {
+            // This try was never compared.
+            assert_eq!((there(&mut u), told(&u)), ((1, 1, true), None), "after {n} changes");
+            uncounted += 1;
+        }
+        cuts += u32::from(cut);
+        if !cut {
+            break;
+        }
+    }
+    assert!(uncounted > 0 && cuts > uncounted + 4, "{uncounted} of {cuts}");
+}
+
+#[test]
+fn what_cannot_be_written_down_is_erased_all_the_same() {
+    for full in [false, true] {
+        let p = Parts::new();
+        let mut u = one_try_left(&p);
+        if full {
+            let mut s = finish(hand_settings::Store::<_, 3, 96>::mount(Full(p.settings()))).unwrap();
+            for key in 0xf000.. {
+                if finish(s.set(key, &[7; 500])).is_err() && finish(s.set(key, &[7; 1])).is_err() {
+                    break;
+                }
+            }
+            drop(u);
+            u = Unit::start(&p, None);
+        } else {
+            p.fail(true, false);
+        }
+        try_wrong(&mut u);
+        assert_eq!(there(&mut u), (0, 0, false), "{full}");
+        p.fail(false, false);
+        unlock(&mut u);
+        assert_eq!(told(&u), Some((1, 1, true)), "as long as the device is on");
+        let mut u = Unit::start(&p, None);
+        unlock(&mut u);
+        assert_eq!((there(&mut u), told(&u)), ((0, 0, false), None));
+    }
+}
+
+/// Then nothing is erased yet, and nobody is told that it was.
+#[test]
+fn a_store_that_fails_is_erased_at_the_next_start() {
+    let p = Parts::new();
+    let mut u = one_try_left(&p);
+    p.fail(false, true);
+    try_wrong(&mut u);
+    p.fail(false, false);
+    assert_eq!(told(&u), None);
+    let mut u = Unit::start(&p, None);
+    unlock(&mut u);
+    assert_eq!((there(&mut u), told(&u)), ((0, 0, false), Some((1, 1, true))));
+}
+
+/// A deletion is written down too, and there is no room for anything else.
+#[test]
+fn a_full_store_is_erased_as_well() {
+    let p = Parts::new();
+    let mut u = one_try_left(&p);
+    let text = "x".repeat(4000);
+    let mut n = 0;
+    while finish(u.stage.sys.organiser.store().put(0x7000_0000 + n, Class::new(Kind::NOTE), text.as_bytes(), &mut Now))
+        .is_ok()
+    {
+        n += 1;
+    }
+    assert!(n > 500, "{n}");
+    try_wrong(&mut u);
+    assert_eq!(there(&mut u).0, 0);
+    assert!(!there(&mut u).2);
+    unlock(&mut u);
+    assert_eq!(told(&u), Some((1, 1, true)));
+}
+
+/// The settings alone, as `hand-settings` wants to see them.
+struct Full<F>(F);
+
+impl<F: NorFlash> hand_settings::Nor for Full<F> {
+    type Error = F::Error;
+    async fn read(&mut self, off: u32, buf: &mut [u8]) -> Result<(), F::Error> {
+        self.0.read(off, buf).await
+    }
+    async fn program(&mut self, off: u32, data: &[u8]) -> Result<(), F::Error> {
+        self.0.write(off, data).await
+    }
+    async fn erase(&mut self, at: u32) -> Result<(), F::Error> {
+        self.0.erase(at, at + hand_settings::SECTOR).await
     }
 }
 

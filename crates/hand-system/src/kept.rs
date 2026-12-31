@@ -106,6 +106,8 @@ const CALC: u16 = 0x900;
 const TAPE: u16 = 0x901;
 /// What the hardware test has found.
 const TESTED: u16 = 0x902;
+/// What too many wrong tries have erased, until the owner has seen it.
+const ERASED: u16 = 0x903;
 /// The longest value.
 const LONG: usize = 512;
 
@@ -203,6 +205,17 @@ impl<F: NorFlash> Settings<F> {
         }
     }
 
+    pub(crate) fn erased(&mut self) -> Option<Loss> {
+        self.drawer.get(ERASED, &mut [0; Loss::SIZE]).and_then(Loss::read)
+    }
+
+    pub(crate) fn set_erased(&mut self, loss: Option<&Loss>) -> Result<(), Error<F>> {
+        match loss {
+            Some(l) => self.drawer.put(ERASED, &l.write()).map(drop),
+            None => self.drawer.drop(ERASED).map(drop),
+        }
+    }
+
     pub(crate) fn load_maps(&mut self, to: &mut Downloads) {
         let mut buf = [0; 512];
         for i in 0..=crate::fetch::JOBS {
@@ -255,6 +268,44 @@ impl<F: NorFlash> Settings<F> {
     /// The settings have changed again: the next step begins with the first.
     pub fn begin_again(&mut self) {
         self.next = 0;
+    }
+}
+
+/// What was erased, as it is written down.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Loss {
+    /// It is over. Before that this only says what was about to go.
+    pub done: bool,
+    /// Seconds since 1970, or 0: nobody knew the time.
+    pub at: u32,
+    pub secrets: u16,
+    pub private: u16,
+    pub paired: bool,
+}
+
+impl Loss {
+    const SIZE: usize = 10;
+
+    /// Whether it says that anything was lost.
+    pub fn is_any(&self) -> bool {
+        self.secrets != 0 || self.private != 0 || self.paired
+    }
+
+    fn write(&self) -> [u8; Self::SIZE] {
+        let ([a, b, c, d], [e, f], [g, h]) =
+            (self.at.to_le_bytes(), self.secrets.to_le_bytes(), self.private.to_le_bytes());
+        [self.done.into(), a, b, c, d, e, f, g, h, self.paired.into()]
+    }
+
+    fn read(b: &[u8]) -> Option<Self> {
+        let &[done, a, b, c, d, e, f, g, h, paired] = b.first_chunk::<{ Self::SIZE }>()?;
+        Some(Self {
+            done: done != 0,
+            at: u32::from_le_bytes([a, b, c, d]),
+            secrets: u16::from_le_bytes([e, f]),
+            private: u16::from_le_bytes([g, h]),
+            paired: paired != 0,
+        })
     }
 }
 

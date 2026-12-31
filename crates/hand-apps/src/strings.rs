@@ -310,6 +310,14 @@ strings! {
     recovery_long: &'static str = "It has 28 letters",
     wrong_recovery: &'static str = "That is not the recovery code",
 
+    // What too many wrong codes have erased
+    erased_head: &'static str = "Erased",
+    erased_why: &'static str = "There were 10 wrong codes. This was erased: ",
+    erased_secrets: [&'static str; 2] = ["1 entry of the vault", "entries of the vault"],
+    erased_private: [&'static str; 2] = ["1 private entry", "private entries"],
+    erased_pairing: &'static str = "the pairing with computers",
+    erased_no_time: &'static str = "The clock was not set then.",
+
     // Where a lock is still missing, and one that was not finished
     no_lock_head: &'static str = "No PIN is set",
     no_lock_why: &'static str = "Private hides nothing while the device has no lock. Set a PIN, then choose Private again.",
