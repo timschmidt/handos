@@ -274,13 +274,14 @@ const COLUMNS: usize = 35;
 
 /// Parts of Rune that HandOS does without. Examples in Rune's documentation
 /// that use them are left out.
-const NOT_INSTALLED: &[&str] = &["HashMap", "HashSet", "VecDeque", "yield", "Generator", "std::stream", "std::mem"];
+pub(crate) const NOT_INSTALLED: &[&str] =
+    &["HashMap", "HashSet", "VecDeque", "yield", "Generator", "std::stream", "std::mem"];
 
 const KEYWORDS: &str = " as async await break const continue crate default else enum false fn for if impl in is let loop \
                         match mod move mut not pub return select self static struct super true use while yield ";
 
 /// Lines of code with marks for keywords, literals and comments.
-fn highlight(code: &str) -> Vec<String> {
+pub(crate) fn highlight(code: &str) -> Vec<String> {
     let mut out = String::new();
     let mut rest = code;
     while let Some(c) = rest.chars().next() {

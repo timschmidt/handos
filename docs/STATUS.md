@@ -4,6 +4,12 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **The website can be built,** and is not published: `cargo xtask site` makes 99 pages from the guide, the documents for developers, the reference of Rune and the design. The pages Try and Install have stand-ins until their programs are there.
+  - `--check`, a step of the gate too, finds dead links and anchors, pictures without words, ids that are there twice, anything loaded from elsewhere, scripts and styles that the page's own rules would forbid, colours with too little contrast, and a Home above 500 KB; it has 54.
+  - Looked at in Chromium without a window, at 360, 768 and 1280 px, light and dark, from a folder and below `/handos/`; Home once in Firefox. Not tried: Safari, a real phone, and a screen reader.
+  - `.github/workflows/pages.yml` has never run. It publishes only once the owner has switched that on.
+  - Home, Hardware and Changes are written by hand in `site/pages` and have to follow this file.
+
 - **Updates and the sync hold against quantum computers.** Tested on the PC only. The unit has run none of it.
   - **Updates** have two signatures, Ed25519 and SLH-DSA-SHA2-128s, and a file counts only if both are right. Checked against OpenSSL 3.5 and NIST's own tests, with every bit of the header and one bit of each byte of the second signature changed, and with one good signature alone. The start of a file has 8,128 bytes instead of 256. A release still does not compile without the keys; `HANDOS_KEY` has 128 digits now, and can name a second key for the change to a new one.
   - Before Rune starts, the check runs on Rune's stack, before anything of Rune is there: 25 KB of 64, added up from the machine code. By a guess it takes a twentieth to a fifth of a second, once after each start.

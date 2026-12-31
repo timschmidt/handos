@@ -29,13 +29,13 @@ impl Made {
 }
 
 /// Finds the page that a link means.
-struct Names<'a> {
+pub(crate) struct Names<'a> {
     pages: &'a [Page],
     exact: HashMap<&'a str, usize>,
 }
 
 impl<'a> Names<'a> {
-    fn new(pages: &'a [Page]) -> anyhow::Result<Self> {
+    pub fn new(pages: &'a [Page]) -> anyhow::Result<Self> {
         let mut exact = HashMap::new();
         for (i, p) in pages.iter().enumerate() {
             let name = if p.origin == Origin::Chapter { &p.slug } else { &p.name };
@@ -44,7 +44,7 @@ impl<'a> Names<'a> {
         Ok(Self { pages, exact })
     }
 
-    fn find(&self, target: &str, from: &Page) -> Option<usize> {
+    pub fn find(&self, target: &str, from: &Page) -> Option<usize> {
         let t = target.trim_start_matches("prim@").trim_start_matches("crate::").trim_end_matches("()");
         let t = t.trim_end_matches('!');
         // Rustdoc's `#method.clamp` on the same page.

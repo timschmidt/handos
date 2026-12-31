@@ -5,6 +5,7 @@ mod licences;
 mod maps;
 mod reference;
 mod sign;
+mod site;
 mod soak;
 mod zones;
 
@@ -40,6 +41,8 @@ cargo xtask reference [--check]       make the reference for the device from doc
 cargo xtask reference examples [PAGE] run its examples with the real Rune (needs Rust 1.100)
 cargo xtask reference rune            take the documentation of the standard functions
                                       out of Rune again (needs Rust 1.100)
+cargo xtask site [--check [--whole]]  build the website into target/site; look for dead links
+                                      and other mistakes, and for the programs of Try and Install
 cargo xtask zones [--check]           make the list of places for the time zone page from
                                       this computer's tz database
 cargo xtask sign new-key FILE         make the private key that signs updates, outside
@@ -61,6 +64,7 @@ fn main() -> anyhow::Result<()> {
     match args.split_first() {
         Some((&"flash", rest)) => flash::run(rest),
         Some((&"gate", rest)) => gate::run(rest),
+        Some((&"site", rest)) => site::run(rest),
         Some((&"soak", rest)) => soak::run(rest),
         Some((&"maps", rest)) => maps::run(rest),
         Some((&"licences", rest)) => licences::run(rest),
