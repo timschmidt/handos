@@ -5,8 +5,8 @@
 //! the network that the owner has named: in the settings (`hand_system::nets`
 //! keeps those, and decides) or on the console, which forgets name and
 //! password with the next start.
-use crate::tunnel::{self, Ways};
-use crate::{card, dice, live, memory, parts, post, ssh};
+use crate::tunnel::Ways;
+use crate::{card, dice, live, memory, parts, post, ssh, tunnel};
 use core::sync::atomic::{AtomicBool, Ordering};
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, Either3, select, select3};
@@ -161,9 +161,13 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>) {
         println!("hand_radio wifi started_ms={}", start.elapsed().as_millis());
         let ways = *ways.get_or_insert_with(|| {
             let seed = u64::from(Rng::new().random()) << 32 | u64::from(Rng::new().random());
-            let ways = tunnel::begin(spawner, seed);
+            let (ways, tunnel) = tunnel::begin(spawner, seed);
             spawner.spawn(memory::far(memory::far_away(watch(ways.near))).unwrap());
-            spawner.spawn(memory::far(memory::far_away(keep_time(ways))).unwrap());
+            // Together, as each place for a task takes internal memory.
+            let work = async move {
+                select(keep_time(ways), tunnel).await;
+            };
+            spawner.spawn(memory::far(memory::far_away(work)).unwrap());
             spawner.spawn(memory::far(memory::far_away(ssh::carry(ways))).unwrap());
             spawner.spawn(memory::far(memory::far_away(post::carry(ways))).unwrap());
             ways
@@ -426,7 +430,7 @@ async fn keep_time(ways: Ways) {
     let (mut failed, mut from) = (0u32, 0);
     let mut due = Instant::MIN;
     loop {
-        tunnel::OPEN.until(true).await;
+        ways.open.until(true).await;
         if !live::wants_network_time() {
             live::NET_CLOCK.wait().await;
             continue;

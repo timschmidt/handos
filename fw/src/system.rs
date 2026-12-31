@@ -300,7 +300,7 @@ pub fn start() -> System {
     if parts::has(parts::NET) {
         _ = net::LINE.init(memory::place(net::Line::new));
         _ = net::NETS.init(memory::place(net::Nets::new));
-        _ = tunnel::LINE.init(memory::place(tunnel::Line::new));
+        _ = tunnel::LINE.init(memory::place(tunnel::Line::default));
         ssh::prepare();
         post::prepare();
         #[cfg(feature = "bluetooth")]

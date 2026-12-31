@@ -214,7 +214,7 @@ strings! {
     // In the order of `VpnFault`.
     vpn_faults: [&'static str; 8] = [
         "Unlock the device first", "The server is missing", "Its key has 44 characters",
-        "The shared key has 44 characters", "Address: as 10.0.0.2/24", "DNS: one or two addresses",
+        "The shared key: 44 characters", "Address: as 10.0.0.2/24", "DNS: one or two addresses",
         "Leads to: as 10.0.0.0/24, …", "It could not be stored",
     ],
     vpn_new: &'static str = "New VPN",
