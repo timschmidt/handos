@@ -32,6 +32,8 @@ const MAILS: &[&str] = &[
     "2btag@email.com",
     "first.last@mail.co.uk",
     "known.org@evil.org",
+    // Part of the name of the protocol, which every WireGuard hashes.
+    "jason@zx2c4.com",
 ];
 
 /// Texts of licences name their authors, who published them so.
