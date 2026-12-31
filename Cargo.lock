@@ -1817,6 +1817,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-web"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "embassy-time-driver",
+ "embedded-hal 1.0.0",
+ "embedded-hal-async",
+ "hand-apps",
+ "hand-fs",
+ "hand-sim",
+ "hand-system",
+ "hand-term",
+ "hand-ui",
+ "png",
+ "uc8253",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "handsync"
 version = "0.1.0"
 dependencies = [

@@ -1,7 +1,7 @@
 [workspace]
 members = ["crates/*", "xtask"]
 # Workspaces of their own: another compiler, and for `fw` another target.
-exclude = ["fw", "crates/hand-rune"]
+exclude = ["fw", "crates/hand-rune", "crates/hand-web/rune"]
 resolver = "3"
 
 [workspace.package]
@@ -26,3 +26,13 @@ incremental = false
 [profile.release.package.uc8253]
 # Its hot loops are bounded by construction and tested with checks on.
 overflow-checks = false
+
+# HandOS in a browser, by `cargo xtask web`.
+[profile.web]
+inherits = "release"
+debug = false
+# The names that wasm-bindgen and wasm-opt read have to stay until they have run.
+strip = "debuginfo"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
