@@ -204,12 +204,10 @@ pub fn far_away(work: impl Future<Output = ()> + 'static) -> Far {
     Pin::static_mut(place(|| work))
 }
 
-/// The task for one of those: network, its time, card, files for it, fetching, speech, two for
-/// music, three for the USB port, the console, the motion sensor, the minutes,
-/// the receiver, Rune's caretaker, who watches the network, and SSH and
-/// Reticulum, each with its socket. One place too few shows itself only on the device, so there is one to
-/// spare.
-#[embassy_executor::task(pool_size = 22)]
+/// The task for one of those. One place too few shows itself only on the
+/// device, as a fall at the start; so `tools/test_places.py` counts who asks,
+/// and wants one place to spare.
+#[embassy_executor::task(pool_size = 23)]
 pub async fn far(work: Far) {
     work.await;
 }

@@ -299,12 +299,12 @@ async fn main(spawner: Spawner) {
 
     if parts::has(parts::SERVICES) {
         spawner.spawn(memory::far(memory::far_away(apps::care())).unwrap());
+        #[cfg(feature = "doze-trial")]
+        spawner.spawn(memory::far(memory::far_away(nap::run())).unwrap());
     }
     stamp::start();
     #[cfg(feature = "doze")]
     spawner.spawn(doze::watch().unwrap());
-    #[cfg(feature = "doze-trial")]
-    spawner.spawn(memory::far(memory::far_away(nap::run())).unwrap());
     #[cfg(feature = "lab")]
     spawner.spawn(rune_lab::task().unwrap());
     last::reached(Step::Running);
