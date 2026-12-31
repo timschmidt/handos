@@ -666,8 +666,7 @@ mod tests {
         Errand { number, to: [1; 16], time: 5, until: 9, text, len: text.len() }
     }
 
-    const HEAD: Letter =
-        Letter { ticket: 1, from: [1; 16], public: None, time: 5, hops: 1, proven: false, id: [0; 8] };
+    const HEAD: Letter = Letter { ticket: 1, from: [1; 16], public: None, time: 5, hops: 1, proven: false, id: [0; 8] };
 
     fn through(line: &Line<NoopRawMutex>, title: &str, content: &[u8]) -> String {
         assert!(line.tell_letter(HEAD, title.as_bytes(), content));

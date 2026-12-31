@@ -100,7 +100,12 @@ impl Bag {
     #[allow(clippy::new_without_default, reason = "too large to build on a stack")]
     #[must_use]
     pub const fn new() -> Self {
-        Self { arena: Arena::new(), ids: [0; MOST], page: [0; PAGE], letter: Shown { number: 0, len: 0, text: [0; LARGEST] } }
+        Self {
+            arena: Arena::new(),
+            ids: [0; MOST],
+            page: [0; PAGE],
+            letter: Shown { number: 0, len: 0, text: [0; LARGEST] },
+        }
     }
 }
 

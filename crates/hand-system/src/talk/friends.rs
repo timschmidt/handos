@@ -8,7 +8,7 @@
 //! own people.
 
 use super::{Delivery, Dice, Kept, Notice, POST, SOON_MS, STRANGERS, Str, TEXTS, TOO_OLD, Talk, beginning, text};
-use crate::post::{LONGEST, Account, Became, Errand, FRIENDS, Heard, Known, Letter, Line, Told, TooLarge, Way};
+use crate::post::{Account, Became, Errand, FRIENDS, Heard, Known, LONGEST, Letter, Line, Told, TooLarge, Way};
 use core::fmt::Write as _;
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use hand_apps::services::{Post, PostSaid, PostState, PostWay};

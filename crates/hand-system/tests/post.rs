@@ -6,9 +6,9 @@ use hand_rns::announce::{Contents, Stamp};
 use hand_rns::identity::Identity;
 use hand_rns::link::State;
 use hand_rns::lxmf::{self, Draft, Message, Profile};
+use hand_rns::msgpack::Writer;
 use hand_rns::node::{self, Node};
 use hand_rns::packet::{Kind, Packet, PacketBuf, context};
-use hand_rns::msgpack::Writer;
 use hand_rns::stamp::Work;
 use hand_system::post::{Became, Known, Told, TooLarge, Way};
 use net::{Caller, Clock, DAY, Device, Dice, account, all, pass};
@@ -438,7 +438,8 @@ fn liars_do_no_harm() {
         x.say(&a, context::RESOURCE_OFFER, o);
         x.pass(&clock, &mut a, 200);
         for _ in 0..20 {
-            let part: Vec<u8> = [&[0x0c, 0][..], &x.node.link(x.link).unwrap().id(), &[context::RESOURCE_PART], &[5; 464]].concat();
+            let part: Vec<u8> =
+                [&[0x0c, 0][..], &x.node.link(x.link).unwrap().id(), &[context::RESOURCE_PART], &[5; 464]].concat();
             a.give(&part);
         }
         x.pass(&clock, &mut a, 200);
@@ -560,7 +561,9 @@ fn what_cannot_be_stored_is_not_confirmed() {
     a.send(2, b.address(), DAY + 1, &long(4000));
     let mut proofs = 0;
     pass(&clock, &mut [&mut a, &mut b], 100_000, |from, p| {
-        proofs += u32::from(from == 1 && matches!(context_of(p), Some(0 | context::RESOURCE_PROOF)) && kind(p) == Kind::Proof);
+        proofs += u32::from(
+            from == 1 && matches!(context_of(p), Some(0 | context::RESOURCE_PROOF)) && kind(p) == Kind::Proof,
+        );
         true
     });
     assert_eq!((proofs, b.letters.len()), (0, 0));
@@ -610,7 +613,11 @@ fn a_cut_at_any_point_does_no_harm() {
         }
         let arrived = a.became.last() == Some(&(1, Became::Delivered));
         assert!(!arrived || b.letters.len() == 1, "{cut}");
-        if cut % 2 == 0 { a.cut() } else { b.cut() }
+        if cut % 2 == 0 {
+            a.cut()
+        } else {
+            b.cut()
+        }
         pass(&clock, &mut [&mut a, &mut b], 20 * 60_000, all);
         assert_eq!((b.letters.len(), a.became.last()), (1, Some(&(1, Became::Delivered))), "{cut}");
         assert_eq!(b.letters[0].text, long(4000));
@@ -645,7 +652,8 @@ fn it_tells_how_far_it_is() {
         });
         back.iter().for_each(|p| a.give(p));
     }
-    let far: Vec<u8> = a.became.iter().filter_map(|b| if let Became::Going(n) = b.1 { Some(n) } else { None }).collect();
+    let far: Vec<u8> =
+        a.became.iter().filter_map(|b| if let Became::Going(n) = b.1 { Some(n) } else { None }).collect();
     assert!(!far.is_empty() && far.is_sorted(), "{:?}", a.became);
     assert_eq!((b.letters.len(), a.became.last()), (1, Some(&(1, Became::Delivered))));
 }
@@ -679,6 +687,81 @@ fn a_flood_of_announces_does_no_harm() {
     a.send(1, b.address(), DAY, "Still there?");
     pass(&clock, &mut [&mut a, &mut b], 5_000, all);
     assert_eq!(a.became, [(1, Became::Sent), (1, Became::Delivered)]);
+}
+
+/// The same from somebody on an open link, whose words are damaged behind the
+/// encryption: nothing is taken for a message that was checked, and the device
+/// goes on.
+#[test]
+fn nonsense_over_a_link_does_no_harm() {
+    let clock = Clock::default();
+    let (mut a, mut x) = (Device::new(&clock, "Anna"), Caller::new());
+    x.call(&clock, &mut a);
+    let sound = x.written(a.address(), DAY, "Title", &long(300));
+    let mut real = vec![sound, offer(4000, 4000, 9, 1, &[9; 36]), offer(400, 400, 1, 3, &[9; 4])];
+    real.push([&[0][..], &[7; 32], &[9; 36]].concat());
+    real.push([&[0xff; 5][..], &[7; 32], &[9; 36]].concat());
+    real.push([&[7; 32][..], &[0x92, 1, 0xc4, 4, 1, 2, 3, 4]].concat());
+    let contexts = [
+        0,
+        context::RESOURCE_OFFER,
+        context::RESOURCE_OFFER,
+        context::RESOURCE_REQUEST,
+        context::RESOURCE_MAP,
+        context::RESOURCE_CANCEL,
+        context::RESOURCE_REFUSE,
+        context::REQUEST,
+        context::RESPONSE,
+        context::IDENTIFY,
+        context::CHANNEL,
+    ];
+    let mut b8 = [0; 8];
+    let mut dice = |n: usize| {
+        net::dice(&mut b8);
+        u64::from_le_bytes(b8) as usize % n
+    };
+    for i in 0..6_000 {
+        let mut p = real[dice(real.len())].clone();
+        for _ in 0..=dice(4) {
+            let at = dice(p.len());
+            p[at] ^= 1 << dice(8);
+        }
+        if dice(3) == 0 {
+            p.truncate(dice(p.len()));
+        }
+        if dice(3) == 0 {
+            let part = [&[0x0c, 0][..], &x.node.link(x.link).unwrap().id(), &[context::RESOURCE_PART], &p].concat();
+            a.give(&part[..part.len().min(500)]);
+        } else {
+            x.say(&a, contexts[dice(contexts.len())], &p[..p.len().min(431)]);
+        }
+        x.pass(&clock, &mut a, 20);
+        if x.node.link(x.link).unwrap().state() != State::Open || i % 1000 == 999 {
+            // All the reckoning that it does for others is used up.
+            x.pass(&clock, &mut a, 10_000);
+            x.call(&clock, &mut a);
+        }
+    }
+    assert!(!a.letters.iter().any(|l| l.proven));
+    // Damaged inside of a whole resource, where only the signature tells.
+    let good = x.written(a.address(), DAY, "", &long(4000));
+    for i in 0..60 {
+        let mut bad = good.clone();
+        let at = dice(bad.len());
+        bad[at] ^= 1 << dice(8);
+        x.send(&a, &bad);
+        x.pass(&clock, &mut a, 500);
+        a.letters.iter().for_each(|l| assert!(!l.proven || l.from != x.address(), "{i} {at}"));
+    }
+    a.letters.clear();
+    let mut x = Caller::new();
+    a.line.set_known(2, Some(Known { address: x.address(), mine: true, public: Some(*x.me.public()) }));
+    x.call(&clock, &mut a);
+    x.identify(&a);
+    let text = long(4000);
+    x.send(&a, &x.written(a.address(), DAY, "", &text));
+    x.pass(&clock, &mut a, 15_000);
+    assert_eq!((x.proven, a.texts()), (true, vec![text.as_str()]));
 }
 
 #[test]
