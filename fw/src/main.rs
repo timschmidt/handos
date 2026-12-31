@@ -223,6 +223,11 @@ async fn main(spawner: Spawner) {
     // The battery comes before all that is large.
     let guarded = hardware::READY.wait().await;
     last::reached(Step::Guarded);
+    if update::stops() {
+        // Nobody feeds the dog here: after three starts the firmware in the
+        // other slot is back.
+        core::future::pending::<()>().await;
+    }
     panel::start();
     // The only one: it lives as long as the port's owner, for ever.
     let usb = UsbSerialJtag::new(p.USB_DEVICE, p.GPIO20, p.GPIO19, Default::default()).unwrap();

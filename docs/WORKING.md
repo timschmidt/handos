@@ -38,6 +38,11 @@ python3 tools/rune_image.py xtensa-esp32s3-elf-objcopy $B/handos-rune rune.bin
 python3 tools/install.py $B/handos --rune rune.bin
 ```
 
+- **The plain build is for the bench:** its console reads and writes everything, and it takes no updates. The owner's own device gets a release, built with the key and a number that grows each time; without both it does not compile. `HANDOS_CHECK_ONLY=1` builds one to measure, as the gate does: it stops after the start, and `install.py` refuses it. The owner makes the key once with `cargo xtask sign new-key FILE`; then a release is
+
+  ```sh
+  K=$(cargo xtask sign public-key FILE | tail -1); (cd fw && HANDOS_KEY=$K HANDOS_BUILD=1 cargo build --release --features release)
+  ```
 - `install.py` connects once, to the running unit. If that fails, do not run it again: ask the owner. It puts the firmware into the second slot, on trial: after three starts that did not get well, the one in the first slot is back. `--old` writes the first slot, `--fresh` erases all data, `--save` copies it first. A unit whose USB hangs is reached with `--at-next-start`, while somebody restarts it from the power menu with the cable plugged in.
 - **Keep the ELF file of every image that somebody gets,** `$B/handos` as it is after the build, not stripped, with the number of the build. The firmware does not know the names of its files and lines, as they took 200 KB; after a panic it keeps up to twelve addresses, the last call first, and the name that the linker gave to the image. Only that ELF file makes names of them, one built again later need not fit:
   `python3 tools/bench.py send boot | python3 tools/where.py xtensa-esp32s3-elf-addr2line $B/handos`, or with a report from the card, `< crash-01.txt`. It refuses a file that belongs to another image.

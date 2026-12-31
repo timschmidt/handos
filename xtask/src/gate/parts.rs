@@ -13,6 +13,9 @@ const RUNE: &str = "crates/hand-rune";
 const RUNE_NEEDS: &str = "1.100.0";
 
 /// Runs each cargo command in its folder and goes on after a failure, so that one run tells everything.
+/// Lets a release be built without the owner's key: for looking at, never for a device (fw/src/update.rs).
+const CHECK_ONLY: &str = "HANDOS_CHECK_ONLY";
+
 fn cargo(gate: &Gate, log: &mut Log, esp: Option<&Xtensa>, all: &[(&str, &str)], remark: &str) -> anyhow::Result<End> {
     let mut failed = Vec::new();
     for (folder, args) in all {
@@ -20,6 +23,9 @@ fn cargo(gate: &Gate, log: &mut Log, esp: Option<&Xtensa>, all: &[(&str, &str)],
         c.args(args.split(' '));
         if let Some(e) = esp {
             e.set(&mut c);
+        }
+        if args.contains("release ") {
+            c.env(CHECK_ONLY, "1");
         }
         if !log.run(&mut c)? {
             failed.push(format!("{folder}: cargo {args}"));
@@ -100,6 +106,15 @@ pub fn fw_clippy(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
         ("fw", "clippy --locked --features doze,release -- -D warnings"),
         ("fw-rune", "clippy --locked -- -D warnings"),
     ];
+    // One without its key, and not marked, is a mistake that nobody would see before the first update.
+    let mut c = gate.program("cargo", "fw");
+    c.args(["clippy", "--locked", "--features", "release"]);
+    for name in [CHECK_ONLY, "HANDOS_KEY", "HANDOS_BUILD"] {
+        c.env_remove(name);
+    }
+    if log.run(esp.set(&mut c))? {
+        return Ok(End::Failed("fw: a release can be built without key and number".into()));
+    }
     cargo(gate, log, Some(&esp), &all, "plain, steps, lab, both, release, doze, doze in a release, and the Rune image")
 }
 
@@ -130,6 +145,9 @@ pub fn fw_images(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
         c.args(["build", "--locked"]).args(PROFILE.split(' '));
         if !features.is_empty() {
             c.args(["--features", features]);
+        }
+        if name == "release" {
+            c.env(CHECK_ONLY, "1");
         }
         if !log.run(esp.set(&mut c))? {
             failed.push(format!("{name}: cargo build"));

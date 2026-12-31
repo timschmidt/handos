@@ -21,12 +21,33 @@ const KEYS: &[[u8; 32]] = match option_env!("HANDOS_KEY") {
 
 /// The number of the release: `HANDOS_BUILD=12 cargo build`. 0 is none.
 pub const BUILD: u32 = match option_env!("HANDOS_BUILD") {
+    // Whatever number it was given, `cargo xtask sign` then refuses it.
+    _ if CHECK_ONLY => 0,
     Some(digits) => match u32::from_str_radix(digits, 10) {
         Ok(n) => n,
         Err(_) => panic!("HANDOS_BUILD: a whole number"),
     },
     None => 0,
 };
+
+/// A release without its key would never take an update, and one without its
+/// number could not refuse an older one. For looking at the size and the code of
+/// a release there is `HANDOS_CHECK_ONLY=1`: it is whole, but stops as soon as
+/// the charger is guarded, and tools/install.py refuses it by [`MARK`].
+pub const CHECK_ONLY: bool = cfg!(feature = "release") && option_env!("HANDOS_CHECK_ONLY").is_some();
+const _: () = assert!(
+    !cfg!(feature = "release") || CHECK_ONLY || !KEYS.is_empty() && BUILD != 0,
+    "a release needs HANDOS_KEY and HANDOS_BUILD, see docs/WORKING.md"
+);
+
+#[used]
+static MARK: [u8; 24] = if CHECK_ONLY { *b"HandOS for checks only.\0" } else { [0; 24] };
+
+/// Whether to stop here. The compiler must not know, or it would leave out the
+/// rest, whose size is to be seen.
+pub fn stops() -> bool {
+    core::hint::black_box(CHECK_ONLY)
+}
 
 const fn unhex(digits: &str) -> [u8; 32] {
     const fn value(c: u8) -> u8 {

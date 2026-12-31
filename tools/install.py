@@ -48,6 +48,8 @@ STORES = ((0xB000, 0x4000), (RECORDS, 0x360000))
 # What the guard of the charger says: nothing without it may be installed.
 GUARD = b"hand_charge limits set"
 TRIAL = b"hand_trial slot="
+# fw/src/update.rs: a release without its key, to look at.
+CHECK_ONLY = b"HandOS for checks only."
 VALID, NEW = 2, 0
 CHILD = "--child"
 
@@ -108,6 +110,8 @@ def busy_disks(disks, seconds, sleep=time.sleep):
 def image(elf, out, trial):
     """The file for a slot, made from an ELF file."""
     data = Path(elf).read_bytes()
+    if CHECK_ONLY in data:
+        sys.exit(f"{elf} is only for checks: it was built with HANDOS_CHECK_ONLY. Nothing was done.")
     if GUARD not in data:
         sys.exit(f"{elf} does not set the limits of the charger (fw/src/charge.rs). Nothing was done.")
     if trial and TRIAL not in data:

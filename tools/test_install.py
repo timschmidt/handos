@@ -119,6 +119,15 @@ class Install(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 install.image(elf, Path(d, "x.bin"), True)
 
+    def test_a_release_without_its_key_is_refused(self):
+        source = (install.ROOT / "fw/src/update.rs").read_text()
+        self.assertIn(install.CHECK_ONLY.decode(), source)
+        with tempfile.TemporaryDirectory() as d:
+            elf = Path(d, "x.elf")
+            elf.write_bytes(install.CHECK_ONLY)
+            with self.assertRaisesRegex(SystemExit, "only for checks"):
+                install.image(elf, Path(d, "x.bin"), True)
+
     def test_the_boot_data_come_last(self):
         c = install.command("/dev/ttyX", "t", [(0x4d0000, Path("n")), (0x9000, Path("b"))], save="s")
         self.assertEqual(c[1:], [install.CHILD, "0", "/dev/ttyX", "t", "s", "0x4d0000", "n", "0x9000", "b"])

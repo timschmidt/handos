@@ -20,7 +20,8 @@ default = ["tls"]
 # network can be asked: for trying the device, 0.8 MB smaller.
 tls = ["hand-net/tls", "hand-system/tls"]
 # For the owner of a device, not for the bench: no console, nothing printed, and
-# the USB port is closed but for installing.
+# the USB port is closed but for installing. It needs HANDOS_KEY and HANDOS_BUILD:
+# docs/WORKING.md.
 release = []
 # For the bench: on trial it starts with the least, and the port adds the rest.
 steps = []
