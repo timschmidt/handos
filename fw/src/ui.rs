@@ -710,6 +710,9 @@ async fn serve(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, rings: &
     hardware::let_shake(sys.rest.pref(Pref::Vibrate) != 0);
     let raise = sys.rest.pref(Pref::RaiseToWake) != 0;
     motion::trade(&mut sys.rest, raise);
+    if let Some(other) = sys.rest.time_choice.take() {
+        live::choose_time(other);
+    }
     live::wish_gps(sys.rest.is_on(Radio::Gps));
     lora::wish(sys.rest.is_on(Radio::Mesh));
     let saves = sys.rest.flag(Flag::Saver);

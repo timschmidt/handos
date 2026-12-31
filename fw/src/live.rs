@@ -35,6 +35,7 @@ use hand_board::{
 use hand_net::sntp::Time;
 use hand_system::{
     bare::{Bare, ClockNews, Source},
+    clock::{Reading, Trust, Verdict},
     map::Map,
     saver::Charge,
 };
@@ -46,7 +47,7 @@ struct Live {
     charging: bool,
     usb: bool,
     clock: Option<ClockSample>,
-    by: Source,
+    trust: Trust,
     /// When it was set, in seconds since 1970.
     set: i64,
     /// The receiver is on for the time; and when it last found none.
@@ -60,7 +61,7 @@ static LIVE: Mutex<Cs, Cell<Live>> = Mutex::new(Cell::new(Live {
     charging: false,
     usb: false,
     clock: None,
-    by: Source::Hand,
+    trust: Trust::NEW,
     set: 0,
     looking: false,
     tried: None,
@@ -103,14 +104,25 @@ fn unix_us(c: ClockSample) -> i64 {
     c.utc.unix_ns / 1000 + Instant::now().as_micros() as i64 - c.at_us as i64
 }
 
-/// How far the clock may be off now, in microseconds: a crystal is wrong by up
-/// to 50 millionths.
+/// A crystal is wrong by up to 50 millionths. In light sleep an oscillator
+/// counts that is compared with the crystal once a minute: ten times that is a
+/// guess, nobody has measured it.
+const ONE_OFF_IN: u64 = if cfg!(feature = "doze") { 2_000 } else { 20_000 };
+
+/// How far the clock may be off now, in microseconds.
 fn doubt(c: ClockSample) -> u64 {
-    c.uncertainty_ns / 1000 + Instant::now().as_micros().saturating_sub(c.at_us) / 20_000
+    c.uncertainty_ns / 1000 + Instant::now().as_micros().saturating_sub(c.at_us) / ONE_OFF_IN
 }
 
-fn set(by: Source, c: ClockSample) {
-    change(|l| (l.clock, l.by, l.set) = (Some(c), by, unix_us(c) / 1_000_000));
+/// The day before the one on which this was built: no time is earlier.
+/// `build.rs` counts it in days since 1970.
+const EARLIEST: i64 = match i64::from_str_radix(env!("HANDOS_DAY"), 10) {
+    Ok(day) => day * 86_400,
+    Err(_) => panic!("HANDOS_DAY: a whole number"),
+};
+
+fn set(trust: Trust, c: ClockSample) {
+    change(|l| (l.clock, l.trust, l.set) = (Some(c), trust, unix_us(c) / 1_000_000));
     carry();
     // The receiver may be looking in vain meanwhile.
     GPS_CLOCK.signal(());
@@ -118,10 +130,11 @@ fn set(by: Source, c: ClockSample) {
 
 const CARRIED: u32 = 0x636c_6f63;
 
-/// The clock over a restart: a mark, who set it, the counter, the time in
-/// microseconds, its doubt in milliseconds, when it was set, and a sum. This
-/// memory and the counter outlive everything but a loss of power. The board has
-/// no clock chip, and the receiver does not keep the time either.
+/// The clock over a restart: a mark, who set it ([`Trust::to_word`]), the
+/// counter, the time in microseconds, its doubt in milliseconds, when it was
+/// set, and a sum. This memory and the counter outlive everything but a loss of
+/// power. The board has no clock chip, and the receiver does not keep the time
+/// either.
 #[esp_hal::ram(unstable(rtc_fast, persistent))]
 static mut OVER: [u32; 9] = [0; 9];
 
@@ -152,7 +165,7 @@ pub fn carry() {
     let (now, t) = (unix_us(c), ticks());
     let mut w = [
         CARRIED,
-        l.by as u32,
+        l.trust.to_word(),
         t as u32,
         (t >> 32) as u32,
         now as u32,
@@ -171,7 +184,7 @@ pub fn carry() {
 pub fn start() {
     // SAFETY: as in `carry`.
     let w = critical_section::with(|_| unsafe { (&raw const OVER).read_volatile() });
-    let [CARRIED, by, t0, t1, u0, u1, doubt_ms, was_set, check] = w else { return };
+    let [CARRIED, trust, t0, t1, u0, u1, doubt_ms, was_set, check] = w else { return };
     let two = |low: u32, high: u32| u64::from(high) << 32 | u64::from(low);
     let Some(gone) = ticks().checked_sub(two(t0, t1)).filter(|_| check == sum(&w[..8])) else { return };
     // Microseconds for each tick, with 19 bits behind the point.
@@ -183,9 +196,13 @@ pub fn start() {
         // The counter has no crystal.
         uncertainty_ns: u64::from(doubt_ms) * 1_000_000 + gone * 1000 / 20,
     };
-    let by = [Source::Hand, Source::Network, Source::Gps].into_iter().find(|s| *s as u32 == by).unwrap_or_default();
-    change(|l| (l.clock, l.by, l.set) = (Some(clock), by, was_set.into()));
-    println!("hand_time carried over, by={by:?} gone_ms={} doubt_ms={}", gone / 1000, clock.uncertainty_ns / 1_000_000);
+    let trust = Trust::of_word(trust);
+    // What the owner has set is theirs.
+    if trust.by != Source::Hand && unix_us(clock) < EARLIEST * 1_000_000 {
+        return println!("hand_time carried over from before the build: left out");
+    }
+    change(|l| (l.clock, l.trust, l.set) = (Some(clock), trust, was_set.into()));
+    println!("hand_time carried over, {trust:?} gone_ms={} doubt_ms={}", gone / 1000, clock.uncertainty_ns / 1_000_000);
 }
 
 /// The moment of a time in seconds since 1970. Without a clock those count
@@ -205,7 +222,24 @@ pub fn set_clock(t: DateTime) {
     let secs = i64::from(m.day) * 86_400 + i64::from(m.minute) * 60;
     let at_us = Instant::now().as_micros();
     let utc = Utc { unix_ns: secs * 1_000_000_000 };
-    set(Source::Hand, ClockSample { utc, at_us, uncertainty_ns: 60_000_000_000 });
+    set(Trust::proven(Source::Hand), ClockSample { utc, at_us, uncertainty_ns: 60_000_000_000 });
+}
+
+/// The owner was asked whether the clock or the servers are right.
+pub fn choose_time(other: bool) {
+    let l = LIVE.lock(Cell::get);
+    let mut trust = l.trust;
+    let ahead = trust.answer(other);
+    let Some(c) = l.clock else { return };
+    if let Some(ahead) = ahead {
+        let ns = unix_us(c).saturating_add(ahead.saturating_mul(1_000_000)).saturating_mul(1000);
+        let at_us = Instant::now().as_micros();
+        set(trust, ClockSample { utc: Utc { unix_ns: ns }, at_us, uncertainty_ns: 60_000_000_000 });
+    } else {
+        change(|l| l.trust = trust);
+        carry();
+    }
+    offer(What::Live);
 }
 
 /// `Pref::TimeFrom`: 0 network and receiver, 1 the network, 2 the owner, 3 the
@@ -230,21 +264,24 @@ pub fn wants_network_time() -> bool {
     matches!(CLOCK_FROM.load(Ordering::Relaxed), 0 | 1)
 }
 
-/// The answers of time servers are not signed. So one that is far from what
-/// the receiver or a server said before is not taken: the time decides which
-/// certificates are good. True if it was taken.
-pub fn set_network_time(t: &Time) -> bool {
+/// What becomes of it is for [`Trust::network`] to say.
+pub fn set_network_time(t: &Time) -> Verdict {
     let l = LIVE.lock(Cell::get);
-    if let Some(c) = l.clock.filter(|_| l.by != Source::Hand)
-        && t.surprising(unix_us(c).try_into().unwrap_or(0), doubt(c))
-    {
-        return false;
+    let secs = |us: u64| us.div_ceil(1_000_000);
+    let clock = l.clock.map(|c| Reading { at: unix_us(c).div_euclid(1_000_000), doubt: secs(doubt(c)) });
+    let told = Reading { at: (t.now() / 1_000_000) as i64, doubt: secs(t.doubt_now()) };
+    let mut trust = l.trust;
+    let verdict = trust.network(clock, told, EARLIEST);
+    if verdict == Verdict::Take {
+        let utc = Utc { unix_ns: i64::try_from(t.unix_us.saturating_mul(1000)).unwrap_or(i64::MAX) };
+        set(trust, ClockSample { utc, at_us: t.at.as_micros(), uncertainty_ns: t.doubt_us * 1000 });
+    } else {
+        change(|l| l.trust = trust);
+        // It looks now if it may.
+        GPS_CLOCK.signal(());
     }
-    let Ok(ns) = i64::try_from(t.unix_us.saturating_mul(1000)) else { return false };
-    let utc = Utc { unix_ns: ns };
-    set(Source::Network, ClockSample { utc, at_us: t.at.as_micros(), uncertainty_ns: t.doubt_us * 1000 });
     offer(What::Live);
-    true
+    verdict
 }
 
 /// Copies what is known into the interface's services. True if the minute
@@ -257,10 +294,12 @@ pub fn apply(sys: &mut Bare) -> bool {
     sys.knows_time = live.clock.is_some();
     // In UTC. The services add the owner's time zone.
     let minutes = unix().unwrap_or(0).div_euclid(60);
-    let now = DateTime::at(Moment { day: minutes.div_euclid(1440) as i32, minute: minutes.rem_euclid(1440) as u16 });
+    let date = |m: i64| DateTime::at(Moment { day: m.div_euclid(1440) as i32, minute: m.rem_euclid(1440) as u16 });
+    let now = date(minutes);
+    sys.other_time = live.trust.question().map(|ahead| date((unix().unwrap_or(0) + ahead).div_euclid(60)));
     let mins = |s: i64| u32::try_from(s / 60).unwrap_or(0);
     let news = ClockNews {
-        by: live.by,
+        by: live.trust.by,
         ago: mins(unix().unwrap_or(0) - live.set),
         looking: live.looking,
         tried: live.tried.map(|t| mins(t.elapsed().as_secs() as i64)),
@@ -555,13 +594,19 @@ pub fn watch_clock(watched: bool) {
     }
 }
 
+fn allows_receiver() -> bool {
+    matches!(CLOCK_FROM.load(Ordering::Relaxed), 0 | 3)
+}
+
 /// From when on the receiver is needed for the time, if nothing was tried yet.
 /// `None`: the owner does not want it.
 fn receiver_due(l: &Live) -> Option<Instant> {
-    if !matches!(CLOCK_FROM.load(Ordering::Relaxed), 0 | 3) {
+    if !allows_receiver() {
         return None;
     }
-    let Some(c) = l.clock.filter(|_| l.by != Source::Hand) else { return Some(Instant::MIN) };
+    // Servers that contradict the clock are a reason to look at once.
+    let sure = l.trust.by != Source::Hand && !l.trust.doubts();
+    let Some(c) = l.clock.filter(|_| sure) else { return Some(Instant::MIN) };
     let age = u64::try_from(unix_us(c) / 1_000_000 - l.set).unwrap_or(0);
     Some(Instant::now() + Duration::from_secs(DAY.saturating_sub(age)))
 }
@@ -626,8 +671,10 @@ pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pu
         }
         println!("hand_gps on, looks for the time={looks} settings {configured:?}");
         // It has kept its orbits, but not the time, and cannot use them
-        // without. The owner may be wrong by more than a minute.
-        if let Some(c) = LIVE.lock(|l| Some(l.get()).filter(|l| l.by != Source::Hand).and_then(|l| l.clock)) {
+        // without. The owner may be wrong by more than a minute, and so may be a
+        // clock that servers contradict.
+        let sure = |l: &Live| l.trust.by != Source::Hand && !l.trust.doubts();
+        if let Some(c) = LIVE.lock(|l| Some(l.get()).filter(sure).and_then(|l| l.clock)) {
             let doubt_ms = u32::try_from(doubt(c) / 1000).unwrap_or(u32::MAX);
             if let Some(m) = assist::time(unix_us(c) / 1000, doubt_ms, &mut [0; 32]) {
                 _ = gps.send(m).await;
@@ -699,9 +746,11 @@ pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pu
                 place.lock(|c| c.set(NOWHERE));
                 send(What::Place).await;
             }
-            if let Some(s) = sample.filter(|_| looks) {
+            // While it is on for something else, it also proves what servers said.
+            let proves = || LIVE.lock(Cell::get).trust.by == Source::Network && allows_receiver();
+            if let Some(s) = sample.filter(|s| s.utc.unix_ns / 1_000_000_000 >= EARLIEST && (looks || proves())) {
                 println!("hand_gps time known, good to {} us", s.uncertainty_ns / 1000);
-                set(Source::Gps, s);
+                set(Trust::proven(Source::Gps), s);
             }
         }
         supply.set_low();

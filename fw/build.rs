@@ -38,7 +38,17 @@ fn check_addresses() {
     println!("cargo:rustc-env=RUNE_RAM={:x}", address("RAM"));
 }
 
+/// The day before this build, since 1970: no clock can be right that is before
+/// it. `SOURCE_DATE_EPOCH` makes two builds the same.
+fn tell_day() {
+    println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
+    let given = env::var("SOURCE_DATE_EPOCH").ok().map(|s| s.parse::<u64>().expect("SOURCE_DATE_EPOCH: seconds"));
+    let now = given.unwrap_or_else(|| std::time::UNIX_EPOCH.elapsed().expect("a clock").as_secs());
+    println!("cargo:rustc-env=HANDOS_DAY={}", (now / 86_400).saturating_sub(1));
+}
+
 fn main() {
+    tell_day();
     println!("cargo:rustc-link-arg=-Tlinkall.x");
     println!("cargo:rerun-if-changed=image.x");
     println!("cargo:rustc-link-arg=-Wl,--build-id=sha1");

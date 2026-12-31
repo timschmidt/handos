@@ -38,6 +38,7 @@ use hand_net::{
     wifi::{Offers, Seen, Ssid},
 };
 use hand_system::{
+    clock::Verdict,
     fetch,
     nets::{self, Do, News, Order, Report, Trouble, Wanted},
     online::Online,
@@ -514,10 +515,12 @@ async fn keep_time(stack: Stack<'static>) {
         }
         from += 1;
         let refused = last == Some(sntp::Error::Refused);
+        let mut again = false;
         let last = match sntp::agree(&times) {
             Ok(t) => {
-                let taken = live::set_network_time(&t);
-                println!("hand_time network answers={} doubt_ms={} taken={taken}", times.len(), t.doubt_us / 1000);
+                let verdict = live::set_network_time(&t);
+                println!("hand_time network answers={} doubt_ms={} {verdict:?}", times.len(), t.doubt_us / 1000);
+                again = verdict == Verdict::Doubt;
                 refused.then_some(sntp::Error::Refused)
             }
             Err(e) => {
@@ -526,7 +529,9 @@ async fn keep_time(stack: Stack<'static>) {
             }
         };
         failed = if last.is_none() { 0 } else { failed.saturating_add(1) };
-        due = Instant::now() + Duration::from_secs(sntp::wait(last, failed, Rng::new().random()).into());
+        // Half an hour, and not a day, if they contradict the clock.
+        let (last, tries) = if again && !refused { (Some(sntp::Error::Disagree), 6) } else { (last, failed) };
+        due = Instant::now() + Duration::from_secs(sntp::wait(last, tries, Rng::new().random()).into());
     }
 }
 

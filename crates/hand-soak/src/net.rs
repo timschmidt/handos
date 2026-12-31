@@ -315,7 +315,7 @@ fn time(data: &[u8]) {
     let mut all = Vec::new();
     for part in [data, data.get(8..).unwrap_or(&[]), data] {
         if let Ok(t) = block_on(sntp::ask(&mut Udp(Some(part)), &mut Same)) {
-            _ = (t.now(), t.doubt_now(), t.surprising(u64::MAX, 0));
+            _ = (t.now(), t.doubt_now());
             all.push(t);
         }
         _ = sntp::agree(&all);

@@ -52,6 +52,10 @@ pub struct Bare {
     pub now: DateTime,
     pub knows_time: bool,
     pub clock: ClockNews,
+    /// In UTC, for [`Settings::other_time`]; and what the owner said about it.
+    /// Take that.
+    pub other_time: Option<DateTime>,
+    pub time_choice: Option<bool>,
     /// Start-up progress in percent.
     pub started: u8,
     pub battery: Battery,
@@ -122,6 +126,8 @@ impl Bare {
             now: DateTime::at(Moment::default()),
             knows_time: false,
             clock: ClockNews::default(),
+            other_time: None,
+            time_choice: None,
             started: 0,
             battery: Battery::default(),
             plugged: false,
@@ -198,6 +204,13 @@ impl Bare {
         }
     }
 
+    /// A time in UTC as the owner's.
+    fn here(&self, utc: DateTime) -> DateTime {
+        let m = utc.moment();
+        let l = self.zone().to_local(i64::from(m.day) * 86_400 + i64::from(m.minute) * 60);
+        DateTime::at(Moment { day: l.day, minute: (l.secs / 60) as u16 })
+    }
+
     /// The choice of a row in a table of settings.
     fn chosen(&self, row: &hand_apps::strings::Item, p: Pref) -> Str<32> {
         usize::try_from(self.pref(p)).ok().and_then(|i| row.options.get(i)).map_or(Str::new(), |o| (*o).into())
@@ -206,9 +219,7 @@ impl Bare {
 
 impl Device for Bare {
     fn now(&self) -> DateTime {
-        let m = self.now.moment();
-        let l = self.zone().to_local(i64::from(m.day) * 86_400 + i64::from(m.minute) * 60);
-        DateTime::at(Moment { day: l.day, minute: (l.secs / 60) as u16 })
+        self.here(self.now)
     }
     fn knows_time(&self) -> bool {
         self.knows_time
@@ -412,6 +423,12 @@ impl Settings for Bare {
         let utc = self.zone().to_utc(Local { day: m.day, secs: u32::from(m.minute) * 60 }).div_euclid(60);
         let utc = Moment { day: utc.div_euclid(1440) as Day, minute: utc.rem_euclid(1440) as u16 };
         (self.now, self.knows_time) = (DateTime::at(utc), true);
+    }
+    fn other_time(&self) -> Option<DateTime> {
+        self.other_time.map(|t| self.here(t))
+    }
+    fn choose_time(&mut self, other: bool) {
+        (self.other_time, self.time_choice) = (None, Some(other));
     }
     fn mesh_name(&self) -> Str<32> {
         self.mesh_name

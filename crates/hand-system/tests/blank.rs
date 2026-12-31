@@ -478,3 +478,29 @@ fn no_switch_allows_every_host() {
     u.stage.sys.set_access(id, 0, true);
     assert_eq!(u.stage.sys.access(id, 0).unwrap().allowed, None);
 }
+
+/// Between the clock and the servers, and only where nothing is being done.
+#[test]
+fn the_owner_decides_once_which_time_is_right() {
+    // The second and the ninth of March 2027.
+    let at = |day| DateTime::at(Moment { day, minute: 845 });
+    let page = |s: &mut Stage<_>| look(s, &READER).into_iter().collect::<Vec<_>>().join(" ");
+    for (key, choice) in [(Key::Enter, false), (Key::Backspace, false), (Key::Right, true)] {
+        let mut u = unit(None);
+        let s = &mut u.stage;
+        (s.sys.rest.now, s.sys.rest.knows_time) = (at(20_886), true);
+        s.open(Id::Notes, 0);
+        s.sys.rest.other_time = Some(at(20_879));
+        s.shell.notify(&mut s.sys, Notice::Minute, s.now);
+        assert!(!page(s).contains(EN.which_time), "not over a note");
+        s.open(Id::Launcher, 0);
+        s.shell.notify(&mut s.sys, Notice::Minute, s.now);
+        let words = page(s);
+        let all = [EN.which_time, "The network says Tue 2", "clock says Tue 9", "another clock."];
+        assert!(all.iter().all(|w| words.contains(w)), "{words}");
+        s.keys(if key == Key::Right { &[Key::Right, Key::Enter] } else { core::slice::from_ref(&key) });
+        assert_eq!(s.sys.rest.time_choice, Some(choice), "{key:?}");
+        s.shell.notify(&mut s.sys, Notice::Minute, s.now);
+        assert!(!page(s).contains(EN.which_time), "it is asked once");
+    }
+}

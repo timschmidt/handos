@@ -215,6 +215,12 @@ pub trait Settings {
     fn set_pref(&mut self, p: Pref, v: i32);
     fn info(&self, i: Info) -> Str<48>;
     fn set_clock(&mut self, t: DateTime);
+    /// What time servers say, if the owner has to decide between them and the
+    /// clock. Once: until [`Settings::choose_time`] has the answer.
+    fn other_time(&self) -> Option<DateTime> {
+        None
+    }
+    fn choose_time(&mut self, _other: bool) {}
     /// The name that others on the mesh see.
     fn mesh_name(&self) -> Str<32>;
     fn set_mesh_name(&mut self, name: &str);

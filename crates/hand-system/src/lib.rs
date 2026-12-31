@@ -40,6 +40,7 @@
 pub mod bare;
 pub mod care;
 mod carry;
+pub mod clock;
 mod clocks;
 pub mod dictaphone;
 pub mod fetch;

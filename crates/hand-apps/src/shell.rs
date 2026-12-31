@@ -21,10 +21,10 @@ use crate::screens::pin::what;
 use crate::screens::zone::FIRST_TIME;
 use crate::screens::{AppScreen, Id, launcher};
 use crate::services::{
-    CardFault, Feature, Flag, Lock, LockStyle, Pairing, Part, Pref, Radio, SyncNews, System, is_missed, large,
-    movement, unread,
+    CardFault, DateTime, Feature, Flag, Lock, LockStyle, Pairing, Part, Pref, Radio, SyncNews, System, is_missed,
+    large, movement, unread,
 };
-use crate::strings::{EN, Strings, figures};
+use crate::strings::{EN, Strings, figures, time};
 use crate::usage::{Front, Usage};
 use crate::zones;
 use hand_ui::tokens::{motion, screen};
@@ -138,6 +138,8 @@ const BOUNCE: u64 = 250;
 /// The shell's own question, whatever screen it is asked over: whether to
 /// delete for good what the trash has no room for.
 const FOR_GOOD: u32 = u32::MAX;
+/// The network's time in place of the clock's. Not next to the others: a screen has one there.
+const OTHER_TIME: u32 = u32::MAX - 0x100;
 
 /// News at the top, and the screen that a tap on it opens.
 struct News {
@@ -1115,6 +1117,9 @@ impl Shell {
                             self.show_toast(self.strings.card_busy, None, now);
                         }
                     }
+                    (a, Some(Modal::Question(Question { id: OTHER_TIME, .. }, _))) => {
+                        sys.choose_time(matches!(a, Answer::Yes));
+                    }
                     (Answer::Yes, Some(Modal::Question(q, _))) => self.message(sys, Message::Confirmed(q.id), now),
                     _ => {}
                 }
@@ -1314,7 +1319,8 @@ impl Shell {
         self.ask_zone(sys, now);
     }
 
-    /// Asks once for the time zone, at Home, as soon as the clock is right.
+    /// Asks once for the time zone, at Home, as soon as the clock is right, and
+    /// which time is right if servers contradict the clock.
     fn ask_zone(&mut self, sys: &mut dyn System, now: u64) {
         if self.top.id == Id::Launcher
             && self.is_clear()
@@ -1323,6 +1329,22 @@ impl Shell {
             && !self.is_barred(sys, Id::Zone, 0)
         {
             self.go(sys, Id::Zone, FIRST_TIME, now);
+        }
+        if self.top.id == Id::Launcher
+            && self.is_clear()
+            && !self.is_locked(sys)
+            && let Some(other) = sys.other_time()
+        {
+            let s = self.strings;
+            let long = sys.pref(Pref::Hours24) != 0;
+            let words = |t: &DateTime| -> Str<40> {
+                let at = time(u16::try_from(t.minutes()).unwrap_or(0), long);
+                text!("{} {}, {at}", s.short_date(t), t.year)
+            };
+            let [a, b, c] = s.which_time_ask;
+            let body = text!("{a}{}{b}{}{c}", words(&other), words(&sys.now()));
+            let q = Question { id: OTHER_TIME, head: s.which_time, body, icon: Some(&icons::ALERT), yes: s.take_time };
+            self.open_over(Modal::Question(q, None), now);
         }
     }
 

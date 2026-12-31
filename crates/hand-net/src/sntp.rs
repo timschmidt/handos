@@ -2,9 +2,8 @@
 //!
 //! Answers are not signed, so anybody on the way can shift them. The checks
 //! here find old and foreign answers and absurd times, not a skilled liar;
-//! asking several servers ([`agree`]) makes it harder. A large change of a
-//! clock that was set before is reported ([`Time::surprising`]), so that the
-//! app can ask.
+//! asking several servers ([`agree`]) makes it harder. Whether a clock that was
+//! set before believes them is for `hand_system::clock` to say.
 //!
 //! **Servers.** The owner can set them. The default must be one that allows
 //! this use, and that rules out `pool.ntp.org`: its rules for vendors
@@ -85,14 +84,6 @@ impl Time {
     /// The doubt now: it grows with the age of the measurement.
     pub fn doubt_now(&self) -> u64 {
         self.doubt_us.saturating_add(self.age() / 1_000_000 * DRIFT)
-    }
-
-    /// Whether this is far from what a clock says that was set before, with
-    /// `doubt_us` for that clock. Ask the owner before believing it: the time
-    /// decides which certificates are good.
-    pub fn surprising(&self, clock_us: u64, doubt_us: u64) -> bool {
-        let allowed = self.doubt_now().saturating_add(doubt_us).saturating_add(60_000_000);
-        self.now().abs_diff(clock_us) > allowed
     }
 }
 
@@ -325,16 +316,10 @@ mod tests {
             assert!(wait(Some(Error::Refused), 1, r) >= 86_400);
             assert!((60..70).contains(&wait(Some(Error::Timeout), 1, r)));
             assert!((3600..4100).contains(&wait(Some(Error::Timeout), 50, r)));
+            // When they contradict the clock: `keep_time` in fw/src/net.rs.
+            assert!((1800..2200).contains(&wait(Some(Error::Disagree), 6, r)));
         }
         // `0.pool.ntp.org` and `0.us.pool.ntp.org` are not for products.
         assert!(DEFAULT.iter().all(|s| !s.ends_with("pool.ntp.org") || s.contains("handos")));
-    }
-
-    #[test]
-    fn large_changes() {
-        let t = Time { at: Instant::now(), ..time(1_798_761_600_000_000, 50_000) };
-        assert!(!t.surprising(1_798_761_600_000_000 + 30_000_000, 0));
-        assert!(!t.surprising(1_798_761_600_000_000 + 90_000_000, 40_000_000));
-        assert!(t.surprising(1_798_761_600_000_000 - 90_000_000, 0));
     }
 }

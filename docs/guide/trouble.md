@@ -23,6 +23,7 @@ If it happens every time, its data may be the cause: open the menu of the app, *
 ## The clock shows no time, or a wrong one
 
 - **--:--** means that nothing has told the time yet. Go to a window or outside, and wait some minutes for GPS.
+- **Which time is right?** The clock and the network contradict each other. Look at another clock: **Network's** takes the network's time, **Cancel** keeps yours. It asks once.
 - Wrong by whole hours: look at **Settings**, **Date & time**, **Time zone**.
 - To set it by hand: on the same page, **Set by**, then **Hand**.
 

@@ -1077,6 +1077,8 @@ forward!(rest: Phone {
 forward!(rest: Settings {
     &pref(p: Pref) -> i32;
     set_clock(t: DateTime);
+    &other_time() -> Option<DateTime>;
+    choose_time(other: bool);
     &mesh_name() -> Str<32>;
     &part(i: usize) -> Option<PartRow>;
     &crash() -> Option<Crash>;
