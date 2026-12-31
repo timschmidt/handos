@@ -1253,6 +1253,7 @@ strings! {
     bad_otp: &'static str = "That is not the secret of a code",
     bad_letter: [&'static str; 2] = ["“", "” cannot be in the secret of a code"],
     bad_letter_said: &'static str = "One of its letters cannot be in the secret of a code",
+    short_otp: &'static str = "The secret of a code has at least 16 letters",
     not_a_code: &'static str = "not valid",
     needs_title: &'static str = "It needs a title",
     no_title: &'static str = "Without a title",

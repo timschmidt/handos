@@ -76,7 +76,7 @@ For passwords, one-time codes and SSH keys. Everything in it is encrypted, if th
 
 ![The vault](../../design/screens/63-vault.png)
 
-**Codes** are the six digits that change every 30 seconds. To add one, choose **New** and type the secret that the web page shows, or its whole line that begins with `otpauth:`. **Logins** hold a name and a password, and the button beside the password makes a new one. **Keys** are for SSH.
+**Codes** are the six digits that change every 30 seconds. To add one, choose **New** and type the secret that the web page shows, or its whole line that begins with `otpauth:`. Such a secret has at least 16 letters; HandOS says so if yours is shorter. **Logins** hold a name and a password, and the button beside the password makes a new one. **Keys** are for SSH.
 
 `⏎` on a code copies it for one minute.
 

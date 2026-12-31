@@ -248,8 +248,10 @@ impl Vault for Fake {
         if v.draft.parts[0].is_empty() {
             return Err(NotKept::NoTitle);
         }
-        // Digits that base 32 has not.
-        if !as_it_is && v.draft.parts[Piece::Otp as usize].contains(['0', '1', '8', '9']) {
+        // Digits that base 32 has not, or too few letters.
+        let otp = &v.draft.parts[Piece::Otp as usize];
+        let short = !otp.is_empty() && !otp.contains(':') && otp.len() < OTP_LETTERS;
+        if !as_it_is && (short || otp.contains(['0', '1', '8', '9'])) {
             return Err(NotKept::BadOtp);
         }
         let free = v.entries.iter().position(Option::is_none).ok_or(NotKept::Failed);

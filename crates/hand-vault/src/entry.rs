@@ -22,6 +22,11 @@ pub const RECORD_KIND: u8 = 5;
 
 pub const MAX_TITLE: usize = 96;
 pub const MAX_SUBTITLE: usize = 88;
+/// Fewest bytes of a one-time code's secret that somebody types without its
+/// address: 80 bits, 16 letters. Google Authenticator asks for as many
+/// (`MIN_KEY_BYTES` in its `EnterKeyActivity`). RFC 4226 wants 128, but
+/// secrets of 80 are in use. Almost every short word is Base32 too.
+pub const MIN_BARE_SECRET: usize = 10;
 /// Longest body, all fields together: a note of 32 KB and some more.
 pub const MAX_BODY: usize = 33 * 1024;
 /// Longest entry in the clear.
@@ -236,6 +241,7 @@ impl<'b> Entry<'b> {
 
     /// Makes an entry of kind [`Kind::CODE`] from an `otpauth://` address, as
     /// QR codes hold it, or from a secret in Base32 with the usual settings.
+    /// [`Error::Length`] is for one that is shorter than [`MIN_BARE_SECRET`].
     pub fn from_otp(buf: &'b mut [u8], text: &str) -> Result<Self, Error> {
         let mut e = Entry::new(buf, &Head::new(Kind::CODE, "", ""))?;
         let done = e.add_otp(text, true);
@@ -245,7 +251,8 @@ impl<'b> Entry<'b> {
     }
 
     /// Adds a one-time code, written as in [`Entry::from_otp`]. Issuer and
-    /// account in it are left out.
+    /// account in it are left out, and a short secret is taken: here it comes
+    /// from another program, which knew what it was.
     pub fn push_otp(&mut self, text: &str) -> Result<(), Error> {
         let done = self.add_otp(text, false);
         scrub::<SHALLOW>();
@@ -261,6 +268,9 @@ impl<'b> Entry<'b> {
                 let mut secret = Secret::<{ hand_otp::entry::MAX_SECRET }>::new();
                 let n = hand_otp::base32::decode(text.trim().as_bytes(), &mut secret.0);
                 let secret = secret.0.get(..n.map_err(|_| Error::Malformed)?).ok_or(Error::Malformed)?;
+                if head && secret.len() < MIN_BARE_SECRET {
+                    return Err(Error::Length);
+                }
                 let kind = hand_otp::Kind::Totp { period: 30 };
                 hand_otp::Entry::new(kind, hand_otp::Algorithm::Sha1, 6, secret, "", "")
                     .map_err(|_| Error::Malformed)?
@@ -713,6 +723,15 @@ mod tests {
         assert_eq!(e.code(59).unwrap().0.as_str(), "287082");
         drop(e);
         assert_eq!(Entry::from_otp(&mut buf, "not a secret!").err(), Some(Error::Malformed));
+        // Any short word is Base32 as well.
+        for short in ["ab", "open", "JBSWY3DPEHPK3PX"] {
+            assert_eq!(Entry::from_otp(&mut buf, short).err(), Some(Error::Length), "{short}");
+        }
+        assert!(Entry::from_otp(&mut buf, "jbsw y3dp ehpk 3pxp").is_ok());
+        // An address says itself what it is, and an import is not judged.
+        assert!(Entry::from_otp(&mut buf, "otpauth://totp/a?secret=GEZDGNBV").is_ok());
+        let mut e = Entry::new(&mut buf, &Head::new(Kind::LOGIN, "a", "")).unwrap();
+        assert!(e.push_otp("GEZDGNBV").is_ok() && e.code(0).is_some());
     }
 
     #[test]

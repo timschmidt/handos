@@ -5,7 +5,7 @@ use super::Id;
 use super::parts::{restore_list, save_list};
 use super::pin::what;
 use crate::screen::{Cx, Gone, Message, Nav, Question, Reply, Resume, Screen};
-use crate::services::{Lock, NotKept, Piece, Recipe, SecretKind};
+use crate::services::{Lock, NotKept, OTP_LETTERS, Piece, Recipe, SecretKind};
 use hand_ui::font::{NUM26, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
 use hand_ui::{
     BAR_TOP, Button, CONTENT, Dialog, Edit, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_progress,
@@ -352,18 +352,20 @@ pub struct SecretEdit {
 
 /// What is wrong with a text that is no secret of a code.
 fn bad_otp(cx: &mut Cx<'_>) {
-    let mut wrong = None;
+    let (mut wrong, mut letters) = (None, OTP_LETTERS);
     if let Some(t) = cx.sys.secret_draft(Piece::Otp)
         && !t.text().contains(':')
     {
         let fits = |c: &char| c.is_ascii_alphabetic() || matches!(c, '2'..='7' | ' ' | '-' | '=');
         wrong = t.text().trim().chars().find(|c| !fits(c));
+        letters = t.text().chars().filter(char::is_ascii_alphanumeric).count();
     }
     match wrong {
         Some(c) => {
             let [a, b] = cx.s.bad_letter;
             cx.toast_quietly(&text!("{a}{c}{b}") as &Str<96>, cx.s.bad_letter_said);
         }
+        None if letters < OTP_LETTERS => cx.toast(cx.s.short_otp),
         None => cx.toast(cx.s.bad_otp),
     }
 }

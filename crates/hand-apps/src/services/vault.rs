@@ -128,11 +128,15 @@ pub struct Code {
     pub period: u8,
 }
 
+/// Fewest letters of a one-time code's secret, without an address around it.
+/// `hand-vault` says why: `MIN_BARE_SECRET` there is the same in bytes.
+pub const OTP_LETTERS: usize = 16;
+
 /// Why an entry was not stored.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NotKept {
     NoTitle,
-    /// The secret of a one-time code is not one.
+    /// The secret of a one-time code is not one, or shorter than any is.
     BadOtp,
     /// The store is full or fails, or the vault has been locked meanwhile.
     Failed,

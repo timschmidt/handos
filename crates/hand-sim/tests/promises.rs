@@ -378,3 +378,50 @@ fn letters_look_up_a_time_zone_at_the_first_start() {
         }
     }
 }
+
+/// Two letters are Base32 as well, and made a code that no page would take.
+#[test]
+fn a_word_is_not_the_secret_of_a_code() {
+    let disk = Disk::new();
+    let mut s = boot(&disk);
+    set_pin(&mut s);
+    play(&mut s, "open vault 0; tap 95 303; type Forge; key down; key down; type ab; key enter; wait 300");
+    // It says why, and what was typed is still there.
+    assert_eq!((s.stage.shell.screen(), s.stage.sys.secrets(0)), (Id::SecretEdit, 0));
+    assert!(s.stage.says("The secret of a code has at least 16 letters"));
+    assert_eq!(s.stage.sys.secret_draft(Piece::Otp).unwrap().text(), "ab");
+    // Whoever leaves it so finds it again, also after a restart, and no code.
+    play(&mut s, "key home; wait 3000");
+    let mut s = boot(&disk);
+    unlock_with(&mut s, "2468");
+    let id = s.stage.sys.secret(0, 0).unwrap().id;
+    play(&mut s, &format!("open secret {id}; wait 300"));
+    assert!(s.stage.sys.code(id).is_none() && s.stage.says("not valid"));
+    // The rest of it makes it a real one: 16 letters, in groups as pages show them.
+    play(
+        &mut s,
+        &format!("open secretedit {id}; wait 100; key down; key down; type cd efgh ijkl mnop; key enter; wait 300"),
+    );
+    assert!(s.stage.sys.code(id).is_some());
+}
+
+/// What a page has given out is taken however short it is, and a code that is
+/// there stays when something else of its entry is changed.
+#[test]
+fn a_short_secret_that_is_there_goes_on() {
+    let disk = Disk::new();
+    let mut s = boot(&disk);
+    set_pin(&mut s);
+    play(
+        &mut s,
+        "open vault 0; tap 95 303; type Forge; key down; key down; type otpauth://totp/a?secret=GEZDGNBV; key enter",
+    );
+    play(&mut s, "wait 300");
+    let id = s.stage.sys.secret(0, 0).unwrap().id;
+    let was = s.stage.sys.code(id).unwrap().digits;
+    play(&mut s, &format!("open secretedit {id}; wait 100; type s; key enter; wait 3000"));
+    let mut s = boot(&disk);
+    unlock_with(&mut s, "2468");
+    assert_eq!(s.stage.sys.secret_by_id(id).unwrap().title.as_str(), "Forges");
+    assert_eq!(s.stage.sys.code(id).unwrap().digits, was);
+}
