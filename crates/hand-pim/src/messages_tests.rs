@@ -22,7 +22,7 @@ fn open<'m, 'f>(flash: &'f mut Flash, arena: &'m mut Small, keep: Keep) -> Resul
     Ok(m)
 }
 
-const DELIVERIES: [Option<Delivery>; 9] = [
+const DELIVERIES: [Option<Delivery>; 10] = [
     None,
     Some(Delivery::Waiting),
     Some(Delivery::Sent),
@@ -32,6 +32,7 @@ const DELIVERIES: [Option<Delivery>; 9] = [
     Some(Delivery::Failed),
     Some(Delivery::Refused),
     Some(Delivery::Demanding),
+    Some(Delivery::Unanswered),
 ];
 
 fn random_message<'a>(x: &mut Random, text: &'a str) -> Message<'a> {
@@ -46,7 +47,7 @@ fn random_message<'a>(x: &mut Random, text: &'a str) -> Message<'a> {
         rssi_dbm: (x.below(2) == 0).then(|| x.next() as i16),
         snr_quarter_db: (x.below(2) == 0).then(|| x.next() as i8),
         hops: (x.below(2) == 0).then(|| x.next() as u8),
-        delivery: DELIVERIES[x.below(9)],
+        delivery: DELIVERIES[x.below(10)],
         data: &[7; 40][..x.below(41)],
     }
 }
@@ -223,7 +224,7 @@ fn act(m: &mut M, model: &mut Model, x: &mut Random, env: &mut TestEnv) -> Resul
             next.messages.remove(&id);
         }
         (5..=7, _, Some(id)) if model.messages[&id].2 => {
-            let d = DELIVERIES[1 + x.below(8)].unwrap();
+            let d = DELIVERIES[1 + x.below(9)].unwrap();
             run(m.set_delivery(id, d, &mut b, env))?;
             next.messages.get_mut(&id).unwrap().3 = d == Delivery::Waiting;
         }
@@ -476,6 +477,11 @@ fn strangers_have_a_part_of_the_store() {
     let all: usize = crowd.iter().map(|c| thread(&mut m, *c).len()).sum();
     assert!((9..=12).contains(&all), "{all}");
     assert_eq!((thread(&mut m, friend).len(), thread(&mut m, group).len()), (10, 10));
+    // The owner's own people have a limit as well, which pushes out nobody else.
+    m.keep.bytes_in_one_chat = 100_000;
+    (0..40).for_each(|_| _ = post(&mut m, friend, &long));
+    assert!((20..25).contains(&thread(&mut m, friend).len()), "{}", thread(&mut m, friend).len());
+    assert_eq!(thread(&mut m, group).len(), 10);
 }
 
 /// Deleting leaves no mark, so nothing else may bring a message back: not a

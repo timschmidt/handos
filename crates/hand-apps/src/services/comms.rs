@@ -74,6 +74,22 @@ pub enum Delivery {
     Sending,
     /// Nobody can say whether it went out. Only the owner sends it again.
     Perhaps,
+    /// So many hundredths of a long one have left.
+    Going(u8),
+    /// Its receiver does not take it.
+    Refused,
+    /// Its receiver asks for more work than this device does for one message.
+    Demanding,
+    /// Nobody has confirmed it for so long that it is not sent any more.
+    Unanswered,
+}
+
+impl Delivery {
+    /// Nothing more happens unless the owner sends it again.
+    #[must_use]
+    pub fn has_failed(self) -> bool {
+        matches!(self, Self::Failed | Self::Perhaps | Self::Refused | Self::Demanding | Self::Unanswered)
+    }
 }
 
 /// The time by the sender's clock, where it says something.
@@ -92,7 +108,13 @@ pub enum SentTime {
 pub struct Line {
     /// Empty in a chat between two.
     pub author: Str<32>,
+    /// All of it, or the beginning.
     pub text: Str<240>,
+    /// If there is more: the bytes of all, and what [`Messages::letter`] knows
+    /// it by.
+    pub whole: Option<(u16, u32)>,
+    /// Nobody has written it: this device says what happened here.
+    pub aside: bool,
     /// When it came, or was written here.
     pub at: Moment,
     pub sent: Option<SentTime>,
@@ -116,6 +138,10 @@ pub trait Messages {
     fn whereabouts(&self, chat: u32) -> Option<World>;
     /// Message `back` before the last one.
     fn message(&self, chat: u32, back: usize) -> Option<Line>;
+    /// The whole text of a long message, to be read and copied; it takes no change.
+    fn letter(&mut self, number: u32) -> Option<&mut dyn TextBuf>;
+    /// The conversation that it is in, as long as both are there.
+    fn letter_chat(&self, number: u32) -> Option<u32>;
     /// The text being written; it waits in the chat until it is sent.
     fn draft(&mut self, chat: u32) -> Option<&mut dyn TextBuf>;
     /// Something here can send what is written there. Where it cannot, there is
@@ -124,6 +150,11 @@ pub trait Messages {
     /// Bytes that one message may have.
     fn limit(&self, chat: u32) -> usize;
     fn send(&mut self, chat: u32);
+    /// The last message of ours there that did not arrive goes once more, and
+    /// is still the same one for its receiver. False if there is none.
+    fn send_again(&mut self, chat: u32) -> bool;
+    /// Whether [`send_again`](Self::send_again) has something to do.
+    fn has_unsent(&self, chat: u32) -> bool;
     fn send_position(&mut self, chat: u32);
     fn mark_read(&mut self, chat: u32);
     /// Deletes what was written; the person or the channel stays.

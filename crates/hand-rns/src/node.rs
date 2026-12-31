@@ -154,6 +154,13 @@ impl<const PATHS: usize, const LINKS: usize, const DESTS: usize, const SEEN: usi
         self.links.get_mut(i)?.as_mut()
     }
 
+    /// Nothing more goes over this link, and the other side is not told.
+    pub fn forget_link(&mut self, i: usize) {
+        if let Some(l) = self.links.get_mut(i) {
+            *l = None;
+        }
+    }
+
     fn was_seen(&self, hash: &[u8; 32]) -> bool {
         self.seen.contains(&mark(hash))
     }

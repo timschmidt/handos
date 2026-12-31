@@ -10,13 +10,16 @@
 //! agreement or a signature is paid from one [`Purse`], and what comes faster
 //! than a certain [flow](hub::FLOW) stays with the server.
 //!
-//! We send single packets only, each with a whole message. The same message
-//! keeps its id however often it is sent, so its receiver sees it once.
+//! A short message is one packet; a [long](long) one goes over a link. The same
+//! message keeps its id however often it is sent, so its receiver sees it once.
+//! And whoever sends us one hears that it has arrived when it is in the store,
+//! not before.
 
 mod hub;
 mod line;
+mod long;
 
-pub use line::{Account, Became, FRIENDS, Heard, Known, Line, OUT, Piece, Told, Way};
+pub use line::{Account, Became, Errand, FRIENDS, Heard, Known, Letter, Line, OUT, SHORT, Told, TooLarge, Way};
 
 use crate::ssh::Dial;
 use core::future::pending;
@@ -29,13 +32,23 @@ use hand_rns::stamp::{Job, STAMP, Work};
 use hand_ssh::Time;
 use hub::{Core, Slot};
 use line::Rng;
+use long::Outbox;
 use zeroize::Zeroizing;
 
-/// Title and text of a message from outside, in bytes. A longer one is refused,
-/// and its sender hears that.
-pub const LONGEST: usize = 2000;
-/// The same with addresses, signature, and further fields.
-const RAW: usize = 2400;
+/// The longest text of a message that we send, in bytes: two pages of a book.
+///
+/// Three things set it. Memory: unpacking and checking one takes about nine
+/// times its size. Room: a megabyte of store holds the last two hundred of
+/// them, or some thousands of short ones. And time: over Wi-Fi it is there
+/// within a second, but by a LoRa link of 1 kbit/s, which may lie anywhere on
+/// the way and some day here, its ten parts take three quarters of a minute.
+pub const LONGEST: usize = 4096;
+/// The same with addresses, signature, work, and some further fields. Whoever
+/// offers something larger hears that it is refused.
+const RAW: usize = LONGEST + 404;
+/// The longest text that comes, with its title. Whatever is not refused at once
+/// must fit, so it may be a little longer than ours.
+pub const LARGEST: usize = RAW;
 /// Before the second try to connect, in ms, and at most: each pause is twice
 /// the one before.
 const PAUSE: (u64, u64) = (5_000, 300_000);
@@ -56,11 +69,13 @@ pub trait Worker {
     async fn found(&self) -> [u8; STAMP];
 }
 
-/// What a connection works in, 40 KB. For PSRAM.
+/// What a connection works in, 63 KB. For PSRAM.
 pub struct Buffers {
     /// Who we are, whom we know, and what is under way. It outlives a connection.
     core: Core,
     transfer: [u8; RAW + 64],
+    /// Of the long message that is on its way out.
+    outgoing: [u8; RAW + 64],
     room: Room,
 }
 
@@ -76,7 +91,7 @@ impl Buffers {
     #[must_use]
     pub fn new() -> Self {
         let room = Room { work: [0; RAW], out: [0; RAW], scratch: [0; RAW + 64] };
-        Self { core: Core::new(), transfer: [0; RAW + 64], room }
+        Self { core: Core::new(), transfer: [0; RAW + 64], outgoing: [0; RAW + 64], room }
     }
 }
 
@@ -170,7 +185,8 @@ async fn connected<M: RawMutex, T: Time, W: Worker>(
     effort: Work,
     buffers: &mut Buffers,
 ) -> bool {
-    let Buffers { core, transfer, room } = buffers;
+    let Buffers { core, transfer, outgoing, room } = buffers;
+    let mut outbox = Outbox::new(outgoing);
     let (mut rng, mut decoder) = (Rng(dice), Decoder::new(Framing::Hdlc));
     let (mut read, mut at, mut len) = ([0; 256], 0, 0);
     core.opened(line, time.now());
@@ -183,7 +199,7 @@ async fn connected<M: RawMutex, T: Time, W: Worker>(
                 let whole = decoder.push(read[at]);
                 at += 1;
                 if let Some(raw) = whole {
-                    core.packet(line, raw, &mut slot, room, time.now(), &mut rng);
+                    core.packet(line, raw, &mut slot, &mut outbox, room, time.now(), &mut rng);
                     // A terminal may wait beside us.
                     yield_now().await;
                 }
@@ -193,7 +209,7 @@ async fn connected<M: RawMutex, T: Time, W: Worker>(
                 return true;
             }
             let now = time.now();
-            core.step(line, worker, effort, &mut slot, room, now, &mut rng);
+            core.step(line, worker, effort, &mut slot, &mut outbox, room, now, &mut rng);
             let pause = core.pause(now);
             let may_read = core.flows(now);
             let more = async {

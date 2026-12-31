@@ -96,13 +96,13 @@ fn a_message_goes_there_and_an_answer_comes_back() {
     let (clock, mut a, mut b) = acquainted();
     assert_eq!((a.heard[0].name.as_str(), a.heard[0].address), ("Ben", b.address()));
     assert!(matches!(a.line.state(), (Way::Open, Told::At(t)) if t >= DAY));
-    assert!(a.line.send(7, b.address(), DAY, "Grüße von hier"));
+    assert!(a.send(7, b.address(), DAY, "Grüße von hier"));
     pass(&clock, &mut [&mut a, &mut b], 1_000, all);
     assert_eq!(b.texts(), ["Grüße von hier"]);
-    let p = b.pieces[0];
+    let p = &b.letters[0];
     assert_eq!((p.from, p.proven, p.time, p.public), (a.address(), true, DAY, Some(*a.me.public())));
     assert_eq!(a.became, [(7, Became::Sent), (7, Became::Delivered)]);
-    b.line.send(1, a.address(), DAY + 1, &"x".repeat(240));
+    b.send(1, a.address(), DAY + 1, &"x".repeat(240));
     pass(&clock, &mut [&mut a, &mut b], 1_000, all);
     assert_eq!(a.texts(), ["x".repeat(240)]);
     assert_eq!(b.became.last(), Some(&(1, Became::Delivered)));
@@ -138,7 +138,7 @@ fn a_message_waits_for_a_network_and_for_its_receiver() {
     a.online = false;
     b.worker.stopped.set(true);
     a.line.set_known(0, Some(Known { address: b.address(), mine: true, public: None }));
-    a.line.send(7, b.address(), DAY, "Later");
+    a.send(7, b.address(), DAY, "Later");
     pass(&clock, &mut [&mut a, &mut b], 5_000, all);
     assert!(a.became.is_empty(), "it only waits");
     a.online = true;
@@ -149,7 +149,7 @@ fn a_message_waits_for_a_network_and_for_its_receiver() {
     // Neither of them has announced anything: each answers the other's question.
     pass(&clock, &mut [&mut a, &mut b], 5_000, all);
     assert_eq!(a.became, [(7, Became::Sent), (7, Became::Delivered)]);
-    assert_eq!((b.texts(), b.pieces[0].proven), (vec!["Later"], true));
+    assert_eq!((b.texts(), b.letters[0].proven), (vec!["Later"], true));
 }
 
 /// Who is not known is asked for, and answers without a wish of their owner.
@@ -162,10 +162,10 @@ fn an_unknown_sender_is_asked_for_a_proof() {
     same.stamp = b.made;
     c.line.set_account(Some(&same));
     b.online = false;
-    a.line.send(7, b.address(), DAY, "Do you know me?");
+    a.send(7, b.address(), DAY, "Do you know me?");
     pass(&clock, &mut [&mut a, &mut b, &mut c], 4_000, all);
     assert_eq!(c.texts(), ["Do you know me?"]);
-    assert!(c.pieces[0].proven && c.pieces[0].public.is_some());
+    assert!(c.letters[0].proven && c.letters[0].public.is_some());
     assert_eq!(a.became.last(), Some(&(7, Became::Delivered)));
 }
 
@@ -180,12 +180,12 @@ fn a_message_without_a_proof_is_marked_and_a_forged_one_is_not_shown() {
         proofs += u32::from(kind(p) == Kind::Proof);
         true
     });
-    assert!(a.pieces.is_empty() && proofs == 0, "there may still be an answer");
+    assert!(a.letters.is_empty() && proofs == 0, "there may still be an answer");
     pass(&clock, &mut [&mut a], 5_000, |_, p| {
         proofs += u32::from(kind(p) == Kind::Proof);
         true
     });
-    assert_eq!((a.texts(), a.pieces[0].proven, proofs), (vec!["Who am I?"], false, 1));
+    assert_eq!((a.texts(), a.letters[0].proven, proofs), (vec!["Who am I?"], false, 1));
     // Now the key is there, and somebody else writes in this name.
     a.give(x.announce("X", Work::NONE, DAY).as_bytes());
     pass(&clock, &mut [&mut a], 1_000, all);
@@ -194,13 +194,13 @@ fn a_message_without_a_proof_is_marked_and_a_forged_one_is_not_shown() {
     let p = x.node.send_to(&a.address(), &[&forged[16..]], &mut Dice).unwrap().0;
     a.give(p.as_bytes());
     pass(&clock, &mut [&mut a], 20_000, |_, p| panic!("it answers {p:?}"));
-    assert_eq!(a.pieces.len(), 1);
+    assert_eq!(a.letters.len(), 1);
 }
 
 #[test]
 fn a_message_is_repeated_with_the_same_id_and_shown_once() {
     let (clock, mut a, mut b) = acquainted();
-    a.line.send(7, b.address(), DAY, "Once");
+    a.send(7, b.address(), DAY, "Once");
     let (to, mut at) = (b.address(), vec![]);
     let (start, mut proofs) = (clock.ms(), 0);
     let c = clock.clone();
@@ -224,7 +224,7 @@ fn a_message_is_repeated_with_the_same_id_and_shown_once() {
     assert!(ids.iter().all(|i| *i == ids[0]));
     pass(&clock, &mut [&mut a, &mut b], 3 * 3_600_000, all);
     assert_eq!(a.became.last(), Some(&(7, Became::Delivered)));
-    assert_eq!(b.pieces.len(), 1);
+    assert_eq!(b.letters.len(), 1);
 }
 
 fn id(to: &Device, packet: &[u8]) -> [u8; 32] {
@@ -238,23 +238,23 @@ fn id(to: &Device, packet: &[u8]) -> [u8; 32] {
 #[test]
 fn after_a_restart_it_is_still_the_same_message() {
     let (clock, mut a, mut b) = acquainted();
-    a.line.send(7, b.address(), DAY, "Once");
+    a.send(7, b.address(), DAY, "Once");
     pass(&clock, &mut [&mut a, &mut b], 1_000, |_, p| kind(p) != Kind::Proof);
-    assert_eq!((a.became.as_slice(), b.pieces.len()), (&[(7, Became::Sent)][..], 1));
+    assert_eq!((a.became.as_slice(), b.letters.len()), (&[(7, Became::Sent)][..], 1));
     let mut again = Device::again(&clock, a.me.to_bytes());
     again.line.set_account(Some(&account(a.me.to_bytes(), "Anna")));
     again.line.set_known(0, Some(b.known()));
-    again.line.send(3, b.address(), DAY, "Once");
+    again.send(3, b.address(), DAY, "Once");
     a.online = false;
     pass(&clock, &mut [&mut again, &mut b], 10_000, all);
     assert_eq!(again.became.last(), Some(&(3, Became::Delivered)));
-    assert_eq!(b.pieces.len(), 1, "shown once");
+    assert_eq!(b.letters.len(), 1, "shown once");
 }
 
 #[test]
 fn a_message_is_given_up_after_a_day() {
     let (clock, mut a, b) = two();
-    a.line.send(7, b.address(), DAY, "Nobody");
+    a.send(7, b.address(), DAY, "Nobody");
     pass(&clock, &mut [&mut a], 86_390_000, all);
     assert!(a.became.is_empty());
     pass(&clock, &mut [&mut a], 20_000, all);
@@ -270,7 +270,7 @@ fn the_work_that_a_receiver_asks_for_is_done_once() {
     let to = lxmf::delivery_address(x.me.public());
     pass(&clock, &mut [&mut a], 100, all);
     a.give(x.announce("X", Work::whole(12), DAY).as_bytes());
-    a.line.send(7, to, DAY, "Hello");
+    a.send(7, to, DAY, "Hello");
     let mut sent = vec![];
     pass(&clock, &mut [&mut a], 160_000, |_, p| {
         sent.push(p.to_vec());
@@ -287,7 +287,7 @@ fn the_work_that_a_receiver_asks_for_is_done_once() {
     // One that nobody could do in a day.
     a.give(x.announce("X", Work::whole(40), DAY + 9).as_bytes());
     pass(&clock, &mut [&mut a], 1_000, all);
-    assert_eq!(a.became.last(), Some(&(7, Became::Failed)));
+    assert_eq!(a.became.last(), Some(&(7, Became::Demanding)));
 }
 
 #[test]
@@ -314,7 +314,7 @@ fn it_connects_again_with_longer_pauses() {
 fn a_cut_loses_no_message() {
     let (clock, mut a, mut b) = acquainted();
     a.cable.room.set(10);
-    a.line.send(7, b.address(), DAY, "Half of it");
+    a.send(7, b.address(), DAY, "Half of it");
     pass(&clock, &mut [&mut a], 20, all);
     a.cable.room.set(0);
     pass(&clock, &mut [&mut a], 200, all);
@@ -337,7 +337,7 @@ fn who_wants_no_strangers_hears_none_of_them() {
     a.give(x.announce("X", Work::NONE, DAY).as_bytes());
     a.give(x.message(&a, DAY, "Hello").as_bytes());
     pass(&clock, &mut [&mut a], 20_000, |_, p| panic!("it answers {p:?}"));
-    assert!(a.pieces.is_empty());
+    assert!(a.letters.is_empty());
     let known = Known { address: lxmf::delivery_address(x.me.public()), mine: true, public: None };
     a.line.set_known(3, Some(known));
     a.give(x.message(&a, DAY + 1, "And now?").as_bytes());
@@ -357,9 +357,9 @@ fn longer_messages_come_over_a_link() {
     let (i, ask) = x.node.open_link(&to, keys, clock.ms()).unwrap();
     a.give(ask.as_bytes());
     let words: String = (0..500).map(|i| format!("{i} ")).collect();
-    let cases = [("", "Short".to_string(), 1), ("Title", words, 8), ("", "y".repeat(4000), 0)];
+    let cases = [("", "Short".to_string(), 1), ("Title", words, 1), ("", "y".repeat(4300), 1), ("", "y".repeat(4500), 0)];
     let mut open = false;
-    for (n, (title, text, pieces)) in cases.into_iter().enumerate() {
+    for (n, (title, text, letters)) in cases.into_iter().enumerate() {
         let raw = x.written(&a, DAY + n as u32, title, &text);
         let mut b = vec![0; buffer_len(raw.len())];
         let mut resource: Option<Outgoing> = None;
@@ -402,9 +402,145 @@ fn longer_messages_come_over_a_link() {
                 }
             }
         }
-        assert_eq!((a.pieces.len(), proven, refused), (pieces, pieces > 0, pieces == 0), "{title} {n}");
-        assert!(a.pieces.drain(..).all(|p| p.proven && p.time == DAY + n as u32));
+        assert_eq!((a.letters.len(), proven, refused), (letters, letters > 0, letters == 0), "{title} {n}");
+        assert!(a.letters.drain(..).all(|p| p.proven && p.time == DAY + n as u32));
     }
+}
+
+/// Anna and Ben know each other, and she has a long text for him.
+fn long(n: usize) -> String {
+    let all: String = (0..).map(|i| format!("{i}. Grüße, ")).take(n).collect();
+    all[..all.floor_char_boundary(n)].into()
+}
+
+/// Which of the packets that pass are parts of a resource.
+fn context_of(p: &[u8]) -> Option<u8> {
+    Some(Packet::parse(p).ok()?.header.context)
+}
+
+#[test]
+fn a_long_message_goes_over_a_link_and_is_whole() {
+    let (clock, mut a, mut b) = acquainted();
+    for (i, n) in [241, 1000, 4096].into_iter().enumerate() {
+        let (text, number) = (long(n), i as u32 + 1);
+        let start = clock.ms();
+        a.send(number, b.address(), DAY + number, &text);
+        // Most of it goes to the search for keys, which here is as slow as the clock.
+        pass(&clock, &mut [&mut a, &mut b], 40_000, all);
+        assert_eq!(b.texts().last(), Some(&text.as_str()), "{n} bytes after {} ms", clock.ms() - start);
+        let l = b.letters.last().unwrap();
+        assert_eq!((l.from, l.proven, l.time), (a.address(), true, DAY + number));
+        assert_eq!(a.became, [(number, Became::Sent), (number, Became::Delivered)]);
+        a.became.clear();
+    }
+    // And both at once, several of them, with short ones between.
+    for i in 0..5 {
+        a.send(10 + i, b.address(), DAY + 10 + i, &if i == 2 { "short".into() } else { long(3000 + i as usize) });
+        b.send(10 + i, a.address(), DAY + 10 + i, &long(2000 + i as usize));
+    }
+    pass(&clock, &mut [&mut a, &mut b], 60_000, all);
+    assert_eq!((a.letters.len(), b.letters.len()), (5, 8));
+    let done = |d: &Device| d.became.iter().filter(|b| b.1 == Became::Delivered).count();
+    assert_eq!((done(&a), done(&b)), (5, 5));
+}
+
+/// Nobody hears that something has arrived that is not in the store.
+#[test]
+fn what_cannot_be_stored_is_not_confirmed() {
+    let (clock, mut a, mut b) = acquainted();
+    b.stores = false;
+    a.send(1, b.address(), DAY, "short");
+    a.send(2, b.address(), DAY + 1, &long(4000));
+    let mut proofs = 0;
+    pass(&clock, &mut [&mut a, &mut b], 100_000, |from, p| {
+        proofs += u32::from(from == 1 && matches!(context_of(p), Some(0 | context::RESOURCE_PROOF)) && kind(p) == Kind::Proof);
+        true
+    });
+    assert_eq!((proofs, b.letters.len()), (0, 0));
+    assert!(!a.became.iter().any(|b| b.1.is_final()), "{:?}", a.became);
+    b.stores = true;
+    pass(&clock, &mut [&mut a, &mut b], 700_000, all);
+    assert_eq!(b.letters.len(), 2);
+    assert_eq!(a.became.iter().filter(|b| b.1 == Became::Delivered).count(), 2);
+}
+
+/// One packet in so many is lost, whichever it is.
+#[test]
+fn a_long_message_survives_losses() {
+    let (clock, mut a, mut b) = acquainted();
+    let mut at = 1;
+    for (n, one_in) in [(1u32, 7), (2, 5), (3, 3)] {
+        a.send(n, b.address(), DAY + (clock.ms() / 1000) as u32, &long(4000));
+        pass(&clock, &mut [&mut a, &mut b], 20 * 3_600_000, |_, _| {
+            at = (at * 75 + 74) % 65_537;
+            at % one_in != 0
+        });
+        assert_eq!(b.letters.len(), n as usize, "one in {one_in}");
+        assert_eq!(b.letters.last().unwrap().text, long(4000));
+        assert_eq!(a.became.last(), Some(&(n, Became::Delivered)), "one in {one_in}");
+    }
+}
+
+/// The connection ends after each number of packets that there is. Whatever is
+/// shown as arrived has arrived, and nothing arrives twice.
+#[test]
+fn a_cut_at_any_point_does_no_harm() {
+    let mut total = None;
+    for cut in 0.. {
+        if total.is_some_and(|t| cut > t) {
+            break;
+        }
+        let (clock, mut a, mut b) = acquainted();
+        a.send(1, b.address(), DAY, &long(4000));
+        let mut n = 0;
+        pass(&clock, &mut [&mut a, &mut b], 40_000, |_, _| {
+            n += 1;
+            n <= cut
+        });
+        if n <= cut {
+            total = Some(cut);
+            assert!(cut > 15, "{cut}");
+        }
+        let arrived = a.became.last() == Some(&(1, Became::Delivered));
+        assert!(!arrived || b.letters.len() == 1, "{cut}");
+        if cut % 2 == 0 { a.cut() } else { b.cut() }
+        pass(&clock, &mut [&mut a, &mut b], 20 * 60_000, all);
+        assert_eq!((b.letters.len(), a.became.last()), (1, Some(&(1, Became::Delivered))), "{cut}");
+        assert_eq!(b.letters[0].text, long(4000));
+    }
+}
+
+/// Over a slow way the writer sees how far it is.
+#[test]
+fn it_tells_how_far_it_is() {
+    let (clock, mut a, mut b) = acquainted();
+    a.cable.room.set(0);
+    a.send(1, b.address(), DAY, &long(4000));
+    // 100 bytes in a second.
+    let mut waits = std::collections::VecDeque::new();
+    let mut free = 0;
+    for _ in 0..60_000 {
+        a.cable.room.set(if waits.is_empty() { 600 } else { 0 });
+        pass(&clock, &mut [&mut a], 20, |_, p| {
+            waits.push_back(p.to_vec());
+            true
+        });
+        if clock.ms() >= free
+            && let Some(p) = waits.pop_front()
+        {
+            free = clock.ms() + p.len() as u64 * 10;
+            b.give(&p);
+        }
+        let mut back = vec![];
+        pass(&clock, &mut [&mut b], 20, |_, p| {
+            back.push(p.to_vec());
+            true
+        });
+        back.iter().for_each(|p| a.give(p));
+    }
+    let far: Vec<u8> = a.became.iter().filter_map(|b| if let Became::Going(n) = b.1 { Some(n) } else { None }).collect();
+    assert!(!far.is_empty() && far.is_sorted(), "{:?}", a.became);
+    assert_eq!((b.letters.len(), a.became.last()), (1, Some(&(1, Became::Delivered))));
 }
 
 /// Whatever a server sends, and however fast: nothing grows, the messages of
@@ -424,16 +560,16 @@ fn a_flood_of_announces_does_no_harm() {
         }
         if clock.ms() >= start + written * 5_000 {
             written += 1;
-            b.line.send(written as u32, a.address(), DAY + written as u32, "Through");
+            b.send(written as u32, a.address(), DAY + written as u32, "Through");
         }
         pass(&clock, &mut [&mut a, &mut b], 20, all);
     }
     let heard = a.heard.len() - before;
     assert!(n > 4_000 && heard < 330, "{heard} of {n} were checked: five in a second and no more");
     pass(&clock, &mut [&mut a, &mut b], 1_000, all);
-    assert_eq!((a.pieces.len(), written), (12, 12));
+    assert_eq!((a.letters.len(), written), (12, 12));
     // Its server may have what it likes: the friend is not forgotten.
-    a.line.send(1, b.address(), DAY, "Still there?");
+    a.send(1, b.address(), DAY, "Still there?");
     pass(&clock, &mut [&mut a, &mut b], 5_000, all);
     assert_eq!(a.became, [(1, Became::Sent), (1, Became::Delivered)]);
 }
@@ -441,7 +577,7 @@ fn a_flood_of_announces_does_no_harm() {
 #[test]
 fn nonsense_does_no_harm() {
     let (clock, mut a, mut b) = acquainted();
-    a.line.send(1, b.address(), DAY, "One");
+    a.send(1, b.address(), DAY, "One");
     let mut real = vec![];
     pass(&clock, &mut [&mut a, &mut b], 1_000, |_, p| {
         real.push(p.to_vec());
@@ -478,7 +614,7 @@ fn nonsense_does_no_harm() {
     }
     pass(&clock, &mut [&mut a], 60_000, |_, _| false);
     assert_eq!(a.texts().len(), texts);
-    b.line.send(9, a.address(), DAY + 5, "Still there?");
+    b.send(9, a.address(), DAY + 5, "Still there?");
     pass(&clock, &mut [&mut a, &mut b], 130_000, all);
     assert_eq!(a.texts().last(), Some(&"Still there?"));
 }

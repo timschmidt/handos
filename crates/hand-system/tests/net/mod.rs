@@ -8,10 +8,10 @@ use hand_rns::frame::{Decoder, Framing};
 use hand_rns::identity::Identity;
 use hand_rns::lxmf::delivery_address;
 use hand_rns::stamp::{Job, STAMP, Search, Work};
-use hand_system::post::{self, Account, Became, Buffers, Known, Piece, Worker};
+use hand_system::post::{self, Account, Became, Buffers, Errand, Known, LARGEST, Letter, Worker};
 use hand_system::ssh::Dial;
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::future::poll_fn;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -170,6 +170,20 @@ impl Worker for Hand {
     }
 }
 
+/// A message that came, as the store of the device has it.
+#[derive(Clone, Debug)]
+pub struct Got {
+    pub letter: Letter,
+    pub text: String,
+}
+
+impl std::ops::Deref for Got {
+    type Target = Letter;
+    fn deref(&self) -> &Letter {
+        &self.letter
+    }
+}
+
 pub struct Device {
     pub line: &'static Line,
     pub cable: Rc<Cable>,
@@ -177,7 +191,12 @@ pub struct Device {
     pub me: Identity,
     pub online: bool,
     /// What its screens have heard.
-    pub pieces: Vec<Piece>,
+    pub letters: Vec<Got>,
+    pub large: Vec<post::TooLarge>,
+    /// What it writes, for when it is asked.
+    texts: HashMap<u32, String>,
+    /// Its store takes something.
+    pub stores: bool,
     pub became: Vec<(u32, Became)>,
     pub heard: Vec<post::Heard>,
     /// The work for its announces.
@@ -225,7 +244,10 @@ impl Device {
             worker,
             me: Identity::from_bytes(&secret),
             online: true,
-            pieces: vec![],
+            letters: vec![],
+            large: vec![],
+            texts: HashMap::new(),
+            stores: true,
             became: vec![],
             heard: vec![],
             made: None,
@@ -263,7 +285,17 @@ impl Device {
         self.line.set_world(self.online, DAY + (clock.ms() / 1000) as u32, clock.ms());
         assert!(self.task.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
         if self.looks {
-            self.pieces.extend(std::iter::from_fn(|| self.line.piece()));
+            let mut b = Box::new([0; LARGEST]);
+            while let Some((letter, text)) = self.line.letter(&mut b) {
+                self.line.took(letter.ticket, self.stores);
+                if self.stores {
+                    self.letters.push(Got { letter, text: text.into() });
+                }
+            }
+            if let Some(n) = self.line.wanted() {
+                self.line.give(n, &self.texts[&n]);
+            }
+            self.large.extend(std::iter::from_fn(|| self.line.too_large()));
             self.became.extend(std::iter::from_fn(|| self.line.became()));
             self.heard.extend(std::iter::from_fn(|| self.line.heard()));
             self.made = self.line.made().or(self.made);
@@ -271,7 +303,13 @@ impl Device {
     }
 
     pub fn texts(&self) -> Vec<&str> {
-        self.pieces.iter().map(|p| &*p.text).collect()
+        self.letters.iter().map(|p| &*p.text).collect()
+    }
+
+    /// Something of its owner's.
+    pub fn send(&mut self, number: u32, to: [u8; 16], time: u32, text: &str) -> bool {
+        self.texts.insert(number, text.into());
+        self.line.send(&Errand { number, to, time, until: time + 86_400, text, len: text.len() })
     }
 }
 

@@ -54,7 +54,9 @@ pub struct Segment {
 
 /// A resource on its way out. Borrows its buffer until it is done.
 pub struct Outgoing<'b> {
-    body: &'b [u8],
+    buf: &'b mut [u8],
+    /// Bytes of it that are to go.
+    len: usize,
     size: u32,
     purpose: Purpose,
     segment: Segment,
@@ -64,6 +66,8 @@ pub struct Outgoing<'b> {
     part: usize,
     /// Where the search for the next wanted part starts.
     next: usize,
+    /// Parts up to the last one that was ever sent.
+    reached: usize,
     /// Packets that may still be sent for it.
     left: usize,
 }
@@ -102,10 +106,10 @@ impl<'b> Outgoing<'b> {
         let size = parts.iter().map(|p| p.len()).sum::<usize>();
         let size = u32::try_from(size).map_err(|_| Error::Full)?;
         let segment = Segment { number: 1, count: 1, whole: hash };
-        let (body, part) = (&buf[..len], link.part_size());
+        let part = link.part_size();
         // One more for the map, which goes along with the parts.
         let left = OFTEN * (len.div_ceil(part) + len.div_ceil(part).div_ceil(MAP_BLOCK) + 1);
-        Ok(Self { body, size, purpose, segment, random, hash, proof, part, next: 0, left })
+        Ok(Self { buf, len, size, purpose, segment, random, hash, proof, part, next: 0, reached: 0, left })
     }
 
     /// Makes it one segment of data of `total` bytes. All but the first need the
@@ -122,18 +126,32 @@ impl<'b> Outgoing<'b> {
     }
 
     pub fn parts(&self) -> usize {
-        self.body.len().div_ceil(self.part)
+        self.len.div_ceil(self.part)
+    }
+
+    /// Parts that have left at least once, and all.
+    pub fn progress(&self) -> (usize, usize) {
+        (self.reached, self.parts())
+    }
+
+    /// Ends it and gives the buffer back, for the next one.
+    pub fn into_buffer(self) -> &'b mut [u8] {
+        self.buf
+    }
+
+    fn body(&self) -> &[u8] {
+        &self.buf[..self.len]
     }
 
     fn part(&self, i: usize) -> Option<&[u8]> {
-        self.body.chunks(self.part).nth(i)
+        self.body().chunks(self.part).nth(i)
     }
 
     /// The part hashes of one block, joined.
     fn map(&self, block: usize) -> ([u8; 4 * MAP_BLOCK], usize) {
         let mut map = [0; 4 * MAP_BLOCK];
         let mut n = 0;
-        let parts = self.body.chunks(self.part).skip(block * MAP_BLOCK);
+        let parts = self.body().chunks(self.part).skip(block * MAP_BLOCK);
         for (m, p) in map.as_chunks_mut::<4>().0.iter_mut().zip(parts) {
             *m = part_hash(p, &self.random);
             n += 4;
@@ -152,7 +170,7 @@ impl<'b> Outgoing<'b> {
         let (map, n) = self.map(0);
         let mut b = [0; crate::link::MAX_DATA];
         let mut w = Writer::new(&mut b);
-        w.map(11).str("t").uint(self.body.len() as u32).str("d").uint(self.size);
+        w.map(11).str("t").uint(self.len as u32).str("d").uint(self.size);
         w.str("n").uint(self.parts() as u32).str("h").bin(&self.hash).str("r").bin(&self.random);
         let Segment { number, count, whole } = &self.segment;
         w.str("o").bin(whole).str("i").uint(*number).str("l").uint(*count).str("q");
@@ -193,6 +211,7 @@ impl<'b> Outgoing<'b> {
             if let Some(i) = self.find(want) {
                 self.left = self.left.checked_sub(1).ok_or(Error::NoAnswer)?;
                 self.next = i + 1;
+                self.reached = self.reached.max(self.next);
                 let part = self.part(i).unwrap_or(&[]);
                 return link.plain(Kind::Data, context::RESOURCE_PART, &[part]).map(Some);
             }
@@ -231,8 +250,8 @@ impl<'b> Outgoing<'b> {
         proof.split_at_checked(32).is_some_and(|(h, p)| *h == self.hash && *p == self.proof)
     }
 
-    /// Gives up and tells the receiver.
-    pub fn cancel(self, link: &Link, rng: &mut impl Random) -> Result<PacketBuf, Error> {
+    /// The packet that tells the receiver that nothing more comes.
+    pub fn cancel(&self, link: &Link, rng: &mut impl Random) -> Result<PacketBuf, Error> {
         link.seal(context::RESOURCE_CANCEL, &[&self.hash], rng)
     }
 }
@@ -242,6 +261,15 @@ impl<'b> Outgoing<'b> {
 pub struct Wanted<'r> {
     parts: &'r [u8],
     last: Option<PartHash>,
+}
+
+impl Wanted<'_> {
+    /// Hashes at the end of the request that are still to be answered. `None`
+    /// when nothing is left. Whoever has no room for more packets now keeps
+    /// the request, and takes out the others before the next [`Outgoing::wanted`].
+    pub fn left(&self) -> Option<usize> {
+        (!self.parts.is_empty() || self.last.is_some()).then_some(self.parts.len() / 4)
+    }
 }
 
 /// An offer from the other side.

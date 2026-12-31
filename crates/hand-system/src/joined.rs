@@ -716,7 +716,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// [`exchange`](Self::exchange) does for the terminal. The screens should
     /// hear of the notice.
     pub fn exchange_post<M: RawMutex>(&mut self, line: &post::Line<M>, online: bool) -> Option<Notice> {
-        self.talk.exchange(line, online)
+        let news = self.talk.exchange(line, online);
+        self.mail.exchange(&mut self.talk, line, self.words).or(news)
     }
 
     /// From now on Wi-Fi is [`nets`]'s and not `rest`'s, which only says
@@ -962,7 +963,7 @@ forward!(organiser: Notes {
 forward!(organiser: Finder {
     = fn find(&self, what: &str, hit: &mut dyn FnMut(Hit)) {
         self.organiser.find(what, hit);
-        self.talk.find(what, hit);
+        self.talk.find(what, &|number, f| self.mail.with_text(number, f), hit);
         self.map.find(what, hit);
     }
 });
@@ -1012,6 +1013,8 @@ forward!(talk: Messages {
     &chat(id: u32) -> Option<Chat>;
     &whereabouts(chat: u32) -> Option<World>;
     &limit(chat: u32) -> usize;
+    &has_unsent(chat: u32) -> bool;
+    send_again(chat: u32) -> bool;
     mark_read(chat: u32);
     delete_chat(chat: u32);
     restore_chat() -> bool;
@@ -1032,12 +1035,18 @@ forward!(talk: Messages {
             Net::MeshCore => self.rest.built(Feature::Pref(Pref::Region)),
         })
     }
+    fn letter(&mut self, number: u32) -> Option<&mut dyn TextBuf> {
+        self.mail.letter(number)
+    }
+    fn letter_chat(&self, number: u32) -> Option<u32> {
+        self.talk.letter_chat(self.mail.chat_of(number)?)
+    }
     fn draft(&mut self, chat: u32) -> Option<&mut dyn TextBuf> {
         if self.can_write(chat) { self.talk.draft(chat) } else { None }
     }
     fn send(&mut self, chat: u32) {
         if self.can_write(chat) {
-            self.talk.send(chat);
+            self.mail.send(&mut self.talk, chat);
         }
     }
     fn send_position(&mut self, chat: u32) {

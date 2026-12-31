@@ -6,10 +6,11 @@ use super::parts::{choose, restore_list, save_list};
 use super::phone;
 use crate::screen::{Cx, Gone, Message, Nav, Question, Resume, Screen};
 use crate::services::{Chat, Delivery, Feature, Line, Moment, Net, Pref, SentTime};
-use crate::strings::Strings;
+use crate::strings::{Strings, size};
 use hand_ui::font::{Font, LARGE, SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::{
-    BAR_TOP, Button, CONTENT, Canvas, Edit, Ink, Key, ListEvent, ListState, Menu, Press, Rect, Str, Ui, icons, text,
+    BAR_TOP, Button, CONTENT, Canvas, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Page, Press, Rect, Str, Ui,
+    icons, text,
 };
 
 const NETS: [Net; 3] = [Net::MeshCore, Net::Reticulum, Net::Sms];
@@ -178,6 +179,8 @@ const FIELD_LINES: i32 = 5;
 /// the height of a line of notes below it.
 struct Look {
     font: &'static Font,
+    /// For what leads to the rest of a long message.
+    more: &'static Font,
     lead: i32,
     text: i32,
     note: i32,
@@ -186,15 +189,16 @@ struct Look {
 impl Look {
     fn of(large: bool) -> Self {
         if large {
-            Self { font: &LARGE, lead: 20, text: 184, note: 16 }
+            Self { font: &LARGE, more: &LARGE, lead: 20, text: 184, note: 16 }
         } else {
-            Self { font: &UI, lead: 15, text: 160, note: 13 }
+            Self { font: &UI, more: &UI_BOLD, lead: 15, text: 160, note: 13 }
         }
     }
 
     /// The bubble alone.
     fn bubble(&self, m: &Line) -> i32 {
-        self.lead * (self.font.lines(&m.text, self.text).count().max(1) as i32 - 1) + self.font.cap + 15
+        let rows = self.font.lines(&m.text, self.text).count().max(1) + usize::from(m.whole.is_some());
+        self.lead * (rows as i32 - 1) + self.font.cap + 15
     }
 
     /// With its notes and the space to the next one.
@@ -254,6 +258,10 @@ fn note(cx: &Cx<'_>, today: i32, m: &Line) -> Str<96> {
             Delivery::Failed => n.push_str(s.deliveries[4]),
             Delivery::Sending => n.push_str(s.deliveries[5]),
             Delivery::Perhaps => n.push_str(s.deliveries[6]),
+            Delivery::Going(far) => n.push_str(&text!("{} {far} %", s.deliveries[5]) as &Str<32>),
+            Delivery::Refused => n.push_str(s.deliveries[7]),
+            Delivery::Demanding => n.push_str(s.deliveries[8]),
+            Delivery::Unanswered => n.push_str(s.deliveries[9]),
         }
     }
     if let Some(h) = m.hops {
@@ -268,16 +276,29 @@ fn note(cx: &Cx<'_>, today: i32, m: &Line) -> Str<96> {
     n
 }
 
-fn draw_bubble(c: &mut Canvas<'_>, look: &Look, y: i32, m: &Line, note: &str, sent: Option<&str>) {
+/// What stands below the beginning of a long message: "Read all · 3 kB".
+fn more(s: &Strings, m: &Line) -> Option<Str<48>> {
+    m.whole.map(|(bytes, _)| text!("{} · {}", s.read_all, size(bytes.into())))
+}
+
+fn draw_bubble(c: &mut Canvas<'_>, look: &Look, y: i32, m: &Line, notes: (&str, Option<&str>, Option<&str>)) {
+    let (note, sent, more) = notes;
     let mine = m.delivery.is_some();
     let lines = || look.font.lines(&m.text, look.text);
-    let w = lines().map(|l| look.font.width(l)).max().unwrap_or(0) + 16;
+    let last = more.map_or(0, |t| look.more.width(t));
+    let w = lines().map(|l| look.font.width(l)).max().unwrap_or(0).max(last) + 16;
     let h = look.bubble(m);
     let x = if mine { 232 - w } else { 8 };
     let (ink, paper) = if mine { (Ink::White, Ink::Black) } else { (Ink::Black, Ink::White) };
-    c.card(Rect::new(x, y, w, h), 6, 1, Ink::Black, paper);
+    // What the device says of itself is nobody's word, and has no bubble.
+    if !m.aside {
+        c.card(Rect::new(x, y, w, h), 6, 1, Ink::Black, paper);
+    }
     for (i, l) in lines().enumerate() {
         c.text(x + 8, y + 8 + i as i32 * look.lead, l, look.font, ink);
+    }
+    if let Some(t) = more {
+        c.text(x + 8, y + h - 7 - look.more.cap, t, look.more, ink);
     }
     if mine {
         c.label_right(232, y + h + 4, 224, note, &SMALL, Ink::Black);
@@ -298,6 +319,8 @@ pub struct Conversation {
     up: i32,
     /// They belong to large text.
     large: bool,
+    /// The last long message that is in sight.
+    long: Option<u32>,
 }
 
 impl Conversation {
@@ -314,8 +337,9 @@ impl Conversation {
         up
     }
 
-    /// The messages, from the row `top` down to the row `end`.
-    fn lines(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>, top: i32, end: i32) {
+    /// The messages, from the row `top` down to the row `end`. Gives the number
+    /// of a long one that somebody wants to read.
+    fn lines(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>, top: i32, end: i32) -> Option<u32> {
         let area = Rect::new(0, top, CONTENT.w, end - top);
         let room = end - 1 - top - 8;
         if let Some((_, dy)) = ui.pulled(area, Some((area.h - 40).max(40))) {
@@ -338,17 +362,38 @@ impl Conversation {
             (all, count) = (all + look.height(&m), count + 1);
         }
         self.up = self.up.min((all - room).max(0));
+        let mut y = if all <= room { top + 8 + all } else { end - 1 + self.up };
+        // Their bubbles are where they were drawn last.
+        let tapped = match ui.gesture(area) {
+            Some(Gesture::Tap(p)) => Some(p),
+            _ => None,
+        };
+        let (mut at, mut open) = (y, None);
+        self.long = None;
+        for back in 0..count {
+            let Some(m) = cx.sys.message(self.id, back) else { break };
+            at -= look.height(&m);
+            if let Some((_, number)) = m.whole.filter(|_| at < end) {
+                self.long = self.long.or(Some(number));
+                let there = tapped.is_some_and(|p| (at..at + look.bubble(&m)).contains(&p.y));
+                open = open.or(there.then_some(number));
+            }
+        }
+        if let Some(number) = open {
+            ui.take();
+            return Some(number);
+        }
         if !ui.drawing() {
-            return;
+            return None;
         }
         let today = cx.sys.now().moment().day;
-        let mut y = if all <= room { top + 8 + all } else { end - 1 + self.up };
         ui.clipped(area, |ui| {
             for back in 0..count {
                 let Some(m) = cx.sys.message(self.id, back) else { break };
                 y -= look.height(&m);
                 if y < end {
-                    draw_bubble(&mut ui.c, &look, y, &m, &note(cx, today, &m), sent(cx, today, &m).as_deref());
+                    let (note, sent, more) = (note(cx, today, &m), sent(cx, today, &m), more(cx.s, &m));
+                    draw_bubble(&mut ui.c, &look, y, &m, (&note, sent.as_deref(), more.as_deref()));
                 }
             }
         });
@@ -356,6 +401,7 @@ impl Conversation {
             let why = if cx.sys.can_write(self.id) { cx.s.no_messages_why } else { "" };
             ui.empty(&icons::APP_MESSAGES, cx.s.no_messages, why, None);
         }
+        None
     }
 
     /// The text message that we wrote last, if it may not have gone out. It goes again only by the owner's word.
@@ -375,9 +421,12 @@ impl Conversation {
             cx.toast(cx.s.too_long);
         } else if len > 0 {
             cx.sys.send(self.id);
-            // It stays where a message must carry the time, and nobody knows it.
-            if !cx.sys.knows_time() && cx.sys.draft(self.id).is_some_and(|d| !d.text().is_empty()) {
-                cx.toast(cx.s.needs_clock);
+            // It stays where a message must carry the time, and nobody knows it,
+            // or if it could not be stored, which the shell tells.
+            if cx.sys.draft(self.id).is_some_and(|d| !d.text().trim().is_empty()) {
+                if !cx.sys.knows_time() {
+                    cx.toast(cx.s.needs_clock);
+                }
                 return;
             }
             (self.up, self.edit) = (0, Edit::default());
@@ -425,14 +474,16 @@ impl Screen for Conversation {
         }
         if !cx.sys.can_write(self.id) {
             // Nothing to write in, so that nobody waits for an answer to it.
-            self.lines(ui, cx, from, BAR_TOP - 36);
+            let read = self.lines(ui, cx, from, BAR_TOP - 36);
             ui.c.hline(0, BAR_TOP - 36, CONTENT.w);
             ui.c.label(8, BAR_TOP - 29, 224, s.mesh_listens, &SMALL_BOLD, Ink::Black);
             ui.c.label(8, BAR_TOP - 15, 224, s.mesh_listens_why, &SMALL, Ink::Black);
             _ = ui.bar();
-            return Nav::Stay;
+            return read.map_or(Nav::Stay, |n| Nav::Go(Id::Letter, n));
         }
-        self.lines(ui, cx, from, top - 7);
+        if let Some(n) = self.lines(ui, cx, from, top - 7) {
+            return Nav::Go(Id::Letter, n);
+        }
         ui.c.hline(0, top - 7, CONTENT.w);
         send |= ui.button(Rect::new(203, 255, 31, 26), Button::only(&icons::SEND, cx.s.send).on(true));
         if send {
@@ -445,6 +496,10 @@ impl Screen for Conversation {
         }
         if bar.left(s.quick) {
             choose(cx, 0, s.quick_texts, None);
+        }
+        // Only when it matters: nobody counts letters before.
+        if left > (limit as i32 / 4).min(200) {
+            return Nav::Stay;
         }
         let font = if left < 0 { &SMALL_BOLD } else { &SMALL };
         let sign = if left < 0 { "−" } else { "" };
@@ -462,7 +517,10 @@ impl Screen for Conversation {
         if phone::is_there(cx.sys) {
             m.item(s.call, 'L', 2);
         }
-        if self.unsent(cx).is_some() {
+        if self.long.is_some() {
+            m.item(s.read_all, 'O', 5);
+        }
+        if self.unsent(cx).is_some() || cx.sys.has_unsent(self.id) {
             m.item(s.send_again, 'R', 4);
         }
         if let Some(chat) = cx.sys.chat(self.id) {
@@ -481,6 +539,12 @@ impl Screen for Conversation {
             Message::Command(2) => {
                 let number = cx.sys.number_of(self.id);
                 return if number.is_empty() { Nav::Go(Id::Phone, 0) } else { phone::dial(cx, &number) };
+            }
+            Message::Command(5) => return self.long.map_or(Nav::Stay, |n| Nav::Go(Id::Letter, n)),
+            Message::Command(4) if cx.sys.has_unsent(self.id) => {
+                if !cx.sys.send_again(self.id) {
+                    cx.toast(cx.s.needs_clock);
+                }
             }
             Message::Command(4) => {
                 if let Some(t) = self.unsent(cx)
@@ -520,5 +584,58 @@ impl Screen for Conversation {
 
     fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
         cx.sys.chat(self.id).map_or(Str::new(), |c| c.name)
+    }
+}
+
+/// A long message, to be read like a note. Nothing can be changed in it.
+/// Argument: its number.
+#[derive(Default)]
+pub struct Letter {
+    number: u32,
+    edit: Edit,
+}
+
+static LOOK: Page = Page { font: &UI, title: &UI, lead: 21, ruled: true };
+
+impl Screen for Letter {
+    fn open(&mut self, _: &mut Cx<'_>, arg: u32) {
+        (self.number, self.edit) = (arg, Edit::at(0));
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        // Gone with its conversation.
+        let Some(chat) = cx.sys.letter_chat(self.number).and_then(|c| cx.sys.chat(c)) else { return Nav::Back };
+        ui.title_back(&chat.name);
+        match ui.press().map(|p| p.key) {
+            Some(Key::Backspace) => {
+                ui.take();
+                return Nav::Back;
+            }
+            Some(Key::Char(_) | Key::Enter | Key::Command('X' | 'x' | 'V' | 'v' | 'Z' | 'z')) => ui.take(),
+            _ => {}
+        }
+        let Some(text) = cx.sys.letter(self.number) else { return Nav::Back };
+        ui.autofocus().page(CONTENT, &mut self.edit, text, &LOOK);
+        let mut bar = ui.bar();
+        if bar.left(cx.s.done) { Nav::Back } else { Nav::Stay }
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        match m {
+            Message::Notice(_) if cx.sys.letter_chat(self.number).is_none() => Nav::Back,
+            _ => Nav::Stay,
+        }
+    }
+
+    fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
+        cx.sys.letter_chat(self.number).and_then(|c| cx.sys.chat(c)).map_or(Str::new(), |c| c.name)
+    }
+
+    fn save(&self) -> Resume {
+        Resume([self.edit.caret() as u32, 0, 0, 0, 0, 0])
+    }
+
+    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+        self.edit = Edit::at(r.0[0] as usize);
     }
 }
