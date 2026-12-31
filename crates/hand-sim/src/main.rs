@@ -7,7 +7,7 @@ mod window;
 use hand_apps::scenes::{SCENES, Stage};
 use hand_apps::services::Flag;
 use hand_sim::card::{self, Card};
-use hand_sim::machine::{Disk, Machine, Sim, start, start_with_sync};
+use hand_sim::machine::{Disk, Helpers, Machine, Outside, Real, Sim, audio_model, start, start_unit, start_with_sync};
 use hand_sim::{rune, save_png, script, village};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -54,6 +54,8 @@ Options: --night, --scale N (window 2, pictures 1)
   --app PATH       with --rune: an app of your own, as a folder, a file or a
                    program; may be given several times
   --app-from PATH  the same from someone else
+  --unit           with --store: nothing is invented. The clock, the radios and
+                   the settings are those of a device; no network is around.
   --pc-clock       the PC's time instead of 24 December 2026, 10:41
 
 In the window the mouse is the finger; the right button adds a second one
@@ -87,6 +89,7 @@ struct Options {
     /// With whether it is from someone else.
     apps: Vec<(PathBuf, bool)>,
     pc_clock: bool,
+    unit: bool,
     list: bool,
     help: bool,
 }
@@ -112,6 +115,7 @@ fn parse() -> Result<Options, String> {
         rune: false,
         apps: Vec::new(),
         pc_clock: false,
+        unit: false,
         list: false,
         help: false,
     };
@@ -139,6 +143,7 @@ fn parse() -> Result<Options, String> {
             "--app" => o.apps.push((value()?.into(), false)),
             "--app-from" => o.apps.push((value()?.into(), true)),
             "--pc-clock" => o.pc_clock = true,
+            "--unit" => o.unit = true,
             "--list" => o.list = true,
             "--help" | "-h" => o.help = true,
             _ => return Err(format!("{a}: unknown option, see --help")),
@@ -147,10 +152,17 @@ fn parse() -> Result<Options, String> {
     Ok(o)
 }
 
+fn read(p: &PathBuf) -> Result<Vec<u8>, String> {
+    std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))
+}
+
 fn run() -> Result<(), String> {
     let o = parse()?;
     if !o.roots.is_empty() && !(o.net && o.store.is_some()) {
         return Err("--root needs --net and --store".into());
+    }
+    if o.unit && (o.store.is_none() || o.sync.is_some()) {
+        return Err("--unit needs --store, and goes without --sync".into());
     }
     if o.sync.is_some() && o.store.is_none() {
         return Err("--sync needs --store".into());
@@ -176,50 +188,54 @@ fn run() -> Result<(), String> {
         picture(name, o.out.clone().unwrap_or_else(|| format!("{name}.png").into()))?;
     } else if let Some(path) = &o.store {
         let disk = Disk::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let read = |p: &PathBuf| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
         let mut maps = o.maps.iter().map(read).collect::<Result<Vec<_>, _>>()?;
         if maps.is_empty() {
             maps.push(village::build());
         }
-        let mut all = match o.sync {
-            None => start(disk, maps)?,
-            Some(port) => start_with_sync(disk, maps, port)?,
-        };
-        if let Some(d) = &all.1.dock {
-            eprintln!("hand-sim: handsync finds the device at {}", d.address());
+        match o.sync {
+            None if o.unit => equip(start_unit(disk, maps, audio_model)?, &o)?,
+            None => equip(start(disk, maps)?, &o)?,
+            Some(port) => equip(start_with_sync(disk, maps, port)?, &o)?,
         }
-        if o.card.is_some() || !o.put.is_empty() {
-            let mut c = o.card.as_ref().map_or_else(|| Ok(Card::sample()), |p| Card::open(p))?;
-            for p in &o.put {
-                let (from, to) = p.split_once('=').ok_or("--put needs FILE=PATH")?;
-                let bytes = std::fs::read(from).map_err(|e| format!("{from}: {e}"))?;
-                card::put(&mut c, to, &bytes).map_err(|e| format!("{to}: {e:?}"))?;
-            }
-            all.1.insert(&mut all.0, Some(c)).map_err(|e| format!("the card cannot be used: {e:?}"))?;
-        }
-        if o.sound {
-            all.1.jukebox.listen();
-        }
-        if o.shell {
-            let program = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
-            all.1.allow_shell(&mut all.0, program);
-        }
-        if o.ssh {
-            all.1.allow_ssh().map_err(|e| format!("no network: {e}"))?;
-        }
-        if o.net {
-            let mut roots = Vec::new();
-            for p in &o.roots {
-                let file = read(p)?;
-                roots.extend(hand_sim::net::certificates(&file).map_err(|e| format!("{}: {e}", p.display()))?);
-            }
-            all.1.allow_net(&roots.iter().map(Vec::as_slice).collect::<Vec<_>>())?;
-        }
-        play(Sim::new(all), &o)?;
     } else {
         play(Sim::fake(), &o)?;
     }
     Ok(())
+}
+
+/// Gives the services over a store what else is wanted, and runs them.
+fn equip<R: Outside>(mut all: (Real<R>, Helpers), o: &Options) -> Result<(), String> {
+    if let Some(d) = &all.1.dock {
+        eprintln!("hand-sim: handsync finds the device at {}", d.address());
+    }
+    if o.card.is_some() || !o.put.is_empty() {
+        let mut c = o.card.as_ref().map_or_else(|| Ok(Card::sample()), |p| Card::open(p))?;
+        for p in &o.put {
+            let (from, to) = p.split_once('=').ok_or("--put needs FILE=PATH")?;
+            let bytes = std::fs::read(from).map_err(|e| format!("{from}: {e}"))?;
+            card::put(&mut c, to, &bytes).map_err(|e| format!("{to}: {e:?}"))?;
+        }
+        all.1.insert(&mut all.0, Some(c)).map_err(|e| format!("the card cannot be used: {e:?}"))?;
+    }
+    if o.sound {
+        all.1.jukebox.listen();
+    }
+    if o.shell {
+        let program = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
+        all.1.allow_shell(&mut all.0, program);
+    }
+    if o.ssh {
+        all.1.allow_ssh().map_err(|e| format!("no network: {e}"))?;
+    }
+    if o.net {
+        let mut roots = Vec::new();
+        for p in &o.roots {
+            let file = read(p)?;
+            roots.extend(hand_sim::net::certificates(&file).map_err(|e| format!("{}: {e}", p.display()))?);
+        }
+        all.1.allow_net(&roots.iter().map(Vec::as_slice).collect::<Vec<_>>())?;
+    }
+    play(Sim::new(all), o)
 }
 
 /// A script or a window.

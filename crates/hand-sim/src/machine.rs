@@ -19,8 +19,8 @@ use hand_apps::fake::Fake;
 use hand_apps::fake::rune::Far;
 use hand_apps::scenes::Stage;
 use hand_apps::services::{
-    Books, Console as _, DateTime, Fix, Host, HostState, LatLon, Link, Maps as _, Moment, Pref, Programs as _, Request,
-    Settings as _, System,
+    Books, Console as _, DateTime, Fix, Host, HostState, LatLon, Link, Maps as _, Moment, Pref, Programs as _, Radio,
+    Request, Satellite, System,
 };
 use hand_apps::{Id, Notice, zones};
 use hand_fs::host::{HostError, block_on};
@@ -29,6 +29,7 @@ use hand_music::Loan;
 use hand_pim::store::{Error, Work as StoreWork};
 use hand_pim::zone::{Zone, ZoneRule};
 use hand_recorder::fake::{FakeAdc, Signal};
+use hand_system::bare::{Bare, Rest};
 use hand_system::care;
 use hand_system::dictaphone::{Dictaphone, Ended, Order, ROOM, Takes, Tape};
 use hand_system::folder::{Folder, Rows};
@@ -58,7 +59,11 @@ use std::sync::atomic::AtomicU32;
 
 /// The services of `hand-system`, and invented data for what they do not
 /// cover yet.
-pub type Real = Joined<'static, Flash, Fake>;
+pub type Real<R = Fake> = Joined<'static, Flash, R>;
+
+/// The same with nothing invented: [`Bare`], which the device has too, for the
+/// rest. The time is the owner's to set, and the outside world is quiet.
+pub type Unit = Real<Bare>;
 
 /// The size of the organiser's partition on the device.
 pub const STORE: usize = 5 << 20;
@@ -232,7 +237,7 @@ pub struct Chip {
 impl Helpers {
     /// The device can install updates into this from here on, as after a
     /// start.
-    pub fn use_chip(&mut self, sys: &mut Real, chip: Chip) {
+    pub fn use_chip(&mut self, sys: &mut Real<impl Outside>, chip: Chip) {
         sys.updates = Updates::new(!chip.device.keys.is_empty());
         sys.updates.begin();
         self.chip = Some(chip);
@@ -243,7 +248,7 @@ impl Helpers {
         self.chip.take()
     }
 
-    fn update(&mut self, sys: &mut Real, errand: updates::Errand) -> Option<Notice> {
+    fn update(&mut self, sys: &mut Real<impl Outside>, errand: updates::Errand) -> Option<Notice> {
         let Chip { flash, device, rune_stays } = self.chip.as_mut()?;
         let none = updates::Failed::Card;
         match errand {
@@ -274,7 +279,11 @@ impl Helpers {
     /// # Errors
     /// If there is no file system on it that the device knows. The slot is
     /// empty then.
-    pub fn insert(&mut self, sys: &mut Real, card: Option<Card>) -> Result<(), hand_fs::Error<HostError>> {
+    pub fn insert(
+        &mut self,
+        sys: &mut Real<impl Outside>,
+        card: Option<Card>,
+    ) -> Result<(), hand_fs::Error<HostError>> {
         (self.card, self.ejected, self.unreadable) = (None, None, None);
         self.net.iter_mut().for_each(Fetcher::new_card);
         self.dock.iter_mut().for_each(Dock::new_card);
@@ -329,7 +338,7 @@ impl Helpers {
     }
 
     /// Takes the card out, after what is still to be written.
-    pub fn eject(&mut self, sys: &mut Real) -> Option<Card> {
+    pub fn eject(&mut self, sys: &mut Real<impl Outside>) -> Option<Card> {
         let mut v = self.card.take()?;
         // The place in an open book is written down, and that in a song.
         block_on(self.jukebox.reader.keep(&mut v));
@@ -351,7 +360,7 @@ impl Helpers {
 
     /// The services have let go of the card, as the owner wants: the others do
     /// so too.
-    fn let_go(&mut self, sys: &mut Real) {
+    fn let_go(&mut self, sys: &mut Real<impl Outside>) {
         if sys.care.formats()
             && let Some(card) = self.unreadable.take()
         {
@@ -382,7 +391,7 @@ impl Helpers {
         }
     }
 
-    fn format(&mut self, sys: &mut Real, mut card: Card) {
+    fn format(&mut self, sys: &mut Real<impl Outside>, mut card: Card) {
         let done = block_on(care::format(&mut card, 0x4841_4E44, &mut [[0; 512]; 16]));
         sys.card_is_formatted(done);
         // What became of it is told already.
@@ -402,7 +411,7 @@ impl Helpers {
     }
 
     /// Lets the recorder hear and write. True if there is something new.
-    fn record(&mut self, sys: &mut Real, ms: u64) -> bool {
+    fn record(&mut self, sys: &mut Real<impl Outside>, ms: u64) -> bool {
         let since = ms - self.heard.min(ms);
         self.heard = ms;
         let Some(card) = &mut self.card else {
@@ -450,7 +459,7 @@ impl Helpers {
     }
 
     /// Lets the terminal use `program`, with all that it may do on this PC.
-    pub fn allow_shell(&mut self, sys: &mut Real, program: OsString) {
+    pub fn allow_shell(&mut self, sys: &mut Real<impl Outside>, program: OsString) {
         let detail = program.to_string_lossy().as_ref().into();
         sys.console.set_plain([Host { name: "This PC".into(), detail, state: HostState::Plain }]);
         self.program = Some(program);
@@ -498,7 +507,7 @@ impl Helpers {
 
     /// Brings bytes both ways between the terminal and what it is connected
     /// to. True if there is something new to see.
-    fn carry(&mut self, sys: &mut Real) -> bool {
+    fn carry(&mut self, sys: &mut Real<impl Outside>) -> bool {
         let to = &mut sys.console;
         if let Some(Wish::Open(i)) = to.wish() {
             self.shell = None;
@@ -523,7 +532,7 @@ impl Helpers {
         if self.shell.is_some() { self.carry_shell(&mut sys.console) } else { self.carry_ssh(sys) }
     }
 
-    fn carry_ssh(&mut self, sys: &mut Real) -> bool {
+    fn carry_ssh(&mut self, sys: &mut Real<impl Outside>) -> bool {
         self.ssh.as_mut().is_some_and(|s| s.carry(sys))
     }
 
@@ -552,12 +561,90 @@ impl Helpers {
     }
 }
 
+/// What the outside world is to the services: here it is changed.
+pub trait Outside: Rest {
+    /// The time that the clock starts with, UTC.
+    fn first_time(&self) -> DateTime;
+    /// What the owner has set the clock to, UTC, if it was `told` before.
+    fn new_time(&self, _told: DateTime) -> Option<DateTime> {
+        None
+    }
+    /// The time now, UTC and where the owner is.
+    fn tell_time(&mut self, utc: DateTime, here: DateTime);
+    fn set_started(&mut self, percent: u8);
+    fn pass(&mut self, _tenths: u32) {}
+    /// Whether the receiver is on, and what it hears.
+    fn gps(&self) -> bool;
+    fn sky(&self) -> Vec<Satellite>;
+    /// Whether the radio of the mesh is on.
+    fn mesh(&self) -> bool;
+    /// Takes the last request if it is this one.
+    fn take_request(&mut self, r: Request) -> bool;
+}
+
+impl Outside for Fake {
+    fn first_time(&self) -> DateTime {
+        self.now
+    }
+    fn tell_time(&mut self, _: DateTime, here: DateTime) {
+        self.now = here;
+    }
+    fn set_started(&mut self, percent: u8) {
+        self.started = percent;
+    }
+    fn pass(&mut self, tenths: u32) {
+        Fake::pass(self, tenths);
+    }
+    fn gps(&self) -> bool {
+        self.gps
+    }
+    fn sky(&self) -> Vec<Satellite> {
+        (0..).map_while(|i| self.satellite(i)).collect()
+    }
+    fn mesh(&self) -> bool {
+        self.mesh
+    }
+    fn take_request(&mut self, r: Request) -> bool {
+        self.tools.request.take_if(|a| *a == r).is_some()
+    }
+}
+
+impl Outside for Bare {
+    /// That of the design packet.
+    fn first_time(&self) -> DateTime {
+        Fake::new().now
+    }
+    fn new_time(&self, told: DateTime) -> Option<DateTime> {
+        (self.knows_time && self.now != told).then_some(self.now)
+    }
+    fn tell_time(&mut self, utc: DateTime, _: DateTime) {
+        // A clock that was never set counts from 1970.
+        (self.now, self.knows_time) = (utc, utc.year > 2000);
+    }
+    fn set_started(&mut self, percent: u8) {
+        self.started = percent;
+    }
+    fn gps(&self) -> bool {
+        self.is_on(Radio::Gps)
+    }
+    fn sky(&self) -> Vec<Satellite> {
+        Vec::new()
+    }
+    fn mesh(&self) -> bool {
+        self.is_on(Radio::Mesh)
+    }
+    fn take_request(&mut self, r: Request) -> bool {
+        self.request.take_if(|a| *a == r).is_some()
+    }
+}
+
 /// A system that the simulator can run.
 pub trait Machine: System + Sized {
     /// What runs in other tasks on the device.
     type Helpers;
-    /// The part that is invented, where the outside world is changed.
-    fn fake(&mut self) -> &mut Fake;
+    type Outside: Outside;
+    /// Where the outside world is changed.
+    fn outside(&mut self) -> &mut Self::Outside;
     /// The time in seconds since 1970, the zone, and milliseconds since the
     /// start. Returns what the shell should hear.
     fn set_time(&mut self, _: &mut Self::Helpers, _utc: i64, _zone: Zone, _ms: u64) -> Option<Notice> {
@@ -600,7 +687,8 @@ pub trait Machine: System + Sized {
 
 impl Machine for Fake {
     type Helpers = ();
-    fn fake(&mut self) -> &mut Fake {
+    type Outside = Self;
+    fn outside(&mut self) -> &mut Fake {
         self
     }
     fn scene(name: &str) -> Option<Stage<Self>> {
@@ -631,9 +719,10 @@ impl Machine for Fake {
     }
 }
 
-impl Machine for Real {
+impl<R: Outside> Machine for Real<R> {
     type Helpers = Helpers;
-    fn fake(&mut self) -> &mut Fake {
+    type Outside = R;
+    fn outside(&mut self) -> &mut R {
         &mut self.rest
     }
     fn set_time(&mut self, h: &mut Helpers, utc: i64, zone: Zone, ms: u64) -> Option<Notice> {
@@ -645,15 +734,14 @@ impl Machine for Real {
         // The receiver tells once a second.
         if utc != h.second {
             h.second = utc;
-            let fix = self.rest.gps.then(|| walk(utc));
+            let fix = self.rest.gps().then(|| walk(utc));
             if fix.is_some() || self.map.fix().is_some() {
                 self.map.set_fix(fix, utc as u32);
-                let sky: Vec<_> = (0..).map_while(|i| self.rest.satellite(i)).collect();
-                self.map.set_satellites(&sky);
+                self.map.set_satellites(&self.rest.sky());
                 news = Some(Notice::Changed);
             }
         }
-        self.talk.set_silent(!self.rest.mesh);
+        self.talk.set_silent(!self.rest.mesh());
         if h.introduced.is_none_or(|t| utc - t >= 1800) && self.talk.introduce(false) {
             h.introduced = Some(utc);
         }
@@ -772,7 +860,7 @@ impl Machine for Real {
             h.let_go(self);
             return Work::Changed;
         }
-        if self.rest.tools.request.take_if(|r| *r == Request::UseCard).is_some()
+        if self.rest.take_request(Request::UseCard)
             && let Some(card) = h.ejected.take()
         {
             _ = h.insert(self, Some(card));
@@ -829,7 +917,26 @@ const INSIDE: [(&str, u64); 6] = [
 /// # Errors
 /// A sentence about what is wrong with one of the stores.
 pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> {
-    build(disk, maps, None)
+    build(disk, maps, None, Fake::new())
+}
+
+/// The same with [`Bare`] for what these services lack, as on the device.
+/// `ready` says what works on this one.
+///
+/// # Errors
+/// As those of [`start`].
+pub fn start_unit(disk: Disk, maps: Vec<Vec<u8>>, ready: impl FnOnce(&mut Bare)) -> Result<(Unit, Helpers), String> {
+    let mut rest = Bare::new(&hand_apps::strings::EN, env!("CARGO_PKG_VERSION"));
+    ready(&mut rest);
+    build(disk, maps, None, rest)
+}
+
+/// What the firmware finds on the audio model.
+pub fn audio_model(b: &mut Bare) {
+    (b.lights, b.can_light, b.can_locate, b.audio, b.music) = (true, true, true, true, true);
+    for r in [Radio::Gps, Radio::Mesh, Radio::Wifi] {
+        b.radios[r as usize] = Some(false);
+    }
 }
 
 /// The same with the sync, on this port of the PC or for 0 on any that is
@@ -838,10 +945,15 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
 /// # Errors
 /// A sentence about what is wrong with one of the stores, or with the port.
 pub fn start_with_sync(disk: Disk, maps: Vec<Vec<u8>>, port: u16) -> Result<(Real, Helpers), String> {
-    build(disk, maps, Some(port))
+    build(disk, maps, Some(port), Fake::new())
 }
 
-fn build(disk: Disk, maps: Vec<Vec<u8>>, port: Option<u16>) -> Result<(Real, Helpers), String> {
+fn build<R: Outside>(
+    disk: Disk,
+    maps: Vec<Vec<u8>>,
+    port: Option<u16>,
+    mut rest: R,
+) -> Result<(Real<R>, Helpers), String> {
     let bad = |e: Error| format!("the store cannot be used: {e:?}");
     let memory = keep(Full::new)?;
     let words = &hand_apps::strings::EN;
@@ -859,8 +971,7 @@ fn build(disk: Disk, maps: Vec<Vec<u8>>, port: Option<u16>) -> Result<(Real, Hel
         organiser = shared;
         dock = Some(Dock::new(port, session).map_err(|e| format!("port {port}: {e}"))?);
     }
-    let mut rest = Fake::new();
-    rest.started = 100;
+    rest.set_started(100);
     let memory = keep(hand_system::rune::Memory::new)?;
     let rune = keep(|| hand_system::rune::Desk::new(memory, hand_apps::workshop::shipped()))?
         .as_mut()
@@ -931,6 +1042,8 @@ pub struct Sim<S: Machine> {
     start: i64,
     tenths: u64,
     minute: i64,
+    /// The time that the services were told last.
+    told: Option<DateTime>,
 }
 
 impl Sim<Fake> {
@@ -946,10 +1059,10 @@ impl<S: Machine> Sim<S> {
     /// It is the time of the design packet, in the zone of its settings.
     #[must_use]
     pub fn new((mut sys, mut helpers): (S, S::Helpers)) -> Self {
-        let m = sys.fake().now.moment();
+        let m = sys.outside().first_time().moment();
         let start = i64::from(m.day) * 86_400 + i64::from(m.minute) * 60;
         let _ = sys.set_time(&mut helpers, start, Zone::Floating, 0);
-        Self { stage: Stage::with(sys), helpers, engine: None, start, tenths: 0, minute: start / 60 }
+        Self { stage: Stage::with(sys), helpers, engine: None, start, tenths: 0, minute: start / 60, told: None }
     }
 
     /// Programs run in the real Rune from here on: this engine.
@@ -987,11 +1100,19 @@ impl<S: Machine> Sim<S> {
     pub fn beat(&mut self) {
         let s = &mut self.stage;
         s.sys.look_at(s.shell.screen());
+        if let Some(t) = self.told.and_then(|told| s.sys.outside().new_time(told)) {
+            let m = t.moment();
+            self.start = i64::from(m.day) * 86_400 + i64::from(m.minute) * 60 - (s.now / 1000) as i64;
+        }
         let utc = self.start + (s.now / 1000) as i64;
         let local = zones::zone(s.sys.pref(Pref::Zone)).rule(&ZoneRule::UTC).to_local(utc);
-        let fake = s.sys.fake();
-        fake.now = DateTime::at(Moment { day: local.day, minute: (local.secs / 60) as u16 });
-        fake.pass((s.now / 100 - self.tenths) as u32);
+        let here = DateTime::at(Moment { day: local.day, minute: (local.secs / 60) as u16 });
+        let minutes = utc.div_euclid(60);
+        let there = Moment { day: minutes.div_euclid(1440) as i32, minute: minutes.rem_euclid(1440) as u16 };
+        let out = s.sys.outside();
+        out.tell_time(DateTime::at(there), here);
+        self.told = Some(DateTime::at(there));
+        out.pass((s.now / 100 - self.tenths) as u32);
         self.tenths = s.now / 100;
         let mut news = s.sys.set_time(&mut self.helpers, utc, Zone::Floating, s.now);
         if let Some(e) = &mut self.engine {

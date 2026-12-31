@@ -1,6 +1,6 @@
 //! Real SSH connections for the terminal, for whoever asks for them.
 
-use crate::machine::{Real, random};
+use crate::machine::{Outside, Real, random};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embedded_io_adapters::tokio_1::FromTokio;
 use hand_ssh::{Random, RandomError, Time};
@@ -95,7 +95,7 @@ impl Carrier {
 
     /// Lets the connection work for a millisecond, and brings everything both
     /// ways. True if there is something new to see.
-    pub fn carry(&mut self, sys: &mut Real) -> bool {
+    pub fn carry(&mut self, sys: &mut Real<impl Outside>) -> bool {
         let mut news = sys.exchange(self.line, self.online, true);
         let task = &mut self.task;
         self.runtime.block_on(async { _ = tokio::time::timeout(Duration::from_millis(1), task).await });

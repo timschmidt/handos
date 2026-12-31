@@ -2,7 +2,7 @@
 //! them.
 
 use crate::card::Card;
-use crate::machine::{Real, keep, random};
+use crate::machine::{Outside, Real, keep, random};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embedded_io_adapters::tokio_1::FromTokio;
 use embedded_nal_async::{AddrType, Dns, TcpConnect};
@@ -149,7 +149,7 @@ impl Fetcher {
 
     /// Lets the task work, and does its work on the card. True if there is
     /// something new to see.
-    pub fn carry(&mut self, sys: &mut Real, mut card: Option<&mut Volume<'static, Card>>) -> bool {
+    pub fn carry(&mut self, sys: &mut Real<impl Outside>, mut card: Option<&mut Volume<'static, Card>>) -> bool {
         let mut news = false;
         for _ in 0..TURNS {
             news |= sys.exchange_net(self.line, true);

@@ -1,7 +1,7 @@
 //! The window: the mouse is a finger, the PC's keyboard the device's.
 
 use hand_apps::{Id, Notice};
-use hand_sim::machine::{Machine, Sim};
+use hand_sim::machine::{Machine, Outside as _, Sim};
 use hand_sim::{pixels, save_png};
 use hand_ui::tokens::screen::{HEIGHT, WIDTH};
 use hand_ui::{Key, Point, Switch};
@@ -85,7 +85,7 @@ pub fn run<S: Machine>(sim: &mut Sim<S>, scale: u32) -> Result<(), String> {
         let s = &mut sim.stage;
         if s.shell.screen() == Id::Boot {
             let since = now - first;
-            s.sys.fake().started = (since / 15).min(100) as u8;
+            s.sys.outside().set_started((since / 15).min(100) as u8);
             s.shell.notify(&mut s.sys, if since > 1500 { Notice::Started } else { Notice::Changed }, now);
         }
         for k in win.get_keys_released() {
