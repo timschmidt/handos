@@ -380,7 +380,8 @@ impl Screen for Hosts {
             go = matches!(event, Some(ListEvent::Open(_)));
         }
         let mut bar = ui.bar();
-        go |= bar.left(s.connect);
+        let connect = Button::new(s.connect);
+        go |= bar.left(if count == 0 { connect.disabled(s.no_hosts) } else { connect });
         if bar.left(s.new) {
             return self.command(cx, 0);
         }

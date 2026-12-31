@@ -178,15 +178,14 @@ pub fn fw_images(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
             failed.push(format!("{name}: no image"));
             continue;
         }
-        let (line, fits) = sizes::line(name, fs::metadata(&image)?.len(), most);
+        let size = fs::metadata(&image)?.len();
+        let (line, fits) = sizes::line(name, size, most);
         fs::remove_file(&image)?;
         log.say(&line);
         // A lab build goes to nobody; it is enough to know.
         if !fits && name != "lab" {
             failed.push(format!("{name} does not fit"));
-        } else if let Some(why) =
-            sizes::too_large(fs::metadata(&image)?.len(), most).filter(|_| name == "plain" || name == "release")
-        {
+        } else if let Some(why) = sizes::too_large(size, most).filter(|_| name == "plain" || name == "release") {
             failed.push(format!("{name} {why}"));
         }
         sizes.push(line);
