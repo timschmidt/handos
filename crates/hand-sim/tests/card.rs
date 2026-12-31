@@ -642,3 +642,45 @@ fn a_long_job_holds_up_nobody() {
     soon(&mut s, "small ones", &|p| (0..5).all(|i| p.thumb_row(i, 35) != [0; 3]));
     soon(&mut s, "a large one", &|p| p.picture_shown(4) == Some(true));
 }
+
+/// Somebody else writes files, and every list is read again: the row that was
+/// chosen has another number then.
+#[test]
+fn the_chosen_row_is_kept_by_its_name() {
+    let mut card = Card::empty();
+    let gpx = br#"<gpx><trk><trkseg><trkpt lat="47" lon="8"/></trkseg></trk></gpx>"#;
+    for i in 1..=40 {
+        put(&mut card, &format!("/n{i:02}.txt"), b"x").unwrap();
+        put(&mut card, &format!("/Pictures/n{i:02}.bmp"), &bitmap(8, 8, |_, _| 0)).unwrap();
+        put(&mut card, &format!("/Recordings/n{i:02}.wav"), b"").unwrap();
+        put(&mut card, &format!("/Tracks/n{i:02}.gpx"), gpx).unwrap();
+    }
+    let mut s = boot(card);
+    for (open, folder, end, new) in [
+        ("open files; wait 900", "", "txt", "a"),
+        ("open pictures; wait 900", "/Pictures", "bmp", "z"),
+        ("open recorder; wait 900", "/Recordings", "wav", "z"),
+        ("open mapplaces 1; wait 900", "/Tracks", "gpx", "z"),
+    ] {
+        play(&mut s, open);
+        // Folders come first, and the latest of the others.
+        let down = if folder.is_empty() { 14 } else { 11 };
+        for _ in 0..down {
+            s.stage.keys(&[if folder == "/Pictures" { Key::Right } else { Key::Down }]);
+        }
+        s.wait(100);
+        for k in 0..5 {
+            assert!(s.helpers.lay(&format!("{folder}/{new}{k}.{end}"), b""));
+        }
+        s.stage.sys.files_changed();
+        s.stage.sys.look_in_folder();
+        s.wait(900);
+        let before = s.helpers.names(&format!("{folder}/"));
+        s.stage.keys(&[Key::Command('T')]);
+        s.wait(500);
+        let after = s.helpers.names(&format!("{folder}/"));
+        let gone: Vec<_> = before.iter().filter(|n| !after.contains(n)).cloned().collect();
+        let own = if folder.is_empty() { "n12" } else { "n29" };
+        assert_eq!(gone, [format!("{own}.{end}")], "{open}");
+    }
+}

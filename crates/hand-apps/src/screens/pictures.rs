@@ -1,8 +1,9 @@
 //! `73b-pictures` and `73-pictures`.
 
 use super::Id;
+use super::parts::Chosen;
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
-use crate::services::{DateTime, Listing, PICTURE, THUMB};
+use crate::services::{DateTime, Listing, Moment, PICTURE, THUMB};
 use hand_ui::font::{SMALL, UI};
 use hand_ui::{Button, CONTENT, Dir, Gesture, Ink, Key, Menu, Rect, Str, Ui, draw_scrollbar, icons, text};
 
@@ -16,6 +17,12 @@ pub struct Pictures {
     sel: usize,
     /// The first row shown.
     top: usize,
+    chosen: Chosen<(Str<48>, Moment)>,
+}
+
+/// By which a picture is known again.
+fn name(cx: &Cx<'_>, i: usize) -> Option<(Str<48>, Moment)> {
+    cx.sys.picture(i).map(|p| (p.name, p.at))
 }
 
 /// Into the trash with the `i`th.
@@ -37,6 +44,10 @@ impl Screen for Pictures {
         let count = cx.sys.pictures();
         let rows = count.div_ceil(ACROSS);
         let last = count.saturating_sub(1);
+        if let Some(i) = self.chosen.find(self.sel, count, |i| name(cx, i)) {
+            self.top = (self.top + i / ACROSS).saturating_sub(self.sel / ACROSS);
+            self.sel = i;
+        }
         let mut open = ui.key(Key::Enter);
         for (k, to) in [
             (Key::Left, self.sel.saturating_sub(1)),
@@ -86,6 +97,7 @@ impl Screen for Pictures {
             let name = cx.sys.picture(i).unwrap_or_default().name;
             ui.c.text_centre(x + 37, y + 77, SMALL.fit(&name, 74).0, &SMALL, Ink::Black);
         }
+        self.chosen.note(name(cx, self.sel));
         if rows > ROWS {
             draw_scrollbar(&mut ui.c, CONTENT, self.top as i32, ROWS as i32, rows as i32);
         }
@@ -133,6 +145,7 @@ pub const ASKED: u32 = u32::MAX;
 #[derive(Default)]
 pub struct Picture {
     i: usize,
+    chosen: Chosen<(Str<48>, Moment)>,
 }
 
 impl Screen for Picture {
@@ -151,7 +164,7 @@ impl Screen for Picture {
             self.i = i;
         }
         let count = cx.sys.pictures();
-        self.i = self.i.min(count.saturating_sub(1));
+        self.i = self.chosen.find(self.i, count, |i| name(cx, i)).unwrap_or(self.i).min(count.saturating_sub(1));
         let p = cx.sys.picture(self.i).unwrap_or_default();
         ui.title_back(&p.name);
         let shown = cx.sys.picture_shown(self.i);
@@ -198,6 +211,7 @@ impl Screen for Picture {
             _ = bar.right(Button::new(s.send).icon(&icons::SHARE));
         }
         self.i = self.i.saturating_add_signed(by).min(count.saturating_sub(1));
+        self.chosen.note(name(cx, self.i));
         Nav::Stay
     }
 

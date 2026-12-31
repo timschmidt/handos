@@ -125,6 +125,49 @@ pub fn restore_list(r: &Resume) -> ListState {
     ListState::restore((r.0[0], r.0[1]))
 }
 
+/// What the chosen row of a list is called: lists are read anew behind the
+/// owner's back, and then it may have another number.
+pub struct Chosen<K> {
+    now: Option<K>,
+    /// The one before it, which has gone by itself or was deleted. If it comes
+    /// back before the owner chooses another one, it is the chosen one again.
+    gone: Option<K>,
+}
+
+impl<K> Default for Chosen<K> {
+    fn default() -> Self {
+        Self { now: None, gone: None }
+    }
+}
+
+impl<K: PartialEq> Chosen<K> {
+    /// Where it is now, first of all at `sel`. `None` if it is gone.
+    pub fn find(&mut self, sel: usize, count: usize, name: impl Fn(usize) -> Option<K>) -> Option<usize> {
+        let find = |own: &K| core::iter::once(sel).chain(0..count).find(|i| name(*i).as_ref() == Some(own));
+        if let Some(i) = self.gone.as_ref().and_then(find) {
+            self.now = self.gone.take();
+            return Some(i);
+        }
+        let i = self.now.as_ref().and_then(find);
+        if i.is_none() {
+            // The row in its place, until the owner goes on from there.
+            let next = name(sel.min(count.saturating_sub(1)));
+            self.gone = core::mem::replace(&mut self.now, next).or(self.gone.take());
+        }
+        i
+    }
+
+    /// The owner sees this row as the chosen one, if there is any.
+    pub fn note(&mut self, name: Option<K>) {
+        if name.is_some() && name != self.now {
+            if self.now.is_some() {
+                self.gone = None;
+            }
+            self.now = name;
+        }
+    }
+}
+
 /// What the level of the light is of; `None` if nothing shines.
 pub fn light_name(cx: &Cx<'_>) -> Option<&'static str> {
     if cx.sys.has(Part::ScreenLight) {
@@ -143,7 +186,7 @@ pub fn set_level(cx: &mut Cx<'_>, l: Level, v: i32) {
 
 #[cfg(test)]
 mod tests {
-    use super::find_after;
+    use super::{Chosen, find_after};
 
     #[test]
     fn words_are_found_round_the_end() {
@@ -154,5 +197,25 @@ mod tests {
         }
         assert_eq!(find_after(t, "äPFEL", 25).map(|r| &t[r]), Some("Äpfel"));
         assert_eq!((find_after(t, "ropes", 0), find_after("", "a", 5)), (None, None));
+    }
+
+    #[test]
+    fn the_chosen_one_is_known_by_its_name() {
+        let mut c = Chosen::default();
+        // What a screen does: it looks for the row, and then the owner may go
+        // so many rows on.
+        let mut view = |list: &str, sel: usize, on: usize| {
+            let name = |i| list.chars().nth(i);
+            let now = (c.find(sel, list.len(), name).unwrap_or(sel) + on).min(list.len().saturating_sub(1));
+            c.note(name(now));
+            now
+        };
+        assert_eq!((view("abc", 0, 1), view("xxabc", 1, 0), view("bac", 3, 0)), (1, 3, 0));
+        // While the list is read for the first time after a card, there is none.
+        assert_eq!((view("", 0, 0), view("ab", 0, 0)), (0, 1));
+        // Deleted, others come, and it is brought back.
+        assert_eq!((view("acd", 1, 0), view("xacd", 1, 0), view("xabcd", 2, 0)), (1, 2, 2));
+        // The owner has gone on since: then that row is the chosen one.
+        assert_eq!((view("acd", 1, 1), view("abcd", 2, 0)), (2, 3));
     }
 }

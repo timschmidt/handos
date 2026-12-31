@@ -209,6 +209,17 @@ impl ListState {
         self.slide = None;
     }
 
+    /// The selected row is number `sel` now, since others have come or gone.
+    /// It stays where it is on the screen. `h` is the height of a row.
+    pub fn follow(&mut self, sel: usize, h: i32) {
+        let by = (sel as i32 - self.sel as i32) * h;
+        self.sel = sel;
+        self.top += by;
+        if let Some((from, _)) = &mut self.slide {
+            *from += by;
+        }
+    }
+
     /// Two numbers that restore this place: see [`ListState::restore`].
     #[must_use]
     pub fn save(&self) -> (u32, u32) {
@@ -266,6 +277,10 @@ impl Ui<'_> {
         let page = (area.h / row_h).max(1);
         let most = (n - page).max(0) * row_h;
         st.sel = st.sel.min(count.saturating_sub(1));
+        if count > 0 {
+            // Rows may have gone since.
+            st.top = st.top.clamp(0, most);
+        }
         let sel = st.sel as i32;
 
         let row_at = |i: i32, top: i32| Rect::new(area.x, area.y + i * row_h - top, area.w, row_h);

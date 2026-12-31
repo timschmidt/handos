@@ -36,6 +36,7 @@ use hand_system::games::{self, Saves};
 use hand_system::joined::Kept;
 use hand_system::keeper::{self, Keeper, Safe};
 use hand_system::kept;
+use hand_system::listing::{SLOTS, Slot};
 use hand_system::map::{Easel, Files, Job, Map, OnCard, Painter, Pictures, ReadFailed, Shelf, Source};
 use hand_system::organiser::{Full, Organiser};
 use hand_system::put::Held;
@@ -764,6 +765,7 @@ fn build(disk: Disk, maps: Vec<Vec<u8>>, port: Option<u16>) -> Result<(Real, Hel
         organiser, map, console, talk, mail, keeper, kept, games, folder, reader, gallery, dictaphone, music, rune,
         rest, words,
     );
+    all.next_list.set_slots(keep(|| [Slot::NEW; SLOTS])?);
     all.load();
     helpers.insert(&mut all, Some(Card::sample())).map_err(|e| format!("no card: {e:?}"))?;
     Ok((all, helpers))

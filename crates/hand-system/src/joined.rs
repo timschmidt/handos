@@ -11,6 +11,7 @@ use crate::gallery::Gallery;
 use crate::games::Saves;
 use crate::keeper::{Keeper, strength};
 use crate::kept::{self, HostStore};
+use crate::listing::NextList;
 use crate::map::Map;
 use crate::nets::{self, Nets};
 use crate::organiser::Organiser;
@@ -56,6 +57,9 @@ pub struct Joined<'m, F: NorFlash, R> {
     pub reader: Reader<'m>,
     pub gallery: Gallery<'m>,
     pub dictaphone: Dictaphone<'m>,
+    /// What those four read lists with. Nothing is listed before it has
+    /// memory: [`NextList::set_slots`].
+    pub next_list: NextList<'m>,
     pub music: Music<'m>,
     pub rune: &'static mut Desk,
     pub rest: R,
@@ -100,7 +104,7 @@ impl<F: NorFlash> Kept<F> {
 
 /// Who works on the card, in the order of their turns.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum User {
+pub(crate) enum User {
     /// Lists folders, and does what the owner asked for in one.
     Folder,
     Reader,
@@ -165,6 +169,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             reader,
             gallery,
             dictaphone,
+            next_list: NextList::new(),
             music,
             rune,
             rest,
@@ -211,6 +216,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// The player hears of it from whoever has the card, by
     /// `hand_music::Reader::set_card`.
     pub fn set_card(&mut self, there: bool) {
+        self.next_list.clear();
         self.folder.set_card(there);
         self.reader.set_card(there);
         self.gallery.set_card(there);
@@ -259,17 +265,18 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
 
     /// One short piece of work of one of them.
     async fn card_turn<D: BlockDevice>(&mut self, user: User, card: &mut Volume<'_, D>) -> Work {
-        let done = match user {
+        let next = &mut self.next_list;
+        let mut done = match user {
             User::Folder => {
                 let now = self.rest.knows_time().then(|| self.rest.now().moment());
-                self.folder.step(card, now).await
+                self.folder.step(card, next, now).await
             }
             User::Reader => self.reader.step(card).await,
-            User::Gallery => self.gallery.step(card).await,
-            User::Recordings => self.dictaphone.step(card).await,
+            User::Gallery => self.gallery.step(card, next).await,
+            User::Recordings => self.dictaphone.step(card, next).await,
             User::Walks => {
                 let Map { walks, recorder, .. } = &mut self.map;
-                walks.step(card, recorder, self.ms).await.unwrap_or_else(|full| {
+                walks.step(card, next, recorder, self.ms).await.unwrap_or_else(|full| {
                     self.card_failed = Some(full);
                     Work::Changed
                 })
@@ -277,6 +284,17 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             User::Copy => self.folder.copy_step(card).await,
             User::Count => self.folder.count_step(card).await,
         };
+        let reads = match user {
+            User::Folder => self.folder.is_reading(),
+            User::Gallery => self.gallery.is_reading(),
+            User::Recordings => self.dictaphone.is_reading(),
+            User::Walks => self.map.walks.is_reading(),
+            _ => false,
+        };
+        if !reads && self.next_list.leave(user) && done == Work::Idle {
+            // Somebody who was asked before may have waited for it.
+            done = Work::More;
+        }
         if self.folder.take_changed() {
             self.lists_changed();
         }
@@ -306,10 +324,11 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             Id::Books | Id::Page | Id::Contents => Some(User::Reader),
             Id::Pictures | Id::Picture => Some(User::Gallery),
             Id::Recorder => Some(User::Recordings),
-            Id::Maps | Id::Track | Id::TrackShow => Some(User::Walks),
+            Id::Maps | Id::MapPlaces | Id::Track | Id::TrackShow => Some(User::Walks),
             Id::Files | Id::Trash => Some(User::Folder),
             _ => None,
         };
+        self.next_list.front = self.turns.front;
     }
 
     /// Once after something could not be written to the card: true if it is

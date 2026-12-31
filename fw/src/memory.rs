@@ -29,6 +29,7 @@ use esp_rtos::thread;
 use hand_net::pick;
 use hand_system::{
     gallery::Darkroom,
+    listing::{NextList, SLOTS, Slot},
     map::{Easel, Map, Pictures},
     part::Part,
 };
@@ -40,14 +41,16 @@ const END: usize = rune::RAM + rune::RAM_BYTES;
 pub const START: usize = END - SIZE;
 
 /// What comparing a code needs. The rest of the time its back holds the map's
-/// pictures, and its front is for whoever has [`Lent`] it.
+/// pictures and the list that is being read, and its front is for whoever has
+/// [`Lent`] it.
 const LARGE_ROOM: usize = Cost::UNLOCK.kib as usize * 1024;
 struct Back {
     pictures: Pictures,
     easel: Easel,
 }
 const BACK: usize = rune::RAM - size_of::<Back>().next_multiple_of(64);
-const FRONT_ROOM: usize = BACK - ROOM;
+const LISTS: usize = BACK - size_of::<[Slot; SLOTS]>().next_multiple_of(64);
+const FRONT_ROOM: usize = LISTS - ROOM;
 const _: () = assert!(size_of::<pick::Memory>() <= FRONT_ROOM && align_of::<Back>() <= 64);
 const _: () = assert!(size_of::<Darkroom>() <= FRONT_ROOM && align_of::<Darkroom>() <= 64);
 const ROOM: usize = rune::RAM - LARGE_ROOM;
@@ -211,7 +214,7 @@ static LOST: AtomicUsize = AtomicUsize::new(0);
 /// broken ones, while the services are built. The huge stack does not reach there.
 pub fn erased_room(len: usize) -> &'static [AtomicU8] {
     let at = ROOM + LOST.fetch_add(len.next_multiple_of(16), Ordering::Relaxed);
-    assert!(at + len <= HUGE.min(BACK), "no room for stores in memory");
+    assert!(at + len <= HUGE.min(LISTS), "no room for stores in memory");
     // SAFETY: nobody gets the front of the room any more, see `is_room_lost`,
     // and this piece of it is given out once. Written before it is lent.
     unsafe {
@@ -228,20 +231,26 @@ pub fn is_room_lost() -> bool {
 /// Who has something of the large room.
 struct Taken {
     front: AtomicBool,
+    lists: AtomicBool,
     easel: AtomicBool,
     pictures: AtomicBool,
 }
-static TAKEN: Taken =
-    Taken { front: AtomicBool::new(false), easel: AtomicBool::new(false), pictures: AtomicBool::new(false) };
+static TAKEN: Taken = Taken {
+    front: AtomicBool::new(false),
+    lists: AtomicBool::new(false),
+    easel: AtomicBool::new(false),
+    pictures: AtomicBool::new(false),
+};
 
 /// All of the large room, two megabytes, for comparing a code: PSRAM has no
 /// room for them beside everything else.
-pub struct Whole(#[expect(dead_code, reason = "gives it back when it is dropped")] [Part; 3]);
+pub struct Whole(#[expect(dead_code, reason = "gives it back when it is dropped")] [Part; 4]);
 
 impl Whole {
     /// `None` while anybody has something of it.
     fn take() -> Option<Self> {
-        Some(Self([Part::take(&TAKEN.front)?, Part::take(&TAKEN.easel)?, Part::take(&TAKEN.pictures)?]))
+        let Taken { front, lists, easel, pictures } = &TAKEN;
+        Some(Self([Part::take(front)?, Part::take(lists)?, Part::take(easel)?, Part::take(pictures)?]))
     }
 
     pub fn blocks(&mut self) -> &mut [Block] {
@@ -250,20 +259,51 @@ impl Whole {
     }
 }
 
-/// The map gives up its pictures for it, and gets them back with
-/// [`set_pictures`]. `None` while somebody else has the rest; then it keeps
-/// them.
-pub fn lend_all(map: &mut Map<'static>) -> Option<Whole> {
+/// The map gives up its pictures for it, and whoever reads a folder begins
+/// anew. They get their memory back with [`give_back`]. `None` while somebody
+/// else has the rest; then they keep it.
+pub fn lend_all(map: &mut Map<'static>, next: &mut NextList<'static>) -> Option<Whole> {
     let (front, easel) = (lend()?.0, Part::take(&TAKEN.easel)?);
-    // There is no other reference to them from here on.
+    // There is no other reference to either from here on.
+    // Those for experiments lie elsewhere and stay.
+    if cfg!(not(feature = "lab")) && next.take_slots().is_some() {
+        TAKEN.lists.store(false, Ordering::Release);
+    }
     if map.take_pictures().is_some() {
         TAKEN.pictures.store(false, Ordering::Release);
     }
-    Some(Whole([front, easel, Part::take(&TAKEN.pictures)?]))
+    Some(Whole([front, Part::take(&TAKEN.lists)?, easel, Part::take(&TAKEN.pictures)?]))
 }
 
-/// Gives the map memory for its pictures, unless somebody has it.
-pub fn set_pictures(map: &mut Map<'static>) {
+/// Memory for the pictures of the map and for the list that is being read,
+/// unless somebody has it.
+pub fn give_back(map: &mut Map<'static>, next: &mut NextList<'static>) {
+    set_pictures(map);
+    if let Some(slots) = slots() {
+        // One by one, as no stack has room for all.
+        slots.iter_mut().for_each(|s| _ = s.write(Slot::NEW));
+        // SAFETY: each has just been written.
+        next.set_slots(unsafe { slots.assume_init_mut() });
+    }
+}
+
+#[cfg(not(feature = "lab"))]
+fn slots() -> Option<&'static mut [MaybeUninit<Slot>]> {
+    core::mem::forget(Part::take(&TAKEN.lists)?);
+    // SAFETY: in the back of the room, aligned, and nobody else has it.
+    Some(unsafe { &mut *(LISTS as *mut [MaybeUninit<Slot>; SLOTS]) })
+}
+
+/// Experiments want the room for themselves.
+#[cfg(feature = "lab")]
+fn slots() -> Option<&'static mut [MaybeUninit<Slot>]> {
+    static GIVEN: AtomicBool = AtomicBool::new(false);
+    let first = !GIVEN.swap(true, Ordering::Relaxed);
+    // SAFETY: nothing is said about any of the slots.
+    first.then(|| unsafe { psram::<[MaybeUninit<Slot>; SLOTS]>().assume_init_mut() }.as_mut_slice())
+}
+
+fn set_pictures(map: &mut Map<'static>) {
     // Experiments want the room for themselves.
     if cfg!(feature = "lab") {
         return;

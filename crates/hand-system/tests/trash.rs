@@ -8,6 +8,7 @@ use hand_apps::services::{CardFault, Files, FolderState, Waste};
 use hand_fs::host::{FaultyDisk, SparseDisk, block_on};
 use hand_fs::{CacheSlot, MountOptions, OpenMode, Volume};
 use hand_system::folder::{Folder, Rows};
+use hand_system::listing::NextList;
 
 fn thrown(f: &Folder<'_>) -> Vec<(Waste, String)> {
     (0..f.trash().things()).map(|i| f.trash().get(i).unwrap()).map(|t| (t.what, t.title.as_str().into())).collect()
@@ -464,7 +465,7 @@ fn a_step_on_the_card_is_small() {
     let (mut rows, mut cache) = (Box::new(Rows::new()), [CacheSlot::EMPTY; 8]);
     let mut f = Folder::new(&mut rows, &[]);
     let mut v = block_on(Volume::mount(card(KINDS[0]), &mut cache, MountOptions::default())).unwrap();
-    let step = size_of_val(&f.step(&mut v, None));
+    let step = size_of_val(&f.step(&mut v, &mut NextList::new(), None));
     // Most of it is `rename` in `hand-fs`.
     assert!(step <= 3500, "{step}");
 }

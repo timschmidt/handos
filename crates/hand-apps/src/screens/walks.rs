@@ -4,9 +4,10 @@
 use super::Id;
 use super::maps::{Window, draw_numbers, position};
 use super::mesh::{compass, distance};
+use super::parts::Chosen;
 use super::rename::{self, What};
 use crate::screen::{Cx, Gone, Message, Nav, Resume, Screen};
-use crate::services::{DateTime, Fix, Listing, Pin, Saving, World};
+use crate::services::{DateTime, Fix, Listing, Moment, Pin, Saving, World};
 use crate::strings::size;
 use hand_map::geo::{bearing, distance_mm};
 use hand_ui::font::{SMALL_BOLD, UI};
@@ -17,6 +18,13 @@ use hand_ui::{Button, CONTENT, Ink, ListEvent, ListState, Menu, Rect, Row, Str, 
 pub struct MapPlaces {
     tab: usize,
     lists: [ListState; 2],
+    /// Of the tracks.
+    chosen: Chosen<(Str<48>, Moment)>,
+}
+
+/// By which a track is known again.
+fn name(cx: &Cx<'_>, i: usize) -> Option<(Str<48>, Moment)> {
+    cx.sys.track_file(i).map(|t| (t.name, t.at))
 }
 
 const ROW: i32 = 36;
@@ -101,6 +109,11 @@ impl Screen for MapPlaces {
             self.nothing(ui, cx);
         } else {
             let (fix, tab) = (cx.sys.fix(), self.tab);
+            if tab == 1
+                && let Some(i) = self.chosen.find(self.lists[1].sel(), count, |i| name(cx, i))
+            {
+                self.lists[1].follow(i, ROW);
+            }
             event = ui.autofocus().list(area, ROW, count, &mut self.lists[tab], |c, r, i, on| {
                 if tab == 0 {
                     let Some(p) = cx.sys.my_place(i) else { return };
@@ -112,6 +125,7 @@ impl Screen for MapPlaces {
                     hand_ui::draw_row(c, r, &Row::new(&t.name).second(&sub).chevron(), on);
                 }
             });
+            self.chosen.note(name(cx, self.lists[1].sel()));
         }
         if ui.tabs(CONTENT.y, &s.place_tabs, &mut self.tab, area) {
             return Nav::Stay;
@@ -176,6 +190,7 @@ impl Screen for MapPlaces {
 #[derive(Default)]
 pub struct TrackShow {
     at: usize,
+    chosen: Chosen<(Str<48>, Moment)>,
     w: Window,
     /// The window has the whole track in it.
     fitted: bool,
@@ -184,8 +199,11 @@ pub struct TrackShow {
 const MAP: Rect = Rect::new(0, CONTENT.y, CONTENT.w, 146);
 
 impl TrackShow {
-    fn delete(&self, cx: &mut Cx<'_>) -> Nav {
-        let id = cx.sys.trash_track(self.at);
+    fn delete(&mut self, cx: &mut Cx<'_>) -> Nav {
+        // The list may be another one by now.
+        let count = (0..).take_while(|i| cx.sys.track_file(*i).is_some()).count();
+        let at = self.chosen.find(self.at, count, |i| name(cx, i));
+        let id = at.and_then(|i| cx.sys.trash_track(i));
         cx.toast_file(cx.s.track_deleted, id);
         if id.is_some() { Nav::Back } else { Nav::Stay }
     }
@@ -194,6 +212,7 @@ impl TrackShow {
 impl Screen for TrackShow {
     fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
         self.at = arg as usize;
+        self.chosen.note(name(cx, self.at));
         cx.sys.open_track(self.at);
     }
 

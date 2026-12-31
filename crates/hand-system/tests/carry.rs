@@ -9,6 +9,7 @@ use hand_fs::OpenMode;
 use hand_fs::host::{FaultyDisk, SparseDisk};
 use hand_system::Work;
 use hand_system::folder::Folder;
+use hand_system::listing::NextList;
 
 async fn go(f: &mut Folder<'_>, v: &mut Vol<'_>, path: &[&str]) {
     while f.leave_folder() {
@@ -178,11 +179,13 @@ fn others_go_first_while_something_is_copied() {
                 assert!(!f.pick_up(0, true) && !f.put_down(), "one at a time");
                 // It is deleted for good only when its copy is done.
                 f.leave_folder();
-                while f.step(v, at(TODAY)).await != Work::Idle {}
+                let (mut slots, mut next) = (slots(), NextList::new());
+                next.set_slots(&mut slots);
+                while f.step(v, &mut next, at(TODAY)).await != Work::Idle {}
                 f.trash_file(index_of(f, "big")).unwrap();
-                while f.step(v, at(TODAY)).await != Work::Idle {}
+                while f.step(v, &mut next, at(TODAY)).await != Work::Idle {}
                 f.trash_mut().empty();
-                while f.step(v, at(TODAY)).await != Work::Idle {}
+                while f.step(v, &mut next, at(TODAY)).await != Work::Idle {}
                 if stop {
                     f.let_go();
                     assert_eq!(f.carried(), None);
@@ -399,8 +402,10 @@ fn a_card_proves_itself() {
         // A card that fails says so.
         let bad = with(&first, Some(40), at(TODAY), async |f, v| {
             f.prove();
+            let (mut slots, mut next) = (slots(), NextList::new());
+            next.set_slots(&mut slots);
             for _ in 0..200 {
-                f.step(v, at(TODAY)).await;
+                f.step(v, &mut next, at(TODAY)).await;
             }
             f.proof()
         });

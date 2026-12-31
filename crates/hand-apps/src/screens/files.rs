@@ -1,7 +1,7 @@
 //! `62-files`: one folder at a time.
 
 use super::launcher::LookUp;
-use super::parts::{choose, restore_list, save_list};
+use super::parts::{Chosen, choose, restore_list, save_list};
 use super::pictures::ASKED;
 use super::rename::What;
 use super::{Id, launcher};
@@ -17,6 +17,7 @@ pub struct Files {
     /// The folder that the list belongs to.
     seen: u32,
     look_up: LookUp,
+    chosen: Chosen<Str<64>>,
 }
 
 impl Files {
@@ -111,6 +112,7 @@ mod command {
     pub const FOLDER: u16 = 8;
 }
 
+const ROW: i32 = 30;
 /// Of the line that says what is carried.
 const STRIP: i32 = 23;
 
@@ -150,9 +152,12 @@ impl Screen for Files {
         ui.title(s.files);
         let (folder, row) = cx.sys.folder_opened();
         if folder != self.seen {
-            (self.seen, self.list) = (folder, ListState::at(row));
+            (self.seen, self.list, self.chosen) = (folder, ListState::at(row), Chosen::default());
         }
         let count = cx.sys.files();
+        if let Some(i) = self.chosen.find(self.list.sel(), count, |i| cx.sys.file(i).map(|f| f.name)) {
+            self.list.follow(i, ROW);
+        }
         let head = Rect::new(0, CONTENT.y, CONTENT.w, 23);
         let mut items: Str<40> = s.count(count, s.items).as_str().into();
         if cx.sys.more_files() {
@@ -174,7 +179,7 @@ impl Screen for Files {
             0
         };
         let area = Rect::new(0, CONTENT.y + 24, CONTENT.w, CONTENT.h - 24 - strip);
-        let event = ui.autofocus().list(area, 30, count, &mut self.list, |c, r, i, on| {
+        let event = ui.autofocus().list(area, ROW, count, &mut self.list, |c, r, i, on| {
             let Some(f) = cx.sys.file(i) else { return };
             let bytes = size(f.bytes);
             let row = Row::new(&f.name).icon(if f.folder { &icons::FOLDER } else { &icons::FILE });
@@ -186,6 +191,7 @@ impl Screen for Files {
                 self.list.select(i);
             }
         }
+        self.chosen.note(cx.sys.file(self.list.sel()).map(|f| f.name));
         if count == 0 {
             let (icon, head, lines) = match cx.sys.folder_state() {
                 FolderState::Ready => (&icons::APP_FILES, s.empty_folder, ""),

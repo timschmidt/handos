@@ -8,6 +8,8 @@
 //! Small pictures are kept on the card.
 
 use crate::Work;
+use crate::joined::User;
+use crate::listing::{NextList, Slot};
 use crate::put::{Cards, Failed};
 use core::cell::Cell;
 use hand_apps::services::{DateTime, Listing, PICTURE, Picture, Pictures, THUMB};
@@ -60,11 +62,10 @@ struct Row {
     folder: u8,
 }
 
-struct List {
-    rows: [Row; ROWS],
+/// Folders that have pictures, or may have.
+struct Places {
+    all: [Path; FOLDERS],
     len: usize,
-    folders: [Path; FOLDERS],
-    folders_len: usize,
 }
 
 struct Small {
@@ -72,9 +73,11 @@ struct Small {
     bits: SmallBits,
 }
 
-/// The large part, for PSRAM: 152 KB.
+/// The large part, for PSRAM: 87 KB.
 pub struct Roll {
-    lists: [List; 2],
+    rows: [Row; ROWS],
+    /// Those of the rows, and those that are being read.
+    places: [Places; 2],
     small: [Small; SMALL],
     large: LargeBits,
 }
@@ -82,14 +85,9 @@ pub struct Roll {
 impl Roll {
     #[must_use]
     pub fn new() -> Self {
-        let list = || List {
-            rows: [Row { shown: Picture::default(), shot: NONE, folder: 0 }; ROWS],
-            len: 0,
-            folders: [Path::new(); FOLDERS],
-            folders_len: 0,
-        };
         Self {
-            lists: [list(), list()],
+            rows: [Row { shown: Picture::default(), shot: NONE, folder: 0 }; ROWS],
+            places: [const { Places { all: [Path::new(); FOLDERS], len: 0 } }; 2],
             small: [const { Small { of: NONE, bits: [[0; 3]; SIDE] } }; SMALL],
             large: [[0; W.div_ceil(32)]; H],
         }
@@ -112,6 +110,8 @@ pub struct Job {
 /// See the [module's](self) description.
 pub struct Gallery<'m> {
     roll: &'m mut Roll,
+    len: usize,
+    /// Which of the two sets of folders is that of the rows.
     side: usize,
     has_card: bool,
     listed: bool,
@@ -119,6 +119,8 @@ pub struct Gallery<'m> {
     scan: bool,
     /// Which folder is being read, and where in it.
     walk: Option<(usize, Option<DirCursor>)>,
+    /// Pictures that were seen so far.
+    seen: usize,
     /// Only this folder, if one is given; and the file in it that somebody
     /// asked for.
     only: Option<Path>,
@@ -135,11 +137,13 @@ impl<'m> Gallery<'m> {
     pub fn new(roll: &'m mut Roll) -> Self {
         Self {
             roll,
+            len: 0,
             side: 0,
             has_card: false,
             listed: false,
             scan: false,
             walk: None,
+            seen: 0,
             only: None,
             asked: None,
             entry: DirEntry::new(),
@@ -153,7 +157,7 @@ impl<'m> Gallery<'m> {
     pub fn set_card(&mut self, there: bool) {
         (self.has_card, self.listed, self.scan, self.walk) = (there, false, false, None);
         (self.only, self.asked, self.large) = (None, None, (NONE, false));
-        self.roll.lists[self.side].len = 0;
+        (self.len, self.seen) = (0, 0);
         for s in &mut self.roll.small {
             s.of = NONE;
         }
@@ -179,48 +183,55 @@ impl<'m> Gallery<'m> {
 
     fn begin(&mut self) {
         (self.listed, self.scan, self.walk) = (false, true, None);
-        self.roll.lists[self.side].len = 0;
+        (self.len, self.seen) = (0, 0);
     }
 
     fn row(&self, i: usize) -> Option<&Row> {
-        let l = &self.roll.lists[self.side];
-        l.rows[..l.len].get(i)
+        self.roll.rows[..self.len].get(i)
     }
 
     /// Takes a picture out of the list. Its folder, its index there and its
     /// name, by which the file can be deleted.
     pub fn take_out(&mut self, i: usize) -> Option<(&str, u32, &str)> {
         let Row { shown, shot, folder } = *self.row(i)?;
-        let l = &mut self.roll.lists[self.side];
-        l.rows.copy_within(i + 1..l.len, i);
-        l.len -= 1;
+        self.roll.rows.copy_within(i + 1..self.len, i);
+        self.len -= 1;
         // The place is free now, and outside of what is shown.
-        let kept = &mut l.rows[l.len];
+        let kept = &mut self.roll.rows[self.len];
         kept.shown = shown;
-        Some((&l.folders[usize::from(folder)], shot.at.index & !(1 << 31), &kept.shown.name))
+        Some((&self.roll.places[self.side].all[usize::from(folder)], shot.at.index & !(1 << 31), &kept.shown.name))
+    }
+
+    /// Folders are being read, or shall be.
+    pub(crate) fn is_reading(&self) -> bool {
+        self.scan || self.walk.is_some()
     }
 
     /// One short piece of reading folders.
-    pub async fn step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Work {
+    pub async fn step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, next: &mut NextList<'_>) -> Work {
         if !self.has_card {
             return Work::Idle;
         }
-        let list = &mut self.roll.lists[1 - self.side];
-        if core::mem::take(&mut self.scan) {
-            list.len = 0;
+        let Roll { rows, places, .. } = &mut *self.roll;
+        let places = &mut places[1 - self.side];
+        if self.scan || (self.walk.is_some() && !next.is_of(User::Gallery)) {
+            if !next.begin(User::Gallery) {
+                return Work::Idle;
+            }
+            (self.scan, self.seen) = (false, 0);
             let roots = self.only.as_ref().map_or(&ROOTS[..], |_| &[]);
-            for (to, r) in list.folders.iter_mut().zip(roots) {
+            for (to, r) in places.all.iter_mut().zip(roots) {
                 *to = (*r).into();
             }
-            list.folders_len = roots.len();
+            places.len = roots.len();
             if let Some(p) = self.only {
-                (list.folders[0], list.folders_len) = (p, 1);
+                (places.all[0], places.len) = (p, 1);
             }
             self.walk = Some((0, None));
         }
         let Some((i, at)) = &mut self.walk else { return Work::Idle };
-        if *i < list.folders_len {
-            let path = list.folders[*i];
+        if *i < places.len {
+            let path = places.all[*i];
             let path = if path.is_empty() { "/" } else { path.as_str() };
             // A folder that is not there or cannot be read has no pictures.
             let more = match at {
@@ -230,19 +241,21 @@ impl<'m> Gallery<'m> {
                 }
                 Some(at) => {
                     let deep = self.only.is_none().then_some(*i);
-                    read_some(card, at, list, *i, deep, &mut self.entry).await.unwrap_or(false)
+                    read_some(card, at, next, places, *i, deep, &mut self.entry).await.unwrap_or(false)
                 }
             };
             if !more {
                 (*i, *at) = (*i + 1, None);
             }
+            self.seen = next.all().len();
             return Work::More;
         }
-        let rows = &mut list.rows[..list.len];
-        rows.sort_unstable_by(|a, b| {
-            b.shot.changed.cmp(&a.shot.changed).then_with(|| b.shown.name.as_str().cmp(&a.shown.name))
-        });
-        self.walk = None;
+        let list = next.all();
+        list.sort_unstable_by(|a, b| b.more[0].cmp(&a.more[0]).then_with(|| b.name.as_str().cmp(&a.name)));
+        for (to, s) in rows.iter_mut().zip(&*list) {
+            *to = row_of(s);
+        }
+        (self.walk, self.len) = (None, list.len());
         self.side = 1 - self.side;
         self.listed = true;
         Work::Changed
@@ -269,9 +282,9 @@ impl<'m> Gallery<'m> {
             return;
         }
         let i = self.want_small.take().unwrap_or(0);
-        let l = &self.roll.lists[self.side];
+        let rows = &self.roll.rows[..self.len];
         // In place of the one that is farthest from here.
-        let far = |s: &Small| match l.rows[..l.len].iter().position(|r| r.shot == s.of) {
+        let far = |s: &Small| match rows.iter().position(|r| r.shot == s.of) {
             Some(j) if s.of != job.shot => j.abs_diff(i),
             _ => usize::MAX,
         };
@@ -311,7 +324,8 @@ fn pack<const N: usize>(grey: &[u8], width: usize, out: &mut [[u32; N]]) {
 async fn read_some<D: BlockDevice>(
     card: &mut Volume<'_, D>,
     at: &mut DirCursor,
-    list: &mut List,
+    next: &mut NextList<'_>,
+    places: &mut Places,
     i: usize,
     deep: Option<usize>,
     e: &mut DirEntry,
@@ -324,14 +338,14 @@ async fn read_some<D: BlockDevice>(
             continue;
         }
         if e.is_dir() {
-            let mut path = list.folders[i];
+            let mut path = places.all[i];
             let whole = path.len() + 1 + e.name().len();
             path.push_str("/");
             path.push_str(e.name());
-            let room = list.folders_len < FOLDERS && path.len() == whole;
+            let room = places.len < FOLDERS && path.len() == whole;
             if deep.is_some() && room && path.matches('/').count() <= DEPTH {
-                list.folders[list.folders_len] = path;
-                list.folders_len += 1;
+                places.all[places.len] = path;
+                places.len += 1;
             }
             continue;
         }
@@ -339,24 +353,20 @@ async fn read_some<D: BlockDevice>(
         if !KINDS.iter().any(|k| kind.eq_ignore_ascii_case(k)) {
             continue;
         }
-        let new = row_of(e, i as u8);
-        if let Some(to) = list.rows.get_mut(list.len) {
-            *to = new;
-            list.len += 1;
-        } else if let Some(oldest) = list.rows.iter_mut().min_by_key(|r| r.shot.changed)
-            && oldest.shot.changed < new.shot.changed
-        {
-            *oldest = new;
-        }
+        let Shot { at, bytes, changed } = shot_of(e);
+        let new =
+            Slot { name: e.name().into(), size: bytes, index: at.index, more: [changed, at.dir], folder: i as u8 };
+        next.push_newer(new, ROWS, |s| s.more[0]);
     }
     Ok(true)
 }
 
-fn row_of(e: &DirEntry, folder: u8) -> Row {
-    let t = e.modified();
+fn row_of(s: &Slot) -> Row {
+    let [changed, dir] = s.more;
+    let t = hand_fs::DateTime::from_fat((changed >> 16) as u16, changed as u16, 0);
     let time = DateTime { year: t.year, month: t.month, day: t.day, hour: t.hour, minute: t.minute, weekday: 0 };
-    let shown = Picture { name: e.name().into(), at: time.moment() };
-    Row { shown, shot: shot_of(e), folder }
+    let shown = Picture { name: s.name.as_str().into(), at: time.moment() };
+    Row { shown, shot: Shot { at: Locator { dir, index: s.index }, bytes: s.size, changed }, folder: s.folder }
 }
 
 fn shot_of(e: &DirEntry) -> Shot {
@@ -375,7 +385,7 @@ impl Pictures for Gallery<'_> {
         match () {
             () if !self.has_card => Listing::NoCard,
             () if self.listed => Listing::Ready,
-            () => Listing::Looking(self.roll.lists[1 - self.side].len as u16),
+            () => Listing::Looking(self.seen as u16),
         }
     }
     /// The files are those of [`Folder`](crate::folder::Folder);
@@ -383,11 +393,10 @@ impl Pictures for Gallery<'_> {
     fn picture_of_file(&mut self, _: usize) {}
     fn asked_picture(&self) -> Option<usize> {
         let index = self.asked.filter(|_| self.listed)?;
-        let l = &self.roll.lists[self.side];
-        l.rows[..l.len].iter().position(|r| r.shot.at.index & !(1 << 31) == index)
+        self.roll.rows[..self.len].iter().position(|r| r.shot.at.index & !(1 << 31) == index)
     }
     fn pictures(&self) -> usize {
-        self.roll.lists[self.side].len
+        self.len
     }
     fn picture(&self, i: usize) -> Option<Picture> {
         self.row(i).map(|r| r.shown)

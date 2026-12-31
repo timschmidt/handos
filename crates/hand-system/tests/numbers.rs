@@ -10,6 +10,7 @@ use hand_system::dictaphone::{Dictaphone, Takes, Tape, params};
 use hand_system::folder::{Folder, Rows};
 use hand_system::gallery::{Darkroom, Gallery, Roll};
 use hand_system::keeper::{Keeper, Safe};
+use hand_system::listing::{SLOTS, Slot};
 use hand_system::map::{Easel, Map, Pictures, Shelf};
 use hand_system::organiser::Full;
 use hand_system::reader::{Desk, Reader};
@@ -44,7 +45,7 @@ fn memory_is_as_stated() {
     let all = [
         ("organiser", size_of::<Full>(), 1400),
         ("map pictures", size_of::<Pictures>(), 200),
-        ("tracks and places", size_of::<Shelf>(), 81),
+        ("tracks and places", size_of::<Shelf>(), 66),
         ("map easel", size_of::<Easel>(), 64),
         ("terminal", size_of::<Paper>(), 150),
         ("messages", size_of::<Letters>(), 144),
@@ -53,11 +54,12 @@ fn memory_is_as_stated() {
         ("SSH", size_of::<Buffers>(), 30),
         ("Line", size_of::<Line<NoopRawMutex>>(), 14),
         ("Keeper", size_of::<Keeper<'_, Flash>>(), 3),
-        ("files", size_of::<Rows>(), 171),
+        ("files", size_of::<Rows>(), 96),
+        ("the next list", size_of::<[Slot; SLOTS]>(), 80),
         ("books", size_of::<Desk>(), 57),
-        ("pictures", size_of::<Roll>(), 150),
+        ("pictures", size_of::<Roll>(), 95),
         ("Darkroom", size_of::<Darkroom>(), 390),
-        ("recordings", size_of::<Takes>(), 76),
+        ("recordings", size_of::<Takes>(), 38),
         ("Tape", size_of::<Tape<'_>>(), 3),
         ("Gallery", size_of::<Gallery<'_>>(), 2),
         ("Dictaphone", size_of::<Dictaphone<'_>>(), 2),

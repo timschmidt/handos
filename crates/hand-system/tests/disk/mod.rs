@@ -6,6 +6,7 @@ use hand_fs::host::{FaultyDisk, SparseDisk, blank, block_on};
 use hand_fs::{CacheSlot, DirEntry, FsKind, MountOptions, OpenMode, Volume};
 use hand_system::Work;
 use hand_system::folder::{Folder, Rows};
+use hand_system::listing::{NextList, SLOTS, Slot};
 use std::collections::BTreeMap;
 
 pub type Vol<'c> = Volume<'c, FaultyDisk<SparseDisk>>;
@@ -35,9 +36,16 @@ pub fn on<R>(
     })
 }
 
+/// Memory for reading lists.
+pub fn slots() -> Vec<Slot> {
+    vec![Slot::NEW; SLOTS]
+}
+
 pub async fn settle(f: &mut Folder<'_>, v: &mut Vol<'_>, now: Option<Moment>) {
+    let (mut slots, mut next) = (slots(), NextList::new());
+    next.set_slots(&mut slots);
     for _ in 0..20_000 {
-        let idle = f.step(v, now).await == Work::Idle && f.copy_step(v).await == Work::Idle;
+        let idle = f.step(v, &mut next, now).await == Work::Idle && f.copy_step(v).await == Work::Idle;
         if idle && f.count_step(v).await == Work::Idle {
             return;
         }

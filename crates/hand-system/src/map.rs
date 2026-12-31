@@ -418,7 +418,7 @@ fn named_from(kind: MapKind) -> Option<u8> {
 }
 
 /// Ready pictures, the points of the track, and the lists of tracks and
-/// places, 273 KB. For PSRAM.
+/// places, 65 KB. For PSRAM.
 pub struct Shelf {
     points: [World; POINTS],
     sheets: Sheets,

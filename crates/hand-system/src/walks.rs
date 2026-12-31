@@ -7,7 +7,10 @@
 //! file that can be read.
 
 use crate::Work;
+use crate::dictaphone::{at_of, stem_of};
 use crate::folder::{Path, find};
+use crate::joined::User;
+use crate::listing::{NextList, Slot};
 use crate::trip::Recorder;
 use crate::waste::place_for;
 use core::fmt;
@@ -52,9 +55,9 @@ const NO_ROW: Row = Row {
 };
 const NO_PIN: Pin = Pin { at: World { x: 0, y: 0 }, name: Str::new() };
 
-/// For PSRAM, 41 KB.
+/// For PSRAM, 33 KB.
 pub struct Sheets {
-    tracks: [[Row; TRACKS]; 2],
+    tracks: [Row; TRACKS],
     places: [Pin; PLACES],
     view: [World; VIEW],
     buf: [u8; PIECE],
@@ -65,7 +68,7 @@ impl Sheets {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            tracks: [[NO_ROW; TRACKS]; 2],
+            tracks: [NO_ROW; TRACKS],
             places: [NO_PIN; PLACES],
             view: [World { x: 0, y: 0 }; VIEW],
             buf: [0; PIECE],
@@ -145,7 +148,6 @@ pub struct Walks<'m> {
     pub(crate) begun: Option<Moment>,
 
     // The list.
-    side: usize,
     len: usize,
     listed: bool,
     scan: bool,
@@ -177,7 +179,6 @@ impl<'m> Walks<'m> {
             written: None,
             failed: false,
             begun: None,
-            side: 0,
             len: 0,
             listed: false,
             scan: false,
@@ -235,7 +236,7 @@ impl<'m> Walks<'m> {
     }
 
     fn row(&self, i: usize) -> Option<&Row> {
-        self.sheets.tracks[self.side].get(..self.len)?.get(i)
+        self.sheets.tracks.get(..self.len)?.get(i)
     }
 
     pub(crate) fn track(&self, i: usize) -> Option<TrackFile> {
@@ -250,7 +251,7 @@ impl<'m> Walks<'m> {
     /// Takes track `i` out of the list.
     pub(crate) fn drop_track(&mut self, i: usize) {
         if i < self.len {
-            self.sheets.tracks[self.side][..self.len].copy_within(i + 1.., i);
+            self.sheets.tracks[..self.len].copy_within(i + 1.., i);
             self.len -= 1;
         }
     }
@@ -346,6 +347,7 @@ impl<'m> Walks<'m> {
     pub(crate) async fn step<D: BlockDevice>(
         &mut self,
         card: &mut Volume<'_, D>,
+        next: &mut NextList<'_>,
         track: &mut Recorder<'_>,
         ms: u64,
     ) -> Result<Work, bool> {
@@ -394,7 +396,7 @@ impl<'m> Walks<'m> {
         if self.reading.is_some() {
             return Ok(self.read_on(card).await);
         }
-        Ok(self.list(card).await)
+        Ok(self.list(card, next).await)
     }
 
     /// True if a track is complete.
@@ -577,8 +579,17 @@ impl<'m> Walks<'m> {
         Work::Changed
     }
 
-    async fn list<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Work {
-        if core::mem::take(&mut self.scan) {
+    /// The folder of tracks is being read, or shall be.
+    pub(crate) fn is_reading(&self) -> bool {
+        self.scan || self.walk.is_some()
+    }
+
+    async fn list<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, next: &mut NextList<'_>) -> Work {
+        if self.scan || (self.walk.is_some() && !next.is_of(User::Walks)) {
+            if !next.begin(User::Walks) {
+                return Work::Idle;
+            }
+            self.scan = false;
             self.walk = card.open_dir(FOLDER).await.ok().map(|at| (at, 0));
             if self.walk.is_none() {
                 // No such folder: nothing was recorded yet.
@@ -589,34 +600,32 @@ impl<'m> Walks<'m> {
         }
         let Some((at, len)) = &mut self.walk else { return Work::Idle };
         let Sheets { tracks, entry: e, .. } = &mut *self.sheets;
-        let list = &mut tracks[1 - self.side];
         // Of a damaged folder, what could be read.
         if let Ok(true) = card.read_dir(at, e).await {
             let stem = e.name().rsplit_once('.').filter(|n| n.1.eq_ignore_ascii_case("gpx")).map(|n| n.0);
             let own = self.path.as_ref().is_some_and(|p| p.0.ends_with(e.name()));
-            if let Some(stem) = stem.filter(|s| !e.is_dir() && !own && !s.starts_with('.') && !s.is_empty()) {
+            if stem.is_some_and(|s| !e.is_dir() && !own && !s.starts_with('.') && !s.is_empty()) {
                 let t = e.modified();
                 let t =
                     DateTime { year: t.year, month: t.month, day: t.day, hour: t.hour, minute: t.minute, weekday: 0 };
-                let shown = TrackFile { name: stem.into(), at: t.moment(), bytes: e.size() };
-                let row = Row { shown, file: e.name().into(), index: e.index() };
-                if let Some(to) = list.get_mut(*len) {
-                    *to = row;
-                    *len += 1;
-                } else if let Some(oldest) = list.iter_mut().min_by_key(|r| r.shown.at)
-                    && oldest.shown.at < row.shown.at
-                {
-                    *oldest = row;
-                }
+                let more = [t.moment().day as u32, t.moment().minute.into()];
+                next.push_newer(
+                    Slot { name: e.name().into(), size: e.size(), index: e.index(), more, folder: 0 },
+                    TRACKS,
+                    at_of,
+                );
+                *len = next.all().len();
             }
             return Work::More;
         }
-        let len = *len;
+        let list = next.all();
         // Of the same minute, the later name first.
-        list[..len].sort_unstable_by(|a, b| {
-            b.shown.at.cmp(&a.shown.at).then_with(|| b.shown.name.as_str().cmp(&a.shown.name))
-        });
-        (self.walk, self.len, self.side, self.listed) = (None, len, 1 - self.side, true);
+        list.sort_unstable_by(|a, b| at_of(b).cmp(&at_of(a)).then_with(|| b.name.as_str().cmp(&a.name)));
+        for (to, s) in tracks.iter_mut().zip(&*list) {
+            let shown = TrackFile { name: stem_of(&s.name).into(), at: at_of(s), bytes: s.size };
+            *to = Row { shown, file: s.name, index: s.index };
+        }
+        (self.walk, self.len, self.listed) = (None, list.len(), true);
         Work::Changed
     }
 }

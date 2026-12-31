@@ -9,6 +9,8 @@
 //! since FLAC has no place for them.
 
 use crate::Work;
+use crate::joined::User;
+use crate::listing::{NextList, Slot};
 use core::fmt::Write as _;
 use hand_apps::services::{DateTime, LEVELS, Moment, Recorder, Recording, Take};
 use hand_audio::Format as Sound;
@@ -74,13 +76,13 @@ struct Row {
     index: u32,
 }
 
-/// The list that is shown and the next one, for PSRAM: 77 KB.
-pub struct Takes([[Row; ROWS]; 2]);
+/// The list that is shown, for PSRAM: 34 KB.
+pub struct Takes([Row; ROWS]);
 
 impl Takes {
     #[must_use]
     pub fn new() -> Self {
-        Self([[Row { shown: Take::default(), file: Str::new(), index: 0 }; ROWS]; 2])
+        Self([Row { shown: Take::default(), file: Str::new(), index: 0 }; ROWS])
     }
 }
 
@@ -93,12 +95,11 @@ impl Default for Takes {
 /// See the [module's](self) description.
 pub struct Dictaphone<'m> {
     rows: &'m mut Takes,
-    side: usize,
     len: usize,
     has_card: bool,
     listed: bool,
     scan: bool,
-    walk: Option<(DirCursor, usize)>,
+    walk: Option<DirCursor>,
     entry: DirEntry,
     /// What a recording without a name of its own is called.
     word: &'static str,
@@ -112,7 +113,6 @@ impl<'m> Dictaphone<'m> {
     pub fn new(rows: &'m mut Takes, word: &'static str) -> Self {
         Self {
             rows,
-            side: 0,
             len: 0,
             has_card: false,
             listed: false,
@@ -167,7 +167,7 @@ impl<'m> Dictaphone<'m> {
     /// Takes a recording out of the list. Its folder, its index there and its
     /// file's name, by which it can be deleted.
     pub fn take_out(&mut self, i: usize) -> Option<(&'static str, u32, Str<48>)> {
-        let rows = self.rows.0[self.side].get_mut(..self.len)?;
+        let rows = self.rows.0.get_mut(..self.len)?;
         let Row { file, index, .. } = *rows.get(i)?;
         rows.copy_within(i + 1.., i);
         self.len -= 1;
@@ -177,16 +177,25 @@ impl<'m> Dictaphone<'m> {
     /// The folder of recording `i`, its index there and its file's name.
     #[must_use]
     pub fn place(&self, i: usize) -> Option<(&'static str, u32, Str<48>)> {
-        self.rows.0[self.side].get(..self.len)?.get(i).map(|r| (FOLDER, r.index, r.file))
+        self.rows.0.get(..self.len)?.get(i).map(|r| (FOLDER, r.index, r.file))
+    }
+
+    /// The folder is being read, or shall be.
+    pub(crate) fn is_reading(&self) -> bool {
+        self.scan || self.walk.is_some()
     }
 
     /// One short piece of reading the folder: one recording.
-    pub async fn step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Work {
+    pub async fn step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, next: &mut NextList<'_>) -> Work {
         if !self.has_card {
             return Work::Idle;
         }
-        if core::mem::take(&mut self.scan) {
-            self.walk = card.open_dir(FOLDER).await.ok().map(|at| (at, 0));
+        if self.scan || (self.walk.is_some() && !next.is_of(User::Recordings)) {
+            if !next.begin(User::Recordings) {
+                return Work::Idle;
+            }
+            self.scan = false;
+            self.walk = card.open_dir(FOLDER).await.ok();
             if self.walk.is_none() {
                 // No such folder: nothing was recorded yet.
                 (self.len, self.listed) = (0, true);
@@ -194,34 +203,43 @@ impl<'m> Dictaphone<'m> {
             }
             return Work::More;
         }
-        let Some((at, len)) = &mut self.walk else { return Work::Idle };
-        let list = &mut self.rows.0[1 - self.side];
-        match read_one(card, at, &mut self.entry, self.word).await {
+        let Some(at) = &mut self.walk else { return Work::Idle };
+        match read_one(card, at, &mut self.entry).await {
             Ok(Some(None)) => return Work::More,
-            Ok(Some(Some(row))) => {
-                if let Some(to) = list.get_mut(*len) {
-                    *to = row;
-                    *len += 1;
-                } else if let Some(oldest) = list.iter_mut().min_by_key(|r| r.shown.at)
-                    && oldest.shown.at < row.shown.at
-                {
-                    *oldest = row;
-                }
+            Ok(Some(Some(s))) => {
+                next.push_newer(s, ROWS, at_of);
                 return Work::More;
             }
             // Of a damaged folder, what could be read.
             Ok(None) | Err(_) => {}
         }
-        let len = *len;
+        let list = next.all();
         // Of the same minute, the later name first.
-        let key = |r: &Row| (r.shown.at, r.file);
-        list[..len].sort_unstable_by(|a, b| {
-            let (a, b) = (key(a), key(b));
-            b.0.cmp(&a.0).then_with(|| b.1.as_str().cmp(&a.1))
-        });
-        (self.walk, self.len, self.side, self.listed) = (None, len, 1 - self.side, true);
+        list.sort_unstable_by(|a, b| at_of(b).cmp(&at_of(a)).then_with(|| b.name.as_str().cmp(&a.name)));
+        for (to, s) in self.rows.0.iter_mut().zip(&*list) {
+            *to = row_of(s, self.word);
+        }
+        (self.walk, self.len, self.listed) = (None, list.len(), true);
         Work::Changed
     }
+}
+
+/// When it was made.
+pub(crate) fn at_of(s: &Slot) -> Moment {
+    Moment { day: s.more[0] as i32, minute: s.more[1] as u16 }
+}
+
+fn row_of(s: &Slot, word: &str) -> Row {
+    let marks = (s.more[1] >> 16) as u16;
+    let shown =
+        Take { name: title(stem_of(&s.name), word), seconds: s.size as u32, marks, at: at_of(s), ..Take::default() };
+    Row { shown, file: s.name.as_str().into(), index: s.index }
+}
+
+/// A file's name without its ending. One that is as long as the list has room
+/// for may have lost it already; what is shown is shorter than either.
+pub(crate) fn stem_of(name: &Str<64>) -> &str {
+    if name.len() > 60 { name } else { name.rsplit_once('.').map_or(name, |n| n.0) }
 }
 
 /// The next entry of the folder: `None` at its end, `Some(None)` if it is no
@@ -230,8 +248,7 @@ async fn read_one<D: BlockDevice>(
     card: &mut Volume<'_, D>,
     at: &mut DirCursor,
     e: &mut DirEntry,
-    word: &str,
-) -> Result<Option<Option<Row>>, Error<D::Error>> {
+) -> Result<Option<Option<Slot>>, Error<D::Error>> {
     if !card.read_dir(at, e).await? {
         return Ok(None);
     }
@@ -246,20 +263,21 @@ async fn read_one<D: BlockDevice>(
     let mut f = card.open_entry(e)?;
     let n = card.read_exact_or_eof(&mut f, &mut head).await?;
     let length = duration_ms(format, &head[..n], 0, e.size()).unwrap_or(0);
-    let (t, file) = (e.modified(), Str::from(e.name()));
-    let at = DateTime { year: t.year, month: t.month, day: t.day, hour: t.hour, minute: t.minute, weekday: 0 }.moment();
-    let mut shown = Take { name: title(stem, word), seconds: length.div_ceil(1000), at, ..Take::default() };
+    let (t, name, index) = (e.modified(), Str::from(e.name()), e.index());
+    let mut at =
+        DateTime { year: t.year, month: t.month, day: t.day, hour: t.hour, minute: t.minute, weekday: 0 }.moment();
     // Our own files say in their name when they were begun.
     if let Some(begun) = begun(stem) {
-        shown.at = begun;
+        at = begun;
     }
-    let index = e.index();
+    let mut marks = 0;
     let path = marks_file(stem);
     if let Ok(mut f) = card.open(&path, OpenMode::Read).await {
         let n = card.read_exact_or_eof(&mut f, &mut head).await?;
-        shown.marks = head[..n].iter().filter(|b| **b == b'\n').count() as u16;
+        marks = head[..n].iter().filter(|b| **b == b'\n').count() as u32;
     }
-    Ok(Some(Some(Row { shown, file, index })))
+    let more = [at.day as u32, marks << 16 | u32::from(at.minute)];
+    Ok(Some(Some(Slot { name, size: length.div_ceil(1000).into(), index, more, folder: 0 })))
 }
 
 fn marks_file(stem: &str) -> Str<128> {
@@ -322,7 +340,7 @@ impl Recorder for Dictaphone<'_> {
         self.len
     }
     fn take(&self, i: usize) -> Option<Take> {
-        self.rows.0[self.side][..self.len].get(i).map(|r| r.shown)
+        self.rows.0[..self.len].get(i).map(|r| r.shown)
     }
     /// The player's work, by [`Dictaphone::place`].
     fn play_take(&mut self, _: usize) -> bool {

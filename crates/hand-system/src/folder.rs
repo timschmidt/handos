@@ -8,6 +8,8 @@
 
 use crate::Work;
 use crate::carry::{Carrier, trouble};
+use crate::joined::User;
+use crate::listing::{NextList, Slot};
 use crate::proof::Proof;
 use crate::waste::{Bin, Order};
 use core::cell::Cell;
@@ -33,15 +35,15 @@ struct Row {
     index: u32,
 }
 
-/// Two lists: the one that is shown, and the next one; the trash; and what is
-/// carried from folder to folder. For PSRAM, 171 KB.
-pub struct Rows([[Row; ROWS]; 2], Bin, Carrier);
+/// The list that is shown; the trash; and what is carried from folder to
+/// folder. For PSRAM, 89 KB.
+pub struct Rows([Row; ROWS], Bin, Carrier);
 
 impl Rows {
     #[must_use]
     pub const fn new() -> Self {
         let shown = FileRow { name: Str::new(), folder: false, bytes: 0 };
-        Self([[Row { shown, index: 0 }; ROWS]; 2], Bin::new(), Carrier::new())
+        Self([Row { shown, index: 0 }; ROWS], Bin::new(), Carrier::new())
     }
 }
 
@@ -62,15 +64,14 @@ enum Wish {
 /// The next list on its way.
 struct Reading {
     at: DirCursor,
-    len: usize,
+    /// Some of it is in the [`NextList`].
+    begun: bool,
     more: bool,
 }
 
 /// See the [module's](self) description.
 pub struct Folder<'m> {
     rows: &'m mut Rows,
-    /// Which of the two lists is shown.
-    side: usize,
     len: usize,
     more: bool,
     state: FolderState,
@@ -104,7 +105,6 @@ impl<'m> Folder<'m> {
     pub fn new(rows: &'m mut Rows, inside: &'static [(&'static str, u64)]) -> Self {
         Self {
             rows,
-            side: 0,
             len: 0,
             more: false,
             state: FolderState::NoCard,
@@ -231,12 +231,21 @@ impl<'m> Folder<'m> {
     }
 
     fn shown(&self, i: usize) -> Option<&Row> {
-        self.rows.0[self.side][..self.len].get(i)
+        self.rows.0[..self.len].get(i)
+    }
+
+    pub(crate) fn is_reading(&self) -> bool {
+        self.reading.is_some()
     }
 
     /// One short piece of what waits: a folder's next entries, or one file
     /// operation. `now` is the owner's time, if it is known.
-    pub async fn step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, now: Option<Moment>) -> Work {
+    pub async fn step<D: BlockDevice>(
+        &mut self,
+        card: &mut Volume<'_, D>,
+        next: &mut NextList<'_>,
+        now: Option<Moment>,
+    ) -> Work {
         if !self.has_card() {
             return Work::Idle;
         }
@@ -253,8 +262,18 @@ impl<'m> Folder<'m> {
         let done = if self.rows.1.order().is_some_and(|o| !waits(o)) {
             self.reading = None;
             self.obey(card, now).await.map(|()| false)
-        } else if self.reading.is_some() {
-            self.read_on(card).await
+        } else if let Some(r) = &mut self.reading {
+            if r.begun && next.is_of(User::Folder) {
+                self.read_on(card, next).await
+            } else if !next.begin(User::Folder) {
+                return Work::Idle;
+            } else if r.begun {
+                // Somebody else had the place meanwhile.
+                self.open(card).await.map(|()| false)
+            } else {
+                r.begun = true;
+                self.read_on(card, next).await
+            }
         } else if self.rows.2.has_quick() {
             self.act(card).await.map(|()| false)
         } else if let Some(w) = self.wish.take() {
@@ -423,19 +442,22 @@ impl<'m> Folder<'m> {
     async fn open<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Result<(), Error<D::Error>> {
         let path = if self.next.is_empty() { "/" } else { self.next.as_str() };
         let at = card.open_dir(path).await?;
-        self.reading = Some(Reading { at, len: 0, more: false });
+        self.reading = Some(Reading { at, begun: false, more: false });
         Ok(())
     }
 
     fn name_at(&self, index: u32) -> Str<64> {
-        let row = self.rows.0[self.side][..self.len].iter().find(|r| r.index == index);
+        let row = self.rows.0[..self.len].iter().find(|r| r.index == index);
         row.map_or(Str::new(), |r| r.shown.name)
     }
 
     /// The next entries. True when the new list is there.
-    async fn read_on<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Result<bool, Error<D::Error>> {
+    async fn read_on<D: BlockDevice>(
+        &mut self,
+        card: &mut Volume<'_, D>,
+        next: &mut NextList<'_>,
+    ) -> Result<bool, Error<D::Error>> {
         let Some(r) = &mut self.reading else { return Ok(false) };
-        let list = &mut self.rows.0[1 - self.side];
         let mut end = false;
         for _ in 0..AT_ONCE {
             if !card.read_dir(&mut r.at, &mut self.entry).await? {
@@ -446,31 +468,31 @@ impl<'m> Folder<'m> {
             if e.name().starts_with('.') || e.attributes() & HIDDEN != 0 {
                 continue;
             }
-            let Some(slot) = list.get_mut(r.len) else {
+            let (name, size) = if e.is_dir() { (e.name().into(), 0) } else { (short(e.name()), e.size()) };
+            if !next.push(Slot { name, size, index: e.index(), more: [0; 2], folder: e.is_dir().into() }, ROWS) {
                 (r.more, end) = (true, true);
                 break;
-            };
-            let bytes = if e.is_dir() { 0 } else { e.size() };
-            let shown =
-                FileRow { name: if e.is_dir() { e.name().into() } else { short(e.name()) }, folder: e.is_dir(), bytes };
-            *slot = Row { shown, index: e.index() };
-            r.len += 1;
+            }
         }
         if !end {
             return Ok(false);
         }
-        let list = &mut list[..r.len];
-        list.sort_unstable_by(|a, b| order(&a.shown, &b.shown));
+        let list = next.all();
+        list.sort_unstable_by(order);
+        for (to, s) in self.rows.0.iter_mut().zip(&*list) {
+            let shown = FileRow { name: s.name, folder: s.folder != 0, bytes: s.size };
+            *to = Row { shown, index: s.index };
+        }
         let row = match self.row {
-            _ if !self.from.is_empty() => list.iter().position(|r| r.shown.name == self.from),
-            row => Some(row.min(r.len.saturating_sub(1))),
+            _ if !self.from.is_empty() => list.iter().position(|s| s.name == self.from),
+            row => Some(row.min(list.len().saturating_sub(1))),
         };
-        (self.len, self.more) = (r.len, r.more);
+        (self.len, self.more) = (list.len(), r.more);
         if self.row != usize::MAX || self.path != self.next {
             self.opened = (self.opened.0.wrapping_add(2), row.unwrap_or(0));
         }
         self.from = Str::new();
-        (self.path, self.side) = (self.next, 1 - self.side);
+        self.path = self.next;
         (self.state, self.reading) = (FolderState::Ready, None);
         Ok(true)
     }
@@ -522,7 +544,7 @@ pub(crate) fn below(folder: &str, name: &str) -> Option<Path> {
 
 /// Folders first, then by name as people sort: without regard to case, and
 /// "page 9" before "page 10".
-fn order(a: &FileRow, b: &FileRow) -> core::cmp::Ordering {
+fn order(a: &Slot, b: &Slot) -> core::cmp::Ordering {
     b.folder.cmp(&a.folder).then_with(|| by_name(&a.name, &b.name)).then_with(|| a.name.as_str().cmp(&b.name))
 }
 

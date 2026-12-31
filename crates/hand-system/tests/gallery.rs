@@ -4,6 +4,7 @@ use hand_apps::services::Pictures;
 use hand_fs::host::{SparseDisk, blank, block_on};
 use hand_fs::{CacheSlot, FsKind, MountOptions, OpenMode, Volume};
 use hand_system::gallery::{Darkroom, Gallery, Roll};
+use hand_system::listing::{NextList, SLOTS, Slot};
 use hand_system::put::{Cards, Failed, Held};
 use std::cell::Cell;
 
@@ -47,8 +48,10 @@ fn a_picture_that_is_given_up_can_be_made_again() {
     let mut g = Gallery::new(&mut roll);
     g.set_card(true);
     g.look_for_pictures();
+    let (mut slots, mut next) = (vec![Slot::NEW; SLOTS], NextList::new());
+    next.set_slots(&mut slots);
     for _ in 0..50 {
-        block_on(g.step(&mut card));
+        block_on(g.step(&mut card, &mut next));
     }
     assert_eq!((g.pictures(), g.picture_shown(0)), (1, None));
     let job = g.want().unwrap();

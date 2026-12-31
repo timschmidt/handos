@@ -12,6 +12,7 @@ use hand_apps::zones;
 use hand_pim::zone::Zone;
 use hand_sim::flash::{Failed, Flash};
 use hand_system::bare::Rest;
+use hand_system::listing::{SLOTS, Slot};
 use hand_system::organiser::{Full, Organiser};
 use hand_system::{Bare, Joined, Work};
 use hand_system::{dictaphone, folder, gallery, games, keeper, kept, map, reader, remote, rune, talk};
@@ -182,6 +183,7 @@ fn assemble<R: Rest>(p: &Parts, rest: R, session: Option<&mut Option<Session>>) 
         rest,
         &EN,
     );
+    all.next_list.set_slots(keep(|| [Slot::NEW; SLOTS]));
     all.load();
     all
 }

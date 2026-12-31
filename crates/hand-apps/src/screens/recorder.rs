@@ -1,9 +1,9 @@
 //! `71-recorder` while it records, `71b-recordings` otherwise.
 
 use super::Id;
-use super::parts::{restore_list, save_list};
+use super::parts::{Chosen, restore_list, save_list};
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
-use crate::services::{MusicFault, Part, Recording};
+use crate::services::{Moment, MusicFault, Part, Recording};
 use crate::strings::span;
 use hand_ui::font::{NUM84, SMALL, SMALL_BOLD, UI};
 use hand_ui::tokens::layout::ROW;
@@ -38,6 +38,12 @@ fn record(cx: &mut Cx<'_>) {
 #[derive(Default)]
 pub struct Recorder {
     list: ListState,
+    chosen: Chosen<(Str<48>, Moment)>,
+}
+
+/// By which a recording is known again.
+fn name(cx: &Cx<'_>, i: usize) -> Option<(Str<48>, Moment)> {
+    cx.sys.take(i).map(|t| (t.name, t.at))
 }
 
 fn left(cx: &Cx<'_>) -> Str<48> {
@@ -110,6 +116,9 @@ impl Screen for Recorder {
         if count == 0 {
             ui.empty(&icons::APP_RECORDER, s.no_takes, "", None);
         }
+        if let Some(i) = self.chosen.find(self.list.sel(), count, |i| name(cx, i)) {
+            self.list.follow(i, ROW);
+        }
         let event = ui.autofocus().list(area, ROW, count, &mut self.list, |c, r, i, on| {
             let Some(t) = cx.sys.take(i) else { return };
             let long = span(t.seconds);
@@ -120,6 +129,7 @@ impl Screen for Recorder {
             };
             draw_row(c, r, &Row::new(&t.name).second(&sub).corner(&cx.when(today, t.at)).bold(), on);
         });
+        self.chosen.note(name(cx, self.list.sel()));
         ui.c.text(8, BAR_TOP - 16, &left(cx), &SMALL, Ink::Black);
         let mut bar = ui.bar();
         if bar.left(Button::new(s.record).icon(&icons::RECORD)) {

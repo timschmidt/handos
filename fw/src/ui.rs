@@ -270,7 +270,7 @@ pub fn build(guarded: Guarded) {
 pub async fn run() {
     let (sys, shell, narrator) = PARTS.wait().await;
     // Now, as the stack that these were built on lay there too.
-    memory::set_pictures(&mut sys.map);
+    memory::give_back(&mut sys.map, &mut sys.next_list);
     let canvas = CANVAS.take();
     canvas.clear(false);
     let ms = || Instant::now().as_millis();
@@ -336,12 +336,12 @@ pub async fn run() {
             shell.notify(sys, Notice::Changed, ms());
             continue;
         }
-        if code_waits && let Some(mut room) = memory::lend_all(&mut sys.map) {
+        if code_waits && let Some(mut room) = memory::lend_all(&mut sys.map, &mut sys.next_list) {
             // The picture that says "One moment" is on its way.
             let start = Instant::now();
             apart(|| sys.check_code(room.blocks()));
             drop(room);
-            memory::set_pictures(&mut sys.map);
+            memory::give_back(&mut sys.map, &mut sys.next_list);
             println!("hand_code ms={}", start.elapsed().as_millis());
             shell.notify(sys, Notice::Changed, ms());
             continue;
