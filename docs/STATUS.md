@@ -4,6 +4,11 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **After a reading of the whole code for its safety:** tested on the PC, nothing of it on the unit yet.
+  - The terminal does a limited amount of work in each round, counted by what a sequence costs and not by its length, and a tenth of it while it is not on the screen. A host that floods it no longer keeps the keys waiting: Ctrl-C and Disconnect work, tried against OpenSSH. What a round takes on the unit is not measured.
+  - Servers that contradict the clock are not believed at once: GPS looks, others are asked half an hour later, and if they agree, the owner chooses, once. No time before the day of the build counts. How far the clock is off after sleeping is a guess, one in 2,000.
+  - A paired computer can fetch only the files that it named in the question.
+  - A release does not compile without key and build number; one that is only to be measured stops after the start, and `install.py` refuses it.
 - **Large text** is in the settings: **Rows** (Display) and **Large text** (Access) are the same switch. Lists, notes, messages, books, menus, questions, notices and pages of Rune apps get DejaVu Sans Condensed 17, whose small letters are 10 px high instead of 7; a list shows six rows instead of eight. The change shows with the next picture, also in what is open, and a list, a note, a conversation and a book stay at their place. Title bar, command bar, launcher, calendar grid, calculator, maps, games, terminal and code stay as they are, and so does what a Rune app draws itself.
   - A line that would be cut in the larger letters, but is whole in the normal ones, keeps those. So a page can have both.
   - Tests go through all 198 screens of the packet with large text: no text over another or over a control, none outside the screen, none cut or gone that is whole with normal text; and some 1,500 touches and keys lead to the same page as before. Eight large screens (`l01` to `l08`) are in the packet and equal the firmware's to the pixel; the normal ones have not changed. Drawing them takes as many instructions on a PC as before, within 0.1 %.
