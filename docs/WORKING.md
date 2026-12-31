@@ -23,7 +23,7 @@ Rules for everyone who changes this repository, people and agents alike. The pla
 
 ## Firmware
 
-- **Look at the glass after each installation**, with a camera or by eye. `shot` shows what the interface has drawn, not what the panel shows; the panel lost bytes for hours once while every number was right.
+- **Look at the glass after each installation**, with a camera or by eye. `shot` shows what the interface has drawn, not what the panel shows; the panel once lost bytes, nobody knows for how long, while every number was right.
 
 It needs the Xtensa toolchain 1.100 (`espup`), with its `LIBCLANG_PATH` and `PATH` set as `espup` says, `espflash` to make images and `esptool` to write them. HandOS and the Rune image are built and installed together; other versions refuse each other.
 
