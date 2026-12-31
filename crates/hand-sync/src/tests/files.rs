@@ -363,10 +363,12 @@ fn not_more_goes_than_agreed() {
     let me = Request::Start { want: Want::Fetch, computer: ME.computer, replica: 0, name: ME.name };
     let all = Request::Fetch(Names { folder: "/", names: "a" });
     let no = |why| Err(Error::Ended(why));
-    let cases: [(&[Request], _, usize); 11] = [
+    let cases: [(&[Request], _, usize); 12] = [
         (&[Request::Open("a")], no(Reason::NotAllowed), 0),
         (&[Request::Look("/"), Request::Open("a")], no(Reason::NotAllowed), 1),
         (&[all, Request::Open("a"), Request::Open("a")], no(Reason::NotAllowed), 1),
+        // To see the names of another folder is not to read it.
+        (&[all, Request::Look("/Recordings"), Request::Open("a")], no(Reason::NotAllowed), 2),
         // A larger one than was asked for.
         (&[all, Request::Open("long"), Request::Open("a")], no(Reason::NotAllowed), 1),
         (&[Request::Look("/Mu\u{202e}sic")], no(Reason::Path), 0),

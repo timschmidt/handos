@@ -477,6 +477,9 @@ async fn fetch<S: Read + Write, H: Host>(
         let len = hear(link, host, memory).await?;
         let request = Request::read(&memory.text()[..len]).ok_or(Error::Broken)?;
         if matches!(request, Request::Look(_) | Request::Fetch(_)) {
+            // A yes was for the folder before: names that the owner lets a
+            // computer see in the next one are not files that it may read.
+            allowed = (0, 0);
             questions += 1;
             if questions > QUESTIONS {
                 return Err(Error::Ended(Reason::TooLong));
