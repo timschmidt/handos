@@ -270,6 +270,14 @@ fn a_contact_is_made_and_looked_up() {
     assert_eq!(s.stage.sys.contact_row(0).unwrap().name, "Priya");
 }
 
+/// False in what a script starts with `&`: that ignores SIGINT, and so does
+/// every program below it, a shell and what runs in it too.
+fn heeds_ctrl_c() -> bool {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let ignored = status.lines().find_map(|l| l.strip_prefix("SigIgn:"));
+    ignored.and_then(|l| u64::from_str_radix(l.trim(), 16).ok()).is_none_or(|bits| bits & 2 == 0)
+}
+
 /// Only a test that says so starts a program.
 #[test]
 fn a_shell_answers_and_its_end_is_told() {
@@ -307,12 +315,16 @@ fn a_shell_answers_and_its_end_is_told() {
     // Ctrl-C stops what runs. The shell throws away what it has read by then,
     // so the next line has to wait for its prompt, as anybody would.
     until(&mut s, ">");
-    // Once it has said something, it is what Ctrl-C reaches.
-    s.stage.type_text("sh -c 'echo runs; exec sleep 1000'");
-    s.stage.keys(&[Key::Enter]);
-    until(&mut s, "runs");
-    s.stage.keys(&[Key::Ctrl('c')]);
-    until(&mut s, ">");
+    if heeds_ctrl_c() {
+        // Once it has said something, it is what Ctrl-C reaches.
+        s.stage.type_text("sh -c 'echo runs; exec sleep 1000'");
+        s.stage.keys(&[Key::Enter]);
+        until(&mut s, "runs");
+        s.stage.keys(&[Key::Ctrl('c')]);
+        until(&mut s, ">");
+    } else {
+        eprintln!("Ctrl-C was not tried: whoever started this test has it ignored");
+    }
     s.stage.type_text("echo back");
     s.stage.keys(&[Key::Enter]);
     until(&mut s, "back");
