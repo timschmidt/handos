@@ -280,10 +280,11 @@ fn a_shell_answers_and_its_end_is_told() {
     let rows =
         |s: &Sim<Real>| (0..28).map(|y| s.stage.sys.console.row_text(y).trim_end().to_string()).collect::<Vec<_>>();
     // Real time passes for the other process, so this waits for it: up to a
-    // minute, as the PC may have much else to do.
+    // minute, as the PC may have much else to do. The device's clock keeps pace,
+    // or it would lock itself meanwhile.
     let until = |s: &mut Sim<Real>, what: &str| {
         for _ in 0..6000 {
-            s.wait(100);
+            s.wait(10);
             if rows(s).iter().any(|r| r == what) {
                 return;
             }
@@ -306,10 +307,10 @@ fn a_shell_answers_and_its_end_is_told() {
     // Ctrl-C stops what runs. The shell throws away what it has read by then,
     // so the next line has to wait for its prompt, as anybody would.
     until(&mut s, ">");
-    s.stage.type_text("sleep 1000");
-    until(&mut s, "> sleep 1000");
+    // Once it has said something, it is what Ctrl-C reaches.
+    s.stage.type_text("sh -c 'echo runs; exec sleep 1000'");
     s.stage.keys(&[Key::Enter]);
-    s.wait(300);
+    until(&mut s, "runs");
     s.stage.keys(&[Key::Ctrl('c')]);
     until(&mut s, ">");
     s.stage.type_text("echo back");
@@ -318,7 +319,7 @@ fn a_shell_answers_and_its_end_is_told() {
     s.stage.type_text("exit");
     s.stage.keys(&[Key::Enter]);
     for _ in 0..6000 {
-        s.wait(100);
+        s.wait(10);
         if matches!(s.stage.sys.console.link(), Link::Closed(_)) {
             break;
         }
