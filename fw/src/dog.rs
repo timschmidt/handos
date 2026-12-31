@@ -11,6 +11,7 @@
 //! 1.8, `RTC_CNTL_WDT_PAUSE_IN_SLP`), so a sleep without an end would never be
 //! noticed. [`within`] takes that back. The guard wakes the device often enough
 //! to feed it.
+use crate::awake::{Turn, turn};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use embassy_time::{Instant, Timer};
 use esp_hal::{
@@ -88,6 +89,7 @@ pub fn start() {
 
 /// Called by the guard of the charger whenever it has looked.
 pub fn feed() {
+    turn(Turn::Guard);
     if !RUNS.load(Ordering::Relaxed) {
         return start();
     }
@@ -160,6 +162,7 @@ pub fn mark() {
 pub async fn beat() {
     loop {
         mark();
+        turn(Turn::Beat);
         crate::last::lives(secs());
         // Each beat ends a sleep. Three of the slow ones fit into the time
         // that the guard of the charger waits for one.

@@ -40,6 +40,28 @@ impl Drop for Awake {
     }
 }
 
+/// Who comes round by themselves while the device lies there, in the order of
+/// `hand_trial::nap::TURNS`.
+#[derive(Clone, Copy)]
+#[cfg_attr(not(feature = "doze-trial"), expect(dead_code, reason = "some are for the trial only"))]
+pub enum Turn {
+    Panel,
+    Interface,
+    Beat,
+    Guard,
+    Gauge,
+    Motion,
+    Music,
+    Rules,
+    Alarms,
+    Looks,
+}
+
+/// A trial of sleeping counts them: each ends a sleep.
+pub fn turn(who: Turn) {
+    crate::nap::turn(who as usize);
+}
+
 /// On battery, and nobody has touched the device for some seconds. What only
 /// saves somebody a moment, or looks after things that can wait, rests then.
 /// Without `doze` the processor never sleeps, and it would save next to nothing.

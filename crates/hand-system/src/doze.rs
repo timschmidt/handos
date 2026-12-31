@@ -232,3 +232,73 @@ pub fn judge(measured: &[Option<u32>], before: u32) -> Tick {
         _ => Tick::None,
     }
 }
+
+/// Keeps the clock right over many sleeps. The slow oscillator counts in them,
+/// and it runs faster as the chip cools: on the unit by 0.6 % within a minute,
+/// by half of that in the first seconds. So it is compared often at first, and
+/// after each comparison the time slept since the last one is put right, as if
+/// the length of a tick had changed evenly.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Pace {
+    /// By this tick the sleeps were counted.
+    tick: Option<u32>,
+    step: usize,
+    due: u64,
+}
+
+impl Pace {
+    /// From one comparison to the next, in milliseconds.
+    const STEPS: [u64; 6] = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
+
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { tick: None, step: 0, due: 0 }
+    }
+
+    /// The chip has been kept awake, so it is warm again.
+    pub fn awake(&mut self) {
+        (self.step, self.due) = (0, 0);
+    }
+
+    /// When to compare again.
+    #[must_use]
+    pub fn due(&self) -> u64 {
+        self.due
+    }
+
+    /// The comparison at `now` found `tick`, or nothing. Since the last one the
+    /// chip has slept for `slept_us`, by the clock. Returns by how many
+    /// microseconds the clock has to go forward, or back.
+    pub fn compared(&mut self, now: u64, tick: Option<u32>, slept_us: u64) -> i64 {
+        self.due = now.saturating_add(Self::STEPS.get(self.step).copied().unwrap_or(Rules::DEVICE.longest));
+        self.step += 1;
+        let Some(new) = tick else { return 0 };
+        let Some(old) = self.tick.replace(new).filter(|t| *t > 0) else { return 0 };
+        let off = i128::from(slept_us) * (i128::from(new) - i128::from(old)) / (2 * i128::from(old));
+        i64::try_from(off).unwrap_or(0)
+    }
+}
+
+/// Tells how late a minute was shown. Other things on the page of the clock
+/// change too, and say nothing about that.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Face(Option<(i64, i64)>);
+
+impl Face {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self(None)
+    }
+
+    /// The interface shows this time now, of a clock that was `set` then.
+    /// Returns how many microseconds ago the first minute began that it had
+    /// not shown yet.
+    pub fn shows(&mut self, unix_us: i64, set: i64) -> Option<u64> {
+        const MINUTE: i64 = 60_000_000;
+        let now = unix_us.div_euclid(MINUTE);
+        let last = self.0.filter(|l| l.1 == set).map(|l| l.0);
+        // Put right by some milliseconds it may be in the last minute again.
+        self.0 = Some((last.map_or(now, |l| l.max(now)), set));
+        last.filter(|l| now > *l).map(|l| unix_us.abs_diff((l + 1) * MINUTE))
+    }
+}

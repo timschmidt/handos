@@ -218,8 +218,8 @@ pub struct Engine {
     /// camera codes, from the VCOM_DC offset), so the rate is budgeted: up
     /// to [`boosts`](Self::boosts) refreshes are banked, enough to deepen a
     /// page at once, and the bank refills at one refresh per `deepen_refill`
-    /// slots (calls of `begin`, so only while the application keeps
-    /// calling `show`) and fully at every factory refresh ([`sync`](Self::sync)).
+    /// slots (calls of `begin`, and what [`rested`](Self::rested) is told)
+    /// and fully at every factory refresh ([`sync`](Self::sync)).
     pub deepen_refill: u16,
     /// Banked slots toward deepening refreshes.
     credit: u32,
@@ -925,6 +925,21 @@ impl Engine {
             || !self.undoing.is_empty()
             || self.clean_due()
             || (!self.deep_done && self.credit.saturating_add(1) >= u32::from(self.deepen_refill))
+    }
+
+    /// True if the image is as it will stay: nothing to drive, to clean or to
+    /// deepen, now or once the budget allows it. Only valid right after
+    /// [`begin`](Self::begin) returned `None`.
+    pub fn finished(&self) -> bool {
+        self.settled() && !self.clean_due() && self.deep_done
+    }
+
+    /// So many frame slots went by without a call of [`begin`](Self::begin),
+    /// because the application slept. They earn deepening like the others
+    /// ([`deepen_refill`](Self::deepen_refill)).
+    pub fn rested(&mut self, slots: u32) {
+        let bank = u32::from(self.deepen_refill) * u32::from(self.boosts);
+        self.credit = self.credit.saturating_add(slots).min(bank);
     }
 
     /// An automatic clean is running, or due once the image settles.

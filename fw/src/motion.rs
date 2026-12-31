@@ -7,7 +7,11 @@
 //! the program loaded, in pieces of 64 bytes: keys and touch get the bus in
 //! between, after 1.5 ms at most. It lies in the Rune image; with none, or an
 //! older one, there is no motion sensor, and the page Sensors says so.
-use crate::{charge::Bus, light, rune};
+use crate::{
+    awake::{Turn, turn},
+    charge::Bus,
+    light, rune,
+};
 use core::cell::Cell;
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
 use embassy_futures::select::{Either3, select3};
@@ -233,6 +237,7 @@ async fn work(chip: &mut Chip, line: &mut Input<'static>) -> Fault {
         let check = if wish.watched { check / 10 } else { check };
         let by_line =
             matches!(select3(line.wait_for_high(), Timer::after(check), NEWS.wait()).await, Either3::First(()));
+        turn(Turn::Motion);
         let mut raised = false;
         let done = chip
             .service(|e| match e {

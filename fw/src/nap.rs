@@ -14,6 +14,7 @@
 //! [`hand_trial::nap`]. Nothing here begins a trial but the console: after a
 //! restart the record is only read. Never in a release.
 use crate::{
+    awake::Turn,
     cable, card, charge, dog,
     doze::{self, Heard, Time},
     input, live, panel, port,
@@ -41,7 +42,7 @@ use esp_hal::{
     rtc_cntl::{WakeLock, sleep::LowPower},
 };
 use hand_board::charger::{Charger, Limits};
-use hand_system::doze::{Reasons, Tick};
+use hand_system::doze::{Face, Reasons, Tick};
 use hand_trial::nap::{Count, Kind, MOST_SECS, Names, Nap, Stage, WORDS};
 
 /// Other words for a test than for a person: what went wrong.
@@ -140,12 +141,31 @@ pub fn note(f: Fault) {
     change(|n| n.add(count, 1));
 }
 
-/// The interface has heard of a full minute, so late.
-pub fn minute(late_us: u64) {
-    change(|n| {
-        n.add(Count::Minutes, 1);
-        n.most(Count::MinuteLatestUs, u32::try_from(late_us).unwrap_or(u32::MAX));
+/// The interface shows this time now, of a clock that was set then.
+pub fn shown(unix_us: i64, set: i64) {
+    static FACE: Mutex<Cs, Cell<Face>> = Mutex::new(Cell::new(Face::new()));
+    let late = FACE.lock(|f| {
+        let mut face = f.get();
+        let late = face.shows(unix_us, set);
+        f.set(face);
+        late
     });
+    if let Some(late) = late {
+        change(|n| {
+            n.add(Count::Minutes, 1);
+            n.most(Count::MinuteLatestUs, u32::try_from(late).unwrap_or(u32::MAX));
+        });
+    }
+}
+
+pub fn turn(who: usize) {
+    change(|n| n.turn(who));
+}
+
+/// The clock was put right by so much.
+pub fn mended(us: i64) {
+    let us = i32::try_from(us).unwrap_or(i32::MAX);
+    change(|n| n.set(Count::Mended, n.get(Count::Mended).wrapping_add_signed(us)));
 }
 
 /// An alarm of the clock has rung that was due then.
@@ -343,7 +363,10 @@ pub fn command<'a>(mut words: impl Iterator<Item = &'a str>) {
         (Some("clock"), _) => {
             let (us, ticks) = critical_section::with(|_| (us(), live::ticks()));
             let period = LPWR::regs().store1().read().bits();
-            return println!("hand_doze clock us={us} ticks={ticks} period={period}\nhand_done");
+            // As the clock on the screen goes, which is put right after sleeping.
+            let mended = doze::mended_us();
+            let us = us.saturating_add_signed(mended);
+            return println!("hand_doze clock us={us} mended={mended} ticks={ticks} period={period}\nhand_done");
         }
         (Some("compare"), _) => {
             COMPARES.store(true, Ordering::Relaxed);
@@ -436,6 +459,7 @@ async fn watch(end: Instant, before: Limits) -> Stage {
     let panel = panel::counts();
     let mut slept = 0;
     loop {
+        turn(Turn::Looks as usize);
         let moves = Nap(read()).kind() == Some(Kind::Motion);
         if moves {
             crate::motion::watch();
@@ -496,6 +520,7 @@ async fn alarms(end: Instant) {
         }
         change(|n| n.add(Count::Planned, 1));
         Timer::at(at).await;
+        turn(Turn::Alarms as usize);
         let (now, woke) = (us(), WOKE_AT.get());
         change(|n| {
             n.rang(now.cast_signed() - at.as_micros().cast_signed());

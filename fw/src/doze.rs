@@ -16,10 +16,11 @@
 //! it is taken off the bus before the first sleep, and comes back when the
 //! charger sees USB again: a computer never meets a device that is silent.
 //! [`crate::nap`] tries all this on a unit that cannot leave USB.
+use crate::awake::{Turn, turn};
 use crate::{cable, card, charge, input, live, mic, nap, net, panel, port, sound, ui, update};
 use core::{
     cell::{Cell, RefCell},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
 use embassy_futures::select::select;
 use embassy_sync::{
@@ -34,7 +35,7 @@ use esp_hal::{
     rtc_cntl::{WakeLock, WakeupSource, sleep::WrappedSleepConfig},
 };
 use hand_board::pins;
-use hand_system::doze::{Next, Reasons, Rounds, Rules, Tick, Why, judge, tick};
+use hand_system::doze::{Next, Pace, Reasons, Rounds, Rules, Tick, Why, judge, tick};
 
 /// A time, for more than one task and both cores. The processor has no atomic
 /// numbers of 64 bits.
@@ -158,6 +159,10 @@ fn panel_works() -> bool {
 
 /// Between [`before`] and [`after`], unless something spoke against the sleep.
 static ASLEEP: AtomicBool = AtomicBool::new(false);
+/// When this sleep began, in microseconds, and how long all were since the last
+/// comparison of the slow oscillator.
+static BEGAN: Time = Time::new(0);
+static SLEPT_US: AtomicU32 = AtomicU32::new(0);
 
 /// The pin of the glass moves to the low-power part for a sleep, and back after
 /// it, which looks like an edge. A true one that goes with it is not missed: as
@@ -180,6 +185,7 @@ fn before(config: &mut WrappedSleepConfig<'_>) {
     }
     forget_edge();
     ASLEEP.store(true, Ordering::Relaxed);
+    BEGAN.set(Instant::now().as_micros());
     nap::sleeps();
 }
 
@@ -188,6 +194,8 @@ fn after() {
     if !ASLEEP.swap(false, Ordering::Relaxed) {
         return;
     }
+    let slept = Instant::now().as_micros().saturating_sub(BEGAN.get());
+    SLEPT_US.fetch_add(slept as u32, Ordering::Relaxed);
     let sources = LPWR::regs().slp_wakeup_cause().read().wakeup_cause().bits();
     let low_power = LPWR::regs().ext_wakeup1_status().read().ext_wakeup1_status().bits();
     // With the pins that wake by the ordinary way: their interrupt waits.
@@ -290,8 +298,9 @@ async fn measure() -> Heard {
 }
 
 /// Compares the slow oscillator with the crystal and tells `esp-hal` the length
-/// of a tick. False if nobody knows it, so that no sleep would end in time.
-async fn compare() -> bool {
+/// of a tick. False if nobody knows it, so that no sleep would end in time, and
+/// the tick if it was measured.
+async fn compare() -> (bool, Option<u32>) {
     let before = LPWR::regs().store1().read().bits();
     let mut ticks = [None; 3];
     let mut result = Tick::Old;
@@ -305,13 +314,35 @@ async fn compare() -> bool {
         if let Tick::New(t) = result {
             // SAFETY: a plain word, that `esp-hal` keeps for this.
             LPWR::regs().store1().write(|w| unsafe { w.bits(t) });
-            return true;
+            return (true, Some(t));
         }
     }
     if !ROUGH.swap(true, Ordering::Relaxed) {
         println!("hand_error the slow oscillator could not be compared");
     }
-    result == Tick::Old
+    (result == Tick::Old, None)
+}
+
+/// By how much the clock was put right since the start, in microseconds, as an
+/// `i64`.
+static MENDED: Time = Time::new(0);
+
+#[cfg(feature = "doze-trial")]
+pub fn mended_us() -> i64 {
+    MENDED.get().cast_signed()
+}
+
+/// Compares, and puts the clock right for the time slept since the last time.
+/// False as in [`compare`].
+async fn mend(pace: &mut Pace) -> bool {
+    let (goes, tick) = compare().await;
+    let by = pace.compared(ms(), tick, SLEPT_US.swap(0, Ordering::Relaxed).into());
+    if by != 0 {
+        MENDED.set(MENDED.get().wrapping_add_signed(by));
+        live::mend(by);
+        nap::mended(by);
+    }
+    goes
 }
 
 /// Whether anybody else keeps the chip awake now.
@@ -332,8 +363,10 @@ pub fn others() -> Option<u32> {
 #[embassy_executor::task]
 pub async fn watch() {
     ROUNDS.lock(|r| r.set(Some(Rounds::new(ms(), [LATE; 2]))));
+    let (mut pace, mut goes) = (Pace::new(), false);
     loop {
         hold(true);
+        turn(Turn::Rules);
         // Before anything is said to a computer that waits.
         if live::on_usb() || nap::keeps_awake() {
             come_back();
@@ -341,13 +374,27 @@ pub async fn watch() {
         #[cfg(feature = "doze-trial")]
         if nap::wants_comparison() {
             for _ in 0..5 {
-                compare().await;
+                goes = mend(&mut pace).await;
             }
             nap::tell_locks().await;
         }
         let until = match next() {
-            Next::Stay { until } => until,
-            Next::Sleep { .. } if !compare().await => ms() + Rules::DEVICE.look,
+            Next::Stay { until } => {
+                if SLEPT_US.load(Ordering::Relaxed) > 0 {
+                    // Before the chip is warm again.
+                    goes = mend(&mut pace).await;
+                }
+                pace.awake();
+                until
+            }
+            Next::Sleep { .. }
+                if (!goes || pace.due() <= ms()) && {
+                    goes = mend(&mut pace).await;
+                    !goes
+                } =>
+            {
+                ms() + Rules::DEVICE.look
+            }
             Next::Sleep { .. } => {
                 leave();
                 STIR.reset();
@@ -355,7 +402,7 @@ pub async fn watch() {
                 let Next::Sleep { until } = next() else { continue };
                 nap::allowed();
                 hold(false);
-                until
+                until.min(pace.due())
             }
         };
         select(STIR.wait(), Timer::at(Instant::from_millis(until))).await;

@@ -7,7 +7,7 @@
 use core::fmt;
 
 /// Another number for another order of the words.
-const MARK: u32 = 0x6e61_7002;
+const MARK: u32 = 0x6e61_7003;
 
 /// The longest trial.
 pub const MOST_SECS: u32 = 3600;
@@ -112,7 +112,16 @@ pub enum Count {
     Looks,
     Locked,
     Holders,
+    /// By how many microseconds the clock was put right in all, as an `i32`.
+    Mended,
+    /// How often each of [`TURNS`] came round, from here on.
+    Turns,
 }
+
+/// Who comes round by themselves while the device lies there. Each time ends a
+/// sleep; the last two are the trial's own.
+pub const TURNS: [&str; 10] =
+    ["panel", "interface", "beat", "guard", "gauge", "motion", "music", "rules", "alarms", "looks"];
 
 /// Who may keep the chip awake without a reason of `hand_system::doze`. The
 /// last one is a driver of `esp-hal`: a transfer by I2C, for instance.
@@ -130,7 +139,7 @@ impl fmt::Display for Names {
 
 const COUNTS: usize = 5;
 /// The last of [`Count`].
-const LAST: usize = Count::Holders as usize;
+const LAST: usize = Count::Turns as usize + TURNS.len() - 1;
 const SLEPT: usize = LAST + 1;
 const AWAKE: usize = SLEPT + 2;
 /// By what the chip calls the source, 16 bits.
@@ -211,6 +220,14 @@ impl Nap {
 
     pub fn add(&mut self, c: Count, n: u32) {
         self.0[c as usize] = self.0[c as usize].saturating_add(n);
+    }
+
+    /// Number `who` of [`TURNS`] has come round.
+    pub fn turn(&mut self, who: usize) {
+        if who < TURNS.len() {
+            let at = Count::Turns as usize + who;
+            self.0[at] = self.0[at].saturating_add(1);
+        }
     }
 
     pub fn most(&mut self, c: Count, n: u32) {
@@ -353,7 +370,7 @@ pub struct Line<'a>(&'a Nap, u8);
 
 impl Nap {
     pub fn lines(&self) -> impl Iterator<Item = Line<'_>> {
-        (0..10).map(|i| Line(self, i))
+        (0..11).map(|i| Line(self, i))
     }
 }
 
@@ -454,6 +471,10 @@ impl fmt::Display for Line<'_> {
                     n(Locked),
                     Names(n(Holders))
                 )
+            }
+            9 => {
+                write!(f, "mended_us={} turns", n(Mended).cast_signed())?;
+                (0..TURNS.len()).try_for_each(|i| write!(f, " {}={}", TURNS[i], nap.0[Turns as usize + i]))
             }
             _ => match nap.verdict() {
                 Ok(()) => write!(f, "verdict=right"),

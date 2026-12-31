@@ -1,7 +1,7 @@
 //! Takes finished pictures and brings them to the panel, 30 times a second
 //! while something changes. The interface draws into a buffer of its own.
 use crate::{
-    awake::{self, Who},
+    awake::{self, Turn, Who, turn},
     memory,
     spi::EpdSpi,
     ui,
@@ -27,10 +27,13 @@ const SLOT_US: u64 = 33_333;
 /// The supply of the panel stays on for this many slots after the last
 /// change. Switching it on again would add 40 ms to the next answer.
 const POWER_SLOTS: u16 = 30 * 10;
-/// The same if nobody is there to give the next answer to: after a minute of
-/// the clock, for instance. The last refreshes, which clean and deepen the
-/// picture, begin after eight slots and count as changes.
-const ALONE_SLOTS: u16 = 30;
+/// The same if nobody is there to give the next answer to, after a minute of the
+/// clock, for instance, and if the engine has finished the picture: the last
+/// refreshes, which clean and deepen it, begin after eight slots.
+const ALONE_SLOTS: u16 = 12;
+/// And so much later, without a look in between. Something that changes once a
+/// second keeps the supply on: whoever watches that would wait for it each time.
+const ALONE_REST: Duration = Duration::from_millis(1100);
 const WAIT_SLOTS: u8 = 30;
 /// The interface starts the next picture so long before a stride ends. If it
 /// started with the stride, the picture would be old when its turn comes.
@@ -242,6 +245,10 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
     let mut strides = Strides::Auto;
     // Refreshes that this picture still gets before the next one.
     let mut held = 0u8;
+    // Slots without a change since the last one, and whether somebody was there
+    // to see that.
+    let (mut calm, mut left_alone) = (0u16, false);
+    let mut asked = Instant::now();
     // The interface waits to hear that its picture was taken.
     let mut owed = false;
     loop {
@@ -275,6 +282,10 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
         // is a still one and deepen its black. That takes 44 ms, and the next
         // picture would have to wait.
         let rest = news.is_none() && (ui::is_moving() || ui::is_playing()) && display.engine().settled();
+        // Asleep nobody has asked the engine, and it counts how often.
+        let slots = asked.elapsed().as_micros() / SLOT_US;
+        display.engine_mut().rested(slots.saturating_sub(1) as u32);
+        asked = Instant::now();
         let shown = if rest { Ok(None) } else { display.show(frame).await };
         let now = Instant::now();
         if owed && held <= 1 {
@@ -284,10 +295,13 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
             owed = false;
             TAKEN.signal(());
         }
+        calm = calm.saturating_add(1);
+        let is_on = !matches!(display.driver().mode(), Mode::Off);
+        let soon = left_alone && woken.is_none() && awake::is_alone() && display.engine().finished();
         match shown {
             Ok(Some(u)) => {
                 woken = None;
-                display.idle_power_off = if awake::is_alone() { ALONE_SLOTS } else { POWER_SLOTS };
+                (calm, left_alone) = (0, awake::is_alone());
                 STATS.lock(|s| {
                     let s = &mut *s.borrow_mut();
                     s.refreshes += 1;
@@ -319,6 +333,12 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
                 continue;
             }
             Ok(None) if rest => {}
+            Ok(None) if is_on && soon && calm > ALONE_SLOTS => {
+                // The driver would do it later, and only counts until then.
+                if let Err(e) = display.driver().power_off().await {
+                    println!("hand_display error {e:?}");
+                }
+            }
             // Woken for nothing. The driver has forgotten to look after the
             // supply, because it had switched it off itself.
             Ok(None) => match &mut woken {
@@ -336,13 +356,20 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
         // Nothing to do now. The driver counts these calls: they earn the
         // deepening of black and end with the supply switched off.
         let off = matches!(display.driver().mode(), Mode::Off);
-        next = if off { Instant::MAX } else { Instant::now() + Duration::from_micros(SLOT_US) };
+        next = if off {
+            Instant::MAX
+        } else if soon && calm == ALONE_SLOTS {
+            Instant::now() + ALONE_REST
+        } else {
+            Instant::now() + Duration::from_micros(SLOT_US)
+        };
         // No refresh runs here: the last one was waited for, and none started.
         awake::release(Who::Panel);
         RESTS.store(off, Ordering::Relaxed);
         let news = select4(NEWS.wait(), ORDERS.receive(), Timer::at(next), WAKE.wait()).await;
         RESTS.store(false, Ordering::Relaxed);
         awake::acquire(Who::Panel);
+        turn(Turn::Panel);
         match news {
             Either4::Second(Order::Clean) => {
                 let done = display.cleanup(frame).await;

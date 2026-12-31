@@ -23,7 +23,9 @@ pub fn is_overdue() -> bool {
     false
 }
 pub fn note(_: Fault) {}
-pub fn minute(_: u64) {}
+pub fn shown(_: i64, _: i64) {}
+pub fn turn(_: usize) {}
+pub fn mended(_: i64) {}
 pub fn rang(_: embassy_time::Instant) {}
 pub fn charger_changed() {}
 pub fn bus(_: bool) {}

@@ -189,3 +189,97 @@ fn what_is_no_measurement_has_no_tick() {
         assert_eq!(tick(crystal, ticks), None, "{crystal} {ticks}");
     }
 }
+
+/// How far a clock is off after sleeping, in microseconds, if the chip cools as
+/// on the unit: its tick was 3247000 awake, 3228600 after five minutes, and
+/// fell by half of that in the first seconds.
+fn off_after(ms: u64, corrects: bool) -> (f64, u32) {
+    use hand_system::doze::Pace;
+    let tick = |t: f64| 3_228_600.0 + 9_200.0 * (-t / 3_000.0).exp() + 9_200.0 * (-t / 40_000.0).exp();
+    let (mut pace, mut used, mut off, mut slept, mut n) = (Pace::new(), tick(0.0), 0.0, 0.0, 0);
+    // 10 ms at a time; the clock counts by the last tick that it was told.
+    for now in (0..=ms).step_by(10) {
+        if now >= pace.due() {
+            let new = tick(now as f64);
+            let by = pace.compared(now, Some(new as u32), slept as u64);
+            off += if corrects { by as f64 } else { 0.0 };
+            (used, slept, n) = (new, 0.0, n + 1);
+        }
+        let counted = 10_000.0 * used / tick(now as f64 + 5.0);
+        slept += counted;
+        off += counted - 10_000.0;
+    }
+    (off, n)
+}
+
+#[test]
+fn the_clock_stays_right_while_the_chip_cools() {
+    for ms in [10_000, 60_000, 300_000, 3_600_000] {
+        let (off, n) = off_after(ms, true);
+        // A tenth of what the unit showed without it, and few comparisons.
+        assert!(off.abs() < 20_000.0, "{ms} ms: {off} us");
+        assert!(u64::from(n) <= 7 + ms / 60_000, "{ms} ms: {n}");
+    }
+    // The correction is what does it, not only the steps.
+    assert!(off_after(60_000, false).0 > 2.0 * off_after(60_000, true).0.abs());
+}
+
+#[test]
+fn a_correction_needs_two_ticks_and_goes_both_ways() {
+    use hand_system::doze::Pace;
+    let mut p = Pace::new();
+    assert_eq!(p.compared(0, Some(3_000_000), 5_000_000), 0);
+    assert_eq!(p.compared(1_000, Some(2_994_000), 1_000_000), -1_000);
+    assert_eq!(p.compared(3_000, None, 1_000_000), 0);
+    assert_eq!(p.compared(7_000, Some(3_005_976), 1_000_000), 2_000);
+    // Warm again, it begins with short steps.
+    let far = p.due();
+    p.awake();
+    assert_eq!(p.due(), 0);
+    p.compared(8_000, None, 0);
+    assert!(p.due() == 9_000 && far > 9_000);
+    assert_eq!(Pace::new().compared(u64::MAX, Some(0), u64::MAX), 0);
+}
+
+/// The first trials counted three minutes in one, 5 to 44 s late: each time
+/// that anything on the page of the clock had changed.
+#[test]
+fn only_a_minute_counts_as_a_minute() {
+    use hand_system::doze::Face;
+    const S: i64 = 1_000_000;
+    let mut f = Face::new();
+    assert_eq!(f.shows(50 * S, 7), None);
+    assert_eq!(f.shows(55 * S, 7), None);
+    assert_eq!(f.shows(60 * S + 300, 7), Some(300));
+    for s in [65, 80, 104] {
+        assert_eq!(f.shows(s * S, 7), None);
+    }
+    // One that is truly late is told, also if another one went by meanwhile.
+    assert_eq!(f.shows(164 * S, 7), Some(44 * 1_000_000));
+    assert_eq!(f.shows(305 * S, 7), Some(125 * 1_000_000));
+    // The clock goes back a little, and shows the same minute again.
+    assert_eq!(f.shows(360 * S, 7), Some(0));
+    assert_eq!(f.shows(360 * S - 2_000, 7), None);
+    assert_eq!(f.shows(360 * S + 10, 7), None);
+    // Set anew it says nothing about the time before.
+    assert_eq!(f.shows(9_000 * S, 8), None);
+}
+
+proptest! {
+    /// Whatever else happens in between: as many minutes as went by, each as
+    /// late as the first look after it.
+    #[test]
+    fn minutes_are_counted_right(gaps in proptest::collection::vec(1i64..59_000_000, 1..200)) {
+        let (mut f, mut now, mut count) = (hand_system::doze::Face::new(), 0i64, 0);
+        f.shows(now, 0);
+        for g in gaps {
+            let before = now;
+            now += g;
+            let told = f.shows(now, 0);
+            let full = now / 60_000_000 > before / 60_000_000;
+            prop_assert_eq!(told, full.then_some((now % 60_000_000) as u64));
+            count += i64::from(told.is_some());
+        }
+        prop_assert_eq!(count, now / 60_000_000);
+    }
+}

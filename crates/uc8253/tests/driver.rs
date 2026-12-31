@@ -257,41 +257,51 @@ fn fast_display_drives_deepens_flushes_and_sleeps() {
     assert_eq!(n, 8 + 20);
 }
 
-/// A device that sleeps switches the supply off a second after the last change.
-/// What finishes the picture, deep black above all, has to come before.
+/// A device that sleeps switches the supply off soon after the last change, and
+/// asks the engine only then. The figures of its clock have to become as black
+/// as when it is awake, and nothing may be left to do without the supply.
 #[test]
 fn a_supply_that_goes_off_soon_cuts_nothing() {
     let (bus, d) = setup();
     let mut engine = Box::new(Engine::new(Preset::FPS30.ladder));
-    engine.motion_slots = 8;
+    engine.set_up(Preset::FPS30.ladder);
     let mut disp = FastDisplay::new(d, &mut engine, Preset::FPS30);
-    disp.idle_power_off = 30;
+    disp.idle_power_off = 300;
     let mut f = Box::new(Frame::white());
     block_on(disp.full_refresh(&mut *f)).unwrap();
-    for minute in 0..70 {
-        // One figure of the clock changes.
+    let limit = disp.engine().boosts;
+    let mut most = 0;
+    for minute in 0..200 {
+        // One figure of the clock changes; sometimes a message comes, too.
         f.fill_rect(100 + minute % 3 * 12, 40, 10, 18, minute % 6 < 3);
-        let mut last = 0;
-        for slot in 0..400 {
-            if block_on(disp.show(&mut *f)).unwrap().is_some() {
-                last = slot;
+        let (mut calm, mut slots) = (0, 0);
+        loop {
+            if slots == 15 && minute % 7 == 0 {
+                f.fill_rect(20, 200, 90, 40, minute % 2 == 0);
             }
-            if disp.driver().mode() == uc8253::driver::Mode::Off {
-                // Nothing was left: the next time is one of rest, too.
-                assert_eq!(slot, last + 30, "minute {minute}");
-                for _ in 0..60 {
-                    assert!(block_on(disp.show(&mut *f)).unwrap().is_none(), "minute {minute}");
-                }
+            calm = if block_on(disp.show(&mut *f)).unwrap().is_some() { 0 } else { calm + 1 };
+            slots += 1;
+            // As in fw/src/panel.rs.
+            if calm > 12 && slots > 15 && disp.engine().finished() {
+                block_on(disp.driver().power_off()).unwrap();
                 break;
             }
-            assert!(slot < 300, "it stays on");
+            assert!(slots < 400, "minute {minute}: it stays on");
         }
-        assert!(disp.engine().settled());
-        for x in [105, 117, 129] {
-            let deep = if f.get(x, 45) { 8 } else { 0 };
-            assert_eq!(disp.engine().boosts_of(x as usize, 45), deep, "minute {minute}");
+        most = most.max(slots);
+        for (x, y) in [(105, 45), (117, 45), (129, 45), (50, 220)] {
+            let deep = if f.get(x, y) { limit } else { 0 };
+            assert_eq!(disp.engine().boosts_of(x as usize, y as usize), deep, "minute {minute} at {x},{y}");
         }
+        for _ in 0..3 {
+            assert!(block_on(disp.show(&mut *f)).unwrap().is_none(), "minute {minute}");
+        }
+        assert!(!disp.engine().busy());
+        // The rest of the minute.
+        disp.engine_mut().rested(1700);
     }
+    // Three seconds at most, instead of ten and more.
+    assert!(most < 90, "{most}");
     assert_eq!(count(&bus, 0x04), count(&bus, 0x02));
 }
 

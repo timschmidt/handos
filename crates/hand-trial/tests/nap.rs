@@ -164,6 +164,25 @@ fn a_trial_without_a_sleep_names_the_cause() {
     assert!(tell(&lock).contains("allowed=3 looks=20 locked=20 by panel spi other\n"), "{}", tell(&lock));
 }
 
+/// Ten wakes a second had no name in the first trials.
+#[test]
+fn who_comes_round_is_told() {
+    let mut n = good(Kind::Plain);
+    for i in 0..hand_trial::nap::TURNS.len() {
+        (0..=i).for_each(|_| n.turn(i));
+    }
+    n.turn(99);
+    n.set(Count::Mended, (-190_000i32).cast_unsigned());
+    assert!(
+        tell(&n)
+            .contains("mended_us=-190000 turns panel=1 interface=2 beat=3 guard=4 gauge=5 motion=6 music=7 rules=8 alarms=9 looks=10\n"),
+        "{}",
+        tell(&n)
+    );
+    // Nothing else has moved.
+    assert_eq!((n.verdict(), n.get(Count::Sleeps), n.get(Count::Holders)), (Ok(()), 13, 0));
+}
+
 /// An attempt that the chip refused is none.
 #[test]
 fn a_sleep_that_never_was_does_not_count() {

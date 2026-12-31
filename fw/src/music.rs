@@ -1,7 +1,10 @@
 //! The player's threads: one reads the card, one decodes. What is played goes
 //! on to [`crate::sound`], and what is pressed comes from the interface: see
 //! `hand_music`, whose plan this follows.
-use crate::{card, input, memory, mic, ui};
+use crate::{
+    awake::{Turn, is_alone, turn},
+    card, input, memory, mic, ui,
+};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use embassy_futures::{
     join::join,
@@ -171,7 +174,14 @@ async fn read() {
             Timer::after_millis(1).await;
             continue;
         }
-        let rest = Duration::from_millis(if reader.plays() { 100 } else { 10_000 });
+        turn(Turn::Music);
+        let rest = Duration::from_millis(if reader.plays() {
+            100
+        } else if is_alone() {
+            60_000
+        } else {
+            10_000
+        });
         let woken = select4(reader.wanted(), KEEP.wait(), CARD.wait(), Timer::after(rest)).await;
         if let Either4::Second(()) = woken {
             // It was taken out of there, and is wanted above.

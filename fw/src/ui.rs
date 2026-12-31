@@ -4,7 +4,7 @@
 //! too, a short piece at a time, while nobody moves anything.
 use crate::{
     apps::Apps,
-    awake::is_alone,
+    awake::{Turn, is_alone, turn},
     card,
     charge::Guarded,
     dog, flash,
@@ -404,6 +404,7 @@ pub async fn run() {
                 Either4::Third(()) => (None, true),
             };
         dog::interface(true);
+        turn(Turn::Interface);
         laps.end(Part::Wait);
         let start = Instant::now();
         tell_time(sys, start);
@@ -690,13 +691,13 @@ fn handle(shell: &mut Shell, sys: &mut System, e: Event, since: &mut Option<Inst
             shell.notify(sys, n, now);
         }
         What::Live => {
-            let minute = live::apply(&mut sys.rest);
+            let time = live::apply(&mut sys.rest);
             #[cfg(feature = "doze")]
             crate::doze::came(crate::doze::Round::Interface);
-            if minute && let Some(late) = live::into_minute() {
-                nap::minute(late);
+            if let Some((now, set)) = live::shown() {
+                nap::shown(now, set);
             }
-            shell.notify(sys, if minute { Notice::Minute } else { Notice::Changed }, now);
+            shell.notify(sys, if time { Notice::Minute } else { Notice::Changed }, now);
             return;
         }
         What::Place => {

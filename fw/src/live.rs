@@ -3,7 +3,7 @@
 #[cfg(feature = "doze")]
 use crate::doze;
 use crate::{
-    awake::{Awake, Who, is_alone},
+    awake::{Awake, Turn, Who, is_alone, turn},
     charge::Bus,
     input::{What, offer, send},
     memory, nap,
@@ -113,8 +113,9 @@ fn unix_us(c: ClockSample) -> i64 {
 }
 
 /// A crystal is wrong by up to 50 millionths. In light sleep an oscillator
-/// counts that is compared with the crystal once a minute: ten times that is a
-/// guess, nobody has measured it.
+/// counts, compared with the crystal at least once a minute, and what is put
+/// right then adds to the doubt, see [`mend`]. Ten times that of a crystal is a
+/// guess for the rest.
 const ONE_OFF_IN: u64 = if cfg!(feature = "doze") { 2_000 } else { 20_000 };
 /// The same if that comparison has failed since the clock was set. The length of
 /// a tick is one from the start then: a guess too.
@@ -302,8 +303,8 @@ pub fn set_network_time(t: &Time) -> Verdict {
     verdict
 }
 
-/// Copies what is known into the interface's services. True if the minute
-/// has changed.
+/// Copies what is known into the interface's services. True if the time has
+/// changed, or what the page of the clock says about it.
 pub fn apply(sys: &mut Bare) -> bool {
     let live = LIVE.lock(Cell::get);
     // Nothing invented: without a reading the battery is empty, not 72 %.
@@ -326,9 +327,24 @@ pub fn apply(sys: &mut Bare) -> bool {
     core::mem::replace(&mut sys.clock, news) != news || !same
 }
 
-/// How long ago the last full minute was, in microseconds.
-pub fn into_minute() -> Option<u64> {
-    LIVE.lock(Cell::get).clock.map(|c| unix_us(c).rem_euclid(60_000_000).unsigned_abs())
+/// The time that [`apply`] shows, in microseconds since 1970, and when the clock
+/// was set.
+pub fn shown() -> Option<(i64, i64)> {
+    let l = LIVE.lock(Cell::get);
+    l.clock.map(|c| (unix_us(c), l.set))
+}
+
+/// The clock went by a slow oscillator in sleep, whose length of a tick is
+/// known better now: forward by so many microseconds, or back. As much is a
+/// doubt from now on, as nobody knows how the tick changed in between.
+#[cfg(feature = "doze")]
+pub fn mend(us: i64) {
+    change(|l| {
+        if let Some(c) = &mut l.clock {
+            c.utc.unix_ns = c.utc.unix_ns.saturating_add(us * 1000);
+            c.uncertainty_ns = c.uncertainty_ns.saturating_add(us.unsigned_abs() * 1000);
+        }
+    });
 }
 
 /// How full the battery is, once the gauge has answered.
@@ -458,6 +474,7 @@ pub async fn battery(bus: &'static Bus) {
     let mut last = Battery::default();
     let mut budget = Budget::default();
     loop {
+        turn(Turn::Gauge);
         let played = Some(PLAYED.load(Ordering::Relaxed)).filter(|p| *p != REAL);
         match gauge.read().await {
             Ok(r) => {
