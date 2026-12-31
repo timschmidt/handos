@@ -3,7 +3,7 @@
 //!
 //! [`PARTS`] is made by `cargo xtask licences` from the packages that are
 //! compiled into the firmware (`fw/Cargo.lock`, for the device, without build
-//! tools) and from what those contain of other people's work: codecs, fonts,
+//! tools), from those of the image with Rune, and from what those contain of other people's work: codecs, fonts,
 //! the dictionary. Run it again when the dependencies change;
 //! `cargo xtask licences --check` tells whether that is due.
 //!
@@ -12,7 +12,7 @@
 //! them, with its copyright line.
 //!
 //! The texts lie in flash packed with DEFLATE, all in a few blocks, since many
-//! of them say the same: 16 KB instead of 91. The folder `texts` has them for
+//! of them say the same: 16 KB instead of 93. The folder `texts` has them for
 //! people who read this repository.
 //!
 //! For the screen, [`PARTS`] is a list with one row each, [`Room::text`]

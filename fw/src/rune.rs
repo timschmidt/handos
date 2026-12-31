@@ -388,7 +388,7 @@ pub async fn end() {
     if CLEAN.load(Ordering::Relaxed) {
         return;
     }
-    // In parts: 3 MB would hold up core 0 for a tenth of a second.
+    // In parts: all of it would hold up core 0 for a tenth of a second.
     for at in (RAM..RAM + RAM_BYTES).step_by(64 * 1024) {
         // SAFETY: the window, which nobody uses now.
         unsafe { core::ptr::write_bytes(at as *mut u8, 0, 64 * 1024) };

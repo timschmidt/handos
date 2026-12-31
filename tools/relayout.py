@@ -1,24 +1,23 @@
 #!/usr/bin/env python3
-"""Carry the bench unit over to the larger slots, with one single connection.
+"""Carry the bench unit over to slots of 4.94 MB, with one single connection.
 
   relayout.py NAME NEW.elf RUNE.bin [--at-next-start S] [--make-only]
   relayout.py NAME NEW.elf RUNE.bin --on-file FLASH.bin [--cut N]
 
-NAME-0xb000.bin and NAME-0xb10000.bin are the copies of the unit's stores. The
-first run makes them, so give it a NAME that is not used yet. Every other run
-takes them as they are, unless the old firmware ran again meanwhile and changed
-something: then they are made anew, and the former ones end in .older. They
-hold private data. NEW.elf and RUNE.bin are built for the new partitions
+What the owner has stored stays where it is. NAME-0xb000.bin and
+NAME-0xc90000.bin become copies of it all the same, if they are not there yet;
+they hold private data. NEW.elf and RUNE.bin are built for the new partitions
 (fw/partitions.csv); take the same two for every run.
 
 It can be repeated as a whole at any time: also when it was cut off anywhere,
 and when the unit does not start any more, as the chip's own loader answers
-then. What is there already is not written again. The order:
+then. What is there already is not written again. The unit has to run from its
+second slot at first. The order:
 
-  1  ota_0    the unit still starts its old firmware from ota_1, with all data
+  1  ota_0    the unit still starts its old firmware from ota_1
   2  otadata  from here it starts the new one. That sees that the table is not
               its own, keeps to its memory and leaves the stores alone
-  3  rune, records, and the other stores if they are not as in the copies
+  3  rune
   4  table    4 KB, last of all. Only a cut in this moment, or before the table
               is whole, leaves a unit that does not start: repeat the command
 
@@ -28,10 +27,8 @@ the boot loader would start. --cut N stops in the N-th write, after the part
 """
 import argparse
 import hashlib
-import json
 import os
 import struct
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -39,9 +36,7 @@ from pathlib import Path
 import install
 
 TABLE = install.TABLE
-OLD_SLOT_1, OLD_RECORDS, OLD_STORES = 0x410000, 0xB10000, 0x4E0000
-OLD_RECORDS_SIZE = 0x3C0000
-LOCK, MESSAGES = (0xB000, 0x4000), 0xED0000
+OLD_SLOT_1, OLD_RUNE = 0x4D0000, (0x990000, 0x300000)
 SECTOR = 4096
 CHILD = "--child"
 
@@ -154,49 +149,33 @@ def keep(path, data):
     os.rename(part, path)
 
 
-def carry(unit, name, new, rune, table, xtask):
+def carry(unit, name, new, rune, table):
     """All of it. Can stop anywhere, and begin again."""
-    copies = [(f"{name}-{at:#x}.bin", at, length) for at, length in (LOCK, (OLD_RECORDS, OLD_STORES))]
     start = bytearray(b"\xff" * install.SLOT_0)
     start[TABLE:TABLE + SECTOR] = unit.read(TABLE, SECTOR)
     start[install.OTADATA:install.OTADATA + 2 * SECTOR] = unit.read(install.OTADATA, 2 * SECTOR)
-    first = order(start)[:1]
-    old_table = entries(start).get((0x40, 2)) == (OLD_RECORDS, OLD_RECORDS_SIZE)
-    if old_table and first and first[0][0] == install.SLOT_0 and not unit.holds(install.SLOT_0, new):
+    first, now = order(start)[:1], entries(start)
+    want = entries(bytes(TABLE) + table.ljust(SECTOR, b"\xff"))
+    # An empty table is what a cut in the last write leaves.
+    ours = [k for k in want if k[0] == 0x40 and k[1] != 1]
+    if now and (any(now.get(k) != want[k] for k in ours) or now.get((0x40, 1)) not in (OLD_RUNE, want[0x40, 1])):
+        sys.exit("The unit has other partitions than this step knows. Nothing was written.")
+    is_old = now.get((0x40, 1)) == OLD_RUNE
+    if is_old and first and first[0][0] == install.SLOT_0 and not unit.holds(install.SLOT_0, new):
         sys.exit("The unit runs from its first slot, which would be overwritten first. Take the same NEW.elf as"
                  " before. If this is the first run: install a firmware with the install.py of the old layout and"
                  " let it pass its trial. Nothing was written.")
-    # Only the old firmware changes the old stores, and nothing of ours has been
-    # written there while that is the one to start.
-    untouched = old_table and bool(first) and first[0][0] == OLD_SLOT_1
-    there = all(os.path.exists(f) for f, _, _ in copies)
-    if not there and not untouched:
-        sys.exit(f"This unit was begun already, or has unknown partitions, and {copies[0][0]} and {copies[1][0]} are"
-                 " not both there. Nothing was written.")
-    if not there or untouched and not all(unit.holds(at, Path(f).read_bytes()) for f, at, _ in copies):
-        data = [unit.read(at, length) for _, at, length in copies]
-        for (f, at, length), d in zip(copies, data):
-            if os.path.exists(f):
-                os.replace(f, f"{f}.older")
-            keep(f, d)
+    for at, length in install.STORES:
+        copy = f"{name}-{at:#x}.bin"
+        if not os.path.exists(copy):
+            keep(copy, unit.read(at, length))
             print(f"copied {length} bytes from {at:#x}", flush=True)
-    lock, stores = (Path(f).read_bytes() for f, _, _ in copies)
-    if (len(lock), len(stores)) != (LOCK[1], OLD_STORES):
-        sys.exit("The copies do not have the right lengths. Nothing was written.")
-
-    # Before the first write everything is ready and compared.
-    records = f"{name}-records.bin"
-    if subprocess.run([xtask, "flash", "records", copies[1][0], records]).returncode:
-        sys.exit("The records could not be carried over. Nothing was written.")
 
     pieces = [
         ("firmware", install.SLOT_0, new),
         ("boot data", install.OTADATA, (install.record(1, install.VALID)).ljust(2 * SECTOR, b"\xff")),
-        # All of the place, as old records lie there.
+        # All of the place, as the end of the old image lies there.
         ("rune", install.RUNE, rune.ljust(install.RUNE_SIZE, b"\xff")),
-        ("records", install.RECORDS, Path(records).read_bytes()),
-        ("lock", LOCK[0], lock),
-        ("messages, settings", MESSAGES, stores[MESSAGES - OLD_RECORDS:]),
         ("table", TABLE, table),
     ]
     for what, at, data in pieces:
@@ -211,7 +190,7 @@ def carry(unit, name, new, rune, table, xtask):
 
 
 def make(new, rune, folder):
-    """The files for the new layout, and the tool that carries the records."""
+    """The files for the new layout."""
     firmware = install.image(new, folder / "new.bin", True).read_bytes()
     # It has to start under the old table too, and must not reach the old one.
     if len(firmware) > OLD_SLOT_1 - install.SLOT_0:
@@ -226,11 +205,8 @@ def make(new, rune, folder):
     if len(image) > install.RUNE_SIZE - 4 * SECTOR:
         sys.exit(f"{rune} is too long. Nothing was done.")
     install.table(folder / "table.bin")
-    run = subprocess.run(["cargo", "build", "--quiet", "-p", "xtask", "--message-format=json-render-diagnostics"],
-                         cwd=install.ROOT, check=True, stdout=subprocess.PIPE, text=True)
-    built = [m["executable"] for m in map(json.loads, run.stdout.splitlines()) if m.get("executable")]
     (folder / "rune.bin").write_bytes(image)
-    return [folder / "new.bin", folder / "rune.bin", folder / "table.bin", built[-1]]
+    return [folder / "new.bin", folder / "rune.bin", folder / "table.bin"]
 
 
 def child(seconds, port, name, *files):
@@ -241,12 +217,12 @@ def child(seconds, port, name, *files):
         port = install.next_start(float(seconds), 10)
         if not port:
             sys.exit("It did not start again while the disks were quiet, so nothing was sent.")
-    new, rune, table = (Path(f).read_bytes() for f in files[:3])
+    new, rune, table = (Path(f).read_bytes() for f in files)
     chip = tool.connect_esp(port=port, chip="esp32s3", connect_attempts=1, open_port_attempts=1)
     try:
         chip = tool.run_stub(chip)
         tool.attach_flash(chip)
-        carry(Unit(tool, chip), name, new, rune, table, files[3])
+        carry(Unit(tool, chip), name, new, rune, table)
     finally:
         tool.reset_chip(chip, "hard-reset")
         chip._port.close()
@@ -268,7 +244,7 @@ def main():
         if args.on_file:
             unit = OnFile(args.on_file, args.cut, args.written)
             try:
-                return carry(unit, args.name, *(f.read_bytes() for f in files[:3]), files[3])
+                return carry(unit, args.name, *(f.read_bytes() for f in files))
             finally:
                 at = starts(unit.flash)
                 print("It would not start: only the chip's own loader answers." if at is None else

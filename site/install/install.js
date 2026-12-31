@@ -40,6 +40,7 @@ class Port {
     this.queue = [];
     this.wake = () => {};
     this.lost = false;
+    this.patience = 10000;
   }
 
   async open() {
@@ -84,7 +85,7 @@ class Port {
   /** A write to a device that does not take it would wait for ever. */
   async inTime(what) {
     let timer;
-    const late = new Promise((_, no) => { timer = setTimeout(() => no(new Lost()), 10000); });
+    const late = new Promise((_, no) => { timer = setTimeout(() => no(new Lost()), this.patience); });
     try { return await Promise.race([what, late]); } finally { clearTimeout(timer); }
   }
 
@@ -343,19 +344,38 @@ async function connect(way) {
     stopped("The port cannot be opened. Another program may be using it, or another tab. On Linux you may lack the right to use it.");
     return;
   }
-  let r = await drive(state.port, way, LOOK);
-  if (r.stop === "Lost" && way === LINES) {
-    await state.port.close();
-    const port = await comesBack();
-    if (port) {
+  let r;
+  let isThere = true;
+  // Seen on a device, once in some fifteen times: after the restart it takes nothing for ten seconds, until its own
+  // watchdog restarts it. Another restart helps.
+  for (let i = 0; i < 3; i += 1) {
+    state.port.patience = 2500;
+    r = await drive(state.port, way, LOOK);
+    if (r.stop === "Lost" && way === LINES) {
+      await state.port.close();
+      const port = await comesBack();
+      isThere = Boolean(port);
+      if (!port) break;
       state.port = port;
+      port.patience = 2500;
       r = await drive(port, SAME, LOOK);
     }
+    if (way !== LINES || (r.stop !== "Lost" && r.stop !== "Silent")) break;
+    if (state.port.lost) {
+      await state.port.close();
+      const port = await comesBack();
+      isThere = Boolean(port);
+      if (!port) break;
+      state.port = port;
+    }
   }
+  state.port.patience = 10000;
   if (r.stop) {
     await leave();
     hear("Stopped");
-    stopped(r.text);
+    // Its port is there, and it takes nothing: that is no broken cable.
+    const isDeaf = r.stop === "Lost" && isThere && way === LINES;
+    stopped(isDeaf ? "The device does not answer. Bring it into its loader by hand, as described below, and connect again." : r.text);
     return;
   }
   looked(r);
@@ -413,6 +433,7 @@ async function bringBack() {
   if (!again) return;
   looked(again);
   $("found").prepend(Object.assign(document.createElement("p"), { textContent: "The copy is back on the device." }));
+  hear("The copy is back on the device.");
   refresh();
   $("h-device").focus();
 }
@@ -489,7 +510,7 @@ async function begin() {
     if (r?.good) state.copy = true;
     return r?.good ? "The file is whole and from this device. Whether it will do, the installation checks." : r?.stop === "OtherDevice" ? "This file is not from this device, or it does not say so." : null;
   });
-  chooser("own", 1, 0x4C0000, (r) => {
+  chooser("own", 1, 0x4F0000, (r) => {
     state.own = Boolean(r?.good);
     untick("ticks");
     return r?.good ? "This is a firmware for this device. It is used instead of a release." : null;

@@ -32,10 +32,12 @@ What changed everywhere: files live under `/.handos` instead of `/.orpheus`, ref
 | `hand-audio`, `src/mp3` | based on mbop3, itself a port of minimp3 | MIT OR Apache-2.0, `crates/hand-audio/licenses/mp3-mbop3-*.txt`; minimp3 is CC0 |
 | `hand-audio`, `src/vorbis` | one table from lewton | MIT OR Apache-2.0 |
 | `hand-speech`, `src/lexicon.bin`, `data/eval.tsv` | made from the CMU Pronouncing Dictionary | BSD-2-Clause, `crates/hand-speech/data/LICENSE-CMUDICT` |
-
 | `site/install/loader.bin` | the second stage boot loader of ESP-IDF v5.5.1-838-gd66ebb86d2e, as espflash 4.3.0 brings it | Apache-2.0, `site/install/loader-LICENSE.txt` |
+| `hand-web`, `card/` | a map from OpenStreetMap, two recordings, two books, three pictures for the page Try | each its own, all may be passed on: `crates/hand-web/card/CREDITS.txt` |
 
 That file is what `espflash save-image --merge --chip esp32s3 -s 16mb -m dio -f 80mhz` writes at address 0, without the empty rest: 21,056 bytes, SHA-256 `684266af0f8991b925206f7a284105de8d041871295667cfb7bc0e2256f02623`. The page Install writes no other one, as `crates/hand-install/src/map.rs` names it. It was built without going back to the older firmware by itself; `hand-trial` does that. The protocol of the chip's loader in that crate is our own, after Espressif's documents and its library `esp-serial-flasher` (Apache-2.0); none of its code was taken, nor any of esptool, which is GPL.
+
+The page Try also follows Orpheus: `site/try/try.js`, `xtask/src/web.rs` and `crates/hand-web/tests/page.mjs` say where. The recordings, books and pictures are from its demo card.
 
 The licence texts must also reach the user of a finished firmware. `cargo xtask licences` collects them into the crate `hand-about` for the About screen, from the packages that the firmware is really built from; work inside our own crates, as in the table above, is listed by hand in `xtask/src/licences.rs`. Run it when the firmware's dependencies change.
 

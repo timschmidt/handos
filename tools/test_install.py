@@ -129,12 +129,12 @@ class Install(unittest.TestCase):
                 install.image(elf, Path(d, "x.bin"), True)
 
     def test_the_boot_data_come_last(self):
-        c = install.command("/dev/ttyX", "t", [(0x4d0000, Path("n")), (0x9000, Path("b"))], save="s")
-        self.assertEqual(c[1:], [install.CHILD, "0", "/dev/ttyX", "t", "s", "0x4d0000", "n", "0x9000", "b"])
+        c = install.command("/dev/ttyX", "t", [(0x500000, Path("n")), (0x9000, Path("b"))], save="s")
+        self.assertEqual(c[1:], [install.CHILD, "0", "/dev/ttyX", "t", "s", "0x500000", "n", "0x9000", "b"])
 
     def test_one_connection_copies_then_writes_then_starts(self):
         with tempfile.TemporaryDirectory() as d:
-            name, all_ = f"{d}/old", [(0x4d0000, "n"), (0x9000, "b")]
+            name, all_ = f"{d}/old", [(0x500000, "n"), (0x9000, "b")]
             table = install.table(Path(d, "table"))
             tool = FakeTool()
             install.transfer(tool, "/dev/ttyX", table, all_, name)

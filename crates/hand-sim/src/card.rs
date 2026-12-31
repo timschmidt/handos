@@ -2,15 +2,70 @@
 
 use hand_fs::host::{FileDisk, HostError, SparseDisk, blank, block_on};
 use hand_fs::{BlockDevice, CacheSlot, DateTime, Error, FsKind, MountOptions, OpenMode, Sector, Volume, format};
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::path::Path;
+use std::rc::Rc;
 
 /// The size of a card made here.
 const NEW: u64 = 1 << 30;
+/// Of a card in memory: 64 MB.
+const SECTORS: u32 = 64 << 11;
 
 pub enum Card {
     Memory(SparseDisk),
     File(FileDisk),
+    /// In memory, and somebody keeps elsewhere what is written.
+    Watched(Watched),
+}
+
+/// A card in memory of which somebody else has a second handle: a clone is the
+/// same card.
+#[derive(Clone)]
+pub struct Watched {
+    disk: Rc<RefCell<SparseDisk>>,
+    written: Rc<RefCell<BTreeSet<u32>>>,
+}
+
+impl Watched {
+    /// An empty card, always the same one, with these sectors over it.
+    #[must_use]
+    pub fn new(saved: impl IntoIterator<Item = (u32, Sector)>) -> Self {
+        let mut disk = blank(FsKind::ExFat, 8, SECTORS);
+        saved.into_iter().filter(|(lba, _)| *lba < SECTORS).for_each(|(lba, s)| disk.set_sector(lba, &s));
+        Self { disk: Rc::new(RefCell::new(disk)), written: Rc::default() }
+    }
+
+    /// Sectors that were written since the last call.
+    #[must_use]
+    pub fn take_written(&self) -> BTreeSet<u32> {
+        self.written.take()
+    }
+
+    #[must_use]
+    pub fn sector(&self, lba: u32) -> Sector {
+        self.disk.borrow().sector(lba)
+    }
+
+    fn range(lba: u32, len: usize) -> Result<std::ops::Range<u32>, HostError> {
+        let end = u32::try_from(len).ok().and_then(|n| lba.checked_add(n)).filter(|e| *e <= SECTORS);
+        end.map(|e| lba..e).ok_or(HostError::OutOfRange)
+    }
+
+    fn read(&self, lba: u32, buf: &mut [Sector]) -> Result<(), HostError> {
+        let disk = self.disk.borrow();
+        Self::range(lba, buf.len())?.zip(buf).for_each(|(i, s)| *s = disk.sector(i));
+        Ok(())
+    }
+
+    fn write(&self, lba: u32, buf: &[Sector]) -> Result<(), HostError> {
+        let all = Self::range(lba, buf.len())?;
+        let mut disk = self.disk.borrow_mut();
+        all.clone().zip(buf).for_each(|(i, s)| disk.set_sector(i, s));
+        self.written.borrow_mut().extend(all);
+        Ok(())
+    }
 }
 
 impl BlockDevice for Card {
@@ -19,24 +74,28 @@ impl BlockDevice for Card {
         match self {
             Self::Memory(d) => d.read(lba, buf).await,
             Self::File(d) => d.read(lba, buf).await,
+            Self::Watched(d) => d.read(lba, buf),
         }
     }
     async fn write(&mut self, lba: u32, buf: &[Sector]) -> Result<(), HostError> {
         match self {
             Self::Memory(d) => d.write(lba, buf).await,
             Self::File(d) => d.write(lba, buf).await,
+            Self::Watched(d) => d.write(lba, buf),
         }
     }
     async fn sync(&mut self) -> Result<(), HostError> {
         match self {
             Self::Memory(d) => d.sync().await,
             Self::File(d) => d.sync().await,
+            Self::Watched(_) => Ok(()),
         }
     }
     fn sector_count(&self) -> u32 {
         match self {
             Self::Memory(d) => d.sector_count(),
             Self::File(d) => d.sector_count(),
+            Self::Watched(_) => SECTORS,
         }
     }
 }
@@ -49,26 +108,16 @@ impl Card {
     /// A card in memory, 64 MB, exFAT.
     #[must_use]
     pub fn empty() -> Self {
-        Self::Memory(blank(FsKind::ExFat, 8, 64 << 11))
+        Self::Memory(blank(FsKind::ExFat, 8, SECTORS))
     }
 
     /// The same with a book, two tunes and a few other files.
     #[must_use]
     pub fn sample() -> Self {
         let mut card = Self::empty();
-        let pier = bitmap(360, 270, pier);
-        let ball = bitmap(200, 300, ball);
-        let bell = tune("Fog Bell", 1, &[0, 7, 12, 7, 3, 10, 15, 10], 700);
-        let tide = tune("Low Tide", 2, &[12, 10, 7, 5, 3, 5, 0, -5], 450);
-        for (path, bytes) in [
-            ("/Books/The Fog Bell.md", STORY.as_bytes()),
-            ("/Read me.txt", HELLO.as_bytes()),
-            ("/Music/Pier/01 Fog Bell.wav", &bell),
-            ("/Music/Pier/02 Low Tide.wav", &tide),
-            ("/Pictures/Pier.bmp", &pier),
-            ("/Pictures/Shapes/Ball.bmp", &ball),
-        ] {
-            put(&mut card, path, bytes).expect("the card in memory has room");
+        put(&mut card, "/Read me.txt", HELLO.as_bytes()).expect("the card in memory has room");
+        for (path, bytes) in samples() {
+            put(&mut card, path, &bytes).expect("the card in memory has room");
         }
         card
     }
@@ -109,6 +158,18 @@ impl Card {
         let cache = Box::leak(vec![CacheSlot::EMPTY; 8].into_boxed_slice());
         block_on(Volume::mount(self, cache, MountOptions::default()))
     }
+}
+
+/// A book, two tunes and two pictures, all made here.
+#[must_use]
+pub fn samples() -> [(&'static str, Vec<u8>); 5] {
+    [
+        ("/Books/The Fog Bell.md", STORY.into()),
+        ("/Music/Pier/01 Fog Bell.wav", tune("Fog Bell", 1, &[0, 7, 12, 7, 3, 10, 15, 10], 700)),
+        ("/Music/Pier/02 Low Tide.wav", tune("Low Tide", 2, &[12, 10, 7, 5, 3, 5, 0, -5], 450)),
+        ("/Pictures/Pier.bmp", bitmap(360, 270, pier)),
+        ("/Pictures/Shapes/Ball.bmp", bitmap(200, 300, ball)),
+    ]
 }
 
 /// A picture as a BMP file. `at` gives the grey at a place, 255 for white.

@@ -93,6 +93,11 @@ pub struct Bare {
     /// The part under test. Whoever works it does what [`Bench::run_test`]
     /// says as long as this stands.
     pub testing: Option<Test>,
+    /// Apps that cannot work here at all, though this firmware has them: the
+    /// recorder where there is no microphone.
+    pub lacks: &'static [Id],
+    /// The terminal reaches something without a network.
+    pub local_console: bool,
     /// All lights go on while they are tested.
     pub can_light: bool,
     /// Satellites and positions of the receiver reach [`Map`](crate::map::Map).
@@ -157,6 +162,8 @@ impl Bare {
             wakes: Wakes::default(),
             cities: Cities::default(),
             testing: None,
+            lacks: &[],
+            local_console: false,
             can_light: false,
             can_locate: false,
             microphone: None,
@@ -266,6 +273,7 @@ impl Device for Bare {
             }
             Feature::Pref(p) => !matches!(p, Pref::LookForUpdates | Pref::EarlyVersions),
             // Until something sends, by mesh, over the Wi-Fi or as text messages.
+            Feature::App(id) if self.lacks.contains(&id) => false,
             Feature::App(Id::Messages) => self.modem || self.can_mesh() || self.radios[Radio::Wifi as usize].is_some(),
             Feature::App(Id::Post | Id::WriteTo) => self.radios[Radio::Wifi as usize].is_some(),
             // To hear who is near is enough for these.
@@ -274,8 +282,8 @@ impl Device for Bare {
                 self.radios[Radio::Mesh as usize].is_some() || self.radios[Radio::Wifi as usize].is_some()
             }
             Feature::App(Id::Vpn | Id::VpnEdit | Id::VpnOpened) => self.radios[Radio::Wifi as usize].is_some(),
-            // Without Wi-Fi there is no way to a host.
-            Feature::App(Id::Hosts) => self.radios[Radio::Wifi as usize].is_some(),
+            // Without Wi-Fi there is no way to a host, unless it is in here.
+            Feature::App(Id::Hosts) => self.local_console || self.radios[Radio::Wifi as usize].is_some(),
             Feature::App(_) => true,
             Feature::Flag(_) => true,
         }

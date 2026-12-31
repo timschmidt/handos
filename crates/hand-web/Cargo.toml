@@ -1,0 +1,35 @@
+[package]
+name = "hand-web"
+description = "HandOS in a browser: the simulator's device behind the page site/try"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+hand-sim = { path = "../hand-sim", default-features = false }
+hand-apps = { path = "../hand-apps" }
+hand-fs = { path = "../hand-fs", features = ["std"] }
+hand-system = { path = "../hand-system" }
+hand-term = { path = "../hand-term" }
+hand-ui = { path = "../hand-ui" }
+uc8253 = { path = "../uc8253" }
+embassy-futures = "0.1.2"
+embedded-hal = "1"
+embedded-hal-async = "1"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+embassy-time-driver = "0.2"
+# The tool `wasm-bindgen` has to have the same version: `xtask/src/web.rs`.
+wasm-bindgen = "=0.2.130"
+
+[dev-dependencies]
+png = "0.18"

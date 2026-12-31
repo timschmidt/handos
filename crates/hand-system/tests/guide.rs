@@ -220,7 +220,10 @@ fn links_and_pictures_lead_somewhere() {
                         wrong("no such heading");
                     }
                 } else if !place.is_empty() {
-                    wrong("a heading that nobody checks");
+                    let other = fs::read_to_string(dir.join(path)).unwrap();
+                    if !path.ends_with(".md") || !lines(&other).any(|l| anchor(l.0) == place) {
+                        wrong("no such heading there");
+                    }
                 }
             }
         }
@@ -233,13 +236,17 @@ fn links_and_pictures_lead_somewhere() {
 #[test]
 fn bold_words_stand_on_a_screen() {
     let words: BTreeSet<_> = words().into_values().flatten().collect();
+    // One chapter is about a page of the website, not of the device.
+    let page =
+        ["html", "js"].map(|e| fs::read_to_string(root().join("site/install/install").with_extension(e)).unwrap());
+    let on_page = |b: &str| page.iter().any(|p| p.contains(&format!(">{b}<")) || p.contains(&format!("\"{b}\"")));
     let (mut bad, mut count) = (Vec::new(), 0);
     for (file, text) in chapters() {
         for (_, n, line) in lines(&text) {
             assert!(line.matches("**").count() % 2 == 0, "{file}:{n}: a bold text ends in another line");
             for b in between(line, "**") {
                 count += 1;
-                if !words.contains(b) {
+                if !words.contains(b) && !(file == "install.md" && on_page(b)) {
                     bad.push(format!("{file}:{n}: {b}"));
                 }
             }

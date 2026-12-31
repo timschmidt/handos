@@ -41,8 +41,8 @@ import check_paths
 
 ROOT = Path(__file__).resolve().parent.parent
 # fw/build.rs compares these with fw/partitions.csv.
-TABLE, OTADATA, SLOT_0, SLOT_1, SLOT_SIZE = 0x8000, 0x9000, 0x10000, 0x4D0000, 0x4C0000
-RUNE, RUNE_SIZE, RECORDS = 0x990000, 0x300000, 0xC90000
+TABLE, OTADATA, SLOT_0, SLOT_1, SLOT_SIZE = 0x8000, 0x9000, 0x10000, 0x500000, 0x4F0000
+RUNE, RUNE_SIZE, RECORDS = 0x9F0000, 0x2A0000, 0xC90000
 # (start, length): lock, and records to settings.
 STORES = ((0xB000, 0x4000), (RECORDS, 0x360000))
 # What the guard of the charger says: nothing without it may be installed.

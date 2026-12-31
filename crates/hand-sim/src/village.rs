@@ -166,7 +166,12 @@ fn draw_tile(zoom: u8, x: u32, y: u32) -> Vec<u8> {
 /// The whole file.
 #[must_use]
 pub fn build() -> Vec<u8> {
-    let text = "Ferrow and the lake\n© OpenStreetMap contributors";
+    build_as("Ferrow and the lake\n© OpenStreetMap contributors")
+}
+
+/// The same with another title, and in a second line where it comes from.
+#[must_use]
+pub fn build_as(text: &str) -> Vec<u8> {
     let (a, b) = ((-90., -60.), (340., 400.));
     let ground = |p: P| {
         let (x, y) = tile(p, 22);

@@ -1,0 +1,26 @@
+# Rune for the page, a module of its own: it needs another compiler than HandOS, as `crates/hand-rune` does.
+[workspace]
+
+[package]
+name = "hand-web-rune"
+description = "Rune for HandOS in a browser"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+bench = false
+
+[dependencies]
+hand-rune = { path = "../../hand-rune", default-features = false, features = ["fmt"] }
+hand-rune-abi = { path = "../../hand-rune-abi" }
+rlsf = { version = "0.2.3", default-features = false }
+
+[profile.release]
+opt-level = 2
+lto = "fat"
+codegen-units = 1
+panic = "abort"

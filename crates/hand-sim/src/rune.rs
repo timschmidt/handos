@@ -3,6 +3,7 @@
 //! link to it and back, as shared memory does on the device.
 
 use crate::machine::{Machine, keep};
+use embassy_time::{Duration, Instant};
 use hand_apps::bench::Memory;
 use hand_apps::fake::rune::Desk;
 use hand_apps::strings::EN;
@@ -16,14 +17,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::AtomicU32;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
-use std::time::{Duration, Instant};
 
-/// Frames that are words of the link, not messages.
+/// Frames that are words of the link, not messages. `hand_rune::pc::pipe` knows them too.
 const STOP: u16 = 0xFFF0;
 const GO_ON: u16 = 0xFFF1;
 const CLOCK: u16 = 0xFFF2;
 
-type Frame = (u16, Vec<u8>);
+/// The kind of a message, and its bytes.
+pub type Frame = (u16, Vec<u8>);
 
 /// A desk with the invented Rune, for the packet's scenes.
 #[must_use]
@@ -35,7 +36,8 @@ pub fn invented() -> Option<&'static mut Desk> {
 /// The running engine and the lines to it. It ends with this value.
 pub struct Engine {
     program: PathBuf,
-    child: Child,
+    /// Its process, if it is one of its own.
+    child: Option<Child>,
     to: Option<Sender<Frame>>,
     from: Receiver<Frame>,
     ring: &'static [AtomicU32],
@@ -95,9 +97,23 @@ impl Engine {
                 }
             }
         });
-        Ok(Self {
-            program: program.into(),
-            child,
+        let mut e = Self::at(to, from, ring);
+        (e.program, e.child) = (program.into(), Some(child));
+        Ok(e)
+    }
+
+    /// An engine that somebody else runs, such as a worker of a browser: what
+    /// it has to be told, and where its answers go.
+    #[must_use]
+    pub fn elsewhere(ring: &'static [AtomicU32]) -> (Self, Receiver<Frame>, Sender<Frame>) {
+        let ((back, from), (to, out)) = (channel(), channel());
+        (Self::at(to, from, ring), out, back)
+    }
+
+    fn at(to: Sender<Frame>, from: Receiver<Frame>, ring: &'static [AtomicU32]) -> Self {
+        Self {
+            program: PathBuf::new(),
+            child: None,
             to: Some(to),
             from,
             ring,
@@ -107,7 +123,7 @@ impl Engine {
             clock: None,
             since: Instant::now(),
             buf: vec![0; MESSAGE_MAX],
-        })
+        }
     }
 
     /// Ends it, and says how to start another one.
@@ -116,10 +132,10 @@ impl Engine {
         (self.program.clone(), self.ring)
     }
 
-    /// Its process, for tests that let it die.
+    /// Its process, for tests that let it die. 0 if it has none of its own.
     #[must_use]
     pub fn process(&self) -> u32 {
-        self.child.id()
+        self.child.as_ref().map_or(0, Child::id)
     }
 
     fn tell(&self, kind: u16, b: &[u8]) {
@@ -135,19 +151,19 @@ impl Engine {
         let (start, most) = (Instant::now(), Duration::from_millis(ms));
         // While the ring is full, only this side can make room.
         if self.waiting.is_none() {
-            self.waiting = self.from.recv_timeout(most).ok();
+            self.waiting = self.from.recv_timeout(most.into()).ok();
         }
         if self.waiting.is_none() {
-            std::thread::sleep(most.saturating_sub(start.elapsed()));
+            std::thread::sleep(most.checked_sub(start.elapsed()).unwrap_or(Duration::MIN).into());
         }
-        (start.elapsed().as_millis() as u64).clamp(1, ms.max(1))
+        start.elapsed().as_millis().clamp(1, ms.max(1))
     }
 
     /// Brings everything both ways. `local` is the time in the owner's zone.
     /// False if the engine is gone.
     pub fn carry(&mut self, local: i64) -> bool {
         let Ok(link) = Link::join(self.ring) else { return false };
-        let ahead = local - self.since.elapsed().as_secs() as i64;
+        let ahead = local - self.since.elapsed().as_secs().cast_signed();
         if self.clock.is_none_or(|c| (c - ahead).abs() > 1) {
             self.clock = Some(ahead);
             self.tell(CLOCK, &local.to_le_bytes());
@@ -183,14 +199,15 @@ impl Drop for Engine {
     fn drop(&mut self) {
         // The end of its input ends it; if it hangs, nothing is lost.
         self.to = None;
+        let Some(child) = &mut self.child else { return };
         for _ in 0..20 {
-            if !matches!(self.child.try_wait(), Ok(None)) {
+            if !matches!(child.try_wait(), Ok(None)) {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        _ = self.child.kill();
-        _ = self.child.wait();
+        _ = child.kill();
+        _ = child.wait();
     }
 }
 
@@ -228,7 +245,21 @@ pub fn install(sys: &mut impl Machine, path: &Path, foreign: bool) -> Result<u32
             Package { manifest, icon: None, source }
         }
     };
+    arrive(sys, &p, foreign).ok_or_else(|| format!("{}: too long, or too many programs", path.display()))
+}
+
+/// The same with the three files of an app's folder.
+///
+/// # Errors
+/// A sentence about what is wrong with them.
+pub fn install_parts(sys: &mut impl Machine, app: &[u8], icon: Option<&[u8]>, source: &[u8]) -> Result<u32, String> {
+    let p = package::read_folder(app, icon, source).map_err(|e| format!("an app: {e}"))?;
+    arrive(sys, &p, false).ok_or_else(|| "too long, or too many programs".into())
+}
+
+fn arrive(sys: &mut impl Machine, p: &Package<'_>, foreign: bool) -> Option<u32> {
     let Package { manifest: m, icon, source } = p;
+    let (icon, source) = (*icon, *source);
     let category = EN.categories.iter().position(|c| *c == m.category.as_str()).unwrap_or(3) as u8;
     let from = foreign.then_some(("a file", "by hand-sim"));
     let app = Arrival {
@@ -241,5 +272,5 @@ pub fn install(sys: &mut impl Machine, path: &Path, foreign: bool) -> Result<u32
         package: m.id.as_str(),
         author: None,
     };
-    sys.install(&app).ok_or_else(|| format!("{}: too long, or too many programs", path.display()))
+    sys.install(&app)
 }

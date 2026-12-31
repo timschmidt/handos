@@ -118,7 +118,7 @@ static_cell = "2.1"
 png = "0.18"
 
 [profile.release]
-# All of HandOS must fit into a slot of 4.75 MB, and almost all of it waits: for
+# All of HandOS must fit into a slot of 4.94 MB, and almost all of it waits: for
 # the owner, the card or the network.
 opt-level = "s"
 lto = "fat"
