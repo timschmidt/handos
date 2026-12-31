@@ -1581,6 +1581,23 @@ strings! {
          wants something.",
     ],
     keep: &'static str = "Keep",
+    // An app from a file. After "From", as the way it came.
+    the_card: &'static str = "the card",
+    not_taken: &'static str = "Not taken",
+    // Of a file that was opened as an app: not one, for a later HandOS, too
+    // large, damaged, a wrong head, hidden characters.
+    bad_app: [&'static str; 6] = [
+        "This is not an app of HandOS. In Files, “Open with…” shows it as text.",
+        "It needs a newer HandOS.",
+        "It is larger than an app can be.",
+        "The file is damaged. A part of it is missing, or was changed.",
+        "What stands at its beginning is missing or makes no sense.",
+        "Its text has characters that cannot be seen. They could hide what it does.",
+    ],
+    app_from_inside: &'static str = "Apps open from the card only",
+    keep_it_first: &'static str = "Keep it first",
+    app_saved: &'static str = "Saved in the folder Apps, without its data",
+    run_it_first: &'static str = "Run it first: its file says what it asks for",
     kept_in_rune: &'static str = "It is with your programs",
     edit_this_app: &'static str = "Edit this app",
     about_access: &'static str = "About, access…",

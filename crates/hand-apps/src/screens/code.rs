@@ -133,11 +133,21 @@ fn text_command(ui: &mut Ui<'_>, w: &mut Workshop<'_>, full: &'static str, nothi
 
 impl Code {
     fn start(&mut self, cx: &mut Cx<'_>) -> Nav {
+        // To take an app and to start it are two decisions.
+        if self.waits(cx) {
+            cx.toast(cx.s.keep_it_first);
+            return Nav::Stay;
+        }
         self.started = true;
         match run(cx, self.id, true) {
             Nav::Stay => self.outcome(cx),
             nav => self.arrive(cx, nav),
         }
+    }
+
+    /// It has arrived, and the owner has not decided on it yet.
+    fn waits(&self, cx: &Cx<'_>) -> bool {
+        self.foreign && cx.sys.parcel().is_some_and(|p| p.id == self.id)
     }
 
     fn outcome(&mut self, cx: &mut Cx<'_>) -> Nav {
@@ -164,6 +174,19 @@ impl Code {
     /// A key, or the sign that a key of the strip or the sheet stands for.
     fn key(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
         let s = cx.s;
+        if self.waits(cx) {
+            // What is kept has to be what came, so it can only be read. Then
+            // Backspace leads back, as wherever there is nothing to type.
+            let types = |k| matches!(k, Key::Char(_) | Key::Sign(_) | Key::Enter | Key::Command('X' | 'V' | 'Z'));
+            match ui.press().map(|p| p.key) {
+                Some(Key::Backspace) => return,
+                Some(k) if types(k) => {
+                    cx.toast(s.keep_it_first);
+                    return ui.take();
+                }
+                _ => {}
+            }
+        }
         with(cx, |w| {
             if text_command(ui, w, s.text_full, [s.nothing_selected, s.nothing_to_undo]) {
                 return;
@@ -417,6 +440,7 @@ impl Screen for Code {
         } else {
             match ui.code_strip(&icons::PLAY, s.run) {
                 Some(CodeKey::Last) => nav = self.start(cx),
+                Some(CodeKey::Pair(_) | CodeKey::Close(_)) if self.waits(cx) => cx.toast(s.keep_it_first),
                 Some(CodeKey::Pair(k) | CodeKey::Close(k)) => {
                     self.signs = None;
                     if with(cx, |w| w.sign(k)) == Some(Keyed::Full) {
@@ -425,7 +449,7 @@ impl Screen for Code {
                 }
                 None => {}
             }
-            if ui.key(Key::Symbols) {
+            if ui.key(Key::Symbols) && !self.waits(cx) {
                 self.signs = Some(Signs::default());
             }
             self.key(ui, cx);
@@ -497,7 +521,9 @@ impl Screen for Code {
         m.item(s.find_replace, 'F', command::FIND).item(s.go_to_function, 'G', command::GO_TO);
         m.item(s.look_up_word, 'L', command::LOOK_UP).group();
         // One's own programs need no such line, and eight are the most.
-        if self.foreign {
+        if self.waits(cx) {
+            // It is not even kept yet.
+        } else if self.foreign {
             m.item(s.make_it_mine, 'M', command::ADOPT);
         } else {
             m.item(s.tidy, 'T', command::TIDY);

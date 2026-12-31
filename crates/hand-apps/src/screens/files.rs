@@ -51,6 +51,13 @@ impl Files {
                 cx.sys.picture_of_file(i);
                 Nav::Go(Id::Picture, ASKED)
             }
+            Some(Id::Received) => {
+                if cx.sys.open_app_file(i) {
+                    return Nav::Go(Id::Received, 0);
+                }
+                cx.toast(cx.s.app_from_inside);
+                Nav::Stay
+            }
             Some(_) => {
                 if cx.sys.has(Part::Music) && cx.sys.play_file(i) {
                     return Nav::Go(Id::Music, 0);
@@ -90,6 +97,7 @@ fn app_for(name: &str) -> Option<Id> {
         () if is(&["hmap", "gpx"]) => Id::Maps,
         () if is(&["epub", "fb2", "txt", "md"]) => Id::Books,
         () if is(&["jpg", "jpeg", "png", "bmp", "gif", "qoi"]) => Id::Pictures,
+        () if is(&["rn"]) => Id::Received,
         () if is(&["mp3", "flac", "wav", "opus", "ogg", "m4a"]) => Id::Music,
         () => return None,
     })

@@ -237,6 +237,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.next_list.clear();
         self.care.set_card(there);
         self.updates.set_card();
+        self.rune.set_card(self.words);
         self.folder.set_card(there);
         self.reader.set_card(there);
         self.gallery.set_card(there);
@@ -262,7 +263,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
                 return done;
             }
         }
-        if self.care.step(card, self.words).await {
+        if self.care.step(card, self.words).await || self.app_step(card).await {
             return Work::Changed;
         }
         if self.care.is_ending() {
@@ -444,6 +445,13 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             _ => None,
         };
         self.next_list.front = self.turns.front;
+        // An app from a file is there as long as somebody decides on it. What
+        // comes over the page by itself does not end that.
+        let decides = matches!(screen, Id::Received | Id::Code | Id::GoTo | Id::Output)
+            || matches!(screen, Id::Reference | Id::RefModule | Id::RefPage);
+        if !decides && !matches!(screen, Id::Lock | Id::Pin | Id::Alarm | Id::InCall) {
+            self.drop_visitors();
+        }
     }
 
     /// Once after something could not be written to the card: true if it is

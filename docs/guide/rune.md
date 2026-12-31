@@ -89,7 +89,15 @@ By itself an app sees nothing of yours. If it wants the calendar, your position 
 
 ## Apps from other people
 
-HandOS never says that an app is safe. An app from somebody else has what you allow it, and a mistake in HandOS could give it more. So:
+HandOS never says that an app is safe. An app from somebody else has what you allow it, and a mistake in HandOS could give it more.
+
+An app comes as a file that ends in `.rn`. Put it on the card and open it in **Files**. The page **New app** says what it can ask for. **Read it** shows its text, **Keep** puts it into **Rune**, and nothing has started yet. If you leave the page without **Keep**, nothing of it stays.
+
+![An app from the card](../../design/screens/r24c-from-card.png)
+
+If you have that app already, the button is **Update**. A file cannot prove who made it: say yes only if you know where it is from, as the new one gets the data of the old one.
+
+Before you start one:
 
 1. Read it. The text is always there. Or run it only if it comes from somebody to whom you would lend the unlocked device.
 2. Refuse what it does not need, above all the network together with anything personal.
@@ -106,6 +114,10 @@ HandOS never says that an app is safe. An app from somebody else has what you al
 In Home and in the list of the last apps such an app has a person in the corner of its picture. Its page, **About, access…**, says where it came from, and whether it was changed on this device. **Make it mine** in the editor takes the marks away: only for what you have read.
 
 An app that does not let you go: press `sym`, then hold `⌫`. Or hold its name at the top, and choose **Home**. Both work whatever the app does.
+
+## Giving an app away
+
+On the page **About, access…** of an app of yours, `sym` `S` is **Save to card**. It writes a file into the folder `Apps`: the text of the app, its name and its picture, and what it may ask for. What the app has saved is not in it. What you wrote into the text yourself is, so look for names and passwords there. The app has to have run once since you last changed it.
 
 ## Going on
 

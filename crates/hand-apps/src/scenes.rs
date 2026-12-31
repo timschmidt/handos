@@ -35,7 +35,7 @@ fn next() -> Offer {
 }
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 221] = [
+pub static SCENES: [(&str, Scene); 223] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -840,6 +840,7 @@ pub static SCENES: [(&str, Scene); 221] = [
     }),
     ("r17b-app-asks", |s| {
         s.sys.rune.receive();
+        crate::services::Programs::keep_parcel(&mut s.sys, true);
         s.open(Id::Code, 7);
         s.caret("// Tide clock", true);
         s.type_text(" ui::ask");
@@ -901,6 +902,14 @@ pub static SCENES: [(&str, Scene); 221] = [
         s.sys.rune.is_newer(3);
         s.open(Id::Received, 0);
         s.tap(105, 303);
+    }),
+    ("r24c-from-card", |s| {
+        crate::services::Programs::open_app_file(&mut s.sys, 0);
+        s.open(Id::Received, 0);
+    }),
+    ("r24d-not-taken", |s| {
+        s.sys.rune.arriving = crate::services::Arriving::Refused(crate::strings::EN.bad_app[3]);
+        s.open(Id::Received, 0);
     }),
 ];
 

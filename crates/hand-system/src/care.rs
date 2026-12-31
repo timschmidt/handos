@@ -179,7 +179,11 @@ impl Care {
     }
 
     pub(crate) fn refuse(&mut self, why: &'static str) {
-        self.news = Some(Notice::Refused(why));
+        self.tell(Notice::Refused(why));
+    }
+
+    pub(crate) fn tell(&mut self, news: Notice) {
+        self.news = Some(news);
     }
 
     /// Writes the lines that the page of a crash shows to the card.

@@ -686,6 +686,21 @@ fn packages() {
     let changed = file.replace("My habits", "My hobits");
     assert_eq!(package::read(changed.as_bytes()).err(), Some(BadPackage::Damaged));
     assert_eq!(package::read(b"pub fn main() {}").err(), Some(BadPackage::NotAnApp));
+    // So is any part that is missing, and any one byte.
+    let start = file.find("\n\n").unwrap() + 2;
+    assert!((0..file.len()).all(|n| package::read(&file.as_bytes()[..n]).is_err()));
+    for i in start..file.len() {
+        let mut b = file.clone().into_bytes();
+        b[i] ^= 1;
+        assert!(package::read(&b).is_err(), "{i}");
+    }
+    // What runs has to be what is read.
+    for c in ['\u{200b}', '\u{202e}', '\u{ad}', '\u{3164}', '\u{e0041}', '\u{8}'] {
+        let hidden = Package { source: &format!("let a{c} = 1;"), ..p };
+        let mut file = String::new();
+        hidden.write(&mut file).unwrap();
+        assert_eq!(package::read(file.as_bytes()).err(), Some(BadPackage::Hidden), "{c:?}");
+    }
 
     let mut txt = String::new();
     package::write_app_txt(&p.manifest, &mut txt).unwrap();

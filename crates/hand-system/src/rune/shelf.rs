@@ -177,6 +177,12 @@ impl Project {
         }
     }
 
+    /// It came from a file, of which nobody knows whose it is. It does not wait
+    /// longer than its page is open.
+    pub fn is_visitor(&self) -> bool {
+        self.waits && self.origin.is_some_and(|o| o.by.0.is_empty())
+    }
+
     /// The rows that the owner sees, with their places.
     pub fn shown(&self) -> impl Iterator<Item = (usize, &Access)> {
         self.rows.iter().enumerate().filter_map(|(i, a)| Some((i, a.as_ref()?))).filter(|a| self.uses.has(a.1.what))

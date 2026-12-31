@@ -6,7 +6,7 @@ use super::Id;
 use super::launcher;
 use super::rune::run;
 use crate::screen::{Cx, Gone, Message, Nav, Question, Reply, Screen};
-use crate::services::{Access, AppView, Icon, Moment, Permission, RunState};
+use crate::services::{Access, AppView, Arriving, Icon, Moment, Permission, RunState, Standing};
 use crate::workshop::{draw_icon, draw_line, draw_zigzag};
 use core::cell::Cell;
 use hand_rune_abi::host::Phase;
@@ -399,6 +399,9 @@ pub(super) fn clearing(cx: &mut Cx<'_>, m: Message, id: u32) {
     }
 }
 
+/// The line of its page's menu that writes an app to the card.
+const SAVE: u16 = CLEAR - 1;
+
 /// Switches that fit on the page of an app.
 const SWITCHES: usize = 2;
 
@@ -504,10 +507,23 @@ impl Screen for AppPage {
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        // What is of others goes on as they gave it: they have the file.
+        if cx.sys.program_by(self.id).is_some_and(|p| !p.foreign) {
+            m.item(cx.s.save_to_card, 'S', SAVE).group();
+        }
         offer_clearing(cx, m, self.id);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        if m == Message::Command(SAVE) {
+            // Before it ran nobody knows what it can ask for.
+            let runs = cx.sys.program_by(self.id).is_some_and(|p| p.standing == Standing::Runs);
+            if !runs {
+                cx.toast(cx.s.run_it_first);
+            } else if !cx.sys.save_app_file(self.id) {
+                cx.toast(cx.s.no_card);
+            }
+        }
         clearing(cx, m, self.id);
         Nav::Stay
     }
@@ -575,6 +591,25 @@ fn origin(cx: &Cx<'_>, from: &str, way: &str, at: Moment) -> Str<80> {
     text!("{} {from}{comma}{way}{sep}{when}", cx.s.from_word)
 }
 
+/// The page of a file that has become no app: not yet, or not at all.
+fn no_parcel(ui: &mut Ui<'_>, cx: &Cx<'_>) -> Nav {
+    let s = cx.s;
+    let why = match cx.sys.arriving() {
+        Arriving::Nothing => return Nav::Back,
+        Arriving::Reading => {
+            ui.title_back(s.new_app);
+            ui.c.text(8, CONTENT.y + 12, s.reading, &UI, Ink::Black);
+            return Nav::Stay;
+        }
+        Arriving::Refused(why) => why,
+    };
+    ui.title_back(s.new_app);
+    ui.c.image(8, 33, &icons::ALERT, Ink::Black);
+    ui.c.text_fit(32, 32, 200, s.not_taken, &HEAD, Ink::Black);
+    ui.c.paragraph(8, 60, 224, 16, why, &UI, Ink::Black);
+    if ui.bar().left(Button::new(s.back).enter()) { Nav::Back } else { Nav::Stay }
+}
+
 /// `r24-received`: an app from someone else, before it ever ran.
 #[derive(Default)]
 pub struct Received;
@@ -583,7 +618,7 @@ impl Screen for Received {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         let Some((from, p)) = cx.sys.parcel().and_then(|f| Some((f, cx.sys.program_by(f.id)?))) else {
-            return Nav::Back;
+            return no_parcel(ui, cx);
         };
         ui.title_back(s.new_app);
         launcher::draw_tile(&mut ui.c, 8, 30, &p, Ink::Black);
@@ -594,7 +629,11 @@ impl Screen for Received {
             .filter_map(|i| cx.sys.program(i))
             .any(|o| o.id != p.id && Some(o.id) != old && same_name(&o.name, &p.name));
         let y = if twin { 47 } else { 52 };
-        ui.c.text_fit(50, y, 182, &origin(cx, &from.from, &from.way, from.at), &SMALL, Ink::Black);
+        let mut whence = origin(cx, &from.from, &from.way, from.at);
+        if from.file {
+            whence = text!("{whence} · {}", crate::strings::size(from.bytes.into()));
+        }
+        ui.c.text_fit(50, y, 182, &whence, &SMALL, Ink::Black);
         if twin {
             ui.c.text_fit(50, 58, 182, s.same_name, &SMALL_BOLD, Ink::Black);
         }
@@ -651,7 +690,7 @@ impl Screen for Received {
         let mut bar = ui.bar();
         let read = bar.left(Button::new(s.read_it).enter());
         let keep = bar.left(if from.former.is_some() { s.update } else { s.keep });
-        let delete = bar.right(s.delete);
+        let delete = bar.right(if from.file { s.cancel } else { s.delete });
         match () {
             () if read => Nav::Go(Id::Code, p.id),
             () if keep && let Some(f) = from.former => {
@@ -662,8 +701,12 @@ impl Screen for Received {
                 Nav::Stay
             }
             () if keep || delete => {
-                cx.sys.keep_parcel(keep);
-                if delete {
+                if !cx.sys.keep_parcel(keep) {
+                    return Nav::Back;
+                }
+                if delete && from.file {
+                    // Nothing of it is left, as nobody has taken it.
+                } else if delete {
                     cx.toast_undo(s.program_deleted, Gone::Program(p.id));
                 } else {
                     cx.toast(s.kept_in_rune);

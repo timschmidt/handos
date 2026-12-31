@@ -65,6 +65,9 @@ pub enum BadPackage {
     Damaged,
     /// This line of the head is missing or makes no sense.
     Line(&'static str),
+    /// The source has characters that nobody sees, or that turn the text
+    /// around them: who reads it would read something else than what runs.
+    Hidden,
 }
 
 impl fmt::Display for BadPackage {
@@ -75,6 +78,7 @@ impl fmt::Display for BadPackage {
             Self::TooLarge => write!(f, "The app is larger than {} KB", FILE_MAX / 1024),
             Self::Damaged => f.write_str("The app's file is damaged"),
             Self::Line(what) => write!(f, "The app's {what} is missing or wrong"),
+            Self::Hidden => f.write_str("The app's text has characters that cannot be seen"),
         }
     }
 }
@@ -121,7 +125,10 @@ fn is_name(s: &str) -> bool {
 /// Control characters, and those that turn or hide text around them.
 fn is_hidden(c: char) -> bool {
     c.is_control()
-        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+        || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}')
+        || matches!(c, '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}')
+        || matches!(c, '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}')
+        || matches!(c, '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
 }
 
 fn hex(s: &str) -> Option<Icon> {
@@ -168,6 +175,12 @@ fn text(b: &[u8]) -> Result<&str, BadPackage> {
     core::str::from_utf8(b).map_err(|_| BadPackage::Damaged)
 }
 
+/// A source text in which all that runs can be read.
+fn open_source(s: &str) -> Result<&str, BadPackage> {
+    let hides = s.chars().any(|c| is_hidden(c) && !matches!(c, '\n' | '\r' | '\t'));
+    if hides { Err(BadPackage::Hidden) } else { Ok(s) }
+}
+
 /// Reads an app in one file.
 ///
 /// # Errors
@@ -186,6 +199,10 @@ pub fn read(file: &[u8]) -> Result<Package<'_>, BadPackage> {
     // Where the first empty line begins and ends.
     let mut at = 0;
     let (end, source) = loop {
+        if at == all.len() {
+            // It was cut off before its text began.
+            return Err(if at > HEAD_MAX { BadPackage::TooLarge } else { BadPackage::Damaged });
+        }
         let line = all[at..].find('\n').map_or(all.len(), |n| at + n + 1);
         if all[at..line].trim().is_empty() {
             break (at, line);
@@ -204,7 +221,7 @@ pub fn read(file: &[u8]) -> Result<Package<'_>, BadPackage> {
     if check.is_some_and(|c| c != check_of(source)) {
         return Err(BadPackage::Damaged);
     }
-    Ok(Package { manifest, icon, source })
+    Ok(Package { manifest, icon, source: open_source(source)? })
 }
 
 /// Reads an app from the files of its folder.
@@ -218,7 +235,7 @@ pub fn read_folder<'a>(app: &[u8], icon: Option<&[u8]>, source: &'a [u8]) -> Res
     }
     let (manifest, _, _) = head(text(app)?.lines())?;
     let icon = icon.map(|i| i.try_into().map_err(|_| BadPackage::Line("icon"))).transpose()?;
-    Ok(Package { manifest, icon, source: text(source)? })
+    Ok(Package { manifest, icon, source: open_source(text(source)?)? })
 }
 
 /// Writes the lines of a head, each after `mark`.

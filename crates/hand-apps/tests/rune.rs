@@ -151,6 +151,13 @@ fn a_foreign_app_closes_when_it_is_left() {
     assert_eq!(s.sys.progress().1, RunState::Nothing);
     s.keys(&[Key::Enter]);
     assert_eq!(s.shell.screen(), Id::Code);
+    // To keep it and to start it are two decisions.
+    s.keys(&[Key::Command('R')]);
+    assert_eq!((s.shell.screen(), s.sys.progress().1), (Id::Code, RunState::Nothing));
+    s.keys(&[Key::Backspace]);
+    s.tap(105, 303);
+    assert!(s.sys.parcel().is_none() && s.sys.progress().1 == RunState::Nothing);
+    s.open(Id::Code, 7);
     s.keys(&[Key::Command('R')]);
     assert_eq!(s.sys.progress(), (7, RunState::Open));
     s.keys(&[Key::Lock]);

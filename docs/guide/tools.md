@@ -66,6 +66,8 @@ Letters look for a name. If something could not be copied or moved, HandOS says 
 
 On a full card there is no room to note what was deleted, so the trash cannot take it. HandOS asks then whether it may delete for good, without a way back.
 
+A file that ends in `.rn` is an app. HandOS shows what it can ask for before you keep it: see [Rune](rune.md#apps-from-other-people).
+
 The choice at the lower right changes between **Card** and **Inside**. What lies inside belongs to HandOS and can only be looked at.
 
 Files were copied, renamed and deleted on the device, but not many yet. Keep the originals of what matters.

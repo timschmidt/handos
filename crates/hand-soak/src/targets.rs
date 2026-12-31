@@ -4,6 +4,9 @@ use crate::{Target, mesh, net, records};
 use hand_map::format::HEADER_LEN;
 use hand_map::label::{Face, Font};
 use hand_map::{draw, format, gpx, label, make, mvt, pmtiles};
+use hand_rune_abi::calls::Permissions;
+use hand_rune_abi::msg::SOURCE_MAX;
+use hand_rune_abi::package::{self, Manifest, Package};
 
 #[path = "../../hand-audio/fuzz/src/lib.rs"]
 mod audio;
@@ -171,6 +174,22 @@ pub fn all() -> Vec<Target> {
             words: &[b"\xb5\x62\x01\x07", b"$GNRMC,", b"$GNGGA,", b"*", b"\r\n"],
             run: gps,
         },
+        Target {
+            name: "app-file",
+            samples: apps,
+            most: 40 << 10,
+            words: &[
+                b"\n\n",
+                b"// uses: ",
+                b"// id: ",
+                b"// icon: ",
+                b"// check: ",
+                b"// HandOS app 2",
+                b"\r\n",
+                b"\xe2\x80\xae",
+            ],
+            run: app,
+        },
         Target { name: "cell-message", samples: texts, most: 192, words: &[], run: cell::message },
         Target {
             name: "cell-modem",
@@ -184,6 +203,39 @@ pub fn all() -> Vec<Target> {
     all.extend(mesh::targets());
     all.extend(records::targets());
     all
+}
+
+/// Apps as files, with and without all that their heads can say.
+fn apps() -> Vec<Vec<u8>> {
+    let manifest = |id: &str, uses| Manifest {
+        id: id.into(),
+        name: "Tea timer".into(),
+        category: "Daily".into(),
+        version: 3,
+        uses: Permissions(uses),
+    };
+    let source = "pub fn start() { #{ left: 180 } }\npub fn view(s) { ui::page(\"Tea\", []) }\n";
+    let file = |id, uses, icon, source: &str| {
+        let mut out = String::new();
+        Package { manifest: manifest(id, uses), icon, source }.write(&mut out).unwrap();
+        out.into_bytes()
+    };
+    vec![
+        file("tea-timer", 0b101, Some([0x3c; 128]), source),
+        file("t", 0, None, ""),
+        file("long", 0, None, &source.repeat(400)),
+        format!("{}\n// name: Tea\n\n{source}", package::FIRST_LINE).into(),
+    ]
+}
+
+fn app(data: &[u8]) {
+    let Ok(p) = package::read(data) else { return };
+    assert!(p.source.len() <= SOURCE_MAX && package::is_id(&p.manifest.id));
+    assert!(!p.manifest.name.is_empty() && !p.manifest.name.contains(char::is_control));
+    // What was read is written, and read as the same.
+    let mut out = String::new();
+    p.write(&mut out).unwrap();
+    assert_eq!(package::read(out.as_bytes()), Ok(p));
 }
 
 /// Text messages: one from a published example, one part of a longer one, and a report.

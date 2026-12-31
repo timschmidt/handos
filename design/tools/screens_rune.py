@@ -770,11 +770,11 @@ def app_page(c):
 
 
 @screen("r24-received", "An app from someone else, by mesh, card or USB. It has not run and will not start by itself. HandOS says what it can ask for and what that adds up to, and that nobody has checked it. Read shows the code first.", RUNE)
-def received(c, keep="Keep"):
+def received(c, keep="Keep", whence="Sam Bright, by mesh, 10:39", no="Delete"):
     ui.title(c, "New app", back=True)
     app_of_others(c, 8, 30)
     c.text(50, 32, "Tide clock", "head")
-    c.text(50, 52, "From Sam Bright, by mesh, 10:39", "small")
+    c.text(50, 52, "From " + whence, "small")
     c.rect(0, 70, W, 1)
     y = ui.section(c, 72, "It can ask to")
     for ic, a, b in (("locate", "Know where you are", "GPS, while it is open"), ("send", "Use the network", "Only tides.example.org")):
@@ -786,10 +786,24 @@ def received(c, keep="Keep"):
     c.para(8, y + 9, "Together: it could tell tides.example.org where you are.", 224, lead=15)
     c.rect(0, y + 44, W, 1)
     c.para(8, y + 53, "Nobody has checked this app. It is 22 lines long. While it is open, your vault and private notes stay locked. You are asked again when it first wants something.", 224, "small", 13)
-    ui.bar(c, ("Read it", {"default": True}), keep, right=("Delete",))
+    ui.bar(c, ("Read it", {"default": True}), keep, right=(no,))
 
 
 @screen("r24b-update", "A newer edition of an app that is here. Update stands where Keep was and asks first. HandOS says whether the same author is proven; only then do the old permissions stay.", RUNE)
 def update(c):
     received(c, "Update")
     ui.dialog(c, "Replace the older one?", "“Tide clock” goes, and this one gets its data. It is from the same author. You are asked for new permissions only.", [("Cancel", {"default": True}), ("Update", {})], "alert")
+
+
+@screen("r24c-from-card", "An app from a file on the card, opened in Files. A file proves nothing, so nobody is named. Cancel, and whatever else leads away from here, leaves nothing of it on the device.", RUNE)
+def from_card(c):
+    received(c, whence="the card, 10:39 · 662 B", no="Cancel")
+
+
+@screen("r24d-not-taken", "A file that is no app, or a damaged one. It says why, and nothing of it is on the device.", RUNE)
+def not_taken(c):
+    ui.title(c, "New app", back=True)
+    c.icon(act("alert"), 8, 33)
+    c.text(32, 32, "Not taken", "head")
+    c.para(8, 60, "The file is damaged. A part of it is missing, or was changed.", 224, lead=16)
+    ui.bar(c, ("Back", {"default": True}))

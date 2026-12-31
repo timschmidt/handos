@@ -83,6 +83,11 @@ pub struct Parcel {
     pub from: Str<32>,
     pub way: Str<16>,
     pub at: Moment,
+    /// How long its text is.
+    pub bytes: u32,
+    /// It came from a file: nobody knows whose it is, and it is gone as soon
+    /// as the owner leaves its page.
+    pub file: bool,
     /// The program whose place it takes if it is kept.
     pub former: Option<Former>,
 }
@@ -98,6 +103,16 @@ pub struct Came {
     pub changed: bool,
     /// When the owner took it as their own.
     pub taken: Option<Moment>,
+}
+
+/// A file that the owner has opened, on its way to become a [`Parcel`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Arriving {
+    #[default]
+    Nothing,
+    Reading,
+    /// It was not taken; a sentence says why.
+    Refused(&'static str),
 }
 
 /// An older edition of an app that arrived.
@@ -166,6 +181,13 @@ pub trait Programs {
     /// Keeps it, or throws it away. A newer edition takes the place of the
     /// older one, with its data. False if there is no room.
     fn keep_parcel(&mut self, keep: bool) -> bool;
+    /// Reads file `i` of the folder that [`Files`](crate::services::Files)
+    /// shows as an app. False if there is no card for it.
+    fn open_app_file(&mut self, i: usize) -> bool;
+    fn arriving(&self) -> Arriving;
+    /// Writes an app of the owner's to the card, without its data. A notice
+    /// says when it is done. False if there is no card, or it is busy.
+    fn save_app_file(&mut self, id: u32) -> bool;
     /// Deletes all that an app has saved or set to ring. The app stays, with
     /// its versions and permissions; if it runs, it ends.
     fn clear_data(&mut self, id: u32);

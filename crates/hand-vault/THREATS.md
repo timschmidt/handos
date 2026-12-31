@@ -99,9 +99,13 @@ A Rune app runs in the same memory as the system, and nothing in the hardware is
 4. Type the PIN only where the line at the top is black from edge to edge and has the hand.
 5. If it seems to have been hostile: write the firmware anew over USB, set up a new lock, and change the passwords and SSH keys themselves. A new PIN alone is not enough, because the master key stays the same.
 
-**No way in yet.** Apps are written on the device, and count as the owner's own. The code knows apps from other people (`Programs::receive_program` with a sender), and the tests use it, but nothing in the firmware calls it: neither the mesh nor the card nor the network brings one. Whoever builds such a way needs what is open below first.
+**The way in is a file on the card,** which the owner opens in Files (`crates/hand-system/src/rune/courier.rs`). Neither the mesh nor the network brings one. What is typed or pasted into the editor counts as the owner's own, whoever wrote it.
 
-**What is built,** and tested in `crates/hand-sim/tests/programs.rs`:
+- The file is hostile until the owner has decided. It is read whole into a buffer of fixed size, then checked: size, format, a checksum, names, and characters in the text that cannot be seen. The checksum finds damage, not forgery.
+- It is stored to be read, but it cannot run, wake or be taken as one's own before Keep, and Keep does not start it. Whatever else leads away from its page deletes it, and so does a restart.
+- **A file proves nothing about its author.** "The same app" rests on the identity that the file itself says. So a forged one can ask to replace an app that came from a file before. The question names the one that goes and says that the new one gets its data; it gets no permissions. It cannot replace an app that the owner wrote, or one whose author was proven.
+
+**What is built,** and tested in `crates/hand-sim/tests/programs.rs`, `strangers.rs` and `app_files.rs`:
 
 - **No owner's keys while such an app runs.** Before it starts, the vault and the private notes are closed and the clipboard is wiped; after it, the clipboard once more. It gets no private records, whatever is allowed. This costs one PIN afterwards.
 - **No PIN is compared or set while it runs,** also while it runs without a screen. The PIN page ends it first.

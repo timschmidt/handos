@@ -1545,5 +1545,19 @@
   "note": "A newer edition of an app that is here. Update stands where Keep was and asks first. HandOS says whether the same author is proven; only then do the old permissions stay.",
   "black": 0.181,
   "grey": false
+ },
+ {
+  "id": "r24c-from-card",
+  "group": "Rune",
+  "note": "An app from a file on the card, opened in Files. A file proves nothing, so nobody is named. Cancel, and whatever else leads away from here, leaves nothing of it on the device.",
+  "black": 0.119,
+  "grey": false
+ },
+ {
+  "id": "r24d-not-taken",
+  "group": "Rune",
+  "note": "A file that is no app, or a damaged one. It says why, and nothing of it is on the device.",
+  "black": 0.057,
+  "grey": false
  }
 ]

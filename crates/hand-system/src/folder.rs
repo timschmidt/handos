@@ -199,6 +199,11 @@ impl<'m> Folder<'m> {
         if self.has_card() { self.rows.1.throw(folder, index, name, usize::MAX) } else { None }
     }
 
+    /// Room for one entry, for a step of somebody else.
+    pub(crate) fn scratch(&mut self) -> &mut DirEntry {
+        &mut self.entry
+    }
+
     /// What was deleted on this card.
     #[must_use]
     pub fn trash(&self) -> &Bin {

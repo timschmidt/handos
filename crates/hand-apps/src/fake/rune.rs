@@ -50,6 +50,8 @@ pub struct Rune {
     trashed: Option<(usize, Project)>,
     parcel: Option<Parcel>,
     coming: Option<Project>,
+    /// What has come of a file.
+    pub arriving: Arriving,
     pub desk: Option<&'static mut Desk>,
 }
 
@@ -203,7 +205,7 @@ impl Rune {
         }
         // It is not here yet: see `receive`.
         let coming = list[6].take();
-        Self { list, trashed: None, parcel: None, coming, desk: None }
+        Self { list, trashed: None, parcel: None, coming, arriving: Arriving::Nothing, desk: None }
     }
 
     /// An app from somebody arrives by mesh.
@@ -217,6 +219,7 @@ impl Rune {
                 way: "by mesh".into(),
                 at: p.head.changed,
                 former: None,
+                ..Parcel::default()
             }),
         );
     }
@@ -564,10 +567,27 @@ impl Programs for Fake {
     }
     fn keep_parcel(&mut self, keep: bool) -> bool {
         let parcel = self.rune.parcel.take();
+        if let Some(p) = parcel.filter(|p| p.file && !keep) {
+            self.rune.list.iter_mut().for_each(|l| _ = l.take_if(|l| l.head.id == p.id));
+            return true;
+        }
         if let Some(p) = parcel.filter(|_| !keep) {
             self.trash_program(p.id);
         }
         parcel.is_some()
+    }
+    fn open_app_file(&mut self, _: usize) -> bool {
+        self.rune.receive();
+        if let Some(p) = &mut self.rune.parcel {
+            (p.from, p.way, p.bytes, p.file) = ("".into(), "the card".into(), 662, true);
+        }
+        self.rune.parcel.is_some()
+    }
+    fn arriving(&self) -> Arriving {
+        self.rune.arriving
+    }
+    fn save_app_file(&mut self, id: u32) -> bool {
+        self.rune.get(id).is_some()
     }
     fn clear_data(&mut self, id: u32) {
         if self.rune.desk.as_ref().is_some_and(|d| d.bench.progress().0 == id) {

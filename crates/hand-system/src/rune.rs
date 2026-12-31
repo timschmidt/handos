@@ -32,6 +32,7 @@
 //! until the vault and the private notes are closed, and while it runs no
 //! PIN is compared. Keep the device awake while [`Joined::is_waking`].
 
+mod courier;
 mod hand;
 mod shelf;
 
@@ -41,6 +42,7 @@ use crate::joined::Joined;
 use crate::organiser::Organiser;
 use core::cell::Cell;
 use core::sync::atomic::AtomicU32;
+use courier::{Courier, Errand};
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use embedded_storage_async::nor_flash::NorFlash;
 use hand::{Around, Hand, Web, Wish};
@@ -52,6 +54,7 @@ use hand_apps::{Id, MapForRune};
 use hand_rune_abi::calls::Permissions;
 use hand_rune_abi::host::{Origin, Phase};
 use hand_rune_abi::msg::{SOURCE_MAX, STATE_MAX, Trouble};
+use hand_rune_abi::package::FILE_MAX;
 use hand_ui::tools::TEXT_ROOM;
 use hand_ui::{Str, text};
 pub use shelf::Author;
@@ -80,13 +83,14 @@ const _: () = assert!(SOURCE_MAX <= LONGEST && STATE_MAX <= LONGEST);
 /// The large memory of the desk, for PSRAM.
 pub struct Memory {
     bench: bench::Memory,
-    state: [u8; STATE_MAX],
+    /// The state of what runs; or a file from or for the card.
+    state: [u8; FILE_MAX],
 }
 
 impl Memory {
     #[must_use]
     pub const fn new() -> Self {
-        Self { bench: bench::Memory::new(), state: [0; STATE_MAX] }
+        Self { bench: bench::Memory::new(), state: [0; FILE_MAX] }
     }
 }
 
@@ -218,6 +222,7 @@ pub struct Desk {
     ring: &'static [AtomicU32],
     shelf: Shelf,
     side: Side,
+    courier: Courier,
     /// The program in the editor, and the number of the text that is stored.
     open: u32,
     stored: u32,
@@ -279,6 +284,7 @@ impl Desk {
                 fault: None,
                 told: false,
             },
+            courier: Courier::default(),
             open: 0,
             stored: 0,
             since: None,
@@ -340,7 +346,7 @@ impl Desk {
         self.notice(org.utc());
         let mut done = true;
         let ed = &self.bench.shop.ed;
-        if self.open != 0 && ed.revision() != self.stored && self.shelf.get(self.open).is_some() {
+        if self.open != 0 && ed.revision() != self.stored && self.shelf.get(self.open).is_some_and(|p| !p.waits) {
             done = self.shelf.put_text(org, self.open, ed.text().parts(0..ed.text().len()).into_iter());
             if done {
                 self.stored = ed.revision();
@@ -407,6 +413,24 @@ impl Desk {
     /// Reads the projects. Once at the start.
     pub(crate) fn load<F: NorFlash>(&mut self, org: &mut Organiser<'_, F>) {
         self.shelf.load(org);
+        self.drop_visitors(org);
+    }
+
+    /// There is another card, or none.
+    pub(crate) fn set_card(&mut self, words: &'static Strings) {
+        self.courier.set_card(words);
+    }
+
+    /// Deletes for good what came from a file and was not decided on.
+    fn drop_visitors<F: NorFlash>(&mut self, org: &mut Organiser<'_, F>) {
+        self.courier.forget();
+        let next = |shelf: &Shelf| shelf.all().find(|p| p.is_visitor()).map(|p| p.head.id);
+        while let Some(id) = next(&self.shelf) {
+            if self.open == id {
+                self.open = 0;
+            }
+            self.shelf.remove(org, id);
+        }
     }
 
     pub(crate) fn set_time(&mut self, ms: u64) {
@@ -875,7 +899,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         {
             return self.renew(id, &p, true, None, new.source).then_some(id);
         }
-        self.rune.shelf.add(&mut self.organiser, p, [new.source].into_iter())
+        // Mail programs add returns, and one alone would hide a line's start.
+        self.rune.shelf.add(&mut self.organiser, p, new.source.split('\r'))
     }
 
     /// Program `id` gets the text, the picture and the permissions of `new`;
@@ -936,7 +961,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             self.close_program();
         }
         let (Next::Run(id, _) | Next::Line(id, _) | Next::Wake(id)) = next;
-        if self.rune.shelf.get(id).is_none() {
+        // What nobody has decided on yet does not run, whoever asks.
+        if self.rune.shelf.get(id).is_none_or(|p| p.waits) {
             return false;
         }
         if !self.rune.bench.is_free() {
@@ -1024,6 +1050,9 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
         self.alter(id, |p| p.head.in_launcher = on);
     }
     fn adopt_program(&mut self, id: u32) {
+        if self.rune.shelf.get(id).is_none_or(|p| p.waits) {
+            return;
+        }
         // From now on it is nobody else's, and no newer one takes its place.
         // Where it came from is still known.
         let now = self.organiser.utc();
@@ -1095,7 +1124,27 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
         let last = self.rune.shelf.all().filter(|p| p.waits).max_by_key(|p| p.head.id)?;
         let (from, way, at) = last.origin?.by;
         let former = self.rune.shelf.former(last).map(|(id, proven)| Former { id, proven });
-        Some(Parcel { id: last.head.id, from, way, at: self.organiser.moment_at(at), former })
+        let bytes = self.rune.text(last.head.id).map_or(0, |p| p.len);
+        let at = self.organiser.moment_at(at);
+        Some(Parcel { id: last.head.id, from, way, at, bytes, file: last.is_visitor(), former })
+    }
+    fn open_app_file(&mut self, i: usize) -> bool {
+        let Some(row) = self.folder.file(i).filter(|r| !r.folder) else { return false };
+        let Some((folder, index)) = self.folder.place(i) else { return false };
+        let errand = Errand::Take { folder: folder.into(), index, name: row.name };
+        self.drop_visitors();
+        (self.rune.courier.errand, self.rune.courier.state) = (Some(errand), Arriving::Reading);
+        true
+    }
+    fn arriving(&self) -> Arriving {
+        self.rune.courier.state
+    }
+    fn save_app_file(&mut self, id: u32) -> bool {
+        let ready = self.folder.has_card() && self.rune.courier.errand.is_none();
+        if ready {
+            self.rune.courier.errand = Some(Errand::Give(id));
+        }
+        ready
     }
     fn keep_parcel(&mut self, keep: bool) -> bool {
         let Some(parcel) = self.parcel() else { return false };
@@ -1108,6 +1157,14 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
             }
             self.rune.shelf.remove(&mut self.organiser, id);
             return true;
+        }
+        if !keep && parcel.file {
+            self.drop_visitors();
+            return true;
+        }
+        // The editor gives up what was typed into it: this is what came.
+        if self.rune.open == id {
+            self.rune.open = 0;
         }
         // One that comes back out of the trash was decided on.
         self.alter(id, |p| p.waits = false);
