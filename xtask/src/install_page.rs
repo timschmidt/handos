@@ -1,0 +1,193 @@
+//! `cargo xtask install-page`: the program of the page Install, from `crates/hand-install`, into
+//! `target/site/install/pkg`, and a release beside it. With `--test` the page is tried in a real browser without a
+//! window, against a simulated chip.
+use crate::gate::{root, target};
+use anyhow::{Context, bail, ensure};
+use hand_install::rules::{self, FIRST_RECORD};
+use hand_install::{map, session, signed, sim};
+use hand_update::{BOARD_T_DECK_PRO, Header, KEY_LEN, Part, Secret, Stamp};
+use sha2::{Digest, Sha256};
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const NAME: &str = "hand_install.wasm";
+/// The page waits for it before it can do anything.
+const MOST: u64 = 400_000;
+
+pub fn run(args: &[&str]) -> anyhow::Result<()> {
+    let release = match args {
+        [] => None,
+        ["--release", file] => Some(Path::new(file)),
+        ["--test"] => return test(),
+        _ => bail!("cargo xtask install-page [--release FILE.hup | --test]"),
+    };
+    let out = target().join("site/install");
+    // First: nothing is replaced by a release that is none.
+    let release = release.map(check_release).transpose()?;
+    let to = out.join("pkg").join(NAME);
+    let len = build(&to, std::env::var("HANDOS_KEY").ok().as_deref(), false)?;
+    println!("{} KB in {}", len.div_ceil(1000), to.display());
+    let place = out.join("release");
+    if place.exists() {
+        fs::remove_dir_all(&place)?;
+    }
+    match release {
+        None => println!("without a release: the page says that there is none"),
+        Some((file, r)) => {
+            put_release(&place, &file, &r)?;
+            println!("offers HandOS {}, build {}", r.version, r.build);
+        }
+    }
+    Ok(())
+}
+
+/// A file that this very page would take: signed with the key in `HANDOS_KEY`, whole, and a firmware for a device.
+fn check_release(path: &Path) -> anyhow::Result<(Vec<u8>, signed::Release)> {
+    ensure!(!signed::KEYS.is_empty(), "set HANDOS_KEY to the public key that the release is signed with");
+    let file = fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+    let bad = |s: hand_install::Stop| anyhow::anyhow!("{}: {} ({})", path.display(), s.text(), s.name());
+    let r = signed::Release::open(file.clone(), signed::KEYS).map_err(bad)?;
+    rules::check_release(&r).map_err(bad)?;
+    Ok((file, r))
+}
+
+fn put_release(to: &Path, file: &[u8], r: &signed::Release) -> anyhow::Result<()> {
+    fs::create_dir_all(to)?;
+    let name = format!("handos-{}.hup", r.build);
+    fs::write(to.join(&name), file)?;
+    let hash: String = Sha256::digest(file).iter().map(|b| format!("{b:02x}")).collect();
+    let about = serde_json::json!({
+        "version": r.version, "build": r.build, "file": name, "bytes": file.len(), "sha256": hash,
+    });
+    fs::write(to.join("release.json"), format!("{about:#}\n"))?;
+    Ok(())
+}
+
+/// Compiles the module, and looks whether it is what the page expects. Gives its size.
+fn build(to: &Path, key: Option<&str>, is_simulated: bool) -> anyhow::Result<u64> {
+    let mut c = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo")));
+    c.current_dir(root()).args(["build", "--locked", "--release", "--lib", "-p", "hand-install"]);
+    c.args(["--target", "wasm32-unknown-unknown", "--target-dir"]).arg(target());
+    // Small, without names, and without a word about the PC that built it.
+    for line in ["strip='symbols'", "opt-level='s'", "lto=true", "codegen-units=1", "panic='abort'"] {
+        c.arg("--config").arg(format!("profile.release.{line}"));
+    }
+    let home = std::env::var_os("CARGO_HOME").map(PathBuf::from);
+    let home = home.or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".cargo")));
+    let flags = [Some((root().to_path_buf(), "handos")), home.map(|h| (h, "cargo"))];
+    let flags: Vec<String> =
+        flags.into_iter().flatten().map(|(p, n)| format!("--remap-path-prefix={}={n}", p.display())).collect();
+    c.env("CARGO_ENCODED_RUSTFLAGS", flags.join("\u{1f}"));
+    if is_simulated {
+        c.args(["--features", "sim"]);
+    }
+    match key {
+        Some(k) => c.env("HANDOS_KEY", k),
+        None => c.env_remove("HANDOS_KEY"),
+    };
+    ensure!(
+        c.status().context("cannot start cargo")?.success(),
+        "the module was not built. It needs: rustup target add wasm32-unknown-unknown"
+    );
+    let made = target().join("wasm32-unknown-unknown/release").join(NAME);
+    let data = fs::read(&made)?;
+    let holds = |what: &str| data.windows(what.len()).any(|w| w == what.as_bytes());
+    ensure!(is_simulated || !holds("sim_"), "the simulated chip is in the module for the page");
+    for path in ["/home/", "/Users/", ":\\Users\\"] {
+        ensure!(!holds(path), "the module names folders of the PC that built it");
+    }
+    fs::create_dir_all(to.parent().context("no folder")?)?;
+    fs::copy(&made, to)?;
+    let len = data.len() as u64;
+    ensure!(is_simulated || len <= MOST, "{len} bytes, and {MOST} are allowed");
+    Ok(len)
+}
+
+fn image(build: u32, version: &str, texts: &[&[u8]]) -> Vec<u8> {
+    let stamp = Stamp { build, interface: 0x0003_0003 }.to_bytes();
+    sim::image("handos-fw", version, &[&[&stamp[..]], texts].concat(), 150_000)
+}
+
+/// The page with its real rules for what it may load, a release that is signed with a key for this alone, and devices.
+fn test() -> anyhow::Result<()> {
+    let dir = target().join("install-test");
+    if dir.exists() {
+        fs::remove_dir_all(&dir)?;
+    }
+    let (page, data) = (dir.join("www/install"), dir.join("data"));
+    fs::create_dir_all(page.join("pkg"))?;
+    fs::create_dir_all(&data)?;
+    let secret = Secret::from_seed(&[3; Secret::SEED]);
+    let key: String = secret.public().iter().map(|b| format!("{b:02x}")).collect();
+    ensure!(key.len() == 2 * KEY_LEN);
+    build(&page.join("pkg").join(NAME), Some(&key), false)?;
+    build(&page.join("sim.wasm"), None, true)?;
+    // As it is published today.
+    build(&dir.join("without-key.wasm"), None, false)?;
+
+    for e in fs::read_dir(root().join("site/install"))? {
+        let e = e?;
+        fs::copy(e.path(), page.join(e.file_name()))?;
+    }
+    fs::copy(root().join("site/style.css"), dir.join("www/style.css"))?;
+    let body = fs::read_to_string(root().join("site/install/install.html"))?;
+    let html = format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Install</title>\n\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"{}\">\n\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+         <link rel=\"stylesheet\" href=\"../style.css\"><link rel=\"stylesheet\" href=\"install.css\">\n\
+         <script type=\"module\" src=\"install.js\"></script></head><body class=\"wide\"><main>{body}</main></body></html>",
+        crate::site::INSTALL
+    );
+    fs::write(page.join("index.html"), html)?;
+
+    let (firmware, rune) = (image(5, "0.9", &[]), vec![0x5A; 40_000]);
+    let part = |b: &[u8]| Part { len: b.len() as u32, interface: 0x0003_0003, sha256: Sha256::digest(b).into() };
+    let header = Header::of(BOARD_T_DECK_PRO, 5, "0.9", Some(part(&firmware)), Some(part(&rune))).context("header")?;
+    let file = [&secret.seal(&header.to_signed_bytes())[..], &firmware, &rune].concat();
+    let r = signed::Release::open(file.clone(), &[secret.public()]).map_err(|s| anyhow::anyhow!(s.name()))?;
+    put_release(&page.join("release"), &file, &r)?;
+    fs::write(data.join("own.bin"), image(0, "mine", &[rules::GUARD, rules::TRIAL]))?;
+    fs::write(data.join("no-guard.bin"), image(0, "mine", &[rules::TRIAL]))?;
+
+    let loader = fs::read(root().join("site/install/loader.bin"))?;
+    let put = |f: &mut [u8], at: u32, b: &[u8]| f[at as usize..][..b.len()].copy_from_slice(b);
+    let mut maker = vec![0xFF; map::FLASH as usize];
+    put(&mut maker, 0, &loader);
+    let app = [&[0xAA, 0x50, 0, 0x10][..], &0x1_0000u32.to_le_bytes(), &0x64_0000u32.to_le_bytes(), &[0; 20]].concat();
+    put(&mut maker, map::TABLE.at, &app);
+    put(&mut maker, 0x1_0000, &sim::image("factory_<b>test", "1.1", &[], 90_000));
+    put(&mut maker, map::STORES.at, b"something of the maker's");
+    fs::write(data.join("maker.bin"), &maker)?;
+    let mut ours = vec![0xFF; map::FLASH as usize];
+    put(&mut ours, 0, &loader);
+    put(&mut ours, map::TABLE.at, &map::table());
+    put(&mut ours, map::OTADATA.at, &FIRST_RECORD);
+    put(&mut ours, map::SLOTS[0].at, &image(4, "0.8", &[rules::GUARD, rules::TRIAL]));
+    put(&mut ours, map::STORES.at, b"the owner's entries");
+    fs::write(data.join("handos.bin"), &ours)?;
+    // So that nobody has to guess what the page made: the rules themselves, on the same device.
+    let mut page = session::Session::new(&[secret.public()]);
+    let mut chip = sim::Sim::new(maker);
+    let go = |s: hand_install::Stop| anyhow::anyhow!(s.name());
+    page.set_loader(loader).map_err(go)?;
+    page.set_release(file).map_err(go)?;
+    let yes = hand_install::Yes::SAVED | hand_install::Yes::REPLACE;
+    let choice = session::Choice { own: false, model: rules::Model::V11Audio, yes };
+    for (way, task) in [
+        (session::Way::Lines, session::Task::Look),
+        (session::Way::Same, session::Task::Save { salt: [1; 16] }),
+        (session::Way::Same, session::Task::First(choice)),
+    ] {
+        page.run(way, task, |a| (chip.answer(a), chip.now)).map_err(go)?;
+    }
+    fs::write(data.join("installed.bin"), &chip.flash)?;
+
+    let mut node = Command::new("node");
+    node.arg(root().join("crates/hand-install/tests/page.mjs")).arg(&dir);
+    ensure!(node.status().context("the test needs `node`")?.success(), "the page did not pass");
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}

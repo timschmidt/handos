@@ -1,0 +1,144 @@
+<div class="inst-page" id="inst">
+<h1>Install</h1>
+<p class="lead">This page puts HandOS on a T-Deck Pro over its USB cable, and can bring back what was on it before.</p>
+
+<blockquote class="inst-state" id="inst-release" role="status"><p><b>There is no release yet.</b> So there is nothing to install from here. You can already look at a device, save all that is on it as a file, and bring such a file back.</p></blockquote>
+<noscript><p class="note">This page needs JavaScript. Without it, <a href="#inst-other">the command line</a> is the way.</p></noscript>
+<div class="note" id="inst-unable" hidden>
+<p><b>This browser cannot reach a device by USB.</b> It works in Chrome, Edge and others built on Chromium, on a computer. Firefox, Safari and phones do not have what it takes. <a href="#inst-other">The command line</a> works with all of them.</p>
+</div>
+
+<h2>Before you begin</h2>
+<ul>
+<li><b>HandOS is in development.</b> Read <a href="../guide/not-yet.html">what is not there yet</a>. Above all: the present version does not charge the battery.</li>
+<li><b>Charge the battery first,</b> with the firmware that is on the device now.</li>
+<li><b>Take time for the first installation.</b> Saving what is on the device takes some 10 to 25 minutes. That is reckoned, not measured. Installing takes a few minutes more.</li>
+<li><b>Stay with the device.</b> While this page works with it, no firmware runs that looks after the battery. Do not leave it alone in this state, and start it again as soon as you are done.</li>
+<li>Use a cable that carries data, without a hub, and close other programs that use the device.</li>
+</ul>
+<p>Nobody has tried this page with a real device yet. It was tested against a simulated one.</p>
+
+<div id="inst-work">
+<section aria-labelledby="inst-h-connect">
+<h2 id="inst-h-connect">1. Connect</h2>
+<p>Put the cable in and press <b>Connect</b>. The browser asks which port: take the one named <b>USB JTAG/serial debug unit</b>. The device restarts into the loader that is built into its chip, and its screen stands still. This changes nothing on it.</p>
+<div class="buttons">
+<button type="button" class="button first" id="inst-connect" disabled>Connect</button>
+<button type="button" class="button" id="inst-by-hand" disabled>It is in the loader already</button>
+</div>
+<details>
+<summary>No port in the list, or no answer</summary>
+<p>A released HandOS closes its USB port, so that a cable alone does not open the device to anybody. Then bring it into the loader by hand:</p>
+<ol>
+<li>Put the cable in.</li>
+<li>Hold the button <b>BOOT</b>. On HandOS it is the side key.</li>
+<li>Press and release the button <b>RST</b>.</li>
+<li>Release <b>BOOT</b>. The screen stands still.</li>
+<li>Press <b>It is in the loader already</b> and choose the port.</li>
+</ol>
+<p>The maker does not say where RST sits, or whether it can be reached with the case closed, and we do not know it. With HandOS there is another way: open <b>Settings</b>, <b>Computers</b> on the device and leave that page open. The port is there for as long, and <b>Connect</b> works.</p>
+<p>On Linux you may lack the right to use the port: join the group <code>dialout</code>, or <code>uucp</code> on some systems, and log in again.</p>
+</details>
+</section>
+
+<section aria-labelledby="inst-h-device" id="inst-device" hidden>
+<h2 id="inst-h-device" tabindex="-1">2. Your device</h2>
+<div id="inst-found"></div>
+<fieldset class="inst-choice">
+<legend>Which model is it? The page cannot see that.</legend>
+<label><input type="radio" name="inst-model" value="1"> V1.1 with sound output</label>
+<label><input type="radio" name="inst-model" value="2"> V1.1 with 4G modem</label>
+<label><input type="radio" name="inst-model" value="3"> V1.0 with sound output</label>
+<label><input type="radio" name="inst-model" value="4"> V1.0 with 4G modem</label>
+<label><input type="radio" name="inst-model" value="0" checked> I do not know</label>
+</fieldset>
+<p id="inst-model-note" class="inst-small">HandOS was tried on one model only: V1.1 with sound output. On the others the touch screen, the light, the sound or the modem are wired in another way, and nobody has seen HandOS run there.</p>
+</section>
+
+<section aria-labelledby="inst-h-save" id="inst-saving" hidden>
+<h2 id="inst-h-save">3. Save what is on it</h2>
+<p>All 16 MB, as one file. It is the only way back to the maker's firmware from here, so the first installation begins only after it.</p>
+<p>The file holds everything that is on the device, and that can be passwords, such as those of Wi-Fi. Keep it where nobody else reads it. It says which device it is from only in a scrambled form, for this page to compare. The address of the chip itself is neither in the file nor in its name, because everybody nearby can hear that address by radio and would know whose file it is.</p>
+<div class="buttons">
+<button type="button" class="button first" id="inst-save">Save</button>
+<a class="button" id="inst-download" hidden>Store the file</a>
+</div>
+<div id="inst-saved" hidden>
+<p>The copy is whole: each part was compared with a checksum from the chip. Store the file now.</p>
+<label class="inst-file">Better still, let the page compare the stored file: <input type="file" id="inst-check"></label>
+<p id="inst-check-says" role="status"></p>
+</div>
+<details>
+<summary>I have a file of this device from before</summary>
+<p>It does if an installation broke off and nothing has started on the device since, or if the device still holds exactly what is in the file.</p>
+<label class="inst-file">The file: <input type="file" id="inst-old-copy"></label>
+<p id="inst-old-copy-says" role="status"></p>
+</details>
+</section>
+
+<section aria-labelledby="inst-h-install" id="inst-installing" hidden>
+<h2 id="inst-h-install">4. Install</h2>
+<p id="inst-nothing">There is no release yet, so the page has nothing to offer here.</p>
+<fieldset class="inst-choice" id="inst-ways">
+<legend>What do you want?</legend>
+<label id="inst-way-update"><input type="radio" name="inst-way" value="3"> Update: the new version goes beside the present one, and all that you entered stays</label>
+<label><input type="radio" name="inst-way" value="2"> First installation: everything on the device is replaced</label>
+</fieldset>
+<details>
+<summary>A firmware file of my own</summary>
+<p><b>Nobody has checked such a file.</b> A wrong firmware can harm the battery, lose what you entered, or read all of it. Take only one that you have built yourself: the image that <code>espflash save-image</code> makes, not the file <code>handos</code> from the compiler.</p>
+<label class="inst-file">The file: <input type="file" id="inst-own"></label>
+<p id="inst-own-says" role="status"></p>
+</details>
+<div class="inst-choice" id="inst-ticks">
+<label data-yes="16" hidden><input type="checkbox"> I use my own file, which nobody has checked.</label>
+<label data-yes="4" hidden><input type="checkbox"> Nobody has tried HandOS on this model. I want to go on.</label>
+<label data-yes="8" hidden><input type="checkbox"> This version is not newer than the one on the device, or that cannot be told. An older version may not read what a newer one has stored. I want to go on.</label>
+<label data-yes="2" hidden><input type="checkbox"> I have stored the file with the copy.</label>
+<label data-yes="1" hidden><input type="checkbox"> Everything on the device is replaced. I want that.</label>
+</div>
+<div class="buttons">
+<button type="button" class="button first" id="inst-install" disabled>Install</button>
+<button type="button" class="button" id="inst-second" hidden>Install the part for Rune</button>
+</div>
+</section>
+
+<section aria-labelledby="inst-h-back" id="inst-back" hidden>
+<h2 id="inst-h-back">Bring back a copy</h2>
+<p>Writes a file from step 3 onto the device, and with it the maker's firmware, if that is what it holds. Everything that is on the device now is replaced.</p>
+<label class="inst-file">The file: <input type="file" id="inst-copy"></label>
+<p id="inst-copy-says" role="status"></p>
+<div class="inst-choice" id="inst-back-ticks">
+<label data-yes="32" hidden><input type="checkbox"> The file is from another device, or does not say from which. I want to go on.</label>
+<label data-yes="1" hidden><input type="checkbox"> Everything on the device is replaced. I want that.</label>
+</div>
+<div class="buttons"><button type="button" class="button" id="inst-bring" disabled>Bring back</button></div>
+</section>
+
+<section aria-labelledby="inst-h-leave" id="inst-leaving" hidden>
+<h2 id="inst-h-leave">When you are done</h2>
+<p>The device stays in its loader until it is started. A new version is on trial at first: let it run for two minutes.</p>
+<div class="buttons"><button type="button" class="button first" id="inst-leave">Start the device</button></div>
+</section>
+
+<div class="inst-bar" id="inst-bar" hidden>
+<p id="inst-doing"></p>
+<progress id="inst-progress" max="100" aria-labelledby="inst-doing"></progress>
+<p id="inst-left"></p>
+</div>
+<p class="inst-heard" id="inst-heard" role="status"></p>
+<div class="note inst-stop" id="inst-stop" role="alert" tabindex="-1" hidden></div>
+</div>
+
+<h2>When something goes wrong</h2>
+<ul>
+<li><b>The cable came out, or the page was closed.</b> Connect again and repeat the last step. During an update the present version is not touched, so the device still starts. During a first installation, or while a copy is brought back, it may not start for the moment. The loader is in the chip itself and cannot be erased, so you can always go on.</li>
+<li><b>It stops at the same place again and again.</b> Take another cable and another port of the computer, without a hub.</li>
+<li><b>The device does not start afterwards.</b> Press <b>RST</b>, or connect again and press <b>Start the device</b>. If a new version fails three times, the one before comes back by itself.</li>
+<li><b>It does not answer at all.</b> Take the cable out, wait a moment, and bring it into the loader by hand as in step 1.</li>
+</ul>
+
+<h2 id="inst-other">Without this page</h2>
+<p>Firefox, Safari and phones cannot do this. On any computer HandOS is built from its source and written by the command line. <a href="../dev/working.html#firmware">The notes for developers</a> say how.</p>
+<p>A copy from this page can be brought back by any program that writes the flash of an ESP32-S3: its first 16,777,216 bytes belong at address 0.</p>
+</div>

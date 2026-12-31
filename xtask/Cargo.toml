@@ -16,6 +16,7 @@ anyhow = "1"
 embedded-storage-async = "0.4.1"
 flate2 = "1"
 getrandom = "0.4"
+hand-install = { path = "../crates/hand-install", features = ["sim"] }
 hand-map = { path = "../crates/hand-map" }
 hand-pim = { path = "../crates/hand-pim" }
 hand-reference = { path = "../crates/hand-reference" }

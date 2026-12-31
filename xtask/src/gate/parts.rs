@@ -210,7 +210,14 @@ pub fn fw_images(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
             failed.push(format!("{name}: no image"));
             continue;
         }
-        let size = fs::metadata(&image)?.len();
+        let bytes = fs::read(&image)?;
+        for mark in [hand_install::rules::GUARD, hand_install::rules::TRIAL] {
+            // Without them both installers refuse the image.
+            if name != "rune" && !bytes.windows(mark.len()).any(|w| w == mark) {
+                failed.push(format!("{name}: the image lacks \"{}\"", mark.escape_ascii()));
+            }
+        }
+        let size = bytes.len() as u64;
         let (line, fits) = sizes::line(name, size, most);
         fs::remove_file(&image)?;
         log.say(&line);

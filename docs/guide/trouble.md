@@ -65,7 +65,7 @@ The title bar shows if arrows or signs are switched on. `alt` once ends it.
 
 ## A new firmware
 
-There is no release yet. A new version is built from the source and written by USB; [the notes for developers](../WORKING.md) say how. A new firmware is on trial: if it does not start well three times, the older one is back.
+There is no release yet. A new version is built from the source and written by USB; [the notes for developers](../WORKING.md) say how. Once there is one, [the website can install it](install.md). A new firmware is on trial: if it does not start well three times, the older one is back.
 
 **Settings**, **Updates** can take a new version from the card, but only a build that knows the key of who made it. A build that you made yourself knows none. It says **Cannot install updates**, and offers nothing.
 

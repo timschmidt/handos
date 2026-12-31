@@ -16,3 +16,10 @@ use esp_println as _;
 macro_rules! println {
     ($($all:tt)*) => {{ _ = ::core::format_args!($($all)*); }};
 }
+
+/// A text that the installers look for in an image, before they let it onto a device: tools/install.py and
+/// crates/hand-install. It stands in a release too, which prints nothing, and only if the code around it is there.
+#[inline(always)]
+pub fn mark(text: &'static str) {
+    core::hint::black_box(text);
+}

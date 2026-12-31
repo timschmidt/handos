@@ -29,6 +29,7 @@ These are in the firmware and work in the simulator. On the device they have not
 - a card that is put in or taken out while the device runs: it looks for it every few seconds while you use it, and tells you
 - **Format…** on the page **Storage**: on the device it was tried up to its second question. **Eject** was tried there
 - **Updates** from a file on the card. There is no release with a key yet: on the device the page says so, and offers nothing
+- [installing from the browser](install.md): tried with a simulated device only, and there is no release to install
 - the recorder: it is there, but nothing has been recorded on the device yet
 - fetching a map by Wi-Fi: a small one, 1.3 MB, came whole from a computer in the same network
 - the LoRa radio: it listens for others nearby while **LoRa mesh** is on in **Radios**. On the device it has heard one packet of MeshCore so far

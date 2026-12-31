@@ -371,6 +371,7 @@ Asked for by the owner on 2026-12-31, after the model of timschmidt.github.io/or
   - An update writes only the other slot and switches to it, so what the owner wrote stays, and a version that does not start falls back.
   - Only releases, with both signatures checked on the page before a byte is written. A file of one's own only behind a warning.
   - The page asks for the model and says which ones were tried. Until others are, that is the V1.1 audio model alone.
+  - Built and tried against a simulated chip, not on a unit. The copy is read once and compared with checksums of the chip, instead of read twice, as a reading takes some 10 to 25 minutes (reckoned).
   - It says how to begin the loader by hand (BOOT and reset), what to do after a broken cable, and that the battery should be charged.
   - *Done when* first installation, update, broken cable, going back to the maker's firmware and a refused wrong file have been seen on a unit, and all of it runs against a simulated loader in the tests.
 - **W.4 Publishing.** GitHub Actions builds the site on each push to `main`; Pages takes it only after the owner has switched that on. The files of a release lie on the site itself, as a page may not fetch them from GitHub's release list. The page Install offers nothing before the first release, and says that.

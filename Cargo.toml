@@ -30,6 +30,10 @@ opt-level = 3
 [profile.dev.package.slh-dsa]
 opt-level = 3
 
+# The tests of the installer take the MD5 of 16 MB thousands of times.
+[profile.dev.package.md-5]
+opt-level = 3
+
 [profile.release.package.uc8253]
 # Its hot loops are bounded by construction and tested with checks on.
 overflow-checks = false

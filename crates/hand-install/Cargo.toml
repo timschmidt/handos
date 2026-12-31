@@ -1,0 +1,30 @@
+[package]
+name = "hand-install"
+description = "Installing HandOS over the chip's own loader: its protocol, the rules of what may be written in which order, and the module of the page Install"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# A simulated ESP32-S3 with its loader and flash, for tests. The published module is built without it.
+sim = []
+
+[dependencies]
+hand-update = { path = "../hand-update" }
+md-5 = { version = "0.11", default-features = false }
+sha2 = { version = "0.11", default-features = false }
+
+[dev-dependencies]
+embassy-futures = "0.1"
+embedded-storage-async = "0.4.1"
+hand-testkit = { path = "../hand-testkit" }
+hand-trial = { path = "../hand-trial" }
+
+[lints]
+workspace = true

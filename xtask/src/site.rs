@@ -64,7 +64,7 @@ const TRY: &str = "default-src 'none'; img-src 'self' data: blob:; media-src 'se
                    script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; \
                    base-uri 'none'; form-action 'none'";
 /// The installer checks signatures in compiled code.
-const INSTALL: &str = "default-src 'none'; img-src 'self' data:; style-src 'self'; \
+pub const INSTALL: &str = "default-src 'none'; img-src 'self' data:; style-src 'self'; \
                        script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; base-uri 'none'; form-action 'none'";
 
 /// A finished page but for its frame.
