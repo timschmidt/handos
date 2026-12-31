@@ -3,7 +3,7 @@
 
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use hand_net::http::{Buffers, Client, Get};
@@ -15,7 +15,7 @@ use rcgen::{
     KeyPair, KeyUsagePurpose, NameConstraints, SignatureAlgorithm, date_time_ymd,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use rustls::{ServerConfig, ServerConnection, StreamOwned, SupportedProtocolVersion};
+use rustls::{ProtocolVersion, ServerConfig, ServerConnection, StreamOwned, SupportedProtocolVersion};
 
 use crate::net::{Net, Server, run};
 
@@ -422,6 +422,22 @@ fn cut_at_every_place() {
     }
 }
 
+/// Whether byte `place` of what a server has sent is one of the two for the
+/// version in the head of a record: kind, version, length, and then the rest.
+fn is_version(sent: &[u8], place: usize) -> bool {
+    let mut at = 0;
+    while let Some([_, _, _, a, b]) = sent.get(at..at + 5)
+        && at + 5 <= place
+    {
+        let end = at + 5 + usize::from(u16::from_be_bytes([*a, *b]));
+        if place < end {
+            return false;
+        }
+        at = end;
+    }
+    at + 1 == place || at + 2 == place
+}
+
 #[test]
 fn damaged_on_the_way() {
     let root = root();
@@ -439,15 +455,22 @@ fn damaged_on_the_way() {
             // Signatures differ in length, so the last bytes may not come.
             let done = Arc::new(AtomicU64::new(0));
             let mark = done.clone();
+            let sent = Mutex::new(Vec::new());
             let proxy = between(&server, move |at, data| {
+                let mut sent = sent.lock().unwrap();
+                sent.truncate(at);
+                sent.extend_from_slice(data);
                 if let Some(b) = place.checked_sub(at).and_then(|i| data.get_mut(i)) {
                     *b ^= 0x41;
-                    mark.store(1, Relaxed);
+                    mark.store(if is_version(&sent, place) { 2 } else { 1 }, Relaxed);
                 }
                 true
             });
             let failed = fetch_in(250, &proxy, "maps.test", &root).is_err();
-            assert!(failed || done.load(Relaxed) == 0, "byte {place} of {v:?}");
+            // TLS 1.3 wants the version in front of a record ignored (RFC 8446,
+            // 5.1). It says nothing, and what is in the record is protected.
+            let ignored = done.load(Relaxed) == 2 && v.version == ProtocolVersion::TLSv1_3;
+            assert!(failed || done.load(Relaxed) == 0 || ignored, "byte {place} of {v:?}");
         }
     }
 }
