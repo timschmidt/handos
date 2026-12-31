@@ -231,6 +231,16 @@ impl<'m, S: Read + Write> Client<'m, S> {
         Ok(())
     }
 
+    /// The computer has something else to do for a while, and is not gone: the
+    /// device begins to wait anew. It has no answer to this, which is a
+    /// request for no records at all; devices of every version take it. Only
+    /// between two requests, not more than once a second, and only if
+    /// something was done since the last time: one that hangs must not keep
+    /// the device.
+    pub async fn still_here(&mut self) -> Result<(), Error> {
+        self.ask(&Request::Get(Ids(&[]))).await
+    }
+
     /// Show the owner what is about to change. Returns the kinds agreed to,
     /// as bits. If there is no room for all of it, nothing has happened.
     pub async fn propose(&mut self, changes: &Changes) -> Result<u8, Error> {

@@ -410,6 +410,54 @@ fn damage_on_the_way() {
     }
 }
 
+/// So many turns of the other side.
+async fn turns(mut n: u32) {
+    core::future::poll_fn(|_| {
+        n -= 1;
+        if n == 0 { core::task::Poll::Ready(()) } else { core::task::Poll::Pending }
+    })
+    .await;
+}
+
+/// A request for nothing has no answer, and the device begins to wait anew.
+/// `handsync` lives by that while its disk is slow, so it must stay so. One
+/// that says nothing more is gone as before.
+#[test]
+fn a_computer_that_is_still_there() {
+    let (mut arena, mut x) = (small(), Random(4));
+    let mut d = Device::start(formatted(32), arena.memory(), TestEnv::new());
+    run(d.store.add(class(false), &note("mine"), &mut d.env)).unwrap();
+    let key = paired(&mut d, &mut x).key;
+    d.patience = 30;
+    for says in [true, false] {
+        let before = d.store.flash().steps;
+        let (r, done) = session(&mut d, async |end| {
+            let mut m = Box::new(Memory::NEW);
+            let (mut c, _) = Client::open(end, &key, &ME, false, &bytes(&mut x), &mut m).await?;
+            for _ in 0..5 {
+                turns(20).await;
+                if says {
+                    c.still_here().await?;
+                }
+            }
+            let mut n = 0;
+            c.list(|_| n += 1).await?;
+            // In the middle too, and several at once.
+            c.still_here().await?;
+            c.still_here().await?;
+            assert_eq!(c.propose(&Changes::default()).await?, 0x1f);
+            c.finish(0).await?;
+            Ok::<_, Error>(n)
+        });
+        if says {
+            assert_eq!((r, done), (Ok(1), Ok(Done::Looked)));
+            assert_eq!(d.store.flash().steps, before);
+        } else {
+            assert_eq!((r, done), (Err(Error::Cut), Err(Error::Late)));
+        }
+    }
+}
+
 /// Everything a partner could send once the session is open: any bytes, and
 /// real requests with damage.
 #[test]

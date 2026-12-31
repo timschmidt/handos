@@ -147,6 +147,8 @@ pub(crate) enum Request<'a> {
         name: Name,
     },
     List,
+    /// Without any: the computer is still there, and wants no answer. That has
+    /// to stay so, as computers rely on it.
     Get(Ids<'a>),
     Propose(Changes),
     Put(Record<'a>),
