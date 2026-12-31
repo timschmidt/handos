@@ -1,0 +1,64 @@
+/* The device on the page Try. The variables are those of ../style.css; without it the page still has a look. */
+
+.try-page { --try-width: 240px; }
+.try-columns { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: center; gap: 2rem 3rem; }
+.try-words { flex: 1 1 20rem; max-width: 40rem; }
+.try-words h2 { margin-top: 1.8rem; }
+.try-state { min-height: 1.6em; color: var(--muted, #55534d); }
+.try-page[data-state="stopped"] .try-state, .try-page[data-state="off"] .try-state { color: var(--ink, #151515); font-weight: bold; }
+
+/* The case stays dark by day too, and so do its keys. */
+.try-body {
+  position: relative; flex: 0 0 auto; box-sizing: content-box;
+  width: max(var(--try-width), min(290px, 100vw - 60px)); margin: 0 auto; padding: 14px 12px 16px;
+  background: #2a2a2a; border: 1px solid var(--line, #a3a097); border-radius: 18px;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none;
+}
+.try-screen {
+  display: block; margin: 0 auto; width: var(--try-width); height: calc(var(--try-width) * 4 / 3);
+  background: #e6e4dd; image-rendering: pixelated; touch-action: none; cursor: pointer;
+}
+.try-screen:focus-visible { outline: 3px solid #f3f2ee; outline-offset: 2px; border-radius: 0; }
+
+.try-side {
+  position: absolute; right: -9px; top: 70px; width: 12px; height: 56px; padding: 0; overflow: visible;
+  background: #555; border: 0; border-radius: 0 5px 5px 0; cursor: pointer; touch-action: none;
+}
+/* The finger needs more room than the key has. */
+.try-side::after { content: ""; position: absolute; inset: -10px -10px -10px -4px; }
+
+.try-keys { display: grid; grid-template-columns: repeat(20, 1fr); gap: 5px 0; margin: 14px -4px 0; }
+.try-key {
+  grid-column: span 2; min-width: 0; height: clamp(38px, calc(var(--try-width) / 9), 54px); margin: 0 2px; padding: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: #111; color: #f3f2ee; border: 1px solid #555; border-radius: 6px;
+  font: bold 15px/1.15 "DejaVu Sans", Verdana, system-ui, sans-serif; cursor: pointer; touch-action: none;
+}
+.try-key small { font-size: 10px; font-weight: normal; color: #c9c7c0; line-height: 1.1; }
+.try-key.try-word { font-size: 10.5px; }
+.try-key.try-first { grid-column: 4 / span 2; }
+.try-key.try-space { grid-column: span 6; }
+.try-key.try-down, .try-side.try-down { background: #f3f2ee; color: #111; }
+.try-key.try-down small { color: #111; }
+
+.try-drop .try-body { outline: 3px dashed var(--ink, #151515); outline-offset: 6px; }
+.try-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; }
+.try-list li > span { display: inline; }
+.try-list button {
+  min-height: 32px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left;
+  text-decoration: underline; text-underline-offset: 0.2em; overflow-wrap: anywhere; cursor: pointer;
+}
+.try-dialog {
+  max-width: 26rem; padding: 1.2rem 1.4rem; background: var(--paper, #f3f2ee); color: var(--ink, #151515);
+  border: 2px solid var(--ink, #151515); border-radius: 5px;
+}
+.try-dialog::backdrop { background: rgb(0 0 0 / 45%); }
+.try-dialog .buttons { margin: 1rem 0 0; }
+
+/* For screen readers only. */
+.try-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: pre-line; }
+
+@media (max-width: 30rem) {
+  .try-body { padding: 10px 8px 12px; border-radius: 14px; }
+  .try-side { right: -8px; }
+}

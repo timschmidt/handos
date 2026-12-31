@@ -1,0 +1,550 @@
+// HandOS on the page Try: gives crates/hand-web the time, keys and fingers, and shows, plays and keeps what comes out.
+// The shape of it (one loop, one store, the contents in one pack) follows site/try/app.js of the sister project
+// Orpheus, MIT OR Apache-2.0.
+
+import init, * as os from './pkg/hand_web.js';
+import { Store } from './store.js';
+
+const $ = (id) => document.getElementById(id);
+const page = $('try'), screen = $('try-screen'), dialog = $('try-dialog');
+const [WIDTH, HEIGHT] = [240, 320];
+// So many milliseconds of a pause count at most. What is longer, the device has slept.
+const STEP = 250;
+const SAVE_EVERY = 1000;
+
+let wasm, store, image, rune, sound;
+// The device's clock in ms, when it was last wound, and time that it slept, in ms.
+let now = 0, wound = 0, lost = 0, saved = 0, saving = null;
+
+function say(text) { $('try-state').textContent = text; }
+function state(name, text) { page.dataset.state = name; say(text); }
+const isRunning = () => page.dataset.state === 'running';
+
+// -- the case --
+
+const ROWS = [
+  ['q#', 'w1', 'e2', 'r3', 't(', 'y)', 'u_', 'i-', 'o+', 'p@'],
+  ['a*', 's4', 'd5', 'f6', 'g/', 'h:', 'j;', "k'", 'l"', ['backspace', '⌫', 'Backspace']],
+  [['alt', 'alt'], 'z7', 'x8', 'c9', 'v?', 'b!', 'n,', 'm.', ['dollar', '$', 'Dollar, volume', 'vol'], ['enter', '⏎', 'Enter']],
+  [['shift', '⇧', 'Shift'], ['mic', 'mic', 'mic', '0'], ['space', '␣', 'Space'], ['sym', 'sym'], ['shift', '⇧', 'Shift']],
+];
+
+function drawKeys() {
+  ROWS.forEach((row, r) => row.forEach((k, i) => {
+    const [name, face, label, small] = Array.isArray(k) ? k : [k[0], k[0].toUpperCase(), k[0], k[1]];
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.tabIndex = -1;
+    b.className = 'try-key';
+    b.dataset.key = name;
+    b.setAttribute('aria-label', label || name);
+    if (name.length > 1 && /^\w/.test(face)) b.classList.add('try-word');
+    if (r === 3 && i === 0) b.classList.add('try-first');
+    if (name === 'space') b.classList.add('try-space');
+    if (small) b.append(Object.assign(document.createElement('small'), { textContent: small }));
+    b.append(face);
+    $('try-keys').append(b);
+  }));
+}
+
+// Dots of the panel are whole dots of the screen, so that none is wider than its neighbour.
+function measure() {
+  const dots = window.devicePixelRatio || 1;
+  const wide = Math.min(document.documentElement.clientWidth - 44, 560);
+  const high = window.innerHeight * 0.72;
+  const n = Math.max(1, Math.floor(Math.min(wide / WIDTH, high / HEIGHT) * dots));
+  page.style.setProperty('--try-width', `${(n * WIDTH) / dots}px`);
+}
+
+// -- keys and fingers --
+
+const down = new Map(); // what holds a key of the device down, and which
+
+function cap(name, isDown) {
+  if (isRunning()) os.key(time(), name, isDown);
+  for (const b of page.querySelectorAll(`[data-key="${name}"]`)) b.classList.toggle('try-down', isDown);
+}
+
+function hold(by, name) {
+  touched();
+  if (down.has(by)) return;
+  down.set(by, name);
+  cap(name, true);
+}
+
+function letGo(by) {
+  const name = down.get(by);
+  if (name === undefined) return;
+  down.delete(by);
+  if (![...down.values()].includes(name)) cap(name, false);
+}
+
+function tap(...names) {
+  touched();
+  for (const n of names) { cap(n, true); cap(n, false); }
+}
+
+const fingers = new Map();
+function point(e) {
+  const r = screen.getBoundingClientRect();
+  return [((e.clientX - r.left) * WIDTH) / r.width, ((e.clientY - r.top) * HEIGHT) / r.height].map(Math.floor);
+}
+function sendFingers() {
+  if (isRunning()) os.fingers(time(), new Int32Array([...fingers.values()].flat()));
+}
+
+function listenToPointers() {
+  screen.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    touched();
+    screen.focus({ preventScroll: true });
+    e.preventDefault();
+    screen.setPointerCapture(e.pointerId);
+    fingers.set(e.pointerId, point(e));
+    sendFingers();
+  });
+  screen.addEventListener('pointermove', (e) => {
+    if (!fingers.has(e.pointerId)) return;
+    fingers.set(e.pointerId, point(e));
+    sendFingers();
+  });
+  for (const end of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    screen.addEventListener(end, (e) => { if (fingers.delete(e.pointerId)) sendFingers(); });
+  }
+  for (const b of page.querySelectorAll('[data-key]')) {
+    b.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      b.setPointerCapture(e.pointerId);
+      hold(`p${e.pointerId}`, b.dataset.key);
+    });
+    for (const end of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      b.addEventListener(end, (e) => letGo(`p${e.pointerId}`));
+    }
+    // A screen reader presses without a pointer.
+    b.addEventListener('click', (e) => { if (e.detail === 0) tap(b.dataset.key); });
+  }
+  $('try-body').addEventListener('contextmenu', (e) => e.preventDefault());
+}
+
+const CAPS = {
+  ' ': 'space', Enter: 'enter', Backspace: 'backspace', F2: 'sym', ContextMenu: 'sym', F4: 'dollar', $: 'dollar', F8: 'side',
+};
+const WAITING = { Shift: 'shift', Alt: 'alt', Control: 'mic' };
+const DIRECT = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', 'Delete'];
+// With Ctrl these belong to the browser: reload, a new tab or window, closing, its address, its size.
+const BROWSERS = ['r', 't', 'w', 'n', 'l', 'q', '+', '-', '0'];
+
+function listenToKeys() {
+  // Shift, Alt and Ctrl go to the device only with a key that needs them, or when they were tapped alone: with them
+  // a keyboard also writes signs that the device types otherwise.
+  const waits = new Set();
+  screen.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab' || e.metaKey || e.isComposing) return;
+    const letter = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : null;
+    if (WAITING[e.key]) {
+      e.preventDefault();
+      if (!e.repeat) waits.add(e.key);
+      return;
+    }
+    if (e.ctrlKey && !e.altKey && (e.shiftKey || BROWSERS.includes(letter ?? e.key))) {
+      waits.clear();
+      return;
+    }
+    const name = letter ?? CAPS[e.key];
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (!e.repeat) tap('sym', 'backspace');
+    } else if (name) {
+      e.preventDefault();
+      // The sign itself needs no Shift on the device.
+      if (e.key !== '$') for (const w of waits) hold(w, WAITING[w]);
+      waits.clear();
+      // The device repeats by itself.
+      if (!e.repeat) hold(e.code || e.key, name);
+    } else if (DIRECT.includes(e.key) || [...e.key].length === 1) {
+      e.preventDefault();
+      waits.clear();
+      touched();
+      if (isRunning()) os.press(time(), e.key);
+    }
+  });
+  screen.addEventListener('keyup', (e) => {
+    if (waits.delete(e.key)) tap(WAITING[e.key]);
+    letGo(e.key);
+    letGo(e.code || e.key);
+  });
+  screen.addEventListener('blur', () => {
+    waits.clear();
+    [...down.keys()].forEach(letGo);
+  });
+}
+
+// -- sound --
+
+// Pieces of a tenth of a second, one after the other, a little ahead of what is heard.
+class Sound {
+  constructor(rate) {
+    this.context = new AudioContext({ sampleRate: rate });
+    this.next = 0;
+    // For the tests: so many seconds were given to the browser.
+    this.played = 0;
+  }
+
+  play(pairs) {
+    const c = this.context;
+    if (c.state !== 'running') return;
+    const n = pairs.length / 2;
+    const b = c.createBuffer(2, n, c.sampleRate);
+    for (const side of [0, 1]) {
+      const to = b.getChannelData(side);
+      for (let i = 0; i < n; i++) to[i] = pairs[2 * i + side] / 32768;
+    }
+    const s = new AudioBufferSourceNode(c, { buffer: b });
+    s.connect(c.destination);
+    if (this.next < c.currentTime + 0.02) this.next = c.currentTime + 0.15;
+    // The two clocks do not run alike.
+    if (this.next > c.currentTime + 0.8) return;
+    s.start(this.next);
+    this.next += n / c.sampleRate;
+    this.played += n / c.sampleRate;
+    page.dataset.played = this.played.toFixed(1);
+  }
+}
+
+let wasTouched = false;
+function touched() {
+  wasTouched = true;
+  if (page.dataset.state === 'off') location.reload();
+  if (sound?.context.state === 'suspended') sound.context.resume();
+}
+
+function hear() {
+  const all = os.sound();
+  if (!all.length || !wasTouched) return;
+  if (sound?.context.sampleRate !== all[0]) {
+    sound?.context.close();
+    sound = new Sound(all[0]);
+  }
+  sound.play(all.subarray(1));
+}
+
+// -- the loop --
+
+/// The device's clock. After a pause it goes on where it was.
+function time() {
+  const t = performance.now();
+  const by = Math.min(t - wound, STEP);
+  lost += t - wound - by;
+  wound = t;
+  now += by;
+  return Math.floor(now);
+}
+
+function draw() {
+  // The module's memory moves when it grows.
+  image.data.set(new Uint8Array(wasm.memory.buffer, os.picture(), image.data.length));
+  screen.getContext('2d').putImageData(image, 0, 0);
+}
+
+function step() {
+  const ms = time();
+  if (lost >= 1000) {
+    os.slept(Math.floor(lost / 1000));
+    lost %= 1000;
+  }
+  const news = os.run(ms);
+  if (news & 1) draw();
+  if (news & 2) return restart();
+  if (news & 4) return turnOff();
+  if (news & 8) startRune();
+  hear();
+  const words = os.said();
+  if (words) $('try-said').textContent = words;
+  if (rune?.isReady) {
+    for (let f; (f = os.rune_frame());) rune.worker.postMessage(f, [f.buffer]);
+  }
+  if (!saving && performance.now() - saved > SAVE_EVERY) save();
+}
+
+function loop() {
+  if (!isRunning()) return;
+  try {
+    step();
+  } catch (e) {
+    return fail(e);
+  }
+  requestAnimationFrame(loop);
+}
+
+/// Everything that has changed, in one transaction: never one half of it. The browser does them in their order.
+function save() {
+  saved = performance.now();
+  if (!store) return saving;
+  const all = os.changes();
+  if (!all.length) return saving;
+  const mine = store.keep(all).then(null, () => {
+    // What was not kept now is lost: better nothing at all from here on.
+    store = null;
+    say('This browser has no room to keep your changes. They last until you leave the page.');
+  }).finally(() => { if (saving === mine) saving = null; });
+  saving = mine;
+  return saving;
+}
+
+/// Also what waits for a quiet moment. The page may be gone right after.
+function saveAll() {
+  os.hurry();
+  return save();
+}
+
+async function restart() {
+  state('restarting', 'HandOS starts again …');
+  await saveAll();
+  location.reload();
+}
+
+async function turnOff() {
+  state('off', 'HandOS is off. Press a key on it, or tap its screen, to switch it on.');
+  sound?.context.suspend();
+  await saveAll();
+}
+
+function fail(e) {
+  console.error(e);
+  rune?.worker.terminate();
+  state('stopped', 'HandOS has stopped by an error. Load the page again. If that does not help, choose “Erase everything”.');
+}
+
+// -- Rune --
+
+/// Its own module in a worker, as it needs another compiler: crates/hand-web/rune.
+function startRune() {
+  rune?.worker.terminate();
+  rune = null;
+  if (!('Suspending' in WebAssembly)) {
+    $('try-rune').textContent = 'Rune, the programming language of HandOS, needs a newer browser than this one: ' +
+      'its programs wait in the middle of their work (JavaScript Promise Integration).';
+    return lackRune();
+  }
+  const one = { worker: new Worker(new URL('./rune.js', import.meta.url), { type: 'module' }), isReady: false };
+  one.worker.onmessage = ({ data }) => {
+    if (one !== rune || !isRunning()) return;
+    if (data instanceof Uint8Array) {
+      os.rune_says(data);
+    } else if (data === 'ready') {
+      const bad = os.use_rune(true);
+      if (bad) console.error(bad);
+      one.isReady = true;
+      page.dataset.rune = 'running';
+    } else {
+      endRune(one, data);
+    }
+  };
+  one.worker.onerror = (e) => endRune(one, e.message);
+  rune = one;
+}
+
+function lackRune() {
+  page.dataset.rune = 'absent';
+  const bad = os.use_rune(false);
+  if (bad) console.error(bad);
+}
+
+function endRune(one, why) {
+  console.warn('Rune:', why);
+  if (one !== rune) return;
+  one.worker.terminate();
+  if (one.isReady) {
+    // HandOS notices, and asks for another one.
+    one.isReady = false;
+    os.rune_ended();
+  } else {
+    // It did not even start: another one would not either.
+    rune = null;
+    $('try-rune').textContent = 'Rune, the programming language of HandOS, did not start here.';
+    lackRune();
+  }
+}
+
+// -- files --
+
+const FOLDERS = [
+  [/\.(jpe?g|png|bmp|gif|qoi)$/i, '/Pictures/'], [/\.(mp3|flac|ogg|opus|wav|m3u8?)$/i, '/Music/'],
+  [/\.(epub|txt|md|fb2)$/i, '/Books/'], [/\.rn$/i, '/Apps/'], [/\.hmap$/i, '/Maps/'],
+];
+const ROOM = 60e6;
+
+async function put(files) {
+  if (!isRunning() || !files.length) return;
+  const refused = [];
+  let last = '';
+  for (const f of files) {
+    const name = f.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(-120);
+    const path = (FOLDERS.find(([kind]) => kind.test(name))?.[1] ?? '/') + name;
+    const done = f.size <= ROOM && os.put_file(path, new Uint8Array(await f.arrayBuffer()));
+    if (done) last = path; else refused.push(name);
+  }
+  const count = files.length - refused.length;
+  say([
+    count === 1 ? `On the card: ${last}` : count ? `${count} files are on the card now.` : '',
+    refused.length ? `No room for ${refused.join(', ')}.` : '',
+  ].join(' ').trim());
+  list();
+}
+
+function list() {
+  if (!$('try-card').open || !isRunning()) return;
+  $('try-list').replaceChildren(...os.files().map((line) => {
+    const [size, path] = line.split('\t');
+    const row = document.createElement('li');
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: path.slice(1) });
+    b.setAttribute('aria-label', `Download ${path.slice(1)}`);
+    b.addEventListener('click', () => download(path));
+    const long = size < 1e3 ? `${size} bytes` : size < 1e6 ? `${Math.ceil(size / 1e3)} KB` : `${(size / 1e6).toFixed(1)} MB`;
+    row.append(b, Object.assign(document.createElement('span'), { textContent: long }));
+    return row;
+  }));
+}
+
+function download(path) {
+  const bytes = os.file(path);
+  if (!bytes) return;
+  const url = URL.createObjectURL(new Blob([bytes]));
+  Object.assign(document.createElement('a'), { href: url, download: path.split('/').pop() }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+function listenToFiles() {
+  $('try-choose').addEventListener('click', () => $('try-files').click());
+  $('try-files').addEventListener('change', async (e) => {
+    await put([...e.target.files]);
+    e.target.value = '';
+  });
+  $('try-card').addEventListener('toggle', list);
+  let over = 0;
+  const mark = () => page.classList.toggle('try-drop', over > 0);
+  const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes('Files');
+  addEventListener('dragenter', (e) => { if (hasFiles(e)) { over++; mark(); } });
+  addEventListener('dragleave', (e) => { if (hasFiles(e)) { over = Math.max(0, over - 1); mark(); } });
+  addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+  addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    over = 0;
+    mark();
+    put([...e.dataTransfer.files]);
+  });
+}
+
+/// The card's contents come after the first screen: they are larger than most of the rest.
+async function fillCard() {
+  const answer = await fetch(new URL('./pkg/card.pack', import.meta.url));
+  if (!answer.ok) throw new Error(`card.pack: ${answer.status}`);
+  let bytes = new Uint8Array(await answer.arrayBuffer());
+  // Some servers have unpacked it already.
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    const plain = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    bytes = new Uint8Array(await new Response(plain).arrayBuffer());
+  }
+  const view = new DataView(bytes.buffer);
+  for (let at = 0; at < bytes.length;) {
+    const [name, size] = [view.getUint32(at, true), view.getUint32(at + 4, true)];
+    const path = new TextDecoder().decode(bytes.subarray(at + 8, at + 8 + name));
+    at += 8 + name;
+    if (!isRunning() || !os.put_file(path, bytes.subarray(at, at + size))) return;
+    at += size;
+    // The device stays quick meanwhile.
+    await new Promise((r) => setTimeout(r));
+  }
+  await saveAll();
+  await store?.mark('card');
+  page.dataset.card = 'full';
+  list();
+}
+
+// -- the start --
+
+/// Only one page may write to the store.
+async function isAlone() {
+  if (!navigator.locks) return true;
+  return new Promise((ok) => {
+    navigator.locks.request('handos-try', { ifAvailable: true }, (lock) => {
+      ok(!!lock);
+      // Kept for as long as the page is there.
+      return lock ? new Promise(() => {}) : undefined;
+    });
+  });
+}
+
+function listenToErase() {
+  $('try-erase').addEventListener('click', () => {
+    dialog.returnValue = '';
+    dialog.showModal();
+  });
+  dialog.addEventListener('close', async () => {
+    if (dialog.returnValue !== 'erase') return;
+    state('restarting', 'Erasing …');
+    rune?.worker.terminate();
+    await saving;
+    store?.close();
+    try {
+      await Store.erase();
+      location.reload();
+    } catch {
+      state('stopped', 'The browser did not erase everything. Close other pages with HandOS, and try again.');
+    }
+  });
+}
+
+async function start() {
+  drawKeys();
+  measure();
+  addEventListener('resize', measure);
+  listenToPointers();
+  listenToKeys();
+  listenToFiles();
+  listenToErase();
+  if (!('WebAssembly' in window)) return state('stopped', 'HandOS needs a browser with WebAssembly.');
+  if (!(await isAlone())) {
+    return state('stopped', 'HandOS is open on another page of this browser. Close that one, then load this one again.');
+  }
+  const [module, kept] = await Promise.all([
+    init(),
+    Store.open().then(async (s) => {
+      const all = await s.read();
+      store = s;
+      return all;
+    }).catch(() => null),
+  ]);
+  wasm = module;
+  for (const [part, piece, bytes] of kept?.pieces ?? []) os.restore(part, piece, bytes);
+  const hasCard = !!kept?.marks.includes('card');
+  image = new ImageData(WIDTH, HEIGHT);
+  wound = performance.now();
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? '';
+  const bad = os.start(now, Math.floor(Date.now() / 1000), zone);
+  if (bad) {
+    console.error(bad);
+    return state('stopped', 'HandOS cannot read what this browser has kept for it. Choose “Erase everything” to begin anew.');
+  }
+  state('running', store ? 'Your changes stay in this browser.' : 'This browser keeps nothing: your changes last until you leave the page.');
+  step();
+  page.dataset.ms = Math.round(performance.now());
+  requestAnimationFrame(loop);
+  startRune();
+  if (hasCard) page.dataset.card = 'full';
+  else fillCard().catch((e) => console.warn('The files of the card did not arrive:', e));
+  document.addEventListener('visibilitychange', () => {
+    if (!isRunning()) return;
+    if (document.hidden) {
+      saveAll();
+      sound?.context.suspend();
+    } else if (wasTouched) {
+      sound?.context.resume();
+    }
+  });
+  addEventListener('pagehide', () => { if (isRunning()) saveAll(); });
+}
+
+start().catch(fail);

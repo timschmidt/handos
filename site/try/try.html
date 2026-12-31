@@ -1,0 +1,93 @@
+<div class="try-page" id="try" data-state="loading">
+<h1>Try it</h1>
+<p class="lead">This is HandOS itself, translated for the browser. Tap the screen and the keys, or click the screen and type.</p>
+<p class="try-state" id="try-state" role="status">Loading HandOS …</p>
+<noscript><p class="note">HandOS on this page needs JavaScript. The <a href="../guide/index.html">guide</a> has pictures of every app.</p></noscript>
+
+<div class="try-columns">
+<div class="try-body" id="try-body">
+<button class="try-side" type="button" data-key="side" tabindex="-1" aria-label="Side key: lock"></button>
+<canvas class="try-screen" id="try-screen" width="240" height="320" tabindex="0" role="application" aria-label="Screen of HandOS" aria-describedby="try-how"></canvas>
+<div class="try-keys" id="try-keys" role="group" aria-label="Keys of the device"></div>
+</div>
+
+<div class="try-words">
+<p id="try-how">Everything works by touch, and everything by keys. With the screen in focus your keyboard is the device's: letters and signs write, the arrows move, Enter opens, <kbd>Esc</kbd> goes back, <kbd>F2</kbd> opens the menu. The Tab key leaves the screen.</p>
+
+<h2>Things to try</h2>
+<ul>
+<li>Type the first letters of an app in Home, then press Enter.</li>
+<li>Swipe sideways in Calendar for the next day.</li>
+<li>Hold a line in a list for its menu.</li>
+<li>Open Music, and listen to Bach.</li>
+<li>In Maps, search for <b>Vaduz</b>. The village that opens first is made up; Liechtenstein is real.</li>
+<li id="try-rune">Open Rune, choose a template, change it and run it.</li>
+</ul>
+
+<h2>Your files</h2>
+<p>Drop files on this page, or choose them. Pictures, music, books, <code>.rn</code> apps and <code>.hmap</code> maps go to their folders on the card. They stay in this browser: nothing is sent anywhere.</p>
+<div class="buttons">
+<button class="button" type="button" id="try-choose">Choose files…</button>
+<button class="button" type="button" id="try-erase">Erase everything…</button>
+</div>
+<input id="try-files" type="file" multiple hidden>
+<p>An app that you wrote in Rune: choose <b>Save to card</b> in its menu, and take the file from here. A T-Deck Pro opens it from the folder <code>Apps</code> of its card.</p>
+<details id="try-card">
+<summary>Files on the card</summary>
+<ul class="rows try-list" id="try-list"></ul>
+</details>
+
+<details>
+<summary>What is different from the device</summary>
+<ul>
+<li>It is no emulated chip. The apps, the services and the storage are those of the firmware. The drivers and the radios are not in it.</li>
+<li>A browser has no LoRa, Bluetooth, phone or microphone, and cannot reach hosts by SSH, so HandOS hides what needs them. Maps and programs cannot download anything.</li>
+<li>The terminal reaches a little shell that exists only on this page.</li>
+<li>The position in Maps is a made-up walk through a made-up village.</li>
+<li>The picture imitates the panel: old pictures shine through for a while, and black gets its full depth when nothing moves.</li>
+<li>People, appointments and notes are invented.</li>
+</ul>
+</details>
+
+<details>
+<summary>All keys</summary>
+<div class="table"><table>
+<thead><tr><th>Your keyboard</th><th>The device</th></tr></thead>
+<tbody>
+<tr><td>Letters, space, Enter, Backspace, Shift</td><td>The same keys</td></tr>
+<tr><td>Digits, signs, arrows, Page up, Page down, Home, End, Delete</td><td>What the device reaches in two steps</td></tr>
+<tr><td><kbd>Esc</kbd></td><td><kbd>sym</kbd> <kbd>⌫</kbd>, one step back</td></tr>
+<tr><td><kbd>F2</kbd></td><td><kbd>sym</kbd>, the menu</td></tr>
+<tr><td><kbd>Alt</kbd></td><td><kbd>alt</kbd></td></tr>
+<tr><td><kbd>Ctrl</kbd></td><td><kbd>mic</kbd>, in the terminal Ctrl</td></tr>
+<tr><td><kbd>F4</kbd></td><td><kbd>$</kbd>, the volume</td></tr>
+<tr><td><kbd>F8</kbd></td><td>The key at the side: lock</td></tr>
+</tbody>
+</table></div>
+</details>
+
+<details>
+<summary>Where the contents come from</summary>
+<ul>
+<li>Map of Liechtenstein: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, under the Open Database License.</li>
+<li>Bach, Aria of the Goldberg Variations, first 30 seconds: Kimiko Ishizaka, The Open Goldberg Variations, CC0.</li>
+<li>Beethoven, opening of the Fifth Symphony: Skidmore College Orchestra through Musopen, public domain.</li>
+<li>Browning, The Pied Piper of Hamelin, and Bulfinch, The Age of Fable: from <a href="https://www.gutenberg.org/">Project Gutenberg</a>, unchanged, with its licence.</li>
+<li>Pictures by Hokusai, Corot and Muybridge: public domain.</li>
+<li>The other tunes, pictures and stories were made for HandOS.</li>
+</ul>
+<p>The sources and licences are in <code>CREDITS.txt</code> on the card.</p>
+</details>
+</div>
+</div>
+
+<dialog class="try-dialog" id="try-dialog" aria-labelledby="try-ask">
+<p id="try-ask"><b>Erase everything?</b></p>
+<p>Your notes, files, settings and PIN on this page go. HandOS begins again as on the first visit.</p>
+<form method="dialog" class="buttons">
+<button class="button first" value="keep">Keep</button>
+<button class="button" value="erase">Erase</button>
+</form>
+</dialog>
+<div class="try-said" id="try-said" aria-live="polite" lang="en"></div>
+</div>
