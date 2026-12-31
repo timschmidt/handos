@@ -80,9 +80,7 @@ impl Screen for Radios {
             match (st.on, page) {
                 // Switching this one on is sending.
                 (Some(false), page)
-                    if r == Radio::Cellular
-                        && !plane
-                        && (switch || (hit.clicked && (space || page.is_none()))) =>
+                    if r == Radio::Cellular && !plane && (switch || (hit.clicked && (space || page.is_none()))) =>
                 {
                     let (head, body) = (s.cellular, s.cellular_ask.into());
                     cx.ask(Question { id: 0, head, body, icon: Some(&icons::ALERT), yes: s.switch_on });
