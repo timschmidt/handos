@@ -4,7 +4,13 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
-- **The website can be built,** and is not published: `cargo xtask site` makes 99 pages from the guide, the documents for developers, the reference of Rune and the design. The pages Try and Install have stand-ins until their programs are there.
+- **HandOS runs in a browser,** on the website's page Try, not published yet. The same apps, stores, vault, maps, terminal and Rune as in the firmware; no drivers and no radios. The picture goes through the real driver of the panel into the model of the glass from the tests, so ghosts and pale black are there too.
+  - Measured on a PC, from a server on the same PC: first screen after 0.1 to 0.9 s in Chromium 158 and Firefox 161; with the processor slowed to a quarter and a line of 20 Mbit/s without packing, 2.6 s. Download 3.4 MB packed without the card, of 6; the card 2.5 MB, which comes after the first screen.
+  - `cargo xtask web test` goes through eleven pages with real keys and a mouse, in both browsers, and compares them dot for dot. It also hears music, writes a note and finds it after leaving at once, brings own files, stops an app that never ends, erases everything, and looks at the page as a phone would.
+  - Rune is a module of its own in a worker and needs a browser that can suspend a program (JSPI). Without that, the page says so and hides Rune.
+  - Hidden: LoRa, Wi-Fi, Bluetooth, the phone, the recorder. The terminal reaches a small shell that exists only on the page.
+  - Not tried: Safari, a real phone, a real screen reader, and whether anybody finds it easy. Nobody has listened to the music there.
+- **The website can be built,** and is not published: `cargo xtask site` makes 99 pages from the guide, the documents for developers, the reference of Rune and the design. The page Install has a stand-in until its program is there.
   - `--check`, a step of the gate too, finds dead links and anchors, pictures without words, ids that are there twice, anything loaded from elsewhere, scripts and styles that the page's own rules would forbid, colours with too little contrast, and a Home above 500 KB; it has 54.
   - Looked at in Chromium without a window, at 360, 768 and 1280 px, light and dark, from a folder and below `/handos/`; Home once in Firefox. Not tried: Safari, a real phone, and a screen reader.
   - `.github/workflows/pages.yml` has never run. It publishes only once the owner has switched that on.

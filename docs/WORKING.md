@@ -21,6 +21,22 @@ Rules for everyone who changes this repository, people and agents alike. The pla
 - **Git:** only the coordinator commits and pushes.
 - **Report** what was done, how it was checked, and what is not known or not finished.
 
+## The page Try
+
+HandOS for the browser is `crates/hand-web`, the simulator's device behind a page; the page is `site/try`.
+
+```sh
+rustup target add wasm32-unknown-unknown
+rustup toolchain install 1.100.0 --profile minimal --target wasm32-unknown-unknown   # for Rune
+cargo xtask web          # the programs, into target/site/try/pkg
+cargo xtask site         # the pages around them; it prints the command that serves them to this PC alone
+cargo xtask web test     # through the page in Chromium, and with `firefox` in Firefox; needs Node 22
+```
+
+- Without Rust 1.100 for `wasm32`, the firmware's compiler builds Rune, with `crates/hand-web/rune/wasm32-hand.json`.
+- `cargo xtask web test --update` makes the golden pictures anew. Look at each before you commit it.
+- What a browser cannot do is hidden in `equip` of `crates/hand-web/src/device.rs`, by the same fields of `Bare` as on the device.
+
 ## Firmware
 
 - **Look at the glass after each installation**, with a camera or by eye. `shot` shows what the interface has drawn, not what the panel shows; the panel once lost bytes, nobody knows for how long, while every number was right.

@@ -33,6 +33,10 @@ What changed everywhere: files live under `/.handos` instead of `/.orpheus`, ref
 | `hand-audio`, `src/vorbis` | one table from lewton | MIT OR Apache-2.0 |
 | `hand-speech`, `src/lexicon.bin`, `data/eval.tsv` | made from the CMU Pronouncing Dictionary | BSD-2-Clause, `crates/hand-speech/data/LICENSE-CMUDICT` |
 
+| `hand-web`, `card/` | a map from OpenStreetMap, two recordings, two books, three pictures for the page Try | each its own, all may be passed on: `crates/hand-web/card/CREDITS.txt` |
+
+The page Try also follows Orpheus: `site/try/try.js`, `xtask/src/web.rs` and `crates/hand-web/tests/page.mjs` say where. The recordings, books and pictures are from its demo card.
+
 The licence texts must also reach the user of a finished firmware. `cargo xtask licences` collects them into the crate `hand-about` for the About screen, from the packages that the firmware is really built from; work inside our own crates, as in the table above, is listed by hand in `xtask/src/licences.rs`. Run it when the firmware's dependencies change.
 
 ## Defects to fix in Orpheus
