@@ -13,7 +13,6 @@
 
 use crate::canvas::Canvas;
 use crate::geom::{Point, Rect};
-use crate::image::Image;
 use crate::keys::{Key, Mode, Press};
 use crate::string::Str;
 use crate::tokens::{layout, motion, screen, touch};
@@ -175,6 +174,20 @@ pub struct Response {
     pub lit: bool,
 }
 
+/// Who made the page that is shown. Its title bar says so, in a place that no
+/// app draws on.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Maker {
+    /// A black tab.
+    #[default]
+    HandOs,
+    /// The owner, on this device: a black tab with a diamond.
+    Owner,
+    /// Somebody else: a white tab with a person. A screen reader says these
+    /// words before the name.
+    Other(&'static str),
+}
+
 /// The candidate for the next focus while an arrow key looks for one.
 #[derive(Clone, Copy)]
 struct Best {
@@ -204,8 +217,8 @@ pub struct Ui<'a> {
     drawing: bool,
     /// In place of the keyboard's sign in the title bar.
     pub(crate) sign: Option<&'static str>,
-    /// Before the name in the title bar.
-    pub(crate) mark: Option<&'static Image>,
+    /// Whose page it is, as the title bar shows.
+    pub(crate) maker: Maker,
     /// Width and height that sheets and menus are laid out for.
     size: (i32, i32),
     /// The row of tabs of this pass.
@@ -231,7 +244,7 @@ impl<'a> Ui<'a> {
             enter: false,
             drawing,
             sign: None,
-            mark: None,
+            maker: Maker::HandOs,
             size: (screen::WIDTH, screen::HEIGHT),
             tabs: None,
         }
@@ -291,7 +304,7 @@ impl<'a> Ui<'a> {
         }
         let mut ui = Ui::new(self.c.lend(), st, self.status, self.input, self.now);
         // An event that somebody took already is still an event.
-        (ui.drawing, ui.size, ui.mark) = (self.drawing, self.size, self.mark);
+        (ui.drawing, ui.size, ui.maker) = (self.drawing, self.size, self.maker);
         ui.tools = self.tools.as_deref_mut();
         let out = f(&mut ui);
         let done = ui.finish();
@@ -323,9 +336,10 @@ impl<'a> Ui<'a> {
         self.done
     }
 
-    /// Puts a picture before the name in the title bar. Before the title.
-    pub fn mark_title(&mut self, mark: &'static Image) {
-        self.mark = Some(mark);
+    /// Says whose page this is; without it, it is one of HandOS. Before the
+    /// title.
+    pub fn made_by(&mut self, maker: Maker) {
+        self.maker = maker;
     }
 
     /// Shows `sign` in the title bar, where a modifier of the keyboard has its

@@ -228,7 +228,7 @@ pub struct Question {
     /// Comes back in [`Message::Confirmed`].
     pub id: u32,
     pub head: &'static str,
-    pub body: Str<128>,
+    pub body: Str<192>,
     pub icon: Option<&'static Image>,
     /// The verb on the confirming button.
     pub yes: &'static str,

@@ -2,7 +2,7 @@
 //! and the console.
 
 use super::Id;
-use super::launcher::LookUp;
+use super::launcher::{self, LookUp};
 use super::rune::{follow, run};
 use super::rune_app::{clearing, offer_clearing};
 use crate::screen::{Cx, Message, Nav, Notice, Reply, Resume, Screen};
@@ -13,8 +13,8 @@ use hand_ui::font::{SMALL, SMALL_BOLD, TERM5, TERM6, UI, UI_BOLD};
 use hand_ui::tokens::code as size;
 use hand_ui::tokens::layout::ROW_COMPACT;
 use hand_ui::{
-    BAR_TOP, Button, CONTENT, CodeKey, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Mode, Rect, Row, Sign,
-    Signs, Str, TEXT_ROOM, Told, Ui, draw_keycap, draw_row, icons, text,
+    BAR_TOP, Button, CONTENT, CodeKey, Edit, Gesture, Ink, Key, ListEvent, ListState, Maker, Menu, Mode, Rect, Row,
+    Sign, Signs, Str, TEXT_ROOM, Told, Ui, draw_keycap, draw_row, icons, text,
 };
 
 /// Where the first letter of the text is.
@@ -958,6 +958,10 @@ impl Screen for Output {
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
+        // What somebody else's program prints is not from HandOS.
+        if let theirs @ Maker::Other(_) = launcher::maker(cx, self.id) {
+            ui.made_by(theirs);
+        }
         ui.title_back(&self.name);
         let y = if self.tab == OUTPUT { self.beside(ui, cx) } else { CONTENT.y };
         let count = Self::count(cx, self.id);

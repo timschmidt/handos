@@ -41,9 +41,23 @@ def status_row(c, right, y, icons=STATE, pct=72, charging=False, clock=CLOCK, in
     return x
 
 
+def system_line(c, status=True):
+    """The line of HandOS itself, above whatever it asks: black from edge to
+    edge, with the hand. No app draws there. The status is that of the title
+    which it covers."""
+    c.rect(0, 0, W, TITLE)
+    c.icon(I.png(I.HAND_SMALL, 16), 6, 3, Wh)
+    c.text(27, 5, "HandOS", "uib", Wh)
+    if status:
+        icons, kw = getattr(c, "status", (STATE, {}))
+        status_row(c, W - 4, 5, icons, ink=Wh, **kw)
+
+
 def title(c, name, icons=STATE, back=False, mark=None, **kw):
     """Tab on the left, 2 px rule, status on the right. The mark is an icon
-    before the name: a person for an app from someone else."""
+    before the name, for apps in Rune: "own" for one of the owner, and "person"
+    in a white tab for one from someone else."""
+    c.status = icons, kw
     left = status_row(c, W - 4, 5, icons, **kw)
     before = 20 if mark else 0
     extra = 16 + (12 if back else 0) + before
@@ -53,12 +67,18 @@ def title(c, name, icons=STATE, back=False, mark=None, **kw):
     c.rect(0, 0, 6, TITLE)
     c.rect(0, TITLE - 6, tw, 6)
     c.rect(0, TITLE - 2, W, 2)
+    ink = Wh
+    if mark == "person":
+        ink = B
+        c.rrect(2, 2, tw - 4, TITLE - 4, T["layout"]["radius_tab"] - 2, Wh)
+        c.rect(2, 2, 6, TITLE - 4, Wh)
+        c.rect(2, TITLE - 8, tw - 4, 6, Wh)
     if back:
-        c.line([(9, 5), (5, 9), (9, 13)], 2, Wh)
+        c.line([(9, 5), (5, 9), (9, 13)], 2, ink)
     x = 8 + (8 if back else 0)
     if mark:
-        c.icon(act(mark), x - 2, (TITLE - 16) // 2, Wh)
-    c.text(x + before, 5, name, "uib", Wh)
+        c.icon(act(mark), x - 2, (TITLE - 16) // 2, ink)
+    c.text(x + before, 5, name, "uib", ink)
 
 
 def button(c, x, y, w, label=None, icon=None, on=False, h=26, default=False, disabled=False):
@@ -241,13 +261,16 @@ def scrim(c, y0=TITLE, y1=H):
                 c.im.putpixel((i, j), Wh)
 
 
-def dialog(c, head, body, buttons, icon=None, y=None, extra=0, w=216):
+def dialog(c, head, body, buttons, icon=None, y=None, extra=0, w=216, by_app=False):
+    """A question of HandOS, under its own line, or one `by_app`."""
     from px import wrap
     lines = wrap(body, "ui", w - 24 - (24 if icon else 0)) if body else []
     h = 22 + 10 + 16 * len(lines) + extra + 42
     y = y if y is not None else (H - h) // 2
     x = (W - w) // 2
     scrim(c)
+    if not by_app:
+        system_line(c)
     c.rrect(x - 2, y - 2, w + 4, h + 4, 6, Wh)
     c.frame(x, y, w, h, 2, r=5, fill=Wh)
     c.rrect(x, y, w, 22, 5)

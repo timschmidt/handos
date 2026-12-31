@@ -71,7 +71,7 @@ Press `sym` `P` for **Add to launcher…**. Choose an icon, or draw one, and pre
 
 ![Adding an app](../../design/screens/r15-add.png)
 
-The app now stands in Home with the others. If you change it later and it fails, Home goes on with the last version that worked.
+The app now stands in Home with the others. On its pages a small diamond in the title says that it is one of yours and not a part of HandOS. If you change it later and it fails, Home goes on with the last version that worked.
 
 ## Your app in the launcher
 
@@ -93,7 +93,19 @@ HandOS never says that an app is safe. An app from somebody else has what you al
 
 1. Read it. The text is always there. Or run it only if it comes from somebody to whom you would lend the unlocked device.
 2. Refuse what it does not need, above all the network together with anything personal.
-3. Never type your PIN while such an app is open.
+3. Type your PIN only where the line at the top is **black from edge to edge**, with a hand and "HandOS". An app can draw everything below that line, also a page that looks like the lock, but never the line.
+
+| At the top | Who speaks |
+|---|---|
+| Black from edge to edge, with a hand | HandOS asks you something |
+| A black name | A page of HandOS; with a diamond, an app of yours |
+| **A white name with a person** | **An app from somebody else** |
+
+![An app from somebody else asks something](../../design/screens/r17b-app-asks.png)
+
+In Home and in the list of the last apps such an app has a person in the corner of its picture. Its page, **About, access…**, says where it came from, and whether it was changed on this device. **Make it mine** in the editor takes the marks away: only for what you have read.
+
+An app that does not let you go: press `sym`, then hold `⌫`. Or hold its name at the top, and choose **Home**. Both work whatever the app does.
 
 ## Going on
 

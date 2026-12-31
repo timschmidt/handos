@@ -35,7 +35,7 @@ fn next() -> Offer {
 }
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 219] = [
+pub static SCENES: [(&str, Scene); 221] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -838,6 +838,13 @@ pub static SCENES: [(&str, Scene); 219] = [
         s.sys.rune.forget_answers();
         s.open(Id::RuneApp, 4);
     }),
+    ("r17b-app-asks", |s| {
+        s.sys.rune.receive();
+        s.open(Id::Code, 7);
+        s.caret("// Tide clock", true);
+        s.type_text(" ui::ask");
+        s.keys(&[Key::Command('R')]);
+    }),
     ("r18-no-answer", |s| {
         s.sys.rune.receive();
         s.open(Id::RuneApp, 7);
@@ -859,6 +866,13 @@ pub static SCENES: [(&str, Scene); 219] = [
     ("r20-launcher", |s| {
         s.home();
         s.type_text("ha");
+    }),
+    ("r20b-theirs", |s| {
+        s.sys.rune.receive();
+        crate::services::Programs::keep_parcel(&mut s.sys, true);
+        crate::services::Programs::set_in_launcher(&mut s.sys, 7, true);
+        s.home();
+        s.type_text("ti");
     }),
     ("r21-habits", |s| {
         s.open(Id::RuneApp, 1);

@@ -992,6 +992,11 @@ impl AppView {
     /// One pass over what lies on the page: a question, a menu, a choice.
     fn over(&mut self, ui: &mut Ui<'_>, s: &mut Session<'_>, services: &mut dyn Services) {
         if let Some(q) = s.question().copied() {
+            // An app may ask without end. The title above it still leads away.
+            if matches!(ui.gesture(Rect::new(0, 0, hand_ui::SCREEN.w, CONTENT.y)), Some(Gesture::Hold(_))) {
+                ui.take();
+                ui.request(Request::Switcher);
+            }
             self.ask(ui, s, services, &q.what);
             return;
         }
@@ -1054,7 +1059,7 @@ impl AppView {
         let used = match what {
             Asked::Confirm { text, verb } => {
                 // The app asks, not HandOS.
-                let d = Dialog { head: &self.name, body: text, ..Dialog::default() };
+                let d = Dialog { head: &self.name, body: text, by_app: true, ..Dialog::default() };
                 ui.dialog(&d, &[no.enter(), Button::new(verb)], |_, _| {})
             }
             Asked::Permit { permission, what } => {
@@ -1069,7 +1074,7 @@ impl AppView {
                 // So that nobody takes it for a question of HandOS.
                 let own = s.origin() == Some(Origin::Own);
                 let head: Str<88> = if own { label.as_str().into() } else { text!("{}: {label}", self.name) };
-                let d = Dialog { head: &head, room: 38, y: Some(60), ..Dialog::default() };
+                let d = Dialog { head: &head, room: 38, y: Some(60), by_app: true, ..Dialog::default() };
                 let (edit, text) = &mut self.answer;
                 let mut entered = false;
                 let used = ui.dialog(&d, &[no, Button::new("OK").enter()], |ui, r| {
@@ -1081,7 +1086,7 @@ impl AppView {
         };
         let input = matches!(what, Asked::Input { .. });
         // In a field Backspace deletes.
-        let escape = ui.key(if input { Key::Leave } else { Key::Backspace });
+        let escape = ui.key(Key::Leave) || !input && ui.key(Key::Backspace);
         match used {
             Some(1) if input => s.enter(Some(&self.answer.1)),
             Some(1) => s.agree(services, true),

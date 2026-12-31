@@ -261,7 +261,7 @@ fn an_alarm_of_a_program_outlives_a_power_cut() {
     assert_eq!(s.stage.sys.next_alarm(), Some(at));
     s.forward(6);
     // Whose it is says HandOS.
-    assert_eq!(rings(&s), Some(("Tea is ready".into(), "Kettle".into())));
+    assert_eq!(rings(&s), Some(("Tea is ready".into(), "Kettle, an app".into())));
     answer(&mut s, 's');
     // What lies in the trash is silent, and comes back with its alarms.
     s.stage.sys.trash_program(id);

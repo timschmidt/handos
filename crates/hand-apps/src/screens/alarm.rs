@@ -17,8 +17,9 @@ impl Screen for Alarm {
         let s = cx.s;
         let rings = cx.sys.alarm();
         let a = rings.unwrap_or_default();
+        ui.c.fill(SCREEN, Ink::Black);
+        ui.system_line(false);
         let c = &mut ui.c;
-        c.fill(SCREEN, Ink::Black);
         c.image(88, 26, &icons::BELL_64, Ink::White);
         // The timer rings without a clock too.
         let known = cx.sys.knows_time() && rings.is_some();

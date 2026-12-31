@@ -83,7 +83,7 @@ Flash is not changed in place: a new version is written elsewhere, and the old o
 
 A Rune app runs in the same memory as the system, and nothing in the hardware is set up to stop it. Only the language and our functions for it stand between. Its authors do not promise that this holds against hostile code, so HandOS must not call it safe.
 
-**Without any fault in the system,** a hostile app has what it was allowed. The dangerous part is the combination: reading contacts, notes, position or microphone *and* the network means they can leave the device. It can also draw a screen that looks like the lock and ask for the PIN, read what the owner has copied, and use up the battery.
+**Without any fault in the system,** a hostile app has what it was allowed. The dangerous part is the combination: reading contacts, notes, position or microphone *and* the network means they can leave the device. It can also draw a page like that of the PIN, all but the line at the top, read what the owner has copied, and use up the battery.
 
 **With one fault in Rune or in our functions,** it reaches everything in memory and in flash:
 
@@ -96,7 +96,7 @@ A Rune app runs in the same memory as the system, and nothing in the hardware is
 1. Read its source; it is always there. If that is too much, run it only from people you would lend the unlocked device to.
 2. Refuse what it does not need, above all the network together with anything personal.
 3. Make a backup, and lock the device first.
-4. Never type the PIN while such an app is open.
+4. Type the PIN only where the line at the top is black from edge to edge and has the hand.
 5. If it seems to have been hostile: write the firmware anew over USB, set up a new lock, and change the passwords and SSH keys themselves. A new PIN alone is not enough, because the master key stays the same.
 
 **No way in yet.** Apps are written on the device, and count as the owner's own. The code knows apps from other people (`Programs::receive_program` with a sender), and the tests use it, but nothing in the firmware calls it: neither the mesh nor the card nor the network brings one. Whoever builds such a way needs what is open below first.
@@ -105,11 +105,14 @@ A Rune app runs in the same memory as the system, and nothing in the hardware is
 
 - **No owner's keys while such an app runs.** Before it starts, the vault and the private notes are closed and the clipboard is wiped; after it, the clipboard once more. It gets no private records, whatever is allowed. This costs one PIN afterwards.
 - **No PIN is compared or set while it runs,** also while it runs without a screen. The PIN page ends it first.
-- **It says whose it is.** The line at the top is drawn by HandOS on every page, and a drawing cannot reach it: it begins with the name that the app has in the launcher. An app with the name of one of ours is refused. Questions for a permission say that it is from someone else.
+- **It says whose it is.** The line at the top is drawn by HandOS on every page, and a drawing cannot reach it: it begins with the name that the app has in the launcher, in a white tab with a person. HandOS itself has a line that is black from edge to edge wherever it asks: lock, codes, alarms, questions, permissions. `crates/hand-sim/tests/strangers.rs` has apps that try to look like it, and compares the pixels.
+- **Names that deceive are refused** (`hand_apps::name_trouble`): those of our apps and pages also with other letters that look the same, accents, signs or a number, words of two alphabets, and characters that cannot be seen. A name that is only similar, such as "Setings", passes, and has the person like all others.
+- **It can always be left:** holding `sym` `⌫`, holding the title, and the side key work whatever the app does, also in an endless loop or with questions without end. After the lock it does not come back by itself.
+- **Where it came from stays known,** through changes, copies and "Make it mine", which asks first. A newer edition wakes by nothing before its owner has started it.
 
 **What is open,** in order of worth:
 
-1. **A sign that means "not HandOS".** The name at the top is a weak one: an app can be called "Locked", and few owners would notice. It takes a mark that no app and no name can make, and that is always there while such an app is on the screen. Before the first way in.
+1. **The sign helps only an owner who looks.** Whoever types the PIN into a white tab gives it away; the app can store it, and send it if it may use the network.
 2. **Rune's memory is not wiped after such an app.** What it saw may lie there until something else needs the room, or until Rune starts anew.
 3. **For apps that the owner does not trust at all:** also [`keys::Keys::forget`] and radios off, so that there is no key in memory and nothing leaves the device while the app runs; and a restart after it, which removes whatever is only in memory.
 4. **Later:** the chip has a permission controller that can refuse memory and peripherals to a part of the program. Espressif separates programs with it on the ESP32-C3. Whether that can work here, with Rust and with PSRAM, has not been looked into. It would be the only real wall.

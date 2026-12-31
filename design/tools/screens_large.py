@@ -107,6 +107,7 @@ def menu(c):
 def dialog(c):
     notes(c)
     ui.scrim(c)
+    ui.system_line(c)
     w, x = 216, (W - 216) // 2
     lines = wrap("Delete “Antenna lengths”? It stays in Trash for 30 days.", "large", w - 48)
     h = TITLE + 10 + 21 * len(lines) + 42

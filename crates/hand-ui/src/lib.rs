@@ -65,5 +65,5 @@ pub use string::{Str, TextBuf, splice};
 pub use surface::{Panel, Sideways, Surface, Told, WORDS};
 pub use tools::{Refused, TEXT_ROOM, TextTools};
 pub use touch::{Dir, Gesture, Touch};
-pub use ui::{BAR_TOP, CONTENT, Done, Input, Movement, Request, Response, SCREEN, TextNews, Ui, UiState};
+pub use ui::{BAR_TOP, CONTENT, Done, Input, Maker, Movement, Request, Response, SCREEN, TextNews, Ui, UiState};
 pub use widgets::*;

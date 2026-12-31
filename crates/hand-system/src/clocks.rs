@@ -299,6 +299,19 @@ impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
         days.filter_map(at).find(|t| *t > after)
     }
 
+    /// What stands below the alarm of an app.
+    fn app_note(&self, name: &str) -> Str<48> {
+        hand_ui::text!("{name}, {}", self.words.an_app)
+    }
+
+    /// The app of this name is gone: what of it was put off does not ring.
+    pub(crate) fn forget_snoozed(&mut self, name: &str) {
+        let note = self.app_note(name);
+        for r in &mut self.clocks.snoozed {
+            _ = r.take_if(|r| r.wake.is_none() && r.note == note);
+        }
+    }
+
     /// The next one of those that this module knows.
     fn next_ring(&self) -> Option<(Ring, From)> {
         let c = &self.clocks;
@@ -320,7 +333,7 @@ impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
             }
             if let Some((name, at, text)) = self.rune.next_bell(false) {
                 // Whatever the text says, HandOS says whose it is.
-                offer(Ring { at, title: text.as_str().into(), note: name.as_str().into(), wake: None }, From::Program);
+                offer(Ring { at, title: text.as_str().into(), note: self.app_note(&name), wake: None }, From::Program);
             }
         }
         if c.timer.2.is_some() {

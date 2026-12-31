@@ -74,8 +74,10 @@ fn ask(ui: &mut Ui<'_>, cx: &Cx<'_>, style: LockStyle, t: &mut Typed, a: &Around
 }
 
 fn ask_for(ui: &mut Ui<'_>, cx: &Cx<'_>, style: LockStyle, t: &mut Typed, a: &Around<'_>) -> Act {
-    ui.c.image(112, 16, &icons::LOCK, Ink::Black);
-    ui.c.text_centre(120, 42, a.head, &HEAD, Ink::Black);
+    // No app can draw this line: so the owner knows who asks.
+    ui.system_line(false);
+    ui.c.image(112, 27, &icons::LOCK, Ink::Black);
+    ui.c.text_centre(120, 48, a.head, &HEAD, Ink::Black);
     let mut enter = Button::new(a.word).enter();
     if let Some(why) = a.off {
         enter = enter.disabled(why);

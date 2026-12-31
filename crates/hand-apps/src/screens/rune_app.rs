@@ -71,7 +71,7 @@ impl Screen for AddApp {
         let p = cx.sys.program_by(self.id).unwrap_or_default();
         ui.title_back(s.add_app);
         ui.c.round(Rect::new(92, CONTENT.y + 9, 56, 62), 5, Ink::Black);
-        launcher::draw_tile(&mut ui.c, 104, CONTENT.y + 15, p.icon.as_ref(), Ink::White);
+        launcher::draw_tile(&mut ui.c, 104, CONTENT.y + 15, &p, Ink::White);
         ui.c.text_centre(120, CONTENT.y + 55, &self.name, &SMALL, Ink::White);
         ui.c.hline(0, CONTENT.y + 82, CONTENT.w);
         let y = CONTENT.y + 92;
@@ -417,7 +417,7 @@ impl Screen for AppPage {
         let (s, today) = (cx.s, cx.sys.now().moment().day);
         let Some(p) = cx.sys.program_by(self.id) else { return Nav::Back };
         ui.title_back(&p.name);
-        launcher::draw_tile(&mut ui.c, 8, 30, p.icon.as_ref(), Ink::Black);
+        launcher::draw_tile(&mut ui.c, 8, 30, &p, Ink::Black);
         ui.c.text_fit(50, 32, 182, &p.name, &HEAD, Ink::Black);
         let made = if p.foreign { s.made_elsewhere } else { s.made_here };
         let lines = s.count(p.lines as usize, s.lines);
@@ -558,7 +558,7 @@ impl Screen for Received {
             return Nav::Back;
         };
         ui.title_back(s.new_app);
-        launcher::draw_tile(&mut ui.c, 8, 30, p.icon.as_ref(), Ink::Black);
+        launcher::draw_tile(&mut ui.c, 8, 30, &p, Ink::Black);
         ui.c.text_fit(50, 32, 182, &p.name, &HEAD, Ink::Black);
         let when = cx.when(cx.sys.now().moment().day, from.at);
         let sep = if when.is_empty() { "" } else { ", " };
@@ -621,7 +621,9 @@ impl Screen for Received {
         match () {
             () if read => Nav::Go(Id::Code, p.id),
             () if keep && let Some(f) = from.former => {
-                let body = if f.proven { s.update_known } else { s.update_unknown }.into();
+                let old = cx.sys.program_by(f.id).unwrap_or_default().name;
+                let why = if f.proven { s.update_known } else { s.update_unknown };
+                let body = text!("“{old}” {} {why}", s.goes_for_it);
                 cx.ask(Question { id: p.id, head: s.update_head, body, icon: Some(&icons::ALERT), yes: s.update });
                 Nav::Stay
             }
@@ -703,7 +705,16 @@ impl RuneApp {
             self.phase = session.phase();
         });
         if let Some(t) = toast {
-            cx.toast(&t);
+            self.show_toast(cx, &t);
+        }
+    }
+
+    /// Words of the app over its page. Those of somebody else's come with its
+    /// name, as a toast is also what HandOS speaks with.
+    fn show_toast(&self, cx: &mut Cx<'_>, t: &str) {
+        match cx.sys.program_by(self.id) {
+            Some(p) if !p.foreign => cx.toast(t),
+            p => cx.toast(&text!("{}: {t}", p.unwrap_or_default().name) as &Str<160>),
         }
     }
 }
@@ -725,10 +736,8 @@ impl Screen for RuneApp {
         if is_back {
             cx.sys.cover_program(false);
         }
-        // Whatever it is called, this line says that somebody else made it.
-        if cx.sys.program_by(self.id).is_none_or(|p| p.foreign) {
-            ui.mark_title(&icons::PERSON);
-        }
+        // Whatever it is called, this line says that it is not HandOS.
+        ui.made_by(launcher::maker(cx, self.id));
         cx.sys.stage(&mut |session, view, services, map| {
             if is_back {
                 session.cover(false);
@@ -750,7 +759,7 @@ impl Screen for RuneApp {
             self.phase = session.phase();
         });
         if let Some(t) = toast {
-            cx.toast(&t);
+            self.show_toast(cx, &t);
         }
         if leave {
             cx.sys.close_program();
@@ -896,7 +905,7 @@ impl Screen for Stopped {
         let s = cx.s;
         let p = cx.sys.program_by(self.id).unwrap_or_default();
         ui.title(&text!("{} {}", p.name, s.stopped) as &Str<48>);
-        launcher::draw_tile(&mut ui.c, 10, 34, p.icon.as_ref(), Ink::Black);
+        launcher::draw_tile(&mut ui.c, 10, 34, &p, Ink::Black);
         let report = cx.sys.report();
         let f = report.and_then(|r| r.failure).unwrap_or_default();
         // Before anything was compiled it cannot be the program's doing: there

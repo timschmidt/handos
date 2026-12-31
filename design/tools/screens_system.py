@@ -53,6 +53,7 @@ def launcher(c, sel=7, **kw):
 
 @screen("03-lock", "Standby. The panel keeps this image with no power, so it shows what is worth a glance. Private items are never drawn here, and Wi-Fi is off.")
 def lock(c):
+    ui.system_line(c, status=False)
     c.text(120, 34, "10:41", "num72", align="c")
     c.text(120, 112, "Thursday 24 December", "uib", align="c")
     c.rect(16, 138, 208, 2)
@@ -333,6 +334,7 @@ def wifi_none(c):
 @screen("18-alarm", "An alarm. It wakes the device from standby, vibrates and, on the audio model, sounds. Any key snoozes; Stop needs a tap or S.")
 def alarm(c):
     c.rect(0, 0, W, H)
+    ui.system_line(c, status=False)
     c.icon(I.png(I.STATUS_BELL, 32, 2), 88, 26, Wh)
     c.text(120, 104, "07:00", "num72", Wh, "c")
     c.text(120, 180, "Ridge walk", "head", Wh, "c")

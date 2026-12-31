@@ -630,16 +630,26 @@ def places(c):
     """The Map template as it runs."""
     import screens_apps as A
     A.town(c)
-    ui.title(c, "Places")
+    ui.title(c, "Places", mark="own")
     A.attribution(c)
     ui.bar(c, ("Pin here", {"default": True}))
 
 
-@screen("r18-no-answer", "An app that does not answer. HandOS itself is not held up: Home, alarms and messages go on. After five seconds it asks; an app that answers meanwhile takes the question away.", RUNE)
-def no_answer(c):
-    ui.title(c, "Tide clock", mark="person")
+@screen("r17b-app-asks", "A question that an app asks, one from someone else. Its title stays above it: a white tab with a person. When HandOS asks, as in r17, the line at the top is black from edge to edge and has the hand. No app can draw there.", RUNE)
+def app_asks(c):
+    tide(c, back=True)
+    ui.dialog(c, "Tide clock", "Fetch the tides of next week too?", [("Cancel", {"default": True}), ("Fetch", {})], by_app=True)
+
+
+def tide(c, back=False):
+    ui.title(c, "Tide clock", mark="person", back=back)
     c.text(8, TOP + 11, "14:05", "num24")
     ui.bar(c, ("Fetch", {"default": True}))
+
+
+@screen("r18-no-answer", "An app that does not answer. HandOS itself is not held up: Home, alarms and messages go on. After five seconds it asks; an app that answers meanwhile takes the question away.", RUNE)
+def no_answer(c):
+    tide(c)
     ui.dialog(c, "Tide clock does not answer", f"The function in line 10 has been busy for {CODE['no_answer']} seconds. What it had saved is kept.", [("Edit", {}), ("Stop", {}), ("Wait", {"default": True})], "alert", y=134)
 
 
@@ -681,23 +691,38 @@ def its_data(c):
     c.text(8, BOT - 16, "If its data is the cause: menu, Clear data", "small")
 
 
-@screen("r20-launcher", "The launcher, one row further down. Rune and the Habits app stand among the others; nothing marks an app as home-made.", RUNE)
-def launcher(c):
+def app_of_others(c, x, y, paper=Wh, ink=B):
+    """The tile of an app from someone else: a person in the corner."""
+    c.icon(ui.app_icon("runeapp"), x, y, ink)
+    c.rect(x + 17, y + 17, 17, 17, paper)
+    c.icon(act("person"), x + 18, y + 18, ink)
+
+
+@screen("r20-launcher", "The launcher, one row further down. Rune and the Habits app stand among the others; nothing marks an app that was written here.", RUNE)
+def launcher(c, first=4, sel_at=15, theirs=()):
     from screens_system import LAUNCH
     ui.title(c, "HandOS")
-    apps = LAUNCH[4:] + [("scope", "Sensors"), ("games", "Games"), ("rune", "Rune"), (None, "Habits")]
-    for i, (ic, lab) in enumerate(apps):
-        x, y, sel = (i % 4) * 60, TOP + (i // 4) * 66, i == 15
+    apps = LAUNCH + [("scope", "Sensors"), ("games", "Games"), ("rune", "Rune"), (None, "Habits"), *theirs]
+    for i, (ic, lab) in enumerate(apps[first:]):
+        x, y, sel = (i % 4) * 60, TOP + (i // 4) * 66, i == sel_at
         if sel:
             c.rrect(x + 2, y + 2, 56, 62, 5)
         ink = Wh if sel else B
-        c.icon(ui.app_icon(ic) if ic else SPROUT, x + 14, y + 8, ink)
+        if ic == "runeapp":
+            app_of_others(c, x + 14, y + 8, B if sel else Wh, ink)
+        else:
+            c.icon(ui.app_icon(ic) if ic else SPROUT, x + 14, y + 8, ink)
         c.text(x + 30, y + 48, lab, "small", ink, "c")
         if ic == "messages":
             c.d.ellipse((x + 37, y + 3, x + 53, y + 19), fill=B, outline=Wh, width=2)
             c.text(x + 45, y + 7, "3", "smallb", Wh, "c")
-    ui.scrollbar(c, 1, 4, 5)
+    ui.scrollbar(c, first // 4, 4, 6 if theirs else 5)
     ui.bar(c, "icon:find|Find", right=("pop:All",))
+
+
+@screen("r20b-theirs", "An app from someone else in the launcher. A person stands in the corner of its picture, here, in Find and in the app switcher, whatever the picture is.", RUNE)
+def theirs(c):
+    launcher(c, 8, 12, (("runeapp", "Tide clock"),))
 
 
 HABITS = [("Stretch", 12, True), ("Walk", 6, True), ("Read 20 pages", 3, False), ("No sugar", 0, False)]
@@ -705,7 +730,7 @@ HABITS = [("Stretch", 12, True), ("Walk", 6, True), ("Read 20 pages", 3, False),
 
 @screen("r21-habits", "Habits, the app itself: 52 lines of Rune, drawn by the same parts as Tasks. Space or a tap on the box ticks a row; holding it offers Delete.", RUNE)
 def habits(c):
-    ui.title(c, "Habits")
+    ui.title(c, "Habits", mark="own")
     for i, (a, n, on) in enumerate(HABITS):
         ui.row(c, TOP + i * ROW, a, f"{n} days", check=on, sel=i == 2)
     ui.bar(c, "Add")
@@ -717,7 +742,7 @@ def long_toast(c):
     ui.toast(c, "This habit is there already. Give it another name, or tick that one.")
 
 
-@screen("r22-habits-menu", "Its menu. Every Rune app has the two lines below the dots; Edit is the only sign that it is one. The lines above are the app's own, for the row in focus or for the page.", RUNE)
+@screen("r22-habits-menu", "Its menu. Every Rune app has the two lines below the dots; the diamond in its title says that it is one. The lines above are the app's own, for the row in focus or for the page.", RUNE)
 def habits_menu(c):
     habits(c)
     ui.menu(c, [[("Delete", "L")], [("Add", "D")], [("Edit this app", "E"), ("About, access…", "I")]], sel=0)
@@ -747,7 +772,7 @@ def app_page(c):
 @screen("r24-received", "An app from someone else, by mesh, card or USB. It has not run and will not start by itself. HandOS says what it can ask for and what that adds up to, and that nobody has checked it. Read shows the code first.", RUNE)
 def received(c, keep="Keep"):
     ui.title(c, "New app", back=True)
-    c.icon(ui.app_icon("runeapp"), 8, 30)
+    app_of_others(c, 8, 30)
     c.text(50, 32, "Tide clock", "head")
     c.text(50, 52, "From Sam Bright, by mesh, 10:39", "small")
     c.rect(0, 70, W, 1)
@@ -767,4 +792,4 @@ def received(c, keep="Keep"):
 @screen("r24b-update", "A newer edition of an app that is here. Update stands where Keep was and asks first. HandOS says whether the same author is proven; only then do the old permissions stay.", RUNE)
 def update(c):
     received(c, "Update")
-    ui.dialog(c, "Replace the older one?", "It is from the same author. It keeps its data, and you are asked for new permissions only.", [("Cancel", {"default": True}), ("Update", {})], "alert")
+    ui.dialog(c, "Replace the older one?", "“Tide clock” goes, and this one gets its data. It is from the same author. You are asked for new permissions only.", [("Cancel", {"default": True}), ("Update", {})], "alert")

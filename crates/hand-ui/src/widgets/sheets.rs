@@ -32,6 +32,8 @@ pub struct Dialog<'d> {
     pub room: i32,
     /// Top edge, if it should not be centred.
     pub y: Option<i32>,
+    /// An app asks this, not HandOS: the title of the app stays above it.
+    pub by_app: bool,
 }
 
 impl Ui<'_> {
@@ -79,6 +81,9 @@ impl Ui<'_> {
         let r = Rect::new((screen.w - wide) / 2, y, wide, h);
 
         self.scrim();
+        if !d.by_app {
+            self.system_line(true);
+        }
         self.c.round(r.inset(-2), 6, Ink::White);
         self.c.card(r, 5, layout::RULE, Ink::Black, Ink::White);
         self.c.round(Rect::new(r.x, r.y, wide, TITLE), 5, Ink::Black);

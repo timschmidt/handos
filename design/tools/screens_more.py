@@ -49,8 +49,9 @@ def switcher(c):
 
 @screen("81-pin", "The PIN, for the lock screen, the vault and private notes. Number keys type without alt. After a wrong one it says so; with \"Erase after 10 wrong\" it also counts what is left.")
 def pin(c, wait=False):
-    c.icon(act("lock"), 112, 16)
-    c.text(120, 42, "Enter PIN", "head", align="c")
+    ui.system_line(c, status=False)
+    c.icon(act("lock"), 112, 27)
+    c.text(120, 48, "Enter PIN", "head", align="c")
     for i in range(6):
         x = 63 + i * 20
         c.d.ellipse((x, 70, x + 13, 83), fill=B if i < 3 and not wait else Wh, outline=B)

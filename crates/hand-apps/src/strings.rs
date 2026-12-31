@@ -1516,6 +1516,10 @@ strings! {
     made_here: &'static str = "Made here",
     made_elsewhere: &'static str = "From someone else",
     is_elsewhere: &'static str = "from someone else",
+    // In the title bar there is a picture; a screen reader says this.
+    app_of_others: &'static str = "App from someone else:",
+    // Beside the name of an app, where a person's could stand.
+    an_app: &'static str = "an app",
     it_may: &'static str = "It may",
     it_uses: &'static str = "It uses",
     permissions: &'static str = "Permissions",
@@ -1586,8 +1590,11 @@ strings! {
     clear_word: &'static str = "Clear",
     data_cleared: &'static str = "Its data is gone",
     update_head: &'static str = "Replace the older one?",
-    update_known: &'static str = "It is from the same author. It keeps its data, and you are asked for new permissions only.",
-    update_unknown: &'static str = "Nothing proves that it is from the same author. It gets the data of the older one.",
+    // After the name of the older one.
+    goes_for_it: &'static str = "goes, and this one gets its data.",
+    update_known: &'static str = "It is from the same author. You are asked for new permissions only.",
+    update_unknown: &'static str = "Nothing proves that it is from the same author. It is allowed nothing until you are \
+        asked again.",
     updated: &'static str = "The app is up to date",
     no_room_for_it: &'static str = "There is no room for it",
     wait: &'static str = "Wait",

@@ -103,7 +103,7 @@ def icon_files():
            ("The status icons, 12 px.", [(f"STATUS_{n}", I.status(n)) for n in I.STATUS_ART] + [(f"BARS_{n}", I.cells(n)) for n in range(5)]),
            ("Marks inside widgets.", [("CHEVRON", stroke(6, 9, (0, 0), (4, 4), (0, 8))), ("TICK", stroke(8, 8, (0, 3), (2, 6), (7, 0))),
                                       ("TAB_BACK", stroke(6, 11, (4, 0), (0, 4), (4, 8), top=1))]),
-           ("Large pictures.", [("HAND_32", I.png(I.HAND, 32)), ("HAND_128", I.png(I.HAND, 32, 4)),
+           ("Large pictures.", [("HAND_16", I.png(I.HAND_SMALL, 16)), ("HAND_32", I.png(I.HAND, 32)), ("HAND_128", I.png(I.HAND, 32, 4)),
                                 ("BELL_64", I.png(I.STATUS_BELL, 32, 2)), ("CARD_64", I.png(I.CARD, 32, 2))])]
     data, rs = b"", "// Written by assets/generate.py. Do not edit.\n"
     for note, group in art:

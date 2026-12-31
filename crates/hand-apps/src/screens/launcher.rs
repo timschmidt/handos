@@ -3,12 +3,14 @@
 
 use super::Id;
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
-use crate::services::{Feature, Icon, Link, Part, unread};
+use crate::services::{Feature, Link, Part, Program, unread};
 use crate::strings::Strings;
 use core::ops::Deref;
 use hand_ui::font::{SMALL, SMALL_BOLD};
 use hand_ui::tokens::layout::{LAUNCHER_CELL_H as CELL_H, LAUNCHER_CELL_W as CELL_W};
-use hand_ui::{Button, CONTENT, Canvas, Dir, Image, Ink, Key, Menu, Mode, Rect, Str, Ui, draw_scrollbar, icons, text};
+use hand_ui::{
+    Button, CONTENT, Canvas, Dir, Image, Ink, Key, Maker, Menu, Mode, Rect, Str, Ui, draw_scrollbar, icons, text,
+};
 
 /// An app: its picture, its category (an index into `Strings::categories`),
 /// its first screen if it is built, and the part it cannot do without.
@@ -88,18 +90,28 @@ pub fn program(app: usize) -> Option<u32> {
 /// Its picture, 32 by 32.
 pub fn draw_icon(c: &mut Canvas<'_>, cx: &Cx<'_>, app: usize, x: i32, y: i32, ink: Ink) {
     if let Some(id) = program(app) {
-        draw_tile(c, x, y, cx.sys.program_by(id).and_then(|p| p.icon).as_ref(), ink);
+        draw_tile(c, x, y, &cx.sys.program_by(id).unwrap_or_default(), ink);
     } else {
         c.image(x, y, APPS.get(app).map_or(&icons::APP_APPS, |a| a.icon), ink);
     }
 }
 
-/// The picture of a program: its own, or the tile with the diamond.
-pub fn draw_tile(c: &mut Canvas<'_>, x: i32, y: i32, icon: Option<&Icon>, ink: Ink) {
-    match icon {
+/// The picture of a program: its own, or the tile with the diamond. One from
+/// someone else has a person in the corner, as it may look like another app.
+pub fn draw_tile(c: &mut Canvas<'_>, x: i32, y: i32, p: &Program, ink: Ink) {
+    match &p.icon {
         Some(im) => crate::workshop::draw_icon(c, x, y, im, ink),
         None => c.image(x, y, &icons::APP_RUNEAPP, ink),
     }
+    if p.foreign {
+        c.fill(Rect::new(x + 17, y + 17, 17, 17), ink.flip());
+        c.image(x + 18, y + 18, &icons::PERSON, ink);
+    }
+}
+
+/// What the title bar says of a program. One that is gone is nobody's.
+pub fn maker(cx: &Cx<'_>, id: u32) -> Maker {
+    if cx.sys.program_by(id).is_none_or(|p| p.foreign) { Maker::Other(cx.s.app_of_others) } else { Maker::Owner }
 }
 
 pub fn name(cx: &Cx<'_>, app: usize) -> Str<24> {

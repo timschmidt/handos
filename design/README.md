@@ -32,7 +32,7 @@ All names, places, numbers, keys and codes in the screens are invented. `tools/s
 
 From top to bottom:
 
-- **Title bar, 22 px.** A black tab with the app or record name, a 2 px rule, status at the right. Tap the tab for the menu, hold it for the app switcher. In a detail view, and in any app that was opened from another one, the tab starts with a back arrow, which has its own 34 px target; the name beside it goes back too where there is no menu. The status area is one target and opens the quick panel.
+- **Title bar, 22 px.** A black tab with the app or record name, a 2 px rule, status at the right. Tap the tab for the menu, hold it for the app switcher. In a detail view, and in any app that was opened from another one, the tab starts with a back arrow, which has its own 34 px target; the name beside it goes back too where there is no menu. The status area is one target and opens the quick panel. The bar also says whose page it is, see "Who is speaking".
 - **Content, 264 px.** This number divides evenly into 8 rows of 33, 11 compact rows of 24, or 4 launcher rows of 66, so lists never show a cut row.
 - **Command bar, 34 px.** At most three actions at the left, a view or category choice at the right. Always at the bottom, next to the thumbs and the keyboard.
 
@@ -115,7 +115,7 @@ What a key does depends on what has the focus:
 - `alt` twice keeps it on. Where a text has the focus, every key then types its small sign, so E S D F type 2 4 5 6. Everywhere else E S D F are arrows. The title bar shows which.
 - A modifier shows its sign in the title bar at once: that is the answer within 50 ms. `sym` then waits 250 ms for a letter before the menu opens.
 - Holding `⌫` repeats while a text has the focus. Anywhere else it goes Home; the press itself goes back one step first. Once a text is empty, more presses do nothing until the key has rested for 0.8 seconds, so that one too many does not leave the page.
-- **`sym` `⌫` leaves a text:** it goes back one step from anywhere, as `⌫` does where nothing is typed; also from the editor, the terminal and the search in a note. It does what the arrow in the title bar does, and nothing is lost by it, since closing keeps the work.
+- **`sym` `⌫` leaves a text:** it goes back one step from anywhere, as `⌫` does where nothing is typed; also from the editor, the terminal and the search in a note. It does what the arrow in the title bar does, and nothing is lost by it, since closing keeps the work. Held, it goes Home, also where `⌫` alone would delete: no page and no app can take that away.
 - In code, `mic` and a letter types a sign. See "Typing code".
 - In the terminal, `mic` is Ctrl, `alt` `mic` is Esc, `sym` still opens the menu, and the strip has Esc, Tab, Ctrl and arrows.
 - **`sym` `space` speaks:** with the screen reader on it says again what has the focus, and pressed twice, letter by letter. It is the only way to hear a password, a code or a key; by itself the reader says "hidden".
@@ -197,16 +197,34 @@ Counted by `tools/keycount.py`, which searches for the shortest way and replays 
 
 ## Rune apps in the system
 
-Screens `r15` to `r24`. In the launcher, Find, the app switcher and Settings a Rune app is like any other. Its menu ends with "Edit this app" and "About, access…".
+Screens `r15` to `r24`. In the launcher, Find, the app switcher and Settings an app that the owner wrote is like any other. Its menu ends with "Edit this app" and "About, access…".
 
 - **Adding** (`r15`) takes a name, an icon and a category. The icon comes from the HandOS set, from another app, or from the editor (`r16`). Without one it is the tile with the diamond, `runeapp`.
 - **What it may do** is read from the compiled program. It is asked at the first use (`r17`), named in plain words with what could follow from it, and "Not now" has the focus. The answer is a switch on the app's page (`r23`).
 - **It does not answer** (`r18`): after 5 seconds, with the line where the busy function begins. Wait has the focus. Home works at any time without the question.
 - **It stopped** (`r19`): the same page as for a built-in app, with the line in place of the bug report. First HandOS's sentence, then Rune's own words, since those can be looked up. If it never got to a page and has data of an earlier version, a line says that Clear data in the menu may help (`r19b`).
-- **From someone else** (`r24`): it is stored but has not run. The page lists what it can ask for and says what that adds up to, such as "it could tell tides.example.org where you are". HandOS never calls an app safe or checked. Read it has the focus. While such an app is open, the vault, private notes and clipboard are closed, and no PIN is asked for. The title bar belongs to the system in every app, so none can draw a false lock screen; a person before the name marks an app from someone else (`r18`). A newer edition of an app that is here replaces it by Update, which asks first (`r24b`). Opening the source and choosing "Make it mine" in the editor's menu lifts this.
+- **From someone else** (`r24`): it is stored but has not run. The page lists what it can ask for and says what that adds up to, such as "it could tell tides.example.org where you are". HandOS never calls an app safe or checked. Read it has the focus. While such an app is open, the vault, private notes and clipboard are closed, and no PIN is asked for. What marks it on the screen is under "Who is speaking". A newer edition of an app that is here replaces it by Update, which asks first and names the one that goes (`r24b`). "Make it mine" in the editor's menu lifts all this, after a question. The app's page still says where it came from and whether it was changed here.
+
+### Who is speaking
+
+An app can draw anything below the title line, so also a page like that of the PIN. The top 22 px are the one place that no app reaches, whatever it does. They say who speaks, by their shape and not by a word, as a word can be a name:
+
+| The line | Who |
+|---|---|
+| Black from edge to edge, the hand, "HandOS" | HandOS asks: lock, PIN, recovery code, alarm, every question and every permission (`81`, `r17`) |
+| A black tab | a page of HandOS |
+| A black tab with a diamond | an app that the owner wrote (`r21`) |
+| A white tab with a person | an app from someone else (`r17b`) |
+
+- Considered and dropped: a second line under the title costs a row on every page; a frame around the page costs 4 px at each side and is drawn anew with each partial refresh; a word such as "foreign" does not fit beside a long name. Black and white of a whole tab is seen without reading, costs no pixel, and at night, when all is inverted, "filled" against "outlined" stays.
+- **A question of an app leaves its tab above it** (`r17b`); a question of HandOS takes the line away from it (`r17`). A banner of an app waits as long as HandOS asks for a permission, as it would cover the line.
+- **Its words elsewhere:** a banner and an alarm say "an app" beside its name, and a toast of an app from someone else begins with the name.
+- **Its picture** has a person in the corner wherever it stands (`r20b`), since its icon may be any, also that of Settings.
+- After the lock an app from someone else is not opened again by itself: right behind the PIN, a page that says "Wrong PIN" would be believed.
 
 ## Locks
 
+- The lock screen and every page that asks for a code have the line of HandOS at the top, and nothing else has it. That is how the owner knows them.
 - Space leaves the lock screen, then the PIN is asked. Without a PIN, space is enough.
 - The PIN also opens the vault, private notes and the security settings, each on its own. All of them close when the screen locks; the vault and the notes also close after a time without use.
 - A new PIN is typed twice.

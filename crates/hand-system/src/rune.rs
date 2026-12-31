@@ -975,6 +975,10 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
         Some(new)
     }
     fn trash_program(&mut self, id: u32) {
+        // Also one of its alarms that was only put off.
+        if let Some(p) = self.program_by(id) {
+            self.forget_snoozed(&p.name);
+        }
         let Self { rune, organiser, .. } = self;
         rune.keep(organiser);
         if !rune.shelf.trash(organiser, id) {

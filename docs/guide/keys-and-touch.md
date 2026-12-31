@@ -10,7 +10,7 @@ Everything can be done with keys alone, and everything with a finger alone. Mix 
 |---|---|
 | `⏎` | Does the thing with the double border, or opens the chosen line. |
 | `⌫` | One step back. Held: Home. In a text it deletes instead. |
-| `sym`, then `⌫` | One step back from anywhere, also out of a text. |
+| `sym`, then `⌫` | One step back from anywhere, also out of a text. Held: Home, from anywhere. |
 | `alt` twice | `E` `S` `D` `F` become arrows: up, left, down, right. `alt` once ends it. |
 | `sym` | Opens the menu. |
 | `sym`, then a letter | A command of the menu, without opening it. |
@@ -28,7 +28,7 @@ In a form the arrows go from field to field. If the caret is in a text, `alt` tw
 
 ## The menu
 
-Tap the black tab with the name of the page, or press `sym` and wait a moment.
+Tap the tab with the name of the page, or press `sym` and wait a moment.
 
 ![A menu](../../design/screens/05-menu.png)
 

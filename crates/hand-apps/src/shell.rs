@@ -28,6 +28,7 @@ use crate::services::{
 use crate::strings::{EN, Strings, figures, time};
 use crate::usage::{Front, Usage};
 use crate::zones;
+use hand_rune_abi::host::Asked;
 use hand_ui::tokens::{motion, screen};
 use hand_ui::{
     BANNER_H, Banner, Button, Canvas, Dialog, Done, Gesture, Input, Key, Keyboard, Menu, MenuEvent, Movement, Point,
@@ -386,6 +387,11 @@ impl Shell {
     /// it, and what lies behind it is the lock.
     fn lock(&mut self, sys: &mut dyn System, now: u64) {
         self.close_all();
+        // An app of somebody else does not come back by itself: a page like that
+        // of the PIN, right after the PIN, would be taken for the second try.
+        if matches!(self.top.id, Id::RuneApp | Id::Output) && sys.program_by(self.top.arg).is_some_and(|p| p.foreign) {
+            self.home(sys, now);
+        }
         if self.top.id != Id::Alarm {
             return self.go(sys, Id::Lock, 0, now);
         }
@@ -397,6 +403,16 @@ impl Shell {
         self.stack.retain(is_no_lock);
         self.stack.push(Entry { id: Id::Lock, arg: 0, resume: Resume::default() });
         (self.lock_ms, self.dirty) = (None, true);
+    }
+
+    /// A banner is not for everybody's eyes, and an app must not cover the line
+    /// that says who asks for a permission. It comes when that is answered.
+    fn hides_banner(&self, sys: &mut dyn System) -> bool {
+        let mut asks = false;
+        if self.top.id == Id::RuneApp && self.sheet.is_none() {
+            sys.stage(&mut |s, _, _, _| asks = s.question().is_some_and(|q| matches!(q.what, Asked::Permit { .. })));
+        }
+        asks || self.is_locked(sys)
     }
 
     /// Closes what the PIN guards, and forgets what came out of it.
@@ -664,8 +680,10 @@ impl Shell {
             && let Some((id, text)) = sys.banner_news()
         {
             // Whatever the text says, HandOS says whose it is.
-            let head = sys.program_by(id).unwrap_or_default().name.as_str().into();
-            let banner = Banner { icon: &icons::STATUS_MESSAGE, head, when: self.strings.now.into(), text };
+            // An app may have the name of a person who writes messages.
+            let p = sys.program_by(id).unwrap_or_default();
+            let icon = if p.foreign { &icons::PERSON } else { &icons::OWN };
+            let banner = Banner { icon, head: p.name.as_str().into(), when: self.strings.an_app.into(), text };
             self.banner = Some(News { banner, to: (Id::RuneApp, id), opened: now, since: now, waits: true });
             self.dirty = true;
         }
@@ -847,7 +865,7 @@ impl Shell {
     /// A gesture, after [`Touch`].
     pub fn gesture(&mut self, sys: &mut dyn System, g: Gesture, now: u64) {
         self.dirty = true;
-        if let Some(to) = self.banner.as_ref().map(|b| b.to).filter(|_| !self.is_locked(sys)) {
+        if let Some(to) = self.banner.as_ref().map(|b| b.to).filter(|_| !self.hides_banner(sys)) {
             let status = Status::default();
             let mut st = UiState::default();
             let mut ui = Ui::event(&mut st, &status, Input::Touch(g), now);
@@ -1507,7 +1525,7 @@ impl Shell {
             surface.tell(Told::News);
             on_side(surface, turned, |s| hand_ui::draw_toast(&mut Canvas::new(s).sized(status.large), &t.text, t.said));
         }
-        if let Some(News { banner: b, opened, .. }) = self.banner.as_ref().filter(|_| !self.is_locked(sys)) {
+        if let Some(News { banner: b, opened, .. }) = self.banner.as_ref().filter(|_| !self.hides_banner(sys)) {
             let lag = if status.movement == Movement::Full { lag(now, *opened, BANNER_H) } else { 0 };
             if lag > 0 {
                 self.wake = min(self.wake, Some(now + motion::FRAME));

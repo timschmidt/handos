@@ -4,6 +4,8 @@ The key at the side locks the device at once. By itself it locks after five minu
 
 ![Locked](../../design/screens/03-lock.png)
 
+**How to know the real one:** the line at the top is black from edge to edge, with a hand and "HandOS". No app can draw there. Type your PIN nowhere else.
+
 ## What is locked, and what is not
 
 | Encrypted with your PIN or passphrase | Never encrypted |

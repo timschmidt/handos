@@ -17,7 +17,7 @@
   "id": "03-lock",
   "group": "System",
   "note": "Standby. The panel keeps this image with no power, so it shows what is worth a glance. Private items are never drawn here, and Wi-Fi is off.",
-  "black": 0.101,
+  "black": 0.166,
   "grey": false
  },
  {
@@ -45,7 +45,7 @@
   "id": "06-dialog",
   "group": "System",
   "note": "A question. The safe answer has the focus; Enter takes it, Back is the same as Cancel.",
-  "black": 0.173,
+  "black": 0.209,
   "grey": false
  },
  {
@@ -108,7 +108,7 @@
   "id": "13-usb",
   "group": "System",
   "note": "USB connected. Charging is the default; the card is only handed to the computer on request.",
-  "black": 0.151,
+  "black": 0.183,
   "grey": false
  },
  {
@@ -136,7 +136,7 @@
   "id": "17-wifi",
   "group": "System",
   "note": "Joining a network. The password is visible as typed: the keyboard is small and the screen is private.",
-  "black": 0.131,
+  "black": 0.165,
   "grey": false
  },
  {
@@ -164,7 +164,7 @@
   "id": "18-alarm",
   "group": "System",
   "note": "An alarm. It wakes the device from standby, vibrates and, on the audio model, sounds. Any key snoozes; Stop needs a tap or S.",
-  "black": 0.825,
+  "black": 0.821,
   "grey": false
  },
  {
@@ -234,21 +234,21 @@
   "id": "22b-pick-day",
   "group": "Organiser",
   "note": "Choosing a day. Arrows walk, letters do nothing, Enter takes it.",
-  "black": 0.148,
+  "black": 0.182,
   "grey": false
  },
  {
   "id": "22c-pick-time",
   "group": "Organiser",
   "note": "Choosing a time. Number keys type without alt; 930 is enough for 09:30.",
-  "black": 0.139,
+  "black": 0.173,
   "grey": false
  },
  {
   "id": "22d-next-day",
   "group": "Organiser",
   "note": "An end before the start is on the next day, and the sheet says so. So does the event then: 15:00 \u2013 14:00 Fri.",
-  "black": 0.139,
+  "black": 0.173,
   "grey": false
  },
  {
@@ -276,7 +276,7 @@
   "id": "24c-birthday",
   "group": "Organiser",
   "note": "Choosing a birthday. It has no year, and None takes it away.",
-  "black": 0.157,
+  "black": 0.181,
   "grey": false
  },
  {
@@ -339,7 +339,7 @@
   "id": "29b-category-name",
   "group": "Organiser",
   "note": "One sheet names all there is to name: categories, files, places.",
-  "black": 0.162,
+  "black": 0.187,
   "grey": false
  },
  {
@@ -437,14 +437,14 @@
   "id": "33c-sim-pin",
   "group": "Communication",
   "note": "The PIN of the SIM card (4G model). Each try is the owner's: nothing is tried by itself.",
-  "black": 0.152,
+  "black": 0.187,
   "grey": false
  },
  {
   "id": "33d-sim-puk",
   "group": "Communication",
   "note": "After three wrong ones the card wants its PUK, and gets a new PIN with it.",
-  "black": 0.157,
+  "black": 0.192,
   "grey": false
  },
  {
@@ -458,7 +458,7 @@
   "id": "33f-cellular-ask",
   "group": "Communication",
   "note": "Switching on Cellular (4G model). A modem that looks for a network sends, so the owner hears that first.",
-  "black": 0.159,
+  "black": 0.192,
   "grey": false
  },
  {
@@ -598,7 +598,7 @@
   "id": "53-host-key",
   "group": "Tools",
   "note": "First contact with a host. The key is shown in full; a changed key gets a stronger warning and no default button.",
-  "black": 0.142,
+  "black": 0.179,
   "grey": false
  },
  {
@@ -689,7 +689,7 @@
   "id": "61j-timer-length",
   "group": "Tools",
   "note": "Any length for the timer: minutes, or hours and minutes with a colon.",
-  "black": 0.152,
+  "black": 0.19,
   "grey": false
  },
  {
@@ -717,14 +717,14 @@
   "id": "62d-files-rename",
   "group": "Tools",
   "note": "A new name. The caret stands before the ending, which mostly stays.",
-  "black": 0.132,
+  "black": 0.17,
   "grey": false
  },
  {
   "id": "62e-files-full",
   "group": "Tools",
   "note": "On a full card the trash has no room for the note that it keeps with each thing. So nothing was deleted, and the owner may do it for good.",
-  "black": 0.134,
+  "black": 0.172,
   "grey": false
  },
  {
@@ -738,7 +738,7 @@
   "id": "62g-files-not-copied",
   "group": "Tools",
   "note": "What failed, with which file, and why. In another app the same comes as a line above the bar.",
-  "black": 0.119,
+  "black": 0.157,
   "grey": false
  },
  {
@@ -766,7 +766,7 @@
   "id": "64-sync",
   "group": "Tools",
   "note": "Before a computer changes anything, the device says what. No has the focus, and is the answer after two minutes. Keys and touches of the first second do not count.",
-  "black": 0.149,
+  "black": 0.182,
   "grey": false
  },
  {
@@ -794,35 +794,35 @@
   "id": "64e-connect",
   "group": "Tools",
   "note": "A paired computer wants to sync. Private entries are asked for anew each time, and the tick is off.",
-  "black": 0.155,
+  "black": 0.187,
   "grey": false
  },
  {
   "id": "64f-restore",
   "group": "Tools",
   "note": "Putting a backup back is no sync, and does not look like one.",
-  "black": 0.156,
+  "black": 0.188,
   "grey": false
  },
  {
   "id": "64g-warnings",
   "group": "Tools",
   "note": "What the owner may regret stands on lines of its own: entries that are private no longer, and old versions for which the trash has no room.",
-  "black": 0.162,
+  "black": 0.194,
   "grey": false
  },
  {
   "id": "64h-broke-off",
   "group": "Tools",
   "note": "The cable was pulled or the device locked after some of the changes were made. The owner reads it at the next unlocking, and it stays until OK.",
-  "black": 0.147,
+  "black": 0.18,
   "grey": false
  },
  {
   "id": "64i-files",
   "group": "Tools",
   "note": "A paired computer wants to copy files onto the card. The owner sees how many, how large and where to, and agrees to just that.",
-  "black": 0.144,
+  "black": 0.176,
   "grey": false
  },
  {
@@ -836,14 +836,14 @@
   "id": "64k-replace",
   "group": "Tools",
   "note": "The same with --replace: the device has counted how many files would be replaced. They go to the trash of the card.",
-  "black": 0.154,
+  "black": 0.186,
   "grey": false
  },
  {
   "id": "64l-recordings",
   "group": "Tools",
   "note": "A paired computer wants to read files of the card. Recordings and tracks have a question of their own, with a warning. Locking the device ends it.",
-  "black": 0.154,
+  "black": 0.186,
   "grey": false
  },
  {
@@ -1067,21 +1067,21 @@
   "id": "81-pin",
   "group": "System",
   "note": "The PIN, for the lock screen, the vault and private notes. Number keys type without alt. After a wrong one it says so; with \"Erase after 10 wrong\" it also counts what is left.",
-  "black": 0.078,
+  "black": 0.142,
   "grey": false
  },
  {
   "id": "81b-pin-wait",
   "group": "System",
   "note": "The PIN after six wrong ones. The first three are free; then it waits 30 seconds, 1, 5 and 15 minutes, and an hour each. A restart begins the wait anew.",
-  "black": 0.073,
+  "black": 0.138,
   "grey": false
  },
  {
   "id": "82-power-menu",
   "group": "System",
   "note": "Power menu, from holding the side key for two seconds. A list, so that a slip does nothing. Switching off asks first, because alarms do not ring then, and is refused while USB is plugged in.",
-  "black": 0.15,
+  "black": 0.183,
   "grey": false
  },
  {
@@ -1151,7 +1151,7 @@
   "id": "88e-format",
   "group": "Settings pages",
   "note": "The second question about formatting a card. The first names what is lost, this one how much. Neither can be answered by a computer or by a program.",
-  "black": 0.147,
+  "black": 0.178,
   "grey": false
  },
  {
@@ -1305,7 +1305,7 @@
   "id": "l03-dialog",
   "group": "Large text",
   "note": "Large text: a question. The dialog grows with its words; one that is too long for the screen keeps the normal size.",
-  "black": 0.199,
+  "black": 0.235,
   "grey": false
  },
  {
@@ -1459,14 +1459,21 @@
   "id": "r17-permission",
   "group": "Rune",
   "note": "A question at the first use, in plain words: what the app will learn, and what it could do with it. \"Not now\" has the focus; the app then goes on without. The answer can be changed on the app's page.",
-  "black": 0.156,
+  "black": 0.191,
+  "grey": false
+ },
+ {
+  "id": "r17b-app-asks",
+  "group": "Rune",
+  "note": "A question that an app asks, one from someone else. Its title stays above it: a white tab with a person. When HandOS asks, as in r17, the line at the top is black from edge to edge and has the hand. No app can draw there.",
+  "black": 0.11,
   "grey": false
  },
  {
   "id": "r18-no-answer",
   "group": "Rune",
   "note": "An app that does not answer. HandOS itself is not held up: Home, alarms and messages go on. After five seconds it asks; an app that answers meanwhile takes the question away.",
-  "black": 0.132,
+  "black": 0.158,
   "grey": false
  },
  {
@@ -1486,29 +1493,36 @@
  {
   "id": "r20-launcher",
   "group": "Rune",
-  "note": "The launcher, one row further down. Rune and the Habits app stand among the others; nothing marks an app as home-made.",
+  "note": "The launcher, one row further down. Rune and the Habits app stand among the others; nothing marks an app that was written here.",
   "black": 0.15,
+  "grey": false
+ },
+ {
+  "id": "r20b-theirs",
+  "group": "Rune",
+  "note": "An app from someone else in the launcher. A person stands in the corner of its picture, here, in Find and in the app switcher, whatever the picture is.",
+  "black": 0.13,
   "grey": false
  },
  {
   "id": "r21-habits",
   "group": "Rune",
   "note": "Habits, the app itself: 52 lines of Rune, drawn by the same parts as Tasks. Space or a tap on the box ticks a row; holding it offers Delete.",
-  "black": 0.143,
+  "black": 0.147,
   "grey": false
  },
  {
   "id": "r21b-long-toast",
   "group": "Rune",
   "note": "Words that do not fit into one line get up to four, here those of an app. They stay as long as any other toast.",
-  "black": 0.282,
+  "black": 0.286,
   "grey": false
  },
  {
   "id": "r22-habits-menu",
   "group": "Rune",
-  "note": "Its menu. Every Rune app has the two lines below the dots; Edit is the only sign that it is one. The lines above are the app's own, for the row in focus or for the page.",
-  "black": 0.12,
+  "note": "Its menu. Every Rune app has the two lines below the dots; the diamond in its title says that it is one. The lines above are the app's own, for the row in focus or for the page.",
+  "black": 0.124,
   "grey": false
  },
  {
@@ -1522,14 +1536,14 @@
   "id": "r24-received",
   "group": "Rune",
   "note": "An app from someone else, by mesh, card or USB. It has not run and will not start by itself. HandOS says what it can ask for and what that adds up to, and that nobody has checked it. Read shows the code first.",
-  "black": 0.119,
+  "black": 0.12,
   "grey": false
  },
  {
   "id": "r24b-update",
   "group": "Rune",
   "note": "A newer edition of an app that is here. Update stands where Keep was and asks first. HandOS says whether the same author is proven; only then do the old permissions stay.",
-  "black": 0.149,
+  "black": 0.181,
   "grey": false
  }
 ]

@@ -25,6 +25,7 @@ impl Screen for Lock {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let (s, now) = (cx.s, cx.sys.now());
         let today = now.moment().day;
+        ui.system_line(false);
         let c = &mut ui.c;
         let known = cx.sys.knows_time();
         let time = if known { cx.figures(now.minutes() as u16) } else { s.no_time.into() };

@@ -639,7 +639,7 @@ impl Screen for HostAsks {
             Link::ChangedKey { kind, print } => {
                 let body: Str<160> = text!("{name}{}", s.changed_host_why);
                 let icon = Some(&icons::ALERT);
-                let d = Dialog { head: s.changed_host, body: &body, icon, room: 112, y: Some(24), said: None };
+                let d = Dialog { head: s.changed_host, body: &body, icon, room: 112, y: Some(24), ..Dialog::default() };
                 let used = ui.dialog(&d, &[cancel, Button::new(s.replace)], |ui, r| {
                     Self::draw_key(ui, r, kind, print);
                     ui.c.text(r.x + 14, r.y + 66, s.type_key_end, &SMALL, Ink::Black);

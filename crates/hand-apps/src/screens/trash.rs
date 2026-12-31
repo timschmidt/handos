@@ -40,7 +40,7 @@ fn title(cx: &Cx<'_>, t: &Thrown) -> Str<48> {
 }
 
 impl Trash {
-    fn ask(&mut self, cx: &mut Cx<'_>, asked: Asked, head: &'static str, body: Str<128>, yes: &'static str) {
+    fn ask(&mut self, cx: &mut Cx<'_>, asked: Asked, head: &'static str, body: Str<192>, yes: &'static str) {
         self.asked = asked;
         let icon = (!matches!(asked, Asked::Restore(..))).then_some(&icons::ALERT);
         cx.ask(Question { id: ASKED, head, body, icon, yes });

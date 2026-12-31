@@ -5,9 +5,10 @@ use crate::font::{UI, UI_BOLD};
 use crate::geom::Rect;
 use crate::image::{Image, icons};
 use crate::string::Str;
+use crate::surface::Told;
 use crate::tokens::{layout, screen, touch};
 use crate::touch::Dir;
-use crate::ui::{BAR_TOP, Movement, Request, Ui};
+use crate::ui::{BAR_TOP, Maker, Movement, Request, Ui};
 use crate::{Canvas, Gesture, Ink};
 
 /// What the status area shows.
@@ -101,8 +102,15 @@ impl<'a> Ui<'a> {
         let status = Status { sign: self.sign.or(self.status.sign), ..*self.status };
         let left = draw_status(&mut self.c, screen::WIDTH - 4, 5, &status, Ink::Black);
         let start = if back { 16 } else { 8 };
-        let mark = self.mark.map_or(0, |m| m.w + 4);
-        let extra = start + 8 + mark + if back { 4 } else { 0 };
+        // One of somebody else is told from the others by its colour, not only
+        // by a small picture.
+        let (mark, ink) = match self.maker {
+            Maker::HandOs => (None, Ink::White),
+            Maker::Owner => (Some(&icons::OWN), Ink::White),
+            Maker::Other(_) => (Some(&icons::PERSON), Ink::Black),
+        };
+        let before = mark.map_or(0, |m| m.w + 4);
+        let extra = start + 8 + before + if back { 4 } else { 0 };
         let room = left - 6 - extra;
         let (head, cut) = UI_BOLD.fit(name, room);
         let w = UI_BOLD.width(head) + if cut { UI_BOLD.advance('…') } else { 0 } + extra;
@@ -111,13 +119,20 @@ impl<'a> Ui<'a> {
         self.c.fill(Rect::new(0, 0, 6, h), Ink::Black);
         self.c.fill(Rect::new(0, h - 6, w, 6), Ink::Black);
         self.c.fill(Rect::new(0, h - layout::RULE, screen::WIDTH, layout::RULE), Ink::Black);
+        if let Maker::Other(said) = self.maker {
+            let inner = Rect::new(2, 2, w - 4, h - 4);
+            self.c.round(inner, layout::RADIUS_TAB - 2, Ink::White);
+            self.c.fill(Rect::new(2, 2, 6, h - 4), Ink::White);
+            self.c.fill(Rect::new(2, h - 8, w - 4, 6), Ink::White);
+            self.c.tell(inner, |at| Told::Text { at, text: said, goes_on: false });
+        }
         if back {
-            self.c.image(5, 4, &icons::TAB_BACK, Ink::White);
+            self.c.image(5, 4, &icons::TAB_BACK, ink);
         }
-        if let Some(m) = self.mark {
-            self.c.image(start - 2, (h - m.h) / 2, m, Ink::White);
+        if let Some(m) = mark {
+            self.c.image(start - 2, (h - m.h) / 2, m, ink);
         }
-        self.c.text_fit(start + mark, 5, room, name, &UI_BOLD, Ink::White);
+        self.c.text_fit(start + before, 5, room, name, &UI_BOLD, ink);
 
         let reach = h + touch::SLOP;
         if let Some(Gesture::Drop { swipe: Some(Dir::Down), .. }) = self.gesture(bar) {
@@ -137,6 +152,20 @@ impl<'a> Ui<'a> {
         }
         if self.touched(Rect::new(w, 0, screen::WIDTH - w, reach)).clicked {
             self.request(Request::QuickPanel);
+        }
+    }
+
+    /// The line of HandOS itself, in place of the title bar: filled from edge to
+    /// edge, with the hand. It stands above whatever HandOS asks, so that the
+    /// owner can tell it from a page of an app, which has no part in this line.
+    pub fn system_line(&mut self, with_status: bool) {
+        let w = self.screen().w;
+        self.c.fill(Rect::new(0, 0, w, layout::TITLE_BAR), Ink::Black);
+        self.c.image(6, 3, &icons::HAND_16, Ink::White);
+        self.c.text(27, 5, "HandOS", &UI_BOLD, Ink::White);
+        if with_status {
+            let status = Status { sign: self.sign.or(self.status.sign), ..*self.status };
+            draw_status(&mut self.c, w - 4, 5, &status, Ink::White);
         }
     }
 

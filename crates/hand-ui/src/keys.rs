@@ -430,6 +430,9 @@ impl Keyboard {
             Switch::Backspace if self.sym_held || self.sym_wait.is_some() => {
                 (self.sym_down, self.sym_wait) = (None, None);
                 out.push(Key::Leave.into());
+                // Held it goes Home, also where the key alone deletes: the way
+                // out of a page that takes every other key.
+                self.hold = Some((s, now));
             }
             Switch::Letter(_) if self.sym_held || self.sym_wait.is_some() => {
                 (self.sym_down, self.sym_wait) = (None, None);
@@ -771,7 +774,9 @@ mod tests {
             assert_eq!(tap(&mut k, &mut t, mode, &[Sym, Backspace]), [Key::Leave], "{mode:?}");
             k.switch(Sym, true, 5000, mode);
             assert_eq!(k.switch(Backspace, true, 5100, mode).into_iter().next().unwrap().key, Key::Leave);
-            // Held, it does not go on to delete, or to Home.
+            // Held, it does not go on to delete, but goes Home, once.
+            assert!(k.poll(5200, mode).into_iter().next().is_none());
+            assert_eq!(k.poll(5700, mode).into_iter().map(|p| p.key).collect::<Vec<_>>(), [Key::Home], "{mode:?}");
             assert!(k.poll(9000, mode).into_iter().next().is_none());
             k.switch(Backspace, false, 9100, mode);
             assert!(k.switch(Sym, false, 9200, mode).into_iter().next().is_none());

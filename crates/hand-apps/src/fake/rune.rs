@@ -226,6 +226,9 @@ impl Rune {
         if let Some(p) = &mut self.parcel {
             p.former = Some(Former { id, proven: true });
         }
+        if let Some(p) = self.get_mut(id) {
+            p.head.name = "Tide clock".into();
+        }
     }
 
     /// The owner was not asked anything yet.
@@ -1054,6 +1057,7 @@ impl Mind {
         }
         // Its data is from before the text asked for this.
         let misses = line("h.before");
+        let asks = source.contains("ui::ask");
         let script = self.app == App::Week;
         let mut buf = [0; 64];
         let mut w = Writer::new(&mut buf);
@@ -1080,6 +1084,15 @@ impl Mind {
             return self.end(false);
         }
         self.page();
+        if asks {
+            let mut buf = [0; 128];
+            let mut w = Writer::new(&mut buf);
+            CallHead { run: self.run, number: 1, function: Call::UiAsk as u16, args: 2 }.write(&mut w);
+            w.item(Item::Text("Fetch the tides of next week too?")).item(Item::Text("Fetch"));
+            if let (Ok(link), Some(b)) = (Link::join(self.ring), w.done()) {
+                _ = link.send(from_rune::CALL, &[b]);
+            }
+        }
         if self.app == App::Places {
             let mut buf = [0; 64];
             let mut w = Writer::new(&mut buf);
