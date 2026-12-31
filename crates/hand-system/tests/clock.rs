@@ -422,8 +422,10 @@ fn an_alarm_that_is_easily_missed_says_so() {
         u.stage.tap(40, 303);
         assert_eq!((u.stage.sys.timer().running, warns(&mut u)), (true, mute));
 
-        // An event and a task.
-        let id = u.stage.sys.add(Record::Event, u.stage.sys.now().moment());
+        // An event and a task. It starts tomorrow: an alarm that is over
+        // says that instead.
+        let now = u.stage.sys.now().moment();
+        let id = u.stage.sys.add(Record::Event, Moment { day: now.day + 1, ..now });
         u.stage.open(Id::EventEdit, id);
         u.stage.tap(100, 160);
         u.stage.keys(&[Key::Down, Key::Down, Key::Enter]);

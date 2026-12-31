@@ -22,7 +22,7 @@ Open **Settings**, **Security**, **PIN**.
 
 ![Lock](../../design/screens/81-pin.png)
 
-- **PIN** stops whoever finds the device. After three wrong tries it waits 30 seconds, then longer each time, up to an hour. That makes 24 tries a day.
+- **PIN** stops whoever finds the device. Three wrong tries are free; after the fourth it waits 30 seconds, then longer each time, up to an hour. That makes 24 tries a day.
 - A PIN does not stop somebody who copies the memory and tries on a computer. Four digits last less than a minute there, six digits an hour, eight digits some days.
 - **Passphrase** is six words that HandOS makes for you. It withstands that too. The price is more typing. One that you make up yourself is worth far less than its length suggests.
 - **Nothing** leaves all of it open, private notes and the vault as well.

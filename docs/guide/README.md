@@ -8,7 +8,7 @@ HandOS is in development and has no release yet. Some of what the pictures show 
 
 ## Begin here
 
-1. [The first start](first-start.md): six questions, five minutes.
+1. [The first start](first-start.md): four questions, a few minutes.
 2. [Keys and touch](keys-and-touch.md): the one chapter that everybody should read.
 3. [Finding things](finding.md): apps, records, places, settings.
 
