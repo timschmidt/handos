@@ -185,7 +185,7 @@ def conversation(c):
 def sound(c):
     ui.title(c, "Sound", back=True)
     rows = [("Volume", None, .6), ("Silent", "Alarms still sound", False), ("Vibrate", "Holds, messages, alarms", True), ("Message sound", None, "Drop"), ("Alarm sound", None, "Bell"),
-            ("Recordings", "FLAC 16 kHz, about 70 MB an hour", "Speech"), ("Model", "Only the audio model has sound", "Audio")]
+            ("Recordings", "FLAC 16 kHz, 70 MB an hour", "Speech"), ("Model", "Only Audio has sound", "Audio")]
     for i, (a, b, v) in enumerate(rows):
         y = TOP + i * ROW
         if isinstance(v, float):

@@ -123,8 +123,8 @@ def set_display(c):
 @screen("85-sound", "Sound and haptics. Keys are always silent.", SET)
 def set_sound(c):
     page(c, "Sound", [("Volume", None, .6), ("Silent", "Alarms still sound", False), ("Vibrate", "Holds, messages, alarms", True), ("Message sound", None, "Drop"),
-                                ("Alarm sound", None, "Bell"), ("Recordings", "FLAC 16 kHz, about 70 MB an hour", "Speech"),
-                                ("Model", "Only the audio model has sound", "Audio")], "Try")
+                                ("Alarm sound", None, "Bell"), ("Recordings", "FLAC 16 kHz, 70 MB an hour", "Speech"),
+                                ("Model", "Only Audio has sound", "Audio")], "Try")
 
 
 @screen("86-keys", "Keys and touch. For slow or heavy fingers, the two times come first.", SET)

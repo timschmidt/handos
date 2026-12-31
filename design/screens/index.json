@@ -1067,7 +1067,7 @@
   "id": "85-sound",
   "group": "Settings pages",
   "note": "Sound and haptics. Keys are always silent.",
-  "black": 0.087,
+  "black": 0.085,
   "grey": false
  },
  {

@@ -79,7 +79,7 @@ The app now stands in Home with the others. If you change it later and it fails,
 |---|---|
 | `sym` `E` | **Edit this app** |
 | `sym` `I` | **About, access…**: what it may do |
-| `sym` `D` | **Clear data…**: starts it as if it were new |
+| `sym` `D` | **Clear data…**, on the page **About, access…**: starts it as if it were new |
 
 ## What an app may do
 

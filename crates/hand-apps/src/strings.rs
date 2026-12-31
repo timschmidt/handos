@@ -502,13 +502,14 @@ strings! {
         item("Message sound", "", &["Drop", "Knock", "Chirp", "None"]),
         item("Alarm sound", "", &["Bell", "Birds", "Beeps"]),
         item("Recordings", "", &["Smallest", "Speech", "Music", "Plain"]),
-        item("Model", "Only the audio model has sound", &["Not known", "Audio", "4G"]),
+        item("Model", "Only Audio has sound", &["Not known", "Audio", "4G"]),
     ],
-    // The size of an hour, one microphone, for each choice of "Recordings".
+    // The size of an hour, one microphone, for each choice of "Recordings"; that
+    // of FLAC is about so much. Whole beside the longest choice.
     record_sizes: [&'static str; 4] = [
         "ADPCM 16 kHz, 31 MB an hour",
-        "FLAC 16 kHz, about 70 MB an hour",
-        "FLAC 48 kHz, about 210 MB an hour",
+        "FLAC 16 kHz, 70 MB an hour",
+        "FLAC 48 kHz, 210 MB an hour",
         "WAV 48 kHz, 346 MB an hour",
     ],
     try_it: &'static str = "Try",
