@@ -11,6 +11,8 @@
 //! second. Everything else is stored before the call returns.
 
 mod apps;
+#[cfg(test)]
+mod lent_tests;
 
 use crate::sheet::{Sheet, TEXTS};
 use crate::stock::{Cell, Stock};
@@ -34,6 +36,7 @@ use hand_pim::time::Local;
 use hand_pim::zone::{Zone, ZoneRule};
 use hand_sync::Partners;
 use hand_ui::{Str, TextBuf, text};
+use hand_vault::entry::MAX_ENTRY;
 use zeroize::Zeroize;
 
 /// Texts go to flash so long after the first change that is not stored.
@@ -150,6 +153,29 @@ struct Entry {
 
 impl Entry {
     const NONE: Self = Self { day: 0, timed: false, from: 0, id: 0, to: 0 };
+}
+
+const _: () = assert!(MAX_ENTRY <= MAX_CONTENT);
+
+/// A buffer that somebody else gets for one call, wiped however that ends.
+struct Lent<'a>(&'a mut [u8]);
+
+impl Drop for Lent<'_> {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+/// What [`Organiser::rewrite_sealed`] lends.
+pub(crate) struct Rewrite<'a> {
+    /// The entry as it is stored, if there is one.
+    pub was: Option<&'a [u8]>,
+    /// Room for it in the clear, and for the new one: what is longer than this
+    /// could be stored, but not edited again.
+    pub old: &'a mut [u8],
+    pub new: &'a mut [u8],
+    /// Where the new one goes, sealed.
+    pub out: &'a mut [u8],
 }
 
 struct Span<'m> {
@@ -779,8 +805,13 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
     /// Stores what `write` puts into its argument, as a new record for 0.
     /// Returns the id.
     fn put(&mut self, kind: Kind, id: u32, write: impl FnOnce(&mut [u8]) -> Option<usize>) -> Option<u32> {
+        let len = write(&mut self.0.get_mut().scratch.write[..])?;
+        self.put_written(kind, id, len)
+    }
+
+    /// The same with the first bytes of `scratch.write`.
+    fn put_written(&mut self, kind: Kind, id: u32, len: usize) -> Option<u32> {
         let s = self.0.get_mut();
-        let len = write(&mut s.scratch.write[..])?;
         let (class, content) = (Class::new(kind), s.scratch.write.get(..len)?);
         let done = match id {
             0 => s.store.add(class, content, &mut s.writer),
@@ -796,6 +827,32 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
 
     pub(crate) fn sealed<T>(&self, id: u32, f: impl FnOnce(&[u8]) -> T) -> Option<T> {
         self.whole(SEALED, id, f)
+    }
+
+    /// The same with room for opening it, as much as the entry has bytes. The
+    /// vault borrows it from the changes to events, which rest meanwhile.
+    pub(crate) fn open_sealed<T>(&self, id: u32, f: impl FnOnce(&[u8], &mut [u8]) -> T) -> Option<T> {
+        let s = &mut *self.0.borrow_mut();
+        let (_, content) = s.store.read(id, s.read).ok().filter(|r| r.0.kind == SEALED)?;
+        let room = Lent(s.scratch.read.get_mut(..content.len())?);
+        Some(f(content, room.0))
+    }
+
+    /// Stores what `f` makes of the entry with this id, or a new one for 0.
+    /// Nothing changes if `f` fails; `None` if the flash does.
+    pub(crate) fn rewrite_sealed<E>(
+        &mut self,
+        id: u32,
+        f: impl FnOnce(Rewrite<'_>) -> Result<usize, E>,
+    ) -> Result<Option<u32>, E> {
+        let s = self.0.get_mut();
+        let was = if id == 0 { None } else { s.store.read(id, s.read).ok() };
+        let was = was.filter(|r| r.0.kind == SEALED).map(|r| r.1);
+        let Scratch { read, other, write, .. } = &mut *s.scratch;
+        let (old, new) = (Lent(read), Lent(&mut other[..MAX_ENTRY]));
+        let len = f(Rewrite { was, old: old.0, new: new.0, out: write })?;
+        drop((old, new));
+        Ok(self.put_written(SEALED, id, len))
     }
 
     pub(crate) fn put_sealed(&mut self, id: u32, write: impl FnOnce(&mut [u8]) -> Option<usize>) -> Option<u32> {

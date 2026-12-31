@@ -9,11 +9,12 @@ use embedded_storage_async::nor_flash::NorFlash;
 use zeroize::Zeroize;
 
 /// Work space for these changes, meant for PSRAM.
+///
+/// Between two calls the three large ones are anybody's.
 pub struct Scratch {
-    pub(crate) read: [u8; MAX_CONTENT],
-    /// Between two calls it is anybody's.
+    pub read: [u8; MAX_CONTENT],
     pub write: [u8; MAX_CONTENT],
-    other: [u8; MAX_CONTENT],
+    pub other: [u8; MAX_CONTENT],
     pub(crate) days: [u8; 4096],
 }
 
