@@ -141,6 +141,21 @@ impl Drop for Peer {
     }
 }
 
+/// A port for the reference program, which takes it only seconds later. The
+/// system hands out those from 32768 up to whoever asks, also to other tests
+/// in the meantime, and with a port that is taken the program ends without a
+/// word. So these are lower, and no two in one run are the same.
+fn free_port() -> u16 {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    loop {
+        let n = std::process::id() * 64 + NEXT.fetch_add(1, Ordering::Relaxed);
+        let port = 12_000 + (n % 20_000) as u16;
+        if UdpSocket::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+}
+
 enum Wire {
     Udp(UdpSocket, u16),
     Stream(TcpStream, Framing, Box<Decoder>, VecDeque<Vec<u8>>),
@@ -150,7 +165,7 @@ impl Wire {
     fn udp() -> (Self, String) {
         let s = UdpSocket::bind("127.0.0.1:0").unwrap();
         s.set_nonblocking(true).unwrap();
-        let theirs = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let theirs = free_port();
         let argument = format!("udp:{theirs}:{}", s.local_addr().unwrap().port());
         (Self::Udp(s, theirs), argument)
     }
@@ -1242,8 +1257,7 @@ fn find_path(m: &mut Middle, p: &mut Peer, to: &str) {
 #[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON"]
 fn as_one_transport_node_of_two() {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
-    let free = || UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let (x, y) = (free(), free());
+    let (x, y) = (free_port(), free_port());
     let (udp, argument) = Wire::udp();
     let mut a = Peer::start(false, &[argument]);
     let tcp = format!("tcp:{}:No", l.local_addr().unwrap().port());
@@ -1317,8 +1331,7 @@ fn collect(m: &mut Mine, want: &[post::Id], have: &[post::Id], limit: u32) -> Ve
 #[ignore = "needs a Python with rns and lxmf, given in HAND_RNS_PYTHON"]
 fn propagation() {
     let (wire, argument) = Wire::udp();
-    let free = || UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let (x, y) = (free(), free());
+    let (x, y) = (free_port(), free_port());
     let mut client = Peer::start(false, &[format!("udp:{y}:{x}")]);
     let mut m = Mine::new(wire, "lxmf.delivery");
     let ours = m.address();
