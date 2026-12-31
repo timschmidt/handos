@@ -11,7 +11,7 @@ use crate::services::{
     Age, Agenda, AreaPlan, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection, Delivery, Drawer, Errand,
     Field, Finding, Incoming, KeyboardStep, KeyboardTrouble, Maps, Modem, Moment, Offer, Outgoing, Pairing, Post, Pref,
     Receiving, Record, Records, Saving, Search, SentTime, Settings, Shows, Space, SyncNews, System, Tape, Test, Tested,
-    Times, Trip, Trouble, UpdateState, Verdict, Wants,
+    Times, Trip, Trouble, UpdateState, Verdict, VpnFile, VpnWay, Wants,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, SCREEN, Str, Surface, Switch, Told, WORDS};
@@ -46,7 +46,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 235] = [
+pub static SCENES: [(&str, Scene); 242] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -166,7 +166,7 @@ pub static SCENES: [(&str, Scene); 235] = [
     }),
     ("17-wifi", |s| {
         s.open(Id::Wifi, 0);
-        s.tap(80, 205);
+        s.tap(80, 239);
         s.type_text("cold-boots-7");
     }),
     ("17b-wifi-off", |s| {
@@ -180,6 +180,32 @@ pub static SCENES: [(&str, Scene); 235] = [
     ("17d-wifi-none", |s| {
         s.sys.around = (0, true);
         s.open(Id::Wifi, 0);
+    }),
+    ("17e-vpn", |s| {
+        s.sys.comms.make_vpn(VpnWay::Up);
+        s.open(Id::Vpn, 0);
+    }),
+    ("17f-vpn-down", |s| {
+        s.sys.comms.make_vpn(VpnWay::Silent);
+        s.open(Id::Vpn, 0);
+    }),
+    ("17g-vpn-none", |s| s.open(Id::Vpn, 0)),
+    ("17h-vpn-form", |s| {
+        s.sys.comms.make_vpn(VpnWay::Up);
+        s.open(Id::VpnEdit, 0);
+    }),
+    ("17i-vpn-file", |s| {
+        crate::services::Vpn::open_vpn_file(&mut s.sys, 0);
+        s.open(Id::VpnOpened, 0);
+    }),
+    ("17j-vpn-taken", |s| {
+        crate::services::Vpn::open_vpn_file(&mut s.sys, 0);
+        s.open(Id::VpnOpened, 0);
+        s.keys(&[Key::Enter]);
+    }),
+    ("17k-vpn-refused", |s| {
+        s.sys.comms.vpn_file = VpnFile::Refused("Line 7 is not understood.".into());
+        s.open(Id::VpnOpened, 0);
     }),
     ("18-alarm", |s| {
         s.home();

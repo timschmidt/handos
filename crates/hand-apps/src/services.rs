@@ -15,6 +15,7 @@ mod programs;
 mod sync;
 mod tools;
 mod vault;
+mod vpn;
 
 pub use bench::*;
 pub use comms::*;
@@ -26,6 +27,7 @@ pub use programs::*;
 pub use sync::*;
 pub use tools::*;
 pub use vault::*;
+pub use vpn::*;
 
 use core::fmt;
 use hand_ui::{Canvas, Key, Movement, Str, TextBuf};
@@ -647,6 +649,7 @@ pub trait System:
     + Messages
     + MeshNet
     + Post
+    + Vpn
     + Phone
     + Settings
     + Vault
@@ -680,6 +683,7 @@ impl<
         + Messages
         + MeshNet
         + Post
+        + Vpn
         + Phone
         + Settings
         + Vault

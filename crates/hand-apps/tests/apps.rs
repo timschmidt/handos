@@ -2652,3 +2652,44 @@ fn one_key_leaves_any_text() {
     s.type_text("s");
     assert!(s.sys.note_text(id).unwrap().text().contains('s'));
 }
+
+#[test]
+fn a_tunnel_is_entered_switched_and_forgotten() {
+    let mut s = Stage::new();
+    s.open(Id::Wifi, 0);
+    s.tap(80, 70);
+    assert_eq!(s.shell.screen(), Id::Vpn, "from the row below the switch");
+    // By hand; without a server it is not taken.
+    s.tap(40, 303);
+    assert_eq!(s.shell.screen(), Id::VpnEdit);
+    s.tap(30, 303);
+    assert_eq!((s.shell.screen(), s.sys.vpn()), (Id::VpnEdit, None));
+    s.type_text("vpn.example.org");
+    s.tap(30, 303);
+    assert_eq!(s.shell.screen(), Id::Vpn);
+    assert_eq!(s.sys.vpn().unwrap().way, VpnWay::Off);
+    s.tap(214, 38);
+    assert!(s.sys.vpn().unwrap().on);
+    // Its key goes to the clipboard.
+    s.tap(60, 200);
+    s.open(Id::NoteEdit, 0);
+    s.keys(&[Key::Command('V')]);
+    assert!(s.sys.text_of(0).contains("HIgo9xNzJMWLKASShiTqIybxZ0U3wGLiUeJ1PKf8ykw="));
+    s.open(Id::Vpn, 0);
+    s.keys(&[Key::Command('T'), Key::Enter]);
+    assert!(s.sys.vpn().is_some(), "Enter means no");
+    s.keys(&[Key::Command('T'), Key::Right, Key::Enter]);
+    assert_eq!(s.sys.vpn(), None);
+}
+
+#[test]
+fn a_tunnel_from_the_card() {
+    let mut s = Stage::new();
+    assert!(s.sys.open_vpn_file(0));
+    s.open(Id::VpnOpened, 0);
+    s.keys(&[Key::Enter]);
+    assert!(s.sys.vpn().unwrap().on);
+    assert_eq!(s.shell.screen(), Id::VpnOpened, "it asks what to do with the file");
+    s.keys(&[Key::Enter]);
+    assert_eq!((s.shell.screen(), s.sys.vpn_file()), (Id::Vpn, VpnFile::Nothing));
+}

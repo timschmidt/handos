@@ -80,6 +80,16 @@ impl<M: RawMutex> Wire<M> {
         Far(self)
     }
 
+    /// Whoever carried the connection has let it fall.
+    #[cfg(feature = "stack")]
+    pub(crate) fn cut(&self) {
+        self.with(Side::Net, |s| {
+            if s.stage == Stage::Open {
+                s.stage = Stage::Over;
+            }
+        });
+    }
+
     /// Changes something, of which the other side has to hear.
     fn with<T>(&self, side: Side, f: impl FnOnce(&mut State) -> T) -> T {
         self.0.lock(|s| {

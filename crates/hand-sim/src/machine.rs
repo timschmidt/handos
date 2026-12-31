@@ -15,6 +15,7 @@ use crate::rune::Engine;
 use crate::ssh::Carrier;
 use crate::sync::Dock;
 use crate::village::HERE;
+use crate::wifi::Wifi;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex as Raw;
 use hand_apps::fake::Fake;
 use hand_apps::fake::rune::Far;
@@ -81,6 +82,7 @@ pub struct Disk {
     pub hosts: Flash,
     pub games: Flash,
     pub keyboards: Flash,
+    pub networks: Flash,
 }
 
 impl Default for Disk {
@@ -102,12 +104,13 @@ impl Disk {
             hosts: small(),
             games: Flash::new(games::SIZE),
             keyboards: small(),
+            networks: small(),
         }
     }
 
     /// The store in this file, and the others in files beside it, with
-    /// `-messages`, `-lock`, `-settings`, `-hosts`, `-games` and `-keyboards` behind
-    /// its name.
+    /// `-messages`, `-lock`, `-settings`, `-hosts`, `-games`, `-keyboards` and
+    /// `-networks` behind its name.
     ///
     /// # Errors
     /// Those of the files.
@@ -125,6 +128,7 @@ impl Disk {
             hosts: beside("-hosts", kept::SIZE)?,
             games: beside("-games", games::SIZE)?,
             keyboards: beside("-keyboards", kept::SIZE)?,
+            networks: beside("-networks", kept::SIZE)?,
         })
     }
 }
@@ -224,6 +228,8 @@ pub struct Helpers {
     ssh: Option<Carrier>,
     /// Downloads, if they are wanted.
     net: Option<Fetcher>,
+    /// A pretended Wi-Fi, for the terminal. It takes the place of the PC's net.
+    pub wifi: Option<Wifi>,
     /// The sync, if it is wanted.
     pub dock: Option<Dock>,
     /// The picture that says "One moment…" was drawn.
@@ -516,6 +522,9 @@ impl Helpers {
     /// Brings bytes both ways between the terminal and what it is connected
     /// to. True if there is something new to see.
     fn carry(&mut self, sys: &mut Real<impl Outside>) -> bool {
+        if let Some(w) = &mut self.wifi {
+            return w.carry(sys);
+        }
         let to = &mut sys.console;
         if let Some(Wish::Open(i)) = to.wish() {
             self.shell = None;
@@ -1034,6 +1043,7 @@ fn build<R: Outside>(
         shell: None,
         ssh: None,
         net: None,
+        wifi: None,
         dock,
         moment: false,
         invented: Some(invented),

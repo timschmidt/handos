@@ -4,8 +4,9 @@
 
 mod cable;
 
-use cable::{Card, Tasks, cable, until};
+use cable::{Tasks, cable, until};
 use embassy_futures::{join::join, select::select, yield_now};
+use embassy_net::driver::Driver;
 use embassy_net::tcp::TcpSocket;
 use embassy_net::{Config, ConfigV4, Ipv4Address, Ipv4Cidr, Runner, Stack, StackResources, StaticConfigV4};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex as Cs, signal::Signal};
@@ -14,9 +15,11 @@ use embedded_io_async::{Read, Write};
 use hand_rns::stamp::{Job, STAMP, Search, Work};
 use hand_system::online::Online;
 use hand_system::post::{self, Account, Way, Worker};
-use hand_system::sockets::{Buffers, Sockets};
+use hand_system::sockets::{Buffers, serve};
 use hand_system::ssh::Dial;
-use hand_system::wire::{Wire, carry};
+use hand_system::tunnel::{self, Pipe, Port, Room, Ways};
+use hand_system::vpn::line::{Line, Wish};
+use hand_system::wire::Wire;
 use std::cell::{Cell, RefCell};
 
 /// A third of it must be more than a second: the stack that answers here does
@@ -28,10 +31,14 @@ fn address(last: u8) -> ConfigV4 {
     ConfigV4::Static(StaticConfigV4 { address, gateway: None, dns_servers: Default::default() })
 }
 
-fn card(card: Card, last: u8) -> (Stack<'static>, Runner<'static, Card>) {
+fn plug<D: Driver>(card: D, ipv4: ConfigV4) -> (Stack<'static>, Runner<'static, D>) {
     let mut config = Config::default();
-    config.ipv4 = address(last);
-    embassy_net::new(card, config, Box::leak(Box::new(StackResources::<4>::new())), last.into())
+    config.ipv4 = ipv4;
+    embassy_net::new(card, config, new(StackResources::<4>::new()), 1)
+}
+
+fn new<T>(t: T) -> &'static mut T {
+    Box::leak(Box::new(t))
 }
 
 /// Answers on port 22, one connection after the other, and notes what it hears.
@@ -69,9 +76,15 @@ fn run(
 ) {
     let (near, far) = cable();
     let cut = near.cut.clone();
-    let ((stack, mut runner), (there, mut its)) = (card(near, 1), card(far, 2));
-    let (online, wire, buffers): (&Online<Cs>, &Wire<Cs>, _) =
-        (Box::leak(Box::default()), Box::leak(Box::default()), Box::leak(Box::<Buffers>::default()));
+    let (line, pipe): (&Line<Cs>, &_) = (new(Line::new()), new(Pipe::new()));
+    let (stack, mut runner) = plug(Port::Radio(near, line), address(1));
+    // There is no tunnel, but everything is made as if there might be one.
+    let (inside, mut idle) = plug(Port::<Cs, cable::Card>::Tunnel(pipe), ConfigV4::None);
+    let (there, mut its) = plug(far, address(2));
+    let (online, open): (&Online<Cs>, &Online<Cs>) = (new(Online::new()), new(Online::new()));
+    let (wire, buffers): (&Wire<Cs>, _) = (new(Wire::default()), new(Buffers::default()));
+    let ways = Ways { near: stack, far: inside, line, open };
+    line.wish(Wish::Off);
     let (heard, done) = (RefCell::new(Vec::new()), Cell::new(false));
     let mut tasks = Tasks::default();
     tasks.add(async { runner.run().await });
@@ -79,13 +92,11 @@ fn run(
     tasks.add(online.follow(stack, async |_| {}));
     tasks.add(answer(there, &heard));
     tasks.add(answer(there, &heard));
+    tasks.add(async { idle.run().await });
+    tasks.add(tunnel::run(ways, online, pipe, new(Room::new()), |_| {}));
+    tasks.add(serve(wire, ways, buffers, PATIENCE));
     tasks.add(async {
-        let mut sockets = Sockets::new(stack, online, buffers);
-        sockets.patience = PATIENCE;
-        carry(wire, &mut sockets).await
-    });
-    tasks.add(async {
-        online.until(true).await;
+        open.until(true).await;
         test(&mut || wire.far(), stack, &cut, &heard).await;
         done.set(true);
         core::future::pending::<()>().await

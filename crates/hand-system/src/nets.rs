@@ -261,6 +261,11 @@ impl<F: NorFlash> Nets<F> {
         self.open
     }
 
+    /// The tunnel is kept there too, behind the networks.
+    pub(crate) fn drawer(&mut self) -> Option<&mut Drawer<F>> {
+        self.store.as_mut()
+    }
+
     /// True once if something could not be written down.
     pub(crate) fn not_kept(&mut self) -> bool {
         core::mem::take(&mut self.failed)

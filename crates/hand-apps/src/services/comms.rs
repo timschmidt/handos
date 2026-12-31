@@ -261,6 +261,8 @@ pub enum PostWay {
     Off,
     /// There is no Wi-Fi.
     Offline,
+    /// Only the tunnel could lead there, and it does not.
+    Blocked,
     Connecting,
     /// The server does not answer. It is tried again.
     Failed,

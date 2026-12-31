@@ -25,6 +25,7 @@ use crate::ssh;
 use crate::sync::Shared;
 use crate::talk::{Mail, Talk, parse_address, parse_key};
 use crate::updates::Updates;
+use crate::vpn::Vpn;
 use crate::waste;
 use core::cell::RefCell;
 use core::fmt::{self, Write as _};
@@ -57,6 +58,7 @@ pub struct Joined<'m, F: NorFlash, R> {
     pub keeper: Keeper<'m, F>,
     pub kept: Kept<F>,
     pub(crate) nets: Nets<F>,
+    pub(crate) vpn: Vpn,
     pub(crate) keyboards: Keyboards<F>,
     pub games: Saves<'m, F>,
     pub folder: Folder<'m>,
@@ -179,6 +181,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             keeper,
             kept,
             nets: Nets::new(),
+            vpn: Vpn::default(),
             keyboards: Keyboards::new(),
             games,
             folder,
@@ -241,6 +244,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.care.set_card(there);
         self.updates.set_card();
         self.rune.set_card(self.words);
+        self.vpn.set_card(self.words);
         self.folder.set_card(there);
         self.reader.set_card(there);
         self.gallery.set_card(there);
@@ -266,7 +270,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
                 return done;
             }
         }
-        if self.care.step(card, self.words).await || self.app_step(card).await {
+        if self.care.step(card, self.words).await || self.app_step(card).await || self.vpn_step(card).await {
             return Work::Changed;
         }
         if self.care.is_ending() {
@@ -605,7 +609,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// True once if settings, hosts, messages or games could not be written down.
     pub fn not_kept(&mut self) -> bool {
         let mail = self.mail.not_kept();
-        let nets = self.nets.not_kept() | self.keyboards.not_kept();
+        let nets = self.nets.not_kept() | self.keyboards.not_kept() | self.vpn.not_kept();
         let games = self.games.not_kept();
         core::mem::take(&mut self.kept.failed) || mail || nets || games
     }
@@ -701,11 +705,12 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// a network. `seen`: the terminal is on the screen. Call it after each event, also while locked, whenever
     /// [`ssh::Line::news`] says so, and at [`Joined::console_due`].
     pub fn exchange<M: RawMutex>(&mut self, line: &ssh::Line<M>, online: bool, seen: bool) -> bool {
-        let Self { console, keeper, organiser, words, ms, .. } = self;
+        let Self { console, keeper, organiser, vpn, words, ms, .. } = self;
         if !keeper.is_open(Lock::Vault) {
             line.lock(words.ssh_locked);
         }
-        let offline = (!online).then_some(words.ssh_offline);
+        let why = if vpn.blocks() { words.vpn_down } else { words.ssh_offline };
+        let offline = (!online).then_some(why);
         console.exchange(line, offline, |key| keeper.key_seed(organiser, key), seen, *ms)
     }
 
@@ -730,7 +735,9 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// Those of the flash. Networks can be joined all the same, but nothing
     /// about them is kept.
     pub fn open_networks(&mut self, flash: F) -> Result<(), kept::Error<F>> {
-        self.nets.open(flash)
+        let done = self.nets.open(flash);
+        self.vpn.open(self.nets.drawer());
+        done
     }
 
     /// Carries orders to the radio of Wi-Fi and its answers back. Call it after
@@ -784,6 +791,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// screen may show something else now.
     pub fn exchange_net<M: RawMutex>(&mut self, line: &fetch::Line<M>, online: bool) -> bool {
         self.rune.browse(line, online, self.words);
+        self.map.downloads.set_blocked(self.vpn.blocks());
         self.map.downloads.exchange(line, online, self.ms)
     }
 
@@ -1108,13 +1116,19 @@ forward!(talk: MeshNet {
     }
 });
 forward!(talk: Post {
-    &post() -> PostState;
     set_server(server: &str, port: u16);
     set_post(on: bool, by_itself: bool, strangers: bool);
     make_identity();
     forget_identity();
     announce();
     write_to(address: &str, name: &str) -> Option<u32>;
+    = fn post(&self) -> PostState {
+        let mut post = self.talk.post();
+        if post.way == PostWay::Offline && self.vpn.blocks() {
+            post.way = PostWay::Blocked;
+        }
+        post
+    }
 });
 
 forward!(rest: Device {
@@ -1175,6 +1189,9 @@ forward!(rest: Radios {
         let mut state = self.rest.radio(r);
         if r == Radio::Wifi && self.nets.is_open() && state.on == Some(true) {
             state.detail = self.nets.detail(self.words);
+            if self.vpn.is_down() {
+                state.detail = text!("{}, {}", state.detail, self.words.vpn_beside);
+            }
         }
         if r == Radio::Bluetooth && self.keyboards.is_open() && state.on == Some(true) {
             state.detail = self.keyboards.detail(self.words);

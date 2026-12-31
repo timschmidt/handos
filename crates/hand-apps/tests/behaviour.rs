@@ -196,7 +196,7 @@ fn quick_panel_switches_radios_and_closes() {
 fn wifi_password_is_typed_in_a_sheet() {
     let mut s = Stage::new();
     s.open(Id::Wifi, 0);
-    s.tap(80, 205);
+    s.tap(80, 238);
     assert_eq!(s.shell.sheet(), Some(Id::WifiJoin));
     // Too short for any network.
     letters(&mut s, "boots");
@@ -209,7 +209,7 @@ fn wifi_password_is_typed_in_a_sheet() {
     assert_eq!((s.sys.joined.0, s.sys.joined.1.as_str()), (4, "bootsx-7"));
     assert_eq!((s.shell.sheet(), s.shell.screen()), (None, Id::Wifi));
     // Backspace on the empty field cancels.
-    s.tap(80, 170);
+    s.tap(80, 203);
     assert_eq!(s.shell.sheet(), Some(Id::WifiJoin));
     s.switch(Switch::Backspace);
     assert_eq!(s.shell.sheet(), None);

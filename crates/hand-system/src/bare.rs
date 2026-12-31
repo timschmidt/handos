@@ -273,6 +273,7 @@ impl Device for Bare {
             Feature::App(Id::Nodes) => {
                 self.radios[Radio::Mesh as usize].is_some() || self.radios[Radio::Wifi as usize].is_some()
             }
+            Feature::App(Id::Vpn | Id::VpnEdit | Id::VpnOpened) => self.radios[Radio::Wifi as usize].is_some(),
             // Without Wi-Fi there is no way to a host.
             Feature::App(Id::Hosts) => self.radios[Radio::Wifi as usize].is_some(),
             Feature::App(_) => true,

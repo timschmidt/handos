@@ -12,6 +12,7 @@
 //! | [`fetch`] | `Line` 73 KB, and 1.7 MB while an area is cut out | `Downloads` 7 KB |
 //! | [`ssh`] | `Buffers` 29 KB | `Line` 13 KB |
 //! | [`post`] | `Buffers` 63 KB, `Line` 16 KB | |
+//! | [`vpn`] | `Line` 1 KB; `tunnel::Room` 11 KB, `Pipe` 6 KB, `Frame` 2 KB | |
 //! | [`wire`] | `Wire` 6 KB, `sockets::Buffers` 6 KB | |
 //! | [`keeper`] | `Safe` 177 KB, and 2 MB while a code is checked | `Keeper` 2 KB |
 //! | [`dictaphone`] | `Takes` 77 KB, `Tape` 2 KB and 70 KB of the player's | `Dictaphone` 1 KB |
@@ -86,7 +87,10 @@ mod stock;
 pub mod sync;
 pub mod talk;
 mod trip;
+#[cfg(feature = "stack")]
+pub mod tunnel;
 pub mod updates;
+pub mod vpn;
 mod walks;
 pub mod waste;
 pub mod wire;

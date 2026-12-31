@@ -16,6 +16,7 @@ pub mod script;
 pub mod ssh;
 pub mod sync;
 pub mod village;
+pub mod wifi;
 
 use hand_ui::WORDS;
 use hand_ui::tokens::screen::{HEIGHT, WIDTH};

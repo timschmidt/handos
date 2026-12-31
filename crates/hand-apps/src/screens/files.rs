@@ -6,7 +6,7 @@ use super::pictures::ASKED;
 use super::rename::What;
 use super::{Id, launcher};
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
-use crate::services::{Carried, FolderState, Part};
+use crate::services::{Carried, Feature, FolderState, Part};
 use crate::strings::size;
 use hand_ui::font::{SMALL, SMALL_BOLD};
 use hand_ui::{Button, CONTENT, Ink, Key, ListEvent, ListState, Rect, Row, Str, Ui, draw_row, icons, text};
@@ -38,7 +38,7 @@ impl Files {
             cx.sys.enter_folder(i);
             return Nav::Stay;
         }
-        match app_for(&f.name) {
+        match app_for(cx, &f.name) {
             Some(Id::Maps) => Nav::Go(Id::Maps, 0),
             Some(Id::Books) => {
                 if cx.sys.open_book_file(i) {
@@ -54,6 +54,13 @@ impl Files {
             Some(Id::Received) => {
                 if cx.sys.open_app_file(i) {
                     return Nav::Go(Id::Received, 0);
+                }
+                cx.toast(cx.s.app_from_inside);
+                Nav::Stay
+            }
+            Some(Id::VpnOpened) => {
+                if cx.sys.open_vpn_file(i) {
+                    return Nav::Go(Id::VpnOpened, 0);
                 }
                 cx.toast(cx.s.app_from_inside);
                 Nav::Stay
@@ -81,7 +88,7 @@ impl Files {
     fn ask_app(&self, cx: &mut Cx<'_>, i: usize) {
         let Some(f) = cx.sys.file(i).filter(|f| !f.folder) else { return };
         let app: Str<24> =
-            app_for(&f.name).and_then(|id| launcher::app_of(id, 0)).map_or(Str::new(), |a| launcher::name(cx, a));
+            app_for(cx, &f.name).and_then(|id| launcher::app_of(id, 0)).map_or(Str::new(), |a| launcher::name(cx, a));
         // Text is what any file can be shown as.
         let own = usize::from(app.is_empty());
         let names = [&*app, cx.s.as_text];
@@ -90,7 +97,7 @@ impl Files {
 }
 
 /// The app that opens files with such an ending.
-fn app_for(name: &str) -> Option<Id> {
+fn app_for(cx: &Cx<'_>, name: &str) -> Option<Id> {
     let kind = name.rsplit_once('.').map_or("", |n| n.1);
     let is = |any: &[&str]| any.iter().any(|k| kind.eq_ignore_ascii_case(k));
     Some(match () {
@@ -98,9 +105,11 @@ fn app_for(name: &str) -> Option<Id> {
         () if is(&["epub", "fb2", "txt", "md"]) => Id::Books,
         () if is(&["jpg", "jpeg", "png", "bmp", "gif", "qoi"]) => Id::Pictures,
         () if is(&["rn"]) => Id::Received,
+        () if is(&["conf"]) => Id::VpnOpened,
         () if is(&["mp3", "flac", "wav", "opus", "ogg", "m4a"]) => Id::Music,
         () => return None,
     })
+    .filter(|id| cx.sys.built(Feature::App(*id)))
 }
 
 /// The answers to "Open with": its app, and as text.
