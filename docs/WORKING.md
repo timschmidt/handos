@@ -60,7 +60,7 @@ python3 tools/install.py $B/handos --rune rune.bin
     - Files, Pictures and Recordings keep a list each; one between them gives some 88 KB. Going from one of these apps to another then reads the folder again each time. How long that takes was not measured.
     - Each of the 48 projects of Rune keeps 18 rows for permissions. One pool of 256 rows gives 38 KB, and a limit that many large programs could reach.
     - Each of the 96 conversations keeps a copy of its last message. Only what the list shows of it gives some 18 KB; a screen reader would then read less of it.
-    - The stack of the network has 96 KB, and the longest way that `check_stack.py` sees takes 34.5. But https over Wi-Fi was never measured on a unit: first that, then less.
+    - The stack of the network has 96 KB. `check_stack.py` sees 35 of a way, but not what rustls calls through a table: with the keys against quantum computers https takes 65, added up by hand. First measure that on a unit, then less.
   - The three large buffers of `hand_pim::calendar::Scratch` rest between two calls. The vault opens its entries there (`Organiser::rewrite_sealed`), and a guard wipes them. Nobody else needs buffers of their own for the length of one call.
 - **The flash slot must keep 200 KB free,** in the plain firmware and in a release: the slots cannot grow after the first release. The gate fails below that. `check_size.py … all` tells how much each crate takes. What helps:
   - A large variable begins as zeros and is filled at the start; anything else lies in the image as a whole. `check_size.py` finds those.
