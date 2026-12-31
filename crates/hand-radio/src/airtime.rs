@@ -161,6 +161,7 @@ impl Airtime {
     }
 
     /// Enter a transmission. Call before it starts, after [`check`](Self::check).
+    #[cfg(feature = "transmit")]
     pub(crate) fn spend(&mut self, band: u8, ms: u32) {
         if let Some(b) = self.bands.get_mut(band as usize) {
             b.paid = b.paid.saturating_sub(ms);

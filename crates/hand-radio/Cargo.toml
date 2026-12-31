@@ -8,10 +8,19 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+# The code that sends. Off for every device until its owner has confirmed the band of the radio module and an antenna;
+# `cargo test --all-features` tries it against a mock.
+transmit = []
+
 [dependencies]
 embassy-futures = "0.1.2"
 embedded-hal = "1.0.0"
 embedded-hal-async = "1.0.0"
+
+[[test]]
+name = "transmit"
+required-features = ["transmit"]
 
 [lints]
 workspace = true

@@ -4,19 +4,23 @@ use embedded_hal_async::delay::DelayNs;
 use embedded_hal_async::digital::Wait;
 use embedded_hal_async::spi::{Operation, SpiDevice};
 
-use crate::airtime::{Airtime, Hold, Record};
-use crate::lora::{Bandwidth, Link, Spreading};
-use crate::region::{AntennaFitted, Grant, Refusal, Region, Rule};
+use crate::lock::ListenOnly;
+use crate::lora::Link;
+
+#[cfg(feature = "transmit")]
+mod transmit;
+#[cfg(feature = "transmit")]
+pub use transmit::{SendError, Sent};
 
 pub const MAX_PACKET: usize = 255;
 
-/// Commands, data sheet chapter 13. Missing on purpose: SetTxContinuousWave (0xD1), SetTxInfinitePreamble (0xD2).
+/// Commands, data sheet chapter 13. Those that lead to sending are in `transmit.rs`. [`crate::lock`] has the list of what
+/// may reach the chip in a build without that file.
 mod op {
     pub const CLEAR_IRQ: u8 = 0x02;
     pub const CLEAR_ERRORS: u8 = 0x07;
     pub const DIO_IRQ: u8 = 0x08;
     pub const WRITE_REGISTER: u8 = 0x0D;
-    pub const WRITE_BUFFER: u8 = 0x0E;
     pub const GET_IRQ: u8 = 0x12;
     pub const RX_BUFFER_STATUS: u8 = 0x13;
     pub const PACKET_STATUS: u8 = 0x14;
@@ -26,35 +30,28 @@ mod op {
     pub const READ_BUFFER: u8 = 0x1E;
     pub const STANDBY: u8 = 0x80;
     pub const RX: u8 = 0x82;
-    pub const TX: u8 = 0x83;
     pub const FREQUENCY: u8 = 0x86;
-    pub const CAD_PARAMS: u8 = 0x88;
     pub const CALIBRATE: u8 = 0x89;
     pub const PACKET_TYPE: u8 = 0x8A;
     pub const MODULATION: u8 = 0x8B;
     pub const PACKET_PARAMS: u8 = 0x8C;
-    pub const TX_PARAMS: u8 = 0x8E;
     pub const BUFFER_BASE: u8 = 0x8F;
     pub const FALLBACK: u8 = 0x93;
     pub const RX_DUTY_CYCLE: u8 = 0x94;
-    pub const PA_CONFIG: u8 = 0x95;
     pub const REGULATOR: u8 = 0x96;
     pub const TCXO: u8 = 0x97;
     pub const CALIBRATE_IMAGE: u8 = 0x98;
     pub const DIO2_SWITCH: u8 = 0x9D;
     pub const STATUS: u8 = 0xC0;
-    pub const CAD: u8 = 0xC5;
 }
 
 mod reg {
     pub const RETENTION: u16 = 0x029F;
+    pub const VERSION: u16 = 0x0320;
     pub const IQ_POLARITY: u16 = 0x0736;
     pub const SYNC_WORD: u16 = 0x0740;
     pub const HEADER_CRC: u16 = 0x076B;
-    pub const TX_MODULATION: u16 = 0x0889;
     pub const RX_GAIN: u16 = 0x08AC;
-    pub const TX_CLAMP: u16 = 0x08D8;
-    pub const CURRENT_LIMIT: u16 = 0x08E7;
     pub const RTC_CONTROL: u16 = 0x0902;
     pub const EVENT_MASK: u16 = 0x0944;
 }
@@ -78,11 +75,6 @@ mod irq {
 const MODE_RX: u8 = 5;
 /// The longest any command keeps the chip busy is the calibration, 3.5 ms.
 const BUSY_LIMIT_MS: u32 = 20;
-/// Our own limit, not a rule: nothing a messenger sends justifies holding a shared channel for longer.
-const MAX_AIRTIME_US: u32 = 20_000_000;
-/// Above this level something else is using the channel, even if it is not LoRa.
-const CHANNEL_USED_DBM: i16 = -80;
-
 /// A crystal oscillator supplied from the chip's DIO3.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tcxo {
@@ -126,27 +118,6 @@ pub enum Error {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SendError {
-    /// The radio is in receive-only mode, which is the normal state.
-    ReceiveOnly,
-    /// [`Radio::listen`] has not set a channel yet.
-    NoChannel,
-    Refused(Refusal),
-    Airtime(Hold),
-    /// Somebody else is sending, or a packet waits to be read. Try again after a random time.
-    Busy,
-    /// Empty, longer than [`MAX_PACKET`], or on the air for more than 20 s.
-    Length,
-    Radio(Error),
-}
-
-impl From<Error> for SendError {
-    fn from(e: Error) -> Self {
-        Self::Radio(e)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Listen {
     /// Always on. `boosted` hears about 2 dB better for about 0.7 mA more.
     Continuous { boosted: bool },
@@ -164,16 +135,23 @@ pub struct Received {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sent {
-    pub airtime_us: u32,
-    pub power_dbm: i8,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Health {
     Good,
     /// The chip had lost its settings or stopped listening, and was started again.
     Restarted,
+}
+
+/// What [`Radio::look`] has read. After a reset an SX1262 has the sync word 0x1424, IQ polarity 0x0D and gain 0x94.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    pub status: u8,
+    /// 0x20, the oscillator did not start, is usual here if that is one the chip has yet to supply (data sheet 13.3.6).
+    pub errors: u16,
+    pub sync_word: u16,
+    pub iq_polarity: u8,
+    pub gain: u8,
+    /// A text that the data sheet does not mention. RadioLib (MIT) tells the chips of the family apart by it.
+    pub version: [u8; 16],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -181,16 +159,10 @@ pub struct Statistics {
     pub received: u32,
     /// Packets with a wrong checksum, or without one.
     pub damaged: u32,
+    #[cfg(feature = "transmit")]
     pub sent: u32,
     /// Times the chip was started. More than one, without calls of [`Radio::off`], means it had to be recovered.
     pub starts: u32,
-}
-
-/// Exists only while transmitting is enabled.
-struct Permit {
-    region: Region,
-    antenna: AntennaFitted,
-    airtime: Airtime,
 }
 
 pub struct Radio<SPI, RST, BUSY, DIO1, PWR, D> {
@@ -203,8 +175,30 @@ pub struct Radio<SPI, RST, BUSY, DIO1, PWR, D> {
     ready: bool,
     /// The chip alternates between listening and sleeping, so it may be asleep at any moment.
     cycling: bool,
-    permit: Option<Permit>,
+    #[cfg(feature = "transmit")]
+    permit: Option<transmit::Permit>,
     statistics: Statistics,
+}
+
+impl<SPI, RST, BUSY, DIO1, PWR, D> Radio<ListenOnly<SPI>, RST, BUSY, DIO1, PWR, D>
+where
+    SPI: SpiDevice,
+    RST: OutputPin,
+    BUSY: InputPin + Wait,
+    DIO1: Wait,
+    PWR: OutputPin,
+    D: DelayNs,
+{
+    /// A radio that only listens, whatever it is asked: the lock between it and the bus lets nothing else through.
+    /// Without the feature `transmit` there is no other one. The chip is not touched until the first call that needs it.
+    pub fn receiver(spi: SPI, pins: Pins<RST, BUSY, DIO1, PWR>, delay: D, board: Board) -> Self {
+        Self::with(ListenOnly::new(spi), pins, delay, board)
+    }
+
+    /// How many commands the lock has refused, and the last one. More than none is a mistake in this crate.
+    pub fn refused(&self) -> (u32, u8) {
+        self.spi.refused()
+    }
 }
 
 impl<SPI, RST, BUSY, DIO1, PWR, D> Radio<SPI, RST, BUSY, DIO1, PWR, D>
@@ -216,24 +210,19 @@ where
     PWR: OutputPin,
     D: DelayNs,
 {
-    /// A radio in receive-only mode. The chip is not touched until the first call that needs it.
-    pub fn new(spi: SPI, pins: Pins<RST, BUSY, DIO1, PWR>, delay: D, board: Board) -> Self {
-        let statistics = Statistics { received: 0, damaged: 0, sent: 0, starts: 0 };
-        Self { spi, pins, delay, board, channel: None, ready: false, cycling: false, permit: None, statistics }
-    }
-
-    /// Leave receive-only mode. This is the only way to do so, and it does not outlive the `Radio`.
-    pub fn enable_transmit(&mut self, region: Region, antenna: AntennaFitted, airtime: Airtime) {
-        self.permit = Some(Permit { region, antenna, airtime });
-    }
-
-    /// Back to receive-only. Returns the airtime account, which must be kept for the next time.
-    pub fn disable_transmit(&mut self) -> Option<Airtime> {
-        self.permit.take().map(|p| p.airtime)
-    }
-
-    pub fn can_transmit(&self) -> bool {
-        self.permit.is_some()
+    fn with(spi: SPI, pins: Pins<RST, BUSY, DIO1, PWR>, delay: D, board: Board) -> Self {
+        Self {
+            spi,
+            pins,
+            delay,
+            board,
+            channel: None,
+            ready: false,
+            cycling: false,
+            #[cfg(feature = "transmit")]
+            permit: None,
+            statistics: Statistics::default(),
+        }
     }
 
     pub fn statistics(&self) -> Statistics {
@@ -303,6 +292,53 @@ where
         Ok(packet)
     }
 
+    /// For the first meeting with a board: switch the chip on, reset it, ask, and switch it off again. Only questions
+    /// are sent, so it stays in standby, as after every reset.
+    pub async fn look(&mut self) -> Result<Look, Error> {
+        self.off().await?;
+        self.delay.delay_ms(50).await;
+        let answer = self.ask_only().await;
+        self.off().await?;
+        answer
+    }
+
+    async fn ask_only(&mut self) -> Result<Look, Error> {
+        self.reset().await?;
+        let (mut status, mut two) = ([0], [0; 2]);
+        self.query(&[op::STATUS], &mut status).await?;
+        let mut look = Look { status: status[0], errors: self.device_errors().await?, ..Look::default() };
+        self.read_register(reg::SYNC_WORD, &mut two).await?;
+        look.sync_word = u16::from_be_bytes(two);
+        self.read_register(reg::IQ_POLARITY, &mut two[..1]).await?;
+        look.iq_polarity = two[0];
+        self.read_register(reg::RX_GAIN, &mut two[..1]).await?;
+        look.gain = two[0];
+        self.read_register(reg::VERSION, &mut look.version).await?;
+        Ok(look)
+    }
+
+    /// What the chip says of itself while it works: its status byte and its device errors, data sheet tables 13-76 and
+    /// 13-85. In a duty cycle this wakes it first.
+    pub async fn state(&mut self) -> Result<(u8, u16), Error> {
+        self.ready().await?;
+        let cycling = self.cycling;
+        if cycling {
+            self.wake_to_standby().await?;
+        }
+        let mut status = [0];
+        self.query(&[op::STATUS], &mut status).await?;
+        let errors = self.device_errors().await?;
+        if cycling {
+            self.stop_and_resume().await?;
+        }
+        Ok((status[0], errors))
+    }
+
+    /// Whether it sleeps and wakes in turns now.
+    pub fn is_cycling(&self) -> bool {
+        self.cycling
+    }
+
     /// Signal level on the channel at this moment, in dBm. For the noise display; the radio must be listening.
     pub async fn level(&mut self) -> Result<i16, Error> {
         self.ready().await?;
@@ -318,16 +354,6 @@ where
             self.stop_and_resume().await?;
         }
         Ok(level)
-    }
-
-    /// Is a LoRa signal with our settings on the air? Interrupts listening for a few symbols.
-    pub async fn channel_active(&mut self) -> Result<bool, Error> {
-        self.ready().await?;
-        let Some((link, _)) = self.channel else { return Err(Error::Frequency) };
-        self.wake_to_standby().await?;
-        let active = self.detect(&link).await?;
-        self.stop_and_resume().await?;
-        Ok(active)
     }
 
     /// Call this every minute or so. It finds a chip that has silently stopped or lost its settings, and restarts it.
@@ -366,155 +392,6 @@ where
         // Low as well, or the pin would feed the unpowered chip.
         self.pins.reset.set_low().map_err(|_| Error::Bus)?;
         self.pins.power.set_low().map_err(|_| Error::Bus)
-    }
-
-    // ---- Transmitting ----
-
-    /// What one packet of this length costs, if it may be sent at all.
-    fn price(&self, len: usize, wish_dbm: i8) -> Result<(Link, Grant, u32), SendError> {
-        let permit = self.permit.as_ref().ok_or(SendError::ReceiveOnly)?;
-        let (link, _) = self.channel.ok_or(SendError::NoChannel)?;
-        if len == 0 || len > MAX_PACKET {
-            return Err(SendError::Length);
-        }
-        let grant = permit.region.grant(&link, permit.antenna, wish_dbm).map_err(SendError::Refused)?;
-        let us = link.airtime_us(len);
-        if us > MAX_AIRTIME_US {
-            return Err(SendError::Length);
-        }
-        Ok((link, grant, us))
-    }
-
-    /// A record to store after [`Hold::StoreFirst`]. `None` if nothing needs to be stored for such a packet.
-    pub fn airtime_record(&mut self, len: usize, now_ms: u64) -> Option<Record> {
-        let (_, grant, us) = self.price(len, 0).ok()?;
-        let Rule::Eu(band) = grant.rule else { return None };
-        Some(self.permit.as_mut()?.airtime.record(band, us.div_ceil(1000), now_ms))
-    }
-
-    /// The record is safely stored.
-    pub fn airtime_stored(&mut self, record: &Record) {
-        if let Some(permit) = &mut self.permit {
-            permit.airtime.stored(record);
-        }
-    }
-
-    /// Send one packet if the region allows it and the channel is free. Listens first, always.
-    ///
-    /// `wish_dbm` is reduced to what is allowed. `now_ms` is a clock that never runs backwards. Let this future run to
-    /// its end; if it is dropped, the next call resets the chip.
-    pub async fn send(&mut self, data: &[u8], wish_dbm: i8, now_ms: u64) -> Result<Sent, SendError> {
-        let (link, grant, us) = self.price(data.len(), wish_dbm)?;
-        if let Rule::Eu(band) = grant.rule {
-            let permit = self.permit.as_mut().ok_or(SendError::ReceiveOnly)?;
-            permit.airtime.check(band, us.div_ceil(1000), now_ms).map_err(SendError::Airtime)?;
-        }
-        self.ready().await?;
-        if self.receiving().await? {
-            return Err(SendError::Busy);
-        }
-        self.wake_to_standby().await?;
-        if self.detect(&link).await? {
-            self.stop_and_resume().await?;
-            return Err(SendError::Busy);
-        }
-        self.transmit(data, &link, grant, us).await?;
-        // The packet is out, whatever happens now. If this fails, the next call starts the chip again.
-        let _ = self.stop_and_resume().await;
-        self.statistics.sent = self.statistics.sent.wrapping_add(1);
-        Ok(Sent { airtime_us: us, power_dbm: grant.power_dbm })
-    }
-
-    /// The only place that starts the transmitter.
-    async fn transmit(&mut self, data: &[u8], link: &Link, grant: Grant, us: u32) -> Result<(), SendError> {
-        // SX1262 at up to +22 dBm, table 13-21.
-        self.command(&[op::PA_CONFIG, 0x04, 0x07, 0x00, 0x01]).await?;
-        self.write_register(reg::CURRENT_LIMIT, &[0x38]).await?;
-        // 200 us ramp keeps the edges of the signal inside its channel.
-        self.command(&[op::TX_PARAMS, grant.power_dbm as u8, 0x04]).await?;
-        // Erratum 15.1: signal quality at 500 kHz.
-        let keep = if link.bandwidth == Bandwidth::Khz500 { 0 } else { 0x04 };
-        self.change_register(reg::TX_MODULATION, !0x04, keep).await?;
-        self.packet_params(link, data.len() as u8).await?;
-        self.idle().await?;
-        let sent = self.spi.transaction(&mut [Operation::Write(&[op::WRITE_BUFFER, 0]), Operation::Write(data)]).await;
-        self.outcome(sent.map_err(|_| Error::Bus))?;
-        self.clear_irq(!0).await?;
-
-        // Taken from the account first: a crash from here on may cost airtime, but never hides any.
-        let permit = self.permit.as_mut().ok_or(SendError::ReceiveOnly)?;
-        if let Rule::Eu(band) = grant.rule {
-            permit.airtime.spend(band, us.div_ceil(1000));
-        }
-        // The chip stops by itself a little after the packet should be over. Until the end is seen, its state counts as
-        // unknown, so that a dropped future leads to a reset.
-        let limit = steps(us + us / 8 + 20_000).to_be_bytes();
-        let start = [op::TX, limit[1], limit[2], limit[3]];
-        self.ready = false;
-        self.command(&start).await?;
-        let limit_us = us + us / 4 + 50_000;
-        match select(self.pins.dio1.wait_for_high(), self.delay.delay_us(limit_us)).await {
-            Either::First(Ok(())) => self.ready = true,
-            Either::First(Err(_)) => return Err(Error::Bus.into()),
-            Either::Second(()) => return Err(self.abandon().await.into()),
-        }
-        let (_, flags) = self.irq().await?;
-        if flags & irq::TX_DONE == 0 {
-            return Err(self.abandon().await.into());
-        }
-        self.clear_irq(!0).await?;
-        Ok(())
-    }
-
-    /// Something went wrong with the transmitter running: reset at once instead of at the next call.
-    async fn abandon(&mut self) -> Error {
-        self.ready = false;
-        self.ready().await.err().unwrap_or(Error::Hung)
-    }
-
-    /// Is a packet coming in or waiting to be read, or is the channel loud?
-    async fn receiving(&mut self) -> Result<bool, Error> {
-        if self.cycling && self.asleep()? {
-            return Ok(false);
-        }
-        let (status, flags) = self.irq().await?;
-        if mode(status) != MODE_RX && flags & irq::RX_DONE == 0 {
-            // Just fell asleep.
-            return Ok(false);
-        }
-        if flags & (irq::RX_DONE | irq::HEADER_VALID) != 0 {
-            return Ok(true);
-        }
-        if flags & irq::PREAMBLE != 0 {
-            // Noise can look like a preamble. Clear the mark: if it is back at the next try, it is a new one.
-            self.clear_irq(flags).await?;
-            return Ok(true);
-        }
-        Ok(self.level_now().await? > CHANNEL_USED_DBM)
-    }
-
-    /// Channel activity detection, from standby and back to standby.
-    async fn detect(&mut self, link: &Link) -> Result<bool, Error> {
-        // Four symbols. Peak values are those Semtech gives for 125 kHz in AN1200.48.
-        let peak = match link.spreading {
-            Spreading::Sf5 | Spreading::Sf6 | Spreading::Sf7 | Spreading::Sf8 => 22,
-            Spreading::Sf9 => 24,
-            Spreading::Sf10 => 25,
-            Spreading::Sf11 => 26,
-            Spreading::Sf12 => 30,
-        };
-        self.clear_irq(!0).await?;
-        self.command(&[op::CAD_PARAMS, 0x02, peak, 10, 0, 0, 0, 0]).await?;
-        self.command(&[op::CAD]).await?;
-        let limit_us = link.symbol_us() * 16 + 20_000;
-        match select(self.pins.dio1.wait_for_high(), self.delay.delay_us(limit_us)).await {
-            Either::First(Ok(())) => {}
-            Either::First(Err(_)) => return self.outcome(Err(Error::Bus)),
-            Either::Second(()) => return self.outcome(Err(Error::Hung)),
-        }
-        let (_, flags) = self.irq().await?;
-        self.clear_irq(!0).await?;
-        Ok(flags & irq::CAD_DETECTED != 0)
     }
 
     // ---- Receiving ----
@@ -564,8 +441,13 @@ where
         self.command(&[op::MODULATION, sf, link.bandwidth.code(), cr, link.low_data_rate() as u8]).await?;
         self.packet_params(&link, MAX_PACKET as u8).await?;
         self.write_register(reg::SYNC_WORD, &link.sync_word.to_be_bytes()).await?;
-        // Erratum 15.4: receiving with standard polarity needs bit 2 set.
-        self.change_register(reg::IQ_POLARITY, !0, 0x04).await?;
+        // Erratum 15.4: receiving with standard polarity needs bit 2 set. It is after a reset, and nothing here clears it.
+        let mut polarity = [0];
+        self.read_register(reg::IQ_POLARITY, &mut polarity).await?;
+        if polarity[0] & 0x04 == 0 {
+            self.ready = false;
+            return Err(Error::Fault(0));
+        }
         let boosted = how == Listen::Continuous { boosted: true };
         self.write_register(reg::RX_GAIN, &[if boosted { 0x96 } else { 0x94 }]).await?;
         self.clear_irq(!0).await?;
@@ -603,7 +485,8 @@ where
         result
     }
 
-    async fn start_up(&mut self) -> Result<(), Error> {
+    /// On, and in standby as after every reset.
+    async fn reset(&mut self) -> Result<(), Error> {
         self.cycling = false;
         self.pins.power.set_high().map_err(|_| Error::Bus)?;
         self.pins.reset.set_low().map_err(|_| Error::Bus)?;
@@ -611,6 +494,11 @@ where
         self.delay.delay_ms(5).await;
         self.pins.reset.set_high().map_err(|_| Error::Bus)?;
         self.delay.delay_ms(5).await;
+        self.idle().await
+    }
+
+    async fn start_up(&mut self) -> Result<(), Error> {
+        self.reset().await?;
         self.command(&[op::STANDBY, 0x00]).await?;
 
         // Is this an SX1262 at all, and can it be written to? The sync word has a known value after reset.
@@ -644,8 +532,6 @@ where
         let [u1, u2] = irq::USED.to_be_bytes();
         let [w1, w2] = irq::WAKING.to_be_bytes();
         self.command(&[op::DIO_IRQ, u1, u2, w1, w2, 0, 0, 0, 0]).await?;
-        // Erratum 15.2: a mismatched antenna must not trip the amplifier's protection too early.
-        self.change_register(reg::TX_CLAMP, !0, 0x1E).await?;
         // Keep the receiver gain through the sleep of the duty cycle (data sheet 9.6).
         self.write_register(reg::RETENTION, &[0x01, 0x08, 0xAC]).await?;
         self.stop_and_resume().await

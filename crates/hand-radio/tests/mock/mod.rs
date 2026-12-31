@@ -2,6 +2,8 @@
 //!
 //! It is strict: a command sent while BUSY is high, or one that is not allowed in the current mode, fails the test.
 
+#![allow(dead_code, reason = "one copy for several files with tests, and none of them uses all of it")]
+
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::convert::Infallible;
@@ -14,7 +16,7 @@ use embedded_hal::digital::{ErrorType, InputPin, OutputPin};
 use embedded_hal_async::delay::DelayNs;
 use embedded_hal_async::digital::Wait;
 use embedded_hal_async::spi::{self, Operation, SpiDevice};
-use hand_radio::{Pins, Radio, T_DECK_PRO};
+use hand_radio::{ListenOnly, Pins, Radio, T_DECK_PRO};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -67,7 +69,15 @@ pub struct Chip {
     /// BUSY stays high until a reset, or until the supply was off if `deep` is set.
     pub hung: bool,
     pub deep: bool,
+    /// BUSY stays high whatever is done.
+    pub dead: bool,
     pub bus_errors: u32,
+    /// Display and card have the bus for up to so long before we get it.
+    pub others_us: u64,
+    /// DIO1 is high whatever the chip does.
+    pub stuck: bool,
+    /// Commands of all kinds that were seen, also those that only ask.
+    pub seen: Vec<u8>,
     pub broken_calibration: bool,
     pub resets: u32,
     pub power_cycles: u32,
@@ -102,7 +112,11 @@ impl Chip {
             never_done: false,
             hung: false,
             deep: false,
+            dead: false,
             bus_errors: 0,
+            others_us: 0,
+            stuck: false,
+            seen: vec![],
             broken_calibration: false,
             resets: 0,
             power_cycles: 0,
@@ -121,10 +135,13 @@ impl Chip {
         self.registers[0x0736] = 0x0D;
         self.registers[0x0889] = 0x01;
         self.registers[0x08D8] = 0xC8;
+        self.registers[0x08AC] = 0x94;
+        self.registers[0x0320..0x032F].copy_from_slice(b"SX1261 V2D 2D02");
         self.packet = None;
         self.tcxo = false;
         self.calibrated = false;
-        self.errors = 0;
+        // The oscillator has no supply yet (data sheet 13.3.6).
+        self.errors = 1 << 5;
         if !self.deep {
             self.hung = false;
         }
@@ -155,7 +172,12 @@ impl Chip {
     }
 
     fn busy(&self) -> bool {
-        self.hung || self.mode == Mode::Off || self.reset_low || self.now_us < self.busy_until || self.sleeping()
+        self.dead
+            || self.hung
+            || self.mode == Mode::Off
+            || self.reset_low
+            || self.now_us < self.busy_until
+            || self.sleeping()
     }
 
     /// Put a packet on the air. Returns whether the chip was able to hear it.
@@ -330,6 +352,10 @@ impl SpiDevice for Bus {
             chip.bus_errors -= 1;
             return Err(Broken);
         }
+        if chip.others_us > 0 {
+            // Any length up to that, the same with every run.
+            chip.now_us += chip.now_us.wrapping_mul(0x9E37_79B9).wrapping_add(12_345) % chip.others_us;
+        }
         let mut sent = vec![];
         let mut answer_len = 0;
         for o in operations.iter() {
@@ -342,6 +368,7 @@ impl SpiDevice for Bus {
                 _ => panic!("unexpected operation"),
             }
         }
+        chip.seen.push(sent[0]);
         let mut answer = chip.command(&sent, answer_len).into_iter();
         for o in operations.iter_mut() {
             if let Operation::Read(b) = o {
@@ -442,7 +469,7 @@ impl Wait for Busy {
 }
 impl Wait for Dio1 {
     async fn wait_for_high(&mut self) -> Result<(), Infallible> {
-        until(&self.0, |c| c.irq & c.waking != 0).await;
+        until(&self.0, |c| c.stuck || c.irq & c.waking != 0).await;
         Ok(())
     }
     async fn wait_for_low(&mut self) -> Result<(), Infallible> {
@@ -480,16 +507,31 @@ impl DelayNs for Clock {
     }
 }
 
-pub type MockRadio = Radio<Bus, Reset, Busy, Dio1, Power, Clock>;
+pub type MockRadio = Radio<ListenOnly<Bus>, Reset, Busy, Dio1, Power, Clock>;
 
+fn pins(chip: &Shared) -> Pins<Reset, Busy, Dio1, Power> {
+    Pins { reset: Reset(chip.clone()), busy: Busy(chip.clone()), dio1: Dio1(chip.clone()), power: Power(chip.clone()) }
+}
+
+/// As the firmware has it.
 pub fn radio(chip: &Shared) -> MockRadio {
-    let pins = Pins {
-        reset: Reset(chip.clone()),
-        busy: Busy(chip.clone()),
-        dio1: Dio1(chip.clone()),
-        power: Power(chip.clone()),
-    };
-    Radio::new(Bus(chip.clone()), pins, Clock(chip.clone()), T_DECK_PRO)
+    Radio::receiver(Bus(chip.clone()), pins(chip), Clock(chip.clone()), T_DECK_PRO)
+}
+
+pub fn clock(chip: &Shared) -> Clock {
+    Clock(chip.clone())
+}
+
+pub fn bus(chip: &Shared) -> Bus {
+    Bus(chip.clone())
+}
+
+#[cfg(feature = "transmit")]
+pub type Sender = Radio<Bus, Reset, Busy, Dio1, Power, Clock>;
+
+#[cfg(feature = "transmit")]
+pub fn sender(chip: &Shared) -> Sender {
+    Radio::new(Bus(chip.clone()), pins(chip), Clock(chip.clone()), T_DECK_PRO)
 }
 
 /// Run to the end. The clock jumps to the next thing that happens; if nothing ever would, the test fails.
