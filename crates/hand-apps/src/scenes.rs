@@ -46,7 +46,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 223] = [
+pub static SCENES: [(&str, Scene); 227] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
