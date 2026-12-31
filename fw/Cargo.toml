@@ -15,7 +15,7 @@ test = false
 bench = false
 
 [features]
-default = ["tls"]
+default = ["tls", "doze"]
 # https for downloads and apps. Without it only servers in the owner's own
 # network can be asked: for trying the device, 0.8 MB smaller.
 tls = ["hand-net/tls", "hand-system/tls"]
@@ -35,7 +35,7 @@ steps = []
 # side key. The device leaves USB for that time.
 off-timer = []
 # The processor sleeps while nobody does anything and USB is not plugged in.
-# Not tried on the device yet.
+# Without it: `--no-default-features --features tls`.
 doze = []
 # To try that on a unit that never leaves USB: the console's `doze SECONDS`, and
 # no sleep without it. Not in a release.

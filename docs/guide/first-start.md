@@ -52,6 +52,8 @@ Before you take it out: **Settings**, **Storage**, **Eject**. HandOS writes down
 
 This version does not charge the battery. Charging stays switched off until the reading of the battery's temperature has been confirmed. While a USB cable is in, the device runs from it.
 
+On battery the device sleeps by itself, from three seconds after the last key or touch. You see nothing of it: the picture stays, the clock goes on, and alarms and timers ring. A key, a finger or the side key wakes it. If a finger does not, press a key. It stays awake while a USB cable is in, and while Wi-Fi, GPS, sound, a recording or a game is on.
+
 When 15 % are left, the **Battery saver** comes on by itself and a message says so. Wi-Fi, GPS and the light of the keys go off, and moving pictures get slower. Tap the message to open the page of the battery: there you can end it. You can also switch Wi-Fi or GPS on again by itself. It ends by itself at 18 %, or when a USB cable is in. You can switch it on at any time; then it stays until you end it.
 
 At 3 % the device stores everything and says **Charge it now**. It does not switch itself off yet, and runs until the battery is empty. What you had typed before is kept.

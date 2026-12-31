@@ -43,7 +43,7 @@ If it happens every time, its data may be the cause: open the menu of the app, *
 
 ## The battery is empty too soon
 
-**Settings**, **Power**, **Use by app** shows which app took how much while no cable was in. GPS and Wi-Fi take the most: switch off what you do not need in the quick panel.
+**Settings**, **Power**, **Use by app** shows which app took how much while no cable was in. GPS and Wi-Fi take the most, and the device cannot sleep while one of them is on: switch off what you do not need in the quick panel.
 
 ## I forgot the PIN
 

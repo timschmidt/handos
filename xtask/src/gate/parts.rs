@@ -102,11 +102,9 @@ pub fn fw_clippy(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
         ("fw", "clippy --locked --features lab -- -D warnings"),
         ("fw", "clippy --locked --features steps,lab -- -D warnings"),
         ("fw", "clippy --locked --features release -- -D warnings"),
-        ("fw", "clippy --locked --features doze -- -D warnings"),
+        ("fw", "clippy --locked --no-default-features --features tls -- -D warnings"),
         ("fw", "clippy --locked --features doze-trial -- -D warnings"),
-        ("fw", "clippy --locked --features doze,release -- -D warnings"),
         ("fw", "clippy --locked --features cellular -- -D warnings"),
-        ("fw", "clippy --locked --features cellular,doze -- -D warnings"),
         ("fw-rune", "clippy --locked -- -D warnings"),
     ];
     // One without its key, and not marked, is a mistake that nobody would see before the first update.
@@ -123,7 +121,7 @@ pub fn fw_clippy(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
         log,
         Some(&esp),
         &all,
-        "plain, steps, lab, both, release, doze, its trial, doze in a release, cellular, both, and the Rune image",
+        "plain, steps, lab, both, release, one that never sleeps, the trial of sleeping, cellular, and the Rune image",
     )
 }
 

@@ -12,7 +12,7 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 | Long messages | One message by Reticulum holds 240 bytes, without pictures or files. Longer ones that come are shown in parts. |
 | **Radio region** | Neither this setting nor the name on the mesh, as that radio does not transmit. It listens where MeshCore is in the United States, on 910.525 MHz; elsewhere it hears nothing. |
 | Calls and text messages | Nothing of them is in this version, also on the 4G model: nobody has tried them on a device. See [Phone](messages.md#phone). |
-| **Sleep** | The device stays awake. Lock it, or switch it off. |
+| **Sleep** | No button for it. On battery the device [sleeps by itself](first-start.md#the-battery). |
 | **Storage mode…** | Nothing to prepare the device for months in a drawer. |
 | **Card reader** | A computer cannot see the card by USB. Take it out. |
 | **Look by itself** and **Early versions** | No updates over Wi-Fi, and none without a key: see [A new firmware](trouble.md#a-new-firmware). |
@@ -33,6 +33,7 @@ These are in the firmware and work in the simulator. On the device they have not
 - fetching a map by Wi-Fi
 - the LoRa radio: it listens for others nearby while **LoRa mesh** is on in **Radios**. On the device it has heard one packet of MeshCore so far
 - the sync with a computer: it worked with a few entries made for the trial, see [Backup](backup.md). There is no other backup of what is in the device
+- sleeping by itself on battery: it was tried for some minutes on a cable. Whether a key, a finger and the side key wake it at once, nobody has tried yet
 - **Battery saver**: whether it comes in time shows only when a battery runs low
 - recording a track, and your position on a map
 
