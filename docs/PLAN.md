@@ -322,6 +322,12 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
 
 - **Wi-Fi:** WPA2; WPA3 as soon as the radio's driver has it (esp-radio 1.0.0-rc.0 does not). Until then a network that offers both is joined with WPA2, and the list says so of one that wants WPA3 only. Saved networks, hotspot sign-in page shown as an address to open elsewhere, own access point for setup and file transfer.
 - **BLE:** phone companion, sync, keyboards. **Cellular:** data on request with a monthly counter, SMS. Automatic choice prefers USB, then Wi-Fi, then cellular.
+- **WireGuard VPN** (asked for by the owner on 2026-12-31, not begun): a tunnel over Wi-Fi, later over mobile data, for all that HandOS itself does on the network: terminal, maps, time, Reticulum, sync, apps.
+  - One tunnel at a time to begin with. Its settings come from an ordinary `.conf` file on the card or are typed; the device can make its own key, which stays in the vault. The file is offered for deletion afterwards, as it holds a key.
+  - A switch in Radios and a sign in the status bar. "Only through the tunnel" for the addresses of the file: if it is down nothing goes around it, and the page says so. Names are then asked from the DNS server of the file.
+  - It needs a clock that never goes back, as the handshake carries the time; after a start without the right time it waits for GPS or the network.
+  - To find out first: a library with a licence that fits (MIT or Apache) and without an operating system, or our own from the published protocol description and reviewed crates for the cryptography, never from GPL source; flash and memory beside TLS; speed; what keepalive packets cost on battery.
+  - *Done when* the terminal reaches a computer that only the tunnel leads to, tested against the Linux kernel's own WireGuard, also after the network changes, after sleep and after a restart, and nothing leaves outside of the tunnel while it is down.
 - **`handsync`** on the PC over USB or Wi-Fi: shows changes on both sides, backs up, then syncs. It writes ordinary iCalendar, vCard and Markdown files, so any desktop tool can use them. Pairing by a code shown on the device.
 - *Done when* a random mix of edits on both sides, with breaks at any point, ends with equal stores and nothing lost; real conflicts keep both versions.
 
@@ -379,7 +385,7 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 - *Exit:* you use it as your organiser for a week and list what annoys you.
 
 ### M5 Network, terminal, vault, release 0.2
-- **5.1 (M)** Wi-Fi and network time. **5.2 (M)** TLS with verification. **5.3 (M)** Vault. **5.4 (L)** Terminal. **5.5 (L)** SSH and SFTP. **5.6 (S)** USB serial and local shell. **5.7 (S)** Network updates.
+- **5.1 (M)** Wi-Fi and network time. **5.2 (M)** TLS with verification. **5.3 (M)** Vault. **5.4 (L)** Terminal. **5.5 (L)** SSH and SFTP. **5.6 (S)** USB serial and local shell. **5.7 (S)** Network updates. **5.8 (L)** WireGuard VPN.
 - *Exit:* the Terminal acceptance list.
 
 ### M6 GPS and maps, release 0.3

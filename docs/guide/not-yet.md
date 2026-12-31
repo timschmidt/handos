@@ -44,6 +44,7 @@ These are in the firmware and work in the simulator. On the device they have not
 
 - Charging the battery. It stays off until the reading of the battery's temperature has been confirmed.
 - Bluetooth.
+- A VPN. WireGuard is planned.
 - Mobile data, and in the usual firmware everything else that needs a SIM card.
 
 ## What nobody promises
