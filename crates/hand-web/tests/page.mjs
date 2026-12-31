@@ -147,17 +147,27 @@ async function chromium() {
     },
     async drag(from, to) {
       await mouse('mousePressed', ...from, 1);
-      for (let i = 1; to && i <= 8; i++) {
-        await mouse('mouseMoved', from[0] + ((to[0] - from[0]) * i) / 8, from[1] + ((to[1] - from[1]) * i) / 8, 1);
-        await sleep(16);
+      for (let i = 1; to && i <= 4; i++) {
+        await mouse('mouseMoved', from[0] + ((to[0] - from[0]) * i) / 4, from[1] + ((to[1] - from[1]) * i) / 4, 1);
       }
-      await sleep(40);
+      if (!to) await sleep(40);
       await mouse('mouseReleased', ...(to ?? from), 0);
     },
     async files(selector, files) {
       const { root } = await c.call('DOM.getDocument');
       const { nodeId } = await c.call('DOM.querySelector', { nodeId: root.nodeId, selector });
       await c.call('DOM.setFileInputFiles', { nodeId, files });
+    },
+    preload: (source) => c.call('Page.addScriptToEvaluateOnNewDocument', { source }),
+    async beside(url) {
+      const { targetId } = await c.call('Target.createTarget', { url });
+      const other = await line(`ws://${new URL(address).host}/devtools/page/${targetId}`);
+      await sleep(3000);
+      const expression = "document.getElementById('try-state').textContent";
+      const { result } = await other.call('Runtime.evaluate', { expression });
+      other.close();
+      await c.call('Target.closeTarget', { targetId });
+      return result.value;
     },
     size: (width, height, dots, mobile) =>
       c.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dots, mobile }),
@@ -196,12 +206,22 @@ async function firefox() {
     drag: (from, to) => {
       const move = ([x, y], duration) => ({ type: 'pointerMove', x: Math.round(x), y: Math.round(y), duration });
       return act('mouse', 'pointer', [move(from, 0), { type: 'pointerDown', button: 0 },
-        ...(to ? [move(to, 130)] : []), { type: 'pause', duration: 40 }, { type: 'pointerUp', button: 0 }]);
+        to ? move(to, 100) : { type: 'pause', duration: 40 }, { type: 'pointerUp', button: 0 }]);
     },
     async files(selector, files) {
       const expression = `document.querySelector(${JSON.stringify(selector)})`;
       const { result } = await c.call('script.evaluate', { expression, target: { context }, awaitPromise: false });
       await c.call('input.setFiles', { context, element: { sharedId: result.sharedId }, files });
+    },
+    preload: (source) => c.call('script.addPreloadScript', { functionDeclaration: `() => { ${source} }` }),
+    async beside(url) {
+      const other = (await c.call('browsingContext.create', { type: 'tab', background: true })).context;
+      await c.call('browsingContext.navigate', { context: other, url, wait: 'complete' });
+      await sleep(2000);
+      const expression = "document.getElementById('try-state').textContent";
+      const { result } = await c.call('script.evaluate', { expression, target: { context: other }, awaitPromise: false });
+      await c.call('browsingContext.close', { context: other });
+      return result.value;
     },
     size: (width, height, dots) =>
       c.call('browsingContext.setViewport', { context, viewport: { width, height }, devicePixelRatio: dots }),
@@ -222,13 +242,16 @@ const os = (call) => b.eval(`import('/try/pkg/hand_web.js').then((os) => os.${ca
 const data = (name) => b.eval(`document.getElementById('try')?.dataset.${name} ?? ''`).catch(() => '');
 async function until(what, is, seconds = 20) {
   for (let i = 0; i < seconds * 20; i++) {
-    if (await is()) return true;
+    if (await is()) {
+      if (!what.startsWith('(')) check(what, true);
+      return true;
+    }
     await sleep(50);
   }
   check(what, false, `not within ${seconds} s`);
   return false;
 }
-const calm = () => until('nothing moves any more', () => os('is_calm()'));
+const calm = () => until('(nothing moves any more)', () => os('is_calm()'));
 async function type(text) { for (const k of text) await b.key(k); }
 /// Where a dot of the device lies on the page.
 async function place(x, y) {
@@ -241,25 +264,23 @@ async function click(selector) {
   await b.drag([x, y]);
 }
 
-/// The canvas against its picture: each dot dark or light. How dark it is depends on what was there before.
+/// The canvas against its picture. What was there before shines through, more or less by how quickly the keys came:
+/// so the panel is cleaned first, as the device does it at a start.
 async function compare(name) {
   await sleep(150);
   await calm();
+  await os('clean()');
+  await sleep(100);
   const r = await b.eval(`(async () => {
-    const [w, h] = [240, 320], dark = (d) => Array.from({ length: w * h }, (_, i) => d[4 * i] < 132);
-    const now = dark(document.getElementById('try-screen').getContext('2d').getImageData(0, 0, w, h).data);
-    const c = Object.assign(document.createElement('canvas'), { width: w, height: h }), x = c.getContext('2d');
-    if (${isUpdate}) {
-      const d = x.createImageData(w, h);
-      now.forEach((is, i) => d.data.set(is ? [0, 0, 0, 255] : [255, 255, 255, 255], 4 * i));
-      x.putImageData(d, 0, 0);
-      return { url: c.toDataURL('image/png') };
-    }
+    const [w, h] = [240, 320], canvas = document.getElementById('try-screen');
+    if (${isUpdate}) return { url: canvas.toDataURL('image/png') };
     const picture = await fetch('/golden/${name}.png');
     if (!picture.ok) return { differ: -1 };
+    const x = Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d');
     x.drawImage(await createImageBitmap(await picture.blob()), 0, 0);
-    const then = dark(x.getImageData(0, 0, w, h).data);
-    return { differ: now.reduce((n, is, i) => n + (is !== then[i]), 0) };
+    const dots = (c) => new Uint32Array(c.getImageData(0, 0, w, h).data.buffer);
+    const now = dots(canvas.getContext('2d')), then = dots(x);
+    return { differ: now.reduce((n, dot, i) => n + (dot !== then[i]), 0) };
   })()`);
   if (r.url) {
     mkdirSync(GOLDEN, { recursive: true });
@@ -275,6 +296,14 @@ async function keep(name) {
   writeFileSync(join(pictures, `${browser}-${name}.png`), Buffer.from(await b.shot(), 'base64'));
 }
 const running = () => until('HandOS runs', async () => (await data('state')) === 'running');
+/// A click on the title bar, which gives the screen the keys. It opens a menu, and Escape closes that.
+async function focus() {
+  await b.eval("scrollTo({ top: 0, behavior: 'instant' })");
+  await b.drag(await place(30, 10));
+  await sleep(300);
+  await b.key('Escape');
+  await sleep(200);
+}
 const said = () => b.eval("document.getElementById('try-said').textContent");
 /// Opens an app as an owner does: Home, its first letters, Enter.
 async function open(app) {
@@ -298,10 +327,7 @@ try {
   await until('Rune runs', async () => ['running', 'absent'].includes(await data('rune')), 60);
   check('Rune runs in this browser', (await data('rune')) === 'running');
 
-  // The title bar: a tap there opens a menu, and Escape closes it.
-  await b.drag(await place(30, 10));
-  await sleep(300);
-  await b.key('Escape');
+  await focus();
   await open('calendar');
   await compare('calendar');
   await b.drag(await place(200, 180), await place(30, 180));
@@ -328,10 +354,27 @@ try {
   await sleep(1500);
   await compare('rune-habits');
 
+  await open('maps');
+  await b.drag(await place(51, 304));
+  await sleep(400);
+  await type('vaduz');
+  await sleep(1000);
+  await b.key('Enter');
+  await sleep(1500);
+  await compare('maps-vaduz');
+
   await open('music');
-  await click('#try-screen');
-  await os("script('open player')");
-  await os("script('key home')");
+  await b.key('Enter');
+  await sleep(500);
+  await compare('music-library');
+  await b.key('Enter');
+  await sleep(500);
+  await b.key('Enter');
+  await until('sound comes out', async () => Number(await data('played')) > 4, 15);
+  check('no piece of it was left out', (await data('dropped')) === '', await data('dropped'));
+  await keep('music');
+  await b.key(' ');
+
   await open('notes');
   await b.key('F2');
   await b.key('n');
@@ -341,8 +384,10 @@ try {
   // At once: the page has to keep it while it goes.
   await b.go(URL_OF_PAGE);
   await running();
+  await focus();
   await open('notes');
   await until('the note is there after a new start', async () => (await said()).includes('kept by the browser'), 5);
+  await keep('notes');
 
   const own = join(profile, 'my own.txt');
   writeFileSync(own, 'A file of the visitor.\n');
@@ -350,11 +395,49 @@ try {
   await until('an own file is on the card', async () => (await os('files()')).some((f) => f.endsWith('/Books/my own.txt')), 5);
   check('and comes back as it was', (await os("file('/Books/my own.txt')")) !== null);
 
+  // An app that never ends, brought along as a file. HandOS stops it, and the page goes on meanwhile.
+  const loop = join(profile, 'Endless.rn');
+  writeFileSync(loop, '// HandOS app 1\n// id: endless\n// name: Endless\n// category: Tools\n// version: 1\n\n' +
+    'pub fn start() { #{ n: 0 } }\n\npub fn view(s) { loop { s.n += 1; } }\n');
+  await b.files('#try-files', [loop]);
+  await until('an app is in its folder', async () => (await os('files()')).some((f) => f.endsWith('/Apps/Endless.rn')), 5);
+  await focus();
+  await open('files');
+  await b.key('Enter');
+  await sleep(500);
+  await b.key('Enter');
+  await sleep(1000);
+  // “Keep”; the first button is “Read it”.
+  await b.drag(await place(96, 304));
+  await sleep(1000);
+  await open('rune');
+  await type('endless');
+  await sleep(200);
+  await b.key('Enter');
+  await sleep(500);
+  // The arrow that starts it.
+  await b.drag(await place(222, 304));
+  await sleep(500);
+  const slowest = await b.eval(`new Promise((ok) => { let last = performance.now(), worst = 0, n = 0;
+    const f = () => { const t = performance.now(); worst = Math.max(worst, t - last); last = t; if (++n < 60) requestAnimationFrame(f); else ok(worst); };
+    requestAnimationFrame(f); })`);
+  check('the page goes on while an app runs in circles', slowest < 250, `the longest pause was ${Math.round(slowest)} ms`);
+  await until('HandOS asks whether to stop it', async () => (await said()).includes('Endless does not answer'), 15);
+  await b.drag(await place(122, 233));
+  await sleep(500);
+  await open('habits');
+  await until('another app runs after it', async () => (await said()).includes('No habits yet'), 10);
+
+  const second = await b.beside(URL_OF_PAGE);
+  check('a second page keeps away from the first', second.includes('is open on another page'), second);
+
   await click('#try-erase');
   await sleep(300);
   await click('#try-dialog button[value="erase"]');
   await until('it begins anew', async () => (await data('state')) === 'running' && !(await os('files()')).some((f) => f.includes('my own')), 20);
+  await focus();
   await open('notes');
+  await until('Notes are open', async () => (await said()).includes('Antenna lengths'), 5);
   check('nothing of the visitor is left', !(await said()).includes('kept by the browser'));
 
   await b.size(390, 800, 3, true);
@@ -366,8 +449,16 @@ try {
   await click('.try-key[data-key="enter"]');
   await sleep(500);
   check('the keys of the page work', (await os('screen()')) !== 'Home', await os('screen()'));
-  await b.eval('scrollTo(0, 0)');
+  await b.eval("scrollTo({ top: 0, behavior: 'instant' })");
   await keep('phone');
+
+  await b.preload('delete WebAssembly.Suspending;');
+  await b.go(URL_OF_PAGE);
+  await running();
+  await until('without its promises, the page does without Rune', async () => (await data('rune')) === 'absent', 5);
+  await focus();
+  await sleep(500);
+  check('and Home does not offer it', !(await said()).includes('Rune') && !(await b.eval("document.getElementById('try-rune').textContent")).startsWith('Open Rune'));
 
   for (const c of new Set(complaints)) check('the browser has nothing to say', false, c);
 } catch (e) {
