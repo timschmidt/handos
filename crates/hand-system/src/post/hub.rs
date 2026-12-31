@@ -271,7 +271,7 @@ fn first8(id: &[u8; 32]) -> u64 {
 
 // What works with whole packets has a stack frame of its own, `inline(never)`:
 // in one large frame all of it would lie below the check of a signature, which
-// takes 7 KB, in a thread that has 32. `tools/check_stack.py` counts it.
+// takes 7 KB, in a thread that has 48. `tools/check_stack.py` counts it.
 impl Core {
     /// Of nobody. 19 KB, which pass over the stack here and not later.
     pub fn new() -> Self {

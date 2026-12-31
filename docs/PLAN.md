@@ -246,6 +246,20 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
 - **Also:** USB serial, Telnet for local equipment, SFTP get and put, and a local shell for files, network, radio and logs.
 - **Done when:** `vim`, `htop`, `tmux` and `less` work against current OpenSSH; the `vttest` parts we claim pass; a key press echoes on the panel within 100 ms plus network time; the parser survives fuzzing.
 
+### Protection against quantum computers
+Asked for by the owner on 2026-12-31, after openssh.org/pq.html. Whoever records encrypted traffic today can read it once a large quantum computer exists ("store now, decrypt later"). So key exchanges come first; signatures only have to be changed before such a computer exists, except where a key is built in for years.
+
+- **PQ.1 SSH key exchange, at once.** `mlkem768x25519-sha256` (RFC 10042, OpenSSH's default since 10.0) is in `hand-ssh` and tested, but the firmware was built without it, as it takes 55 KB of stack instead of 13. Give it that room, or make it need less, and switch it on, as the first choice.
+- **PQ.2 Say so.** Where a server offers no such exchange, the terminal warns before the password is typed, as OpenSSH does since 10.1; a host can be exempted by the owner. The host's page names the exchange that was used.
+- **PQ.3 Older servers.** OpenSSH 9.0 to 9.8 has only `sntrup761x25519-sha512`. Add it if a library exists that fits in licence, size and quality; otherwise the warning says that the server is to be updated.
+- **PQ.4 TLS.** `X25519MLKEM768` for maps, updates, feeds and apps, as the first choice, with the older ones for servers without it. Beware of the larger first message, which some old servers do not take.
+- **PQ.5 Updates, before the first release.** The key that signs releases is built into every device and cannot be changed easily later. Sign with Ed25519 and with a post-quantum scheme (ML-DSA or SLH-DSA, whichever fits the boot path), both needed. The owner makes both keys.
+- **PQ.6 Sync.** Sessions are bound to a secret from the pairing, which a recording of the pairing itself would give away one day. We control both sides: add ML-KEM to the pairing.
+- **PQ.7 SSH host and user keys.** `ssh-mldsa44-ed25519`, which OpenSSH has on since 10.6. After the others: nobody can forge a login in the past.
+- **PQ.8 WireGuard.** The protocol has no such exchange. The preshared key of its `.conf` file is supported from the start and explained, as it is the protection that exists.
+- **Not in our hands:** Reticulum, MeshCore, Meshtastic, Bluetooth and WPA2 have fixed protocols without it. The guide says so where people write messages. What lies on the device and the card is encrypted with 256-bit keys, which are not concerned.
+- *Done when* a current OpenSSH client setting and a current OpenSSH server give no warning against us, the unit connects with the new exchange beside Wi-Fi, a tile map and a message, a server without it brings the warning, and the guide names what is protected and what is not.
+
 ## Rune apps and IDE
 
 ### What was measured (2026-12-25, on the bench unit unless stated; Rune's main branch at `01004d6`, on its way to 0.15)
@@ -387,7 +401,7 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 - *Exit:* you use it as your organiser for a week and list what annoys you.
 
 ### M5 Network, terminal, vault, release 0.2
-- **5.1 (M)** Wi-Fi and network time. **5.2 (M)** TLS with verification. **5.3 (M)** Vault. **5.4 (L)** Terminal. **5.5 (L)** SSH and SFTP. **5.6 (S)** USB serial and local shell. **5.7 (S)** Network updates. **5.8 (L)** WireGuard VPN.
+- **5.1 (M)** Wi-Fi and network time. **5.2 (M)** TLS with verification. **5.3 (M)** Vault. **5.4 (L)** Terminal. **5.5 (L)** SSH and SFTP. **5.6 (S)** USB serial and local shell. **5.7 (S)** Network updates. **5.8 (L)** WireGuard VPN. **5.9 (L)** Protection against quantum computers, PQ.1 to PQ.8; PQ.1 and PQ.2 first, PQ.5 before any release.
 - *Exit:* the Terminal acceptance list.
 
 ### M6 GPS and maps, release 0.3
