@@ -6,8 +6,10 @@
 //!   `tests/regress/<target>/`.
 //! * [`scratch`]: a folder for test files that is gone when the test ends.
 //! * [`tools`]: programs of the PC to compare with, and what happens when they are missing.
+//! * [`netns`]: a network for one test, and the kernel's own WireGuard in it.
 //! * [`updates`]: somebody who signs updates.
 pub mod adversarial;
+pub mod netns;
 pub mod replay;
 pub mod scratch;
 pub mod tools;
