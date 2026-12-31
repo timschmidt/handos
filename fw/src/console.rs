@@ -56,9 +56,10 @@ async fn again(how: How) {
 /// supply away again, without listening. `lora` tells what it does and what it
 /// has heard; it listens only while the owner has it on. `lora floor [KHZ...]`
 /// tells how loud it is on some frequencies: least, middle and most in dBm.
-/// `lora steady` listens without breaks, `lora turns` sleeps in between,
-/// `lora auto` does the one on USB and the other on battery, as after the
-/// start. Nothing here can send, see [`crate::lora`].
+/// `lora compare [KHZ...]` does it in the mesh's narrow channel, once without
+/// breaks and once in turns. `lora steady` listens without breaks, `lora turns`
+/// sleeps in between, `lora auto` does what the firmware thinks best, as after
+/// the start. Nothing here can send, see [`crate::lora`].
 ///
 /// `boot` tells how this start came about and how far the last one came.
 /// `start [PART...]` restarts with those parts only, see [`crate::parts`];
@@ -187,13 +188,17 @@ pub async fn run() {
                     Some("steady") => lora::Ask::How(Some(true)),
                     Some("turns") => lora::Ask::How(Some(false)),
                     Some("auto") => lora::Ask::How(None),
-                    Some("floor") => {
-                        let all: heapless::Vec<_, 16> = words.by_ref().take(16).map(|w| number(Some(w))).collect();
-                        let known = || lora::PLACES.into_iter().collect();
-                        lora::Ask::Floor(if all.is_empty() { known() } else { all })
+                    Some(what @ ("floor" | "compare")) => {
+                        let all: lora::Places = words.by_ref().take(16).map(|w| number(Some(w))).collect();
+                        let or = |known: &[u32]| if all.is_empty() { known.iter().copied().collect() } else { all };
+                        if what == "floor" {
+                            lora::Ask::Floor(or(&lora::PLACES))
+                        } else {
+                            lora::Ask::Compare(or(&lora::FEW))
+                        }
                     }
                     Some(_) => {
-                        println!("hand_error lora [look | floor [KHZ...] | steady | turns | auto]");
+                        println!("hand_error lora [look | floor [KHZ...] | compare [KHZ...] | steady | turns | auto]");
                         continue;
                     }
                 };

@@ -120,6 +120,8 @@ impl SpiDevice for Wire {
     }
 }
 
+#[cfg(not(feature = "release"))]
+pub type Places = heapless::Vec<u32, 16>;
 /// What the bench wants.
 #[cfg(not(feature = "release"))]
 pub enum Ask {
@@ -128,7 +130,9 @@ pub enum Ask {
     /// Switch it on, ask who it is, switch it off. It does not listen.
     Look,
     /// Levels on these frequencies, in kHz.
-    Floor(heapless::Vec<u32, 16>),
+    Floor(Places),
+    /// The same in the mesh's narrow channel, without breaks and in turns.
+    Compare(Places),
     /// Without breaks, in turns with sleep, or as the battery wants it.
     How(Option<bool>),
 }
@@ -142,6 +146,10 @@ pub const PLACES: [u32; 14] = [
     315_000, 433_920, 470_000, 490_000, 510_000, 740_000, 779_000, 868_300, 880_000, 902_500, 910_525, 915_000,
     927_500, 930_000,
 ];
+
+/// Where the bench unit heard a strong station, where it heard only itself, and the mesh.
+#[cfg(not(feature = "release"))]
+pub const FEW: [u32; 4] = [740_000, 510_000, 880_000, 910_525];
 
 static WISH: Signal<Cs, bool> = Signal::new();
 /// For the page of the radios.
@@ -192,15 +200,17 @@ fn ms() -> u64 {
     Instant::now().as_millis()
 }
 
-/// Asleep half of the time it misses packets with a short preamble, which
-/// older nodes send. So it does that only on battery.
+/// To sleep between listening windows while on battery. Not before the unit
+/// has shown that it hears in turns what it hears without breaks: `lora
+/// compare`, and packets.
+const TURNS_ON_BATTERY: bool = false;
+
+/// Asleep nearly half of the time it misses packets with a short preamble,
+/// which older nodes send. So it never does that on USB.
 fn how(fixed: Option<bool>) -> Listen {
-    if fixed.unwrap_or(live::on_usb()) {
-        Listen::Continuous { boosted: true }
-    } else {
-        Listen::DutyCycled { shortest_preamble: LINK.preamble }
-    }
+    if fixed.unwrap_or(!TURNS_ON_BATTERY || live::on_usb()) { Listen::Continuous { boosted: true } } else { TURNS }
 }
+const TURNS: Listen = Listen::DutyCycled { shortest_preamble: LINK.preamble };
 
 type Ears = Listener<Wire, Output<'static>, Input<'static>, Input<'static>, Output<'static>, Delay>;
 
@@ -315,7 +325,8 @@ async fn answer(ears: &mut Ears, ask: Ask, steady: &mut Option<bool>) {
         // if module and antenna let it through.
         Ask::Floor(all) => {
             for khz in &all {
-                match ears.levels(khz.saturating_mul(1000), ms()).await {
+                let link = Link { frequency_hz: khz.saturating_mul(1000), bandwidth: Bandwidth::Khz500, ..LINK };
+                match ears.levels(link, Listen::Continuous { boosted: true }, ms()).await {
                     Ok(l) => {
                         println!("hand_lora floor khz={khz} least={} middle={} most={}", l.least, l.middle, l.most)
                     }
@@ -323,6 +334,23 @@ async fn answer(ears: &mut Ears, ask: Ask, steady: &mut Option<bool>) {
                 }
             }
             println!("hand_lora floor end");
+        }
+        // A station that stands out in both was heard in both: then the receiver runs in turns, on the right frequency.
+        Ask::Compare(all) => {
+            for khz in &all {
+                let link = Link { frequency_hz: khz.saturating_mul(1000), ..LINK };
+                // With the same gain as in turns.
+                for (name, how) in [("steady", Listen::Continuous { boosted: false }), ("turns", TURNS)] {
+                    match ears.levels(link, how, ms()).await {
+                        Ok(l) => println!(
+                            "hand_lora compare khz={khz} {name} least={} middle={} most={}",
+                            l.least, l.middle, l.most
+                        ),
+                        Err(e) => println!("hand_error lora compare khz={khz} {name} {e:?}"),
+                    }
+                }
+            }
+            println!("hand_lora compare end");
         }
         Ask::How(fixed) => *steady = fixed,
     }

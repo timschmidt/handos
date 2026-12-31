@@ -75,6 +75,11 @@ mod irq {
 const MODE_RX: u8 = 5;
 /// The longest any command keeps the chip busy is the calibration, 3.5 ms.
 const BUSY_LIMIT_MS: u32 = 20;
+/// Device error of data sheet table 13-85: the oscillator did not start.
+const XOSC_START: u16 = 1 << 5;
+/// Listening windows that a check may miss because others have the bus.
+const TRIES: u8 = 3;
+
 /// A crystal oscillator supplied from the chip's DIO3.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tcxo {
@@ -357,36 +362,66 @@ where
     /// Call this every minute or so. It finds a chip that has silently stopped or lost its settings, and restarts it.
     pub async fn check(&mut self) -> Result<Health, Error> {
         self.ready().await?;
-        let before = self.statistics.starts;
-        if let Some((link, _)) = self.channel {
-            let cycling = self.cycling;
-            if cycling {
-                self.wake_to_standby().await?;
-            }
-            let (mut status, mut sync, mut errors) = ([0], [0; 2], [0; 2]);
+        let Some((link, _)) = self.channel else { return Ok(Health::Good) };
+        let turns = self.cycling;
+        // With a TCXO the chip marks its oscillator as failed whenever it wakes from the sleep of the cycle. The data
+        // sheet says so of power-on and cold starts only (13.3.6), others have measured it at warm ones as well. In turns
+        // the mark alone says nothing, then; that the chip is receiving at the same moment does.
+        let known = if turns { XOSC_START } else { 0 };
+        for _ in 0..TRIES {
+            let opened = !turns || self.window().await?;
+            let (mut sync, mut errors) = ([0; 2], [0; 2]);
             let [a, b] = reg::SYNC_WORD.to_be_bytes();
-            self.queries(&mut [
-                (&[op::STATUS], &mut status),
-                (&[op::READ_REGISTER, a, b, 0], &mut sync),
-                (&[op::GET_ERRORS, 0], &mut errors),
-            ])
-            .await?;
-            self.state = (status[0], u16::from_be_bytes(errors));
-            let listening = cycling || mode(status[0]) == MODE_RX;
-            if !listening || sync != link.sync_word.to_be_bytes() || errors != [0; 2] {
-                self.ready = false;
-                self.ready().await?;
-            } else if cycling {
-                self.stop_and_resume().await?;
-            } else {
+            self.queries(&mut [(&[op::READ_REGISTER, a, b, 0], &mut sync), (&[op::GET_ERRORS, 0], &mut errors)])
+                .await?;
+            // Last, as it also tells whether the chip was still awake for the two before.
+            let (status, flags) = self.irq().await?;
+            let errors = u16::from_be_bytes(errors);
+            self.state = (status, errors);
+            // A packet ends the cycle, and waits for `read`.
+            if turns && flags & irq::RX_DONE != 0 {
+                return Ok(Health::Good);
+            }
+            let receives = mode(status) == MODE_RX;
+            if opened && receives && sync == link.sync_word.to_be_bytes() && errors & !known == 0 {
                 // A header without an end would make the channel look busy for ever.
-                let (_, flags) = self.irq().await?;
                 if flags & (irq::HEADER_VALID | irq::RX_DONE) == irq::HEADER_VALID {
                     self.clear_irq(irq::HEADER_VALID).await?;
                 }
+                return Ok(Health::Good);
             }
+            if !turns || !opened || receives {
+                break;
+            }
+            // Others had the bus until the window was over, and our question woke the chip.
+            self.stop_and_resume().await?;
         }
-        Ok(if self.statistics.starts == before { Health::Good } else { Health::Restarted })
+        self.ready = false;
+        self.ready().await?;
+        Ok(Health::Restarted)
+    }
+
+    /// In turns: waits until a listening window begins. BUSY is high while the chip sleeps, and low as soon as it
+    /// receives (data sheet 13.1.1 and 9.6). Nobody selects the chip for that, so the cycle goes on. False if it does
+    /// not take turns.
+    pub(crate) async fn window(&mut self) -> Result<bool, Error> {
+        let Some((listen, sleep)) = self.duty_cycle() else { return Ok(false) };
+        let busy = &mut self.pins.busy;
+        let turn = async {
+            busy.wait_for_high().await?;
+            busy.wait_for_low().await
+        };
+        // After something like a preamble a window lasts for up to 3 * listen + sleep.
+        let result = match select(turn, self.delay.delay_us(4 * (listen + sleep))).await {
+            Either::First(level) => level.map(|()| true).map_err(|_| Error::Bus),
+            Either::Second(()) => Ok(false),
+        };
+        self.outcome(result)
+    }
+
+    /// Whether it receives at this moment.
+    pub(crate) async fn receives(&mut self) -> Result<bool, Error> {
+        Ok(mode(self.irq().await?.0) == MODE_RX)
     }
 
     /// Switch the radio off. The next call that needs it switches it on again.
@@ -448,6 +483,8 @@ where
         let (receive, len) = receive_command(cycle);
         self.cycling = cycle.is_some();
         self.commands(&[
+            // What the last way of listening left behind says nothing about this one.
+            &[op::CLEAR_ERRORS, 0, 0],
             &[op::PACKET_TYPE, 0x01],
             &[op::FREQUENCY, f1, f2, f3, f4],
             &[op::MODULATION, sf, link.bandwidth.code(), cr, link.low_data_rate() as u8],

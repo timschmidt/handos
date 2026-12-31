@@ -74,7 +74,7 @@ fn damaged_packets_are_counted_and_dropped() {
 
 #[test]
 fn standby_listening_sleeps_but_catches_every_long_preamble() {
-    let (chip, mut radio) = listening(US, Listen::DutyCycled { shortest_preamble: 32 });
+    let (chip, mut radio) = listening(US, IN_TURNS);
     let (listen, sleep) = chip.borrow().cycle_us;
     let symbol = US.symbol_us() as u64;
     // Asleep for 40 % of the time. More is not possible with 32 symbols and the time the oscillator needs.
@@ -114,6 +114,67 @@ fn standby_listening_sleeps_but_catches_every_long_preamble() {
     // Too short to sleep: stay on.
     run(&chip, radio.listen(US, Listen::DutyCycled { shortest_preamble: 16 })).unwrap();
     assert_eq!(chip.borrow().mode, Mode::Receive);
+}
+
+const IN_TURNS: Listen = Listen::DutyCycled { shortest_preamble: 32 };
+
+/// On the bench unit each check in turns found the oscillator marked as failed, and started the chip again.
+#[test]
+fn a_check_in_turns_lets_the_cycle_go_on() {
+    let (chip, mut radio) = listening(US, IN_TURNS);
+    for i in 0..200 {
+        // At every point of the cycle.
+        assert_eq!(run_for(&chip, 100_000 + 317 * i, radio.wait()), None);
+        assert_eq!(run(&chip, radio.check()), Ok(Health::Good));
+        assert_eq!(radio.state(), (0x50, 0x20));
+        assert!(radio.is_cycling() && chip.borrow().mode == Mode::Cycle);
+    }
+    assert_eq!((chip.borrow().count(0x94), chip.borrow().resets, chip.borrow().count(0x80)), (1, 1, 2));
+}
+
+#[test]
+fn a_check_in_turns_leaves_a_packet_that_waits() {
+    let (chip, mut radio) = listening(US, IN_TURNS);
+    let mut buf = [0; MAX_PACKET];
+    assert!(chip.borrow_mut().hear(packet(b"kept")));
+    assert_eq!(run(&chip, radio.check()), Ok(Health::Good));
+    assert_eq!(run(&chip, radio.read(&mut buf)).unwrap().unwrap().len, 4);
+    assert_eq!((&buf[..4], chip.borrow().mode), (&b"kept"[..], Mode::Cycle));
+}
+
+/// Display and card may have the bus until the window is over: then the question wakes the chip.
+#[test]
+fn a_check_that_comes_too_late_tries_the_next_window() {
+    let (chip, mut radio) = listening(US, IN_TURNS);
+    let (listen, _) = chip.borrow().cycle_us;
+    for late in [listen + 1000, listen + 20_000] {
+        assert_eq!(run_for(&chip, 200_000, radio.wait()), None);
+        chip.borrow_mut().holds_us = [late].into();
+        assert_eq!(run(&chip, radio.check()), Ok(Health::Good));
+        assert_eq!((chip.borrow().mode, chip.borrow().resets), (Mode::Cycle, 1));
+    }
+}
+
+/// The oscillator's mark is let pass only while the chip takes turns and receives, and nothing else is.
+#[test]
+fn what_is_wrong_in_turns_is_still_found() {
+    let wrong: [fn(&mut Chip); 5] = [
+        |c| c.sleepless = true,
+        |c| c.mode = Mode::Standby,
+        |c| c.registers[0x0740] = 0,
+        // The synthesizer has no clock to lock to.
+        |c| c.wake_errors = 1 << 5 | 1 << 6,
+        |c| c.errors = 1,
+    ];
+    for (i, spoil) in wrong.into_iter().enumerate() {
+        let (chip, mut radio) = listening(US, IN_TURNS);
+        spoil(&mut chip.borrow_mut());
+        assert_eq!(run_for(&chip, 200_000, radio.wait()), None);
+        assert_eq!(run(&chip, radio.check()), Ok(Health::Restarted), "{i}");
+    }
+    let (chip, mut radio) = listening(US, ON);
+    chip.borrow_mut().errors = 1 << 5;
+    assert_eq!(run(&chip, radio.check()), Ok(Health::Restarted), "without breaks it counts");
 }
 
 #[test]

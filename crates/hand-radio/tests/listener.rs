@@ -34,6 +34,11 @@ impl std::ops::DerefMut for Mock {
     }
 }
 
+/// As the firmware measures: in the widest channel.
+fn at(frequency_hz: u32) -> Link {
+    Link { frequency_hz, bandwidth: Bandwidth::Khz500, ..US }
+}
+
 fn new(chip: &Shared) -> Mock {
     Mock { l: Listener::new(radio(chip), clock(chip), US, STEADY), on: false, how: STEADY }
 }
@@ -124,8 +129,8 @@ fn counts_packets_and_time() {
     let r = l.report(now);
     assert_eq!((r.counts.received, r.counts.damaged, r.false_alarms, r.refused), (1, 1, 0, (0, 0)));
     assert!(r.ms.abs_diff(10_000) < 200 && r.in_turns, "{r:?}");
-    // Status: listening, or in standby as it was just woken from its cycle. No errors.
-    assert_eq!(r.chip, (0x20, 0));
+    // Status: listening. The oscillator's mark comes with the turns.
+    assert_eq!(r.chip, (0x50, 0x20));
 }
 
 /// The bus is shared: before each transfer the display or the card may have it for two milliseconds, and the chip may
@@ -257,14 +262,14 @@ fn levels_of_other_frequencies() {
         for hz in [433_920_000, 482_000_000, 880_000_000, 915_000_000] {
             chip.borrow_mut().level = 200;
             let now = ms(&chip);
-            assert_eq!(run(&chip, l.levels(hz, now)), Ok(Levels { least: -100, middle: -100, most: -100 }));
+            assert_eq!(run(&chip, l.levels(at(hz), STEADY, now)), Ok(Levels { least: -100, middle: -100, most: -100 }));
             let steps = ((u64::from(hz) << 25) / 32_000_000) as u32;
             assert_eq!(chip.borrow().last(0x86)[1..], steps.to_be_bytes());
             assert_eq!(chip.borrow().last(0x8B)[2], 6, "500 kHz");
         }
         // The chip cannot go there, and says so without harm to the rest.
         let now = ms(&chip);
-        assert_eq!(run(&chip, l.levels(100_000_000, now)), Err(Error::Frequency));
+        assert_eq!(run(&chip, l.levels(at(100_000_000), STEADY, now)), Err(Error::Frequency));
         round(&chip, &mut l);
         let mode = if was_on { Mode::Cycle } else { Mode::Off };
         assert_eq!(chip.borrow().mode, mode);
@@ -278,11 +283,64 @@ fn levels_of_other_frequencies() {
     }
 }
 
+/// What the bench unit did: it gave up after three minutes, and once more had an error of the turns while it already
+/// listened without breaks.
+#[test]
+fn turns_go_on_and_leave_nothing_behind() {
+    let chip = Chip::new();
+    let mut l = new(&chip);
+    on(&chip, &mut l, IN_TURNS);
+    let report = |l: &mut Mock| {
+        run(&chip, l.check());
+        l.report(ms(&chip))
+    };
+    for _ in 0..10 {
+        assert!(listen(&chip, &mut l, 60_000).is_empty());
+        let r = report(&mut l);
+        assert_eq!((r.state, r.in_turns, r.counts.starts, r.chip), (State::Listening, true, 1, (0x50, 0x20)));
+    }
+    on(&chip, &mut l, STEADY);
+    let r = report(&mut l);
+    assert_eq!((r.state, r.in_turns, r.counts.starts, r.chip), (State::Listening, false, 1, (0x50, 0)));
+    assert!(r.ms >= 600_000);
+}
+
+#[test]
+fn faults_of_one_way_do_not_count_against_the_other() {
+    let chip = Chip::new();
+    let mut l = new(&chip);
+    chip.borrow_mut().sleepless = true;
+    on(&chip, &mut l, IN_TURNS);
+    let fault = |l: &mut Mock, how| {
+        chip.borrow_mut().mode = Mode::Standby;
+        run(&chip, l.check());
+        on(&chip, l, how);
+        l.state() == State::Listening
+    };
+    assert!(fault(&mut l, IN_TURNS) && fault(&mut l, STEADY), "two of the turns");
+    assert!(fault(&mut l, STEADY) && fault(&mut l, STEADY), "two of the other");
+    assert!(!fault(&mut l, STEADY));
+}
+
+/// No levels of a chip that sleeps, or does not take turns.
+#[test]
+fn levels_in_turns_are_from_listening_windows() {
+    let chip = Chip::new();
+    let mut l = new(&chip);
+    chip.borrow_mut().sleepless = true;
+    assert_eq!(run(&chip, l.levels(US, IN_TURNS, 0)), Err(Error::Fault(0)));
+    chip.borrow_mut().sleepless = false;
+    round(&chip, &mut l);
+    chip.borrow_mut().others_us = 9000;
+    assert!(run(&chip, l.levels(US, IN_TURNS, 0)).is_err());
+}
+
 /// The chip gives halves of a decibel; we round towards zero.
 #[test]
 fn least_middle_and_most_of_all_levels() {
     let mut seed = 3u32;
-    for _ in 0..50 {
+    for i in 0..50 {
+        let how = [STEADY, IN_TURNS][i % 2];
         let chip = Chip::new();
         let mut l = new(&chip);
         let raw: Vec<u8> = (0..listener::LEVELS)
@@ -295,7 +353,7 @@ fn least_middle_and_most_of_all_levels() {
         let mut sorted: Vec<i16> = raw.iter().map(|r| -i16::from(*r) / 2).collect();
         sorted.sort();
         let want = Levels { least: sorted[0], middle: sorted[listener::LEVELS / 2], most: sorted[63] };
-        assert_eq!(run(&chip, l.levels(915_000_000, 0)), Ok(want));
+        assert_eq!(run(&chip, l.levels(Link { frequency_hz: 915_000_000, ..US }, how, 0)), Ok(want));
         assert!(chip.borrow().levels.is_empty());
     }
 }
@@ -318,7 +376,7 @@ fn nothing_ever_sends() {
             4 => run(&chip, l.check()),
             5 => _ = run(&chip, l.look(now)),
             6 => {
-                _ = run(&chip, l.levels(150_000_000 + seed % 810_000_000, now));
+                _ = run(&chip, l.levels(at(150_000_000 + seed % 810_000_000), STEADY, now));
                 round(&chip, &mut l);
             }
             7 => chip.borrow_mut().hung = true,

@@ -14,7 +14,7 @@ use embedded_hal_async::spi::SpiDevice;
 
 use crate::driver::{Error, Listen, Look, MAX_PACKET, Radio, Received, Statistics};
 use crate::lock::ListenOnly;
-use crate::lora::{Bandwidth, Link};
+use crate::lora::Link;
 
 /// So many faults in a row, and the chip is left alone until the owner switches it off and on again.
 const FAULTS: u8 = 3;
@@ -103,6 +103,10 @@ where
         if !on {
             (self.state, self.faults) = (State::Off, 0);
         }
+        if self.how != how {
+            // What went wrong with one way of listening does not count against the other.
+            (self.faults, self.alarms) = (0, 0);
+        }
         self.settled &= self.state == was && (self.how == how || was != State::Listening);
         self.how = how;
         let listens = on && !matches!(was, State::GivenUp(_));
@@ -186,22 +190,32 @@ where
         self.radio.look().await
     }
 
-    /// Listens on another frequency for a moment, in the widest channel, also with a radio that is off. The next
-    /// [`switch`](Self::switch) brings back what the owner wants.
-    pub async fn levels(&mut self, frequency_hz: u32, now_ms: u64) -> Result<Levels, Error> {
+    /// Listens somewhere else for a moment, also with a radio that is off. The next [`switch`](Self::switch) brings back
+    /// what the owner wants. In turns the levels come from eight windows, and it is a fault if there are none.
+    pub async fn levels(&mut self, link: Link, how: Listen, now_ms: u64) -> Result<Levels, Error> {
         self.pause(now_ms);
         self.settled = false;
-        let link = Link { frequency_hz, bandwidth: Bandwidth::Khz500, ..self.link };
-        self.radio.listen(link, Listen::Continuous { boosted: true }).await?;
-        // The oscillator starts, and the gain settles.
-        self.delay.delay_ms(PAUSE_MS).await;
+        self.radio.listen(link, how).await?;
+        let turns = self.radio.is_cycling();
+        let windows = if turns { 8 } else { 1 };
         // How often each was read, from 0 down to -127 dBm. To sort them would take more of the firmware.
         let mut often = [0u8; 128];
-        for _ in 0..LEVELS {
-            self.delay.delay_ms(1).await;
-            let level = self.radio.level_now().await?;
-            if let Some(n) = often.get_mut(usize::from(level.unsigned_abs())) {
-                *n += 1;
+        for _ in 0..windows {
+            if turns && !self.radio.window().await? {
+                return Err(Error::Fault(0));
+            }
+            // The oscillator starts, and the gain settles.
+            self.delay.delay_ms(PAUSE_MS).await;
+            for _ in 0..LEVELS / windows {
+                self.delay.delay_ms(1).await;
+                let level = self.radio.level_now().await?;
+                if let Some(n) = often.get_mut(usize::from(level.unsigned_abs())) {
+                    *n += 1;
+                }
+            }
+            // Without this the levels of a chip that slept meanwhile would look like some.
+            if turns && !self.radio.receives().await? {
+                return Err(Error::Fault(0));
             }
         }
         // So many are as loud or louder.

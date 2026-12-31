@@ -51,7 +51,7 @@ pub struct Chip {
     packet: Option<Heard>,
     tcxo: bool,
     calibrated: bool,
-    errors: u16,
+    pub errors: u16,
     /// Commands in order, without the ones that only ask.
     pub log: Vec<Vec<u8>>,
     /// What went out, with the power it was sent at.
@@ -61,6 +61,10 @@ pub struct Chip {
     pub cycle_us: (u64, u64),
     cycle_start: u64,
 
+    /// What it marks as failed whenever it wakes from the sleep of the cycle.
+    pub wake_errors: u16,
+    /// It takes the command for the cycle, and does not sleep.
+    pub sleepless: bool,
     // What the test arranges.
     pub channel_active: VecDeque<bool>,
     pub level: u8,
@@ -76,6 +80,8 @@ pub struct Chip {
     pub bus_errors: u32,
     /// Display and card have the bus for up to so long before we get it.
     pub others_us: u64,
+    /// Before that: exactly so long, once each.
+    pub holds_us: VecDeque<u64>,
     /// DIO1 is high whatever the chip does.
     pub stuck: bool,
     /// Commands of all kinds that were seen, also those that only ask.
@@ -108,6 +114,9 @@ impl Chip {
             power: 0,
             cycle_us: (0, 0),
             cycle_start: 0,
+            // As the bench unit does, with an oscillator that the chip feeds.
+            wake_errors: 1 << 5,
+            sleepless: false,
             channel_active: VecDeque::new(),
             level: 230,
             levels: VecDeque::new(),
@@ -118,6 +127,7 @@ impl Chip {
             dead: false,
             bus_errors: 0,
             others_us: 0,
+            holds_us: VecDeque::new(),
             stuck: false,
             seen: vec![],
             broken_calibration: false,
@@ -151,6 +161,10 @@ impl Chip {
     }
 
     fn settle(&mut self) {
+        let (listen, sleep) = self.cycle_us;
+        if self.mode == Mode::Cycle && !self.sleepless && self.now_us - self.cycle_start >= listen + sleep {
+            self.errors |= self.wake_errors;
+        }
         if let Some(at) = self.done_at
             && at <= self.now_us
         {
@@ -171,7 +185,7 @@ impl Chip {
 
     pub fn sleeping(&self) -> bool {
         let (listen, sleep) = self.cycle_us;
-        self.mode == Mode::Cycle && (self.now_us - self.cycle_start) % (listen + sleep) >= listen
+        self.mode == Mode::Cycle && !self.sleepless && (self.now_us - self.cycle_start) % (listen + sleep) >= listen
     }
 
     fn busy(&self) -> bool {
@@ -225,6 +239,7 @@ impl Chip {
             // The chip select wakes it. The command itself is lost.
             self.mode = Mode::Standby;
             self.busy_until = self.now_us + 340;
+            self.errors |= self.wake_errors;
             return vec![0xFF; answer_len];
         }
         if self.hung && sent == [0xC0, 0] {
@@ -355,7 +370,9 @@ impl SpiDevice for Bus {
             chip.bus_errors -= 1;
             return Err(Broken);
         }
-        if chip.others_us > 0 {
+        if let Some(us) = chip.holds_us.pop_front() {
+            chip.now_us += us;
+        } else if chip.others_us > 0 {
             // Any length up to that, the same with every run.
             chip.now_us += chip.now_us.wrapping_mul(0x9E37_79B9).wrapping_add(12_345) % chip.others_us;
         }
@@ -458,7 +475,8 @@ impl Wait for Busy {
         Ok(())
     }
     async fn wait_for_high(&mut self) -> Result<(), Infallible> {
-        unimplemented!()
+        until(&self.0, |c| c.busy()).await;
+        Ok(())
     }
     async fn wait_for_rising_edge(&mut self) -> Result<(), Infallible> {
         unimplemented!()
