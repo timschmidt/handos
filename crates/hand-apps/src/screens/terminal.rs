@@ -126,11 +126,18 @@ impl Terminal {
                 ui.take();
                 cx.sys.unmark_console();
             }
-            Some(Gesture::Drag { dy, held: false, .. }) => {
-                ui.take();
-                self.scroll(cx, dy);
+            Some(Gesture::Drag { held: false, .. }) => {
+                if let Some((_, dy)) = ui.pulled(area, None) {
+                    self.scroll(cx, dy);
+                }
             }
-            Some(Gesture::Drop { .. }) => self.rest = 0,
+            Some(Gesture::Drop { .. }) => {
+                self.rest = 0;
+                if let Some((_, dy)) = ui.pulled(area, Some(area.h - DRAG)) {
+                    self.scroll(cx, dy);
+                    self.rest = 0;
+                }
+            }
             _ => {}
         }
         Nav::Stay

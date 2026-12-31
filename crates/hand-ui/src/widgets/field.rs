@@ -403,12 +403,20 @@ impl Ui<'_> {
             start + column(line, font, p.x - x)
         };
         let gesture = self.gesture(Ui::reach(r));
+        // Nothing but a selection follows the finger: then this is a page.
+        let turn = if self.is_calm() && !st.held { self.pulled(Ui::reach(r), Some(lines - 1)) } else { None };
+        for _ in 0..turn.map_or(0, |p| p.1.abs()) {
+            let next =
+                if turn.is_some_and(|p| p.1 > 0) { look.before(text, w, st.top) } else { look.after(text, w, st.top) };
+            st.top = next.unwrap_or(st.top);
+        }
         if matches!(gesture, Some(Gesture::Tap(_) | Gesture::Hold(_))) {
             self.focus_here();
             focused = true;
         }
         match gesture {
             Some(g) if self.edit_touch(st, text, g, under) => {}
+            Some(Gesture::Drag { .. }) if self.is_calm() => {}
             // The page moves by lines: one for each line the finger passes.
             Some(Gesture::Drag { from, at, dy, .. }) => {
                 let passed = |y: i32| (y - from.y).div_euclid(look.lead);

@@ -10,7 +10,7 @@ use hand_reference::{Entry, Id as Page, Kind, LineKind, Measure, Reference as Bo
 use hand_ui::font::{Font, HEAD, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
-    Button, CONTENT, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Mode, Point, Rect, Row, Str, TEXT_ROOM, Ui,
+    Button, CONTENT, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Mode, Rect, Row, Str, TEXT_ROOM, Ui,
     draw_row, draw_scrollbar, icons, text,
 };
 
@@ -421,13 +421,11 @@ impl Screen for RefPage {
             _ => {}
         }
         let mut to = None;
-        match ui.gesture(CONTENT) {
-            Some(Gesture::Drag { dy, .. }) => self.scroll(-dy),
-            Some(Gesture::Tap(Point { x, y })) => {
-                let near = |r: &Rect| r.inset(-6).contains(Point::new(x, y));
-                to = self.links.iter().flatten().find(|l| near(&l.0)).map(|l| l.1);
-            }
-            _ => {}
+        if let Some((_, dy)) = ui.pulled(CONTENT, Some(CONTENT.h - 30)) {
+            self.scroll(-dy);
+        }
+        if let Some(Gesture::Tap(p)) = ui.gesture(CONTENT) {
+            to = self.links.iter().flatten().find(|l| l.0.inset(-6).contains(p)).map(|l| l.1);
         }
         if self.all > CONTENT.h {
             draw_scrollbar(&mut ui.c, CONTENT, self.top, CONTENT.h, self.all);

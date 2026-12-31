@@ -87,15 +87,16 @@ impl Window {
     /// Fingers and keys. True if the owner moved the map.
     pub(super) fn input(&mut self, ui: &mut Ui<'_>, area: Rect) -> bool {
         let mut moved = true;
+        if let Some((dx, dy)) = ui.pulled(area, None) {
+            self.shift(dx, dy);
+            return true;
+        }
         match ui.gesture(area) {
-            Some(Gesture::Drag { dx, dy, .. }) => {
-                ui.take();
-                self.shift(dx, dy);
-                return true;
-            }
             Some(Gesture::Pinch { dx, dy, scale, .. }) => {
                 ui.take();
-                self.shift(dx, dy);
+                if !ui.is_calm() {
+                    self.shift(dx, dy);
+                }
                 // The fingers go twice as far apart for one level more.
                 let from = i32::from(*self.pinch.get_or_insert(self.zoom));
                 let steps = [(724, 2), (362, 1), (182, 0), (91, -1)];

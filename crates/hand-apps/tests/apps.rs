@@ -3,7 +3,7 @@
 use hand_apps::scenes::Stage;
 use hand_apps::services::*;
 use hand_apps::{Id, Notice};
-use hand_ui::{Key, Point, Switch};
+use hand_ui::{Key, Movement, Point, Switch};
 
 const TODAY: Day = 20_811;
 
@@ -994,6 +994,150 @@ fn less_movement_moves_lists_by_pages() {
     let after = *s.frame();
     s.settle();
     assert!(*s.frame() == after, "nothing slides");
+}
+
+/// The interface as the firmware runs it, at a finger's pace: a report every
+/// 12 ms and a panel that takes a picture every 33 ms. How many pictures a
+/// finger's way costs, down to rest; the last one shows how things are.
+fn pictures(s: &mut Stage, way: &[Point]) -> usize {
+    s.settle();
+    s.now += 1000;
+    let (mut count, mut last, mut shown) = (0, 0, *s.frame());
+    s.shell.take_dirty();
+    let mut reports = way.iter().map(|p| vec![*p]).chain([vec![]]);
+    let end = s.now + 3000;
+    let mut next = s.now;
+    while s.now < end {
+        if s.now >= next
+            && let Some(r) = reports.next()
+        {
+            s.shell.touch(&mut s.sys, &r, s.now);
+            next = s.now + 12;
+        }
+        if s.shell.due().is_some_and(|d| d <= s.now) {
+            s.shell.tick(&mut s.sys, s.now);
+        }
+        // The panel may be busy; what is asked for waits.
+        if s.now >= last + 33 && s.now >= s.shell.next_picture(false, last) && s.shell.take_dirty() {
+            // The panel does nothing for a picture like the one before.
+            count += usize::from(*s.frame() != shown);
+            shown = *s.frame();
+            last = s.now;
+        }
+        s.now += 1;
+    }
+    assert!(!s.shell.take_dirty());
+    assert!(shown == *s.frame(), "the last picture is an old one");
+    count
+}
+
+/// One setting with two rows.
+#[test]
+fn movement_and_less_movement_are_one_setting() {
+    const DISPLAY: u32 = 1;
+    const ACCESS: u32 = 9;
+    let mut s = Stage::new();
+    let choose = |s: &mut Stage, down: usize| {
+        s.open(Id::SettingsPage, DISPLAY);
+        s.keys(&[Key::Down, Key::Down, Key::Down, Key::Enter]);
+        s.keys(&[Key::Up, Key::Up]);
+        s.keys(&vec![Key::Down; down]);
+        s.keys(&[Key::Enter]);
+        movement(&s.sys)
+    };
+    let turn = |s: &mut Stage| {
+        s.open(Id::SettingsPage, ACCESS);
+        s.keys(&[Key::Down, Key::Enter]);
+        movement(&s.sys)
+    };
+    assert_eq!(movement(&s.sys), Movement::Full);
+    assert_eq!(choose(&mut s, 1), Movement::Half);
+    assert_eq!(choose(&mut s, 2), Movement::Pages);
+    // The switch shows it, and leads back to the pace from before.
+    assert_eq!(turn(&mut s), Movement::Half);
+    assert_eq!(turn(&mut s), Movement::Pages);
+    assert_eq!(choose(&mut s, 0), Movement::Full);
+    assert_eq!(turn(&mut s), Movement::Pages);
+    assert_eq!(turn(&mut s), Movement::Full);
+}
+
+#[test]
+fn less_movement_takes_fewer_pictures() {
+    let mut all = Vec::new();
+    for (less, pace) in [(0, 0), (0, 1), (1, 0)] {
+        let mut s = Stage::new();
+        s.sys.set_pref(Pref::LessMovement, less);
+        s.sys.set_pref(Pref::Movement, pace);
+        // Half a second up the list, a slow way that ends without a swing, and
+        // one that comes back to where it began.
+        s.open(Id::Licences, 0);
+        let up: Vec<_> = (0..42).map(|i| Point::new(100, 250 - 4 * i)).collect();
+        let swipe = pictures(&mut s, &up);
+        let slow: Vec<_> = (0..42).map(|i| Point::new(100, 200 - (2 * i).min(50))).collect();
+        let slow = pictures(&mut s, &slow);
+        let turned = s.shell.screen();
+        let before = *s.frame();
+        let back: Vec<_> = (0..40).map(|i: i32| Point::new(100, 150 + 3 * (20 - (i - 20).abs()))).collect();
+        pictures(&mut s, &back);
+        assert!(less == 0 || before == *s.frame(), "a finger that came back turned a page");
+        assert_eq!(turned, Id::Licences);
+        // A menu.
+        s.open(Id::Notes, 0);
+        let menu = pictures(&mut s, &[Point::new(20, 10)]);
+        all.push([swipe, slow, menu]);
+    }
+    println!("pictures for a swipe, a slow pull, a menu: {all:?}");
+    let [full, half, pages] = all[..] else { panic!() };
+    assert!(half[0] * 5 <= full[0] * 3 && pages[0] <= 4, "{all:?}");
+    assert!(half[1] < full[1] && pages[1] <= 4);
+    assert!(pages[2] < full[2] && half[2] < full[2]);
+}
+
+/// Whatever is longer than the screen turns by a page, once the finger lifts.
+#[test]
+fn less_movement_turns_pages_everywhere() {
+    for (id, arg) in [(Id::Licences, 0), (Id::Conversation, 0), (Id::Licence, 1), (Id::RefPage, 0), (Id::Maps, 0)] {
+        let mut s = Stage::new();
+        s.sys.set_pref(Pref::LessMovement, 1);
+        if id == Id::RefPage {
+            // A page of the reference is laid out where programs are.
+            let memory = Box::leak(Box::new(hand_apps::bench::Memory::new()));
+            s.sys.rune.desk = hand_apps::fake::rune::Desk::new(memory).map(|d| Box::leak(Box::new(d)));
+        }
+        let is_long = |s: &mut Stage, arg| {
+            s.open(id, arg);
+            let top = *s.frame();
+            s.keys(&[Key::PageDown]);
+            *s.frame() != top
+        };
+        // Most pages of the reference are short.
+        let arg = if id == Id::RefPage { (0..300).find(|a| is_long(&mut s, *a)).unwrap() } else { arg };
+        s.open(id, arg);
+        for _ in 0..if id == Id::Conversation { 9 } else { 0 } {
+            s.type_text("one more");
+            s.switch(Switch::Shift);
+            s.switch(Switch::Enter);
+        }
+        s.settle();
+        // The newest message is at the bottom, so there the way is down.
+        let sign = if id == Id::Conversation { -1 } else { 1 };
+        let y = |i: i32| 150 + sign * (40 - 5 * i);
+        s.shell.touch(&mut s.sys, &[Point::new(120, y(0))], s.now);
+        s.now += 12;
+        s.shell.touch(&mut s.sys, &[Point::new(120, y(3))], s.now);
+        s.now += 100;
+        let first = *s.frame();
+        for i in 4..=16 {
+            s.now += 20;
+            s.shell.touch(&mut s.sys, &[Point::new(120, y(i))], s.now);
+            assert!(*s.frame() == first, "{id:?} follows the finger");
+        }
+        s.shell.touch(&mut s.sys, &[], s.now);
+        let after = *s.frame();
+        assert!(after != first, "{id:?} does not move");
+        s.settle();
+        assert!(*s.frame() == after, "{id:?} slides");
+    }
 }
 
 #[test]

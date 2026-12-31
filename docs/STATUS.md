@@ -5,6 +5,9 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 ## 2026-12-31
 
 - **The report of a crash goes to the card:** **Save to card** on its page writes the lines into `HandOS/crash-01.txt` and so on, never over an older one, and says so once they are there. They hold the version, one of three fixed sentences, and the place in the program; the text of a panic, which could quote something of the owner's, is left out. Tested on both file systems and with the card cut off at every write. Not tried on the unit.
+- **Movement** is in the settings (Display): 30 fps as before, 15 fps, or Off. It is one setting with **Less movement** (Access), which is its last choice as a switch; switched off again, it leads back to the pace from before. At 15 fps all follows the finger with half the pictures, and nothing slides. With Off, lists, texts, conversations, code, the terminal and pages of Rune apps turn by a page when the finger lifts, a map moves the whole way then, and the caret does not blink.
+  - In the simulator, with a panel that takes a picture every 33 ms: a swipe through a list takes 17 pictures at 30 fps, 14 at 15 fps and 4 with Off; a slow pull 9, 7 and 3; a menu 9, 7 and 3. The last picture always shows where the finger let go.
+  - A test runs the firmware's rule for the next picture. Not tried on the unit, and the current was not measured.
 - **Vibrate** can be switched off (Sound & haptics). The motor then rests for alarms and for Rune apps; keys and touches never moved it. As no model has a speaker, an alarm is then heard in headphones at best, and the board cannot tell whether they are plugged in. So the switch says that, and so does each way to set an alarm: the clock, a timer, an event, a task and a Rune app. An alarm that rings already stops shaking at once. Tested in the simulator; on the unit the motor was not tried.
 
 ## 2026-12-30

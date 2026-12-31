@@ -261,9 +261,10 @@ impl Ui<'_> {
     /// A list of `count` rows, each `row_h` high, in `area`. `draw` draws one
     /// row, given whether it is selected; only visible rows are drawn.
     ///
-    /// Arrows move by a row, page keys by a page, a finger by pixels. When
-    /// it is let go the list settles on a whole row. With the focus, letters
-    /// are left for the caller to look up ([`Ui::typed`]).
+    /// Arrows move by a row, page keys by a page, a finger by pixels, or by a
+    /// page where little is to [move](crate::Movement). When it is let go the
+    /// list settles on a whole row. With the focus, letters are left for the
+    /// caller to look up ([`Ui::typed`]).
     pub fn list(
         &mut self,
         area: Rect,
@@ -322,22 +323,24 @@ impl Ui<'_> {
                 self.take();
             }
             // Sideways movement is for whoever holds the list.
-            Some(Gesture::Drag { from, at, dy, .. }) if st.moving || (at.y - from.y).abs() >= (at.x - from.x).abs() => {
-                if !self.calm() {
+            Some(Gesture::Drag { from, at, .. }) if st.moving || (at.y - from.y).abs() >= (at.x - from.x).abs() => {
+                if let Some((_, dy)) = self.pulled(area, None) {
                     st.top = (st.top - dy).clamp(0, most);
                 }
                 (st.moving, st.loose, st.slide) = (true, true, None);
-                self.take();
             }
             Some(Gesture::Drop { swipe, .. }) if st.moving => {
+                // One row stays, to go on reading from.
+                let turn = (page - 1).max(1);
                 let more = match swipe {
-                    Some(Dir::Up) => page - 1,
-                    Some(Dir::Down) => 1 - page,
+                    _ if self.is_calm() => -self.pulled(area, Some(turn)).map_or(0, |p| p.1),
+                    Some(Dir::Up) => turn,
+                    Some(Dir::Down) => -turn,
                     _ => 0,
                 };
                 let from = st.top;
                 st.top = ((from + row_h / 2) / row_h + more).saturating_mul(row_h).clamp(0, most);
-                (st.moving, st.slide) = (false, (!self.calm()).then_some((from, self.now)));
+                (st.moving, st.slide) = (false, self.slides().then_some((from, self.now)));
                 self.take();
             }
             _ => {}

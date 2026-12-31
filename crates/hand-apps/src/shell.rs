@@ -21,16 +21,17 @@ use crate::screens::pin::what;
 use crate::screens::zone::FIRST_TIME;
 use crate::screens::{AppScreen, Id, launcher};
 use crate::services::{
-    CardFault, Feature, Flag, Lock, LockStyle, Pairing, Part, Pref, Radio, SyncNews, System, is_missed, unread,
+    CardFault, Feature, Flag, Lock, LockStyle, Pairing, Part, Pref, Radio, SyncNews, System, is_missed, movement,
+    unread,
 };
 use crate::strings::{EN, Strings, figures};
 use crate::usage::{Front, Usage};
 use crate::zones;
 use hand_ui::tokens::{motion, screen};
 use hand_ui::{
-    BANNER_H, Banner, Button, Canvas, Dialog, Done, Gesture, Input, Key, Keyboard, Menu, MenuEvent, Point, Press,
-    Refused, Request, SCREEN, Sideways, Status, Str, Surface, Switch, Symbol, Symbols, TextNews, TextTools, Told,
-    Touch, Ui, UiState, icons, text,
+    BANNER_H, Banner, Button, Canvas, Dialog, Done, Gesture, Input, Key, Keyboard, Menu, MenuEvent, Movement, Point,
+    Press, Refused, Request, SCREEN, Sideways, Status, Str, Surface, Switch, Symbol, Symbols, TextNews, TextTools,
+    Told, Touch, Ui, UiState, icons, text,
 };
 
 /// The commands of a text, in the order of `Strings::text_menu`. They work
@@ -47,10 +48,12 @@ const SECRET_MS: u64 = MINUTE;
 
 /// How long a banner stays, ms.
 const BANNER_MS: u64 = 5000;
+/// 15 pictures a second, in place of 30.
+const SLOW_PICTURE: u64 = 2 * motion::FRAME;
 
 /// Pixels that a sheet of height `h`, opened at `since`, still has to go.
 pub(crate) fn slide(ui: &mut Ui<'_>, since: u64, h: i32) -> i32 {
-    let lag = lag(ui.now, since, h);
+    let lag = if ui.slides() { lag(ui.now, since, h) } else { 0 };
     if lag > 0 {
         ui.wake_at(ui.now + motion::FRAME);
     }
@@ -188,8 +191,8 @@ pub struct Shell {
     used: u64,
     lock_ms: Option<u64>,
     vault_ms: Option<u64>,
-    /// Less movement: nothing slides.
-    calm: bool,
+    /// How much moves, as its owner has chosen.
+    movement: Movement,
     /// The question about USB waits until nothing lies over the screen.
     ask_usb: bool,
     /// So does the page about a crash until the device is unlocked: its Home
@@ -254,7 +257,7 @@ impl Shell {
             used: now,
             lock_ms: None,
             vault_ms: None,
-            calm: false,
+            movement: Movement::Full,
             dirty: true,
         };
         s.enter(sys, id, arg, None, now);
@@ -289,6 +292,17 @@ impl Shell {
         core::mem::take(&mut self.dirty)
     }
 
+    /// The next picture may come at this time, if the one before came at `last`.
+    /// The first after a rest comes at once. Whoever draws waits so long, and
+    /// draws what is true then: the last place of a finger is never lost.
+    /// `saves`: the battery is to last.
+    #[must_use]
+    pub fn next_picture(&self, saves: bool, last: u64) -> u64 {
+        // A game looks after its own pace, and could not be played else.
+        let slow = saves || self.movement != Movement::Full && !self.moves();
+        last + if slow { SLOW_PICTURE } else { 0 }
+    }
+
     /// When [`Shell::tick`] has to be called, if nothing happens before.
     #[must_use]
     pub fn due(&self) -> Option<u64> {
@@ -316,11 +330,7 @@ impl Shell {
         let hold = [300, 500, 800, 1200].get(at(Pref::HoldTime)).copied().unwrap_or(500);
         (self.keyboard.hold_ms, self.touch.hold_ms) = (hold, hold);
         self.keyboard.repeat_ms = [300, 400, 700].get(at(Pref::RepeatTime)).copied();
-        self.calm = sys.pref(Pref::LessMovement) != 0;
-        self.top.ui.calm = self.calm;
-        if let Some(l) = &mut self.sheet {
-            l.ui.calm = self.calm;
-        }
+        self.movement = movement(sys);
         const TIMES: [u64; 3] = [MINUTE, 5 * MINUTE, 15 * MINUTE];
         let locks = !self.is_locked(sys) && sys.call().is_none();
         // Whoever waits for a computer does not touch the device meanwhile.
@@ -1003,7 +1013,7 @@ impl Shell {
         self.over = Some(Over {
             modal,
             ui: UiState::new(by_touch),
-            opened: if self.calm { 0 } else { now },
+            opened: now,
             late: by_touch.then(|| Late::after(now + BOUNCE)),
         });
     }
@@ -1154,8 +1164,7 @@ impl Shell {
         self.ask_usb &= id != Id::Usb;
         let mut screen = AppScreen::create(id);
         if screen.get_mut().is_sheet() {
-            let mut layer =
-                Layer { screen, ui: UiState::new(by_touch), id, arg, opened: if self.calm { 0 } else { now } };
+            let mut layer = Layer { screen, ui: UiState::new(by_touch), id, arg, opened: now };
             let mut cx = cx!(self, sys, now, now, false);
             layer.screen.get_mut().open(&mut cx, arg);
             self.sheet = Some(layer);
@@ -1340,6 +1349,7 @@ impl Shell {
             percent: b.percent,
             charging: b.charging,
             came_from: self.came_from(),
+            movement: movement(sys),
             ..Status::default()
         };
         let all = [
@@ -1425,7 +1435,7 @@ impl Shell {
             on_side(surface, turned, |s| hand_ui::draw_toast(&mut Canvas::new(s), &t.text, t.said));
         }
         if let Some(News { banner: b, opened, .. }) = self.banner.as_ref().filter(|_| !self.is_locked(sys)) {
-            let lag = lag(now, *opened, BANNER_H);
+            let lag = if status.movement == Movement::Full { lag(now, *opened, BANNER_H) } else { 0 };
             if lag > 0 {
                 self.wake = min(self.wake, Some(now + motion::FRAME));
             }

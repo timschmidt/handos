@@ -29,6 +29,22 @@ pub const CONTENT: Rect = Rect::new(0, layout::TITLE_BAR, screen::WIDTH, layout:
 /// First row of the command bar.
 pub const BAR_TOP: i32 = screen::HEIGHT - layout::COMMAND_BAR;
 
+/// A finger that has gone this far turns a page.
+const TURN: i32 = layout::ROW / 2;
+
+/// How much moves on the screen. On this panel each picture is seen as a
+/// flicker of its own, and costs current.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Movement {
+    /// All that a finger pulls follows it; sheets slide.
+    #[default]
+    Full,
+    /// The same with half the pictures, and nothing slides.
+    Half,
+    /// Whole pages, when the finger lifts.
+    Pages,
+}
+
 /// Something the owner did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Input {
@@ -84,8 +100,8 @@ pub struct UiState {
     finger: Option<Finger>,
     /// Something lies over this screen: nothing on it blinks.
     pub covered: bool,
-    /// Lists move by pages when the finger lifts, not under it.
-    pub calm: bool,
+    /// How far a finger has pulled what does not follow it.
+    pull: (i32, i32),
     /// Last time the caret moved: it blinks from then on, for a while.
     pub(crate) caret_since: u64,
     /// Backspace took something out of a field at this time.
@@ -118,7 +134,10 @@ impl UiState {
 
     fn note(&mut self, g: Gesture, now: u64) {
         match g {
-            Gesture::Down(at) => self.finger = Some(Finger { at, since: now, up: false }),
+            Gesture::Down(at) => {
+                self.finger = Some(Finger { at, since: now, up: false });
+                self.pull = (0, 0);
+            }
             Gesture::Tap(_) => {
                 if let Some(f) = &mut self.finger {
                     f.up = true;
@@ -512,8 +531,43 @@ impl<'a> Ui<'a> {
         self.count
     }
 
-    pub(crate) fn calm(&self) -> bool {
-        self.st.calm
+    /// Nothing follows the finger; see [`Movement::Pages`].
+    #[must_use]
+    pub fn is_calm(&self) -> bool {
+        self.status.movement == Movement::Pages
+    }
+
+    /// Sheets and lists slide to their place.
+    #[must_use]
+    pub fn slides(&self) -> bool {
+        self.status.movement == Movement::Full
+    }
+
+    /// How far to move what lies in `area`, right and down, as a finger drags
+    /// it. Where nothing follows the finger that is told once, when it lifts:
+    /// the whole way, or `page` pixels up or down for what is read by pages.
+    pub fn pulled(&mut self, area: Rect, page: Option<i32>) -> Option<(i32, i32)> {
+        match self.gesture(area) {
+            Some(Gesture::Drag { dx, dy, .. }) => {
+                self.take();
+                if !self.is_calm() {
+                    return Some((dx, dy));
+                }
+                self.st.pull.0 += dx;
+                self.st.pull.1 += dy;
+                None
+            }
+            // Whoever ends something at this event still gets it.
+            Some(Gesture::Drop { .. }) if self.is_calm() => {
+                let (x, y) = core::mem::take(&mut self.st.pull);
+                match page {
+                    // A finger that came back, or went to the side, turns none.
+                    Some(h) => (y.abs() >= TURN && y.abs() >= x.abs()).then_some((0, h * y.signum())),
+                    None => ((x, y) != (0, 0)).then_some((x, y)),
+                }
+            }
+            _ => None,
+        }
     }
 
     /// False while the owner uses touch: draw no focus then, except in text.
@@ -557,7 +611,7 @@ impl<'a> Ui<'a> {
     /// that the panel can sleep.
     pub(crate) fn caret_shown(&mut self) -> bool {
         let t = self.now.saturating_sub(self.st.caret_since);
-        if self.st.covered || t >= motion::CARET_BLINK_FOR {
+        if self.st.covered || self.is_calm() || t >= motion::CARET_BLINK_FOR {
             return true;
         }
         let n = t / motion::CARET_BLINK;

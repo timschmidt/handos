@@ -7,6 +7,7 @@ use super::pin::what;
 use crate::screen::{Cx, Message, Nav, Question, Reply, Resume, Screen};
 use crate::services::{
     Action, DateTime, Day, ERASE_AFTER, Feature, Flag, Info, Level, Moment, Part, Pref, Request, Space, is_missed,
+    movement,
 };
 use crate::strings::{Item, Strings, size};
 use crate::zones;
@@ -14,7 +15,8 @@ use hand_pim::zone::Zone;
 use hand_ui::font::{HEAD, SMALL, UI, UI_BOLD};
 use hand_ui::tokens::layout::{ROW, ROW_COMPACT};
 use hand_ui::{
-    Button, CONTENT, Image, Ink, ListEvent, ListState, Rect, Row, SCREEN, Str, Ui, draw_progress, draw_row, icons, text,
+    Button, CONTENT, Image, Ink, ListEvent, ListState, Movement, Rect, Row, SCREEN, Str, Ui, draw_progress, draw_row,
+    icons, text,
 };
 
 /// The icons, in the order of `Strings::pages`.
@@ -285,7 +287,7 @@ impl SettingsPage {
                     }
                 }
                 What::Choice(p) => {
-                    let on = cx.sys.pref(p) as usize;
+                    let on = if p == Pref::Movement { movement(cx.sys) as usize } else { cx.sys.pref(p) as usize };
                     let info = cx.sys.info(Info::ClockSet);
                     let base = match p {
                         Pref::TimeFrom => base.second(&info),
@@ -483,6 +485,14 @@ impl Screen for SettingsPage {
         let s = cx.s;
         match m {
             Message::Chosen(v) => match rows(s, self.page).1.get(self.row) {
+                // "Off" is the other switch. The pace stays for later.
+                Some(What::Choice(Pref::Movement)) => {
+                    let off = Movement::Pages as i32;
+                    cx.sys.set_pref(Pref::LessMovement, i32::from(i32::from(v) == off));
+                    if i32::from(v) != off {
+                        cx.sys.set_pref(Pref::Movement, v.into());
+                    }
+                }
                 // Transmitting under the wrong rules can be an offence.
                 Some(What::Choice(Pref::Region)) => cx.ask(Question {
                     id: REGION + u32::from(v),

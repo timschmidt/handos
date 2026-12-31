@@ -43,6 +43,7 @@ These are the pages that people look for:
 | see what fills the card, or open the trash | **Storage** |
 | change the sound of messages and alarms | **Sound & haptics** |
 | switch the motor off | **Sound & haptics**, **Vibrate**. An alarm is then heard in headphones at best, and says so when you set it |
+| calm the picture while you scroll, or save some battery | **Display**, **Movement**: **15 fps** draws half as often, **Off** turns whole pages |
 | see the version | **About** |
 
 ![Settings](../../design/screens/09-settings.png)

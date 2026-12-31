@@ -7,7 +7,7 @@ use crate::image::{Image, icons};
 use crate::string::Str;
 use crate::tokens::{layout, screen, touch};
 use crate::touch::Dir;
-use crate::ui::{BAR_TOP, Request, Ui};
+use crate::ui::{BAR_TOP, Movement, Request, Ui};
 use crate::{Canvas, Gesture, Ink};
 
 /// What the status area shows.
@@ -24,6 +24,8 @@ pub struct Status {
     /// The page was opened from another one: its title has the arrow back,
     /// whichever page it is.
     pub came_from: bool,
+    /// How much moves, also in what lies over the screen.
+    pub movement: Movement,
 }
 
 /// The battery, 18 × 10 pixels.

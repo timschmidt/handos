@@ -16,7 +16,6 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 | **Eject** and **Format…** | Do both with a computer. Do not take the card out while it is written to. |
 | **Updates** | No updates by themselves. |
 | **Send by mesh…** | Nothing can be sent from Files or Notes. |
-| **Movement** | The speed of moving pictures is fixed. |
 | **Large text** | There is one size of text. |
 
 ## There, but hardly tried

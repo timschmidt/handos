@@ -297,9 +297,8 @@ pub async fn run() {
         dog::interface(true);
         let mut laps = Laps::new();
         if shell.take_dirty() {
-            if sys.flag(Flag::Saver) {
-                Timer::at(last + SLOW_PICTURE).await;
-            }
+            let at = shell.next_picture(sys.flag(Flag::Saver), last.as_millis());
+            Timer::at(Instant::from_millis(at)).await;
             let start = Instant::now();
             DRAWING.store(true, Ordering::Relaxed);
             apart(|| draw(shell, sys, narrator, &mut Panel(canvas.words_mut()), start.as_millis()));
@@ -558,9 +557,6 @@ fn light_up(shell: &Shell, sys: &System, pressed: bool) {
     let wish = Wish { screen, keys, stay_ms: stay.copied().unwrap_or(LIGHT_MS[1]) };
     light::follow(wish, pressed, shell.is_locked(sys));
 }
-
-/// From picture to picture while the battery is saved: 15 a second at most.
-const SLOW_PICTURE: Duration = Duration::from_millis(66);
 
 /// The card's work comes at least so often while a track grows, which wants to
 /// be written every ten seconds.

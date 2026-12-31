@@ -8,8 +8,7 @@ use crate::services::{Chat, Delivery, Line, Moment, Net, Pref, SentTime};
 use crate::strings::Strings;
 use hand_ui::font::{SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::{
-    BAR_TOP, Button, CONTENT, Canvas, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Press, Rect, Str, Ui, icons,
-    text,
+    BAR_TOP, Button, CONTENT, Canvas, Edit, Ink, Key, ListEvent, ListState, Menu, Press, Rect, Str, Ui, icons, text,
 };
 
 const NETS: [Net; 3] = [Net::MeshCore, Net::Reticulum, Net::Sms];
@@ -230,8 +229,7 @@ impl Conversation {
     fn lines(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>, end: i32) {
         let area = Rect::new(0, CONTENT.y, CONTENT.w, end - CONTENT.y);
         let room = end - 1 - CONTENT.y - 8;
-        if let Some(Gesture::Drag { dy, .. }) = ui.gesture(area) {
-            ui.take();
+        if let Some((_, dy)) = ui.pulled(area, Some((area.h - 40).max(40))) {
             self.up += dy;
         }
         for (k, by) in [(Key::Up, 40), (Key::Down, -40), (Key::PageUp, 180), (Key::PageDown, -180)] {

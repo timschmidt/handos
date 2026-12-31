@@ -28,7 +28,7 @@ pub use tools::*;
 pub use vault::*;
 
 use core::fmt;
-use hand_ui::{Canvas, Key, Str, TextBuf};
+use hand_ui::{Canvas, Key, Movement, Str, TextBuf};
 
 /// Days since 1 January 1970, a Thursday.
 pub type Day = i32;
@@ -494,6 +494,17 @@ pub trait Console {
 #[must_use]
 pub fn is_missed<S: Settings + ?Sized>(sys: &S) -> bool {
     sys.pref(Pref::Vibrate) == 0
+}
+
+/// How much moves. It is one setting with two rows: [`Pref::Movement`] has the
+/// pace, and [`Pref::LessMovement`] is its last choice as a switch.
+#[must_use]
+pub fn movement<S: Settings + ?Sized>(sys: &S) -> Movement {
+    match (sys.pref(Pref::LessMovement), sys.pref(Pref::Movement)) {
+        (0, 1) => Movement::Half,
+        (0, _) => Movement::Full,
+        _ => Movement::Pages,
+    }
 }
 
 /// All services together.

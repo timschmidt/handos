@@ -257,7 +257,8 @@ Key presses are silent. Haptics: one short tick for a completed hold, two for a 
 - The screen reader from Orpheus speaks the focused item and the screen's summary on the audio model. It has a volume of its own and speaks while the device is silent. A locked device speaks only what its lock screen shows.
 - Nothing is told by blink, position or fill alone; there is always a word or a shape.
 - Sticky `shift`, `alt` and `sym` are the normal behaviour, so nothing needs two keys at once. Hold time is adjustable from 0.3 to 1.5 s.
-- Less movement: no slides, 15 fps, and lists turn by a page when the finger lifts instead of following it.
+- Less movement: no slides, 15 fps, and whatever is longer than the screen turns by a page when the finger lifts instead of following it. A map moves the whole way then. The caret does not blink. It is one setting with two rows: this switch, and "Off" of Movement on the page Display.
+- Movement at 15 fps: everything still follows the finger, with half the pictures and without slides.
 
 ## Words
 

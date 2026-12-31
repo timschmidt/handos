@@ -708,9 +708,8 @@ impl AppView {
             if ui.drawing() {
                 hand_ui::draw_scrollbar(&mut ui.c, area, scroll, area.h, layout.all);
             }
-            if let Some(Gesture::Drag { dy, .. }) = ui.gesture(area) {
+            if let Some((_, dy)) = ui.pulled(area, Some(area.h - ROW)) {
                 self.memory().scroll = (scroll - dy).clamp(0, most);
-                ui.take();
             }
         }
 

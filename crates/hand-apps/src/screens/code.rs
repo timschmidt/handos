@@ -197,13 +197,18 @@ impl Code {
             }
             Some(Gesture::Lift(_)) => ui.text_menu(),
             Some(Gesture::Drag { at, held: true, .. }) => w.ed.go_to(place(w, at), true),
-            Some(Gesture::Drag { dy, .. }) => {
-                self.rest -= dy;
-                w.view.scroll(&w.ed, (self.rest / look.lead) as isize);
-                self.rest %= look.lead;
+            Some(Gesture::Drag { .. }) => {
+                if let Some((_, dy)) = ui.pulled(area, None) {
+                    self.rest -= dy;
+                    w.view.scroll(&w.ed, (self.rest / look.lead) as isize);
+                    self.rest %= look.lead;
+                }
             }
             Some(Gesture::Drop { .. }) => {
                 self.rest = 0;
+                if let Some((_, dy)) = ui.pulled(area, Some(area.h / look.lead - 1)) {
+                    w.view.scroll(&w.ed, -dy as isize);
+                }
                 if !w.ed.selection().is_empty() {
                     ui.text_menu();
                 }
