@@ -1637,6 +1637,7 @@ dependencies = [
  "hand-ui",
  "hand-update",
  "hand-vault",
+ "hand-wg",
  "sunset",
 ]
 

@@ -62,8 +62,10 @@ impl Stamps {
     /// gets it.
     #[must_use]
     pub fn new(clock: u64, last_end: u64) -> Self {
-        /// Five million handshakes: more than ten months of trying in vain.
-        const STRETCH: u64 = 86_400;
+        /// 38400 handshakes: two days of trying in vain. No longer, since each
+        /// start gets another stretch, and the times should not run far ahead of
+        /// a clock that is right: another device may take over the keys.
+        const STRETCH: u64 = 600;
         let start = clock.max(last_end).min(u64::MAX >> 7);
         Self { next: start << 6, end: (start + STRETCH) << 6 }
     }

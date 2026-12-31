@@ -84,7 +84,7 @@ impl Rule {
         let Some((_, to, len)) = addresses(packet) else { return false };
         // Of a part of a packet nobody knows the ports, and we make none.
         let whole = packet[6] & 0x3f == 0 && packet[7] == 0;
-        let after = &packet[..len][usize::from(packet[0] & 15) * 4..];
+        let Some(after) = packet[..len].get(usize::from(packet[0] & 15) * 4..) else { return false };
         let udp = (whole && packet[9] == 17).then(|| after.split_first_chunk::<8>()).flatten();
         if let Some((ports, text)) = udp {
             let (source, port) = (u16::from_be_bytes([ports[0], ports[1]]), u16::from_be_bytes([ports[2], ports[3]]));
