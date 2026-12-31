@@ -8,7 +8,7 @@ One inbox for every network.
 
 ![A conversation](../../design/screens/31-conversation.png)
 
-- A long message shows its beginning, and **Read all** with its size. Tap it, or press `sym` `O`: it opens like a note that nobody can change. It scrolls, `sym` `F` finds in it, and what you mark can be copied, up to 2,048 bytes at once.
+- A long message shows its beginning, and **Read all** with its size. Tap it, and it opens like a note that nobody can change. It scrolls, and what you mark can be copied, up to 2,048 bytes at once.
 - Sent is not read. The words under a message say how far it is known to have come: **Waiting**, **Sent**, **Passed on**, **Delivered**, or **Not delivered**.
 - A name is only what somebody says of themselves. The words **only heard** mark whoever you have never written to or kept. If two have the same name, the end of the key stands behind each: compare it when you meet.
 
