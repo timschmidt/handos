@@ -5,6 +5,7 @@
 
 use hand_apps::Id;
 use hand_apps::services::*;
+use hand_apps::strings::EN;
 use hand_rune_abi::calls::Permissions;
 use hand_rune_abi::host::{Kind as Sort, Pick, Record as Entry};
 use hand_sim::machine::{Disk, Real, Sim, start};
@@ -310,6 +311,99 @@ fn what_is_from_somebody_else_stays_marked() {
     drop(s);
     let s = boot(&disk);
     assert!(!s.stage.sys.program_by(id).unwrap().foreign && s.stage.sys.program_by(copy).unwrap().foreign);
+}
+
+/// Where an app came from stays with it, whatever is done to it here.
+#[test]
+fn an_app_keeps_its_origin() {
+    let disk = Disk::new();
+    let mut s = boot(&disk);
+    let own = s.stage.sys.create_program("Mine", "").unwrap();
+    types(&mut s, own, "pub fn main() {}");
+    let id = s.stage.sys.receive_program(&TIDES).unwrap();
+    assert!(s.stage.sys.keep_parcel(true));
+    let came = |s: &Sim<Real>, id| s.stage.sys.came(id).map(|c| (c.from.to_string(), c.changed, c.taken.is_some()));
+    let sam = |changed, taken| Some(("Sam Bright".to_string(), changed, taken));
+    assert_eq!((came(&s, own), came(&s, id)), (None, sam(false, false)));
+    // Edited, it is still not the owner's.
+    types(&mut s, id, "// more\n");
+    s.switch_off().unwrap();
+    drop(s);
+    let mut s = boot(&disk);
+    assert_eq!((came(&s, own), came(&s, id)), (None, sam(true, false)));
+    assert!(s.stage.sys.program_by(id).unwrap().foreign);
+    s.stage.open(Id::AppPage, id);
+    assert!(s.stage.says("From Sam Bright, by mesh,") && s.stage.says("Changed here ·"));
+    let copy = s.stage.sys.duplicate_program(id).unwrap();
+    assert_eq!(came(&s, copy), sam(true, false));
+
+    // Taking it asks first, and Cancel has the focus.
+    let adopt = |s: &mut Sim<Real>, answer: &[Key]| {
+        s.stage.open(Id::Code, id);
+        s.stage.keys(&[Key::Command('M')]);
+        assert!(s.stage.says(EN.mine_head));
+        s.stage.keys(answer);
+    };
+    adopt(&mut s, &[Key::Enter]);
+    assert!(s.stage.sys.program_by(id).unwrap().foreign);
+    adopt(&mut s, &[Key::Right, Key::Enter]);
+    assert!(!s.stage.sys.program_by(id).unwrap().foreign);
+    drop(s);
+    let mut s = boot(&disk);
+    assert_eq!(came(&s, id), sam(true, true));
+    s.stage.open(Id::AppPage, id);
+    assert!(s.stage.says("From Sam Bright, by mesh,") && s.stage.says("Yours now ·"));
+}
+
+/// A newer edition is as unknown as a new app: nothing starts it but the owner.
+#[test]
+fn an_update_does_not_wake_by_itself() {
+    let mut s = boot(&Disk::new());
+    s.stage.sys.set_wake(0, &Wake::default());
+    let new = Arrival { uses: Permissions(1 << Permission::Wake as u32), package: "tides", ..TIDES };
+    let id = s.stage.sys.receive_program(&new).unwrap();
+    assert!(s.stage.sys.keep_parcel(true));
+    runs(&mut s, id, false);
+    allow(&mut s, &[Permission::Wake]);
+    let later = TODAY * DAY + 20 * 3600;
+    asks(&mut s, |v| {
+        v.wake(later).unwrap();
+        v.alarm(later, "High water").unwrap();
+    });
+    ends(&mut s);
+    assert!(s.stage.sys.next_alarm().is_some());
+    // From a file nothing proves the author: nothing of the old one goes on.
+    s.stage.sys.receive_program(&Arrival { source: "// Newer\n", ..new }).unwrap();
+    assert!(s.stage.sys.parcel().unwrap().former.is_some_and(|f| f.id == id && !f.proven));
+    assert!(s.stage.sys.keep_parcel(true));
+    assert_eq!(s.stage.sys.next_alarm(), None);
+    assert_eq!(s.stage.sys.access(id, 0).unwrap().allowed, None);
+    s.forward(24 * 60);
+    s.wait(500);
+    assert!(!s.stage.sys.is_waking() && s.stage.shell.screen() != Id::Alarm);
+}
+
+/// What is removed does not ring, not even what was only put off.
+#[test]
+fn a_removed_app_is_silent() {
+    let mut s = boot(&Disk::new());
+    s.stage.sys.set_wake(0, &Wake::default());
+    let id = s.stage.sys.receive_program(&TIDES).unwrap();
+    assert!(s.stage.sys.keep_parcel(true));
+    runs(&mut s, id, false);
+    let soon = TODAY * DAY + (10 * 60 + 43) * 60;
+    asks(&mut s, |v| v.alarm(soon, "High water").unwrap());
+    ends(&mut s);
+    s.stage.sys.close_program();
+    s.forward(2);
+    assert_eq!(s.stage.shell.screen(), Id::Alarm);
+    s.wait(1500);
+    s.stage.keys(&[Key::Char('x')]);
+    assert!(s.stage.sys.next_alarm().is_some(), "put off");
+    s.stage.sys.trash_program(id);
+    assert_eq!(s.stage.sys.next_alarm(), None);
+    s.forward(20);
+    assert_ne!(s.stage.shell.screen(), Id::Alarm);
 }
 
 #[test]

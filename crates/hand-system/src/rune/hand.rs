@@ -473,7 +473,7 @@ impl<F: NorFlash, R: Rest> Services for Hand<'_, '_, F, R> {
     fn open_app(&mut self, name: &str) -> bool {
         let rest = self.around.rest;
         let is = |n: &str| n.chars().flat_map(char::to_lowercase).eq(name.trim().chars().flat_map(char::to_lowercase));
-        let program = || self.shelf.all().find(|p| p.head.in_launcher && p.sender.is_none() && is(&p.head.name));
+        let program = || self.shelf.all().find(|p| p.head.in_launcher && !p.waits && is(&p.head.name));
         let to = app_by_name(name, self.around.words, |p| rest.has(p));
         let to = to.or_else(|| program().map(|p| (Id::RuneApp, p.head.id)));
         self.side.way = to.or(self.side.way);

@@ -5,7 +5,7 @@ use super::Id;
 use super::launcher::{self, LookUp};
 use super::rune::{follow, run};
 use super::rune_app::{clearing, offer_clearing};
-use crate::screen::{Cx, Message, Nav, Notice, Reply, Resume, Screen};
+use crate::screen::{Cx, Message, Nav, Notice, Question, Reply, Resume, Screen};
 use crate::services::{RunState, Standing};
 use crate::workshop::{Flaw, Keyed, Look, Workshop, draw_line, draw_zigzag};
 use hand_edit::{Find, symbol};
@@ -546,6 +546,10 @@ impl Screen for Code {
             }
             Message::Command(command::SIDEWAYS) => self.wide = !self.wide,
             Message::Command(command::ADOPT) => {
+                let (body, icon) = (s.mine_why.into(), Some(&icons::ALERT));
+                cx.ask(Question { id: self.id, head: s.mine_head, body, icon, yes: s.mine_yes });
+            }
+            Message::Confirmed(id) if id == self.id && self.foreign => {
                 cx.sys.adopt_program(self.id);
                 self.foreign = false;
                 cx.toast(s.is_mine_now);

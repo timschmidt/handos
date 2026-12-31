@@ -56,7 +56,7 @@ use hand_ui::tools::TEXT_ROOM;
 use hand_ui::{Str, text};
 pub use shelf::Author;
 pub(crate) use shelf::name_in;
-use shelf::{Bell, LONGEST, Part, Project, Shelf, What, hash};
+use shelf::{Bell, LONGEST, Part, Project, Shelf, Source, What, hash};
 
 /// Typed text goes to flash so long after the first change.
 const SAVE_AFTER_MS: u64 = 1000;
@@ -345,6 +345,7 @@ impl Desk {
             if done {
                 self.stored = ed.revision();
                 self.compare(self.open);
+                self.shelf.note_change(self.open);
             }
         }
         while done {
@@ -503,7 +504,7 @@ impl Desk {
         let shut = !open || a.keeper.lock_style() == LockStyle::Off;
         let p = self.shelf.all().find(|p| {
             let due = p.bells.iter().flatten().any(|b| b.wake && b.at <= now);
-            due && p.sender.is_none() && (shut || !p.head.foreign)
+            due && !p.waits && (shut || !p.head.foreign)
         })?;
         let row = p.row(Permission::Wake, "").and_then(|i| p.rows.get(i)?.as_ref());
         Some((p.head.id, row.is_some_and(|r| r.allowed == Some(true))))
@@ -531,7 +532,7 @@ impl Desk {
     /// Takes out the alarm that [`Desk::next_bell`] speaks of.
     pub(crate) fn drop_alarm(&mut self) {
         let mut next: Option<&mut Option<Bell>> = None;
-        for p in self.shelf.all_mut().filter(|p| p.sender.is_none()) {
+        for p in self.shelf.all_mut().filter(|p| !p.waits) {
             let first = p.bells.iter_mut().filter(|b| b.is_some_and(|b| !b.wake)).min_by_key(|b| b.map(|b| b.at));
             let Some(b) = first else { continue };
             if next.as_ref().is_none_or(|n| b.map(|b| b.at) < n.map(|n| n.at)) {
@@ -555,7 +556,7 @@ impl Desk {
 
     /// The next time at which a program rings (or `wake`s), and with what.
     pub(crate) fn next_bell(&self, wake: bool) -> Option<(Str<24>, i64, Str<40>)> {
-        let all = self.shelf.all().filter(|p| p.sender.is_none());
+        let all = self.shelf.all().filter(|p| !p.waits);
         let bells = all.flat_map(|p| p.bells.iter().flatten().map(move |b| (p, b))).filter(|b| b.1.wake == wake);
         bells.min_by_key(|b| b.1.at).map(|(p, b)| (p.head.name, b.at.into(), b.text))
     }
@@ -801,6 +802,10 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         rune.keep(organiser);
         let done = organiser.restore_of_rune(id);
         rune.shelf.load(organiser);
+        if let Some(p) = rune.shelf.get_mut(id) {
+            // It does not start because it was fetched out of the trash.
+            p.take_wakes(organiser.utc());
+        }
         done
     }
 
@@ -858,7 +863,11 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         let mut p = Project::new(new.name);
         (p.head.icon, p.head.category, p.uses) = (new.icon, new.category, new.uses);
         p.head.foreign = new.from.is_some();
-        p.sender = new.from.map(|(from, way)| (from.into(), way.into(), self.organiser.utc()));
+        p.waits = new.from.is_some();
+        p.origin = new.from.map(|(from, way)| {
+            let by = (from.into(), way.into(), self.organiser.utc());
+            Source { by, changed: false, taken: 0 }
+        });
         (p.package, p.author) = (new.package.into(), new.author);
         p.list_uses();
         if new.from.is_none()
@@ -894,6 +903,10 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             // The launcher starts the new text, which has not run yet.
             (p.changed, p.head.standing, p.good) = (now, Standing::New, 0);
             p.renew_uses(new.uses, keep);
+            p.origin = new.origin;
+            // The new text has not been started by the owner yet, so nothing
+            // starts it before they do.
+            p.bells.iter_mut().for_each(|b| _ = b.take_if(|b| b.wake || !keep));
         });
         if self.rune.running().0 == id && !self.rune.bench.is_free() {
             // It may still save something, which is for the new one too.
@@ -937,7 +950,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
 
 impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
     fn programs(&self) -> usize {
-        self.rune.shelf.all().filter(|p| p.sender.is_none()).count()
+        self.rune.shelf.all().filter(|p| !p.waits).count()
     }
     fn program(&self, i: usize) -> Option<Program> {
         self.rune.shelf.nth(i).map(|p| self.shown(p))
@@ -961,7 +974,8 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
         // A copy of a foreign program is as foreign, and nothing was allowed
         // to it yet.
         let old = *rune.shelf.get(id)?;
-        let mut p = Project { uses: old.uses, ..Project::new(&text!("{} 2", old.head.name) as &Str<24>) };
+        let mut p =
+            Project { uses: old.uses, origin: old.origin, ..Project::new(&text!("{} 2", old.head.name) as &Str<24>) };
         p.head = Program { in_launcher: false, standing: Standing::New, name: p.head.name, ..old.head };
         p.list_uses();
         let from = rune.text(id)?;
@@ -1011,7 +1025,19 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
     }
     fn adopt_program(&mut self, id: u32) {
         // From now on it is nobody else's, and no newer one takes its place.
-        self.alter(id, |p| (p.head.foreign, p.package, p.author) = (false, Str::new(), None));
+        // Where it came from is still known.
+        let now = self.organiser.utc();
+        self.alter(id, |p| {
+            (p.head.foreign, p.package, p.author) = (false, Str::new(), None);
+            if let Some(o) = &mut p.origin {
+                o.taken = now;
+            }
+        });
+    }
+    fn came(&self, id: u32) -> Option<Came> {
+        let Source { by: (from, way, at), changed, taken } = self.rune.shelf.get(id)?.origin?;
+        let moment = |at| self.organiser.moment_at(at);
+        Some(Came { from, way, at: moment(at), changed, taken: (taken != 0).then(|| moment(taken)) })
     }
 
     fn version_of(&self, id: u32, i: usize) -> Option<(Moment, u32)> {
@@ -1031,6 +1057,7 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
             let now = organiser.utc();
             self.alter(id, |p| (p.changed, p.head.standing) = (now, Standing::Changed));
             self.rune.compare(id);
+            self.rune.shelf.note_change(id);
         }
     }
     fn access(&self, id: u32, i: usize) -> Option<Access> {
@@ -1065,8 +1092,8 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
         self.rune.shelf.takes(id)
     }
     fn parcel(&self) -> Option<Parcel> {
-        let last = self.rune.shelf.all().filter(|p| p.sender.is_some()).max_by_key(|p| p.head.id)?;
-        let (from, way, at) = last.sender?;
+        let last = self.rune.shelf.all().filter(|p| p.waits).max_by_key(|p| p.head.id)?;
+        let (from, way, at) = last.origin?.by;
         let former = self.rune.shelf.former(last).map(|(id, proven)| Former { id, proven });
         Some(Parcel { id: last.head.id, from, way, at: self.organiser.moment_at(at), former })
     }
@@ -1083,7 +1110,7 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
             return true;
         }
         // One that comes back out of the trash was decided on.
-        self.alter(id, |p| p.sender = None);
+        self.alter(id, |p| p.waits = false);
         if !keep {
             self.trash_program(id);
         }

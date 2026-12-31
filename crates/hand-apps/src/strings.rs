@@ -1472,6 +1472,10 @@ strings! {
     sideways: &'static str = "Sideways",
     make_it_mine: &'static str = "Make it mine",
     is_mine_now: &'static str = "This program is yours now",
+    mine_head: &'static str = "Make it yours?",
+    mine_why: &'static str = "HandOS then treats it as one that you wrote: its title warns no more, and it stays open \
+        behind other pages. Take it only if you have read all of it.",
+    mine_yes: &'static str = "It is mine",
     no_errors: &'static str = "No errors",
     no_errors_why: &'static str = "Run looks for them.",
     no_page_for_it: &'static str = "No page about this word",
@@ -1515,6 +1519,10 @@ strings! {
     start_from: &'static str = "Start from…",
     made_here: &'static str = "Made here",
     made_elsewhere: &'static str = "From someone else",
+    // On the page of an app that came from elsewhere, below from whom and when.
+    not_changed: &'static str = "Not changed here",
+    changed_here: &'static str = "Changed here",
+    yours_now: &'static str = "Yours now",
     is_elsewhere: &'static str = "from someone else",
     // In the title bar there is a picture; a screen reader says this.
     app_of_others: &'static str = "App from someone else:",
@@ -1558,6 +1566,7 @@ strings! {
     new_app: &'static str = "New app",
     from_word: &'static str = "From",
     it_can_ask: &'static str = "It can ask to",
+    same_name: &'static str = "You have an app of this name",
     more_things: &'static str = "more",
     together: &'static str = "Together: it could tell",
     stays_here: &'static str = "It cannot use the network: what it learns stays here.",

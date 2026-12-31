@@ -120,6 +120,17 @@ pub(super) struct Bell {
 
 /// Whom an app is from, how it came, and when.
 pub(super) type Sender = (Str<32>, Str<16>, u32);
+/// How a program came here. It stays with the program, and with its copies,
+/// whoever changes the text and whosever it is now.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Source {
+    pub by: Sender,
+    /// The text was changed here.
+    pub changed: bool,
+    /// When the owner took it as their own; 0 if they did not.
+    pub taken: u32,
+}
+
 /// The public key of a sender.
 pub type Author = [u8; 32];
 
@@ -135,13 +146,15 @@ pub(super) struct Project {
     /// The version that the launcher starts; 0 while none has run.
     pub good: u32,
     /// It waits for the owner's decision.
-    pub sender: Option<Sender>,
+    pub waits: bool,
     /// What its file calls it, by which a newer one is known; empty for what
     /// was made here.
     pub package: Str<24>,
     /// The key with which its author has proven to be the sender.
     pub author: Option<Author>,
     pub bells: [Option<Bell>; BELLS],
+    /// None if it was written here.
+    pub origin: Option<Source>,
     /// It differs from what is in flash.
     pub dirty: bool,
 }
@@ -155,10 +168,11 @@ impl Project {
             rows: [None; ROWS],
             memory: 0,
             good: 0,
-            sender: None,
+            waits: false,
             package: Str::new(),
             author: None,
             bells: [None; BELLS],
+            origin: None,
             dirty: false,
         }
     }
@@ -242,8 +256,9 @@ impl Project {
             w.u8(a.what as u8).text(&a.host).u8(a.allowed.map_or(0, |yes| 1 + u8::from(yes)));
             w.i32(a.used.unwrap_or(0));
         }
-        w.bool(self.sender.is_some());
-        if let Some((from, way, at)) = &self.sender {
+        let by = self.origin.as_ref().map(|o| &o.by);
+        w.bool(self.waits && by.is_some());
+        if let Some((from, way, at)) = by.filter(|_| self.waits) {
             w.text(from).text(way).u32(*at);
         }
         w.u32(p.badge.into()).u8(self.bells.iter().flatten().count() as u8);
@@ -253,6 +268,10 @@ impl Project {
         w.text(&self.package).bool(self.author.is_some());
         if let Some(a) = &self.author {
             w.raw(a);
+        }
+        w.bool(self.origin.is_some());
+        if let Some(Source { by: (from, way, at), changed, taken }) = &self.origin {
+            w.text(from).text(way).u32(*at).bool(*changed).u32(*taken);
         }
     }
 
@@ -287,7 +306,8 @@ impl Project {
             }
         }
         if r.bool()? {
-            p.sender = Some((r.text()?.into(), r.text()?.into(), r.u32()?));
+            let by = (r.text()?.into(), r.text()?.into(), r.u32()?);
+            (p.waits, p.origin) = (true, Some(Source { by, changed: false, taken: 0 }));
         }
         // Heads of the first versions end here.
         p.head.badge = r.u32().unwrap_or(0) as u16;
@@ -301,6 +321,11 @@ impl Project {
         p.package = r.text().unwrap_or("").into();
         if r.bool().unwrap_or(false) {
             p.author = Some(r.raw(size_of::<Author>())?.try_into().ok()?);
+        }
+        // Those of 2026 end here. One that waits still knows whom it is from.
+        if r.bool().unwrap_or(false) {
+            let by = (r.text()?.into(), r.text()?.into(), r.u32()?);
+            p.origin = Some(Source { by, changed: r.bool()?, taken: r.u32()? });
         }
         Some(p)
     }
@@ -342,6 +367,15 @@ impl Shelf {
         self.list.iter_mut().flatten().find(|p| p.head.id == id)
     }
 
+    /// The text of a program was changed here.
+    pub fn note_change(&mut self, id: u32) {
+        if let Some(p) = self.get_mut(id)
+            && let Some(o) = p.origin.as_mut().filter(|o| !o.changed)
+        {
+            (o.changed, p.dirty) = (true, true);
+        }
+    }
+
     pub fn all_mut(&mut self) -> impl Iterator<Item = &mut Project> {
         self.list.iter_mut().flatten()
     }
@@ -353,7 +387,7 @@ impl Shelf {
     /// Those of the list, which is without what waits for a decision; the
     /// last changed first.
     pub fn nth(&self, i: usize) -> Option<&Project> {
-        let shown = || self.all().filter(|p| p.sender.is_none());
+        let shown = || self.all().filter(|p| !p.waits);
         let key = |p: &Project| (p.changed, p.head.id);
         shown().find(|p| shown().filter(|q| key(q) > key(p)).count() == i)
     }
@@ -625,7 +659,7 @@ impl Shelf {
         }
         let same = |p: &&Project| {
             p.head.id != new.head.id
-                && p.sender.is_none()
+                && !p.waits
                 && p.package == new.package
                 && p.head.foreign == new.head.foreign
                 && p.author == new.author
@@ -701,6 +735,72 @@ impl Shelf {
         if (uses, c.kept, c.script) != (p.uses, p.memory, p.head.script) {
             (p.uses, p.memory, p.head.script, p.dirty) = (uses, c.kept, c.script, true);
             p.list_uses();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two heads as the versions of 2026 wrote them, before and behind the 128
+    /// bytes of the picture: an app that is in use, and one that waits.
+    const IN_USE: [&str; 2] = [
+        "0500546964657303020300000000701101000403020140240000 01",
+        "0306000002000000000a110074696465732e6578616d706c652e6f726701000000000d00000000000000 00 03000000 \
+         0220d42c6b000a0048696768207761746572c05a2e6b0100000500 7469646573 01",
+    ];
+    const WAITS: [&str; 2] = [
+        "0500546964657303000300000000701101000403020140240000 01",
+        "0306000002000000000a110074696465732e6578616d706c652e6f726701000000000d00000000000000 \
+         010a0053616d2042726967687407006279206d657368804d2b6b 03000000 \
+         0220d42c6b000a0048696768207761746572c05a2e6b0100000500 7469646573 01",
+    ];
+
+    fn stored(parts: [&str; 2]) -> std::vec::Vec<u8> {
+        let hex = |s: &str| {
+            let digits: std::vec::Vec<_> = s.chars().filter_map(|c| c.to_digit(16)).collect();
+            digits.chunks(2).map(|d| (d[0] << 4 | d[1]) as u8).collect::<std::vec::Vec<_>>()
+        };
+        [hex(parts[0]), std::vec![0x5a; 128], hex(parts[1]), std::vec![7; 32]].concat()
+    }
+
+    #[test]
+    fn apps_of_the_versions_before_are_read() {
+        for (parts, waits) in [(IN_USE, false), (WAITS, true)] {
+            let b = stored(parts);
+            let p = Project::read(&Part::new(What::Head, 0), &mut Reader::new(&b)).unwrap();
+            assert_eq!((&*p.head.name, p.head.foreign, p.head.in_launcher, p.waits), ("Tides", true, !waits, waits));
+            assert_eq!((p.memory, p.good, p.head.badge, p.head.standing), (70_000, 0x0102_0304, 3, Standing::Runs));
+            assert_eq!((p.head.icon, &*p.package, p.author), (Some([0x5a; 128]), "tides", Some([7; 32])));
+            let allowed: std::vec::Vec<_> = p.shown().map(|(_, a)| (a.what, &*a.host, a.allowed)).collect();
+            assert_eq!(
+                allowed,
+                [
+                    (Permission::NotesRead, "", Some(true)),
+                    (Permission::Http, "tides.example.org", Some(false)),
+                    (Permission::Wake, "", None)
+                ]
+            );
+            assert_eq!(
+                p.bells.iter().flatten().map(|b| (b.at, b.wake)).collect::<std::vec::Vec<_>>(),
+                [(1_798_100_000, false), (1_798_200_000, true)]
+            );
+            // Only of one that waited it was known whom it is from.
+            let by = ("Sam Bright".into(), "by mesh".into(), 1_798_000_000);
+            assert_eq!(p.origin, waits.then_some(Source { by, changed: false, taken: 0 }));
+
+            // What is written now is read again, and a version before would
+            // find all it knows in the same place.
+            let taken = Source { by, changed: true, taken: 1_798_000_001 };
+            let new = Project { origin: Some(taken), ..p };
+            let mut room = [0; 512];
+            let mut w = Writer::new(&mut room);
+            new.write(&mut w);
+            let written = w.done().unwrap();
+            assert!(written.starts_with(&b));
+            let again = Project::read(&Part::new(What::Head, 0), &mut Reader::new(written)).unwrap();
+            assert_eq!((again.origin, again.waits), (Some(taken), waits));
         }
     }
 }

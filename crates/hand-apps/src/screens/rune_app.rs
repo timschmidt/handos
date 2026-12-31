@@ -6,7 +6,7 @@ use super::Id;
 use super::launcher;
 use super::rune::run;
 use crate::screen::{Cx, Gone, Message, Nav, Question, Reply, Screen};
-use crate::services::{Access, AppView, Icon, Permission, RunState};
+use crate::services::{Access, AppView, Icon, Moment, Permission, RunState};
 use crate::workshop::{draw_icon, draw_line, draw_zigzag};
 use core::cell::Cell;
 use hand_rune_abi::host::Phase;
@@ -419,11 +419,23 @@ impl Screen for AppPage {
         ui.title_back(&p.name);
         launcher::draw_tile(&mut ui.c, 8, 30, &p, Ink::Black);
         ui.c.text_fit(50, 32, 182, &p.name, &HEAD, Ink::Black);
-        let made = if p.foreign { s.made_elsewhere } else { s.made_here };
+        let came = cx.sys.came(self.id);
+        // Whose it is now comes first; below it, where it is from.
+        let made = match &came {
+            Some(c) if c.taken.is_some() => s.yours_now,
+            Some(c) if c.changed => s.changed_here,
+            Some(_) => s.not_changed,
+            None if p.foreign => s.made_elsewhere,
+            None => s.made_here,
+        };
         let lines = s.count(p.lines as usize, s.lines);
         let when = cx.when(today, p.changed);
         let sep = if when.is_empty() { "" } else { " · " };
-        ui.c.text(50, 52, &text!("{made} · {lines}{sep}{when}") as &Str<64>, &SMALL, Ink::Black);
+        let sub: Str<64> = text!("{made} · {lines}{sep}{when}");
+        ui.c.text_fit(50, if came.is_some() { 58 } else { 52 }, 182, &sub, &SMALL, Ink::Black);
+        if let Some(c) = &came {
+            ui.c.text_fit(50, 47, 182, &origin(cx, &c.from, &c.way, c.at), &SMALL, Ink::Black);
+        }
         ui.c.hline(0, 70, CONTENT.w);
         let mut nav = Nav::Stay;
         let mut y = ui.section(72, s.it_may) - 1;
@@ -525,6 +537,14 @@ fn access_row(ui: &mut Ui<'_>, cx: &mut Cx<'_>, id: u32, i: usize, r: Rect, toda
     }
 }
 
+/// Whether an owner would read both names as the same.
+fn same_name(a: &str, b: &str) -> bool {
+    fn letters(s: &str) -> impl Iterator<Item = char> + '_ {
+        s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase)
+    }
+    letters(a).eq(letters(b))
+}
+
 /// All permissions of an app that has many.
 #[derive(Default)]
 pub struct AppAccess {
@@ -547,6 +567,14 @@ impl Screen for AppAccess {
     }
 }
 
+/// Where an app came from: "From Sam Bright, by mesh, Tue", or "From the card"
+/// if nobody is known.
+fn origin(cx: &Cx<'_>, from: &str, way: &str, at: Moment) -> Str<80> {
+    let when = cx.when(cx.sys.now().moment().day, at);
+    let (comma, sep) = (if from.is_empty() { "" } else { ", " }, if when.is_empty() { "" } else { ", " });
+    text!("{} {from}{comma}{way}{sep}{when}", cx.s.from_word)
+}
+
 /// `r24-received`: an app from someone else, before it ever ran.
 #[derive(Default)]
 pub struct Received;
@@ -560,10 +588,16 @@ impl Screen for Received {
         ui.title_back(s.new_app);
         launcher::draw_tile(&mut ui.c, 8, 30, &p, Ink::Black);
         ui.c.text_fit(50, 32, 182, &p.name, &HEAD, Ink::Black);
-        let when = cx.when(cx.sys.now().moment().day, from.at);
-        let sep = if when.is_empty() { "" } else { ", " };
-        let sub: Str<80> = text!("{} {}, {}{sep}{when}", s.from_word, from.from, from.way);
-        ui.c.text_fit(50, 52, 182, &sub, &SMALL, Ink::Black);
+        // One that is replaced has the same name for a good reason.
+        let old = from.former.map(|f| f.id);
+        let twin = (0..cx.sys.programs())
+            .filter_map(|i| cx.sys.program(i))
+            .any(|o| o.id != p.id && Some(o.id) != old && same_name(&o.name, &p.name));
+        let y = if twin { 47 } else { 52 };
+        ui.c.text_fit(50, y, 182, &origin(cx, &from.from, &from.way, from.at), &SMALL, Ink::Black);
+        if twin {
+            ui.c.text_fit(50, 58, 182, s.same_name, &SMALL_BOLD, Ink::Black);
+        }
         ui.c.hline(0, 70, CONTENT.w);
         let mut y = ui.section(72, s.it_can_ask);
         let count = asks(cx, p.id);

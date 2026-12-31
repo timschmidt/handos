@@ -87,6 +87,19 @@ pub struct Parcel {
     pub former: Option<Former>,
 }
 
+/// Where a program came from that was not written here.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Came {
+    /// Empty if nobody is known: "from the card" is all there is then.
+    pub from: Str<32>,
+    pub way: Str<16>,
+    pub at: Moment,
+    /// Its text was changed on this device.
+    pub changed: bool,
+    /// When the owner took it as their own.
+    pub taken: Option<Moment>,
+}
+
 /// An older edition of an app that arrived.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Former {
@@ -137,6 +150,8 @@ pub trait Programs {
     fn set_in_launcher(&mut self, id: u32, on: bool);
     /// The owner has read it and takes it as their own.
     fn adopt_program(&mut self, id: u32);
+    /// `None` for one that was written here, or came before this was noted.
+    fn came(&self, id: u32) -> Option<Came>;
 
     /// Saved versions, the latest first: when, and how many lines.
     fn version_of(&self, id: u32, i: usize) -> Option<(Moment, u32)>;

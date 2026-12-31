@@ -527,6 +527,13 @@ impl Programs for Fake {
             p.head.foreign = false;
         }
     }
+    fn came(&self, id: u32) -> Option<Came> {
+        // The one that arrives, whoever has it now.
+        let p = self.rune.get(id).filter(|p| p.head.id == 7)?;
+        let taken = (!p.head.foreign).then(|| self.now.moment());
+        let (from, way) = ("Sam Bright".into(), "by mesh".into());
+        Some(Came { from, way, at: p.head.changed, changed: p.changed, taken })
+    }
     fn version_of(&self, id: u32, i: usize) -> Option<(Moment, u32)> {
         *self.rune.get(id)?.versions.get(i)?
     }
