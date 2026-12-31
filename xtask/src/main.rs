@@ -15,9 +15,6 @@ cargo xtask gate [STEP...] [--jobs N] every check a change must pass, or only th
 cargo xtask gate list                 the names of the steps
 cargo xtask soak [MINUTES] [TARGET...] [--seed N] [--jobs N]
                                       random input for all that reads outside data
-cargo xtask flash records OLD.bin NEW.bin
-                                      carry the organiser's records over to the smaller
-                                      partition; see tools/relayout.py
 cargo xtask flash compare BEFORE.bin AFTER.bin
                                       whether two copies of a whole flash hold the same
 cargo xtask maps build IN OUT.hmap [--bbox W,S,E,N] [--title TEXT]

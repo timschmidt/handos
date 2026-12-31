@@ -1,5 +1,5 @@
-//! `cargo xtask flash`: carries what the bench unit holds over to partitions
-//! of other sizes, and compares two copies of a whole flash.
+//! `cargo xtask flash`: compares two copies of a whole flash, from before and
+//! after an installation or a change of the partitions.
 //!
 //! The files hold somebody's records. So nothing of them is printed but
 //! numbers, and what is written can be read by its owner alone.
@@ -7,44 +7,22 @@ use anyhow::{Context, anyhow, bail, ensure};
 use embedded_storage_async::nor_flash::{ErrorType, NorFlash, NorFlashErrorKind, ReadNorFlash};
 use hand_pim::store::{Arena, MAX_CONTENT, SECTOR, Store};
 use std::future::Future;
-use std::io::Write;
-use std::path::Path;
 use std::pin::pin;
 use std::task::{Context as Cx, Poll, Waker};
 
-/// The partition `records` before and after the slots grew to 4.75 MB.
-const OLD: usize = 0x3c_0000;
-const NEW: usize = 0x24_0000;
-/// The store keeps two sectors for itself, and tidies up only with a few more.
-const FREE: usize = 16;
 /// Each of the two stores in the partition `settings`.
 const DRAWER: usize = 3 * SECTOR;
 
-const USAGE: &str = "cargo xtask flash records OLD.bin NEW.bin | compare BEFORE.bin AFTER.bin";
+const USAGE: &str = "cargo xtask flash compare BEFORE.bin AFTER.bin";
 
 pub fn run(args: &[&str]) -> anyhow::Result<()> {
     match args {
-        ["records", old, new] => records(Path::new(old), Path::new(new)),
         ["compare", before, after] => {
             let read = |f| std::fs::read(f).with_context(|| format!("cannot read {f}"));
             compare(&read(before)?, &read(after)?)
         }
         _ => bail!(USAGE),
     }
-}
-
-/// `old` may go on behind the records, as the copies of tools/install.py do.
-fn records(old: &Path, new: &Path) -> anyhow::Result<()> {
-    let mut data = std::fs::read(old).with_context(|| format!("cannot read {}", old.display()))?;
-    ensure!(data.len() >= OLD, "{} is shorter than the old partition", old.display());
-    data.truncate(OLD);
-    let less = fewer_sectors(&data, NEW)?;
-    same_store("records", &data, &less)?;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut to = std::fs::OpenOptions::new();
-    let mut to = to.write(true).create(true).truncate(true).mode(0o600).open(new)?;
-    to.write_all(&less)?;
-    Ok(to.sync_all()?)
 }
 
 fn word(b: &[u8], at: usize) -> u32 {
@@ -78,22 +56,6 @@ fn state(s: &[u8]) -> State {
     } else {
         State::Dirty
     }
-}
-
-/// The same store in a smaller partition. Its sectors carry their own order
-/// and do not know where they lie, so those of the log can move as they are.
-fn fewer_sectors(old: &[u8], len: usize) -> anyhow::Result<Vec<u8>> {
-    let all = |want| old.as_chunks::<SECTOR>().0.iter().filter(move |s| state(*s) == want);
-    let used = all(State::Log).count();
-    ensure!(used > 0, "there is no store in the old file");
-    let room = len / SECTOR;
-    // To pack them closer is the device's work: it takes time and wears flash,
-    // and this has to happen before.
-    ensure!(used + FREE <= room, "{used} sectors are in use, and there will be {room}. Let the device tidy up first");
-    let mut new: Vec<u8> = all(State::Log).chain(all(State::Ready)).take(room).flatten().copied().collect();
-    new.resize(len, 0xff);
-    println!("sectors in use: {used} of {}, then of {room}", old.len() / SECTOR);
-    Ok(new)
 }
 
 /// A partition in memory.
@@ -253,7 +215,7 @@ mod tests {
 
     /// A partition with so many notes of 1000 bytes, and some deleted ones.
     fn full(notes: usize) -> Vec<u8> {
-        let mut flash = Copy(vec![0xff; OLD]);
+        let mut flash = Copy(vec![0xff; 0x24_0000]);
         now(Store::<Copy>::format(&mut flash, &mut Box::new(Work::NEW))).unwrap();
         let mut memory = Box::new(Arena::<4_000, 5_400, 960, 1_000>::new());
         let mut s = now(Store::mount(flash, memory.memory(), 1)).unwrap().0;
@@ -272,19 +234,18 @@ mod tests {
     }
 
     #[test]
-    fn a_store_moves_to_fewer_sectors() {
+    fn a_store_is_the_same_wherever_its_sectors_lie() {
         std::thread::Builder::new()
             .stack_size(64 << 20)
             .spawn(|| {
                 let old = full(500);
-                let new = fewer_sectors(&old, NEW).unwrap();
-                assert_eq!(new.len(), NEW);
+                let new: Vec<u8> = old.as_chunks::<SECTOR>().0.iter().rev().flatten().copied().collect();
                 same_store("test", &old, &new).unwrap();
                 assert_eq!(contents(&new).unwrap().len(), 501);
                 // What was lost, changed or doubled is noticed.
                 for change in [0, 1] {
                     let mut bad = new.clone();
-                    let s = &mut bad[SECTOR..2 * SECTOR];
+                    let s = bad.as_chunks_mut::<SECTOR>().0.iter_mut().rev().nth(1).unwrap();
                     if change == 0 {
                         s.fill(0xff)
                     } else {
@@ -292,9 +253,6 @@ mod tests {
                     }
                     same_store("test", &old, &bad).unwrap_err();
                 }
-                // More than there is room for afterwards.
-                fewer_sectors(&old, 100 * SECTOR).unwrap_err();
-                fewer_sectors(&vec![0xff; OLD], NEW).unwrap_err();
             })
             .unwrap()
             .join()

@@ -30,7 +30,7 @@ const KEY_HEAD: &str = "HandOS private signing keys, Ed25519 and SLH-DSA. Keep t
 /// signed with such a key.
 const OLD_HEAD: &str = "HandOS private signing key, Ed25519.";
 /// A firmware slot of the partition table.
-const SLOT: usize = 0x4c_0000;
+const SLOT: usize = 0x4f_0000;
 /// What the partition `rune` has for the image.
 const RUNE: usize = (3 << 20) - RUNE_KEPT as usize;
 const USAGE: &str = "cargo xtask sign new-key FILE | public-key FILE | \

@@ -489,7 +489,7 @@ async function begin() {
     if (r?.good) state.copy = true;
     return r?.good ? "The file is whole and from this device. Whether it will do, the installation checks." : r?.stop === "OtherDevice" ? "This file is not from this device, or it does not say so." : null;
   });
-  chooser("own", 1, 0x4C0000, (r) => {
+  chooser("own", 1, 0x4F0000, (r) => {
     state.own = Boolean(r?.good);
     untick("ticks");
     return r?.good ? "This is a firmware for this device. It is used instead of a release." : null;

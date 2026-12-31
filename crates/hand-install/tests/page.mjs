@@ -297,7 +297,7 @@ const tests = {
     assert.equal(await t.text("stop"), "");
     assert.match(await t.text("found"), /still on trial/);
     assert.equal(await t.can("install"), false);
-    assert.equal(await t.run("chip.starts()"), 0x4D0000);
+    assert.equal(await t.run("chip.starts()"), 0x500000);
     await t.close();
   },
 
@@ -314,7 +314,7 @@ const tests = {
     await t.run("chip.cut(0)");
     await t.press("connect");
     await t.press("install");
-    assert.equal(await t.run("chip.starts()"), 0x4D0000);
+    assert.equal(await t.run("chip.starts()"), 0x500000);
     await t.close();
   },
 

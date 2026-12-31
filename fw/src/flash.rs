@@ -34,7 +34,7 @@ const PAGE: u32 = 64 * 1024;
 /// Where offset 0 would be mapped.
 const WINDOW: u32 = 0x3d00_0000;
 /// What is mapped: `rune` and everything behind it in partitions.csv.
-const MAPPED: core::ops::Range<u32> = 0x99_0000..0x100_0000;
+const MAPPED: core::ops::Range<u32> = 0x9f_0000..0x100_0000;
 /// The last page of it, and of the whole address space: see [`show`].
 const LAST: u32 = MAPPED.end - PAGE;
 /// And the first page, for the partitions `otadata` and `lock`. Its place also
@@ -86,7 +86,7 @@ pub const LOG: [u8; 2] = [OWN, 5];
 static TABLE: Mutex<Cs, Cell<[Area; 12]>> = Mutex::new(Cell::new([Area { kind: [0; 2], start: 0, len: 0 }; 12]));
 
 /// Where the second firmware slot begins.
-const SLOT_1: u32 = 0x4d_0000;
+const SLOT_1: u32 = 0x50_0000;
 static RUNNING: AtomicU32 = AtomicU32::new(0);
 
 /// Which slot this firmware was started from: 0 or 1.
@@ -126,7 +126,7 @@ pub fn start(flash: FLASH<'static>, _alone: &CPU_CTRL<'static>) {
     // Under another table our stores may lie across somebody else's. Then only
     // the start itself works, and nothing of HandOS's own is opened.
     let own = |k: [u8; 2]| table.iter().find(|a| a.kind == k).map(|a| (a.start, a.len));
-    if (own(RUNE), own(RECORDS)) != (Some((MAPPED.start, 0x30_0000)), Some((MAPPED.start + 0x30_0000, 0x24_0000))) {
+    if (own(RUNE), own(RECORDS)) != (Some((MAPPED.start, 0x2a_0000)), Some((MAPPED.start + 0x2a_0000, 0x24_0000))) {
         println!("hand_flash another layout: the stores stay closed");
         FOREIGN.store(true, Ordering::Relaxed);
         for a in table.iter_mut().filter(|a| a.kind[0] == OWN) {

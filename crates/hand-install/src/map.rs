@@ -20,8 +20,8 @@ pub const TABLE: Area = area(0x8000, 0x1000);
 pub const LOADER: Area = area(0, TABLE.at);
 pub const OTADATA: Area = area(0x9000, 0x2000);
 pub const LOCK: Area = area(0xB000, 0x4000);
-pub const SLOTS: [Area; 2] = [area(0x1_0000, 0x4C_0000), area(0x4D_0000, 0x4C_0000)];
-pub const RUNE: Area = area(0x99_0000, 0x30_0000);
+pub const SLOTS: [Area; 2] = [area(0x1_0000, 0x4F_0000), area(0x50_0000, 0x4F_0000)];
+pub const RUNE: Area = area(0x9f_0000, 0x2a_0000);
 /// Records, messages, settings and log, which lie side by side.
 pub const STORES: Area = area(0xC9_0000, 0x37_0000);
 

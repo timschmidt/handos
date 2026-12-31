@@ -52,7 +52,9 @@ pub fn build(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
 
 pub fn docs(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
     let mut c = gate.program("cargo", "");
-    let good = gate.tests(log, c.args(["test", "--doc", "--workspace", "--all-features", "--locked"]))?;
+    // `--doc` asks a copied library too, though its Cargo.toml says no: its examples want what is not built here.
+    let copied = ["--exclude", "sntrup761"];
+    let good = gate.tests(log, c.args(["test", "--doc", "--workspace", "--all-features", "--locked"]).args(copied))?;
     if !good {
         return Ok(End::Failed("cargo test --doc".into()));
     }

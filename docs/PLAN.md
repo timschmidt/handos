@@ -33,7 +33,7 @@ The goal now includes a small IDE for Rune, bindings for the HandOS interface an
 - **D-11 App language.** Rune replaces the WebAssembly apps once planned for after 1.0. One way to write apps, not two.
 - **D-12 Flash space.** Rune gets 3 MB. The world overview map moves to the card, and the record store shrinks from 5 to 3.75 MB. By my estimate that means a limit of 10,000 events instead of 20,000 if notes are to keep about 1.3 MB.
 - **D-13 Apps from other people.** Allowed from a file, card or mesh, never started by themselves, always with the list of what they ask for. HandOS will not call this safe: Rune's own book says its limits are only "meant to move Rune toward running untrusted code", and nothing in the hardware stops a faulty app yet. Correction: an earlier version said the chip has no memory protection. It has a permission controller and a "world controller" that could fence off the Rune image; whether they work with Rust and PSRAM is looked into in R.3.
-- **D-14 A new flash layout before the first release.** With encryption for the web, music, sync, time zones and games the firmware needs about 4.4 MB, and the rest of 1.0 some 0.5 MB more. So each slot grows to 4.75 MB and the record store shrinks to 2.25 MB. The language reference moves into the Rune image, which becomes a general second image; codecs and speech can follow if space runs short. Without the second image the start, lock, notes, calendar, alarms, messages, maps and updates still work. After the first release this layout cannot change any more.
+- **D-14 A new flash layout before the first release.** With encryption for the web, music, sync, time zones and games the firmware needs about 4.4 MB, and the rest of 1.0 some 0.5 MB more. So each slot grows to 4.75 MB and the record store shrinks to 2.25 MB. The language reference moves into the Rune image, which becomes a general second image; codecs and speech can follow if space runs short. Without the second image the start, lock, notes, calendar, alarms, messages, maps and updates still work. After the first release this layout cannot change any more. *Changed once more on 2026-12-31:* Bluetooth and the protection against quantum computers together left 11 KB, so each slot has 4.94 MB now, and Rune's place 2.6 instead of 3 MB.
 
 ## What 1.0 contains
 
@@ -150,8 +150,8 @@ Budgets, checked by the build and measured on the device:
 
 ### Flash (16 MB)
 
-- Two firmware slots of 4.75 MB (D-14), so an update can fall back.
-- One Rune image of up to 3 MB less 16 KB, which hold its signatures: compiler, bindings and reference. It exists once. If its update breaks, HandOS runs on and only Rune apps wait until it is written again. An update writes it only after the new firmware has passed its trial, so that a firmware that fails comes back to its own Rune image. Firmware and Rune come in one signed file; a release starts only a signed Rune image, and one whose interface version matches.
+- Two firmware slots of 4.94 MB (D-14), so an update can fall back.
+- One Rune image of up to 2.6 MB less 16 KB, which hold its signatures: compiler, bindings and reference. It exists once. If its update breaks, HandOS runs on and only Rune apps wait until it is written again. An update writes it only after the new firmware has passed its trial, so that a firmware that fails comes back to its own Rune image. Firmware and Rune come in one signed file; a release starts only a signed Rune image, and one whose interface version matches.
 - Record store 2.25 MB (D-14), messages 1 MB, settings and crash log 0.19 MB, boot data 0.06 MB. The world overview map moves to the card.
 - Fonts and icons are part of the firmware: measured, they need about 0.1 MB, not the 2 MB first planned.
 - The organiser works completely without an SD card.
@@ -442,7 +442,7 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 - **R.3 (L)** Mostly done: Rune is a second image with its own place in flash, checked by hash and version at each start, and replaced when it hangs. Scrolling holds 29 pictures a second while Rune compiles. Tried and dropped: the chip's permission controller, as it would need our own exception handling throughout the system. So a crash inside Rune's own machine code can still restart the device. Open: a signature checked when the image is installed, and its update.
 - **R.4 (L)** Bindings with permissions and limits. **R.5 (L)** Editor and Run. **R.6 (M)** Reference, made by `xtask`. **R.7 (M)** Launcher, Find, alarms, sharing, removal. **R.8 (S)** Five sample apps that are also the test: tip calculator, habit list, weather, track statistics, a small game.
 - *Exit:* the "done when" above, done by you by hand on the unit.
-- R.4 to R.6 are built in the simulator first. R.3 must come before the first release, because the flash layout cannot change later without erasing the device. The sizes have to be looked at once more then: with Bluetooth, the protection against quantum computers and WireGuard a release comes close to the 200 KB that must stay free, while Rune's place is filled to 76 %. Moving 384 KB from there to the slots gives each 192 KB.
+- R.4 to R.6 are built in the simulator first. R.3 must come before the first release, because the flash layout cannot change later without erasing the device. The sizes were looked at once more on 2026-12-31, and 384 KB moved from Rune's place to the slots.
 
 ### M9 Refinement
 - **9.1 (M)** Power tuning against measurements. **9.2 (M)** Speed tuning. **9.3 (M)** Large text, screen reader, reduced motion. **9.4 (S)** German and French as a test of translation. **9.5 (M)** A second week of daily use, then fixes.

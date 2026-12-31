@@ -23,7 +23,7 @@ hand-rune-abi = { path = "../crates/hand-rune-abi" }
 rlsf = { version = "0.2.3", default-features = false }
 
 [profile.release]
-# 3 MB is little for a compiler.
+# 2.6 MB is little for a compiler.
 opt-level = "s"
 lto = "fat"
 codegen-units = 1
