@@ -27,6 +27,15 @@ fn page_of(cx: &Cx<'_>, r: Radio) -> Option<Id> {
     }
 }
 
+/// Switches a radio, or says what keeps it off. A receiver may stay on in an
+/// aeroplane.
+pub(super) fn set_radio(cx: &mut Cx<'_>, r: Radio, on: bool) {
+    if on && r != Radio::Gps && cx.sys.flag(Flag::Aeroplane) {
+        return cx.toast(cx.s.wifi_off_plane);
+    }
+    cx.sys.set_radio(r, on);
+}
+
 #[derive(Default)]
 pub struct Radios;
 
@@ -69,17 +78,17 @@ impl Screen for Radios {
             let switch = st.on.is_some() && ui.touched(Rect::new(SWITCH_X, at.y, at.w - SWITCH_X, at.h)).clicked;
             let hit = ui.row(at, &row);
             match (st.on, page) {
-                (Some(on), _) if switch || (hit.clicked && space) => cx.sys.set_radio(r, !on),
+                (Some(on), _) if switch || (hit.clicked && space) => set_radio(cx, r, !on),
                 (_, Some(page)) if hit.clicked || hit.held => nav = Nav::Go(page, 0),
-                (Some(on), None) if hit.clicked => cx.sys.set_radio(r, !on),
+                (Some(on), None) if hit.clicked => set_radio(cx, r, !on),
                 _ => {}
             }
         }
         let y = area.y + 8;
-        ui.c.text(8, y, s.radio_power, &SMALL_BOLD, Ink::Black);
+        // Where nobody measures it there is nothing to say.
         let measured = Radio::ALL.iter().any(|r| cx.sys.radio(*r).share != 0);
-        if !measured {
-            ui.c.text(8, y + 15, s.not_measured, &SMALL, Ink::Black);
+        if measured {
+            ui.c.text(8, y, s.radio_power, &SMALL_BOLD, Ink::Black);
         }
         for (i, (r, name)) in [(Radio::Mesh, s.lora), (Radio::Wifi, s.wifi), (Radio::Gps, s.gps)].iter().enumerate() {
             if !measured {
@@ -134,7 +143,7 @@ impl Screen for Wifi {
         let row = Row::new(cx.s.wifi).bold().last();
         let row = if st.on.is_some() { row.toggle(on) } else { row.second(&st.detail) };
         if ui.row(area.take_top(ROW), &row).clicked && st.on.is_some() {
-            cx.sys.set_radio(Radio::Wifi, !on);
+            set_radio(cx, Radio::Wifi, !on);
         }
         // The rule takes the row's last line, so that whole rows fit below.
         ui.c.fill(Rect::new(0, area.y - 1, area.w, 2), Ink::Black);

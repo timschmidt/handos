@@ -71,7 +71,7 @@ impl QuickPanel {
             if tile(ui, r, im, name, &state, on == Some(true)) {
                 match (what, on) {
                     (_, None) => cx.toast(s.not_there),
-                    (Tile::Radio(r), Some(on)) => cx.sys.set_radio(r, !on),
+                    (Tile::Radio(r), Some(on)) => super::radios::set_radio(cx, r, !on),
                     (Tile::Flag(f), Some(on)) => cx.sys.set_flag(f, !on),
                 }
             }

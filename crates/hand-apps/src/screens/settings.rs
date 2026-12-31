@@ -381,7 +381,9 @@ impl SettingsPage {
             y += 36;
         }
         ui.c.hline(0, 100, SCREEN.w);
-        for (i, name) in s.stores.iter().enumerate() {
+        // Without the rows if nobody has counted, as on the device today.
+        let counted = (0..s.stores.len()).any(|i| cx.sys.used(i).is_some());
+        for (i, name) in s.stores.iter().enumerate().filter(|_| counted) {
             let used = cx.sys.used(i).map_or("–".into(), kb);
             let r = Rect::new(0, 101 + i as i32 * ROW_COMPACT, SCREEN.w, ROW_COMPACT);
             draw_row(&mut ui.c, r, &Row::new(name).value(&used), false);
@@ -391,11 +393,12 @@ impl SettingsPage {
             CardUse::Unreadable => s.format_note,
             _ => s.storage_page_note,
         };
-        ui.c.paragraph(8, 230, 224, 13, note, &SMALL, Ink::Black);
+        let y = if counted { 230 } else { 110 };
+        ui.c.paragraph(8, y, 224, 13, note, &SMALL, Ink::Black);
         let trash = cx.sys.trash_on_card();
         if trash > 0 {
             let used = kb(u32::try_from(trash.div_ceil(1000)).unwrap_or(u32::MAX));
-            ui.c.text(8, 260, &text!("{}: {used} {}", s.trash, s.trash_on_card) as &Str<48>, &SMALL, Ink::Black);
+            ui.c.text(8, y + 30, &text!("{}: {used} {}", s.trash, s.trash_on_card) as &Str<48>, &SMALL, Ink::Black);
         }
         // How full it is can take a while to find out, and nobody waits for that.
         let card = cx.sys.has(Part::Card);

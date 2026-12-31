@@ -1102,14 +1102,14 @@
   "id": "88c-ejected",
   "group": "Settings pages",
   "note": "After Eject. Everything is written and closed, and the card is left alone until one is put in or the owner wants it back.",
-  "black": 0.099,
+  "black": 0.082,
   "grey": false
  },
  {
   "id": "88d-unreadable",
   "group": "Settings pages",
   "note": "A card without a file system that HandOS knows: a new one, or one that was pulled out while it was formatted. Only here does Format stand alone.",
-  "black": 0.098,
+  "black": 0.081,
   "grey": false
  },
  {

@@ -175,9 +175,7 @@ def set_ejected(c):
         ui.progress(c, 8, y + 16, 224, frac, 9)
         y += 36
     c.rect(0, 100, W, 1)
-    for i, a in enumerate(("Music", "Pictures", "Recordings", "Maps", "Everything else")):
-        ui.row(c, 101 + i * ROWC, a, value="–", h=ROWC)
-    c.para(8, 230, "You can take the card out now. When you put a card in, HandOS uses it by itself.", 224, "small", 13)
+    c.para(8, 110, "You can take the card out now. When you put a card in, HandOS uses it by itself.", 224, "small", 13)
     ui.bar(c, ("Use it again", {"default": True}), right=("Trash",))
 
 
@@ -191,9 +189,7 @@ def set_unreadable(c):
         ui.progress(c, 8, y + 16, 224, frac, 9)
         y += 36
     c.rect(0, 100, W, 1)
-    for i, a in enumerate(("Music", "Pictures", "Recordings", "Maps", "Everything else")):
-        ui.row(c, 101 + i * ROWC, a, value="–", h=ROWC)
-    c.para(8, 230, "HandOS does not know how to read this card. A computer may. If nothing on it is needed, format it.", 224, "small", 13)
+    c.para(8, 110, "HandOS does not know how to read this card. A computer may. If nothing on it is needed, format it.", 224, "small", 13)
     ui.bar(c, "Format…", right=("Trash",))
 
 

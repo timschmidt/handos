@@ -54,7 +54,9 @@ impl Screen for Power {
             _ if b.hours_left == 0 => (s.not_measured.into(), ""),
             (false, false) => (s.duration(u32::from(b.hours_left) * 60), s.at_todays_use),
         };
-        c.text(134, 40, &head, &UI_BOLD, Ink::Black);
+        // As wide as it may be beside the number.
+        let font = if UI_BOLD.width(&head) > 100 { &SMALL_BOLD } else { &UI_BOLD };
+        c.text(134, 40, &head, font, Ink::Black);
         c.text(134, 56, note, &SMALL, Ink::Black);
         let sign = if b.milliamps < 0 { "−" } else { "+" };
         let (v, cv) = (b.millivolts / 1000, b.millivolts % 1000 / 10);
@@ -63,25 +65,27 @@ impl Screen for Power {
             c.text(134, 72, &text!("{v}.{cv:02} V   {sign}{amps} mA") as &Str<32>, &SMALL, Ink::Black);
         }
         c.hline(0, 92, 240);
-        c.text(8, 100, s.last_48_hours, &SMALL_BOLD, Ink::Black);
         let mut values = [0; 49];
         let n = cx.sys.history(&mut values).min(values.len());
-        chart(c, Rect::new(30, 116, 200, 76), &values[..n]);
-        if n == 0 {
-            c.text_centre(130, 142, s.not_measured, &SMALL, Ink::Black);
-        } else if cx.sys.knows_time() {
-            c.text(30, 196, s.weekday((now.weekday + 5) % 7), &SMALL, Ink::Black);
-            c.text_centre(130, 196, s.weekday((now.weekday + 6) % 7), &SMALL, Ink::Black);
+        // The device keeps no history yet, and an empty chart promises one.
+        let below = if n == 0 { 93 } else { 211 };
+        if n > 0 {
+            c.text(8, 100, s.last_48_hours, &SMALL_BOLD, Ink::Black);
+            chart(c, Rect::new(30, 116, 200, 76), &values[..n]);
+            if cx.sys.knows_time() {
+                c.text(30, 196, s.weekday((now.weekday + 5) % 7), &SMALL, Ink::Black);
+                c.text_centre(130, 196, s.weekday((now.weekday + 6) % 7), &SMALL, Ink::Black);
+            }
+            c.text_right(230, 196, s.now_word, &SMALL, Ink::Black);
         }
-        c.text_right(230, 196, s.now_word, &SMALL, Ink::Black);
 
         let saver = cx.sys.flag(Flag::Saver);
         let row = Row::new(s.saver).second(s.saver_note).toggle(saver);
-        if cx.sys.built(Feature::Flag(Flag::Saver)) && ui.autofocus().row(Rect::new(0, 211, 240, 33), &row).clicked {
+        if cx.sys.built(Feature::Flag(Flag::Saver)) && ui.autofocus().row(Rect::new(0, below, 240, 33), &row).clicked {
             cx.sys.set_flag(Flag::Saver, !saver);
         }
         let row = Row::new(s.storage_mode).second(s.storage_note).chevron().last();
-        if cx.sys.built(Feature::Act(Action::StorageMode)) && ui.row(Rect::new(0, 244, 240, 33), &row).clicked {
+        if cx.sys.built(Feature::Act(Action::StorageMode)) && ui.row(Rect::new(0, below + 33, 240, 33), &row).clicked {
             cx.ask(Question {
                 id: 0,
                 head: s.storage_mode.trim_end_matches('…'),

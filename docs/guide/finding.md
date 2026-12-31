@@ -40,7 +40,7 @@ These are the pages that people look for:
 | change km or miles, °C or °F | **Language & region** |
 | set the PIN, or how soon it locks | **Security** |
 | join a network | **Radios**, then **Wi-Fi** |
-| see what fills the card, or open the trash | **Storage** |
+| see how full the card is, let go of it, or open the trash | **Storage** |
 | change the sound of messages and alarms | **Sound & haptics** |
 | switch the motor off | **Sound & haptics**, **Vibrate**. An alarm is then heard in headphones at best, and says so when you set it |
 | calm the picture while you scroll, or save some battery | **Display**, **Movement**: **15 fps** draws half as often, **Off** turns whole pages |

@@ -31,6 +31,6 @@ Passwords of networks are encrypted with your PIN. So after a restart the device
 
 ## Aeroplane mode
 
-**Radios** has **Aeroplane mode** at the top. It switches all radios off at once, and later brings back those that were on.
+**Radios** has **Aeroplane mode** at the top. It switches Wi-Fi and LoRa off at once, and later brings back what was on. Until then their switches stay off and say why. GPS only listens and may stay on.
 
 ![Radios](../../design/screens/10-radios.png)
