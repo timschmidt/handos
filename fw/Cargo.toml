@@ -52,7 +52,7 @@ hand-rns = { path = "../crates/hand-rns" }
 hand-rune-abi = { path = "../crates/hand-rune-abi" }
 hand-sound = { path = "../crates/hand-sound" }
 hand-ssh = { path = "../crates/hand-ssh", default-features = false }
-hand-system = { path = "../crates/hand-system" }
+hand-system = { path = "../crates/hand-system", features = ["stack"] }
 hand-term = { path = "../crates/hand-term", optional = true }
 hand-trial = { path = "../crates/hand-trial" }
 hand-ui = { path = "../crates/hand-ui" }

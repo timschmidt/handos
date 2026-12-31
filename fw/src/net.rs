@@ -42,6 +42,7 @@ use hand_ssh::{Client, Config, Memory};
 use hand_system::{
     fetch,
     nets::{self, Do, News, Order, Report, Trouble, Wanted},
+    online::Online,
 };
 use static_cell::StaticCell;
 
@@ -101,11 +102,12 @@ pub async fn hush() {
     }
 }
 
-static ONLINE: AtomicBool = AtomicBool::new(false);
+/// Whoever wants to wait for the network waits here, and not on the stack.
+static ONLINE: Online<CriticalSectionRawMutex> = Online::new();
 
 /// The owner's network is there, and has given us an address.
 pub fn is_online() -> bool {
-    ONLINE.load(Ordering::Relaxed)
+    ONLINE.is_up()
 }
 
 /// After a network was not found, or was lost.
@@ -224,9 +226,9 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>, bt: BT<'static>) {
                     let work = async {
                         match what {
                             Do::Look => look(&mut radio).await,
-                            Do::Join(w) => join(&mut radio, stack, &w).await,
+                            Do::Join(w) => join(&mut radio, &w).await,
                             Do::Leave | Do::Off => {
-                                leave(&mut radio, stack).await;
+                                leave(&mut radio).await;
                                 News::Done
                             }
                         }
@@ -244,7 +246,7 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>, bt: BT<'static>) {
                     };
                     match done {
                         None if looks => {}
-                        None => leave(&mut radio, stack).await,
+                        None => leave(&mut radio).await,
                         Some(news) => {
                             if matches!(news, News::Joined) {
                                 joined = Joined::Settings;
@@ -272,7 +274,7 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>, bt: BT<'static>) {
                 Ask::Leave if joined == Joined::Settings => println!("hand_error switch it off in the settings"),
                 Ask::Leave => {
                     if core::mem::replace(&mut joined, Joined::No) != Joined::No {
-                        leave(&mut radio, stack).await;
+                        leave(&mut radio).await;
                     }
                     again = Instant::MAX;
                 }
@@ -373,16 +375,16 @@ fn offers(m: AuthenticationMethod) -> Offers {
 
 /// Leaves whatever there is. The next network must not begin with the address
 /// of this one.
-async fn leave(radio: &mut WifiController<'_>, stack: Stack<'static>) {
+async fn leave(radio: &mut WifiController<'_>) {
     const LIMIT: Duration = Duration::from_secs(3);
     _ = with_timeout(LIMIT, radio.disconnect_async()).await;
     _ = radio.set_config(&WifiConfig::Station(StationConfig::default()));
-    _ = with_timeout(LIMIT, stack.wait_config_down()).await;
+    _ = with_timeout(LIMIT, ONLINE.until(false)).await;
 }
 
 /// Joins what the owner has chosen in the settings, once.
-async fn join(radio: &mut WifiController<'_>, stack: Stack<'static>, w: &Wanted) -> News {
-    leave(radio, stack).await;
+async fn join(radio: &mut WifiController<'_>, w: &Wanted) -> News {
+    leave(radio).await;
     if !choose(radio, w.ssid.bytes(), w.password.as_ref().map_or("", |p| p.as_str())) {
         return News::Failed(Trouble::Other);
     }
@@ -399,12 +401,12 @@ async fn join(radio: &mut WifiController<'_>, stack: Stack<'static>, w: &Wanted)
     };
     println!("hand_net joined={} ms={}", why.is_none(), start.elapsed().as_millis());
     if let Some(why) = why {
-        leave(radio, stack).await;
+        leave(radio).await;
         return News::Failed(why);
     }
-    if with_timeout(Duration::from_secs(15), stack.wait_config_up()).await.is_err() {
+    if with_timeout(Duration::from_secs(15), ONLINE.until(true)).await.is_err() {
         println!("hand_net no address");
-        leave(radio, stack).await;
+        leave(radio).await;
         return News::Failed(Trouble::NoAddress);
     }
     News::Joined
@@ -435,16 +437,12 @@ async fn connect(radio: &mut WifiController<'_>) -> Instant {
 
 /// Knows whether there is an address, and tells the interface.
 async fn watch(stack: Stack<'static>) {
-    loop {
-        stack.wait_config_up().await;
-        ONLINE.store(true, Ordering::Relaxed);
-        println!("hand_net online");
-        crate::input::send(crate::input::What::Services).await;
-        stack.wait_config_down().await;
-        ONLINE.store(false, Ordering::Relaxed);
-        println!("hand_net offline");
-        crate::input::send(crate::input::What::Services).await;
-    }
+    ONLINE
+        .follow(stack, async |up| {
+            println!("hand_net {}", if up { "online" } else { "offline" });
+            crate::input::send(crate::input::What::Services).await;
+        })
+        .await;
 }
 
 /// A socket for one server, as `sntp` wants it.
@@ -499,7 +497,7 @@ async fn keep_time(stack: Stack<'static>) {
     let (mut failed, mut from) = (0u32, 0);
     let mut due = Instant::MIN;
     loop {
-        stack.wait_config_up().await;
+        ONLINE.until(true).await;
         if !live::wants_network_time() {
             live::NET_CLOCK.wait().await;
             continue;

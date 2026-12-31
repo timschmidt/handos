@@ -52,6 +52,8 @@ pub mod listing;
 pub mod map;
 pub mod motion;
 pub mod nets;
+#[cfg(feature = "stack")]
+pub mod online;
 pub mod organiser;
 mod outgoing;
 pub mod part;
