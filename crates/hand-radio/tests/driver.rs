@@ -152,7 +152,7 @@ fn errors_are_reported_and_then_repaired() {
     assert_eq!(run(&chip, radio.level()), Ok(-115));
 
     chip.borrow_mut().broken_calibration = true;
-    run(&chip, radio.off()).unwrap();
+    radio.off().unwrap();
     assert_eq!(run(&chip, radio.listen(US, ON)), Err(Error::Fault(1 << 5)));
     chip.borrow_mut().broken_calibration = false;
     assert_eq!(run(&chip, radio.listen(US, ON)), Ok(()));

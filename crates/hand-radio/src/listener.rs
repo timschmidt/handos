@@ -97,7 +97,7 @@ where
         match (on, was) {
             (false, State::Off) => {}
             (false, _) => {
-                self.stop(State::Off, now_ms).await;
+                self.stop(State::Off, now_ms);
                 self.faults = 0;
             }
             (true, State::GivenUp(_)) => {}
@@ -157,7 +157,7 @@ where
         match self.radio.check().await {
             Ok(crate::Health::Good) => self.faults = 0,
             // It was started again, and has yet to show that it works.
-            Ok(crate::Health::Restarted) => self.count_fault(Error::Fault(0), now_ms).await,
+            Ok(crate::Health::Restarted) => self.count_fault(Error::Fault(0), now_ms),
             Err(e) => self.fault(e, now_ms).await,
         }
     }
@@ -223,7 +223,7 @@ where
             self.tune(now_ms).await;
         } else {
             // A pin that cannot be set cannot be helped.
-            let _ = self.radio.off().await;
+            let _ = self.radio.off();
         }
     }
 
@@ -236,30 +236,30 @@ where
                 }
                 self.state = State::Listening;
             }
-            Err(e) => self.stop(State::GivenUp(e), now_ms).await,
+            Err(e) => self.stop(State::GivenUp(e), now_ms),
         }
     }
 
     /// The driver has already tried a reset and a new start of the supply. One more time, and not for ever.
     async fn fault(&mut self, e: Error, now_ms: u64) {
-        self.count_fault(e, now_ms).await;
+        self.count_fault(e, now_ms);
         if self.state == State::Listening {
             self.tune(now_ms).await;
         }
     }
 
-    async fn count_fault(&mut self, e: Error, now_ms: u64) {
+    fn count_fault(&mut self, e: Error, now_ms: u64) {
         self.faults += 1;
         if self.faults >= FAULTS {
-            self.stop(State::GivenUp(e), now_ms).await;
+            self.stop(State::GivenUp(e), now_ms);
         }
     }
 
-    async fn stop(&mut self, state: State, now_ms: u64) {
+    fn stop(&mut self, state: State, now_ms: u64) {
         if self.state == State::Listening {
             self.before += now_ms.saturating_sub(self.since);
         }
         self.state = state;
-        let _ = self.radio.off().await;
+        let _ = self.radio.off();
     }
 }

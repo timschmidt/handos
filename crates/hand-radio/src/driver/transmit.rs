@@ -7,7 +7,7 @@ use embedded_hal_async::delay::DelayNs;
 use embedded_hal_async::digital::Wait;
 use embedded_hal_async::spi::{Operation, SpiDevice};
 
-use super::{Board, Error, MAX_PACKET, MODE_RX, Pins, Radio, irq, mode, steps};
+use super::{Board, Error, MAX_PACKET, MODE_RX, Pins, Radio, irq, mode, packet_params, steps};
 use crate::airtime::{Airtime, Hold, Record};
 use crate::lora::{Bandwidth, Link, Spreading};
 use crate::region::{AntennaFitted, Grant, Refusal, Region, Rule};
@@ -167,13 +167,13 @@ where
         self.change_register(reg::TX_CLAMP, !0, 0x1E).await?;
         // SX1262 at up to +22 dBm, table 13-21.
         self.command(&[op::PA_CONFIG, 0x04, 0x07, 0x00, 0x01]).await?;
-        self.write_register(reg::CURRENT_LIMIT, &[0x38]).await?;
+        self.write_register(reg::CURRENT_LIMIT, 0x38).await?;
         // 200 us ramp keeps the edges of the signal inside its channel.
         self.command(&[op::TX_PARAMS, grant.power_dbm as u8, 0x04]).await?;
         // Erratum 15.1: signal quality at 500 kHz.
         let keep = if link.bandwidth == Bandwidth::Khz500 { 0 } else { 0x04 };
         self.change_register(reg::TX_MODULATION, !0x04, keep).await?;
-        self.packet_params(link, data.len() as u8).await?;
+        self.command(&packet_params(link, data.len() as u8)).await?;
         self.idle().await?;
         let sent = self.spi.transaction(&mut [Operation::Write(&[op::WRITE_BUFFER, 0]), Operation::Write(data)]).await;
         self.outcome(sent.map_err(|_| Error::Bus))?;

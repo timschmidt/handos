@@ -51,7 +51,7 @@ fn receive_only_radio_never_transmits() {
             2 => drop(run(&chip, radio.level())),
             3 => drop(run(&chip, radio.channel_active())),
             4 => drop(run(&chip, radio.check())),
-            5 => drop(run(&chip, radio.off())),
+            5 => drop(radio.off()),
             6 => drop(run_for(&chip, 5000, radio.wait())),
             7 => drop(run(&chip, radio.read(&mut buf))),
             8 => drop(chip.borrow_mut().hear(packet(&[1, 2, 3]))),

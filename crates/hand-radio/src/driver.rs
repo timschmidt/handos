@@ -295,10 +295,10 @@ where
     /// For the first meeting with a board: switch the chip on, reset it, ask, and switch it off again. Only questions
     /// are sent, so it stays in standby, as after every reset.
     pub async fn look(&mut self) -> Result<Look, Error> {
-        self.off().await?;
+        self.off()?;
         self.delay.delay_ms(50).await;
         let answer = self.ask_only().await;
-        self.off().await?;
+        self.off()?;
         answer
     }
 
@@ -387,7 +387,7 @@ where
     }
 
     /// Switch the radio off. The next call that needs it switches it on again.
-    pub async fn off(&mut self) -> Result<(), Error> {
+    pub fn off(&mut self) -> Result<(), Error> {
         self.ready = false;
         // Low as well, or the pin would feed the unpowered chip.
         self.pins.reset.set_low().map_err(|_| Error::Bus)?;
@@ -417,30 +417,16 @@ where
 
     async fn start_receiver(&mut self, cycle: Option<(u32, u32)>) -> Result<(), Error> {
         self.cycling = cycle.is_some();
-        match cycle {
-            None => self.command(&[op::RX, 0xFF, 0xFF, 0xFF]).await,
-            Some((listen, sleep)) => {
-                let [_, l1, l2, l3] = steps(listen).to_be_bytes();
-                let [_, s1, s2, s3] = steps(sleep).to_be_bytes();
-                self.command(&[op::RX_DUTY_CYCLE, l1, l2, l3, s1, s2, s3]).await
-            }
-        }
+        let Some((listen, sleep)) = cycle else { return self.command(&[op::RX, 0xFF, 0xFF, 0xFF]).await };
+        let [_, l1, l2, l3] = steps(listen).to_be_bytes();
+        let [_, s1, s2, s3] = steps(sleep).to_be_bytes();
+        self.command(&[op::RX_DUTY_CYCLE, l1, l2, l3, s1, s2, s3]).await
     }
 
     /// Set the chip to the chosen channel and listen, starting from any state it can be in.
     async fn stop_and_resume(&mut self) -> Result<(), Error> {
         self.wake_to_standby().await?;
         let Some((link, how)) = self.channel else { return Ok(()) };
-        self.command(&[op::PACKET_TYPE, 0x01]).await?;
-        // Steps of 32 MHz / 2^25.
-        let [f1, f2, f3, f4] = (((link.frequency_hz as u64) << 25) / 32_000_000).to_be_bytes()[4..] else {
-            return Err(Error::Frequency);
-        };
-        self.command(&[op::FREQUENCY, f1, f2, f3, f4]).await?;
-        let (sf, cr) = (link.spreading as u8, link.coding as u8 - 4);
-        self.command(&[op::MODULATION, sf, link.bandwidth.code(), cr, link.low_data_rate() as u8]).await?;
-        self.packet_params(&link, MAX_PACKET as u8).await?;
-        self.write_register(reg::SYNC_WORD, &link.sync_word.to_be_bytes()).await?;
         // Erratum 15.4: receiving with standard polarity needs bit 2 set. It is after a reset, and nothing here clears it.
         let mut polarity = [0];
         self.read_register(reg::IQ_POLARITY, &mut polarity).await?;
@@ -448,16 +434,27 @@ where
             self.ready = false;
             return Err(Error::Fault(0));
         }
+        // Steps of 32 MHz / 2^25.
+        let [f1, f2, f3, f4] = (((link.frequency_hz as u64) << 25) / 32_000_000).to_be_bytes()[4..] else {
+            return Err(Error::Frequency);
+        };
+        let (sf, cr) = (link.spreading as u8, link.coding as u8 - 4);
+        let [s1, s2] = link.sync_word.to_be_bytes();
+        let [a1, a2] = reg::SYNC_WORD.to_be_bytes();
+        let [g1, g2] = reg::RX_GAIN.to_be_bytes();
         let boosted = how == Listen::Continuous { boosted: true };
-        self.write_register(reg::RX_GAIN, &[if boosted { 0x96 } else { 0x94 }]).await?;
-        self.clear_irq(!0).await?;
-        self.start_receiver(self.duty_cycle()).await
-    }
-
-    async fn packet_params(&mut self, link: &Link, len: u8) -> Result<(), Error> {
-        let [p1, p2] = link.preamble.to_be_bytes();
-        // Explicit header, CRC on, standard polarity.
-        self.command(&[op::PACKET_PARAMS, p1, p2, 0x00, len, 0x01, 0x00]).await
+        let cycle = self.duty_cycle();
+        self.commands(&[
+            &[op::PACKET_TYPE, 0x01],
+            &[op::FREQUENCY, f1, f2, f3, f4],
+            &[op::MODULATION, sf, link.bandwidth.code(), cr, link.low_data_rate() as u8],
+            &packet_params(&link, MAX_PACKET as u8),
+            &[op::WRITE_REGISTER, a1, a2, s1, s2],
+            &[op::WRITE_REGISTER, g1, g2, if boosted { 0x96 } else { 0x94 }],
+            &[op::CLEAR_IRQ, 0xFF, 0xFF],
+        ])
+        .await?;
+        self.start_receiver(cycle).await
     }
 
     async fn level_now(&mut self) -> Result<i16, Error> {
@@ -507,33 +504,39 @@ where
         if sync != [0x14, 0x24] {
             return Err(Error::Fault(0));
         }
-        if let Some(tcxo) = self.board.tcxo {
-            let [_, t1, t2, t3] = steps(tcxo.start_us).to_be_bytes();
-            self.command(&[op::TCXO, tcxo.voltage, t1, t2, t3]).await?;
-        }
         // With a TCXO the first start of the oscillator always reports a failure (data sheet 13.3.6).
-        self.command(&[op::CLEAR_ERRORS, 0, 0]).await?;
-        self.command(&[op::REGULATOR, self.board.dcdc as u8]).await?;
-        self.command(&[op::CALIBRATE, 0x7F]).await?;
-        if let Some((link, _)) = self.channel
-            && let Some([from, to]) = image_band(link.frequency_hz)
-        {
-            self.command(&[op::CALIBRATE_IMAGE, from, to]).await?;
-        }
+        let tcxo = self.board.tcxo.map(|t| {
+            let [_, t1, t2, t3] = steps(t.start_us).to_be_bytes();
+            [op::TCXO, t.voltage, t1, t2, t3]
+        });
+        let band = self.channel.and_then(|(link, _)| image_band(link.frequency_hz));
+        let image = band.map(|[from, to]| [op::CALIBRATE_IMAGE, from, to]);
+        self.commands(&[
+            tcxo.as_ref().map_or(&[], |t| t),
+            &[op::CLEAR_ERRORS, 0, 0],
+            &[op::REGULATOR, self.board.dcdc as u8],
+            &[op::CALIBRATE, 0x7F],
+            image.as_ref().map_or(&[], |i| i),
+        ])
+        .await?;
         let errors = self.device_errors().await?;
         if errors != 0 {
             return Err(Error::Fault(errors));
         }
-        self.command(&[op::DIO2_SWITCH, self.board.dio2_switch as u8]).await?;
-        self.command(&[op::PACKET_TYPE, 0x01]).await?;
-        self.command(&[op::BUFFER_BASE, 0, 0]).await?;
-        // After sending or detecting: standby on the RC oscillator.
-        self.command(&[op::FALLBACK, 0x20]).await?;
         let [u1, u2] = irq::USED.to_be_bytes();
         let [w1, w2] = irq::WAKING.to_be_bytes();
-        self.command(&[op::DIO_IRQ, u1, u2, w1, w2, 0, 0, 0, 0]).await?;
-        // Keep the receiver gain through the sleep of the duty cycle (data sheet 9.6).
-        self.write_register(reg::RETENTION, &[0x01, 0x08, 0xAC]).await?;
+        let [r1, r2] = reg::RETENTION.to_be_bytes();
+        self.commands(&[
+            &[op::DIO2_SWITCH, self.board.dio2_switch as u8],
+            &[op::PACKET_TYPE, 0x01],
+            &[op::BUFFER_BASE, 0, 0],
+            // After sending or detecting: standby on the RC oscillator.
+            &[op::FALLBACK, 0x20],
+            &[op::DIO_IRQ, u1, u2, w1, w2, 0, 0, 0, 0],
+            // Keep the receiver gain through the sleep of the duty cycle (data sheet 9.6).
+            &[op::WRITE_REGISTER, r1, r2, 0x01, 0x08, 0xAC],
+        ])
+        .await?;
         self.stop_and_resume().await
     }
 
@@ -556,7 +559,7 @@ where
         self.cycling = false;
         if was_cycling {
             // Erratum 15.3: a receive timer left running would end the next reception early.
-            self.write_register(reg::RTC_CONTROL, &[0x00]).await?;
+            self.write_register(reg::RTC_CONTROL, 0x00).await?;
             self.change_register(reg::EVENT_MASK, !0, 0x02).await?;
         }
         Ok(())
@@ -585,14 +588,23 @@ where
     }
 
     async fn command(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        self.idle().await?;
-        let result = self.spi.write(bytes).await.map_err(|_| Error::Bus);
-        self.outcome(result)
+        self.commands(&[bytes]).await
+    }
+
+    /// One after the other, without those that are empty. Each place that waits for the chip costs some 100 bytes of
+    /// the firmware, so there is one for all of a list.
+    async fn commands(&mut self, all: &[&[u8]]) -> Result<(), Error> {
+        for bytes in all.iter().filter(|b| !b.is_empty()) {
+            self.query(bytes, &mut []).await?;
+        }
+        Ok(())
     }
 
     async fn query(&mut self, bytes: &[u8], answer: &mut [u8]) -> Result<(), Error> {
         self.idle().await?;
-        let result = self.spi.transaction(&mut [Operation::Write(bytes), Operation::Read(answer)]).await;
+        let parts = if answer.is_empty() { 1 } else { 2 };
+        let mut all = [Operation::Write(bytes), Operation::Read(answer)];
+        let result = self.spi.transaction(&mut all[..parts]).await;
         self.outcome(result.map_err(|_| Error::Bus))
     }
 
@@ -614,19 +626,22 @@ where
         self.query(&[op::READ_REGISTER, a, b, 0], answer).await
     }
 
-    async fn write_register(&mut self, at: u16, bytes: &[u8]) -> Result<(), Error> {
+    async fn write_register(&mut self, at: u16, value: u8) -> Result<(), Error> {
         let [a, b] = at.to_be_bytes();
-        self.idle().await?;
-        let address = [op::WRITE_REGISTER, a, b];
-        let result = self.spi.transaction(&mut [Operation::Write(&address), Operation::Write(bytes)]).await;
-        self.outcome(result.map_err(|_| Error::Bus))
+        self.command(&[op::WRITE_REGISTER, a, b, value]).await
     }
 
     async fn change_register(&mut self, at: u16, keep: u8, set: u8) -> Result<(), Error> {
         let mut value = [0];
         self.read_register(at, &mut value).await?;
-        self.write_register(at, &[value[0] & keep | set]).await
+        self.write_register(at, value[0] & keep | set).await
     }
+}
+
+fn packet_params(link: &Link, len: u8) -> [u8; 7] {
+    let [p1, p2] = link.preamble.to_be_bytes();
+    // Explicit header, CRC on, standard polarity.
+    [op::PACKET_PARAMS, p1, p2, 0x00, len, 0x01, 0x00]
 }
 
 fn mode(status: u8) -> u8 {
