@@ -6,6 +6,7 @@ mod maps;
 mod reference;
 mod sign;
 mod soak;
+mod web;
 mod zones;
 
 const HELP: &str = "\
@@ -40,6 +41,11 @@ cargo xtask reference [--check]       make the reference for the device from doc
 cargo xtask reference examples [PAGE] run its examples with the real Rune (needs Rust 1.100)
 cargo xtask reference rune            take the documentation of the standard functions
                                       out of Rune again (needs Rust 1.100)
+cargo xtask web [--without-rune]      HandOS for the browser, into target/site/try/pkg
+                                      (Rune needs Rust 1.100)
+cargo xtask web test [chromium|firefox] [--update]
+                                      go through the page in a browser without a window, and
+                                      compare it with crates/hand-web/golden (needs Node 22)
 cargo xtask zones [--check]           make the list of places for the time zone page from
                                       this computer's tz database
 cargo xtask sign new-key FILE         make the private key that signs updates, outside
@@ -66,6 +72,7 @@ fn main() -> anyhow::Result<()> {
         Some((&"licences", rest)) => licences::run(rest),
         Some((&"reference", rest)) => reference::run(rest),
         Some((&"sign", rest)) => sign::run(rest),
+        Some((&"web", rest)) => web::run_command(rest),
         Some((&"zones", rest)) => zones::run(rest),
         None | Some((&"help", _)) => {
             print!("{HELP}");

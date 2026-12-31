@@ -1,0 +1,385 @@
+// The page Try in a browser without a window: `cargo xtask web test [chromium|firefox] [--update] [--pictures FOLDER]`.
+//
+// It goes through the page as a visitor does, with real keys and a real mouse, and compares the canvas with the
+// pictures in ../golden. `--update` writes those anew: look at each before you commit it. `--pictures` also keeps the
+// whole page as it was seen on a desktop and on a phone. Node 22 or later, no packages; everything stays on 127.0.0.1.
+//
+// How the two browsers are started and spoken to follows tests/web/try.mjs of the sister project Orpheus, MIT OR
+// Apache-2.0.
+
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, extname, join, normalize, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(HERE, '../../..');
+const GOLDEN = join(HERE, '../golden');
+const args = process.argv.slice(2);
+const isUpdate = args.includes('--update');
+const pictures = args.includes('--pictures') ? resolve(args[args.indexOf('--pictures') + 1]) : null;
+const browser = args.find((a) => a === 'chromium' || a === 'firefox') ?? 'chromium';
+
+if (!existsSync(join(ROOT, 'target/site/try/pkg/hand_web_bg.wasm'))) {
+  console.error('target/site/try/pkg is missing: run `cargo xtask web` first');
+  process.exit(2);
+}
+
+// -- the server: the page in a small frame, with the rules of the site's --
+
+const RULES = "default-src 'none'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self'; " +
+  "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'";
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png',
+  '.wasm': 'application/wasm' };
+const PLACES = [
+  ['/try/pkg/', join(ROOT, 'target/site/try/pkg')], ['/try/', join(ROOT, 'site/try')], ['/golden/', GOLDEN],
+  ['/', join(ROOT, 'site')],
+];
+const frame = () => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Try it</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,">
+<link rel="stylesheet" href="../style.css"><link rel="stylesheet" href="try.css">
+<script type="module" src="try.js"></script></head><body><main>${readFileSync(join(ROOT, 'site/try/try.html'), 'utf8')}
+</main></body></html>`;
+
+const server = createServer((req, res) => {
+  const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  const head = { 'content-security-policy': RULES, 'cache-control': 'no-store' };
+  if (path === '/try/') return res.writeHead(200, { ...head, 'content-type': TYPES['.html'] }).end(frame());
+  const [start, folder] = PLACES.find(([p]) => path.startsWith(p));
+  const file = normalize(join(folder, path.slice(start.length)));
+  if (!file.startsWith(folder) || !existsSync(file) || !extname(file)) return res.writeHead(404, head).end();
+  return res.writeHead(200, { ...head, 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' })
+    .end(readFileSync(file));
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const URL_OF_PAGE = `http://127.0.0.1:${server.address().port}/try/`;
+
+// -- the browsers --
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const profile = mkdtempSync(join(tmpdir(), 'hand-web-'));
+// The same day and the same minute each time. The clock still goes.
+const CLOCK = "{ const base = Date.UTC(2026, 5, 15, 9, 41, 0); Date.now = () => base + Math.floor(performance.now()); }";
+const complaints = [];
+
+function find(names) {
+  const folders = (process.env.PATH ?? '').split(':');
+  const all = names.flatMap((n) => folders.map((f) => join(f, n)));
+  const found = process.env.BROWSER_BIN ?? all.find((p) => existsSync(p));
+  if (!found) throw new Error(`no ${names[0]} here`);
+  return found;
+}
+
+async function line(url) {
+  const ws = new WebSocket(url);
+  await new Promise((ok, bad) => { ws.onopen = ok; ws.onerror = () => bad(new Error(`no connection to ${url}`)); });
+  let last = 0;
+  const open = new Map(), hears = [];
+  ws.onmessage = ({ data }) => {
+    const m = JSON.parse(data), p = open.get(m.id);
+    if (!p) return hears.forEach((h) => h(m));
+    open.delete(m.id);
+    if (m.error) p.bad(new Error(`${p.method}: ${JSON.stringify(m.error)} ${m.message ?? ''}`)); else p.ok(m.result);
+  };
+  return {
+    call: (method, params = {}) => new Promise((ok, bad) => {
+      open.set(++last, { ok, bad, method });
+      ws.send(JSON.stringify({ id: last, method, params }));
+    }),
+    hear: (h) => hears.push(h),
+    close: () => ws.close(),
+  };
+}
+
+/// Starts it, and waits until it says where it listens.
+async function begin(bin, options, sign) {
+  const child = spawn(bin, options, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, TZ: 'Europe/London' } });
+  const address = await new Promise((ok, bad) => {
+    let text = '';
+    for (const s of [child.stdout, child.stderr]) {
+      s.on('data', (d) => {
+        text += d;
+        const m = text.match(sign);
+        if (m) ok(m[1]);
+      });
+    }
+    child.on('exit', (c) => bad(new Error(`${bin} ended (${c}): ${text.slice(-500)}`)));
+  });
+  return { child, address };
+}
+
+const KEYS = { Enter: 13, Escape: 27, Backspace: 8, ArrowUp: 38, ArrowDown: 40, ' ': 32, F2: 113, F8: 119 };
+
+async function chromium() {
+  const { child, address } = await begin(find(['chromium-browser', 'chromium', 'google-chrome']), [
+    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--mute-audio',
+    '--window-size=1280,1000', ...(process.env.CI ? ['--no-sandbox'] : []), 'about:blank',
+  ], /DevTools listening on (ws:\S+)/);
+  const list = await (await fetch(`http://${new URL(address).host}/json/list`)).json();
+  const c = await line(list.find((t) => t.type === 'page').webSocketDebuggerUrl);
+  c.hear(({ method, params: p }) => {
+    if (method === 'Runtime.exceptionThrown') complaints.push(p.exceptionDetails.exception?.description ?? 'an exception');
+    if (method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(p.type)) {
+      complaints.push(p.args.map((a) => a.value ?? a.description).join(' '));
+    }
+    if (method === 'Log.entryAdded' && p.entry.level === 'error') complaints.push(`${p.entry.text} ${p.entry.url ?? ''}`);
+  });
+  for (const d of ['Runtime', 'Page', 'Log', 'DOM']) await c.call(`${d}.enable`);
+  await c.call('Page.addScriptToEvaluateOnNewDocument', { source: CLOCK });
+  const mouse = (type, x, y, buttons) =>
+    c.call('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons, clickCount: 1 });
+  return {
+    name: (await c.call('Browser.getVersion')).product,
+    go: (url) => c.call('Page.navigate', { url }),
+    async eval(text) {
+      const r = await c.call('Runtime.evaluate', { expression: text, returnByValue: true, awaitPromise: true });
+      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+      return r.result.value;
+    },
+    async key(k) {
+      const letter = [...k].length === 1;
+      const code = /^[a-z]$/.test(k) ? `Key${k.toUpperCase()}` : k === ' ' ? 'Space' : k;
+      const what = { key: k, code, windowsVirtualKeyCode: KEYS[k] ?? k.toUpperCase().charCodeAt(0) };
+      await c.call('Input.dispatchKeyEvent', { type: 'keyDown', ...what, ...(letter ? { text: k } : {}) });
+      await c.call('Input.dispatchKeyEvent', { type: 'keyUp', ...what });
+    },
+    async drag(from, to) {
+      await mouse('mousePressed', ...from, 1);
+      for (let i = 1; to && i <= 8; i++) {
+        await mouse('mouseMoved', from[0] + ((to[0] - from[0]) * i) / 8, from[1] + ((to[1] - from[1]) * i) / 8, 1);
+        await sleep(16);
+      }
+      await sleep(40);
+      await mouse('mouseReleased', ...(to ?? from), 0);
+    },
+    async files(selector, files) {
+      const { root } = await c.call('DOM.getDocument');
+      const { nodeId } = await c.call('DOM.querySelector', { nodeId: root.nodeId, selector });
+      await c.call('DOM.setFileInputFiles', { nodeId, files });
+    },
+    size: (width, height, dots, mobile) =>
+      c.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dots, mobile }),
+    shot: async () => (await c.call('Page.captureScreenshot', { format: 'png' })).data,
+    end: () => { c.close(); child.kill(); },
+  };
+}
+
+async function firefox() {
+  writeFileSync(join(profile, 'user.js'), [
+    'user_pref("browser.shell.checkDefaultBrowser", false);', 'user_pref("datareporting.policy.dataSubmissionEnabled", false);',
+    'user_pref("media.volume_scale", "0.0");', 'user_pref("app.update.enabled", false);',
+    'user_pref("network.captive-portal-service.enabled", false);', 'user_pref("network.connectivity-service.enabled", false);',
+  ].join('\n'));
+  const { child, address } = await begin(find(['firefox']), [
+    '--headless', '--no-remote', '--profile', profile, '--remote-debugging-port=0', '--width=1280', '--height=1000', 'about:blank',
+  ], /WebDriver BiDi listening on (ws:\S+)/);
+  const c = await line(`${address}/session`);
+  const { capabilities } = await c.call('session.new', { capabilities: {} });
+  await c.call('session.subscribe', { events: ['log.entryAdded'] });
+  c.hear((m) => { if (m.method === 'log.entryAdded' && ['error', 'warn'].includes(m.params.level)) complaints.push(m.params.text); });
+  const { context } = (await c.call('browsingContext.getTree')).contexts[0];
+  await c.call('script.addPreloadScript', { functionDeclaration: `() => ${CLOCK}` });
+  const act = (id, type, actions) => c.call('input.performActions', { context, actions: [{ type, id, actions }] });
+  const CODES = { Enter: '\uE007', Escape: '\uE00C', Backspace: '\uE003', ArrowUp: '\uE013', ArrowDown: '\uE015', F2: '\uE032', F8: '\uE038' };
+  return {
+    name: `Firefox/${capabilities.browserVersion}`,
+    go: (url) => c.call('browsingContext.navigate', { context, url, wait: 'interactive' }),
+    async eval(text) {
+      const wrapped = `(async () => JSON.stringify((await (${text})) ?? null))()`;
+      const r = await c.call('script.evaluate', { expression: wrapped, target: { context }, awaitPromise: true });
+      if (r.type === 'exception') throw new Error(r.exceptionDetails.text);
+      return JSON.parse(r.result.value);
+    },
+    key: (k) => act('keys', 'key', [{ type: 'keyDown', value: CODES[k] ?? k }, { type: 'keyUp', value: CODES[k] ?? k }]),
+    drag: (from, to) => {
+      const move = ([x, y], duration) => ({ type: 'pointerMove', x: Math.round(x), y: Math.round(y), duration });
+      return act('mouse', 'pointer', [move(from, 0), { type: 'pointerDown', button: 0 },
+        ...(to ? [move(to, 130)] : []), { type: 'pause', duration: 40 }, { type: 'pointerUp', button: 0 }]);
+    },
+    async files(selector, files) {
+      const expression = `document.querySelector(${JSON.stringify(selector)})`;
+      const { result } = await c.call('script.evaluate', { expression, target: { context }, awaitPromise: false });
+      await c.call('input.setFiles', { context, element: { sharedId: result.sharedId }, files });
+    },
+    size: (width, height, dots) =>
+      c.call('browsingContext.setViewport', { context, viewport: { width, height }, devicePixelRatio: dots }),
+    shot: async () => (await c.call('browsingContext.captureScreenshot', { context })).data,
+    end: () => { c.close(); child.kill(); },
+  };
+}
+
+// -- what a visitor does --
+
+const b = await (browser === 'firefox' ? firefox() : chromium());
+let bad = 0;
+function check(what, is, more = '') {
+  if (!is) bad++;
+  console.log(`${is ? 'ok  ' : 'BAD '} ${what}${more ? `: ${more}` : ''}`);
+}
+const os = (call) => b.eval(`import('/try/pkg/hand_web.js').then((os) => os.${call})`);
+const data = (name) => b.eval(`document.getElementById('try')?.dataset.${name} ?? ''`).catch(() => '');
+async function until(what, is, seconds = 20) {
+  for (let i = 0; i < seconds * 20; i++) {
+    if (await is()) return true;
+    await sleep(50);
+  }
+  check(what, false, `not within ${seconds} s`);
+  return false;
+}
+const calm = () => until('nothing moves any more', () => os('is_calm()'));
+async function type(text) { for (const k of text) await b.key(k); }
+/// Where a dot of the device lies on the page.
+async function place(x, y) {
+  const r = await b.eval("(({ left, top, width }) => ({ left, top, width }))(document.getElementById('try-screen').getBoundingClientRect())");
+  return [r.left + ((x + 0.5) * r.width) / 240, r.top + ((y + 0.5) * r.width) / 240];
+}
+async function click(selector) {
+  const [x, y] = await b.eval(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+  await b.drag([x, y]);
+}
+
+/// The canvas against its picture: each dot dark or light. How dark it is depends on what was there before.
+async function compare(name) {
+  await sleep(150);
+  await calm();
+  const r = await b.eval(`(async () => {
+    const [w, h] = [240, 320], dark = (d) => Array.from({ length: w * h }, (_, i) => d[4 * i] < 132);
+    const now = dark(document.getElementById('try-screen').getContext('2d').getImageData(0, 0, w, h).data);
+    const c = Object.assign(document.createElement('canvas'), { width: w, height: h }), x = c.getContext('2d');
+    if (${isUpdate}) {
+      const d = x.createImageData(w, h);
+      now.forEach((is, i) => d.data.set(is ? [0, 0, 0, 255] : [255, 255, 255, 255], 4 * i));
+      x.putImageData(d, 0, 0);
+      return { url: c.toDataURL('image/png') };
+    }
+    const picture = await fetch('/golden/${name}.png');
+    if (!picture.ok) return { differ: -1 };
+    x.drawImage(await createImageBitmap(await picture.blob()), 0, 0);
+    const then = dark(x.getImageData(0, 0, w, h).data);
+    return { differ: now.reduce((n, is, i) => n + (is !== then[i]), 0) };
+  })()`);
+  if (r.url) {
+    mkdirSync(GOLDEN, { recursive: true });
+    writeFileSync(join(GOLDEN, `${name}.png`), Buffer.from(r.url.split(',')[1], 'base64'));
+    console.log(`new  ${name}.png`);
+    return;
+  }
+  check(`the page looks as ${name}.png`, r.differ === 0, r.differ < 0 ? 'there is no such picture' : `${r.differ} dots differ`);
+}
+async function keep(name) {
+  if (!pictures) return;
+  mkdirSync(pictures, { recursive: true });
+  writeFileSync(join(pictures, `${browser}-${name}.png`), Buffer.from(await b.shot(), 'base64'));
+}
+const running = () => until('HandOS runs', async () => (await data('state')) === 'running');
+const said = () => b.eval("document.getElementById('try-said').textContent");
+/// Opens an app as an owner does: Home, its first letters, Enter.
+async function open(app) {
+  await os("script('key home')");
+  await sleep(200);
+  await type(app);
+  await sleep(200);
+  await b.key('Enter');
+  await sleep(300);
+}
+
+try {
+  console.log(b.name);
+  await b.size(1280, 1000, 1, false);
+  await b.go(URL_OF_PAGE);
+  await running();
+  const ms = Number(await data('ms'));
+  check('the first screen within 3 s', ms > 0 && ms < 3000, `${ms} ms`);
+  await compare('home');
+  await until('the files of the card are there', async () => (await data('card')) === 'full', 60);
+  await until('Rune runs', async () => ['running', 'absent'].includes(await data('rune')), 60);
+  check('Rune runs in this browser', (await data('rune')) === 'running');
+
+  // The title bar: a tap there opens a menu, and Escape closes it.
+  await b.drag(await place(30, 10));
+  await sleep(300);
+  await b.key('Escape');
+  await open('calendar');
+  await compare('calendar');
+  await b.drag(await place(200, 180), await place(30, 180));
+  await sleep(300);
+  await compare('calendar-tomorrow');
+  await open('contacts');
+  await compare('contacts');
+  check('the screen reader hears the page', (await said()).includes('Bright, Sam'));
+  await open('maps');
+  await compare('maps');
+  await open('files');
+  await compare('files');
+  await keep('desktop');
+
+  await open('terminal');
+  await b.key('Enter');
+  await sleep(800);
+  await type('ls');
+  await b.key('Enter');
+  await sleep(500);
+  await compare('terminal');
+
+  await open('habits');
+  await sleep(1500);
+  await compare('rune-habits');
+
+  await open('music');
+  await click('#try-screen');
+  await os("script('open player')");
+  await os("script('key home')");
+  await open('notes');
+  await b.key('F2');
+  await b.key('n');
+  await sleep(300);
+  await type('kept by the browser');
+  await compare('note');
+  // At once: the page has to keep it while it goes.
+  await b.go(URL_OF_PAGE);
+  await running();
+  await open('notes');
+  await until('the note is there after a new start', async () => (await said()).includes('kept by the browser'), 5);
+
+  const own = join(profile, 'my own.txt');
+  writeFileSync(own, 'A file of the visitor.\n');
+  await b.files('#try-files', [own]);
+  await until('an own file is on the card', async () => (await os('files()')).some((f) => f.endsWith('/Books/my own.txt')), 5);
+  check('and comes back as it was', (await os("file('/Books/my own.txt')")) !== null);
+
+  await click('#try-erase');
+  await sleep(300);
+  await click('#try-dialog button[value="erase"]');
+  await until('it begins anew', async () => (await data('state')) === 'running' && !(await os('files()')).some((f) => f.includes('my own')), 20);
+  await open('notes');
+  check('nothing of the visitor is left', !(await said()).includes('kept by the browser'));
+
+  await b.size(390, 800, 3, true);
+  await b.go(URL_OF_PAGE);
+  await running();
+  await calm();
+  check('a phone shows the whole width', await b.eval('document.documentElement.scrollWidth <= innerWidth'));
+  await click('.try-key[data-key="c"]');
+  await click('.try-key[data-key="enter"]');
+  await sleep(500);
+  check('the keys of the page work', (await os('screen()')) !== 'Home', await os('screen()'));
+  await b.eval('scrollTo(0, 0)');
+  await keep('phone');
+
+  for (const c of new Set(complaints)) check('the browser has nothing to say', false, c);
+} catch (e) {
+  check('the test went to its end', false, e.stack);
+  for (const c of new Set(complaints)) console.log('     ', c);
+} finally {
+  await keep('last');
+  b.end();
+  server.close();
+  server.closeAllConnections();
+  await sleep(500);
+  rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+}
+console.log(bad ? `${bad} bad` : 'all good');
+process.exit(bad ? 1 : 0);
