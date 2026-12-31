@@ -105,6 +105,13 @@ pub fn stand_back() {
     }
 }
 
+/// The steps of these names, or all. `tests` runs what `build` left behind: alone it would try the programs of an
+/// earlier day and call the change good.
+fn steps(only: &[&str]) -> Vec<&'static Step> {
+    let is_wanted = |n| only.is_empty() || only.contains(&n);
+    STEPS.iter().filter(|s| is_wanted(s.name) || s.name == "build" && is_wanted("tests")).collect()
+}
+
 pub fn run(args: &[&str]) -> anyhow::Result<()> {
     of_this_tree(&std::env::current_dir()?)?;
     let (jobs, only) = jobs(args)?;
@@ -124,7 +131,7 @@ pub fn run(args: &[&str]) -> anyhow::Result<()> {
     let dir = target().join("gate");
     fs::create_dir_all(&dir)?;
     let gate = Gate { tokens: Tokens::new(&dir, jobs - lanes)?, root, dir, jobs };
-    let mut waiting: Vec<&Step> = STEPS.iter().filter(|s| only.is_empty() || only.contains(&s.name)).collect();
+    let mut waiting = steps(&only);
     let picked: Vec<_> = waiting.iter().map(|s| s.name).collect();
     let start = Instant::now();
     let mut ended: BTreeMap<&str, (End, Duration)> = BTreeMap::new();
@@ -331,6 +338,14 @@ fn size(dir: &Path) -> u64 {
             Err(_) => 0,
         })
         .sum()
+}
+
+#[test]
+fn tests_are_built_first() {
+    let names = |only: &[&str]| steps(only).iter().map(|s| s.name).collect::<Vec<_>>();
+    assert_eq!(names(&["tests"]), ["build", "tests"]);
+    assert_eq!(names(&["format"]), ["format"]);
+    assert_eq!(names(&[]).len(), STEPS.len());
 }
 
 #[test]
