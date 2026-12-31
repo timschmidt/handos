@@ -152,8 +152,9 @@ fn term() {
     struct Room {
         cells: [Cell; cells_for(80, 40)],
         marks: [Marked; 64],
-        history: [u8; 64 * 1024],
+        history: [u8; 128 * 1024],
         bits: [u8; 40 * 320],
+        flood: [u8; 8192],
     }
     let room = memory::scratch::<Room>();
     // SAFETY: written field by field here, before anything reads it.
@@ -167,6 +168,7 @@ fn term() {
         }
         (&raw mut (*r).history).write_bytes(0, 1);
         (&raw mut (*r).bits).write_bytes(0, 1);
+        (&raw mut (*r).flood).write_bytes(0, 1);
         room.assume_init_mut()
     };
     let line = b"-rw-r--r-- 1 pi pi    4711 Dec 24 10:07 \x1b[1;34mlog.csv\x1b[m\r\n";
@@ -185,6 +187,31 @@ fn term() {
         });
         let speed = 200_000 * line.len() as u64 / fed;
         println!("hand_measure term {cols}x{rows} feed_kB_s={speed} full_draw_us={all} one_key_us={one}");
+    }
+    // What a host that never stops costs before the keys have their turn: as
+    // much work as `hand_system::remote` allows, and the 8 KB that can wait.
+    const WORK: u32 = 80_000;
+    let floods: [(&str, &[u8]); 6] = [
+        ("text", line),
+        ("lines", b"y\r\n"),
+        ("clear", b"\x1b[2J"),
+        ("scroll", b"\x1b[65535S"),
+        ("repeat", b"x\x1b[65535b"),
+        ("insert", b"\x1b[4h\rx\x1b[65535b"),
+    ];
+    for (name, again) in floods {
+        room.flood.iter_mut().zip(again.iter().cycle()).for_each(|(to, b)| *to = *b);
+        let memory = Memory { cells: &mut room.cells, marks: &mut room.marks, history: &mut room.history };
+        let mut t = Terminal::new(memory, 80, 28).unwrap();
+        let (mut longest, mut of) = (0, (0, 0));
+        for _ in 0..50 {
+            let (mut work, mut took) = (WORK, 0);
+            let time = us(|| took = t.feed_some(&room.flood, &mut work));
+            if time > longest {
+                (longest, of) = (time, (took, WORK - work));
+            }
+        }
+        println!("hand_measure flood {name} longest_us={longest} bytes={} work={}", of.0, of.1);
     }
 }
 
