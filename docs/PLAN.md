@@ -71,7 +71,7 @@ Order of importance when goals conflict: never lose the owner's data; never tran
 - **LoRa** SX1262 (enable 46, reset 4, interrupt 5, busy 6): mesh, spectrum view, PC radio-modem mode. The chip answers on the unit. Until band and antenna are confirmed the firmware is built without the code that sends, a lock before the chip's select line passes a receiver's commands only, and the gate looks for both in the finished image.
 - **GPS** u-blox MIA-M10Q (enable 39, RX 44, TX 43, pulse 1) with its own backup cell: maps, tracks, time.
 - **Wi-Fi and Bluetooth LE** (in the chip): network, sync, phone companion, BLE keyboards.
-- **Cellular** A7682E, 4G model (enable 41, power key 40, UART 10/11, ring 7, reset 9, DTR 8): data by PPP, SMS, voice.
+- **Cellular** A7682E, 4G model (enable 41, power key 40, UART 10/11, ring 7, reset 9, DTR 8): SMS and calls behind the feature `cellular`, tried on no device; data later. See [Cellular](#cellular).
 - **Audio** PCM5102A, audio model (I2S 7/8/9): Music, alarms, screen reader.
 - **Microphone** PDM (17/18): Recorder and voice notes on both models. The pin that chooses its half of the clock is not connected (V1.1 schematic, page 4), so the firmware listens in both and keeps the one that is not silent. Only I2S0 can turn its bits into samples; the converter has I2S1.
 - **Motion** BHI260AP (0x28, interrupt 21): steps, raise to wake, orientation. It needs Bosch's program, 104 KB under the BSD 3-clause licence, which lies in the Rune image.
@@ -324,6 +324,16 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
 - **BLE:** phone companion, sync, keyboards. **Cellular:** data on request with a monthly counter, SMS. Automatic choice prefers USB, then Wi-Fi, then cellular.
 - **`handsync`** on the PC over USB or Wi-Fi: shows changes on both sides, backs up, then syncs. It writes ordinary iCalendar, vCard and Markdown files, so any desktop tool can use them. Pairing by a code shown on the device.
 - *Done when* a random mix of edits on both sides, with breaks at any point, ends with equal stores and nothing lost; real conflicts keep both versions.
+
+### Cellular
+
+Written from SIMCom's manuals (A76XX AT Command Manual V1.12, A7682E Hardware Design V1.05), the 3GPP documents and LilyGO's schematic of V1.1. Nobody has tried it on a 4G unit.
+
+- **When it transmits.** A modem that is on looks for a network and registers, and that is transmitting. After a start its radio is on, and the setting that says otherwise is not kept (AT manual, `AT+CFUN`). So "off" means without a supply: until the owner has chosen "4G model" and then switched Cellular on, after a question. The usual firmware has no part of it, and `tools/check_cell.py` looks for that in the finished image.
+- **Pins.** The key goes through a transistor: high presses it. Reset goes to the modem directly, which holds it at 1.8 V, so it is only ever pulled low. The supply is never cut while the modem runs, which can damage its flash; a crash or an empty battery can still do that.
+- **Voice.** Known, from the schematic: microphone and earpiece are wired to the modem's own converter, and no digital sound goes between it and the ESP32 (the resistors for that are not fitted). So HandOS only dials and answers; it can neither record a call nor play into it. Guesses, for a 4G unit to answer: which of the modem's sound outputs is wired (`AT+CSDVC`), how loud it is, and whether calls work by LTE (VoLTE) or need 2G, which many countries have switched off. That depends on the operator and the modem's firmware too.
+- **Power.** The modem draws up to 2 A for moments, straight from the battery. What that does to a battery that is almost empty, and how long one lasts with it on, has to be measured. The device does not sleep while it is on. Later: the modem's sleep by its DTR line, and waking by its ring line.
+- **Data, not built.** PPP over the same UART: `AT+CGDCONT` for the access point, `ATD*99#`, then the frames of RFC 1661 and 1662 with IPCP and PAP or CHAP. It fits into `hand-net` as one more device for the network stack beside Wi-Fi, so that all that uses sockets stays as it is. While frames go over the line no command does: either calls and texts wait, or `AT+CMUX` makes several lines of one, which costs a second layer. At 115,200 baud it is 11 KB/s at best; faster needs `AT+IPR`, and a UART that loses nothing while the flash is erased. Guess: 15 to 25 KB of flash, 6 to 8 KB of RAM, 2 KB more with `CMUX`. It also needs a counter of what was used, an access point to type, and a question before anything large.
 
 ## How it is tested
 

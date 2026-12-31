@@ -35,6 +35,7 @@ python3 tools/check_stack.py xtensa-esp32s3-elf-objdump $B/handos
 python3 tools/check_psram.py xtensa-esp32s3-elf-objdump $B/handos
 python3 tools/check_size.py xtensa-esp32s3-elf-objdump $B/handos
 python3 tools/check_radio.py xtensa-esp32s3-elf-objdump $B/handos
+python3 tools/check_cell.py $B/handos
 python3 tools/check_atomics.py xtensa-esp32s3-elf-objdump $B/handos-rune none
 python3 tools/rune_image.py xtensa-esp32s3-elf-objcopy $B/handos-rune rune.bin
 python3 tools/install.py $B/handos --rune rune.bin
@@ -65,6 +66,7 @@ python3 tools/install.py $B/handos --rune rune.bin
   - Every crate of ours stands in `fw/Cargo.toml` and says whether its sums are checked. The checks take some 30 bytes for each sum. They stay where a crate reckons with sizes or data from outside.
   - What waits for the owner, the network or a computer is built with `opt-level = "z"`, loops over pixels with 3.
 - Every firmware for this board must set the charger's limits first (`fw/src/charge.rs`): the charger's own are too high for the battery.
+- **The modem of the 4G model is in no usual firmware.** Its driver is `crates/hand-cell`, what serves it is `crates/hand-system/src/cell.rs` and `fw/src/cell.rs`, all behind the feature `cellular`, and `check_cell.py` looks for it in the finished firmware. Switching the modem on is transmitting: ask the owner of the device first. With the feature the device makes no sound before the model is chosen, and what pins 7, 8, 9 and 41 are for stays as it is until the next start. The simulator is built with it, and `crates/hand-sim/tests/phone.rs` goes through the screens with a modem that is none, from `crates/hand-cell/tests/fake`; the window has no modem.
 - **LoRa only listens.** The code that sends is behind the feature `transmit` of `hand-radio`, which no firmware has: `fw/src/lora.rs` does not compile with it, a test in xtask forbids it in `fw/Cargo.toml`, and `check_radio.py` looks at the finished firmware. Under the driver lies a lock (`crates/hand-radio/src/lock.rs`) that lets the commands of a receiver through and nothing else. Whoever adds a command there says why it is harmless. On the console, `lora look` switches the chip on, asks it who it is and switches it off; `lora` tells what was heard, while the owner has the radio on; `lora floor` how loud it is on some frequencies; `lora compare` the same without breaks and in turns with sleep.
 - `python3 tools/bench.py do state probe` asks the device; `shot FILE` fetches its screen.
 - `python3 tools/bench.py put FILE /Music/Song.mp3` writes a file to the card in the unit, whole or not at all, and replaces nothing. The path is ASCII, 100 characters at most.

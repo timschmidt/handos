@@ -11,6 +11,7 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 | Messages to the mesh | The LoRa radio listens and never transmits. What it hears for you is in **Messages**, and its sender gets no answer. You can write by [Reticulum](messages.md), over Wi-Fi. |
 | Long messages | One message by Reticulum holds 240 bytes, without pictures or files. Longer ones that come are shown in parts. |
 | **Radio region** | Neither this setting nor the name on the mesh, as that radio does not transmit. It listens where MeshCore is in the United States, on 910.525 MHz; elsewhere it hears nothing. |
+| Calls and text messages | Nothing of them is in this version, also on the 4G model: nobody has tried them on a device. See [Phone](messages.md#phone). |
 | **Sleep** | The device stays awake. Lock it, or switch it off. |
 | **Storage mode…** | Nothing to prepare the device for months in a drawer. |
 | **Card reader** | A computer cannot see the card by USB. Take it out. |
@@ -42,7 +43,8 @@ These are in the firmware and work in the simulator. On the device they have not
 ## Not in the firmware
 
 - Charging the battery. It stays off until the reading of the battery's temperature has been confirmed.
-- Bluetooth and the phone.
+- Bluetooth.
+- Mobile data, and in the usual firmware everything else that needs a SIM card.
 
 ## What nobody promises
 

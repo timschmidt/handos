@@ -1,6 +1,6 @@
 # Messages and phone
 
-Messages go over Wi-Fi today, by Reticulum. The LoRa radio only listens: what the mesh says appears here too, and nothing can be sent to it. Nothing speaks to a modem yet.
+Messages go over Wi-Fi today, by Reticulum. The LoRa radio only listens: what the mesh says appears here too, and nothing can be sent to it. Calls and text messages are not in this version: see [Phone](#phone).
 
 ## Messages
 
@@ -56,8 +56,15 @@ Two things are worth knowing about a mesh:
 
 ## Phone
 
-Calls and text messages with a SIM card, on the 4G model only.
+This is not in the present version. HandOS has calls and text messages for the 4G model, but nobody has tried them on a device, so the usual firmware leaves them out and shows nothing of them. This is how they are meant to work.
+
+- Nothing transmits before you switch on **Cellular** in **Settings**, **Radios**. It asks first: from then on the modem looks for a network and says which SIM card it has. It stays on over a restart, until you switch it off or on **Aeroplane mode**.
+- If the SIM card wants its PIN, tap **Unlock** in **Phone**. The page says how many tries are left. HandOS never guesses, and does not keep the PIN over a restart.
+- A call lights up the page **Call** and shakes the device, also while it is locked. **Answer** and **Decline** take a tap. Nothing else can be opened from there while it is locked. Whoever calls during a call hears that you are busy, and is in the list of missed calls.
+- Text messages are in **Messages**, beside the others. One written without a network is **Waiting** and goes later, also after a restart; after a day it is **Not delivered**. **Perhaps sent** means that the power or the modem went at the wrong moment: nobody knows, and it does not go again before you press `sym` `R`, **Send again**, or type it anew.
+- A name comes from your contacts, by the number. Anybody can send a text message under any number or name. Do not trust one with a secret, and do not follow its links because of who seems to have sent it.
+- The network and the operator can read text messages and hear calls.
 
 ![The phone](../../design/screens/33-phone.png)
 
-Do not count on this device for an emergency call.
+Do not count on this device for an emergency call. HandOS treats those numbers like any other, and has never been tried with one.
