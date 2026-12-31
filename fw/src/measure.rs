@@ -1,5 +1,5 @@
 //! One-shot measurements of the heavy parts, for the estimates in the plan:
-//! `measure WHAT` on the console, in builds with the feature `lab`.
+//! `measure WHAT` on the console, in builds with the feature `measure`.
 use crate::memory;
 use core::hint::black_box;
 use embassy_time::Instant;

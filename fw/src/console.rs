@@ -244,7 +244,7 @@ pub async fn run() {
             }
             #[cfg(feature = "lab")]
             "flash" => crate::flash_lab::run().await,
-            #[cfg(feature = "lab")]
+            #[cfg(feature = "measure")]
             "measure" => {
                 memory::repaint_large();
                 memory::with_large_stack(move || {

@@ -53,21 +53,24 @@ fn main() {
     println!("cargo:rerun-if-changed=image.x");
     println!("cargo:rustc-link-arg=-Wl,--build-id=sha1");
     println!("cargo:rustc-link-arg=-T{}/image.x", env::var("CARGO_MANIFEST_DIR").unwrap());
-    // A lab build goes to nobody, and its experiments may ask for more.
+    // A build for measuring or for the lab goes to nobody, and may ask for more.
     println!("cargo:rerun-if-env-changed=HAND_PSRAM");
     println!("cargo:rerun-if-changed=psram.x");
-    if env::var_os("CARGO_FEATURE_LAB").is_none() && env::var_os("HAND_PSRAM").is_none() {
+    if env::var_os("CARGO_FEATURE_MEASURE").is_none() && env::var_os("HAND_PSRAM").is_none() {
         println!("cargo:rustc-link-arg=-T{}/psram.x", env::var("CARGO_MANIFEST_DIR").unwrap());
     }
     println!("cargo:rerun-if-changed=build.rs");
     check_addresses();
-    if env::var_os("CARGO_FEATURE_LAB").is_none() {
+    if env::var_os("CARGO_FEATURE_MEASURE").is_none() {
         return;
     }
     // A file from `cargo xtask maps build`, to time its drawing.
     println!("cargo:rerun-if-env-changed=HANDOS_MAP");
     let map = env::var_os("HANDOS_MAP").map_or(Vec::new(), |f| fs::read(f).unwrap());
     fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("test.hmap"), map).unwrap();
+    if env::var_os("CARGO_FEATURE_LAB").is_none() {
+        return;
+    }
     // Panel measurements set HAND_SCREENS to a folder of pages that stay put.
     println!("cargo:rerun-if-env-changed=HAND_SCREENS");
     let packet = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("../design/screens");

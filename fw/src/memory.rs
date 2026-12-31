@@ -422,7 +422,7 @@ impl core::ops::DerefMut for LentToMaps {
 
 /// The large room for experiments, the same for every call: only for one user
 /// at a time, and only until the next call. No code can be compared from then on.
-#[cfg(feature = "lab")]
+#[cfg(feature = "measure")]
 pub fn scratch<T>() -> &'static mut MaybeUninit<T> {
     const { assert!(size_of::<T>() <= LARGE_ROOM && align_of::<T>() <= 64) };
     static OURS: AtomicBool = AtomicBool::new(false);
@@ -434,11 +434,11 @@ pub fn scratch<T>() -> &'static mut MaybeUninit<T> {
 }
 
 /// The stack for [`with_large_stack`], when nobody uses it.
-#[cfg(feature = "lab")]
+#[cfg(feature = "measure")]
 static LARGE: Mutex<Cs, Cell<Option<thread::ThreadSpawner>>> = Mutex::new(Cell::new(None));
 
 /// Forgets how much of the large stack was used before.
-#[cfg(feature = "lab")]
+#[cfg(feature = "measure")]
 pub fn repaint_large() {
     let large = STACKS.lock(|s| s.get().into_iter().flatten().find(|s| s.name == "large"));
     // Nobody uses it while its spawner lies here.
@@ -450,7 +450,7 @@ pub fn repaint_large() {
 
 /// Runs `f` on a stack of 192 KB in PSRAM and waits for it, with everything
 /// else on this executor. For things that are done once.
-#[cfg(feature = "lab")]
+#[cfg(feature = "measure")]
 pub fn with_large_stack(f: impl FnOnce() + Send + 'static) {
     let spawner = LARGE.lock(Cell::take).unwrap_or_else(|| {
         // SAFETY: the stack consists of bytes that need not be initialised.

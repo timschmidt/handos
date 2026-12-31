@@ -10,7 +10,7 @@
 // Some things are there for the console alone.
 #![cfg_attr(feature = "release", allow(dead_code, unused_imports, unused_variables))]
 
-#[cfg(all(feature = "release", any(feature = "lab", feature = "steps")))]
+#[cfg(all(feature = "release", any(feature = "measure", feature = "steps")))]
 compile_error!("a release has nothing of the bench");
 
 #[macro_use]
@@ -38,7 +38,7 @@ mod last;
 mod light;
 mod live;
 mod lora;
-#[cfg(feature = "lab")]
+#[cfg(feature = "measure")]
 mod measure;
 mod memory;
 mod mic;
