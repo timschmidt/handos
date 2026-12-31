@@ -50,7 +50,7 @@ Reticulum is a network of its own on top of others. HandOS speaks its message fo
 - **sender not checked** stands with a message when the sender's key is not known yet: anybody could have written it.
 - **Messages of strangers** can be switched off. Then nothing of people you never wrote to is taken, and they are not told that it came.
 
-What others learn: the server sees the address of your network, when you are connected, and the addresses, times and sizes of your messages, but not what is in them. Whoever watches your Wi-Fi or the line sees the same, for the connection to the server itself is not encrypted. Somebody who gets hold of your key later can read what they recorded before.
+What others learn: the server sees the address of your network, when you are connected, and the addresses, times and sizes of your messages, but not what is in them. Whoever watches your Wi-Fi or the line sees the same, for the connection to the server itself is not encrypted. Somebody who gets hold of your key later can read what they recorded before, and so could one day somebody with a [quantum computer](lock.md#recorded-today-read-in-twenty-years).
 
 ## The mesh
 
