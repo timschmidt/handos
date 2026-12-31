@@ -4,6 +4,15 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **A VPN is built: WireGuard, over Wi-Fi.** Everything that HandOS does on the network can go through it, and nothing beside it. On the PC only; the unit has not seen it. Guide: [VPN](guide/vpn.md).
+  - From a `.conf` file on the card, which is then written over and deleted, or typed. Settings, Radios, Wi-Fi has a row for it. No sign in the status bar, as the design has no room for one: the row of the Wi-Fi says "no VPN".
+  - `crates/hand-wg` is our own, from the published paper. Tested against the WireGuard of Linux, in a network of its own: both ways, with and without a shared key, and seven minutes with three changes of keys without one lost ping.
+  - In the simulator the code of the firmware runs over a pretended Wi-Fi down to the single frame. The terminal reaches a server that only the tunnel leads to; the same shell goes on in another network; it comes back after a restart, also with a clock that stands in 2001, and after four minutes in which nobody wanted anything.
+  - While the tunnel was down, only ARP, DHCP, the question for the server's name and datagrams to the server left, also when somebody took the wrong network stack on purpose. Without the gate below the stack those tests fail.
+  - Three minutes of damaged packets found one panic in our own guard, at an IP header without an end. Mended; 1.8 million more found nothing.
+  - Measured on the built firmware: 71 KB more flash, not the 40 that were hoped for. 21 KB of PSRAM: 50 KB stay free beside the reserve, and **only 2 KB with `cellular`**. 0.4 KB of internal memory. No stack goes deeper than before.
+  - What took the flash: the protocol and its task 26 KB, reading, storing and deleting a file some 15, the screens 6, a second kind of network in the stack some 5, and 19 more in many small pieces. Added up by the names in the program, so roughly.
+  - Not known: whether it works on the unit at all, how fast it is there, and what it takes from the battery. Mobile data, IPv6 and a second tunnel are not there.
 - **The terminal is protected against quantum computers, and says where it is not.** Whoever records a connection today can no longer read it one day, if the server has OpenSSH 9.0 or newer. Tested on the PC only, against OpenSSH 10.0 with its key exchanges limited each way; the unit has not seen it.
   - First choice is `mlkem768x25519-sha256`, second `sntrup761x25519-sha512` for OpenSSH 9.0 to 9.8, then the old one. A server that has only the old one brings a sheet before a password or key is used: Enter cancels, Connect goes on, and a box keeps it from being asked again for this host. The page of a host names the last exchange and has a switch for the warning. Hosts stored by the version before are read as they were.
   - Keys that are changed during a transfer of 30 MB, strict key exchange, and eight kinds of wrong answers from a server, for each exchange: each ends the connection with words, before a password or key is used. 20,000 random contents for the second library brought no panic.

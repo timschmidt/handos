@@ -32,7 +32,7 @@ Somebody could record this today and read it in many years, with a quantum compu
 
 If a server only ever shows **No answer** but works on a computer, it may be one of the few old ones that break off at the longer greeting which this needs. The device does not try again with less, as somebody on the way could bring that about on purpose.
 
-Not protected in this way: the Wi-Fi itself, so also what goes to a map server at an address with `http://`, which is allowed at home only. That somebody visits a server, and which one, can always be seen.
+Not protected in this way: the Wi-Fi itself, so also what goes to a map server at an address with `http://`, which is allowed at home only. That somebody visits a server, and which one, can always be seen. A [VPN](vpn.md) hides both from the network that you are in.
 
 ## Forgetting a network
 

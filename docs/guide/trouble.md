@@ -27,6 +27,10 @@ If it happens every time, its data may be the cause: open the menu of the app, *
 - Wrong by whole hours: look at **Settings**, **Date & time**, **Time zone**.
 - To set it by hand: on the same page, **Set by**, then **Hand**.
 
+## The Wi-Fi is there, but nothing is fetched
+
+If **Radios** says **no VPN** behind the name of the network, the [VPN](vpn.md#if-it-does-not-connect) is down and lets nothing go beside it. Its page says why. Switch it off there if you want to go without.
+
 ## The card is not found
 
 - **No card**: press a key and wait a few seconds. While you use the device it looks for a card every three seconds. If nothing comes, take the card out and put it in again.
