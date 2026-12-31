@@ -87,6 +87,27 @@ fn each_own_crate_says_if_its_sums_are_checked() {
     }
 }
 
+/// Nobody asks for the code that sends by LoRa, and it does not come by itself. `tools/check_radio.py` looks at the
+/// finished firmware as well.
+#[test]
+fn no_crate_asks_for_the_code_that_sends() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let crates = std::fs::read_dir(root.join("crates")).unwrap().map(|e| e.unwrap().path());
+    let (mut own, mut read) = (0, 0);
+    for folder in crates.chain(["fw", "fw-rune", "xtask", "."].map(|f| root.join(f))) {
+        let Ok(text) = std::fs::read_to_string(folder.join("Cargo.toml")) else { continue };
+        read += 1;
+        let lines = || text.lines().map(|l| l.split('#').next().unwrap_or("").trim());
+        if folder.ends_with("hand-radio") {
+            own += 1;
+            assert!(lines().any(|l| l == "transmit = []") && !lines().any(|l| l.starts_with("default")));
+        } else {
+            assert!(!lines().any(|l| l.contains("transmit")), "{}", folder.display());
+        }
+    }
+    assert!(own == 1 && read > 20);
+}
+
 #[test]
 fn an_image_leaves_room() {
     let slot = 4_980_736;

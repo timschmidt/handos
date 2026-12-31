@@ -37,6 +37,7 @@ mod lab;
 mod last;
 mod light;
 mod live;
+mod lora;
 #[cfg(feature = "lab")]
 mod measure;
 mod memory;
@@ -170,9 +171,14 @@ async fn main(spawner: Spawner) {
         // Nobody on the shared SPI bus is selected.
         epd_cs: hardware::high(p.GPIO34.into()),
         card_cs: hardware::high(p.GPIO48.into()),
-        _lora_cs: hardware::high(p.GPIO3.into()),
-        // No supply: the radio stays silent.
-        _lora_supply: hardware::low(p.GPIO46.into()),
+        lora: lora::Parts {
+            cs: hardware::high(p.GPIO3.into()),
+            // No supply before the owner wants it, and no reset line that feeds the chip without one.
+            supply: hardware::low(p.GPIO46.into()),
+            reset: hardware::low(p.GPIO4.into()),
+            busy: hardware::input(p.GPIO6.into(), Pull::None),
+            dio1: hardware::input(p.GPIO5.into(), Pull::Down),
+        },
         epd_dc: hardware::high(p.GPIO35.into()),
         epd_busy: hardware::input(p.GPIO37.into(), Pull::None),
         keys: hardware::input(p.GPIO15.into(), Pull::Up),

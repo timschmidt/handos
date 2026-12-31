@@ -1,5 +1,5 @@
 //! The thread that owns the shared buses and serves what hangs on them:
-//! charger, display, keys, touch, motor and card.
+//! charger, display, keys, touch, motor, card and LoRa.
 //!
 //! It has the highest priority on core 1. A thread rather than an interrupt
 //! executor, because an interrupt handler runs on the stack of whatever it
@@ -7,7 +7,7 @@
 use crate::{
     card,
     charge::{self, Guarded},
-    dice, input, light, live, memory, mic, motion, panel, parts, probe, sound, spi,
+    dice, input, light, live, lora, memory, mic, motion, panel, parts, probe, sound, spi,
 };
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
 use embassy_executor::Spawner;
@@ -53,8 +53,7 @@ pub struct Parts {
     pub miso: GPIO47<'static>,
     pub epd_cs: Output<'static>,
     pub card_cs: Output<'static>,
-    pub _lora_cs: Output<'static>,
-    pub _lora_supply: Output<'static>,
+    pub lora: lora::Parts,
     pub epd_dc: Output<'static>,
     pub epd_busy: Input<'static>,
     pub keys: Input<'static>,
@@ -206,6 +205,7 @@ async fn start(spawner: Spawner, p: Parts) {
         spawner.spawn(memory::far(memory::far_away(motion::run(i2c, p.motion))).unwrap());
     }
     spawner.spawn(card::run(reader).unwrap());
+    spawner.spawn(lora::run(bus, p.lora).unwrap());
     mic::PARTS.signal(p.microphone);
     spawner.spawn(sound::run(p.sound).unwrap());
 

@@ -140,8 +140,13 @@ pub fn fw_images(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
         let checks = match name {
             "rune" => vec![("check_stack.py", Some("aligned")), ("check_atomics.py", Some("none"))],
             // Its measurements run on a large stack of their own, which the script does not know.
-            "lab" => vec![("check_stack.py", Some("aligned"))],
-            _ => vec![("check_stack.py", None), ("check_psram.py", None), ("check_size.py", None)],
+            "lab" => vec![("check_stack.py", Some("aligned")), ("check_radio.py", None)],
+            _ => vec![
+                ("check_stack.py", None),
+                ("check_psram.py", None),
+                ("check_size.py", None),
+                ("check_radio.py", None),
+            ],
         };
         // The folders of the PC that built it say who that was.
         for (tool, more) in checks.into_iter().chain([("check_paths.py", None)]) {

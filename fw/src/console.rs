@@ -1,7 +1,7 @@
 //! Commands from the USB serial port, for the bench: see [`run`]. They come
 //! through [`crate::port`].
 use crate::{
-    card, hardware, input, last, light, memory, motion, net, panel, parts, port, put,
+    card, hardware, input, last, light, lora, memory, motion, net, panel, parts, port, put,
     restart::{self, How},
     sound, ssh, trial, ui,
 };
@@ -51,6 +51,10 @@ async fn again(how: How) {
 /// plays a battery that is so full and not on USB, `battery` alone ends that
 /// and prints what the gauge says, and how it was told the size of the cell.
 /// `battery again` tells it once more after it has refused.
+///
+/// `lora look` gives the LoRa chip its supply, asks it who it is and takes the
+/// supply away again, without listening. Nothing here can send, see
+/// [`crate::lora`].
 ///
 /// `boot` tells how this start came about and how far the last one came.
 /// `start [PART...]` restarts with those parts only, see [`crate::parts`];
@@ -172,6 +176,10 @@ pub async fn run() {
                 println!("hand_ok");
             }
             "sensor" => motion::show().await,
+            "lora" if words.next() == Some("look") => {
+                println!("hand_ok");
+                lora::LOOK.signal(());
+            }
             "buzz" => hardware::ASK.send(hardware::Ask::Buzz).await,
             "card" => match words.next() {
                 Some("try") => card::TRY.signal(()),

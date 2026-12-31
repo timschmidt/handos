@@ -1817,6 +1817,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-radio"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "embedded-hal 1.0.0",
+ "embedded-hal-async",
+]
+
+[[package]]
 name = "hand-recorder"
 version = "0.1.0"
 
@@ -2039,6 +2048,7 @@ dependencies = [
  "hand-music",
  "hand-net",
  "hand-pim",
+ "hand-radio",
  "hand-recorder",
  "hand-rns",
  "hand-rune-abi",
