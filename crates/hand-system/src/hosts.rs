@@ -1,6 +1,6 @@
 //! The hosts of the terminal, and the keys that they have shown.
 
-use hand_apps::services::HostForm;
+use hand_apps::services::{Exchange, HostForm};
 use hand_ui::Str;
 
 pub const HOSTS: usize = 16;
@@ -15,6 +15,8 @@ pub struct Saved {
     pub form: HostForm,
     /// The key by which it is known again.
     pub known: Option<[u8; 32]>,
+    /// How it agreed on the keys of the last connection.
+    pub exchange: Option<Exchange>,
 }
 
 /// Takes `N` bytes off the front.
@@ -31,7 +33,7 @@ fn text<const N: usize>(from: &mut &[u8]) -> Option<Str<N>> {
 
 impl Saved {
     /// The longest form of [`Saved::write`].
-    pub const MAX: usize = 1 + 2 + 2 + 4 + 33 + 4 + 24 + 64 + 32 + 64;
+    pub const MAX: usize = 1 + 2 + 2 + 4 + 33 + 4 + 24 + 64 + 32 + 64 + 2;
 
     /// Returns how many bytes there are.
     pub fn write(&self, out: &mut [u8; Self::MAX]) -> usize {
@@ -52,6 +54,14 @@ impl Saved {
             put(&[s.len() as u8]);
             put(s.as_bytes());
         }
+        // Versions before this ended here, and read no further.
+        let exchange = match self.exchange {
+            None => 0,
+            Some(Exchange::MlKem) => 1,
+            Some(Exchange::Sntrup) => 2,
+            Some(Exchange::X25519) => 3,
+        };
+        put(&[f.old_is_fine.into(), exchange]);
         n
     }
 
@@ -68,8 +78,17 @@ impl Saved {
         let is_known = take(b, 1)? == [1];
         let print = take(b, 32)?.try_into().ok()?;
         let known = is_known.then_some(print);
-        let form = HostForm { name: text(b)?, address: text(b)?, port, user: text(b)?, key, command: text(b)? };
-        Some(Self { slot, order, form, known })
+        let (name, address, user, command) = (text(b)?, text(b)?, text(b)?, text(b)?);
+        // Without them the owner is asked, which does no harm.
+        let old_is_fine = b.first() == Some(&1);
+        let exchange = match b.get(1) {
+            Some(1) => Some(Exchange::MlKem),
+            Some(2) => Some(Exchange::Sntrup),
+            Some(3) => Some(Exchange::X25519),
+            _ => None,
+        };
+        let form = HostForm { name, address, port, user, key, command, old_is_fine };
+        Some(Self { slot, order, form, known, exchange })
     }
 }
 
@@ -114,11 +133,13 @@ impl Hosts {
         let n = self.len();
         if i < n {
             let Some(h) = &mut self.list[i] else { return false };
-            // It is another host now, whose key nobody has seen.
-            if (h.form.address, h.form.port) != (form.address, form.port) {
-                h.known = None;
-            }
+            let moved = (h.form.address, h.form.port) != (form.address, form.port);
             h.form = *form;
+            // It is another host now, whose key nobody has seen, and nothing
+            // was decided about it.
+            if moved {
+                (h.known, h.exchange, h.form.old_is_fine) = (None, None, false);
+            }
             self.changed |= 1 << h.slot;
             return true;
         }
@@ -127,7 +148,7 @@ impl Hosts {
         // With all places taken, the deleted one is gone for good.
         self.trashed.take_if(|t| t.slot == slot);
         let order = self.list.iter().flatten().map(|h| h.order).max().map_or(0, |o| o.saturating_add(1));
-        self.insert(Saved { slot, order, form: *form, known: None });
+        self.insert(Saved { slot, order, form: *form, known: None, exchange: None });
         self.changed |= 1 << slot;
         true
     }
@@ -167,6 +188,17 @@ impl Hosts {
         }
     }
 
+    /// The host there has agreed on keys in this way.
+    pub fn used(&mut self, address: &str, port: u16, exchange: Exchange) {
+        for h in self.list.iter_mut().flatten() {
+            let same = h.form.port == port && h.form.address.eq_ignore_ascii_case(address);
+            if same && h.exchange != Some(exchange) {
+                h.exchange = Some(exchange);
+                self.changed |= 1 << h.slot;
+            }
+        }
+    }
+
     #[must_use]
     pub fn is_changed(&self) -> bool {
         self.changed != 0
@@ -196,6 +228,7 @@ mod tests {
             user: "me".into(),
             key: Some(7),
             command: "tmux".into(),
+            old_is_fine: false,
         }
     }
 
@@ -230,6 +263,42 @@ mod tests {
         }
     }
 
+    /// What was decided about one host says nothing about another.
+    #[test]
+    fn a_host_that_moves_is_asked_about_again() {
+        let mut h = Hosts::default();
+        h.set(0, &form("a"));
+        h.used("A.example.org", 22, Exchange::X25519);
+        h.set(0, &HostForm { name: "b".into(), old_is_fine: true, ..form("a") });
+        let now = |h: &Hosts| h.get(0).map(|h| (h.exchange, h.form.old_is_fine)).unwrap();
+        assert_eq!(now(&h), (Some(Exchange::X25519), true));
+        h.set(0, &HostForm { address: "b.example.org".into(), old_is_fine: true, ..form("a") });
+        assert_eq!(now(&h), (None, false));
+        // The flash is spared if it is the same as the last time.
+        h.used("b.example.org", 22, Exchange::MlKem);
+        h.saved(0);
+        h.used("b.example.org", 22, Exchange::MlKem);
+        assert!(!h.is_changed());
+    }
+
+    /// The bytes that the version before wrote.
+    #[test]
+    fn a_host_of_the_version_before_is_read() {
+        let mut old = vec![1, 9, 0, 0x16, 0, 7, 0, 0, 0, 1];
+        old.extend([5; 32]);
+        for s in ["attic", "a.example.org", "me", "tmux"] {
+            old.push(s.len() as u8);
+            old.extend(s.as_bytes());
+        }
+        let f = HostForm { name: "attic".into(), ..form("") };
+        let h = Saved { slot: 3, order: 9, form: f, known: Some([5; 32]), exchange: None };
+        assert_eq!(Saved::read(3, &old), Some(h));
+        // And that version finds all it knows in what this one writes.
+        let mut b = [0; Saved::MAX];
+        let n = h.write(&mut b);
+        assert_eq!((&b[..n - 2], &b[n - 2..n]), (&old[..], &[0, 0][..]));
+    }
+
     #[test]
     fn a_host_reads_back_and_damage_does_no_harm() {
         let long = |n: usize| "é".repeat(n / 2);
@@ -240,8 +309,11 @@ mod tests {
             user: long(32).as_str().into(),
             key: Some(u32::MAX),
             command: long(64).as_str().into(),
+            old_is_fine: true,
         };
-        for h in [Saved { slot: 3, order: 9, form: f, known: Some([5; 32]) }, Saved { slot: 3, ..Saved::default() }] {
+        let full = |exchange| Saved { slot: 3, order: 9, form: f, known: Some([5; 32]), exchange: Some(exchange) };
+        let empty = Saved { slot: 3, ..Saved::default() };
+        for h in [full(Exchange::MlKem), full(Exchange::Sntrup), full(Exchange::X25519), empty] {
             let mut b = [0; Saved::MAX];
             let n = h.write(&mut b);
             assert_eq!(Saved::read(3, &b[..n]), Some(h));

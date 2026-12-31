@@ -4,8 +4,8 @@
 use hand_apps::fake::Fake;
 use hand_apps::scenes::Stage;
 use hand_apps::services::{
-    Action, CardFault, Change, Changes, Contacts, Device, Drawer, Incoming, Link, LockStyle, Notes, Outgoing, Power,
-    Pref, Radio, Radios, Receiving, Settings, SyncNews, Tasks, UsbUse, Vault, Wants,
+    Action, CardFault, Change, Changes, Console, Contacts, Device, Drawer, Incoming, Link, LockStyle, Notes, Outgoing,
+    Power, Pref, Radio, Radios, Receiving, Settings, SyncNews, Tasks, UsbUse, Vault, Wants,
 };
 use hand_apps::{Id, Notice, Shell};
 use hand_ui::{Key, Panel, Point, Str, Switch, WORDS};
@@ -584,6 +584,40 @@ fn a_new_host_needs_a_choice_and_enter_is_the_safe_one() {
     assert_eq!((s.sys.link, s.shell.screen()), (Link::Closed(Str::new()), Id::Hosts));
     s.keys(&[Key::Enter, Key::Right, Key::Enter]);
     assert_eq!((s.sys.link, s.shell.screen()), (Link::Open, Id::Terminal));
+}
+
+/// The host is known, but what goes there now could be read one day.
+#[test]
+fn an_old_exchange_needs_a_choice_and_enter_is_the_safe_one() {
+    let asked = || {
+        let mut s = Stage::new();
+        s.open(Id::Hosts, 0);
+        s.keys(&[Key::Down, Key::Enter]);
+        assert_eq!((s.sys.link, s.shell.sheet()), (Link::OldExchange, Some(Id::HostAsks)));
+        s
+    };
+    let is_fine = |s: &Stage| s.sys.host_form(1).unwrap().old_is_fine;
+    let (cancel, connect, never) = ((85, 224), (180, 224), (120, 186));
+    let mut s = asked();
+    s.keys(&[Key::Enter]);
+    assert_eq!((s.sys.link, s.shell.screen(), is_fine(&s)), (Link::Closed(Str::new()), Id::Hosts, false));
+    // A box that was ticked says nothing if the answer is no.
+    let mut s = asked();
+    s.tap(never.0, never.1);
+    assert_eq!(s.sys.link, Link::OldExchange);
+    s.tap(cancel.0, cancel.1);
+    assert_eq!((s.sys.link, is_fine(&s)), (Link::Closed(Str::new()), false));
+    let mut s = asked();
+    s.tap(connect.0, connect.1);
+    assert_eq!((s.sys.link, s.shell.screen(), is_fine(&s)), (Link::Open, Id::Terminal, false));
+    let mut s = asked();
+    s.tap(never.0, never.1);
+    s.tap(connect.0, connect.1);
+    assert_eq!((s.sys.link, is_fine(&s)), (Link::Open, true));
+    // The page of the host shows it, and takes it back.
+    s.open(Id::HostEdit, 2);
+    s.tap(120, 270);
+    assert!(!is_fine(&s));
 }
 
 #[test]

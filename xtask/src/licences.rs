@@ -36,6 +36,10 @@ const INSIDE: &[(&str, &str, &str, &str)] = &[
     ("hand-ui", "Spleen", "BSD-2-Clause", "crates/hand-ui/assets/LICENSE-Spleen.txt"),
 ];
 
+/// Folders with packages of others that we had to change a little. They are
+/// still theirs.
+const THEIRS: &[&str] = &["fw/vendor", "crates/hand-ssh/sntrup761"];
+
 /// The terms of 0BSD, as <https://spdx.org/licenses/0BSD.html> has them.
 const ZERO_BSD: &str = "\
 Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted.
@@ -199,9 +203,8 @@ fn collect(root: &Path) -> anyhow::Result<Vec<Part>> {
             let text = tidy(&fs::read_to_string(root.join(text)).with_context(|| (*text).to_owned())?);
             parts.push(Part { name: (*what).into(), version: String::new(), licence: (*licence).into(), text });
         }
-        // Somebody's package that we had to change a little is still theirs.
         let is_ours = folder.starts_with(root.join("fw")) || folder.starts_with(root.join("crates"));
-        if is_ours && !folder.starts_with(root.join("fw/vendor")) {
+        if is_ours && !THEIRS.iter().any(|f| folder.starts_with(root.join(f))) {
             // A licence file in our own package stands for somebody's work.
             let known = |f: &Path| INSIDE.iter().any(|i| root.join(i.3) == f);
             let own = licence_files(folder)?;

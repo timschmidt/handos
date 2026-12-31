@@ -623,10 +623,24 @@
   "grey": false
  },
  {
+  "id": "52b-host",
+  "group": "Tools",
+  "note": "How to reach a host. The last row names how the last connection agreed on its keys, and whether that protects against quantum computers.",
+  "black": 0.108,
+  "grey": false
+ },
+ {
   "id": "53-host-key",
   "group": "Tools",
   "note": "First contact with a host. The key is shown in full; a changed key gets a stronger warning and no default button.",
   "black": 0.179,
+  "grey": false
+ },
+ {
+  "id": "53b-old-exchange",
+  "group": "Tools",
+  "note": "The host is known, but its SSH agrees on keys in a way that a quantum computer could undo later. Asked before any password; Enter cancels. The box keeps it from being asked again for this host.",
+  "black": 0.199,
   "grey": false
  },
  {

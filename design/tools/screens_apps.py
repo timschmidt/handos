@@ -884,12 +884,36 @@ def hosts(c, sel=0):
     ui.bar(c, "Connect", "New", right=("Keys",))
 
 
+@screen("52b-host", "How to reach a host. The last row names how the last connection agreed on its keys, and whether that protects against quantum computers.", TOOL)
+def host(c):
+    ui.title(c, "Edit host", back=True)
+    texts = ("build", "build.example.org", "2222", "me", None, "")
+    for i, (label, text) in enumerate(zip(("Name", "Address", "Port", "User", "Log in by", "Command"), texts)):
+        y = TOP + 6 + i * 32
+        c.text(8, y + 9, label, "smallb")
+        if text is None:
+            ui.popup(c, 78, y + 9, "Password")
+        else:
+            ui.field(c, 74, y, 60 if label == "Port" else 158, text, i == 0, 26, ph="The usual shell")
+    c.para(8, TOP + 198, "The password is asked for each time, also if the host does not take the key.", 224, "small", lead=13)
+    ui.row(c, BOT - ROW, "Warn if not quantum-safe", "Last: not safe · curve25519-sha256", toggle=True, rule=False)
+    ui.bar(c, "Done", "icon:trash")
+
+
 @screen("53-host-key", "First contact with a host. The key is shown in full; a changed key gets a stronger warning and no default button.", TOOL)
 def hostkey(c):
     hosts(c, 3)
     x, y, w = ui.dialog(c, "New host", "First time connecting to ridge-gw. Compare its key:", [("Cancel", {"default": True}), ("Trust", {})], extra=62)
     for i, s in enumerate(("ED25519 SHA256:", "q7Yw2mXc0PZ5tB9dLkVh", "R1sGf8uNa3JeTi6WoQx4", "EbK")):
         c.text(x + 14, y + 6 + i * 13, s, "term")
+
+
+@screen("53b-old-exchange", "The host is known, but its SSH agrees on keys in a way that a quantum computer could undo later. Asked before any password; Enter cancels. The box keeps it from being asked again for this host.", TOOL)
+def old_exchange(c):
+    hosts(c, 1)
+    x, y, w = ui.dialog(c, "Not quantum-safe", "build needs an update. Who records this connection today may read it one day, with a quantum computer.",
+                        [("Cancel", {"default": True}), ("Connect", {})], extra=ROW + 6)
+    ui.row(c, y + 2, "Do not warn for this host", x0=x + 4, w=w - 8, check=False, rule=False)
 
 
 # -- Reticulum -----------------------------------------------------------------

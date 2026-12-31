@@ -407,6 +407,36 @@ pub struct HostForm {
     pub key: Option<u32>,
     /// What to start there instead of the shell, such as `tmux new -A`.
     pub command: Str<64>,
+    /// [`Link::OldExchange`] is not asked about here.
+    pub old_is_fine: bool,
+}
+
+/// How SSH agrees on the keys of a connection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Exchange {
+    MlKem,
+    /// Of OpenSSH before 9.9.
+    Sntrup,
+    /// Without protection against quantum computers.
+    X25519,
+}
+
+impl Exchange {
+    /// As OpenSSH calls it.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::MlKem => "mlkem768x25519-sha256",
+            Self::Sntrup => "sntrup761x25519-sha512",
+            Self::X25519 => "curve25519-sha256",
+        }
+    }
+
+    /// Whether a quantum computer cannot open later what is recorded now.
+    #[must_use]
+    pub fn is_quantum_safe(self) -> bool {
+        self != Self::X25519
+    }
 }
 
 /// What the terminal's connection is doing.
@@ -429,6 +459,10 @@ pub enum Link {
         kind: Str<16>,
         print: Str<44>,
     },
+    /// The host is the right one, but whoever records the connection could read
+    /// it with a quantum computer one day. Nothing secret was sent yet:
+    /// [`Console::connect_anyway`].
+    OldExchange,
     /// [`Console::answer_host`] with the password. `again`: the last one was
     /// wrong.
     Password {
@@ -448,6 +482,8 @@ pub trait Console {
     fn host(&self, i: usize) -> Option<Host>;
     /// For editing; none for a host that is not reached by SSH.
     fn host_form(&self, i: usize) -> Option<HostForm>;
+    /// How the last connection to it agreed on its keys, if there was one.
+    fn host_exchange(&self, i: usize) -> Option<Exchange>;
     /// Changes host `i`, or adds one behind the last. False if there is no
     /// room for another.
     fn set_host(&mut self, i: usize, h: &HostForm) -> bool;
@@ -465,6 +501,9 @@ pub trait Console {
     /// The last six characters of the new key, typed by a person. False, and
     /// nothing is done, if they are others.
     fn replace_key(&mut self, typed: &str) -> bool;
+    /// The answer to [`Link::OldExchange`]. `always`: this host is not asked
+    /// about again, see [`HostForm::old_is_fine`].
+    fn connect_anyway(&mut self, always: bool);
     fn answer_host(&mut self, answer: &str);
     fn disconnect(&mut self);
     /// The host, or the title that its program has set.

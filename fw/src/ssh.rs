@@ -114,6 +114,7 @@ pub fn tell(link: &Link) {
         Link::Password { .. } => (4, "password"),
         Link::Question { .. } => (5, "question"),
         Link::Open => (6, "open"),
+        Link::OldExchange => (7, "old_exchange"),
     };
     if LAST.swap(nr, Ordering::Relaxed) != nr {
         println!("hand_ssh {name}");

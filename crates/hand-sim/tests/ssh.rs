@@ -79,11 +79,16 @@ fn serve(mut c: Command, port: u16) -> Server {
 }
 
 fn openssh(dir: &Path, port: u16, host_key: &str, user: &str) -> Server {
+    openssh_with(dir, port, host_key, user, "")
+}
+
+/// `more`: lines of its configuration.
+fn openssh_with(dir: &Path, port: u16, host_key: &str, user: &str, more: &str) -> Server {
     let d = dir.display();
     let config = format!(
         "ListenAddress 127.0.0.1\nPort {port}\nHostKey {d}/{host_key}\nAuthorizedKeysFile {d}/authorized\n\
          PidFile none\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n\
-         AllowUsers {user}@127.0.0.1\nSetEnv ENV=/dev/null\n"
+         AllowUsers {user}@127.0.0.1\nSetEnv ENV=/dev/null\n{more}"
     );
     std::fs::write(dir.join("config"), config).unwrap();
     let mut c = Command::new("/usr/sbin/sshd");
@@ -149,11 +154,18 @@ fn lock(s: &mut Sim<Real>) {
     assert!(!s.stage.sys.is_open(Lock::Vault));
 }
 
+/// Goes on although the exchange of keys is an old one, as that of `python` is.
+fn accept_old(s: &mut Sim<Real>) {
+    until(s, "warning", |s| s.stage.sys.link() == Link::OldExchange && s.stage.shell.sheet() == Some(Id::HostAsks));
+    play(s, "wait 200; key right; key enter");
+}
+
 /// Logs in to the server of `python` with its password.
 fn log_in(s: &mut Sim<Real>) {
     play(s, "open hosts; key enter");
     until(s, "question about the host key", |s| s.stage.shell.sheet() == Some(Id::HostAsks));
     play(s, "key right; key enter");
+    accept_old(s);
     until(s, "question", |s| s.stage.sys.link() == Link::Password { again: false });
     play(s, "wait 200; type correct horse; key enter");
     until(s, "shell", |s| s.stage.sys.link() == Link::Open && rows(s)[0] == "ready");
@@ -196,6 +208,7 @@ fn add(s: &mut Sim<Real>, name: &str, port: u16, user: &str, key: Option<u32>, c
         user: user.into(),
         key,
         command: command.into(),
+        ..HostForm::default()
     };
     let i = s.stage.sys.console.hosts.len();
     assert!(s.stage.sys.set_host(i, &h));
@@ -260,6 +273,96 @@ fn log_in_with_a_key_lose_the_line_and_find_it_changed() {
     until(&mut s, "shell", |s| s.stage.sys.link() == Link::Open);
 }
 
+/// Before the key of the owner or a password is used.
+#[test]
+fn an_exchange_without_protection_is_asked_about() {
+    let Some(dir) = Folder::new("quantum") else { return };
+    dir.host_key("host");
+    let (port, user) = (free_port(), output("id", &["-un"]).trim().to_string());
+    let disk = Disk::new();
+    let mut s = boot(&disk);
+    let id = s.stage.sys.make_key("handos").unwrap();
+    let mut line: Str<256> = Str::new();
+    s.stage.sys.reveal(id, Piece::PublicKey, &mut line);
+    std::fs::write(dir.0.join("authorized"), format!("{line}\n")).unwrap();
+    add(&mut s, "here", port, &user, Some(id), "exec /bin/sh");
+    let only = |kex: &str| openssh_with(&dir.0, port, "host", &user, &format!("KexAlgorithms {kex}\n"));
+    let log = || std::fs::read_to_string(dir.0.join("log")).unwrap();
+    let last = |s: &Sim<Real>| s.stage.sys.host_exchange(0);
+    let is_open = |s: &Sim<Real>| s.stage.sys.link() == Link::Open;
+    let leave = |s: &mut Sim<Real>| {
+        s.stage.sys.disconnect();
+        s.wait(500);
+    };
+
+    let mut server = Some(only("curve25519-sha256"));
+    assert_eq!(last(&s), None);
+    play(&mut s, "open hosts; key enter");
+    until(&mut s, "question about the host key", |s| matches!(s.stage.sys.link(), Link::NewKey { .. }));
+    play(&mut s, "key right; key enter");
+    let warned = |s: &Sim<Real>| {
+        assert!(!is_open(s), "nobody was asked");
+        s.stage.sys.link() == Link::OldExchange && s.stage.shell.sheet() == Some(Id::HostAsks)
+    };
+    until(&mut s, "warning", warned);
+    // Enter is Cancel, and the server has seen nothing of the key.
+    play(&mut s, "wait 300; key enter; wait 300");
+    assert_eq!((s.stage.sys.link(), s.stage.shell.screen()), (Link::Closed(Str::new()), Id::Hosts));
+    assert!(!log().contains("Accepted"), "{}", log());
+    assert_eq!(last(&s), Some(Exchange::X25519));
+
+    // The key of the host is known by now. Going on once is for once.
+    for _ in 0..2 {
+        play(&mut s, "open hosts; key enter");
+        until(&mut s, "warning", warned);
+        play(&mut s, "wait 300; key right; key enter");
+        until(&mut s, "shell", is_open);
+        assert!(!s.stage.sys.host_form(0).unwrap().old_is_fine);
+        leave(&mut s);
+    }
+
+    // From Cancel up to the box, and to Connect.
+    play(&mut s, "open hosts; key enter");
+    until(&mut s, "warning", warned);
+    play(&mut s, "wait 300; key up; key enter; key down; key right; key enter");
+    until(&mut s, "shell", is_open);
+    assert!(s.stage.sys.host_form(0).unwrap().old_is_fine);
+    leave(&mut s);
+    s.wait(3000);
+    drop(s);
+
+    // Also after a restart.
+    let mut s = boot(&disk);
+    assert_eq!((last(&s), s.stage.sys.host_form(0).unwrap().old_is_fine), (Some(Exchange::X25519), true));
+    let quietly = |s: &mut Sim<Real>| {
+        play(s, "open hosts; key enter");
+        until(s, "shell without a question", |s| {
+            assert!(s.stage.sys.link() != Link::OldExchange);
+            is_open(s)
+        });
+        leave(s);
+    };
+    quietly(&mut s);
+    // The host's page takes it back.
+    play(&mut s, "open hosts");
+    s.stage.keys(&[Key::Command('E')]);
+    assert_eq!(s.stage.shell.screen(), Id::HostEdit);
+    s.stage.tap(120, 270);
+    assert!(!s.stage.sys.host_form(0).unwrap().old_is_fine);
+
+    // Newer servers are never asked about.
+    for (kex, is) in [("sntrup761x25519-sha512", Exchange::Sntrup), ("mlkem768x25519-sha256", Exchange::MlKem)] {
+        server.take();
+        server = Some(only(kex));
+        quietly(&mut s);
+        assert_eq!(last(&s), Some(is));
+    }
+    server.take();
+    let _server = only("curve25519-sha256");
+    play(&mut s, "open hosts; key enter");
+    until(&mut s, "warning", warned);
+}
+
 #[test]
 fn a_wrong_password_is_asked_for_again() {
     let Some(dir) = Folder::new("password") else { return };
@@ -271,6 +374,7 @@ fn a_wrong_password_is_asked_for_again() {
     play(&mut s, "open hosts; key enter");
     until(&mut s, "question about the host key", |s| s.stage.shell.sheet() == Some(Id::HostAsks));
     play(&mut s, "key right; key enter");
+    accept_old(&mut s);
     until(&mut s, "question", |s| s.stage.sys.link() == Link::Password { again: false });
     play(&mut s, "wait 200; type wrong; key enter");
     until(&mut s, "second question", |s| s.stage.sys.link() == Link::Password { again: true });
@@ -291,6 +395,7 @@ fn questions_come_one_after_the_other() {
     play(&mut s, "open hosts; key enter");
     until(&mut s, "question about the host key", |s| s.stage.shell.sheet() == Some(Id::HostAsks));
     play(&mut s, "key right; key enter");
+    accept_old(&mut s);
     let asked = |text: &'static str, shown| {
         move |s: &Sim<Real>| s.stage.sys.link() == Link::Question { text: text.into(), shown }
     };

@@ -113,6 +113,12 @@ For work on another computer by SSH. It needs a Wi-Fi network: join one in Setti
 
 The first time the device shows the key of the host. Compare it: on the other computer, `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints it. If the host shows another key one day, the device stops. That happens after a new installation, and also if somebody is in between.
 
+Somebody can record a connection today and read it years later, when there are large quantum computers. Newer SSH servers prevent that, OpenSSH from version 9.0 on, and the terminal uses it by itself. With an older one it stops before a password or key is used:
+
+![Not quantum-safe](../../design/screens/53b-old-exchange.png)
+
+`Enter` cancels. **Connect** goes on this once, and with **Do not warn for this host** ticked also from then on; its page has a switch that brings the warning back. Better is a newer OpenSSH on that computer. That page opens with `sym` `E`, **Edit**, in the list of hosts. It names what the last connection used: `mlkem768x25519-sha256` and `sntrup761x25519-sha512` are safe, `curve25519-sha256` is not. The warning is about recordings only: nobody can read along today.
+
 In the terminal the menu has:
 
 | Key | What it does |

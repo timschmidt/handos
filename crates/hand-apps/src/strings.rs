@@ -1077,7 +1077,7 @@ strings! {
     ssh_typing_lost: &'static str = "It broke. The last typing may be lost",
     ssh_says: &'static str = "Host:",
     // In the order of `hand_system::ssh::why`.
-    ssh_errors: [&'static str; 9] = [
+    ssh_errors: [&'static str; 10] = [
         "The connection broke",
         "The host does not answer",
         "The connection is dead",
@@ -1087,6 +1087,7 @@ strings! {
         "The host refuses a shell",
         "No random numbers",
         "Damaged data",
+        "Agreeing on keys went wrong",
     ],
     connect_again: &'static str = "Connect again",
     enter_again: &'static str = "Closed · Enter connects again",
@@ -1104,7 +1105,7 @@ strings! {
     by_key: &'static str = " · key",
     by_password: &'static str = " · password",
     key_word: &'static str = "Key",
-    login_note: &'static str = "The password is asked for each time. It is also asked for if the host does not take the key.",
+    login_note: &'static str = "The password is asked for each time, also if the host does not take the key.",
     link_closed: &'static str = "Connection closed",
     disconnect: &'static str = "Disconnect",
     on_its_side: &'static str = "On its side",
@@ -1118,6 +1119,14 @@ strings! {
     type_key_end: &'static str = "To accept it, type its last 6 characters",
     other_key: &'static str = "These are others",
     replace: &'static str = "Replace",
+    old_exchange: &'static str = "Not quantum-safe",
+    old_exchange_why: &'static str = " needs an update. Who records this connection today may read it one day, with a \
+         quantum computer.",
+    old_exchange_fine: &'static str = "Do not warn for this host",
+    warn_of_old: &'static str = "Warn if not quantum-safe",
+    // In front of the name of the exchange.
+    last_exchange: [&'static str; 2] = ["Last: not safe · ", "Last: safe · "],
+    no_exchange: &'static str = "No connection yet",
     password_wrong: &'static str = "The host did not take it. ",
     password_for: &'static str = "Password for",
     host_asks: &'static str = "asks",
