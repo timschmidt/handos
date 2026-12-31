@@ -48,6 +48,22 @@ Without a code there is no way back. What is encrypted stays closed for good, an
 - **Lock after**: how soon the device locks by itself. **Never** is there too, and is not a good idea.
 - **Erase after 10 wrong**: ten wrong PINs delete the vault, everything private, and the pairing with computers. Everything else stays: messages, contacts, calendar, other notes and Wi-Fi passwords. Think of children, and of your own fingers, before you switch it on. If it has happened, HandOS tells you after the next right PIN: when, how many entries of the vault, how many private ones, and whether computers have to be paired again. What was in the trash counts too. The message comes again until you press **OK**. The lock screen says nothing of it.
 
+## Recorded today, read in twenty years
+
+Whoever can listen on a line can keep what they hear, though they cannot read it now. Some of today's locks would open for a quantum computer. Nobody has one that is large enough, but there may be one within your lifetime. For most people this does not matter. It does if something must still be secret in twenty years.
+
+| What somebody could have recorded | Closed to a quantum computer too? |
+|---|---|
+| the sync with your computer, and the pairing | yes |
+| the terminal (SSH) | not yet |
+| https: maps, and what your apps fetch | not yet |
+| messages by Reticulum, and what MeshCore sends | no. Others have laid down how these work, and we cannot change it alone |
+| Wi-Fi itself, between the device and the router | hardly a question of such computers: whoever learns the password of the network can read much of it today |
+
+What lies encrypted in the device is not concerned, as its keys are of another kind and long enough. A short PIN can be guessed without any such computer; that is what the passphrase is for.
+
+An update for HandOS is no secret, but nobody else may be able to make one. So it carries two signatures, one of them of a kind that such a computer does not forge, and the device wants both.
+
 ## If the device was out of your hands
 
 Somebody with a cable and a few minutes may have copied its memory, or put in another firmware that writes down your PIN. HandOS cannot prevent or show that. If you have a reason to fear it: write the firmware anew by USB, set up a new lock, and change the passwords themselves, the ones on the web pages. A new PIN alone does not help against a copy that exists already.

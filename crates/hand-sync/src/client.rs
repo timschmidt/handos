@@ -3,19 +3,16 @@
 //! out the last ones changes nothing on the device.
 
 use crate::cpace::{POINT, RUN};
-use crate::device::{AHEAD, ANEW, ASKED, DELETED};
-use crate::link::{Kind as Frame, Link, Memory};
+use crate::device::{AHEAD, ANEW, ASKED, DELETED, FIRST};
+use crate::link::{Kind as Frame, Link, Memory, PLAIN};
 use crate::message::{
     COMPUTER, Changes, ENTRY, Entry, Ids, Item, Names, Offer, PIECE, Record, Reply, Request, Started, Want,
 };
-use crate::noise::{self, HELLO, Key};
+use crate::noise::{self, ANSWER, HELLO, Key, RANDOM};
 use crate::partners::{agree, half};
 use crate::{Error, Name, Reason, VERSION, VERSION_NAME};
 use embedded_io_async::{Read, Write};
 use hand_pim::wire::In;
-
-/// Random bytes that a session needs, from the system's generator.
-pub const RANDOM: usize = 32;
 
 /// Who the computer is. It chooses `computer` once, at random, and keeps it.
 #[derive(Clone, Copy, Debug)]
@@ -63,7 +60,7 @@ pub async fn pair<S: Read + Write>(
     body[1..1 + RUN].copy_from_slice(run);
     body[1 + RUN..].copy_from_slice(&ours.public);
     link.plain(Frame::Pair, &body).await?;
-    let (kind, theirs) = link.receive_plain(memory).await?;
+    let (kind, theirs) = link.receive_plain(memory, PLAIN).await?;
     let theirs: [u8; POINT] = theirs.try_into().map_err(|_| Error::Broken)?;
     if kind != Frame::Half {
         return Err(Error::Broken);
@@ -71,7 +68,7 @@ pub async fn pair<S: Read + Write>(
     let key = agree(&ours, run, &theirs, true).ok_or(Error::Broken)?;
     let random = rest.try_into().map_err(|_| Error::Broken)?;
     // With another code the device cannot read this, and says so.
-    let (_, started) = Client::start(link, &key, me, Want::Pair, random, memory).await?;
+    let (_, key, started) = Client::start(link, &key, me, Want::Pair, random, memory).await?;
     Ok(Paired { key, replica: started.replica })
 }
 
@@ -87,7 +84,8 @@ impl<'m, S: Read + Write> Client<'m, S> {
         memory: &'m mut Memory,
     ) -> Result<(Self, Started), Error> {
         let want = if restore { Want::Restore } else { Want::Sync };
-        Self::start(Link::new(stream), key, me, want, random, memory).await
+        let (client, _, started) = Self::start(Link::new(stream), key, me, want, random, memory).await?;
+        Ok((client, started))
     }
 
     /// Tell the device to forget this computer.
@@ -98,7 +96,7 @@ impl<'m, S: Read + Write> Client<'m, S> {
         random: &[u8; RANDOM],
         memory: &'m mut Memory,
     ) -> Result<(), Error> {
-        let mut c = Self::handshake(Link::new(stream), key, random, memory).await?;
+        let (mut c, _) = Self::handshake(Link::new(stream), key, random, memory).await?;
         c.ask(&start(me, Want::Unpair)).await?;
         match c.reply().await? {
             Reply::Finished => Ok(()),
@@ -111,17 +109,26 @@ impl<'m, S: Read + Write> Client<'m, S> {
         key: &Key,
         random: &[u8; RANDOM],
         memory: &'m mut Memory,
-    ) -> Result<Self, Error> {
-        let (begun, first) = noise::begin(key, VERSION_NAME, random).ok_or(Error::Broken)?;
-        let mut body = [VERSION; 1 + HELLO];
-        body[1..].copy_from_slice(&first);
+    ) -> Result<(Self, Key), Error> {
+        let mut first = [0; HELLO];
+        let begun = noise::begin(key, VERSION_NAME, random, &mut first).ok_or(Error::Broken)?;
+        let (start, rest) = first.split_at(FIRST);
+        let mut body = [VERSION; 1 + FIRST];
+        body[1..].copy_from_slice(start);
         link.plain(Frame::Hello, &body).await?;
-        let (kind, answer) = link.receive_plain(memory).await?;
-        let answer: [u8; HELLO] = answer.try_into().map_err(|_| Error::Broken)?;
+        // One of another version says so here.
+        let (kind, _) = link.receive_plain(memory, PLAIN).await?;
+        if kind != Frame::More {
+            return Err(Error::Broken);
+        }
+        memory.text()[..rest.len()].copy_from_slice(rest);
+        link.plain_text(memory, Frame::Rest, rest.len()).await?;
+        let (kind, answer) = link.receive_plain(memory, ANSWER).await?;
+        let mut answer: [u8; ANSWER] = answer.try_into().map_err(|_| Error::Broken)?;
         // Without our key the device could not answer.
-        let (send, receive) = begun.finish(&answer).filter(|_| kind == Frame::Answer).ok_or(Error::Broken)?;
-        link.encrypt(send, receive);
-        Ok(Client { link, memory })
+        let keys = begun.finish(&mut answer).filter(|_| kind == Frame::Answer).ok_or(Error::Broken)?;
+        link.encrypt(keys.send, keys.receive);
+        Ok((Client { link, memory }, keys.lasting))
     }
 
     async fn start(
@@ -131,11 +138,11 @@ impl<'m, S: Read + Write> Client<'m, S> {
         want: Want,
         random: &[u8; RANDOM],
         memory: &'m mut Memory,
-    ) -> Result<(Self, Started), Error> {
-        let mut c = Self::handshake(link, key, random, memory).await?;
+    ) -> Result<(Self, Key, Started), Error> {
+        let (mut c, lasting) = Self::handshake(link, key, random, memory).await?;
         c.ask(&start(me, want)).await?;
         match c.reply().await? {
-            Reply::Started(s) => Ok((c, s)),
+            Reply::Started(s) => Ok((c, lasting, s)),
             _ => Err(Error::Broken),
         }
     }
@@ -149,7 +156,7 @@ impl<'m, S: Read + Write> Client<'m, S> {
         random: &[u8; RANDOM],
         memory: &'m mut Memory,
     ) -> Result<Self, Error> {
-        let mut c = Self::handshake(Link::new(stream), key, random, memory).await?;
+        let (mut c, _) = Self::handshake(Link::new(stream), key, random, memory).await?;
         c.ask(&start(me, want)).await?;
         match c.reply().await {
             Ok(Reply::Ready) => Ok(c),

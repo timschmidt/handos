@@ -1,18 +1,17 @@
 //! The signed header of an update file.
 
-use ed25519_dalek::{Signature, VerifyingKey};
-
+use crate::signature::{PublicKey, SIGNATURES_LEN, is_signed};
 use crate::{Error, alike};
 
-/// Bytes of a header.
-pub const HEADER_LEN: usize = 256;
-/// The bytes in front of the signature, which it covers.
-pub const SIGNED_LEN: usize = 192;
+/// Bytes in front of the parts: what is signed, and both signatures.
+pub const HEADER_LEN: usize = SIGNED_LEN + SIGNATURES_LEN;
+/// The bytes in front of the signatures, which cover them.
+pub const SIGNED_LEN: usize = 208;
 /// No part is shorter. The installer keeps the first bytes of a part back, and
 /// the record of the Rune image knows its last ones.
 pub const PART_MIN: u32 = 64;
 
-const MAGIC: [u8; 4] = *b"HUP2";
+const MAGIC: [u8; 4] = *b"HUP3";
 const VERSION_MAX: usize = 48;
 /// Where the list of parts begins, and the bytes of an entry.
 const PARTS: usize = 64;
@@ -38,8 +37,9 @@ pub struct Part {
     pub sha256: [u8; 32],
 }
 
-/// What an update file says about itself. Only [`Header::open`] makes one
-/// from outside data, so on the device it is always a signed one.
+/// What an update file says about itself, without its signatures. Only
+/// [`Header::open`] makes one that counts as signed, and the device installs no
+/// other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Header {
     /// Which hardware the update is for.
@@ -51,7 +51,7 @@ pub struct Header {
     firmware: Option<Part>,
     rune: Option<Part>,
     version: [u8; VERSION_MAX],
-    signature: [u8; 64],
+    is_signed: bool,
 }
 
 fn word(b: &[u8], at: usize) -> u32 {
@@ -61,7 +61,7 @@ fn word(b: &[u8], at: usize) -> u32 {
 }
 
 impl Header {
-    /// For the tool that makes update files, unsigned: see [`Header::signed`].
+    /// For the tool that makes update files, unsigned.
     /// `None` if there is no part, or together they are 4 GB, or `version` is
     /// longer than 48 bytes or holds a zero.
     #[must_use]
@@ -74,7 +74,7 @@ impl Header {
         padded[..v.len()].copy_from_slice(v);
         let len = |p: Option<Part>| p.map_or(0, |p| p.len);
         let image_len = len(firmware).checked_add(len(rune))?;
-        Some(Header { board, image_len, build, firmware, rune, version: padded, signature: [0; 64] })
+        Some(Header { board, image_len, build, firmware, rune, version: padded, is_signed: false })
     }
 
     /// A firmware alone, one that speaks with no Rune image.
@@ -83,10 +83,10 @@ impl Header {
         Header::of(board, build, version, Some(Part { len, interface: 0, sha256 }), None)
     }
 
-    /// The same with the signature of [`Header::to_signed_bytes`].
+    /// [`Header::open`] has found both signatures.
     #[must_use]
-    pub fn signed(self, signature: [u8; 64]) -> Header {
-        Header { signature, ..self }
+    pub fn is_signed(&self) -> bool {
+        self.is_signed
     }
 
     /// The version for people.
@@ -139,32 +139,22 @@ impl Header {
         b
     }
 
-    /// The first bytes of the file.
-    #[must_use]
-    pub fn to_bytes(&self) -> [u8; HEADER_LEN] {
-        let mut b = [0; HEADER_LEN];
-        b[..SIGNED_LEN].copy_from_slice(&self.to_signed_bytes());
-        b[SIGNED_LEN..].copy_from_slice(&self.signature);
-        b
-    }
-
-    /// Read the header at the start of `file`: signed by one of `keys`
+    /// Read the header at the start of `file`: signed twice by one of `keys`
     /// (several, so that a key can be replaced) and meant for `board`.
-    pub fn open(file: &[u8], keys: &[[u8; 32]], board: u32) -> Result<Header, Error> {
-        let b = file.first_chunk::<HEADER_LEN>().ok_or(Error::Short)?;
-        if b[..4] != MAGIC {
+    ///
+    /// Takes 24 KB of stack, and some 50 ms on the device.
+    pub fn open(file: &[u8], keys: &[PublicKey], board: u32) -> Result<Header, Error> {
+        // Something else altogether, however short it is.
+        if !file.iter().zip(MAGIC).all(|(a, b)| *a == b) {
             return Err(Error::Format);
         }
-        let mut signature = [0; 64];
-        signature.copy_from_slice(&b[SIGNED_LEN..]);
-        let signature = Signature::from_bytes(&signature);
-        // The strict check also refuses keys of small order, with which one
-        // signature would fit many messages.
-        let signed = keys.iter().filter_map(|k| VerifyingKey::from_bytes(k).ok());
-        if !signed.into_iter().any(|k| k.verify_strict(&b[..SIGNED_LEN], &signature).is_ok()) {
+        let b = file.first_chunk::<HEADER_LEN>().ok_or(Error::Short)?;
+        let (signed, signatures) = b.split_first_chunk::<SIGNED_LEN>().ok_or(Error::Short)?;
+        let signatures = signatures.first_chunk().ok_or(Error::Short)?;
+        if !keys.iter().any(|k| is_signed(signed, signatures, k)) {
             return Err(Error::Signature);
         }
-        let h = Header::parse(b)?;
+        let h = Header { is_signed: true, ..Header::parse(signed)? };
         if h.board != board {
             return Err(Error::Board);
         }
@@ -179,8 +169,8 @@ impl Header {
         Ok(h)
     }
 
-    /// Without a look at the signature: only good for saying no.
-    pub(crate) fn parse(b: &[u8; HEADER_LEN]) -> Result<Header, Error> {
+    /// Without a look at the signatures: only good for saying no.
+    pub(crate) fn parse(b: &[u8; SIGNED_LEN]) -> Result<Header, Error> {
         let (mut firmware, mut rune) = (None, None);
         for e in &b[PARTS..].as_chunks::<ENTRY>().0[..2] {
             let mut sha256 = [0; 32];
@@ -194,15 +184,13 @@ impl Header {
         }
         let mut version = [0; VERSION_MAX];
         version.copy_from_slice(&b[16..PARTS]);
-        let mut signature = [0; 64];
-        signature.copy_from_slice(&b[SIGNED_LEN..]);
-        let h =
-            Header { board: word(b, 4), image_len: word(b, 8), build: word(b, 12), firmware, rune, version, signature };
+        let (board, image_len, build) = (word(b, 4), word(b, 8), word(b, 12));
+        let h = Header { board, image_len, build, firmware, rune, version, is_signed: false };
         // There is one way only to write a header. So this also refuses parts of
         // an unknown kind, twice the same or in another order, a wrong sum, and
         // anything in the reserved bytes or behind the version's end. A later
         // format may give them a meaning this one would miss.
         let known = Header::of(h.board, h.build, h.version(), firmware, rune).ok_or(Error::Format)?;
-        if known.to_signed_bytes() != b[..SIGNED_LEN] { Err(Error::Format) } else { Ok(h) }
+        if known.to_signed_bytes() != *b { Err(Error::Format) } else { Ok(h) }
     }
 }

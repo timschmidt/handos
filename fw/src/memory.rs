@@ -207,7 +207,7 @@ pub fn far_away(work: impl Future<Output = ()> + 'static) -> Far {
 /// The task for one of those. One place too few shows itself only on the
 /// device, as a fall at the start; so `tools/test_places.py` counts who asks,
 /// and wants one place to spare.
-#[embassy_executor::task(pool_size = 27)]
+#[embassy_executor::task(pool_size = 28)]
 pub async fn far(work: Far) {
     work.await;
 }
@@ -506,6 +506,11 @@ pub fn paint<T>(name: &'static str, stack: &mut T) {
     // SAFETY: a stack's bytes have no meaning before it is used.
     unsafe { core::ptr::write_bytes(core::ptr::from_mut(stack).cast::<u8>(), PAINT, size_of_val(stack)) };
     note(Painted { name, start: core::ptr::from_mut(stack) as usize, size: size_of::<T>(), before: 0 });
+}
+
+/// How much of the stack that was painted with this name was used so far.
+pub fn used(name: &str) -> usize {
+    STACKS.lock(|s| s.get().into_iter().flatten().find(|s| s.name == name)).map_or(0, |p| p.used())
 }
 
 /// Paints the rest of the stack that we are on, which is the main stack of

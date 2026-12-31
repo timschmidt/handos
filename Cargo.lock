@@ -1541,7 +1541,6 @@ name = "hand-sim"
 version = "0.1.0"
 dependencies = [
  "critical-section",
- "ed25519-dalek",
  "embassy-futures",
  "embassy-sync",
  "embassy-time",
@@ -1690,6 +1689,7 @@ dependencies = [
  "hand-pim",
  "hkdf 0.13.0",
  "hmac 0.13.0",
+ "ml-kem",
  "sha2",
  "snow",
  "x25519-dalek",
@@ -1764,6 +1764,7 @@ dependencies = [
 name = "hand-testkit"
 version = "0.1.0"
 dependencies = [
+ "hand-update",
  "proptest",
 ]
 
@@ -1796,6 +1797,7 @@ dependencies = [
  "hand-trial",
  "proptest",
  "sha2",
+ "slh-dsa",
 ]
 
 [[package]]
@@ -3038,6 +3040,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
+name = "slh-dsa"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0dd7976c8380341ee0de5d3f492465e8dd7d4f8a8d77819676346de9143313a8"
+dependencies = [
+ "const-oid 0.10.3",
+ "digest 0.11.3",
+ "hmac 0.13.0",
+ "hybrid-array",
+ "pkcs8",
+ "rand_core 0.10.1",
+ "sha2",
+ "shake",
+ "signature",
+ "typenum",
+ "zerocopy",
+]
+
+[[package]]
 name = "smoltcp"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3719,7 +3740,6 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "ed25519-dalek",
  "embedded-storage-async",
  "flate2",
  "getrandom 0.4.4",

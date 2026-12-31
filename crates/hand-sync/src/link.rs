@@ -5,7 +5,7 @@
 //! handshake is encrypted; the head of the frame is part of what is checked.
 
 use crate::message::Names;
-use crate::noise::{Cipher, TAG};
+use crate::noise::{Cipher, HELLO, TAG};
 use crate::{Error, Reason};
 use embedded_io_async::{ErrorKind, Read, ReadExactError, Write};
 use hand_pim::store::MAX_CONTENT;
@@ -19,15 +19,17 @@ pub(crate) const MESSAGE: usize = MAX_CONTENT + 32;
 pub(crate) const FRAME: usize = HEAD + MESSAGE + TAG;
 /// So much that is no frame may come before one.
 const NOISE: usize = 64 * 1024;
-/// Longest message before the handshake is over.
-const PLAIN: usize = 64;
+/// The first message of each side is no longer. Those of ML-KEM are.
+pub(crate) const PLAIN: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub(crate) enum Kind {
-    /// Version, first message of the handshake.
+    /// Version, and the beginning of the handshake's first message: so much
+    /// that a device of an earlier version takes it for its own, and says that
+    /// the versions do not fit. The rest it would not even read.
     Hello = 1,
-    /// Its answer.
+    /// The handshake's second message.
     Answer = 2,
     /// Version, name of the run, the computer's half of the pairing.
     Pair = 3,
@@ -37,11 +39,16 @@ pub(crate) enum Kind {
     No = 5,
     /// Anything after that.
     Data = 6,
+    /// The device knows this version and wants the rest of the first message.
+    More = 7,
+    /// That rest.
+    Rest = 8,
 }
 
 impl Kind {
     fn of(b: u8) -> Option<Self> {
-        [Kind::Hello, Kind::Answer, Kind::Pair, Kind::Half, Kind::No, Kind::Data].into_iter().find(|k| *k as u8 == b)
+        use Kind::*;
+        [Hello, Answer, Pair, Half, No, Data, More, Rest].into_iter().find(|k| *k as u8 == b)
     }
 }
 
@@ -59,6 +66,14 @@ impl Memory {
     /// Where a message is written before it is sent.
     pub(crate) fn text(&mut self) -> &mut [u8] {
         &mut self.bytes[HEAD..HEAD + MESSAGE]
+    }
+
+    /// Two places for messages of the handshake, one behind the other in
+    /// [`Memory::text`].
+    pub(crate) fn two(&mut self) -> Option<(&mut [u8; HELLO], &mut [u8; HELLO])> {
+        self.uses(2 * HELLO);
+        let (a, rest) = self.text().split_first_chunk_mut()?;
+        Some((a, rest.first_chunk_mut()?))
     }
 
     /// [`Memory::text`], and beside it the marks.
@@ -191,6 +206,13 @@ impl<S: Read + Write> Link<S> {
         self.write(&b[..HEAD + body.len()]).await
     }
 
+    /// A longer one, whose `len` bytes lie in [`Memory::text`].
+    pub async fn plain_text(&mut self, memory: &mut Memory, kind: Kind, len: usize) -> Result<(), Error> {
+        memory.uses(len);
+        memory.bytes[..HEAD].copy_from_slice(&head(kind, len));
+        self.write(memory.bytes.get(..HEAD + len).ok_or(Error::Broken)?).await
+    }
+
     /// Encrypt and send the message of `len` bytes that lies in [`Memory::text`].
     pub async fn send(&mut self, memory: &mut Memory, len: usize) -> Result<(), Error> {
         let (cipher, _) = self.ciphers.as_mut().ok_or(Error::Broken)?;
@@ -248,9 +270,10 @@ impl<S: Read + Write> Link<S> {
         Err(Error::Broken)
     }
 
-    /// A message of the handshake: what kind, and its text.
-    pub async fn receive_plain<'m>(&mut self, memory: &'m mut Memory) -> Result<(Kind, &'m [u8]), Error> {
-        let (kind, len) = self.frame(memory, PLAIN).await?;
+    /// A message of the handshake with at most `most` bytes: what kind, and its
+    /// text.
+    pub async fn receive_plain<'m>(&mut self, memory: &'m mut Memory, most: usize) -> Result<(Kind, &'m [u8]), Error> {
+        let (kind, len) = self.frame(memory, most).await?;
         let body = &memory.bytes[HEAD..HEAD + len];
         match (kind, body) {
             (Kind::No, [why, ..]) => Err(Error::Ended(Reason::of(*why))),

@@ -33,7 +33,9 @@ THREADS = (
     ("hardware", 8, 2, TASK + r"(hardware|charge|panel|input|card::__run|sound::__run)|handos::(hardware::run$|input::side_key|live::battery|nap::watch_charger)"),
     ("main", None, 8, TASK + r"(__main|dog|flash|port|stamp)"
      r"|handos::(port::run|console::run|apps::care|live::gps|live::minutes|doze::watch|nap::run)\b"),
-    ("network", 96, 24, TASK + r"net|handos::(net::run|net::watch|card::desk|put::run)\b|hand_system::fetch::run\b"),
+    ("network", 96, 25, TASK + r"net|handos::(net::run|net::watch|card::desk|put::run|port::seal)\b|hand_system::fetch::run\b"),
+    # Before Rune starts, where Rune's stack is then: the update's signatures.
+    ("check", 64, 22, r"esp_rtos::thread::thread_entry::<handos::rune::known\b"),
     ("ssh", 48, 12, r"handos::(ssh|post)::run\b|hand_system::ssh::(run|connect|session|login|talk)\b"
      r"|hand_system::post::(connected|changed)\b"),
     ("sound", 24, 10, r"handos::sound::speak\b|<hand_sound::voice::Voice>"),
@@ -43,10 +45,10 @@ THREADS = (
 )
 # So much of a stack one path may take, for the rest is not seen.
 MOST = 0.75
-# The least that must be left for `main`, in KB. Its deepest path is some 8.2 KB
-# (Rune's caretaker checks a signature). The interrupts of this core run on the
+# The least that must be left for `main`, in KB. Its deepest path is some 6.7 KB.
+# The interrupts of this core run on the
 # same stack: three levels inside each other, some 600 bytes each. With a panic,
-# the executor and the guard that makes about 11 KB, reckoned and not
+# the executor and the guard that makes about 10 KB, reckoned and not
 # measured. The rest is for calls through tables, which nobody sees here.
 FLOOR = 16
 

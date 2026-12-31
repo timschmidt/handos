@@ -144,6 +144,9 @@ pub struct Pairing {
     pub name: String,
     pub port: String,
     pub folder: String,
+    /// From before version 3 of the protocol: the key is good for nothing now,
+    /// but pairing again keeps the rest.
+    pub is_old: bool,
 }
 
 pub struct Backup {
@@ -269,7 +272,10 @@ fn load<T>(
 }
 
 const STATE: &str = "handsync state 3\n";
-const PAIRING: &str = "handsync pairing 1\n";
+const PAIRING: &str = "handsync pairing 2\n";
+/// The same with a key that could be worked out one day from a recording of the
+/// pairing. Devices know none of these any more.
+const OLD_PAIRING: &str = "handsync pairing 1\n";
 const BACKUP: &str = "HandOS backup 1\n";
 
 const STATE_HELP: &str = " Delete this file and run handsync again; no entry is lost by that. The next sync \
@@ -393,8 +399,15 @@ impl State {
 
 impl Pairing {
     pub fn load(path: &Path) -> Result<Option<Self>, Trouble> {
-        load(path, PAIRING, PAIRING_HELP, |g| {
+        let is_old = disk::read(path).is_ok_and(|all| {
+            all.is_some_and(|all| {
+                let all = Zeroizing::new(all);
+                all.starts_with(OLD_PAIRING.as_bytes())
+            })
+        });
+        load(path, if is_old { OLD_PAIRING } else { PAIRING }, PAIRING_HELP, |g| {
             Some(Pairing {
+                is_old,
                 computer: g.take(16)?.try_into().ok()?,
                 key: Zeroizing::new(g.take(32)?.try_into().ok()?),
                 replica: g.byte()?,

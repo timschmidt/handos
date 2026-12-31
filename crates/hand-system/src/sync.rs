@@ -33,6 +33,7 @@
 use crate::finish;
 use crate::incoming;
 use crate::organiser::Organiser;
+use crate::sealing;
 use crate::stock::Cell;
 use core::future::poll_fn;
 use core::task::Poll;
@@ -46,7 +47,7 @@ use embedded_storage_async::nor_flash::NorFlash;
 use hand_apps::services::{self, Asked, Change, ComputerName, Incoming, Moment, Outgoing, Receiving, SyncNews, Wants};
 use hand_pim::store::{Env, Store};
 use hand_pim::zone::ZoneRule;
-use hand_sync::{Consent, Host, Job, Name, Names, Offer, Pairing, Partner, Question};
+use hand_sync::{Consent, Host, Job, Key, Name, Names, Offer, PUBLIC, Pairing, Partner, Question, SEALED};
 use hand_ui::Str;
 
 pub use hand_sync::{Done, Error, Memory, Reason};
@@ -292,6 +293,9 @@ pub struct Session<'m, F> {
     random: fn(&mut [u8]),
     /// The way to the card, if computers may put files there.
     pub files: Option<&'m incoming::Desk>,
+    /// Who takes the step that needs much stack. Without it no session begins:
+    /// the computer hears that the device is busy.
+    pub sealer: Option<&'m sealing::Desk>,
     /// [`PATIENCE`], [`COMING`] and [`QUESTION`], unless a test has less time.
     pub patience: Duration,
     pub coming: Duration,
@@ -300,7 +304,7 @@ pub struct Session<'m, F> {
 
 impl<'m, F: NorFlash> Session<'m, F> {
     pub(crate) fn new(shared: &'m Shared<'m, F>, random: fn(&mut [u8])) -> Self {
-        Self { shared, random, files: None, patience: PATIENCE, coming: COMING, question: QUESTION }
+        Self { shared, random, files: None, sealer: None, patience: PATIENCE, coming: COMING, question: QUESTION }
     }
 
     #[must_use]
@@ -548,6 +552,10 @@ impl<F: NorFlash> Host for Visit<'_, '_, F> {
 
     fn random(&mut self, out: &mut [u8]) {
         (self.session.random)(out);
+    }
+
+    async fn encapsulate(&mut self, public: &[u8; PUBLIC], random: &[u8; 32], to: &mut [u8; SEALED]) -> Option<Key> {
+        self.session.sealer?.seal(public, random, to).await
     }
 
     fn zone(&mut self) -> ZoneRule {

@@ -2,7 +2,7 @@
 //! image in place may start.
 //!
 //! [`install`] runs on the network's thread, which also keeps the card's file
-//! system: checking a signature takes some KB of stack, and there are plenty.
+//! system: checking the signatures takes 24 KB of stack, and there are plenty.
 //! That stack is in PSRAM, so [`flash::hands`] on core 0's main stack does the
 //! erasing and writing for it.
 use crate::{THIS, flash, live, rune};
@@ -10,14 +10,21 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use hand_fs::{BlockDevice, DirEntry, Volume};
 use hand_system::updates::{self, Broken, Failed, Found, Room, Step, Wish};
 use hand_ui::Str;
-use hand_update::{BOARD_T_DECK_PRO, Device, Done, Error, Layout, Slot};
+use hand_update::{BOARD_T_DECK_PRO, Device, Done, Error, KEY_LEN, Layout, PublicKey, Slot};
 
 /// The key that releases are signed with: `HANDOS_KEY=... cargo build`, as
-/// `cargo xtask sign public-key` prints it. Without one nothing can be
-/// installed from a file.
-const KEYS: &[[u8; 32]] = match option_env!("HANDOS_KEY") {
-    Some(digits) => &[unhex(digits)],
-    None => &[],
+/// `cargo xtask sign public-key` prints it. Several with a comma between them are
+/// all trusted: that is how a release brings a new one (`hand_update`, "Another
+/// key"). Without one nothing can be installed from a file.
+const KEYS: &[PublicKey] = &match option_env!("HANDOS_KEY") {
+    Some(digits) => unhex::<HOW_MANY>(digits),
+    None => [[0; KEY_LEN]; HOW_MANY],
+};
+/// Digits of a key, and a comma.
+const DIGITS: usize = 2 * KEY_LEN + 1;
+const HOW_MANY: usize = match option_env!("HANDOS_KEY") {
+    Some(digits) => digits.len().div_ceil(DIGITS),
+    None => 0,
 };
 
 /// The number of the release: `HANDOS_BUILD=12 cargo build`. 0 is none.
@@ -50,22 +57,28 @@ pub fn stops() -> bool {
     core::hint::black_box(CHECK_ONLY)
 }
 
-const fn unhex(digits: &str) -> [u8; 32] {
+const fn unhex<const N: usize>(digits: &str) -> [PublicKey; N] {
     const fn value(c: u8) -> u8 {
         match c {
             b'0'..=b'9' => c - b'0',
             b'a'..=b'f' => c - b'a' + 10,
-            _ => panic!("HANDOS_KEY: 64 hexadecimal digits"),
+            _ => panic!("HANDOS_KEY: 128 hexadecimal digits, as `cargo xtask sign public-key` prints them"),
         }
     }
     let d = digits.as_bytes();
-    assert!(d.len() == 64, "HANDOS_KEY: 64 hexadecimal digits");
-    let (mut key, mut i) = ([0; 32], 0);
-    while i < 32 {
-        key[i] = value(d[2 * i]) << 4 | value(d[2 * i + 1]);
+    assert!(N > 0 && d.len() + 1 == N * DIGITS, "HANDOS_KEY: 128 hexadecimal digits, or several keys with commas");
+    let (mut keys, mut i) = ([[0; KEY_LEN]; N], 0);
+    while i < N {
+        let mut k = 0;
+        while k < KEY_LEN {
+            let at = i * DIGITS + 2 * k;
+            keys[i][k] = value(d[at]) << 4 | value(d[at + 1]);
+            k += 1;
+        }
+        assert!(i == 0 || d[i * DIGITS - 1] == b',', "HANDOS_KEY: a comma between two keys");
         i += 1;
     }
-    key
+    keys
 }
 
 /// `None` if the table on the chip has no such places.
@@ -94,19 +107,23 @@ pub const fn has_key() -> bool {
 }
 
 /// The newest file on the card, and what the owner may do with it.
-pub async fn look<D: BlockDevice>(card: &mut Volume<'_, D>, entry: &mut DirEntry) -> Result<Found, Failed> {
+pub async fn look<D: BlockDevice>(
+    card: &mut Volume<'_, D>,
+    entry: &mut DirEntry,
+    room: &mut Room,
+) -> Result<Found, Failed> {
     if !has_key() {
         return Err(Error::Signature.into());
     }
-    updates::look(card, &mut flash::Whole, &device().ok_or(Error::Setup)?, entry).await
+    updates::look(card, &mut flash::Whole, &device().ok_or(Error::Setup)?, entry, room).await
 }
 
 /// The version that waits for its part for apps.
-pub async fn waiting() -> Option<Str<48>> {
+pub async fn waiting(room: &mut Room) -> Option<Str<48>> {
     if !has_key() {
         return None;
     }
-    updates::waiting(&mut flash::Whole, &device()?).await
+    updates::waiting(&mut flash::Whole, &device()?, room).await
 }
 
 static AT_WORK: AtomicBool = AtomicBool::new(false);
@@ -129,7 +146,7 @@ pub async fn install<D: BlockDevice>(
     }
     let device = device().ok_or((Error::Setup.into(), false))?;
     if live::percent().is_none_or(|p| p < BATTERY) {
-        return Err((Failed::Battery, waiting().await.is_some()));
+        return Err((Failed::Battery, waiting(room).await.is_some()));
     }
     let mut told = u16::MAX;
     let tell = |step| {

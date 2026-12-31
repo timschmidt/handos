@@ -13,9 +13,9 @@ import struct
 import subprocess
 import sys
 
-# The partition's last two sectors are not for the image: crates/hand-update,
+# The partition's last four sectors are not for the image: crates/hand-update,
 # src/device.rs, keeps there which image it is.
-ROOM = (3 << 20) - 2 * 4096
+ROOM = (3 << 20) - 4 * 4096
 
 
 def main(objcopy, elf, out):

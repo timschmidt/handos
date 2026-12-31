@@ -4,16 +4,16 @@
 
 use std::sync::LazyLock;
 
-use ed25519_dalek::{Signer, SigningKey};
 use embassy_futures::block_on;
 use embedded_storage_async::nor_flash::{
     ErrorType, MultiwriteNorFlash, NorFlash, NorFlashError, NorFlashErrorKind, ReadNorFlash,
 };
+use hand_testkit::updates::Maker;
 use hand_trial::Begin;
 use hand_update::boot::BootData;
 use hand_update::{
-    Ask, Check, Device, Done, Error, HEADER_LEN, Header, Installer, Kind, Layout, Part, Plan, RUNE_KEPT, SECTOR, Slot,
-    Stamp,
+    Ask, Check, Device, Done, Error, HEADER_LEN, Header, Installer, Kind, Layout, Part, Plan, PublicKey, ROOM,
+    RUNE_KEPT, SECTOR, Slot, Stamp,
 };
 use sha2::{Digest, Sha256};
 
@@ -23,9 +23,9 @@ const BOARD: u32 = 7;
 const LAYOUT: Layout = Layout {
     otadata: S,
     slots: [Slot { start: 4 * S, len: 4 * S }, Slot { start: 8 * S, len: 4 * S }],
-    rune: Slot { start: 13 * S, len: 5 * S },
+    rune: Slot { start: 13 * S, len: 7 * S },
 };
-const CAPACITY: u32 = 19 * S;
+const CAPACITY: u32 = 21 * S;
 
 // -- the flash ----------------------------------------------------------------
 
@@ -142,11 +142,8 @@ impl MultiwriteNorFlash for Flash {}
 
 // -- the images ---------------------------------------------------------------
 
-fn key() -> SigningKey {
-    SigningKey::from_bytes(&[42; 32])
-}
-
-static KEYS: LazyLock<[[u8; 32]; 1]> = LazyLock::new(|| [key().verifying_key().to_bytes()]);
+static KEY: LazyLock<Maker> = LazyLock::new(|| Maker::new(42));
+static KEYS: LazyLock<[PublicKey; 1]> = LazyLock::new(|| [KEY.public]);
 
 fn sealed(mut b: Vec<u8>) -> Vec<u8> {
     let hash = Sha256::digest(&b);
@@ -184,14 +181,14 @@ fn part(image: &Option<Vec<u8>>) -> Option<Part> {
     Some(Part { len: i.len() as u32, interface: interface_of(i), sha256: Sha256::digest(i).into() })
 }
 
-fn seal(h: Header, key: &SigningKey) -> Header {
-    h.signed(key.sign(&h.to_signed_bytes()).to_bytes())
+fn open(file: &[u8]) -> Result<Header, Error> {
+    Header::open(file, &*KEYS, BOARD)
 }
 
 /// An update file.
 fn file(build: u32, firmware: Option<Vec<u8>>, rune: Option<Vec<u8>>) -> Vec<u8> {
-    let h = seal(Header::of(BOARD, build, "test", part(&firmware), part(&rune)).unwrap(), &key());
-    [&h.to_bytes()[..], &firmware.unwrap_or_default(), &rune.unwrap_or_default()].concat()
+    let h = Header::of(BOARD, build, "test", part(&firmware), part(&rune)).unwrap();
+    [&KEY.seal(&h)[..], &firmware.unwrap_or_default(), &rune.unwrap_or_default()].concat()
 }
 
 /// The owner said yes to exactly this file.
@@ -250,6 +247,18 @@ fn runs(f: &Flash, interface: u32) -> Option<Vec<u8>> {
     (Sha256::digest(&place[..len])[..] == place[len..len + 32]).then(|| place[..len + 32].to_vec())
 }
 
+/// The gate before Rune, in the three steps of fw/src/rune.rs.
+fn starts(device: &Device, flash: &mut Flash) -> Result<Option<Part>, Error> {
+    let mut room = [0; ROOM];
+    block_on(device.read_known(flash, &mut room))?;
+    let known = device.known(&room);
+    block_on(device.rune_start(flash, known))
+}
+
+fn waiting(device: &Device, flash: &mut Flash) -> Result<Option<Plan>, Error> {
+    block_on(device.waiting(flash, &mut [0; ROOM]))
+}
+
 struct World {
     flash: Flash,
     /// What the device begins with.
@@ -279,7 +288,7 @@ impl World {
         let mut flash = Flash::new();
         flash.put(S, &[record(1, 2), vec![0xFF; SECTOR - 32], vec![0xFF; SECTOR]].concat());
         flash.put(LAYOUT.slots[0].start, &old.0);
-        flash.put(LAYOUT.rune.start, &[0xFF; 5 * SECTOR]);
+        flash.put(LAYOUT.rune.start, &[0xFF; 7 * SECTOR]);
         if let Some(r) = &old.1 {
             flash.put(LAYOUT.rune.start, r);
             if let Some(build) = known {
@@ -298,7 +307,7 @@ impl World {
 
     /// The Rune image that a release starts: what its firmware has to do.
     fn starts(&mut self, device: &Device) -> Option<Vec<u8>> {
-        let part = block_on(device.rune_start(&mut self.flash)).ok()?.expect("a release");
+        let part = starts(device, &mut self.flash).ok()?.expect("a release");
         let image = &self.flash.at(LAYOUT.rune)[..part.len as usize];
         (Sha256::digest(image)[..] == part.sha256).then(|| image.to_vec())
     }
@@ -317,10 +326,13 @@ impl World {
     fn install(&mut self, device: &Device, plan: &Plan) -> Result<Done, Error> {
         let mut buf = [0; SECTOR];
         block_on(async {
-            assert!(self.card.starts_with(&plan.header().to_bytes()), "another file is needed");
+            assert!(self.card.starts_with(&plan.header().to_signed_bytes()), "another file is needed");
             let mut check = Check::new(*plan.header());
             check.add(&self.card[HEADER_LEN..]).unwrap();
             check.end().unwrap();
+            if plan.next() == Kind::Rune {
+                device.note(&mut self.flash, plan, &self.card).await?;
+            }
             let mut i = device.installer(&mut self.flash, plan, &mut buf).await?;
             while i.received() < plan.header().image_len {
                 let at = i.received() as usize;
@@ -329,7 +341,10 @@ impl World {
             }
             loop {
                 if let Some(done) = i.verify(&mut self.flash).await? {
-                    return device.finish(&mut self.flash, &done).await;
+                    if plan.rune_follows() {
+                        device.note(&mut self.flash, plan, &self.card).await?;
+                    }
+                    return device.finish(&mut self.flash, &done, &mut [0; ROOM]).await;
                 }
             }
         })
@@ -352,10 +367,10 @@ impl World {
                 assert!(new);
                 // Whatever the owner tries now is refused.
                 let changes = self.flash.changes;
-                let first = self.card[..HEADER_LEN].to_vec();
-                let plan = block_on(device.plan(&mut self.flash, &first, None, agreed(&first)));
+                let (h, ask) = (open(&self.card).unwrap(), agreed(&self.card));
+                let plan = block_on(device.plan(&mut self.flash, &h, None, ask, &mut [0; ROOM]));
                 assert_eq!(plan, Err(Error::State));
-                assert_eq!(block_on(device.waiting(&mut self.flash)), Ok(None));
+                assert_eq!(waiting(&device, &mut self.flash), Ok(None));
                 assert_eq!(self.flash.changes, changes);
                 // The second byte says whether it gets well.
                 if image[1] == 0 {
@@ -369,7 +384,7 @@ impl World {
             Ok(Begin::NoWayBack) => panic!("no way back"),
             Ok(Begin::WentBack) | Err(_) => return End::Again,
         }
-        let plan = match block_on(device.waiting(&mut self.flash)) {
+        let plan = match waiting(&device, &mut self.flash) {
             Ok(Some(plan)) => {
                 assert!(new || plan.header().part(Kind::Firmware).is_none(), "a note that does not count");
                 plan
@@ -380,8 +395,8 @@ impl World {
                 if boot.failed_slot().is_some() || (new && self.ask != Ask::Newer) {
                     return End::Rest;
                 }
-                let (first, len) = (self.card[..HEADER_LEN].to_vec(), self.card.len() as u64);
-                match block_on(device.plan(&mut self.flash, &first, Some(len), self.ask)) {
+                let (h, len) = (open(&self.card).unwrap(), self.card.len() as u64);
+                match block_on(device.plan(&mut self.flash, &h, Some(len), self.ask, &mut [0; ROOM])) {
                     Ok(plan) => plan,
                     Err(Error::Nothing) => return End::Rest,
                     Err(e) => panic!("{e:?}"),
@@ -409,7 +424,7 @@ impl World {
         let before = Flash::new();
         for _ in 0..60 {
             if self.start() == End::Rest {
-                for s in [0, 3, 12, 18] {
+                for s in [0, 3, 12, 20] {
                     let area = Slot { start: s * S, len: S };
                     assert!(self.flash.at(area) == before.at(area), "sector {s} is not ours");
                 }
@@ -528,7 +543,7 @@ fn back_to_an_older_pair() {
 fn plan_of(w: &mut World, first: &[u8], len: Option<u64>, ask: Ask) -> Result<Plan, Error> {
     let (device, _) = w.device(boot(&w.flash));
     let changes = w.flash.changes;
-    let plan = block_on(device.plan(&mut w.flash, first, len, ask));
+    let plan = open(first).and_then(|h| block_on(device.plan(&mut w.flash, &h, len, ask, &mut [0; ROOM])));
     assert_eq!(w.flash.changes, changes, "a plan changes nothing");
     plan
 }
@@ -555,8 +570,8 @@ fn what_is_refused() {
     }
     // The right header, signed by somebody else.
     let mut other = good.clone();
-    let h = Header::open(&good, &*KEYS, BOARD).unwrap();
-    other[..HEADER_LEN].copy_from_slice(&seal(h, &SigningKey::from_bytes(&[1; 32])).to_bytes());
+    let h = open(&good).unwrap();
+    other[..HEADER_LEN].copy_from_slice(&Maker::new(1).seal(&h));
     assert_eq!(plan(&other, yes), Err(Error::Signature));
 
     // Older files that were good once, with both parts and with one.
@@ -592,7 +607,7 @@ fn what_is_refused() {
     // Too large for its place, by a byte.
     let sized = |firmware, rune| {
         let part = |len| (len > 0).then_some(Part { len, interface: V3, sha256: [0; 32] });
-        seal(Header::of(BOARD, 12, "", part(firmware), part(rune)).unwrap(), &key()).to_bytes()
+        KEY.seal(&Header::of(BOARD, 12, "", part(firmware), part(rune)).unwrap())
     };
     for (f, r, e) in [
         (4 * S, 0, None),
@@ -614,16 +629,27 @@ fn what_is_refused() {
         Layout { otadata: 1, ..LAYOUT },
         Layout { slots: [a, a], ..LAYOUT },
         Layout { slots: [a, Slot { len: b.len + 2 * S, ..b }], ..LAYOUT },
-        Layout { rune: Slot { len: 2 * S, ..LAYOUT.rune }, ..LAYOUT },
-        Layout { rune: Slot { len: 7 * S, ..LAYOUT.rune }, ..LAYOUT },
+        Layout { rune: Slot { len: 4 * S, ..LAYOUT.rune }, ..LAYOUT },
+        Layout { rune: Slot { len: 9 * S, ..LAYOUT.rune }, ..LAYOUT },
         Layout { rune: Slot { start: u32::MAX - S + 1, ..LAYOUT.rune }, ..LAYOUT },
     ] {
-        let plan = block_on(Device { layout, ..device }.plan(&mut w.flash, &good, None, Ask::Newer));
+        let plan = block_on(Device { layout, ..device }.plan(&mut w.flash, &h, None, Ask::Newer, &mut [0; ROOM]));
         assert_eq!(plan, Err(Error::Setup), "{layout:?}");
     }
-    let plan = block_on(Device { running: 2, ..device }.plan(&mut w.flash, &good, None, Ask::Newer));
+    let plan = block_on(Device { running: 2, ..device }.plan(&mut w.flash, &h, None, Ask::Newer, &mut [0; ROOM]));
     assert_eq!(plan, Err(Error::Setup));
+    // Too little room, and a header that nobody has signed.
+    let plan = block_on(device.plan(&mut w.flash, &h, None, Ask::Newer, &mut [0; ROOM - 1]));
+    assert_eq!(plan, Err(Error::Setup));
+    let own = Header::of(BOARD, 12, "", part(&Some(f12)), None).unwrap();
+    let plan = block_on(device.plan(&mut w.flash, &own, None, yes, &mut [0; ROOM]));
+    assert_eq!(plan, Err(Error::Signature));
     assert_eq!(w.flash.changes, 0);
+}
+
+/// What the flash has as the record of the Rune image in place.
+fn placed_record(w: &World) -> Vec<u8> {
+    w.flash.data[(LAYOUT.rune.start + LAYOUT.rune.len - RUNE_KEPT) as usize..][..ROOM].to_vec()
 }
 
 /// A replayed older Rune image behind a newer one, and an image from USB.
@@ -653,14 +679,15 @@ fn what_is_known_about_the_rune_in_place() {
     // Another one written over it by a cable: nobody brings back the first by
     // itself, and any release may follow.
     w.flash.put(LAYOUT.rune.start, &rune(99, V3));
-    assert_eq!(block_on(device.rune(&mut w.flash)), Ok(None));
-    assert_eq!(block_on(device.waiting(&mut w.flash)), Ok(None));
+    let known = device.known(&placed_record(&w));
+    assert_eq!(block_on(device.rune(&mut w.flash, known)), Ok(None));
+    assert_eq!(waiting(&device, &mut w.flash), Ok(None));
     // A release does not start it, a firmware in development does.
-    assert_eq!(block_on(device.rune_start(&mut w.flash)), Err(Error::Signature));
+    assert_eq!(starts(&device, &mut w.flash), Err(Error::Signature));
     let own = Device { stamp: Stamp { build: 0, interface: V3 }, ..device };
-    assert_eq!(block_on(own.rune_start(&mut w.flash)), Ok(None));
+    assert_eq!(starts(&own, &mut w.flash), Ok(None));
     let later = Device { stamp: Stamp { build: 0, interface: V4 }, ..device };
-    assert_eq!(block_on(later.rune_start(&mut w.flash)), Err(Error::Interface));
+    assert_eq!(starts(&later, &mut w.flash), Err(Error::Interface));
     assert!(plan_of(&mut w, &file(13, None, Some(rune(13, V3))), None, Ask::Newer).is_ok());
 }
 
@@ -694,7 +721,7 @@ fn a_note_and_a_firmware_alone() {
         }
         let next = firmware(13, V3, true);
         let (device, _) = w.device(boot(&w.flash));
-        assert_eq!(block_on(device.waiting(&mut w.flash)).unwrap().is_some(), well);
+        assert_eq!(waiting(&device, &mut w.flash).unwrap().is_some(), well);
         w.card = file(13, Some(next.clone()), None);
         let card = w.card.clone();
         w.confirmed = true;
@@ -715,7 +742,7 @@ fn only_a_plan_leads_to_a_selection() {
     let old = pair(11, V3);
     let mut w = World::new(old, Some(11), file(12, Some(firmware(12, V3, true)), None), Ask::Newer);
     let (device, _) = w.device(0);
-    let h = Header::open(&w.card, &*KEYS, BOARD).unwrap();
+    let h = open(&w.card).unwrap();
     let mut buf = [0; SECTOR];
     let mut i = Installer::new(&w.flash, h, LAYOUT.slots[1], &mut buf).unwrap();
     block_on(i.write(&mut w.flash, 0, &w.card[HEADER_LEN..])).unwrap();
@@ -725,7 +752,7 @@ fn only_a_plan_leads_to_a_selection() {
         }
     };
     let changes = w.flash.changes;
-    assert_eq!(block_on(device.finish(&mut w.flash, &done)), Err(Error::State));
+    assert_eq!(block_on(device.finish(&mut w.flash, &done, &mut [0; ROOM])), Err(Error::State));
     let boot_data = block_on(BootData::load(&mut w.flash, S)).unwrap();
     assert_eq!(boot_data.select(&done, &LAYOUT.slots, 0), Err(Error::Setup));
     assert_eq!((w.flash.changes, boot(&w.flash)), (changes, 0));
@@ -739,15 +766,15 @@ fn placed_over_usb() {
     let mut w = World::new(pair(11, V3), None, card.clone(), Ask::Newer);
     w.confirmed = true;
     let (device, _) = w.device(0);
-    assert_eq!(block_on(device.rune_start(&mut w.flash)), Err(Error::Signature));
+    assert_eq!(starts(&device, &mut w.flash), Err(Error::Signature));
     w.live();
-    let h = Header::open(&card, &*KEYS, BOARD).unwrap();
+    let h = open(&card).unwrap();
     let r = new.1.unwrap();
-    let record = hand_update::placed(&h, &r).unwrap();
+    let record = hand_update::placed(&card, &h, &r).unwrap();
     let at = (LAYOUT.rune.start + LAYOUT.rune.len - RUNE_KEPT) as usize;
     assert!(w.flash.data[at..][..record.len()] == record);
-    assert_eq!(hand_update::placed(&h, &r[1..]), None);
-    assert_eq!(hand_update::placed(&h, &rune(13, V3)), None);
+    assert_eq!(hand_update::placed(&card, &h, &r[1..]), None);
+    assert_eq!(hand_update::placed(&card, &h, &rune(13, V3)), None);
 }
 
 /// Files that are damaged behind their good header.
@@ -756,7 +783,7 @@ fn damaged_files() {
     let new = pair(12, V3);
     let (f, r) = (new.0.clone(), new.1.clone().unwrap());
     let good = file(12, Some(f.clone()), new.1);
-    let h = Header::open(&good, &*KEYS, BOARD).unwrap();
+    let h = open(&good).unwrap();
     let swapped = [&good[..HEADER_LEN], &r, &f].concat();
     let mut files = vec![(swapped, 0)];
     // One changed byte: in the first and the last of each part, and between.
@@ -778,11 +805,14 @@ fn damaged_files() {
         let mut slot = 0;
         for step in 0..2 {
             let (device, _) = w.device(slot);
-            let plan = match block_on(device.waiting(&mut w.flash)).unwrap() {
+            let plan = match waiting(&device, &mut w.flash).unwrap() {
                 Some(plan) => plan,
                 None => plan_of(&mut w, &good, None, Ask::Newer).unwrap(),
             };
             let result = block_on(async {
+                if plan.next() == Kind::Rune {
+                    device.note(&mut w.flash, &plan, &good).await?;
+                }
                 let mut i = device.installer(&mut w.flash, &plan, &mut buf).await?;
                 i.write(&mut w.flash, 0, &bad[HEADER_LEN..]).await?;
                 assert_eq!(i.received(), h.image_len);
@@ -821,20 +851,45 @@ fn any_records_are_survived() {
     let mut w = World::new(pair(11, V3), Some(11), file(12, None, Some(rune(12, V3))), Ask::Newer);
     let (device, _) = w.device(0);
     let kept = (LAYOUT.rune.start + LAYOUT.rune.len - RUNE_KEPT) as usize;
-    let good = w.card[..HEADER_LEN].to_vec();
+    let good = [&w.card[..HEADER_LEN], &[0; ROOM - HEADER_LEN]].concat();
+    let note = kept + RUNE_KEPT as usize / 2;
     for round in 0..500usize {
-        for i in 0..HEADER_LEN + 64 {
-            let old = good.get(i).copied().unwrap_or(0);
-            for at in [kept + i, kept + SECTOR + i] {
-                let r = w.flash.next();
-                w.flash.data[at] = if usize::from(r) < round / 40 { w.flash.next() } else { old };
+        w.flash.put(kept as u32, &good);
+        w.flash.put(note as u32, &good);
+        // Some bytes, in half of the rounds only where the header is, not the
+        // signatures.
+        for _ in 0..round / 40 {
+            for at in [kept, note] {
+                let among = if round % 2 == 0 { 300 } else { ROOM };
+                let i = (usize::from(w.flash.next()) << 8 | usize::from(w.flash.next())) % among;
+                w.flash.data[at + i] = w.flash.next();
             }
         }
         // The note is good only in a round that damaged nothing.
-        let whole = w.flash.data[kept + SECTOR..][..HEADER_LEN] == good[..];
-        assert_eq!(block_on(device.waiting(&mut w.flash)).unwrap().is_some(), whole);
-        assert_eq!(block_on(device.rune(&mut w.flash)), Ok(None), "it does not name this image");
+        let whole = w.flash.data[note..][..HEADER_LEN] == good[..HEADER_LEN];
+        assert_eq!(waiting(&device, &mut w.flash).unwrap().is_some(), whole);
+        let known = device.known(&placed_record(&w));
+        assert_eq!(block_on(device.rune(&mut w.flash, known)), Ok(None), "it does not name this image");
     }
+}
+
+/// Units that ran an earlier HandOS have records of the format before, one
+/// sector each, at the end of the same place: they are not known, and in nobody's
+/// way.
+#[test]
+fn records_of_the_format_before_are_strangers() {
+    let new = pair(12, V3);
+    let mut w = World::new(pair(11, V3), None, file(12, Some(new.0.clone()), new.1.clone()), Ask::Newer);
+    let old = [&b"HUP2"[..], &w.card[4..192], &[7; 64], &[9; 64]].concat();
+    let end = LAYOUT.rune.start + LAYOUT.rune.len;
+    w.flash.put(end - 2 * S, &old);
+    w.flash.put(end - S, &old[..256]);
+    let (device, _) = w.device(0);
+    assert_eq!(waiting(&device, &mut w.flash), Ok(None));
+    assert_eq!(starts(&device, &mut w.flash), Err(Error::Signature), "a release wants the image again");
+    let own = Device { stamp: Stamp { build: 0, interface: V3 }, ..device };
+    assert_eq!(starts(&own, &mut w.flash), Ok(None), "and the workshop's firmware starts it");
+    assert!(w.live() == new);
 }
 
 /// The two facts about the Rune image that this crate states by itself.

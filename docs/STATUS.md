@@ -4,6 +4,15 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **Updates and the sync hold against quantum computers.** Tested on the PC only. The unit has run none of it.
+  - **Updates** have two signatures, Ed25519 and SLH-DSA-SHA2-128s, and a file counts only if both are right. Checked against OpenSSL 3.5 and NIST's own tests, with every bit of the header and one bit of each byte of the second signature changed, and with one good signature alone. The start of a file has 8,128 bytes instead of 256. A release still does not compile without the keys; `HANDOS_KEY` has 128 digits now, and can name a second key for the change to a new one.
+  - Before Rune starts, the check runs on Rune's stack, before anything of Rune is there: 25 KB of 64, added up from the machine code. By a guess it takes a twentieth to a fifth of a second, once after each start.
+  - The Rune image keeps 16 KB for its records instead of 8. Records of the format before count as none: a plain firmware starts the image that is there, a release says "Install Rune again".
+  - **The sync** is version 3. The pairing and each session have ML-KEM-768 beside X25519, checked against `snow` and NIST's tests. A bit changed anywhere in the pairing, tried at every seventh byte, ends it. The sessions of this version and of the one before were run against each other, both ways: each ends with "of different versions".
+  - **Computers have to pair once more.** The device forgets those from before, and `handsync` says what to do. Entries, folder and backups stay.
+  - A session needs 31 KB of stack once, on the network's thread, which has 96 KB and used 38 at most before (both added up). It is wiped afterwards. `start sync` starts that thread too.
+  - Measured on the built firmware: 33 KB more flash in all; 3 KB more PSRAM, 84 KB stay free beside the reserve; `main` needs 3 KB less stack.
+  - Not known: how long a session takes to begin on the unit, and what the second signature costs at the start.
 - **Reticulum works on the unit,** over Wi-Fi with the reference (rns 1.6.2, lxmf 1.3.2) as a server in the same network. Short messages both ways, confirmed after half a second; the first announce took four minutes of reckoning, during which the unit could be used. A message of 3,009 bytes came in half a second and one of 302 went out, whole, signed and confirmed. One of 20 kB was refused within a second, with a line in the conversation. Wi-Fi switched off while one was on its way: it came once, after Wi-Fi was back.
   - **The first long message ended the firmware.** The connection shares the thread of the terminal, 32 KB, and the check of the signature began below 20 KB of other frames. `check_stack.py` had not known that the connection begins in that thread. Now it does, the large steps have frames of their own, and the thread has 48 KB: 28.8 were used at most, 8 more than the checker adds up.
   - Not tried there: the largest size, scrolling through a long message at length, a bad line for hours, and a server outside of the house.

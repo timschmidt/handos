@@ -6,10 +6,12 @@
 //!   `tests/regress/<target>/`.
 //! * [`scratch`]: a folder for test files that is gone when the test ends.
 //! * [`tools`]: programs of the PC to compare with, and what happens when they are missing.
+//! * [`updates`]: somebody who signs updates.
 pub mod adversarial;
 pub mod replay;
 pub mod scratch;
 pub mod tools;
+pub mod updates;
 
 pub use scratch::Scratch;
 pub use tools::tool;

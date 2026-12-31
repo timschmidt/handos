@@ -53,7 +53,9 @@ impl Partner {
 #[derive(Clone, Default)]
 pub struct Partners(pub(crate) [Option<Partner>; MOST]);
 
-const FORM: u8 = 2;
+/// Partners from before version 3 of the protocol are not read: their keys come
+/// from an exchange that a quantum computer opens. They have to pair again.
+const FORM: u8 = 3;
 const SIZE: usize = 4 + MOST * (COMPUTER + KEY + 1 + 3 * 4 + 1 + Name::MAX);
 
 impl Partners {
@@ -218,11 +220,12 @@ pub(crate) fn half(code: &[u8], run: &[u8; RUN], random: &[u8; 64]) -> Half {
     Half::new(code, VERSION_NAME, run, random)
 }
 
-/// The partners' key from that exchange.
+/// The key from that exchange. It is for one handshake only, from which comes
+/// the one that the partners keep.
 pub(crate) fn agree(half: &Half, run: &[u8; RUN], theirs: &[u8; POINT], first: bool) -> Option<Key> {
     let shared = half.finish(run, theirs, first)?;
     let mut key = Key::default();
-    Hkdf::<Sha256>::new(None, &*shared).expand(b"HandOS sync 1 partners", &mut *key).ok()?;
+    Hkdf::<Sha256>::new(None, &*shared).expand(b"HandOS sync 3 code", &mut *key).ok()?;
     Some(key)
 }
 

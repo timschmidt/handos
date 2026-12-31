@@ -233,8 +233,8 @@ fn unknown_wishes() {
     assert_eq!((told, done), (true, Err(Error::Ended(Reason::Other))));
     let (r, _) = session(&mut d, async |us| put(us, &key, &mut x, &[]).await);
     assert_eq!(r, Ok(Vec::new()));
-    // After two frames of the handshake and the wish.
-    let cable = Cable::new(1 << 16).cut_at(4, Last::Lost);
+    // After four frames of the handshake and the wish.
+    let cable = Cable::new(1 << 16).cut_at(6, Last::Lost);
     let (us, them) = cable.ends();
     let (r, _) = both(&cable, put(us, &key, &mut x, &[]), serve(them, &mut d, &mut Box::new(Memory::NEW)));
     assert_eq!(r, Err(Error::Ended(Reason::Other)));

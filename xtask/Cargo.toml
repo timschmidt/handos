@@ -13,7 +13,6 @@ workspace = true
 
 [dependencies]
 anyhow = "1"
-ed25519-dalek = "3"
 embedded-storage-async = "0.4.1"
 flate2 = "1"
 getrandom = "0.4"
@@ -23,7 +22,7 @@ hand-reference = { path = "../crates/hand-reference" }
 hand-settings = { path = "../crates/hand-settings" }
 hand-rune-abi = { path = "../crates/hand-rune-abi" }
 hand-ui = { path = "../crates/hand-ui" }
-hand-update = { path = "../crates/hand-update" }
+hand-update = { path = "../crates/hand-update", features = ["sign"] }
 osmpbf = "0.3.8"
 rayon = "1.10"
 png = "0.18"

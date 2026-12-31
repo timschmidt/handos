@@ -2,7 +2,10 @@
 //! file for its tests too.
 
 use crate::flash::{Flash, Random, TestEnv};
-use crate::{Changes, Consent, Host, Item, Job, Names, Offer, Pairing, Partner, Question, Reason};
+use crate::{
+    Changes, Consent, Host, Item, Job, Key, Names, Offer, PUBLIC, Pairing, Partner, Question, Reason, SEALED,
+    encapsulate,
+};
 use core::future::{Future, poll_fn};
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
@@ -29,6 +32,11 @@ struct Wire {
     /// Frames sent so far, both ways together.
     frames: u32,
     cut: Option<(u32, Last)>,
+    /// This byte arrives as another one, of those to the device or to the
+    /// computer.
+    spoils: Option<(usize, usize)>,
+    /// Bytes so far, by way.
+    sent: [usize; 2],
     off: bool,
     /// All that went over it.
     seen: Option<Vec<u8>>,
@@ -51,6 +59,18 @@ impl Cable {
     pub fn cut_at(self, frame: u32, last: Last) -> Self {
         self.0.borrow_mut().cut = Some((frame, last));
         self
+    }
+
+    /// Somebody on the line changes one bit of byte `at` that goes to the device
+    /// (`way` 0) or to the computer (1).
+    pub fn spoil(self, way: usize, at: usize) -> Self {
+        self.0.borrow_mut().spoils = Some((way, at));
+        self
+    }
+
+    /// How many bytes went to the device, and how many to the computer.
+    pub fn sent(&self) -> [usize; 2] {
+        self.0.borrow().sent
     }
 
     pub fn listen(self) -> Self {
@@ -123,6 +143,13 @@ impl Write for End {
                 };
             }
             w.ways[self.1].extend(&bytes[..n]);
+            if let Some((way, at)) = w.spoils
+                && let Some(back) = (w.sent[way] + n).checked_sub(at + 1).filter(|b| way == self.1 && *b < n)
+            {
+                let len = w.ways[way].len();
+                w.ways[way][len - 1 - back] ^= 1 << (at % 8);
+            }
+            w.sent[self.1] += n;
             if let Some(s) = &mut w.seen {
                 s.extend(&bytes[..n]);
             }
@@ -194,6 +221,8 @@ pub struct Device<'m> {
     /// So long may the other side keep it waiting.
     pub patience: u32,
     pub zone: &'static str,
+    /// The thread that would seal the secret has no time.
+    pub no_thread: bool,
     /// What was written and deleted in the last session that did.
     pub changed: (u32, u32),
     pub card: Card,
@@ -246,6 +275,7 @@ impl<'m> Device<'m> {
             meanwhile: None,
             patience: u32::MAX,
             zone: "Europe/Berlin",
+            no_thread: false,
             changed: (0, 0),
             card: Card::default(),
         };
@@ -276,6 +306,10 @@ impl Host for Device<'_> {
 
     fn random(&mut self, out: &mut [u8]) {
         self.env.random(out);
+    }
+
+    async fn encapsulate(&mut self, public: &[u8; PUBLIC], random: &[u8; 32], to: &mut [u8; SEALED]) -> Option<Key> {
+        if self.no_thread { None } else { encapsulate(public, random, to) }
     }
 
     fn zone(&mut self) -> ZoneRule {

@@ -255,7 +255,7 @@ impl BootData {
     /// calls this; an image that no [`Plan`](crate::Plan) allowed is refused.
     pub fn select(&self, image: &Verified, slots: &[Slot; 2], running: u32) -> Result<[Option<Write>; 2], Error> {
         let at = slots.iter().position(|s| *s == image.slot()).ok_or(Error::Setup)? as u32;
-        if at == running || running >= SLOTS || image.kind() != Kind::Firmware || !image.is_planned() {
+        if at == running || running >= SLOTS || image.kind() != Kind::Firmware || image.needs_note().is_none() {
             return Err(Error::Setup);
         }
         // Something must be there to go back to: the running firmware.

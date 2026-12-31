@@ -2,12 +2,12 @@
 //! `bootloader_utility.c` of ESP-IDF 5.4 and not after this crate, with the
 //! power cut at every change of the flash.
 
-use ed25519_dalek::{Signer, SigningKey};
 use embassy_futures::block_on;
 use embedded_storage_async::nor_flash::{ErrorType, NorFlash, NorFlashError, NorFlashErrorKind, ReadNorFlash};
 use hand_update::boot::{BOOT_DATA_LEN, BootData, RECORD_LEN, Start, State, Write};
-use hand_update::{Ask, Device, Error, Header, Layout, SECTOR, Slot, Stamp, Verified};
+use hand_update::{Ask, Device, Error, Header, Layout, PublicKey, ROOM, SECTOR, Secret, Slot, Stamp, Verified};
 use sha2::{Digest, Sha256};
+use std::sync::LazyLock;
 
 const S: usize = SECTOR;
 const OTADATA: u32 = S as u32;
@@ -175,20 +175,23 @@ impl Bootloader {
 /// Proof that the slot holds a good image, from another flash: the boot data
 /// here do not look into the slots.
 fn image(slot: usize) -> Verified {
-    let key = SigningKey::from_bytes(&[42; 32]);
-    let data = [7u8; 100];
-    let h = Header::new(7, 1, "1.0", 100, Sha256::digest(data).into()).unwrap();
-    let h = h.signed(key.sign(&h.to_signed_bytes()).to_bytes());
-    let mut f = Flash { data: vec![0xFF; 10 * S], left: usize::MAX };
+    // Signing takes a while, and there are thousands of calls.
+    static SIGNED: LazyLock<(Header, PublicKey)> = LazyLock::new(|| {
+        let key = Secret::from_seed(&[42; Secret::SEED]);
+        let h = Header::new(7, 1, "1.0", 100, Sha256::digest([7u8; 100]).into()).unwrap();
+        (Header::open(&key.seal(&h.to_signed_bytes()), &[key.public()], 7).unwrap(), key.public())
+    });
+    let (data, (h, key)) = ([7u8; 100], *SIGNED);
+    let mut f = Flash { data: vec![0xFF; 11 * S], left: usize::MAX };
     let mut buf = [0; S];
     let device = Device {
         board: 7,
-        keys: &[key.verifying_key().to_bytes()],
+        keys: &[key],
         stamp: Stamp { build: 0, interface: 0 },
         running: 1 - slot as u32,
-        layout: Layout { otadata: OTADATA, slots: SLOTS, rune: Slot { start: 6 * S as u32, len: 3 * S as u32 } },
+        layout: Layout { otadata: OTADATA, slots: SLOTS, rune: Slot { start: 6 * S as u32, len: 5 * S as u32 } },
     };
-    let plan = block_on(device.plan(&mut f, &h.to_bytes(), None, Ask::Newer)).unwrap();
+    let plan = block_on(device.plan(&mut f, &h, None, Ask::Newer, &mut [0; ROOM])).unwrap();
     let mut i = block_on(device.installer(&mut f, &plan, &mut buf)).unwrap();
     block_on(i.write(&mut f, 0, &data)).unwrap();
     block_on(i.verify(&mut f)).unwrap().unwrap()

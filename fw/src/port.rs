@@ -36,6 +36,7 @@ use esp_hal::{
 use hand_apps::{Id, Shell};
 use hand_system::{
     port::{Outside, Port},
+    sealing,
     sync::{Error, Memory, Reason, Session, Shared},
 };
 
@@ -50,6 +51,9 @@ pub static LINES: Channel<Cs, Line, 1> = Channel::new();
 pub static SESSION: Signal<Cs, Session<'static, Place>> = Signal::new();
 /// What the interface and the session have in common, if there is one.
 pub static SHARED: OnceLock<&'static Shared<'static, Place>> = OnceLock::new();
+
+/// Between a session and [`seal`].
+static SEALER: Signal<Cs, &'static sealing::Desk> = Signal::new();
 
 /// The console has the port, and anybody may print.
 static TEXT: AtomicBool = AtomicBool::new(true);
@@ -216,7 +220,18 @@ pub async fn doorkeeper() {
 pub async fn sessions(spawner: Spawner) {
     let mut session = SESSION.wait().await;
     session.files = Some(crate::put::desk());
+    let sealer: &'static sealing::Desk = memory::place(sealing::Desk::new);
+    session.sealer = Some(sealer);
+    SEALER.signal(sealer);
     spawner.spawn(memory::far(memory::far_away(serve(session))).unwrap());
+}
+
+/// The step at the beginning of a session that takes more stack than there is
+/// here. On the network's thread, which runs whether the radio is on or not.
+pub async fn seal() {
+    let sealer = SEALER.wait().await;
+    // As after a lock, and by the same task: a secret was there.
+    sealer.keep(|| memory::LOCKED[0].signal(())).await
 }
 
 /// Only what this has on the stack is in internal memory.

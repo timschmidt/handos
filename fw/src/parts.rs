@@ -16,7 +16,7 @@ pub const STORES: u32 = 4;
 /// Rune in its window.
 pub const RUNE: u32 = 8;
 /// The thread of the network, which also keeps the card's file system. The
-/// radio does nothing before somebody asks.
+/// radio does nothing before somebody asks. Its stack also serves the sync.
 pub const NET: u32 = 16;
 /// The sync with a computer over the USB port. Without `stores` it has the
 /// empty ones in memory, and the owner's stay out of it.
@@ -31,7 +31,7 @@ const NAMES: [(&str, u32); 7] = [
     ("stores", STORES | DICE | SERVICES),
     ("rune", RUNE | SERVICES),
     ("net", NET | SERVICES),
-    ("sync", SYNC | DICE | SERVICES),
+    ("sync", SYNC | NET | DICE | SERVICES),
     ("all", ALL),
 ];
 

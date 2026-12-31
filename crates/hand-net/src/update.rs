@@ -1,5 +1,5 @@
 //! Firmware from a server that the owner set; there is no default. The file
-//! is the one that `cargo xtask sign` makes. What counts is its signature
+//! is the one that `cargo xtask sign` makes. What counts are its signatures
 //! (`hand-update`), so the server needs no trust and may even be one without
 //! encryption nearby.
 //!
@@ -34,22 +34,30 @@ impl Offer {
 
     /// Whether it may be installed on `device`, and what of it. With
     /// [`Ask::Newer`] an older build is `Error::Update(Older)`, and one that is
-    /// installed already `Error::Update(Nothing)`.
-    pub async fn plan<F: ReadNorFlash>(&self, device: &Device<'_>, flash: &mut F, ask: Ask) -> Result<Plan, Error> {
-        let file = self.header.to_bytes();
-        device.plan(flash, &file, Some(self.header.file_len()), ask).await.map_err(Error::Update)
+    /// installed already `Error::Update(Nothing)`. `room` as for [`look`].
+    pub async fn plan<F: ReadNorFlash>(
+        &self,
+        device: &Device<'_>,
+        flash: &mut F,
+        ask: Ask,
+        room: &mut [u8],
+    ) -> Result<Plan, Error> {
+        device.plan(flash, &self.header, Some(self.header.file_len()), ask, room).await.map_err(Error::Update)
     }
 }
 
-/// Look for an update for `device` at `url`. Reads only its header.
+/// Look for an update for `device` at `url`. Reads only its header and the
+/// signatures, into `room`: [`ROOM`](hand_update::ROOM) bytes. They stay there
+/// for [`Device::note`], which some plans need.
 pub async fn look<'a, T: TcpConnect + 'a, D: Dns>(
     client: &mut Client<'a, T, D>,
     url: &str,
     device: &Device<'_>,
+    room: &mut [u8],
 ) -> Result<Offer, Error> {
-    let mut head = [0; HEADER_LEN];
+    let head = room.get_mut(..HEADER_LEN).ok_or(Error::Update(hand_update::Error::Setup))?;
     let mut reply = client.get(&Get::new(url, Keep).range(0, Some(HEADER_LEN as u64))).await?;
-    let n = reply.read_all(&mut head).await?.len();
+    let n = reply.read_all(head).await?.len();
     let header = Header::open(&head[..n], device.keys, device.board).map_err(Error::Update)?;
     // Wrong here is wrong for every device, so say it before the download.
     if reply.answer.total.is_some_and(|t| t != header.file_len()) {

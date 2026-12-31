@@ -48,7 +48,7 @@ fn why(s: rune::State) -> &'static str {
     match s {
         rune::State::Missing => "Rune is not installed",
         rune::State::Damaged => "Rune is damaged. Install it again",
-        rune::State::Unsigned => "Rune is not from the maker of this HandOS",
+        rune::State::Unsigned => "Install Rune again: its signature is not right",
         rune::State::LeftOut => "Rune was left out of this start",
         rune::State::Resting => "Rune is being updated. Try again soon",
         rune::State::Version => "Rune and HandOS are not of the same version",
