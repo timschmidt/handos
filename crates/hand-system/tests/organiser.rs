@@ -752,3 +752,46 @@ fn alarms_from_elsewhere_stay() {
     let content = wait(o.store().read(id, &mut buf)).unwrap().1;
     assert_eq!(record::Event::decode(content).unwrap().alarms.as_slice(), [-20, 15]);
 }
+
+/// Every work area counts, whatever was done with a private event last.
+#[test]
+fn a_lock_leaves_nothing_private_in_memory() {
+    const SECRET: &str = "Zzyzx by night";
+    type Act = fn(&mut Org, u32);
+    let acts: [(&str, Act); 5] = [
+        ("written", |_, _| {}),
+        ("one day changed", |o, id| assert!(o.take_out(id, TODAY + 2).is_some())),
+        ("one day left out", |o, id| o.leave_out(id, TODAY + 1)),
+        ("one day left out, another event deleted", |o, id| {
+            o.leave_out(id, TODAY + 1);
+            let other = o.add(Record::Event, Moment { day: TODAY, minute: 700 });
+            o.trash(Record::Event, other);
+        }),
+        ("deleted and restored", |o, id| {
+            o.trash(Record::Event, id);
+            assert!(o.restore(Record::Event, id));
+        }),
+    ];
+    let mut left = Vec::new();
+    for (what, act) in acts {
+        let (flash, _) = new();
+        let place: *mut Small = memory();
+        // SAFETY: from a box that is given up, and used by nobody else.
+        let mut o = Organiser::mount(flash, unsafe { &mut *place }, random, &EN).unwrap().0;
+        o.set_time(at(TODAY, 641), Zone::Floating, 0);
+        o.unlock(&KEY).unwrap();
+        let id = o.add(Record::Event, Moment { day: TODAY, minute: 600 });
+        write(&mut o, Field::EventTitle, id, SECRET);
+        assert!(o.set_private(id, true));
+        o.set_times(id, Times { repeat: Repeat::Daily, ..o.times(id).unwrap() });
+        act(&mut o, id);
+        o.lock();
+        drop(o);
+        let found = (0..size_of::<Small>() - SECRET.len()).find(|at| {
+            // SAFETY: inside, and all of it was written when it was made.
+            SECRET.bytes().enumerate().all(|(i, b)| unsafe { place.cast::<u8>().add(at + i).read_volatile() } == b)
+        });
+        left.extend(found.map(|at| (what, at)));
+    }
+    assert_eq!(left, []);
+}

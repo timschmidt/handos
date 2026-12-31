@@ -741,7 +741,8 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
             s.open = None;
             s.sheet.wipe();
         }
-        if s.gone.is_some_and(|g| g.1.private) {
+        // Also what is no longer offered to be undone.
+        if s.gone.is_none_or(|g| g.1.private) {
             s.gone = None;
             s.last.zeroize();
         }
@@ -749,6 +750,7 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
             s.kept = s.store.with(|st| finish(KeptAlarms::lock(st, s.now, s.here, s.read))).0;
         }
         s.write.zeroize();
+        s.scratch.wipe();
         s.page.zeroize();
         s.search.what = Str::new();
         (s.search.find, s.search.len) = (None, 0);

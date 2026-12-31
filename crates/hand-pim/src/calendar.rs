@@ -6,6 +6,7 @@
 use crate::record::{Event, Exception, Exceptions, Kind, Origin};
 use crate::store::{Batch, Class, Env, Error, MAX_CONTENT, MOST_AT_ONCE, Store};
 use embedded_storage_async::nor_flash::NorFlash;
+use zeroize::Zeroize;
 
 /// Work space for these changes, meant for PSRAM.
 pub struct Scratch {
@@ -18,6 +19,13 @@ pub struct Scratch {
 impl Scratch {
     pub const NEW: Scratch =
         Scratch { read: [0; MAX_CONTENT], write: [0; MAX_CONTENT], other: [0; MAX_CONTENT], days: [0; 4096] };
+
+    /// There may be something of private events in it: whoever forgets their
+    /// key calls this as well.
+    pub fn wipe(&mut self) {
+        let Self { read, write, other, days } = self;
+        [&mut read[..], write, other, days].into_iter().for_each(|b| b.zeroize());
+    }
 }
 
 /// Take one occurrence out of a repeating event. `day` is
