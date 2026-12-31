@@ -16,11 +16,19 @@ compile_error!("a release has nothing of the bench");
 #[cfg(all(feature = "release", feature = "doze-trial"))]
 compile_error!("a release has no console for the trial of sleeping");
 
+#[cfg(feature = "bluetooth")]
+extern crate alloc;
+
 #[macro_use]
 mod say;
 
 mod apps;
 mod awake;
+#[cfg(feature = "bluetooth")]
+mod bluetooth;
+#[cfg(not(feature = "bluetooth"))]
+#[path = "bluetooth_off.rs"]
+mod bluetooth;
 #[cfg(any(feature = "release", feature = "doze"))]
 mod cable;
 mod card;
@@ -131,7 +139,10 @@ static NET_TASKS: StaticCell<Executor> = StaticCell::new();
 
 /// More for the radio, whose two halves need 80 KB together before anything is
 /// connected. Panel experiments take their code's room from it.
-const RADIO_HEAP: usize = if cfg!(feature = "lab") { 12 * 1024 } else { 38 * 1024 };
+/// What Bluetooth needs outside of the heap comes from here too, or the stack of
+/// `main` would have less than 28 KB.
+const RADIO_HEAP: usize =
+    if cfg!(feature = "lab") { 12 * 1024 } else { 38 * 1024 } - if cfg!(feature = "bluetooth") { 512 } else { 0 };
 
 /// Above everything else, also above the threads of the radio.
 const HIGHEST: usize = 31;
@@ -276,6 +287,8 @@ async fn main(spawner: Spawner) {
         let network = unsafe { memory::psram::<thread::Stack<{ 96 * 1024 }>>().assume_init_mut() };
         memory::paint("network", network);
         let wifi = p.WIFI;
+        #[cfg(feature = "bluetooth")]
+        let bt = p.BT;
         thread::ThreadSpawner::from_static(network)
             .with_name("network")
             .with_priority(1)
@@ -283,6 +296,8 @@ async fn main(spawner: Spawner) {
             .spawn(move || {
                 NET_TASKS.init(Executor::new()).run(|s| {
                     s.spawn(memory::far(memory::far_away(net::run(s, wifi))).unwrap());
+                    #[cfg(feature = "bluetooth")]
+                    s.spawn(memory::far(memory::far_away(bluetooth::run(bt))).unwrap());
                     s.spawn(memory::wiper("network", &memory::LOCKED[0]).unwrap());
                 })
             })

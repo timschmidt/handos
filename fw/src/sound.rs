@@ -93,7 +93,8 @@ impl Shape {
 // What internal memory there is for the radios, the converter and https: the
 // heap of 102 KB. Measured on the unit, in KB: Wi-Fi 42, with Bluetooth 77. A
 // connection with https needs up to 28, music 12.2, all else 6.1. With Wi-Fi
-// alone everything fits together; with Bluetooth too, not even https alone.
+// alone everything fits together; with Bluetooth too, not even https alone. So
+// Bluetooth rests for whoever finds too little: see `bluetooth`.
 /// The radio stops the whole device if it finds none, so it keeps so much.
 const RESERVE: usize = 8 * 1024;
 /// The converter stays on so long after the last sound: a sentence may follow.
@@ -426,7 +427,7 @@ pub async fn run(mut p: Parts) {
             }
         };
         let mut done = false;
-        if let Some(room) = Room::take(shape) {
+        if let Some((room, _resting)) = crate::bluetooth::with_room(|| Room::take(shape)).await {
             if !is_on {
                 count(|c| c.starts += 1);
                 p.power.set_high();

@@ -17,11 +17,7 @@ use embassy_net::{
 };
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel, once_lock::OnceLock};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
-#[cfg(feature = "bluetooth")]
-use esp_hal::peripherals::BT;
 use esp_hal::{peripherals::WIFI, rng::Rng};
-#[cfg(feature = "bluetooth")]
-use esp_radio::ble::controller::BleConnector;
 use esp_radio::wifi::{
     AuthenticationMethod, AuthenticationMethodConfig, Config as WifiConfig, ConnectionError, ControllerConfig,
     DisconnectReason, Interface, PowerSaveMode, WifiController,
@@ -55,9 +51,6 @@ pub enum Ask {
     Leave,
     /// Look for networks so many times.
     Scan(u32),
-    /// Start the Bluetooth controller. It stays silent: nobody advertises.
-    #[cfg(feature = "bluetooth")]
-    Bluetooth,
     Off,
 }
 pub static ASK: Channel<CriticalSectionRawMutex, Ask, 2> = Channel::new();
@@ -151,6 +144,9 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>) {
         let start = Instant::now();
         // Fewer buffers that are always there: 6 KB less.
         let config = ControllerConfig::default().with_static_rx_buf_num(6);
+        // What it takes at its start and in a network. Bluetooth comes back when
+        // it runs, if there is room for both.
+        let resting = crate::bluetooth::make_room(42 * 1024).await;
         let mut radio = match WifiController::new(wifi.reborrow(), config) {
             Ok(r) => r,
             Err(e) => {
@@ -161,6 +157,7 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>) {
                 continue;
             }
         };
+        drop(resting);
         RADIO.store(true, Ordering::Relaxed);
         // In a network it sleeps between the beacons, of which there are some
         // ten a second. Reckoned, the device then takes 66 mA instead of 151.
@@ -181,8 +178,6 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>) {
             spawner.spawn(memory::far(memory::far_away(post::carry(stack))).unwrap());
             stack
         });
-        #[cfg(feature = "bluetooth")]
-        let mut bluetooth = None;
         let mut joined = Joined::No;
         let mut again = Instant::MAX;
         let mut todo = Some(first);
@@ -278,14 +273,10 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>) {
                     again = Instant::MAX;
                 }
                 Ask::Scan(n) => scan(&mut radio, n).await,
-                #[cfg(feature = "bluetooth")]
-                Ask::Bluetooth => bluetooth = bluetooth.or_else(start_bluetooth),
                 Ask::Off => break,
             }
             println!("hand_done");
         }
-        #[cfg(feature = "bluetooth")]
-        drop(bluetooth);
         drop(radio);
         RADIO.store(false, Ordering::Relaxed);
         println!("hand_radio off");
@@ -293,23 +284,6 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>) {
         if joined == Joined::Settings {
             // Switched off from the console, but the settings want it.
             tell(0, News::Lost).await;
-        }
-    }
-}
-
-#[cfg(feature = "bluetooth")]
-fn start_bluetooth() -> Option<BleConnector<'static>> {
-    let start = Instant::now();
-    // SAFETY: nobody else takes it, and only one connector exists at a time:
-    // the last one is gone when this is called.
-    match BleConnector::new(unsafe { BT::steal() }, Default::default()) {
-        Ok(b) => {
-            println!("hand_radio bluetooth started_ms={}", start.elapsed().as_millis());
-            Some(b)
-        }
-        Err(e) => {
-            println!("hand_radio bluetooth {e:?}");
-            None
         }
     }
 }
@@ -604,7 +578,10 @@ impl embedded_io_async::Error for Fault {
     }
 }
 
-struct Connection<'a>(embassy_net::tcp::client::TcpConnection<'a, 1, 2048, 8192>);
+struct Connection<'a>(
+    embassy_net::tcp::client::TcpConnection<'a, 1, 2048, 8192>,
+    #[expect(dead_code, reason = "ends with the connection")] Option<crate::bluetooth::Resting>,
+);
 
 impl embedded_io_async::ErrorType for Connection<'_> {
     type Error = Fault;
@@ -631,6 +608,8 @@ impl embedded_nal_async::TcpConnect for Careful {
     type Connection<'a> = Connection<'a>;
 
     async fn connect<'a>(&'a self, to: core::net::SocketAddr) -> Result<Connection<'a>, Fault> {
+        // Bluetooth rests as long as the connection lives, if both do not fit.
+        let resting = crate::bluetooth::make_room(TLS_HEAP).await;
         // A tone or a sentence ends for it; music and alarms do not.
         let enough = crate::sound::make_room(TLS_HEAP).await;
         println!("hand_net connects, heap free={}", esp_alloc::HEAP.free());
@@ -638,7 +617,7 @@ impl embedded_nal_async::TcpConnect for Careful {
             println!("hand_error too little memory for a connection");
             return Err(Fault::Memory);
         }
-        self.0.connect(to).await.map(Connection).map_err(Fault::Net)
+        self.0.connect(to).await.map(|c| Connection(c, resting)).map_err(Fault::Net)
     }
 }
 

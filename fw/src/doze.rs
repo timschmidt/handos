@@ -224,7 +224,7 @@ fn reasons() -> Reasons {
     Reasons::NONE
         .with(Why::Usb, live::on_usb() || nap::keeps_awake())
         .with(Why::Charger, charge::state().is_err())
-        .with(Why::Radio, net::has_radio())
+        .with(Why::Radio, net::has_radio() || crate::bluetooth::is_running())
         .with(Why::Sound, sound::is_playing())
         .with(Why::Microphone, mic::is_recording())
         .with(Why::Update, update::is_at_work())

@@ -218,7 +218,7 @@ pub async fn run() {
             },
             "scan" => net::ASK.send(net::Ask::Scan(number(words.next()).max(1))).await,
             #[cfg(feature = "bluetooth")]
-            "bluetooth" => net::ASK.send(net::Ask::Bluetooth).await,
+            "bluetooth" => crate::bluetooth::report(),
             "ssh" => ssh::report(),
             "post" => post::report(),
             "join" => {

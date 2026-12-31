@@ -425,7 +425,10 @@ async fn hear(p: &mut Parts, rate: u32, heard: &RefCell<Heard<'_>>, came: &Signa
     let mut tried = 0;
     loop {
         // First, so that it goes last.
-        let Some((_room, buffer)) = Room::take(pieces(rate)) else { return Fault::Memory };
+        let room = crate::bluetooth::with_room(|| Room::take(pieces(rate))).await;
+        // Declared in this order, they go in the other.
+        let Some((room, _resting)) = room else { return Fault::Memory };
+        let (_room, buffer) = room;
         let mut rx = PdmRxConfig::new_pcm_default(Rate::from_hz(rate), PdmSlotMode::Mono);
         rx.slot.slot_mask = if *right { PdmSlotMask::RIGHT } else { PdmSlotMask::LEFT };
         // The microphone wants 1 to 3.25 MHz; the faster, the less noise.

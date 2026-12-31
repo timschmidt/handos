@@ -31,10 +31,10 @@ release = []
 cellular = ["dep:hand-cell", "hand-system/cellular"]
 # For the bench: on trial it starts with the least, and the port adds the rest.
 steps = []
-# The Bluetooth controller. Until a screen uses it, only the console can start
-# it. It takes 28 KB of internal memory from the main stack even while it is
-# off, and 106 KB of flash, so without the feature nothing of it is linked.
-bluetooth = ["esp-radio/ble", "esp-radio/coex"]
+# Bluetooth keyboards. The controller takes 28 KB of internal memory from the main
+# stack even while it is off, and 106 KB of flash, so without the feature nothing
+# of it is linked.
+bluetooth = ["dep:bt-hci-transport", "dep:embedded-io", "dep:hand-blue", "esp-radio/ble", "esp-radio/coex"]
 # The console's `off SECONDS`, to try switching off where nobody can press the
 # side key. The device leaves USB for that time.
 off-timer = []
@@ -56,6 +56,7 @@ lab = ["measure", "off-timer", "uc8253/selftest"]
 uc8253 = { path = "../crates/uc8253", default-features = false, features = ["iram"] }
 hand-apps = { path = "../crates/hand-apps", default-features = false }
 hand-games = { path = "../crates/hand-games" }
+hand-blue = { path = "../crates/hand-blue", features = ["host"], optional = true }
 hand-board = { path = "../crates/hand-board" }
 hand-cell = { path = "../crates/hand-cell", optional = true }
 hand-fs = { path = "../crates/hand-fs" }
@@ -96,7 +97,9 @@ embassy-embedded-hal = "0.6"
 embassy-executor = "0.10"
 embassy-time = "0.5"
 embassy-sync = "0.8"
+bt-hci-transport = { version = "0.1", optional = true }
 embedded-hal = "1"
+embedded-io = { version = "0.7", optional = true }
 embedded-io-async = "0.7"
 embedded-nal-async = "0.9"
 embedded-hal-async = "1"
@@ -204,11 +207,19 @@ overflow-checks = true
 opt-level = "z"
 overflow-checks = true
 
+[profile.release.package.hand-blue]
+opt-level = "z"
+overflow-checks = true
+
 [profile.release.package.hand-cell]
 opt-level = "z"
 overflow-checks = true
 
 [profile.release.package.hand-edit]
+opt-level = "z"
+overflow-checks = true
+
+[profile.release.package.hand-hid]
 opt-level = "z"
 overflow-checks = true
 

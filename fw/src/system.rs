@@ -171,8 +171,11 @@ mod small {
     /// The networks that the owner has joined.
     pub const NETWORKS: (u32, u32) = after(HOSTS, kept::SIZE);
     pub const GAMES: (u32, u32) = after(NETWORKS, games::SIZE);
+    /// What pairing with keyboards has left.
+    #[cfg(feature = "bluetooth")]
+    pub const KEYBOARDS: (u32, u32) = after(GAMES, kept::SIZE);
     // As in partitions.csv.
-    const _: () = assert!(GAMES.0 + GAMES.1 <= 0x2_0000);
+    const _: () = assert!(GAMES.0 + GAMES.1 + kept::SIZE as u32 <= 0x2_0000);
 
     const fn after(before: (u32, u32), size: usize) -> (u32, u32) {
         (before.0 + before.1, size as u32)
@@ -191,8 +194,7 @@ pub fn start() -> System {
     rest.can_light = true;
     rest.can_locate = true;
     motion::remember(&mut rest);
-    // Of the radios Bluetooth has no use yet, and LoRa only listens. `sound`
-    // says when it works.
+    // Of the radios LoRa only listens. `sound` says when it works.
     rest.radios[Radio::Gps as usize] = Some(false);
     rest.radios[Radio::Mesh as usize] = Some(false);
     // Until the model is known: what the owner had chosen last is read into it.
@@ -203,6 +205,10 @@ pub fn start() -> System {
     }
     if parts::has(parts::NET) {
         rest.radios[Radio::Wifi as usize] = Some(false);
+        #[cfg(feature = "bluetooth")]
+        {
+            rest.radios[Radio::Bluetooth as usize] = Some(false);
+        }
     }
 
     // Small stores in one partition. Nothing in there is worth a page: it is all
@@ -294,6 +300,8 @@ pub fn start() -> System {
         _ = net::NETS.init(memory::place(net::Nets::new));
         ssh::prepare();
         post::prepare();
+        #[cfg(feature = "bluetooth")]
+        crate::bluetooth::prepare();
         // Made here, as it is too large for the stack of the thread that uses it.
         card::PAINTER.signal(memory::place(map::Painter::new));
     }
@@ -324,6 +332,13 @@ pub fn start() -> System {
         let place = small(small::NETWORKS).filter(|_| on_flash).unwrap_or_else(|| Place::memory(kept::SIZE));
         if all.open_networks(place).is_err() {
             broken("networks", ());
+        }
+        #[cfg(feature = "bluetooth")]
+        {
+            let place = small(small::KEYBOARDS).filter(|_| on_flash).unwrap_or_else(|| Place::memory(kept::SIZE));
+            if all.open_keyboards(place).is_err() {
+                broken("keyboards", ());
+            }
         }
     }
     all.load();

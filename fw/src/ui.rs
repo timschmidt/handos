@@ -7,7 +7,7 @@ use crate::cell;
 use crate::{
     apps::Apps,
     awake::{Turn, is_alone, turn},
-    card,
+    bluetooth, card,
     charge::Guarded,
     dog, flash,
     hardware::{self, MOTOR, Motor},
@@ -301,6 +301,7 @@ pub async fn run() {
     let letters = post::LINE.try_get().copied();
     let mut nets_due = Instant::MAX;
     let mut shell_due = Instant::MAX;
+    let mut boards_due = Instant::MAX;
     loop {
         dog::interface(true);
         let mut laps = Laps::new();
@@ -357,7 +358,7 @@ pub async fn run() {
             continue;
         }
         let mut due = shell.due().map_or(Instant::MAX, Instant::from_millis).min(work).min(alarm).min(nets_due);
-        due = due.min(shell_due).min(narrator.due().map_or(Instant::MAX, Instant::from_millis));
+        due = due.min(shell_due).min(boards_due).min(narrator.due().map_or(Instant::MAX, Instant::from_millis));
         if apps.is_active() {
             // Somebody has to notice when it does not answer.
             due = due.min(Instant::now() + Duration::from_millis(500));
@@ -390,6 +391,9 @@ pub async fn run() {
                 Some(l) => l.news().await,
                 None => core::future::pending().await,
             }
+        };
+        let news_of_post = async {
+            select(news_of_post, bluetooth::news()).await;
         };
         #[cfg(feature = "cellular")]
         let news_of_post = async {
@@ -449,6 +453,10 @@ pub async fn run() {
             }
             handle(shell, sys, e, &mut since);
         }
+        if apart(|| bluetooth::type_in(shell, sys, ms())) {
+            (touched, pressed, glides) = (start, true, false);
+            used();
+        }
         laps.end(Part::Input);
         if shell.due().is_some_and(|d| d <= ms()) {
             apart(|| shell.tick(sys, ms()));
@@ -481,6 +489,7 @@ pub async fn run() {
                 }
                 nets_due = sys.nets_due().map_or(Instant::MAX, Instant::from_millis);
             }
+            boards_due = apart(|| bluetooth::trade(shell, sys, ms())).map_or(Instant::MAX, Instant::from_millis);
             if let Some(n) = lora::trade(sys) {
                 shell.notify(sys, n, ms());
             }
@@ -671,13 +680,18 @@ fn moves(what: What) -> bool {
 }
 
 #[inline(never)]
+/// Somebody is there.
+fn used() {
+    let now = Instant::now().as_millis() as u32;
+    if now.wrapping_sub(INPUT.swap(now, Ordering::Relaxed)) > 1000 {
+        card::USED.signal(());
+    }
+}
+
 fn handle(shell: &mut Shell, sys: &mut System, e: Event, since: &mut Option<Instant>) {
     let now = e.at.as_millis();
     if matches!(e.what, What::Key(..) | What::Touch(_)) {
-        let now = Instant::now().as_millis() as u32;
-        if now.wrapping_sub(INPUT.swap(now, Ordering::Relaxed)) > 1000 {
-            card::USED.signal(());
-        }
+        used();
     }
     let time = sys.rest.now;
     match e.what {
