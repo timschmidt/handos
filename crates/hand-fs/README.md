@@ -52,6 +52,14 @@ pub trait BlockDevice {                    // 512-byte sectors, absolute LBAs
   length and with one number of state (Brent). The volume keeps four places on
   long chains, so that a jump far into a file is not walked from the start
   again. Only files opened since the last removal or cut leave and use them.
+* A chain need not be a circle to be long: a file of 4 GB on 512-byte clusters
+  has 8 million links, and a file can be made so that each of them is in
+  another sector of the table. Whoever shares the card uses `reach`,
+  `read_step`, `read_dir_step` and `free_bytes_step`. They say `Error::Again`
+  after some 60 sectors, with what was done kept; ask the same again, after
+  others had the volume. No other call ever says it. A way that takes more
+  than 131 072 sectors of the table is `Corrupt`; 4 GB in one piece on the
+  smallest clusters take half of that.
 * A `File` that is open while it is removed or cut elsewhere, or of another
   mount, is of no use: its clusters may be another file's.
 * Files are plain values (`File`, 64 bytes) and directory cursors
@@ -62,6 +70,8 @@ pub trait BlockDevice {                    // 512-byte sectors, absolute LBAs
 |---|---|
 | `open(path, OpenMode::{Read, ReadWrite, Create, CreateNew, Truncate})` | Case-insensitive path walk; `.` ignored, `..` refused |
 | `read`, `read_exact_or_eof`, `write`, `File::seek/set_position` | Seek is free (no I/O); writing past the end zero-fills the gap |
+| `reach(&mut File)` | Goes to the position, so that the next read or write there need not; in steps |
+| `read_step`, `read_dir_step`, `free_bytes_step` | As `read_exact_or_eof`, `read_dir` and `free_bytes`, in steps. `read_dir_step` ends one after 960 slots without an entry |
 | `set_len` | FAT: zero-fills; exFAT: allocates only (valid-data length unchanged, reads as zeros) |
 | `mark_valid` | exFAT: valid length := size (raw-LBA scratch files) |
 | `rewrite(&mut File, data) -> bool` | Whole content replaced inside the file's own clusters when they are as many as `data` needs: nothing freed or allocated, no data sector read; `false` (untouched) otherwise |
@@ -140,7 +150,7 @@ are 8 bytes here, 4 on the device, so device figures are at most these):
 
 | Item | Bytes |
 |---|---|
-| `Volume` state without the device and the cache slots | 264 |
+| `Volume` state without the device and the cache slots | 304 |
 | `WalkCache` (3 directories, lent with `set_walk_cache`) | 140 |
 | `CacheSlot` (one sector + tag); minimum 2 slots, 8 planned (4 160 B) | 520 |
 | `File` (position, sizes, entry location, one-run extent cache) | 64 |
@@ -159,6 +169,10 @@ them, about 2.5 KiB; CP437, 256 B) and one 512-byte zero sector.
 a missing program is then a failure. Images are in memory, or sparse in a
 folder under `target/tmp` that goes when the test ends.
 
+`HANDOS_FS_AGAIN=10` lets the first ten calls in steps after each mount say
+`Error::Again` for no reason, and `HANDOS_FS_AGAIN=random` about every other
+one. The tests of all crates that use a volume have to pass like that, too.
+
 | Test | What |
 |---|---|
 | unit (`src/`) | Case folding against `CaseFolding.txt`, up-case, CP437, in-place UTF-16→UTF-8, 8.3 forms and aliases, name validation, RAM figures |
@@ -170,7 +184,7 @@ folder under `target/tmp` that goes when the test ends.
 | `powercut`, `rename_cut` | See above |
 | `mount_options` | MBR with two partitions (partition selection, bytes outside partitions untouched), GPT refused, blank media, write prefix, path rules, fixed FAT16 root full, non-standard exFAT up-case table (name hash checked against `dump.exfat`), 2-slot cache |
 | `fuzz_smoke` | Stable-toolchain run of the fuzz harness: directed hostile cluster numbers/sizes in every directory entry, then 3 000 random mutations (`HANDOS_FS_FUZZ_ITERS` to change); replays `fuzz/regress/*` |
-| `chains` | Chains in circles, long ones and random ones, on volumes up to 512 GB whose table is made up while it is read: files, folders, removal; counted in links and sectors. `crafted::run` is the same for hand-soak |
+| `chains` | Chains in circles, long ones, scattered ones and random ones, folders of deleted entries, on volumes up to 512 GB whose table is made up while it is read: files, folders, removal; counted in links and sectors. `crafted::run` is the same for hand-soak |
 | `handles` | Files that stay open while others are written, removed, cut and replaced and get each other's clusters, against a model (`HANDLES_SEEDS` for more rounds) |
 | `costs` | Sectors read for listing 1000 files and for 10 MB forward, backward and from the end |
 | `ram_figures` | Future sizes |

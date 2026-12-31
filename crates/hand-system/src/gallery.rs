@@ -331,8 +331,11 @@ async fn read_some<D: BlockDevice>(
     e: &mut DirEntry,
 ) -> Result<bool, Error<D::Error>> {
     for _ in 0..AT_ONCE {
-        if !card.read_dir(at, e).await? {
-            return Ok(false);
+        match card.read_dir_step(at, e).await {
+            Err(Error::Again) => break,
+            Ok(true) => {}
+            Ok(false) => return Ok(false),
+            Err(e) => return Err(e),
         }
         if e.name().starts_with('.') || e.attributes() & HIDDEN != 0 {
             continue;
@@ -566,9 +569,18 @@ impl Darkroom {
                         if let Some(p) = s.seek {
                             f.set_position(p);
                         }
-                        match cards.with(async |card| Ok(card.read(&mut f, s.buf).await?)).await? {
-                            0 => from.end(t),
-                            n => from.wrote(t, n),
+                        let read = async |card: &mut Volume<'_, _>| match card.reach(&mut f).await {
+                            // It is somebody else's turn, and then ours again.
+                            Err(Error::Again) => Ok(None),
+                            there => {
+                                there?;
+                                Ok(Some(card.read(&mut f, s.buf).await?))
+                            }
+                        };
+                        match cards.with(read).await? {
+                            None => {}
+                            Some(0) => from.end(t),
+                            Some(n) => from.wrote(t, n),
                         }
                     }
                 }

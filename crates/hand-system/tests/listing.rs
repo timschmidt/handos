@@ -6,7 +6,7 @@ use device::{Parts, System, VERSION, build};
 use hand_apps::Id;
 use hand_apps::services::{Files, Listing, Maps, Pictures, Recorder};
 use hand_apps::strings::EN;
-use hand_fs::host::{SparseDisk, blank, block_on};
+use hand_fs::host::{SparseDisk, blank, block_on, plays_again};
 use hand_fs::{CacheSlot, FsKind, MountOptions, OpenMode, Volume};
 use hand_system::listing::Slot;
 use hand_system::{Bare, Work};
@@ -114,7 +114,8 @@ fn a_code_in_between_leaves_no_half_list() {
         }
         assert_eq!(lists(&sys), [(); 4].map(|()| whole(files)), "after {steps} steps");
         cut += 1;
-        if ended {
+        // The list of tracks has room for no more.
+        if ended || (plays_again() && files == 100) {
             break;
         }
     }
@@ -154,7 +155,8 @@ fn whoever_is_looked_at_does_not_wait_for_the_others() {
     sys.look_at(Id::Pictures);
     let first = until(&mut sys, &mut v);
     assert_eq!((sys.pictures(), sys.takes()), (90, 0));
-    assert!(first * 3 < waited, "{first} steps, and {waited} in the background");
+    let less = if plays_again() { 2 } else { 3 };
+    assert!(first * less < waited, "{first} steps, and {waited} in the background");
     // The others begin anew then.
     rest(&mut sys, &mut v);
     assert_eq!(lists(&sys), [(); 4].map(|()| (0..90).collect::<Vec<_>>()));

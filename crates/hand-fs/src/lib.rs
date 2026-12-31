@@ -86,6 +86,10 @@ pub enum Error<E> {
     DirectoryFull,
     /// A caller-provided buffer is too small (or the cache has no slots).
     BufferTooSmall,
+    /// Only from the calls that work in steps ([`Volume::reach`], [`Volume::read_dir_step`],
+    /// [`Volume::free_bytes_step`]): a stretch of the work is done and there is more. Nothing has gone wrong and nothing
+    /// was given out. Ask the same again; between the calls the volume may be used for anything.
+    Again,
 }
 
 /// Result alias used throughout.

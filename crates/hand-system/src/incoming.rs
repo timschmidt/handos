@@ -20,7 +20,7 @@ use embassy_sync::blocking_mutex::{Mutex as Blocking, raw::CriticalSectionRawMut
 use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
 use hand_apps::services::{Drawer, Moment};
-use hand_fs::{BlockDevice, DirEntry, Volume};
+use hand_fs::{BlockDevice, DirEntry, Error, Volume};
 use hand_sync::Reason;
 use zeroize::Zeroize;
 
@@ -309,7 +309,7 @@ async fn reads<D: BlockDevice>(
     }
     let s = source.as_mut().ok_or(Failed::Line)?;
     let n = match wish {
-        Wish::Read => Some(s.read(card, bytes).await?),
+        Wish::Read => s.read(card, bytes).await?,
         Wish::List => s.list(card, bytes, e).await?,
         _ => return s.size(card, text, matches!(wish, Wish::Open), e).await.map(Some),
     };
@@ -333,16 +333,31 @@ async fn look(card: &mut impl Cards, said: &str, size: u64, e: &mut DirEntry) ->
     let inside = below(said.trim_end_matches('/'), "x").ok_or(Failed::Path)?;
     let (folder, _) = split(&inside).filter(|_| said.starts_with('/')).ok_or(Failed::Path)?;
     let mut to = Path::new();
-    card.with(async |card| {
-        if card.is_read_only() {
-            return Err(Failed::Card);
+    loop {
+        let there = async |card: &mut Volume<'_, _>| {
+            if card.is_read_only() {
+                return Err(Failed::Card);
+            }
+            if real(card, folder, e, &mut to).await? && !folder.is_empty() && !e.is_dir() {
+                return Err(Failed::Path);
+            }
+            match card.free_bytes_step().await {
+                // It has to be counted, which takes many turns.
+                Err(Error::Again) => Ok(false),
+                free => {
+                    if free? < size {
+                        Err(Failed::Full)
+                    } else {
+                        Ok(true)
+                    }
+                }
+            }
+        };
+        if card.with(there).await? {
+            break;
         }
-        if real(card, folder, e, &mut to).await? && !folder.is_empty() && !e.is_dir() {
-            return Err(Failed::Path);
-        }
-        if card.free_bytes().await? < size { Err(Failed::Full) } else { Ok(()) }
-    })
-    .await?;
+        to = Path::new();
+    }
     Ok(to)
 }
 

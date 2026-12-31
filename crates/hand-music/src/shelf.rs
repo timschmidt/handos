@@ -49,7 +49,7 @@ impl<D: BlockDevice> ReadAt for Tagged<'_, '_, '_, D> {
     type Error = FsError<D>;
     fn read_at(&mut self, at: u64, buf: &mut [u8]) -> Result<usize, Self::Error> {
         self.file.set_position(at);
-        spin(self.cx, self.card.read_exact_or_eof(&mut self.file, buf))
+        spin(self.cx, self.card.read_step(&mut self.file, buf))
     }
 }
 
@@ -153,11 +153,18 @@ impl<M: RawMutex> Reader<'_, M> {
         }
         let (id, track, file, kind) = (song.id, song.track, song.file.clone(), song.kind);
         let Some(row) = self.find(card, track.locator()).await else { return true };
-        self.named = id;
         let names = match self.names_of(card, row, Some(track.name_hash)).await {
             Some(n) => n,
-            None => self.read_tags(card, file, &kind).await,
+            None => {
+                // Opened anew, so that a long way to the end of it is not lost: see `Volume::reach`.
+                let file = self.anew(card, track.locator(), file).await;
+                match self.read_tags(card, file, &kind).await {
+                    Some(n) => n,
+                    None => return true,
+                }
+            }
         };
+        self.named = id;
         self.deck.with(|f| {
             let Some(s) = f.shown.as_mut().filter(|s| s.song == id) else { return };
             let t = &mut s.track;
@@ -172,9 +179,19 @@ impl<M: RawMutex> Reader<'_, M> {
         true
     }
 
-    async fn read_tags<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, file: File, kind: &str) -> Names {
+    /// The same file, if it is still there.
+    async fn anew<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, at: Locator, file: File) -> File {
+        let same = |f: &File| (f.first_cluster(), f.size()) == (file.first_cluster(), file.size());
+        match card.open_locator(at, &mut self.entry).await {
+            Ok(()) => card.open_entry(&self.entry).ok().filter(same).unwrap_or(file),
+            Err(_) => file,
+        }
+    }
+
+    /// None: ask again.
+    async fn read_tags<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, file: File, kind: &str) -> Option<Names> {
         let name: Str<12> = hand_ui::text!("x.{kind}");
-        let Some(format) = FileFormat::of(&name).tag_format() else { return Names::default() };
+        let Some(format) = FileFormat::of(&name).tag_format() else { return Some(Names::default()) };
         let (len, window) = (file.size(), &mut self.shelf.chunk[..WINDOW]);
         let mut tags = Tags::default();
         let mut file = Some(file);
@@ -183,15 +200,19 @@ impl<M: RawMutex> Reader<'_, M> {
                 let mut f = Tagged { card: &mut *card, cx, file };
                 read_budgeted(&mut f, len, format, Opts::default(), window, Budget::default(), &mut tags)
             });
-            Poll::Ready(info.and_then(Result::ok))
+            Poll::Ready(info)
         })
         .await;
-        Names {
+        if matches!(info, Some(Err(hand_fs::Error::Again))) {
+            return None;
+        }
+        let info = info.and_then(Result::ok);
+        Some(Names {
             title: tags.title.as_str().into(),
             artist: tags.artist.as_str().into(),
             album: tags.album.as_str().into(),
             seconds: info.and_then(|i| i.duration_ms).unwrap_or(0) / 1000,
-        }
+        })
     }
 
     /// One row of the queue for the screen.
@@ -368,7 +389,7 @@ impl<M: RawMutex> Reader<'_, M> {
                 Ok(Progress::Indexing { .. }) => same,
                 _ => true,
             };
-            if r.is_err() {
+            if r.is_err() && !matches!(r, Err(Error::Io(hand_fs::Error::Again))) {
                 // It has failed already.
                 _ = io.close_all();
             }
@@ -393,6 +414,7 @@ impl<M: RawMutex> Reader<'_, M> {
                 let percent = u32::from(stage) * 100 / u32::from(stages.max(1));
                 self.deck.with(|f| f.scan = Scan::Sorting(percent as u8));
             }
+            Err(Error::Io(hand_fs::Error::Again)) => {}
             Err(_) => self.end_scan(Scan::Failed),
         }
         true

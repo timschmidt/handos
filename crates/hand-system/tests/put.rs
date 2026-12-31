@@ -55,7 +55,7 @@ impl Write for Wire {
     }
 }
 
-/// The card, and how many more steps it is there.
+/// The card, and how many more steps it is there, once the file has begun.
 struct Slot<'a, 'c>(&'a mut Vol<'c>, usize);
 
 impl Cards for Slot<'_, '_> {
@@ -131,11 +131,12 @@ fn send(
 ) -> Done {
     let ((device, computer), disk) = on(disk, writes, async |v| {
         let mut m = Box::new(Memory::new());
-        let mut slot = Slot(v, steps);
+        let mut slot = Slot(v, ALL);
         let put = match Put::begin(&mut slot, path, data.len() as u64, &mut m).await {
             Ok(p) => p,
             Err(e) => return (Err(e), None),
         };
+        slot.1 = steps;
         let ways = Rc::new(RefCell::new((Default::default(), bytes)));
         let (theirs, mut ours) = (Wire(ways.clone(), 0), Wire(ways, 1));
         let (d, c) = join(put.run(&mut slot, &mut ours, &mut m), computer(theirs, data, faults)).await;
@@ -215,7 +216,7 @@ fn what_goes_wrong() {
         (Faults { sum: 1, ..Faults::default() }, ALL, Failed::Sum),
         (Faults { damage: Some(1), ..Faults::default() }, ALL, Failed::Line),
         (Faults { stops: Some(2), ..Faults::default() }, ALL, Failed::Line),
-        (Faults::default(), 3, Failed::NoCard),
+        (Faults::default(), 2, Failed::NoCard),
     ] {
         let d = send(&disk, "/new", &new, faults, ALL, steps, None);
         assert_eq!((d.device, d.computer), (Err(why), Some(Ok(why as u16))));
@@ -231,7 +232,7 @@ fn what_goes_wrong() {
     }
 }
 
-/// A card on which somebody else makes `/new` before the step with this number.
+/// A card on which somebody else makes `/new` before the step with this number, once it has begun.
 struct Shared<'a, 'c>(&'a mut Vol<'c>, usize);
 
 impl Cards for Shared<'_, '_> {
@@ -254,12 +255,13 @@ impl Cards for Shared<'_, '_> {
 #[test]
 fn a_file_that_came_meanwhile_stays() {
     let new = data(2 * PIECE);
-    // The beginning, two pieces and the end.
-    for step in 2..=4 {
+    // Two pieces and the end.
+    for step in 1..=3 {
         let (said, disk) = on(&card(KINDS[2]), None, async |v| {
             let mut m = Box::new(Memory::new());
-            let mut slot = Shared(v, step);
+            let mut slot = Shared(v, 0);
             let put = Put::begin(&mut slot, "/new", new.len() as u64, &mut m).await.unwrap();
+            slot.1 = step;
             let ways = Rc::new(RefCell::new((Default::default(), ALL)));
             let (theirs, mut ours) = (Wire(ways.clone(), 0), Wire(ways, 1));
             join(put.run(&mut slot, &mut ours, &mut m), computer(theirs, &new, Faults::default())).await

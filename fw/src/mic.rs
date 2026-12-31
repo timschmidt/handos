@@ -276,14 +276,19 @@ async fn write(
     }
     let stamp = || hub.stamp.lock(Cell::get);
     let mounted;
-    {
+    loop {
         card::give_way().await;
         let mut files = card::FILES.lock().await;
-        mounted = card::MOUNTED.load(Ordering::Relaxed);
         let Some(files) = &mut *files else { return Some(Why::Card(Ended::CardFailed)) };
+        // The room is counted only once on a card, but that can take seconds.
+        if matches!(files.free_bytes_step().await, Err(hand_fs::Error::Again)) {
+            continue;
+        }
+        mounted = card::MOUNTED.load(Ordering::Relaxed);
         if let Err(e) = tape.order(files, start, stamp(), ms()).await {
             return Some(Why::Card(e));
         }
+        break;
     }
     let (mut told, mut told_at, mut stopped, mut known) = (None, Instant::MIN, false, 0);
     loop {

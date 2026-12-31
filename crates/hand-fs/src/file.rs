@@ -2,7 +2,7 @@
 
 use crate::block::BlockDevice;
 use crate::cache::Kind;
-use crate::chain::Place;
+use crate::chain::{Place, STRETCH};
 use crate::dir::{ATTR_ARCHIVE, ATTR_RO, DirEntry, EntryInfo, EntryLoc, Locator, NewEntry};
 use crate::volume::{Link, Volume, ZERO};
 use crate::{Error, Result};
@@ -254,8 +254,8 @@ impl<D: BlockDevice> Volume<'_, D> {
         Ok(File::from_info(&e.info, self.g.cbits(), self.g.is_exfat(), false))
     }
 
-    /// Cluster holding file cluster index `idx`; updates the run cache.
-    async fn cluster_at(&mut self, f: &mut File, idx: u32) -> Result<Option<u32>, D::Error> {
+    /// Cluster holding file cluster index `idx`; updates the run cache. `most` is for [`Volume::follow`].
+    async fn cluster_at(&mut self, f: &mut File, idx: u32, most: u32) -> Result<Option<u32>, D::Error> {
         if f.first == 0 || idx >= f.clusters {
             return Ok(None);
         }
@@ -275,7 +275,13 @@ impl<D: BlockDevice> Volume<'_, D> {
             let run = f.run_len - 1;
             p = Place { idx: f.run_idx + run, cluster: f.run_cluster + run, run, seen: f.seen, ..p };
         }
-        if !self.follow(&mut p, idx, self.knows(f.cuts)).await? {
+        let there = self.follow(&mut p, idx, self.knows(f.cuts), most).await;
+        if matches!(there, Err(Error::Again | Error::Io(_))) {
+            // Who asks again with this file goes on from there.
+            (f.run_idx, f.run_cluster, f.run_len) = (p.idx - p.run, p.cluster - p.run, p.run + 1);
+            f.seen = p.seen;
+        }
+        if !there? {
             return Err(Error::Corrupt);
         }
         // The rest of a long run comes when it is wanted: it would mean reading a large part of the FAT.
@@ -305,7 +311,7 @@ impl<D: BlockDevice> Volume<'_, D> {
             let last = if idx == 0 || f.first == 0 {
                 None
             } else {
-                Some(self.cluster_at(f, idx - 1).await?.ok_or(Error::Corrupt)?)
+                Some(self.cluster_at(f, idx - 1, u32::MAX).await?.ok_or(Error::Corrupt)?)
             };
             let contig = f.flags & CONTIG != 0;
             let chain = !(exfat && (contig || last.is_none()));
@@ -374,7 +380,7 @@ impl<D: BlockDevice> Volume<'_, D> {
             }
             let lim = ((n - done) as u64).min(f.valid - pos);
             let idx = u32::try_from(pos >> cbits).map_err(|_| Error::Corrupt)?;
-            let c = self.cluster_at(f, idx).await?.ok_or(Error::Corrupt)?;
+            let c = self.cluster_at(f, idx, u32::MAX).await?.ok_or(Error::Corrupt)?;
             let in_cl = pos & cmask;
             let sec = (in_cl >> 9) as u32;
             let byte = (in_cl & 511) as usize;
@@ -397,6 +403,27 @@ impl<D: BlockDevice> Volume<'_, D> {
             done += adv;
         }
         Ok(n)
+    }
+
+    /// Goes to the position, so that a read or write there need not go along the file's clusters first: for a large
+    /// file that can take seconds. [`Error::Again`] until it is there, after some 50 ms each time; the way is not lost
+    /// when the file is opened anew. A position at or behind the end is reached with the last cluster.
+    pub async fn reach(&mut self, f: &mut File) -> Result<(), D::Error> {
+        #[cfg(feature = "std")]
+        self.play_again()?;
+        let at = u32::try_from(f.pos >> self.g.cbits()).unwrap_or(u32::MAX);
+        if let Some(last) = f.clusters.checked_sub(1) {
+            self.cluster_at(f, at.min(last), STRETCH).await?;
+        }
+        Ok(())
+    }
+
+    /// [`Volume::reach`], and then [`Volume::read_exact_or_eof`].
+    pub async fn read_step(&mut self, f: &mut File, buf: &mut [u8]) -> Result<usize, D::Error> {
+        if f.pos < f.valid {
+            self.reach(f).await?;
+        }
+        self.read_exact_or_eof(f, buf).await
     }
 
     /// Read until `buf` is full or the end of the file.
@@ -426,7 +453,7 @@ impl<D: BlockDevice> Volume<'_, D> {
                 let upto = last_needed.min(idx.saturating_add(255));
                 self.extend(f, upto).await?;
             }
-            let c = self.cluster_at(f, idx).await?.ok_or(Error::Corrupt)?;
+            let c = self.cluster_at(f, idx, u32::MAX).await?.ok_or(Error::Corrupt)?;
             let in_cl = pos & cmask;
             let sec = (in_cl >> 9) as u32;
             let byte = (in_cl & 511) as usize;
@@ -580,7 +607,7 @@ impl<D: BlockDevice> Volume<'_, D> {
         let (last, tail) = if keep == 0 {
             (0, f.first)
         } else {
-            let last = self.cluster_at(f, keep - 1).await?.ok_or(Error::Corrupt)?;
+            let last = self.cluster_at(f, keep - 1, u32::MAX).await?.ok_or(Error::Corrupt)?;
             let tail = if contig {
                 last + 1
             } else {
@@ -812,7 +839,7 @@ mod tests {
         assert!(size_of::<File>() <= 64, "File {}", size_of::<File>());
         assert!(size_of::<DirCursor>() <= 48, "DirCursor {}", size_of::<DirCursor>());
         let vol = size_of::<Volume<'_, NullDev>>();
-        assert!(vol <= 264, "Volume {vol}");
+        assert!(vol <= 304, "Volume {vol}");
         let mut slots = [CacheSlot::EMPTY, CacheSlot::EMPTY];
         let m = Volume::mount(NullDev, &mut slots, MountOptions::default());
         let mount_fut = size_of_val(&m);

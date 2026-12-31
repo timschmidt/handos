@@ -166,7 +166,8 @@ fn a_large_book_is_shown_before_all_of_it_is_ready() {
     b.open("/Books/a.txt");
     // On the device a step takes some 10 ms.
     let steps = b.until("shown", is_shown);
-    assert!(steps <= 30, "{steps} steps to the first page");
+    let slack = if hand_fs::host::plays_again() { 4 } else { 1 };
+    assert!(steps <= 30 * slack, "{steps} steps to the first page");
     let book = &b.books.book;
     assert!(book.text_len < 20_000 && !book.complete);
     // About as long as it will be, so that the share that is read does not jump.
@@ -184,7 +185,7 @@ fn a_large_book_is_shown_before_all_of_it_is_ready() {
     // Few steps for all of it: the text, its layout and what keeps them.
     let steps = steps + b.idle();
     assert!(b.books.book.complete);
-    assert!(steps < 4 * text.len() as u32 / 2048 + 200, "{steps} steps for {} bytes", text.len());
+    assert!(steps < slack * (4 * text.len() as u32 / 2048 + 200), "{steps} steps for {} bytes", text.len());
     let (head, made, _) = b.made("/Books/a.txt");
     assert!(head.unwrap().complete);
     assert_eq!(b.books.book.length() as usize, made.len());

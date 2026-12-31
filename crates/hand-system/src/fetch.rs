@@ -815,10 +815,14 @@ impl<M: RawMutex> Line<M> {
         if slip.ask == Ask::Nothing {
             return Work::Idle;
         }
-        let done = desk.serve(card, slip).await.map_err(|_| {
-            desk.close();
-            Failed
-        });
+        let done = match desk.serve(card, slip).await {
+            // The same is asked with the next piece of work.
+            Err(hand_fs::Error::Again) => return Work::More,
+            done => done.map_err(|_| {
+                desk.close();
+                Failed
+            }),
+        };
         slip.ask = Ask::Nothing;
         slip.done = (slip.serial, done);
         self.served.signal(());
@@ -904,7 +908,7 @@ impl Desk {
         let name = &slip.file;
         match slip.ask {
             Ask::Nothing => {}
-            Ask::Room => return card.free_bytes().await,
+            Ask::Room => return card.free_bytes_step().await,
             Ask::Len => {
                 let len = self.file(card, name, false).await?.map_or(0, |f| f.size());
                 return Ok(len);
@@ -912,7 +916,7 @@ impl Desk {
             Ask::Read { at, len } => {
                 let Some(f) = self.file(card, name, false).await? else { return Err(hand_fs::Error::NotFound) };
                 f.set_position(at);
-                if card.read_exact_or_eof(f, &mut slip.buf[..len]).await? != len {
+                if card.read_step(f, &mut slip.buf[..len]).await? != len {
                     return Err(hand_fs::Error::Corrupt);
                 }
             }

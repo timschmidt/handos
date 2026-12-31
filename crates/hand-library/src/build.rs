@@ -1048,6 +1048,7 @@ impl Run<'_> {
                         }
                         continue;
                     };
+                    let before = (*cur, sc.entries, st.stats);
                     cur.last = Some(e.loc);
                     let Some(name) = s_entry.get(..e.name_len).and_then(|b| core::str::from_utf8(b).ok()) else {
                         continue;
@@ -1088,8 +1089,14 @@ impl Run<'_> {
                             s_old,
                             win,
                             &mut st.stats,
-                        )?;
-                        left = left.saturating_sub(cost);
+                        );
+                        if cost.is_err() {
+                            // Nothing was written yet. If somebody goes on, it is with this file.
+                            (*cur, sc.entries, st.stats) = before;
+                            cur.old_in.rewind();
+                            cur.opened = false;
+                        }
+                        left = left.saturating_sub(cost?);
                     }
                 }
             }

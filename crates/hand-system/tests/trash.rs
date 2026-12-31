@@ -410,6 +410,43 @@ fn what_a_stranger_put_there_does_no_harm() {
     }
 }
 
+/// It is looked at after each start, so it may not take long, whatever it is.
+#[test]
+fn a_folder_of_deleted_entries_holds_nobody_up() {
+    for kind in KINDS {
+        let ((), d) = on(&card(kind), None, async |v| {
+            for d in ["/.handos", "/.handos/trash", "/.handos/trash/3", "/.handos/trash/4"] {
+                v.create_dir(d).await.unwrap();
+            }
+            for i in 0..1500 {
+                put(v, &format!("/.handos/trash/3/a rather long name {i}"), b"").await;
+            }
+            put(v, "/.handos/trash/3/late", b"late").await;
+            for i in 0..1500 {
+                v.remove(&format!("/.handos/trash/3/a rather long name {i}")).await.unwrap();
+            }
+            put(v, "/.handos/trash/4/x", b"x").await;
+        });
+        let mut rows = Box::new(Rows::new());
+        let (mut slots, mut next) = (slots(), NextList::new());
+        next.set_slots(&mut slots);
+        let mut f = Folder::new(&mut rows, &[]);
+        f.set_card(true);
+        on(&d.inner, None, async |v| {
+            let mut longest = 0;
+            for _ in 0..500 {
+                let before = v.dir_steps();
+                f.step(v, &mut next, at(TODAY)).await;
+                longest = longest.max(v.dir_steps() - before);
+            }
+            assert!(longest < 1300, "{kind:?}: {longest} entries in a step");
+            // What we put there stands at the beginning. That one is not ours, and stays.
+            assert_eq!(thrown(&f), [(Waste::File, "x".into())]);
+            assert!(v.exists("/.handos/trash/3/late").await.unwrap());
+        });
+    }
+}
+
 #[test]
 fn more_than_the_list_has_room_for() {
     let ((), d) = on(&card(KINDS[2]), None, async |v| {

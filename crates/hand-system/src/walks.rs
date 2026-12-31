@@ -600,8 +600,12 @@ impl<'m> Walks<'m> {
         }
         let Some((at, len)) = &mut self.walk else { return Work::Idle };
         let Sheets { tracks, entry: e, .. } = &mut *self.sheets;
+        let read = card.read_dir_step(at, e).await;
+        if matches!(read, Err(Error::Again)) {
+            return Work::More;
+        }
         // Of a damaged folder, what could be read.
-        if let Ok(true) = card.read_dir(at, e).await {
+        if let Ok(true) = read {
             let stem = e.name().rsplit_once('.').filter(|n| n.1.eq_ignore_ascii_case("gpx")).map(|n| n.0);
             let own = self.path.as_ref().is_some_and(|p| p.0.ends_with(e.name()));
             if stem.is_some_and(|s| !e.is_dir() && !own && !s.starts_with('.') && !s.is_empty()) {

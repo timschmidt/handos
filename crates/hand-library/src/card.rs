@@ -9,7 +9,7 @@
 //! `open_dir(.., after)`, so a fresh `TagState` is always correct; keeping
 //! it only saves the re-open between steps.
 
-use hand_fs::{BlockDevice, DirCursor, DirEntry, File, Locator};
+use hand_fs::{BlockDevice, DirCursor, DirEntry, Error, File, Locator};
 use hand_index::card::{CardIo, FsError, is_dot, spin, src_entry};
 use hand_index::{DirSource, MAX_NAME, SrcEntry};
 
@@ -26,12 +26,17 @@ pub struct TagState {
     /// The entry last read is still in the caller's `DirEntry` (the
     /// builder opens the file it was just handed: no directory seek).
     last: Option<Locator>,
+    /// How often the present file was not there yet, see [`Error::Again`].
+    waited: Option<(Locator, u16)>,
 }
+
+/// So many steps may the tags of a file take. Then it has none.
+const PATIENCE: u16 = 5000;
 
 impl TagState {
     #[must_use]
     pub const fn new() -> TagState {
-        TagState { start: None, cur: None, file: None, last: None }
+        TagState { start: None, cur: None, file: None, last: None, waited: None }
     }
 }
 
@@ -63,8 +68,11 @@ impl<D: BlockDevice> DirSource for CardTags<'_, '_, '_, '_, D> {
         let e = &mut *self.e;
         let r = self.io.with_vol(|vol, cx| {
             loop {
-                if !spin(cx, vol.read_dir(cur, e))? {
-                    return Ok(None);
+                match spin(cx, vol.read_dir_step(cur, e)) {
+                    Ok(true) => {}
+                    // Of a damaged folder, what could be read.
+                    Ok(false) | Err(Error::Corrupt) => return Ok(None),
+                    Err(x) => return Err(x),
                 }
                 if is_dot(e) {
                     continue;
@@ -93,7 +101,7 @@ impl<D: BlockDevice> TagSource for CardTags<'_, '_, '_, '_, D> {
                 Some(l) => {
                     match spin(cx, vol.open_locator(l, e)) {
                         Ok(()) => {}
-                        Err(hand_fs::Error::NotFound) => return Ok(None),
+                        Err(Error::NotFound | Error::Corrupt) => return Ok(None),
                         Err(x) => return Err(x),
                     }
                     match vol.dir_cursor(e) {
@@ -122,6 +130,7 @@ impl<D: BlockDevice> TagSource for CardTags<'_, '_, '_, '_, D> {
     }
 
     fn open_file(&mut self, loc: Locator) -> Result<Option<u64>, Self::Error> {
+        self.st.waited = self.st.waited.filter(|w| w.0 == loc).or(Some((loc, 0)));
         // Read-only handles need no close.
         self.st.file = None;
         let e = &mut *self.e;
@@ -132,7 +141,7 @@ impl<D: BlockDevice> TagSource for CardTags<'_, '_, '_, '_, D> {
             self.st.last = None;
             self.io.with_vol(|vol, cx| match spin(cx, vol.open_locator(loc, e)) {
                 Ok(()) if !e.is_dir() => vol.open_entry(e).map(Some),
-                Ok(()) | Err(hand_fs::Error::NotFound) => Ok(None),
+                Ok(()) | Err(Error::NotFound | Error::Corrupt) => Ok(None),
                 Err(x) => Err(x),
             })?
         };
@@ -144,6 +153,15 @@ impl<D: BlockDevice> TagSource for CardTags<'_, '_, '_, '_, D> {
     fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize, Self::Error> {
         let Some(f) = self.st.file.as_mut() else { return Ok(0) };
         f.set_position(offset);
-        self.io.with_vol(|vol, cx| spin(cx, vol.read_exact_or_eof(f, buf)))
+        match self.io.with_vol(|vol, cx| spin(cx, vol.read_step(f, buf))) {
+            // The song is there; its tags are not.
+            Err(Error::Corrupt) => Ok(0),
+            Err(Error::Again) => {
+                let Some((_, n)) = self.st.waited.as_mut().filter(|w| w.1 < PATIENCE) else { return Ok(0) };
+                *n += 1;
+                Err(Error::Again)
+            }
+            n => n,
+        }
     }
 }

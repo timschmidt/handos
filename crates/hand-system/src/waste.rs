@@ -41,6 +41,8 @@ const DEEP: usize = 12;
 /// lead in circles.
 const AT_ONCE: usize = 24;
 const COUNTED: u32 = 50_000;
+/// Looks into a folder of the trash that begins with deleted entries. Each may take some 40 ms.
+const LOOKS: u8 = 20;
 
 #[derive(Clone, Copy)]
 struct Item {
@@ -85,6 +87,8 @@ struct Sweep {
     doomed: [u32; 8],
     len: usize,
     more: bool,
+    /// So often there was nothing yet in the folder that is looked at.
+    looks: u8,
 }
 
 /// Adds up a folder.
@@ -584,7 +588,7 @@ impl Bin {
             (self.len, self.more, self.count, self.again) = (0, false, None, false);
             self.revision += 1;
             self.sweep = match card.open_dir(FOLDER).await {
-                Ok(at) => Some(Sweep { at, doomed: [0; 8], len: 0, more: false }),
+                Ok(at) => Some(Sweep { at, doomed: [0; 8], len: 0, more: false, looks: 0 }),
                 Err(Error::Io(x)) => return Err(Error::Io(x)),
                 // None yet, or something else has that name.
                 Err(_) => None,
@@ -592,8 +596,13 @@ impl Bin {
             return Ok(Work::More);
         }
         let Some(mut s) = self.sweep.take() else { return Ok(Work::Idle) };
-        match card.read_dir(&mut s.at, e).await {
+        let before = s.at;
+        match card.read_dir_step(&mut s.at, e).await {
             Ok(true) => {}
+            Err(Error::Again) => {
+                self.sweep = Some(s);
+                return Ok(Work::More);
+            }
             Ok(false) => {
                 if !card.is_read_only() {
                     (self.doomed, self.doomed_len, self.again) = (s.doomed, s.len, s.more);
@@ -613,6 +622,12 @@ impl Bin {
                     Ok(Some(i)) => self.insert(i),
                     Ok(None) => doomed = Some(n),
                     Err(Error::Io(x)) => return Err(Error::Io(x)),
+                    // What we put there is at the beginning.
+                    Err(Error::Again) if s.looks < LOOKS => {
+                        (s.at, s.looks) = (before, s.looks + 1);
+                        self.sweep = Some(s);
+                        return Ok(Work::More);
+                    }
                     // A damaged one is not ours to clear away.
                     Err(_) => {}
                 }
@@ -625,6 +640,7 @@ impl Bin {
                 Ok(true) | Err(_) => {}
             }
         }
+        s.looks = 0;
         if let Some(n) = doomed {
             match s.doomed.get_mut(s.len) {
                 Some(slot) => (*slot, s.len) = (n, s.len + 1),
@@ -656,7 +672,7 @@ impl Bin {
         n: u32,
     ) -> Result<Option<Item>, Error<D::Error>> {
         let mut at = card.open_dir(&home(n)).await?;
-        if !card.read_dir(&mut at, e).await? {
+        if !card.read_dir_step(&mut at, e).await? {
             return Ok(None);
         }
         let len = self.read(card, n).await?;
@@ -852,7 +868,11 @@ impl Bin {
                 c.depth = 0;
                 break;
             };
-            if c.seen >= COUNTED || !card.read_dir(way, e).await.unwrap_or(false) {
+            let read = if c.seen < COUNTED { card.read_dir_step(way, e).await } else { Ok(false) };
+            if matches!(read, Err(Error::Again)) {
+                break;
+            }
+            if !read.unwrap_or(false) {
                 c.depth -= 1;
                 continue;
             }

@@ -254,8 +254,11 @@ async fn read_one<D: BlockDevice>(
     at: &mut DirCursor,
     e: &mut DirEntry,
 ) -> Result<Option<Option<Slot>>, Error<D::Error>> {
-    if !card.read_dir(at, e).await? {
-        return Ok(None);
+    match card.read_dir_step(at, e).await {
+        Err(Error::Again) => return Ok(Some(None)),
+        Ok(true) => {}
+        Ok(false) => return Ok(None),
+        Err(e) => return Err(e),
     }
     let (stem, kind) = e.name().rsplit_once('.').unwrap_or((e.name(), ""));
     let format = match kind {

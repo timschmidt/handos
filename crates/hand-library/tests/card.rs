@@ -123,7 +123,11 @@ fn session(
         let mut out = None;
         for _ in 0..steps {
             let mut src = CardTags::new(&io, &mut tags, &mut e);
-            if let Progress::Done(l) = b.step(&mut io.store(), &mut src, 32).unwrap() {
+            let done = b.step(&mut io.store(), &mut src, 32);
+            if matches!(done, Err(hand_library::Error::Io(hand_fs::Error::Again))) {
+                continue;
+            }
+            if let Progress::Done(l) = done.unwrap() {
                 out = Some(Ok((l, b.stats())));
                 break;
             }
@@ -154,7 +158,11 @@ fn build_in_place(vol: &mut Vol<'_>, cfg: Config) -> (Library, ScanStats, usize)
             let mut out = None;
             for _ in 0..1 + sessions % 5 {
                 let mut src = CardTags::new(&io, &mut tags, &mut e);
-                if let Progress::Done(l) = st.step_in(&mut scratch, &mut io.store(), &mut src, 32).unwrap() {
+                let done = st.step_in(&mut scratch, &mut io.store(), &mut src, 32);
+                if matches!(done, Err(hand_library::Error::Io(hand_fs::Error::Again))) {
+                    continue;
+                }
+                if let Progress::Done(l) = done.unwrap() {
                     out = Some(l);
                     break;
                 }

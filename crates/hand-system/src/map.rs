@@ -18,7 +18,7 @@ use crate::walks::{Sheets, Walks};
 use core::cell::{Cell, RefCell};
 use hand_apps::services::*;
 use hand_apps::strings::EN;
-use hand_fs::{BlockDevice, DirEntry, File, Volume};
+use hand_fs::{BlockDevice, DirEntry, Error, File, Volume};
 use hand_map::draw::{Bitmap, Part, draw};
 use hand_map::format::{HEADER_LEN, Header, Kind as MapKind, MAX_TILE, MAX_ZOOM};
 use hand_map::geo::{bearing, distance_mm};
@@ -32,6 +32,8 @@ use hand_ui::{Str, text};
 pub const PICTURES: usize = 24;
 /// Map files that can be used at once.
 pub const MAPS: usize = 8;
+/// So many stretches of its folder may have nothing in them, some 40 ms each.
+const EMPTY: u32 = 20;
 /// Points of the present track that are drawn.
 pub const POINTS: usize = 4096;
 const SATELLITES: usize = 24;
@@ -80,8 +82,17 @@ impl Files {
     pub async fn look<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, entry: &mut DirEntry) {
         *self = Self::new();
         let Ok(mut at) = card.open_dir(FOLDER).await else { return };
-        let mut n = 0;
-        while n < MAPS && card.read_dir(&mut at, entry).await.unwrap_or(false) {
+        let (mut n, mut empty) = (0, 0);
+        while n < MAPS {
+            match card.read_dir_step(&mut at, entry).await {
+                Ok(true) => {}
+                // A stretch where nothing is. In a folder with more of them there is not much to be found.
+                Err(Error::Again) if empty < EMPTY => {
+                    empty += 1;
+                    continue;
+                }
+                _ => break,
+            }
             let name = entry.name();
             if entry.is_dir() || name.starts_with('.') || !name.ends_with(".hmap") || name.len() > 96 {
                 continue;
@@ -101,25 +112,38 @@ impl Files {
     }
 
     /// As the painter wants them.
-    pub fn on<'a, 'c, D: BlockDevice>(&'a mut self, card: &'a mut Volume<'c, D>) -> OnCard<'a, 'c, D> {
+    pub fn on<L: Loan>(&mut self, card: L) -> OnCard<'_, L> {
         OnCard { files: self, card }
     }
 }
 
-/// See [`Files::on`].
-pub struct OnCard<'a, 'c, D: BlockDevice> {
-    files: &'a mut Files,
-    card: &'a mut Volume<'c, D>,
+/// A card for a painter, who has it for long.
+pub trait Loan {
+    /// Fills `buf`, up to the end of the file. The way there may be long: whoever shares the card lets the others have
+    /// it whenever [`Volume::read_step`] says [`Error::Again`].
+    fn read(&mut self, f: &mut File, buf: &mut [u8]) -> impl Future<Output = Result<usize, ReadFailed>>;
 }
 
-impl<D: BlockDevice> Source for OnCard<'_, '_, D> {
+impl<D: BlockDevice> Loan for &mut Volume<'_, D> {
+    async fn read(&mut self, f: &mut File, buf: &mut [u8]) -> Result<usize, ReadFailed> {
+        self.read_exact_or_eof(f, buf).await.map_err(|_| ReadFailed)
+    }
+}
+
+/// See [`Files::on`].
+pub struct OnCard<'a, L> {
+    files: &'a mut Files,
+    card: L,
+}
+
+impl<L: Loan> Source for OnCard<'_, L> {
     fn size(&self, map: usize) -> Option<u64> {
         self.files.all.get(map)?.as_ref().map(|f| f.1.size())
     }
     async fn read(&mut self, map: usize, at: u32, buf: &mut [u8]) -> Result<usize, ReadFailed> {
         let (_, f) = self.files.all.get_mut(map).and_then(Option::as_mut).ok_or(ReadFailed)?;
         f.set_position(at.into());
-        self.card.read_exact_or_eof(f, buf).await.map_err(|_| ReadFailed)
+        self.card.read(f, buf).await
     }
     fn file(&self, map: usize) -> &str {
         self.files.all.get(map).and_then(Option::as_ref).map_or("", |f| &f.0)

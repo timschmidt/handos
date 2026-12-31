@@ -146,7 +146,7 @@ struct Maps {
 
 struct Shown<'a> {
     own: &'a [Vec<u8>],
-    card: Option<OnCard<'a, 'static, Card>>,
+    card: Option<OnCard<'a, &'a mut Volume<'static, Card>>>,
 }
 
 impl Maps {

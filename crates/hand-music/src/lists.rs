@@ -246,8 +246,9 @@ impl<M: RawMutex> Reader<'_, M> {
         match &mut fill.from {
             Source::Folder { at, first } => {
                 for _ in 0..ENTRIES {
-                    if !matches!(card.read_dir(at, entry).await, Ok(true)) {
-                        done = true;
+                    let read = card.read_dir_step(at, entry).await;
+                    if !matches!(read, Ok(true)) {
+                        done = !matches!(read, Err(Error::Again));
                         break;
                     }
                     if entry.is_dir() || !is_audio(entry.name()) {
@@ -303,7 +304,11 @@ impl<M: RawMutex> Reader<'_, M> {
         };
         for _ in 0..ENTRIES {
             let e = &mut self.entry;
-            if lists.n == LISTS || !matches!(card.read_dir(at, e).await, Ok(true)) {
+            let read = if lists.n == LISTS { Ok(false) } else { card.read_dir_step(at, e).await };
+            if matches!(read, Err(Error::Again)) {
+                break;
+            }
+            if !matches!(read, Ok(true)) {
                 (lists.walk, lists.folder) = (None, lists.folder + 1);
                 self.deck.with(|f| f.lists_known = lists.folder == FOLDERS.len());
                 break;

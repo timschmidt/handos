@@ -670,10 +670,16 @@ impl<'d, M: RawMutex> Reader<'d, M> {
             let n = CHUNK - (want.at % 512) as usize;
             let n = n.min(want.room);
             song.file.set_position(want.at);
-            match card.read(&mut song.file, &mut self.shelf.chunk[..n]).await {
+            let read = match card.reach(&mut song.file).await {
+                Ok(()) => card.read(&mut song.file, &mut self.shelf.chunk[..n]).await,
+                Err(e) => Err(e),
+            };
+            match read {
                 Ok(n) => (got, song.failed) = (n, 0),
-                Err(_) => {
-                    song.failed += 1;
+                Err(Error::Again) => return true,
+                Err(e) => {
+                    // What is written wrongly is so the next time, too.
+                    song.failed += if matches!(e, Error::Corrupt) { TRIES } else { 1 };
                     if song.failed < TRIES {
                         return true;
                     }

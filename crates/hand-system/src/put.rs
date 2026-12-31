@@ -164,10 +164,15 @@ impl Put {
         let at = below(makes, name).filter(|_| to.len() == path.len()).ok_or(Failed::Path)?;
         let Memory { path: room, entry, .. } = m;
         let mut replaces = None;
-        let file = cards
-            .with(async |card| {
+        let mut file = None;
+        while file.is_none() {
+            let begin = async |card: &mut Volume<'_, _>| {
                 if card.is_read_only() {
                     return Err(Failed::Card);
+                }
+                // On some cards the room has to be counted first, which takes many turns.
+                if matches!(card.free_bytes_step().await, Err(Error::Again)) {
+                    return Ok(None);
                 }
                 if card.exists(&to).await? {
                     let Old::Goes(now) = old else { return Err(Failed::Exists) };
@@ -199,10 +204,11 @@ impl Put {
                 if card.free_bytes().await? < size {
                     return Err(Failed::Full);
                 }
-                Ok(card.open(&at, OpenMode::CreateNew).await?)
-            })
-            .await?;
-        Ok(Self { to, at, size, file: Some(file), done: 0, replaces })
+                Ok(Some(card.open(&at, OpenMode::CreateNew).await?))
+            };
+            file = cards.with(begin).await?;
+        }
+        Ok(Self { to, at, size, file, done: 0, replaces })
     }
 
     /// Takes the file from `line`, which belongs to this session alone.

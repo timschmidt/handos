@@ -25,7 +25,7 @@
 //! of its text is made behind it, by turns with the layout; until then
 //! [`Book::length`] is an estimate.
 
-use hand_fs::{BlockDevice, DirCursor, DirEntry, File, OpenMode, Volume};
+use hand_fs::{BlockDevice, DirCursor, DirEntry, Error, File, OpenMode, Volume};
 
 use crate::convert::{Converter, Format, MetaReader};
 use crate::epub::{Epub, Rest, Step, Store, Table};
@@ -784,6 +784,13 @@ struct VolStore<'a, 'v, D: BlockDevice> {
     src: &'a mut File,
     tables: Option<&'a mut [Option<File>; 3]>,
     toc: Option<&'a mut File>,
+}
+
+/// Goes to this place of the book, if there is a way to go. True if it is not there yet: again with the next step.
+async fn is_far<D: BlockDevice>(vol: &mut Volume<'_, D>, src: &mut File, at: Option<u32>) -> bool {
+    let Some(at) = at else { return false };
+    src.set_position(at.into());
+    matches!(vol.reach(src).await, Err(Error::Again))
 }
 
 impl<D: BlockDevice> Store for VolStore<'_, '_, D> {
@@ -1826,8 +1833,12 @@ impl Desk {
                 job.depth = 0;
                 return true;
             };
-            let more = vol.read_dir(&mut cur, &mut self.entry).await.unwrap_or(false);
+            let more = vol.read_dir_step(&mut cur, &mut self.entry).await;
             job.stack[d] = Some((cur, plen));
+            if matches!(more, Err(Error::Again)) {
+                return true;
+            }
+            let more = more.unwrap_or(false);
             if !more {
                 // Back in the parent folder.
                 job.depth -= 1;
@@ -1903,6 +1914,9 @@ impl Desk {
                 finish_reader(reader, rec.format)
             }
             Head::Epub(e) => {
+                if is_far(vol, f, e.next_read()).await {
+                    return true;
+                }
                 let mut st = VolStore { vol: &mut *vol, src: f, tables: None, toc: None };
                 match e.step(&mut st, scratch, &mut Discard).await {
                     Step::Busy => return true,
@@ -2348,6 +2362,9 @@ impl Desk {
             return true;
         }
         if !job.eof {
+            if is_far(vol, &mut job.src, Some(job.read)).await {
+                return true;
+            }
             let n = vol.read(&mut job.src, &mut job.inbuf).await.unwrap_or(0);
             job.in_n = n;
             job.in_at = 0;
@@ -2427,6 +2444,9 @@ impl Desk {
         }
         let Parse::Epub(e) = &mut job.c else { return false };
         let Some(toc) = job.toc.as_mut() else { return false };
+        if is_far(vol, &mut job.src, e.next_read()).await {
+            return true;
+        }
         let mut st = VolStore { vol, src: &mut job.src, tables: Some(&mut job.tables), toc: Some(toc) };
         let r = e.step(&mut st, scratch, &mut job.out).await;
         b.permille = e.permille();

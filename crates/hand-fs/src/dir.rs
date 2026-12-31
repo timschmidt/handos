@@ -19,6 +19,10 @@ const MAX_NAME16: usize = 255;
 /// FAT directories hold at most 65536 entries.
 const FAT_DIR_MAX_BYTES: u64 = 65536 * 32;
 const END: u32 = u32::MAX;
+/// Slots without an entry that a step looks at: 60 sectors, see [`crate::chain::STRETCH`].
+const SLOTS: u32 = 60 * 16;
+/// More than a folder on FAT can have: see [`Volume::find`].
+const ENDLESS: u32 = 65536;
 const MAX_DEPTH: usize = 32;
 
 pub(crate) const ATTR_RO: u8 = 0x01;
@@ -1012,11 +1016,13 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         pos: &mut DirPos,
         sink: &mut S,
         free: Option<&mut FreeTrack>,
+        // Slots without an entry until it is [`Error::Again`]; `pos` has moved on then.
+        most: u32,
     ) -> Result<Option<EntryInfo>, D::Error> {
         if self.g.is_exfat() {
-            self.next_set_exfat(spec, pos, sink, free).await
+            self.next_set_exfat(spec, pos, sink, free, most).await
         } else {
-            self.next_set_fat(spec, pos, sink, free).await
+            self.next_set_fat(spec, pos, sink, free, most).await
         }
     }
 
@@ -1038,12 +1044,18 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         pos: &mut DirPos,
         sink: &mut S,
         mut free: Option<&mut FreeTrack>,
+        most: u32,
     ) -> Result<Option<EntryInfo>, D::Error> {
         // (start position, total, checksum, next expected seq, len16)
         let mut lfn: Option<(DirPos, u8, u8, u8, usize)> = None;
+        let begin = pos.index;
         loop {
             if pos.cluster == END {
                 return Ok(None);
+            }
+            // Not within a long name, which would be lost.
+            if lfn.is_none() && pos.index - begin >= most {
+                return Err(Error::Again);
             }
             let here = *pos;
             let e = self.raw_at(here.cluster, here.off).await?;
@@ -1141,10 +1153,15 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         pos: &mut DirPos,
         sink: &mut S,
         mut free: Option<&mut FreeTrack>,
+        most: u32,
     ) -> Result<Option<EntryInfo>, D::Error> {
+        let begin = pos.index;
         loop {
             if pos.cluster == END {
                 return Ok(None);
+            }
+            if pos.index - begin >= most {
+                return Err(Error::Again);
             }
             let here = *pos;
             let e = self.raw_at(here.cluster, here.off).await?;
@@ -1258,7 +1275,21 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         let mut pos = self.start_pos(spec);
         let mut m = Matcher::new(name);
         let mut guard = 0u32;
-        while let Some(info) = self.next_set(spec, &mut pos, &mut m, None).await? {
+        if self.endless == Some(pos.cluster) {
+            return Err(Error::Corrupt);
+        }
+        loop {
+            let info = match self.next_set(spec, &mut pos, &mut m, None, u32::MAX).await {
+                Ok(Some(info)) => info,
+                Ok(None) => break,
+                Err(e) => {
+                    // The device has lost patience. The next one who looks for something there need not wait as long.
+                    if matches!(e, Error::Io(_)) && pos.index >= ENDLESS {
+                        self.endless = Some(self.start_pos(spec).cluster);
+                    }
+                    return Err(e);
+                }
+            };
             if m.ok || (info.has_lfn && !self.g.is_exfat() && self.sfn_matches(&info, name)) {
                 return Ok(Some(info));
             }
@@ -1307,9 +1338,21 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
 
     /// Read the next entry into `out`. Returns `false` at the end.
     pub async fn read_dir(&mut self, cur: &mut DirCursor, out: &mut DirEntry) -> Result<bool, D::Error> {
+        self.next_entry(cur, out, u32::MAX).await
+    }
+
+    /// The same, but [`Error::Again`] after some 40 ms without an entry: a folder can have any number of deleted ones.
+    /// The cursor has moved on.
+    pub async fn read_dir_step(&mut self, cur: &mut DirCursor, out: &mut DirEntry) -> Result<bool, D::Error> {
+        #[cfg(feature = "std")]
+        self.play_again()?;
+        self.next_entry(cur, out, SLOTS).await
+    }
+
+    async fn next_entry(&mut self, cur: &mut DirCursor, out: &mut DirEntry, most: u32) -> Result<bool, D::Error> {
         let spec = cur.spec;
         let mut col = Collector { buf: &mut out.name, len: 0 };
-        match self.next_set(&spec, &mut cur.pos, &mut col, None).await? {
+        match self.next_set(&spec, &mut cur.pos, &mut col, None, most).await? {
             Some(info) => {
                 let n = col.len;
                 out.name_len = utf16_to_utf8_in_place(&mut out.name, U16_AT, n) as u16;
@@ -1353,7 +1396,11 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             p.cluster = p.cluster.saturating_add(to - p.idx);
             Ok(self.g.valid_cluster(p.cluster))
         } else {
-            self.follow(&mut p, to, false).await
+            match self.follow(&mut p, to, false, crate::chain::FAR).await {
+                // Nobody can go on from there, and it would be as far the next time.
+                Err(Error::Again) => Err(Error::Corrupt),
+                there => there,
+            }
         };
         #[cfg(feature = "std")]
         {
@@ -1413,10 +1460,12 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         if !self.set_starts_at(cur.pos.cluster, cur.pos.off).await? {
             return Err(Error::NotFound);
         }
-        if !self.read_dir(&mut cur, out).await? || out.info.index != index {
-            return Err(Error::NotFound);
+        // What begins there need not be a whole entry, and then it could be far to the next one.
+        match self.next_entry(&mut cur, out, SLOTS).await {
+            Ok(true) if out.info.index == index => Ok(()),
+            Ok(_) | Err(Error::Again) => Err(Error::NotFound),
+            Err(e) => Err(e),
         }
-        Ok(())
     }
 
     /// The entry a [`Locator`] points at if it is still named `name`
@@ -1427,7 +1476,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         let (mut cur, index) = self.seek_locator(loc).await?;
         let mut m = Matcher::new(name);
         let spec = cur.spec;
-        let Some(info) = self.next_set(&spec, &mut cur.pos, &mut m, None).await? else {
+        let Some(info) = self.next_set(&spec, &mut cur.pos, &mut m, None, u32::MAX).await? else {
             return Err(Error::NotFound);
         };
         let named = m.ok || (info.has_lfn && !self.g.is_exfat() && self.sfn_matches(&info, name));
@@ -1560,7 +1609,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         let last = it.next().is_none();
         let mut m = Matcher::new(name);
         for _ in 0..sets.max(1) {
-            let Some(info) = self.next_set(&spec, &mut w.cur.pos, &mut m, None).await? else {
+            let Some(info) = self.next_set(&spec, &mut w.cur.pos, &mut m, None, u32::MAX).await? else {
                 return Err(Error::NotFound);
             };
             if !(m.ok || (info.has_lfn && !self.g.is_exfat() && self.sfn_matches(&info, name))) {
@@ -1811,7 +1860,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         let mut pos = self.start_pos(parent);
         let mut m = Matcher::new(name);
         let spec = *parent;
-        while let Some(info) = self.next_set(&spec, &mut pos, &mut m, Some(&mut track)).await? {
+        while let Some(info) = self.next_set(&spec, &mut pos, &mut m, Some(&mut track), u32::MAX).await? {
             if ignore.iter().any(|l| (l.cluster, l.off) == (info.start.cluster, info.start.off)) {
                 continue;
             }
@@ -1939,7 +1988,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
     async fn dir_is_empty(&mut self, info: &EntryInfo) -> Result<bool, D::Error> {
         let spec = self.dir_spec(info);
         let mut pos = self.start_pos(&spec);
-        Ok(self.next_set(&spec, &mut pos, &mut NoSink, None).await?.is_none())
+        Ok(self.next_set(&spec, &mut pos, &mut NoSink, None, u32::MAX).await?.is_none())
     }
 
     /// Create a directory.

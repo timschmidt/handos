@@ -3,7 +3,7 @@
 
 use crate::block::{BlockDevice, SECTOR_SIZE, Sector};
 use crate::cache::{Cache, CacheSlot, Kind, Mirror};
-use crate::chain::Place;
+use crate::chain::{Place, STRETCH};
 use crate::{Error, Result};
 
 /// File-system type of a mounted volume.
@@ -194,12 +194,18 @@ pub struct Volume<'c, D: BlockDevice> {
     pub(crate) marks: [Place; 4],
     /// See [`Volume::cut`].
     pub(crate) cuts: u16,
+    /// While the free clusters are counted: the next one to look at, 0 if nobody counts, and those found.
+    count: (u32, u32),
+    /// The first cluster of a folder in which a name could not be looked up in the time there was.
+    pub(crate) endless: Option<u32>,
     /// Host builds: directory slot steps taken so far ([`Volume::dir_steps`]).
     #[cfg(feature = "std")]
     pub(crate) steps: u32,
     /// The same for links of chains.
     #[cfg(feature = "std")]
     links: u64,
+    #[cfg(feature = "std")]
+    again: crate::host::Again,
 }
 
 pub(crate) fn le16(b: &[u8], o: usize) -> u16 {
@@ -331,10 +337,14 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             single: [0; 4],
             marks: [Place::NONE; 4],
             cuts: 0,
+            count: (0, 0),
+            endless: None,
             #[cfg(feature = "std")]
             steps: 0,
             #[cfg(feature = "std")]
             links: 0,
+            #[cfg(feature = "std")]
+            again: crate::host::Again::from_env(),
         };
         if looks_like_exfat(&bs) {
             vol.mount_exfat(&bs, len).await?;
@@ -648,6 +658,12 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
     pub fn invalidate_cached(&mut self, lba: u32, sectors: u32) {
         self.cache.invalidate_range(lba, sectors);
     }
+    /// Host builds: what a call that works in steps says when nothing was done, see [`crate::host::Again`].
+    #[cfg(feature = "std")]
+    pub(crate) fn play_again(&mut self) -> Result<(), D::Error> {
+        if self.again.next() { Err(Error::Again) } else { Ok(()) }
+    }
+
     /// Give the device back without flushing.
     pub fn into_device(self) -> D {
         self.dev
@@ -667,15 +683,20 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
 
     /// Number of free clusters (counted on first call unless FSINFO knows).
     pub async fn free_clusters(&mut self) -> Result<u32, D::Error> {
-        if self.free == u32::MAX {
-            self.free = self.count_free().await?;
-        }
+        self.count_free(u32::MAX).await?;
         Ok(self.free)
     }
 
     /// Free bytes.
     pub async fn free_bytes(&mut self) -> Result<u64, D::Error> {
         Ok(u64::from(self.free_clusters().await?) << self.g.cbits())
+    }
+
+    /// The same, but [`Error::Again`] after some 50 ms: on a large card the whole table may have to be read.
+    pub async fn free_bytes_step(&mut self) -> Result<u64, D::Error> {
+        #[cfg(feature = "std")]
+        self.play_again()?;
+        if self.count_free(STRETCH / 128).await? { self.free_bytes().await } else { Err(Error::Again) }
     }
 
     // ---------------------------------------------------------------- FAT
@@ -865,40 +886,55 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         Ok(None)
     }
 
-    async fn count_free(&mut self) -> Result<u32, D::Error> {
+    /// Clusters whose state is in one sector, and the one with which the first sector begins.
+    fn per_sector(&self) -> (u32, u32) {
+        match self.g.kind {
+            FsKind::ExFat => (4096, 2),
+            FsKind::Fat32 => (128, 0),
+            FsKind::Fat16 => (256, 0),
+            FsKind::Fat12 => (341, 0),
+        }
+    }
+
+    /// Goes on counting the free clusters, for so many sectors. True once `free` is known.
+    async fn count_free(&mut self, sectors: u32) -> Result<bool, D::Error> {
         let end = self.g.cluster_count + 2;
-        let mut n = 0u32;
-        if self.g.is_exfat() {
-            let bytes = self.g.bitmap_bytes;
-            let mut k = 0u32;
-            while k < bytes {
-                let i = self.cache.load(&mut self.dev, self.g.bitmap_start + k / 512, Kind::Alloc, false).await?;
+        let (per, base) = self.per_sector();
+        let mut left = sectors;
+        while self.free == u32::MAX {
+            let c = self.count.0.max(2);
+            if c >= end {
+                self.free = self.count.1;
+                self.count = (0, 0);
+                break;
+            }
+            if left == 0 {
+                return Ok(false);
+            }
+            left -= 1;
+            let stop = (c - (c - base) % per).saturating_add(per).min(end);
+            let mut n = 0;
+            if self.g.is_exfat() {
+                let i =
+                    self.cache.load(&mut self.dev, self.g.bitmap_start + (c - 2) / 4096, Kind::Alloc, false).await?;
                 let s = self.cache.data(i);
-                let stop = (k - k % 512 + 512).min(bytes);
-                while k < stop {
-                    let byte = s[(k % 512) as usize];
-                    for b in 0..8 {
-                        let c = 2 + k * 8 + b;
-                        if c < end && byte & (1 << b) == 0 {
-                            n += 1;
-                        }
-                    }
-                    k += 1;
+                n = (c - 2..stop - 2).filter(|b| s[(b / 8 % 512) as usize] & 1 << (b % 8) == 0).count() as u32;
+            } else {
+                let mut from = c;
+                while let Some(f) = self.scan_free(from, stop).await? {
+                    (n, from) = (n + 1, f + 1);
                 }
             }
-            return Ok(n);
+            self.count = (stop, self.count.1 + n);
         }
-        let mut c = 2;
-        while c < end {
-            match self.scan_free(c, end).await? {
-                Some(f) => {
-                    n += 1;
-                    c = f + 1;
-                }
-                None => break,
-            }
+        Ok(true)
+    }
+
+    /// `c` is free now, or is not any more: for a count that has been there.
+    fn recount(&mut self, c: u32, is_free: bool) {
+        if c < self.count.0 {
+            self.count.1 = if is_free { self.count.1 + 1 } else { self.count.1.saturating_sub(1) };
         }
-        Ok(n)
     }
 
     /// Allocate one cluster, preferring `near` (then the next-free hint).
@@ -929,6 +965,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         } else {
             self.fat_set(c, self.g.eoc()).await?;
         }
+        self.recount(c, false);
         if self.free != u32::MAX {
             self.free = self.free.saturating_sub(1);
         }
@@ -954,13 +991,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
     pub async fn find_free_step(&mut self, sectors: u32) -> Result<bool, D::Error> {
         let end = self.g.cluster_count + 2;
         let c = if self.g.valid_cluster(self.next_free) { self.next_free } else { 2 };
-        // Clusters per sector, and the cluster that starts sector 0.
-        let (per, base) = match self.g.kind {
-            FsKind::ExFat => (4096, 2),
-            FsKind::Fat32 => (128, 0),
-            FsKind::Fat16 => (256, 0),
-            FsKind::Fat12 => (341, 0),
-        };
+        let (per, base) = self.per_sector();
         let stop = (c - (c - base) % per).saturating_add(sectors.max(1).saturating_mul(per)).min(end);
         match self.scan_free(c, stop).await? {
             Some(f) => {
@@ -981,6 +1012,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         } else {
             self.fat_set(c, 0).await?;
         }
+        self.recount(c, true);
         if self.free != u32::MAX {
             self.free = (self.free + 1).min(self.g.cluster_count);
         }

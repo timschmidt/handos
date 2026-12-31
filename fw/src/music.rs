@@ -121,6 +121,7 @@ async fn read() {
         card::give_way().await;
         let did = {
             let mut files = card::FILES.lock().await;
+            let _due = card::Due::soon();
             let left = LEFT.load(Ordering::Relaxed);
             let now = (card::MOUNTED.load(Ordering::Relaxed), left);
             if now != mounted {

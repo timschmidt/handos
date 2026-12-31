@@ -5,7 +5,7 @@ mod common;
 
 use common::*;
 use hand_apps::services::{Again, Player, PlayerKey};
-use hand_fs::host::SparseDisk;
+use hand_fs::host::{SparseDisk, block_on};
 
 const RATE: u32 = 16_000;
 
@@ -174,4 +174,59 @@ fn the_card_is_taken_out_and_put_back() {
         let part = &end[end.len() - 300..][..100];
         assert!(songs[1].windows(100).any(|w| w == part));
     });
+}
+
+/// Makes the clusters of `path` lead back to its beginning after its first 400 KB.
+fn bend(disk: &mut SparseDisk, path: &str) {
+    let (first, second) = {
+        let mut cache = vec![hand_fs::CacheSlot::EMPTY; 8];
+        let mut vol =
+            block_on(hand_fs::Volume::mount(&mut *disk, &mut cache, hand_fs::MountOptions::default())).unwrap();
+        let f = block_on(vol.open(path, hand_fs::OpenMode::Read)).unwrap();
+        (f.first_cluster(), f.first_cluster() + 100)
+    };
+    let boot = disk.sector(0);
+    let reserved = u32::from(u16::from_le_bytes([boot[14], boot[15]]));
+    let fat = u32::from_le_bytes([boot[36], boot[37], boot[38], boot[39]]);
+    for table in 0..2 {
+        let (lba, at) = (reserved + table * fat + second / 128, second as usize % 128 * 4);
+        let mut s = disk.sector(lba);
+        assert_eq!(s[at..at + 4], (second + 1).to_le_bytes());
+        s[at..at + 4].copy_from_slice(&(first + 10).to_le_bytes());
+        disk.set_sector(lba, &s);
+    }
+}
+
+#[test]
+fn a_song_that_is_a_circle_is_not_begun_at_each_start() {
+    let (disk, _) = card();
+    let disk = shared(disk);
+    with_rig(&disk, &Card::slow(), |rig| {
+        rig.music.play_path("/Music/1.wav", false);
+        rig.run_ms(300);
+        rig.music.player_key(PlayerKey::Seek(80));
+        rig.run_ms(2000);
+        block_on(rig.reader.keep(&mut rig.volume));
+    });
+    bend(&mut disk.borrow_mut(), "/Music/1.wav");
+    let mut troubles = Vec::new();
+    for start in 0..3 {
+        let card = Card::slow();
+        with_rig(&disk, &card, |rig| {
+            rig.run_ms(5000);
+            let t = rig.track();
+            let trouble = rig.music.take_trouble();
+            println!("{start}: {t:?} {trouble:?} {} reads, a step {} us", card.reads.get(), rig.longest);
+            assert!(rig.longest < 100_000 && card.reads.get() < 1500);
+            troubles.push(trouble);
+            if start == 2 {
+                // The others play.
+                rig.music.play_path("/Music/2.wav", true);
+                rig.run_ms(1000);
+                assert!(!rig.sound().is_empty() && rig.track().title.as_str() == "2");
+            }
+        });
+    }
+    // Said once, although nobody has touched anything.
+    assert!(troubles[0].is_some() && troubles[1..].iter().all(Option::is_none), "{troubles:?}");
 }

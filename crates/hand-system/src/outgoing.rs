@@ -76,8 +76,12 @@ impl Source {
         Ok(e.size())
     }
 
-    /// The next piece; 0 bytes at the end.
-    pub async fn read<D: BlockDevice>(&mut self, card: Card<'_, '_, D>, to: &mut [u8]) -> Result<usize, Failed> {
+    /// The next piece; 0 bytes at the end. None: ask again.
+    pub async fn read<D: BlockDevice>(
+        &mut self,
+        card: Card<'_, '_, D>,
+        to: &mut [u8],
+    ) -> Result<Option<usize>, Failed> {
         let Open { file, at, entry } = self.file.as_mut().ok_or(Failed::Missing)?;
         let name = at.rsplit_once('/').map_or("", |p| p.1);
         // The owner may have deleted it a moment ago. Its place on the card
@@ -89,7 +93,10 @@ impl Source {
         if (now.size(), now.first_cluster()) != (file.size(), file.first_cluster()) {
             return Err(Failed::Changed);
         }
-        Ok(card.read_exact_or_eof(file, to).await?)
+        match card.read_step(file, to).await {
+            Err(Error::Again) => Ok(None),
+            n => Ok(Some(n?)),
+        }
     }
 
     /// As much of the list as there is room for: bytes, 0 at its end. None if
@@ -113,8 +120,11 @@ impl Source {
             if len + ITEM > to.len() {
                 break;
             }
-            if !card.read_dir(at, e).await? {
-                return Ok(Some(len));
+            match card.read_dir_step(at, e).await {
+                Err(Error::Again) => break,
+                Ok(true) => {}
+                Ok(false) => return Ok(Some(len)),
+                Err(e) => return Err(e.into()),
             }
             if is_shown(e) {
                 let size = if e.is_dir() { 0 } else { e.size() };

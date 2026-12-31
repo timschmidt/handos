@@ -22,14 +22,14 @@ use embassy_futures::{
 };
 use embassy_sync::{
     blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
-    mutex::Mutex as Shared,
+    mutex::{Mutex as Shared, MutexGuard},
     signal::Signal,
 };
 use embassy_time::{Duration, Instant, Timer};
 use esp_hal::gpio::Output;
 use hand_apps::{Notice, Slot};
 use hand_board::card::{Away, Card, Error, Info, READ_KHZ, SECTOR, START_KHZ, STORE_MS, WAKE_MS, Waits};
-use hand_fs::{BlockDevice, CacheSlot, DirEntry, MountOptions, OpenMode, Sector, Volume};
+use hand_fs::{BlockDevice, CacheSlot, DirEntry, File, MountOptions, OpenMode, Sector, Volume};
 use hand_system::{
     Work,
     care::{self, NotFormatted},
@@ -636,10 +636,29 @@ static STEP_ENDS: Mutex<Cs, Cell<Instant>> = Mutex::new(Cell::new(Instant::MAX))
 
 /// Sets the end for as long as `f` runs.
 fn in_time<T>(f: impl FnOnce() -> T) -> T {
-    STEP_ENDS.lock(|e| e.set(Instant::now() + STEP));
-    let done = f();
-    STEP_ENDS.lock(|e| e.set(Instant::MAX));
-    done
+    let _due = Due::after(STEP);
+    f()
+}
+
+/// There is an end as long as this is there.
+pub struct Due;
+
+impl Due {
+    fn after(time: Duration) -> Self {
+        STEP_ENDS.lock(|e| e.set(Instant::now() + time));
+        Self
+    }
+
+    /// For the other threads that have [`FILES`]. The interface goes on without the card, but not for long.
+    pub fn soon() -> Self {
+        Self::after(STEP * 2)
+    }
+}
+
+impl Drop for Due {
+    fn drop(&mut self) {
+        STEP_ENDS.lock(|e| e.set(Instant::MAX));
+    }
 }
 
 impl BlockDevice for Far {
@@ -714,7 +733,41 @@ impl Cards for Lent {
         if *self.0.get_or_insert(now) != now {
             return Err(put::Failed::NoCard);
         }
+        let _due = Due::soon();
         f(files.as_mut().ok_or(put::Failed::NoCard)?).await
+    }
+}
+
+/// The card for the maps' painter. It keeps it, but for the times when the way to a place in a file is long.
+struct Held(Option<MutexGuard<'static, Cs, Option<Files>>>, u32);
+
+impl Held {
+    async fn new() -> Self {
+        let files = FILES.lock().await;
+        Self(Some(files), MOUNTED.load(Ordering::Relaxed))
+    }
+
+    fn card(&mut self) -> Option<&mut Files> {
+        self.0.as_mut()?.as_mut()
+    }
+}
+
+impl map::Loan for &mut Held {
+    async fn read(&mut self, f: &mut File, buf: &mut [u8]) -> Result<usize, map::ReadFailed> {
+        loop {
+            let card = self.card().ok_or(map::ReadFailed)?;
+            let due = Due::soon();
+            let n = card.read_step(f, buf).await;
+            drop(due);
+            if !matches!(n, Err(hand_fs::Error::Again)) {
+                return n.map_err(|_| map::ReadFailed);
+            }
+            self.0 = None;
+            give_way().await;
+            // Whether it is still the same card is known once we have it.
+            let files = FILES.lock().await;
+            self.0 = (MOUNTED.load(Ordering::Relaxed) == self.1).then_some(files);
+        }
     }
 }
 
@@ -1055,16 +1108,19 @@ async fn desk() {
                     Some(p) => p,
                     none => none.insert(PAINTER.wait().await),
                 };
-                let mut files = FILES.lock().await;
+                let mut held = Held::new().await;
                 let mut found = map::Catalog::default();
-                if let Some(card) = &mut *files {
+                if let Some(card) = held.card() {
                     if let Some(i) = delete {
+                        let _due = Due::soon();
                         println!("hand_card deleted={}", maps.delete(card, i).await);
                     }
+                    let due = Due::soon();
                     maps.look(card, entry).await;
-                    found = painter.open(&mut maps.on(card)).await;
+                    drop(due);
+                    found = painter.open(&mut maps.on(&mut held)).await;
                 }
-                drop(files);
+                drop(held);
                 // SAFETY: `found` stays where it is until `tell` is over.
                 tell(Outcome::Maps(unsafe { &*core::ptr::from_ref(&found) })).await;
             }
@@ -1075,7 +1131,7 @@ async fn desk() {
                 };
                 // Whoever waits for one of the two holds the other up for nobody.
                 let (mut files, mut easel) = loop {
-                    let files = FILES.lock().await;
+                    let files = Held::new().await;
                     match (job, memory::easel()) {
                         (map::Job::Names { .. }, _) => break (files, None),
                         (map::Job::Picture(_), Some(e)) => break (files, Some(e)),
@@ -1083,12 +1139,12 @@ async fn desk() {
                     }
                     Timer::after_millis(20).await;
                 };
-                let done = match (&mut *files, job, &mut easel) {
-                    (Some(card), map::Job::Picture(p), Some(easel)) => {
-                        Some(painter.paint(easel, &mut maps.on(card), p).await)
+                let done = match (files.card().is_some(), job, &mut easel) {
+                    (true, map::Job::Picture(p), Some(easel)) => {
+                        Some(painter.paint(easel, &mut maps.on(&mut files), p).await)
                     }
-                    (Some(card), map::Job::Names { what, near }, _) => {
-                        Some(painter.look_up(&mut maps.on(card), what, near).await)
+                    (true, map::Job::Names { what, near }, _) => {
+                        Some(painter.look_up(&mut maps.on(&mut files), what, near).await)
                     }
                     _ => None,
                 };

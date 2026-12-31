@@ -1,8 +1,8 @@
 //! Chains of clusters that go in circles or are very long. What they cost is counted in links and sectors, not in time.
 
 use hand_fs::crafted::{self, Crafted, END, Link, craft};
-use hand_fs::host::block_on;
-use hand_fs::{CacheSlot, DirEntry, Error, FsKind, MountOptions, OpenMode, Volume};
+use hand_fs::host::{HostError, SparseDisk, block_on, plays_again};
+use hand_fs::{CacheSlot, DirEntry, Error, FsKind, Locator, MountOptions, OpenMode, Volume};
 
 type Vol<'c> = Volume<'c, Crafted>;
 
@@ -178,6 +178,225 @@ fn a_long_way_is_gone_once() {
                 let cost = read(vol, BIG - 100 - 512 * k).await + read(vol, 512 * k).await;
                 assert!(cost <= 12, "{cost} sectors at {k}");
             }
+        });
+    }
+}
+
+/// What a call may cost: sectors, and links that are in the cache.
+const STEP: (u64, u64) = (63, 8000);
+
+/// Asks until there is an answer. No call may cost more than a step, and there may be no more of them than `most`.
+async fn in_steps<T>(
+    vol: &mut Vol<'_>,
+    most: u32,
+    mut ask: impl AsyncFnMut(&mut Vol<'_>) -> Result<T, Error<HostError>>,
+) -> Result<T, Error<HostError>> {
+    let mut steps = 0;
+    let most = if plays_again() { 3 * most + 30 } else { most };
+    loop {
+        let before = (vol.device().reads, vol.link_steps());
+        let done = ask(vol).await;
+        let (sectors, links) = (vol.device().reads - before.0, vol.link_steps() - before.1);
+        assert!(sectors <= STEP.0 && links <= STEP.1, "{sectors} sectors and {links} links in a step");
+        steps += 1;
+        if !matches!(done, Err(Error::Again)) {
+            assert!(steps <= most, "{steps} steps");
+            return done;
+        }
+    }
+}
+
+#[test]
+fn a_long_way_is_gone_in_steps() {
+    for kind in [FsKind::Fat32, FsKind::ExFat] {
+        on(long(kind), async |vol| {
+            let mut b = [0; 100];
+            for (at, most) in [(BIG - 100, 2400), (BIG - 70_000, 3), (BIG / 2, 1200), (BIG - 100, 3), (0, 3)] {
+                // Somebody who opens the file anew each time gets there as well. Opening it costs a little, too.
+                let mut open = vol.open("/LONG.BIN", OpenMode::Read).await.unwrap();
+                open.set_position(at);
+                let mut anew = async |vol: &mut Vol<'_>| vol.read_step(&mut open.clone(), &mut b).await;
+                assert_eq!(in_steps(vol, most, &mut anew).await, Ok(100), "{kind:?} {at}");
+            }
+        });
+        // A file that was open before something was removed gets there too, on its own.
+        on(long(kind), async |vol| {
+            let (mut f, b) = (vol.open("/LONG.BIN", OpenMode::Read).await.unwrap(), [0; 100]);
+            let mut x = vol.open("/x", OpenMode::Create).await.unwrap();
+            vol.write(&mut x, &b).await.unwrap();
+            vol.close(x).await.unwrap();
+            vol.remove("/x").await.unwrap();
+            f.set_position(BIG - 100);
+            assert_eq!(in_steps(vol, 2400, async |vol| vol.reach(&mut f).await).await, Ok(()));
+        });
+        // Three files by turns, one of which begins inside another.
+        on(long(kind), async |vol| {
+            let f = vol.open("/LONG.BIN", OpenMode::Read).await.unwrap();
+            let mut all = vec![f.clone(), f.clone(), f];
+            for (f, at) in all.iter_mut().zip([BIG - 5, BIG / 3, BIG / 5]) {
+                f.set_position(at);
+            }
+            let mut rounds = 0;
+            while !all.is_empty() {
+                let mut left = Vec::new();
+                for mut f in all {
+                    match vol.reach(&mut f).await {
+                        Err(Error::Again) => left.push(f),
+                        done => assert_eq!(done, Ok(())),
+                    }
+                }
+                all = left;
+                rounds += 1;
+                assert!(rounds < if plays_again() { 7200 } else { 2400 });
+            }
+        });
+    }
+}
+
+#[test]
+fn a_file_in_a_million_pieces_ends() {
+    // Each link in another sector of the table; without a circle, and with one that is too far away to be found.
+    let n = 1 << 20;
+    let link = move |c: u32| {
+        let k = c.checked_sub(FIRST).filter(|k| k % 128 == 0)? / 128;
+        (k < n).then(|| FIRST + (k + 1) % n * 128)
+    };
+    let card = craft(FsKind::ExFat, 8, 1 << 30, FIRST, BIG, Box::new(link));
+    on(card, async |vol| {
+        let mut b = [0; 100];
+        let mut f = vol.open("/LONG.BIN", OpenMode::Read).await.unwrap();
+        // What is near can be read.
+        f.set_position(4096 * 1000);
+        assert_eq!(in_steps(vol, 30, async |vol| vol.read_step(&mut f, &mut b).await).await, Ok(100));
+        for _ in 0..3 {
+            f.set_position(BIG - 100);
+            let far = in_steps(vol, 2400, async |vol| vol.read_step(&mut f, &mut b).await).await;
+            assert_eq!(far, Err(Error::Corrupt));
+        }
+    });
+}
+
+#[test]
+fn a_million_deleted_entries_are_passed_in_steps() {
+    for (kind, slots) in [(FsKind::Fat32, 65_536), (FsKind::ExFat, 1 << 20)] {
+        let end = slots / 64;
+        let link =
+            move |c: u32| (FIRST..FIRST + end).contains(&c).then(|| if c + 1 == FIRST + end { END } else { c + 1 });
+        let mut card = craft(kind, 4, 1 << 26, FIRST, u64::from(slots) * 32, Box::new(link));
+        let data = first_sector(&card);
+        for s in 0..slots / 16 {
+            card.disk.set_sector(data + (FIRST - 2) * 4 + s, &[if kind == FsKind::ExFat { 5 } else { 0xE5 }; 512]);
+        }
+        on(card, async |vol| {
+            let mut e = DirEntry::new();
+            let mut at = vol.open_dir("/LONG").await.unwrap();
+            let steps = slots / 960 + 10;
+            let mut read = async |vol: &mut Vol<'_>| vol.read_dir_step(&mut at, &mut e).await;
+            assert_eq!(in_steps(vol, 2 * steps, &mut read).await, Ok(false));
+            // Who does not ask for steps gets all of it.
+            let mut at = vol.open_dir("/LONG").await.unwrap();
+            assert_eq!(vol.read_dir(&mut at, &mut e).await, Ok(false));
+        });
+    }
+}
+
+#[test]
+fn a_place_in_a_folder_is_there_or_not() {
+    // A place comes from the card, too: the last song names its own.
+    let slots = 1 << 20;
+    let end = slots / 128;
+    for (kind, sign) in [(FsKind::Fat32, [0x42, 0x0F]), (FsKind::ExFat, [0x85, 0])] {
+        let link =
+            move |c: u32| (FIRST..FIRST + end).contains(&c).then(|| if c + 1 == FIRST + end { END } else { c + 1 });
+        let mut card = craft(kind, 8, 1 << 27, FIRST, u64::from(slots) * 32, Box::new(link));
+        let data = first_sector(&card);
+        for s in 0..slots / 16 {
+            let mut b = [if kind == FsKind::ExFat { 5 } else { 0xE5 }; 512];
+            if s == 0 {
+                // A name begins and nothing follows.
+                (b[0], b[11]) = (sign[0], sign[1]);
+            }
+            card.disk.set_sector(data + (FIRST - 2) * 8 + s, &b);
+        }
+        on(card, async |vol| {
+            let (mut e, before) = (DirEntry::new(), vol.device().reads);
+            let at = Locator { dir: FIRST, index: 0 };
+            assert_eq!(vol.open_locator(at, &mut e).await, Err(Error::NotFound));
+            let sectors = vol.device().reads - before;
+            assert!(sectors <= STEP.0, "{kind:?}: {sectors} sectors");
+        });
+    }
+    // The largest folder of a FAT card, scattered over the table, is not too far. A larger one on exFAT is.
+    for (kind, cluster, sectors, index, far) in
+        [(FsKind::Fat32, 1, 1 << 26, 65_535, false), (FsKind::ExFat, 8, 1 << 30, 1 << 20, true)]
+    {
+        let link = |c: u32| c.checked_sub(FIRST).filter(|k| k % 128 == 0 && k / 128 < 1 << 17).map(|_| c + 128);
+        on(craft(kind, cluster, sectors, FIRST, 1 << 28, Box::new(link)), async |vol| {
+            let mut at = vol.open_dir("/LONG").await.unwrap();
+            let before = vol.device().reads;
+            let there = vol.seek_dir(&mut at, index).await;
+            assert_eq!(there, if far { Err(Error::Corrupt) } else { Ok(()) }, "{kind:?}");
+            assert!(vol.device().reads - before <= 4300);
+        });
+    }
+}
+
+#[test]
+fn the_room_is_counted_in_steps() {
+    for kind in [FsKind::Fat32, FsKind::ExFat] {
+        let mut disk = hand_fs::host::blank(kind, 8, 1 << 27);
+        if kind == FsKind::Fat32 {
+            // The free clusters are not known.
+            let mut s = disk.sector(1);
+            s[488..496].fill(0xFF);
+            disk.set_sector(1, &s);
+        }
+        let mut slots = vec![CacheSlot::EMPTY; 16];
+        let mut vol = block_on(Volume::mount(disk, &mut slots, MountOptions::default())).unwrap();
+        let counted = block_on(async {
+            let b = [0; 4096];
+            let all = u64::from(vol.cluster_count()) * 4096;
+            let free = async |vol: &mut Volume<'_, SparseDisk>, change: bool| {
+                let mut n = 0;
+                loop {
+                    let before = vol.device().reads;
+                    let done = vol.free_bytes_step().await;
+                    assert!(vol.device().reads - before <= STEP.0);
+                    if let Ok(free) = done {
+                        return free;
+                    }
+                    assert_eq!(done, Err(Error::Again));
+                    n += 1;
+                    // Somebody writes and removes meanwhile.
+                    if change && n % 50 == 0 {
+                        let name = format!("/{n}");
+                        let mut f = vol.open(&name, OpenMode::Create).await.unwrap();
+                        vol.write(&mut f, &b).await.unwrap();
+                        vol.close(f).await.unwrap();
+                        if n % 100 == 0 {
+                            vol.remove(&name).await.unwrap();
+                        }
+                    }
+                }
+            };
+            let counted = free(&mut vol, true).await;
+            let again = vol.free_bytes().await.unwrap();
+            assert_eq!(counted, again);
+            assert!(counted < all && all - counted < 20 << 20);
+            counted
+        });
+        // Counted whole on the same card.
+        let (mut disk, done) = block_on(vol.unmount());
+        done.unwrap();
+        if kind == FsKind::Fat32 {
+            let mut s = disk.sector(1);
+            s[488..496].fill(0xFF);
+            disk.set_sector(1, &s);
+        }
+        let mut slots = vec![CacheSlot::EMPTY; 16];
+        let mut vol = block_on(Volume::mount(disk, &mut slots, MountOptions::default())).unwrap();
+        block_on(async {
+            assert_eq!(vol.free_bytes().await.unwrap(), counted);
         });
     }
 }

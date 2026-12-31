@@ -19,6 +19,8 @@ pub(crate) struct Place {
     pub run: u32,
     /// The cluster at the last power of two on the way, 0 if not known. Who comes there again goes in a circle.
     pub seen: u32,
+    /// Sectors of the table that were read on the way here, as far as it was gone in one go.
+    pub loads: u32,
 }
 
 /// Links that somebody who goes back a little has to go again at most.
@@ -27,9 +29,17 @@ const BACK: u32 = 256;
 const LOAD: u32 = 128;
 /// A way that cost so much is worth remembering.
 const DEAR: u32 = 8 * LOAD;
+/// What a step may cost: some 30 to 50 ms, for a card gives a sector in 0.6 ms.
+pub(crate) const STRETCH: u32 = 60 * LOAD;
+/// What the way to a place in a folder may cost: 2.5 s. The largest folder of a FAT card on the smallest clusters needs
+/// less, however scattered it is.
+pub(crate) const FAR: u32 = 4200 * LOAD;
+/// A way with more sectors of the table than this is given up as damaged. 4 GB in one piece on the smallest clusters
+/// take half of it; a file can be made in which each link is in another sector than the last.
+const HOPELESS: u32 = 1 << 17;
 
 impl Place {
-    pub const NONE: Place = Place { first: 0, idx: 0, cluster: 0, run: 0, seen: 0 };
+    pub const NONE: Place = Place { first: 0, idx: 0, cluster: 0, run: 0, seen: 0, loads: 0 };
 
     pub fn start(first: u32) -> Place {
         Place { first, cluster: first, ..Place::NONE }
@@ -52,18 +62,33 @@ impl Place {
 
 impl<D: BlockDevice> Volume<'_, D> {
     /// Goes along the chain up to its link `to`, which is not before `p`. False if the chain ends before that.
+    /// [`Error::Again`] once it cost more than `most`; `p` is as far as it came then, and after an error of the card.
     /// `knows`: the chain is as it was since the last [`Volume::cut`], and is somebody's. Only then the places that the
     /// volume keeps are good for it, and it for them.
-    pub(crate) async fn follow(&mut self, p: &mut Place, to: u32, knows: bool) -> Result<bool, D::Error> {
+    pub(crate) async fn follow(&mut self, p: &mut Place, to: u32, knows: bool, most: u32) -> Result<bool, D::Error> {
         if knows && to > p.idx + 1 {
-            let known = self.marks.iter().filter(|m| m.first == p.first && m.idx > p.idx && m.idx <= to);
-            if let Some(m) = known.max_by_key(|m| m.idx) {
+            // Also one where `p` is already: it says what the way there has cost.
+            let known = self.marks.iter().enumerate();
+            let known = known.filter(|(_, m)| m.first == p.first && m.idx >= p.idx && m.idx <= to);
+            if let Some((i, m)) = known.max_by_key(|(_, m)| m.idx) {
                 *p = *m;
+                self.marks[..=i].rotate_right(1);
             }
         }
-        let (from, loads) = (p.idx, self.cache.reads);
+        let (from, before, reads) = (p.idx, p.loads, self.cache.reads);
         let mut near = None;
         while p.idx < to {
+            let loads = self.cache.reads.wrapping_sub(reads);
+            p.loads = before.saturating_add(loads);
+            if p.loads > HOPELESS {
+                return Err(Error::Corrupt);
+            }
+            if loads.saturating_mul(LOAD).saturating_add(p.idx - from) > most {
+                if knows {
+                    self.remember(from, *p);
+                }
+                return Err(Error::Again);
+            }
             let next = match self.fat_get(p.cluster).await {
                 Ok(Link::Next(n)) => n,
                 Ok(Link::End) => return Ok(false),
@@ -83,7 +108,7 @@ impl<D: BlockDevice> Volume<'_, D> {
                 near = Some(*p);
             }
         }
-        let cost = self.cache.reads.wrapping_sub(loads).saturating_mul(LOAD).saturating_add(to - from);
+        let cost = self.cache.reads.wrapping_sub(reads).saturating_mul(LOAD).saturating_add(to - from);
         if let Some(near) = near.filter(|_| knows && cost >= DEAR) {
             self.remember(from, near);
         }
@@ -105,6 +130,7 @@ impl<D: BlockDevice> Volume<'_, D> {
     /// anything there: a place that was kept for the one must not be taken for one of the other.
     pub(crate) fn cut(&mut self) {
         self.marks = [Place::NONE; 4];
+        self.endless = None;
         self.cuts = self.cuts.saturating_add(1);
     }
 

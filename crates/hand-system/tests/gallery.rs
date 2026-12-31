@@ -50,7 +50,7 @@ fn a_picture_that_is_given_up_can_be_made_again() {
     g.look_for_pictures();
     let (mut slots, mut next) = (vec![Slot::NEW; SLOTS], NextList::new());
     next.set_slots(&mut slots);
-    for _ in 0..50 {
+    for _ in 0..200 {
         block_on(g.step(&mut card, &mut next));
     }
     assert_eq!((g.pictures(), g.picture_shown(0)), (1, None));

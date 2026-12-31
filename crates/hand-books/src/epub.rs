@@ -501,6 +501,17 @@ impl Epub {
         self.st = St::Find { look, pos: pos + n as u32 };
     }
 
+    /// Where the next step reads the book, if it does: so whoever has the file can go there first.
+    pub fn next_read(&self) -> Option<u32> {
+        match self.st {
+            St::End { at } => Some(at),
+            St::Find { pos, .. } => Some(pos),
+            St::Local { .. } => Some(self.ent.local),
+            St::Data { .. } if self.buf_at == self.buf_n && self.left > 0 => Some(self.next),
+            _ => None,
+        }
+    }
+
     /// The entry is not in the archive.
     fn missing(&mut self, look: Look) {
         match look {

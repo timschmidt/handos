@@ -296,11 +296,17 @@ impl<'m> Folder<'m> {
             return if self.proof.step(card).await { Work::Changed } else { Work::More };
         } else if self.want_space.take() {
             let all = u64::from(card.cluster_count()) * u64::from(card.cluster_size()) / 1000;
-            card.free_bytes().await.map(|free| {
-                let kb = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
-                let now = Some(Space { free: kb(free / 1000), all: kb(all) });
-                core::mem::replace(&mut self.space, now) != now
-            })
+            match card.free_bytes_step().await {
+                Err(Error::Again) => {
+                    self.want_space.set(true);
+                    Ok(false)
+                }
+                free => free.map(|free| {
+                    let kb = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
+                    let now = Some(Space { free: kb(free / 1000), all: kb(all) });
+                    core::mem::replace(&mut self.space, now) != now
+                }),
+            }
         } else {
             return Work::Idle;
         };
@@ -477,9 +483,14 @@ impl<'m> Folder<'m> {
         let Some(r) = &mut self.reading else { return Ok(false) };
         let mut end = false;
         for _ in 0..AT_ONCE {
-            if !card.read_dir(&mut r.at, &mut self.entry).await? {
-                end = true;
-                break;
+            match card.read_dir_step(&mut r.at, &mut self.entry).await {
+                Err(Error::Again) => break,
+                Ok(true) => {}
+                Ok(false) => {
+                    end = true;
+                    break;
+                }
+                Err(e) => return Err(e),
             }
             let e = &self.entry;
             if e.name().starts_with('.') || e.attributes() & HIDDEN != 0 {

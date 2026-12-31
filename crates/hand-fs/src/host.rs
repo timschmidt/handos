@@ -46,6 +46,45 @@ pub fn block_on<F: core::future::Future>(f: F) -> F::Output {
     }
 }
 
+/// Makes the calls that work in steps ([`crate::Volume::reach`] and those beside it) say [`crate::Error::Again`]
+/// where there was no need. With `HANDOS_FS_AGAIN` in the environment all tests of whoever uses a volume run like that
+/// and must come to the same results: a number for so many calls after each mount, or `random` for every other one.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Again {
+    Left(u32),
+    Random(u32),
+}
+
+impl Again {
+    pub(crate) fn from_env() -> Again {
+        static CHOICE: std::sync::LazyLock<Again> = std::sync::LazyLock::new(|| {
+            let v = std::env::var("HANDOS_FS_AGAIN").unwrap_or_default();
+            if v == "random" { Again::Random(1) } else { Again::Left(v.parse().unwrap_or(0)) }
+        });
+        *CHOICE
+    }
+
+    pub(crate) fn next(&mut self) -> bool {
+        match self {
+            Again::Left(0) => false,
+            Again::Left(n) => {
+                *n -= 1;
+                true
+            }
+            Again::Random(x) => {
+                *x = x.wrapping_mul(0x9E37_79B1).wrapping_add(0x7F4A_7C15);
+                *x >> 31 == 0
+            }
+        }
+    }
+}
+
+/// For tests that count steps: whether some of them do nothing, because `HANDOS_FS_AGAIN` is set.
+#[must_use]
+pub fn plays_again() -> bool {
+    !matches!(Again::from_env(), Again::Left(0))
+}
+
 /// An in-memory image.
 #[derive(Clone)]
 pub struct RamDisk {

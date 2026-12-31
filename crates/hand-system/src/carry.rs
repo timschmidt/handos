@@ -514,8 +514,11 @@ impl Carrier {
             self.stage = Stage::Finish;
             return Ok(());
         };
-        if card.read_dir(way, e).await? {
-            return self.enter(card, e).await;
+        match card.read_dir_step(way, e).await {
+            Err(Error::Again) => return Ok(()),
+            Ok(true) => return self.enter(card, e).await,
+            Ok(false) => {}
+            Err(e) => return Err(e),
         }
         self.depth -= 1;
         self.leave();
@@ -528,7 +531,10 @@ impl Carrier {
             return Ok(());
         };
         if self.filled == 0 {
-            self.filled = card.read_exact_or_eof(from, &mut self.buf).await?;
+            self.filled = match card.read_step(from, &mut self.buf).await {
+                Err(Error::Again) => return Ok(()),
+                n => n?,
+            };
             if self.filled == 0 {
                 if from.position() < from.size() {
                     return Err(Error::Corrupt);
