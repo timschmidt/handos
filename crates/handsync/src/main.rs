@@ -8,6 +8,7 @@ use handsync::put;
 use handsync::state::{Backup, Pairing};
 use handsync::sync::{Options, Place, Report, sync};
 use handsync::trouble::Trouble;
+use handsync::work::Tell;
 use lexopt::prelude::*;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -160,8 +161,28 @@ fn connect(name: &str) -> Result<Port, Trouble> {
         name => name.to_owned(),
     };
     let name = &*found;
-    let waiting = || eprintln!("Look at the device: it may be asking you something.");
+    let waiting = || {
+        // Perhaps in the middle of a line that changes.
+        let clear = if is_seen() { CLEAR } else { "" };
+        eprintln!("{clear}Look at the device: it may be asking you something.");
+    };
     Port::open(name, waiting).map_err(|e| Trouble::File(name.into(), e.to_string()))
+}
+
+/// Back to the beginning of a line that changes, and it is empty.
+const CLEAR: &str = "\r\x1b[K";
+
+fn is_seen() -> bool {
+    std::io::stderr().is_terminal()
+}
+
+/// One line that changes, for work that can take long.
+fn tell() -> Option<Tell> {
+    is_seen().then_some(|what, done, all| match (what, all) {
+        ("", _) => eprint!("{CLEAR}"),
+        (what, 0) => eprint!("{CLEAR}{what}: {done}"),
+        (what, all) => eprint!("{CLEAR}{what}: {done} of {all}"),
+    })
 }
 
 /// Returns whether all is done.
@@ -197,7 +218,7 @@ fn run(args: &Args) -> Result<bool, Trouble> {
         return Ok(true);
     }
     if let ["export", from, to] = words[..] {
-        let n = backup::export(&open_backup(&place, from)?, Path::new(to))?;
+        let n = backup::export(&open_backup(&place, from)?, Path::new(to), tell())?;
         println!("{n} entries written.");
         return Ok(true);
     }
@@ -217,7 +238,7 @@ fn run(args: &Args) -> Result<bool, Trouble> {
     };
     let files = match &words[..] {
         ["put"] => return Err(other("Say which files: handsync put FILE...")),
-        ["put", files @ ..] => Some(put::read(&files.iter().map(Path::new).collect::<Vec<_>>())?),
+        ["put", files @ ..] => Some(read_files(files)?),
         _ => None,
     };
     let backup = match words[..] {
@@ -229,7 +250,8 @@ fn run(args: &Args) -> Result<bool, Trouble> {
     let none = || other("No device yet. Open Settings, Computers, Pair on it, and run: handsync pair FOLDER");
     let paired = Pairing::load(&place.pairing_file())?.ok_or_else(none)?;
     place.folder = paired.folder.clone().into();
-    let port = connect(args.port.as_ref().unwrap_or(&paired.port))?;
+    let names = files.as_ref().map(put::Ready::count).or(wanted.as_ref().map(Vec::len)).unwrap_or(0);
+    let port = connect(args.port.as_ref().unwrap_or(&paired.port))?.for_names(names);
     let me = New { computer: paired.computer, name: Name::new(&paired.name), replica: paired.replica };
     let mut memory = Box::new(Memory::NEW);
     let secret = random::<RANDOM>()?;
@@ -240,7 +262,7 @@ fn run(args: &Args) -> Result<bool, Trouble> {
             let device = Files::open(port, &paired.key, &me, &secret, &mut memory).await?;
             put::put(device, &files, &folder, args.replace, |n, d, a, e| say_file(n, d, a, e, "on the card")).await
         });
-        return Ok(sent.map_err(too_old)? == files.len());
+        return Ok(sent.map_err(too_old)? == files.count());
     }
     if let Some(wanted) = wanted {
         let came = block_on(async {
@@ -249,7 +271,7 @@ fn run(args: &Args) -> Result<bool, Trouble> {
                 show_list(&get::list(device, words.get(1).unwrap_or(&"/")).await?);
                 return Ok(0);
             }
-            get::get(device, &wanted, args.replace, |n, d, a, e| say_file(n, d, a, e, "copied")).await
+            get::get(device, &wanted, args.replace, |n, d, a, e| say_file(n, d, a, e, "copied"), tell()).await
         });
         return Ok(came.map_err(too_old)? == wanted.len());
     }
@@ -273,11 +295,12 @@ fn run(args: &Args) -> Result<bool, Trouble> {
         }
         return Ok(sure);
     }
+    let options = Options { dry: args.dry, delete: args.delete, tell: tell() };
     let report = block_on(async {
         let (device, started) = Client::open(port, &paired.key, &me, backup.is_some(), &secret, &mut memory).await?;
         match &backup {
-            Some(b) => backup::restore(device, started, &place, b, args.dry, now()).await,
-            None => sync(device, started, &place, Options { dry: args.dry, delete: args.delete }, now()).await,
+            Some(b) => backup::restore(device, started, &place, b, options, now()).await,
+            None => sync(device, started, &place, options, now()).await,
         }
     })?;
     show(&report, args.dry);
@@ -291,6 +314,19 @@ fn too_old(e: Trouble) -> Trouble {
         }
         e => e,
     }
+}
+
+fn read_files(files: &[&str]) -> Result<put::Ready, Trouble> {
+    let shows = is_seen();
+    let ready = put::read(&files.iter().map(Path::new).collect::<Vec<_>>(), |name, done, all| {
+        if shows {
+            eprint!("{CLEAR}Reading {name}: {} of {}", size(done), size(all));
+        }
+    });
+    if shows {
+        eprint!("{CLEAR}");
+    }
+    ready
 }
 
 fn show_list(all: &[get::Row]) {
@@ -313,13 +349,13 @@ fn size(bytes: u64) -> String {
 
 /// How far a file is, or what has become of it.
 fn say_file(name: &str, done: u64, all: u64, end: Option<Result<(), Reason>>, there: &str) {
-    let shows = std::io::stderr().is_terminal();
+    let shows = is_seen();
     match end {
-        None if shows => eprint!("\r{name}: {} of {}   ", size(done), size(all)),
+        None if shows => eprint!("{CLEAR}{name}: {} of {}", size(done), size(all)),
         None => {}
         Some(end) => {
             if shows {
-                eprint!("\r\x1b[K");
+                eprint!("{CLEAR}");
             }
             match end {
                 Ok(()) => println!("{name}: {} {there}", size(all)),

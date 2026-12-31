@@ -6,6 +6,8 @@ use crate::disk;
 use crate::doc::{Doc, Form, property};
 use crate::state::Key;
 use crate::trouble::Trouble;
+use crate::work::Work;
+use embedded_io_async as io;
 use hand_pim::record::{Event, Kind};
 use hand_pim::sync::Digest;
 use hand_pim::zone::ZoneRule;
@@ -78,7 +80,7 @@ pub fn form(file: &str) -> Option<Form> {
 }
 
 impl Files {
-    pub fn read(root: &Path) -> Result<Self, Trouble> {
+    pub async fn read<S: io::Read + io::Write>(root: &Path, work: &mut Work<'_, '_, S>) -> Result<Self, Trouble> {
         let mut f = Files::default();
         let list = |dir: &Path| -> Result<Vec<(String, std::fs::DirEntry)>, Trouble> {
             let mut all = Vec::new();
@@ -102,6 +104,7 @@ impl Files {
             let doc = if raw.trim_ascii().is_empty() { Ok(Doc::new(form)) } else { Doc::read(form, &raw) };
             f.docs.insert(name.clone(), doc.map_err(|d| Trouble::File(e.path().display().to_string(), d.to_string()))?);
             f.raw.insert(name, raw);
+            work.step().await;
         }
         let mut dirs = vec![NOTES.to_owned()];
         while let Some(dir) = dirs.pop() {
@@ -118,6 +121,7 @@ impl Files {
                     && let Some(raw) = read(&e.path())?
                 {
                     f.raw.insert(path, raw);
+                    work.step().await;
                 }
             }
         }

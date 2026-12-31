@@ -1,12 +1,16 @@
 //! Backups: made before each sync that changes something, put back on demand.
 
 use crate::convert::{Converter, Rec};
-use crate::disk;
+use crate::disk::{self, Folders};
 use crate::folder::Files;
 use crate::plan::{Line, What, sorted};
 use crate::state::{Backup, State};
-use crate::sync::{Place, Report, count_one, files_of, forget_private, private_backups, room, room_for_old, send};
+use crate::sync::{
+    BACKUP, Options, Place, READING, Report, count_one, files_of, forget_private, private_backups, room, room_for_old,
+    send,
+};
 use crate::trouble::Trouble;
+use crate::work::{Tell, Work};
 use crate::world::World;
 use embedded_io_async::{Read, Write};
 use hand_pim::store::{FIRST_ID, LAST_IN_RANGE, is_category};
@@ -18,6 +22,8 @@ use std::path::{Path, PathBuf};
 pub const DEVICE: &str = "device.hsb";
 /// Lies in a backup whose copies of files have something private in them.
 const PRIVATE: &str = "private";
+/// And the copies.
+const FILES: &str = "files";
 const DAILY: usize = 7;
 const WEEKLY: usize = 4;
 
@@ -36,42 +42,95 @@ fn day(name: &str) -> Option<i32> {
 }
 
 /// Copies of the folder's files and of the device's records. `private` says
-/// that there is something private in the files.
-pub fn make(
+/// that there is something private in the files. The last backup will do if it
+/// is the same: then a sync broke off after it, and the next one gets further.
+pub async fn make<S: Read + Write>(
     place: &Place,
     w: &World,
     here: ZoneRule,
     files: &Files,
     private: bool,
     now: u64,
+    work: &mut Work<'_, '_, S>,
 ) -> Result<PathBuf, Trouble> {
     let all = place.backups();
+    let records: Vec<&Rec> = w.records.values().collect();
+    let device = Backup::bytes(&here, w.left_out, records.into_iter());
+    let last = list(place).map_err(|e| Trouble::file(&all, &e))?.pop().map(|n| all.join(n));
+    if let Some(last) = last
+        && is_the_same(&last, &device, files, private, work).await.map_err(|e| Trouble::file(&last, &e))?
+    {
+        // The other sync may have come to its end before this.
+        disk::sync_dir(&all).map_err(|e| Trouble::file(&all, &e))?;
+        return Ok(last);
+    }
     // It has this name only when it is complete.
     let part = all.join(".part");
     let trouble = |e| Trouble::file(&part, &e);
     if part.exists() {
         std::fs::remove_dir_all(&part).map_err(trouble)?;
     }
+    let mut folders = Folders::default();
+    disk::make_dir_in(&part, &mut folders).map_err(trouble)?;
     for (file, raw) in &files.raw {
-        let path = part.join("files").join(file);
-        path.parent().map_or(Ok(()), disk::make_dir).map_err(trouble)?;
-        disk::replace(&path, raw, false).map_err(trouble)?;
+        let path = part.join(FILES).join(file);
+        path.parent().map_or(Ok(()), |dir| disk::make_dir_in(dir, &mut folders)).map_err(trouble)?;
+        disk::create_in(&path, raw, &mut folders).map_err(trouble)?;
+        work.step().await;
     }
-    disk::make_dir(&part).map_err(trouble)?;
     if private {
-        disk::replace(&part.join(PRIVATE), b"", false).map_err(trouble)?;
+        disk::create_in(&part.join(PRIVATE), b"", &mut folders).map_err(trouble)?;
     }
-    let records: Vec<&Rec> = w.records.values().collect();
-    Backup::save(&part.join(DEVICE), &here, w.left_out, records.into_iter())?;
+    disk::create_in(&part.join(DEVICE), &device, &mut folders).map_err(trouble)?;
+    // All of it is on the disk before it counts.
+    while let Some(done) = folders.flush_one() {
+        done.map_err(trouble)?;
+        work.step().await;
+    }
     let mut to = all.join(stamp(now));
     let mut n = 1;
     while to.exists() {
         n += 1;
         to = all.join(format!("{}-{n}", stamp(now)));
     }
-    std::fs::rename(&part, &to).map_err(trouble)?;
-    prune(&all).map_err(|e| Trouble::file(&all, &e))?;
+    disk::name_dir(&part, &to).map_err(trouble)?;
+    let old = list(place).map_err(|e| Trouble::file(&all, &e))?;
+    for n in unneeded(&old) {
+        std::fs::remove_dir_all(all.join(n)).map_err(|e| Trouble::file(&all, &e))?;
+        work.step().await;
+    }
     Ok(to)
+}
+
+/// Whether a backup holds just this.
+async fn is_the_same<S: Read + Write>(
+    backup: &Path,
+    device: &[u8],
+    files: &Files,
+    private: bool,
+    work: &mut Work<'_, '_, S>,
+) -> std::io::Result<bool> {
+    if backup.join(PRIVATE).exists() != private || disk::read(&backup.join(DEVICE))?.as_deref() != Some(device) {
+        return Ok(false);
+    }
+    let (root, mut left) = (backup.join(FILES), files.raw.len());
+    let mut dirs = vec![root.clone()];
+    while let Some(dir) = dirs.pop().filter(|d| d.exists()) {
+        for e in std::fs::read_dir(&dir)? {
+            let path = e?.path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            let ours = path.strip_prefix(&root).ok().and_then(Path::to_str).and_then(|n| files.raw.get(n));
+            if ours.is_none() || disk::read(&path)?.as_ref() != ours {
+                return Ok(false);
+            }
+            left -= 1;
+            work.step().await;
+        }
+    }
+    Ok(left == 0)
 }
 
 /// The names of all backups, oldest first.
@@ -142,25 +201,17 @@ fn unneeded(names: &[String]) -> Vec<&String> {
     names.iter().filter(|n| day(n) != Some(today) && !keep.contains(n)).collect()
 }
 
-fn prune(all: &Path) -> std::io::Result<()> {
-    let place = Place { folder: PathBuf::new(), state: all.parent().unwrap_or(all).to_owned() };
-    for n in unneeded(&list(&place)?) {
-        std::fs::remove_dir_all(all.join(n))?;
-    }
-    Ok(())
-}
-
 /// Put back what is missing on the device or different there. Deletes nothing.
 pub async fn restore<S: Read + Write>(
     mut device: Client<'_, S>,
     started: Started,
     place: &Place,
     backup: &Backup,
-    dry: bool,
+    options: Options,
     now: u64,
 ) -> Result<Report, Trouble> {
     let mut state = State::load(&place.state_file())?;
-    let w = World::load(&mut device, &state).await?;
+    let w = World::load(&mut device, &state, options.tell).await?;
     forget_private(&mut state, &w, started, place)?;
     let mut all: Vec<(&Rec, u32)> = Vec::new();
     let mut report = Report { left_out: w.left_out, ..Report::default() };
@@ -187,10 +238,14 @@ pub async fn restore<S: Read + Write>(
         }
     }
     all.sort_by_key(|(r, _)| (!is_category(r.id), r.id));
-    if !dry && !all.is_empty() {
-        let files = Files::read(&place.folder)?;
+    if !options.dry && !all.is_empty() {
+        let mut work = Work::new(&mut device, options.tell, READING, 0);
+        let files = Files::read(&place.folder, &mut work).await?;
+        drop(work);
         let private = files.scan(started.zone).found.iter().any(|f| f.read.private);
-        report.backup = Some(make(place, &w, started.zone, &files, private, now)?);
+        let mut work = Work::new(&mut device, options.tell, BACKUP, files.raw.len());
+        report.backup = Some(make(place, &w, started.zone, &files, private, now, &mut work).await?);
+        drop(work);
         let mut c = Changes::default();
         for (r, _) in &all {
             count_one(&mut c, r, &w);
@@ -201,7 +256,7 @@ pub async fn restore<S: Read + Write>(
         report.refused = (1..5).map(hand_pim::record::Kind).filter(|k| agreed & 1 << k.0 == 0).collect();
         all.retain(|(r, _)| agreed & 1 << r.class.kind.0 != 0);
         let mut held = Vec::new();
-        send(&mut device, &all, |r, change| {
+        send(&mut device, &all, options.tell, |r, change| {
             if change.is_none() {
                 let why = "not put back, because the device keeps something from this computer. Allow private entries \
                            there, and restore again";
@@ -212,18 +267,18 @@ pub async fn restore<S: Read + Write>(
         report.lines.extend(held);
     }
     report.lines = sorted(report.lines);
-    report.private_backups = private_backups(&state, started, place)?;
     _ = device.finish(0).await;
+    report.private_backups = private_backups(&state, started, place)?;
     Ok(report)
 }
 
 /// Write a backup as ordinary files into an empty folder.
-pub fn export(backup: &Backup, to: &Path) -> Result<usize, Trouble> {
+pub fn export(backup: &Backup, to: &Path, tell: Option<Tell>) -> Result<usize, Trouble> {
     disk::make_dir(to).map_err(|e| Trouble::file(to, &e))?;
     if std::fs::read_dir(to).map_err(|e| Trouble::file(to, &e))?.next().is_some() {
         return Err(Trouble::File(to.display().to_string(), "is not empty".into()));
     }
     let mut w = World { records: backup.records.iter().map(|r| (r.id, r.clone())).collect(), ..World::default() };
     w.link();
-    files_of(&w, Converter::new(backup.here), to)
+    files_of(&w, Converter::new(backup.here), to, tell)
 }

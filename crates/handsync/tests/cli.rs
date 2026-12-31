@@ -47,6 +47,8 @@ impl embedded_io_async::Write for Net {
 fn handsync(state: &Path, args: &[&str], input: &str) -> (i32, String) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_handsync"));
     c.arg("--state").arg(state).args(args);
+    // The test does not wait for the disk of this PC.
+    c.env("HANDSYNC_TEST_FLUSH_MS", "0");
     c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut c = c.spawn().unwrap();
     // It may end without reading.

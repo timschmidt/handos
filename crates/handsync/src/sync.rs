@@ -5,13 +5,15 @@
 
 use crate::backup;
 use crate::convert::{Converter, Rec, origin};
-use crate::disk;
+use crate::disk::{self, Folders};
 use crate::doc::{Doc, Form};
 use crate::folder::{Files, NOTES, Scan, form};
 use crate::plan::{Input, Line, Plan, Seen, Step, plan, sorted, version};
 use crate::state::{Based, Key, Next, State, Version};
 use crate::trouble::Trouble;
+use crate::work::{Progress, Tell, Work};
 use crate::world::World;
+use embassy_futures::block_on;
 use embedded_io_async::{Read, Write};
 use hand_pim::record::Kind;
 use hand_pim::store::{Room, is_category, room_for_copy};
@@ -47,7 +49,14 @@ pub struct Options {
     pub dry: bool,
     /// Many deletions are fine.
     pub delete: bool,
+    /// Shows a person how far it is.
+    pub tell: Option<Tell>,
 }
+
+pub(crate) const READING: &str = "Reading the folder";
+pub(crate) const BACKUP: &str = "Backup from before";
+const SENDING: &str = "Sending to the device";
+const WRITING: &str = "Writing into the folder";
 
 #[derive(Debug, Default)]
 pub struct Report {
@@ -71,9 +80,11 @@ pub struct Report {
 pub async fn send<S: Read + Write>(
     device: &mut Client<'_, S>,
     all: &[(&Rec, u32)],
+    tell: Option<Tell>,
     mut done: impl FnMut(&Rec, Option<u32>),
 ) -> Result<(), Trouble> {
     let mut waiting = 0;
+    let mut progress = Progress::new(tell.filter(|_| !all.is_empty()), SENDING, all.len());
     for (i, (r, over)) in all.iter().enumerate() {
         let r = Record { id: r.id, change: *over, modified: r.modified, class: r.class, content: &r.content };
         device.put(&r).await?;
@@ -81,6 +92,7 @@ pub async fn send<S: Read + Write>(
         if waiting == Client::<S>::AHEAD || i + 1 == all.len() {
             for (r, _) in &all[i + 1 - waiting..=i] {
                 done(r, device.stored(r.id).await?);
+                progress.step();
             }
             waiting = 0;
         }
@@ -144,9 +156,9 @@ pub async fn sync<S: Read + Write>(
 ) -> Result<Report, Trouble> {
     let here = started.zone;
     let mut state = State::load(&place.state_file())?;
-    let files = Files::read(&place.folder)?;
+    let files = Files::read(&place.folder, &mut Work::new(&mut device, options.tell, READING, 0)).await?;
     let scan = files.scan(here);
-    let mut w = World::load(&mut device, &state).await?;
+    let mut w = World::load(&mut device, &state, options.tell).await?;
     forget_private(&mut state, &w, started, place)?;
     let mut on_disk = state.clone();
     let input = Input {
@@ -162,14 +174,16 @@ pub async fn sync<S: Read + Write>(
     let mut p = plan(input, Converter::new(here))?;
     let mut report = Report { lines: sorted(std::mem::take(&mut p.lines)), left_out: w.left_out, ..Report::default() };
     if options.dry {
-        report.private_backups = private_backups(&state, started, place)?;
         _ = device.finish(0).await;
+        report.private_backups = private_backups(&state, started, place)?;
         return Ok(report);
     }
     let mut failed: HashSet<u32> = HashSet::new();
     if !p.steps.is_empty() {
         let private = p.private.contains(&true);
-        report.backup = Some(backup::make(place, &w, here, &files, private, now)?);
+        let mut work = Work::new(&mut device, options.tell, BACKUP, files.raw.len());
+        report.backup = Some(backup::make(place, &w, here, &files, private, now, &mut work).await?);
+        drop(work);
         let agreed = ask(&mut device, &p, &w).await?;
         for kind in [Kind::EVENT, Kind::CONTACT, Kind::TASK, Kind::NOTE] {
             if agreed & 1 << kind.0 == 0 {
@@ -197,7 +211,7 @@ pub async fn sync<S: Read + Write>(
         }
         state.save(&place.state_file())?;
         on_disk = state.clone();
-        change_device(&mut device, &p, &mut w, &mut failed, &mut report).await?;
+        change_device(&mut device, &p, &mut w, &mut failed, &mut report, options.tell).await?;
         for id in p.again.iter().filter(|id| failed.contains(id) && p.steps.contains_key(id)) {
             let Some(b) = state.records.get_mut(id) else { continue };
             // The number is ours, and still not free: so the last sync has got
@@ -219,7 +233,10 @@ pub async fn sync<S: Read + Write>(
         half.save(&place.state_file())?;
     }
     drop(on_disk);
-    let mut moved = write(&place.folder, &files, &new, &private, &mut report.closed)?;
+    let all = changed(&files, &new);
+    let mut work = Work::new(&mut device, options.tell.filter(|_| !all.is_empty()), WRITING, all.len());
+    let mut moved = write(&place.folder, all, &files, &private, &mut report.closed, &mut work).await?;
+    drop(work);
     let mut last = after;
     if !moved.is_empty() {
         report.again = true;
@@ -236,11 +253,12 @@ pub async fn sync<S: Read + Write>(
     if last != half {
         last.save(&place.state_file())?;
     }
-    report.private_backups = private_backups(&last, started, place)?;
     // Only now may the device forget what was deleted.
     let all = failed.is_empty() && !report.again;
     // All is done; if this gets lost, the next sync says it.
     _ = device.finish(if all { w.change } else { 0 }).await;
+    // This can take long, and the device has nothing to do with it.
+    report.private_backups = private_backups(&last, started, place)?;
     Ok(report)
 }
 
@@ -341,10 +359,11 @@ async fn change_device<S: Read + Write>(
     w: &mut World,
     failed: &mut HashSet<u32>,
     report: &mut Report,
+    tell: Option<Tell>,
 ) -> Result<(), Trouble> {
     let mut new = Vec::new();
     let all = order(p);
-    send(device, &all, |r, change| match change {
+    send(device, &all, tell, |r, change| match change {
         Some(change) => new.push(Rec { change, ..r.clone() }),
         None => {
             failed.insert(r.id);
@@ -473,13 +492,15 @@ fn note_path(r: &Rec, taken: &mut HashSet<String>) -> String {
 }
 
 /// Write all records into an empty folder. Returns how many there are.
-pub fn files_of(w: &World, convert: Converter, to: &Path) -> Result<usize, Trouble> {
+pub fn files_of(w: &World, convert: Converter, to: &Path, tell: Option<Tell>) -> Result<usize, Trouble> {
     let mut p = Plan::empty(convert);
     p.steps = w.entries().map(|r| (r.id, Step { down: true, ..Step::default() })).collect();
     let old = Files::default();
     let mut failed = HashSet::new();
     let (new, private) = files_after(&old, &Scan::default(), &mut p, w, &mut failed);
-    write(to, &old, &new, &private, &mut Vec::new())?;
+    let all = changed(&old, &new);
+    let mut work = Work::alone(tell, WRITING, all.len());
+    block_on(write(to, all, &old, &private, &mut Vec::new(), &mut work))?;
     Ok(p.steps.len() - failed.len())
 }
 
@@ -564,16 +585,8 @@ fn between(state: &State, after: &State, p: &Plan, failed: &HashSet<u32>) -> Sta
     s
 }
 
-/// Returns the files that somebody else has changed since they were read, and
-/// that were therefore left alone.
-fn write(
-    root: &Path,
-    old: &Files,
-    new: &Files,
-    private: &HashSet<String>,
-    closed: &mut Vec<PathBuf>,
-) -> Result<HashSet<String>, Trouble> {
-    let mut moved = HashSet::new();
+/// The files that are to become other ones; `None`: that go.
+fn changed<'a>(old: &'a Files, new: &'a Files) -> BTreeMap<&'a String, Option<Vec<u8>>> {
     let mut all: BTreeMap<&String, Option<Vec<u8>>> = BTreeMap::new();
     for file in new.docs.keys() {
         // Only those with changes were touched.
@@ -591,6 +604,21 @@ fn write(
     for file in old.raw.keys().filter(|f| !new.raw.contains_key(*f)) {
         all.insert(file, None);
     }
+    all
+}
+
+/// Returns the files that somebody else has changed since they were read, and
+/// that were therefore left alone. When it returns, all of it is on the disk.
+async fn write<S: Read + Write>(
+    root: &Path,
+    all: BTreeMap<&String, Option<Vec<u8>>>,
+    old: &Files,
+    private: &HashSet<String>,
+    closed: &mut Vec<PathBuf>,
+    work: &mut Work<'_, '_, S>,
+) -> Result<HashSet<String>, Trouble> {
+    let mut moved = HashSet::new();
+    let mut folders = Folders::default();
     for (file, text) in all {
         let path = root.join(file);
         let trouble = |e| Trouble::file(&path, &e);
@@ -602,14 +630,19 @@ fn write(
         match text {
             Some(text) => {
                 if let Some(dir) = path.parent() {
-                    disk::make_dir(dir).map_err(trouble)?;
+                    disk::make_dir_in(dir, &mut folders).map_err(trouble)?;
                 }
-                if disk::replace(&path, &text, private.contains(file)).map_err(trouble)? {
+                if disk::replace_in(&path, &text, private.contains(file), &mut folders).map_err(trouble)? {
                     closed.push(path.clone());
                 }
             }
-            None => disk::remove(&path).map_err(trouble)?,
+            None => disk::remove_in(&path, &mut folders).map_err(trouble)?,
         }
+        work.step().await;
+    }
+    while let Some(done) = folders.flush_one() {
+        done.map_err(|e| Trouble::file(root, &e))?;
+        work.step().await;
     }
     Ok(moved)
 }

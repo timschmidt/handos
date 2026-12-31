@@ -5,6 +5,7 @@ use crate::doc::{Doc, Form};
 use crate::folder::{Found, with_days};
 use crate::state::State;
 use crate::trouble::Trouble;
+use crate::work::{Progress, Tell};
 use embedded_io_async::{Read, Write};
 use hand_pim::record::{Contact, Event, Kind, Note, Origin, Task};
 use hand_pim::store::{Class, category_id, is_category};
@@ -51,7 +52,11 @@ fn readable(kind: Kind, content: &[u8]) -> bool {
 
 impl World {
     /// Fetch what is not known from the last time.
-    pub async fn load<S: Read + Write>(device: &mut Client<'_, S>, known: &State) -> Result<Self, Trouble> {
+    pub async fn load<S: Read + Write>(
+        device: &mut Client<'_, S>,
+        known: &State,
+        tell: Option<Tell>,
+    ) -> Result<Self, Trouble> {
         let mut w = World::default();
         let mut list = BTreeMap::new();
         let end = device
@@ -78,8 +83,10 @@ impl World {
             }
         }
         let mut bytes = 0;
+        let mut progress = Progress::new(tell.filter(|_| !ask.is_empty()), "Reading the device", ask.len());
         for ask in ask.chunks(AT_ONCE) {
             let one = |id, r: Option<Record>| {
+                progress.step();
                 bytes += r.map_or(0, |r| r.content.len());
                 let fine = r.filter(|r| r.class.kind == list[&id].kind && readable(r.class.kind, r.content));
                 let Some(r) = fine else {

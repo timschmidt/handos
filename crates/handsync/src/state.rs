@@ -236,15 +236,20 @@ impl<'a> Get<'a> {
     }
 }
 
-fn save(path: &Path, head: &str, body: Put) -> Result<(), Trouble> {
+fn whole(head: &str, body: Put) -> Zeroizing<Vec<u8>> {
     let mut all = Zeroizing::new(head.as_bytes().to_vec());
     all.extend(&*Zeroizing::new(body.0));
     let sum = Sha256::digest(&all[..]);
     all.extend(&sum[..]);
+    all
+}
+
+fn save(path: &Path, head: &str, body: Put) -> Result<(), Trouble> {
+    let all = whole(head, body);
     disk::replace(path, &all, false).map(|_| ()).map_err(|e| Trouble::file(path, &e))
 }
 
-/// Give `read` what [`save`] has written. `None` if there is no such file.
+/// Give `read` what [`whole`] has put together. `None` if there is no such file.
 /// `help`: what to do if it cannot be read.
 fn load<T>(
     path: &Path,
@@ -422,17 +427,17 @@ impl Backup {
         })
     }
 
-    pub fn save<'a>(
-        path: &Path,
+    /// What its file is to hold.
+    pub fn bytes<'a>(
         here: &ZoneRule,
         left_out: bool,
         records: impl ExactSizeIterator<Item = &'a Rec>,
-    ) -> Result<(), Trouble> {
+    ) -> Zeroizing<Vec<u8>> {
         let mut p = Put::default();
         p.0.push(left_out.into());
         p.zone(here);
         p.number(records.len() as u32);
         records.for_each(|r| p.rec(r));
-        save(path, BACKUP, p)
+        whole(BACKUP, p)
     }
 }

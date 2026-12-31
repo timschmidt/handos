@@ -19,6 +19,12 @@ const NO_ANSWER: &str = "No answer from the device yet. If a transfer broke off,
                          up to a minute. Else look whether it is switched on.";
 /// Later it may be waiting for its owner.
 const LATER: Duration = Duration::from_secs(180);
+/// And before it asks it may have to look for files on a slow card. So long for
+/// each, which is a guess.
+const NAME: Duration = Duration::from_secs(1);
+/// So long may the device take nothing of what is sent: it may be waiting for
+/// its card. It waits as long for us.
+const TAKES: Duration = Duration::from_secs(60);
 /// The device may be starting, or have missed it.
 const AGAIN: Duration = Duration::from_secs(1);
 const STEP: Duration = Duration::from_millis(200);
@@ -39,6 +45,8 @@ enum Way {
 pub struct Port {
     way: Way,
     heard: bool,
+    /// For an answer, once there was one.
+    longest: Duration,
     end: Instant,
     /// Called once when an answer takes long.
     waiting: Option<fn()>,
@@ -101,7 +109,7 @@ impl Port {
             let s = TcpStream::connect(name)?;
             s.set_nodelay(true)?;
             s.set_read_timeout(Some(STEP))?;
-            s.set_write_timeout(Some(FIRST))?;
+            s.set_write_timeout(Some(TAKES))?;
             return Ok(Port::with(Way::Net(s), Some(waiting)));
         }
         // The system can take for ever, for example if an earlier program has
@@ -127,7 +135,14 @@ impl Port {
     }
 
     fn with(way: Way, waiting: Option<fn()>) -> Self {
-        Port { way, heard: false, end: Instant::now() + LONGEST, waiting, number: None, over: false }
+        Port { way, heard: false, longest: LATER, end: Instant::now() + LONGEST, waiting, number: None, over: false }
+    }
+
+    /// The device has to look for so many files before it can answer.
+    #[must_use]
+    pub fn for_names(mut self, names: usize) -> Self {
+        self.longest = LATER + NAME * u32::try_from(names).unwrap_or(u32::MAX).min(LONGEST.as_secs() as u32);
+        self
     }
 
     /// Has the console hand over the port: `hand_sync::port`.
@@ -172,7 +187,7 @@ impl Port {
             match b[..n].iter().filter_map(|b| ear.hear(*b)).find(|h| h.1 == ours) {
                 Some((Word::Ready, _)) => {
                     if let Way::Serial(s) = &mut p.way {
-                        s.set_write_timeout(FIRST)?;
+                        s.set_write_timeout(TAKES)?;
                     }
                     p.number = Some((ours, Ear::default()));
                     return Ok(p);
@@ -279,7 +294,9 @@ impl Read for Port {
                     }
                 }
                 Err(e) if !is_slow(&e) => return Err(ErrorKind::Other),
-                Err(_) if begun.elapsed() > if self.heard { LATER } else { FIRST } => return Err(ErrorKind::TimedOut),
+                Err(_) if begun.elapsed() > if self.heard { self.longest } else { FIRST } => {
+                    return Err(ErrorKind::TimedOut);
+                }
                 Err(_) if self.heard && begun.elapsed() > 5 * STEP => {
                     if let Some(tell) = self.waiting.take() {
                         tell();

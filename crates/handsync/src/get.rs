@@ -1,7 +1,13 @@
 //! Files from the card of the device, into a folder here.
+//!
+//! The device waits a minute for the next request, and ten seconds for somebody
+//! to take what it sends; and there is nothing else that it could hear from us.
+//! A large file can take longer to its disk. So a thread writes ([`Writer`])
+//! while the session goes on, and has the time that it needs after it.
 
 use crate::disk;
 use crate::trouble::Trouble;
+use crate::work::{Progress, Tell};
 use embedded_io_async::{Read, Write};
 use hand_sync::{Error, Fetch, Names, Next, Reason, is_hidden};
 use sha2::{Digest, Sha256};
@@ -9,11 +15,19 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::thread::JoinHandle;
 
 /// A file on its way; hidden, and gone when it did not come whole.
 const NEW: &str = ".handsync-get.tmp";
 /// The names of one question have to fit into one message.
 const MOST: usize = 32 * 1024;
+/// So many pieces wait for a slow disk: 64 MB, some minutes on the way. Then
+/// the device has to wait too.
+const WAITING: usize = 16 * 1024;
+/// Flushed after so many bytes: the end of a large file does not take all the
+/// time at once then, and a disk that is too slow slows down the line in time.
+const FLUSH: usize = 8 << 20;
 
 /// A file of the card.
 #[derive(Debug, PartialEq, Eq)]
@@ -107,65 +121,210 @@ impl New {
     }
 }
 
-/// Fetches them. `tell` is as for [`crate::put::put`]. Returns how many came.
+/// What the thread is to do.
+enum Order {
+    /// The file with this number begins. Another one that was not kept goes.
+    Begin(usize),
+    Piece(Vec<u8>),
+    /// All of it came.
+    Keep,
+}
+
+/// Ends when nobody gives orders any more, or after the first trouble.
+fn write(all: &[PathBuf], replace: bool, orders: &Receiver<Order>, said: &mpsc::Sender<Said>) {
+    let mut open: Option<(usize, New, File, usize)> = None;
+    let mut last = 0;
+    for order in orders {
+        let done = match (order, &mut open) {
+            (Order::Begin(i), _) => {
+                (open, last) = (None, i);
+                let dir = all[i].parent().unwrap_or(Path::new("."));
+                New::begin(dir).map(|(new, file)| open = Some((i, new, file, 0)))
+            }
+            (Order::Piece(b), Some((_, new, file, loose))) => {
+                *loose += b.len();
+                let written = file.write_all(&b);
+                if written.is_ok() && *loose >= FLUSH {
+                    *loose = 0;
+                    disk::flush(file, &new.0)
+                } else {
+                    written
+                }
+            }
+            (Order::Keep, _) => match open.take() {
+                Some((i, new, file, _)) => {
+                    let to = &all[i];
+                    let done = disk::flush(&file, &new.0)
+                        .and_then(|()| new.finish(to, replace))
+                        .and_then(|()| disk::sync_dir(to.parent().unwrap_or(Path::new("."))));
+                    if done.is_ok() {
+                        _ = said.send((i, Ok(())));
+                    }
+                    done
+                }
+                None => Ok(()),
+            },
+            (Order::Piece(_), None) => Ok(()),
+        };
+        if done.is_err() {
+            _ = said.send((last, done));
+            return;
+        }
+    }
+}
+
+/// What has become of the file with this number.
+type Said = (usize, io::Result<()>);
+
+/// Its orders are carried out by a thread, in time.
+struct Writer<'a, T> {
+    files: &'a [Wanted],
+    /// Of those that have come.
+    sizes: Vec<u64>,
+    /// It ends when this goes.
+    orders: Option<SyncSender<Order>>,
+    said: Receiver<Said>,
+    thread: JoinHandle<()>,
+    kept: usize,
+    wrong: Option<Trouble>,
+    tell: T,
+}
+
+impl<'a, T: FnMut(&str, u64, u64, Option<Result<(), Reason>>)> Writer<'a, T> {
+    fn start(files: &'a [Wanted], replace: bool, tell: T) -> Self {
+        let (orders, todo) = mpsc::sync_channel(WAITING);
+        let (say, said) = mpsc::channel();
+        let all: Vec<PathBuf> = files.iter().map(|w| w.to.clone()).collect();
+        #[cfg(test)]
+        let gate = disk::cut::gate();
+        let thread = std::thread::spawn(move || {
+            #[cfg(test)]
+            disk::cut::set_gate(gate);
+            write(&all, replace, &todo, &say);
+        });
+        Writer { files, sizes: vec![0; files.len()], orders: Some(orders), said, thread, kept: 0, wrong: None, tell }
+    }
+
+    fn hear(&mut self, (i, end): Said) {
+        let w = &self.files[i];
+        match end {
+            Ok(()) => {
+                self.kept += 1;
+                (self.tell)(&w.name, self.sizes[i], self.sizes[i], Some(Ok(())));
+            }
+            Err(e) => self.wrong = Some(Trouble::file(&w.to, &e)),
+        }
+    }
+
+    /// False if it has stopped.
+    fn give(&mut self, order: Order) -> bool {
+        let taken = self.orders.as_ref().is_some_and(|o| o.send(order).is_ok());
+        while let Ok(said) = self.said.try_recv() {
+            self.hear(said);
+        }
+        taken && self.wrong.is_none()
+    }
+
+    /// Waits until all is on the disk that came whole. Returns how many files
+    /// those are.
+    fn end(mut self, tell: Option<Tell>, whole: usize) -> Result<usize, Trouble> {
+        self.orders = None;
+        let left = whole.saturating_sub(self.kept);
+        let mut progress = Progress::new(tell.filter(|_| left > 0), "Waiting for the disk", left);
+        while let Ok(said) = self.said.recv() {
+            progress.step();
+            self.hear(said);
+        }
+        drop(progress);
+        if self.thread.join().is_err() {
+            return Err(Trouble::Other("The files could not be written.".into()));
+        }
+        self.wrong.map_or(Ok(self.kept), Err)
+    }
+}
+
+/// Fetches them. `tell` is as for [`crate::put::put`], and `waits` for the
+/// disk at the end. Returns how many came. Those that came whole stay, also
+/// if there is trouble with a later one.
 pub async fn get<S: Read + Write>(
-    mut device: Fetch<'_, S>,
+    device: Fetch<'_, S>,
     files: &[Wanted],
     replace: bool,
-    mut tell: impl FnMut(&str, u64, u64, Option<Result<(), Reason>>),
+    tell: impl FnMut(&str, u64, u64, Option<Result<(), Reason>>),
+    waits: Option<Tell>,
 ) -> Result<usize, Trouble> {
-    let mut came = 0;
+    let mut writer = Writer::start(files, replace, tell);
+    let mut whole = 0;
+    // The device is let go here, whatever has happened.
+    let end = fetch(device, files, &mut writer, &mut whole).await;
+    let kept = writer.end(waits, whole)?;
+    end.map(|()| kept)
+}
+
+/// Ends early without an error if the writer has stopped, which knows why.
+async fn fetch<S: Read + Write, T: FnMut(&str, u64, u64, Option<Result<(), Reason>>)>(
+    mut device: Fetch<'_, S>,
+    files: &[Wanted],
+    writer: &mut Writer<'_, T>,
+    whole: &mut usize,
+) -> Result<(), Trouble> {
+    let mut number = 0;
     for folder in files.chunk_by(|a, b| a.folder == b.folder) {
         let names: Vec<_> = folder.iter().map(|w| w.name.as_str()).collect();
         device.want(&Names { folder: &folder[0].folder, names: &names.join("\0") }).await?;
         for w in folder {
-            let mut size = 0;
-            let end = one(&mut device, w, replace, |done, all| {
-                size = all;
-                tell(&w.name, done, all, None);
-            })
-            .await?;
-            came += usize::from(end.is_ok());
-            tell(&w.name, size, size, Some(end));
+            match one(&mut device, w, number, writer).await? {
+                One::Whole => *whole += 1,
+                One::Left(why) => (writer.tell)(&w.name, 0, 0, Some(Err(why))),
+                One::Stopped => return Ok(()),
+            }
+            number += 1;
         }
     }
-    device.finish().await?;
-    Ok(came)
+    Ok(device.finish().await?)
 }
 
-async fn one<S: Read + Write>(
+enum One {
+    /// The writer will say when it is in its place.
+    Whole,
+    Left(Reason),
+    Stopped,
+}
+
+async fn one<S: Read + Write, T: FnMut(&str, u64, u64, Option<Result<(), Reason>>)>(
     device: &mut Fetch<'_, S>,
     w: &Wanted,
-    replace: bool,
-    mut tell: impl FnMut(u64, u64),
-) -> Result<Result<(), Reason>, Trouble> {
-    let wrong = |e| Trouble::file(&w.to, &e);
+    number: usize,
+    writer: &mut Writer<'_, T>,
+) -> Result<One, Trouble> {
     let size = match device.file(&w.name).await? {
         Ok(size) => size,
-        Err(why) => return Ok(Err(why)),
+        Err(why) => return Ok(One::Left(why)),
     };
-    let (new, mut file) = New::begin(w.to.parent().unwrap_or(Path::new("."))).map_err(wrong)?;
-    let (mut done, mut sum) = (0, Sha256::new());
-    tell(done, size);
-    loop {
-        match device.next().await? {
-            Next::Piece(b) => {
-                done += b.len() as u64;
-                if done > size {
-                    return Err(Error::Broken.into());
-                }
-                sum.update(b);
-                file.write_all(b).map_err(wrong)?;
-                tell(done, size);
-            }
-            Next::Left(why) => return Ok(Err(why)),
-            Next::End(s) if done != size || sum.finalize_reset()[..] != s => return Ok(Err(Reason::Damaged)),
-            Next::End(_) => break,
-        }
+    writer.sizes[number] = size;
+    if !writer.give(Order::Begin(number)) {
+        return Ok(One::Stopped);
     }
-    file.sync_all().map_err(wrong)?;
-    new.finish(&w.to, replace).map_err(wrong)?;
-    Ok(Ok(()))
+    let (mut done, mut sum) = (0, Sha256::new());
+    (writer.tell)(&w.name, done, size, None);
+    loop {
+        let piece = match device.next().await? {
+            Next::Piece(b) => b.to_vec(),
+            Next::Left(why) => return Ok(One::Left(why)),
+            Next::End(s) if done != size || sum.finalize_reset()[..] != s => return Ok(One::Left(Reason::Damaged)),
+            Next::End(_) => break,
+        };
+        done += piece.len() as u64;
+        if done > size {
+            return Err(Error::Broken.into());
+        }
+        sum.update(&piece);
+        if !writer.give(Order::Piece(piece)) {
+            return Ok(One::Stopped);
+        }
+        (writer.tell)(&w.name, done, size, None);
+    }
+    Ok(if writer.give(Order::Keep) { One::Whole } else { One::Stopped })
 }
 
 /// A line of the list: a folder or a file, its size, and its name.

@@ -4,6 +4,7 @@
 //! * [`port`]: the cable or the network. * [`doc`] and [`convert`]: files as
 //!   pieces, and entries as records. * [`folder`] and [`world`]: what there is
 //!   on both sides. * [`plan`]: what is to be done. * [`sync`]: doing it.
+//! * [`work`]: what the device and the person hear while it takes long.
 //! * [`backup`]: made first, put back on demand. * [`state`]: what is
 //!   remembered. * [`put`]: files for the card, which have nothing to do with
 //!   the rest.
@@ -21,6 +22,7 @@ pub mod put;
 pub mod state;
 pub mod sync;
 pub mod trouble;
+pub mod work;
 pub mod world;
 
 #[cfg(test)]

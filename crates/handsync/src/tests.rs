@@ -7,6 +7,7 @@ use crate::flash::{Random, TEARS, TestEnv};
 use crate::get;
 use crate::plan::What;
 use crate::port::Port;
+use crate::put;
 use crate::state::{Backup, State};
 use crate::sync::{Options, Place, Report, sync};
 use crate::testing::*;
@@ -19,8 +20,11 @@ use hand_pim::time::Local;
 use hand_pim::zone::Zone;
 use hand_sync::{Client, Done, Error, Fetch, Key, Memory, Name, New, pair, serve};
 use hand_testkit::Scratch;
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
+use std::rc::Rc;
+use std::time::Duration;
 
 const NOW: u64 = 1_798_100_000;
 
@@ -324,9 +328,21 @@ fn check_edited(b: &mut Bench, ids: &BTreeMap<&str, u32>) {
     assert_eq!((count("Tasks.ics", "BEGIN:VTODO"), count("Contacts.vcf", "BEGIN:VCARD")), (4, 3));
 }
 
+/// What is left on the disk after the program has ended there.
+#[derive(Clone, Copy, Debug)]
+enum Rest {
+    /// All that was written: it was killed.
+    All,
+    /// The power went, and nothing is there that was not flushed.
+    Flushed,
+    /// Or some of it, in no order.
+    Some(u64),
+}
+
 /// Cut the cable at every frame, the device's power at every step of its
-/// flash, and the computer's at every step of its disk. The next sync goes on
-/// from there, and the end is the same as without the cut.
+/// flash, and the computer's at every step of its disk; or end only the
+/// program there. The next sync goes on from there, and the end is the same as
+/// without the cut. No backup is ever half of one.
 #[test]
 fn cut_anywhere() {
     let (mut arena, dir) = (small(), Scratch::new("cut"));
@@ -340,7 +356,7 @@ fn cut_anywhere() {
     enum Cut {
         Cable(u32, Last),
         Flash(u64, crate::flash::Tear),
-        Disk(u32),
+        Disk(u32, Rest),
     }
     let mut cuts = Vec::new();
     let mut n = [0; 3];
@@ -361,16 +377,37 @@ fn cut_anywhere() {
                 d = Device { store, ..Device::start(formatted(8), Box::leak(small()).memory(), env.clone()) };
                 run(d.store.unlock(&RECORDS_KEY, &mut d.env)).unwrap();
             }
-            Some(Cut::Disk(at)) => disk::cut::after(Some(*at)),
+            Some(Cut::Disk(at, _)) => disk::cut::after(Some(*at)),
             None => disk::cut::after(Some(u32::MAX)),
         }
         let p = place(&dir);
+        // So slow that the device hears a word now and then.
+        disk::cut::takes(Duration::from_millis(600));
+        disk::cut::watch(true);
         let (r, _) = over(&cable, &mut d, &key, &p, Options::default(), 1);
         let whole = r.is_ok();
         if cut.is_none() {
             *n = [cable.frames().into(), d.store.flash().steps - first, disk::cut::used().into()];
         }
         disk::cut::after(None);
+        match cut {
+            Some(Cut::Disk(_, Rest::Some(seed))) => {
+                let mut x = Random(seed * 77 + 1);
+                disk::cut::power_cut(|| x.below(2) == 0);
+            }
+            Some(Cut::Disk(_, Rest::All)) => disk::cut::watch(false),
+            // Also at the end, or after the device has gone: then all is safe.
+            _ => disk::cut::power_cut(|| false),
+        }
+        // That of the last sync, and perhaps one of this.
+        let all = backup::list(&p).unwrap();
+        assert!((1..=2).contains(&all.len()), "{all:?}");
+        for name in &all {
+            assert!(Backup::load(&p.backups().join(name).join(backup::DEVICE)).unwrap().is_some());
+        }
+        if all.len() == 2 {
+            assert_eq!(tree(&p.backups().join(&all[1]).join("files")), tree(&before.join("folder")));
+        }
         let (flash, env) = (d.store.flash().clone(), d.env.clone());
         let mut arena = small();
         let mut b = Bench { d: Device::start(flash, arena.memory(), env), key: key.clone(), p };
@@ -389,10 +426,15 @@ fn cut_anywhere() {
     for s in 1..=steps {
         cuts.extend(TEARS.map(|t| Cut::Flash(s, t)));
     }
-    cuts.extend((0..writes as u32).map(Cut::Disk));
-    let broken = cuts.iter().filter(|c| !attempt(Some(c), &mut n)).count();
-    // Only the very end may go wrong without being noticed.
-    assert!(broken + 30 > cuts.len(), "{broken} of {}", cuts.len());
+    for w in 0..writes as u32 {
+        let some = [1, 2].map(|i| Rest::Some(u64::from(w) * 2 + i));
+        cuts.extend([Rest::All, Rest::Flushed, some[0], some[1]].map(|rest| Cut::Disk(w, rest)));
+    }
+    let fine: Vec<_> = cuts.iter().filter(|c| attempt(Some(c), &mut n)).collect();
+    // Only the very end may go wrong without being noticed, when the device is
+    // not needed any more; and never something here.
+    assert!(!fine.iter().any(|c| matches!(c, Cut::Disk(..))));
+    assert!(fine.len() < 50, "{} of {}", fine.len(), cuts.len());
 }
 
 /// Titles are words like `t17`, each used once, so that it is always clear
@@ -636,15 +678,21 @@ impl Game<'_> {
             cable = cable.cut_at(1 + self.x.below(60) as u32, last);
         } else {
             disk::cut::after(Some(self.x.below(120) as u32));
+            disk::cut::watch(true);
         }
-        let options = Options { delete: true, dry: false };
+        let options = Options { delete: true, ..Options::default() };
         let r = over(&cable, &mut self.b.d, &self.b.key, &self.b.p, options, self.x.next() >> 40).0;
         disk::cut::after(None);
+        // The program was killed, or the power went.
+        if self.x.below(2) == 0 {
+            disk::cut::power_cut(|| self.x.below(2) == 0);
+        }
+        disk::cut::watch(false);
         self.note(r.map(|r| r.lines).map_err(|e| e.to_string()));
     }
 
     fn whole(&mut self) -> Report {
-        let options = Options { delete: true, dry: false };
+        let options = Options { delete: true, ..Options::default() };
         let (r, done) = over(&Cable::new(1 << 16), &mut self.b.d, &self.b.key, &self.b.p, options, 5);
         done.unwrap();
         let r = r.unwrap_or_else(|e| panic!("{e}"));
@@ -808,7 +856,7 @@ fn a_dry_run_changes_nothing_and_a_refusal_neither() {
     let (mut arena, dir) = (small(), Scratch::new("dry"));
     let (mut b, _) = bench(&mut arena, &dir);
     let before = (tree(&dir), records(&mut b.d));
-    let dry = Options { dry: true, delete: false };
+    let dry = Options { dry: true, ..Options::default() };
     let (r, done) = over(&Cable::new(1 << 16), &mut b.d, &b.key, &b.p, dry, 1);
     assert_eq!((r.unwrap().lines.len(), done), (14, Ok(Done::Looked)));
     assert_eq!((tree(&dir), records(&mut b.d)), before);
@@ -1059,7 +1107,7 @@ fn a_backup_goes_onto_an_empty_device() {
         let ours = async {
             let mut m = Box::new(Memory::NEW);
             let (c, started) = Client::open(us, key, &me(), true, &[7; 32], &mut m).await?;
-            backup::restore(c, started, p, &kept, dry, NOW).await
+            backup::restore(c, started, p, &kept, Options { dry, ..Options::default() }, NOW).await
         };
         both(&cable, ours, serve(them, d, &mut Box::new(Memory::NEW))).0.unwrap_or_else(|e| panic!("{e}"))
     };
@@ -1089,9 +1137,9 @@ fn a_backup_goes_onto_an_empty_device() {
 
     // As ordinary files.
     let out = Scratch::new("export");
-    assert_eq!(backup::export(&kept, &out.join("x")).unwrap(), 14);
+    assert_eq!(backup::export(&kept, &out.join("x"), None).unwrap(), 14);
     assert_eq!(tree(&out.join("x"))["Calendar.ics"].matches("BEGIN:VEVENT").count(), 7);
-    assert!(backup::export(&kept, &out.join("x")).is_err(), "not into a folder with files");
+    assert!(backup::export(&kept, &out.join("x"), None).is_err(), "not into a folder with files");
     // Damaged anywhere, it is refused.
     let whole = std::fs::read(&file).unwrap();
     for i in (0..whole.len()).step_by(7) {
@@ -1519,7 +1567,7 @@ fn private_texts_do_not_stay_behind() {
     go(&mut d, &key, &p);
 
     d.consent = hand_sync::Consent::WithoutPrivate;
-    let dry = Options { dry: true, delete: false };
+    let dry = Options { dry: true, ..Options::default() };
     let r = over(&Cable::new(1 << 16), &mut d, &key, &p, dry, 1).0.unwrap_or_else(|e| panic!("{e}"));
     assert!(!told(&p).contains(&"state".to_owned()), "at once, whatever comes next");
     assert_eq!(r.private_backups, 2, "{:?}", tree(&p.state).keys());
@@ -1661,7 +1709,7 @@ fn a_backup_with_odd_numbers() {
     let ours = async {
         let mut m = Box::new(Memory::NEW);
         let (c, started) = Client::open(us, &key, &me(), true, &[7; 32], &mut m).await?;
-        backup::restore(c, started, &p, &kept, false, NOW).await
+        backup::restore(c, started, &p, &kept, Options::default(), NOW).await
     };
     let r = both(&cable, ours, serve(them, &mut d, &mut Box::new(Memory::NEW))).0.unwrap_or_else(|e| panic!("{e}"));
     let held = |t: &str| r.lines.iter().any(|l| matches!(l.what, What::Held(_)) && l.title == t);
@@ -2451,7 +2499,9 @@ fn a_file_comes_whole_or_not_at_all() {
         let mut m = Box::new(Memory::NEW);
         let (r, _) = both(
             &cable,
-            async { get::get(Fetch::open(us, &key, &me(), &r, &mut m).await?, &files, false, |_, _, _, _| {}).await },
+            async {
+                get::get(Fetch::open(us, &key, &me(), &r, &mut m).await?, &files, false, |_, _, _, _| {}, None).await
+            },
             serve(them, &mut d, &mut Box::new(Memory::NEW)),
         );
         let there = tree(&here);
@@ -2475,7 +2525,9 @@ fn a_file_comes_whole_or_not_at_all() {
         let mut m = Box::new(Memory::NEW);
         let (r, _) = both(
             &cable,
-            async { get::get(Fetch::open(us, &key, &me(), &r, &mut m).await?, &files, replace, |_, _, _, _| {}).await },
+            async {
+                get::get(Fetch::open(us, &key, &me(), &r, &mut m).await?, &files, replace, |_, _, _, _| {}, None).await
+            },
             serve(them, &mut d, &mut Box::new(Memory::NEW)),
         );
         assert_eq!(r.is_ok(), replace);
@@ -2513,4 +2565,295 @@ fn what_to_get_and_where_to() {
     let many: Vec<&str> = many.iter().map(String::as_str).collect();
     assert!(wrong(&many, false).contains("too many"));
     assert_eq!(get::plan(&["/Music/old"], &here, true).unwrap().len(), 1);
+}
+
+/// What was sent at what time, by the clock of the disk, which stands still but
+/// for the work of the computer.
+type Times = Rc<RefCell<VecDeque<(usize, Duration)>>>;
+
+/// The ends of a line to a device that waits a minute for each word and not
+/// longer.
+struct Sends(End, Times);
+struct Strict(End, Times, Duration);
+
+fn strict(cable: &Cable) -> (Sends, Strict) {
+    let ((us, them), times) = (cable.ends(), Times::default());
+    (Sends(us, times.clone()), Strict(them, times, disk::cut::clock()))
+}
+
+impl embedded_io_async::ErrorType for Sends {
+    type Error = embedded_io_async::ErrorKind;
+}
+
+impl embedded_io_async::Read for Sends {
+    async fn read(&mut self, to: &mut [u8]) -> Result<usize, Self::Error> {
+        self.0.read(to).await
+    }
+}
+
+impl embedded_io_async::Write for Sends {
+    async fn write(&mut self, bytes: &[u8]) -> Result<usize, Self::Error> {
+        let n = self.0.write(bytes).await?;
+        self.1.borrow_mut().push_back((n, disk::cut::clock()));
+        Ok(n)
+    }
+    async fn flush(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+impl embedded_io_async::ErrorType for Strict {
+    type Error = embedded_io_async::ErrorKind;
+}
+
+impl embedded_io_async::Read for Strict {
+    async fn read(&mut self, to: &mut [u8]) -> Result<usize, Self::Error> {
+        let n = self.0.read(to).await?;
+        let (mut left, mut times) = (n, self.1.borrow_mut());
+        while let Some((len, time)) = times.front_mut().filter(|_| left > 0) {
+            if *time - self.2 > Duration::from_secs(60) {
+                return Err(embedded_io_async::ErrorKind::TimedOut);
+            }
+            self.2 = *time;
+            let taken = left.min(*len);
+            (left, *len) = (left - taken, *len - taken);
+            if *len == 0 {
+                times.pop_front();
+            }
+        }
+        Ok(n)
+    }
+}
+
+impl embedded_io_async::Write for Strict {
+    async fn write(&mut self, bytes: &[u8]) -> Result<usize, Self::Error> {
+        self.0.write(bytes).await
+    }
+    async fn flush(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+/// Many notes in the folder and many on the device.
+fn many_notes<'m>(arena: &'m mut Small, dir: &Path) -> Bench<'m> {
+    let mut d = Device::start(formatted(64), arena.memory(), TestEnv::new());
+    let key = paired(&mut d, &mut Random(3));
+    let p = place(dir);
+    std::fs::create_dir(p.folder.join("Notes")).unwrap();
+    for i in 0..300 {
+        std::fs::write(p.folder.join(format!("Notes/here {i}.md")), format!("here {i}\n")).unwrap();
+        add(&mut d, Kind::NOTE, 0, &note(&format!("there {i}\n")));
+    }
+    Bench { d, key, p }
+}
+
+fn strictly(b: &mut Bench, seed: u64) -> (Ends, u32) {
+    let cable = Cable::new(1 << 16);
+    let (us, them) = strict(&cable);
+    let ours = async {
+        let mut m = Box::new(Memory::NEW);
+        let (c, started) = Client::open(us, &b.key, &me(), false, &bytes(&mut Random(seed)), &mut m).await?;
+        sync(c, started, &b.p, Options::default(), NOW + seed).await
+    };
+    let ends = both(&cable, ours, serve(them, &mut b.d, &mut Box::new(Memory::NEW)));
+    (ends, cable.frames())
+}
+
+/// Hundreds of files on a slow disk take minutes. The device does not take the
+/// computer for gone meanwhile.
+#[test]
+fn a_slow_disk_ends_no_sync() {
+    let (mut arena, dir) = (small(), Scratch::new("slow"));
+    let mut b = many_notes(&mut arena, &dir);
+    let (start, flushes) = (disk::cut::clock(), disk::cut::flushes());
+    disk::cut::takes(Duration::from_millis(300));
+    let ((r, done), frames) = strictly(&mut b, 1);
+    r.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(done, Ok(Done::Synced { written: 300, deleted: 0 }));
+    let time = (disk::cut::clock() - start).as_secs();
+    assert!(time > 180, "{time} s are no slow disk");
+    // Each file once, and the folders, the state and the backup.
+    let flushes = disk::cut::flushes() - flushes;
+    assert!((600..620).contains(&flushes), "{flushes}");
+    // Not more words than seconds.
+    disk::cut::takes(Duration::ZERO);
+    let mut arena = small();
+    let quick = Scratch::new("quick");
+    let (_, without) = strictly(&mut many_notes(&mut arena, &quick), 1);
+    assert!(frames > without && u64::from(frames - without) <= time, "{frames} {without} {time}");
+    assert_eq!(titles(&mut b.d).len(), 600);
+    quiet(&mut b.d, &b.key, &b.p);
+
+    // To read them can take long as well, also when there is nothing to do.
+    disk::cut::takes(Duration::from_millis(300));
+    let ((r, done), _) = strictly(&mut b, 2);
+    assert!(r.is_ok_and(|r| r.lines.is_empty()) && done.is_ok());
+
+    // Putting a backup back begins with one.
+    let name = backup::list(&b.p).unwrap().pop().unwrap();
+    let kept = Backup::load(&b.p.backups().join(name).join(backup::DEVICE)).unwrap().unwrap();
+    let id = kept.records[0].id;
+    put(&mut b.d, id, &note("changed"));
+    let cable = Cable::new(1 << 16);
+    let (us, them) = strict(&cable);
+    let ours = async {
+        let mut m = Box::new(Memory::NEW);
+        let (c, started) = Client::open(us, &b.key, &me(), true, &[7; 32], &mut m).await?;
+        backup::restore(c, started, &b.p, &kept, Options::default(), NOW).await
+    };
+    let (r, done) = both(&cable, ours, serve(them, &mut b.d, &mut Box::new(Memory::NEW)));
+    assert!(r.is_ok() && done == Ok(Done::Synced { written: 1, deleted: 0 }), "{done:?}");
+}
+
+/// A disk that does not answer any more is no progress: the device waits its
+/// minute and not longer.
+#[test]
+fn a_disk_that_hangs_ends_it() {
+    let (mut arena, dir) = (small(), Scratch::new("hangs"));
+    let mut b = many_notes(&mut arena, &dir);
+    disk::cut::takes(Duration::from_secs(61));
+    let ((r, done), _) = strictly(&mut b, 1);
+    assert!(r.is_err() && done == Err(Error::Late), "{done:?}");
+    assert_eq!((backup::list(&b.p).unwrap().len(), titles(&mut b.d).len()), (0, 300));
+}
+
+/// What a sync says is done is on the disk, with every folder that it has made.
+#[test]
+fn what_is_done_outlives_a_power_cut() {
+    for only_notes in [false, true] {
+        let (mut arena, dir) = (small(), Scratch::new("done"));
+        let mut b = if only_notes {
+            let mut d = Device::start(formatted(48), arena.memory(), TestEnv::new());
+            add(&mut d, Kind::NOTE, 0, &note("Plan"));
+            Bench { key: paired(&mut d, &mut Random(3)), d, p: place(&dir) }
+        } else {
+            let (b, _) = bench(&mut arena, &dir);
+            std::fs::remove_dir_all(b.p.folder.join("Notes")).unwrap();
+            b
+        };
+        disk::cut::watch(true);
+        go(&mut b.d, &b.key, &b.p);
+        let all = tree(&dir);
+        assert!(all.contains_key("folder/Notes/Plan.md"));
+        disk::cut::power_cut(|| false);
+        assert_eq!(tree(&dir), all);
+        quiet(&mut b.d, &b.key, &b.p);
+    }
+}
+
+/// The backup of a sync that broke off after it serves the next one.
+#[test]
+fn a_backup_is_made_once() {
+    let (mut arena, dir) = (small(), Scratch::new("again"));
+    let mut b = many_notes(&mut arena, &dir);
+    b.d.no_answer = Some(hand_sync::Reason::NoAnswer);
+    let broken = |b: &mut Bench, seed| {
+        let before = disk::cut::flushes();
+        assert!(over(&Cable::new(1 << 16), &mut b.d, &b.key, &b.p, Options::default(), seed).0.is_err());
+        (disk::cut::flushes() - before, backup::list(&b.p).unwrap().len())
+    };
+    let (flushes, backups) = broken(&mut b, 1);
+    assert!(flushes > 300 && backups == 1);
+    assert_eq!(broken(&mut b, 2), (1, 1));
+    // One that differs in anything is another one.
+    std::fs::write(b.p.folder.join("Notes/here 7.md"), "here 7 again").unwrap();
+    assert_eq!(broken(&mut b, 3).1, 2);
+    std::fs::remove_file(b.p.folder.join("Notes/here 8.md")).unwrap();
+    assert_eq!(broken(&mut b, 4).1, 3);
+    std::fs::write(b.p.folder.join("Notes/new.md"), "new").unwrap();
+    assert_eq!(broken(&mut b, 5).1, 4);
+    add(&mut b.d, Kind::NOTE, 0, &note("new there"));
+    assert_eq!(broken(&mut b, 6).1, 5);
+    assert_eq!(broken(&mut b, 7), (1, 5));
+    let last = b.p.backups().join(backup::list(&b.p).unwrap().pop().unwrap());
+    assert_eq!(tree(&last.join("files")), tree(&b.p.folder));
+}
+
+/// The disk does nothing at all before the device is done: it never waits for
+/// it. Afterwards all is there.
+#[test]
+fn a_slow_disk_ends_no_get() {
+    let mut arena = small();
+    let mut d = Device::start(formatted(32), arena.memory(), TestEnv::new());
+    let key = paired(&mut d, &mut Random(3));
+    // One is long enough to be flushed on the way.
+    let long: Vec<u8> = (0..9_000_000u32).map(|i| (i.wrapping_mul(0x9E37_79B1) >> 24) as u8).collect();
+    d.card.files = vec![("a".into(), b"words".to_vec()), ("b".into(), long.clone()), ("c".into(), b"last".to_vec())];
+    let dir = Scratch::new("get-slow");
+    let files = get::plan(&["/a", "/b", "/c", "/none"], &dir, false).unwrap();
+    let gate = disk::cut::Gate::default();
+    disk::cut::set_gate(Some(gate.clone()));
+    let cable = Cable::new(1 << 16);
+    let (us, them) = cable.ends();
+    let mut m = Box::new(Memory::NEW);
+    let mut told = Vec::new();
+    let tell = |name: &str, _: u64, all: u64, end: Option<Result<(), hand_sync::Reason>>| {
+        told.extend(end.map(|e| (name.to_owned(), all, e.is_ok())));
+    };
+    let (r, done) = both(
+        &cable,
+        async { get::get(Fetch::open(us, &key, &me(), &[7; 32], &mut m).await?, &files, false, tell, None).await },
+        async {
+            let done = serve(them, &mut d, &mut Box::new(Memory::NEW)).await;
+            gate.open();
+            done
+        },
+    );
+    disk::cut::set_gate(None);
+    assert_eq!(r.unwrap_or_else(|e| panic!("{e}")), 3);
+    assert_eq!(done, Ok(Done::Gave { files: 3, bytes: 9_000_009 }));
+    told.sort();
+    let line = |n: &str, all, good| (n.to_owned(), all, good);
+    assert_eq!(told, [line("a", 5, true), line("b", 9_000_000, true), line("c", 4, true), line("none", 0, false)]);
+    assert!(std::fs::read(dir.join("b")).unwrap() == long);
+    assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 3);
+}
+
+/// What is to go to the card was read before the device is asked. A file that
+/// is left out is not in the way of the next one.
+#[test]
+fn files_are_read_ahead() {
+    let mut arena = small();
+    let mut d = Device::start(formatted(32), arena.memory(), TestEnv::new());
+    let key = paired(&mut d, &mut Random(3));
+    let dir = Scratch::new("put-ahead");
+    let send = |d: &mut Device, ready: &put::Ready| {
+        let cable = Cable::new(1 << 16);
+        let (us, them) = cable.ends();
+        let mut m = Box::new(Memory::NEW);
+        let ours = async {
+            let device = hand_sync::Files::open(us, &key, &me(), &[7; 32], &mut m).await?;
+            put::put(device, ready, "/", false, |_, _, _, _| {}).await
+        };
+        both(&cable, ours, serve(them, d, &mut Box::new(Memory::NEW)))
+    };
+    let song: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
+    let paths = ["song", "empty", "words"].map(|n| dir.join(n));
+    for (path, bytes) in paths.iter().zip([&song[..], b"", b"words"]) {
+        std::fs::write(path, bytes).unwrap();
+    }
+    let ready = put::read(&paths.each_ref().map(|p| &**p), |_, _, _| {}).unwrap();
+    // The disk has gone.
+    paths.iter().for_each(|p| std::fs::remove_file(p).unwrap());
+    let (r, done) = send(&mut d, &ready);
+    assert_eq!((r.unwrap(), done), (3, Ok(Done::Took { files: 3, bytes: 100_005 })));
+    let card = |d: &Device| d.card.files.iter().map(|f| (f.0.clone(), f.1.len())).collect::<Vec<_>>();
+    assert!(d.card.files[0].1 == song);
+
+    // This one is longer than what is read ahead, and there already.
+    let (long, short) = (dir.join("song"), dir.join("short"));
+    std::fs::File::create(&long).unwrap().set_len(40 << 20).unwrap();
+    std::fs::write(&short, "short").unwrap();
+    let ready = put::read(&[&long, &short], |_, _, _| {}).unwrap();
+    assert_eq!(send(&mut d, &ready).0.unwrap(), 1);
+    let name = |n: &str, len| (n.to_owned(), len);
+    assert_eq!(card(&d), [name("song", 100_000), name("empty", 0), name("words", 5), name("short", 5)]);
+
+    // Shorter by the time that it is read, which is told.
+    let long = dir.join("long");
+    std::fs::File::create(&long).unwrap().set_len(20 << 20).unwrap();
+    let ready = put::read(&[&long], |_, _, _| {}).unwrap();
+    std::fs::File::options().write(true).open(&long).unwrap().set_len(17 << 20).unwrap();
+    let e = send(&mut d, &ready).0.unwrap_err().to_string();
+    assert!(e.contains("shorter just now"), "{e}");
 }
