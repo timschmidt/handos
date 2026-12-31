@@ -695,15 +695,6 @@ impl<'a> Ui<'a> {
         self.c.restore_clip(old);
         out
     }
-
-    /// Runs a part of the screen drawn `dy` pixels lower: sheets that slide.
-    /// Touch areas stay at their final place.
-    pub fn slid<R>(&mut self, dy: i32, f: impl FnOnce(&mut Self) -> R) -> R {
-        self.c.shift(0, dy);
-        let out = f(self);
-        self.c.shift(0, -dy);
-        out
-    }
 }
 
 impl From<keys::Key> for Input {

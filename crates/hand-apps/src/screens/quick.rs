@@ -121,8 +121,8 @@ impl Screen for QuickPanel {
         let h = FULL - 26 * missing - missing_row(cx);
         ui.c.fade(Rect::new(0, CONTENT.y, SCREEN.w, SCREEN.h - CONTENT.y));
         let lag = cx.slide(ui, h);
-        let below_title = Rect::new(0, CONTENT.y, SCREEN.w, SCREEN.h);
-        let nav = ui.clipped(below_title, |ui| ui.slid(-lag, |ui| Self::sheet(ui, cx, h)));
+        let there = Rect::new(0, CONTENT.y, SCREEN.w, h + 1 - lag);
+        let nav = ui.clipped(there, |ui| Self::sheet(ui, cx, h));
         // Outside the sheet a tap closes it, and so does a movement up.
         let below = Rect::new(0, CONTENT.y + h, SCREEN.w, BAR_TOP);
         let title = Rect::new(0, 0, SCREEN.w, CONTENT.y);

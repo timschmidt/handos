@@ -52,7 +52,11 @@ const BANNER_MS: u64 = 5000;
 /// 15 pictures a second, in place of 30.
 const SLOW_PICTURE: u64 = 2 * motion::FRAME;
 
-/// Pixels that a sheet of height `h`, opened at `since`, still has to go.
+/// Pixels of a sheet of height `h`, opened at `since`, that are still to come.
+/// It unrolls where it will stay and does not slide there. A black pixel that
+/// is white for a moment gets its charge back but not its darkness: the frame
+/// and the letters of a sheet that slid left grey traces on their way, and
+/// that on the line under the title, black on every page, stayed for good.
 pub(crate) fn slide(ui: &mut Ui<'_>, since: u64, h: i32) -> i32 {
     let lag = if ui.slides() { lag(ui.now, since, h) } else { 0 };
     if lag > 0 {
@@ -149,7 +153,7 @@ const OTHER_TIME: u32 = u32::MAX - 0x100;
 struct News {
     banner: Banner,
     to: (Id, u32),
-    /// It slid in then.
+    /// It came in then.
     opened: u64,
     since: u64,
     /// The five seconds begin when somebody is there: the next key or touch.

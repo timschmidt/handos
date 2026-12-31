@@ -245,7 +245,7 @@ impl Ui<'_> {
         m.height(self.item_height(m))
     }
 
-    /// An open menu, `lag` pixels before its final place.
+    /// An open menu, of which `lag` pixels are still to come.
     pub fn menu(&mut self, m: &Menu, lag: i32) -> Option<MenuEvent> {
         let (screen, bar) = (self.screen(), self.bar_top());
         let face = self.c.face(&UI);
@@ -257,11 +257,10 @@ impl Ui<'_> {
         };
         self.scrim();
         let visible = match m.place {
-            Place::Title => Rect::new(0, TITLE - 2, screen.w, screen.h),
-            Place::Corner => Rect::new(0, 0, screen.w, bar),
+            Place::Title => Rect::new(0, 0, screen.w, r.bottom() + 2 - lag),
+            Place::Corner => Rect::new(0, r.y + lag, screen.w, bar - r.y - lag),
         };
-        let lag = if m.place == Place::Title { -lag } else { lag };
-        let mut out = self.clipped(visible, |ui| ui.slid(lag, |ui| ui.menu_items(m, r)));
+        let mut out = self.clipped(visible, |ui| ui.menu_items(m, r));
         if out.is_none() {
             if let Some(Press { key: Key::Char(c) | Key::Command(c), .. }) = self.press() {
                 self.take();
@@ -401,15 +400,17 @@ pub struct Banner {
 pub const BANNER_H: i32 = 46;
 
 impl Banner {
-    /// Draws the banner, `lag` pixels before its final place.
+    /// Draws the banner, of which `lag` pixels are still to come.
     pub fn draw(&self, c: &mut Canvas<'_>, lag: i32) {
-        let (w, y) = (screen::WIDTH, -lag);
-        c.fill(Rect::new(0, y, w, 44), Ink::Black);
-        c.image(8, y + 9, self.icon, Ink::White);
-        let end = c.text_right(w - 8, y + 9, &self.when, &SMALL, Ink::White) - 8;
-        c.label(28, y + 8, end - 28, &self.head, &UI_BOLD, Ink::White);
-        c.label(28, y + 26, w - 36, &self.text, &UI, Ink::White);
-        c.fill(Rect::new(0, y + 44, w, 2), Ink::White);
+        let w = screen::WIDTH;
+        let old = c.set_clip(Rect::new(0, 0, w, BANNER_H - lag));
+        c.fill(Rect::new(0, 0, w, 44), Ink::Black);
+        c.image(8, 9, self.icon, Ink::White);
+        let end = c.text_right(w - 8, 9, &self.when, &SMALL, Ink::White) - 8;
+        c.label(28, 8, end - 28, &self.head, &UI_BOLD, Ink::White);
+        c.label(28, 26, w - 36, &self.text, &UI, Ink::White);
+        c.fill(Rect::new(0, 44, w, 2), Ink::White);
+        c.restore_clip(old);
     }
 }
 

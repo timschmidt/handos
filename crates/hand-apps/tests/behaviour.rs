@@ -132,6 +132,44 @@ fn deleting_an_open_entry_leads_to_its_list() {
     assert_eq!((s.sys.secrets(1), s.shell.screen()), (all - 1, Id::Vault));
 }
 
+/// The line under the title is black on every page, so nothing ever draws it
+/// anew. Paper that something sliding shows there, for one picture, leaves it
+/// grey until the panel is cleaned: black comes back slower than it goes.
+#[test]
+fn nothing_that_slides_wipes_the_line_under_the_title() {
+    // Rows 20 and 21.
+    const LINE: std::ops::Range<usize> = 20 * 240 / 32..22 * 240 / 32;
+    let watch = |s: &mut Stage, what: &str| {
+        for _ in 0..300 {
+            s.now += 1;
+            s.shell.tick(&mut s.sys, s.now);
+            assert!(s.frame()[LINE].iter().all(|w| *w == 0), "{what} after {} ms", s.now);
+        }
+    };
+    let mut menus = 0;
+    for id in Id::ALL {
+        let mut s = Stage::new();
+        s.open(*id, 0);
+        if s.frame()[LINE].iter().any(|w| *w != 0) {
+            continue;
+        }
+        let plain = *s.frame();
+        s.shell.press(&mut s.sys, Key::Menu.into(), s.now);
+        menus += u32::from(*s.frame() != plain);
+        watch(&mut s, &format!("the menu of {id:?}"));
+    }
+    assert!(menus > 20, "{menus}");
+    let mut s = Stage::new();
+    s.open(Id::Notes, 0);
+    s.shell.go(&mut s.sys, Id::QuickPanel, 0, s.now);
+    watch(&mut s, "the quick panel");
+    let mut s = Stage::new();
+    s.open(Id::Notes, 0);
+    let n = Notice::Message { from: "Sam".into(), text: "Hello".into(), chat: 1, stranger: false };
+    s.shell.notify(&mut s.sys, n, s.now);
+    watch(&mut s, "a banner");
+}
+
 #[test]
 fn quick_panel_switches_radios_and_closes() {
     let mut s = Stage::new();

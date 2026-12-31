@@ -1309,6 +1309,8 @@ dependencies = [
  "embassy-futures",
  "embassy-sync",
  "embassy-time",
+ "embedded-hal 1.0.0",
+ "embedded-hal-async",
  "embedded-io-adapters",
  "embedded-io-async",
  "embedded-nal-async",
@@ -1342,6 +1344,7 @@ dependencies = [
  "serial2",
  "sha2",
  "tokio",
+ "uc8253",
 ]
 
 [[package]]

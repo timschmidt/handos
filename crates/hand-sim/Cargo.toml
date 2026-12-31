@@ -18,6 +18,10 @@ serial2 = { version = "0.2.41", features = ["unix"] }
 sha2 = "0.11"
 ed25519-dalek = { version = "3", default-features = false }
 hand-trial = { path = "../hand-trial" }
+# The panel's driver, for a model of the glass.
+uc8253 = { path = "../uc8253" }
+embedded-hal = "1"
+embedded-hal-async = "1"
 # A server with its own certificates.
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
