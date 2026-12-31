@@ -10,12 +10,17 @@
 //! press sym n            key caps, one after the other: a letter, or space
 //!                        enter backspace dollar shift alt sym mic side
 //! type hello world       letters as typed
+//! board ctrl+c up 5      keys on a Bluetooth keyboard, see `boards`; those with
+//!                        a + are held together
+//! board gone             it is out of reach
+//! board back             it is used again, and connects if it is paired
 //! notice usb             usb usbgone alarm message minute
 //! night on               wait 500
 //! forward 90             the clock goes on by 90 minutes
 //! shot out.png           writes the picture
 //! ```
 
+use crate::boards::usage;
 use crate::machine::{Machine, Sim};
 use hand_apps::scenes::Stage;
 use hand_apps::services::Flag;
@@ -94,8 +99,31 @@ fn step<S: Machine>(sim: &mut Sim<S>, line: &str, scale: u32) -> Result<(), Stri
         "scene" => sim.stage = S::scene(rest).ok_or_else(|| format!("{rest}: no such scene"))?,
         "wait" => sim.wait(number(0)?.unsigned_abs().into()),
         "forward" => sim.forward(number(0)?.unsigned_abs()),
+        "board" => return board(sim, line, rest),
         "shot" => crate::save_png(sim.stage.frame(), scale, Path::new(rest)).map_err(|e| format!("{rest}: {e}"))?,
         _ => return input(&mut sim.stage, line, word, rest),
+    }
+    Ok(())
+}
+
+fn board<S: Machine>(sim: &mut Sim<S>, line: &str, rest: &str) -> Result<(), String> {
+    match rest {
+        "gone" => sim.boards.go(),
+        "back" => sim.boards.come(),
+        _ => {
+            for chord in rest.split_whitespace() {
+                let keys = chord.split('+').map(|k| usage(k).ok_or_else(|| format!("{line}: no key {k}")));
+                let keys = keys.collect::<Result<Vec<_>, _>>()?;
+                let all = keys.iter().map(|k| (*k, true)).chain(keys.iter().rev().map(|k| (*k, false)));
+                for (k, down) in all {
+                    if !sim.boards.key(k, down) && down {
+                        return Err(format!("{line}: no Bluetooth keyboard is connected"));
+                    }
+                    sim.stage.now += 20;
+                    sim.beat();
+                }
+            }
+        }
     }
     Ok(())
 }

@@ -4,6 +4,7 @@
 //! memory, and [`Real`], the services of `hand-system` over a file that
 //! behaves like the device's flash.
 
+use crate::boards::Boards;
 use crate::card::Card;
 use crate::flash::Flash;
 use crate::jukebox::Jukebox;
@@ -39,6 +40,7 @@ use hand_system::games::{self, Saves};
 use hand_system::joined::Kept;
 use hand_system::keeper::{self, Keeper, Safe};
 use hand_system::kept;
+use hand_system::keyboards::{self, Stroke};
 use hand_system::listing::{SLOTS, Slot};
 use hand_system::map::{Easel, Files, Job, Map, OnCard, Painter, Pictures, ReadFailed, Shelf, Source};
 use hand_system::organiser::{Full, Organiser};
@@ -78,6 +80,7 @@ pub struct Disk {
     pub settings: Flash,
     pub hosts: Flash,
     pub games: Flash,
+    pub keyboards: Flash,
 }
 
 impl Default for Disk {
@@ -98,11 +101,13 @@ impl Disk {
             settings: small(),
             hosts: small(),
             games: Flash::new(games::SIZE),
+            keyboards: small(),
         }
     }
 
     /// The store in this file, and the others in files beside it, with
-    /// `-messages`, `-lock`, `-settings`, `-hosts` and `-games` behind its name.
+    /// `-messages`, `-lock`, `-settings`, `-hosts`, `-games` and `-keyboards` behind
+    /// its name.
     ///
     /// # Errors
     /// Those of the files.
@@ -119,6 +124,7 @@ impl Disk {
             settings: beside("-settings", kept::SIZE)?,
             hosts: beside("-hosts", kept::SIZE)?,
             games: beside("-games", games::SIZE)?,
+            keyboards: beside("-keyboards", kept::SIZE)?,
         })
     }
 }
@@ -654,6 +660,10 @@ pub trait Machine: System + Sized {
     fn work(&mut self, _: &mut Self::Helpers) -> Work {
         Work::Idle
     }
+    /// Orders and answers of the radio for keyboards.
+    fn trade_keyboards(&mut self, _: &keyboards::Line<Raw>, _: keyboards::Now) -> Option<Notice> {
+        None
+    }
     /// The owner sees this screen.
     fn look_at(&mut self, _: Id) {}
     /// The device is switched off, in good order.
@@ -725,6 +735,9 @@ impl<R: Outside> Machine for Real<R> {
     type Outside = R;
     fn outside(&mut self) -> &mut R {
         &mut self.rest
+    }
+    fn trade_keyboards(&mut self, line: &keyboards::Line<Raw>, now: keyboards::Now) -> Option<Notice> {
+        self.exchange_keyboards(line, now)
     }
     fn set_time(&mut self, h: &mut Helpers, utc: i64, zone: Zone, ms: u64) -> Option<Notice> {
         Joined::set_time(self, utc, zone, ms);
@@ -932,6 +945,12 @@ pub fn start_unit(disk: Disk, maps: Vec<Vec<u8>>, ready: impl FnOnce(&mut Bare))
     build(disk, maps, None, rest)
 }
 
+/// The same with the feature `bluetooth`.
+pub fn with_bluetooth(b: &mut Bare) {
+    audio_model(b);
+    b.radios[Radio::Bluetooth as usize] = Some(false);
+}
+
 /// What the firmware finds on the audio model.
 pub fn audio_model(b: &mut Bare) {
     (b.lights, b.can_light, b.can_locate, b.audio, b.music) = (true, true, true, true, true);
@@ -973,6 +992,7 @@ fn build<R: Outside>(
         dock = Some(Dock::new(port, session).map_err(|e| format!("port {port}: {e}"))?);
     }
     rest.set_started(100);
+    let bluetooth = rest.radio(Radio::Bluetooth).on.is_some();
     let memory = keep(hand_system::rune::Memory::new)?;
     let rune = keep(|| hand_system::rune::Desk::new(memory, hand_apps::workshop::shipped()))?
         .as_mut()
@@ -1029,6 +1049,9 @@ fn build<R: Outside>(
     );
     all.next_list.set_slots(keep(|| [Slot::NEW; SLOTS])?);
     all.load();
+    if bluetooth {
+        all.open_keyboards(disk.keyboards).map_err(|e| format!("the keyboards cannot be used: {e:?}"))?;
+    }
     helpers.insert(&mut all, Some(Card::sample())).map_err(|e| format!("no card: {e:?}"))?;
     Ok((all, helpers))
 }
@@ -1048,6 +1071,8 @@ pub struct Sim<S: Machine> {
     pub helpers: S::Helpers,
     /// The real Rune, if that is wanted.
     pub engine: Option<Engine>,
+    /// Bluetooth, with nobody behind it but us.
+    pub boards: Boards,
     /// Seconds since 1970 at the start.
     start: i64,
     tenths: u64,
@@ -1113,7 +1138,16 @@ impl<S: Machine> Sim<S> {
         let m = sys.outside().first_time().moment();
         let start = i64::from(m.day) * 86_400 + i64::from(m.minute) * 60;
         let _ = sys.set_time(&mut helpers, start, Zone::Floating, 0);
-        Self { stage: Stage::with(sys), helpers, engine: None, start, tenths: 0, minute: start / 60, told: None }
+        Self {
+            stage: Stage::with(sys),
+            helpers,
+            engine: None,
+            boards: Boards::new(),
+            start,
+            tenths: 0,
+            minute: start / 60,
+            told: None,
+        }
     }
 
     /// Programs run in the real Rune from here on: this engine.
@@ -1190,6 +1224,23 @@ impl<S: Machine> Sim<S> {
         if utc / 60 != self.minute {
             self.minute = utc / 60;
             s.shell.notify(&mut s.sys, Notice::Minute, s.now);
+        }
+        self.boards.run(s.now);
+        while let Ok(k) = self.boards.line.keys.try_receive() {
+            let change = match k {
+                Stroke::Key(c) => Some(c),
+                Stroke::Release => None,
+            };
+            s.shell.outer_key(&mut s.sys, change, s.now);
+        }
+        let now = keyboards::Now {
+            ms: s.now,
+            watched: s.shell.screen() == Id::Bluetooth,
+            used: s.shell.used(),
+            plugged: false,
+        };
+        if let Some(n) = s.sys.trade_keyboards(&self.boards.line, now) {
+            s.shell.notify(&mut s.sys, n, s.now);
         }
         // A frame has room for a few steps.
         for _ in 0..8 {

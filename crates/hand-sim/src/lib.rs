@@ -3,6 +3,7 @@
 //! This crate runs on a PC only, so it uses `std` and allocates.
 #![forbid(unsafe_code)]
 
+pub mod boards;
 pub mod card;
 pub mod flash;
 pub mod jukebox;

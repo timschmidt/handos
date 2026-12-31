@@ -7,7 +7,9 @@ mod window;
 use hand_apps::scenes::{SCENES, Stage};
 use hand_apps::services::Flag;
 use hand_sim::card::{self, Card};
-use hand_sim::machine::{Disk, Helpers, Machine, Outside, Real, Sim, audio_model, start, start_unit, start_with_sync};
+use hand_sim::machine::{
+    Disk, Helpers, Machine, Outside, Real, Sim, audio_model, start, start_unit, start_with_sync, with_bluetooth,
+};
 use hand_sim::{rune, save_png, script, village};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -22,8 +24,8 @@ hand-sim --script 'tap 100 40; shot a.png'
                                       are listed in src/script.rs
 Options: --night, --scale N (window 2, pictures 1)
   --store FILE     the real organiser, on this file; it is made if it is not
-                   there, and so are FILE-lock, FILE-settings, FILE-hosts and
-                   FILE-games.
+                   there, and so are FILE-lock, FILE-settings, FILE-hosts,
+                   FILE-games and FILE-keyboards.
                    Without it, everything is invented and forgotten.
   --map FILE       with --store: this map instead of the made-up village; may
                    be given several times
@@ -56,6 +58,8 @@ Options: --night, --scale N (window 2, pictures 1)
   --app-from PATH  the same from someone else
   --unit           with --store: nothing is invented. The clock, the radios and
                    the settings are those of a device; no network is around.
+  --bluetooth      with --unit: the firmware has the feature bluetooth. Three
+                   keyboards are around, which are none: see src/boards.rs
   --pc-clock       the PC's time instead of 24 December 2026, 10:41
 
 In the window the mouse is the finger; the right button adds a second one
@@ -66,6 +70,7 @@ are themselves. The other keys of the device:
   F4         $                 F9         a picture, hand-sim-N.png
 Shortcuts that the device does not have: arrows, Page Up, Page Down, digits.
 Events: F5 USB, F6 message, F7 alarm.
+F8: the PC's keyboard is the Bluetooth keyboard, if one is paired, and back.
 ";
 
 struct Options {
@@ -90,6 +95,7 @@ struct Options {
     apps: Vec<(PathBuf, bool)>,
     pc_clock: bool,
     unit: bool,
+    bluetooth: bool,
     list: bool,
     help: bool,
 }
@@ -116,6 +122,7 @@ fn parse() -> Result<Options, String> {
         apps: Vec::new(),
         pc_clock: false,
         unit: false,
+        bluetooth: false,
         list: false,
         help: false,
     };
@@ -144,6 +151,7 @@ fn parse() -> Result<Options, String> {
             "--app-from" => o.apps.push((value()?.into(), true)),
             "--pc-clock" => o.pc_clock = true,
             "--unit" => o.unit = true,
+            "--bluetooth" => o.bluetooth = true,
             "--list" => o.list = true,
             "--help" | "-h" => o.help = true,
             _ => return Err(format!("{a}: unknown option, see --help")),
@@ -163,6 +171,9 @@ fn run() -> Result<(), String> {
     }
     if o.unit && (o.store.is_none() || o.sync.is_some()) {
         return Err("--unit needs --store, and goes without --sync".into());
+    }
+    if o.bluetooth && !o.unit {
+        return Err("--bluetooth needs --unit; without that it is always there".into());
     }
     if o.sync.is_some() && o.store.is_none() {
         return Err("--sync needs --store".into());
@@ -193,7 +204,9 @@ fn run() -> Result<(), String> {
             maps.push(village::build());
         }
         match o.sync {
-            None if o.unit => equip(start_unit(disk, maps, audio_model)?, &o)?,
+            None if o.unit => {
+                equip(start_unit(disk, maps, if o.bluetooth { with_bluetooth } else { audio_model })?, &o)?
+            }
             None => equip(start(disk, maps)?, &o)?,
             Some(port) => equip(start_with_sync(disk, maps, port)?, &o)?,
         }

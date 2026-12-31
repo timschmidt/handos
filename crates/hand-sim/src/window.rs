@@ -51,6 +51,53 @@ fn shortcut(k: Pc) -> Option<Key> {
     })
 }
 
+/// The number of a key on a Bluetooth keyboard: where it lies on an American one.
+fn usage(k: Pc) -> Option<u8> {
+    let (key, first) = (k as u32, |from: Pc| from as u32);
+    if (first(Pc::A)..=first(Pc::Z)).contains(&key) {
+        return Some((key - first(Pc::A)) as u8 + 4);
+    }
+    if (first(Pc::Key1)..=first(Pc::Key9)).contains(&key) {
+        return Some((key - first(Pc::Key1)) as u8 + 0x1e);
+    }
+    Some(match k {
+        Pc::Key0 => 0x27,
+        Pc::Enter => 0x28,
+        Pc::Escape => 0x29,
+        Pc::Backspace => 0x2a,
+        Pc::Tab => 0x2b,
+        Pc::Space => 0x2c,
+        Pc::Minus => 0x2d,
+        Pc::Equal => 0x2e,
+        Pc::LeftBracket => 0x2f,
+        Pc::RightBracket => 0x30,
+        Pc::Backslash => 0x31,
+        Pc::Semicolon => 0x33,
+        Pc::Apostrophe => 0x34,
+        Pc::Backquote => 0x35,
+        Pc::Comma => 0x36,
+        Pc::Period => 0x37,
+        Pc::Slash => 0x38,
+        Pc::Insert => 0x49,
+        Pc::Home => 0x4a,
+        Pc::PageUp => 0x4b,
+        Pc::Delete => 0x4c,
+        Pc::End => 0x4d,
+        Pc::PageDown => 0x4e,
+        Pc::Right => 0x4f,
+        Pc::Left => 0x50,
+        Pc::Down => 0x51,
+        Pc::Up => 0x52,
+        Pc::LeftCtrl => 0xe0,
+        Pc::LeftShift => 0xe1,
+        Pc::LeftAlt => 0xe2,
+        Pc::RightCtrl => 0xe4,
+        Pc::RightShift => 0xe5,
+        Pc::RightAlt => 0xe6,
+        _ => return None,
+    })
+}
+
 fn notice(k: Pc) -> Option<Notice> {
     Some(match k {
         Pc::F5 => Notice::UsbConnected,
@@ -78,6 +125,7 @@ pub fn run<S: Machine>(sim: &mut Sim<S>, scale: u32) -> Result<(), String> {
     let mut origin: Option<Point> = None;
     let mut fingers: Vec<Point> = Vec::new();
     let mut pictures = 0;
+    let mut outer = false;
 
     while win.is_open() {
         let now = first + start.elapsed().as_millis() as u64;
@@ -88,12 +136,24 @@ pub fn run<S: Machine>(sim: &mut Sim<S>, scale: u32) -> Result<(), String> {
             s.sys.outside().set_started((since / 15).min(100) as u8);
             s.shell.notify(&mut s.sys, if since > 1500 { Notice::Started } else { Notice::Changed }, now);
         }
-        for k in win.get_keys_released() {
+        if win.is_key_pressed(Pc::F8, minifb::KeyRepeat::No) {
+            outer = !outer;
+            if outer { sim.boards.come() } else { sim.boards.go() }
+        }
+        if outer {
+            for k in win.get_keys_released().into_iter().filter_map(usage) {
+                sim.boards.key(k, false);
+            }
+            for k in win.get_keys_pressed(minifb::KeyRepeat::No).into_iter().filter_map(usage) {
+                sim.boards.key(k, true);
+            }
+        }
+        for k in win.get_keys_released().into_iter().filter(|_| !outer) {
             if let Some(cap) = switch(k) {
                 s.shell.switch(&mut s.sys, cap, false, now);
             }
         }
-        for k in win.get_keys_pressed(minifb::KeyRepeat::No) {
+        for k in win.get_keys_pressed(minifb::KeyRepeat::No).into_iter().filter(|_| !outer) {
             if let Some(cap) = switch(k) {
                 s.shell.switch(&mut s.sys, cap, true, now);
             } else if let Some(n) = notice(k) {
@@ -104,7 +164,7 @@ pub fn run<S: Machine>(sim: &mut Sim<S>, scale: u32) -> Result<(), String> {
                 save_png(s.frame(), 1, &path).map_err(|e| format!("{}: {e}", path.display()))?;
             }
         }
-        for k in win.get_keys_pressed(minifb::KeyRepeat::Yes) {
+        for k in win.get_keys_pressed(minifb::KeyRepeat::Yes).into_iter().filter(|_| !outer) {
             if let Some(k) = shortcut(k) {
                 s.shell.press(&mut s.sys, k.into(), now);
             }
