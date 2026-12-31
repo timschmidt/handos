@@ -4,6 +4,12 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **The unit is in a Wi-Fi network for the first time,** joined by its owner on the page for it. Seen since, on the firmware without the Bluetooth controller:
+  - The time came from the network by itself. After a new firmware and its restart the unit was back in the network without being asked.
+  - **Maps:** the list of `cargo xtask maps serve` came by http, and a map of 1.3 MB was on the card within 21 s.
+  - **https:** a page with a good certificate was read, and one with a certificate of its own making was refused, with "Not the right certificate". Internal memory for the radios: 64 KB of 104 at most.
+  - **Terminal:** a made-up SSH server (paramiko) in the same network. The key that the unit shows was the server's; password, 500 lines at once, a page that changes five times a second, styles and leaving worked, and no refresh was missed. The server came back with another key, and the unit stopped and warned.
+  - Not tried there: logging in by a key, a real server, a network that goes in the middle, Reticulum, and a large map.
 - **The grey line under the title is explained and mended.** It was a menu. While it slid open its white inside passed over the line, for one or two pictures. The panel gives such a pixel its charge back but not its darkness, as white works faster than black, and that line is black on every page, so nothing drew it anew until the factory refresh (`clean`).
   - Shown on the unit with the firmware before: whole after `clean`, 0.72 of its darkness after a menu was opened once, about 0.5 after four times, over just the width of the menu, both rows, and whole again after `clean`. No byte was lost and the count of the engine was right.
   - Menus, the quick panel and banners now unroll where they stay, in the same time as before, instead of sliding there. Not tried on the unit.

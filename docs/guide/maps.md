@@ -64,7 +64,7 @@ Both are GPX files on the card, which other programs can read as well.
 
 ## Loading a map by Wi-Fi
 
-**Save area** can fetch a part of a map from a server of your own: on a computer in the same network, `cargo xtask maps serve` offers a folder. Its address goes into the page **Map server**. This has run in the simulator, and not on the device yet. Copying the file to the card is the sure way.
+**Save area** can fetch a part of a map from a server of your own: on a computer in the same network, `cargo xtask maps serve` offers a folder. Its address goes into the page **Map server**. On the device a small map came that way. Copying the file to the card is quicker for a large one.
 
 ## Do not rely on it alone
 

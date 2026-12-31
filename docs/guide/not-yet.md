@@ -22,15 +22,14 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 
 These are in the firmware and work in the simulator. On the device they have not run at all, or only for a moment:
 
-- joining a Wi-Fi network, and the time from the network
 - messages by Reticulum: its pages were opened on the device, but only without a network
-- the terminal: it was tried with SSH servers in the simulator, and not on the device
+- the terminal: on the device it was tried with one server that was made for the trial, by password. Logging in by a key was tried in the simulator only
 - the music player: it ran, but nobody has listened to it yet
 - a card that is put in or taken out while the device runs: it looks for it every few seconds while you use it, and tells you
 - **Format…** on the page **Storage**: on the device it was tried up to its second question. **Eject** was tried there
 - **Updates** from a file on the card. There is no release with a key yet: on the device the page says so, and offers nothing
 - the recorder: it is there, but nothing has been recorded on the device yet
-- fetching a map by Wi-Fi
+- fetching a map by Wi-Fi: a small one, 1.3 MB, came whole from a computer in the same network
 - the LoRa radio: it listens for others nearby while **LoRa mesh** is on in **Radios**. On the device it has heard one packet of MeshCore so far
 - the sync with a computer: it worked with a few entries made for the trial, see [Backup](backup.md). There is no other backup of what is in the device
 - sleeping by itself on battery: it was tried for some minutes on a cable. Whether a key, a finger and the side key wake it at once, nobody has tried yet
