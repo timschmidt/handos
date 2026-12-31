@@ -591,7 +591,10 @@ impl<'m, F: NorFlash> Messages<'m, F> {
             let Some(old) = self.oldest(|s| s.key == m.chat && s.id != id && !s.is(ALARM)) else { break };
             self.drop_one(old, env).await?;
         }
-        while stranger {
+        loop {
+            if !stranger {
+                break;
+            }
             let own = self.bytes(|c| c == m.chat) > self.keep.bytes_of_a_stranger;
             if !own && self.bytes(|c| self.is_stranger(c)) <= self.keep.bytes_of_strangers {
                 break;

@@ -211,7 +211,7 @@ impl Comms {
     pub fn write_long(&mut self, chat: u32, text: &str, at: Moment, delivery: Option<Delivery>) {
         let start = text[..text.floor_char_boundary(200)].rfind(' ').unwrap_or(0);
         (self.letter, self.letter_chat) = (Letter(text.into()), chat);
-        let l = line(&text[..start], at, Some(3).filter(|_| delivery.is_none()), None, delivery);
+        let l = line(&text[..start], at, delivery.is_none().then_some(3), None, delivery);
         self.add(chat, l.map(|l| Line { whole: Some((text.len() as u16, 1)), ..l }));
     }
 
@@ -290,7 +290,7 @@ impl Messages for Fake {
         self.comms.say(chat, &text, now, Delivery::Waiting);
     }
     fn letter(&mut self, number: u32) -> Option<&mut dyn TextBuf> {
-        Some(&mut self.comms.letter as &mut dyn TextBuf).filter(|_| number == 1)
+        if number == 1 { Some(&mut self.comms.letter) } else { None }
     }
     fn letter_chat(&self, number: u32) -> Option<u32> {
         Some(self.comms.letter_chat).filter(|c| number == 1 && self.comms.gone_chat != Some(*c))

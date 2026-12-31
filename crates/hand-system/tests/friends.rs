@@ -820,7 +820,7 @@ impl Reference {
             while let Ok(n @ 1..) = s.read(&mut b) {
                 for p in b[..n].iter().filter_map(|b| decoder.push(*b).map(<[u8]>::to_vec)) {
                     self.passed += 1;
-                    if self.loses == 0 || self.passed % self.loses != 0 {
+                    if !self.passed.is_multiple_of(self.loses) {
                         a.net.give(&p);
                     }
                 }
@@ -829,7 +829,7 @@ impl Reference {
         let mut out = vec![];
         go(clock, &mut [a], 20, |_, p| {
             self.passed += 1;
-            if self.loses == 0 || self.passed % self.loses != 0 {
+            if !self.passed.is_multiple_of(self.loses) {
                 out.extend(Framing::Hdlc.encode(p));
             }
             false

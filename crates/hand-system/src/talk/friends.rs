@@ -423,7 +423,7 @@ impl Talk<'_> {
     }
 
     /// How this message is kept. Its text goes into the store.
-    pub(super) fn from_letter(&self, chat: usize, l: &Letter, text: &str) -> Kept {
+    pub(super) fn line_of_letter(&self, chat: usize, l: &Letter, text: &str) -> Kept {
         let at = self.now.unix;
         let fresh = match () {
             () if at != 0 && l.time > at.saturating_add(super::AHEAD) => Freshness::Ahead,

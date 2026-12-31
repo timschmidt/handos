@@ -244,10 +244,8 @@ impl Core {
                     self.finish(line, slot, outbox, Became::Refused, now, rng);
                 }
             }
-            Event::ResourceProof(proof) => {
-                if outbox.parts.as_ref().is_some_and(|p| p.proven(proof)) {
-                    self.finish(line, slot, outbox, Became::Delivered, now, rng);
-                }
+            Event::ResourceProof(proof) if outbox.parts.as_ref().is_some_and(|p| p.proven(proof)) => {
+                self.finish(line, slot, outbox, Became::Delivered, now, rng);
             }
             _ => {}
         }

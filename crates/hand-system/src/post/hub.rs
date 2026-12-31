@@ -745,7 +745,6 @@ impl Core {
         (h.until, h.asked) = (now + HOLD, false);
     }
 
-    #[expect(clippy::too_many_arguments, reason = "all of `message`")]
     fn hand_over<M: RawMutex>(
         &mut self,
         line: &Line<M>,

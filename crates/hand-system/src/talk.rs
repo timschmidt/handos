@@ -147,6 +147,10 @@ const MOST_READ: u32 = 48;
 /// So far ahead is a clock that nobody set right, in seconds.
 const AHEAD: u32 = 86_400;
 
+/// Calls its second argument with the whole text of the message with this
+/// number.
+type Whole<'a> = dyn Fn(u32, &mut dyn FnMut(&str)) + 'a;
+
 #[derive(Clone, Copy)]
 struct Room {
     unread: u32,
@@ -292,7 +296,8 @@ pub struct Talk<'m> {
     open: bool,
     /// A bit for each friend of whom the connection does not know the latest.
     unknown: u32,
-    /// The message that is just coming in parts was here before.
+    /// The text message that is just coming in parts was here before.
+    #[cfg(feature = "cellular")]
     repeated: bool,
     /// The radio of the mesh listens since then, in ms of the running time.
     listens: Option<u64>,
@@ -367,6 +372,7 @@ impl<'m> Talk<'m> {
             leaving: None,
             open: false,
             unknown: 0,
+            #[cfg(feature = "cellular")]
             repeated: false,
             listens: None,
             heard_ms: 0,
@@ -816,9 +822,8 @@ impl<'m> Talk<'m> {
 
     /// The conversations, the latest first, whose name or messages have a word
     /// that begins with `what`. Each comes once, with its newest message that
-    /// has it. `whole` calls its second argument with the text of a stored
-    /// message; only the newest long ones are read so.
-    pub(crate) fn find(&self, what: &str, whole: &dyn Fn(u32, &mut dyn FnMut(&str)), hit: &mut dyn FnMut(Hit)) {
+    /// has it. Only the newest long ones are read whole.
+    pub(crate) fn find(&self, what: &str, whole: &Whole<'_>, hit: &mut dyn FnMut(Hit)) {
         let mut key = Str::<48>::new();
         what.trim().chars().for_each(|c| fold(c, |c| key.push_str(c.encode_utf8(&mut [0; 4]))));
         if key.is_empty() {

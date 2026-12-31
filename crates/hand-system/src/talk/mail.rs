@@ -400,7 +400,7 @@ impl<F: NorFlash> Inner<'_, F> {
         {
             return Ok((true, None));
         }
-        let mut k = talk.from_letter(c, l, self.letter.text());
+        let mut k = talk.line_of_letter(c, l, self.letter.text());
         k.stored = self.post(stored, &k, true)?;
         k.unsaved = false;
         Ok((true, Some(talk.friend_writes(k))))
