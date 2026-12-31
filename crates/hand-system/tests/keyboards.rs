@@ -410,10 +410,43 @@ fn a_radio_that_does_not_start_is_left_alone() {
 fn a_paired_one_that_does_not_know_us_any_more() {
     let mut a = Air::with_board(&Parts::new());
     a.tell(News::Lost);
+    assert!(!a.row(1).again);
     a.tell(News::Unusable(addr(1), Trouble::Forgotten));
     assert_eq!(&*a.row(1).state, "Pair it again");
+    assert!(a.row(1).again);
     a.tell(News::Back(addr(1)));
     assert_eq!(&*a.row(1).state, "Connected");
+    assert!(!a.row(1).again);
+    // What the row says can be done right there. This one has another address
+    // each day, so it has to be looked for.
+    a.tell(News::Lost);
+    a.tell(News::Unusable(addr(1), Trouble::Forgotten));
+    a.sys.pair_keyboard(a.row(1).id);
+    assert_eq!(a.wait(1), [Wants::Look]);
+    assert_eq!(a.step(), None);
+    a.tell(News::Looked);
+    // One that keeps its address is called at once, and if that goes wrong
+    // nothing is lost.
+    let plain = Bond { identity: None, ..bond(2, true) };
+    a.calls(2);
+    a.tell(News::Paired(plain));
+    a.sys.end_keyboard_step();
+    a.tell(News::Lost);
+    a.tell(News::Unusable(addr(2), Trouble::Forgotten));
+    for well in [false, true] {
+        a.sys.pair_keyboard(a.row(2).id);
+        assert_eq!(a.wait(1), [Wants::Pair(addr(2))]);
+        assert_eq!(a.sys.keyboards(), 2);
+        if well {
+            a.tell(News::Paired(plain));
+            assert_eq!(a.step(), Some(KeyboardStep::Done));
+        } else {
+            a.tell(News::Failed(Trouble::Gone));
+            assert_eq!(a.step(), Some(KeyboardStep::Failed(KeyboardTrouble::Gone)));
+        }
+        a.sys.end_keyboard_step();
+    }
+    assert_eq!((a.sys.keyboards(), &*a.row(2).state), (2, "Connected"));
 }
 
 /// A flash that takes nothing: the keyboard works, and the owner hears that it

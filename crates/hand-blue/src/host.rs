@@ -41,6 +41,9 @@ pub struct Times {
     /// Until an address that was just heard answers. Some tell only every 1.3 s
     /// that they are there, and 5 s were too short for a PC that played one.
     pub connect: Duration,
+    /// Before it is asked for encryption. Asked at once, a PC with BlueZ 5.88
+    /// ended the connection, every time.
+    pub settle: Duration,
     /// Until a paired one is encrypted.
     pub secure: Duration,
     /// All of the pairing, with the typing of the passkey. The other side may
@@ -53,7 +56,7 @@ pub struct Times {
     /// Until a connection has ended that we end.
     pub end: Duration,
     /// After a paired one could not be used, twice as long each time, up to 16
-    /// times this. If it was only gone, always this.
+    /// times this. If it was only gone, always a fifth of this.
     pub again: Duration,
 }
 
@@ -62,6 +65,7 @@ impl Default for Times {
         Self {
             look: Duration::from_secs(60),
             connect: Duration::from_secs(12),
+            settle: Duration::from_millis(300),
             secure: Duration::from_secs(5),
             pair: Duration::from_secs(90),
             answer: Duration::from_secs(60),
@@ -237,6 +241,9 @@ impl<M: RawMutex> Rest<M> {
         }
     }
 }
+
+/// So often a connection is begun that does not come about.
+const TRIES: u8 = 4;
 
 /// How [`run`] ended.
 enum End {
@@ -463,7 +470,16 @@ impl<M: RawMutex> Desk<'_, M> {
             self.with.set(bond.map(|b| b.address));
             self.answer.reset();
             self.ready.set(false);
-            let ended = select(self.meet(stack, central, guard, at, &goal), self.cut()).await;
+            let mut tries = 1;
+            let ended = loop {
+                let ended = select(self.meet(stack, central, guard, at, &goal), self.cut()).await;
+                let again = matches!(ended, Either::First(Trouble::Gone)) && guard.never_was() && tries < TRIES;
+                if !again {
+                    break ended;
+                }
+                tries += 1;
+                self.leave(stack, guard).await;
+            };
             // Whatever happened: no more keys, and no connection.
             guard.open(Default::default());
             guard.allow_pairing(false);
@@ -481,9 +497,14 @@ impl<M: RawMutex> Desk<'_, M> {
                     if why != Trouble::Gone {
                         self.tell(News::Unusable(b.address, why)).await;
                     }
-                    rest = Instant::now() + self.times.again * (1 << vain);
-                    // It may be here in a moment, and then somebody waits for it.
-                    vain = if why == Trouble::Gone { 0 } else { (vain + 1).min(4) };
+                    // It was heard just now, so it may be here in a moment, and
+                    // then somebody waits for it.
+                    if why == Trouble::Gone {
+                        (vain, rest) = (0, Instant::now() + self.times.again / 5);
+                    } else {
+                        rest = Instant::now() + self.times.again * (1 << vain);
+                        vain = (vain + 1).min(4);
+                    }
                 }
                 (Either::Second(()), _) => {}
             }
@@ -726,6 +747,7 @@ impl<M: RawMutex> Desk<'_, M> {
     where
         T::Error: From<ReadHciError<Infallible>>,
     {
+        Timer::after(self.times.settle).await;
         conn.request_security().map_err(|_| Trouble::Refused)?;
         loop {
             // If it refuses, the host stack would pair again, which goes nowhere.

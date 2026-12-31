@@ -1,6 +1,6 @@
 # Bluetooth keyboards
 
-The usual firmware has no Bluetooth yet. This chapter is about one that was built with it, for a trial. It works in the simulator, with keyboards that are pretended. On the device nobody has tried it.
+The usual firmware has no Bluetooth yet. This chapter is about one that was built with it, for a trial. It has been tried on the device with a computer that played a keyboard, but not yet with a real one.
 
 ## Which ones work
 
@@ -45,6 +45,8 @@ Its keys do what the built-in ones do, on every page. **Settings**, **Keys & tou
 | Windows or Command, alone | Home | Home |
 
 It cannot lock the device, switch it off, or start a recording. Its keys for the volume and for music do nothing.
+
+If the list says **Pair it again**, the keyboard has forgotten this device, for instance after a reset. Put it into pairing mode and tap it.
 
 If the connection ends while a key is down, that key is let go.
 

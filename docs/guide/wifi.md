@@ -13,7 +13,7 @@ Wi-Fi sets the clock, and lets your own apps fetch something from the web if you
 
 The line of the network says how it went: **Connected**, **Wrong password**, **No address** and so on. Next time it joins by itself.
 
-Finding networks was seen on the device. Joining one has not been tried there yet.
+Finding networks, joining one with WPA2 and joining it again by itself were seen on the device, with one router.
 
 ## What does not work
 

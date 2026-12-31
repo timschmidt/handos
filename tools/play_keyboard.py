@@ -296,8 +296,8 @@ class Trial:
         if values.get("Connected"):
             self.say("A device is connected.")
         elif "Connected" in values and path in self.met:
+            # bluetoothd remembers for a paired device that it listens, and does not tell again.
             self.say("The connection has ended.")
-            self.listens = False
             self.queue.clear()
         if values.get("Paired"):
             self.say("Paired.")

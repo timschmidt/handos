@@ -44,7 +44,7 @@ These are in the firmware and work in the simulator. On the device they have not
 ## Not in the firmware
 
 - Charging the battery. It stays off until the reading of the battery's temperature has been confirmed.
-- Bluetooth, in the usual firmware. One that is built with it knows [keyboards](keyboards.md), and nobody has tried that on a device. Phones, headphones and everything else are in none.
+- Bluetooth, in the usual firmware. One that is built with it knows [keyboards](keyboards.md); on the device that was tried with a computer that played one, not with a real one. Phones, headphones and everything else are in none.
 - A VPN. WireGuard is planned.
 - Mobile data, and in the usual firmware everything else that needs a SIM card.
 

@@ -465,7 +465,9 @@ impl<F: NorFlash> Keyboards<F> {
                 Some((_, t)) => words.keyboard_troubles[t as usize][0].into(),
                 None => say(Word::Paired),
             };
-            return Some(Keyboard { id: id(b.address), name: name(&b.name), state, paired: true, connected, bars: 0 });
+            let again = self.is_strange(b);
+            let (id, name) = (id(b.address), name(&b.name));
+            return Some(Keyboard { id, name, state, paired: true, again, connected, bars: 0 });
         }
         let f = self.unpaired().nth(i.checked_sub(paired)?)?;
         Some(Keyboard {
@@ -474,6 +476,7 @@ impl<F: NorFlash> Keyboards<F> {
             state: say(Word::Found),
             bars: bars(f.signal),
             paired: false,
+            again: false,
             connected: false,
         })
     }
@@ -526,10 +529,27 @@ impl<F: NorFlash> Keyboards<F> {
         }
     }
 
+    /// It said that it does not know us.
+    fn is_strange(&self, b: &Bond) -> bool {
+        self.trouble == Some((b.address, Fault::Forgotten)) && self.connected != Some(b.address)
+    }
+
+    /// One that was found, or one of ours that does not know us any more. What
+    /// is kept of that one stays until it is paired.
     pub(crate) fn pair(&mut self, which: u64) {
-        let Some(f) = self.unpaired().find(|f| id(f.address) == which).copied() else { return };
+        let strange = self.bonds.iter().flatten().find(|b| id(b.address) == which && self.is_strange(b));
+        let f = match strange {
+            // Its address of today is not known.
+            Some(b) if b.identity.is_some() => return self.look(),
+            Some(b) => Found { address: b.address, name: b.name, signal: 0 },
+            None => match self.unpaired().find(|f| id(f.address) == which) {
+                Some(f) => *f,
+                None => return,
+            },
+        };
+        let known = strange.is_some();
         (self.agreed, self.changed) = (false, true);
-        if self.bonds.iter().all(Option::is_some) {
+        if !known && self.bonds.iter().all(Option::is_some) {
             self.pairing = Some((f, Step::Failed(Fault::Full)));
             return;
         }

@@ -349,6 +349,8 @@ pub struct Keyboard {
     pub name: Str<32>,
     pub state: Str<48>,
     pub paired: bool,
+    /// It is paired, but knows us no more: it can be paired again as it stands.
+    pub again: bool,
     pub connected: bool,
     /// 0 to 4, of one that is not paired.
     pub bars: u8,

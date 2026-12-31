@@ -490,7 +490,16 @@ impl Outer {
 
     fn add(&mut self, id: u64, name: &str, state: &str, bars: u8) {
         let paired = bars == 0;
-        let k = Keyboard { id, name: name.into(), state: state.into(), paired, connected: state == "Connected", bars };
+        let again = false;
+        let k = Keyboard {
+            id,
+            name: name.into(),
+            state: state.into(),
+            paired,
+            again,
+            connected: state == "Connected",
+            bars,
+        };
         if let Some(free) = self.list.iter_mut().find(|k| k.is_none()) {
             *free = Some(k);
         }

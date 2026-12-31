@@ -83,7 +83,7 @@ impl Screen for Bluetooth {
         }
         if let Some(ListEvent::Open(i)) = opened
             && let Some(k) = cx.sys.keyboard(i)
-            && !k.paired
+            && (!k.paired || k.again)
         {
             cx.sys.pair_keyboard(k.id);
             return Nav::Go(Id::KeyboardPair, 0);

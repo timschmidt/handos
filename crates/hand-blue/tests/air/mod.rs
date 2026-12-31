@@ -94,6 +94,9 @@ struct State {
     poses: Option<[u8; 6]>,
     dice: u64,
     hang_ups: usize,
+    misses: usize,
+    /// The central has begun one, and nobody is there.
+    missed: bool,
 }
 
 pub struct Air(RefCell<State>);
@@ -160,6 +163,8 @@ impl Air {
             poses: None,
             dice: seed | 1,
             hang_ups: 0,
+            misses: 0,
+            missed: false,
         };
         Self(RefCell::new(state))
     }
@@ -261,6 +266,12 @@ impl Air {
         self.0.borrow_mut().hang_ups = times;
     }
 
+    /// So often a connection does not come about: the controller of the central
+    /// tells of one, and the peer knows nothing of it.
+    pub fn miss(&self, times: usize) {
+        self.0.borrow_mut().misses = times;
+    }
+
     /// Any packet for the host of the central, with its kind in front.
     pub fn raw(&self, packet: &[u8]) {
         self.0.borrow_mut().sides[0].give(packet.to_vec());
@@ -281,6 +292,7 @@ impl Air {
 
     fn pass(&self, from: Who, packet: &[u8]) {
         let mut s = self.0.borrow_mut();
+        s.notice(from);
         if !s.linked {
             return;
         }
@@ -305,6 +317,7 @@ impl Air {
 
     fn command(&self, who: Who, c: &[u8]) {
         let mut s = self.0.borrow_mut();
+        s.notice(who);
         let op = u16::from_le_bytes([c[0], c[1]]);
         let data = &c[3..];
         let me = who as usize;
@@ -386,6 +399,7 @@ impl Air {
                 let d = s.dice.to_le_bytes();
                 s.sides[me].done(op, &d);
             }
+            0x2019 if !s.linked => s.sides[me].begun(op),
             0x2019 if s.hang_ups > 0 => {
                 s.hang_ups -= 1;
                 s.sides[me].begun(op);
@@ -429,6 +443,13 @@ impl Air {
 }
 
 impl State {
+    /// The controller has waited for an answer for a while.
+    fn notice(&mut self, who: Who) {
+        if who == Who::Central && core::mem::take(&mut self.missed) {
+            self.sides[0].event(0x05, &[0, HANDLE as u8, 0, 0x3e]);
+        }
+    }
+
     /// Whoever looks hears whoever tells, and whoever calls gets it.
     fn meet(&mut self) {
         for i in 0..2 {
@@ -447,6 +468,16 @@ impl State {
             }
             if self.sides[i].calls == Some(addr) {
                 self.sides[i].calls = None;
+                if self.misses > 0 {
+                    self.misses -= 1;
+                    self.links += 1;
+                    let mut e = vec![1, 0, HANDLE as u8, 0, 0, 1];
+                    e.extend_from_slice(&addr);
+                    e.extend_from_slice(&[24, 0, 0, 0, 200, 0, 0]);
+                    self.sides[i].event(0x3e, &e);
+                    self.missed = true;
+                    continue;
+                }
                 self.sides[other].heard = false;
                 (self.linked, self.encrypted) = (true, false);
                 self.links += 1;

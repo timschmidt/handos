@@ -48,6 +48,7 @@ pub fn quick() -> Times {
     Times {
         look: ms(400),
         connect: ms(300),
+        settle: ms(5),
         secure: ms(300),
         pair: ms(2000),
         answer: ms(500),

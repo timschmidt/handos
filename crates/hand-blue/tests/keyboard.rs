@@ -186,6 +186,35 @@ fn a_paired_one_with_another_key_types_nothing() {
     }
 }
 
+/// Seen on the device, too: a connection that the controller tells of, and that
+/// ends before the other side has said a word. One tries again.
+#[test]
+fn a_connection_that_does_not_come_about_is_begun_again() {
+    let made = Made::new(IoCapabilities::KeyboardOnly);
+    play(&made, Bonds::default(), async |o| {
+        o.air.miss(3);
+        let bond = o.pair().await;
+        o.order(Order::Bonds(bonds(bond))).await;
+        assert_eq!(o.air.links(), 4);
+        made.press(0, &[A]);
+        assert_eq!(o.change().await, (A, true));
+        o.air.end(air::TIMED_OUT);
+        o.air.miss(3);
+        o.until(|n| matches!(n, News::Back(PEER)).then_some(())).await;
+        assert_eq!(o.air.links(), 8);
+    });
+    // But not for ever, if somebody waits for an answer.
+    let made = Made::new(IoCapabilities::KeyboardOnly);
+    play(&made, Bonds::default(), async |o| {
+        let f = o.find().await;
+        o.air.miss(4);
+        o.order(Order::Pair(f)).await;
+        let why = o.until(|n| if let News::Failed(t) = n { Some(*t) } else { None }).await;
+        assert_eq!((why, o.air.links()), (Trouble::Gone, 4));
+        o.pair().await;
+    });
+}
+
 /// Seen on the device: the other side ended the connection while it was being
 /// encrypted. That says nothing about the key, and nobody has to pair again.
 #[test]

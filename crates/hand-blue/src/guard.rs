@@ -148,6 +148,8 @@ struct Gate {
     encrypted: bool,
     /// See [`Guard::unknown`].
     unknown: bool,
+    /// See [`Guard::never_was`].
+    never: bool,
     pairing: bool,
     /// Zero is no place.
     door: [u16; INPUTS],
@@ -174,6 +176,7 @@ impl Gate {
             link: None,
             encrypted: false,
             unknown: false,
+            never: false,
             pairing: false,
             door: [0; INPUTS],
             whole: [0; HEAD + LONGEST],
@@ -250,6 +253,7 @@ impl Gate {
                     let unknown = self.unknown || !self.encrypted && matches!(d[3], 0x05 | 0x06 | 0x3d);
                     self.close();
                     self.unknown = unknown;
+                    self.never = d[3] == 0x3e;
                     came.ended = true;
                 }
             }
@@ -317,7 +321,7 @@ impl Gate {
         let new = d[1] == 0 && self.link.is_none();
         if new {
             self.close();
-            self.unknown = false;
+            (self.unknown, self.never) = (false, false);
             self.link = Some(le(&d[2..]));
         }
         new
@@ -549,7 +553,13 @@ impl<T: Transport> Guard<T> {
         }
     }
 
-    /// The same, as far as it is known now.
+    /// Whether the last connection ended before the other side had said
+    /// anything. That happens now and then, and one tries again. Says so once.
+    pub fn never_was(&self) -> bool {
+        core::mem::take(&mut self.gate.borrow_mut().never)
+    }
+
+    /// As [`unknown`](Self::unknown), as far as it is known now.
     pub fn is_unknown(&self) -> bool {
         self.gate.borrow().unknown
     }

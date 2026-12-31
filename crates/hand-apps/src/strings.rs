@@ -183,7 +183,7 @@ strings! {
         ["Did not answer", "It does not answer. Is it still in pairing mode, and near?"],
         ["Too old", "It cannot pair in the safe way (LE Secure Connections). HandOS does not use an older one."],
         ["Wrong number", "The number was wrong, or came too late. Each try has a new one."],
-        ["Pair it again", "It does not know this device any more. Forget it here, and pair it again."],
+        ["Pair it again", "It does not know this device any more. Put it into pairing mode, and choose it here once more."],
         ["Not a keyboard", "It has no keys that HandOS understands."],
         ["Refused", "It did not go through with it. Try again."],
         ["No room", "Four keyboards are paired. Forget one of them first."],
