@@ -91,6 +91,15 @@ impl Card {
         Ok(Self::File(disk))
     }
 
+    /// Whether there is a file system on it.
+    ///
+    /// # Errors
+    /// Those of the file system.
+    pub fn look(&mut self) -> Result<(), Error<HostError>> {
+        let options = MountOptions { read_only: true, ..MountOptions::default() };
+        block_on(Volume::mount(self, &mut [CacheSlot::EMPTY; 8], options)).map(|_| ())
+    }
+
     /// The file system on it, for good.
     ///
     /// # Errors

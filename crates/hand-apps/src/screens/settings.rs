@@ -218,6 +218,8 @@ fn rows(s: &'static Strings, page: u32) -> (&'static [Item], &'static [What]) {
 /// Question ids.
 const FORMAT: u32 = 0;
 const EJECT: u32 = 1;
+/// The second question, after [`FORMAT`].
+const FORMAT_SURE: u32 = 3;
 const REGION: u32 = 100;
 
 /// Argument: the page, as its place in `Strings::pages`.
@@ -367,6 +369,8 @@ impl SettingsPage {
             let line: Str<40> = match space {
                 _ if i == 0 && card_use == CardUse::Closing => s.working.into(),
                 _ if i == 0 && card_use == CardUse::Out => s.ejected.into(),
+                _ if i == 0 && card_use == CardUse::Formatting => s.formatting.into(),
+                _ if i == 0 && card_use == CardUse::Unreadable => s.unreadable.into(),
                 Some(_) => text!("{} {} {}", kb(free), s.free_of[0], kb(all)),
                 None if cx.sys.has(Part::Card) => "…".into(),
                 None => s.free_of[1].into(),
@@ -382,7 +386,11 @@ impl SettingsPage {
             let r = Rect::new(0, 101 + i as i32 * ROW_COMPACT, SCREEN.w, ROW_COMPACT);
             draw_row(&mut ui.c, r, &Row::new(name).value(&used), false);
         }
-        let note = if card_use == CardUse::Out { s.ejected_note } else { s.storage_page_note };
+        let note = match card_use {
+            CardUse::Out => s.ejected_note,
+            CardUse::Unreadable => s.format_note,
+            _ => s.storage_page_note,
+        };
         ui.c.paragraph(8, 230, 224, 13, note, &SMALL, Ink::Black);
         let trash = cx.sys.trash_on_card();
         if trash > 0 {
@@ -392,7 +400,8 @@ impl SettingsPage {
         // How full it is can take a while to find out, and nobody waits for that.
         let card = cx.sys.has(Part::Card);
         let make = |label| match card_use {
-            CardUse::Closing => Button::new(label).disabled(s.working),
+            CardUse::Closing | CardUse::Formatting => Button::new(label).disabled(s.working),
+            CardUse::Unreadable if label == s.format => Button::new(label),
             _ if !card => Button::new(label).disabled(s.free_of[1]),
             _ => Button::new(label),
         };
@@ -402,7 +411,7 @@ impl SettingsPage {
             if bar.left(Button::new(s.use_card).enter()) {
                 cx.sys.request(Request::UseCard);
             }
-        } else if built(cx, Request::EjectCard) && bar.left(make(s.eject)) {
+        } else if card_use != CardUse::Unreadable && built(cx, Request::EjectCard) && bar.left(make(s.eject)) {
             match card_use {
                 CardUse::Open => {
                     cx.ask(Question {
@@ -419,7 +428,10 @@ impl SettingsPage {
         }
         if card_use != CardUse::Out && built(cx, Request::FormatCard) && bar.left(make(s.format)) {
             let (head, body, yes) = (s.format_head, s.format_ask.into(), s.format_yes);
-            cx.ask(Question { id: FORMAT, head, body, icon: Some(&icons::ALERT), yes });
+            match card_use {
+                CardUse::Held(why) => cx.toast(why),
+                _ => cx.ask(Question { id: FORMAT, head, body, icon: Some(&icons::ALERT), yes }),
+            }
         }
         if bar.right(s.trash) { Nav::Go(Id::Trash, 0) } else { Nav::Stay }
     }
@@ -518,7 +530,15 @@ impl Screen for SettingsPage {
                 Some(What::Choice(p)) => cx.sys.set_pref(*p, v.into()),
                 _ => {}
             },
-            Message::Confirmed(FORMAT) => cx.sys.request(Request::FormatCard),
+            Message::Confirmed(FORMAT) => {
+                let body = match cx.sys.card_space() {
+                    Some(Space { free, all }) => text!("{} {}", kb(all.saturating_sub(free)), s.format_used),
+                    None => s.format_unknown.into(),
+                };
+                let icon = Some(&icons::ALERT);
+                cx.ask(Question { id: FORMAT_SURE, head: s.format_sure, body, icon, yes: s.format_sure_yes });
+            }
+            Message::Confirmed(FORMAT_SURE) => cx.sys.request(Request::FormatCard),
             Message::Confirmed(EJECT) => cx.sys.request(Request::EjectCard),
             Message::Confirmed(super::update::INSTALL) => cx.sys.request(Request::InstallUpdate(self.build)),
             Message::Confirmed(id) => cx.sys.set_pref(Pref::Region, id.saturating_sub(REGION) as i32),

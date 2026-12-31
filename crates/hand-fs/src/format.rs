@@ -129,13 +129,29 @@ async fn write1<D: BlockDevice>(dev: &mut D, lba: u32, s: &Sector) -> Result<(),
 
 // ------------------------------------------------------------------ FAT32
 
+/// Where the files begin, in sectors of the device: on a multiple of this. A
+/// card erases much at once, and is slow and wears more if the clusters lie
+/// across its borders. The steps are those that cards of this size are sold
+/// with: 4 MiB to 32 GiB, 16 MiB to 128 GiB, 32 MiB to 512 GiB, 64 MiB above.
+/// Below 1 GiB that would be a loss, and a cluster has to do.
+const fn boundary(sectors: u32, cluster: u32) -> u32 {
+    let unit = match sectors {
+        0..0x20_0000 => 1,
+        0x20_0000..=EXFAT_ABOVE => 1 << 13,
+        0x400_0001..=0x1000_0000 => 1 << 15,
+        0x1000_0001..=0x4000_0000 => 1 << 16,
+        _ => 1 << 17,
+    };
+    if unit > cluster { unit } else { cluster }
+}
+
 /// FAT32 clusters must number at least this (fewer is FAT16 by definition).
 const FAT32_MIN_CLUSTERS: u32 = 65_525;
 
 /// The FAT32 layout of `sectors` from `start`: (sectors per cluster,
 /// reserved sectors, sectors per FAT, clusters). Clusters of 32 KiB (the
 /// SD specification's for SDHC), halved until there are enough of them;
-/// the data area starts on a cluster boundary of the device.
+/// the data area starts on a [`boundary`] of the device.
 fn fat32_layout(start: u32, sectors: u32, cluster: Option<u32>) -> Option<(u32, u32, u32, u32)> {
     let mut spc = cluster.unwrap_or(64);
     if spc > 128 {
@@ -147,7 +163,7 @@ fn fat32_layout(start: u32, sectors: u32, cluster: Option<u32>) -> Option<(u32, 
         let rough = sectors.saturating_sub(32) / spc;
         let fat = (rough + 2).div_ceil(128);
         let data = start + 32 + 2 * fat;
-        let reserved = 32 + (align_up(data, spc) - data);
+        let reserved = 32 + (align_up(data, boundary(sectors, spc)) - data);
         let clusters = sectors.saturating_sub(reserved + 2 * fat) / spc;
         if (FAT32_MIN_CLUSTERS + 16..0x0FFF_FFF0).contains(&clusters) {
             return Some((spc, reserved, fat, clusters));
@@ -168,9 +184,11 @@ async fn fat32<D: BlockDevice>(
     buf: &mut [Sector],
 ) -> Result<Formatted, D::Error> {
     let (spc, reserved, fat, clusters) = fat32_layout(start, sectors, cluster).ok_or(Error::Unsupported)?;
-    // The old boot sectors go first; then the reserved area, both FATs
-    // and the root directory's cluster (2) are zeroed.
-    zero(dev, start, reserved + 2 * fat + spc, buf).await?;
+    // The old boot sectors go first; then both FATs and the root directory's
+    // cluster (2) are zeroed. Behind the first 32 nobody reads what is
+    // reserved, and it can be 4 MiB.
+    zero(dev, start, reserved.min(32), buf).await?;
+    zero(dev, start + reserved, 2 * fat + spc, buf).await?;
     let s = &mut buf[0];
     // FAT: media, end of chain, the root directory's cluster.
     *s = [0; SECTOR_SIZE];
@@ -243,7 +261,8 @@ fn label83(s: &mut Sector) {
 /// exFAT layout of `sectors` from `start`: (sectors per cluster, FAT
 /// offset, FAT length, heap offset, clusters). Clusters as mkfs.exfat
 /// chooses them by size (4 KiB to 256 MiB, 32 KiB to 32 GiB, 128 KiB
-/// above); the FAT and the heap start on cluster boundaries of the device.
+/// above); the FAT starts on a cluster boundary of the device, and the heap on
+/// a [`boundary`].
 fn exfat_layout(start: u32, sectors: u32, cluster: Option<u32>) -> Option<(u32, u32, u32, u32, u32)> {
     let spc = match (cluster, sectors) {
         (Some(c), _) => c,
@@ -254,7 +273,7 @@ fn exfat_layout(start: u32, sectors: u32, cluster: Option<u32>) -> Option<(u32, 
     let fat_off = align_up(start + 24, spc) - start;
     let rough = sectors.checked_sub(fat_off)? / spc;
     let fat_len = align_up((rough + 2).div_ceil(128), spc);
-    let heap = align_up(start + fat_off + fat_len, spc) - start;
+    let heap = align_up(start + fat_off + fat_len, boundary(sectors, spc)) - start;
     let clusters = sectors.checked_sub(heap)? / spc;
     (16..=0xFFFF_FFF5).contains(&clusters).then_some((spc, fat_off, fat_len, heap, clusters))
 }
@@ -497,7 +516,7 @@ mod tests {
         // data area on a cluster boundary.
         let (spc, res, fat, cl) = fat32_layout(8192, (1 << 26) - 8192, None).unwrap();
         assert_eq!(spc, 64);
-        assert_eq!((8192 + res + 2 * fat) % spc, 0);
+        assert_eq!((8192 + res + 2 * fat) % 8192, 0);
         assert!(fat * 128 >= cl + 2);
         // 64 MiB: clusters halved until FAT32 has enough.
         let (spc, _, fat, cl) = fat32_layout(0, 1 << 17, None).unwrap();
@@ -508,7 +527,7 @@ mod tests {
         let n = 499_712_000u32;
         let (spc, fo, fl, heap, cl) = exfat_layout(8192, n, None).unwrap();
         assert_eq!(spc, 256);
-        assert_eq!(((8192 + fo) % spc, (8192 + heap) % spc), (0, 0));
+        assert_eq!(((8192 + fo) % spc, (8192 + heap) % 65536), (0, 0));
         assert!(fl * 128 >= cl + 2 && heap + cl * spc <= n);
     }
 }

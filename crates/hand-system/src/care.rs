@@ -11,7 +11,7 @@ use crate::proof::write_all;
 use hand_apps::Notice;
 use hand_apps::services::{CardUse, Crash};
 use hand_apps::strings::Strings;
-use hand_fs::{BlockDevice, Error, OpenMode, Volume};
+use hand_fs::{BlockDevice, Error, OpenMode, Sector, Volume};
 use hand_ui::{Str, text};
 
 /// The folder of the reports. The owner is to find it, so it is not hidden.
@@ -35,6 +35,45 @@ enum Leaving {
     Out,
 }
 
+/// What for.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Goal {
+    #[default]
+    Eject,
+    /// Everything on it goes, and it is empty then.
+    Format,
+}
+
+/// Why a card could not be formatted: the places in `Strings::format_failed`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NotFormatted {
+    /// It is divided in a way that we do not know. Nothing was written.
+    Layout,
+    /// It may only be read.
+    Locked,
+    /// It went away, or it is broken.
+    Card,
+}
+
+impl<E> From<Error<E>> for NotFormatted {
+    fn from(e: Error<E>) -> Self {
+        match e {
+            Error::Io(_) => Self::Card,
+            _ => Self::Layout,
+        }
+    }
+}
+
+/// Makes the card empty. Nobody may have its file system. It takes some
+/// seconds; if the card goes away meanwhile, there is no file system on it.
+///
+/// # Errors
+/// Why not.
+pub async fn format<D: BlockDevice>(card: &mut D, serial: u32, buf: &mut [Sector]) -> Result<(), NotFormatted> {
+    hand_fs::format::format(card, None, serial, buf).await?;
+    Ok(())
+}
+
 /// Why the card cannot go now: the places in `Strings::eject_held`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Held {
@@ -43,6 +82,8 @@ pub(crate) enum Held {
     Copy,
     Computer,
     Update,
+    /// Only for formatting: the keys were pressed by a computer.
+    Typed,
 }
 
 /// See the [module's](self) description.
@@ -55,6 +96,12 @@ pub struct Care {
     kept: bool,
     news: Option<Notice>,
     leaving: Leaving,
+    goal: Goal,
+    /// There is a card without a file system that we know. Whoever looks for
+    /// the card says so, after [`Joined::set_card`](crate::Joined::set_card).
+    pub is_unreadable: bool,
+    /// A computer has pressed keys or the glass lately, by the console.
+    pub is_typed: bool,
     /// A computer is sending a file. Whoever has the port says so.
     pub takes_a_file: bool,
 }
@@ -63,6 +110,7 @@ impl Care {
     /// There is a card now, perhaps another one; or there is none.
     pub(crate) fn set_card(&mut self, there: bool) {
         (self.has_card, self.report, self.kept, self.leaving) = (there, None, false, Leaving::No);
+        self.is_unreadable = false;
     }
 
     /// The services have ended what they did: nothing of theirs is open any
@@ -72,6 +120,13 @@ impl Care {
         self.leaving == Leaving::Closed
     }
 
+    /// Whoever finds [`Care::is_closed`] formats the card, and does not let go
+    /// of it.
+    #[must_use]
+    pub fn formats(&self) -> bool {
+        self.goal == Goal::Format && matches!(self.leaving, Leaving::Ends(_) | Leaving::Closed)
+    }
+
     pub(crate) fn is_ending(&self) -> bool {
         matches!(self.leaving, Leaving::Ends(_))
     }
@@ -79,22 +134,26 @@ impl Care {
     /// None while nothing is asked of the card.
     pub(crate) fn state(&self) -> Option<CardUse> {
         match self.leaving {
-            Leaving::No => None,
+            Leaving::No => self.is_unreadable.then_some(CardUse::Unreadable),
+            _ if self.formats() => Some(CardUse::Formatting),
             Leaving::Ends(_) | Leaving::Closed => Some(CardUse::Closing),
             Leaving::Out => Some(CardUse::Out),
         }
     }
 
     /// True if the services are to end what they do.
-    pub(crate) fn eject(&mut self, held: Option<Held>, ms: u64, words: &'static Strings) -> bool {
-        if !self.has_card || self.leaving != Leaving::No {
+    pub(crate) fn leave(&mut self, goal: Goal, held: Option<Held>, ms: u64, words: &'static Strings) -> bool {
+        let can = self.has_card || (goal == Goal::Format && self.is_unreadable);
+        if !can || self.leaving != Leaving::No {
             return false;
         }
         if let Some(why) = held {
             self.news = Some(Notice::Refused(words.eject_held[why as usize]));
             return false;
         }
-        self.leaving = Leaving::Ends(ms);
+        self.goal = goal;
+        // Nothing can be open on one that cannot be read.
+        self.leaving = if self.has_card { Leaving::Ends(ms) } else { Leaving::Closed };
         true
     }
 
@@ -110,6 +169,13 @@ impl Care {
 
     pub(crate) fn out(&mut self, words: &'static Strings) {
         (self.leaving, self.news) = (Leaving::Out, Some(Notice::Told(words.eject_done)));
+    }
+
+    pub(crate) fn formatted(&mut self, done: Result<(), NotFormatted>, words: &'static Strings) {
+        self.news = Some(match done {
+            Ok(()) => Notice::Told(words.format_done),
+            Err(why) => Notice::Refused(words.format_failed[why as usize]),
+        });
     }
 
     pub(crate) fn refuse(&mut self, why: &'static str) {

@@ -35,7 +35,7 @@ fn next() -> Offer {
 }
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 212] = [
+pub static SCENES: [(&str, Scene); 214] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -660,6 +660,16 @@ pub static SCENES: [(&str, Scene); 212] = [
     ("88c-ejected", |s| {
         (s.sys.card, s.sys.tools.card_use) = (false, CardUse::Out);
         s.settings(6);
+    }),
+    ("88d-unreadable", |s| {
+        (s.sys.card, s.sys.tools.card_use) = (false, CardUse::Unreadable);
+        s.settings(6);
+    }),
+    ("88e-format", |s| {
+        s.settings(6);
+        s.tap(100, 303);
+        // Enter alone says no.
+        s.keys(&[Key::Right, Key::Enter]);
     }),
     ("89-time", |s| s.settings(7)),
     ("89b-zone", |s| {

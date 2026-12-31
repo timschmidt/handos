@@ -448,3 +448,73 @@ fn an_empty_page_reads_well() {
     let alarms = lines("61g-no-alarms");
     assert!(alarms.len() == 3 && alarms.iter().all(|l| l.contains(' ')), "{alarms:?}");
 }
+
+/// What the page of the updates and the questions before formatting say when no
+/// screen of the packet shows it: the longest reason, and a card of 2 TB.
+#[test]
+fn what_is_asked_and_told_about_a_card_is_whole() {
+    let yes = [Key::Right, Key::Enter];
+    let long = |all: [&'static str; 11]| all.into_iter().max_by_key(|w| w.len()).unwrap();
+    let en = &hand_apps::strings::EN;
+    let offer = |age, apps_rest| {
+        let shows = if apps_rest { Shows::System } else { Shows::Both };
+        Offer { version: "10.12.14-beta.3".into(), build: 1, kb: 6_400, age, shows, apps_rest }
+    };
+    let update = |state: UpdateState, keys: &[Key]| {
+        let mut s = Stage::new();
+        s.sys.tools.update = state;
+        s.open(Id::SettingsPage, 10);
+        s.keys(keys);
+        s
+    };
+    let format = |used, keys: &[Key]| {
+        let mut s = Stage::new();
+        let at = if let Some(kb) = used {
+            s.sys.card_space = Space { free: 0, all: kb };
+            100
+        } else {
+            (s.sys.card, s.sys.tools.card_use) = (false, CardUse::Unreadable);
+            30
+        };
+        s.open(Id::SettingsPage, 6);
+        s.tap(at, 303);
+        s.keys(keys);
+        s
+    };
+    let all = [
+        ("failed", update(UpdateState::Failed(long(en.update_failed), true), &[]), en.update_waits),
+        ("done", update(UpdateState::Done("10.12.14-beta.3".into()), &[]), en.update_done),
+        ("nothing", update(UpdateState::Nothing, &[]), en.update_where),
+        ("older", update(UpdateState::Found(offer(Age::Older, true)), &[]), en.update_older),
+        ("install", update(UpdateState::Found(offer(Age::Newer, false)), &[Key::Enter]), en.update_ask),
+        ("install older", update(UpdateState::Found(offer(Age::Older, true)), &[Key::Enter]), en.update_ask_older),
+        ("format", format(Some(1_987_654_321), &[]), en.format_ask),
+        ("erase", format(Some(1_987_654_321), &yes), en.format_used),
+        ("erase unknown", format(None, &yes), en.format_unknown),
+    ];
+    let mut bad = vec![];
+    for (name, mut s, says) in all {
+        for size in [0, 1] {
+            sized(&mut s, size);
+            let p = Paper::of(&mut s);
+            bad.extend(faults(&p, false).into_iter().map(|f| format!("{name} {size}: {f}")));
+            let seen = words(&p);
+            let gone: Vec<_> = says.split_whitespace().filter(|w| !seen.contains(*w)).collect();
+            if !gone.is_empty() {
+                bad.push(format!("{name} {size}: gone: {gone:?}"));
+            }
+            if name == "erase" && !p.texts.iter().any(|t| t.text.starts_with("2.0 TB ")) {
+                bad.push(format!("{size}: how much is on it"));
+            }
+            if let Some(dir) = std::env::var_os("SHOW_MINE") {
+                let file =
+                    std::fs::File::create(std::path::Path::new(&dir).join(format!("{name}-{size}.png"))).unwrap();
+                let mut e = png::Encoder::new(file, 240, 320);
+                e.set_color(png::ColorType::Grayscale);
+                let px: Vec<u8> = p.px.iter().map(|b| if *b { 0 } else { 255 }).collect();
+                e.write_header().unwrap().write_image_data(&px).unwrap();
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}

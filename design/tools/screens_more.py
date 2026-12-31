@@ -181,6 +181,28 @@ def set_ejected(c):
     ui.bar(c, ("Use it again", {"default": True}), right=("Trash",))
 
 
+@screen("88d-unreadable", "A card without a file system that HandOS knows: a new one, or one that was pulled out while it was formatted. Only here does Format stand alone.", SET)
+def set_unreadable(c):
+    ui.title(c, "Storage", back=True)
+    y = TOP + 8
+    for name, free, frac in (("Card", "Cannot be read", 0), ("Inside", "3.4 MB free of 5.0 MB", 1.6 / 5)):
+        c.text(8, y, name, "uib")
+        c.text(232, y + 1, free, "small", align="r")
+        ui.progress(c, 8, y + 16, 224, frac, 9)
+        y += 36
+    c.rect(0, 100, W, 1)
+    for i, a in enumerate(("Music", "Pictures", "Recordings", "Maps", "Everything else")):
+        ui.row(c, 101 + i * ROWC, a, value="–", h=ROWC)
+    c.para(8, 230, "HandOS does not know how to read this card. A computer may. If nothing on it is needed, format it.", 224, "small", 13)
+    ui.bar(c, "Format…", right=("Trash",))
+
+
+@screen("88e-format", "The second question about formatting a card. The first names what is lost, this one how much. Neither can be answered by a computer or by a program.", SET)
+def set_format(c):
+    set_storage(c)
+    ui.dialog(c, "Erase everything?", "11 GB are on this card. They cannot be brought back, not from the trash either.", [("Cancel", {"default": True}), ("Erase", {})], "alert")
+
+
 @screen("89-time", "Date and time. The device asks the network first, then GPS; by hand works too.", SET)
 def set_time(c):
     page(c, "Date & time", [("Set by", "from GPS, 2 h ago", "Automatic"), ("Date", None, "Thu 24 Dec 2026"), ("Time", None, "10:41"), ("Time zone", "Summer time by itself", "London>"),

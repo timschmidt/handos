@@ -156,6 +156,17 @@ impl SparseDisk {
     pub fn set_sector(&mut self, lba: u32, s: &Sector) {
         self.new.insert(lba, *s);
     }
+    /// What begins at sector `start`, as a disk of its own.
+    ///
+    /// # Panics
+    /// If that is behind the end.
+    #[must_use]
+    pub fn part(&self, start: u32) -> Self {
+        let mut part = Self::new(self.sectors.checked_sub(start).expect("a sector of this disk"));
+        let all = self.base.iter().chain(&self.new).filter(|(lba, _)| **lba >= start);
+        part.new = all.map(|(lba, s)| (lba - start, *s)).collect();
+        part
+    }
     /// The whole image.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {

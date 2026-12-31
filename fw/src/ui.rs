@@ -755,9 +755,13 @@ async fn serve(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, rings: &
     }
 }
 
-/// Nothing would break, but an update would have to begin anew.
+/// Nothing of the device would break, but an update or the formatting of the
+/// card would have to begin anew.
 fn settled(sys: &System) -> Result<(), &'static str> {
-    if sys.updates.is_at_work() { Err(sys.words.eject_held[4]) } else { Ok(()) }
+    if sys.updates.is_at_work() {
+        return Err(sys.words.eject_held[4]);
+    }
+    if sys.care.formats() { Err(sys.words.eject_busy) } else { Ok(()) }
 }
 
 /// Stores what is open and restarts, or tells the owner why not.

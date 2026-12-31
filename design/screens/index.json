@@ -1106,6 +1106,20 @@
   "grey": false
  },
  {
+  "id": "88d-unreadable",
+  "group": "Settings pages",
+  "note": "A card without a file system that HandOS knows: a new one, or one that was pulled out while it was formatted. Only here does Format stand alone.",
+  "black": 0.098,
+  "grey": false
+ },
+ {
+  "id": "88e-format",
+  "group": "Settings pages",
+  "note": "The second question about formatting a card. The first names what is lost, this one how much. Neither can be answered by a computer or by a program.",
+  "black": 0.147,
+  "grey": false
+ },
+ {
   "id": "89-time",
   "group": "Settings pages",
   "note": "Date and time. The device asks the network first, then GPS; by hand works too.",

@@ -29,6 +29,7 @@ use hand_music::Loan;
 use hand_pim::store::{Error, Work as StoreWork};
 use hand_pim::zone::{Zone, ZoneRule};
 use hand_recorder::fake::{FakeAdc, Signal};
+use hand_system::care;
 use hand_system::dictaphone::{Dictaphone, Ended, Order, ROOM, Takes, Tape};
 use hand_system::folder::{Folder, Rows};
 use hand_system::gallery::{Darkroom, Gallery, Roll};
@@ -188,6 +189,8 @@ pub struct Helpers {
     told: Option<Notice>,
     /// In the slot, but the owner has ejected it.
     ejected: Option<Card>,
+    /// In the slot, but there is no file system on it.
+    unreadable: Option<Card>,
     darkroom: &'static mut Darkroom,
     tape: Tape<'static>,
     /// On the device the recorder works in memory of the player's. Here it only takes its turn.
@@ -272,12 +275,17 @@ impl Helpers {
     /// If there is no file system on it that the device knows. The slot is
     /// empty then.
     pub fn insert(&mut self, sys: &mut Real, card: Option<Card>) -> Result<(), hand_fs::Error<HostError>> {
-        (self.card, self.ejected) = (None, None);
+        (self.card, self.ejected, self.unreadable) = (None, None, None);
         self.net.iter_mut().for_each(Fetcher::new_card);
         self.dock.iter_mut().for_each(Dock::new_card);
         sys.set_card(false);
         self.jukebox.reader.set_card(false);
-        if let Some(c) = card {
+        if let Some(mut c) = card {
+            if let Err(e) = c.look() {
+                self.unreadable = Some(c);
+                sys.care.is_unreadable = true;
+                return Err(e);
+            }
             self.card = Some(c.mount()?);
             sys.set_card(true);
             self.jukebox.reader.set_card(true);
@@ -344,6 +352,11 @@ impl Helpers {
     /// The services have let go of the card, as the owner wants: the others do
     /// so too.
     fn let_go(&mut self, sys: &mut Real) {
+        if sys.care.formats()
+            && let Some(card) = self.unreadable.take()
+        {
+            return self.format(sys, card);
+        }
         let Some(mut v) = self.card.take() else { return sys.set_card(false) };
         if self.tape.progress().is_some() {
             self.card = Some(v);
@@ -356,6 +369,9 @@ impl Helpers {
         }
         self.dock.iter_mut().for_each(Dock::new_card);
         let (card, done) = block_on(v.unmount());
+        if sys.care.formats() {
+            return self.format(sys, card);
+        }
         if done.is_ok() {
             self.ejected = Some(card);
             return sys.card_is_out();
@@ -364,6 +380,20 @@ impl Helpers {
         if is_there {
             sys.card_stays(true);
         }
+    }
+
+    fn format(&mut self, sys: &mut Real, mut card: Card) {
+        let done = block_on(care::format(&mut card, 0x4841_4E44, &mut [[0; 512]; 16]));
+        sys.card_is_formatted(done);
+        // What became of it is told already.
+        let news = sys.card_news();
+        _ = self.insert(sys, Some(card));
+        self.told = news;
+    }
+
+    /// The card without a file system leaves the slot.
+    pub fn take_unreadable(&mut self) -> Option<Card> {
+        self.unreadable.take()
     }
 
     /// The card that the owner has ejected leaves the slot.
@@ -857,6 +887,7 @@ fn build(disk: Disk, maps: Vec<Vec<u8>>, port: Option<u16>) -> Result<(Real, Hel
         chip: None,
         told: None,
         ejected: None,
+        unreadable: None,
         darkroom: keep(Darkroom::new)?,
         tape: Tape::new(vec![0; ROOM].leak()).ok_or("no room for the recorder")?,
         loan: None,

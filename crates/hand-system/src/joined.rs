@@ -3,7 +3,7 @@
 
 use crate::Work;
 use crate::bare::Rest;
-use crate::care::{Care, Held};
+use crate::care::{Care, Goal, Held, NotFormatted};
 use crate::clocks::Clocks as Bells;
 use crate::dictaphone::{Dictaphone, Ended, Progress, params};
 use crate::fetch;
@@ -300,8 +300,9 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     }
 
     /// Ends all that has the card, or says why not.
-    fn eject(&mut self) {
-        if self.care.eject(self.card_held(), self.ms, self.words) {
+    fn leave_card(&mut self, goal: Goal) {
+        let typed = (goal == Goal::Format && self.care.is_typed).then_some(Held::Typed);
+        if self.care.leave(goal, self.card_held().or(typed), self.ms, self.words) {
             // Lists and small pictures can be made again. A picture that is
             // being made is dropped, since nobody wants it now.
             self.next_list.clear();
@@ -347,6 +348,13 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.care.out(self.words);
     }
 
+    /// The card was formatted, as [`Care::formats`] asks for, or could not be.
+    /// Until [`Joined::set_card`] there is none.
+    pub fn card_is_formatted(&mut self, done: Result<(), NotFormatted>) {
+        self.set_card(false);
+        self.care.formatted(done, self.words);
+    }
+
     /// The card is used as before: something of the owner's has begun since
     /// they asked, or it is too busy, or (`failed`) not all could be written.
     pub fn card_stays(&mut self, failed: bool) {
@@ -355,7 +363,10 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             Some(why) => self.words.eject_held[why as usize],
             None => self.words.eject_busy,
         };
-        self.set_card(true);
+        // It is as it was, also if nothing could be read.
+        let is_unreadable = self.care.is_unreadable;
+        self.set_card(!is_unreadable);
+        self.care.is_unreadable = is_unreadable;
         self.care.refuse(why);
     }
 
@@ -1119,7 +1130,8 @@ forward!(rest: Settings {
     fn request(&mut self, r: Request) {
         match r {
             Request::SaveCrash => self.care.save_report(self.rest.crash()),
-            Request::EjectCard => self.eject(),
+            Request::EjectCard => self.leave_card(Goal::Eject),
+            Request::FormatCard => self.leave_card(Goal::Format),
             Request::LookForUpdate => self.updates.look(),
             Request::InstallUpdate(build) => self.install_update(build),
             r => self.rest.request(r),

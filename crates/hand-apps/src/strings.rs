@@ -570,12 +570,13 @@ strings! {
     eject_head: &'static str = "Eject the card?",
     eject_ask: &'static str = "The music stops, and an open book is closed. Your places are kept.",
     // Why not: see `hand_system::care`.
-    eject_held: [&'static str; 5] = [
+    eject_held: [&'static str; 6] = [
         "A recording is running. Stop it first.",
         "A track is being recorded. End it first.",
         "A file is being copied. Wait until it is there.",
         "A computer is sending a file. Wait until it is there.",
         "An update is being installed. Wait until it is there.",
+        "A computer has pressed the keys. Only you can do this, by hand: try again in a minute.",
     ],
     eject_busy: &'static str = "The card is busy. Try again in a moment.",
     eject_failed: &'static str = "Not everything could be written. The card is still in use.",
@@ -585,8 +586,23 @@ strings! {
     use_card: &'static str = "Use it again",
     format: &'static str = "Format…",
     format_head: &'static str = "Format card",
-    format_ask: &'static str = "Everything on the card is lost: music, maps, pictures and recordings.",
+    format_ask: &'static str = "Everything on the card is lost: music, books, maps, pictures, recordings, tracks and all other files.",
     format_yes: &'static str = "Format",
+    format_sure: &'static str = "Erase everything?",
+    format_sure_yes: &'static str = "Erase",
+    // Behind how much is on the card.
+    format_used: &'static str = "are on this card. They cannot be brought back, not from the trash either.",
+    format_unknown: &'static str = "Nobody knows what is on this card. It cannot be brought back.",
+    unreadable: &'static str = "Cannot be read",
+    formatting: &'static str = "Formatting…",
+    format_note: &'static str = "HandOS does not know how to read this card. A computer may. If nothing on it is needed, format it.",
+    format_done: &'static str = "The card is empty now",
+    // In the order of `hand_system::care::NotFormatted`.
+    format_failed: [&'static str; 3] = [
+        "This card is divided in a way that HandOS does not know. Format it with a computer.",
+        "The card is locked against writing.",
+        "The card could not be formatted. Put it in again and try once more, or take another one.",
+    ],
     time: [Item; 6] = [
         // Network and GPS; one of them; or neither.
         item("Set by", "", &["Automatic", "Network", "Hand", "GPS"]),

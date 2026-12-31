@@ -323,7 +323,6 @@ fn what_is_not_built_is_in_the_list() {
         (Feature::Act(Action::StorageMode), EN.storage_mode),
         (Feature::Usb, EN.usb_uses[2].0),
         (Feature::Request(Request::EjectCard), EN.eject),
-        (Feature::Request(Request::FormatCard), EN.format),
         (Feature::Request(Request::LookForUpdate), EN.pages[10]),
         (Feature::Request(Request::SaveCrash), EN.save_to_card),
         // Of the many that only the pictures show, these.

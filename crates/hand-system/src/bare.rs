@@ -256,7 +256,7 @@ impl Device for Bare {
             Feature::Pref(Pref::RaiseToWake) => self.lights && self.motion.works,
             Feature::Pref(Pref::Region) => self.can_mesh(),
             // Those are the matter of `care`.
-            Feature::Request(Request::SaveCrash | Request::EjectCard | Request::UseCard) => true,
+            Feature::Request(Request::SaveCrash | Request::EjectCard | Request::UseCard | Request::FormatCard) => true,
             // The page says itself if this build has no key.
             Feature::Request(Request::LookForUpdate | Request::InstallUpdate(_)) => true,
             Feature::Planned | Feature::Request(_) | Feature::Usb => false,

@@ -46,6 +46,8 @@ Music may lie anywhere on the card.
 
 Before you take it out: **Settings**, **Storage**, **Eject**. HandOS writes down what is left, closes what is open and then says **You can take the card out**. If music plays or a book is open it asks first, and it keeps your places. While you record sound or a track, copy a file, or a computer sends one, it says so and keeps the card. After that it leaves the card alone until you put one in again, press **Use it again** on the same page, or restart.
 
+**Format…** on the same page makes the card empty. Everything on it is lost: music, books, maps, pictures, recordings, tracks and all other files, those in the trash too. HandOS asks twice, and keeps the card if something is being recorded or copied. Nothing but your own hand can start it: no app, and no computer. A card up to 32 GB gets FAT32, a larger one exFAT, so that computers and cameras can read it. It takes up to half a minute. Leave the card in until it says **The card is empty now**. If you pull it out before, the card cannot be read; put it in and format it again.
+
 ## The battery
 
 This version does not charge the battery. Charging stays switched off until the reading of the battery's temperature has been confirmed. While a USB cable is in, the device runs from it.

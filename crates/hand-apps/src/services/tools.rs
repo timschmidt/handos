@@ -185,6 +185,9 @@ pub enum CardUse {
     Closing,
     /// It can be taken out.
     Out,
+    /// There is no file system on it that this device knows.
+    Unreadable,
+    Formatting,
 }
 
 /// An update beside the version that runs.

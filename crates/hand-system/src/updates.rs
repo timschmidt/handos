@@ -80,13 +80,16 @@ pub enum Found {
 }
 
 /// What an installation needs in memory.
-pub struct Room {
-    piece: [u8; SECTOR],
-    sector: [u8; SECTOR],
-}
+pub struct Room([[u8; SECTOR]; 2]);
 
 impl Room {
-    pub const NEW: Self = Self { piece: [0; SECTOR], sector: [0; SECTOR] };
+    pub const NEW: Self = Self([[0; SECTOR]; 2]);
+
+    /// The same bytes for [`crate::care::format`], which never happens at the
+    /// same time.
+    pub fn sectors(&mut self) -> &mut [hand_fs::Sector] {
+        self.0.as_flattened_mut().as_chunks_mut().0
+    }
 }
 
 /// Goes through both folders for the newest file that is signed for this
@@ -271,15 +274,16 @@ async fn put<D: BlockDevice, F: NorFlash, R>(
     if wish.only.is_some_and(|b| b != plan.header().build) {
         return Err(Failed::Card);
     }
+    let Room([piece, sector]) = room;
     let mut check = Check::new(*plan.header());
     let len = u64::from(plan.header().image_len).max(1);
     let mut read = 0;
     loop {
-        let n = card.read_exact_or_eof(&mut file, &mut room.piece).await.map_err(|_| Failed::Card)?;
+        let n = card.read_exact_or_eof(&mut file, piece).await.map_err(|_| Failed::Card)?;
         if n == 0 {
             break;
         }
-        check.add(&room.piece[..n])?;
+        check.add(&piece[..n])?;
         read += n as u64;
         tell(Step::Reads((read * 1000 / len).min(1000) as u16));
     }
@@ -287,15 +291,15 @@ async fn put<D: BlockDevice, F: NorFlash, R>(
 
     // From here to the end no Rune can start.
     let _rest = if plan.next() == Kind::Rune { Some(rest().await.ok_or(Failed::Rune)?) } else { None };
-    let mut installer = device.installer(flash, &plan, &mut room.sector).await?;
+    let mut installer = device.installer(flash, &plan, sector).await?;
     while installer.received() < plan.header().image_len {
         let at = installer.received();
         file.set_position(HEADER_LEN as u64 + u64::from(at));
-        let n = card.read_exact_or_eof(&mut file, &mut room.piece).await.map_err(|_| Failed::Card)?;
+        let n = card.read_exact_or_eof(&mut file, piece).await.map_err(|_| Failed::Card)?;
         if n == 0 {
             return Err(Error::Short.into());
         }
-        installer.write(flash, at, &room.piece[..n]).await?;
+        installer.write(flash, at, &piece[..n]).await?;
         tell(Step::Writes(installer.permille()));
     }
     let part = loop {

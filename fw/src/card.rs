@@ -10,7 +10,7 @@
 //! No pin tells whether there is a card: the socket's contact goes to the modem only (schematic of V1.1, page 6). So
 //! [`run`] asks, as long as somebody uses the device. Each start of a card has a number, and whoever wants sectors says
 //! which start it means: what was read from one card cannot get onto the next.
-use crate::{input, memory, mic, music, net, panel, put as sent, spi, system::System, trial, ui, update};
+use crate::{dice, input, memory, mic, music, net, panel, put as sent, spi, system::System, trial, ui, update};
 use core::{
     cell::{Cell, RefCell},
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
@@ -31,7 +31,9 @@ use hand_apps::{Notice, Slot};
 use hand_board::card::{Away, Card, Error, Info, READ_KHZ, SECTOR, START_KHZ, STORE_MS, WAKE_MS, Waits};
 use hand_fs::{BlockDevice, CacheSlot, DirEntry, MountOptions, OpenMode, Sector, Volume};
 use hand_system::{
-    Work, fetch, gallery, map,
+    Work,
+    care::{self, NotFormatted},
+    fetch, gallery, map,
     put::{self, Cards},
     updates,
 };
@@ -792,6 +794,8 @@ enum Errand {
     /// The services have let go of the card: everybody else does, and then it
     /// can be taken out.
     Eject,
+    /// The same, but it is made empty, and used again.
+    Format,
     Update(updates::Errand),
 }
 /// What became of it.
@@ -800,6 +804,8 @@ enum Outcome {
     Card(Slot, u32),
     /// It can be taken out. With the value of [`MOUNTED`].
     Out(u32),
+    /// It is looked for anew, whatever became of it.
+    Formatted(Result<(), NotFormatted>, u32),
     /// It stays in use; true if not everything could be written.
     Stays(bool),
     /// There is a part of an update still to come: of this version.
@@ -824,6 +830,14 @@ pub static PAINTER: Signal<Cs, &'static mut map::Painter> = Signal::new();
 
 /// Write a file, compare it, remove it and tell the times.
 pub static TRY: Signal<Cs, ()> = Signal::new();
+
+static IS_FORMATTING: AtomicBool = AtomicBool::new(false);
+
+/// The card is being formatted, so nobody sleeps.
+#[cfg(feature = "doze")]
+pub fn is_formatting() -> bool {
+    IS_FORMATTING.load(Ordering::Relaxed)
+}
 
 /// How far an update has come.
 static PROGRESS: Signal<Cs, updates::Step> = Signal::new();
@@ -891,6 +905,8 @@ async fn desk() {
     let maps = memory::place(map::Files::new);
     let entry = memory::place(DirEntry::new);
     let room = memory::place(|| updates::Room::NEW);
+    // The one in the slot, though there may be no file system on it.
+    let mut last = None;
     loop {
         match select4(FOUND.wait(), ERRAND.wait(), UPDATE.wait(), TRY.wait()).await {
             Either4::Third((path, agreed)) => {
@@ -921,7 +937,9 @@ async fn desk() {
                     Found::Stuck => Slot::Stuck,
                     Found::Broken | Found::Card(..) => Slot::Unreadable,
                 };
+                last = None;
                 if let Found::Card(number, info) = found {
+                    last = Some((number, info.sectors, info.writable));
                     let options = MountOptions { read_only: !info.writable, ..MountOptions::default() };
                     let sectors = info.sectors;
                     // SAFETY: only the file system uses it, and the last one
@@ -970,6 +988,38 @@ async fn desk() {
                         LOOK.signal(if done.is_ok() { Want::LetGo } else { Want::Look(0) });
                         if done.is_ok() { Outcome::Out(count) } else { Outcome::Stays(true) }
                     }
+                };
+                drop(files);
+                tell(outcome).await;
+            }
+            Either4::Second(Errand::Format) => {
+                let quiet = music::let_go().await;
+                let mut files = FILES.lock().await;
+                let outcome = if !quiet || mic::is_recording() || sent::takes_a_file() {
+                    music::come_back();
+                    Outcome::Stays(false)
+                } else {
+                    // What cannot be written now would be erased in a moment.
+                    if let Some(card) = files.take() {
+                        _ = card.unmount().await;
+                    }
+                    *maps = map::Files::new();
+                    let start = Instant::now();
+                    IS_FORMATTING.store(true, Ordering::Relaxed);
+                    let done = match last.take() {
+                        None => Err(NotFormatted::Card),
+                        Some((_, _, false)) => Err(NotFormatted::Locked),
+                        Some((card, sectors, true)) => {
+                            let mut serial = [0; 4];
+                            dice::fill(&mut serial);
+                            care::format(&mut Far { sectors, card }, u32::from_le_bytes(serial), room.sectors()).await
+                        }
+                    };
+                    IS_FORMATTING.store(false, Ordering::Relaxed);
+                    println!("hand_card formatted {done:?} ms={}", start.elapsed().as_millis());
+                    let count = MOUNTED.fetch_add(1, Ordering::Relaxed) + 1;
+                    LOOK.signal(Want::Look(0));
+                    Outcome::Formatted(done, count)
                 };
                 drop(files);
                 tell(outcome).await;
@@ -1081,6 +1131,7 @@ impl Desk {
                 Outcome::Card(slot, count) => {
                     self.downloads.close();
                     sys.set_card(matches!(slot, Slot::Ready | Slot::Locked));
+                    sys.care.is_unreadable = slot == Slot::Unreadable;
                     self.knows = count;
                     // What was there at the start is no news. A good card after
                     // a good one is another one, or was away.
@@ -1092,6 +1143,13 @@ impl Desk {
                 Outcome::Out(count) => {
                     sys.card_is_out();
                     (self.knows, self.slot, self.leaves) = (count, Some(Slot::Gone), false);
+                    news = Some(Notice::Changed);
+                }
+                Outcome::Formatted(done, count) => {
+                    sys.card_is_formatted(done);
+                    // The next one is a new one, and what became of this one
+                    // is said already.
+                    (self.knows, self.slot, self.leaves) = (count, None, false);
                     news = Some(Notice::Changed);
                 }
                 Outcome::Stays(failed) => {
@@ -1120,9 +1178,10 @@ impl Desk {
             SEEN.signal(());
         }
         sys.care.takes_a_file = sent::takes_a_file();
+        sys.care.is_typed = input::is_typed();
         if self.leaves && !self.busy {
             self.busy = true;
-            ERRAND.signal(Errand::Eject);
+            ERRAND.signal(if sys.care.formats() { Errand::Format } else { Errand::Eject });
         }
         if let Some(step) = PROGRESS.try_take()
             && sys.updates.goes_on(step)
@@ -1199,7 +1258,12 @@ impl Desk {
         if self.knows != MOUNTED.load(Ordering::Relaxed) {
             return Some(Work::Idle);
         }
-        let Some(card) = &mut *files else { return Some(Work::Idle) };
+        let Some(card) = &mut *files else {
+            // One without a file system can still get one.
+            let formats = sys.care.is_closed() && sys.care.formats();
+            let new = formats && !core::mem::replace(&mut self.leaves, true);
+            return Some(if new { Work::Changed } else { Work::Idle });
+        };
         // The hardware's thread has the higher priority on this core, so it
         // goes on while we wait.
         let done = in_time(|| block_on(sys.card_step(card)));

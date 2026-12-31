@@ -1,15 +1,19 @@
 //! Keys and fingers, from the hardware or from the bench, as one stream of
 //! events for the interface.
 use crate::{charge::Bus, memory, off, panel, restart::How};
+use core::cell::Cell;
 use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
 use embassy_futures::select::{Either, select};
 use embassy_sync::{
-    blocking_mutex::raw::{CriticalSectionRawMutex, NoopRawMutex},
+    blocking_mutex::{
+        Mutex,
+        raw::{CriticalSectionRawMutex, NoopRawMutex},
+    },
     channel::Channel,
     once_lock::OnceLock,
     signal::Signal,
 };
-use embassy_time::{Delay, Instant, Timer};
+use embassy_time::{Delay, Duration, Instant, Timer};
 use esp_hal::{
     Async,
     gpio::{Input, Output},
@@ -234,9 +238,21 @@ pub fn switch(name: &str) -> Option<Switch> {
     })
 }
 
+/// When a computer last did so.
+static TYPED: Mutex<CriticalSectionRawMutex, Cell<Option<Instant>>> = Mutex::new(Cell::new(None));
+
+/// Whether a computer has pressed anything in the last minute. There are
+/// things that it may not do for the owner.
+pub fn is_typed() -> bool {
+    TYPED.lock(Cell::get).is_some_and(|t| t.elapsed() < Duration::from_secs(60))
+}
+
 /// Presses keys and moves a finger as a person would. False if the command
 /// is not one of these.
 pub async fn act(command: &str, mut words: core::str::SplitWhitespace<'_>) -> bool {
+    if matches!(command, "key" | "down" | "up" | "tap" | "drag") {
+        TYPED.lock(|t| t.set(Some(Instant::now())));
+    }
     match command {
         "key" => {
             for s in words.filter_map(switch) {
