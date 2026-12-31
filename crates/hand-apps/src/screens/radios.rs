@@ -2,7 +2,7 @@
 
 use super::Id;
 use crate::screen::{Cx, Message, Nav, Question, Screen};
-use crate::services::{Feature, Flag, Network, Radio, System};
+use crate::services::{Feature, Flag, Network, Pref, Radio, System};
 use hand_ui::font::{SMALL, SMALL_BOLD};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
@@ -21,7 +21,7 @@ fn page_of(cx: &Cx<'_>, r: Radio) -> Option<Id> {
     match r {
         Radio::Wifi => Some(Id::Wifi),
         Radio::Gps => Some(Id::Gps),
-        Radio::Mesh => cx.sys.built(Feature::App(Id::Messages)).then_some(Id::Nodes),
+        Radio::Mesh => cx.sys.built(Feature::App(Id::Nodes)).then_some(Id::Nodes),
         Radio::Cellular => cx.sys.built(Feature::App(Id::Phone)).then_some(Id::Phone),
         Radio::Bluetooth => None,
     }
@@ -92,7 +92,7 @@ impl Screen for Radios {
             ui.c.text_right(232, y, &text!("{share}%") as &Str<8>, &SMALL, Ink::Black);
         }
         let mut bar = ui.bar();
-        if bar.left(s.region) {
+        if cx.sys.built(Feature::Pref(Pref::Region)) && bar.left(s.region) {
             nav = Nav::Go(Id::SettingsPage, REGION_PAGE);
         }
         if bar.left(s.details) {

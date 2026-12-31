@@ -266,6 +266,11 @@ pub enum Radio {
     Gps,
 }
 
+/// Unread messages, if there is an app to read them with. The others wait until there is.
+pub fn unread(sys: &dyn System) -> u32 {
+    if sys.built(Feature::App(crate::Id::Messages)) { sys.unread() } else { 0 }
+}
+
 impl Radio {
     pub const ALL: [Radio; 5] = [Radio::Wifi, Radio::Bluetooth, Radio::Mesh, Radio::Cellular, Radio::Gps];
 }

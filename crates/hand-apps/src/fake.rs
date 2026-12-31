@@ -313,8 +313,8 @@ impl Device for Fake {
     fn started(&self) -> u8 {
         self.started
     }
-    fn built(&self, _: Feature) -> bool {
-        !self.bare
+    fn built(&self, f: Feature) -> bool {
+        !(self.bare || self.no_mesh && f == Feature::Pref(Pref::Region))
     }
     fn has(&self, p: Part) -> bool {
         match p {

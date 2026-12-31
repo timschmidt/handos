@@ -3,7 +3,7 @@
 
 use super::Id;
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
-use crate::services::{Feature, Icon, Link, Part};
+use crate::services::{Feature, Icon, Link, Part, unread};
 use crate::strings::Strings;
 use core::ops::Deref;
 use hand_ui::font::{SMALL, SMALL_BOLD};
@@ -326,7 +326,7 @@ impl Screen for Launcher {
             let first = screen(*i);
             let news = match program(*i) {
                 Some(id) => cx.sys.program_by(id).map_or(0, |p| p.badge.into()),
-                None if first == Some((Id::Messages, 0)) => cx.sys.unread(),
+                None if first == Some((Id::Messages, 0)) => unread(cx.sys),
                 None => 0,
             };
             if news > 0 {

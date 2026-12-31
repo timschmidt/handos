@@ -1,119 +1,133 @@
-//! What the screen reader says of a terminal, which is the real one here.
+//! A radio that hears the mesh and never sends, as the firmware has it.
 
-use hand_apps::Narrator;
-use hand_apps::services::{Console, Link};
-use hand_apps::strings::EN;
-use hand_system::remote::{Paper, Remote};
-use hand_ui::{Canvas, Panel, Surface, Told, WORDS};
+mod device;
 
-struct Listener<'m> {
-    r: Remote<'m>,
-    n: Box<Narrator>,
-    now: u64,
+use device::{Parts, Unit};
+use hand_apps::Id;
+use hand_apps::screen::Notice;
+use hand_apps::services::*;
+use hand_meshcore::model::{Kind, Signal};
+use hand_meshcore::{Channel, ChannelId, Config, Contact, ContactId, Identity, MAX_PACKET, Now, Reach, Timing};
+use hand_ui::Key;
+
+/// November 2030.
+const NOW: u32 = 1_921_200_000;
+const SIGNAL: Signal = Signal { rssi_dbm: -90, snr_quarter_db: 20 };
+
+type Peer = hand_meshcore::Node<fn(&mut [u8]), 4, 2, 8, 4>;
+
+fn peer(name: &str) -> Peer {
+    let config = Config { silent: false, ..Config::new(name, Timing { empty_us: 60_000, full_us: 1_000_000 }) };
+    let mut p = Peer::new(Identity::from_seed(&[9; 32]).unwrap(), config, device::random);
+    p.add_channel(Channel::new("Public", &Channel::PUBLIC_KEY));
+    p
 }
 
-impl<'m> Listener<'m> {
-    fn new(paper: &'m mut Paper) -> Self {
-        let mut r = Remote::new(paper);
-        r.set_link(Link::Open);
-        Self { r, n: Box::new(Narrator::new()), now: 1000 }
-    }
-
-    /// A pause is written as " | ".
-    fn hear(&mut self, asked: Option<bool>) -> String {
-        let mut frame = [0; WORDS];
-        let mut panel = Panel(&mut frame);
-        let mut heard = self.n.listen(&mut panel, self.now);
-        if let Some(letters) = asked {
-            heard.tell(Told::Speak { letters, secrets: true });
+/// What `f` makes the peer send, at so many seconds.
+fn packet(p: &mut Peer, secs: u32, f: impl FnOnce(&mut Peer, Now)) -> Vec<u8> {
+    let mut buf = [0; MAX_PACKET];
+    let start = Now { ms: u64::from(secs) * 1000, unix: NOW + secs };
+    f(p, start);
+    for ms in (start.ms..).step_by(50) {
+        let now = Now { ms, ..start };
+        if let Some(n) = p.outgoing(now, &mut buf) {
+            p.sent(now, 1000);
+            return buf[..n].to_vec();
         }
-        heard.tell(Told::Layer(1));
-        let mut c = Canvas::new(&mut heard);
-        self.r.draw_console(&mut c, 30);
-        self.now += 1000;
-        self.n.say(self.now, &EN).unwrap_or("").replace('\n', " | ")
     }
+    unreachable!()
+}
 
-    fn feed(&mut self, s: &str) -> String {
-        self.r.feed(s.as_bytes());
-        self.hear(None)
+/// With the radio there and on. It may send only if asked for.
+fn unit(p: &Parts, sends: bool) -> Unit {
+    let mut u = Unit::start(p, Some(NOW.into()));
+    u.stage.sys.rest.radios[Radio::Mesh as usize] = Some(true);
+    u.stage.sys.rest.mesh_sends = sends;
+    u
+}
+
+/// As the firmware does it. The notice, if it is worth one.
+fn hear(u: &mut Unit, raw: &[u8]) -> Option<Notice> {
+    let n = u.stage.sys.talk.receive(raw, SIGNAL);
+    if let Some(n) = n {
+        u.stage.shell.notify(&mut u.stage.sys, n, u.stage.now);
     }
+    while u.stage.sys.talk.tick().is_some() {}
+    assert_eq!(u.stage.sys.talk.outgoing(&mut [0; MAX_PACKET]), None, "nothing is ever sent");
+    n
 }
 
 #[test]
-fn slow_output_is_said_line_by_line() {
-    let mut paper = Paper::new();
-    let mut l = Listener::new(&mut paper);
-    assert_eq!(l.feed("Welcome\r\nattic $ "), "Welcome | attic $");
-    // What is typed comes back letter by letter.
-    assert_eq!(l.feed("l"), "l");
-    assert_eq!(l.feed("s"), "s");
-    assert_eq!(l.feed("\x08 \x08"), "s", "deleted");
-    assert_eq!(l.feed("s\r\n"), "s");
-    assert_eq!(l.feed("one\r\n"), "one");
-    assert_eq!(l.feed("two\r\nthree\r\nattic $ "), "two | three | attic $");
-    assert_eq!(l.hear(None), "");
-    // A line that is written over is another one.
-    l.feed("get\r\n10 % done");
-    assert_eq!(l.feed("\r20 % done"), "20 % done");
+fn nodes_nearby_appear() {
+    let mut u = unit(&Parts::new(), false);
+    assert_eq!(u.stage.sys.radio(Radio::Mesh).detail.as_str(), "Only listens");
+    let advert = packet(&mut peer("Ridge"), 5, |p, now| p.advertise(now, Reach::Everyone, None).unwrap());
+    assert_eq!(hear(&mut u, &advert), Some(Notice::Changed));
+    let n = u.stage.sys.node(0).unwrap();
+    assert_eq!((n.name.as_str(), n.stranger, u.stage.sys.nodes()), ("Ridge", true, 1));
+    // They have a page, although nobody can be written to.
+    u.stage.open(Id::Radios, 0);
+    u.stage.keys(&[Key::Down, Key::Down, Key::Down, Key::Enter]);
+    u.stage.settle();
+    assert_eq!(u.stage.shell.screen(), Id::Nodes);
+    // Opening one leads nowhere, and neither do the letters of the buttons that are not there.
+    let chats = u.stage.sys.chats();
+    u.stage.keys(&[Key::Enter, Key::Char('m'), Key::Char('t'), Key::Right, Key::Enter]);
+    u.stage.settle();
+    assert_eq!((u.stage.shell.screen(), u.stage.sys.chats()), (Id::Nodes, chats));
 }
 
-/// The rows wander up from now on, so none stays where it was.
+/// Somebody who knows our key writes to us, and somebody to everybody. Neither gets an answer, and nobody is led to
+/// an app that is not there. The words wait for it.
 #[test]
-fn lines_that_scroll_are_said_once() {
-    let mut paper = Paper::new();
-    let mut l = Listener::new(&mut paper);
-    for i in 0..60 {
-        assert_eq!(l.feed(&format!("line {i}\r\n")), format!("line {i}"));
+fn a_message_is_kept_without_an_answer() {
+    let parts = Parts::new();
+    let mut u = unit(&parts, false);
+    let mut p = peer("Ridge");
+    let advert = packet(&mut p, 5, |p, now| p.advertise(now, Reach::Everyone, None).unwrap());
+    hear(&mut u, &advert);
+    p.add_contact(Contact::new(u.stage.sys.talk.key().unwrap(), "Us", Kind::Person));
+    u.stage.home();
+    u.stage.settle();
+    let before = u.stage.frame().clone();
+    let all = [
+        packet(&mut p, 10, |p, now| _ = p.send_text(now, ContactId(0), "Are you there?").unwrap()),
+        packet(&mut p, 60, |p, now| _ = p.send_to_channel(now, ChannelId(0), "Hello all").unwrap()),
+    ];
+    for raw in &all {
+        assert!(matches!(hear(&mut u, raw), Some(Notice::Message { .. })));
+        u.stage.settle();
+        assert!(*u.stage.frame() == before, "no banner, no badge and no sign");
     }
-    // Faster than anybody listens: how much it was, and the last one.
-    let many: String = (0..300).map(|i| format!("row {i}\r\n")).collect();
-    assert_eq!(l.feed(&(many + "attic $ ")), "301 lines | attic $");
-    // What has gone by is no news, neither there nor on the way back.
-    l.r.scroll_console(30);
-    assert_eq!(l.hear(None), "");
-    assert!(l.hear(Some(false)).contains("row 260 | row 261"));
-    l.r.scroll_console(-30);
-    assert!(["", "attic $"].contains(&&*l.hear(None)));
+    assert_eq!((u.stage.sys.unread(), unread(&u.stage.sys)), (2, 0));
+    u.wait(10_000);
+    // Until a radio may send. Then they are there, also after a restart.
+    let mut u = unit(&parts, true);
+    assert_eq!(unread(&u.stage.sys), 2);
+    u.stage.sys.rest.mesh_sends = false;
+    assert_eq!(unread(&u.stage.sys), 0);
 }
 
+/// What is about sending needs a radio that does, not only one that is there.
 #[test]
-fn the_line_of_the_cursor_is_said_on_request() {
-    let mut paper = Paper::new();
-    let mut l = Listener::new(&mut paper);
-    l.feed("a\r\nb\r\n$ cat Notes");
-    assert_eq!(l.hear(Some(false)), "$ cat Notes");
-    assert_eq!(l.hear(Some(true)), "$ | space | c | a | t | space | capital N | o | t | e | s");
-    assert_eq!(l.hear(None), "");
-    l.feed("\r\n");
-    assert_eq!(l.hear(Some(false)), "empty line");
-}
-
-/// An editor over there moves its cursor, and writes all over the screen.
-#[test]
-fn a_program_that_fills_the_screen_says_the_line_of_its_cursor() {
-    let mut paper = Paper::new();
-    let mut l = Listener::new(&mut paper);
-    l.feed("$ vi list");
-    let first = l.feed("\x1b[?1049h\x1b[2J\x1b[Hbread\r\nmilk\r\n\r\n~\r\n~\x1b[21;1H3 lines\x1b[1;1H");
-    assert_eq!(first, "bread");
-    assert_eq!(l.feed("\x1b[2;1H"), "milk");
-    assert_eq!(l.feed("\x1b[3;1H"), "empty line");
-    assert_eq!(l.feed("\x1b7\x1b[21;1H4 lines\x1b8"), "", "elsewhere");
-    assert_eq!(l.feed("\x1b[?1049l"), "$ vi list");
-}
-
-/// All that a terminal can hold at once: the line with the cursor is there.
-#[test]
-fn a_full_screen_still_has_the_line_of_the_cursor() {
-    let mut paper = Paper::new();
-    let mut l = Listener::new(&mut paper);
-    l.r.set_wide(true);
-    for i in 0..40 {
-        l.r.feed(format!("{i:02}{}", "x".repeat(78)).as_bytes());
+fn a_radio_that_only_listens_offers_nothing_to_send() {
+    let all = [Feature::App(Id::Messages), Feature::Pref(Pref::Region)];
+    let hears = [Feature::App(Id::Nodes), Feature::App(Id::Channel)];
+    let mut u = Unit::start(&Parts::new(), None);
+    for (there, sends) in [(false, false), (false, true), (true, false), (true, true)] {
+        u.stage.sys.rest.radios[Radio::Mesh as usize] = there.then_some(false);
+        u.stage.sys.rest.mesh_sends = sends;
+        for f in all {
+            assert_eq!(u.stage.sys.built(f), there && sends, "{f:?}");
+        }
+        for f in hears {
+            assert_eq!(u.stage.sys.built(f), there, "{f:?}");
+        }
     }
-    l.r.feed(b"\r\n$ here");
-    l.hear(None);
-    assert_eq!(l.hear(Some(false)), "$ here");
-    assert_eq!(l.feed("\r\nnext"), "next");
+    // A chip that does not work is not said to listen.
+    u.stage.sys.rest.radios[Radio::Mesh as usize] = Some(true);
+    (u.stage.sys.rest.mesh_sends, u.stage.sys.rest.mesh_fails) = (false, true);
+    assert_eq!(u.stage.sys.radio(Radio::Mesh).detail.as_str(), "The chip does not answer");
+    u.stage.sys.set_flag(Flag::Aeroplane, true);
+    assert_eq!(u.stage.sys.radio(Radio::Mesh).detail.as_str(), "Off");
 }

@@ -3,7 +3,7 @@
 use super::Id;
 use super::launcher;
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
-use crate::services::{Action, Damage, Feature, LockStyle, MODEL_4G, MODEL_AUDIO, Pref, Radio, Request};
+use crate::services::{Action, Damage, Feature, LockStyle, MODEL_4G, MODEL_AUDIO, Pref, Request};
 use crate::strings::Strings;
 use crate::zones::Place;
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
@@ -197,7 +197,7 @@ impl Setup {
     /// The region and the name are for a radio that sends: without one nobody
     /// is asked for them.
     fn is_asked(step: usize, cx: &Cx<'_>) -> bool {
-        !matches!(step, REGION | NAME) || cx.sys.radio(Radio::Mesh).on.is_some()
+        !matches!(step, REGION | NAME) || cx.sys.built(Feature::Pref(Pref::Region))
     }
 
     fn picked(&self, s: &'static Strings) -> Option<Option<usize>> {

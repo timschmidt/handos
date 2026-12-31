@@ -3,7 +3,7 @@
 use super::Id;
 use super::pin::what;
 use crate::screen::{Cx, Nav, Screen};
-use crate::services;
+use crate::services::{self, unread};
 use hand_ui::font::{NUM84, SMALL, UI_BOLD};
 use hand_ui::{Ink, Key, Rect, Status, Str, Ui, draw_status, icons, text};
 
@@ -42,7 +42,7 @@ impl Screen for Lock {
             let sub: Str<64> = text!("{}{sep}{} {wait}", e.place, s.within);
             c.text_fit(58, 172, 166, &sub, &SMALL, Ink::Black);
         }
-        let n = cx.sys.unread();
+        let n = unread(cx.sys);
         if n > 0 {
             c.image(16, 196, &icons::APP_MESSAGES, Ink::Black);
             let word = if n == 1 { s.new_message } else { s.new_messages };

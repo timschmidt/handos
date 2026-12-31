@@ -71,6 +71,10 @@ pub struct Bare {
     /// Whether each is on, in the order of [`Radio`]. `None`: nothing works
     /// it, and its switch does nothing.
     pub radios: [Option<bool>; Radio::ALL.len()],
+    /// The radio of the mesh may send. One that only listens shows who is near, and nobody can write with it.
+    pub mesh_sends: bool,
+    /// It is switched on, and its chip does not work.
+    pub mesh_fails: bool,
     /// The name of the model, as far as it is known.
     pub model: &'static str,
     /// The chips that were looked for at the start; `None` was not looked
@@ -128,6 +132,8 @@ impl Bare {
             screen_light: false,
             motion: Motion::default(),
             radios: [None; Radio::ALL.len()],
+            mesh_sends: false,
+            mesh_fails: false,
             model: "T-Deck Pro",
             parts: [None; PARTS],
             usb: UsbUse::default(),
@@ -163,6 +169,11 @@ impl Bare {
         self.radios[r as usize] == Some(true)
             && !self.saver.hushed[r as usize]
             && (r == Radio::Gps || !self.flag(Flag::Aeroplane))
+    }
+
+    /// Whether there is a radio that can send to the mesh.
+    fn can_mesh(&self) -> bool {
+        self.mesh_sends && self.radios[Radio::Mesh as usize].is_some()
     }
 
     /// The rule of the owner's time zone.
@@ -232,7 +243,7 @@ impl Device for Bare {
             ) => self.audio,
             Feature::Pref(Pref::LightTime | Pref::KeyLight) => self.lights,
             Feature::Pref(Pref::RaiseToWake) => self.lights && self.motion.works,
-            Feature::Pref(Pref::Region) => self.radios[Radio::Mesh as usize].is_some(),
+            Feature::Pref(Pref::Region) => self.can_mesh(),
             Feature::Planned | Feature::Request(_) | Feature::Usb => false,
             Feature::Act(a) => {
                 matches!(a, Action::Clean | Action::Restart | Action::Install | Action::SwitchOff)
@@ -242,7 +253,9 @@ impl Device for Bare {
                 Pref::Movement | Pref::RowSize | Pref::Vibrate | Pref::LookForUpdates | Pref::EarlyVersions
             ),
             // Until a radio sends, by mesh or as text messages.
-            Feature::App(Id::Messages) => self.modem || self.radios[Radio::Mesh as usize].is_some(),
+            Feature::App(Id::Messages) => self.modem || self.can_mesh(),
+            // To hear who is near is enough for these.
+            Feature::App(Id::Nodes | Id::Channel) => self.radios[Radio::Mesh as usize].is_some(),
             // Without Wi-Fi there is no way to a host.
             Feature::App(Id::Hosts) => self.radios[Radio::Wifi as usize].is_some(),
             Feature::App(_) => true,
@@ -333,6 +346,8 @@ impl Radios for Bare {
         let detail = match (for_time, saved) {
             (true, _) => self.words.gps_for_time,
             (_, true) => self.words.off_to_save,
+            _ if r == Radio::Mesh && on == Some(true) && self.mesh_fails => self.words.chip_silent,
+            _ if r == Radio::Mesh && on == Some(true) && !self.mesh_sends => self.words.only_listens,
             _ => word,
         };
         RadioState { on, short: word.into(), detail: detail.into(), share: 0 }

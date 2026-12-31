@@ -8,8 +8,8 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 
 | Not there | What it means for you |
 |---|---|
-| **Messages** | No messages by mesh. The radio does not transmit. |
-| **Radio region** | Neither this setting nor the name on the mesh, as that radio is not used. |
+| **Messages** | No messages by mesh. The radio listens and never transmits. A message that it hears for you waits until this app is there, and its sender gets no answer. |
+| **Radio region** | Neither this setting nor the name on the mesh, as that radio does not transmit. It listens where MeshCore is in the United States, on 910.525 MHz; elsewhere it hears nothing. |
 | **Sleep** | The device stays awake. Lock it, or switch it off. |
 | **Storage mode…** | Nothing to prepare the device for months in a drawer. |
 | **Card reader** | A computer cannot see the card by USB. Take it out. |
@@ -31,6 +31,7 @@ These are in the firmware and work in the simulator. On the device they have not
 - a card that is put in or taken out while the device runs: it looks for it every few seconds while you use it, and tells you
 - the recorder: it is there, but nothing has been recorded on the device yet
 - fetching a map by Wi-Fi
+- the LoRa radio: it listens for others nearby while **LoRa mesh** is on in **Radios**. Nobody has seen it hear one yet
 - the sync with a computer: it worked with a few entries made for the trial, see [Backup](backup.md). There is no other backup of what is in the device
 - **Battery saver**: whether it comes in time shows only when a battery runs low
 - recording a track, and your position on a map

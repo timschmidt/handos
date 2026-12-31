@@ -3,7 +3,7 @@
 use super::Id;
 use super::parts::{choose, restore_list, save_list};
 use crate::screen::{Cx, Gone, Message, Nav, Question, Resume, Screen};
-use crate::services::{Away, NodeKind, Pref, Traced};
+use crate::services::{Away, Feature, NodeKind, Pref, Traced};
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, UI};
 use hand_ui::{
     Button, CONTENT, Ink, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_row, icons, signal_bars, text,
@@ -17,6 +17,12 @@ pub(super) fn distance(cx: &Cx<'_>, metres: u32) -> Str<16> {
     }
     let tenths = (u64::from(metres) * 10 + one / 2) / one;
     if tenths < 100 { text!("{}.{} {unit}", tenths / 10, tenths % 10) } else { text!("{} {unit}", (tenths + 5) / 10) }
+}
+
+/// Whether the radio of the mesh sends. One that only listens shows who is near, and offers nothing else. Its region is
+/// asked for only if it does, while messages may also go by telephone.
+fn can_send(cx: &Cx<'_>) -> bool {
+    cx.sys.built(Feature::Pref(Pref::Region))
 }
 
 /// The nearest of eight directions.
@@ -62,8 +68,9 @@ impl Nodes {
         let sel = self.lists[0].sel();
         let node = cx.sys.node(sel);
         let mut bar = ui.bar();
-        let message = bar.left(s.message) || matches!(open, Some(ListEvent::Open(_)));
-        if bar.left(s.trace) && node.is_some() {
+        let sends = can_send(cx);
+        let message = sends && (bar.left(s.message) || matches!(open, Some(ListEvent::Open(_))));
+        if sends && bar.left(s.trace) && node.is_some() {
             let done = match cx.sys.trace(sel) {
                 Traced::Sent => s.trace_sent,
                 Traced::TooFar => s.trace_too_far,
@@ -209,7 +216,9 @@ impl Screen for Channel {
         };
         let key: Str<32> = text!("{}{}", ch.key_bits, s.key_made[usize::from(ch.public)]);
         let shared = if ch.share_position { s.shared } else { s.not_shared };
-        for (i, name) in s.channel_rows.iter().enumerate() {
+        // The other two are about writing to it.
+        let rows = if can_send(cx) { s.channel_rows.len() } else { 2 };
+        for (i, name) in s.channel_rows[..rows].iter().enumerate() {
             let y = 146 + i as i32 * 28;
             ui.c.dots(8, y, 224, Ink::Black);
             ui.c.text(8, y + 11, name, &SMALL_BOLD, Ink::Black);
@@ -233,6 +242,9 @@ impl Screen for Channel {
         let mut bar = ui.bar();
         if cx.planned() {
             _ = bar.left(s.invite);
+        }
+        if !can_send(cx) {
+            return Nav::Stay;
         }
         let key = Button::new(s.new_key);
         if bar.left(if ch.public { key.disabled(s.reads_public) } else { key }) {

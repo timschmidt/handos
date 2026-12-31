@@ -281,6 +281,7 @@ fn messages_need_a_radio() {
     for there in [false, true] {
         let mut u = Unit::start(&Parts::new(), None);
         u.stage.sys.rest.radios[Radio::Mesh as usize] = there.then_some(false);
+        u.stage.sys.rest.mesh_sends = there;
         assert_eq!(u.stage.sys.built(Feature::App(Id::Messages)), there);
         u.stage.home();
         u.stage.type_text("mes");

@@ -20,7 +20,9 @@ use crate::screens::computers::Late;
 use crate::screens::pin::what;
 use crate::screens::zone::FIRST_TIME;
 use crate::screens::{AppScreen, Id, launcher};
-use crate::services::{CardFault, Feature, Flag, Lock, LockStyle, Pairing, Part, Pref, Radio, SyncNews, System};
+use crate::services::{
+    CardFault, Feature, Flag, Lock, LockStyle, Pairing, Part, Pref, Radio, SyncNews, System, unread,
+};
 use crate::strings::{EN, Strings, figures};
 use crate::usage::{Front, Usage};
 use crate::zones;
@@ -669,6 +671,8 @@ impl Shell {
                 // Behind a lock or a sheet it waits its turn.
                 *if self.is_clear() { &mut self.banner } else { &mut self.held_banner } = Some(news);
             }
+            // One that nobody could open, as the radio only listens, waits for the app without a word.
+            Notice::Message { .. } if !sys.built(Feature::App(Id::Messages)) => {}
             Notice::Message { from, text, chat } if !alone && !sys.flag(Flag::Silent) => {
                 let banner = Banner { icon: &icons::STATUS_MESSAGE, head: from, when: self.strings.now.into(), text };
                 let b = News { banner, to: (Id::Messages, chat), opened: now, since: now, waits: false };
@@ -1336,7 +1340,7 @@ impl Shell {
             ..Status::default()
         };
         let all = [
-            (sys.unread() > 0, &icons::STATUS_MESSAGE),
+            (unread(sys) > 0, &icons::STATUS_MESSAGE),
             (sys.trip().is_some_and(|t| !t.paused), &icons::STATUS_TRACK),
             (sys.recording().is_some_and(|r| !r.paused), &icons::STATUS_RECORD),
             (sys.on_usb(), &icons::STATUS_USB),

@@ -310,6 +310,8 @@ fn what_is_not_built_is_in_the_list() {
     device.audio = true;
     // Those of the keys; the screen has none.
     device.lights = true;
+    // It listens, and sends nothing.
+    device.radios[Radio::Mesh as usize] = Some(false);
     // It has its program, which comes with the Rune image.
     device.motion.works = true;
     // The firmware has this one, and without it there would be no terminal.
@@ -329,7 +331,7 @@ fn what_is_not_built_is_in_the_list() {
         (Feature::Pref(Pref::Movement), EN.display[3].name),
         (Feature::Pref(Pref::RowSize), EN.access[0].name),
         (Feature::Pref(Pref::Vibrate), EN.sound[2].name),
-        // Until something works the radio of the mesh.
+        // Until the radio of the mesh sends.
         (Feature::Pref(Pref::Region), EN.region_head),
         // On the page of the updates, which is not there either.
         (Feature::Pref(Pref::LookForUpdates), EN.pages[10]),

@@ -9,7 +9,7 @@ HandOS asks four things. Each can be skipped with **Skip** and changed later in 
 | **Model** | **Audio** or **4G**. They look alike to HandOS. Look at the device: the first has a socket for headphones, the second a place for a SIM card. |
 | **PIN** | Four to eight digits. More about it below. |
 
-A later version will also ask for the region and the name of the LoRa radio. This one does not use that radio, so it does not ask.
+A later version will also ask for the region and the name of the LoRa radio. In this one that radio only listens, so it does not ask.
 
 ![A step of the first start](../../design/screens/11-setup.png)
 

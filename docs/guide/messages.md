@@ -1,6 +1,6 @@
 # Messages and phone
 
-The device shows neither of them today: the radio does not transmit yet, and nothing speaks to a modem. This chapter says what they will be for. You can try the screens in the simulator.
+The device shows neither of them today: the radio only listens, and nothing speaks to a modem. What you can see is who is near: in **Settings**, **Radios**, switch on **LoRa mesh** and open its row. This chapter says what the rest will be for. You can try the screens in the simulator.
 
 ## Messages
 

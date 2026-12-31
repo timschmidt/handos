@@ -184,6 +184,7 @@ strings! {
         ["Charge it now", "Everything is stored."],
     ],
     off_to_save: &'static str = "Off to save battery",
+    only_listens: &'static str = "Only listens",
     saver: &'static str = "Battery saver",
     saver_note: &'static str = "Radios off. By itself at 15 %",
     storage_mode: &'static str = "Storage mode…",
