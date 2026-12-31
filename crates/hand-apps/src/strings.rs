@@ -1210,6 +1210,7 @@ strings! {
     vault_closed_why: &'static str = "The PIN opens it.",
     unlock_word: &'static str = "Unlock",
     no_secrets: [&'static str; 3] = ["No codes", "No logins", "No keys"],
+    nothing_to_copy: &'static str = "Nothing to copy",
     no_secrets_why: &'static str = "“New” adds the first one.",
     new_secrets: [&'static str; 5] = ["New code", "New login", "New key", "New note", "New card"],
     new_secret_note: &'static str = "New secret note",

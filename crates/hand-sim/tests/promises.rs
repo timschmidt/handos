@@ -89,3 +89,17 @@ fn a_reminder_that_cannot_ring_is_not_taken_silently() {
     play(&mut s, "tap 100 163; key down; key down; key down; key down; key enter");
     assert!(s.stage.says(over));
 }
+
+#[test]
+fn a_secret_note_is_seen_and_copied() {
+    let mut s = boot(&Disk::new());
+    play(&mut s, "open vault; tap 30 303; wait 300");
+    assert!(s.stage.says("Nothing to copy"));
+    // Written from the codes, it is listed with the logins.
+    play(&mut s, "wait 9000; press sym o; type Shed; tap 150 80; type third brick; tap 30 303; wait 300");
+    assert!(s.stage.says("Shed"));
+    play(&mut s, "tap 30 303; wait 300");
+    assert!(s.stage.says("Copied for one minute"));
+    play(&mut s, "open notes; tap 30 303; press sym v; wait 300; tap 30 303; wait 300");
+    assert!(s.stage.says("third brick"));
+}

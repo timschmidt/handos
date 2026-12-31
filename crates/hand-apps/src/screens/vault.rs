@@ -29,7 +29,10 @@ fn closed(ui: &mut Ui<'_>, cx: &Cx<'_>) -> bool {
 
 fn copy_part(cx: &mut Cx<'_>, id: u32, what: Piece) {
     let mut s = part(cx, id, what);
-    if matches!(what, Piece::Password | Piece::Notes) {
+    if s.is_empty() {
+        // Neither forget what is on the clipboard, nor say that it is copied.
+        cx.toast(cx.s.nothing_to_copy);
+    } else if matches!(what, Piece::Password | Piece::Notes) {
         cx.copy_secret(&s);
     } else {
         cx.copy(&s);
@@ -41,6 +44,9 @@ fn copy_code(cx: &mut Cx<'_>, id: u32) {
     // The space is for the eye only.
     let mut digits: Str<12> = Str::new();
     cx.sys.code(id).unwrap_or_default().digits.chars().filter(char::is_ascii_digit).for_each(|c| digits.push(c));
+    if digits.is_empty() {
+        return cx.toast(cx.s.nothing_to_copy);
+    }
     cx.copy_secret(&digits);
 }
 
@@ -148,9 +154,13 @@ impl Screen for Vault {
             // A code is there to be copied.
             (Some(id), 0) if copy || open => copy_code(cx, id),
             (Some(id), _) if open => nav = Nav::Go(Id::Secret, id),
-            (Some(id), 1) if copy => copy_part(cx, id, Piece::Password),
+            (Some(id), 1) if copy => {
+                let note = cx.sys.secret_by_id(id).is_some_and(|e| e.kind == SecretKind::Note);
+                copy_part(cx, id, if note { Piece::Notes } else { Piece::Password });
+            }
             // The public half is no secret.
             (Some(id), _) if copy => copy_part(cx, id, Piece::PublicKey),
+            (None, _) if copy => cx.toast(s.nothing_to_copy),
             _ => {}
         }
         nav
@@ -171,7 +181,11 @@ impl Screen for Vault {
         let id = self.id(cx);
         match (m, id) {
             (Message::Command(0), _) => return Nav::Go(Id::SecretEdit, new_of(KINDS[self.tab.min(2)])),
-            (Message::Command(3), _) => return Nav::Go(Id::SecretEdit, new_of(SecretKind::Note)),
+            (Message::Command(3), _) => {
+                // There it is listed, so there one comes back to.
+                self.tab = 1;
+                return Nav::Go(Id::SecretEdit, new_of(SecretKind::Note));
+            }
             (Message::Command(1), Some(id)) => return Nav::Go(Id::SecretEdit, id),
             (Message::Command(2), Some(id)) => ask_delete(cx, id),
             (Message::Confirmed(id), _) => {
