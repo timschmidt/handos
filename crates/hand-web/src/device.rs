@@ -508,6 +508,9 @@ impl Device {
         let sim = &mut self.ui.sim;
         let done = sim.helpers.lay(path, bytes);
         sim.stage.sys.files_changed();
+        if path.to_ascii_lowercase().ends_with(".hmap") {
+            sim.helpers.new_maps(&mut sim.stage.sys);
+        }
         self.ui.beat = 0;
         done
     }
@@ -543,6 +546,12 @@ impl Device {
     #[must_use]
     pub fn screen(&self) -> String {
         format!("{:?}", self.ui.sim.stage.shell.screen())
+    }
+
+    /// The factory's refresh, which ends all ghosts, for the tests.
+    pub fn clean(&mut self) {
+        let picture = self.ui.draw();
+        self.glass.clean(&picture, self.ui.sim.stage.now * 1000);
     }
 
     /// The last picture as the interface has drawn it, for the tests.

@@ -8,8 +8,8 @@ use hand_sim::local::Local;
 
 type Slot<'a> = Option<&'a mut Volume<'static, Card>>;
 
-const HELLO: &str = "This little shell exists only on this web\r\n\
-page. On a device the terminal connects to\r\nyour computers over SSH.\r\n\
+const HELLO: &str = "This small shell exists only on this web\r\n\
+page. On a device, the terminal reaches\r\nyour computers over SSH.\r\n\
 Type \x1b[1mhelp\x1b[0m for the commands.\r\n\r\n";
 const HELP: &str = "help          this list\r\n\
 ls [FOLDER]   what is on the card\r\n\

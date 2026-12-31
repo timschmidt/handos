@@ -240,14 +240,10 @@ pub fn screen() -> String {
     with(|d| d.screen())
 }
 
-/// One bit for each pixel, white is 1, as the interface has drawn it last.
+/// No ghosts any more, and black as deep as it gets.
 #[wasm_bindgen]
-pub fn drawn() -> Vec<u8> {
-    with(|d| {
-        let frame = d.drawn();
-        let white: Vec<bool> = hand_sim::pixels(&frame).collect();
-        white.chunks(8).map(|c| c.iter().fold(0, |b, p| b << 1 | u8::from(*p))).collect()
-    })
+pub fn clean() {
+    with(Device::clean);
 }
 
 #[wasm_bindgen]

@@ -124,6 +124,21 @@ fn the_shell_reaches_the_card() {
 }
 
 #[test]
+fn a_map_that_comes_later_is_found() {
+    let map = include_bytes!("../card/Maps/Liechtenstein.hmap");
+    let mut v = Visit::new(&[]);
+    assert!(v.d.put_file("/Maps/Liechtenstein.hmap", map));
+    v.script("open maps");
+    v.script("tap 51 304");
+    v.words("vaduz");
+    v.go(1500);
+    v.cap(Switch::Enter);
+    v.go(1500);
+    assert_eq!(v.d.screen(), "Maps");
+    assert!(v.said.contains("© OpenStreetMap contributors"), "{}", v.said);
+}
+
+#[test]
 fn fingers_and_a_swipe() {
     let mut v = Visit::new(&[]);
     v.script("open calendar");
@@ -134,7 +149,7 @@ fn fingers_and_a_swipe() {
     }
     v.d.fingers(v.ms, Vec::new());
     v.go(1500);
-    assert_ne!(v.said, today);
+    assert!(today.starts_with("Mon 15 Jun") && v.said.starts_with("Tue 16 Jun"), "{today} / {}", v.said);
     v.d.press(v.ms, Key::Home);
     v.go(1000);
     assert_eq!(v.d.screen(), "Launcher");

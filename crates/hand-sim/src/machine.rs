@@ -317,6 +317,11 @@ impl Helpers {
         Ok(())
     }
 
+    /// Somebody has put a map onto the card.
+    pub fn new_maps(&mut self, sys: &mut Real<impl Outside>) {
+        self.look_for_maps(&mut sys.map, None);
+    }
+
     pub fn card(&mut self) -> Option<&mut Volume<'static, Card>> {
         self.card.as_mut()
     }
