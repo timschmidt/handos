@@ -1,13 +1,13 @@
 # Install from the browser
 
-The page **Install** of the website puts HandOS on a T-Deck Pro over its USB cable. It can also save all that is on the device, and bring it back. Nobody has tried it with a real device yet, only with a simulated one. There is no release either, so for now it offers nothing to install. Looking at a device, saving and bringing back are there.
+The page **Install** of the website puts HandOS on a T-Deck Pro over its USB cable. It can also save all that is on the device, and bring it back. All of it was tried with one device on one computer. There is no release either, so for now it offers nothing to install. Looking at a device, saving and bringing back are there.
 
 ## What you need
 
 - A computer with Chrome, Edge or another browser built on Chromium. Firefox, Safari and phones cannot reach the device by USB. There [the command line](../WORKING.md#firmware) is the way.
 - A USB cable that carries data, without a hub.
 - A charged battery. The present HandOS does not charge it.
-- For the first installation, half an hour with the device beside you. These times are reckoned, not measured: 10 to 25 minutes to save what is on the device, a few minutes to install. An update takes a few minutes.
+- For the first installation, half an hour with the device beside you. On the device that was tried, saving took seven minutes, a first installation two, an update a little more, and bringing the copy back one and a half.
 
 While the page works, no firmware runs on the device that could look after the battery. Do not leave it alone in this state, and start it again as soon as you are done. For how long it may stay so, nobody has measured.
 

@@ -146,6 +146,7 @@ function made(options) {
   const out = () => new Uint8Array(sim.memory.buffer, sim.hi_out(), sim.hi_out_len()).slice();
   let port;
   let resets = 0;
+  let hangs = options.hangs ?? 0;
   class Port {
     getInfo() { return { usbVendorId: 0x303a, usbProductId: 0x1001 }; }
     async open() {
@@ -162,6 +163,8 @@ function made(options) {
       throw new DOMException("The device has been lost.", "NetworkError");
     }
     async take(b) {
+      // A chip that hangs takes nothing, and the write waits.
+      if (this.hangs) await new Promise(() => {});
       if (options.slow) await new Promise((r) => setTimeout(r, 1));
       give(b);
       if (sim.sim_write() === 0) this.gone();
@@ -179,6 +182,7 @@ function made(options) {
       if (!this.isOpen) throw new DOMException("not open", "InvalidStateError");
       const restarts = r && !d && this.lines.join() !== "false,true";
       this.lines = [d, r];
+      if (restarts) this.hangs = hangs-- > 0;
       if (sim.sim_lines(Number(d), Number(r)) === 0) this.gone();
       if (restarts && options.vanishes && resets++ === 0) {
         // The device comes back as another port, as if it had been plugged in anew.
@@ -284,6 +288,18 @@ const tests = {
     assert.match(await t.text("found"), /copy is back/);
     assert.equal(await t.flash(), hash(data("maker.bin")));
     await t.close();
+  },
+
+  async "a device that hangs after the restart is restarted again"() {
+    const t = await Tab.open("handos.bin", { hangs: 1 });
+    await t.press("connect");
+    assert.match(await t.text("found"), /runs on it/);
+    await t.close();
+    const u = await Tab.open("handos.bin", { hangs: 9 });
+    await u.press("connect");
+    assert.match(await u.text("work"), /does not answer/);
+    assert(await u.can("connect"));
+    await u.close();
   },
 
   async "an update, on a device that vanishes with the restart"() {
