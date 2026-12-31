@@ -89,6 +89,9 @@ struct News {
 }
 
 static HUB: OnceLock<&'static Hub> = OnceLock::new();
+/// The same for the task, which sleeps until it is there: in a start without
+/// the player it never is.
+static FOR_TASK: Signal<Cs, &'static Hub> = Signal::new();
 static RUNS: AtomicBool = AtomicBool::new(false);
 
 /// What it needs for ever: little.
@@ -99,6 +102,7 @@ pub fn make() {
         news: Mutex::new(RefCell::new(None)),
     });
     _ = HUB.init(hub);
+    FOR_TASK.signal(hub);
 }
 
 /// It must not sleep now.
@@ -197,7 +201,7 @@ impl Heard<'_> {
 /// The task's work: one recording after another.
 pub async fn record() {
     let mut parts = PARTS.wait().await;
-    let hub = *HUB.get().await;
+    let hub = FOR_TASK.wait().await;
     let came = Signal::new();
     let mut right = false;
     loop {
