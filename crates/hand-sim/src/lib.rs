@@ -1,19 +1,31 @@
 //! The parts of the simulator that need no window: pictures and scripts.
 //!
-//! This crate runs on a PC only, so it uses `std` and allocates.
+//! This crate runs on a PC, so it uses `std` and allocates. All but what needs
+//! sockets or other programs also runs in a browser, for `hand-web`; [`absent`]
+//! stands there in place of the rest.
 #![forbid(unsafe_code)]
+
+#[cfg(target_family = "wasm")]
+mod absent;
+#[cfg(target_family = "wasm")]
+use absent::{net, ssh, sync};
 
 pub mod boards;
 pub mod card;
 pub mod flash;
 pub mod jukebox;
+pub mod local;
 pub mod machine;
 pub mod neighbours;
+#[cfg(not(target_family = "wasm"))]
 pub mod net;
+#[cfg(not(target_family = "wasm"))]
 pub mod pty;
 pub mod rune;
 pub mod script;
+#[cfg(not(target_family = "wasm"))]
 pub mod ssh;
+#[cfg(not(target_family = "wasm"))]
 pub mod sync;
 pub mod village;
 

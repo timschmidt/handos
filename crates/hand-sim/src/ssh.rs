@@ -4,6 +4,7 @@ use crate::machine::{Outside, Real, random};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embedded_io_adapters::tokio_1::FromTokio;
 use hand_ssh::{Random, RandomError, Time};
+use hand_system::remote::Wish;
 use hand_system::ssh::{Buffers, Dial, Line, run};
 use hand_system::wire::{Wire, carry};
 use std::pin::Pin;
@@ -80,6 +81,11 @@ impl Carrier {
             embassy_futures::join::join(ssh, carry(&wire, &mut sockets)).await;
         });
         Ok(Self { line, online: true, runtime, task })
+    }
+
+    /// The terminal wants something else.
+    pub fn close(&self) {
+        self.line.wish(Wish::Close);
     }
 
     /// Where the connection keeps everything between two steps, but for its

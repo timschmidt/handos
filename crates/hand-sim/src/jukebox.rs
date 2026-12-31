@@ -25,9 +25,22 @@ pub struct Jukebox {
     played: u64,
     /// What plays it, if it is to be heard.
     loud: Option<Option<Child>>,
+    /// The sound itself, for whoever plays it otherwise.
+    pub sound: Option<Sound>,
     /// The loudest sample since somebody asked.
     pub peak: i32,
 }
+
+/// Left and right in turn, and how many of such pairs make a second. Whoever
+/// takes it out leaves it empty.
+#[derive(Clone, Debug, Default)]
+pub struct Sound {
+    pub rate: u32,
+    pub samples: Vec<i16>,
+}
+
+/// So much sound waits at most, in samples: nobody fetches it.
+const WAITS: usize = 48_000 * 2 * 2;
 
 /// Steps with the card in one go: more than a real card has time for, but the
 /// time here comes in pieces of a tenth of a second.
@@ -52,6 +65,7 @@ impl Jukebox {
             rate: 44_100,
             played: 0,
             loud: None,
+            sound: None,
             peak: 0,
         };
         (deck.music(), own)
@@ -105,6 +119,12 @@ impl Jukebox {
             self.speaker.fill(&mut sound, r);
         }
         self.peak = sound.iter().map(|s| (s >> 16).abs()).fold(self.peak, i32::max);
+        if let Some(s) = &mut self.sound {
+            if s.rate != self.rate || s.samples.len() > WAITS {
+                *s = Sound { rate: self.rate, samples: Vec::new() };
+            }
+            s.samples.extend(sound.iter().map(|s| (s >> 16) as i16));
+        }
         let Some(program) = &mut self.loud else { return };
         if program.is_none() {
             let rate = self.rate.to_string();
@@ -125,7 +145,7 @@ impl Jukebox {
 /// Lets it play what it has.
 fn end(program: Option<Child>) {
     if let Some(mut p) = program {
-        drop(p.stdin.take());
+        p.stdin = None;
         _ = p.wait();
     }
 }

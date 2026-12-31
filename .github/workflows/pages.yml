@@ -38,6 +38,8 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add wasm32-unknown-unknown
+          # Rune is newer than the compiler of the rest.
+          rustup toolchain install 1.100.0 --profile minimal --target wasm32-unknown-unknown
       - name: HandOS for the browser
         run: cargo xtask web
       - name: The installer

@@ -1,5 +1,8 @@
 //! A shell of the PC behind the terminal, for whoever asks for it.
 
+use crate::card::Card;
+use crate::local::Local;
+use hand_fs::Volume;
 use pty_process::Size;
 use pty_process::blocking::{Command, Pty, open};
 use std::ffi::OsStr;
@@ -40,9 +43,10 @@ impl Shell {
         });
         Ok(Self { pty, child, output })
     }
+}
 
-    /// What it has written; `None` after its end.
-    pub fn read(&mut self) -> Option<Vec<u8>> {
+impl Local for Shell {
+    fn read(&mut self) -> Option<Vec<u8>> {
         match self.output.try_recv() {
             Ok(b) => Some(b),
             Err(TryRecvError::Empty) => Some(Vec::new()),
@@ -50,12 +54,11 @@ impl Shell {
         }
     }
 
-    /// Types. Errors show as the end of the program.
-    pub fn write(&mut self, bytes: &[u8]) {
+    fn write(&mut self, bytes: &[u8], _: Option<&mut Volume<'static, Card>>) {
         _ = self.pty.write_all(bytes);
     }
 
-    pub fn resize(&self, columns_rows: (usize, usize)) {
+    fn resize(&mut self, columns_rows: (usize, usize)) {
         _ = self.pty.resize(size(columns_rows));
     }
 }

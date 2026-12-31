@@ -1,0 +1,54 @@
+What is on this card, and who made it
+
+These files were not made for HandOS. All of them may be passed on. The
+licences of all but the map were checked at their sources on 27 November
+2026, for the sister project Orpheus.
+
+
+Maps/Liechtenstein.hmap
+  Map data (c) OpenStreetMap contributors, under the Open Database
+  License 1.0: https://www.openstreetmap.org/copyright
+  Made with "cargo xtask maps build" from an extract of the country.
+  This file is a database under the same licence.
+
+Music/Goldberg Variations/01 Aria.mp3
+  Johann Sebastian Bach, Goldberg Variations, BWV 988. Kimiko Ishizaka,
+  piano, The Open Goldberg Variations, 2012. CC0 1.0.
+  https://commons.wikimedia.org/wiki/File:Kimiko_Ishizaka_-_J.S._Bach-_-Open-_Goldberg_Variations,_BWV_988_(Piano)_-_01_Aria.mp3
+  Changed: the first 30 seconds, faded out; MP3 at 112 kbit/s.
+
+Music/Symphony No. 5/1 Allegro con brio.ogg
+  Ludwig van Beethoven, Symphony No. 5, Op. 67. Skidmore College
+  Orchestra, through Musopen. Public domain.
+  https://commons.wikimedia.org/wiki/File:Ludwig_van_Beethoven_-_symphony_no._5_in_c_minor,_op._67_-_i._allegro_con_brio.ogg
+  Changed: the first 26 seconds, faded out; Ogg Vorbis quality 2.
+
+Books/Browning - The Pied Piper of Hamelin.txt
+  Robert Browning. Project Gutenberg eBook 18343, unchanged, with the
+  Project Gutenberg License in it. Public domain in the USA.
+  https://www.gutenberg.org/ebooks/18343
+
+Books/Bulfinch - The Age of Fable.epub
+  Thomas Bulfinch. Project Gutenberg eBook 3327, unchanged, with the
+  Project Gutenberg License in it. Public domain in the USA.
+  https://www.gutenberg.org/ebooks/3327
+
+Pictures/Hokusai - The Great Wave.bmp
+  Katsushika Hokusai, about 1831. Photograph: The Metropolitan Museum of
+  Art, JP1847. Public domain.
+  https://commons.wikimedia.org/wiki/File:Tsunami_by_hokusai_19th_century.jpg
+  Changed: 360 pixels wide, 256 colours.
+
+Pictures/Corot - Orpheus Leading Eurydice.jpg
+  Jean-Baptiste-Camille Corot, 1861. Photograph: Google Art Project.
+  Public domain.
+  https://commons.wikimedia.org/wiki/File:Jean-Baptiste-Camille_Corot_-_Orpheus_Leading_Eurydice_from_the_Underworld_-_Google_Art_Project.jpg
+  Changed: 480 pixels wide.
+
+Pictures/Muybridge - The Horse in Motion.gif
+  Eadweard Muybridge, 1878; animation by Waugsberg, 2006. Public domain.
+  https://commons.wikimedia.org/wiki/File:Muybridge_race_horse_animated_184px.gif
+
+
+The other tunes, pictures and texts were made for HandOS, under its own
+licence, MIT or Apache-2.0. People and places in them are invented.

@@ -8,6 +8,7 @@ mod reference;
 mod sign;
 mod site;
 mod soak;
+mod web;
 mod zones;
 
 const HELP: &str = "\
@@ -45,6 +46,11 @@ cargo xtask install-page [--release FILE.hup]
 cargo xtask install-page --test       try that page in Chromium against a simulated chip
 cargo xtask site [--check [--whole]]  build the website into target/site; look for dead links
                                       and other mistakes, and for the programs of Try and Install
+cargo xtask web [--without-rune]      HandOS for the browser, into target/site/try/pkg
+                                      (Rune needs Rust 1.100)
+cargo xtask web test [chromium|firefox] [--update]
+                                      go through the page in a browser without a window, and
+                                      compare it with crates/hand-web/golden (needs Node 22)
 cargo xtask zones [--check]           make the list of places for the time zone page from
                                       this computer's tz database
 cargo xtask sign new-key FILE         make the private key that signs updates, outside
@@ -73,6 +79,7 @@ fn main() -> anyhow::Result<()> {
         Some((&"licences", rest)) => licences::run(rest),
         Some((&"reference", rest)) => reference::run(rest),
         Some((&"sign", rest)) => sign::run(rest),
+        Some((&"web", rest)) => web::run_command(rest),
         Some((&"zones", rest)) => zones::run(rest),
         None | Some((&"help", _)) => {
             print!("{HELP}");

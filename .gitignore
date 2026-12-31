@@ -2,4 +2,6 @@ target/
 /captures
 *.osm.pbf
 *.hmap
+# The one of the web page, with its licence beside it.
+!crates/hand-web/card/Maps/*.hmap
 __pycache__/

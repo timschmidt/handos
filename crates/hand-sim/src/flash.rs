@@ -5,6 +5,7 @@ use embedded_storage_async::nor_flash::{
     ErrorType, MultiwriteNorFlash, NorFlash, NorFlashError, NorFlashErrorKind, ReadNorFlash,
 };
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -20,6 +21,8 @@ struct Chip {
     /// Steps until the power goes: 16 bytes written, or a sector erased.
     left: Cell<Option<u32>>,
     steps: Cell<u32>,
+    /// Sectors that are not as they were when somebody last asked, if anybody does.
+    changed: RefCell<Option<BTreeSet<usize>>>,
 }
 
 /// A partition in memory, and in a file if there is one. A clone is the same
@@ -40,13 +43,36 @@ impl NorFlashError for Failed {
 impl Flash {
     fn make(bytes: Vec<u8>, file: Option<File>) -> Self {
         let file = file.map(RefCell::new);
-        Self(Rc::new(Chip { bytes: bytes.into(), file, left: Cell::new(None), steps: Cell::new(0) }))
+        let (left, steps, changed) = (Cell::new(None), Cell::new(0), RefCell::new(None));
+        Self(Rc::new(Chip { bytes: bytes.into(), file, left, steps, changed }))
     }
 
     /// Erased flash in memory.
     #[must_use]
     pub fn new(size: usize) -> Self {
         Self::make(vec![0xff; size.next_multiple_of(SECTOR)], None)
+    }
+
+    /// Whoever keeps the partition elsewhere hears from here on which sectors
+    /// have changed.
+    pub fn watch(&self) {
+        self.0.changed.replace(Some(BTreeSet::new()));
+    }
+
+    /// Sectors that have changed since the last call: where they begin, and
+    /// what is in them.
+    #[must_use]
+    pub fn take_changed(&self) -> Vec<(usize, Vec<u8>)> {
+        let all = self.0.changed.borrow_mut().as_mut().map(std::mem::take).unwrap_or_default();
+        let bytes = self.0.bytes.borrow();
+        all.into_iter().map(|s| (s * SECTOR, bytes[s * SECTOR..(s + 1) * SECTOR].to_vec())).collect()
+    }
+
+    /// Puts back what was kept elsewhere. False if it does not lie in here.
+    pub fn restore(&self, at: usize, part: &[u8]) -> bool {
+        let mut bytes = self.0.bytes.borrow_mut();
+        let place = at.checked_add(part.len()).and_then(|end| bytes.get_mut(at..end));
+        place.map(|p| p.copy_from_slice(part)).is_some()
     }
 
     /// A partition in a file, which is made if it is not there. Every step
@@ -106,6 +132,10 @@ impl Flash {
         let mut bytes = self.0.bytes.borrow_mut();
         let part = bytes.get_mut(at..at + len).ok_or(Failed(NorFlashErrorKind::OutOfBounds))?;
         change(part);
+        if let Some(c) = self.0.changed.borrow_mut().as_mut() {
+            // A step never crosses the end of a sector.
+            c.insert(at / SECTOR);
+        }
         if let Some(f) = &self.0.file {
             let mut f = f.borrow_mut();
             let done = f.seek(SeekFrom::Start(at as u64)).and_then(|_| f.write_all(part));
