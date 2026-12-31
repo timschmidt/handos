@@ -1,12 +1,12 @@
 //! Several tasks wait for a network, on the network stack of the firmware.
 
-mod wire;
+mod cable;
 
+use cable::{Tasks, cable};
 use embassy_net::{Config, ConfigV4, Ipv4Address, Ipv4Cidr, StackResources, StaticConfigV4};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use hand_system::online::Online;
 use std::cell::{Cell, RefCell};
-use wire::{Tasks, cable};
 
 fn address() -> ConfigV4 {
     let address = Ipv4Cidr::new(Ipv4Address::new(192, 0, 2, 1), 24);

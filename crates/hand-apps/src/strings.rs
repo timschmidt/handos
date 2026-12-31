@@ -908,6 +908,10 @@ strings! {
     connecting: &'static str = "Connecting",
     ssh_no_way: &'static str = "No way to this address",
     ssh_bad_host: &'static str = "The address or user is not usable",
+    // At most 48 bytes each.
+    ssh_offline: &'static str = "No network. Join a Wi-Fi in Settings",
+    ssh_locked: &'static str = "The vault was locked before the login",
+    ssh_typing_lost: &'static str = "It broke. The last typing may be lost",
     ssh_says: &'static str = "Host:",
     // In the order of `hand_system::ssh::why`.
     ssh_errors: [&'static str; 9] = [

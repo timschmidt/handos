@@ -507,6 +507,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         if off {
             self.keeper.forget();
             self.organiser.lock();
+            self.console.forget();
         }
         let session = self.organiser.shared().is_some_and(Shared::take_unwiped);
         let due = self.keeper.take_unwiped() | session;
@@ -517,10 +518,16 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     }
 
     /// Carries the terminal over SSH; see
-    /// [`Remote::exchange`](crate::remote::Remote::exchange).
-    pub fn exchange<M: RawMutex>(&mut self, line: &ssh::Line<M>) -> bool {
-        let Self { console, keeper, organiser, .. } = self;
-        console.exchange(line, |key| keeper.key_seed(organiser, key))
+    /// [`Remote::exchange`](crate::remote::Remote::exchange). `online`: there is
+    /// a network. Call it after each event, also while locked, and whenever
+    /// [`ssh::Line::news`] says so.
+    pub fn exchange<M: RawMutex>(&mut self, line: &ssh::Line<M>, online: bool) -> bool {
+        let Self { console, keeper, organiser, words, .. } = self;
+        if !keeper.is_open(Lock::Vault) {
+            line.lock(words.ssh_locked);
+        }
+        let offline = (!online).then_some(words.ssh_offline);
+        console.exchange(line, offline, |key| keeper.key_seed(organiser, key))
     }
 
     /// From now on Wi-Fi is [`nets`]'s and not `rest`'s, which only says

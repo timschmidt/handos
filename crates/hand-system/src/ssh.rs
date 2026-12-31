@@ -45,22 +45,43 @@ impl Drop for Wiped {
 }
 
 /// Bytes on their way. Those that were taken out are wiped.
-struct Ring<const N: usize> {
+pub(crate) struct Ring<const N: usize> {
     bytes: [u8; N],
     at: usize,
     len: usize,
 }
 
 impl<const N: usize> Ring<N> {
-    const NEW: Self = Self { bytes: [0; N], at: 0, len: 0 };
+    pub(crate) const NEW: Self = Self { bytes: [0; N], at: 0, len: 0 };
+
+    pub(crate) fn room(&self) -> usize {
+        N - self.len
+    }
 
     /// Takes in as much as there is room for.
-    fn put(&mut self, from: &[u8]) -> usize {
-        let n = from.len().min(N - self.len);
-        for b in &from[..n] {
-            self.bytes[(self.at + self.len) % N] = *b;
-            self.len += 1;
-        }
+    pub(crate) fn put(&mut self, from: &[u8]) -> usize {
+        let from = &from[..from.len().min(self.room())];
+        // The first part reaches to the end of the memory at most.
+        let end = (self.at + self.len) % N;
+        let (a, b) = from.split_at(from.len().min(N - end));
+        self.bytes[end..end + a.len()].copy_from_slice(a);
+        self.bytes[..b.len()].copy_from_slice(b);
+        self.len += from.len();
+        from.len()
+    }
+
+    /// Hands out the oldest bytes, as many as fit and lie side by side.
+    pub(crate) fn take(&mut self, to: &mut [u8]) -> usize {
+        let n = self.copy(to);
+        self.done(n);
+        n
+    }
+
+    /// The same, but they stay.
+    fn copy(&self, to: &mut [u8]) -> usize {
+        let from = self.first();
+        let n = from.len().min(to.len());
+        to[..n].copy_from_slice(&from[..n]);
         n
     }
 
@@ -75,7 +96,7 @@ impl<const N: usize> Ring<N> {
         (self.at, self.len) = ((self.at + n) % N, self.len - n);
     }
 
-    fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.bytes.zeroize();
         (self.at, self.len) = (0, 0);
     }
@@ -104,6 +125,10 @@ struct State {
     target: Option<Target>,
     /// The present connection is to end.
     leave: bool,
+    /// There is one, or what is left of it.
+    busy: bool,
+    /// It has a key of the vault, or waits for its turn with one.
+    has_key: bool,
     /// A host key was confirmed.
     agreed: bool,
     size: Option<(usize, usize)>,
@@ -139,6 +164,8 @@ impl<M: RawMutex> Line<M> {
             shown: Ring::NEW,
             target: None,
             leave: false,
+            busy: false,
+            has_key: false,
             agreed: false,
             size: None,
             answer: Str::new(),
@@ -166,7 +193,10 @@ impl<M: RawMutex> Line<M> {
         self.with(|s| match w {
             Wish::Trust | Wish::Replace => s.agreed = true,
             Wish::Resize(columns, rows) => s.size = Some((columns, rows)),
-            Wish::Close => (s.leave, s.target) = (true, None),
+            Wish::Close => {
+                (s.leave, s.target) = (true, None);
+                s.shown.clear();
+            }
             Wish::Open(_) | Wish::Answer => {}
         });
         self.poke.signal(());
@@ -178,6 +208,7 @@ impl<M: RawMutex> Line<M> {
             s.typed.clear();
             s.shown.clear();
             s.answer.wipe();
+            s.has_key = t.seed.is_some();
             (s.target, s.leave, s.agreed, s.answered) = (Some(t), true, false, false);
             (s.size, s.link, s.learned) = (None, None, None);
         });
@@ -191,6 +222,28 @@ impl<M: RawMutex> Line<M> {
             s.answered = true;
         });
         self.poke.signal(());
+    }
+
+    /// The vault is locked. Nothing out of it may wait here for a login: that
+    /// ends, and says `why`. A session that is open has no key any more.
+    pub fn lock(&self, why: &str) {
+        let had = self.with(|s| {
+            let had = core::mem::take(&mut s.has_key);
+            if had {
+                (s.leave, s.target, s.link) = (true, None, Some(Link::Closed(why.into())));
+            }
+            had
+        });
+        if had {
+            self.poke.signal(());
+            self.news.signal(());
+        }
+    }
+
+    /// Whether a connection has something of the owner's in its memory. The
+    /// screens hear of the end by [`Line::news`].
+    pub fn is_busy(&self) -> bool {
+        self.with(|s| s.busy || s.target.is_some())
     }
 
     /// Takes what was typed; returns how much of it.
@@ -208,12 +261,7 @@ impl<M: RawMutex> Line<M> {
         let mut any = false;
         loop {
             // The terminal works on it while nobody is kept waiting.
-            let n = self.with(|s| {
-                let n = s.shown.first().len().min(buf.len());
-                buf[..n].copy_from_slice(&s.shown.first()[..n]);
-                s.shown.done(n);
-                n
-            });
+            let n = self.with(|s| s.shown.take(&mut buf));
             if n == 0 {
                 break;
             }
@@ -241,6 +289,17 @@ impl<M: RawMutex> Line<M> {
     /// This key belongs to the host that the connection was opened to.
     fn learn(&self, t: &Target, key: [u8; 32]) {
         self.with(|s| s.learned = Some((t.address, t.port, key)));
+        self.news.signal(());
+    }
+
+    /// There must be room for it. Nothing of a host that was left is shown:
+    /// the terminal may belong to the next one already.
+    fn show(&self, bytes: &[u8]) {
+        self.with(|s| {
+            if !s.leave {
+                s.shown.put(bytes);
+            }
+        });
         self.news.signal(());
     }
 
@@ -282,6 +341,8 @@ pub trait Dial {
     /// A TCP connection. `None`: there is no way to that address. The one
     /// before is closed by then. It may be dropped before it is done.
     async fn dial(&mut self, address: &str, port: u16) -> Option<(Self::Reader<'_>, Self::Writer<'_>)>;
+    /// Closes the connection, if there is one. What was written still goes out.
+    fn close(&mut self);
 }
 
 /// What a connection works in, 29 KB. For PSRAM.
@@ -311,7 +372,8 @@ impl From<Error> for End {
 }
 
 /// Connects whenever the screens want that, one host at a time. It never
-/// ends; run it in a task of its own.
+/// ends; run it in a task of its own. For each session that is to be open at
+/// the same time there is one of these, with its own line and buffers.
 pub async fn run<M: RawMutex, D: Dial, T: Time>(
     line: &Line<M>,
     dial: &mut D,
@@ -321,41 +383,67 @@ pub async fn run<M: RawMutex, D: Dial, T: Time>(
     words: &Strings,
 ) -> ! {
     loop {
-        let mut t = line
+        let t = line
             .wait(|s| {
                 let t = s.target.take()?;
-                s.leave = false;
+                (s.leave, s.busy) = (false, true);
                 Some(t)
             })
             .await;
         line.tell(Link::Connecting);
-        let dialled = select(dial.dial(&t.address, t.port), line.wait(|s| s.leave.then_some(()))).await;
-        let socket = match dialled {
-            Either::First(Some(s)) => s,
-            Either::First(None) => {
-                line.tell(Link::Closed(words.ssh_no_way.into()));
-                continue;
+        let end = connect(line, &mut *dial, time, &mut *random, buffers, words, t).await;
+        dial.close();
+        line.with(|s| {
+            // Its key is wiped, unless the next one waits with another.
+            s.has_key &= s.target.is_some();
+            s.busy = false;
+            // For the next one this is empty already, and may be in use.
+            if s.leave && s.target.is_none() {
+                s.typed.clear();
+                s.shown.clear();
             }
-            Either::Second(()) => continue,
-        };
-        let memory = Memory { input: &mut buffers.input, output: &mut buffers.output, window: &mut buffers.window };
-        let seed = t.seed.take();
-        let cfg = Config::new(&t.address, t.port, &t.user);
-        let mut c = match Client::new(socket, time, &mut *random, memory, cfg) {
-            Ok(c) => c,
-            Err(_) => {
-                line.tell(Link::Closed(words.ssh_bad_host.into()));
-                continue;
-            }
-        };
-        let end = session(line, &mut c, &t, seed).await;
-        match end {
-            End::Left => {}
-            End::Done => line.tell(Link::Closed(Str::new())),
-            End::Failed(e) => line.tell(Link::Closed(why(e, c.last_words(), words))),
+        });
+        if let Some(why) = end {
+            line.tell(Link::Closed(why));
         }
-        c.close().await;
+        line.news.signal(());
     }
+}
+
+/// One connection from beginning to end. Why it has ended, unless the person
+/// has left it.
+async fn connect<M: RawMutex, D: Dial, T: Time>(
+    line: &Line<M>,
+    dial: &mut D,
+    time: &T,
+    random: &mut (dyn Random + Send),
+    buffers: &mut Buffers,
+    words: &Strings,
+    mut t: Target,
+) -> Option<Str<48>> {
+    let socket = match select(dial.dial(&t.address, t.port), line.wait(|s| s.leave.then_some(()))).await {
+        Either::First(Some(s)) => s,
+        Either::First(None) => return Some(words.ssh_no_way.into()),
+        Either::Second(()) => return None,
+    };
+    let memory = Memory { input: &mut buffers.input, output: &mut buffers.output, window: &mut buffers.window };
+    let seed = t.seed.take();
+    let cfg = Config::new(&t.address, t.port, &t.user);
+    let Ok(mut c) = Client::new(socket, time, random, memory, cfg) else { return Some(words.ssh_bad_host.into()) };
+    let end = session(line, &mut c, &t, seed).await;
+    let why = match end {
+        End::Left => None,
+        End::Done => Some(Str::new()),
+        // Keys that were typed into a dead line must not seem to have arrived.
+        End::Failed(Error::Closed | Error::Socket(_) | Error::Dead)
+            if c.is_unheard() || line.with(|s| s.typed.len > 0) =>
+        {
+            Some(words.ssh_typing_lost.into())
+        }
+        End::Failed(e) => Some(why(e, c.last_words(), words)),
+    };
+    c.close().await;
+    why
 }
 
 /// What to tell about the end of a connection. The server's own words stand
@@ -455,7 +543,11 @@ async fn login<R: Read, W: Write, T: Time, M: RawMutex>(
                 }
             }
             Event::Key => match seed.take() {
-                Some(seed) => c.use_key(&PrivateKey::from_seed(&seed, ""))?,
+                Some(seed) => {
+                    c.use_key(&PrivateKey::from_seed(&seed, ""))?;
+                    // What is left of it goes with the server's answer.
+                    line.with(|s| s.has_key &= s.target.is_some());
+                }
                 None => c.skip()?,
             },
             Event::Password => {
@@ -532,8 +624,7 @@ fn pass<R: Read, W: Write, T: Time, M: RawMutex>(line: &Line<M>, c: &mut Client<
         if n == 0 {
             break;
         }
-        line.with(|s| s.shown.put(&buf[..n]));
-        line.news.signal(());
+        line.show(&buf[..n]);
     }
     buf.zeroize();
 }
@@ -560,11 +651,7 @@ async fn talk<R: Read, W: Write, T: Time, M: RawMutex>(
     loop {
         pass(line, c);
         while !full {
-            let n = line.with(|s| {
-                let n = s.typed.first().len().min(buf.len());
-                buf[..n].copy_from_slice(&s.typed.first()[..n]);
-                n
-            });
+            let n = line.with(|s| s.typed.copy(&mut *buf));
             if n == 0 {
                 break;
             }
@@ -634,15 +721,53 @@ mod tests {
         let open = |r: &mut Remote<'_>, a: &str| {
             let i = at(r, a);
             r.connect(i);
-            r.exchange(&line, |_| None);
+            r.exchange(&line, None, |_| None);
             line.with(|s| s.target.take()).unwrap()
         };
         let first = open(&mut remote, "a.example.org");
         let _second = open(&mut remote, "b.example.org");
         line.learn(&first, [7; 32]);
-        remote.exchange(&line, |_| None);
+        remote.exchange(&line, None, |_| None);
         assert_eq!(remote.hosts.known("a.example.org", 22), Some([7; 32]));
         assert_eq!(remote.hosts.known("b.example.org", 22), None);
+    }
+
+    fn target(seed: Option<[u8; 32]>) -> Target {
+        Target { address: "a.example.org".into(), port: 22, seed: seed.map(Zeroizing::new), ..Target::default() }
+    }
+
+    /// The first host still talks when the owner has gone on.
+    #[test]
+    fn a_host_that_was_left_shows_nothing() {
+        let line = Line::<embassy_sync::blocking_mutex::raw::NoopRawMutex>::new();
+        let seen = || {
+            let mut all = std::vec::Vec::new();
+            line.shown(|b| all.extend_from_slice(b));
+            all
+        };
+        line.show(b"one");
+        assert_eq!(seen(), b"one");
+        for go in [|l: &Line<_>| l.open(target(None)), |l: &Line<_>| l.wish(Wish::Close)] {
+            line.with(|s| s.leave = false);
+            line.show(b"two");
+            go(&line);
+            line.show(b"three");
+            assert_eq!(seen(), b"");
+        }
+    }
+
+    #[test]
+    fn no_key_waits_behind_a_lock() {
+        let line = Line::<embassy_sync::blocking_mutex::raw::NoopRawMutex>::new();
+        line.open(target(None));
+        line.lock("why");
+        assert!(line.is_busy() && line.link().is_none(), "it has nothing of the vault");
+        line.open(target(Some([7; 32])));
+        line.lock("why");
+        assert!(!line.is_busy() && line.with(|s| s.target.is_none() && s.leave));
+        assert_eq!(line.link(), Some(Link::Closed("why".into())));
+        line.lock("why");
+        assert_eq!(line.link(), None, "once is enough");
     }
 
     #[test]

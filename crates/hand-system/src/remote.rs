@@ -131,14 +131,20 @@ impl<'m> Remote<'m> {
     }
 
     /// Brings everything both ways between the screens and an SSH connection.
-    /// `seed` finds the SSH key with a number of the vault. True if there is
-    /// something else to see.
+    /// `offline` is what to say if there is no network. `seed` finds the SSH
+    /// key with a number of the vault. True if there is something else to see.
     pub fn exchange<M: RawMutex>(
         &mut self,
         line: &Line<M>,
+        offline: Option<&str>,
         seed: impl FnOnce(u32) -> Option<Zeroizing<[u8; 32]>>,
     ) -> bool {
         match self.take_wish() {
+            Some(Wish::Open(_)) if let Some(why) = offline => {
+                line.wish(Wish::Close);
+                self.set_link(Link::Closed(why.into()));
+                return true;
+            }
             Some(Wish::Open(i)) => {
                 let Some(h) = self.hosts.get(i) else {
                     // No SSH: whoever carries that must have taken the wish.
@@ -168,6 +174,16 @@ impl<'m> Remote<'m> {
             news = true;
         }
         news
+    }
+
+    /// Wipes the terminal and what was typed into it: before the device goes
+    /// off, since memory outlives a restart.
+    pub fn forget(&mut self) {
+        self.sent(usize::MAX);
+        self.answer.wipe();
+        self.term.wipe();
+        self.link = Link::Closed(Str::new());
+        (self.wish, self.resized) = (None, false);
     }
 
     pub fn take_wish(&mut self) -> Option<Wish> {
@@ -377,9 +393,7 @@ impl Console for Remote<'_> {
     fn connect(&mut self, i: usize) {
         if self.host(i).is_some() {
             // Nothing of the last host stays, not even what was typed there.
-            self.term.feed(b"\x1bc");
-            self.term.clear_history();
-            self.term.clear_replies();
+            self.term.wipe();
             self.host = i;
             self.start();
         }
@@ -409,6 +423,10 @@ impl Console for Remote<'_> {
         }
     }
     fn disconnect(&mut self) {
+        if self.link == Link::Open {
+            // Nobody comes back to it: the next connection begins empty.
+            self.term.wipe();
+        }
         (self.wish, self.link) = (Some(Wish::Close), Link::Closed(Str::new()));
     }
     fn name(&self) -> Str<32> {

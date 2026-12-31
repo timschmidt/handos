@@ -5,6 +5,7 @@ use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embedded_io_adapters::tokio_1::FromTokio;
 use hand_ssh::{Random, RandomError, Time};
 use hand_system::ssh::{Buffers, Dial, Line, run};
+use hand_system::wire::{Wire, carry};
 use std::pin::Pin;
 use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
@@ -48,12 +49,18 @@ impl Dial for PcDial {
         let (r, w) = self.0.insert(s).split();
         Some((FromTokio::new(r), FromTokio::new(w)))
     }
+    fn close(&mut self) {
+        self.0 = None;
+    }
 }
 
-/// The task that is one of its own on the device. Here it goes on whenever
-/// the simulator has nothing else to do.
+/// The two tasks that have threads of their own on the device, one for SSH and
+/// one with the sockets. Here they go on whenever the simulator has nothing
+/// else to do.
 pub struct Carrier {
     pub line: &'static Line<NoopRawMutex>,
+    /// There is a network, as far as the device knows.
+    pub online: bool,
     runtime: Runtime,
     task: Pin<Box<dyn Future<Output = ()>>>,
 }
@@ -66,19 +73,22 @@ impl Carrier {
         // One for the whole run of the program.
         let line: &'static Line<NoopRawMutex> = Box::leak(Box::default());
         let task = Box::pin(async move {
-            let (mut dial, time, mut buffers) = (PcDial::default(), PcTime(Instant::now()), Box::new(Buffers::NEW));
-            run(line, &mut dial, &time, &mut PcRandom, &mut buffers, &hand_apps::strings::EN).await;
+            let (time, mut buffers) = (PcTime(Instant::now()), Box::new(Buffers::NEW));
+            let (wire, mut sockets) = (Box::new(Wire::<NoopRawMutex>::new()), PcDial::default());
+            let (mut dial, mut random) = (wire.far(), PcRandom);
+            let ssh = run(line, &mut dial, &time, &mut random, &mut buffers, &hand_apps::strings::EN);
+            embassy_futures::join::join(ssh, carry(&wire, &mut sockets)).await;
         });
-        Ok(Self { line, runtime, task })
+        Ok(Self { line, online: true, runtime, task })
     }
 
     /// Lets the connection work for a millisecond, and brings everything both
     /// ways. True if there is something new to see.
     pub fn carry(&mut self, sys: &mut Real) -> bool {
-        let mut news = sys.exchange(self.line);
+        let mut news = sys.exchange(self.line, self.online);
         let task = &mut self.task;
         self.runtime.block_on(async { _ = tokio::time::timeout(Duration::from_millis(1), task).await });
-        news |= sys.exchange(self.line);
+        news |= sys.exchange(self.line, self.online);
         news
     }
 }

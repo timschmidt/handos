@@ -270,6 +270,8 @@ pub struct Client<'a, R, W, T> {
     /// When the server was last heard, or asked.
     heard: u64,
     unanswered: u8,
+    /// Nothing has come since the last write.
+    unheard: bool,
 }
 
 fn error(e: sunset::Error) -> Error {
@@ -360,6 +362,7 @@ impl<'a, R: Read, W: Write, T: Time> Client<'a, R, W, T> {
             input_ends: false,
             heard,
             unanswered: 0,
+            unheard: false,
         })
     }
 
@@ -655,6 +658,7 @@ impl<'a, R: Read, W: Write, T: Time> Client<'a, R, W, T> {
                 self.stage.len = n;
                 self.heard = self.time.now();
                 self.unanswered = 0;
+                self.unheard = false;
             }
             Either3::First(Err(e)) => self.over = Some(Error::Socket(e.kind())),
             Either3::Second(Err(e)) => self.over = Some(Error::Socket(e.kind())),
@@ -925,7 +929,14 @@ impl<'a, R: Read, W: Write, T: Time> Client<'a, R, W, T> {
             self.full = n < data.len();
             self.news.writable = false;
         }
+        self.unheard |= n > 0;
         Ok(n)
+    }
+
+    /// Nothing at all has come from the server since the last write. If the connection ends like
+    /// this, nobody knows whether that was received.
+    pub fn is_unheard(&self) -> bool {
+        self.unheard
     }
 
     /// Sends data, waiting until some of it is taken. Returns 0 if instead the received data must

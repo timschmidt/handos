@@ -34,7 +34,7 @@ hand-vault = { path = "../hand-vault" }
 hand-net = { path = "../hand-net", default-features = false }
 bytemuck = { version = "1.25", default-features = false }
 embassy-futures = "0.1.2"
-embassy-net = { version = "0.9", features = ["dhcpv4", "medium-ethernet", "proto-ipv4"], optional = true }
+embassy-net = { version = "0.9", features = ["dhcpv4", "dns", "medium-ethernet", "proto-ipv4", "tcp"], optional = true }
 embassy-sync = "0.8"
 embassy-time = "0.5"
 embedded-nal-async = "0.9"
@@ -61,6 +61,10 @@ sha2 = { version = "0.11", default-features = false }
 
 [[test]]
 name = "online"
+required-features = ["stack"]
+
+[[test]]
+name = "wire"
 required-features = ["stack"]
 
 [lints]

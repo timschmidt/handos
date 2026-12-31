@@ -10,9 +10,13 @@ use hand_apps::Id;
 use hand_apps::services::*;
 use hand_sim::machine::{Disk, Real, Sim, start};
 use hand_sim::script;
-use hand_ui::{Key, Str};
+use hand_ui::{Key, Str, Switch};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// A folder of its own for each test, deleted at its end.
@@ -94,6 +98,65 @@ fn python(dir: &Path, port: u16, mode: &str) -> Server {
         .arg(dir.join("host"))
         .arg(mode);
     serve(c, port)
+}
+
+/// A line to `port` that goes dead when it is cut: it takes everything and
+/// carries nothing. Dropping that breaks it.
+fn cuttable(port: u16) -> (u16, Arc<AtomicBool>) {
+    let (listener, cut) = (TcpListener::bind("127.0.0.1:0").unwrap(), Arc::new(AtomicBool::new(false)));
+    let (own, dead) = (listener.local_addr().unwrap().port(), cut.clone());
+    std::thread::spawn(move || {
+        let near = listener.accept().unwrap().0;
+        let far = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        for (mut from, mut to) in [(near.try_clone().unwrap(), far.try_clone().unwrap()), (far, near)] {
+            let dead = dead.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0; 4096];
+                while let Ok(n @ 1..) = from.read(&mut buf) {
+                    if dead.load(Ordering::Relaxed) {
+                        std::thread::sleep(Duration::from_millis(300));
+                        break;
+                    }
+                    if to.write_all(&buf[..n]).is_err() {
+                        break;
+                    }
+                }
+                _ = to.shutdown(std::net::Shutdown::Both);
+                _ = from.shutdown(std::net::Shutdown::Both);
+            });
+        }
+    });
+    (own, cut)
+}
+
+/// The first PIN, 2468, with the recovery code that comes with it.
+fn set_pin(s: &mut Sim<Real>) {
+    play(
+        s,
+        "open setup; key enter; key enter; key enter; key enter; key enter; key enter; key enter; type 2468; key enter; \
+         wait 300",
+    );
+    let code = s.stage.sys.recovery();
+    s.stage.type_text(&code[30..]);
+    s.stage.keys(&[Key::Enter]);
+}
+
+/// The side key, which locks the device and with it the vault.
+fn lock(s: &mut Sim<Real>) {
+    s.stage.switch(Switch::Side);
+    s.stage.settle();
+    assert_eq!(s.stage.shell.screen(), Id::Lock);
+    assert!(!s.stage.sys.is_open(Lock::Vault));
+}
+
+/// Logs in to the server of `python` with its password.
+fn log_in(s: &mut Sim<Real>) {
+    play(s, "open hosts; key enter");
+    until(s, "question about the host key", |s| s.stage.shell.sheet() == Some(Id::HostAsks));
+    play(s, "key right; key enter");
+    until(s, "question", |s| s.stage.sys.link() == Link::Password { again: false });
+    play(s, "wait 200; type correct horse; key enter");
+    until(s, "shell", |s| s.stage.sys.link() == Link::Open && rows(s)[0] == "ready");
 }
 
 fn boot(disk: &Disk) -> Sim<Real> {
@@ -244,5 +307,96 @@ fn nobody_there_is_told_in_words() {
     add(&mut s, "", free_port(), "sam", None, "");
     play(&mut s, "open hosts; key enter");
     until(&mut s, "end", |s| s.stage.sys.link() == Link::Closed("No way to this address".into()));
+    assert_eq!(s.stage.shell.screen(), Id::Hosts);
+}
+
+/// While somebody else has the device in their hands.
+#[test]
+fn a_session_goes_on_behind_the_lock_and_nobody_sees_it() {
+    let Some(dir) = Folder::new("lock") else { return };
+    dir.host_key("host");
+    let port = free_port();
+    let _server = python(&dir.0, port, "password");
+    let mut s = boot(&Disk::new());
+    set_pin(&mut s);
+    add(&mut s, "", port, "sam", None, "");
+    log_in(&mut s);
+    // It answers when the lock is there already.
+    play(&mut s, "type later secret; key enter");
+    lock(&mut s);
+    let locked = *s.stage.frame();
+    until(&mut s, "answer", |s| rows(s)[1] == "LATER SECRET");
+    assert_eq!(s.stage.sys.link(), Link::Open);
+    assert!(*s.stage.frame() == locked, "something of it is to be seen");
+    // What is typed now is a PIN and not for the server.
+    play(&mut s, "press space; type 1357; key enter; wait 300; key back; wait 300");
+    s.wait(1000);
+    assert!(rows(&s)[2..].iter().all(|r| r.is_empty()), "{:#?}", rows(&s));
+    // The end is told when somebody is there who may know of it.
+    play(&mut s, "press space; type 2468; key enter; wait 300");
+    if s.stage.shell.screen() != Id::Terminal {
+        play(&mut s, "open terminal; wait 300");
+    }
+    play(&mut s, "type more; key enter");
+    until(&mut s, "answer", |s| rows(s)[2] == "MORE");
+
+    // Nothing stays when it is left.
+    s.stage.sys.disconnect();
+    s.wait(500);
+    assert!(rows(&s).iter().all(|r| r.is_empty()), "{:#?}", rows(&s));
+    assert!(!s.helpers.ssh().unwrap().line.is_busy());
+}
+
+#[test]
+fn a_lock_takes_the_key_out_of_a_login() {
+    let Some(dir) = Folder::new("login") else { return };
+    dir.host_key("host");
+    let port = free_port();
+    let _server = python(&dir.0, port, "password");
+    let mut s = boot(&Disk::new());
+    set_pin(&mut s);
+    let id = s.stage.sys.make_key("handos").unwrap();
+    add(&mut s, "", port, "sam", Some(id), "");
+    play(&mut s, "open hosts; key enter");
+    until(&mut s, "question about the host key", |s| s.stage.shell.sheet() == Some(Id::HostAsks));
+    lock(&mut s);
+    until(&mut s, "end", |s| s.stage.sys.link() == Link::Closed("The vault was locked before the login".into()));
+    s.wait(200);
+    assert!(!s.helpers.ssh().unwrap().line.is_busy());
+}
+
+#[test]
+fn typing_into_a_dead_line_is_not_swallowed_silently() {
+    let Some(dir) = Folder::new("dead") else { return };
+    dir.host_key("host");
+    let port = free_port();
+    for typed in [true, false] {
+        let mut server = Some(python(&dir.0, port, "password"));
+        let (line, cut) = cuttable(port);
+        let mut s = boot(&Disk::new());
+        add(&mut s, "", line, "sam", None, "");
+        log_in(&mut s);
+        play(&mut s, "type heard; key enter");
+        until(&mut s, "answer", |s| rows(s)[1] == "HEARD");
+        if typed {
+            cut.store(true, Ordering::Relaxed);
+            play(&mut s, "type rm; key enter");
+        } else {
+            // It goes, and nothing was on its way.
+            server.take();
+        }
+        until(&mut s, "end", |s| matches!(s.stage.sys.link(), Link::Closed(_)));
+        let lost = s.stage.sys.link() == Link::Closed("It broke. The last typing may be lost".into());
+        assert_eq!(lost, typed, "{:?}", s.stage.sys.link());
+    }
+}
+
+#[test]
+fn without_a_network_it_says_so_at_once() {
+    let mut s = boot(&Disk::new());
+    s.helpers.ssh().unwrap().online = false;
+    add(&mut s, "", free_port(), "sam", None, "");
+    play(&mut s, "open hosts; key enter; wait 100");
+    assert_eq!(s.stage.sys.link(), Link::Closed("No network. Join a Wi-Fi in Settings".into()));
     assert_eq!(s.stage.shell.screen(), Id::Hosts);
 }

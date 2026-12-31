@@ -11,6 +11,7 @@
 //! | [`remote`] | `Paper` 147 KB | `Remote` 11 KB |
 //! | [`fetch`] | `Line` 73 KB, and 1.7 MB while an area is cut out | `Downloads` 7 KB |
 //! | [`ssh`] | `Buffers` 29 KB | `Line` 13 KB |
+//! | [`wire`] | `Wire` 6 KB, `sockets::Buffers` 6 KB | |
 //! | [`keeper`] | `Safe` 177 KB, and 2 MB while a code is checked | `Keeper` 2 KB |
 //! | [`dictaphone`] | `Takes` 77 KB, `Tape` 2 KB and 70 KB of the player's | `Dictaphone` 1 KB |
 //! | [`folder`] | `Rows` 171 KB | `Folder` 4 KB |
@@ -67,6 +68,8 @@ pub mod remote;
 pub mod rune;
 pub mod saver;
 mod sheet;
+#[cfg(feature = "stack")]
+pub mod sockets;
 pub mod ssh;
 mod stock;
 pub mod sync;
@@ -74,6 +77,7 @@ pub mod talk;
 mod trip;
 mod walks;
 pub mod waste;
+pub mod wire;
 
 pub use bare::Bare;
 pub use joined::{Joined, Music};

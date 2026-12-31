@@ -1,14 +1,16 @@
 //! Two network cards with a cable between them, and tasks of their own, as the
 //! firmware has them.
+#![allow(dead_code)] // each test takes what it needs
 
 use embassy_net_driver::{Capabilities, Driver, HardwareAddress, LinkState, RxToken, TxToken};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Wake, Waker};
+use std::time::{Duration, Instant};
 
 /// What is on its way in one direction, and who waits for it.
 #[derive(Default)]
@@ -17,16 +19,18 @@ struct Lane {
     waits: Option<Waker>,
 }
 
-/// One end of the cable. It never loses anything.
+/// One end of the cable. It loses nothing unless it is cut.
 pub struct Card {
     comes: Rc<RefCell<Lane>>,
     goes: Rc<RefCell<Lane>>,
     number: u8,
+    pub cut: Rc<Cell<bool>>,
 }
 
 pub fn cable() -> (Card, Card) {
-    let (a, b) = (Rc::<RefCell<Lane>>::default(), Rc::<RefCell<Lane>>::default());
-    (Card { comes: a.clone(), goes: b.clone(), number: 1 }, Card { comes: b, goes: a, number: 2 })
+    let (a, b, cut) = (Rc::<RefCell<Lane>>::default(), Rc::<RefCell<Lane>>::default(), Rc::<Cell<bool>>::default());
+    let near = Card { comes: a.clone(), goes: b.clone(), number: 1, cut: cut.clone() };
+    (near, Card { comes: b, goes: a, number: 2, cut })
 }
 
 pub struct Came(Vec<u8>);
@@ -37,12 +41,15 @@ impl RxToken for Came {
     }
 }
 
-pub struct Goes<'a>(&'a RefCell<Lane>);
+pub struct Goes<'a>(&'a RefCell<Lane>, bool);
 
 impl TxToken for Goes<'_> {
     fn consume<R, F: FnOnce(&mut [u8]) -> R>(self, len: usize, f: F) -> R {
         let mut frame = vec![0; len];
         let r = f(&mut frame);
+        if self.1 {
+            return r;
+        }
         let mut lane = self.0.borrow_mut();
         lane.frames.push_back(frame);
         if let Some(w) = lane.waits.take() {
@@ -62,10 +69,10 @@ impl Driver for Card {
             lane.waits = Some(cx.waker().clone());
             return None;
         };
-        Some((Came(frame), Goes(&self.goes)))
+        Some((Came(frame), Goes(&self.goes, self.cut.get())))
     }
     fn transmit(&mut self, _: &mut Context<'_>) -> Option<Goes<'_>> {
-        Some(Goes(&self.goes))
+        Some(Goes(&self.goes, self.cut.get()))
     }
     fn link_state(&mut self, _: &mut Context<'_>) -> LinkState {
         LinkState::Up
@@ -121,4 +128,18 @@ impl<'a> Tasks<'a> {
             }
         }
     }
+}
+
+/// Lets `tasks` work until `f` finds something, in real time.
+#[track_caller]
+pub fn until<T>(tasks: &mut Tasks<'_>, what: &str, mut f: impl FnMut() -> Option<T>) -> T {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(20) {
+        tasks.settle();
+        if let Some(t) = f() {
+            return t;
+        }
+        std::thread::sleep(Duration::from_micros(200));
+    }
+    panic!("no {what}");
 }

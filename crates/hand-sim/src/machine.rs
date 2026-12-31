@@ -349,6 +349,11 @@ impl Helpers {
         Ok(())
     }
 
+    /// The connections, once they are allowed.
+    pub fn ssh(&mut self) -> Option<&mut Carrier> {
+        self.ssh.as_mut()
+    }
+
     /// Lets maps be downloaded, and programs use `http`. `roots` are
     /// certificates (DER) that count like the usual ones.
     ///
