@@ -28,6 +28,9 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+use core::pin::Pin;
+use core::task::{Context, Poll};
+
 pub mod http;
 pub mod maps;
 pub mod pick;
@@ -39,6 +42,23 @@ pub mod tls;
 pub mod update;
 pub mod url;
 pub mod wifi;
+
+/// Runs a future in a stack frame of its own.
+///
+/// The compiler puts everything that is called from one place only into the
+/// frame of its caller, and there it lies also while something else goes on.
+/// https needs much stack, below all that waits for it: so what is not on the
+/// way to a connection keeps out of that way with this.
+pub struct Apart<'f, F>(pub Pin<&'f mut F>);
+
+impl<F: Future> Future for Apart<'_, F> {
+    type Output = F::Output;
+
+    #[inline(never)]
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
+        self.0.as_mut().poll(cx)
+    }
+}
 
 /// Why something on the network did not work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

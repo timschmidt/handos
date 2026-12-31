@@ -13,6 +13,8 @@ mod pick;
 mod portal;
 #[cfg(feature = "tls")]
 mod public;
+#[cfg(feature = "tls")]
+mod quantum;
 mod sntp;
 #[cfg(feature = "tls")]
 mod tls;

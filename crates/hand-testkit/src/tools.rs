@@ -19,6 +19,7 @@ const PACKAGES: &[(&str, &str)] = &[
     ("mdel", "mtools"),
     ("mtype", "mtools"),
     ("magick", "ImageMagick"),
+    ("openssl", "openssl"),
     ("cjpeg", "libjpeg-turbo"),
     ("ffmpeg", "ffmpeg"),
 ];

@@ -41,7 +41,7 @@ pub fn at(t: u64) -> &'static At {
 pub static CRYPTO: Crypto = Crypto::new(&Random);
 
 /// 2027-06-01.
-const NOW: u64 = 1_811_808_000;
+pub const NOW: u64 = 1_811_808_000;
 
 pub type Issuer = CertifiedIssuer<'static, KeyPair>;
 
@@ -81,17 +81,17 @@ fn with_key(p: CertificateParams, by: &Issuer, more: &[&Issuer], key: KeyPair) -
 /// Deprecated because it has no key exchange against quantum computers, which
 /// is no concern of the tests.
 #[allow(deprecated)]
-fn ring_provider() -> rustls::crypto::CryptoProvider {
+pub fn ring_provider() -> rustls::crypto::CryptoProvider {
     rustls::crypto::ring::default_provider()
 }
 
-fn server_config(chain: Chain, versions: &[&'static SupportedProtocolVersion]) -> ServerConfig {
+pub fn server_config(chain: Chain, versions: &[&'static SupportedProtocolVersion]) -> ServerConfig {
     let provider = Arc::new(ring_provider());
     let c = ServerConfig::builder_with_provider(provider).with_protocol_versions(versions).unwrap();
     c.with_no_client_auth().with_single_cert(chain.0, chain.1).unwrap()
 }
 
-const BOTH: &[&SupportedProtocolVersion] = &[&rustls::version::TLS13, &rustls::version::TLS12];
+pub const BOTH: &[&SupportedProtocolVersion] = &[&rustls::version::TLS13, &rustls::version::TLS12];
 
 pub fn https_with(
     config: ServerConfig,
@@ -531,6 +531,39 @@ fn slow_but_steady() {
         }
     });
     assert_eq!(fetch(&proxy, "maps.test", &root), hello());
+}
+
+/// Whoever waits may give up in the middle of a handshake. What is half open
+/// then is not used for the next request.
+#[test]
+fn given_up_in_the_handshake() {
+    let root = root();
+    let good = https(leaf(leaf_params("maps.test"), &root, &[]));
+    let to = good.port;
+    let first = std::sync::atomic::AtomicBool::new(true);
+    let server = Server::raw(move |mut client| {
+        if first.swap(false, Relaxed) {
+            std::thread::sleep(Duration::from_secs(5));
+            return;
+        }
+        let mut server = std::net::TcpStream::connect(("127.0.0.1", to)).unwrap();
+        let (mut a, mut b) = (client.try_clone().unwrap(), server.try_clone().unwrap());
+        std::thread::spawn(move || std::io::copy(&mut a, &mut b));
+        let _ = std::io::copy(&mut server, &mut client);
+    });
+    let tls = Tls::new(&CRYPTO, at(NOW), &[root.der()]).unwrap();
+    let net = Net::new();
+    let mut buffers = Box::new(Buffers::new());
+    let mut client = Client::new(&net, &net, &tls, &mut buffers);
+    let url = format!("https://maps.test:{}/x", server.port);
+    run(async {
+        let limit = Duration::from_millis(300);
+        assert!(tokio::time::timeout(limit, client.get(&Get::new(&url, Keep))).await.is_err());
+        let mut out = [0; 64];
+        let mut reply = client.get(&Get::new(&url, Keep)).await.unwrap();
+        assert_eq!(reply.read_all(&mut out).await.unwrap(), b"hello");
+    });
+    assert_eq!(net.connects.load(Relaxed), 2);
 }
 
 #[test]

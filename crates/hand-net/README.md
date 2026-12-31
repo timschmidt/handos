@@ -25,8 +25,16 @@ krabitls 0.7.0 was left out: its author advises against using it for anything th
 Left out on purpose:
 
 - **Withdrawn certificates** are not recognised. That needs a question to the issuer for each server, or lists of many megabytes.
-- **Key exchange against quantum computers:** it would need about 55 KB of stack.
 - **Remembered sessions:** they let a server recognise the device.
+
+## Against quantum computers
+
+Whoever records a connection today may read it once there is a large quantum computer. So the keys are agreed with `X25519MLKEM768` ([RFC 10024](https://www.rfc-editor.org/rfc/rfc10024)) wherever the server has it: X25519 and ML-KEM-768 together, and one of them is enough to keep the secret. ML-KEM is the crate `ml-kem`, the same as for SSH.
+
+- **Servers without it** take X25519 from the same first message, in the same time as before; [RFC 9954](https://www.rfc-editor.org/rfc/rfc9954), 3.2, allows the key to stand there twice. One that wants P-256 has to ask for it, also as before. `Client::resists_quantum` tells which it was, and the page of the map server shows it.
+- **Nobody on the way can take it out** of the first message: both sides compare what was said, and the connection fails.
+- **No second try without it.** The first message has 1,458 bytes and the server's name, two segments of TCP. A few old servers and boxes on the way break off then, because they expect one. From here that looks like somebody who cuts the connection in order to get one with less protection, records that, and reads it later. So it stays an error, and the owner sees "No answer".
+- **What it does not cover:** the server still proves who it is with ECDSA, RSA or Ed25519. Whoever breaks those later cannot go back in time with it. Names are looked up without encryption, and the name of the server stands in the first message for all to read.
 
 ## Roots
 
@@ -48,9 +56,12 @@ A root that Mozilla has dropped stops the second command until it is taken out o
 | `http::Buffers`, one per client | 28 KB |
 | `pick::Memory`, only while an area is fetched, for PSRAM | 1.7 MB |
 | Heap, once for all connections | 7 KB |
-| Heap while connecting | at most 5 KB with ECDSA, 18 KB with a chain of RSA 4096 |
-| Stack while connecting | measured 57 KB on the PC; on the device about 30 KB from the sizes of the frames, 50 KB if the longest branch of the RSA arithmetic can be reached |
+| Heap while connecting | at most 10 KB with ECDSA, 18 KB with a chain of RSA 4096, as before ML-KEM |
+| Stack while connecting | on the device 65 KB from the sizes of the frames: 30 down to the first message, for an area out of a large file, and 35 for the key of ML-KEM there. Not measured on a unit yet |
+| Time for ML-KEM | 6.4 million instructions on the PC for a connection: two keys, as the first is not kept, and one use. On the device a tenth of a second is a guess |
 | Code with maps and picking | 652 KB at `"s"`, 985 KB at 3; 810 KB at 3 with rustls, rustls-webpki and hand-net at `"s"` |
+
+What waits for a connection must not lie on the stack above it: `Apart` in `src/lib.rs` keeps the rest out of the way, and an answer is written where it stays. Without that it would be 90 KB of the 96 that the network's thread has. `tools/check_stack.py` does not see the two parts together, since rustls calls ML-KEM through a table.
 
 `tests/all/memory.rs` prints the heap and stack of the PC and fails if the heap grows. How long a handshake computes on the device has not been measured.
 
