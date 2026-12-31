@@ -51,7 +51,7 @@ For what has to be done, with or without a day.
 
 ![Tasks](../../design/screens/25-tasks.png)
 
-The space bar ticks the chosen task. One that repeats then moves to its next day; it needs a day for that, and gets today if it has none. **Due** gives it a day, **Priority** a number from 1 to 3, **Remind** a time at which it rings. **Show…** shows or hides what is done.
+The space bar ticks the chosen task. One that repeats then moves to its next day; it needs a day for that, and gets today if it has none. While the date is not known, one without a day stays open when you tick it, and says why. **Due** gives it a day, **Priority** a number from 1 to 3, **Remind** a time at which it rings. **Show…** shows or hides what is done.
 
 | Keys | What they do |
 |---|---|

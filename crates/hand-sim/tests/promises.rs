@@ -425,3 +425,27 @@ fn a_short_secret_that_is_there_goes_on() {
     assert_eq!(s.stage.sys.secret_by_id(id).unwrap().title.as_str(), "Forges");
     assert_eq!(s.stage.sys.code(id).unwrap().digits, was);
 }
+
+/// Ticked before the clock was set, it was done for good.
+#[test]
+fn a_task_that_repeats_waits_for_the_date() {
+    let disk = Disk::new();
+    let mut s = boot(&disk);
+    s.set_clock(0);
+    // Repeat, "Every day". Without a date it gets no day.
+    play(&mut s, "open tasks; press sym n; type Water; tap 60 134; wait 300; key down; key enter; wait 300");
+    let id = s.stage.sys.task_row(0).unwrap().id;
+    let of = |s: &Sim<Unit>| s.stage.sys.task(id).map(|t| (t.due, t.repeat, t.done)).unwrap();
+    assert_eq!(of(&s), (None, Repeat::Daily, false));
+    play(&mut s, "tap 30 303; wait 300; press space; wait 300");
+    assert_eq!(of(&s), (None, Repeat::Daily, false));
+    assert!(s.stage.says("the date is not known yet"));
+    // With the date the first one goes on.
+    s.set_clock(i64::from(TODAY) * 86_400 + 43_200);
+    play(&mut s, "open tasks; wait 3000; press space; wait 300");
+    assert_eq!(of(&s), (Some(TODAY + 1), Repeat::Daily, false));
+    // One with a day needs no clock.
+    s.set_clock(0);
+    play(&mut s, "open tasks; wait 3000; press space; wait 300");
+    assert_eq!(of(&s), (Some(TODAY + 2), Repeat::Daily, false));
+}

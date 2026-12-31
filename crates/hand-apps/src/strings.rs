@@ -822,6 +822,7 @@ strings! {
     task_rows: [&'static str; 5] = ["Due", "Priority", "Repeat", "Remind", "Notes"],
     // Of a task that repeats, and was ticked.
     next_time: &'static str = "Next:",
+    no_next_time: &'static str = "Not ticked: it repeats, and the date is not known yet",
     remind_ways: [&'static str; 2] = ["No reminder", "Another time"],
     task_deleted: &'static str = "Task deleted",
     delete_task: &'static str = "Delete task",

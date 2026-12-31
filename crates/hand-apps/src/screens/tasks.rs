@@ -73,6 +73,8 @@ fn tick(cx: &mut Cx<'_>, t: &Task) {
         Some(Task { done: false, due: Some(day), .. }) if !t.done => {
             cx.toast_undo(&text!("{} {}", s.next_time, s.day(day)) as &Str<48>, undo);
         }
+        // It repeats from today, and nobody knows which day that is.
+        Some(Task { done: false, .. }) if !t.done => cx.toast(s.no_next_time),
         _ if !t.done && !cx.sys.shows_done() => cx.toast_undo(s.done, undo),
         _ => {}
     }

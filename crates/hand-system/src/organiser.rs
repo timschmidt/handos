@@ -1330,6 +1330,11 @@ impl<F: NorFlash> Inner<'_, F> {
         list.ids().first().copied()
     }
 
+    /// The day on the owner's calendar, if the time is known.
+    fn today(&self) -> Option<Day> {
+        (self.now != 0).then(|| self.here.to_local(self.now).day)
+    }
+
     fn filter(&self, what: Record) -> Filter {
         let category = self.shown[what as usize].map(|i| i + 1);
         Filter { category, ..Filter::all(kind_of(what)) }
@@ -1949,7 +1954,8 @@ impl<F: NorFlash> Tasks for Organiser<'_, F> {
     }
     fn set_task(&mut self, id: u32, t: &Task) {
         let s = self.0.get_mut();
-        let (now, today) = (s.writer.now, s.here.to_local(s.now).day);
+        let (now, known) = (s.writer.now, s.today());
+        let today = known.unwrap_or_else(|| s.here.to_local(s.now).day);
         s.change(id, |old, buf| {
             let old = record::Task::decode(old)?;
             let remind = t.remind.map(|m| local(t.due.unwrap_or(today), m));
@@ -1959,7 +1965,7 @@ impl<F: NorFlash> Tasks for Organiser<'_, F> {
             }
             match (t.done, old.done) {
                 // One that repeats moves on to its next day.
-                (true, None) => new = new.ticked(now, today),
+                (true, None) => new = new.ticked(now, known),
                 (false, Some(_)) => new.done = None,
                 _ => {}
             }

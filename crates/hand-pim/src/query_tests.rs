@@ -798,7 +798,8 @@ fn extreme_numbers_in_records() {
                 let t = Task::decode(c).unwrap();
                 w.task(&mut out, &meta, &t, "").unwrap();
                 crate::csv::write(&mut out, &meta, &t, "").unwrap();
-                _ = [i32::MIN, moment, i32::MAX].map(|today| t.ticked(length, today).encode(&mut b).map(<[u8]>::len));
+                _ = [i32::MIN, moment, i32::MAX]
+                    .map(|today| t.ticked(length, Some(today)).encode(&mut b).map(<[u8]>::len));
             }
         }
         let all: Vec<u32> = (0..).map_while(|i| s.nth(i)).filter(|l| l.record && !l.deleted).map(|l| l.id).collect();

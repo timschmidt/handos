@@ -777,9 +777,18 @@ impl<'a> Task<'a> {
     }
 
     /// The task as it stands after being ticked at `now` (`today` on the
-    /// owner's calendar): a repeating one moves to its next day instead.
-    pub fn ticked(&self, now: u32, today: i32) -> Task<'a> {
-        let next = self.rule.zip(self.due).and_then(|(r, due)| Some((r.next_after(due, today.max(due))?, due)));
+    /// owner's calendar, if the time is known): a repeating one moves to its
+    /// next day instead. One without a day counts from today. If nobody knows
+    /// that either it stays as it is: done would be done for good.
+    pub fn ticked(&self, now: u32, today: Option<i32>) -> Task<'a> {
+        let from = self.due.or(today.filter(|d| (crate::time::MIN_DAY..=crate::time::MAX_DAY).contains(d)));
+        if self.rule.is_some() && from.is_none() {
+            return *self;
+        }
+        let next = self.rule.zip(from).and_then(|(r, due)| {
+            let after = today.map_or(due, |t| t.max(due));
+            Some((r.next_after(due, after)?, due))
+        });
         let Some((next, due)) = next else { return Task { done: Some(now), ..*self } };
         let remind = self.remind.map(|r| Local { day: r.day.saturating_add(next - due), ..r });
         Task { due: Some(next), remind, ..*self }
@@ -983,10 +992,17 @@ mod tests {
     #[test]
     fn ticking() {
         let t = Task { due: Some(100), rule: Rule::parse("FREQ=WEEKLY"), ..Task::default() };
-        let n = t.ticked(5, 109);
+        let n = t.ticked(5, Some(109));
         assert_eq!((n.due, n.done), (Some(114), None));
         // Ticked early: the next one after the day it was due.
-        assert_eq!(t.ticked(5, 98).due, Some(107));
-        assert_eq!(Task::default().ticked(5, 1).done, Some(5));
+        assert_eq!(t.ticked(5, Some(98)).due, Some(107));
+        // Without a clock it goes on from the day it has.
+        assert_eq!((t.ticked(0, None).due, t.ticked(0, None).done), (Some(107), None));
+        assert_eq!(Task::default().ticked(5, Some(1)).done, Some(5));
+        assert_eq!(Task::default().ticked(0, None).done, Some(0));
+        // Without a day it counts from today, and waits if nobody knows that.
+        let t = Task { due: None, remind: None, ..t };
+        assert_eq!((t.ticked(5, Some(109)).due, t.ticked(5, Some(109)).done), (Some(116), None));
+        assert_eq!(t.ticked(0, None), t);
     }
 }

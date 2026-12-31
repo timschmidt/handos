@@ -239,6 +239,7 @@ impl<F: NorFlash> Inner<'_, F> {
     /// one of the days on which the event repeats.
     fn rewrite(&mut self, len: usize, e: &Entry<'_>, happens: bool) -> Result<usize, Error> {
         let old = &self.read[..len];
+        let today = self.today();
         let buf = &mut self.scratch.write[..];
         match *e {
             Entry::Event { title, start, end, place, note, .. } => {
@@ -284,7 +285,7 @@ impl<F: NorFlash> Inner<'_, F> {
                 let priority = priority.clamp(0, 3) as u8;
                 let mut new = record::Task { title, notes: note, due, priority, ..old };
                 match (done, old.done) {
-                    (true, None) => new = new.ticked(self.writer.now, self.here.to_local(self.now).day),
+                    (true, None) => new = new.ticked(self.writer.now, today),
                     (false, Some(_)) => new.done = None,
                     _ => {}
                 }
