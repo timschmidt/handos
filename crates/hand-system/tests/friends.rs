@@ -990,10 +990,20 @@ fn long_messages_with_the_reference_program() {
             // They must learn where we are now.
             a.sys().announce();
         };
+        // A line that breaks within a minute is tried again later each time,
+        // and the reference gives up after a minute and a half.
+        let held = |r: &mut Reference, a: &mut Whole| {
+            clock.skip(61_000);
+            for _ in 0..50 {
+                r.pass(&clock, a);
+            }
+        };
         let (mine, other) = (dense(4000, 200 + i as u64), dense(4000, 250 + i as u64));
+        held(&mut r, &mut a);
         a.write_long(chat, &mine);
         cut(&mut r, &mut a);
         settled(&mut r, &mut a);
+        held(&mut r, &mut a);
         r.tell(&format!("lxsend {ours} DIRECT - {}", hex(&other)));
         cut(&mut r, &mut a);
         r.hear(&clock, &mut a, "delivered");
