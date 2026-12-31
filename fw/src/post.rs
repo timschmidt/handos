@@ -32,7 +32,7 @@ static LONGEST: AtomicU32 = AtomicU32::new(0);
 pub fn prepare() {
     _ = LINE.init(memory::place(Line::new));
     _ = WIRE.init(memory::place(wire::Wire::new));
-    BUFFERS.signal(memory::place(|| Buffers::NEW));
+    BUFFERS.signal(memory::place(Buffers::new));
 }
 
 /// For a task of the thread `ssh`. It sleeps until the owner wants a connection.

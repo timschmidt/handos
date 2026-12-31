@@ -134,6 +134,10 @@ impl<const N: usize> PathTable<N> {
         self.paths.iter().flatten()
     }
 
+    pub fn clear(&mut self) {
+        self.paths.iter_mut().for_each(|p| *p = None);
+    }
+
     /// Keeps these for good and no others.
     pub fn keep_only(&mut self, wanted: impl Fn(&Address) -> bool) {
         self.paths.iter_mut().flatten().for_each(|p| p.keep = wanted(&p.address));

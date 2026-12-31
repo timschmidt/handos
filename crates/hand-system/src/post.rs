@@ -29,6 +29,7 @@ use hand_rns::stamp::{Job, STAMP, Work};
 use hand_ssh::Time;
 use hub::{Core, Slot};
 use line::Rng;
+use zeroize::Zeroizing;
 
 /// Title and text of a message from outside, in bytes. A longer one is refused,
 /// and its sender hears that.
@@ -58,7 +59,7 @@ pub trait Worker {
 /// What a connection works in, 40 KB. For PSRAM.
 pub struct Buffers {
     /// Who we are, whom we know, and what is under way. It outlives a connection.
-    core: Option<Core>,
+    core: Core,
     transfer: [u8; RAW + 64],
     room: Room,
 }
@@ -71,11 +72,18 @@ struct Room {
 }
 
 impl Buffers {
-    pub const NEW: Self = Self {
-        core: None,
-        transfer: [0; RAW + 64],
-        room: Room { work: [0; RAW], out: [0; RAW], scratch: [0; RAW + 64] },
-    };
+    /// Needs twice as much stack, and reckons for some hundredths of a second.
+    #[must_use]
+    pub fn new() -> Self {
+        let room = Room { work: [0; RAW], out: [0; RAW], scratch: [0; RAW + 64] };
+        Self { core: Core::new(), transfer: [0; RAW + 64], room }
+    }
+}
+
+impl Default for Buffers {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Holds the connection whenever the owner wants it and there is a network. It
@@ -92,7 +100,7 @@ pub async fn run<M: RawMutex, D: Dial, T: Time, W: Worker>(
 ) -> ! {
     let mut pause = PAUSE.0;
     loop {
-        let (way, number, whole) = line.with(|s| {
+        let (way, number) = line.with(|s| {
             let on = s.account.as_ref().is_some_and(|a| a.on);
             let way = if s.goes() {
                 Way::Connecting
@@ -101,28 +109,25 @@ pub async fn run<M: RawMutex, D: Dial, T: Time, W: Worker>(
             } else {
                 Way::Off
             };
-            // Nothing of an identity that is gone stays here.
-            let whole = buffers.core.as_ref().is_some_and(|c| s.account.as_ref().is_some_and(|a| c.is(&a.secret)));
-            (way, s.number, whole)
+            (way, s.number)
         });
-        if !whole {
-            buffers.core = None;
+        let secret = line.with(|s| s.account.as_ref().map(|a| Zeroizing::new(a.secret)));
+        if !buffers.core.is(secret.as_deref()) {
+            buffers.core.begin(secret.as_deref());
         }
+        drop(secret);
         line.tell_way(way);
         if way != Way::Connecting {
             pause = PAUSE.0;
             line.poke.wait().await;
             continue;
         }
-        if buffers.core.is_none() {
-            buffers.core = line.with(|s| s.account.as_ref().map(|a| Core::new(&a.secret, effort)));
-        }
         let Some((server, port)) = line.with(|s| s.account.as_ref().map(|a| (a.server, a.port))) else { continue };
         let since = time.now();
         let left = match select(dial.dial(&server, port), changed(line, number)).await {
             Either::First(Some((from, to))) => {
                 line.tell_way(Way::Open);
-                connected(line, number, from, to, time, dice, worker, buffers).await
+                connected(line, number, from, to, time, dice, worker, effort, buffers).await
             }
             Either::First(None) => false,
             Either::Second(()) => true,
@@ -162,9 +167,10 @@ async fn connected<M: RawMutex, T: Time, W: Worker>(
     time: &T,
     dice: Dice,
     worker: &W,
+    effort: Work,
     buffers: &mut Buffers,
 ) -> bool {
-    let Buffers { core: Some(core), transfer, room } = buffers else { return false };
+    let Buffers { core, transfer, room } = buffers;
     let (mut rng, mut decoder) = (Rng(dice), Decoder::new(Framing::Hdlc));
     let (mut read, mut at, mut len) = ([0; 256], 0, 0);
     core.opened(line, time.now());
@@ -187,7 +193,7 @@ async fn connected<M: RawMutex, T: Time, W: Worker>(
                 return true;
             }
             let now = time.now();
-            core.step(line, worker, &mut slot, room, now, &mut rng);
+            core.step(line, worker, effort, &mut slot, room, now, &mut rng);
             let pause = core.pause(now);
             let may_read = core.flows(now);
             let more = async {

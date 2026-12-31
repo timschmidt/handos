@@ -216,7 +216,7 @@ impl Device {
         let worker = Rc::new(Slow::default());
         let (mut plug, clock, w) = (Plug(cable.clone()), clock.clone(), Hand(worker.clone()));
         let task = Box::pin(async move {
-            let mut buffers = Box::new(Buffers::NEW);
+            let mut buffers = Box::new(Buffers::new());
             post::run(line, &mut plug, &clock, dice, &w, Work::whole(8), &mut buffers).await;
         });
         Self {

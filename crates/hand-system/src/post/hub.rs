@@ -40,6 +40,8 @@ const BY_ITSELF: u64 = 300_000;
 const PART: u64 = 5_000;
 /// Bytes that are read at most in a second, over some time.
 pub const FLOW: u64 = 16_384;
+/// Two keys that are no secret: for a node that is nobody's.
+const NOBODY: [u8; 64] = [1; 64];
 /// The one connection there is.
 const SERVER: u8 = 0;
 /// Those of whom we know the way. All whom the owner knows have room among them.
@@ -108,12 +110,19 @@ struct Asks {
 /// A message that waits for the key of its sender.
 struct Held {
     raw: [u8; RAW],
+    /// 0 if there is none.
     len: usize,
     from: Address,
     proof: PacketBuf,
     hops: u8,
     until: u64,
     asked: bool,
+}
+
+impl Held {
+    fn waits(&self) -> Option<&Self> {
+        Some(self).filter(|h| h.len != 0)
+    }
 }
 
 /// An announce whose signature nobody has checked yet.
@@ -169,7 +178,8 @@ impl<'b> Slot<'b> {
 
 pub struct Core {
     node: Node<PATHS, 4, 1, 64>,
-    effort: Work,
+    /// The node has an identity of the owner's.
+    somebody: bool,
     /// Whole frames on their way out.
     out: Ring<4096>,
     /// Bytes that went in there, and that have left.
@@ -177,7 +187,7 @@ pub struct Core {
     left: u64,
     going: [Option<Going>; OUT],
     unread: [Option<Unread>; 4],
-    held: Option<Held>,
+    held: Held,
     /// Messages that the owner has.
     seen: [u64; 64],
     seen_at: usize,
@@ -208,21 +218,28 @@ fn name(b: &[u8]) -> Str<32> {
 }
 
 impl Core {
-    pub fn new(secret: &[u8; 64], effort: Work) -> Self {
-        let mut node = Node::new(Identity::from_bytes(secret));
-        // There is room for one.
-        _ = node.serve(lxmf::name(), Some(Work::LINK));
+    /// Of nobody. 13 KB, which pass over the stack here and not later.
+    pub fn new() -> Self {
+        let mut node = Node::new(Identity::from_bytes(&NOBODY));
         // The server has asked for its own measure already.
         node.least[usize::from(SERVER)] = Least { announce: Work::NONE, path_request: Work::NONE };
         Self {
             node,
-            effort,
+            somebody: false,
             out: Ring::NEW,
             put: 0,
             left: 0,
             going: [None; OUT],
             unread: [const { None }; 4],
-            held: None,
+            held: Held {
+                raw: [0; RAW],
+                len: 0,
+                from: [0; 16],
+                proof: PacketBuf::EMPTY,
+                hops: 0,
+                until: 0,
+                asked: false,
+            },
             seen: [0; 64],
             seen_at: 0,
             purse: Purse { left: Purse::MOST, at: 0 },
@@ -236,8 +253,32 @@ impl Core {
         }
     }
 
-    pub fn is(&self, secret: &[u8; 64]) -> bool {
-        *Zeroizing::new(self.node.identity().to_bytes()) == *secret
+    /// We are the one with these keys from now on, or nobody. Nothing of
+    /// whoever it was before stays here.
+    pub fn begin(&mut self, secret: Option<&[u8; 64]>) {
+        self.node.restart(Identity::from_bytes(secret.unwrap_or(&NOBODY)));
+        self.somebody = secret.is_some();
+        if self.somebody {
+            // There is room for one.
+            _ = self.node.serve(lxmf::name(), Some(Work::LINK));
+        }
+        self.out.clear();
+        self.left = self.put;
+        self.going.iter_mut().for_each(|g| *g = None);
+        self.unread.iter_mut().for_each(|u| *u = None);
+        self.held.len = 0;
+        self.held.raw.fill(0);
+        self.seen.fill(0);
+        (self.task, self.told, self.announced, self.announced_as) = (None, None, None, 0);
+        (self.answered, self.asked_for) = (None, false);
+    }
+
+    /// Whether we are the one with these keys; `None`: nobody.
+    pub fn is(&self, secret: Option<&[u8; 64]>) -> bool {
+        match secret {
+            Some(s) => self.somebody && *Zeroizing::new(self.node.identity().to_bytes()) == *s,
+            None => !self.somebody,
+        }
     }
 
     /// There is a new connection. What was on its way in the old one is lost.
@@ -359,7 +400,7 @@ impl Core {
 
     /// Something here cannot go on without this address.
     fn waits_for(&self, a: &Address) -> bool {
-        self.going.iter().flatten().any(|g| g.to == *a) || self.held.as_ref().is_some_and(|h| h.from == *a)
+        self.going.iter().flatten().any(|g| g.to == *a) || self.held.waits().is_some_and(|h| h.from == *a)
     }
 
     fn take<M: RawMutex>(
@@ -555,11 +596,13 @@ impl Core {
             return self.hand_over(line, raw, &proof, hops, scratch);
         }
         // If another one waits, or this one already, the sender sends it again.
-        if self.held.is_some() || raw.len() > RAW {
+        if self.held.len != 0 || raw.len() > RAW {
             return;
         }
-        let held = Held { raw: [0; RAW], len: raw.len(), from: m.from, proof, hops, until: now + HOLD, asked: false };
-        self.held.insert(held).raw[..raw.len()].copy_from_slice(raw);
+        let h = &mut self.held;
+        h.raw[..raw.len()].copy_from_slice(raw);
+        (h.len, h.from, h.proof, h.hops) = (raw.len(), m.from, proof, hops);
+        (h.until, h.asked) = (now + HOLD, false);
     }
 
     fn hand_over<M: RawMutex>(&mut self, line: &Line<M>, raw: &[u8], proof: &PacketBuf, hops: u8, scratch: &mut [u8]) {
@@ -583,7 +626,7 @@ impl Core {
 
     /// How long there is nothing to do, if nothing comes.
     pub fn pause(&self, now: u64) -> u64 {
-        if self.unread.iter().any(Option::is_some) || self.held.is_some() || self.flow.0 < 256 {
+        if self.unread.iter().any(Option::is_some) || self.held.len != 0 || self.flow.0 < 256 {
             return 200;
         }
         // Links want to be looked after, and there may be one at any time.
@@ -592,10 +635,12 @@ impl Core {
     }
 
     /// Whatever time brings.
+    #[expect(clippy::too_many_arguments, reason = "all of `run`")]
     pub fn step<M: RawMutex, W: Worker>(
         &mut self,
         line: &Line<M>,
         worker: &W,
+        effort: Work,
         slot: &mut Slot<'_>,
         room: &mut Room,
         now: u64,
@@ -624,7 +669,7 @@ impl Core {
             self.go(line, i, now, rng);
         }
         self.announce(line, now, rng);
-        self.employ(line, worker, now, rng);
+        self.employ(line, worker, effort, now, rng);
     }
 
     /// Checks one of the announces that wait, those we need first and then the
@@ -644,12 +689,16 @@ impl Core {
 
     /// Messages whose sender is known by now, or stays unknown.
     fn release<M: RawMutex>(&mut self, line: &Line<M>, room: &mut Room, now: u64) {
-        let ripe = |h: &Held| now >= h.until || self.key(line, &h.from).is_some();
-        if self.held.as_ref().is_some_and(ripe)
-            && let Some(h) = self.held.take()
-        {
-            self.hand_over(line, &h.raw[..h.len], &h.proof, h.hops, &mut room.scratch);
+        let len = self.held.len;
+        if len == 0 || (now < self.held.until && self.key(line, &self.held.from).is_none()) {
+            return;
         }
+        self.held.len = 0;
+        // Out of the way of what `hand_over` changes.
+        let Room { out, scratch, .. } = room;
+        out[..len].copy_from_slice(&self.held.raw[..len]);
+        let (proof, hops) = (self.held.proof, self.held.hops);
+        self.hand_over(line, &out[..len], &proof, hops, scratch);
     }
 
     /// Brings one message of the owner on its way, as far as it goes now.
@@ -741,7 +790,7 @@ impl Core {
     }
 
     /// Gives the worker what is wanted most.
-    fn employ<M: RawMutex, W: Worker>(&mut self, line: &Line<M>, worker: &W, now: u64, rng: &mut Rng) {
+    fn employ<M: RawMutex, W: Worker>(&mut self, line: &Line<M>, worker: &W, effort: Work, now: u64, rng: &mut Rng) {
         let before = self.task.take();
         let needed = |t: &Task| match t {
             Task::Announce => line.with(|s| s.account.as_ref().is_some_and(|a| a.stamp.is_none()) && s.announce),
@@ -758,13 +807,13 @@ impl Core {
             }
         }
         let ask = self.going.iter().flatten().find(|g| g.asks.wanted).map(|g| g.to);
-        let ask = ask.or_else(|| self.held.as_ref().filter(|h| !h.asked).map(|h| h.from));
+        let ask = ask.or_else(|| self.held.waits().filter(|h| !h.asked).map(|h| h.from));
         if let Some(wanted) = ask {
             best = Some(Task::Path { wanted, tag: rng.bytes() });
         }
         let Some(best) = best.filter(|b| self.task.as_ref().is_none_or(|(t, _)| b.rank() > t.rank())) else { return };
         let job = match &best {
-            Task::Announce => announce::stamp_search(self.node.identity(), &lxmf::name(), self.effort, rng).job(),
+            Task::Announce => announce::stamp_search(self.node.identity(), &lxmf::name(), effort, rng).job(),
             Task::Message { number, cost } => {
                 let Some(id) = self.id_of(line, *number) else { return };
                 lxmf::stamp_search(&id, *cost, rng).job()
@@ -775,7 +824,7 @@ impl Core {
                     g.asks.next = now + ASK[g.asks.tries.min(ASK.len() - 1)];
                     g.asks.tries += 1;
                 }
-                self.held.iter_mut().filter(|h| h.from == *wanted).for_each(|h| h.asked = true);
+                self.held.asked |= self.held.from == *wanted;
                 PathRequest::stamp_search(wanted, tag, Work::PATH_REQUEST, rng).job()
             }
         };

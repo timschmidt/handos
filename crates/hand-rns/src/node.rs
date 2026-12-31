@@ -118,6 +118,18 @@ impl<const PATHS: usize, const LINKS: usize, const DESTS: usize, const SEEN: usi
         }
     }
 
+    /// Somebody else is here from now on, who knows nobody and serves nothing. In
+    /// place, for whoever has no stack for a [`Self::new`]. What each interface asks stays.
+    pub fn restart(&mut self, identity: Identity) {
+        self.identity = identity;
+        self.ratchets.iter_mut().for_each(|r| *r = None);
+        self.paths.clear();
+        self.links.iter_mut().for_each(|l| *l = None);
+        self.locals.fill(None);
+        self.seen.fill(0);
+        self.seen_next = [0; 2];
+    }
+
     pub fn identity(&self) -> &Identity {
         &self.identity
     }
