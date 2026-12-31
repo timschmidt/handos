@@ -270,6 +270,21 @@ impl<C: OutputPin> Card<C> {
         Ok(same)
     }
 
+    /// The same question to a card that was let go of, to see whether somebody has taken it out: true if it has lost its
+    /// power since it was started, or if another one is there. Nothing changes by the answer, so it can be asked again:
+    /// see [`Away`]. 0.1 ms; the name comes at once or not at all (*SD* 7.5.1.1 and 7.5.2.1), so `late` may be soon.
+    pub async fn is_out<B: SpiBus>(&mut self, bus: &mut B, late: impl Fn() -> bool) -> Result<bool, Error<B::Error>> {
+        let Some(info) = self.info else { return Ok(true) };
+        let mut id = Id([0; 16]);
+        match self.data(bus, SEND_CID, 0, &mut id.0, late).await {
+            Ok(()) => Ok(id != info.id),
+            // Nobody answers, or one that was not started yet (*SD* 7.3.2.1).
+            Err(Error::Missing) => Ok(true),
+            Err(Error::Refused(_, answer)) if answer & 0x81 == 1 => Ok(true),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Reads one sector: 0.3 ms at [`READ_KHZ`], and what the card takes to find it. That is 100 ms at most
     /// (*SD* 4.6.2.1), but a dying one takes for ever, so `late` says when to give up. This module has no clock.
     pub async fn read<B: SpiBus>(
@@ -534,6 +549,32 @@ fn frame(command: u8, argument: u32) -> [u8; 6] {
     frame[1..5].copy_from_slice(&argument.to_be_bytes());
     frame[5] = crc7(&frame[..5]) << 1 | 1;
     frame
+}
+
+/// Whether a card that was let go of was taken out. If it was, the next one is started; so one answer that got lost must
+/// not count, and one that makes no sense, or says that the card is busy, counts for nothing.
+#[derive(Debug, Default)]
+pub struct Away(u8);
+
+impl Away {
+    /// So many times without a word for the card in between.
+    const SURE: u8 = 3;
+
+    /// After each [`Card::is_out`]. True if it is out.
+    pub fn hears<E>(&mut self, answer: Result<bool, Error<E>>) -> bool {
+        match answer {
+            Ok(true) => self.0 = (self.0 + 1).min(Self::SURE),
+            Ok(false) => self.0 = 0,
+            Err(_) => {}
+        }
+        self.0 == Self::SURE
+    }
+
+    /// It may be out: worth to be asked again soon.
+    #[must_use]
+    pub fn is_near(&self) -> bool {
+        (1..Self::SURE).contains(&self.0)
+    }
 }
 
 /// What a selected card does with its line, while it gets only ones.

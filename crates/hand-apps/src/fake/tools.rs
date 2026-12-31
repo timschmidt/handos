@@ -12,6 +12,7 @@ pub struct Tools {
     pub crash: Option<Crash>,
     /// The last request of a settings page.
     pub request: Option<Request>,
+    pub card_use: CardUse,
     pub beat: u32,
     wakes: Wakes,
     cities: Cities,
@@ -108,6 +109,7 @@ impl Tools {
             mesh_name: "Heron".into(),
             crash: None,
             request: None,
+            card_use: CardUse::Rest,
             beat: 0,
             wakes,
             cities,
@@ -163,6 +165,9 @@ impl Settings for Fake {
     }
     fn card_space(&self) -> Option<Space> {
         self.card.then_some(self.card_space)
+    }
+    fn card_use(&self) -> CardUse {
+        self.tools.card_use
     }
     fn inner_space(&self) -> Space {
         Space { free: 3_400, all: 5_000 }

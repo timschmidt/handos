@@ -161,10 +161,28 @@ pub struct PartRow {
 pub enum Request {
     TrySound,
     EjectCard,
+    /// The same card again, without taking it out.
+    UseCard,
     FormatCard,
     LookForUpdate,
     OldVersion,
     SaveCrash,
+}
+
+/// What the card is doing, for whoever wants to take it out.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CardUse {
+    /// Nothing that somebody would miss.
+    #[default]
+    Rest,
+    /// Music plays or a book is open. Their places are kept.
+    Open,
+    /// Something of the owner's would be lost, for this reason.
+    Held(&'static str),
+    /// Everything is being written and closed.
+    Closing,
+    /// It can be taken out.
+    Out,
 }
 
 /// What a [`Crash`] has done.
@@ -201,6 +219,9 @@ pub trait Settings {
     fn mesh_name(&self) -> Str<32>;
     fn set_mesh_name(&mut self, name: &str);
     fn card_space(&self) -> Option<Space>;
+    fn card_use(&self) -> CardUse {
+        CardUse::Rest
+    }
     fn inner_space(&self) -> Space;
     /// Kilobytes that music, pictures, recordings, maps and the rest take, if
     /// that is known.

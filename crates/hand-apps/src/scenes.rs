@@ -8,9 +8,9 @@
 use crate::fake::Fake;
 use crate::screen::Notice;
 use crate::services::{
-    Agenda, AreaPlan, Bench, CalcState, CardFault, Change, Changes, Collection, Delivery, Drawer, Errand, Field,
-    Finding, Incoming, Maps, Moment, Outgoing, Pairing, Pref, Receiving, Record, Records, Saving, SentTime, Space,
-    SyncNews, System, Tape, Test, Tested, Times, Trip, Trouble, Verdict, Wants,
+    Agenda, AreaPlan, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection, Delivery, Drawer, Errand,
+    Field, Finding, Incoming, Maps, Moment, Outgoing, Pairing, Pref, Receiving, Record, Records, Saving, SentTime,
+    Space, SyncNews, System, Tape, Test, Tested, Times, Trip, Trouble, Verdict, Wants,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, SCREEN, Str, Surface, Switch, Told, WORDS};
@@ -29,7 +29,7 @@ const LUNCH: u32 = 9;
 type Scene = fn(&mut Stage);
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 189] = [
+pub static SCENES: [(&str, Scene); 190] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -621,6 +621,10 @@ pub static SCENES: [(&str, Scene); 189] = [
     ("87-security", |s| s.settings(5)),
     ("88-storage", |s| s.settings(6)),
     ("88b-trash", |s| s.open(Id::Trash, 0)),
+    ("88c-ejected", |s| {
+        (s.sys.card, s.sys.tools.card_use) = (false, CardUse::Out);
+        s.settings(6);
+    }),
     ("89-time", |s| s.settings(7)),
     ("89b-zone", |s| {
         s.open(Id::Zone, 0);

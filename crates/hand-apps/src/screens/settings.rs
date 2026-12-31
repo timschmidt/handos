@@ -6,8 +6,8 @@ use super::parts::{choose, light_name, restore_list, save_list, set_level};
 use super::pin::what;
 use crate::screen::{Cx, Message, Nav, Question, Reply, Resume, Screen};
 use crate::services::{
-    Action, DateTime, Day, ERASE_AFTER, Feature, Flag, Info, Level, Moment, Part, Pref, Request, Space, is_missed,
-    movement,
+    Action, CardUse, DateTime, Day, ERASE_AFTER, Feature, Flag, Info, Level, Moment, Part, Pref, Request, Space,
+    is_missed, movement,
 };
 use crate::strings::{Item, Strings, size};
 use crate::zones;
@@ -217,6 +217,7 @@ fn rows(s: &'static Strings, page: u32) -> (&'static [Item], &'static [What]) {
 
 /// Question ids.
 const FORMAT: u32 = 0;
+const EJECT: u32 = 1;
 const REGION: u32 = 100;
 
 /// Argument: the page, as its place in `Strings::pages`.
@@ -356,9 +357,14 @@ impl SettingsPage {
     fn storage(ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         let mut y = CONTENT.y + 8;
-        for (name, space) in [(s.card, cx.sys.card_space()), (s.inside, Some(cx.sys.inner_space()))] {
+        let card_use = cx.sys.card_use();
+        for (i, (name, space)) in
+            [(s.card, cx.sys.card_space()), (s.inside, Some(cx.sys.inner_space()))].into_iter().enumerate()
+        {
             let Space { free, all } = space.unwrap_or_default();
             let line: Str<40> = match space {
+                _ if i == 0 && card_use == CardUse::Closing => s.working.into(),
+                _ if i == 0 && card_use == CardUse::Out => s.ejected.into(),
                 Some(_) => text!("{} {} {}", kb(free), s.free_of[0], kb(all)),
                 None if cx.sys.has(Part::Card) => "…".into(),
                 None => s.free_of[1].into(),
@@ -374,20 +380,42 @@ impl SettingsPage {
             let r = Rect::new(0, 101 + i as i32 * ROW_COMPACT, SCREEN.w, ROW_COMPACT);
             draw_row(&mut ui.c, r, &Row::new(name).value(&used), false);
         }
-        ui.c.paragraph(8, 230, 224, 13, s.storage_page_note, &SMALL, Ink::Black);
+        let note = if card_use == CardUse::Out { s.ejected_note } else { s.storage_page_note };
+        ui.c.paragraph(8, 230, 224, 13, note, &SMALL, Ink::Black);
         let trash = cx.sys.trash_on_card();
         if trash > 0 {
             let used = kb(u32::try_from(trash.div_ceil(1000)).unwrap_or(u32::MAX));
             ui.c.text(8, 260, &text!("{}: {used} {}", s.trash, s.trash_on_card) as &Str<48>, &SMALL, Ink::Black);
         }
-        let card = cx.sys.card_space().is_some();
-        let make = |label| if card { Button::new(label) } else { Button::new(label).disabled(s.free_of[1]) };
+        // How full it is can take a while to find out, and nobody waits for that.
+        let card = cx.sys.has(Part::Card);
+        let make = |label| match card_use {
+            CardUse::Closing => Button::new(label).disabled(s.working),
+            _ if !card => Button::new(label).disabled(s.free_of[1]),
+            _ => Button::new(label),
+        };
         let mut bar = ui.bar();
         let built = |cx: &Cx<'_>, r| cx.sys.built(Feature::Request(r));
-        if built(cx, Request::EjectCard) && bar.left(make(s.eject)) {
-            cx.sys.request(Request::EjectCard);
+        if card_use == CardUse::Out {
+            if bar.left(Button::new(s.use_card).enter()) {
+                cx.sys.request(Request::UseCard);
+            }
+        } else if built(cx, Request::EjectCard) && bar.left(make(s.eject)) {
+            match card_use {
+                CardUse::Open => {
+                    cx.ask(Question {
+                        id: EJECT,
+                        head: s.eject_head,
+                        body: s.eject_ask.into(),
+                        icon: None,
+                        yes: s.eject,
+                    });
+                }
+                CardUse::Held(why) => cx.toast(why),
+                _ => cx.sys.request(Request::EjectCard),
+            }
         }
-        if built(cx, Request::FormatCard) && bar.left(make(s.format)) {
+        if card_use != CardUse::Out && built(cx, Request::FormatCard) && bar.left(make(s.format)) {
             let (head, body, yes) = (s.format_head, s.format_ask.into(), s.format_yes);
             cx.ask(Question { id: FORMAT, head, body, icon: Some(&icons::ALERT), yes });
         }
@@ -505,6 +533,7 @@ impl Screen for SettingsPage {
                 _ => {}
             },
             Message::Confirmed(FORMAT) => cx.sys.request(Request::FormatCard),
+            Message::Confirmed(EJECT) => cx.sys.request(Request::EjectCard),
             Message::Confirmed(id) => cx.sys.set_pref(Pref::Region, id.saturating_sub(REGION) as i32),
             Message::Reply(r) => {
                 let now = cx.sys.now().moment();

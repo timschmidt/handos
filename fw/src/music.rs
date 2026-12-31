@@ -2,7 +2,7 @@
 //! on to [`crate::sound`], and what is pressed comes from the interface: see
 //! `hand_music`, whose plan this follows.
 use crate::{card, input, memory, mic, ui};
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use embassy_futures::{
     join::join,
     select::{Either4, select4},
@@ -25,6 +25,8 @@ static ENGINE: Signal<Cs, &'static mut Engine<'static, Cs>> = Signal::new();
 
 /// There is another card, or none.
 pub static CARD: Signal<Cs, ()> = Signal::new();
+/// The owner takes the card out: the player has none, though it is there.
+static LEFT: AtomicBool = AtomicBool::new(false);
 static KEEP: Signal<Cs, ()> = Signal::new();
 static KEPT: Signal<Cs, ()> = Signal::new();
 
@@ -114,18 +116,30 @@ fn run<const STACK: usize>(name: &'static str, priority: usize, work: fn() -> Wo
 /// The part that has to do with the card.
 async fn read() {
     let reader = READER.wait().await;
-    let (mut mounted, mut second) = (0, 0);
+    let (mut mounted, mut second) = ((0, false), 0);
     loop {
         card::give_way().await;
         let did = {
             let mut files = card::FILES.lock().await;
-            let now = card::MOUNTED.load(Ordering::Relaxed);
+            let left = LEFT.load(Ordering::Relaxed);
+            let now = (card::MOUNTED.load(Ordering::Relaxed), left);
             if now != mounted {
+                // The place in the song first, and no file of the library
+                // stays open.
+                if left
+                    && now.0 == mounted.0
+                    && let Some(card) = &mut *files
+                {
+                    reader.keep(card).await;
+                }
                 mounted = now;
-                reader.set_card(files.is_some());
+                reader.set_card(files.is_some() && !left);
+                if left {
+                    KEPT.signal(());
+                }
             }
             let keep = KEEP.try_take().is_some();
-            let did = match &mut *files {
+            let did = match files.as_mut().filter(|_| !left) {
                 Some(card) if keep => {
                     reader.keep(card).await;
                     Did::default()
@@ -173,4 +187,22 @@ pub async fn keep() {
         KEEP.signal(());
         _ = with_timeout(Duration::from_secs(1), KEPT.wait()).await;
     }
+}
+
+/// Writes the place down, stops, and leaves the card alone. False if that
+/// takes too long.
+pub async fn let_go() -> bool {
+    if !DECK.is_set() {
+        return true;
+    }
+    KEPT.reset();
+    LEFT.store(true, Ordering::Relaxed);
+    CARD.signal(());
+    with_timeout(Duration::from_secs(5), KEPT.wait()).await.is_ok()
+}
+
+/// The player may use the card again.
+pub fn come_back() {
+    LEFT.store(false, Ordering::Relaxed);
+    CARD.signal(());
 }

@@ -66,6 +66,8 @@ pub struct Desk {
     wish: Signal<Cs, (u32, Wish)>,
     done: Signal<Cs, (u32, Result<u64, Failed>)>,
     number: Blocking<Cs, Cell<u32>>,
+    /// A file has begun to come, and is not whole yet.
+    takes: Blocking<Cs, Cell<bool>>,
 }
 
 impl Default for Desk {
@@ -96,7 +98,14 @@ impl Desk {
             wish: Signal::new(),
             done: Signal::new(),
             number: Blocking::new(Cell::new(0)),
+            takes: Blocking::new(Cell::new(false)),
         }
+    }
+
+    /// Whether a file is on its way, which is lost if the card goes now.
+    #[must_use]
+    pub fn takes_a_file(&self) -> bool {
+        self.takes.lock(Cell::get)
     }
 
     fn put(&self, wish: Wish) -> u32 {
@@ -270,6 +279,7 @@ impl Desk {
                 _ => Err(Failed::Line),
             };
             given.len = back;
+            self.takes.lock(|t| t.set(put.is_some()));
             self.done.signal((number, done));
         }
     }

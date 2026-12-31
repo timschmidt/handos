@@ -136,6 +136,19 @@ impl<'m> Reader<'m> {
         (self.desk.file, self.due) = (None, false);
     }
 
+    /// A book is open, or is being opened.
+    pub(crate) fn is_reading(&self) -> bool {
+        self.due || !matches!(self.desk.shelf.shelf.book.phase, Phase::Closed | Phase::Failed)
+    }
+
+    /// The card is about to go: the next steps write down where the owner reads, and end all that is being made. Then
+    /// nothing is done until [`Reader::set_card`].
+    pub(crate) fn leave(&mut self) {
+        let Shelf { shelf, desk } = &mut self.desk.shelf;
+        desk.leave(shelf);
+        (self.open, self.shown, self.len, self.due) = (None, None, 0, false);
+    }
+
     /// Whether books are looked for on the whole card from now on, or only in
     /// its folder for books.
     pub fn set_whole_card(&mut self, whole: bool) {

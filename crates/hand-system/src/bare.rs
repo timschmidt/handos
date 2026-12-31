@@ -245,7 +245,7 @@ impl Device for Bare {
             Feature::Pref(Pref::RaiseToWake) => self.lights && self.motion.works,
             Feature::Pref(Pref::Region) => self.can_mesh(),
             // Those are the matter of `care`.
-            Feature::Request(Request::SaveCrash) => true,
+            Feature::Request(Request::SaveCrash | Request::EjectCard | Request::UseCard) => true,
             Feature::Planned | Feature::Request(_) | Feature::Usb => false,
             Feature::Act(a) => {
                 matches!(a, Action::Clean | Action::Restart | Action::Install | Action::SwitchOff)

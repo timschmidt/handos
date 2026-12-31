@@ -867,6 +867,14 @@ impl Desk {
         self.open = None;
     }
 
+    /// The card is about to go: the part of a map that is there can be gone on with later.
+    pub async fn leave<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) {
+        if let Some((_, f)) = self.open.take() {
+            // If that fails, less of it counts.
+            _ = card.close(f).await;
+        }
+    }
+
     async fn file<D: BlockDevice>(
         &mut self,
         card: &mut Volume<'_, D>,

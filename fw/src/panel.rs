@@ -1,7 +1,10 @@
 //! Takes finished pictures and brings them to the panel, 30 times a second
 //! while something changes. The interface draws into a buffer of its own.
 use crate::{memory, spi::EpdSpi, ui};
-use core::cell::RefCell;
+use core::{
+    cell::RefCell,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use embassy_futures::select::{Either4, select4};
 use embassy_sync::{
     blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
@@ -135,6 +138,12 @@ static STATS: Mutex<Cs, RefCell<Stats>> = Mutex::new(RefCell::new(Stats {
     errors: 0,
     answers: [(0, 0); 8],
 }));
+
+/// The supply is off, and no picture waits: the bus is not wanted soon.
+pub fn is_resting() -> bool {
+    RESTS.load(Ordering::Relaxed) && NEXT.lock(|n| !n.borrow().news)
+}
+static RESTS: AtomicBool = AtomicBool::new(false);
 
 pub fn take_stats() -> Stats {
     STATS.lock(|s| s.take())
@@ -297,7 +306,9 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
         next = if off { Instant::MAX } else { Instant::now() + Duration::from_micros(SLOT_US) };
         // No refresh runs here: the last one was waited for, and none started.
         WakeLock::release();
+        RESTS.store(off, Ordering::Relaxed);
         let news = select4(NEWS.wait(), ORDERS.receive(), Timer::at(next), WAKE.wait()).await;
+        RESTS.store(false, Ordering::Relaxed);
         WakeLock::acquire();
         match news {
             Either4::Second(Order::Clean) => {

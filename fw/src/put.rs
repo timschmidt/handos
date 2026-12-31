@@ -9,7 +9,7 @@ use crate::{
     card::{self, Lent},
     memory,
 };
-use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex as Cs, signal::Signal};
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex as Cs, once_lock::OnceLock, signal::Signal};
 use hand_system::{incoming::Desk, put::Memory};
 
 #[cfg(not(feature = "release"))]
@@ -17,12 +17,20 @@ pub use bench::ask;
 
 /// Perhaps never: not every start has sessions.
 static DESK: Signal<Cs, &'static Desk> = Signal::new();
+/// The same, for whoever only asks.
+static SEEN: OnceLock<&'static Desk> = OnceLock::new();
 
 /// For the session. Once, when there are services.
 pub fn desk() -> &'static Desk {
     let desk: &'static Desk = memory::place(Desk::new);
     DESK.signal(desk);
+    _ = SEEN.init(desk);
     desk
+}
+
+/// Whether a computer is sending a file.
+pub fn takes_a_file() -> bool {
+    SEEN.try_get().is_some_and(|d| d.takes_a_file())
 }
 
 /// Nobody may drop this in the middle of a write: it is a task.

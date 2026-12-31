@@ -1,10 +1,15 @@
 //! What the owner asks of the card as a whole, and not of a file on it: to
-//! keep the report of a crash there.
+//! keep the report of a crash there, and to let go of it.
+//!
+//! Letting go has three steps. [`Joined`](crate::Joined) ends what the services
+//! have open: [`Care::is_closed`]. Then whoever has the file system ends
+//! what others have open, writes out what is left and gives the card up, and
+//! says so: `card_is_out`, or `card_stays`.
 
 use crate::carry::trouble;
 use crate::proof::write_all;
 use hand_apps::Notice;
-use hand_apps::services::Crash;
+use hand_apps::services::{CardUse, Crash};
 use hand_apps::strings::Strings;
 use hand_fs::{BlockDevice, Error, OpenMode, Volume};
 use hand_ui::{Str, text};
@@ -13,6 +18,31 @@ use hand_ui::{Str, text};
 pub const REPORTS: &str = "/HandOS";
 /// More are not kept beside each other.
 const MOST: u32 = 99;
+
+/// So long the services have to end what they do, in milliseconds.
+const PATIENCE: u64 = 30_000;
+
+/// How far letting go has come.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum Leaving {
+    #[default]
+    No,
+    /// The services end what they do, since then.
+    Ends(u64),
+    /// They have ended it.
+    Closed,
+    /// It can be taken out.
+    Out,
+}
+
+/// Why the card cannot go now: the places in `Strings::eject_held`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Held {
+    Recording,
+    Track,
+    Copy,
+    Computer,
+}
 
 /// See the [module's](self) description.
 #[derive(Default)]
@@ -23,12 +53,66 @@ pub struct Care {
     /// It is on this card already.
     kept: bool,
     news: Option<Notice>,
+    leaving: Leaving,
+    /// A computer is sending a file. Whoever has the port says so.
+    pub takes_a_file: bool,
 }
 
 impl Care {
     /// There is a card now, perhaps another one; or there is none.
     pub(crate) fn set_card(&mut self, there: bool) {
-        (self.has_card, self.report, self.kept) = (there, None, false);
+        (self.has_card, self.report, self.kept, self.leaving) = (there, None, false, Leaving::No);
+    }
+
+    /// The services have ended what they did: nothing of theirs is open any
+    /// more, and they begin nothing.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.leaving == Leaving::Closed
+    }
+
+    pub(crate) fn is_ending(&self) -> bool {
+        matches!(self.leaving, Leaving::Ends(_))
+    }
+
+    /// None while nothing is asked of the card.
+    pub(crate) fn state(&self) -> Option<CardUse> {
+        match self.leaving {
+            Leaving::No => None,
+            Leaving::Ends(_) | Leaving::Closed => Some(CardUse::Closing),
+            Leaving::Out => Some(CardUse::Out),
+        }
+    }
+
+    /// True if the services are to end what they do.
+    pub(crate) fn eject(&mut self, held: Option<Held>, ms: u64, words: &'static Strings) -> bool {
+        if !self.has_card || self.leaving != Leaving::No {
+            return false;
+        }
+        if let Some(why) = held {
+            self.news = Some(Notice::Refused(words.eject_held[why as usize]));
+            return false;
+        }
+        self.leaving = Leaving::Ends(ms);
+        true
+    }
+
+    /// After each step in which they had something to do. True if they have
+    /// taken too long.
+    pub(crate) fn is_late(&self, ms: u64) -> bool {
+        matches!(self.leaving, Leaving::Ends(since) if ms.saturating_sub(since) > PATIENCE)
+    }
+
+    pub(crate) fn closed(&mut self) {
+        self.leaving = Leaving::Closed;
+    }
+
+    pub(crate) fn out(&mut self, words: &'static Strings) {
+        (self.leaving, self.news) = (Leaving::Out, Some(Notice::Told(words.eject_done)));
+    }
+
+    pub(crate) fn stays(&mut self, why: &'static str) {
+        self.news = Some(Notice::Refused(why));
     }
 
     /// Writes the lines that the page of a crash shows to the card.

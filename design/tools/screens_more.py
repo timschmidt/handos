@@ -165,6 +165,22 @@ def set_trash(c):
     ui.bar(c, "Restore", "icon:trash", right=("Empty…",))
 
 
+@screen("88c-ejected", "After Eject. Everything is written and closed, and the card is left alone until one is put in or the owner wants it back.", SET)
+def set_ejected(c):
+    ui.title(c, "Storage", back=True)
+    y = TOP + 8
+    for name, free, frac in (("Card", "Ejected", 0), ("Inside", "3.4 MB free of 5.0 MB", 1.6 / 5)):
+        c.text(8, y, name, "uib")
+        c.text(232, y + 1, free, "small", align="r")
+        ui.progress(c, 8, y + 16, 224, frac, 9)
+        y += 36
+    c.rect(0, 100, W, 1)
+    for i, a in enumerate(("Music", "Pictures", "Recordings", "Maps", "Everything else")):
+        ui.row(c, 101 + i * ROWC, a, value="–", h=ROWC)
+    c.para(8, 230, "You can take the card out now. When you put a card in, HandOS uses it by itself.", 224, "small", 13)
+    ui.bar(c, ("Use it again", {"default": True}), right=("Trash",))
+
+
 @screen("89-time", "Date and time. The device asks the network first, then GPS; by hand works too.", SET)
 def set_time(c):
     page(c, "Date & time", [("Set by", "from GPS, 2 h ago", "Automatic"), ("Date", None, "Thu 24 Dec 2026"), ("Time", None, "10:41"), ("Time zone", "Summer time by itself", "London>"),

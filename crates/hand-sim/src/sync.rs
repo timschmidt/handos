@@ -43,6 +43,7 @@ pub struct Dock {
     shared: &'static Shared<'static, Flash>,
     runtime: Runtime,
     slot: Slot,
+    desk: &'static Desk,
     /// There is a new file on the card.
     arrived: Rc<Cell<bool>>,
     task: Pin<Box<dyn Future<Output = ()>>>,
@@ -62,7 +63,7 @@ impl Dock {
         let to = slot.clone();
         let arrived = Rc::new(Cell::new(false));
         let tells = arrived.clone();
-        let desk: &Desk = Box::leak(Box::new(Desk::new()));
+        let desk: &'static Desk = Box::leak(Box::new(Desk::new()));
         session.files = Some(desk);
         let sessions = async move {
             let mut memory = Box::new(Memory::NEW);
@@ -77,7 +78,7 @@ impl Dock {
             let mut room = Box::new(Room::new());
             join(sessions, desk.keep(|| Lent(to.clone(), None), &mut room, || tells.set(true))).await;
         });
-        Ok(Self { at, shared, runtime, slot, arrived, task })
+        Ok(Self { at, shared, runtime, slot, desk, arrived, task })
     }
 
     /// What `handsync pair` wants to know.
@@ -89,6 +90,12 @@ impl Dock {
     /// There is another card in the slot, or none.
     pub fn new_card(&mut self) {
         self.slot.borrow_mut().1 += 1;
+    }
+
+    /// Whether a computer is sending a file.
+    #[must_use]
+    pub fn takes_a_file(&self) -> bool {
+        self.desk.takes_a_file()
     }
 
     /// Whether there is a new file since the last call.

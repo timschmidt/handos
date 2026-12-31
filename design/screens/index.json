@@ -1043,6 +1043,13 @@
   "grey": false
  },
  {
+  "id": "88c-ejected",
+  "group": "Settings pages",
+  "note": "After Eject. Everything is written and closed, and the card is left alone until one is put in or the owner wants it back.",
+  "black": 0.099,
+  "grey": false
+ },
+ {
   "id": "89-time",
   "group": "Settings pages",
   "note": "Date and time. The device asks the network first, then GPS; by hand works too.",

@@ -44,6 +44,8 @@ HandOS works without a card. Maps, music, books, pictures and files need one: FA
 
 Music may lie anywhere on the card.
 
+Before you take it out: **Settings**, **Storage**, **Eject**. HandOS writes down what is left, closes what is open and then says **You can take the card out**. If music plays or a book is open it asks first, and it keeps your places. While you record sound or a track, copy a file, or a computer sends one, it says so and keeps the card. After that it leaves the card alone until you put one in again, press **Use it again** on the same page, or restart.
+
 ## The battery
 
 This version does not charge the battery. Charging stays switched off until the reading of the battery's temperature has been confirmed. While a USB cable is in, the device runs from it.

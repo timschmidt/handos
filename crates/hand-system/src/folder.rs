@@ -243,6 +243,11 @@ impl<'m> Folder<'m> {
         self.rows.0[..self.len].get(i)
     }
 
+    /// Something is being copied, or put down.
+    pub(crate) fn is_copying(&self) -> bool {
+        self.rows.2.is_copying()
+    }
+
     pub(crate) fn is_reading(&self) -> bool {
         self.reading.is_some()
     }

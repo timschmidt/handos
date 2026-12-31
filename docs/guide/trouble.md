@@ -26,8 +26,9 @@ If it happens every time, its data may be the cause: open the menu of the app, *
 
 ## The card is not found
 
-- **No card**: this version sees only a card that was there at the start. Leave it in and choose **Restart** in the power menu.
-- **The card cannot be read**: take it out, put it in again, and restart. If it stays like that, copy its files with a computer.
+- **No card**: press a key and wait a few seconds. While you use the device it looks for a card every three seconds. If nothing comes, take the card out and put it in again.
+- **Ejected**, on the page **Storage**: you have let go of it. Take it out and put it in again, or press **Use it again**.
+- **The card cannot be read**: take it out and put it in again. If it stays like that, copy its files with a computer.
 - **The card is stuck. Take it out and put it in again.** It stays busy until it loses its power.
 - Nothing can be written: some adapters for cards have a small switch that locks them.
 

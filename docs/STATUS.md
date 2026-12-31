@@ -4,6 +4,9 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **Eject,** on the page Storage: what would be lost keeps the card and says why (a recording, a track, a copy, a file from a computer); music and an open book are asked about; lists, small pictures, the making ready of a book and the music's index are ended without a question. Then all is written and the file system closed, and nothing starts the card again before it was away or the owner wants it.
+  - After Eject the card is asked for its name as often as before, every three seconds for two minutes after the last key, and only while the display's supply is off. Three answers in a row have to say that it is gone. Whatever comes back on the line, a question takes less than 2000 bytes, some 0.8 ms; tested with silence, a line held low and noise.
+  - Tested in the simulator on both file systems, with a card ejected at any step of making a book ready, and checked with fsck. Not tried on the unit. A guess: that no card answers its name after it lost its power, as the SD specification says.
 - **100 KB less flash:** the firmware's own crate and `hand-system` are built for size. A third of the code is generic over the card, the network and the flash, and is built with the settings of the firmware's crate, wherever it was written. The ciphers and curves are as they were.
   - On the unit, before and after: opening apps 38 and 40 to 43 ms, scrolling 62 and 68, keys 19 and 19 to 20, a map 83 to 89 and 87; the card 450 kB/s written and 806 read, then 512 and 970; a sync without changes 5.2 s, then 4.9. That is within what two rounds of the same firmware differ by.
 - **Strangers on the mesh push out only each other,** neither contacts of the owner nor their messages, and a stranger keeps 100 messages at most. A typed password for a host is wiped as soon as nobody can read it any more. Both with tests; no packet was heard on the unit yet.

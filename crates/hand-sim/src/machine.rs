@@ -19,7 +19,7 @@ use hand_apps::fake::Fake;
 use hand_apps::fake::rune::Far;
 use hand_apps::scenes::Stage;
 use hand_apps::services::{
-    Books, Console as _, DateTime, Fix, Host, HostState, LatLon, Link, Maps as _, Moment, Pref, Programs as _,
+    Books, Console as _, DateTime, Fix, Host, HostState, LatLon, Link, Maps as _, Moment, Pref, Programs as _, Request,
     Settings as _, System,
 };
 use hand_apps::{Id, Notice, zones};
@@ -180,6 +180,8 @@ pub struct Helpers {
     easel: Box<Easel>,
     maps: Maps,
     card: Option<Volume<'static, Card>>,
+    /// In the slot, but the owner has ejected it.
+    ejected: Option<Card>,
     darkroom: &'static mut Darkroom,
     tape: Tape<'static>,
     /// On the device the recorder works in memory of the player's. Here it only takes its turn.
@@ -216,7 +218,7 @@ impl Helpers {
     /// If there is no file system on it that the device knows. The slot is
     /// empty then.
     pub fn insert(&mut self, sys: &mut Real, card: Option<Card>) -> Result<(), hand_fs::Error<HostError>> {
-        self.card = None;
+        (self.card, self.ejected) = (None, None);
         self.net.iter_mut().for_each(Fetcher::new_card);
         self.dock.iter_mut().for_each(Dock::new_card);
         sys.set_card(false);
@@ -283,6 +285,36 @@ impl Helpers {
         self.net.iter_mut().for_each(Fetcher::new_card);
         self.dock.iter_mut().for_each(Dock::new_card);
         Some(block_on(v.unmount()).0)
+    }
+
+    /// The services have let go of the card, as the owner wants: the others do
+    /// so too.
+    fn let_go(&mut self, sys: &mut Real) {
+        let Some(mut v) = self.card.take() else { return sys.set_card(false) };
+        if self.tape.progress().is_some() {
+            self.card = Some(v);
+            return sys.card_stays(false);
+        }
+        block_on(self.jukebox.reader.keep(&mut v));
+        self.jukebox.reader.set_card(false);
+        if let Some(n) = &mut self.net {
+            n.leave(&mut v);
+        }
+        self.dock.iter_mut().for_each(Dock::new_card);
+        let (card, done) = block_on(v.unmount());
+        if done.is_ok() {
+            self.ejected = Some(card);
+            return sys.card_is_out();
+        }
+        let is_there = self.insert(sys, Some(card)).is_ok();
+        if is_there {
+            sys.card_stays(true);
+        }
+    }
+
+    /// The card that the owner has ejected leaves the slot.
+    pub fn take_ejected(&mut self) -> Option<Card> {
+        self.ejected.take()
     }
 
     /// Lets the recorder hear and write. True if there is something new.
@@ -640,6 +672,19 @@ impl Machine for Real {
             };
             return if self.map.deliver(&done) { Work::Changed } else { Work::More };
         }
+        if let Some(d) = &h.dock {
+            self.care.takes_a_file = d.takes_a_file();
+        }
+        if self.care.is_closed() {
+            h.let_go(self);
+            return Work::Changed;
+        }
+        if self.rest.tools.request.take_if(|r| *r == Request::UseCard).is_some()
+            && let Some(card) = h.ejected.take()
+        {
+            _ = h.insert(self, Some(card));
+            return Work::Changed;
+        }
         if let Some(c) = &mut h.card {
             // As many as a real card may do in the time of a few frames.
             for i in 0..CARD_STEPS {
@@ -746,6 +791,7 @@ fn build(disk: Disk, maps: Vec<Vec<u8>>, port: Option<u16>) -> Result<(Real, Hel
         easel: Box::new(Easel::NEW),
         maps: Maps { own: maps, files: Files::new() },
         card: None,
+        ejected: None,
         darkroom: keep(Darkroom::new)?,
         tape: Tape::new(vec![0; ROOM].leak()).ok_or("no room for the recorder")?,
         loan: None,

@@ -26,6 +26,8 @@ workspace = true
 default = ["window"]
 # The window. Without it only the headless commands are built.
 window = ["dep:minifb"]
+# Tests that need fsck; see hand-testkit.
+tools = []
 
 [dependencies]
 hand-ui = { path = "../hand-ui" }

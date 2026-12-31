@@ -10,7 +10,7 @@
 //! No pin tells whether there is a card: the socket's contact goes to the modem only (schematic of V1.1, page 6). So
 //! [`run`] asks, as long as somebody uses the device. Each start of a card has a number, and whoever wants sectors says
 //! which start it means: what was read from one card cannot get onto the next.
-use crate::{input, memory, mic, music, net, spi, system::System, ui, update};
+use crate::{input, memory, mic, music, net, panel, put as sent, spi, system::System, ui, update};
 use core::{
     cell::{Cell, RefCell},
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
@@ -28,7 +28,7 @@ use embassy_sync::{
 use embassy_time::{Duration, Instant, Timer};
 use esp_hal::gpio::Output;
 use hand_apps::{Notice, Slot};
-use hand_board::card::{Card, Error, Info, READ_KHZ, SECTOR, START_KHZ, STORE_MS, WAKE_MS, Waits};
+use hand_board::card::{Away, Card, Error, Info, READ_KHZ, SECTOR, START_KHZ, STORE_MS, WAKE_MS, Waits};
 use hand_fs::{BlockDevice, CacheSlot, DirEntry, MountOptions, OpenMode, Sector, Volume};
 use hand_system::{
     Work, fetch, gallery, map,
@@ -76,6 +76,8 @@ struct Fault {
 const HOLD: Duration = Duration::from_micros(1500);
 /// Twice what a card may take to find a sector.
 const LATE: Duration = Duration::from_millis(200);
+/// The same for its name after it was let go of, which comes at once.
+const BRIEF: Duration = Duration::from_micros(500);
 /// How often to ask whether something is stored.
 const ASK: Duration = Duration::from_micros(200);
 
@@ -199,6 +201,17 @@ impl Reader {
         false
     }
 
+    /// Whether the card that was let go of was taken out. The bus is taken for
+    /// 0.2 ms, and for [`BRIEF`] and one ms more at most, whatever it answers.
+    async fn is_out(&mut self) -> Result<bool, Error<Spi>> {
+        let b = &mut *self.bus.lock().await;
+        let start = Instant::now();
+        let _ = b.apply_config(&spi::config_for_card(READ_KHZ));
+        let result = self.card.is_out(b, || start.elapsed() > BRIEF).await;
+        let _ = b.apply_config(&spi::config(spi::FAST_KHZ));
+        result
+    }
+
     async fn read(&mut self, first: u32, out: &mut [Sector]) -> Result<(), Error<Spi>> {
         let (mut done, mut tries) = (0, 0);
         (self.sent, self.since) = (0, Instant::now());
@@ -317,9 +330,15 @@ const TRIES: u32 = 3;
 /// Instead of an answer: the line as it is when nobody speaks.
 const LOST: u8 = 0xFF;
 
-/// Start the card anew and, for a number above 0, measure the time to read so
-/// many sectors.
-pub static LOOK: Signal<Cs, u32> = Signal::new();
+pub enum Want {
+    /// Start the card anew and, for a number above 0, measure the time to read
+    /// so many sectors.
+    Look(u32),
+    /// The owner takes it out. It is not started again before it was away, or
+    /// before [`Want::Look`].
+    LetGo,
+}
+pub static LOOK: Signal<Cs, Want> = Signal::new();
 
 /// Somebody begins to use the device again. A card may have come or gone.
 pub static USED: Signal<Cs, ()> = Signal::new();
@@ -329,6 +348,11 @@ const EVERY: Duration = Duration::from_secs(3);
 const USE: Duration = Duration::from_secs(120);
 /// A card that answers but does not work is tried again after this.
 const REST: Duration = Duration::from_secs(30);
+/// After a card that was let go of may have been taken out it is asked again,
+/// two times.
+const AGAIN: Duration = Duration::from_millis(500);
+/// Then it is asked again if the display had something to do.
+const LATER: Duration = Duration::from_millis(200);
 /// What was not used for so long is looked at before it is written.
 const TRUSTED: Duration = Duration::from_millis(100);
 
@@ -381,10 +405,12 @@ pub async fn run(mut reader: Reader) {
     let (mut seen, mut again, mut used) = (Instant::now(), Instant::MIN, Instant::now() + USE);
     // The interface was told of one that does not work.
     let mut broken = false;
+    // The card in the slot was let go of.
+    let mut away: Option<Away> = None;
     // Somebody waits for the answer: at the start, and on the console.
     let mut asked = true;
     loop {
-        if card.is_none() && Instant::now() >= again {
+        if card.is_none() && away.is_none() && Instant::now() >= again {
             let start = Instant::now();
             let result = reader.start().await;
             seen = Instant::now();
@@ -439,12 +465,34 @@ pub async fn run(mut reader: Reader) {
                     is_there && failed < GIVE_UP
                 }
             },
-            Either4::Second(n) => {
-                (wanted, asked, again) = (n, true, Instant::MIN);
+            Either4::Second(Want::Look(n)) => {
+                (wanted, asked, again, away) = (n, true, Instant::MIN, None);
                 false
+            }
+            Either4::Second(Want::LetGo) => {
+                // If it went a moment before, that was told already.
+                away = card.take().map(|_| Away::default());
+                seen = Instant::now();
+                continue;
             }
             Either4::Third(()) => {
                 used = Instant::now() + USE;
+                continue;
+            }
+            Either4::Fourth(()) if away.is_some() => {
+                // Nobody is in a hurry here, and the display is.
+                let rest = if panel::is_resting() {
+                    let answer = reader.is_out().await;
+                    if away.as_mut().is_some_and(|a| a.hears(answer)) {
+                        println!("hand_card taken out");
+                        away = None;
+                        FOUND.signal(Found::Nothing);
+                    }
+                    if away.as_ref().is_some_and(Away::is_near) { AGAIN } else { EVERY }
+                } else {
+                    LATER
+                };
+                seen = Instant::now() + rest - EVERY;
                 continue;
             }
             Either4::Fourth(()) => {
@@ -739,11 +787,18 @@ enum Errand {
     /// Look for maps, after this one was deleted.
     Look(Option<usize>),
     Map(map::Job),
+    /// The services have let go of the card: everybody else does, and then it
+    /// can be taken out.
+    Eject,
 }
 /// What became of it.
 enum Outcome {
     /// Another card is there, or none. With the value of [`MOUNTED`].
     Card(Slot, u32),
+    /// It can be taken out. With the value of [`MOUNTED`].
+    Out(u32),
+    /// It stays in use; true if not everything could be written.
+    Stays(bool),
     /// There was no card for the map.
     NoMap,
     Maps(&'static map::Catalog),
@@ -870,6 +925,7 @@ async fn desk() {
                             );
                             slot = if v.is_read_only() { Slot::Locked } else { Slot::Ready };
                             *files = Some(v);
+                            music::come_back();
                         }
                         Err(e) => println!("hand_card no file system: {e:?}"),
                     }
@@ -878,6 +934,34 @@ async fn desk() {
                 drop(files);
                 music::CARD.signal(());
                 tell(Outcome::Card(slot, count)).await;
+            }
+            Either4::Second(Errand::Eject) => {
+                let quiet = music::let_go().await;
+                let mut files = FILES.lock().await;
+                // Something may have begun since the services were asked.
+                let is_held = !quiet || mic::is_recording() || sent::takes_a_file();
+                let outcome = match files.take() {
+                    Some(card) if is_held => {
+                        *files = Some(card);
+                        music::come_back();
+                        Outcome::Stays(false)
+                    }
+                    card => {
+                        *maps = map::Files::new();
+                        let done = match card {
+                            Some(card) => card.unmount().await.1,
+                            None => Ok(()),
+                        };
+                        let count = MOUNTED.fetch_add(1, Ordering::Relaxed) + 1;
+                        println!("hand_card ejected {done:?}");
+                        // What is lost is lost, but the rest of the card is
+                        // there after a new start.
+                        LOOK.signal(if done.is_ok() { Want::LetGo } else { Want::Look(0) });
+                        if done.is_ok() { Outcome::Out(count) } else { Outcome::Stays(true) }
+                    }
+                };
+                drop(files);
+                tell(outcome).await;
             }
             Either4::Second(Errand::Look(delete)) => {
                 let painter = match &mut painter {
@@ -942,6 +1026,8 @@ pub struct Desk {
     /// another card, what they have open belongs to the last one.
     knows: u32,
     slot: Option<Slot>,
+    /// The services have let go of the card, and [`desk`] is to hear of it.
+    leaves: bool,
     /// [`darkroom`] makes this picture for us.
     develops: Option<gallery::Job>,
 }
@@ -964,6 +1050,16 @@ impl Desk {
                     let is_news = before.is_some_and(|b| b != slot || good);
                     news = Some(if is_news { Notice::Card(slot) } else { Notice::Changed });
                 }
+                Outcome::Out(count) => {
+                    sys.card_is_out();
+                    (self.knows, self.slot, self.leaves) = (count, Some(Slot::Gone), false);
+                    news = Some(Notice::Changed);
+                }
+                Outcome::Stays(failed) => {
+                    sys.card_stays(failed);
+                    self.leaves = false;
+                    news = Some(Notice::Changed);
+                }
                 Outcome::Maps(m) => {
                     sys.map.set_catalog(*m);
                     news = Some(Notice::Changed);
@@ -974,6 +1070,11 @@ impl Desk {
             // A new card stops nothing that waits for its turn.
             self.busy &= matches!(r, Outcome::Card(Slot::Ready | Slot::Locked, _));
             SEEN.signal(());
+        }
+        sys.care.takes_a_file = sent::takes_a_file();
+        if self.leaves && !self.busy {
+            self.busy = true;
+            ERRAND.signal(Errand::Eject);
         }
         // The room where maps are drawn is wanted for comparing a code.
         if !self.busy && !sys.code_waits() && net::LINE.try_get().is_some() {
@@ -1041,6 +1142,13 @@ impl Desk {
         let done = in_time(|| block_on(sys.card_step(card)));
         if done != Work::Idle {
             return Some(done);
+        }
+        if sys.care.is_closed() {
+            if !core::mem::replace(&mut self.leaves, true) {
+                in_time(|| block_on(self.downloads.leave(card)));
+                return Some(Work::Changed);
+            }
+            return Some(Work::Idle);
         }
         let Some(line) = net::LINE.try_get() else { return Some(Work::Idle) };
         Some(in_time(|| block_on(sys.serve_net(line, &mut self.downloads, card))))

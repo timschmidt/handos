@@ -13,7 +13,7 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 | **Sleep** | The device stays awake. Lock it, or switch it off. |
 | **Storage mode…** | Nothing to prepare the device for months in a drawer. |
 | **Card reader** | A computer cannot see the card by USB. Take it out. |
-| **Eject** and **Format…** | Do both with a computer. Do not take the card out while it is written to. |
+| **Format…** | Do that with a computer. |
 | **Updates** | No updates by themselves. |
 | **Send by mesh…** | Nothing can be sent from Files or Notes. |
 | **Large text** | There is one size of text. |
@@ -26,6 +26,7 @@ These are in the firmware and work in the simulator. On the device they have not
 - the terminal: it was tried with SSH servers in the simulator, and not on the device
 - the music player: it ran, but nobody has listened to it yet
 - a card that is put in or taken out while the device runs: it looks for it every few seconds while you use it, and tells you
+- **Eject** on the page **Storage**
 - the recorder: it is there, but nothing has been recorded on the device yet
 - fetching a map by Wi-Fi
 - the LoRa radio: it listens for others nearby while **LoRa mesh** is on in **Radios**. Nobody has seen it hear one yet

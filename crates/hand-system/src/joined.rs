@@ -3,7 +3,7 @@
 
 use crate::Work;
 use crate::bare::Rest;
-use crate::care::Care;
+use crate::care::{Care, Held};
 use crate::clocks::Clocks as Bells;
 use crate::dictaphone::{Dictaphone, Ended, Progress, params};
 use crate::fetch;
@@ -250,6 +250,12 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         if self.care.step(card, self.words).await {
             return Work::Changed;
         }
+        if self.care.is_ending() {
+            return self.end_step(card).await;
+        }
+        if self.care.is_closed() {
+            return Work::Idle;
+        }
         let Turns { next, front, was_front } = self.turns;
         let first = front.filter(|_| !was_front);
         for i in 0..=USERS.len() {
@@ -269,6 +275,67 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         }
         self.turns.was_front = false;
         Work::Idle
+    }
+
+    /// What the owner would lose if the card went now.
+    fn card_held(&self) -> Option<Held> {
+        if self.dictaphone.is_busy() {
+            Some(Held::Recording)
+        } else if self.map.trip().is_some() {
+            Some(Held::Track)
+        } else if self.folder.is_copying() {
+            Some(Held::Copy)
+        } else {
+            self.care.takes_a_file.then_some(Held::Computer)
+        }
+    }
+
+    /// Ends all that has the card, or says why not.
+    fn eject(&mut self) {
+        if self.care.eject(self.card_held(), self.ms, self.words) {
+            // Lists and small pictures can be made again. A picture that is
+            // being made is dropped, since nobody wants it now.
+            self.next_list.clear();
+            self.gallery.set_card(false);
+            self.dictaphone.set_card(false);
+            self.reader.leave();
+        }
+    }
+
+    /// One short piece of what is left before the card may go: what the owner
+    /// has deleted, moved or written goes onto it.
+    async fn end_step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Work {
+        for user in [User::Folder, User::Reader, User::Walks] {
+            if self.card_turn(user, card).await == Work::Idle {
+                continue;
+            }
+            if self.care.is_late(self.ms) {
+                self.card_stays(false);
+                return Work::Changed;
+            }
+            return Work::More;
+        }
+        self.care.closed();
+        Work::Changed
+    }
+
+    /// The file system is closed, everything is written, and the card can be
+    /// taken out. Until [`Joined::set_card`] there is none.
+    pub fn card_is_out(&mut self) {
+        self.set_card(false);
+        self.care.out(self.words);
+    }
+
+    /// The card is used as before: something of the owner's has begun since
+    /// they asked, or it is too busy, or (`failed`) not all could be written.
+    pub fn card_stays(&mut self, failed: bool) {
+        let why = match self.card_held() {
+            _ if failed => self.words.eject_failed,
+            Some(why) => self.words.eject_held[why as usize],
+            None => self.words.eject_busy,
+        };
+        self.set_card(true);
+        self.care.stays(why);
     }
 
     /// One short piece of work of one of them.
@@ -969,9 +1036,18 @@ forward!(rest: Settings {
     = fn card_space(&self) -> Option<Space> {
         self.folder.space()
     }
+    fn card_use(&self) -> CardUse {
+        let is_open = || self.music.track().is_some_and(|t| !t.paused) || self.reader.is_reading();
+        self.care.state().unwrap_or_else(|| match self.card_held() {
+            Some(why) => CardUse::Held(self.words.eject_held[why as usize]),
+            None if is_open() => CardUse::Open,
+            None => CardUse::Rest,
+        })
+    }
     fn request(&mut self, r: Request) {
         match r {
             Request::SaveCrash => self.care.save_report(self.rest.crash()),
+            Request::EjectCard => self.eject(),
             r => self.rest.request(r),
         }
     }

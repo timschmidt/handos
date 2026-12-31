@@ -1018,6 +1018,8 @@ pub struct Desk {
     /// The book that was closed last is not converted to its end, and
     /// something else has the desk. (Else the conversion just goes on.)
     behind: bool,
+    /// The card goes: nothing new begins, see [`Desk::leave`].
+    leaving: bool,
     /// The steps' reads and writes of their own ([`IO`]).
     io: [u8; IO],
     /// A directory entry (a book's size and time when it opens).
@@ -1342,6 +1344,7 @@ impl Desk {
             opening: None,
             found: None,
             behind: false,
+            leaving: false,
             io: [0; IO],
             entry: DirEntry::new(),
         }
@@ -1391,6 +1394,15 @@ impl Desk {
     fn drop_layout(&mut self) {
         let idx = self.laying.take().map(|j| j.idx);
         orphan(&mut self.orphans, idx);
+    }
+
+    /// The card is about to go. The next steps write down where the reader is
+    /// and end what is being made, a search too; then they say that there is
+    /// nothing to do, whatever is asked for. What was left goes on with a new
+    /// desk, as after a loss of power.
+    pub fn leave(&mut self, sh: &mut Shelf) {
+        sh.request(Req::Close);
+        self.leaving = true;
     }
 
     /// Card work wants the scratch ([`crate::inflate::SCRATCH`] bytes):
@@ -1580,6 +1592,12 @@ impl Desk {
             self.close_now();
             sh.book.phase = Phase::Closed;
             return true;
+        }
+        if self.leaving {
+            // Its files become orphans, whose entries are written above.
+            let works = !matches!(self.work, Work::Idle);
+            drop_work(&mut self.work, &mut self.orphans);
+            return works;
         }
         // 2. The library.
         let searching = matches!(&self.work, Work::Scan(j) if !j.check);

@@ -137,6 +137,11 @@ impl Fetcher {
         Ok(Self { line, desk: Desk::new(), runtime, task })
     }
 
+    /// The card goes: what is open is closed.
+    pub fn leave(&mut self, card: &mut Volume<'static, Card>) {
+        block_on(self.desk.leave(card));
+    }
+
     /// The card in the slot is another one.
     pub fn new_card(&mut self) {
         self.desk.close();

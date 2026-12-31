@@ -2,7 +2,7 @@
 use core::cell::RefCell;
 use core::convert::Infallible;
 use embedded_hal_async::spi::{ErrorType, SpiBus};
-use hand_board::card::{Card, Error, Id, Info, SECTOR};
+use hand_board::card::{Away, Card, Error, Id, Info, SECTOR};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
@@ -769,4 +769,139 @@ fn files_go_through_it() {
     let mut back = vec![0; text.len() + 1];
     assert_eq!(wait(v.read_exact_or_eof(&mut f, &mut back)).unwrap(), text.len());
     assert!(back[..text.len()] == text);
+}
+
+/// After it was let go of, a card is asked whether it was taken out, and nothing else.
+#[test]
+fn a_card_that_was_let_go_of_is_known_until_it_is_out() {
+    let (mut bus, mut card) = ready(State { by_sector: true, ..State::default() });
+    let mut away = Away::default();
+    let mut ask = |bus: &mut Sim, card: &mut Card<Select>| {
+        let answer = wait(card.is_out(bus, || false));
+        (away.hears(answer), away.is_near())
+    };
+    for _ in 0..20 {
+        assert_eq!(ask(&mut bus, &mut card), (false, false));
+    }
+    // One answer gets lost, and the next one is there.
+    let mut nobody = Sim::default();
+    assert_eq!(ask(&mut nobody, &mut card), (false, true));
+    assert_eq!(ask(&mut bus, &mut card), (false, false));
+    // Out, and in again before anybody asked; or another one that was started already.
+    for name in [0, 1] {
+        swap(&bus, name);
+        let asked = bus.0.borrow().commands.len();
+        assert_eq!(ask(&mut bus, &mut card), (false, true));
+        assert_eq!(ask(&mut bus, &mut card), (false, true));
+        assert_eq!(ask(&mut bus, &mut card), (true, false));
+        // In its other mode it hears commands, but only this one was sent.
+        assert!(bus.0.borrow().commands[asked..].iter().all(|c| *c == (10, 0)));
+        start(&mut bus, &mut card).unwrap();
+        assert_eq!(ask(&mut bus, &mut card), (false, false));
+        assert_eq!(wait(card.is_same(&mut bus, || false)), Ok(true));
+    }
+    bus.0.borrow_mut().name = 7;
+    assert_eq!(ask(&mut bus, &mut card), (false, true));
+}
+
+/// Something on the line that answers without sense: each byte from this row of chance.
+struct Noise {
+    seed: u32,
+    kind: u32,
+    clocks: u32,
+    /// The clock at which a command ended.
+    asked: u32,
+}
+
+impl Noise {
+    fn byte(&mut self, sent: u8) -> u8 {
+        self.clocks += 1;
+        if sent != 0xFF {
+            self.asked = self.clocks;
+        }
+        self.seed = self.seed.wrapping_mul(0x9E37_79B1).rotate_left(13) ^ self.clocks;
+        match self.kind {
+            // Always busy; or silent; or mostly so; or anything.
+            0 => 0,
+            1 => 0xFF,
+            2 if !self.seed.is_multiple_of(37) => 0xFF,
+            3 if !self.seed.is_multiple_of(37) => 0,
+            // An answer that all is well, and then never the data.
+            4 if self.asked == 0 || self.clocks != self.asked + 3 => 0xFF,
+            4 => 0,
+            _ => self.seed as u8,
+        }
+    }
+}
+
+impl ErrorType for Noise {
+    type Error = Infallible;
+}
+
+impl SpiBus for Noise {
+    async fn read(&mut self, _: &mut [u8]) -> Result<(), Infallible> {
+        panic!("may send zeros")
+    }
+    async fn write(&mut self, words: &[u8]) -> Result<(), Infallible> {
+        words.iter().for_each(|w| _ = self.byte(*w));
+        Ok(())
+    }
+    async fn transfer(&mut self, _: &mut [u8], _: &[u8]) -> Result<(), Infallible> {
+        unimplemented!()
+    }
+    async fn transfer_in_place(&mut self, words: &mut [u8]) -> Result<(), Infallible> {
+        words.iter_mut().for_each(|w| *w = self.byte(*w));
+        Ok(())
+    }
+    async fn flush(&mut self) -> Result<(), Infallible> {
+        Ok(())
+    }
+}
+
+/// The display waits for the bus. Whatever is on the line after the card was let go of, a question is soon over: 2000
+/// bytes are 0.8 ms at the speed for reading, of which `late` allows this one 600.
+#[test]
+fn nonsense_after_an_eject_does_not_hold_the_bus() {
+    let (mut most, mut outs) = (0, 0);
+    for kind in 0..6 {
+        for seed in 1..400 {
+            let (_, mut card) = ready(State { by_sector: true, ..State::default() });
+            let (bus, mut away) = (RefCell::new(Noise { seed, kind, clocks: 0, asked: 0 }), Away::default());
+            struct Shared<'a>(&'a RefCell<Noise>);
+            impl ErrorType for Shared<'_> {
+                type Error = Infallible;
+            }
+            impl SpiBus for Shared<'_> {
+                async fn read(&mut self, w: &mut [u8]) -> Result<(), Infallible> {
+                    wait(self.0.borrow_mut().read(w))
+                }
+                async fn write(&mut self, w: &[u8]) -> Result<(), Infallible> {
+                    wait(self.0.borrow_mut().write(w))
+                }
+                async fn transfer(&mut self, _: &mut [u8], _: &[u8]) -> Result<(), Infallible> {
+                    unimplemented!()
+                }
+                async fn transfer_in_place(&mut self, w: &mut [u8]) -> Result<(), Infallible> {
+                    wait(self.0.borrow_mut().transfer_in_place(w))
+                }
+                async fn flush(&mut self) -> Result<(), Infallible> {
+                    Ok(())
+                }
+            }
+            for _ in 0..30 {
+                let from = bus.borrow().clocks;
+                let late = || bus.borrow().clocks - from > 600;
+                let answer = wait(card.is_out(&mut Shared(&bus), late));
+                most = most.max(bus.borrow().clocks - from);
+                let out = away.hears(answer);
+                // A line that is held is a card that is busy.
+                assert!(kind != 0 || (!out && answer == Err(Error::Busy)), "{answer:?}");
+                assert!(kind != 4 || (!out && answer == Err(Error::Timeout)), "{answer:?}");
+                outs += u32::from(out && kind == 1);
+            }
+        }
+    }
+    assert!((600..2000).contains(&most), "{most} bytes");
+    // Nobody at all is no card.
+    assert!(outs > 0);
 }

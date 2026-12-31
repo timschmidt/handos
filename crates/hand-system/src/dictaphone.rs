@@ -150,6 +150,11 @@ impl<'m> Dictaphone<'m> {
         first
     }
 
+    /// Something is being recorded, or is about to.
+    pub(crate) fn is_busy(&self) -> bool {
+        self.now.is_some() || self.orders[0].is_some()
+    }
+
     fn order(&mut self, o: Order) {
         if let Some(free) = self.orders.iter_mut().find(|f| f.is_none()) {
             *free = Some(o);

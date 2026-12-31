@@ -707,6 +707,63 @@ fn regress_abandoned_job_loses_no_clusters() {
     fsck(&dev.disk, false);
 }
 
+/// The card is ejected after any number of steps, while the library is searched, a book is made ready or read: what was
+/// begun ends in order, nothing begins any more, and with a new desk the reader is where it was.
+#[test]
+fn leaving_loses_nothing_at_any_step() {
+    for exfat in [false, true] {
+        let mut first = image(exfat);
+        {
+            let mut cache = vec![CacheSlot::EMPTY; 8];
+            let dev = Counting { disk: first, reads: 0, writes: 0 };
+            let mut vol: Vol<'_> = block_on(Volume::mount(dev, &mut cache, MountOptions::default())).unwrap();
+            block_on(vol.create_dir("/Books")).unwrap();
+            put(&mut vol, "/Books/a.txt", &tale().repeat(4));
+            put(&mut vol, "/Books/c.epub", &kit::epub3());
+            first = block_on(vol.unmount()).0.disk.freeze();
+        }
+        let mut scratch = vec![0u8; hand_books::inflate::SCRATCH];
+        let mut over = false;
+        for n in (0..).step_by(7) {
+            let mut cache = vec![CacheSlot::EMPTY; 8];
+            let dev = Counting { disk: first.clone(), reads: 0, writes: 0 };
+            let mut vol: Vol<'_> = block_on(Volume::mount(dev, &mut cache, MountOptions::default())).unwrap();
+            let mut shelf = Books::new();
+            shelf.request(Req::Library(Scope::BooksFolder));
+            shelf.request(Req::Params(P));
+            let (mut asked, mut works) = (0, true);
+            for _ in 0..n {
+                if asked < 2 && shelf.lib.phase == LibPhase::Ready && shelf.lib.count == 2 && !works {
+                    shelf.request(Req::Open(asked));
+                    asked += 1;
+                }
+                works = block_on(shelf.step_with(&mut vol, &Mono, Some(&mut scratch)));
+            }
+            over = asked == 2 && !works;
+            let Books { shelf: model, desk } = &mut shelf;
+            desk.leave(model);
+            let mut steps = 0;
+            while block_on(shelf.step_with(&mut vol, &Mono, Some(&mut scratch))) {
+                steps += 1;
+                assert!(steps < 60, "it does not end after {n} steps");
+            }
+            // Nothing begins any more, whatever is asked for.
+            shelf.request(Req::Open(0));
+            shelf.request(Req::Rescan(Scope::WholeCard));
+            for _ in 0..20 {
+                assert!(!block_on(shelf.step_with(&mut vol, &Mono, Some(&mut scratch))), "after {n} steps");
+            }
+            let (dev, done) = block_on(vol.unmount());
+            done.unwrap();
+            fsck(&dev.disk, exfat);
+            if over {
+                break;
+            }
+        }
+        assert!(over);
+    }
+}
+
 /// One step of the split as the firmware runs it: the model (`Shelf`) and
 /// the card side (`Desk`) apart. Before the step, `Desk::next_kind`
 /// predicts; nothing predicted means nothing done. The sectors written.

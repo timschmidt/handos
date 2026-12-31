@@ -106,7 +106,6 @@ pub fn make() {
 }
 
 /// It must not sleep now.
-#[cfg(feature = "doze")]
 pub fn is_recording() -> bool {
     RUNS.load(Ordering::Relaxed)
 }

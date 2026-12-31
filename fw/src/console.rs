@@ -208,7 +208,7 @@ pub async fn run() {
             "buzz" => hardware::ASK.send(hardware::Ask::Buzz).await,
             "card" => match words.next() {
                 Some("try") => card::TRY.signal(()),
-                n => card::LOOK.signal(number(n)),
+                n => card::LOOK.signal(card::Want::Look(number(n))),
             },
             "scan" => net::ASK.send(net::Ask::Scan(number(words.next()).max(1))).await,
             "bluetooth" => net::ASK.send(net::Ask::Bluetooth).await,
