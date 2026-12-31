@@ -96,10 +96,10 @@ impl Carrier {
     /// Lets the connection work for a millisecond, and brings everything both
     /// ways. True if there is something new to see.
     pub fn carry(&mut self, sys: &mut Real) -> bool {
-        let mut news = sys.exchange(self.line, self.online);
+        let mut news = sys.exchange(self.line, self.online, true);
         let task = &mut self.task;
         self.runtime.block_on(async { _ = tokio::time::timeout(Duration::from_millis(1), task).await });
-        news |= sys.exchange(self.line, self.online);
+        news |= sys.exchange(self.line, self.online, true);
         news
     }
 }

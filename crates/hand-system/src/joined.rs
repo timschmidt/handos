@@ -604,15 +604,21 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
 
     /// Carries the terminal over SSH; see
     /// [`Remote::exchange`](crate::remote::Remote::exchange). `online`: there is
-    /// a network. Call it after each event, also while locked, and whenever
-    /// [`ssh::Line::news`] says so.
-    pub fn exchange<M: RawMutex>(&mut self, line: &ssh::Line<M>, online: bool) -> bool {
-        let Self { console, keeper, organiser, words, .. } = self;
+    /// a network. `seen`: the terminal is on the screen. Call it after each event, also while locked, whenever
+    /// [`ssh::Line::news`] says so, and at [`Joined::console_due`].
+    pub fn exchange<M: RawMutex>(&mut self, line: &ssh::Line<M>, online: bool, seen: bool) -> bool {
+        let Self { console, keeper, organiser, words, ms, .. } = self;
         if !keeper.is_open(Lock::Vault) {
             line.lock(words.ssh_locked);
         }
         let offline = (!online).then_some(words.ssh_offline);
-        console.exchange(line, offline, |key| keeper.key_seed(organiser, key))
+        console.exchange(line, offline, |key| keeper.key_seed(organiser, key), seen, *ms)
+    }
+
+    /// Milliseconds since the start.
+    #[must_use]
+    pub fn console_due(&self) -> Option<u64> {
+        self.console.due()
     }
 
     /// Carries messages to and from [`post::run`](crate::post::run), as

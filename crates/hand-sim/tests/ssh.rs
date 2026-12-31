@@ -414,6 +414,48 @@ fn traces(s: &mut Sim<Real>, of: &[u8]) -> usize {
     places.into_iter().map(count).sum()
 }
 
+/// A program that never stops, and each few bytes of it fill the screen anew.
+#[test]
+fn a_flood_can_be_stopped_and_left() {
+    let Some(dir) = Folder::new("flood") else { return };
+    dir.host_key("host");
+    let (port, user) = (free_port(), output("id", &["-un"]).trim().to_string());
+    let mut s = boot(&Disk::new());
+    let id = s.stage.sys.make_key("handos").unwrap();
+    let mut line: Str<256> = Str::new();
+    s.stage.sys.reveal(id, Piece::PublicKey, &mut line);
+    std::fs::write(dir.0.join("authorized"), format!("{line}\n")).unwrap();
+    let flood = "trap 'printf \"\\033ccaught\"; exec sleep 60' INT\n\
+                 while :; do printf '\\033[4hx\\033[65535b'; done\n";
+    std::fs::write(dir.0.join("flood"), flood).unwrap();
+    let _server = openssh(&dir.0, port, "host", &user);
+    add(&mut s, "", port, &user, Some(id), "exec /bin/sh");
+    play(&mut s, "open hosts; key enter");
+    until(&mut s, "question about the host key", |s| s.stage.shell.sheet() == Some(Id::HostAsks));
+    play(&mut s, "key right; key enter");
+    until(&mut s, "shell", |s| s.stage.sys.link() == Link::Open);
+    let full = |s: &Sim<Real>| rows(s).iter().filter(|r| **r == "x".repeat(40)).count() >= 20;
+    let start = format!(". {}", dir.0.join("flood").display());
+    s.stage.type_text(&start);
+    s.stage.keys(&[Key::Enter]);
+    until(&mut s, "flood", full);
+    s.stage.keys(&[Key::Ctrl('c')]);
+    until(&mut s, "end of it", |s| rows(s).iter().any(|r| r == "caught"));
+    // Once more, and away.
+    s.stage.keys(&[Key::Ctrl('c')]);
+    s.wait(200);
+    s.stage.sys.reconnect();
+    until(&mut s, "shell", |s| s.stage.sys.link() == Link::Open);
+    s.stage.type_text(&start);
+    s.stage.keys(&[Key::Enter]);
+    until(&mut s, "flood", full);
+    s.stage.keys(&[Key::Command('D')]);
+    s.stage.settle();
+    assert_eq!((s.stage.shell.screen(), s.stage.sys.link()), (Id::Hosts, Link::Closed(Str::new())));
+    s.wait(200);
+    assert!(rows(&s).iter().all(String::is_empty), "nothing comes after it");
+}
+
 /// The device keeps this in slow memory, which outlives a restart.
 #[test]
 fn neither_password_nor_key_stays_with_the_connection() {

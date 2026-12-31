@@ -186,6 +186,10 @@ pub(crate) struct Screen<'a> {
     last_char: Option<char>,
     /// Attempts to add marks to wait before the table is searched again.
     marks_rest: usize,
+    /// How much was done, about one for each cell that was touched, and at
+    /// how much to stop.
+    spent: u32,
+    limit: u32,
 
     insert: bool,
     origin: bool,
@@ -237,6 +241,8 @@ impl<'a> Terminal<'a> {
             tabs: [0; _],
             last_char: None,
             marks_rest: 0,
+            spent: 0,
+            limit: u32::MAX,
             insert: false,
             origin: false,
             autowrap: true,
@@ -262,39 +268,76 @@ impl<'a> Terminal<'a> {
 
     /// Take in bytes from the other side. Pieces may end anywhere.
     pub fn feed(&mut self, mut bytes: &[u8]) {
+        while !bytes.is_empty() {
+            let n = self.feed_some(bytes, &mut { u32::MAX });
+            bytes = &bytes[n..];
+        }
+    }
+
+    /// The same, until `work` is used up; returns how many bytes were taken.
+    /// None of them if the end of a character from before has used it up.
+    /// Each byte costs 1 at least, as a plain character does, and a sequence of a few bytes can cost as
+    /// much as thousands of these: whoever has something else to do sets a
+    /// limit and comes back with the rest. What was begun is finished, which
+    /// is some screens full of characters at most.
+    pub fn feed_some(&mut self, mut bytes: &[u8], work: &mut u32) -> usize {
+        let all = bytes.len();
+        if *work == 0 {
+            return 0;
+        }
+        (self.s.spent, self.s.limit) = (0, *work);
+        self.parse_some(&mut bytes);
+        let took = all - bytes.len();
+        *work = work.saturating_sub(self.s.spent.max(took as u32));
+        took
+    }
+
+    /// Leaves in `bytes` what was not taken.
+    fn parse_some(&mut self, bytes: &mut &[u8]) {
         // Characters cut in two are put together here: vte 0.15 loses the
         // character after them when it is short enough.
         while self.cut_len > 0 {
             let need = utf8_len(self.cut[0]);
-            match bytes {
+            match *bytes {
                 [b @ 0x80..=0xbf, rest @ ..] if self.cut_len < need => {
                     self.cut[self.cut_len] = *b;
                     self.cut_len += 1;
-                    bytes = rest;
+                    *bytes = rest;
                 }
                 [] if self.cut_len < need => return,
                 _ => {
                     let (cut, len) = (self.cut, core::mem::replace(&mut self.cut_len, 0));
-                    self.parse(&cut[..len]);
+                    self.parse_all(&cut[..len]);
+                    self.end_broken(&cut[..len]);
                 }
             }
         }
-        if let Some(at) = cut_at(bytes) {
-            let (whole, cut) = bytes.split_at(at);
-            self.cut[..cut.len()].copy_from_slice(cut);
-            self.cut_len = cut.len();
-            bytes = whole;
+        let (whole, cut) = bytes.split_at(cut_at(bytes).unwrap_or(bytes.len()));
+        let n = self.parser.advance_until_terminated(&mut self.s, whole);
+        if n < whole.len() {
+            *bytes = &bytes[n..];
+            return;
         }
-        self.parse(bytes);
+        self.end_broken(whole);
+        self.cut[..cut.len()].copy_from_slice(cut);
+        self.cut_len = cut.len();
+        *bytes = &[];
     }
 
-    /// Parse bytes of which the last character will not be continued.
-    fn parse(&mut self, bytes: &[u8]) {
-        self.parser.advance(&mut self.s, bytes);
-        if cut_at(bytes).is_some() {
+    /// The last character of what was parsed will not be continued.
+    fn end_broken(&mut self, parsed: &[u8]) {
+        if cut_at(parsed).is_some() {
             // Any byte ends the broken character, and this one does nothing else.
-            self.parser.advance(&mut self.s, b"\0");
+            self.parse_all(b"\0");
         }
+    }
+
+    /// A few bytes that are not left lying, whatever they cost. The same
+    /// function of vte as for all others: the other one is 2 KB of code.
+    fn parse_all(&mut self, bytes: &[u8]) {
+        let limit = core::mem::replace(&mut self.s.limit, u32::MAX);
+        _ = self.parser.advance_until_terminated(&mut self.s, bytes);
+        self.s.limit = limit;
     }
 
     /// Bytes to send to the other side: answers to its questions.
@@ -498,6 +541,16 @@ impl Screen<'_> {
         self.damage = Rows::ALL;
     }
 
+    /// Something was done that takes as long as so many plain characters.
+    fn spend(&mut self, work: usize) {
+        self.spent = self.spent.saturating_add(work as u32);
+    }
+
+    /// The same for filling so many rows, which goes fast.
+    fn spend_rows(&mut self, rows: usize) {
+        self.spend(8 + rows.min(self.rows) * self.cols / 8);
+    }
+
     // -- Writing
 
     fn write(&mut self, ch: char) {
@@ -508,6 +561,7 @@ impl Screen<'_> {
             && col + 1 < self.cols
         {
             self.last_char = Some(ch);
+            self.spend(1);
             self.set_cell(row, col, Cell::new(ch, self.style));
             self.damage.0 |= 1u64.checked_shl((row + self.back) as u32).unwrap_or(0);
             self.at.col = col + 1;
@@ -527,6 +581,7 @@ impl Screen<'_> {
             },
         };
         self.last_char = Some(ch);
+        self.spend(2);
         let need = 1 + wide as usize;
         if self.at.pending || self.at.col + need > self.cols {
             if !self.autowrap {
@@ -568,6 +623,32 @@ impl Screen<'_> {
             self.at.pending = true;
         } else {
             self.at.col = col + need;
+        }
+    }
+
+    /// Write a character many times.
+    fn repeat(&mut self, ch: char, n: usize) {
+        // More than a screen full makes no difference that anyone can see, nor
+        // does more than a row if rows do not wrap.
+        let need = usize::from(width(ch).unwrap_or(1).max(1));
+        let mut n = n.min(self.cols / need * if self.autowrap { self.rows } else { 1 });
+        while n > 0 {
+            let room = if self.at.pending { 0 } else { (self.cols - self.at.col) / need };
+            let k = if self.insert { room.min(n) } else { n };
+            if k < 2 {
+                self.write(ch);
+                n -= 1;
+                continue;
+            }
+            // Room for all of them at once: moving the rest of the row for each
+            // would take a hundred times as long.
+            let insert = core::mem::take(&mut self.insert);
+            if insert {
+                self.insert_cells(k * need);
+            }
+            (0..k).for_each(|_| self.write(ch));
+            self.insert = insert;
+            n -= k;
         }
     }
 
@@ -618,14 +699,17 @@ impl Screen<'_> {
     fn mark_slot(&mut self, entry: Marked) -> Option<usize> {
         let find =
             |t: &[Marked]| t.iter().position(|m| *m == entry).or_else(|| t.iter().position(|m| m.base.is_none()));
-        if let Some(slot) = find(self.table) {
-            return Some(slot);
+        let (found, all) = (find(self.table), self.table.len());
+        self.spend(all);
+        if found.is_some() {
+            return found;
         }
         if self.marks_rest > 0 {
             self.marks_rest -= 1;
             return None;
         }
         // All taken: look for those no screen shows any more.
+        self.spend(self.cells.len());
         let mut used = [false; MARKS_MAX];
         for slot in self.cells.iter().filter_map(|c| c.mark_slot()) {
             if let Some(u) = used.get_mut(slot) {
@@ -688,6 +772,7 @@ impl Screen<'_> {
     /// the top of the main screen go to the scrollback.
     fn scroll_up(&mut self, top: usize, n: usize) {
         let n = n.min(self.bottom + 1 - top);
+        self.spend_rows(n);
         if top == 0 && !self.alt {
             self.save_rows(n);
             if self.bottom + 1 < self.rows {
@@ -709,6 +794,8 @@ impl Screen<'_> {
         let mut row = Row::new();
         for y in 0..n {
             self.grids[0].export(self.cells, self.table, y, &mut row);
+            // They are packed letter by letter.
+            self.spend(self.cols / 2 + 4 * row.len);
             if self.history.push(&row) && self.back > 0 {
                 // The view stays on its text while that exists.
                 self.back += 1;
@@ -728,12 +815,14 @@ impl Screen<'_> {
     /// Delete lines. Unlike scrolling this never fills the scrollback.
     fn delete_lines(&mut self, row: usize, n: usize) {
         self.touch(row, self.bottom + 1);
+        self.spend_rows(n);
         let (erase, bottom) = (self.erase, self.bottom);
         self.grids[self.alt as usize].scroll_up(self.cells, row, bottom, n, erase);
     }
 
     fn scroll_down(&mut self, top: usize, n: usize) {
         self.touch(top, self.bottom + 1);
+        self.spend_rows(n);
         let (erase, bottom) = (self.erase, self.bottom);
         self.grids[self.alt as usize].scroll_down(self.cells, top, bottom, n, erase);
     }
@@ -742,6 +831,7 @@ impl Screen<'_> {
 
     /// Erase columns `from..to` of a row.
     fn erase_cells(&mut self, row: usize, from: usize, to: usize) {
+        self.spend(self.cols);
         let to = to.min(self.cols);
         let grid = &mut self.grids[self.alt as usize];
         let line = grid.row_mut(self.cells, row);
@@ -756,6 +846,7 @@ impl Screen<'_> {
     }
 
     fn erase_rows(&mut self, from: usize, to: usize) {
+        self.spend_rows(to.saturating_sub(from));
         for y in from..to {
             self.grids[self.alt as usize].clear(self.cells, y, self.erase);
         }
@@ -787,12 +878,14 @@ impl Screen<'_> {
     }
 
     /// Rows of the main screen down to the last one that shows something.
-    fn used_rows(&self) -> usize {
+    fn used_rows(&mut self) -> usize {
+        self.spend(self.rows * self.cols / 4);
         let blank = |y: &usize| self.grids[0].row(self.cells, *y).iter().all(|c| *c == Cell::BLANK);
         self.rows - (0..self.rows).rev().take_while(blank).count()
     }
 
     fn insert_cells(&mut self, n: usize) {
+        self.spend(self.cols);
         let Position { row, col, .. } = self.at;
         let n = n.min(self.cols - col);
         let line = self.grids[self.alt as usize].row_mut(self.cells, row);
@@ -804,6 +897,7 @@ impl Screen<'_> {
     }
 
     fn delete_cells(&mut self, n: usize) {
+        self.spend(self.cols);
         let Position { row, col, .. } = self.at;
         let n = n.min(self.cols - col);
         let grid = &mut self.grids[self.alt as usize];
@@ -837,7 +931,11 @@ impl Screen<'_> {
     }
 
     fn tab(&mut self, n: usize) {
-        for _ in 0..n.min(self.cols) {
+        for _ in 0..n {
+            if self.at.col + 1 >= self.cols {
+                break;
+            }
+            self.spend(8);
             let next = (self.at.col + 1..self.cols).find(|&c| self.is_tab(c));
             self.at.col = next.unwrap_or(self.cols - 1);
         }
@@ -845,7 +943,11 @@ impl Screen<'_> {
     }
 
     fn back_tab(&mut self, n: usize) {
-        for _ in 0..n.min(self.cols) {
+        for _ in 0..n {
+            if self.at.col == 0 {
+                break;
+            }
+            self.spend(8);
             self.at.col = (0..self.at.col).rev().find(|&c| self.is_tab(c)).unwrap_or(0);
         }
         self.at.pending = false;
@@ -1188,6 +1290,10 @@ fn drawing(ch: char) -> char {
 }
 
 impl Perform for Screen<'_> {
+    fn terminated(&self) -> bool {
+        self.spent >= self.limit
+    }
+
     fn print(&mut self, c: char) {
         self.write(c);
     }
@@ -1211,6 +1317,7 @@ impl Perform for Screen<'_> {
     }
 
     fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], ignore: bool, action: char) {
+        self.spend(8);
         if ignore {
             return;
         }
@@ -1271,9 +1378,8 @@ impl Perform for Screen<'_> {
             ([], 'Z') => self.back_tab(n),
             ([], 'b') => {
                 if let Some(c) = self.last_char {
-                    // More than a screen full makes no difference that anyone can see.
                     let charsets = core::mem::take(&mut self.charsets);
-                    (0..n.min(self.cols * self.rows)).for_each(|_| self.write(c));
+                    self.repeat(c, n);
                     self.charsets = charsets;
                 }
             }
@@ -1353,6 +1459,7 @@ impl Perform for Screen<'_> {
                 // A screen full of E, to adjust the picture tube.
                 (self.top, self.bottom) = (0, self.rows - 1);
                 self.move_to(0, 0);
+                self.spend_rows(self.rows);
                 for y in 0..self.rows {
                     let grid = &mut self.grids[self.alt as usize];
                     grid.clear(self.cells, y, Cell::new('E', Style::PLAIN));

@@ -62,6 +62,49 @@ fn main() {
         });
         println!("resize, 160 KiB full: {:.2} ms, {rows_before} rows before, {} after", t * 500.0, term.view().1);
     }
+    println!("-- 8 KB of what costs most, and how well it is counted");
+    for (cols, rows) in [(40, 21), (80, 28)] {
+        let mut cells = vec![Cell::BLANK; cells_for(80, 40)];
+        let mut marks = vec![Marked::FREE; 64];
+        let mut history = vec![0; 128 * 1024];
+        let memory = Memory { cells: &mut cells, marks: &mut marks, history: &mut history };
+        let mut term = Terminal::new(memory, cols, rows).unwrap();
+        for (state, with) in [
+            ("", "A line of text, as programs write it\r\n"),
+            ("", "short\r\n"),
+            ("", "\n"),
+            ("", "λόγος"),
+            ("", "日本"),
+            ("", "e\u{301}"),
+            ("", "x\x1b[65535b"),
+            ("", "日\x1b[65535b"),
+            ("\x1b[4h", "x\x1b[65535b"),
+            ("\x1b[4h", "日\x1b[65535b"),
+            ("\x1b[4h", "x\r"),
+            ("", "\x1b[65535S"),
+            ("\x1b[?1049h", "\x1b[65535S"),
+            ("", "\x1b[65535T"),
+            ("", "\x1b[65535L"),
+            ("", "\x1b[H\x1b[65535@"),
+            ("", "\x1b[H\x1b[65535P"),
+            ("", "\x1b[H\x1b[J"),
+            ("", "\x1b[2J"),
+            ("", "\r\x1b[65535I"),
+            ("", "\x1b#8"),
+        ] {
+            term.feed(format!("\x1bc{}{state}\x1b[H", "日x".repeat(2000)).as_bytes());
+            let bytes = with.repeat(8192 / with.len());
+            let mut spent = 0;
+            let t = time(|| {
+                let mut work = u32::MAX;
+                term.feed_some(bytes.as_bytes(), &mut work);
+                spent = u32::MAX - work;
+            });
+            let what = format!("{state}{with}");
+            let ns = t * 1e9 / f64::from(spent);
+            println!("{cols:>2} {:<42} {:>8.2} ms {spent:>9} {ns:>5.2} ns each", what.escape_default(), t * 1e3);
+        }
+    }
     for (name, cols, rows, face) in [
         ("vim-40x21", 40, 21, &F6X12),
         ("htop-80x30", 80, 30, &F4X8),

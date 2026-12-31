@@ -282,18 +282,25 @@ impl<M: RawMutex> Line<M> {
         n
     }
 
-    /// Hands over what the host sent, until there is no more.
-    pub fn shown(&self, mut f: impl FnMut(&[u8])) {
+    /// Hands over what the host sent, until there is no more or `f` takes
+    /// less than it got. The rest waits here, and so does the host once this is
+    /// full; [`Line::news`] tells of it again at once.
+    pub fn shown(&self, mut f: impl FnMut(&[u8]) -> usize) {
         let mut buf = [0; 256];
         let mut any = false;
         loop {
             // The terminal works on it while nobody is kept waiting.
-            let n = self.with(|s| s.shown.take(&mut buf));
+            let n = self.with(|s| s.shown.copy(&mut buf));
             if n == 0 {
                 break;
             }
-            any = true;
-            f(&buf[..n]);
+            let took = f(&buf[..n]).min(n);
+            any |= took > 0;
+            self.with(|s| s.shown.done(took));
+            if took < n {
+                self.news.signal(());
+                break;
+            }
         }
         buf.zeroize();
         if any {
@@ -767,13 +774,13 @@ mod tests {
         let open = |r: &mut Remote<'_>, a: &str| {
             let i = at(r, a);
             r.connect(i);
-            r.exchange(&line, None, |_| None);
+            r.exchange(&line, None, |_| None, true, 0);
             line.with(|s| s.target.take()).unwrap()
         };
         let first = open(&mut remote, "a.example.org");
         let _second = open(&mut remote, "b.example.org");
         line.learn(&first, [7; 32]);
-        remote.exchange(&line, None, |_| None);
+        remote.exchange(&line, None, |_| None, true, 0);
         assert_eq!(remote.hosts.known("a.example.org", 22), Some([7; 32]));
         assert_eq!(remote.hosts.known("b.example.org", 22), None);
     }
@@ -788,7 +795,10 @@ mod tests {
         let line = Line::<embassy_sync::blocking_mutex::raw::NoopRawMutex>::new();
         let seen = || {
             let mut all = std::vec::Vec::new();
-            line.shown(|b| all.extend_from_slice(b));
+            line.shown(|b| {
+                all.extend_from_slice(b);
+                b.len()
+            });
             all
         };
         line.show(b"one");
@@ -814,6 +824,101 @@ mod tests {
         assert_eq!(line.link(), Some(Link::Closed("why".into())));
         line.lock("why");
         assert_eq!(line.link(), None, "once is enough");
+    }
+
+    type Here = Line<embassy_sync::blocking_mutex::raw::NoopRawMutex>;
+
+    /// A terminal with a shell on its other side.
+    fn connected(paper: &mut crate::remote::Paper) -> crate::remote::Remote<'_> {
+        use hand_apps::services::Console as _;
+        let mut remote = crate::remote::Remote::new(paper);
+        remote.set_plain([hand_apps::services::Host::default()]);
+        remote.connect(0);
+        _ = remote.take_wish();
+        remote.set_link(Link::Open);
+        remote
+    }
+
+    /// Everything that has room, again and again.
+    fn flood(line: &Here, with: &[u8]) {
+        while line.with(|s| s.shown.room() >= with.len()) {
+            line.show(with);
+        }
+    }
+
+    /// The dearest there is: each few bytes fill the screen anew.
+    #[test]
+    fn keys_go_first_in_a_flood() {
+        use hand_apps::services::Console as _;
+        use hand_ui::Key;
+        let (mut paper, line) = (Box::new(crate::remote::Paper::new()), Here::new());
+        let mut remote = connected(&mut paper);
+        for dear in ["\u{65e5}\x1b[65535b", "\x1b[4hx\x1b[65535b", "\x1b[65535S", "\x1b[2J\x1b[H\x1b[65535L"] {
+            flood(&line, dear.as_bytes());
+            let all = line.with(|s| s.shown.len);
+            let took = |remote: &mut crate::remote::Remote<'_>, seen| {
+                let before = line.with(|s| s.shown.len);
+                line.news.reset();
+                remote.exchange(&line, None, |_| None, seen, 0);
+                assert!(line.news.signaled(), "it goes on by itself");
+                before - line.with(|s| s.shown.len)
+            };
+            remote.type_key(Key::Ctrl('c'));
+            let seen = took(&mut remote, true);
+            // It has not waited for what the host sent.
+            assert_eq!(line.with(|s| (s.typed.first().to_vec(), s.typed.clear()).0), [3], "{dear:?}");
+            assert!((1..all / 2).contains(&seen), "{seen} of {all} bytes of {dear:?} in one round");
+            assert!(took(&mut remote, false) <= seen);
+            line.with(|s| s.shown.clear());
+        }
+        // Plain text comes as fast as before.
+        line.show(b"\x1bc");
+        flood(&line, b"A line of text, as programs write it\r\n");
+        line.news.reset();
+        remote.exchange(&line, None, |_| None, true, 0);
+        assert!(!line.news.signaled() && line.with(|s| s.shown.len) == 0);
+        // Whoever leaves waits for nothing.
+        flood(&line, b"x\x1b[65535b");
+        remote.disconnect();
+        remote.exchange(&line, None, |_| None, true, 0);
+        assert!(line.with(|s| s.leave && s.shown.len == 0));
+    }
+
+    #[test]
+    fn questions_leave_room_for_keys() {
+        use hand_apps::services::Console as _;
+        use hand_ui::Key;
+        let (mut paper, line) = (Box::new(crate::remote::Paper::new()), Here::new());
+        let mut remote = connected(&mut paper);
+        // The connection takes nothing away: the host does not read.
+        for _ in 0..20 {
+            flood(&line, b"\x1b[c");
+            remote.exchange(&line, None, |_| None, true, 0);
+        }
+        assert_eq!(line.with(|s| s.typed.room()), 0);
+        let before = remote.outgoing().len();
+        (0..100).for_each(|_| remote.type_key(Key::Ctrl('c')));
+        assert_eq!(remote.outgoing()[before..], [3; 100]);
+    }
+
+    /// A program says that it is in the middle of a picture, and never that
+    /// this is complete.
+    #[test]
+    fn a_picture_is_not_held_back_for_ever() {
+        let (mut paper, line) = (Box::new(crate::remote::Paper::new()), Here::new());
+        let mut remote = connected(&mut paper);
+        let mut at = |ms, bytes: &[u8]| {
+            line.show(bytes);
+            (remote.exchange(&line, None, |_| None, true, ms), remote.due())
+        };
+        assert_eq!(at(1000, b"one"), (true, None));
+        assert_eq!(at(1000, b"\x1b[?2026htwo"), (false, Some(1500)));
+        assert_eq!(at(1200, b"three"), (false, Some(1500)));
+        assert_eq!(at(1500, b""), (true, None));
+        // Nothing new, so there is nothing to wait for.
+        assert_eq!(at(1600, b""), (false, None));
+        assert_eq!(at(1700, b"four"), (false, Some(2200)));
+        assert_eq!(at(1800, b"\x1b[?2026l"), (true, None));
     }
 
     /// The owner leaves, or the device is locked, before the connection has

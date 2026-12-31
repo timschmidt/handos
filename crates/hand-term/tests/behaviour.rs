@@ -213,6 +213,85 @@ fn no_input_does_harm_and_its_pieces_do_not_matter() {
     }
 }
 
+/// Whoever has little time for it at once sees the same in the end.
+#[test]
+fn work_can_stop_anywhere() {
+    for case in 0..600 {
+        let mut r = Rng(case);
+        let (cols, rows) = (2 + r.below(40), 2 + r.below(20));
+        let (mut a, mut b) = (Store::new(50, 25, 5000), Store::new(50, 25, 5000));
+        let (mut a, mut b) = (a.term(cols, rows), b.term(cols, rows));
+        for _ in 0..40 {
+            let mut bytes = Vec::new();
+            (0..r.below(8)).for_each(|_| wild(&mut r, &mut bytes));
+            a.feed(&bytes);
+            let mut rest = &bytes[..];
+            assert_eq!(b.feed_some(rest, &mut 0), 0);
+            while !rest.is_empty() {
+                let before = 1 + r.below(100) as u32;
+                let mut work = before;
+                let took = b.feed_some(rest, &mut work);
+                // None are taken if a character that was cut in two needs it all.
+                assert!(work < before, "it gets on, and each step counts");
+                assert!(took == rest.len() || work == 0, "it stops for no other reason");
+                rest = &rest[took..];
+            }
+            assert_eq!(screen(&a), screen(&b), "case {case}: {:?}", String::from_utf8_lossy(&bytes));
+            assert_eq!((a.cursor(), a.title(), a.replies()), (b.cursor(), b.title(), b.replies()), "case {case}");
+        }
+    }
+}
+
+/// "Again" writes what the same character written so many times would.
+#[test]
+fn repeating_is_writing() {
+    for case in 0..4000 {
+        let mut r = Rng(case);
+        let (cols, rows) = (2 + r.below(20), 2 + r.below(6));
+        let (mut a, mut b) = (Store::new(50, 25, 5000), Store::new(50, 25, 5000));
+        let (mut a, mut b) = (a.term(cols, rows), b.term(cols, rows));
+        let mut start = Vec::new();
+        (0..r.below(12)).for_each(|_| wild(&mut r, &mut start));
+        // Out of whatever has begun, and into insert mode mostly.
+        start.extend(b"\x18\x1b(B\x0f");
+        start.extend([&b"\x1b[4h"[..], b"\x1b[4h\x1b[?7l", b"\x1b[4h\x1b[?7h", b"\x1b[4l"][r.below(4)]);
+        start.extend(format!("\x1b[{};{}H", 1 + r.below(rows), 1 + r.below(cols)).bytes());
+        a.feed(&start);
+        b.feed(&start);
+        let (c, wide) = [("x", 1), ("日", 2), ("ü", 1)][r.below(3)];
+        // A screen full at most.
+        let n = 1 + r.below(cols / wide * rows);
+        a.feed(format!("{c}\x1b[{n}b").as_bytes());
+        b.feed(c.repeat(1 + n).as_bytes());
+        check(&a);
+        let what = format!("case {case}: {n} times {c} in {cols} x {rows}");
+        assert_eq!((screen(&a), a.cursor()), (screen(&b), b.cursor()), "{what}");
+        assert_eq!(all_lines(&mut a), all_lines(&mut b), "{what}");
+    }
+}
+
+/// Of no sequence can a parameter make more than some screens full of work.
+#[test]
+fn no_sequence_costs_more_than_some_screens() {
+    let (cols, rows) = (80, 28);
+    let states = ["", "\x1b[?1049h", "\x1b[2;27r\x1b[?6h", "\x1b[4h"];
+    for (state, c) in states.iter().flat_map(|s| ["x", "日", "e\u{301}"].map(|c| (s, c))) {
+        for last in 0x40..0x7f_u8 {
+            for mark in ["", "?"] {
+                let mut store = Store::new(cols, rows, 20_000);
+                let mut term = store.term(cols, rows);
+                term.feed(format!("{}{state}\x1b[5;5H{c}", c.repeat(cols * rows)).as_bytes());
+                for _ in 0..3 {
+                    let mut work = u32::MAX;
+                    term.feed_some(format!("\x1b[{mark}65535{}", last as char).as_bytes(), &mut work);
+                    let spent = (u32::MAX - work) as usize;
+                    assert!(spent <= 8 * cols * rows, "{spent} for {mark}{}, {c}, {state:?}", last as char);
+                }
+            }
+        }
+    }
+}
+
 /// Damaged recordings: closer to what a broken connection makes.
 #[test]
 fn damaged_recordings_do_no_harm() {

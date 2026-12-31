@@ -27,6 +27,19 @@ const PLAIN: usize = 2;
 const PROOF: usize = 6;
 /// Bytes that wait to be sent; the largest paste.
 const OUT: usize = 4096;
+/// Answers to the host's questions leave at least the other half of it to what
+/// is typed.
+const ANSWERS: usize = OUT / 2;
+/// What the terminal does at most before keys, pictures and everything else
+/// have their turn, counted as in [`Terminal::feed_some`]: some 8 KB of plain
+/// text. Of what would cost much more than it is long, the rest comes in the
+/// next rounds.
+const WORK: u32 = 80_000;
+/// The same while nobody can see it.
+const WORK_UNSEEN: u32 = WORK / 10;
+/// So long, in ms, a program can hold back a picture that it has begun. It may
+/// have died meanwhile.
+const HOLD_MS: u64 = 500;
 /// Scrollback: some 4000 lines of ordinary text.
 const HISTORY: usize = 128 << 10;
 
@@ -96,6 +109,8 @@ pub struct Remote<'m> {
     answer: Answer,
     /// The size to tell after the present wish.
     resized: bool,
+    /// Since when a picture is held back, ms.
+    held: Option<u64>,
 }
 
 impl<'m> Remote<'m> {
@@ -115,6 +130,7 @@ impl<'m> Remote<'m> {
             wish: None,
             answer: Str::new(),
             resized: false,
+            held: None,
         }
     }
 
@@ -132,12 +148,16 @@ impl<'m> Remote<'m> {
 
     /// Brings everything both ways between the screens and an SSH connection.
     /// `offline` is what to say if there is no network. `seed` finds the SSH
-    /// key with a number of the vault. True if there is something else to see.
+    /// key with a number of the vault. `seen`: the terminal can be on the
+    /// screen; if not, less is done at once. `ms` is the time since the start.
+    /// True if there is something else to see.
     pub fn exchange<M: RawMutex>(
         &mut self,
         line: &Line<M>,
         offline: Option<&str>,
         seed: impl FnOnce(u32) -> Option<Zeroizing<[u8; 32]>>,
+        seen: bool,
+        ms: u64,
     ) -> bool {
         match self.take_wish() {
             Some(Wish::Open(_)) if let Some(why) = offline => {
@@ -165,8 +185,13 @@ impl<'m> Remote<'m> {
             let n = line.typed(self.outgoing());
             self.sent(n);
         }
-        let mut news = false;
-        line.shown(|b| news |= self.feed(b));
+        let mut work = if seen { WORK } else { WORK_UNSEEN };
+        let mut fresh = false;
+        line.shown(|b| {
+            fresh = true;
+            self.take_in(b, &mut work)
+        });
+        let mut news = self.has_picture(fresh, ms);
         if let Some((address, port, key)) = line.learned() {
             self.hosts.learn(&address, port, key);
         }
@@ -205,21 +230,56 @@ impl<'m> Remote<'m> {
 
     /// Takes in what the host sent, in pieces of any size. True if there is
     /// something else to see.
-    pub fn feed(&mut self, bytes: &[u8]) -> bool {
+    pub fn feed(&mut self, mut bytes: &[u8]) -> bool {
+        while !bytes.is_empty() {
+            let n = self.take_in(bytes, &mut { WORK });
+            bytes = &bytes[n..];
+        }
+        self.has_picture(true, 0)
+    }
+
+    /// Takes in as much of what the host sent as there is `work` for.
+    fn take_in(&mut self, bytes: &[u8], work: &mut u32) -> usize {
+        let mut all = 0;
         // The answers to a piece of this size fit in the terminal's buffer
         // unless a host asks without end.
         for piece in bytes.chunks(256) {
-            self.term.feed(piece);
-            let n = self.term.replies().len();
-            // All or nothing, as in `send`.
-            if let Some(to) = self.out.get_mut(self.waiting..self.waiting + n) {
-                to.copy_from_slice(self.term.replies());
-                self.waiting += n;
+            let took = self.term.feed_some(piece, work);
+            all += took;
+            let answers = self.term.replies();
+            let end = self.waiting + answers.len();
+            // All or nothing, as in `press`.
+            if end <= ANSWERS {
+                self.out[self.waiting..end].copy_from_slice(answers);
+                self.waiting = end;
             }
             self.term.clear_replies();
+            if took < piece.len() {
+                break;
+            }
         }
+        all
+    }
+
+    /// Whether something changed that can be shown. `fresh`: something came.
+    fn has_picture(&mut self, fresh: bool, ms: u64) -> bool {
         // A program in the middle of a new picture says so.
-        !self.term.in_update() && !self.term.take_damage().is_empty()
+        if self.term.in_update() {
+            if fresh {
+                self.held.get_or_insert(ms);
+            }
+            if self.held.is_some_and(|t| ms < t + HOLD_MS) {
+                return false;
+            }
+        }
+        self.held = None;
+        !self.term.take_damage().is_empty()
+    }
+
+    /// When to call [`Remote::exchange`] again even if nothing happens, ms.
+    #[must_use]
+    pub fn due(&self) -> Option<u64> {
+        self.held.map(|t| t + HOLD_MS)
     }
 
     /// What was typed.

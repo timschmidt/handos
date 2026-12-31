@@ -294,6 +294,7 @@ pub async fn run() {
     let shell_line = ssh::LINE.try_get().copied();
     let letters = post::LINE.try_get().copied();
     let mut nets_due = Instant::MAX;
+    let mut shell_due = Instant::MAX;
     loop {
         dog::interface(true);
         let mut laps = Laps::new();
@@ -350,7 +351,7 @@ pub async fn run() {
             continue;
         }
         let mut due = shell.due().map_or(Instant::MAX, Instant::from_millis).min(work).min(alarm).min(nets_due);
-        due = due.min(narrator.due().map_or(Instant::MAX, Instant::from_millis));
+        due = due.min(shell_due).min(narrator.due().map_or(Instant::MAX, Instant::from_millis));
         if apps.is_active() {
             // Somebody has to notice when it does not answer.
             due = due.min(Instant::now() + Duration::from_millis(500));
@@ -484,14 +485,16 @@ pub async fn run() {
                 shell.notify(sys, Notice::Changed, ms());
             }
             // What a host says behind the lock is no reason to draw that anew.
+            let seen = shell.screen() == Id::Terminal;
             if let Some(l) = shell_line
-                && apart(|| sys.exchange(l, net::is_online()))
+                && apart(|| sys.exchange(l, net::is_online(), seen))
             {
                 ssh::tell(&Console::link(sys));
                 if !shell.is_locked(sys) {
                     shell.notify(sys, Notice::Changed, ms());
                 }
             }
+            shell_due = sys.console_due().map_or(Instant::MAX, Instant::from_millis);
         }
         // A map that is being moved wants its next piece soon.
         if (ask || shell.screen() == Id::Maps)
