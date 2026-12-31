@@ -1560,7 +1560,8 @@ strings! {
     talks_only_to: &'static str = "It can talk to nobody but",
     talks_to: &'static str = "It can talk to",
     any_host: &'static str = "hosts on the network",
-    name_is_ours: &'static str = "An app was not taken: it has the name of one of HandOS",
+    name_is_ours: &'static str = "The app was not taken: its name looks like one of HandOS",
+    name_is_strange: &'static str = "The app was not taken: its name has signs that can deceive",
     nobody_checked: [&'static str; 2] = [
         "Nobody has checked this app. It is",
         "long. While it is open, your vault and private notes stay locked. You are asked again when it first \

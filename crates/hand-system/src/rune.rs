@@ -841,10 +841,10 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     }
 
     /// Why an app is not taken, for [`Notice::Refused`](hand_apps::Notice::Refused):
-    /// somebody else gave it the name of one of ours.
+    /// somebody else gave it the name of one of ours, or one that deceives.
     #[must_use]
     pub fn refuses(&self, new: &Arrival<'_>) -> Option<&'static str> {
-        (new.from.is_some() && hand_apps::is_our_name(new.name, self.words)).then_some(self.words.name_is_ours)
+        new.from.and_then(|_| hand_apps::name_trouble(new.name, self.words))
     }
 
     /// Takes an app in. `None` if there is no room for it, or if it

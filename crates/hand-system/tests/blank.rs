@@ -433,10 +433,13 @@ fn nobody_else_can_use_the_names_of_our_apps() {
     let mut u = unit(None);
     let sys = &mut u.stage.sys;
     let ours = EN.apps.iter().copied().filter(|n| !n.is_empty());
-    for name in ours.chain(["settings", " Settings ", "S\u{435}ttings", "Sett1ngs", "Set-tings", "Vau1t"]) {
+    let like = ["settings", "Sett1ngs", "Set-tings", "Vau1t", "Settings 2", "HandOS Update", "PIN"];
+    let strange = [" Settings ", "S\u{435}ttings", "Ti\u{200b}des", "\u{202e}sedit"];
+    let all = ours.chain(like).map(|n| (n, EN.name_is_ours)).chain(strange.map(|n| (n, EN.name_is_strange)));
+    for (name, why) in all {
         let a = arrival(name, &[]);
         assert_eq!((sys.receive_program(&a), sys.programs()), (None, 0), "{name}");
-        assert_eq!(sys.refuses(&a), Some(EN.name_is_ours));
+        assert_eq!(sys.refuses(&a), Some(why), "{name}");
     }
     // The owner's own may have any.
     assert!(sys.receive_program(&Arrival { from: None, ..arrival("Notes", &[]) }).is_some());
