@@ -105,6 +105,12 @@ impl Ladder {
         [self.black, grow(self.dark, self.dark_tilt, b), grow(self.light, self.light_tilt, b), 0]
     }
 
+    /// True if this build has the loops for this ladder: without the feature
+    /// `any-rate` only for the 30 FPS preset's black rung.
+    pub const fn runs(&self) -> bool {
+        cfg!(feature = "any-rate") || self.black == HOT_BLACK
+    }
+
     /// Most boosts a black pixel can hold with this ladder.
     pub const fn max_boosts(&self) -> u8 {
         MAX_CHARGE - self.black
@@ -599,7 +605,9 @@ impl Engine {
     }
 
     /// Makes a [`blank`](Self::blank) engine what [`new`](Self::new) gives.
+    /// Panics if the ladder does not [run](Ladder::runs) in this build.
     pub const fn set_up(&mut self, ladder: Ladder) {
+        assert!(ladder.runs(), "this ladder needs the feature any-rate");
         self.rungs = Self::rung_masks(ladder);
         self.kmask = planes_of(ladder.black);
         self.klimit = planes_of(ladder.black);
@@ -867,7 +875,7 @@ impl Engine {
     /// otherwise the charges would be reinterpreted. Returns false and
     /// changes nothing if the ladder is invalid or the panel is not white.
     pub fn set_ladder(&mut self, ladder: Ladder) -> bool {
-        if !ladder.is_valid() || self.c.iter().any(|p| p.iter().any(|&w| w != 0)) {
+        if !ladder.is_valid() || !ladder.runs() || self.c.iter().any(|p| p.iter().any(|&w| w != 0)) {
             return false;
         }
         self.ladder = ladder;
@@ -2119,7 +2127,8 @@ pub const UNDO_MOTION: u32 = 48;
 
 /// Black rung the 1-bit kernels are compiled for: the 30 FPS preset's. Any
 /// other rung uses the generic instances (`K` = 0), which read the planes
-/// from memory and run from flash even with the `iram` feature: they are a
+/// from memory, run from flash even with the `iram` feature, and are left
+/// out without the feature `any-rate`: they are a
 /// few times slower, and slower frame rates have the time. With the rung
 /// known at compile time, comparing a charge against black folds to a few
 /// instructions per bit-plane.
@@ -2139,11 +2148,12 @@ fn black_planes<const K: u8>(k: &Consts) -> ([u32; 5], [u32; 5], [u32; 5]) {
 /// is [`HOT_BLACK`] and the image is 1-bit, else to 0.
 macro_rules! by_black {
     ($gray:expr, $black:expr, $k:ident => $e:expr) => {
-        if !$gray && $black == HOT_BLACK {
-            const $k: u8 = HOT_BLACK;
+        // Without `any-rate` no engine has another rung, see `Ladder::runs`.
+        if $gray || cfg!(feature = "any-rate") && $black != HOT_BLACK {
+            const $k: u8 = 0;
             $e
         } else {
-            const $k: u8 = 0;
+            const $k: u8 = HOT_BLACK;
             $e
         }
     };

@@ -334,6 +334,11 @@ where
     /// change), which shows `image`.
     pub async fn set_preset(&mut self, preset: Preset, image: &mut impl Image) -> Result<(), Error<SPI::Error>> {
         self.wait().await?;
+        // Before anything changes: pulses of one preset on the ladder of
+        // another would drive the pixels too long.
+        if !preset.ladder.runs() {
+            return Err(Error::Lut(lut::LutError::Frames));
+        }
         self.preset = preset;
         self.pulse = preset.pulse;
         self.engine.boosts = preset.boosts;

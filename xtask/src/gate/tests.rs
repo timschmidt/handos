@@ -53,7 +53,13 @@ pub fn build(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
 pub fn docs(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
     let mut c = gate.program("cargo", "");
     let good = gate.tests(log, c.args(["test", "--doc", "--workspace", "--all-features", "--locked"]))?;
-    Ok(if good { End::Passed(String::new()) } else { End::Failed("cargo test --doc".into()) })
+    if !good {
+        return Ok(End::Failed("cargo test --doc".into()));
+    }
+    // What the firmware leaves out is there with all features, so this has to be looked at without them.
+    let less = ["test", "-p", "uc8253", "--no-default-features", "--test", "one_rate", "--locked"];
+    let good = gate.tests(log, gate.program("cargo", "").args(less))?;
+    Ok(if good { End::Passed(String::new()) } else { End::Failed(format!("cargo {}", less.join(" "))) })
 }
 
 /// One file with tests, or some of its tests.

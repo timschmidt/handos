@@ -35,7 +35,8 @@ doze = []
 lab = ["off-timer", "uc8253/selftest", "dep:hand-map", "dep:hand-term", "dep:ml-kem", "dep:x25519-dalek"]
 
 [dependencies]
-uc8253 = { path = "../crates/uc8253", features = ["iram"] }
+# Only the 30 FPS preset is used, so the loops for the others stay out.
+uc8253 = { path = "../crates/uc8253", default-features = false, features = ["iram"] }
 hand-apps = { path = "../crates/hand-apps" }
 hand-games = { path = "../crates/hand-games" }
 hand-board = { path = "../crates/hand-board" }

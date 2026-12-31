@@ -17,7 +17,7 @@ hand-pim = { path = "../hand-pim" }
 hand-map = { path = "../hand-map" }
 argon2 = { version = "0.6", default-features = false, features = ["zeroize"] }
 # Used by argon2; named here only so that it wipes its state.
-blake2 = { version = "0.11", default-features = false, features = ["zeroize"] }
+blake2 = { version = "0.11", default-features = false, features = ["size_opt", "zeroize"] }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["zeroize"] }
 embedded-storage-async = "0.4.1"
 hkdf = "0.13"

@@ -8,13 +8,17 @@ license = "MIT"
 repository.workspace = true
 
 [features]
-default = []
+default = ["any-rate"]
+# The slower presets, too. They need a second copy of the scheduler's loops,
+# some 60 KB of flash on the ESP32-S3. Without it only the 30 FPS preset runs,
+# and any other is refused.
+any-rate = []
 graphics = ["dep:embedded-graphics-core"]
 # Place the scheduler's hot loops in instruction RAM (section `.rwtext`, as
 # esp-hal's `#[ram]` does). Only for targets whose linker script has it.
 iram = []
 # Checksums of the scheduler's output, to compare a target with the host.
-selftest = []
+selftest = ["any-rate"]
 
 [dependencies]
 embedded-hal = "1.0.0"
