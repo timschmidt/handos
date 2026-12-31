@@ -300,6 +300,11 @@ impl Screen for Setup {
         }
         let next = bar.right(next);
         let skip = self.step != REGION && bar.right(s.skip);
+        if next && self.step == PIN && self.pin.len() < 4 {
+            // Its owner would believe that the device has one. Without goes by Skip.
+            cx.toast(s.pin_too_short);
+            return Nav::Stay;
+        }
         if next {
             self.store(cx);
         }

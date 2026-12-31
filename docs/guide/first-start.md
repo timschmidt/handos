@@ -5,7 +5,7 @@ HandOS asks four things. Each can be skipped with **Skip** and changed later in 
 | Step | What it decides |
 |---|---|
 | **Clock and units** | 12 or 24 hours, km or miles, °C or °F, and the first day of the week. |
-| **Time zone** | Type a city or a country. Summer time then comes by itself. |
+| **Time zone** | Open the line **Not set** and type a city or a country. Summer time then comes by itself. |
 | **Model** | **Audio** or **4G**. They look alike to HandOS. Look at the device: the first has a socket for headphones, the second a place for a SIM card. |
 | **PIN** | Four to eight digits. More about it below. |
 
@@ -21,7 +21,7 @@ The list has some 400 places and 260 more big cities. If yours is one of these, 
 
 ## The PIN and the recovery code
 
-The PIN is typed twice. Then HandOS offers a recovery code of 28 letters. Take it with **Make one**, write it on paper, and type its last four letters to show that you have it. The PIN counts only from then on.
+The PIN is typed once here, and you see what you type. Then HandOS shows a recovery code of 28 letters. Write it on paper, and type its last four letters to show that you have it. The PIN counts only from then on.
 
 Keep the paper away from the device. If you forget the PIN, the code is the only way back to what is locked, and nobody can look it up for you. Without a code, what is locked is then lost for good. [The lock and the recovery code](lock.md) says what is locked and what a PIN is worth.
 

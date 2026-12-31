@@ -177,3 +177,16 @@ fn the_bar_stays_on_a_recording_with_marks() {
         play(&mut s, "key back; wait 1500");
     }
 }
+
+/// The first start went on with a PIN of two digits, and set none.
+#[test]
+fn a_pin_that_is_too_short_does_not_look_set() {
+    let mut s = boot(&Disk::new());
+    for digits in ["", "12"] {
+        play(&mut s, &format!("open setup 5; wait 300; type {digits}; tap 205 303; wait 500"));
+        assert!(s.stage.says("At least 4 digits") && s.stage.says("Step 4 of 4"), "{digits}");
+        play(&mut s, "wait 9000");
+    }
+    play(&mut s, "type 34; key enter; wait 3000");
+    assert!(!s.stage.says("Step 4 of 4") && !s.stage.sys.recovery().is_empty());
+}
