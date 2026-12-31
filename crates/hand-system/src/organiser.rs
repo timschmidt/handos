@@ -76,7 +76,6 @@ struct Desk {
     found: [u16; 10_000],
     spans: [[Entry; ENTRIES]; 2],
     read: [u8; MAX_CONTENT],
-    write: [u8; MAX_CONTENT],
     sheet: [u8; MAX_CONTENT],
     /// The contents of a record as it was, for Undo where the trash is no
     /// help.
@@ -108,7 +107,6 @@ impl<const S: usize, const B: usize, const T: usize, const N: usize> Memories<S,
             found: [0; 10_000],
             spans: [[Entry::NONE; ENTRIES]; 2],
             read: [0; MAX_CONTENT],
-            write: [0; MAX_CONTENT],
             sheet: [0; MAX_CONTENT],
             last: [0; MAX_CONTENT],
             scratch: Scratch::NEW,
@@ -267,7 +265,6 @@ struct Inner<'m, F> {
     names: [[Str<24>; CATEGORIES]; 4],
     named: Option<u32>,
     read: &'m mut [u8; MAX_CONTENT],
-    write: &'m mut [u8; MAX_CONTENT],
     sheet: Sheet<'m>,
     open: Option<Open>,
     last: &'m mut [u8; MAX_CONTENT],
@@ -542,7 +539,6 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
             names: [[Str::new(); CATEGORIES]; 4],
             named: None,
             read: &mut desk.read,
-            write: &mut desk.write,
             sheet: Sheet::new(&mut desk.sheet),
             open: None,
             last: &mut desk.last,
@@ -749,7 +745,6 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         if !s.store.is_locked() {
             s.kept = s.store.with(|st| finish(KeptAlarms::lock(st, s.now, s.here, s.read))).0;
         }
-        s.write.zeroize();
         s.scratch.wipe();
         s.page.zeroize();
         s.search.what = Str::new();
@@ -785,8 +780,8 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
     /// Returns the id.
     fn put(&mut self, kind: Kind, id: u32, write: impl FnOnce(&mut [u8]) -> Option<usize>) -> Option<u32> {
         let s = self.0.get_mut();
-        let len = write(&mut s.write[..])?;
-        let (class, content) = (Class::new(kind), s.write.get(..len)?);
+        let len = write(&mut s.scratch.write[..])?;
+        let (class, content) = (Class::new(kind), s.scratch.write.get(..len)?);
         let done = match id {
             0 => s.store.add(class, content, &mut s.writer),
             id => s.store.put(id, class, content, &mut s.writer).map(|()| id),
@@ -942,7 +937,7 @@ impl<F: NorFlash> Inner<'_, F> {
         let done = (|| {
             let (meta, content) = self.store.read(o.id, self.read)?;
             let texts = core::array::from_fn(|i| self.sheet.get(i));
-            let new = with_texts(o.kind, content, texts, self.write)?;
+            let new = with_texts(o.kind, content, texts, &mut self.scratch.write)?;
             let class = class_of(&meta);
             if meta.change != o.change {
                 // A computer was faster by less than a second. The letters just
@@ -1042,16 +1037,16 @@ impl<F: NorFlash> Inner<'_, F> {
         self.settle();
         let done = (|| {
             let (meta, content) = self.store.read(id, self.read)?;
-            let len = change(content, &mut self.write[..])?;
-            let new = self.write.get(..len).unwrap_or(&[]);
+            let len = change(content, &mut self.scratch.write[..])?;
+            let new = self.scratch.write.get(..len).unwrap_or(&[]);
             self.store.put(id, class_of(&meta), new, &mut self.writer)
         })();
         self.note(done);
     }
 
-    /// Stores what is in `write` as a new record.
+    /// Stores what is in `scratch.write` as a new record.
     fn add(&mut self, class: Class, len: usize) -> u32 {
-        let done = self.store.add(class, self.write.get(..len).unwrap_or(&[]), &mut self.writer);
+        let done = self.store.add(class, self.scratch.write.get(..len).unwrap_or(&[]), &mut self.writer);
         self.note(done).unwrap_or(0)
     }
 
@@ -1685,7 +1680,7 @@ impl<F: NorFlash> Records for Organiser<'_, F> {
         s.settle();
         let start = s.zone.rule(&s.here).to_local(s.here.to_utc(local(at.day, at.minute)));
         let event = record::Event { start, zone: s.zone, length: 3600, ..record::Event::default() };
-        let buf = &mut s.write[..];
+        let buf = &mut s.scratch.write[..];
         let new = match what {
             Record::Event => event.encode(buf),
             Record::Contact => record::Contact::default().encode(buf),
@@ -1695,7 +1690,7 @@ impl<F: NorFlash> Records for Organiser<'_, F> {
         let len = new.map_or(0, <[u8]>::len);
         // What is added to a filtered list should show up in it.
         let category = s.shown[what as usize].map_or(0, |i| i + 1);
-        let print = fingerprint(s.write.get(..len).unwrap_or(&[]));
+        let print = fingerprint(s.scratch.write.get(..len).unwrap_or(&[]));
         let id = s.add(Class { category, ..Class::new(kind_of(what)) }, len);
         s.fresh.rotate_right(1);
         s.fresh[0] = (id, print);
@@ -1960,7 +1955,7 @@ impl<F: NorFlash> Notes for Organiser<'_, F> {
         // Without the name that other programs know it by, or they would take
         // both for one.
         let text = record::Note::decode(content).ok()?.text;
-        let len = record::Note { text, uid: "" }.encode(&mut s.write[..]).ok()?.len();
+        let len = record::Note { text, uid: "" }.encode(&mut s.scratch.write[..]).ok()?.len();
         Some(s.add(class_of(&meta), len)).filter(|id| *id != 0)
     }
     fn trash_note(&mut self, id: u32) {

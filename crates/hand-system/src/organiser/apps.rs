@@ -234,12 +234,12 @@ impl<F: NorFlash> Inner<'_, F> {
         }
     }
 
-    /// Writes the record of an app into `write`, from what is in `read` as
-    /// `len` bytes. `happens`: the start that the app has is that of one of
-    /// the days on which the event repeats.
+    /// Writes the record of an app into `scratch.write`, from what is in
+    /// `read` as `len` bytes. `happens`: the start that the app has is that of
+    /// one of the days on which the event repeats.
     fn rewrite(&mut self, len: usize, e: &Entry<'_>, happens: bool) -> Result<usize, Error> {
         let old = &self.read[..len];
-        let buf = &mut self.write[..];
+        let buf = &mut self.scratch.write[..];
         match *e {
             Entry::Event { title, start, end, place, note, .. } => {
                 let e = record::Event::decode(old)?;
@@ -382,7 +382,7 @@ impl<F: NorFlash> Organiser<'_, F> {
         };
         let len = empty.map_err(|e| why(e.into()))?.len();
         let len = s.rewrite(len, e, false).map_err(why)?;
-        let (class, content) = (Class::new(kind), s.write.get(..len).unwrap_or(&[]));
+        let (class, content) = (Class::new(kind), s.scratch.write.get(..len).unwrap_or(&[]));
         // An app does not get room from the owner's trash.
         s.store.fits(Room::of(class, content)).map_err(why)?;
         s.tidy = true;
@@ -407,7 +407,7 @@ impl<F: NorFlash> Organiser<'_, F> {
             }
             let len = content.len();
             let len = s.rewrite(len, e, happens)?;
-            let new = s.write.get(..len).unwrap_or(&[]);
+            let new = s.scratch.write.get(..len).unwrap_or(&[]);
             s.store.put(id, class_of(&meta), new, &mut s.writer)
         })();
         s.tidy = true;
@@ -455,8 +455,8 @@ impl<F: NorFlash> Organiser<'_, F> {
     ) -> Option<u32> {
         let s = self.0.get_mut();
         let (_, old) = s.store.read(from, s.read).ok()?;
-        let len = write(old, &mut s.write[..])?;
-        let (class, content) = (Class::new(RUNE), s.write.get(..len)?);
+        let len = write(old, &mut s.scratch.write[..])?;
+        let (class, content) = (Class::new(RUNE), s.scratch.write.get(..len)?);
         let done = match to {
             0 => s.store.add(class, content, &mut s.writer),
             id => s.store.put(id, class, content, &mut s.writer).map(|()| id),
@@ -468,7 +468,7 @@ impl<F: NorFlash> Organiser<'_, F> {
     pub(crate) fn has_room(&self, len: usize) -> bool {
         // Only its length counts.
         let s = &*self.0.borrow();
-        s.write.get(..len).is_some_and(|c| s.store.fits(Room::of(Class::new(RUNE), c)).is_ok())
+        s.scratch.write.get(..len).is_some_and(|c| s.store.fits(Room::of(Class::new(RUNE), c)).is_ok())
     }
 
     /// Into the trash, together with all that belongs to it.

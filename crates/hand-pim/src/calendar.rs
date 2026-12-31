@@ -11,7 +11,8 @@ use zeroize::Zeroize;
 /// Work space for these changes, meant for PSRAM.
 pub struct Scratch {
     pub(crate) read: [u8; MAX_CONTENT],
-    pub(crate) write: [u8; MAX_CONTENT],
+    /// Between two calls it is anybody's.
+    pub write: [u8; MAX_CONTENT],
     other: [u8; MAX_CONTENT],
     pub(crate) days: [u8; 4096],
 }
