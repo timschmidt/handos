@@ -111,8 +111,6 @@ pub struct Target {
     pub command: Str<64>,
     /// The host's key, if it is known.
     pub known: Option<[u8; 32]>,
-    /// The key to log in with.
-    pub seed: Option<Zeroizing<[u8; 32]>>,
     pub size: (usize, usize),
 }
 
@@ -127,6 +125,11 @@ struct State {
     leave: bool,
     /// There is one, or what is left of it.
     busy: bool,
+    /// The key to log in with. It lies here and nowhere else until the moment
+    /// that it is used, and is overwritten here: what is moved from one future
+    /// into the next leaves a copy behind, which nobody wipes.
+    key: [u8; 32],
+    key_waits: bool,
     /// It has a key of the vault, or waits for its turn with one.
     has_key: bool,
     /// A host key was confirmed.
@@ -139,6 +142,13 @@ struct State {
     /// With the address that it belongs to: the screens may have gone on to
     /// another host.
     learned: Option<Learned>,
+}
+
+impl State {
+    fn forget_key(&mut self) {
+        self.key.zeroize();
+        self.key_waits = false;
+    }
 }
 
 /// What passes between the screens and the connection, 13 KB.
@@ -165,6 +175,8 @@ impl<M: RawMutex> Line<M> {
             target: None,
             leave: false,
             busy: false,
+            key: [0; 32],
+            key_waits: false,
             has_key: false,
             agreed: false,
             size: None,
@@ -195,6 +207,7 @@ impl<M: RawMutex> Line<M> {
             Wish::Resize(columns, rows) => s.size = Some((columns, rows)),
             Wish::Close => {
                 (s.leave, s.target) = (true, None);
+                s.forget_key();
                 s.shown.clear();
             }
             Wish::Open(_) | Wish::Answer => {}
@@ -202,13 +215,18 @@ impl<M: RawMutex> Line<M> {
         self.poke.signal(());
     }
 
-    /// Leaves whatever there is and goes to `t`.
-    pub fn open(&self, t: Target) {
+    /// Leaves whatever there is and goes to `t`, to log in with the key of this
+    /// `seed`, if there is one.
+    pub fn open(&self, t: Target, seed: Option<&[u8; 32]>) {
         self.with(|s| {
             s.typed.clear();
             s.shown.clear();
             s.answer.wipe();
-            s.has_key = t.seed.is_some();
+            s.key.zeroize();
+            if let Some(seed) = seed {
+                s.key.copy_from_slice(seed);
+            }
+            (s.key_waits, s.has_key) = (seed.is_some(), seed.is_some());
             (s.target, s.leave, s.agreed, s.answered) = (Some(t), true, false, false);
             (s.size, s.link, s.learned) = (None, None, None);
         });
@@ -230,6 +248,7 @@ impl<M: RawMutex> Line<M> {
         let had = self.with(|s| {
             let had = core::mem::take(&mut s.has_key);
             if had {
+                s.forget_key();
                 (s.leave, s.target, s.link) = (true, None, Some(Link::Closed(why.into())));
             }
             had
@@ -395,7 +414,10 @@ pub async fn run<M: RawMutex, D: Dial, T: Time>(
         dial.close();
         line.with(|s| {
             // Its key is wiped, unless the next one waits with another.
-            s.has_key &= s.target.is_some();
+            if s.target.is_none() {
+                s.has_key = false;
+                s.forget_key();
+            }
             s.busy = false;
             // For the next one this is empty already, and may be in use.
             if s.leave && s.target.is_none() {
@@ -419,7 +441,7 @@ async fn connect<M: RawMutex, D: Dial, T: Time>(
     random: &mut (dyn Random + Send),
     buffers: &mut Buffers,
     words: &Strings,
-    mut t: Target,
+    t: Target,
 ) -> Option<Str<48>> {
     let socket = match select(dial.dial(&t.address, t.port), line.wait(|s| s.leave.then_some(()))).await {
         Either::First(Some(s)) => s,
@@ -427,10 +449,9 @@ async fn connect<M: RawMutex, D: Dial, T: Time>(
         Either::Second(()) => return None,
     };
     let memory = Memory { input: &mut buffers.input, output: &mut buffers.output, window: &mut buffers.window };
-    let seed = t.seed.take();
     let cfg = Config::new(&t.address, t.port, &t.user);
     let Ok(mut c) = Client::new(socket, time, random, memory, cfg) else { return Some(words.ssh_bad_host.into()) };
-    let end = session(line, &mut c, &t, seed).await;
+    let end = session(line, &mut c, &t).await;
     let why = match end {
         End::Left => None,
         End::Done => Some(Str::new()),
@@ -477,9 +498,8 @@ async fn session<R: Read, W: Write, T: Time, M: RawMutex>(
     line: &Line<M>,
     c: &mut Client<'_, R, W, T>,
     t: &Target,
-    seed: Option<Zeroizing<[u8; 32]>>,
 ) -> End {
-    if let Err(end) = login(line, c, t, seed).await {
+    if let Err(end) = login(line, c, t).await {
         return end;
     }
     let size = line.with(|s| s.size.take()).unwrap_or(t.size);
@@ -505,7 +525,6 @@ async fn login<R: Read, W: Write, T: Time, M: RawMutex>(
     line: &Line<M>,
     c: &mut Client<'_, R, W, T>,
     t: &Target,
-    mut seed: Option<Zeroizing<[u8; 32]>>,
 ) -> Result<(), End> {
     let (mut asked, mut signed) = (false, false);
     loop {
@@ -546,13 +565,12 @@ async fn login<R: Read, W: Write, T: Time, M: RawMutex>(
                     line.learn(t, k.0);
                 }
             }
-            Event::Key => match seed.take() {
-                Some(seed) => {
-                    c.use_key(&PrivateKey::from_seed(&seed, ""))?;
-                    signed = true;
+            Event::Key => {
+                signed = use_key(line, c)?;
+                if !signed {
+                    c.skip()?;
                 }
-                None => c.skip()?,
-            },
+            }
             Event::Password => {
                 let password = ask(line, Link::Password { again: core::mem::replace(&mut asked, true) }).await?;
                 c.use_password(&password.0)?;
@@ -582,6 +600,23 @@ async fn login<R: Read, W: Write, T: Time, M: RawMutex>(
             _ => {}
         }
     }
+}
+
+/// Hands over the key, if there is one. Not in a future, so that no copy gets
+/// into its memory; the stack is wiped when the vault is locked.
+#[inline(never)]
+fn use_key<R: Read, W: Write, T: Time, M: RawMutex>(line: &Line<M>, c: &mut Client<'_, R, W, T>) -> Result<bool, End> {
+    let key = line.with(|s| {
+        // With `leave` it is the one of the next host already.
+        let key = (s.key_waits && !s.leave).then(|| PrivateKey::from_seed(&s.key, ""));
+        if key.is_some() {
+            s.forget_key();
+        }
+        key
+    });
+    let Some(key) = key else { return Ok(false) };
+    c.use_key(&key)?;
+    Ok(true)
 }
 
 /// What the server asks, in one text. If it does not fit, the prompt itself
@@ -735,8 +770,8 @@ mod tests {
         assert_eq!(remote.hosts.known("b.example.org", 22), None);
     }
 
-    fn target(seed: Option<[u8; 32]>) -> Target {
-        Target { address: "a.example.org".into(), port: 22, seed: seed.map(Zeroizing::new), ..Target::default() }
+    fn target() -> Target {
+        Target { address: "a.example.org".into(), port: 22, ..Target::default() }
     }
 
     /// The first host still talks when the owner has gone on.
@@ -750,7 +785,7 @@ mod tests {
         };
         line.show(b"one");
         assert_eq!(seen(), b"one");
-        for go in [|l: &Line<_>| l.open(target(None)), |l: &Line<_>| l.wish(Wish::Close)] {
+        for go in [|l: &Line<_>| l.open(target(), None), |l: &Line<_>| l.wish(Wish::Close)] {
             line.with(|s| s.leave = false);
             line.show(b"two");
             go(&line);
@@ -762,12 +797,12 @@ mod tests {
     #[test]
     fn no_key_waits_behind_a_lock() {
         let line = Line::<embassy_sync::blocking_mutex::raw::NoopRawMutex>::new();
-        line.open(target(None));
+        line.open(target(), None);
         line.lock("why");
         assert!(line.is_busy() && line.link().is_none(), "it has nothing of the vault");
-        line.open(target(Some([7; 32])));
+        line.open(target(), Some(&[7; 32]));
         line.lock("why");
-        assert!(!line.is_busy() && line.with(|s| s.target.is_none() && s.leave));
+        assert!(!line.is_busy() && line.with(|s| s.target.is_none() && s.leave && !s.key_waits && s.key == [0; 32]));
         assert_eq!(line.link(), Some(Link::Closed("why".into())));
         line.lock("why");
         assert_eq!(line.link(), None, "once is enough");

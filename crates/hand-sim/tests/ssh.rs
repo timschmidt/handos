@@ -11,7 +11,7 @@ use hand_apps::services::*;
 use hand_sim::machine::{Disk, Real, Sim, start};
 use hand_sim::script;
 use hand_ui::{Key, Str, Switch};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -399,4 +399,54 @@ fn without_a_network_it_says_so_at_once() {
     play(&mut s, "open hosts; key enter; wait 100");
     assert_eq!(s.stage.sys.link(), Link::Closed("No network. Join a Wi-Fi in Settings".into()));
     assert_eq!(s.stage.shell.screen(), Id::Hosts);
+}
+
+/// How often something lies in the memory of the connection.
+fn traces(s: &mut Sim<Real>, of: &[u8]) -> usize {
+    let mut memory = std::fs::File::open("/proc/self/mem").unwrap();
+    let places = s.helpers.ssh().unwrap().places();
+    let count = |place: std::ops::Range<usize>| {
+        let mut all = vec![0; place.len()];
+        memory.seek(SeekFrom::Start(place.start as u64)).unwrap();
+        memory.read_exact(&mut all).unwrap();
+        all.windows(of.len()).filter(|w| *w == of).count()
+    };
+    places.into_iter().map(count).sum()
+}
+
+/// The device keeps this in slow memory, which outlives a restart.
+#[test]
+fn neither_password_nor_key_stays_with_the_connection() {
+    let Some(dir) = Folder::new("traces") else { return };
+    dir.host_key("host");
+    let (port, second) = (free_port(), free_port());
+    let _server = python(&dir.0, port, "password");
+    let mut s = boot(&Disk::new());
+    add(&mut s, "", port, "sam", None, "");
+    log_in(&mut s);
+    assert_eq!(traces(&mut s, b"correct horse"), 0, "the password, while it is open");
+    s.stage.sys.disconnect();
+    s.wait(500);
+    assert_eq!(traces(&mut s, b"correct horse"), 0, "the password");
+    assert_eq!(traces(&mut s, b"ready"), 0, "what the server said");
+
+    let user = output("id", &["-un"]).trim().to_string();
+    let id = s.stage.sys.make_key("handos").unwrap();
+    let mut line: Str<256> = Str::new();
+    s.stage.sys.reveal(id, Piece::PublicKey, &mut line);
+    std::fs::write(dir.0.join("authorized"), format!("{line}\n")).unwrap();
+    let seed = s.stage.sys.keeper.key_seed(&s.stage.sys.organiser, id).unwrap();
+    let _server = openssh(&dir.0, second, "host", &user);
+    s.stage.sys.trash_host(0);
+    add(&mut s, "", second, &user, Some(id), "exec /bin/sh");
+    play(&mut s, "open hosts; key enter");
+    until(&mut s, "question about the host key", |s| s.stage.shell.sheet() == Some(Id::HostAsks));
+    // So this looks in the right place.
+    assert_eq!(traces(&mut s, &*seed), 1, "the key, before it is used");
+    play(&mut s, "key right; key enter");
+    until(&mut s, "shell", |s| s.stage.sys.link() == Link::Open);
+    assert_eq!(traces(&mut s, &*seed), 0, "the key, while it is open");
+    s.stage.sys.disconnect();
+    s.wait(500);
+    assert_eq!(traces(&mut s, &*seed), 0, "the key");
 }

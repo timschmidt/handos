@@ -82,6 +82,17 @@ impl Carrier {
         Ok(Self { line, online: true, runtime, task })
     }
 
+    /// Where the connection keeps everything between two steps, but for its
+    /// buffers, and the line: for a test that looks for what stays there.
+    #[must_use]
+    pub fn places(&self) -> [std::ops::Range<usize>; 2] {
+        fn place<T: ?Sized>(t: &T) -> std::ops::Range<usize> {
+            let start = std::ptr::from_ref(t).cast::<u8>().addr();
+            start..start + size_of_val(t)
+        }
+        [place(&*self.task), place(self.line)]
+    }
+
     /// Lets the connection work for a millisecond, and brings everything both
     /// ways. True if there is something new to see.
     pub fn carry(&mut self, sys: &mut Real) -> bool {

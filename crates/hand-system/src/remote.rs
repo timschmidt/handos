@@ -154,7 +154,8 @@ impl<'m> Remote<'m> {
                 let HostForm { address, port, user, key, command, .. } = h.form;
                 let known = self.hosts.known(&address, port);
                 let seed = key.and_then(seed);
-                line.open(Target { address, port, user, command, known, seed, size: self.console_size() });
+                let t = Target { address, port, user, command, known, size: self.console_size() };
+                line.open(t, seed.as_deref());
             }
             Some(Wish::Answer) => self.answer(|a| line.answer(a)),
             Some(w) => line.wish(w),
