@@ -1,7 +1,7 @@
 //! `71-recorder` while it records, `71b-recordings` otherwise.
 
 use super::Id;
-use super::parts::{Chosen, restore_list, save_list};
+use super::parts::{Chosen, over, restore_list, save_list};
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
 use crate::services::{Moment, MusicFault, Part, Recording};
 use crate::strings::span;
@@ -136,7 +136,7 @@ impl Screen for Recorder {
             record(cx);
         }
         let play =
-            (bar.left(Button::only(&icons::PLAY, s.play)) && count > 0) || matches!(event, Some(ListEvent::Open(_)));
+            bar.left(over(s, count, Button::only(&icons::PLAY, s.play))) || matches!(event, Some(ListEvent::Open(_)));
         if cx.planned() {
             _ = bar.right(Button::new(s.send).icon(&icons::SHARE));
         }

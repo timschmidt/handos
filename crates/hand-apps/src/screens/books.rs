@@ -1,7 +1,7 @@
 //! `72b-books`, `72-reader`, and the contents of a book.
 
 use super::Id;
-use super::parts::{Finder, FinderEvent, choose, restore_list, save_list};
+use super::parts::{Finder, FinderEvent, choose, over, restore_list, save_list};
 use super::pictures::ASKED;
 use crate::screen::{Cx, Gone, Message, Nav, Resume, Screen};
 use crate::services::{BookState, Hunt, Listing};
@@ -60,7 +60,7 @@ impl Screen for Books {
             ui.empty(if card { &icons::APP_READER } else { &icons::CARD_64 }, head, lines, None);
         }
         let mut bar = ui.bar();
-        let read = bar.left(s.read) || matches!(event, Some(ListEvent::Open(_)));
+        let read = bar.left(over(s, count, s.read)) || matches!(event, Some(ListEvent::Open(_)));
         let by_title = cx.sys.books_by_title();
         if bar.pop(if by_title { s.by_title } else { s.last_read }) {
             choose(cx, 0, [s.last_read, s.by_title], Some(by_title.into()));
@@ -309,8 +309,8 @@ impl Screen for Contents {
             ui.empty(&icons::APP_READER, head, why, None);
         }
         let mut bar = ui.bar();
-        let go = bar.left(s.open) || matches!(event, Some(ListEvent::Open(_)));
-        if marks && bar.left(Button::only(&icons::TRASH, cx.s.delete)) {
+        let go = bar.left(over(s, count, s.open)) || matches!(event, Some(ListEvent::Open(_)));
+        if marks && bar.left(over(s, count, Button::only(&icons::TRASH, s.delete))) {
             self.delete(cx);
         }
         let tabs = [s.contents, s.bookmarks];

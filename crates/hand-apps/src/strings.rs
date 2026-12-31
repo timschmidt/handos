@@ -854,7 +854,7 @@ strings! {
     unproven: &'static str = "sender not checked",
     post_connect: &'static str = "Connect over Wi-Fi",
     post_ways: [&'static str; 5] = ["Off", "Waits for Wi-Fi", "Connecting…", "The server does not answer", "Connected"],
-    post_needs: [&'static str; 2] = ["Enter a server first", "Make an address first"],
+    post_needs: [&'static str; 3] = ["Enter a server first", "Make an address first", "Connect over Wi-Fi is off"],
     post_server: &'static str = "Server",
     post_server_hint: &'static str = "Host name",
     post_name: &'static str = "Name",
@@ -1098,6 +1098,7 @@ strings! {
     // Tools
     files: &'static str = "Files",
     items: [&'static str; 2] = ["1 item", "items"],
+    empty_list: &'static str = "There is nothing in this list",
     empty_folder: &'static str = "Empty folder",
     system_file: &'static str = "HandOS needs this file",
     file_deleted: &'static str = "File deleted",

@@ -1,7 +1,7 @@
 //! `62-files`: one folder at a time.
 
 use super::launcher::LookUp;
-use super::parts::{Chosen, choose, restore_list, save_list};
+use super::parts::{Chosen, choose, over, restore_list, save_list};
 use super::pictures::ASKED;
 use super::rename::What;
 use super::{Id, launcher};
@@ -211,7 +211,7 @@ impl Screen for Files {
         };
         let mut bar = ui.bar();
         match carried {
-            None if bar.left(s.open) => open = Some(self.list.sel()),
+            None if bar.left(over(s, count, s.open)) => open = Some(self.list.sel()),
             Some(Carried { done: None, .. }) if bar.left(s.put_here) => put_down(cx),
             Some(Carried { done: Some(_), .. }) if bar.left(s.stop) => cx.sys.let_go(),
             _ => {}

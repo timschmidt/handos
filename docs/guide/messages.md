@@ -15,7 +15,7 @@ One inbox for every network.
 
 | Keys | What they do |
 |---|---|
-| `⏎` | Sends |
+| `shift` `⏎` | Sends, as the arrow beside the text does. `⏎` alone makes a new line. **Enter sends** in **Settings**, **Keyboard** turns that round |
 | `sym` `R` | **Reticulum**, in the list |
 | `sym` `D` | **Channel details**: who can read it |
 | `sym` `N` | **Mesh nodes**: who was heard |

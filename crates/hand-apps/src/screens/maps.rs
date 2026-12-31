@@ -4,7 +4,7 @@ use super::Id;
 use super::mesh::compass;
 use super::mesh::distance;
 use super::messages::writable;
-use super::parts::choose;
+use super::parts::{choose, over};
 use super::rename::{NEW_PLACE, What};
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
 use crate::services::MapPainter;
@@ -860,7 +860,7 @@ impl Screen for MapAreas {
         }
         let chosen = cx.sys.area(self.list.sel());
         let mut bar = ui.bar();
-        if bar.left(s.update) && chosen.is_some() {
+        if bar.left(over(s, count, s.update)) && chosen.is_some() {
             if cx.sys.map_server().address.is_empty() {
                 return Nav::Go(Id::MapServer, 0);
             }
@@ -869,7 +869,7 @@ impl Screen for MapAreas {
                 cx.toast(if why.is_empty() { s.map_not_there } else { why });
             }
         }
-        if bar.left(Button::only(&icons::TRASH, cx.s.delete))
+        if bar.left(over(s, count, Button::only(&icons::TRASH, s.delete)))
             && let Some(a) = chosen
         {
             if a.built_in.is_some() {

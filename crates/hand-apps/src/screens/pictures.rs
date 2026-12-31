@@ -1,7 +1,7 @@
 //! `73b-pictures` and `73-pictures`.
 
 use super::Id;
-use super::parts::Chosen;
+use super::parts::{Chosen, over};
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
 use crate::services::{DateTime, Listing, Moment, PICTURE, THUMB};
 use hand_ui::font::{SMALL, UI};
@@ -102,8 +102,8 @@ impl Screen for Pictures {
             draw_scrollbar(&mut ui.c, CONTENT, self.top as i32, ROWS as i32, rows as i32);
         }
         let mut bar = ui.bar();
-        open |= bar.left(s.open);
-        if bar.left(Button::only(&icons::TRASH, cx.s.delete)) {
+        open |= bar.left(over(s, count, s.open));
+        if bar.left(over(s, count, Button::only(&icons::TRASH, s.delete))) {
             delete(cx, self.sel);
         }
         if cx.planned() {

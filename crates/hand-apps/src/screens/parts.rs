@@ -15,6 +15,12 @@ pub fn pop_row(ui: &mut Ui<'_>, y: i32, label: &str, value: &str) -> bool {
     used
 }
 
+/// A button for what is chosen in a list of `count`: over an empty one it only
+/// says why nothing happens.
+pub fn over<'b>(s: &Strings, count: usize, b: impl Into<Button<'b>>) -> Button<'b> {
+    if count == 0 { b.into().disabled(s.empty_list) } else { b.into() }
+}
+
 /// Looks for words in the text above it; it takes the place of the command
 /// bar.
 #[derive(Default)]

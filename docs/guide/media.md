@@ -4,7 +4,7 @@ All but the games need a [memory card](first-start.md#a-memory-card).
 
 ## Music
 
-Plays MP3, FLAC, WAV, Ogg Vorbis and Opus from the card, through the headphones of the audio model.
+Plays MP3, FLAC, WAV, Ogg Vorbis and Opus from the card, through the headphones of the audio model. While there is no card in the device, **Music** is not in Home.
 
 ![Music](../../design/screens/70-music.png)
 

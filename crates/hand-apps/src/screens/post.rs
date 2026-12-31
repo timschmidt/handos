@@ -157,7 +157,9 @@ impl Screen for Post {
         }
         let mut bar = ui.bar();
         let b = Button::new(s.post_announce);
-        if bar.left(if p.address.is_empty() { b.disabled(s.post_needs[1]) } else { b }) {
+        // Without the connection it would wait for ever, and nobody would say so.
+        let lacks = if p.address.is_empty() { Some(s.post_needs[1]) } else { (!p.on).then_some(s.post_needs[2]) };
+        if bar.left(lacks.map_or(b, |why| b.disabled(why))) {
             self.store(cx);
             cx.sys.announce();
         }

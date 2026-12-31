@@ -139,3 +139,22 @@ fn a_locked_note_asks_for_the_pin_before_it_is_copied() {
     play(&mut s, "open vault; wait 300; tap 210 303; wait 300; open notes; press sym t; wait 300");
     assert!(s.stage.says("Delete “Private”? It stays in Trash for 30 days."));
 }
+
+/// The buttons over a list do something with its rows: without any they say so.
+#[test]
+fn a_button_over_an_empty_list_says_why_nothing_happens() {
+    let mut s = boot(&Disk::new());
+    // Eject: then there are neither files nor books nor pictures.
+    play(&mut s, "open settingspage 6; wait 1500; tap 40 303; wait 2500");
+    for (page, x) in [("recorder", 108), ("pictures", 30), ("pictures", 80), ("books", 30), ("files", 30)] {
+        play(&mut s, &format!("wait 9000; open {page}; wait 1500; tap {x} 303; wait 300"));
+        assert!(s.stage.says("There is nothing in this list"), "{page} {x}");
+    }
+}
+
+#[test]
+fn an_announce_that_goes_nowhere_says_so() {
+    let mut s = boot(&Disk::new());
+    play(&mut s, "open messages; press sym r; wait 500; tap 210 163; wait 3000; tap 45 303; wait 300");
+    assert!(s.stage.says("Connect over Wi-Fi is off"));
+}
