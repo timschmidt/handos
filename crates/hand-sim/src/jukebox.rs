@@ -145,7 +145,7 @@ impl Jukebox {
 /// Lets it play what it has.
 fn end(program: Option<Child>) {
     if let Some(mut p) = program {
-        drop(p.stdin.take());
+        p.stdin = None;
         _ = p.wait();
     }
 }
