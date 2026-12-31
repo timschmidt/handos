@@ -1,6 +1,7 @@
 //! `03-lock`: the image that stays while the device sleeps.
 
 use super::Id;
+use super::phone;
 use super::pin::what;
 use crate::screen::{Cx, Nav, Screen};
 use crate::services::{self, unread};
@@ -33,7 +34,12 @@ impl Screen for Lock {
         c.fill(Rect::new(16, 138, 208, 2), Ink::Black);
 
         let next = (0..).map_while(|i| cx.sys.event(today, i)).find(|e| i32::from(e.from) > now.minutes());
-        if let Some(e) = next.filter(|_| known) {
+        let call = phone::call(cx.sys);
+        if let Some(call) = &call {
+            c.image(16, 152, &icons::APP_PHONE, Ink::Black);
+            c.text_fit(58, 154, 166, s.call, &UI_BOLD, Ink::Black);
+            c.text_fit(58, 172, 166, &call.who, &SMALL, Ink::Black);
+        } else if let Some(e) = next.filter(|_| known) {
             let wait = s.duration((i32::from(e.from) - now.minutes()) as u32);
             c.image(16, 152, &icons::APP_CALENDAR, Ink::Black);
             let head: Str<64> = text!("{}  {}", cx.clock(e.from), e.title);
@@ -52,6 +58,12 @@ impl Screen for Lock {
             }
         }
         c.dots(16, 244, 208, Ink::Black);
+        let missed = if phone::is_there(cx.sys) { cx.sys.missed_calls() } else { 0 };
+        if missed > 0 {
+            c.image(120, 254, &icons::CALL, Ink::Black);
+            let text: Str<24> = if missed == 1 { s.missed_call.into() } else { text!("{missed} {}", s.missed_calls) };
+            c.text_fit(136, 256, 88, &text, &SMALL, Ink::Black);
+        }
         if let Some(a) = cx.sys.alarm().filter(|_| known) {
             c.image(16, 254, &icons::STATUS_ALARM, Ink::Black);
             let at: Str<16> = text!("{} {}", s.weekday(a.at.weekday), cx.clock(a.at.minutes() as u16));
@@ -65,6 +77,10 @@ impl Screen for Lock {
         c.image(112, 276, &icons::LOCK, Ink::Black);
         c.text_centre(120, 300, s.unlock, &SMALL, Ink::Black);
 
+        // One that goes on, back to the page where it can be ended.
+        if call.is_some() && ui.touched(Rect::new(0, 144, 240, 44)).clicked {
+            return Nav::Go(Id::InCall, 0);
+        }
         match ui.key(Key::Char(' ')) || ui.key(Key::Lock) {
             true if cx.sys.is_open(services::Lock::Device) => Nav::Back,
             // The PIN takes the place of this screen: behind it lies the app.

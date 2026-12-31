@@ -24,7 +24,8 @@
 //! | [`sync`] | `Memory` 35 KB | `Shared` 1 KB |
 //! | [`port`] | `Port` 2 KB | |
 //! | [`put`] | `Memory` 7 KB | |
-//! | [`talk`] | `Letters` 157 KB, `Bag` 144 KB | `Talk` 19 KB |
+//! | [`talk`] | `Letters` 157 KB, 193 KB with `cellular`, `Bag` 144 KB | `Talk` 19 KB |
+//! | `cell` | `Work` 7 KB, `Line` 9 KB | `Handset` 1 KB |
 //! | [`bare`], [`motion`] | | `Bare` 4 KB |
 //!
 //! [`Bare`] is for what no part does yet: it has nothing and says so. The
@@ -40,6 +41,8 @@
 pub mod bare;
 pub mod care;
 mod carry;
+#[cfg(feature = "cellular")]
+pub mod cell;
 pub mod clock;
 mod clocks;
 pub mod dictaphone;

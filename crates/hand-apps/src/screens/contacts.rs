@@ -3,10 +3,11 @@
 use super::Id;
 use super::calendar::{ask_delete, title_of};
 use super::categories;
-use super::parts::{restore_list, save_list};
+use super::parts::{choose, restore_list, save_list};
+use super::phone::{self, dial, write_text};
 use super::pick::each_year;
 use crate::screen::{Cx, Gone, Message, Nav, Reply, Resume, Screen};
-use crate::services::{Contact, DateTime, Feature, Field, Moment, Record, day_number};
+use crate::services::{Contact, DateTime, Feature, Field, Moment, Net, Record, day_number};
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::tokens::layout::ROW_COMPACT;
 use hand_ui::{BAR_TOP, Button, CONTENT, Edit, Ink, Key, ListEvent, ListState, Menu, Rect, Str, Ui, icons, text};
@@ -186,6 +187,9 @@ fn birthday(cx: &Cx<'_>, (month, day): (u8, u8)) -> Str<24> {
     text!("{day} {name}")
 }
 
+/// Of the choice between two ways to write; the categories are below it.
+const WAY: u16 = 1000;
+
 /// One person and every way to reach them. Argument: the id.
 #[derive(Default)]
 pub struct ContactCard {
@@ -201,12 +205,25 @@ impl ContactCard {
         // An address of the other network does before anybody was heard.
         let address: Option<Str<80>> = cx.sys.text(Field::Mesh, self.id).map(|t| t.text().into());
         let new = address.filter(|a| p.chat.is_none() && a.chars().filter(char::is_ascii_hexdigit).count() == 32);
+        let number: Str<24> = match phone::is_there(cx.sys) {
+            true => cx.sys.text(Field::Mobile, self.id).map_or(Str::new(), |t| t.text().into()),
+            false => Str::new(),
+        };
         let message = match p.chat {
+            _ if !number.is_empty() => message.enter(),
             Some(c) if !cx.sys.can_write(c) => message.disabled(s.mesh_listens),
             None if new.is_none() => message.disabled(s.not_on_mesh),
             _ => message.enter(),
         };
         if ui.autofocus().button(place(0), message) {
+            if !number.is_empty() {
+                let mesh = p.chat.filter(|c| cx.sys.can_write(*c)).and_then(|c| cx.sys.chat(c));
+                match mesh.filter(|c| c.net != Net::Sms) {
+                    Some(c) => choose(cx, WAY, [s.nets[c.net as usize], s.sms], None),
+                    None => nav = write_text(cx, &number),
+                }
+                return nav;
+            }
             let chat = p.chat.or_else(|| cx.sys.write_to(new.as_deref()?, &p.name));
             match chat {
                 Some(c) => nav = Nav::Go(Id::Conversation, c),
@@ -222,7 +239,11 @@ impl ContactCard {
             cx.sys.set_map_place(at, 15);
             nav = Nav::Go(Id::Maps, 0);
         }
-        if cx.planned() {
+        if !number.is_empty() {
+            if ui.button(place(2), s.call) {
+                nav = dial(cx, &number);
+            }
+        } else if cx.planned() {
             _ = ui.button(place(2), s.share);
         }
         nav
@@ -291,6 +312,13 @@ impl Screen for ContactCard {
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         match m {
             Message::Command(0) => Nav::Go(Id::ContactEdit, self.id),
+            Message::Chosen(WAY) => {
+                cx.sys.contact(self.id).and_then(|p| p.chat).map_or(Nav::Stay, |c| Nav::Go(Id::Conversation, c))
+            }
+            Message::Chosen(i) if i == WAY + 1 => {
+                let number: Str<24> = cx.sys.text(Field::Mobile, self.id).map_or(Str::new(), |t| t.text().into());
+                write_text(cx, &number)
+            }
             m => change(cx, self.id, m),
         }
     }

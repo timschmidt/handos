@@ -18,6 +18,8 @@ pub struct Comms {
     threads: [Thread; 7],
     channels: [Option<Channel>; 3],
     pub call: Option<Call>,
+    pub modem: Modem,
+    pub missed: u32,
     pub traced: Option<usize>,
     /// The node of this row has only been heard, and its owner is not known.
     pub stranger: Option<usize>,
@@ -127,6 +129,8 @@ impl Comms {
             threads,
             channels,
             call: None,
+            modem: Modem::Ready,
+            missed: 0,
             traced: None,
             stranger: None,
             gone_chat: None,
@@ -140,7 +144,13 @@ impl Comms {
     /// A call of some minutes.
     pub fn talk(&mut self) {
         let (who, number) = ("Priya Devi".into(), "+44 555 0163".into());
-        self.call = Some(Call { who, number, seconds: Some(134), muted: false, speaker: true });
+        self.call = Some(Call { who, number, seconds: Some(134), incoming: false, muted: false, speaker: true });
+    }
+
+    /// The same person calls us.
+    pub fn ring(&mut self) {
+        self.talk();
+        self.call = self.call.map(|c| Call { seconds: None, incoming: true, speaker: false, ..c });
     }
 
     /// Somebody else goes by the name of Sam, whom the owner knows.
@@ -344,6 +354,27 @@ impl Post for Fake {
 }
 
 impl Phone for Fake {
+    fn modem(&self) -> Modem {
+        self.comms.modem
+    }
+    fn open_sim(&mut self, _: &str, pin: &str) {
+        // As the PIN is on a new card.
+        self.comms.modem = if pin == "1234" { Modem::Ready } else { Modem::Pin(Some(2)) };
+    }
+    fn answer(&mut self) {
+        self.comms.call = self.comms.call.map(|c| Call { seconds: Some(0), ..c });
+    }
+    fn missed_calls(&self) -> u32 {
+        self.comms.missed
+    }
+    fn see_missed(&mut self) {
+        self.comms.missed = 0;
+    }
+    fn text_to(&mut self, number: &str) -> Option<u32> {
+        let name = self.whose(number);
+        let name = if name.is_empty() { number } else { &name };
+        (0..self.comms.threads.len() as u32).find(|i| self.chat(*i).is_some_and(|c| *c.name == *name)).or(Some(4))
+    }
     fn call(&self) -> Option<Call> {
         self.comms.call
     }

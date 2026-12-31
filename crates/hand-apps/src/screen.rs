@@ -71,6 +71,12 @@ pub enum Notice {
     UsbGone,
     /// An alarm rings now.
     Alarm,
+    /// Somebody calls.
+    Call,
+    /// They called, and nobody took it.
+    MissedCall {
+        from: Str<32>,
+    },
     /// An app stopped; [`Settings::crash`](crate::services::Settings::crash)
     /// says why.
     Crashed,

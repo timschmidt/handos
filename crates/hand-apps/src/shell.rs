@@ -17,12 +17,13 @@
 
 use crate::screen::{Cx, Entry, Gone, Message, Nav, Notice, Question, Recent, Reply, Resume, Stack, Wishes};
 use crate::screens::computers::Late;
+use crate::screens::phone;
 use crate::screens::pin::what;
 use crate::screens::zone::FIRST_TIME;
 use crate::screens::{AppScreen, Id, launcher};
 use crate::services::{
-    CardFault, DateTime, Feature, Flag, Lock, LockStyle, Pairing, Part, Pref, Radio, SyncNews, System, is_missed,
-    large, movement, unread,
+    CardFault, DateTime, Feature, Flag, Lock, LockStyle, Pairing, Pref, Radio, SyncNews, System, is_missed, large,
+    movement, unread,
 };
 use crate::strings::{EN, Strings, figures, time};
 use crate::usage::{Front, Usage};
@@ -31,7 +32,7 @@ use hand_ui::tokens::{motion, screen};
 use hand_ui::{
     BANNER_H, Banner, Button, Canvas, Dialog, Done, Gesture, Input, Key, Keyboard, Menu, MenuEvent, Movement, Point,
     Press, Refused, Request, SCREEN, Sideways, Status, Str, Surface, Switch, Symbol, Symbols, TextNews, TextTools,
-    Told, Touch, Ui, UiState, icons, text,
+    Told, Touch, Ui, UiState, icons, signal_bars, text,
 };
 
 /// The commands of a text, in the order of `Strings::text_menu`. They work
@@ -91,9 +92,10 @@ macro_rules! cx {
 
 /// What a locked device may show, whoever asks for it. Everything else waits
 /// behind the lock.
-fn is_open_to_all(id: Id, arg: u32) -> bool {
+fn is_open_to_all(sys: &dyn System, id: Id, arg: u32) -> bool {
     match id {
         Id::Boot | Id::Lock | Id::Alarm | Id::PowerMenu => true,
+        Id::InCall => phone::call(sys).is_some(),
         Id::Pin | Id::Recover => arg == what::DEVICE,
         _ => false,
     }
@@ -334,7 +336,7 @@ impl Shell {
         self.keyboard.repeat_ms = [300, 400, 700].get(at(Pref::RepeatTime)).copied();
         self.movement = movement(sys);
         const TIMES: [u64; 3] = [MINUTE, 5 * MINUTE, 15 * MINUTE];
-        let locks = !self.is_locked(sys) && sys.call().is_none();
+        let locks = !self.is_locked(sys) && phone::call(sys).is_none();
         // Whoever waits for a computer does not touch the device meanwhile.
         let least = match (sys.syncing().is_some(), sys.pairing() != Pairing::Off) {
             (true, _) => 15 * MINUTE,
@@ -371,7 +373,7 @@ impl Shell {
 
     /// Whether this screen must not open now.
     fn is_barred(&self, sys: &dyn System, id: Id, arg: u32) -> bool {
-        (!sys.is_open(Lock::Device) || self.top.id == Id::Lock) && !is_open_to_all(id, arg)
+        (!sys.is_open(Lock::Device) || self.top.id == Id::Lock) && !is_open_to_all(sys, id, arg)
     }
 
     /// Locks the device. An alarm that rings stays, so that anybody can end
@@ -659,6 +661,16 @@ impl Shell {
                 self.close_all();
                 self.go(sys, Id::Alarm, 0, now);
             }
+            Notice::Call if phone::is_there(sys) && self.top.id != Id::InCall => {
+                self.close_all();
+                self.go(sys, Id::InCall, 0, now);
+            }
+            // In the list of calls and on the lock screen it stands anyway.
+            Notice::MissedCall { from } if phone::is_there(sys) && !alone => {
+                let s = self.strings;
+                let banner = Banner { icon: &icons::CALL, head: from, when: s.now.into(), text: s.missed_call.into() };
+                self.show_news(News { banner, to: (Id::Phone, 1), opened: now, since: now, waits: false });
+            }
             Notice::Crashed if alone => self.ask_crash = true,
             Notice::Crashed => self.show_crash(sys, now),
             // Never in place of a sheet with something typed into it.
@@ -692,14 +704,7 @@ impl Shell {
                 // In a place that no long name can push out of sight.
                 let when = if stranger { self.strings.stranger } else { self.strings.now }.into();
                 let banner = Banner { icon: &icons::STATUS_MESSAGE, head: from, when, text };
-                let b = News { banner, to: (Id::Messages, chat), opened: now, since: now, waits: false };
-                // One of a program that nobody has seen yet is not lost to it;
-                // a message waits in its conversation too.
-                if self.is_clear() {
-                    self.held_banner = self.banner.replace(b).filter(|b| b.waits).or(self.held_banner.take());
-                } else if self.held_banner.as_ref().is_none_or(|b| !b.waits) {
-                    self.held_banner = Some(b);
-                }
+                self.show_news(News { banner, to: (Id::Messages, chat), opened: now, since: now, waits: false });
             }
             _ => {}
         }
@@ -711,6 +716,15 @@ impl Shell {
         }
         self.ask_zone(sys, now);
         self.hear_computers(sys, now);
+    }
+
+    /// A banner of what can be found elsewhere too. One of a program that nobody has seen yet is not lost to it.
+    fn show_news(&mut self, b: News) {
+        if self.is_clear() {
+            self.held_banner = self.banner.replace(b).filter(|b| b.waits).or(self.held_banner.take());
+        } else if self.held_banner.as_ref().is_none_or(|b| !b.waits) {
+            self.held_banner = Some(b);
+        }
     }
 
     fn tell_card_fault(&mut self, sys: &mut dyn System, full: bool, now: u64) {
@@ -1243,7 +1257,7 @@ impl Shell {
         }
         // What is open to nobody yet stays where it is.
         let closed = !sys.is_open(Lock::Device);
-        if closed && self.stack.last().is_none_or(|e| !is_open_to_all(e.id, e.arg)) {
+        if closed && self.stack.last().is_none_or(|e| !is_open_to_all(sys, e.id, e.arg)) {
             if self.top.id != Id::Lock {
                 self.enter(sys, Id::Lock, 0, None, now);
             }
@@ -1265,7 +1279,7 @@ impl Shell {
 
     /// Something wanted to open that is behind the lock.
     fn stay_locked(&mut self, sys: &mut dyn System, now: u64) {
-        if !is_open_to_all(self.top.id, self.top.arg) {
+        if !is_open_to_all(sys, self.top.id, self.top.arg) {
             self.enter(sys, Id::Lock, 0, None, now);
         }
     }
@@ -1282,8 +1296,10 @@ impl Shell {
     }
 
     fn enter(&mut self, sys: &mut dyn System, id: Id, arg: u32, from: Option<Resume>, now: u64) {
+        // During a call this is what the owner wants of the telephone.
+        let id = if id == Id::Phone && phone::call(sys).is_some() { Id::InCall } else { id };
         // The last door: whoever comes here has not asked, or not well.
-        let (id, arg, from) = match sys.is_open(Lock::Device) || is_open_to_all(id, arg) {
+        let (id, arg, from) = match sys.is_open(Lock::Device) || is_open_to_all(sys, id, arg) {
             true => (id, arg, from),
             false => (Id::Lock, 0, None),
         };
@@ -1382,7 +1398,7 @@ impl Shell {
             (sys.trip().is_some_and(|t| !t.paused), &icons::STATUS_TRACK),
             (sys.recording().is_some_and(|r| !r.paused), &icons::STATUS_RECORD),
             (sys.on_usb(), &icons::STATUS_USB),
-            (sys.has(Part::Modem) && on(Radio::Cellular), &icons::BARS_3),
+            (phone::is_there(sys) && on(Radio::Cellular), signal_bars(sys.cell_bars())),
             (on(Radio::Gps), &icons::STATUS_GPS),
             (on(Radio::Mesh), &icons::STATUS_MESH),
             (on(Radio::Wifi), &icons::STATUS_WIFI),

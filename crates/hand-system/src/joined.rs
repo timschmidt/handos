@@ -70,6 +70,9 @@ pub struct Joined<'m, F: NorFlash, R> {
     /// know whether there is a key.
     pub updates: Updates,
     pub rune: &'static mut Desk,
+    /// The telephone, as far as the modem has told of it.
+    #[cfg(feature = "cellular")]
+    pub(crate) cell: crate::cell::Handset,
     pub rest: R,
     pub words: &'static Strings,
     pub(crate) clocks: Bells,
@@ -182,6 +185,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             care: Care::default(),
             updates: Updates::new(false),
             rune,
+            #[cfg(feature = "cellular")]
+            cell: crate::cell::Handset::default(),
             rest,
             words,
             clocks: Bells::default(),
@@ -965,7 +970,12 @@ forward!(talk: Messages {
     // the only way in for whatever the owner writes.
     fn can_write(&self, chat: u32) -> bool {
         let net = self.talk.chat(chat).map(|c| c.net);
-        net.is_some_and(|n| n == Net::Reticulum || self.rest.built(Feature::Pref(Pref::Region)))
+        net.is_some_and(|n| match n {
+            Net::Reticulum => true,
+            // It waits until there is a network.
+            Net::Sms => self.rest.has(Part::Modem),
+            Net::MeshCore => self.rest.built(Feature::Pref(Pref::Region)),
+        })
     }
     fn draft(&mut self, chat: u32) -> Option<&mut dyn TextBuf> {
         if self.can_write(chat) { self.talk.draft(chat) } else { None }
@@ -1067,6 +1077,10 @@ forward!(rest: Radios {
         if r == Radio::Wifi && self.nets.is_open() && state.on == Some(true) {
             state.detail = self.nets.detail(self.words);
         }
+        #[cfg(feature = "cellular")]
+        if r == Radio::Cellular && state.on == Some(true) {
+            state.detail = self.cell.detail(self.words);
+        }
         state
     }
     fn set_radio(&mut self, r: Radio, on: bool) {
@@ -1093,6 +1107,8 @@ forward!(rest: Radios {
         if self.nets.is_open() { self.nets.forget(i) } else { self.rest.forget(i) }
     }
 });
+// With `cellular` this is in `cell`.
+#[cfg(not(feature = "cellular"))]
 forward!(rest: Phone {
     &call() -> Option<Call>;
     dial(number: &str);

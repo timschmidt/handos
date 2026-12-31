@@ -138,7 +138,7 @@ fn files(heading: &str) -> &'static [&'static str] {
         "Notes" => &["notes"],
         "Categories" => &["categories"],
         "Messages" => &["messages", "mesh"],
-        "Phone" => &["phone"],
+        "Phone" => &["phone", "messages"],
         "Pictures" => &["pictures"],
         "Maps" => &["maps"],
         "Places and tracks" => &["walks"],

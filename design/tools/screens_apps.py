@@ -472,6 +472,75 @@ def call(c):
     ui.bar(c, "Note", "Home")
 
 
+def keypad(c, state):
+    """The keypad before anything is typed: how far the modem is, and what nobody promises."""
+    ui.title(c, "Phone", ui.ON_4G)
+    ui.tabs(c, TOP, ("Keypad", "Recent", "Contacts"), 0)
+    c.text(120, 66, state, "uib", align="c")
+    c.text(120, 90, "Do not count on it for emergency calls", "small", align="c")
+    for i, k in enumerate("123456789*0#"):
+        x, y = 12 + (i % 3) * 74, 108 + (i // 3) * 43
+        c.frame(x, y, 68, 39, 1, r=5)
+        c.text(x + 34, y + 11, k, "num24", align="c")
+
+
+@screen("33e-no-network", "Phone (4G model) before there is a network. A call says why it cannot be made.", COM)
+def no_network(c):
+    keypad(c, "Looking for a network")
+    ui.bar(c, ("icon:call|Call", {"on": True, "w": 90}), "SMS", right=("icon:erase",))
+
+
+@screen("33f-cellular-ask", "Switching on Cellular (4G model). A modem that looks for a network sends, so the owner hears that first.", COM)
+def cellular_ask(c):
+    ui.title(c, "Radios", back=True)
+    rows = [("Wi-Fi", "Attic · 192.168.4.23", 1), ("Bluetooth", "Off", 0), ("LoRa mesh", "MeshCore · 869.6 MHz · 14 nodes", 1),
+            ("Cellular", "Off", 0), ("GPS", "Off · last fix 09:12", 0)]
+    for i, (a, b, on) in enumerate(rows):
+        ui.row(c, TOP + 35 + i * ROW, a, b, toggle=on, chev=a != "Bluetooth")
+    ui.row(c, TOP, "Aeroplane mode", toggle=False, bold=True)
+    c.rect(0, TOP + 33, W, 2)
+    y = TOP + 35 + 5 * ROW + 8
+    c.text(8, y, "Power used by radios today", "smallb")
+    for i, (n, v) in enumerate((("LoRa", .52), ("Wi-Fi", .31), ("GPS", .12))):
+        c.text(8, y + 15 + i * 13, n, "small")
+        ui.progress(c, 60, y + 15 + i * 13, 140, v)
+        c.text(232, y + 15 + i * 13, f"{round(v * 100)}%", "small", align="r")
+    ui.bar(c, "Region…", "Details", right=("Reticulum",))
+    ui.dialog(c, "Cellular", "The modem looks for a network and says which SIM card it has. Calls and texts can cost money.",
+              [("Cancel", {"default": True}), ("Switch on", {})], "alert")
+
+
+@screen("33c-sim-pin", "The PIN of the SIM card (4G model). Each try is the owner's: nothing is tried by itself.", COM)
+def sim_pin(c):
+    keypad(c, "The SIM card wants its PIN")
+    ui.bar(c, ("SIM PIN", {"on": True}), right=("icon:erase",))
+    x, y, w = ui.dialog(c, "The SIM card wants its PIN", "3 tries left", [("Cancel", {}), ("Unlock", {"default": True, "disabled": True})], extra=46, y=150)
+    c.text(x + 12, y - 2, "SIM PIN", "smallb")
+    ui.field(c, x + 12, y + 12, w - 24, "12", True, 26)
+
+
+@screen("33d-sim-puk", "After three wrong ones the card wants its PUK, and gets a new PIN with it.", COM)
+def sim_puk(c):
+    keypad(c, "The SIM card wants its PUK")
+    ui.bar(c, ("SIM PIN", {"on": True}), right=("icon:erase",))
+    x, y, w = ui.dialog(c, "The SIM card wants its PUK", "9 tries left", [("Cancel", {}), ("Unlock", {"default": True, "disabled": True})], extra=92, y=118)
+    for i, label in enumerate(("PUK, 8 digits", "New PIN, 4 to 8 digits")):
+        c.text(x + 12, y - 2 + 46 * i, label, "smallb")
+        ui.field(c, x + 12, y + 12 + 46 * i, w - 24, "", i == 0, 26)
+
+
+@screen("34b-incoming", "Somebody calls. The page comes over the lock too, and then leads nowhere else. No key answers by chance.", COM)
+def incoming(c):
+    ui.title(c, "Call", ui.ON_4G, back=True)
+    c.frame(84, 40, 72, 72, 2, r=8)
+    c.text(120, 62, "PD", "num24", align="c")
+    c.text(120, 126, "Priya Devi", "head", align="c")
+    c.text(120, 148, "+44 555 0163", "ui", align="c")
+    c.text(120, 172, "Calls you", "head", align="c")
+    ui.button(c, 8, 232, 108, "Decline", "close", h=50)
+    ui.button(c, 124, 232, 108, "Answer", "call", on=True, h=50)
+
+
 # -- Maps ----------------------------------------------------------------------
 def town(c, y0=TOP, y1=BOT, ox=0, oy=0, labels=True, z=1.0):
     """An invented place, in the 1-bit map style."""

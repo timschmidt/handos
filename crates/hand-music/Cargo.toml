@@ -21,7 +21,7 @@ tools = []
 
 [dependencies]
 hand-ui = { path = "../hand-ui" }
-hand-apps = { path = "../hand-apps" }
+hand-apps = { path = "../hand-apps", default-features = false }
 hand-fs = { path = "../hand-fs" }
 hand-index = { path = "../hand-index" }
 hand-library = { path = "../hand-library" }

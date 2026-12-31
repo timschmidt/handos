@@ -25,7 +25,7 @@ mod messages;
 mod music;
 mod notes;
 mod parts;
-mod phone;
+pub(crate) mod phone;
 mod pick;
 mod pictures;
 pub(crate) mod pin;
@@ -164,7 +164,10 @@ screens! {
     Post: post::Post,
     WriteTo: post::WriteTo,
     Phone: phone::Phone,
+    /// The call that rings or runs. A locked device shows it too, and nothing else with it.
     InCall: phone::InCall,
+    /// Sheet: the PIN of the SIM card, or its PUK.
+    SimPin: phone::SimPin,
     Files: files::Files,
     Calculator: calculator::Calculator,
     Games: games::Games,

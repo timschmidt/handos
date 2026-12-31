@@ -931,6 +931,13 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         Some((id, s.contact(id)?.0.name))
     }
 
+    /// Another number whenever [`whose`](Self::whose) may answer otherwise.
+    #[cfg(feature = "cellular")]
+    pub(crate) fn contacts_state(&self) -> u32 {
+        let s = self.0.borrow();
+        s.store.epoch_of(Kind::CONTACT) << 1 | u32::from(s.store.is_locked())
+    }
+
     /// The mesh address in a contact, as it was typed.
     #[must_use]
     pub fn mesh_of(&self, id: u32) -> Option<Str<72>> {

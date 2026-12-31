@@ -13,11 +13,12 @@
 //! others when somebody scrolls back to them.
 
 use super::friends::{Friend, Own};
+use super::numbers::{CELLULAR, Calls, RECORD, is_text};
 use super::{CHATS, Delivery, Kept, LINES, NONE, PEERS, POST, Room, Str, Talk};
 use crate::{blank, finish};
 use core::cell::RefCell;
 use embedded_storage_async::nor_flash::{NorFlash, NorFlashError as _};
-use hand_meshcore::model::{Freshness, Kind as Node};
+use hand_meshcore::model::{Freshness, Kind as Node, Name};
 use hand_meshcore::{CONTACT_RECORD, Channel, ChannelId, Contact, ContactId, Identity};
 use hand_pim::messages::{Author, Chat, Delivery as Stored, Form, Keep, Line, Message, Messages};
 use hand_pim::query::{Filter, List, Order, Sorted, Step};
@@ -45,6 +46,7 @@ const PAGE: usize = 2048;
 /// The number of MeshCore in the store.
 const MESHCORE: u8 = 1;
 const RETICULUM: u8 = 2;
+const SMS: u8 = 3;
 /// After a failure the flash gets a pause.
 const RETRY_MS: u64 = 10_000;
 /// Tidying waits until nothing was written for so long.
@@ -275,6 +277,9 @@ impl<F: NorFlash> Inner<'_, F> {
             own.stored = id;
             talk.kept.own = own;
         }
+        if CELLULAR && let Some((id, c)) = finish(self.all.own(SMS, self.page))? {
+            talk.kept.calls = Calls { stored: id, ..Calls::read(c.data) };
+        }
         Ok(())
     }
 
@@ -288,6 +293,17 @@ impl<F: NorFlash> Inner<'_, F> {
         let id = Some(own.stored).filter(|id| *id != 0);
         own.stored = finish(self.all.put_chat(id, &chat, self.page, &mut self.writer))?;
         own.unsaved = false;
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn write_calls(&mut self, talk: &mut Talk<'_>) -> Result<(), Error> {
+        let calls = &mut talk.kept.calls;
+        let mut room = [0; RECORD];
+        let chat = Chat { form: Form::Own, network: SMS, data: calls.write(&mut room), ..Chat::default() };
+        let id = Some(calls.stored).filter(|id| *id != 0);
+        calls.stored = finish(self.all.put_chat(id, &chat, self.page, &mut self.writer))?;
+        calls.unsaved = false;
         Ok(())
     }
 
@@ -305,10 +321,11 @@ impl<F: NorFlash> Inner<'_, F> {
         for l in lines.iter() {
             let last = self.read(l.last).map(|k| k.1);
             let Ok(c) = finish(self.all.chat(l.chat, self.page)) else { continue };
-            if c.network != MESHCORE && c.network != RETICULUM {
+            if c.network != MESHCORE && c.network != RETICULUM && !(CELLULAR && c.network == SMS) {
                 continue;
             }
             let place = match c.form {
+                _ if c.network == SMS => core::str::from_utf8(c.address).ok().and_then(|n| talk.seat_number(n, c.star)),
                 _ if c.network == RETICULUM => {
                     let f = Friend::read(c.address, c.name, c.star, c.heard, c.data);
                     f.and_then(|f| talk.seat_friend(f, true))
@@ -431,6 +448,10 @@ impl<F: NorFlash> Inner<'_, F> {
             self.write_own(talk)?;
             return Ok(true);
         }
+        if CELLULAR && talk.kept.calls.unsaved {
+            self.write_calls(talk)?;
+            return Ok(true);
+        }
         let next = talk.next;
         let line = (0..LINES).map(|i| (next + i) % LINES);
         let line = line.into_iter().find(|i| talk.kept.lines[*i].as_ref().is_some_and(|k| k.unsaved));
@@ -470,6 +491,8 @@ impl<F: NorFlash> Inner<'_, F> {
             Delivery::Relayed(who) => Stored::Relayed(who),
             Delivery::Delivered => Stored::Delivered,
             Delivery::Failed => Stored::Failed,
+            // Nobody can say it any better after a restart.
+            Delivery::Sending | Delivery::Perhaps => Stored::Trying,
         });
         if let (Some(d), true) = (delivery, k.stored != 0) {
             unless_gone(finish(self.all.set_delivery(k.stored, d, self.page, &mut self.writer)))?;
@@ -498,7 +521,11 @@ impl<F: NorFlash> Inner<'_, F> {
     #[inline(never)]
     fn write_chat(&mut self, talk: &mut Talk<'_>, c: usize) -> Result<(), Error> {
         // Whoever the owner wants or has written to stays when room is needed.
-        let star = !super::is_channel(c) && !talk.is_stranger(c);
+        let star = match talk.number(c) {
+            Some(n) => n.lasting,
+            None => !super::is_channel(c) && !talk.is_stranger(c),
+        };
+        let number = talk.number(c).map(|n| n.number);
         let friend = talk.friend(c).copied();
         let r = &mut talk.kept.rooms[c];
         r.due = NONE;
@@ -517,6 +544,11 @@ impl<F: NorFlash> Inner<'_, F> {
         let (record, key, name);
         let (data, address);
         match c.checked_sub(PEERS) {
+            _ if is_text(c) => {
+                let Some(n) = &number else { return Ok(()) };
+                name = Name::new("");
+                (chat.network, chat.form, chat.address) = (SMS, Form::Person, n.as_bytes());
+            }
             _ if c >= POST => {
                 let Some(f) = friend else { return Ok(()) };
                 data = f.data();
@@ -619,6 +651,7 @@ fn kept(id: u32, m: &Message<'_>) -> Kept {
             Stored::Relayed(by) => Delivery::Relayed(by.into()),
             Stored::Delivered => Delivery::Delivered,
             Stored::Failed => Delivery::Failed,
+            Stored::Trying => Delivery::Perhaps,
         }),
         id: None,
         stored: id,

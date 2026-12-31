@@ -1,6 +1,7 @@
 //! Somebody who wants something of the modem, and a clock that runs as fast as nothing happens.
+#![allow(dead_code, reason = "each user takes what it needs")]
 
-use super::Fake;
+use crate::fake::Fake;
 use core::cell::{Cell, RefCell};
 use core::future::{Future, poll_fn};
 use core::pin::pin;
@@ -82,6 +83,26 @@ impl Bench {
             idle = if next <= now { idle + 1 } else { 0 };
             assert!(idle < 10_000, "somebody turns in a circle");
             s.now.set(next.clamp(now, now + 1_000));
+        }
+    }
+
+    /// Runs a driver that somebody else has made with this as its UART, pins and clock, until this moment.
+    pub fn go(&self, mut driver: core::pin::Pin<&mut dyn Future<Output = ()>>, to: u64) {
+        let s = &*self.0;
+        let mut cx = Context::from_waker(Waker::noop());
+        loop {
+            // Whoever woke it did not say so: twice does for what it says to itself.
+            for _ in 0..2 {
+                s.until.set(u64::MAX);
+                s.fake.borrow_mut().set_time(s.now.get());
+                assert!(driver.as_mut().poll(&mut cx).is_pending());
+            }
+            let now = s.now.get();
+            if now >= to {
+                return;
+            }
+            let next = s.fake.borrow().next().filter(|t| *t > now).unwrap_or(u64::MAX).min(s.until.get());
+            s.now.set(next.clamp(now + 1, to));
         }
     }
 

@@ -7,7 +7,7 @@
 //! strangers who write push out each other, and nobody pushes out the owner's
 //! own people.
 
-use super::{CHATS, Delivery, Dice, Kept, Notice, POST, SOON_MS, STRANGERS, Str, TOO_OLD, Talk, text};
+use super::{Delivery, Dice, Kept, Notice, POST, SOON_MS, STRANGERS, Str, TEXTS, TOO_OLD, Talk, text};
 use crate::post::{Account, Became, FRIENDS, Heard, Known, Line, Piece, Told, Way};
 use core::fmt::Write as _;
 use embassy_sync::blocking_mutex::raw::RawMutex;
@@ -162,6 +162,10 @@ fn hex<const N: usize>(b: &[u8]) -> Str<N> {
     s
 }
 
+fn is_friend(chat: u8) -> bool {
+    (POST..TEXTS).contains(&chat.into())
+}
+
 impl Friend {
     /// The contact in the store has the rest.
     pub fn read(address: &[u8], name: &str, lasting: bool, heard: u32, data: &[u8]) -> Option<Self> {
@@ -231,7 +235,7 @@ impl Talk<'_> {
     /// one of the owner's people, also gets that of a stranger who wrote.
     pub(crate) fn seat_friend(&mut self, f: Friend, writes: bool) -> Option<usize> {
         let mut best: Option<((bool, bool, u32), usize)> = None;
-        for chat in POST..CHATS {
+        for chat in POST..TEXTS {
             let Some(there) = self.friend(chat) else {
                 best = Some(((false, false, 0), chat));
                 break;
@@ -258,7 +262,7 @@ impl Talk<'_> {
     pub(crate) fn thin_out_friends(&mut self, new: usize) {
         loop {
             let (mut own, mut strangers, mut first) = (0, 0, None);
-            for chat in (POST..CHATS).filter(|c| self.friend(*c).is_some()) {
+            for chat in (POST..TEXTS).filter(|c| self.friend(*c).is_some()) {
                 if !self.is_stranger(chat) {
                     own += 1;
                 } else if self.has_written(chat) {
@@ -328,7 +332,7 @@ impl Talk<'_> {
                 Became::Delivered => Delivery::Delivered,
                 Became::Failed => Delivery::Failed,
             };
-            if let Some(i) = self.oldest(|k| k.stored == number && usize::from(k.chat) >= POST) {
+            if let Some(i) = self.oldest(|k| k.stored == number && is_friend(k.chat)) {
                 self.change(i, |k| k.delivery = Some(to));
                 news = Some(Notice::Changed);
             }
@@ -410,7 +414,7 @@ impl Talk<'_> {
         // have the device show a hundred banners.
         let stranger = self.is_stranger(chat);
         let others = |c: usize| self.is_stranger(c) && self.kept.rooms[c].unread > 0;
-        let one_more = stranger && (POST..CHATS).any(others);
+        let one_more = stranger && (POST..TEXTS).any(others);
         let Some(r) = self.kept.rooms.get_mut(chat) else { return Notice::Changed };
         r.unread += 1;
         if r.unread == 1 {
@@ -437,8 +441,7 @@ impl Talk<'_> {
     /// Gives the connection what waits, the oldest first. Only what is in the
     /// store: after a restart the same message must be known as the same.
     fn give_on<M: RawMutex>(&mut self, line: &Line<M>) {
-        let waits =
-            |k: &Kept| usize::from(k.chat) >= POST && matches!(k.delivery, Some(Delivery::Waiting | Delivery::Sent));
+        let waits = |k: &Kept| is_friend(k.chat) && matches!(k.delivery, Some(Delivery::Waiting | Delivery::Sent));
         line.keep_out(|n| {
             self.kept.lines.iter().flatten().any(|k| k.stored == n && waits(k) && !self.is_hidden(k.chat.into()))
         });
@@ -492,8 +495,7 @@ impl Talk<'_> {
 
     /// Nothing that waits can be sent by somebody else.
     fn give_up(&mut self) {
-        let waits =
-            |k: &Kept| usize::from(k.chat) >= POST && matches!(k.delivery, Some(Delivery::Waiting | Delivery::Sent));
+        let waits = |k: &Kept| is_friend(k.chat) && matches!(k.delivery, Some(Delivery::Waiting | Delivery::Sent));
         while let Some(i) = self.oldest(waits) {
             self.change(i, |k| k.delivery = Some(Delivery::Failed));
         }

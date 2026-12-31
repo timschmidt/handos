@@ -32,6 +32,25 @@ pub struct Chat {
     pub stranger: bool,
 }
 
+impl Modem {
+    /// Its place in `Strings::modem_says`; `None` if there is nothing to say.
+    #[must_use]
+    pub fn place(self) -> Option<usize> {
+        Some(match self {
+            Self::Off => 0,
+            Self::Starting => 1,
+            Self::NoSim => 2,
+            Self::Pin(_) => 3,
+            Self::Puk(_) => 4,
+            Self::BadSim => 5,
+            Self::Searching => 6,
+            Self::Denied => 7,
+            Self::Failed => 8,
+            Self::Ready => return None,
+        })
+    }
+}
+
 impl Chat {
     /// The end of the key, which stands behind the name if somebody else goes
     /// by the same one.
@@ -51,6 +70,10 @@ pub enum Delivery {
     Relayed(Str<32>),
     Delivered,
     Failed,
+    /// The modem has it, or the power went while it had it.
+    Sending,
+    /// Nobody can say whether it went out. Only the owner sends it again.
+    Perhaps,
 }
 
 /// The time by the sender's clock, where it says something.
@@ -286,11 +309,56 @@ pub struct Call {
     pub number: Str<24>,
     /// `None` while it rings.
     pub seconds: Option<u32>,
+    /// They call us.
+    pub incoming: bool,
     pub muted: bool,
     pub speaker: bool,
 }
 
+/// How far the modem is. The numbers of those without a value are places in `Strings::modem_says`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Modem {
+    #[default]
+    Off,
+    Starting,
+    NoSim,
+    /// It wants its PIN. So many tries are left, if the card says it.
+    Pin(Option<u8>),
+    /// It is blocked, and wants its PUK.
+    Puk(Option<u8>),
+    BadSim,
+    Searching,
+    /// The network does not want this SIM card.
+    Denied,
+    /// The modem does not answer.
+    Failed,
+    Ready,
+}
+
 pub trait Phone {
+    fn modem(&self) -> Modem {
+        Modem::Ready
+    }
+    /// 0 to 4.
+    fn cell_bars(&self) -> u8 {
+        3
+    }
+    /// Tries this PIN once; with a PUK it becomes the new one.
+    fn open_sim(&mut self, _puk: &str, _pin: &str) {}
+    fn answer(&mut self) {}
+    /// Calls that nobody took since the list was last looked at.
+    fn missed_calls(&self) -> u32 {
+        0
+    }
+    fn see_missed(&mut self) {}
+    /// The conversation with this number, for text messages.
+    fn text_to(&mut self, _number: &str) -> Option<u32> {
+        None
+    }
+    /// Whom a conversation is with; empty where it has no number.
+    fn number_of(&self, _chat: u32) -> Str<24> {
+        Str::new()
+    }
     fn call(&self) -> Option<Call>;
     fn dial(&mut self, number: &str);
     fn hang_up(&mut self);

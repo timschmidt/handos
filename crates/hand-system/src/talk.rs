@@ -11,9 +11,13 @@
 
 mod friends;
 mod mail;
+mod numbers;
 
 pub use friends::parse_address;
 pub use mail::{Bag, Mail, SIZE};
+pub use numbers::NUMBERS;
+#[cfg(feature = "cellular")]
+pub(crate) use numbers::{Past, plain};
 
 use crate::post::FRIENDS;
 use core::fmt::Write as _;
@@ -30,6 +34,7 @@ use hand_meshcore::{
 use hand_pim::zone::{Zone, ZoneRule};
 use hand_ui::font::UI_BOLD;
 use hand_ui::{Str, TextBuf, text};
+use numbers::{Calls, Number, TEXTS, is_text};
 
 /// People, repeaters, rooms and sensors that are remembered.
 pub const PEERS: usize = 64;
@@ -39,7 +44,7 @@ pub const CHANNELS: usize = 8;
 pub const LINES: usize = 256;
 /// Where the people of the other network begin, see [`friends`].
 const POST: usize = PEERS + CHANNELS;
-const CHATS: usize = POST + FRIENDS;
+const CHATS: usize = TEXTS + NUMBERS;
 /// So many people whom the owner has not answered can have a conversation here
 /// at most. Then one of them makes room for the next: anybody with a radio can
 /// be as many people as they like.
@@ -174,6 +179,8 @@ pub struct Letters {
     rooms: [Room; CHATS],
     friends: [Option<Friend>; FRIENDS],
     own: Own,
+    numbers: [Option<Number>; NUMBERS],
+    calls: Calls,
 }
 
 impl Default for Letters {
@@ -185,7 +192,14 @@ impl Default for Letters {
 impl Letters {
     #[must_use]
     pub const fn new() -> Self {
-        Self { lines: [const { None }; LINES], rooms: [Room::NEW; CHATS], friends: [None; FRIENDS], own: Own::NEW }
+        Self {
+            lines: [const { None }; LINES],
+            rooms: [Room::NEW; CHATS],
+            friends: [None; FRIENDS],
+            own: Own::NEW,
+            numbers: [None; NUMBERS],
+            calls: Calls::NEW,
+        }
     }
 }
 
@@ -337,6 +351,7 @@ impl<'m> Talk<'m> {
         self.leaving = None;
         self.kept.own.wipe();
         self.kept.friends = [None; FRIENDS];
+        (self.kept.numbers, self.kept.calls) = ([None; NUMBERS], Calls::NEW);
         self.unknown = !0;
     }
 
@@ -539,6 +554,7 @@ impl<'m> Talk<'m> {
         if l.node {
             self.node.remove_contact(ContactId(l.chat as u16));
             self.remove_friend(l.chat);
+            self.remove_number(l.chat);
             self.forget(l.chat);
             return;
         }
@@ -568,6 +584,9 @@ impl<'m> Talk<'m> {
     /// Somebody whom the owner has neither written to nor kept nor made a
     /// favourite. A channel is nobody.
     pub(crate) fn is_stranger(&self, chat: usize) -> bool {
+        if is_text(chat) {
+            return !self.is_known(chat);
+        }
         if let Some(f) = self.friend(chat) {
             return !f.lasting;
         }
@@ -683,7 +702,9 @@ impl<'m> Talk<'m> {
             _ if k.delivery.is_some() => None,
             Freshness::Old => Some(SentTime::Earlier(when())),
             Freshness::Ahead => Some(SentTime::Ahead(when())),
-            Freshness::New if is_channel(k.chat.into()) && far => Some(SentTime::At(when())),
+            Freshness::New if (is_channel(k.chat.into()) || is_text(k.chat.into())) && far => {
+                Some(SentTime::At(when()))
+            }
             Freshness::New => None,
         };
         Line { author, text, at, sent, hops: k.hops, dbm: k.dbm, unproven: k.unproven, delivery: k.delivery }
@@ -735,6 +756,9 @@ impl<'m> Talk<'m> {
 
     /// Which place in the table of chats this is, in the common model.
     fn place(&self, chat: usize) -> Option<Place> {
+        if is_text(chat) {
+            return Address::new(Network::Sms, self.number(chat)?.number.as_bytes()).map(Place::Direct);
+        }
         if chat >= POST {
             return Address::new(Network::Reticulum, &self.friend(chat)?.address).map(Place::Direct);
         }
@@ -751,10 +775,13 @@ impl<'m> Talk<'m> {
     /// The name to show. Anybody can take a name that somebody else has here:
     /// then each of them has the end of their key behind it.
     fn name(&self, chat: usize) -> Str<32> {
+        if is_text(chat) {
+            return self.text_name(chat);
+        }
         let name = self.own_name(chat);
         let Some(Place::Direct(address)) = self.place(chat) else { return name };
         let there = |c: usize| c != chat && self.place(c).is_some() && !self.node_leaves(c);
-        if !(0..CHATS).any(|c| there(c) && alike(&name, &self.own_name(c))) {
+        if !(0..TEXTS).any(|c| there(c) && alike(&name, &self.own_name(c))) {
             return name;
         }
         // So short that every list and title has room for all of it.
@@ -865,6 +892,9 @@ impl<'m> Talk<'m> {
     }
 
     fn say(&mut self, chat: usize, text: &str) -> bool {
+        if is_text(chat) {
+            return self.say_to_number(chat, text);
+        }
         if chat >= POST {
             return self.say_to_friend(chat, text);
         }
@@ -899,7 +929,7 @@ impl<'m> Talk<'m> {
     /// Everybody, the last one heard first.
     fn nearest_in_time(&self) -> ([u8; PEERS + FRIENDS], usize) {
         let (mut order, mut n) = ([0; PEERS + FRIENDS], 0);
-        let friends = (POST..CHATS).filter(|c| self.friend(*c).is_some());
+        let friends = (POST..TEXTS).filter(|c| self.friend(*c).is_some());
         let peers = self.node.contacts().map(|c| usize::from(c.0.0));
         for chat in peers.chain(friends).filter(|c| !self.node_leaves(*c)) {
             (order[n], n) = (chat as u8, n + 1);
@@ -1039,7 +1069,11 @@ impl Messages for Talk<'_> {
         let last = self.lines(c).next().or(room.and_then(|r| r.last.as_ref()));
         Some(Chat {
             id,
-            net: if c >= POST { Net::Reticulum } else { Net::MeshCore },
+            net: match c {
+                _ if is_text(c) => Net::Sms,
+                POST.. => Net::Reticulum,
+                _ => Net::MeshCore,
+            },
             name: self.name(c),
             author: last.map_or(Str::new(), |k| k.author),
             mine: last.is_some_and(|k| k.delivery.is_some()),
@@ -1047,7 +1081,8 @@ impl Messages for Talk<'_> {
             at: last.map_or(self.local(self.now.unix), |k| self.local(k.at)),
             unread: room.map_or(0, |r| r.unread),
             channel: c.checked_sub(PEERS).filter(|_| c < POST).map(|c| c as u32),
-            stranger: self.is_stranger(c),
+            // Of a number it says nothing: the number is what one sees.
+            stranger: !is_text(c) && self.is_stranger(c),
         })
     }
     fn message(&self, chat: u32, back: usize) -> Option<Line> {
@@ -1064,6 +1099,7 @@ impl Messages for Talk<'_> {
         if chat >= POST {
             if !self.kept.rooms[chat].draft.is_empty() {
                 self.keep_friend(chat);
+                self.keep_number(chat);
             }
         } else if !self.kept.rooms[chat].draft.is_empty() && self.node.contact(id).is_some_and(|c| !c.lasting) {
             self.node.set_lasting(id, true);

@@ -390,7 +390,7 @@ impl Radios for Fake {
             Radio::Cellular if !self.modem => {
                 return RadioState { detail: "Not fitted (audio model)".into(), ..RadioState::default() };
             }
-            Radio::Cellular => (on, "LTE", "LTE · data off".into(), 0),
+            Radio::Cellular => (on && self.comms.modem != Modem::Off, "LTE", "LTE · data off".into(), 0),
         };
         let off = if r == Radio::Gps { "Off · last fix 09:12" } else { "Off" };
         RadioState {
@@ -406,7 +406,7 @@ impl Radios for Fake {
             Radio::Bluetooth => self.bluetooth = on,
             Radio::Mesh => self.mesh = on,
             Radio::Gps => self.gps = on,
-            Radio::Cellular => {}
+            Radio::Cellular => self.comms.modem = if on { Modem::Ready } else { Modem::Off },
         }
     }
     fn networks(&self) -> usize {

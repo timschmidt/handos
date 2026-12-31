@@ -30,5 +30,8 @@ pub use modem::{
     Body, Call, Clock, Ended, Fate, How, Modem, Order, Owner, Phase, Pins, Radio, SEND, Work, is_number, seconds,
 };
 
+/// A text of fixed size.
+pub type Name<const N: usize> = heapless::String<N>;
+
 /// A phone number, or the name that a sender has instead of one.
-pub type Who = heapless::String<32>;
+pub type Who = Name<32>;

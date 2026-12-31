@@ -66,7 +66,7 @@ pub fn app_of(id: Id, arg: u32) -> Option<usize> {
         TaskEdit => Tasks,
         NoteEdit => Notes,
         Conversation | Nodes | Channel | Post | WriteTo => Messages,
-        InCall => Phone,
+        InCall | SimPin => Phone,
         Picture => Pictures,
         Library | Shelf | Queue => Music,
         Page | Contents => Books,

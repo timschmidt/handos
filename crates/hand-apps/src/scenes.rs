@@ -9,7 +9,7 @@ use crate::fake::Fake;
 use crate::screen::Notice;
 use crate::services::{
     Age, Agenda, AreaPlan, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection, Delivery, Drawer, Errand,
-    Field, Finding, Incoming, Maps, Moment, Offer, Outgoing, Pairing, Pref, Receiving, Record, Records, Saving,
+    Field, Finding, Incoming, Maps, Modem, Moment, Offer, Outgoing, Pairing, Pref, Receiving, Record, Records, Saving,
     SentTime, Settings, Shows, Space, SyncNews, System, Tape, Test, Tested, Times, Trip, Trouble, UpdateState, Verdict,
     Wants,
 };
@@ -35,7 +35,7 @@ fn next() -> Offer {
 }
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 214] = [
+pub static SCENES: [(&str, Scene); 219] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -324,6 +324,35 @@ pub static SCENES: [(&str, Scene); 214] = [
         s.sys.modem = true;
         s.sys.comms.talk();
         s.open(Id::InCall, 0);
+    }),
+    ("33f-cellular-ask", |s| {
+        s.sys.modem = true;
+        s.sys.comms.modem = Modem::Off;
+        s.open(Id::Radios, 0);
+        s.tap(214, 172);
+    }),
+    ("33c-sim-pin", |s| {
+        s.sys.modem = true;
+        s.sys.comms.modem = Modem::Pin(Some(3));
+        s.open(Id::Phone, 0);
+        s.tap(36, 303);
+        s.type_text("12");
+    }),
+    ("33d-sim-puk", |s| {
+        s.sys.modem = true;
+        s.sys.comms.modem = Modem::Puk(Some(9));
+        s.open(Id::Phone, 0);
+        s.tap(36, 303);
+    }),
+    ("33e-no-network", |s| {
+        s.sys.modem = true;
+        s.sys.comms.modem = Modem::Searching;
+        s.open(Id::Phone, 0);
+    }),
+    ("34b-incoming", |s| {
+        s.sys.modem = true;
+        s.sys.comms.ring();
+        s.shell.notify(&mut s.sys, Notice::Call, s.now);
     }),
     ("35-channel", |s| s.open(Id::Channel, 1)),
     ("36-reticulum", |s| {

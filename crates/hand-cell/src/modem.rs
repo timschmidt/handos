@@ -216,8 +216,8 @@ const SMS_EVERY: u64 = 300_000;
 const AGAIN: u64 = 5_000;
 /// A text that the network did not take waits so long.
 const SEND_AGAIN: u64 = 60_000;
-/// Between two starts of a modem that fails.
-const PAUSES: [u64; 4] = [2_000, 30_000, 120_000, 900_000];
+/// Between two starts of a modem that fails, in seconds.
+const PAUSES: [u16; 4] = [2, 30, 120, 900];
 
 /// Why there is nothing more to do with this start of the modem.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -458,7 +458,7 @@ impl<'w, U: Read + Write, P: Pins, C: Clock, O: Owner> Modem<'w, U, P, C, O> {
                 Break::Dead => {
                     self.tell(Phase::Failed);
                     self.down().await;
-                    let pause = PAUSES[self.failures.min(PAUSES.len() - 1)];
+                    let pause = u64::from(PAUSES[self.failures.min(PAUSES.len() - 1)]) * 1000;
                     self.failures += 1;
                     self.pause(pause).await;
                 }

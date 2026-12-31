@@ -3,6 +3,7 @@
 use super::Id;
 use super::contacts::hops_text;
 use super::parts::{choose, restore_list, save_list};
+use super::phone;
 use crate::screen::{Cx, Gone, Message, Nav, Question, Resume, Screen};
 use crate::services::{Chat, Delivery, Feature, Line, Moment, Net, Pref, SentTime};
 use crate::strings::Strings;
@@ -39,6 +40,20 @@ impl Messages {
             Some(n) => (0..cx.sys.chats()).filter_map(|i| cx.sys.chat_row(i)).filter(|c| c.net == *n).nth(i),
         }
     }
+}
+
+/// Where something new can be written: the places in `Strings::nets`, the page for each, and how many there are.
+fn ways(cx: &Cx<'_>) -> ([(usize, Id); 3], usize) {
+    let all = [
+        (cx.sys.built(Feature::Pref(Pref::Region)), (0, Id::Nodes)),
+        (cx.sys.built(Feature::App(Id::Post)), (1, Id::WriteTo)),
+        (phone::is_there(cx.sys), (2, Id::Phone)),
+    ];
+    let (mut out, mut n) = ([(0, Id::Nodes); 3], 0);
+    for (_, way) in all.into_iter().filter(|a| a.0) {
+        (out[n], n) = (way, n + 1);
+    }
+    (out, n)
 }
 
 /// Deletes with a way back. A channel stays, without its messages.
@@ -102,10 +117,10 @@ impl Screen for Messages {
         let mut bar = ui.bar();
         let post = cx.sys.built(Feature::App(Id::Post));
         if bar.left(s.new) {
-            match (post, cx.sys.built(Feature::Pref(Pref::Region))) {
-                (true, true) => choose(cx, NEW, &s.nets[..2], None),
-                (true, false) => nav = Nav::Go(Id::WriteTo, 0),
-                _ => nav = Nav::Go(Id::Nodes, 0),
+            let (ways, n) = ways(cx);
+            match n {
+                0 | 1 => nav = Nav::Go(ways[0].1, 0),
+                _ => choose(cx, NEW, ways[..n].iter().map(|w| s.nets[w.0]), None),
             }
         }
         if cx.sys.built(Feature::App(Id::Nodes)) || post {
@@ -130,8 +145,10 @@ impl Screen for Messages {
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         match m {
-            Message::Chosen(NEW) => return Nav::Go(Id::Nodes, 0),
-            Message::Chosen(i) if i > NEW => return Nav::Go(Id::WriteTo, 0),
+            Message::Chosen(i) if i >= NEW => {
+                let to = ways(cx).0.get(usize::from(i - NEW)).map_or(Id::Nodes, |w| w.1);
+                return Nav::Go(to, 0);
+            }
             Message::Chosen(i) => (self.net, self.list) = (i.into(), ListState::new()),
             Message::Command(POST) => return Nav::Go(Id::Post, 0),
             Message::Command(_) => {
@@ -235,6 +252,8 @@ fn note(cx: &Cx<'_>, today: i32, m: &Line) -> Str<96> {
             Delivery::Relayed(_) => n.push_str(s.deliveries[2]),
             Delivery::Delivered => n.push_str(s.deliveries[3]),
             Delivery::Failed => n.push_str(s.deliveries[4]),
+            Delivery::Sending => n.push_str(s.deliveries[5]),
+            Delivery::Perhaps => n.push_str(s.deliveries[6]),
         }
     }
     if let Some(h) = m.hops {
@@ -339,6 +358,17 @@ impl Conversation {
         }
     }
 
+    /// The text message that we wrote last, if it may not have gone out. It goes again only by the owner's word.
+    fn unsent(&self, cx: &Cx<'_>) -> Option<Str<240>> {
+        if !phone::is_there(cx.sys) {
+            return None;
+        }
+        let last = (0..).map_while(|i| cx.sys.message(self.id, i)).find(|m| m.delivery.is_some())?;
+        let again = matches!(last.delivery, Some(Delivery::Failed | Delivery::Perhaps));
+        let is_sms = cx.sys.chat(self.id)?.net == Net::Sms;
+        (again && is_sms && cx.sys.can_write(self.id)).then_some(last.text)
+    }
+
     fn send(&mut self, cx: &mut Cx<'_>) {
         let len = cx.sys.draft(self.id).map_or(0, |d| d.text().len());
         if len > cx.sys.limit(self.id) {
@@ -429,8 +459,11 @@ impl Screen for Conversation {
             m.item(s.channel_word, 'D', 0);
         }
         m.item(s.mesh_nodes, 'N', 1);
-        if cx.sys.has(crate::services::Part::Modem) {
+        if phone::is_there(cx.sys) {
             m.item(s.call, 'L', 2);
+        }
+        if self.unsent(cx).is_some() {
+            m.item(s.send_again, 'R', 4);
         }
         if let Some(chat) = cx.sys.chat(self.id) {
             delete_item(cx, m, &chat, 3);
@@ -445,7 +478,18 @@ impl Screen for Conversation {
                 }
             }
             Message::Command(1) => return Nav::Go(Id::Nodes, 0),
-            Message::Command(2) => return Nav::Go(Id::Phone, 0),
+            Message::Command(2) => {
+                let number = cx.sys.number_of(self.id);
+                return if number.is_empty() { Nav::Go(Id::Phone, 0) } else { phone::dial(cx, &number) };
+            }
+            Message::Command(4) => {
+                if let Some(t) = self.unsent(cx)
+                    && let Some(d) = cx.sys.draft(self.id).filter(|d| d.text().is_empty())
+                {
+                    self.edit.insert(d, &t);
+                    self.send(cx);
+                }
+            }
             Message::Command(_) => {
                 if let Some(chat) = cx.sys.chat(self.id) {
                     delete(cx, &chat);

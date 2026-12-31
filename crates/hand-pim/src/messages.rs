@@ -90,6 +90,8 @@ pub enum Delivery<'a> {
     Relayed(&'a str),
     Delivered,
     Failed,
+    /// A modem had it. If it still is so after a restart, nobody can say whether it went out.
+    Trying,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -187,6 +189,7 @@ impl<'a> Message<'a> {
                 Delivery::Relayed(by) => (2, by),
                 Delivery::Delivered => (3, ""),
                 Delivery::Failed => (4, ""),
+                Delivery::Trying => (5, ""),
             };
             o.bytes(&[7, 1, state])?;
             o.field(RELAY, by.as_bytes())?;
@@ -227,6 +230,7 @@ impl<'a> Message<'a> {
             1 => Delivery::Sent,
             2 => Delivery::Relayed(by),
             3 => Delivery::Delivered,
+            5 => Delivery::Trying,
             _ => Delivery::Failed,
         });
         Ok(m)

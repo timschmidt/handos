@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dev-dependencies]
+hand-cell = { path = "../hand-cell" }
 hand-books = { path = "../hand-books" }
 hand-audio = { path = "../hand-audio" }
 hand-testkit = { path = "../hand-testkit" }
@@ -44,7 +45,7 @@ hand-games = { path = "../hand-games" }
 hand-net = { path = "../hand-net" }
 hand-pim = { path = "../hand-pim" }
 hand-update = { path = "../hand-update" }
-hand-system = { path = "../hand-system", features = ["pq", "tls"] }
+hand-system = { path = "../hand-system", features = ["cellular", "pq", "tls"] }
 hand-fs = { path = "../hand-fs", features = ["std"] }
 hand-recorder = { path = "../hand-recorder" }
 hand-ssh = { path = "../hand-ssh" }

@@ -36,6 +36,17 @@ pub const AUDIO_POWER: u8 = 41;
 pub const I2S_BCLK: u8 = 7;
 pub const I2S_DATA: u8 = 8;
 pub const I2S_LRCK: u8 = 9;
+/// On the 4G model a modem has these instead, through a level shifter (schematic of V1.1): it rings by pulling the first
+/// low, sleeps while the second is high, and starts anew while the third is low, which goes to it directly and which it
+/// holds at 1.8 V itself. Its supply is [`AUDIO_POWER`].
+pub const MODEM_RING: u8 = I2S_BCLK;
+pub const MODEM_SLEEP: u8 = I2S_DATA;
+pub const MODEM_RESET: u8 = I2S_LRCK;
+/// Through a transistor: high is the pressed key.
+pub const MODEM_KEY: u8 = 40;
+/// Out of the ESP32, to the modem's RXD, and back.
+pub const MODEM_TX: u8 = 10;
+pub const MODEM_RX: u8 = 11;
 /// The microphone (LilyGO code).
 pub const MIC_DATA: u8 = 17;
 pub const MIC_CLOCK: u8 = 18;

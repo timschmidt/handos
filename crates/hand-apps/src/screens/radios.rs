@@ -78,6 +78,15 @@ impl Screen for Radios {
             let switch = st.on.is_some() && ui.touched(Rect::new(SWITCH_X, at.y, at.w - SWITCH_X, at.h)).clicked;
             let hit = ui.row(at, &row);
             match (st.on, page) {
+                // Switching this one on is sending.
+                (Some(false), page)
+                    if r == Radio::Cellular
+                        && !plane
+                        && (switch || (hit.clicked && (space || page.is_none()))) =>
+                {
+                    let (head, body) = (s.cellular, s.cellular_ask.into());
+                    cx.ask(Question { id: 0, head, body, icon: Some(&icons::ALERT), yes: s.switch_on });
+                }
                 (Some(on), _) if switch || (hit.clicked && space) => set_radio(cx, r, !on),
                 (_, Some(page)) if hit.clicked || hit.held => nav = Nav::Go(page, 0),
                 (Some(on), None) if hit.clicked => set_radio(cx, r, !on),
@@ -111,6 +120,13 @@ impl Screen for Radios {
             nav = Nav::Go(Id::Post, 0);
         }
         nav
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        if let Message::Confirmed(_) = m {
+            set_radio(cx, Radio::Cellular, true);
+        }
+        Nav::Stay
     }
 }
 

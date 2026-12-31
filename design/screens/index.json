@@ -434,10 +434,45 @@
   "grey": false
  },
  {
+  "id": "33c-sim-pin",
+  "group": "Communication",
+  "note": "The PIN of the SIM card (4G model). Each try is the owner's: nothing is tried by itself.",
+  "black": 0.152,
+  "grey": false
+ },
+ {
+  "id": "33d-sim-puk",
+  "group": "Communication",
+  "note": "After three wrong ones the card wants its PUK, and gets a new PIN with it.",
+  "black": 0.157,
+  "grey": false
+ },
+ {
+  "id": "33e-no-network",
+  "group": "Communication",
+  "note": "Phone (4G model) before there is a network. A call says why it cannot be made.",
+  "black": 0.151,
+  "grey": false
+ },
+ {
+  "id": "33f-cellular-ask",
+  "group": "Communication",
+  "note": "Switching on Cellular (4G model). A modem that looks for a network sends, so the owner hears that first.",
+  "black": 0.161,
+  "grey": false
+ },
+ {
   "id": "34-call",
   "group": "Communication",
   "note": "In a call. The largest target ends it. The rest of the system stays usable; the title bar then shows the call.",
   "black": 0.19,
+  "grey": false
+ },
+ {
+  "id": "34b-incoming",
+  "group": "Communication",
+  "note": "Somebody calls. The page comes over the lock too, and then leads nowhere else. No key answers by chance.",
+  "black": 0.122,
   "grey": false
  },
  {

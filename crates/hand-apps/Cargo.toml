@@ -7,6 +7,11 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = ["cellular"]
+# The pages for calls. The usual firmware leaves them out, as no modem can be there.
+cellular = []
+
 [lints]
 workspace = true
 

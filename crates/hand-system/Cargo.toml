@@ -10,7 +10,8 @@ publish = false
 
 [dependencies]
 hand-ui = { path = "../hand-ui" }
-hand-apps = { path = "../hand-apps" }
+hand-cell = { path = "../hand-cell", optional = true }
+hand-apps = { path = "../hand-apps", default-features = false }
 hand-about = { path = "../hand-about" }
 hand-fs = { path = "../hand-fs" }
 hand-books = { path = "../hand-books" }
@@ -52,6 +53,8 @@ zeroize = { version = "1.8", default-features = false }
 tls = ["hand-net/tls"]
 # Post-quantum key exchange for SSH; it needs a stack of 55 KB.
 pq = ["hand-ssh/pq"]
+# Calls and text messages over the modem of the 4G model.
+cellular = ["dep:hand-cell", "hand-apps/cellular"]
 # What works on the network stack of the firmware.
 stack = ["dep:embassy-net"]
 
