@@ -248,7 +248,9 @@ impl Ui<'_> {
         hit.clicked
     }
 
-    /// A pop-up trigger with its text at `(x, y)`; true when it is used.
+    /// A pop-up trigger with its text at `(x, y)`; true when it is used. It
+    /// stands in a row of its own behind a label, and the whole row is touched:
+    /// it looks like one thing.
     pub fn popup(&mut self, x: i32, y: i32, value: &str) -> bool {
         self.popup_in(x, y, value, &UI)
     }
@@ -265,12 +267,13 @@ impl Ui<'_> {
         // The word is small, so the target is as wide as the thumb needs.
         let grow = ((34 - w + 1) / 2).max(4);
         let hit = self.target_in(r, Rect::new(x - grow, y - 13, w + 2 * grow, 34));
-        let on = hit.lit;
+        let row = self.touched(Rect::new(0, y - 8, screen::WIDTH, 28));
+        let on = hit.lit || row.lit;
         if on {
             self.c.round(Rect::new(x - 5, y - 5, w + 9, 19), layout::RADIUS, Ink::Black);
         }
         popup_in(&mut self.c, x, y, value, font, if on { Ink::White } else { Ink::Black });
-        hit.clicked
+        hit.clicked || row.clicked
     }
 
     /// One option of a radio group: a dot, a bold word and a second line.
