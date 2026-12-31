@@ -13,7 +13,7 @@ use hand_apps::services::{Age, Offer, Shows, UpdateState};
 use hand_apps::strings::Strings;
 use hand_fs::{BlockDevice, DirEntry, File, OpenMode, Volume};
 use hand_ui::Str;
-use hand_update::{Ask, Check, Device, Done, Error, HEADER_LEN, Header, Kind, Plan, SECTOR};
+use hand_update::{Ask, Check, Device, Done, Error, HEADER_LEN, Header, Kind, Plan, ROOM, SECTOR};
 
 /// Where files for an update may lie: here, and beside all else in the root.
 pub const FOLDER: &str = "/Updates";
@@ -90,6 +90,12 @@ impl Room {
     pub fn sectors(&mut self) -> &mut [hand_fs::Sector] {
         self.0.as_flattened_mut().as_chunks_mut().0
     }
+
+    /// For the start of a file with its two signatures, or a record of one.
+    fn head(&mut self) -> &mut [u8] {
+        const { assert!(ROOM <= 2 * SECTOR && HEADER_LEN <= ROOM) };
+        self.0.as_flattened_mut()
+    }
 }
 
 /// Goes through both folders for the newest file that is signed for this
@@ -103,6 +109,7 @@ pub async fn look<D: BlockDevice, F: NorFlash>(
     flash: &mut F,
     device: &Device<'_>,
     e: &mut DirEntry,
+    room: &mut Room,
 ) -> Result<Found, Failed> {
     let mut best: Option<(Header, u64, Path)> = None;
     let mut useless = None;
@@ -129,10 +136,10 @@ pub async fn look<D: BlockDevice, F: NorFlash>(
             if path.0.len() != path.1 {
                 continue;
             }
-            let mut head = [0; HEADER_LEN];
+            let head = &mut room.head()[..HEADER_LEN];
             let read = async {
                 let mut f = card.open_entry(e).ok()?;
-                let n = card.read_exact_or_eof(&mut f, &mut head).await.ok()?;
+                let n = card.read_exact_or_eof(&mut f, head).await.ok()?;
                 Some((n, f.size()))
             };
             let opened = match read.await {
@@ -152,32 +159,37 @@ pub async fn look<D: BlockDevice, F: NorFlash>(
         }
     }
     let offer = match &best {
-        Some((h, size, path)) => match weigh(flash, device, h, *size).await {
+        Some((h, size, path)) => match weigh(flash, device, h, *size, room).await {
             Ok(o) => return Ok(Found::File(o, *path)),
             Err(why @ Failed::Update(Error::State | Error::Flash | Error::Setup)) => return Err(why),
             Err(why) => Some(why),
         },
         None => useless,
     };
-    if let Some(version) = waiting(flash, device).await {
+    if let Some(version) = waiting(flash, device, room).await {
         return Ok(Found::Waits(version));
     }
     Ok(offer.map_or(Found::Nothing, Found::Useless))
 }
 
 /// The version that runs and whose part for apps is still missing.
-pub async fn waiting<F: NorFlash>(flash: &mut F, device: &Device<'_>) -> Option<Str<48>> {
-    device.waiting(flash).await.ok().flatten().map(|p| p.header().version().into())
+pub async fn waiting<F: NorFlash>(flash: &mut F, device: &Device<'_>, room: &mut Room) -> Option<Str<48>> {
+    device.waiting(flash, room.head()).await.ok().flatten().map(|p| p.header().version().into())
 }
 
 /// What the owner is asked about this file.
-async fn weigh<F: NorFlash>(flash: &mut F, device: &Device<'_>, h: &Header, size: u64) -> Result<Offer, Failed> {
-    let head = h.to_bytes();
-    let (age, plan) = match device.plan(flash, &head, Some(size), Ask::Newer).await {
+async fn weigh<F: NorFlash>(
+    flash: &mut F,
+    device: &Device<'_>,
+    h: &Header,
+    size: u64,
+    room: &mut Room,
+) -> Result<Offer, Failed> {
+    let (age, plan) = match device.plan(flash, h, Some(size), Ask::Newer, room.head()).await {
         Ok(p) => (Age::Newer, p),
         // Those are the owner's to decide.
         Err(e @ (Error::Older | Error::Nothing | Error::Interface)) => {
-            let agreed = device.plan(flash, &head, Some(size), Ask::OwnerAgreed(h.build)).await;
+            let agreed = device.plan(flash, h, Some(size), Ask::OwnerAgreed(h.build), room.head()).await;
             let age = match e {
                 Error::Older => Age::Older,
                 Error::Nothing => Age::Same,
@@ -213,14 +225,29 @@ pub enum Step {
     Writes(u16),
 }
 
-async fn begin<D: BlockDevice>(
+/// The start of the file, in [`Room::head`]. What comes after it is read next.
+async fn begin<'r, D: BlockDevice>(
     card: &mut Volume<'_, D>,
-    path: &str,
-) -> Result<(File, [u8; HEADER_LEN], usize), Failed> {
-    let mut file = card.open(path, OpenMode::Read).await.map_err(|_| Failed::Card)?;
-    let mut head = [0; HEADER_LEN];
-    let n = card.read_exact_or_eof(&mut file, &mut head).await.map_err(|_| Failed::Card)?;
-    Ok((file, head, n))
+    file: &mut File,
+    room: &'r mut Room,
+) -> Result<&'r [u8], Failed> {
+    let head = &mut room.head()[..HEADER_LEN];
+    file.set_position(0);
+    let n = card.read_exact_or_eof(file, head).await.map_err(|_| Failed::Card)?;
+    Ok(&head[..n])
+}
+
+/// Keeps the start of the file in the flash, so that its part for apps is not
+/// forgotten.
+async fn note<D: BlockDevice, F: NorFlash>(
+    card: &mut Volume<'_, D>,
+    flash: &mut F,
+    device: &Device<'_>,
+    file: &mut File,
+    plan: &Plan,
+    room: &mut Room,
+) -> Result<(), Failed> {
+    Ok(device.note(flash, plan, begin(card, file, room).await?).await?)
 }
 
 /// What is to be installed.
@@ -256,7 +283,7 @@ pub async fn install<D: BlockDevice, F: NorFlash, R>(
 ) -> Result<Done, Broken> {
     match put(card, flash, device, wish, room, rest, tell).await {
         Ok(done) => Ok(done),
-        Err(why) => Err((why, waiting(flash, device).await.is_some())),
+        Err(why) => Err((why, waiting(flash, device, room).await.is_some())),
     }
 }
 
@@ -269,21 +296,21 @@ async fn put<D: BlockDevice, F: NorFlash, R>(
     rest: impl AsyncFnOnce() -> Option<R>,
     mut tell: impl FnMut(Step),
 ) -> Result<Done, Failed> {
-    let (mut file, head, n) = begin(card, wish.path).await?;
-    let plan: Plan = device.plan(flash, &head[..n], Some(file.size()), wish.ask).await?;
+    let mut file = card.open(wish.path, OpenMode::Read).await.map_err(|_| Failed::Card)?;
+    let header = Header::open(begin(card, &mut file, room).await?, device.keys, device.board)?;
+    let plan: Plan = device.plan(flash, &header, Some(file.size()), wish.ask, room.head()).await?;
     if wish.only.is_some_and(|b| b != plan.header().build) {
         return Err(Failed::Card);
     }
-    let Room([piece, sector]) = room;
     let mut check = Check::new(*plan.header());
     let len = u64::from(plan.header().image_len).max(1);
     let mut read = 0;
     loop {
-        let n = card.read_exact_or_eof(&mut file, piece).await.map_err(|_| Failed::Card)?;
+        let n = card.read_exact_or_eof(&mut file, room.head()).await.map_err(|_| Failed::Card)?;
         if n == 0 {
             break;
         }
-        check.add(&piece[..n])?;
+        check.add(&room.head()[..n])?;
         read += n as u64;
         tell(Step::Reads((read * 1000 / len).min(1000) as u16));
     }
@@ -291,6 +318,10 @@ async fn put<D: BlockDevice, F: NorFlash, R>(
 
     // From here to the end no Rune can start.
     let _rest = if plan.next() == Kind::Rune { Some(rest().await.ok_or(Failed::Rune)?) } else { None };
+    if plan.next() == Kind::Rune {
+        note(card, flash, device, &mut file, &plan, room).await?;
+    }
+    let Room([piece, sector]) = room;
     let mut installer = device.installer(flash, &plan, sector).await?;
     while installer.received() < plan.header().image_len {
         let at = installer.received();
@@ -308,7 +339,10 @@ async fn put<D: BlockDevice, F: NorFlash, R>(
         }
         tell(Step::Writes(installer.permille()));
     };
-    Ok(device.finish(flash, &part).await?)
+    if plan.rune_follows() {
+        note(card, flash, device, &mut file, &plan, room).await?;
+    }
+    Ok(device.finish(flash, &part, room.head()).await?)
 }
 
 // -- for the screens ----------------------------------------------------------

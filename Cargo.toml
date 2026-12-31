@@ -23,6 +23,13 @@ opt-level = 1
 debug = "line-tables-only"
 incremental = false
 
+# Signing an update takes two million hashes, and the tests sign many.
+[profile.dev.package.hand-update]
+opt-level = 3
+
+[profile.dev.package.slh-dsa]
+opt-level = 3
+
 [profile.release.package.uc8253]
 # Its hot loops are bounded by construction and tested with checks on.
 overflow-checks = false

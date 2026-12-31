@@ -223,7 +223,7 @@ def make(new, rune, folder):
     entry = struct.unpack_from("<I", image, 16)[0] - 0x43000000
     if image[:4] != b"HRim" or not install.RUNE <= entry < install.RECORDS:
         sys.exit(f"{rune} is not made for the new place. Nothing was done.")
-    if len(image) > install.RUNE_SIZE - 2 * SECTOR:
+    if len(image) > install.RUNE_SIZE - 4 * SECTOR:
         sys.exit(f"{rune} is too long. Nothing was done.")
     install.table(folder / "table.bin")
     run = subprocess.run(["cargo", "build", "--quiet", "-p", "xtask", "--message-format=json-render-diagnostics"],

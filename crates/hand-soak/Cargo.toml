@@ -32,7 +32,7 @@ hand-speech = { path = "../hand-speech" }
 hand-ssh = { path = "../hand-ssh" }
 hand-tags = { path = "../hand-tags" }
 hand-term = { path = "../hand-term" }
-hand-update = { path = "../hand-update" }
+hand-update = { path = "../hand-update", features = ["sign"] }
 hand-vault = { path = "../hand-vault" }
 sunset = { path = "../hand-ssh/sunset", default-features = false, features = ["larger"] }
 

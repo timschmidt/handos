@@ -16,7 +16,6 @@ embedded-io-async = "0.7"
 # Two ports that are connected, in place of a USB cable.
 serial2 = { version = "0.2.41", features = ["unix"] }
 sha2 = "0.11"
-ed25519-dalek = { version = "3", default-features = false }
 hand-trial = { path = "../hand-trial" }
 # The panel's driver, for a model of the glass.
 uc8253 = { path = "../uc8253" }

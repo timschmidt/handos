@@ -1079,11 +1079,11 @@ async fn desk() {
                 tell(outcome).await;
             }
             Either4::Second(Errand::Update(updates::Errand::Waits)) => {
-                tell(Outcome::Waits(update::waiting().await)).await;
+                tell(Outcome::Waits(update::waiting(room).await)).await;
             }
             Either4::Second(Errand::Update(updates::Errand::Look)) => {
                 let found = match &mut *FILES.lock().await {
-                    Some(card) => update::look(card, entry).await,
+                    Some(card) => update::look(card, entry, room).await,
                     None => Err(updates::Failed::Card),
                 };
                 tell(Outcome::Found(found)).await;

@@ -41,7 +41,7 @@ python3 tools/rune_image.py xtensa-esp32s3-elf-objcopy $B/handos-rune rune.bin
 python3 tools/install.py $B/handos --rune rune.bin
 ```
 
-- **The plain build is for the bench:** its console reads and writes everything, and it takes no updates. The owner's own device gets a release, built with the key and a number that grows each time; without both it does not compile. `HANDOS_CHECK_ONLY=1` builds one to measure, as the gate does: it stops after the start, and `install.py` refuses it. The owner makes the key once with `cargo xtask sign new-key FILE`; then a release is
+- **The plain build is for the bench:** its console reads and writes everything, and it takes no updates. The owner's own device gets a release, built with the key and a number that grows each time; without both it does not compile. `HANDOS_CHECK_ONLY=1` builds one to measure, as the gate does: it stops after the start, and `install.py` refuses it. The owner makes the key once with `cargo xtask sign new-key FILE`: two secret keys in one file, for the two signatures that every update needs. Whoever loses it cannot sign an update for any device out there, so it is copied to two more places at once, none of them a repository. To replace it, a release that is signed with the old key gets both public ones, `HANDOS_KEY=OLD,NEW`; the ones after it are signed with the new key. Then a release is
 
   ```sh
   K=$(cargo xtask sign public-key FILE | tail -1); (cd fw && HANDOS_KEY=$K HANDOS_BUILD=1 cargo build --release --features release)

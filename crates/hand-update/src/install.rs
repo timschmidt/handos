@@ -27,7 +27,7 @@ pub struct Verified {
     kind: Kind,
     slot: Slot,
     header: Header,
-    planned: bool,
+    planned: Option<bool>,
 }
 
 impl Verified {
@@ -43,8 +43,9 @@ impl Verified {
     pub fn header(&self) -> &Header {
         &self.header
     }
-    /// It began with a [`Plan`](crate::Plan), so it may be installed.
-    pub(crate) fn is_planned(&self) -> bool {
+    /// It began with a [`Plan`](crate::Plan), so it may be installed. The answer
+    /// is that of [`Plan::needs_note`](crate::Plan::needs_note).
+    pub(crate) fn needs_note(&self) -> Option<bool> {
         self.planned
     }
 }
@@ -72,7 +73,7 @@ pub struct Installer<'b> {
     checked: u32,
     hash: Sha256,
     failed: bool,
-    planned: bool,
+    planned: Option<bool>,
 }
 
 impl<'b> Installer<'b> {
@@ -83,7 +84,7 @@ impl<'b> Installer<'b> {
     ///
     /// `buf` must hold at least [`SECTOR`] bytes.
     pub fn new<F: NorFlash>(flash: &F, header: Header, slot: Slot, buf: &'b mut [u8]) -> Result<Self, Error> {
-        Installer::of(flash, header, Kind::Firmware, slot, buf, false)
+        Installer::of(flash, header, Kind::Firmware, slot, buf, None)
     }
 
     pub(crate) fn of<F: NorFlash>(
@@ -92,7 +93,7 @@ impl<'b> Installer<'b> {
         kind: Kind,
         slot: Slot,
         buf: &'b mut [u8],
-        planned: bool,
+        planned: Option<bool>,
     ) -> Result<Self, Error> {
         let end = slot.start.checked_add(slot.len).ok_or(Error::Setup)?;
         let aligned = |v: u32| v.is_multiple_of(SECTOR as u32);

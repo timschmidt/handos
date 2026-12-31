@@ -9,6 +9,8 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+# The feature is for tests and for `cargo xtask sign`: no firmware may have it.
+hand-update = { path = "../hand-update", features = ["sign"] }
 proptest = { version = "1.11", default-features = false, features = ["std"] }
 
 [lints]

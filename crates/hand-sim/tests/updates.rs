@@ -1,7 +1,6 @@
 //! Updates from a file on the card, through the page of the settings, with a
 //! key that exists in this test only.
 
-use ed25519_dalek::{Signer, SigningKey};
 use embedded_storage_async::nor_flash::NorFlash;
 use hand_apps::services::*;
 use hand_fs::host::{SparseDisk, blank, block_on};
@@ -11,8 +10,11 @@ use hand_sim::flash::Flash;
 use hand_sim::machine::{Chip, Disk, Real, Sim, start};
 use hand_sim::script;
 use hand_system::updates::{self, Failed, Found, Room, Wish};
+use hand_testkit::updates::Maker;
 use hand_trial::Begin;
-use hand_update::{Ask, Device, Done, Error, HEADER_LEN, Header, Layout, Part, SECTOR, Slot, Stamp};
+use hand_update::{
+    Ask, Device, Done, Error, HEADER_LEN, Header, Layout, Part, PublicKey, ROOM, SECTOR, SIGNED_LEN, Slot, Stamp,
+};
 use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
 
@@ -21,7 +23,7 @@ const BOARD: u32 = 7;
 const LAYOUT: Layout = Layout {
     otadata: S,
     slots: [Slot { start: 4 * S, len: 4 * S }, Slot { start: 8 * S, len: 4 * S }],
-    rune: Slot { start: 13 * S, len: 5 * S },
+    rune: Slot { start: 13 * S, len: 7 * S },
 };
 const V3: u32 = 3 << 16;
 const V4: u32 = 4 << 16;
@@ -32,11 +34,8 @@ const ENTER: &str = "key enter; wait 600";
 /// The question's button that says yes. Enter alone says no.
 const YES: &str = "key right; key enter; wait 600";
 
-fn key() -> SigningKey {
-    SigningKey::from_bytes(&[42; 32])
-}
-
-static KEYS: LazyLock<[[u8; 32]; 1]> = LazyLock::new(|| [key().verifying_key().to_bytes()]);
+static KEY: LazyLock<Maker> = LazyLock::new(|| Maker::new(42));
+static KEYS: LazyLock<[PublicKey; 1]> = LazyLock::new(|| [KEY.public]);
 
 fn sealed(mut b: Vec<u8>) -> Vec<u8> {
     let hash = Sha256::digest(&b);
@@ -66,26 +65,25 @@ fn part(image: &[u8], interface: u32) -> Part {
 }
 
 /// An update file with both parts, signed with `key`.
-fn signed(build: u32, interface: u32, key: &SigningKey) -> Vec<u8> {
+fn signed(build: u32, interface: u32, key: &Maker) -> Vec<u8> {
     let (f, r) = (firmware(build, interface), rune(build, interface));
     let version = format!("0.{build}.0");
     let h = Header::of(BOARD, build, &version, Some(part(&f, interface)), Some(part(&r, interface))).unwrap();
-    let h = h.signed(key.sign(&h.to_signed_bytes()).to_bytes());
-    [&h.to_bytes()[..], &f, &r].concat()
+    [&key.seal(&h)[..], &f, &r].concat()
 }
 
 fn file(build: u32, interface: u32) -> Vec<u8> {
-    signed(build, interface, &key())
+    signed(build, interface, &KEY)
 }
 
-fn device(keys: &'static [[u8; 32]], running: u32, stamp: Stamp) -> Device<'static> {
+fn device(keys: &'static [PublicKey], running: u32, stamp: Stamp) -> Device<'static> {
     Device { board: BOARD, keys, stamp, running, layout: LAYOUT }
 }
 
 /// Build 5 runs from the first slot, without a Rune image.
 fn chip() -> Chip {
     let stamp = Stamp { build: 5, interface: V3 };
-    let mut flash = Flash::new(19 * SECTOR);
+    let mut flash = Flash::new(21 * SECTOR);
     let mut image = firmware(5, V3);
     image.resize(image.len().next_multiple_of(4), 0xFF);
     block_on(flash.write(LAYOUT.slots[0].start, &image)).unwrap();
@@ -103,14 +101,17 @@ fn restarted(mut chip: Chip, build: u32, interface: u32) -> Chip {
     assert!(matches!(begun, Ok(Begin::Trial { .. })), "{begun:?}");
     chip.device = device(&*KEYS, 1, Stamp { build, interface });
     // Until the trial is over nothing else is installed, and nothing missed.
-    assert_eq!(block_on(updates::waiting(&mut chip.flash, &chip.device)), None);
+    let mut room = Room::NEW;
+    assert_eq!(block_on(updates::waiting(&mut chip.flash, &chip.device, &mut room)), None);
     block_on(hand_trial::healthy(&mut chip.flash, LAYOUT.otadata, 1)).unwrap();
     chip
 }
 
 /// The Rune image that the device would start.
 fn starts(chip: &mut Chip) -> Option<Vec<u8>> {
-    let part = block_on(chip.device.rune_start(&mut chip.flash)).ok()??;
+    let mut room = [0; ROOM];
+    block_on(chip.device.read_known(&mut chip.flash, &mut room)).ok()?;
+    let part = block_on(chip.device.rune_start(&mut chip.flash, chip.device.known(&room))).ok()??;
     let image = at(&chip.flash, LAYOUT.rune)[..part.len as usize].to_vec();
     (Sha256::digest(&image)[..] == part.sha256).then_some(image)
 }
@@ -352,11 +353,16 @@ fn a_damaged_or_forged_file_changes_nothing() {
         r ^= r << 17;
         (r >> 11) as usize % n
     };
-    let mut files = vec![signed(6, V3, &SigningKey::from_bytes(&[43; 32])), Vec::new(), good[..HEADER_LEN].to_vec()];
+    let good_ed25519 = [&good[..SIGNED_LEN + 64], &[0; HEADER_LEN - SIGNED_LEN - 64], &good[HEADER_LEN..]].concat();
+    let mut good_slh_dsa = good.clone();
+    good_slh_dsa[SIGNED_LEN..SIGNED_LEN + 64].fill(0);
+    let mut files = vec![signed(6, V3, &Maker::new(43)), Vec::new(), good[..HEADER_LEN].to_vec()];
     files.push([&good[..], b"x"].concat());
+    // One of the two signatures alone is none.
+    files.extend([good_ed25519, good_slh_dsa]);
     for i in 0..500 {
         let mut b = good.clone();
-        // Half of them in the header.
+        // Half of them in the header and its signatures.
         let at = next(if i % 2 == 0 { HEADER_LEN } else { b.len() });
         match i % 5 {
             0 => b.truncate(at),
@@ -372,7 +378,7 @@ fn a_damaged_or_forged_file_changes_nothing() {
     let before = c.flash.bytes();
     for (i, b) in files.iter().enumerate() {
         let mut v = card(&[("/a.hup", b)]).mount().unwrap();
-        let found = block_on(updates::look(&mut v, &mut c.flash, &c.device, &mut e)).unwrap();
+        let found = block_on(updates::look(&mut v, &mut c.flash, &c.device, &mut e, &mut room)).unwrap();
         // One whose header is right is offered, and found out when it is read.
         let head = b.get(..HEADER_LEN) == Some(&good[..HEADER_LEN]) && b.len() == good.len();
         assert_eq!(matches!(found, Found::File(..)), head, "{i}: {found:?}");
