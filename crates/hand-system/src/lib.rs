@@ -20,6 +20,7 @@
 //! | [`reader`] | `Desk` 61 KB | `Reader` 1 KB |
 //! | [`rune`] | `Memory` 506 KB, `Desk` 214 KB | |
 //! | [`nets`] | `Line` 3 KB | `Nets` 4 KB |
+//! | [`keyboards`] | `Line` 3 KB | `Keyboards` 2 KB |
 //! | [`games`] | `hand_games::Shelf` 5 KB | |
 //! | [`sync`] | `Memory` 35 KB | `Shared` 1 KB |
 //! | [`port`] | `Port` 2 KB | |
@@ -56,6 +57,7 @@ pub mod incoming;
 pub mod joined;
 pub mod keeper;
 pub mod kept;
+pub mod keyboards;
 pub mod listing;
 pub mod map;
 pub mod motion;

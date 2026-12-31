@@ -92,6 +92,7 @@ pub struct Parts {
     settings: Metered,
     hosts: Metered,
     networks: Metered,
+    keyboards: Metered,
     games: Metered,
     pub traffic: Rc<Cell<Traffic>>,
     fuse: Fuse,
@@ -108,6 +109,7 @@ impl Parts {
             settings: make(kept::SIZE),
             hosts: make(kept::SIZE),
             networks: make(kept::SIZE),
+            keyboards: make(kept::SIZE),
             games: make(games::SIZE),
             traffic: traffic.clone(),
             fuse: fuse.clone(),
@@ -117,7 +119,16 @@ impl Parts {
     /// The power goes after so many changes, wherever they are; `None` brings
     /// it back. True if it had gone.
     pub fn cut_after(&self, changes: Option<u32>) -> bool {
-        let all = [&self.records, &self.lock, &self.messages, &self.settings, &self.hosts, &self.networks, &self.games];
+        let all = [
+            &self.records,
+            &self.lock,
+            &self.messages,
+            &self.settings,
+            &self.hosts,
+            &self.networks,
+            &self.keyboards,
+            &self.games,
+        ];
         all.iter().for_each(|p| p.0.cut_after(None));
         self.fuse.replace(changes) == Some(0)
     }
@@ -131,6 +142,11 @@ impl Parts {
     /// Where the networks of Wi-Fi are kept.
     pub fn networks(&self) -> Metered {
         self.networks.clone()
+    }
+
+    /// Where the Bluetooth keyboards are kept that were paired.
+    pub fn keyboards(&self) -> Metered {
+        self.keyboards.clone()
     }
 
     /// The settings alone, to put something in there.

@@ -143,7 +143,7 @@ enum Job {
 
 /// The generator, as `hand-vault` wants to see it.
 #[derive(Clone, Copy)]
-pub(crate) struct Dice(fn(&mut [u8]));
+pub(crate) struct Dice(pub(crate) fn(&mut [u8]));
 
 impl hand_vault::Random for Dice {
     fn fill(&mut self, out: &mut [u8]) -> Result<(), NoRandom> {

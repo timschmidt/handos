@@ -255,6 +255,7 @@ impl Device for Bare {
             Feature::Pref(Pref::LightTime | Pref::KeyLight) => self.lights,
             Feature::Pref(Pref::RaiseToWake) => self.lights && self.motion.works,
             Feature::Pref(Pref::Region) => self.can_mesh(),
+            Feature::Pref(Pref::KeyLayout) => self.radios[Radio::Bluetooth as usize].is_some(),
             // Those are the matter of `care`.
             Feature::Request(Request::SaveCrash | Request::EjectCard | Request::UseCard | Request::FormatCard) => true,
             // The page says itself if this build has no key.

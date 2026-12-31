@@ -12,6 +12,7 @@ use crate::gallery::Gallery;
 use crate::games::Saves;
 use crate::keeper::{Keeper, strength};
 use crate::kept::{self, HostStore, Loss};
+use crate::keyboards::{self, Keyboards};
 use crate::listing::NextList;
 use crate::map::Map;
 use crate::nets::{self, Nets};
@@ -56,6 +57,7 @@ pub struct Joined<'m, F: NorFlash, R> {
     pub keeper: Keeper<'m, F>,
     pub kept: Kept<F>,
     pub(crate) nets: Nets<F>,
+    pub(crate) keyboards: Keyboards<F>,
     pub games: Saves<'m, F>,
     pub folder: Folder<'m>,
     pub reader: Reader<'m>,
@@ -177,6 +179,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             keeper,
             kept,
             nets: Nets::new(),
+            keyboards: Keyboards::new(),
             games,
             folder,
             reader,
@@ -602,7 +605,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// True once if settings, hosts, messages or games could not be written down.
     pub fn not_kept(&mut self) -> bool {
         let mail = self.mail.not_kept();
-        let nets = self.nets.not_kept();
+        let nets = self.nets.not_kept() | self.keyboards.not_kept();
         let games = self.games.not_kept();
         core::mem::take(&mut self.kept.failed) || mail || nets || games
     }
@@ -743,6 +746,35 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     #[must_use]
     pub fn nets_due(&self) -> Option<u64> {
         self.nets.due()
+    }
+
+    /// From now on somebody works the radio of Bluetooth. Once, at the start.
+    ///
+    /// # Errors
+    /// Those of the flash. Keyboards can be paired all the same, but nothing
+    /// about them is kept.
+    pub fn open_keyboards(&mut self, flash: F) -> Result<(), kept::Error<F>> {
+        self.keyboards.open(flash)
+    }
+
+    /// Carries orders to the radio of Bluetooth and its answers back, but not
+    /// the keys: those are the shell's. Call it after each event, and at
+    /// [`Joined::keyboards_due`]. The screens should hear of the notice.
+    pub fn exchange_keyboards<M: RawMutex>(
+        &mut self,
+        line: &keyboards::Line<M>,
+        now: keyboards::Now,
+    ) -> Option<Notice> {
+        let on = self.rest.radio(Radio::Bluetooth).on == Some(true);
+        let (sealer, mut dice) = self.keeper.wifi();
+        let out = self.keyboards.exchange(line, on, now, sealer.as_ref(), &mut dice);
+        if out.rests { Some(Notice::Told(self.words.keyboard_rests)) } else { out.changed.then_some(Notice::Changed) }
+    }
+
+    /// Milliseconds since the start.
+    #[must_use]
+    pub fn keyboards_due(&self) -> Option<u64> {
+        self.keyboards.due()
     }
 
     /// Carries downloads, and what programs fetch, to and from
@@ -1131,6 +1163,9 @@ forward!(rest: Radios {
         if r == Radio::Wifi && self.nets.is_open() && state.on == Some(true) {
             state.detail = self.nets.detail(self.words);
         }
+        if r == Radio::Bluetooth && self.keyboards.is_open() && state.on == Some(true) {
+            state.detail = self.keyboards.detail(self.words);
+        }
         #[cfg(feature = "cellular")]
         if r == Radio::Cellular && state.on == Some(true) {
             state.detail = self.cell.detail(self.words);
@@ -1159,6 +1194,33 @@ forward!(rest: Radios {
     }
     fn forget(&mut self, i: usize) {
         if self.nets.is_open() { self.nets.forget(i) } else { self.rest.forget(i) }
+    }
+    fn keyboards(&self) -> usize {
+        self.keyboards.count()
+    }
+    fn keyboard(&self, i: usize) -> Option<Keyboard> {
+        self.keyboards.keyboard(i, self.words)
+    }
+    fn keyboard_search(&self) -> Search {
+        self.keyboards.search()
+    }
+    fn look_for_keyboards(&mut self) {
+        self.keyboards.look();
+    }
+    fn pair_keyboard(&mut self, id: u64) {
+        self.keyboards.pair(id);
+    }
+    fn keyboard_step(&self) -> Option<(Str<32>, KeyboardStep)> {
+        self.keyboards.pairing(self.words)
+    }
+    fn trust_keyboard(&mut self) {
+        self.keyboards.agree();
+    }
+    fn end_keyboard_step(&mut self) {
+        self.keyboards.end_pairing();
+    }
+    fn forget_keyboard(&mut self, id: u64) {
+        self.keyboards.forget(id);
     }
 });
 // With `cellular` this is in `cell`.

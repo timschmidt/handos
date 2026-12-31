@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 hand-ui = { path = "../hand-ui" }
+hand-blue = { path = "../hand-blue" }
 hand-cell = { path = "../hand-cell", optional = true }
 hand-apps = { path = "../hand-apps", default-features = false }
 hand-about = { path = "../hand-about" }
