@@ -212,8 +212,8 @@ impl Glass {
 
     /// What is to be seen, four bytes for each pixel.
     pub fn paint(&self, out: &mut [u8]) {
-        for (to, of) in out.chunks_exact_mut(4).zip(&self.pasts.of) {
-            to.copy_from_slice(&self.pasts.colours[usize::from(*of)]);
+        for (to, of) in out.as_chunks_mut::<4>().0.iter_mut().zip(&self.pasts.of) {
+            *to = self.pasts.colours[usize::from(*of)];
         }
     }
 
