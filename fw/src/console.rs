@@ -67,7 +67,8 @@ async fn again(how: How) {
 /// `off SECONDS`, only with the feature `off-timer`, switches the device off for so long: it
 /// leaves USB meanwhile, and the side key wakes it too.
 /// `doze SECONDS [motion]`, only with the feature `doze-trial`, plays that USB is unplugged, so that the device
-/// sleeps, `doze stuck` has the watchdog end a sleep, and `doze` tells how the last trial went: see `nap.rs`.
+/// sleeps, `doze stuck` has the watchdog end a sleep, `doze compare` measures the slow oscillator, and `doze` tells how the
+/// last trial went: see `nap.rs`.
 /// `update FILE [BUILD]` installs a signed file from the card, with BUILD also
 /// if it is not newer; `start all` runs it.
 pub async fn run() {

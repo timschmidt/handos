@@ -34,7 +34,7 @@ use esp_hal::{
     rtc_cntl::{WakeLock, WakeupSource, sleep::WrappedSleepConfig},
 };
 use hand_board::pins;
-use hand_system::doze::{Next, Reasons, Rounds, Rules, Why};
+use hand_system::doze::{Next, Reasons, Rounds, Rules, Tick, Why, judge, tick};
 
 const RULES: Rules = Rules {
     quiet: 3_000,
@@ -243,41 +243,102 @@ fn next() -> Next {
     next
 }
 
-/// How many cycles are compared: 8 ms, good to some 5 millionths.
+/// How many cycles are compared: 5 to 15 ms, good to some 5 millionths.
 const CYCLES: u32 = 1024;
+/// The hardware gives up after so many of the crystal, 25 ms. It keeps the
+/// limit of the last measurement, and the one that `esp-hal` leaves behind at
+/// the start is 3.7 ms: with that no comparison of ours was ever over in time.
+const LIMIT: u32 = 25 * 40_000;
 
-/// Measures the slow oscillator, as `esp-hal` does it at the start only, and
-/// tells `esp-hal` the length of a tick. False if the hardware gives up.
+/// What the hardware said.
+#[derive(Clone, Copy)]
+pub enum Heard {
+    /// So many cycles of the crystal.
+    Crystal(u32),
+    GaveUp,
+    Silent,
+}
+
+/// The clock went by a tick of unknown length for a while.
+pub static ROUGH: AtomicBool = AtomicBool::new(false);
+
+/// Measures the slow oscillator, as `esp-hal` does it at the start only.
 /// (Technical Reference Manual, timer group, `RTCCALICFG`.)
-async fn compare() -> bool {
+async fn measure() -> Heard {
     let r = TIMG0::regs();
+    // SAFETY: the field has 25 bits, and the limit fewer.
+    r.rtccalicfg2().modify(|_, w| unsafe { w.rtc_cali_timeout_thres().bits(LIMIT) });
     // SAFETY: 0 stands for the slow oscillator, and all counts are allowed.
     r.rtccalicfg().modify(|_, w| unsafe {
         w.rtc_cali_start_cycling().clear_bit().rtc_cali_clk_sel().bits(0).rtc_cali_max().bits(CYCLES as u16)
     });
-    r.rtccalicfg().modify(|_, w| w.rtc_cali_start().clear_bit());
-    r.rtccalicfg().modify(|_, w| w.rtc_cali_start().set_bit());
-    for _ in 0..10 {
-        Timer::after_millis(2).await;
+    let start = || {
+        r.rtccalicfg().modify(|_, w| w.rtc_cali_start().clear_bit());
+        r.rtccalicfg().modify(|_, w| w.rtc_cali_start().set_bit());
+    };
+    let gave_up = || r.rtccalicfg2().read().rtc_cali_timeout().bit_is_set();
+    start();
+    // A new start clears what is left of the last one, says `esp-hal`.
+    for _ in 0..3 {
+        if gave_up() {
+            start();
+        }
+    }
+    let mut heard = Heard::Silent;
+    // Never at once: it may still say that the last one is ready.
+    for _ in 0..8 {
+        Timer::after_millis(4).await;
         if r.rtccalicfg().read().rtc_cali_rdy().bit_is_set() {
-            let crystal = u64::from(r.rtccalicfg1().read().rtc_cali_value().bits());
-            r.rtccalicfg().modify(|_, w| w.rtc_cali_start().clear_bit());
-            // Microseconds for a tick, with 19 bits behind the point. The
-            // crystal has 40 MHz.
-            let period = (crystal << 19) / (40 * u64::from(CYCLES));
-            let before = u64::from(LPWR::regs().store1().read().bits());
-            // Some 136 kHz. What is far from the last value is a mistake.
-            if period == 0 || period.abs_diff(before) > before / 10 {
-                return false;
-            }
-            // SAFETY: a plain word, that `esp-hal` keeps for this.
-            LPWR::regs().store1().write(|w| unsafe { w.bits(period as u32) });
-            nap::compared(period as u32);
-            return true;
+            heard = Heard::Crystal(r.rtccalicfg1().read().rtc_cali_value().bits());
+            break;
+        }
+        if gave_up() {
+            heard = Heard::GaveUp;
+            break;
         }
     }
     r.rtccalicfg().modify(|_, w| w.rtc_cali_start().clear_bit());
-    false
+    heard
+}
+
+/// Compares the slow oscillator with the crystal and tells `esp-hal` the length
+/// of a tick. False if nobody knows it, so that no sleep would end in time.
+async fn compare() -> bool {
+    let before = LPWR::regs().store1().read().bits();
+    let mut ticks = [None; 3];
+    let mut result = Tick::Old;
+    for i in 0..ticks.len() {
+        let heard = measure().await;
+        if let Heard::Crystal(n) = heard {
+            ticks[i] = tick(n, CYCLES);
+        }
+        result = judge(&ticks[..=i], before);
+        nap::compared(heard, result);
+        if let Tick::New(t) = result {
+            // SAFETY: a plain word, that `esp-hal` keeps for this.
+            LPWR::regs().store1().write(|w| unsafe { w.bits(t) });
+            return true;
+        }
+    }
+    if !ROUGH.swap(true, Ordering::Relaxed) {
+        println!("hand_error the slow oscillator could not be compared");
+    }
+    result == Tick::Old
+}
+
+/// Whether anybody else keeps the chip awake now.
+#[cfg(feature = "doze-trial")]
+pub fn others() -> Option<u32> {
+    // Nothing sleeps in here: whoever asks is at work.
+    LOCK.lock(|l| {
+        let mut l = l.borrow_mut();
+        let mine = l.take().is_some();
+        let others = crate::awake::holders();
+        if mine {
+            *l = Some(WakeLock::new());
+        }
+        others
+    })
 }
 
 #[embassy_executor::task]
@@ -289,6 +350,13 @@ pub async fn watch() {
         if live::on_usb() || nap::keeps_awake() {
             come_back();
         }
+        #[cfg(feature = "doze-trial")]
+        if nap::wants_comparison() {
+            for _ in 0..5 {
+                compare().await;
+            }
+            nap::tell_locks().await;
+        }
         let until = match next() {
             Next::Stay { until } => until,
             Next::Sleep { .. } if !compare().await => ms() + RULES.look,
@@ -297,6 +365,7 @@ pub async fn watch() {
                 STIR.reset();
                 // Something may have come meanwhile.
                 let Next::Sleep { until } = next() else { continue };
+                nap::allowed();
                 hold(false);
                 until
             }

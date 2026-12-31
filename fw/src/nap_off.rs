@@ -31,4 +31,6 @@ pub fn panel_was_busy() {}
 pub fn sleeps() {}
 pub fn wakes(_: u32, _: u64) {}
 pub fn reasons(_: Reasons) {}
-pub fn compared(_: u32) {}
+#[cfg(feature = "doze")]
+pub fn compared(_: crate::doze::Heard, _: hand_system::doze::Tick) {}
+pub fn allowed() {}

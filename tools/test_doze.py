@@ -29,6 +29,8 @@ class Unit:
         self.thread = threading.Thread(target=self.run, daemon=True)
         self.thread.start()
 
+    compares = "hand_doze locks looks=20 locked=2 by spi"
+
     def say(self, text):
         os.write(self.fd, text.encode() + b"\r\n")
 
@@ -49,6 +51,8 @@ class Unit:
                             "period=1\r\nhand_done")
         if line == "doze":
             return self.say(f"hand_doze sleeps=3\r\nhand_doze verdict={self.says}\r\nhand_doze runs=false\r\nhand_done")
+        if line == "doze compare":
+            return self.say(self.compares + "\r\nhand_done")
         if self.busy:
             return self.say("hand_error A trial runs")
         self.say("hand_doze begins, 10 s\r\nhand_ok")
@@ -80,6 +84,16 @@ class Doze(unittest.TestCase):
                 end = doze.main(words)
             unit.close()
             return end, out.getvalue(), unit
+
+    def test_compare(self):
+        one = "hand_doze compare crystal=254800 New(3262054)\r\n"
+        locks = "hand_doze locks looks=20 locked={} by spi"
+        for lines, good in ((one * 5 + locks.format(2), True), (one * 5 + locks.format(20), False),
+                            (one * 5, False), (one * 4 + "hand_doze compare gave_up Old\r\n" + locks.format(0), False)):
+            with unittest.mock.patch.object(Unit, "compares", lines):
+                end, out, unit = self.go(["compare"])
+            self.assertEqual(end is None, good, out)
+            self.assertEqual(unit.asked, ["doze compare"])
 
     def test_right(self):
         end, out, unit = self.go(["10"])

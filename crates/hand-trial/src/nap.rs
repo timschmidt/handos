@@ -7,7 +7,7 @@
 use core::fmt;
 
 /// Another number for another order of the words.
-const MARK: u32 = 0x6e61_7001;
+const MARK: u32 = 0x6e61_7002;
 
 /// The longest trial.
 pub const MOST_SECS: u32 = 3600;
@@ -97,11 +97,40 @@ pub enum Count {
     /// How often the device left the bus and came back to it.
     Left,
     Back,
+    /// Comparisons of the slow oscillator with the crystal. Those that the
+    /// hardware gave up, those without any answer, and those that were too far
+    /// from the last one, with the cycles of the crystal in the last of these.
+    Compared,
+    GaveUp,
+    Silent,
+    Odd,
+    OddCrystal,
+    /// How often a sleep was allowed.
+    Allowed,
+    /// Looks while it was allowed and none came, those that found a lock of a
+    /// driver, and whose: one bit for each of [`HOLDERS`].
+    Looks,
+    Locked,
+    Holders,
+}
+
+/// Who may keep the chip awake without a reason of `hand_system::doze`. The
+/// last one is a driver of `esp-hal`: a transfer by I2C, for instance.
+pub const HOLDERS: [&str; 5] = ["panel", "light", "spi", "gps", "other"];
+
+/// The names of those bits, each after a space.
+pub struct Names(pub u32);
+
+impl fmt::Display for Names {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let holds = |i: &usize| self.0 >> i & 1 != 0;
+        (0..HOLDERS.len()).filter(holds).try_for_each(|i| write!(f, " {}", HOLDERS[i]))
+    }
 }
 
 const COUNTS: usize = 5;
 /// The last of [`Count`].
-const LAST: usize = Count::Back as usize;
+const LAST: usize = Count::Holders as usize;
 const SLEPT: usize = LAST + 1;
 const AWAKE: usize = SLEPT + 2;
 /// By what the chip calls the source, 16 bits.
@@ -285,11 +314,13 @@ impl Nap {
         const RING_US: u32 = 1_500_000;
         let slept = self.slept_us();
         let all = slept.saturating_add(self.awake_us());
-        let faults: [(bool, &str); 16] = [
+        let failed = [GaveUp, Silent, Odd].into_iter().any(|c| self.get(c) > 0);
+        let faults: [(bool, &str); 17] = [
             (self.stage() == Some(Stage::Runs), "it ended with a restart"),
             (self.stage() != Some(Stage::Done), "it was broken off"),
             (self.get(ChargerSilent) > 0 || self.get(After) == 3, "the charger did not answer"),
             (self.get(Left) != 1 || self.get(Back) != 1, "it left USB more than once"),
+            (failed, "the slow oscillator could not be compared"),
             (self.get(Sleeps) == 0, "it never slept"),
             (self.get(Rang) < self.get(Planned), "an alarm of the trial was missing"),
             (self.get(Early) > 0, "an alarm of the trial came early"),
@@ -322,7 +353,7 @@ pub struct Line<'a>(&'a Nap, u8);
 
 impl Nap {
     pub fn lines(&self) -> impl Iterator<Item = Line<'_>> {
-        (0..9).map(|i| Line(self, i))
+        (0..10).map(|i| Line(self, i))
     }
 }
 
@@ -409,6 +440,21 @@ impl fmt::Display for Line<'_> {
                 n(LeastPeriod),
                 n(MostPeriod)
             ),
+            8 => {
+                write!(
+                    f,
+                    "compared={} gave_up={} silent={} odd={} odd_crystal={} allowed={} looks={} locked={} by{}",
+                    n(Compared),
+                    n(GaveUp),
+                    n(Silent),
+                    n(Odd),
+                    n(OddCrystal),
+                    n(Allowed),
+                    n(Looks),
+                    n(Locked),
+                    Names(n(Holders))
+                )
+            }
             _ => match nap.verdict() {
                 Ok(()) => write!(f, "verdict=right"),
                 Err(why) => write!(f, "verdict=wrong: {why}"),

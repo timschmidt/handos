@@ -15,7 +15,7 @@
 //! restart the record is only read. Never in a release.
 use crate::{
     cable, card, charge, dog,
-    doze::{self, Time},
+    doze::{self, Heard, Time},
     input, live, panel, port,
     restart::{self, How},
     trial, update,
@@ -41,8 +41,8 @@ use esp_hal::{
     rtc_cntl::{WakeLock, sleep::LowPower},
 };
 use hand_board::charger::{Charger, Limits};
-use hand_system::doze::Reasons;
-use hand_trial::nap::{Count, Kind, MOST_SECS, Nap, Stage, WORDS};
+use hand_system::doze::{Reasons, Tick};
+use hand_trial::nap::{Count, Kind, MOST_SECS, Names, Nap, Stage, WORDS};
 
 /// Other words for a test than for a person: what went wrong.
 #[derive(Clone, Copy)]
@@ -182,8 +182,60 @@ pub fn reasons(r: Reasons) {
     }
 }
 
-pub fn compared(period: u32) {
-    change(|n| n.compared(period));
+/// One measurement of the slow oscillator, and what is made of it.
+pub fn compared(heard: Heard, now: Tick) {
+    if COMPARES.load(Ordering::Relaxed) {
+        match heard {
+            Heard::Crystal(n) => println!("hand_doze compare crystal={n} {now:?}"),
+            Heard::GaveUp => println!("hand_doze compare gave_up {now:?}"),
+            Heard::Silent => println!("hand_doze compare silent {now:?}"),
+        }
+    }
+    change(|n| {
+        n.add(Count::Compared, 1);
+        match (heard, now) {
+            (_, Tick::New(t)) => n.compared(t),
+            (Heard::Crystal(c), _) => {
+                n.add(Count::Odd, 1);
+                n.set(Count::OddCrystal, c);
+            }
+            (Heard::GaveUp, _) => n.add(Count::GaveUp, 1),
+            (Heard::Silent, _) => n.add(Count::Silent, 1),
+        }
+    });
+}
+
+pub fn allowed() {
+    change(|n| n.add(Count::Allowed, 1));
+}
+
+/// The console has asked for a comparison, awake and on USB.
+static COMPARES: AtomicBool = AtomicBool::new(false);
+
+pub fn wants_comparison() -> bool {
+    COMPARES.load(Ordering::Relaxed)
+}
+
+/// How often a driver keeps the chip awake, and who. Awake and on USB this is
+/// the same as in a trial.
+pub async fn tell_locks() {
+    let (looks, locked, by) = locks().await;
+    println!("hand_doze locks looks={looks} locked={locked} by{}\nhand_done", Names(by));
+    COMPARES.store(false, Ordering::Relaxed);
+}
+
+/// Looks for the locks of others for 100 ms: how often, with one, and whose.
+async fn locks() -> (u32, u32, u32) {
+    const LOOKS: u32 = 20;
+    let (mut locked, mut by) = (0, 0);
+    for _ in 0..LOOKS {
+        if let Some(who) = doze::others() {
+            locked += 1;
+            by |= who;
+        }
+        Timer::after_millis(5).await;
+    }
+    (LOOKS, locked, by)
 }
 
 /// Before a sleep, with interrupts off and the other core parked.
@@ -283,7 +335,8 @@ async fn after_a_restart(charger: &mut Chip) {
 // --------------------------------------------------------------- the trial
 
 /// `doze` tells what the last trial came to, `doze clock` what time the device
-/// has, for a computer that compares it. The rest begins a trial.
+/// has, for a computer that compares it, `doze compare` how the slow oscillator
+/// and the locks are, without a sleep. The rest begins a trial.
 pub fn command<'a>(mut words: impl Iterator<Item = &'a str>) {
     let kind = match (words.next(), words.next()) {
         (None, _) => return tell(),
@@ -291,6 +344,10 @@ pub fn command<'a>(mut words: impl Iterator<Item = &'a str>) {
             let (us, ticks) = critical_section::with(|_| (us(), live::ticks()));
             let period = LPWR::regs().store1().read().bits();
             return println!("hand_doze clock us={us} ticks={ticks} period={period}\nhand_done");
+        }
+        (Some("compare"), _) => {
+            COMPARES.store(true, Ordering::Relaxed);
+            return doze::STIR.signal(());
         }
         (Some("stuck"), _) => Some((Kind::Stuck, NOT_BITTEN.as_secs() as u32 + 40)),
         (Some(n), what) => n.parse().ok().filter(|n| (10..=MOST_SECS).contains(n)).and_then(|n| match what {
@@ -300,7 +357,7 @@ pub fn command<'a>(mut words: impl Iterator<Item = &'a str>) {
         }),
     };
     let Some(kind) = kind else {
-        return println!("hand_error doze [SECONDS [motion] | stuck | clock], 10 to {MOST_SECS} seconds");
+        return println!("hand_error doze [SECONDS [motion] | stuck | clock | compare], 10 to {MOST_SECS} seconds");
     };
     match can() {
         Ok(()) => ASK.signal(kind),
@@ -401,6 +458,15 @@ async fn watch(end: Instant, before: Limits) -> Stage {
             n.set(Count::PanelFaults, now[2].wrapping_sub(panel[2]));
             n.add(Count::Held, if held { look.as_secs() as u32 } else { 0 });
         });
+        if held {
+            // It may sleep and does not. Who is it?
+            let (looks, locked, by) = locks().await;
+            change(|n| {
+                n.add(Count::Looks, looks);
+                n.add(Count::Locked, locked);
+                n.set(Count::Holders, n.get(Count::Holders) | by);
+            });
+        }
         if !is_same(before).await {
             return Stage::Charger;
         }

@@ -216,10 +216,10 @@ async fn start(spawner: Spawner, p: Parts) {
     spawner.spawn(panel::run(spi::EpdSpi { bus, cs: p.epd_cs }, p.epd_dc, p.epd_busy).unwrap());
 
     spawner.spawn(input::keyboard(i2c, p.keys).unwrap());
-    spawner.spawn(input::side_key(p.side_key).unwrap());
+    spawner.spawn(memory::far(memory::far_away(input::side_key(p.side_key))).unwrap());
     spawner.spawn(input::touch(i2c, high(p.touch_reset), p.touch).unwrap());
     spawner.spawn(light::run(p.light).unwrap());
-    spawner.spawn(live::battery(i2c).unwrap());
+    spawner.spawn(memory::far(memory::far_away(live::battery(i2c))).unwrap());
     if parts::has(parts::SERVICES) {
         spawner.spawn(memory::far(memory::far_away(motion::run(i2c, p.motion))).unwrap());
         #[cfg(feature = "doze-trial")]

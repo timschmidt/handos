@@ -81,8 +81,11 @@ fn a_damaged_record_is_no_trial() {
 #[test]
 fn nothing_wrong_passes_for_right() {
     use Count::*;
-    let faults: [(Count, u32); 16] = [
+    let faults: [(Count, u32); 19] = [
         (Sleeps, 0),
+        (GaveUp, 1),
+        (Silent, 1),
+        (Odd, 1),
         (Rang, 2),
         (Early, 1),
         (LatestUs, 200_000),
@@ -137,6 +140,28 @@ fn only_a_sleep_that_was_bitten_proves_the_dog() {
     n.wakes(120_000_000, TIMER, 0);
     n.end(Stage::NotBitten);
     assert_eq!(n.verdict(), Err("the watchdog did not end the sleep"));
+}
+
+/// The first trial on the unit slept never and could not say why.
+#[test]
+fn a_trial_without_a_sleep_names_the_cause() {
+    let without = || {
+        let mut n = good(Kind::Plain);
+        n.set(Count::Sleeps, 0);
+        n
+    };
+    let mut clock = without();
+    clock.add(Count::Compared, 9);
+    clock.add(Count::GaveUp, 9);
+    assert_eq!(clock.verdict(), Err("the slow oscillator could not be compared"));
+    assert!(tell(&clock).contains("compared=9 gave_up=9 silent=0 odd=0"));
+    let mut lock = without();
+    lock.add(Count::Allowed, 3);
+    lock.add(Count::Looks, 20);
+    lock.add(Count::Locked, 20);
+    lock.set(Count::Holders, 0b10101);
+    assert_eq!(lock.verdict(), Err("it never slept"));
+    assert!(tell(&lock).contains("allowed=3 looks=20 locked=20 by panel spi other\n"), "{}", tell(&lock));
 }
 
 /// An attempt that the chip refused is none.

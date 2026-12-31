@@ -20,6 +20,7 @@ compile_error!("a release has no console for the trial of sleeping");
 mod say;
 
 mod apps;
+mod awake;
 #[cfg(any(feature = "release", feature = "doze"))]
 mod cable;
 mod card;

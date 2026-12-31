@@ -3,6 +3,7 @@
 #[cfg(feature = "doze")]
 use crate::doze;
 use crate::{
+    awake::{Awake, Who},
     charge::Bus,
     input::{What, offer, send},
     memory, nap,
@@ -23,7 +24,6 @@ use esp_hal::{
     Async,
     gpio::{Input, Output},
     peripherals::{LPWR, RTC_TIMER},
-    rtc_cntl::WakeLock,
     uart::Uart,
 };
 use hand_apps::services::{Battery, DateTime, Fix, LatLon, Moment, Satellite};
@@ -116,10 +116,18 @@ fn unix_us(c: ClockSample) -> i64 {
 /// counts that is compared with the crystal once a minute: ten times that is a
 /// guess, nobody has measured it.
 const ONE_OFF_IN: u64 = if cfg!(feature = "doze") { 2_000 } else { 20_000 };
+/// The same if that comparison has failed since the clock was set. The length of
+/// a tick is one from the start then: a guess too.
+#[cfg(feature = "doze")]
+const ONE_OFF_IN_ROUGH: u64 = 50;
 
 /// How far the clock may be off now, in microseconds.
 fn doubt(c: ClockSample) -> u64 {
-    c.uncertainty_ns / 1000 + Instant::now().as_micros().saturating_sub(c.at_us) / ONE_OFF_IN
+    #[cfg(feature = "doze")]
+    let one_in = if doze::ROUGH.load(Ordering::Relaxed) { ONE_OFF_IN_ROUGH } else { ONE_OFF_IN };
+    #[cfg(not(feature = "doze"))]
+    let one_in = ONE_OFF_IN;
+    c.uncertainty_ns / 1000 + Instant::now().as_micros().saturating_sub(c.at_us) / one_in
 }
 
 /// The day before the one on which this was built: no time is earlier.
@@ -130,6 +138,8 @@ const EARLIEST: i64 = match i64::from_str_radix(env!("HANDOS_DAY"), 10) {
 };
 
 fn set(trust: Trust, c: ClockSample) {
+    #[cfg(feature = "doze")]
+    doze::ROUGH.store(false, Ordering::Relaxed);
     change(|l| (l.clock, l.trust, l.set) = (Some(c), trust, unix_us(c) / 1_000_000));
     carry();
     // The receiver may be looking in vain meanwhile.
@@ -332,8 +342,8 @@ pub fn percent() -> Option<u8> {
 pub async fn minutes() {
     let mut told = Instant::now();
     loop {
-        match unix() {
-            Some(s) => Timer::after_secs(60 - s.rem_euclid(60) as u64).await,
+        match LIVE.lock(Cell::get).clock {
+            Some(c) => Timer::after_micros(hand_system::doze::to_minute(unix_us(c))).await,
             None => {
                 Timer::after_secs(5).await;
                 #[cfg(feature = "doze")]
@@ -439,7 +449,6 @@ pub fn teach_again() {
 
 static AGAIN: AtomicBool = AtomicBool::new(false);
 
-#[embassy_executor::task]
 pub async fn battery(bus: &'static Bus) {
     let mut gauge = Gauge::new(I2cDevice::new(bus), Delay);
     let lesson = &*memory::place(|| Mutex::new(Cell::new(Lesson::Silent)));
@@ -677,7 +686,7 @@ pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pu
             change(|l| l.looking = true);
             send(What::Live).await;
         }
-        let _awake = WakeLock::new();
+        let _awake = Awake::new(Who::Gps);
         supply.set_high();
         Timer::after_millis(500).await;
         let settings = config::Settings { tracking: config::Tracking::default(), satellites_every: SKY_SECS };

@@ -1,6 +1,11 @@
 //! Takes finished pictures and brings them to the panel, 30 times a second
 //! while something changes. The interface draws into a buffer of its own.
-use crate::{memory, spi::EpdSpi, ui};
+use crate::{
+    awake::{self, Who},
+    memory,
+    spi::EpdSpi,
+    ui,
+};
 use core::{
     cell::RefCell,
     sync::atomic::{AtomicBool, Ordering},
@@ -12,10 +17,7 @@ use embassy_sync::{
     signal::Signal,
 };
 use embassy_time::{Delay, Duration, Instant, Timer};
-use esp_hal::{
-    gpio::{Input, Output},
-    rtc_cntl::WakeLock,
-};
+use esp_hal::gpio::{Input, Output};
 use static_cell::ConstStaticCell;
 use uc8253::{Engine, FastDisplay, Frame, Preset, Uc8253, driver::Mode, engine::Kind, frame::WORDS};
 
@@ -207,7 +209,7 @@ pub fn copy(out: &mut Frame) {
 pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
     // During a refresh the processor must not sleep: it would drive the pixels
     // longer than it may. Without the feature `doze` it never sleeps.
-    WakeLock::acquire();
+    awake::acquire(Who::Panel);
     let engine = ENGINE.take();
     engine.set_up(Preset::FPS30.ladder);
     // Read and written once in four refreshes, so it can lie in slow memory.
@@ -331,11 +333,11 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
         let off = matches!(display.driver().mode(), Mode::Off);
         next = if off { Instant::MAX } else { Instant::now() + Duration::from_micros(SLOT_US) };
         // No refresh runs here: the last one was waited for, and none started.
-        WakeLock::release();
+        awake::release(Who::Panel);
         RESTS.store(off, Ordering::Relaxed);
         let news = select4(NEWS.wait(), ORDERS.receive(), Timer::at(next), WAKE.wait()).await;
         RESTS.store(false, Ordering::Relaxed);
-        WakeLock::acquire();
+        awake::acquire(Who::Panel);
         match news {
             Either4::Second(Order::Clean) => {
                 let done = display.cleanup(frame).await;

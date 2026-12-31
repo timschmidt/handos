@@ -7,6 +7,7 @@
 //! asks the pin, and that switches our output off first. The chip's own
 //! resistor and 100 kOhm on the board pull it down (data sheet 2.2, 3.3; V1.1
 //! schematic, R39).
+use crate::awake::{Awake, Who};
 use core::cell::Cell;
 use embassy_futures::select::select;
 use embassy_sync::{
@@ -23,7 +24,6 @@ use esp_hal::{
         timer::{self, LSClockSource, TimerIFace},
     },
     peripherals::{GPIO42, GPIO45, LEDC},
-    rtc_cntl::WakeLock,
     time::Rate,
 };
 use hand_board::light::{Lights, PERIOD, Wish, pulse};
@@ -134,7 +134,7 @@ pub async fn run(parts: Parts) {
         let (want, due) = now();
         if want != shown {
             if awake.is_none() {
-                awake = Some(WakeLock::new());
+                awake = Some(Awake::new(Who::Light));
             }
             for (i, (pin, percent)) in pins.iter_mut().zip(want).enumerate() {
                 let counts = pulse(percent);

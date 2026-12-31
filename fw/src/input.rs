@@ -134,7 +134,6 @@ pub async fn keyboard(bus: &'static Bus, mut interrupt: Input<'static>) {
 }
 
 /// The key marked BOOT.
-#[embassy_executor::task]
 pub async fn side_key(mut pin: Input<'static>) {
     let mut key = SideKey::default();
     loop {

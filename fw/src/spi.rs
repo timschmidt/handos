@@ -1,6 +1,7 @@
 //! The SPI bus that display, SD card and LoRa share. Whoever needs it locks it
 //! for one short piece of work; the display's pieces are 2 KB, or 0.5 ms. All
 //! users run in the thread of [`crate::hardware`].
+use crate::awake::{Awake, Who};
 use core::ops::{Deref, DerefMut};
 use embassy_sync::{
     blocking_mutex::raw::NoopRawMutex,
@@ -11,7 +12,6 @@ use embedded_hal_async::spi::{ErrorType, Operation, SpiBus, SpiDevice};
 use esp_hal::{
     Async,
     gpio::Output,
-    rtc_cntl::WakeLock,
     spi::{
         Mode,
         master::{Address, Command, Config, DataMode, SpiDma},
@@ -27,11 +27,11 @@ pub type Bus = Mutex<NoopRawMutex, SpiDma<'static, Async>>;
 pub struct Taken {
     // The bus first, then sleep is allowed.
     bus: MutexGuard<'static, NoopRawMutex, SpiDma<'static, Async>>,
-    _awake: WakeLock,
+    _awake: Awake,
 }
 
 pub async fn take(bus: &'static Bus) -> Taken {
-    Taken { bus: bus.lock().await, _awake: WakeLock::new() }
+    Taken { bus: bus.lock().await, _awake: Awake::new(Who::Spi) }
 }
 
 impl Deref for Taken {

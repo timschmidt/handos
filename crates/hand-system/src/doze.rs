@@ -174,3 +174,48 @@ impl<const N: usize> Rounds<N> {
         self.all.iter().map(|(last, most)| last.saturating_add(*most).saturating_add(1)).min().unwrap_or(u64::MAX)
     }
 }
+
+/// How long until the next full minute, in microseconds, from the time since
+/// 1970. Reckoned from whole seconds it would come up to one second late.
+#[must_use]
+pub const fn to_minute(unix_us: i64) -> u64 {
+    const MINUTE: i64 = 60_000_000;
+    (MINUTE - unix_us.rem_euclid(MINUTE)).unsigned_abs()
+}
+
+/// How long a tick of the slow oscillator may take, in 1/2^19 us: 204 to 68
+/// kHz. It has some 136 kHz, and each chip another number.
+const TICK: core::ops::RangeInclusive<u32> = 2_570_000..=7_710_000;
+
+/// A tick, if the crystal of 40 MHz had `crystal` cycles in `ticks` of them.
+#[must_use]
+pub fn tick(crystal: u32, ticks: u32) -> Option<u32> {
+    let t = (u64::from(crystal) << 19).checked_div(40 * u64::from(ticks))?;
+    u32::try_from(t).ok().filter(|t| TICK.contains(t))
+}
+
+/// Which length of a tick counts after a comparison with the crystal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Tick {
+    /// This one, just measured.
+    New(u32),
+    /// Still the last one: the comparison failed. The device sleeps all the
+    /// same, or its battery would be empty in a day, but its clock is rough.
+    Old,
+    /// There is none, so no sleep would end in time.
+    None,
+}
+
+/// Judges what was `measured`, the last one first. What is far from the length
+/// `before` counts only if two in a row say the same.
+#[must_use]
+pub fn judge(measured: &[Option<u32>], before: u32) -> Tick {
+    let near = |a: u32, b: u32, part: u32| a.abs_diff(b) <= b / part;
+    let mut good = measured.iter().flatten().copied().filter(|t| TICK.contains(t));
+    match (good.next(), good.next()) {
+        (Some(t), _) if near(t, before, 10) => Tick::New(t),
+        (Some(t), Some(u)) if near(t, u, 100) => Tick::New(t),
+        _ if TICK.contains(&before) => Tick::Old,
+        _ => Tick::None,
+    }
+}

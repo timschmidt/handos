@@ -4,6 +4,7 @@
   doze.py SECONDS [motion]   it plays that USB is unplugged, 10 to 3600
   doze.py stuck              a sleep that only the watchdog can end
   doze.py tell               what the last trial came to
+  doze.py compare            awake: its slow oscillator, and what would keep it awake
 
 It needs a firmware with the feature `doze-trial`: fw/src/nap.rs. The unit
 leaves USB for that time and comes back by itself. This program only waits for
@@ -109,9 +110,23 @@ def trial(words):
     return None if right else "the unit itself says that something was wrong"
 
 
+def compare():
+    lines = [x for x in bench.talk("doze compare", 5, "hand_done") if x.startswith("hand_doze")]
+    print("\n".join(lines) or "no answer")
+    good = [x for x in lines if re.match(r"hand_doze compare crystal=\d+ New\(\d+\)$", x)]
+    if len(good) != 5 or sum("compare" in x for x in lines) != 5:
+        return "the slow oscillator could not be compared five times"
+    locks = next((x for x in lines if " locks " in x), "")
+    if not (m := re.search(r"looks=(\d+) locked=(\d+)", locks)) or int(m[2]) == int(m[1]):
+        return "something keeps it awake all the time"
+    return None
+
+
 def main(words):
     if words == ["tell"]:
         return None if tell() else "not right, or no trial"
+    if words == ["compare"]:
+        return compare()
     good = words == ["stuck"] or (words and words[0].isdecimal() and 10 <= int(words[0]) <= 3600
                                   and words[1:] in ([], ["motion"]))
     return trial(words) if good else __doc__

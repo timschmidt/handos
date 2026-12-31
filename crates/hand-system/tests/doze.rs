@@ -137,3 +137,55 @@ proptest! {
         prop_assert!(Rounds::new(0, most).missing(*most.iter().min().unwrap() + 1).is_some());
     }
 }
+
+/// The unit of the first trial has a tick of 3262054, or 161 kHz.
+const SEEN: u32 = 3_262_054;
+
+#[test]
+fn a_comparison_that_fails_does_not_keep_the_device_awake() {
+    use hand_system::doze::{Tick, judge};
+    assert_eq!(judge(&[None, None, None], SEEN), Tick::Old);
+    assert_eq!(judge(&[], SEEN), Tick::Old);
+    assert_eq!(judge(&[Some(SEEN + 5_000)], SEEN), Tick::New(SEEN + 5_000));
+    // One that is far off is a mistake, two that agree are not.
+    let far = SEEN / 4 * 5;
+    assert_eq!(judge(&[Some(far)], SEEN), Tick::Old);
+    assert_eq!(judge(&[Some(far), Some(far + 900)], SEEN), Tick::New(far));
+    assert_eq!(judge(&[Some(far), None, Some(far + 900)], SEEN), Tick::New(far));
+    // Without any length nobody knows when a sleep ends.
+    assert_eq!(judge(&[None], 0), Tick::None);
+    assert_eq!(judge(&[Some(far)], 0), Tick::None);
+}
+
+proptest! {
+    #[test]
+    fn no_impossible_tick_is_ever_used(m in proptest::collection::vec(proptest::option::of(any::<u32>()), 0..4), b: u32) {
+        use hand_system::doze::{Tick, judge};
+        if let Tick::New(t) = judge(&m, b) {
+            prop_assert!(m.contains(&Some(t)) && (2_570_000..=7_710_000).contains(&t));
+        }
+    }
+
+    #[test]
+    fn a_tick_is_measured_well(hz in 70_000u32..200_000) {
+        let crystal = (40_000_000u64 * 1024 / u64::from(hz)) as u32;
+        let t = f64::from(hand_system::doze::tick(crystal, 1024).unwrap());
+        let is = 1e6 / f64::from(hz) * f64::from(1 << 19);
+        prop_assert!((t / is - 1.0).abs() < 20e-6);
+    }
+
+    #[test]
+    fn a_minute_is_full_when_it_comes(us in -4_000_000_000_000_000i64..4_000_000_000_000_000) {
+        let wait = hand_system::doze::to_minute(us);
+        prop_assert!((1..=60_000_000).contains(&wait));
+        prop_assert_eq!((us + wait as i64).rem_euclid(60_000_000), 0);
+    }
+}
+
+#[test]
+fn what_is_no_measurement_has_no_tick() {
+    use hand_system::doze::tick;
+    for (crystal, ticks) in [(0, 1024), (1, 1024), (u32::MAX, 1), (5, 0), (149_800, 1024)] {
+        assert_eq!(tick(crystal, ticks), None, "{crystal} {ticks}");
+    }
+}
