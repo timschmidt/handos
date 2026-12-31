@@ -22,7 +22,7 @@ fn open<'m, 'f>(flash: &'f mut Flash, arena: &'m mut Small, keep: Keep) -> Resul
     Ok(m)
 }
 
-const DELIVERIES: [Option<Delivery>; 7] = [
+const DELIVERIES: [Option<Delivery>; 9] = [
     None,
     Some(Delivery::Waiting),
     Some(Delivery::Sent),
@@ -30,6 +30,8 @@ const DELIVERIES: [Option<Delivery>; 7] = [
     Some(Delivery::Relayed("")),
     Some(Delivery::Delivered),
     Some(Delivery::Failed),
+    Some(Delivery::Refused),
+    Some(Delivery::Demanding),
 ];
 
 fn random_message<'a>(x: &mut Random, text: &'a str) -> Message<'a> {
@@ -44,7 +46,7 @@ fn random_message<'a>(x: &mut Random, text: &'a str) -> Message<'a> {
         rssi_dbm: (x.below(2) == 0).then(|| x.next() as i16),
         snr_quarter_db: (x.below(2) == 0).then(|| x.next() as i8),
         hops: (x.below(2) == 0).then(|| x.next() as u8),
-        delivery: DELIVERIES[x.below(7)],
+        delivery: DELIVERIES[x.below(9)],
         data: &[7; 40][..x.below(41)],
     }
 }
@@ -221,7 +223,7 @@ fn act(m: &mut M, model: &mut Model, x: &mut Random, env: &mut TestEnv) -> Resul
             next.messages.remove(&id);
         }
         (5..=7, _, Some(id)) if model.messages[&id].2 => {
-            let d = DELIVERIES[1 + x.below(6)].unwrap();
+            let d = DELIVERIES[1 + x.below(8)].unwrap();
             run(m.set_delivery(id, d, &mut b, env))?;
             next.messages.get_mut(&id).unwrap().3 = d == Delivery::Waiting;
         }
@@ -436,6 +438,44 @@ fn dropping() {
     // Without a rule nothing is too old, and a message without a time stops nothing.
     m.keep.since = 0;
     assert_eq!(run(m.expire(&mut b, &mut env)), Ok(false));
+}
+
+/// Long messages of strangers take a part of the store and no more, whoever
+/// they say they are. The owner's people and channels lose nothing.
+#[test]
+fn strangers_have_a_part_of_the_store() {
+    let (mut flash, mut arena, mut env) = (formatted(60), small(), TestEnv::new());
+    let keep = Keep { bytes_of_a_stranger: 20_000, bytes_of_strangers: 50_000, ..Keep::default() };
+    let mut m = open(&mut flash, &mut arena, keep).unwrap();
+    let mut b = vec![0; 2 * MAX_CONTENT];
+    let mut new = |m: &mut M, form, star| {
+        let chat = Chat { form, star, network: 2, ..Chat::default() };
+        run(m.put_chat(None, &chat, &mut b, &mut TestEnv::new())).unwrap()
+    };
+    let (friend, group) = (new(&mut m, Form::Person, true), new(&mut m, Form::Channel, false));
+    let crowd: Vec<u32> = (0..6).map(|_| new(&mut m, Form::Person, false)).collect();
+    let mut b = vec![0; 2 * MAX_CONTENT];
+    let long = "words ".repeat(680);
+    let mut post = |m: &mut M, chat, text: &str| {
+        run(m.post(&Message { chat, text, ..Message::default() }, &mut b, &mut env)).unwrap()
+    };
+    for _ in 0..10 {
+        post(&mut m, friend, &long);
+        post(&mut m, group, "short");
+    }
+    let mine = post(&mut m, crowd[0], "the first of this one");
+    for _ in 0..12 {
+        let last = post(&mut m, crowd[0], &long);
+        assert_eq!(thread(&mut m, crowd[0]).last(), Some(&last), "the new one stays");
+    }
+    let one = thread(&mut m, crowd[0]);
+    assert!((3..=4).contains(&one.len()) && !one.contains(&mine), "{}", one.len());
+    for chat in crowd.iter().cycle().take(60) {
+        post(&mut m, *chat, &long);
+    }
+    let all: usize = crowd.iter().map(|c| thread(&mut m, *c).len()).sum();
+    assert!((9..=12).contains(&all), "{all}");
+    assert_eq!((thread(&mut m, friend).len(), thread(&mut m, group).len()), (10, 10));
 }
 
 /// Deleting leaves no mark, so nothing else may bring a message back: not a

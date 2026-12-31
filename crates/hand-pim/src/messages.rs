@@ -92,6 +92,11 @@ pub enum Delivery<'a> {
     Failed,
     /// A modem had it. If it still is so after a restart, nobody can say whether it went out.
     Trying,
+    /// Whoever it was for does not take it. Versions that do not know this one
+    /// and the next read [`Delivery::Failed`].
+    Refused,
+    /// Whoever it was for asks for more than we can do.
+    Demanding,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -190,6 +195,8 @@ impl<'a> Message<'a> {
                 Delivery::Delivered => (3, ""),
                 Delivery::Failed => (4, ""),
                 Delivery::Trying => (5, ""),
+                Delivery::Refused => (6, ""),
+                Delivery::Demanding => (7, ""),
             };
             o.bytes(&[7, 1, state])?;
             o.field(RELAY, by.as_bytes())?;
@@ -231,6 +238,8 @@ impl<'a> Message<'a> {
             2 => Delivery::Relayed(by),
             3 => Delivery::Delivered,
             5 => Delivery::Trying,
+            6 => Delivery::Refused,
+            7 => Delivery::Demanding,
             _ => Delivery::Failed,
         });
         Ok(m)
@@ -263,6 +272,10 @@ pub struct Keep {
     /// The same for a person or a room without a star, whom the owner has not
     /// asked to write. If there are more already, they go bit by bit.
     pub of_a_stranger: u32,
+    /// Bytes of flash for what one of them has written, and for what all of
+    /// them have. Their oldest messages go first, and nobody else's.
+    pub bytes_of_a_stranger: usize,
+    pub bytes_of_strangers: usize,
     /// Whoever has more than this, and no star, makes room for a new message
     /// of its own when there is none.
     pub share: u32,
@@ -275,7 +288,16 @@ pub struct Keep {
 impl Default for Keep {
     fn default() -> Self {
         let any = u32::MAX;
-        Keep { messages: 5000, in_one_chat: any, of_a_stranger: any, share: any, since: 0, spare_stars: true }
+        Keep {
+            messages: 5000,
+            in_one_chat: any,
+            of_a_stranger: any,
+            bytes_of_a_stranger: usize::MAX,
+            bytes_of_strangers: usize::MAX,
+            share: any,
+            since: 0,
+            spare_stars: true,
+        }
     }
 }
 
@@ -536,8 +558,7 @@ impl<'m, F: NorFlash> Messages<'m, F> {
             }
         };
         let of_chat = |s: &Slot| is_message(s) && s.key == m.chat;
-        let chat = self.store.index.head(m.chat).filter(|c| c.alive());
-        let stranger = chat.is_some_and(|c| !c.is(MARK) && c.category != Form::Channel as u8);
+        let stranger = self.is_stranger(m.chat);
         let mut n = self.count(of_chat);
         // Each one takes a while, so of many only some go at once.
         let few = n.saturating_sub(2);
@@ -545,6 +566,15 @@ impl<'m, F: NorFlash> Messages<'m, F> {
             let Some(old) = self.oldest(|s| s.key == m.chat && s.id != id && !s.is(ALARM)) else { break };
             self.drop_one(old, env).await?;
             n -= 1;
+        }
+        while stranger {
+            let own = self.bytes(|c| c == m.chat) > self.keep.bytes_of_a_stranger;
+            if !own && self.bytes(|c| self.is_stranger(c)) <= self.keep.bytes_of_strangers {
+                break;
+            }
+            let may = |s: &Slot| if own { s.key == m.chat } else { self.is_stranger(s.key) };
+            let Some(old) = self.oldest(|s| s.id != id && !s.is(ALARM) && may(s)) else { break };
+            self.drop_one(old, env).await?;
         }
         while self.count(is_message) > self.keep.messages.max(1) {
             let Some(old) = self.last_wanted_for(m.chat, id) else { break };
@@ -615,6 +645,22 @@ impl<'m, F: NorFlash> Messages<'m, F> {
             }
         }
         Ok(false)
+    }
+
+    /// A person or a room without a star.
+    fn is_stranger(&self, chat: u32) -> bool {
+        let chat = self.store.index.head(chat).filter(|c| c.alive() && c.kind() == Kind::CHAT);
+        chat.is_some_and(|c| !c.is(MARK) && c.category != Form::Channel as u8)
+    }
+
+    /// Bytes of flash that the messages of these conversations take.
+    fn bytes(&self, of: impl Fn(u32) -> bool) -> usize {
+        let index = &self.store.index;
+        let whose = |s: &Slot| {
+            let head = if s.is_part() { index.head(s.id)? } else { s };
+            is_message(head).then_some(head.key)
+        };
+        index.slots().iter().filter(|s| whose(s).is_some_and(&of)).map(|s| s.at.len()).sum()
     }
 
     fn count(&self, of: impl Fn(&Slot) -> bool) -> u32 {
