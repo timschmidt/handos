@@ -154,6 +154,7 @@ macro_rules! feed {
         for mut part in $file.chunks(1 + $file.len() % 199) {
             loop {
                 let took = $reader.push(part);
+                idle = if took > 0 { 0 } else { idle + 1 };
                 part = &part[took..];
                 match $reader.item() {
                     Some(i) => {
@@ -162,10 +163,7 @@ macro_rules! feed {
                     }
                     None if part.is_empty() => break,
                     // Something was skipped, or it does not get on.
-                    None => {
-                        idle = if took > 0 { 0 } else { idle + 1 };
-                        assert!(idle < 10, "takes nothing");
-                    }
+                    None => assert!(idle < 10, "takes nothing"),
                 }
             }
         }
@@ -590,5 +588,14 @@ fn image(data: &[u8]) {
         let d = BootData::parse(a, b);
         assert!(d.next_slot() < 2);
         _ = (d.failed_slot(), format!("{:?}", d.start(0)), d.confirm(1), d.reject(0).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A piece that ends with one of them leaves nothing to take but its end.
+    #[test]
+    fn many_empty_cards_are_no_standstill() {
+        (1..200).for_each(|n| super::vcard("BEGIN:VCARD\nEND:VCARD\n".repeat(n).as_bytes()));
     }
 }
