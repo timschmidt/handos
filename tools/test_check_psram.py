@@ -19,6 +19,12 @@ def check(*places):
         return c.main("objdump", "handos")
 
 
+def said(*places):
+    with mock.patch.object(c, "out", return_value=dump(*places)), mock.patch("builtins.print") as p:
+        c.main("objdump", "handos")
+    return " ".join(call.args[0] for call in p.call_args_list)
+
+
 class Sum(unittest.TestCase):
     def test_what_is_read(self):
         places = [(0x4200_1000, 5), (0x4200_2000, 1 << 20), (0x4037_0000, 77)]
@@ -29,6 +35,12 @@ class Sum(unittest.TestCase):
         most = c.ROOM - c.SPARE
         self.assertIsNone(check((1, most - 16), (2, 1)))
         self.assertIn("1 KB too much", check((1, most), (2, 1)))
+
+    def test_the_reserve_is_not_called_free(self):
+        most = c.ROOM - c.SPARE
+        self.assertIn("something new: 2 KB. The reserve of 64 KB is not", said((1, most - 2 * c.KB - 16), (2, 1)))
+        self.assertIn("something new: 0 KB.", said((1, most)))
+        self.assertIn("something new: 0 KB.", said((1, most + 5 * c.KB)))
 
     def test_nothing_found_is_no_success(self):
         self.assertIn("nobody", check())

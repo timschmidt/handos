@@ -57,7 +57,10 @@ def main(objdump, firmware, show=False):
         for at, size in sorted(found, key=lambda p: -p[1]):
             who = next((n for a, b, n in known if a <= at < b), "?")
             print(f"{size:9} {who[:200]}")
-    print(f"PSRAM: {total // KB} KB of {ROOM // KB} KB in {len(found)} places, {(ROOM - total) // KB} KB left")
+    print(f"PSRAM: {-(-total // KB)} KB of {ROOM // KB} KB are given out, in {len(found)} places.")
+    # First what somebody may still take: the reserve is not for that.
+    print(f"Still free for something new: {max(ROOM - SPARE - total, 0) // KB} KB. "
+          f"The reserve of {SPARE // KB} KB is not counted there.")
     if total + SPARE > ROOM:
         return f"{(total + SPARE - ROOM + KB - 1) // KB} KB too much: {SPARE // KB} KB have to stay free"
     return None
