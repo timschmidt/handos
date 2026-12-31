@@ -4,6 +4,12 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **The website can be built,** and is not published: `cargo xtask site` makes 99 pages from the guide, the documents for developers, the reference of Rune and the design. The pages Try and Install have stand-ins until their programs are there.
+  - `--check`, a step of the gate too, finds dead links and anchors, pictures without words, ids that are there twice, anything loaded from elsewhere, scripts and styles that the page's own rules would forbid, colours with too little contrast, and a Home above 500 KB; it has 54.
+  - Looked at in Chromium without a window, at 360, 768 and 1280 px, light and dark, from a folder and below `/handos/`; Home once in Firefox. Not tried: Safari, a real phone, and a screen reader.
+  - `.github/workflows/pages.yml` has never run. It publishes only once the owner has switched that on.
+  - Home, Hardware and Changes are written by hand in `site/pages` and have to follow this file.
+
 - **https is protected against quantum computers where the server can do it.** Whoever records a connection today cannot read it with such a computer one day. That holds for map servers and for what apps fetch, by `X25519MLKEM768` (RFC 10024), which is asked for first. Tested on the PC only, not tried on the unit.
   - Older servers get X25519 or P-256 as before, X25519 without a second round. The page **Map server** says below its count of maps which it was, also if the answer was no list. Apps in Rune do not learn it.
   - The first message is 1,458 bytes and the server's name long, two segments instead of one. A few old servers break off then. That stays "No answer": a second try without the protection could be forced by anybody who can cut the line, and nobody would notice. On the unit the second segment waits for the server's word about the first, which is a round trip more, by the source of the network's driver.

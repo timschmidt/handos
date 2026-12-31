@@ -1,0 +1,215 @@
+/* The look of HandOS on a large page: black on paper, a black tab for a title, a rule of 2 px below it, dotted lines
+   between rows, a second outline for the first button. Black means focus, pressed or on. See design/README.md.
+   The pages Try and Install use the same variables. `cargo xtask site --check` measures the contrast of these. */
+
+:root {
+  color-scheme: light dark;
+  --ink: #151515;
+  --paper: #f3f2ee;
+  --soft: #e6e4dd;
+  --muted: #55534d;
+  --line: #a3a097;
+  --accent: #151515;
+  --radius: 4px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #f3f2ee;
+    --paper: #151515;
+    --soft: #262522;
+    --muted: #b4b1a8;
+    --line: #6a675f;
+    --accent: #f3f2ee;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scroll-padding-top: 1rem;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 1rem/1.6 "DejaVu Sans", Verdana, system-ui, sans-serif;
+  overflow-wrap: break-word;
+}
+
+a { color: inherit; text-underline-offset: 0.2em; text-decoration-thickness: 1px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: var(--radius); }
+
+.skip {
+  position: absolute; left: 0; top: -4rem; z-index: 1;
+  padding: 0.6rem 1rem; background: var(--ink); color: var(--paper);
+}
+.skip:focus { top: 0; }
+
+/* The title bar */
+
+header {
+  display: flex; flex-wrap: wrap; align-items: flex-end; column-gap: 1.5rem;
+  border-bottom: 2px solid var(--ink);
+  padding-right: 1rem;
+}
+.tab {
+  --behind: var(--ink);
+  display: inline-flex; align-items: center; gap: 0.5rem;
+  min-height: 44px; padding: 0 1.1rem 0 1rem;
+  background: var(--ink); color: var(--paper);
+  font-weight: bold; font-size: 1.1rem; text-decoration: none;
+  border-top-right-radius: 5px;
+}
+.tab .icon { width: 24px; height: 24px; }
+.tab:focus-visible { outline-color: var(--paper); outline-offset: -5px; }
+header nav { flex: 1 1 auto; }
+header ul { display: flex; flex-wrap: wrap; justify-content: flex-end; margin: 0; padding: 0; list-style: none; }
+header li { margin: 0; }
+header li a {
+  display: block; padding: 0 0.7rem; line-height: 44px;
+  text-decoration: none; font-size: 0.95rem;
+}
+header li a:hover { text-decoration: underline; }
+header li a[aria-current] { background: var(--ink); color: var(--paper); border-radius: 5px 5px 0 0; }
+header li a[aria-current]:focus-visible { outline-color: var(--paper); outline-offset: -5px; }
+
+/* Text */
+
+main { max-width: 74rem; margin: 0 auto; padding: 2rem 1rem 4rem; }
+.text main { max-width: 48rem; }
+h1, h2, h3, h4 { line-height: 1.3; margin: 2.2rem 0 0.8rem; }
+h1 { font-size: 1.9rem; margin-top: 0; }
+h2 { font-size: 1.35rem; margin-top: 3rem; padding-top: 0.7rem; border-top: 2px solid var(--ink); }
+h3 { font-size: 1.1rem; }
+h4 { font-size: 1rem; }
+p, ul, ol, pre, blockquote, .table, details { margin: 0 0 1.1rem; }
+ul, ol { padding-left: 1.4rem; }
+li { margin-bottom: 0.35rem; }
+li > ul { margin: 0.35rem 0 0.7rem; }
+small { font-size: 0.85rem; }
+
+code, pre { font-family: "DejaVu Sans Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 0.9em; }
+code { background: var(--soft); padding: 0.1em 0.3em; border-radius: 3px; }
+pre { background: var(--soft); padding: 0.8rem 1rem; border-radius: var(--radius); overflow-x: auto; line-height: 1.5; }
+pre code { background: none; padding: 0; font-size: 1em; overflow-wrap: normal; }
+h1 code, h2 code { background: none; padding: 0; }
+.rune i { font-style: normal; color: var(--muted); }
+.output { background: none; border: 1px solid var(--line); }
+kbd {
+  display: inline-block; min-width: 1.7em; padding: 0 0.45em;
+  background: var(--ink); color: var(--paper); border-radius: 5px;
+  font: bold 0.8em/1.7 "DejaVu Sans", Verdana, system-ui, sans-serif; text-align: center;
+}
+blockquote, .note { margin-left: 0; padding: 0.6rem 1rem; border: 1px solid var(--ink); border-radius: var(--radius); }
+blockquote p:last-child { margin: 0; }
+
+.table { overflow-x: auto; }
+table { border-collapse: collapse; min-width: 100%; }
+th, td { text-align: left; vertical-align: top; padding: 0.5rem 1rem 0.5rem 0; border-bottom: 1px dotted var(--ink); }
+th { border-bottom: 2px solid var(--ink); }
+td:last-child, th:last-child { padding-right: 0; }
+
+details { border: 1px solid var(--line); border-radius: var(--radius); padding: 0 1rem; }
+summary { cursor: pointer; line-height: 44px; font-weight: bold; }
+
+/* Pictures. A screen keeps its 240 by 320 dots, one for one, and stays white at night as well: it is paper. */
+
+img { max-width: 100%; height: auto; }
+.screen { width: 240px; height: 320px; max-width: none; image-rendering: pixelated; background: #fff; border: 1px solid var(--line); box-sizing: content-box; }
+.screen[width="320"] { width: 320px; height: 240px; }
+.sheet { background: #fff; border-radius: var(--radius); }
+p > .screen { display: inline-block; margin: 0.3rem 1rem 0.3rem 0; vertical-align: top; }
+
+/* Buttons */
+
+.buttons { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1.6rem 0; }
+.button {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0 1.2rem;
+  border: 1px solid var(--ink); border-radius: var(--radius); background: var(--paper); color: var(--ink);
+  font: inherit; font-weight: bold; text-decoration: none; cursor: pointer;
+}
+.button.first { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--ink); }
+.button:hover, .button:active { background: var(--ink); color: var(--paper); }
+.button:focus-visible { outline-offset: 6px; }
+
+/* Rows as in a list on the device */
+
+.rows { list-style: none; padding: 0; }
+.rows li { margin: 0; padding: 0.55rem 0; border-bottom: 1px dotted var(--ink); }
+.rows li > span { display: block; color: var(--muted); font-size: 0.9rem; }
+.names { columns: 13rem; column-gap: 1rem; list-style: none; padding: 0; }
+.names li { margin: 0; padding: 0.2rem 0; break-inside: avoid; }
+.names code { overflow-wrap: anywhere; }
+@media (max-width: 36rem) { .names { columns: 9.5rem; } }
+.declaration code { display: block; padding: 0.6rem 1rem; overflow-wrap: anywhere; }
+.see, .above { color: var(--muted); }
+
+.turn { display: flex; justify-content: space-between; gap: 1rem; margin-top: 3rem; border-top: 2px solid var(--ink); padding-top: 1rem; }
+.turn a { flex: 0 1 45%; }
+.turn .after { margin-left: auto; text-align: right; }
+.turn small { display: block; color: var(--muted); }
+
+/* Home */
+
+.hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2rem 3rem; }
+.hero > div:first-child { flex: 1 1 22rem; max-width: 40rem; }
+.home h1 { font-size: 2.6rem; }
+.lead { font-size: 1.2rem; }
+.state { border-left: 6px solid var(--ink); padding-left: 1rem; }
+.device { position: relative; flex: 0 0 306px; width: 306px; height: 510px; margin: 0 auto; }
+.device img { position: absolute; display: block; }
+.device .body { left: 0; top: 0; width: 306px; height: 510px; }
+.device .screen { left: 33px; top: 24px; border: 0; }
+
+.strip { display: grid; grid-template-columns: repeat(auto-fill, 242px); justify-content: space-between; gap: 2rem 1.5rem; margin: 1.5rem 0; padding: 0; list-style: none; }
+.strip li { margin: 0; }
+.strip img { display: block; }
+.strip span { display: block; width: 242px; margin-top: 0.6rem; font-size: 0.9rem; }
+
+.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 2rem; align-items: start; }
+/* Two beside each other would leave a hole below the second: the third takes the whole width. */
+@media (min-width: 38rem) and (max-width: 57rem) { .columns section:last-child { grid-column: 1 / -1; } }
+.columns section { border: 1px solid var(--ink); border-radius: 0 var(--radius) var(--radius) var(--radius); padding-bottom: 0.4rem; }
+.columns h3 { margin: 0; padding: 0; border-bottom: 2px solid var(--ink); font-size: 1rem; line-height: 36px; }
+.columns h3 span { display: inline-block; background: var(--ink); color: var(--paper); padding: 0 1rem; border-top-right-radius: 5px; }
+.columns .rows { margin: 0; padding: 0 1rem; }
+.columns .rows li:last-child { border: 0; }
+
+.apps { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1.5rem 2rem; padding: 0; list-style: none; }
+.apps li { display: flex; gap: 0.9rem; margin: 0; }
+.apps .icon { flex: 0 0 32px; margin-top: 0.15rem; }
+.apps b { display: block; }
+
+footer { border-top: 2px solid var(--ink); padding: 1.2rem 1rem 2rem; color: var(--muted); font-size: 0.9rem; }
+footer p { max-width: 72rem; margin: 0 auto 0.5rem; }
+
+@media (max-width: 47rem) {
+  header { padding-right: 0; }
+  header nav { flex-basis: 100%; border-top: 2px solid var(--ink); }
+  header ul { justify-content: flex-start; }
+  header li a { padding: 0 0.65rem; }
+  header li a[aria-current] { border-radius: 0; }
+  main { padding-top: 1.5rem; }
+  h1, .home h1 { font-size: 1.7rem; }
+  .lead { font-size: 1.05rem; }
+}
+
+/* Where four do not fit beside each other the screens lie in one row that is pushed along: eight below each other
+   would be a long way. */
+@media (max-width: 67rem) {
+  .strip { display: flex; gap: 1rem; overflow-x: auto; margin: 1rem -1rem; padding: 0.3rem 1rem 1rem; scroll-snap-type: x proximity; }
+  .strip li { flex: 0 0 auto; scroll-snap-align: start; scroll-margin-left: 1rem; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+}
+
+@media print {
+  header nav, .skip, .turn, .buttons { display: none; }
+}

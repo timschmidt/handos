@@ -230,6 +230,18 @@ pub fn fw_images(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
     })
 }
 
+/// Builds the website apart from the one that somebody may be looking at, and looks for mistakes in it.
+pub fn site(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
+    let out = gate.dir.join("site");
+    let (bad, remark) = crate::site::checked(&out)?;
+    fs::remove_dir_all(&out)?;
+    bad.iter().for_each(|b| log.say(b));
+    Ok(match bad.first() {
+        None => End::Passed(remark),
+        Some(first) => End::Failed(format!("{} mistakes, the first {first}", bad.len())),
+    })
+}
+
 /// The tests of the tools, which need no device, and a look at whether the other tools can be read at all.
 pub fn python(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
     if find("python3").is_none() {

@@ -57,6 +57,7 @@ const STEPS: &[Step] = &[
     Step { name: "format", room: "", after: &[], run: parts::format },
     Step { name: "python", room: "", after: &[], run: parts::python },
     Step { name: "design", room: "", after: &[], run: parts::design },
+    Step { name: "site", room: "", after: &[], run: parts::site },
     Step { name: "clippy", room: "main", after: &[], run: parts::clippy },
     Step { name: "build", room: "main", after: &["clippy"], run: tests::build },
     Step { name: "doc-tests", room: "main", after: &["build"], run: tests::docs },
