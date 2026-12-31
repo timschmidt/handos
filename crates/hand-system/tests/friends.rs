@@ -446,7 +446,7 @@ impl Reference {
         let mut child = std::process::Command::new(python)
             .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../hand-rns/tests/peer.py"))
             .arg(&folder)
-            .args(["No", "low", &format!("serve:{port}:0")])
+            .args(["No", "low", &format!("serve:{port}:127.0.0.1")])
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .spawn()

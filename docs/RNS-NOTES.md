@@ -220,6 +220,12 @@ A resource is one token over `4 random bytes | data` (data perhaps bzip2-compres
 - **KISS over TCP**: `c0 | 00 | packet | c0`; inside, `c0` becomes `db dc` and `db` becomes `db dd`. The upper half of the command byte is ignored, other commands are skipped. [C]
 - On connecting, a TCP client sends a plain packet to `rnstransport.tunnel.synthesize` (`91bf0910267b59b0e864e0d4c91602ca`). Ignoring it does no harm. [C]
 
+**As HandOS does it over Wi-Fi** (our own choices, tried against the reference as a TCP server):
+
+- Messages that fit go as one packet to the destination, and all that we send do. The confirmation is the usual proof.
+- Without a confirmation the same message is sent again after 30 s, 2 and 10 minutes, 1 h and then every 3 h, for a day at most. Address, time and text stay the same, and so does the id. A stamp that the receiver asks for is searched once.
+- We ask for the path to the receiver, and for that to a sender whose key we do not have. Whoever asks for ours gets it at most every two seconds. The reference as a TCP server answers such a question for its own address without having announced it, so a first message to an address that was only read out arrives. [C]
+
 ## 15. Not known
 
 - **Access codes** (private networks by name and password). The manual says a signing key is derived from name and password and the end of a signature is put behind the first two bytes. How the key is derived is not documented and could not be told from outside; it may involve a fixed value that only the source shows. Not implemented.

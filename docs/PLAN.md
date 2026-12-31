@@ -309,6 +309,7 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
   - Cryptography from reviewed crates: X25519, Ed25519, AES-256, SHA-256, HMAC, HKDF. Nothing home-made.
   - One package writes down the protocol facts in our own words, each with its source and a packet capture that shows it. The code is written from those notes, never translated from the reference source. The author's README objects to machine-made copies of his source and documentation, so this record matters.
   - Tested against the reference program as a black box on the PC: announces, links, transfers and LXMF both ways.
+  - Over Wi-Fi the device is a TCP client of one server that the owner enters. It does not pass on for others. Addresses are read out or come by announce; there is no search on the local network, as no public document describes its packets well enough.
   - The author reserves the name for implementations that fully interoperate. We say "Reticulum-compatible" only once those tests pass.
 - **MeshCore.** Companion role: adverts, direct and channel messages, room servers, path discovery, acknowledgements, trace. It does not repeat for others by default, as the protocol intends for this role.
 - **Phone companion** over BLE follows after the core works.
