@@ -3,7 +3,7 @@
 #[cfg(feature = "doze")]
 use crate::doze;
 use crate::{
-    awake::{Awake, Who},
+    awake::{Awake, Who, is_alone},
     charge::Bus,
     input::{What, offer, send},
     memory, nap,
@@ -494,7 +494,9 @@ pub async fn battery(bus: &'static Bus) {
                 println!("hand_gauge {e:?}");
             }
         }
-        if let Either::Second(()) = select(Timer::after_secs(10), LOOK.wait()).await {
+        // A percent of the cell lasts for hours in sleep.
+        let rest = if is_alone() { 60 } else { 10 };
+        if let Either::Second(()) = select(Timer::after_secs(rest), LOOK.wait()).await {
             Timer::after_secs(1).await;
             if AGAIN.swap(false, Ordering::Relaxed) {
                 // SAFETY: only this task comes here.

@@ -115,6 +115,19 @@ pub struct Rules {
 }
 
 impl Rules {
+    /// Those of the device.
+    pub const DEVICE: Self = Self {
+        quiet: 3_000,
+        // The trial of a new firmware ends meanwhile, and the charger has been
+        // asked about USB several times.
+        young: 90_000,
+        look: 1_000,
+        // While it sleeps, time is counted by an oscillator that changes with
+        // the temperature. So often it is compared with the crystal.
+        longest: 60_000,
+        shortest: 20,
+    };
+
     /// `plans` are the times of all that has to happen by itself; one that is
     /// over is due now.
     #[must_use]

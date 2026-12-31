@@ -4,6 +4,7 @@
 //! too, a short piece at a time, while nobody moves anything.
 use crate::{
     apps::Apps,
+    awake::is_alone,
     card,
     charge::Guarded,
     dog, flash,
@@ -137,6 +138,9 @@ const BEATS: Duration = Duration::from_secs(15);
 
 /// How often to ask whether what waits for its time can go on.
 const SLOWLY: Duration = Duration::from_secs(1);
+/// Both while the device lies there and sleeps in between. Nobody types then:
+/// what was typed is long stored, and an app's state is with the third time.
+const RARELY: Duration = Duration::from_secs(5);
 /// When somebody else has what the services need, for some hundredths of a
 /// second.
 const SOON: Duration = Duration::from_millis(10);
@@ -634,11 +638,12 @@ fn serve_stores(shell: &mut Shell, sys: &mut System, desk: &mut card::Desk, touc
         }
     });
     let next = match done {
-        Work::Idle if touched.elapsed() < BEATS => now + BEAT,
+        Work::Idle if touched.elapsed() < BEATS => now + if is_alone() { RARELY } else { BEAT },
         // Deleted things are not all erased yet, perhaps since before the
         // last start. It goes on when it may.
         // And a download that failed is tried again.
-        Work::Idle if sys.organiser.has_remains() || net::is_online() => now + SLOWLY,
+        Work::Idle if net::is_online() => now + SLOWLY,
+        Work::Idle if sys.organiser.has_remains() => now + if is_alone() { RARELY } else { SLOWLY },
         Work::Idle => Instant::MAX,
         Work::More => now,
         Work::Changed => {

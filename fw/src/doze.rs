@@ -36,18 +36,6 @@ use esp_hal::{
 use hand_board::pins;
 use hand_system::doze::{Next, Reasons, Rounds, Rules, Tick, Why, judge, tick};
 
-const RULES: Rules = Rules {
-    quiet: 3_000,
-    // The trial of a new firmware ends meanwhile, and the charger has been
-    // asked about USB several times.
-    young: 90_000,
-    look: 1_000,
-    // While it sleeps, time is counted by an oscillator that changes with the
-    // temperature. So often it is compared with the crystal.
-    longest: 60_000,
-    shortest: 20,
-};
-
 /// A time, for more than one task and both cores. The processor has no atomic
 /// numbers of 64 bits.
 pub struct Time(Mutex<Cs, Cell<u64>>);
@@ -238,7 +226,7 @@ fn reasons() -> Reasons {
 fn next() -> Next {
     let r = reasons();
     let due = ROUNDS.lock(|r| r.get().map_or(u64::MAX, |r| r.due()));
-    let next = RULES.next(ms(), ui::last_input().map(|t| t.as_millis()), r, &[ALARM.get(), due]);
+    let next = Rules::DEVICE.next(ms(), ui::last_input().map(|t| t.as_millis()), r, &[ALARM.get(), due]);
     nap::reasons(r);
     next
 }
@@ -359,7 +347,7 @@ pub async fn watch() {
         }
         let until = match next() {
             Next::Stay { until } => until,
-            Next::Sleep { .. } if !compare().await => ms() + RULES.look,
+            Next::Sleep { .. } if !compare().await => ms() + Rules::DEVICE.look,
             Next::Sleep { .. } => {
                 leave();
                 STIR.reset();

@@ -27,6 +27,10 @@ const SLOT_US: u64 = 33_333;
 /// The supply of the panel stays on for this many slots after the last
 /// change. Switching it on again would add 40 ms to the next answer.
 const POWER_SLOTS: u16 = 30 * 10;
+/// The same if nobody is there to give the next answer to: after a minute of
+/// the clock, for instance. The last refreshes, which clean and deepen the
+/// picture, begin after eight slots and count as changes.
+const ALONE_SLOTS: u16 = 30;
 const WAIT_SLOTS: u8 = 30;
 /// The interface starts the next picture so long before a stride ends. If it
 /// started with the stride, the picture would be old when its turn comes.
@@ -283,6 +287,7 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
         match shown {
             Ok(Some(u)) => {
                 woken = None;
+                display.idle_power_off = if awake::is_alone() { ALONE_SLOTS } else { POWER_SLOTS };
                 STATS.lock(|s| {
                     let s = &mut *s.borrow_mut();
                     s.refreshes += 1;

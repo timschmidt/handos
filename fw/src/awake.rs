@@ -40,6 +40,17 @@ impl Drop for Awake {
     }
 }
 
+/// On battery, and nobody has touched the device for some seconds. What only
+/// saves somebody a moment, or looks after things that can wait, rests then.
+/// Without `doze` the processor never sleeps, and it would save next to nothing.
+pub fn is_alone() -> bool {
+    #[cfg(feature = "doze")]
+    return !crate::live::on_usb()
+        && crate::ui::last_input().is_none_or(|t| t.elapsed().as_millis() >= hand_system::doze::Rules::DEVICE.quiet);
+    #[cfg(not(feature = "doze"))]
+    false
+}
+
 /// One bit for each who holds one now. `None`: nobody does.
 #[cfg(feature = "doze-trial")]
 pub fn holders() -> Option<u32> {

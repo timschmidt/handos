@@ -166,6 +166,65 @@ const TEA: &str = r#"pub fn main() {
 }
 "#;
 
+/// The owner sets a timer and an alarm by keys, locks the device and leaves it.
+/// Asleep nobody asks four times a second whether something is due: each has to
+/// be woken for, and to the second.
+#[test]
+fn what_is_due_rings_out_of_sleep() {
+    for locks in [false, true] {
+        let mut s = boot(&Disk::new());
+        for i in 0..3 {
+            s.stage.sys.set_wake(i, &Wake::default());
+        }
+        // The rules let nothing sleep right after a start.
+        s.wait(100_000);
+        s.stage.open(Id::Clock, 2);
+        s.stage.keys(&[Key::Command('O')]);
+        s.stage.type_text("7");
+        s.stage.keys(&[Key::Enter]);
+        assert!(s.stage.sys.timer().running);
+        let set = s.stage.now;
+        s.stage.open(Id::Clock, 1);
+        s.stage.keys(&[Key::Command('N')]);
+        s.stage.type_text("1100");
+        s.stage.keys(&[Key::Enter]);
+        s.stage.type_text("Tea");
+        s.stage.keys(&[Key::Enter]);
+        if locks {
+            s.stage.keys(&[Key::Lock]);
+        }
+        // Typed words are stored as when awake.
+        s.wait(1500);
+
+        let rang = |s: &Sim<Real>| s.stage.shell.screen() == Id::Alarm;
+        let d = s.doze(3_600_000, rang);
+        // The services count whole seconds, asleep or not.
+        let late = s.stage.now.cast_signed() - (set + 7 * 60_000).cast_signed();
+        assert!(rang(&s) && (-1000..=1000).contains(&late), "locked {locks}: {:?}, {late} ms, {d:?}", rings(&s));
+        assert_eq!(rings(&s).unwrap().0, "The time is over");
+        assert!(d.asleep * 100 > d.passed * 98, "{d:?}");
+        answer(&mut s, 's');
+
+        // The alarm rings at eleven, after nine minutes more, and is over then.
+        let minute = |s: &Sim<Real>| s.stage.sys.now().minutes();
+        for due in [660, 669] {
+            let d = s.doze(3_600_000, rang);
+            assert!(rang(&s), "locked {locks}: {d:?}");
+            assert_eq!((rings(&s).unwrap().0.as_str(), minute(&s)), ("Tea", due));
+            answer(&mut s, 'x');
+        }
+        let d = s.doze(9 * 60_000 + 1000, rang);
+        assert!(rang(&s), "{d:?}");
+        answer(&mut s, 's');
+
+        // For the rest of the day it wakes for little more than the minute.
+        let d = s.doze(8 * 3_600_000, rang);
+        assert!(!rang(&s) && d.wakes <= 8 * 60 * 3, "{d:?}");
+        assert!(d.asleep * 1000 > d.passed * 995, "{d:?}");
+        assert_eq!(minute(&s), 678 + 480);
+    }
+}
+
 /// Its alarm rings no louder than the owner's own ones.
 #[test]
 fn a_program_that_sets_an_alarm_without_the_motor_says_so() {

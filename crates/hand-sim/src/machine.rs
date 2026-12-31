@@ -32,6 +32,7 @@ use hand_recorder::fake::{FakeAdc, Signal};
 use hand_system::bare::{Bare, Rest};
 use hand_system::care;
 use hand_system::dictaphone::{Dictaphone, Ended, Order, ROOM, Takes, Tape};
+use hand_system::doze::{self, Next, Reasons, Rules};
 use hand_system::folder::{Folder, Rows};
 use hand_system::gallery::{Darkroom, Gallery, Roll};
 use hand_system::games::{self, Saves};
@@ -1032,6 +1033,15 @@ fn build<R: Outside>(
     Ok((all, helpers))
 }
 
+/// What came of [`Sim::doze`], in milliseconds.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Dozed {
+    pub passed: u64,
+    pub asleep: u64,
+    /// How often the interface had something to do.
+    pub wakes: u32,
+}
+
 /// A stage and the time on it.
 pub struct Sim<S: Machine> {
     pub stage: Stage<S>,
@@ -1052,6 +1062,47 @@ impl Sim<Fake> {
         let mut sys = Fake::new();
         sys.rune.desk = crate::rune::invented();
         Self::new((sys, ()))
+    }
+}
+
+impl Sim<Real> {
+    /// Lets time pass on a device that lies there and sleeps, until `done`.
+    /// Nothing at all runs between two times at which the firmware wakes its
+    /// interface: whatever relies on being asked again and again comes late
+    /// here, as it would there. Not with Rune, which lives in the PC's time.
+    ///
+    /// # Panics
+    /// If the rules let it sleep beyond an alarm.
+    pub fn doze(&mut self, ms: u64, done: impl Fn(&Self) -> bool) -> Dozed {
+        let (began, end) = (self.stage.now, self.stage.now + ms);
+        let mut d = Dozed::default();
+        while self.stage.now < end && !done(self) {
+            let now = self.stage.now;
+            // As `live::until` and `live::minutes` of the firmware have it.
+            let at =
+                |utc: i64| u64::try_from((utc - self.start) * 1000).ok().filter(|t| *t > now).unwrap_or(now + 1000);
+            let alarm = self.stage.sys.next_alarm().map_or(u64::MAX, at);
+            let minute = now + doze::to_minute(self.start * 1_000_000 + now.cast_signed() * 1000).div_ceil(1000);
+            let due = self.stage.shell.due().unwrap_or(u64::MAX).min(alarm).min(minute).min(end).max(now + 1);
+            let next = match Rules::DEVICE.next(now, Some(began), Reasons::NONE, &[alarm, minute]) {
+                Next::Stay { until } => until.min(due),
+                Next::Sleep { until } => {
+                    assert!(until <= alarm, "an alarm would be slept over");
+                    d.asleep += until.min(due) - now;
+                    until.min(due)
+                }
+            };
+            self.stage.now = next.max(now + 1);
+            if self.stage.now >= due {
+                d.wakes += 1;
+                let s = &mut self.stage;
+                s.shell.tick(&mut s.sys, s.now);
+                self.beat();
+                self.stage.frame();
+            }
+        }
+        d.passed = self.stage.now - began;
+        d
     }
 }
 

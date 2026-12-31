@@ -257,6 +257,44 @@ fn fast_display_drives_deepens_flushes_and_sleeps() {
     assert_eq!(n, 8 + 20);
 }
 
+/// A device that sleeps switches the supply off a second after the last change.
+/// What finishes the picture, deep black above all, has to come before.
+#[test]
+fn a_supply_that_goes_off_soon_cuts_nothing() {
+    let (bus, d) = setup();
+    let mut engine = Box::new(Engine::new(Preset::FPS30.ladder));
+    engine.motion_slots = 8;
+    let mut disp = FastDisplay::new(d, &mut engine, Preset::FPS30);
+    disp.idle_power_off = 30;
+    let mut f = Box::new(Frame::white());
+    block_on(disp.full_refresh(&mut *f)).unwrap();
+    for minute in 0..70 {
+        // One figure of the clock changes.
+        f.fill_rect(100 + minute % 3 * 12, 40, 10, 18, minute % 6 < 3);
+        let mut last = 0;
+        for slot in 0..400 {
+            if block_on(disp.show(&mut *f)).unwrap().is_some() {
+                last = slot;
+            }
+            if disp.driver().mode() == uc8253::driver::Mode::Off {
+                // Nothing was left: the next time is one of rest, too.
+                assert_eq!(slot, last + 30, "minute {minute}");
+                for _ in 0..60 {
+                    assert!(block_on(disp.show(&mut *f)).unwrap().is_none(), "minute {minute}");
+                }
+                break;
+            }
+            assert!(slot < 300, "it stays on");
+        }
+        assert!(disp.engine().settled());
+        for x in [105, 117, 129] {
+            let deep = if f.get(x, 45) { 8 } else { 0 };
+            assert_eq!(disp.engine().boosts_of(x as usize, 45), deep, "minute {minute}");
+        }
+    }
+    assert_eq!(count(&bus, 0x04), count(&bus, 0x02));
+}
+
 #[test]
 fn gray_frame_and_presets() {
     let (_bus, d) = setup();
