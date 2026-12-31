@@ -58,6 +58,10 @@ fn act(cx: &mut Cx<'_>, id: Option<u32>, title: &str, m: Message) -> Nav {
     let s = cx.s;
     match (m, id) {
         (Message::Command(command::NEW), _) => return Nav::Go(Id::NoteEdit, cx.sys.add_note()),
+        // Neither can read it before.
+        (Message::Command(command::DUPLICATE | command::COPY), Some(id)) if is_shut(cx, id) => {
+            return Nav::Go(Id::Pin, what::NOTES);
+        }
         (Message::Command(command::DUPLICATE), Some(id)) => {
             if let Some(copy) = cx.sys.copy_note(id) {
                 return Nav::Go(Id::NoteEdit, copy);
@@ -65,7 +69,7 @@ fn act(cx: &mut Cx<'_>, id: Option<u32>, title: &str, m: Message) -> Nav {
         }
         (Message::Command(command::DELETE), Some(id)) => {
             let [before, after] = s.delete_note_ask;
-            let title: Str<40> = title.into();
+            let title: Str<40> = if is_shut(cx, id) { s.private_note } else { title }.into();
             cx.ask(Question {
                 id,
                 head: s.delete_note_head,
@@ -113,6 +117,11 @@ fn act(cx: &mut Cx<'_>, id: Option<u32>, title: &str, m: Message) -> Nav {
         _ => {}
     }
     Nav::Stay
+}
+
+/// A private note that nobody has unlocked.
+fn is_shut(cx: &Cx<'_>, id: u32) -> bool {
+    !cx.sys.is_open(Lock::Notes) && cx.sys.note_head(id).is_some_and(|n| n.private)
 }
 
 #[derive(Default)]

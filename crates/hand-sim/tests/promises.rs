@@ -117,3 +117,25 @@ fn a_secret_note_is_seen_and_copied() {
     play(&mut s, "open notes; tap 30 303; press sym v; wait 300; tap 30 303; wait 300");
     assert!(s.stage.says("third brick"));
 }
+
+/// Locks the device with 2468, and goes past the offer of recovery words.
+fn set_pin(s: &mut Sim<Unit>) {
+    play(s, "open locksetup; key enter; type 2468; key enter; type 2468; key enter; wait 3000; tap 200 303; wait 3000");
+}
+
+#[test]
+fn a_locked_note_asks_for_the_pin_before_it_is_copied() {
+    let mut s = boot(&Disk::new());
+    set_pin(&mut s);
+    play(&mut s, "open notes; tap 30 303; type Gate code; key enter; type 2491; press sym p; tap 30 303; wait 9000");
+    for letter in ['c', 'd'] {
+        play(&mut s, "open vault; wait 300; tap 210 303; wait 300; open notes; wait 300");
+        assert!(s.stage.says("Unlock to read"));
+        play(&mut s, &format!("press sym {letter}; wait 300"));
+        assert!(s.stage.says("Enter PIN") && !s.stage.says("Copied"), "{letter}");
+        play(&mut s, "type 2468; key enter; wait 3000");
+        assert!(s.stage.says("2491"));
+    }
+    play(&mut s, "open vault; wait 300; tap 210 303; wait 300; open notes; press sym t; wait 300");
+    assert!(s.stage.says("Delete “Private”? It stays in Trash for 30 days."));
+}
