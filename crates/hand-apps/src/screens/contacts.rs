@@ -13,6 +13,8 @@ use hand_ui::tokens::layout::ROW_COMPACT;
 use hand_ui::{BAR_TOP, Button, CONTENT, Edit, Ink, Key, ListEvent, ListState, Menu, Rect, Str, Ui, icons, text};
 
 const ROWS: i32 = 9;
+/// Room for the star of a favourite, with what is before it.
+const STAR: i32 = 15;
 /// Where the answers begin for the category of the contact in focus.
 const THEIRS: u16 = 32;
 
@@ -88,7 +90,12 @@ impl Screen for Contacts {
                 c.label_right(222, y + 8, 80, &p.reach, &SMALL, ink)
             };
             let room = if c.is_large() { left - 16 } else { 130 };
-            c.label(8, y + 8, room, &p.name, if on { &UI_BOLD } else { &UI }, ink);
+            // The star keeps its place beside a name of any length.
+            let room = if p.star { room - STAR } else { room };
+            let end = c.label(8, y + 8, room, &p.name, if on { &UI_BOLD } else { &UI }, ink);
+            if p.star {
+                c.image(end + 3, y + 6, &icons::STATUS_STAR, ink);
+            }
             if !on {
                 c.dots(8, r.bottom() - 1, 220, Ink::Black);
             }

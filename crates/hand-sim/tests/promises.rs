@@ -288,6 +288,27 @@ fn the_owner_is_told_what_ten_wrong_pins_have_erased() {
     assert!(s.stage.sys.is_open(Lock::Device) && !s.stage.says("This was erased:"));
 }
 
+/// The star was on the page of the contact only, and nobody saw in the list
+/// who has one.
+#[test]
+fn the_list_shows_who_is_a_favourite() {
+    let mut s = boot(&Disk::new());
+    for name in ["Zoe", "Abel", "Mia"] {
+        play(&mut s, &format!("open contacts; tap 30 303; type {name}; tap 30 303"));
+    }
+    let names = |s: &Sim<Unit>| (0..3).map(|i| s.stage.sys.contact_row(i).unwrap().name).collect::<Vec<_>>();
+    play(&mut s, "open contacts; wait 6000");
+    let (order, before) = (names(&s), *s.stage.frame());
+    // Zoe is the last one.
+    play(&mut s, "tap 100 85; wait 300; tap 167 303; wait 300; open contacts; wait 6000");
+    let after = *s.stage.frame();
+    assert_eq!((names(&s), order[2].as_str()), (order.clone(), "Zoe"));
+    // The third row is another one now, and nothing else.
+    let both = hand_sim::pixels(&before).zip(hand_sim::pixels(&after));
+    let ys: Vec<_> = (0..).zip(both).filter(|(_, (a, b))| a != b).map(|(i, _)| i / 240).collect();
+    assert!(ys.len() > 30 && ys.iter().all(|y| (70..94).contains(y)), "{ys:?}");
+}
+
 /// Without a card Music left Home, and all apps behind it moved.
 #[test]
 fn apps_keep_their_places_without_a_card_and_say_that_it_is_missing() {

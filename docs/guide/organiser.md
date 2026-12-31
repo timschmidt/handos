@@ -33,7 +33,7 @@ For people: numbers, addresses, birthdays, a note about each.
 
 ![A contact](../../design/screens/24-contact.png)
 
-Type the first letters of a name to go to it. The star on a contact marks a favourite; it is seen on the contact's own page only.
+Type the first letters of a name to go to it. The star on a contact marks a favourite. The list shows a small one beside the name; its order stays that of the names.
 
 | Keys | What they do |
 |---|---|

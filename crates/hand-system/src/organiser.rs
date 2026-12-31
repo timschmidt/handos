@@ -1907,7 +1907,7 @@ impl<F: NorFlash> Contacts for Organiser<'_, F> {
         let at = *s.found.get(..s.found_len)?.get(i)?;
         let id = *s.contacts.ids().get(usize::from(at))?;
         let Some((_, len)) = s.peek(id, Kind::CONTACT) else {
-            return Some(ContactRow { id, name: s.words.private_note.into(), reach: "–".into() });
+            return Some(ContactRow { id, name: s.words.private_note.into(), reach: "–".into(), star: false });
         };
         let c = record::Contact::decode(s.page.get(..len)?).ok()?;
         let has = |k| c.reach.iter().find(|r| r.kind == k).map(|r| r.value);
@@ -1915,7 +1915,7 @@ impl<F: NorFlash> Contacts for Organiser<'_, F> {
             Some(_) => "",
             None => has(ReachKind::Phone).or_else(|| has(ReachKind::Email)).unwrap_or("–"),
         };
-        Some(ContactRow { id, name: sort_name(c.given, c.family, c.company), reach: reach.into() })
+        Some(ContactRow { id, name: sort_name(c.given, c.family, c.company), reach: reach.into(), star: c.star })
     }
     fn contact(&self, id: u32) -> Option<Contact> {
         self.0.borrow_mut().contact(id).map(|c| c.0)

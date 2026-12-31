@@ -254,7 +254,7 @@
  {
   "id": "23-contacts",
   "group": "Organiser",
-  "note": "Contacts. Typing filters at once: the look-up line is always ready. Right column: how to reach them.",
+  "note": "Contacts. Typing filters at once: the look-up line is always ready. A star marks a favourite, and the order stays that of the names. Right column: how to reach them.",
   "black": 0.173,
   "grey": false
  },

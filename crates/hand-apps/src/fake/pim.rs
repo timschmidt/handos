@@ -547,7 +547,7 @@ impl Contacts for Fake {
         let (id, c) = self.pim.nth_contact(i)?;
         let reach = [c.mobile.as_str(), c.email.as_str(), if c.more.heard.is_some() { c.company.as_str() } else { "" }];
         let reach = if c.mesh.is_empty() { reach.into_iter().find(|r| !r.is_empty()).unwrap_or("–") } else { "" };
-        Some(ContactRow { id: id as u32, name: c.sort_name(), reach: reach.into() })
+        Some(ContactRow { id: id as u32, name: c.sort_name(), reach: reach.into(), star: c.more.star })
     }
     fn contact(&self, id: u32) -> Option<Contact> {
         let c = self.pim.contacts.get(id as usize)?.as_ref()?;

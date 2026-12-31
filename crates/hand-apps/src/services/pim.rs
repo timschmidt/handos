@@ -256,6 +256,7 @@ pub struct ContactRow {
     pub name: Str<48>,
     /// The best way to reach them; empty means by mesh.
     pub reach: Str<32>,
+    pub star: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

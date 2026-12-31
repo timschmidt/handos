@@ -81,20 +81,21 @@ icon!(STATUS_TRACK, 12, 12, 4756);
 icon!(STATUS_CHARGE, 12, 12, 4774);
 icon!(STATUS_SYNC, 12, 12, 4792);
 icon!(STATUS_NIGHT, 12, 12, 4810);
-icon!(STATUS_MESSAGE, 12, 12, 4828);
-icon!(BARS_0, 12, 12, 4846);
-icon!(BARS_1, 12, 12, 4864);
-icon!(BARS_2, 12, 12, 4882);
-icon!(BARS_3, 12, 12, 4900);
-icon!(BARS_4, 12, 12, 4918);
+icon!(STATUS_STAR, 12, 12, 4828);
+icon!(STATUS_MESSAGE, 12, 12, 4846);
+icon!(BARS_0, 12, 12, 4864);
+icon!(BARS_1, 12, 12, 4882);
+icon!(BARS_2, 12, 12, 4900);
+icon!(BARS_3, 12, 12, 4918);
+icon!(BARS_4, 12, 12, 4936);
 
 // Marks inside widgets.
-icon!(CHEVRON, 6, 9, 4936);
-icon!(TICK, 8, 8, 4943);
-icon!(TAB_BACK, 6, 11, 4951);
+icon!(CHEVRON, 6, 9, 4954);
+icon!(TICK, 8, 8, 4961);
+icon!(TAB_BACK, 6, 11, 4969);
 
 // Large pictures.
-icon!(HAND_32, 32, 32, 4960);
-icon!(HAND_128, 128, 128, 5088);
-icon!(BELL_64, 64, 64, 7136);
-icon!(CARD_64, 64, 64, 7648);
+icon!(HAND_32, 32, 32, 4978);
+icon!(HAND_128, 128, 128, 5106);
+icon!(BELL_64, 64, 64, 7154);
+icon!(CARD_64, 64, 64, 7666);

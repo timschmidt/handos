@@ -181,7 +181,7 @@ def event_edit(c):
     ui.bar(c, "Done", "icon:trash", right=("icon:share|Send",))
 
 
-@screen("23-contacts", "Contacts. Typing filters at once: the look-up line is always ready. Right column: how to reach them.", PIM)
+@screen("23-contacts", "Contacts. Typing filters at once: the look-up line is always ready. A star marks a favourite, and the order stays that of the names. Right column: how to reach them.", PIM)
 def contacts(c):
     ui.title(c, "Contacts")
     rows = [("Amsel, Jonas", "+49 555 0142", None), ("Bright, Sam", "mesh", "mesh"), ("Café Lindqvist", "+46 555 0118", None),
@@ -193,7 +193,10 @@ def contacts(c):
         if sel:
             c.rect(0, y, W, ROWC)
         ink = Wh if sel else B
-        c.text(8, y + 8, a, "uib" if sel else "ui", ink, w=130)
+        star = a.startswith(("Bright", "Devi"))
+        end = c.text(8, y + 8, a, "uib" if sel else "ui", ink, w=115 if star else 130)
+        if star:
+            c.icon(I.status("star"), end + 3, y + 6, ink)
         c.text(222, y + 8, v, "small", ink, "r")
         if s and v == "mesh":
             c.icon(I.status("mesh"), 180, y + 6, ink)
