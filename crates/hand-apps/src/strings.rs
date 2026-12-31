@@ -55,7 +55,6 @@ strings! {
     no_time_why: &'static str = "The time is not known yet",
     not_set: &'static str = "Not set",
     today: &'static str = "Today",
-    day: &'static str = "Day",
     // Of a part that is missing, or that nothing works yet.
     not_there: &'static str = "Not available",
     not_measured: &'static str = "Not measured yet",
@@ -150,7 +149,6 @@ strings! {
     not_fitted: &'static str = "Not fitted",
     radio_power: &'static str = "Power used by radios today",
     region: &'static str = "Region…",
-    details: &'static str = "Details",
 
     // Wi-Fi
     join: &'static str = "Join",
@@ -331,11 +329,9 @@ strings! {
     tries_left: [&'static str; 2] = ["1 try left", "tries left"],
     wrong_pin: &'static str = "Wrong PIN",
     try_again_in: &'static str = "Try again in",
-    enter_when_done: &'static str = "Enter when done",
     pin_too_short: &'static str = "At least 4 digits",
     pin_again: &'static str = "The same again",
     pin_differs: &'static str = "The two were not the same",
-    pin_stored: &'static str = "PIN stored",
     power_choices: [(&'static str, &'static str); 4] = [
         ("Lock and sleep", "Alarms and mesh go on"),
         ("Restart", "About 5 seconds"),
@@ -394,7 +390,6 @@ strings! {
     reopen: &'static str = "Reopen",
     home_word: &'static str = "Home",
     save_to_card: &'static str = "Save to card",
-    saved: &'static str = "Saved",
     report_saved: &'static str = "Saved in the folder HandOS",
     too_many_reports: &'static str = "The folder HandOS is full of reports",
 
@@ -789,7 +784,6 @@ strings! {
     no_events: &'static str = "Nothing planned",
     no_events_why: &'static str = "What lies ahead is listed here, day by day.",
     on_next_day: &'static str = "next day",
-    duplicate_word: &'static str = "Duplicate",
     choose_day: &'static str = "Choose a day",
     use_day: &'static str = "Use",
     time_word: &'static str = "Time",
