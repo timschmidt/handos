@@ -783,8 +783,13 @@ impl Screen for MapServer {
             text!("{n} {}", s.map_server_files[usize::from(n != 1)])
         };
         ui.c.text(8, 70, &state, &SMALL_BOLD, Ink::Black);
-        ui.c.dots(8, 88, 224, Ink::Black);
-        let y = ui.c.paragraph(8, 98, 224, 13, s.map_server_note, &SMALL, Ink::Black);
+        let mut y = 88;
+        if let (Some(safe), false) = (server.quantum, state.is_empty()) {
+            ui.c.text(8, 84, s.map_server_quantum[usize::from(safe)], &SMALL, Ink::Black);
+            y += 14;
+        }
+        ui.c.dots(8, y, 224, Ink::Black);
+        let y = ui.c.paragraph(8, y + 10, 224, 13, s.map_server_note, &SMALL, Ink::Black);
         ui.c.paragraph(8, y + 9, 224, 13, s.map_server_osm, &SMALL, Ink::Black);
         let mut bar = ui.bar();
         if bar.left(Button::new(s.done).enter()) && self.set(cx) {

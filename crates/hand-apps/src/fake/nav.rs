@@ -11,6 +11,8 @@ pub struct Nav {
     pub key: Option<TripKey>,
     pub wish: Option<AreaWish>,
     pub server: hand_ui::Str<128>,
+    /// Does the connection to it resist quantum computers?
+    pub quantum: Option<bool>,
     place: (World, u8),
     /// Of all maps together; `None`: they never end.
     pub edges: Option<(World, World)>,
@@ -56,6 +58,7 @@ impl Nav {
             key: None,
             wish: None,
             server: "http://192.168.1.20:8000/".into(),
+            quantum: None,
             place: (World::new(at), 14),
             edges: None,
             areas: [
@@ -141,7 +144,7 @@ impl Maps for Fake {
         }
     }
     fn map_server(&self) -> MapServer {
-        MapServer { address: self.nav.server, trouble: "" }
+        MapServer { address: self.nav.server, trouble: "", quantum: self.nav.quantum }
     }
     fn set_map_server(&mut self, address: &str) -> Result<(), &'static str> {
         self.nav.server = address.into();

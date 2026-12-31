@@ -15,6 +15,7 @@ tls = [
     "dep:chacha20poly1305",
     "dep:ed25519-dalek",
     "dep:hmac",
+    "dep:ml-kem",
     "dep:p256",
     "dep:p384",
     "dep:rsa",
@@ -41,6 +42,8 @@ aes-gcm = { version = "0.11", default-features = false, features = ["aes", "zero
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["zeroize"], optional = true }
 ed25519-dalek = { version = "3", default-features = false, optional = true }
 hmac = { version = "0.13", default-features = false, features = ["zeroize"], optional = true }
+# Without `alloc`: its large numbers then lie on the stack, which has more room than the heap.
+ml-kem = { version = "0.3.2", default-features = false, features = ["zeroize"], optional = true }
 p256 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa"], optional = true }
 p384 = { version = "0.14", default-features = false, features = ["ecdsa"], optional = true }
 rsa = { version = "0.10", default-features = false, features = ["encoding", "pkcs1v15"], optional = true }

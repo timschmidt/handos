@@ -231,6 +231,27 @@ fn large_text_hides_nothing() {
     assert!(bad.is_empty(), "{} faults\n{}", bad.len(), bad.join("\n"));
 }
 
+/// The packet has no picture of the line that says what protects a connection.
+#[test]
+fn the_map_server_says_what_protects_it_in_both_sizes() {
+    let scene = SCENES.into_iter().find(|s| s.0.starts_with("41b")).unwrap().1;
+    for (safe, start) in [(true, "also"), (false, "not")] {
+        for size in [0, 1] {
+            let mut s = Stage::new();
+            scene(&mut s);
+            sized(&mut s, size);
+            let old = faults(&Paper::of(&mut s), false);
+            s.sys.nav.quantum = Some(safe);
+            s.settle();
+            let p = Paper::of(&mut s);
+            let line = p.texts.iter().filter(|t| t.text.contains(start) && t.text.starts_with("Encrypted")).count();
+            assert_eq!(line, 1, "{safe} {size}");
+            let new: Vec<_> = faults(&p, false).difference(&old).cloned().collect();
+            assert!(new.is_empty(), "{safe} {size}: {new:?}");
+        }
+    }
+}
+
 /// What one sees after `act`, always with normal text, and what the bars say,
 /// or a dialog that lies over them.
 fn after(name: &str, scene: fn(&mut Stage), size: i32, act: impl Fn(&mut Stage)) -> (Vec<u32>, Vec<String>) {

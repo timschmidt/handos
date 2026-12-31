@@ -33,7 +33,8 @@ THREADS = (
     ("hardware", 8, 2, TASK + r"(hardware|charge|panel|input|card::__run|sound::__run)|handos::(hardware::run$|input::side_key|live::battery|nap::watch_charger)"),
     ("main", None, 8, TASK + r"(__main|dog|flash|port|stamp)"
      r"|handos::(port::run|console::run|apps::care|live::gps|live::minutes|doze::watch|nap::run)\b"),
-    ("network", 96, 25, TASK + r"net|handos::(net::run|net::watch|card::desk|put::run|port::seal)\b|hand_system::fetch::run\b"),
+    ("network", 96, 25, TASK + r"net|handos::(net::run|net::watch|card::desk|put::run|port::seal)\b|hand_system::fetch::run\b"
+     r"|hand_net::tls::crypto::kem_\w+$"),
     # Before Rune starts, where Rune's stack is then: the update's signatures.
     ("check", 64, 22, r"esp_rtos::thread::thread_entry::<handos::rune::known\b"),
     ("ssh", 48, 12, r"handos::(ssh|post)::run\b|hand_system::ssh::(run|connect|session|login|talk)\b"

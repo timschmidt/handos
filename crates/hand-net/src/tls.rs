@@ -9,10 +9,17 @@
 //! certificates are not recognised: that would need a request to the issuer
 //! for each server, or lists of many megabytes.
 //!
+//! **Against quantum computers** the keys are agreed with X25519 and ML-KEM-768
+//! together, where the server can do that; [`Session::resists_quantum`] tells.
+//! The first message is some 1,480 bytes long because of it. A few old servers
+//! break off when it comes in two pieces. That stays an error: nothing is
+//! tried again without the protection. Whoever can cut a connection could
+//! bring that about, and then read the recording one day.
+//!
 //! This module allocates: 7 KB once, and up to 18 KB while it connects.
-//! Verifying a certificate needs some 30 KB of stack and computes for a long
-//! time without a pause; run it in an executor that nothing urgent shares.
-//! `README.md` has the numbers.
+//! A key of ML-KEM needs some 35 KB of stack, verifying a certificate some 30,
+//! and both compute for a long time without a pause; run it in an executor that
+//! nothing urgent shares. `README.md` has the numbers.
 
 mod crypto;
 pub mod roots;
@@ -26,7 +33,7 @@ use rustls::client::{Resumption, UnbufferedClientConnection};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::time_provider::TimeProvider;
 use rustls::unbuffered::{ConnectionState, EncodeError, EncryptError, UnbufferedStatus};
-use rustls::{CertificateError, ClientConfig, RootCertStore};
+use rustls::{CertificateError, ClientConfig, NamedGroup, RootCertStore};
 
 use crate::{Certificate, Error};
 
@@ -156,21 +163,35 @@ fn reason(e: rustls::Error) -> Error {
 }
 
 impl Session {
-    /// The handshake. Returns only after the certificate was found good.
-    pub async fn open(tls: &Tls, host: &str, io: &mut (impl Read + Write), room: &mut Room<'_>) -> Result<Self, Error> {
+    /// A connection to this server, before the first byte. [`shake`](Self::shake)
+    /// comes next.
+    #[inline(never)]
+    pub fn begin(tls: &Tls, host: &str) -> Result<Self, Error> {
         tls.ready()?;
         let host = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
         let name = ServerName::try_from(host).map_err(|_| Error::Address)?.to_owned();
         let conn = UnbufferedClientConnection::new(tls.config.clone(), name).map_err(reason)?;
-        let mut s = Self { conn, filled: 0, plain: Vec::new(), at: 0, closed: false };
+        Ok(Self { conn, filled: 0, plain: Vec::new(), at: 0, closed: false })
+    }
+
+    /// The handshake. Succeeds only after the certificate was found good, and
+    /// nothing may be sent before that.
+    pub async fn shake(&mut self, io: &mut (impl Read + Write), room: &mut Room<'_>) -> Result<(), Error> {
         loop {
-            match s.step(io, room, &mut Wish::None).await? {
+            match self.step(io, room, &mut Wish::None).await? {
                 Step::Again => {}
-                Step::Read => s.receive(io, room).await?,
-                Step::Ready => return Ok(s),
+                Step::Read => self.receive(io, room).await?,
+                Step::Ready => return Ok(()),
                 Step::Closed => return Err(Error::Cut),
             }
         }
+    }
+
+    /// Whether a recording of this connection stays closed to a quantum
+    /// computer too. Who the server is was proven with the older signatures:
+    /// they are only of use while the connection is made.
+    pub fn resists_quantum(&self) -> bool {
+        self.conn.negotiated_key_exchange_group().is_some_and(|g| g.name() == NamedGroup::X25519MLKEM768)
     }
 
     async fn receive(&mut self, io: &mut impl Read, room: &mut Room<'_>) -> Result<(), Error> {
@@ -326,7 +347,8 @@ pub struct Stream<'b, S> {
 impl<'b, S: Read + Write> Stream<'b, S> {
     /// `incoming` needs [`INCOMING`] bytes, `outgoing` [`OUTGOING`].
     pub async fn open(tls: &Tls, host: &str, mut io: S, mut room: Room<'b>) -> Result<Self, Error> {
-        let session = Session::open(tls, host, &mut io, &mut room).await?;
+        let mut session = Session::begin(tls, host)?;
+        session.shake(&mut io, &mut room).await?;
         Ok(Self { session, io, room })
     }
 

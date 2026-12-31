@@ -21,6 +21,19 @@ Finding networks, joining one with WPA2 and joining it again by itself were seen
 - A network with the old WEP lock. It shows **Not safe: old**.
 - A network that wants a login on a web page, as in hotels: **Needs a login**. HandOS has no browser.
 
+## Who can read along
+
+What comes over https is encrypted: that is what your own apps use, and a map server whose address begins with `https://`. The device checks that it speaks with the right server, and otherwise fetches nothing.
+
+Somebody could record this today and read it in many years, with a quantum computer. HandOS prevents that where the server can do its part, which many can by now. For your map server the page **Map server** says which it is, once the server has answered:
+
+- **Encrypted, also against quantum computers**
+- **Encrypted, not against quantum computers**: the server is too old for it. Today nobody can read along here either.
+
+If a server only ever shows **No answer** but works on a computer, it may be one of the few old ones that break off at the longer greeting which this needs. The device does not try again with less, as somebody on the way could bring that about on purpose.
+
+Not protected in this way: the Wi-Fi itself, so also what goes to a map server at an address with `http://`, which is allowed at home only. That somebody visits a server, and which one, can always be seen.
+
 ## Forgetting a network
 
 Go to it and press `sym` `T` for **Forget network**. Its password is deleted here.

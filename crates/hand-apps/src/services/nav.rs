@@ -88,6 +88,9 @@ pub struct MapServer {
     pub address: Str<128>,
     /// What stands in the way of its list; empty if it is there.
     pub trouble: &'static str,
+    /// The answer came with https: whether a recording of that stays closed to
+    /// a quantum computer.
+    pub quantum: Option<bool>,
 }
 
 /// What fetching an area would mean.

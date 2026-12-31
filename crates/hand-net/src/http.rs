@@ -13,16 +13,17 @@
 //! A [`Client`] needs one [`Buffers`], 28 KB, which may lie in PSRAM.
 
 use core::net::{IpAddr, SocketAddr};
+use core::pin::pin;
 
 use embassy_time::{Duration, Instant, with_timeout};
 use embedded_io_async::{Error as _, ErrorKind, Read, Write};
 use embedded_nal_async::{AddrType, Dns, TcpConnect};
 
-use crate::Error;
 use crate::tiles::{self, Purpose};
 #[cfg(feature = "tls")]
 use crate::tls::{INCOMING, OUTGOING, Room, Session, Tls};
 use crate::url::{MAX, Text, Url, is_nearby, join};
+use crate::{Apart, Error};
 
 /// All that a request says about its sender.
 pub const USER_AGENT: &str = concat!("HandOS/", env!("CARGO_PKG_VERSION"));
@@ -158,7 +159,7 @@ impl<'r> Get<'r> {
 }
 
 /// The head of an answer.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Answer {
     pub status: u16,
     /// Length of what follows, if the server said so.
@@ -244,6 +245,18 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
         Self { tls: Some(tls), ..Self::plain(tcp, dns, buffers) }
     }
 
+    /// Whether the connection that is open was made so that a recording of it
+    /// stays closed to a quantum computer too. `None` without https, and
+    /// without a connection.
+    #[cfg(feature = "tls")]
+    pub fn resists_quantum(&self) -> Option<bool> {
+        self.conn.as_ref()?.session.as_ref().map(Session::resists_quantum)
+    }
+    #[cfg(not(feature = "tls"))]
+    pub fn resists_quantum(&self) -> Option<bool> {
+        None
+    }
+
     /// End the connection that is kept open.
     pub async fn close(&mut self) {
         if let Some(mut c) = self.conn.take()
@@ -260,7 +273,8 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
     /// Fetch, following redirects. Gives an answer only if it holds what was
     /// asked for: the file, or exactly the range.
     pub async fn get(&mut self, get: &Get<'_>) -> Result<Reply<'_, 'a, T, D>, Error> {
-        let (answer, body) = self.follow(get).await?;
+        let mut answer = Answer::default();
+        let body = self.follow(get, &mut answer).await?;
         match (answer.status, get.range) {
             (200, None | Some((0, None))) => {}
             // A server that does not know `If-Range` still shows its tag.
@@ -285,7 +299,8 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
     /// Send the request and follow redirects. Gives every answer, whatever its
     /// status says.
     pub async fn send(&mut self, get: &Get<'_>) -> Result<Reply<'_, 'a, T, D>, Error> {
-        let (answer, body) = self.follow(get).await?;
+        let mut answer = Answer::default();
+        let body = self.follow(get, &mut answer).await?;
         Ok(self.reply(answer, body, get))
     }
 
@@ -297,28 +312,31 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
         Reply { client: self, answer, body, begin: Instant::now(), got: 0, most, exact }
     }
 
-    async fn follow(&mut self, get: &Get<'_>) -> Result<(Answer, Body), Error> {
+    // An answer has more than 1 KB. It is written where it stays, as each hand
+    // that it went through would take so much of the stack again.
+
+    async fn follow(&mut self, get: &Get<'_>, answer: &mut Answer) -> Result<Body, Error> {
         let limit = self.limits.start;
-        let done = with_timeout(limit, self.follow_on(get)).await;
+        let done = with_timeout(limit, self.follow_on(get, answer)).await;
         done.unwrap_or_else(|_| {
             self.conn = None;
             Err(Error::Timeout)
         })
     }
 
-    async fn follow_on(&mut self, get: &Get<'_>) -> Result<(Answer, Body), Error> {
+    async fn follow_on(&mut self, get: &Get<'_>, answer: &mut Answer) -> Result<Body, Error> {
         let mut at = Text::<MAX>::of(get.url).ok_or(Error::Address)?;
         let mut left = self.limits.redirects;
         let mut get = *get;
         loop {
             let url = Url::parse(at.as_str())?;
-            let (mut answer, body) = self.ask(&url, &get).await?;
-            let Some(to) = answer.location.take() else { return Ok((answer, body)) };
+            let body = self.ask(&url, &get, answer).await?;
+            let Some(to) = answer.location.take() else { return Ok(body) };
             left = left.checked_sub(1).ok_or(Error::TooManyRedirects)?;
             let to = join(&url, to.as_str())?;
             if get.stay && !Url::parse(to.as_str())?.same_server(&url) {
                 answer.location = Some(to);
-                return Ok((answer, body));
+                return Ok(body);
             }
             if !matches!(answer.status, 307 | 308) {
                 // The others ask for the page that tells what became of it.
@@ -345,7 +363,7 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
     }
 
     /// One request and the head of its answer, without following.
-    pub(crate) async fn ask(&mut self, url: &Url<'_>, get: &Get<'_>) -> Result<(Answer, Body), Error> {
+    pub(crate) async fn ask(&mut self, url: &Url<'_>, get: &Get<'_>, answer: &mut Answer) -> Result<Body, Error> {
         tiles::check(url, get.purpose)?;
         let same = |c: &Conn<_>| {
             // Bytes that nobody asked for would be taken for the next answer.
@@ -358,11 +376,13 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
             self.connect(url, get.open).await?;
         }
         let limit = self.limits.answer;
-        let mut done = with_timeout(limit, self.exchange(url, get)).await.unwrap_or(Err(Error::Timeout));
+        let mut done =
+            with_timeout(limit, Apart(pin!(self.exchange(url, get, answer)))).await.unwrap_or(Err(Error::Timeout));
         // The server may have closed a connection that was idle.
         if matches!(done, Err(Error::Cut)) && self.conn.as_ref().is_some_and(|c| c.used && c.to == 0) {
             self.connect(url, get.open).await?;
-            done = with_timeout(limit, self.exchange(url, get)).await.unwrap_or(Err(Error::Timeout));
+            done =
+                with_timeout(limit, Apart(pin!(self.exchange(url, get, answer)))).await.unwrap_or(Err(Error::Timeout));
         }
         if done.is_err() {
             self.conn = None;
@@ -388,7 +408,7 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
         let limit = self.limits.connect;
         let ip: IpAddr = match url.ip() {
             Some(ip) => ip,
-            None => with_timeout(limit, self.dns.get_host_by_name(url.host, AddrType::Either))
+            None => with_timeout(limit, Apart(pin!(self.dns.get_host_by_name(url.host, AddrType::Either))))
                 .await
                 .map_err(|_| Error::Timeout)?
                 .map_err(|_| Error::Name)?,
@@ -396,22 +416,16 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
         if !url.https && !open && !is_nearby(ip) {
             return Err(Error::NotEncrypted);
         }
-        let connected = with_timeout(limit, self.tcp.connect(SocketAddr::new(ip, url.port))).await;
-        #[allow(unused_mut)]
-        let mut io = connected.map_err(|_| Error::Timeout)?.map_err(|e| match e.kind() {
+        let connected = with_timeout(limit, Apart(pin!(self.tcp.connect(SocketAddr::new(ip, url.port))))).await;
+        let io = connected.map_err(|_| Error::Timeout)?.map_err(|e| match e.kind() {
             ErrorKind::OutOfMemory => Error::Memory,
             _ => Error::Connect,
         })?;
         #[cfg(feature = "tls")]
-        let session = match tls {
-            Some(tls) => {
-                let mut room = room(self.buffers);
-                let opened = with_timeout(limit, Session::open(tls, url.host, &mut io, &mut room)).await;
-                Some(opened.map_err(|_| Error::Timeout)??)
-            }
-            None => None,
-        };
-        self.conn = Some(Conn {
+        let session = tls.map(|tls| Session::begin(tls, url.host)).transpose()?;
+        // It goes to its place before the handshake, which needs the stack. Until
+        // that is done nobody may use it.
+        let c = self.conn.insert(Conn {
             io,
             https: url.https,
             host: Text::of(url.host).ok_or(Error::Address)?,
@@ -420,14 +434,24 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
             session,
             from: 0,
             to: 0,
-            busy: false,
+            busy: true,
             last: false,
             used: false,
         });
+        #[cfg(feature = "tls")]
+        if let Some(session) = &mut c.session {
+            let mut room = room(self.buffers);
+            let done = with_timeout(limit, session.shake(&mut c.io, &mut room)).await;
+            if let Err(e) = done.unwrap_or(Err(Error::Timeout)) {
+                self.conn = None;
+                return Err(e);
+            }
+        }
+        c.busy = false;
         Ok(())
     }
 
-    async fn exchange(&mut self, url: &Url<'_>, get: &Get<'_>) -> Result<(Answer, Body), Error> {
+    async fn exchange(&mut self, url: &Url<'_>, get: &Get<'_>, answer: &mut Answer) -> Result<Body, Error> {
         use core::fmt::Write as _;
         let mut ask = Text::<{ MAX + 640 }>::new();
         let path = if url.path.is_empty() { "/" } else { url.path };
@@ -484,7 +508,8 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
                 c.used = true;
                 c.last = head.close || head.body == Body::Rest;
                 c.busy = head.body != Body::Done;
-                return Ok((head.answer, head.body));
+                *answer = head.answer;
+                return Ok(head.body);
             }
         }
         Err(Error::Answer)

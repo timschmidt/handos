@@ -9,7 +9,7 @@ use embassy_time::with_timeout;
 use embedded_nal_async::{Dns, TcpConnect};
 
 use crate::Error;
-use crate::http::{Client, Get};
+use crate::http::{Answer, Client, Get};
 use crate::tiles::Purpose;
 use crate::url::{MAX, Text, Url, join};
 
@@ -64,7 +64,8 @@ pub async fn check<'a, T: TcpConnect + 'a, D: Dns>(
     client.close().await;
     let mut get = Get::new(probe.url, Purpose::Keep);
     get.open = true;
-    let (answer, body) = client.ask(&url, &get).await?;
+    let mut answer = Answer::default();
+    let body = client.ask(&url, &get, &mut answer).await?;
     let limit = client.limits.answer;
     let mut page = [0; MAX_PAGE + 1];
     let mut n = 0;

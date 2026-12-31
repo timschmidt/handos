@@ -1437,6 +1437,7 @@ dependencies = [
  "hand-update",
  "hand-vault",
  "hmac 0.13.0",
+ "ml-kem",
  "p256 0.14.0",
  "p384",
  "rcgen",

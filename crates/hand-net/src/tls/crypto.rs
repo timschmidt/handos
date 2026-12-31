@@ -2,9 +2,10 @@
 //! rest of HandOS uses already. rustls has the protocol and the checks of the
 //! certificates; here are only the primitives it asks for.
 //!
-//! What it offers: key exchange with X25519 and P-256; AES-GCM and ChaCha20;
-//! signatures with ECDSA (P-256, P-384), RSA from 2048 to 4096 bits, Ed25519.
-//! No RSA key exchange, no CBC, no SHA-1.
+//! What it offers: key exchange with X25519 and ML-KEM-768 together, against
+//! quantum computers, and with X25519 or P-256 alone for servers without that;
+//! AES-GCM and ChaCha20; signatures with ECDSA (P-256, P-384), RSA from 2048 to
+//! 4096 bits, Ed25519. No RSA key exchange, no CBC, no SHA-1.
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -14,6 +15,9 @@ use aes_gcm::aead::AeadInOut;
 use aes_gcm::{Aes128Gcm, Aes256Gcm, KeyInit};
 use chacha20poly1305::ChaCha20Poly1305;
 use hmac::{Hmac, Mac};
+use ml_kem::kem::{Decapsulate, KeyExport};
+use ml_kem::ml_kem_768::Ciphertext;
+use ml_kem::{DecapsulationKey, MlKem768};
 use p256::ecdsa::signature::hazmat::PrehashVerifier;
 use rustls::crypto::cipher::{
     self, AeadKey, InboundOpaqueMessage, InboundPlainMessage, Iv, KeyBlockShape, MessageDecrypter, MessageEncrypter,
@@ -39,6 +43,7 @@ use super::Entropy;
 /// key exchanges too, because each needs random numbers of its own.
 pub(super) struct Randomness {
     source: &'static dyn Entropy,
+    hybrid: Exchange,
     x25519: Exchange,
     p256: Exchange,
 }
@@ -53,6 +58,7 @@ impl Randomness {
     pub(super) const fn new(source: &'static dyn Entropy) -> Self {
         Self {
             source,
+            hybrid: Exchange { source, group: NamedGroup::X25519MLKEM768 },
             x25519: Exchange { source, group: NamedGroup::X25519 },
             p256: Exchange { source, group: NamedGroup::secp256r1 },
         }
@@ -61,7 +67,9 @@ impl Randomness {
     pub(super) fn provider(&'static self) -> CryptoProvider {
         CryptoProvider {
             cipher_suites: SUITES.to_vec(),
-            kx_groups: alloc::vec![&self.x25519 as &dyn SupportedKxGroup, &self.p256],
+            // The first comes first for the server too. rustls sends shares for
+            // the first two, so only a server that wants P-256 must ask again.
+            kx_groups: alloc::vec![&self.hybrid as &dyn SupportedKxGroup, &self.x25519, &self.p256],
             signature_verification_algorithms: SIGNATURES,
             secure_random: self,
             key_provider: &NoKeys,
@@ -104,13 +112,22 @@ impl SupportedKxGroup for Exchange {
         self.group
     }
 
+    /// The hybrid group exists in TLS 1.3 only.
+    fn usable_for_version(&self, version: ProtocolVersion) -> bool {
+        self.group != NamedGroup::X25519MLKEM768 || version == ProtocolVersion::TLSv1_3
+    }
+
     fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
         let mut seed = Zeroizing::new([0; 32]);
         let mut fill = || self.source.fill(&mut *seed).map_err(|_| Error::from(GetRandomFailed)).map(|()| *seed);
+        if self.group == NamedGroup::X25519MLKEM768 {
+            let mut both = Box::new(Hybrid { x25519: X25519::new(fill()?), seed: [0; 64].into(), public: [0; _] });
+            self.source.fill(&mut *both.seed).map_err(|_| Error::from(GetRandomFailed))?;
+            both.publish();
+            return Ok(both);
+        }
         if self.group == NamedGroup::X25519 {
-            let secret = x25519_dalek::StaticSecret::from(fill()?);
-            let public = x25519_dalek::PublicKey::from(&secret).to_bytes();
-            return Ok(Box::new(X25519 { secret, public }));
+            return Ok(Box::new(X25519::new(fill()?)));
         }
         // Nearly every number of 256 bits is a key; a source that gives none
         // in some tries is broken.
@@ -130,25 +147,111 @@ struct X25519 {
     public: [u8; 32],
 }
 
+impl X25519 {
+    fn new(secret: [u8; 32]) -> Self {
+        let secret = x25519_dalek::StaticSecret::from(secret);
+        let public = x25519_dalek::PublicKey::from(&secret).to_bytes();
+        Self { secret, public }
+    }
+
+    fn agree(&self, peer: &[u8]) -> Result<x25519_dalek::SharedSecret, Error> {
+        let peer: [u8; 32] = peer.try_into().map_err(|_| bad_share())?;
+        let shared = self.secret.diffie_hellman(&peer.into());
+        // A peer's key of small order gives a secret that everybody knows.
+        if shared.was_contributory() { Ok(shared) } else { Err(bad_share()) }
+    }
+}
+
 fn bad_share() -> Error {
     PeerMisbehaved::InvalidKeyShare.into()
 }
 
 impl ActiveKeyExchange for X25519 {
     fn complete(self: Box<Self>, peer: &[u8]) -> Result<SharedSecret, Error> {
-        let peer: [u8; 32] = peer.try_into().map_err(|_| bad_share())?;
-        let shared = self.secret.diffie_hellman(&peer.into());
-        // A peer's key of small order gives a secret that everybody knows.
-        if !shared.was_contributory() {
-            return Err(bad_share());
-        }
-        Ok(shared.as_bytes()[..].into())
+        Ok(self.agree(peer)?.as_bytes()[..].into())
     }
     fn pub_key(&self) -> &[u8] {
         &self.public
     }
     fn group(&self) -> NamedGroup {
         NamedGroup::X25519
+    }
+}
+
+/// ML-KEM-768: the key that we send, and what the server makes of it.
+const KEM_KEY: usize = 1184;
+const KEM_CIPHER: usize = 1088;
+
+/// X25519MLKEM768 of RFC 10024: whoever wants the secret must break both. In
+/// the shares and in the secret ML-KEM comes first, unlike in the name.
+struct Hybrid {
+    x25519: X25519,
+    /// The key of ML-KEM is made from it a second time when the answer is
+    /// there. The key itself has several KB, and the heap is short.
+    seed: Zeroizing<[u8; 64]>,
+    public: [u8; KEM_KEY + 32],
+}
+
+impl Hybrid {
+    fn publish(&mut self) {
+        let (kem, x25519) = self.public.split_at_mut(KEM_KEY);
+        kem_public(&self.seed, kem);
+        x25519.copy_from_slice(&self.x25519.public);
+    }
+}
+
+// On the device making a key takes 28 KB of stack and using it 25, so neither
+// may lie in the frame of the other, nor in that of a caller.
+
+#[inline(never)]
+fn kem_key(seed: &[u8; 64]) -> DecapsulationKey<MlKem768> {
+    DecapsulationKey::from_seed((*seed).into())
+}
+
+#[inline(never)]
+fn kem_open(key: &DecapsulationKey<MlKem768>, cipher: &Ciphertext, out: &mut [u8]) {
+    out.copy_from_slice(&Zeroizing::new(key.decapsulate(cipher)));
+}
+
+#[inline(never)]
+fn kem_public(seed: &[u8; 64], out: &mut [u8]) {
+    out.copy_from_slice(&kem_key(seed).encapsulation_key().to_bytes());
+}
+
+/// `None` for a wrong length. A cipher that was altered gives another secret
+/// and no error, as FIPS 203 wants it; the handshake fails after that.
+#[inline(never)]
+fn kem_secret(seed: &[u8; 64], cipher: &[u8], out: &mut [u8]) -> Option<()> {
+    let cipher = cipher.try_into().ok()?;
+    kem_open(&kem_key(seed), cipher, out);
+    Some(())
+}
+
+impl ActiveKeyExchange for Hybrid {
+    fn complete(self: Box<Self>, peer: &[u8]) -> Result<SharedSecret, Error> {
+        if peer.len() != KEM_CIPHER + 32 {
+            return Err(bad_share());
+        }
+        let (cipher, x25519) = peer.split_at(KEM_CIPHER);
+        let mut secret = Zeroizing::new([0; 64]);
+        let (first, second) = secret.split_at_mut(32);
+        second.copy_from_slice(self.x25519.agree(x25519)?.as_bytes());
+        kem_secret(&self.seed, cipher, first).ok_or_else(bad_share)?;
+        Ok(secret[..].into())
+    }
+    /// The half that older servers know goes along as a share of its own, so
+    /// that they need not ask for it. RFC 9954, 3.2, allows the same key twice.
+    fn hybrid_component(&self) -> Option<(NamedGroup, &[u8])> {
+        Some((NamedGroup::X25519, &self.x25519.public))
+    }
+    fn complete_hybrid_component(self: Box<Self>, peer: &[u8]) -> Result<SharedSecret, Error> {
+        Ok(self.x25519.agree(peer)?.as_bytes()[..].into())
+    }
+    fn pub_key(&self) -> &[u8] {
+        &self.public
+    }
+    fn group(&self) -> NamedGroup {
+        NamedGroup::X25519MLKEM768
     }
 }
 

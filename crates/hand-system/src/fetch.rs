@@ -9,7 +9,7 @@
 //!   what is to be fetched. That is kept in the settings, so that a download
 //!   goes on after a restart.
 //! - [`run`] is the task on the network. It needs a stack of its own, some
-//!   57 KB while it connects with `https`. One thing is fetched at a time; a
+//!   65 KB while it connects with `https`. One thing is fetched at a time; a
 //!   program's request goes first, and the download goes on after it.
 //! - [`Joined::serve_net`](crate::Joined::serve_net) does the task's work on the card, a few KB at a time,
 //!   wherever the card's file system lives.
@@ -19,6 +19,7 @@
 
 use core::cell::{Cell, RefCell};
 use core::ops::DerefMut;
+use core::pin::pin;
 use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::{Mutex, raw::RawMutex};
 use embassy_sync::mutex::Mutex as Shared;
@@ -33,7 +34,7 @@ use hand_net::maps::{self, Card, Failed, NOTE, Region};
 use hand_net::pick::{self, Memory, Wish};
 use hand_net::tiles::{self, Purpose::Keep};
 use hand_net::url::{MAX, Text, Url, is_nearby};
-use hand_net::{Certificate, Error};
+use hand_net::{Apart, Certificate, Error};
 use hand_ui::{Str, text};
 
 use crate::Work;
@@ -182,6 +183,8 @@ pub struct Downloads {
     server: Address,
     sources: [Option<Region>; SOURCES],
     listed: Listed,
+    /// Of the connection that brought the list: [`Client::resists_quantum`].
+    quantum: Option<bool>,
     /// A screen wants to show the list.
     wanted: Cell<bool>,
     jobs: [Option<Job>; JOBS],
@@ -216,6 +219,7 @@ impl Downloads {
             server: Str::new(),
             sources: [None; SOURCES],
             listed: Listed::Never,
+            quantum: None,
             wanted: Cell::new(false),
             jobs: [None; JOBS],
             running: None,
@@ -243,7 +247,9 @@ impl Downloads {
             _ if !self.online => s.no_network,
             _ => s.asking,
         };
-        MapServer { address: self.server, trouble }
+        // An answer that is no list came over the same connection.
+        let quantum = self.quantum.filter(|_| matches!(self.listed, Listed::Yes(_) | Listed::No(..)));
+        MapServer { address: self.server, trouble, quantum }
     }
 
     pub(crate) fn set_server(&mut self, address: &str, s: &Strings) -> Result<(), &'static str> {
@@ -458,7 +464,7 @@ impl Downloads {
         }
         line.with(|s| {
             // A list or a job that nobody waits for any more is left alone.
-            if let Some((list, done)) = s.listed.take()
+            if let Some((list, done, quantum)) = s.listed.take()
                 && self.listed == Listed::Asked
                 && s.list_of == self.server
             {
@@ -466,6 +472,7 @@ impl Downloads {
                     Ok(()) => Listed::Yes(ms),
                     Err(e) => Listed::No(e, ms),
                 };
+                self.quantum = quantum;
                 if done.is_ok() {
                     self.sources = list;
                 }
@@ -643,7 +650,7 @@ struct State {
     at_work: bool,
     leave: bool,
     web: Web,
-    listed: Option<(List, Result<(), Error>)>,
+    listed: Option<(List, Result<(), Error>, Option<bool>)>,
     progress: Option<(u32, u8)>,
     ended: Option<(u32, Result<(), Error>)>,
 }
@@ -1087,7 +1094,8 @@ async fn fetch<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns, B: DerefMut<Target =
         What::Whole => {
             let mut buf = [0; PIECE];
             let all = o.region.bytes;
-            maps::download(client, &o.server, &o.region, &mut card, &mut buf, |n| tell(n, all)).await
+            let tell = |n| tell(n, all);
+            Apart(pin!(maps::download(client, &o.server, &o.region, &mut card, &mut buf, tell))).await
         }
         What::Part { min, max, zooms, .. } => {
             // Somebody else has it: a little later, as if nobody had answered.
@@ -1095,9 +1103,25 @@ async fn fetch<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns, B: DerefMut<Target =
             let url = o.region.url(&o.server)?;
             let wish = Wish { url: url.as_str(), title: &o.job.title, min: *min, max: *max, zooms: *zooms };
             let leaves = || line.with(|s| s.leave);
-            pick::pick(client, &wish, &mut card, &mut m, |n, all| tell(n as u64, all as u64), leaves).await.map(|_| ())
+            let tell = |n, all| tell(n as u64, all as u64);
+            // Not first into a variable: it would have its place there as well.
+            Apart(pin!(pick::pick(client, &wish, &mut card, &mut m, tell, leaves))).await.map(|_| ())
         }
     }
+}
+
+/// Fetches the server's list.
+async fn look<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns>(line: &Line<M>, client: &mut Client<'a, T, D>, of: &str) {
+    let (mut found, mut n): (List, _) = ([None; SOURCES], 0);
+    let each = |r| {
+        found[n] = Some(r);
+        n += 1;
+        n < SOURCES
+    };
+    let done = maps::list(client, of, each).await;
+    let quantum = client.resists_quantum();
+    line.with(|s| s.listed = Some((found, done, quantum)));
+    line.news.signal(());
 }
 
 /// Does what a program asked for.
@@ -1205,7 +1229,12 @@ pub async fn run<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns, B: DerefMut<Target
         match next {
             Next::Web(n) => {
                 let gone = line.wait(|s| (s.web != Web::Working(n)).then_some(()));
-                let got = match select(browse(line, client), gone).await {
+                // In a block of its own, or its place is not used for anything else.
+                let got = {
+                    let browse = pin!(browse(line, client));
+                    select(Apart(browse), gone).await
+                };
+                let got = match got {
                     Either::First(got) => Some(got),
                     Either::Second(()) => None,
                 };
@@ -1219,18 +1248,13 @@ pub async fn run<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns, B: DerefMut<Target
                 }
             }
             Next::List(server) => {
-                let (mut found, mut n): (List, _) = ([None; SOURCES], 0);
-                let each = |r| {
-                    found[n] = Some(r);
-                    n += 1;
-                    n < SOURCES
-                };
                 // A slow server would hold up everything else for minutes.
-                match select(maps::list(client, &server, each), stopped(line)).await {
-                    Either::First(done) => {
-                        line.with(|s| s.listed = Some((found, done)));
-                        line.news.signal(());
-                    }
+                let done = {
+                    let look = pin!(look(line, client, &server));
+                    select(Apart(look), stopped(line)).await
+                };
+                match done {
+                    Either::First(()) => {}
                     // From the start again afterwards, unless another server
                     // was chosen meanwhile.
                     Either::Second(()) => line.with(|s| {
