@@ -8,11 +8,14 @@ Short messages from device to device by LoRa radio, without a phone network. Oth
 
 ![A conversation](../../design/screens/31-conversation.png)
 
-Three things are worth knowing before you use a mesh:
+Four things are worth knowing before you use a mesh:
 
 - A public channel is public. Everybody near the mesh can read it.
 - A private channel can be read by whoever has its key. A person who leaves still has it, so make a new one then.
 - Sent is not read. The mark beside a message says how far it is known to have come: **Sent**, **Passed on**, **Delivered**, or **Not delivered**.
+- A name is only what somebody says of themselves. **Only heard** marks whoever you have never written to or kept. If two have the same name, the end of the key stands behind each: compare it when you meet.
+
+![Somebody who took a friend's name](../../design/screens/30b-only-heard.png)
 
 | Keys | What they do |
 |---|---|

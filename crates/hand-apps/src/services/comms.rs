@@ -27,6 +27,19 @@ pub struct Chat {
     pub unread: u32,
     /// The channel behind it, for its details.
     pub channel: Option<u32>,
+    /// Somebody whom the owner has never written to or kept. The name is only
+    /// what they say of themselves, and may be that of a friend.
+    pub stranger: bool,
+}
+
+impl Chat {
+    /// The end of the key, which stands behind the name if somebody else goes
+    /// by the same one.
+    #[must_use]
+    pub fn key_end(&self) -> Option<&str> {
+        let at = self.name.rfind(" …").filter(|_| self.channel.is_none())? + 1;
+        self.name.get(at..).filter(|k| k.chars().skip(1).all(|c| c.is_ascii_hexdigit()) && k.len() == "…".len() + 6)
+    }
 }
 
 /// What became of a message of our own.

@@ -55,7 +55,9 @@ fn draw_chat(c: &mut Canvas<'_>, r: Rect, s: &Strings, chat: &Chat, when: &str, 
     c.text_right(232, y + 9, when, &SMALL, ink);
     let author = if chat.mine { s.you } else { &chat.author };
     let sep = if author.is_empty() { "" } else { ": " };
-    let line: Str<112> = text!("{author}{sep}{}", chat.text);
+    // First, where no name or text can push it out of sight.
+    let mark = if chat.stranger { text!("{} · ", s.stranger) } else { Str::<24>::new() };
+    let line: Str<144> = text!("{mark}{author}{sep}{}", chat.text);
     c.text_fit(26, y + 23, if new { 184 } else { 206 }, &line, &SMALL, ink);
     if new {
         c.round(Rect::new(216, y + 21, 16, 13), 6, ink);
@@ -225,10 +227,10 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    /// The messages, down to the row `end`.
-    fn lines(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>, end: i32) {
-        let area = Rect::new(0, CONTENT.y, CONTENT.w, end - CONTENT.y);
-        let room = end - 1 - CONTENT.y - 8;
+    /// The messages, from the row `top` down to the row `end`.
+    fn lines(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>, top: i32, end: i32) {
+        let area = Rect::new(0, top, CONTENT.w, end - top);
+        let room = end - 1 - top - 8;
         if let Some((_, dy)) = ui.pulled(area, Some((area.h - 40).max(40))) {
             self.up += dy;
         }
@@ -249,7 +251,7 @@ impl Conversation {
             return;
         }
         let today = cx.sys.now().moment().day;
-        let mut y = if all <= room { CONTENT.y + 8 + all } else { end - 1 + self.up };
+        let mut y = if all <= room { top + 8 + all } else { end - 1 + self.up };
         ui.clipped(area, |ui| {
             for back in 0..count {
                 let Some(m) = cx.sys.message(self.id, back) else { break };
@@ -301,7 +303,19 @@ impl Screen for Conversation {
             top = ui.autofocus().tall_field(FIELD, FIELD_LINES, &mut self.edit, d, s.message_hint);
             left -= d.text().len() as i32;
         }
-        self.lines(ui, cx, top - 7);
+        let mut from = CONTENT.y;
+        // The title may be too short for the end of the key.
+        let key = chat.key_end();
+        if chat.stranger || key.is_some() {
+            let note = if chat.stranger { s.stranger_note } else { s.namesake_note };
+            let key = key.unwrap_or("");
+            let w = SMALL.width(key);
+            ui.c.text_right(232, from + 5, key, &SMALL, Ink::Black);
+            ui.c.text_fit(8, from + 5, 218 - w, note, &SMALL_BOLD, Ink::Black);
+            from += 19;
+            ui.c.hline(0, from - 1, CONTENT.w);
+        }
+        self.lines(ui, cx, from, top - 7);
         ui.c.hline(0, top - 7, CONTENT.w);
         send |= ui.button(Rect::new(203, 255, 31, 26), Button::only(&icons::SEND, cx.s.send).on(true));
         if send {

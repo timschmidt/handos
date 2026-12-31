@@ -13,6 +13,7 @@ mod mail;
 
 pub use mail::{Bag, Mail, SIZE};
 
+use core::fmt::Write as _;
 use hand_apps::Notice;
 use hand_apps::services::*;
 use hand_map::geo::{bearing, distance_mm};
@@ -23,6 +24,7 @@ use hand_meshcore::{
     Node as Mc, Now, PublicKey, Reach, SendError, Timing,
 };
 use hand_pim::zone::{Zone, ZoneRule};
+use hand_ui::font::UI_BOLD;
 use hand_ui::{Str, TextBuf, text};
 
 /// People, repeaters, rooms and sensors that are remembered.
@@ -215,6 +217,24 @@ pub struct Talk<'m> {
     here: Option<LatLon>,
     spreading: u8,
     random: Dice,
+}
+
+/// Whether somebody could take one of these names for the other: letters and
+/// digits count, not their case, their accents or what is between them.
+fn alike(a: &str, b: &str) -> bool {
+    let plain = |s: &str| {
+        let mut out = Str::<64>::new();
+        s.chars().for_each(|c| {
+            fold(c, |c| {
+                if c != ' ' {
+                    out.push(c)
+                }
+            })
+        });
+        out
+    };
+    let (x, y) = (plain(a), plain(b));
+    if x.is_empty() && y.is_empty() { a == b } else { x == y }
 }
 
 /// From these random bytes, or the next that will do: one key in 128 is not
@@ -681,7 +701,25 @@ impl<'m> Talk<'m> {
         }
     }
 
+    /// The name to show. Anybody can take a name that somebody else has here:
+    /// then each of them has the end of their key behind it.
     fn name(&self, chat: usize) -> Str<32> {
+        let name = self.own_name(chat);
+        let Some(Place::Direct(address)) = self.place(chat) else { return name };
+        let there = |c: usize| c != chat && self.place(c).is_some() && !self.node_leaves(c);
+        if !(0..CHATS).any(|c| there(c) && alike(&name, &self.own_name(c))) {
+            return name;
+        }
+        // So short that every list and title has room for all of it.
+        let (short, _) = UI_BOLD.fit(&name[..name.floor_char_boundary(22)], 90);
+        let mut out: Str<32> = text!("{} …", short.trim_end());
+        for b in address.bytes().iter().rev().take(3).rev() {
+            _ = write!(out, "{b:02x}");
+        }
+        out
+    }
+
+    fn own_name(&self, chat: usize) -> Str<32> {
         match chat.checked_sub(PEERS) {
             None => self.node.contact(ContactId(chat as u16)).map(|c| c.name),
             Some(i) => self.node.channel(ChannelId(i as u8)).map(|c| c.name),
@@ -737,7 +775,7 @@ impl<'m> Talk<'m> {
                     let from = self.name(chat);
                     let text: Str<64> =
                         if author.is_empty() { text.as_str().into() } else { text!("{author}: {text}") };
-                    return Notice::Message { from, text, chat: self.id_of(chat) };
+                    return Notice::Message { from, text, chat: self.id_of(chat), stranger: self.is_stranger(chat) };
                 }
             }
             Seen::Moved(id, to) => {
@@ -885,7 +923,7 @@ impl Seen {
             },
             News::ChannelText { channel, sender, text, sent_at, hops, signal } => Self::Text {
                 chat: 0x100 | u16::from(channel.0),
-                author: sender.into(),
+                author: Name::new(sender).as_str().into(),
                 text: text.into(),
                 sent: sent_at,
                 // The node knows no order in channels: see `note`.
@@ -950,6 +988,7 @@ impl Messages for Talk<'_> {
             at: last.map_or(self.local(self.now.unix), |k| self.local(k.at)),
             unread: room.map_or(0, |r| r.unread),
             channel: c.checked_sub(PEERS).map(|c| c as u32),
+            stranger: self.is_stranger(c),
         })
     }
     fn message(&self, chat: u32, back: usize) -> Option<Line> {
@@ -1030,7 +1069,7 @@ impl MeshNet for Talk<'_> {
         Some(Node {
             id: self.id_of(id.into()),
             stranger: self.is_stranger(id.into()),
-            name: c.name.as_str().into(),
+            name: self.name(id.into()),
             kind: kind(c.kind),
             away,
             heard: self.minutes_since(c.heard),

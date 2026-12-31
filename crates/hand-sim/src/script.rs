@@ -140,7 +140,12 @@ fn input<S: Machine>(s: &mut Stage<S>, line: &str, word: &str, rest: &str) -> Re
                 "usbgone" => Notice::UsbGone,
                 "alarm" => Notice::Alarm,
                 "minute" => Notice::Minute,
-                "message" => Notice::Message { from: "Ridge group".into(), text: "Sam: at the hut".into(), chat: 0 },
+                "message" => Notice::Message {
+                    from: "Ridge group".into(),
+                    text: "Sam: at the hut".into(),
+                    chat: 0,
+                    stranger: false,
+                },
                 _ => return Err(format!("{rest}: no such notice")),
             };
             s.shell.notify(&mut s.sys, n, s.now);

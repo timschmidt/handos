@@ -95,6 +95,8 @@ pub enum Notice {
         from: Str<32>,
         text: Str<64>,
         chat: u32,
+        /// See [`Chat::stranger`](crate::services::Chat::stranger).
+        stranger: bool,
     },
 }
 

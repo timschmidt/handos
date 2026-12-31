@@ -769,6 +769,8 @@ strings! {
     trace_too_far: &'static str = "It is too far away for a trace",
     not_now_sent: &'static str = "It cannot be sent now",
     stranger: &'static str = "only heard",
+    stranger_note: &'static str = "Only heard, never written to",
+    namesake_note: &'static str = "Somebody else has this name",
     keep_node: &'static str = "Keep",
     node_kept: &'static str = "stays in the list",
     delete_node: &'static str = "Delete node",

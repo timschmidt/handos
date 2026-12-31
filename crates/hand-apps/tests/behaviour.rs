@@ -203,7 +203,7 @@ fn a_banner_leaves_keys_alone_and_goes_after_five_seconds() {
     let mut s = Stage::new();
     s.open(Id::NoteEdit, 1);
     let plain = *s.frame();
-    let n = Notice::Message { from: "Sam".into(), text: "Hello".into(), chat: 1 };
+    let n = Notice::Message { from: "Sam".into(), text: "Hello".into(), chat: 1, stranger: false };
     s.shell.notify(&mut s.sys, n, s.now);
     assert!(*s.frame() != plain);
     letters(&mut s, "x");
@@ -255,7 +255,7 @@ fn the_usb_question_waits_for_an_open_sheet() {
 fn a_banner_waits_until_nothing_is_open() {
     let mut s = Stage::new();
     s.open(Id::Notes, 0);
-    let news = |t: &str| Notice::Message { from: "Sam".into(), text: t.into(), chat: 1 };
+    let news = |t: &str| Notice::Message { from: "Sam".into(), text: t.into(), chat: 1, stranger: false };
     s.keys(&[Key::Menu]);
     s.settle();
     let menu = *s.frame();
@@ -404,7 +404,7 @@ fn random_input_does_no_harm() {
             8 => shell.touch(&mut sys, &[], now),
             9 if rnd(4) == 0 => shell.touch(&mut sys, &[at, point(rnd(260), rnd(340))], now),
             10 if rnd(30) == 0 => {
-                let message = Notice::Message { from: "A".into(), text: "b".into(), chat: 0 };
+                let message = Notice::Message { from: "A".into(), text: "b".into(), chat: 0, stranger: false };
                 let all = [
                     Notice::Minute,
                     Notice::Started,
@@ -809,5 +809,21 @@ fn files_from_a_computer() {
         s.tap(30, 303);
         assert_eq!(s.sys.sync.receiving, None, "{open} {done} {all}");
         s.keys(&[Key::Home]);
+    }
+}
+
+#[test]
+fn whoever_shares_a_name_is_told_apart_in_the_conversation() {
+    use hand_apps::services::Messages as _;
+    let mut s = Stage::new();
+    s.sys.comms.deceive();
+    let key = |s: &Stage, i| s.sys.chat(i).unwrap().key_end().map(String::from);
+    assert_eq!((key(&s, 1).as_deref(), key(&s, 2).as_deref()), (Some("…07c1e4"), Some("…5a90d2")));
+    // Everybody else has a name of their own, also one with dots in it.
+    assert_eq!(key(&s, 0), None);
+    let mut c = s.sys.chat(1).unwrap();
+    for name in ["Sam", "Sam …", "Sam … at the hut", "Sam …07c1e", "Sam …07c1eé"] {
+        c.name = name.into();
+        assert_eq!(c.key_end(), None, "{name}");
     }
 }

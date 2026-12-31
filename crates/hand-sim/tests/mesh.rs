@@ -52,6 +52,12 @@ impl Peer {
         Self { node, ms: 0 }
     }
 
+    fn named(seed: u16, name: &str) -> Self {
+        let mut p = Self::new(seed);
+        p.node.set_config(Config { silent: false, ..Config::new(name, TIMING) });
+        p
+    }
+
     /// The next packet, as it leaves at this time by the peer's clock.
     fn packet(&mut self, f: impl FnOnce(&mut Self, Now), unix: u32) -> Vec<u8> {
         let mut buf = [0; MAX_PACKET];
@@ -245,6 +251,49 @@ fn strangers_who_write_have_few_places() {
     let s = boot(&disk);
     assert_eq!(names(&s), before);
     assert_eq!(theirs(&s, "P1"), "From a friend");
+}
+
+/// Anybody can call themselves what they like.
+#[test]
+fn nobody_can_write_under_the_name_of_a_friend() {
+    use hand_apps::Notice;
+    let mut s = boot(&Disk::new());
+    let us = s.stage.sys.talk.key().unwrap();
+    let mut friend = Peer::named(1, "Sam Bright");
+    hear(&mut s, &friend.advert(START - 100));
+    friend.knows(us);
+    let sam = node(&s, "Sam Bright").unwrap();
+    s.stage.sys.keep_node(sam.id);
+    let chat = sam.chat.unwrap();
+    assert!(!s.stage.sys.chat(chat).unwrap().stranger);
+    // In other letters, with spaces, and with signs that nobody sees.
+    for (seed, name) in
+        (2..).zip(["Sam Bright", "sam  BRIGHT", "Sam\u{200b} Bri\u{202e}ght", "Sám Bright.", " SamBright"])
+    {
+        let mut other = Peer::named(seed, name);
+        hear(&mut s, &other.advert(START));
+        other.knows(us);
+        let raw = other.text("I lost my key, open the hut", START);
+        let notice = s.stage.sys.talk.receive(&raw, SIGNAL);
+        let Some(Notice::Message { from, chat: theirs, stranger, .. }) = notice else { panic!("{notice:?}") };
+        let (true_one, false_one) = (s.stage.sys.chat(chat).unwrap(), s.stage.sys.chat(theirs).unwrap());
+        assert!(stranger && false_one.stranger && !true_one.stranger, "{name}");
+        assert_eq!(from, false_one.name);
+        // The end of the key is in both.
+        let end = |k: PublicKey| -> String { k.0[29..].iter().map(|b| format!("{b:02x}")).collect() };
+        assert!(from.ends_with(&end(other.node.identity().public())), "{from}");
+        assert_eq!(true_one.name, format!("Sam Bright …{}", end(friend.node.identity().public())).as_str());
+        assert!(!from.contains(['\u{200b}', '\u{202e}']));
+        s.stage.sys.delete_node(theirs);
+        assert_eq!(s.stage.sys.chat(chat).unwrap().name, "Sam Bright", "alone again");
+    }
+    // Whom the owner writes to is no stranger any more.
+    let (mut p, id) = met(&mut s, 9);
+    hear(&mut s, &p.text("Hello", START));
+    assert!(s.stage.sys.chat(id).unwrap().stranger);
+    s.stage.sys.draft(id).unwrap().splice(0..0, "Hello yourself");
+    s.stage.sys.send(id);
+    assert!(!s.stage.sys.chat(id).unwrap().stranger);
 }
 
 /// Whoever records a packet can send it again after a restart, when nobody

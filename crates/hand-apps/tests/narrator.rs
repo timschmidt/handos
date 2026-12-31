@@ -124,7 +124,11 @@ fn news_come_first_and_once() {
     assert_eq!(l.hear(), "There is no room");
     assert_eq!(l.hear(), "");
     let from = "Mara".into();
-    l.s.shell.notify(&mut l.s.sys, Notice::Message { from, text: "Where are you?".into(), chat: 0 }, l.s.now);
+    l.s.shell.notify(
+        &mut l.s.sys,
+        Notice::Message { from, text: "Where are you?".into(), chat: 0, stranger: false },
+        l.s.now,
+    );
     l.s.settle();
     let said = l.hear();
     assert!(said.contains("Mara") && said.contains("Where are you?"), "{said}");
@@ -229,7 +233,7 @@ fn a_locked_device_gives_nothing_away() {
         let from = hand_apps::services::Messages::unread_from(&l.s.sys);
         assert_eq!(lock.contains(&*from), shown != 0, "{lock}");
         // A message that comes now is not read out.
-        let news = Notice::Message { from: "Mara".into(), text: "Where are you?".into(), chat: 0 };
+        let news = Notice::Message { from: "Mara".into(), text: "Where are you?".into(), chat: 0, stranger: false };
         l.s.shell.notify(&mut l.s.sys, news, l.s.now);
         l.s.settle();
         assert!(!l.hear().contains("Where"));

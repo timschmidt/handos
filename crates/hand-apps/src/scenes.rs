@@ -29,7 +29,7 @@ const LUNCH: u32 = 9;
 type Scene = fn(&mut Stage);
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 190] = [
+pub static SCENES: [(&str, Scene); 192] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -123,7 +123,7 @@ pub static SCENES: [(&str, Scene); 190] = [
     ("16-notification", |s| {
         s.open(Id::Calendar, 0);
         let (from, text) = ("Ridge group".into(), "Sam: at the hut, 2 °C and clear".into());
-        s.shell.notify(&mut s.sys, Notice::Message { from, text, chat: 0 }, s.now);
+        s.shell.notify(&mut s.sys, Notice::Message { from, text, chat: 0, stranger: false }, s.now);
     }),
     ("17-wifi", |s| {
         s.open(Id::Wifi, 0);
@@ -269,6 +269,15 @@ pub static SCENES: [(&str, Scene); 190] = [
         let sent = SentTime::Earlier(Moment { minute: 475, ..at });
         s.sys.comms.hear(1, "Left the car at the bridge", at, sent);
         s.open(Id::Conversation, 1);
+    }),
+    ("30b-only-heard", |s| {
+        s.sys.modem = true;
+        s.sys.comms.deceive();
+        s.open(Id::Messages, 0);
+    }),
+    ("31c-only-heard", |s| {
+        s.sys.comms.deceive();
+        s.open(Id::Conversation, 2);
     }),
     ("32-nodes", |s| {
         s.open(Id::Nodes, 0);

@@ -350,6 +350,13 @@
   "grey": false
  },
  {
+  "id": "30b-only-heard",
+  "group": "Communication",
+  "note": "Somebody whom the owner has never written to is marked where no name can push it out of sight. If two have the same name, each has the end of the key behind it.",
+  "black": 0.207,
+  "grey": false
+ },
+ {
   "id": "31-conversation",
   "group": "Communication",
   "note": "A conversation. Delivery is stated in words: sent, heard by a repeater, or delivered.",
@@ -361,6 +368,13 @@
   "group": "Communication",
   "note": "A message that was long on its way. It stands where it came in; the bold line says when it was sent by the sender's clock. The same line tells of a clock that is wrong.",
   "black": 0.194,
+  "grey": false
+ },
+ {
+  "id": "31c-only-heard",
+  "group": "Communication",
+  "note": "A conversation with somebody who was only heard. The line goes with the first answer.",
+  "black": 0.097,
   "grey": false
  },
  {

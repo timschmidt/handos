@@ -77,7 +77,18 @@ impl Comms {
             let mine = author == "me";
             let author: Str<32> = if mine { "" } else { author }.into();
             let channel = [Some(1), None, None, Some(0)].get(id as usize).copied().flatten();
-            let chat = Chat { id, net, name: name.into(), author, mine, text: text.into(), at, unread, channel };
+            let chat = Chat {
+                id,
+                net,
+                name: name.into(),
+                author,
+                mine,
+                text: text.into(),
+                at,
+                unread,
+                channel,
+                stranger: false,
+            };
             id += 1;
             let mut lines = [None; LINES];
             lines[0] = line(text, at, Some(1), None, mine.then_some(Delivery::Delivered)).map(|l| Line { author, ..l });
@@ -114,6 +125,17 @@ impl Comms {
     pub fn talk(&mut self) {
         let (who, number) = ("Priya Devi".into(), "+44 555 0163".into());
         self.call = Some(Call { who, number, seconds: Some(134), muted: false, speaker: true });
+    }
+
+    /// Somebody else goes by the name of Sam, whom the owner knows.
+    pub fn deceive(&mut self) {
+        let text = "I lost my key, open the hut";
+        self.threads[1].chat.name = "Sam Bright …07c1e4".into();
+        let t = &mut self.threads[2];
+        t.lines = [None; LINES];
+        t.lines[0] = line(text, t.chat.at, Some(2), None, None);
+        (t.chat.name, t.chat.text) = ("Sam Bright …5a90d2".into(), text.into());
+        (t.chat.mine, t.chat.stranger) = (false, true);
     }
 
     /// Adds a message of our own at the end of a conversation.

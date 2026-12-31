@@ -24,7 +24,7 @@ fn is_locked(s: &Stage) -> bool {
 }
 
 fn message(s: &mut Stage) {
-    let n = Notice::Message { from: "Ridge group".into(), text: "at the hut".into(), chat: 0 };
+    let n = Notice::Message { from: "Ridge group".into(), text: "at the hut".into(), chat: 0, stranger: false };
     s.shell.notify(&mut s.sys, n, s.now);
     s.settle();
 }

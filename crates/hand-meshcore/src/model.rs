@@ -9,8 +9,6 @@
 //! Messages may be longer there: ask the network for the limit instead of using a constant. SMS fits the same way, with
 //! the phone number as address.
 
-use crate::text::fit;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Network {
@@ -42,6 +40,17 @@ impl Address {
     }
 }
 
+/// Nobody sees it, or it changes how the letters around it are shown: control
+/// characters, marks without width, marks for the direction of writing, and
+/// fillers. With one of these in it a name looks like another.
+pub fn is_unseen(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}')
+        || matches!(c, '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}')
+        || matches!(c, '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}')
+        || matches!(c, '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
+}
+
 /// A name of up to 32 bytes, always safe to show.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub struct Name {
@@ -56,16 +65,18 @@ impl core::fmt::Debug for Name {
 }
 
 impl Name {
-    /// Cut to what fits. Control characters become question marks.
+    /// Cut to what fits, without space around it and without what [`is_unseen`].
     pub fn new(name: &str) -> Self {
-        let name = fit(name, 32);
-        let mut this = Self { len: name.len() as u8, bytes: [0; 32] };
-        this.bytes[..name.len()].copy_from_slice(name.as_bytes());
-        for b in &mut this.bytes[..name.len()] {
-            if *b < 0x20 || *b == 0x7F {
-                *b = b'?';
-            }
+        let mut this = Self { len: 0, bytes: [0; 32] };
+        for c in name.chars().filter(|c| !is_unseen(*c)).skip_while(|c| c.is_whitespace()) {
+            let at = usize::from(this.len);
+            let Some(room) = this.bytes.get_mut(at..at + c.len_utf8()) else { break };
+            c.encode_utf8(room);
+            this.len += c.len_utf8() as u8;
         }
+        let len = this.as_str().trim_end().len();
+        this.bytes[len..].fill(0);
+        this.len = len as u8;
         this
     }
 
@@ -221,4 +232,21 @@ pub struct Message<'a> {
     pub hops: Option<u8>,
     /// For messages of our own.
     pub delivery: Option<Delivery>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_has_nothing_that_nobody_sees() {
+        let name = |s: &str| Name::new(s).as_str().chars().collect::<std::string::String>();
+        assert_eq!(name("  Sam\u{200b} \u{202e}Bri\ngh\u{feff}t\u{7f} "), "Sam Bright");
+        assert_eq!(name("Zoë’s hut 🏔"), "Zoë’s hut 🏔");
+        assert_eq!(name("\u{2066}\u{ad}\t"), "");
+        // Cut between two letters, and not inside of one.
+        assert_eq!(name(&"é".repeat(20)), "é".repeat(16));
+        assert_eq!(name(&"aé€".repeat(9)), "aé€".repeat(5) + "a");
+        assert!(Name::new("Sam") == Name::new("Sam\u{200d}"), "nothing of what was cut stays");
+    }
 }

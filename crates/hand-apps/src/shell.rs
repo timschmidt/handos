@@ -686,8 +686,10 @@ impl Shell {
             }
             // One that nobody could open, as the radio only listens, waits for the app without a word.
             Notice::Message { .. } if !sys.built(Feature::App(Id::Messages)) => {}
-            Notice::Message { from, text, chat } if !alone && !sys.flag(Flag::Silent) => {
-                let banner = Banner { icon: &icons::STATUS_MESSAGE, head: from, when: self.strings.now.into(), text };
+            Notice::Message { from, text, chat, stranger } if !alone && !sys.flag(Flag::Silent) => {
+                // In a place that no long name can push out of sight.
+                let when = if stranger { self.strings.stranger } else { self.strings.now }.into();
+                let banner = Banner { icon: &icons::STATUS_MESSAGE, head: from, when, text };
                 let b = News { banner, to: (Id::Messages, chat), opened: now, since: now, waits: false };
                 // One of a program that nobody has seen yet is not lost to it;
                 // a message waits in its conversation too.

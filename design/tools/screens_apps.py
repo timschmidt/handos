@@ -295,7 +295,7 @@ def note_find(c):
 
 # -- Communication -------------------------------------------------------------
 @screen("30-messages", "Messages. One inbox for mesh and, on the 4G model drawn here, SMS; the icon says how each one travels.", COM)
-def messages(c):
+def messages(c, only_heard=None):
     ui.title(c, "Messages", ui.ON_4G)
     rows = [("Ridge group", "Sam: at the hut, 2 °C and clear", "10:39", "mesh", 2), ("Sam Bright", "A little, above the trees. Bring the rope?", "10:02", "mesh", 1),
             ("Priya Devi", "You: see you at half past", "09:51", "mesh", 0), ("Public", "Fox: anyone hear me from the pier?", "08:20", "mesh", 0),
@@ -303,6 +303,10 @@ def messages(c):
     for i, (a, b, t, ic, n) in enumerate(rows):
         y = TOP + i * 37
         sel = i == 0
+        if only_heard and i in (1, 2):
+            # Two who go by the same name, each with the end of the key.
+            a = "Sam Bright …" + ("07c1e4", "5a90d2")[i - 1]
+            b = b if i == 1 else "only heard · " + only_heard
         if sel:
             c.rect(0, y, W, 37)
         ink = Wh if sel else B
@@ -316,6 +320,11 @@ def messages(c):
         if not sel:
             c.dots(8, y + 36, 224)
     ui.bar(c, "New", "Nodes", right=("pop:All",))
+
+
+@screen("30b-only-heard", "Somebody whom the owner has never written to is marked where no name can push it out of sight. If two have the same name, each has the end of the key behind it.", COM)
+def impostor(c):
+    messages(c, "I lost my key, open the hut")
 
 
 def bubble(c, y, s, mine, note, sent=None):
@@ -356,6 +365,16 @@ def answer_below(c, text, left):
 def conversation(c):
     bubble(c, talk(c), "Yes, the long one", True, "10:41 · Heard by Ridge Repeater")
     answer_below(c, "Back before dark?", 116)
+
+
+@screen("31c-only-heard", "A conversation with somebody who was only heard. The line goes with the first answer.", COM)
+def only_heard(c):
+    ui.title(c, "Sam Bright …5a90d2", back=True)
+    c.text(8, TOP + 5, "Only heard, never written to", "smallb")
+    c.text(W - 8, TOP + 5, "…5a90d2", "small", align="r")
+    c.rect(0, TOP + 18, W, 1)
+    bubble(c, TOP + 27, "I lost my key, open the hut", False, "09:51 · 2 hops")
+    answer_below(c, "", 133)
 
 
 @screen("31b-sent-earlier", "A message that was long on its way. It stands where it came in; the bold line says when it was sent by the sender's clock. The same line tells of a clock that is wrong.", COM)

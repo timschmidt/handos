@@ -54,9 +54,12 @@ fn shortcut(k: Pc) -> Option<Key> {
 fn notice(k: Pc) -> Option<Notice> {
     Some(match k {
         Pc::F5 => Notice::UsbConnected,
-        Pc::F6 => {
-            Notice::Message { from: "Ridge group".into(), text: "Sam: at the hut, 2 °C and clear".into(), chat: 0 }
-        }
+        Pc::F6 => Notice::Message {
+            from: "Ridge group".into(),
+            text: "Sam: at the hut, 2 °C and clear".into(),
+            chat: 0,
+            stranger: false,
+        },
         Pc::F7 => Notice::Alarm,
         _ => return None,
     })
