@@ -46,6 +46,8 @@ pub struct Dock {
     desk: &'static Desk,
     /// There is a new file on the card.
     arrived: Rc<Cell<bool>>,
+    /// How long the next computer may say nothing, if not as long as usual.
+    patience: Rc<Cell<Option<Duration>>>,
     task: Pin<Box<dyn Future<Output = ()>>>,
 }
 
@@ -63,6 +65,8 @@ impl Dock {
         let to = slot.clone();
         let arrived = Rc::new(Cell::new(false));
         let tells = arrived.clone();
+        let patience = Rc::new(Cell::new(None::<Duration>));
+        let new = patience.clone();
         let desk: &'static Desk = Box::leak(Box::new(Desk::new()));
         session.files = Some(desk);
         let sessions = async move {
@@ -71,6 +75,9 @@ impl Dock {
             loop {
                 let Ok((line, _)) = net.accept().await else { continue };
                 _ = line.set_nodelay(true);
+                if let Some(time) = new.get() {
+                    session.patience = embassy_time::Duration::from_millis(time.as_millis() as u64);
+                }
                 _ = session.serve(FromTokio::new(line), &mut memory).await;
             }
         };
@@ -78,13 +85,18 @@ impl Dock {
             let mut room = Box::new(Room::new());
             join(sessions, desk.keep(|| Lent(to.clone(), None), &mut room, || tells.set(true))).await;
         });
-        Ok(Self { at, shared, runtime, slot, desk, arrived, task })
+        Ok(Self { at, shared, runtime, slot, desk, arrived, patience, task })
     }
 
     /// What `handsync pair` wants to know.
     #[must_use]
     pub fn address(&self) -> SocketAddr {
         self.at
+    }
+
+    /// For a test that has less time than the device.
+    pub fn wait_only(&mut self, time: Duration) {
+        self.patience.set(Some(time));
     }
 
     /// There is another card in the slot, or none.

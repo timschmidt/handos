@@ -34,6 +34,11 @@ struct Desk {
     s: Sim<Real>,
     dir: Scratch,
     port: String,
+    /// Not always the one that belongs to this device.
+    tool: PathBuf,
+    /// So many milliseconds the disk needs for each flush. It is not the one of
+    /// this PC, which may have much else to do.
+    flush: u32,
 }
 
 /// The program while it runs, and the file with what it says.
@@ -55,7 +60,7 @@ impl Desk {
         let port = s.helpers.dock.as_ref().unwrap().address().to_string();
         let dir = Scratch::new(name);
         std::fs::create_dir_all(dir.join("folder/Notes")).unwrap();
-        Self { s, dir, port }
+        Self { s, dir, port, tool: handsync().into(), flush: 0 }
     }
 
     fn file(&self, name: &str) -> PathBuf {
@@ -63,7 +68,8 @@ impl Desk {
     }
 
     fn run(&self, args: &[&str], input: &str) -> Run {
-        let mut c = Command::new(handsync());
+        let mut c = Command::new(&self.tool);
+        c.env("HANDSYNC_TEST_FLUSH_MS", self.flush.to_string());
         c.arg("--state").arg(self.dir.join("state")).args(args);
         let said = self.dir.join("said");
         // Another file each time: the last one may still be read.
@@ -77,8 +83,7 @@ impl Desk {
 
     /// Lets both go on until `done`.
     fn until(&mut self, what: &str, mut done: impl FnMut(&mut Sim<Real>) -> bool) {
-        // Long, because the PC may have much else to do, above all with its
-        // disk: the tool waits for that at each file.
+        // Long, because the PC may have much else to do.
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(600) {
             if done(&mut self.s) {
@@ -120,6 +125,15 @@ impl Desk {
         if self.s.stage.sys.asked().is_some() {
             self.answer(YES);
         }
+        let (exit, text) = self.until_over(r);
+        assert_eq!(exit, 0, "{text}");
+        text
+    }
+
+    /// Nothing is to change, so there is only the first question.
+    fn sync_quietly(&mut self) -> String {
+        let r = self.run(&[], "");
+        self.answer(YES);
         let (exit, text) = self.until_over(r);
         assert_eq!(exit, 0, "{text}");
         text
@@ -380,6 +394,75 @@ fn a_cut_line_loses_nothing() {
     assert!(is_told(&mut d) && d.s.stage.sys.notes() < 300);
     d.s.stage.keys(&[Key::Enter]);
     goes_on(&mut d);
+}
+
+/// A disk that needs twelve seconds for the backup, and a device that waits
+/// only five: it hears that the work goes on.
+#[test]
+fn a_slow_disk_ends_no_sync() {
+    let mut d = with_many("sync-slow");
+    d.note("From the device");
+    d.s.helpers.dock.as_mut().unwrap().wait_only(Duration::from_secs(5));
+    d.flush = 40;
+    let text = d.sync(YES);
+    assert_eq!(d.titles().len(), 301, "{text}");
+    assert!(d.file("Notes/From the device.md").exists());
+    assert!(d.sync_quietly().contains("No changes."));
+}
+
+/// Two versions of the tool take turns with one state folder and one pairing.
+/// `HANDSYNC_OLD` names the program of the other version.
+#[test]
+#[ignore = "needs another version of handsync"]
+fn an_older_tool_and_this_one_take_turns() {
+    let old = PathBuf::from(std::env::var_os("HANDSYNC_OLD").expect("HANDSYNC_OLD"));
+    let mut d = Desk::new("sync-versions");
+    d.tool = old.clone();
+    d.pair();
+    let secret = d.note("Hidden");
+    assert!(d.s.stage.sys.set_private(secret, true));
+    d.write("Notes/0.md", "Here 0");
+    for (i, tool) in [&old, handsync(), &old, handsync(), handsync(), &old].into_iter().enumerate() {
+        d.tool = tool.into();
+        d.note(&format!("There {i}"));
+        d.write(&format!("Notes/here {i}.md"), &format!("Here {}", i + 1));
+        std::fs::remove_file(d.file("Notes/0.md")).ok();
+        d.sync(if i % 2 == 0 { YES } else { &[Key::Up, Key::Char(' '), Key::Down, Key::Right, Key::Enter] });
+        // The other one finds nothing left to do.
+        d.tool = if tool == old { handsync().into() } else { old.clone() };
+        assert!(d.sync_quietly().contains("No changes."), "{i}");
+    }
+    let mut want: Vec<String> = (0..6).flat_map(|i| [format!("Here {}", i + 1), format!("There {i}")]).collect();
+    want.push("Hidden".into());
+    want.sort();
+    assert_eq!(d.titles(), want);
+    let backups = d.run(&["backups"], "").end().1;
+    let last = backups.lines().last().unwrap().to_owned();
+    // A backup of one is good for the other.
+    for tool in [&old, handsync()] {
+        d.tool = tool.into();
+        let r = d.run(&["restore", "--dry-run", &last], "");
+        d.answer(YES);
+        assert_eq!(d.until_over(r).0, 0);
+    }
+
+    // One goes on where the other was killed.
+    for (first, second) in [(&*old, handsync()), (handsync(), &*old)] {
+        let mut d = with_many("sync-versions-cut");
+        d.tool = first.into();
+        let mut r = d.run(&[], "");
+        d.answer(YES);
+        d.answer(YES);
+        d.until("the middle", |s| s.stage.sys.notes() > 20);
+        r.0.kill().unwrap();
+        r.0.wait().unwrap();
+        d.until("the end", |s| s.stage.sys.syncing().is_none());
+        d.s.wait(1300);
+        assert!(d.s.stage.sys.notes() < 300);
+        d.s.stage.keys(&[Key::Enter]);
+        d.tool = second.into();
+        goes_on(&mut d);
+    }
 }
 
 #[test]
@@ -717,6 +800,25 @@ fn files_go_to_the_computer() {
     d.answer(YES);
     assert_eq!(d.until_over(r).0, 0);
     assert_eq!(std::fs::read(d.dir.join("here/REC-1.wav")).unwrap(), b"voice");
+}
+
+/// The disk needs longer for one file than the device waits. The next file is
+/// on its way by then, and the end of the last needs no device.
+#[test]
+fn a_slow_disk_ends_no_get() {
+    let mut d = Desk::new("sync-get-slow");
+    d.pair();
+    let song = sound(300_000);
+    d.lay("/Music/one", &song);
+    d.lay("/Music/two", &song);
+    d.s.helpers.dock.as_mut().unwrap().wait_only(Duration::from_secs(3));
+    d.flush = 4000;
+    let r = d.get(&["/Music/one", "/Music/two"]);
+    d.answer(YES);
+    let (exit, text) = d.until_over(r);
+    assert_eq!(exit, 0, "{text}");
+    assert_eq!(d.here(), ["one", "two"]);
+    assert!(std::fs::read(d.dir.join("here/two")).unwrap() == song);
 }
 
 /// Nothing without a yes, nothing of the system, and nothing any more when the

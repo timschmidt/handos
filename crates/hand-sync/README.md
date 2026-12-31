@@ -45,7 +45,9 @@ one is possible.
       and nothing else. The same goes for `Env::random` and `Pairing::new`.
 - [ ] `uptime` never goes back, and does not stop while the device sleeps. It is
       not the wall clock, which the owner or a radio can set.
-- [ ] `patience` begins anew with each call: 60 s.
+- [ ] `patience` begins anew with each call: 60 s. A computer whose disk is slow
+      sends a request for no records after a piece of its work
+      (`Client::still_here`), which ends one wait and begins the next.
 - [ ] `connect` and `agree` have a limit of their own, 2 minutes. After that the
       answer is No.
 

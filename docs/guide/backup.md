@@ -34,6 +34,8 @@ The device asks each time: first whether the computer may read, then, with the n
 | `handsync get --list /Music` | Shows what is in a folder of the card |
 | `handsync get /Music/Song.mp3 --to DIR` | Copies files of the card to the computer |
 
+With a slow disk or many files a sync can take minutes. `handsync` shows how far it is, and the device waits as long as something is being done on the computer; it may lock itself meanwhile, which ends the sync. If a sync breaks off, run `handsync` again: nothing is lost, and what was done by then, the backup too, is not done again.
+
 Private notes come along only if you allow it, and they can then be read on the computer by anybody who uses it. The vault, messages, settings and your own apps are not in the sync.
 
 ## Files for the card
@@ -55,6 +57,7 @@ Private notes come along only if you allow it, and they can then be read on the 
 - Each folder has a question of its own, so nobody gets recordings or tracks with a yes that was meant for music.
 - Locking the device ends it, also when it locks by itself after 15 minutes. What had come whole stays on the computer.
 - A file that is there already on the computer is replaced only with `--replace`.
+- With a slow disk `handsync` can still be busy when the device is done. Wait until it says **copied** for each file.
 - The device's own folder, `/.handos`, cannot be read or written this way.
 
 If the device does not answer, unlock it and open **Settings**, **Computers**. A question that nobody answers within two minutes counts as a No. After a transfer that broke off, the device can take up to a minute before it answers again; `handsync` waits for that and says so.

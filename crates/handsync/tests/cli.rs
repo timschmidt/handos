@@ -8,6 +8,7 @@ use hand_sync::{
 use hand_testkit::Scratch;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -43,12 +44,31 @@ impl embedded_io_async::Write for Net {
     }
 }
 
-/// Runs the program; returns its exit code and what it printed.
-fn handsync(state: &Path, args: &[&str], input: &str) -> (i32, String) {
+fn program(state: &Path, args: &[&str]) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_handsync"));
     c.arg("--state").arg(state).args(args);
     // The test does not wait for the disk of this PC.
     c.env("HANDSYNC_TEST_FLUSH_MS", "0");
+    c
+}
+
+/// What it shows on a terminal while it works. The rest is thrown away.
+fn seen(state: &Path, args: &[&str]) -> String {
+    let (mut ours, theirs) = serial2::SerialPort::pair().unwrap();
+    let mut c = program(state, args);
+    let mut c = c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(OwnedFd::from(theirs)).spawn().unwrap();
+    assert!(c.wait().unwrap().success());
+    ours.set_read_timeout(std::time::Duration::from_millis(300)).unwrap();
+    let (mut all, mut b) = (Vec::new(), [0; 256]);
+    while let Ok(n @ 1..) = ours.read(&mut b) {
+        all.extend(&b[..n]);
+    }
+    String::from_utf8(all).unwrap()
+}
+
+/// Runs the program; returns its exit code and what it printed.
+fn handsync(state: &Path, args: &[&str], input: &str) -> (i32, String) {
+    let mut c = program(state, args);
     c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut c = c.spawn().unwrap();
     // It may end without reading.
@@ -113,6 +133,7 @@ fn from_pairing_to_unpairing() {
     assert!(exit == 0 && text.contains("note From the device") && text.contains("note From the folder"), "{text}");
     assert_eq!(std::fs::read_to_string(folder.join("Notes/From the device.md")).unwrap(), "From the device\nx");
     assert_eq!(mode(&folder.join("Notes/From the device.md")), 0o600);
+    assert!(!text.contains('\r') && !text.contains("0 of"), "nobody looks at a line that changes: {text}");
     assert!(go(&["sync"], "").1.contains("No changes."));
 
     let (_, list) = go(&["backups"], "");
@@ -121,6 +142,16 @@ fn from_pairing_to_unpairing() {
     let out = dir.join("out");
     assert_eq!(go(&["export", backup, out.to_str().unwrap()], ""), (0, "1 entries written.\n".into()));
     assert!(out.join("Notes/From the device.md").exists());
+
+    // On a terminal it says what it does, in one line that is gone at the end.
+    std::fs::write(folder.join("Notes/more.md"), "More").unwrap();
+    let text = seen(&state, &[]);
+    for what in ["Reading the folder: 0", "Backup from before: 0 of 3", "Sending to the device: 0 of 1"] {
+        assert!(text.contains(what), "{what}: {text:?}");
+    }
+    assert!(!text.contains('\n') && text.ends_with("\r\x1b[K"), "{text:?}");
+    std::fs::remove_file(folder.join("Notes/more.md")).unwrap();
+    assert_eq!(go(&["sync"], "").0, 0);
 
     assert_eq!(go(&["backups", "--remove-private"], ""), (0, "0 backups with private entries deleted.\n".into()));
     assert_eq!(go(&["sync", "--remove-private"], "").0, 1);
