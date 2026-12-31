@@ -572,19 +572,7 @@ impl Shell {
 
     /// Closes the page of an entry that a computer has deleted.
     fn leave_gone(&mut self, sys: &mut dyn System, now: u64) {
-        // A contact's editor lies over its card.
-        for _ in 0..2 {
-            let id = self.top.arg;
-            let gone = match self.top.id {
-                Id::NoteEdit => sys.note_head(id).is_none(),
-                Id::EventEdit => sys.times(id).is_none(),
-                Id::TaskEdit => sys.task(id).is_none(),
-                Id::ContactCard | Id::ContactEdit => sys.contact(id).is_none(),
-                _ => false,
-            };
-            if !gone {
-                return;
-            }
+        if is_gone(sys, self.top.id, self.top.arg) {
             // With whatever lies over it: that was about the entry.
             (self.sheet, self.over) = (None, None);
             self.back(sys, now);
@@ -1303,6 +1291,10 @@ impl Shell {
             }
             return;
         }
+        // A contact's editor lies over its card: with the contact both go.
+        while self.stack.last().is_some_and(|e| is_gone(sys, e.id, e.arg)) {
+            self.stack.pop();
+        }
         if let Some(e) = self.stack.pop() {
             let waits = self.behind_pin.take();
             self.enter(sys, e.id, e.arg, Some(e.resume), now);
@@ -1534,13 +1526,24 @@ fn event<'a>(st: &'a mut UiState, status: &'a Status, input: Input, now: u64, tu
     }
 }
 
-/// Draws on the surface as it is, or turned.
+/// The page of an entry that is deleted.
+fn is_gone(sys: &dyn System, id: Id, arg: u32) -> bool {
+    match id {
+        Id::NoteEdit => sys.note_head(arg).is_none(),
+        Id::EventEdit => sys.times(arg).is_none(),
+        Id::TaskEdit => sys.task(arg).is_none(),
+        Id::ContactCard | Id::ContactEdit => sys.contact(arg).is_none(),
+        _ => false,
+    }
+}
+
 /// Nothing was entered into what this screen was opened for with New: then
 /// nothing stays of it. Whether that was so.
 fn drop_blank(sys: &mut dyn System, id: Id, arg: u32) -> bool {
     matches!(id, Id::EventEdit | Id::ContactEdit | Id::TaskEdit | Id::NoteEdit) && sys.drop_blank(arg)
 }
 
+/// Draws on the surface as it is, or turned.
 fn on_side(surface: &mut dyn Surface, turned: bool, draw: impl FnOnce(&mut dyn Surface)) {
     if turned { draw(&mut Sideways::new(surface)) } else { draw(surface) }
 }

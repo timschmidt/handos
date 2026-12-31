@@ -499,7 +499,8 @@ impl Agenda for Fake {
         (1..366).map(|n| day - n).find(|d| self.pim.on(*d).next().is_some())
     }
     fn times(&self, id: u32) -> Option<Times> {
-        Some(self.pim.events.get(id as usize)?.as_ref()?.times)
+        let e = self.pim.events.get(id as usize)?.as_ref()?;
+        e.trashed.is_none().then_some(e.times)
     }
     fn set_times(&mut self, id: u32, t: Times) {
         if let Some(e) = self.pim.event_mut(id) {
@@ -550,7 +551,7 @@ impl Contacts for Fake {
         Some(ContactRow { id: id as u32, name: c.sort_name(), reach: reach.into(), star: c.more.star })
     }
     fn contact(&self, id: u32) -> Option<Contact> {
-        let c = self.pim.contacts.get(id as usize)?.as_ref()?;
+        let c = self.pim.contacts.get(id as usize)?.as_ref().filter(|c| c.trashed.is_none())?;
         let name = match (c.given.is_empty(), c.family.is_empty()) {
             (false, false) => text!("{} {}", c.given, c.family),
             _ => c.sort_name(),
@@ -572,7 +573,7 @@ impl Tasks for Fake {
         self.task(self.pim.shown_tasks().nth(i)?.0 as u32)
     }
     fn task(&self, id: u32) -> Option<Task> {
-        let t = self.pim.tasks.get(id as usize)?.as_ref()?;
+        let t = self.pim.tasks.get(id as usize)?.as_ref().filter(|t| t.trashed.is_none())?;
         Some(Task { id, title: t.title.as_str().into(), ..t.task })
     }
     fn set_task(&mut self, id: u32, new: &Task) {

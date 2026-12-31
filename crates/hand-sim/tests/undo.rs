@@ -405,3 +405,23 @@ fn an_old_version_comes_back_after_the_pin() {
     assert_eq!((s.stage.shell.screen(), s.stage.sys.notes(), s.stage.sys.thrown()), (Id::Trash, 2, 0));
     assert!((0..2).all(|i| !s.stage.sys.note(i).unwrap().private));
 }
+
+/// The way of an owner who clears up: the card, its editor, the bin. The card
+/// used to stay, with nothing on it.
+#[test]
+fn a_contact_deleted_in_its_editor_leaves_no_empty_card() {
+    let mut s = boot();
+    let contact = fill(&mut s)[2];
+    let all = s.stage.sys.contacts();
+    s.stage.open(Id::Contacts, 0);
+    s.stage.keys(&[Key::Enter]);
+    assert_eq!((s.stage.shell.screen(), s.stage.sys.contact(contact).is_some()), (Id::ContactCard, true));
+    // "Edit", and the bin beside "Done".
+    s.stage.tap(25, 304);
+    assert_eq!(s.stage.shell.screen(), Id::ContactEdit);
+    s.stage.tap(77, 304);
+    play(&mut s, "key right; key enter; wait 100");
+    assert_eq!((s.stage.shell.screen(), s.stage.sys.contacts()), (Id::Contacts, all - 1));
+    undo(&mut s);
+    assert_eq!((s.stage.shell.screen(), s.stage.sys.contacts()), (Id::Contacts, all));
+}

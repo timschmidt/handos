@@ -4,8 +4,8 @@
 use hand_apps::fake::Fake;
 use hand_apps::scenes::Stage;
 use hand_apps::services::{
-    Action, CardFault, Change, Changes, Device, Drawer, Incoming, Link, LockStyle, Notes, Outgoing, Power, Pref, Radio,
-    Radios, Receiving, Settings, SyncNews, UsbUse, Wants,
+    Action, CardFault, Change, Changes, Contacts, Device, Drawer, Incoming, Link, LockStyle, Notes, Outgoing, Power,
+    Pref, Radio, Radios, Receiving, Settings, SyncNews, Tasks, UsbUse, Vault, Wants,
 };
 use hand_apps::{Id, Notice, Shell};
 use hand_ui::{Key, Panel, Point, Str, Switch, WORDS};
@@ -73,6 +73,63 @@ fn deleting_an_open_note_leaves_it() {
     s.open(Id::Notes, 0);
     s.keys(&[Key::Enter, Key::Command('T'), Key::Right, Key::Enter]);
     assert_eq!((s.sys.notes(), s.shell.screen()), (6, Id::Notes));
+}
+
+/// Delete in an editor leads to the list, also where the entry's own page
+/// lies between them.
+#[test]
+fn deleting_an_open_entry_leads_to_its_list() {
+    // By the bin of the editor, and by the menu of what is open.
+    let bin = |s: &mut Stage| s.tap(77, 304);
+    let menu = |s: &mut Stage| s.keys(&[Key::Command('T')]);
+    let sure = |s: &mut Stage| s.keys(&[Key::Right, Key::Enter]);
+
+    let mut s = Stage::new();
+    s.open(Id::Contacts, 0);
+    let all = s.sys.contacts();
+    s.keys(&[Key::Enter, Key::Command('E')]);
+    assert_eq!(s.shell.screen(), Id::ContactEdit);
+    bin(&mut s);
+    sure(&mut s);
+    assert_eq!((s.sys.contacts(), s.shell.screen()), (all - 1, Id::Contacts));
+    // Undo is still there, and the way back is as short as before.
+    s.tap(120, 266);
+    assert_eq!((s.sys.contacts(), s.shell.screen()), (all, Id::Contacts));
+    s.keys(&[Key::Enter]);
+    menu(&mut s);
+    sure(&mut s);
+    assert_eq!((s.sys.contacts(), s.shell.screen()), (all - 1, Id::Contacts));
+    s.keys(&[Key::Backspace]);
+    assert_eq!(s.shell.screen(), Id::Launcher);
+
+    s.open(Id::Tasks, 0);
+    let all = s.sys.tasks();
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::TaskEdit);
+    bin(&mut s);
+    sure(&mut s);
+    assert_eq!((s.sys.tasks(), s.shell.screen()), (all - 1, Id::Tasks));
+
+    s.open(Id::Calendar, 0);
+    s.keys(&[Key::Command('N'), Key::Char('x')]);
+    assert_eq!(s.shell.screen(), Id::EventEdit);
+    bin(&mut s);
+    sure(&mut s);
+    assert_eq!(s.shell.screen(), Id::Calendar);
+
+    s.open(Id::Pin, 1);
+    s.type_text("270924");
+    s.keys(&[Key::Enter]);
+    s.shell.go(&mut s.sys, Id::Vault, 0, s.now);
+    s.settle();
+    // A code is copied by a tap; what is on the other tabs has a page.
+    s.tap(120, 34);
+    let all = s.sys.secrets(1);
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::Secret);
+    menu(&mut s);
+    sure(&mut s);
+    assert_eq!((s.sys.secrets(1), s.shell.screen()), (all - 1, Id::Vault));
 }
 
 #[test]
