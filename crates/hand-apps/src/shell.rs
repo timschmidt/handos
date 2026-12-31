@@ -660,7 +660,7 @@ impl Shell {
                 let s = self.strings;
                 self.show_toast(if full { s.store_full } else { s.store_bad }, None, now);
             }
-            Notice::Refused(why) => self.show_toast(why, None, now),
+            Notice::Refused(text) | Notice::Told(text) => self.show_toast(text, None, now),
             Notice::Card(slot) => self.show_toast(self.strings.card_news[slot as usize], None, now),
             Notice::CardNotWritten { full } => self.tell_card_fault(sys, full, now),
             Notice::Battery(low) => {

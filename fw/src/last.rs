@@ -84,6 +84,12 @@ pub fn story() {
     }
 }
 
+/// The place where the last start ended, or why the watchdog ended it. Never
+/// what the program said there, see above.
+pub fn words() -> Str<{ WORDS * 4 }> {
+    WORDS_BEFORE.lock(Cell::get).unwrap_or_default()
+}
+
 struct Cut(Str<{ WORDS * 4 }>);
 
 impl Write for Cut {

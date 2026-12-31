@@ -555,6 +555,9 @@ impl Machine for Real {
         if let Some(full) = self.card_failed() {
             return Some(Notice::CardNotWritten { full });
         }
+        if let Some(n) = self.card_news() {
+            return Some(n);
+        }
         if self.not_kept() {
             return Some(Notice::NotSaved { full: false });
         }

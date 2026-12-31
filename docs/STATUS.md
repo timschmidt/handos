@@ -2,6 +2,10 @@
 
 Newest first. Each entry says what was done, how it was checked, and what is still open.
 
+## 2026-12-31
+
+- **The report of a crash goes to the card:** **Save to card** on its page writes the lines into `HandOS/crash-01.txt` and so on, never over an older one, and says so once they are there. They hold the version, one of three fixed sentences, and the place in the program; the text of a panic, which could quote something of the owner's, is left out. Tested on both file systems and with the card cut off at every write. Not tried on the unit.
+
 ## 2026-12-30
 
 - **The LoRa radio listens, and cannot send.** Off after each start until the owner's setting is read; then on 910.525 MHz, 62.5 kHz, SF7, 4/5, which MeshCore's list of presets names for the United States. It listens without breaks, also on battery. Nodes that are heard appear in Mesh nodes; a message for us is kept, gets no answer, and shows nowhere until Messages is there.

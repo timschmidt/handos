@@ -377,6 +377,8 @@ strings! {
     home_word: &'static str = "Home",
     save_to_card: &'static str = "Save to card",
     saved: &'static str = "Saved",
+    report_saved: &'static str = "Saved in the folder HandOS",
+    too_many_reports: &'static str = "The folder HandOS is full of reports",
 
     // Computers that sync
     computers: &'static str = "Computers",

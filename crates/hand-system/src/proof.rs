@@ -27,7 +27,7 @@ fn fill(at: u32, b: &mut [u8; 512]) {
     }
 }
 
-async fn write_all<D: BlockDevice>(
+pub(crate) async fn write_all<D: BlockDevice>(
     card: &mut Volume<'_, D>,
     f: &mut File,
     mut rest: &[u8],

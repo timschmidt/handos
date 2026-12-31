@@ -88,6 +88,8 @@ pub enum Notice {
     Card(Slot),
     /// The system could not do what was asked for; a sentence says why.
     Refused(&'static str),
+    /// What was asked for is done; a sentence says so.
+    Told(&'static str),
     /// A message arrived.
     Message {
         from: Str<32>,

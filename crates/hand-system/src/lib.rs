@@ -37,6 +37,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bare;
+pub mod care;
 mod carry;
 mod clocks;
 pub mod dictaphone;

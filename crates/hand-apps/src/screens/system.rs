@@ -3,7 +3,7 @@
 use super::Id;
 use super::launcher;
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
-use crate::services::{Action, Damage, Feature, LockStyle, MODEL_4G, MODEL_AUDIO, Pref, Request};
+use crate::services::{Action, Damage, Feature, LockStyle, MODEL_4G, MODEL_AUDIO, Part, Pref, Request};
 use crate::strings::Strings;
 use crate::zones::Place;
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
@@ -373,9 +373,13 @@ impl Screen for Crash {
         if bar.left(if of_app { home } else { home.enter() }) {
             return Nav::Home;
         }
-        if cx.sys.built(Feature::Request(Request::SaveCrash)) && bar.right(s.save_to_card) {
-            cx.sys.request(Request::SaveCrash);
-            cx.toast(s.saved);
+        if cx.sys.built(Feature::Request(Request::SaveCrash)) {
+            let save = Button::new(s.save_to_card);
+            let save = if cx.sys.has(Part::Card) { save } else { save.disabled(s.free_of[1]) };
+            // Whether it worked is said once it is written.
+            if bar.right(save) {
+                cx.sys.request(Request::SaveCrash);
+            }
         }
         Nav::Stay
     }

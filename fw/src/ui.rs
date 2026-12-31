@@ -579,6 +579,9 @@ fn news(sys: &mut System) -> Option<Notice> {
     if let Some(full) = sys.card_failed() {
         return Some(Notice::CardNotWritten { full });
     }
+    if let Some(n) = sys.card_news() {
+        return Some(n);
+    }
     if sys.not_kept() {
         return Some(Notice::NotSaved { full: false });
     }

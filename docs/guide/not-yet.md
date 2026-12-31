@@ -15,7 +15,6 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 | **Card reader** | A computer cannot see the card by USB. Take it out. |
 | **Eject** and **Format…** | Do both with a computer. Do not take the card out while it is written to. |
 | **Updates** | No updates by themselves. |
-| **Save to card** | The report of a crash can be read, not stored. |
 | **Send by mesh…** | Nothing can be sent from Files or Notes. |
 | **Movement** | The speed of moving pictures is fixed. |
 | **Large text** | There is one size of text. |

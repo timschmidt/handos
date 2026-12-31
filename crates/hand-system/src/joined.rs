@@ -3,6 +3,7 @@
 
 use crate::Work;
 use crate::bare::Rest;
+use crate::care::Care;
 use crate::clocks::Clocks as Bells;
 use crate::dictaphone::{Dictaphone, Ended, Progress, params};
 use crate::fetch;
@@ -26,6 +27,7 @@ use core::cell::RefCell;
 use core::fmt::{self, Write as _};
 use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, RawMutex};
 use embedded_storage_async::nor_flash::NorFlash;
+use hand_apps::Notice;
 use hand_apps::services::*;
 use hand_apps::strings::{Strings, size};
 use hand_apps::zones;
@@ -61,6 +63,7 @@ pub struct Joined<'m, F: NorFlash, R> {
     /// memory: [`NextList::set_slots`].
     pub next_list: NextList<'m>,
     pub music: Music<'m>,
+    pub care: Care,
     pub rune: &'static mut Desk,
     pub rest: R,
     pub words: &'static Strings,
@@ -171,6 +174,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             dictaphone,
             next_list: NextList::new(),
             music,
+            care: Care::default(),
             rune,
             rest,
             words,
@@ -217,6 +221,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// `hand_music::Reader::set_card`.
     pub fn set_card(&mut self, there: bool) {
         self.next_list.clear();
+        self.care.set_card(there);
         self.folder.set_card(there);
         self.reader.set_card(there);
         self.gallery.set_card(there);
@@ -241,6 +246,9 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             if done != Work::Idle {
                 return done;
             }
+        }
+        if self.care.step(card, self.words).await {
+            return Work::Changed;
         }
         let Turns { next, front, was_front } = self.turns;
         let first = front.filter(|_| !was_front);
@@ -335,6 +343,12 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// full.
     pub fn card_failed(&mut self) -> Option<bool> {
         self.card_failed.take()
+    }
+
+    /// What there is to say about the last thing that was asked of the card as
+    /// a whole.
+    pub fn card_news(&mut self) -> Option<Notice> {
+        self.care.take_news()
     }
 
     /// Carries news between the recorder's screens and its
@@ -951,10 +965,15 @@ forward!(rest: Settings {
     set_clock(t: DateTime);
     &mesh_name() -> Str<32>;
     &part(i: usize) -> Option<PartRow>;
-    request(r: Request);
     &crash() -> Option<Crash>;
     = fn card_space(&self) -> Option<Space> {
         self.folder.space()
+    }
+    fn request(&mut self, r: Request) {
+        match r {
+            Request::SaveCrash => self.care.save_report(self.rest.crash()),
+            r => self.rest.request(r),
+        }
     }
     fn used(&self, _: usize) -> Option<u32> {
         None

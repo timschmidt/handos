@@ -3,7 +3,7 @@
 //!
 //! The mesh hears and stays silent: see [`crate::lora`]. The card's part is in
 //! [`crate::card`], the network's in [`crate::net`].
-use crate::{apps, card, dice, flash, memory, mic, motion, music, net, parts, port, rune, ssh};
+use crate::{apps, card, dice, flash, last, memory, mic, motion, music, net, parts, port, rune, ssh};
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use embassy_futures::block_on;
 use embedded_storage_async::nor_flash::{ErrorType, MultiwriteNorFlash, NorFlash, ReadNorFlash};
@@ -261,6 +261,8 @@ pub fn start() -> System {
             false => "Rune took the processor down",
         }
         .into();
+        // A file of the source and a line.
+        lines[2] = last::words().as_str().into();
         HAS_NEWS.store(true, Ordering::Relaxed);
         rest.crash = Some(Crash { damage, app: RUNE_APP, lines, ..Crash::default() });
     }

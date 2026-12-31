@@ -700,3 +700,25 @@ fn the_chosen_row_is_kept_by_its_name() {
         assert_eq!(gone, [format!("{own}.{end}")], "{open}");
     }
 }
+
+/// The page of a crash stores its lines on the card, says so once they are
+/// there, and offers nothing without a card.
+#[test]
+fn the_report_of_a_crash_goes_to_the_card() {
+    let mut s = boot(Card::empty());
+    let save = "tap 200 303; wait 300";
+    s.stage.sys.rest.fail();
+    play(&mut s, &format!("open crash; wait 100; {save}"));
+    assert_eq!(s.helpers.names("/HandOS"), ["crash-01.txt"]);
+    let text = String::from_utf8(s.helpers.contents("/HandOS/crash-01.txt").unwrap()).unwrap();
+    assert!(text.starts_with("map/tile.rs:214\n") && text.lines().count() == 6, "{text}");
+    assert!(!text.contains("track"), "{text}");
+    // The same page again makes no second one.
+    play(&mut s, save);
+    assert_eq!(s.helpers.names("/HandOS").len(), 1);
+    let card = eject(&mut s);
+    play(&mut s, save);
+    s.helpers.insert(&mut s.stage.sys, Some(card)).unwrap();
+    s.wait(300);
+    assert_eq!(s.helpers.names("/HandOS").len(), 1);
+}
