@@ -4,6 +4,13 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **Installing from the browser is built,** and was tried with a simulated chip only, never with a unit. `site/install`, `crates/hand-install`, `cargo xtask install-page`. Without a release and a key it says so; it can look at a device, save all of it and bring that back.
+  - The rules are in one place, and stricter than those of `tools/install.py`: an update goes to the slot that does not run, needs a word if it is not newer, and leaves the Rune image for after the trial. For the first slot both write the same bytes, and what an update leaves is, byte for byte, what the device's own installer leaves.
+  - The simulated chip lost its cable at some 60 places of each task and at each of the last changes. After an update that was cut it always started the old version or the whole new one; a first installation that was cut went on, also in a new page with the saved file.
+  - The page itself ran in Chromium with a made-up port: 10 tests, `cargo xtask install-page --test`. Its program has 203 KB, 79 KB packed.
+  - Reckoned, not measured: 14 minutes to save a full device if one question and its answer take 3 ms, and one minute to install.
+  - **Found: `tools/install.py` would refuse every release.** It looks for two texts that a release does not hold, as `fw/src/say.rs` leaves out all that is printed. The two builds "for checks only" that were at hand have neither. Not changed here.
+  - Not known: how fast the loader answers a browser, whether the port stays through the restart, where RST sits, how long the device may stay in the loader.
 - **The website can be built,** and is not published: `cargo xtask site` makes 99 pages from the guide, the documents for developers, the reference of Rune and the design. The pages Try and Install have stand-ins until their programs are there.
   - `--check`, a step of the gate too, finds dead links and anchors, pictures without words, ids that are there twice, anything loaded from elsewhere, scripts and styles that the page's own rules would forbid, colours with too little contrast, and a Home above 500 KB; it has 54.
   - Looked at in Chromium without a window, at 360, 768 and 1280 px, light and dark, from a folder and below `/handos/`; Home once in Firefox. Not tried: Safari, a real phone, and a screen reader.

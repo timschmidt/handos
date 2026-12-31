@@ -26,6 +26,7 @@ HandOS is in development and has no release yet. Some of what the pictures show 
 - [Bluetooth keyboards](keyboards.md), not in the usual firmware yet
 - [The lock and the recovery code](lock.md)
 - [Backup, sync and the trash](backup.md)
+- [Install from the browser](install.md), and save what is on the device
 - [When something goes wrong](trouble.md)
 
 ## Making your own
