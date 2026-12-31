@@ -8,9 +8,9 @@ use crate::boards::Boards;
 use crate::card::Card;
 use crate::flash::Flash;
 use crate::jukebox::Jukebox;
+use crate::local::{Local, Start};
 use crate::neighbours::{Neighbours, TIMING};
 use crate::net::Fetcher;
-use crate::pty::Shell;
 use crate::rune::Engine;
 use crate::ssh::Carrier;
 use crate::sync::Dock;
@@ -55,8 +55,9 @@ use hand_ui::Str;
 use hand_update::Device;
 use hand_vault::Block;
 use hand_vault::kdf::Cost;
+#[cfg(not(target_family = "wasm"))]
 use std::ffi::OsString;
-use std::io::{self, Read};
+use std::io;
 use std::path::Path;
 use std::sync::atomic::AtomicU32;
 
@@ -146,6 +147,11 @@ pub fn walk(utc: i64) -> Fix {
 
 const TALK: Signal = Signal::Bursts { hz: 180, amp: 9000, on_ms: 1300, off_ms: 700 };
 
+#[cfg(not(target_family = "wasm"))]
+const NO_SSH: &str = "The simulator was started without --ssh";
+#[cfg(target_family = "wasm")]
+const NO_SSH: &str = "A browser cannot reach hosts";
+
 /// Pieces of card work in one go.
 const CARD_STEPS: usize = 20;
 
@@ -215,11 +221,13 @@ pub struct Helpers {
     /// The player.
     pub jukebox: Jukebox,
     air: Neighbours,
+    /// There is no radio for a mesh, so nobody is heard.
+    pub is_alone: bool,
     /// When we last told the others that we are here.
     introduced: Option<i64>,
-    /// The program for the host "This PC", if that is wanted.
-    program: Option<OsString>,
-    shell: Option<Shell>,
+    /// What is behind the host that needs no network, if one is wanted.
+    program: Option<Start>,
+    shell: Option<Box<dyn Local>>,
     /// SSH, if that is wanted.
     ssh: Option<Carrier>,
     /// Downloads, if they are wanted.
@@ -307,6 +315,10 @@ impl Helpers {
             self.jukebox.reader.set_card(true);
         }
         Ok(())
+    }
+
+    pub fn card(&mut self) -> Option<&mut Volume<'static, Card>> {
+        self.card.as_mut()
     }
 
     /// The names in a folder of the card.
@@ -466,10 +478,17 @@ impl Helpers {
     }
 
     /// Lets the terminal use `program`, with all that it may do on this PC.
+    #[cfg(not(target_family = "wasm"))]
     pub fn allow_shell(&mut self, sys: &mut Real<impl Outside>, program: OsString) {
-        let detail = program.to_string_lossy().as_ref().into();
-        sys.console.set_plain([Host { name: "This PC".into(), detail, state: HostState::Plain }]);
-        self.program = Some(program);
+        let detail = program.to_string_lossy().into_owned();
+        let start = move |size| Some(Box::new(crate::pty::Shell::start(&program, size).ok()?) as Box<dyn Local>);
+        self.allow_local(sys, "This PC", &detail, Box::new(start));
+    }
+
+    /// Puts a host into the terminal's list that needs no network.
+    pub fn allow_local(&mut self, sys: &mut Real<impl Outside>, name: &str, detail: &str, start: Start) {
+        sys.console.set_plain([Host { name: name.into(), detail: detail.into(), state: HostState::Plain }]);
+        self.program = Some(start);
     }
 
     /// Lets the terminal connect to real hosts.
@@ -519,20 +538,20 @@ impl Helpers {
         if let Some(Wish::Open(i)) = to.wish() {
             self.shell = None;
             if i >= to.hosts.len() {
-                // A program of the PC, and no SSH.
+                // Something of our own, and no SSH.
                 _ = to.take_wish();
                 if let Some(s) = &self.ssh {
-                    s.line.wish(Wish::Close);
+                    s.close();
                 }
                 let size = to.console_size();
-                self.shell = self.program.as_ref().and_then(|p| Shell::start(p, size).ok());
+                self.shell = self.program.as_ref().and_then(|start| start(size));
                 let failed = || Link::Closed("It does not start".into());
                 to.set_link(self.shell.as_ref().map_or_else(failed, |_| Link::Open));
                 return true;
             }
             if self.ssh.is_none() {
                 _ = to.take_wish();
-                to.set_link(Link::Closed("The simulator was started without --ssh".into()));
+                to.set_link(Link::Closed(NO_SSH.into()));
                 return true;
             }
         }
@@ -554,7 +573,7 @@ impl Helpers {
             _ => {}
         }
         if !to.outgoing().is_empty() {
-            s.write(to.outgoing());
+            s.write(to.outgoing(), self.card.as_mut());
             to.sent(usize::MAX);
         }
         match s.read() {
@@ -761,7 +780,8 @@ impl<R: Outside> Machine for Real<R> {
         }
         self.talk.set_position(self.map.fix().map(|f| f.at));
         let zone = self.zone();
-        for n in h.air.run(&mut self.talk, ms, utc, zone) {
+        let heard = if h.is_alone { Vec::new() } else { h.air.run(&mut self.talk, ms, utc, zone) };
+        for n in heard {
             // A message is more than a change.
             news = Some(news.filter(|n| *n != Notice::Changed).unwrap_or(n));
             let pins: Vec<_> = self.talk.pins().collect();
@@ -901,13 +921,33 @@ impl<R: Outside> Machine for Real<R> {
 }
 
 /// From the PC's generator.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn random(out: &mut [u8]) {
-    let done = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(out));
+    let done = std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, out));
     done.expect("no random numbers from the PC");
+}
+
+/// Fills a block with random numbers. The page of a browser gives it, before
+/// anything else here is used.
+#[cfg(target_family = "wasm")]
+pub static RANDOM: std::sync::OnceLock<fn(&mut [u8])> = std::sync::OnceLock::new();
+
+#[cfg(target_family = "wasm")]
+pub(crate) fn random(out: &mut [u8]) {
+    RANDOM.get().expect("no random numbers from the browser")(out);
 }
 
 /// Memory that is too large for a stack to hold, given up until the program
 /// ends, as a `static` would be.
+#[cfg(target_family = "wasm")]
+pub(crate) fn keep<T: Send + 'static>(make: impl FnOnce() -> T + Send + 'static) -> Result<&'static mut T, String> {
+    // There are no threads, so the stack itself is large: see `cargo xtask web`.
+    Ok(Box::leak(Box::new(make())))
+}
+
+/// Memory that is too large for a stack to hold, given up until the program
+/// ends, as a `static` would be.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn keep<T: Send + 'static>(make: impl FnOnce() -> T + Send + 'static) -> Result<&'static mut T, String> {
     // In a thread of its own, since it passes over the stack once.
     let make = std::thread::Builder::new().stack_size(32 << 20).spawn(move || Box::new(make()));
@@ -931,7 +971,7 @@ const INSIDE: [(&str, u64); 6] = [
 /// # Errors
 /// A sentence about what is wrong with one of the stores.
 pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> {
-    build(disk, maps, None, Fake::new())
+    build(disk, maps, None, Card::sample(), Fake::new())
 }
 
 /// The same with [`Bare`] for what these services lack, as on the device.
@@ -940,9 +980,22 @@ pub fn start(disk: Disk, maps: Vec<Vec<u8>>) -> Result<(Real, Helpers), String> 
 /// # Errors
 /// As those of [`start`].
 pub fn start_unit(disk: Disk, maps: Vec<Vec<u8>>, ready: impl FnOnce(&mut Bare)) -> Result<(Unit, Helpers), String> {
+    start_unit_with(disk, maps, Card::sample(), ready)
+}
+
+/// The same with this card in the slot.
+///
+/// # Errors
+/// As those of [`start`], and if there is no file system on the card.
+pub fn start_unit_with(
+    disk: Disk,
+    maps: Vec<Vec<u8>>,
+    card: Card,
+    ready: impl FnOnce(&mut Bare),
+) -> Result<(Unit, Helpers), String> {
     let mut rest = Bare::new(&hand_apps::strings::EN, env!("CARGO_PKG_VERSION"));
     ready(&mut rest);
-    build(disk, maps, None, rest)
+    build(disk, maps, None, card, rest)
 }
 
 /// The same with the feature `bluetooth`.
@@ -965,13 +1018,14 @@ pub fn audio_model(b: &mut Bare) {
 /// # Errors
 /// A sentence about what is wrong with one of the stores, or with the port.
 pub fn start_with_sync(disk: Disk, maps: Vec<Vec<u8>>, port: u16) -> Result<(Real, Helpers), String> {
-    build(disk, maps, Some(port), Fake::new())
+    build(disk, maps, Some(port), Card::sample(), Fake::new())
 }
 
 fn build<R: Outside>(
     disk: Disk,
     maps: Vec<Vec<u8>>,
     port: Option<u16>,
+    card: Card,
     mut rest: R,
 ) -> Result<(Real<R>, Helpers), String> {
     let bad = |e: Error| format!("the store cannot be used: {e:?}");
@@ -1028,6 +1082,7 @@ fn build<R: Outside>(
         second: 0,
         jukebox,
         air: Neighbours::new(),
+        is_alone: false,
         introduced: None,
         program: None,
         shell: None,
@@ -1052,7 +1107,7 @@ fn build<R: Outside>(
     if bluetooth {
         all.open_keyboards(disk.keyboards).map_err(|e| format!("the keyboards cannot be used: {e:?}"))?;
     }
-    helpers.insert(&mut all, Some(Card::sample())).map_err(|e| format!("no card: {e:?}"))?;
+    helpers.insert(&mut all, Some(card)).map_err(|e| format!("no card: {e:?}"))?;
     Ok((all, helpers))
 }
 
@@ -1172,6 +1227,12 @@ impl<S: Machine> Sim<S> {
             self.stage.sys.set_pref(Pref::Zone, zone);
         }
         self.minute = 0;
+        self.beat();
+    }
+
+    /// The same by so many seconds, also back.
+    pub fn skip(&mut self, seconds: i64) {
+        self.start += seconds;
         self.beat();
     }
 
