@@ -82,7 +82,7 @@ By touch: tap to place the caret, hold a word to select it, drag to select more.
 
 ![The quick panel](../../design/screens/04-quick-panel.png)
 
-Hold `sym`, or swipe down from the title bar. It has the radios that this version can use, so no **Bluetooth**, and **Night** for white on black, **Silent**, the volume, and **Lock**. The slider for the light is for that of the keys, **Keyboard light**, on a device like this one, whose screen has none. Use **Clean** if shadows of old pages stay on the display: it flashes once and they are gone.
+Hold `sym`, or swipe down from the title bar. It has the radios that this version can use, so no **Bluetooth** in the usual firmware, and **Night** for white on black, **Silent**, the volume, and **Lock**. The slider for the light is for that of the keys, **Keyboard light**, on a device like this one, whose screen has none. Use **Clean** if shadows of old pages stay on the display: it flashes once and they are gone.
 
 `$` held switches the sounds off or on. Alarms ring all the same.
 

@@ -16,6 +16,7 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 | **Storage mode…** | Nothing to prepare the device for months in a drawer. |
 | **Card reader** | A computer cannot see the card by USB. Take it out. |
 | **Look by itself** and **Early versions** | No updates over Wi-Fi, and none without a key: see [A new firmware](trouble.md#a-new-firmware). |
+| **External keyboard** | What is printed on a [Bluetooth keyboard](keyboards.md). The usual firmware has no Bluetooth. |
 | **Send by mesh…** | Nothing can be sent from Files or Notes. |
 
 ## There, but hardly tried
@@ -43,7 +44,7 @@ These are in the firmware and work in the simulator. On the device they have not
 ## Not in the firmware
 
 - Charging the battery. It stays off until the reading of the battery's temperature has been confirmed.
-- Bluetooth.
+- Bluetooth, in the usual firmware. One that is built with it knows [keyboards](keyboards.md), and nobody has tried that on a device. Phones, headphones and everything else are in none.
 - A VPN. WireGuard is planned.
 - Mobile data, and in the usual firmware everything else that needs a SIM card.
 

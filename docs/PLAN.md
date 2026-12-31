@@ -116,6 +116,7 @@ Order of importance when goals conflict: never lose the owner's data; never tran
 - `hand-map`: tile format, projection, drawing, name index. Shared by device and PC tool.
 - `hand-term`: terminal state and shell. `hand-ssh`: SSH and SFTP on a patched `sunset`. `hand-net`: TLS, web, map downloads, time, updates. `hand-meshcore`: MeshCore and the common message model. `hand-radio`: the SX1262 with the legal limits. `hand-rns`: our Reticulum implementation, usable on its own.
 - `hand-vault`: key derivation and encrypted records.
+- `hand-hid`: keyboards that speak HID, from their reports to keys. `hand-blue`: those over Bluetooth LE, a filter in front of `trouble-host`.
 - `hand-system`: puts the real services behind the screens' traits.
 - `hand-edit`: the editor core for code. `hand-reference`: reader and search of the Rune reference.
 - `hand-rune`: the Rune engine, its HandOS bindings and app packages; runs in the simulator too. Its editor screens are in `hand-apps`.
@@ -142,7 +143,7 @@ Order of importance when goals conflict: never lose the owner's data; never tran
 Budgets, checked by the build and measured on the device:
 
 - Display: at most 64 KB instruction RAM and 49 KB data.
-- Radios: at most 150 KB internal, with Wi-Fi and BLE both on. If that fails, only one of them runs at a time.
+- Radios: at most 150 KB internal, with Wi-Fi and BLE both on. If that fails, only one of them runs at a time. In the firmware as it is: Wi-Fi stays, and Bluetooth rests while https or something else needs its memory.
 - UI, services and stacks: at most 130 KB internal. The rest is reserve, at least 40 KB.
 - PSRAM: maps 2.5 MB, terminals 0.5 MB, app work area 1.5 MB, audio and codecs 0.5 MB, index caches 1 MB, rest free. Rune gets up to 4 MB while it is in use; map pictures and idle caches are given up for it and rebuilt afterwards.
 - System code allocates nothing at run time. Radio, TLS, maps and codecs get their own fixed arenas; a full arena stops one app, not the system. Rune allocates as it runs, but only from its own arena.
@@ -165,7 +166,7 @@ Budgets, checked by the build and measured on the device:
 
 ### Power
 
-- **Active:** screen and touch live. **Doze:** after 3 s idle, image stays, chip in light sleep, any key or touch wakes it.
+- **Active:** screen and touch live. **Doze:** after 3 s idle, image stays, chip in light sleep, any key or touch wakes it. Not while the Bluetooth controller runs: whether that lives through light sleep has not been tried.
 - **Standby:** lock screen drawn, panel unpowered, LoRa may listen, alarms armed.
 - **Off:** deep sleep, side key wakes. **Storage:** battery disconnected.
 - Every radio and sensor has a lease: the last user to let go switches it off. The radios page shows who holds what.
@@ -321,7 +322,7 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
 ## Connectivity and sync
 
 - **Wi-Fi:** WPA2; WPA3 as soon as the radio's driver has it (esp-radio 1.0.0-rc.0 does not). Until then a network that offers both is joined with WPA2, and the list says so of one that wants WPA3 only. Saved networks, hotspot sign-in page shown as an address to open elsewhere, own access point for setup and file transfer.
-- **BLE:** phone companion, sync, keyboards. **Cellular:** data on request with a monthly counter, SMS. Automatic choice prefers USB, then Wi-Fi, then cellular.
+- **BLE:** keyboards are built, behind the feature `bluetooth`, and not tried on a unit; phone companion and sync are not begun. **Cellular:** data on request with a monthly counter, SMS. Automatic choice prefers USB, then Wi-Fi, then cellular.
 - **WireGuard VPN** (asked for by the owner on 2026-12-31, not begun): a tunnel over Wi-Fi, later over mobile data, for all that HandOS itself does on the network: terminal, maps, time, Reticulum, sync, apps.
   - One tunnel at a time to begin with. Its settings come from an ordinary `.conf` file on the card or are typed; the device can make its own key, which stays in the vault. The file is offered for deletion afterwards, as it holds a key.
   - A switch in Radios and a sign in the status bar. "Only through the tunnel" for the addresses of the file: if it is down nothing goes around it, and the page says so. Names are then asked from the DNS server of the file.

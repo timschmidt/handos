@@ -331,6 +331,8 @@ fn what_is_not_built_is_in_the_list() {
         (Feature::Pref(Pref::Region), EN.region_head),
         (Feature::Pref(Pref::LookForUpdates), EN.updates[0].name),
         (Feature::Pref(Pref::EarlyVersions), EN.updates[1].name),
+        // Only a firmware with the feature `bluetooth` has it.
+        (Feature::Pref(Pref::KeyLayout), EN.keys[5].name),
     ];
     for id in Id::ALL {
         let known = names.iter().any(|n| n.0 == Feature::App(*id));

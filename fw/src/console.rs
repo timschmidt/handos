@@ -41,8 +41,8 @@ async fn again(how: How) {
 /// `card [SECTORS]` looks at the card and reads so much, `card try` writes a
 /// file of 256 KB, compares and removes it; `put PATH SIZE` takes a file from
 /// `tools/bench.py put`; `scan [N]` looks for
-/// networks, `bluetooth` starts its controller if it is built in, `ssh` and
-/// `post` say how they go,
+/// networks, `bluetooth` says if its controller runs, if it is built in, `ssh`
+/// and `post` say how they go,
 /// `join NAME|PASSWORD` joins one, `leave` leaves and forgets it, `radio off`
 /// ends all that.
 ///

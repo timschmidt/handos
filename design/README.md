@@ -13,7 +13,7 @@ All names, places, numbers, keys and codes in the screens are invented. `tools/s
 - `tokens.toml`: sizes, fills and timings. The generator and the firmware's `hand-ui` crate both read it.
 - `screens/`: 229 screens at native size, plus `index.json` with their notes. Those that begin with `l` show large text, and those with `r` belong to Rune: the IDE, its reference, and Rune apps in the system. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
 - `sheets/`: overview, components, type and fills, icons, keyboard, navigation, device view.
-- `icons/`: 27 app icons (32 px), 35 action icons (16 px), 16 status icons (12 px). App and action icons are SVG and 1-bit PNG.
+- `icons/`: 27 app icons (32 px), 36 action icons (16 px), 16 status icons (12 px). App and action icons are SVG and 1-bit PNG.
 - `logo/`: the mark as SVG, a simplified small mark, and PNGs from 16 to 512 px.
 - `fonts/`: Spleen (BSD-2-Clause) for the terminal.
 - `rune-api.md`: the HandOS functions for Rune apps, a proposal. `rune/`: six complete small apps; five are the templates of a new project.

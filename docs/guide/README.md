@@ -23,6 +23,7 @@ HandOS is in development and has no release yet. Some of what the pictures show 
 ## Looking after it
 
 - [Wi-Fi](wifi.md)
+- [Bluetooth keyboards](keyboards.md), not in the usual firmware yet
 - [The lock and the recovery code](lock.md)
 - [Backup, sync and the trash](backup.md)
 - [When something goes wrong](trouble.md)
