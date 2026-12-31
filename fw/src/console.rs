@@ -53,8 +53,12 @@ async fn again(how: How) {
 /// `battery again` tells it once more after it has refused.
 ///
 /// `lora look` gives the LoRa chip its supply, asks it who it is and takes the
-/// supply away again, without listening. Nothing here can send, see
-/// [`crate::lora`].
+/// supply away again, without listening. `lora` tells what it does and what it
+/// has heard; it listens only while the owner has it on. `lora floor [KHZ...]`
+/// tells how loud it is on some frequencies: least, middle and most in dBm.
+/// `lora steady` listens without breaks, `lora turns` sleeps in between,
+/// `lora auto` does the one on USB and the other on battery, as after the
+/// start. Nothing here can send, see [`crate::lora`].
 ///
 /// `boot` tells how this start came about and how far the last one came.
 /// `start [PART...]` restarts with those parts only, see [`crate::parts`];
@@ -176,9 +180,25 @@ pub async fn run() {
                 println!("hand_ok");
             }
             "sensor" => motion::show().await,
-            "lora" if words.next() == Some("look") => {
+            "lora" => {
+                let ask = match words.next() {
+                    None => lora::Ask::Tell,
+                    Some("look") => lora::Ask::Look,
+                    Some("steady") => lora::Ask::How(Some(true)),
+                    Some("turns") => lora::Ask::How(Some(false)),
+                    Some("auto") => lora::Ask::How(None),
+                    Some("floor") => {
+                        let all: heapless::Vec<_, 16> = words.by_ref().take(16).map(|w| number(Some(w))).collect();
+                        let known = || lora::PLACES.into_iter().collect();
+                        lora::Ask::Floor(if all.is_empty() { known() } else { all })
+                    }
+                    Some(_) => {
+                        println!("hand_error lora [look | floor [KHZ...] | steady | turns | auto]");
+                        continue;
+                    }
+                };
                 println!("hand_ok");
-                lora::LOOK.signal(());
+                lora::ASK.send(ask).await;
             }
             "buzz" => hardware::ASK.send(hardware::Ask::Buzz).await,
             "card" => match words.next() {

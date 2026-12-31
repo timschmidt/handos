@@ -146,9 +146,6 @@ overflow-checks = true
 [profile.release.package.hand-player]
 overflow-checks = true
 
-[profile.release.package.hand-radio]
-overflow-checks = true
-
 [profile.release.package.hand-recorder]
 overflow-checks = true
 
@@ -200,6 +197,10 @@ opt-level = "z"
 overflow-checks = true
 
 [profile.release.package.hand-otp]
+opt-level = "z"
+overflow-checks = true
+
+[profile.release.package.hand-radio]
 opt-level = "z"
 overflow-checks = true
 

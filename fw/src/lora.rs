@@ -1,37 +1,66 @@
-//! The LoRa radio. So far it can only be looked at: `lora look` on the console
-//! gives the chip its supply, asks it who it is, and takes the supply away.
+//! The LoRa radio. It listens for the mesh as long as the owner has it on, and
+//! it cannot send.
 //!
 //! Nothing may be sent before the owner has confirmed the module's band and an
 //! antenna: without one the chip can be damaged, and on another band it is not
-//! allowed. So `hand-radio` is built here without the code that sends, and
-//! between it and the bus is a lock that knows the commands of a receiver only.
-//! `tools/check_radio.py` looks at the finished firmware for that.
+//! allowed. So `hand-radio` is built here without the code that sends, between
+//! it and the bus is a lock that knows the commands of a receiver only, and
+//! nobody asks the mesh for a packet of ours. `tools/check_radio.py` looks at
+//! the finished firmware for all that.
 //!
-//! A chip that does not answer or stays busy is left alone, and the bus is
-//! never held while we wait for it.
-use crate::spi;
+//! The chip has no supply until [`wish`] has come, thus not before the owner's
+//! settings were read, whatever this start came from. One that does not answer
+//! or stays busy is left alone after a few tries, and the bus is never held
+//! while we wait for it.
+use crate::{input, live, memory, spi, system::System};
+use core::{
+    cell::Cell,
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
+};
+use embassy_futures::select::{Either4, select4};
 use embassy_sync::{
-    blocking_mutex::raw::{CriticalSectionRawMutex as Cs, NoopRawMutex},
+    blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs, raw::NoopRawMutex},
+    channel::Channel,
     mutex::MutexGuard,
+    once_lock::OnceLock,
     signal::Signal,
 };
-use embassy_time::{Delay, Duration, block_for};
+use embassy_time::{Delay, Duration, Instant, Timer, block_for};
 use embedded_hal_async::spi::{ErrorType, Operation, SpiBus, SpiDevice};
 use esp_hal::{
     Async,
     gpio::{Input, Output},
     spi::master::SpiDma,
 };
-use hand_radio::{Pins, Radio, T_DECK_PRO};
+use hand_apps::Notice;
+use hand_meshcore::{model::Signal as Heard, presets::USA};
+use hand_radio::{
+    Bandwidth, Coding, Link, Listen, Listener, MAX_PACKET, Pins, Radio, SYNC_PRIVATE, Spreading, T_DECK_PRO,
+    listener::State,
+};
 
 // A build with the code that sends must not exist.
 const _: () = assert!(!hand_radio::CAN_TRANSMIT);
+
+/// Where MeshCore is in the United States. Nobody can choose another place
+/// yet: the region is hidden as long as nothing is sent.
+const LINK: Link = Link {
+    frequency_hz: USA.frequency_hz,
+    bandwidth: Bandwidth::Khz62,
+    spreading: Spreading::Sf7,
+    coding: Coding::Of5,
+    preamble: USA.preamble(),
+    sync_word: SYNC_PRIVATE,
+};
+const _: () = assert!(USA.bandwidth_hz == 62_500 && USA.spreading_factor == 7 && USA.coding_rate == 5);
 
 /// Half of what the chip allows.
 const KHZ: u32 = 8000;
 /// The chip says that it is busy only so long after its last command, and
 /// nobody may ask before (data sheet 8.3.1: 600 ns).
 const TELLS: Duration = Duration::from_micros(1);
+/// Whether it still works.
+const CHECK: Duration = Duration::from_secs(60);
 
 pub struct Parts {
     /// High: nobody else's words are for it.
@@ -91,17 +120,186 @@ impl SpiDevice for Wire {
     }
 }
 
-/// The bench wants to know who it is.
-pub static LOOK: Signal<Cs, ()> = Signal::new();
+/// What the bench wants.
+#[cfg(not(feature = "release"))]
+pub enum Ask {
+    /// One line about everything.
+    Tell,
+    /// Switch it on, ask who it is, switch it off. It does not listen.
+    Look,
+    /// Levels on these frequencies, in kHz.
+    Floor(heapless::Vec<u32, 16>),
+    /// Without breaks, in turns with sleep, or as the battery wants it.
+    How(Option<bool>),
+}
+#[cfg(not(feature = "release"))]
+pub static ASK: Channel<Cs, Ask, 2> = Channel::new();
 
-/// It uses the SPI bus, so this must not be [`crate::memory::far`].
+/// Where to listen for noise, in kHz: in the places where television, telephones and pagers are strong in the
+/// United States, and in the bands that such modules are made for.
+#[cfg(not(feature = "release"))]
+pub const PLACES: [u32; 14] = [
+    315_000, 433_920, 470_000, 490_000, 510_000, 740_000, 779_000, 868_300, 880_000, 902_500, 910_525, 915_000,
+    927_500, 930_000,
+];
+
+static WISH: Signal<Cs, bool> = Signal::new();
+/// For the page of the radios.
+static FAILS: AtomicBool = AtomicBool::new(false);
+
+struct Packet {
+    data: [u8; MAX_PACKET],
+    len: usize,
+    signal: Heard,
+}
+type Packets = Channel<Cs, Packet, 4>;
+/// In PSRAM, on the way to the services.
+static HEARD: OnceLock<&'static Packets> = OnceLock::new();
+/// So many found no place there.
+static LOST: AtomicU32 = AtomicU32::new(0);
+
+/// Whether the owner has it on.
+pub fn wish(on: bool) {
+    static LAST: Mutex<Cs, Cell<bool>> = Mutex::new(Cell::new(false));
+    if LAST.lock(|l| l.replace(on)) != on {
+        WISH.signal(on);
+    }
+}
+
+/// Gives the services one packet: to check a signature takes a while. Nothing
+/// ever goes the other way.
+#[inline(never)]
+pub fn trade(sys: &mut System) -> Option<Notice> {
+    let fails = FAILS.load(Ordering::Relaxed);
+    let mut news = (core::mem::replace(&mut sys.rest.mesh_fails, fails) != fails).then_some(Notice::Changed);
+    let packets = HEARD.try_get()?;
+    if let Ok(p) = packets.try_receive() {
+        let start = Instant::now();
+        let heard = sys.talk.receive(p.data.get(..p.len)?, p.signal);
+        println!("hand_lora given ms={} news={}", start.elapsed().as_millis(), heard.is_some());
+        news = heard.or(news);
+        let pins = sys.talk.pins();
+        sys.map.set_pins(pins);
+        if !packets.is_empty() {
+            input::offer(input::What::Services);
+        }
+    }
+    // What it wanted to try again, and gives up as nothing is sent.
+    sys.talk.tick().or(news)
+}
+
+fn ms() -> u64 {
+    Instant::now().as_millis()
+}
+
+/// Asleep half of the time it misses packets with a short preamble, which
+/// older nodes send. So it does that only on battery.
+fn how(fixed: Option<bool>) -> Listen {
+    if fixed.unwrap_or(live::on_usb()) {
+        Listen::Continuous { boosted: true }
+    } else {
+        Listen::DutyCycled { shortest_preamble: LINK.preamble }
+    }
+}
+
+type Ears = Listener<Wire, Output<'static>, Input<'static>, Input<'static>, Output<'static>, Delay>;
+
+/// It uses the SPI bus, so this must not be [`memory::far`].
 #[embassy_executor::task]
 pub async fn run(bus: &'static spi::Bus, p: Parts) {
     let pins = Pins { reset: p.reset, busy: p.busy, dio1: p.dio1, power: p.supply };
-    let mut radio = Radio::receiver(Wire { bus, cs: p.cs }, pins, Delay, T_DECK_PRO);
+    let radio = Radio::receiver(Wire { bus, cs: p.cs }, pins, Delay, T_DECK_PRO);
+    let mut ears = Listener::new(radio, Delay, LINK, how(None));
+    if let Some(place) = memory::try_psram::<Packets>() {
+        _ = HEARD.init(place.write(Channel::new()));
+    }
+    let mut on = false;
+    #[cfg_attr(feature = "release", expect(unused_mut, reason = "only the bench changes it"))]
+    let mut steady = None;
+    let mut was = State::Off;
+    #[cfg(not(feature = "release"))]
+    let mut last = Heard { rssi_dbm: 0, snr_quarter_db: 0 };
+    let mut buf = [0; MAX_PACKET];
     loop {
-        LOOK.wait().await;
-        match radio.look().await {
+        ears.switch(on, how(steady), ms()).await;
+        if ears.state() != was {
+            was = ears.state();
+            match was {
+                State::Off => println!("hand_lora off"),
+                State::Listening => println!("hand_lora listens"),
+                State::GivenUp(e) => println!("hand_error lora given up {e:?}"),
+            }
+            FAILS.store(matches!(was, State::GivenUp(_)), Ordering::Relaxed);
+            input::offer(input::What::Services);
+        }
+        #[cfg(not(feature = "release"))]
+        let asked = ASK.receive();
+        // Nobody can ask.
+        #[cfg(feature = "release")]
+        let asked = core::future::pending();
+        match select4(WISH.wait(), asked, ears.wait(), Timer::after(CHECK)).await {
+            Either4::First(wanted) => on = wanted,
+            #[cfg(not(feature = "release"))]
+            Either4::Second(Ask::Tell) => {
+                ears.check().await;
+                tell(&ears.report(ms()), last);
+            }
+            #[cfg(not(feature = "release"))]
+            Either4::Second(ask) => answer(&mut ears, ask, &mut steady).await,
+            #[cfg(feature = "release")]
+            Either4::Second(()) => {}
+            Either4::Third(()) => {
+                let Some(r) = ears.take(&mut buf).await else { continue };
+                // What it says is nobody's business here, only how it came.
+                println!("hand_lora packet len={} rssi={} snr_quarters={}", r.len, r.rssi_dbm, r.snr_quarter_db);
+                let signal = Heard { rssi_dbm: r.rssi_dbm, snr_quarter_db: r.snr_quarter_db };
+                #[cfg(not(feature = "release"))]
+                {
+                    last = signal;
+                }
+                let packet = Packet { data: buf, len: r.len.into(), signal };
+                if HEARD.try_get().is_some_and(|h| h.try_send(packet).is_ok()) {
+                    input::offer(input::What::Services);
+                } else {
+                    LOST.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            Either4::Fourth(()) => ears.check().await,
+        }
+    }
+}
+
+#[cfg(not(feature = "release"))]
+#[inline(never)]
+fn tell(r: &hand_radio::listener::Report, last: Heard) {
+    let state = match r.state {
+        State::Off => "off",
+        State::Listening if r.in_turns => "turns",
+        State::Listening => "steady",
+        State::GivenUp(_) => "given_up",
+    };
+    let ((status, errors), (refused, which)) = (r.chip, r.refused);
+    println!("hand_lora {state} status={status:#04x} errors={errors:#06x} heard_s={}", r.ms / 1000);
+    println!(
+        "hand_lora packets={} damaged={} lost={} last_rssi={} last_snr_quarters={}",
+        r.counts.received,
+        r.counts.damaged,
+        LOST.load(Ordering::Relaxed),
+        last.rssi_dbm,
+        last.snr_quarter_db
+    );
+    println!(
+        "hand_lora starts={} false_alarms={} refused={refused} which={which:#04x}",
+        r.counts.starts, r.false_alarms
+    );
+}
+
+#[cfg(not(feature = "release"))]
+async fn answer(ears: &mut Ears, ask: Ask, steady: &mut Option<bool>) {
+    match ask {
+        // Done already.
+        Ask::Tell => {}
+        Ask::Look => match ears.look(ms()).await {
             Ok(l) => println!(
                 "hand_lora look status={:#04x} errors={:#06x} sync={:#06x} iq={:#04x} gain={:#04x} version={}",
                 l.status,
@@ -112,7 +310,20 @@ pub async fn run(bus: &'static spi::Bus, p: Parts) {
                 l.version.escape_ascii()
             ),
             Err(e) => println!("hand_error lora look {e:?}"),
+        },
+        // Mostly the noise of the chip itself, wherever it listens. Only a strong sender nearby stands out, and only
+        // if module and antenna let it through.
+        Ask::Floor(all) => {
+            for khz in &all {
+                match ears.levels(khz.saturating_mul(1000), ms()).await {
+                    Ok(l) => {
+                        println!("hand_lora floor khz={khz} least={} middle={} most={}", l.least, l.middle, l.most)
+                    }
+                    Err(e) => println!("hand_error lora floor khz={khz} {e:?}"),
+                }
+            }
+            println!("hand_lora floor end");
         }
-        println!("hand_lora refused={}", radio.refused().0);
+        Ask::How(fixed) => *steady = fixed,
     }
 }

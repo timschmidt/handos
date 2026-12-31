@@ -1,8 +1,11 @@
 //! Works a [`Radio`] that only listens, for as long as its owner wants, and gives up on a chip that does not work.
 //!
-//! The firmware has one task for it. The task waits with [`Listener::wait`], which may be dropped at any time, and
-//! calls one of the others when something is to be done. Those run to their end; none waits for the chip for longer
-//! than some tenths of a second, and none holds the bus while it waits.
+//! The firmware has one task for it. In each round the task calls [`Listener::switch`], which does whatever is due to
+//! the chip, waits with [`Listener::wait`], which may be dropped at any time, and calls one of the others when
+//! something is to be done. All but `wait` run to their end; none waits for the chip for longer than some tenths of a
+//! second, and none holds the bus while it waits.
+//!
+//! One place that tunes the chip, instead of one after each thing that can happen, saves some KB of the firmware.
 
 use embedded_hal::digital::{InputPin, OutputPin};
 use embedded_hal_async::delay::DelayNs;
@@ -47,8 +50,8 @@ pub struct Report {
     pub state: State,
     /// It sleeps between two listening windows.
     pub in_turns: bool,
-    /// The chip's status byte and device errors, if it could be asked.
-    pub chip: Option<(u8, u16)>,
+    /// The chip's status byte and device errors at the last [`Listener::check`].
+    pub chip: (u8, u16),
     pub counts: Statistics,
     /// How long it has listened.
     pub ms: u64,
@@ -66,9 +69,11 @@ pub struct Listener<SPI, RST, BUSY, DIO1, PWR, D> {
     faults: u8,
     alarms: u8,
     false_alarms: u32,
-    /// How long it listened before `since`, both in milliseconds.
+    /// The chip does what `state` and `how` say. If not, the next [`switch`](Self::switch) sees to it.
+    settled: bool,
+    /// How long it listened before `since`, both in milliseconds. `None`: it does not listen to the mesh.
     before: u64,
-    since: u64,
+    since: Option<u64>,
 }
 
 impl<SPI, RST, BUSY, DIO1, PWR, D> Listener<SPI, RST, BUSY, DIO1, PWR, D>
@@ -82,37 +87,48 @@ where
 {
     /// The radio stays off until [`switch`](Self::switch).
     pub fn new(radio: Radio<ListenOnly<SPI>, RST, BUSY, DIO1, PWR, D>, delay: D, link: Link, how: Listen) -> Self {
-        let (state, faults, alarms, false_alarms, before, since) = (State::Off, 0, 0, 0, 0, 0);
-        Self { radio, delay, link, how, state, faults, alarms, false_alarms, before, since }
+        let (state, settled) = (State::Off, true);
+        Self { radio, delay, link, how, state, settled, faults: 0, alarms: 0, false_alarms: 0, before: 0, since: None }
     }
 
     pub fn state(&self) -> State {
         self.state
     }
 
-    /// What the owner wants, and how to listen. Off is always possible, and ends giving up. True if the state is
-    /// another one now.
+    /// What the owner wants, and how to listen. Off is always possible, and ends giving up. Call it before each
+    /// [`wait`](Self::wait): it also brings the chip back after a fault or a measurement. True if the state is another
+    /// one now.
     pub async fn switch(&mut self, on: bool, how: Listen, now_ms: u64) -> bool {
         let was = self.state;
-        match (on, was) {
-            (false, State::Off) => {}
-            (false, _) => {
-                self.stop(State::Off, now_ms);
-                self.faults = 0;
-            }
-            (true, State::GivenUp(_)) => {}
-            (true, State::Listening) if self.how == how => {}
-            (true, _) => {
-                self.how = how;
-                self.tune(now_ms).await;
-            }
+        if !on {
+            (self.state, self.faults) = (State::Off, 0);
+        }
+        self.settled &= self.state == was && (self.how == how || was != State::Listening);
+        self.how = how;
+        let listens = on && !matches!(was, State::GivenUp(_));
+        if listens && !(self.settled && was == State::Listening) {
+            self.state = match self.radio.listen(self.link, how).await {
+                Ok(()) => State::Listening,
+                Err(e) => State::GivenUp(e),
+            };
+            self.settled = self.state == State::Listening;
+        }
+        if self.state == State::Listening {
+            self.since.get_or_insert(now_ms);
+        } else {
+            self.pause(now_ms);
+        }
+        if !self.settled {
+            // A pin that cannot be set cannot be helped.
+            let _ = self.radio.off();
+            self.settled = true;
         }
         self.state != was
     }
 
     /// Waits until [`take`](Self::take) should be called; for ever if the radio is off. It may be dropped.
     pub async fn wait(&mut self) {
-        if self.state != State::Listening {
+        if !self.listens() {
             return core::future::pending().await;
         }
         // `take` finds out what an error means.
@@ -120,8 +136,8 @@ where
     }
 
     /// A packet, if one is there and whole.
-    pub async fn take(&mut self, buf: &mut [u8; MAX_PACKET], now_ms: u64) -> Option<Received> {
-        if self.state != State::Listening {
+    pub async fn take(&mut self, buf: &mut [u8; MAX_PACKET]) -> Option<Received> {
+        if !self.listens() {
             return None;
         }
         let before = self.radio.statistics();
@@ -136,73 +152,78 @@ where
                 self.alarms += 1;
                 if self.alarms >= FALSE_ALARMS {
                     self.alarms = 0;
-                    self.fault(Error::Fault(0), now_ms).await;
+                    self.fault(Error::Fault(0));
                 } else {
                     self.delay.delay_ms(PAUSE_MS).await;
                 }
                 None
             }
             Err(e) => {
-                self.fault(e, now_ms).await;
+                self.fault(e);
                 None
             }
         }
     }
 
     /// Every minute or so: finds a chip that has stopped.
-    pub async fn check(&mut self, now_ms: u64) {
-        if self.state != State::Listening {
+    pub async fn check(&mut self) {
+        if !self.listens() {
             return;
         }
         match self.radio.check().await {
             Ok(crate::Health::Good) => self.faults = 0,
             // It was started again, and has yet to show that it works.
-            Ok(crate::Health::Restarted) => self.count_fault(Error::Fault(0), now_ms),
-            Err(e) => self.fault(e, now_ms).await,
+            Ok(crate::Health::Restarted) => self.fault(Error::Fault(0)),
+            Err(e) => self.fault(e),
         }
     }
 
     /// Switches the chip on, asks it who it is, and switches it off, without listening. A radio that was on goes on
-    /// afterwards.
+    /// with the next [`switch`](Self::switch).
     pub async fn look(&mut self, now_ms: u64) -> Result<Look, Error> {
         self.pause(now_ms);
-        let look = self.radio.look().await;
-        self.go_on(now_ms).await;
-        look
+        self.settled = false;
+        self.radio.look().await
     }
 
-    /// Listens on another frequency for a moment, in the widest channel. Call [`resume`](Self::resume) after the last
-    /// one: also a radio that is off is switched on for this.
+    /// Listens on another frequency for a moment, in the widest channel, also with a radio that is off. The next
+    /// [`switch`](Self::switch) brings back what the owner wants.
     pub async fn levels(&mut self, frequency_hz: u32, now_ms: u64) -> Result<Levels, Error> {
         self.pause(now_ms);
+        self.settled = false;
         let link = Link { frequency_hz, bandwidth: Bandwidth::Khz500, ..self.link };
         self.radio.listen(link, Listen::Continuous { boosted: true }).await?;
         // The oscillator starts, and the gain settles.
         self.delay.delay_ms(PAUSE_MS).await;
-        let mut all = [0; LEVELS];
-        for level in &mut all {
-            *level = self.radio.level().await?;
+        // How often each was read, from 0 down to -127 dBm. To sort them would take more of the firmware.
+        let mut often = [0u8; 128];
+        for _ in 0..LEVELS {
             self.delay.delay_ms(1).await;
+            let level = self.radio.level_now().await?;
+            if let Some(n) = often.get_mut(usize::from(level.unsigned_abs())) {
+                *n += 1;
+            }
         }
-        all.sort_unstable();
-        Ok(Levels { least: all[0], middle: all[LEVELS / 2], most: all[LEVELS - 1] })
+        // So many are as loud or louder.
+        let louder = |many: usize| {
+            let mut sum = 0;
+            let at = often.iter().position(|n| {
+                sum += usize::from(*n);
+                sum >= many
+            });
+            -(at.unwrap_or(0) as i16)
+        };
+        Ok(Levels { least: louder(LEVELS), middle: louder(LEVELS / 2), most: louder(1) })
     }
 
-    /// Back to what the owner wants, after [`levels`](Self::levels).
-    pub async fn resume(&mut self, now_ms: u64) {
-        self.go_on(now_ms).await;
-    }
-
-    pub async fn report(&mut self, now_ms: u64) -> Report {
-        let is_on = self.state == State::Listening;
-        let chip = if is_on { self.radio.state().await.ok() } else { None };
-        let ms = self.before + if is_on { now_ms.saturating_sub(self.since) } else { 0 };
+    /// The chip is not asked for this: call [`check`](Self::check) before to have it fresh.
+    pub fn report(&self, now_ms: u64) -> Report {
         Report {
             state: self.state,
-            in_turns: is_on && self.radio.is_cycling(),
-            chip,
+            in_turns: self.state == State::Listening && self.radio.is_cycling(),
+            chip: self.radio.state(),
             counts: self.radio.statistics(),
-            ms,
+            ms: self.before + self.since.map_or(0, |s| now_ms.saturating_sub(s)),
             false_alarms: self.false_alarms,
             refused: self.radio.refused(),
         }
@@ -210,56 +231,21 @@ where
 
     // ---- Inside ----
 
-    /// The time until now counts, and nothing after it before [`go_on`](Self::go_on).
+    fn listens(&self) -> bool {
+        self.settled && self.state == State::Listening
+    }
+
+    /// The time until now counts, and what follows does not.
     fn pause(&mut self, now_ms: u64) {
-        if self.state == State::Listening {
-            self.before += now_ms.saturating_sub(self.since);
-        }
-        self.since = u64::MAX;
+        self.before += self.since.take().map_or(0, |s| now_ms.saturating_sub(s));
     }
 
-    async fn go_on(&mut self, now_ms: u64) {
-        if self.state == State::Listening {
-            self.tune(now_ms).await;
-        } else {
-            // A pin that cannot be set cannot be helped.
-            let _ = self.radio.off();
-        }
-    }
-
-    async fn tune(&mut self, now_ms: u64) {
-        let was_on = self.state == State::Listening && self.since != u64::MAX;
-        match self.radio.listen(self.link, self.how).await {
-            Ok(()) => {
-                if !was_on {
-                    self.since = now_ms;
-                }
-                self.state = State::Listening;
-            }
-            Err(e) => self.stop(State::GivenUp(e), now_ms),
-        }
-    }
-
-    /// The driver has already tried a reset and a new start of the supply. One more time, and not for ever.
-    async fn fault(&mut self, e: Error, now_ms: u64) {
-        self.count_fault(e, now_ms);
-        if self.state == State::Listening {
-            self.tune(now_ms).await;
-        }
-    }
-
-    fn count_fault(&mut self, e: Error, now_ms: u64) {
+    /// The driver has already tried a reset and a new start of the supply. It gets some more tries, and not for ever.
+    fn fault(&mut self, e: Error) {
         self.faults += 1;
+        self.settled = false;
         if self.faults >= FAULTS {
-            self.stop(State::GivenUp(e), now_ms);
+            self.state = State::GivenUp(e);
         }
-    }
-
-    fn stop(&mut self, state: State, now_ms: u64) {
-        if self.state == State::Listening {
-            self.before += now_ms.saturating_sub(self.since);
-        }
-        self.state = state;
-        let _ = self.radio.off();
     }
 }

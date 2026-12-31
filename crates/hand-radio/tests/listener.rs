@@ -16,24 +16,46 @@ const US: Link = Link {
 const STEADY: Listen = Listen::Continuous { boosted: true };
 const IN_TURNS: Listen = Listen::DutyCycled { shortest_preamble: 32 };
 
-type Mock = Listener<Bus, Reset, Busy, Dio1, Power, Clock>;
+/// With what its owner wants, as the task has it.
+struct Mock {
+    l: Listener<Bus, Reset, Busy, Dio1, Power, Clock>,
+    on: bool,
+    how: Listen,
+}
+impl std::ops::Deref for Mock {
+    type Target = Listener<Bus, Reset, Busy, Dio1, Power, Clock>;
+    fn deref(&self) -> &Self::Target {
+        &self.l
+    }
+}
+impl std::ops::DerefMut for Mock {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.l
+    }
+}
 
 fn new(chip: &Shared) -> Mock {
-    Listener::new(radio(chip), clock(chip), US, STEADY)
+    Mock { l: Listener::new(radio(chip), clock(chip), US, STEADY), on: false, how: STEADY }
+}
+
+/// The beginning of each round of the task.
+fn round(chip: &Shared, m: &mut Mock) -> bool {
+    let now = ms(chip);
+    run(chip, m.l.switch(m.on, m.how, now))
 }
 
 fn ms(chip: &Shared) -> u64 {
     chip.borrow().now_us / 1000
 }
 
-fn on(chip: &Shared, l: &mut Mock, how: Listen) -> bool {
-    let now = ms(chip);
-    run(chip, l.switch(true, how, now))
+fn on(chip: &Shared, m: &mut Mock, how: Listen) -> bool {
+    (m.on, m.how) = (true, how);
+    round(chip, m)
 }
 
-fn off(chip: &Shared, l: &mut Mock) -> bool {
-    let now = ms(chip);
-    run(chip, l.switch(false, STEADY, now))
+fn off(chip: &Shared, m: &mut Mock) -> bool {
+    m.on = false;
+    round(chip, m)
 }
 
 fn packet(data: &[u8]) -> Heard {
@@ -44,12 +66,12 @@ fn packet(data: &[u8]) -> Heard {
 fn listen(chip: &Shared, l: &mut Mock, for_ms: u64) -> Vec<Vec<u8>> {
     let (end, mut all, mut buf) = (ms(chip) + for_ms, vec![], [0; MAX_PACKET]);
     while ms(chip) < end {
-        let left = (end - ms(chip)) * 1000;
+        round(chip, l);
+        let left = end.saturating_sub(ms(chip)) * 1000;
         if run_for(chip, left, l.wait()).is_none() {
             break;
         }
-        let now = ms(chip);
-        if let Some(r) = run(chip, l.take(&mut buf, now)) {
+        if let Some(r) = run(chip, l.take(&mut buf)) {
             all.push(buf[..usize::from(r.len)].to_vec());
         }
     }
@@ -67,9 +89,9 @@ fn off_until_somebody_wants_it() {
     let mut l = new(&chip);
     assert_eq!(listen(&chip, &mut l, 5000), [[0u8; 0]; 0]);
     assert!(!off(&chip, &mut l) && untouched(&chip));
-    let report = run(&chip, l.report(0));
-    assert_eq!((report.state, report.chip, report.ms), (State::Off, None, 0));
-    run(&chip, l.check(0));
+    let report = l.report(0);
+    assert_eq!((report.state, report.chip, report.ms), (State::Off, (0, 0), 0));
+    run(&chip, l.check());
     assert!(untouched(&chip), "neither a report nor a check wakes it");
 
     assert!(on(&chip, &mut l, STEADY));
@@ -97,12 +119,13 @@ fn counts_packets_and_time() {
     chip.borrow_mut().now_us += 60_000_000;
     on(&chip, &mut l, IN_TURNS);
     listen(&chip, &mut l, 5000);
+    run(&chip, l.check());
     let now = ms(&chip);
-    let r = run(&chip, l.report(now));
+    let r = l.report(now);
     assert_eq!((r.counts.received, r.counts.damaged, r.false_alarms, r.refused), (1, 1, 0, (0, 0)));
     assert!(r.ms.abs_diff(10_000) < 200 && r.in_turns, "{r:?}");
     // Status: listening, or in standby as it was just woken from its cycle. No errors.
-    assert_eq!(r.chip, Some((0x20, 0)));
+    assert_eq!(r.chip, (0x20, 0));
 }
 
 /// The bus is shared: before each transfer the display or the card may have it for two milliseconds, and the chip may
@@ -121,13 +144,13 @@ fn a_busy_bus_loses_no_packet() {
             assert_eq!(listen(&chip, &mut l, 40), [i.to_le_bytes()], "{how:?}");
             let now = ms(&chip);
             match i % 50 {
-                7 => run(&chip, l.check(now)),
-                9 => _ = run(&chip, l.report(now)),
+                7 => run(&chip, l.check()),
+                9 => _ = l.report(now),
                 _ => {}
             }
         }
         let now = ms(&chip);
-        let r = run(&chip, l.report(now));
+        let r = l.report(now);
         assert_eq!((r.counts.received, r.state, r.refused), (500, State::Listening, (0, 0)));
         assert_eq!(r.counts.starts, 1, "{how:?}");
     }
@@ -146,8 +169,7 @@ fn gives_up_on_a_chip_that_stays_busy() {
     // It is left alone, whatever is asked, until it is switched off and on.
     assert!(!on(&chip, &mut l, STEADY) && !on(&chip, &mut l, IN_TURNS));
     assert!(listen(&chip, &mut l, 600_000).is_empty());
-    let now = ms(&chip);
-    run(&chip, l.check(now));
+    run(&chip, l.check());
     assert!(chip.borrow().seen.is_empty());
     chip.borrow_mut().dead = false;
     assert!(off(&chip, &mut l));
@@ -178,17 +200,18 @@ fn one_fault_is_mended_and_many_are_not() {
     let mut l = new(&chip);
     on(&chip, &mut l, STEADY);
     for _ in 0..10 {
-        // A dip of the supply, with good minutes in between.
+        // A dip of the supply, with a good minute after it.
         chip.borrow_mut().mode = Mode::Standby;
-        let now = ms(&chip);
-        run(&chip, l.check(now));
-        run(&chip, l.check(now));
+        for _ in 0..2 {
+            run(&chip, l.check());
+            round(&chip, &mut l);
+        }
         assert_eq!((l.state(), chip.borrow().mode), (State::Listening, Mode::Receive));
     }
     for i in 1..=3 {
         chip.borrow_mut().mode = Mode::Standby;
-        let now = ms(&chip);
-        run(&chip, l.check(now));
+        run(&chip, l.check());
+        round(&chip, &mut l);
         assert_eq!(l.state() == State::Listening, i < 3);
     }
     assert_eq!(chip.borrow().mode, Mode::Off);
@@ -210,6 +233,7 @@ fn the_first_look_asks_and_changes_nothing() {
     on(&chip, &mut l, STEADY);
     let now = ms(&chip);
     run(&chip, l.look(now)).unwrap();
+    round(&chip, &mut l);
     assert_eq!((l.state(), chip.borrow().mode), (State::Listening, Mode::Receive));
     let heard = chip.borrow_mut().hear(packet(b"on"));
     assert!(heard);
@@ -241,7 +265,7 @@ fn levels_of_other_frequencies() {
         // The chip cannot go there, and says so without harm to the rest.
         let now = ms(&chip);
         assert_eq!(run(&chip, l.levels(100_000_000, now)), Err(Error::Frequency));
-        run(&chip, l.resume(now));
+        round(&chip, &mut l);
         let mode = if was_on { Mode::Cycle } else { Mode::Off };
         assert_eq!(chip.borrow().mode, mode);
         if was_on {
@@ -250,7 +274,29 @@ fn levels_of_other_frequencies() {
         }
         let now = ms(&chip);
         // That was no time of listening to the mesh.
-        assert!(run(&chip, l.report(now)).ms < 100 && now - start > 200);
+        assert!(l.report(now).ms < 100 && now - start > 200);
+    }
+}
+
+/// The chip gives halves of a decibel; we round towards zero.
+#[test]
+fn least_middle_and_most_of_all_levels() {
+    let mut seed = 3u32;
+    for _ in 0..50 {
+        let chip = Chip::new();
+        let mut l = new(&chip);
+        let raw: Vec<u8> = (0..listener::LEVELS)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 24) as u8
+            })
+            .collect();
+        chip.borrow_mut().levels = raw.iter().copied().collect();
+        let mut sorted: Vec<i16> = raw.iter().map(|r| -i16::from(*r) / 2).collect();
+        sorted.sort();
+        let want = Levels { least: sorted[0], middle: sorted[listener::LEVELS / 2], most: sorted[63] };
+        assert_eq!(run(&chip, l.levels(915_000_000, 0)), Ok(want));
+        assert!(chip.borrow().levels.is_empty());
     }
 }
 
@@ -269,23 +315,23 @@ fn nothing_ever_sends() {
             0 => _ = on(&chip, &mut l, STEADY),
             1 | 2 => _ = on(&chip, &mut l, IN_TURNS),
             3 => _ = off(&chip, &mut l),
-            4 => run(&chip, l.check(now)),
+            4 => run(&chip, l.check()),
             5 => _ = run(&chip, l.look(now)),
             6 => {
                 _ = run(&chip, l.levels(150_000_000 + seed % 810_000_000, now));
-                run(&chip, l.resume(now));
+                round(&chip, &mut l);
             }
             7 => chip.borrow_mut().hung = true,
             8 => chip.borrow_mut().bus_errors = seed >> 8 & 3,
             9 => chip.borrow_mut().broken_calibration = seed & 0x100 != 0,
             10 => _ = chip.borrow_mut().hear(packet(&i.to_le_bytes())),
-            11 => _ = run(&chip, l.report(now)),
-            12 => _ = run(&chip, l.take(&mut buf, now)),
+            11 => _ = l.report(now),
+            12 => _ = run(&chip, l.take(&mut buf)),
             _ => _ = listen(&chip, &mut l, 30),
         }
     }
     let now = ms(&chip);
-    assert_eq!(run(&chip, l.report(now)).refused, (0, 0));
+    assert_eq!(l.report(now).refused, (0, 0));
     let chip = chip.borrow();
     for op in [0x83, 0xD1, 0xD2, 0xC5, 0x88, 0x0E, 0x8E, 0x95] {
         assert!(!chip.seen.contains(&op), "{op:#04x}");

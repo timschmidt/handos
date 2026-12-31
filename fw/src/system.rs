@@ -1,8 +1,8 @@
 //! The services behind the screens: those of `hand-system` on the partitions
 //! of the flash. What they do not cover is missing, and the screens say so.
 //!
-//! No position reaches them so far, and the mesh stays silent. The card's
-//! part is in [`crate::card`], the network's in [`crate::net`].
+//! The mesh hears and stays silent: see [`crate::lora`]. The card's part is in
+//! [`crate::card`], the network's in [`crate::net`].
 use crate::{apps, card, dice, flash, memory, mic, motion, music, net, parts, port, rune, ssh};
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use embassy_futures::block_on;
@@ -189,9 +189,10 @@ pub fn start() -> System {
     rest.can_light = true;
     rest.can_locate = true;
     motion::remember(&mut rest);
-    // Of the radios Bluetooth and LoRa have no use yet. `sound` says when it
-    // works.
+    // Of the radios Bluetooth has no use yet, and LoRa only listens. `sound`
+    // says when it works.
     rest.radios[Radio::Gps as usize] = Some(false);
+    rest.radios[Radio::Mesh as usize] = Some(false);
     if parts::has(parts::NET) {
         rest.radios[Radio::Wifi as usize] = Some(false);
     }

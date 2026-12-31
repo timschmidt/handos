@@ -64,6 +64,8 @@ pub struct Chip {
     // What the test arranges.
     pub channel_active: VecDeque<bool>,
     pub level: u8,
+    /// Before that one, these in turn.
+    pub levels: VecDeque<u8>,
     pub transmit_us: u64,
     pub never_done: bool,
     /// BUSY stays high until a reset, or until the supply was off if `deep` is set.
@@ -108,6 +110,7 @@ impl Chip {
             cycle_start: 0,
             channel_active: VecDeque::new(),
             level: 230,
+            levels: VecDeque::new(),
             transmit_us: 50_000,
             never_done: false,
             hung: false,
@@ -237,7 +240,7 @@ impl Chip {
             0x14 => self.packet.as_ref().map_or(vec![0; 3], |p| vec![p.rssi, p.snr as u8, p.rssi]),
             0x15 => {
                 assert!(matches!(self.mode, Mode::Receive | Mode::Cycle), "level outside of receiving");
-                vec![self.level]
+                vec![self.levels.pop_front().unwrap_or(self.level)]
             }
             0x17 => self.errors.to_be_bytes().to_vec(),
             0x1D => {

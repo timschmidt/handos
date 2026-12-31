@@ -9,7 +9,7 @@ use crate::{
     dog, flash,
     hardware::{MOTOR, Motor},
     input::{self, Event, What},
-    light, live, memory, mic, motion, music, net, off, panel, port,
+    light, live, lora, memory, mic, motion, music, net, off, panel, port,
     restart::{self, How},
     rune, sound, ssh,
     system::{self, System},
@@ -458,6 +458,9 @@ pub async fn run() {
                 }
                 nets_due = sys.nets_due().map_or(Instant::MAX, Instant::from_millis);
             }
+            if let Some(n) = lora::trade(sys) {
+                shell.notify(sys, n, ms());
+            }
             if sys.code_waits() || sys.gallery.want().is_some() {
                 sys.make_room();
             }
@@ -690,6 +693,7 @@ async fn serve(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, rings: &
     let raise = sys.rest.pref(Pref::RaiseToWake) != 0;
     motion::trade(&mut sys.rest, raise);
     live::wish_gps(sys.rest.is_on(Radio::Gps));
+    lora::wish(sys.rest.is_on(Radio::Mesh));
     let saves = sys.rest.flag(Flag::Saver);
     live::wish_clock(match sys.rest.pref(Pref::TimeFrom) {
         // The receiver takes more than all else then.
@@ -752,6 +756,7 @@ async fn switch_off(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, wak
     sound::hush();
     MOTOR.signal(Motor::Off);
     light::end();
+    lora::wish(false);
     // From here on there is no way back but a restart. Nothing of the owner's
     // is on this page.
     shell.draw_off(&mut Panel(canvas.words_mut()));

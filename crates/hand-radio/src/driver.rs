@@ -178,6 +178,8 @@ pub struct Radio<SPI, RST, BUSY, DIO1, PWR, D> {
     #[cfg(feature = "transmit")]
     permit: Option<transmit::Permit>,
     statistics: Statistics,
+    /// Status and errors at the last look.
+    state: (u8, u16),
 }
 
 impl<SPI, RST, BUSY, DIO1, PWR, D> Radio<ListenOnly<SPI>, RST, BUSY, DIO1, PWR, D>
@@ -222,6 +224,7 @@ where
             #[cfg(feature = "transmit")]
             permit: None,
             statistics: Statistics::default(),
+            state: (0, 0),
         }
     }
 
@@ -260,33 +263,34 @@ where
             return Ok(None);
         }
         let (status, flags) = self.irq().await?;
-        if flags & irq::RX_DONE == 0 {
-            if self.cycling && mode(status) != MODE_RX {
-                // It fell asleep at this moment, and our question ended the cycle.
-                self.stop_and_resume().await?;
-            }
-            return Ok(None);
-        }
         let mut packet = None;
-        let mut header = [0];
-        self.read_register(reg::HEADER_CRC, &mut header).await?;
-        // A sender without checksum cannot be told from a damaged header, so its packets are not trusted.
-        if flags & (irq::CRC_ERROR | irq::HEADER_ERROR) == 0 && header[0] & 0x10 != 0 {
-            let mut place = [0; 2];
-            self.query(&[op::RX_BUFFER_STATUS, 0], &mut place).await?;
-            let mut level = [0; 3];
-            self.query(&[op::PACKET_STATUS, 0], &mut level).await?;
-            let [len, start] = place;
-            self.query(&[op::READ_BUFFER, start, 0], &mut buf[..len as usize]).await?;
-            let snr = level[1] as i8;
-            packet = Some(Received { len, rssi_dbm: -(level[0] as i16) / 2, snr_quarter_db: snr });
-            self.statistics.received = self.statistics.received.wrapping_add(1);
+        // The chip ends the cycle when it has received something, or when it fell asleep at this moment and our question
+        // woke it.
+        let mut resumes = self.cycling;
+        if flags & irq::RX_DONE == 0 {
+            resumes &= mode(status) != MODE_RX;
         } else {
-            self.statistics.damaged = self.statistics.damaged.wrapping_add(1);
+            let (mut header, mut place, mut level) = ([0], [0; 2], [0; 3]);
+            let [h1, h2] = reg::HEADER_CRC.to_be_bytes();
+            self.queries(&mut [
+                (&[op::READ_REGISTER, h1, h2, 0], &mut header),
+                (&[op::RX_BUFFER_STATUS, 0], &mut place),
+                (&[op::PACKET_STATUS, 0], &mut level),
+            ])
+            .await?;
+            // A sender without checksum cannot be told from a damaged header, so its packets are not trusted.
+            if flags & (irq::CRC_ERROR | irq::HEADER_ERROR) == 0 && header[0] & 0x10 != 0 {
+                let [len, start] = place;
+                self.query(&[op::READ_BUFFER, start, 0], &mut buf[..len as usize]).await?;
+                let snr = level[1] as i8;
+                packet = Some(Received { len, rssi_dbm: -(level[0] as i16) / 2, snr_quarter_db: snr });
+                self.statistics.received = self.statistics.received.wrapping_add(1);
+            } else {
+                self.statistics.damaged = self.statistics.damaged.wrapping_add(1);
+            }
+            self.clear_irq(flags).await?;
         }
-        self.clear_irq(flags).await?;
-        if self.cycling {
-            // The chip ends the cycle when it has received something.
+        if resumes {
             self.stop_and_resume().await?;
         }
         Ok(packet)
@@ -304,34 +308,28 @@ where
 
     async fn ask_only(&mut self) -> Result<Look, Error> {
         self.reset().await?;
-        let (mut status, mut two) = ([0], [0; 2]);
-        self.query(&[op::STATUS], &mut status).await?;
-        let mut look = Look { status: status[0], errors: self.device_errors().await?, ..Look::default() };
-        self.read_register(reg::SYNC_WORD, &mut two).await?;
-        look.sync_word = u16::from_be_bytes(two);
-        self.read_register(reg::IQ_POLARITY, &mut two[..1]).await?;
-        look.iq_polarity = two[0];
-        self.read_register(reg::RX_GAIN, &mut two[..1]).await?;
-        look.gain = two[0];
-        self.read_register(reg::VERSION, &mut look.version).await?;
+        let (mut look, mut errors, mut sync) = (Look::default(), [0; 2], [0; 2]);
+        let at = |register: u16| {
+            let [a, b] = register.to_be_bytes();
+            [op::READ_REGISTER, a, b, 0]
+        };
+        self.queries(&mut [
+            (&[op::STATUS], core::slice::from_mut(&mut look.status)),
+            (&[op::GET_ERRORS, 0], &mut errors),
+            (&at(reg::SYNC_WORD), &mut sync),
+            (&at(reg::IQ_POLARITY), core::slice::from_mut(&mut look.iq_polarity)),
+            (&at(reg::RX_GAIN), core::slice::from_mut(&mut look.gain)),
+            (&at(reg::VERSION), &mut look.version),
+        ])
+        .await?;
+        (look.errors, look.sync_word) = (u16::from_be_bytes(errors), u16::from_be_bytes(sync));
         Ok(look)
     }
 
-    /// What the chip says of itself while it works: its status byte and its device errors, data sheet tables 13-76 and
-    /// 13-85. In a duty cycle this wakes it first.
-    pub async fn state(&mut self) -> Result<(u8, u16), Error> {
-        self.ready().await?;
-        let cycling = self.cycling;
-        if cycling {
-            self.wake_to_standby().await?;
-        }
-        let mut status = [0];
-        self.query(&[op::STATUS], &mut status).await?;
-        let errors = self.device_errors().await?;
-        if cycling {
-            self.stop_and_resume().await?;
-        }
-        Ok((status[0], errors))
+    /// What the chip said of itself at the last [`check`](Self::check): its status byte and its device errors, data
+    /// sheet tables 13-76 and 13-85.
+    pub fn state(&self) -> (u8, u16) {
+        self.state
     }
 
     /// Whether it sleeps and wakes in turns now.
@@ -365,12 +363,17 @@ where
             if cycling {
                 self.wake_to_standby().await?;
             }
-            let mut status = [0];
-            self.query(&[op::STATUS], &mut status).await?;
-            let mut sync = [0; 2];
-            self.read_register(reg::SYNC_WORD, &mut sync).await?;
+            let (mut status, mut sync, mut errors) = ([0], [0; 2], [0; 2]);
+            let [a, b] = reg::SYNC_WORD.to_be_bytes();
+            self.queries(&mut [
+                (&[op::STATUS], &mut status),
+                (&[op::READ_REGISTER, a, b, 0], &mut sync),
+                (&[op::GET_ERRORS, 0], &mut errors),
+            ])
+            .await?;
+            self.state = (status[0], u16::from_be_bytes(errors));
             let listening = cycling || mode(status[0]) == MODE_RX;
-            if !listening || sync != link.sync_word.to_be_bytes() || self.device_errors().await? != 0 {
+            if !listening || sync != link.sync_word.to_be_bytes() || errors != [0; 2] {
                 self.ready = false;
                 self.ready().await?;
             } else if cycling {
@@ -417,10 +420,8 @@ where
 
     async fn start_receiver(&mut self, cycle: Option<(u32, u32)>) -> Result<(), Error> {
         self.cycling = cycle.is_some();
-        let Some((listen, sleep)) = cycle else { return self.command(&[op::RX, 0xFF, 0xFF, 0xFF]).await };
-        let [_, l1, l2, l3] = steps(listen).to_be_bytes();
-        let [_, s1, s2, s3] = steps(sleep).to_be_bytes();
-        self.command(&[op::RX_DUTY_CYCLE, l1, l2, l3, s1, s2, s3]).await
+        let (bytes, len) = receive_command(cycle);
+        self.command(&bytes[..len]).await
     }
 
     /// Set the chip to the chosen channel and listen, starting from any state it can be in.
@@ -444,6 +445,8 @@ where
         let [g1, g2] = reg::RX_GAIN.to_be_bytes();
         let boosted = how == Listen::Continuous { boosted: true };
         let cycle = self.duty_cycle();
+        let (receive, len) = receive_command(cycle);
+        self.cycling = cycle.is_some();
         self.commands(&[
             &[op::PACKET_TYPE, 0x01],
             &[op::FREQUENCY, f1, f2, f3, f4],
@@ -452,12 +455,12 @@ where
             &[op::WRITE_REGISTER, a1, a2, s1, s2],
             &[op::WRITE_REGISTER, g1, g2, if boosted { 0x96 } else { 0x94 }],
             &[op::CLEAR_IRQ, 0xFF, 0xFF],
+            &receive[..len],
         ])
-        .await?;
-        self.start_receiver(cycle).await
+        .await
     }
 
-    async fn level_now(&mut self) -> Result<i16, Error> {
+    pub(crate) async fn level_now(&mut self) -> Result<i16, Error> {
         let mut level = [0];
         self.query(&[op::RSSI, 0], &mut level).await?;
         Ok(-(level[0] as i16) / 2)
@@ -555,11 +558,12 @@ where
             self.outcome(woken)?;
             self.delay.delay_us(10).await;
         }
-        self.command(&[op::STANDBY, 0x00]).await?;
+        // Erratum 15.3: a receive timer left running would end the next reception early.
+        let [r1, r2] = reg::RTC_CONTROL.to_be_bytes();
+        let timer: &[u8] = if was_cycling { &[op::WRITE_REGISTER, r1, r2, 0x00] } else { &[] };
+        self.commands(&[&[op::STANDBY, 0x00], timer]).await?;
         self.cycling = false;
         if was_cycling {
-            // Erratum 15.3: a receive timer left running would end the next reception early.
-            self.write_register(reg::RTC_CONTROL, 0x00).await?;
             self.change_register(reg::EVENT_MASK, !0, 0x02).await?;
         }
         Ok(())
@@ -600,6 +604,14 @@ where
         Ok(())
     }
 
+    /// The same for questions, each with the place for its answer.
+    async fn queries(&mut self, all: &mut [(&[u8], &mut [u8])]) -> Result<(), Error> {
+        for (bytes, answer) in all {
+            self.query(bytes, answer).await?;
+        }
+        Ok(())
+    }
+
     async fn query(&mut self, bytes: &[u8], answer: &mut [u8]) -> Result<(), Error> {
         self.idle().await?;
         let parts = if answer.is_empty() { 1 } else { 2 };
@@ -636,6 +648,14 @@ where
         self.read_register(at, &mut value).await?;
         self.write_register(at, value[0] & keep | set).await
     }
+}
+
+/// Listening without an end, or in turns with sleep: the command, and how long it is.
+fn receive_command(cycle: Option<(u32, u32)>) -> ([u8; 7], usize) {
+    let Some((listen, sleep)) = cycle else { return ([op::RX, 0xFF, 0xFF, 0xFF, 0, 0, 0], 4) };
+    let [_, l1, l2, l3] = steps(listen).to_be_bytes();
+    let [_, s1, s2, s3] = steps(sleep).to_be_bytes();
+    ([op::RX_DUTY_CYCLE, l1, l2, l3, s1, s2, s3], 7)
 }
 
 fn packet_params(link: &Link, len: u8) -> [u8; 7] {
