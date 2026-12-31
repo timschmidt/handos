@@ -229,7 +229,9 @@ impl<const N: usize> Search<N> {
 
 impl Search {
     /// [`step_with`](Self::step_with) that is built here, with the settings of
-    /// this crate, and not with those of whoever has the hash unit.
+    /// this crate, and not with those of whoever has the hash unit. Drawn into
+    /// their function it would get theirs.
+    #[inline(never)]
     pub fn step_on(&mut self, sha: &mut dyn Sha256, n: u32) -> Option<[u8; STAMP]> {
         self.step_with(sha, n)
     }
