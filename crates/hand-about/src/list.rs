@@ -227,5 +227,4 @@ pub(crate) static PARTS: &[Part] = &[
     #[cfg(feature = "bluetooth")] Part { name: "sec1", version: "0.7.3", licence: "Apache-2.0", text: Place(1, 11330, 10253) },
     #[cfg(feature = "bluetooth")] Part { name: "trouble-host", version: "0.8.0", licence: "Apache-2.0", text: Place(1, 11330, 10253) },
     #[cfg(feature = "bluetooth")] Part { name: "uuid", version: "1.30.1", licence: "Apache-2.0", text: Place(1, 11330, 10253) },
-    #[cfg(feature = "bluetooth")] Part { name: "zerocopy", version: "0.8.66", licence: "Apache-2.0", text: Place(1, 11330, 10253) },
 ];
