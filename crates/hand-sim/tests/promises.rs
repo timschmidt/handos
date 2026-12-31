@@ -361,3 +361,20 @@ fn each_radio_opens_its_own_page() {
         assert_eq!(s.stage.shell.screen(), page);
     }
 }
+
+/// It was said that this list does not listen to letters. It does, on both
+/// ways to it, and also after the arrows or a finger have moved it.
+#[test]
+fn letters_look_up_a_time_zone_at_the_first_start() {
+    for first in ["", "key down; key down; ", "swipe 100 250 100 140; wait 500; "] {
+        for way in ["key home; wait 9000", "open setup 1; wait 300; key enter; wait 300"] {
+            let mut s = boot(&Disk::new());
+            play(&mut s, &format!("{way}; {first}type osl; wait 300"));
+            assert_eq!(s.stage.shell.screen(), Id::Zone);
+            assert!(s.stage.says("Oslo") && !s.stage.says("Abidjan"), "{way}; {first}");
+            play(&mut s, "key enter; wait 300");
+            assert_ne!(s.stage.shell.screen(), Id::Zone);
+            assert_eq!(hand_apps::zones::Place::chosen(s.stage.sys.pref(Pref::Zone)).unwrap().city().as_str(), "Oslo");
+        }
+    }
+}
