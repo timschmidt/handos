@@ -27,6 +27,7 @@ extern crate std;
 mod block;
 mod cache;
 mod care;
+mod chain;
 mod dir;
 mod file;
 pub mod format;
@@ -35,6 +36,8 @@ mod tables;
 pub mod unicode;
 mod volume;
 
+#[cfg(feature = "std")]
+pub mod crafted;
 #[cfg(feature = "std")]
 pub mod host;
 

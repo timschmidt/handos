@@ -135,6 +135,7 @@ pub fn all() -> Vec<Target> {
         stored!("games-salvo", "hand-games", "salvo_keys", games::salvo_keys, 4 << 10, &[]),
         stored!("games-bricks", "hand-games", "bricks_keys", games::bricks_keys, 4 << 10, &[]),
         stored!("card-mount", "hand-fs", "mount_walk", card, 1 << 10, &[]),
+        Target { name: "card-chains", samples: chains, most: 251, words: &[], run: hand_fs::crafted::run },
         Target { name: "map-tile", samples: tiles, most: 48 << 10, words: &[], run: tile },
         Target {
             name: "map-make",
@@ -173,6 +174,12 @@ pub fn all() -> Vec<Target> {
     all.extend(mesh::targets());
     all.extend(records::targets());
     all
+}
+
+/// A chain that ends, and one in a circle, for each volume.
+fn chains() -> Vec<Vec<u8>> {
+    let chain = |last: u8| move |volume: u8| std::iter::once(volume).chain(1..200).chain([last]).collect();
+    (0..8).map(chain(255)).chain((0..8).map(chain(90))).collect()
 }
 
 fn card(data: &[u8]) {

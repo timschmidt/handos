@@ -48,6 +48,12 @@ pub trait BlockDevice {                    // 512-byte sectors, absolute LBAs
 * `Volume::mount(dev, &mut [CacheSlot], MountOptions { read_only, write_prefix, partition })`
   finds an MBR partition (types 01/04/06/07/0B/0C/0E, or the given index) or
   a boot sector at LBA 0 ("superfloppy"); GPT → `Unsupported`.
+* A chain that goes in a circle is `Corrupt`, found within some four times its
+  length and with one number of state (Brent). The volume keeps four places on
+  long chains, so that a jump far into a file is not walked from the start
+  again. Only files opened since the last removal or cut leave and use them.
+* A `File` that is open while it is removed or cut elsewhere, or of another
+  mount, is of no use: its clusters may be another file's.
 * Files are plain values (`File`, 64 bytes) and directory cursors
   (`DirCursor`, 48 bytes) do not borrow the volume: put the `Volume` in an
   `embassy_sync::mutex::Mutex` and lock it per call.
@@ -134,7 +140,7 @@ are 8 bytes here, 4 on the device, so device figures are at most these):
 
 | Item | Bytes |
 |---|---|
-| `Volume` state without the device and the cache slots | 148 |
+| `Volume` state without the device and the cache slots | 264 |
 | `WalkCache` (3 directories, lent with `set_walk_cache`) | 140 |
 | `CacheSlot` (one sector + tag); minimum 2 slots, 8 planned (4 160 B) | 520 |
 | `File` (position, sizes, entry location, one-run extent cache) | 64 |
@@ -164,6 +170,9 @@ folder under `target/tmp` that goes when the test ends.
 | `powercut`, `rename_cut` | See above |
 | `mount_options` | MBR with two partitions (partition selection, bytes outside partitions untouched), GPT refused, blank media, write prefix, path rules, fixed FAT16 root full, non-standard exFAT up-case table (name hash checked against `dump.exfat`), 2-slot cache |
 | `fuzz_smoke` | Stable-toolchain run of the fuzz harness: directed hostile cluster numbers/sizes in every directory entry, then 3 000 random mutations (`HANDOS_FS_FUZZ_ITERS` to change); replays `fuzz/regress/*` |
+| `chains` | Chains in circles, long ones and random ones, on volumes up to 512 GB whose table is made up while it is read: files, folders, removal; counted in links and sectors. `crafted::run` is the same for hand-soak |
+| `handles` | Files that stay open while others are written, removed, cut and replaced and get each other's clusters, against a model (`HANDLES_SEEDS` for more rounds) |
+| `costs` | Sectors read for listing 1000 files and for 10 MB forward, backward and from the end |
 | `ram_figures` | Future sizes |
 
 exFAT files created by Linux could not be tested: exfatprogs has no copy

@@ -4,6 +4,7 @@
 
 use crate::block::BlockDevice;
 use crate::cache::Kind;
+use crate::chain::Place;
 use crate::unicode::{cp437, fold16, utf16_to_utf8_in_place};
 use crate::volume::{DateTime, FsKind, Volume, rd16, rd32, rd64};
 use crate::{Error, Result};
@@ -209,9 +210,15 @@ pub(crate) struct DirPos {
     pub cluster: u32,
     pub off: u32,
     pub index: u32,
+    /// See [`Place`].
+    pub seen: u32,
 }
 
-/// A resumable directory cursor (40 bytes, `Copy`). Store it to come back
+impl DirPos {
+    pub const NONE: DirPos = DirPos { cluster: END, off: 0, index: 0, seen: 0 };
+}
+
+/// A resumable directory cursor (48 bytes, `Copy`). Store it to come back
 /// to the same place later; it stays valid until the directory changes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct DirCursor {
@@ -257,7 +264,7 @@ impl PathWalk {
     pub const START: PathWalk = PathWalk {
         cur: DirCursor {
             spec: DirSpec { first: 0, contig: false, len: 0, self_loc: EntryLoc::NONE },
-            pos: DirPos { cluster: END, off: 0, index: 0 },
+            pos: DirPos::NONE,
         },
         from: Self::FRESH,
     };
@@ -297,6 +304,8 @@ pub(crate) struct EntryInfo {
     pub modified: DateTime,
     pub sfn: [u8; 11],
     pub has_lfn: bool,
+    /// When it was read, see [`Volume::cut`].
+    pub cuts: u16,
 }
 
 impl EntryInfo {
@@ -314,9 +323,13 @@ impl EntryInfo {
         modified: DateTime::DEFAULT,
         sfn: [0; 11],
         has_lfn: false,
+        cuts: 0,
     };
     pub fn is_dir(&self) -> bool {
         self.attr & ATTR_DIR != 0
+    }
+    fn pos(&self) -> DirPos {
+        DirPos { cluster: self.start.cluster, off: self.start.off, index: self.index, seen: 0 }
     }
 }
 
@@ -402,10 +415,7 @@ impl DirEntry {
     /// Cursor positioned on this entry (`read_dir` returns it again).
     #[must_use]
     pub fn cursor(&self) -> DirCursor {
-        DirCursor {
-            spec: self.dir,
-            pos: DirPos { cluster: self.info.start.cluster, off: self.info.start.off, index: self.info.index },
-        }
+        DirCursor { spec: self.dir, pos: self.info.pos() }
     }
 }
 
@@ -508,7 +518,7 @@ impl FreeTrack {
             need,
             pair,
             skipped: None,
-            run_start: DirPos { cluster: END, off: 0, index: 0 },
+            run_start: DirPos::NONE,
             run_len: 0,
             found: false,
             last_cluster: END,
@@ -864,7 +874,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         }
     }
 
-    /// The most a folder can have, and never more than the volume: that ends one whose chain goes in circles.
+    /// The most a folder can have, and never more than the volume.
     fn dir_limit(&self, most: u64) -> u64 {
         most.min(u64::from(self.g.cluster_count) << self.g.cbits())
     }
@@ -888,7 +898,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
     fn start_pos(&self, spec: &DirSpec) -> DirPos {
         let fixed = spec.first == 0 && !self.g.is_exfat() && self.g.kind != FsKind::Fat32;
         let ok = fixed || self.g.valid_cluster(spec.first);
-        DirPos { cluster: if ok && spec.len > 0 { spec.first } else { END }, off: 0, index: 0 }
+        if ok && spec.len > 0 { DirPos { cluster: spec.first, ..DirPos::NONE } } else { DirPos::NONE }
     }
 
     pub(crate) fn cursor_for(&self, spec: DirSpec) -> DirCursor {
@@ -912,29 +922,37 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         {
             self.steps = self.steps.wrapping_add(1);
         }
-        pos.index += 1;
-        pos.off += 32;
-        if u64::from(pos.index) * 32 >= spec.len {
-            pos.cluster = END;
+        let index = pos.index + 1;
+        if u64::from(index) * 32 >= spec.len {
+            *pos = DirPos { index, ..DirPos::NONE };
             return Ok(());
         }
         let unit = if pos.cluster == 0 { self.g.root_entries * 32 } else { self.g.cluster_bytes() };
-        if pos.off >= unit {
-            if pos.cluster == 0 {
-                pos.cluster = END;
-                return Ok(());
-            }
-            match self.next_cluster(pos.cluster, spec.contig).await? {
-                // The usual circle; `dir_limit` ends the others.
-                Some(n) if n == spec.first => return Err(Error::Corrupt),
-                Some(n) => {
-                    pos.cluster = n;
-                    pos.off = 0;
-                }
-                None => pos.cluster = END,
-            }
+        if pos.off + 32 < unit {
+            (pos.off, pos.index) = (pos.off + 32, index);
+            return Ok(());
         }
-        Ok(())
+        let next = if pos.cluster == 0 { Ok(None) } else { self.next_cluster(pos.cluster, spec.contig).await };
+        // After damage there is nothing more to find here, but a card that did not answer may do so the next time.
+        let mut to = DirPos { index, ..DirPos::NONE };
+        let mut done = Ok(());
+        match next {
+            Ok(Some(n)) if spec.contig => to.cluster = n,
+            Ok(Some(n)) => {
+                let mut p =
+                    Place { idx: (index / (unit / 32)).saturating_sub(1), seen: pos.seen, ..Place::start(spec.first) };
+                if p.step(n) {
+                    (to.cluster, to.seen) = (n, p.seen);
+                } else {
+                    done = Err(Error::Corrupt);
+                }
+            }
+            Ok(None) => {}
+            Err(Error::Io(e)) => return Err(Error::Io(e)),
+            Err(e) => done = Err(e),
+        }
+        *pos = to;
+        done
     }
 
     pub(crate) async fn raw_at(&mut self, cluster: u32, off: u32) -> Result<[u8; 32], D::Error> {
@@ -967,7 +985,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
     /// Step an entry location to the next entry.
     pub(crate) async fn loc_next(&mut self, loc: EntryLoc) -> Result<EntryLoc, D::Error> {
         let spec = DirSpec { first: loc.cluster, contig: loc.contig, len: u64::MAX, self_loc: EntryLoc::NONE };
-        let mut p = DirPos { cluster: loc.cluster, off: loc.off, index: 0 };
+        let mut p = DirPos { cluster: loc.cluster, off: loc.off, ..DirPos::NONE };
         self.advance(&spec, &mut p).await?;
         if p.cluster == END {
             return Err(Error::Corrupt);
@@ -1111,6 +1129,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                 modified: DateTime::from_fat(rd16(&e, 24), rd16(&e, 22), 0),
                 sfn,
                 has_lfn,
+                cuts: self.cuts,
             };
             return Ok(Some(info));
         }
@@ -1228,6 +1247,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                 },
                 sfn: [0; 11],
                 has_lfn: true,
+                cuts: self.cuts,
             };
             return Ok(Some(info));
         }
@@ -1309,26 +1329,38 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
     /// entry's cluster: up to 4,095 steps in a 128 KiB exFAT cluster, for
     /// every Up next title.
     pub async fn seek_dir(&mut self, cur: &mut DirCursor, index: u32) -> Result<(), D::Error> {
-        if index < cur.pos.index || cur.pos.cluster == END {
-            cur.pos = self.start_pos(&cur.spec);
-        }
         let spec = cur.spec;
-        while cur.pos.index < index && cur.pos.cluster != END {
-            let unit = if cur.pos.cluster == 0 { self.g.root_entries * 32 } else { self.g.cluster_bytes() };
-            // Slots from here to the end of the unit, this one included.
-            let left = unit.saturating_sub(cur.pos.off) / 32;
-            // To the entry if it is in this unit, else to the unit's last
-            // slot (`advance` then crosses into the next cluster).
-            let k = (index - cur.pos.index).min(left.saturating_sub(1));
-            cur.pos.index += k;
-            cur.pos.off += k * 32;
-            if u64::from(cur.pos.index) * 32 >= spec.len {
-                cur.pos.cluster = END;
-                break;
-            }
-            if cur.pos.index < index {
-                self.advance(&spec, &mut cur.pos).await?;
-            }
+        if index < cur.pos.index || cur.pos.cluster == END {
+            cur.pos = self.start_pos(&spec);
+        }
+        let at = cur.pos;
+        if at.cluster == END || at.index == index {
+            return Ok(());
+        }
+        // What stays if it is not reached.
+        cur.pos = DirPos { index, ..DirPos::NONE };
+        if u64::from(index) * 32 >= spec.len {
+            return Ok(());
+        }
+        if at.cluster == 0 {
+            cur.pos = DirPos { index, off: index * 32, ..at };
+            return Ok(());
+        }
+        let per = self.g.cluster_bytes() / 32;
+        let mut p = Place { idx: at.index / per, cluster: at.cluster, seen: at.seen, ..Place::start(spec.first) };
+        let to = index / per;
+        let there = if spec.contig {
+            p.cluster = p.cluster.saturating_add(to - p.idx);
+            Ok(self.g.valid_cluster(p.cluster))
+        } else {
+            self.follow(&mut p, to, false).await
+        };
+        #[cfg(feature = "std")]
+        {
+            self.steps = self.steps.wrapping_add(p.idx - at.index / per + 1);
+        }
+        if there? {
+            cur.pos = DirPos { cluster: p.cluster, off: index % per * 32, index, seen: p.seen };
         }
         Ok(())
     }
@@ -1599,10 +1631,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
     pub async fn stat(&mut self, path: &str, out: &mut DirEntry) -> Result<(), D::Error> {
         let w = self.walk(path).await?;
         let info = w.info.ok_or(Error::NotFound)?;
-        let mut cur = DirCursor {
-            spec: w.parent,
-            pos: DirPos { cluster: info.start.cluster, off: info.start.off, index: info.index },
-        };
+        let mut cur = DirCursor { spec: w.parent, pos: info.pos() };
         if !self.read_dir(&mut cur, out).await? {
             return Err(Error::Corrupt);
         }
@@ -1622,8 +1651,6 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
 
     /// Count clusters of a directory chain and return the last one.
     async fn dir_last_cluster(&mut self, spec: &DirSpec) -> Result<(u32, u32), D::Error> {
-        let mut c = spec.first;
-        let mut n = 1u32;
         if spec.contig {
             let cnt = (spec.len >> self.g.cbits()).clamp(1, u64::from(self.g.cluster_count)) as u32;
             let last = spec.first.wrapping_add(cnt - 1);
@@ -1632,16 +1659,11 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             }
             return Ok((last, cnt));
         }
+        let mut p = Place::start(spec.first);
         loop {
-            match self.fat_get(c).await? {
-                crate::volume::Link::Next(x) => {
-                    c = x;
-                    n += 1;
-                    if n > self.g.cluster_count {
-                        return Err(Error::Corrupt);
-                    }
-                }
-                crate::volume::Link::End => return Ok((c, n)),
+            match self.fat_get(p.cluster).await? {
+                crate::volume::Link::Next(n) if p.step(n) => {}
+                crate::volume::Link::End => return Ok((p.cluster, p.idx + 1)),
                 _ => return Err(Error::Corrupt),
             }
         }
@@ -1752,6 +1774,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             modified: ne.modified,
             sfn: plan.sfn,
             has_lfn: self.g.is_exfat() || plan.need > 1,
+            cuts: self.cuts,
         })
     }
 
@@ -1845,7 +1868,11 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                 self.cache.flush(&mut self.dev).await?;
                 self.clear_record(lba).await?;
             }
-            if trailing > 0 { track.run_start } else { DirPos { cluster: first_new, off: 0, index: count_before * cb } }
+            if trailing > 0 {
+                track.run_start
+            } else {
+                DirPos { cluster: first_new, index: count_before * cb, ..DirPos::NONE }
+            }
         };
         if let Some(p) = track.skipped {
             // A slot of zeros would end the folder in front of the new set.
@@ -1972,7 +1999,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                 Ok(())
             }
             Err(e) => {
-                let _ = self.release_cluster(c).await;
+                let _ = self.free_chain(c, Some(1), None).await;
                 Err(e)
             }
         }
@@ -2005,7 +2032,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         } else {
             None
         };
-        self.free_chain(info.first_cluster, contig).await
+        self.free_chain(info.first_cluster, contig, None).await
     }
 }
 

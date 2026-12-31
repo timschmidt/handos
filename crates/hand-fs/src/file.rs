@@ -2,6 +2,7 @@
 
 use crate::block::BlockDevice;
 use crate::cache::Kind;
+use crate::chain::Place;
 use crate::dir::{ATTR_ARCHIVE, ATTR_RO, DirEntry, EntryInfo, EntryLoc, Locator, NewEntry};
 use crate::volume::{Link, Volume, ZERO};
 use crate::{Error, Result};
@@ -55,9 +56,13 @@ pub struct File {
     run_idx: u32,
     run_cluster: u32,
     run_len: u32,
+    /// See [`Place`]; for the last cluster of the run.
+    seen: u32,
     loc: EntryLoc,
     flags: u8,
     attr: u8,
+    /// When its chain was known to be its own, see [`Volume::cut`].
+    cuts: u16,
 }
 
 impl File {
@@ -75,10 +80,12 @@ impl File {
             run_idx: 0,
             run_cluster: 0,
             run_len: 0,
+            seen: 0,
             loc: if exfat { info.start } else { info.main },
             flags: if exfat && (info.contig || info.first_cluster == 0) { CONTIG } else { 0 }
                 | if write { WRITE } else { 0 },
             attr: info.attr,
+            cuts: info.cuts,
         }
     }
 
@@ -152,8 +159,8 @@ pub struct ExtentIter {
     clusters: u32,
     size: u64,
     contig: bool,
-    next_cluster: u32,
-    next_idx: u32,
+    /// Where the next run begins.
+    next: Place,
 }
 
 impl<D: BlockDevice> Volume<'_, D> {
@@ -252,7 +259,7 @@ impl<D: BlockDevice> Volume<'_, D> {
         if f.first == 0 || idx >= f.clusters {
             return Ok(None);
         }
-        // The size can say anything, and a chain can go in circles, but no file is longer than the volume.
+        // The size can say anything, but no file is longer than the volume.
         if !self.g.valid_cluster(f.first) || idx >= self.g.cluster_count {
             return Err(Error::Corrupt);
         }
@@ -260,47 +267,22 @@ impl<D: BlockDevice> Volume<'_, D> {
             let c = f.first.checked_add(idx).ok_or(Error::Corrupt)?;
             return if self.g.valid_cluster(c) { Ok(Some(c)) } else { Err(Error::Corrupt) };
         }
-        if f.run_len > 0 && idx >= f.run_idx && idx - f.run_idx < f.run_len {
-            return Ok(Some(f.run_cluster + (idx - f.run_idx)));
+        let mut p = Place::start(f.first);
+        if f.run_len > 0 && idx >= f.run_idx {
+            if idx - f.run_idx < f.run_len {
+                return Ok(Some(f.run_cluster + (idx - f.run_idx)));
+            }
+            let run = f.run_len - 1;
+            p = Place { idx: f.run_idx + run, cluster: f.run_cluster + run, run, seen: f.seen, ..p };
         }
-        let (mut i, mut c) = if f.run_len > 0 && idx >= f.run_idx { (f.run_idx, f.run_cluster) } else { (0, f.first) };
-        let mut steps = 0u32;
-        loop {
-            let mut len = 1u32;
-            let mut next = None;
-            while i + len < f.clusters {
-                steps += 1;
-                if steps > self.g.cluster_count + 1 {
-                    return Err(Error::Corrupt);
-                }
-                match self.fat_get(c + len - 1).await? {
-                    Link::Next(n) if n == c + len => len += 1,
-                    Link::Next(n) => {
-                        next = Some(n);
-                        break;
-                    }
-                    Link::End => break,
-                    Link::Free | Link::Bad => return Err(Error::Corrupt),
-                }
-            }
-            if idx - i < len {
-                let r = c + (idx - i);
-                if !self.g.valid_cluster(r) {
-                    return Err(Error::Corrupt);
-                }
-                f.run_idx = i;
-                f.run_cluster = c;
-                f.run_len = len;
-                return Ok(Some(r));
-            }
-            match next {
-                Some(n) => {
-                    i += len;
-                    c = n;
-                }
-                None => return Err(Error::Corrupt),
-            }
+        if !self.follow(&mut p, idx, self.knows(f.cuts)).await? {
+            return Err(Error::Corrupt);
         }
+        // The rest of a long run comes when it is wanted: it would mean reading a large part of the FAT.
+        let end = self.run_from(p, f.clusters).await?;
+        (f.run_idx, f.run_cluster, f.run_len) = (end.idx - end.run, end.cluster - end.run, end.run + 1);
+        f.seen = end.seen;
+        Ok(Some(p.cluster))
     }
 
     /// Clusters from `idx`, which is cluster `c`, to the end of its contiguous run (after `cluster_at`).
@@ -348,6 +330,7 @@ impl<D: BlockDevice> Volume<'_, D> {
                             f.run_idx = 0;
                             f.run_cluster = f.first;
                             f.run_len = idx;
+                            f.seen = 0;
                         }
                     } else {
                         self.fat_set(l, new).await?;
@@ -360,6 +343,11 @@ impl<D: BlockDevice> Volume<'_, D> {
                 f.run_idx = idx;
                 f.run_cluster = new;
                 f.run_len = 1;
+            }
+            if idx == 0 {
+                f.seen = 0;
+            } else if idx.is_power_of_two() {
+                f.seen = new;
             }
             f.clusters += 1;
             f.flags |= DIRTY;
@@ -603,6 +591,7 @@ impl<D: BlockDevice> Volume<'_, D> {
             };
             (last, tail)
         };
+        let knows = self.knows(f.cuts);
         if keep == 0 {
             f.first = 0;
         }
@@ -611,13 +600,13 @@ impl<D: BlockDevice> Volume<'_, D> {
         // Entry first (on disk), then release: a cut leaks, never cross-links.
         self.update_entry(f).await?;
         self.cache.flush(&mut self.dev).await?;
-        if keep > 0 && !contig {
-            self.fat_set(last, self.g.eoc()).await?;
-        }
         if contig {
-            self.free_chain(tail, Some(old - keep)).await?;
+            self.free_chain(tail, Some(old - keep), None).await?;
         } else {
-            self.free_chain(tail, None).await?;
+            self.free_chain(tail, None, (keep > 0).then_some(last)).await?;
+        }
+        if knows {
+            f.cuts = self.cuts;
         }
         Ok(())
     }
@@ -723,53 +712,49 @@ impl<D: BlockDevice> Volume<'_, D> {
             clusters: f.clusters,
             size: f.size,
             contig: f.flags & CONTIG != 0,
-            next_cluster: f.first,
-            next_idx: 0,
+            next: Place::start(f.first),
         }
     }
 
     /// Next contiguous run, or `None` after the last.
     pub async fn next_extent(&mut self, it: &mut ExtentIter) -> Result<Option<Extent>, D::Error> {
-        if it.first == 0 || it.next_idx >= it.clusters {
+        if it.first == 0 || it.next.idx >= it.clusters {
             return Ok(None);
         }
         let spc_shift = self.g.spc_shift;
         let total_sectors = it.size.div_ceil(512);
-        let i = it.next_idx;
+        let i = it.next.idx;
         let start_sector = u64::from(i) << spc_shift;
         if start_sector >= total_sectors {
-            it.next_idx = it.clusters;
+            it.next.idx = it.clusters;
             return Ok(None);
         }
-        let c = it.next_cluster;
-        // A file longer than the volume is damaged, and its chain may go in circles.
+        let c = it.next.cluster;
+        // A file longer than the volume is damaged.
         if !self.g.valid_cluster(c) || it.clusters > self.g.cluster_count {
             return Err(Error::Corrupt);
         }
-        let mut len = 1u32;
         if it.contig {
-            len = it.clusters - i;
-            if len > self.g.cluster_count + 2 - c {
+            if it.clusters - i > self.g.cluster_count + 2 - c {
                 return Err(Error::Corrupt);
             }
+            it.next.idx = it.clusters;
         } else {
-            let mut steps = 0u32;
-            while i + len < it.clusters {
-                steps += 1;
-                if steps > self.g.cluster_count {
-                    return Err(Error::Corrupt);
+            loop {
+                if it.next.idx + 1 >= it.clusters {
+                    it.next.idx = it.clusters;
+                    break;
                 }
-                match self.fat_get(c + len - 1).await? {
-                    Link::Next(n) if n == c + len => len += 1,
-                    Link::Next(n) => {
-                        it.next_cluster = n;
-                        break;
-                    }
+                match self.fat_get(it.next.cluster).await? {
+                    Link::Next(n) if it.next.step(n) => {}
                     _ => return Err(Error::Corrupt),
+                }
+                if it.next.run == 0 {
+                    break;
                 }
             }
         }
-        it.next_idx = i + len;
+        let len = it.next.idx - i;
         let sectors = (u64::from(len) << spc_shift).min(total_sectors - start_sector);
         Ok(Some(Extent {
             lba: self.g.cluster_lba(c),
@@ -827,7 +812,7 @@ mod tests {
         assert!(size_of::<File>() <= 64, "File {}", size_of::<File>());
         assert!(size_of::<DirCursor>() <= 48, "DirCursor {}", size_of::<DirCursor>());
         let vol = size_of::<Volume<'_, NullDev>>();
-        assert!(vol <= 256, "Volume {vol}");
+        assert!(vol <= 264, "Volume {vol}");
         let mut slots = [CacheSlot::EMPTY, CacheSlot::EMPTY];
         let m = Volume::mount(NullDev, &mut slots, MountOptions::default());
         let mount_fut = size_of_val(&m);

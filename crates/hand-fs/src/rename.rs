@@ -328,7 +328,7 @@ impl<D: BlockDevice> Volume<'_, D> {
         }
         let l = set.start;
         let spec = DirSpec { first: l.cluster, contig: l.contig, len: u64::from(set.count) * 32, self_loc: l };
-        let mut pos = crate::dir::DirPos { cluster: l.cluster, off: l.off, index: 0 };
+        let mut pos = crate::dir::DirPos { cluster: l.cluster, off: l.off, ..crate::dir::DirPos::NONE };
         let found = unless_corrupt(self.next_set(&spec, &mut pos, &mut NoSink, None).await, None)?;
         // A set that starts later is only looked at for its slots.
         let Some(info) = found.filter(|i| i.index == 0) else { return Ok(Found::Gone) };
@@ -419,7 +419,7 @@ impl<D: BlockDevice> Volume<'_, D> {
         let ne = NewEntry { attr, first: c, size: 512, valid: 512, contig: false, created: now, modified: now };
         let mut parent = file.parent;
         if let Err(e) = self.create_entry(&mut parent, FILE, ne).await {
-            self.release_cluster(c).await?;
+            self.free_chain(c, Some(1), None).await?;
             return Err(e);
         }
         self.settle().await?;

@@ -3,6 +3,7 @@
 
 use crate::block::{BlockDevice, SECTOR_SIZE, Sector};
 use crate::cache::{Cache, CacheSlot, Kind, Mirror};
+use crate::chain::Place;
 use crate::{Error, Result};
 
 /// File-system type of a mounted volume.
@@ -189,9 +190,16 @@ pub struct Volume<'c, D: BlockDevice> {
     /// First clusters of folders that are known to have one entry only, 0 for none: `remove_tree` found that out, or
     /// they were made since the volume was mounted.
     pub(crate) single: [u32; 4],
+    /// Places on long chains, the last one used first.
+    pub(crate) marks: [Place; 4],
+    /// See [`Volume::cut`].
+    pub(crate) cuts: u16,
     /// Host builds: directory slot steps taken so far ([`Volume::dir_steps`]).
     #[cfg(feature = "std")]
     pub(crate) steps: u32,
+    /// The same for links of chains.
+    #[cfg(feature = "std")]
+    links: u64,
 }
 
 pub(crate) fn le16(b: &[u8], o: usize) -> u16 {
@@ -321,8 +329,12 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             upcase_len: 0,
             walks: None,
             single: [0; 4],
+            marks: [Place::NONE; 4],
+            cuts: 0,
             #[cfg(feature = "std")]
             steps: 0,
+            #[cfg(feature = "std")]
+            links: 0,
         };
         if looks_like_exfat(&bs) {
             vol.mount_exfat(&bs, len).await?;
@@ -615,6 +627,12 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
     pub fn dir_steps(&self) -> u32 {
         self.steps
     }
+    /// Host builds: links of chains looked at so far.
+    #[cfg(feature = "std")]
+    #[must_use]
+    pub fn link_steps(&self) -> u64 {
+        self.links
+    }
     /// Cached sectors not yet written back.
     pub fn dirty_sectors(&self) -> usize {
         self.cache.dirty_count()
@@ -665,6 +683,10 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
     pub(crate) async fn fat_get(&mut self, c: u32) -> Result<Link, D::Error> {
         if !self.g.valid_cluster(c) {
             return Err(Error::Corrupt);
+        }
+        #[cfg(feature = "std")]
+        {
+            self.links += 1;
         }
         let v = match self.g.kind {
             FsKind::Fat12 => {
@@ -952,8 +974,8 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         }
     }
 
-    /// Release one cluster.
-    pub(crate) async fn release_cluster(&mut self, c: u32) -> Result<(), D::Error> {
+    /// Release one cluster. Only for [`Volume::free_chain`].
+    async fn release_cluster(&mut self, c: u32) -> Result<(), D::Error> {
         if self.g.is_exfat() {
             self.bitmap_set(c, false).await?;
         } else {
@@ -975,9 +997,25 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
     /// Every caller has the entry that owned the chain on the card before
     /// it frees the chain (`set_len`, `remove`, `rename`), so reusing the
     /// clusters at once cannot cross-link files after a power cut.
-    pub(crate) async fn free_chain(&mut self, first: u32, contig_len: Option<u32>) -> Result<(), D::Error> {
+    ///
+    /// `after` is the cluster whose link leads to it, if the beginning of the
+    /// chain stays. Nothing else frees clusters or takes links away: files
+    /// and folders that are removed (also out of the trash), made shorter
+    /// or replaced by a rename, and what was taken for a new entry that
+    /// could not be written. Formatting and mounting make a new [`Volume`],
+    /// for which no old [`File`](crate::File) is good.
+    pub(crate) async fn free_chain(
+        &mut self,
+        first: u32,
+        contig_len: Option<u32>,
+        after: Option<u32>,
+    ) -> Result<(), D::Error> {
         if !self.g.valid_cluster(first) {
             return Ok(());
+        }
+        self.cut();
+        if let Some(last) = after {
+            self.fat_set(last, self.g.eoc()).await?;
         }
         let r = self.free_chain_inner(first, contig_len).await;
         self.next_free = first;
@@ -996,19 +1034,14 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             }
             return Ok(());
         }
-        let mut c = first;
-        let mut steps = 0u32;
+        let mut p = Place::start(first);
         loop {
-            let next = self.fat_get(c).await?;
-            self.release_cluster(c).await?;
-            steps += 1;
-            if steps > self.g.cluster_count {
-                return Err(Error::Corrupt);
-            }
+            let next = self.fat_get(p.cluster).await?;
+            self.release_cluster(p.cluster).await?;
             match next {
-                Link::Next(n) => c = n,
+                Link::Next(n) if p.step(n) => {}
                 Link::End => return Ok(()),
-                Link::Free | Link::Bad => return Err(Error::Corrupt),
+                _ => return Err(Error::Corrupt),
             }
         }
     }
