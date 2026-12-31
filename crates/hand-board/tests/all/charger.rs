@@ -124,6 +124,31 @@ fn a_reset_is_noticed_and_the_limits_come_back() {
     assert!(!block_on(charger.check()).unwrap().restored);
 }
 
+/// Whoever looks beside the guard sees a chip that has lost its limits, changes nothing, and leaves the guard to find it.
+#[test]
+fn a_look_takes_nothing_from_the_guard() {
+    let (_, chip, mut charger) = fixture();
+    chip.borrow_mut().plug(true);
+    assert!(!block_on(charger.look()).unwrap().rests(), "a chip that nobody has told anything charges");
+    block_on(charger.start(Settings::default())).unwrap();
+    let before = block_on(charger.look()).unwrap();
+    assert!(before.rests());
+    let registers = chip.borrow().registers;
+    assert_eq!(block_on(charger.look()), Ok(before));
+    assert_eq!(chip.borrow().registers, registers);
+
+    for (register, value) in [(0x03, 0x1A), (0x07, 0x9D)] {
+        let was = std::mem::replace(&mut chip.borrow_mut().registers[register], value);
+        let after = block_on(charger.look()).unwrap();
+        assert!(!after.rests() && after != before, "{register:#04x}");
+        chip.borrow_mut().registers[register] = was;
+    }
+    chip.borrow_mut().registers[0] = 0x48;
+    assert_ne!(block_on(charger.look()), Ok(before));
+    assert!(block_on(charger.check()).unwrap().restored);
+    assert_eq!(block_on(charger.look()), Ok(before));
+}
+
 /// It would charge with 2048 mA after each reset.
 #[test]
 fn a_chip_that_resets_all_the_time_is_not_trusted() {

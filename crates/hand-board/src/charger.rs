@@ -161,6 +161,8 @@ const VOLTAGE_LOW_BITS: u8 = 0b10;
 /// Stop when full; watchdog off; safety timer on; a fifth of the current when cool. The timer: 8 or 12 hours.
 const TIMER_8H: u8 = 0b1000_1011;
 const TIMER_12H: u8 = 0b1000_1101;
+/// The time of the watchdog. With 0 it is off.
+const WATCHDOG: u8 = 0b0011_0000;
 /// No compensation for cable resistance, which would raise the voltage. The chip slows down at 80 °C inside instead of
 /// 120 °C, because it warms the cell beside it.
 const THERMAL_VALUE: u8 = 0b01;
@@ -238,6 +240,21 @@ pub struct Status {
     /// The chip had lost its limits and got them back. In between it may have charged with 2048 mA. Worth a line in
     /// the log.
     pub restored: bool,
+}
+
+/// The registers that hold the limits, the switch for charging and the chip's own watchdog, as they are.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Limits([u8; SWITCHES as usize + 1]);
+
+impl Limits {
+    /// The chip does not charge, and its watchdog is off: nothing brings its defaults back while nobody looks.
+    pub fn rests(&self) -> bool {
+        self.0[usize::from(SYSTEM)] & CHARGE_ON == 0 && self.0[usize::from(TIMER)] & WATCHDOG == 0
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
 }
 
 /// What the chip's converter measured.
@@ -412,6 +429,17 @@ impl<I: I2c, D: DelayNs> Charger<I, D> {
             overvoltage: (happened | now) & 1 << 3 != 0,
             restored: !intact,
         })
+    }
+
+    /// Only reads, and nothing that reading would clear: for somebody who wants to know whether the guard has found
+    /// everything in order, without doing its work.
+    pub async fn look(&mut self) -> Result<Limits, Error<I::Error>> {
+        let mut registers = [0; SWITCHES as usize + 1];
+        self.link.read_again(&[INPUT], &mut registers).await?;
+        // These bits change by themselves or start something.
+        registers[usize::from(ADC)] &= !CONVERT;
+        registers[usize::from(SYSTEM)] &= !(1 << 6);
+        Ok(Limits(registers))
     }
 
     /// Measures once. Takes up to a second, and the bus is free meanwhile. The converter needs extra current, so do not
