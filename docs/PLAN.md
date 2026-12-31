@@ -68,7 +68,7 @@ Order of importance when goals conflict: never lose the owner's data; never tran
 
 - **Touch** CST328 or CST3530 (0x1A, interrupt 12): all of the UI; identified at start-up.
 - **Keyboard** TCA8418 (0x34, interrupt 15), backlight 42: typing, wake from sleep.
-- **LoRa** SX1262 (enable 46, reset 4, interrupt 5, busy 6): mesh, spectrum view, PC radio-modem mode.
+- **LoRa** SX1262 (enable 46, reset 4, interrupt 5, busy 6): mesh, spectrum view, PC radio-modem mode. The chip answers on the unit. Until band and antenna are confirmed the firmware is built without the code that sends, a lock before the chip's select line passes a receiver's commands only, and the gate looks for both in the finished image.
 - **GPS** u-blox MIA-M10Q (enable 39, RX 44, TX 43, pulse 1) with its own backup cell: maps, tracks, time.
 - **Wi-Fi and Bluetooth LE** (in the chip): network, sync, phone companion, BLE keyboards.
 - **Cellular** A7682E, 4G model (enable 41, power key 40, UART 10/11, ring 7, reset 9, DTR 8): data by PPP, SMS, voice.
@@ -169,7 +169,7 @@ Budgets, checked by the build and measured on the device:
 - **Standby:** lock screen drawn, panel unpowered, LoRa may listen, alarms armed.
 - **Off:** deep sleep, side key wakes. **Storage:** battery disconnected.
 - Every radio and sensor has a lease: the last user to let go switches it off. The radios page shows who holds what.
-- Battery saver at 15 %: Wi-Fi, BLE, GPS off, 15 fps, mesh receive in windows. At 3 %: save and switch off; until Switch off was tried on the unit it saves, says so and stays on.
+- Battery saver at 15 %: Wi-Fi, BLE, GPS off, 15 fps, mesh receive in windows. At 3 %: save and switch off. Switch off itself works on the unit, with a timer as the way back; until the side key was seen to wake it, the device saves at 3 %, says so and stays on.
 - Development builds stay awake while USB is attached, because light sleep drops the debug link.
 
 ### Time
