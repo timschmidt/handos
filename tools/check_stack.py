@@ -34,7 +34,8 @@ THREADS = (
     ("main", None, 8, TASK + r"(__main|dog|flash|port|stamp)"
      r"|handos::(port::run|console::run|apps::care|live::gps|live::minutes|doze::watch|nap::run)\b"),
     ("network", 96, 24, TASK + r"net|handos::(net::run|net::watch|card::desk|put::run)\b|hand_system::fetch::run\b"),
-    ("ssh", 32, 12, r"handos::ssh::run\b|hand_system::ssh::(run|connect|session|login|talk)\b"),
+    ("ssh", 32, 12, r"handos::(ssh|post)::run\b|hand_system::ssh::(run|connect|session|login|talk)\b"
+     r"|hand_system::post::(connected|changed)\b"),
     ("sound", 24, 10, r"handos::sound::speak\b|<hand_sound::voice::Voice>"),
     ("music", 28, 8, r"handos::music::read\b|handos::mic::(record|write|hear)\b|<hand_music::reader::Reader<"),
     ("decoder", 10, 5, r"<hand_music::engine::Engine<"),

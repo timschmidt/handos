@@ -269,6 +269,9 @@ fn first8(id: &[u8; 32]) -> u64 {
     u64::from_le_bytes(core::array::from_fn(|i| id[i]))
 }
 
+// What works with whole packets has a stack frame of its own, `inline(never)`:
+// in one large frame all of it would lie below the check of a signature, which
+// takes 7 KB, in a thread that has 32. `tools/check_stack.py` counts it.
 impl Core {
     /// Of nobody. 19 KB, which pass over the stack here and not later.
     pub fn new() -> Self {
@@ -405,6 +408,7 @@ impl Core {
     }
 
     /// False if there is no room: whoever wanted to send it tries again.
+    #[inline(never)]
     pub(super) fn send(&mut self, p: &PacketBuf) -> bool {
         let mut b = [0; 2 * MTU + 2];
         let Ok(n) = Framing::Hdlc.write(p.as_bytes(), &mut b) else { return false };
@@ -455,6 +459,7 @@ impl Core {
 
     /// Keeps an announce until there is time for it. If there are too many, the
     /// oldest one of a stranger goes.
+    #[inline(never)]
     fn put_unread<M: RawMutex>(&mut self, line: &Line<M>, p: &Packet<'_>, raw: &[u8], now: u64) {
         let Ok(a) = Announce::read(p) else { return };
         if a.name != lxmf::name() || self.node.is_local(&a.address) || !self.node.paths.is_news(&a.address, a.time) {
@@ -525,6 +530,7 @@ impl Core {
         }
     }
 
+    #[inline(never)]
     fn heard<M: RawMutex>(&mut self, line: &Line<M>, a: &Announce<'_>, now: u64) {
         let profile = Profile::parse(a.app_data);
         let known = line.who(&a.address).is_some_and(|k| k.mine);
@@ -546,6 +552,7 @@ impl Core {
     }
 
     #[expect(clippy::too_many_arguments, reason = "all of `take`")]
+    #[inline(never)]
     fn on_link<M: RawMutex>(
         &mut self,
         line: &Line<M>,
@@ -629,6 +636,7 @@ impl Core {
     }
 
     /// Whether a long message may come now. If so it has the place.
+    #[inline(never)]
     fn accepts<M: RawMutex>(
         &mut self,
         line: &Line<M>,
@@ -680,6 +688,7 @@ impl Core {
         true
     }
 
+    #[inline(never)]
     fn ask_part(&mut self, slot: &mut Slot<'_>, now: u64, rng: &mut Rng) {
         let Some(c) = &mut slot.incoming else { return };
         c.since = now;
@@ -745,6 +754,7 @@ impl Core {
         (h.until, h.asked) = (now + HOLD, false);
     }
 
+    #[inline(never)]
     fn hand_over<M: RawMutex>(
         &mut self,
         line: &Line<M>,
@@ -781,6 +791,7 @@ impl Core {
     }
 
     /// Tells the senders of what is in the store now.
+    #[inline(never)]
     fn settle<M: RawMutex>(&mut self, line: &Line<M>) {
         while let Some((ticket, stored)) = line.took_one() {
             let owed = self.owed.iter_mut().find(|o| o.is_some_and(|o| o.ticket == ticket));
@@ -821,6 +832,7 @@ impl Core {
 
     /// Whatever time brings.
     #[expect(clippy::too_many_arguments, reason = "all of `run`")]
+    #[inline(never)]
     pub fn step<M: RawMutex, W: Worker>(
         &mut self,
         line: &Line<M>,
@@ -868,6 +880,7 @@ impl Core {
 
     /// Checks one of the announces that wait, those we need first and then the
     /// newest.
+    #[inline(never)]
     fn read_one<M: RawMutex>(
         &mut self,
         line: &Line<M>,
@@ -949,6 +962,7 @@ impl Core {
         self.going[i] = Some(g);
     }
 
+    #[inline(never)]
     fn write(&mut self, o: &Out, g: &mut Going, now: u64, rng: &mut Rng) {
         // Address, time and text only: the id is the same each time.
         let draft = Draft { to: o.to, time: o.time.into(), title: b"", content: o.text.as_bytes(), fields: &[] };
@@ -968,6 +982,7 @@ impl Core {
     }
 
     /// Our own announce: when the owner wants it, and for those who ask.
+    #[inline(never)]
     fn announce<M: RawMutex>(&mut self, line: &Line<M>, now: u64, rng: &mut Rng) {
         let all = line.with(|s| {
             let a = s.account.as_ref()?;
@@ -1047,6 +1062,7 @@ impl Core {
         self.task = Some((best, job));
     }
 
+    #[inline(never)]
     fn id_of<M: RawMutex>(&self, line: &Line<M>, number: u32) -> Option<lxmf::Id> {
         let o = line.with(|s| s.out.iter().flatten().find(|o| o.number == number).copied())?;
         if o.is_long() {

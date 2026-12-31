@@ -71,6 +71,7 @@ impl<'b> Outbox<'b> {
 
 impl Core {
     /// Whatever time brings for the long ones.
+    #[inline(never)]
     pub(super) fn go_long<M: RawMutex>(
         &mut self,
         line: &Line<M>,
@@ -121,6 +122,7 @@ impl Core {
     }
 
     /// Takes the next one whose turn it is, if there is one.
+    #[inline(never)]
     fn begin_long<M: RawMutex>(
         &mut self,
         line: &Line<M>,
@@ -171,6 +173,7 @@ impl Core {
 
     /// The whole message in `room.scratch`: its length and its id. `None` if
     /// its text is not here yet.
+    #[inline(never)]
     fn written<M: RawMutex>(&self, line: &Line<M>, number: u32, room: &mut Room) -> Option<(usize, lxmf::Id)> {
         let o = line.with(|s| s.out.iter().flatten().find(|o| o.number == number).copied())?;
         let text = line.text(number, &mut room.out)?;
@@ -185,6 +188,7 @@ impl Core {
     }
 
     /// The link is open: offers what is to go over it.
+    #[inline(never)]
     fn offer<M: RawMutex>(
         &mut self,
         line: &Line<M>,
@@ -207,6 +211,7 @@ impl Core {
 
     /// What comes over a link that is not about a message for us.
     #[expect(clippy::too_many_arguments, reason = "all of `on_link`")]
+    #[inline(never)]
     pub(super) fn on_ours<M: RawMutex>(
         &mut self,
         line: &Line<M>,
@@ -252,6 +257,7 @@ impl Core {
     }
 
     /// Sends the parts that were asked for, as many as there is room for.
+    #[inline(never)]
     fn answer<M: RawMutex>(
         &mut self,
         line: &Line<M>,
@@ -365,6 +371,7 @@ impl Core {
 
     /// Closes the link, unless something comes over it, and makes room. What was
     /// not finished is called off.
+    #[inline(never)]
     fn end(&mut self, slot: &Slot<'_>, outbox: &mut Outbox<'_>, now: u64, rng: &mut Rng) {
         self.search = None;
         if let Some(i) = outbox.now.as_ref().and_then(|c| c.link)
