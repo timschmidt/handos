@@ -8,6 +8,8 @@ A pocket organiser for the LilyGO T-Deck Pro (ESP32-S3, e-paper, keyboard, LoRa,
 
 *Drawings from the design packet, not photographs.*
 
+Once it is published, the website lets you [try HandOS in the browser](https://timschmidt.github.io/handos/try/) and, after the first release, [install it from there](https://timschmidt.github.io/handos/install/).
+
 - [User guide](docs/guide/README.md): first start, keys, every app, the lock, your first own app
 - [Development plan](docs/PLAN.md) and [status](docs/STATUS.md)
 - [Design packet](design/README.md): every screen, and the rules behind them
