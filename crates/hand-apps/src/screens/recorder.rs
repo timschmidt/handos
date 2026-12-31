@@ -48,9 +48,7 @@ fn name(cx: &Cx<'_>, i: usize) -> Option<(Str<48>, Moment)> {
 
 fn left(cx: &Cx<'_>) -> Str<48> {
     let s = cx.s;
-    let Some(h) = cx.sys.hours_left() else {
-        return if cx.sys.has(Part::Card) { Str::new() } else { s.no_card.into() };
-    };
+    let Some(h) = cx.sys.hours_left() else { return Str::new() };
     if h < 48 {
         text!("{} {h} {}", s.left_on_card, s.hours)
     } else {
@@ -113,7 +111,9 @@ impl Screen for Recorder {
         }
         let area = Rect::new(0, CONTENT.y, CONTENT.w, 7 * ROW);
         let count = cx.sys.takes();
-        if count == 0 {
+        if !cx.sys.has(Part::Card) {
+            ui.empty(&icons::CARD_64, s.no_card, s.no_takes_card, None);
+        } else if count == 0 {
             ui.empty(&icons::APP_RECORDER, s.no_takes, "", None);
         }
         if let Some(i) = self.chosen.find(self.list.sel(), count, |i| name(cx, i)) {

@@ -1339,6 +1339,7 @@ strings! {
     music_paused: &'static str = "The music is paused",
     recording: &'static str = "Recording",
     no_takes: &'static str = "No recordings",
+    no_takes_card: &'static str = "Recordings go to the card.",
     take_deleted: &'static str = "Recording deleted",
     card_full: &'static str = "The card is full",
     errands: [&'static str; 4] = ["Not copied", "Not moved", "Not renamed", "No folder made"],

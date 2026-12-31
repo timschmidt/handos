@@ -78,6 +78,10 @@ impl Screen for Music {
         let s = cx.s;
         ui.title(s.music);
         let Some(t) = cx.sys.track() else {
+            if cx.sys.collection() == Collection::NoCard {
+                ui.empty(&icons::CARD_64, s.no_card, s.no_music_card, None);
+                return Nav::Stay;
+            }
             let go = ui.empty(&icons::APP_MUSIC, s.nothing_plays, s.nothing_plays_why, Some(s.library));
             return if go { Nav::Go(Id::Library, 0) } else { Nav::Stay };
         };

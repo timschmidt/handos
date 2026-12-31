@@ -1095,7 +1095,6 @@ forward!(rest: Device {
     fn has(&self, p: Part) -> bool {
         match p {
             Part::Card => self.folder.has_card(),
-            Part::Music => self.folder.has_card() && self.rest.has(p),
             p => self.rest.has(p),
         }
     }

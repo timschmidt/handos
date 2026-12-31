@@ -234,7 +234,7 @@ impl Device for Bare {
     fn has(&self, p: Part) -> bool {
         match p {
             Part::Modem => self.modem,
-            // For music there must be a card too, which `Joined` knows.
+            // Without a card too: the app says then that there is none.
             Part::Music => self.audio && self.music,
             Part::Audio => self.audio,
             Part::ScreenLight => self.screen_light,

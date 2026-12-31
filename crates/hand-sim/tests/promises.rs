@@ -287,3 +287,30 @@ fn the_owner_is_told_what_ten_wrong_pins_have_erased() {
     unlock_with(&mut s, "2468");
     assert!(s.stage.sys.is_open(Lock::Device) && !s.stage.says("This was erased:"));
 }
+
+/// Without a card Music left Home, and all apps behind it moved.
+#[test]
+fn apps_keep_their_places_without_a_card_and_say_that_it_is_missing() {
+    let mut s = boot(&Disk::new());
+    // The question about the time zone comes by itself, once.
+    play(&mut s, "key home; wait 9000");
+    // Without the title bar, which has the clock. The letters put the focus
+    // on the same app each time.
+    let apps = |s: &mut Sim<Unit>| {
+        play(s, "key home; type cal; wait 9000");
+        assert!(s.stage.shell.sheet().is_none() && s.stage.says("Reader") && s.stage.says("Music"));
+        hand_sim::pixels(s.stage.frame()).skip(22 * 240).collect::<Vec<_>>()
+    };
+    let before = apps(&mut s);
+    // Eject.
+    play(&mut s, "open settingspage 6; wait 1500; tap 40 303; wait 2500");
+    assert!(!s.stage.sys.has(Part::Card));
+    assert!(apps(&mut s) == before);
+    // By its name in Home, as its owner opens it.
+    play(&mut s, "type mu; key enter; wait 500");
+    assert_eq!(s.stage.shell.screen(), Id::Music);
+    for page in ["music", "library", "recorder", "pictures", "books", "maps", "files"] {
+        play(&mut s, &format!("open {page}; wait 1500"));
+        assert!(s.stage.says("No card"), "{page}");
+    }
+}

@@ -157,10 +157,9 @@ fn the_library_is_there_from_the_first_look_on() {
     assert_eq!(s.stage.shell.screen(), Id::Music);
     until(&mut s, "the second song", |s| title(s) == "Low Tide");
 
-    // Without a card there is no player, and nothing to look for.
+    // Without a card there is nothing to look for.
     s.helpers.eject(&mut s.stage.sys);
     s.wait(200);
-    assert!(!s.stage.sys.has(Part::Music));
     assert_eq!(s.stage.sys.collection(), Collection::NoCard);
 }
 
