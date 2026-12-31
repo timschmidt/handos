@@ -184,7 +184,7 @@ HandOS keeps beside each app whether it was made here. The file cannot say so. `
 - While `Session::origin()` gives `Foreign`, HandOS asks for neither the PIN nor the vault.
 - The status and title line is drawn by HandOS and begins every page; a drawing cannot reach it. For `Foreign` apps it always begins with the app's name in the launcher: "Name: Title", or only the title if that begins with the name.
 
-After `ended`, memory that the app used may still hold what it saw. HandOS wipes the heap block between a foreign app and anything secret, by starting the image again.
+After `ended`, memory that the app used may still hold what it saw. HandOS does not wipe it yet; starting the image again would. Nothing brings foreign apps to the device until then.
 
 ## What is not possible from an app
 

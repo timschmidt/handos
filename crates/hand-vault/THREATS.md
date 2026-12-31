@@ -81,7 +81,7 @@ Flash is not changed in place: a new version is written elsewhere, and the old o
 
 # Apps from other people (Rune)
 
-Not built yet; this is for those who build it. A Rune app runs in the same memory as the system, and nothing in the hardware is set up to stop it. Only the language and our functions for it stand between. Its authors do not promise that this holds against hostile code, so HandOS must not call it safe.
+A Rune app runs in the same memory as the system, and nothing in the hardware is set up to stop it. Only the language and our functions for it stand between. Its authors do not promise that this holds against hostile code, so HandOS must not call it safe.
 
 **Without any fault in the system,** a hostile app has what it was allowed. The dangerous part is the combination: reading contacts, notes, position or microphone *and* the network means they can leave the device. It can also draw a screen that looks like the lock and ask for the PIN, read what the owner has copied, and use up the battery.
 
@@ -99,15 +99,22 @@ Not built yet; this is for those who build it. A Rune app runs in the same memor
 4. Never type the PIN while such an app is open.
 5. If it seems to have been hostile: write the firmware anew over USB, set up a new lock, and change the passwords and SSH keys themselves. A new PIN alone is not enough, because the master key stays the same.
 
-**Cheap protection, proposed,** in order of worth:
+**No way in yet.** Apps are written on the device, and count as the owner's own. The code knows apps from other people (`Programs::receive_program` with a sender), and the tests use it, but nothing in the firmware calls it: neither the mesh nor the card nor the network brings one. Whoever builds such a way needs what is open below first.
 
-1. **No owner's keys while a foreign app runs.** Before it starts: [`keys::Keys::lock`], `hand-pim`'s `lock`, drop open entries and lists, empty the clipboard, then [`secret::wipe_stack`]. A foreign app then gets no private records, and opening the vault ends it first. This costs one PIN afterwards and takes the vault out of reach of an app that is only curious or finds a fault that reads memory.
-2. **A PIN is only asked for when no foreign app is running.** Unlocking ends the app and wipes its memory. This does not help against one that has already changed the system; for that, the choice "restart after this app", since a restart removes whatever is only in memory.
-3. **A sign that an app cannot draw,** such as a line of the screen that belongs to the system, so that a false lock screen is noticed.
-4. **For apps that the owner does not trust at all:** also [`keys::Keys::forget`] and radios off. Then there is no key in memory, and nothing leaves the device while the app runs.
-5. **Later:** the chip has a permission controller that can refuse memory and peripherals to a part of the program. Espressif separates programs with it on the ESP32-C3. Whether that can work here, with Rust and with PSRAM, has not been looked into. It would be the only real wall.
+**What is built,** and tested in `crates/hand-sim/tests/programs.rs`:
 
-None of 1 to 4 stops an app that breaks out and changes the firmware. They limit what it finds before the owner types the PIN again.
+- **No owner's keys while such an app runs.** Before it starts, the vault and the private notes are closed and the clipboard is wiped; after it, the clipboard once more. It gets no private records, whatever is allowed. This costs one PIN afterwards.
+- **No PIN is compared or set while it runs,** also while it runs without a screen. The PIN page ends it first.
+- **It says whose it is.** The line at the top is drawn by HandOS on every page, and a drawing cannot reach it: it begins with the name that the app has in the launcher. An app with the name of one of ours is refused. Questions for a permission say that it is from someone else.
+
+**What is open,** in order of worth:
+
+1. **A sign that means "not HandOS".** The name at the top is a weak one: an app can be called "Locked", and few owners would notice. It takes a mark that no app and no name can make, and that is always there while such an app is on the screen. Before the first way in.
+2. **Rune's memory is not wiped after such an app.** What it saw may lie there until something else needs the room, or until Rune starts anew.
+3. **For apps that the owner does not trust at all:** also [`keys::Keys::forget`] and radios off, so that there is no key in memory and nothing leaves the device while the app runs; and a restart after it, which removes whatever is only in memory.
+4. **Later:** the chip has a permission controller that can refuse memory and peripherals to a part of the program. Espressif separates programs with it on the ESP32-C3. Whether that can work here, with Rust and with PSRAM, has not been looked into. It would be the only real wall.
+
+Nothing of this but the last stops an app that breaks out and changes the firmware. It limits what such an app finds before the owner types the PIN again.
 
 An app that the owner wrote on the device needs none of this.
 
