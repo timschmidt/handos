@@ -507,12 +507,16 @@ async fn login<R: Read, W: Write, T: Time, M: RawMutex>(
     t: &Target,
     mut seed: Option<Zeroizing<[u8; 32]>>,
 ) -> Result<(), End> {
-    let mut asked = false;
+    let (mut asked, mut signed) = (false, false);
     loop {
         let event = match select(c.next(), line.wait(|s| s.leave.then_some(()))).await {
             Either::First(e) => e?,
             Either::Second(()) => return Err(End::Left),
         };
+        if core::mem::take(&mut signed) {
+            // The server has answered to the key, and nothing of it is left.
+            line.with(|s| s.has_key &= s.target.is_some());
+        }
         match event {
             Event::HostKey => {
                 let known = t.known.and_then(|k| KnownHost::new(&t.address, t.port, PublicKey(k)));
@@ -545,8 +549,7 @@ async fn login<R: Read, W: Write, T: Time, M: RawMutex>(
             Event::Key => match seed.take() {
                 Some(seed) => {
                     c.use_key(&PrivateKey::from_seed(&seed, ""))?;
-                    // What is left of it goes with the server's answer.
-                    line.with(|s| s.has_key &= s.target.is_some());
+                    signed = true;
                 }
                 None => c.skip()?,
             },
