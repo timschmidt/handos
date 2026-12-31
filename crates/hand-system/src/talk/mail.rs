@@ -12,7 +12,8 @@
 //! **What is in memory** are the last messages; [`Mail::older`] reads the
 //! others when somebody scrolls back to them.
 
-use super::{CHATS, Delivery, Kept, LINES, NONE, PEERS, Room, Str, Talk};
+use super::friends::{Friend, Own};
+use super::{CHATS, Delivery, Kept, LINES, NONE, PEERS, POST, Room, Str, Talk};
 use crate::{blank, finish};
 use core::cell::RefCell;
 use embedded_storage_async::nor_flash::{NorFlash, NorFlashError as _};
@@ -43,6 +44,7 @@ const FIRST: usize = 128;
 const PAGE: usize = 2048;
 /// The number of MeshCore in the store.
 const MESHCORE: u8 = 1;
+const RETICULUM: u8 = 2;
 /// After a failure the flash gets a pause.
 const RETRY_MS: u64 = 10_000;
 /// Tidying waits until nothing was written for so long.
@@ -256,11 +258,37 @@ impl<F: NorFlash> Inner<'_, F> {
         };
         let (secret, address) = (Zeroizing::new(me.to_bytes()), me.public().0);
         talk.begin(me);
+        self.fill_own(talk)?;
         self.fill_rooms(talk);
         if new {
             self.write_who(talk, &secret, &address)?;
         }
         self.fill_lines(talk)
+    }
+
+    /// Who we are on the other network, if the owner wants to be somebody
+    /// there. One that cannot be read is left alone.
+    #[inline(never)]
+    fn fill_own(&mut self, talk: &mut Talk<'_>) -> Result<(), Error> {
+        if let Some((id, c)) = finish(self.all.own(RETICULUM, self.page))? {
+            let mut own = Own::read(c.data).unwrap_or(Own::NEW);
+            own.stored = id;
+            talk.kept.own = own;
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn write_own(&mut self, talk: &mut Talk<'_>) -> Result<(), Error> {
+        let own = &mut talk.kept.own;
+        let mut data = Zeroizing::new(Own::ROOM);
+        let address = own.address.unwrap_or_default();
+        let address = &address[..if own.address.is_some() { 16 } else { 0 }];
+        let chat = Chat { form: Form::Own, network: RETICULUM, address, data: own.write(&mut data), ..Chat::default() };
+        let id = Some(own.stored).filter(|id| *id != 0);
+        own.stored = finish(self.all.put_chat(id, &chat, self.page, &mut self.writer))?;
+        own.unsaved = false;
+        Ok(())
     }
 
     // The parts of `fill`, each with a stack of its own: the interface, which
@@ -277,10 +305,14 @@ impl<F: NorFlash> Inner<'_, F> {
         for l in lines.iter() {
             let last = self.read(l.last).map(|k| k.1);
             let Ok(c) = finish(self.all.chat(l.chat, self.page)) else { continue };
-            if c.network != MESHCORE {
+            if c.network != MESHCORE && c.network != RETICULUM {
                 continue;
             }
             let place = match c.form {
+                _ if c.network == RETICULUM => {
+                    let f = Friend::read(c.address, c.name, c.star, c.heard, c.data);
+                    f.and_then(|f| talk.seat_friend(f, true))
+                }
                 Form::Channel => {
                     let long = c.data.first_chunk().map(|k| Channel::with_long_key(c.name, k));
                     let short = || c.data.first_chunk().map(|k| Channel::new(c.name, k));
@@ -359,6 +391,7 @@ impl<F: NorFlash> Inner<'_, F> {
         talk.turn = newest.as_slice().first().map_or(0, |id| id.0);
         // More of them may come from a time without this limit.
         talk.thin_out(CHATS);
+        talk.thin_out_friends(CHATS);
         // What still waits further back has waited for too long.
         let mut waiting = [0; 32];
         for id in self.all.waiting(&mut waiting) {
@@ -392,6 +425,10 @@ impl<F: NorFlash> Inner<'_, F> {
         if let Some(g) = talk.gone.iter_mut().find(|g| **g != 0) {
             self.delete(*g)?;
             *g = 0;
+            return Ok(true);
+        }
+        if talk.kept.own.unsaved {
+            self.write_own(talk)?;
             return Ok(true);
         }
         let next = talk.next;
@@ -449,7 +486,7 @@ impl<F: NorFlash> Inner<'_, F> {
             text: &k.text,
             at: k.at,
             sent_at: k.sent,
-            data: mark(k.fresh),
+            data: mark(k),
             hops: k.hops,
             rssi_dbm: k.dbm,
             delivery,
@@ -461,7 +498,8 @@ impl<F: NorFlash> Inner<'_, F> {
     #[inline(never)]
     fn write_chat(&mut self, talk: &mut Talk<'_>, c: usize) -> Result<(), Error> {
         // Whoever the owner wants or has written to stays when room is needed.
-        let star = c < PEERS && !talk.is_stranger(c);
+        let star = !super::is_channel(c) && !talk.is_stranger(c);
+        let friend = talk.friend(c).copied();
         let r = &mut talk.kept.rooms[c];
         r.due = NONE;
         if r.unread == 0 {
@@ -477,7 +515,15 @@ impl<F: NorFlash> Inner<'_, F> {
             ..Chat::default()
         };
         let (record, key, name);
+        let (data, address);
         match c.checked_sub(PEERS) {
+            _ if c >= POST => {
+                let Some(f) = friend else { return Ok(()) };
+                data = f.data();
+                (address, name) = (f.address, f.name);
+                (chat.network, chat.form, chat.heard) = (RETICULUM, Form::Person, f.heard);
+                (chat.address, chat.data) = (&address, &data.0[..data.1]);
+            }
             None => {
                 let Some(p) = talk.node.contact(ContactId(c as u16)) else { return Ok(()) };
                 (record, key, name) = (p.to_bytes(), p.key.0, p.name);
@@ -520,9 +566,12 @@ impl<F: NorFlash> Inner<'_, F> {
 /// can tell.
 const OLD: &[u8] = &[1];
 const AHEAD: &[u8] = &[2];
+/// Nobody could check who has written it, which matters more than the time.
+const UNPROVEN: &[u8] = &[3];
 
-fn mark(f: Freshness) -> &'static [u8] {
-    match f {
+fn mark(k: &Kept) -> &'static [u8] {
+    match k.fresh {
+        _ if k.unproven => UNPROVEN,
         Freshness::New => &[],
         Freshness::Old => OLD,
         Freshness::Ahead => AHEAD,
@@ -563,6 +612,7 @@ fn kept(id: u32, m: &Message<'_>) -> Kept {
         },
         hops: m.hops,
         dbm: m.rssi_dbm,
+        unproven: m.data == UNPROVEN,
         delivery: m.delivery.map(|d| match d {
             Stored::Waiting => Delivery::Waiting,
             Stored::Sent => Delivery::Sent,

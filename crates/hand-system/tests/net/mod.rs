@@ -240,7 +240,7 @@ impl Device {
     }
 
     pub fn known(&self) -> Known {
-        Known { address: self.address(), public: Some(*self.me.public()) }
+        Known { address: self.address(), mine: true, public: Some(*self.me.public()) }
     }
 
     /// The packets that it has sent since the last time.

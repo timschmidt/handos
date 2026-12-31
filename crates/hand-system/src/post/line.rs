@@ -95,10 +95,13 @@ pub(super) struct Out {
     news: bool,
 }
 
-/// Somebody the owner knows.
+/// Somebody who has a place in the list.
 #[derive(Clone, Copy)]
 pub struct Known {
     pub address: Address,
+    /// The owner has written to them or kept them. The others were only heard,
+    /// or have written, and make room.
+    pub mine: bool,
     /// `None` until their announce came.
     pub public: Option<Public>,
 }
@@ -123,6 +126,8 @@ pub struct Piece {
     /// Its signature was checked with the sender's key. Without, anybody can
     /// have written it.
     pub proven: bool,
+    /// Which part of the message, from 0.
+    pub part: u8,
     pub text: Str<PIECE>,
 }
 
@@ -284,7 +289,7 @@ impl<M: RawMutex> Line<M> {
         self.poke.signal(());
     }
 
-    /// The people whom the owner knows, by their places.
+    /// The people in the list, by their places.
     pub fn set_known(&self, i: usize, who: Option<Known>) {
         self.with(|s| {
             if let Some(k) = s.known.get_mut(i) {
@@ -311,9 +316,15 @@ impl<M: RawMutex> Line<M> {
         done
     }
 
-    /// Nobody wants to send this any more.
-    pub fn drop_out(&self, number: u32) {
-        self.with(|s| s.out.iter_mut().filter(|o| o.is_some_and(|o| o.number == number)).for_each(|o| *o = None));
+    /// Whether [`send`](Self::send) got this and nothing final came of it yet.
+    #[must_use]
+    pub fn holds(&self, number: u32) -> bool {
+        self.with(|s| s.out.iter().flatten().any(|o| o.number == number))
+    }
+
+    /// Whatever is not `wanted` any more is not sent again.
+    pub fn keep_out(&self, wanted: impl Fn(u32) -> bool) {
+        self.with(|s| s.out.iter_mut().filter(|o| o.is_some_and(|o| !wanted(o.number))).for_each(|o| *o = None));
     }
 
     /// What became of a message, one after the other. After the last two of
@@ -390,7 +401,7 @@ impl<M: RawMutex> Line<M> {
         self.news.signal(());
     }
 
-    /// Whether the owner knows this address, and the key, if it has come.
+    /// Whoever has this address, if they are in the list.
     pub(super) fn who(&self, a: &Address) -> Option<Known> {
         self.with(|s| s.known.iter().flatten().find(|k| k.address == *a).copied())
     }
@@ -412,7 +423,11 @@ impl<M: RawMutex> Line<M> {
             if n > s.pieces.room() {
                 return false;
             }
-            pieces(title, content, |t| s.pieces.put(Piece { text: t.into(), ..*head }));
+            let mut part = 0;
+            pieces(title, content, |t| {
+                s.pieces.put(Piece { part, text: t.into(), ..*head });
+                part += 1;
+            });
             true
         });
         if done {
@@ -494,7 +509,7 @@ mod tests {
     #[test]
     fn a_message_comes_whole_or_not_at_all() {
         let line = Line::<NoopRawMutex>::new();
-        let head = Piece { from: [1; 16], public: None, time: 5, hops: 1, proven: false, text: Str::new() };
+        let head = Piece { from: [1; 16], public: None, time: 5, hops: 1, proven: false, part: 0, text: Str::new() };
         let long = [b'x'; 1400];
         assert!(line.tell_message(&head, b"", &long));
         assert!(line.tell_message(&head, b"", &long));

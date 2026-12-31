@@ -123,7 +123,7 @@ fn what_was_heard_has_a_time_and_what_was_deleted_goes() {
     let today = (NOW / 86_400) as i32;
     assert_eq!(u.stage.sys.message(id, 0).unwrap().at, Moment { day: today, minute: (NOW % 86_400 / 60) as u16 + 2 });
     u.wait(300_000);
-    assert_eq!(u.stage.sys.node(0).unwrap().heard, 5);
+    assert_eq!(u.stage.sys.node(0).unwrap().heard, Some(5));
     u.stage.sys.delete_chat(id);
     u.wait(20_000);
     while u.stage.sys.talk.tick().is_some() {}
@@ -139,11 +139,15 @@ fn a_radio_that_only_listens_offers_nothing_to_send() {
     for (there, sends) in [(false, false), (false, true), (true, false), (true, true)] {
         u.stage.sys.rest.radios[Radio::Mesh as usize] = there.then_some(false);
         u.stage.sys.rest.mesh_sends = sends;
-        for f in all {
-            assert_eq!(u.stage.sys.built(f), there && sends, "{f:?}");
-        }
-        for f in hears {
-            assert_eq!(u.stage.sys.built(f), there, "{f:?}");
+        for wifi in [false, true] {
+            u.stage.sys.rest.radios[Radio::Wifi as usize] = wifi.then_some(false);
+            // Messages may go another way, and then the app is there.
+            for (f, want) in all.into_iter().zip([there && sends || wifi, there && sends]) {
+                assert_eq!(u.stage.sys.built(f), want, "{f:?}");
+            }
+            for (f, want) in hears.into_iter().zip([there || wifi, there]) {
+                assert_eq!(u.stage.sys.built(f), want, "{f:?}");
+            }
         }
     }
     // A chip that does not work is not said to listen.

@@ -73,7 +73,7 @@
   "id": "10-radios",
   "group": "System",
   "note": "Radios. Every transmitter in one place, with what it is doing and what it costs. A row opens its page; only the switch switches.",
-  "black": 0.121,
+  "black": 0.126,
   "grey": false
  },
  {
@@ -378,10 +378,24 @@
   "grey": false
  },
  {
+  "id": "31d-only-listens",
+  "group": "Communication",
+  "note": "A conversation of the mesh while the radio only listens. There is no field, so that nobody waits for an answer to what was never sent.",
+  "black": 0.091,
+  "grey": false
+ },
+ {
+  "id": "31e-not-checked",
+  "group": "Communication",
+  "note": "A message by Reticulum whose sender's key is not known yet: anybody could have written it. Who has said no name has the ends of the address.",
+  "black": 0.101,
+  "grey": false
+ },
+ {
   "id": "32-nodes",
   "group": "Communication",
   "note": "Who is out there. Sorted by when they were last heard; bars show the signal of the last packet.",
-  "black": 0.226,
+  "black": 0.224,
   "grey": false
  },
  {
@@ -395,7 +409,14 @@
   "id": "32c-stranger",
   "group": "Communication",
   "note": "A node that was only heard makes room for others when the list is full. Keep in its menu, or a message to it, makes it stay.",
-  "black": 0.228,
+  "black": 0.227,
+  "grey": false
+ },
+ {
+  "id": "32d-nobody",
+  "group": "Communication",
+  "note": "Nobody was heard. Who was only heard is forgotten at a restart, so the page says since when, and what the radio does.",
+  "black": 0.091,
   "grey": false
  },
  {
@@ -424,6 +445,27 @@
   "group": "Communication",
   "note": "A channel. Shows what protects it in plain words, and who can read it.",
   "black": 0.114,
+  "grey": false
+ },
+ {
+  "id": "36-reticulum",
+  "group": "Communication",
+  "note": "Messages by Reticulum. The owner enters a server; nothing connects before that and the switch. The address stands in fours, to be read out.",
+  "black": 0.119,
+  "grey": false
+ },
+ {
+  "id": "36b-no-address",
+  "group": "Communication",
+  "note": "The same before anything was entered. The second line of the switch says what is missing.",
+  "black": 0.114,
+  "grey": false
+ },
+ {
+  "id": "36c-write-to",
+  "group": "Communication",
+  "note": "Writes to somebody whose address was read out. The digits stand again in fours, to compare them.",
+  "black": 0.082,
   "grey": false
  },
  {

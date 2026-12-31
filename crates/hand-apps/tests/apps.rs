@@ -576,6 +576,50 @@ fn a_message_that_is_too_long_waits() {
     assert_eq!(lines_of(&s, 1), before + 1);
 }
 
+/// The radio only listens, and messages go over the Wi-Fi.
+#[test]
+fn nothing_is_written_to_a_mesh_that_only_listens() {
+    let mut s = Stage::new();
+    s.sys.comms.listens = true;
+    s.sys.gps = true;
+    s.open(Id::Conversation, 1);
+    let before = lines_of(&s, 1);
+    s.type_text("On my way");
+    s.switch(Switch::Shift);
+    s.switch(Switch::Enter);
+    // Where the button to send is, and that for the position.
+    s.tap(218, 268);
+    s.tap(45, 303);
+    s.keys(&[Key::Right, Key::Enter]);
+    assert_eq!((lines_of(&s, 1), s.sys.draft(1).is_none()), (before, true));
+}
+
+#[test]
+fn a_server_is_entered_and_somebody_written_to() {
+    let mut s = Stage::new();
+    s.sys.comms.listens = true;
+    s.open(Id::Post, 0);
+    s.type_text("rns.example.org");
+    assert!(s.sys.post().server.is_empty(), "half a name is nobody's server");
+    // The switch asks for an address of our own first.
+    s.tap(210, 38);
+    assert!(!s.sys.post().on);
+    s.sys.make_identity();
+    s.tap(210, 38);
+    let p = s.sys.post();
+    assert_eq!((p.on, p.server.as_str(), p.port), (true, "rns.example.org", 4242));
+    s.keys(&[Key::Command('N')]);
+    s.type_text("9f3a21c4 d0010203 04050607 0809abc");
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::WriteTo, "a digit is missing");
+    s.type_text("d");
+    s.keys(&[Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::Conversation);
+    s.type_text("Hello");
+    s.tap(218, 268);
+    assert_eq!((lines_of(&s, 6), s.sys.message(6, 0).unwrap().text.as_str()), (1, "Hello"));
+}
+
 #[test]
 fn a_position_leaves_only_after_a_question() {
     let mut s = Stage::new();

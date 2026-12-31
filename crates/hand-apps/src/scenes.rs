@@ -29,7 +29,7 @@ const LUNCH: u32 = 9;
 type Scene = fn(&mut Stage);
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 192] = [
+pub static SCENES: [(&str, Scene); 198] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -279,6 +279,14 @@ pub static SCENES: [(&str, Scene); 192] = [
         s.sys.comms.deceive();
         s.open(Id::Conversation, 2);
     }),
+    ("31d-only-listens", |s| {
+        s.sys.comms.listens = true;
+        s.open(Id::Conversation, 2);
+    }),
+    ("31e-not-checked", |s| {
+        s.sys.comms.doubt();
+        s.open(Id::Conversation, 6);
+    }),
     ("32-nodes", |s| {
         s.open(Id::Nodes, 0);
         s.keys(&[Key::Down]);
@@ -291,6 +299,10 @@ pub static SCENES: [(&str, Scene); 192] = [
         s.sys.comms.stranger = Some(4);
         s.open(Id::Nodes, 0);
         s.keys(&[Key::Down, Key::Down, Key::Down, Key::Down]);
+    }),
+    ("32d-nobody", |s| {
+        s.sys.comms.nobody = true;
+        s.open(Id::Nodes, 0);
     }),
     ("33-phone", |s| {
         s.sys.modem = true;
@@ -308,6 +320,15 @@ pub static SCENES: [(&str, Scene); 192] = [
         s.open(Id::InCall, 0);
     }),
     ("35-channel", |s| s.open(Id::Channel, 1)),
+    ("36-reticulum", |s| {
+        s.sys.comms.join_post();
+        s.open(Id::Post, 0);
+    }),
+    ("36b-no-address", |s| s.open(Id::Post, 0)),
+    ("36c-write-to", |s| {
+        s.open(Id::WriteTo, 0);
+        s.type_text("9f3a21c4d00102030405");
+    }),
     ("40-map", |s| {
         s.sys.gps = true;
         s.open(Id::Maps, 0);

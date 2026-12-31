@@ -24,8 +24,8 @@ fn acquainted() -> (Clock, Device, Device) {
     let (clock, mut a, mut b) = two();
     a.line.announce();
     b.line.announce();
-    a.line.set_known(0, Some(Known { address: b.address(), public: None }));
-    b.line.set_known(0, Some(Known { address: a.address(), public: None }));
+    a.line.set_known(0, Some(Known { address: b.address(), mine: true, public: None }));
+    b.line.set_known(0, Some(Known { address: a.address(), mine: true, public: None }));
     pass(&clock, &mut [&mut a, &mut b], 3_000, all);
     assert_eq!((a.heard.len(), b.heard.len()), (1, 1));
     (clock, a, b)
@@ -136,21 +136,20 @@ fn it_is_silent_until_the_owner_wants_something() {
 fn a_message_waits_for_a_network_and_for_its_receiver() {
     let (clock, mut a, mut b) = two();
     a.online = false;
-    a.line.set_known(0, Some(Known { address: b.address(), public: None }));
+    b.worker.stopped.set(true);
+    a.line.set_known(0, Some(Known { address: b.address(), mine: true, public: None }));
     a.line.send(7, b.address(), DAY, "Later");
     pass(&clock, &mut [&mut a, &mut b], 5_000, all);
     assert!(a.became.is_empty(), "it only waits");
     a.online = true;
-    // It asks where Ben is, who has no work done for an announce yet.
+    // It asks where Ben is, who has not done the work for an answer yet.
     pass(&clock, &mut [&mut a, &mut b], 5_000, all);
     assert!(a.became.is_empty() && a.worker.asked.borrow().contains(&Work::PATH_REQUEST));
-    b.line.announce();
-    pass(&clock, &mut [&mut a, &mut b], 3_000, all);
-    // Ben cannot check who it is from, and asks in vain.
-    assert_eq!((a.became.as_slice(), b.pieces.len()), (&[(7, Became::Sent)][..], 0));
-    pass(&clock, &mut [&mut a, &mut b], 8_000, all);
+    b.worker.stopped.set(false);
+    // Neither of them has announced anything: each answers the other's question.
+    pass(&clock, &mut [&mut a, &mut b], 5_000, all);
     assert_eq!(a.became, [(7, Became::Sent), (7, Became::Delivered)]);
-    assert_eq!((b.texts(), b.pieces[0].proven), (vec!["Later"], false));
+    assert_eq!((b.texts(), b.pieces[0].proven), (vec!["Later"], true));
 }
 
 /// Who is not known is asked for, and answers without a wish of their owner.
@@ -339,7 +338,7 @@ fn who_wants_no_strangers_hears_none_of_them() {
     a.give(x.message(&a, DAY, "Hello").as_bytes());
     pass(&clock, &mut [&mut a], 20_000, |_, p| panic!("it answers {p:?}"));
     assert!(a.pieces.is_empty());
-    let known = Known { address: lxmf::delivery_address(x.me.public()), public: None };
+    let known = Known { address: lxmf::delivery_address(x.me.public()), mine: true, public: None };
     a.line.set_known(3, Some(known));
     a.give(x.message(&a, DAY + 1, "And now?").as_bytes());
     pass(&clock, &mut [&mut a], 1_000, all);

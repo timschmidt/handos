@@ -386,6 +386,25 @@ def sent_earlier(c):
     answer_below(c, "", 133)
 
 
+@screen("31d-only-listens", "A conversation of the mesh while the radio only listens. There is no field, so that nobody waits for an answer to what was never sent.", COM)
+def only_listens(c):
+    ui.title(c, "Priya Devi", back=True)
+    bubble(c, TOP + 8, "see you at half past", True, "09:51 · Delivered · 1 hop")
+    c.rect(0, BOT - 36, W, 1)
+    c.text(8, BOT - 29, "The radio only listens.", "smallb")
+    c.text(8, BOT - 15, "Nothing can be sent to the mesh.", "small")
+    ui.bar(c)
+
+
+@screen("31e-not-checked", "A message by Reticulum whose sender's key is not known yet: anybody could have written it. Who has said no name has the ends of the address.", COM)
+def not_checked(c):
+    ui.title(c, "5c0be210…44d17a09", back=True)
+    c.text(8, TOP + 5, "Only heard, never written to", "smallb")
+    c.rect(0, TOP + 18, W, 1)
+    bubble(c, TOP + 27, "The path is clear up to the hut", False, "sender not checked · 10:12 · 3 hops")
+    answer_below(c, "", 240)
+
+
 @screen("32-nodes", "Who is out there. Sorted by when they were last heard; bars show the signal of the last packet.", COM)
 def nodes(c, focus=1, only_heard=None):
     ui.title(c, "Mesh nodes", back=True)
@@ -407,12 +426,23 @@ def nodes(c, focus=1, only_heard=None):
         if not sel:
             c.dots(8, y + 33, 224)
     ui.scrollbar(c, 0, 7, 14, TOP + 26, 238)
-    ui.bar(c, "Message", "Trace", right=("pop:MeshCore",))
+    ui.bar(c, "Message", "Trace", right=("pop:All",))
 
 
 @screen("32c-stranger", "A node that was only heard makes room for others when the list is full. Keep in its menu, or a message to it, makes it stay.", COM)
 def stranger(c):
     nodes(c, 4, 4)
+
+
+@screen("32d-nobody", "Nobody was heard. Who was only heard is forgotten at a restart, so the page says since when, and what the radio does.", COM)
+def nobody(c):
+    ui.title(c, "Mesh nodes", back=True)
+    ui.tabs(c, TOP, ("Heard", "Map", "Channels"), 0)
+    c.icon(ui.app_icon("mesh"), 104, 62)
+    c.text(120, 142, "Nobody heard", "head", align="c")
+    c.text(120, 168, "since the last start", align="c")
+    c.text(120, 186, "The radio has listened for 3 h.", align="c")
+    ui.bar(c)
 
 
 @screen("33-phone", "Phone (4G model). Digits come from the number keys without alt; tapping works too.", COM)
@@ -730,6 +760,57 @@ def hostkey(c):
     x, y, w = ui.dialog(c, "New host", "First time connecting to ridge-gw. Compare its key:", [("Cancel", {"default": True}), ("Trust", {})], extra=62)
     for i, s in enumerate(("ED25519 SHA256:", "q7Yw2mXc0PZ5tB9dLkVh", "R1sGf8uNa3JeTi6WoQx4", "EbK")):
         c.text(x + 14, y + 6 + i * 13, s, "term")
+
+
+# -- Reticulum -----------------------------------------------------------------
+def post(c, state, on, server, address, said, by_itself, focus):
+    ui.title(c, "Reticulum", back=True)
+    ui.row(c, TOP, "Connect over Wi-Fi", state, bold=True, toggle=on)
+    y = TOP + ROW + 5
+    c.text(8, y + 9, "Server", "smallb")
+    ui.field(c, 56, y, 112, server, focus, 26, ph="Host name")
+    ui.field(c, 172, y, 60, "", False, 26, ph="4242")
+    c.text(8, y + 40, "Name", "smallb")
+    ui.field(c, 56, y + 31, 176, "Heron", False, 26)
+    c.dots(8, y + 64, 224)
+    c.text(8, y + 72, "Your address", "smallb")
+    if address:
+        c.text(232, y + 72, said, "small", align="r")
+        for i, half in enumerate(address):
+            c.text(8, y + 87 + 15 * i, half, "uib")
+    else:
+        c.para(8, y + 86, "Others need it to write to you. Its key stays on this device.", 130, "small", lead=12)
+        ui.button(c, 146, y + 86, 86, "Make one")
+    y += 124
+    c.dots(8, y - 1, 224)
+    ui.row(c, y, "Announce by itself", "At each connection", toggle=by_itself)
+    ui.row(c, y + ROW, "Messages of strangers", "Of people you never wrote to", toggle=True, rule=False)
+
+
+@screen("36-reticulum", "Messages by Reticulum. The owner enters a server; nothing connects before that and the switch. The address stands in fours, to be read out.", COM)
+def reticulum(c):
+    post(c, "Connected", True, "rns.example.org", ("9f3a 21c4 d001 0203", "0405 0607 0809 abcd"), "announced 12 min ago", True, False)
+    ui.bar(c, "Announce", right=("Write to…",))
+
+
+@screen("36b-no-address", "The same before anything was entered. The second line of the switch says what is missing.", COM)
+def no_address(c):
+    post(c, "Enter a server first", False, "", None, "", False, True)
+    ui.bar(c, ("Announce", {"disabled": True}), right=("Write to…",))
+
+
+@screen("36c-write-to", "Writes to somebody whose address was read out. The digits stand again in fours, to compare them.", COM)
+def write_to(c):
+    ui.title(c, "Write to…", back=True)
+    c.text(8, 32, "Their address", "smallb")
+    ui.field(c, 8, 46, 224, "9f3a21c4d00102030405", True, 26)
+    c.text(232, 78, "20 of 32", "small", align="r")
+    c.text(8, 78, "9f3a 21c4 d001 0203")
+    c.text(8, 93, "0405")
+    c.text(8, 130, "Their name", "smallb")
+    ui.field(c, 8, 144, 224, "", False, 26)
+    c.para(8, 180, "The name is for you. They are not told of it.", 224, "small", lead=13)
+    ui.bar(c, ("Write", {"disabled": True, "default": True}))
 
 
 # -- Tools ---------------------------------------------------------------------

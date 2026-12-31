@@ -16,12 +16,13 @@ use crate::listing::NextList;
 use crate::map::Map;
 use crate::nets::{self, Nets};
 use crate::organiser::Organiser;
+use crate::post;
 use crate::reader::Reader;
 use crate::remote::Remote;
 use crate::rune::Desk;
 use crate::ssh;
 use crate::sync::Shared;
-use crate::talk::{Mail, Talk, parse_key};
+use crate::talk::{Mail, Talk, parse_address, parse_key};
 use crate::waste;
 use core::cell::RefCell;
 use core::fmt::{self, Write as _};
@@ -539,6 +540,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         // The time by itself says nothing if it counts from the start.
         self.clocks.set_time(if known { utc } else { 0 }, ms);
         self.talk.set_time(if known { utc } else { 0 }, zone, ms);
+        self.talk.set_listening(self.rest.radio(Radio::Mesh).on == Some(true));
         if known && !core::mem::replace(&mut self.dated, true) {
             self.date_wakes();
         } else if known && before != here {
@@ -610,6 +612,13 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         }
         let offline = (!online).then_some(words.ssh_offline);
         console.exchange(line, offline, |key| keeper.key_seed(organiser, key))
+    }
+
+    /// Carries messages to and from [`post::run`](crate::post::run), as
+    /// [`exchange`](Self::exchange) does for the terminal. The screens should
+    /// hear of the notice.
+    pub fn exchange_post<M: RawMutex>(&mut self, line: &post::Line<M>, online: bool) -> Option<Notice> {
+        self.talk.exchange(line, online)
     }
 
     /// From now on Wi-Fi is [`nets`]'s and not `rest`'s, which only says
@@ -826,6 +835,8 @@ forward!(organiser: Contacts {
         let mesh = self.organiser.mesh_of(id).and_then(|m| self.talk.whose_key(&parse_key(&m)?));
         if let Some((chat, heard)) = mesh {
             (c.chat, c.heard) = (Some(chat), heard);
+        } else if let Some(address) = self.organiser.mesh_of(id).and_then(|m| parse_address(&m)) {
+            c.chat = self.talk.with_address(&address);
         }
         Some(c)
     }
@@ -902,10 +913,7 @@ forward!(talk: Messages {
     &chat_row(i: usize) -> Option<Chat>;
     &chat(id: u32) -> Option<Chat>;
     &whereabouts(chat: u32) -> Option<World>;
-    draft(chat: u32) -> Option<&mut dyn TextBuf>;
     &limit(chat: u32) -> usize;
-    send(chat: u32);
-    send_position(chat: u32);
     mark_read(chat: u32);
     delete_chat(chat: u32);
     restore_chat() -> bool;
@@ -915,9 +923,29 @@ forward!(talk: Messages {
             self.mail.older(stored, back).map(|k| self.talk.line(&k))
         })
     }
+    // A radio that only listens takes nothing: it would wait for ever. This is
+    // the only way in for whatever the owner writes.
+    fn can_write(&self, chat: u32) -> bool {
+        let net = self.talk.chat(chat).map(|c| c.net);
+        net.is_some_and(|n| n == Net::Reticulum || self.rest.built(Feature::Pref(Pref::Region)))
+    }
+    fn draft(&mut self, chat: u32) -> Option<&mut dyn TextBuf> {
+        if self.can_write(chat) { self.talk.draft(chat) } else { None }
+    }
+    fn send(&mut self, chat: u32) {
+        if self.can_write(chat) {
+            self.talk.send(chat);
+        }
+    }
+    fn send_position(&mut self, chat: u32) {
+        if self.can_write(chat) {
+            self.talk.send_position(chat);
+        }
+    }
 });
 forward!(talk: MeshNet {
     &nodes() -> usize;
+    &listening() -> Option<u32>;
     &node(i: usize) -> Option<Node>;
     &channels() -> usize;
     &channel(i: usize) -> Option<Channel>;
@@ -925,9 +953,20 @@ forward!(talk: MeshNet {
     set_channel(id: u32, notify: u8, share_position: bool);
     new_key(id: u32);
     leave(id: u32);
-    trace(i: usize) -> Traced;
     keep_node(id: u32);
     delete_node(id: u32);
+    = fn trace(&mut self, i: usize) -> Traced {
+        if self.rest.built(Feature::Pref(Pref::Region)) { self.talk.trace(i) } else { Traced::No }
+    }
+});
+forward!(talk: Post {
+    &post() -> PostState;
+    set_server(server: &str, port: u16);
+    set_post(on: bool, by_itself: bool, strangers: bool);
+    make_identity();
+    forget_identity();
+    announce();
+    write_to(address: &str, name: &str) -> Option<u32>;
 });
 
 forward!(rest: Device {

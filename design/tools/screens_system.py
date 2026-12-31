@@ -186,7 +186,7 @@ def radios(c):
         c.text(8, y + 15 + i * 13, n, "small")
         ui.progress(c, 60, y + 15 + i * 13, 140, v)
         c.text(232, y + 15 + i * 13, f"{round(v * 100)}%", "small", align="r")
-    ui.bar(c, "Region…", "Details")
+    ui.bar(c, "Region…", "Details", right=("Reticulum",))
 
 
 @screen("11-setup", "First start. Six steps, all skippable except the radio region, without which LoRa stays off.")

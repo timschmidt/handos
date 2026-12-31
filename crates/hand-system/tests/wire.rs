@@ -5,13 +5,15 @@
 mod cable;
 
 use cable::{Card, Tasks, cable, until};
-use embassy_futures::join::join;
+use embassy_futures::{join::join, select::select, yield_now};
 use embassy_net::tcp::TcpSocket;
 use embassy_net::{Config, ConfigV4, Ipv4Address, Ipv4Cidr, Runner, Stack, StackResources, StaticConfigV4};
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex as Cs;
-use embassy_time::{Duration, Timer, with_timeout};
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex as Cs, signal::Signal};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 use embedded_io_async::{Read, Write};
+use hand_rns::stamp::{Job, STAMP, Search, Work};
 use hand_system::online::Online;
+use hand_system::post::{self, Account, Way, Worker};
 use hand_system::sockets::{Buffers, Sockets};
 use hand_system::ssh::Dial;
 use hand_system::wire::{Wire, carry};
@@ -201,5 +203,71 @@ fn a_dead_line_is_noticed() {
         let read = with_timeout(PATIENCE * 2, from.read(&mut [0; 9])).await;
         assert_eq!(read, Ok(Ok(0)));
         assert!(to.write(b"more").await.is_err());
+    });
+}
+
+/// Finds stamps at once.
+#[derive(Default)]
+struct Quick(Signal<Cs, Job>);
+
+impl Worker for Quick {
+    fn begin(&self, job: Job) {
+        self.0.signal(job);
+    }
+    async fn found(&self) -> [u8; STAMP] {
+        let mut search = Search::from(self.0.wait().await);
+        std::iter::repeat_with(|| search.step(10_000)).flatten().next().unwrap()
+    }
+}
+
+struct Now;
+
+impl hand_ssh::Time for Now {
+    fn now(&self) -> u64 {
+        Instant::now().as_millis()
+    }
+    async fn sleep(&self, ms: u64) {
+        Timer::after_millis(ms).await;
+    }
+}
+
+/// The connection to a Reticulum server shares its thread with SSH, where a
+/// login reckons for long without giving way. Here even the network waits for
+/// it, which on the device has a thread of its own.
+#[test]
+fn a_login_that_reckons_does_not_end_the_connection_for_messages() {
+    run(async |far, _, _, heard| {
+        let mut far = far();
+        let line: post::Line<Cs> = post::Line::new();
+        line.set_world(true, 1_790_000_000, 0);
+        line.set_account(Some(&Account {
+            server: THERE.into(),
+            port: 22,
+            secret: [7; 64],
+            name: "Anna".into(),
+            stamp: None,
+            on: true,
+            by_itself: false,
+            strangers: true,
+        }));
+        let (worker, mut buffers) = (Quick::default(), Box::new(post::Buffers::new()));
+        let dice = |out: &mut [u8]| out.fill(5);
+        let login = async {
+            // Twice as long as it takes to give a silent connection up.
+            for i in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                yield_now().await;
+                if i == 20 {
+                    line.announce();
+                }
+            }
+            Timer::after_millis(200).await;
+        };
+        let effort = Work::whole(8);
+        _ = select(post::run(&line, &mut far, &Now, dice, &worker, effort, &mut buffers), login).await;
+        assert_eq!(line.state().0, Way::Open);
+        let heard = heard.borrow();
+        assert_eq!(heard.len(), 1, "one connection all the time");
+        assert!(heard[0].len() > 100, "and the announce went out meanwhile");
     });
 }

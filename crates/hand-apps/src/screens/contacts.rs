@@ -194,9 +194,20 @@ impl ContactCard {
         let (s, mut nav) = (cx.s, Nav::Stay);
         let place = |i: i32| Rect::new(8 + i * 76, 94, 72, 28);
         let message = Button::new(s.message);
-        let message = if p.chat.is_some() { message.enter() } else { message.disabled(s.not_on_mesh) };
+        // An address of the other network does before anybody was heard.
+        let address: Option<Str<80>> = cx.sys.text(Field::Mesh, self.id).map(|t| t.text().into());
+        let new = address.filter(|a| p.chat.is_none() && a.chars().filter(char::is_ascii_hexdigit).count() == 32);
+        let message = match p.chat {
+            Some(c) if !cx.sys.can_write(c) => message.disabled(s.mesh_listens),
+            None if new.is_none() => message.disabled(s.not_on_mesh),
+            _ => message.enter(),
+        };
         if ui.autofocus().button(place(0), message) {
-            nav = Nav::Go(Id::Conversation, p.chat.unwrap_or(0));
+            let chat = p.chat.or_else(|| cx.sys.write_to(new.as_deref()?, &p.name));
+            match chat {
+                Some(c) => nav = Nav::Go(Id::Conversation, c),
+                None => cx.toast(s.post_bad_address),
+            }
         }
         // Only who tells us where they are can be found.
         let at = p.chat.and_then(|chat| cx.sys.whereabouts(chat));

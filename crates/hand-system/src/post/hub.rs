@@ -5,6 +5,7 @@ use super::line::{Became, FRIENDS, Heard, Line, OUT, Out, Piece, Rng, Told};
 use super::{LONGEST, RAW, Room, Worker};
 use crate::ssh::Ring;
 use embassy_sync::blocking_mutex::raw::RawMutex;
+use hand_meshcore::model::Name;
 use hand_rns::announce::{self, Announce, Contents, Stamp};
 use hand_rns::frame::Framing;
 use hand_rns::identity::{Identity, Public, Receipt, prove};
@@ -207,14 +208,6 @@ pub struct Core {
 
 fn first8(id: &[u8; 32]) -> u64 {
     u64::from_le_bytes(core::array::from_fn(|i| id[i]))
-}
-
-/// A name that anybody may have chosen, in one line.
-fn name(b: &[u8]) -> Str<32> {
-    let mut s = Str::<32>::new();
-    let text = b.utf8_chunks().next().map_or("", |c| c.valid());
-    text.chars().filter(|c| !c.is_control()).for_each(|c| s.push(c));
-    s.trim().into()
 }
 
 impl Core {
@@ -449,7 +442,7 @@ impl Core {
 
     fn heard<M: RawMutex>(&mut self, line: &Line<M>, a: &Announce<'_>, now: u64) {
         let profile = Profile::parse(a.app_data);
-        let known = line.who(&a.address).is_some();
+        let known = line.who(&a.address).is_some_and(|k| k.mine);
         if let Some(p) = self.node.paths.get_mut(&a.address) {
             (p.note, p.keep) = (profile.cost, known);
         }
@@ -459,7 +452,8 @@ impl Core {
                 g.next = now;
             }
         }
-        let h = Heard { address: a.address, public: a.public, name: name(profile.name), hops: a.hops };
+        let name = profile.name.utf8_chunks().next().map_or("", |c| c.valid());
+        let h = Heard { address: a.address, public: a.public, name: Name::new(name).as_str().into(), hops: a.hops };
         line.tell_heard(h, known);
     }
 
@@ -586,10 +580,11 @@ impl Core {
             return;
         }
         let (allowed, full) = line.with(|s| {
-            let full = s.known.iter().all(Option::is_some);
+            // Everybody else makes room.
+            let full = s.known.iter().all(|k| k.is_some_and(|k| k.mine));
             (s.account.as_ref().is_some_and(|a| a.strangers), full)
         });
-        if line.who(&m.from).is_none() && (!allowed || full) {
+        if !line.who(&m.from).is_some_and(|k| k.mine) && (!allowed || full) {
             return;
         }
         if self.key(line, &m.from).is_some() {
@@ -614,7 +609,7 @@ impl Core {
         }
         // The cast saturates.
         let time = m.time as u32;
-        let head = Piece { from: m.from, public, time, hops, proven: public.is_some(), text: Str::new() };
+        let head = Piece { from: m.from, public, time, hops, proven: public.is_some(), part: 0, text: Str::new() };
         if line.tell_message(&head, m.title, m.content) {
             self.seen[self.seen_at] = first8(&m.id);
             self.seen_at = (self.seen_at + 1) % self.seen.len();
@@ -647,7 +642,7 @@ impl Core {
         rng: &mut Rng,
     ) {
         if line.with(|s| core::mem::take(&mut s.known_changed)) {
-            self.node.paths.keep_only(|a| line.who(a).is_some());
+            self.node.paths.keep_only(|a| line.who(a).is_some_and(|k| k.mine));
         }
         self.read_one(line, slot, room, now, rng);
         while let Some((i, _, packet)) = self.node.due(now) {
@@ -793,7 +788,12 @@ impl Core {
     fn employ<M: RawMutex, W: Worker>(&mut self, line: &Line<M>, worker: &W, effort: Work, now: u64, rng: &mut Rng) {
         let before = self.task.take();
         let needed = |t: &Task| match t {
-            Task::Announce => line.with(|s| s.account.as_ref().is_some_and(|a| a.stamp.is_none()) && s.announce),
+            // Whoever gets a message asks whose it is, and that answer needs
+            // the same work.
+            Task::Announce => line.with(|s| {
+                let wanted = s.announce || self.asked_for || s.out.iter().any(Option::is_some);
+                wanted && s.account.as_ref().is_some_and(|a| a.stamp.is_none())
+            }),
             Task::Message { number, .. } => self.going.iter().flatten().any(|g| g.number == *number),
             Task::Path { wanted, .. } => self.waits_for(wanted),
         };

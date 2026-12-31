@@ -65,7 +65,7 @@ pub fn app_of(id: Id, arg: u32) -> Option<usize> {
         ContactCard | ContactEdit => Contacts,
         TaskEdit => Tasks,
         NoteEdit => Notes,
-        Conversation | Nodes | Channel => Messages,
+        Conversation | Nodes | Channel | Post | WriteTo => Messages,
         InCall => Phone,
         Picture => Pictures,
         Library | Shelf | Queue => Music,

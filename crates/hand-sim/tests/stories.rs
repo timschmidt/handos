@@ -348,7 +348,7 @@ fn a_message_is_relayed_delivered_and_answered() {
     // Sam's advert comes over the ridge.
     s.wait(10_000);
     let sam = (0..).map_while(|i| s.stage.sys.node(i)).find(|n| n.name == "Sam Bright").unwrap();
-    assert!(sam.heard == 0 && sam.chat.is_some());
+    assert!(sam.heard == Some(0) && sam.chat.is_some());
     let chat = sam.chat.unwrap();
     s.stage.open(Id::Conversation, chat);
     s.stage.type_text("Are you up yet?");

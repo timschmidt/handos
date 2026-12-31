@@ -76,6 +76,8 @@ pub struct Line {
     pub hops: Option<u8>,
     /// Signal in dBm, if heard without a repeater or measured by the last one.
     pub dbm: Option<i16>,
+    /// Nobody could check that it comes from whom it says.
+    pub unproven: bool,
     /// `Some` for messages of our own.
     pub delivery: Option<Delivery>,
 }
@@ -93,6 +95,9 @@ pub trait Messages {
     fn message(&self, chat: u32, back: usize) -> Option<Line>;
     /// The text being written; it waits in the chat until it is sent.
     fn draft(&mut self, chat: u32) -> Option<&mut dyn TextBuf>;
+    /// Something here can send what is written there. Where it cannot, there is
+    /// no draft either, and nothing is taken.
+    fn can_write(&self, chat: u32) -> bool;
     /// Bytes that one message may have.
     fn limit(&self, chat: u32) -> usize;
     fn send(&mut self, chat: u32);
@@ -132,13 +137,16 @@ pub struct Node {
     /// It stays the same as long as this node is in the list, and nobody else
     /// gets it.
     pub id: u32,
+    pub net: Net,
     /// Only heard: it goes when others need its place.
     pub stranger: bool,
     pub name: Str<32>,
     pub kind: NodeKind,
     pub away: Away,
-    /// Minutes since it was heard.
-    pub heard: u32,
+    /// Minutes since it was heard, if it ever was.
+    pub heard: Option<u32>,
+    /// How many pass on what it sends, where nobody hears it by radio.
+    pub hops: Option<u8>,
     /// 1 to 4.
     pub bars: u8,
     pub chat: Option<u32>,
@@ -173,6 +181,8 @@ pub enum Traced {
 
 pub trait MeshNet {
     fn nodes(&self) -> usize;
+    /// Minutes that the radio has listened without a break, if it does.
+    fn listening(&self) -> Option<u32>;
     /// By the time they were last heard.
     fn node(&self, i: usize) -> Option<Node>;
     fn channels(&self) -> usize;
@@ -188,6 +198,66 @@ pub trait MeshNet {
     /// Deletes a node and what was written with it. For a moment
     /// [`Messages::restore_chat`] brings it back.
     fn delete_node(&mut self, id: u32);
+}
+
+/// The connection to the server of the Reticulum network.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PostWay {
+    #[default]
+    Off,
+    /// There is no Wi-Fi.
+    Offline,
+    Connecting,
+    /// The server does not answer. It is tried again.
+    Failed,
+    Open,
+}
+
+/// Whether the others have heard of us.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PostSaid {
+    #[default]
+    Nothing,
+    /// It is being made, or waits for the connection.
+    Soon,
+    /// So many minutes ago.
+    Ago(u32),
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PostState {
+    /// The messages can be read: not before the first unlocking.
+    pub open: bool,
+    /// Empty until the owner has entered one.
+    pub server: Str<64>,
+    pub port: u16,
+    /// The owner wants the connection.
+    pub on: bool,
+    /// Tell the others of us at each connection.
+    pub by_itself: bool,
+    /// Take messages of people whom the owner does not know.
+    pub strangers: bool,
+    /// Ours, 32 hexadecimal digits. Empty until the owner has made one.
+    pub address: Str<32>,
+    /// The name that the others hear.
+    pub name: Str<32>,
+    pub way: PostWay,
+    pub said: PostSaid,
+}
+
+/// Messages by Reticulum, over the Wi-Fi.
+pub trait Post {
+    fn post(&self) -> PostState;
+    fn set_server(&mut self, server: &str, port: u16);
+    fn set_post(&mut self, on: bool, by_itself: bool, strangers: bool);
+    /// Makes an address of our own, if there is none.
+    fn make_identity(&mut self);
+    /// Deletes it for good. The conversations stay.
+    fn forget_identity(&mut self);
+    /// Tells everybody who we are, as soon as that can be.
+    fn announce(&mut self);
+    /// The conversation with this address, by a name that the owner gives.
+    fn write_to(&mut self, address: &str, name: &str) -> Option<u32>;
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

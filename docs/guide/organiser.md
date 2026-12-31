@@ -43,7 +43,7 @@ Type the first letters of a name to go to it. The star on a contact marks a favo
 | `sym` `L` | **Show category…** |
 | `sym` `E` | **Edit contact**, on the page of a contact |
 
-The buttons that write to somebody or find them on the map need the mesh, which is [not there yet](not-yet.md).
+To write to somebody, put their Reticulum address of 32 digits into **Mesh**. The button that finds them on the map needs a position, which only the mesh tells.
 
 ## Tasks
 

@@ -49,7 +49,7 @@ fn memory_is_as_stated() {
         ("tracks and places", size_of::<Shelf>(), 66),
         ("map easel", size_of::<Easel>(), 64),
         ("terminal", size_of::<Paper>(), 150),
-        ("messages", size_of::<Letters>(), 144),
+        ("messages", size_of::<Letters>(), 157),
         ("their store", size_of::<Bag>(), 146),
         ("vault", size_of::<Safe>(), 211),
         ("SSH", size_of::<Buffers>(), 30),

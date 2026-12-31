@@ -2,7 +2,7 @@ The lock and the vault of HandOS: `no_std`, no allocation, no hardware knowledge
 
 # What the lock protects against, and what not
 
-**Sealed** (encrypted, and changes are noticed): vault entries, private records, SSH keys, messages and conversations, mesh keys, Wi-Fi passwords. **Not sealed:** all other records, settings, maps, files on the card. Setup must say so.
+**Sealed** (encrypted, and changes are noticed): vault entries, private records, SSH keys, messages and conversations, mesh keys, the key and the server for Reticulum, Wi-Fi passwords. **Not sealed:** all other records, settings, maps, files on the card. Setup must say so.
 
 | Who | What they get |
 |---|---|
@@ -34,13 +34,24 @@ A passphrase that a person made up is worth far less than its length suggests. *
 # What stays in memory while locked
 
 - **Vault, private records, SSH keys:** their keys are wiped, and so are open entries and lists, if the caller drops them. The master key and the PIN are gone as soon as unlocking is over.
-- **Mesh and Wi-Fi keys stay,** or the device could not reconnect or receive messages in a pocket. Neither leads to any other key.
+- **Mesh, Reticulum and Wi-Fi keys stay,** or the device could not reconnect or receive messages in a pocket. None of them leads to any other key. The key for Reticulum lies in the PSRAM twice, with the conversations and with the connection.
 - **The key for messages stays too** ([`keys::Keys::messages`]), so that they can be stored as they arrive. **The lock therefore does not protect messages against somebody who can read the memory of the running device:** all of them, old and new, with names, drafts and the secrets of the owner's identities, with which one can write in the owner's name. On the screen they are hidden, and in a copied flash they are sealed like everything else; that copy shows how many there are, how long each is and when it came.
 - **A terminal that is open stays open,** so that a long work goes on in a pocket. The keys of that connection stay in memory, and so does its text, in the PSRAM: what the server has sent, up to the whole scrollback, and with it whatever the owner had it show. Nothing of it is to be seen or typed into until the device is unlocked, but whoever can read the memory reads it, and could go on in the session. The SSH key from the vault is not there: it is wiped as soon as the server has answered to it, and a login that still waits with it ends when the vault is locked. A test on the PC looks for key and password in the memory of the connection; what the compiler for the device leaves where was not looked at. The text is wiped when the owner chooses Disconnect, before a restart, and before the device goes off; when a connection breaks it stays to be read. A crash wipes nothing.
-- **After a restart nobody has typed the PIN yet, so nothing sealed works:** no known Wi-Fi network, no mesh, and no message is received or stored until the first unlocking. What was sent meanwhile comes only if the sender or the network tries again. The alternative would be to store those keys in the open.
+- **After a restart nobody has typed the PIN yet, so nothing sealed works:** no known Wi-Fi network, no mesh, no connection to a Reticulum server, and no message is received or stored until the first unlocking. What was sent meanwhile comes only if the sender or the network tries again. The alternative would be to store those keys in the open.
 - **Private records** (`hand-pim`): titles, names and hashes of phone numbers are wiped. Its index keeps, for each private record, its number, its kind, its category and its place in flash, for notes also the time of the last change. All of that is readable in a copied flash too.
 - **Private alarms** can go on ringing, without a title: number and time of up to 64 of them within the next 30 days stay in memory. Whoever reads the memory learns *when* the owner has private appointments, not which. After a restart they are silent until the first unlocking; the lock screen should say so. Alarms of ordinary events always ring.
 - [`keys::Keys::forget`] wipes everything, for switching off or on request. Together with closing the message log (`Messages::close`) this is the lock for a border or a theft, and it costs what a restart costs: no messages until the next unlocking.
+
+# Messages by Reticulum
+
+The server that the owner enters is not trusted, and neither is anybody behind it.
+
+- **It learns** the address of the owner's network, when they are connected, and to which addresses messages go and come, when and how long they are. It cannot read them, or change them unseen. The line to it is not encrypted, so whoever watches that learns the same.
+- **No forward secrecy:** single packets are encrypted to the lasting key of the receiver. Who records them and later gets that key reads them. Only what comes over a link has keys of its own.
+- **It can hold back** messages, and send old ones again. A repeated one is shown once, as long as it is among the messages that are kept. *Delivered* cannot be forged: the receiver's key has signed it.
+- **It can send whatever it likes, as fast as it likes.** Tables have fixed sizes, signatures are checked a few at a time and give way to the terminal, and those who were only heard push out only each other. Strangers who write have at most 16 places, never those of the owner's people, and one notice until somebody has read it. What a flood can still do is use the battery, and push out the messages of other strangers.
+- **A name proves nothing.** What somebody announces never replaces a name that the owner gave, and of two with the same name each has the end of the address behind it. The address is the only proof, and it is as good as the way it was passed on.
+- **A message whose sender's key is not known** is shown and marked as not checked. Once the key is there, a message with a wrong signature is dropped.
 
 # How sure the wiping is
 

@@ -251,10 +251,14 @@ impl Device for Bare {
                 matches!(a, Action::Clean | Action::Restart | Action::Install | Action::SwitchOff)
             }
             Feature::Pref(p) => !matches!(p, Pref::RowSize | Pref::LookForUpdates | Pref::EarlyVersions),
-            // Until a radio sends, by mesh or as text messages.
-            Feature::App(Id::Messages) => self.modem || self.can_mesh(),
+            // Until something sends, by mesh, over the Wi-Fi or as text messages.
+            Feature::App(Id::Messages) => self.modem || self.can_mesh() || self.radios[Radio::Wifi as usize].is_some(),
+            Feature::App(Id::Post | Id::WriteTo) => self.radios[Radio::Wifi as usize].is_some(),
             // To hear who is near is enough for these.
-            Feature::App(Id::Nodes | Id::Channel) => self.radios[Radio::Mesh as usize].is_some(),
+            Feature::App(Id::Channel) => self.radios[Radio::Mesh as usize].is_some(),
+            Feature::App(Id::Nodes) => {
+                self.radios[Radio::Mesh as usize].is_some() || self.radios[Radio::Wifi as usize].is_some()
+            }
             // Without Wi-Fi there is no way to a host.
             Feature::App(Id::Hosts) => self.radios[Radio::Wifi as usize].is_some(),
             Feature::App(_) => true,

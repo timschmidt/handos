@@ -1,9 +1,10 @@
 //! `32-nodes`, `32b-channels` and `35-channel`.
 
 use super::Id;
+use super::contacts::hops_text;
 use super::parts::{choose, restore_list, save_list};
 use crate::screen::{Cx, Gone, Message, Nav, Question, Resume, Screen};
-use crate::services::{Away, Feature, NodeKind, Pref, Traced};
+use crate::services::{Away, Feature, Net, Node, NodeKind, Pref, Radio, Traced};
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, UI};
 use hand_ui::{
     Button, CONTENT, Ink, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_row, icons, signal_bars, text,
@@ -40,22 +41,46 @@ const DELETE: u16 = 1;
 pub struct Nodes {
     tab: usize,
     lists: [ListState; 2],
+    /// 0 for all, else one more than the place in `Strings::nets`.
+    net: usize,
 }
 
+const NETS: [Net; 2] = [Net::MeshCore, Net::Reticulum];
+
 impl Nodes {
+    /// The nodes of the network that is shown, with their places in the list
+    /// of all.
+    fn shown<'a>(&self, cx: &'a Cx<'_>) -> impl Iterator<Item = (usize, Node)> + 'a {
+        let net = self.net.checked_sub(1).and_then(|n| NETS.get(n)).copied();
+        let all = (0..cx.sys.nodes()).filter_map(|i| Some((i, cx.sys.node(i)?)));
+        all.filter(move |(_, n)| net.is_none_or(|net| n.net == net))
+    }
+
+    fn chosen(&self, cx: &Cx<'_>) -> Option<(usize, Node)> {
+        self.shown(cx).nth(self.lists[0].sel())
+    }
+
     fn heard(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>, area: Rect) -> Nav {
         let s = cx.s;
-        let open = ui.autofocus().list(area, ROW, cx.sys.nodes(), &mut self.lists[0], |c, r, i, on| {
-            let Some(n) = cx.sys.node(i) else { return };
+        let count = self.shown(cx).count();
+        let mut list = self.lists[0];
+        let open = ui.autofocus().list(area, ROW, count, &mut list, |c, r, i, on| {
+            let Some((_, n)) = self.shown(cx).nth(i) else { return };
             let ink = if on { Ink::White } else { Ink::Black };
             c.fill(r, if on { Ink::Black } else { Ink::White });
-            c.image(9, r.y + 11, signal_bars(n.bars), ink);
-            let when = s.age(n.heard);
+            let by_radio = n.net == Net::MeshCore;
+            c.image(9, r.y + 11, if by_radio { signal_bars(n.bars) } else { &icons::STATUS_WIFI }, ink);
+            let when = n.heard.map_or(Str::new(), |h| s.age(h));
             let end = c.text_right(232, r.y + 7, &when, &SMALL, ink);
             c.text_fit(28, r.y + 6, end - 36, &n.name, &UI, ink);
-            let kind = s.node_kinds.get(n.kind as usize).copied().unwrap_or("");
+            let kind = if by_radio { s.node_kinds.get(n.kind as usize) } else { s.nets.get(n.net as usize) };
+            let kind = kind.copied().unwrap_or("");
             let sort: Str<48> = if n.stranger { text!("{kind}, {}", s.stranger) } else { kind.into() };
             let line: Str<96> = match n.away {
+                _ if !by_radio => match n.hops {
+                    Some(h) => text!("{sort} · {}", hops_text(s, h)),
+                    None => sort.as_str().into(),
+                },
                 Away::At(m, deg) => text!("{sort} · {} {}", distance(cx, m), s.compass[compass(deg)]),
                 Away::Somewhere => text!("{sort} · {}", s.unknown_distance),
                 Away::Untold => text!("{sort} · {}", s.no_position),
@@ -65,21 +90,49 @@ impl Nodes {
                 c.dots(8, r.bottom() - 1, 224, Ink::Black);
             }
         });
-        let sel = self.lists[0].sel();
-        let node = cx.sys.node(sel);
+        self.lists[0] = list;
+        if count == 0 {
+            // Those of the mesh who were only heard are forgotten at a restart.
+            let radio = cx.sys.radio(Radio::Mesh);
+            let state: Str<64> = match (radio.on, cx.sys.listening()) {
+                _ if self.net == 2 => Str::new(),
+                (Some(false), _) => s.mesh_is_off.into(),
+                (Some(true), Some(m)) if radio.detail != s.chip_silent => text!("{} {}.", s.mesh_since, s.age(m)),
+                (Some(true), _) => radio.detail.as_str().into(),
+                (None, _) => Str::new(),
+            };
+            let why: Str<96> = text!("{}\n{state}", s.since_start);
+            ui.empty(&icons::APP_MESH, s.nobody_heard, &why, None);
+        }
+        let node = self.chosen(cx);
         let mut bar = ui.bar();
-        let sends = can_send(cx);
-        let message = sends && (bar.left(s.message) || matches!(open, Some(ListEvent::Open(_))));
-        if sends && bar.left(s.trace) && node.is_some() {
-            let done = match cx.sys.trace(sel) {
+        // What the radio cannot send may still go to those on the other network.
+        let sends = can_send(cx) && count > 0;
+        let writes = sends || node.is_some_and(|n| n.1.chat.is_some_and(|c| cx.sys.can_write(c)));
+        let message = writes && (bar.left(s.message) || matches!(open, Some(ListEvent::Open(_))));
+        let traced = node.filter(|n| n.1.net == Net::MeshCore);
+        if sends
+            && bar.left(if traced.is_some() { s.trace.into() } else { Button::new(s.trace).disabled(s.nets[0]) })
+            && let Some((i, _)) = traced
+        {
+            let done = match cx.sys.trace(i) {
                 Traced::Sent => s.trace_sent,
                 Traced::TooFar => s.trace_too_far,
                 Traced::No => s.not_now_sent,
             };
             cx.toast(done);
         }
-        _ = bar.pop(s.nets[0]);
-        match node.filter(|_| message) {
+        if count == 0 && self.net == 0 {
+            // Nothing to choose from.
+        } else if cx.sys.built(Feature::App(Id::Post)) {
+            let name = self.net.checked_sub(1).and_then(|n| s.nets.get(n)).copied().unwrap_or(s.all);
+            if bar.pop(name) {
+                choose(cx, 0, [s.all, s.nets[0], s.nets[1]], Some(self.net));
+            }
+        } else {
+            _ = bar.pop(s.nets[0]);
+        }
+        match node.map(|n| n.1).filter(|_| message) {
             Some(n) if n.chat.is_some() => return Nav::Go(Id::Conversation, n.chat.unwrap_or(0)),
             Some(n) if n.kind != NodeKind::Person => cx.toast(s.node_kinds[n.kind as usize]),
             Some(_) => cx.toast(s.not_on_mesh),
@@ -101,6 +154,9 @@ impl Nodes {
             let lock = (!ch.public).then_some(&icons::STATUS_LOCK);
             draw_row(c, r, &Row::new(&ch.name).second(&sub).corner(&when).mark(lock), on);
         });
+        if cx.sys.channels() == 0 {
+            ui.empty(&icons::APP_MESH, s.no_channels, "", None);
+        }
         let mut bar = ui.bar();
         if cx.planned() {
             _ = bar.left(s.new) | bar.left(s.join_channel);
@@ -136,7 +192,7 @@ impl Screen for Nodes {
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
-        let Some(n) = cx.sys.node(self.lists[0].sel()).filter(|_| self.tab == 0) else { return };
+        let Some((_, n)) = self.chosen(cx).filter(|_| self.tab == 0) else { return };
         if n.stranger {
             m.item(cx.s.keep_node, 'K', KEEP);
         }
@@ -147,8 +203,9 @@ impl Screen for Nodes {
         let s = cx.s;
         // The list may have moved while the menu was open, so the name is
         // said.
-        let node = cx.sys.node(self.lists[0].sel());
+        let node = self.chosen(cx).map(|n| n.1);
         match (m, node) {
+            (Message::Chosen(i), _) => (self.net, self.lists[0]) = (i.into(), ListState::new()),
             (Message::Command(KEEP), Some(n)) => {
                 cx.sys.keep_node(n.id);
                 cx.toast(&text!("{} {}", n.name, s.node_kept) as &Str<64>);
@@ -163,11 +220,11 @@ impl Screen for Nodes {
     }
 
     fn save(&self) -> Resume {
-        save_list(&self.lists[0], self.tab as u32, 0)
+        save_list(&self.lists[0], self.tab as u32, self.net as u32)
     }
 
     fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
-        (self.lists[0], self.tab) = (restore_list(r), r.0[2] as usize);
+        (self.lists[0], self.tab, self.net) = (restore_list(r), r.0[2] as usize, r.0[3] as usize);
     }
 }
 

@@ -29,6 +29,7 @@ mod phone;
 mod pick;
 mod pictures;
 pub(crate) mod pin;
+mod post;
 mod power;
 mod quick;
 mod radios;
@@ -158,6 +159,9 @@ screens! {
     Nodes: mesh::Nodes,
     /// Argument: the channel's id.
     Channel: mesh::Channel,
+    /// Who we are on the Reticulum network, and its server.
+    Post: post::Post,
+    WriteTo: post::WriteTo,
     Phone: phone::Phone,
     InCall: phone::InCall,
     Files: files::Files,

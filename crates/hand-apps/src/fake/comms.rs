@@ -24,6 +24,11 @@ pub struct Comms {
     /// What was deleted last: a conversation, or the row of a node.
     gone_chat: Option<u32>,
     gone_node: Option<u32>,
+    pub post: PostState,
+    /// The mesh only listens.
+    pub listens: bool,
+    /// No node was heard.
+    pub nobody: bool,
 }
 
 const fn at(day: i32, h: u16, m: u16) -> Moment {
@@ -67,7 +72,7 @@ const PAST: [(&str, &str, CallKind, u16, Moment); 4] = [
 ];
 
 fn line(text: &str, at: Moment, hops: Option<u8>, dbm: Option<i16>, delivery: Option<Delivery>) -> Option<Line> {
-    Some(Line { author: Str::new(), text: text.into(), at, sent: None, hops, dbm, delivery })
+    Some(Line { author: Str::new(), text: text.into(), at, sent: None, hops, dbm, unproven: false, delivery })
 }
 
 impl Comms {
@@ -118,7 +123,18 @@ impl Comms {
             ch(1, "Ridge group", false, 4, at(24, 10, 39), 1, 0),
             ch(2, "Harbour watch", false, 11, at(22, 21, 0), 0, 0),
         ];
-        Self { threads, channels, call: None, traced: None, stranger: None, gone_chat: None, gone_node: None }
+        Self {
+            threads,
+            channels,
+            call: None,
+            traced: None,
+            stranger: None,
+            gone_chat: None,
+            gone_node: None,
+            post: PostState { open: true, port: 4242, strangers: true, name: "Alex".into(), ..PostState::default() },
+            listens: false,
+            nobody: false,
+        }
     }
 
     /// A call of some minutes.
@@ -136,6 +152,23 @@ impl Comms {
         t.lines[0] = line(text, t.chat.at, Some(2), None, None);
         (t.chat.name, t.chat.text) = ("Sam Bright …5a90d2".into(), text.into());
         (t.chat.mine, t.chat.stranger) = (false, true);
+    }
+
+    /// The owner is on the other network too.
+    pub fn join_post(&mut self) {
+        let p = &mut self.post;
+        (p.server, p.address) = ("rns.example.org".into(), "9f3a21c4d0010203040506070809abcd".into());
+        (p.on, p.by_itself, p.way, p.said) = (true, true, PostWay::Open, PostSaid::Ago(12));
+    }
+
+    /// Somebody writes there of whom nobody knows whether it is them.
+    pub fn doubt(&mut self) {
+        let t = &mut self.threads[6];
+        let text = "The path is clear up to the hut";
+        t.lines = [None; LINES];
+        t.lines[0] = line(text, at(24, 10, 12), Some(3), None, None).map(|l| Line { unproven: true, ..l });
+        (t.chat.name, t.chat.text, t.chat.at) = ("5c0be210…44d17a09".into(), text.into(), at(24, 10, 12));
+        (t.chat.net, t.chat.stranger) = (Net::Reticulum, true);
     }
 
     /// Adds a message of our own at the end of a conversation.
@@ -194,11 +227,19 @@ impl Messages for Fake {
         self.comms.threads.get(chat as usize)?.lines.iter().rev().flatten().nth(back).copied()
     }
     fn draft(&mut self, chat: u32) -> Option<&mut dyn TextBuf> {
-        self.comms.threads.get_mut(chat as usize).map(|t| &mut t.draft as &mut dyn TextBuf)
+        let writes = self.can_write(chat);
+        let t = self.comms.threads.get_mut(chat as usize).filter(|_| writes);
+        t.map(|t| &mut t.draft as &mut dyn TextBuf)
+    }
+    fn can_write(&self, chat: u32) -> bool {
+        !self.comms.listens || self.chat(chat).is_some_and(|c| c.net != Net::MeshCore)
     }
     fn limit(&self, chat: u32) -> usize {
-        let sms = self.chat(chat).is_some_and(|c| c.net == Net::Sms);
-        if sms { 160 } else { 133 }
+        match self.chat(chat).map(|c| c.net) {
+            Some(Net::Sms) => 160,
+            Some(Net::Reticulum) => 240,
+            _ => 133,
+        }
     }
     fn send(&mut self, chat: u32) {
         let now = self.now.moment();
@@ -224,15 +265,19 @@ impl Messages for Fake {
 }
 
 impl MeshNet for Fake {
+    fn listening(&self) -> Option<u32> {
+        self.mesh.then_some(192)
+    }
     fn nodes(&self) -> usize {
-        if self.mesh { NODES.len() - usize::from(self.comms.gone_node.is_some()) } else { 0 }
+        if self.mesh && !self.comms.nobody { NODES.len() - usize::from(self.comms.gone_node.is_some()) } else { 0 }
     }
     fn node(&self, i: usize) -> Option<Node> {
         let i = i + usize::from(self.comms.gone_node.is_some_and(|g| i >= g as usize));
         let (name, kind, metres, bearing, heard, bars, chat) = *NODES.get(i)?;
         let away = if metres > 0 { Away::At(metres, bearing) } else { Away::Untold };
         let stranger = self.comms.stranger == Some(i);
-        Some(Node { id: i as u32, stranger, name: name.into(), kind, away, heard, bars, chat })
+        let (id, net, heard) = (i as u32, Net::MeshCore, Some(heard));
+        Some(Node { id, net, stranger, name: name.into(), kind, away, heard, hops: None, bars, chat })
     }
     fn channels(&self) -> usize {
         self.comms.channels.iter().flatten().count()
@@ -266,6 +311,35 @@ impl MeshNet for Fake {
     fn keep_node(&mut self, _: u32) {}
     fn delete_node(&mut self, id: u32) {
         self.comms.gone_node = Some(id);
+    }
+}
+
+impl Post for Fake {
+    fn post(&self) -> PostState {
+        self.comms.post
+    }
+    fn set_server(&mut self, server: &str, port: u16) {
+        (self.comms.post.server, self.comms.post.port) = (server.into(), port);
+    }
+    fn set_post(&mut self, on: bool, by_itself: bool, strangers: bool) {
+        let p = &mut self.comms.post;
+        (p.on, p.by_itself, p.strangers) = (on, by_itself, strangers);
+        p.way = if on { PostWay::Open } else { PostWay::Off };
+    }
+    fn make_identity(&mut self) {
+        self.comms.post.address = "9f3a21c4d0010203040506070809abcd".into();
+    }
+    fn forget_identity(&mut self) {
+        (self.comms.post.address, self.comms.post.on) = (Str::new(), false);
+    }
+    fn announce(&mut self) {
+        self.comms.post.said = PostSaid::Soon;
+    }
+    fn write_to(&mut self, _: &str, name: &str) -> Option<u32> {
+        let t = &mut self.comms.threads[6];
+        (t.chat.net, t.chat.name) = (Net::Reticulum, name.into());
+        t.lines = [None; LINES];
+        Some(6)
     }
 }
 

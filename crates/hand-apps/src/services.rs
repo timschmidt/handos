@@ -522,6 +522,7 @@ pub trait System:
     + Tasks
     + Messages
     + MeshNet
+    + Post
     + Phone
     + Settings
     + Vault
@@ -554,6 +555,7 @@ impl<
         + Tasks
         + Messages
         + MeshNet
+        + Post
         + Phone
         + Settings
         + Vault

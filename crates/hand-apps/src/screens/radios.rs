@@ -98,6 +98,9 @@ impl Screen for Radios {
         if bar.left(s.details) {
             nav = Nav::Go(Id::Wifi, 0);
         }
+        if cx.sys.built(Feature::App(Id::Post)) && bar.right(s.nets[1]) {
+            nav = Nav::Go(Id::Post, 0);
+        }
         nav
     }
 }

@@ -72,6 +72,8 @@ with open(folder + "/config", "w") as f:
             f.write(f"    forward_ip = 127.0.0.1\n    forward_port = {b}\n")
         elif kind == "serial":
             f.write(f"    type = SerialInterface\n    port = {pty_to(int(a))}\n    speed = {b}\n")
+        elif kind == "serve":
+            f.write(f"    type = TCPServerInterface\n    listen_ip = 127.0.0.1\n    listen_port = {a}\n")
         else:
             f.write(f"    type = TCPClientInterface\n    target_host = 127.0.0.1\n    target_port = {a}\n")
             f.write(f"    kiss_framing = {b}\n")

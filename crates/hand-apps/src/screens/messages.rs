@@ -4,7 +4,7 @@ use super::Id;
 use super::contacts::hops_text;
 use super::parts::{choose, restore_list, save_list};
 use crate::screen::{Cx, Gone, Message, Nav, Question, Resume, Screen};
-use crate::services::{Chat, Delivery, Line, Moment, Net, Pref, SentTime};
+use crate::services::{Chat, Delivery, Feature, Line, Moment, Net, Pref, SentTime};
 use crate::strings::Strings;
 use hand_ui::font::{SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::{
@@ -12,6 +12,17 @@ use hand_ui::{
 };
 
 const NETS: [Net; 3] = [Net::MeshCore, Net::Reticulum, Net::Sms];
+
+/// The conversations in which something here can send, for a choice.
+pub(super) fn writable<'a>(cx: &'a Cx<'_>) -> impl Iterator<Item = Chat> + 'a {
+    (0..cx.sys.chats()).filter_map(|i| cx.sys.chat_row(i)).filter(|c| cx.sys.can_write(c.id))
+}
+
+// Of the menu.
+const DELETE: u16 = 0;
+const POST: u16 = 1;
+/// Of the choice after New: the networks follow it.
+const NEW: u16 = 8;
 
 #[derive(Default)]
 pub struct Messages {
@@ -89,8 +100,17 @@ impl Screen for Messages {
             nav = self.shown(cx, i).map_or(Nav::Stay, |c| Nav::Go(Id::Conversation, c.id));
         }
         let mut bar = ui.bar();
-        if bar.left(s.new) | bar.left(s.nodes) {
-            nav = Nav::Go(Id::Nodes, 0);
+        let post = cx.sys.built(Feature::App(Id::Post));
+        if bar.left(s.new) {
+            match (post, cx.sys.built(Feature::Pref(Pref::Region))) {
+                (true, true) => choose(cx, NEW, &s.nets[..2], None),
+                (true, false) => nav = Nav::Go(Id::WriteTo, 0),
+                _ => nav = Nav::Go(Id::Nodes, 0),
+            }
+        }
+        if cx.sys.built(Feature::App(Id::Nodes)) || post {
+            let nodes = bar.left(s.nodes);
+            nav = if nodes { Nav::Go(Id::Nodes, 0) } else { nav };
         }
         let name = self.net.checked_sub(1).and_then(|n| s.nets.get(n)).copied().unwrap_or(s.all);
         if bar.pop(name) {
@@ -100,14 +120,20 @@ impl Screen for Messages {
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        if cx.sys.built(Feature::App(Id::Post)) {
+            m.item(cx.s.nets[1], 'R', POST);
+        }
         if let Some(chat) = self.shown(cx, self.list.sel()) {
-            delete_item(cx, m, &chat, 0);
+            delete_item(cx, m, &chat, DELETE);
         }
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         match m {
+            Message::Chosen(NEW) => return Nav::Go(Id::Nodes, 0),
+            Message::Chosen(i) if i > NEW => return Nav::Go(Id::WriteTo, 0),
             Message::Chosen(i) => (self.net, self.list) = (i.into(), ListState::new()),
+            Message::Command(POST) => return Nav::Go(Id::Post, 0),
             Message::Command(_) => {
                 if let Some(chat) = self.shown(cx, self.list.sel()) {
                     delete(cx, &chat);
@@ -165,6 +191,10 @@ fn note(cx: &Cx<'_>, today: i32, m: &Line) -> Str<96> {
         n.push_str(&m.author);
     }
     let sep = |n: &mut Str<96>| n.push_str(if n.is_empty() { "" } else { " · " });
+    if m.unproven {
+        sep(&mut n);
+        n.push_str(s.unproven);
+    }
     if m.at.is_known() {
         sep(&mut n);
         n.push_str(&day_and_time(cx, today, m.at));
@@ -262,7 +292,8 @@ impl Conversation {
             }
         });
         if count == 0 {
-            ui.empty(&icons::APP_MESSAGES, cx.s.no_messages, cx.s.no_messages_why, None);
+            let why = if cx.sys.can_write(self.id) { cx.s.no_messages_why } else { "" };
+            ui.empty(&icons::APP_MESSAGES, cx.s.no_messages, why, None);
         }
     }
 
@@ -272,6 +303,11 @@ impl Conversation {
             cx.toast(cx.s.too_long);
         } else if len > 0 {
             cx.sys.send(self.id);
+            // It stays where a message must carry the time, and nobody knows it.
+            if !cx.sys.knows_time() && cx.sys.draft(self.id).is_some_and(|d| !d.text().is_empty()) {
+                cx.toast(cx.s.needs_clock);
+                return;
+            }
             (self.up, self.edit) = (0, Edit::default());
         }
     }
@@ -314,6 +350,15 @@ impl Screen for Conversation {
             ui.c.text_fit(8, from + 5, 218 - w, note, &SMALL_BOLD, Ink::Black);
             from += 19;
             ui.c.hline(0, from - 1, CONTENT.w);
+        }
+        if !cx.sys.can_write(self.id) {
+            // Nothing to write in, so that nobody waits for an answer to it.
+            self.lines(ui, cx, from, BAR_TOP - 36);
+            ui.c.hline(0, BAR_TOP - 36, CONTENT.w);
+            ui.c.text(8, BAR_TOP - 29, s.mesh_listens, &SMALL_BOLD, Ink::Black);
+            ui.c.text(8, BAR_TOP - 15, s.mesh_listens_why, &SMALL, Ink::Black);
+            _ = ui.bar();
+            return Nav::Stay;
         }
         self.lines(ui, cx, from, top - 7);
         ui.c.hline(0, top - 7, CONTENT.w);

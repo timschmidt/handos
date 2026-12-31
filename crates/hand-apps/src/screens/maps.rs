@@ -3,6 +3,7 @@
 use super::Id;
 use super::mesh::compass;
 use super::mesh::distance;
+use super::messages::writable;
 use super::parts::choose;
 use super::rename::{NEW_PLACE, What};
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
@@ -999,8 +1000,7 @@ impl Screen for Gps {
             ui.copy(&position(f.at));
         } else if send {
             let mut names = [Str::<32>::new(); 6];
-            let all = (0..).map_while(|i| cx.sys.chat_row(i));
-            let n = names.iter_mut().zip(all).map(|(to, c)| *to = c.name).count();
+            let n = names.iter_mut().zip(writable(cx)).map(|(to, c)| *to = c.name).count();
             choose(cx, PLACES, &names[..n], None);
         }
         Nav::Stay
@@ -1010,7 +1010,7 @@ impl Screen for Gps {
         let s = cx.s;
         match m {
             Message::Chosen(i) => {
-                let Some(c) = cx.sys.chat_row(usize::from(i.saturating_sub(PLACES))) else { return Nav::Stay };
+                let Some(c) = writable(cx).nth(usize::from(i.saturating_sub(PLACES))) else { return Nav::Stay };
                 self.chat = c.id;
                 let (head, body) = (s.position_head, s.position_ask.into());
                 cx.ask(Question { id: 0, head, body, icon: Some(&icons::LOCATE), yes: s.send });

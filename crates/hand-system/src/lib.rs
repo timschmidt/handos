@@ -24,7 +24,7 @@
 //! | [`sync`] | `Memory` 35 KB | `Shared` 1 KB |
 //! | [`port`] | `Port` 2 KB | |
 //! | [`put`] | `Memory` 7 KB | |
-//! | [`talk`] | `Letters` 144 KB, `Bag` 144 KB | `Talk` 19 KB |
+//! | [`talk`] | `Letters` 157 KB, `Bag` 144 KB | `Talk` 19 KB |
 //! | [`bare`], [`motion`] | | `Bare` 4 KB |
 //!
 //! [`Bare`] is for what no part does yet: it has nothing and says so. The
