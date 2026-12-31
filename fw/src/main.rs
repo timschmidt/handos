@@ -49,6 +49,7 @@ mod off;
 mod panel;
 mod parts;
 mod port;
+mod post;
 mod probe;
 mod put;
 mod restart;

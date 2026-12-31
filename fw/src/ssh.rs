@@ -5,7 +5,7 @@
 //! 10 ms. The socket stays with the network's thread, see
 //! `hand_system::wire`. Nothing is printed here that says where the owner goes
 //! or who they are there.
-use crate::{dice, memory, net, parts};
+use crate::{dice, memory, net, parts, post};
 use core::future::poll_fn;
 use core::pin::pin;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -58,6 +58,7 @@ pub fn start() {
         .spawn(move || {
             TASKS.init(Executor::new()).run(|s| {
                 s.spawn(memory::far(memory::far_away(run())).unwrap());
+                s.spawn(memory::far(memory::far_away(post::run())).unwrap());
                 s.spawn(memory::wiper("ssh", &memory::LOCKED[3]).unwrap());
             })
         })

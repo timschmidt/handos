@@ -11,6 +11,7 @@
 //! | [`remote`] | `Paper` 147 KB | `Remote` 11 KB |
 //! | [`fetch`] | `Line` 73 KB, and 1.7 MB while an area is cut out | `Downloads` 7 KB |
 //! | [`ssh`] | `Buffers` 29 KB | `Line` 13 KB |
+//! | [`post`] | `Buffers` 40 KB, `Line` 9 KB | |
 //! | [`wire`] | `Wire` 6 KB, `sockets::Buffers` 6 KB | |
 //! | [`keeper`] | `Safe` 177 KB, and 2 MB while a code is checked | `Keeper` 2 KB |
 //! | [`dictaphone`] | `Takes` 77 KB, `Tape` 2 KB and 70 KB of the player's | `Dictaphone` 1 KB |
@@ -60,6 +61,7 @@ pub mod organiser;
 mod outgoing;
 pub mod part;
 pub mod port;
+pub mod post;
 mod proof;
 pub mod put;
 pub mod queue;

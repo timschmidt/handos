@@ -3,7 +3,7 @@
 //!
 //! The mesh hears and stays silent: see [`crate::lora`]. The card's part is in
 //! [`crate::card`], the network's in [`crate::net`].
-use crate::{apps, card, dice, flash, last, memory, mic, motion, music, net, parts, port, rune, ssh};
+use crate::{apps, card, dice, flash, last, memory, mic, motion, music, net, parts, port, post, rune, ssh};
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use embassy_futures::block_on;
 use embedded_storage_async::nor_flash::{ErrorType, MultiwriteNorFlash, NorFlash, ReadNorFlash};
@@ -282,6 +282,7 @@ pub fn start() -> System {
         _ = net::LINE.init(memory::place(net::Line::new));
         _ = net::NETS.init(memory::place(net::Nets::new));
         ssh::prepare();
+        post::prepare();
         // Made here, as it is too large for the stack of the thread that uses it.
         card::PAINTER.signal(memory::place(map::Painter::new));
     }

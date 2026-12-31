@@ -13,7 +13,6 @@ use hand_rns::stamp::{Job, STAMP, Search};
 use static_cell::StaticCell;
 
 pub enum Outcome {
-    #[cfg_attr(feature = "lab", expect(dead_code, reason = "the bench only asks whether"))]
     Found([u8; STAMP]),
     /// For [`begin`] at another time, also after a restart.
     Paused(Job),

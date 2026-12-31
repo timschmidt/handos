@@ -86,11 +86,11 @@ impl<const N: usize> Ring<N> {
     }
 
     /// The oldest bytes that lie side by side.
-    fn first(&self) -> &[u8] {
+    pub(crate) fn first(&self) -> &[u8] {
         &self.bytes[self.at..(self.at + self.len).min(N)]
     }
 
-    fn done(&mut self, n: usize) {
+    pub(crate) fn done(&mut self, n: usize) {
         let n = n.min(self.first().len());
         self.bytes[self.at..self.at + n].zeroize();
         (self.at, self.len) = ((self.at + n) % N, self.len - n);

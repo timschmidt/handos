@@ -77,6 +77,9 @@ pub struct Path {
     pub heard: u64,
     /// Never dropped to make room: a contact, for example.
     pub keep: bool,
+    /// For the caller, who may note here what the newest announce says: the work that a
+    /// message must show, for example. Nothing after each announce.
+    pub note: Work,
 }
 
 impl Path {
@@ -131,6 +134,11 @@ impl<const N: usize> PathTable<N> {
         self.paths.iter().flatten()
     }
 
+    /// Keeps these for good and no others.
+    pub fn keep_only(&mut self, wanted: impl Fn(&Address) -> bool) {
+        self.paths.iter_mut().flatten().for_each(|p| p.keep = wanted(&p.address));
+    }
+
     pub fn forget(&mut self, address: &Address) {
         if let Some(p) = self.paths.iter_mut().find(|p| p.is_some_and(|p| p.address == *address)) {
             *p = None;
@@ -156,6 +164,7 @@ impl<const N: usize> PathTable<N> {
             announced: a.time,
             heard: now,
             keep: false,
+            note: Work::NONE,
         };
         if let Some(old) = self.get_mut(&a.address) {
             if a.time <= old.announced {

@@ -201,7 +201,7 @@ A resource is one token over `4 random bytes | data` (data perhaps bzip2-compres
 - Message id = `H(destination | source | the four-element list)`. Signature over `destination | source | list | message id`. A stamp turns the list into five elements but is not part of id or signature. [C]
 - **Opportunistic**: one encrypted packet to the destination, without the first 16 bytes. **Direct**: over a link, all of it, as a data packet or, above 431 bytes, as a resource. [C] Delivery is the usual proof. [C]
 - Announce data of a client: msgpack `[name bin or nil, stamp cost or nil, [0], number or nil]`. Fourth seen as nil and as 5.0 when a cost of 5 was set. [C] Shorter lists of two are accepted. [C] Meaning of the third: [G] supported features.
-- **Message stamp**: `H(message id | stamp)` must have the announced value. Sent with 32 bytes, 14 and 16 also accepted. We send 16. [C]
+- **Message stamp**: `H(message id | stamp)` must have the announced value. Sent with 32 bytes, 14 and 16 also accepted. We send 14, as in packets. [C]
 - The reference sends without stamp until its message layer has seen the receiver's announce, up to half a second after the announce arrives. [C]
 - A message from an unknown source is delivered marked as unverified. [C]
 

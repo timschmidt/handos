@@ -17,8 +17,9 @@ pub const SPARE: usize = 32;
 /// Longest message, as written by [`Draft::write`], that can be sent opportunistically.
 pub const MAX_OPPORTUNISTIC: usize = MAX_SEALED + 16;
 /// Stamps are sent with this length; other lengths are accepted. The reference
-/// program sends 32 bytes, but with these a try takes one block of SHA-256 and not two.
-pub const STAMP: usize = 16;
+/// program sends 32 bytes, but with these a try takes one block of SHA-256 and not two,
+/// and whoever makes the stamps of packets makes these too.
+pub const STAMP: usize = stamp::STAMP;
 
 pub fn name() -> NameHash {
     name_hash("lxmf.delivery")
@@ -142,7 +143,7 @@ impl<'a> Message<'a> {
 /// What a messaging client tells in its announce.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Profile<'a> {
-    /// Name to show. Anyone can claim any name.
+    /// Name to show, or empty. Anyone can claim any name.
     pub name: &'a [u8],
     /// Work the client asks for in each message.
     pub cost: Work,
@@ -151,7 +152,12 @@ pub struct Profile<'a> {
 impl<'a> Profile<'a> {
     pub fn write(&self, out: &mut [u8]) -> Result<usize, Error> {
         let mut w = Writer::new(out);
-        w.array(2).bin(self.name);
+        w.array(2);
+        if self.name.is_empty() {
+            w.nil()
+        } else {
+            w.bin(self.name)
+        };
         if self.cost == Work::NONE {
             w.nil()
         } else {

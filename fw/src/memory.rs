@@ -196,10 +196,10 @@ pub fn far_away(work: impl Future<Output = ()> + 'static) -> Far {
 
 /// The task for one of those: network, its time, card, files for it, fetching, speech, two for
 /// music, three for the USB port, the console, the motion sensor, the minutes,
-/// the receiver, Rune's caretaker, who watches the network, and SSH with its
-/// socket. One place too few shows itself only on the device, so there is one to
+/// the receiver, Rune's caretaker, who watches the network, and SSH and
+/// Reticulum, each with its socket. One place too few shows itself only on the device, so there is one to
 /// spare.
-#[embassy_executor::task(pool_size = 20)]
+#[embassy_executor::task(pool_size = 22)]
 pub async fn far(work: Far) {
     work.await;
 }

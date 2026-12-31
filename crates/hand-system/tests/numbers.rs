@@ -13,6 +13,7 @@ use hand_system::keeper::{Keeper, Safe};
 use hand_system::listing::{SLOTS, Slot};
 use hand_system::map::{Easel, Map, Pictures, Shelf};
 use hand_system::organiser::Full;
+use hand_system::post;
 use hand_system::reader::{Desk, Reader};
 use hand_system::remote::{Paper, Remote};
 use hand_system::ssh::{Buffers, Line};
@@ -53,6 +54,8 @@ fn memory_is_as_stated() {
         ("vault", size_of::<Safe>(), 211),
         ("SSH", size_of::<Buffers>(), 30),
         ("Line", size_of::<Line<NoopRawMutex>>(), 14),
+        ("Reticulum", size_of::<post::Buffers>(), 40),
+        ("its line", size_of::<post::Line<NoopRawMutex>>(), 9),
         ("Keeper", size_of::<Keeper<'_, Flash>>(), 3),
         ("files", size_of::<Rows>(), 96),
         ("the next list", size_of::<[Slot; SLOTS]>(), 80),

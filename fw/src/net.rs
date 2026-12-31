@@ -5,7 +5,7 @@
 //! the network that the owner has named: in the settings (`hand_system::nets`
 //! keeps those, and decides) or on the console, which forgets name and
 //! password with the next start.
-use crate::{card, dice, live, memory, parts, ssh};
+use crate::{card, dice, live, memory, parts, post, ssh};
 use core::sync::atomic::{AtomicBool, Ordering};
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, Either3, select, select3};
@@ -63,9 +63,9 @@ pub enum Ask {
 pub static ASK: Channel<CriticalSectionRawMutex, Ask, 2> = Channel::new();
 
 /// Address, names, one connection for what is fetched, one for the terminal,
-/// and the time.
+/// one for messages, and the time.
 /// 4 KB, in PSRAM: it is not asked for much, and internal memory is short.
-const SOCKETS: usize = 5;
+const SOCKETS: usize = 6;
 
 /// Between the interface and [`fetch::run`]. 73 KB, in PSRAM.
 pub type Line = fetch::Line<CriticalSectionRawMutex>;
@@ -178,6 +178,7 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>, bt: BT<'static>) {
             spawner.spawn(memory::far(memory::far_away(watch(stack))).unwrap());
             spawner.spawn(memory::far(memory::far_away(keep_time(stack))).unwrap());
             spawner.spawn(memory::far(memory::far_away(ssh::carry(stack))).unwrap());
+            spawner.spawn(memory::far(memory::far_away(post::carry(stack))).unwrap());
             stack
         });
         let mut bluetooth = None;
