@@ -207,3 +207,12 @@ fn find_opens_what_is_seen_and_says_that_there_is_more() {
     play(&mut s, "open find; type boat 7; wait 1000");
     assert!(s.stage.says("Boat 7") && !s.stage.says("There are more: type more letters"));
 }
+
+#[test]
+fn a_position_without_anybody_to_send_it_to() {
+    let mut s = boot(&Disk::new());
+    play(&mut s, "open gps; wait 300; tap 205 303; wait 9000");
+    assert!(s.stage.says("Restart") && s.stage.sys.fix().is_some());
+    play(&mut s, "tap 86 303; wait 300");
+    assert!(s.stage.says("There is no conversation to send it to"));
+}

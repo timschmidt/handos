@@ -1004,7 +1004,11 @@ impl Screen for Gps {
         } else if send {
             let mut names = [Str::<32>::new(); 6];
             let n = names.iter_mut().zip(writable(cx)).map(|(to, c)| *to = c.name).count();
-            choose(cx, PLACES, &names[..n], None);
+            if n == 0 {
+                cx.toast(s.nobody_to_send);
+            } else {
+                choose(cx, PLACES, &names[..n], None);
+            }
         }
         Nav::Stay
     }
