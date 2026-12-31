@@ -166,11 +166,19 @@ fn take(size: usize, align: usize) -> Option<usize> {
     })
 }
 
-/// A `T` in PSRAM. Large values pass over the stack once: this has a frame of
-/// its own, so that a caller who makes several needs room for one.
-#[inline(never)]
+/// A `T` in PSRAM. Inlined for the marks of [`try_psram`]: the compiler makes
+/// one function of two with the same code, such as those for 8 KB of zeros
+/// each, and both would count once.
+#[inline(always)]
 pub fn place<T>(make: impl FnOnce() -> T) -> &'static mut T {
-    psram().write(make())
+    put(psram(), make)
+}
+
+/// Large values pass over the stack once: this has a frame of its own, so that
+/// a caller who makes several needs room for one.
+#[inline(never)]
+fn put<T>(room: &'static mut MaybeUninit<T>, make: impl FnOnce() -> T) -> &'static mut T {
+    room.write(make())
 }
 
 /// What [`far`] runs.
@@ -181,6 +189,7 @@ pub type Far = Pin<&'static mut dyn Future<Output = ()>>;
 ///
 /// Not for one that uses the SPI bus: esp-hal keeps the descriptors of a
 /// transfer in the future, and the hardware finds them in internal memory only.
+#[inline(always)]
 pub fn far_away(work: impl Future<Output = ()> + 'static) -> Far {
     Pin::static_mut(place(|| work))
 }
